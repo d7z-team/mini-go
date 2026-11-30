@@ -146,15 +146,11 @@ test("Make consumes prepared artifacts and uses Cargo's target directory for pee
     path.join(repository, "Makefile"),
     path.join(context.directory, "Makefile"),
   );
-  for (const name of [
-    "testdata/runtime/execution.json.gz",
-    "testdata/runtime/stdlib.json.gz",
-    "playground/runtime-rust/assets/compiler.json.gz",
-  ]) {
-    const file = path.join(context.directory, name);
-    await mkdir(path.dirname(file), { recursive: true });
-    await writeFile(file, "prepared fixture");
-  }
+  const images = path.join(context.directory, "testdata/runtime");
+  await mkdir(images, { recursive: true });
+  const stdlib = path.join(images, "stdlib.json.gz");
+  const execution = path.join(images, "execution.json.gz");
+  await writeFile(stdlib, "prepared fixture");
   context.env.CARGO_TARGET_DIR = path.join(context.directory, "custom target");
   await tool(
     context,
@@ -164,20 +160,15 @@ test("Make consumes prepared artifacts and uses Cargo's target directory for pee
   if (process.env.FAIL_METADATA) process.exit(23);
 }`,
   );
-  context.env.FAKE_GOROOT = path.join(context.directory, "go-root");
-  await mkdir(path.join(context.env.FAKE_GOROOT, "lib/wasm"), { recursive: true });
-  await writeFile(path.join(context.env.FAKE_GOROOT, "lib/wasm/wasm_exec.js"), "fixture");
-  await tool(
-    context,
-    "go",
-    `if (args[0] === 'env' && args[1] === 'GOROOT') console.log(process.env.FAKE_GOROOT);`,
-  );
+  await tool(context, "go", "");
   await tool(context, "npm", "");
-  const result = spawnSync("make", ["test-interop"], {
-    cwd: context.directory,
-    env: context.env,
-    encoding: "utf8",
-  });
+  const make = (...args) =>
+    spawnSync("make", args, {
+      cwd: context.directory,
+      env: context.env,
+      encoding: "utf8",
+    });
+  const result = make("test-interop");
   assert.equal(result.status, 0, result.stderr);
   const commands = await context.commands();
   const identity = commands.find(({ args }) =>
@@ -193,11 +184,7 @@ test("Make consumes prepared artifacts and uses Cargo's target directory for pee
   );
 
   context.env.FAIL_METADATA = "1";
-  const failed = spawnSync("make", ["test-interop"], {
-    cwd: context.directory,
-    env: context.env,
-    encoding: "utf8",
-  });
+  const failed = make("test-interop");
   assert.notEqual(failed.status, 0);
   assert.equal(
     (await context.commands())
@@ -207,41 +194,32 @@ test("Make consumes prepared artifacts and uses Cargo's target directory for pee
   );
   delete context.env.FAIL_METADATA;
 
-  await rm(path.join(context.directory, "testdata/runtime/stdlib.json.gz"));
-  const missing = spawnSync("make", ["test"], {
-    cwd: context.directory,
-    env: context.env,
-    encoding: "utf8",
-  });
+  await rm(stdlib);
+  await writeFile(execution, "prepared fixture");
+  const missing = make("test-interop");
   assert.notEqual(missing.status, 0);
-  assert.match(
-    missing.stderr,
-    /Missing testdata\/runtime\/stdlib.json.gz; run make runtime-images/,
+  assert.match(missing.stderr, /run make runtime-stdlib-image/);
+  for (const target of ["test", "test-typescript"]) {
+    const result = make(target);
+    assert.equal(result.status, 0, result.stderr);
+  }
+  const npmCommands = (await context.commands()).filter(({ tool }) => tool === "npm");
+  assert.deepEqual(npmCommands.map(({ args }) => args.slice(2)), [
+    ["run", "build"],
+    ["run", "lint:static"],
+    ["test"],
+  ]);
+  await rm(execution);
+  assert.match(make("test").stderr, /run make runtime-execution-image/);
+  const local = make("test", "TEST_PACKAGES=./compiler/constant");
+  assert.equal(local.status, 0, local.stderr);
+  const benchmark = make("bench-rust");
+  assert.equal(benchmark.status, 0, benchmark.stderr);
+  assert.ok(
+    (await context.commands()).some(
+      ({ tool, args }) => tool === "go" && args[0] === "test" && args.includes("./compiler/constant"),
+    ),
   );
-
-  const compilerImage = path.join(
-    context.directory,
-    "playground/runtime-rust/assets/compiler.json.gz",
-  );
-  await rm(compilerImage);
-  const missingCompiler = spawnSync("make", ["test-typescript"], {
-    cwd: context.directory,
-    env: context.env,
-    encoding: "utf8",
-  });
-  assert.notEqual(missingCompiler.status, 0);
-  assert.match(
-    missingCompiler.stderr,
-    /Missing playground\/runtime-rust\/assets\/compiler.json.gz; run make compiler-image/,
-  );
-
-  await writeFile(compilerImage, "prepared fixture");
-  const preparedTypeScript = spawnSync("make", ["test-typescript"], {
-    cwd: context.directory,
-    env: context.env,
-    encoding: "utf8",
-  });
-  assert.equal(preparedTypeScript.status, 0, preparedTypeScript.stderr);
 });
 
 test("Make packs TypeScript without runtime test images and preserves shared caches", async (t) => {
@@ -261,19 +239,7 @@ test("Make packs TypeScript without runtime test images and preserves shared cac
   await mkdir(path.join(context.directory, "playground/runtime-typescript"), {
     recursive: true,
   });
-  context.env.FAKE_GOROOT = path.join(context.directory, "go-root");
-  await mkdir(path.join(context.env.FAKE_GOROOT, "lib/wasm"), { recursive: true });
-  await writeFile(path.join(context.env.FAKE_GOROOT, "lib/wasm/wasm_exec.js"), "fixture");
-  await tool(
-    context,
-    "go",
-    `if (args[0] === 'env' && args[1] === 'GOROOT') console.log(process.env.FAKE_GOROOT);
-if (args[0] === 'build') {
-  const output = args[args.indexOf('-o') + 1];
-  fs.mkdirSync(require('node:path').dirname(output), {recursive: true});
-  fs.writeFileSync(output, 'fixture');
-}`,
-  );
+  await tool(context, "go", "");
   await tool(context, "npm", "");
   const runtimeImages = spawnSync("make", ["runtime-images"], {
     cwd: context.directory,
@@ -294,14 +260,6 @@ if (args[0] === 'build') {
   });
   assert.equal(result.status, 0, result.stderr);
   const allCommands = await context.commands();
-  assert.ok(
-    allCommands.some(
-      ({ tool, args }) =>
-        tool === "go" &&
-        args[0] === "build" &&
-        args.includes("./cmd/mini-go-compiler-wasm"),
-    ),
-  );
   const commands = allCommands.filter(
     ({ tool }) => tool === "npm",
   );

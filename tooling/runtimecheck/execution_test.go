@@ -4,6 +4,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"strconv"
 	"strings"
@@ -49,6 +50,9 @@ func TestExecutionOracleProducesSealedProgramsAndObservedResults(t *testing.T) {
 
 func TestDistributedExecutionImagesMatchIndependentResults(t *testing.T) {
 	file, err := os.Open("../../testdata/runtime/execution.json.gz")
+	if errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("%v; run make runtime-execution-image", err)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -27,7 +27,15 @@ make lint test build
 ```
 
 `TEST_FLAGS` 替换默认 Go 测试参数；`-count=1` 只跳过 Go 测试结果缓存。`make check` 聚合下表中的
-Go、Rust、TypeScript、互操作及扩展与脚本验证。生成或构建完成后再测试消费方。
+Go、Rust、TypeScript、互操作及扩展与脚本验证，需先执行 `make runtime-images` 备齐两份测试镜像。
+
+| 测试镜像 | 使用它的目标 |
+| --- | --- |
+| `make runtime-execution-image` | Go 全包 test、coverage、race，Rust lint 与测试，TypeScript 测试与 benchmark |
+| `make runtime-stdlib-image` | Rust 标准库测试（`test-rust`、`test-interop`） |
+
+指定 `TEST_PACKAGES` 时，Go 由实际读取镜像的测试提示准备所需文件。Go fuzz 使用各目标的种子，
+Rust benchmark 读取 crate 随附的示例。
 
 | 改动范围 | 最低验证 |
 | --- | --- |
@@ -36,7 +44,7 @@ Go、Rust、TypeScript、互操作及扩展与脚本验证。生成或构建完�
 | compiler、stdlib、schema 或 generator | `make generate` 后运行所有消费方测试 |
 | stdlib API 或源码注释 | `make doc` 和相关行为测试 |
 | Rust 原生实现 | 目标 Cargo 测试；`make lint-rust test-rust` |
-| TypeScript VM 或 compiler WASM | `make test-typescript`（包含类型检查与构建） |
+| TypeScript SDK 或 VM | `make test-typescript`（包含类型检查与构建） |
 | RPC 跨语言契约 | 两侧测试；`make test-interop` |
 | 编辑器扩展 / CI 与发布脚本 | `make test-vscode` / `make test-scripts` |
 | 手写文档 | 链接、锚点、命令和示例 |
@@ -51,8 +59,9 @@ Go、Rust、TypeScript、互操作及扩展与脚本验证。生成或构建完�
 | 事实源 | 主要派生物 |
 | --- | --- |
 | `.mrpc` | Go、Mini-Go、Rust、TypeScript binding |
-| compiler、bytecode 与标准库源码 | bootstrap bundle、镜像和工具链 identity |
-| bytecode 与工具 DTO | [工具链契约](spec/README.md)及 Rust/TypeScript 描述 |
+| `go.mod`、存在的 `go.sum`、`compiler/` 与 `runtime/bytecode/` 中的 Go 和 Mini-Go 非测试源码（排除输出本身） | `CompilerIdentity` |
+| 标准库源码 | 包源码哈希、引用该包的执行镜像与相应测试 manifest |
+| Go 字节码模型与指令、intrinsic 契约 | [字节码规范快照](spec/bytecode.json)和 Rust/TypeScript 描述 |
 | 共享输入与预期 | 测试镜像、差分数据和 manifest |
 | 词法、类型和固定 Unicode 数据 | grammar、字符表与名称表 |
 
@@ -63,7 +72,8 @@ make doc
 
 `make generate` 更新绑定、契约、镜像和 manifest；`make doc` 单独从标准库注释生成
 `docs/reference/`。仅补齐未随 Git 分发且 identity 已匹配的镜像时使用 `make artifacts`。
-派生物从事实源生成；改变 schema、envelope 或缓存格式时同步更新所属版本或 identity，并核对 Git 差异。
+仓库内三个 Rust 示例各有独立源码目录，由同一生成流程调用 [Go CLI 导出执行镜像](USAGE.md#导出执行镜像)。
+改变 schema、envelope 或缓存格式时同步更新所属版本或 identity，并核对 Git 差异。
 
 新增或调整指令时，从 [opcode_contract.go](runtime/bytecode/opcode_contract.go) 更新契约并重新生成三端
 描述。同步检查 compiler 求值顺序、三个 loader、执行语义、资源计费和调试映射；跨端输入和预期放入
@@ -81,14 +91,6 @@ GOTOOLCHAIN=go1.26.6 go run ./cmd/mini-go-dev core-api verify
 
 普通生成使用已固定的参考，不刷新外部基线。
 
-### 生成预编译示例
-
-```bash
-go run ./cmd/mini-go-dev runtime-blocks -out /tmp/blocks path/to/block.mgo
-```
-
-输出可由同一工具链版本的 Go、Rust 和 TypeScript runtime 加载。仓库示例由统一生成流程维护。
-
 ## 测试组织
 
 | 行为 | 所属位置 |
@@ -104,39 +106,43 @@ Mini-Go 缓存，缓存契约和故障注入使用隔离 backend。完整测试�
 
 ### Rust 验证
 
-`make lint-rust` 检查格式、最小/单 feature 编译和完整 Clippy；`make test-rust` 覆盖 VM、compiler、
-LSP/DAP、RPC、Host 和 stdlib。`make test-interop` 验证 Go/Rust RPC 与 Go provider 标准库。
+`make lint-rust` 检查格式、最小/单 feature 编译和完整 Clippy；`make test-rust` 覆盖 VM、
+预编译镜像 DAP、RPC、Host 和 stdlib。`make test-interop` 验证 Go/Rust RPC 与 Go provider 标准库。
 
-局部测试可传 `RUST_TEST_FLAGS` 或直接运行 Cargo。编译会话测试使用 `test-release` profile，
+局部测试可传 `RUST_TEST_FLAGS` 或直接运行 Cargo。运行时测试使用 `test-release` profile，
 正式发布和 benchmark 使用 `release` profile。feature 选择见 [Rust README](playground/runtime-rust/README.md)。
 
-### TypeScript runtime 与 Go compiler WASM
+### TypeScript runtime
 
-TypeScript VM 执行 bytecode，源码工具在独立 Worker 中运行 Go compiler WASM。首次运行浏览器测试前安装
+TypeScript VM 在实例 Worker 中执行由 Go 预编译的镜像。首次运行浏览器测试前安装
 Playwright 浏览器，此后使用根 Makefile 完成构建与验证：
 
 ```bash
-make deps runtime-execution-image compiler-image
+make deps runtime-execution-image
 npm exec --prefix playground/runtime-typescript -- playwright install chromium firefox
 make test-typescript
 ```
 
-`make build-typescript` 生成 Go compiler WASM，并通过 Vite 构建 Browser/Node 入口、Worker、WASM
-资源和类型声明。`make test-typescript` 包含严格类型检查与 Vitest 测试，覆盖 Node、浏览器、compiler、
-RPC、Worker 生命周期和安装包消费。
+`make build-typescript` 通过 Vite 构建 Browser/Node 入口和 Worker，同时生成类型声明。
+`make test-typescript` 在构建时执行一次源码和工具的 strict 类型检查，再执行静态规则与 Vitest。
+测试覆盖 Node、浏览器、调试、RPC、Worker 生命周期，以及已安装包在 NodeNext 和 Bundler 下的类型解析。
+独立运行 SDK 的 `npm run build` 或 `npm run lint` 也会检查类型。
 `MINIGO_BROWSERS` 可筛选浏览器；`make pack-typescript` 生成 npm 包。
 SDK 接入与部署见 [TypeScript README](playground/runtime-typescript/README.md)。
 
-### Fuzz 与自举
+### Race、fuzz 与故障场景
 
 ```bash
 make fuzz-list
+make race
 FUZZTIME=30s make fuzz
 make fuzz FUZZ_PACKAGES='./compiler/... ./tooling/...' FUZZ_PATTERN='Parse'
 ```
 
 `fuzz-list` 用于确认目标和总运行量；`FUZZTIME` 按目标计费，`FUZZ_PARALLEL` 控制 worker 数。
-语法终止性依赖 compiler 的确定性 limits。自举测试比较原生与 VM compiler 的诊断、镜像、hash 和符号。
+语法终止性依赖 compiler 的确定性 limits。
+故障场景由行为所属测试覆盖，包括输出写入中断、RPC 断开、迟到 FFI 回复、DAP 背压和实例清理。
+复验时保留原始日志和 Go fuzz 失败种子。
 
 ## 缓存与性能
 
@@ -160,7 +166,7 @@ MINIGO_DEBUG=cachehash=1,cacheverify=1 go run ./cmd/mini-go check main.mgo
 镜像 identity 和并行度，串行保留多轮原始采样；消融一次只改变一个机制。分别测量 VM 核心与公开 API、
 加载与热调用、冷启动与缓存命中。原始结果和临时 profile 放在 `/tmp`。
 
-报告至少包含 elapsed、逻辑 steps、dispatch、steps/s、高频 opcode、分配和回收工作量。运行时消融使用
+报告至少包含 elapsed、逻辑 steps、dispatch、steps/s、高频 opcode、分配和回收工作量。Rust 精确 PC 采样按指令调度计数，按各 PC 的指令成本加权后得到逻辑步数。运行时消融使用
 同一镜像，编译优化使用等价源码；执行器改动覆盖 Go、Rust、Node、Chromium 和 Firefox。性能测量用于诊断，
 正确性测试仍以结果、生命周期和预算契约验收。
 
@@ -195,12 +201,11 @@ self time。宿主分配使用 CPU/heap sampling 分析，不能用 guest alloca
 | Router / publication | 路由快照、原子替换、旧 binding 和关闭责任 |
 | TypeScript RPC | Worker、provider 清理和 Browser/Node 一致性 |
 
-### 编译会话驱动
+### 跨后端调试输入
 
-应用通常使用 [Rust 编译会话](playground/runtime-rust/USAGE.md#调试与-compiler-session)或
-[TypeScript tools](playground/runtime-typescript/README.md#源码工具与调试)。自建驱动必须在成功交付后
-确认状态，未交付结果应丢弃；恢复只重放已经确认的输入，升级准备失败保留当前 owner。
-字段和版本以 [compilerentry](compiler/bootstrap/compilerentry/)及[工具链契约](spec/README.md)为准。
+根生成入口使用原生 `mini-go build`，从 `testdata/debug/source/` 生成执行镜像、补丁、独立符号和源码映射。
+Go、Rust 和 TypeScript 的调试测试使用同一断点预期。执行镜像校验工具链身份，调试符号校验程序 hash。
+更新 compiler 或字节码后先执行 `make generate`，再运行各消费端与安装包测试。
 
 ## CI 与发布
 

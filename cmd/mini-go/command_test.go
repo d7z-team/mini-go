@@ -13,7 +13,7 @@ func TestCommandRequiresValidSubcommandInputs(t *testing.T) {
 		args []string
 		want string
 	}{
-		{nil, "check|run|test"},
+		{nil, "check|build|run|test"},
 		{[]string{"unknown"}, "unknown command"},
 		{[]string{"test", "-module", "example", "-run", "["}, "invalid -run expression"},
 		{[]string{"test", "-module", "example", "-skip", "["}, "invalid -skip expression"},

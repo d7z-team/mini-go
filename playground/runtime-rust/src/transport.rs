@@ -1,4 +1,4 @@
-//! Bounded Content-Length framing shared by LSP and DAP.
+//! Bounded Content-Length framing for DAP streams.
 use std::io;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 pub const MAX_MESSAGE: usize = 64 << 20;

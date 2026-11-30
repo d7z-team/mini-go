@@ -486,25 +486,15 @@ func (vm *vm) finishPreparedOutcomeForProgram(outcome runOutcome, program bool) 
 	if vm.machine.foreground != nil {
 		vm.machine.publishScopeRoot(vm.machine.foreground.id, outcome.state, outcome.err)
 	}
-	err := outcome.err
-	if err != nil {
-		if errors.Is(err, context.Canceled) && program {
-			vm.finishRun()
-		} else if errors.Is(err, context.Canceled) || !program && isScopePolicyError(err) {
-			vm.finishForeground()
-		} else {
-			vm.machine.abortTasks(err)
-			vm.finishRun()
-		}
-		return outcome
-	}
-	if program {
+	switch {
+	case outcome.err != nil && !errors.Is(outcome.err, context.Canceled) && (program || !isScopePolicyError(outcome.err)):
+		vm.machine.abortTasks(outcome.err)
 		vm.finishRun()
-	} else {
-		vm.finishForeground()
-		if vm.machine != nil && vm.machine.runnableCount() != 0 && vm.instance != nil {
-			vm.instance.signalSupervisor()
-		}
+	case program:
+		vm.finishRun()
+	default:
+		outcome.backgroundRemaining = vm.finishForeground()
 	}
+	vm.sweepRetiredRevisions()
 	return outcome
 }

@@ -262,7 +262,7 @@ fn run_standard_library(mut run: impl FnMut(&Vector) -> Result<(), RuntimeError>
         env!("CARGO_MANIFEST_DIR"),
         "/../../testdata/runtime/stdlib.json.gz"
     ))
-    .expect("run make generate for current stdlib images");
+    .expect("run make runtime-stdlib-image to prepare stdlib images");
     let filter = std::env::var("RUST_STDLIB_PACKAGE").ok();
     let mut sequence = VectorSequence {
         run: &mut run,

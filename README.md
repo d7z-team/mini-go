@@ -50,8 +50,9 @@ project layout, host capabilities, execution control, and hot patching.
 ## Embed in an application
 
 An embedding application loads a reusable `Program` and creates an isolated instance for each runtime
-state. Go applications can compile sources directly; Rust and TypeScript provide their own runtime
-and source-tool APIs.
+state. Build scripts with the native Go API or export an execution image for Rust, Node.js, and
+browsers with `mini-go build -o program.json hello.mgo`. The runtimes accept images produced by
+the matching toolchain.
 
 | Environment | Install | Start here |
 | --- | --- | --- |

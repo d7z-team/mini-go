@@ -21,7 +21,7 @@ func runCLIContext(ctx context.Context, args []string, stdout, stderr io.Writer)
 	}
 	args = flags.Args()
 	if len(args) == 0 {
-		return errors.New("usage: mini-go check|run|test|gateway|doc|rpc|fmt|lsp|dap|cache")
+		return errors.New("usage: mini-go check|build|run|test|gateway|doc|rpc|fmt|lsp|dap|cache")
 	}
 	environment, err := newCommandEnvironment(*directory)
 	if err != nil {
@@ -32,6 +32,8 @@ func runCLIContext(ctx context.Context, args []string, stdout, stderr io.Writer)
 	switch args[0] {
 	case "check":
 		return runCheck(environment, args[1:], stderr)
+	case "build":
+		return runBuild(environment, args[1:], stderr)
 	case "run":
 		return runProgram(environment, args[1:], stdout, stderr)
 	case "test":

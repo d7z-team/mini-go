@@ -6,7 +6,7 @@ import (
 )
 
 func runCheck(environment commandEnvironment, args []string, stderr io.Writer) error {
-	options, operands, err := parseBuildOptions("mini-go check", args, stderr, false, false)
+	options, operands, err := parseBuildOptions("check", args, stderr)
 	if err != nil {
 		return err
 	}

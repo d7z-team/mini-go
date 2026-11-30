@@ -238,7 +238,6 @@ export function runRuntimeWorker(
 
   port.listen(async (data) => {
     try {
-      if ("generation" in data) throw new Error("compiler commands require the compiler worker");
       if (data.kind === "create") {
         if (vm) throw new Error("worker already owns an instance");
         const { providerModule, rpcUrl, rpcOptions, ...configuration } = data.options;

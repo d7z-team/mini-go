@@ -1,13 +1,13 @@
 //! Fixed workloads; counts are observations, not machine-dependent pass limits.
 use mini_go::{
     Executor, HostValue, InstanceOptions, LoadOptions, Program,
+    contract_generated::Instruction,
     ffi::Cancellation,
     instance::{ExecutionLimits, Instance, PollStatus},
+    loader::DecodedImage,
     snapshot::HostData,
 };
 use serde_json::json;
-#[cfg(feature = "compiler")]
-use std::time::Duration;
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     collections::BTreeMap,
@@ -24,7 +24,6 @@ mod support;
 struct CountingAllocator;
 static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
 static BYTES: AtomicU64 = AtomicU64::new(0);
-static LIVE_BYTES: AtomicU64 = AtomicU64::new(0);
 
 // This standalone benchmark is single-threaded. The allocator delegates storage
 // and layout ownership unchanged to System; only successful requests are counted.
@@ -34,12 +33,10 @@ unsafe impl GlobalAlloc for CountingAllocator {
         if !pointer.is_null() {
             ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
             BYTES.fetch_add(layout.size() as u64, Ordering::Relaxed);
-            LIVE_BYTES.fetch_add(layout.size() as u64, Ordering::Relaxed);
         }
         pointer
     }
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
-        LIVE_BYTES.fetch_sub(layout.size() as u64, Ordering::Relaxed);
         unsafe { System.dealloc(pointer, layout) }
     }
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
@@ -47,7 +44,6 @@ unsafe impl GlobalAlloc for CountingAllocator {
         if !pointer.is_null() {
             ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
             BYTES.fetch_add(layout.size() as u64, Ordering::Relaxed);
-            LIVE_BYTES.fetch_add(layout.size() as u64, Ordering::Relaxed);
         }
         pointer
     }
@@ -56,11 +52,6 @@ unsafe impl GlobalAlloc for CountingAllocator {
         if !next.is_null() {
             ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
             BYTES.fetch_add(size as u64, Ordering::Relaxed);
-            if size >= layout.size() {
-                LIVE_BYTES.fetch_add((size - layout.size()) as u64, Ordering::Relaxed);
-            } else {
-                LIVE_BYTES.fetch_sub((layout.size() - size) as u64, Ordering::Relaxed);
-            }
         }
         next
     }
@@ -128,310 +119,52 @@ fn run(name: &str, image: &[u8], expected: i64, profile: bool) {
                 .unwrap(),
             expected
         );
-        print_opcodes(name, &instance, before);
+        report_exact_profile(name, image, &instance, instance.steps() - before);
     }
     instance.close().unwrap();
 }
 
-fn print_opcodes(name: &str, vm: &Instance, before: u64) {
+fn report_exact_profile(name: &str, image: &[u8], vm: &Instance, steps: u64) {
     let profile = vm.profile();
     assert_eq!(profile.dropped, 0);
-    let mut counts = BTreeMap::<String, u64>::new();
-    let mut functions = BTreeMap::<String, u64>::new();
+    let decoded = DecodedImage::decode(image, LoadOptions::default()).unwrap();
+    let mut executable_costs = BTreeMap::new();
+    for (module, artifact) in decoded.artifacts() {
+        for function in artifact.functions.iter() {
+            if let Some(code) = &function.code {
+                // Profile PCs index executable instructions; labels occupy no PC.
+                let costs: Vec<_> = code
+                    .instructions
+                    .iter()
+                    .filter_map(|word| {
+                        let op = code
+                            .descriptors
+                            .instruction(word.op, word.descriptor)
+                            .unwrap();
+                        (!matches!(op, Instruction::Label(_))).then_some(u64::from(word.cost))
+                    })
+                    .collect();
+                executable_costs.insert((module.as_str(), function.id.as_str()), costs);
+            }
+        }
+    }
+    let mut opcode_dispatches = BTreeMap::<String, u64>::new();
+    let mut function_steps = BTreeMap::<String, u64>::new();
     for sample in profile.samples {
-        *counts.entry(sample.opcode).or_default() += sample.count;
-        *functions
+        let cost = executable_costs[&(sample.module.as_str(), sample.function.as_str())][sample.pc];
+        *opcode_dispatches.entry(sample.opcode).or_default() += sample.count;
+        *function_steps
             .entry(format!("{}::{}", sample.module, sample.function))
-            .or_default() += sample.count;
+            .or_default() += sample.count * cost;
     }
-    assert_eq!(counts.values().sum::<u64>(), vm.steps() - before);
+    assert_eq!(function_steps.values().sum::<u64>(), steps);
     println!(
         "{}",
-        json!({"workload":name,"mode":"exact","steps":vm.steps()-before,"opcodes":counts,"function_steps":functions})
+        json!({"workload":name,"mode":"exact","steps":steps,"dispatches":opcode_dispatches.values().sum::<u64>(),"opcodes":opcode_dispatches,"function_steps":function_steps})
     );
-}
-
-#[cfg(feature = "compiler")]
-fn compiler_request(
-    vm: &mut Instance,
-    entry: &str,
-    request: &serde_json::Value,
-    timeout: Duration,
-) -> serde_json::Value {
-    vm.start_bytes(entry, &serde_json::to_vec(request).unwrap())
-        .unwrap();
-    let deadline = Instant::now() + timeout;
-    while vm.poll_steps(4096).unwrap() != PollStatus::Ready {
-        assert!(Instant::now() < deadline, "compiler request deadline");
-    }
-    let result = vm.snapshot_results(Default::default()).unwrap();
-    let bytes = result.bytes(&result.roots[0]).unwrap();
-    let response: serde_json::Value = if entry == "tools" {
-        mini_go::compiler::decode_tools_response(&bytes).unwrap()
-    } else {
-        serde_json::from_slice(&bytes).unwrap()
-    };
-    assert!(
-        response["Error"].is_null() || response["Error"] == "",
-        "{response}"
-    );
-    response
-}
-
-#[cfg(feature = "compiler")]
-fn compiler_session_workload() {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    runtime.block_on(async {
-        let cancel = Cancellation::default();
-        let image = std::env::var_os("MINIGO_BENCH_IMAGE")
-            .map(|path| std::fs::read(path).expect("read compiler benchmark image"));
-        let mut session = mini_go::compiler::CompilerSession::new(
-            image.as_deref().unwrap_or(include_bytes!("../assets/compiler.json.gz"))
-        ).await.unwrap();
-        let response = session.call(json!({"Operation":"workspace/open","Root":"probe",
-            "Packages":[{"Namespace":"module:probe","ModulePath":"probe","Files":[{"Path":"main.mgo","Text":"package main\nfunc Main() int { return 42 }\n"}]}]}), &cancel).await.unwrap();
-        assert!(response["Error"].is_null(), "{response}");
-        for build in [false, true] {
-            let request = json!({"Operation":if build {"build/prepare"} else {"workspace/analyze"},
-                "Build":{"EntryPoints":[{"Name":"default","ModulePath":"probe","Function":"Main"}]}});
-            for _ in 0..2 { session.call(request.clone(), &cancel).await.unwrap(); }
-            let steps = session.stats().unwrap().executed_steps;
-            let allocations = ALLOCATIONS.load(Ordering::Relaxed);
-            let bytes = BYTES.load(Ordering::Relaxed);
-            let started = Instant::now();
-            for _ in 0..5 {
-                let response = session.call(request.clone(), &cancel).await.unwrap();
-                assert!(response["Error"].is_null(), "{response}");
-                if build { assert!(!response["ImageJSON"].as_str().unwrap().is_empty()); }
-            }
-            let elapsed = started.elapsed().as_secs_f64();
-            let allocations = ALLOCATIONS.load(Ordering::Relaxed) - allocations;
-            let bytes = BYTES.load(Ordering::Relaxed) - bytes;
-            let steps = session.stats().unwrap().executed_steps - steps;
-            println!("{}", json!({"workload":if build {"compiler-session-build"} else {"compiler-session-analyze"},"mode":"normal","calls":5,"elapsed_s":elapsed,"steps":steps,"steps_s":steps as f64/elapsed,"allocations":allocations,"allocated_bytes":bytes}));
-        }
-        session.close().await.unwrap();
-    });
-}
-
-#[cfg(feature = "compiler")]
-fn compiler_workloads() {
-    use mini_go::loader::DecodedImage;
-    let external_image = std::env::var_os("MINIGO_BENCH_IMAGE")
-        .map(|path| std::fs::read(path).expect("read compiler benchmark image"));
-    let live_bytes = LIVE_BYTES.load(Ordering::Relaxed);
-    let allocations = ALLOCATIONS.load(Ordering::Relaxed);
-    let bytes = BYTES.load(Ordering::Relaxed);
-    let started = Instant::now();
-    let program = Arc::new(
-        Program::prepare(
-            DecodedImage::decode_gzip(
-                external_image
-                    .as_deref()
-                    .unwrap_or(include_bytes!("../assets/compiler.json.gz")),
-                mini_go::compiler::CompilerOptions::default().load,
-            )
-            .unwrap(),
-        )
-        .unwrap(),
-    );
-    let elapsed = started.elapsed().as_secs_f64();
-    let allocations = ALLOCATIONS.load(Ordering::Relaxed) - allocations;
-    let bytes = BYTES.load(Ordering::Relaxed) - bytes;
-    let retained_bytes = LIVE_BYTES.load(Ordering::Relaxed) - live_bytes;
-    println!(
-        "{}",
-        json!({"workload":"compiler-load", "mode":"load", "elapsed_s":elapsed,
-        "allocations":allocations,"allocated_bytes":bytes,"retained_bytes":retained_bytes,"steps":null,"steps_s":null,"opcodes":null})
-    );
-    println!(
-        "{}",
-        json!({"mode":"configuration","compiler_id":program.image().compiler_id,"image_hash":program.image().hash})
-    );
-    if std::env::var_os("MINIGO_BENCH_IDENTITY").is_some() {
-        return;
-    }
-    if std::env::var_os("MINIGO_BENCH_COLD").is_some() {
-        let workload =
-            std::env::var("MINIGO_BENCH_COLD_WORKLOAD").unwrap_or_else(|_| "declarations".into());
-        let prepare = workload.ends_with("-prepare");
-        let source_name = workload.strip_suffix("-prepare").unwrap_or(&workload);
-        let source = match source_name {
-            "declarations" => {
-                let mut source = String::from("package main\nfunc Main() int { return F99(1) }\n");
-                for index in 0..100 {
-                    source.push_str(&format!(
-                        "func F{index}(x int) int {{ y := x + {index}; return y }}\n"
-                    ));
-                }
-                source
-            }
-            "unicode" => "package sample\nimport \"unicode\"\nfunc Main() bool { return unicode.IsLetter('界') }\n".into(),
-            name => {
-                let workloads: serde_json::Value = serde_json::from_str(include_str!(
-                    "../../../testdata/language/workloads.json"
-                )).unwrap();
-                workloads.as_array().unwrap().iter()
-                    .find(|item| item["Name"] == name)
-                    .unwrap_or_else(|| panic!("unknown cold benchmark workload {name}"))["Source"]
-                    .as_str().unwrap().to_owned()
-            }
-        };
-        let packages = json!([{"Namespace":"module:probe","ModulePath":"probe","Files":[{"Path":"main.mgo","Text":source}]}]);
-        let request = if prepare {
-            json!({"Format":"mini-go-compiler-service","Version":11,"Operation":"prepare","Root":"probe",
-                "Packages":packages,"EntryPoints":[{"Name":"default","ModulePath":"probe","Function":"Main"}]})
-        } else {
-            json!({"Format":"mini-go-tools","Version":3,"Operation":"workspace/open","Root":"probe","Packages":packages})
-        };
-        let name = if prepare {
-            format!("compiler-default-cold-{workload}")
-        } else {
-            format!("compiler-tools-cold-{workload}")
-        };
-        let timing_only = std::env::var_os("MINIGO_BENCH_TIMING_ONLY").is_some();
-        for profile in [false, true] {
-            if profile && timing_only {
-                break;
-            }
-            let mut vm = Instance::new(
-                program.clone(),
-                mini_go::compiler::CompilerOptions::default().limits,
-            )
-            .unwrap();
-            if profile {
-                vm.start_profile(1, 100_000).unwrap();
-            }
-            let before = vm.steps();
-            let allocations = ALLOCATIONS.load(Ordering::Relaxed);
-            let bytes = BYTES.load(Ordering::Relaxed);
-            let started = Instant::now();
-            // A watchdog bounds a stalled benchmark independently of its
-            // performance result. Deterministic guest limits remain unchanged.
-            let seconds = if workload == "declarations" { 20 } else { 120 };
-            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                compiler_request(
-                    &mut vm,
-                    if prepare { "default" } else { "tools" },
-                    &request,
-                    Duration::from_secs(seconds),
-                )
-            }));
-            let elapsed = started.elapsed().as_secs_f64();
-            let steps = vm.steps() - before;
-            if profile {
-                print_opcodes(&name, &vm, before);
-            } else {
-                let heap = vm.heap_stats();
-                println!(
-                    "{}",
-                    json!({"workload":name,"mode":if outcome.is_ok() { "normal" } else { "failure" },"calls":1,
-                    "elapsed_s":elapsed,"steps":steps,"steps_s":steps as f64/elapsed,
-                    "allocations":ALLOCATIONS.load(Ordering::Relaxed)-allocations,
-                    "allocated_bytes":BYTES.load(Ordering::Relaxed)-bytes,
-                    "heap_live_bytes":heap.live_bytes,"heap_peak_bytes":heap.peak_bytes})
-                );
-            }
-            vm.close().unwrap();
-            if let Err(error) = outcome {
-                std::panic::resume_unwind(error);
-            }
-        }
-        return;
-    }
-    let packages = json!([{"Namespace":"module:probe","ModulePath":"probe","Files":[{"Path":"main.mgo","Text":"package main\nfunc Main() int { return 42 }\n"}]}]);
-    for entry in ["default", "tools"] {
-        let mut vm = Instance::new(
-            program.clone(),
-            mini_go::compiler::CompilerOptions::default().limits,
-        )
-        .unwrap();
-        let (session, revision) = if entry == "tools" {
-            let response = compiler_request(
-                &mut vm,
-                entry,
-                &json!({"Format":"mini-go-tools","Version":3,"Operation":"workspace/open","Root":"probe","Packages":packages}),
-                Duration::from_secs(20),
-            );
-            (response["Session"].clone(), response["Revision"].clone())
-        } else {
-            (json!(""), json!(""))
-        };
-        for (build, symbols) in [(false, false), (true, false), (true, true)] {
-            if symbols && entry != "tools" {
-                continue;
-            }
-            let request = if entry == "tools" {
-                json!({"Format":"mini-go-tools","Version":3,"Operation":if build {"build/prepare"} else {"workspace/analyze"},"Session":session,"Revision":revision,"Build":{"Revision":revision,"Symbols":symbols,"EntryPoints":[{"Name":"default","ModulePath":"probe","Function":"Main"}]}})
-            } else {
-                json!({"Format":"mini-go-compiler-service","Version":11,"Operation":if build {"prepare"} else {"check"},"Root":"probe","Packages":packages,"EntryPoints":[{"Name":"default","ModulePath":"probe","Function":"Main"}]})
-            };
-            let name = format!(
-                "compiler-{entry}-{}",
-                if symbols {
-                    "build-symbols"
-                } else if build {
-                    "build"
-                } else {
-                    "analyze"
-                }
-            );
-            for _ in 0..2 {
-                compiler_request(&mut vm, entry, &request, Duration::from_secs(20));
-            }
-            let start_steps = vm.steps();
-            let allocations = ALLOCATIONS.load(Ordering::Relaxed);
-            let bytes = BYTES.load(Ordering::Relaxed);
-            let started = Instant::now();
-            for _ in 0..5 {
-                let response = compiler_request(&mut vm, entry, &request, Duration::from_secs(20));
-                if symbols {
-                    assert!(!response["SymbolsJSON"].as_str().unwrap().is_empty());
-                }
-                if build {
-                    assert!(if entry == "tools" {
-                        !response["ImageJSON"].as_str().unwrap().is_empty()
-                    } else {
-                        !response["Image"].is_null()
-                    });
-                }
-            }
-            let elapsed = started.elapsed().as_secs_f64();
-            let steps = vm.steps() - start_steps;
-            println!(
-                "{}",
-                json!({"workload":name,"mode":"normal","calls":5,"elapsed_s":elapsed,"steps":steps,"steps_s":steps as f64/elapsed,"allocations":ALLOCATIONS.load(Ordering::Relaxed)-allocations,"allocated_bytes":BYTES.load(Ordering::Relaxed)-bytes})
-            );
-            vm.start_profile(1, 100_000).unwrap();
-            let before = vm.steps();
-            compiler_request(&mut vm, entry, &request, Duration::from_secs(20));
-            print_opcodes(&name, &vm, before);
-            vm.start_profile(0, 0).unwrap();
-        }
-        vm.close().unwrap();
-    }
 }
 
 fn main() {
-    if std::env::var_os("MINIGO_BENCH_COMPILER").is_some()
-        || std::env::var_os("MINIGO_BENCH_COLD").is_some()
-    {
-        #[cfg(feature = "compiler")]
-        {
-            compiler_workloads();
-            if std::env::var_os("MINIGO_BENCH_COLD").is_none()
-                && std::env::var_os("MINIGO_BENCH_IDENTITY").is_none()
-            {
-                compiler_session_workload();
-            }
-            return;
-        }
-        #[cfg(not(feature = "compiler"))]
-        panic!("compiler measurements require --features compiler");
-    }
     let contract: serde_json::Value =
         serde_json::from_str(mini_go::contract_generated::CONTRACT_JSON).unwrap();
     let operation = |name: &str, descriptor, operands| {

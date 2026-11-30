@@ -245,12 +245,14 @@ func (i *Instance) applyRequestedCancellationsLocked() {
 	if foreground == nil {
 		return
 	}
+	outcome := failedRun(context.Canceled)
 	if foreground.program {
 		i.vm.finishRun()
 	} else {
-		i.vm.finishForeground()
+		outcome.backgroundRemaining = i.vm.finishForeground()
 	}
-	foreground.capture(failedRun(context.Canceled))
+	foreground.capture(outcome)
+	i.vm.sweepRetiredRevisions()
 }
 
 func (i *Instance) Close() error {

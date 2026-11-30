@@ -1,6 +1,9 @@
 package cache
 
-import "errors"
+import (
+	"errors"
+	"sync"
+)
 
 // MemoryConfig bounds combined action/output storage. Zero values use defaults.
 type MemoryConfig struct {
@@ -23,7 +26,7 @@ type memoryOrderEntry struct {
 // MemoryBackend is a bounded FIFO store owned by the caller. Clear releases
 // cached data without affecting any Cache's in-flight action locks.
 type MemoryBackend struct {
-	mu        cacheMutex
+	mu        sync.RWMutex
 	actions   map[string]Entry
 	outputs   map[string][]byte
 	config    MemoryConfig

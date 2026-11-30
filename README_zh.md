@@ -47,8 +47,8 @@ Mini-Go 源码使用 `.mgo`，测试文件使用 `_test.mgo`。项目布局、�
 
 ## 嵌入应用
 
-宿主加载可复用的 `Program`，为每份运行状态创建隔离实例。Go 应用可以直接编译源码；Rust 与
-TypeScript 提供各自的运行时和源码工具 API。
+宿主加载可复用的 `Program`，为每份运行状态创建隔离实例。用原生 Go API 编译源码，或运行
+`mini-go build -o program.json hello.mgo` 导出执行镜像。Rust、Node.js 和浏览器加载相同工具链生成的镜像。
 
 | 环境 | 安装 | 接入入口 |
 | --- | --- | --- |

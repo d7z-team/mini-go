@@ -115,7 +115,7 @@ fn direct_call_initializes_zero_sized_and_large_aggregate_locals() {
 
 #[test]
 fn labels_resolve_to_executable_pcs_and_profile_names() {
-    let code = support::micro_code(
+    let mut code = support::micro_code(
         json!([]),
         &[
             ("jump", json!({"label":"second"}), json!({})),
@@ -125,6 +125,7 @@ fn labels_resolve_to_executable_pcs_and_profile_names() {
             ("label", json!({"label":"end"}), json!({})),
         ],
     );
+    code["instructions"][0][3] = json!(3); // The jump charges three logical steps in one dispatch.
     let bytes = support::image(json!({"functions":[{"id":"fn.Main","signature":{},"code":code}]}));
     let program = Arc::new(Program::load(&bytes, LoadLimits::default()).unwrap());
     for profile in [false, true] {
@@ -140,7 +141,7 @@ fn labels_resolve_to_executable_pcs_and_profile_names() {
                 .roots
                 .is_empty()
         );
-        assert_eq!(vm.steps(), 2);
+        assert_eq!(vm.steps(), 4);
         if profile {
             let samples = vm.profile();
             assert_eq!(samples.dropped, 0);

@@ -46,9 +46,7 @@ export async function createBrowserPage(t, routes = {}, browserType = chromium) 
           ? "text/html"
           : name.endsWith(".js")
             ? "text/javascript"
-            : name.endsWith(".wasm")
-              ? "application/wasm"
-              : "application/octet-stream",
+            : "application/octet-stream",
       );
       response.end(source instanceof URL ? await readFile(source) : source);
     } catch (error) {

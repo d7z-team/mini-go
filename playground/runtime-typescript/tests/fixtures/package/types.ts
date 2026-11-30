@@ -6,13 +6,7 @@ import {
   type WorkerProvider,
 } from "@d7z-team/mini-go";
 import { connectRPC, type RPCConnection } from "@d7z-team/mini-go/rpc";
-import {
-  createLanguageService,
-  attachDebugSession,
-  type WorkspaceInput,
-  type SourceTree,
-  type SourcePackages,
-} from "@d7z-team/mini-go/tools";
+import { attachDebugSession } from "@d7z-team/mini-go/tools";
 
 const provider: WorkerProvider = { call: ({ payload }) => ({ payload, consumed: async () => {} }) };
 async function run(image: Uint8Array): Promise<Snapshot> {
@@ -24,18 +18,7 @@ async function run(image: Uint8Array): Promise<Snapshot> {
     await vm.close();
   }
 }
-const workspace: WorkspaceInput = { Root: "sample", Packages: [] };
-async function sources() {
-  const service = await createLanguageService();
-  const trees: SourceTree[] = [{ ModulePath: "app", Files: [] }];
-  try {
-    const result: SourcePackages = await service.sources(trees);
-    return result.Packages;
-  } finally {
-    await service.dispose();
-  }
-}
 async function rpc(url: string): Promise<RPCConnection> {
   return connectRPC(url);
 }
-void [provider, run, workspace, sources, rpc];
+void [provider, run, rpc];

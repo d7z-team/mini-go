@@ -1,8 +1,12 @@
 package runtime
 
 import (
+	"compress/gzip"
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"testing"
 )
 
 func startTestExecution(machine *vm, export string, args ...vmValue) (*Execution, error) {
@@ -35,4 +39,26 @@ func runTestModuleExport(machine *vm, name string, args ...vmValue) (vmResult, e
 		return vmResult{}, err
 	}
 	return execution.result, execution.err
+}
+
+func openExecutionVectors(t *testing.T) *json.Decoder {
+	t.Helper()
+	file, err := os.Open("../testdata/runtime/execution.json.gz")
+	if errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("%v; run make runtime-execution-image", err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = file.Close() })
+	compressed, err := gzip.NewReader(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = compressed.Close() })
+	decoder := json.NewDecoder(compressed)
+	if _, err := decoder.Token(); err != nil {
+		t.Fatal(err)
+	}
+	return decoder
 }

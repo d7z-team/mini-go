@@ -42,7 +42,7 @@ func runTestsContext(environment commandEnvironment, args []string, stdout, stde
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if err := normalizeBuildOptions(&options.build); err != nil {
+	if err := normalizeRPCOptions(&options.build); err != nil {
 		return err
 	}
 	level, err := compiler.ParseOptimizationLevel(optimization)

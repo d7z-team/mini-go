@@ -16,9 +16,7 @@ package minigo
 //go:generate go run ./cmd/mini-go rpc generate -mgo-out stdlib/src/os/os_mrpc_gen.mgo -mgo-package os -go-out stdlib/host/os/binding_gen.go -go-package oshost -go-prefix Os stdlib/host/os/types.mrpc stdlib/host/os/filesystem.mrpc stdlib/host/os/environment.mrpc
 //go:generate go run ./cmd/mini-go rpc generate -go-out rpc/gateway/control_mrpc_gen.go -go-package gateway -go-prefix MiniGoGatewayControl rpc/gateway/control.mrpc
 //go:generate go run ./cmd/mini-go rpc generate -rust-out playground/runtime-rust/src/rpc/control_generated.rs -rust-module crate::rpc::control -rust-runtime crate rpc/gateway/control.mrpc
-//go:generate go run ./cmd/mini-go-dev compiler-core -out compiler/bootstrap/compilerentry/core_gen.go
 //go:generate go run ./cmd/mini-go-dev compiler-identity -out runtime/bytecode/identity.go
-//go:generate go run ./cmd/mini-go-dev tools-schema -out spec/tools.json
 //go:generate go run ./cmd/mini-go-dev rpc-fixtures -root testdata/rpc
 //go:generate go run ./cmd/mini-go-dev rpc-fixtures -root testdata/stdlib-host
 //go:generate go run ./cmd/mini-go-dev contract-spec -out spec/bytecode.json
@@ -32,6 +30,9 @@ package minigo
 //go:generate go run ./cmd/mini-go-dev runtime-stdlib-vectors -out testdata/runtime/stdlib.json.gz
 //go:generate go run ./cmd/mini-go-dev runtime-manifest -root testdata/runtime
 
-//go:generate go run ./cmd/mini-go-dev runtime-blocks -out playground/runtime-rust/examples/blocks playground/runtime-rust/examples/blocks/arithmetic.mgo playground/runtime-rust/examples/blocks/closure.mgo playground/runtime-rust/examples/blocks/stateful.mgo
+//go:generate go run ./cmd/mini-go -C playground/runtime-rust/examples/blocks/arithmetic build -module examples/arithmetic -O 2 -entry default=Main -o ../arithmetic.json .
+//go:generate go run ./cmd/mini-go -C playground/runtime-rust/examples/blocks/closure build -module examples/closure -O 2 -entry default=Main -o ../closure.json .
+//go:generate go run ./cmd/mini-go -C playground/runtime-rust/examples/blocks/stateful build -module examples/stateful -O 2 -entry default=Main -o ../stateful.json .
 
-//go:generate go run ./cmd/mini-go-dev bootstrap -out playground/runtime-rust/assets/compiler.json.gz -gzip
+//go:generate go run ./cmd/mini-go -C testdata/debug/source build -module sample -entry default=Answer -o ../image.json -symbols-out ../symbols.json -sources-out ../sources.json
+//go:generate go run ./cmd/mini-go -C testdata/debug/source build -module sample -entry default=Replacement -o ../replacement.json

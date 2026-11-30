@@ -1,5 +1,3 @@
-//go:build !minigo
-
 package cache
 
 import (

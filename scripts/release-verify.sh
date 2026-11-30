@@ -23,8 +23,6 @@ done
 manifest="$output/release.json"
 test -f "$manifest"
 version=$(node -e 'const value=require(process.argv[1]);process.stdout.write(value.version)' "$manifest")
-expected_runtime_compiler=$(node -e 'const value=require(process.argv[1]);process.stdout.write(value.runtimeCompilerSHA256)' "$manifest")
-expected_typescript_compiler=$(node -e 'const value=require(process.argv[1]);process.stdout.write(value.typescriptCompilerSHA256)' "$manifest")
 expected_npm_integrity=$(node -e 'const value=require(process.argv[1]);process.stdout.write(value.npmIntegrity)' "$manifest")
 runtime_crate="$output/mini-go-$version.crate"
 npm_tarball="$output/d7z-team-mini-go-$version.tgz"
@@ -43,20 +41,12 @@ if grep -Eq '^[^/]+/(tests|target|cmd)/|/go\.mod$|/\.gitignore$' "$output/mini-g
 	echo "mini-go crate contains repository-only files" >&2
 	exit 1
 fi
-if [[ $(grep -c '/assets/compiler\.json\.gz$' "$output/mini-go.files") -ne 1 ]]; then
-	echo "mini-go crate must contain exactly one compiler image" >&2
-	exit 1
-fi
 if ! grep -q '/LICENSE-Go$' "$output/mini-go.files"; then
 	echo "mini-go crate is missing the Go license" >&2
 	exit 1
 fi
 if grep -Eq '/(tests|target|node_modules|src)/' "$output/npm.files"; then
 	echo "npm tarball contains development files" >&2
-	exit 1
-fi
-if [[ $(grep -c '^package/dist/assets/mini-go-compiler\.wasm$' "$output/npm.files") -ne 1 ]]; then
-	echo "npm tarball is missing its Go compiler assets" >&2
 	exit 1
 fi
 if ! grep -q '^package/LICENSE-Go$' "$output/npm.files"; then
@@ -73,13 +63,6 @@ tar -xf "$npm_tarball" -C "$temporary/npm"
 node -e 'const value=require(process.argv[1]);if(value.version!==process.argv[2])process.exit(1)' \
 	"$temporary/npm/package/package.json" "$version"
 runtime="$temporary/mini-go-$version"
-runtime_compiler=$(sha256sum "$runtime/assets/compiler.json.gz" | cut -d ' ' -f 1)
-typescript_compiler=$(sha256sum "$temporary/npm/package/dist/assets/mini-go-compiler.wasm" | cut -d ' ' -f 1)
-if [[ "$runtime_compiler" != "$expected_runtime_compiler" || "$typescript_compiler" != "$expected_typescript_compiler" ]]; then
-	echo "distributed compiler artifacts do not match the release manifest" >&2
-	exit 1
-fi
-
 consumer="$temporary/consumer"
 mkdir "$consumer"
 cat >"$consumer/Cargo.toml" <<EOF
@@ -89,47 +72,27 @@ version = "0.0.0"
 edition = "2024"
 
 [dependencies]
-mini-go = { path = "$runtime", features = ["rpc-gateway", "stdlib-host", "language-server"] }
-serde_json = "1"
-tokio = { version = "1", features = ["macros", "rt"] }
+mini-go = { path = "$runtime", features = ["rpc-gateway", "stdlib-host", "dap-stdio"] }
 EOF
 mkdir "$consumer/src"
 cat >"$consumer/src/main.rs" <<'EOF'
-use mini_go::ffi::Cancellation;
-use mini_go::{LanguageService, CompilerSession};
-use serde_json::json;
+use mini_go::{ffi::Cancellation, InstanceOptions, LoadOptions, Program};
+use std::sync::Arc;
 
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let image = std::fs::read(std::env::args().nth(1).ok_or("missing image path")?)?;
+    let program = Arc::new(Program::load(&image, LoadOptions::default())?);
+    let instance = program.instantiate(InstanceOptions::default())?;
     let cancel = Cancellation::default();
-    let mut language = LanguageService {
-        session: CompilerSession::bundled().await?,
-    };
-    language
-        .open(
-            json!({
-                "Root": "probe",
-                "Packages": [{
-                    "Namespace": "module:probe",
-                    "PackagePath": "",
-                    "ModulePath": "probe",
-                    "Files": [{"Path": "main.mgo", "Text": "package main\nfunc main() {}\n"}]
-                }]
-            }),
-            &cancel,
-        )
-        .await?;
-    let analysis = language.analyze(&cancel).await?;
-    if analysis["Diagnostics"].as_array().is_some_and(|items| !items.is_empty()) {
-        return Err(format!("release compiler diagnostics: {analysis}").into());
-    }
-    language.close().await?;
+    let result = instance.start("default", &[])?.wait(&cancel);
+    instance.shutdown(&cancel)?;
+    assert_eq!(result?.roots[0].integer()?, 42);
     Ok(())
 }
 EOF
 consumer_target=${CARGO_TARGET_DIR:-"$output/cargo-target"}
 CARGO_TARGET_DIR="$consumer_target" cargo generate-lockfile --manifest-path "$consumer/Cargo.toml"
-CARGO_TARGET_DIR="$consumer_target" cargo run --release --manifest-path "$consumer/Cargo.toml" --locked
+CARGO_TARGET_DIR="$consumer_target" cargo run --release --manifest-path "$consumer/Cargo.toml" --locked -- "$source_root/testdata/debug/image.json"
 
 make -C "$source_root" _rpc-go-peer
 MINIGO_PACKAGE_TARBALL="$npm_tarball" \

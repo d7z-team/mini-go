@@ -3,7 +3,7 @@
 本文件适用于整个仓库。修改子目录前检查是否有更近的 `AGENTS.md`，其局部规则优先；
 用户在当前任务中的明确要求优先于仓库约定。
 
-项目由 Go 编译器与运行时、Rust 原生执行后端、TypeScript VM/SDK 和 Go compiler WASM 组成。
+项目由 Go 编译器与运行时、Rust 原生执行后端和 TypeScript VM/SDK 组成。
 按任务阅读相关资料，不必预先遍历全部文档：
 
 | 任务 | 入口 |
@@ -32,9 +32,8 @@
 - Rust 核对 Cargo feature 与目标平台，区分根路径的共享 `Instance` 和 `instance::Instance` 底层 VM。
   同步 VM 工作交给有界执行器，异步任务明确传递取消并等待清理；库错误沿用现有 Result/error 类型。
 - TypeScript 共用 runtime 包管理 VM、RPC Endpoint、Worker 通信与生命周期，browser/node 入口只适配平台；
-  Compiler Worker 运行 Go compiler WASM，会话队列、恢复和升级语义归 TypeScript。
-  对外二进制输入保持调用方所有权，保留 BigInt 和图快照语义。公开 ESM 入口、Worker 和 compiler
-  WASM 由 Vite 构建，修改源码后重新构建分发产物。
+  对外二进制输入保持调用方所有权，保留 BigInt 和图快照语义。公开 ESM 入口与 Worker
+  由 Vite 构建，修改源码后重新构建分发产物。
 
 ## 架构与派生物
 
@@ -44,11 +43,11 @@
 - 类型语义使用 `compiler/types` 结构化模型；canonical text 仅在 source、bytecode、RPC 和 display 边界解析。
 - runtime 的宿主调用只依赖 `ffi.Bridge`，RPC 通过 FFI 与生成源码扩展；compiler/runtime 不导入 RPC/MRPC 实现。
   根 `stdlib` 只拥有源码与能力声明，`stdlib/host` 拥有 provider；依赖边界遵循 `scripts/check-boundaries.sh`。
-- 正常源码输入为 `.mgo`，测试为 `_test.mgo`；bootstrap 的 Go 输入经专用适配器映射，保留原始诊断与符号路径。
+- 正常源码输入为 `.mgo`，测试为 `_test.mgo`。
   `.mrpc` 是独立生成输入，其生成的 `.mgo` 按普通源码处理。
 - 模块由宿主 API 声明逻辑导入前缀和源码集合；应用与库共用 workspace 源码规则，依赖按 import 解析。
 - 源码是分发边界；字节码和缓存属于当前工具链派生物。改变 schema/envelope 时同步更新所属 version/domain 与生成结果。
-- 变更编译流程时同时检查 cache identity、优化级别、独立调试符号、LSP/DAP 和自举；请求 context 与宿主对象保持瞬态。
+- 变更编译流程时同时检查 cache identity、优化级别、独立调试符号、LSP/DAP 和跨端镜像加载；请求 context 与宿主对象保持瞬态。
 
 ## 状态与生命周期
 
@@ -60,7 +59,7 @@
 ## 标准库与生成
 
 - 标准库纯逻辑使用 `.mgo`，宿主能力通过 provider 注入。移植源码保留版权和许可证，注释描述实际支持的行为。
-- generated binding、bootstrap bundle、identity 和 spec 从源码、schema 或 generator 更新，不直接修补派生文件。
+- generated binding、identity 和 spec 从源码、schema 或 generator 更新，不直接修补派生文件。
   生成入口由根 `generate.go` 声明，通过 `go generate .` 或 `make generate` 执行；文档由 `make doc` 单独生成。
 
 ## 测试规范
@@ -88,7 +87,7 @@
 ## 验证范围
 
 先跑目标测试，再按改动影响扩大范围；必须完成[开发指南的验证矩阵](DEVELOPMENT.md#日常工作流)
-中对应范围的检查。Rust 编译会话测试使用 release 模式，遵循现有请求期限。
+中对应范围的检查。Rust 运行时测试使用仓库指定的 Cargo profile。
 仅修改手写文档时检查链接、命令和示例；新增示例可在 `/tmp` 编译运行，不运行仓库生成或全量测试。
 生成或构建结束后再启动消费对应产物的测试；性能采样和严格超时测试避免与重型构建争用资源。
 失败先确认代码、产物版本和运行条件，修复或复验应保留证据，不通过放宽期限、预算或断言掩盖问题。

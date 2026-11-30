@@ -193,6 +193,50 @@ func TestExecutorShutdownClosesAttachedInstancesAndRejectsNewOnes(t *testing.T) 
 	}
 }
 
+func TestForegroundCompletionWakesRemainingScopeTasks(t *testing.T) {
+	executor, err := NewExecutor(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = executor.Shutdown(context.Background()) })
+	program := patchTestProgram(t, publicParallelArtifact(), "foreground-handoff")
+	instance, err := program.Instantiate(t.Context(), InstanceOptions{Executor: executor, Parallelism: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	execution, err := instance.Start("run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var outcome runOutcome
+	for {
+		outcome = instance.driveTasks(t.Context(), defaultPollQuantum, true)
+		if outcome.state != ExecutionRunning {
+			break
+		}
+	}
+	stats, err := execution.ScopeStats(t.Context())
+	if outcome.state != ExecutionCompleted || err != nil || stats.Done || stats.Tasks == 0 {
+		t.Fatalf("before handoff: outcome=%s scope=%+v err=%v", outcome.state, stats, err)
+	}
+
+	// Let the single worker consume any earlier notification while the host
+	// still owns the foreground handle, then publish the entry result.
+	drained := make(chan struct{})
+	executor.pool.job(func() bool {
+		close(drained)
+		return false
+	}).wake()
+	<-drained
+	execution.capture(outcome)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if stats, err := execution.WaitScope(ctx); err != nil || !stats.Done || stats.Tasks != 0 {
+		t.Fatalf("after handoff: scope=%+v err=%v", stats, err)
+	}
+}
+
 func TestExecutorAdvancesMultipleInstancesAcrossWorkerAndParallelismSettings(t *testing.T) {
 	for _, workers := range []int{1, 4} {
 		for _, parallelism := range []int{1, 4} {

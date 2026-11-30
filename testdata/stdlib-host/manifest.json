@@ -8,11 +8,11 @@
   },
   "files": {
     "images/call.json.gz": {
-      "sha256": "e68a714d49f30266492ab064ca16bc5f97890f2c50f6958bd47a3209d2939d5d",
+      "sha256": "aa94e8bba7e9bb4c4ee45082f9ccf5a1ed105ff1a820ec98945042670d60c6b2",
       "kind": "image",
       "source": "source/call",
       "oracle": "independent Go and Rust execution",
-      "compiler_id": "a2ba370a973fe2bbf4dac7adb988bc81140d950984386268435c4023a24ce4b0"
+      "compiler_id": "5e67991b27dc50269f4a6f26deb867c3ae0df9ae77ccea41b74efdf7127d0caa"
     },
     "scenarios.json": {
       "sha256": "b5caeceaf7a7b09315e1f498ae36347199479068360335c20b01d20f117384fd",
@@ -93,7 +93,7 @@
     "stdlib/src/encoding/pem/pem.mgo": "65c89c6b3d92f7fd13c4f4919d6261b7a9587276fbcc388109b47419b3de35a5",
     "stdlib/src/encoding/pem/pem_test.mgo": "211ee8bd6065e78c2a1755ed9cfa6ccf0290d5e3e63ac0dc8c18e0efd550ee4e",
     "stdlib/src/encoding/xml/marshal.mgo": "cdbc0769279da75a3144fa4fb91860dd66df792834fae11d057a5719122c68ad",
-    "stdlib/src/encoding/xml/read.mgo": "6bc606577519d82021d015e0d441a519eec2c5a9d22a1d08ceb0965c82abd300",
+    "stdlib/src/encoding/xml/read.mgo": "2aa3a74a0d41df9d8400fe5a2d5b6273ba8ef4446bf64bd848f2713330021894",
     "stdlib/src/encoding/xml/typeinfo.mgo": "2e06d4edcf41b388d9fb9182b533fba076217c24ed70b0664ad79a0a0b3b15a3",
     "stdlib/src/encoding/xml/xml.mgo": "8cbed8935e431938302e458024a7fb9504c42c2cca87ca0c6f213b7abb9514f3",
     "stdlib/src/encoding/xml/xml_test.mgo": "30f93eace157e407c8f7689ad42df0d24663a6020ead7eb05af4e09565738432",

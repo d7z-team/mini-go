@@ -8,12 +8,12 @@ rust_core=playground/runtime-rust/src
 core_paths=()
 while IFS= read -r path; do
 	case "$path" in
-	*/compiler.rs | */compiler/* | */dap.rs | */language.rs | */language/* | */lsp.rs | */rpc/* | */server.rs | */server/* | */stdlib_host/* | */transport.rs | */transport/* | */lib.rs) continue ;;
+	*/dap.rs | */rpc/* | */server.rs | */server/* | */stdlib_host/* | */transport.rs | */transport/* | */lib.rs) continue ;;
 	esac
 	core_paths+=("$path")
 done < <(find "$rust_core" -type f -name '*.rs' -print | sort)
-if rg -n '(crate|super)::(rpc|stdlib_host|compiler|language|lsp|dap|server|transport)\b|\b(tokio|futures_util|tokio_rustls|tokio_tungstenite)::' "${core_paths[@]}" --glob '*.rs'; then
-	printf 'the Rust VM core imports compiler, debug, RPC or asynchronous transport code\n' >&2
+if rg -n '(crate|super)::(rpc|stdlib_host|dap|server|transport)\b|\b(tokio|futures_util|tokio_rustls|tokio_tungstenite)::' "${core_paths[@]}" --glob '*.rs'; then
+	printf 'the Rust VM core imports debug, RPC or asynchronous transport code\n' >&2
 	exit 1
 fi
 

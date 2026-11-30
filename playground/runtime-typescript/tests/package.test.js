@@ -1,7 +1,6 @@
 import { test } from "vitest";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -74,15 +73,14 @@ test(
       ],
       { cwd: directory, signal: t.signal },
     );
-    const installed = path.join(directory, "node_modules/@d7z-team/mini-go");
-    const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
-    assert.equal(
-      hash(await readFile(path.join(installed, "dist/assets/mini-go-compiler.wasm"))),
-      hash(await readFile(path.join(packageRoot, ".build/compiler/mini-go-compiler.wasm"))),
-      "bundling must preserve compiler WASM bytes",
-    );
     await mkdir(path.join(directory, "public"));
-    // This external process must terminate with no live Worker or timer after compiling and running.
+    for (const name of ["image", "replacement", "symbols", "sources", "breakpoint"]) {
+      await cp(
+        path.resolve(packageRoot, "../../testdata/debug", name + ".json"),
+        path.join(directory, "public", name + ".json"),
+      );
+    }
+    // An installed consumer must release its runtime workers and exit.
     await exec(process.execPath, ["node.mjs"], {
       cwd: directory,
       timeout: 300_000,
@@ -151,13 +149,11 @@ test(
         if (!filename.startsWith(directory + path.sep)) throw new Error("invalid path");
         response.setHeader(
           "Content-Type",
-          filename.endsWith(".wasm")
-            ? "application/wasm"
-            : filename.endsWith(".js") || filename.endsWith(".mjs")
-              ? "text/javascript"
-              : filename.endsWith(".html")
-                ? "text/html"
-                : "application/octet-stream",
+          filename.endsWith(".js") || filename.endsWith(".mjs")
+            ? "text/javascript"
+            : filename.endsWith(".html")
+              ? "text/html"
+              : "application/octet-stream",
         );
         response.end(await readFile(filename));
       } catch (error) {
@@ -167,7 +163,7 @@ test(
     });
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     const base = `http://127.0.0.1:${server.address().port}/nested/`;
-    assert.equal(await visit(`${base}plain.html`), "41");
+    assert.equal(await visit(`${base}plain.html`), "42");
 
     dev = await createServer({
       configFile: false,
@@ -176,7 +172,7 @@ test(
       server: { host: "127.0.0.1", port: 0, proxy: { "/rpc": { target: address, ws: true } } },
     });
     await dev.listen();
-    const expected = { before: "41", after: "43", generation: "2", rpc: "42" };
+    const expected = { before: "42", after: "43", generation: "2", rpc: "42" };
     assert.deepEqual(await visit(dev.resolvedUrls.local[0]), expected);
     await dev.close();
     dev = undefined;

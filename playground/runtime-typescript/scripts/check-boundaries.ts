@@ -32,13 +32,11 @@ for (const filename of files) {
         : undefined;
     if (!module) continue;
     const target = module;
-    if (module === "#platform" && !["index.ts", "tools.ts", "rpc/index.ts"].includes(relative))
+    if (module === "#platform" && !["index.ts", "rpc/index.ts"].includes(relative))
       violations.push(`${relative}: only public entries may import the platform alias`);
     const forbidden =
-      (relative.startsWith("vm/") &&
-        /^(\.\.\/(runtime|rpc|compiler|platform))(\/|$)/.test(target)) ||
-      (relative.startsWith("rpc/") && /^(\.\.\/(vm|compiler))(\/|$)/.test(target)) ||
-      (relative.startsWith("compiler/") && /^(\.\.\/(vm|runtime|rpc))(\/|$)/.test(target));
+      (relative.startsWith("vm/") && /^(\.\.\/(runtime|rpc|platform))(\/|$)/.test(target)) ||
+      (relative.startsWith("rpc/") && target.startsWith("../vm/"));
     if (forbidden) violations.push(`${relative}: forbidden import ${module}`);
     if (
       module.startsWith("node:") &&
@@ -53,14 +51,11 @@ for (const filename of files) {
       violations.push(`${relative}: browser source imports ${module}`);
     if (/\/worker\.(browser|node)\.ts$/.test(relative)) {
       const domain = relative.split("/")[0];
-      const generatedCompilerAsset =
-        domain === "compiler" && target.startsWith("../../.build/compiler");
       const hostPlatformImport = /^\.\.\/platform\/(browser|node)$/.test(target);
       if (
         target.startsWith("../") &&
         !/^\.\.\/platform\/port\.(browser|node)$/.test(target) &&
         !target.startsWith(`../${domain}/`) &&
-        !generatedCompilerAsset &&
         !hostPlatformImport
       )
         violations.push(`${relative}: worker imports outside ${domain} and platform: ${module}`);

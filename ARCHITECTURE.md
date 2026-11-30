@@ -12,8 +12,8 @@
 | `compiler/language`、`compiler/service` | 工作区、增量分析、语言查询和构建会话 |
 | `runtime/bytecode/` | 字节码模型、执行镜像、调试符号和加载校验 |
 | `runtime/` | Go VM、调度、资源限制、调试和热更新 |
-| `playground/runtime-rust/` | Rust 原生 VM、源码工具、DAP 和 RPC |
-| `playground/runtime-typescript/` | Browser/Node VM、Worker API、RPC 和 Go compiler WASM |
+| `playground/runtime-rust/` | Rust 原生 VM、DAP 和 RPC |
+| `playground/runtime-typescript/` | Browser/Node VM、Worker API、调试和 RPC |
 | `ffi/` | VM 与宿主之间的调用、会话和异步完成事件 |
 | `rpc/`、`rpc/router/`、`rpc/gateway/` | binding 与 resource、路由、服务发布和传输 |
 | `stdlib/`、`stdlib/host/` | 标准库源码与能力声明；可选 Go 宿主实现 |
@@ -35,8 +35,7 @@ FFI 和生成源码扩展；compiler 与 runtime 不依赖 RPC 实现。命令�
 可复用逻辑留在所属 library 包。这些依赖方向由
 [check-boundaries.sh](scripts/check-boundaries.sh) 检查。
 
-TypeScript 的 VM、compiler 和 RPC 共用 runtime 包，Browser/Node 入口只适配平台。VM 与 Go compiler
-WASM 分别运行在独立 Worker 中，调用方通过公开入口管理其生命周期。
+TypeScript 的 VM 和 RPC 分别使用独立的 Worker。Browser/Node 入口适配平台，调用方通过公开 API 管理实例与连接的生命周期。
 
 ## 编译与分发
 
@@ -54,9 +53,9 @@ WASM 分别运行在独立 Worker 中，调用方通过公开入口管理其生�
 类型语义使用 `compiler/types` 的结构化模型；canonical text 只在源码、字节码、RPC 和展示边界解析。
 
 各 runtime 在发布 `Program` 前完整校验镜像，并准备不可变的执行元数据。加载失败不会暴露部分结果；
-调试符号具有独立身份，必须与执行镜像匹配。
+调试符号具有独立身份，必须与执行镜像匹配。Rust loader、符号校验和 intrinsic 调用校验直接使用 Go 契约生成的身份常量、指令枚举和参数及返回值数量。
 
-源码、资源和 `.mrpc` 声明是分发边界。执行镜像、生成 binding、缓存、工具链契约和 bootstrap bundle
+源码、资源和 `.mrpc` 声明是分发边界。执行镜像、生成 binding、缓存与工具链契约
 属于当前工具链的派生物，更新方式见[生成与派生物](DEVELOPMENT.md#生成与派生物)。
 
 ### 缓存
@@ -88,7 +87,7 @@ guest 限额覆盖逻辑工作量和受管存储，resident 限额覆盖 VM 为�
 口径见[缓存与性能](DEVELOPMENT.md#缓存与性能)。
 
 入口结果和 scope 结束是两个事件：入口返回后，其派生 task 仍可能继续运行；main 返回会终止实例中的其余
-任务。取消和预算属于 scope，未恢复的后台 panic 会使实例失败。
+任务。Go 实例发布入口终态并释放前台执行句柄后，会唤醒执行器继续推进剩余 scope。取消和预算属于 scope，未恢复的后台 panic 会使实例失败。
 
 关闭 Instance 会停止接纳工作、取消活动 scope，并等待 task、timer 和 FFI Session 收敛。取消一次关闭等待
 不会撤销已经开始的清理。共享 Host、Executor、连接和 backend 应在使用它们的实例完成清理后由创建者关闭。
@@ -98,13 +97,9 @@ FFI 回调应快速返回。阻塞工作交给宿主执行器，完成结果再�
 
 ## 语言服务与调试
 
-Go LSP 直接使用 compiler 语言核心。Rust `compiler` feature 在 Rust VM 中运行编译会话；TypeScript
-`tools` 在独立 Worker 中运行 Go compiler WASM。它们共用工具协议和 compiler 输出契约，并各自管理排队、
-期限、恢复和升级。
-
-会话只恢复宿主已确认的输入，成功分析后才发布新 snapshot；取消、失败或升级准备失败保留当前状态。
-调试符号属于代码 revision，恢复执行后旧的 frame 和变量引用失效。协议维护入口见
-[协议维护](DEVELOPMENT.md#协议维护)。
+原生 Go 负责源码工作区、语义查询、LSP 和从源码启动 DAP。Go CLI、Go 嵌入 API 和调试器共用编译流程。
+Rust DAP 和 TypeScript 调试会话加载 Go 构建的执行镜像，使用独立符号绑定断点，通过源码映射展示同一版本的文本。
+符号的 `program_hash` 必须匹配镜像。恢复执行后，旧的 frame 和变量引用失效。
 
 ## 热更新
 

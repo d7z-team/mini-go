@@ -3,6 +3,7 @@ package main
 type Small int8
 func Bound[T ~int8 | ~int16]() T { return 127 }
 const Large = 1 << 100
+const Mask = Large | 42
 const Rounded = float32(16777217)
 const Difference = Rounded - 16777216
 const Typed float32 = 0.1
@@ -13,6 +14,7 @@ func Main() int {
 	var value any = Large >> 100
 	if value.(int) != 1 || Difference != 0 || real(Z) != 16777216 || imag(Z) != 2 { return -1 }
 	if Fraction != 0 || float64(Typed) == 0.1 { return -2 }
+	if Mask & 255 != 42 || Mask ^ Large != 42 || Mask &^ Large != 42 { return -3 }
 	var small Small = -128
 	return int(Bound[int16]()) - int(small)
 }

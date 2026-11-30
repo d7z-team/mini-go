@@ -101,12 +101,12 @@ func TestCommandCleanupKeepsOneIndependentDeadline(t *testing.T) {
 
 func TestRunBudgetOptions(t *testing.T) {
 	for _, value := range []string{"0", "-1", "9223372036854775807"} {
-		options, _, err := parseBuildOptions("mini-go run", []string{"-max-steps", value, "-shutdown-timeout", "2s"}, io.Discard, true, true)
+		options, _, err := parseBuildOptions("run", []string{"-max-steps", value, "-shutdown-timeout", "2s"}, io.Discard)
 		if err != nil || options.shutdownTimeout != 2*time.Second {
 			t.Fatal(options, err)
 		}
 	}
-	if _, _, err := parseBuildOptions("mini-go run", []string{"-max-steps", "-2"}, io.Discard, true, true); err == nil {
+	if _, _, err := parseBuildOptions("run", []string{"-max-steps", "-2"}, io.Discard); err == nil {
 		t.Fatal("invalid budget accepted")
 	}
 	ctx, cancel := context.WithCancel(t.Context())

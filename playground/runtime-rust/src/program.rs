@@ -563,21 +563,6 @@ impl Program {
     }
 
     pub fn prepare(decoded: DecodedImage) -> Result<Self, RuntimeError> {
-        let manifest: serde_json::Value = serde_json::from_str(wire::CONTRACT_JSON)?;
-        let intrinsic_contracts: HashMap<_, _> = manifest["intrinsics"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|descriptor| {
-                (
-                    descriptor["ID"].as_str().unwrap(),
-                    (
-                        descriptor["ArgCount"].as_i64().unwrap(),
-                        descriptor["ResultCount"].as_i64().unwrap(),
-                    ),
-                )
-            })
-            .collect();
         let mut functions = BTreeMap::new();
         let mut prepared_constants = BTreeMap::new();
         let mut constant_data = Vec::new();
@@ -995,10 +980,12 @@ impl Program {
                                     },
                                 )
                         }
-                        Instruction::CallIntrinsic(value) => {
-                            intrinsic_contracts.get(value.id.as_str())
-                                == Some(&(value.arg_count, value.result_count))
-                        }
+                        Instruction::CallIntrinsic(value) => wire::Intrinsic::from_id(&value.id)
+                            .is_some_and(|intrinsic| {
+                                let (args, results) = intrinsic.arity();
+                                value.arg_count == args as i64
+                                    && value.result_count == results as i64
+                            }),
                         _ => true,
                     };
                     if !valid {

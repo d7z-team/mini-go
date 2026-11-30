@@ -11,9 +11,7 @@
 | [runtime](runtime/) | 执行源码、bytecode 输入、步数、内存状态、wire 和多后端镜像 |
 | [rpc](rpc/) | MRPC schema、wire golden、场景、服务源码、生成绑定和 VM 镜像 |
 | [stdlib-host](stdlib-host/) | 宿主标准库场景与 Go/Rust 对照镜像 |
-| [language](language/) | 工作区、语言查询和 compiler 工作负载 |
-| [workspace/sources.json](workspace/sources.json) | 源码树、包身份、URI、资源和来源冲突 |
-| [debug](debug/) | 源码断点和停止原因 |
+| [debug](debug/) | 原生 Go 构建的镜像、符号、源码映射、补丁及共享断点预期 |
 
 ## 事实源与派生物
 

@@ -1,10 +1,8 @@
 package runtime
 
 import (
-	"compress/gzip"
 	"encoding/json"
 	"errors"
-	"os"
 	"sync"
 	"testing"
 
@@ -57,20 +55,7 @@ func TestPreparedLayoutCarriesAggregateChildrenIntoExecutionPlan(t *testing.T) {
 }
 
 func TestPreparedLayoutSharedProgramRunsAcrossInstanceClose(t *testing.T) {
-	file, err := os.Open("../testdata/runtime/execution.json.gz")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer file.Close()
-	compressed, err := gzip.NewReader(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer compressed.Close()
-	decoder := json.NewDecoder(compressed)
-	if _, err := decoder.Token(); err != nil {
-		t.Fatal(err)
-	}
+	decoder := openExecutionVectors(t)
 	var image ir.ExecutionImage
 	for decoder.More() {
 		var vector struct {

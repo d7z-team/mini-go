@@ -13,6 +13,19 @@ for (const browserName of (process.env.MINIGO_BROWSERS ?? "chromium,firefox").sp
   const browserType = { chromium, firefox }[browserName];
   if (!browserType) throw new Error(`unsupported test browser ${browserName}`);
 
+  test(`${browserName}: attach a debugger to a Go-built image`, async (t) => {
+    const routes = {
+      "/": '<!doctype html><script type="module" src="/scenario.js"></script>',
+      "/scenario.js": new URL("./support/debug-browser.js", import.meta.url),
+      "/debug.js": new URL("./fixtures/package/debug.mjs", import.meta.url),
+    };
+    for (const name of ["image", "symbols", "sources", "breakpoint"]) {
+      routes["/" + name] = new URL(`../../../testdata/debug/${name}.json`, import.meta.url);
+    }
+    const page = await createBrowserPage(t, routes, browserType);
+    expect(await readBrowserScenario(page)).toBe(true);
+  });
+
   test(
     `${browserName}: TypeScript worker executes, patches and closes`,
     { timeout: 90_000 },

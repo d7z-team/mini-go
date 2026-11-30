@@ -23,6 +23,9 @@ type preparedAtomicFile struct {
 }
 
 func writeFileAtomically(path string, data []byte, mode fs.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
 	name, err := prepareAtomicFile(atomicFile{path: path, data: data, mode: mode})
 	if err != nil {
 		return err
@@ -32,11 +35,7 @@ func writeFileAtomically(path string, data []byte, mode fs.FileMode) error {
 }
 
 func prepareAtomicFile(file atomicFile) (name string, err error) {
-	directory := filepath.Dir(file.path)
-	if err := os.MkdirAll(directory, 0o755); err != nil {
-		return "", err
-	}
-	temporary, err := os.CreateTemp(directory, ".mini-go-write-*.tmp")
+	temporary, err := os.CreateTemp(filepath.Dir(file.path), ".mini-go-write-*.tmp")
 	if err != nil {
 		return "", err
 	}
@@ -69,19 +68,36 @@ func writeFilesAtomically(files []atomicFile) error {
 			}
 		}
 	}()
-	for _, file := range files {
-		file.path = filepath.Clean(file.path)
+	for index, file := range files {
+		dir, err := filepath.Abs(filepath.Dir(file.path))
+		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+		dir, err = filepath.EvalSymlinks(dir)
+		if err != nil {
+			return err
+		}
+		file.path = filepath.Join(dir, filepath.Base(file.path))
 		if _, duplicate := seen[file.path]; duplicate {
 			return fmt.Errorf("duplicate output path %q", file.path)
 		}
 		seen[file.path] = struct{}{}
 		item := preparedAtomicFile{atomicFile: file}
-		if info, err := os.Stat(file.path); err == nil {
+		if info, err := os.Lstat(file.path); err == nil {
+			if !info.Mode().IsRegular() {
+				return fmt.Errorf("output %q is not a regular file", file.path)
+			}
 			item.existed = true
 			item.oldMode = info.Mode().Perm()
-			item.oldData, err = os.ReadFile(file.path)
-			if err != nil {
-				return err
+			// Only a later rename can require restoration of this file.
+			if index+1 < len(files) {
+				item.oldData, err = os.ReadFile(file.path)
+				if err != nil {
+					return err
+				}
 			}
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return err
@@ -98,11 +114,10 @@ func writeFilesAtomically(files []atomicFile) error {
 
 // commitAtomicFiles restores already replaced destinations if a later rename fails.
 func commitAtomicFiles(prepared []preparedAtomicFile) error {
-	committed := 0
 	for index := range prepared {
 		if err := os.Rename(prepared[index].temporary, prepared[index].path); err != nil {
 			var rollbackErr error
-			for rollback := committed - 1; rollback >= 0; rollback-- {
+			for rollback := index - 1; rollback >= 0; rollback-- {
 				old := prepared[rollback]
 				if old.existed {
 					rollbackErr = errors.Join(rollbackErr, writeFileAtomically(old.path, old.oldData, old.oldMode))
@@ -113,7 +128,6 @@ func commitAtomicFiles(prepared []preparedAtomicFile) error {
 			return errors.Join(err, rollbackErr)
 		}
 		prepared[index].temporary = ""
-		committed++
 	}
 	return nil
 }

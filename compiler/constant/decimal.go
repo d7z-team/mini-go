@@ -1,6 +1,7 @@
 package constant
 
 import (
+	"math/big"
 	"strconv"
 	"strings"
 )
@@ -548,81 +549,20 @@ func BitwiseSignedDecimal(operator, left, right string) (string, bool) {
 	if !leftOK || !rightOK {
 		return "", false
 	}
-	leftMagnitude := unsignedDecimalBits(strings.TrimPrefix(left, "-"))
-	rightMagnitude := unsignedDecimalBits(strings.TrimPrefix(right, "-"))
-	width := len(leftMagnitude)
-	if len(rightMagnitude) > width {
-		width = len(rightMagnitude)
+	var x, y big.Int
+	x.SetString(left, 10)
+	y.SetString(right, 10)
+	switch operator {
+	case "&":
+		x.And(&x, &y)
+	case "|":
+		x.Or(&x, &y)
+	case "^":
+		x.Xor(&x, &y)
+	case "&^":
+		x.AndNot(&x, &y)
+	default:
+		return "", false
 	}
-	width += 2
-	leftBits := signedDecimalBits(left, width)
-	rightBits := signedDecimalBits(right, width)
-	out := make([]byte, width)
-	for i := 0; i < width; i++ {
-		switch operator {
-		case "&":
-			out[i] = leftBits[i] & rightBits[i]
-		case "|":
-			out[i] = leftBits[i] | rightBits[i]
-		case "^":
-			out[i] = leftBits[i] ^ rightBits[i]
-		case "&^":
-			out[i] = leftBits[i] & (rightBits[i] ^ 1)
-		default:
-			return "", false
-		}
-	}
-	if out[width-1] == 0 {
-		return unsignedBitsDecimal(out), true
-	}
-	twosComplementBits(out)
-	magnitude := unsignedBitsDecimal(out)
-	if magnitude == "0" {
-		return "0", true
-	}
-	return "-" + magnitude, true
-}
-
-func signedDecimalBits(value string, width int) []byte {
-	negative := strings.HasPrefix(value, "-")
-	magnitude := unsignedDecimalBits(strings.TrimPrefix(value, "-"))
-	out := make([]byte, width)
-	copy(out, magnitude)
-	if negative {
-		twosComplementBits(out)
-	}
-	return out
-}
-
-func twosComplementBits(bits []byte) {
-	for i := range bits {
-		bits[i] ^= 1
-	}
-	carry := byte(1)
-	for i := 0; i < len(bits) && carry != 0; i++ {
-		sum := bits[i] + carry
-		bits[i] = sum & 1
-		carry = sum >> 1
-	}
-}
-
-func unsignedDecimalBits(text string) []byte {
-	text, _ = normalizeUnsignedDecimal(text)
-	var out []byte
-	for text != "0" {
-		out = append(out, (text[len(text)-1]-'0')%2)
-		text = HalveUnsignedDecimal(text)
-	}
-	return out
-}
-
-func unsignedBitsDecimal(bits []byte) string {
-	out := "0"
-	for i := len(bits) - 1; i >= 0; i-- {
-		out = AddUnsignedDecimal(out, out)
-		if bits[i] != 0 {
-			out = AddUnsignedDecimal(out, "1")
-		}
-	}
-	return out
+	return x.String(), true
 }

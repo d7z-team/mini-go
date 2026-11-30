@@ -3,6 +3,7 @@ package cache
 import (
 	"context"
 	"errors"
+	"sync"
 )
 
 type actionFlight struct {
@@ -11,7 +12,7 @@ type actionFlight struct {
 }
 
 type actionLocks struct {
-	mu      cacheMutex
+	mu      sync.Mutex
 	flights map[string]*actionFlight
 }
 

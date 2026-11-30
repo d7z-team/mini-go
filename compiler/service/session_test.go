@@ -87,3 +87,62 @@ func TestSessionOwnsTargetConfiguration(t *testing.T) {
 		t.Fatal("build result exposed session target")
 	}
 }
+
+func TestBuildMapsSelectedSourceFromRequestedRevision(t *testing.T) {
+	const entrySource = "package app\nimport \"app/lib\"\nfunc Answer() int { return lib.Value() }\n"
+	const dependencySource = "package lib\nfunc Value() int { return 42 }\n"
+	base, err := workspace.NewTreeSourceSet("app", []workspace.TreeFile{
+		{Path: "main.mgo", Text: entrySource},
+		{Path: "lib/value.mgo", Text: dependencySource},
+		{Path: "other.mgo", Text: "//go:build disabled\n\npackage app\nfunc Answer() int { return 0 }\n"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	uriFor := func(module, file string) language.DocumentURI {
+		return language.DocumentURI("file:///workspace/" + module + "/" + file)
+	}
+	session, err := New(t.Context(), language.Config{Root: "app", Sources: base, URI: uriFor})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(session.Close)
+	options := BuildOptions{Revision: "1", Symbols: true, EntryPoints: []compiler.EntryPoint{
+		{Name: "default", ModulePath: "app", Function: "Answer"},
+	}}
+	identity := language.DocumentIdentity{URI: uriFor("app", "main.mgo"), ModulePath: "app", Path: "main.mgo"}
+	const editedSource = "package app\nimport \"app/lib\"\nfunc Answer() int { return lib.Value() + 1 }\n"
+	var firstImageHash string
+	for _, text := range []string{entrySource, editedSource} {
+		build, err := session.Build(t.Context(), options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result := build.Result
+		if !result.Checked.OK() || result.Image == nil || result.Symbols == nil || result.Symbols.ProgramHash != result.Image.Hash {
+			t.Fatalf("build %s: %v", options.Revision, result.Checked.Diagnostics)
+		}
+		if len(build.Sources) != 2 ||
+			build.Sources[string(identity.URI)] != (BuildSource{Module: "app", Path: "main.mgo", Text: text}) ||
+			build.Sources[string(uriFor("app/lib", "lib/value.mgo"))].Text != dependencySource {
+			t.Fatalf("build %s source map: %+v", options.Revision, build.Sources)
+		}
+		if firstImageHash != "" {
+			if result.Image.Hash == firstImageHash {
+				t.Fatal("edited source produced the original image")
+			}
+			break
+		}
+		firstImageHash = result.Image.Hash
+		revision, err := session.Update(t.Context(), nil, []language.DocumentUpdate{{
+			Operation: "open", Identity: identity, Version: 1, Text: editedSource,
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := session.Build(t.Context(), options); !errors.Is(err, ErrStale) {
+			t.Fatalf("build old revision: %v", err)
+		}
+		options.Revision = revision
+	}
+}

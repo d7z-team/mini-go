@@ -257,11 +257,43 @@ func FuzzDecimalArithmetic(f *testing.F) {
 }
 
 func TestDecimalBitwiseUsesSignedArbitraryPrecision(t *testing.T) {
-	huge := "1267650600228229401496703205376"
-	if got, ok := BitwiseSignedDecimal("&", "-1", huge); !ok || got != huge {
-		t.Fatalf("-1 & huge = %s", got)
+	const high = "1267650600228229401496703205376" // 1 << 100
+	for _, tc := range []struct{ op, left, right, want string }{
+		{"&", "-1", high, high},
+		{"&", "-8", "-5", "-8"},
+		{"|", high, "3", "1267650600228229401496703205379"},
+		{"|", "-8", "-5", "-5"},
+		{"^", "-1", high, "-1267650600228229401496703205377"},
+		{"^", high, high, "0"},
+		{"&^", "18446744073709551616", "-1", "0"},
+		{"&^", "-1", high, "-1267650600228229401496703205377"},
+		{"&^", " + 0015 ", " - 0008 ", "7"},
+		{"|", "-000", "000", "0"},
+		{"&", "12x", "1", ""},
+		{"|", "0", "", ""},
+		{"^", "+", "0", ""},
+		{"&^", "1", "0x1", ""},
+		{"<<", "1", "1", ""},
+	} {
+		got, ok := BitwiseSignedDecimal(tc.op, tc.left, tc.right)
+		if got != tc.want || ok != (tc.want != "") {
+			t.Errorf("%q %s %q = %q, %v; want %q", tc.left, tc.op, tc.right, got, ok, tc.want)
+		}
 	}
-	if got, ok := BitwiseSignedDecimal("^", "-1", huge); !ok || got != "-1267650600228229401496703205377" {
-		t.Fatalf("-1 ^ huge = %s", got)
+}
+
+func BenchmarkBitwiseSignedDecimal(b *testing.B) {
+	for _, sample := range []struct{ name, left, right string }{
+		{"small", "-42", "13"},
+		{"wide", "-" + strings.Repeat("9", 155), strings.Repeat("7", 115)},
+	} {
+		for _, op := range []string{"&", "|", "^", "&^"} {
+			b.Run(sample.name+"/"+op, func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					_, _ = BitwiseSignedDecimal(op, sample.left, sample.right)
+				}
+			})
+		}
 	}
 }

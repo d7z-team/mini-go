@@ -6,7 +6,7 @@
 
 ## 安装
 
-扩展不包含 compiler 或语言服务器。先安装 `mini-go` 命令，再从 VSIX 安装扩展：
+从 VSIX 安装后，扩展从 PATH 启动已安装的 `mini-go` 命令。
 
 ```bash
 code --install-extension /tmp/mini-go.vsix
@@ -42,7 +42,7 @@ make test-vscode
 修改这些设置会重启语言服务器。也可以执行命令面板中的 `Mini-Go: Restart Language Server` 手动重启。
 扩展会在启动失败时显示错误；修正可执行文件路径后重新启动即可。
 
-扩展只负责语言服务器客户端和语法高亮。DAP 调试使用 `mini-go dap` 的 stdio 接口，并按[使用指南](../USAGE.md#编辑器与调试)
-配置调试器。
+扩展负责语言服务器客户端和语法高亮。DAP 调试使用 `mini-go dap` 的 stdio 接口，接入方式见
+[使用指南](https://github.com/d7z-team/mini-go/blob/main/USAGE.md#编辑器与调试)。
 
-更多构建和验证流程见[开发指南](../DEVELOPMENT.md#编辑器扩展)。
+更多构建和验证流程见[开发指南](https://github.com/d7z-team/mini-go/blob/main/DEVELOPMENT.md#编辑器扩展)。

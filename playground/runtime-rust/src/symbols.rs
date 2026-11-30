@@ -7,11 +7,9 @@ use std::collections::HashSet;
 
 pub fn validate(program: &Program, symbols: &wire::ProgramSymbols) -> Result<(), RuntimeError> {
     let invalid = |message| RuntimeError::new("invalid_symbols", "symbols", message);
-    let manifest: serde_json::Value = serde_json::from_str(wire::CONTRACT_JSON)?;
-    let spec = &manifest["spec"];
-    if symbols.format != spec["symbols_format"].as_str().unwrap()
-        || symbols.version != spec["symbols_version"].as_i64().unwrap()
-        || symbols.contract_id != spec["symbols_contract"].as_str().unwrap()
+    if symbols.format != wire::SYMBOLS_FORMAT
+        || symbols.version != wire::SYMBOLS_VERSION
+        || symbols.contract_id != wire::SYMBOLS_CONTRACT
         || symbols.compiler_id != program.image().compiler_id
         || symbols.program_hash != program.image().hash
     {

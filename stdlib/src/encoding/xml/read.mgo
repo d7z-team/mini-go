@@ -321,10 +321,7 @@ func (d *Decoder) unmarshalAttr(val reflect.Value, attr Attr) error {
 
 var attrType = reflect.TypeOf(Attr{})
 
-const (
-	maxUnmarshalDepth = 10000
-	maxUnmarshalDepthWasm = 5000 // go.dev/issue/56498
-)
+const maxUnmarshalDepth = 10000
 
 var errUnmarshalDepth = errors.New("exceeded max depth")
 

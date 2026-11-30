@@ -78,9 +78,10 @@ func (vm *vm) beginRun() int64 {
 	return vm.nextRunID
 }
 
-func (vm *vm) finishForeground() {
+// finishForeground reports whether any scopes still need the background driver.
+func (vm *vm) finishForeground() bool {
 	if vm == nil {
-		return
+		return false
 	}
 	vm.paused = nil
 	vm.debugger.clearPausedEvent()
@@ -94,6 +95,7 @@ func (vm *vm) finishForeground() {
 			vm.machine = nil
 		}
 	}
+	return vm.machine != nil
 }
 
 func (vm *vm) finishRun() {

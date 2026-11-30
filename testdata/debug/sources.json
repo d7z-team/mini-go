@@ -1,0 +1,1 @@
+{"mini-go://sample/main.mgo":{"module":"sample","path":"main.mgo","text":"package sample\n\nfunc Answer() int { return 42 }\n\nfunc Replacement() int { return 43 }\n"}}

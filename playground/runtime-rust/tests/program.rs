@@ -86,6 +86,32 @@ fn rejects_invalid_control_flow_and_captures_before_instantiation() {
 }
 
 #[test]
+fn intrinsic_calls_require_a_known_id_and_matching_arity() {
+    for (id, args, results) in [
+        ("missing.intrinsic", 0, 0),
+        ("time.timer_start", 0, 0),
+        ("time.now", 0, 0),
+        ("time.timer_start", -1, 0),
+        ("time.now", 0, -1),
+    ] {
+        let code = micro_code(
+            json!([]),
+            &[(
+                "call_intrinsic",
+                json!({"id":id,"arg_count":args,"result_count":results}),
+                json!({}),
+            )],
+        );
+        let image = support::image(json!({"functions":[{"id":"fn.Main","code":code}]}));
+        let error = Program::load(&image, LoadLimits::default()).unwrap_err();
+        assert_eq!(
+            error.code, "invalid_operand",
+            "{id}({args}, {results}): {error}"
+        );
+    }
+}
+
+#[test]
 fn rejects_invalid_min_max_operator_types_and_result_shapes() {
     use mini_go::contract_generated as wire;
 

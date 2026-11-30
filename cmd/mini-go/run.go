@@ -10,7 +10,7 @@ import (
 
 func runProgram(environment commandEnvironment, args []string, stdout, stderr io.Writer) (err error) {
 	ctx := environment.context()
-	options, operands, err := parseBuildOptions("mini-go run", args, stderr, true, true)
+	options, operands, err := parseBuildOptions("run", args, stderr)
 	if err != nil {
 		return err
 	}

@@ -10,7 +10,6 @@ readme = "README.md"
 publish = ["crates-io"]
 include = [
     "/src/**",
-    "/assets/compiler.json.gz",
     "/examples/**/*.rs",
     "/examples/blocks/*.json",
     "/README.md",
@@ -24,9 +23,8 @@ name = "mini_go"
 path = "src/lib.rs"
 
 [features]
-compiler = ["dep:tokio"]
 dap = []
-language-server = ["compiler", "dap"]
+dap-stdio = ["dap", "dep:tokio"]
 host-conformance = []
 rpc = ["dep:tokio"]
 stdlib-host = ["rpc"]
@@ -63,19 +61,6 @@ repository = "https://github.com/d7z-team/mini-go"
 
 [workspace.dependencies]
 mini-go = { path = ".", version = "=0.0.0-dev" }
-
-[[test]]
-name = "compiler_session"
-required-features = ["compiler", "dap"]
-[[test]]
-name = "compiler_entry"
-required-features = ["compiler"]
-[[test]]
-name = "lsp"
-required-features = ["language-server"]
-[[test]]
-name = "language_sources"
-required-features = ["compiler"]
 
 [[bench]]
 name = "runtime"

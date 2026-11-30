@@ -1,7 +1,7 @@
 {
   "name": "@d7z-team/mini-go",
   "version": "0.0.0-dev",
-  "description": "Mini-Go TypeScript runtime and Go compiler for browsers and Node.js",
+  "description": "Mini-Go bytecode runtime for browsers and Node.js",
   "license": "MIT",
   "type": "module",
   "engines": {
@@ -35,7 +35,8 @@
     "build": "npm run typecheck && node scripts/build.ts",
     "typecheck": "tsc && tsc -p tsconfig.tools.json",
     "format": "prettier --write src scripts tests benchmarks *.ts *.json",
-    "lint": "npm run typecheck && node scripts/check-boundaries.ts && prettier --check src scripts tests benchmarks *.ts *.json && prettier --debug-check ../../testdata/rpc/generated/typescript/*.ts",
+    "lint": "npm run typecheck && npm run lint:static",
+    "lint:static": "node scripts/check-boundaries.ts && prettier --check src scripts tests benchmarks *.ts *.json && prettier --debug-check ../../testdata/rpc/generated/typescript/*.ts",
     "test": "vitest run",
     "test:node": "vitest run tests/runtime.node.test.js",
     "test:browser": "vitest run tests/runtime.browser.test.js",

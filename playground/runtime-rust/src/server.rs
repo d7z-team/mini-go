@@ -1,6 +1,6 @@
-//! Native LSP/DAP connection ownership and request scheduling.
+//! Native DAP connection ownership and request scheduling.
 use crate::ffi::Cancellation;
-use crate::{compiler::CompilerSession, dap::DebugSession, lsp::LanguageServer, transport};
+use crate::{dap::DebugSession, transport};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -14,32 +14,7 @@ use tokio::{
     task::JoinSet,
 };
 
-/// One connection owns its language session or debug target.
-pub(crate) enum Server {
-    Language(Box<LanguageServer>),
-    Debug(Box<DebugSession>),
-}
-
-impl LanguageServer {
-    pub async fn serve<R, W>(self, input: R, output: W) -> io::Result<()>
-    where
-        R: AsyncRead + Unpin + Send + 'static,
-        W: AsyncWrite + Unpin + Send + 'static,
-    {
-        Server::Language(Box::new(self)).serve(input, output).await
-    }
-}
 impl DebugSession {
-    pub async fn serve<R, W>(self, input: R, output: W) -> io::Result<()>
-    where
-        R: AsyncRead + Unpin + Send + 'static,
-        W: AsyncWrite + Unpin + Send + 'static,
-    {
-        Server::Debug(Box::new(self)).serve(input, output).await
-    }
-}
-
-impl Server {
     /// Serve framed messages on caller-supplied streams. Cancellation stays on
     /// the reader task while the owner serially executes protocol requests.
     pub async fn serve<R, W>(mut self, input: R, mut output: W) -> io::Result<()>
@@ -55,25 +30,13 @@ impl Server {
             let mut input = tokio::io::BufReader::new(input);
             let result = async {
                 while let Some(message) = transport::read(&mut input).await? {
-                    let canceled = if message["method"] == "$/cancelRequest" {
-                        message["params"].get("id")
-                    } else if message["command"] == "cancel" {
-                        message["arguments"].get("requestId")
-                    } else {
-                        None
-                    };
-                    if let Some(id) = canceled {
-                        if let Some(cancel) = active.lock().unwrap().get(&id.to_string()) {
-                            cancel.cancel();
-                        }
-                        if message["method"] == "$/cancelRequest" {
-                            continue;
-                        }
+                    if message["command"] == "cancel"
+                        && let Some(id) = message["arguments"].get("requestId")
+                        && let Some(cancel) = active.lock().unwrap().get(&id.to_string())
+                    {
+                        cancel.cancel();
                     }
-                    let id = message
-                        .get("id")
-                        .or_else(|| message.get("seq"))
-                        .map(Value::to_string);
+                    let id = message.get("seq").map(Value::to_string);
                     let cancel = Cancellation::default();
                     if let Some(id) = &id {
                         use std::collections::btree_map::Entry;
@@ -115,57 +78,48 @@ impl Server {
 
         let mut sequence = 0_u64;
         let mut tick = tokio::time::interval(Duration::from_millis(5));
-        let result = {
+        let mut result = {
             let processing = async {
                 loop {
                     tokio::select! {
                         request = incoming.recv() => {
-                            let Some((message, id, cancel)) = request else { break; };
-                            let exit = message["method"] == "exit";
-                            match &mut self {
-                                Self::Language(server) => {
-                                    for reply in server.dispatch(message, &cancel).await {
-                                        outgoing.send(reply).await.map_err(io::Error::other)?;
-                                    }
-                                }
-                                Self::Debug(debug) => {
-                                    let command = message["command"].as_str().unwrap_or("");
-                                    let result = match command {
-                                        "launch" => launch_debug(debug, &message["arguments"], &cancel).await,
-                                        "cancel" => Ok(json!({})),
-                                        _ => debug.request(command, &message["arguments"]).map_err(|error| error.to_string()),
-                                    };
-                                    sequence += 1;
-                                    let mut reply = json!({
-                                        "seq": sequence, "type": "response", "request_seq": message["seq"],
-                                        "command": command, "success": result.is_ok(),
-                                    });
-                                    match result {
-                                        Ok(body) => reply["body"] = body,
-                                        Err(error) => reply["message"] = error.into(),
-                                    }
-                                    outgoing.send(reply).await.map_err(io::Error::other)?;
-                                    if command == "initialize" {
-                                        sequence += 1;
-                                        outgoing.send(json!({"seq": sequence, "type": "event", "event": "initialized"}))
-                                            .await.map_err(io::Error::other)?;
-                                    }
-                                }
+                            let Some((message, id, cancel)) = request else { break };
+                            let command = message["command"].as_str().unwrap_or("");
+                            let result = match command {
+                                "launch" => tokio::select! {
+                                    biased;
+                                    _ = cancel.cancelled() => Err("launch canceled".into()),
+                                    result = self.launch_image(&message["arguments"]) => result,
+                                },
+                                "cancel" => Ok(json!({})),
+                                _ => self.request(command, &message["arguments"]).map_err(|e| e.to_string()),
+                            };
+                            sequence += 1;
+                            let mut reply = json!({
+                                "seq": sequence, "type": "response", "request_seq": message["seq"],
+                                "command": command, "success": result.is_ok(),
+                            });
+                            match result {
+                                Ok(body) => reply["body"] = body,
+                                Err(error) => reply["message"] = error.into(),
+                            }
+                            outgoing.send(reply).await.map_err(io::Error::other)?;
+                            if command == "initialize" {
+                                sequence += 1;
+                                outgoing.send(json!({"seq": sequence, "type": "event", "event": "initialized"}))
+                                    .await.map_err(io::Error::other)?;
                             }
                             if let Some(id) = id {
                                 cancellations.lock().unwrap().remove(&id);
                             }
-                            if exit { break; }
                         }
-                        _ = tick.tick(), if matches!(self, Self::Debug(_)) => {
-                            if let Self::Debug(debug) = &mut self {
-                                debug.poll().map_err(io::Error::other)?;
-                                for mut event in debug.events().map_err(io::Error::other)? {
-                                    sequence += 1;
-                                    event["seq"] = sequence.into();
-                                    event["type"] = "event".into();
-                                    outgoing.send(event).await.map_err(io::Error::other)?;
-                                }
+                        _ = tick.tick() => {
+                            self.poll().map_err(io::Error::other)?;
+                            for mut event in self.events().map_err(io::Error::other)? {
+                                sequence += 1;
+                                event["seq"] = sequence.into();
+                                event["type"] = "event".into();
+                                outgoing.send(event).await.map_err(io::Error::other)?;
                             }
                         }
                     }
@@ -193,15 +147,8 @@ impl Server {
         for cancel in cancellations.lock().unwrap().values() {
             cancel.cancel();
         }
-        let close_result = match &mut self {
-            Self::Language(server) => server.close().await.map_err(io::Error::other),
-            Self::Debug(debug) => {
-                debug.close();
-                Ok(())
-            }
-        };
+        self.close();
         drop(outgoing);
-        let mut result = result.and(close_result);
         if result.is_err() {
             tasks.abort_all();
         }
@@ -214,56 +161,15 @@ impl Server {
         }
         result
     }
-}
 
-async fn launch_debug(
-    debug: &mut DebugSession,
-    args: &Value,
-    cancel: &Cancellation,
-) -> Result<Value, String> {
-    let entry = args["entry"].as_str().unwrap_or("default");
-    if args["workspace"].is_object() {
-        let mut compiler = if let Some(path) = args["compilerImage"].as_str() {
-            let image = tokio::fs::read(path)
-                .await
-                .map_err(|error| error.to_string())?;
-            CompilerSession::new(&image).await
-        } else {
-            CompilerSession::bundled().await
-        }
-        .map_err(|error| error.to_string())?;
-        let mut workspace = args["workspace"].clone();
-        workspace["Operation"] = "workspace/open".into();
-        compiler
-            .call(workspace, cancel)
-            .await
-            .map_err(|error| error.to_string())?;
-        let mut build = args.get("build").cloned().unwrap_or(json!({}));
-        build["Revision"] = compiler.revision().into();
-        build["Symbols"] = true.into();
-        let result = compiler
-            .call(
-                json!({"Operation": "build/prepare", "Build": build}),
-                cancel,
-            )
-            .await
-            .map_err(|error| error.to_string())?;
-        let image = result["ImageJSON"]
+    async fn launch_image(&mut self, args: &Value) -> Result<Value, String> {
+        let entry = args["entry"].as_str().unwrap_or("default");
+        let path = args["image"]
             .as_str()
-            .filter(|image| !image.is_empty())
-            .ok_or_else(|| format!("build diagnostics: {}", result["Diagnostics"]))?;
-        debug
-            .launch(
-                image.as_bytes(),
-                result["SymbolsJSON"].as_str(),
-                serde_json::from_value(result["Sources"].clone())
-                    .map_err(|error| error.to_string())?,
-                entry,
-            )
-            .map_err(|error| error.to_string())?;
-        compiler.close().await.map_err(|error| error.to_string())?;
-    } else {
-        let path = args["image"].as_str().ok_or("launch requires image path")?;
+            .filter(|path| !path.is_empty())
+            .ok_or(
+                "launch requires an image path; generate the image with mini-go build -o IMAGE",
+            )?;
         let image = tokio::fs::read(path)
             .await
             .map_err(|error| error.to_string())?;
@@ -277,11 +183,10 @@ async fn launch_debug(
         };
         let sources = serde_json::from_value(args.get("sources").cloned().unwrap_or(json!({})))
             .map_err(|error| error.to_string())?;
-        debug
-            .launch(&image, symbols.as_deref(), sources, entry)
+        self.launch(&image, symbols.as_deref(), sources, entry)
             .map_err(|error| error.to_string())?;
+        Ok(json!({}))
     }
-    Ok(json!({}))
 }
 
 #[cfg(test)]

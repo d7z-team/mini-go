@@ -29,24 +29,32 @@ type buildOptions struct {
 	tags            stringList
 	optimization    compiler.OptimizationLevel
 	symbols         bool
+	imagePath       string
+	symbolsPath     string
+	sourcesPath     string
+	entries         stringList
 }
 
-func parseBuildOptions(name string, args []string, stderr io.Writer, withRPC, withCodegen bool) (buildOptions, []string, error) {
-	flags := flag.NewFlagSet(name, flag.ContinueOnError)
+func parseBuildOptions(command string, args []string, stderr io.Writer) (buildOptions, []string, error) {
+	flags := flag.NewFlagSet("mini-go "+command, flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	options := buildOptions{cacheLog: stderr, rpcTimeout: 10 * time.Second}
 	options.sources.flags(flags)
-	if name == "mini-go run" {
-		flags.Int64Var(&options.maxSteps, "max-steps", 0, "guest instruction budget: 0 default, -1 unlimited")
-		flags.DurationVar(&options.shutdownTimeout, "shutdown-timeout", defaultShutdownTimeout, "total shutdown deadline")
-	}
 	flags.Var(&options.tags, "tag", "enable a Mini-Go build tag; repeatable")
 	optimization := int(compiler.OptimizationDefault)
-	if withCodegen {
+	if command == "build" || command == "run" {
 		flags.IntVar(&optimization, "O", optimization, "compiler optimization level: 0, 1, or 2")
-		flags.BoolVar(&options.symbols, "symbols", false, "generate detached program symbols")
 	}
-	if withRPC {
+	switch command {
+	case "build":
+		flags.StringVar(&options.imagePath, "o", "", "execution image output file")
+		flags.StringVar(&options.symbolsPath, "symbols-out", "", "optional detached debug symbols output file")
+		flags.StringVar(&options.sourcesPath, "sources-out", "", "optional debugger source map output file")
+		flags.Var(&options.entries, "entry", "export name=function in the root package; repeatable")
+	case "run":
+		flags.BoolVar(&options.symbols, "symbols", false, "generate detached program symbols")
+		flags.Int64Var(&options.maxSteps, "max-steps", 0, "guest instruction budget: 0 default, -1 unlimited")
+		flags.DurationVar(&options.shutdownTimeout, "shutdown-timeout", defaultShutdownTimeout, "total shutdown deadline")
 		addRPCFlags(flags, &options)
 	}
 	if err := flags.Parse(args); err != nil {
@@ -55,16 +63,14 @@ func parseBuildOptions(name string, args []string, stderr io.Writer, withRPC, wi
 	if options.maxSteps < -1 {
 		return buildOptions{}, nil, errors.New("-max-steps must be -1 or nonnegative")
 	}
-	if err := normalizeBuildOptions(&options); err != nil {
+	if err := normalizeRPCOptions(&options); err != nil {
 		return buildOptions{}, nil, err
 	}
-	if withCodegen {
-		level, err := compiler.ParseOptimizationLevel(optimization)
-		if err != nil {
-			return buildOptions{}, nil, err
-		}
-		options.optimization = level
+	level, err := compiler.ParseOptimizationLevel(optimization)
+	if err != nil {
+		return buildOptions{}, nil, err
 	}
+	options.optimization = level
 	return options, flags.Args(), nil
 }
 
@@ -73,7 +79,7 @@ func addRPCFlags(flags *flag.FlagSet, options *buildOptions) {
 	flags.DurationVar(&options.rpcTimeout, "rpc-timeout", options.rpcTimeout, "timeout for remote Gateway discovery")
 }
 
-func normalizeBuildOptions(options *buildOptions) error {
+func normalizeRPCOptions(options *buildOptions) error {
 	options.rpcAddress = strings.TrimSpace(options.rpcAddress)
 	if options.rpcAddress != "" && options.rpcTimeout <= 0 {
 		return errors.New("-rpc-timeout must be positive")
@@ -83,7 +89,6 @@ func normalizeBuildOptions(options *buildOptions) error {
 
 type buildContext struct {
 	locations   *workspace.SourceLocations
-	environment commandEnvironment
 	options     buildOptions
 	module      *workspace.Directory
 	sources     workspace.SourceSet
@@ -95,24 +100,18 @@ type buildContext struct {
 }
 
 func loadBuildContext(environment commandEnvironment, options buildOptions, operands []string) (*buildContext, error) {
-	explicit := false
+	var sourceFiles int
 	for _, operand := range operands {
-		if strings.HasSuffix(operand, ".go") {
+		switch {
+		case strings.HasSuffix(operand, ".go"):
 			return nil, fmt.Errorf("source file %q must use .mgo", operand)
-		}
-		isSource := strings.HasSuffix(operand, ".mgo")
-		if isSource {
-			explicit = true
-		} else if explicit {
-			return nil, errors.New("source files and package patterns cannot be mixed")
+		case strings.HasSuffix(operand, ".mgo"):
+			sourceFiles++
 		}
 	}
-	if explicit {
-		for _, operand := range operands {
-			if !strings.HasSuffix(operand, ".mgo") {
-				return nil, errors.New("source files and package patterns cannot be mixed")
-			}
-		}
+	explicit := sourceFiles != 0
+	if explicit && sourceFiles != len(operands) {
+		return nil, errors.New("source files and package patterns cannot be mixed")
 	}
 
 	library := stdlib.Open()
@@ -174,20 +173,19 @@ func loadBuildContext(environment commandEnvironment, options buildOptions, oper
 		return nil, err
 	}
 	return &buildContext{
-		locations: locations, environment: environment, options: options, module: module, sources: sources,
+		locations: locations, options: options, module: module, sources: sources,
 		roots: roots, sourceRoot: sourceRoot, explicit: explicit, cache: backend, cacheConfig: cacheConfig,
 	}, nil
 }
 
 func (build *buildContext) openCompiler() (*compiler.Compiler, error) {
-	session, err := compiler.New(compiler.Options{
+	return compiler.New(compiler.Options{
 		Sources: build.sources, Target: target.Target{Tags: append([]string(nil), build.options.tags...)}, Cache: cache.New(build.cache),
 		CacheVerify: build.cacheConfig.verify, CacheHash: build.cacheConfig.hash,
 		TraceCache:   newCacheTrace(build.cacheConfig, build.options.cacheLog),
 		Optimization: build.options.optimization,
 		Symbols:      build.options.symbols,
 	})
-	return session, err
 }
 
 func (build *buildContext) openEndpoint(ctx context.Context) (*rpc.Endpoint, error) {
@@ -199,11 +197,7 @@ func (build *buildContext) openEndpoint(ctx context.Context) (*rpc.Endpoint, err
 	}
 	remoteCtx, cancel := context.WithTimeout(ctx, build.options.rpcTimeout)
 	defer cancel()
-	endpoint, err := rpcgateway.Dial(remoteCtx, build.options.rpcAddress, rpcgateway.DialOptions{})
-	if err != nil {
-		return nil, err
-	}
-	return endpoint, nil
+	return rpcgateway.Dial(remoteCtx, build.options.rpcAddress, rpcgateway.DialOptions{})
 }
 
 func newCacheTrace(settings compilerCacheSettings, writer io.Writer) func(cache.Event) {

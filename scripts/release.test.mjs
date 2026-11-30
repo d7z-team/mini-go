@@ -147,7 +147,7 @@ test("release manifest rewrite keeps Cargo and npm versions aligned", async (t) 
   assert.equal(packageLock.packages[""].version, version);
 });
 
-test("release verification accepts the bundled compiler asset and package test entry", async (t) => {
+test("release verification checks packaged runtimes and invokes the installed consumer", async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), "mini-go-release-verify-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const output = path.join(root, "release");
@@ -158,20 +158,10 @@ test("release verification accepts the bundled compiler asset and package test e
   const version = "0.0.42-git.g123abcd";
   const runtimeDirectory = path.join(root, `mini-go-${version}`);
   const npmDirectory = path.join(root, "npm/package");
-  const compiler = Buffer.from("compiler wasm fixture");
-  const compilerSHA256 = createHash("sha256").update(compiler).digest("hex");
   await mkdir(path.join(output, "source"), { recursive: true });
-  await mkdir(path.join(runtimeDirectory, "assets"), { recursive: true });
-  await writeFile(
-    path.join(runtimeDirectory, "assets/compiler.json.gz"),
-    "runtime",
-  );
+  await mkdir(runtimeDirectory, { recursive: true });
   await writeFile(path.join(runtimeDirectory, "LICENSE-Go"), "go license");
-  await mkdir(path.join(npmDirectory, "dist/assets"), { recursive: true });
-  await writeFile(
-    path.join(npmDirectory, "dist/assets/mini-go-compiler.wasm"),
-    compiler,
-  );
+  await mkdir(npmDirectory, { recursive: true });
   await writeFile(
     path.join(npmDirectory, "package.json"),
     JSON.stringify({ name: "@d7z-team/mini-go", version }),
@@ -198,11 +188,6 @@ test("release verification accepts the bundled compiler asset and package test e
     run("tar", ["-tzf", npmTarball], root) + "\n",
   );
 
-  const runtimeSHA256 = createHash("sha256")
-    .update(
-      await readFile(path.join(runtimeDirectory, "assets/compiler.json.gz")),
-    )
-    .digest("hex");
   const npmIntegrity = `sha512-${createHash("sha512")
     .update(await readFile(npmTarball))
     .digest("base64")}`;
@@ -210,8 +195,6 @@ test("release verification accepts the bundled compiler asset and package test e
     path.join(output, "release.json"),
     JSON.stringify({
       version,
-      runtimeCompilerSHA256: runtimeSHA256,
-      typescriptCompilerSHA256: compilerSHA256,
       npmIntegrity,
     }),
   );
@@ -261,6 +244,5 @@ test("release verification accepts the bundled compiler asset and package test e
   assert.match(makeCommands, /-C .*source _rpc-go-peer/);
   const npmCommands = await readFile(log, "utf8");
   assert.match(npmCommands, /\/source\/bin\/mini-go-rpc-peer-go\|.*run test:package/);
-  assert.match(npmCommands, /run test:package/);
   assert.match(npmCommands, /publish .*--dry-run/);
 });

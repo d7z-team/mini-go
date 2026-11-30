@@ -7,11 +7,12 @@ import (
 
 // runOutcome separates cooperative scheduler stops from execution failures.
 type runOutcome struct {
-	executed int
-	state    ExecutionState
-	result   vmResult
-	err      error
-	pause    *debugEvent
+	executed            int
+	state               ExecutionState
+	result              vmResult
+	err                 error
+	pause               *debugEvent
+	backgroundRemaining bool
 }
 
 func failedRun(err error) runOutcome {

@@ -2,6 +2,7 @@ package cache
 
 import (
 	"context"
+	"sync"
 
 	"github.com/d7z-team/mini-go/compiler/ast"
 	"github.com/d7z-team/mini-go/compiler/types"
@@ -44,7 +45,7 @@ type transientOrderEntry struct {
 // TransientCache keeps validated structured values without persistent JSON
 // round trips. It is bounded and independent from disk cache storage.
 type TransientCache struct {
-	mu      cacheMutex
+	mu      sync.Mutex
 	config  TransientConfig
 	compile map[string]transientCompileEntry
 	prepare map[string]transientPrepareEntry

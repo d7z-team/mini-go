@@ -1,4 +1,4 @@
-import { access, mkdir, readFile, rename, rm } from "node:fs/promises";
+import { mkdir, readFile, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "vite";
@@ -13,17 +13,6 @@ const packageJSON = JSON.parse(await readFile(path.join(root, "package.json"), "
 if (process.argv.length !== 2) throw new Error("Usage: npm run build");
 
 const staging = path.join(root, ".build/dist");
-const compilerDirectory = path.join(root, ".build/compiler");
-const compiler = path.join(compilerDirectory, "mini-go-compiler.wasm");
-const wasmExec = path.join(compilerDirectory, "wasm_exec.js");
-try {
-  await Promise.all([access(compiler), access(wasmExec)]);
-} catch {
-  throw new Error(
-    "compiler assets are unavailable; run make build-typescript from the repository root",
-  );
-}
-
 await rm(staging, { recursive: true, force: true });
 for (const mode of ["browser", "node"]) {
   await build({ root, mode, configFile: path.join(root, "vite.config.ts") });

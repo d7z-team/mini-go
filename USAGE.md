@@ -179,12 +179,40 @@ mini-go fmt file.mgo
 选择根包，`./...` 选择包树。显式 `.mgo` 文件必须位于同一目录，`fmt` 也接受 `.mrpc`。
 
 `run` 和 `test` 支持 `-O=0|1|2`、`-symbols`；`run -max-steps=0` 使用默认预算，`-max-steps=-1`
-解除累计步数限制。`run`、`check` 和 `test` 可重复 `-source import/path=directory`：
+解除累计步数限制。`build`、`run`、`check` 和 `test` 可重复 `-source import/path=directory`。
 
 ```bash
 mini-go -C ./app run -module app -source company/rules=../rules .
 mini-go -C ./app check -source company/rules=../rules ./...
 ```
+
+### 导出执行镜像
+
+在开发机或 CI 上使用匹配 SDK 版本的原生 Go CLI。要向 Rust、Node.js 或浏览器交付命令行程序，可运行
+`mini-go build -o program.json main.mgo`。对带有 `main` 的根包，省略 `-entry` 时生成名为
+`default` 的入口。库函数可用可重复的 `-entry 名称=函数` 显式导出。
+
+在本仓库根目录运行以下示例，会把调试文件写到指定目录，入口 `default` 返回 42。
+
+```sh
+mini-go -C testdata/debug/source build -module sample -entry default=Answer \
+  -o /tmp/mini-go-demo/image.json -symbols-out /tmp/mini-go-demo/symbols.json \
+  -sources-out /tmp/mini-go-demo/sources.json .
+```
+
+`-o` 是执行镜像输出文件，`-symbols-out` 可选，包含与镜像 hash 匹配的断点与栈映射。
+`-sources-out` 可选，包含本次构建所选文件的源码全文，以 `mini-go://模块路径/文件路径` 为键。
+例如调试上述入口时可使用 `mini-go://sample/main.mgo`。路径相对 `-C` 解析。
+`build` 接受与 `run` 相同的模块、额外源码映射、tag 和优化级别。源码检查通过后才写入指定文件。
+每个输出必须指向不同路径，现有输出须为普通文件。可通过符号链接目录指定输出，路径检查会解析该目录。
+部署时按版本成组切换镜像和符号。升级工具链时从源码重新构建，回滚时恢复原 SDK 与同批产物。
+
+Go 嵌入方可直接调用 `(*compiler.Compiler).PrepareContext`，检查 `Checked.OK()`，然后分别用
+`bytecode.EncodeExecutionImage` 和 `bytecode.EncodeProgramSymbols` 编码结果。
+程序化语言分析使用 `compiler/language` 或 `compiler/service.Session`。
+
+Rust 的 `Program::load` 和 TypeScript 的 `createRuntime` 加载构建好的镜像。离线浏览器应用应随应用交付这些镜像。
+Rust stdio 调试器通过 `mini-go-tools dap` 加载镜像、可选符号与源码映射。
 
 ## 编译缓存
 

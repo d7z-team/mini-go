@@ -7,33 +7,8 @@ use crate::{
     error::RuntimeError,
     types::TypeRegistry,
 };
-use serde::Deserialize;
 use std::collections::{BTreeMap, HashSet};
 use std::io::Read;
-use std::sync::OnceLock;
-
-#[derive(Deserialize)]
-struct Contract {
-    compiler_id: String,
-    execution_format: String,
-    execution_version: i64,
-    execution_contract: String,
-    spec: Spec,
-}
-
-#[derive(Deserialize)]
-struct Spec {
-    format: String,
-    version: i64,
-    opcode_set: String,
-}
-
-fn contract() -> &'static Contract {
-    static CONTRACT: OnceLock<Contract> = OnceLock::new();
-    CONTRACT.get_or_init(|| {
-        serde_json::from_str(wire::CONTRACT_JSON).expect("generated contract must be valid")
-    })
-}
 
 #[derive(Clone, Copy)]
 pub struct LoadLimits {
@@ -104,11 +79,10 @@ impl DecodedImage {
             ));
         }
         let mut image: wire::ExecutionImage = strict_json_from_slice(bytes)?;
-        let contract = contract();
-        if image.format != contract.execution_format
-            || image.version != contract.execution_version
-            || image.contract_id != contract.execution_contract
-            || image.compiler_id != contract.compiler_id
+        if image.format != wire::EXECUTION_FORMAT
+            || image.version != wire::EXECUTION_VERSION
+            || image.contract_id != wire::EXECUTION_CONTRACT
+            || image.compiler_id != wire::COMPILER_ID
         {
             return Err(RuntimeError::new(
                 "identity_mismatch",
@@ -187,9 +161,9 @@ impl DecodedImage {
         for (path, archive) in packages {
             let artifact: wire::Artifact =
                 serde_json::from_str(archive.artifact.as_ref().unwrap().get())?;
-            if artifact.format != contract.spec.format
-                || artifact.version != contract.spec.version
-                || artifact.opcode_set != contract.spec.opcode_set
+            if artifact.format != wire::ARTIFACT_FORMAT
+                || artifact.version != wire::ARTIFACT_VERSION
+                || artifact.opcode_set != wire::OPCODE_SET
                 || artifact.module.path != *path
             {
                 return Err(RuntimeError::new(

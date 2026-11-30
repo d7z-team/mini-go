@@ -1,5 +1,3 @@
-//go:build !minigo
-
 // DiskBackend stores compiler cache actions and objects in a native directory.
 package cache
 

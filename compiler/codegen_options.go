@@ -25,8 +25,7 @@ func validateOptimizationLevel(level OptimizationLevel) error {
 	return nil
 }
 
-// ParseOptimizationLevel validates a numeric optimization level supplied by a
-// command or portable compiler client.
+// ParseOptimizationLevel validates a numeric optimization level.
 func ParseOptimizationLevel(level int) (OptimizationLevel, error) {
 	if level < 0 || level > int(OptimizationFull) {
 		return 0, fmt.Errorf("unsupported compiler optimization level %d", level)

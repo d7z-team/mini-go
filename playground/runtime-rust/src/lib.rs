@@ -1,26 +1,14 @@
 //! Mini-Go runtime contracts and execution primitives.
 #![forbid(unsafe_code)]
 
-#[cfg(feature = "compiler")]
-pub mod compiler;
 #[cfg(feature = "dap")]
 pub mod dap;
-#[cfg(feature = "compiler")]
-pub mod language;
-#[cfg(feature = "language-server")]
-pub mod lsp;
-#[cfg(feature = "language-server")]
+#[cfg(feature = "dap-stdio")]
 mod server;
-#[cfg(feature = "language-server")]
+#[cfg(feature = "dap-stdio")]
 mod transport;
-#[cfg(feature = "compiler")]
-pub use compiler::{CompilerOptions, CompilerSession};
 #[cfg(feature = "dap")]
 pub use dap::DebugSession;
-#[cfg(feature = "compiler")]
-pub use language::LanguageService;
-#[cfg(feature = "language-server")]
-pub use lsp::LanguageServer;
 
 pub mod contract;
 #[rustfmt::skip]

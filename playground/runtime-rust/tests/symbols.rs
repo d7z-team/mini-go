@@ -26,12 +26,20 @@ fn compiler_sidecars_bind_exact_code_and_preserve_executable_identity() {
         let program = program.with_symbols(vector.symbols).unwrap();
         assert_eq!(program.image().hash, identity);
         let valid = program.symbols().unwrap();
-        let mut broken = valid.clone();
-        broken.program_hash = "0".repeat(64);
-        assert_eq!(
-            symbols::validate(&program, &broken).unwrap_err().code,
-            "invalid_symbols"
-        );
+        for mutation in 0..5 {
+            let mut broken = valid.clone();
+            match mutation {
+                0 => broken.format.clear(),
+                1 => broken.version += 1,
+                2 => broken.contract_id.clear(),
+                3 => broken.compiler_id.clear(),
+                4 => broken.program_hash = "0".repeat(64),
+                _ => unreachable!(),
+            }
+            let error = symbols::validate(&program, &broken).unwrap_err();
+            assert_eq!(error.code, "invalid_symbols");
+            assert_eq!(error.message, "sidecar identity mismatch");
+        }
         for mutation in 0..4 {
             let mut broken = valid.clone();
             let package = broken

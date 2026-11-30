@@ -1,10 +1,8 @@
 package runtime
 
 import (
-	"compress/gzip"
 	"encoding/json"
 	"fmt"
-	"os"
 	"testing"
 
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
@@ -25,20 +23,7 @@ func TestManagedExecutionSurvivesCollectionAtEveryInstruction(t *testing.T) {
 		"stdlib_reflect_slice":  42,
 	}
 	seen := make(map[string]bool, len(want))
-	file, err := os.Open("../testdata/runtime/execution.json.gz")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer file.Close()
-	compressed, err := gzip.NewReader(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer compressed.Close()
-	decoder := json.NewDecoder(compressed)
-	if _, err := decoder.Token(); err != nil {
-		t.Fatal(err)
-	}
+	decoder := openExecutionVectors(t)
 	for decoder.More() {
 		var vector struct {
 			Name         string          `json:"name"`

@@ -8,40 +8,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/d7z-team/mini-go/tooling/runtimecheck"
 )
-
-func runRuntimeBlocks(args []string, stderr io.Writer) error {
-	flags := flag.NewFlagSet("runtime-blocks", flag.ContinueOnError)
-	flags.SetOutput(stderr)
-	output := flags.String("out", "", "output directory for precompiled blocks")
-	if err := flags.Parse(args); err != nil {
-		return err
-	}
-	if *output == "" || flags.NArg() == 0 {
-		return errors.New("runtime-blocks requires -out and .mgo source files")
-	}
-	for _, path := range flags.Args() {
-		if filepath.Ext(path) != ".mgo" {
-			return fmt.Errorf("block source must use .mgo: %s", path)
-		}
-		source, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		name := strings.TrimSuffix(filepath.Base(path), ".mgo")
-		image, err := runtimecheck.CompileBlock("examples/"+name, string(source))
-		if err != nil {
-			return err
-		}
-		if err := writeGeneratedFile(filepath.Join(*output, name+".json"), image); err != nil {
-			return err
-		}
-	}
-	return nil
-}
 
 func runRuntimeManifest(args []string, stderr io.Writer) error {
 	flags := flag.NewFlagSet("runtime-manifest", flag.ContinueOnError)

@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { test } from "vitest";
 import { VirtualMachine } from "../src/vm/vm";
 import { allRuntimeVectors, runtimeVector, sealImage } from "./support/runtime-vectors.js";
@@ -36,11 +35,9 @@ test.each(allRuntimeVectors)("direct VM executes $name O$optimization", async (v
   assert.equal(vm.stats().occupiedBytes, 0n, `${vector.name} O${vector.optimization}: release`);
 });
 
-test("current guest compiler image passes verification and can close during initialization", async () => {
-  const image = await readFile(
-    new URL("../../runtime-rust/assets/compiler.json.gz", import.meta.url),
-  );
-  const vm = await VirtualMachine.create(image, {});
+test("closing during root initialization releases managed memory", async () => {
+  const vm = await VirtualMachine.create(runtimeVector("imported_type").bytes, {});
+  assert.equal(vm.pump(0).ready, false);
   vm.close();
   for (let count = 0; count < 100 && vm.stats().state !== "Closed"; count++) vm.pump(4096);
   assert.equal(vm.stats().state, "Closed");

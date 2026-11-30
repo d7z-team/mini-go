@@ -319,8 +319,11 @@ func (e *Execution) capture(outcome runOutcome) {
 		} else if program && (terminalState == ExecutionCompleted || terminalState == ExecutionCanceled) {
 			e.instance.lifecycle.CompareAndSwap(uint32(instanceOpen), uint32(instanceClosed))
 			e.instance.finish(executionErr)
+		} else if outcome.backgroundRemaining {
+			// A supervisor woken before active was cleared could yield to this
+			// foreground driver and leave the remaining scopes asleep.
+			e.instance.signalSupervisor()
 		}
-		e.instance.vm.sweepRetiredRevisions()
 		return
 	}
 	e.mu.Unlock()

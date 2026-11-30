@@ -1,4 +1,4 @@
-// Package service owns native and guest compiler tool sessions.
+// Package service owns native compiler tool sessions.
 package service
 
 import (
@@ -12,7 +12,6 @@ import (
 	"github.com/d7z-team/mini-go/compiler/language"
 	"github.com/d7z-team/mini-go/compiler/source"
 	"github.com/d7z-team/mini-go/compiler/target"
-	"github.com/d7z-team/mini-go/compiler/workspace"
 )
 
 var (
@@ -41,13 +40,6 @@ type BuildResult struct {
 	Target   target.Target
 	Result   compiler.PrepareResult
 	Sources  map[string]BuildSource
-}
-
-// BuildSource binds debugger content to the exact prepared input revision.
-type BuildSource struct {
-	Module string `json:"module"`
-	Path   string `json:"path"`
-	Text   string `json:"text"`
 }
 
 // Session has one input owner and one published immutable engine. Long analysis
@@ -227,32 +219,16 @@ func (s *Session) Build(ctx context.Context, options BuildOptions) (BuildResult,
 		Cache: buildCache, EntryPoints: options.EntryPoints,
 		Optimization: options.Optimization, Symbols: options.Symbols,
 	})
-	build := BuildResult{
+	mapping, sourceErr := SourceMap(sources, result.Checked.Order, config.Target, config.URI)
+	if sourceErr != nil {
+		return BuildResult{}, sourceErr
+	}
+	return BuildResult{
 		Revision: options.Revision,
 		Target:   target.Target{Tags: append([]string(nil), config.Target.Tags...)},
-		Result:   result, Sources: make(map[string]BuildSource),
-	}
-	for _, module := range result.Checked.Order {
-		pkg, found, sourceErr := sources.Package(module)
-		if sourceErr != nil {
-			return BuildResult{}, sourceErr
-		}
-		if !found {
-			continue
-		}
-		pkg, _, sourceErr = workspace.SelectPackage(pkg, config.Target)
-		if sourceErr != nil {
-			return BuildResult{}, sourceErr
-		}
-		for _, file := range pkg.Files {
-			uri := "mini-go://" + module + "/" + file.Path
-			if config.URI != nil {
-				uri = string(config.URI(module, file.Path))
-			}
-			build.Sources[uri] = BuildSource{Module: module, Path: file.Path, Text: file.Text}
-		}
-	}
-	return build, err
+		Result:   result,
+		Sources:  mapping,
+	}, err
 }
 
 func (s *Session) Close() {

@@ -1,8 +1,8 @@
 # Rust 原生使用指南
 
 本文介绍 crate 根路径导出的执行 API。安装、feature 选择和镜像生成见
-[README](README.md)；通用维护流程见根[开发指南](../../DEVELOPMENT.md#rust-验证)。浏览器与 Node.js 使用
-[TypeScript runtime](../runtime-typescript/README.md)。
+[README](README.md)；通用维护流程见根[开发指南](https://github.com/d7z-team/mini-go/blob/main/DEVELOPMENT.md#rust-验证)。浏览器与 Node.js 使用
+[TypeScript runtime](https://github.com/d7z-team/mini-go/blob/main/playground/runtime-typescript/README.md)。
 
 根路径的 `mini_go::Instance` 是线程安全的共享执行句柄，适合异步宿主和多个调用方共享。
 `mini_go::instance::Instance` 是由单一 owner 推进的同步 VM，适合手动控制 `poll_steps` 或宿主循环。
@@ -93,7 +93,7 @@ executor.shutdown(&Cancellation::default())?;
 
 启用 `stdlib-host` 后，`HostBuilder` 可以装配 console、environment 和内存文件系统。实例只拥有自己的
 FFI session；共享 host 应在所有实例关闭后再关闭。RPC 装配见根
-[RPC 指南](../../RPC.md#rust)。
+[RPC 指南](https://github.com/d7z-team/mini-go/blob/main/RPC.md#rust)。
 
 ## 热更新
 
@@ -115,13 +115,14 @@ revision；它的 frame、后续命名调用、defer 和 closure 都使用该 re
 新 revision。相同 ID 且类型相同的 global 保持状态，新增或类型变化的 global 使用新存储。
 `retained_revisions` 查看仍保留的版本，`collect_garbage` 回收无引用版本。
 
-## 调试与 compiler session
+## 调试预编译程序
 
 需要源码调试时，将与镜像匹配的 `ProgramSymbols` 传给 `Program::with_symbols`，再通过
 `instance.debugger()` 设置断点、读取栈和恢复执行。恢复后，旧的 frame 和变量引用失效。
 
-启用 `compiler` feature 可使用随 crate 分发的匹配 compiler 镜像；`LanguageService` 负责源码装配、分析、
-构建和会话恢复，完成后调用 `language.close().await`。启用 `language-server` 后，
-`LanguageServer::serve` 和 `DebugSession::serve` 可接入 Tokio 流。
+启用 `dap` 可将镜像字节、可选的符号 JSON 和源码映射传给 `DebugSession::launch`，或用 `bind` 连接已有实例。
+启用 `dap-stdio` 后，`DebugSession::serve` 接受调用方的 Tokio 输入和输出流。仓库命令 `mini-go-tools dap`
+提供 stdio 入口。DAP 的 `launch.arguments` 接收 `image` 和可选的 `symbols` 文件路径，`entry` 默认取
+`default`，`sources` 接收解析后的源码映射对象。断点的 `source.path` 使用该映射中的 URI。
 
-构建与 feature 验证见根[开发指南](../../DEVELOPMENT.md#rust-验证)。
+用同一快照的原生 Go 工具在开发机或 CI 构建业务程序。编译命令和输入产物见[导出执行镜像](https://github.com/d7z-team/mini-go/blob/main/USAGE.md#导出执行镜像)。

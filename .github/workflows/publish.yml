@@ -104,7 +104,7 @@ jobs:
             vscode-ext/package-lock.json
       - run: make deps
       - run: npm exec --prefix playground/runtime-typescript -- playwright install --with-deps chromium firefox
-      - run: make runtime-execution-image compiler-image
+      - run: make runtime-execution-image
       - run: make test-typescript test-vscode
 
   plan:
@@ -230,8 +230,6 @@ jobs:
           test -n "$CARGO_REGISTRY_TOKEN"
           version=$(node -e 'const value=require("./build/release/release.json");process.stdout.write(value.version)')
           local_npm_integrity=$(node -e 'const value=require("./build/release/release.json");process.stdout.write(value.npmIntegrity)')
-          runtime_compiler_sha256=$(node -e 'const value=require("./build/release/release.json");process.stdout.write(value.runtimeCompilerSHA256)')
-          typescript_compiler_sha256=$(node -e 'const value=require("./build/release/release.json");process.stdout.write(value.typescriptCompilerSHA256)')
           rust=build/release/source/playground/runtime-rust
           user_agent='go-mini-publish/1.0 (https://github.com/d7z-team/mini-go)'
 
@@ -281,8 +279,6 @@ jobs:
             echo
             echo "- [mini-go $version](https://crates.io/crates/mini-go/$version): \`$runtime_checksum\`"
             echo "- [@d7z-team/mini-go@$version](https://www.npmjs.com/package/@d7z-team/mini-go/v/$version) (git tag): \`$remote_npm_integrity\`"
-            echo "- Rust compiler SHA-256: \`$runtime_compiler_sha256\`"
-            echo "- TypeScript compiler SHA-256: \`$typescript_compiler_sha256\`"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload published artifacts
         if: steps.candidate.outputs.current == 'true'

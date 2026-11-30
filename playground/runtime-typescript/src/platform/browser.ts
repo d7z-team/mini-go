@@ -1,8 +1,5 @@
 import runtimeWorkerURL from "../runtime/worker.browser?worker&url";
-import compilerWorkerURL from "../compiler/worker.browser?worker&url";
 import rpcWorkerURL from "../rpc/worker.browser?worker&url";
-import compilerWasmURL from "../../.build/compiler/mini-go-compiler.wasm?url&no-inline";
-import type { CompilerWorkerFactory } from "../compiler/language-service";
 import type { RuntimeWorkerFactory } from "../runtime/protocol";
 import type { RPCConnectOptions } from "../rpc/types";
 import type { RPCWorkerFactory } from "../rpc/protocol";
@@ -25,13 +22,8 @@ export function createBrowserWorker<Input, Output>(
   };
 }
 
-export const defaultCompilerURL = compilerWasmURL;
-
 export const createRuntimeWorker: RuntimeWorkerFactory = (options) =>
   createBrowserWorker(options.workerUrl || runtimeWorkerURL, "runtime worker");
-
-export const createCompilerWorker: CompilerWorkerFactory = (options) =>
-  createBrowserWorker(options.workerUrl || compilerWorkerURL, "compiler worker");
 
 export const createRPCWorker: RPCWorkerFactory = (configuration: RPCConnectOptions) =>
   createBrowserWorker(configuration.workerUrl || rpcWorkerURL, "RPC worker");

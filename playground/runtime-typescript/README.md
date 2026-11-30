@@ -1,9 +1,8 @@
 # Mini-Go TypeScript Runtime
 
-这个包在浏览器和 Node.js 中执行 Mini-Go bytecode，并提供源码编译、调试和 MRPC 客户端。每个运行时实例
-在独立 Worker 中执行；源码工具在另一个 Worker 中运行 Go compiler WASM。
+这个包在浏览器和 Node.js 中执行 Go 预编译的 Mini-Go bytecode，提供 Worker 隔离、调试和 MRPC。
 
-Node.js 入口要求 Node.js 24.11 或更高版本。浏览器入口使用 ESM Worker，应用应通过 Vite 等打包器构建。
+Node.js 入口要求 Node.js 24.11 或更高版本。浏览器入口使用 ESM 和模块 Worker，支持静态站点与 Vite 应用。
 
 ## 安装与入口
 
@@ -14,7 +13,7 @@ npm install @d7z-team/mini-go
 | 入口 | 用途 |
 | --- | --- |
 | `@d7z-team/mini-go` | 加载 bytecode、运行实例、宿主调用和热更新 |
-| `@d7z-team/mini-go/tools` | Go compiler WASM、语言服务和调试会话 |
+| `@d7z-team/mini-go/tools` | 对预编译程序创建或连接调试会话 |
 | `@d7z-team/mini-go/rpc` | 连接 WebSocket MRPC 服务 |
 
 同一个公开入口会根据 Node.js 或浏览器的 ESM 条件选择对应实现。应用不需要直接导入 Worker 文件。
@@ -52,7 +51,7 @@ buffer 的所有权。调用参数中的宿主值可以共享子对象，但不�
 
 ## 浏览器部署
 
-浏览器应用直接导入公开入口，镜像可以从静态资源加载：
+Vite 应用可以按 npm 包名导入公开入口，并从静态资源加载镜像。
 
 ```ts
 import { createRuntime } from "@d7z-team/mini-go";
@@ -70,10 +69,11 @@ try {
 }
 ```
 
-Vite 构建包会同时生成浏览器/Node.js 入口、运行时 Worker、compiler Worker、类型声明和
-`mini-go-compiler.wasm` 资源。部署自有静态资源目录时，保持这些资源的相对关系；运行时可用 `workerUrl`
-覆盖运行时 Worker，tools 可用 `workerUrl` 覆盖 compiler Worker、用 `compilerUrl` 覆盖 compiler WASM。
-服务器应为 `.wasm` 返回正确的 MIME 类型，并允许 Worker 访问这些资源。
+直接使用静态服务器时，将包内 `dist/browser/`、`dist/chunks/` 和 `dist/assets/` 按原相对位置一起部署。
+例如部署到 `/sdk/` 时，可以在模块脚本中从 `/sdk/browser/index.js` 导入 `createRuntime`。
+RPC 和调试入口分别为 `/sdk/browser/rpc.js`、`/sdk/browser/tools.js`。也可用 import map 将包名及两个子路径映射到这些 URL。
+入口会按相对路径加载代码块和 Worker。`createRuntime` 的 `workerUrl` 可指定自托管的 VM Worker 地址。
+业务镜像和调试文件可独立部署。
 
 ## 宿主能力与热更新
 
@@ -102,47 +102,36 @@ global 使用新存储。
 时使用导出的 `UNLIMITED_STEPS`；任务、宿主调用和内存限额仍然有效。`stats()` 返回实例状态和累计执行
 统计。
 
-## 源码工具与调试
+## 调试预编译程序
 
-`@d7z-team/mini-go/tools` 在独立 Worker 中运行 Go compiler WASM。语言服务请求按顺序处理，创建后应在使用完毕
-调用 `dispose()`：
+开发机使用 Go 工具导出匹配的镜像、符号和源码映射。浏览器可按需加载这三个文件。
 
 ```ts
-import { createLanguageService } from "@d7z-team/mini-go/tools";
+import { createDebugSession } from "@d7z-team/mini-go/tools";
 
-const service = await createLanguageService({ timeoutMs: 30_000 });
+const [image, symbols, sources] = await Promise.all([
+  fetch("/image.json").then((r) => r.arrayBuffer()),
+  fetch("/symbols.json").then((r) => r.arrayBuffer()),
+  fetch("/sources.json").then((r) => r.json()),
+]);
+const debug = await createDebugSession(image, { symbols: new Uint8Array(symbols), sources });
 try {
-  await service.open({
-    Root: "example",
-    Packages: [
-      {
-        Namespace: "module:example",
-        ModulePath: "example",
-        Files: [
-          {
-            Path: "answer.mgo",
-            Text: "package example\nfunc Answer() int { return 42 }",
-          },
-        ],
-      },
-    ],
+  await debug.request("setBreakpoints", {
+    source: { path: "mini-go://sample/main.mgo" },
+    breakpoints: [{ line: 3 }],
   });
-  const analysis = await service.analyze();
-  const build = await service.prepare({
-    Symbols: true,
-    EntryPoints: [
-      { Name: "default", ModulePath: "example", Function: "Answer" },
-    ],
-  });
-  console.log(analysis.Diagnostics, build.Image, build.Symbols);
+  await debug.request("configurationDone");
+  for await (const event of debug.watch()) {
+    if (event.event === "stopped") break;
+    if (event.event === "terminated") break;
+  }
 } finally {
-  await service.dispose();
+  await debug.dispose();
 }
 ```
 
-`createLanguageService` 支持 `workerUrl` 和 `compilerUrl` 覆盖 Worker 与 WASM 资源，也支持通过 `AbortSignal`
-取消请求。`createDebugSession` 创建并拥有一个运行时，`attachDebugSession` 连接已有运行时；调试符号必须与
-执行镜像匹配。会话恢复和 `upgrade` 只使用已经确认的输入，准备失败时保留当前会话。
+`createDebugSession` 拥有新实例，`dispose()` 会关闭它。`attachDebugSession(runtime, { sources })`
+借用已有实例，调用方负责最终关闭 runtime。源码路径取自映射的键。构建命令见[导出执行镜像](https://github.com/d7z-team/mini-go/blob/main/USAGE.md#导出执行镜像)。
 
 ## MRPC
 
@@ -153,10 +142,10 @@ binding 可以通过 `RPCConnection.bind` 使用远端服务，也可以通过 `
 resource 应显式关闭。操作可以通过 `timeoutMs` 或 `AbortSignal` 取消，连接关闭等待只影响调用方的等待，不会
 跳过已经开始的资源清理。
 
-契约生成与完整调用示例见 [RPC 指南](../../RPC.md#typescript--javascript)。
+契约生成与完整调用示例见 [RPC 指南](https://github.com/d7z-team/mini-go/blob/main/RPC.md#typescript--javascript)。
 
 ## 许可证
 
-项目使用 [MIT License](LICENSE)。随包分发的 Go compiler WASM 所含 Go 源码适用 [Go License](LICENSE-Go)。
+项目使用 [MIT License](LICENSE)。分发包附带的版权声明见 [Go License](LICENSE-Go)。
 
-构建、测试和发布流程见[开发指南](../../DEVELOPMENT.md#typescript-runtime-与-go-compiler-wasm)。
+构建、测试和发布流程见[开发指南](https://github.com/d7z-team/mini-go/blob/main/DEVELOPMENT.md#typescript-runtime)。

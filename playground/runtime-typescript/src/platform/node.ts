@@ -1,9 +1,6 @@
 import { Worker } from "node:worker_threads";
 import runtimeWorkerURL from "../runtime/worker.node?worker&url";
-import compilerWorkerURL from "../compiler/worker.node?worker&url";
 import rpcWorkerURL from "../rpc/worker.node?worker&url";
-import compilerWasmURL from "../../.build/compiler/mini-go-compiler.wasm?url&no-inline";
-import type { CompilerWorkerFactory } from "../compiler/language-service";
 import type { RuntimeWorkerFactory } from "../runtime/protocol";
 import type { RPCConnectOptions } from "../rpc/types";
 import type { RPCWorkerFactory } from "../rpc/protocol";
@@ -41,13 +38,8 @@ function resolveWorkerURL(value: string | URL | undefined, fallback: string): UR
       : new URL(value, import.meta.url);
 }
 
-export const defaultCompilerURL = compilerWasmURL;
-
 export const createRuntimeWorker: RuntimeWorkerFactory = (options) =>
   createNodeWorker(resolveWorkerURL(options.workerUrl, runtimeWorkerURL), "runtime worker");
-
-export const createCompilerWorker: CompilerWorkerFactory = (options) =>
-  createNodeWorker(resolveWorkerURL(options.workerUrl, compilerWorkerURL), "compiler worker");
 
 export const createRPCWorker: RPCWorkerFactory = (configuration: RPCConnectOptions) =>
   createNodeWorker(resolveWorkerURL(configuration.workerUrl, rpcWorkerURL), "RPC worker");

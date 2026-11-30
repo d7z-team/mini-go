@@ -385,7 +385,6 @@ name = "mini-go-tools"
 version = "0.0.0-dev"
 dependencies = [
  "mini-go",
- "serde_json",
  "tokio",
 ]
 
