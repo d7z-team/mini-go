@@ -34,8 +34,8 @@ fn shared_program() -> Arc<Program> {
             json!({"outputs":[0]}),
         ),
         (
-            "call_intrinsic",
-            json!({"id":"sync.mutex_lock","arg_count":1}),
+            "mutex_lock",
+            json!({}),
             json!({"inputs":[[0,0]],"release":[0]}),
         ),
         (
@@ -60,8 +60,8 @@ fn shared_program() -> Arc<Program> {
             json!({"outputs":[0]}),
         ),
         (
-            "call_intrinsic",
-            json!({"id":"sync.mutex_unlock","arg_count":1}),
+            "mutex_unlock",
+            json!({}),
             json!({"inputs":[[0,0]],"release":[0]}),
         ),
     ];

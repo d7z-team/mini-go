@@ -383,7 +383,7 @@ func (l *lowerer) lookupFunctionValueParamTypes(name string, scope *funcScope) (
 
 func hirResultCount(expr ir.Expression) int {
 	switch expr.Kind {
-	case ir.ExprCallDirect, ir.ExprCallFFI, ir.ExprCallIntrinsic, ir.ExprCallValue, ir.ExprCallInterface:
+	case ir.ExprCallDirect, ir.ExprPrimitive, ir.ExprCallValue, ir.ExprCallInterface:
 		return expr.ResultCount
 	case ir.ExprChanRecvOK, ir.ExprChanTryRecv:
 		return 2

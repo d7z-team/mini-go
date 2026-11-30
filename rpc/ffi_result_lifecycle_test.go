@@ -88,7 +88,7 @@ func TestFFIDecisionTimeout(t *testing.T) {
 	}}
 	defer func() { close(gate); session.workers.Wait() }()
 	request := ffiRequest{Version: FFIProtocol, Operation: "accept_result", Lease: 1, RequestID: 1, TimeoutNanos: int64(time.Millisecond)}
-	response, err := decodeFFIResponse(session.handle(context.Background(), encodeFFIRequest(request)).Payload)
+	response, err := decodeFFIResponse(session.handleRequest(context.Background(), request).Payload)
 	if err != nil {
 		t.Fatal(err)
 	}

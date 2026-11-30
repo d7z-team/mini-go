@@ -12,7 +12,6 @@ import (
 	"io/fs"
 	"reflect"
 	"sort"
-	"strconv"
 	"strings"
 	"unicode"
 
@@ -34,13 +33,9 @@ type Contract struct {
 }
 
 // GenerateRustContract derives Rust wire declarations from the actual Go
-// models. Sources are used to discover intrinsic IDs; their descriptors are
-// obtained from the runtime contract rather than copied into this generator.
+// models and instruction contracts.
 func GenerateRustContract(sources fs.FS) ([]byte, error) {
-	contract, err := loadRuntimeContract(sources)
-	if err != nil {
-		return nil, err
-	}
+	contract := runtimeContract()
 	var encoded bytes.Buffer
 	encoder := json.NewEncoder(&encoded)
 	encoder.SetEscapeHTML(false)
@@ -72,13 +67,20 @@ func GenerateRustContract(sources fs.FS) ([]byte, error) {
 	}
 	out.WriteString("];\n")
 	out.WriteString("pub fn checked_storage_bytes(header: u64, count: u64, stride: u64) -> Option<u64> {\n    header.checked_add(count.checked_mul(stride)?).filter(|bytes| *bytes <= i64::MAX as u64)\n}\n")
+	fmt.Fprintf(&out, "pub const BOUND_IMPORT_SIGNATURE: &str = %q;\n", bytecode.BoundImportSignature)
 	names := make([]string, len(contract.Intrinsics))
 	out.WriteString("#[derive(Clone, Copy, Debug, PartialEq, Eq)]\npub enum Intrinsic {\n")
 	for index, intrinsic := range contract.Intrinsics {
 		names[index] = rustVariantName(string(intrinsic.ID))
 		fmt.Fprintf(&out, "    %s,\n", names[index])
 	}
-	out.WriteString("}\nimpl Intrinsic {\n    pub fn from_id(id: &str) -> Option<Self> { Some(match id {\n")
+	out.WriteString("}\nimpl Intrinsic {\n    pub fn host_import(id:&str,signature:&str) -> Option<Self> { Some(match (id,signature) {\n")
+	for index, d := range contract.Intrinsics {
+		if d.Operation == "" {
+			fmt.Fprintf(&out, "(%q,%q)=>Self::%s,\n", d.ID, d.Signature, names[index])
+		}
+	}
+	out.WriteString("_ => return None,\n})}\n    pub fn from_id(id: &str) -> Option<Self> { Some(match id {\n")
 	for index, intrinsic := range contract.Intrinsics {
 		fmt.Fprintf(&out, "        %q => Self::%s,\n", intrinsic.ID, names[index])
 	}
@@ -89,6 +91,18 @@ func GenerateRustContract(sources fs.FS) ([]byte, error) {
 	out.WriteString("    } }\n    pub fn arity(self) -> (usize, usize) { match self {\n")
 	for index, intrinsic := range contract.Intrinsics {
 		fmt.Fprintf(&out, "        Self::%s => (%d, %d),\n", names[index], intrinsic.ArgCount, intrinsic.ResultCount)
+	}
+	out.WriteString("    } }\n pub fn operand_types(self)->(&'static [&'static str],&'static [&'static str]) {match self {\n")
+	for index, d := range contract.Intrinsics {
+		fmt.Fprintf(&out, "Self::%s => (&[", names[index])
+		for _, v := range d.Inputs {
+			fmt.Fprintf(&out, "%q,", v)
+		}
+		out.WriteString("],&[")
+		for _, v := range d.Outputs {
+			fmt.Fprintf(&out, "%q,", v)
+		}
+		out.WriteString("]),\n")
 	}
 	out.WriteString("    } }\n    pub fn is_reflect(self) -> bool { matches!(self,\n")
 	separator := ""
@@ -135,6 +149,13 @@ func GenerateRustContract(sources fs.FS) ([]byte, error) {
 				fmt.Fprintf(&out, "Self::%s=>%q,\n", variant, opcode.Op)
 			}
 			out.WriteString("}}}\n")
+			out.WriteString("impl Instruction { pub fn dynamic_operation(&self) -> Option<Intrinsic> { Some(match self {\n")
+			for index, d := range contract.Intrinsics {
+				if d.Operation != "" {
+					fmt.Fprintf(&out, "Self::%s => Intrinsic::%s,\n", rustVariantName(d.Operation), names[index])
+				}
+			}
+			out.WriteString("_ => return None,\n})}}\n")
 			out.WriteString("impl Instruction { pub fn fixed_arity(&self) -> Option<(usize, usize)> { match self {\n")
 			for _, opcode := range contract.Spec.Opcodes {
 				variant := rustVariantName(opcode.Op)
@@ -228,8 +249,7 @@ func runtimeContractRoots() []any {
 		bytecode.ClosurePayload{},
 		bytecode.ReturnPayload{},
 		bytecode.DeferPayload{},
-		bytecode.CallFFIPayload{},
-		bytecode.CallIntrinsicPayload{},
+		bytecode.CallImportPayload{},
 	}
 }
 
@@ -274,15 +294,7 @@ func collectContractModelTypes(roots []any) ([]reflect.Type, error) {
 	return order, nil
 }
 
-func loadRuntimeContract(sources fs.FS) (Contract, error) {
-	data, err := fs.ReadFile(sources, "runtime/bytecode/intrinsic.go")
-	if err != nil {
-		return Contract{}, err
-	}
-	file, err := parser.ParseFile(token.NewFileSet(), "intrinsic.go", data, 0)
-	if err != nil {
-		return Contract{}, err
-	}
+func runtimeContract() Contract {
 	contract := Contract{
 		CompilerID:      bytecode.CompilerIdentity,
 		ExecutionFormat: bytecode.ExecutionFormat, ExecutionVersion: bytecode.ExecutionVersion,
@@ -291,53 +303,16 @@ func loadRuntimeContract(sources fs.FS) (Contract, error) {
 		StorageCosts:     bytecode.CurrentStorageCosts(),
 		PrimitiveStorage: bytecode.PrimitiveStorageBytes(),
 	}
-	seen := map[bytecode.IntrinsicID]bool{}
-	ast.Inspect(file, func(node ast.Node) bool {
-		pair, ok := node.(*ast.KeyValueExpr)
-		if !ok {
-			return true
-		}
-		key, ok := pair.Key.(*ast.Ident)
-		if !ok || key.Name != "ID" {
-			return true
-		}
-		literal, ok := pair.Value.(*ast.BasicLit)
-		if !ok || literal.Kind != token.STRING {
-			return true
-		}
-		text, parseErr := strconv.Unquote(literal.Value)
-		if parseErr != nil {
-			err = parseErr
-			return false
-		}
-		id := bytecode.IntrinsicID(text)
-		descriptor, found := bytecode.Intrinsic(id)
-		if !found || seen[id] {
-			err = fmt.Errorf("intrinsic declaration %q is missing or duplicated", id)
-			return false
-		}
-		seen[id] = true
-		contract.Intrinsics = append(contract.Intrinsics, descriptor)
-		return true
-	})
-	if err != nil {
-		return Contract{}, err
-	}
-	if len(contract.Intrinsics) == 0 {
-		return Contract{}, errors.New("no intrinsic declarations discovered")
-	}
+	contract.Intrinsics = bytecode.IntrinsicDescriptors()
 	sort.Slice(contract.Intrinsics, func(i, j int) bool { return contract.Intrinsics[i].ID < contract.Intrinsics[j].ID })
-	return contract, nil
+	return contract
 }
 
 // GenerateTypeScriptContract emits the identities and dense lookup tables used
 // by the TypeScript loader and interpreter. The Go bytecode model remains the
 // only hand-maintained source of opcode, intrinsic, and type-kind numbers.
 func GenerateTypeScriptContract(sources fs.FS) ([]byte, error) {
-	contract, err := loadRuntimeContract(sources)
-	if err != nil {
-		return nil, err
-	}
+	contract := runtimeContract()
 	encoded, err := json.MarshalIndent(contract, "", "  ")
 	if err != nil {
 		return nil, err
@@ -414,9 +389,31 @@ func GenerateTypeScriptContract(sources fs.FS) ([]byte, error) {
 		}
 		out.WriteString("} as const;\n\n")
 	}
-	out.WriteString("export const INTRINSICS = new Map([\n")
+	fmt.Fprintf(&out, "export const BOUND_IMPORT_SIGNATURE = %q;\n", bytecode.BoundImportSignature)
+	out.WriteString("export const DYNAMIC_OPERATIONS = new Map<string,string>([\n")
+	for _, d := range contract.Intrinsics {
+		if d.Operation != "" {
+			fmt.Fprintf(&out, "  [%q, %q],\n", d.Operation, d.ID)
+		}
+	}
+	out.WriteString("]);\n")
+	out.WriteString("export const PRIMITIVE_OPERANDS = new Map<string,readonly [readonly string[],readonly string[]]>([\n")
+	for _, d := range contract.Intrinsics {
+		key := d.Operation
+		if key == "" {
+			key = string(d.ID)
+		}
+		in, _ := json.Marshal(append([]string{}, d.Inputs...))
+		res, _ := json.Marshal(append([]string{}, d.Outputs...))
+		fmt.Fprintf(&out, "  [%q,[%s,%s]],\n", key, in, res)
+	}
+	out.WriteString("]);\n")
+	out.WriteString("export const HOST_IMPORTS = new Map<string,{args:number;results:number;signature:string}>([\n")
 	for _, intrinsic := range contract.Intrinsics {
-		fmt.Fprintf(&out, "  [%q, { args: %d, results: %d, effect: %d }],\n", intrinsic.ID, intrinsic.ArgCount, intrinsic.ResultCount, intrinsic.Effect)
+		if intrinsic.Operation != "" {
+			continue
+		}
+		fmt.Fprintf(&out, "  [%q, { args: %d, results: %d, signature: %q }],\n", intrinsic.ID, intrinsic.ArgCount, intrinsic.ResultCount, intrinsic.Signature)
 	}
 	out.WriteString("] as const);\n")
 	return out.Bytes(), nil

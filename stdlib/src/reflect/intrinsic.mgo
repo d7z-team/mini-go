@@ -2,32 +2,41 @@
 package reflect
 
 // These private declarations use ordinary Go syntax. The compiler recognizes
-// their exact package identities and lowers direct calls to VM intrinsics.
+// their exact package identities and emits typed VM instructions for their operands.
 func runtimeTypeOf(value any) Type {
 	panic("reflect intrinsic")
 }
 
-func runtimeTypeDescriptor(typ Type) (runtimeTypeData, string, bool) {
-	panic("reflect intrinsic")
+// Map operations consume the live container and return ordinary guest values.
+func mapLookup(container any, key any) (any, bool) {
+	panic("map lookup")
 }
 
-func runtimeTypeKind(typ Type) (uint, string, bool) {
-	panic("reflect intrinsic")
+func mapEntryIDs(container any) []uint64 {
+	panic("map iteration")
 }
 
-func runtimeTypeMeasure(typ Type, property string) (uint64, string, bool) {
-	panic("reflect intrinsic")
+func mapReadEntry(container any, id uint64) (any, any, bool) {
+	panic("map iteration")
 }
 
-func runtimeDeepEqual(left any, right any) bool {
+func collectionSize(container any, capacity bool) int {
+	panic("collection size")
+}
+
+const (
+	elementTypeEdge = iota
+	mapKeyTypeEdge
+	inputTypeEdge
+	outputTypeEdge
+	fieldTypeEdge
+)
+
+func runtimeTypeChild(typ Type, edge int, index int) Type {
 	panic("reflect intrinsic")
 }
 
 func runtimeSameReference(left Value, right Value) bool {
-	panic("reflect intrinsic")
-}
-
-func runtimeTypeField(typ Type, index int) (StructField, string, bool) {
 	panic("reflect intrinsic")
 }
 
@@ -140,10 +149,6 @@ func runtimeValueIndex(value Value, index int) (Value, string, bool) {
 }
 
 func runtimeValueSet(value Value, other Value) (string, bool) {
-	panic("reflect intrinsic")
-}
-
-func runtimeValueSwap(value Value, i int, j int) (string, bool) {
 	panic("reflect intrinsic")
 }
 

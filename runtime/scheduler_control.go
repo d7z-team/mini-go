@@ -1,9 +1,12 @@
 package runtime
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"unsafe"
+
+	"github.com/d7z-team/mini-go/ffi"
 
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
@@ -264,17 +267,61 @@ func (machine *executionMachine) executeControlBody(task *executionTask, current
 			return taskYield{kind: taskYieldBlocked}, true, nil
 		}
 		return taskYield{}, true, selection.deliver(callFrame, nil, inst.op == preparedWaitableRecvOK)
-	case preparedCallFFI:
-		payload := inst.callFFI
-		args, err := callFrame.popN(payload.ArgCount)
+	case preparedReadEntropy:
+		destination, err := callFrame.pop()
 		if err != nil {
 			return taskYield{}, true, err
 		}
-		route, ok := args[0].payload().(string)
-		if !ok {
-			return taskYield{}, true, fmt.Errorf("FFI route must be a string, got %s", args[0].Type)
+		slice, _ := destination.payload().(*vmSlice)
+		if slice == nil || slice.Len == 0 {
+			for _, value := range cryptoRandReadResult(0, nil) {
+				callFrame.push(value)
+			}
+			return taskYield{}, true, nil
 		}
-		bytes, err := ffiPayloadBytes(callFrame.module, args[1])
+		size := slice.Len
+		vm := machine.vm
+		pending, err := vm.startHostOperation(task.scope, size, destination, func(ctx context.Context, done ffi.Completion) (ffi.Call, error) {
+			vm.entropyWorkers.Go(func() {
+				select {
+				case vm.entropyGate <- struct{}{}:
+					defer func() { <-vm.entropyGate }()
+				case <-ctx.Done():
+					return
+				}
+				if ctx.Err() == nil {
+					done(readEntropy(ctx, vm.entropy, size))
+				}
+			})
+			return nil, nil
+		})
+		if err != nil {
+			return taskYield{}, true, err
+		}
+		machine.blockTask(task, current, pc, inst, &blockedOperation{kind: "ffi", ffi: pending})
+		return taskYield{kind: taskYieldBlocked}, true, nil
+	case preparedCallFFI:
+		arity := 2
+		if inst.binding != nil {
+			arity = 5
+		}
+		args, err := callFrame.popN(arity)
+		if err != nil {
+			return taskYield{}, true, err
+		}
+		var invocation *ffi.Invocation
+		var route string
+		if inst.binding != nil {
+			route = inst.binding.Route
+			invocation = &ffi.Invocation{Import: *inst.binding, Lease: args[0].scalar, Epoch: args[1].scalar, Object: args[2].scalar, TimeoutNanos: int64(args[3].scalar)}
+		} else {
+			var ok bool
+			route, ok = args[0].payload().(string)
+			if !ok {
+				return taskYield{}, true, fmt.Errorf("FFI route must be a string, got %s", args[0].Type)
+			}
+		}
+		bytes, err := ffiPayloadBytes(callFrame.module, args[arity-1])
 		if err != nil {
 			return taskYield{}, true, err
 		}
@@ -284,7 +331,7 @@ func (machine *executionMachine) executeControlBody(task *executionTask, current
 			callFrame.push(newVMValue("Int", int64(1)))
 			return taskYield{}, true, nil
 		}
-		pending, err := machine.vm.startFFICall(task.scope, route, bytes)
+		pending, err := machine.vm.startFFICall(task.scope, route, bytes, invocation)
 		if err != nil {
 			return taskYield{}, true, err
 		}

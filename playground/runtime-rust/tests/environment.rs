@@ -50,7 +50,7 @@ fn computing_with_a_timer_reads_time_at_bounded_owner_boundaries() {
             ("make_waitable",json!({"type":{"kind":9,"node":"channel"}}),json!({"inputs":[[0,0]],"outputs":[1],"release":[0]})),
             ("const",json!({"constant":"delay"}),json!({"outputs":[2]})),
             ("zero",json!({"type":{"kind":3,"primitive":7}}),json!({"outputs":[3]})),
-            ("call_intrinsic",json!({"id":"time.timer_start","arg_count":3}),json!({"inputs":[[0,1],[0,2],[0,3]],"release":[1,2,3]})),
+            ("timer_arm",json!(null),json!({"inputs":[[0,1],[0,2],[0,3]],"release":[1,2,3]})),
             ("label",json!({"label":"loop"}),json!({})),
             ("jump",json!({"label":"loop"}),json!({}))])}]
     }));
@@ -98,7 +98,7 @@ fn timer_event_resumes_a_blocked_task_only_after_deadline() {
             ("load_local",json!({"local":"channel"}),json!({"outputs":[1]})),
             ("const",json!({"constant":"delay"}),json!({"outputs":[2]})),
             ("zero",json!({"type":{"kind":3,"primitive":7}}),json!({"outputs":[3]})),
-            ("call_intrinsic",json!({"id":"time.timer_start","arg_count":3}),json!({"inputs":[[0,1],[0,2],[0,3]],"release":[1,2,3]})),
+            ("timer_arm",json!(null),json!({"inputs":[[0,1],[0,2],[0,3]],"release":[1,2,3]})),
             ("load_local",json!({"local":"channel"}),json!({"outputs":[1]})),
             ("waitable_recv",json!({}),json!({"inputs":[[0,1]],"outputs":[4],"release":[1]})),
             ("pop",json!({}),json!({"inputs":[[0,4]],"release":[4]})),
@@ -173,7 +173,7 @@ fn partial_entropy_failure_preserves_written_bytes_and_count() {
             ("make_slice",json!({"type":{"kind":5,"node":"bytes"}}),json!({"inputs":[[0,0]],"outputs":[1],"release":[0]})),
             ("store_local",json!({"local":"bytes"}),json!({"inputs":[[0,1]],"release":[1]})),
             ("load_local",json!({"local":"bytes"}),json!({"outputs":[1]})),
-            ("call_intrinsic",json!({"id":"crypto.rand.read","arg_count":1,"result_count":3}),json!({"inputs":[[0,1]],"outputs":[0,2,3],"release":[1]})),
+            ("call_import",json!({"name":"host.entropy_read_v1","signature":"function(Slice<Uint8>) tuple(Int, String, Bool)"}),json!({"inputs":[[0,1]],"outputs":[0,2,3],"release":[1]})),
             ("store_local",json!({"local":"ok"}),json!({"inputs":[[0,3]],"release":[3]})),
             ("pop",json!({}),json!({"inputs":[[0,2]],"release":[2]})),
             ("load_local",json!({"local":"bytes"}),json!({"outputs":[1]})),
@@ -195,7 +195,18 @@ fn partial_entropy_failure_preserves_written_bytes_and_count() {
         .set_environment(Arc::new(ManualClock::default()), Arc::new(PartialEntropy))
         .unwrap();
     instance.start("default", &[]).unwrap();
-    assert_eq!(instance.poll_steps(100).unwrap(), PollStatus::Ready);
+    let wake = instance.wake();
+    loop {
+        let observed = wake.epoch();
+        match instance.poll_steps(100).unwrap() {
+            PollStatus::Ready => break,
+            PollStatus::Pending => {
+                instance.collect_garbage().unwrap();
+                wake.wait(observed, std::time::Duration::from_secs(1));
+            }
+            state => panic!("unexpected entropy state: {state:?}"),
+        }
+    }
     assert_eq!(
         instance.snapshot_results(Default::default()).unwrap().roots[0]
             .integer()
@@ -226,9 +237,9 @@ fn stopping_a_timer_closes_its_signal_and_releases_waiters() {
             ("load_local",json!({"local":"signal"}),json!({"outputs":[1]})),
             ("const",json!({"constant":"delay"}),json!({"outputs":[2]})),
             ("zero",json!({"type":{"kind":3,"primitive":7}}),json!({"outputs":[3]})),
-            ("call_intrinsic",json!({"id":"time.timer_start","arg_count":3}),json!({"inputs":[[0,1],[0,2],[0,3]],"release":[1,2,3]})),
+            ("timer_arm",json!(null),json!({"inputs":[[0,1],[0,2],[0,3]],"release":[1,2,3]})),
             ("load_local",json!({"local":"signal"}),json!({"outputs":[1]})),
-            ("call_intrinsic",json!({"id":"time.timer_stop","arg_count":1,"result_count":1}),json!({"inputs":[[0,1]],"outputs":[4],"release":[1]})),
+            ("timer_disarm",json!(null),json!({"inputs":[[0,1]],"outputs":[4],"release":[1]})),
             ("pop",json!({}),json!({"inputs":[[0,4]],"release":[4]})),
             ("load_local",json!({"local":"signal"}),json!({"outputs":[1]})),
             ("waitable_recv",json!({}),json!({"inputs":[[0,1]],"outputs":[4],"release":[1]})),

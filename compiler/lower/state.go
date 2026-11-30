@@ -10,6 +10,7 @@ import (
 )
 
 type lowerer struct {
+	accelerateBlocks           bool
 	functions                  map[string]string
 	methods                    map[string]methodInfo
 	typeDecls                  map[string]ast.TypeExpr

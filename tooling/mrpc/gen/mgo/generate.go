@@ -48,7 +48,14 @@ func Generate(catalog mrpc.Catalog, options Options) ([]byte, error) {
 	g.line("\t__mrpc \"rpc\"")
 	aliases := make(map[string]string)
 	paths := make(map[string]string)
+	hasMethods := false
 	for _, file := range catalog.Files {
+		for _, service := range file.Services {
+			hasMethods = hasMethods || len(service.Methods) > 0
+		}
+		for _, resource := range file.Resources {
+			hasMethods = hasMethods || len(resource.Methods) > 0
+		}
 		for _, imported := range file.Imports {
 			dependency, ok := catalog.Dependencies[imported.Path]
 			if !ok {
@@ -70,6 +77,16 @@ func Generate(catalog mrpc.Catalog, options Options) ([]byte, error) {
 			aliases[imported.Alias] = path
 			paths[path] = imported.Alias
 			g.line("\t%s %q", imported.Alias, path)
+		}
+	}
+	if hasMethods {
+		g.ffiAlias = paths["ffi"]
+		if g.ffiAlias == "" {
+			g.ffiAlias = "__mffi"
+			for aliases[g.ffiAlias] != "" {
+				g.ffiAlias += "_"
+			}
+			g.line("\t%s \"ffi\"", g.ffiAlias)
 		}
 	}
 	g.line(")")
@@ -104,9 +121,10 @@ func Generate(catalog mrpc.Catalog, options Options) ([]byte, error) {
 }
 
 type generator struct {
-	catalog mrpc.Catalog
-	source  bytes.Buffer
-	err     error
+	catalog  mrpc.Catalog
+	source   bytes.Buffer
+	err      error
+	ffiAlias string
 }
 
 func (g *generator) line(format string, args ...any) {
@@ -582,8 +600,10 @@ func (g *generator) clientMethod(receiverType, receiver, owner string, method mr
 		params = append(params, field.Name+" "+mgoType(field.Type))
 	}
 	results := make([]string, 0, len(method.Results)+1)
+	owned := false
 	for _, field := range method.Results {
 		results = append(results, field.Name+" "+mgoType(field.Type))
+		owned = owned || g.isResourceType(field.Type)
 	}
 	results = append(results, "err error")
 	g.line("func (%s *%s) %s(%s) (%s) {", receiver, receiverType, method.Name, strings.Join(params, ", "), strings.Join(results, ", "))
@@ -613,10 +633,17 @@ func (g *generator) clientMethod(receiverType, receiver, owner string, method mr
 		receiverExpr = receiver + ".resource"
 		resourceHash = g.catalog.ResourceTypeID(owner)
 	}
-	callResult := gen.LocalName(method, "__mrpcResult")
-	g.line("\t%s, callErr := %s.CallOwned(%s, %s, arguments)", callResult, client, g.methodLiteral(owner, method.Name, resourceHash), receiverExpr)
+	target, call, ownership := "values", "CallData", "data"
+	if owned {
+		target, call, ownership = gen.LocalName(method, "__mrpcResult"), "CallOwned", "owned"
+	}
+	g.line("\t%s, callErr := %s.%s(%s, %s, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {", target, client, call, g.methodLiteral(owner, method.Name, resourceHash), receiverExpr)
+	g.line("\t\treturn %s.Invoke(%q,%q,mrpcContractID,%q,%q,lease,epoch,object,timeout,payload)", g.ffiAlias, "minigo.mrpc/v2", g.catalog.Namespace+"::"+owner+"."+method.Name, resourceHash, ownership)
+	g.line("\t})")
 	g.line("\tif callErr != nil { err = callErr; return }")
-	g.line("\tdefer %s.Discard(); values := %s.Values", callResult, callResult)
+	if owned {
+		g.line("\tdefer %s.Discard(); values := %s.Values", target, target)
+	}
 	g.line("\tif len(values) != %d { err = __mrpc.NewError(\"protocol\", \"invalid result count\"); return }", len(method.Results))
 	for i, field := range method.Results {
 		if g.isResourceType(field.Type) {
@@ -626,7 +653,9 @@ func (g *generator) clientMethod(receiverType, receiver, owner string, method mr
 			g.line("\t%s = decoded%d", field.Name, i)
 		}
 	}
-	g.line("\terr = %s.Accept()", callResult)
+	if owned {
+		g.line("\terr = %s.Accept()", target)
+	}
 	g.line("\treturn")
 	g.line("}")
 	g.line("")

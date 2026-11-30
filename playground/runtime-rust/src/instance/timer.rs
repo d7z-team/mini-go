@@ -130,6 +130,60 @@ impl<'a> IntoIterator for &'a TimerQueue {
 }
 
 impl Instance {
+    pub(super) fn arm_timer(
+        &mut self,
+        signal: Value,
+        delay: u64,
+        period: i64,
+    ) -> Result<(), RuntimeError> {
+        let handle = Self::resource_handle(&signal)?;
+        let resource = self.resource(handle)?;
+        let scheduler::Resource::Channel { channel } = &*resource else {
+            return Err(RuntimeError::new(
+                "type_error",
+                "timer_arm",
+                "expected signal channel",
+            ));
+        };
+        {
+            let channel = channel
+                .lock()
+                .map_err(|_| RuntimeError::new("runtime", "timer_arm", "channel lock poisoned"))?;
+            if channel.capacity() != 1
+                || channel.is_closed()
+                || period < 0
+                || self.timers.positions.contains_key(&handle)
+            {
+                return Err(RuntimeError::new(
+                    "type_error",
+                    "timer_arm",
+                    "invalid timer registration",
+                ));
+            }
+        }
+        if self.timers.len() >= self.limits.max_tasks {
+            return Err(RuntimeError::new(
+                "task_limit",
+                "timer_arm",
+                "timer limit exceeded",
+            ));
+        }
+        self.timers.push(Timer {
+            order: 0,
+            scope: self.running.scope,
+            channel: signal,
+            deadline: self.clock.monotonic_ns().saturating_add(delay),
+            period: period as u64,
+        });
+        self.timer_check_steps = TASK_POLL_INTERVAL as usize;
+        self.scope_work
+            .entry(self.running.scope)
+            .or_default()
+            .timers += 1;
+        self.changed_scopes.insert(self.running.scope);
+        Ok(())
+    }
+
     pub(super) fn poll_ready_events(&mut self, check_timers: bool) -> Result<(), RuntimeError> {
         let result = (|| {
             if check_timers {

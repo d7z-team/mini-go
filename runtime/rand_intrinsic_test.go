@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	cryptorand "crypto/rand"
-	"errors"
 	"io"
 	"testing"
 )
@@ -18,56 +17,25 @@ func (reader invalidEntropyReader) Read([]byte) (int, error) {
 	return reader.n, reader.err
 }
 
-func TestCryptoRandReadUsesInjectedEntropy(t *testing.T) {
-	machine := &vm{entropy: bytes.NewReader([]byte{1, 2, 3, 4})}
-	data := newByteSliceHeaderValue("Slice<Uint8>", make([]byte, 4), 4, 4)
-	result, err := cryptoRandRead(intrinsicContext{vm: machine}, []vmValue{data})
-	if err != nil {
-		t.Fatal(err)
-	}
-	slice := data.Data.(*vmSlice)
-	if got := slice.ByteBacking[:4]; !bytes.Equal(got, []byte{1, 2, 3, 4}) {
-		t.Fatalf("entropy bytes = %v", got)
-	}
-	if n, err := asInt64(result[0]); err != nil || n != 4 || result[2].Data != true {
-		t.Fatalf("result = %#v", result)
-	}
-}
-
-func TestCryptoRandReadRejectsInvalidReaderResults(t *testing.T) {
-	tests := []struct {
+func TestEntropyReadReturnsOnlyTheReportedBytes(t *testing.T) {
+	for _, test := range []struct {
 		name   string
 		reader io.Reader
+		want   []byte
+		failed bool
 	}{
-		{name: "negative", reader: invalidEntropyReader{n: -1}},
-		{name: "oversized", reader: invalidEntropyReader{n: 5}},
-		{name: "no progress", reader: invalidEntropyReader{}},
-	}
-	for _, test := range tests {
+		{"complete", bytes.NewReader([]byte{1, 2, 3, 4}), []byte{1, 2, 3, 4}, false},
+		{"short", bytes.NewReader([]byte{1, 2}), []byte{1, 2}, false},
+		{"negative", invalidEntropyReader{n: -1}, nil, true},
+		{"oversized", invalidEntropyReader{n: 5}, nil, true},
+		{"no progress", invalidEntropyReader{}, nil, true},
+	} {
 		t.Run(test.name, func(t *testing.T) {
-			machine := &vm{entropy: test.reader}
-			data := newByteSliceHeaderValue("Slice<Uint8>", make([]byte, 4), 4, 4)
-			result, err := cryptoRandRead(intrinsicContext{vm: machine}, []vmValue{data})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if result[2].Data != false || result[1].Data == "" {
-				t.Fatalf("result = %#v", result)
+			result := readEntropy(t.Context(), test.reader, 4)
+			if !bytes.Equal(result.Payload, test.want) || (result.Err != nil) != test.failed {
+				t.Fatalf("read = %v, %v", result.Payload, result.Err)
 			}
 		})
-	}
-}
-
-func TestCryptoRandReadPreservesPartialReadError(t *testing.T) {
-	machine := &vm{entropy: io.MultiReader(bytes.NewReader([]byte{7, 8}), errorReader{})}
-	data := newByteSliceHeaderValue("Slice<Uint8>", make([]byte, 4), 4, 4)
-	first, err := cryptoRandRead(intrinsicContext{vm: machine}, []vmValue{data})
-	if err != nil || first[0].materializedData() != int64(2) || first[2].Data != true {
-		t.Fatalf("first result = %#v, %v", first, err)
-	}
-	second, err := cryptoRandRead(intrinsicContext{vm: machine}, []vmValue{data})
-	if err != nil || second[0].materializedData() != int64(0) || second[2].Data != false {
-		t.Fatalf("second result = %#v, %v", second, err)
 	}
 }
 
@@ -99,7 +67,3 @@ func TestInstanceEntropyDefaultsAndSurvivesPatch(t *testing.T) {
 		t.Fatal("patch replaced the injected entropy source")
 	}
 }
-
-type errorReader struct{}
-
-func (errorReader) Read([]byte) (int, error) { return 0, errors.New("entropy failed") }

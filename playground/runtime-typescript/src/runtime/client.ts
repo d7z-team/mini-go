@@ -230,7 +230,16 @@ export class RuntimeClient {
     const controller = new AbortController();
     this.hostCalls.set(id, controller);
     try {
-      if (!this.provider) throw new Error(`host route unavailable: ${route}`);
+      if (!this.provider) {
+        this.worker.send({
+          kind: "hostResult",
+          id,
+          error: `host route unavailable: ${route}`,
+          unavailable: true,
+          payload: new Uint8Array(),
+        });
+        return;
+      }
       const bytes = await this.provider({ route, payload, signal: controller.signal });
       if (!(bytes instanceof Uint8Array)) throw new Error("provider must return Uint8Array");
       if (bytes.byteLength > this.maxHostResultBytes) throw new Error("host result exceeds limit");

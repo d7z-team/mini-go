@@ -9,6 +9,16 @@ mod dynamic;
 pub(crate) mod names;
 pub use dynamic::{ConstructedField, ConstructedType};
 
+pub(crate) fn field_directory(fields: &[wire::Field]) -> String {
+    let mut directory = String::new();
+    for field in fields {
+        directory.push(if field.embedded { '\x01' } else { '\0' });
+        directory.push_str(&field.name);
+        directory.push('\0');
+    }
+    directory
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum TypeIdentity {
     Void,
@@ -99,6 +109,7 @@ struct StorageTypeIdentities {
 
 #[derive(Debug, Default)]
 struct TypeCache {
+    reflection_layout: HashMap<TypeIdentity, (u64, u64, u64)>,
     resolved: HashMap<String, HashMap<wire::TypeRef, TypeIdentity>>,
     resolved_count: usize,
     underlying: HashMap<TypeIdentity, TypeIdentity>,
@@ -132,6 +143,19 @@ impl TypeRegistry {
             .saturating_add(self.dynamic_refs.len())
             .saturating_add(additional_nodes)
             .saturating_add(1)
+    }
+
+    pub(crate) fn contains_static(&self, mut typ: &TypeIdentity) -> bool {
+        loop {
+            match typ {
+                TypeIdentity::Pointer(elem) | TypeIdentity::Slice(elem) => typ = elem,
+                TypeIdentity::Named(key) => return self.named.contains_key(key),
+                TypeIdentity::Structural { module, node } => {
+                    return self.nodes.contains_key(&(module.clone(), node.clone()));
+                }
+                _ => return true,
+            }
+        }
     }
 
     pub(crate) fn fork_storage_catalog(&mut self) {
@@ -1257,6 +1281,149 @@ impl TypeRegistry {
             _ => Ok(None),
         }
     }
+    pub(crate) fn reflect_layout(
+        &self,
+        typ: &TypeIdentity,
+        depth: usize,
+    ) -> Result<(u64, u64, u64), RuntimeError> {
+        if depth >= self.traversal_limit(0) {
+            return Err(RuntimeError::new(
+                "type_limit",
+                "reflect",
+                "layout depth exceeded",
+            ));
+        }
+        let typ = self.underlying(typ)?;
+        if let Some(layout) = self.cache.read().unwrap().reflection_layout.get(&typ) {
+            return Ok(*layout);
+        }
+        let layout = match typ {
+            TypeIdentity::Void => (1, 0, 0),
+            TypeIdentity::Any
+            | TypeIdentity::Primitive(wire::PrimitiveString | wire::PrimitiveError) => (8, 16, 0),
+            TypeIdentity::Primitive(wire::PrimitiveBool) => (1, 1, 0),
+            TypeIdentity::Primitive(wire::PrimitiveInt8 | wire::PrimitiveUint8) => (1, 1, 8),
+            TypeIdentity::Primitive(wire::PrimitiveInt16 | wire::PrimitiveUint16) => (2, 2, 16),
+            TypeIdentity::Primitive(
+                wire::PrimitiveInt32 | wire::PrimitiveUint32 | wire::PrimitiveFloat32,
+            ) => (4, 4, 32),
+            TypeIdentity::Primitive(wire::PrimitiveComplex64) => (4, 8, 64),
+            TypeIdentity::Primitive(wire::PrimitiveComplex128) => (8, 16, 128),
+            TypeIdentity::Primitive(
+                wire::PrimitiveInt
+                | wire::PrimitiveInt64
+                | wire::PrimitiveUint
+                | wire::PrimitiveUint64
+                | wire::PrimitiveUintptr
+                | wire::PrimitiveFloat64,
+            ) => (8, 8, 64),
+            TypeIdentity::Slice(_) => (8, 24, 0),
+            TypeIdentity::Structural { .. } => {
+                let (module, node) = self.node(&typ)?.unwrap();
+                match node.kind {
+                    wire::Slice => (8, 24, 0),
+                    wire::Interface => (8, 16, 0),
+                    wire::Array => {
+                        let element = self.resolve(module, &node.elem)?;
+                        let (align, size, bits) = self.reflect_layout(&element, depth + 1)?;
+                        let size = size
+                            .checked_next_multiple_of(align)
+                            .and_then(|stride| stride.checked_mul(node.length as u64))
+                            .ok_or_else(|| {
+                                RuntimeError::new("type_limit", "reflect", "array layout overflow")
+                            })?;
+                        (align, size, bits)
+                    }
+                    wire::Struct => {
+                        let mut size = 0u64;
+                        let mut alignment = 1;
+                        for field in node.fields.iter() {
+                            let field_type = self.resolve(module, &field.r#type)?;
+                            let (align, field_size, _) =
+                                self.reflect_layout(&field_type, depth + 1)?;
+                            alignment = alignment.max(align);
+                            size = size
+                                .checked_next_multiple_of(align)
+                                .and_then(|size| size.checked_add(field_size))
+                                .ok_or_else(|| {
+                                    RuntimeError::new(
+                                        "type_limit",
+                                        "reflect",
+                                        "struct layout overflow",
+                                    )
+                                })?;
+                        }
+                        (
+                            alignment,
+                            size.checked_next_multiple_of(alignment).ok_or_else(|| {
+                                RuntimeError::new(
+                                    "type_limit",
+                                    "reflect",
+                                    "struct alignment overflow",
+                                )
+                            })?,
+                            0,
+                        )
+                    }
+                    _ => (8, 8, 0),
+                }
+            }
+            _ => (8, 8, 0),
+        };
+        self.cache
+            .write()
+            .unwrap()
+            .reflection_layout
+            .insert(typ, layout);
+        Ok(layout)
+    }
+
+    pub(crate) fn field_records(
+        &self,
+        module: &str,
+        fields: &[wire::Field],
+    ) -> Result<String, RuntimeError> {
+        if fields.is_empty() {
+            return Ok(String::new());
+        }
+        let mut body = String::new();
+        let mut positions = Vec::with_capacity(fields.len() + 1);
+        let mut size = 0u64;
+        for field in fields {
+            positions.push(body.len());
+            let typ = self.resolve(module, &field.r#type)?;
+            let (align, field_size, _) = self.reflect_layout(&typ, 0)?;
+            let mut offset = size.checked_next_multiple_of(align).ok_or_else(|| {
+                RuntimeError::new("type_limit", "reflect", "field offset overflow")
+            })?;
+            size = offset
+                .checked_add(field_size)
+                .ok_or_else(|| RuntimeError::new("type_limit", "reflect", "field size overflow"))?;
+            while offset >= 64 {
+                body.push(char::from((offset as u8 & 63) | 64));
+                offset >>= 6
+            }
+            body.push(char::from(offset as u8));
+            body.push(char::from(
+                u8::from(field.embedded) | u8::from(!names::is_exported(&field.name)) << 1,
+            ));
+            body.push_str(&field.name);
+            body.push('\0');
+            body.push_str(&field.tag);
+        }
+        positions.push(body.len());
+        let width = (usize::BITS - body.len().leading_zeros()).div_ceil(7) as usize;
+        let mut records = String::with_capacity(1 + positions.len() * width + body.len());
+        records.push(char::from(width as u8));
+        for mut pos in positions {
+            for _ in 0..width {
+                records.push(char::from((pos & 127) as u8));
+                pos >>= 7;
+            }
+        }
+        records.push_str(&body);
+        Ok(records)
+    }
     /// Copies only type metadata, then validates references against the complete
     /// module closure. Named definitions can reference later dependencies.
     pub fn new<'a>(
@@ -1282,6 +1449,25 @@ impl TypeRegistry {
             let module = &artifact.module.path;
             let namespace = crate::contract::canonical_hash(&artifact.type_table)?;
             for original in artifact.type_table.nodes.iter() {
+                if original.fields.iter().any(|f| f.name.contains('\0'))
+                    || original.methods.iter().any(|m| m.name.contains('\0'))
+                {
+                    return Err(RuntimeError::new(
+                        "invalid_type",
+                        &original.id,
+                        "invalid member name",
+                    ));
+                }
+                if !original.field_directory.is_empty()
+                    && (original.kind != wire::Struct
+                        || original.field_directory != field_directory(&original.fields))
+                {
+                    return Err(RuntimeError::new(
+                        "invalid_type",
+                        module,
+                        "inconsistent field directory",
+                    ));
+                }
                 let mut node = original.clone();
                 let qualify = |reference: &mut wire::TypeRef| {
                     if !reference.node.is_empty() {
@@ -1372,6 +1558,16 @@ impl TypeRegistry {
         }
         for ((module, _), node) in registry.nodes.iter() {
             registry.validate_node(module, node)?;
+            if !node.field_records.is_empty()
+                && (node.kind != wire::Struct
+                    || node.field_records != registry.field_records(module, &node.fields)?)
+            {
+                return Err(RuntimeError::new(
+                    "invalid_type",
+                    module,
+                    "inconsistent field records",
+                ));
+            }
         }
         Ok(registry)
     }

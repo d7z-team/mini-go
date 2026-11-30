@@ -199,7 +199,7 @@ impl Instance {
                 };
                 let value = match value {
                     Some(value) => {
-                        self.reflect_snapshot(reflect_value::ReflectedValue::owned(value), 0)?
+                        self.reflect_snapshot(reflect_value::ReflectedValue::owned(value))?
                     }
                     None => self.reflect_struct("Value", [])?,
                 };

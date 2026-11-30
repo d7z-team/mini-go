@@ -1,7 +1,6 @@
 package runtime
 
 import (
-	"errors"
 	"sync"
 	"testing"
 )
@@ -44,26 +43,6 @@ func TestSequenceStorageViewsShareWritesAndSnapshotsOwnTheirBytes(t *testing.T) 
 				t.Fatalf("backing=%v index=%d: old=%d current=%d", byteBacked, index, old, current)
 			}
 		}
-	}
-}
-
-type storageEntropy func([]byte) (int, error)
-
-func (read storageEntropy) Read(bytes []byte) (int, error) { return read(bytes) }
-
-func TestEntropyWritesOnlyItsReportedPrefixWithoutHoldingStorageLock(t *testing.T) {
-	value := newByteSliceValue("Slice<Uint8>", "abcd")
-	storage := value.Data.(*vmSlice)
-	machine := &vm{entropy: storageEntropy(func(bytes []byte) (int, error) {
-		if got := string(storage.bytes()); got != "abcd" {
-			t.Fatalf("input changed before delivery: %q", got)
-		}
-		copy(bytes, "WXYZ")
-		return 2, errors.New("partial entropy failure")
-	})}
-	result, err := cryptoRandRead(intrinsicContext{vm: machine}, []vmValue{value})
-	if err != nil || result[0].materializedData() != int64(2) || string(storage.bytes()) != "WXcd" {
-		t.Fatalf("result=%v bytes=%q err=%v", result, storage.bytes(), err)
 	}
 }
 

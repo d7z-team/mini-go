@@ -2,6 +2,7 @@ package stdlib_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -12,13 +13,16 @@ import (
 	minigoruntime "github.com/d7z-team/mini-go/runtime"
 )
 
-func TestTimeFieldLayoutChangePatchesAndPreservesState(t *testing.T) {
+func TestTimePatchPreservesStateWhenFieldLayoutMatches(t *testing.T) {
 	const root = "minigo.test/time-layout-patch"
-	application, err := workspace.NewMemorySourceSet([]workspace.SourcePackage{{ModulePath: root, Files: []source.File{{Path: "main.mgo", Text: `package main
+	const appSource = `package main
 import "time"
 var retained = time.Unix(123, 456)
 func Main() int64 { return retained.Unix() }
-`}}}})
+`
+	application, err := workspace.NewMemorySourceSet([]workspace.SourcePackage{
+		{ModulePath: root, Files: []source.File{{Path: "main.mgo", Text: appSource}}},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,8 +44,14 @@ func Main() int64 { return retained.Unix() }
 	if err != nil {
 		t.Fatal(err)
 	}
+	changedInitializer, err := workspace.Overlay(sources, []workspace.SourceChange{{
+		ModulePath: root, Path: "main.mgo", Text: strings.Replace(appSource, "123", "321", 1),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	var programs []*minigoruntime.Program
-	for _, input := range []workspace.SourceSet{renamedFields, sources} {
+	for _, input := range []workspace.SourceSet{sources, renamedFields, changedInitializer} {
 		prepared, err := compiler.Prepare(compiler.Request{Root: root, Sources: input, EntryPoints: []compiler.EntryPoint{{Name: "main", ModulePath: root, Function: "Main"}}})
 		if err != nil || prepared.Image == nil || !prepared.Checked.OK() {
 			t.Fatalf("prepare layout: %v %+v", err, prepared.Checked.Diagnostics)
@@ -52,22 +62,31 @@ func Main() int64 { return retained.Unix() }
 		}
 		programs = append(programs, program)
 	}
-	instance, err := programs[0].Instantiate(context.Background(), minigoruntime.InstanceOptions{})
+	instance, err := programs[0].Instantiate(t.Context(), minigoruntime.InstanceOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer instance.Close()
-	if _, err := instance.Call(context.Background(), "main"); err != nil {
+	if _, err := instance.Call(t.Context(), "main"); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := instance.PreparePatch(context.Background(), programs[1])
+	revision := instance.Revision()
+	_, err = instance.PreparePatch(t.Context(), programs[1])
+	var patchError minigoruntime.PatchError
+	if !errors.As(err, &patchError) || patchError.Code != "type_shape_changed" {
+		t.Fatalf("time field rename diagnostic = %v", err)
+	}
+	if instance.Revision() != revision {
+		t.Fatal("rejected patch changed the active revision")
+	}
+	plan, err := instance.PreparePatch(t.Context(), programs[2])
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := instance.ApplyPatch(plan); err != nil {
 		t.Fatal(err)
 	}
-	result, err := instance.Call(context.Background(), "main")
+	result, err := instance.Call(t.Context(), "main")
 	if err != nil {
 		t.Fatal(err)
 	}

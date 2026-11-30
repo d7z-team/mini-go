@@ -415,7 +415,7 @@ impl SessionState {
                 response.lease = id;
                 discard = Some(Box::new(move || lease.closing.cancel()));
             }
-            "call" | "call_owned" => {
+            "call" | "call_data" | "call_owned" => {
                 let lease = self
                     .leases
                     .lock()
@@ -446,6 +446,15 @@ impl SessionState {
                         },
                     )
                     .await?;
+                if request.operation == "call_data"
+                    && result
+                        .values
+                        .iter()
+                        .any(|v| matches!(v.data, Data::Resource(_)))
+                {
+                    result.discard().await?;
+                    return Err(Status::protocol("data method returned a resource"));
+                }
                 response.payload = encode_values(&result.values, &self.options.limits)?;
                 if request.operation == "call_owned" {
                     let slot = self
@@ -626,20 +635,13 @@ impl Drop for Session {
         self.0.closing.cancel();
     }
 }
-impl ffi::Session for Session {
-    fn start(
+impl Session {
+    fn start_request(
         &self,
         cancellation: ffi::Cancellation,
-        request: ffi::Request,
+        request: FfiRequest,
         completion: ffi::Completion,
     ) -> std::result::Result<Box<dyn ffi::Call>, RuntimeError> {
-        if request.route != FFI_ROUTE {
-            return Err(RuntimeError::new(
-                "ffi_route_unavailable",
-                "$rpc",
-                "RPC route unavailable",
-            ));
-        }
         if self.0.closing.is_cancelled() {
             return Err(RuntimeError::new(
                 "ffi_closed",
@@ -653,8 +655,6 @@ impl ffi::Session for Session {
             .clone()
             .try_acquire_owned()
             .map_err(|_| RuntimeError::new("ffi_limit", "$rpc", "RPC call limit exceeded"))?;
-        let request = FfiRequest::decode(&request.payload, &self.0.options.limits)
-            .map_err(|error| RuntimeError::new("ffi_protocol", "$rpc", error.to_string()))?;
         if request.version != FFI_PROTOCOL || request.timeout_nanos < 0 {
             return Err(RuntimeError::new(
                 "ffi_protocol",
@@ -674,6 +674,79 @@ impl ffi::Session for Session {
             completion.complete(reply); drop(call);
         });
         Ok(Box::new(HostCall(canceled)))
+    }
+}
+impl ffi::Session for Session {
+    fn start(
+        &self,
+        cancellation: ffi::Cancellation,
+        request: ffi::Request,
+        completion: ffi::Completion,
+    ) -> std::result::Result<Box<dyn ffi::Call>, RuntimeError> {
+        if request.route != FFI_ROUTE {
+            return Err(RuntimeError::new(
+                "ffi_route_unavailable",
+                "$rpc",
+                "RPC route unavailable",
+            ));
+        }
+        let request = FfiRequest::decode(&request.payload, &self.0.options.limits)
+            .map_err(|error| RuntimeError::new("ffi_protocol", "$rpc", error.to_string()))?;
+        self.start_request(cancellation, request, completion)
+    }
+    fn start_import(
+        &self,
+        cancellation: ffi::Cancellation,
+        input: ffi::Invocation,
+        completion: ffi::Completion,
+    ) -> std::result::Result<Box<dyn ffi::Call>, RuntimeError> {
+        let d = input.import;
+        if d.route != FFI_ROUTE {
+            return Err(RuntimeError::new(
+                "route_unavailable",
+                "ffi",
+                "host import unavailable",
+            ));
+        }
+        let (service, name) = d
+            .name
+            .rsplit_once('.')
+            .ok_or_else(|| RuntimeError::new("ffi_protocol", "$rpc", "invalid import method"))?;
+        let method = Method {
+            id: d.name.clone(),
+            service: service.to_owned(),
+            name: name.to_owned(),
+            contract_hash: d.contract_hash,
+            resource_type_hash: d.receiver_hash.clone(),
+        };
+        if !matches!(d.ownership.as_str(), "data" | "owned")
+            || (d.receiver_hash.is_empty() && (input.epoch != 0 || input.object != 0))
+            || (!d.receiver_hash.is_empty() && (input.epoch == 0 || input.object == 0))
+        {
+            return Err(RuntimeError::new(
+                "ffi_protocol",
+                "$rpc",
+                "invalid import ownership or receiver",
+            ));
+        }
+        let receiver = (!d.receiver_hash.is_empty()).then_some(ResourceRef {
+            epoch: input.epoch,
+            object_id: input.object,
+            type_hash: d.receiver_hash,
+        });
+        self.start_request(
+            cancellation,
+            FfiRequest {
+                operation: format!("call_{}", d.ownership),
+                method,
+                receiver,
+                lease: input.lease,
+                timeout_nanos: input.timeout_nanos,
+                payload: input.payload,
+                ..Default::default()
+            },
+            completion,
+        )
     }
     fn shutdown(&self, wait: ffi::Cancellation) -> std::result::Result<(), RuntimeError> {
         self.0.closing.cancel();

@@ -325,6 +325,17 @@ func retainReachableCode(ctx context.Context, source map[string]ir.Artifact, ent
 			return nil, err
 		}
 		for _, instruction := range operations {
+			if descriptor, ok := ir.DynamicInstruction(instruction.Op); ok && descriptor.DynamicResult.ModulePath != "" {
+				dependency, ok := indexes[descriptor.DynamicResult.ModulePath]
+				if !ok {
+					return nil, fmt.Errorf("intrinsic %s requires unavailable dynamic result type %s.%s", descriptor.ID, descriptor.DynamicResult.ModulePath, descriptor.DynamicResult.DeclID)
+				}
+				node, ok := dependency.table.Named(descriptor.DynamicResult)
+				if !ok {
+					return nil, fmt.Errorf("intrinsic %s dynamic result type %s.%s is missing", descriptor.ID, descriptor.DynamicResult.ModulePath, descriptor.DynamicResult.DeclID)
+				}
+				enqueueReachableType(dependency.table, dependency.reachableTypes, types.TypeRef{Kind: types.Named, Named: node.Identity, Node: node.ID})
+			}
 			switch instruction.Op {
 			case ir.OpCompareBranch, ir.OpLenCompareBranch:
 				enqueueReachableType(index.table, index.reachableTypes, instruction.Payload.(ir.CompareBranchPayload).Type)
@@ -390,24 +401,6 @@ func retainReachableCode(ctx context.Context, source map[string]ir.Artifact, ent
 						enableReflectMethods()
 					}
 				}
-			case ir.OpCallIntrinsic:
-				var payload ir.CallIntrinsicPayload
-				if err := ir.ReadInstructionPayload(instruction.Payload, &payload); err != nil {
-					return nil, fmt.Errorf("decode call_intrinsic in %s.%s: %w", ref.modulePath, ref.function, err)
-				}
-				descriptor, ok := ir.Intrinsic(payload.ID)
-				if !ok || descriptor.DynamicResult.ModulePath == "" || descriptor.DynamicResult.DeclID == "" {
-					continue
-				}
-				dependency, ok := indexes[descriptor.DynamicResult.ModulePath]
-				if !ok {
-					return nil, fmt.Errorf("intrinsic %s requires unavailable dynamic result type %s.%s", payload.ID, descriptor.DynamicResult.ModulePath, descriptor.DynamicResult.DeclID)
-				}
-				node, ok := dependency.table.Named(descriptor.DynamicResult)
-				if !ok {
-					return nil, fmt.Errorf("intrinsic %s dynamic result type %s.%s is missing", payload.ID, descriptor.DynamicResult.ModulePath, descriptor.DynamicResult.DeclID)
-				}
-				enqueueReachableType(dependency.table, dependency.reachableTypes, types.TypeRef{Kind: types.Named, Named: node.Identity, Node: node.ID})
 			case ir.OpMakeClosure:
 				var payload ir.ClosurePayload
 				if err := ir.ReadInstructionPayload(instruction.Payload, &payload); err != nil {

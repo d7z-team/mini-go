@@ -73,7 +73,7 @@ func forwardLocalOperands(code *ir.MicroCode, function *hir.Function, table *typ
 			}
 		case ir.OpLabel, ir.OpJump, ir.OpJumpIf, ir.OpCompareBranch, ir.OpLenCompareBranch, ir.OpUpdateCompareBranch, ir.OpReturn, ir.OpPanic,
 			ir.OpTypeDispatch, ir.OpSelect, ir.OpMapIterInit, ir.OpMapIterNext, ir.OpMapIterClose,
-			ir.OpCallDirect, ir.OpCallValue, ir.OpCallInterface, ir.OpTailCallDirect, ir.OpCallFFI,
+			ir.OpCallDirect, ir.OpCallValue, ir.OpCallInterface, ir.OpTailCallDirect, ir.OpCallImport,
 			ir.OpDeferPush, ir.OpSpawn, ir.OpInitModule:
 			boundary = pc
 		}

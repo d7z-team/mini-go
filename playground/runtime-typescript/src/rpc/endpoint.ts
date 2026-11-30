@@ -419,7 +419,7 @@ export function decodeRPCFfiRequest(payload: Uint8Array): RPCFfiRequest {
 
 export function encodeRPCFfiResponse(response: RPCFfiResponse): Uint8Array {
   const encoder = new Encoder();
-  encoder.string(response.version ?? "minigo.mrpc.ffi/v3");
+  encoder.string(response.version ?? "minigo.mrpc.ffi/v4");
   encoder.string(response.operation ?? "");
   encoder.uint(response.lease ?? 0);
   encoder.uint(response.requestId ?? 0);

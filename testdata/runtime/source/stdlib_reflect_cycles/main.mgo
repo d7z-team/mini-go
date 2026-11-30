@@ -1,4 +1,43 @@
 package main
+
 import "reflect"
-type Node struct { Number int; Next *Node }
-func Main() int { a := &Node{Number: 1}; b := &Node{Number: 1}; a.Next = a; b.Next = b; if !reflect.DeepEqual(a, b) { return -1 }; b.Number = 2; if reflect.DeepEqual(a, b) { return -2 }; x := map[string]any{}; y := map[string]any{}; x["self"] = x; y["self"] = y; if !reflect.DeepEqual(x, y) || !reflect.SameReference(reflect.ValueOf(a), reflect.ValueOf(a)) { return -3 }; return 42 }
+
+type Node struct {
+	Number int
+	Next *Node
+}
+
+type Branch struct {
+	Left *Branch
+	Right *Branch
+}
+
+func Main() int {
+	a := &Node{Number: 1}
+	b := &Node{Number: 1}
+	a.Next = a
+	b.Next = b
+	if !reflect.DeepEqual(a, b) {
+		return -1
+	}
+	b.Number = 2
+	if reflect.DeepEqual(a, b) {
+		return -2
+	}
+	x := map[string]any{}
+	y := map[string]any{}
+	x["self"] = x
+	y["self"] = y
+	if !reflect.DeepEqual(x, y) || !reflect.SameReference(reflect.ValueOf(a), reflect.ValueOf(a)) {
+		return -3
+	}
+	left, right := &Branch{}, &Branch{}
+	for i := 0; i < 10; i++ {
+		left = &Branch{Left: left, Right: left}
+		right = &Branch{Left: right, Right: right}
+	}
+	if !reflect.DeepEqual(left, right) {
+		return -4
+	}
+	return 42
+}

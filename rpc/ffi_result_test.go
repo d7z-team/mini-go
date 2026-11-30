@@ -46,7 +46,23 @@ func TestFFIResourceReplyOwnership(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					result := session.handle(ctx, encodeFFIRequest(ffiRequest{Version: FFIProtocol, Operation: operation, Lease: id, Method: method, Payload: payload}))
+					replies := make(chan ffi.Result, 1)
+					complete := func(reply ffi.Result) { replies <- reply }
+					var call ffi.Call
+					if operation == "call_owned" {
+						call, err = session.StartImport(ctx, ffi.Invocation{
+							Import: ffi.Import{Route: FFIRoute, Name: method.ID, ContractHash: method.ContractHash, Ownership: "owned"},
+							Lease:  id, Payload: payload,
+						}, complete)
+					} else {
+						request := ffiRequest{Version: FFIProtocol, Operation: operation, Lease: id, Method: method, Payload: payload}
+						call, err = session.Start(ctx, ffi.Request{Route: FFIRoute, Payload: encodeFFIRequest(request)}, complete)
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+					result := <-replies
+					call.Cancel()
 					response, err := decodeFFIResponse(result.Payload)
 					if err != nil || response.Code != "" || result.Discard == nil {
 						t.Fatalf("call = %#v, %v", response, err)

@@ -184,14 +184,12 @@ type DeferPayload struct {
 	OwnerDepth int `json:"owner_depth,omitempty"`
 }
 
-// CallFFIPayload describes the fixed route and byte payload stack contract.
-type CallFFIPayload struct {
-	ArgCount    int `json:"arg_count"`
-	ResultCount int `json:"result_count"`
-}
-
-type CallIntrinsicPayload struct {
-	ID          IntrinsicID `json:"id"`
-	ArgCount    int         `json:"arg_count"`
-	ResultCount int         `json:"result_count,omitempty"`
+// CallImportPayload is the revision-local import slot resolved during preparation.
+type CallImportPayload struct {
+	Route        string      `json:"route,omitempty"`
+	ContractHash string      `json:"contract_hash,omitempty"`
+	ReceiverHash string      `json:"receiver_hash,omitempty"`
+	Ownership    string      `json:"ownership,omitempty"`
+	Name         IntrinsicID `json:"name"`
+	Signature    string      `json:"signature"`
 }

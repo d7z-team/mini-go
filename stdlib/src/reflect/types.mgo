@@ -207,28 +207,26 @@ type Type interface {
 // metadata is queried lazily so Type values remain small and usable as map keys.
 type runtimeType struct {
 	key string
-}
-
-type runtimeTypeData struct {
-	key string
-	typeName string
-	displayName string
-	variadic bool
-	pkgPath string
-	align int
-	fieldAlign int
-	size uintptr
-	bits int
-	chanDir ChanDir
-	kind Kind
-	elem Type
-	keyType Type
-	length int
-	inputs []Type
-	outputs []Type
-	comparable bool
+	owner any
+	fieldDirectory string
+	fieldRecords string
+	fieldPackage string
+	kind uint
 	fieldCount int
 	methodCount int
+	methodNames string
+	pkgPath string
+	typeName string
+	displayName string
+	comparable bool
+	variadic bool
+	chanDir ChanDir
+	inputCount int
+	outputCount int
+	align int
+	size uint64
+	bits int
+	length int
 }
 
 // A StructField describes a single field in a struct.
@@ -335,18 +333,15 @@ type Value struct {
 	floatValue float64
 	complexValue complex128
 	stringValue string
-	mapEntries []valueMapEntry
-}
-
-type valueMapEntry struct {
-	Key Value
-	Value Value
 }
 
 // A MapIter is an iterator for ranging over a map.
 // See [Value.MapRange].
 type MapIter struct {
-	entries []valueMapEntry
+	source Value
+	entries []uint64
+	key Value
+	elem Value
 	index int
 	valid bool
 }

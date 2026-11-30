@@ -154,6 +154,18 @@ fn labels_resolve_to_executable_pcs_and_profile_names() {
         }
         vm.close().unwrap();
     }
+
+    let mut machine = Instance::new(program, ExecutionLimits::default()).unwrap();
+    machine.initialize_root(&Default::default()).unwrap();
+    let shared = mini_go::Instance::externally_driven(machine).unwrap();
+    let execution = shared.start("default", &[]).unwrap();
+    assert_eq!(execution.poll_steps(1).unwrap().1, 1);
+    assert_eq!(execution.poll_steps(8).unwrap().1, 3);
+    assert!(execution.result().unwrap().roots.is_empty());
+    assert_eq!(execution.scope_stats().steps, 4);
+    shared.begin_shutdown();
+    shared.drive(8).unwrap();
+    shared.shutdown_result().unwrap().unwrap();
 }
 
 #[test]
@@ -926,8 +938,8 @@ fn intrinsic_results_are_written_to_explicit_destinations() {
         "constants":[{"id":"bits","type":unsigned,"value":42f64.to_bits()}],
         "functions":[{"id":"fn.Main","signature":{"results":[float]},"code":{
             "types":[float],
-            "descriptors":{"callintrinsic":[{"id":"math.float64_from_bits","arg_count":1,"result_count":1}],"return":[{"result_count":1}]},
-            "instructions":[operation("call_intrinsic",0,0),operation("return",0,1)],
+            "descriptors":{"return":[{"result_count":1}]},
+            "instructions":[operation("reinterpret",0,0),operation("return",0,1)],
             "operands":[{"inputs":[[1,0]],"outputs":[0]},{"inputs":[[0,0]],"release":[0]}]
         }}]
     }));

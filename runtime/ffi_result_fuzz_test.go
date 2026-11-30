@@ -64,14 +64,8 @@ func FuzzFFICallResultDisposition(f *testing.F) {
 						t.Fatal(err)
 					}
 					consumed = status == 0
-					if resultError != nil {
-						wantStatus := int64(2)
-						if errors.Is(resultError, ffi.ErrRouteUnavailable) {
-							wantStatus = 1
-						}
-						if status != wantStatus {
-							t.Fatalf("status = %#v, want %d", values[2], wantStatus)
-						}
+					if resultError != nil && status != 2 {
+						t.Fatalf("established call error returned status %d", status)
 					}
 				}
 			}

@@ -90,10 +90,12 @@ impl Instance {
 
     pub(super) fn execute_reflect_method(
         &mut self,
-        id: &str,
+        operation: wire::Intrinsic,
         arguments: Vec<Value>,
     ) -> Result<Vec<Value>, RuntimeError> {
-        let binding = id == "reflect.value_method";
+        use wire::Intrinsic::*;
+        let id = operation.id();
+        let binding = operation == ReflectValueMethod;
         let outcome = (|| -> Result<Value, RuntimeError> {
             if binding {
                 let mut receiver =
@@ -119,25 +121,21 @@ impl Instance {
                 if let Data::Interface(value) = receiver.data {
                     receiver = Arc::unwrap_or_clone(value);
                 }
-                let (module, method) = self
-                    .types
+                let revision = self.type_view_revision(Some(&arguments[0].field("valueType")?));
+                let types = self.view_types(&revision, &receiver.typ).clone();
+                let (module, method) = types
                     .declared_methods(&receiver.typ)?
                     .into_iter()
                     .find(|(_, method)| method.name == name)
                     .ok_or_else(|| {
                         RuntimeError::new("reflect", id, "reflect: method unavailable")
                     })?;
-                let typ = self.reflect_method_signature(&module, &method, false)?;
+                let typ = self.reflect_method_signature(&types, &module, &method, false)?;
                 let function_module = if method.module_path.is_empty() {
                     module.clone()
                 } else {
                     method.module_path.clone()
                 };
-                let revision = self
-                    .running
-                    .frames
-                    .last()
-                    .map_or_else(|| self.revision.clone(), |frame| frame.revision.clone());
                 let function_index = revision
                     .program
                     .function_index(&function_module, &method.function_id)
@@ -167,18 +165,18 @@ impl Instance {
                         receiver: Some(Arc::new(receiver)),
                     },
                 };
-                return self.reflect_snapshot(ReflectedValue::owned(value), 0);
+                return self.reflect_snapshot(ReflectedValue::owned(value));
             }
             let typ = self.reflected_type(&arguments[0])?;
             let index = usize::try_from(arguments[1].integer()?).map_err(|_| {
                 RuntimeError::new("reflect", id, "reflect: Method index out of range")
             })?;
-            let interface = self
-                .types
+            let revision = self.type_view_revision(Some(&arguments[0]));
+            let types = self.view_types(&revision, &typ).clone();
+            let interface = types
                 .node(&typ)?
                 .is_some_and(|(_, node)| node.kind == wire::Interface);
-            let (module, method) = self
-                .types
+            let (module, method) = types
                 .declared_methods(&typ)?
                 .into_iter()
                 .filter(|(_, method)| interface || crate::types::names::is_exported(&method.name))
@@ -186,16 +184,16 @@ impl Instance {
                 .ok_or_else(|| {
                     RuntimeError::new("reflect", id, "reflect: Method index out of range")
                 })?;
-            let signature = self.reflect_method_signature(&module, &method, false)?;
+            let signature = self.reflect_method_signature(&types, &module, &method, false)?;
             let callable_type = if interface {
                 signature.clone()
             } else {
-                self.reflect_method_signature(&module, &method, true)?
+                self.reflect_method_signature(&types, &module, &method, true)?
             };
             let receiver = if interface {
                 typ
             } else {
-                self.types.resolve(&module, &method.receiver)?
+                types.resolve(&module, &method.receiver)?
             };
             let function_module = if method.module_path.is_empty() {
                 module.clone()
@@ -205,11 +203,6 @@ impl Instance {
             let function = if interface {
                 self.reflect_struct("Value", [])?
             } else {
-                let revision = self
-                    .running
-                    .frames
-                    .last()
-                    .map_or_else(|| self.revision.clone(), |frame| frame.revision.clone());
                 let function_index = revision
                     .program
                     .function_index(&function_module, &method.function_id)
@@ -223,31 +216,28 @@ impl Instance {
                             ),
                         )
                     })?;
-                self.reflect_snapshot(
-                    ReflectedValue::owned(Value {
-                        typ: callable_type.clone(),
-                        data: Data::Method {
-                            function: std::sync::Arc::new(FunctionValue {
-                                index: Some(function_index),
-                                revision: Some(revision.clone()),
-                                revision_generation: Some(revision.generation),
-                                revision_anchor: self
-                                    .revision_anchors
-                                    .get(&revision.generation)
-                                    .copied(),
-                                module: function_module.clone().into(),
-                                function: method.function_id.clone().into(),
-                                captures: Vec::new(),
-                            }),
-                            receiver: None,
-                        },
-                    }),
-                    0,
-                )?
+                self.reflect_snapshot(ReflectedValue::owned(Value {
+                    typ: callable_type.clone(),
+                    data: Data::Method {
+                        function: std::sync::Arc::new(FunctionValue {
+                            index: Some(function_index),
+                            revision: Some(revision.clone()),
+                            revision_generation: Some(revision.generation),
+                            revision_anchor: self
+                                .revision_anchors
+                                .get(&revision.generation)
+                                .copied(),
+                            module: function_module.clone().into(),
+                            function: method.function_id.clone().into(),
+                            captures: Vec::new(),
+                        }),
+                        receiver: None,
+                    },
+                }))?
             };
-            let callable_type = self.reflect_type(&callable_type)?;
-            let signature = self.reflect_type(&signature)?;
-            let receiver = self.reflect_type(&receiver)?;
+            let callable_type = self.reflect_type_at(&callable_type, revision.clone())?;
+            let signature = self.reflect_type_at(&signature, revision.clone())?;
+            let receiver = self.reflect_type_at(&receiver, revision.clone())?;
             let exported = crate::types::names::is_exported(&method.name);
             self.reflect_struct(
                 "Method",
@@ -282,22 +272,23 @@ impl Instance {
 
     fn reflect_method_signature(
         &mut self,
+        source: &TypeRegistry,
         module: &str,
         method: &wire::Method,
         receiver: bool,
     ) -> Result<TypeIdentity, RuntimeError> {
         let mut params = Vec::new();
         if receiver {
-            params.push(self.types.resolve(module, &method.receiver)?);
+            params.push(source.resolve(module, &method.receiver)?);
         }
         for parameter in method.signature.params.iter() {
-            params.push(self.types.resolve(module, &parameter.r#type)?);
+            params.push(source.resolve(module, &parameter.r#type)?);
         }
         let results = method
             .signature
             .results
             .iter()
-            .map(|reference| self.types.resolve(module, reference))
+            .map(|reference| source.resolve(module, reference))
             .collect::<Result<Vec<_>, _>>()?;
         let typ = self.types.construct(
             crate::types::ConstructedType::Function {

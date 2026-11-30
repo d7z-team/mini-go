@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/d7z-team/mini-go/compiler/types"
+	"github.com/d7z-team/mini-go/ffi"
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
@@ -74,6 +75,7 @@ const (
 	preparedLoadExport
 	preparedSpawn
 	preparedCallFFI
+	preparedReadEntropy
 	preparedCallIntrinsic
 	preparedSelect
 	preparedTypeDispatch
@@ -82,9 +84,29 @@ const (
 	preparedIndexConvert
 	preparedLenCompareBranch
 	preparedUpdateCompareBranch
+	preparedReinterpret
+	preparedTimerArm
+	preparedTimerDisarm
+	preparedMutexLock
+	preparedMutexTryLock
+	preparedMutexUnlock
+	preparedMapLookupDynamic
+	preparedMapEntryIDs
+	preparedMapReadEntry
+	preparedCollectionSize
 )
 
 var preparedOpcodes = map[ir.Opcode]preparedOpcode{
+	ir.OpMapLookupDynamic:    preparedMapLookupDynamic,
+	ir.OpMapEntryIDs:         preparedMapEntryIDs,
+	ir.OpMapReadEntry:        preparedMapReadEntry,
+	ir.OpCollectionSize:      preparedCollectionSize,
+	ir.OpReinterpret:         preparedReinterpret,
+	ir.OpTimerArm:            preparedTimerArm,
+	ir.OpTimerDisarm:         preparedTimerDisarm,
+	ir.OpMutexLock:           preparedMutexLock,
+	ir.OpMutexTryLock:        preparedMutexTryLock,
+	ir.OpMutexUnlock:         preparedMutexUnlock,
 	ir.OpGetPath:             preparedGetPath,
 	ir.OpCompareBranch:       preparedCompareBranch,
 	ir.OpIndexConvert:        preparedIndexConvert,
@@ -155,8 +177,7 @@ var preparedOpcodes = map[ir.Opcode]preparedOpcode{
 	ir.OpInitModule:          preparedInitModule,
 	ir.OpLoadExport:          preparedLoadExport,
 	ir.OpSpawn:               preparedSpawn,
-	ir.OpCallFFI:             preparedCallFFI,
-	ir.OpCallIntrinsic:       preparedCallIntrinsic,
+	ir.OpCallImport:          preparedCallIntrinsic,
 }
 
 type preparedOperator uint8
@@ -281,8 +302,9 @@ type preparedInstruction struct {
 	closure          *ir.ClosurePayload
 	returnValue      *ir.ReturnPayload
 	deferValue       *ir.DeferPayload
-	callFFI          *ir.CallFFIPayload
-	callIntrinsic    *ir.CallIntrinsicPayload
+	binding          *ffi.Import
+	primitive        *ir.IntrinsicDescriptor
+	implementation   intrinsicFunc
 	selection        *ir.SelectPayload
 	typeDispatch     *ir.TypeDispatchPayload
 	dispatch         *preparedTypeSwitch
@@ -368,7 +390,10 @@ func decodePreparedPayload[T any](inst ir.Instruction) (*T, error) {
 
 func prepareInstruction(inst ir.Instruction) (preparedInstruction, error) {
 	op, ok := preparedOpcodes[inst.Op]
-	if !ok {
+	descriptor, dynamic := ir.DynamicInstruction(inst.Op)
+	if dynamic {
+		op = preparedCallIntrinsic
+	} else if !ok {
 		return preparedInstruction{}, fmt.Errorf("unknown opcode %q", inst.Op)
 	}
 	out := preparedInstruction{
@@ -461,10 +486,35 @@ func prepareInstruction(inst ir.Instruction) (preparedInstruction, error) {
 		out.returnValue, err = decodePreparedPayload[ir.ReturnPayload](inst)
 	case preparedDeferPush:
 		out.deferValue, err = decodePreparedPayload[ir.DeferPayload](inst)
-	case preparedCallFFI:
-		out.callFFI, err = decodePreparedPayload[ir.CallFFIPayload](inst)
 	case preparedCallIntrinsic:
-		out.callIntrinsic, err = decodePreparedPayload[ir.CallIntrinsicPayload](inst)
+		if !dynamic {
+			payload, err := decodePreparedPayload[ir.CallImportPayload](inst)
+			if err != nil {
+				return out, err
+			}
+			descriptor, ok = payload.Contract()
+			if ok && payload.Route != "" {
+				out.binding = &ffi.Import{Route: payload.Route, Name: string(payload.Name), ContractHash: payload.ContractHash, ReceiverHash: payload.ReceiverHash, Ownership: payload.Ownership}
+				out.op, out.control = preparedCallFFI, true
+				break
+			}
+			if !ok || descriptor.Operation != "" {
+				return out, fmt.Errorf("unknown host import %q", payload.Name)
+			}
+		}
+		if descriptor.ID == "host.entropy_read_v1" {
+			out.op, out.control = preparedReadEntropy, true
+			break
+		}
+		if descriptor.ID == "host.call_bytes_v1" {
+			out.op, out.control = preparedCallFFI, true
+			break
+		}
+		out.primitive = &descriptor
+		out.implementation = intrinsicImplementations[descriptor.ID]
+		if out.implementation == nil {
+			return out, fmt.Errorf("missing implementation for %s", descriptor.ID)
+		}
 	}
 	return out, err
 }
@@ -476,7 +526,7 @@ func preparedControlOpcode(op preparedOpcode) bool {
 	case preparedLoadExport, preparedInitModule,
 		preparedCallDirect, preparedTailCallDirect, preparedCallValue, preparedCallInterface,
 		preparedSpawn, preparedWaitableSend, preparedWaitableRecv, preparedWaitableRecvOK,
-		preparedCallFFI, preparedDeferPush, preparedRecover,
+		preparedReadEntropy, preparedCallFFI, preparedDeferPush, preparedRecover,
 		preparedPanic, preparedReturn:
 		return true
 	default:

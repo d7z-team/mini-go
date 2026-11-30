@@ -103,18 +103,16 @@ func instructionArity(inst *Instruction) (inputs, outputs int, err error) {
 		}
 		need := payload.ArgCount + 1
 		return need, 0, nil
-	case OpCallFFI:
-		payload, err := instructionPayload[CallFFIPayload](inst)
+	case OpCallImport:
+		payload, err := instructionPayload[CallImportPayload](inst)
 		if err != nil {
 			return 0, 0, err
 		}
-		return payload.ArgCount, payload.ResultCount, nil
-	case OpCallIntrinsic:
-		payload, err := instructionPayload[CallIntrinsicPayload](inst)
-		if err != nil {
-			return 0, 0, err
+		d, ok := payload.Contract()
+		if !ok {
+			return 0, 0, fmt.Errorf("unknown host import or signature %q", payload.Name)
 		}
-		return payload.ArgCount, payload.ResultCount, nil
+		return d.ArgCount, d.ResultCount, nil
 	case OpMinMax:
 		payload, err := instructionPayload[MinMaxPayload](inst)
 		if err != nil {

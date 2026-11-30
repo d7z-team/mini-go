@@ -1,6 +1,6 @@
 package rand
 
-// runtimeRead is lowered to the VM entropy intrinsic.
+// runtimeRead is bound to the instance entropy import.
 func runtimeRead(data []byte) (int, string, bool) {
 	panic("crypto/rand intrinsic")
 }

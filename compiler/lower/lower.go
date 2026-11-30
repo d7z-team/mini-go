@@ -12,7 +12,8 @@ import (
 )
 
 type Options struct {
-	Dependencies []check.DependencyPackage
+	AccelerateBlocks bool
+	Dependencies     []check.DependencyPackage
 }
 
 func Lower(checked check.CheckedProgram, options Options) (ir.Program, []source.Diagnostic) {
@@ -29,6 +30,7 @@ func Lower(checked check.CheckedProgram, options Options) (ir.Program, []source.
 		return ir.Program{}, []source.Diagnostic{{Code: "compiler.semantic.type_table", Severity: "error", Message: err.Error()}}
 	}
 	l := lowerer{
+		accelerateBlocks:      options.AccelerateBlocks,
 		modulePath:            strings.TrimSpace(program.ModulePath),
 		functions:             map[string]string{},
 		semantic:              checked.Info,

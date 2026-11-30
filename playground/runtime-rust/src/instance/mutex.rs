@@ -8,7 +8,7 @@ impl Instance {
         };
         let mut state = self.read_address(address)?;
         if matches!(state.data, Data::Nil) {
-            if id == "sync.mutex_unlock" {
+            if id == "mutex_unlock" {
                 return Err(RuntimeError::new(
                     "panic",
                     id,
@@ -44,7 +44,7 @@ impl Instance {
         };
         let available = !*locked && grant.is_none();
         match id {
-            "sync.mutex_lock" => {
+            "mutex_lock" => {
                 if available {
                     *locked = true;
                     self.store_resource(handle, resource)?;
@@ -54,14 +54,14 @@ impl Instance {
                     self.park(Blocked::Mutex(handle));
                 }
             }
-            "sync.mutex_try_lock" => {
+            "mutex_try_lock" => {
                 if available {
                     *locked = true;
                     self.store_resource(handle, resource)?;
                 }
                 self.push_result(Value::boolean(available))?;
             }
-            "sync.mutex_unlock" => {
+            "mutex_unlock" => {
                 if !*locked {
                     return Err(RuntimeError::new(
                         "panic",

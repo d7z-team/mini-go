@@ -15,137 +15,6 @@ pub(super) struct ReflectedValue {
 }
 
 impl Instance {
-    fn reflect_deep_equal(&mut self, left: Value, right: Value) -> Result<bool, RuntimeError> {
-        let mut pending = vec![(left, right)];
-        // Address equality/hash use the immutable numeric location or boundary
-        // path, independent of lazily materialized snapshot identity.
-        #[allow(clippy::mutable_key_type)]
-        let mut pointers = HashSet::new();
-        let mut maps = HashSet::new();
-        #[allow(clippy::mutable_key_type)]
-        let mut slices = HashSet::new();
-        while let Some((left, right)) = pending.pop() {
-            let left_type = left.typ.clone();
-            let right_type = right.typ.clone();
-            if !self.types.identical(&left.typ, &right.typ)? {
-                return Ok(false);
-            }
-            if let (Some(left_shape), Some(right_shape)) =
-                (left.data.aggregate_shape(), right.data.aggregate_shape())
-            {
-                if left_shape != right_shape {
-                    return Ok(false);
-                }
-                for index in 0..left_shape.1 {
-                    let other = if left_shape.0 {
-                        right.element(index)?
-                    } else {
-                        right.field(left.data.field_name(index).unwrap())?
-                    };
-                    pending.push((left.element(index)?, other));
-                }
-                continue;
-            }
-            match (left.data, right.data) {
-                (Data::Interface(left), Data::Interface(right)) => {
-                    pending.push((Arc::unwrap_or_clone(left), Arc::unwrap_or_clone(right)))
-                }
-                (Data::Pointer(left), Data::Pointer(right)) => {
-                    if left != right && pointers.insert((left.clone(), right.clone())) {
-                        pending.push((self.read_address(&left)?, self.read_address(&right)?));
-                    }
-                }
-                (Data::Map(left), Data::Map(right)) => {
-                    if left == right || !maps.insert((left, right)) {
-                        continue;
-                    }
-                    let left_entries = self.materialize_managed_map(left, &left_type)?;
-                    let right_entries = self.materialize_managed_map(right, &right_type)?;
-                    if left_entries.len() != right_entries.len() {
-                        return Ok(false);
-                    }
-                    for (key, value) in left_entries {
-                        let Some((_, other)) = right_entries.iter().find(|(candidate, _)| {
-                            crate::operators::equal(candidate, &key, &self.types).unwrap_or(false)
-                        }) else {
-                            return Ok(false);
-                        };
-                        pending.push((value, other.clone()));
-                    }
-                }
-                (Data::Slice(left), Data::Slice(right)) => {
-                    if left.length != right.length {
-                        return Ok(false);
-                    }
-                    let left_backing = self.snapshot_address(&left.storage)?;
-                    let right_backing = self.snapshot_address(&right.storage)?;
-                    if let (Data::Bytes(a), Data::Bytes(b)) =
-                        (&left_backing.data, &right_backing.data)
-                    {
-                        let invalid = || {
-                            RuntimeError::new(
-                                "invalid_slice",
-                                "reflect",
-                                "byte view exceeds backing",
-                            )
-                        };
-                        let a = a
-                            .get(left.start..left.start + left.length)
-                            .ok_or_else(invalid)?;
-                        let b = b
-                            .get(right.start..right.start + right.length)
-                            .ok_or_else(invalid)?;
-                        if a != b {
-                            return Ok(false);
-                        }
-                        continue;
-                    }
-                    let pair = (
-                        (left.storage.clone(), left.start, left.length),
-                        (right.storage.clone(), right.start, right.length),
-                    );
-                    if pair.0 == pair.1 || !slices.insert(pair) {
-                        continue;
-                    }
-                    for index in 0..left.length {
-                        let mut left_address = left.storage.clone();
-                        left_address
-                            .path
-                            .push(PathElement::Index(left.start + index));
-                        let mut right_address = right.storage.clone();
-                        right_address
-                            .path
-                            .push(PathElement::Index(right.start + index));
-                        pending.push((
-                            self.read_address(&left_address)?,
-                            self.read_address(&right_address)?,
-                        ));
-                    }
-                }
-                (Data::Function(_) | Data::DynamicFunction(_) | Data::Method { .. }, _)
-                | (_, Data::Function(_) | Data::DynamicFunction(_) | Data::Method { .. }) => {
-                    return Ok(false);
-                }
-                (left_data, right_data) => {
-                    if !crate::operators::equal(
-                        &Value {
-                            typ: left.typ,
-                            data: left_data,
-                        },
-                        &Value {
-                            typ: right.typ,
-                            data: right_data,
-                        },
-                        &self.types,
-                    )? {
-                        return Ok(false);
-                    }
-                }
-            }
-        }
-        Ok(true)
-    }
-
     pub(super) fn reflected_value(
         &mut self,
         value: &Value,
@@ -225,19 +94,6 @@ impl Instance {
         let reflected_type = valid
             .then(|| self.reflected_type(&type_value))
             .transpose()?;
-        let entries = value.field("mapEntries")?;
-        if !matches!(entries.typ, TypeIdentity::Slice(_))
-            && !self
-                .types
-                .node(&entries.typ)?
-                .is_some_and(|(_, node)| node.kind == wire::Slice)
-        {
-            return Err(RuntimeError::new(
-                "reflect",
-                "Value",
-                "reflect: invalid mapEntries",
-            ));
-        }
         let flag = |name: &str| -> Result<bool, RuntimeError> {
             Ok(matches!(value.field(name)?.data, Data::Bool(true)))
         };
@@ -338,16 +194,12 @@ impl Instance {
         })
     }
 
-    pub(super) fn reflect_snapshot(
-        &mut self,
-        view: ReflectedValue,
-        depth: usize,
-    ) -> Result<Value, RuntimeError> {
+    pub(super) fn reflect_snapshot(&mut self, view: ReflectedValue) -> Result<Value, RuntimeError> {
         let Some(value) = view.current else {
             return self.reflect_struct("Value", []);
         };
         let value = match (&value.typ, &value.data) {
-            (TypeIdentity::Any, Data::Map(handle)) if depth == 0 && view.normalize_any_map => self
+            (TypeIdentity::Any, Data::Map(handle)) if view.normalize_any_map => self
                 .managed_maps
                 .type_of(*handle)
                 .map_or(value.clone(), |typ| Value {
@@ -356,13 +208,6 @@ impl Instance {
                 }),
             _ => value,
         };
-        if depth >= self.types.traversal_limit(self.limits.max_dynamic_types) {
-            return Err(RuntimeError::new(
-                "value_limit",
-                "reflect",
-                "snapshot depth exceeded",
-            ));
-        }
         let mut pending = vec![value.clone()];
         let mut zero = true;
         while let Some(value) = pending.pop() {
@@ -411,39 +256,6 @@ impl Instance {
             ),
             _ => (0, 0),
         };
-        let mut entries = Vec::new();
-        if let Data::Map(handle) = &value.data {
-            // A map stored behind an interface keeps `Any` as the reflected
-            // value type so callers can use Elem.  Its managed owner still
-            // carries the concrete map node required to decode key/value
-            // lanes.
-            let map_type = if value.typ == TypeIdentity::Any {
-                self.managed_maps
-                    .type_of(*handle)
-                    .unwrap_or_else(|| value.typ.clone())
-            } else {
-                value.typ.clone()
-            };
-            let map_element_type = self.types.node(&map_type)?.and_then(|(module, node)| {
-                (node.kind == wire::Map)
-                    .then(|| self.types.resolve(module, &node.elem).ok())
-                    .flatten()
-            });
-            for (key, value) in self.materialize_managed_map(*handle, &map_type)? {
-                let key = self.reflect_snapshot(ReflectedValue::owned(key), depth + 1)?;
-                let value = if map_element_type == Some(TypeIdentity::Any) {
-                    Value {
-                        typ: TypeIdentity::Any,
-                        data: Data::Interface(std::sync::Arc::new(value)),
-                    }
-                } else {
-                    value
-                };
-                let value = self.reflect_snapshot(ReflectedValue::owned(value), depth + 1)?;
-                entries
-                    .push(self.reflect_struct("valueMapEntry", [("Key", key), ("Value", value)])?);
-            }
-        }
         let typ = self.reflect_value_type(&value)?;
         let value_type = self.reflect_type(&typ)?;
         let target = match view.target {
@@ -499,37 +311,22 @@ impl Instance {
                 },
             ));
         }
-        if !entries.is_empty() {
-            let typ = TypeIdentity::Slice(std::sync::Arc::new(TypeIdentity::Named(
-                std::sync::Arc::new(wire::TypeKey {
-                    module_path: "reflect".to_owned(),
-                    decl_id: "valueMapEntry".to_owned(),
-                }),
-            )));
-            fields.push((
-                "mapEntries",
-                self.make_slice(typ, entries.len(), entries.len(), entries)?,
-            ));
-        }
         self.reflect_struct("Value", fields)
     }
 
     pub(super) fn execute_reflect_value(
         &mut self,
-        id: &str,
+        operation: wire::Intrinsic,
         mut arguments: Vec<Value>,
     ) -> Result<Vec<Value>, RuntimeError> {
-        if id == "reflect.deep_equal" {
-            let right = arguments.pop().unwrap();
-            let left = arguments.pop().unwrap();
-            return Ok(vec![Value::boolean(self.reflect_deep_equal(left, right)?)]);
-        }
-        if id == "reflect.same_reference" || id == "reflect.value_equal" {
+        use wire::Intrinsic::*;
+        let id = operation.id();
+        if operation == ReflectSameReference || operation == ReflectValueEqual {
             let left = self.reflected_value(&arguments[0])?.current;
             let right = self.reflected_value(&arguments[1])?.current;
             let answer = match (left, right) {
                 (Some(left), Some(right)) if self.types.identical(&left.typ, &right.typ)? => {
-                    if id == "reflect.value_equal" {
+                    if operation == ReflectValueEqual {
                         crate::operators::equal(&left, &right, &self.types)
                     } else {
                         Ok(match (&left.data, &right.data) {
@@ -552,10 +349,10 @@ impl Instance {
                         })
                     }
                 }
-                (None, None) => Ok(id == "reflect.value_equal"),
+                (None, None) => Ok(operation == ReflectValueEqual),
                 _ => Ok(false),
             };
-            if id == "reflect.same_reference" {
+            if operation == ReflectSameReference {
                 return Ok(vec![Value::boolean(answer?)]);
             }
             return match answer {
@@ -571,7 +368,7 @@ impl Instance {
                 ]),
             };
         }
-        if id == "reflect.value_of" {
+        if operation == ReflectValueOf {
             let mut value = arguments.remove(0);
             while let Data::Interface(inner) = value.data {
                 value = Arc::unwrap_or_clone(inner);
@@ -590,22 +387,21 @@ impl Instance {
             } else {
                 ReflectedValue::direct(value)
             };
-            return Ok(vec![self.reflect_snapshot(view, 0)?]);
+            return Ok(vec![self.reflect_snapshot(view)?]);
         }
         let mutation = matches!(
-            id,
-            "reflect.value_set"
-                | "reflect.value_set_len"
-                | "reflect.value_set_cap"
-                | "reflect.value_swap"
-                | "reflect.value_set_map_index"
-                | "reflect.value_grow"
+            operation,
+            ReflectValueSet
+                | ReflectValueSetLen
+                | ReflectValueSetCap
+                | ReflectValueSetMapIndex
+                | ReflectValueGrow
         );
-        let type_result = matches!(id, "reflect.pointer_to" | "reflect.slice_of");
+        let type_result = matches!(operation, ReflectPointerTo | ReflectSliceOf);
         let outcome = (|| -> Result<Option<Value>, RuntimeError> {
             if type_result {
                 let element = self.reflected_type(&arguments[0])?;
-                let typ = if id == "reflect.pointer_to" {
+                let typ = if operation == ReflectPointerTo {
                     TypeIdentity::Pointer(std::sync::Arc::new(element))
                 } else {
                     TypeIdentity::Slice(std::sync::Arc::new(element))
@@ -614,13 +410,13 @@ impl Instance {
                 return Ok(Some(self.reflect_type(&typ)?));
             }
             if matches!(
-                id,
-                "reflect.zero" | "reflect.new" | "reflect.make_slice" | "reflect.make_map"
+                operation,
+                ReflectZero | ReflectNew | ReflectMakeSlice | ReflectMakeMap
             ) {
                 let typ = self.reflected_type(&arguments[0])?;
                 let mut value = self.zero(&typ)?;
                 let mut target = None;
-                if id == "reflect.make_slice" {
+                if operation == ReflectMakeSlice {
                     let length = usize::try_from(arguments[1].integer()?).map_err(|_| {
                         RuntimeError::new("reflect", id, "reflect: negative length")
                     })?;
@@ -640,7 +436,7 @@ impl Instance {
                         root: self.allocate(value.clone())?,
                         path: Vec::new(),
                     });
-                } else if id == "reflect.make_map" {
+                } else if operation == ReflectMakeMap {
                     if !self
                         .types
                         .node(&typ)?
@@ -658,7 +454,7 @@ impl Instance {
                         root: self.allocate(value.clone())?,
                         path: Vec::new(),
                     });
-                } else if id == "reflect.new" {
+                } else if operation == ReflectNew {
                     let pointer = TypeIdentity::Pointer(std::sync::Arc::new(typ));
                     self.publish_dynamic_type(self.types.clone(), &pointer)?;
                     value = Value {
@@ -676,12 +472,12 @@ impl Instance {
                     view.addressable = true;
                     view.settable = true;
                 }
-                return Ok(Some(self.reflect_snapshot(view, 0)?));
+                return Ok(Some(self.reflect_snapshot(view)?));
             }
             let mut view = self.reflected_value(&arguments[0])?;
-            match id {
-                "reflect.value_current" => (),
-                "reflect.value_slice" | "reflect.value_slice3" => {
+            match operation {
+                ReflectValueCurrent => (),
+                ReflectValueSlice | ReflectValueSlice3 => {
                     let mut current = view.current.take().ok_or_else(|| {
                         RuntimeError::new("reflect", id, "reflect: Slice of invalid Value")
                     })?;
@@ -702,7 +498,7 @@ impl Instance {
                             data: Data::Pointer(std::sync::Arc::new(address)),
                         };
                     }
-                    let maximum = if id == "reflect.value_slice3" {
+                    let maximum = if operation == ReflectValueSlice3 {
                         Some(arguments[3].index()?)
                     } else {
                         None
@@ -718,7 +514,7 @@ impl Instance {
                     view.settable = false;
                     view.current = Some(value);
                 }
-                "reflect.value_set_map_index" => {
+                ReflectValueSetMapIndex => {
                     if !view.interfaceable {
                         return Err(RuntimeError::new(
                             "reflect",
@@ -741,7 +537,7 @@ impl Instance {
                     }
                     return Ok(None);
                 }
-                "reflect.value_grow" => {
+                ReflectValueGrow => {
                     if !view.settable {
                         return Err(RuntimeError::new(
                             "reflect",
@@ -812,11 +608,11 @@ impl Instance {
                     }
                     return Ok(None);
                 }
-                "reflect.value_append" | "reflect.value_append_slice" | "reflect.value_copy" => {
+                ReflectValueAppend | ReflectValueAppendSlice | ReflectValueCopy => {
                     let current = view.current.take().ok_or_else(|| {
                         RuntimeError::new("reflect", id, "reflect: invalid collection Value")
                     })?;
-                    if id == "reflect.value_copy" {
+                    if operation == ReflectValueCopy {
                         let source =
                             self.reflected_value(&arguments[1])?
                                 .current
@@ -829,7 +625,7 @@ impl Instance {
                                 })?;
                         return Ok(Some(Value::int(self.copy_values(current, source)? as i64)));
                     }
-                    let values = if id == "reflect.value_append_slice" {
+                    let values = if operation == ReflectValueAppendSlice {
                         let source =
                             self.reflected_value(&arguments[1])?
                                 .current
@@ -857,24 +653,7 @@ impl Instance {
                     };
                     view = ReflectedValue::owned(self.append_values(current, values)?);
                 }
-                "reflect.value_swap" => {
-                    let current = view.current.ok_or_else(|| {
-                        RuntimeError::new("reflect", id, "reflect: Swapper of invalid Value")
-                    })?;
-                    if !matches!(current.data, Data::Slice(_)) {
-                        return Err(RuntimeError::new(
-                            "reflect",
-                            id,
-                            "reflect: Swapper of non-slice Value",
-                        ));
-                    }
-                    let (left, _) = self.index_value(&current, &arguments[1])?;
-                    let (right, _) = self.index_value(&current, &arguments[2])?;
-                    self.store_index(current.clone(), arguments[1].clone(), right)?;
-                    self.store_index(current, arguments[2].clone(), left)?;
-                    return Ok(None);
-                }
-                "reflect.value_field_by_index" => {
+                ReflectValueFieldByIndex => {
                     let path = self.slice_values(&arguments[1])?;
                     if path.is_empty() {
                         return Err(RuntimeError::new(
@@ -934,7 +713,7 @@ impl Instance {
                     view.settable = view.addressable && view.interfaceable;
                     view.current = Some(current);
                 }
-                "reflect.value_index" => {
+                ReflectValueIndex => {
                     let current = view.current.take().ok_or_else(|| {
                         RuntimeError::new("reflect", id, "reflect: Index of invalid Value")
                     })?;
@@ -968,7 +747,7 @@ impl Instance {
                     view.settable = view.addressable && view.interfaceable;
                     view.current = Some(item);
                 }
-                "reflect.value_convert" => {
+                ReflectValueConvert => {
                     let typ = self.reflected_type(&arguments[1])?;
                     let value = view.current.take().ok_or_else(|| {
                         RuntimeError::new("reflect", id, "reflect: Convert of invalid Value")
@@ -979,7 +758,7 @@ impl Instance {
                     view.addressable = false;
                     view.settable = false;
                 }
-                "reflect.value_elem" => {
+                ReflectValueElem => {
                     let value = view.current.take().ok_or_else(|| {
                         RuntimeError::new("reflect", id, "reflect: Elem of invalid Value")
                     })?;
@@ -1011,7 +790,7 @@ impl Instance {
                         }
                     }
                 }
-                "reflect.value_addr" => {
+                ReflectValueAddr => {
                     if !view.addressable {
                         return Err(RuntimeError::new(
                             "reflect",
@@ -1032,7 +811,7 @@ impl Instance {
                     view.addressable = false;
                     view.settable = false;
                 }
-                "reflect.value_set" | "reflect.value_set_len" | "reflect.value_set_cap" => {
+                ReflectValueSet | ReflectValueSetLen | ReflectValueSetCap => {
                     if !view.settable {
                         return Err(RuntimeError::new(
                             "reflect",
@@ -1046,7 +825,7 @@ impl Instance {
                     let mut current = view.current.ok_or_else(|| {
                         RuntimeError::new("reflect", id, "reflect: invalid Value")
                     })?;
-                    if id == "reflect.value_set" {
+                    if operation == ReflectValueSet {
                         let source =
                             self.reflected_value(&arguments[1])?
                                 .current
@@ -1092,7 +871,7 @@ impl Instance {
                             ));
                         };
                         if count > slice.capacity
-                            || id == "reflect.value_set_cap" && count < slice.length
+                            || operation == ReflectValueSetCap && count < slice.length
                         {
                             return Err(RuntimeError::new(
                                 "reflect",
@@ -1100,7 +879,7 @@ impl Instance {
                                 "reflect: slice bounds out of range",
                             ));
                         }
-                        if id == "reflect.value_set_len" {
+                        if operation == ReflectValueSetLen {
                             Arc::make_mut(slice).length = count;
                         } else {
                             Arc::make_mut(slice).capacity = count;
@@ -1118,7 +897,7 @@ impl Instance {
                     ));
                 }
             }
-            Ok(Some(self.reflect_snapshot(view, 0)?))
+            Ok(Some(self.reflect_snapshot(view)?))
         })();
         let mut results = Vec::new();
         match outcome {
@@ -1135,7 +914,7 @@ impl Instance {
                     return Err(error);
                 }
                 if !mutation {
-                    results.push(if id == "reflect.value_copy" {
+                    results.push(if operation == ReflectValueCopy {
                         Value::int(0)
                     } else if type_result {
                         self.reflect_type(&TypeIdentity::Void)?

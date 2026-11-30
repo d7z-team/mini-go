@@ -1,11 +1,11 @@
 package time
 
-// These private declarations use ordinary Go syntax. The compiler recognizes
-// their exact package identities and lowers direct calls to VM intrinsics.
+// runtimeNow reads the wall clock bound to this instance.
 func runtimeNow() (int64, int64) {
 	panic("time intrinsic")
 }
 
+// Scheduler timers use monotonic nanoseconds for both delay and period.
 func runtimeTimerStart(signal chan bool, delay int64, period int64) {
 	panic("time intrinsic")
 }

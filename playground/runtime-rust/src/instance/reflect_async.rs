@@ -29,7 +29,7 @@ impl Instance {
                 let value = self.running.pop()?;
                 (
                     vec![
-                        self.reflect_snapshot(ReflectedValue::owned(value), 0)?,
+                        self.reflect_snapshot(ReflectedValue::owned(value))?,
                         received,
                         Value::string(""),
                         Value::boolean(true),
@@ -72,7 +72,7 @@ impl Instance {
         let results = if reflected {
             let values = values
                 .into_iter()
-                .map(|value| self.reflect_snapshot(ReflectedValue::owned(value), 0))
+                .map(|value| self.reflect_snapshot(ReflectedValue::owned(value)))
                 .collect::<Result<Vec<_>, _>>()?;
             let typ = TypeIdentity::Slice(std::sync::Arc::new(TypeIdentity::Named(
                 std::sync::Arc::new(wire::TypeKey {
@@ -138,7 +138,7 @@ impl Instance {
         let mut snapshots = Vec::new();
         for (value, typ) in arguments.into_iter().zip(params) {
             let value = self.coerce(value, &typ)?;
-            snapshots.push(self.reflect_snapshot(ReflectedValue::owned(value), 0)?);
+            snapshots.push(self.reflect_snapshot(ReflectedValue::owned(value))?);
         }
         let typ = TypeIdentity::Slice(std::sync::Arc::new(TypeIdentity::Named(
             std::sync::Arc::new(wire::TypeKey {
@@ -157,11 +157,13 @@ impl Instance {
 
     pub(super) fn execute_reflect_async(
         &mut self,
-        id: &str,
+        operation: wire::Intrinsic,
         arguments: Vec<Value>,
     ) -> Result<(), RuntimeError> {
+        use wire::Intrinsic::*;
+        let id = operation.id();
         let outcome = (|| -> Result<Option<Vec<Value>>, RuntimeError> {
-            if id == "reflect.select" {
+            if operation == ReflectSelect {
                 let mut cases = Vec::new();
                 let mut default = None;
                 let mut indexes = Vec::new();
@@ -237,7 +239,7 @@ impl Instance {
                 )?;
                 return Ok(None);
             }
-            if id == "reflect.make_func" {
+            if operation == ReflectMakeFunc {
                 let typ = self.reflected_type(&arguments[0])?;
                 if !self
                     .types
@@ -271,10 +273,10 @@ impl Instance {
                     typ,
                     data: Data::DynamicFunction(std::sync::Arc::new(arguments[1].clone())),
                 };
-                let value = self.reflect_snapshot(ReflectedValue::owned(value), 0)?;
+                let value = self.reflect_snapshot(ReflectedValue::owned(value))?;
                 return Ok(Some(vec![value, Value::string(""), Value::boolean(true)]));
             }
-            if id == "reflect.value_call" {
+            if operation == ReflectValueCall {
                 let function = self
                     .reflected_value(&arguments[0])?
                     .current
@@ -404,7 +406,7 @@ impl Instance {
                 }
                 return Ok(None);
             }
-            if id == "reflect.make_chan" {
+            if operation == ReflectMakeChan {
                 let typ = self.reflected_type(&arguments[0])?;
                 if !self.types.node(&typ)?.is_some_and(|(_, node)| {
                     node.kind == wire::Waitable && node.direction == wire::ChannelBoth
@@ -426,13 +428,10 @@ impl Instance {
                     data: Data::Resource(Box::new(resource.clone())),
                 })?;
                 self.register_channel_resource(handle, &resource);
-                let value = self.reflect_snapshot(
-                    ReflectedValue::owned(Value {
-                        typ,
-                        data: Data::ResourceRef(handle),
-                    }),
-                    0,
-                )?;
+                let value = self.reflect_snapshot(ReflectedValue::owned(Value {
+                    typ,
+                    data: Data::ResourceRef(handle),
+                }))?;
                 return Ok(Some(vec![value, Value::string(""), Value::boolean(true)]));
             }
             let channel = self
@@ -448,7 +447,7 @@ impl Instance {
                 .ok_or_else(|| {
                     RuntimeError::new("reflect", id, "reflect: expected channel Value")
                 })?;
-            let receiving = matches!(id, "reflect.value_recv" | "reflect.value_try_recv");
+            let receiving = matches!(operation, ReflectValueRecv | ReflectValueTryRecv);
             if receiving && node.direction == wire::ChannelSend
                 || !receiving && node.direction == wire::ChannelReceive
             {
@@ -458,13 +457,13 @@ impl Instance {
                     "reflect: operation conflicts with channel direction",
                 ));
             }
-            if id == "reflect.value_close" {
+            if operation == ReflectValueClose {
                 self.close_channel(&channel)?;
                 return Ok(Some(vec![Value::string(""), Value::boolean(true)]));
             }
             if receiving {
                 if let Some((value, received)) = self.try_receive(&channel)? {
-                    let value = self.reflect_snapshot(ReflectedValue::owned(value), 0)?;
+                    let value = self.reflect_snapshot(ReflectedValue::owned(value))?;
                     return Ok(Some(vec![
                         value,
                         Value::boolean(received),
@@ -472,7 +471,7 @@ impl Instance {
                         Value::boolean(true),
                     ]));
                 }
-                if id == "reflect.value_try_recv" {
+                if operation == ReflectValueTryRecv {
                     return Ok(Some(vec![
                         self.reflect_struct("Value", [])?,
                         Value::boolean(false),
@@ -494,7 +493,7 @@ impl Instance {
                 .ok_or_else(|| RuntimeError::new("reflect", id, "reflect: invalid send Value"))?;
             let value = self.coerce(value, &self.element_type(&channel.typ)?)?;
             let sent = self.try_send(&channel, value.clone())?;
-            if id == "reflect.value_try_send" {
+            if operation == ReflectValueTrySend {
                 return Ok(Some(vec![
                     Value::boolean(sent),
                     Value::string(""),
@@ -520,14 +519,14 @@ impl Instance {
                     return Err(error);
                 }
                 let mut results = Vec::new();
-                if id == "reflect.select" {
+                if operation == ReflectSelect {
                     results.extend([
                         Value::int(0),
                         self.reflect_struct("Value", [])?,
                         Value::boolean(false),
                     ]);
                 }
-                if id == "reflect.value_call" {
+                if operation == ReflectValueCall {
                     results.push(Value {
                         typ: TypeIdentity::Slice(std::sync::Arc::new(TypeIdentity::Named(
                             std::sync::Arc::new(wire::TypeKey {
@@ -539,17 +538,14 @@ impl Instance {
                     });
                 }
                 if matches!(
-                    id,
-                    "reflect.make_chan"
-                        | "reflect.make_func"
-                        | "reflect.value_recv"
-                        | "reflect.value_try_recv"
+                    operation,
+                    ReflectMakeChan | ReflectMakeFunc | ReflectValueRecv | ReflectValueTryRecv
                 ) {
                     results.push(self.reflect_struct("Value", [])?);
                 }
                 if matches!(
-                    id,
-                    "reflect.value_recv" | "reflect.value_try_recv" | "reflect.value_try_send"
+                    operation,
+                    ReflectValueRecv | ReflectValueTryRecv | ReflectValueTrySend
                 ) {
                     results.push(Value::boolean(false));
                 }

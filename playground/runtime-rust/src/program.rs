@@ -959,9 +959,6 @@ impl Program {
                             .iter()
                             .all(|value| valid_address(value, &function, &globals)),
                         Instruction::DeferPush(value) => value.owner_depth >= 0,
-                        Instruction::CallFfi(value) => {
-                            value.arg_count == 2 && value.result_count == 3
-                        }
                         Instruction::CallInterface(value) => {
                             let typ = decoded.types().resolve(module, &value.interface_type)?;
                             value.arg_count >= 0
@@ -980,12 +977,7 @@ impl Program {
                                     },
                                 )
                         }
-                        Instruction::CallIntrinsic(value) => wire::Intrinsic::from_id(&value.id)
-                            .is_some_and(|intrinsic| {
-                                let (args, results) = intrinsic.arity();
-                                value.arg_count == args as i64
-                                    && value.result_count == results as i64
-                            }),
+                        Instruction::CallImport(value) => value.import_arity().is_some(),
                         _ => true,
                     };
                     if !valid {
@@ -1231,9 +1223,17 @@ impl Program {
                             });
                             PreparedInstruction::TypeDispatch(index)
                         }
-                        CallIntrinsic(value) => PreparedInstruction::Intrinsic(
-                            wire::Intrinsic::from_id(&value.id).unwrap(),
-                        ),
+                        instruction if instruction.dynamic_operation().is_some() => {
+                            PreparedInstruction::Intrinsic(instruction.dynamic_operation().unwrap())
+                        }
+                        CallImport(value)
+                            if value.route.is_empty() && value.name != "host.call_bytes_v1" =>
+                        {
+                            PreparedInstruction::Intrinsic(
+                                wire::Intrinsic::host_import(&value.name, &value.signature)
+                                    .unwrap(),
+                            )
+                        }
                         Unary(value) => PreparedInstruction::Unary(
                             crate::operators::PreparedOperator::parse(&value.operator)?,
                         ),
@@ -1700,6 +1700,31 @@ fn verify_control_flow(
     slots::verify(function, labels, path)
 }
 
+impl wire::CallImportPayload {
+    fn import_arity(&self) -> Option<(usize, usize)> {
+        if self.route.is_empty() {
+            if !self.contract_hash.is_empty()
+                || !self.receiver_hash.is_empty()
+                || !self.ownership.is_empty()
+            {
+                return None;
+            }
+            return wire::Intrinsic::host_import(&self.name, &self.signature).map(|d| d.arity());
+        }
+        let is_hash = |v: &str| {
+            v.len() == 64
+                && v.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        };
+        (!self.name.is_empty()
+            && is_hash(&self.contract_hash)
+            && (self.receiver_hash.is_empty() || is_hash(&self.receiver_hash))
+            && matches!(self.ownership.as_str(), "data" | "owned")
+            && self.signature == wire::BOUND_IMPORT_SIGNATURE)
+            .then_some((5, 3))
+    }
+}
+
 fn instruction_arity(
     instruction: &Instruction,
     path: &str,
@@ -1718,13 +1743,14 @@ fn instruction_arity(
         MakeStruct(value) => (value.fields.len(), 1),
         MakeSequence(value) => (value.element_count as usize, 1),
         CallInterface(value) => (value.arg_count as usize + 1, value.result_count as usize),
-        CallIntrinsic(value) => (value.arg_count as usize, value.result_count as usize),
+        CallImport(value) => value
+            .import_arity()
+            .ok_or_else(|| RuntimeError::new("invalid_operand", path, "unresolved host import"))?,
         Spawn(value) => (value.arg_count as usize + 1, 0),
         CallDirect(value) => (value.arg_count as usize, value.result_count as usize),
         TailCallDirect(value) => (value.arg_count as usize, 0),
         CallValue(value) => (value.arg_count as usize + 1, value.result_count as usize),
         Return(value) => (value.result_count as usize, 0),
-        CallFfi(value) => (value.arg_count as usize, value.result_count as usize),
         MinMax(value) => (value.arg_count as usize, 1),
         _ => {
             return Err(RuntimeError::new(

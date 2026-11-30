@@ -354,24 +354,8 @@ impl Instance {
         Ok(())
     }
 
-    pub(super) fn init_map_iterator(
-        &mut self,
-        local: usize,
-        object: Value,
-    ) -> Result<(), RuntimeError> {
-        if self
-            .running
-            .frames
-            .last()
-            .is_none_or(|frame| local >= frame.map_iterators.len())
-        {
-            return Err(RuntimeError::new(
-                "invalid_iterator",
-                "iterator",
-                "iterator local is out of range",
-            ));
-        }
-        let entries = match &object.data {
+    pub(super) fn map_entry_ids(&self, object: &Value) -> Result<Vec<u64>, RuntimeError> {
+        Ok(match &object.data {
             Data::Map(root) => {
                 let map = self.managed_maps.get(*root).ok_or_else(|| {
                     RuntimeError::new("invalid_map", "iterator", "map owner is missing")
@@ -394,7 +378,64 @@ impl Instance {
             _ => {
                 return Err(RuntimeError::new("type_error", "iterator", "expected map"));
             }
+        })
+    }
+
+    pub(super) fn read_map_entry(
+        &self,
+        object: &Value,
+        packed: u64,
+    ) -> Result<Option<(Value, Value)>, RuntimeError> {
+        let Data::Map(root) = object.data else {
+            return Ok(None);
         };
+        let (module, node) = self
+            .types
+            .node(&object.typ)?
+            .ok_or_else(|| RuntimeError::new("invalid_map", "map", "missing map type"))?;
+        let map = self
+            .managed_maps
+            .get(root)
+            .ok_or_else(|| RuntimeError::new("invalid_map", "map", "map owner is missing"))?;
+        let Some(entry) = map.entry(crate::managed_map::MapEntryIdentity {
+            index: packed as u32,
+            generation: (packed >> 32) as u32,
+        })?
+        else {
+            return Ok(None);
+        };
+        Ok(Some((
+            self.heap.decode_map_lane(
+                &self.types.resolve(module, &node.key)?,
+                &entry.key,
+                &entry.key_references,
+            )?,
+            self.heap.decode_map_lane(
+                &self.types.resolve(module, &node.elem)?,
+                &entry.value,
+                &entry.value_references,
+            )?,
+        )))
+    }
+
+    pub(super) fn init_map_iterator(
+        &mut self,
+        local: usize,
+        object: Value,
+    ) -> Result<(), RuntimeError> {
+        if self
+            .running
+            .frames
+            .last()
+            .is_none_or(|frame| local >= frame.map_iterators.len())
+        {
+            return Err(RuntimeError::new(
+                "invalid_iterator",
+                "iterator",
+                "iterator local is out of range",
+            ));
+        }
+        let entries = self.map_entry_ids(&object)?;
         // Reserve the replacement before touching the current iterator. A
         // quota/collection failure must leave the existing iterator and its
         // owner lease usable for a retry.

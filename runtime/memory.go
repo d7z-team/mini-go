@@ -181,6 +181,9 @@ func (vm *vm) visitManagedRoots(visit func(guestRef)) {
 				if blocked.mutex != nil && blocked.mutex.resource != nil {
 					visit(blocked.mutex.resource.ref)
 				}
+				if blocked.ffi != nil {
+					visitValue(blocked.ffi.entropyTarget)
+				}
 				visitSelection(blocked.selection)
 				if blocked.reflectSelect != nil {
 					visitSelection(blocked.reflectSelect.selection)

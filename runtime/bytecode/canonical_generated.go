@@ -222,21 +222,13 @@ func encodeFixedJSON(value any) ([]byte, error, bool) {
 		} else {
 			w.encodeDeferPayload(v)
 		}
-	case CallFFIPayload:
-		w.encodeCallFFIPayload(&v)
-	case *CallFFIPayload:
+	case CallImportPayload:
+		w.encodeCallImportPayload(&v)
+	case *CallImportPayload:
 		if v == nil {
 			w.data = append(w.data, "null"...)
 		} else {
-			w.encodeCallFFIPayload(v)
-		}
-	case CallIntrinsicPayload:
-		w.encodeCallIntrinsicPayload(&v)
-	case *CallIntrinsicPayload:
-		if v == nil {
-			w.data = append(w.data, "null"...)
-		} else {
-			w.encodeCallIntrinsicPayload(v)
+			w.encodeCallImportPayload(v)
 		}
 	case types.TypeRef:
 		w.encodeTypeRef(&v)
@@ -575,22 +567,54 @@ func (w *canonicalBuffer) encodeBasicBlock(v *BasicBlock) {
 	w.data = strconv.AppendUint(w.data, uint64(v.Cost), 10)
 	w.data = append(w.data, '}')
 }
-func (w *canonicalBuffer) encodeCallFFIPayload(v *CallFFIPayload) {
+func (w *canonicalBuffer) encodeCallImportPayload(v *CallImportPayload) {
 	w.data = append(w.data, '{')
 	comma := false
 	_ = comma
+	if len(v.Route) != 0 {
+		if comma {
+			w.data = append(w.data, ',')
+		}
+		comma = true
+		w.data = append(w.data, "\"route\":"...)
+		w.string(string(v.Route))
+	}
+	if len(v.ContractHash) != 0 {
+		if comma {
+			w.data = append(w.data, ',')
+		}
+		comma = true
+		w.data = append(w.data, "\"contract_hash\":"...)
+		w.string(string(v.ContractHash))
+	}
+	if len(v.ReceiverHash) != 0 {
+		if comma {
+			w.data = append(w.data, ',')
+		}
+		comma = true
+		w.data = append(w.data, "\"receiver_hash\":"...)
+		w.string(string(v.ReceiverHash))
+	}
+	if len(v.Ownership) != 0 {
+		if comma {
+			w.data = append(w.data, ',')
+		}
+		comma = true
+		w.data = append(w.data, "\"ownership\":"...)
+		w.string(string(v.Ownership))
+	}
 	if comma {
 		w.data = append(w.data, ',')
 	}
 	comma = true
-	w.data = append(w.data, "\"arg_count\":"...)
-	w.data = strconv.AppendInt(w.data, int64(v.ArgCount), 10)
+	w.data = append(w.data, "\"name\":"...)
+	w.string(string(v.Name))
 	if comma {
 		w.data = append(w.data, ',')
 	}
 	comma = true
-	w.data = append(w.data, "\"result_count\":"...)
-	w.data = strconv.AppendInt(w.data, int64(v.ResultCount), 10)
+	w.data = append(w.data, "\"signature\":"...)
+	w.string(string(v.Signature))
 	w.data = append(w.data, '}')
 }
 func (w *canonicalBuffer) encodeCallInterfacePayload(v *CallInterfacePayload) {
@@ -609,32 +633,6 @@ func (w *canonicalBuffer) encodeCallInterfacePayload(v *CallInterfacePayload) {
 	comma = true
 	w.data = append(w.data, "\"method\":"...)
 	w.string(string(v.Method))
-	if comma {
-		w.data = append(w.data, ',')
-	}
-	comma = true
-	w.data = append(w.data, "\"arg_count\":"...)
-	w.data = strconv.AppendInt(w.data, int64(v.ArgCount), 10)
-	if v.ResultCount != 0 {
-		if comma {
-			w.data = append(w.data, ',')
-		}
-		comma = true
-		w.data = append(w.data, "\"result_count\":"...)
-		w.data = strconv.AppendInt(w.data, int64(v.ResultCount), 10)
-	}
-	w.data = append(w.data, '}')
-}
-func (w *canonicalBuffer) encodeCallIntrinsicPayload(v *CallIntrinsicPayload) {
-	w.data = append(w.data, '{')
-	comma := false
-	_ = comma
-	if comma {
-		w.data = append(w.data, ',')
-	}
-	comma = true
-	w.data = append(w.data, "\"id\":"...)
-	w.string(string(v.ID))
 	if comma {
 		w.data = append(w.data, ',')
 	}
@@ -1352,40 +1350,21 @@ func (w *canonicalBuffer) encodeDescriptorTables(v *DescriptorTables) {
 			w.data = append(w.data, ']')
 		}
 	}
-	if len(v.CallFFI) != 0 {
+	if len(v.CallImport) != 0 {
 		if comma {
 			w.data = append(w.data, ',')
 		}
 		comma = true
-		w.data = append(w.data, "\"callffi\":"...)
-		if v.CallFFI == nil {
+		w.data = append(w.data, "\"callimport\":"...)
+		if v.CallImport == nil {
 			w.data = append(w.data, "null"...)
 		} else {
 			w.data = append(w.data, '[')
-			for i0 := range v.CallFFI {
+			for i0 := range v.CallImport {
 				if i0 > 0 {
 					w.data = append(w.data, ',')
 				}
-				w.encodeCallFFIPayload(&v.CallFFI[i0])
-			}
-			w.data = append(w.data, ']')
-		}
-	}
-	if len(v.CallIntrinsic) != 0 {
-		if comma {
-			w.data = append(w.data, ',')
-		}
-		comma = true
-		w.data = append(w.data, "\"callintrinsic\":"...)
-		if v.CallIntrinsic == nil {
-			w.data = append(w.data, "null"...)
-		} else {
-			w.data = append(w.data, '[')
-			for i0 := range v.CallIntrinsic {
-				if i0 > 0 {
-					w.data = append(w.data, ',')
-				}
-				w.encodeCallIntrinsicPayload(&v.CallIntrinsic[i0])
+				w.encodeCallImportPayload(&v.CallImport[i0])
 			}
 			w.data = append(w.data, ']')
 		}
@@ -3311,6 +3290,22 @@ func (w *canonicalBuffer) encodeTypeNode(v *types.TypeNode) {
 			w.data = append(w.data, ']')
 		}
 	}
+	if len(v.FieldDirectory) != 0 {
+		if comma {
+			w.data = append(w.data, ',')
+		}
+		comma = true
+		w.data = append(w.data, "\"field_directory\":"...)
+		w.string(string(v.FieldDirectory))
+	}
+	if len(v.FieldRecords) != 0 {
+		if comma {
+			w.data = append(w.data, ',')
+		}
+		comma = true
+		w.data = append(w.data, "\"field_records\":"...)
+		w.string(string(v.FieldRecords))
+	}
 	if len(v.Fields) != 0 {
 		if comma {
 			w.data = append(w.data, ',')
@@ -4246,7 +4241,7 @@ func decodeFixedPayload(raw []byte, output any) (bool, error) {
 			}
 		}
 		return true, nil
-	case *CallFFIPayload:
+	case *CallImportPayload:
 		if v == nil {
 			return false, nil
 		}
@@ -4254,63 +4249,41 @@ func decodeFixedPayload(raw []byte, output any) (bool, error) {
 		for r.next() {
 			var err error
 			switch {
-			case r.name == "arg_count":
-				if text := string(bytes.TrimSpace(r.value)); text != "null" {
-					parsed, parseErr := strconv.ParseInt(text, 10, 0)
-					if parseErr == nil {
-						v.ArgCount = int(parsed)
-					} else {
-						err = json.Unmarshal(r.value, &v.ArgCount)
-					}
-				}
-			case r.name == "result_count":
-				if text := string(bytes.TrimSpace(r.value)); text != "null" {
-					parsed, parseErr := strconv.ParseInt(text, 10, 0)
-					if parseErr == nil {
-						v.ResultCount = int(parsed)
-					} else {
-						err = json.Unmarshal(r.value, &v.ResultCount)
-					}
-				}
-			default:
-				return true, fmt.Errorf("json: unknown field %q", r.name)
-			}
-			if err != nil {
-				return true, err
-			}
-		}
-		return true, nil
-	case *CallIntrinsicPayload:
-		if v == nil {
-			return false, nil
-		}
-		r := payloadObject{raw: raw, pos: 1}
-		for r.next() {
-			var err error
-			switch {
-			case r.name == "id":
+			case r.name == "route":
 				if text, plain := plainPayloadString(r.value); plain {
-					v.ID = IntrinsicID(text)
+					v.Route = string(text)
 				} else {
-					err = json.Unmarshal(r.value, &v.ID)
+					err = json.Unmarshal(r.value, &v.Route)
 				}
-			case r.name == "arg_count":
-				if text := string(bytes.TrimSpace(r.value)); text != "null" {
-					parsed, parseErr := strconv.ParseInt(text, 10, 0)
-					if parseErr == nil {
-						v.ArgCount = int(parsed)
-					} else {
-						err = json.Unmarshal(r.value, &v.ArgCount)
-					}
+			case r.name == "contract_hash":
+				if text, plain := plainPayloadString(r.value); plain {
+					v.ContractHash = string(text)
+				} else {
+					err = json.Unmarshal(r.value, &v.ContractHash)
 				}
-			case r.name == "result_count":
-				if text := string(bytes.TrimSpace(r.value)); text != "null" {
-					parsed, parseErr := strconv.ParseInt(text, 10, 0)
-					if parseErr == nil {
-						v.ResultCount = int(parsed)
-					} else {
-						err = json.Unmarshal(r.value, &v.ResultCount)
-					}
+			case r.name == "receiver_hash":
+				if text, plain := plainPayloadString(r.value); plain {
+					v.ReceiverHash = string(text)
+				} else {
+					err = json.Unmarshal(r.value, &v.ReceiverHash)
+				}
+			case r.name == "ownership":
+				if text, plain := plainPayloadString(r.value); plain {
+					v.Ownership = string(text)
+				} else {
+					err = json.Unmarshal(r.value, &v.Ownership)
+				}
+			case r.name == "name":
+				if text, plain := plainPayloadString(r.value); plain {
+					v.Name = IntrinsicID(text)
+				} else {
+					err = json.Unmarshal(r.value, &v.Name)
+				}
+			case r.name == "signature":
+				if text, plain := plainPayloadString(r.value); plain {
+					v.Signature = string(text)
+				} else {
+					err = json.Unmarshal(r.value, &v.Signature)
 				}
 			default:
 				return true, fmt.Errorf("json: unknown field %q", r.name)
@@ -4715,8 +4688,7 @@ func (CallInterfacePayload) instructionPayload()       {}
 func (ClosurePayload) instructionPayload()             {}
 func (ReturnPayload) instructionPayload()              {}
 func (DeferPayload) instructionPayload()               {}
-func (CallFFIPayload) instructionPayload()             {}
-func (CallIntrinsicPayload) instructionPayload()       {}
+func (CallImportPayload) instructionPayload()          {}
 func (TypeDispatchPayload) instructionPayload()        {}
 func (CompareBranchPayload) instructionPayload()       {}
 func (UpdateCompareBranchPayload) instructionPayload() {}
@@ -4938,17 +4910,14 @@ func (v DeferPayload) descriptorBytes() int {
 	n += 8
 	return n
 }
-func (v CallFFIPayload) descriptorBytes() int {
+func (v CallImportPayload) descriptorBytes() int {
 	n := 0
-	n += 8
-	n += 8
-	return n
-}
-func (v CallIntrinsicPayload) descriptorBytes() int {
-	n := 0
-	n += 16 + len(v.ID)
-	n += 8
-	n += 8
+	n += 16 + len(v.Route)
+	n += 16 + len(v.ContractHash)
+	n += 16 + len(v.ReceiverHash)
+	n += 16 + len(v.Ownership)
+	n += 16 + len(v.Name)
+	n += 16 + len(v.Signature)
 	return n
 }
 func (v TypeDispatchPayload) descriptorBytes() int {
@@ -5088,9 +5057,7 @@ func clonePayload(value Payload) Payload {
 		return v
 	case DeferPayload:
 		return v
-	case CallFFIPayload:
-		return v
-	case CallIntrinsicPayload:
+	case CallImportPayload:
 		return v
 	case TypeDispatchPayload:
 		if v.Cases != nil {
@@ -5165,9 +5132,7 @@ func descriptorBytes(value Payload) int {
 		return v.descriptorBytes()
 	case DeferPayload:
 		return v.descriptorBytes()
-	case CallFFIPayload:
-		return v.descriptorBytes()
-	case CallIntrinsicPayload:
+	case CallImportPayload:
 		return v.descriptorBytes()
 	case TypeDispatchPayload:
 		return v.descriptorBytes()
@@ -5235,10 +5200,8 @@ func (w *canonicalBuffer) payload(value Payload) {
 		w.encodeReturnPayload(&v)
 	case DeferPayload:
 		w.encodeDeferPayload(&v)
-	case CallFFIPayload:
-		w.encodeCallFFIPayload(&v)
-	case CallIntrinsicPayload:
-		w.encodeCallIntrinsicPayload(&v)
+	case CallImportPayload:
+		w.encodeCallImportPayload(&v)
 	case TypeDispatchPayload:
 		w.encodeTypeDispatchPayload(&v)
 	case CompareBranchPayload:
@@ -5380,13 +5343,8 @@ func ReadInstructionPayload(value Payload, output any) error {
 			*v = p
 			return nil
 		}
-	case *CallFFIPayload:
-		if p, ok := value.(CallFFIPayload); ok && v != nil {
-			*v = p
-			return nil
-		}
-	case *CallIntrinsicPayload:
-		if p, ok := value.(CallIntrinsicPayload); ok && v != nil {
+	case *CallImportPayload:
+		if p, ok := value.(CallImportPayload); ok && v != nil {
 			*v = p
 			return nil
 		}
@@ -5658,14 +5616,8 @@ func decodePayload(op string, raw json.RawMessage) (Payload, error) {
 			return nil, err
 		}
 		return v, nil
-	case "call_ffi":
-		var v CallFFIPayload
-		if err := DecodeInstructionPayload(raw, &v); err != nil {
-			return nil, err
-		}
-		return v, nil
-	case "call_intrinsic":
-		var v CallIntrinsicPayload
+	case "call_import":
+		var v CallImportPayload
 		if err := DecodeInstructionPayload(raw, &v); err != nil {
 			return nil, err
 		}

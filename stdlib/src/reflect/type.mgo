@@ -2,39 +2,17 @@ package reflect
 
 import "strconv/literal"
 
-func typeDescriptor(typ Type) runtimeTypeData {
-	descriptor, message, ok := runtimeTypeDescriptor(typ)
-	if ok {
-		return descriptor
+// fieldRecordPosition reads a relative byte offset from the record index.
+func fieldRecordPosition(data string, width int, index int) int {
+	pos := 1 + width * index
+	if width == 1 {
+		return int(data[pos])
 	}
-	panic(message)
-}
-
-func typeIdentity(typ Type) string {
-	return typeDescriptor(typ).key
-}
-
-func typeMeasure(typ Type, property string) uint64 {
-	value, message, ok := runtimeTypeMeasure(typ, property)
-	if !ok {
-		panic(message)
+	offset := 0
+	for i := width - 1; i >= 0; i-- {
+		offset = offset << 7 | int(data[pos + i])
 	}
-	return value
-}
-
-func numField(typ Type) int {
-	if typ.Kind() != Struct {
-		panic("reflect: NumField of non-struct type " + typ.String())
-	}
-	return int(typeMeasure(typ, "fields"))
-}
-
-func fieldAt(typ Type, index int) StructField {
-	field, message, ok := runtimeTypeField(typ, index)
-	if ok {
-		return field
-	}
-	panic(message)
+	return offset
 }
 
 func fieldByIndex(typ Type, index []int) StructField {
@@ -44,26 +22,17 @@ func fieldByIndex(typ Type, index []int) StructField {
 	current := typ
 	var field StructField
 	for i := 0; i < len(index); i++ {
-		field = fieldAt(current, index[i])
+		field = current.Field(index[i])
 		if i + 1 == len(index) {
-			if len(field.Index) == 0 {
-				field.Index = copyIndex(index)
-			}
 			return field
 		}
-		next, ok := fieldStructType(field)
+		next, ok := fieldStructType(field.Type)
 		if !ok {
 			panic("reflect: non-struct field in index path")
 		}
 		current = next
 	}
 	return StructField{}
-}
-
-func fieldByName(typ Type, name string) (StructField, bool) {
-	return fieldByNameFunc(typ, func(candidate string) bool {
-		return candidate == name
-	})
 }
 
 // Get returns the value associated with key in the tag string.
@@ -130,10 +99,6 @@ func (tag StructTag) Lookup(key string) (string, bool) {
 	return "", false
 }
 
-func numMethod(typ Type) int {
-	return typeDescriptor(typ).methodCount
-}
-
 func methodAt(typ Type, index int) Method {
 	method, message, ok := runtimeTypeMethod(typ, index)
 	if ok {
@@ -142,34 +107,12 @@ func methodAt(typ Type, index int) Method {
 	panic(message)
 }
 
-func methodByName(typ Type, name string) (Method, bool) {
-	for i := 0; i < typ.NumMethod(); i++ {
-		method := typ.Method(i)
-		if method.Name == name {
-			return method, true
-		}
-	}
-	return Method{}, false
-}
-
-func typeAlign(typ runtimeType) int {
-	return int(typeMeasure(typ, "align"))
-}
-
-func typeFieldAlign(typ runtimeType) int {
-	return int(typeMeasure(typ, "field_align"))
-}
-
-func typeSize(typ runtimeType) uintptr {
-	return uintptr(typeMeasure(typ, "size"))
-}
-
 func typeBits(typ runtimeType) int {
 	kind := typ.Kind()
 	if kind < Int || kind > Complex128 {
 		panic("reflect: Bits of non-numeric type")
 	}
-	bits := typeMeasure(typ, "bits")
+	bits := typ.bits
 	if bits == 0 {
 		panic("reflect: Bits of non-numeric type")
 	}
@@ -239,49 +182,8 @@ func typeOverflowUint(typ runtimeType, value uint64) bool {
 	panic("reflect: OverflowUint of non-uint type " + typ.String())
 }
 
-func typeChanDir(typ runtimeType) ChanDir {
-	descriptor := typeDescriptor(typ)
-	if descriptor.chanDir == 0 {
-		panic("reflect: ChanDir of non-chan type")
-	}
-	return descriptor.chanDir
-}
-
-func typePkgPath(typ runtimeType) string {
-	return typeDescriptor(typ).pkgPath
-}
-
 func isZeroType(typ Type) bool {
 	return typ == nil
-}
-
-func typeName(typ runtimeType) string {
-	return typeDescriptor(typ).typeName
-}
-
-func typeKindName(typ runtimeType) Kind {
-	kind, message, ok := runtimeTypeKind(typ)
-	if !ok {
-		panic(message)
-	}
-	return Kind(kind)
-}
-
-func typeString(typ runtimeType) string {
-	descriptor := typeDescriptor(typ)
-	return descriptor.displayName
-}
-
-func typeAssignableTo(typ runtimeType, target Type) bool {
-	return runtimeAssignableTo(typ, target)
-}
-
-func typeConvertibleTo(typ runtimeType, target Type) bool {
-	return runtimeConvertibleTo(typ, target)
-}
-
-func typeImplements(typ runtimeType, target Type) bool {
-	return runtimeImplements(typ, target)
 }
 
 // PointerTo returns the pointer type with element t.
@@ -365,79 +267,15 @@ func StructOf(fields []StructField) Type {
 	panic(message)
 }
 
-func typeElem(typ Type) Type {
-	descriptor := typeDescriptor(typ)
-	if descriptor.elem != nil {
-		return descriptor.elem
-	}
-	panic("reflect: Elem of invalid type")
-}
-
-func typeKey(typ Type) Type {
-	descriptor := typeDescriptor(typ)
-	if descriptor.keyType != nil {
-		return descriptor.keyType
-	}
-	panic("reflect: Key of non-map type")
-}
-
-func typeLen(typ Type) int {
-	return int(typeMeasure(typ, "length"))
-}
-
-func typeComparable(typ Type) bool {
-	return typeDescriptor(typ).comparable
-}
-
-func typeNumIn(typ Type) int {
-	descriptor := typeDescriptor(typ)
-	if descriptor.kind != Func {
-		panic("reflect: NumIn of non-func type")
-	}
-	return len(descriptor.inputs)
-}
-
-func typeIn(typ Type, index int) Type {
-	descriptor := typeDescriptor(typ)
-	if descriptor.kind != Func {
-		panic("reflect: In of non-func type")
-	}
-	return descriptor.inputs[index]
-}
-
-func typeNumOut(typ Type) int {
-	descriptor := typeDescriptor(typ)
-	if descriptor.kind != Func {
-		panic("reflect: NumOut of non-func type")
-	}
-	return len(descriptor.outputs)
-}
-
-func typeOut(typ Type, index int) Type {
-	descriptor := typeDescriptor(typ)
-	if descriptor.kind != Func {
-		panic("reflect: Out of non-func type")
-	}
-	return descriptor.outputs[index]
-}
-
-func typeIsVariadic(typ Type) bool {
-	descriptor := typeDescriptor(typ)
-	if descriptor.kind != Func {
-		panic("reflect: IsVariadic of non-func type")
-	}
-	return descriptor.variadic
-}
-
 // Name returns the type's name within its package for a defined type.
 // For other (non-defined) types it returns the empty string.
 func (typ runtimeType) Name() string {
-	return typeName(typ)
+	return typ.typeName
 }
 
 // Kind returns the specific kind of this type.
 func (typ runtimeType) Kind() Kind {
-	return typeKindName(typ)
+	return Kind(typ.kind)
 }
 
 // String returns a string representation of the type.
@@ -446,14 +284,14 @@ func (typ runtimeType) Kind() Kind {
 // guaranteed to be unique among types. To test for type identity,
 // compare the Types directly.
 func (typ runtimeType) String() string {
-	return typeString(typ)
+	return typ.displayName
 }
 
 func (typ runtimeType) reflectType() {}
 
 // AssignableTo reports whether a value of the type is assignable to type u.
 func (typ runtimeType) AssignableTo(target Type) bool {
-	return typeAssignableTo(typ, target)
+	return runtimeAssignableTo(typ, target)
 }
 
 // ConvertibleTo reports whether a value of the type is convertible to type u.
@@ -461,12 +299,12 @@ func (typ runtimeType) AssignableTo(target Type) bool {
 // For example, a slice of type []T is convertible to *[N]T,
 // but the conversion will panic if its length is less than N.
 func (typ runtimeType) ConvertibleTo(target Type) bool {
-	return typeConvertibleTo(typ, target)
+	return runtimeConvertibleTo(typ, target)
 }
 
 // Implements reports whether the type implements the interface type u.
 func (typ runtimeType) Implements(target Type) bool {
-	return typeImplements(typ, target)
+	return runtimeImplements(typ, target)
 }
 
 // NumMethod returns the number of methods accessible using Method.
@@ -475,7 +313,7 @@ func (typ runtimeType) Implements(target Type) bool {
 //
 // For an interface type, it returns the number of exported and unexported methods.
 func (typ runtimeType) NumMethod() int {
-	return numMethod(typ)
+	return typ.methodCount
 }
 
 // Method returns the i'th method in the type's method set.
@@ -509,7 +347,18 @@ func (typ runtimeType) Method(index int) Method {
 // If the linker can't determine the name, it will retain all exported methods.
 // This may make the executable binary larger but will not affect execution time.
 func (typ runtimeType) MethodByName(name string) (Method, bool) {
-	return methodByName(typ, name)
+	start := 0
+	for i := 0; i < typ.methodCount; i++ {
+		end := start
+		for typ.methodNames[end] != 0 {
+			end++
+		}
+		if typ.methodNames[start:end] == name {
+			return typ.Method(i), true
+		}
+		start = end + 1
+	}
+	return Method{}, false
 }
 
 // IsExported reports whether the method is exported.
@@ -520,19 +369,29 @@ func (method Method) IsExported() bool {
 // Elem returns a type's element type.
 // It panics if the type's Kind is not Array, Chan, Map, Pointer, or Slice.
 func (typ runtimeType) Elem() Type {
-	return typeElem(typ)
+	switch typ.Kind() {
+		case Array, Chan, Map, Pointer, Slice:
+			return runtimeTypeChild(typ, elementTypeEdge, 0)
+	}
+	panic("reflect: Elem of invalid type")
 }
 
 // Key returns a map type's key type.
 // It panics if the type's Kind is not Map.
 func (typ runtimeType) Key() Type {
-	return typeKey(typ)
+	if typ.Kind() != Map {
+		panic("reflect: Key of non-map type")
+	}
+	return runtimeTypeChild(typ, mapKeyTypeEdge, 0)
 }
 
 // Len returns an array type's length.
 // It panics if the type's Kind is not Array.
 func (typ runtimeType) Len() int {
-	return typeLen(typ)
+	if typ.Kind() != Array {
+		panic("reflect: Len of non-array type")
+	}
+	return typ.length
 }
 
 // Comparable reports whether values of this type are comparable.
@@ -540,7 +399,7 @@ func (typ runtimeType) Len() int {
 // For example, values of interface type are comparable,
 // but the comparison will panic if their dynamic type is not comparable.
 func (typ runtimeType) Comparable() bool {
-	return typeComparable(typ)
+	return typ.comparable
 }
 
 // CanSeq reports whether a [Value] with this type can be iterated over using [Value.Seq].
@@ -581,27 +440,45 @@ func (typ runtimeType) CanSeq2() bool {
 // NumIn returns a function type's input parameter count.
 // It panics if the type's Kind is not Func.
 func (typ runtimeType) NumIn() int {
-	return typeNumIn(typ)
+	if typ.Kind() != Func {
+		panic("reflect: NumIn of non-func type")
+	}
+	return typ.inputCount
 }
 
 // In returns the type of a function type's i'th input parameter.
 // It panics if the type's Kind is not Func.
 // It panics if i is not in the range [0, NumIn()).
 func (typ runtimeType) In(index int) Type {
-	return typeIn(typ, index)
+	if typ.Kind() != Func {
+		panic("reflect: In of non-func type")
+	}
+	if index < 0 || index >= typ.inputCount {
+		panic("reflect: In index out of range")
+	}
+	return runtimeTypeChild(typ, inputTypeEdge, index)
 }
 
 // NumOut returns a function type's output parameter count.
 // It panics if the type's Kind is not Func.
 func (typ runtimeType) NumOut() int {
-	return typeNumOut(typ)
+	if typ.Kind() != Func {
+		panic("reflect: NumOut of non-func type")
+	}
+	return typ.outputCount
 }
 
 // Out returns the type of a function type's i'th output parameter.
 // It panics if the type's Kind is not Func.
 // It panics if i is not in the range [0, NumOut()).
 func (typ runtimeType) Out(index int) Type {
-	return typeOut(typ, index)
+	if typ.Kind() != Func {
+		panic("reflect: Out of non-func type")
+	}
+	if index < 0 || index >= typ.outputCount {
+		panic("reflect: Out index out of range")
+	}
+	return runtimeTypeChild(typ, outputTypeEdge, index)
 }
 
 // IsVariadic reports whether a function type's final input parameter
@@ -617,25 +494,28 @@ func (typ runtimeType) Out(index int) Type {
 //
 // IsVariadic panics if the type's Kind is not Func.
 func (typ runtimeType) IsVariadic() bool {
-	return typeIsVariadic(typ)
+	if typ.Kind() != Func {
+		panic("reflect: IsVariadic of non-func type")
+	}
+	return typ.variadic
 }
 
 // Align returns the alignment in bytes of a value of
 // this type when allocated in memory.
 func (typ runtimeType) Align() int {
-	return typeAlign(typ)
+	return typ.align
 }
 
 // FieldAlign returns the alignment in bytes of a value of
 // this type when used as a field in a struct.
 func (typ runtimeType) FieldAlign() int {
-	return typeFieldAlign(typ)
+	return typ.align
 }
 
 // Size returns the number of bytes needed to store
 // a value of the given type; it is analogous to unsafe.Sizeof.
 func (typ runtimeType) Size() uintptr {
-	return typeSize(typ)
+	return uintptr(typ.size)
 }
 
 // Bits returns the size of the type in bits.
@@ -672,7 +552,10 @@ func (typ runtimeType) OverflowUint(value uint64) bool {
 // ChanDir returns a channel type's direction.
 // It panics if the type's Kind is not Chan.
 func (typ runtimeType) ChanDir() ChanDir {
-	return typeChanDir(typ)
+	if typ.Kind() != Chan {
+		panic("reflect: ChanDir of non-chan type")
+	}
+	return typ.chanDir
 }
 
 // PkgPath returns a defined type's package path, that is, the import path
@@ -681,20 +564,53 @@ func (typ runtimeType) ChanDir() ChanDir {
 // []int, or A where A is an alias for a non-defined type), the package path
 // will be the empty string.
 func (typ runtimeType) PkgPath() string {
-	return typePkgPath(typ)
+	return typ.pkgPath
 }
 
 // NumField returns a struct type's field count.
 // It panics if the type's Kind is not Struct.
 func (typ runtimeType) NumField() int {
-	return numField(typ)
+	if typ.Kind() != Struct {
+		panic("reflect: NumField of non-struct type " + typ.String())
+	}
+	return typ.fieldCount
 }
 
 // Field returns a struct type's i'th field.
 // It panics if the type's Kind is not Struct.
 // It panics if i is not in the range [0, NumField()).
 func (typ runtimeType) Field(index int) StructField {
-	return fieldAt(typ, index)
+	if typ.Kind() != Struct {
+		panic("reflect: Field of non-struct type " + typ.String())
+	}
+	if index < 0 || index >= typ.fieldCount {
+		panic("reflect: Field index out of bounds")
+	}
+	data := typ.fieldRecords
+	width := int(data[0])
+	base := 1 + (typ.fieldCount + 1) * width
+	pos := base + fieldRecordPosition(data, width, index)
+	end := base + fieldRecordPosition(data, width, index + 1)
+	var offset uint64
+	for shift := uint(0); ; shift += 6 {
+		digit := data[pos]
+		pos++
+		offset |= uint64(digit & 63) << shift
+		if digit < 64 {
+			break
+		}
+	}
+	flags := data[pos]
+	start := pos + 1
+	pos = start
+	for data[pos] != 0 {
+		pos++
+	}
+	pkg := ""
+	if flags & 2 != 0 {
+		pkg = typ.fieldPackage
+	}
+	return StructField{Name: data[start:pos], PkgPath: pkg, Tag: StructTag(data[pos + 1:end]), Offset: uintptr(offset), Anonymous: flags & 1 != 0, Index: []int{index}, Type: runtimeTypeChild(typ, fieldTypeEdge, index)}
 }
 
 // FieldByIndex returns the nested field corresponding
@@ -711,7 +627,32 @@ func (typ runtimeType) FieldByIndex(index []int) StructField {
 // then Offset in the returned StructField is the offset in
 // the embedded struct.
 func (typ runtimeType) FieldByName(name string) (StructField, bool) {
-	return fieldByName(typ, name)
+	if typ.Kind() != Struct {
+		panic("reflect: FieldByName of non-struct type " + typ.String())
+	}
+	directory := typ.fieldDirectory
+	pos := 0
+	promoted := false
+	for i := 0; i < typ.fieldCount; i++ {
+		if directory[pos] != 0 {
+			promoted = true
+		}
+		start := pos + 1
+		pos = start
+		for directory[pos] != 0 {
+			pos++
+		}
+		if directory[start:pos] == name && name != "_" {
+			return typ.Field(i), true
+		}
+		pos++
+	}
+	if !promoted && name != "_" {
+		return StructField{}, false
+	}
+	return fieldByNameFunc(typ, func(candidate string) bool {
+		return candidate == name
+	})
 }
 
 // FieldByNameFunc returns the struct field with a name that satisfies match.

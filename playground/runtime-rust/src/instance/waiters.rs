@@ -87,7 +87,7 @@ impl Waiters {
         for handle in &waiting.dependencies {
             self.resources.entry(*handle).or_default().insert(key);
         }
-        if let Some(Blocked::Ffi(call)) = waiting.task.blocked {
+        if let Some(Blocked::Ffi(call, _)) = waiting.task.blocked {
             self.calls.insert(call, key);
         }
         if let Some(Blocked::Module(module)) = &waiting.task.blocked {
@@ -105,7 +105,7 @@ impl Waiters {
                 self.resources.remove(handle);
             }
         }
-        if let Some(Blocked::Ffi(call)) = waiting.task.blocked {
+        if let Some(Blocked::Ffi(call, _)) = waiting.task.blocked {
             self.calls.remove(&call);
         }
         if let Some(Blocked::Module(module)) = &waiting.task.blocked {
@@ -167,7 +167,7 @@ mod tests {
                     id,
                     scope: id,
                     frames: Vec::new(),
-                    blocked: Some(Blocked::Ffi(id)),
+                    blocked: Some(Blocked::Ffi(id, None)),
                     ..Task::default()
                 },
                 vec![if id <= 2 { resource } else { unrelated }],

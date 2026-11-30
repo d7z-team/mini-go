@@ -44,7 +44,7 @@ export type RuntimeRequest =
   | { kind: "create"; image: Uint8Array; options: RuntimeConfiguration }
   | { kind: "cancel"; id: number }
   | { kind: "close" }
-  | { kind: "hostResult"; id: number; payload: Uint8Array; error?: string };
+  | { kind: "hostResult"; id: number; payload: Uint8Array; error?: string; unavailable?: boolean };
 
 export type RuntimeResponse =
   | { kind: "limits"; maxInputBytes: number; maxHostResultBytes: number; maxImageBytes: number }

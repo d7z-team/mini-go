@@ -551,6 +551,9 @@ pub(crate) fn equal(
         if left_shape != right_shape || !registry.identical(&left.typ, &right.typ)? {
             return Ok(false);
         }
+        if left.is_reflection_type() {
+            return equal(&left.field("key")?, &right.field("key")?, registry);
+        }
         for index in 0..left_shape.1 {
             let right_value = if left_shape.0 {
                 right.element(index)?

@@ -78,7 +78,7 @@ fn program() -> Arc<Program> {
         "code":micro_code(json!([{"kind":3,"primitive":2},{"kind":5,"node":"bytes"},{"kind":5,"node":"bytes"},{"kind":3,"primitive":2},{"kind":3,"primitive":3}]), &[
             ("const",json!({"constant":"route"}),json!({"outputs":[0]})),
             ("zero",json!({"type":{"kind":5,"node":"bytes"}}),json!({"outputs":[1]})),
-            ("call_ffi",json!({"arg_count":2,"result_count":3}),json!({"inputs":[[0,0],[0,1]],"outputs":[2,3,4],"release":[0,1]})),
+            ("call_import",json!({"name":"host.call_bytes_v1","signature":"function(String, Slice<Uint8>) tuple(Slice<Uint8>, String, Int)"}),json!({"inputs":[[0,0],[0,1]],"outputs":[2,3,4],"release":[0,1]})),
             ("pop",json!({}),json!({"inputs":[[0,4]],"release":[4]})),
             ("pop",json!({}),json!({"inputs":[[0,3]],"release":[3]})),
             ("len",json!({}),json!({"inputs":[[0,2]],"outputs":[4],"release":[2]})),
@@ -261,7 +261,7 @@ fn result_admission_transfers_or_discards_reply_exactly_once() {
         "code":micro_code(json!([{"kind":3,"primitive":2},{"kind":5,"node":"bytes"},{"kind":5,"node":"bytes"},{"kind":3,"primitive":2},{"kind":3,"primitive":3}]), &[
             ("const",json!({"constant":"route"}),json!({"outputs":[0]})),
             ("zero",json!({"type":{"kind":5,"node":"bytes"}}),json!({"outputs":[1]})),
-            ("call_ffi",json!({"arg_count":2,"result_count":3}),json!({"inputs":[[0,0],[0,1]],"outputs":[2,3,4],"release":[0,1]})),
+            ("call_import",json!({"name":"host.call_bytes_v1","signature":"function(String, Slice<Uint8>) tuple(Slice<Uint8>, String, Int)"}),json!({"inputs":[[0,0],[0,1]],"outputs":[2,3,4],"release":[0,1]})),
             ("store_local",json!({"local":"status"}),json!({"inputs":[[0,4]],"release":[4]})),
             ("pop",json!({}),json!({"inputs":[[0,3]],"release":[3]})),
             ("pop",json!({}),json!({"inputs":[[0,2]],"release":[2]})),
@@ -330,7 +330,7 @@ fn construction_waits_for_initialization_and_cancellation_closes_its_session() {
             {"id":"fn.init","code":micro_code(json!([{"kind":3,"primitive":2},{"kind":5,"node":"bytes"},{"kind":5,"node":"bytes"},{"kind":3,"primitive":2},{"kind":3,"primitive":3}]), &[
                 ("const",json!({"constant":"route"}),json!({"outputs":[0]})),
                 ("zero",json!({"type":{"kind":5,"node":"bytes"}}),json!({"outputs":[1]})),
-                ("call_ffi",json!({"arg_count":2,"result_count":3}),json!({"inputs":[[0,0],[0,1]],"outputs":[2,3,4],"release":[0,1]})),
+                ("call_import",json!({"name":"host.call_bytes_v1","signature":"function(String, Slice<Uint8>) tuple(Slice<Uint8>, String, Int)"}),json!({"inputs":[[0,0],[0,1]],"outputs":[2,3,4],"release":[0,1]})),
                 ("pop",json!({}),json!({"inputs":[[0,4]],"release":[4]})),
                 ("pop",json!({}),json!({"inputs":[[0,3]],"release":[3]})),
                 ("len",json!({}),json!({"inputs":[[0,2]],"outputs":[4],"release":[2]})),

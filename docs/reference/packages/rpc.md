@@ -17,6 +17,7 @@ Package rpc provides the transport-neutral support used by generated MRPC client
 - [type Client](#type-client)
   - [Client.Bind](#func-clientbind)
   - [Client.Call](#func-clientcall)
+  - [Client.CallData](#func-clientcalldata)
   - [Client.CallOwned](#func-clientcallowned)
   - [Client.Close](#func-clientclose)
   - [Client.DecodeResource](#func-clientdecoderesource)
@@ -35,6 +36,7 @@ Package rpc provides the transport-neutral support used by generated MRPC client
   - [Error.Is](#func-erroris)
 - [type Event](#type-event)
 - [type Field](#type-field)
+- [type ImportFunc](#type-importfunc)
 - [type MapEntry](#type-mapentry)
 - [type Method](#type-method)
 - [func NewClient](#func-newclient)
@@ -180,10 +182,18 @@ func (c *Client) Call(method Method, receiver *Resource, arguments []Value) ([]V
 
 Call invokes one method using canonical values generated from typed source.
 
+#### func Client.CallData
+
+```go
+func (c *Client) CallData(method Method, receiver *Resource, arguments []Value, binding ImportFunc) ([]Value, error)
+```
+
+CallData invokes a method whose declared results contain only data.
+
 #### func Client.CallOwned
 
 ```go
-func (c *Client) CallOwned(method Method, receiver *Resource, arguments []Value) (*CallResult, error)
+func (c *Client) CallOwned(method Method, receiver *Resource, arguments []Value, binding ImportFunc) (*CallResult, error)
 ```
 
 CallOwned leaves returned resources pending until typed decoding succeeds.
@@ -411,6 +421,14 @@ Value Value `json:"value"`
 ```
 
 Value is the encoded field value.
+
+### type ImportFunc
+
+```go
+type ImportFunc func(uint64, uint64, uint64, int64, []byte) ([]byte, string, int
+```
+
+ImportFunc is the generated method adapter for a bound service or resource.
 
 ### type MapEntry
 

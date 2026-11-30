@@ -1,7 +1,7 @@
 {
   "format": "mini-go-ir",
-  "version": 34,
-  "opcode_set": "minigo.ir.v19",
+  "version": 35,
+  "opcode_set": "minigo.ir.v20",
   "symbols_format": "mini-go-program-symbols",
   "symbols_version": 1,
   "symbols_contract": "minigo.symbols.v1",
@@ -22,7 +22,7 @@
       "name": "opcode_set",
       "type": "string",
       "required": true,
-      "rule": "must be \"minigo.ir.v19\""
+      "rule": "must be \"minigo.ir.v20\""
     },
     {
       "name": "module",
@@ -148,6 +148,16 @@
     {
       "name": "tuple",
       "type": "[]TypeRef"
+    },
+    {
+      "name": "field_directory",
+      "type": "string",
+      "rule": "immutable embedded flags and NUL-terminated UTF-8 field names in declaration order"
+    },
+    {
+      "name": "field_records",
+      "type": "string",
+      "rule": "relative base-128 record index; logical offset, flags, terminated UTF-8 name and remaining tag bytes"
     },
     {
       "name": "fields",
@@ -1199,40 +1209,35 @@
       ]
     },
     {
-      "name": "call_ffi",
+      "name": "call_import",
       "fields": [
         {
-          "name": "arg_count",
-          "type": "int",
+          "name": "name",
+          "type": "string",
           "required": true,
-          "rule": "exactly two: route and payload"
+          "rule": "versioned host symbol"
         },
         {
-          "name": "result_count",
-          "type": "int",
+          "name": "signature",
+          "type": "string",
           "required": true,
-          "rule": "exactly three: payload, message, status"
-        }
-      ]
-    },
-    {
-      "name": "call_intrinsic",
-      "fields": [
-        {
-          "name": "id",
-          "type": "intrinsic-id",
-          "required": true
+          "rule": "canonical host signature"
         },
         {
-          "name": "arg_count",
-          "type": "int",
-          "required": true,
-          "rule": "non-negative"
+          "name": "route",
+          "type": "string"
         },
         {
-          "name": "result_count",
-          "type": "int",
-          "rule": "non-negative"
+          "name": "contract_hash",
+          "type": "string"
+        },
+        {
+          "name": "receiver_hash",
+          "type": "string"
+        },
+        {
+          "name": "ownership",
+          "type": "string"
         }
       ]
     }
@@ -1947,26 +1952,24 @@
       }
     },
     {
-      "op": "call_ffi",
+      "op": "call_import",
       "category": "host",
-      "payload": "call_ffi",
-      "operands": "read route/payload, write payload/message/status",
+      "payload": "call_import",
+      "operands": "typed inputs and outputs of the resolved host import",
       "arity": {
         "kind": "payload",
         "inputs": 0,
         "outputs": 0
-      },
-      "notes": "opaque asynchronous host boundary; status: 0 success, 1 route unavailable, 2 failure"
+      }
     },
     {
-      "op": "call_intrinsic",
-      "category": "runtime",
-      "payload": "call_intrinsic",
-      "operands": "read args, write results",
+      "op": "collection_size",
+      "category": "composite",
+      "operands": "read a boxed map length or channel length/capacity selected by a boolean",
       "arity": {
-        "kind": "payload",
-        "inputs": 0,
-        "outputs": 0
+        "kind": "fixed",
+        "inputs": 2,
+        "outputs": 1
       }
     },
     {
@@ -2039,6 +2042,606 @@
         "outputs": 0
       },
       "notes": "fused scalar local update followed by a typed comparison"
+    },
+    {
+      "op": "reinterpret",
+      "category": "value",
+      "operands": "reinterpret Float32/64 and Uint32/64 bits at the same width",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 1,
+        "outputs": 1
+      }
+    },
+    {
+      "op": "timer_arm",
+      "category": "scheduler",
+      "operands": "arm a scope timer with delay and period in nanoseconds",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 3,
+        "outputs": 0
+      }
+    },
+    {
+      "op": "timer_disarm",
+      "category": "scheduler",
+      "operands": "stop the active timer associated with a signal channel",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 1,
+        "outputs": 1
+      }
+    },
+    {
+      "op": "mutex_lock",
+      "category": "scheduler",
+      "operands": "acquire a mutex or suspend the task",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 1,
+        "outputs": 0
+      }
+    },
+    {
+      "op": "mutex_try_lock",
+      "category": "scheduler",
+      "operands": "try to acquire a mutex",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 1,
+        "outputs": 1
+      }
+    },
+    {
+      "op": "mutex_unlock",
+      "category": "scheduler",
+      "operands": "release a mutex and hand off to a waiter",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 1,
+        "outputs": 0
+      }
+    },
+    {
+      "op": "map_lookup_dynamic",
+      "category": "composite",
+      "operands": "look up a key in a boxed map, returning a boxed element and presence",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 2,
+        "outputs": 2
+      }
+    },
+    {
+      "op": "map_entry_ids",
+      "category": "composite",
+      "operands": "capture generation-tagged identities for live map entries",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 1,
+        "outputs": 1
+      }
+    },
+    {
+      "op": "map_read_entry",
+      "category": "composite",
+      "operands": "read the current key and value for a captured map entry identity",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 2,
+        "outputs": 3
+      }
+    },
+    {
+      "op": "find_byte",
+      "category": "dynamic",
+      "operands": "function(String, Int, Int, Uint8) Int",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 4,
+        "outputs": 1
+      }
+    },
+    {
+      "op": "sha256_compress",
+      "category": "dynamic",
+      "operands": "function(Array\u003c8, Uint32\u003e, Slice\u003cUint8\u003e) Array\u003c8, Uint32\u003e",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 2,
+        "outputs": 1
+      }
+    },
+    {
+      "op": "inspect_value_type",
+      "category": "dynamic",
+      "operands": "function(Any, Bool) tuple(Uint, Bool, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 2,
+        "outputs": 3
+      }
+    },
+    {
+      "op": "element_implements",
+      "category": "dynamic",
+      "operands": "function(Any, Any) Bool",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 2,
+        "outputs": 1
+      }
+    },
+    {
+      "op": "store_assignable",
+      "category": "dynamic",
+      "operands": "function(Any, Any) Bool",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 2,
+        "outputs": 1
+      }
+    },
+    {
+      "op": "dynamic_type",
+      "category": "dynamic",
+      "operands": "function(Any) reflect.Type",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 1,
+        "outputs": 1
+      }
+    },
+    {
+      "op": "load_type_child",
+      "category": "dynamic",
+      "operands": "function(reflect.Type, Int, Int) reflect.Type",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 3,
+        "outputs": 1
+      }
+    },
+    {
+      "op": "reference_equal",
+      "category": "dynamic",
+      "operands": "function(reflect.Value, reflect.Value) Bool",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 2,
+        "outputs": 1
+      }
+    },
+    {
+      "op": "load_method_record",
+      "category": "dynamic",
+      "operands": "function(reflect.Type, Int) tuple(reflect.Method, String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 2,
+        "outputs": 3
+      }
+    },
+    {
+      "op": "type_array_of",
+      "category": "dynamic",
+      "operands": "function(Int, reflect.Type) tuple(reflect.Type, String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 2,
+        "outputs": 3
+      }
+    },
+    {
+      "op": "type_chan_of",
+      "category": "dynamic",
+      "operands": "function(reflect.ChanDir, reflect.Type) tuple(reflect.Type, String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 2,
+        "outputs": 3
+      }
+    },
+    {
+      "op": "type_func_of",
+      "category": "dynamic",
+      "operands": "function(Slice\u003creflect.Type\u003e, Slice\u003creflect.Type\u003e, Bool) tuple(reflect.Type, String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 3,
+        "outputs": 3
+      }
+    },
+    {
+      "op": "type_struct_of",
+      "category": "dynamic",
+      "operands": "function(Slice\u003creflect.StructField\u003e) tuple(reflect.Type, String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 1,
+        "outputs": 3
+      }
+    },
+    {
+      "op": "type_assignable_to",
+      "category": "dynamic",
+      "operands": "function(reflect.Type, reflect.Type) Bool",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 2,
+        "outputs": 1
+      }
+    },
+    {
+      "op": "type_convertible_to",
+      "category": "dynamic",
+      "operands": "function(reflect.Type, reflect.Type) Bool",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 2,
+        "outputs": 1
+      }
+    },
+    {
+      "op": "type_implements",
+      "category": "dynamic",
+      "operands": "function(reflect.Type, reflect.Type) Bool",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 2,
+        "outputs": 1
+      }
+    },
+    {
+      "op": "type_pointer_to",
+      "category": "dynamic",
+      "operands": "function(reflect.Type) tuple(reflect.Type, String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 1,
+        "outputs": 3
+      }
+    },
+    {
+      "op": "type_slice_of",
+      "category": "dynamic",
+      "operands": "function(reflect.Type) tuple(reflect.Type, String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 1,
+        "outputs": 3
+      }
+    },
+    {
+      "op": "type_map_of",
+      "category": "dynamic",
+      "operands": "function(reflect.Type, reflect.Type) tuple(reflect.Type, String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 2,
+        "outputs": 3
+      }
+    },
+    {
+      "op": "dynamic_value",
+      "category": "dynamic",
+      "operands": "function(Any) reflect.Value",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 1,
+        "outputs": 1
+      }
+    },
+    {
+      "op": "dynamic_elem",
+      "category": "dynamic",
+      "operands": "function(reflect.Value) tuple(reflect.Value, String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 1,
+        "outputs": 3
+      }
+    },
+    {
+      "op": "dynamic_addr",
+      "category": "dynamic",
+      "operands": "function(reflect.Value) tuple(reflect.Value, String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 1,
+        "outputs": 3
+      }
+    },
+    {
+      "op": "dynamic_slice",
+      "category": "dynamic",
+      "operands": "function(reflect.Value, Int, Int) tuple(reflect.Value, String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 3,
+        "outputs": 3
+      }
+    },
+    {
+      "op": "dynamic_slice3",
+      "category": "dynamic",
+      "operands": "function(reflect.Value, Int, Int, Int) tuple(reflect.Value, String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 4,
+        "outputs": 3
+      }
+    },
+    {
+      "op": "load_location",
+      "category": "dynamic",
+      "operands": "function(reflect.Value) tuple(reflect.Value, String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 1,
+        "outputs": 3
+      }
+    },
+    {
+      "op": "dynamic_equal",
+      "category": "dynamic",
+      "operands": "function(reflect.Value, reflect.Value) tuple(Bool, String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 2,
+        "outputs": 3
+      }
+    },
+    {
+      "op": "dynamic_convert",
+      "category": "dynamic",
+      "operands": "function(reflect.Value, reflect.Type) tuple(reflect.Value, String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 2,
+        "outputs": 3
+      }
+    },
+    {
+      "op": "dynamic_append",
+      "category": "dynamic",
+      "operands": "function(reflect.Value, Slice\u003creflect.Value\u003e) tuple(reflect.Value, String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 2,
+        "outputs": 3
+      }
+    },
+    {
+      "op": "dynamic_append_slice",
+      "category": "dynamic",
+      "operands": "function(reflect.Value, reflect.Value) tuple(reflect.Value, String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 2,
+        "outputs": 3
+      }
+    },
+    {
+      "op": "dynamic_copy",
+      "category": "dynamic",
+      "operands": "function(reflect.Value, reflect.Value) tuple(Int, String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 2,
+        "outputs": 3
+      }
+    },
+    {
+      "op": "dynamic_set_len",
+      "category": "dynamic",
+      "operands": "function(reflect.Value, Int) tuple(String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 2,
+        "outputs": 2
+      }
+    },
+    {
+      "op": "dynamic_set_cap",
+      "category": "dynamic",
+      "operands": "function(reflect.Value, Int) tuple(String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 2,
+        "outputs": 2
+      }
+    },
+    {
+      "op": "dynamic_grow",
+      "category": "dynamic",
+      "operands": "function(reflect.Value, Int) tuple(String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 2,
+        "outputs": 2
+      }
+    },
+    {
+      "op": "dynamic_field_by_index",
+      "category": "dynamic",
+      "operands": "function(reflect.Value, Slice\u003cInt\u003e) tuple(reflect.Value, String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 2,
+        "outputs": 3
+      }
+    },
+    {
+      "op": "dynamic_index",
+      "category": "dynamic",
+      "operands": "function(reflect.Value, Int) tuple(reflect.Value, String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 2,
+        "outputs": 3
+      }
+    },
+    {
+      "op": "dynamic_set",
+      "category": "dynamic",
+      "operands": "function(reflect.Value, reflect.Value) tuple(String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 2,
+        "outputs": 2
+      }
+    },
+    {
+      "op": "dynamic_set_map_index",
+      "category": "dynamic",
+      "operands": "function(reflect.Value, reflect.Value, reflect.Value) tuple(String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 3,
+        "outputs": 2
+      }
+    },
+    {
+      "op": "bind_method",
+      "category": "dynamic",
+      "operands": "function(reflect.Value, reflect.Method) tuple(reflect.Value, String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 2,
+        "outputs": 3
+      }
+    },
+    {
+      "op": "call_dynamic",
+      "category": "dynamic",
+      "operands": "function(reflect.Value, Slice\u003creflect.Value\u003e, Bool) tuple(Slice\u003creflect.Value\u003e, String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 3,
+        "outputs": 3
+      }
+    },
+    {
+      "op": "adapt_function",
+      "category": "dynamic",
+      "operands": "function(reflect.Type, function(Slice\u003creflect.Value\u003e) Slice\u003creflect.Value\u003e) tuple(reflect.Value, String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 2,
+        "outputs": 3
+      }
+    },
+    {
+      "op": "dynamic_recv",
+      "category": "dynamic",
+      "operands": "function(reflect.Value) tuple(reflect.Value, Bool, String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 1,
+        "outputs": 4
+      }
+    },
+    {
+      "op": "type_make_chan",
+      "category": "dynamic",
+      "operands": "function(reflect.Type, Int) tuple(reflect.Value, String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 2,
+        "outputs": 3
+      }
+    },
+    {
+      "op": "dynamic_send",
+      "category": "dynamic",
+      "operands": "function(reflect.Value, reflect.Value) tuple(String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 2,
+        "outputs": 2
+      }
+    },
+    {
+      "op": "dynamic_try_recv",
+      "category": "dynamic",
+      "operands": "function(reflect.Value) tuple(reflect.Value, Bool, String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 1,
+        "outputs": 4
+      }
+    },
+    {
+      "op": "dynamic_try_send",
+      "category": "dynamic",
+      "operands": "function(reflect.Value, reflect.Value) tuple(Bool, String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 2,
+        "outputs": 3
+      }
+    },
+    {
+      "op": "dynamic_close",
+      "category": "dynamic",
+      "operands": "function(reflect.Value) tuple(String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 1,
+        "outputs": 2
+      }
+    },
+    {
+      "op": "select_dynamic",
+      "category": "dynamic",
+      "operands": "function(Slice\u003creflect.SelectCase\u003e) tuple(Int, reflect.Value, Bool, String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 1,
+        "outputs": 5
+      }
+    },
+    {
+      "op": "type_zero",
+      "category": "dynamic",
+      "operands": "function(reflect.Type) tuple(reflect.Value, String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 1,
+        "outputs": 3
+      }
+    },
+    {
+      "op": "type_new",
+      "category": "dynamic",
+      "operands": "function(reflect.Type) tuple(reflect.Value, String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 1,
+        "outputs": 3
+      }
+    },
+    {
+      "op": "type_make_slice",
+      "category": "dynamic",
+      "operands": "function(reflect.Type, Int, Int) tuple(reflect.Value, String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 3,
+        "outputs": 3
+      }
+    },
+    {
+      "op": "type_make_map",
+      "category": "dynamic",
+      "operands": "function(reflect.Type) tuple(reflect.Value, String, Bool)",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 1,
+        "outputs": 3
+      }
     }
   ],
   "type_rules": [

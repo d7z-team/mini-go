@@ -1,5 +1,49 @@
 package main
-import "reflect"
-type embedded struct { Number int }
-type Record struct { hidden int; embedded; Values []int }
-func Main() int { x := Record{hidden: 1, embedded: embedded{Number: 20}, Values: []int{2}}; v := reflect.ValueOf(&x).Elem(); if v.Field(0).CanSet() || v.Field(1).CanInterface() { return -1 }; v.Field(1).Field(0).SetInt(40); v.Field(2).Index(0).SetInt(2); f := v.Type().Field(2); if f.Name != "Values" || f.Index[0] != 2 { return -2 }; return x.Number + x.Values[0] }
+
+import (
+	"errors"
+	"reflect"
+)
+
+type problem struct {
+	N int
+}
+
+func (p problem) Error() string {
+	return "problem"
+}
+
+type embedded struct {
+	Étage int
+}
+
+type Record struct {
+	hidden int
+	embedded
+	Values []int `json:"数字"`
+}
+
+func Main() int {
+	var target problem
+	if !errors.As(problem{N: 42}, &target) || target.N != 42 {
+		return -3
+	}
+	method, ok := reflect.TypeOf(target).MethodByName("Error")
+	if !ok || method.Type != method.Func.Type() || method.Type.Size() != 8 ||
+		method.Type.Align() != 8 || method.Type.FieldAlign() != 8 {
+		return -4
+	}
+	x := Record{hidden: 1, embedded: embedded{Étage: 20}, Values: []int{2}}
+	v := reflect.ValueOf(&x).Elem()
+	if v.Field(0).CanSet() || v.Field(1).CanInterface() {
+		return -1
+	}
+	v.Field(1).Field(0).SetInt(40)
+	v.Field(2).Index(0).SetInt(2)
+	f := v.Type().Field(2)
+	if f.Name != "Values" || f.Index[0] != 2 || f.Offset != 16 || f.Tag.Get("json") != "数字" ||
+	f.Type.Size() != 24 || v.Type().Size() != 40 || v.Type().Field(0).PkgPath == "" {
+		return -2
+	}
+	return x.Étage + x.Values[0]
+}

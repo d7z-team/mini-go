@@ -105,9 +105,6 @@ func reflectValuePayload(value vmValue) (reflectValueFields, error) {
 	if typ, exists := fieldType("valueType"); !exists || (!typ.Is(types.Interface) && typ.String() != "reflect.Type") {
 		return reflectValueFields{}, errors.New("reflect: Value payload field valueType has invalid type")
 	}
-	if entries, exists := fieldType("mapEntries"); exists && !entries.Is(types.Slice) {
-		return reflectValueFields{}, errors.New("reflect: Value payload field mapEntries has invalid type")
-	}
 	return fields, nil
 }
 
@@ -223,7 +220,7 @@ func reflectFieldPointerByIndex(module *moduleInstance, rootPtr vmValue, index [
 		if pathIndex+1 == len(index) {
 			break
 		}
-		if nested, ok := module.moduleStructFieldInfo(typeFieldRuntimeType(field)); ok {
+		if nested, ok := module.moduleStructFieldInfo(field.RuntimeType); ok {
 			fields = nested
 		} else {
 			fields = nil
@@ -306,12 +303,11 @@ func reflectBoolField(value vmValue) bool {
 
 func reflectStructFieldPointer(module *moduleInstance, parentPtr vmValue, field TypeFieldInfo) vmValue {
 	fieldName := strings.TrimSpace(field.Name)
-	fieldType := typeFieldRuntimeType(field)
 	identity := "reflect-field:" + fieldName
 	if pointer, err := pointerValue(parentPtr); err == nil && strings.TrimSpace(pointer.Identity) != "" {
 		identity = pointer.Identity + ".field:" + fieldName
 	}
-	return newTargetPointer(&vmPointer{Type: coerceRuntimeType(fieldType), Identity: identity, target: pointerField, module: module, parent: parentPtr, field: fieldName})
+	return newTargetPointer(&vmPointer{Type: field.RuntimeType, Identity: identity, target: pointerField, module: module, parent: parentPtr, field: fieldName})
 }
 
 func reflectIndexPointer(module *moduleInstance, parentPtr vmValue, index int64) (vmValue, error) {

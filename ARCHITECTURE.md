@@ -35,7 +35,9 @@ FFI 和生成源码扩展；compiler 与 runtime 不依赖 RPC 实现。命令�
 可复用逻辑留在所属 library 包。这些依赖方向由
 [check-boundaries.sh](scripts/check-boundaries.sh) 检查。
 
-TypeScript 的 VM 和 RPC 分别使用独立的 Worker。Browser/Node 入口适配平台，调用方通过公开 API 管理实例与连接的生命周期。
+TypeScript 的 Browser/Node 入口适配平台。每个 VM 实例拥有自己的 Worker。实例的 `rpcUrl` 在该 Worker 内
+建立 RPC 会话并通过 FFI 接收 VM 请求。独立使用 SDK 的 `connectRPC` 时，连接由单独的 RPC Worker 管理。
+两种入口共用 Endpoint 和传输实现。
 
 ## 编译与分发
 
@@ -53,7 +55,7 @@ TypeScript 的 VM 和 RPC 分别使用独立的 Worker。Browser/Node 入口适�
 类型语义使用 `compiler/types` 的结构化模型；canonical text 只在源码、字节码、RPC 和展示边界解析。
 
 各 runtime 在发布 `Program` 前完整校验镜像，并准备不可变的执行元数据。加载失败不会暴露部分结果；
-调试符号具有独立身份，必须与执行镜像匹配。Rust loader、符号校验和 intrinsic 调用校验直接使用 Go 契约生成的身份常量、指令枚举和参数及返回值数量。
+调试符号具有独立身份，必须与执行镜像匹配。三端 loader 使用 Go 契约生成的身份、指令及操作数类型和数量校验镜像。
 
 源码、资源和 `.mrpc` 声明是分发边界。执行镜像、生成 binding、缓存与工具链契约
 属于当前工具链的派生物，更新方式见[生成与派生物](DEVELOPMENT.md#生成与派生物)。
@@ -103,9 +105,10 @@ Rust DAP 和 TypeScript 调试会话加载 Go 构建的执行镜像，使用独�
 
 ## 热更新
 
-热更新先完整准备候选 Program，再在 Instance 安全点原子提交。准备会校验候选镜像、入口、能力和基准
-revision；失败不改变当前状态。每次 execution 在开始时取得不可变 revision 快照，它的 frame、后续命名
-调用、defer 和闭包始终使用同一 revision；补丁提交后启动的新 execution 使用新 revision。
+热更新先完整准备候选 Program，再在 Instance 安全点原子提交。准备阶段校验候选镜像、入口、能力和两版
+共用的命名类型。已有命名结构的字段名称、顺序、类型、标签与嵌入方式必须一致，否则返回
+`type_shape_changed`，当前 revision 继续运行。提交时核对基准 revision。每次 execution 在开始时取得
+不可变 revision 快照，它的 frame、后续命名调用、defer 和闭包始终使用同一 revision。
 
 相同 ID 且类型相同的 global 复用原存储；新增或类型变化的 global 使用新存储。旧 revision 由实际代码引用
 保留，无引用后随回收释放。FFI Session 与 RPC resource 可以跨代码 revision 存续，因此代码补丁和服务
@@ -114,7 +117,20 @@ publication 替换是两个独立事务。公开操作见[热更新](USAGE.md#�
 ## 标准库与 RPC
 
 标准库纯逻辑位于 `stdlib/src`；console、文件系统和环境等宿主能力由 provider 注入。能力声明参与实例创建
-和补丁准入，intrinsic 只承载 VM 基础操作与通用宿主能力。
+和补丁准入。编译器把外部能力调用降为 `call_import`，链接后的导入描述随 revision 发布。墙钟与熵由实例
+配置提供，动态字节服务与具名 MRPC 方法交给 FFI Session。具名方法优先走契约适配器，建立前明确报告路由
+不可用时可走字节路由。已建立的调用由所属 scope 接收完成事件或丢弃迟到的结果。
+
+使用反射时，链接器为结构类型写入只读字段目录和带相对偏移的记录。标准库扫描名称，只解码命中字段的偏移、
+标志与标签。动态结构使用相同格式。类型视图持有所属 revision，比较和 map 键使用规范类型身份。子类型和
+方法代码按需解析，具体方法的 `Method.Type` 与 `Method.Func.Type()` 共享同一函数类型。
+
+反射的可写位置、map 查询、动态调用和选择使用有类型的 VM 指令。map 长度和通道缓冲状态直接读取当前容器，
+map 遍历保存条目标识，读取时核对当前条目。普通反射值持有值副本，可写视图持有受管位置。
+
+互斥交接和以纳秒计的定时器由调度器拥有。O0 执行字节查找与 SHA-256 的源码内核，O1/O2 将最多 4096 字节的
+查找和单个 64 字节压缩块降为有界指令。块间可重新调度。三个后端按同一镜像的逻辑指令成本计费，
+编译优化级别会影响总步数。
 
 RPC 按契约身份绑定客户端与 provider。resource 属于创建它的 binding，Endpoint 管理连接与传输，Router
 管理服务选择，Publication 与 Gateway 管理发布。MRPC 仓库只在整批契约校验成功后发布新快照。公开用法见

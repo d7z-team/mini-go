@@ -26,7 +26,7 @@ func Float32frombits(b uint32) float32 {
 }
 
 // These declarations are matched by exact package and function identity and
-// lowered to VM intrinsics. Arithmetic source cannot preserve NaN payloads.
+// lowered to bit reinterpretation instructions that preserve the IEEE payload.
 func runtimeFloat64bits(float64) uint64 {
 	panic("floatbits intrinsic")
 }

@@ -5,6 +5,7 @@ package types
 import (
 	"math"
 	__mrpc "rpc"
+	__mffi "ffi"
 )
 
 const mrpcContractID = "248320ddb22a94bbc9c5fb1bdb3bdc2c51b79d7c328fccaf2ee66fdef8ae6174"
@@ -620,13 +621,13 @@ func (r *Counter) Add(arg0 int64) (out0 int64, err error) {
 	arguments := make([]__mrpc.Value, 0, 1)
 	argument0 := __mrpc.Value{Type: "int64", Kind: "int", Signed: int64(arg0)}
 	arguments = append(arguments, argument0)
-	__mrpcResult, callErr := r.client.CallOwned(__mrpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: mrpcContractID, ResourceTypeHash: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d"}, r.resource, arguments)
+	values, callErr := r.client.CallData(__mrpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: mrpcContractID, ResourceTypeHash: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d"}, r.resource, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+		return __mffi.Invoke("minigo.mrpc/v2", "conformance.types.v1::Counter.Add", mrpcContractID, "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", "data", lease, epoch, object, timeout, payload)
+	})
 	if callErr != nil {
 		err = callErr
 		return
 	}
-	defer __mrpcResult.Discard()
-	values := __mrpcResult.Values
 	if len(values) != 1 {
 		err = __mrpc.NewError("protocol", "invalid result count")
 		return
@@ -641,7 +642,6 @@ func (r *Counter) Add(arg0 int64) (out0 int64, err error) {
 		return
 	}
 	out0 = decoded0
-	err = __mrpcResult.Accept()
 	return
 }
 

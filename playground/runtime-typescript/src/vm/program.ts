@@ -1,6 +1,9 @@
 import {
   CONTRACT,
-  INTRINSICS,
+  HOST_IMPORTS,
+  PRIMITIVE_OPERANDS,
+  BOUND_IMPORT_SIGNATURE,
+  DYNAMIC_OPERATIONS,
   Kind,
   PrimitiveKind,
   OPCODE_ARITIES,
@@ -146,7 +149,14 @@ export interface PreparedInstruction {
   /** Valid only in the caller's source Program; old logical calls resolve current by identity. */
   callTarget?: PreparedFunction;
   method?: string;
-  intrinsic?: string;
+  importName?: string;
+  hostImport?: Readonly<{
+    route: string;
+    name: string;
+    contractHash: string;
+    receiverHash: string;
+    ownership: string;
+  }>;
   field?: string;
   fieldPath?: readonly number[];
   /** Prepared frame-local index for map iterator state. */
@@ -662,24 +672,31 @@ function prepareModule(module: PreparedModule, artifact: Record<string, JsonValu
       instructions.push({
         ...prepared,
         arity,
-        changesReachability: [
-          "make_closure",
-          "make_sequence",
-          "make_map",
-          "make_slice",
-          "make_waitable",
-          "delete",
-          "clear",
-          "waitable_close",
-          "init_module",
-          "spawn",
-          "call_ffi",
-          "call_intrinsic",
-          "select",
-        ].includes(name),
+        changesReachability:
+          DYNAMIC_OPERATIONS.has(name) ||
+          [
+            "timer_arm",
+            "timer_disarm",
+            "mutex_lock",
+            "mutex_try_lock",
+            "mutex_unlock",
+            "make_closure",
+            "make_sequence",
+            "make_map",
+            "make_slice",
+            "make_waitable",
+            "delete",
+            "clear",
+            "waitable_close",
+            "init_module",
+            "spawn",
+            "call_import",
+            "select",
+          ].includes(name),
         inputScratch:
+          DYNAMIC_OPERATIONS.has(name) ||
           (arity[0] > 2 && name !== "update_compare_branch") ||
-          [17, 21, 22, 23, 24, 26, 27, 28, 29, 35, 38, 65, 66, 67, 72].includes(opcode),
+          [17, 21, 22, 23, 24, 26, 27, 28, 29, 35, 38, 65, 66, 72].includes(opcode),
       });
       maxInputArity = Math.max(maxInputArity, prepared.operands.inputs.length);
       executablePC++;
@@ -975,16 +992,19 @@ function functionTypeSignature(
     : undefined;
 }
 
-function isNilAssignable(type: RuntimeType): boolean {
-  return new Set<number>([
-    Kind.Any,
-    Kind.Interface,
-    Kind.Pointer,
-    Kind.Slice,
-    Kind.Map,
-    Kind.Function,
-    Kind.Waitable,
-  ]).has(underlyingKind(type));
+export function isNilAssignable(type: RuntimeType): boolean {
+  return (
+    primitiveKind(type) === PrimitiveKind.PrimitiveError ||
+    [
+      Kind.Any,
+      Kind.Interface,
+      Kind.Pointer,
+      Kind.Slice,
+      Kind.Map,
+      Kind.Function,
+      Kind.Waitable,
+    ].some((kind) => kind === underlyingKind(type))
+  );
 }
 
 function validatePreparedProgram(modules: Map<string, PreparedModule>): void {
@@ -1085,7 +1105,17 @@ function prepareInstructionMetadata(fn: PreparedFunction, instruction: PreparedI
   if (descriptor.$type && typeof descriptor.$type === "object")
     instruction.type = descriptor.$type as RuntimeType;
   if (typeof descriptor.method === "string") instruction.method = descriptor.method;
-  if (typeof descriptor.id === "string") instruction.intrinsic = descriptor.id;
+  if (instruction.name === "call_import") {
+    instruction.importName = String(descriptor.name);
+    if (descriptor.route)
+      instruction.hostImport = Object.freeze({
+        route: String(descriptor.route),
+        name: String(descriptor.name),
+        contractHash: String(descriptor.contract_hash),
+        receiverHash: String(descriptor.receiver_hash ?? ""),
+        ownership: String(descriptor.ownership),
+      });
+  }
   if (typeof descriptor.field === "string") instruction.field = descriptor.field;
   if (typeof descriptor.module_path === "string")
     instruction.modulePath = descriptor.module_path || fn.module.path;
@@ -1348,11 +1378,31 @@ function instructionArity(
       inputs = count("result_count");
       outputs = 0;
       break;
-    case "call_ffi":
-    case "call_intrinsic":
-      inputs = count("arg_count");
-      outputs = count("result_count", instruction.name === "call_intrinsic");
-      break;
+    case "call_import": {
+      if (descriptor.route !== undefined) {
+        const hash = (v: unknown) => typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
+        if (
+          !descriptorString(descriptor, "route", path) ||
+          !descriptorString(descriptor, "name", path) ||
+          !hash(descriptor.contract_hash) ||
+          (descriptor.receiver_hash !== undefined && !hash(descriptor.receiver_hash)) ||
+          !["data", "owned"].includes(String(descriptor.ownership)) ||
+          descriptor.signature !== BOUND_IMPORT_SIGNATURE
+        )
+          fail("invalid host import declaration", path, "invalid_call");
+        return [5, 3];
+      }
+      if (
+        descriptor.contract_hash !== undefined ||
+        descriptor.receiver_hash !== undefined ||
+        descriptor.ownership !== undefined
+      )
+        fail("invalid host import attributes", path, "invalid_call");
+      const host = HOST_IMPORTS.get(descriptorString(descriptor, "name", path));
+      if (!host || host.signature !== descriptorString(descriptor, "signature", path))
+        fail("unresolved host import", path, "invalid_call");
+      return [host.args, host.results];
+    }
     case "min_max":
       inputs = count("arg_count");
       outputs = 1;
@@ -1796,29 +1846,6 @@ function validateDescriptor(
       descriptor.$export = exported;
       break;
     }
-    case "call_ffi":
-      if (
-        descriptorInteger(descriptor, "arg_count", path) !== 2 ||
-        descriptorInteger(descriptor, "result_count", path) !== 3
-      )
-        fail("FFI call contract is invalid", path, "invalid_call");
-      break;
-    case "call_intrinsic": {
-      const id = descriptorString(descriptor, "id", path);
-      const intrinsic = (
-        INTRINSICS as ReadonlyMap<
-          string,
-          { readonly args: number; readonly results: number; readonly effect: number }
-        >
-      ).get(id);
-      if (
-        !intrinsic ||
-        descriptorInteger(descriptor, "arg_count", path) !== intrinsic.args ||
-        descriptorInteger(descriptor, "result_count", path, true) !== intrinsic.results
-      )
-        fail("intrinsic contract is invalid", path, "invalid_call");
-      break;
-    }
     case "get_path": {
       descriptor.$type = validateTypeDescriptor(fn.module, descriptor.type, `${path}.type`);
       const fields = descriptorList(descriptor, "fields", path);
@@ -1864,6 +1891,58 @@ function validateInstructionTypes(
     if (target === undefined) fail("instruction output is missing", path, "invalid_operand");
     return target >= LOCAL_OUTPUT ? fn.localTypes[target - LOCAL_OUTPUT]! : fn.slotTypes[target]!;
   };
+  const abi =
+    instruction.name === "call_import" && descriptor.route
+      ? ([
+          ["Uint64", "Uint64", "Uint64", "Int64", "Slice<Uint8>"],
+          ["Slice<Uint8>", "String", "Int"],
+        ] as const)
+      : PRIMITIVE_OPERANDS.get(
+          instruction.name === "call_import" ? String(descriptor.name) : instruction.name,
+        );
+  if (abi) {
+    const matches = (type: RuntimeType, name: string, source: boolean): boolean => {
+      if (source && name === "Any") return true;
+      const ref = type.ref;
+      if (ref.kind === Kind.Named) {
+        const key = ref.named.module_path + "." + ref.named.decl_id;
+        return key === name || (source && name === "reflect.Type" && key === "reflect.runtimeType");
+      }
+      if (name.startsWith("Slice<")) {
+        const elem = ref.kind === Kind.Slice ? type.registry.node(type)?.elem : undefined;
+        return !!elem && matches(type.registry.runtime(elem), name.slice(6, -1), false);
+      }
+      if (name === "Array<8, Uint32>") {
+        const node = ref.kind === Kind.Array ? type.registry.node(type) : undefined;
+        return (
+          node?.length === 8 &&
+          node.elem?.kind === Kind.Primitive &&
+          node.elem.primitive === PrimitiveKind.PrimitiveUint32
+        );
+      }
+      if (name.startsWith("function(")) {
+        const sig = ref.kind === Kind.Function ? type.registry.node(type)?.signature : undefined;
+        return (
+          !!sig &&
+          !sig.variadic &&
+          sig.params.length === 1 &&
+          sig.results.length === 1 &&
+          matches(type.registry.runtime(sig.params[0]!.type), "Slice<reflect.Value>", false) &&
+          matches(type.registry.runtime(sig.results[0]!), "Slice<reflect.Value>", false)
+        );
+      }
+      return (
+        (ref.kind === Kind.Any && name === "Any") ||
+        (ref.kind === Kind.Primitive &&
+          ref.primitive === (PrimitiveKind as Record<string, number>)["Primitive" + name])
+      );
+    };
+    if (
+      !abi[0].every((t, i) => matches(input(i), t, true)) ||
+      !abi[1].every((t, i) => matches(output(i), t, false))
+    )
+      fail("invalid " + instruction.name + " register types", path, "invalid_operand");
+  }
   const identical = (left: RuntimeType, right: RuntimeType): boolean =>
     left.registry.identical(left, right);
   const methodsOf = (type: RuntimeType) => {
@@ -2297,6 +2376,75 @@ function validateInstructionTypes(
         if (instruction.name === "load_index_ok" && !map)
           fail("comma-ok index requires a map", path, "invalid_operand");
       }
+      return;
+    }
+    case "collection_size":
+      if (input(0).ref.kind !== Kind.Any)
+        fail("expected boxed collection", path, "invalid_operand");
+      expectInputs([input(0), boolType]);
+      expectOutputs([intType]);
+      return;
+    case "map_lookup_dynamic":
+    case "map_entry_ids":
+    case "map_read_entry": {
+      if (input(0).ref.kind !== Kind.Any) fail("expected boxed map", path, "invalid_operand");
+      switch (instruction.name) {
+        case "map_lookup_dynamic":
+          if (input(1).ref.kind !== Kind.Any)
+            fail("expected boxed map key", path, "invalid_operand");
+          expectOutputs([input(0), boolType]);
+          break;
+        case "map_entry_ids":
+          if (
+            underlyingKind(output(0)) !== Kind.Slice ||
+            elementType(output(0))?.ref.primitive !== PrimitiveKind.PrimitiveUint64
+          )
+            fail("expected entry identity slice", path, "invalid_operand");
+          break;
+        case "map_read_entry":
+          if (input(1).ref.primitive !== PrimitiveKind.PrimitiveUint64)
+            fail("expected entry identity", path, "invalid_operand");
+          expectOutputs([input(0), input(0), boolType]);
+          break;
+      }
+      return;
+    }
+    case "reinterpret": {
+      const result = new Map<number, number>([
+        [PrimitiveKind.PrimitiveFloat32, PrimitiveKind.PrimitiveUint32],
+        [PrimitiveKind.PrimitiveFloat64, PrimitiveKind.PrimitiveUint64],
+        [PrimitiveKind.PrimitiveUint32, PrimitiveKind.PrimitiveFloat32],
+        [PrimitiveKind.PrimitiveUint64, PrimitiveKind.PrimitiveFloat64],
+      ]).get(input(0).ref.primitive);
+      if (input(0).ref.kind !== Kind.Primitive || result === undefined)
+        fail("invalid reinterpret source", path, "invalid_operand");
+      expectOutputs([primitive(fn.module.registry, result)]);
+      return;
+    }
+    case "timer_arm":
+    case "timer_disarm":
+    case "mutex_lock":
+    case "mutex_try_lock":
+    case "mutex_unlock": {
+      let signal = input(0);
+      if (instruction.name.startsWith("mutex_")) {
+        if (underlyingKind(signal) !== Kind.Pointer)
+          fail("expected mutex address", path, "invalid_operand");
+        signal = elementType(signal)!;
+      }
+      if (
+        underlyingKind(signal) !== Kind.Waitable ||
+        channelDirection(signal) !== 1 ||
+        elementType(signal)?.ref.primitive !== PrimitiveKind.PrimitiveBool
+      )
+        fail("expected bidirectional bool signal", path, "invalid_operand");
+      if (
+        instruction.name === "timer_arm" &&
+        [1, 2].some((i) => input(i).ref.primitive !== PrimitiveKind.PrimitiveInt64)
+      )
+        fail("timer durations must be Int64", path, "invalid_operand");
+      if (instruction.name === "timer_disarm" || instruction.name === "mutex_try_lock")
+        expectOutputs([boolType]);
       return;
     }
     case "string_rune_at":

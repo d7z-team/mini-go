@@ -1,32 +1,32 @@
 package runtime
 
 import (
-	"errors"
+	"context"
 	"fmt"
 	"io"
+
+	"github.com/d7z-team/mini-go/ffi"
 )
 
-func cryptoRandRead(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
-	slice, ok := args[0].payload().(*vmSlice)
-	if !ok && args[0].payload() != nil {
-		return nil, errors.New("crypto/rand intrinsic requires []byte")
+// readEntropy returns an owned prefix. Only the VM owner writes it back to the slice.
+func readEntropy(ctx context.Context, reader io.Reader, size int) ffi.Result {
+	data := make([]byte, size)
+	var n int
+	var err error
+	if cancellable, ok := reader.(interface {
+		ReadContext(context.Context, []byte) (int, error)
+	}); ok {
+		n, err = cancellable.ReadContext(ctx, data)
+	} else {
+		n, err = reader.Read(data)
 	}
-	if slice == nil || slice.Len == 0 {
-		return cryptoRandReadResult(0, nil), nil
-	}
-
-	data := make([]byte, slice.Len)
-	ctx.vm.hostMu.Lock()
-	n, err := ctx.vm.entropy.Read(data)
-	ctx.vm.hostMu.Unlock()
 	if n < 0 || n > len(data) {
 		err = fmt.Errorf("crypto/rand: invalid read count %d", n)
 		n = 0
 	} else if n == 0 && err == nil {
 		err = io.ErrNoProgress
 	}
-	slice.writeBytes(0, data[:n])
-	return cryptoRandReadResult(n, err), nil
+	return ffi.Result{Payload: data[:n], Err: err}
 }
 
 func cryptoRandReadResult(n int, err error) []vmValue {

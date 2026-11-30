@@ -44,7 +44,7 @@ func VisibleFields(typ Type) []StructField {
 				fields = append(fields, field)
 			}
 			if field.Anonymous {
-				embedded, ok := fieldStructType(field)
+				embedded, ok := fieldStructType(field.Type)
 				if ok {
 					visit(embedded)
 				}

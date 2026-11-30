@@ -4,6 +4,7 @@ package os
 
 import (
 	__mrpc "rpc"
+	__mffi "ffi"
 )
 
 const mrpcContractID = "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
@@ -304,13 +305,13 @@ func (r *fileHandle) Read(arg0 int64) (out0 []uint8, out1 operationFault, err er
 	arguments := make([]__mrpc.Value, 0, 1)
 	argument0 := __mrpc.Value{Type: "int64", Kind: "int", Signed: int64(arg0)}
 	arguments = append(arguments, argument0)
-	__mrpcResult, callErr := r.client.CallOwned(__mrpc.Method{ID: "std.os.v1::fileHandle.Read", Service: "std.os.v1::fileHandle", Name: "Read", ContractHash: mrpcContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"}, r.resource, arguments)
+	values, callErr := r.client.CallData(__mrpc.Method{ID: "std.os.v1::fileHandle.Read", Service: "std.os.v1::fileHandle", Name: "Read", ContractHash: mrpcContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"}, r.resource, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+		return __mffi.Invoke("minigo.mrpc/v2", "std.os.v1::fileHandle.Read", mrpcContractID, "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", "data", lease, epoch, object, timeout, payload)
+	})
 	if callErr != nil {
 		err = callErr
 		return
 	}
-	defer __mrpcResult.Discard()
-	values := __mrpcResult.Values
 	if len(values) != 2 {
 		err = __mrpc.NewError("protocol", "invalid result count")
 		return
@@ -333,7 +334,6 @@ func (r *fileHandle) Read(arg0 int64) (out0 []uint8, out1 operationFault, err er
 		return
 	}
 	out1 = decoded1
-	err = __mrpcResult.Accept()
 	return
 }
 
@@ -356,13 +356,13 @@ func (r *fileHandle) Write(arg0 []uint8) (out0 int64, out1 operationFault, err e
 		argument0.Kind, argument0.Bytes = "bytes", append([]byte{}, arg0...)
 	}
 	arguments = append(arguments, argument0)
-	__mrpcResult, callErr := r.client.CallOwned(__mrpc.Method{ID: "std.os.v1::fileHandle.Write", Service: "std.os.v1::fileHandle", Name: "Write", ContractHash: mrpcContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"}, r.resource, arguments)
+	values, callErr := r.client.CallData(__mrpc.Method{ID: "std.os.v1::fileHandle.Write", Service: "std.os.v1::fileHandle", Name: "Write", ContractHash: mrpcContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"}, r.resource, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+		return __mffi.Invoke("minigo.mrpc/v2", "std.os.v1::fileHandle.Write", mrpcContractID, "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", "data", lease, epoch, object, timeout, payload)
+	})
 	if callErr != nil {
 		err = callErr
 		return
 	}
-	defer __mrpcResult.Discard()
-	values := __mrpcResult.Values
 	if len(values) != 2 {
 		err = __mrpc.NewError("protocol", "invalid result count")
 		return
@@ -383,7 +383,6 @@ func (r *fileHandle) Write(arg0 []uint8) (out0 int64, out1 operationFault, err e
 		return
 	}
 	out1 = decoded1
-	err = __mrpcResult.Accept()
 	return
 }
 
@@ -405,13 +404,13 @@ func (r *fileHandle) ReadAt(arg0 int64, arg1 int64) (out0 []uint8, out1 operatio
 	arguments = append(arguments, argument0)
 	argument1 := __mrpc.Value{Type: "int64", Kind: "int", Signed: int64(arg1)}
 	arguments = append(arguments, argument1)
-	__mrpcResult, callErr := r.client.CallOwned(__mrpc.Method{ID: "std.os.v1::fileHandle.ReadAt", Service: "std.os.v1::fileHandle", Name: "ReadAt", ContractHash: mrpcContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"}, r.resource, arguments)
+	values, callErr := r.client.CallData(__mrpc.Method{ID: "std.os.v1::fileHandle.ReadAt", Service: "std.os.v1::fileHandle", Name: "ReadAt", ContractHash: mrpcContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"}, r.resource, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+		return __mffi.Invoke("minigo.mrpc/v2", "std.os.v1::fileHandle.ReadAt", mrpcContractID, "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", "data", lease, epoch, object, timeout, payload)
+	})
 	if callErr != nil {
 		err = callErr
 		return
 	}
-	defer __mrpcResult.Discard()
-	values := __mrpcResult.Values
 	if len(values) != 2 {
 		err = __mrpc.NewError("protocol", "invalid result count")
 		return
@@ -434,7 +433,6 @@ func (r *fileHandle) ReadAt(arg0 int64, arg1 int64) (out0 []uint8, out1 operatio
 		return
 	}
 	out1 = decoded1
-	err = __mrpcResult.Accept()
 	return
 }
 
@@ -459,13 +457,13 @@ func (r *fileHandle) WriteAt(arg0 []uint8, arg1 int64) (out0 int64, out1 operati
 	arguments = append(arguments, argument0)
 	argument1 := __mrpc.Value{Type: "int64", Kind: "int", Signed: int64(arg1)}
 	arguments = append(arguments, argument1)
-	__mrpcResult, callErr := r.client.CallOwned(__mrpc.Method{ID: "std.os.v1::fileHandle.WriteAt", Service: "std.os.v1::fileHandle", Name: "WriteAt", ContractHash: mrpcContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"}, r.resource, arguments)
+	values, callErr := r.client.CallData(__mrpc.Method{ID: "std.os.v1::fileHandle.WriteAt", Service: "std.os.v1::fileHandle", Name: "WriteAt", ContractHash: mrpcContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"}, r.resource, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+		return __mffi.Invoke("minigo.mrpc/v2", "std.os.v1::fileHandle.WriteAt", mrpcContractID, "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", "data", lease, epoch, object, timeout, payload)
+	})
 	if callErr != nil {
 		err = callErr
 		return
 	}
-	defer __mrpcResult.Discard()
-	values := __mrpcResult.Values
 	if len(values) != 2 {
 		err = __mrpc.NewError("protocol", "invalid result count")
 		return
@@ -486,7 +484,6 @@ func (r *fileHandle) WriteAt(arg0 []uint8, arg1 int64) (out0 int64, out1 operati
 		return
 	}
 	out1 = decoded1
-	err = __mrpcResult.Accept()
 	return
 }
 
@@ -508,13 +505,13 @@ func (r *fileHandle) Seek(arg0 int64, arg1 int64) (out0 int64, out1 operationFau
 	arguments = append(arguments, argument0)
 	argument1 := __mrpc.Value{Type: "int64", Kind: "int", Signed: int64(arg1)}
 	arguments = append(arguments, argument1)
-	__mrpcResult, callErr := r.client.CallOwned(__mrpc.Method{ID: "std.os.v1::fileHandle.Seek", Service: "std.os.v1::fileHandle", Name: "Seek", ContractHash: mrpcContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"}, r.resource, arguments)
+	values, callErr := r.client.CallData(__mrpc.Method{ID: "std.os.v1::fileHandle.Seek", Service: "std.os.v1::fileHandle", Name: "Seek", ContractHash: mrpcContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"}, r.resource, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+		return __mffi.Invoke("minigo.mrpc/v2", "std.os.v1::fileHandle.Seek", mrpcContractID, "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", "data", lease, epoch, object, timeout, payload)
+	})
 	if callErr != nil {
 		err = callErr
 		return
 	}
-	defer __mrpcResult.Discard()
-	values := __mrpcResult.Values
 	if len(values) != 2 {
 		err = __mrpc.NewError("protocol", "invalid result count")
 		return
@@ -535,7 +532,6 @@ func (r *fileHandle) Seek(arg0 int64, arg1 int64) (out0 int64, out1 operationFau
 		return
 	}
 	out1 = decoded1
-	err = __mrpcResult.Accept()
 	return
 }
 
@@ -553,13 +549,13 @@ func (r *fileHandle) Stat() (out0 fileMetadata, out1 operationFault, err error) 
 		return
 	}
 	arguments := make([]__mrpc.Value, 0, 0)
-	__mrpcResult, callErr := r.client.CallOwned(__mrpc.Method{ID: "std.os.v1::fileHandle.Stat", Service: "std.os.v1::fileHandle", Name: "Stat", ContractHash: mrpcContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"}, r.resource, arguments)
+	values, callErr := r.client.CallData(__mrpc.Method{ID: "std.os.v1::fileHandle.Stat", Service: "std.os.v1::fileHandle", Name: "Stat", ContractHash: mrpcContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"}, r.resource, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+		return __mffi.Invoke("minigo.mrpc/v2", "std.os.v1::fileHandle.Stat", mrpcContractID, "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", "data", lease, epoch, object, timeout, payload)
+	})
 	if callErr != nil {
 		err = callErr
 		return
 	}
-	defer __mrpcResult.Discard()
-	values := __mrpcResult.Values
 	if len(values) != 2 {
 		err = __mrpc.NewError("protocol", "invalid result count")
 		return
@@ -576,7 +572,6 @@ func (r *fileHandle) Stat() (out0 fileMetadata, out1 operationFault, err error) 
 		return
 	}
 	out1 = decoded1
-	err = __mrpcResult.Accept()
 	return
 }
 
@@ -596,13 +591,13 @@ func (r *fileHandle) ReadDir(arg0 int64) (out0 []fileMetadata, out1 operationFau
 	arguments := make([]__mrpc.Value, 0, 1)
 	argument0 := __mrpc.Value{Type: "int64", Kind: "int", Signed: int64(arg0)}
 	arguments = append(arguments, argument0)
-	__mrpcResult, callErr := r.client.CallOwned(__mrpc.Method{ID: "std.os.v1::fileHandle.ReadDir", Service: "std.os.v1::fileHandle", Name: "ReadDir", ContractHash: mrpcContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"}, r.resource, arguments)
+	values, callErr := r.client.CallData(__mrpc.Method{ID: "std.os.v1::fileHandle.ReadDir", Service: "std.os.v1::fileHandle", Name: "ReadDir", ContractHash: mrpcContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"}, r.resource, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+		return __mffi.Invoke("minigo.mrpc/v2", "std.os.v1::fileHandle.ReadDir", mrpcContractID, "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", "data", lease, epoch, object, timeout, payload)
+	})
 	if callErr != nil {
 		err = callErr
 		return
 	}
-	defer __mrpcResult.Discard()
-	values := __mrpcResult.Values
 	if len(values) != 2 {
 		err = __mrpc.NewError("protocol", "invalid result count")
 		return
@@ -633,7 +628,6 @@ func (r *fileHandle) ReadDir(arg0 int64) (out0 []fileMetadata, out1 operationFau
 		return
 	}
 	out1 = decoded1
-	err = __mrpcResult.Accept()
 	return
 }
 
@@ -997,7 +991,9 @@ func (c *filesystemClient) Open(arg0 string, arg1 int64, arg2 uint32) (out0 file
 	arguments = append(arguments, argument1)
 	argument2 := __mrpc.Value{Type: "uint32", Kind: "uint", Unsigned: uint64(arg2)}
 	arguments = append(arguments, argument2)
-	__mrpcResult, callErr := c.client.CallOwned(__mrpc.Method{ID: "std.os.v1::filesystem.Open", Service: "std.os.v1::filesystem", Name: "Open", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments)
+	__mrpcResult, callErr := c.client.CallOwned(__mrpc.Method{ID: "std.os.v1::filesystem.Open", Service: "std.os.v1::filesystem", Name: "Open", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+		return __mffi.Invoke("minigo.mrpc/v2", "std.os.v1::filesystem.Open", mrpcContractID, "", "owned", lease, epoch, object, timeout, payload)
+	})
 	if callErr != nil {
 		err = callErr
 		return
@@ -1036,13 +1032,13 @@ func (c *filesystemClient) Stat(arg0 string, arg1 bool) (out0 fileMetadata, out1
 	arguments = append(arguments, argument0)
 	argument1 := __mrpc.Value{Type: "bool", Kind: "bool", Bool: arg1}
 	arguments = append(arguments, argument1)
-	__mrpcResult, callErr := c.client.CallOwned(__mrpc.Method{ID: "std.os.v1::filesystem.Stat", Service: "std.os.v1::filesystem", Name: "Stat", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments)
+	values, callErr := c.client.CallData(__mrpc.Method{ID: "std.os.v1::filesystem.Stat", Service: "std.os.v1::filesystem", Name: "Stat", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+		return __mffi.Invoke("minigo.mrpc/v2", "std.os.v1::filesystem.Stat", mrpcContractID, "", "data", lease, epoch, object, timeout, payload)
+	})
 	if callErr != nil {
 		err = callErr
 		return
 	}
-	defer __mrpcResult.Discard()
-	values := __mrpcResult.Values
 	if len(values) != 2 {
 		err = __mrpc.NewError("protocol", "invalid result count")
 		return
@@ -1059,7 +1055,6 @@ func (c *filesystemClient) Stat(arg0 string, arg1 bool) (out0 fileMetadata, out1
 		return
 	}
 	out1 = decoded1
-	err = __mrpcResult.Accept()
 	return
 }
 
@@ -1075,13 +1070,13 @@ func (c *filesystemClient) ReadDir(arg0 string) (out0 []fileMetadata, out1 opera
 	arguments := make([]__mrpc.Value, 0, 1)
 	argument0 := __mrpc.Value{Type: "string", Kind: "string", Text: arg0}
 	arguments = append(arguments, argument0)
-	__mrpcResult, callErr := c.client.CallOwned(__mrpc.Method{ID: "std.os.v1::filesystem.ReadDir", Service: "std.os.v1::filesystem", Name: "ReadDir", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments)
+	values, callErr := c.client.CallData(__mrpc.Method{ID: "std.os.v1::filesystem.ReadDir", Service: "std.os.v1::filesystem", Name: "ReadDir", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+		return __mffi.Invoke("minigo.mrpc/v2", "std.os.v1::filesystem.ReadDir", mrpcContractID, "", "data", lease, epoch, object, timeout, payload)
+	})
 	if callErr != nil {
 		err = callErr
 		return
 	}
-	defer __mrpcResult.Discard()
-	values := __mrpcResult.Values
 	if len(values) != 2 {
 		err = __mrpc.NewError("protocol", "invalid result count")
 		return
@@ -1112,7 +1107,6 @@ func (c *filesystemClient) ReadDir(arg0 string) (out0 []fileMetadata, out1 opera
 		return
 	}
 	out1 = decoded1
-	err = __mrpcResult.Accept()
 	return
 }
 
@@ -1128,13 +1122,13 @@ func (c *filesystemClient) Mkdir(arg0 string, arg1 uint32) (out0 operationFault,
 	arguments = append(arguments, argument0)
 	argument1 := __mrpc.Value{Type: "uint32", Kind: "uint", Unsigned: uint64(arg1)}
 	arguments = append(arguments, argument1)
-	__mrpcResult, callErr := c.client.CallOwned(__mrpc.Method{ID: "std.os.v1::filesystem.Mkdir", Service: "std.os.v1::filesystem", Name: "Mkdir", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments)
+	values, callErr := c.client.CallData(__mrpc.Method{ID: "std.os.v1::filesystem.Mkdir", Service: "std.os.v1::filesystem", Name: "Mkdir", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+		return __mffi.Invoke("minigo.mrpc/v2", "std.os.v1::filesystem.Mkdir", mrpcContractID, "", "data", lease, epoch, object, timeout, payload)
+	})
 	if callErr != nil {
 		err = callErr
 		return
 	}
-	defer __mrpcResult.Discard()
-	values := __mrpcResult.Values
 	if len(values) != 1 {
 		err = __mrpc.NewError("protocol", "invalid result count")
 		return
@@ -1145,7 +1139,6 @@ func (c *filesystemClient) Mkdir(arg0 string, arg1 uint32) (out0 operationFault,
 		return
 	}
 	out0 = decoded0
-	err = __mrpcResult.Accept()
 	return
 }
 
@@ -1159,13 +1152,13 @@ func (c *filesystemClient) Remove(arg0 string) (out0 operationFault, err error) 
 	arguments := make([]__mrpc.Value, 0, 1)
 	argument0 := __mrpc.Value{Type: "string", Kind: "string", Text: arg0}
 	arguments = append(arguments, argument0)
-	__mrpcResult, callErr := c.client.CallOwned(__mrpc.Method{ID: "std.os.v1::filesystem.Remove", Service: "std.os.v1::filesystem", Name: "Remove", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments)
+	values, callErr := c.client.CallData(__mrpc.Method{ID: "std.os.v1::filesystem.Remove", Service: "std.os.v1::filesystem", Name: "Remove", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+		return __mffi.Invoke("minigo.mrpc/v2", "std.os.v1::filesystem.Remove", mrpcContractID, "", "data", lease, epoch, object, timeout, payload)
+	})
 	if callErr != nil {
 		err = callErr
 		return
 	}
-	defer __mrpcResult.Discard()
-	values := __mrpcResult.Values
 	if len(values) != 1 {
 		err = __mrpc.NewError("protocol", "invalid result count")
 		return
@@ -1176,7 +1169,6 @@ func (c *filesystemClient) Remove(arg0 string) (out0 operationFault, err error) 
 		return
 	}
 	out0 = decoded0
-	err = __mrpcResult.Accept()
 	return
 }
 
@@ -1192,13 +1184,13 @@ func (c *filesystemClient) Rename(arg0 string, arg1 string) (out0 operationFault
 	arguments = append(arguments, argument0)
 	argument1 := __mrpc.Value{Type: "string", Kind: "string", Text: arg1}
 	arguments = append(arguments, argument1)
-	__mrpcResult, callErr := c.client.CallOwned(__mrpc.Method{ID: "std.os.v1::filesystem.Rename", Service: "std.os.v1::filesystem", Name: "Rename", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments)
+	values, callErr := c.client.CallData(__mrpc.Method{ID: "std.os.v1::filesystem.Rename", Service: "std.os.v1::filesystem", Name: "Rename", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+		return __mffi.Invoke("minigo.mrpc/v2", "std.os.v1::filesystem.Rename", mrpcContractID, "", "data", lease, epoch, object, timeout, payload)
+	})
 	if callErr != nil {
 		err = callErr
 		return
 	}
-	defer __mrpcResult.Discard()
-	values := __mrpcResult.Values
 	if len(values) != 1 {
 		err = __mrpc.NewError("protocol", "invalid result count")
 		return
@@ -1209,7 +1201,6 @@ func (c *filesystemClient) Rename(arg0 string, arg1 string) (out0 operationFault
 		return
 	}
 	out0 = decoded0
-	err = __mrpcResult.Accept()
 	return
 }
 
@@ -1225,13 +1216,13 @@ func (c *filesystemClient) Readlink(arg0 string) (out0 string, out1 operationFau
 	arguments := make([]__mrpc.Value, 0, 1)
 	argument0 := __mrpc.Value{Type: "string", Kind: "string", Text: arg0}
 	arguments = append(arguments, argument0)
-	__mrpcResult, callErr := c.client.CallOwned(__mrpc.Method{ID: "std.os.v1::filesystem.Readlink", Service: "std.os.v1::filesystem", Name: "Readlink", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments)
+	values, callErr := c.client.CallData(__mrpc.Method{ID: "std.os.v1::filesystem.Readlink", Service: "std.os.v1::filesystem", Name: "Readlink", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+		return __mffi.Invoke("minigo.mrpc/v2", "std.os.v1::filesystem.Readlink", mrpcContractID, "", "data", lease, epoch, object, timeout, payload)
+	})
 	if callErr != nil {
 		err = callErr
 		return
 	}
-	defer __mrpcResult.Discard()
-	values := __mrpcResult.Values
 	if len(values) != 2 {
 		err = __mrpc.NewError("protocol", "invalid result count")
 		return
@@ -1248,7 +1239,6 @@ func (c *filesystemClient) Readlink(arg0 string) (out0 string, out1 operationFau
 		return
 	}
 	out1 = decoded1
-	err = __mrpcResult.Accept()
 	return
 }
 
@@ -1270,13 +1260,13 @@ func (c *filesystemClient) Chtimes(arg0 string, arg1 int64, arg2 int64, arg3 int
 	arguments = append(arguments, argument3)
 	argument4 := __mrpc.Value{Type: "int64", Kind: "int", Signed: int64(arg4)}
 	arguments = append(arguments, argument4)
-	__mrpcResult, callErr := c.client.CallOwned(__mrpc.Method{ID: "std.os.v1::filesystem.Chtimes", Service: "std.os.v1::filesystem", Name: "Chtimes", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments)
+	values, callErr := c.client.CallData(__mrpc.Method{ID: "std.os.v1::filesystem.Chtimes", Service: "std.os.v1::filesystem", Name: "Chtimes", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+		return __mffi.Invoke("minigo.mrpc/v2", "std.os.v1::filesystem.Chtimes", mrpcContractID, "", "data", lease, epoch, object, timeout, payload)
+	})
 	if callErr != nil {
 		err = callErr
 		return
 	}
-	defer __mrpcResult.Discard()
-	values := __mrpcResult.Values
 	if len(values) != 1 {
 		err = __mrpc.NewError("protocol", "invalid result count")
 		return
@@ -1287,7 +1277,6 @@ func (c *filesystemClient) Chtimes(arg0 string, arg1 int64, arg2 int64, arg3 int
 		return
 	}
 	out0 = decoded0
-	err = __mrpcResult.Accept()
 	return
 }
 
@@ -1301,13 +1290,13 @@ func (c *filesystemClient) Getwd() (out0 string, out1 operationFault, err error)
 		}
 	}()
 	arguments := make([]__mrpc.Value, 0, 0)
-	__mrpcResult, callErr := c.client.CallOwned(__mrpc.Method{ID: "std.os.v1::filesystem.Getwd", Service: "std.os.v1::filesystem", Name: "Getwd", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments)
+	values, callErr := c.client.CallData(__mrpc.Method{ID: "std.os.v1::filesystem.Getwd", Service: "std.os.v1::filesystem", Name: "Getwd", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+		return __mffi.Invoke("minigo.mrpc/v2", "std.os.v1::filesystem.Getwd", mrpcContractID, "", "data", lease, epoch, object, timeout, payload)
+	})
 	if callErr != nil {
 		err = callErr
 		return
 	}
-	defer __mrpcResult.Discard()
-	values := __mrpcResult.Values
 	if len(values) != 2 {
 		err = __mrpc.NewError("protocol", "invalid result count")
 		return
@@ -1324,7 +1313,6 @@ func (c *filesystemClient) Getwd() (out0 string, out1 operationFault, err error)
 		return
 	}
 	out1 = decoded1
-	err = __mrpcResult.Accept()
 	return
 }
 
@@ -1338,13 +1326,13 @@ func (c *filesystemClient) UserCacheDir() (out0 string, out1 operationFault, err
 		}
 	}()
 	arguments := make([]__mrpc.Value, 0, 0)
-	__mrpcResult, callErr := c.client.CallOwned(__mrpc.Method{ID: "std.os.v1::filesystem.UserCacheDir", Service: "std.os.v1::filesystem", Name: "UserCacheDir", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments)
+	values, callErr := c.client.CallData(__mrpc.Method{ID: "std.os.v1::filesystem.UserCacheDir", Service: "std.os.v1::filesystem", Name: "UserCacheDir", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+		return __mffi.Invoke("minigo.mrpc/v2", "std.os.v1::filesystem.UserCacheDir", mrpcContractID, "", "data", lease, epoch, object, timeout, payload)
+	})
 	if callErr != nil {
 		err = callErr
 		return
 	}
-	defer __mrpcResult.Discard()
-	values := __mrpcResult.Values
 	if len(values) != 2 {
 		err = __mrpc.NewError("protocol", "invalid result count")
 		return
@@ -1361,7 +1349,6 @@ func (c *filesystemClient) UserCacheDir() (out0 string, out1 operationFault, err
 		return
 	}
 	out1 = decoded1
-	err = __mrpcResult.Accept()
 	return
 }
 
@@ -1813,13 +1800,13 @@ func (c *environmentClient) Lookup(arg0 string) (out0 string, out1 bool, err err
 	arguments := make([]__mrpc.Value, 0, 1)
 	argument0 := __mrpc.Value{Type: "string", Kind: "string", Text: arg0}
 	arguments = append(arguments, argument0)
-	__mrpcResult, callErr := c.client.CallOwned(__mrpc.Method{ID: "std.os.v1::environment.Lookup", Service: "std.os.v1::environment", Name: "Lookup", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments)
+	values, callErr := c.client.CallData(__mrpc.Method{ID: "std.os.v1::environment.Lookup", Service: "std.os.v1::environment", Name: "Lookup", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+		return __mffi.Invoke("minigo.mrpc/v2", "std.os.v1::environment.Lookup", mrpcContractID, "", "data", lease, epoch, object, timeout, payload)
+	})
 	if callErr != nil {
 		err = callErr
 		return
 	}
-	defer __mrpcResult.Discard()
-	values := __mrpcResult.Values
 	if len(values) != 2 {
 		err = __mrpc.NewError("protocol", "invalid result count")
 		return
@@ -1836,7 +1823,6 @@ func (c *environmentClient) Lookup(arg0 string) (out0 string, out1 bool, err err
 	}
 	decoded1 := values[1].Bool
 	out1 = decoded1
-	err = __mrpcResult.Accept()
 	return
 }
 

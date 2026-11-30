@@ -1,6 +1,8 @@
 package stdlib_test
 
 import (
+	"reflect"
+	"strconv"
 	"testing"
 
 	"github.com/d7z-team/mini-go/compiler"
@@ -11,6 +13,8 @@ func FuzzReflectRuntimeSemantics(f *testing.F) {
 	f.Add(`json:"name"`, "json", int64(0))
 	f.Add(`note:"line\nquote\"" empty:""`, "note", int64(1))
 	f.Add(`broken:"\x"`, "broken", int64(2))
+	f.Add(`Direct:"present"`, "Direct", int64(3))
+	f.Add("", "Value", int64(-1))
 
 	const root = "minigo.test/reflect-fuzz"
 	program := prepareStdlibProgram(f, root, `package main
@@ -46,6 +50,14 @@ func Run(tag string, key string, mode int64) (result string) {
 	if arrayType != reflect.ArrayOf(length, reflect.TypeOf(int(0))) {
 		panic("unstable reflect type identity")
 	}
+	items := map[string]int{"": 1}
+	view := reflect.ValueOf(items)
+	items[key] = length
+	if got := view.MapIndex(reflect.ValueOf(key)); !got.IsValid() || got.Int() != int64(length) {
+		panic("map alias update was lost")
+	}
+	delete(items, key)
+	if view.MapIndex(reflect.ValueOf(key)).IsValid() { panic("deleted key was visible") }
 	types := map[reflect.Type]int{arrayType: length}
 	if types[arrayType] != length || arrayType.Len() != length || arrayType.Elem().Kind() != reflect.Int {
 		panic("invalid structured reflect type metadata")
@@ -86,10 +98,20 @@ func Run(tag string, key string, mode int64) (result string) {
 		arguments := []minigoruntime.HostValue{
 			minigoruntime.HostString(tag), minigoruntime.HostString(key), minigoruntime.HostInt("Int64", mode),
 		}
-		firstValue, firstError := runFuzzString(program, arguments...)
-		secondValue, secondError := runFuzzString(program, arguments...)
-		if firstValue != secondValue || firstError != secondError {
-			t.Fatalf("non-deterministic reflect result: (%q, %q) != (%q, %q)", firstValue, firstError, secondValue, secondError)
+		value, found := reflect.StructTag(tag).Lookup(key)
+		field := "-"
+		switch key {
+		case "Direct", "reflectFuzzLeft", "reflectFuzzRight":
+			field = key
+		}
+		want := strconv.FormatBool(found) + ":" + value + ":" + field
+		if mode%3 == 0 {
+			want += ":42"
+		} else {
+			want = "panic:" + want
+		}
+		if got, runError := runFuzzString(program, arguments...); runError != "" || got != want {
+			t.Fatalf("Run(%q, %q, %d) = %q, %q; want %q", tag, key, mode, got, runError, want)
 		}
 	})
 }

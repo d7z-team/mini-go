@@ -42,3 +42,24 @@ func reflectSameReference(ctx intrinsicContext, args []vmValue) ([]vmValue, erro
 	}
 	return []vmValue{newVMValue("Bool", equal)}, nil
 }
+
+func reflectSameSliceStart(left, right *vmSlice) bool {
+	if left == right {
+		return true
+	}
+	if left != nil && right != nil && left.managedHeap != nil && right.managedHeap != nil {
+		return left.managedHeap == right.managedHeap && left.managedRef == right.managedRef &&
+			left.managedBase+uint32(left.Start)*left.managedElem.Stride == right.managedBase+uint32(right.Start)*right.managedElem.Stride
+	}
+	if left == nil || right == nil || left.byteBacked() != right.byteBacked() || left.Start != right.Start {
+		return false
+	}
+	if left.byteBacked() {
+		return left.vmSliceStorage != nil && right.vmSliceStorage != nil &&
+			left.Start < left.vmSliceStorage.capacity && right.Start < right.vmSliceStorage.capacity &&
+			left.vmSliceStorage == right.vmSliceStorage
+	}
+	return left.vmSliceStorage != nil && right.vmSliceStorage != nil &&
+		left.Start < left.vmSliceStorage.capacity && right.Start < right.vmSliceStorage.capacity &&
+		left.vmSliceStorage == right.vmSliceStorage
+}

@@ -1,7 +1,9 @@
 package stdlib_test
 
 import (
+	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -10,12 +12,12 @@ import (
 )
 
 type uuidEntropy struct {
-	fail  bool
-	reads int
+	fail    bool
+	blocked atomic.Bool
+	entered chan struct{}
 }
 
 func (reader *uuidEntropy) Read(data []byte) (int, error) {
-	reader.reads++
 	if reader.fail {
 		return 0, errors.New("uuid entropy unavailable")
 	}
@@ -25,12 +27,21 @@ func (reader *uuidEntropy) Read(data []byte) (int, error) {
 	return len(data), nil
 }
 
+func (reader *uuidEntropy) ReadContext(ctx context.Context, data []byte) (int, error) {
+	if reader.entered != nil && reader.blocked.CompareAndSwap(false, true) {
+		close(reader.entered)
+		<-ctx.Done()
+		return 0, ctx.Err()
+	}
+	return reader.Read(data)
+}
+
 func TestUUIDCancelDuringEntropyLeavesInstanceReusable(t *testing.T) {
 	program := prepareStdlibProgram(t, "example/uuid-cancel", `package main
 import "uuid"
 func Generate() string { return uuid.NewV7().String() }
 `, []compiler.EntryPoint{{Name: "v7", Function: "Generate"}})
-	entropy := &uuidEntropy{}
+	entropy := &uuidEntropy{entered: make(chan struct{})}
 	instance, err := program.Instantiate(t.Context(), miniruntime.InstanceOptions{Entropy: entropy})
 	if err != nil {
 		t.Fatal(err)
@@ -40,13 +51,19 @@ func Generate() string { return uuid.NewV7().String() }
 	if err != nil {
 		t.Fatal(err)
 	}
-	for steps := 0; entropy.reads == 0 && steps < 10000; steps++ {
-		if _, _, err := execution.PollSteps(1); err != nil {
+	for state := miniruntime.ExecutionRunning; state == miniruntime.ExecutionRunning; {
+		state, _, err = execution.PollSteps(1024)
+		if err != nil {
 			t.Fatal(err)
 		}
+		if state != miniruntime.ExecutionRunning && state != miniruntime.ExecutionPending {
+			t.Fatalf("UUID execution reached %v before entropy read", state)
+		}
 	}
-	if entropy.reads == 0 {
-		t.Fatal("UUID generation did not reach entropy read")
+	select {
+	case <-entropy.entered:
+	case <-t.Context().Done():
+		t.Fatal(t.Context().Err())
 	}
 	execution.Cancel()
 	if execution.State() != miniruntime.ExecutionCanceled {
@@ -125,5 +142,35 @@ func Random() (text string) {
 	clock.now = time.Unix(99, 0)
 	if rollback := generate(instance); rollback >= first {
 		t.Fatal("clock rollback did not follow timestamp")
+	}
+}
+
+type shortEntropy struct{}
+
+func (shortEntropy) Read(data []byte) (int, error) {
+	copy(data, []byte{1, 2, 3, 4})
+	return 2, errors.New("short entropy read")
+}
+
+func TestEntropyFailureWritesOnlyReportedPrefix(t *testing.T) {
+	program := prepareStdlibProgram(t, "example/short-entropy", `package main
+import "crypto/rand"
+func Read() int {
+    b:=[]byte{7,7,7,7}
+    n,err:=rand.Reader.Read(b[1:])
+    if err==nil || b[0]!=7 || b[1]!=1 || b[2]!=2 || b[3]!=7 { return -1 }
+    return n
+}`, []compiler.EntryPoint{{Name: "read", Function: "Read"}})
+	vm, err := program.Instantiate(t.Context(), miniruntime.InstanceOptions{Entropy: shortEntropy{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vm.Close()
+	result, err := vm.Call(t.Context(), "read")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count, ok := result.Values[0].Int64(); !ok || count != 2 {
+		t.Fatalf("partial entropy count = %d, want 2", count)
 	}
 }

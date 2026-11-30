@@ -3,6 +3,7 @@ package types
 import (
 	"errors"
 	"fmt"
+	"strings"
 )
 
 func (t *TypeTable) Validate() error {
@@ -19,7 +20,27 @@ func (t *TypeTable) validate(compiler bool) error {
 	if err := t.rebuildIndexes(); err != nil {
 		return err
 	}
+	layouts := ReflectionLayouts{Table: t}
 	for _, node := range t.Nodes {
+		if node.FieldRecords != "" {
+			layout, ok := layouts.Layout(Ref(node))
+			if node.Kind != Struct || !ok || FieldRecords(node.Fields, layout.FieldOffsets) != node.FieldRecords {
+				return fmt.Errorf("type node %q: inconsistent field records", node.ID)
+			}
+		}
+		for _, field := range node.Fields {
+			if strings.ContainsRune(field.Name, 0) {
+				return fmt.Errorf("type node %q: invalid field name", node.ID)
+			}
+		}
+		for _, method := range node.Methods {
+			if strings.ContainsRune(method.Name, 0) {
+				return fmt.Errorf("type node %q: invalid method name", node.ID)
+			}
+		}
+		if node.FieldDirectory != "" && (node.Kind != Struct || node.FieldDirectory != FieldDirectory(node.Fields)) {
+			return fmt.Errorf("type node %q: inconsistent field directory", node.ID)
+		}
 		if !validNodeShape(node, compiler) {
 			return fmt.Errorf("type node %q: invalid %s node shape", node.ID, KindName(node.Kind))
 		}

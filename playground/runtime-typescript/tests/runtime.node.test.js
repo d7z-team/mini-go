@@ -76,6 +76,24 @@ test("Node runtime enforces budgets and publishes hot patches atomically", async
   await retained.close();
 });
 
+test("Node rejects a named struct tag change before publishing a patch", async (t) => {
+  const initial = runtimeVector("array_value_copies");
+  const changed = JSON.parse(new TextDecoder().decode(initial.bytes));
+  const nodes = changed.packages[changed.root].artifact.type_table.nodes;
+  const declaration = nodes.find((node) => node.identity.decl_id === "Record");
+  const record = nodes.find((node) => node.id === declaration.underlying.node);
+  record.fields.find((field) => field.name === "Values").tag = 'json:"replacement"';
+
+  const vm = await createRuntime(initial.bytes);
+  t.onTestFinished(() => vm.terminate());
+  await assert.rejects(vm.patch(sealImage(changed)), { code: "type_shape_changed" });
+  assert.equal((await vm.stats()).generation, 1n);
+  const call = vm.start("default");
+  assert.equal((await call.result).roots[0].data.Integer, BigInt(initial.result_integer));
+  await call.settled;
+  await vm.close();
+});
+
 test(
   "Node WebSocket RPC interoperates with Go in both directions",
   { timeout: 30_000 },

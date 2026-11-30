@@ -20,6 +20,26 @@ type Request struct {
 	Payload []byte
 }
 
+// Import identifies a method and its ownership contract in a prepared revision.
+type Import struct {
+	Route, Name, ContractHash, ReceiverHash, Ownership string
+}
+
+// Invocation carries instance-local handles and an independently owned argument buffer.
+type Invocation struct {
+	Import
+	Lease, Epoch, Object uint64
+	TimeoutNanos         int64
+	Payload              []byte
+}
+
+// ImportSession accepts calls by schema identity. ErrRouteUnavailable means no
+// call was established and the caller may use the byte-service adapter.
+type ImportSession interface {
+	Session
+	StartImport(context.Context, Invocation, Completion) (Call, error)
+}
+
 // Result is the terminal outcome of one call. Payload ownership transfers to
 // the runtime when Completion is invoked; the Session must not mutate or reuse
 // the backing array afterwards.

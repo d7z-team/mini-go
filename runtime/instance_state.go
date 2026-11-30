@@ -328,6 +328,7 @@ func (i *Instance) shutdownInstance() error {
 	}
 	i.vm.leaveOwner()
 	var shutdownErr error
+	i.vm.entropyWorkers.Wait()
 	if i.vm.ffiSession != nil {
 		shutdownErr = i.vm.ffiSession.Shutdown(context.Background())
 		i.vm.ffiSession = nil

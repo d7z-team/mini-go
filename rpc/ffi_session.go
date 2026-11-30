@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -77,6 +78,52 @@ func (b *ffiSession) Start(ctx context.Context, request ffi.Request, complete ff
 	if request.Route != FFIRoute {
 		return nil, fmt.Errorf("%w: %s", ffi.ErrRouteUnavailable, request.Route)
 	}
+	return b.startCall(ctx, complete, func(ctx context.Context) ffi.Result {
+		decoded, err := decodeFFIRequest(request.Payload, b.limits)
+		if err != nil {
+			return ffi.Result{Err: fmt.Errorf("decode MRPC FFI request: %w", err)}
+		}
+		return b.handleRequest(ctx, decoded)
+	})
+}
+
+func (b *ffiSession) StartImport(ctx context.Context, in ffi.Invocation, complete ffi.Completion) (ffi.Call, error) {
+	if in.Route != FFIRoute {
+		return nil, ffi.ErrRouteUnavailable
+	}
+	if in.Ownership != "data" && in.Ownership != "owned" {
+		return nil, errors.New("invalid MRPC import ownership")
+	}
+	i := strings.LastIndexByte(in.Name, '.')
+	if i <= 0 || i == len(in.Name)-1 {
+		return nil, errors.New("invalid MRPC import method")
+	}
+	method := Method{
+		ID: in.Name, Service: in.Name[:i], Name: in.Name[i+1:],
+		ContractHash: in.ContractHash, ResourceTypeHash: in.ReceiverHash,
+	}
+	if err := validateMethod(method); err != nil {
+		return nil, err
+	}
+	if (in.ReceiverHash == "" && (in.Epoch != 0 || in.Object != 0)) ||
+		(in.ReceiverHash != "" && (in.Epoch == 0 || in.Object == 0)) {
+		return nil, errors.New("invalid MRPC import receiver")
+	}
+	var receiver *ResourceRef
+	if in.ReceiverHash != "" {
+		receiver = &ResourceRef{Epoch: in.Epoch, ObjectID: in.Object, TypeHash: in.ReceiverHash}
+	}
+	request := ffiRequest{
+		Version: FFIProtocol, Operation: "call_" + in.Ownership,
+		Lease: in.Lease, TimeoutNanos: in.TimeoutNanos, Payload: in.Payload,
+		Method: method, Receiver: receiver,
+	}
+	return b.startCall(ctx, complete, func(ctx context.Context) ffi.Result {
+		return b.handleRequest(ctx, request)
+	})
+}
+
+func (b *ffiSession) startCall(ctx context.Context, complete ffi.Completion, run func(context.Context) ffi.Result) (ffi.Call, error) {
 	if complete == nil {
 		return nil, errors.New("MRPC FFI completion is nil")
 	}
@@ -93,16 +140,13 @@ func (b *ffiSession) Start(ctx context.Context, request ffi.Request, complete ff
 		defer b.workers.Done()
 		defer stop()
 		defer cancel()
-		complete(b.handle(callCtx, request.Payload))
+		complete(run(callCtx))
 	}()
 	return ffi.CancelFunc(cancel), nil
 }
 
-func (b *ffiSession) handle(ctx context.Context, payload []byte) ffi.Result {
-	request, err := decodeFFIRequest(payload, b.limits)
-	if err != nil {
-		return ffi.Result{Err: fmt.Errorf("decode MRPC FFI request: %w", err)}
-	}
+func (b *ffiSession) handleRequest(ctx context.Context, request ffiRequest) ffi.Result {
+	var err error
 	if request.Version != FFIProtocol {
 		return ffi.Result{Err: errors.New("unsupported MRPC FFI version")}
 	}
@@ -119,7 +163,7 @@ func (b *ffiSession) handle(ctx context.Context, payload []byte) ffi.Result {
 	switch request.Operation {
 	case "open":
 		response.Lease, err = b.open(ctx, request.Contract, request.Options)
-	case "call", "call_owned":
+	case "call", "call_data", "call_owned":
 		response.Payload, response.RequestID, release, err = b.call(ctx, request)
 	case "accept_result", "discard_result":
 		release, err = b.decideResult(ctx, request.Lease, request.RequestID, request.Operation == "accept_result")
@@ -251,6 +295,13 @@ func (b *ffiSession) call(ctx context.Context, request ffiRequest) ([]byte, uint
 			_ = result.Discard(context.Background())
 		}
 	}()
+	if request.Operation == "call_data" {
+		for _, value := range result.Values {
+			if value.Resource != nil {
+				return nil, 0, nil, StatusError{Code: CodeProtocol, Message: "data method returned a resource"}
+			}
+		}
+	}
 	encoded, err := EncodeValues(result.Values, b.limits)
 	if err != nil {
 		return nil, 0, nil, StatusError{Code: CodeInternal, Message: err.Error()}

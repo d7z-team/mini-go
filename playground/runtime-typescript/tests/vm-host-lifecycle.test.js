@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import { VirtualMachine } from "../src/vm/vm";
+import { OPCODE_NAMES } from "../src/vm/contract.generated";
 import { runtimeVector, sealImage } from "./support/runtime-vectors.js";
 
 const integer = { kind: 3, primitive: 3 };
@@ -18,15 +19,22 @@ function ffiImage() {
   ];
   fn.signature = { results: [integer] };
   fn.code = {
-    types: [string, string, bytes, string, integer],
+    types: [string, string, bytes, string, integer, bytes],
     descriptors: {
       const: [{ constant: "route" }, { constant: "payload" }],
-      callffi: [{ arg_count: 2, result_count: 3 }],
+      type: [{ type: bytes }],
+      callimport: [
+        {
+          name: "host.call_bytes_v1",
+          signature: "function(String, Slice<Uint8>) tuple(Slice<Uint8>, String, Int)",
+        },
+      ],
       return: [{ result_count: 1 }],
     },
     instructions: [
       [3, 0, 0],
       [3, 1, 1],
+      [51, 0, 4],
       [66, 0, 2],
       [17, 0, 3],
     ],
@@ -36,11 +44,12 @@ function ffiImage() {
       {
         inputs: [
           [0, 0],
-          [0, 1],
+          [0, 5],
         ],
         outputs: [2, 3, 4],
       },
       { inputs: [[0, 4]], release: [4] },
+      { inputs: [[0, 1]], outputs: [5] },
     ],
   };
   return sealImage(image);
@@ -60,7 +69,9 @@ function initialize(vm) {
 function waitForHostCall(vm, execution) {
   for (let count = 0; count < 1_000; count++) {
     vm.collectHeap(count % 2 === 0);
-    vm.pump(1);
+    const state = vm.pump(1);
+    if (state.executions.find((item) => item.id === execution)?.state === "Failed")
+      vm.result(execution);
     const call = vm.actions().find((action) => action.kind === "call");
     if (call) return call;
     assert.equal(
@@ -80,6 +91,99 @@ function settle(vm, execution) {
   }
   assert.fail("execution did not settle");
 }
+
+test("entropy failure reports only completed Web Crypto chunks", async () => {
+  const image = JSON.parse(new TextDecoder().decode(runtimeVector("arithmetic").bytes));
+  const artifact = Object.values(image.packages)[0].artifact;
+  const fn = artifact.functions.find((candidate) => candidate.id === "fn.Main");
+  const byte = { kind: 3, primitive: 9 };
+  const bool = { kind: 3, primitive: 1 };
+  artifact.type_table = { nodes: [{ id: "bytes", kind: 5, elem: byte }] };
+  artifact.constants = [
+    { id: "length", type: integer, value: 65537 },
+    { id: "boundary", type: integer, value: 65536 },
+  ];
+  fn.signature = { results: [integer, bool, byte, byte] };
+  const operations = [
+    ["make_slice", 0, { inputs: [[1, 0]], outputs: [0] }],
+    ["call_import", 0, { inputs: [[0, 0]], outputs: [1, 2, 3] }],
+    [
+      "load_index",
+      0,
+      {
+        inputs: [
+          [0, 0],
+          [1, 1],
+        ],
+        outputs: [4],
+      },
+    ],
+    ["zero", 0, { outputs: [5] }],
+    [
+      "load_index",
+      0,
+      {
+        inputs: [
+          [0, 0],
+          [0, 5],
+        ],
+        outputs: [6],
+      },
+    ],
+    [
+      "return",
+      0,
+      {
+        inputs: [
+          [0, 1],
+          [0, 3],
+          [0, 6],
+          [0, 4],
+        ],
+      },
+    ],
+  ];
+  fn.code = {
+    types: [bytes, integer, string, bool, byte, integer, byte],
+    descriptors: {
+      makeslice: [{ type: bytes }],
+      type: [{ type: integer }],
+      callimport: [
+        {
+          name: "host.entropy_read_v1",
+          signature: "function(Slice<Uint8>) tuple(Int, String, Bool)",
+        },
+      ],
+      return: [{ result_count: 4 }],
+    },
+    instructions: operations.map(([op, descriptor], i) => [
+      OPCODE_NAMES.indexOf(op),
+      descriptor,
+      i,
+    ]),
+    operands: operations.map(([, , operands]) => operands),
+  };
+  const vm = await VirtualMachine.create(sealImage(image), {});
+  const random = vi.spyOn(crypto, "getRandomValues").mockImplementation((chunk) => {
+    chunk.fill(42);
+    if (chunk.length < 65536) throw new Error("source interrupted");
+    return chunk;
+  });
+  try {
+    initialize(vm);
+    const execution = vm.start("default", []);
+    settle(vm, execution);
+    assert.deepEqual(
+      vm.result(execution).roots.map((v) => v.data),
+      [{ Integer: 65536n }, { Bool: false }, { Unsigned: 42n }, { Unsigned: 0n }],
+    );
+    vm.release(execution);
+  } finally {
+    random.mockRestore();
+    vm.close();
+    vm.pump(1);
+  }
+});
 
 test("FFI result is consumed once and survives forced collection", async () => {
   const vm = await VirtualMachine.create(ffiImage(), {});
@@ -225,5 +329,72 @@ test("FFI reply quota failures settle the execution and reject the reply once", 
       vm.pump(1);
     }
     assert.equal(vm.guestMemory.stats().occupiedBytes, 0n);
+  }
+});
+
+test("a periodic scope timer uses nanoseconds, skips missed ticks and releases on stop or cancel", async () => {
+  const image = JSON.parse(new TextDecoder().decode(runtimeVector("arithmetic").bytes));
+  const artifact = Object.values(image.packages)[0].artifact;
+  const fn = artifact.functions.find((item) => item.id === "fn.Main");
+  const boolean = { kind: 3, primitive: 1 };
+  const int64 = { kind: 3, primitive: 7 };
+  const signal = { kind: 9, node: "signal" };
+  artifact.type_table = { nodes: [{ id: "signal", kind: 9, direction: 1, elem: boolean }] };
+  artifact.constants = [
+    { id: "capacity", type: integer, value: 1 },
+    { id: "delay", type: int64, value: 1_000_000 },
+    { id: "period", type: int64, value: 2_000_000 },
+  ];
+  fn.signature = { results: [boolean] };
+  fn.code = {
+    types: [signal, boolean, boolean, boolean],
+    descriptors: { makewaitable: [{ type: signal }], return: [{ result_count: 1 }] },
+    instructions: [
+      [30, 0, 0],
+      [75, 0, 1],
+      [56, 0, 2],
+      [56, 0, 3],
+      [76, 0, 4],
+      [17, 0, 5],
+    ],
+    operands: [
+      { inputs: [[1, 0]], outputs: [0] },
+      {
+        inputs: [
+          [0, 0],
+          [1, 1],
+          [1, 2],
+        ],
+      },
+      { inputs: [[0, 0]], outputs: [1] },
+      { inputs: [[0, 0]], outputs: [2] },
+      { inputs: [[0, 0]], outputs: [3] },
+      { inputs: [[0, 3]] },
+    ],
+  };
+  let now = 0;
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+  const vm = await VirtualMachine.create(sealImage(image), {});
+  try {
+    initialize(vm);
+    const execution = vm.start("default", []);
+    assert.equal(vm.pump(64).delay, 1);
+    now = 4;
+    assert.equal(vm.pump(64).delay, 1);
+    now = 5;
+    settle(vm, execution);
+    assert.equal(vm.stats().timers, 0n);
+    assert.equal(vm.result(execution).roots[0].data.Bool, true);
+    vm.release(execution);
+    const canceled = vm.start("default", []);
+    assert.equal(vm.pump(64).delay, 1);
+    vm.cancel(canceled);
+    assert.equal(vm.stats().timers, 0n);
+    assert.throws(() => vm.result(canceled), { code: "canceled" });
+    vm.release(canceled);
+  } finally {
+    clock.mockRestore();
+    vm.close();
+    vm.pump(1);
   }
 });

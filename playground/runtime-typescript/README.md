@@ -77,7 +77,7 @@ RPC 和调试入口分别为 `/sdk/browser/rpc.js`、`/sdk/browser/tools.js`。�
 
 ## 宿主能力与热更新
 
-宿主 provider 接收路由、二进制 payload 和取消信号，并返回 `Uint8Array`：
+`provider` 在调用方线程接收路由、二进制 payload 和取消信号，并返回 `Uint8Array`：
 
 ```ts
 const runtime = await createRuntime(image, {
@@ -90,11 +90,13 @@ const runtime = await createRuntime(image, {
 });
 ```
 
-也可以使用 `providerModule`，让运行时 Worker 加载导出 `call` 和可选 `close` 的模块。provider 应及时响应
-`AbortSignal`，并在关闭时释放自己的资源。
+使用 `providerModule` 时，VM Worker 加载模块的 `call` 和可选 `close`。该入口也可返回 `HostReply`，
+通过 `consumed` 或 `discard` 收到一次结果交付决定。两个入口都应响应 `AbortSignal`，Worker 模块的
+`close` 负责回收尚未释放的资源。
 
-`runtime.patch(nextImage)` 会先校验候选镜像，再在安全点原子发布。准备失败时当前程序继续运行。每个
-execution 在开始时固定其 revision；它的 frame、后续命名调用、closure 和 defer 都使用该 revision，
+`runtime.patch(nextImage)` 会先校验候选镜像，再在安全点原子发布。已有命名结构的字段变更会返回
+`type_shape_changed`，当前程序继续运行。每个 execution 在开始时固定其 revision，它的 frame、后续命名
+调用、closure 和 defer 都使用该 revision，
 补丁提交后新启动的 execution 使用新 revision。相同 ID 且类型相同的 global 保持状态，新增或类型变化的
 global 使用新存储。
 
@@ -135,7 +137,8 @@ try {
 
 ## MRPC
 
-`@d7z-team/mini-go/rpc` 的 `connectRPC(url, options)` 在 Worker 中建立 WebSocket 连接。生成的 TypeScript
+`createRuntime` 的 `rpcUrl` 在 VM 实例的 Worker 内建立 MRPC 会话，支持 Mini-Go 生成客户端的具名调用。
+独立使用 `@d7z-team/mini-go/rpc` 时，`connectRPC(url, options)` 在单独的 RPC Worker 中建立连接。生成的 TypeScript
 binding 可以通过 `RPCConnection.bind` 使用远端服务，也可以通过 `publish` 提供服务。
 
 64 位 MRPC 整数使用 `bigint`。`close()` 等待本地 binding、publication 和 resource 清理；使用过程中创建的

@@ -50,18 +50,20 @@ func ffiPayloadBytes(module *moduleInstance, value vmValue) ([]byte, error) {
 }
 
 type pendingFFICall struct {
-	mu            sync.Mutex
-	vm            *vm
-	call          ffi.Call
-	cancel        context.CancelFunc
-	result        ffi.Result
-	state         pendingFFIState
-	starting      bool
-	scope         *executionScope
-	relay         *ffiCompletionRelay
-	boundaryBytes int64
-	waitOwner     *taskOwnership
-	waitTicket    *taskWaitTicket
+	mu               sync.Mutex
+	vm               *vm
+	call             ffi.Call
+	cancel           context.CancelFunc
+	result           ffi.Result
+	state            pendingFFIState
+	starting         bool
+	startUnavailable bool
+	entropyTarget    vmValue
+	scope            *executionScope
+	relay            *ffiCompletionRelay
+	boundaryBytes    int64
+	waitOwner        *taskOwnership
+	waitTicket       *taskWaitTicket
 }
 
 func (call *pendingFFICall) bindWait(owner *taskOwnership, ticket *taskWaitTicket) {
@@ -118,7 +120,12 @@ func (call *pendingFFICall) complete(result ffi.Result) {
 		return
 	}
 	discard := result.Discard
-	if result.Err != nil {
+	if call.entropyTarget.Type.Valid() {
+		// The entire destination capacity was reserved before the read.
+		if int64(len(result.Payload)) > call.boundaryBytes {
+			result = ffi.Result{Err: errors.New("invalid entropy read size")}
+		}
+	} else if result.Err != nil {
 		result.Payload = nil
 	} else if machine := call.vm; machine != nil {
 		if int64(len(result.Payload)) > machine.limits.MaxBoundaryBytes {
@@ -172,6 +179,7 @@ func (call *pendingFFICall) finishStart(hostCall ffi.Call, startErr error) {
 		if call.vm != nil {
 			call.vm.pendingBoundaryBytes.Add(-responseBytes)
 		}
+		call.startUnavailable = errors.Is(startErr, ffi.ErrRouteUnavailable)
 		call.result = ffi.Result{Err: startErr}
 		call.state = pendingFFIReady
 	} else {
@@ -196,14 +204,30 @@ func (call *pendingFFICall) finishStart(hostCall ffi.Call, startErr error) {
 	}
 }
 
-func (vm *vm) startFFICall(scope *executionScope, route string, payload []byte) (*pendingFFICall, error) {
+func (vm *vm) startFFICall(scope *executionScope, route string, payload []byte, invocation *ffi.Invocation) (*pendingFFICall, error) {
+	return vm.startHostOperation(scope, len(payload), vmValue{}, func(ctx context.Context, done ffi.Completion) (ffi.Call, error) {
+		if vm.ffiSession == nil {
+			return nil, ffi.ErrRouteUnavailable
+		}
+		if invocation == nil {
+			return vm.ffiSession.Start(ctx, ffi.Request{Route: route, Payload: payload}, done)
+		}
+		if session, ok := vm.ffiSession.(ffi.ImportSession); ok {
+			invocation.Payload = payload
+			return session.StartImport(ctx, *invocation, done)
+		}
+		return nil, ffi.ErrRouteUnavailable
+	})
+}
+
+func (vm *vm) startHostOperation(scope *executionScope, size int, entropyTarget vmValue, start func(context.Context, ffi.Completion) (ffi.Call, error)) (*pendingFFICall, error) {
 	if vm == nil || vm.machine == nil {
 		return nil, errors.New("FFI call requires an active execution")
 	}
 	if scope == nil || scope.settled {
 		return nil, errors.New("FFI call requires an active execution scope")
 	}
-	if int64(len(payload)) > vm.limits.MaxBoundaryBytes {
+	if int64(size) > vm.limits.MaxBoundaryBytes {
 		return nil, ResourceLimitError{
 			Code:    "execution.boundary_limit",
 			Message: fmt.Sprintf("FFI request byte limit exceeded: max %d", vm.limits.MaxBoundaryBytes),
@@ -212,14 +236,14 @@ func (vm *vm) startFFICall(scope *executionScope, route string, payload []byte) 
 	if err := vm.reservePendingEvent(); err != nil {
 		return nil, err
 	}
-	requestBytes := int64(len(payload)) * ir.StorageByteBytes
+	requestBytes := int64(size) * ir.StorageByteBytes
 	if err := vm.reserveBoundaryBytes(requestBytes); err != nil {
 		vm.pendingEvents.Add(-1)
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	pending := &pendingFFICall{
-		vm: vm, cancel: cancel, scope: scope,
+		vm: vm, cancel: cancel, scope: scope, entropyTarget: entropyTarget,
 		boundaryBytes: requestBytes, starting: true,
 	}
 	relay := &ffiCompletionRelay{pending: pending}
@@ -229,11 +253,7 @@ func (vm *vm) startFFICall(scope *executionScope, route string, payload []byte) 
 	}
 	vm.ffiCalls[pending] = struct{}{}
 	vm.machine.addScopeFFI(scope)
-	if vm.ffiSession == nil {
-		pending.finishStart(nil, ffi.ErrRouteUnavailable)
-		return pending, nil
-	}
-	call, err := vm.ffiSession.Start(ctx, ffi.Request{Route: route, Payload: payload}, relay.complete)
+	call, err := start(ctx, relay.complete)
 	pending.finishStart(call, err)
 	return pending, nil
 }
@@ -255,14 +275,19 @@ func (call *pendingFFICall) materializeForFrame(module *moduleInstance, batch *m
 	if call.result.Err != nil {
 		message = call.result.Err.Error()
 		status = 2
-		if errors.Is(call.result.Err, ffi.ErrRouteUnavailable) {
+		if call.startUnavailable {
 			status = 1
 		}
 	}
-	values := []vmValue{
-		newByteSliceHeaderValue("Slice<Uint8>", call.result.Payload, len(call.result.Payload), len(call.result.Payload)),
-		newVMValue("String", message),
-		newVMValue("Int", status),
+	var values []vmValue
+	if call.entropyTarget.Type.Valid() {
+		values = cryptoRandReadResult(len(call.result.Payload), call.result.Err)
+	} else {
+		values = []vmValue{
+			newByteSliceHeaderValue("Slice<Uint8>", call.result.Payload, len(call.result.Payload), len(call.result.Payload)),
+			newVMValue("String", message),
+			newVMValue("Int", status),
+		}
 	}
 	for index := range 2 {
 		published, err := module.importDetachedValueWithBatch(values[index], map[uintptr]guestRef{}, batch)
@@ -271,6 +296,10 @@ func (call *pendingFFICall) materializeForFrame(module *moduleInstance, batch *m
 			return nil, false, err
 		}
 		values[index] = published
+	}
+	if call.entropyTarget.Type.Valid() && len(call.result.Payload) != 0 {
+		dst := call.entropyTarget.payload().(*vmSlice)
+		dst.writeBytes(0, call.result.Payload)
 	}
 	// The call lock remains held across preparation. This prevents cancellation
 	// from winning between the final managed write and state consumption.

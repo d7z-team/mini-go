@@ -66,8 +66,6 @@ Mini-Go 源码使用 `.mgo`，测试文件使用 `_test.mgo`。项目布局、�
 | 理解组件边界 | [架构](./ARCHITECTURE.md) |
 | 构建、测试、诊断和发布 | [开发指南](./DEVELOPMENT.md) |
 
-维护流程见[开发指南](./DEVELOPMENT.md)。
-
 ## 许可证
 
 项目使用 [MIT License](./LICENSE)。从 Go 标准库移植的源码保留原版权声明，适用

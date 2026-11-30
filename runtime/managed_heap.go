@@ -35,43 +35,6 @@ type guestRef struct{ slot, generation uint32 }
 
 func (ref guestRef) valid() bool { return ref.slot != 0 && ref.generation != 0 }
 
-// swap exchanges disjoint typed ranges in one backing without materializing
-// aggregate views that could observe the first half of the update.
-func (heap *managedHeap) swap(ref guestRef, left, right, size uint32) error {
-	stripe := &heap.stripes[ref.slot%managedStripeCount]
-	stripe.Lock()
-	defer stripe.Unlock()
-	entry, err := heap.resolveObject(ref)
-	if err != nil {
-		return err
-	}
-	if uint64(left)+uint64(size) > uint64(entry.size) || uint64(right)+uint64(size) > uint64(entry.size) {
-		return errors.New("managed swap outside payload")
-	}
-	if left == right || size == 0 {
-		return nil
-	}
-	if uint64(min(left, right))+uint64(size) > uint64(max(left, right)) {
-		return errors.New("managed swap requires disjoint ranges")
-	}
-	data := heap.pageDirectory.Load().pages[entry.page].data
-	left += entry.offset
-	right += entry.offset
-	var scratch [256]byte
-	for remaining := size; remaining != 0; {
-		count := min(remaining, uint32(len(scratch)))
-		copy(scratch[:count], data[left:left+count])
-		copy(data[left:left+count], data[right:right+count])
-		copy(data[right:right+count], scratch[:count])
-		left, right, remaining = left+count, right+count, remaining-count
-	}
-	if !entry.young {
-		heap.dirtyRegion(entry, left-entry.offset-size, size)
-		heap.dirtyRegion(entry, right-entry.offset-size, size)
-	}
-	return nil
-}
-
 // Offsets trace the actual bytes in one repeated element. Dynamic offsets
 // identify 24-byte values; Ref/Box representations 4/5 contain a ticket at +8.
 type managedLayout struct {

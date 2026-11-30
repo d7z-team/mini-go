@@ -10,7 +10,7 @@ import (
 
 const ffiRoute = "minigo.mrpc/v2"
 
-const ffiVersion = "minigo.mrpc.ffi/v3"
+const ffiVersion = "minigo.mrpc.ffi/v4"
 
 // ContractProtocol identifies generated MRPC method contracts.
 const ContractProtocol = "minigo.rpc.contract.v2"
@@ -237,6 +237,10 @@ func callFFI(request ffiRequest, timeoutNanoseconds int64) (ffiResponse, error) 
 	if err != nil {
 		return ffiResponse{}, err
 	}
+	return checkedFFIResponse(result)
+}
+
+func checkedFFIResponse(result []byte) (ffiResponse, error) {
 	response, err := decodeFFIResponse(result)
 	if err != nil {
 		return ffiResponse{}, err
@@ -275,7 +279,7 @@ func (c *Client) ensureLease() (uint64, error) {
 
 // Call invokes one method using canonical values generated from typed source.
 func (c *Client) Call(method Method, receiver *Resource, arguments []Value) ([]Value, error) {
-	result, err := c.CallOwned(method, receiver, arguments)
+	result, err := c.CallOwned(method, receiver, arguments, nil)
 	if err != nil {
 		return nil, err
 	}

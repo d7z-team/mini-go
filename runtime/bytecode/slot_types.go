@@ -2,6 +2,7 @@ package bytecode
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/d7z-team/mini-go/compiler/types"
 )
@@ -64,6 +65,29 @@ func validateSlotTypes(function Function, operations []Instruction, refs artifac
 				return function.Locals[operand.Index].Type
 			}
 			return code.Types[operand.Index]
+		}
+		d, primitive := DynamicInstruction(operation.Op)
+		if binding, ok := operation.Payload.(CallImportPayload); ok {
+			d, primitive = binding.Contract()
+		}
+		if primitive {
+			for i, t := range d.Inputs {
+				if !matchesPrimitiveOperand(table, input(i), t, true) {
+					return fmt.Errorf("instruction %d %s input %d requires %s", pc, operation.Op, i, t)
+				}
+			}
+			for i, t := range d.Outputs {
+				idx := operands.Outputs[i]
+				var actual types.TypeRef
+				if idx&LocalOutput != 0 {
+					actual = function.Locals[idx&^LocalOutput].Type
+				} else {
+					actual = code.Types[idx]
+				}
+				if !matchesPrimitiveOperand(table, actual, t, false) {
+					return fmt.Errorf("instruction %d %s output %d requires %s", pc, operation.Op, i, t)
+				}
+			}
 		}
 		var expectedInputs, expectedOutputs []types.TypeRef
 		var integerInputs []int
@@ -245,6 +269,76 @@ func validateSlotTypes(function Function, operations []Instruction, refs artifac
 			}
 			if operation.Op == OpWaitableTrySend || operation.Op == OpWaitableRecvOK || operation.Op == OpWaitableTryRecv || operation.Op == OpWaitableCanRecv || operation.Op == OpWaitableCanSend {
 				expectedOutputs = append(expectedOutputs, types.Builtin(types.PrimitiveBool))
+			}
+		case OpCollectionSize:
+			expectedInputs = []types.TypeRef{{Kind: types.Any}, types.Builtin(types.PrimitiveBool)}
+			expectedOutputs = []types.TypeRef{types.Builtin(types.PrimitiveInt)}
+		case OpMapLookupDynamic, OpMapEntryIDs, OpMapReadEntry:
+			if input(0).Kind != types.Any {
+				return fmt.Errorf("instruction %d: expected boxed map", pc)
+			}
+			box := input(0)
+			boolean := types.Builtin(types.PrimitiveBool)
+			switch operation.Op {
+			case OpMapLookupDynamic:
+				if input(1).Kind != types.Any {
+					return fmt.Errorf("instruction %d: expected boxed key", pc)
+				}
+				expectedOutputs = []types.TypeRef{box, boolean}
+			case OpMapEntryIDs:
+				slot := operands.Outputs[0]
+				var out types.TypeRef
+				if slot&LocalOutput != 0 {
+					out = function.Locals[slot&^LocalOutput].Type
+				} else {
+					out = code.Types[slot]
+				}
+				view := types.View(table, out)
+				elem, _ := view.Elem()
+				if view.Shape() != types.Slice || elem != types.Builtin(types.PrimitiveUint64) {
+					return fmt.Errorf("instruction %d: expected entry identity slice", pc)
+				}
+			case OpMapReadEntry:
+				if input(1) != types.Builtin(types.PrimitiveUint64) {
+					return fmt.Errorf("instruction %d: expected entry identity", pc)
+				}
+				expectedOutputs = []types.TypeRef{box, box, boolean}
+			}
+		case OpReinterpret:
+			var dest types.PrimitiveKind
+			switch input(0) {
+			case types.Builtin(types.PrimitiveFloat32):
+				dest = types.PrimitiveUint32
+			case types.Builtin(types.PrimitiveFloat64):
+				dest = types.PrimitiveUint64
+			case types.Builtin(types.PrimitiveUint32):
+				dest = types.PrimitiveFloat32
+			case types.Builtin(types.PrimitiveUint64):
+				dest = types.PrimitiveFloat64
+			default:
+				return fmt.Errorf("instruction %d: invalid reinterpret source type", pc)
+			}
+			expectedOutputs = []types.TypeRef{types.Builtin(dest)}
+		case OpTimerArm, OpTimerDisarm, OpMutexLock, OpMutexTryLock, OpMutexUnlock:
+			signal := types.View(table, input(0))
+			if operation.Op == OpMutexLock || operation.Op == OpMutexTryLock || operation.Op == OpMutexUnlock {
+				if signal.Shape() != types.Pointer {
+					return fmt.Errorf("instruction %d: expected mutex address", pc)
+				}
+				elem, _ := signal.Elem()
+				signal = types.View(table, elem)
+			}
+			dir, elem, ok := signal.Waitable()
+			if !ok || dir != types.ChannelBoth || elem != types.Builtin(types.PrimitiveBool) {
+				return fmt.Errorf("instruction %d: expected bidirectional bool signal", pc)
+			}
+			if operation.Op == OpTimerArm {
+				if input(1) != types.Builtin(types.PrimitiveInt64) || input(2) != types.Builtin(types.PrimitiveInt64) {
+					return fmt.Errorf("instruction %d: timer durations must be Int64", pc)
+				}
+			}
+			if operation.Op == OpTimerDisarm || operation.Op == OpMutexTryLock {
+				expectedOutputs = []types.TypeRef{types.Builtin(types.PrimitiveBool)}
 			}
 		case OpStringRuneAt, OpStringNextRuneIndex:
 			if primitive, _ := types.View(table, input(0)).Primitive(); primitive != types.PrimitiveString {
@@ -504,4 +598,34 @@ func fieldPathResult(table *types.TypeTable, path FieldPathPayload) (types.TypeR
 		current = fields[index].Type
 	}
 	return current, nil
+}
+
+// These are the operand forms used by fixed runtime declarations. Only follow
+// the bounded expected shape when inspecting an untrusted artifact.
+func matchesPrimitiveOperand(table *types.TypeTable, t types.TypeRef, want string, input bool) bool {
+	if input && want == "Any" {
+		return true
+	}
+	if t.Kind == types.Named {
+		if input && want == "reflect.Type" && t.Named == (types.TypeKey{ModulePath: "reflect", DeclID: "runtimeType"}) {
+			return true
+		}
+		return t.Named.ModulePath+"."+string(t.Named.DeclID) == want
+	}
+	if inner, ok := strings.CutPrefix(want, "Slice<"); ok {
+		if t.Kind != types.Slice {
+			return false
+		}
+		node, ok := table.Node(t)
+		return ok && matchesPrimitiveOperand(table, node.Elem, strings.TrimSuffix(inner, ">"), false)
+	}
+	if want == "Array<8, Uint32>" {
+		node, ok := table.Node(t)
+		return t.Kind == types.Array && ok && node.Length == 8 && node.Elem == types.Builtin(types.PrimitiveUint32)
+	}
+	if strings.HasPrefix(want, "function(") {
+		fn, ok := types.View(table, t).Function()
+		return ok && !fn.Variadic && len(fn.Params) == 1 && len(fn.Results) == 1 && matchesPrimitiveOperand(table, fn.Params[0].Type, "Slice<reflect.Value>", false) && matchesPrimitiveOperand(table, fn.Results[0], "Slice<reflect.Value>", false)
+	}
+	return (t.Kind == types.Any || t.Kind == types.Primitive) && types.Format(t) == want
 }

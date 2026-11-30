@@ -19,98 +19,50 @@ func reflectTypeOf(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
 		return []vmValue{zeroReflectTypeValue()}, nil
 	}
 	info := reflectTypeInfoForValue(reflectRelationModule(ctx), value)
-	return []vmValue{reflectTypeValueFromVM(ctx.vm, info)}, nil
+	return []vmValue{reflectTypeRecord(ctx, info)}, nil
 }
 
-func reflectTypeDescriptor(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
-	if len(args) != 1 {
-		return nil, fmt.Errorf("reflect.type_descriptor expects 1 argument, got %d", len(args))
-	}
+func reflectTypeChild(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
+	ctx = reflectTypeContext(ctx, args[0])
 	info, err := reflectResolvedTypeInfo(ctx, args[0])
 	if err != nil {
-		return []vmValue{newVMValue("reflect.runtimeTypeData", nil), newVMValue("String", err.Error()), newVMValue("Bool", false)}, nil
+		return nil, err
 	}
-	return []vmValue{reflectTypeDescriptorValue(ctx, info), newVMValue("String", ""), newVMValue("Bool", true)}, nil
-}
-
-func reflectTypeKind(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
-	info, err := reflectResolvedTypeInfo(ctx, args[0])
+	edge, err := asInt64(args[1])
 	if err != nil {
-		return []vmValue{newVMValue("Uint", uint64(0)), newVMValue("String", err.Error()), newVMValue("Bool", false)}, nil
+		return nil, err
+	}
+	index, err := asInt64(args[2])
+	if err != nil {
+		return nil, err
 	}
 	module := reflectRelationModule(ctx)
-	if module == nil {
-		return nil, errors.New("reflect: Type requires module context")
-	}
-	kind := reflectKindCode(module.resolvedRuntimeType(info.Key).Underlying())
-	return []vmValue{newVMValue("Uint", uint64(kind)), newVMValue("String", ""), newVMValue("Bool", true)}, nil
-}
-
-func reflectTypeField(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
-	if len(args) != 2 {
-		return nil, fmt.Errorf("reflect.type_field expects 2 arguments, got %d", len(args))
-	}
-	index, err := asInt64(args[1])
-	if err != nil {
-		return []vmValue{newVMValue("reflect.StructField", nil), newVMValue("String", err.Error()), newVMValue("Bool", false)}, nil
-	}
-	info, err := reflectResolvedTypeInfo(ctx, args[0])
-	if err != nil {
-		return []vmValue{newVMValue("reflect.StructField", nil), newVMValue("String", err.Error()), newVMValue("Bool", false)}, nil
-	}
-	if info.Kind != "struct" {
-		message := "reflect: Field of non-struct type " + reflectTypeDisplay(info)
-		return []vmValue{newVMValue("reflect.StructField", nil), newVMValue("String", message), newVMValue("Bool", false)}, nil
-	}
-	if index < 0 || index >= int64(len(info.Fields)) {
-		message := "reflect: Field index out of bounds"
-		return []vmValue{newVMValue("reflect.StructField", nil), newVMValue("String", message), newVMValue("Bool", false)}, nil
-	}
-	field := reflectStructFieldValueAt(ctx, info.Fields[int(index)], int(index))
-	return []vmValue{field, newVMValue("String", ""), newVMValue("Bool", true)}, nil
-}
-
-// reflectTypeMeasure returns only immutable scalar metadata. It does not build
-// a guest descriptor or allocate the descriptor's parameter/result slices.
-func reflectTypeMeasure(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
-	info, err := reflectResolvedTypeInfo(ctx, args[0])
-	var result uint64
-	if err == nil {
-		property, ok := args[1].payload().(string)
-		if !ok {
-			return nil, errors.New("reflect.type_measure expects a string property")
+	parent := module.resolvedRuntimeType(info.Key).Underlying()
+	node, _ := parent.Node()
+	var child types.TypeRef
+	switch edge {
+	case 0:
+		child = node.Elem
+	case 1:
+		child = node.Key
+	case 2:
+		if sig := node.Signature; sig != nil && index >= 0 && index < int64(len(sig.Params)) {
+			child = sig.Params[index].Type
 		}
-		switch property {
-		case "fields":
-			result = uint64(len(info.Fields))
-		case "align":
-			result = uint64(info.Align)
-		case "field_align":
-			result = uint64(info.FieldAlign)
-		case "size":
-			result = info.Size
-		case "bits":
-			result = uint64(info.Bits)
-		case "length":
-			module := reflectRelationModule(ctx)
-			if module == nil {
-				err = errors.New("reflect: Type requires module context")
-			} else {
-				length, _, ok := module.resolvedRuntimeType(info.Key).Underlying().ArrayInfo()
-				if !ok {
-					err = errors.New("reflect: Len of non-array type")
-				} else {
-					result = length
-				}
-			}
-		default:
-			err = errors.New("reflect: unknown type measurement")
+	case 4:
+		if index >= 0 && index < int64(len(info.Fields)) {
+			field := info.Fields[index]
+			return []vmValue{reflectTypeValueForRuntimeType(ctx, module, field.RuntimeType)}, nil
+		}
+	case 3:
+		if sig := node.Signature; sig != nil && index >= 0 && index < int64(len(sig.Results)) {
+			child = sig.Results[index]
 		}
 	}
-	if err != nil {
-		return []vmValue{newVMValue("Uint64", uint64(0)), newVMValue("String", err.Error()), newVMValue("Bool", false)}, nil
+	if !child.Valid() {
+		return nil, errors.New("reflect: invalid type child")
 	}
-	return []vmValue{newVMValue("Uint64", result), newVMValue("String", ""), newVMValue("Bool", true)}, nil
+	return []vmValue{reflectTypeValueForRuntimeType(ctx, module, vmType{Ref: child, Table: parent.Table})}, nil
 }
 
 func reflectTypeMethod(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
@@ -121,6 +73,7 @@ func reflectTypeMethod(ctx intrinsicContext, args []vmValue) ([]vmValue, error) 
 	if err != nil {
 		return []vmValue{newVMValue("reflect.Method", nil), newVMValue("String", err.Error()), newVMValue("Bool", false)}, nil
 	}
+	ctx = reflectTypeContext(ctx, args[0])
 	info, err := reflectResolvedTypeInfo(ctx, args[0])
 	if err != nil {
 		return []vmValue{newVMValue("reflect.Method", nil), newVMValue("String", err.Error()), newVMValue("Bool", false)}, nil
@@ -136,6 +89,23 @@ func reflectTypeMethod(ctx intrinsicContext, args []vmValue) ([]vmValue, error) 
 	return []vmValue{method, newVMValue("String", ""), newVMValue("Bool", true)}, nil
 }
 
+// A live callable supplies the revision anchor through the normal managed
+// function lane, including when the type record is copied inline.
+func reflectTypeContext(ctx intrinsicContext, value vmValue) intrinsicContext {
+	if inner, ok := value.payload().(vmValue); ok {
+		value = inner
+	}
+	if owner, ok := structValueField(value.payload(), "owner"); ok {
+		if inner, ok := owner.payload().(vmValue); ok {
+			owner = inner
+		}
+		if ref, ok := owner.payload().(functionRef); ok && ref.exact != nil {
+			ctx.module = ref.exact
+		}
+	}
+	return ctx
+}
+
 func reflectResolvedTypeInfo(ctx intrinsicContext, value vmValue) (TypeInfo, error) {
 	key, err := reflectTypeKeyFromValue(value)
 	if err != nil {
@@ -143,6 +113,19 @@ func reflectResolvedTypeInfo(ctx intrinsicContext, value vmValue) (TypeInfo, err
 	}
 	if ctx.vm == nil {
 		return TypeInfo{}, errors.New("reflect: Type requires VM context")
+	}
+	module := reflectTypeContext(ctx, value).module
+	if module != nil {
+		if target, name, ok := module.qualifiedTypeModule(key); ok {
+			if info, ok := target.findType(name); ok {
+				return info, nil
+			}
+		}
+		if _, ok := module.resolvedRuntimeType(key).PointerElem(); ok {
+			if info := reflectTypeInfoForTypeText(module, key); len(info.Methods) != 0 {
+				return info, nil
+			}
+		}
 	}
 	if info, ok := ctx.vm.reflectTypes.load(key); ok {
 		return info, nil

@@ -70,14 +70,23 @@ const (
 	OpInitModule
 	OpLoadExport
 	OpSpawn
-	OpCallFFI
-	OpCallIntrinsic
+	OpCallImport
+	OpCollectionSize
 	OpCompareBranch
 	OpGetPath
 	OpIndexConvert
 	OpLenCompareBranch
 	OpMinMax
 	OpUpdateCompareBranch
+	OpReinterpret
+	OpTimerArm
+	OpTimerDisarm
+	OpMutexLock
+	OpMutexTryLock
+	OpMutexUnlock
+	OpMapLookupDynamic
+	OpMapEntryIDs
+	OpMapReadEntry
 )
 
 func IsKnownOpcode(op Opcode) bool { return op > OpInvalid && int(op) <= len(opcodeSpecs) }

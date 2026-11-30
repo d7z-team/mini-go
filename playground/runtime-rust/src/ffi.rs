@@ -146,6 +146,15 @@ impl Drop for Cancelled {
     }
 }
 
+pub struct Invocation {
+    pub import: crate::contract_generated::CallImportPayload,
+    pub lease: u64,
+    pub epoch: u64,
+    pub object: u64,
+    pub timeout_nanos: i64,
+    pub payload: Vec<u8>,
+}
+
 pub struct Request {
     pub route: String,
     pub payload: Vec<u8>,
@@ -225,6 +234,19 @@ pub trait Session: Send + Sync {
         request: Request,
         completion: Completion,
     ) -> Result<Box<dyn Call>, RuntimeError>;
+    /// Starts a contract-bound call. An unavailable adapter has acquired no resources.
+    fn start_import(
+        &self,
+        _cancellation: Cancellation,
+        _invocation: Invocation,
+        _completion: Completion,
+    ) -> Result<Box<dyn Call>, RuntimeError> {
+        Err(RuntimeError::new(
+            "route_unavailable",
+            "ffi",
+            "host import unavailable",
+        ))
+    }
     /// Cancels session-owned work and waits for its cleanup. Implementations
     /// continue cleanup if the caller stops waiting.
     fn shutdown(&self, wait: Cancellation) -> Result<(), RuntimeError>;
@@ -346,6 +368,16 @@ impl Completion {
                 }
             }
         }
+        self.deliver(reply);
+    }
+
+    // Entropy reserves the full output capacity before starting the worker.
+    pub(crate) fn complete_entropy(self, bytes: Vec<u8>, error: Option<RuntimeError>) {
+        debug_assert!(bytes.len() <= self.0.max_result_bytes);
+        self.deliver(Reply::new(bytes, error, None));
+    }
+
+    fn deliver(self, reply: Reply) {
         let mut delivery = self.0.delivery.lock().unwrap();
         if !delivery.active {
             drop(delivery);

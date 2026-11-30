@@ -29,6 +29,10 @@ func TestFFICallStatusAndSettlement(t *testing.T) {
 		{name: "ordinary failure", status: 2, bridge: ffi.CallFunc(func(context.Context, ffi.Request, ffi.Completion) (ffi.Call, error) {
 			return nil, errors.New("permission denied")
 		})},
+		{name: "established call cannot be retried", status: 2, bridge: ffi.CallFunc(func(_ context.Context, _ ffi.Request, done ffi.Completion) (ffi.Call, error) {
+			done(ffi.Result{Err: ffi.ErrRouteUnavailable})
+			return nil, nil
+		})},
 		{name: "completed", bridge: ffi.CallFunc(func(_ context.Context, _ ffi.Request, done ffi.Completion) (ffi.Call, error) {
 			done(ffi.Result{Payload: []byte("ok")})
 			return nil, nil
@@ -356,7 +360,7 @@ func TestStartFFICallRejectsOversizedRequest(t *testing.T) {
 		1: {id: 1, done: make(chan struct{}), budget: &executionBudget{}},
 	}}
 	machine.machine = scheduler
-	if _, err := machine.startFFICall(machine.machine.scope(1), "example", []byte("large")); err == nil {
+	if _, err := machine.startFFICall(machine.machine.scope(1), "example", []byte("large"), nil); err == nil {
 		t.Fatal("oversized FFI request was accepted")
 	}
 	if machine.pendingEvents.Load() != 0 || len(machine.ffiCalls) != 0 {
@@ -368,7 +372,7 @@ func TestBackgroundFFICallOutlivesInvocationAndReleasesWithScope(t *testing.T) {
 	artifact := lifecycleArtifact(testMicroCode([]string{"String", "Slice<Uint8>", "Slice<Uint8>", "String", "Int", "Int", "Bool"}, []ir.Instruction{
 		{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "const.route"}},
 		{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "const.payload"}},
-		{Op: ir.OpCallFFI, Payload: ir.CallFFIPayload{ArgCount: 2, ResultCount: 3}},
+		{Op: ir.OpCallImport, Payload: ir.CallImportPayload{Name: "host.call_bytes_v1", Signature: "function(String, Slice<Uint8>) tuple(Slice<Uint8>, String, Int)"}},
 		{Op: ir.OpZero, Payload: testTypePayload("Int")},
 		{Op: ir.OpBinary, Payload: ir.OperatorPayload{Operator: "=="}},
 		{Op: ir.OpStoreGlobal, Payload: ir.GlobalPayload{Global: "global.completed"}},

@@ -1,7 +1,10 @@
 // Package types defines the language-neutral canonical type algebra.
 package types
 
-import "sync"
+import (
+	"strings"
+	"sync"
+)
 
 type Kind uint8
 
@@ -123,6 +126,21 @@ type Field struct {
 	Embedded bool    `json:"embedded,omitempty"`
 }
 
+// FieldDirectory encodes each field as an embedding flag, its UTF-8 name and a NUL terminator.
+func FieldDirectory(fields []Field) string {
+	var b strings.Builder
+	for _, field := range fields {
+		if field.Embedded {
+			b.WriteByte(1)
+		} else {
+			b.WriteByte(0)
+		}
+		b.WriteString(field.Name)
+		b.WriteByte(0)
+	}
+	return b.String()
+}
+
 type Method struct {
 	Name       string            `json:"name"`
 	Receiver   TypeRef           `json:"receiver"`
@@ -138,27 +156,29 @@ type TypeTerm struct {
 }
 
 type TypeNode struct {
-	ID          TypeID             `json:"id"`
-	Kind        Kind               `json:"kind"`
-	Name        string             `json:"name,omitempty"`
-	Primitive   PrimitiveKind      `json:"primitive,omitempty"`
-	Identity    TypeKey            `json:"identity,omitempty"`
-	Alias       bool               `json:"alias,omitempty"`
-	AliasTarget TypeRef            `json:"alias_target,omitempty"`
-	Underlying  TypeRef            `json:"underlying,omitempty"`
-	Elem        TypeRef            `json:"elem,omitempty"`
-	Key         TypeRef            `json:"key,omitempty"`
-	Length      int64              `json:"length,omitempty"`
-	Direction   ChannelDir         `json:"direction,omitempty"`
-	Signature   *FunctionSignature `json:"signature,omitempty"`
-	Tuple       []TypeRef          `json:"tuple,omitempty"`
-	Fields      []Field            `json:"fields,omitempty"`
-	Methods     []Method           `json:"methods,omitempty"`
-	Terms       []TypeTerm         `json:"terms,omitempty"`
-	TypeSet     bool               `json:"type_set,omitempty"`
-	Constraint  TypeRef            `json:"constraint,omitempty"`
-	Base        TypeRef            `json:"base,omitempty"`
-	TypeArgs    []TypeRef          `json:"type_args,omitempty"`
+	ID             TypeID             `json:"id"`
+	Kind           Kind               `json:"kind"`
+	Name           string             `json:"name,omitempty"`
+	Primitive      PrimitiveKind      `json:"primitive,omitempty"`
+	Identity       TypeKey            `json:"identity,omitempty"`
+	Alias          bool               `json:"alias,omitempty"`
+	AliasTarget    TypeRef            `json:"alias_target,omitempty"`
+	Underlying     TypeRef            `json:"underlying,omitempty"`
+	Elem           TypeRef            `json:"elem,omitempty"`
+	Key            TypeRef            `json:"key,omitempty"`
+	Length         int64              `json:"length,omitempty"`
+	Direction      ChannelDir         `json:"direction,omitempty"`
+	Signature      *FunctionSignature `json:"signature,omitempty"`
+	Tuple          []TypeRef          `json:"tuple,omitempty"`
+	FieldDirectory string             `json:"field_directory,omitempty"`
+	FieldRecords   string             `json:"field_records,omitempty"`
+	Fields         []Field            `json:"fields,omitempty"`
+	Methods        []Method           `json:"methods,omitempty"`
+	Terms          []TypeTerm         `json:"terms,omitempty"`
+	TypeSet        bool               `json:"type_set,omitempty"`
+	Constraint     TypeRef            `json:"constraint,omitempty"`
+	Base           TypeRef            `json:"base,omitempty"`
+	TypeArgs       []TypeRef          `json:"type_args,omitempty"`
 }
 
 // UnknownArrayLength is a compiler-only recovery value. Runtime artifacts

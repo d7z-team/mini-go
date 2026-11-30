@@ -93,6 +93,11 @@ func (m *moduleInstance) mapKeyWire(value vmValue, seen map[string]struct{}) (ma
 		return mapKeyWire{}, newGuestPanic(fmt.Errorf("unsupported map key type %s", value.Type))
 	}
 	wire := mapKeyWire{Type: m.runtimeTypeIdentity(value.Type)}
+	if value.Type.Ref.Named == reflectRuntimeTypeIdentity {
+		key, err := reflectTypeKeyFromValue(value)
+		wire.String = &key
+		return wire, err
+	}
 	if m.isReferenceComparableType(value.Type) {
 		identity, err := referenceComparableMapKeyIdentity(value.payload())
 		if err != nil {

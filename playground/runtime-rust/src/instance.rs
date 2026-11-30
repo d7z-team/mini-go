@@ -181,6 +181,7 @@ pub struct Instance {
     resuming_task: Option<scheduler::Task>,
     select_state: u64,
     ffi_session: Option<Box<dyn Session>>,
+    entropy_worker: Option<crate::environment::EntropyWorker>,
     ffi_calls: PendingCalls,
     wake: Arc<Wake>,
     lifetime: Cancellation,
@@ -313,6 +314,7 @@ impl Instance {
             resuming_task: None,
             select_state: 0,
             ffi_session: None,
+            entropy_worker: None,
             ffi_calls: PendingCalls::new(
                 limits.max_pending_events,
                 limits.max_ffi_bytes,
@@ -1410,7 +1412,7 @@ impl Instance {
             }
             if let Some(scheduler::Blocked::Mutex(handle)) = task.blocked {
                 self.cancel_mutex_wait(handle, task.id)?;
-            } else if let Some(scheduler::Blocked::Ffi(id)) = task.blocked {
+            } else if let Some(scheduler::Blocked::Ffi(id, _)) = task.blocked {
                 self.ffi_calls.cancel(id);
             }
         }
@@ -1469,7 +1471,11 @@ impl Instance {
         self.revision_anchors.clear();
         self.scope_steps.clear();
         let session = self.ffi_session.take();
+        let entropy = self.entropy_worker.take();
         self.cleanup = Some(Box::pin(async move {
+            if let Some(worker) = entropy {
+                worker.shutdown().await;
+            }
             match session {
                 Some(session) => session.shutdown_async().await,
                 None => Ok(()),
@@ -1533,7 +1539,7 @@ impl Instance {
             .chain(&self.runnable)
             .chain(self.blocked.iter())
         {
-            if let Some(scheduler::Blocked::Ffi(id)) = task.blocked {
+            if let Some(scheduler::Blocked::Ffi(id, _)) = task.blocked {
                 self.ffi_calls.cancel(id);
             }
         }
@@ -2775,6 +2781,142 @@ impl Instance {
                         values,
                     )?);
                 }
+                CollectionSize => {
+                    let capacity = matches!(self.running.pop()?.data, Data::Bool(true));
+                    let mut value = self.running.pop()?;
+                    while let Data::Interface(inner) = value.data {
+                        value = Arc::unwrap_or_clone(inner);
+                    }
+                    let kind = self.types.node(&value.typ)?.map(|(_, node)| node.kind);
+                    if kind != Some(wire::Waitable) && (capacity || kind != Some(wire::Map)) {
+                        return Err(RuntimeError::new(
+                            "panic",
+                            "collection_size",
+                            "expected map length or channel size",
+                        ));
+                    }
+                    result = Some(Value::int(self.container_length(value, capacity)?));
+                }
+                MapLookupDynamic | MapEntryIds | MapReadEntry => {
+                    let op = &function.code[self.running.frames.last().unwrap().pc - 1];
+                    let arg = if matches!(op, MapLookupDynamic | MapReadEntry) {
+                        Some(self.running.pop()?)
+                    } else {
+                        None
+                    };
+                    let mut object = self.running.pop()?;
+                    while let Data::Interface(inner) = object.data {
+                        object = Arc::unwrap_or_clone(inner);
+                    }
+                    if !self
+                        .types
+                        .node(&object.typ)?
+                        .is_some_and(|(_, n)| n.kind == wire::Map)
+                    {
+                        return Err(RuntimeError::new("panic", op.opcode(), "expected map"));
+                    }
+                    match op {
+                        MapEntryIds => {
+                            let uint64 = TypeIdentity::Primitive(wire::PrimitiveUint64);
+                            let ids = self
+                                .map_entry_ids(&object)?
+                                .into_iter()
+                                .map(|u| Value {
+                                    typ: uint64.clone(),
+                                    data: Data::Unsigned(u),
+                                })
+                                .collect::<Vec<_>>();
+                            result = Some(self.make_slice(
+                                TypeIdentity::Slice(Arc::new(uint64)),
+                                ids.len(),
+                                ids.len(),
+                                ids,
+                            )?);
+                        }
+                        MapReadEntry => {
+                            let Data::Unsigned(id) = arg.unwrap().data else {
+                                return Err(RuntimeError::new(
+                                    "type_error",
+                                    "map",
+                                    "expected entry identity",
+                                ));
+                            };
+                            let entry = self.read_map_entry(&object, id)?;
+                            let found = entry.is_some();
+                            let nil = Value {
+                                typ: TypeIdentity::Any,
+                                data: Data::Nil,
+                            };
+                            let (key, value) = entry.unwrap_or((nil.clone(), nil));
+                            let k = self.coerce(key, &TypeIdentity::Any)?;
+                            let v = self.coerce(value, &TypeIdentity::Any)?;
+                            self.extend_results(vec![k, v, Value::boolean(found)])?;
+                        }
+                        _ => {
+                            let mut key = arg.unwrap();
+                            while let Data::Interface(inner) = key.data {
+                                key = Arc::unwrap_or_clone(inner);
+                            }
+                            let (value, found) = self.index_value(&object, &key)?;
+                            let value = self.coerce(value, &TypeIdentity::Any)?;
+                            self.extend_results(vec![value, Value::boolean(found)])?;
+                        }
+                    }
+                }
+                Reinterpret => {
+                    let value = self.running.pop()?;
+                    let (typ, data) = match (value.typ, value.data) {
+                        (TypeIdentity::Primitive(wire::PrimitiveFloat32), Data::Float(f)) => (
+                            wire::PrimitiveUint32,
+                            Data::Unsigned(u64::from((f as f32).to_bits())),
+                        ),
+                        (TypeIdentity::Primitive(wire::PrimitiveFloat64), Data::Float(f)) => {
+                            (wire::PrimitiveUint64, Data::Unsigned(f.to_bits()))
+                        }
+                        (TypeIdentity::Primitive(wire::PrimitiveUint32), Data::Unsigned(u)) => (
+                            wire::PrimitiveFloat32,
+                            Data::Float(f64::from(f32::from_bits(u as u32))),
+                        ),
+                        (TypeIdentity::Primitive(wire::PrimitiveUint64), Data::Unsigned(u)) => {
+                            (wire::PrimitiveFloat64, Data::Float(f64::from_bits(u)))
+                        }
+                        _ => {
+                            return Err(RuntimeError::new(
+                                "type_error",
+                                "reinterpret",
+                                "invalid reinterpret source",
+                            ));
+                        }
+                    };
+                    result = Some(Value {
+                        typ: TypeIdentity::Primitive(typ),
+                        data,
+                    });
+                }
+                MutexLock | MutexTryLock | MutexUnlock => {
+                    let pointer = self.running.pop()?;
+                    self.execute_mutex(
+                        function.code[self.running.frames.last().unwrap().pc - 1].opcode(),
+                        &pointer,
+                    )?;
+                }
+                TimerArm => {
+                    let period = self.running.pop()?.integer()?;
+                    let delay = self.running.pop()?.integer()?.max(0) as u64;
+                    let channel = self.running.pop()?;
+                    self.arm_timer(channel, delay, period)?;
+                }
+                TimerDisarm => {
+                    let channel = self.running.pop()?;
+                    let handle = Self::resource_handle(&channel)?;
+                    let previous = self.timers.remove(handle);
+                    if let Some(timer) = &previous {
+                        self.scope_work.entry(timer.scope).or_default().timers -= 1;
+                        self.changed_scopes.insert(timer.scope);
+                        self.close_channel(&channel)?;
+                    }
+                    result = Some(Value::boolean(previous.is_some()));
+                }
                 StringRuneAt | StringNextRuneIndex => {
                     let next_index = matches!(
                         function.code[self.running.frames.last().unwrap().pc - 1],
@@ -2858,15 +3000,13 @@ impl Instance {
                     let typ = function.operand_types[pc].as_ref().unwrap().clone();
                     result = Some(self.convert_value(value, typ)?);
                 }
-                instruction @ (CallFfi(_) | Spawn(_) | MakeWaitable(_) | Select(_)
+                instruction @ (CallImport(_) | Spawn(_) | MakeWaitable(_) | Select(_)
                 | WaitableSend | WaitableRecv | WaitableRecvOk | WaitableTryRecv
                 | WaitableTrySend | WaitableCanRecv | WaitableCanSend
                 | WaitableClose) => {
                     self.execute_wait(instruction.clone(), module)?;
                 }
-                CallIntrinsic(_) | Unary(_) | Binary(_) | Const(_) | LoadLocal(_)
-                | StoreLocal(_) | LoadUpvalue(_) | StoreUpvalue(_) | LoadGlobal(_)
-                | StoreGlobal(_) | Jump(_) | JumpIf(_) | Label(_) => {
+                _ => {
                     unreachable!("indexed operation")
                 }
             },

@@ -3,7 +3,6 @@ package runtime
 import (
 	"context"
 	"errors"
-	"strings"
 	"sync"
 	"sync/atomic"
 )
@@ -217,16 +216,12 @@ func instructionNeedsControlLock(inst *preparedInstruction) bool {
 		return false
 	}
 	switch inst.op {
-	case preparedWaitableTryRecv, preparedWaitableCanRecv, preparedWaitableTrySend,
+	case preparedTimerArm, preparedTimerDisarm, preparedMutexLock, preparedMutexTryLock, preparedMutexUnlock,
+		preparedWaitableTryRecv, preparedWaitableCanRecv, preparedWaitableTrySend,
 		preparedWaitableCanSend, preparedWaitableClose:
 		return true
 	case preparedCallIntrinsic:
-		if inst.callIntrinsic == nil {
-			return false
-		}
-		id := string(inst.callIntrinsic.ID)
-		return strings.HasPrefix(id, "sync.") || strings.HasPrefix(id, "reflect.") ||
-			id == "time.timer_start" || id == "time.timer_stop"
+		return inst.primitive != nil && inst.primitive.Operation != ""
 	default:
 		return false
 	}

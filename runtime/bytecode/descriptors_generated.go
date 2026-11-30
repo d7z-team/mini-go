@@ -29,8 +29,7 @@ type DescriptorTables struct {
 	Closure             []ClosurePayload             `json:"closure,omitempty"`
 	Return              []ReturnPayload              `json:"return,omitempty"`
 	Defer               []DeferPayload               `json:"defer,omitempty"`
-	CallFFI             []CallFFIPayload             `json:"callffi,omitempty"`
-	CallIntrinsic       []CallIntrinsicPayload       `json:"callintrinsic,omitempty"`
+	CallImport          []CallImportPayload          `json:"callimport,omitempty"`
 	TypeDispatch        []TypeDispatchPayload        `json:"typedispatch,omitempty"`
 	CompareBranch       []CompareBranchPayload       `json:"comparebranch,omitempty"`
 	UpdateCompareBranch []UpdateCompareBranchPayload `json:"updatecomparebranch,omitempty"`
@@ -216,19 +215,12 @@ func (t *DescriptorTables) Append(value Payload) (uint32, error) {
 		index := uint32(len(t.Defer))
 		t.Defer = append(t.Defer, v)
 		return index, nil
-	case CallFFIPayload:
-		if uint64(len(t.CallFFI)) >= 1<<32 {
+	case CallImportPayload:
+		if uint64(len(t.CallImport)) >= 1<<32 {
 			return 0, fmt.Errorf("descriptor table exceeds uint32")
 		}
-		index := uint32(len(t.CallFFI))
-		t.CallFFI = append(t.CallFFI, v)
-		return index, nil
-	case CallIntrinsicPayload:
-		if uint64(len(t.CallIntrinsic)) >= 1<<32 {
-			return 0, fmt.Errorf("descriptor table exceeds uint32")
-		}
-		index := uint32(len(t.CallIntrinsic))
-		t.CallIntrinsic = append(t.CallIntrinsic, v)
+		index := uint32(len(t.CallImport))
+		t.CallImport = append(t.CallImport, v)
 		return index, nil
 	case TypeDispatchPayload:
 		if uint64(len(t.TypeDispatch)) >= 1<<32 {
@@ -524,12 +516,12 @@ func (t *DescriptorTables) Payload(op Opcode, index uint32) (Payload, error) {
 			return t.Call[index], nil
 		}
 	case Opcode(66):
-		if uint64(index) < uint64(len(t.CallFFI)) {
-			return t.CallFFI[index], nil
+		if uint64(index) < uint64(len(t.CallImport)) {
+			return t.CallImport[index], nil
 		}
 	case Opcode(67):
-		if uint64(index) < uint64(len(t.CallIntrinsic)) {
-			return t.CallIntrinsic[index], nil
+		if index == 0 {
+			return nil, nil
 		}
 	case Opcode(68):
 		if uint64(index) < uint64(len(t.CompareBranch)) {
@@ -554,6 +546,246 @@ func (t *DescriptorTables) Payload(op Opcode, index uint32) (Payload, error) {
 	case Opcode(73):
 		if uint64(index) < uint64(len(t.UpdateCompareBranch)) {
 			return t.UpdateCompareBranch[index], nil
+		}
+	case Opcode(74):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(75):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(76):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(77):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(78):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(79):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(80):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(81):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(82):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(83):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(84):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(85):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(86):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(87):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(88):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(89):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(90):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(91):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(92):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(93):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(94):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(95):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(96):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(97):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(98):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(99):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(100):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(101):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(102):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(103):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(104):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(105):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(106):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(107):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(108):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(109):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(110):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(111):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(112):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(113):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(114):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(115):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(116):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(117):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(118):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(119):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(120):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(121):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(122):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(123):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(124):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(125):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(126):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(127):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(128):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(129):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(130):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(131):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(132):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(133):
+		if index == 0 {
+			return nil, nil
 		}
 	}
 	return nil, fmt.Errorf("invalid descriptor %d for opcode %s", index, op)
@@ -710,16 +942,10 @@ func (t *DescriptorTables) Clone() DescriptorTables {
 			out.Defer[i] = clonePayload(v).(DeferPayload)
 		}
 	}
-	if t.CallFFI != nil {
-		out.CallFFI = make([]CallFFIPayload, len(t.CallFFI))
-		for i, v := range t.CallFFI {
-			out.CallFFI[i] = clonePayload(v).(CallFFIPayload)
-		}
-	}
-	if t.CallIntrinsic != nil {
-		out.CallIntrinsic = make([]CallIntrinsicPayload, len(t.CallIntrinsic))
-		for i, v := range t.CallIntrinsic {
-			out.CallIntrinsic[i] = clonePayload(v).(CallIntrinsicPayload)
+	if t.CallImport != nil {
+		out.CallImport = make([]CallImportPayload, len(t.CallImport))
+		for i, v := range t.CallImport {
+			out.CallImport[i] = clonePayload(v).(CallImportPayload)
 		}
 	}
 	if t.TypeDispatch != nil {
@@ -825,10 +1051,7 @@ func (t *DescriptorTables) Bytes() int {
 	for _, v := range t.Defer {
 		total += v.descriptorBytes()
 	}
-	for _, v := range t.CallFFI {
-		total += v.descriptorBytes()
-	}
-	for _, v := range t.CallIntrinsic {
+	for _, v := range t.CallImport {
 		total += v.descriptorBytes()
 	}
 	for _, v := range t.TypeDispatch {

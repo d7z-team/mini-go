@@ -21,7 +21,8 @@ runtime 数据的 owner 分工如下：
 | --- | --- |
 | `source/`、`execution_expected.json` | 手写源码与语义预期；Go、Rust、TypeScript 消费 |
 | `memory_*.json`、`storage_cost.json`、`step_limits.json` | 手写执行和存储契约；各后端按契约验证 |
-| `execution.json.gz`、`state.json`、`stdlib.json.gz` | Go 工具根据源码和预期生成的执行镜像 |
+| `execution.json.gz`、`stdlib.json.gz` | Go 工具根据源码和预期生成的执行镜像 |
+| `state.json` | Go 运行时执行最小字节码后记录的状态和内存观察值，供 Rust 与 TypeScript 对照 |
 | `wire.json` | Go canonical bytecode model 生成，Rust 和 TypeScript 独立验证 |
 
 RPC 目录中的 `schema/`、`source/`、`wire/` 和 `scenarios/` 是协议事实源；`generated/` 与 `images/` 是由

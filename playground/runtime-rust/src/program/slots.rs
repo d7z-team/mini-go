@@ -172,6 +172,48 @@ pub(super) fn verify_types(
                 _ => &constants[operand.index as usize],
             }
         };
+        let abi = match instruction {
+            Instruction::CallImport(p) if !p.route.is_empty() => Some((
+                &["Uint64", "Uint64", "Uint64", "Int64", "Slice<Uint8>"][..],
+                &["Slice<Uint8>", "String", "Int"][..],
+            )),
+            Instruction::CallImport(p) => {
+                wire::Intrinsic::host_import(&p.name, &p.signature).map(|d| d.operand_types())
+            }
+            op => op.dynamic_operation().map(|d| d.operand_types()),
+        };
+        if let Some((params, results)) = abi {
+            for (expected, typ, is_input) in params
+                .iter()
+                .enumerate()
+                .map(|(i, p)| (*p, input(i), true))
+                .chain(results.iter().zip(operands.outputs).map(|(p, t)| {
+                    (
+                        *p,
+                        if t & LOCAL_OUTPUT != 0 {
+                            &function.local_types[(t & !LOCAL_OUTPUT) as usize]
+                        } else {
+                            &function.slot_types[*t as usize]
+                        },
+                        false,
+                    )
+                }))
+            {
+                if is_input && expected == "Any" {
+                    continue;
+                }
+                let actual = registry.canonical_text(typ, 8, 512)?;
+                if actual.replace(' ', "") != expected.replace(' ', "")
+                    && !(is_input && expected == "reflect.Type" && actual == "reflect.runtimeType")
+                {
+                    return Err(RuntimeError::new(
+                        "invalid_operand",
+                        path,
+                        format!("{} expects {expected}, got {actual}", instruction.opcode()),
+                    ));
+                }
+            }
+        }
         let resolve = |typ: &wire::TypeRef| registry.resolve(&function.module, typ);
         let mut inputs: Option<Vec<TypeIdentity>> = None;
         let mut outputs: Option<Vec<TypeIdentity>> = None;
@@ -519,6 +561,106 @@ pub(super) fn verify_types(
                         | WaitableCanSend
                 ) {
                     outputs.get_or_insert_with(Vec::new).push(boolean.clone());
+                }
+            }
+            CollectionSize => {
+                if *input(0) != TypeIdentity::Any || *input(1) != boolean {
+                    return Err(RuntimeError::new(
+                        "invalid_operand",
+                        path,
+                        "expected boxed collection and capacity flag",
+                    ));
+                }
+                outputs = Some(vec![TypeIdentity::Primitive(wire::PrimitiveInt)]);
+            }
+            MapLookupDynamic | MapEntryIds | MapReadEntry => {
+                if *input(0) != TypeIdentity::Any {
+                    return Err(RuntimeError::new(
+                        "invalid_operand",
+                        path,
+                        "expected boxed map",
+                    ));
+                }
+                let uint64 = TypeIdentity::Primitive(wire::PrimitiveUint64);
+                match instruction {
+                    MapLookupDynamic => {
+                        if *input(1) != TypeIdentity::Any {
+                            return Err(RuntimeError::new(
+                                "invalid_operand",
+                                path,
+                                "expected boxed map key",
+                            ));
+                        }
+                        outputs = Some(vec![TypeIdentity::Any, boolean.clone()]);
+                    }
+                    MapReadEntry => {
+                        if *input(1) != uint64 {
+                            return Err(RuntimeError::new(
+                                "invalid_operand",
+                                path,
+                                "expected entry identity",
+                            ));
+                        }
+                        outputs = Some(vec![TypeIdentity::Any, TypeIdentity::Any, boolean.clone()]);
+                    }
+                    _ => outputs = Some(vec![TypeIdentity::Slice(uint64.into())]),
+                }
+            }
+            Reinterpret => {
+                let result = match input(0) {
+                    TypeIdentity::Primitive(wire::PrimitiveFloat32) => wire::PrimitiveUint32,
+                    TypeIdentity::Primitive(wire::PrimitiveFloat64) => wire::PrimitiveUint64,
+                    TypeIdentity::Primitive(wire::PrimitiveUint32) => wire::PrimitiveFloat32,
+                    TypeIdentity::Primitive(wire::PrimitiveUint64) => wire::PrimitiveFloat64,
+                    _ => {
+                        return Err(RuntimeError::new(
+                            "invalid_operand",
+                            path,
+                            "invalid reinterpret source",
+                        ));
+                    }
+                };
+                outputs = Some(vec![TypeIdentity::Primitive(result)]);
+            }
+            TimerArm | TimerDisarm | MutexLock | MutexTryLock | MutexUnlock => {
+                let mut signal = registry.underlying(input(0))?;
+                if matches!(instruction, MutexLock | MutexTryLock | MutexUnlock) {
+                    let Some(elem) = registry.pointer_element(&signal)? else {
+                        return Err(RuntimeError::new(
+                            "invalid_operand",
+                            path,
+                            "expected mutex address",
+                        ));
+                    };
+                    signal = registry.underlying(&elem)?;
+                }
+                let valid = if let Some((module, node)) = registry.node(&signal)? {
+                    node.kind == wire::Waitable
+                        && node.direction == wire::ChannelBoth
+                        && registry.resolve(module, &node.elem)? == boolean
+                } else {
+                    false
+                };
+                if !valid {
+                    return Err(RuntimeError::new(
+                        "invalid_operand",
+                        path,
+                        "expected bidirectional bool signal",
+                    ));
+                }
+                if matches!(instruction, TimerArm)
+                    && [1, 2]
+                        .iter()
+                        .any(|i| input(*i) != &TypeIdentity::Primitive(wire::PrimitiveInt64))
+                {
+                    return Err(RuntimeError::new(
+                        "invalid_operand",
+                        path,
+                        "timer durations must be Int64",
+                    ));
+                }
+                if matches!(instruction, TimerDisarm | MutexTryLock) {
+                    outputs = Some(vec![boolean.clone()]);
                 }
             }
             StringRuneAt | StringNextRuneIndex => {

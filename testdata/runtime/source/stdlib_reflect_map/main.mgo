@@ -1,3 +1,48 @@
 package main
+
 import "reflect"
-func Main() int { typ := reflect.MapOf(reflect.TypeOf(""), reflect.TypeOf(int(0))); m := reflect.MakeMap(typ); m.SetMapIndex(reflect.ValueOf("answer"), reflect.ValueOf(42)); m.SetMapIndex(reflect.ValueOf("remove"), reflect.ValueOf(1)); m.SetMapIndex(reflect.ValueOf("remove"), reflect.Value{}); if m.Len() != 1 || typ != reflect.TypeOf(map[string]int{}) { return -1 }; return int(m.MapIndex(reflect.ValueOf("answer")).Int()) }
+
+func Main() int {
+	typ := reflect.MapOf(reflect.TypeOf(""), reflect.TypeOf(0))
+	m := reflect.MakeMap(typ)
+	m.SetMapIndex(reflect.ValueOf("answer"), reflect.ValueOf(42))
+	m.SetMapIndex(reflect.ValueOf("remove"), reflect.ValueOf(1))
+	m.SetMapIndex(reflect.ValueOf("remove"), reflect.Value{})
+	if m.Len() != 1 || typ != reflect.TypeOf(map[string]int{}) {
+		return -1
+	}
+
+	live := map[int]int{1: 1, 2: 2, 3: 3}
+	v := reflect.ValueOf(live)
+	live[4] = 4
+	if v.Len() != 4 || v.MapIndex(reflect.ValueOf(4)).Int() != 4 {
+		return -2
+	}
+	it := v.MapRange()
+	if !it.Next() {
+		return -3
+	}
+	first := int(it.Key().Int())
+	// The iterator has taken its entry identities. Update one of the remaining
+	// entries, delete the others, then reuse their slots.
+	keep := 1
+	if first == keep {
+		keep = 2
+	}
+	for k := 1; k <= 4; k++ {
+		if k != first && k != keep {
+			delete(live, k)
+		}
+	}
+	live[keep] = 99
+	live[5] = 100
+	if !it.Next() || it.Key().Int() != int64(keep) || it.Value().Int() != 99 || it.Next() {
+		return -4
+	}
+	var box map[string]any = map[string]any{"nil": nil}
+	element := reflect.ValueOf(box).MapIndex(reflect.ValueOf("nil"))
+	if !element.IsValid() || element.Kind() != reflect.Interface || !element.IsNil() {
+		return -5
+	}
+	return int(m.MapIndex(reflect.ValueOf("answer")).Int())
+}

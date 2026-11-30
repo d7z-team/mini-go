@@ -17,17 +17,48 @@ type CallResult struct {
 	owned []*Resource
 }
 
-// CallOwned leaves returned resources pending until typed decoding succeeds.
-func (c *Client) CallOwned(method Method, receiver *Resource, arguments []Value) (*CallResult, error) {
+// ImportFunc is the generated method adapter for a bound service or resource.
+type ImportFunc func(uint64, uint64, uint64, int64, []byte) ([]byte, string, int)
+
+func (c *Client) invoke(operation string, method Method, receiver *Resource, arguments []Value, binding ImportFunc) (ffiResponse, uint64, error) {
 	lease, err := c.ensureLease()
 	if err != nil {
-		return nil, err
+		return ffiResponse{}, 0, err
 	}
 	payload, err := encodeValues(arguments)
 	if err != nil {
+		return ffiResponse{}, 0, err
+	}
+	if binding != nil {
+		var epoch, object uint64
+		if receiver != nil {
+			epoch, object = receiver.Epoch, receiver.ObjectID
+		}
+		data, message, status := binding(lease, epoch, object, c.timeoutNanoseconds, payload)
+		if status == 0 {
+			response, err := checkedFFIResponse(data)
+			return response, lease, err
+		}
+		if status != 1 {
+			return ffiResponse{}, 0, NewError("unavailable", message)
+		}
+	}
+	response, err := callFFI(ffiRequest{Operation: operation, Lease: lease, Method: method, Receiver: receiver, Payload: payload}, c.timeoutNanoseconds)
+	return response, lease, err
+}
+
+// CallData invokes a method whose declared results contain only data.
+func (c *Client) CallData(method Method, receiver *Resource, arguments []Value, binding ImportFunc) ([]Value, error) {
+	response, _, err := c.invoke("call_data", method, receiver, arguments, binding)
+	if err != nil {
 		return nil, err
 	}
-	response, err := callFFI(ffiRequest{Operation: "call_owned", Lease: lease, Method: method, Receiver: receiver, Payload: payload}, c.timeoutNanoseconds)
+	return decodeValues(response.Payload)
+}
+
+// CallOwned leaves returned resources pending until typed decoding succeeds.
+func (c *Client) CallOwned(method Method, receiver *Resource, arguments []Value, binding ImportFunc) (*CallResult, error) {
+	response, lease, err := c.invoke("call_owned", method, receiver, arguments, binding)
 	if err != nil {
 		return nil, err
 	}

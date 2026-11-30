@@ -42,14 +42,14 @@ func TestConcurrentReflectionTypePublicationKeepsCanonicalValue(t *testing.T) {
 	for range 4 {
 		group.Go(func() {
 			for range 100 {
-				value := reflectTypeValueFromVM(machine, info)
+				value := reflectTypeRecord(intrinsicContext{vm: machine}, info)
 				resolved, err := reflectResolvedTypeInfo(intrinsicContext{vm: machine}, value)
 				if err != nil || resolved.Key != info.Key {
 					t.Errorf("resolved reflection type = %v, %v", resolved, err)
 					return
 				}
 			}
-			values <- reflectTypeValueFromVM(machine, info)
+			values <- reflectTypeRecord(intrinsicContext{vm: machine}, info)
 		})
 	}
 	group.Wait()

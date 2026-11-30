@@ -53,7 +53,72 @@ func TypeAssert[T any](value Value) (T, bool) {
 
 // DeepEqual reports whether x and y are deeply equal.
 func DeepEqual(x any, y any) bool {
-	return runtimeDeepEqual(x, y)
+	var seen []referencePair
+	return deepEqual(ValueOf(x), ValueOf(y), &seen)
+}
+
+type referencePair struct {
+	left Value
+	right Value
+}
+
+func deepEqual(left Value, right Value, seen *[]referencePair) bool {
+	if !left.IsValid() || !right.IsValid() {
+		return left.IsValid() == right.IsValid()
+	}
+	if left.Type() != right.Type() {
+		return false
+	}
+	kind := left.Kind()
+	switch kind {
+		case Slice, Map, Pointer:
+			if left.IsNil() || right.IsNil() {
+				return left.IsNil() && right.IsNil()
+			}
+			if kind != Pointer && left.Len() != right.Len() {
+				return false
+			}
+			if runtimeSameReference(left, right) {
+				return true
+			}
+			for i := len(*seen) - 1; i >= 0; i-- {
+				p := (*seen)[i]
+				if p.left.Type() == left.Type() && runtimeSameReference(p.left, left) && runtimeSameReference(p.right, right) {
+					return true
+				}
+			}
+			*seen = append(*seen, referencePair{left: left, right: right})
+	}
+	switch kind {
+		case Interface:
+			return deepEqual(ValueOf(left.current().data), ValueOf(right.current().data), seen)
+		case Pointer:
+			return deepEqual(left.Elem(), right.Elem(), seen)
+		case Array, Slice:
+			for i := 0; i < left.Len(); i++ {
+				if !deepEqual(left.Index(i), right.Index(i), seen) {
+					return false
+				}
+			}
+		case Struct:
+			for i := 0; i < left.NumField(); i++ {
+				if !deepEqual(left.Field(i), right.Field(i), seen) {
+					return false
+				}
+			}
+		case Map:
+			iter := left.MapRange()
+			for iter.Next() {
+				if !deepEqual(iter.Value(), right.MapIndex(iter.Key()), seen) {
+					return false
+				}
+			}
+		case Func:
+			return left.IsNil() && right.IsNil()
+		default:
+			return left.Equal(right)
+	}
+	return true
 }
 
 // SameReference reports whether two pointer, map, or slice Values refer to the
@@ -202,7 +267,14 @@ func Swapper(slice any) func(int, int) {
 		panic("reflect: Swapper of non-slice Value")
 	}
 	return func(i int, j int) {
-		value.swap(i, j)
+		left, right := value.Index(i), value.Index(j)
+		if i == j {
+			return
+		}
+		temp := New(left.Type()).Elem()
+		temp.Set(left)
+		left.Set(right)
+		right.Set(temp)
 	}
 }
 
@@ -436,10 +508,18 @@ func (value Value) Convert(target Type) Value {
 func (value Value) Len() int {
 	current := value.current()
 	requireValue(current, "Len")
-	if !isLenCapableValue(current) {
-		panicValueError("Len", current)
+	switch current.Kind() {
+		case Map, Chan:
+			return collectionSize(current.data, false)
+		case Array, Slice, String:
+			return current.length
+		case Pointer:
+			if element := current.Type().Elem(); element.Kind() == Array {
+				return element.Len()
+			}
 	}
-	return current.length
+	panicValueError("Len", current)
+	return 0
 }
 
 // Cap returns v's capacity.
@@ -447,8 +527,15 @@ func (value Value) Len() int {
 func (value Value) Cap() int {
 	current := value.current()
 	requireValue(current, "Cap")
-	if isCapCapableValue(current) {
-		return current.capacity
+	switch current.Kind() {
+		case Chan:
+			return collectionSize(current.data, true)
+		case Array, Slice:
+			return current.capacity
+		case Pointer:
+			if element := current.Type().Elem(); element.Kind() == Array {
+				return element.Len()
+			}
 	}
 	panicValueError("Cap", current)
 	return 0
@@ -735,11 +822,22 @@ func (value Value) MapKeys() []Value {
 	if current.Kind() != Map {
 		panicValueError("MapKeys", current)
 	}
-	keys := []Value{}
-	for i := 0; i < len(current.mapEntries); i++ {
-		keys = append(keys, current.mapEntries[i].Key)
+	keys := make([]Value, 0, current.Len())
+	iter := current.MapRange()
+	for iter.Next() {
+		keys = append(keys, iter.Key())
 	}
 	return keys
+}
+
+// mapElement preserves the declared interface type, including a nil interface element.
+func mapElement(data any, typ Type, accessible bool) Value {
+	if typ.Kind() == Interface {
+		return Value{valid: true, valueType: typ, data: data, zero: data == nil, nilValue: data == nil, interfaceable: accessible}
+	}
+	out := ValueOf(data)
+	out.interfaceable = accessible
+	return out
 }
 
 // MapIndex returns the value associated with key in the map v.
@@ -752,31 +850,14 @@ func (value Value) MapIndex(key Value) Value {
 	if current.Kind() != Map {
 		panicValueError("MapIndex", current)
 	}
-	keyValue := key
-	mapKeyType := current.valueType.Key()
-	if !isZeroType(mapKeyType) && keyValue.Type().ConvertibleTo(mapKeyType) {
-		keyValue = keyValue.Convert(mapKeyType)
+	if !key.IsValid() || !key.Type().AssignableTo(current.valueType.Key()) {
+		panic("reflect: map key is not assignable")
 	}
-	for i := 0; i < len(current.mapEntries); i++ {
-		entry := current.mapEntries[i]
-		if reflectMapKeyEqual(entry.Key, keyValue) {
-			return entry.Value
-		}
+	data, found := mapLookup(current.data, key.current().data)
+	if !found {
+		return Value{}
 	}
-	return Value{}
-}
-
-func reflectMapKeyEqual(left Value, right Value) bool {
-	if left.Equal(right) {
-		return true
-	}
-	if isIntValue(left) && isIntValue(right) {
-		return left.Int() == right.Int()
-	}
-	if isUintValue(left) && isUintValue(right) {
-		return left.Uint() == right.Uint()
-	}
-	return false
+	return mapElement(data, current.valueType.Elem(), current.interfaceable && key.interfaceable)
 }
 
 // SetMapIndex sets the element associated with key in the map v to elem.
@@ -816,25 +897,32 @@ func (value Value) MapRange() *MapIter {
 	if current.Kind() != Map {
 		panicValueError("MapRange", current)
 	}
-	iter := new(MapIter)
-	iter.entries = current.mapEntries
-	iter.index = -1
-	iter.valid = false
-	return iter
+	return &MapIter{source: current}
 }
 
 // Next advances the map iterator and reports whether there is another
 // entry. It returns false when iter is exhausted; subsequent
 // calls to [MapIter.Key], [MapIter.Value], or [MapIter.Next] will panic.
 func (iter *MapIter) Next() bool {
-	next := iter.index + 1
-	if next >= len(iter.entries) {
-		iter.valid = false
-		return false
+	if !iter.source.IsValid() {
+		panic("reflect: MapIter.Next on uninitialized or exhausted iterator")
 	}
-	iter.index = next
-	iter.valid = true
-	return true
+	if iter.entries == nil {
+		iter.entries = mapEntryIDs(iter.source.data)
+	}
+	for iter.index < len(iter.entries) {
+		id := iter.entries[iter.index]
+		iter.index++
+		key, elem, found := mapReadEntry(iter.source.data, id)
+		if found {
+			iter.key = mapElement(key, iter.source.valueType.Key(), iter.source.interfaceable)
+			iter.elem = mapElement(elem, iter.source.valueType.Elem(), iter.source.interfaceable)
+			iter.valid = true
+			return true
+		}
+	}
+	*iter = MapIter{}
+	return false
 }
 
 // Key returns the key of iter's current map entry.
@@ -842,7 +930,7 @@ func (iter *MapIter) Key() Value {
 	if !iter.valid {
 		panic("reflect: MapIter.Key before Next")
 	}
-	return iter.entries[iter.index].Key
+	return iter.key
 }
 
 // Value returns the value of iter's current map entry.
@@ -850,7 +938,7 @@ func (iter *MapIter) Value() Value {
 	if !iter.valid {
 		panic("reflect: MapIter.Value before Next")
 	}
-	return iter.entries[iter.index].Value
+	return iter.elem
 }
 
 // Reset modifies iter to iterate over v.
@@ -859,18 +947,14 @@ func (iter *MapIter) Value() Value {
 // which may allow the previously iterated-over map to be garbage collected.
 func (iter *MapIter) Reset(value Value) {
 	if !value.IsValid() {
-		iter.entries = nil
-		iter.index = -1
-		iter.valid = false
+		*iter = MapIter{}
 		return
 	}
 	current := value.current()
 	if current.Kind() != Map {
 		panic("reflect: MapIter.Reset of non-map Value")
 	}
-	iter.entries = current.mapEntries
-	iter.index = -1
-	iter.valid = false
+	*iter = MapIter{source: current}
 }
 
 // Equal reports true if v is equal to u.
@@ -1056,13 +1140,6 @@ func (value Value) SetBytes(x []byte) {
 	value.Set(other)
 }
 
-func (value Value) swap(i int, j int) {
-	message, ok := runtimeValueSwap(value, i, j)
-	if !ok {
-		panic(message)
-	}
-}
-
 // SetBool sets v's underlying value.
 // It panics if v's Kind is not [Bool] or if [Value.CanSet] returns false.
 func (value Value) SetBool(other bool) {
@@ -1149,22 +1226,6 @@ func panicValueError(method string, value Value) {
 func isNilCapableValue(value Value) bool {
 	switch value.Kind() {
 		case Chan, Func, Interface, Map, Pointer, Slice:
-			return true
-	}
-	return false
-}
-
-func isLenCapableValue(value Value) bool {
-	switch value.Kind() {
-		case Array, Chan, Map, Slice, String:
-			return true
-	}
-	return false
-}
-
-func isCapCapableValue(value Value) bool {
-	switch value.Kind() {
-		case Array, Chan, Slice:
 			return true
 	}
 	return false

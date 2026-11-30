@@ -5,7 +5,6 @@ import (
 	"github.com/d7z-team/mini-go/compiler/constant"
 	ir "github.com/d7z-team/mini-go/compiler/hir"
 	check "github.com/d7z-team/mini-go/compiler/semantic"
-	bytecode "github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
 func (l *lowerer) lowerExpression(expr ast.Expression, scope *funcScope) (ir.Expression, bool) {
@@ -57,7 +56,7 @@ func (l *lowerer) lowerExpressionBody(expr ast.Expression, scope *funcScope) (ir
 					return ir.Expression{Kind: ir.ExprFunction, Function: fn}, true
 				}
 				if object, found := l.semantic.Object(info.Object); found && object.Scope == l.semantic.PackageScope {
-					if descriptor, intrinsic := bytecode.IntrinsicForSource(l.modulePath, object.Name); intrinsic {
+					if descriptor, intrinsic := check.SourcePrimitive(l.modulePath, object.Name); intrinsic {
 						l.add("hirgen.intrinsic.escape", "intrinsic "+string(descriptor.ID)+" must be called directly", expr.Span)
 						return ir.Expression{}, false
 					}
@@ -112,20 +111,13 @@ func (l *lowerer) lowerExpressionBody(expr ast.Expression, scope *funcScope) (ir
 		}
 		return ir.Expression{Kind: ir.ExprBinary, Operator: expr.Operator, Type: l.hirType(l.binaryExpressionType(expr, scope)), Left: &left, Right: &right}, true
 	case ast.ExprCall:
-		if id, ok := l.semantic.IntrinsicCalls[expr.NodeID]; ok {
-			descriptor, found := bytecode.Intrinsic(id)
-			if !found {
-				l.add("hirgen.intrinsic.unknown", "unknown compiler intrinsic", expr.Span)
-				return ir.Expression{}, false
-			}
-			args, lowered := l.lowerExpressions(expr.Args, scope)
+		if descriptor, ok := l.semantic.IntrinsicCalls[expr.NodeID]; ok && (l.accelerateBlocks || (descriptor.Operation != "find_byte" && descriptor.Operation != "sha256_compress")) {
+			signature := l.semantic.Calls[expr.NodeID].Signature
+			args, lowered := l.lowerCallArguments(expr, scope, l.signatureParamTypes(signature), signature.Variadic, nil)
 			if !lowered {
 				return ir.Expression{}, false
 			}
-			if id == "ffi.call" {
-				return ir.Expression{Kind: ir.ExprCallFFI, Args: args, ResultCount: descriptor.ResultCount}, true
-			}
-			return ir.Expression{Kind: ir.ExprCallIntrinsic, Intrinsic: string(id), Args: args, ResultCount: descriptor.ResultCount}, true
+			return ir.Expression{Kind: ir.ExprPrimitive, Intrinsic: string(descriptor.ID), Args: args, ResultCount: descriptor.ResultCount}, true
 		}
 		if expr.Callee == nil {
 			l.add("hirgen.call.callee.missing", "missing call callee", expr.Span)
@@ -185,6 +177,21 @@ func (l *lowerer) lowerExpressionBody(expr ast.Expression, scope *funcScope) (ir
 				args, ok := l.lowerCallArguments(expr, scope, l.signatureParamTypes(signature), signature.Variadic, nil)
 				if !ok {
 					return ir.Expression{}, false
+				}
+				if selection.ModulePath == "ffi" && selection.Name == "Invoke" {
+					if len(args) != 10 {
+						l.add("hirgen.import.signature", "invalid ffi.Invoke declaration", expr.Span)
+						return ir.Expression{}, false
+					}
+					for i := range 5 {
+						v, _, constant := l.constValue(expr.Args[i], scope)
+						if !constant || !v.IsString {
+							l.add("hirgen.import.symbol", "host import declaration requires constant strings", expr.Args[i].Span)
+							return ir.Expression{}, false
+						}
+						args[i].Value = v
+					}
+					return ir.Expression{Kind: ir.ExprPrimitive, Intrinsic: "bound_import", Args: args, ResultCount: len(signature.Results), ResultTypes: signature.Results}, true
 				}
 				callee, ok := l.lowerExpression(*expr.Callee, scope)
 				if !ok {

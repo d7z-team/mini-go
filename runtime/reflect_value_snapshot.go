@@ -23,10 +23,6 @@ func reflectCopyEmbeddedReadOnly(out vmValue, source reflectValueFields) vmValue
 func reflectValueSnapshotWithTarget(ctx intrinsicContext, value, target vmValue, addressable, settable, interfaceable bool) (vmValue, error) {
 	module := reflectRelationModule(ctx)
 	info := reflectTypeInfoForValue(module, value)
-	mapEntries, err := reflectValueMapEntries(ctx, module, value)
-	if err != nil {
-		return vmValue{}, err
-	}
 	boolValue, intValue, uintValue, floatValue, complexValue, stringValue := reflectScalarValues(value)
 	out := newRuntimeStructValue(module, "reflect.Value", nil)
 	fields, ok := out.payload().(*vmStruct)
@@ -34,7 +30,7 @@ func reflectValueSnapshotWithTarget(ctx intrinsicContext, value, target vmValue,
 		return vmValue{}, errors.New("reflect: invalid Value schema")
 	}
 	setRuntimeStructField(fields, "valid", newBoolValue(true))
-	setRuntimeStructField(fields, "valueType", reflectTypeValueFromVM(ctx.vm, info))
+	setRuntimeStructField(fields, "valueType", reflectTypeRecord(ctx, info))
 	setRuntimeStructField(fields, "data", newVMValue("Any", value))
 	if target.Type.Valid() || target.payload() != nil {
 		setRuntimeStructField(fields, "target", newVMValue("Any", target))
@@ -77,9 +73,6 @@ func reflectValueSnapshotWithTarget(ctx intrinsicContext, value, target vmValue,
 	}
 	if stringValue != "" {
 		setRuntimeStructField(fields, "stringValue", newVMValue("String", stringValue))
-	}
-	if len(mapEntries) != 0 {
-		setRuntimeStructField(fields, "mapEntries", newSliceValue("Slice<reflect.valueMapEntry>", mapEntries))
 	}
 	return out, nil
 }
@@ -131,27 +124,7 @@ func reflectTypeInfoForValue(module *moduleInstance, value vmValue) TypeInfo {
 		info.Variadic = target.Method.Variadic
 		return info
 	}
-	typ := strings.TrimSpace(value.Type.String())
-	if module != nil {
-		if target, name, ok := module.qualifiedTypeModule(typ); ok {
-			if decl, ok := target.executable.Types[name]; ok {
-				return target.typeInfo(decl)
-			}
-		}
-		if module.executable != nil {
-			if decl, ok := module.executable.Types[typ]; ok {
-				return module.typeInfo(decl)
-			}
-		}
-	}
-	info := reflectTypeInfoForTypeText(module, typ)
-	if len(info.Fields) == 0 {
-		info.Fields = reflectStructFieldsForValueType(module, typ)
-	}
-	if len(info.Methods) == 0 {
-		info.Methods = reflectPointerMethodsForValueType(module, typ)
-	}
-	return info
+	return reflectTypeInfoForTypeText(module, value.Type.String())
 }
 
 func reflectFunctionRefTarget(module *moduleInstance, ref functionRef) (*moduleInstance, loadedFunction, bool) {
@@ -203,12 +176,4 @@ func reflectPointerElementType(typ string) string {
 		return ""
 	}
 	return strings.TrimSpace(elem.String())
-}
-
-func reflectStructFieldsForValueType(module *moduleInstance, typ string) []TypeFieldInfo {
-	fields, ok := module.moduleStructFieldInfo(typ)
-	if !ok {
-		return nil
-	}
-	return fields
 }

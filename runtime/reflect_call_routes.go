@@ -19,6 +19,54 @@ type reflectUnboundMethodTarget struct {
 	Module *moduleInstance
 }
 
+func reflectMethodValueAt(ctx intrinsicContext, owner TypeInfo, method TypeMethodInfo, index int) (vmValue, error) {
+	module := reflectRelationModule(ctx)
+	signatureInfo := reflectTypeInfoForTypeText(module, method.SignatureType.String())
+	signatureInfo.Variadic = method.Variadic
+	signatureType := reflectTypeRecord(ctx, signatureInfo)
+	methodType, methodFunc := signatureType, zeroReflectValueValue()
+	if owner.Kind != "interface" {
+		target, err := reflectMethodModule(module, method)
+		if err != nil {
+			return vmValue{}, err
+		}
+		signature := reflectUnboundMethodSignature(method.ReceiverType.String(), method.SignatureType.String())
+		function := newVMValue(signature, reflectUnboundMethodTarget{Method: method, Module: target})
+		methodFunc, err = reflectValueSnapshot(ctx, function)
+		if err != nil {
+			return vmValue{}, err
+		}
+		methodType, _ = structValueField(methodFunc.payload(), "valueType")
+	}
+	receiverType := reflectTypeRecord(ctx, reflectTypeInfoForTypeText(module, method.ReceiverType.String()))
+	return newRuntimeStructValue(module, "reflect.Method", map[string]vmValue{
+		"Name":          newVMValue("String", method.Name),
+		"PkgPath":       newVMValue("String", method.PkgPath),
+		"Type":          methodType,
+		"Func":          methodFunc,
+		"Index":         newVMValue("Int", int64(index)),
+		"modulePath":    newVMValue("String", method.ModulePath),
+		"receiverType":  receiverType,
+		"signatureType": signatureType,
+		"functionID":    newVMValue("String", method.FunctionID),
+		"variadic":      newVMValue("Bool", method.Variadic),
+		"exported":      newVMValue("Bool", method.Exported),
+	}), nil
+}
+
+func reflectUnboundMethodSignature(receiver, signature string) string {
+	receiver = strings.TrimSpace(receiver)
+	signature = strings.TrimSpace(signature)
+	if receiver == "" || !strings.HasPrefix(signature, "function(") {
+		return signature
+	}
+	rest := signature[len("function("):]
+	if strings.HasPrefix(rest, ")") {
+		return "function(" + receiver + rest
+	}
+	return "function(" + receiver + ", " + rest
+}
+
 func reflectValueMethod(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
 	if len(args) != 2 {
 		return nil, fmt.Errorf("reflect.value_method expects 2 arguments, got %d", len(args))
@@ -34,6 +82,7 @@ func reflectValueMethod(ctx intrinsicContext, args []vmValue) ([]vmValue, error)
 	if !ok {
 		return reflectValueError("reflect: Method of invalid Value"), nil
 	}
+	ctx = reflectTypeContext(ctx, value.get("valueType"))
 	method, err := reflectMethodInfoFromValue(ctx, args[1])
 	if err != nil {
 		return reflectValueError(err.Error()), nil
@@ -42,7 +91,7 @@ func reflectValueMethod(ctx intrinsicContext, args []vmValue) ([]vmValue, error)
 	if strings.TrimSpace(signature) == "" {
 		return reflectValueError("reflect: Method with empty signature"), nil
 	}
-	targetModule, err := reflectMethodModule(ctx, reflectRelationModule(ctx), method)
+	targetModule, err := reflectMethodModule(reflectRelationModule(ctx), method)
 	if err != nil {
 		return reflectValueError(err.Error()), nil
 	}
@@ -229,7 +278,7 @@ func reflectCallMethodTarget(ctx intrinsicContext, target reflectMethodTarget, r
 	return request, nil
 }
 
-func reflectMethodModule(ctx intrinsicContext, current *moduleInstance, method TypeMethodInfo) (*moduleInstance, error) {
+func reflectMethodModule(current *moduleInstance, method TypeMethodInfo) (*moduleInstance, error) {
 	modulePath := strings.TrimSpace(method.ModulePath)
 	if modulePath == "" {
 		return nil, fmt.Errorf("reflect: method %s has no module", method.Name)
@@ -240,7 +289,7 @@ func reflectMethodModule(ctx intrinsicContext, current *moduleInstance, method T
 		}
 		return current, nil
 	}
-	module, ok := ctx.vm.moduleRegistry().module(modulePath)
+	module, ok := current.registry.module(modulePath)
 	if !ok {
 		return nil, fmt.Errorf("module %q is not loaded", modulePath)
 	}

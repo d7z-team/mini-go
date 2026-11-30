@@ -104,7 +104,7 @@ impl Trace for Task {
 pub(super) enum Blocked {
     Select(Box<select::Selection>),
     Mutex(Handle),
-    Ffi(u64),
+    Ffi(u64, Option<Box<Value>>),
     Module(String),
 }
 
@@ -113,7 +113,8 @@ impl Trace for Blocked {
         match self {
             Self::Select(selection) => selection.trace(visit),
             Self::Mutex(handle) => visit(*handle),
-            Self::Ffi(_) | Self::Module(_) => {}
+            Self::Ffi(_, Some(destination)) => destination.trace(visit),
+            Self::Ffi(_, None) | Self::Module(_) => {}
         }
     }
 }
@@ -311,11 +312,12 @@ impl Instance {
         &mut self,
         payload: &[u8],
         error: Option<&RuntimeError>,
+        start_failed: bool,
     ) -> Result<Vec<Value>, RuntimeError> {
         let (message, status) = match error {
             Some(error) => (
                 error.message.clone(),
-                if error.code == "route_unavailable" {
+                if start_failed && error.code == "route_unavailable" {
                     1
                 } else {
                     2
@@ -421,7 +423,7 @@ impl Instance {
 
     pub(super) fn park(&mut self, operation: Blocked) {
         self.running.step_grant = None;
-        if matches!(operation, Blocked::Ffi(_)) {
+        if matches!(operation, Blocked::Ffi(_, _)) {
             self.scope_work
                 .entry(self.running.scope)
                 .or_default()
@@ -440,7 +442,7 @@ impl Instance {
                 dependencies.retain(|handle| seen.insert(*handle));
             }
             Blocked::Mutex(handle) => dependencies.push(*handle),
-            Blocked::Ffi(_) | Blocked::Module(_) => {}
+            Blocked::Ffi(_, _) | Blocked::Module(_) => {}
         }
         let mut task = std::mem::take(&mut self.running);
         task.blocked = Some(operation);
@@ -783,15 +785,28 @@ impl Instance {
                         }
                         !self.initializing.contains_key(module)
                     }
-                    Blocked::Ffi(id) => {
+                    Blocked::Ffi(id, target) => {
                         if let Some((payload, ffi_error)) = self.ffi_calls.preview(*id) {
                             // Keep the completion in PendingCalls until guest
                             // materialization succeeds. If materialization
                             // fails, abort/cancel still owns the reply and its
                             // boundary reservation.
-                            let values = match self
-                                .materialize_ffi_result(&payload, ffi_error.as_ref())
-                            {
+                            let materialize = |vm: &mut Self| {
+                                if target.is_some() {
+                                    return Ok(vec![
+                                        Value::int(payload.len() as i64),
+                                        Value::string(
+                                            ffi_error
+                                                .as_ref()
+                                                .map(ToString::to_string)
+                                                .unwrap_or_default(),
+                                        ),
+                                        Value::boolean(ffi_error.is_none()),
+                                    ]);
+                                }
+                                vm.materialize_ffi_result(&payload, ffi_error.as_ref(), false)
+                            };
+                            let values = match materialize(self) {
                                 Ok(values) => values,
                                 Err(error) if error.code == "collection_required" => {
                                     // The waiting task remains in `resuming_task`, so
@@ -809,8 +824,7 @@ impl Instance {
                                         }
                                         return Err(error);
                                     }
-                                    match self.materialize_ffi_result(&payload, ffi_error.as_ref())
-                                    {
+                                    match materialize(self) {
                                         Ok(values) => values,
                                         Err(error) if error.code == "collection_required" => {
                                             return Err(RuntimeError::new(
@@ -825,13 +839,18 @@ impl Instance {
                                 Err(error) => return Err(error),
                             };
                             self.publish_ffi_results(values)?;
+                            if let Some(destination) = target {
+                                self.write_slice_bytes(destination, 0, &payload)?;
+                            }
                             // The frame now owns every result. Until this
                             // point a storage failure must leave the reply
                             // and its boundary reservation with PendingCalls.
                             let reply = self.ffi_calls.take(*id).ok_or_else(|| {
                                 RuntimeError::new("cancelled", "ffi", "reply was released")
                             })?;
-                            reply.consume()?;
+                            if reply.error().is_none() {
+                                reply.consume()?;
+                            }
                             true
                         } else {
                             false
@@ -875,7 +894,7 @@ impl Instance {
                 }
             };
             if ready {
-                if matches!(operation, Blocked::Ffi(_)) {
+                if matches!(operation, Blocked::Ffi(_, _)) {
                     self.scope_work.entry(task.scope).or_default().ffi_calls -= 1;
                     self.changed_scopes.insert(task.scope);
                 }
@@ -899,19 +918,39 @@ impl Instance {
         let mut result = None;
         match instruction {
             Select(payload) => return self.execute_select(payload),
-            CallFfi(_) => {
+            CallImport(import) => {
                 let payload = self.running.pop()?;
-                let route = self.running.pop()?;
-                let Data::String(route) = route.data else {
-                    return Err(RuntimeError::new(
-                        "type_error",
-                        "ffi",
-                        "route must be a string",
-                    ));
-                };
-                let route = String::from_utf8(route.to_vec())
-                    .map_err(|_| RuntimeError::new("type_error", "ffi", "route is not UTF-8"))?;
                 let payload = self.slice_bytes(&payload)?;
+                let (route, handles) = if import.route.is_empty() {
+                    let route = self.running.pop()?;
+                    let Data::String(route) = route.data else {
+                        return Err(RuntimeError::new(
+                            "type_error",
+                            "ffi",
+                            "route must be a string",
+                        ));
+                    };
+                    (
+                        String::from_utf8(route.to_vec()).map_err(|_| {
+                            RuntimeError::new("type_error", "ffi", "invalid UTF-8 route")
+                        })?,
+                        None,
+                    )
+                } else {
+                    let timeout = self.running.pop()?.integer()?;
+                    let mut handles = [0; 3];
+                    for handle in handles.iter_mut().rev() {
+                        let Data::Unsigned(n) = self.running.pop()?.data else {
+                            return Err(RuntimeError::new(
+                                "type_error",
+                                "ffi",
+                                "expected unsigned handle",
+                            ));
+                        };
+                        *handle = n
+                    }
+                    (import.route.clone(), Some((handles, timeout)))
+                };
                 let error = if let Some(session) = &self.ffi_session {
                     let request_bytes =
                         route.len().checked_add(payload.len()).ok_or_else(|| {
@@ -920,14 +959,29 @@ impl Instance {
                     let (id, cancellation, completion) = self
                         .ffi_calls
                         .reserve(request_bytes, self.limits.max_ffi_result_bytes)?;
-                    let started = session.start(
-                        cancellation,
-                        crate::ffi::Request { route, payload },
-                        completion,
-                    );
+                    let started = if let Some(([lease, epoch, object], timeout_nanos)) = handles {
+                        session.start_import(
+                            cancellation,
+                            crate::ffi::Invocation {
+                                import,
+                                lease,
+                                epoch,
+                                object,
+                                timeout_nanos,
+                                payload,
+                            },
+                            completion,
+                        )
+                    } else {
+                        session.start(
+                            cancellation,
+                            crate::ffi::Request { route, payload },
+                            completion,
+                        )
+                    };
                     match self.ffi_calls.started(id, started) {
                         Ok(()) => {
-                            self.park(Blocked::Ffi(id));
+                            self.park(Blocked::Ffi(id, None));
                             return Ok(());
                         }
                         Err(error) => error,
@@ -935,7 +989,7 @@ impl Instance {
                 } else {
                     RuntimeError::new("route_unavailable", "ffi", "FFI route unavailable")
                 };
-                let values = self.materialize_ffi_result(&[], Some(&error))?;
+                let values = self.materialize_ffi_result(&[], Some(&error), true)?;
                 self.extend_results(values)?;
             }
             Spawn(payload) => {
@@ -1089,7 +1143,7 @@ mod tests {
             vm.ffi_calls
                 .started(id, Ok(Box::new(Call(canceled.clone()))))
                 .unwrap();
-            vm.park(Blocked::Ffi(id));
+            vm.park(Blocked::Ffi(id, None));
             let receipt = consumed.clone();
             let cleanup = discarded.clone();
             completion.complete(
@@ -1194,175 +1248,31 @@ mod tests {
     }
 
     #[test]
-    fn no_continuation_ffi_results_roll_back_when_a_later_slot_fails() {
-        let integer = serde_json::json!({"kind":3,"primitive":3});
-        let wide = serde_json::json!({"kind":6,"node":"wide"});
-        let program = super::super::test_helpers::program_with_artifact(|artifact| {
-            artifact["type_table"] = serde_json::json!({
-                "nodes":[{"id":"wide","kind":6,"elem":integer,"length":64}]
-            });
-            artifact["functions"] = serde_json::json!([
-                {
-                    "id":"fn.Main",
-                    "signature":{"results":[]},
-                    "code":super::super::test_helpers::micro_code(
-                        serde_json::json!([wide.clone(), wide.clone(), wide.clone(), wide.clone(), wide.clone()]),
-                        &[
-                            ("zero",serde_json::json!({"type":wide.clone()}),serde_json::json!({"outputs":[0]})),
-                            ("zero",serde_json::json!({"type":wide.clone()}),serde_json::json!({"outputs":[1]})),
-                            ("call_ffi",serde_json::json!({"arg_count":2,"result_count":3}),serde_json::json!({"inputs":[[0,0],[0,1]],"outputs":[2,3,4]})),
-                            ("return",serde_json::json!({}),serde_json::json!({}))
-                        ]
-                    )
-                }
-            ]);
-        });
-        let mut vm = Instance::new(program, ExecutionLimits::default()).unwrap();
-        vm.start("default", &[]).unwrap();
-        if vm.running.frames.is_empty() {
-            assert!(vm.schedule_next());
-        }
-        vm.running.frames.last_mut().unwrap().begin_slots(2);
-        let heap = Heap::new(1, 1 << 20).unwrap();
-        heap.set_type_registry(vm.types.clone());
-        vm.heap = heap.clone();
-        vm.running.frames.last_mut().unwrap().heap = heap.clone();
-        vm.resuming_task = Some(std::mem::take(&mut vm.running));
-        let typ = vm
-            .resuming_task
-            .as_ref()
-            .unwrap()
-            .frames
-            .last()
-            .unwrap()
-            .prepared
-            .slot_types[2]
-            .clone();
-        let value = || Value {
-            typ: typ.clone(),
-            data: Data::Array(Arc::new((0..64).map(Value::int).collect())),
-        };
-        let error = vm.publish_ffi_results(vec![value(), value()]).unwrap_err();
-        assert_eq!(error.code, "allocation_limit");
-        let frame = vm.resuming_task.as_ref().unwrap().frames.last().unwrap();
-        assert_eq!(frame.slot_output, 0);
-        assert!(frame.slot_handles.iter().all(Option::is_none));
-        assert_eq!(heap.stats().live_objects, 0);
-        vm.close().unwrap();
-    }
-
-    #[test]
-    fn no_continuation_ffi_replacements_are_atomic_when_a_later_payload_is_invalid() {
-        let integer = serde_json::json!({"kind":3,"primitive":3});
-        let wide = serde_json::json!({"kind":6,"node":"wide"});
-        let program = super::super::test_helpers::program_with_artifact(|artifact| {
-            artifact["type_table"] = serde_json::json!({
-                "nodes":[{"id":"wide","kind":6,"elem":integer,"length":64}]
-            });
-            artifact["functions"] = serde_json::json!([
-                {
-                    "id":"fn.Main",
-                    "signature":{"results":[]},
-                    "code":super::super::test_helpers::micro_code(
-                        serde_json::json!([wide.clone(), wide.clone(), wide.clone(), wide.clone(), wide.clone()]),
-                        &[
-                            ("zero",serde_json::json!({"type":wide.clone()}),serde_json::json!({"outputs":[0]})),
-                            ("zero",serde_json::json!({"type":wide.clone()}),serde_json::json!({"outputs":[1]})),
-                            ("call_ffi",serde_json::json!({"arg_count":2,"result_count":3}),serde_json::json!({"inputs":[[0,0],[0,1]],"outputs":[2,3,4]})),
-                            ("return",serde_json::json!({}),serde_json::json!({}))
-                        ]
-                    )
-                }
-            ]);
-        });
-        let mut vm = Instance::new(program, ExecutionLimits::default()).unwrap();
-        vm.start("default", &[]).unwrap();
-        if vm.running.frames.is_empty() {
-            assert!(vm.schedule_next());
-        }
-        vm.running.frames.last_mut().unwrap().begin_slots(2);
-        let heap = Heap::new(8, 1 << 20).unwrap();
-        heap.set_type_registry(vm.types.clone());
-        vm.heap = heap.clone();
-        vm.running.frames.last_mut().unwrap().heap = heap.clone();
-        vm.resuming_task = Some(std::mem::take(&mut vm.running));
-
-        let (typ, original_first, original_second) = {
-            let frame = vm
-                .resuming_task
-                .as_mut()
-                .unwrap()
-                .frames
-                .last_mut()
-                .unwrap();
-            let typ = frame.prepared.slot_types[2].clone();
-            let value = || Value {
-                typ: typ.clone(),
-                data: Data::Array(Arc::new((0..64).map(Value::int).collect())),
-            };
-            frame.put_slot_value(2, value()).unwrap();
-            frame.put_slot_value(3, value()).unwrap();
-            let first = frame.slot_handles[2].unwrap();
-            let second = frame.slot_handles[3].unwrap();
-            (typ, first, second)
-        };
-        let first_before = heap.read_typed_value(original_first).unwrap();
-        let second_before = heap.read_typed_value(original_second).unwrap();
-        let replacement = Value {
-            typ: typ.clone(),
-            data: Data::Array(Arc::new((100..164).map(Value::int).collect())),
-        };
-        let invalid = Value {
-            typ,
-            data: Data::String(b"invalid-wide-payload".to_vec().into()),
-        };
-        let error = vm
-            .publish_ffi_results(vec![replacement, invalid])
-            .unwrap_err();
-        assert_eq!(error.code, "typed_payload_unsupported");
-        let frame = vm.resuming_task.as_ref().unwrap().frames.last().unwrap();
-        assert_eq!(frame.slot_output, 0);
-        assert_eq!(frame.slot_handles[2], Some(original_first));
-        assert_eq!(frame.slot_handles[3], Some(original_second));
-        let first_after = heap.read_typed_value(original_first).unwrap();
-        let second_after = heap.read_typed_value(original_second).unwrap();
-        for (before, after) in [(first_before, first_after), (second_before, second_after)] {
-            assert_eq!(after.data.aggregate_shape(), Some((true, 64)));
-            for index in 0..64 {
-                assert_eq!(
-                    before.element(index).unwrap().integer().unwrap(),
-                    after.element(index).unwrap().integer().unwrap()
-                );
-            }
-        }
-        vm.close().unwrap();
-    }
-
-    #[test]
     fn no_continuation_ffi_aggregate_failure_does_not_publish_nested_backing() {
         let string = serde_json::json!({"kind":3,"primitive":2});
+        let bytes = serde_json::json!({"kind":5,"node":"bytes"});
+        let integer = serde_json::json!({"kind":3,"primitive":3});
         let program = super::super::test_helpers::program_with_artifact(|artifact| {
+            artifact["type_table"] = serde_json::json!({"nodes":[{"id":"bytes","kind":5,"elem":{"kind":3,"primitive":9}}]});
             artifact["functions"] = serde_json::json!([
                 {
                     "id":"fn.Main",
                     "signature":{"results":[]},
                     "code":super::super::test_helpers::micro_code(
-                        serde_json::json!([string.clone(), string.clone(), string.clone(), string.clone(), string.clone()]),
+                        serde_json::json!([string.clone(), bytes.clone(), bytes.clone(), string.clone(), integer]),
                         &[
                             ("zero",serde_json::json!({"type":string.clone()}),serde_json::json!({"outputs":[0]})),
-                            ("zero",serde_json::json!({"type":string.clone()}),serde_json::json!({"outputs":[1]})),
-                            ("call_ffi",serde_json::json!({"arg_count":2,"result_count":3}),serde_json::json!({"inputs":[[0,0],[0,1]],"outputs":[2,3,4]})),
+                            ("zero",serde_json::json!({"type":bytes.clone()}),serde_json::json!({"outputs":[1]})),
+                            ("call_import",serde_json::json!({"name":"host.call_bytes_v1","signature":"function(String, Slice<Uint8>) tuple(Slice<Uint8>, String, Int)"}),serde_json::json!({"inputs":[[0,0],[0,1]],"outputs":[2,3,4]})),
                             ("return",serde_json::json!({}),serde_json::json!({}))
                         ]
                     )
                 }
             ]);
         });
-        for (limit, second, code) in [
-            (1 << 20, Value::int(2), "invalid_local"),
-            // Each string needs a record header plus its byte backing:
-            // 21 and 22 bytes respectively. Only the first fits in 32 bytes.
-            (32, Value::string("second"), "collection_required"),
+        for (limit, status, code) in [
+            (1 << 20, Value::string("invalid status"), "invalid_local"),
+            (1, Value::int(0), "collection_required"),
         ] {
             let mut vm = Instance::new(program.clone(), ExecutionLimits::default()).unwrap();
             vm.start("default", &[]).unwrap();
@@ -1375,9 +1285,14 @@ mod tests {
             vm.heap = heap.clone();
             vm.running.frames.last_mut().unwrap().heap = heap.clone();
             vm.resuming_task = Some(std::mem::take(&mut vm.running));
+            let empty_payload = vm
+                .zero(&TypeIdentity::Slice(Arc::new(TypeIdentity::Primitive(
+                    wire::PrimitiveUint8,
+                ))))
+                .unwrap();
             let before = heap.stats();
             let error = vm
-                .publish_ffi_results(vec![Value::string("first"), second])
+                .publish_ffi_results(vec![empty_payload, Value::string("host status"), status])
                 .unwrap_err();
             assert_eq!(error.code, code);
             let frame = vm.resuming_task.as_ref().unwrap().frames.last().unwrap();

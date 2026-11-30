@@ -158,7 +158,7 @@ test("reference bitmaps cover the sign bit and multiple words", () => {
   const plan = prepare(
     [
       instruction(
-        "call_intrinsic",
+        "call_direct",
         {},
         [0, 31, 32, 63, 65].map((index) => [2, index]),
       ),

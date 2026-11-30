@@ -4,7 +4,7 @@ package ffi
 
 import "errors"
 
-// runtimeCall is implemented by the VM as the call_ffi instruction.
+// runtimeCall invokes the instance byte-service import.
 func runtimeCall(route string, payload []byte) ([]byte, string, int) {
 	panic("ffi intrinsic")
 }
@@ -23,4 +23,11 @@ func Call(route string, payload []byte) ([]byte, error) {
 		return nil, errors.New(message)
 	}
 	return response, nil
+}
+
+// Invoke calls a contract-bound host method. Its first five arguments identify
+// the route, symbol, schema, receiver and result ownership and must be constant.
+// Status 1 means the session has no adapter for this import.
+func Invoke(route string, symbol string, contract string, receiver string, ownership string, lease uint64, epoch uint64, object uint64, timeout int64, data []byte) ([]byte, string, int) {
+	return nil, "host import unavailable", 1
 }

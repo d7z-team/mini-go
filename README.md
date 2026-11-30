@@ -72,8 +72,6 @@ The detailed guides below are written in Chinese.
 | Understand component boundaries | [Architecture](./ARCHITECTURE.md) |
 | Build, test, diagnose, or release | [Development guide](./DEVELOPMENT.md) |
 
-Maintainer workflows are in the [development guide](./DEVELOPMENT.md).
-
 ## License
 
 Mini-Go uses the [MIT License](./LICENSE). Ported Go standard-library sources retain their original

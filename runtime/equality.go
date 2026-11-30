@@ -184,6 +184,14 @@ func (m *moduleInstance) equalConcreteValues(left, right vmValue, depth int) (bo
 		}
 		return true, nil
 	}
+	if left.Type.Ref.Named == reflectRuntimeTypeIdentity {
+		l, err := reflectTypeKeyFromValue(left)
+		if err != nil {
+			return false, err
+		}
+		r, err := reflectTypeKeyFromValue(right)
+		return l == r, err
+	}
 	if fields, ok := m.comparableStructFields(left.Type); ok {
 		if !isStructValue(left.payload()) {
 			return false, fmt.Errorf("invalid struct operands for %s", left.Type)

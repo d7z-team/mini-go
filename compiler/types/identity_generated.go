@@ -82,6 +82,8 @@ func EncodeIdentityTypeNode(w *identity.Writer, value TypeNode) {
 	for i0 := range value.Tuple {
 		EncodeIdentityTypeRef(w, value.Tuple[i0])
 	}
+	w.String(string(value.FieldDirectory))
+	w.String(string(value.FieldRecords))
 	w.Uint(uint64(len(value.Fields)))
 	for i0 := range value.Fields {
 		EncodeIdentityField(w, value.Fields[i0])

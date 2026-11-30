@@ -242,7 +242,7 @@ func (l *slotLowerer) expression(expr hir.Expression) ([]ir.Operand, error) {
 		}
 		children = expr.Args
 		op, payload = ir.OpMinMax, ir.MinMaxPayload{Type: expr.Type, Operator: expr.Operator, ArgCount: len(expr.Args)}
-	case hir.ExprCallDirect, hir.ExprCallValue, hir.ExprCallInterface, hir.ExprCallFFI, hir.ExprCallIntrinsic:
+	case hir.ExprCallDirect, hir.ExprCallValue, hir.ExprCallInterface, hir.ExprPrimitive:
 		if expr.Kind == hir.ExprCallValue || expr.Kind == hir.ExprCallInterface {
 			if expr.Operand == nil {
 				return nil, fmt.Errorf("%s missing callee", expr.Kind)
@@ -267,10 +267,33 @@ func (l *slotLowerer) expression(expr hir.Expression) ([]ir.Operand, error) {
 			payload = ir.CallPayload{ModulePath: expr.ModulePath, Function: expr.Function, ArgCount: count, ResultCount: len(results)}
 		case hir.ExprCallInterface:
 			op, payload = ir.OpCallInterface, ir.CallInterfacePayload{InterfaceType: expr.Type, Method: expr.Field, ArgCount: count, ResultCount: len(results)}
-		case hir.ExprCallFFI:
-			op, payload = ir.OpCallFFI, ir.CallFFIPayload{ArgCount: count, ResultCount: len(results)}
-		case hir.ExprCallIntrinsic:
-			op, payload = ir.OpCallIntrinsic, ir.CallIntrinsicPayload{ID: ir.IntrinsicID(expr.Intrinsic), ArgCount: count, ResultCount: len(results)}
+		case hir.ExprPrimitive:
+			if expr.Intrinsic == "bound_import" {
+				if len(expr.Args) != 10 {
+					return nil, errors.New("invalid host import arguments")
+				}
+				symbols := [5]string{}
+				for i := range symbols {
+					if expr.Args[i].Value == nil || !expr.Args[i].Value.IsString {
+						return nil, errors.New("host import symbol must be constant")
+					}
+					symbols[i] = expr.Args[i].Value.Text
+				}
+				binding := ir.CallImportPayload{Route: symbols[0], Name: ir.IntrinsicID(symbols[1]), ContractHash: symbols[2], ReceiverHash: symbols[3], Ownership: symbols[4], Signature: ir.BoundImportSignature}
+				if _, ok := binding.Contract(); !ok {
+					return nil, fmt.Errorf("invalid host import %q", binding.Name)
+				}
+				op, payload, children = ir.OpCallImport, binding, expr.Args[5:]
+				break
+			}
+			descriptor, _ := ir.Intrinsic(ir.IntrinsicID(expr.Intrinsic))
+			if descriptor.Operation != "" {
+				op, _ = ir.ParseOpcode(descriptor.Operation)
+			} else if primitive, ok := ir.ParseOpcode(expr.Intrinsic); ok {
+				op = primitive
+			} else {
+				op, payload = ir.OpCallImport, ir.CallImportPayload{Name: descriptor.ID, Signature: descriptor.Signature}
+			}
 		}
 	case hir.ExprStruct:
 		fields := make([]string, len(expr.Fields))
@@ -620,7 +643,7 @@ func expressionResultCount(expr hir.Expression) int {
 	switch expr.Kind {
 	case hir.ExprMapIterNext:
 		return 3
-	case hir.ExprCallDirect, hir.ExprCallFFI, hir.ExprCallIntrinsic, hir.ExprCallValue, hir.ExprCallInterface:
+	case hir.ExprCallDirect, hir.ExprPrimitive, hir.ExprCallValue, hir.ExprCallInterface:
 		return expr.ResultCount
 	case hir.ExprChanRecvOK, hir.ExprChanTryRecv:
 		return 2

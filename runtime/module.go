@@ -79,7 +79,6 @@ type moduleInstance struct {
 	methodFunctionCache          metadataCache[string, methodFunctionResolution]
 	interfaceImplementationCache metadataCache[string, boolResolution]
 	typeInfoCache                metadataCache[types.TypeID, TypeInfo]
-	reflectTypeDescriptorCache   metadataCache[string, vmValue]
 }
 
 type cachedConstant struct {

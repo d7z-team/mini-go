@@ -7,7 +7,8 @@
 
 Go 版本由 [Makefile](Makefile) 的 `GOTOOLCHAIN` 固定；Rust 最低版本见
 [Cargo.toml](playground/runtime-rust/Cargo.toml)，TypeScript 工具使用 Node.js 24.11 或更高版本，具体约束见
-[package.json](playground/runtime-typescript/package.json)。各语言依赖由 lockfile 固定。
+[package.json](playground/runtime-typescript/package.json)。Go 依赖由 `go.mod` 选择并用 `go.sum` 校验，
+Rust 与 Node.js 依赖使用各自的锁文件。
 
 准备 Go、make、Cargo、rustfmt 和 Node.js 后，在仓库根安装依赖并补齐未随 Git 分发的镜像：
 
@@ -62,7 +63,7 @@ Rust benchmark 读取 crate 随附的示例。
 | `.mrpc` | Go、Mini-Go、Rust、TypeScript binding |
 | `go.mod`、存在的 `go.sum`、`compiler/` 与 `runtime/bytecode/` 中的 Go 和 Mini-Go 非测试源码（排除输出本身） | `CompilerIdentity` |
 | 标准库源码 | 包源码哈希、引用该包的执行镜像与相应测试 manifest |
-| Go 字节码模型与指令、intrinsic 契约 | [字节码规范快照](spec/bytecode.json)和 Rust/TypeScript 描述 |
+| Go 字节码模型、动态指令与宿主导入签名 | [字节码规范快照](spec/bytecode.json)和 Rust/TypeScript 描述 |
 | 共享输入与预期 | 测试镜像、差分数据和 manifest |
 | 词法、类型和固定 Unicode 数据 | grammar、字符表与名称表 |
 

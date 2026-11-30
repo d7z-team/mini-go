@@ -13,6 +13,24 @@ func Main() int {
 	if pairs[0].Name != "second" || pairs[0].Values[1] != 4 || pairs[1].Name != "first" || pairs[1].Values[0] != 1 {
 		return -3
 	}
+	made := reflect.MakeSlice(reflect.TypeOf([]int{}), 1, 3)
+	if !made.CanSet() || !made.CanAddr() { return -4 }
+	made.SetLen(3)
+	if made.Len() != 3 { return -5 }
+	var header []int
+	writable := reflect.ValueOf(&header).Elem()
+	writable.SetLen(0)
+	writable.SetCap(0)
+	if !writable.IsNil() { return -6 }
+	rejected := false
+	func() {
+		defer func() { rejected = recover() != nil }()
+		reflect.ValueOf([]int{1}).SetLen(0)
+	}()
+	if !rejected { return -7 }
+	var array *[2]int
+	if p := reflect.ValueOf(array); p.Len() != 2 || p.Cap() != 2 { return -8 }
+
 	x := []int{20, 2}
 	old := x
 	v := reflect.ValueOf(&x).Elem()

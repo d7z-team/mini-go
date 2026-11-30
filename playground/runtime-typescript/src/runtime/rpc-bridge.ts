@@ -1,3 +1,4 @@
+import type { HostInvocation } from "../vm/vm";
 import type { HostReply, RPCOptions } from "./types";
 import {
   RPCEndpoint,
@@ -7,13 +8,14 @@ import {
   encodeRPCWireValues,
   type RPCEndpointAction,
   type RPCFfiResponse,
+  type RPCFfiRequest,
   type RPCResourceReference,
   type RPCWireValue,
 } from "../rpc/endpoint";
 import { attachRPCSocket, connectRPCSocket, flushRPCSocket } from "../rpc/transport";
 import type { RPCMethod, RPCValue } from "../rpc/types";
 
-const FFI_PROTOCOL = "minigo.mrpc.ffi/v3";
+const FFI_PROTOCOL = "minigo.mrpc.ffi/v4";
 
 interface ClientLease {
   kind: "client";
@@ -104,8 +106,57 @@ export class RuntimeRPCBridge {
     if (flushRPCSocket(this.socket, this.endpoint, this.outgoing)) this.schedule(10);
   }
 
-  async call(payload: Uint8Array, signal: AbortSignal): Promise<HostReply> {
-    const request = decodeRPCFfiRequest(payload);
+  async call(
+    payload: Uint8Array,
+    signal: AbortSignal,
+    invocation?: HostInvocation,
+  ): Promise<HostReply> {
+    let request: RPCFfiRequest;
+    if (invocation) {
+      const index = invocation.name.lastIndexOf(".");
+      const handle = (n: bigint) => {
+        if (n < 0n || n > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error("invalid MRPC handle");
+        return Number(n);
+      };
+      if (
+        (invocation.ownership !== "data" && invocation.ownership !== "owned") ||
+        (!invocation.receiverHash && (invocation.epoch !== 0n || invocation.object !== 0n)) ||
+        (invocation.receiverHash && (invocation.epoch === 0n || invocation.object === 0n))
+      )
+        throw new Error("invalid import ownership or receiver");
+      if (index <= 0 || index === invocation.name.length - 1)
+        throw new Error("invalid import method");
+      request = {
+        version: FFI_PROTOCOL,
+        operation: "call_" + invocation.ownership,
+        target: "",
+        lease: handle(invocation.lease),
+        contract: { protocol: "minigo.rpc.contract.v2", methods: [] },
+        affinityKey: "",
+        labels: {},
+        method: {
+          id: invocation.name,
+          name: invocation.name.slice(index + 1),
+          service: invocation.name.slice(0, index),
+          contractHash: invocation.contractHash,
+          resourceTypeHash: invocation.receiverHash,
+        },
+        payload,
+        requestId: 0,
+        code: "",
+        message: "",
+        timeoutNanos: invocation.timeoutNanos,
+      };
+      if (invocation.receiverHash)
+        request.receiver = {
+          epoch: handle(invocation.epoch),
+          objectId: handle(invocation.object),
+          typeHash: invocation.receiverHash,
+        };
+    } else {
+      request = decodeRPCFfiRequest(payload);
+    }
+
     if (request.version !== FFI_PROTOCOL || request.timeoutNanos < 0n)
       throw new Error("invalid MRPC FFI version or timeout");
     try {
@@ -178,6 +229,7 @@ export class RuntimeRPCBridge {
         }
       }
       case "call":
+      case "call_data":
       case "call_owned": {
         const lease = this.clientLease(request.lease);
         const operation = this.allocateIdentity();
@@ -196,6 +248,13 @@ export class RuntimeRPCBridge {
             arguments_,
             timeoutMs,
           );
+          if (
+            request.operation === "call_data" &&
+            result.values.some((v) => v.data.kind === "resource" || v.data.kind === "localResource")
+          ) {
+            await this.endpoint.discard(result.result);
+            throw Object.assign(new Error("data method returned a resource"), { code: "protocol" });
+          }
           const response: RPCFfiResponse = {
             payload: this.endpoint.encodeClientValues(lease.binding, result.values),
           };

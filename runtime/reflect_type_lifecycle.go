@@ -1,33 +1,31 @@
 package runtime
 
-import "strings"
+import (
+	"strings"
 
-// trackReflectTypeOwner links a published reflect.Type record to the dynamic
-// metadata it names. The metadata cache is only a lookup index; this ticket is
-// the ownership edge that keeps the metadata live through managed tracing.
-func (vm *vm) trackReflectTypeOwner(value vmValue, key string) {
-	if vm == nil || !value.ref.valid() || value.heap != vm.heap || strings.TrimSpace(key) == "" {
+	"github.com/d7z-team/mini-go/compiler/types"
+)
+
+var reflectRuntimeTypeIdentity = types.TypeKey{ModulePath: "reflect", DeclID: "runtimeType"}
+
+// The identity string backing outlives every inline copy of its type record.
+func (vm *vm) trackReflectKeyBacking(ref guestRef, key string) {
+	if !ref.valid() || key == "" {
 		return
 	}
-	key = strings.TrimSpace(key)
 	vm.reflectMetadataMu.Lock()
 	defer vm.reflectMetadataMu.Unlock()
 	if vm.reflectTypeOwners == nil {
 		vm.reflectTypeOwners = make(map[guestRef]string)
 		vm.reflectTypeOwnerCounts = make(map[string]uint32)
+		vm.reflectTypeOwnerCandidates = make(map[guestRef]struct{})
 	}
-	if previous, exists := vm.reflectTypeOwners[value.ref]; exists {
-		if previous == key {
-			return
-		}
-		if count := vm.reflectTypeOwnerCounts[previous]; count > 1 {
-			vm.reflectTypeOwnerCounts[previous] = count - 1
-		} else {
-			delete(vm.reflectTypeOwnerCounts, previous)
-		}
+	if _, exists := vm.reflectTypeOwners[ref]; exists {
+		return
 	}
-	vm.reflectTypeOwners[value.ref] = key
+	vm.reflectTypeOwners[ref] = key
 	vm.reflectTypeOwnerCounts[key]++
+	vm.reflectTypeOwnerCandidates[ref] = struct{}{}
 }
 
 // reclaimReflectTypeOwner runs from the heap reclaim callback while the heap
@@ -127,55 +125,6 @@ func (vm *vm) drainReflectMetadataReleases() {
 	vm.reflectMetadataReleases = 0
 	vm.reflectMetadataMu.Unlock()
 	vm.releaseAllocationBytes(pending)
-}
-
-func (vm *vm) trackReflectTypeValue(value vmValue) {
-	if vm == nil || (value.Type.String() != "reflect.Type" && value.Type.String() != "reflect.runtimeType") {
-		return
-	}
-	key, err := reflectTypeKeyFromValue(value)
-	if err != nil {
-		return
-	}
-	// A reflect.Type interface is represented by a dynamic slot. When the
-	// wrapper is published, the concrete runtimeType record is its precise
-	// owner; the wrapper may be an inline frame value with no guest ticket.
-	candidate := value
-	if inner, ok := value.Data.(vmValue); ok {
-		candidate = inner
-	} else if value.ref.valid() {
-		if inner, ok := materializeManagedDynamic(value); ok && inner.ref.valid() {
-			candidate = inner
-		}
-	}
-	if candidate.ref.valid() {
-		vm.trackReflectTypeOwner(candidate, key)
-	}
-}
-
-// trackReflectTypeEncoding records the concrete record created while encoding
-// an inline reflect.Type field. Inline frame storage has no outer guest ticket,
-// but its dynamic representation points at the concrete runtimeType record.
-func (vm *vm) trackReflectTypeEncoding(value vmValue, encoded managedValueEncoding) {
-	if vm == nil || value.Type.String() != "reflect.Type" ||
-		(encoded.representation != managedValueRef && encoded.representation != managedValueBox) ||
-		!encoded.ref.valid() {
-		return
-	}
-	key, err := reflectTypeKeyFromValue(value)
-	if err != nil {
-		return
-	}
-	vm.trackReflectTypeOwner(vmValue{
-		Type: encoded.typ, ref: encoded.ref, heap: vm.heap, owner: vm,
-		layouts: vm.valueLayouts,
-	}, key)
-	vm.reflectMetadataMu.Lock()
-	if vm.reflectTypeOwnerCandidates == nil {
-		vm.reflectTypeOwnerCandidates = make(map[guestRef]struct{})
-	}
-	vm.reflectTypeOwnerCandidates[encoded.ref] = struct{}{}
-	vm.reflectMetadataMu.Unlock()
 }
 
 func (vm *vm) recordDynamicTypeCost(key string, bytes int64) {

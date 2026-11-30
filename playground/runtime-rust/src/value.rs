@@ -292,6 +292,10 @@ impl std::fmt::Display for Value {
 }
 
 impl Value {
+    pub(crate) fn is_reflection_type(&self) -> bool {
+        matches!(&self.typ, TypeIdentity::Named(name) if name.module_path == "reflect" && name.decl_id == "runtimeType")
+    }
+
     pub(crate) fn field(&self, name: &str) -> Result<Value, RuntimeError> {
         match &self.data {
             Data::Aggregate(value) if !value.is_array() => value.get_field(name),

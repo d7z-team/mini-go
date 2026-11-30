@@ -57,6 +57,7 @@ impl TypeRegistry {
         cache.lanes.clear();
         cache.fixed_words.clear();
         cache.logical_bytes.clear();
+        cache.reflection_layout.clear();
         cache.underlying.clear();
         cache.identical.clear();
         cache.zeros.clear();
@@ -136,6 +137,7 @@ impl TypeRegistry {
             cache.lanes.clear();
             cache.fixed_words.clear();
             cache.logical_bytes.clear();
+            cache.reflection_layout.clear();
             cache.underlying.clear();
             cache.identical.clear();
             cache.zeros.clear();

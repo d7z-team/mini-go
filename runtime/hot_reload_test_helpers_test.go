@@ -228,7 +228,7 @@ func patchFFIArtifact() ir.Artifact {
 		Code: testMicroCode([]string{"String", "Slice<Uint8>", "Slice<Uint8>", "String", "Int"}, []ir.Instruction{
 			{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "const.route"}},
 			{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "const.payload"}},
-			{Op: ir.OpCallFFI, Payload: ir.CallFFIPayload{ArgCount: 2, ResultCount: 3}},
+			{Op: ir.OpCallImport, Payload: ir.CallImportPayload{Name: "host.call_bytes_v1", Signature: "function(String, Slice<Uint8>) tuple(Slice<Uint8>, String, Int)"}},
 			{Op: ir.OpReturn, Payload: ir.ReturnPayload{ResultCount: 3}},
 		}, [][2][]uint32{{nil, {0}}, {nil, {1}}, {{0, 1}, {2, 3, 4}}, {{2, 3, 4}, nil}}),
 	}}

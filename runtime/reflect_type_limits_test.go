@@ -53,7 +53,7 @@ func TestDynamicReflectionMetadataFollowsManagedTypeOwner(t *testing.T) {
 	vm.dynamicTypeCount, vm.dynamicTypeBytes = 1, 10
 	vm.reflectTypes.store("Array<7,Int>", TypeInfo{Key: "Array<7,Int>"})
 	vm.recordDynamicTypeCost("Array<7,Int>", 10)
-	vm.trackReflectTypeOwner(owned, "Array<7,Int>")
+	vm.trackReflectKeyBacking(owned.ref, "Array<7,Int>")
 	vm.controlRoots = []vmValue{owned}
 	if err := vm.collectMajorManaged(); err != nil {
 		t.Fatal(err)
@@ -167,7 +167,7 @@ func TestReflectionConstructorsUseTypeBudget(t *testing.T) {
 				t.Fatal(err)
 			}
 			info := reflectTypeInfoForTypeText(nil, "Int")
-			typ := reflectTypeValueFromVM(machine, info)
+			typ := reflectTypeRecord(intrinsicContext{vm: machine}, info)
 			_, err := test.call(ctx, test.args(typ))
 			var limit ResourceLimitError
 			if !errors.As(err, &limit) || limit.Code != "execution.dynamic_type_limit" {

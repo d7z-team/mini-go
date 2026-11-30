@@ -46,9 +46,18 @@ func reflectRelationModule(ctx intrinsicContext) *moduleInstance {
 	return base
 }
 
-func reflectTypeValueFromVM(vm *vm, info TypeInfo) vmValue {
-	key := reflectTypeKey(info)
+func reflectTypeRecord(ctx intrinsicContext, info TypeInfo) vmValue {
+	vm, module := ctx.vm, reflectRelationModule(ctx)
+	key := strings.TrimSpace(info.Key)
 	info.Key = key
+	if module != nil && module.revision != nil && module.registry != nil && !isPrimitiveTypeName(key) {
+		// Static views follow their immutable code owner. Instance-interned
+		// dynamic shapes have a separate lifetime and quota.
+		if _, _, named := module.qualifiedTypeModule(key); !named {
+			vm.reflectTypes.store(key, info)
+		}
+		return reflectTypeValue(module, info)
+	}
 	if vm != nil {
 		vm.reflectTypes.store(key, info)
 		if value, ok := vm.reflectTypeValues.load(key); ok {
@@ -67,10 +76,6 @@ func reflectTypeValueFromVM(vm *vm, info TypeInfo) vmValue {
 				return value
 			}
 		}
-	}
-	var module *moduleInstance
-	if vm != nil {
-		module = vm.rootModule()
 	}
 	value := reflectTypeValue(module, info)
 	if vm != nil {
@@ -104,108 +109,92 @@ func reflectTypeRelationArgs(ctx intrinsicContext, routeID string, args []vmValu
 }
 
 func reflectTypeValue(module *moduleInstance, info TypeInfo) vmValue {
-	key := reflectTypeKey(info)
+	key := strings.TrimSpace(info.Key)
+	typ := module.resolvedRuntimeType(key).Underlying()
+	length, _, _ := typ.ArrayInfo()
+	node, _ := typ.Node()
+	directory, records, fieldPackage := node.FieldDirectory, node.FieldRecords, info.PkgPath
+	if len(info.Fields) != 0 {
+		for _, field := range info.Fields {
+			if field.PkgPath != "" {
+				fieldPackage = field.PkgPath
+				break
+			}
+		}
+		if directory == "" || records == "" {
+			fields := make([]types.Field, len(info.Fields))
+			for i, field := range info.Fields {
+				fields[i] = types.Field{Name: field.Name, Embedded: field.Embedded, Tag: field.Tag}
+			}
+			if directory == "" {
+				directory = types.FieldDirectory(fields)
+			}
+			if records == "" {
+				offsets := make([]uint64, len(info.Fields))
+				for i, field := range info.Fields {
+					offsets[i] = field.Offset
+				}
+				records = types.FieldRecords(fields, offsets)
+			}
+		}
+	}
+	function, _ := typ.FunctionInfo()
+	comparable := false
+	if module != nil {
+		comparable, _ = module.isComparableRuntimeType(typ, map[string]struct{}{})
+	}
+	var methodNames strings.Builder
+	for _, method := range info.Methods {
+		methodNames.WriteString(method.Name)
+		methodNames.WriteByte(0)
+	}
 	value := newRuntimeStructValue(module, "reflect.runtimeType", map[string]vmValue{
-		"key": newVMValue("String", key),
+		"key":            newVMValue("String", key),
+		"kind":           newVMValue("Uint", uint64(reflectKindCode(typ))),
+		"fieldRecords":   newVMValue("String", records),
+		"fieldPackage":   newVMValue("String", fieldPackage),
+		"fieldDirectory": newVMValue("String", directory),
+		"methodNames":    newVMValue("String", methodNames.String()),
+		"methodCount":    newVMValue("Int", int64(len(info.Methods))),
+		"pkgPath":        newVMValue("String", info.PkgPath),
+		"typeName":       newVMValue("String", reflectSourceTypeName(info)),
+		"displayName":    newVMValue("String", reflectTypeDisplay(info)),
+		"comparable":     newVMValue("Bool", comparable),
+		"variadic":       newVMValue("Bool", info.Variadic || function.Signature.Variadic),
+		"chanDir":        newVMValue("reflect.ChanDir", int64(info.ChanDir)),
+		"inputCount":     newVMValue("Int", int64(len(function.Signature.Params))),
+		"outputCount":    newVMValue("Int", int64(len(function.Signature.Results))),
+		"fieldCount":     newVMValue("Int", int64(len(info.Fields))),
+		"align":          newVMValue("Int", int64(info.Align)),
+		"size":           newVMValue("Uint64", info.Size),
+		"bits":           newVMValue("Int", int64(info.Bits)),
+		"length":         newVMValue("Int", int64(length)),
 	})
+	if module != nil && module.registry != nil && !isPrimitiveTypeName(key) {
+		if owner, ok := module.registry.module("reflect"); ok {
+			if _, found := owner.executable.Functions["fn.methodAt"]; found {
+				reader := newVMValue("Function", functionRef{ModulePath: "reflect", FunctionID: "fn.methodAt", exact: owner})
+				setRuntimeStructField(value.payload().(*vmStruct), "owner", newVMValue("Any", reader))
+			}
+		}
+	}
 	return newVMValue("reflect.Type", value)
-}
-
-func reflectTypeKey(info TypeInfo) string {
-	return strings.TrimSpace(info.Key)
-}
-
-func reflectTypeDescriptorValue(ctx intrinsicContext, info TypeInfo) vmValue {
-	module := reflectRelationModule(ctx)
-	cacheKey := reflectTypeKey(info)
-	if module != nil {
-		if descriptor, ok := module.reflectTypeDescriptorCache.load(cacheKey); ok {
-			return descriptor
-		}
-	}
-	runtimeType := vmType{}
-	if module != nil {
-		runtimeType = module.resolvedRuntimeType(info.Key)
-	}
-	underlying := runtimeType.Underlying()
-	elem := zeroReflectTypeValue()
-	key := zeroReflectTypeValue()
-	length := int64(0)
-	inputs := []vmValue{}
-	outputs := []vmValue{}
-	if arrayLength, child, ok := underlying.ArrayInfo(); ok {
-		elem = reflectTypeValueForRuntimeType(ctx, module, child)
-		length = int64(arrayLength)
-	} else if child, ok := underlying.PointerElem(); ok {
-		elem = reflectTypeValueForRuntimeType(ctx, module, child)
-	} else if child, ok := underlying.SliceElem(); ok {
-		elem = reflectTypeValueForRuntimeType(ctx, module, child)
-	} else if waitable, ok := underlying.WaitableInfo(); ok {
-		elem = reflectTypeValueForRuntimeType(ctx, module, waitable.Elem)
-	} else if mapKey, mapElem, ok := underlying.MapInfo(); ok {
-		key = reflectTypeValueForRuntimeType(ctx, module, mapKey)
-		elem = reflectTypeValueForRuntimeType(ctx, module, mapElem)
-	}
-	if function, ok := underlying.FunctionInfo(); ok {
-		inputs = make([]vmValue, len(function.Signature.Params))
-		for index, param := range function.Signature.Params {
-			inputs[index] = reflectTypeValueForRuntimeType(ctx, module, vmType{Ref: param.Type, Table: underlying.Table})
-		}
-		outputs = make([]vmValue, len(function.Signature.Results))
-		for index, result := range function.Signature.Results {
-			outputs[index] = reflectTypeValueForRuntimeType(ctx, module, vmType{Ref: result, Table: underlying.Table})
-		}
-	}
-	isComparable := false
-	if module != nil {
-		var err error
-		isComparable, err = module.isComparableRuntimeType(runtimeType, map[string]struct{}{})
-		if err != nil {
-			isComparable = false
-		}
-	}
-	descriptor := newRuntimeStructValue(module, "reflect.runtimeTypeData", map[string]vmValue{
-		"key":         newVMValue("String", reflectTypeKey(info)),
-		"pkgPath":     newVMValue("String", info.PkgPath),
-		"typeName":    newVMValue("String", reflectSourceTypeName(info)),
-		"displayName": newVMValue("String", reflectTypeDisplay(info)),
-		"variadic":    newVMValue("Bool", info.Variadic),
-		"exported":    newVMValue("Bool", info.Exported),
-		"align":       newVMValue("Int", int64(info.Align)),
-		"fieldAlign":  newVMValue("Int", int64(info.FieldAlign)),
-		"size":        newVMValue("Uintptr", info.Size),
-		"bits":        newVMValue("Int", int64(info.Bits)),
-		"chanDir":     newVMValue("reflect.ChanDir", int64(info.ChanDir)),
-		"kind":        newVMValue("reflect.Kind", int64(reflectKindCode(underlying))),
-		"elem":        elem,
-		"keyType":     key,
-		"length":      newVMValue("Int", length),
-		"inputs":      newSliceValue("Slice<reflect.Type>", inputs),
-		"outputs":     newSliceValue("Slice<reflect.Type>", outputs),
-		"comparable":  newVMValue("Bool", isComparable),
-		"fieldCount":  newVMValue("Int", int64(len(info.Fields))),
-		"methodCount": newVMValue("Int", int64(len(info.Methods))),
-	})
-	if module != nil {
-		module.reflectTypeDescriptorCache.store(cacheKey, descriptor)
-	}
-	return descriptor
 }
 
 func reflectTypeValueForRuntimeType(ctx intrinsicContext, module *moduleInstance, typ vmType) vmValue {
 	if !typ.Valid() {
 		return zeroReflectTypeValue()
 	}
-	if typ.Ref.Kind == types.Named && typ.Ref.Named.ModulePath != "" && typ.Ref.Named.DeclID != "" && ctx.vm != nil {
-		if info, ok := ctx.vm.findType(typ.Ref.Named.ModulePath, string(typ.Ref.Named.DeclID)); ok {
-			return reflectTypeValueFromVM(ctx.vm, info)
+	if typ.Ref.Kind == types.Named && typ.Ref.Named.ModulePath != "" && typ.Ref.Named.DeclID != "" && module != nil && module.registry != nil {
+		if info, ok := module.registry.findType(typ.Ref.Named.ModulePath, string(typ.Ref.Named.DeclID)); ok {
+			return reflectTypeRecord(ctx, info)
 		}
 	}
 	if module == nil {
 		return zeroReflectTypeValue()
 	}
 	info := reflectTypeInfoForTypeText(module, typ.String())
-	return reflectTypeValueFromVM(ctx.vm, info)
+	return reflectTypeRecord(ctx, info)
 }
 
 func reflectKindCode(typ vmType) int {
@@ -351,8 +340,11 @@ func reflectTypeInfoForTypeText(module *moduleInstance, typ string) TypeInfo {
 		info.Display = reflectSourceType(nil, coerceRuntimeType(qualified))
 	}
 	info.PkgPath = packagePathForType(info.ModulePath, info.Name)
+	if module != nil && info.Kind == "pointer" {
+		info.Methods = reflectPointerMethodsForValueType(module, qualified)
+	}
 	if module != nil && info.Kind == "struct" {
-		info.Fields = reflectStructFieldsForValueType(module, typ)
+		info.Fields, _ = module.moduleStructFieldInfo(typ)
 	}
 	return info
 }
@@ -380,6 +372,5 @@ func zeroReflectValueValue() vmValue {
 		"floatValue":    newVMValue("Float64", float64(0)),
 		"complexValue":  newVMValue("Complex128", complex128(0)),
 		"stringValue":   newVMValue("String", ""),
-		"mapEntries":    newSliceValue("Slice<reflect.valueMapEntry>", nil),
 	})
 }

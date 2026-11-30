@@ -69,7 +69,7 @@ fn rejects_invalid_control_flow_and_captures_before_instantiation() {
             "invalid_operand",
         ),
         (
-            json!({"id": "fn.Main", "code":micro_code(json!([]), &[("call_ffi",json!({"arg_count":1,"result_count":3}),json!({}))])}),
+            json!({"id": "fn.Main", "code":micro_code(json!([]), &[("call_import",json!({"name":"host.call_bytes_v1","signature":"function(String) Int"}),json!({}))])}),
             "invalid_operand",
         ),
     ];
@@ -86,28 +86,22 @@ fn rejects_invalid_control_flow_and_captures_before_instantiation() {
 }
 
 #[test]
-fn intrinsic_calls_require_a_known_id_and_matching_arity() {
-    for (id, args, results) in [
-        ("missing.intrinsic", 0, 0),
-        ("time.timer_start", 0, 0),
-        ("time.now", 0, 0),
-        ("time.timer_start", -1, 0),
-        ("time.now", 0, -1),
+fn host_import_requires_a_known_symbol_and_signature() {
+    for (id, signature) in [
+        ("host.unknown_v1", "function() tuple(Int64, Int64)"),
+        ("host.clock_wall_v1", "function(Int) Bool"),
     ] {
         let code = micro_code(
             json!([]),
             &[(
-                "call_intrinsic",
-                json!({"id":id,"arg_count":args,"result_count":results}),
+                "call_import",
+                json!({"name":id,"signature":signature}),
                 json!({}),
             )],
         );
         let image = support::image(json!({"functions":[{"id":"fn.Main","code":code}]}));
         let error = Program::load(&image, LoadLimits::default()).unwrap_err();
-        assert_eq!(
-            error.code, "invalid_operand",
-            "{id}({args}, {results}): {error}"
-        );
+        assert_eq!(error.code, "invalid_operand", "{id} {signature}: {error}");
     }
 }
 

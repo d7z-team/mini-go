@@ -3,6 +3,8 @@ package runtime
 import (
 	"errors"
 	"fmt"
+
+	"github.com/d7z-team/mini-go/compiler/types"
 )
 
 func reflectValueEqual(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
@@ -40,11 +42,11 @@ func reflectValueEqual(ctx intrinsicContext, args []vmValue) ([]vmValue, error) 
 	if module == nil {
 		return reflectEqualError("reflect.Value.Equal requires module context"), nil
 	}
-	left, leftOK, err = reflectDeepDynamic(module, left)
+	left, leftOK, err = unboxComparableValue(module, left)
 	if err != nil {
 		return reflectEqualError("reflect.Value.Equal: " + err.Error()), nil
 	}
-	right, rightOK, err = reflectDeepDynamic(module, right)
+	right, rightOK, err = unboxComparableValue(module, right)
 	if err != nil {
 		return reflectEqualError("reflect.Value.Equal: " + err.Error()), nil
 	}
@@ -67,4 +69,21 @@ func reflectEqualResult(equal bool) []vmValue {
 
 func reflectEqualError(message string) []vmValue {
 	return []vmValue{newVMValue("Bool", false), newVMValue("String", message), newVMValue("Bool", false)}
+}
+
+func unboxComparableValue(module *moduleInstance, value vmValue) (vmValue, bool, error) {
+	for i := 0; i < 64; i++ {
+		if value.Type.Ref.Kind != types.Any && (module == nil || !module.isInterfaceType(value.Type)) {
+			return value, true, nil
+		}
+		if value.payload() == nil {
+			return vmValue{}, false, nil
+		}
+		inner, ok := value.payload().(vmValue)
+		if !ok {
+			return vmValue{}, false, errors.New("reflect: invalid interface value")
+		}
+		value = inner
+	}
+	return vmValue{}, false, errors.New("reflect: interface nesting limit exceeded")
 }

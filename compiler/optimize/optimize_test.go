@@ -256,7 +256,7 @@ func TestFullOptimizationFoldsPureBooleanAndDropsUnusedPureStore(t *testing.T) {
 }
 
 func TestFullOptimizationKeepsObservableStores(t *testing.T) {
-	for _, kind := range []hir.ExpressionKind{hir.ExprCallDirect, hir.ExprCallValue, hir.ExprCallFFI, hir.ExprCallIntrinsic, hir.ExprChanRecv} {
+	for _, kind := range []hir.ExpressionKind{hir.ExprCallDirect, hir.ExprCallValue, hir.ExprPrimitive, hir.ExprChanRecv} {
 		t.Run(string(kind), func(t *testing.T) {
 			program := hir.Program{Functions: []hir.Function{{ID: "fn.main", Body: []hir.Statement{
 				{Kind: hir.StmtStoreLocal, Local: "local.unused", Expr: hir.Expression{Kind: kind}},

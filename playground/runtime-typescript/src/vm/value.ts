@@ -50,7 +50,175 @@ export interface TypeRef {
   node: string;
 }
 
+export function fieldDirectory(fields: readonly { name: string; embedded: boolean }[]): string {
+  return fields.map((f) => (f.embedded ? "\x01" : "\0") + f.name + "\0").join("");
+}
+
+const reflectionLayouts = new WeakMap<
+  RuntimeType,
+  { size: bigint; align: bigint; bits: bigint; offsets: bigint[] }
+>();
+
+const reflectionKinds = new Map<number, number>([
+  [Kind.Array, 17],
+  [Kind.Waitable, 18],
+  [Kind.Function, 19],
+  [Kind.Any, 20],
+  [Kind.Interface, 20],
+  [Kind.Map, 21],
+  [Kind.Pointer, 22],
+  [Kind.Slice, 23],
+  [Kind.Struct, 25],
+]);
+
+export function reflectKind(type: RuntimeType): number {
+  const underlying = type.registry.underlying(type);
+  if (underlying.ref.kind === Kind.Primitive) {
+    if (underlying.ref.primitive === PrimitiveKind.PrimitiveBool) return 1;
+    if (underlying.ref.primitive === PrimitiveKind.PrimitiveString) return 24;
+    if (underlying.ref.primitive === PrimitiveKind.PrimitiveError) return 20;
+    if (underlying.ref.primitive === PrimitiveKind.PrimitiveFunction) return 19;
+    if (
+      underlying.ref.primitive >= PrimitiveKind.PrimitiveInt &&
+      underlying.ref.primitive <= PrimitiveKind.PrimitiveComplex128
+    )
+      return underlying.ref.primitive - 1;
+  }
+  return reflectionKinds.get(underlying.ref.kind) ?? 0;
+}
+
+export function reflectLayout(
+  type: RuntimeType,
+  visiting = new Set<RuntimeType>(),
+): { size: bigint; align: bigint; bits: bigint; offsets: bigint[] } {
+  const parent = type.registry.underlying(type);
+  const cached = reflectionLayouts.get(parent);
+  if (cached) return cached;
+  const kind = reflectKind(parent);
+  let size = 8n,
+    align = 8n,
+    bits = 0n;
+  const offsets: bigint[] = [];
+  switch (kind) {
+    case 1:
+      size = align = 1n;
+      break;
+    case 3:
+    case 8:
+      size = align = 1n;
+      bits = 8n;
+      break;
+    case 4:
+    case 9:
+      size = align = 2n;
+      bits = 16n;
+      break;
+    case 5:
+    case 10:
+    case 13:
+      size = align = 4n;
+      bits = 32n;
+      break;
+    case 2:
+    case 6:
+    case 7:
+    case 11:
+    case 12:
+    case 14:
+      bits = 64n;
+      break;
+    case 15:
+      align = 4n;
+      bits = 64n;
+      break;
+    case 16:
+      size = 16n;
+      bits = 128n;
+      break;
+    case 20:
+    case 24:
+      size = 16n;
+      break;
+    case 23:
+      size = 24n;
+      break;
+    case 17:
+    case 25: {
+      if (visiting.has(parent)) fail("recursive value layout", "reflect", "invalid_type");
+      visiting.add(parent);
+      if (kind === 17) {
+        const element = parent.registry.element(parent);
+        if (!element) fail("missing array element type", "reflect", "invalid_type");
+        const child = reflectLayout(element, visiting);
+        align = child.align;
+        size =
+          child.size * BigInt(parent.dynamic?.length ?? parent.registry.node(parent)?.length ?? 0);
+      } else {
+        size = 0n;
+        align = 1n;
+        for (const field of parent.dynamic?.fields ??
+          parent.registry
+            .node(parent)
+            ?.fields.map((f) => ({ ...f, type: parent.registry.runtime(f.type) })) ??
+          []) {
+          const child = reflectLayout(field.type, visiting);
+          size = ((size + child.align - 1n) / child.align) * child.align;
+          offsets.push(size);
+          size += child.size;
+          if (child.align > align) align = child.align;
+        }
+        size = ((size + align - 1n) / align) * align;
+      }
+      visiting.delete(parent);
+      if (size > 0xffffffffffffffffn) fail("type size overflow", "reflect", "type_limit");
+      break;
+    }
+  }
+  const result = { size, align, bits, offsets };
+  reflectionLayouts.set(parent, result);
+  return result;
+}
+
+export function fieldRecords(
+  fields: readonly { name: string; tag: string; embedded: boolean }[],
+  offsets: readonly bigint[],
+): string {
+  if (!fields.length) return "";
+  const positions: number[] = [];
+  const chunks: string[] = [];
+  let size = 0;
+  for (const [index, f] of fields.entries()) {
+    positions.push(size);
+    let n = offsets[index]!;
+    let record = "";
+    while (n >= 64n) {
+      record += String.fromCharCode(Number(n & 63n) | 64);
+      n >>= 6n;
+    }
+    record +=
+      String.fromCharCode(Number(n), Number(f.embedded) | (Number(!/^\p{Lu}/u.test(f.name)) * 2)) +
+      f.name +
+      "\0" +
+      f.tag;
+    size += textEncoder.encode(record).length;
+    chunks.push(record);
+  }
+  positions.push(size);
+  let width = 1;
+  for (let n = size; n >= 128; n = Math.floor(n / 128)) width++;
+  let header = String.fromCharCode(width);
+  for (let pos of positions) {
+    for (let i = 0; i < width; i++) {
+      header += String.fromCharCode(pos % 128);
+      pos = Math.floor(pos / 128);
+    }
+  }
+  return header + chunks.join("");
+}
+
 export interface TypeNode {
+  fieldDirectory?: string;
+  fieldRecords?: string;
   id: string;
   kind: number;
   name: string;
@@ -148,6 +316,18 @@ export class TypeRegistry {
         fields: parseFields(raw.fields, `${path}.fields`),
         methods: parseMethods(raw.methods, `${path}.methods`),
       };
+      if (
+        node.fields.some((f) => f.name.includes("\0")) ||
+        node.methods.some((m) => m.name.includes("\0"))
+      )
+        fail("invalid member name", path);
+      if (raw.field_directory !== undefined) {
+        if (node.kind !== Kind.Struct || raw.field_directory !== fieldDirectory(node.fields))
+          fail("inconsistent field directory", path);
+        node.fieldDirectory = raw.field_directory;
+      }
+      if (raw.field_records !== undefined)
+        node.fieldRecords = string(raw.field_records, path + ".field_records");
       const aliasTarget = optionalTypeRef(raw.alias_target, `${path}.alias_target`);
       const underlying = optionalTypeRef(raw.underlying, `${path}.underlying`);
       const element = optionalTypeRef(raw.elem, `${path}.elem`);
@@ -161,6 +341,20 @@ export class TypeRegistry {
       this.nodes.set(node.id, node);
       if (identity.module_path || identity.decl_id)
         this.named.set(`${identity.module_path}\0${identity.decl_id}`, node);
+    }
+    for (const node of this.nodes.values()) {
+      if (!node.fieldRecords) continue;
+      const type = this.runtime({
+        kind: node.kind,
+        node: node.id,
+        named: node.identity,
+        primitive: 0,
+      });
+      if (
+        node.kind !== Kind.Struct ||
+        node.fieldRecords !== fieldRecords(node.fields, reflectLayout(type).offsets)
+      )
+        fail("inconsistent field records", node.id);
     }
   }
 
@@ -301,6 +495,27 @@ export class TypeRegistry {
     return undefined;
   }
 
+  validatePatch(previous: TypeRegistry): void {
+    for (const [key, node] of this.named) {
+      const old = previous.named.get(key);
+      if (!old) continue;
+      const before = old.alias ? old.alias_target : old.underlying;
+      const after = node.alias ? node.alias_target : node.underlying;
+      if (
+        before &&
+        after &&
+        old.alias === node.alias &&
+        this.identical(previous.runtime(before), this.runtime(after))
+      )
+        continue;
+      fail(
+        `named declaration ${node.identity.module_path}.${node.identity.decl_id} changed shape`,
+        this.module,
+        "type_shape_changed",
+      );
+    }
+  }
+
   hasNamed(modulePath: string, declaration: string): boolean {
     return this.named.has(`${modulePath}\0${declaration}`);
   }
@@ -426,8 +641,9 @@ export class TypeRegistry {
         kind,
         (node?.methods ?? []).map((method) => [
           method.name,
-          method.signature.params.length,
-          method.signature.results.length,
+          method.signature.params.map((p) => nested(underlying.registry.runtime(p.type))),
+          method.signature.results.map((r) => nested(underlying.registry.runtime(r))),
+          method.signature.variadic,
         ]),
       ];
     }
@@ -1386,6 +1602,13 @@ export function setIndex(value: Value, index: number, assigned: Value): void {
   fail("value is not assignable by index", "index", "type_error");
 }
 
+function isReflectionType(value: Value): boolean {
+  const name = value.type.ref.named;
+  return (
+    value.kind === "struct" && name.module_path === "reflect" && name.decl_id === "runtimeType"
+  );
+}
+
 export function guestEqual(left: Value, right: Value): boolean {
   if (left.kind === "interface" || right.kind === "interface") {
     if (left.kind !== "interface" || right.kind !== "interface") {
@@ -1407,6 +1630,7 @@ export function guestEqual(left: Value, right: Value): boolean {
     return left.kind === right.kind && left.type.registry.identical(left.type, right.type);
   if (left.kind !== right.kind || !left.type.registry.identical(left.type, right.type))
     return false;
+  if (isReflectionType(left)) return guestEqual(fieldValue(left, "key"), fieldValue(right, "key"));
   switch (left.kind) {
     case "bool":
     case "int":
@@ -1498,6 +1722,7 @@ function hashAddress(address: Address): string {
 
 export function hashValue(value: Value, seen = new Set<object>()): string {
   if (value.kind === "interface") return hashValue(value.value as Value, seen);
+  if (isReflectionType(value)) return hashValue(fieldValue(value, "key"), seen);
   let text = `${value.type.registry.key(value.type)}|${value.kind}|`;
   switch (value.kind) {
     case "nil":
@@ -1579,6 +1804,7 @@ export function hashValue(value: Value, seen = new Set<object>()): string {
 }
 
 export function assertComparable(value: Value): void {
+  if (isReflectionType(value)) return;
   if (value.kind === "interface") {
     assertComparable(value.value as Value);
     return;

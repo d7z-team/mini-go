@@ -85,7 +85,7 @@ func analyzeWithOptions(program ast.Program, options AnalyzeOptions) *ProgramInf
 		Composites:     make(map[ast.NodeID]CompositeInfo),
 		Embeds:         make(map[ast.NodeID]EmbedInfo),
 		Switches:       make(map[ast.NodeID]SwitchInfo),
-		IntrinsicCalls: make(map[ast.NodeID]bytecode.IntrinsicID),
+		IntrinsicCalls: make(map[ast.NodeID]bytecode.IntrinsicDescriptor),
 		GenericDecls:   make(map[ObjectID][]ObjectID),
 		Functions:      make(map[ast.NodeID]ObjectID),
 	}

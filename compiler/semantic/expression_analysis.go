@@ -6,7 +6,6 @@ import (
 	"github.com/d7z-team/mini-go/compiler/ast"
 	"github.com/d7z-team/mini-go/compiler/constant"
 	"github.com/d7z-team/mini-go/compiler/types"
-	bytecode "github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
 func (a *analyzer) analyzeExpr(expr *ast.Expression, scope ScopeID) {
@@ -363,13 +362,13 @@ func (a *analyzer) finalizeExpr(expr *ast.Expression) {
 		}
 		a.validateAssignments(expr.Args, targets)
 		if object, found := a.info.Object(callee.Object); found && object.Scope == a.info.PackageScope {
-			if descriptor, intrinsic := bytecode.IntrinsicForSource(a.info.ModulePath, object.Name); intrinsic {
+			if descriptor, intrinsic := SourcePrimitive(a.info.ModulePath, object.Name); intrinsic {
 				actual := types.FormatSignature(a.info.TypeTable, signature)
 				if actual != descriptor.Signature {
 					a.addDiagnostic("semantic.intrinsic.signature", "intrinsic "+string(descriptor.ID)+" has signature "+actual+", want "+descriptor.Signature, expr.Span)
 				} else {
 					call.Kind = CallIntrinsic
-					a.info.IntrinsicCalls[expr.NodeID] = descriptor.ID
+					a.info.IntrinsicCalls[expr.NodeID] = descriptor
 				}
 			}
 		}

@@ -30,11 +30,10 @@ var payloadSpecs = []PayloadSpec{
 	{Name: "closure", Fields: []FieldSpec{{Name: "module_path", Type: "module-path", Rule: "optional exact target module; omitted for the current module"}, {Name: "function", Type: "function-id", Required: true}, {Name: "captures", Type: "[]address", Rule: "local, upvalue or global captures in the creating frame"}}},
 	{Name: "return", Fields: []FieldSpec{{Name: "result_count", Type: "int", Required: true, Rule: "non-negative"}}},
 	{Name: "defer", Fields: []FieldSpec{{Name: "owner_depth", Type: "int", Rule: "optional non-negative caller depth; omitted or zero registers on the current frame"}}},
-	{Name: "call_ffi", Fields: []FieldSpec{{Name: "arg_count", Type: "int", Required: true, Rule: "exactly two: route and payload"}, {Name: "result_count", Type: "int", Required: true, Rule: "exactly three: payload, message, status"}}},
-	{Name: "call_intrinsic", Fields: []FieldSpec{{Name: "id", Type: "intrinsic-id", Required: true}, {Name: "arg_count", Type: "int", Required: true, Rule: "non-negative"}, {Name: "result_count", Type: "int", Rule: "non-negative"}}},
+	{Name: "call_import", Fields: []FieldSpec{{Name: "name", Type: "string", Required: true, Rule: "versioned host symbol"}, {Name: "signature", Type: "string", Required: true, Rule: "canonical host signature"}, {Name: "route", Type: "string"}, {Name: "contract_hash", Type: "string"}, {Name: "receiver_hash", Type: "string"}, {Name: "ownership", Type: "string"}}},
 }
 
-var opcodeSpecs = []OpcodeSpec{
+var opcodeSpecs = append([]OpcodeSpec{
 	{Op: "type_dispatch", Arity: OperandArity{Kind: "fixed", Inputs: 0, Outputs: 0}, Category: "control", Payload: "type_dispatch", Operands: "no temporary operands", Notes: "select the first matching type case and bind its local"},
 	{Op: "select", Arity: OperandArity{Kind: "fixed", Inputs: 0, Outputs: 0}, Category: "waitable", Payload: "select", Operands: "no temporary operands", Notes: "commit exactly one communication, storing index and receive results in locals; may suspend"},
 	{Op: "const", Arity: OperandArity{Kind: "fixed", Inputs: 0, Outputs: 1}, Category: "value", Payload: "const", Operands: "write constant"},
@@ -100,14 +99,33 @@ var opcodeSpecs = []OpcodeSpec{
 	{Op: "init_module", Arity: OperandArity{Kind: "fixed", Inputs: 0, Outputs: 0}, Category: "module", Payload: "init_module", Operands: "no temporary operands"},
 	{Op: "load_export", Arity: OperandArity{Kind: "fixed", Inputs: 0, Outputs: 1}, Category: "module", Payload: "export", Operands: "write module export"},
 	{Op: "spawn", Arity: OperandArity{Kind: "payload"}, Category: "scheduler", Payload: "call", Operands: "read callee and args"},
-	{Op: "call_ffi", Arity: OperandArity{Kind: "payload"}, Category: "host", Payload: "call_ffi", Operands: "read route/payload, write payload/message/status", Notes: "opaque asynchronous host boundary; status: 0 success, 1 route unavailable, 2 failure"},
-	{Op: "call_intrinsic", Arity: OperandArity{Kind: "payload"}, Category: "runtime", Payload: "call_intrinsic", Operands: "read args, write results"},
+	{Op: "call_import", Arity: OperandArity{Kind: "payload"}, Category: "host", Payload: "call_import", Operands: "typed inputs and outputs of the resolved host import"},
+	{Op: "collection_size", Arity: OperandArity{Kind: "fixed", Inputs: 2, Outputs: 1}, Category: "composite", Operands: "read a boxed map length or channel length/capacity selected by a boolean"},
 	{Op: "compare_branch", Arity: OperandArity{Kind: "fixed", Inputs: 2, Outputs: 0}, Category: "control", Payload: "compare_branch", Operands: "consume two operands", Notes: "compare typed operands and branch with explicit polarity"},
 	{Op: "get_path", Arity: OperandArity{Kind: "fixed", Inputs: 1, Outputs: 1}, Category: "value", Payload: "field_path", Operands: "consume one operand, produce one result", Notes: "read a bounded sequence of declared fields"},
 	{Op: "index_convert", Arity: OperandArity{Kind: "fixed", Inputs: 2, Outputs: 1}, Category: "composite", Payload: "type", Operands: "read indexable object/index, write converted integer", Notes: "fused load_index followed by a scalar integer conversion"},
 	{Op: "len_compare_branch", Arity: OperandArity{Kind: "fixed", Inputs: 2, Outputs: 0}, Category: "control", Payload: "compare_branch", Operands: "read indexable object/integer, branch without materializing len", Notes: "length is the left comparison operand; compiler normalizes the operator when source length was on the right"},
 	{Op: "min_max", Arity: OperandArity{Kind: "payload"}, Category: "value", Payload: "minmax", Operands: "read ordered values, write selected value"},
 	{Op: "update_compare_branch", Arity: OperandArity{Kind: "fixed", Inputs: 3, Outputs: 0}, Category: "control", Payload: "update_compare_branch", Operands: "read private local/update/comparison operands, update the local and branch", Notes: "fused scalar local update followed by a typed comparison"},
+	{Op: "reinterpret", Arity: OperandArity{Kind: "fixed", Inputs: 1, Outputs: 1}, Category: "value", Operands: "reinterpret Float32/64 and Uint32/64 bits at the same width"},
+	{Op: "timer_arm", Arity: OperandArity{Kind: "fixed", Inputs: 3, Outputs: 0}, Category: "scheduler", Operands: "arm a scope timer with delay and period in nanoseconds"},
+	{Op: "timer_disarm", Arity: OperandArity{Kind: "fixed", Inputs: 1, Outputs: 1}, Category: "scheduler", Operands: "stop the active timer associated with a signal channel"},
+	{Op: "mutex_lock", Arity: OperandArity{Kind: "fixed", Inputs: 1, Outputs: 0}, Category: "scheduler", Operands: "acquire a mutex or suspend the task"},
+	{Op: "mutex_try_lock", Arity: OperandArity{Kind: "fixed", Inputs: 1, Outputs: 1}, Category: "scheduler", Operands: "try to acquire a mutex"},
+	{Op: "mutex_unlock", Arity: OperandArity{Kind: "fixed", Inputs: 1, Outputs: 0}, Category: "scheduler", Operands: "release a mutex and hand off to a waiter"},
+	{Op: "map_lookup_dynamic", Arity: OperandArity{Kind: "fixed", Inputs: 2, Outputs: 2}, Category: "composite", Operands: "look up a key in a boxed map, returning a boxed element and presence"},
+	{Op: "map_entry_ids", Arity: OperandArity{Kind: "fixed", Inputs: 1, Outputs: 1}, Category: "composite", Operands: "capture generation-tagged identities for live map entries"},
+	{Op: "map_read_entry", Arity: OperandArity{Kind: "fixed", Inputs: 2, Outputs: 3}, Category: "composite", Operands: "read the current key and value for a captured map entry identity"},
+}, dynamicOpcodeSpecs()...)
+
+func dynamicOpcodeSpecs() []OpcodeSpec {
+	var specs []OpcodeSpec
+	for _, d := range intrinsicDescriptors {
+		if d.Operation != "" {
+			specs = append(specs, OpcodeSpec{Op: d.Operation, Category: "dynamic", Operands: d.Signature, Arity: OperandArity{Kind: "fixed", Inputs: d.ArgCount, Outputs: d.ResultCount}})
+		}
+	}
+	return specs
 }
 
 var knownOpcodes = func() map[string]Opcode {

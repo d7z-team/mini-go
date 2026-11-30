@@ -292,3 +292,65 @@ func Run() int {
 		}
 	}
 }
+
+func TestReflectTypeMethodRetainsDeclaringRevision(t *testing.T) {
+	const root = "minigo.test/type-method-patch"
+	const source = `package main
+import "reflect"
+type T struct { A int }
+func (T) Version() int { return VERSION }
+var saved reflect.Type
+var indexed map[reflect.Type]int
+func Save() { saved = reflect.TypeOf(T{}); indexed = map[reflect.Type]int{saved: 40} }
+func Run() int {
+    fresh := reflect.TypeOf(T{})
+    if fresh != saved || indexed[fresh] != 40 { return -1 }
+    oldMethod, ok := saved.MethodByName("Version")
+    if !ok { return -2 }
+    newMethod, ok := fresh.MethodByName("Version")
+    if !ok { return -3 }
+    args := []reflect.Value{reflect.ValueOf(T{})}
+    return int(oldMethod.Func.Call(args)[0].Int())*10 + int(newMethod.Func.Call(args)[0].Int())
+}`
+	entries := []compiler.EntryPoint{{Name: "save", Function: "Save"}, {Name: "run", Function: "Run"}}
+	before := prepareStdlibProgram(t, root, strings.ReplaceAll(source, "VERSION", "1"), entries)
+	after := prepareStdlibProgram(t, root, strings.ReplaceAll(source, "VERSION", "2"), entries)
+	vm, err := before.Instantiate(t.Context(), minigoruntime.InstanceOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vm.Close()
+	if _, err := vm.Call(t.Context(), "save"); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := vm.PreparePatch(t.Context(), after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := vm.ApplyPatch(plan); err != nil {
+		t.Fatal(err)
+	}
+
+	revision := vm.Revision()
+	for _, field := range []string{"B int", "A string"} {
+		t.Run(field, func(t *testing.T) {
+			incompatible := strings.NewReplacer("VERSION", "3", "A int", field).Replace(source)
+			candidate := prepareStdlibProgram(t, root, incompatible, entries)
+			_, err := vm.PreparePatch(t.Context(), candidate)
+			var patchError minigoruntime.PatchError
+			if !errors.As(err, &patchError) || patchError.Code != "type_shape_changed" {
+				t.Fatalf("incompatible type diagnostic = %v", err)
+			}
+			if got := vm.Revision(); got != revision {
+				t.Fatalf("revision after rejected patch = %v, want %v", got, revision)
+			}
+			result, err := vm.Call(t.Context(), "run")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, ok := result.Values[0].Int64(); !ok || got != 12 {
+				t.Fatalf("saved/fresh method versions = %d, want 12", got)
+			}
+		})
+	}
+}

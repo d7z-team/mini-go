@@ -1,8 +1,11 @@
 package runtime
 
 import (
+	"fmt"
 	"slices"
 	"sort"
+
+	"github.com/d7z-team/mini-go/compiler/types"
 )
 
 func buildPatchPlan(current *instanceRevision, next *Program) (*PatchPlan, error) {
@@ -24,8 +27,30 @@ func buildPatchPlan(current *instanceRevision, next *Program) (*PatchPlan, error
 	changed := make([]string, 0, len(next.code.modules))
 	for path, newModule := range next.code.modules {
 		oldModule := current.code.modules[path]
-		if oldModule == nil || oldModule.Hash != newModule.Hash {
-			changed = append(changed, path)
+		if oldModule != nil && oldModule.Hash == newModule.Hash {
+			continue
+		}
+		changed = append(changed, path)
+		if oldModule == nil {
+			continue
+		}
+		for name, old := range oldModule.Types {
+			candidate, exists := newModule.Types[name]
+			if !exists {
+				continue
+			}
+			before, after := old.Underlying, candidate.Underlying
+			if old.Alias {
+				before = old.AliasTarget
+			}
+			if candidate.Alias {
+				after = candidate.AliasTarget
+			}
+			// Existing values retain their field metadata along with their slots.
+			if old.Alias != candidate.Alias ||
+				types.FormatWithTable(&oldModule.Artifact.TypeTable, before) != types.FormatWithTable(&newModule.Artifact.TypeTable, after) {
+				return nil, PatchError{Code: "type_shape_changed", Message: fmt.Sprintf("named declaration %s.%s changed shape", path, name)}
+			}
 		}
 	}
 	for path := range current.code.modules {

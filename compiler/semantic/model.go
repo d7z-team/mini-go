@@ -272,7 +272,7 @@ type ProgramInfo struct {
 	Composites     map[ast.NodeID]CompositeInfo
 	Embeds         map[ast.NodeID]EmbedInfo
 	Switches       map[ast.NodeID]SwitchInfo
-	IntrinsicCalls map[ast.NodeID]bytecode.IntrinsicID
+	IntrinsicCalls map[ast.NodeID]bytecode.IntrinsicDescriptor
 	Diagnostics    []source.Diagnostic
 	GenericDecls   map[ObjectID][]ObjectID
 	GenericMethods []GenericMethod

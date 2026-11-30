@@ -87,6 +87,8 @@ export function runRuntimeWorker(
     });
   }
 
+  class MissingHostProvider extends Error {}
+
   function rejectCall(call: Call, reason: unknown): void {
     const error = serializeError(reason);
     send({ kind: "result", id: call.id, error });
@@ -106,7 +108,10 @@ export function runRuntimeWorker(
           const payload = Uint8Array.from(action.payload);
           let reply: Uint8Array | HostReply;
           if (action.route === "minigo.mrpc/v2" && rpc) {
-            reply = await rpc.call(payload, controller.signal);
+            reply = await rpc.call(payload, controller.signal, action.invocation);
+          } else if (action.invocation) {
+            vm!.complete(action.id, new Uint8Array(), "route unavailable", true);
+            return;
           } else if (provider) {
             reply = await provider.call({
               route: action.route,
@@ -126,7 +131,12 @@ export function runRuntimeWorker(
             throw new Error("host result exceeds limit");
           vm!.complete(action.id, record.result.payload);
         } catch (error) {
-          vm!.complete(action.id, new Uint8Array(), String(error));
+          vm!.complete(
+            action.id,
+            new Uint8Array(),
+            String(error),
+            error instanceof MissingHostProvider,
+          );
         } finally {
           schedule();
         }
@@ -255,7 +265,13 @@ export function runRuntimeWorker(
       } else if (data.kind === "hostResult") {
         const reply = mainReplies.get(data.id);
         mainReplies.delete(data.id);
-        if (reply) data.error ? reply.reject(new Error(data.error)) : reply.resolve(data.payload);
+        if (reply) {
+          if (data.error)
+            reply.reject(
+              data.unavailable ? new MissingHostProvider(data.error) : new Error(data.error),
+            );
+          else reply.resolve(data.payload);
+        }
       } else if (data.kind === "start") {
         if (closing || queued.length + calls.size >= 128)
           throw new Error("instance call queue unavailable");

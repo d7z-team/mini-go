@@ -238,6 +238,7 @@ func compileParsedPackageWithLimits(ctx context.Context, parsed workspace.OwnedP
 			return compiledPackage{}, err
 		}
 	}
+	options.AccelerateBlocks = optimization != 0
 	hirProgram, diagnostics := lower.Lower(checked, options)
 	if len(diagnostics) != 0 {
 		return compiledPackage{Diagnostics: boundedDiagnostics(diagnostics, limits.MaxDiagnostics)}, nil

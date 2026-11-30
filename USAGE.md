@@ -118,7 +118,7 @@ defer，也不表示未配合取消的宿主 I/O 已停止。
 | `host.NewDefault` | 按 capability 装配标准 provider |
 | `host.New` | 组合自定义 provider |
 | `InstanceOptions.FFI` | 注入 Host 或自定义 bridge |
-| `InstanceOptions.Clock` / `Entropy` | 注入时间和随机输入 |
+| `InstanceOptions.Clock` / `Entropy` | 注入时钟与熵源。熵源在实例内串行读取，读取期间其他任务可以运行。实现 `ReadContext(context.Context, []byte) (int, error)` 的熵源可响应取消，普通 `io.Reader` 需自行结束读取，实例关闭会等待它返回 |
 
 `Engine.AvailableHostCapabilities` 列出可装配能力，`Program.RequiredHostCapabilities` 列出程序
 要求。缺少能力会返回 unsupported；可能阻塞的 provider 应响应调用取消。
@@ -157,7 +157,8 @@ if _, err := instance.ApplyPatch(plan); err != nil {
 program = nextProgram
 ```
 
-准备失败保持当前状态；提交要求安全点和未变化的基准 revision。每个 execution 在开始时固定其
+准备阶段会以 `type_shape_changed` 拒绝已有命名结构的字段变更，当前程序可继续运行。提交要求安全点和
+未变化的基准 revision。每个 execution 在开始时固定其
 revision；已有帧、后续命名调用、defer 和闭包都使用该 revision，补丁提交后新 execution 使用新
 revision。相同 ID 且类型相同的 global 保持状态，新增或类型变化的 global 使用新存储。`ComparePrograms`
 和 `plan.Inspect` 可用于查看候选差异；旧 revision 的引用可用 `RevisionRetention` 和

@@ -70,6 +70,7 @@ pub(super) fn can_execute_private_instruction(task: &Task) -> bool {
         || task.selection_completion.is_some()
         || task.pending_error.is_some()
         || task.instruction_active
+        || task.charged_instruction_steps != 0
         || task.frames.is_empty()
     {
         return false;

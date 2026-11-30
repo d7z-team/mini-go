@@ -79,6 +79,8 @@ type vm struct {
 	allocationFailure       error
 	clock                   Clock
 	entropy                 io.Reader
+	entropyGate             chan struct{}
+	entropyWorkers          sync.WaitGroup
 	timers                  map[*waitableResource]*runtimeTimer
 	profileOptions          GuestProfileOptions
 	taskObserver            func(int64, bool, []int64)
@@ -217,8 +219,9 @@ var errNilFunctionCall = errors.New("nil function call")
 
 // InstanceOptions configures one isolated runtime instance.
 type InstanceOptions struct {
-	FFI     ffi.Bridge
-	Clock   Clock
+	FFI   ffi.Bridge
+	Clock Clock
+	// Entropy reads are serialized. Readers implementing ReadContext receive execution cancellation.
 	Entropy io.Reader
 	Limits  Limits
 	// Parallelism bounds simultaneously running guest tasks in this instance.
@@ -314,6 +317,7 @@ func newVMWithOptions(executable *executable, options InstanceOptions) (*vm, err
 		ownerWake:      make(chan struct{}, 1),
 		clock:          clock,
 		entropy:        entropy,
+		entropyGate:    make(chan struct{}, 1),
 		timers:         make(map[*waitableResource]*runtimeTimer),
 		heap:           newManagedHeap(),
 		valueLayouts:   newPreparedLayoutRegistry(),

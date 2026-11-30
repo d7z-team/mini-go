@@ -77,20 +77,23 @@ func LastIndex(s string, substr string) int {
 
 // IndexByte returns the index of the first instance of c in s, or -1 if c is not present in s.
 func IndexByte(s string, c byte) int {
-	for start := 0; start < len(s); start += 4096 {
-		end := start + 4096
-		if end > len(s) {
-			end = len(s)
+	for start := 0; start < len(s); {
+		end := start + min(4096, len(s) - start)
+		if found := findByte(s, start, end, c); found >= 0 {
+			return found
 		}
-		if offset := runtimeIndexByte(s, start, end, c); offset >= 0 {
-			return offset
-		}
+		start = end
 	}
 	return -1
 }
 
-func runtimeIndexByte(s string, start, end int, c byte) int {
-	panic("strings intrinsic")
+func findByte(s string, start, end int, c byte) int {
+	for i := start; i < end; i++ {
+		if s[i] == c {
+			return i
+		}
+	}
+	return -1
 }
 
 // LastIndexByte returns the index of the last instance of c in s, or -1 if c is not present in s.

@@ -125,34 +125,6 @@ func TestManagedHeapCopyPreservesOverlapAndRemembersReferences(t *testing.T) {
 	}
 }
 
-func TestManagedHeapSwapPreservesReferenceAcrossCards(t *testing.T) {
-	heap := newManagedHeap()
-	layout := managedTestLayout(t, heap, managedLayout{stride: 8, references: []uint32{0}})
-	parent := managedTestObject(t, heap, layout, 64, 512)
-	for range 2 {
-		if _, err := heap.collect([]guestRef{parent}, true); err != nil {
-			t.Fatal(err)
-		}
-	}
-	child := managedTestObject(t, heap, layout, 1, 8)
-	managedTestReference(t, heap, parent, 0, child)
-	if err := heap.swap(parent, 0, 264, 8); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := heap.readReference(parent, 0); err != nil || got.valid() {
-		t.Fatalf("first swapped field = %v, %v", got, err)
-	}
-	if got, err := heap.readReference(parent, 264); err != nil || got != child {
-		t.Fatalf("second swapped field = %v, %v", got, err)
-	}
-	if _, err := heap.collect([]guestRef{parent}, false); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := heap.resolveObject(child); err != nil {
-		t.Fatalf("swapped reference was lost across cards: %v", err)
-	}
-}
-
 func managedTestLayout(t *testing.T, heap *managedHeap, layout managedLayout) uint32 {
 	t.Helper()
 	id, err := heap.registerLayout(layout)

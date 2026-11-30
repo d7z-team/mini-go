@@ -1,54 +1,21 @@
 package bytecode
 
-import (
-	"encoding/json"
-	"testing"
-)
+import "testing"
 
-func FuzzCallIntrinsicPayload(f *testing.F) {
-	f.Add("reflect.type_of", int8(1), int8(1), false)
-	f.Add("reflect.value_call", int8(3), int8(3), false)
-	f.Add("reflect.value_set", int8(2), int8(2), false)
-	f.Add("reflect.unknown", int8(0), int8(0), false)
-	f.Add("reflect.type_of", int8(1), int8(1), true)
-
-	f.Fuzz(func(t *testing.T, id string, argInput, resultInput int8, extra bool) {
-		if len(id) > 256 {
-			t.Skip()
+func FuzzHostImportSignature(f *testing.F) {
+	f.Add("host.clock_wall_v1", "function() tuple(Int64, Int64)")
+	f.Add("host.entropy_read_v1", "function(Slice<Uint8>) tuple(Int, String, Bool)")
+	f.Fuzz(func(t *testing.T, name, signature string) {
+		op := Instruction{Op: OpCallImport, Payload: CallImportPayload{Name: IntrinsicID(name), Signature: signature}}
+		d, known := Intrinsic(IntrinsicID(name))
+		valid := known && d.Operation == "" && d.Signature == signature
+		err := validateInstruction("instruction", &op)
+		if (err == nil) != valid {
+			t.Fatalf("validation of %q with %q: %v", name, signature, err)
 		}
-		argCount, resultCount := int(argInput), int(resultInput)
-		payload := map[string]any{
-			"id": id, "arg_count": argCount, "result_count": resultCount,
-		}
-		if extra {
-			payload["unknown"] = true
-		}
-		raw, err := json.Marshal(struct {
-			Op      string         `json:"op"`
-			Payload map[string]any `json:"payload"`
-		}{OpCallIntrinsic.String(), payload})
-		if err != nil {
-			t.Fatal(err)
-		}
-		var instruction Instruction
-		err = json.Unmarshal(raw, &instruction)
-		if err == nil {
-			err = validateInstruction("functions[0].instructions[0]", &instruction)
-		}
-		descriptor, known := Intrinsic(IntrinsicID(id))
-		valid := known && !extra && argCount == descriptor.ArgCount && resultCount == descriptor.ResultCount
-		if !valid {
-			if err == nil {
-				t.Fatalf("invalid intrinsic payload was accepted: %#v", instruction.Payload)
-			}
-			return
-		}
-		if err != nil {
-			t.Fatalf("valid intrinsic payload was rejected: %v", err)
-		}
-		inputs, outputs, err := instructionArity(&instruction)
-		if err != nil || inputs != descriptor.ArgCount || outputs != descriptor.ResultCount {
-			t.Fatalf("intrinsic arity = inputs %d outputs %d err %v", inputs, outputs, err)
+		args, results, err := instructionArity(&op)
+		if valid && (err != nil || args != d.ArgCount || results != d.ResultCount) {
+			t.Fatalf("arity %d,%d: %v", args, results, err)
 		}
 	})
 }

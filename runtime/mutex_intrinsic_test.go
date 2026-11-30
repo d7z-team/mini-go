@@ -19,8 +19,7 @@ func TestManagedMutexIdentitySurvivesCollection(t *testing.T) {
 		Type: typ, target: pointerField, module: module,
 		parent: newSlotPointerValue(structureType, "mutex", cell), field: "state",
 	})
-	args := []vmValue{address}
-	if _, err := mutexLock(ctx, args); err != nil {
+	if err := mutexLock(ctx, address); err != nil {
 		t.Fatal(err)
 	}
 	value, err := derefPointer(address)
@@ -33,14 +32,14 @@ func TestManagedMutexIdentitySurvivesCollection(t *testing.T) {
 	if _, err := module.vm.heap.collect([]guestRef{address.ref}, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := mutexUnlock(ctx, args); err != nil {
+	if err := mutexUnlock(ctx, address); err != nil {
 		t.Fatal(err)
 	}
-	values, err := mutexTryLock(ctx, args)
+	locked, err := mutexTryLock(ctx, address)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if locked, ok := values[0].boolValue(); !ok || !locked {
+	if !locked {
 		t.Fatal("mutex could not be acquired again")
 	}
 }
@@ -48,13 +47,13 @@ func TestManagedMutexIdentitySurvivesCollection(t *testing.T) {
 func TestMutexGrantCancellationAndDelivery(t *testing.T) {
 	ctx := intrinsicContext{vm: &vm{}}
 	state := newVMValue("Waitable<Bool>", nil)
-	args := []vmValue{newSlotPointerValue(state.Type, "mutex", &slot{typ: state.Type, value: state, initialized: true})}
-	if _, err := mutexLock(ctx, args); err != nil {
+	address := newSlotPointerValue(state.Type, "mutex", &slot{typ: state.Type, value: state, initialized: true})
+	if err := mutexLock(ctx, address); err != nil {
 		t.Fatal(err)
 	}
 	waits := make([]*mutexLockRequest, 3)
 	for i := range waits {
-		_, err := mutexLock(ctx, args)
+		err := mutexLock(ctx, address)
 		if !errors.As(err, &waits[i]) {
 			t.Fatalf("lock did not park: %v", err)
 		}
@@ -62,17 +61,17 @@ func TestMutexGrantCancellationAndDelivery(t *testing.T) {
 	resource := waits[0].resource
 	// Remove a queued waiter before granting; its successor keeps FIFO position.
 	resource.cancel(waits[1].waiter)
-	if _, err := mutexUnlock(ctx, args); err != nil {
+	if err := mutexUnlock(ctx, address); err != nil {
 		t.Fatal(err)
 	}
 	if resource.grant != waits[0].waiter {
 		t.Fatal("first waiter did not receive the grant")
 	}
-	got, err := mutexTryLock(ctx, args)
-	if err != nil || got[0].Data != false {
+	got, err := mutexTryLock(ctx, address)
+	if err != nil || got {
 		t.Fatalf("TryLock stole a pending grant: %v %v", got, err)
 	}
-	if _, err := mutexUnlock(ctx, args); err == nil {
+	if err := mutexUnlock(ctx, address); err == nil {
 		t.Fatal("undelivered grant became an owned lock")
 	}
 	resource.cancel(waits[0].waiter)
@@ -90,11 +89,11 @@ func TestMutexGrantCancellationAndDelivery(t *testing.T) {
 	if !resource.locked {
 		t.Fatal("cancellation released an already delivered lock")
 	}
-	if _, err := mutexUnlock(ctx, args); err != nil {
+	if err := mutexUnlock(ctx, address); err != nil {
 		t.Fatal(err)
 	}
-	got, err = mutexTryLock(ctx, args)
-	if err != nil || got[0].Data != true {
+	got, err = mutexTryLock(ctx, address)
+	if err != nil || !got {
 		t.Fatalf("mutex could not be reused: %v %v", got, err)
 	}
 }

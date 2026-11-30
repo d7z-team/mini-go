@@ -25,6 +25,7 @@ import {
 } from "./operators";
 import {
   Program,
+  isNilAssignable,
   type LoadOptions,
   type PreparedAddressPlan,
   type PreparedExport,
@@ -45,6 +46,10 @@ import {
   decodeRune,
   dereference,
   fieldValue,
+  fieldDirectory,
+  fieldRecords,
+  reflectKind,
+  reflectLayout,
   guestEqual,
   importHostValue,
   indexValue,
@@ -190,8 +195,18 @@ function minMaxValues(values: readonly Value[], operator: string): Value {
   return best;
 }
 
+export interface HostInvocation {
+  name: string;
+  contractHash: string;
+  receiverHash: string;
+  ownership: string;
+  lease: bigint;
+  epoch: bigint;
+  object: bigint;
+  timeoutNanos: bigint;
+}
 export type VMAction =
-  | { kind: "call"; id: number; route: string; payload: number[] }
+  | { kind: "call"; id: number; route: string; payload: number[]; invocation?: HostInvocation }
   | { kind: "cancel"; id: number }
   | { kind: "decision"; id: number; accepted: boolean }
   | { kind: "close" };
@@ -335,24 +350,23 @@ interface PendingHostCall {
   outputs: readonly number[];
   resultType: RuntimeType;
   memory: GuestControlLease;
-  reply?: { payload: Uint8Array; error?: string };
+  reply?: { payload: Uint8Array; error?: string; unavailable?: boolean };
   replyMemory?: GuestControlLease;
   cancelSent?: boolean;
 }
 
 interface TimerRecord {
-  readonly id: number;
-  readonly channel: Channel;
-  readonly deadline: number;
+  readonly signal: Value;
+  readonly scope: number;
+  readonly period: bigint;
+  deadline: bigint;
   readonly memory: GuestControlLease;
-  canceled: boolean;
 }
 
 interface ReflectedView {
   current?: Value;
   declaredType?: RuntimeType;
   target?: Address;
-  refresh?: Cell;
   addressable: boolean;
   settable: boolean;
   interfaceable: boolean;
@@ -399,7 +413,6 @@ export class VirtualMachine {
   private nextTask = 1;
   private nextScope = 1;
   private nextHostCall = 1;
-  private nextTimer = 1;
   private readonly tasks = new Map<number, Task>();
   private readonly runnable: number[] = [];
   private runnableHead = 0;
@@ -407,7 +420,7 @@ export class VirtualMachine {
   private readonly executions = new Map<number, ExecutionRecord>();
   private readonly pendingHost = new Map<number, PendingHostCall>();
   private readonly pendingActions: VMAction[] = [];
-  private readonly timers = new Map<number, TimerRecord>();
+  private readonly timers = new Map<Channel, TimerRecord>();
   private readonly frameCache: ReusableFrameStorage[] = [];
   private frameCacheByFunction = new WeakMap<PreparedFunction, ReusableFrameStorage[]>();
   private frameCacheBytes = 0;
@@ -1776,6 +1789,7 @@ export class VirtualMachine {
         const fastEnd = fastFrame?.fn.fastRunEnd[fastFrame.pc] ?? 0;
         if (
           fastFrame &&
+          !fastFrame.returning &&
           fastEnd > fastFrame.pc &&
           this.stepsOverflow === undefined &&
           !this.options.profile &&
@@ -1870,6 +1884,7 @@ export class VirtualMachine {
   private shouldStopBeforeInstruction(task: Task): boolean {
     if (!this.debugConfigured || !task.frames.length) return false;
     const current = task.frames[task.frames.length - 1]!;
+    if (current.returning || current.pc >= current.fn.instructions.length) return false;
     if (current.revision.program.hash !== this.symbolProgramHash) return false;
     const key = `${task.id}:${current.fn.module.path}:${current.fn.id}:${current.pc}`;
     if (this.debugIgnoreBreakpoint === key) {
@@ -1903,9 +1918,9 @@ export class VirtualMachine {
 
   private pumpState(running: boolean): VMPumpState {
     let delay: number | undefined;
-    const now = performance.now();
+    const now = BigInt(Math.floor(performance.now() * 1_000_000));
     for (const timer of this.timers.values()) {
-      if (!timer.canceled) delay = Math.min(delay ?? Infinity, Math.max(0, timer.deadline - now));
+      delay = Math.min(delay ?? Infinity, Math.max(0, Number(timer.deadline - now) / 1_000_000));
     }
     const state: VMPumpState = {
       running,
@@ -1931,13 +1946,6 @@ export class VirtualMachine {
       this.completeTask(task, []);
       return false;
     }
-    if (
-      this.maxSteps !== undefined &&
-      (this.maxStepsNumber !== undefined
-        ? this.steps >= this.maxStepsNumber
-        : (this.stepsOverflow ?? BigInt(this.steps)) >= this.maxSteps)
-    )
-      throw new VMError("step limit exceeded", "step_limit", "execution");
     const frame = task.frames[task.frames.length - 1]!;
     if (frame.returning) {
       this.finishFrame(task, frame);
@@ -1948,6 +1956,13 @@ export class VirtualMachine {
       this.finishFrame(task, frame);
       return false;
     }
+    if (
+      this.maxSteps !== undefined &&
+      (this.maxStepsNumber !== undefined
+        ? this.steps >= this.maxStepsNumber
+        : (this.stepsOverflow ?? BigInt(this.steps)) >= this.maxSteps)
+    )
+      throw new VMError("step limit exceeded", "step_limit", "execution");
     frame.rootPC = frame.pc;
     const instruction = frame.fn.instructions[frame.pc]!;
     if (this.stepsOverflow !== undefined) this.stepsOverflow++;
@@ -2639,7 +2654,7 @@ export class VirtualMachine {
         this.outputOne(
           frame,
           instruction,
-          boolValue(frame.fn.module.registry, this.trySend(input0!, input1!, task)),
+          boolValue(frame.fn.module.registry, this.trySend(input0!, input1!)),
         );
         return;
       case 61:
@@ -2667,11 +2682,139 @@ export class VirtualMachine {
         this.spawn(task, frame, instruction, inputs!);
         return;
       case 66:
-        this.callFFI(task, frame, instruction, inputs!);
+        if (instruction.hostImport || instruction.importName === "host.call_bytes_v1")
+          this.callFFI(task, frame, instruction, inputs!);
+        else this.hostImport(frame, instruction, instruction.importName!, inputs!);
         return;
-      case 67:
-        this.intrinsic(task, frame, instruction, instruction.intrinsic!, inputs!);
+      case 67: {
+        const value = this.dynamicValue(input0!);
+        const kind = value && value.type.registry.underlying(value.type).ref.kind;
+        const capacity = input1!.value === true;
+        if (!value || (kind !== Kind.Waitable && (capacity || kind !== Kind.Map)))
+          fail("expected map length or channel size", instruction.name, "panic");
+        this.outputOne(
+          frame,
+          instruction,
+          intValue(frame.fn.module.registry, BigInt(this.measureLength(value, capacity))),
+        );
         return;
+      }
+      case 80:
+      case 81:
+      case 82: {
+        const object = this.dynamicValue(input0!);
+        if (!object || object.type.registry.underlying(object.type).ref.kind !== Kind.Map)
+          fail("expected map", instruction.name, "panic");
+        const map = object.kind === "map" ? (object.value as TypedMap) : undefined;
+        const registry = frame.fn.module.registry;
+        if (instruction.opcode === 81) {
+          const type = this.outputType(frame, instruction.operands.outputs[0]!);
+          const ids = map?.snapshot() ?? [];
+          const element = this.elementType(type);
+          const items: Value[] = [];
+          for (let i = 0; i < ids.length; i += 2)
+            items.push({
+              type: element,
+              kind: "uint",
+              value: (BigInt(ids[i + 1]!) << 32n) | BigInt(ids[i]!),
+            });
+          this.outputOne(frame, instruction, this.sliceFromValues(type, items));
+        } else if (instruction.opcode === 80) {
+          const key = this.dynamicValue(input1!) ?? input1!;
+          const underlying = object.type.registry.underlying(object.type);
+          const keyType =
+            underlying.dynamic?.key ??
+            underlying.registry.runtime(underlying.registry.node(underlying)!.key!);
+          const [item, found] = this.loadIndex(object, this.coerce(key, keyType));
+          this.outputTwo(
+            frame,
+            instruction,
+            found ? this.coerce(item, input0!.type) : nilValue(input0!.type),
+            boolValue(registry, found),
+          );
+        } else {
+          const id = input1!.value as bigint;
+          const entry = map?.entry(Number(id & 0xffffffffn), Number(id >> 32n));
+          const box = (value: Value | undefined) =>
+            value ? this.coerce(value, input0!.type) : nilValue(input0!.type);
+          this.outputs(frame, instruction.operands.outputs, [
+            box(entry?.key),
+            box(entry?.value),
+            boolValue(registry, !!entry),
+          ]);
+        }
+        return;
+      }
+      case 74: {
+        const type = this.outputType(frame, instruction.operands.outputs[0]!);
+        const width =
+          type.ref.primitive === PrimitiveKind.PrimitiveFloat32 ||
+          type.ref.primitive === PrimitiveKind.PrimitiveUint32
+            ? 32
+            : 64;
+        this.outputOne(
+          frame,
+          instruction,
+          input0!.kind === "float"
+            ? { type, kind: "uint", value: floatBits(input0!.value as number, width) }
+            : { type, kind: "float", value: bitsFloat(input0!.value as bigint, width) },
+        );
+        return;
+      }
+      case 75: {
+        const signal = input0!;
+        const channel = this.channel(signal);
+        const delay = input1!.value as bigint;
+        const period = inputs![2]!.value as bigint;
+        if (period < 0n || channel.capacity !== 1 || channel.closed || this.timers.has(channel))
+          invalid("invalid timer registration", instruction.name);
+        if (this.timers.size >= (this.options.limits?.maxTasks ?? 4096))
+          fail("timer limit exceeded", instruction.name, "task_limit");
+        const memory = this.reserveControl(BigInt(STORAGE_COST.control_record)).commit();
+        this.timers.set(channel, {
+          signal,
+          scope: task.scope,
+          period,
+          deadline: BigInt(Math.floor(performance.now() * 1_000_000)) + (delay > 0n ? delay : 0n),
+          memory,
+        });
+        return;
+      }
+      case 76: {
+        const channel = this.channel(input0!);
+        const timer = this.timers.get(channel);
+        if (timer) {
+          this.closeChannel(timer.signal);
+          this.wakeSelects();
+          this.releaseTimer(channel, timer);
+        }
+        this.outputOne(frame, instruction, boolValue(frame.fn.module.registry, Boolean(timer)));
+        return;
+      }
+      case 78: {
+        const mutex = this.mutex(input0!);
+        const acquired = mutex.length === 0;
+        if (acquired) mutex.push(boolValue(frame.fn.module.registry, true));
+        this.outputOne(frame, instruction, boolValue(frame.fn.module.registry, acquired));
+        return;
+      }
+      case 79: {
+        const mutex = this.mutex(input0!);
+        if (mutex.length === 0) fail("unlock of unlocked mutex", instruction.name, "panic");
+        mutex.shift();
+        this.wakeSelects();
+        return;
+      }
+      case 77: {
+        const mutex = this.mutex(input0!);
+        if (mutex.length === 0) {
+          mutex.push(boolValue(frame.fn.module.registry, true));
+          return;
+        }
+        frame.pc--;
+        this.block(task, { kind: "select" });
+        return;
+      }
       case 68: {
         let compared: boolean;
         if (isIntegerPrimitive(instruction.scalarPrimitive)) {
@@ -2775,7 +2918,29 @@ export class VirtualMachine {
         return;
       }
       default:
-        invalid("unknown opcode", String(instruction.opcode));
+        if (instruction.name === "find_byte") {
+          const bytes = expectBytes(inputs![0]!, instruction.name),
+            start = asIndex(inputs![1]!),
+            end = asIndex(inputs![2]!);
+          if (end < start || end > bytes.length || end - start > 4096)
+            invalid("invalid byte search bounds", instruction.name);
+          const offset = bytes.subarray(start, end).indexOf(Number(inputs![3]!.value));
+          this.outputOne(
+            frame,
+            instruction,
+            intValue(frame.fn.module.registry, BigInt(offset < 0 ? -1 : start + offset)),
+          );
+          return;
+        }
+        if (instruction.name === "sha256_compress") {
+          const input = inputs![1]!;
+          if (input.kind !== "slice" || (input.value as SliceValue).length !== 64)
+            invalid("expected one 64-byte block", instruction.name);
+          this.outputOne(frame, instruction, sha256Block(inputs![0]!, this.bytesFromSlice(input)));
+          return;
+        }
+        this.executeReflection(task, frame, instruction, inputs!);
+        return;
     }
   }
 
@@ -2949,22 +3114,14 @@ export class VirtualMachine {
       ]);
     } else if (frame.completion?.kind === "dynamicCallback") {
       if (results.length !== 1)
-        fail(
-          "reflect: MakeFunc callback returned wrong result count",
-          "reflect.make_func",
-          "panic",
-        );
+        fail("reflect: MakeFunc callback returned wrong result count", "adapt_function", "panic");
       const reflected = this.sliceValues(results[0]!);
       if (reflected.length !== frame.completion.resultTypes.length)
-        fail(
-          "reflect: MakeFunc callback returned wrong result count",
-          "reflect.make_func",
-          "panic",
-        );
+        fail("reflect: MakeFunc callback returned wrong result count", "adapt_function", "panic");
       const values = reflected.map((value, index) => {
         const current = this.reflectedView(value).current;
         if (!current)
-          fail("reflect: MakeFunc callback returned invalid Value", "reflect.make_func", "panic");
+          fail("reflect: MakeFunc callback returned invalid Value", "adapt_function", "panic");
         try {
           return this.coerce(
             current,
@@ -2973,11 +3130,7 @@ export class VirtualMachine {
               : current.type,
           );
         } catch (error) {
-          fail(
-            error instanceof Error ? error.message : String(error),
-            "reflect.make_func",
-            "panic",
-          );
+          fail(error instanceof Error ? error.message : String(error), "adapt_function", "panic");
         }
       });
       if (frame.completion.reflectResults) {
@@ -3109,11 +3262,11 @@ export class VirtualMachine {
     const dynamic = callee.value as { callback: FunctionValue };
     const signature = this.typeSignature(callee.type);
     if (!signature || signature.params.length !== arguments_.length)
-      fail("reflect: dynamic call argument count mismatch", "reflect.make_func", "panic");
+      fail("reflect: dynamic call argument count mismatch", "adapt_function", "panic");
     const revision = this.functionRevision(dynamic.callback);
     const callback = revision.program.function(dynamic.callback.module, dynamic.callback.function);
     if (callback.signature.params.length !== 1)
-      fail("reflect: invalid MakeFunc callback", "reflect.make_func", "panic");
+      fail("reflect: invalid MakeFunc callback", "adapt_function", "panic");
     const sliceType = callback.module.registry.runtime(callback.signature.params[0]!.type);
     const elementType = this.elementType(sliceType);
     const reflected = arguments_.map((value) =>
@@ -4025,18 +4178,71 @@ export class VirtualMachine {
 
   private isInterface(type: RuntimeType): boolean {
     const underlying = type.registry.underlying(type);
-    return underlying.ref.kind === Kind.Any || underlying.ref.kind === Kind.Interface;
+    return (
+      underlying.ref.kind === Kind.Any ||
+      underlying.ref.kind === Kind.Interface ||
+      (underlying.ref.kind === Kind.Primitive &&
+        underlying.ref.primitive === PrimitiveKind.PrimitiveError)
+    );
   }
 
   private implements(source: RuntimeType, target: RuntimeType): boolean {
     const targetNode =
       target.registry.node(target) ?? target.registry.node(target.registry.underlying(target));
     const required = targetNode?.methods ?? [];
-    if (!required.length) return true;
+    if (!this.isInterface(target)) return false;
     const sourceNode = this.methodNode(source);
+    const sourceType = source.registry.underlying(source);
+    const available =
+      sourceNode?.methods.filter(
+        (method) => sourceType.ref.kind === Kind.Pointer || method.receiver.kind !== Kind.Pointer,
+      ) ?? [];
+    if (target.registry.underlying(target).ref.primitive === PrimitiveKind.PrimitiveError) {
+      if (sourceType.ref.primitive === PrimitiveKind.PrimitiveError) return true;
+      return available.some(
+        (method) =>
+          method.name === "Error" &&
+          method.signature.params.length === 0 &&
+          method.signature.results.length === 1 &&
+          method.signature.results[0]!.primitive === PrimitiveKind.PrimitiveString,
+      );
+    }
     return required.every((method) =>
-      sourceNode?.methods.some((candidate) => candidate.name === method.name),
+      available.some((candidate) => {
+        const left = candidate.signature,
+          right = method.signature;
+        return (
+          candidate.name === method.name &&
+          left.variadic === right.variadic &&
+          left.params.length === right.params.length &&
+          left.results.length === right.results.length &&
+          left.params.every((p, i) =>
+            source.registry.identical(
+              source.registry.runtime(p.type),
+              target.registry.runtime(right.params[i]!.type),
+            ),
+          ) &&
+          left.results.every((r, i) =>
+            source.registry.identical(
+              source.registry.runtime(r),
+              target.registry.runtime(right.results[i]!),
+            ),
+          )
+        );
+      }),
     );
+  }
+
+  private assignableType(source: RuntimeType, target: RuntimeType): boolean {
+    if (source.registry.identical(source, target)) return true;
+    if (this.isInterface(target)) return this.implements(source, target);
+    if (source.ref.kind === Kind.Named && target.ref.kind === Kind.Named) return false;
+    const a = source.registry.underlying(source),
+      b = target.registry.underlying(target);
+    if (a.registry.identical(a, b)) return true;
+    if (a.ref.kind !== Kind.Waitable || b.ref.kind !== Kind.Waitable) return false;
+    const direction = a.dynamic?.direction ?? a.registry.node(a)?.direction;
+    return direction === 1 && a.registry.identical(this.elementType(a), this.elementType(b));
   }
 
   private methodNode(type: RuntimeType): TypeNode | undefined {
@@ -4165,7 +4371,7 @@ export class VirtualMachine {
     this.createTask(task.scope, fn, args, fnValue.captures, revision);
   }
 
-  private send(task: Task, channelValue: Value, value: Value): void {
+  private trySend(channelValue: Value, value: Value): boolean {
     const channel = this.channel(channelValue);
     if (channel.closed) fail("send on closed channel", "send", "panic");
     const receiverIndex = channel.receivers.findIndex(
@@ -4195,16 +4401,21 @@ export class VirtualMachine {
         this.unblock(receiver);
       }
       this.wakeSelects();
-      return;
+      return true;
     }
     if (channel.queue.length < channel.capacity) {
       const queued = cloneValue(value);
       channel.queue.push(queued);
 
       this.wakeSelects();
-      return;
+      return true;
     }
+    return false;
+  }
 
+  private send(task: Task, channelValue: Value, value: Value): void {
+    if (this.trySend(channelValue, value)) return;
+    const channel = this.channel(channelValue);
     const queued = this.managedCell(value);
     channel.senders.push({ task: task.id, value: queued });
 
@@ -4272,19 +4483,6 @@ export class VirtualMachine {
     }
     if (channel.closed) return [zero(this.channelElement(channelValue.type)), false];
     return undefined;
-  }
-
-  private trySend(channelValue: Value, value: Value, task: Task): boolean {
-    const channel = this.channel(channelValue);
-    if (channel.closed) fail("send on closed channel", "send", "panic");
-    if (
-      channel.receivers.some((id) => this.tasks.get(id)?.state === "blocked") ||
-      channel.queue.length < channel.capacity
-    ) {
-      this.send(task, channelValue, value);
-      return true;
-    }
-    return false;
   }
 
   private canReceive(value: Value): boolean {
@@ -4425,7 +4623,7 @@ export class VirtualMachine {
         }
         delete task.blocked;
         task.state = "runnable";
-        if (this.completeReflectSelect(task, frame, blocked.outputs, blocked.cases)) {
+        if (this.completeReflectSelect(frame, blocked.outputs, blocked.cases)) {
           blocked.memory?.release();
           this.runnable.push(task.id);
         } else {
@@ -4437,7 +4635,6 @@ export class VirtualMachine {
   }
 
   private completeReflectSelect(
-    task: Task,
     frame: Frame,
     outputs: readonly number[],
     cases: ReflectedSelectCase[],
@@ -4459,7 +4656,7 @@ export class VirtualMachine {
       if (item.receive) {
         const received = this.tryReceive(item.channel.read());
         if (received) return selected(item.index, received[0], received[1]);
-      } else if (item.send && this.trySend(item.channel.read(), item.send.read(), task)) {
+      } else if (item.send && this.trySend(item.channel.read(), item.send.read())) {
         return selected(item.index, undefined, false);
       }
     }
@@ -4528,12 +4725,25 @@ export class VirtualMachine {
     instruction: PreparedInstruction,
     inputs: Value[],
   ): void {
-    const route = textDecoder.decode(expectBytes(inputs[0]!, "call_ffi"));
-    const payload = this.bytesFromSlice(inputs[1]!);
+    const binding = instruction.hostImport;
+    const route = binding?.route ?? textDecoder.decode(expectBytes(inputs[0]!, instruction.name));
+    const invocation: HostInvocation | undefined = binding
+      ? {
+          name: binding.name,
+          contractHash: binding.contractHash,
+          receiverHash: binding.receiverHash,
+          ownership: binding.ownership,
+          lease: inputs[0]!.value as bigint,
+          epoch: inputs[1]!.value as bigint,
+          object: inputs[2]!.value as bigint,
+          timeoutNanos: inputs[3]!.value as bigint,
+        }
+      : undefined;
+    const payload = this.bytesFromSlice(inputs[inputs.length - 1]!);
     if (payload.length > this.maxInputBytes)
-      fail("FFI payload exceeds limit", "call_ffi", "ffi_limit");
+      fail("FFI payload exceeds limit", "call_import", "ffi_limit");
     if (this.pendingHost.size >= (this.options.limits?.maxPendingCalls ?? 65_536))
-      fail("pending FFI call limit exceeded", "call_ffi", "ffi_limit");
+      fail("pending FFI call limit exceeded", "call_import", "ffi_limit");
     const id = this.nextHostCall++;
     this.ffiCalls++;
     this.ffiBytes += BigInt(payload.length);
@@ -4544,18 +4754,24 @@ export class VirtualMachine {
       resultType: this.outputType(frame, instruction.operands.outputs[0]!),
       memory,
     });
-    this.pendingActions.push({ kind: "call", id, route, payload: [...payload] });
+    this.pendingActions.push({
+      kind: "call",
+      id,
+      route,
+      ...(invocation ? { invocation } : {}),
+      payload: [...payload],
+    });
     this.block(task, { kind: "ffi", id });
   }
 
-  complete(id: number, payload: Uint8Array, error?: string): void {
+  complete(id: number, payload: Uint8Array, error?: string, unavailable = false): void {
     const pending = this.pendingHost.get(id);
     if (!pending) return;
     if (pending.reply) return;
     pending.reply =
       error === undefined
         ? { payload: Uint8Array.from(payload) }
-        : { payload: Uint8Array.from(payload), error };
+        : { payload: Uint8Array.from(payload), error, unavailable };
     this.processHostReply(id, pending);
   }
 
@@ -4576,7 +4792,7 @@ export class VirtualMachine {
       if (!pending.replyMemory)
         pending.replyMemory = this.reserveControl(BigInt(reply.payload.byteLength)).commit();
       const frame = task.frames[task.frames.length - 1]!;
-      const status = reply.error ? (reply.error.includes("route unavailable") ? 1n : 2n) : 0n;
+      const status = reply.error ? (reply.unavailable ? 1n : 2n) : 0n;
       const value = this.byteSlice(pending.resultType, reply.payload);
       this.outputs(frame, pending.outputs, [
         value,
@@ -4637,8 +4853,7 @@ export class VirtualMachine {
     return Uint8Array.from(this.sliceValues(value).map((item) => Number(item.value as bigint)));
   }
 
-  private intrinsic(
-    task: Task,
+  private hostImport(
     frame: Frame,
     instruction: PreparedInstruction,
     id: string,
@@ -4647,137 +4862,55 @@ export class VirtualMachine {
     const output = (...values: Value[]) =>
       this.outputs(frame, instruction.operands.outputs, values);
     switch (id) {
-      case "strings.index_byte": {
-        const bytes = expectBytes(inputs[0]!, id);
-        const start = asIndex(inputs[1]!);
-        const end = asIndex(inputs[2]!);
-        const target = Number(inputs[3]!.value as bigint);
-        let found = -1;
-        for (let index = start; index < Math.min(end, bytes.length); index++)
-          if (bytes[index] === target) {
-            found = index;
-            break;
-          }
-        output(intValue(frame.fn.module.registry, BigInt(found)));
-        return;
-      }
-      case "math.float64_bits":
-        output({
-          type: this.outputType(frame, instruction.operands.outputs[0]!),
-          kind: "uint",
-          value: floatBits(inputs[0]!.value as number, 64),
-        });
-        return;
-      case "math.float64_from_bits":
-        output({
-          type: this.outputType(frame, instruction.operands.outputs[0]!),
-          kind: "float",
-          value: bitsFloat(inputs[0]!.value as bigint, 64),
-        });
-        return;
-      case "math.float32_bits":
-        output({
-          type: this.outputType(frame, instruction.operands.outputs[0]!),
-          kind: "uint",
-          value: floatBits(inputs[0]!.value as number, 32),
-        });
-        return;
-      case "math.float32_from_bits":
-        output({
-          type: this.outputType(frame, instruction.operands.outputs[0]!),
-          kind: "float",
-          value: bitsFloat(inputs[0]!.value as bigint, 32),
-        });
-        return;
-      case "time.now": {
+      case "host.clock_wall_v1": {
         const milliseconds = Date.now();
         output(
-          intValue(frame.fn.module.registry, BigInt(Math.floor(milliseconds / 1000))),
-          intValue(frame.fn.module.registry, BigInt(milliseconds % 1000) * 1_000_000n),
+          {
+            type: this.outputType(frame, instruction.operands.outputs[0]!),
+            kind: "int",
+            value: BigInt(Math.floor(milliseconds / 1000)),
+          },
+          {
+            type: this.outputType(frame, instruction.operands.outputs[1]!),
+            kind: "int",
+            value: BigInt(milliseconds % 1000) * 1_000_000n,
+          },
         );
         return;
       }
-      case "time.timer_start": {
-        const channel = this.channel(inputs[0]!);
-        const seconds = inputs[1]!.value as bigint;
-        const nanos = inputs[2]!.value as bigint;
-        const delay = Math.max(0, Number(seconds * 1000n + nanos / 1_000_000n));
-        const memory = this.reserveControl(BigInt(STORAGE_COST.control_record)).commit();
-        const timer: TimerRecord = {
-          id: this.nextTimer++,
-          channel,
-          deadline: performance.now() + delay,
-          memory,
-          canceled: false,
-        };
-        this.timers.set(timer.id, timer);
-        return;
-      }
-      case "time.timer_stop": {
-        const channel = this.channel(inputs[0]!);
-        const timer = [...this.timers.values()].find(
-          (item) => item.channel === channel && !item.canceled,
-        );
-        if (timer) {
-          timer.canceled = true;
-          this.timers.delete(timer.id);
-          timer.memory.release();
-        }
-        output(boolValue(frame.fn.module.registry, Boolean(timer)));
-        return;
-      }
-      case "ffi.call":
-        this.callFFI(task, frame, instruction, inputs);
-        return;
-      case "sync.mutex_try_lock": {
-        const mutex = this.mutex(inputs[0]!);
-        const acquired = mutex.length === 0;
-        if (acquired) mutex.push(boolValue(frame.fn.module.registry, true));
-        output(boolValue(frame.fn.module.registry, acquired));
-        return;
-      }
-      case "sync.mutex_unlock": {
-        const mutex = this.mutex(inputs[0]!);
-        if (mutex.length === 0) fail("unlock of unlocked mutex", id, "panic");
-        mutex.shift();
-        this.wakeSelects();
-        return;
-      }
-      case "sync.mutex_lock": {
-        const mutex = this.mutex(inputs[0]!);
-        if (mutex.length === 0) {
-          mutex.push(boolValue(frame.fn.module.registry, true));
-          return;
-        }
-        frame.pc--;
-        this.block(task, { kind: "select" });
-        return;
-      }
-      case "crypto.sha256.block":
-        output(sha256Block(inputs[0]!, this.bytesFromSlice(inputs[1]!)));
-        return;
-      case "crypto.rand.read": {
-        const destination = this.byteSliceView(inputs[0]!);
+      case "host.entropy_read_v1": {
+        const destination =
+          inputs[0]!.kind === "nil"
+            ? { bytes: new Uint8Array(), length: 0, offset: 0, commit: undefined }
+            : this.byteSliceView(inputs[0]!);
         if (!destination) invalid("random destination is not a byte slice", id);
         const bytes = destination.bytes.subarray(
           destination.offset,
           destination.offset + destination.length,
         );
-        crypto.getRandomValues(bytes);
+        const scratch = new Uint8Array(Math.min(bytes.length, 65536));
+        let count = 0;
+        let failure: string | undefined;
+        try {
+          while (count < bytes.length) {
+            const chunk = scratch.subarray(0, Math.min(scratch.length, bytes.length - count));
+            crypto.getRandomValues(chunk);
+            bytes.set(chunk, count);
+            count += chunk.length;
+          }
+        } catch (error) {
+          failure = String(error);
+        }
         destination.commit?.();
         output(
-          intValue(frame.fn.module.registry, BigInt(bytes.length)),
-          stringValue(frame.fn.module.registry, new Uint8Array()),
-          boolValue(frame.fn.module.registry, true),
+          intValue(frame.fn.module.registry, BigInt(count)),
+          stringValue(frame.fn.module.registry, textEncoder.encode(failure ?? "")),
+          boolValue(frame.fn.module.registry, failure === undefined),
         );
         return;
       }
       default:
-        if (id.startsWith("reflect.")) {
-          this.reflectIntrinsic(task, frame, instruction, id, inputs);
-          return;
-        }
-        invalid("unsupported intrinsic", id);
+        invalid("unknown host import", id);
     }
   }
 
@@ -4792,13 +4925,13 @@ export class VirtualMachine {
     return this.channel(state);
   }
 
-  private reflectIntrinsic(
+  private executeReflection(
     task: Task,
     frame: Frame,
     instruction: PreparedInstruction,
-    id: string,
     inputs: Value[],
   ): void {
+    const id = instruction.name;
     const output = (...values: Value[]) =>
       this.outputs(frame, instruction.operands.outputs, values);
     const success = (...values: Value[]) =>
@@ -4808,7 +4941,53 @@ export class VirtualMachine {
         boolValue(frame.fn.module.registry, true),
       );
     try {
-      if (id === "reflect.type_of") {
+      if (id === "inspect_value_type") {
+        const value = this.dynamicValue(inputs[0]!);
+        let type = value?.type;
+        if (inputs[1]!.value) {
+          type =
+            type && type.registry.underlying(type).ref.kind === Kind.Pointer
+              ? this.elementType(type)
+              : undefined;
+        }
+        output(
+          {
+            type: this.outputType(frame, instruction.operands.outputs[0]!),
+            kind: "uint",
+            value: BigInt(type ? reflectKind(type) : 0),
+          },
+          boolValue(frame.fn.module.registry, !!type && this.typeComparable(type, new Set())),
+          boolValue(frame.fn.module.registry, !value || value.kind === "nil"),
+        );
+        return;
+      }
+      if (id === "element_implements") {
+        const source = this.dynamicValue(inputs[0]!)?.type;
+        const target = this.dynamicValue(inputs[1]!)?.type;
+        const ok =
+          source &&
+          target &&
+          source.registry.underlying(source).ref.kind === Kind.Pointer &&
+          target.registry.underlying(target).ref.kind === Kind.Pointer &&
+          this.implements(this.elementType(source), this.elementType(target));
+        output(boolValue(frame.fn.module.registry, !!ok));
+        return;
+      }
+      if (id === "store_assignable") {
+        const target = this.dynamicValue(inputs[0]!);
+        const source = this.dynamicValue(inputs[1]!);
+        let assigned = false;
+        if (target?.kind === "pointer") {
+          const element = this.elementType(target.type);
+          if (source ? this.assignableType(source.type, element) : isNilAssignable(element)) {
+            assign(target.value as Address, source ? this.coerce(source, element) : zero(element));
+            assigned = true;
+          }
+        }
+        output(boolValue(frame.fn.module.registry, assigned));
+        return;
+      }
+      if (id === "dynamic_type") {
         const dynamic = this.dynamicValue(inputs[0]!);
         output(
           dynamic
@@ -4821,7 +5000,7 @@ export class VirtualMachine {
         );
         return;
       }
-      if (id === "reflect.value_of") {
+      if (id === "dynamic_value") {
         const dynamic = this.dynamicValue(inputs[0]!);
         output(
           this.reflectValue(
@@ -4832,11 +5011,7 @@ export class VirtualMachine {
         );
         return;
       }
-      if (id === "reflect.deep_equal") {
-        output(boolValue(frame.fn.module.registry, this.deepEqual(inputs[0]!, inputs[1]!)));
-        return;
-      }
-      if (id === "reflect.same_reference") {
+      if (id === "reference_equal") {
         const leftInput = inputs[0];
         const rightInput = inputs[1];
         if (!leftInput || !rightInput) fail("reflect: missing comparison input", id, "reflect");
@@ -4847,104 +5022,104 @@ export class VirtualMachine {
         );
         return;
       }
-      if (id === "reflect.type_kind") {
-        success({
-          type: this.outputType(frame, instruction.operands.outputs[0]!),
-          kind: "uint",
-          value: BigInt(this.reflectKind(this.reflectedType(inputs[0]!))),
-        });
-        return;
-      }
-      if (id === "reflect.type_measure") {
+      if (id === "load_type_child") {
         const type = this.reflectedType(inputs[0]!);
-        const property = textDecoder.decode(expectBytes(inputs[1]!, id));
-        success({
-          type: this.outputType(frame, instruction.operands.outputs[0]!),
-          kind: "uint",
-          value: BigInt(this.reflectMeasure(type, property)),
-        });
-        return;
-      }
-      if (id === "reflect.type_descriptor") {
-        success(
-          this.reflectDescriptor(
+        const parent = type.registry.underlying(type);
+        const node = parent.registry.node(parent);
+        const edge = asIndex(inputs[1]!);
+        const index = asIndex(inputs[2]!);
+        let child: RuntimeType | undefined;
+        switch (edge) {
+          case 0:
+            child = parent.registry.element(parent);
+            break;
+          case 1:
+            child =
+              parent.dynamic?.key ?? (node?.key ? parent.registry.runtime(node.key) : undefined);
+            break;
+          case 4:
+            child = this.typeFields(parent)[index]?.type;
+            break;
+          case 2:
+            child = this.typeSignature(parent)?.params[index];
+            break;
+          case 3:
+            child = this.typeSignature(parent)?.results[index];
+            break;
+        }
+        if (!child) fail("reflect: invalid type child", id, "reflect");
+        output(
+          this.reflectType(
             frame,
             this.outputType(frame, instruction.operands.outputs[0]!),
-            this.reflectedType(inputs[0]!),
+            child,
+            this.reflectedOwner(inputs[0]!),
           ),
         );
         return;
       }
-      if (
-        id === "reflect.assignable_to" ||
-        id === "reflect.convertible_to" ||
-        id === "reflect.implements"
-      ) {
+      if (id === "type_assignable_to" || id === "type_convertible_to" || id === "type_implements") {
         const source = this.reflectedType(inputs[0]!);
         const target = this.reflectedType(inputs[1]!);
         const answer =
-          id === "reflect.implements"
+          id === "type_implements"
             ? this.implements(source, target)
-            : id === "reflect.assignable_to"
-              ? source.registry.identical(source, target) ||
-                (this.isInterface(target) && this.implements(source, target))
+            : id === "type_assignable_to"
+              ? this.assignableType(source, target)
               : this.reflectConvertible(source, target);
         output(boolValue(frame.fn.module.registry, answer));
         return;
       }
       if (
         [
-          "reflect.pointer_to",
-          "reflect.slice_of",
-          "reflect.array_of",
-          "reflect.map_of",
-          "reflect.chan_of",
-          "reflect.func_of",
-          "reflect.struct_of",
+          "type_pointer_to",
+          "type_slice_of",
+          "type_array_of",
+          "type_map_of",
+          "type_chan_of",
+          "type_func_of",
+          "type_struct_of",
         ].includes(id)
       ) {
         success(this.reflectConstructType(frame, instruction, id, inputs));
         return;
       }
-      if (id === "reflect.type_field") {
-        success(this.reflectTypeField(frame, this.reflectedType(inputs[0]!), asIndex(inputs[1]!)));
-        return;
-      }
-      if (id === "reflect.type_method") {
+      if (id === "load_method_record") {
         success(
           this.reflectMethod(
             frame,
             this.outputType(frame, instruction.operands.outputs[0]!),
             this.reflectedType(inputs[0]!),
             asIndex(inputs[1]!),
+            this.reflectedOwner(inputs[0]!),
           ),
         );
         return;
       }
       if (
-        id === "reflect.zero" ||
-        id === "reflect.new" ||
-        id === "reflect.make_slice" ||
-        id === "reflect.make_map" ||
-        id === "reflect.make_chan"
+        id === "type_zero" ||
+        id === "type_new" ||
+        id === "type_make_slice" ||
+        id === "type_make_map" ||
+        id === "type_make_chan"
       ) {
         const type = this.reflectedType(inputs[0]!);
         let value: Value;
-        if (id === "reflect.new") {
+        if (id === "type_new") {
           const root = this.managedCell(zero(type));
           value = {
             type: this.dynamicType(type.registry, { kind: Kind.Pointer, elem: type }),
             kind: "pointer",
             value: { root, path: [] } satisfies Address,
           };
-        } else if (id === "reflect.make_slice") {
+        } else if (id === "type_make_slice") {
           if (asIndex(inputs[1]!) > asIndex(inputs[2]!))
             fail("reflect.MakeSlice: length exceeds capacity", id, "reflect");
           value = this.makeSlice(type, true, inputs.slice(1));
-        } else if (id === "reflect.make_map") {
+        } else if (id === "type_make_map") {
           const map = this.createMap(type);
           value = { type, kind: "map", value: map };
-        } else if (id === "reflect.make_chan") {
+        } else if (id === "type_make_chan") {
           const channel = this.createChannel(type, asIndex(inputs[1]!));
           value = {
             type,
@@ -4952,16 +5127,23 @@ export class VirtualMachine {
             value: channel,
           };
         } else value = zero(type);
+        const view: ReflectedView =
+          id === "type_make_slice" || id === "type_make_map"
+            ? {
+                target: { root: this.managedCell(value), path: [] },
+                current: value,
+                addressable: true,
+                settable: true,
+                interfaceable: true,
+                embeddedReadOnly: false,
+              }
+            : this.ownedView(value);
         success(
-          this.reflectValue(
-            frame,
-            this.outputType(frame, instruction.operands.outputs[0]!),
-            this.ownedView(value),
-          ),
+          this.reflectValue(frame, this.outputType(frame, instruction.operands.outputs[0]!), view),
         );
         return;
       }
-      if (id === "reflect.value_current") {
+      if (id === "load_location") {
         success(
           this.reflectValue(
             frame,
@@ -4971,7 +5153,7 @@ export class VirtualMachine {
         );
         return;
       }
-      if (id === "reflect.value_equal") {
+      if (id === "dynamic_equal") {
         const left = this.reflectedView(inputs[0]!).current;
         const right = this.reflectedView(inputs[1]!).current;
         success(
@@ -4983,12 +5165,12 @@ export class VirtualMachine {
         return;
       }
       if (
-        id === "reflect.value_elem" ||
-        id === "reflect.value_addr" ||
-        id === "reflect.value_index" ||
-        id === "reflect.value_field_by_index" ||
-        id === "reflect.value_slice" ||
-        id === "reflect.value_slice3"
+        id === "dynamic_elem" ||
+        id === "dynamic_addr" ||
+        id === "dynamic_index" ||
+        id === "dynamic_field_by_index" ||
+        id === "dynamic_slice" ||
+        id === "dynamic_slice3"
       ) {
         const view = this.reflectViewOperation(id, inputs);
         success(
@@ -4996,7 +5178,7 @@ export class VirtualMachine {
         );
         return;
       }
-      if (id === "reflect.value_convert") {
+      if (id === "dynamic_convert") {
         const view = this.reflectedView(inputs[0]!);
         if (!view.current) fail("reflect: Convert of invalid Value", id, "reflect");
         success(
@@ -5008,7 +5190,7 @@ export class VirtualMachine {
         );
         return;
       }
-      if (id === "reflect.value_set") {
+      if (id === "dynamic_set") {
         const target = this.reflectedView(inputs[0]!);
         const source = this.reflectedView(inputs[1]!).current;
         if (!target.settable || !target.target || !source)
@@ -5017,11 +5199,11 @@ export class VirtualMachine {
         success();
         return;
       }
-      if (id === "reflect.value_append" || id === "reflect.value_append_slice") {
+      if (id === "dynamic_append" || id === "dynamic_append_slice") {
         const target = this.reflectedView(inputs[0]!).current;
         if (!target) fail("reflect: append of invalid Value", id, "reflect");
         const element = this.elementType(target.type);
-        if (id === "reflect.value_append_slice") {
+        if (id === "dynamic_append_slice") {
           const source = this.reflectedView(inputs[1]!).current;
           if (
             !source ||
@@ -5031,7 +5213,7 @@ export class VirtualMachine {
             fail("reflect: AppendSlice requires matching slice element types", id, "reflect");
         }
         const values =
-          id === "reflect.value_append"
+          id === "dynamic_append"
             ? this.sliceValues(inputs[1]!).map(
                 (item) =>
                   this.reflectedView(item).current ??
@@ -5061,7 +5243,7 @@ export class VirtualMachine {
         );
         return;
       }
-      if (id === "reflect.value_copy") {
+      if (id === "dynamic_copy") {
         const destination = this.reflectedView(inputs[0]!).current;
         const source = this.reflectedView(inputs[1]!).current;
         if (!destination || !source) fail("reflect: Copy of invalid Value", id, "reflect");
@@ -5078,27 +5260,12 @@ export class VirtualMachine {
         success(intValue(frame.fn.module.registry, BigInt(this.copy(destination, source))));
         return;
       }
-      if (
-        id === "reflect.value_set_len" ||
-        id === "reflect.value_set_cap" ||
-        id === "reflect.value_grow"
-      ) {
+      if (id === "dynamic_set_len" || id === "dynamic_set_cap" || id === "dynamic_grow") {
         this.reflectResize(id, this.reflectedView(inputs[0]!), asIndex(inputs[1]!));
         success();
         return;
       }
-      if (id === "reflect.value_swap") {
-        const view = this.reflectedView(inputs[0]!);
-        if (!view.current) fail("reflect: Swapper of invalid Value", id, "reflect");
-        const left = asIndex(inputs[1]!);
-        const right = asIndex(inputs[2]!);
-        const temporary = cloneValue(indexValue(view.current, left));
-        setIndex(view.current, left, indexValue(view.current, right));
-        setIndex(view.current, right, temporary);
-        success();
-        return;
-      }
-      if (id === "reflect.value_set_map_index") {
+      if (id === "dynamic_set_map_index") {
         const map = this.reflectedView(inputs[0]!).current;
         const key = this.reflectedView(inputs[1]!).current;
         const element = this.reflectedView(inputs[2]!);
@@ -5109,7 +5276,7 @@ export class VirtualMachine {
         success();
         return;
       }
-      if (id === "reflect.value_method") {
+      if (id === "bind_method") {
         const receiver = this.reflectedView(inputs[0]!).current;
         const methodValue = inputs[1]!;
         if (!receiver || methodValue.kind !== "struct")
@@ -5144,7 +5311,7 @@ export class VirtualMachine {
         );
         return;
       }
-      if (id === "reflect.make_func") {
+      if (id === "adapt_function") {
         const type = this.reflectedType(inputs[0]!);
         const callback = valueFromInterface(inputs[1]!);
         if (callback.kind !== "function")
@@ -5163,7 +5330,7 @@ export class VirtualMachine {
         );
         return;
       }
-      if (id === "reflect.value_try_recv" || id === "reflect.value_recv") {
+      if (id === "dynamic_try_recv" || id === "dynamic_recv") {
         const channel = this.reflectedView(inputs[0]!).current;
         if (!channel) fail("reflect: receive on invalid Value", id, "reflect");
         const received = this.tryReceive(channel);
@@ -5178,7 +5345,7 @@ export class VirtualMachine {
             stringValue(frame.fn.module.registry, new Uint8Array()),
             boolValue(frame.fn.module.registry, true),
           );
-        } else if (id === "reflect.value_try_recv") {
+        } else if (id === "dynamic_try_recv") {
           output(
             zero(this.outputType(frame, instruction.operands.outputs[0]!)),
             boolValue(frame.fn.module.registry, false),
@@ -5198,12 +5365,12 @@ export class VirtualMachine {
         }
         return;
       }
-      if (id === "reflect.value_try_send" || id === "reflect.value_send") {
+      if (id === "dynamic_try_send" || id === "dynamic_send") {
         const channel = this.reflectedView(inputs[0]!).current;
         const value = this.reflectedView(inputs[1]!).current;
         if (!channel || !value) fail("reflect: send of invalid Value", id, "reflect");
-        if (id === "reflect.value_try_send") {
-          const sent = this.trySend(channel, value, task);
+        if (id === "dynamic_try_send") {
+          const sent = this.trySend(channel, value);
           success(boolValue(frame.fn.module.registry, sent));
         } else {
           success();
@@ -5211,14 +5378,14 @@ export class VirtualMachine {
         }
         return;
       }
-      if (id === "reflect.value_close") {
+      if (id === "dynamic_close") {
         const channel = this.reflectedView(inputs[0]!).current;
         if (!channel) fail("reflect: close of invalid Value", id, "reflect");
         this.closeChannel(channel);
         success();
         return;
       }
-      if (id === "reflect.select") {
+      if (id === "select_dynamic") {
         const cases = this.sliceValues(inputs[0]!).map((value, index): ReflectedSelectCase => {
           if (value.kind !== "struct") fail("reflect.Select: invalid case", id, "reflect");
           const direction = asIndex(fieldValue(value, "Dir"));
@@ -5238,7 +5405,7 @@ export class VirtualMachine {
           }
           return selected;
         });
-        if (!this.completeReflectSelect(task, frame, instruction.operands.outputs, cases)) {
+        if (!this.completeReflectSelect(frame, instruction.operands.outputs, cases)) {
           const memory = this.reserveControl(BigInt(STORAGE_COST.control_record)).commit();
           this.block(task, {
             kind: "reflectSelect",
@@ -5249,7 +5416,7 @@ export class VirtualMachine {
         }
         return;
       }
-      if (id === "reflect.value_call") {
+      if (id === "call_dynamic") {
         this.reflectCall(task, frame, instruction, inputs);
         return;
       }
@@ -5273,14 +5440,8 @@ export class VirtualMachine {
   }
 
   private ownedView(value: Value): ReflectedView {
-    // managedCell encodes the value into stable storage, so cloning before
-    // publication only creates a second aggregate graph. The view is
-    // non-addressable; callers that need a mutable/addressable value go
-    // through reflectedView/reflectValue and their explicit target path.
-    const refresh = this.managedCell(value);
     return {
-      current: refresh.read(),
-      refresh,
+      current: cloneValue(value),
       addressable: false,
       settable: false,
       interfaceable: true,
@@ -5312,8 +5473,7 @@ export class VirtualMachine {
     if (pointer?.kind === "pointer") {
       const address = pointer.value as Address;
       result.current = cloneValue(dereference(address));
-      if (result.addressable) result.target = address;
-      else if (address.path.length === 0) result.refresh = address.root;
+      result.target = address;
     } else {
       const data = fieldValue(value, "data");
       if (data) result.current = cloneValue(valueFromInterface(data));
@@ -5334,18 +5494,26 @@ export class VirtualMachine {
     return result;
   }
 
+  private reflectedOwner(value: Value): Revision | undefined {
+    if (value.kind === "interface") value = value.value as Value;
+    const boxed = fieldValue(value, "owner");
+    const reader = valueFromInterface(boxed);
+    return reader.kind === "function"
+      ? this.functionRevision(reader.value as FunctionValue)
+      : undefined;
+  }
+
   private reflectedType(value: Value): RuntimeType {
     if (value.kind === "interface") value = value.value as Value;
     const key = value.kind === "struct" ? fieldValue(value, "key") : undefined;
-    const type =
-      key?.kind === "string"
-        ? this.reflectedTypes.get(textDecoder.decode(key.value as Uint8Array))
-        : undefined;
+    const name = key?.kind === "string" ? textDecoder.decode(key.value as Uint8Array) : "";
+    const record = `${this.reflectedOwner(value)?.generation ?? 0}:${name}`;
+    const type = this.reflectedTypes.get(record);
     if (!type) fail("reflect: invalid Type", "reflect", "reflect");
     if (key?.kind === "string") {
       const storage = this.stringStorage.get(key.value as Uint8Array);
       if (storage && this.guestMemory.managedHeap.has(storage.handle))
-        this.retainReflectedType(storage.handle, textDecoder.decode(key.value as Uint8Array));
+        this.retainReflectedType(storage.handle, record);
     }
     return type;
   }
@@ -5421,14 +5589,99 @@ export class VirtualMachine {
     return value;
   }
 
-  private reflectType(frame: Frame, interfaceType: RuntimeType, type: RuntimeType): Value {
+  private reflectType(
+    frame: Frame,
+    interfaceType: RuntimeType,
+    type: RuntimeType,
+    revision = frame.revision,
+  ): Value {
     type = this.ownedType(type);
     const key = type.registry.key(type);
-    this.pendingReflectedTypes.add(key);
-    this.reflectedTypes.set(key, type);
+    const reader =
+      type.ref.kind !== Kind.Primitive &&
+      type.ref.kind !== Kind.Any &&
+      revision.program.module("reflect")?.functions.has("fn.methodAt");
+    const record = `${reader ? revision.generation : 0}:${key}`;
+    this.pendingReflectedTypes.add(record);
+    this.reflectedTypes.set(record, type);
     const keyBytes = textEncoder.encode(key);
-    this.reflectedTypeBytes.set(keyBytes, key);
+    this.reflectedTypeBytes.set(keyBytes, record);
+    const underlying = type.registry.underlying(type);
+    const node = underlying.registry.node(underlying);
+    const fields = underlying.dynamic?.fields ?? node?.fields ?? [];
+    const dir = node?.fieldDirectory ?? fieldDirectory(fields);
+    const registry = frame.fn.module.registry;
+    const signature = this.typeSignature(type);
+    const display = this.typeDisplay(type);
+    const methods = this.reflectMethods(type);
+    const direction = underlying.dynamic?.direction ?? node?.direction;
+    const layout = reflectLayout(type);
     const concrete = this.reflectStruct(frame, "runtimeType", {
+      ...(reader
+        ? {
+            owner: {
+              type: primitive(registry, PrimitiveKind.PrimitiveFunction),
+              kind: "function" as const,
+              value: {
+                module: "reflect",
+                function: "fn.methodAt",
+                revision: revision.generation,
+                captures: [],
+              } satisfies FunctionValue,
+            },
+          }
+        : {}),
+      fieldRecords: stringValue(
+        registry,
+        textEncoder.encode(node?.fieldRecords ?? fieldRecords(fields, layout.offsets)),
+      ),
+      fieldPackage: stringValue(
+        registry,
+        textEncoder.encode(type.ref.kind === Kind.Named ? type.ref.named.module_path : type.module),
+      ),
+      methodCount: intValue(registry, BigInt(methods.length)),
+      methodNames: stringValue(
+        registry,
+        textEncoder.encode(methods.map((m) => m.name + "\0").join("")),
+      ),
+      pkgPath: stringValue(
+        registry,
+        textEncoder.encode(type.ref.kind === Kind.Named ? type.ref.named.module_path : ""),
+      ),
+      typeName: stringValue(
+        registry,
+        textEncoder.encode(
+          type.ref.kind === Kind.Named
+            ? type.ref.named.decl_id
+            : type.ref.kind === Kind.Primitive
+              ? display
+              : "",
+        ),
+      ),
+      displayName: stringValue(registry, textEncoder.encode(display)),
+      comparable: boolValue(registry, this.typeComparable(type, new Set())),
+      variadic: boolValue(registry, signature?.variadic ?? false),
+      chanDir: intValue(
+        registry,
+        direction === 1 ? 3n : direction === 2 ? 1n : direction === 3 ? 2n : 0n,
+      ),
+      inputCount: intValue(registry, BigInt(signature?.params.length ?? 0)),
+      outputCount: intValue(registry, BigInt(signature?.results.length ?? 0)),
+      kind: {
+        type: primitive(registry, PrimitiveKind.PrimitiveUint),
+        kind: "uint",
+        value: BigInt(reflectKind(type)),
+      },
+      fieldDirectory: stringValue(registry, textEncoder.encode(dir)),
+      fieldCount: intValue(registry, BigInt(fields.length)),
+      length: intValue(registry, BigInt(underlying.dynamic?.length ?? node?.length ?? 0)),
+      align: intValue(registry, layout.align),
+      bits: intValue(registry, layout.bits),
+      size: {
+        type: primitive(registry, PrimitiveKind.PrimitiveUint64),
+        kind: "uint",
+        value: layout.size,
+      },
       key: stringValue(frame.fn.module.registry, keyBytes),
     });
     return { type: interfaceType, kind: "interface", value: concrete };
@@ -5437,9 +5690,7 @@ export class VirtualMachine {
   private reflectValue(frame: Frame, type: RuntimeType, source: ReflectedView): Value {
     const view = source.target
       ? { ...source, current: cloneValue(dereference(source.target)) }
-      : source.refresh
-        ? { ...source, current: cloneValue(source.refresh.read()) }
-        : source;
+      : source;
     const result = zero(type);
     if (!view.current || result.kind !== "struct") return result;
     const current = view.current;
@@ -5456,12 +5707,11 @@ export class VirtualMachine {
         this.reflectType(frame, valueType.type, view.declaredType ?? current.type),
       );
     put("data", current);
-    if (view.target || view.refresh) {
-      const address = view.target ?? { root: view.refresh!, path: [] };
+    if (view.target) {
       put("target", {
         type: this.dynamicType(current.type.registry, { kind: Kind.Pointer, elem: current.type }),
         kind: "pointer",
-        value: address,
+        value: view.target,
       });
     }
     put("addressable", boolValue(frame.fn.module.registry, view.addressable));
@@ -5516,24 +5766,6 @@ export class VirtualMachine {
         type: primitive(frame.fn.module.registry, PrimitiveKind.PrimitiveComplex128),
       });
     else if (current.kind === "string") put("stringValue", current);
-    if (current.kind === "map") {
-      const destination = fields.get("mapEntries");
-      if (destination) {
-        const entryType = this.elementType(destination.type);
-        const entries = [...(current.value as TypedMap).entries()].map((entry) => {
-          const reflected = zero(entryType);
-          if (reflected.kind !== "struct") return reflected;
-          const values = reflected.value as Map<string, Value>;
-          const key = values.get("Key");
-          const item = values.get("Value");
-          if (key) values.set("Key", this.reflectValue(frame, key.type, this.ownedView(entry.key)));
-          if (item)
-            values.set("Value", this.reflectValue(frame, item.type, this.ownedView(entry.value)));
-          return reflected;
-        });
-        fields.set("mapEntries", this.sliceFromValues(destination.type, entries));
-      }
-    }
     return result;
   }
 
@@ -5563,167 +5795,6 @@ export class VirtualMachine {
         ([name, item]) => name === "_" || this.isZeroValue(item, seen),
       );
     return false;
-  }
-
-  private reflectKind(type: RuntimeType): number {
-    const underlying = type.registry.underlying(type);
-    if (underlying.ref.kind === Kind.Primitive) {
-      if (underlying.ref.primitive === PrimitiveKind.PrimitiveBool) return 1;
-      if (underlying.ref.primitive === PrimitiveKind.PrimitiveString) return 24;
-      if (underlying.ref.primitive === PrimitiveKind.PrimitiveError) return 20;
-      if (underlying.ref.primitive === PrimitiveKind.PrimitiveFunction) return 19;
-      if (
-        underlying.ref.primitive >= PrimitiveKind.PrimitiveInt &&
-        underlying.ref.primitive <= PrimitiveKind.PrimitiveComplex128
-      )
-        return underlying.ref.primitive - 1;
-    }
-    return (
-      new Map<number, number>([
-        [Kind.Array, 17],
-        [Kind.Waitable, 18],
-        [Kind.Function, 19],
-        [Kind.Any, 20],
-        [Kind.Interface, 20],
-        [Kind.Map, 21],
-        [Kind.Pointer, 22],
-        [Kind.Slice, 23],
-        [Kind.Struct, 25],
-      ]).get(underlying.ref.kind) ?? 0
-    );
-  }
-
-  private reflectMeasure(type: RuntimeType, property: string): number {
-    const node = type.registry.node(type.registry.underlying(type));
-    if (property === "fields") return type.dynamic?.fields?.length ?? node?.fields.length ?? 0;
-    if (property === "methods") return this.methodNode(type)?.methods.length ?? 0;
-    const primitive = type.registry.underlying(type).ref.primitive;
-    const size =
-      primitive === PrimitiveKind.PrimitiveBool ||
-      primitive === PrimitiveKind.PrimitiveInt8 ||
-      primitive === PrimitiveKind.PrimitiveUint8
-        ? 1
-        : primitive === PrimitiveKind.PrimitiveInt16 || primitive === PrimitiveKind.PrimitiveUint16
-          ? 2
-          : primitive === PrimitiveKind.PrimitiveInt32 ||
-              primitive === PrimitiveKind.PrimitiveUint32 ||
-              primitive === PrimitiveKind.PrimitiveFloat32
-            ? 4
-            : primitive === PrimitiveKind.PrimitiveComplex128
-              ? 16
-              : 8;
-    if (property === "bits")
-      return primitive >= PrimitiveKind.PrimitiveInt &&
-        primitive <= PrimitiveKind.PrimitiveComplex128
-        ? size * 8
-        : 0;
-    if (property === "align" || property === "field_align") return Math.min(size, 8);
-    if (property === "size") return size;
-    fail("reflect: unknown type measure", property, "reflect");
-  }
-
-  private reflectDescriptor(frame: Frame, outputType: RuntimeType, type: RuntimeType): Value {
-    const underlying = type.registry.underlying(type);
-    const node = underlying.registry.node(underlying);
-    const dynamic = underlying.dynamic;
-    const element =
-      dynamic?.elem ?? (node?.elem ? underlying.registry.runtime(node.elem) : undefined);
-    const key = dynamic?.key ?? (node?.key ? underlying.registry.runtime(node.key) : undefined);
-    const signature = this.typeSignature(type);
-    const typeSlice = (values: RuntimeType[], destination: RuntimeType | undefined): Value => {
-      if (!destination)
-        return nilValue(
-          this.dynamicType(frame.fn.module.registry, {
-            kind: Kind.Slice,
-            elem: this.namedReflectType(frame, "Type"),
-          }),
-        );
-      return this.sliceFromValues(
-        destination,
-        values.map((item) => this.reflectType(frame, this.elementType(destination), item)),
-      );
-    };
-    const descriptor = zero(outputType);
-    if (descriptor.kind !== "struct")
-      fail("reflect: invalid type descriptor schema", "reflect", "invalid_operation");
-    const fields = descriptor.value as Map<string, Value>;
-    const set = (name: string, value: Value): void => {
-      const destination = fields.get(name);
-      if (destination) fields.set(name, this.coerce(value, destination.type));
-    };
-    set("key", stringValue(frame.fn.module.registry, textEncoder.encode(type.registry.key(type))));
-    set(
-      "typeName",
-      stringValue(
-        frame.fn.module.registry,
-        textEncoder.encode(type.ref.kind === Kind.Named ? type.ref.named.decl_id : ""),
-      ),
-    );
-    set(
-      "pkgPath",
-      stringValue(
-        frame.fn.module.registry,
-        textEncoder.encode(type.ref.kind === Kind.Named ? type.ref.named.module_path : ""),
-      ),
-    );
-    set(
-      "displayName",
-      stringValue(frame.fn.module.registry, textEncoder.encode(this.typeDisplay(type))),
-    );
-    set("variadic", boolValue(frame.fn.module.registry, signature?.variadic ?? false));
-    set("align", intValue(frame.fn.module.registry, BigInt(this.reflectMeasure(type, "align"))));
-    set(
-      "fieldAlign",
-      intValue(frame.fn.module.registry, BigInt(this.reflectMeasure(type, "field_align"))),
-    );
-    set("size", {
-      type: primitive(frame.fn.module.registry, PrimitiveKind.PrimitiveUintptr),
-      kind: "uint",
-      value: BigInt(this.reflectMeasure(type, "size")),
-    });
-    set("bits", intValue(frame.fn.module.registry, BigInt(this.reflectMeasure(type, "bits"))));
-    set(
-      "chanDir",
-      intValue(
-        frame.fn.module.registry,
-        BigInt(
-          (dynamic?.direction ?? node?.direction ?? 0) === 1
-            ? 3
-            : (dynamic?.direction ?? node?.direction ?? 0) === 2
-              ? 1
-              : 2,
-        ),
-      ),
-    );
-    set("kind", {
-      type: primitive(frame.fn.module.registry, PrimitiveKind.PrimitiveUint),
-      kind: "uint",
-      value: BigInt(this.reflectKind(type)),
-    });
-    const elemField = fields.get("elem");
-    if (element && elemField) fields.set("elem", this.reflectType(frame, elemField.type, element));
-    const keyField = fields.get("keyType");
-    if (key && keyField) fields.set("keyType", this.reflectType(frame, keyField.type, key));
-    set("length", intValue(frame.fn.module.registry, BigInt(dynamic?.length ?? node?.length ?? 0)));
-    if (signature) {
-      const inputField = fields.get("inputs");
-      const outputField = fields.get("outputs");
-      if (inputField) fields.set("inputs", typeSlice(signature.params, inputField.type));
-      if (outputField) fields.set("outputs", typeSlice(signature.results, outputField.type));
-    }
-    set("comparable", boolValue(frame.fn.module.registry, this.typeComparable(type, new Set())));
-    set(
-      "fieldCount",
-      intValue(
-        frame.fn.module.registry,
-        BigInt(dynamic?.fields?.length ?? node?.fields.length ?? 0),
-      ),
-    );
-    set(
-      "methodCount",
-      intValue(frame.fn.module.registry, BigInt(this.methodNode(type)?.methods.length ?? 0)),
-    );
-    return descriptor;
   }
 
   private typeSignature(
@@ -5836,18 +5907,18 @@ export class VirtualMachine {
   ): Value {
     const registry = frame.fn.module.registry;
     let type: RuntimeType;
-    if (id === "reflect.pointer_to" || id === "reflect.slice_of") {
+    if (id === "type_pointer_to" || id === "type_slice_of") {
       type = this.dynamicType(registry, {
-        kind: id === "reflect.pointer_to" ? Kind.Pointer : Kind.Slice,
+        kind: id === "type_pointer_to" ? Kind.Pointer : Kind.Slice,
         elem: this.reflectedType(inputs[0]!),
       });
-    } else if (id === "reflect.array_of") {
+    } else if (id === "type_array_of") {
       type = this.dynamicType(registry, {
         kind: Kind.Array,
         length: asIndex(inputs[0]!),
         elem: this.reflectedType(inputs[1]!),
       });
-    } else if (id === "reflect.map_of") {
+    } else if (id === "type_map_of") {
       const key = this.reflectedType(inputs[0]!);
       if (!this.typeComparable(key, new Set()))
         fail("reflect.MapOf: invalid key type", id, "reflect");
@@ -5856,7 +5927,7 @@ export class VirtualMachine {
         key,
         elem: this.reflectedType(inputs[1]!),
       });
-    } else if (id === "reflect.chan_of") {
+    } else if (id === "type_chan_of") {
       const direction = asIndex(inputs[0]!);
       if (direction < 1 || direction > 3) fail("reflect.ChanOf: invalid direction", id, "reflect");
       type = this.dynamicType(registry, {
@@ -5864,7 +5935,7 @@ export class VirtualMachine {
         direction: direction === 3 ? 1 : direction === 1 ? 2 : 3,
         elem: this.reflectedType(inputs[1]!),
       });
-    } else if (id === "reflect.func_of") {
+    } else if (id === "type_func_of") {
       type = this.dynamicType(registry, {
         kind: Kind.Function,
         params: this.sliceValues(inputs[0]!).map((value) => this.reflectedType(value)),
@@ -5886,24 +5957,11 @@ export class VirtualMachine {
     return this.reflectType(frame, this.outputType(frame, instruction.operands.outputs[0]!), type);
   }
 
-  private reflectTypeField(frame: Frame, type: RuntimeType, index: number): Value {
-    const field = this.typeFields(type)[index];
-    if (!field) fail("reflect: Field index out of range", "reflect.type_field", "reflect");
-    const indexType = this.dynamicType(frame.fn.module.registry, {
-      kind: Kind.Slice,
-      elem: primitive(frame.fn.module.registry, PrimitiveKind.PrimitiveInt),
-    });
-    return this.reflectStruct(frame, "StructField", {
-      Name: stringValue(frame.fn.module.registry, textEncoder.encode(field.name)),
-      PkgPath: stringValue(
-        frame.fn.module.registry,
-        textEncoder.encode(/^[A-Z]/.test(field.name) ? "" : type.module),
-      ),
-      Type: this.reflectType(frame, this.namedReflectType(frame, "Type"), field.type),
-      Tag: stringValue(frame.fn.module.registry, textEncoder.encode(field.tag)),
-      Index: this.sliceFromValues(indexType, [intValue(frame.fn.module.registry, BigInt(index))]),
-      Anonymous: boolValue(frame.fn.module.registry, field.embedded),
-    });
+  private reflectMethods(type: RuntimeType): TypeNode["methods"] {
+    const isInterface = this.isInterface(type);
+    return (this.methodNode(type)?.methods ?? [])
+      .filter((method) => isInterface || /^\p{Lu}/u.test(method.name))
+      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   }
 
   private reflectMethod(
@@ -5911,15 +5969,15 @@ export class VirtualMachine {
     outputType: RuntimeType,
     type: RuntimeType,
     index: number,
+    revision = frame.revision,
   ): Value {
-    const node = this.methodNode(type);
-    const method = node?.methods[index];
-    if (!method?.function_id)
-      fail("reflect: Method index out of range", "reflect.type_method", "reflect");
+    const method = this.reflectMethods(type)[index];
+    const isInterface = this.isInterface(type);
+    if (!method || (!isInterface && !method.function_id))
+      fail("reflect: Method index out of range", "load_method_record", "reflect");
     const registry = type.registry;
-    const receiver = registry.runtime(method.receiver);
     const params = [
-      receiver,
+      ...(isInterface ? [] : [registry.runtime(method.receiver)]),
       ...method.signature.params.map((parameter) => registry.runtime(parameter.type)),
     ];
     const results = method.signature.results.map((result) => registry.runtime(result));
@@ -5933,21 +5991,19 @@ export class VirtualMachine {
       module: method.module_path || type.module,
       function: method.function_id,
       captures: [],
-      revision: this.revision.generation,
+      revision: revision.generation,
     };
     const callable: Value = { type: callableType, kind: "function", value: functionValue };
     const value = this.reflectStruct(frame, "Method", {
       Name: stringValue(frame.fn.module.registry, textEncoder.encode(method.name)),
       PkgPath: stringValue(
         frame.fn.module.registry,
-        textEncoder.encode(/^[A-Z]/.test(method.name) ? "" : type.module),
+        textEncoder.encode(/^\p{Lu}/u.test(method.name) ? "" : type.module),
       ),
       Type: this.reflectType(frame, this.namedReflectType(frame, "Type"), callableType),
-      Func: this.reflectValue(
-        frame,
-        this.namedReflectType(frame, "Value"),
-        this.ownedView(callable),
-      ),
+      Func: isInterface
+        ? zero(this.namedReflectType(frame, "Value"))
+        : this.reflectValue(frame, this.namedReflectType(frame, "Value"), this.ownedView(callable)),
       Index: intValue(frame.fn.module.registry, BigInt(index)),
     });
     value.type = outputType;
@@ -5957,7 +6013,7 @@ export class VirtualMachine {
   private reflectViewOperation(id: string, inputs: Value[]): ReflectedView {
     let view = this.reflectedView(inputs[0]!);
     if (!view.current) fail("reflect: operation on invalid Value", id, "reflect");
-    if (id === "reflect.value_elem") {
+    if (id === "dynamic_elem") {
       if (view.current.kind === "pointer") {
         const target = view.current.value as Address;
         return {
@@ -5973,7 +6029,7 @@ export class VirtualMachine {
         return this.ownedView(valueFromInterface(view.current));
       fail("reflect: Elem of unsupported Value", id, "reflect");
     }
-    if (id === "reflect.value_addr") {
+    if (id === "dynamic_addr") {
       if (!view.addressable || !view.target)
         fail("reflect: Addr of unaddressable Value", id, "reflect");
       return this.ownedView({
@@ -5985,7 +6041,7 @@ export class VirtualMachine {
         value: view.target,
       });
     }
-    if (id === "reflect.value_index") {
+    if (id === "dynamic_index") {
       const index = asIndex(inputs[1]!);
       const current = indexValue(view.current, index);
       let target: Address | undefined;
@@ -6006,7 +6062,7 @@ export class VirtualMachine {
       if (target) result.target = target;
       return result;
     }
-    if (id === "reflect.value_field_by_index") {
+    if (id === "dynamic_field_by_index") {
       let accessible = view.interfaceable || view.embeddedReadOnly;
       for (const item of this.sliceValues(inputs[1]!)) {
         const index = asIndex(item);
@@ -6017,19 +6073,18 @@ export class VirtualMachine {
         view.declaredType = field.type;
         if (view.target)
           view.target = advanceAddress(view.target, { kind: "field", name: field.name });
-        const exported = /^[A-Z]/.test(field.name);
+        const exported = /^\p{Lu}/u.test(field.name);
         view.interfaceable = accessible && exported;
         view.embeddedReadOnly = accessible && !exported && field.embedded;
         accessible &&= exported || field.embedded;
       }
       view.addressable = Boolean(view.target);
       view.settable = view.addressable && view.interfaceable;
-      if (!view.target) delete view.refresh;
       return view;
     }
     const low = asIndex(inputs[1]!);
     const high = asIndex(inputs[2]!);
-    const max = id === "reflect.value_slice3" ? asIndex(inputs[3]!) : undefined;
+    const max = id === "dynamic_slice3" ? asIndex(inputs[3]!) : undefined;
     const current = view.current;
     if (current.kind !== "slice" && current.kind !== "array" && current.kind !== "string")
       fail("reflect: Slice of unsupported Value", id, "reflect");
@@ -6071,29 +6126,33 @@ export class VirtualMachine {
   }
 
   private reflectResize(id: string, view: ReflectedView, amount: number): void {
-    if (!view.current || view.current.kind !== "slice")
+    if (!view.settable || !view.target)
+      fail("reflect: slice header is not settable", id, "reflect");
+    const value = view.current;
+    if (!value || value.type.registry.underlying(value.type).ref.kind !== Kind.Slice)
       fail("reflect: operation on non-slice Value", id, "reflect");
-    const original = view.current.value as SliceValue;
-    let slice = original;
-    if (id === "reflect.value_set_len") {
-      if (amount > slice.capacity) fail("reflect: slice length out of range", id, "reflect");
-      slice = { ...slice, length: amount };
-    } else if (id === "reflect.value_set_cap") {
-      if (amount < slice.length || amount > slice.capacity)
-        fail("reflect: slice capacity out of range", id, "reflect");
-      slice = { ...slice, capacity: amount };
-    } else if (slice.length + amount > slice.capacity) {
-      const values = this.sliceValues(view.current);
-      const capacity = Math.max(slice.length + amount, Math.max(1, slice.capacity * 2));
-      const element = this.elementType(view.current.type);
-      values.push(...Array.from({ length: capacity - values.length }, () => zero(element)));
-      const grown = this.sliceFromValues(view.current.type, values, slice.length);
-      slice = grown.value as SliceValue;
+    const slice = value.kind === "slice" ? (value.value as SliceValue) : undefined;
+    const length = slice?.length ?? 0;
+    const capacity = slice?.capacity ?? 0;
+    if (id === "dynamic_grow") {
+      if (amount <= capacity - length) return;
+      const registry = value.type.registry;
+      const grown = this.makeSlice(value.type, true, [
+        intValue(registry, BigInt(length)),
+        intValue(registry, BigInt(Math.max(length + amount, capacity * 2))),
+      ]);
+      if (length) this.copy(grown, value);
+      assign(view.target, grown);
+      return;
     }
-    const updated = { ...view.current, value: slice };
-    if (view.target) assign(view.target, updated);
-    else if (view.refresh) view.refresh.write(updated);
-    else Object.assign(original, slice);
+    const setLength = id === "dynamic_set_len";
+    if (amount > capacity || (!setLength && amount < length))
+      fail("reflect: slice bounds out of range", id, "reflect");
+    if (slice)
+      assign(view.target, {
+        ...value,
+        value: setLength ? { ...slice, length: amount } : { ...slice, capacity: amount },
+      });
   }
 
   private sliceFromValues(type: RuntimeType, values: Value[], length = values.length): Value {
@@ -6153,73 +6212,6 @@ export class VirtualMachine {
     return false;
   }
 
-  private deepEqual(left: Value, right: Value): boolean {
-    const pending: [Value, Value][] = [[left, right]];
-    const seen = new Set<string>();
-    const seenObjects: [object, object][] = [];
-    while (pending.length) {
-      let [a, b] = pending.pop()!;
-      if (a.kind === "interface") a = a.value as Value;
-      if (b.kind === "interface") b = b.value as Value;
-      if (!a.type.registry.identical(a.type, b.type) || a.kind !== b.kind) return false;
-      if (a.kind === "pointer" && b.kind === "pointer") {
-        const aa = a.value as Address;
-        const bb = b.value as Address;
-        const key = `${addressKey(aa)}\0${addressKey(bb)}`;
-        if (!seen.has(key)) {
-          seen.add(key);
-          pending.push([dereference(aa), dereference(bb)]);
-        }
-      } else if (a.kind === "array") {
-        const alength = packedLength(a) ?? (a.value as Value[]).length;
-        const blength = packedLength(b) ?? (b.value as Value[]).length;
-        if (alength !== blength) return false;
-        for (let index = 0; index < alength; index++)
-          pending.push([indexValue(a, index), indexValue(b, index)]);
-      } else if (a.kind === "struct") {
-        const av = packedFields(a) ?? (a.value as Map<string, Value>);
-        const bv = packedFields(b) ?? (b.value as Map<string, Value>);
-        const left = [...av];
-        const right = new Map(bv);
-        if (left.length !== right.size) return false;
-        for (const [name, value] of left) {
-          const other = right.get(name);
-          if (!other) return false;
-          pending.push([value, other]);
-        }
-      } else if (a.kind === "slice") {
-        const ao = a.value as object;
-        const bo = b.value as object;
-        if (
-          seenObjects.some(([leftObject, rightObject]) => leftObject === ao && rightObject === bo)
-        )
-          continue;
-        seenObjects.push([ao, bo]);
-        const av = this.sliceValues(a);
-        const bv = this.sliceValues(b);
-        if (av.length !== bv.length) return false;
-        for (let index = 0; index < av.length; index++) pending.push([av[index]!, bv[index]!]);
-      } else if (a.kind === "map") {
-        const ao = a.value as object;
-        const bo = b.value as object;
-        if (
-          seenObjects.some(([leftObject, rightObject]) => leftObject === ao && rightObject === bo)
-        )
-          continue;
-        seenObjects.push([ao, bo]);
-        const av = a.value as TypedMap;
-        const bv = b.value as TypedMap;
-        if (av.size !== bv.size) return false;
-        for (const entry of av.entries()) {
-          const other = bv.get(entry.key);
-          if (!other) return false;
-          pending.push([entry.value, other.value]);
-        }
-      } else if (!guestEqual(a, b)) return false;
-    }
-    return true;
-  }
-
   private reflectCall(
     task: Task,
     frame: Frame,
@@ -6233,20 +6225,19 @@ export class VirtualMachine {
         callable.kind !== "method" &&
         callable.kind !== "dynamicFunction")
     )
-      fail("reflect: Call of non-function Value", "reflect.value_call", "reflect");
+      fail("reflect: Call of non-function Value", "call_dynamic", "reflect");
     let arguments_ = this.sliceValues(inputs[1]!).map((value) => {
       const current = this.reflectedView(value).current;
-      if (!current) fail("reflect: Call using invalid Value", "reflect.value_call", "reflect");
+      if (!current) fail("reflect: Call using invalid Value", "call_dynamic", "reflect");
       return current;
     });
     const signature = this.typeSignature(callable.type);
-    if (!signature)
-      fail("reflect: callable signature is unavailable", "reflect.value_call", "reflect");
+    if (!signature) fail("reflect: callable signature is unavailable", "call_dynamic", "reflect");
     const sliceCall = Boolean(inputs[2]!.value);
     if (signature.variadic && !sliceCall) {
       const fixed = signature.params.length - 1;
       if (arguments_.length < fixed)
-        fail("reflect: Call with too few arguments", "reflect.value_call", "reflect");
+        fail("reflect: Call with too few arguments", "call_dynamic", "reflect");
       const variadicType = signature.params[fixed]!;
       arguments_ = [
         ...arguments_.slice(0, fixed),
@@ -6308,7 +6299,7 @@ export class VirtualMachine {
           if (selected.send) yield selected.send.managedHandle!;
         }
     }
-    for (const timer of this.timers.values()) if (!timer.canceled) yield timer.channel.handle;
+    for (const channel of this.timers.keys()) yield channel.handle;
   }
 
   private collectHeap(major: boolean): void {
@@ -6472,17 +6463,29 @@ export class VirtualMachine {
   }
 
   private fireTimers(): void {
-    const now = performance.now();
-    for (const timer of [...this.timers.values()]) {
-      if (timer.canceled || timer.deadline > now) continue;
-      this.timers.delete(timer.id);
-      timer.memory.release();
-      if (!timer.channel.closed && timer.channel.queue.length < Math.max(1, timer.channel.capacity))
-        timer.channel.queue.push(
-          boolValue(this.revision.program.moduleValues().next().value!.registry, true),
-        );
-      this.wakeSelects();
+    if (!this.timers.size) return;
+    const now = BigInt(Math.floor(performance.now() * 1_000_000));
+    for (const [channel, timer] of this.timers) {
+      if (timer.deadline > now) continue;
+      this.trySend(timer.signal, boolValue(timer.signal.type.registry, true));
+      if (timer.period === 0n) this.releaseTimer(channel, timer);
+      else timer.deadline = now + timer.period - ((now - timer.deadline) % timer.period);
     }
+  }
+
+  private releaseTimer(channel: Channel, timer: TimerRecord): void {
+    this.timers.delete(channel);
+    timer.memory.release();
+    const scope = this.scopes.get(timer.scope);
+    if (scope) this.settleScope(scope);
+  }
+
+  private settleScope(scope: Scope): void {
+    if (scope.tasks.size || scope.execution === undefined) return;
+    const execution = this.executions.get(scope.execution)!;
+    for (const timer of this.timers.values()) if (timer.scope === execution.scope) return;
+    execution.settled = true;
+    if (scope.error) execution.scopeError = scope.error;
   }
 
   private completeTask(task: Task, values: Value[]): void {
@@ -6500,11 +6503,7 @@ export class VirtualMachine {
         execution.state = "Completed";
         execution.result = snapshot(values);
       }
-      if (scope.tasks.size === 0) {
-        execution.settled = true;
-        if (scope.error) execution.scopeError = scope.error;
-        else delete execution.scopeError;
-      }
+      this.settleScope(scope);
     }
     task.memory?.release();
     delete task.memory;
@@ -6532,11 +6531,7 @@ export class VirtualMachine {
         execution.state = task.state === "canceled" ? "Canceled" : "Failed";
         execution.error = error;
       } else scope.error ??= error;
-      if (scope.tasks.size === 0) {
-        execution.settled = true;
-        if (scope.error) execution.scopeError = scope.error;
-        else delete execution.scopeError;
-      }
+      this.settleScope(scope);
     }
     task.memory?.release();
     delete task.memory;
@@ -6560,6 +6555,8 @@ export class VirtualMachine {
   cancel(id: number): void {
     const execution = this.executions.get(id);
     if (!execution || execution.settled) return;
+    for (const [channel, timer] of this.timers)
+      if (timer.scope === execution.scope) this.releaseTimer(channel, timer);
     for (const taskID of [...(this.scopes.get(execution.scope)?.tasks ?? [])]) {
       const task = this.tasks.get(taskID);
       if (task) this.failTask(task, new VMError("execution canceled", "canceled", "execution"));
@@ -6607,6 +6604,7 @@ export class VirtualMachine {
     for (const module of program.moduleValues()) {
       const old = this.revision.program.module(module.path);
       if (!old) continue;
+      module.registry.validatePatch(old.registry);
       for (const [id, index] of module.globalIndexes) {
         const prior = old.globalIndexes.get(id);
         if (
@@ -6867,7 +6865,7 @@ export class VirtualMachine {
       gcNanos: this.gcNanos,
       activeScopes: BigInt(this.scopes.size),
       tasks: BigInt(this.tasks.size),
-      timers: BigInt([...this.timers.values()].filter((timer) => !timer.canceled).length),
+      timers: BigInt(this.timers.size),
       ffiCalls: this.ffiCalls,
       ffiBytes: this.ffiBytes,
       generation: BigInt(this.generation),
@@ -7043,34 +7041,36 @@ function bitsFloat(value: bigint, width: 32 | 64): number {
   return view.getFloat64(0, true);
 }
 
+const sha256Constants = [
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+];
+
 function sha256Block(state: Value, bytes: Uint8Array): Value {
   if (
     state.kind !== "array" ||
     (packedLength(state) ?? (state.value as Value[]).length) !== 8 ||
-    bytes.length % 64 !== 0
+    bytes.length !== 64
   )
-    invalid("sha256 state layout is invalid", "crypto.sha256.block");
+    invalid("sha256 state layout is invalid", "sha256_compress");
   const stateValues = Array.from({ length: 8 }, (_, index) => indexValue(state, index));
   const hash = stateValues.map((word) => {
-    if (word.kind !== "uint") invalid("sha256 state word is invalid", "crypto.sha256.block");
+    if (word.kind !== "uint") invalid("sha256 state word is invalid", "sha256_compress");
     return Number(BigInt.asUintN(32, word.value as bigint));
   });
-  const constants = [
-    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
-  ];
+
   const rotate = (value: number, count: number): number =>
     (value >>> count) | (value << (32 - count));
-  for (let offset = 0; offset < bytes.length; offset += 64) {
+  {
     const words = new Uint32Array(64);
     for (let index = 0; index < 16; index++) {
-      const base = offset + index * 4;
+      const base = index * 4;
       words[index] =
         ((bytes[base]! << 24) |
           (bytes[base + 1]! << 16) |
@@ -7089,7 +7089,7 @@ function sha256Block(state: Value, bytes: Uint8Array): Value {
     for (let index = 0; index < 64; index++) {
       const sum1 = rotate(e!, 6) ^ rotate(e!, 11) ^ rotate(e!, 25);
       const choice = (e! & f!) ^ (~e! & g!);
-      const first = (h! + sum1 + choice + constants[index]! + words[index]!) >>> 0;
+      const first = (h! + sum1 + choice + sha256Constants[index]! + words[index]!) >>> 0;
       const sum0 = rotate(a!, 2) ^ rotate(a!, 13) ^ rotate(a!, 22);
       const majority = (a! & b!) ^ (a! & c!) ^ (b! & c!);
       const second = (sum0 + majority) >>> 0;

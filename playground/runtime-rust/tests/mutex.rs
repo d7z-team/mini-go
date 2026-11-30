@@ -23,11 +23,11 @@ fn mutex_zero_state_try_lock_and_reuse() {
         "functions":[{"id":"fn.Main","signature":{"results":[{"kind":3,"primitive":1},{"kind":3,"primitive":1}]},
             "locals":[{"id":"state","type":{"kind":9,"node":"state"}}],
             "code":micro_code(json!([{"kind":8,"node":"pointer"},{"kind":3,"primitive":1},{"kind":3,"primitive":1}]), &[
-                address.clone(),("call_intrinsic",json!({"id":"sync.mutex_try_lock","arg_count":1,"result_count":1}),json!({"inputs":[[0,0]],"outputs":[1],"release":[0]})),
-                address.clone(),("call_intrinsic",json!({"id":"sync.mutex_try_lock","arg_count":1,"result_count":1}),json!({"inputs":[[0,0]],"outputs":[2],"release":[0]})),
-                address.clone(),("call_intrinsic",json!({"id":"sync.mutex_unlock","arg_count":1}),json!({"inputs":[[0,0]],"release":[0]})),
-                address.clone(),("call_intrinsic",json!({"id":"sync.mutex_lock","arg_count":1}),json!({"inputs":[[0,0]],"release":[0]})),
-                address,("call_intrinsic",json!({"id":"sync.mutex_unlock","arg_count":1}),json!({"inputs":[[0,0]],"release":[0]})),
+                address.clone(),("mutex_try_lock",json!({}),json!({"inputs":[[0,0]],"outputs":[1],"release":[0]})),
+                address.clone(),("mutex_try_lock",json!({}),json!({"inputs":[[0,0]],"outputs":[2],"release":[0]})),
+                address.clone(),("mutex_unlock",json!({}),json!({"inputs":[[0,0]],"release":[0]})),
+                address.clone(),("mutex_lock",json!({}),json!({"inputs":[[0,0]],"release":[0]})),
+                address,("mutex_unlock",json!({}),json!({"inputs":[[0,0]],"release":[0]})),
                 ("return",json!({"result_count":2}),json!({"inputs":[[0,1],[0,2]],"release":[1,2]}))])}]
     }));
     let program = Arc::new(Program::load(&image, LoadLimits::default()).unwrap());

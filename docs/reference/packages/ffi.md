@@ -12,6 +12,7 @@ Package ffi provides the low-level host call boundary used by optional capabilit
 
 - [func Call](#func-call)
 - [var ErrRouteUnavailable](#var-errrouteunavailable)
+- [func Invoke](#func-invoke)
 
 ## Variables
 
@@ -32,3 +33,11 @@ func Call(route string, payload []byte) ([]byte, error)
 ```
 
 Call invokes one host route. It blocks the calling Mini-Go goroutine while allowing unrelated VM work to continue.
+
+### func Invoke
+
+```go
+func Invoke(route string, symbol string, contract string, receiver string, ownership string, lease uint64, epoch uint64, object uint64, timeout int64, data []byte) ([]byte, string, int)
+```
+
+Invoke calls a contract-bound host method. Its first five arguments identify the route, symbol, schema, receiver and result ownership and must be constant. Status 1 means the session has no adapter for this import.

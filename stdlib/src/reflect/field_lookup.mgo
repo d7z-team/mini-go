@@ -12,48 +12,50 @@ func fieldByNameFunc(typ Type, match func(string) bool) (StructField, bool) {
 	}
 
 	current := []fieldScan{{typ: typ, count: 1}}
-	visited := []string{}
+	visited := make(map[string]bool)
 	for len(current) != 0 {
 		next := []fieldScan{}
 		var result StructField
 		found := false
 		for scanIndex := 0; scanIndex < len(current); scanIndex++ {
 			scan := current[scanIndex]
-			identity := typeIdentity(scan.typ)
-			alreadyVisited := false
-			for i := 0; i < len(visited); i++ {
-				if visited[i] == identity {
-					alreadyVisited = true
-					break
-				}
-			}
-			if alreadyVisited {
+			record := scan.typ.(runtimeType)
+			if visited[record.key] {
 				continue
 			}
-			visited = append(visited, identity)
-
-			for i := 0; i < scan.typ.NumField(); i++ {
-				field := scan.typ.Field(i)
-				if match(field.Name) {
+			visited[record.key] = true
+			directory := record.fieldDirectory
+			pos := 0
+			for i := 0; i < record.fieldCount; i++ {
+				embeddedField := directory[pos] != 0
+				start := pos + 1
+				pos = start
+				for directory[pos] != 0 {
+					pos++
+				}
+				name := directory[start:pos]
+				pos++
+				if match(name) {
 					if scan.count > 1 || found {
 						return StructField{}, false
 					}
-					field.Index = joinIndex(scan.index, []int{i})
+					field := scan.typ.Field(i)
+					field.Index = appendFieldIndex(scan.index, i)
 					result = field
 					found = true
 					continue
 				}
-				if found || !field.Anonymous {
+				if found || !embeddedField {
 					continue
 				}
-				embedded, ok := fieldStructType(field)
+				embedded, ok := fieldStructType(runtimeTypeChild(scan.typ, fieldTypeEdge, i))
 				if !ok {
 					continue
 				}
-				embeddedIdentity := typeIdentity(embedded)
+				embeddedIdentity := embedded.(runtimeType).key
 				queued := false
 				for j := 0; j < len(next); j++ {
-					if typeIdentity(next[j].typ) == embeddedIdentity {
+					if next[j].typ.(runtimeType).key == embeddedIdentity {
 						next[j].count = 2
 						queued = true
 						break
@@ -68,7 +70,7 @@ func fieldByNameFunc(typ Type, match func(string) bool) (StructField, bool) {
 				}
 				next = append(next, fieldScan{
 					typ: embedded,
-					index: joinIndex(scan.index, []int{i}),
+					index: appendFieldIndex(scan.index, i),
 					count: count,
 				})
 			}
@@ -81,8 +83,7 @@ func fieldByNameFunc(typ Type, match func(string) bool) (StructField, bool) {
 	return StructField{}, false
 }
 
-func fieldStructType(field StructField) (Type, bool) {
-	typ := field.Type
+func fieldStructType(typ Type) (Type, bool) {
 	if typ.Kind() == Pointer {
 		typ = typ.Elem()
 	}
@@ -92,10 +93,10 @@ func fieldStructType(field StructField) (Type, bool) {
 	return typ, true
 }
 
-func joinIndex(prefix []int, suffix []int) []int {
-	out := make([]int, len(prefix) + len(suffix))
+func appendFieldIndex(prefix []int, index int) []int {
+	out := make([]int, len(prefix) + 1)
 	copy(out, prefix)
-	copy(out[len(prefix):], suffix)
+	out[len(prefix)] = index
 	return out
 }
 

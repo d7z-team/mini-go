@@ -23,7 +23,7 @@ func runtimeMutexUnlock(state *chan bool) { panic("intrinsic") }
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"sync.mutex_lock", "sync.mutex_try_lock", "sync.mutex_unlock"} {
+	for _, id := range []string{"mutex_lock", "mutex_try_lock", "mutex_unlock"} {
 		if !strings.Contains(assembly, id) {
 			t.Fatalf("missing %s lowering:\n%s", id, assembly)
 		}

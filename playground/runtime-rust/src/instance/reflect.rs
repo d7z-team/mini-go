@@ -18,8 +18,8 @@ impl Instance {
         }
     }
 
-    fn reflect_kind(&self, typ: &TypeIdentity) -> Result<u64, RuntimeError> {
-        let typ = self.types.underlying(typ)?;
+    fn reflect_kind(types: &TypeRegistry, typ: &TypeIdentity) -> Result<u64, RuntimeError> {
+        let typ = types.underlying(typ)?;
         Ok(match typ {
             TypeIdentity::Void => 0,
             TypeIdentity::Any | TypeIdentity::Primitive(wire::PrimitiveError) => 20,
@@ -33,7 +33,7 @@ impl Instance {
             }
             TypeIdentity::Pointer(_) => 22,
             TypeIdentity::Slice(_) => 23,
-            TypeIdentity::Structural { .. } => match self.types.node(&typ)?.unwrap().1.kind {
+            TypeIdentity::Structural { .. } => match types.node(&typ)?.unwrap().1.kind {
                 wire::Array => 17,
                 wire::Waitable => 18,
                 wire::Function => 19,
@@ -243,7 +243,56 @@ impl Instance {
         Ok(keys)
     }
 
+    pub(super) fn type_view_revision(&self, value: Option<&Value>) -> Arc<Revision> {
+        if let Some(value) = value {
+            let concrete = if let Data::Interface(inner) = &value.data {
+                inner
+            } else {
+                value
+            };
+            if let Ok(mut owner) = concrete.field("owner") {
+                if let Data::Interface(inner) = owner.data {
+                    owner = Arc::unwrap_or_clone(inner);
+                }
+                if let Data::Function(reader) = owner.data
+                    && let Some(revision) = reader.revision.as_ref().cloned().or_else(|| {
+                        reader
+                            .revision_generation
+                            .and_then(|g| self.retired_revisions.get(&g).cloned())
+                    })
+                {
+                    return revision;
+                }
+            }
+        }
+        self.running
+            .frames
+            .last()
+            .map_or_else(|| self.revision.clone(), |frame| frame.revision.clone())
+    }
+
     pub(super) fn reflect_type(&mut self, typ: &TypeIdentity) -> Result<Value, RuntimeError> {
+        self.reflect_type_at(typ, self.type_view_revision(None))
+    }
+
+    pub(super) fn view_types<'a>(
+        &'a self,
+        revision: &'a Revision,
+        typ: &TypeIdentity,
+    ) -> &'a TypeRegistry {
+        let registry = revision.program.types();
+        if revision.generation != self.revision.generation && registry.contains_static(typ) {
+            registry
+        } else {
+            &self.types
+        }
+    }
+
+    pub(super) fn reflect_type_at(
+        &mut self,
+        typ: &TypeIdentity,
+        revision: Arc<Revision>,
+    ) -> Result<Value, RuntimeError> {
         let interface = TypeIdentity::Named(std::sync::Arc::new(wire::TypeKey {
             module_path: "reflect".to_owned(),
             decl_id: "Type".to_owned(),
@@ -251,31 +300,145 @@ impl Instance {
         if *typ == TypeIdentity::Void {
             return self.zero(&interface);
         }
-        if let Some(index) = self.reflected_type_indices.get(typ) {
-            let key = &self.reflected_types[*index].1;
-            let value =
-                self.reflect_struct("runtimeType", [("key", Value::string(key.clone()))])?;
-            return self.coerce(value, &interface);
-        }
-        for (existing, key) in &self.reflected_types {
-            if self.types.identical(typ, existing)? {
-                let value =
-                    self.reflect_struct("runtimeType", [("key", Value::string(key.clone()))])?;
-                return self.coerce(value, &interface);
+        let types = self.view_types(&revision, typ);
+        let mut existing = self.reflected_type_indices.get(typ).copied();
+        if existing.is_none() {
+            for (index, (candidate, _)) in self.reflected_types.iter().enumerate() {
+                if types.identical(typ, candidate)? {
+                    existing = Some(index);
+                    break;
+                }
             }
         }
-        let key = self.types.canonical_text(
+        let key = if let Some(index) = existing {
+            self.reflected_types[index].1.clone()
+        } else {
+            types.canonical_text(
+                typ,
+                types.traversal_limit(self.limits.max_dynamic_types),
+                self.limits.max_guest_bytes,
+            )?
+        };
+        let (directory, records, field_package, field_count, length) =
+            if let Some((module, node)) = types.node(typ)? {
+                let records = if node.field_records.is_empty() {
+                    types.field_records(module, &node.fields)?
+                } else {
+                    node.field_records.clone()
+                };
+                (
+                    if node.field_directory.is_empty() {
+                        crate::types::field_directory(&node.fields)
+                    } else {
+                        node.field_directory.clone()
+                    },
+                    records,
+                    module.to_owned(),
+                    node.fields.len(),
+                    node.length,
+                )
+            } else {
+                (String::new(), String::new(), String::new(), 0, 0)
+            };
+        let kind = Self::reflect_kind(types, typ)?;
+        let (align, size, bits) = types.reflect_layout(typ, 0)?;
+        let node = types.node(typ)?.map(|(_, node)| node);
+        let signature = node.and_then(|node| node.signature.as_ref());
+        let inputs = signature.map_or(0, |sig| sig.params.len());
+        let outputs = signature.map_or(0, |sig| sig.results.len());
+        let variadic = signature.is_some_and(|sig| sig.variadic);
+        let direction = match node
+            .filter(|node| node.kind == wire::Waitable)
+            .map(|node| node.direction)
+        {
+            Some(wire::ChannelReceive) => 1,
+            Some(wire::ChannelSend) => 2,
+            Some(_) => 3,
+            None => 0,
+        };
+        let display = Self::reflect_display(
+            types,
+            &revision,
             typ,
-            self.types.traversal_limit(self.limits.max_dynamic_types),
-            self.limits.max_guest_bytes,
+            types.traversal_limit(self.limits.max_dynamic_types),
         )?;
-        let value = self.reflect_struct("runtimeType", [("key", Value::string(key.clone()))])?;
+        let (package, name) = match typ {
+            TypeIdentity::Named(key) => (key.module_path.clone(), key.decl_id.clone()),
+            TypeIdentity::Primitive(_) => (String::new(), display.clone()),
+            _ => (String::new(), String::new()),
+        };
+        let methods = types.declared_methods(typ)?;
+        let mut method_names = String::new();
+        let mut method_count = 0;
+        for (_, method) in methods {
+            if kind == 20 || crate::types::names::is_exported(&method.name) {
+                method_names.push_str(&method.name);
+                method_names.push('\0');
+                method_count += 1;
+            }
+        }
+        let mut entries = vec![
+            ("key", Value::string(key.clone())),
+            (
+                "kind",
+                Value {
+                    typ: TypeIdentity::Primitive(wire::PrimitiveUint),
+                    data: Data::Unsigned(kind),
+                },
+            ),
+            ("fieldDirectory", Value::string(directory)),
+            ("fieldRecords", Value::string(records)),
+            ("fieldPackage", Value::string(field_package)),
+            ("methodCount", Value::int(method_count)),
+            ("methodNames", Value::string(method_names)),
+            ("pkgPath", Value::string(package)),
+            ("typeName", Value::string(name)),
+            ("displayName", Value::string(display)),
+            ("variadic", Value::boolean(variadic)),
+            ("comparable", Value::boolean(types.comparable(typ)?)),
+            ("chanDir", Value::int(direction)),
+            ("inputCount", Value::int(inputs as i64)),
+            ("outputCount", Value::int(outputs as i64)),
+            ("fieldCount", Value::int(field_count as i64)),
+            ("length", Value::int(length)),
+            ("align", Value::int(align as i64)),
+            (
+                "size",
+                Value {
+                    typ: TypeIdentity::Primitive(wire::PrimitiveUint64),
+                    data: Data::Unsigned(size),
+                },
+            ),
+            ("bits", Value::int(bits as i64)),
+        ];
+        if !matches!(typ, TypeIdentity::Primitive(_) | TypeIdentity::Any)
+            && let Some(index) = revision.program.function_index("reflect", "fn.methodAt")
+        {
+            entries.push((
+                "owner",
+                Value {
+                    typ: TypeIdentity::Primitive(wire::PrimitiveFunction),
+                    data: Data::Function(Arc::new(FunctionValue {
+                        index: Some(index),
+                        revision: Some(revision.clone()),
+                        revision_generation: Some(revision.generation),
+                        revision_anchor: self.revision_anchors.get(&revision.generation).copied(),
+                        module: "reflect".into(),
+                        function: "fn.methodAt".into(),
+                        captures: Vec::new(),
+                    })),
+                },
+            ));
+        }
+        let value = self.reflect_struct("runtimeType", entries)?;
         let value = self.coerce(value, &interface)?;
-        self.reflected_type_keys
-            .insert(key.clone(), self.reflected_types.len());
-        self.reflected_type_indices
-            .insert(typ.clone(), self.reflected_types.len());
-        self.reflected_types.push((typ.clone(), key));
+        if existing.is_none() {
+            self.reflected_type_keys
+                .insert(key.clone(), self.reflected_types.len());
+            self.reflected_type_indices
+                .insert(typ.clone(), self.reflected_types.len());
+            self.reflected_types.push((typ.clone(), key));
+        }
         Ok(value)
     }
 
@@ -303,97 +466,13 @@ impl Instance {
             .ok_or_else(|| RuntimeError::new("reflect", "type", "reflect: type is unavailable"))
     }
 
-    fn reflect_layout(
-        &self,
+    fn reflect_display(
+        types: &TypeRegistry,
+        revision: &Revision,
         typ: &TypeIdentity,
-        depth: usize,
-    ) -> Result<(u64, u64, u64), RuntimeError> {
-        if depth >= self.types.traversal_limit(self.limits.max_dynamic_types) {
-            return Err(RuntimeError::new(
-                "type_limit",
-                "reflect",
-                "layout depth exceeded",
-            ));
-        }
-        let typ = self.types.underlying(typ)?;
-        let layout = match typ {
-            TypeIdentity::Void => (1, 0, 0),
-            TypeIdentity::Any
-            | TypeIdentity::Primitive(wire::PrimitiveString | wire::PrimitiveError) => (8, 16, 0),
-            TypeIdentity::Primitive(wire::PrimitiveBool) => (1, 1, 0),
-            TypeIdentity::Primitive(wire::PrimitiveInt8 | wire::PrimitiveUint8) => (1, 1, 8),
-            TypeIdentity::Primitive(wire::PrimitiveInt16 | wire::PrimitiveUint16) => (2, 2, 16),
-            TypeIdentity::Primitive(
-                wire::PrimitiveInt32 | wire::PrimitiveUint32 | wire::PrimitiveFloat32,
-            ) => (4, 4, 32),
-            TypeIdentity::Primitive(wire::PrimitiveComplex64) => (4, 8, 64),
-            TypeIdentity::Primitive(wire::PrimitiveComplex128) => (8, 16, 128),
-            TypeIdentity::Primitive(
-                wire::PrimitiveInt
-                | wire::PrimitiveInt64
-                | wire::PrimitiveUint
-                | wire::PrimitiveUint64
-                | wire::PrimitiveUintptr
-                | wire::PrimitiveFloat64,
-            ) => (8, 8, 64),
-            TypeIdentity::Slice(_) => (8, 24, 0),
-            TypeIdentity::Structural { .. } => {
-                let (module, node) = self.types.node(&typ)?.unwrap();
-                match node.kind {
-                    wire::Slice => (8, 24, 0),
-                    wire::Interface => (8, 16, 0),
-                    wire::Array => {
-                        let element = self.types.resolve(module, &node.elem)?;
-                        let (align, size, bits) = self.reflect_layout(&element, depth + 1)?;
-                        let size = size
-                            .checked_next_multiple_of(align)
-                            .and_then(|stride| stride.checked_mul(node.length as u64))
-                            .ok_or_else(|| {
-                                RuntimeError::new("type_limit", "reflect", "array layout overflow")
-                            })?;
-                        (align, size, bits)
-                    }
-                    wire::Struct => {
-                        let mut size = 0u64;
-                        let mut alignment = 1;
-                        for field in node.fields.iter() {
-                            let field_type = self.types.resolve(module, &field.r#type)?;
-                            let (align, field_size, _) =
-                                self.reflect_layout(&field_type, depth + 1)?;
-                            alignment = alignment.max(align);
-                            size = size
-                                .checked_next_multiple_of(align)
-                                .and_then(|size| size.checked_add(field_size))
-                                .ok_or_else(|| {
-                                    RuntimeError::new(
-                                        "type_limit",
-                                        "reflect",
-                                        "struct layout overflow",
-                                    )
-                                })?;
-                        }
-                        (
-                            alignment,
-                            size.checked_next_multiple_of(alignment).ok_or_else(|| {
-                                RuntimeError::new(
-                                    "type_limit",
-                                    "reflect",
-                                    "struct alignment overflow",
-                                )
-                            })?,
-                            0,
-                        )
-                    }
-                    _ => (8, 8, 0),
-                }
-            }
-            _ => (8, 8, 0),
-        };
-        Ok(layout)
-    }
-
-    fn reflect_display(&self, typ: &TypeIdentity, depth: usize) -> Result<String, RuntimeError> {
-        if depth >= self.types.traversal_limit(self.limits.max_dynamic_types) {
+        remaining: usize,
+    ) -> Result<String, RuntimeError> {
+        if remaining == 0 {
             return Err(RuntimeError::new(
                 "type_limit",
                 "reflect",
@@ -428,7 +507,7 @@ impl Instance {
             .to_owned(),
             TypeIdentity::Named(key) => format!(
                 "{}.{}",
-                self.revision
+                revision
                     .program
                     .decoded
                     .artifacts()
@@ -438,15 +517,26 @@ impl Instance {
                 key.decl_id
             ),
             TypeIdentity::Pointer(element) => {
-                format!("*{}", self.reflect_display(element, depth + 1)?)
+                format!(
+                    "*{}",
+                    Self::reflect_display(types, revision, element, remaining - 1)?
+                )
             }
             TypeIdentity::Slice(element) => {
-                format!("[]{}", self.reflect_display(element, depth + 1)?)
+                format!(
+                    "[]{}",
+                    Self::reflect_display(types, revision, element, remaining - 1)?
+                )
             }
             TypeIdentity::Structural { .. } => {
-                let (module, node) = self.types.node(typ)?.unwrap();
+                let (module, node) = types.node(typ)?.unwrap();
                 let render = |reference: &wire::TypeRef| {
-                    self.reflect_display(&self.types.resolve(module, reference)?, depth + 1)
+                    Self::reflect_display(
+                        types,
+                        revision,
+                        &types.resolve(module, reference)?,
+                        remaining - 1,
+                    )
                 };
                 let signature_text =
                     |signature: &wire::FunctionSignature| -> Result<String, RuntimeError> {
@@ -544,174 +634,15 @@ impl Instance {
         })
     }
 
-    fn reflect_descriptor(&mut self, typ: &TypeIdentity) -> Result<Value, RuntimeError> {
-        let underlying = self.types.underlying(typ)?;
-        let mut elem = TypeIdentity::Void;
-        let mut key = TypeIdentity::Void;
-        let mut length = 0;
-        let mut field_count = 0;
-        let mut direction = 0;
-        let mut variadic = false;
-        let mut inputs = Vec::new();
-        let mut outputs = Vec::new();
-        let kind = match &underlying {
-            TypeIdentity::Void => 0,
-            TypeIdentity::Any | TypeIdentity::Primitive(wire::PrimitiveError) => 20,
-            TypeIdentity::Primitive(wire::PrimitiveBool) => 1,
-            TypeIdentity::Primitive(wire::PrimitiveString) => 24,
-            TypeIdentity::Primitive(wire::PrimitiveFunction) => 19,
-            TypeIdentity::Primitive(primitive)
-                if (wire::PrimitiveInt..=wire::PrimitiveComplex128).contains(primitive) =>
-            {
-                u64::from(*primitive - 1)
-            }
-            TypeIdentity::Pointer(element) => {
-                elem = (**element).clone();
-                22
-            }
-            TypeIdentity::Slice(element) => {
-                elem = (**element).clone();
-                23
-            }
-            TypeIdentity::Structural { .. } => {
-                let (module, node) = self.types.node(&underlying)?.unwrap();
-                if matches!(
-                    node.kind,
-                    wire::Array | wire::Slice | wire::Map | wire::Pointer | wire::Waitable
-                ) {
-                    elem = self.types.resolve(module, &node.elem)?;
-                }
-                if node.kind == wire::Map {
-                    key = self.types.resolve(module, &node.key)?;
-                }
-                length = node.length;
-                field_count = node.fields.len();
-                if node.kind == wire::Waitable {
-                    direction = match node.direction {
-                        wire::ChannelReceive => 1,
-                        wire::ChannelSend => 2,
-                        _ => 3,
-                    };
-                }
-                if let Some(signature) = &node.signature {
-                    variadic = signature.variadic;
-                    inputs = signature
-                        .params
-                        .iter()
-                        .map(|parameter| self.types.resolve(module, &parameter.r#type))
-                        .collect::<Result<Vec<_>, _>>()?;
-                    outputs = signature
-                        .results
-                        .iter()
-                        .map(|reference| self.types.resolve(module, reference))
-                        .collect::<Result<Vec<_>, _>>()?;
-                }
-                match node.kind {
-                    wire::Array => 17,
-                    wire::Waitable => 18,
-                    wire::Function => 19,
-                    wire::Interface => 20,
-                    wire::Map => 21,
-                    wire::Pointer => 22,
-                    wire::Slice => 23,
-                    wire::Struct => 25,
-                    _ => 0,
-                }
-            }
-            _ => 0,
-        };
-        let (package, name) = match typ {
-            TypeIdentity::Named(key) => (key.module_path.clone(), key.decl_id.clone()),
-            TypeIdentity::Primitive(_) => (String::new(), self.reflect_display(typ, 0)?),
-            _ => (String::new(), String::new()),
-        };
-        let method_count = self
-            .types
-            .declared_methods(typ)?
-            .iter()
-            .filter(|(_, method)| kind == 20 || crate::types::names::is_exported(&method.name))
-            .count();
-        let display = self.reflect_display(typ, 0)?;
-        let (align, size, bits) = self.reflect_layout(typ, 0)?;
-        let elem = self.reflect_type(&elem)?;
-        let key = self.reflect_type(&key)?;
-        let input_values = inputs
-            .iter()
-            .map(|typ| self.reflect_type(typ))
-            .collect::<Result<Vec<_>, _>>()?;
-        let output_values = outputs
-            .iter()
-            .map(|typ| self.reflect_type(typ))
-            .collect::<Result<Vec<_>, _>>()?;
-        let reflected_type = TypeIdentity::Named(std::sync::Arc::new(wire::TypeKey {
-            module_path: "reflect".to_owned(),
-            decl_id: "Type".to_owned(),
-        }));
-        let inputs = self.make_slice(
-            TypeIdentity::Slice(std::sync::Arc::new(reflected_type.clone())),
-            input_values.len(),
-            input_values.len(),
-            input_values,
-        )?;
-        let outputs = self.make_slice(
-            TypeIdentity::Slice(std::sync::Arc::new(reflected_type)),
-            output_values.len(),
-            output_values.len(),
-            output_values,
-        )?;
-        let own_type = self.reflect_type(typ)?;
-        let Data::Interface(own_type) = own_type.data else {
-            return Err(RuntimeError::new(
-                "reflect",
-                "type",
-                "invalid descriptor type",
-            ));
-        };
-        self.reflect_struct(
-            "runtimeTypeData",
-            [
-                ("key", own_type.field("key")?),
-                ("pkgPath", Value::string(package)),
-                ("typeName", Value::string(name)),
-                ("displayName", Value::string(display)),
-                ("variadic", Value::boolean(variadic)),
-                ("align", Value::int(align as i64)),
-                ("fieldAlign", Value::int(align as i64)),
-                (
-                    "size",
-                    Value {
-                        typ: TypeIdentity::Primitive(wire::PrimitiveUintptr),
-                        data: Data::Unsigned(size),
-                    },
-                ),
-                ("bits", Value::int(bits as i64)),
-                ("chanDir", Value::int(direction)),
-                (
-                    "kind",
-                    Value {
-                        typ: TypeIdentity::Primitive(wire::PrimitiveUint),
-                        data: Data::Unsigned(kind),
-                    },
-                ),
-                ("elem", elem),
-                ("keyType", key),
-                ("length", Value::int(length)),
-                ("inputs", inputs),
-                ("outputs", outputs),
-                ("comparable", Value::boolean(self.types.comparable(typ)?)),
-                ("fieldCount", Value::int(field_count as i64)),
-                ("methodCount", Value::int(method_count as i64)),
-            ],
-        )
-    }
-
     pub(super) fn execute_reflect(
         &mut self,
-        id: &str,
+        operation: wire::Intrinsic,
         mut arguments: Vec<Value>,
     ) -> Result<Vec<Value>, RuntimeError> {
-        match id {
-            "reflect.inspect_describe" => {
+        use wire::Intrinsic::*;
+        let id = operation.id();
+        match operation {
+            ReflectInspectDescribe => {
                 let value = self.reflect_dynamic_value(&arguments[0])?;
                 let nil = value.is_none_or(|value| matches!(value.data, Data::Nil));
                 let typ = if matches!(arguments[1].data, Data::Bool(true)) {
@@ -723,7 +654,10 @@ impl Instance {
                     value.map(|value| value.typ.clone())
                 };
                 let (kind, comparable) = if let Some(typ) = typ {
-                    (self.reflect_kind(&typ)?, self.types.comparable(&typ)?)
+                    (
+                        Self::reflect_kind(&self.types, &typ)?,
+                        self.types.comparable(&typ)?,
+                    )
                 } else {
                     (0, false)
                 };
@@ -736,7 +670,7 @@ impl Instance {
                     Value::boolean(nil),
                 ])
             }
-            "reflect.inspect_element_implements" => {
+            ReflectInspectElementImplements => {
                 let mut elements = [TypeIdentity::Void, TypeIdentity::Void];
                 for (index, value) in arguments.iter().enumerate() {
                     let Some(value) = self.reflect_dynamic_value(value)? else {
@@ -751,7 +685,7 @@ impl Instance {
                     self.types.implements(&elements[0], &elements[1])?,
                 )])
             }
-            "reflect.inspect_assign" => {
+            ReflectInspectAssign => {
                 let Some(target) = self.reflect_dynamic_value(&arguments[0])? else {
                     return Ok(vec![Value::boolean(false)]);
                 };
@@ -783,22 +717,21 @@ impl Instance {
                 self.write_address(address, value)?;
                 Ok(vec![Value::boolean(true)])
             }
-            "reflect.array_of" | "reflect.map_of" | "reflect.chan_of" | "reflect.func_of"
-            | "reflect.struct_of" => {
+            ReflectArrayOf | ReflectMapOf | ReflectChanOf | ReflectFuncOf | ReflectStructOf => {
                 use crate::types::{ConstructedField, ConstructedType};
                 let outcome = (|| -> Result<Value, RuntimeError> {
-                    let shape = match id {
-                        "reflect.array_of" => ConstructedType::Array {
+                    let shape = match operation {
+                        ReflectArrayOf => ConstructedType::Array {
                             length: usize::try_from(arguments[0].integer()?).map_err(|_| {
                                 RuntimeError::new("reflect", id, "reflect.ArrayOf: negative length")
                             })?,
                             element: self.reflected_type(&arguments[1])?,
                         },
-                        "reflect.map_of" => ConstructedType::Map {
+                        ReflectMapOf => ConstructedType::Map {
                             key: self.reflected_type(&arguments[0])?,
                             element: self.reflected_type(&arguments[1])?,
                         },
-                        "reflect.chan_of" => ConstructedType::Channel {
+                        ReflectChanOf => ConstructedType::Channel {
                             direction: match arguments[0].integer()? {
                                 1 => wire::ChannelReceive,
                                 2 => wire::ChannelSend,
@@ -813,7 +746,7 @@ impl Instance {
                             },
                             element: self.reflected_type(&arguments[1])?,
                         },
-                        "reflect.func_of" => {
+                        ReflectFuncOf => {
                             let params = self
                                 .slice_values(&arguments[0])?
                                 .iter()
@@ -912,20 +845,20 @@ impl Instance {
                     Err(error) => Err(error),
                 }
             }
-            "reflect.implements" | "reflect.assignable_to" | "reflect.convertible_to" => {
+            ReflectImplements | ReflectAssignableTo | ReflectConvertibleTo => {
                 let source = self.reflected_type(&arguments[0])?;
                 let target = self.reflected_type(&arguments[1])?;
-                let answer = if id == "reflect.implements" {
+                let answer = if operation == ReflectImplements {
                     self.types.implements(&source, &target)?
                 } else {
                     let value = self.zero(&source)?;
                     self.coerce(value.clone(), &target).is_ok()
-                        || id == "reflect.convertible_to"
+                        || operation == ReflectConvertibleTo
                             && self.convert_value(value, target).is_ok()
                 };
                 Ok(vec![Value::boolean(answer)])
             }
-            "reflect.type_of" => {
+            ReflectTypeOf => {
                 let mut value = arguments.remove(0);
                 while let Data::Interface(inner) = value.data {
                     value = Arc::unwrap_or_clone(inner);
@@ -943,172 +876,44 @@ impl Instance {
                 };
                 Ok(vec![self.reflect_type(&typ)?])
             }
-            "reflect.type_kind" => {
-                let outcome = self
-                    .reflected_type(&arguments[0])
-                    .and_then(|typ| self.reflect_kind(&typ));
-                match outcome {
-                    Ok(kind) => Ok(vec![
-                        Value {
-                            typ: TypeIdentity::Primitive(wire::PrimitiveUint),
-                            data: Data::Unsigned(kind),
-                        },
-                        Value::string(""),
-                        Value::boolean(true),
-                    ]),
-                    Err(error) => Ok(vec![
-                        Value {
-                            typ: TypeIdentity::Primitive(wire::PrimitiveUint),
-                            data: Data::Unsigned(0),
-                        },
-                        Value::string(error.to_string()),
-                        Value::boolean(false),
-                    ]),
-                }
-            }
-            "reflect.type_measure" => {
-                let outcome = (|| -> Result<u64, RuntimeError> {
-                    let typ = self.reflected_type(&arguments[0])?;
-                    let Data::String(property) = &arguments[1].data else {
-                        return Err(RuntimeError::new(
-                            "reflect",
-                            id,
-                            "reflect.type_measure expects a string property",
-                        ));
-                    };
-                    match property.as_ref() {
-                        b"fields" => Ok(self
-                            .types
-                            .node(&typ)?
-                            .map_or(0, |(_, node)| node.fields.len() as u64)),
-                        b"length" => self
-                            .types
-                            .node(&typ)?
-                            .filter(|(_, node)| node.kind == wire::Array)
-                            .map(|(_, node)| node.length as u64)
-                            .ok_or_else(|| {
-                                RuntimeError::new("reflect", id, "reflect: Len of non-array type")
-                            }),
-                        b"align" | b"field_align" | b"size" | b"bits" => {
-                            let (align, size, bits) = self.reflect_layout(&typ, 0)?;
-                            Ok(match property.as_ref() {
-                                b"size" => size,
-                                b"bits" => bits,
-                                _ => align,
-                            })
+            ReflectTypeChild => {
+                let parent = self.reflected_type(&arguments[0])?;
+                let edge = arguments[1].integer()?;
+                let index = usize::try_from(arguments[2].integer()?).ok();
+                let revision = self.type_view_revision(Some(&arguments[0]));
+                let types = self.view_types(&revision, &parent);
+                let child = match types.underlying(&parent)? {
+                    TypeIdentity::Pointer(elem) | TypeIdentity::Slice(elem) if edge == 0 => {
+                        Some((*elem).clone())
+                    }
+                    _ => {
+                        if let Some((module, node)) = types.node(&parent)? {
+                            let reference = match edge {
+                                0 => Some(&node.elem),
+                                1 => Some(&node.key),
+                                4 => index.and_then(|i| node.fields.get(i).map(|f| &f.r#type)),
+                                2 => index.and_then(|i| {
+                                    node.signature.as_ref()?.params.get(i).map(|p| &p.r#type)
+                                }),
+                                3 => index.and_then(|i| node.signature.as_ref()?.results.get(i)),
+                                _ => None,
+                            };
+                            reference
+                                .filter(|r| r.kind != wire::Invalid)
+                                .map(|r| types.resolve(module, r))
+                                .transpose()?
+                        } else {
+                            None
                         }
-                        _ => Err(RuntimeError::new(
-                            "reflect",
-                            id,
-                            "reflect: unknown type measurement",
-                        )),
                     }
-                })();
-                let (result, message, valid) = match outcome {
-                    Ok(result) => (result, String::new(), true),
-                    Err(error) => (0, error.message, false),
-                };
-                Ok(vec![
-                    Value {
-                        typ: TypeIdentity::Primitive(wire::PrimitiveUint64),
-                        data: Data::Unsigned(result),
-                    },
-                    Value::string(message),
-                    Value::boolean(valid),
-                ])
-            }
-            "reflect.type_descriptor" => {
-                let outcome = self
-                    .reflected_type(&arguments[0])
-                    .and_then(|typ| self.reflect_descriptor(&typ));
-                match outcome {
-                    Ok(value) => Ok(vec![value, Value::string(""), Value::boolean(true)]),
-                    Err(error) => Ok(vec![
-                        self.reflect_struct("runtimeTypeData", [])?,
-                        Value::string(error.to_string()),
-                        Value::boolean(false),
-                    ]),
                 }
+                .ok_or_else(|| RuntimeError::new("reflect", id, "invalid type child"))?;
+                Ok(vec![self.reflect_type_at(&child, revision)?])
             }
-            "reflect.type_field" => {
-                let outcome = (|| -> Result<Value, RuntimeError> {
-                    let typ = self.reflected_type(&arguments[0])?;
-                    let index = usize::try_from(arguments[1].integer()?).map_err(|_| {
-                        RuntimeError::new("reflect", id, "reflect: Field index out of bounds")
-                    })?;
-                    let (module, node) = self
-                        .types
-                        .node(&typ)?
-                        .filter(|(_, node)| node.kind == wire::Struct)
-                        .ok_or_else(|| {
-                            RuntimeError::new("reflect", id, "reflect: Field of non-struct type")
-                        })?;
-                    let field = node.fields.get(index).cloned().ok_or_else(|| {
-                        RuntimeError::new("reflect", id, "reflect: Field index out of bounds")
-                    })?;
-                    let field_type = self.types.resolve(module, &field.r#type)?;
-                    let mut offset = 0u64;
-                    for previous in node.fields.iter().take(index) {
-                        let previous_type = self.types.resolve(module, &previous.r#type)?;
-                        let (align, size, _) = self.reflect_layout(&previous_type, 0)?;
-                        offset = offset
-                            .checked_next_multiple_of(align)
-                            .and_then(|offset| offset.checked_add(size))
-                            .ok_or_else(|| {
-                                RuntimeError::new("type_limit", id, "field offset overflow")
-                            })?;
-                    }
-                    let (align, _, _) = self.reflect_layout(&field_type, 0)?;
-                    offset = offset.checked_next_multiple_of(align).ok_or_else(|| {
-                        RuntimeError::new("type_limit", id, "field alignment overflow")
-                    })?;
-                    let package = if crate::types::names::is_exported(&field.name) {
-                        String::new()
-                    } else {
-                        module.to_owned()
-                    };
-                    let field_type = self.reflect_type(&field_type)?;
-                    let path = self.make_slice(
-                        TypeIdentity::Slice(std::sync::Arc::new(TypeIdentity::Primitive(
-                            wire::PrimitiveInt,
-                        ))),
-                        1,
-                        1,
-                        vec![Value::int(index as i64)],
-                    )?;
-                    self.reflect_struct(
-                        "StructField",
-                        [
-                            ("Name", Value::string(field.name)),
-                            ("PkgPath", Value::string(package)),
-                            ("Type", field_type),
-                            ("Tag", Value::string(field.tag)),
-                            (
-                                "Offset",
-                                Value {
-                                    typ: TypeIdentity::Primitive(wire::PrimitiveUintptr),
-                                    data: Data::Unsigned(offset),
-                                },
-                            ),
-                            ("Index", path),
-                            ("Anonymous", Value::boolean(field.embedded)),
-                        ],
-                    )
-                })();
-                match outcome {
-                    Ok(value) => Ok(vec![value, Value::string(""), Value::boolean(true)]),
-                    Err(error) if error.code == "reflect" => Ok(vec![
-                        self.reflect_struct("StructField", [])?,
-                        Value::string(error.message),
-                        Value::boolean(false),
-                    ]),
-                    Err(error) => Err(error),
-                }
+            ReflectTypeMethod | ReflectValueMethod => {
+                self.execute_reflect_method(operation, arguments)
             }
-            "reflect.type_method" | "reflect.value_method" => {
-                self.execute_reflect_method(id, arguments)
-            }
-            _ => self.execute_reflect_value(id, arguments),
+            _ => self.execute_reflect_value(operation, arguments),
         }
     }
 }
@@ -1149,7 +954,7 @@ mod inspect_tests {
         let source = Value::string(vec![b'x'; 2048]);
         let error = vm
             .execute_reflect(
-                "reflect.inspect_assign",
+                wire::Intrinsic::ReflectInspectAssign,
                 vec![target.clone(), source.clone()],
             )
             .unwrap_err();
@@ -1165,7 +970,7 @@ mod inspect_tests {
         vm.collect_at_boundary().unwrap();
         assert!(vm.heap.get(filler).is_err());
         let result = vm
-            .execute_reflect("reflect.inspect_assign", vec![target, source])
+            .execute_reflect(wire::Intrinsic::ReflectInspectAssign, vec![target, source])
             .unwrap();
         assert!(matches!(result[0].data, Data::Bool(true)));
         assert!(

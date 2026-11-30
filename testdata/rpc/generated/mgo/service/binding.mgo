@@ -5,6 +5,7 @@ package service
 import (
 	__mrpc "rpc"
 	types "rpcfixture/generated/mgo/types"
+	__mffi "ffi"
 )
 
 const mrpcContractID = "14d44d37912f9a304a57fcd63a09a4203cdb72ccbc278ed718de937510883312"
@@ -398,13 +399,13 @@ func (c *LaboratoryClient) Echo(arg0 Packet) (out0 Packet, err error) {
 	arguments := make([]__mrpc.Value, 0, 1)
 	argument0 := __mrpcEncodePacket(arg0)
 	arguments = append(arguments, argument0)
-	__mrpcResult, callErr := c.client.CallOwned(__mrpc.Method{ID: "conformance.service.v1::Laboratory.Echo", Service: "conformance.service.v1::Laboratory", Name: "Echo", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments)
+	values, callErr := c.client.CallData(__mrpc.Method{ID: "conformance.service.v1::Laboratory.Echo", Service: "conformance.service.v1::Laboratory", Name: "Echo", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+		return __mffi.Invoke("minigo.mrpc/v2", "conformance.service.v1::Laboratory.Echo", mrpcContractID, "", "data", lease, epoch, object, timeout, payload)
+	})
 	if callErr != nil {
 		err = callErr
 		return
 	}
-	defer __mrpcResult.Discard()
-	values := __mrpcResult.Values
 	if len(values) != 1 {
 		err = __mrpc.NewError("protocol", "invalid result count")
 		return
@@ -415,7 +416,6 @@ func (c *LaboratoryClient) Echo(arg0 Packet) (out0 Packet, err error) {
 		return
 	}
 	out0 = decoded0
-	err = __mrpcResult.Accept()
 	return
 }
 
@@ -429,13 +429,13 @@ func (c *LaboratoryClient) Tree(arg0 Node) (out0 Node, err error) {
 	arguments := make([]__mrpc.Value, 0, 1)
 	argument0 := __mrpcEncodeNode(arg0)
 	arguments = append(arguments, argument0)
-	__mrpcResult, callErr := c.client.CallOwned(__mrpc.Method{ID: "conformance.service.v1::Laboratory.Tree", Service: "conformance.service.v1::Laboratory", Name: "Tree", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments)
+	values, callErr := c.client.CallData(__mrpc.Method{ID: "conformance.service.v1::Laboratory.Tree", Service: "conformance.service.v1::Laboratory", Name: "Tree", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+		return __mffi.Invoke("minigo.mrpc/v2", "conformance.service.v1::Laboratory.Tree", mrpcContractID, "", "data", lease, epoch, object, timeout, payload)
+	})
 	if callErr != nil {
 		err = callErr
 		return
 	}
-	defer __mrpcResult.Discard()
-	values := __mrpcResult.Values
 	if len(values) != 1 {
 		err = __mrpc.NewError("protocol", "invalid result count")
 		return
@@ -446,7 +446,6 @@ func (c *LaboratoryClient) Tree(arg0 Node) (out0 Node, err error) {
 		return
 	}
 	out0 = decoded0
-	err = __mrpcResult.Accept()
 	return
 }
 
@@ -462,7 +461,9 @@ func (c *LaboratoryClient) Open(arg0 int64) (out0 types.Counter, out1 types.Deta
 	arguments := make([]__mrpc.Value, 0, 1)
 	argument0 := __mrpc.Value{Type: "int64", Kind: "int", Signed: int64(arg0)}
 	arguments = append(arguments, argument0)
-	__mrpcResult, callErr := c.client.CallOwned(__mrpc.Method{ID: "conformance.service.v1::Laboratory.Open", Service: "conformance.service.v1::Laboratory", Name: "Open", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments)
+	__mrpcResult, callErr := c.client.CallOwned(__mrpc.Method{ID: "conformance.service.v1::Laboratory.Open", Service: "conformance.service.v1::Laboratory", Name: "Open", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+		return __mffi.Invoke("minigo.mrpc/v2", "conformance.service.v1::Laboratory.Open", mrpcContractID, "", "owned", lease, epoch, object, timeout, payload)
+	})
 	if callErr != nil {
 		err = callErr
 		return
@@ -501,13 +502,13 @@ func (c *LaboratoryClient) Read(arg0 types.Counter) (out0 int64, err error) {
 		return
 	}
 	arguments = append(arguments, argument0)
-	__mrpcResult, callErr := c.client.CallOwned(__mrpc.Method{ID: "conformance.service.v1::Laboratory.Read", Service: "conformance.service.v1::Laboratory", Name: "Read", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments)
+	values, callErr := c.client.CallData(__mrpc.Method{ID: "conformance.service.v1::Laboratory.Read", Service: "conformance.service.v1::Laboratory", Name: "Read", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+		return __mffi.Invoke("minigo.mrpc/v2", "conformance.service.v1::Laboratory.Read", mrpcContractID, "", "data", lease, epoch, object, timeout, payload)
+	})
 	if callErr != nil {
 		err = callErr
 		return
 	}
-	defer __mrpcResult.Discard()
-	values := __mrpcResult.Values
 	if len(values) != 1 {
 		err = __mrpc.NewError("protocol", "invalid result count")
 		return
@@ -522,7 +523,6 @@ func (c *LaboratoryClient) Read(arg0 types.Counter) (out0 int64, err error) {
 		return
 	}
 	out0 = decoded0
-	err = __mrpcResult.Accept()
 	return
 }
 
@@ -534,13 +534,13 @@ func (c *LaboratoryClient) Wait() (out0 int64, err error) {
 		}
 	}()
 	arguments := make([]__mrpc.Value, 0, 0)
-	__mrpcResult, callErr := c.client.CallOwned(__mrpc.Method{ID: "conformance.service.v1::Laboratory.Wait", Service: "conformance.service.v1::Laboratory", Name: "Wait", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments)
+	values, callErr := c.client.CallData(__mrpc.Method{ID: "conformance.service.v1::Laboratory.Wait", Service: "conformance.service.v1::Laboratory", Name: "Wait", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+		return __mffi.Invoke("minigo.mrpc/v2", "conformance.service.v1::Laboratory.Wait", mrpcContractID, "", "data", lease, epoch, object, timeout, payload)
+	})
 	if callErr != nil {
 		err = callErr
 		return
 	}
-	defer __mrpcResult.Discard()
-	values := __mrpcResult.Values
 	if len(values) != 1 {
 		err = __mrpc.NewError("protocol", "invalid result count")
 		return
@@ -555,7 +555,6 @@ func (c *LaboratoryClient) Wait() (out0 int64, err error) {
 		return
 	}
 	out0 = decoded0
-	err = __mrpcResult.Accept()
 	return
 }
 

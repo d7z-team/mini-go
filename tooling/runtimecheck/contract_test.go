@@ -3,17 +3,12 @@ package runtimecheck
 import (
 	"fmt"
 	"io/fs"
-	"os"
 	"strings"
 	"testing"
 	"testing/fstest"
 )
 
 func TestRuntimeContractTypeEnums(t *testing.T) {
-	intrinsics, err := os.ReadFile("../../runtime/bytecode/intrinsic.go")
-	if err != nil {
-		t.Fatal(err)
-	}
 	const model = `package types
 const ()
 type Kind uint8
@@ -52,8 +47,7 @@ const (
 			} {
 				t.Run(scenario.name, func(t *testing.T) {
 					sources := fstest.MapFS{
-						"runtime/bytecode/intrinsic.go": {Data: intrinsics},
-						"compiler/types/model.go":       {Data: []byte(scenario.source)},
+						"compiler/types/model.go": {Data: []byte(scenario.source)},
 					}
 					data, err := generator.run(sources)
 					if scenario.diagnostic != "" {

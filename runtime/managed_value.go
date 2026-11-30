@@ -62,7 +62,6 @@ func (module *moduleInstance) adoptValueWithBatch(value vmValue, batch *managedA
 	if value.scalarKind != 0 || value.Type.Primitive(types.PrimitiveBool) || value.ref.valid() || value.Data == nil && !aggregateZero {
 		if value.ref.valid() {
 			value.heap, value.owner, value.module, value.layouts = module.vm.heap, module.vm, module, module.vm.valueLayouts
-			module.vm.trackReflectTypeValue(value)
 		}
 		return value
 	}
@@ -78,7 +77,6 @@ func (module *moduleInstance) adoptValueWithBatch(value vmValue, batch *managedA
 		module.vm.recordAllocationFailure(fmt.Errorf("publish managed value %s: %w", value.Type, err))
 		return vmValue{}
 	}
-	module.vm.trackReflectTypeValue(imported)
 	return imported
 }
 
@@ -99,7 +97,6 @@ func (module *moduleInstance) importDetachedValueWithBatch(value vmValue, seen m
 	value.inlineOwner, value.inlineIndex, value.inlineTemp = nil, 0, false
 	if value.ref.valid() && value.heap == module.vm.heap {
 		value.owner, value.module, value.layouts = module.vm, module, module.vm.valueLayouts
-		module.vm.trackReflectTypeValue(value)
 		return value, nil
 	}
 	if !value.ref.valid() && isNilRuntimeValue(value) {
@@ -197,7 +194,6 @@ func (module *moduleInstance) importDetachedValueWithBatch(value vmValue, seen m
 		return vmValue{}, errors.New("managed value publication failed")
 	}
 	value.ref, value.heap, value.owner, value.module, value.layouts, value.Data = ref, module.vm.heap, module.vm, module, module.vm.valueLayouts, nil
-	module.vm.trackReflectTypeValue(value)
 	return value, nil
 }
 
@@ -238,7 +234,6 @@ func (module *moduleInstance) initializeManagedValueWithBatch(dst []byte, layout
 		if err != nil {
 			return err
 		}
-		module.vm.trackReflectTypeEncoding(value, encoded)
 		dynamicLayout, err := module.vm.valueLayouts.layoutFor(encoded.typ)
 		if err != nil {
 			return err
@@ -259,7 +254,7 @@ func (module *moduleInstance) initializeManagedValueWithBatch(dst []byte, layout
 		return module.initializeSliceValueWithBatch(dst, value.Type, data, seen, batch)
 	case *vmStruct:
 		values, _ := data.snapshot()
-		return module.initializeStructFieldsWithBatch(dst, layout, data, values, seen, batch)
+		return module.initializeStructFieldsWithBatch(dst, layout, value.Type, data, values, seen, batch)
 	case string:
 		return module.initializeStringValueWithBatch(dst, data, batch)
 	default:
@@ -327,7 +322,7 @@ func (module *moduleInstance) initializeSliceElementsWithBatch(dst []byte, layou
 	return nil
 }
 
-func (module *moduleInstance) initializeStructFieldsWithBatch(dst []byte, layout preparedValueLayout, structure *vmStruct, values []vmValue, seen map[uintptr]guestRef, batch *managedAllocationBatch) error {
+func (module *moduleInstance) initializeStructFieldsWithBatch(dst []byte, layout preparedValueLayout, typ vmType, structure *vmStruct, values []vmValue, seen map[uintptr]guestRef, batch *managedAllocationBatch) error {
 	plan := layout.StructPlan
 	if plan == nil {
 		typ, ok := module.vm.valueLayouts.typeByID(layout.ID)
@@ -368,6 +363,14 @@ func (module *moduleInstance) initializeStructFieldsWithBatch(dst []byte, layout
 		}
 		if err := module.writeInlineValueWithLayout(dst, int(field.offset), value, field.layout, seen, batch); err != nil {
 			return fmt.Errorf("struct field %d: %w", index, err)
+		}
+		// The string backing is shared by inline copies of a Type receiver, even
+		// after the original boxed record is collected.
+		if structure.schema.fields[index].Name == "key" && (typ.Ref.Named == reflectRuntimeTypeIdentity || typ.text == "reflect.runtimeType") {
+			if key, ok := value.payload().(string); ok {
+				ref := guestRef{slot: binary.LittleEndian.Uint32(dst[field.offset:]), generation: binary.LittleEndian.Uint32(dst[field.offset+4:])}
+				module.vm.trackReflectKeyBacking(ref, key)
+			}
 		}
 	}
 	return nil
@@ -470,7 +473,6 @@ func (module *moduleInstance) writeInlineValueWithLayout(dst []byte, offset int,
 		if err != nil {
 			return err
 		}
-		module.vm.trackReflectTypeEncoding(value, encoded)
 		dynamicLayout, err := module.vm.valueLayouts.layoutFor(encoded.typ)
 		if err != nil {
 			return err

@@ -82,22 +82,22 @@ func mutexState(ctx intrinsicContext, address vmValue, create bool) (*mutexResou
 	return resource, nil
 }
 
-func mutexLock(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
-	resource, err := mutexState(ctx, args[0], true)
+func mutexLock(ctx intrinsicContext, address vmValue) error {
+	resource, err := mutexState(ctx, address, true)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if resource.vm == nil {
 		resource.vm = ctx.vm
 	}
 	if !resource.locked && resource.grant == nil {
 		resource.locked = true
-		return nil, nil
+		return nil
 	}
 	// Every waiter owns one queue slot; allocation is checked before publishing it.
 	logicalBytes := int64(ir.StorageRecordHeaderBytes + ir.StorageDynamicBytes)
 	if err := ctx.vm.chargeAllocationBytes(logicalBytes, ctx.batch); err != nil {
-		return nil, err
+		return err
 	}
 	waiter := &mutexWaiter{admittedBytes: logicalBytes}
 	if resource.tail == nil {
@@ -106,32 +106,32 @@ func mutexLock(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
 		resource.tail.next = waiter
 	}
 	resource.tail = waiter
-	return nil, &mutexLockRequest{resource: resource, waiter: waiter}
+	return &mutexLockRequest{resource: resource, waiter: waiter}
 }
 
-func mutexTryLock(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
-	resource, err := mutexState(ctx, args[0], true)
+func mutexTryLock(ctx intrinsicContext, address vmValue) (bool, error) {
+	resource, err := mutexState(ctx, address, true)
 	if err != nil {
-		return nil, err
+		return false, err
 	}
 	acquired := !resource.locked && resource.grant == nil
 	if acquired {
 		resource.locked = true
 	}
-	return []vmValue{newVMValue("Bool", acquired)}, nil
+	return acquired, nil
 }
 
-func mutexUnlock(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
-	resource, err := mutexState(ctx, args[0], false)
+func mutexUnlock(ctx intrinsicContext, address vmValue) error {
+	resource, err := mutexState(ctx, address, false)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if resource == nil || !resource.locked {
-		return nil, newGuestPanic(errors.New("sync: unlock of unlocked mutex"))
+		return newGuestPanic(errors.New("sync: unlock of unlocked mutex"))
 	}
 	resource.locked = false
 	resource.grantNext()
-	return nil, nil
+	return nil
 }
 
 func (resource *mutexResource) grantNext() {

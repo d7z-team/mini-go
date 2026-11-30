@@ -69,7 +69,7 @@ fn initialization_fixture() -> Vec<u8> {
             {"id":"fn.init","code":micro_code(json!([string,bytes,bytes,string,integer]),&[
                 ("const",json!({"constant":"route"}),json!({"outputs":[0]})),
                 ("zero",json!({"type":bytes}),json!({"outputs":[1]})),
-                ("call_ffi",json!({"arg_count":2,"result_count":3}),json!({"inputs":[[0,0],[0,1]],"outputs":[2,3,4],"release":[0,1]})),
+                ("call_import",json!({"name":"host.call_bytes_v1","signature":"function(String, Slice<Uint8>) tuple(Slice<Uint8>, String, Int)"}),json!({"inputs":[[0,0],[0,1]],"outputs":[2,3,4],"release":[0,1]})),
                 ("pop",json!({}),json!({"inputs":[[0,4]],"release":[4]})),
                 ("pop",json!({}),json!({"inputs":[[0,3]],"release":[3]})),
                 ("pop",json!({}),json!({"inputs":[[0,2]],"release":[2]})),

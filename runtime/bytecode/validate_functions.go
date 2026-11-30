@@ -393,23 +393,6 @@ func validateInstructionRefs(path string, inst *Instruction, refs artifactRefs, 
 				return err
 			}
 		}
-	case OpCallFFI:
-		payload, err := validationPayload[CallFFIPayload](path, inst)
-		if err != nil {
-			return err
-		}
-		if payload.ArgCount != 2 || payload.ResultCount != 3 {
-			return schemaMismatchValidationError(path+".payload", errors.New("invalid FFI stack contract"))
-		}
-	case OpCallIntrinsic:
-		payload, err := validationPayload[CallIntrinsicPayload](path, inst)
-		if err != nil {
-			return err
-		}
-		descriptor, ok := Intrinsic(payload.ID)
-		if !ok || descriptor.ArgCount != payload.ArgCount || descriptor.ResultCount != payload.ResultCount {
-			return newValidationError(path+".payload.id", fmt.Errorf("invalid intrinsic contract %q", payload.ID))
-		}
 	case OpLoadExport:
 		payload, err := validationPayload[ExportPayload](path, inst)
 		if err != nil {

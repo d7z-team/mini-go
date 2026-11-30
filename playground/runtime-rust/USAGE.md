@@ -91,6 +91,8 @@ executor.shutdown(&Cancellation::default())?;
 将实现 `ffi::Bridge` 的共享宿主放入 `InstanceOptions::bridge`。Bridge 回调应快速返回，不能同步重入
 同一实例；阻塞 I/O 交给宿主的有界执行器，再通过 `Completion` 交付结果。
 
+`InstanceOptions::entropy` 由实例的有界工作队列串行读取。实现 `Entropy::read_cancelable` 可中断阻塞读取；关闭实例会等待该工作线程退出。短读伴随错误时，调用方仍收到已读取的前缀。
+
 启用 `stdlib-host` 后，`HostBuilder` 可以装配 console、environment 和内存文件系统。实例只拥有自己的
 FFI session；共享 host 应在所有实例关闭后再关闭。RPC 装配见根
 [RPC 指南](../../RPC.md#rust)。
@@ -110,7 +112,8 @@ fn replace_program(instance: &Instance, image: &[u8]) -> Result<PatchResult, Run
 }
 ```
 
-准备失败时原程序继续运行。提交遇到 `busy` 或 stale plan 时重新准备。每个 execution 在开始时固定其
+已有命名结构的字段变更会在准备阶段返回 `type_shape_changed`，原程序继续运行。提交遇到
+`busy` 或 stale plan 时重新准备。每个 execution 在开始时固定其
 revision；它的 frame、后续命名调用、defer 和 closure 都使用该 revision，补丁提交后新 execution 使用
 新 revision。相同 ID 且类型相同的 global 保持状态，新增或类型变化的 global 使用新存储。
 `retained_revisions` 查看仍保留的版本，`collect_garbage` 回收无引用版本。

@@ -4,6 +4,7 @@ package fmt
 
 import (
 	__mrpc "rpc"
+	__mffi "ffi"
 )
 
 const mrpcContractID = "bceb3b8b374d6693cea2ae0a3241caab6187eb5de24c19d209952dafa7c236ff"
@@ -119,13 +120,13 @@ func (c *consoleClient) Write(arg0 int64, arg1 []uint8) (out0 int64, out1 stream
 		argument1.Kind, argument1.Bytes = "bytes", append([]byte{}, arg1...)
 	}
 	arguments = append(arguments, argument1)
-	__mrpcResult, callErr := c.client.CallOwned(__mrpc.Method{ID: "std.fmt.v1::console.Write", Service: "std.fmt.v1::console", Name: "Write", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments)
+	values, callErr := c.client.CallData(__mrpc.Method{ID: "std.fmt.v1::console.Write", Service: "std.fmt.v1::console", Name: "Write", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+		return __mffi.Invoke("minigo.mrpc/v2", "std.fmt.v1::console.Write", mrpcContractID, "", "data", lease, epoch, object, timeout, payload)
+	})
 	if callErr != nil {
 		err = callErr
 		return
 	}
-	defer __mrpcResult.Discard()
-	values := __mrpcResult.Values
 	if len(values) != 2 {
 		err = __mrpc.NewError("protocol", "invalid result count")
 		return
@@ -146,7 +147,6 @@ func (c *consoleClient) Write(arg0 int64, arg1 []uint8) (out0 int64, out1 stream
 		return
 	}
 	out1 = decoded1
-	err = __mrpcResult.Accept()
 	return
 }
 
@@ -162,13 +162,13 @@ func (c *consoleClient) Read(arg0 int64) (out0 []uint8, out1 streamFault, err er
 	arguments := make([]__mrpc.Value, 0, 1)
 	argument0 := __mrpc.Value{Type: "int64", Kind: "int", Signed: int64(arg0)}
 	arguments = append(arguments, argument0)
-	__mrpcResult, callErr := c.client.CallOwned(__mrpc.Method{ID: "std.fmt.v1::console.Read", Service: "std.fmt.v1::console", Name: "Read", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments)
+	values, callErr := c.client.CallData(__mrpc.Method{ID: "std.fmt.v1::console.Read", Service: "std.fmt.v1::console", Name: "Read", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+		return __mffi.Invoke("minigo.mrpc/v2", "std.fmt.v1::console.Read", mrpcContractID, "", "data", lease, epoch, object, timeout, payload)
+	})
 	if callErr != nil {
 		err = callErr
 		return
 	}
-	defer __mrpcResult.Discard()
-	values := __mrpcResult.Values
 	if len(values) != 2 {
 		err = __mrpc.NewError("protocol", "invalid result count")
 		return
@@ -191,7 +191,6 @@ func (c *consoleClient) Read(arg0 int64) (out0 []uint8, out1 streamFault, err er
 		return
 	}
 	out1 = decoded1
-	err = __mrpcResult.Accept()
 	return
 }
 

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/d7z-team/mini-go/compiler/target"
+	"github.com/d7z-team/mini-go/compiler/types"
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
@@ -111,6 +112,19 @@ func linkProgram(request linkRequest) (ir.ExecutionImage, *ir.ProgramSymbols, er
 	hashes := make(map[string]string, len(order))
 	for _, modulePath := range order {
 		artifact := artifacts[modulePath]
+		if _, reflectUsed := artifacts["reflect"]; reflectUsed {
+			artifact.TypeTable.Nodes = append([]types.TypeNode(nil), artifact.TypeTable.Nodes...)
+			layouts := types.ReflectionLayouts{Table: &artifact.TypeTable}
+			for i := range artifact.TypeTable.Nodes {
+				node := &artifact.TypeTable.Nodes[i]
+				if node.Kind == types.Struct {
+					node.FieldDirectory = types.FieldDirectory(node.Fields)
+					if layout, ok := layouts.Layout(types.Ref(*node)); ok {
+						node.FieldRecords = types.FieldRecords(node.Fields, layout.FieldOffsets)
+					}
+				}
+			}
+		}
 		for i := range artifact.Requirements {
 			requirement := &artifact.Requirements[i]
 			if requirement.Kind != ir.RequirementSource {

@@ -3,6 +3,8 @@ package runtime
 import (
 	"errors"
 	"fmt"
+	"math"
+	"time"
 
 	"github.com/d7z-team/mini-go/compiler/types"
 )
@@ -71,7 +73,7 @@ func (vm *vm) executeInstructionBody(task *executionTask, frame *frame, inst *pr
 	case preparedPanic, preparedDeferPush, preparedRecover, preparedLoadExport, preparedInitModule,
 		preparedCallDirect, preparedTailCallDirect, preparedCallValue, preparedCallInterface, preparedSpawn,
 		preparedWaitableSend, preparedWaitableRecv, preparedWaitableRecvOK,
-		preparedCallFFI, preparedReturn:
+		preparedReadEntropy, preparedCallFFI, preparedReturn:
 		return fmt.Errorf("control opcode %q reached non-scheduler instruction path", inst.opcodeText())
 	case preparedConst:
 		value, err := frame.module.constantValueAt(inst.constantIndex)
@@ -818,13 +820,158 @@ func (vm *vm) executeInstructionBody(task *executionTask, frame *frame, inst *pr
 			exact:        targetModule,
 			captureSlots: captureSlots,
 		}))
+	case preparedCollectionSize:
+		capacity, err := frame.pop()
+		if err != nil {
+			return err
+		}
+		box, err := frame.pop()
+		if err != nil {
+			return err
+		}
+		object, _, err := reflectDynamicValue(intrinsicContext{module: frame.module}, box)
+		if err != nil {
+			return err
+		}
+		wantCap, _ := capacity.boolValue()
+		if !frame.module.isWaitableTypeName(object.Type) && (wantCap || !frame.module.isMapType(object.Type)) {
+			return newGuestPanic(errors.New("expected map length or channel size"))
+		}
+		var size vmValue
+		if wantCap {
+			size, err = capValue(frame.module, object)
+		} else {
+			size, err = lenValue(frame.module, object)
+		}
+		if err != nil {
+			return err
+		}
+		frame.push(size)
+	case preparedMapLookupDynamic, preparedMapEntryIDs, preparedMapReadEntry:
+		var arg vmValue
+		var err error
+		if inst.op == preparedMapLookupDynamic || inst.op == preparedMapReadEntry {
+			arg, err = frame.pop()
+			if err != nil {
+				return err
+			}
+		}
+		box, err := frame.pop()
+		if err != nil {
+			return err
+		}
+		object, ok, err := reflectDynamicValue(intrinsicContext{module: frame.module}, box)
+		if err != nil {
+			return err
+		}
+		if !ok || !frame.module.isMapType(object.Type) {
+			return newGuestPanic(errors.New("expected map"))
+		}
+		storage, _ := object.payload().(*vmMap)
+		switch inst.op {
+		case preparedMapLookupDynamic:
+			key, valid, err := reflectDynamicValue(intrinsicContext{module: frame.module}, arg)
+			if err != nil {
+				return err
+			}
+			if !valid {
+				key = arg
+			}
+			value, found, err := mapIndexOKValues(frame.module, object, key)
+			if err != nil {
+				return newGuestPanic(err)
+			}
+			boxed, err := frame.module.coerceAssignableValue(value, "Any")
+			if err != nil {
+				return err
+			}
+			frame.push(boxed)
+			frame.push(found)
+		case preparedMapEntryIDs:
+			ids := storage.entryIdentities()
+			items := make([]vmValue, len(ids))
+			for i, id := range ids {
+				items[i] = newVMValue("Uint64", id)
+			}
+			frame.push(newSliceValue("Slice<Uint64>", items))
+		case preparedMapReadEntry:
+			var entry vmMapEntry
+			found := false
+			if storage != nil {
+				entry, found = storage.loadIdentity(arg.scalar)
+			}
+			for _, v := range []vmValue{entry.Key, entry.Value} {
+				boxed := frame.module.zeroValue("Any")
+				if found {
+					boxed, err = frame.module.coerceAssignableValue(v, "Any")
+					if err != nil {
+						return err
+					}
+				}
+				frame.push(boxed)
+			}
+			frame.push(newBoolValue(found))
+		}
+	case preparedReinterpret:
+		value, err := frame.pop()
+		if err != nil {
+			return err
+		}
+		switch {
+		case value.Type.Primitive(types.PrimitiveFloat32):
+			frame.push(newVMValue("Uint32", uint64(math.Float32bits(float32(math.Float64frombits(value.scalar))))))
+		case value.Type.Primitive(types.PrimitiveFloat64):
+			frame.push(newVMValue("Uint64", value.scalar))
+		case value.Type.Primitive(types.PrimitiveUint32):
+			frame.push(newVMValue("Float32", float64(math.Float32frombits(uint32(value.scalar)))))
+		case value.Type.Primitive(types.PrimitiveUint64):
+			frame.push(newVMValue("Float64", math.Float64frombits(value.scalar)))
+		default:
+			return errors.New("invalid reinterpret operand")
+		}
+	case preparedTimerArm:
+		args, err := frame.popN(3)
+		if err != nil {
+			return err
+		}
+		return vm.startTimer(task.scope, frame.module, args[0], time.Duration(int64(args[1].scalar)), time.Duration(int64(args[2].scalar)))
+	case preparedTimerDisarm:
+		signal, err := frame.pop()
+		if err != nil {
+			return err
+		}
+		stopped, err := vm.stopTimer(frame.module, signal)
+		if err != nil {
+			return err
+		}
+		frame.push(newBoolValue(stopped))
+	case preparedMutexLock, preparedMutexTryLock, preparedMutexUnlock:
+		address, err := frame.pop()
+		if err != nil {
+			return err
+		}
+		ctx := intrinsicContext{vm: vm, module: frame.module, task: task, batch: task.allocationBatch}
+		switch inst.op {
+		case preparedMutexLock:
+			err = mutexLock(ctx, address)
+		case preparedMutexUnlock:
+			err = mutexUnlock(ctx, address)
+		case preparedMutexTryLock:
+			acquired, err := mutexTryLock(ctx, address)
+			if err != nil {
+				return err
+			}
+			frame.push(newBoolValue(acquired))
+		}
+		return err
 	case preparedCallIntrinsic:
-		payload := inst.callIntrinsic
+		payload := inst.primitive
 		args, err := frame.popN(payload.ArgCount)
 		if err != nil {
 			return err
 		}
-		values, err := invokeIntrinsic(intrinsicContext{vm: vm, module: frame.module, task: task, batch: task.allocationBatch}, payload.ID, args)
+		values, err := inst.implementation(intrinsicContext{vm: vm, module: frame.module, task: task, batch: task.allocationBatch}, args)
+		task.preparingSelection = nil
 		if err != nil {
 			var request *artifactCallbackRequest
 			if errors.As(err, &request) {

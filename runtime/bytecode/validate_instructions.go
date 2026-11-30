@@ -399,31 +399,13 @@ func validateInstructionPayload(path string, inst *Instruction) error {
 		if payload.OwnerDepth < 0 {
 			return newValidationError(path+".payload.owner_depth", errors.New("owner depth must be non-negative"))
 		}
-	case OpCallFFI:
-		payload, err := validationPayload[CallFFIPayload](path, inst)
+	case OpCallImport:
+		payload, err := validationPayload[CallImportPayload](path, inst)
 		if err != nil {
 			return err
 		}
-		if payload.ArgCount != 2 {
-			return newValidationError(path+".payload.arg_count", errors.New("FFI call requires route and payload arguments"))
-		}
-		if payload.ResultCount != 3 {
-			return newValidationError(path+".payload.result_count", errors.New("FFI call requires payload, message, and status results"))
-		}
-	case OpCallIntrinsic:
-		payload, err := validationPayload[CallIntrinsicPayload](path, inst)
-		if err != nil {
-			return err
-		}
-		descriptor, ok := Intrinsic(payload.ID)
-		if !ok {
-			return unknownValidationError(path+".payload.id", fmt.Errorf("unknown intrinsic %q", payload.ID))
-		}
-		if payload.ArgCount != descriptor.ArgCount {
-			return schemaMismatchValidationError(path+".payload.arg_count", fmt.Errorf("intrinsic %q arg count mismatch: got %d, want %d", payload.ID, payload.ArgCount, descriptor.ArgCount))
-		}
-		if payload.ResultCount != descriptor.ResultCount {
-			return schemaMismatchValidationError(path+".payload.result_count", fmt.Errorf("intrinsic %q result count mismatch: got %d, want %d", payload.ID, payload.ResultCount, descriptor.ResultCount))
+		if _, ok := payload.Contract(); !ok {
+			return schemaMismatchValidationError(path+".payload", fmt.Errorf("unresolved host import %q with signature %q", payload.Name, payload.Signature))
 		}
 	}
 	return nil

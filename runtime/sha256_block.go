@@ -16,15 +16,15 @@ var sha256Round = [64]uint32{
 	0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 }
 
-func sha256Block(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
+func compressSHA256(_ intrinsicContext, args []vmValue) ([]vmValue, error) {
 	array, ok := args[0].payload().(*vmArray)
 	if !ok || array.Len != 8 {
 		return nil, errors.New("sha256 block state must contain 8 uint32 values")
 	}
 	state := array.values()
 	input, ok := args[1].payload().(*vmSlice)
-	if !ok || input == nil || input.Len%64 != 0 {
-		return nil, errors.New("sha256 block input length must be a multiple of 64")
+	if !ok || input == nil || input.Len != 64 {
+		return nil, errors.New("sha256 block input length must be 64")
 	}
 	var data []byte
 	if input.byteBacked() {
@@ -32,11 +32,6 @@ func sha256Block(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
 	} else {
 		data = make([]byte, input.Len)
 		for i := range data {
-			if i&255 == 0 {
-				if err := ctx.cancellationError(); err != nil {
-					return nil, err
-				}
-			}
 			value, err := numericAsUint64(input.valueAt(i))
 			if err != nil || value > 255 {
 				return nil, errors.New("sha256 block input contains a non-byte value")
@@ -53,37 +48,31 @@ func sha256Block(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
 		digest[i] = uint32(n)
 	}
 	var words [64]uint32
-	for len(data) >= 64 {
-		if err := ctx.cancellationError(); err != nil {
-			return nil, err
-		}
-		for i := 0; i < 16; i++ {
-			j := i * 4
-			words[i] = uint32(data[j])<<24 | uint32(data[j+1])<<16 | uint32(data[j+2])<<8 | uint32(data[j+3])
-		}
-		for i := 16; i < 64; i++ {
-			v1, v2 := words[i-2], words[i-15]
-			s0 := bits.RotateLeft32(v1, -17) ^ bits.RotateLeft32(v1, -19) ^ v1>>10
-			s1 := bits.RotateLeft32(v2, -7) ^ bits.RotateLeft32(v2, -18) ^ v2>>3
-			words[i] = s0 + words[i-7] + s1 + words[i-16]
-		}
-		a, b, c, d := digest[0], digest[1], digest[2], digest[3]
-		e, f, g, h := digest[4], digest[5], digest[6], digest[7]
-		for i := 0; i < 64; i++ {
-			t1 := h + (bits.RotateLeft32(e, -6) ^ bits.RotateLeft32(e, -11) ^ bits.RotateLeft32(e, -25)) + ((e & f) ^ (^e & g)) + sha256Round[i] + words[i]
-			t2 := (bits.RotateLeft32(a, -2) ^ bits.RotateLeft32(a, -13) ^ bits.RotateLeft32(a, -22)) + ((a & b) ^ (a & c) ^ (b & c))
-			h, g, f, e, d, c, b, a = g, f, e, d+t1, c, b, a, t1+t2
-		}
-		digest[0] += a
-		digest[1] += b
-		digest[2] += c
-		digest[3] += d
-		digest[4] += e
-		digest[5] += f
-		digest[6] += g
-		digest[7] += h
-		data = data[64:]
+	for i := 0; i < 16; i++ {
+		j := i * 4
+		words[i] = uint32(data[j])<<24 | uint32(data[j+1])<<16 | uint32(data[j+2])<<8 | uint32(data[j+3])
 	}
+	for i := 16; i < 64; i++ {
+		v1, v2 := words[i-2], words[i-15]
+		s0 := bits.RotateLeft32(v1, -17) ^ bits.RotateLeft32(v1, -19) ^ v1>>10
+		s1 := bits.RotateLeft32(v2, -7) ^ bits.RotateLeft32(v2, -18) ^ v2>>3
+		words[i] = s0 + words[i-7] + s1 + words[i-16]
+	}
+	a, b, c, d := digest[0], digest[1], digest[2], digest[3]
+	e, f, g, h := digest[4], digest[5], digest[6], digest[7]
+	for i := 0; i < 64; i++ {
+		t1 := h + (bits.RotateLeft32(e, -6) ^ bits.RotateLeft32(e, -11) ^ bits.RotateLeft32(e, -25)) + ((e & f) ^ (^e & g)) + sha256Round[i] + words[i]
+		t2 := (bits.RotateLeft32(a, -2) ^ bits.RotateLeft32(a, -13) ^ bits.RotateLeft32(a, -22)) + ((a & b) ^ (a & c) ^ (b & c))
+		h, g, f, e, d, c, b, a = g, f, e, d+t1, c, b, a, t1+t2
+	}
+	digest[0] += a
+	digest[1] += b
+	digest[2] += c
+	digest[3] += d
+	digest[4] += e
+	digest[5] += f
+	digest[6] += g
+	digest[7] += h
 	out := make([]vmValue, len(state))
 	for i := range out {
 		out[i] = newUnsignedVMValue(state[i].Type, uint64(digest[i]))

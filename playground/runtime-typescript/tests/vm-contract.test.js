@@ -59,6 +59,33 @@ test.each([1, 511, 512, 513])("pump(%i) preserves the exact bytecode budget", as
   assert.equal(vm.stats().occupiedBytes, 0n);
 });
 
+test("early returns use the same fuel for scalar runs, single steps and exact budgets", async () => {
+  const vector = runtimeVector("compare_branches");
+  let expectedSteps;
+  for (const [profile, budget, exact] of [
+    [true, 4096, false],
+    [false, 4096, false],
+    [false, 1, true],
+    [true, 4096, true],
+  ]) {
+    const vm = await VirtualMachine.create(vector.bytes, {
+      profile,
+      limits: exact ? { maxSteps: expectedSteps } : {},
+    });
+    initializeVM(vm);
+    const id = vm.start("default", []);
+    for (let count = 0; count < 1_000; count++) {
+      if (!vm.pump(budget).running) break;
+    }
+    assert.equal(vm.result(id).roots[0].data.Integer, BigInt(vector.result_integer));
+    expectedSteps ??= vm.stats().steps;
+    assert.equal(vm.stats().steps, expectedSteps);
+    vm.release(id);
+    vm.close();
+    vm.pump(1);
+  }
+});
+
 test("fused updates charge every logical step before committing", async () => {
   const image = JSON.parse(new TextDecoder().decode(runtimeVector("arithmetic").bytes));
   const artifact = Object.values(image.packages)[0].artifact;

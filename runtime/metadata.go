@@ -63,18 +63,6 @@ func (r *moduleRegistry) findType(modulePath, name string) (TypeInfo, bool) {
 	return module.findType(name)
 }
 
-func (vm *vm) findType(modulePath, name string) (TypeInfo, bool) {
-	if vm == nil {
-		return TypeInfo{}, false
-	}
-	modulePath = strings.TrimSpace(modulePath)
-	root := vm.rootModule()
-	if root != nil && modulePath == root.executable.Artifact.Module.Path {
-		return root.findType(name)
-	}
-	return vm.moduleRegistry().findType(modulePath, name)
-}
-
 func (m *moduleInstance) findType(name string) (TypeInfo, bool) {
 	if m == nil || m.executable == nil {
 		return TypeInfo{}, false
@@ -130,7 +118,7 @@ func (m *moduleInstance) typeInfo(decl types.TypeNode) TypeInfo {
 		Methods:       m.typeMethodInfo(decl.Methods),
 	}
 	declType := types.FormatWithTable(&m.executable.Artifact.TypeTable, decl.Underlying)
-	info.Align, info.FieldAlign, info.Size, info.Bits, info.ChanDir = reflectTypeLayoutValues(m.reflectTypeLayout(declType))
+	info.Align, info.FieldAlign, info.Size, info.Bits, info.ChanDir = reflectTypeLayoutValues(m.reflectRuntimeTypeLayoutSeen(vmType{Ref: decl.Underlying, Table: &m.executable.Artifact.TypeTable}, map[string]struct{}{}))
 	if len(info.Fields) == 0 && info.Kind == "struct" {
 		info.Fields = m.canonicalStructFieldInfo(declType)
 	}
@@ -267,9 +255,6 @@ func (m *moduleInstance) typeMethodInfo(methods []types.Method) []TypeMethodInfo
 		}
 		receiver := types.FormatWithTable(&m.executable.Artifact.TypeTable, method.Receiver)
 		signature := types.FormatSignature(&m.executable.Artifact.TypeTable, method.Signature)
-		if normalized, _, ok := m.functionTypeInfo(signature); ok {
-			signature = m.localizeType(normalized)
-		}
 		out = append(out, TypeMethodInfo{
 			ModulePath: modulePath, Name: strings.TrimSpace(method.Name),
 			PkgPath:       packagePathForField(modulePath, method.Name),

@@ -144,6 +144,9 @@ pub(crate) fn hash_value(value: &Value) -> Result<u32, RuntimeError> {
         number(hash, bits);
     }
     fn visit(hash: &mut u32, value: &Value, depth: usize) -> Result<(), RuntimeError> {
+        if value.is_reflection_type() {
+            return visit(hash, &value.field("key")?, depth + 1);
+        }
         if depth > 256 {
             tag(hash, 0xff);
             return Ok(());
