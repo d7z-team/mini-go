@@ -2,13 +2,17 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 
+	"github.com/d7z-team/mini-go/runtime/bytecode"
+	"github.com/d7z-team/mini-go/tooling/fixtures"
 	"github.com/d7z-team/mini-go/tooling/runtimecheck"
 )
 
@@ -16,10 +20,30 @@ func runRuntimeManifest(args []string, stderr io.Writer) error {
 	flags := flag.NewFlagSet("runtime-manifest", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	root := flags.String("root", "testdata/runtime", "shared runtime fixture directory")
+	image := flags.String("check-image", "", "verify an image against the recorded digest and toolchain")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	data, err := runtimecheck.GenerateManifest(os.DirFS(*root))
+	if flags.NArg() != 0 {
+		return errors.New("runtime-manifest accepts no positional arguments")
+	}
+	corpus := os.DirFS(*root)
+	if *image != "" {
+		data, err := fs.ReadFile(corpus, "manifest.json")
+		if err != nil {
+			return err
+		}
+		var manifest fixtures.Manifest
+		if err := json.Unmarshal(data, &manifest); err != nil {
+			return err
+		}
+		entry, found := manifest.Files[*image]
+		if !found || entry.Kind != "image-and-observation" || entry.CompilerID != bytecode.CompilerIdentity {
+			return fmt.Errorf("runtime image %q is not recorded for this toolchain; run make generate", *image)
+		}
+		return manifest.ValidateFile(corpus, *image)
+	}
+	data, err := runtimecheck.GenerateManifest(corpus)
 	if err != nil {
 		return err
 	}

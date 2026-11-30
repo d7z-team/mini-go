@@ -209,6 +209,18 @@ test("Make consumes prepared artifacts and uses Cargo's target directory for pee
     ["run", "lint:static"],
     ["test"],
   ]);
+  const beforeRace = (await context.commands()).length;
+  const race = make("race");
+  assert.equal(race.status, 0, race.stderr);
+  const selectedRace = make("race", "TEST_PACKAGES=./compiler/constant", "RACE_FLAGS=-run=TestDecimal");
+  assert.equal(selectedRace.status, 0, selectedRace.stderr);
+  const raceRuns = (await context.commands()).slice(beforeRace)
+    .filter(({ tool, args }) => tool === "go" && args[0] === "test");
+  assert.deepEqual(raceRuns.map(({ args }) => args.slice(2)), [
+    ["-timeout=10m", "-p=1", "-skip", "^Fuzz", "./..."],
+    ["-timeout=10m", "-p=1", "-run", "^Fuzz", "./..."],
+    ["-run=TestDecimal", "./compiler/constant"],
+  ]);
   await rm(execution);
   assert.match(make("test").stderr, /run make runtime-execution-image/);
   const local = make("test", "TEST_PACKAGES=./compiler/constant");
@@ -239,9 +251,21 @@ test("Make packs TypeScript without runtime test images and preserves shared cac
   await mkdir(path.join(context.directory, "playground/runtime-typescript"), {
     recursive: true,
   });
-  await tool(context, "go", "");
+  await tool(context, "go", `
+if (args.includes("-check-image")) {
+  const filename = "testdata/runtime/" + args.at(-1);
+  if (!fs.existsSync(filename) || fs.readFileSync(filename, "utf8") !== "current") process.exit(1);
+} else if (args[0] === "generate") {
+  const name = args[2].includes("stdlib") ? "stdlib" : "execution";
+  fs.mkdirSync("testdata/runtime", { recursive: true });
+  fs.writeFileSync("testdata/runtime/" + name + ".json.gz", "current");
+}
+`);
   await tool(context, "npm", "");
-  const runtimeImages = spawnSync("make", ["runtime-images"], {
+  await mkdir(path.join(context.directory, "testdata/runtime"), { recursive: true });
+  const oldImage = path.join(context.directory, "testdata/runtime/execution.json.gz");
+  await writeFile(oldImage, "stale");
+  const runtimeImages = spawnSync("make", ["runtime-images", "runtime-images"], {
     cwd: context.directory,
     env: context.env,
     encoding: "utf8",
@@ -253,6 +277,14 @@ test("Make packs TypeScript without runtime test images and preserves shared cac
       .map(({ args }) => args[2]),
     ["runtime-vectors ", "runtime-stdlib-vectors "],
   );
+  assert.equal(await readFile(oldImage, "utf8"), "current");
+  const verified = spawnSync("make", ["runtime-images"], {
+    cwd: context.directory,
+    env: context.env,
+    encoding: "utf8",
+  });
+  assert.equal(verified.status, 0, verified.stderr);
+  assert.equal((await context.commands()).filter(({ args }) => args[0] === "generate").length, 2);
   const result = spawnSync("make", ["pack-typescript", "clean"], {
     cwd: context.directory,
     env: context.env,

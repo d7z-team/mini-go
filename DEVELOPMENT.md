@@ -27,7 +27,8 @@ make lint test build
 ```
 
 `TEST_FLAGS` 替换默认 Go 测试参数；`-count=1` 只跳过 Go 测试结果缓存。`make check` 聚合下表中的
-Go、Rust、TypeScript、互操作及扩展与脚本验证，需先执行 `make runtime-images` 备齐两份测试镜像。
+Go、Rust、TypeScript、互操作及扩展与脚本验证，需先执行 `make runtime-images` 准备两份测试镜像。
+准备目标按提交的 manifest 补齐或重建本地镜像，消费目标校验工具链身份和压缩文件摘要。
 
 | 测试镜像 | 使用它的目标 |
 | --- | --- |
@@ -71,7 +72,7 @@ make doc
 ```
 
 `make generate` 更新绑定、契约、镜像和 manifest；`make doc` 单独从标准库注释生成
-`docs/reference/`。仅补齐未随 Git 分发且 identity 已匹配的镜像时使用 `make artifacts`。
+`docs/reference/`。仅准备未随 Git 分发的本地镜像时使用 `make artifacts`。
 仓库内三个 Rust 示例各有独立源码目录，由同一生成流程调用 [Go CLI 导出执行镜像](USAGE.md#导出执行镜像)。
 改变 schema、envelope 或缓存格式时同步更新所属版本或 identity，并核对 Git 差异。
 
@@ -140,6 +141,8 @@ make fuzz FUZZ_PACKAGES='./compiler/... ./tooling/...' FUZZ_PATTERN='Parse'
 ```
 
 `fuzz-list` 用于确认目标和总运行量；`FUZZTIME` 按目标计费，`FUZZ_PARALLEL` 控制 worker 数。
+默认全包 `make race` 分别运行常规测试和 Go fuzz 种子，每组使用原有的包测试超时。
+自定义 `TEST_PACKAGES` 或 `RACE_FLAGS` 时按所选参数运行一次。
 语法终止性依赖 compiler 的确定性 limits。
 故障场景由行为所属测试覆盖，包括输出写入中断、RPC 断开、迟到 FFI 回复、DAP 背压和实例清理。
 复验时保留原始日志和 Go fuzz 失败种子。
@@ -221,8 +224,10 @@ make release-package
 make release-verify
 ```
 
-产物写入 `build/release/`，验证会以独立 Rust、Node 和 Chromium consumer 解包使用。仅调试未提交内容时
-可设置 `RELEASE_FLAGS=--allow-dirty`；正式发布由 main push 在验证通过后执行。
+产物默认写入 `build/release/`。自定义 `RELEASE_OUTPUT` 可选仓库外目录或仓库中忽略的构建目录下的子目录。
+目标应为空目录、新路径或上次 Mini-Go 发布的专用目录，构建失败时保留旧输出。
+验证会以独立 Rust、Node 和 Chromium consumer 解包使用。组件文档的跨目录引用以源码树为基准。
+仅调试未提交内容时可设置 `RELEASE_FLAGS=--allow-dirty`；正式发布由 main push 在验证通过后执行。
 
 ## 编辑器扩展
 

@@ -131,7 +131,7 @@ try {
 ```
 
 `createDebugSession` 拥有新实例，`dispose()` 会关闭它。`attachDebugSession(runtime, { sources })`
-借用已有实例，调用方负责最终关闭 runtime。源码路径取自映射的键。构建命令见[导出执行镜像](https://github.com/d7z-team/mini-go/blob/main/USAGE.md#导出执行镜像)。
+借用已有实例，调用方负责最终关闭 runtime。源码路径取自映射的键。构建命令见[导出执行镜像](../../USAGE.md#导出执行镜像)。
 
 ## MRPC
 
@@ -142,10 +142,10 @@ binding 可以通过 `RPCConnection.bind` 使用远端服务，也可以通过 `
 resource 应显式关闭。操作可以通过 `timeoutMs` 或 `AbortSignal` 取消，连接关闭等待只影响调用方的等待，不会
 跳过已经开始的资源清理。
 
-契约生成与完整调用示例见 [RPC 指南](https://github.com/d7z-team/mini-go/blob/main/RPC.md#typescript--javascript)。
+契约生成与完整调用示例见 [RPC 指南](../../RPC.md#typescript--javascript)。
 
 ## 许可证
 
 项目使用 [MIT License](LICENSE)。分发包附带的版权声明见 [Go License](LICENSE-Go)。
 
-构建、测试和发布流程见[开发指南](https://github.com/d7z-team/mini-go/blob/main/DEVELOPMENT.md#typescript-runtime)。
+构建、测试和发布流程见[开发指南](../../DEVELOPMENT.md#typescript-runtime)。

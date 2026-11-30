@@ -27,47 +27,45 @@ cargo_flags := --locked --manifest-path $(rust_dir)/Cargo.toml
 rust_test_profile := test-release
 typescript_dir := playground/runtime-typescript
 npm := npm --prefix $(typescript_dir)
-runtime_execution_image := testdata/runtime/execution.json.gz
-runtime_stdlib_image := testdata/runtime/stdlib.json.gz
 go_test_inputs := $(if $(filter ./...,$(TEST_PACKAGES)),_check-execution-image,_check-identity)
-runtime_images := $(runtime_execution_image) $(runtime_stdlib_image)
+check_image := $(minigo_dev) runtime-manifest -check-image
 .PHONY: help check generate doc artifacts runtime-images runtime-execution-image runtime-stdlib-image _check-identity _check-runtime-images _check-execution-image _check-stdlib-image
 help: ## 显示常用目标与说明
 	@awk 'BEGIN { print "用法：make <目标> [变量=值]\n" } /^[a-zA-Z][a-zA-Z0-9_-]*:.*## / { split($$0, parts, ":"); sub(/^.*## /, ""); printf "  %-24s %s\n", parts[1], $$0 }' $(MAKEFILE_LIST)
 
 check: _check-runtime-images lint test build lint-rust test-rust test-interop test-typescript test-vscode test-scripts ## 完整验证；先准备工具、deps 和生成产物
 
-# generate 更新全部事实；artifacts 只在身份匹配时补齐未随 Git 分发的镜像。
+# generate 更新全部事实；artifacts 按提交的 manifest 准备本地镜像。
 generate: ## 更新全部绑定、契约、镜像与 manifest
 	@go generate .
 
 doc: ## 从源码注释生成 API 文档
 	@$(minigo) doc -out docs/reference std
 
-artifacts: runtime-images ## 补齐缺失的测试镜像
+artifacts: runtime-images ## 准备本地测试镜像
 
-runtime-images: _check-identity $(runtime_images) ## 显式补齐缺失的 runtime 与 stdlib 测试镜像
+runtime-images: runtime-execution-image runtime-stdlib-image ## 准备并校验 execution 与 stdlib 测试镜像
 
-runtime-execution-image: _check-identity $(runtime_execution_image) ## 补齐跨 VM execution 测试镜像
+runtime-execution-image: ## 准备并校验跨 VM execution 测试镜像
+runtime-execution-image: vector_generator := runtime-vectors
 
-runtime-stdlib-image: _check-identity $(runtime_stdlib_image) ## 补齐 Rust 标准库测试镜像
+runtime-stdlib-image: ## 准备并校验 Rust 标准库测试镜像
+runtime-stdlib-image: vector_generator := runtime-stdlib-vectors
 
-testdata/runtime/execution.json.gz:
-	@go generate -run 'runtime-vectors ' .
-
-testdata/runtime/stdlib.json.gz:
-	@go generate -run 'runtime-stdlib-vectors ' .
+runtime-execution-image runtime-stdlib-image: runtime-%-image: _check-identity
+	@if ! $(check_image) "$*.json.gz" >/dev/null 2>&1; then \
+		go generate -run '$(vector_generator) ' . && $(check_image) "$*.json.gz"; \
+	fi
 
 _check-identity:
 	@$(minigo_dev) compiler-identity -out runtime/bytecode/identity.go -check
 
 _check-runtime-images: _check-execution-image _check-stdlib-image
 
-_check-stdlib-image: _check-identity
-	@test -f "$(runtime_stdlib_image)" || { echo "Missing $(runtime_stdlib_image); run make runtime-stdlib-image" >&2; exit 1; }
-
-_check-execution-image: _check-identity
-	@test -f "$(runtime_execution_image)" || { echo "Missing $(runtime_execution_image); run make runtime-execution-image" >&2; exit 1; }
+_check-execution-image _check-stdlib-image: _check-%-image: _check-identity
+	@image="testdata/runtime/$*.json.gz"; \
+		test -f "$$image" || { echo "Missing $$image; run make runtime-$*-image" >&2; exit 1; }; \
+		$(check_image) "$*.json.gz" || { echo "Run make runtime-$*-image to prepare $$image" >&2; exit 1; }
 
 # 常规 Go 任务由 Go testing 自动发现。
 .PHONY: build test coverage race fmt lint fuzz fuzz-list
@@ -84,7 +82,12 @@ coverage: $(go_test_inputs) ## Go 覆盖率；使用 TEST_PACKAGES、TEST_FLAGS
 	@go tool cover -func="$(COVERAGE_PROFILE)" | awk 'END { print }'
 
 race: $(go_test_inputs) ## Go race；使用 TEST_PACKAGES、RACE_FLAGS
+ifeq ($(TEST_PACKAGES):$(origin RACE_FLAGS),./...:file)
+	@go test -race $(RACE_FLAGS) -skip '^Fuzz' $(TEST_PACKAGES)
+	@go test -race $(RACE_FLAGS) -run '^Fuzz' $(TEST_PACKAGES)
+else
 	@go test -race $(RACE_FLAGS) $(TEST_PACKAGES)
+endif
 
 fmt: ## 格式化 Go 与 Mini-Go 源码
 	@$(golangci_lint) fmt --config .golangci.yml

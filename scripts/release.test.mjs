@@ -34,6 +34,53 @@ test("release scripts report missing option values as usage errors", () => {
   }
 });
 
+test("package failure preserves previous output and protects source directories", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "mini-go-release-output-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const repository = path.join(root, "repo");
+  const tools = path.join(root, "bin");
+  const output = path.join(root, "output");
+  await Promise.all([
+    mkdir(path.join(repository, "scripts"), { recursive: true }),
+    mkdir(tools),
+    mkdir(output),
+  ]);
+  const script = path.join(repository, "scripts/release-package.sh");
+  await cp(path.join(scripts, "release-package.sh"), script);
+  await writeFile(path.join(repository, "scripts/release-version.mjs"), `
+if (process.argv.includes("--json")) {
+  console.log(JSON.stringify({
+    version: "0.0.1-git.g123abcd", commit: "123abcd",
+    commitCount: 1, shortCommit: "123abcd",
+  }));
+}
+`);
+  await writeFile(path.join(tools, "cargo"), "#!/bin/sh\nexit 23\n", { mode: 0o755 });
+  await writeFile(path.join(output, "sentinel"), "keep");
+  run("git", ["init", "-q"], repository);
+  run("git", ["add", "."], repository);
+  run("git", ["commit", "-qm", "fixture"], repository);
+  const pack = (destination) => spawnSync("bash", [script, "--output", destination], {
+    cwd: repository,
+    encoding: "utf8",
+    env: { ...process.env, PATH: tools + path.delimiter + process.env.PATH },
+  });
+  const unsafe = pack(repository);
+  assert.notEqual(unsafe.status, 0);
+  assert.match(unsafe.stderr, /outside the source tree/);
+  const unowned = pack(output);
+  assert.notEqual(unowned.status, 0);
+  assert.match(unowned.stderr, /empty or contain a previous Mini-Go release/);
+  assert.equal(await readFile(path.join(output, "sentinel"), "utf8"), "keep");
+  await rm(path.join(output, "sentinel"));
+  await writeFile(path.join(output, "release.json"), "previous release");
+  await writeFile(path.join(output, "SHA256SUMS"), "previous sums");
+  const failed = pack(output);
+  assert.equal(failed.status, 23, failed.stderr);
+  assert.equal(await readFile(path.join(output, "release.json"), "utf8"), "previous release");
+  assert.equal(await readFile(path.join(output, "SHA256SUMS"), "utf8"), "previous sums");
+});
+
 test("release version uses the complete commit count and seven-character identity", async (t) => {
   const repository = await mkdtemp(
     path.join(tmpdir(), "mini-go-release-version-"),

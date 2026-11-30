@@ -43,6 +43,6 @@ make test-vscode
 扩展会在启动失败时显示错误；修正可执行文件路径后重新启动即可。
 
 扩展负责语言服务器客户端和语法高亮。DAP 调试使用 `mini-go dap` 的 stdio 接口，接入方式见
-[使用指南](https://github.com/d7z-team/mini-go/blob/main/USAGE.md#编辑器与调试)。
+[使用指南](../USAGE.md#编辑器与调试)。
 
-更多构建和验证流程见[开发指南](https://github.com/d7z-team/mini-go/blob/main/DEVELOPMENT.md#编辑器扩展)。
+更多构建和验证流程见[开发指南](../DEVELOPMENT.md#编辑器扩展)。

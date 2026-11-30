@@ -1,8 +1,8 @@
 # Rust 原生使用指南
 
 本文介绍 crate 根路径导出的执行 API。安装、feature 选择和镜像生成见
-[README](README.md)；通用维护流程见根[开发指南](https://github.com/d7z-team/mini-go/blob/main/DEVELOPMENT.md#rust-验证)。浏览器与 Node.js 使用
-[TypeScript runtime](https://github.com/d7z-team/mini-go/blob/main/playground/runtime-typescript/README.md)。
+[README](README.md)；通用维护流程见根[开发指南](../../DEVELOPMENT.md#rust-验证)。浏览器与 Node.js 使用
+[TypeScript runtime](../runtime-typescript/README.md)。
 
 根路径的 `mini_go::Instance` 是线程安全的共享执行句柄，适合异步宿主和多个调用方共享。
 `mini_go::instance::Instance` 是由单一 owner 推进的同步 VM，适合手动控制 `poll_steps` 或宿主循环。
@@ -93,7 +93,7 @@ executor.shutdown(&Cancellation::default())?;
 
 启用 `stdlib-host` 后，`HostBuilder` 可以装配 console、environment 和内存文件系统。实例只拥有自己的
 FFI session；共享 host 应在所有实例关闭后再关闭。RPC 装配见根
-[RPC 指南](https://github.com/d7z-team/mini-go/blob/main/RPC.md#rust)。
+[RPC 指南](../../RPC.md#rust)。
 
 ## 热更新
 
@@ -125,4 +125,4 @@ revision；它的 frame、后续命名调用、defer 和 closure 都使用该 re
 提供 stdio 入口。DAP 的 `launch.arguments` 接收 `image` 和可选的 `symbols` 文件路径，`entry` 默认取
 `default`，`sources` 接收解析后的源码映射对象。断点的 `source.path` 使用该映射中的 URI。
 
-用同一快照的原生 Go 工具在开发机或 CI 构建业务程序。编译命令和输入产物见[导出执行镜像](https://github.com/d7z-team/mini-go/blob/main/USAGE.md#导出执行镜像)。
+用同一快照的原生 Go 工具在开发机或 CI 构建业务程序。编译命令和输入产物见[导出执行镜像](../../USAGE.md#导出执行镜像)。

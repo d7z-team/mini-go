@@ -106,29 +106,10 @@ func (manifest Manifest) Validate(root fs.FS) error {
 	if manifest.Version != 2 {
 		return fmt.Errorf("unsupported fixture manifest version %d", manifest.Version)
 	}
-	for _, name := range slices.Sorted(maps.Keys(manifest.Files)) {
-		entry := manifest.Files[name]
-		if !fs.ValidPath(name) || entry.Kind == "" || entry.Source == "" || entry.Oracle == "" {
-			return fmt.Errorf("invalid fixture entry %q", name)
-		}
-	}
 	seen := make(map[string]struct{}, len(manifest.Files))
 	err := walkInputs(root, func(name string) error {
-		entry, ok := manifest.Files[name]
-		if !ok {
-			return fmt.Errorf("fixture missing from manifest: %s", name)
-		}
-		file, err := root.Open(name)
-		if err != nil {
+		if err := manifest.ValidateFile(root, name); err != nil {
 			return err
-		}
-		defer file.Close()
-		hash := sha256.New()
-		if _, err := io.Copy(hash, file); err != nil {
-			return err
-		}
-		if hex.EncodeToString(hash.Sum(nil)) != entry.SHA256 {
-			return fmt.Errorf("fixture hash mismatch: %s", name)
 		}
 		seen[name] = struct{}{}
 		return nil
@@ -140,6 +121,33 @@ func (manifest Manifest) Validate(root fs.FS) error {
 		if _, ok := seen[name]; !ok {
 			return fmt.Errorf("fixture missing: %s", name)
 		}
+	}
+	return nil
+}
+
+// ValidateFile checks one selected fixture without requiring the rest of its corpus.
+func (manifest Manifest) ValidateFile(root fs.FS, name string) error {
+	if manifest.Version != 2 {
+		return fmt.Errorf("unsupported fixture manifest version %d", manifest.Version)
+	}
+	entry, ok := manifest.Files[name]
+	if !ok {
+		return fmt.Errorf("fixture missing from manifest: %s", name)
+	}
+	if !fs.ValidPath(name) || entry.Kind == "" || entry.Source == "" || entry.Oracle == "" {
+		return fmt.Errorf("invalid fixture entry %q", name)
+	}
+	file, err := root.Open(name)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return err
+	}
+	if hex.EncodeToString(hash.Sum(nil)) != entry.SHA256 {
+		return fmt.Errorf("fixture hash mismatch: %s", name)
 	}
 	return nil
 }
