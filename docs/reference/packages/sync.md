@@ -448,7 +448,7 @@ It should not be used for recursive read locking; a blocked Lock call excludes n
 func (mutex *RWMutex) RLocker() Locker
 ```
 
-RLocker returns a [Locker](sync.md#type-locker) interface that implements the \[Locker.Lock] and \[Locker.Unlock] methods by calling rw.RLock and rw.RUnlock.
+RLocker returns a [Locker](sync.md#type-locker) interface that implements the [Locker.Lock](sync.md#method-lockerlock) and [Locker.Unlock](sync.md#method-lockerunlock) methods by calling rw.RLock and rw.RUnlock.
 
 #### func RWMutex.RUnlock
 

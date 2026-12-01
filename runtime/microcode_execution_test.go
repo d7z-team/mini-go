@@ -11,7 +11,7 @@ import (
 )
 
 func TestMicrocodeLoopRespectsPollAndInstanceBudgets(t *testing.T) {
-	const iterations, work = 9, 28
+	const iterations, work = 9, 37
 	program := patchTestProgram(t, microcodeLoopArtifact(t, iterations), "microcode-loop")
 	for _, limit := range []int64{UnlimitedSteps, 1, 3, 8, 15, work - 1, work, work + 1} {
 		for quantum := 1; quantum <= 12; quantum++ {
@@ -81,11 +81,14 @@ func TestDirectLocalOutputLoopCommitsWithinOneStep(t *testing.T) {
 	code.Operands[1].Outputs[0] = ir.LocalOutput
 	code.Instructions = append(code.Instructions[:2], code.Instructions[3:]...)
 	// The eliminated store's temporary is never produced or observed.
-	code.Types = nil
+	code.Types = code.Types[1:]
+	code.Operands[3].Outputs[0] = 0
+	code.Operands[4].Inputs[0].Index = 0
+	code.Operands[4].Release[0] = 0
 	code.Operands[2] = ir.RegisterFlow{}
 	code.Blocks = []ir.BasicBlock{
-		{First: 0, Count: 2, Fallthrough: 1, Cost: 2},
-		{First: 2, Count: 1, Fallthrough: ir.NoBlock, Cost: 1},
+		{First: 0, Count: 3, Fallthrough: 1, Cost: 3},
+		{First: 3, Count: 1, Fallthrough: ir.NoBlock, Cost: 1},
 	}
 	program := patchTestProgram(t, artifact, "direct-local-loop")
 	instance, err := program.Instantiate(t.Context(), InstanceOptions{})
@@ -110,7 +113,7 @@ func TestDirectLocalOutputLoopCommitsWithinOneStep(t *testing.T) {
 		if state == ExecutionCompleted {
 			break
 		}
-		if steps > 19 {
+		if steps > 28 {
 			t.Fatal("loop failed to terminate")
 		}
 	}
@@ -119,127 +122,17 @@ func TestDirectLocalOutputLoopCommitsWithinOneStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireValues(t, result.Values, newVMValue("Int", int64(9)))
-	if steps != 19 {
-		t.Fatalf("charged %d steps, want 19", steps)
+	if steps != 28 {
+		t.Fatalf("charged %d steps, want 28", steps)
 	}
-}
-
-func TestUpdateCompareBranchChargesBeforeCommittingTheUpdate(t *testing.T) {
-	integer := types.Builtin(types.PrimitiveInt)
-	artifact := ir.NewArtifact("microcode/update-branch", "main")
-	artifact.Constants = []ir.Constant{
-		{ID: "one", Type: integer, Value: json.RawMessage(`1`)},
-		{ID: "end", Type: integer, Value: json.RawMessage(`3`)},
-	}
-	code := ir.MicroCode{Operands: []ir.RegisterFlow{
-		{},
-		{Inputs: []ir.Operand{{Kind: ir.OperandLocal}, {Kind: ir.OperandConstant}, {Kind: ir.OperandConstant, Index: 1}}},
-		{Inputs: []ir.Operand{{Kind: ir.OperandLocal}}},
-	}}
-	label, err := code.Descriptors.Append(ir.LabelPayload{Label: "loop"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	update, err := code.Descriptors.Append(ir.UpdateCompareBranchPayload{
-		Update: "+", Comparison: "<", Type: integer, Label: "loop", When: true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ret, err := code.Descriptors.Append(ir.ReturnPayload{ResultCount: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	mode := uint16(types.PrimitiveInt)
-	code.Instructions = []ir.MicroInstruction{
-		{Op: ir.OpLabel, Descriptor: label, Operands: 0, Cost: 1},
-		{Op: ir.OpUpdateCompareBranch, Mode: mode, Descriptor: update, Operands: 1, Cost: 2},
-		{Op: ir.OpReturn, Mode: mode, Descriptor: ret, Operands: 2, Cost: 1},
-	}
-	code.Blocks = []ir.BasicBlock{
-		{First: 0, Count: 1, Fallthrough: 1, Cost: 2},
-		{First: 1, Count: 1, Fallthrough: ir.NoBlock, Cost: 1},
-	}
-	artifact.Functions = []ir.Function{{
-		ID: "fn.entry", Signature: types.FunctionSignature{Results: []types.TypeRef{integer}},
-		Locals: []ir.Local{{ID: "counter", Type: integer}}, Code: &code,
-	}}
-	artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.entry"}}
-	instance, err := patchTestProgram(t, artifact, "update-branch").Instantiate(t.Context(), InstanceOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	cleanupTestInstance(t, instance)
-	execution, err := instance.Start("run")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for step := 1; step <= 7; step++ {
-		state, executed, pollErr := execution.PollSteps(1)
-		if pollErr != nil || executed != 1 {
-			t.Fatalf("logical step %d = %s, %d, %v", step, state, executed, pollErr)
-		}
-		if step < 7 && state != ExecutionRunning {
-			t.Fatalf("logical step %d settled early: %s", step, state)
-		}
-		if step == 7 && state != ExecutionCompleted {
-			t.Fatalf("final logical step = %s", state)
-		}
-	}
-	result, err := execution.resultValues()
-	if err != nil {
-		t.Fatal(err)
-	}
-	requireValues(t, result.Values, newVMValue("Int", int64(3)))
 }
 
 func TestFastScalarRunResumesAtCurrentInstructionAfterPartialPoll(t *testing.T) {
-	integer := types.Builtin(types.PrimitiveInt)
-	artifact := ir.NewArtifact("microcode/fast-resume", "main")
-	artifact.Constants = []ir.Constant{
-		{ID: "one", Type: integer, Value: json.RawMessage(`1`)},
-		{ID: "end", Type: integer, Value: json.RawMessage(`3`)},
-	}
-	code := ir.MicroCode{Operands: []ir.RegisterFlow{
-		{},
-		{Outputs: []uint32{ir.LocalOutput | 1}},
-		{Inputs: []ir.Operand{{Kind: ir.OperandLocal}, {Kind: ir.OperandConstant}, {Kind: ir.OperandConstant, Index: 1}}},
-		{Inputs: []ir.Operand{{Kind: ir.OperandLocal}}},
-	}}
-	label, err := code.Descriptors.Append(ir.LabelPayload{Label: "loop"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	zero, err := code.Descriptors.Append(ir.TypePayload{Type: integer})
-	if err != nil {
-		t.Fatal(err)
-	}
-	update, err := code.Descriptors.Append(ir.UpdateCompareBranchPayload{
-		Update: "+", Comparison: "<", Type: integer, Label: "loop", When: true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ret, err := code.Descriptors.Append(ir.ReturnPayload{ResultCount: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	mode := uint16(types.PrimitiveInt)
-	code.Instructions = []ir.MicroInstruction{
-		{Op: ir.OpLabel, Descriptor: label, Operands: 0, Cost: 1},
-		{Op: ir.OpZero, Mode: mode, Descriptor: zero, Operands: 1, Cost: 1},
-		{Op: ir.OpUpdateCompareBranch, Mode: mode, Descriptor: update, Operands: 2, Cost: 3},
-		{Op: ir.OpReturn, Mode: mode, Descriptor: ret, Operands: 3, Cost: 1},
-	}
-	code.Blocks = []ir.BasicBlock{
-		{First: 0, Count: 2, Fallthrough: 1, Cost: 4},
-		{First: 2, Count: 1, Fallthrough: ir.NoBlock, Cost: 1},
-	}
-	artifact.Functions = []ir.Function{{
-		ID: "fn.entry", Signature: types.FunctionSignature{Results: []types.TypeRef{integer}},
-		Locals: []ir.Local{{ID: "counter", Type: integer}, {ID: "scratch", Type: integer}}, Code: &code,
-	}}
-	artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.entry"}}
+	artifact := microcodeLoopArtifact(t, 3)
+	code := artifact.Functions[0].Code
+	// Split the charge of an arithmetic instruction across exact poll grants.
+	code.Instructions[1].Cost = 3
+	code.Blocks[0].Cost += 2
 	instance, err := patchTestProgram(t, artifact, "fast-resume").Instantiate(t.Context(), InstanceOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -259,7 +152,7 @@ func TestFastScalarRunResumesAtCurrentInstructionAfterPartialPoll(t *testing.T) 
 		if state == ExecutionCompleted {
 			break
 		}
-		if total > 13 {
+		if total > 19 {
 			t.Fatal("loop failed to terminate")
 		}
 	}
@@ -268,8 +161,8 @@ func TestFastScalarRunResumesAtCurrentInstructionAfterPartialPoll(t *testing.T) 
 		t.Fatal(err)
 	}
 	requireValues(t, result.Values, newVMValue("Int", int64(3)))
-	if total != 13 {
-		t.Fatalf("charged %d logical steps, want 13", total)
+	if total != 19 {
+		t.Fatalf("charged %d logical steps, want 19", total)
 	}
 }
 

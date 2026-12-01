@@ -122,43 +122,16 @@ func propagateAdjacentBooleanLocals(body []hir.Statement) ([]hir.Statement, bool
 	return out, changed
 }
 
-func removeDeadPureLocalStores(body []hir.Statement, resultLocals []string) ([]hir.Statement, bool) {
+func removeDeadPureLocalStores(body []hir.Statement, resultLocals []string, unavailable map[string]bool) ([]hir.Statement, bool) {
 	out := append([]hir.Statement(nil), body...)
 	changed := false
 	for {
-		next, removed := removeDeadPureLocalStoresOnce(out, resultLocals)
+		next, removed := removeDeadPureLocalStoresOnce(out, resultLocals, unavailable)
 		out = next
 		changed = changed || removed
 		if !removed {
 			return out, changed
 		}
-	}
-}
-
-func statementSuccessors(body []hir.Statement, labels map[string]int, index int) []int {
-	statement := body[index]
-	switch statement.Kind {
-	case hir.StmtTypeDispatch:
-		out := []int{labels[statement.Label]}
-		for _, match := range statement.TypeCases {
-			out = append(out, labels[match.Label])
-		}
-		return out
-	case hir.StmtJump:
-		return []int{labels[statement.Label]}
-	case hir.StmtJumpIf:
-		out := []int{labels[statement.Label]}
-		if index+1 < len(body) {
-			out = append(out, index+1)
-		}
-		return out
-	case hir.StmtReturn, hir.StmtTailCallDirect, hir.StmtPanic:
-		return nil
-	default:
-		if index+1 < len(body) {
-			return []int{index + 1}
-		}
-		return nil
 	}
 }
 
@@ -174,6 +147,10 @@ func collectStatementProtectedLocals(statement hir.Statement, protected map[stri
 }
 
 func collectExpressionProtectedLocals(expression hir.Expression, protected map[string]struct{}) {
+	for _, stmt := range expression.Statements {
+		collectStatementProtectedLocals(stmt, protected)
+		collectStatementLocalNames(stmt, func(local string) { protected[local] = struct{}{} })
+	}
 	// Let bindings are expression-local writes rather than CFG statements.
 	// Exclude their locals from statement data-flow substitution.
 	if expression.Kind == hir.ExprLet && expression.Local != "" {
@@ -255,6 +232,9 @@ func collectStatementLocalReads(statement hir.Statement, add func(string)) {
 }
 
 func collectExpressionLocalReads(expression hir.Expression, add func(string)) {
+	for _, stmt := range expression.Statements {
+		collectStatementLocalReads(stmt, add)
+	}
 	if expression.Local != "" {
 		add(expression.Local)
 	}

@@ -3,9 +3,13 @@ package runtime
 import (
 	"errors"
 	"sync"
+
+	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
 type instanceRevision struct {
+	availableOps    []bool
+	disabledOps     ir.Extensions
 	mu              sync.Mutex
 	anchorMu        sync.Mutex
 	anchor          guestRef
@@ -132,13 +136,22 @@ func (revision *instanceRevision) releasePayloadLocked() {
 	revision.entries = nil
 }
 
-func (vm *vm) installInitialRevision(program *Program) error {
+func (code *programCode) bindOperations(disabled ir.Extensions) []bool {
+	available := make([]bool, len(code.queries))
+	for i, query := range code.queries {
+		available[i] = query.Intersection(disabled).Empty()
+	}
+	return available
+}
+
+func (vm *vm) installInitialRevision(program *Program, disabled ir.Extensions) error {
 	code := program.code
 	entryFunction := ""
 	if entry, ok := code.image.DefaultEntry(); ok {
 		entryFunction = code.entries[entry.Name]
 	}
 	revision := &instanceRevision{
+		availableOps: code.bindOperations(disabled), disabledOps: disabled,
 		owner: vm, generation: 1, code: code, symbols: program.symbols, root: vm.rootModule(), modules: vm.moduleRegistry(),
 		moduleOrder: make([]*moduleInstance, len(code.moduleOrder)), entries: cloneEntries(code.entries), entry: entryFunction,
 	}
@@ -161,6 +174,7 @@ func newInstanceRevision(program *Program, previous *instanceRevision, generatio
 		entryFunction = code.entries[entry.Name]
 	}
 	revision := &instanceRevision{
+		availableOps: code.bindOperations(previous.disabledOps), disabledOps: previous.disabledOps,
 		owner: previous.owner, generation: generation, code: code, symbols: program.symbols, modules: registry,
 		moduleOrder: make([]*moduleInstance, len(code.moduleOrder)), entries: cloneEntries(code.entries), entry: entryFunction,
 	}

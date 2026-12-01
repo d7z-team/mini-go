@@ -4,36 +4,36 @@ package bytecode
 import "fmt"
 
 type DescriptorTables struct {
-	Const               []ConstPayload               `json:"const,omitempty"`
-	Local               []LocalPayload               `json:"local,omitempty"`
-	Upvalue             []UpvaluePayload             `json:"upvalue,omitempty"`
-	Global              []GlobalPayload              `json:"global,omitempty"`
-	Address             []AddressPayload             `json:"address,omitempty"`
-	Type                []TypePayload                `json:"type,omitempty"`
-	Operator            []OperatorPayload            `json:"operator,omitempty"`
-	MinMax              []MinMaxPayload              `json:"minmax,omitempty"`
-	MakeSequence        []MakeSequencePayload        `json:"makesequence,omitempty"`
-	MakeMap             []MakeMapPayload             `json:"makemap,omitempty"`
-	MakeStruct          []MakeStructPayload          `json:"makestruct,omitempty"`
-	MakeSlice           []MakeSlicePayload           `json:"makeslice,omitempty"`
-	MakeWaitable        []MakeWaitablePayload        `json:"makewaitable,omitempty"`
-	Select              []SelectPayload              `json:"select,omitempty"`
-	Count               []CountPayload               `json:"count,omitempty"`
-	Field               []FieldPayload               `json:"field,omitempty"`
-	Export              []ExportPayload              `json:"export,omitempty"`
-	InitModule          []InitModulePayload          `json:"initmodule,omitempty"`
-	Label               []LabelPayload               `json:"label,omitempty"`
-	Jump                []JumpPayload                `json:"jump,omitempty"`
-	Call                []CallPayload                `json:"call,omitempty"`
-	CallInterface       []CallInterfacePayload       `json:"callinterface,omitempty"`
-	Closure             []ClosurePayload             `json:"closure,omitempty"`
-	Return              []ReturnPayload              `json:"return,omitempty"`
-	Defer               []DeferPayload               `json:"defer,omitempty"`
-	CallImport          []CallImportPayload          `json:"callimport,omitempty"`
-	TypeDispatch        []TypeDispatchPayload        `json:"typedispatch,omitempty"`
-	CompareBranch       []CompareBranchPayload       `json:"comparebranch,omitempty"`
-	UpdateCompareBranch []UpdateCompareBranchPayload `json:"updatecomparebranch,omitempty"`
-	FieldPath           []FieldPathPayload           `json:"fieldpath,omitempty"`
+	Const         []ConstPayload         `json:"const,omitempty"`
+	Local         []LocalPayload         `json:"local,omitempty"`
+	Upvalue       []UpvaluePayload       `json:"upvalue,omitempty"`
+	Global        []GlobalPayload        `json:"global,omitempty"`
+	Address       []AddressPayload       `json:"address,omitempty"`
+	Type          []TypePayload          `json:"type,omitempty"`
+	Operator      []OperatorPayload      `json:"operator,omitempty"`
+	MinMax        []MinMaxPayload        `json:"minmax,omitempty"`
+	MakeSequence  []MakeSequencePayload  `json:"makesequence,omitempty"`
+	MakeMap       []MakeMapPayload       `json:"makemap,omitempty"`
+	MakeStruct    []MakeStructPayload    `json:"makestruct,omitempty"`
+	MakeSlice     []MakeSlicePayload     `json:"makeslice,omitempty"`
+	MakeWaitable  []MakeWaitablePayload  `json:"makewaitable,omitempty"`
+	Select        []SelectPayload        `json:"select,omitempty"`
+	Count         []CountPayload         `json:"count,omitempty"`
+	Field         []FieldPayload         `json:"field,omitempty"`
+	Export        []ExportPayload        `json:"export,omitempty"`
+	InitModule    []InitModulePayload    `json:"initmodule,omitempty"`
+	Label         []LabelPayload         `json:"label,omitempty"`
+	Jump          []JumpPayload          `json:"jump,omitempty"`
+	Call          []CallPayload          `json:"call,omitempty"`
+	CallInterface []CallInterfacePayload `json:"callinterface,omitempty"`
+	Closure       []ClosurePayload       `json:"closure,omitempty"`
+	Return        []ReturnPayload        `json:"return,omitempty"`
+	Defer         []DeferPayload         `json:"defer,omitempty"`
+	CallImport    []CallImportPayload    `json:"callimport,omitempty"`
+	TypeDispatch  []TypeDispatchPayload  `json:"typedispatch,omitempty"`
+	FieldPath     []FieldPathPayload     `json:"fieldpath,omitempty"`
+	Reflect       []ReflectPayload       `json:"reflect,omitempty"`
+	OpSet         []OpSetPayload         `json:"opset,omitempty"`
 }
 
 func (t *DescriptorTables) Append(value Payload) (uint32, error) {
@@ -229,26 +229,26 @@ func (t *DescriptorTables) Append(value Payload) (uint32, error) {
 		index := uint32(len(t.TypeDispatch))
 		t.TypeDispatch = append(t.TypeDispatch, v)
 		return index, nil
-	case CompareBranchPayload:
-		if uint64(len(t.CompareBranch)) >= 1<<32 {
-			return 0, fmt.Errorf("descriptor table exceeds uint32")
-		}
-		index := uint32(len(t.CompareBranch))
-		t.CompareBranch = append(t.CompareBranch, v)
-		return index, nil
-	case UpdateCompareBranchPayload:
-		if uint64(len(t.UpdateCompareBranch)) >= 1<<32 {
-			return 0, fmt.Errorf("descriptor table exceeds uint32")
-		}
-		index := uint32(len(t.UpdateCompareBranch))
-		t.UpdateCompareBranch = append(t.UpdateCompareBranch, v)
-		return index, nil
 	case FieldPathPayload:
 		if uint64(len(t.FieldPath)) >= 1<<32 {
 			return 0, fmt.Errorf("descriptor table exceeds uint32")
 		}
 		index := uint32(len(t.FieldPath))
 		t.FieldPath = append(t.FieldPath, v)
+		return index, nil
+	case ReflectPayload:
+		if uint64(len(t.Reflect)) >= 1<<32 {
+			return 0, fmt.Errorf("descriptor table exceeds uint32")
+		}
+		index := uint32(len(t.Reflect))
+		t.Reflect = append(t.Reflect, v)
+		return index, nil
+	case OpSetPayload:
+		if uint64(len(t.OpSet)) >= 1<<32 {
+			return 0, fmt.Errorf("descriptor table exceeds uint32")
+		}
+		index := uint32(len(t.OpSet))
+		t.OpSet = append(t.OpSet, v)
 		return index, nil
 	}
 	return 0, fmt.Errorf("unsupported descriptor %T", value)
@@ -520,270 +520,50 @@ func (t *DescriptorTables) Payload(op Opcode, index uint32) (Payload, error) {
 			return t.CallImport[index], nil
 		}
 	case Opcode(67):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(68):
-		if uint64(index) < uint64(len(t.CompareBranch)) {
-			return t.CompareBranch[index], nil
-		}
-	case Opcode(69):
 		if uint64(index) < uint64(len(t.FieldPath)) {
 			return t.FieldPath[index], nil
 		}
-	case Opcode(70):
-		if uint64(index) < uint64(len(t.Type)) {
-			return t.Type[index], nil
-		}
-	case Opcode(71):
-		if uint64(index) < uint64(len(t.CompareBranch)) {
-			return t.CompareBranch[index], nil
-		}
-	case Opcode(72):
+	case Opcode(68):
 		if uint64(index) < uint64(len(t.MinMax)) {
 			return t.MinMax[index], nil
 		}
+	case Opcode(69):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(70):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(71):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(72):
+		if index == 0 {
+			return nil, nil
+		}
 	case Opcode(73):
-		if uint64(index) < uint64(len(t.UpdateCompareBranch)) {
-			return t.UpdateCompareBranch[index], nil
+		if index == 0 {
+			return nil, nil
 		}
 	case Opcode(74):
 		if index == 0 {
 			return nil, nil
 		}
 	case Opcode(75):
-		if index == 0 {
-			return nil, nil
+		if uint64(index) < uint64(len(t.Reflect)) {
+			return t.Reflect[index], nil
 		}
 	case Opcode(76):
-		if index == 0 {
-			return nil, nil
+		if uint64(index) < uint64(len(t.OpSet)) {
+			return t.OpSet[index], nil
 		}
 	case Opcode(77):
 		if index == 0 {
 			return nil, nil
 		}
 	case Opcode(78):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(79):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(80):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(81):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(82):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(83):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(84):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(85):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(86):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(87):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(88):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(89):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(90):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(91):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(92):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(93):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(94):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(95):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(96):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(97):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(98):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(99):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(100):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(101):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(102):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(103):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(104):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(105):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(106):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(107):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(108):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(109):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(110):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(111):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(112):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(113):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(114):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(115):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(116):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(117):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(118):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(119):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(120):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(121):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(122):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(123):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(124):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(125):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(126):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(127):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(128):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(129):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(130):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(131):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(132):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(133):
 		if index == 0 {
 			return nil, nil
 		}
@@ -954,22 +734,22 @@ func (t *DescriptorTables) Clone() DescriptorTables {
 			out.TypeDispatch[i] = clonePayload(v).(TypeDispatchPayload)
 		}
 	}
-	if t.CompareBranch != nil {
-		out.CompareBranch = make([]CompareBranchPayload, len(t.CompareBranch))
-		for i, v := range t.CompareBranch {
-			out.CompareBranch[i] = clonePayload(v).(CompareBranchPayload)
-		}
-	}
-	if t.UpdateCompareBranch != nil {
-		out.UpdateCompareBranch = make([]UpdateCompareBranchPayload, len(t.UpdateCompareBranch))
-		for i, v := range t.UpdateCompareBranch {
-			out.UpdateCompareBranch[i] = clonePayload(v).(UpdateCompareBranchPayload)
-		}
-	}
 	if t.FieldPath != nil {
 		out.FieldPath = make([]FieldPathPayload, len(t.FieldPath))
 		for i, v := range t.FieldPath {
 			out.FieldPath[i] = clonePayload(v).(FieldPathPayload)
+		}
+	}
+	if t.Reflect != nil {
+		out.Reflect = make([]ReflectPayload, len(t.Reflect))
+		for i, v := range t.Reflect {
+			out.Reflect[i] = clonePayload(v).(ReflectPayload)
+		}
+	}
+	if t.OpSet != nil {
+		out.OpSet = make([]OpSetPayload, len(t.OpSet))
+		for i, v := range t.OpSet {
+			out.OpSet[i] = clonePayload(v).(OpSetPayload)
 		}
 	}
 	return out
@@ -1057,13 +837,13 @@ func (t *DescriptorTables) Bytes() int {
 	for _, v := range t.TypeDispatch {
 		total += v.descriptorBytes()
 	}
-	for _, v := range t.CompareBranch {
-		total += v.descriptorBytes()
-	}
-	for _, v := range t.UpdateCompareBranch {
-		total += v.descriptorBytes()
-	}
 	for _, v := range t.FieldPath {
+		total += v.descriptorBytes()
+	}
+	for _, v := range t.Reflect {
+		total += v.descriptorBytes()
+	}
+	for _, v := range t.OpSet {
 		total += v.descriptorBytes()
 	}
 	return total

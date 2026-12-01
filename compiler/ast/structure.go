@@ -346,7 +346,7 @@ func walkStructure(program *Program, limits Limits, assignIDs bool) ([]source.Di
 				continue
 			}
 			switch node.Kind {
-			case StmtInvalid, StmtEmpty, StmtDecl, StmtExpr, StmtAssign, StmtReturn, StmtIf, StmtFor, StmtRange,
+			case StmtInvalid, StmtEmpty, StmtDecl, StmtExpr, StmtAssign, StmtReturn, StmtYield, StmtIf, StmtFor, StmtRange,
 				StmtSwitch, StmtSelect, StmtSend, StmtBlock, StmtLabel, StmtBranch, StmtDefer, StmtGo, StmtPanic:
 			default:
 				collector.Add(structureDiagnostic("ast.stmt.kind.unknown", "unknown statement kind", node.Span))
@@ -415,12 +415,15 @@ func walkStructure(program *Program, limits Limits, assignIDs bool) ([]source.Di
 				continue
 			}
 			switch node.Kind {
-			case ExprIdent, ExprLiteral, ExprUnary, ExprBinary, ExprCall, ExprSelector, ExprIndex, ExprIndexList,
+			case ExprAssembly, ExprInstruction, ExprIdent, ExprLiteral, ExprUnary, ExprBinary, ExprCall, ExprSelector, ExprIndex, ExprIndexList,
 				ExprSlice, ExprComposite, ExprFunc, ExprConvert, ExprAssert, ExprAddr, ExprDeref, ExprReceive, ExprEmbed:
 			default:
 				collector.Add(structureDiagnostic("ast.expr.kind.unknown", "unknown expression kind", node.Span))
 			}
 			addIdentifier(&node.NameID)
+			for i := len(node.AsmBlocks) - 1; i >= 0; i-- {
+				push(&node.AsmBlocks[i], next)
+			}
 			if node.Func != nil {
 				pushTracked(node.Func, next)
 			} else if node.Kind == ExprFunc {

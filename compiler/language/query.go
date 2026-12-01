@@ -1,6 +1,10 @@
 package language
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/d7z-team/mini-go/runtime/bytecode"
+)
 
 func (e *Engine) Diagnostics(uri DocumentURI, previousResultID string) DiagnosticReport {
 	resultID := e.snapshot.resultIDs[uri]
@@ -42,6 +46,20 @@ func (e *Engine) References(uri DocumentURI, position Position, includeDeclarati
 }
 
 func (e *Engine) Hover(uri DocumentURI, position Position) *Hover {
+	if doc, ok := e.snapshot.documents[uri]; ok {
+		if offset, err := doc.Index.Offset(position); err == nil {
+			pkg := e.snapshot.packages[doc.Identity.ModulePath]
+			if _, word := assemblyContext(pkg, doc.Identity.Path, offset); word != nil {
+				code, _ := bytecode.ParseOpcode(word.Name)
+				if op, ok := bytecode.OpcodeSpecFor(code); ok {
+					item := instructionCompletion(op)
+					selected, _ := doc.Index.Range(word.Span.Start.Offset, word.Span.Start.Offset+len(word.Name))
+					signature := "```text\n" + item.Label + " " + item.Detail + "\n```"
+					return &Hover{Contents: MarkupContent{Kind: "markdown", Value: signature + "\n\n" + item.Documentation.Value}, Range: &selected}
+				}
+			}
+		}
+	}
 	occurrence, ok := e.occurrence(uri, position)
 	if !ok {
 		return nil
@@ -53,6 +71,9 @@ func (e *Engine) Hover(uri DocumentURI, position Position) *Hover {
 		detail += " " + occurrence.TypeText
 	}
 	markdown := "```go\n" + detail + "\n```"
+	if ops := e.snapshot.packages[document.Identity.ModulePath].Checked.Info.AssemblyFunctions[occurrence.Object]; len(ops) > 0 {
+		markdown += "\n\nRequires: " + strings.Join(ops, ", ")
+	}
 	if documentation := e.documentation(occurrence); documentation != "" {
 		markdown += "\n\n" + documentation
 	}

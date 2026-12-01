@@ -18,9 +18,7 @@ func generateBytecodeJSON() error {
 	roots = append(roots, types.TypeRef{})
 	roots = append(roots, bytecode.Instruction{})
 	roots = append(roots, bytecode.TypeDispatchPayload{})
-	roots = append(roots, bytecode.CompareBranchPayload{})
-	roots = append(roots, bytecode.UpdateCompareBranchPayload{})
-	roots = append(roots, bytecode.FieldPathPayload{})
+	roots = append(roots, bytecode.FieldPathPayload{}, bytecode.ReflectPayload{}, bytecode.OpSetPayload{})
 	roots = append(roots, bytecode.MicroCode{})
 	roots = append(roots, bytecode.ExecutionImage{}, bytecode.ProgramSymbols{})
 	// Payload roots define the instruction descriptor union. Its codec belongs

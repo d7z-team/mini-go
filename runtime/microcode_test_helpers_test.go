@@ -53,7 +53,7 @@ func insertTestDelay(code *ir.MicroCode, pc, pairs int) {
 	code.Instructions = append(code.Instructions, tail...)
 }
 
-// microcodeLoopArtifact executes three charged instructions per iteration and one
+// microcodeLoopArtifact executes four charged instructions per iteration and one
 // return. It shares the same canonical program between budget tests and timing.
 func microcodeLoopArtifact(t testing.TB, iterations int) ir.Artifact {
 	t.Helper()
@@ -63,18 +63,20 @@ func microcodeLoopArtifact(t testing.TB, iterations int) ir.Artifact {
 		{ID: "one", Type: integer, Value: json.RawMessage(`1`)},
 		{ID: "end", Type: integer, Value: json.RawMessage(strconv.Itoa(iterations))},
 	}
-	code := ir.MicroCode{Types: []types.TypeRef{integer}, Operands: []ir.RegisterFlow{
+	code := ir.MicroCode{Types: []types.TypeRef{integer, types.Builtin(types.PrimitiveBool)}, Operands: []ir.RegisterFlow{
 		{},
 		{Inputs: []ir.Operand{{Kind: ir.OperandLocal}, {Kind: ir.OperandConstant}}, Outputs: []uint32{0}},
 		{Inputs: []ir.Operand{{Kind: ir.OperandSlot}}, Release: []uint32{0}},
-		{Inputs: []ir.Operand{{Kind: ir.OperandLocal}, {Kind: ir.OperandConstant, Index: 1}}},
+		{Inputs: []ir.Operand{{Kind: ir.OperandLocal}, {Kind: ir.OperandConstant, Index: 1}}, Outputs: []uint32{1}},
+		{Inputs: []ir.Operand{{Kind: ir.OperandSlot, Index: 1}}, Release: []uint32{1}},
 		{Inputs: []ir.Operand{{Kind: ir.OperandLocal}}},
 	}}
 	for pc, instruction := range []ir.Instruction{
 		{Op: ir.OpLabel, Payload: ir.LabelPayload{Label: "loop"}},
 		{Op: ir.OpBinary, Payload: ir.OperatorPayload{Operator: "+"}},
 		{Op: ir.OpStoreLocal, Payload: ir.LocalPayload{Local: "counter"}},
-		{Op: ir.OpCompareBranch, Payload: ir.CompareBranchPayload{Operator: "<", Type: integer, Label: "loop", When: true}},
+		{Op: ir.OpBinary, Payload: ir.OperatorPayload{Operator: "<"}},
+		{Op: ir.OpJumpIf, Payload: ir.JumpPayload{Label: "loop"}},
 		{Op: ir.OpReturn, Payload: ir.ReturnPayload{ResultCount: 1}},
 	} {
 		descriptor, err := code.Descriptors.Append(instruction.Payload)
@@ -86,11 +88,12 @@ func microcodeLoopArtifact(t testing.TB, iterations int) ir.Artifact {
 	integerMode := uint16(types.PrimitiveInt)
 	code.Instructions[1].Mode = integerMode | integerMode<<8
 	code.Instructions[2].Mode = integerMode
-	code.Instructions[3].Mode = integerMode
-	code.Instructions[4].Mode = integerMode
+	code.Instructions[3].Mode = integerMode | uint16(types.PrimitiveBool)<<8
+	code.Instructions[4].Mode = uint16(types.PrimitiveBool)
+	code.Instructions[5].Mode = integerMode
 	code.Blocks = []ir.BasicBlock{
-		{First: 0, Count: 3, Fallthrough: 1, Cost: 3},
-		{First: 3, Count: 1, Fallthrough: ir.NoBlock, Cost: 1},
+		{First: 0, Count: 4, Fallthrough: 1, Cost: 4},
+		{First: 4, Count: 1, Fallthrough: ir.NoBlock, Cost: 1},
 	}
 	artifact.Functions = []ir.Function{{ID: "fn.entry", Signature: types.FunctionSignature{Results: []types.TypeRef{integer}}, Locals: []ir.Local{{ID: "counter", Type: integer}}, Code: &code}}
 	artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.entry"}}

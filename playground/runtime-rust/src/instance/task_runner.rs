@@ -76,7 +76,6 @@ pub(super) fn can_execute_private_instruction(task: &Task) -> bool {
         return false;
     }
     let frame = task.frames.last().unwrap();
-    let types = frame.revision.program.decoded.types();
     if frame.panic.is_some()
         || frame.continuation.is_some()
         || frame.returning.is_some()
@@ -144,34 +143,7 @@ pub(super) fn can_execute_private_instruction(task: &Task) -> bool {
         }
         PreparedInstruction::Unary(_) => frame.operand_count(frame.pc) != 0,
         PreparedInstruction::MinMax { arg_count, .. } => frame.operand_count(frame.pc) >= arg_count,
-        PreparedInstruction::LenCompareBranch { .. } => {
-            let descriptor = frame
-                .operand_count(frame.pc)
-                .checked_sub(2)
-                .and_then(|position| frame.input_string_descriptor(frame.pc, position))
-                .is_some();
-            let prepared_length = frame
-                .operand_count(frame.pc)
-                .checked_sub(2)
-                .and_then(|position| {
-                    frame
-                        .input_prepared_len_cap(frame.pc, position, false, types)
-                        .ok()
-                        .flatten()
-                })
-                .is_some();
-            frame.operand_count(frame.pc) >= 2
-                && (descriptor
-                    || prepared_length
-                    || frame.operand_from_end(frame.pc, 1).is_some_and(|value| {
-                        matches!(
-                            value.data,
-                            Data::String(_) | Data::Array(_) | Data::Aggregate(_) | Data::Slice(_)
-                        )
-                    }))
-        }
-        PreparedInstruction::Binary(operator)
-        | PreparedInstruction::CompareBranch { operator, .. } => {
+        PreparedInstruction::Binary(operator) => {
             frame.operand_count(frame.pc) >= 2
                 && !(operator.operator == crate::operators::Operator::Add
                     && matches!(
@@ -182,25 +154,8 @@ pub(super) fn can_execute_private_instruction(task: &Task) -> bool {
                         (Data::String(_), Data::String(_))
                     ))
         }
-        PreparedInstruction::UpdateCompareBranch { .. } => {
-            frame.operand_count(frame.pc) >= 3
-                && frame
-                    .prepared
-                    .operands
-                    .inputs_at(frame.pc)
-                    .first()
-                    .is_some_and(|input| {
-                        input.kind == 2
-                            && matches!(
-                                frame.locals.get(input.index as usize),
-                                Some(Local::Inline(_))
-                            )
-                    })
-        }
         PreparedInstruction::Operand => match &frame.prepared.code[frame.pc] {
-            Instruction::LoadIndex | Instruction::IndexConvert(_) => {
-                frame.operand_count(frame.pc) >= 2
-            }
+            Instruction::LoadIndex => frame.operand_count(frame.pc) >= 2,
             Instruction::Pop => frame.operand_count(frame.pc) != 0,
             Instruction::Zero(_) => matches!(
                 frame.prepared.operand_types[frame.pc],
@@ -233,7 +188,8 @@ pub(super) fn can_execute_private_instruction(task: &Task) -> bool {
             Instruction::MapIterClose(_) => true,
             _ => false,
         },
-        PreparedInstruction::Intrinsic(_)
+        PreparedInstruction::HasOps(_)
+        | PreparedInstruction::Intrinsic(_)
         | PreparedInstruction::Construct(_)
         | PreparedInstruction::Upvalue { .. }
         | PreparedInstruction::Global { .. }
@@ -371,13 +327,10 @@ pub(super) fn try_execute_private_instruction(task: &mut Task, types: &TypeRegis
         }
         | PreparedInstruction::Unary(_)
         | PreparedInstruction::GetPath(_) => 1,
-        PreparedInstruction::Binary(_) | PreparedInstruction::CompareBranch { .. } => 2,
-        PreparedInstruction::LenCompareBranch { .. } => 2,
-        PreparedInstruction::UpdateCompareBranch { .. } => 3,
+        PreparedInstruction::Binary(_) => 2,
         PreparedInstruction::Operand => match function.code[pc] {
             Instruction::Pop | Instruction::LoadField(_) | Instruction::Len | Instruction::Cap => 1,
             Instruction::LoadIndex
-            | Instruction::IndexConvert(_)
             | Instruction::StringRuneAt
             | Instruction::StringNextRuneIndex => 2,
             _ => 0,
@@ -390,7 +343,6 @@ pub(super) fn try_execute_private_instruction(task: &mut Task, types: &TypeRegis
     let mut next_pc = pc + 1;
     let mut result = None;
     let mut direct_local_result = None;
-    let mut local_update = None;
     match function.execution[pc] {
         PreparedInstruction::MinMax {
             kind,
@@ -594,58 +546,7 @@ pub(super) fn try_execute_private_instruction(task: &mut Task, types: &TypeRegis
             };
             result = Some(value);
         }
-        PreparedInstruction::LenCompareBranch {
-            operator,
-            target,
-            when,
-        } => {
-            let Some(right) = frame.operand_from_end(pc, 0) else {
-                return false;
-            };
-            let descriptor = function
-                .operands
-                .inputs_at(pc)
-                .len()
-                .checked_sub(2)
-                .and_then(|position| frame.input_string_descriptor(pc, position));
-            let prepared_length = function
-                .operands
-                .inputs_at(pc)
-                .len()
-                .checked_sub(2)
-                .and_then(|position| {
-                    frame
-                        .input_prepared_len_cap(pc, position, false, types)
-                        .ok()
-                        .flatten()
-                });
-            let length = if let Some(descriptor) = descriptor {
-                descriptor.length as usize
-            } else if let Some(length) = prepared_length {
-                length
-            } else {
-                let Some(left) = frame.operand_from_end(pc, 1) else {
-                    return false;
-                };
-                match &left.data {
-                    Data::String(bytes) => bytes.len(),
-                    Data::Array(values) => values.len(),
-                    Data::Aggregate(value) if value.is_array() => value.len(),
-                    Data::Slice(slice) => slice.length,
-                    _ => return false,
-                }
-            };
-            let Ok(matched) =
-                crate::operators::compare_length(operator.operator, length as i64, &right)
-            else {
-                return false;
-            };
-            if matched == when {
-                next_pc = target;
-            }
-        }
-        PreparedInstruction::Binary(operator)
-        | PreparedInstruction::CompareBranch { operator, .. } => {
+        PreparedInstruction::Binary(operator) => {
             if frame.operand_count(pc) < 2 {
                 return false;
             }
@@ -666,51 +567,7 @@ pub(super) fn try_execute_private_instruction(task: &mut Task, types: &TypeRegis
             let Ok(value) = crate::operators::binary(operator, &left, &right, types) else {
                 return false;
             };
-            if let PreparedInstruction::CompareBranch { target, when, .. } = function.execution[pc]
-            {
-                let Data::Bool(matched) = value.data else {
-                    return false;
-                };
-                if matched == when {
-                    next_pc = target;
-                }
-            } else {
-                result = Some(value);
-            }
-        }
-        PreparedInstruction::UpdateCompareBranch {
-            update,
-            comparison,
-            target,
-            when,
-        } => {
-            let (Some(current), Some(delta), Some(bound)) = (
-                frame.operand_from_end(pc, 2),
-                frame.operand_from_end(pc, 1),
-                frame.operand_from_end(pc, 0),
-            ) else {
-                return false;
-            };
-            let Ok(updated) = crate::operators::binary(update, &current, &delta, types) else {
-                return false;
-            };
-            let Ok(compared) = crate::operators::binary(comparison, &updated, &bound, types) else {
-                return false;
-            };
-            let Data::Bool(matched) = compared.data else {
-                return false;
-            };
-            let local = function.operands.inputs_at(pc)[0].index as usize;
-            let Some(Local::Inline(slot)) = frame.locals.get(local) else {
-                return false;
-            };
-            if crate::instance::frame::InlineScalar::from_value(&updated).is_none() {
-                return false;
-            }
-            local_update = Some((*slot, updated));
-            if matched == when {
-                next_pc = target;
-            }
+            result = Some(value);
         }
         PreparedInstruction::Operand => match &function.code[pc] {
             Instruction::Pop => {}
@@ -778,7 +635,7 @@ pub(super) fn try_execute_private_instruction(task: &mut Task, types: &TypeRegis
                     result = Some(value);
                 }
             }
-            Instruction::LoadIndex | Instruction::IndexConvert(_) => {
+            Instruction::LoadIndex => {
                 let Some(key) = frame.operand_from_end(pc, 0) else {
                     return false;
                 };
@@ -823,17 +680,6 @@ pub(super) fn try_execute_private_instruction(task: &mut Task, types: &TypeRegis
                     if result.is_none() {
                         return false;
                     }
-                }
-                if matches!(function.code[pc], Instruction::IndexConvert(_)) {
-                    let Some(target) = function.operand_types[pc].as_ref() else {
-                        return false;
-                    };
-                    let Ok(value) =
-                        crate::operators::convert(result.take().unwrap(), target.clone(), types)
-                    else {
-                        return false;
-                    };
-                    result = Some(value);
                 }
             }
             Instruction::Len | Instruction::Cap => {
@@ -958,7 +804,8 @@ pub(super) fn try_execute_private_instruction(task: &mut Task, types: &TypeRegis
             }
             _ => return false,
         },
-        PreparedInstruction::Intrinsic(_)
+        PreparedInstruction::HasOps(_)
+        | PreparedInstruction::Intrinsic(_)
         | PreparedInstruction::Construct(_)
         | PreparedInstruction::Upvalue { .. }
         | PreparedInstruction::Global { .. }
@@ -989,11 +836,6 @@ pub(super) fn try_execute_private_instruction(task: &mut Task, types: &TypeRegis
     }
     frame.begin_slots(pc);
     frame.slot_input = 0;
-    if let Some((slot, value)) = local_update
-        && frame.scalar_values.set(slot, &value).is_err()
-    {
-        return false;
-    }
     if let Some(index) = direct_local_result {
         let pushed = match frame.push_prepared_local_result(index) {
             Ok(pushed) => pushed,

@@ -106,6 +106,7 @@ type TypeDecl struct {
 }
 
 type FuncDecl struct {
+	Assembly   bool        `json:"assembly,omitempty"`
 	NodeID     NodeID      `json:"node_id,omitempty"`
 	Name       string      `json:"name"`
 	NameID     Identifier  `json:"name_identifier,omitempty"`
@@ -193,6 +194,7 @@ const (
 	StmtExpr    StmtKind = "expr"
 	StmtAssign  StmtKind = "assign"
 	StmtReturn  StmtKind = "return"
+	StmtYield   StmtKind = "yield"
 	StmtIf      StmtKind = "if"
 	StmtFor     StmtKind = "for"
 	StmtRange   StmtKind = "range"
@@ -254,31 +256,34 @@ type CaseClause struct {
 type ExprKind string
 
 const (
-	ExprInvalid   ExprKind = ""
-	ExprIdent     ExprKind = "ident"
-	ExprLiteral   ExprKind = "literal"
-	ExprUnary     ExprKind = "unary"
-	ExprBinary    ExprKind = "binary"
-	ExprCall      ExprKind = "call"
-	ExprSelector  ExprKind = "selector"
-	ExprIndex     ExprKind = "index"
-	ExprIndexList ExprKind = "index_list"
-	ExprSlice     ExprKind = "slice"
-	ExprComposite ExprKind = "composite"
-	ExprFunc      ExprKind = "func"
-	ExprConvert   ExprKind = "convert"
-	ExprAssert    ExprKind = "assert"
-	ExprAddr      ExprKind = "addr"
-	ExprDeref     ExprKind = "deref"
-	ExprReceive   ExprKind = "receive"
-	ExprEmbed     ExprKind = "embed"
+	ExprInvalid     ExprKind = ""
+	ExprIdent       ExprKind = "ident"
+	ExprLiteral     ExprKind = "literal"
+	ExprUnary       ExprKind = "unary"
+	ExprBinary      ExprKind = "binary"
+	ExprCall        ExprKind = "call"
+	ExprInstruction ExprKind = "instruction"
+	ExprAssembly    ExprKind = "assembly"
+	ExprSelector    ExprKind = "selector"
+	ExprIndex       ExprKind = "index"
+	ExprIndexList   ExprKind = "index_list"
+	ExprSlice       ExprKind = "slice"
+	ExprComposite   ExprKind = "composite"
+	ExprFunc        ExprKind = "func"
+	ExprConvert     ExprKind = "convert"
+	ExprAssert      ExprKind = "assert"
+	ExprAddr        ExprKind = "addr"
+	ExprDeref       ExprKind = "deref"
+	ExprReceive     ExprKind = "receive"
+	ExprEmbed       ExprKind = "embed"
 )
 
 type Expression struct {
-	NodeID NodeID      `json:"node_id,omitempty"`
-	Kind   ExprKind    `json:"kind,omitempty"`
-	Span   source.Span `json:"span,omitempty"`
-	Name   string      `json:"name,omitempty"`
+	AsmBlocks []BlockStmt `json:"asm_blocks,omitempty"`
+	NodeID    NodeID      `json:"node_id,omitempty"`
+	Kind      ExprKind    `json:"kind,omitempty"`
+	Span      source.Span `json:"span,omitempty"`
+	Name      string      `json:"name,omitempty"`
 	// FunctionModule/FunctionID bind compiler-generated references to their
 	// definition. Source parsing never creates these fields.
 	FunctionModule string       `json:"function_module,omitempty"`

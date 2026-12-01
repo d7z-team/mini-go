@@ -101,12 +101,55 @@ func ValidateProgramSymbols(image *ExecutionImage, symbols *ProgramSymbols) erro
 			return fmt.Errorf("validate package symbols %q: %w", modulePath, err)
 		}
 	}
+	if err := ValidateSymbolSources(symbols); err != nil {
+		return err
+	}
 	hash, err := HashProgramSymbols(*symbols)
 	if err != nil {
 		return err
 	}
 	if symbols.Hash != hash {
 		return errors.New("program symbols hash mismatch")
+	}
+	return nil
+}
+
+// ValidateSymbolSources resolves cross-package inlining positions against their defining files.
+func ValidateSymbolSources(symbols *ProgramSymbols) error {
+	files := make(map[string]map[string]struct{}, len(symbols.Packages))
+	for path, pkg := range symbols.Packages {
+		index, err := validateSymbolFiles(pkg.Files)
+		if err != nil {
+			return err
+		}
+		files[path] = index
+	}
+	check := func(p Location) error {
+		if p.Module != "" {
+			if _, ok := files[p.Module][p.File]; !ok {
+				return fmt.Errorf("unknown inline source %s/%s", p.Module, p.File)
+			}
+		}
+		return nil
+	}
+	for _, pkg := range symbols.Packages {
+		for _, fn := range pkg.Functions {
+			for _, site := range fn.InlineSites {
+				if _, ok := files[site.Module]; !ok {
+					return fmt.Errorf("unknown inline module %s", site.Module)
+				}
+				if err := check(site.Call); err != nil {
+					return err
+				}
+			}
+			for _, loc := range fn.Locations {
+				for _, point := range loc.Points {
+					if err := check(point); err != nil {
+						return err
+					}
+				}
+			}
+		}
 	}
 	return nil
 }
@@ -250,9 +293,17 @@ func validateFunctionSymbols(code functionSymbolLayout, symbols *FunctionSymbols
 		}
 		delete(upvalues, upvalue.ID)
 	}
+	for i, site := range symbols.InlineSites {
+		if site.LocalPrefix == "" || site.Parent < 0 || site.Parent > i || site.Function == "" || site.Module == "" {
+			return fmt.Errorf("invalid inline site %d", i+1)
+		}
+		if err := validateSymbolLocation(&site.Call, files); err != nil {
+			return err
+		}
+	}
 	previousPC := -1
 	for index, location := range symbols.Locations {
-		if location.PC < 0 || location.PC >= pcCount || location.PC <= previousPC || len(location.Points) == 0 {
+		if location.Inline < 0 || location.Inline > len(symbols.InlineSites) || location.PC < 0 || location.PC >= pcCount || location.PC <= previousPC || len(location.Points) == 0 {
 			return fmt.Errorf("invalid instruction symbol %d", index)
 		}
 		seen := make(map[Location]struct{}, len(location.Points))
@@ -274,7 +325,7 @@ func validateSymbolLocation(location *Location, files map[string]struct{}) error
 	if location == nil {
 		return nil
 	}
-	if _, ok := files[strings.TrimSpace(location.File)]; !ok {
+	if _, ok := files[strings.TrimSpace(location.File)]; strings.TrimSpace(location.File) == "" || !ok && location.Module == "" {
 		return fmt.Errorf("unknown source file %q", location.File)
 	}
 	if location.Line <= 0 || location.Column < 0 {

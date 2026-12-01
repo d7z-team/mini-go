@@ -44,6 +44,9 @@ func (e *Execution) recordGuestSample(frame *frame, functionID string, pc int, i
 	if location := runtimeLocation(frame, functionID, pc); location != nil {
 		key.Location = *location
 	}
+	if chain := frame.revision.symbols.inlineChain(key.Module, functionID, pc); len(chain) > 0 {
+		key.Module, key.FunctionID = chain[0].Module, chain[0].Function
+	}
 	e.mu.Lock()
 	if _, exists := e.profileSamples[key]; !exists && len(e.profileSamples) >= e.profileLimit {
 		e.profileDropped++

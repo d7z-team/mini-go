@@ -31,6 +31,18 @@ func validateInstructionPayload(path string, inst *Instruction) error {
 		return nil
 	}
 	switch inst.Op {
+	case OpHasOps:
+		payload, err := validationPayload[OpSetPayload](path, inst)
+		if err != nil {
+			return err
+		}
+		if err = ValidateOperationSet(payload.Ops); err != nil {
+			return newValidationError(path, err)
+		}
+	case OpReflect:
+		if _, ok := inst.operationContract(); !ok {
+			return newValidationError(path, errors.New("unknown reflection operation"))
+		}
 	case OpGetPath:
 		payload, err := validationPayload[FieldPathPayload](path, inst)
 		if err != nil {
@@ -38,39 +50,6 @@ func validateInstructionPayload(path string, inst *Instruction) error {
 		}
 		if !payload.Type.Valid() || len(payload.Fields) == 0 || len(payload.Fields) > 16 {
 			return newValidationError(path, errors.New("field path requires a root type and 1 to 16 fields"))
-		}
-	case OpCompareBranch, OpLenCompareBranch:
-		payload, err := validationPayload[CompareBranchPayload](path, inst)
-		if err != nil {
-			return err
-		}
-		comparisonName := "comparison"
-		if inst.Op == OpLenCompareBranch {
-			comparisonName = "length comparison"
-		}
-		if payload.Label == "" || !payload.Type.Valid() {
-			return missingValidationError(path, errors.New(comparisonName+" requires a type and target"))
-		}
-		switch payload.Operator {
-		case "==", "!=", "<", "<=", ">", ">=":
-		default:
-			return newValidationError(path, errors.New("invalid comparison operator"))
-		}
-	case OpUpdateCompareBranch:
-		payload, err := validationPayload[UpdateCompareBranchPayload](path, inst)
-		if err != nil {
-			return err
-		}
-		if payload.Label == "" || !payload.Type.Valid() {
-			return missingValidationError(path, errors.New("update comparison requires a type and target"))
-		}
-		if payload.Update != "+" && payload.Update != "-" {
-			return newValidationError(path, errors.New("update comparison requires + or - update"))
-		}
-		switch payload.Comparison {
-		case "==", "!=", "<", "<=", ">", ">=":
-		default:
-			return newValidationError(path, errors.New("invalid update comparison operator"))
 		}
 	case OpTypeDispatch:
 		payload, err := validationPayload[TypeDispatchPayload](path, inst)
@@ -109,7 +88,7 @@ func validateInstructionPayload(path string, inst *Instruction) error {
 		if strings.TrimSpace(payload.Constant) == "" {
 			return missingValidationError(path+".payload.constant", errors.New("missing constant id"))
 		}
-	case OpZero, OpTypeAssert, OpTypeAssertOK, OpConvert, OpIndexConvert:
+	case OpZero, OpTypeAssert, OpTypeAssertOK, OpConvert:
 		payload, err := validationPayload[TypePayload](path, inst)
 		if err != nil {
 			return err
@@ -404,7 +383,7 @@ func validateInstructionPayload(path string, inst *Instruction) error {
 		if err != nil {
 			return err
 		}
-		if _, ok := payload.Contract(); !ok {
+		if _, ok := payload.contract(); !ok {
 			return schemaMismatchValidationError(path+".payload", fmt.Errorf("unresolved host import %q with signature %q", payload.Name, payload.Signature))
 		}
 	}

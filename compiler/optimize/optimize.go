@@ -4,14 +4,13 @@ package optimize
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/d7z-team/mini-go/compiler/constant"
 	"github.com/d7z-team/mini-go/compiler/hir"
 )
 
-// Level selects the optional HIR pipeline. Level 0 emits lowered HIR without
-// optional transformations; levels 1 and 2 enable progressively stronger,
-// function-local passes.
+// Level selects the optional HIR pipeline, including call-site inlining at O1 and O2.
 type Level uint8
 
 const (
@@ -20,8 +19,12 @@ const (
 	LevelFull
 )
 
-// Apply returns a deterministic, function-local optimization of program.
+// Apply optimizes a program using its local function definitions.
 func Apply(program hir.Program, level Level) (hir.Program, error) {
+	return ApplyWithImports(program, level, nil, nil)
+}
+
+func ApplyWithImports(program hir.Program, level Level, imports map[string]InlineModule, report func(InlineDecision)) (hir.Program, error) {
 	if level > LevelFull {
 		return hir.Program{}, fmt.Errorf("unsupported HIR optimization level %d", level)
 	}
@@ -45,9 +48,6 @@ func Apply(program hir.Program, level Level) (hir.Program, error) {
 			return hir.Program{}, fmt.Errorf("function %s: %w", out.Functions[index].ID, err)
 		}
 		out.Functions[index].Body = optimized
-		if level < LevelFull {
-			markDirectTailCall(&out.Functions[index], logicalFunctions)
-		}
 		if level >= LevelFull {
 			body, _ := foldPureBooleanBranches(out.Functions[index].Body)
 			body, _ = propagateAdjacentBooleanLocals(body)
@@ -56,8 +56,22 @@ func Apply(program hir.Program, level Level) (hir.Program, error) {
 			if err != nil {
 				return hir.Program{}, fmt.Errorf("function %s: %w", out.Functions[index].ID, err)
 			}
-			body, _ = removeDeadPureLocalStores(body, out.Functions[index].ResultLocals)
+			unavailable := map[string]bool{}
+			body, _ = removeDeadPureLocalStores(body, out.Functions[index].ResultLocals, unavailable)
+			if len(unavailable) > 0 {
+				locals := append([]hir.Local(nil), out.Functions[index].Locals...)
+				for i := range locals {
+					locals[i].Optimized = unavailable[locals[i].ID]
+				}
+				out.Functions[index].Locals = locals
+			}
 			out.Functions[index].Body = body
+		}
+	}
+	inlineAssembly(&out, level, imports, report)
+	if level < LevelFull {
+		for i := range out.Functions {
+			markDirectTailCall(&out.Functions[i], logicalFunctions)
 		}
 	}
 	if level >= LevelFull {
@@ -104,12 +118,13 @@ func markDirectTailCall(function *hir.Function, logicalFunctions map[string]hir.
 }
 
 func cloneStatements(statements []hir.Statement) []hir.Statement {
-	out := cloneSlice(statements)
+	out := slices.Clone(statements)
 	for index := range out {
-		out[index].SourcePoints = cloneSlice(statements[index].SourcePoints)
-		out[index].TypeCases = cloneSlice(statements[index].TypeCases)
-		out[index].SelectCases = cloneSlice(statements[index].SelectCases)
-		out[index].Targets = cloneSlice(statements[index].Targets)
+		out[index].Inline = slices.Clone(statements[index].Inline)
+		out[index].SourcePoints = slices.Clone(statements[index].SourcePoints)
+		out[index].TypeCases = slices.Clone(statements[index].TypeCases)
+		out[index].SelectCases = slices.Clone(statements[index].SelectCases)
+		out[index].Targets = slices.Clone(statements[index].Targets)
 		out[index].Expr = cloneExpression(statements[index].Expr)
 		out[index].Object = cloneExpression(statements[index].Object)
 		out[index].Index = cloneExpression(statements[index].Index)
@@ -131,17 +146,10 @@ func cloneExpressions(expressions []hir.Expression) []hir.Expression {
 	return out
 }
 
-func cloneSlice[T any](input []T) []T {
-	if input == nil {
-		return nil
-	}
-	output := make([]T, len(input))
-	copy(output, input)
-	return output
-}
-
 func cloneExpression(expression hir.Expression) hir.Expression {
 	out := expression
+	out.OpSet = slices.Clone(expression.OpSet)
+	out.Statements = cloneStatements(expression.Statements)
 	for _, child := range []struct {
 		target **hir.Expression
 		source *hir.Expression
@@ -176,10 +184,10 @@ func cloneExpression(expression hir.Expression) hir.Expression {
 			out.Fields[index] = hir.FieldValue{Name: field.Name, Value: cloneExpression(field.Value)}
 		}
 	}
-	out.Locals = cloneSlice(expression.Locals)
-	out.Captures = cloneSlice(expression.Captures)
-	out.Path = cloneSlice(expression.Path)
-	out.ResultTypes = cloneSlice(expression.ResultTypes)
+	out.Locals = slices.Clone(expression.Locals)
+	out.Captures = slices.Clone(expression.Captures)
+	out.Path = slices.Clone(expression.Path)
+	out.ResultTypes = slices.Clone(expression.ResultTypes)
 	return out
 }
 

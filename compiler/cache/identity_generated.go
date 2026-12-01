@@ -43,6 +43,19 @@ func EncodeIdentityAction(w *identity.Writer, value Action) {
 	w.LeaveStructure()
 }
 
+// EncodeIdentityAssemblyExport writes the compiler identity schema fields.
+func EncodeIdentityAssemblyExport(w *identity.Writer, value AssemblyExport) {
+	if !w.EnterStructure() {
+		return
+	}
+	w.String(string(value.ID))
+	w.Uint(uint64(len(value.RequiredOps)))
+	for i0 := range value.RequiredOps {
+		w.String(string(value.RequiredOps[i0]))
+	}
+	w.LeaveStructure()
+}
+
 // EncodeIdentityDependency writes the compiler identity schema fields.
 func EncodeIdentityDependency(w *identity.Writer, value Dependency) {
 	if !w.EnterStructure() {
@@ -97,6 +110,10 @@ func EncodeIdentityGenericTemplate(w *identity.Writer, value GenericTemplate) {
 	if !w.EnterStructure() {
 		return
 	}
+	w.Uint(uint64(len(value.RequiredOps)))
+	for i0 := range value.RequiredOps {
+		w.String(string(value.RequiredOps[i0]))
+	}
 	w.String(string(value.DeclID))
 	w.String(string(value.Kind))
 	w.String(string(value.Name))
@@ -134,6 +151,11 @@ func EncodeIdentityPackageData(w *identity.Writer, value PackageData) {
 	if !w.EnterStructure() {
 		return
 	}
+	w.Uint(uint64(len(value.AssemblyExports)))
+	for i0 := range value.AssemblyExports {
+		EncodeIdentityAssemblyExport(w, value.AssemblyExports[i0])
+	}
+	w.Bytes(value.AssemblyBodies)
 	w.String(string(value.Format))
 	w.Uint(uint64(value.Version))
 	w.String(string(value.ModulePath))

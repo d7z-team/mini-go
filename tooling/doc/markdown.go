@@ -211,13 +211,6 @@ func writeComment(out *bytes.Buffer, source Comment, pkg Package, packages map[s
 	if strings.TrimSpace(source.Text) == "" {
 		return
 	}
-	symbols := map[string]bool{}
-	for _, symbol := range pkg.Symbols {
-		symbols[symbol.Name] = true
-		for _, method := range symbol.Methods {
-			symbols[symbol.Name+"."+method.Name] = true
-		}
-	}
 	parser := commentdoc.Parser{
 		LookupPackage: func(name string) (string, bool) {
 			if name == pkg.Name {
@@ -227,10 +220,7 @@ func writeComment(out *bytes.Buffer, source Comment, pkg Package, packages map[s
 			return modulePath, ok
 		},
 		LookupSym: func(receiver, name string) bool {
-			if receiver == "" {
-				return symbols[name]
-			}
-			return symbols[receiver+"."+name]
+			return referenceHeading(pkg, receiver, name) != ""
 		},
 	}
 	printer := commentdoc.Printer{
@@ -251,10 +241,9 @@ func writeComment(out *bytes.Buffer, source Comment, pkg Package, packages map[s
 			}
 			url := relativeMarkdownPath(filePath, targetFile)
 			if link.Name != "" {
-				kind := symbolKind(target, link.Recv, link.Name)
-				heading := kind + " " + link.Name
-				if link.Recv != "" {
-					heading = "func " + link.Recv + "." + link.Name
+				heading := referenceHeading(target, link.Recv, link.Name)
+				if heading == "" {
+					return ""
 				}
 				url += "#" + headingAnchor(heading)
 			}
@@ -339,14 +328,28 @@ func symbolHeading(symbol Symbol) string {
 	return symbol.Kind + " " + symbol.Name
 }
 
-func symbolKind(pkg Package, receiver, name string) string {
-	if receiver != "" {
-		return "func"
-	}
+func referenceHeading(pkg Package, receiver, name string) string {
 	for _, symbol := range pkg.Symbols {
-		if symbol.Name == name {
-			return symbol.Kind
+		if !symbol.Exported {
+			continue
 		}
+		if receiver == "" && symbol.Name == name {
+			return symbolHeading(symbol)
+		}
+		if symbol.Kind != "type" || symbol.Name != receiver {
+			continue
+		}
+		for _, member := range symbol.Members {
+			if member.Exported && member.Name == name {
+				return member.Kind + " " + receiver + "." + name
+			}
+		}
+		for _, method := range symbol.Methods {
+			if method.Exported && method.Name == name {
+				return symbolHeading(method)
+			}
+		}
+		break
 	}
 	return ""
 }

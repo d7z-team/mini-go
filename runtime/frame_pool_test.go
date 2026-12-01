@@ -718,6 +718,45 @@ func TestPreparedLocalForwardCopiesInlineAggregateBytes(t *testing.T) {
 	}
 }
 
+func TestInlineStringReadsFollowLocalWritesAndFrameReuse(t *testing.T) {
+	module := newManagedValueTestModule()
+	typ := predeclaredRuntimeTypes["String"]
+	function := loadedFunction{
+		Decl: ir.Function{ID: "fn.strings", Code: &ir.MicroCode{}, Locals: []ir.Local{
+			{ID: "a", Type: typ.Ref}, {ID: "b", Type: typ.Ref},
+		}},
+		LocalTypes: []vmType{typ, typ}, LocalVariadic: []bool{false, false},
+	}
+	f, _, err := newFrame(module, function, []vmValue{newVMValue(typ, "a\x00"), newVMValue(typ, "bb")}, nil, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := f.localCells[1]
+	snapshot := dst.load().payload()
+	f.beginMicroInstruction(0, &preparedInstruction{operands: &ir.RegisterFlow{Outputs: []uint32{ir.LocalOutput | 1}}})
+	if ok, err := f.copyLocalToOutput(0); !ok || err != nil {
+		t.Fatalf("forward string: %v, %v", ok, err)
+	}
+	if got := dst.load().payload(); got != "a\x00" {
+		t.Fatalf("forwarded string = %q", got)
+	}
+	if err := dst.store(newVMValue(typ, "\xffc")); err != nil {
+		t.Fatal(err)
+	}
+	if got := dst.load().payload(); got != "\xffc" || snapshot != "bb" {
+		t.Fatalf("current = %q, snapshot = %q", got, snapshot)
+	}
+	f.recycle()
+	reused, _, err := newFrame(module, function, nil, nil, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reused.recycle()
+	if got := reused.localCells[1].load().payload(); got != "" {
+		t.Fatalf("fresh activation string = %q", got)
+	}
+}
+
 func TestInlineCopyRejectsAggregateSubview(t *testing.T) {
 	layout := preparedValueLayout{ID: 1, Stride: 8, Logical: 8}
 	owner := &frame{

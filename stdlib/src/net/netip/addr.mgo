@@ -7,8 +7,7 @@
 // IP address and a port) and [Prefix] (an IP address and a bit length
 // prefix).
 //
-// Compared to the [net.IP] type, [Addr] type takes less memory, is immutable,
-// and is comparable (supports == and being a map key).
+// [Addr] values are immutable and can be compared or used as map keys.
 package netip
 
 import (
@@ -20,10 +19,9 @@ import (
 var errInvalidAddr = errors.New("invalid IP address")
 
 // Addr represents an IPv4 or IPv6 address (with or without a scoped
-// addressing zone), similar to [net.IP] or [net.IPAddr].
+// addressing zone).
 //
-// Unlike [net.IP] or [net.IPAddr], Addr is a comparable value
-// type (it supports == and can be a map key) and is immutable.
+// Addr is immutable and comparable.
 //
 // The zero Addr is not a valid IP address.
 // Addr{} is distinct from both 0.0.0.0 and ::.
@@ -49,7 +47,6 @@ func AddrFrom16(value [16]byte) Addr {
 }
 
 // AddrFromSlice parses the 4- or 16-byte byte slice as an IPv4 or IPv6 address.
-// Note that a [net.IP] can be passed directly as the []byte argument.
 // If slice's length is not 4 or 16, AddrFromSlice returns [Addr]{}, false.
 func AddrFromSlice(value []byte) (Addr, bool) {
 	if len(value) == 4 {
@@ -531,8 +528,7 @@ func (address Addr) IsLinkLocalUnicast() bool {
 
 // IsPrivate reports whether ip is a private address, according to RFC 1918
 // (IPv4 addresses) and RFC 4193 (IPv6 addresses). That is, it reports whether
-// ip is in 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, or fc00::/7. This is the
-// same as [net.IP.IsPrivate].
+// ip is in 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, or fc00::/7.
 func (address Addr) IsPrivate() bool {
 	if address.Is4() {
 		return address.bytes[12] == 10 || address.bytes[12] == 172 && address.bytes[13] & 240 == 16 || address.bytes[12] == 192 && address.bytes[13] == 168

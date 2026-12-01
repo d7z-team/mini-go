@@ -358,6 +358,10 @@ export class TypeRegistry {
     }
   }
 
+  typeNodes(): Iterable<TypeNode> {
+    return this.nodes.values();
+  }
+
   /** Build a registry containing only the selected reachable nodes. */
   static detached(module: string, nodes: readonly TypeNode[]): TypeRegistry {
     const registry = new TypeRegistry(module, undefined);

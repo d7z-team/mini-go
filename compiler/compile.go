@@ -1,12 +1,15 @@
 package compiler
 
 import (
+	"bytes"
 	"context"
+	"encoding/gob"
 	"sort"
 	"strings"
 
 	"github.com/d7z-team/mini-go/compiler/cache"
 	"github.com/d7z-team/mini-go/compiler/emit"
+	"github.com/d7z-team/mini-go/compiler/hir"
 	"github.com/d7z-team/mini-go/compiler/lower"
 	"github.com/d7z-team/mini-go/compiler/optimize"
 	check "github.com/d7z-team/mini-go/compiler/semantic"
@@ -48,6 +51,8 @@ type Stats struct {
 	TestsDiscovered    int
 }
 
+type InlineDecision = optimize.InlineDecision
+
 type Request struct {
 	Context          context.Context
 	Root             string
@@ -58,6 +63,7 @@ type Request struct {
 	CacheVerify      bool
 	CacheHash        bool
 	TraceCache       func(cache.Event)
+	TraceInline      func(InlineDecision)
 	Limits           Limits
 	HostCapabilities map[string][]string
 	Optimization     OptimizationLevel
@@ -99,7 +105,7 @@ func (r compiledPackage) OK() bool {
 	return !source.HasErrors(r.Diagnostics)
 }
 
-func compileParsedPackageWithLimits(ctx context.Context, parsed workspace.OwnedPackage, previous *check.CheckedProgram, options lower.Options, dependencies map[string]cache.PackageData, limits Limits, optimization OptimizationLevel) (compiledPackage, error) {
+func compileParsedPackageWithLimits(ctx context.Context, parsed workspace.OwnedPackage, previous *check.CheckedProgram, options lower.Options, dependencies map[string]cache.PackageData, limits Limits, optimization OptimizationLevel, report func(InlineDecision)) (compiledPackage, error) {
 	if previous == nil {
 		parsed.Syntax.DiscardDocuments()
 	}
@@ -164,6 +170,16 @@ func compileParsedPackageWithLimits(ctx context.Context, parsed workspace.OwnedP
 		dependency.Members = append([]check.DependencyExport(nil), dependency.Members...)
 		path := dependency.ModulePath
 		data := dependencies[path]
+		ops := make(map[string][]string, len(data.AssemblyExports))
+		for _, e := range data.AssemblyExports {
+			ops[e.ID] = e.RequiredOps
+		}
+		for j := range dependency.Members {
+			m := &dependency.Members[j]
+			if required, ok := ops[m.ID]; ok {
+				m.RequiredOps = append([]string{}, required...)
+			}
+		}
 		for _, template := range data.GenericTemplates {
 			switch template.Kind {
 			case "method":
@@ -186,8 +202,12 @@ func compileParsedPackageWithLimits(ctx context.Context, parsed workspace.OwnedP
 				for i, param := range template.Decl.Func.TypeParams {
 					params[i] = param.Name
 				}
+				var ops []string
+				if template.Decl.Func.Assembly {
+					ops = append([]string{}, template.RequiredOps...)
+				}
 				dependency.Members = append(dependency.Members, check.DependencyExport{
-					ModulePath: path, Name: template.Name, Kind: check.ObjectFunc, Type: template.Type, TypeParams: params,
+					RequiredOps: ops, ModulePath: path, Name: template.Name, Kind: check.ObjectFunc, Type: template.Type, TypeParams: params,
 				})
 			case "type":
 				export := check.DependencyExport{ModulePath: path, Name: template.Name, Kind: check.ObjectType, Type: template.Type}
@@ -238,7 +258,6 @@ func compileParsedPackageWithLimits(ctx context.Context, parsed workspace.OwnedP
 			return compiledPackage{}, err
 		}
 	}
-	options.AccelerateBlocks = optimization != 0
 	hirProgram, diagnostics := lower.Lower(checked, options)
 	if len(diagnostics) != 0 {
 		return compiledPackage{Diagnostics: boundedDiagnostics(diagnostics, limits.MaxDiagnostics)}, nil
@@ -246,7 +265,21 @@ func compileParsedPackageWithLimits(ctx context.Context, parsed workspace.OwnedP
 	if err := ctx.Err(); err != nil {
 		return compiledPackage{}, err
 	}
-	hirProgram, err = optimize.Apply(hirProgram, optimize.Level(optimization))
+	inlineExports := optimize.ExportInlineBodies(hirProgram)
+	imports := map[string]optimize.InlineModule{}
+	if optimization != OptimizationNone {
+		for path, data := range packageDependencies {
+			if len(data.AssemblyBodies) == 0 {
+				continue
+			}
+			var bodies []hir.Function
+			if err := gob.NewDecoder(bytes.NewReader(data.AssemblyBodies)).Decode(&bodies); err != nil {
+				return compiledPackage{}, err
+			}
+			imports[path] = optimize.InlineModule{Functions: bodies, Types: &data.TypeTable}
+		}
+	}
+	hirProgram, err = optimize.ApplyWithImports(hirProgram, optimize.Level(optimization), imports, report)
 	if err != nil {
 		return compiledPackage{Diagnostics: []source.Diagnostic{diagnostic("compiler.optimize", "optimize module "+sourceProgram.ModulePath+": "+err.Error())}}, nil
 	}
@@ -264,7 +297,10 @@ func compileParsedPackageWithLimits(ctx context.Context, parsed workspace.OwnedP
 	if err := ctx.Err(); err != nil {
 		return compiledPackage{}, err
 	}
-	packageData, err := buildPackageData(sourceProgram, artifact, sealed.Hash(), symbols, sourceChecked.Info)
+	if diagnostics := assemblyDiagnostics(artifact, symbols, options.Dependencies, parsed.Source.Files); len(diagnostics) > 0 {
+		return compiledPackage{Diagnostics: diagnostics}, nil
+	}
+	packageData, err := buildPackageData(sourceProgram, artifact, sealed.Hash(), symbols, sourceChecked.Info, inlineExports)
 	if err != nil {
 		return compiledPackage{}, err
 	}

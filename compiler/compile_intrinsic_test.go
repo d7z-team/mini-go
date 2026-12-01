@@ -30,6 +30,37 @@ func runtimeMutexUnlock(state *chan bool) { panic("intrinsic") }
 	}
 }
 
+func TestAssemblySourceDiagnostics(t *testing.T) {
+	for _, test := range []compileDiagnosticCase{
+		{"missing guard", "asm func leaf(s string) int { i := find_byte s,0,len(s),'b'; return i }\nfunc Main() int {return leaf(\"abc\")}", "compiler.asm.guard"},
+		{"assignment outside block", "func Main() int { x:=1; return asm{x=2; yield x} }", "semantic.asm.assignment"},
+		{"function return in block", "func Main() int {return asm { return 1; yield 2 }}", "semantic.asm.return"},
+		{"missing result on branch", "func Main(ok bool) int {return asm { if ok {yield 1} }}", "hirgen.asm.yield"},
+		{"out of block goto", "func Main() int {x:=asm {goto outside; yield 3};outside: return x}", "ast.branch.goto.label.unknown"},
+		{"operand type", "asm func k(s int) int {v:=find_byte s,0,1,'b';return v}", "semantic.assign.type"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			src := "package p\n" + test.source + "\n"
+			result, err := compileTestSource("p", "ops.mgo", src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, d := range result.Diagnostics {
+				if string(d.Code) == test.code {
+					if d.Primary.Start.File != "ops.mgo" || d.Primary.Start.Offset <= 0 {
+						t.Fatalf("missing source span: %+v", d)
+					}
+					if test.code == "compiler.asm.guard" && !strings.Contains(d.Message, "find_byte") {
+						t.Fatalf("guard: %+v", d)
+					}
+					return
+				}
+			}
+			t.Fatalf("want %s: %+v", test.code, result.Diagnostics)
+		})
+	}
+}
+
 func TestCompileRejectsIntrinsicFunctionEscape(t *testing.T) {
 	result, err := compileTestSource("reflect", "intrinsic.mgo", `package reflect
 func runtimeTypeOf(value any) any { return value }

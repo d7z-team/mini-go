@@ -1,3 +1,4 @@
+import { CONTRACT, Kind, Opcode, PrimitiveKind, ReflectOp } from "../src/vm/contract.generated";
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { VirtualMachine } from "../src/vm/vm";
@@ -33,6 +34,54 @@ test.each(allRuntimeVectors)("direct VM executes $name O$optimization", async (v
   vm.close();
   vm.pump(1);
   assert.equal(vm.stats().occupiedBytes, 0n, `${vector.name} O${vector.optimization}: release`);
+});
+
+test("a weakened assembly guard cannot authorize its original target", async () => {
+  const image = JSON.parse(new TextDecoder().decode(runtimeVector("stdlib_asm_dispatch", 0).bytes));
+  const main = image.packages[image.root].artifact.functions.find((f) => f.id === "fn.Main");
+  const guard = main.code.descriptors.opset.find(
+    (s) => s.ops?.includes("sha256_compress") && s.ops.includes("find_byte"),
+  );
+  guard.ops = ["sha256_compress"];
+  await assert.rejects(
+    VirtualMachine.create(sealImage(image), { load: { supportedExtensions: [] } }),
+    /unguarded optional operation/,
+  );
+});
+
+test("stepping out of an inlined kernel restores its caller's source and locals", async (t) => {
+  const vector = runtimeVector("stdlib_asm_dispatch", 1);
+  const vm = await VirtualMachine.create(vector.bytes, { symbols: vector.symbols() });
+  t.onTestFinished(() => {
+    vm.close();
+    vm.pump(1);
+  });
+  initializeVM(vm);
+  const path = "main.mgo";
+  vm.debugOpen({ [path]: { module: "runtime/oracle", path, text: "" } }, "default");
+  vm.debugRequest("setBreakpoints", { source: { path }, breakpoints: [{ line: 6 }] });
+  vm.debugRequest("configurationDone", {});
+  const namesAtStop = (name, line) => {
+    vm.pump(4096);
+    const stop = vm.debugEvents().find((event) => event.event === "stopped");
+    assert.ok(stop);
+    const thread = { threadId: stop.body.threadId };
+    const [frame] = vm.debugRequest("stackTrace", thread).stackFrames;
+    assert.equal(frame.name, name);
+    assert.equal(frame.line, line);
+    assert.equal(frame.source.path, path);
+    const [scope] = vm.debugRequest("scopes", { frameId: frame.id }).scopes;
+    const { variables } = vm.debugRequest("variables", {
+      variablesReference: scope.variablesReference,
+    });
+    return { thread, names: variables.map((v) => v.name).sort() };
+  };
+  const inner = namesAtStop("fn.firstWord", 6);
+  assert.deepEqual(inner.names, ["data", "digest", "state"]);
+  vm.debugRequest("setBreakpoints", { source: { path }, breakpoints: [] });
+  vm.debugRequest("stepOut", inner.thread);
+  const outer = namesAtStop("fn.locate", 11);
+  assert.deepEqual(outer.names, ["data", "key", "offset", "state"]);
 });
 
 test("closing during root initialization releases managed memory", async () => {
@@ -86,72 +135,6 @@ test("early returns use the same fuel for scalar runs, single steps and exact bu
   }
 });
 
-test("fused updates charge every logical step before committing", async () => {
-  const image = JSON.parse(new TextDecoder().decode(runtimeVector("arithmetic").bytes));
-  const artifact = Object.values(image.packages)[0].artifact;
-  const integer = { kind: 3, primitive: 3, named: { module_path: "", decl_id: "" } };
-  artifact.constants = [
-    { id: "one", type: integer, value: 1 },
-    { id: "end", type: integer, value: 3 },
-  ];
-  const fn = artifact.functions.find((candidate) => candidate.id === "fn.Main");
-  fn.locals = [{ id: "counter", type: integer }];
-  fn.code = {
-    instructions: [
-      [14, 0, 0, 1],
-      [73 | (3 << 16), 0, 1, 2],
-      [17 | (3 << 16), 0, 2, 1],
-    ],
-    blocks: [
-      { first: 0, count: 1, fallthrough: 1, cost: 2 },
-      { first: 1, count: 1, fallthrough: 0xffff_ffff, cost: 1 },
-    ],
-    descriptors: {
-      label: [{ label: "loop" }],
-      updatecomparebranch: [
-        { update: "+", comparison: "<", type: integer, label: "loop", when: true },
-      ],
-      return: [{ result_count: 1 }],
-    },
-    operands: [
-      {},
-      {
-        inputs: [
-          [2, 0],
-          [1, 0],
-          [1, 1],
-        ],
-      },
-      { inputs: [[2, 0]] },
-    ],
-  };
-
-  const vm = await VirtualMachine.create(sealImage(image), {});
-  initializeVM(vm, "fused update accounting");
-  const execution = vm.start("default", []);
-  const before = vm.stats().steps;
-  for (let step = 1; step <= 7; step++) {
-    const state = vm.pump(1);
-    assert.equal(vm.stats().steps - before, BigInt(step));
-    assert.equal(state.executions.find((candidate) => candidate.id === execution)?.settled, false);
-  }
-  const settled = vm.pump(1);
-  assert.equal(vm.stats().steps - before, 7n);
-  assert.equal(settled.executions.find((candidate) => candidate.id === execution)?.settled, true);
-  assert.equal(vm.result(execution).roots[0].data.Integer, 3n);
-  vm.release(execution);
-  vm.close();
-  vm.pump(1);
-  assert.equal(vm.stats().occupiedBytes, 0n);
-
-  const limited = await VirtualMachine.create(sealImage(image), { limits: { maxSteps: 1 } });
-  initializeVM(limited, "fused update limit");
-  assert.throws(() => executeVM(limited, limited.start("default", [])), { code: "step_limit" });
-  assert.equal(limited.stats().steps, 1n);
-  limited.close();
-  limited.pump(1);
-});
-
 test("execution image decoder enforces the current object schema", async () => {
   const source = new TextDecoder().decode(runtimeVector("arithmetic").bytes);
   for (const [name, input, pattern] of [
@@ -162,6 +145,51 @@ test("execution image decoder enforces the current object schema", async () => {
   ]) {
     await assert.rejects(VirtualMachine.create(new TextEncoder().encode(input), {}), pattern, name);
   }
+});
+
+test("reflect map lookup boxes the element zero for a missing key", async () => {
+  const image = JSON.parse(new TextDecoder().decode(runtimeVector("arithmetic").bytes));
+  const artifact = image.packages[image.root].artifact;
+  const fn = artifact.functions.find((item) => item.id === "fn.Main");
+  const int = fn.signature.results[0];
+  const any = { kind: Kind.Any, named: int.named };
+  const map = { kind: Kind.Map, node: "map.int.int", named: int.named };
+  const bool = { ...int, primitive: PrimitiveKind.PrimitiveBool };
+  artifact.type_table.nodes.push({ id: map.node, kind: Kind.Map, key: int, elem: int });
+  fn.code = {
+    types: [map, any, any, any, bool, int],
+    instructions: [
+      [Opcode.zero, 0, 0],
+      [Opcode.convert, 1, 1],
+      [Opcode.convert, 1, 2],
+      [Opcode.reflect, 0, 3],
+      [Opcode.type_assert, 2, 4],
+      [Opcode.return, 0, 5],
+    ],
+    descriptors: {
+      type: [{ type: map }, { type: any }, { type: int }],
+      reflect: [{ op: ReflectOp.map_lookup }],
+      return: [{ result_count: 1 }],
+    },
+    operands: [
+      { outputs: [0] },
+      { inputs: [[0, 0]], outputs: [1] },
+      { inputs: [[1, 0]], outputs: [2] },
+      {
+        inputs: [
+          [0, 1],
+          [0, 2],
+        ],
+        outputs: [3, 4],
+      },
+      { inputs: [[0, 3]], outputs: [5] },
+      { inputs: [[0, 5]] },
+    ],
+  };
+  const vm = await VirtualMachine.create(sealImage(image), {});
+  initializeVM(vm);
+  assert.equal(executeVM(vm, vm.start("default", [])).roots[0].data.Integer, 0n);
+  vm.close();
 });
 
 test("typed min/max validates direction, arity and homogeneous ordered operands", async () => {
@@ -183,10 +211,10 @@ test("typed min/max validates direction, arity and homogeneous ordered operands"
     fn.code = {
       types: [type(left), type(right), type(output)],
       instructions: [
-        [4, 0, 0],
-        [4, 1, 1],
-        [72, 0, 2],
-        [17, 0, 3],
+        [Opcode.zero, 0, 0],
+        [Opcode.zero, 1, 1],
+        [Opcode.min_max, 0, 2],
+        [Opcode.return, 0, 3],
       ],
       descriptors: {
         type: [{ type: type(left) }, { type: type(right) }],
@@ -234,10 +262,10 @@ test("program loading rejects statically invalid scalar operators", async () => 
   ];
   fn.code = {
     instructions: [
-      [4, 0, 0],
-      [4, 0, 1],
-      [7, 0, 2],
-      [17, 0, 3],
+      [Opcode.zero, 0, 0],
+      [Opcode.zero, 0, 1],
+      [Opcode.binary, 0, 2],
+      [Opcode.return, 0, 3],
     ],
     descriptors: {
       type: [{ type: bool }],
@@ -283,109 +311,6 @@ test("label instructions retain their zero-operand contract after preparation", 
   );
 });
 
-test("fused index and length opcodes keep their operand contracts", async () => {
-  const validIndexVM = await VirtualMachine.create(runtimeVector("index_convert").bytes, {});
-  initializeVM(validIndexVM, "index_convert");
-  const validIndexExecution = validIndexVM.start("default", []);
-  assert.equal(executeVM(validIndexVM, validIndexExecution).roots[0].data.Integer, 109n);
-  validIndexVM.close();
-  validIndexVM.pump(1);
-
-  const validLengthVM = await VirtualMachine.create(runtimeVector("len_compare_branch").bytes, {});
-  initializeVM(validLengthVM, "len_compare_branch");
-  const validLengthExecution = validLengthVM.start("default", []);
-  assert.equal(executeVM(validLengthVM, validLengthExecution).roots[0].data.Integer, 7n);
-  validLengthVM.close();
-  validLengthVM.pump(1);
-
-  const indexImage = JSON.parse(new TextDecoder().decode(runtimeVector("index_convert").bytes));
-  const indexArtifact = Object.values(indexImage.packages)[0].artifact;
-  const indexFunction = indexArtifact.functions.find((fn) => fn.id === "fn.Main");
-  const indexInstruction = indexFunction.code.instructions.find(
-    (instruction) => opcodeOf(instruction) === 70,
-  );
-  assert.ok(indexInstruction);
-  const indexType = indexFunction.code.descriptors.type[indexInstruction[1]];
-  indexType.type = {
-    kind: 3,
-    primitive: 15,
-    named: { module_path: "", decl_id: "" },
-  };
-  await assert.rejects(
-    VirtualMachine.create(sealImage(indexImage), {}),
-    /index conversion target must be an integer/,
-  );
-
-  const lengthImage = JSON.parse(
-    new TextDecoder().decode(runtimeVector("len_compare_branch").bytes),
-  );
-  const lengthArtifact = Object.values(lengthImage.packages)[0].artifact;
-  const lengthFunction = lengthArtifact.functions.find((fn) => fn.id === "fn.Main");
-  const lengthInstruction = lengthFunction.code.instructions.find(
-    (instruction) => opcodeOf(instruction) === 71,
-  );
-  assert.ok(lengthInstruction);
-  const lengthOperands = lengthFunction.code.operands[lengthInstruction[2]];
-  lengthOperands.inputs[0] = [1, 4];
-  await assert.rejects(
-    (async () => {
-      const vm = await VirtualMachine.create(sealImage(lengthImage), {});
-      initializeVM(vm, "invalid len_compare_branch object");
-      executeVM(vm, vm.start("default", []));
-    })(),
-    /length comparison requires a length-bearing object/,
-  );
-});
-
-test("fused length branches compare integer thresholds without narrowing", async () => {
-  const integer = { kind: 3, primitive: 3, named: { module_path: "", decl_id: "" } };
-  const string = { ...integer, primitive: 2 };
-  for (const [primitive, threshold, expected] of [
-    [4, -1, 0n],
-    [6, 3, 0n],
-    [9, 4, 1n],
-    [12, Number.MAX_SAFE_INTEGER, 1n],
-  ]) {
-    const image = JSON.parse(new TextDecoder().decode(runtimeVector("len_compare_branch").bytes));
-    const artifact = Object.values(image.packages)[0].artifact;
-    artifact.constants = [
-      { id: "text", type: string, value: "abc" },
-      { id: "limit", type: { ...integer, primitive }, value: threshold },
-      { id: "false", type: integer, value: 0 },
-      { id: "true", type: integer, value: 1 },
-    ];
-    const fn = artifact.functions.find((item) => item.id === "fn.Main");
-    fn.code = {
-      instructions: [
-        [71, 0, 0],
-        [17, 0, 1],
-        [14, 0, 2],
-        [17, 0, 3],
-      ],
-      descriptors: {
-        comparebranch: [{ operator: "<", type: integer, label: "done", when: true }],
-        label: [{ label: "done" }],
-        return: [{ result_count: 1 }],
-      },
-      operands: [
-        {
-          inputs: [
-            [1, 0],
-            [1, 1],
-          ],
-        },
-        { inputs: [[1, 2]] },
-        {},
-        { inputs: [[1, 3]] },
-      ],
-    };
-    const vm = await VirtualMachine.create(sealImage(image), {});
-    initializeVM(vm, "integer length threshold");
-    assert.equal(executeVM(vm, vm.start("default", [])).roots[0].data.Integer, expected);
-    vm.close();
-  }
-});
-
 test("map iteration publishes direct key/value locals with an ordinary ok slot", async () => {
   const vector = runtimeVector("map_range");
   const image = JSON.parse(new TextDecoder().decode(vector.bytes));
@@ -424,13 +349,13 @@ test("reused local storage clears a slice before len observes it", async () => {
       return: [{ result_count: 1 }],
     },
     instructions: [
-      [3, 0, 0],
-      [29, 0, 1],
-      [9, 0, 2],
-      [4, 0, 3],
-      [9, 0, 4],
-      [36, 0, 5],
-      [17, 0, 6],
+      [Opcode.const, 0, 0],
+      [Opcode.make_slice, 0, 1],
+      [Opcode.store_local, 0, 2],
+      [Opcode.zero, 0, 3],
+      [Opcode.store_local, 0, 4],
+      [Opcode.len, 0, 5],
+      [Opcode.return, 0, 6],
     ],
     operands: [
       { outputs: [0] },
@@ -722,15 +647,17 @@ test("debugger maps stripped label locations back to wire PCs", async () => {
   const modulePath = Object.keys(image.packages)[0];
   const artifact = image.packages[modulePath].artifact;
   const fn = artifact.functions.find((candidate) =>
-    candidate.code?.instructions?.some((instruction) => opcodeOf(instruction) === 14),
+    candidate.code?.instructions?.some((instruction) => opcodeOf(instruction) === Opcode.label),
   );
   assert.ok(fn);
-  const labelPC = fn.code.instructions.findIndex((instruction) => opcodeOf(instruction) === 14);
+  const labelPC = fn.code.instructions.findIndex(
+    (instruction) => opcodeOf(instruction) === Opcode.label,
+  );
   assert.ok(labelPC >= 0);
   const line = 73;
   const symbols = {
-    format: "mini-go-program-symbols",
-    version: 1,
+    format: CONTRACT.spec.symbols_format,
+    version: CONTRACT.spec.symbols_version,
     program_hash: image.hash,
     packages: {
       [modulePath]: {

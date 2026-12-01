@@ -8,7 +8,7 @@ func FuzzHostImportSignature(f *testing.F) {
 	f.Fuzz(func(t *testing.T, name, signature string) {
 		op := Instruction{Op: OpCallImport, Payload: CallImportPayload{Name: IntrinsicID(name), Signature: signature}}
 		d, known := Intrinsic(IntrinsicID(name))
-		valid := known && d.Operation == "" && d.Signature == signature
+		valid := known && d.Opcode() == OpCallImport && d.Signature == signature
 		err := validateInstruction("instruction", &op)
 		if (err == nil) != valid {
 			t.Fatalf("validation of %q with %q: %v", name, signature, err)

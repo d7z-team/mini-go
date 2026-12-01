@@ -2,8 +2,10 @@ import {
   CONTRACT,
   HOST_IMPORTS,
   PRIMITIVE_OPERANDS,
+  REFLECT_OPERATIONS,
+  Opcode,
+  COMPUTE_EXTENSIONS,
   BOUND_IMPORT_SIGNATURE,
-  DYNAMIC_OPERATIONS,
   Kind,
   PrimitiveKind,
   OPCODE_ARITIES,
@@ -41,10 +43,12 @@ import {
   type Value,
 } from "./value";
 import { OperatorCode, operatorCode, unaryOperatorCode, type UnaryOperatorCode } from "./operators";
+import { operationSet, supportedOperations, verifyAssembly } from "./assembly";
 import type { FrameReferences } from "./reference-plan";
 import { prepareFrameReferences } from "./reference-plan";
 
 export interface LoadOptions {
+  supportedExtensions?: readonly string[];
   maxImageBytes: number;
   maxArtifactBytes: number;
   maxPackages: number;
@@ -106,6 +110,9 @@ export interface PreparedInstruction {
   /** Source-level fuel represented by this dispatch. */
   logicalCost: number;
   name: string;
+  queryID?: number;
+  queryOps?: bigint;
+  reflection?: { code: number; name: string; boxed: boolean };
   /** Index in the wire instruction array, retained for source/debug mapping. */
   wirePC: number;
   descriptor: Record<string, unknown> | undefined;
@@ -116,6 +123,7 @@ export interface PreparedInstruction {
   changesReachability: boolean;
   /** Loader-proven private scalar operation with no allocation or fault exit. */
   fastScalar?: boolean;
+  compareBranch?: PreparedInstruction;
   target?: number;
   local?: number;
   upvalue?: number;
@@ -125,16 +133,13 @@ export interface PreparedInstruction {
   /** First two operands and first two outputs are read without inputScratch. */
   input0?: readonly [number, number];
   input1?: readonly [number, number];
-  input2?: readonly [number, number];
   output0?: number;
   output1?: number;
   operatorCode?: OperatorCode | UnaryOperatorCode;
-  updateOperatorCode?: OperatorCode;
   /** Source primitive for the allocation-free scalar lane path. */
   scalarPrimitive?: number;
   rebind?: boolean;
   negate?: boolean;
-  when?: boolean;
   ownerDepth?: number;
   expand?: boolean;
   hasCapacity?: boolean;
@@ -178,6 +183,7 @@ export interface PreparedBlock {
 }
 
 export interface PreparedFunction {
+  readonly requiredOps: bigint;
   readonly id: string;
   readonly module: PreparedModule;
   readonly signature: FunctionSignature;
@@ -333,6 +339,7 @@ export class Program {
     readonly compilerID: string,
     readonly targetTags: readonly string[],
     readonly capabilities: readonly string[],
+    readonly operationSets: readonly bigint[],
     entries: Map<string, ProgramEntry>,
     modules: Map<string, PreparedModule>,
   ) {
@@ -456,8 +463,9 @@ export class Program {
       });
     }
 
+    const operationBudget = { sets: 0, members: 0 };
     for (const [modulePath, source] of artifacts)
-      prepareModule(modules.get(modulePath)!, source.artifact);
+      prepareModule(modules.get(modulePath)!, source.artifact, operationBudget);
     if (!modules.has(root)) fail("root module does not exist", "image.root", "link_error");
     validateRequirements(modules, artifacts);
     validatePreparedProgram(modules);
@@ -468,6 +476,20 @@ export class Program {
           fn.localTypes.map((type) => hasManagedReference(type)),
           fn.slotTypes.map((type) => hasManagedReference(type)),
         );
+    const queryIDs = new Map<bigint, number>();
+    for (const module of modules.values()) {
+      for (const fn of module.functions.values()) {
+        for (const inst of fn.instructions) {
+          if (inst.opcode !== Opcode.has_ops) continue;
+          const ops = descriptorList(inst.descriptor!, "ops", fn.id);
+          inst.queryOps = operationSet(ops, fn.id);
+          const id = queryIDs.get(inst.queryOps) ?? queryIDs.size;
+          queryIDs.set(inst.queryOps, id);
+          inst.queryID = id;
+        }
+      }
+    }
+    verifyAssembly(modules);
     sealPreparedProgram(modules);
 
     const entries = new Map<string, ProgramEntry>();
@@ -485,13 +507,29 @@ export class Program {
         fail("entry must belong to the root module", `${path}.module_path`, "link_error");
       if (!modules.get(prepared.module)?.functions.has(prepared.function))
         fail("entry function does not exist", path);
+      if (modules.get(prepared.module)!.functions.get(prepared.function)!.requiredOps)
+        fail("guarded entry function", path);
       entries.set(prepared.name, Object.freeze(prepared));
     }
     if (!entries.size) fail("execution image contains no entries", "image.entries");
     const imageHash = string(image.hash, "image.hash");
     const calculatedHash = await sha256Hex(document.replacingProperty(image, "hash", '""'));
     if (calculatedHash !== imageHash) fail("execution image hash mismatch", "image.hash");
-    return new Program(imageHash, root, compilerID, targetTags, capabilities, entries, modules);
+    return new Program(
+      imageHash,
+      root,
+      compilerID,
+      targetTags,
+      capabilities,
+      Object.freeze([...queryIDs.keys()]),
+      entries,
+      modules,
+    );
+  }
+
+  bindOperations(names?: readonly string[]): readonly boolean[] {
+    const mask = supportedOperations(names);
+    return Object.freeze(this.operationSets.map((set) => (set & mask) === set));
   }
 
   function(module: string, id: string): PreparedFunction {
@@ -513,7 +551,11 @@ export class Program {
   }
 }
 
-function prepareModule(module: PreparedModule, artifact: Record<string, JsonValue>): void {
+function prepareModule(
+  module: PreparedModule,
+  artifact: Record<string, JsonValue>,
+  budget: { sets: number; members: number },
+): void {
   for (const [index, item] of array(artifact.constants, `${module.path}.constants`).entries()) {
     const path = `${module.path}.constants[${index}]`;
     const constant = schemaObject(item, path, WIRE_FIELDS.Constant);
@@ -602,6 +644,19 @@ function prepareModule(module: PreparedModule, artifact: Record<string, JsonValu
       `${path}.code.descriptors`,
       WIRE_FIELDS.DescriptorTables,
     );
+    const sets = array(descriptors.opset, path);
+    budget.sets += sets.length;
+    budget.members += array(raw.required_ops, path).length;
+    for (const item of sets) {
+      const ops = descriptorList(descriptorRecord(item, path), "ops", path);
+      budget.members += ops.length;
+      operationSet(ops, path);
+    }
+    if (
+      budget.sets > CONTRACT.spec.max_operation_sets ||
+      budget.members > CONTRACT.spec.max_operation_members
+    )
+      fail("operation set limit exceeded", path, "load_limit");
     const instructions: PreparedInstruction[] = [];
     const labels = new Map<string, number>();
     const wireToExecutablePC: number[] = [];
@@ -626,7 +681,7 @@ function prepareModule(module: PreparedModule, artifact: Record<string, JsonValu
       validateU32(operandIndex, `${instructionPath}[2]`);
       validateU32(logicalCost, `${instructionPath}[3]`);
       if (logicalCost === 0) fail("instruction cost must be positive", `${instructionPath}[3]`);
-      const name = OPCODE_NAMES[opcode];
+      let name: string | undefined = OPCODE_NAMES[opcode];
       if (!name || opcode === 0) fail("unknown opcode", `${instructionPath}[0]`);
       const tableName = OPCODE_DESCRIPTOR_TABLES[opcode]!;
       let descriptor: Record<string, unknown> | undefined;
@@ -642,6 +697,13 @@ function prepareModule(module: PreparedModule, artifact: Record<string, JsonValu
       } else if (descriptorIndex !== 0) {
         fail("descriptor-free opcode requires descriptor zero", `${instructionPath}[1]`);
       }
+      const reflection =
+        opcode === Opcode.reflect
+          ? REFLECT_OPERATIONS.get(descriptorInteger(descriptor!, "op", instructionPath))
+          : undefined;
+      if (opcode === Opcode.reflect && !reflection)
+        fail("unknown reflection operation", instructionPath);
+      if (reflection) name = reflection.name;
       if (operandIndex >= operandRecords.length)
         fail("operand index out of range", `${instructionPath}[2]`);
       wireToExecutablePC[pc] = executablePC;
@@ -664,6 +726,7 @@ function prepareModule(module: PreparedModule, artifact: Record<string, JsonValu
         mode,
         logicalCost,
         name,
+        ...(reflection && { reflection }),
         wirePC: pc,
         descriptor,
         operands: operandRecords[operandIndex]!,
@@ -673,7 +736,8 @@ function prepareModule(module: PreparedModule, artifact: Record<string, JsonValu
         ...prepared,
         arity,
         changesReachability:
-          DYNAMIC_OPERATIONS.has(name) ||
+          reflection !== undefined ||
+          COMPUTE_EXTENSIONS.has(opcode) ||
           [
             "timer_arm",
             "timer_disarm",
@@ -694,9 +758,25 @@ function prepareModule(module: PreparedModule, artifact: Record<string, JsonValu
             "select",
           ].includes(name),
         inputScratch:
-          DYNAMIC_OPERATIONS.has(name) ||
-          (arity[0] > 2 && name !== "update_compare_branch") ||
-          [17, 21, 22, 23, 24, 26, 27, 28, 29, 35, 38, 65, 66, 72].includes(opcode),
+          reflection !== undefined ||
+          COMPUTE_EXTENSIONS.has(opcode) ||
+          arity[0] > 2 ||
+          [
+            Opcode.return,
+            Opcode.call_value,
+            Opcode.call_direct,
+            Opcode.tail_call_direct,
+            Opcode.call_interface,
+            Opcode.make_sequence,
+            Opcode.make_map,
+            Opcode.make_struct,
+            Opcode.make_slice,
+            Opcode.slice,
+            Opcode.append,
+            Opcode.spawn,
+            Opcode.call_import,
+            Opcode.min_max,
+          ].some((op) => op === opcode),
       });
       maxInputArity = Math.max(maxInputArity, prepared.operands.inputs.length);
       executablePC++;
@@ -782,6 +862,7 @@ function prepareModule(module: PreparedModule, artifact: Record<string, JsonValu
       }
     }
     const fn: PreparedFunction = {
+      requiredOps: operationSet(array(raw.required_ops, path + ".required_ops"), path),
       id,
       module,
       signature,
@@ -916,7 +997,7 @@ const DIRECT_LOCAL_OUTPUTS = new Set([
   "call_direct",
   "map_iter_next",
   "string_next_rune_index",
-  "index_convert",
+
   "min_max",
 ]);
 
@@ -1047,7 +1128,25 @@ function validateFunction(fn: PreparedFunction, modules: Map<string, PreparedMod
       }
       let runEnd = start + 1;
       while (runEnd < end && fn.instructions[runEnd]!.fastScalar) runEnd++;
-      for (let pc = start; pc < runEnd; pc++) (fn.fastRunEnd as number[])[pc] = runEnd;
+      for (let pc = start; pc < runEnd; pc++) {
+        (fn.fastRunEnd as number[])[pc] = runEnd;
+        const compare = fn.instructions[pc]!;
+        const branch = fn.instructions[pc + 1];
+        if (
+          pc + 1 < runEnd &&
+          compare.opcode === Opcode.binary &&
+          compare.operatorCode! >= OperatorCode.Equal &&
+          compare.operatorCode! <= OperatorCode.GreaterEqual &&
+          compare.scalarPrimitive! >= PrimitiveKind.PrimitiveInt &&
+          compare.scalarPrimitive! <= PrimitiveKind.PrimitiveUintptr &&
+          branch?.opcode === Opcode.jump_if &&
+          branch.input0![0] === 0 &&
+          branch.input0![1] === compare.output0 &&
+          branch.operands.releaseBefore.length === 0 &&
+          branch.operands.release.includes(compare.output0!)
+        )
+          compare.compareBranch = branch;
+      }
       start = runEnd;
     }
   }
@@ -1076,12 +1175,10 @@ function prepareAddressPlan(descriptor: Record<string, unknown>): PreparedAddres
 function prepareInstructionMetadata(fn: PreparedFunction, instruction: PreparedInstruction): void {
   const input0 = instruction.operands.inputs[0];
   const input1 = instruction.operands.inputs[1];
-  const input2 = instruction.operands.inputs[2];
   const output0 = instruction.operands.outputs[0];
   const output1 = instruction.operands.outputs[1];
   if (input0 !== undefined) instruction.input0 = input0;
   if (input1 !== undefined) instruction.input1 = input1;
-  if (input2 !== undefined) instruction.input2 = input2;
   if (output0 !== undefined) instruction.output0 = output0;
   if (output1 !== undefined) instruction.output1 = output1;
   const descriptor = instruction.descriptor;
@@ -1091,10 +1188,6 @@ function prepareInstructionMetadata(fn: PreparedFunction, instruction: PreparedI
       instruction.name === "unary"
         ? unaryOperatorCode(descriptor.operator)
         : operatorCode(descriptor.operator);
-  }
-  if (instruction.name === "update_compare_branch") {
-    instruction.updateOperatorCode = operatorCode(String(descriptor.update));
-    instruction.operatorCode = operatorCode(String(descriptor.comparison));
   }
   if (instruction.name === "min_max") instruction.minMax = descriptor.operator as "min" | "max";
   if (typeof descriptor.$target === "number") instruction.target = descriptor.$target;
@@ -1123,7 +1216,6 @@ function prepareInstructionMetadata(fn: PreparedFunction, instruction: PreparedI
   if (typeof descriptor.export === "string") instruction.exportName = descriptor.export;
   if (descriptor.rebind === true) instruction.rebind = true;
   if (descriptor.negate === true) instruction.negate = true;
-  if (descriptor.when === true) instruction.when = true;
   if (typeof descriptor.owner_depth === "number") instruction.ownerDepth = descriptor.owner_depth;
   if (descriptor.expand === true) instruction.expand = true;
   if (descriptor.has_capacity === true) instruction.hasCapacity = true;
@@ -1208,9 +1300,7 @@ function prepareInstructionMetadata(fn: PreparedFunction, instruction: PreparedI
   if (
     directPrimitive &&
     instruction.operatorCode !== OperatorCode.Complex &&
-    (["unary", "binary", "compare_branch", "update_compare_branch", "jump_if"].includes(
-      instruction.name,
-    ) ||
+    (["unary", "binary", "jump_if"].includes(instruction.name) ||
       (instruction.name === "load_local" && !fn.cellLocals.has(instruction.local!)) ||
       (instruction.name === "store_local" &&
         !fn.cellLocals.has(instruction.local!) &&
@@ -1244,16 +1334,9 @@ function prepareInstructionMetadata(fn: PreparedFunction, instruction: PreparedI
     (instruction.name === "jump" ||
       (instruction.scalarPrimitive !== undefined &&
         !riskyOperator &&
-        [
-          "zero",
-          "unary",
-          "binary",
-          "load_local",
-          "store_local",
-          "jump_if",
-          "compare_branch",
-          "update_compare_branch",
-        ].includes(instruction.name)));
+        ["zero", "unary", "binary", "load_local", "store_local", "jump_if"].includes(
+          instruction.name,
+        )));
 }
 
 function validateOperands(
@@ -1325,6 +1408,10 @@ function instructionArity(
   instruction: Pick<PreparedInstruction, "opcode" | "name" | "descriptor">,
   path: string,
 ): [number, number] {
+  if (instruction.opcode === Opcode.reflect) {
+    const [params, results] = PRIMITIVE_OPERANDS.get(instruction.name)!;
+    return [params.length, results.length];
+  }
   const fixed = OPCODE_ARITIES[instruction.opcode] as readonly [number, number] | null;
   if (fixed) return [fixed[0], fixed[1]];
   const descriptor = instruction.descriptor!;
@@ -1449,40 +1536,6 @@ function validateDescriptor(
     if (kind === 1) return fn.module.constants[index]!.type;
     if (kind === 2) return fn.localTypes[index]!;
     fail("unknown operand kind", path, "invalid_operand");
-  };
-  const isLengthBearing = (type: RuntimeType): boolean => {
-    let underlying = type.registry.underlying(type);
-    if (underlying.ref.kind === Kind.Pointer) {
-      const element = underlying.registry.element(underlying);
-      if (!element) return false;
-      underlying = underlying.registry.underlying(element);
-    }
-    if (
-      underlying.ref.kind === Kind.Primitive &&
-      underlying.ref.primitive !== PrimitiveKind.PrimitiveString
-    )
-      return false;
-    return new Set<number>([Kind.Primitive, Kind.Slice, Kind.Array, Kind.Map, Kind.Waitable]).has(
-      underlying.ref.kind,
-    );
-  };
-  const isByteIndexable = (type: RuntimeType): boolean => {
-    let underlying = type.registry.underlying(type);
-    if (underlying.ref.kind === Kind.Pointer) {
-      const element = underlying.registry.element(underlying);
-      if (!element) return false;
-      underlying = underlying.registry.underlying(element);
-      if (underlying.ref.kind !== Kind.Array) return false;
-    }
-    if (underlying.ref.kind === Kind.Primitive)
-      return underlying.ref.primitive === PrimitiveKind.PrimitiveString;
-    if (underlying.ref.kind !== Kind.Slice && underlying.ref.kind !== Kind.Array) return false;
-    const element = underlying.registry.element(underlying);
-    if (!element) return false;
-    const primitive = underlying.registry.underlying(element).ref;
-    return (
-      primitive.kind === Kind.Primitive && primitive.primitive === PrimitiveKind.PrimitiveUint8
-    );
   };
   const outputType = (output: number): RuntimeType =>
     output >= LOCAL_OUTPUT ? fn.localTypes[output - LOCAL_OUTPUT]! : fn.slotTypes[output]!;
@@ -1616,14 +1669,6 @@ function validateDescriptor(
     case "jump_if":
       descriptor.$target = label(descriptor.label, `${path}.label`);
       break;
-    case "compare_branch":
-      if (
-        !["==", "!=", "<", "<=", ">", ">="].includes(descriptorString(descriptor, "operator", path))
-      )
-        fail("invalid comparison operator", `${path}.operator`, "invalid_operand");
-      descriptor.$type = validateTypeDescriptor(fn.module, descriptor.type, `${path}.type`);
-      descriptor.$target = label(descriptor.label, `${path}.label`);
-      break;
     case "min_max": {
       const type = validateTypeDescriptor(fn.module, descriptor.type, `${path}.type`);
       if (!type) fail("min/max type is unavailable", `${path}.type`, "invalid_operand");
@@ -1646,48 +1691,6 @@ function validateDescriptor(
       if (!fn.module.registry.identical(outputType(instruction.operands.outputs[0]!), type))
         fail("min/max output type differs from descriptor", path, "invalid_operand");
       descriptor.$type = type;
-      break;
-    }
-    case "len_compare_branch": {
-      const type = validateTypeDescriptor(fn.module, descriptor.type, `${path}.type`);
-      if (
-        !type ||
-        !fn.module.registry.identical(
-          type,
-          primitive(fn.module.registry, PrimitiveKind.PrimitiveInt),
-        )
-      )
-        fail("length comparison descriptor must use Int", `${path}.type`, "invalid_operand");
-      if (!isLengthBearing(operandType(instruction.operands.inputs[0]!)))
-        fail("length comparison requires a length-bearing object", path, "invalid_operand");
-      const indexType = fn.module.registry.underlying(operandType(instruction.operands.inputs[1]!));
-      if (
-        indexType.ref.kind !== Kind.Primitive ||
-        indexType.ref.primitive < PrimitiveKind.PrimitiveInt ||
-        indexType.ref.primitive > PrimitiveKind.PrimitiveUintptr
-      )
-        fail("length comparison operand must be an integer", path, "invalid_operand");
-      descriptor.$type = type;
-      if (
-        !["==", "!=", "<", "<=", ">", ">="].includes(descriptorString(descriptor, "operator", path))
-      )
-        fail("invalid comparison operator", `${path}.operator`, "invalid_operand");
-      descriptor.$target = label(descriptor.label, `${path}.label`);
-      break;
-    }
-    case "update_compare_branch": {
-      const type = validateTypeDescriptor(fn.module, descriptor.type, `${path}.type`);
-      if (!type) fail("update comparison type is unavailable", `${path}.type`, "invalid_operand");
-      if (descriptorString(descriptor, "update", path) !== "+" && descriptor.update !== "-")
-        fail("update comparison requires + or -", `${path}.update`, "invalid_operand");
-      if (
-        !["==", "!=", "<", "<=", ">", ">="].includes(
-          descriptorString(descriptor, "comparison", path),
-        )
-      )
-        fail("invalid update comparison operator", `${path}.comparison`, "invalid_operand");
-      descriptor.$type = type;
-      descriptor.$target = label(descriptor.label, `${path}.label`);
       break;
     }
     case "type_dispatch":
@@ -1857,19 +1860,6 @@ function validateDescriptor(
       });
       break;
     }
-    case "index_convert": {
-      const type = validateTypeDescriptor(fn.module, descriptor.type, `${path}.type`);
-      if (!type || !isIntegerScalar(type))
-        fail("index conversion target must be an integer", `${path}.type`, "invalid_operand");
-      if (!isByteIndexable(operandType(instruction.operands.inputs[0]!)))
-        fail("index conversion requires string or byte sequence", path, "invalid_operand");
-      if (!isIntegerScalar(operandType(instruction.operands.inputs[1]!)))
-        fail("index conversion index must be an integer", path, "invalid_operand");
-      if (!fn.module.registry.identical(outputType(instruction.operands.outputs[0]!), type))
-        fail("index conversion output type differs from descriptor", path, "invalid_operand");
-      descriptor.$type = type;
-      break;
-    }
   }
 }
 
@@ -1902,7 +1892,7 @@ function validateInstructionTypes(
         );
   if (abi) {
     const matches = (type: RuntimeType, name: string, source: boolean): boolean => {
-      if (source && name === "Any") return true;
+      if (source && name === "Any" && !instruction.reflection?.boxed) return true;
       const ref = type.ref;
       if (ref.kind === Kind.Named) {
         const key = ref.named.module_path + "." + ref.named.decl_id;
@@ -2095,6 +2085,9 @@ function validateInstructionTypes(
     case "const":
       expectOutputs([fn.module.constants[descriptor.$constant as number]!.type]);
       return;
+    case "has_ops":
+      expectOutputs([boolType]);
+      return;
     case "zero":
       expectOutputs([declaredType!]);
       return;
@@ -2162,23 +2155,7 @@ function validateInstructionTypes(
       expectOutputs([result]);
       return;
     }
-    case "update_compare_branch": {
-      if (instruction.operands.inputs[0]?.[0] !== 2)
-        fail("update comparison target must be a direct local", path, "invalid_operand");
-      const type = declaredType!;
-      if (!identical(input(0), type) || !identical(input(1), type) || !identical(input(2), type))
-        fail("update comparison operands differ from descriptor type", path, "invalid_operand");
-      const primitiveValue = primitiveKind(type);
-      if (
-        primitiveValue === undefined ||
-        primitiveValue < PrimitiveKind.PrimitiveInt ||
-        primitiveValue > PrimitiveKind.PrimitiveFloat64
-      )
-        fail("update comparison requires an ordered numeric scalar", path, "invalid_operand");
-      return;
-    }
-    case "binary":
-    case "compare_branch": {
+    case "binary": {
       const left = input(0);
       const right = input(1);
       const leftPrimitive = primitiveKind(left);
@@ -2233,9 +2210,7 @@ function validateInstructionTypes(
         (operator !== "<<" && operator !== ">>" && matching && leftPrimitive !== rightPrimitive)
       )
         fail("operand types do not support operator", path, "invalid_operand");
-      if (instruction.name === "binary") expectOutputs([result]);
-      else if (declaredType && !identical(left, declaredType))
-        fail("comparison type differs from descriptor", path, "invalid_operand");
+      expectOutputs([result]);
       return;
     }
     case "call_direct":
@@ -2375,37 +2350,6 @@ function validateInstructionTypes(
         expectOutputs(instruction.name === "load_index_ok" ? [element, boolType] : [element]);
         if (instruction.name === "load_index_ok" && !map)
           fail("comma-ok index requires a map", path, "invalid_operand");
-      }
-      return;
-    }
-    case "collection_size":
-      if (input(0).ref.kind !== Kind.Any)
-        fail("expected boxed collection", path, "invalid_operand");
-      expectInputs([input(0), boolType]);
-      expectOutputs([intType]);
-      return;
-    case "map_lookup_dynamic":
-    case "map_entry_ids":
-    case "map_read_entry": {
-      if (input(0).ref.kind !== Kind.Any) fail("expected boxed map", path, "invalid_operand");
-      switch (instruction.name) {
-        case "map_lookup_dynamic":
-          if (input(1).ref.kind !== Kind.Any)
-            fail("expected boxed map key", path, "invalid_operand");
-          expectOutputs([input(0), boolType]);
-          break;
-        case "map_entry_ids":
-          if (
-            underlyingKind(output(0)) !== Kind.Slice ||
-            elementType(output(0))?.ref.primitive !== PrimitiveKind.PrimitiveUint64
-          )
-            fail("expected entry identity slice", path, "invalid_operand");
-          break;
-        case "map_read_entry":
-          if (input(1).ref.primitive !== PrimitiveKind.PrimitiveUint64)
-            fail("expected entry identity", path, "invalid_operand");
-          expectOutputs([input(0), input(0), boolType]);
-          break;
       }
       return;
     }
@@ -2672,12 +2616,6 @@ function validateInstructionTypes(
       expectOutputs([current]);
       return;
     }
-    case "index_convert":
-      expectOutputs([declaredType!]);
-      return;
-    case "len_compare_branch":
-      integerInput(1);
-      return;
     case "min_max":
       return;
     default:
@@ -2700,13 +2638,7 @@ function validateSlotInitialization(fn: PreparedFunction): void {
       else if (target > count) fail("jump target is outside function", fn.id, "invalid_jump");
     };
     let fallthrough = true;
-    if (
-      instruction.name === "compare_branch" ||
-      instruction.name === "len_compare_branch" ||
-      instruction.name === "update_compare_branch"
-    )
-      addTarget(instruction.target!);
-    else if (instruction.name === "jump" || instruction.name === "jump_if") {
+    if (instruction.name === "jump" || instruction.name === "jump_if") {
       addTarget(instruction.target!);
       fallthrough = instruction.name === "jump_if";
     } else if (instruction.name === "type_dispatch") {

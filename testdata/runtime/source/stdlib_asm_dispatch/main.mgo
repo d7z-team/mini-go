@@ -1,0 +1,32 @@
+package main
+
+import "vm/asm"
+
+asm func firstWord(state [8]uint32, data []byte) uint32 {
+    digest := sha256_compress state, data
+    return digest[0]
+}
+
+asm func locate(state [8]uint32, data []byte) int {
+    key := byte(firstWord(state, data))
+    offset := find_byte "ABCD", 0, 4, key
+    return 40 + offset
+}
+
+func Main() int {
+    state := [8]uint32{0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19}
+    data := make([]byte, 64)
+    data[0] = 0x80
+    switch {
+    case asm.Has(locate):
+        return locate(state, data)
+    case asm.Has(firstWord):
+        return int(byte(firstWord(state, data)))
+    case asm.Has("find_byte"):
+        return asm {
+            offset := find_byte "DCBA", 0, 4, 'B'
+            yield offset
+        }
+    }
+    return 17
+}

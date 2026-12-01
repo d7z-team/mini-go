@@ -642,6 +642,87 @@ impl Instance {
         use wire::Intrinsic::*;
         let id = operation.id();
         match operation {
+            ReflectCollectionSize => {
+                let capacity = matches!(arguments[1].data, Data::Bool(true));
+                let value = self
+                    .reflect_dynamic_value(&arguments[0])?
+                    .cloned()
+                    .ok_or_else(|| {
+                        RuntimeError::new("panic", id, "expected map length or channel size")
+                    })?;
+                let kind = self.types.node(&value.typ)?.map(|(_, node)| node.kind);
+                if kind != Some(wire::Waitable) && (capacity || kind != Some(wire::Map)) {
+                    return Err(RuntimeError::new(
+                        "panic",
+                        id,
+                        "expected map length or channel size",
+                    ));
+                }
+                Ok(vec![Value::int(self.container_length(value, capacity)?)])
+            }
+            ReflectMapLookup | ReflectMapEntryIds | ReflectMapReadEntry => {
+                let object = self
+                    .reflect_dynamic_value(&arguments[0])?
+                    .cloned()
+                    .ok_or_else(|| RuntimeError::new("panic", id, "expected map"))?;
+                if !self
+                    .types
+                    .node(&object.typ)?
+                    .is_some_and(|(_, n)| n.kind == wire::Map)
+                {
+                    return Err(RuntimeError::new("panic", id, "expected map"));
+                }
+                match operation {
+                    ReflectMapEntryIds => {
+                        let typ = TypeIdentity::Primitive(wire::PrimitiveUint64);
+                        let ids: Vec<_> = self
+                            .map_entry_ids(&object)?
+                            .into_iter()
+                            .map(|u| Value {
+                                typ: typ.clone(),
+                                data: Data::Unsigned(u),
+                            })
+                            .collect();
+                        Ok(vec![self.make_slice(
+                            TypeIdentity::Slice(Arc::new(typ)),
+                            ids.len(),
+                            ids.len(),
+                            ids,
+                        )?])
+                    }
+                    ReflectMapReadEntry => {
+                        let Data::Unsigned(entry_id) = arguments[1].data else {
+                            return Err(RuntimeError::new(
+                                "type_error",
+                                id,
+                                "expected entry identity",
+                            ));
+                        };
+                        let entry = self.read_map_entry(&object, entry_id)?;
+                        let found = entry.is_some();
+                        let nil = Value {
+                            typ: TypeIdentity::Any,
+                            data: Data::Nil,
+                        };
+                        let (key, value) = entry.unwrap_or((nil.clone(), nil));
+                        Ok(vec![
+                            self.coerce(key, &TypeIdentity::Any)?,
+                            self.coerce(value, &TypeIdentity::Any)?,
+                            Value::boolean(found),
+                        ])
+                    }
+                    _ => {
+                        let key = self
+                            .reflect_dynamic_value(&arguments[1])?
+                            .unwrap_or(&arguments[1]);
+                        let (value, found) = self.index_value(&object, key)?;
+                        Ok(vec![
+                            self.coerce(value, &TypeIdentity::Any)?,
+                            Value::boolean(found),
+                        ])
+                    }
+                }
+            }
             ReflectInspectDescribe => {
                 let value = self.reflect_dynamic_value(&arguments[0])?;
                 let nil = value.is_none_or(|value| matches!(value.data, Data::Nil));

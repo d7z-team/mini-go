@@ -25,6 +25,54 @@ func TestCanceledChangeKeepsCommittedSnapshot(t *testing.T) {
 	}
 }
 
+func TestAssemblyInstructionQueries(t *testing.T) {
+	for _, test := range []struct {
+		arg     string
+		offered bool
+	}{{"s", true}, {"n", false}} {
+		text := "package main\nasm func search(s string,n int,b byte)int{v:=find_byte " + test.arg + ",0,n,b;return v}\n"
+		engine, uri := testEngine(t, text)
+		cursor, err := engine.Snapshot().documents[uri].Index.Position(strings.Index(text, "find_byte") + 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		matched := false
+		for _, item := range engine.Completion(uri, cursor).Items {
+			if item.Label == "find_byte" {
+				matched = true
+			}
+		}
+		if matched != test.offered {
+			t.Fatalf("completion with %q: offered=%v", test.arg, matched)
+		}
+		hover := engine.Hover(uri, cursor)
+		if hover == nil || !strings.HasPrefix(hover.Contents.Value, "```") || !strings.Contains(hover.Contents.Value, "4096") {
+			t.Fatalf("instruction contract: %+v", hover)
+		}
+	}
+}
+
+func TestAssemblyCompletionInNestedScopes(t *testing.T) {
+	const src = "package main\nasm func outer() int { f:=func() int { ordinary:=3; return asm { inner:=4; yield inner } else { fallback:=5; yield fallback } }; return f() }"
+	engine, uri := testEngine(t, src)
+	for name, want := range map[string]bool{"ordinary": false, "inner": true, "fallback": false} {
+		cursor, err := engine.Snapshot().documents[uri].Index.Position(strings.Index(src, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, item := range engine.Completion(uri, cursor).Items {
+			if item.Label == "find_byte" {
+				found = true
+				break
+			}
+		}
+		if found != want {
+			t.Errorf("instruction completion at %s = %t, want %t", name, found, want)
+		}
+	}
+}
+
 func TestGenericMethodDefinitionAndHover(t *testing.T) {
 	engine, uri := testEngine(t, "package main\ntype Box struct{}\nfunc (b Box) Echo[T any](value T) T { return value }\nfunc Main() int { return Box{}.Echo(1) }\n")
 	use := Position{Line: 3, Character: 31}

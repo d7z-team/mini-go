@@ -36,7 +36,7 @@ Package context carries cancellation, deadlines, and request-scoped values acros
 var Canceled = errors.New("context canceled")
 ```
 
-Canceled is the error returned by \[Context.Err] when the context is canceled for some reason other than its deadline passing.
+Canceled is the error returned by [Context.Err](context.md#method-contexterr) when the context is canceled for some reason other than its deadline passing.
 
 ### var DeadlineExceeded
 
@@ -44,7 +44,7 @@ Canceled is the error returned by \[Context.Err] when the context is canceled fo
 var DeadlineExceeded error = deadlineExceededError{}
 ```
 
-DeadlineExceeded is the error returned by \[Context.Err] when the context is canceled due to its deadline passing.
+DeadlineExceeded is the error returned by [Context.Err](context.md#method-contexterr) when the context is canceled due to its deadline passing.
 
 ## Functions
 
@@ -117,7 +117,7 @@ Example use:
 func WithDeadline(parent Context, deadline time.Time) (Context, CancelFunc)
 ```
 
-WithDeadline returns a derived context that points to the parent context but has the deadline adjusted to be no later than d. If the parent's deadline is already earlier than d, WithDeadline(parent, d) is semantically equivalent to parent. The returned \[Context.Done] channel is closed when the deadline expires, when the returned cancel function is called, or when the parent context's Done channel is closed, whichever happens first.
+WithDeadline returns a derived context that points to the parent context but has the deadline adjusted to be no later than d. If the parent's deadline is already earlier than d, WithDeadline(parent, d) is semantically equivalent to parent. The returned [Context.Done](context.md#method-contextdone) channel is closed when the deadline expires, when the returned cancel function is called, or when the parent context's Done channel is closed, whichever happens first.
 
 Canceling this context releases resources associated with it, so code should call cancel as soon as the operations running in this [Context](context.md#type-context) complete.
 

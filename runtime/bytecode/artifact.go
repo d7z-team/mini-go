@@ -8,8 +8,8 @@ import (
 
 const (
 	Format         = "mini-go-ir"
-	CurrentVersion = 35
-	OpcodeSet      = "minigo.ir.v20"
+	CurrentVersion = 37
+	OpcodeSet      = "minigo.ir.v22"
 )
 
 type Artifact struct {
@@ -43,6 +43,7 @@ type Global struct {
 }
 
 type Function struct {
+	RequiredOps  []string                `json:"required_ops,omitempty"`
 	ID           string                  `json:"id"`
 	Signature    types.FunctionSignature `json:"signature"`
 	Locals       []Local                 `json:"locals,omitempty"`

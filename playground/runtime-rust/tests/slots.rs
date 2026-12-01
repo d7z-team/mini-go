@@ -268,14 +268,14 @@ fn direct_local_results_preserve_budget_and_reject_invalid_destinations() {
     for (target, local_type, valid) in [
         (1u32 << 31, integer.clone(), true),
         ((1u32 << 31) | 1, integer.clone(), false),
-        (1u32 << 31, boolean, false),
+        (1u32 << 31, boolean.clone(), false),
     ] {
         let bytes = support::image(json!({
             "constants":[{"id":"one","type":integer,"value":1},{"id":"end","type":integer,"value":9}],
             "functions":[{"id":"fn.Main","signature":{"results":[integer]},"locals":[{"id":"counter","type":local_type}],"code":{
-                "descriptors":{"operator":[{"operator":"+"}],"comparebranch":[{"operator":"<","type":integer,"label":"loop","when":true}],"label":[{"label":"loop"}],"return":[{"result_count":1}]},
-                "instructions":[operation("label",0,0),operation("binary",0,1),operation("compare_branch",0,2),operation("return",0,3)],
-                "operands":[{}, {"inputs":[[2,0],[1,0]],"outputs":[target]}, {"inputs":[[2,0],[1,1]]}, {"inputs":[[2,0]]}]
+                "types":[boolean],"descriptors":{"operator":[{"operator":"+"},{"operator":"<"}],"jump":[{"label":"loop"}],"label":[{"label":"loop"}],"return":[{"result_count":1}]},
+                "instructions":[operation("label",0,0),operation("binary",0,1),operation("binary",1,2),operation("jump_if",0,3),operation("return",0,4)],
+                "operands":[{}, {"inputs":[[2,0],[1,0]],"outputs":[target]}, {"inputs":[[2,0],[1,1]],"outputs":[0]}, {"inputs":[[0,0]],"release":[0]}, {"inputs":[[2,0]]}]
             }}]
         }));
         let loaded = Program::load(&bytes, LoadLimits::default());
@@ -294,9 +294,9 @@ fn direct_local_results_preserve_budget_and_reject_invalid_destinations() {
                 if status == PollStatus::Ready {
                     break;
                 }
-                assert!(vm.steps() <= 19);
+                assert!(vm.steps() <= 28);
             }
-            assert_eq!(vm.steps(), 19);
+            assert_eq!(vm.steps(), 28);
             assert_eq!(
                 vm.snapshot_results(Default::default()).unwrap().roots[0]
                     .integer()
@@ -429,160 +429,6 @@ fn scalar_destinations_and_operands_match_the_operator_contract() {
             "{operator}/{left}/{right}/{result}: {:?}",
             loaded.err()
         );
-    }
-}
-
-#[test]
-fn fused_index_and_length_operations_validate_and_execute() {
-    use mini_go::contract_generated as wire;
-    let string = json!({"kind": wire::Primitive, "primitive": wire::PrimitiveString});
-    let integer = json!({"kind": wire::Primitive, "primitive": wire::PrimitiveInt});
-    let boolean = json!({"kind": wire::Primitive, "primitive": wire::PrimitiveBool});
-
-    let bytes = support::image(json!({
-        "constants": [
-            {"id":"text", "type":string, "value":"abc"},
-            {"id":"index", "type":integer, "value":1}
-        ],
-        "functions": [{"id":"fn.Main", "signature":{"results":[integer]}, "code":{
-            "types":[integer],
-            "descriptors":{
-                "type":[{"type":integer}],
-                "return":[{"result_count":1}]
-            },
-            "instructions":[operation("index_convert",0,0), operation("return",0,1)],
-            "operands":[
-                {"inputs":[[1,0],[1,1]],"outputs":[0]},
-                {"inputs":[[0,0]]}
-            ]
-        }}]
-    }));
-    let program = Arc::new(Program::load(&bytes, LoadLimits::default()).unwrap());
-    let mut vm = Instance::new(program, ExecutionLimits::default()).unwrap();
-    vm.start("default", &[]).unwrap();
-    while vm.poll_steps(1).unwrap() != PollStatus::Ready {}
-    assert_eq!(
-        vm.snapshot_results(Default::default()).unwrap().roots[0]
-            .integer()
-            .unwrap(),
-        98
-    );
-    vm.close().unwrap();
-
-    let length_bytes = support::image(json!({
-        "constants": [
-            {"id":"text", "type":string, "value":"abc"},
-            {"id":"limit", "type":integer, "value":2}
-        ],
-        "functions": [{"id":"fn.Main", "signature":{}, "code":{
-            "descriptors":{
-                "comparebranch":[{"operator":">", "type":integer, "label":"done", "when":true}],
-                "label":[{"label":"done"}],
-                "return":[{"result_count":0}]
-            },
-            "instructions":[operation("len_compare_branch",0,0), operation("label",0,1), operation("return",0,2)],
-            "operands":[
-                {"inputs":[[1,0],[1,1]]}, {}, {}
-            ]
-        }}]
-    }));
-    let program = Arc::new(Program::load(&length_bytes, LoadLimits::default()).unwrap());
-    let mut vm = Instance::new(program, ExecutionLimits::default()).unwrap();
-    vm.start("default", &[]).unwrap();
-    while vm.poll_steps(1).unwrap() != PollStatus::Ready {}
-    assert_eq!(vm.steps(), 2);
-    vm.close().unwrap();
-
-    let invalid_cases = [
-        // The fused operation only accepts strings and byte sequences.
-        (integer.clone(), integer.clone(), integer.clone(), false),
-        // The target must be an integer primitive.
-        (string.clone(), integer.clone(), boolean.clone(), false),
-        // The source index remains an integer input.
-        (string.clone(), boolean.clone(), integer.clone(), false),
-        // The output slot has to match the conversion target.
-        (string.clone(), integer.clone(), integer.clone(), true),
-    ];
-    for (object_type, index_type, target_type, output_is_bool) in invalid_cases {
-        let output_type = if output_is_bool {
-            boolean.clone()
-        } else {
-            target_type.clone()
-        };
-        let object_value = if object_type == integer {
-            json!(1)
-        } else {
-            json!("abc")
-        };
-        let index_value = if index_type == boolean {
-            json!(true)
-        } else {
-            json!(1)
-        };
-        let bytes = support::image(json!({
-            "constants": [
-                {"id":"object", "type":object_type, "value": object_value},
-                {"id":"index", "type":index_type, "value":index_value}
-            ],
-            "functions": [{"id":"fn.Main", "signature":{"results":[output_type.clone()]}, "code":{
-                "types":[output_type],
-                "descriptors":{"type":[{"type":target_type}], "return":[{"result_count":1}]},
-                "instructions":[operation("index_convert",0,0), operation("return",0,1)],
-                "operands":[{"inputs":[[1,0],[1,1]],"outputs":[0]}, {"inputs":[[0,0]]}]
-            }}]
-        }));
-        assert!(Program::load(&bytes, LoadLimits::default()).is_err());
-    }
-
-    let missing_label = support::micro_code(
-        json!([]),
-        &[(
-            "len_compare_branch",
-            json!({"operator":"<","type":integer,"label":"missing","when":true}),
-            json!({"inputs":[[1,0],[1,0]]}),
-        )],
-    );
-    let bytes = support::image(
-        json!({"constants":[{"id":"text","type":string,"value":"x"},{"id":"n","type":integer,"value":0}],"functions":[{"id":"fn.Main","signature":{},"code":missing_label}]}),
-    );
-    assert_eq!(
-        Program::load(&bytes, LoadLimits::default())
-            .unwrap_err()
-            .code,
-        "invalid_jump"
-    );
-}
-
-#[test]
-fn fused_length_branch_compares_signed_and_unsigned_thresholds_exactly() {
-    use mini_go::contract_generated as wire;
-    let integer = json!({"kind":wire::Primitive,"primitive":wire::PrimitiveInt});
-    let string = json!({"kind":wire::Primitive,"primitive":wire::PrimitiveString});
-    let boolean = json!({"kind":wire::Primitive,"primitive":wire::PrimitiveBool});
-    for (primitive, threshold, taken) in [
-        (wire::PrimitiveInt8, json!(-1), false),
-        (wire::PrimitiveInt32, json!(3), false),
-        (wire::PrimitiveUint8, json!(4), true),
-        (wire::PrimitiveUint64, json!(u64::MAX), true),
-    ] {
-        let threshold_type = json!({"kind":wire::Primitive,"primitive":primitive});
-        let bytes = support::image(json!({
-            "constants":[{"id":"text","type":string,"value":"abc"},{"id":"limit","type":threshold_type,"value":threshold},{"id":"false","type":boolean,"value":false},{"id":"true","type":boolean,"value":true}],
-            "functions":[{"id":"fn.Main","signature":{"results":[boolean]},"code":{
-                "descriptors":{"comparebranch":[{"operator":"<","type":integer,"label":"done","when":true}],"label":[{"label":"done"}],"return":[{"result_count":1}]},
-                "instructions":[operation("len_compare_branch",0,0),operation("return",0,1),operation("label",0,2),operation("return",0,3)],
-                "operands":[{"inputs":[[1,0],[1,1]]},{"inputs":[[1,2]]},{},{"inputs":[[1,3]]}]
-            }}]
-        }));
-        let program = Arc::new(Program::load(&bytes, LoadLimits::default()).unwrap());
-        let mut vm = Instance::new(program, ExecutionLimits::default()).unwrap();
-        vm.start("default", &[]).unwrap();
-        while vm.poll_steps(1).unwrap() != PollStatus::Ready {}
-        assert!(
-            matches!(&vm.snapshot_results(Default::default()).unwrap().roots[0].data, HostData::Bool(value) if *value == taken)
-        );
-        assert_eq!(vm.steps(), 2);
-        vm.close().unwrap();
     }
 }
 
@@ -1200,17 +1046,17 @@ fn microcode_loop_preserves_exact_work_across_poll_and_instance_limits() {
         "constants":[{"id":"one","type":integer,"value":1},{"id":"end","type":integer,"value":9}],
         "functions":[{"id":"fn.Main","signature":{"results":[integer]},
             "locals":[{"id":"counter","type":integer}],"code":{
-                "types":[integer],
-                "descriptors":{"label":[{"label":"loop"}],"operator":[{"operator":"+"}],
-                    "local":[{"local":"counter"}],"comparebranch":[{"operator":"<","type":integer,"label":"loop","when":true}],
+                "types":[integer,{"kind":wire::Primitive,"primitive":wire::PrimitiveBool}],
+                "descriptors":{"label":[{"label":"loop"}],"operator":[{"operator":"+"},{"operator":"<"}],
+                    "local":[{"local":"counter"}],"jump":[{"label":"loop"}],
                     "return":[{"result_count":1}]},
-                "instructions":[operation("label",0,0),operation("binary",0,1),operation("store_local",0,2),operation("compare_branch",0,3),operation("return",0,4)],
+                "instructions":[operation("label",0,0),operation("binary",0,1),operation("store_local",0,2),operation("binary",1,3),operation("jump_if",0,4),operation("return",0,5)],
                 "operands":[{}, {"inputs":[[2,0],[1,0]],"outputs":[0]}, {"inputs":[[0,0]],"release":[0]},
-                    {"inputs":[[2,0],[1,1]]}, {"inputs":[[2,0]]}]
+                    {"inputs":[[2,0],[1,1]],"outputs":[1]}, {"inputs":[[0,1]],"release":[1]}, {"inputs":[[2,0]]}]
             }}]
     }));
     let program = Arc::new(Program::load(&bytes, LoadLimits::default()).unwrap());
-    for limit in [-1, 1, 3, 8, 15, 27, 28, 29] {
+    for limit in [-1, 1, 3, 8, 15, 36, 37, 38] {
         for quantum in 1..=12 {
             let mut vm = Instance::new(
                 program.clone(),
@@ -1227,85 +1073,23 @@ fn microcode_loop_preserves_exact_work_across_poll_and_instance_limits() {
                 assert!(vm.steps() - before <= quantum as u64);
                 match result {
                     Err(error) => {
-                        assert!((1..28).contains(&limit), "{error}");
+                        assert!((1..37).contains(&limit), "{error}");
                         assert_eq!(error.code, "step_limit");
                         assert_eq!(vm.steps(), limit as u64);
                         break;
                     }
                     Ok(PollStatus::Ready) => {
-                        assert_eq!(vm.steps(), 28);
+                        assert_eq!(vm.steps(), 37);
                         assert!(matches!(
                             &vm.snapshot_results(Default::default()).unwrap().roots[0].data,
                             HostData::Integer(9)
                         ));
                         break;
                     }
-                    _ => assert!(vm.steps() < 28),
+                    _ => assert!(vm.steps() < 37),
                 }
             }
             vm.close().unwrap();
         }
     }
-}
-
-#[test]
-fn update_compare_branch_charges_before_committing_the_update() {
-    use mini_go::contract_generated as wire;
-    let integer = json!({"kind":wire::Primitive,"primitive":wire::PrimitiveInt});
-    let mut update = operation("update_compare_branch", 0, 1);
-    update[3] = json!(2);
-    let bytes = support::image(json!({
-        "constants":[
-            {"id":"one","type":integer,"value":1},
-            {"id":"end","type":integer,"value":3}
-        ],
-        "functions":[{"id":"fn.Main","signature":{"results":[integer]},
-            "locals":[{"id":"counter","type":integer}],"code":{
-                "types":[],
-                "descriptors":{
-                    "label":[{"label":"loop"}],
-                    "updatecomparebranch":[{
-                        "update":"+","comparison":"<","type":integer,
-                        "label":"loop","when":true
-                    }],
-                    "return":[{"result_count":1}]
-                },
-                "instructions":[
-                    operation("label",0,0),
-                    update,
-                    operation("return",0,2)
-                ],
-                "blocks":[
-                    {"first":0,"count":1,"fallthrough":1,"cost":2},
-                    {"first":1,"count":1,"fallthrough":u32::MAX,"cost":1}
-                ],
-                "operands":[
-                    {},
-                    {"inputs":[[2,0],[1,0],[1,1]]},
-                    {"inputs":[[2,0]]}
-                ]
-            }}]
-    }));
-    let program = Arc::new(Program::load(&bytes, LoadLimits::default()).unwrap());
-    let mut vm = Instance::new(program, ExecutionLimits::default()).unwrap();
-    vm.start("default", &[]).unwrap();
-    for step in 1..=7 {
-        let status = vm.poll_steps(1).unwrap();
-        assert_eq!(vm.steps(), step);
-        assert_eq!(
-            status,
-            if step == 7 {
-                PollStatus::Ready
-            } else {
-                PollStatus::Running
-            }
-        );
-    }
-    assert_eq!(
-        vm.snapshot_results(Default::default()).unwrap().roots[0]
-            .integer()
-            .unwrap(),
-        3
-    );
-    vm.close().unwrap();
 }

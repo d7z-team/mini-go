@@ -16,7 +16,7 @@ func buildControlFlow(body []hir.Statement) functionCFG {
 		}
 	}
 	for index := range body {
-		cfg.successors[index] = statementSuccessors(body, cfg.labels, index)
+		cfg.successors[index] = hir.Successors(body, cfg.labels, index)
 		for _, successor := range cfg.successors[index] {
 			if successor >= 0 && successor < len(body) {
 				cfg.predecessors[successor] = append(cfg.predecessors[successor], index)

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/d7z-team/mini-go/compiler/hir"
 	"github.com/d7z-team/mini-go/compiler/types"
@@ -14,11 +15,16 @@ import (
 // serialized operand-stack program is involved in producing this graph.
 type slotLowerer struct {
 	*packageEmitter
-	locals   map[string]types.TypeRef
-	upvalues map[string]types.TypeRef
-	code     ir.MicroCode
-	labels   int
-	err      error
+	symbols      *ir.FunctionSymbols
+	inlineID     int
+	inlinePoints []ir.Location
+	siteIDs      map[ir.InlineSite]int
+	locals       map[string]types.TypeRef
+	upvalues     map[string]types.TypeRef
+	code         ir.MicroCode
+	opSets       map[string]uint32
+	labels       int
+	err          error
 }
 
 type packageEmitter struct {
@@ -83,10 +89,27 @@ func (l *slotLowerer) operation(op ir.Opcode, payload ir.Payload, operands ir.Re
 	if l.err != nil {
 		return
 	}
-	index, err := l.code.Descriptors.Append(payload)
+	var index uint32
+	var err error
+	if query, ok := payload.(ir.OpSetPayload); ok {
+		key := strings.Join(query.Ops, "\x00")
+		var found bool
+		if index, found = l.opSets[key]; !found {
+			index, err = l.code.Descriptors.Append(payload)
+			if l.opSets == nil {
+				l.opSets = make(map[string]uint32)
+			}
+			l.opSets[key] = index
+		}
+	} else {
+		index, err = l.code.Descriptors.Append(payload)
+	}
 	if err != nil {
 		l.err = err
 		return
+	}
+	if l.inlineID != 0 && op != ir.OpLabel && len(l.inlinePoints) > 0 {
+		l.symbols.Locations = append(l.symbols.Locations, ir.InstructionSymbol{PC: len(l.code.Instructions), Points: l.inlinePoints, Inline: l.inlineID})
 	}
 	l.code.Instructions = append(l.code.Instructions, ir.MicroInstruction{Op: op, Descriptor: index, Operands: uint32(len(l.code.Operands))})
 	l.code.Operands = append(l.code.Operands, operands)
@@ -120,6 +143,17 @@ func (l *slotLowerer) expression(expr hir.Expression) ([]ir.Operand, error) {
 		results = []types.TypeRef{expr.Type}
 	}
 	switch expr.Kind {
+	case hir.ExprBlock:
+		var yielded []ir.Operand
+		for _, stmt := range expr.Statements {
+			if err := l.sourceStatement(stmt, &yielded); err != nil {
+				return nil, err
+			}
+		}
+		if yielded != nil {
+			return yielded, nil
+		}
+		return l.expressions(expr.Elements)
 	case hir.ExprLoadField:
 		var names []string
 		root := expr
@@ -268,6 +302,10 @@ func (l *slotLowerer) expression(expr hir.Expression) ([]ir.Operand, error) {
 		case hir.ExprCallInterface:
 			op, payload = ir.OpCallInterface, ir.CallInterfacePayload{InterfaceType: expr.Type, Method: expr.Field, ArgCount: count, ResultCount: len(results)}
 		case hir.ExprPrimitive:
+			if expr.Intrinsic == "has_ops" {
+				op, payload = ir.OpHasOps, ir.OpSetPayload{Ops: expr.OpSet}
+				break
+			}
 			if expr.Intrinsic == "bound_import" {
 				if len(expr.Args) != 10 {
 					return nil, errors.New("invalid host import arguments")
@@ -286,13 +324,21 @@ func (l *slotLowerer) expression(expr hir.Expression) ([]ir.Operand, error) {
 				op, payload, children = ir.OpCallImport, binding, expr.Args[5:]
 				break
 			}
-			descriptor, _ := ir.Intrinsic(ir.IntrinsicID(expr.Intrinsic))
-			if descriptor.Operation != "" {
-				op, _ = ir.ParseOpcode(descriptor.Operation)
-			} else if primitive, ok := ir.ParseOpcode(expr.Intrinsic); ok {
-				op = primitive
-			} else {
-				op, payload = ir.OpCallImport, ir.CallImportPayload{Name: descriptor.ID, Signature: descriptor.Signature}
+			descriptor, bound := ir.Intrinsic(ir.IntrinsicID(expr.Intrinsic))
+			if !bound {
+				var ok bool
+				op, ok = ir.ParseOpcode(expr.Intrinsic)
+				if !ok {
+					return nil, fmt.Errorf("unknown VM primitive %q", expr.Intrinsic)
+				}
+				break
+			}
+			op = descriptor.Opcode()
+			switch op {
+			case ir.OpReflect:
+				payload = ir.ReflectPayload{Op: descriptor.Reflect}
+			case ir.OpCallImport:
+				payload = ir.CallImportPayload{Name: descriptor.ID, Signature: descriptor.Signature}
 			}
 		}
 	case hir.ExprStruct:
@@ -643,7 +689,7 @@ func expressionResultCount(expr hir.Expression) int {
 	switch expr.Kind {
 	case hir.ExprMapIterNext:
 		return 3
-	case hir.ExprCallDirect, hir.ExprPrimitive, hir.ExprCallValue, hir.ExprCallInterface:
+	case hir.ExprBlock, hir.ExprCallDirect, hir.ExprPrimitive, hir.ExprCallValue, hir.ExprCallInterface:
 		return expr.ResultCount
 	case hir.ExprChanRecvOK, hir.ExprChanTryRecv:
 		return 2

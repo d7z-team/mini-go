@@ -86,7 +86,7 @@ var HTMLAutoClose []string = htmlAutoClose
 
 HTMLAutoClose is the set of HTML elements that should be considered to close automatically.
 
-See the \[Decoder.Strict] and \[Decoder.Entity] fields' documentation.
+See the [Decoder.Strict](xml.md#field-decoderstrict) and [Decoder.Entity](xml.md#field-decoderentity) fields' documentation.
 
 ### var HTMLEntity
 
@@ -96,7 +96,7 @@ var HTMLEntity map[string]string = htmlEntity
 
 HTMLEntity is an entity map containing translations for the standard HTML entity characters.
 
-See the \[Decoder.Strict] and \[Decoder.Entity] fields' documentation.
+See the [Decoder.Strict](xml.md#field-decoderstrict) and [Decoder.Entity](xml.md#field-decoderentity) fields' documentation.
 
 ## Functions
 
@@ -443,7 +443,7 @@ Token expands self-closing elements such as \<br> into separate start and end el
 
 Token guarantees that the [StartElement](xml.md#type-startelement) and [EndElement](xml.md#type-endelement) tokens it returns are properly nested and matched: if Token encounters an unexpected end element or EOF before all expected end elements, it will return an error.
 
-If \[Decoder.CharsetReader] is called and returns an error, the error is wrapped and returned.
+If [Decoder.CharsetReader](xml.md#field-decodercharsetreader) is called and returns an error, the error is wrapped and returned.
 
 Token implements XML name spaces as described by [https://www.w3.org/TR/REC-xml-names/](https://www.w3.org/TR/REC-xml-names/). Each of the [Name](xml.md#type-name) structures contained in the Token has the Space set to the URL identifying its name space when known. If Token encounters an unrecognized name space prefix, it uses the prefix as the Space rather than report an error.
 

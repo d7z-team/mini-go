@@ -45,6 +45,7 @@ func LowerUnvalidatedWithSymbols(program hir.Program) (ir.Artifact, ir.PackageSy
 	emitter := newPackageEmitter(&artifact, program.Functions)
 	for _, fn := range program.Functions {
 		out := ir.Function{
+			RequiredOps:  fn.RequiredOps,
 			ID:           fn.ID,
 			Signature:    fn.Signature,
 			ResultLocals: append([]string(nil), fn.ResultLocals...),
@@ -65,9 +66,6 @@ func LowerUnvalidatedWithSymbols(program hir.Program) (ir.Artifact, ir.PackageSy
 			return ir.Artifact{}, ir.PackageSymbols{}, err
 		}
 		if err := directLocalResults(&code, &fn, &artifact.TypeTable, &functionSymbols); err != nil {
-			return ir.Artifact{}, ir.PackageSymbols{}, err
-		}
-		if err := fuseHotPathInstructions(&code, &fn, &artifact.TypeTable, artifact.Constants, &functionSymbols); err != nil {
 			return ir.Artifact{}, ir.PackageSymbols{}, err
 		}
 		if err := allocateSlots(&code); err != nil {
@@ -129,7 +127,7 @@ func lowerUpvalues(upvalues []hir.Upvalue) []ir.Upvalue {
 func lowerLocalSymbols(locals []hir.Local) []ir.LocalSymbol {
 	out := make([]ir.LocalSymbol, 0, len(locals))
 	for _, local := range locals {
-		out = append(out, ir.LocalSymbol{ID: local.ID, Name: local.Name, Scope: local.Scope, Generated: local.Generated, Declaration: lowerLocationPtr(local.Declaration)})
+		out = append(out, ir.LocalSymbol{Optimized: local.Optimized, ID: local.ID, Name: local.Name, Scope: local.Scope, Generated: local.Generated, Declaration: lowerLocationPtr(local.Declaration)})
 	}
 	return out
 }
@@ -156,9 +154,13 @@ func normalizeFunctionSymbolPCs(function ir.Function, symbols *ir.FunctionSymbol
 		}
 	}
 	pcs[len(instructions)] = pc
+	inlineByPC := make(map[int]int)
 	locationsByPC := make(map[int][]ir.Location, len(symbols.Locations))
 	for _, location := range symbols.Locations {
 		finalPC := pcs[location.PC]
+		if location.Inline != 0 {
+			inlineByPC[finalPC] = location.Inline
+		}
 		seen := make(map[ir.Location]struct{}, len(locationsByPC[finalPC])+len(location.Points))
 		for _, point := range locationsByPC[finalPC] {
 			seen[point] = struct{}{}
@@ -174,7 +176,7 @@ func normalizeFunctionSymbolPCs(function ir.Function, symbols *ir.FunctionSymbol
 	symbols.Locations = symbols.Locations[:0]
 	for finalPC, points := range locationsByPC {
 		if finalPC < pc && len(points) != 0 {
-			symbols.Locations = append(symbols.Locations, ir.InstructionSymbol{PC: finalPC, Points: points})
+			symbols.Locations = append(symbols.Locations, ir.InstructionSymbol{PC: finalPC, Points: points, Inline: inlineByPC[finalPC]})
 		}
 	}
 	sort.Slice(symbols.Locations, func(i, j int) bool { return symbols.Locations[i].PC < symbols.Locations[j].PC })

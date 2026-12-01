@@ -30,8 +30,56 @@ fn executes_math_and_strconv_source_at_every_optimization_level() {
 }
 
 #[test]
-fn executes_sha256_source_at_every_optimization_level() {
-    execute_vectors(|vector| vector.name == "stdlib_sha256");
+fn bounded_compute_kernels_match_the_source_results() {
+    execute_vectors(|vector| {
+        matches!(vector.name.as_str(), "stdlib_sha256" | "stdlib_byte_search")
+    });
+}
+
+#[test]
+fn core_instance_preserves_its_extension_policy_across_patches() {
+    let vectors: Vec<Vector> = execution_vectors::load();
+    let load = |level, allowed| {
+        let v = vectors
+            .iter()
+            .find(|v| v.name == "stdlib_asm_dispatch" && v.optimization == level)
+            .unwrap();
+        Arc::new(
+            Program::load(
+                v.image.get().as_bytes(),
+                LoadLimits {
+                    supported_extensions: allowed,
+                    ..Default::default()
+                },
+            )
+            .unwrap(),
+        )
+    };
+    for (ops, expected) in [
+        (vec![], 17),
+        (vec!["find_byte"], 2),
+        (vec!["sha256_compress"], 66),
+        (vec!["find_byte", "sha256_compress"], 41),
+    ] {
+        let base = load(0, Some(ops.into_iter().map(str::to_owned).collect()));
+        let mut vm = Instance::new(base, ExecutionLimits::default()).unwrap();
+        for level in [0, 1] {
+            if level != 0 {
+                let plan = vm.prepare_patch(load(level, None)).unwrap();
+                vm.apply_patch(plan).unwrap();
+            }
+            vm.start("default", &[]).unwrap();
+            while vm.poll_steps(1).unwrap() == PollStatus::Running {}
+            assert_eq!(
+                vm.snapshot_results(Default::default()).unwrap().roots[0]
+                    .integer()
+                    .unwrap()
+                    .to_string(),
+                expected.to_string()
+            );
+        }
+        vm.close().unwrap();
+    }
 }
 
 #[test]

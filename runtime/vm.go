@@ -219,8 +219,9 @@ var errNilFunctionCall = errors.New("nil function call")
 
 // InstanceOptions configures one isolated runtime instance.
 type InstanceOptions struct {
-	FFI   ffi.Bridge
-	Clock Clock
+	DisabledExtensions ir.Extensions
+	FFI                ffi.Bridge
+	Clock              Clock
 	// Entropy reads are serialized. Readers implementing ReadContext receive execution cancellation.
 	Entropy io.Reader
 	Limits  Limits

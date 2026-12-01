@@ -16,9 +16,9 @@ import (
 
 const (
 	Format  = "mini-go-compile-cache"
-	Version = 30
+	Version = 32
 
-	packageActionDomain   = "mini-go/package-action/binary/v1"
+	packageActionDomain   = "mini-go/package-action/binary/v2"
 	packageManifestDomain = "minigo/package-manifest/v5\x00"
 	prepareActionDomain   = "mini-go/prepare-action/binary/v1"
 	symbolActionDomain    = "mini-go/symbol-action/binary/v1"

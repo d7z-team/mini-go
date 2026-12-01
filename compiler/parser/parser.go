@@ -108,6 +108,8 @@ type parser struct {
 	syncCount   int
 	nestLevel   int
 	noComposite int
+	assembly    bool
+	yieldBlock  bool
 	limits      Limits
 	diagLimited bool
 }
@@ -201,6 +203,15 @@ func (p *parser) parseProgram() ast.Program {
 }
 
 func (p *parser) parseDecl(packageScope bool) []ast.Decl {
+	if packageScope && p.current().Lexeme == "asm" && p.peek(1).Kind == token.Func {
+		start := p.advance()
+		p.assembly = true
+		decl := p.parseFuncDecl()
+		p.assembly = false
+		decl.Span.Start = start.Span.Start
+		decl.Func.Assembly = true
+		return []ast.Decl{decl}
+	}
 	switch p.current().Kind {
 	case token.Import:
 		return p.parseImportDecl()

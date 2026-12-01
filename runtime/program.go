@@ -34,12 +34,14 @@ func (p *Program) Identity() ProgramIdentity {
 }
 
 type programCode struct {
-	image         ir.ExecutionImage
-	root          *executable
-	modules       map[string]*executable
-	moduleOrder   []string
-	entries       map[string]string
-	packageHashes map[string]string
+	queries            []ir.Extensions
+	disabledExtensions ir.Extensions
+	image              ir.ExecutionImage
+	root               *executable
+	modules            map[string]*executable
+	moduleOrder        []string
+	entries            map[string]string
+	packageHashes      map[string]string
 }
 
 func (p *Program) Hash() string {
@@ -208,9 +210,43 @@ func LoadExecutionImageWithOptions(image ir.ExecutionImage, options LoadOptions)
 		}
 		modules[modulePath] = dependency
 	}
+	assemblyModules := make(map[string]*ir.Artifact, len(modules))
+	for path, module := range modules {
+		assemblyModules[path] = &module.Artifact
+	}
+	if err := ir.ValidateAssembly(assemblyModules, image.Entries); err != nil {
+		return nil, err
+	}
 	moduleOrder, err := prepareModuleReferences(modules)
 	if err != nil {
 		return nil, err
+	}
+	var queries []ir.Extensions
+	ids := make(map[ir.Extensions]uint32)
+	for _, path := range moduleOrder {
+		for _, fn := range modules[path].Functions {
+			for i := range fn.Instructions {
+				inst := &fn.Instructions[i]
+				if inst.op != preparedHasOps {
+					continue
+				}
+				p, err := decodePreparedPayload[ir.OpSetPayload](inst.canonical)
+				if err != nil {
+					return nil, err
+				}
+				set, err := ir.OperationExtensions(p.Ops)
+				if err != nil {
+					return nil, err
+				}
+				id, ok := ids[set]
+				if !ok {
+					id = uint32(len(queries))
+					ids[set] = id
+					queries = append(queries, set)
+				}
+				inst.queryID = id
+			}
+		}
 	}
 	ownedImage := image
 	ownedImage.Target.Tags = append([]string(nil), image.Target.Tags...)
@@ -223,7 +259,7 @@ func LoadExecutionImageWithOptions(image ir.ExecutionImage, options LoadOptions)
 		ownedImage.Packages[path] = ir.PackageArchive{ArtifactHash: archive.ArtifactHash}
 	}
 	return &Program{code: &programCode{
-		image: ownedImage, root: root, modules: modules, moduleOrder: moduleOrder,
+		image: ownedImage, queries: queries, disabledExtensions: options.DisabledExtensions, root: root, modules: modules, moduleOrder: moduleOrder,
 		entries: entries, packageHashes: packageHashes,
 	}}, nil
 }
@@ -329,7 +365,7 @@ func (p *Program) newVM(options InstanceOptions) (*vm, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := vm.installInitialRevision(p); err != nil {
+	if err := vm.installInitialRevision(p, p.code.disabledExtensions.Union(options.DisabledExtensions)); err != nil {
 		vm.closeRevisions()
 		return nil, err
 	}

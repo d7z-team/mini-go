@@ -4,18 +4,24 @@ import "github.com/d7z-team/mini-go/compiler/source"
 
 // WalkExpressions visits every source expression once in lexical AST order.
 func WalkExpressions(program *Program, visit func(*Expression)) {
-	walkNodes(program, visit, nil, nil, nil)
+	walkNodes(program, nil, func(e *Expression) bool { visit(e); return true }, nil, nil, nil)
+}
+
+// WalkBlockExpressions visits a block's expressions in source order. Returning
+// false skips the children of an expression, including a nested function body.
+func WalkBlockExpressions(block *BlockStmt, visit func(*Expression) bool) {
+	walkNodes(nil, block, visit, nil, nil, nil)
 }
 
 // WalkTypes visits every source type expression once in lexical AST order.
 func WalkTypes(program *Program, visit func(*TypeExpr)) {
-	walkNodes(program, nil, visit, nil, nil)
+	walkNodes(program, nil, nil, visit, nil, nil)
 }
 
 // WalkSpans visits the source ranges of declarations, blocks, statements,
 // expressions and types in lexical AST order.
 func WalkSpans(program *Program, visit func(source.Span)) {
-	walkNodes(program, nil, nil, visit, nil)
+	walkNodes(program, nil, nil, nil, visit, nil)
 }
 
 // EstimatedDeclBytes conservatively accounts for a declaration's owned tree,
@@ -39,14 +45,14 @@ func EstimatedDeclBytes(decl Decl) int64 {
 		}
 	}
 	program := Program{Files: []File{{Decls: []Decl{decl}}}}
-	walkNodes(&program, nil, nil, func(span source.Span) {
+	walkNodes(&program, nil, nil, nil, func(span source.Span) {
 		measure(64, span.Start.File, span.End.File)
 	}, measure)
 	return size
 }
 
-func walkNodes(program *Program, visitExpr func(*Expression), visitType func(*TypeExpr), visitSpan func(source.Span), measure func(int64, ...string)) {
-	if program == nil || visitExpr == nil && visitType == nil && visitSpan == nil && measure == nil {
+func walkNodes(program *Program, block *BlockStmt, visitExpr func(*Expression) bool, visitType func(*TypeExpr), visitSpan func(source.Span), measure func(int64, ...string)) {
+	if program == nil && block == nil || visitExpr == nil && visitType == nil && visitSpan == nil && measure == nil {
 		return
 	}
 	var walkExpr func(*Expression)
@@ -59,8 +65,8 @@ func walkNodes(program *Program, visitExpr func(*Expression), visitType func(*Ty
 		if expr == nil {
 			return
 		}
-		if visitExpr != nil {
-			visitExpr(expr)
+		if visitExpr != nil && !visitExpr(expr) {
+			return
 		}
 		if measure != nil {
 			measure(2048, string(expr.Kind), expr.Name, expr.NameID.Text, expr.Literal, expr.Operator, expr.Field)
@@ -71,6 +77,9 @@ func walkNodes(program *Program, visitExpr func(*Expression), visitType func(*Ty
 		}
 		if visitSpan != nil {
 			visitSpan(expr.Span)
+		}
+		for i := range expr.AsmBlocks {
+			walkBlock(&expr.AsmBlocks[i])
 		}
 		walkType(expr.Type)
 		walkExpr(expr.Left)
@@ -302,6 +311,10 @@ func walkNodes(program *Program, visitExpr func(*Expression), visitType func(*Ty
 			walkStmt(stmt.Cases[i].Comm)
 			walkBlock(&stmt.Cases[i].Body)
 		}
+	}
+	if block != nil {
+		walkBlock(block)
+		return
 	}
 	for i := range program.Files {
 		for j := range program.Files[i].Decls {

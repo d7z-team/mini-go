@@ -7,9 +7,9 @@ import (
 	ir "github.com/d7z-team/mini-go/compiler/hir"
 )
 
-func (l *lowerer) lowerBranch(stmt ast.Statement) ([]ir.Statement, bool) {
+func (l *lowerer) lowerBranch(stmt ast.Statement, scope *funcScope) ([]ir.Statement, bool) {
 	if stmt.Op == "goto" {
-		label := userLabel(stmt.Label)
+		label := scope.labelPrefix + userLabel(stmt.Label)
 		if label == "" {
 			l.add("hirgen.branch.goto.label", "goto statement requires a label", stmt.Span)
 			return nil, false
@@ -89,7 +89,7 @@ func (l *lowerer) lowerLabeledBranch(stmt ast.Statement) ([]ir.Statement, bool) 
 }
 
 func (l *lowerer) lowerLabel(stmt ast.Statement, scope *funcScope) ([]ir.Statement, bool) {
-	label := userLabel(stmt.Label)
+	label := scope.labelPrefix + userLabel(stmt.Label)
 	if label == "" {
 		l.add("hirgen.label.missing", "labeled statement requires a label", stmt.Span)
 		return nil, false

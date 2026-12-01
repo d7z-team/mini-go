@@ -19,6 +19,7 @@ func CloneArtifact(artifact Artifact) Artifact {
 	out.Functions = make([]Function, len(artifact.Functions))
 	for index, function := range artifact.Functions {
 		out.Functions[index] = function
+		out.Functions[index].RequiredOps = append([]string(nil), function.RequiredOps...)
 		out.Functions[index].Signature.Params = append([]types.TypeParam(nil), function.Signature.Params...)
 		out.Functions[index].Signature.Results = append([]types.TypeRef(nil), function.Signature.Results...)
 		out.Functions[index].Locals = append([]Local(nil), function.Locals...)
@@ -53,6 +54,7 @@ func ClonePackageSymbols(symbols PackageSymbols) PackageSymbols {
 	out.Functions = make([]FunctionSymbols, len(symbols.Functions))
 	for i, function := range symbols.Functions {
 		out.Functions[i] = function
+		out.Functions[i].InlineSites = append([]InlineSite(nil), function.InlineSites...)
 		if function.Declaration != nil {
 			declaration := *function.Declaration
 			out.Functions[i].Declaration = &declaration
@@ -91,6 +93,7 @@ func CloneProgramSymbols(symbols ProgramSymbols) ProgramSymbols {
 // CloneExecutionImage returns an owned image without sharing archive bytes.
 func CloneExecutionImage(image ExecutionImage) ExecutionImage {
 	out := image
+	out.Target.Tags = append([]string(nil), image.Target.Tags...)
 	out.Entries = append([]Entry(nil), image.Entries...)
 	out.Capabilities = append([]string(nil), image.Capabilities...)
 	out.Packages = make(map[string]PackageArchive, len(image.Packages))

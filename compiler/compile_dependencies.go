@@ -58,7 +58,14 @@ func dependencyExportInfo(modulePath string, artifact ir.Artifact, export ir.Exp
 	var fields []check.DependencyTypeField
 	var methods []check.DependencyTypeMethod
 	variadic := false
+	var requiredOps []string
 	if kind == check.ObjectFunc {
+		for _, fn := range artifact.Functions {
+			if fn.ID == export.ID {
+				requiredOps = fn.RequiredOps
+				break
+			}
+		}
 		if signature, ok := artifact.TypeTable.IsFunction(export.Type); ok {
 			variadic = signature.Variadic
 		}
@@ -89,17 +96,18 @@ func dependencyExportInfo(modulePath string, artifact ir.Artifact, export ir.Exp
 		}
 	}
 	return check.DependencyExport{
-		ModulePath: modulePath,
-		Name:       strings.TrimSpace(export.Name),
-		ID:         strings.TrimSpace(export.ID),
-		Kind:       kind,
-		Type:       exportType,
-		Underlying: underlying,
-		Value:      value,
-		Fields:     fields,
-		Methods:    methods,
-		Variadic:   variadic,
-		Untyped:    export.Untyped,
+		ModulePath:  modulePath,
+		Name:        strings.TrimSpace(export.Name),
+		ID:          strings.TrimSpace(export.ID),
+		Kind:        kind,
+		Type:        exportType,
+		Underlying:  underlying,
+		Value:       value,
+		Fields:      fields,
+		Methods:     methods,
+		Variadic:    variadic,
+		RequiredOps: requiredOps,
+		Untyped:     export.Untyped,
 	}
 }
 

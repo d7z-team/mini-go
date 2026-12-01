@@ -285,7 +285,7 @@ func (l *lowerer) multiResultValueType(expr ast.Expression, index int, scope *fu
 				return "Bool"
 			}
 		}
-	case ast.ExprCall:
+	case ast.ExprCall, ast.ExprInstruction, ast.ExprAssembly:
 		if results, ok := l.semanticExpressionResults(expr); ok {
 			if index < len(results) {
 				return results[index]

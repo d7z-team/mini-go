@@ -30,7 +30,7 @@ func Wrapper() int {
 		if err != nil || len(diagnostics) != 0 {
 			t.Fatalf("parse: diagnostics=%#v err=%v", diagnostics, err)
 		}
-		results[level], err = compileParsedPackageWithLimits(context.Background(), parsed, nil, lower.Options{}, nil, normalizeCompilerLimits(Limits{}), level)
+		results[level], err = compileParsedPackageWithLimits(context.Background(), parsed, nil, lower.Options{}, nil, normalizeCompilerLimits(Limits{}), level, nil)
 		if err != nil || !results[level].OK() {
 			t.Fatalf("compile O%d: diagnostics=%#v err=%v", level, results[level].Diagnostics, err)
 		}

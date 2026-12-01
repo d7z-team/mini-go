@@ -109,6 +109,11 @@ export class RuntimeClient {
     for (const [group, values] of Object.entries({ limits: options.limits, load: options.load })) {
       for (const [name, value] of Object.entries(values ?? {})) {
         if (value === undefined) continue;
+        if (group === "load" && name === "supportedExtensions") {
+          if (!Array.isArray(value) || !value.every((item) => typeof item === "string"))
+            throw new Error("invalid load.supportedExtensions");
+          continue;
+        }
         const steps = group === "limits" && name === "maxSteps";
         const wide =
           group === "limits" &&

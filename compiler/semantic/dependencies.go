@@ -15,18 +15,19 @@ import (
 // DependencyExport is the compiler-only source semantics view of an imported
 // package export. Canonical text is restricted to this artifact boundary.
 type DependencyExport struct {
-	ModulePath string
-	Name       string
-	ID         string
-	Kind       ObjectKind
-	Type       string
-	Underlying string
-	Value      json.RawMessage
-	Fields     []DependencyTypeField
-	Methods    []DependencyTypeMethod
-	Variadic   bool
-	Untyped    bool
-	TypeParams []string
+	RequiredOps []string `json:"required_ops,omitempty"`
+	ModulePath  string
+	Name        string
+	ID          string
+	Kind        ObjectKind
+	Type        string
+	Underlying  string
+	Value       json.RawMessage
+	Fields      []DependencyTypeField
+	Methods     []DependencyTypeMethod
+	Variadic    bool
+	Untyped     bool
+	TypeParams  []string
 
 	// Decoded facts belong to one analyzer's dependency snapshot.
 	constantValue *constant.Value

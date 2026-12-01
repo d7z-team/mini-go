@@ -7,8 +7,8 @@ import (
 
 const (
 	SymbolsFormat   = "mini-go-program-symbols"
-	SymbolsVersion  = 1
-	SymbolsContract = "minigo.symbols.v1"
+	SymbolsVersion  = 2
+	SymbolsContract = "minigo.symbols.v2"
 )
 
 // ProgramSymbols contains optional source-level information for one exact
@@ -52,6 +52,7 @@ type GlobalSymbol struct {
 }
 
 type FunctionSymbols struct {
+	InlineSites []InlineSite        `json:"inline_sites,omitempty"`
 	ID          string              `json:"id"`
 	Name        string              `json:"name"`
 	Generated   bool                `json:"generated,omitempty"`
@@ -63,6 +64,7 @@ type FunctionSymbols struct {
 }
 
 type LocalSymbol struct {
+	Optimized   bool      `json:"optimized,omitempty"`
 	ID          string    `json:"id"`
 	Name        string    `json:"name,omitempty"`
 	Scope       int       `json:"scope,omitempty"`
@@ -86,12 +88,24 @@ type PCRange struct {
 	End   int `json:"end"`
 }
 
+// InlineSite identifies a call expanded into the enclosing physical function.
+// Parent and InstructionSymbol.Inline are one-based indexes; zero is the physical frame.
+type InlineSite struct {
+	LocalPrefix string   `json:"local_prefix"`
+	Parent      int      `json:"parent,omitempty"`
+	Module      string   `json:"module"`
+	Function    string   `json:"function"`
+	Call        Location `json:"call"`
+}
+
 type InstructionSymbol struct {
+	Inline int        `json:"inline,omitempty"`
 	PC     int        `json:"pc"`
 	Points []Location `json:"points"`
 }
 
 type Location struct {
+	Module string `json:"module,omitempty"`
 	File   string `json:"file"`
 	Line   int    `json:"line"`
 	Column int    `json:"column"`

@@ -79,6 +79,10 @@ func (a *analyzer) analyzeExpr(expr *ast.Expression, scope ScopeID) {
 			}
 		}
 	}
+	if expr.Kind == ast.ExprAssembly {
+		a.analyzeAssemblyBlock(expr, scope)
+		return
+	}
 	a.finalizeExpr(expr)
 }
 
@@ -294,6 +298,8 @@ func (a *analyzer) finalizeExpr(expr *ast.Expression) {
 		}
 	case ast.ExprSelector:
 		info = a.finalizeSelector(expr, info)
+	case ast.ExprInstruction:
+		info = a.analyzeInstruction(expr)
 	case ast.ExprCall:
 		if expr.Callee == nil {
 			break

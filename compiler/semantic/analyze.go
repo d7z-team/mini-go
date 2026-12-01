@@ -111,6 +111,7 @@ func analyzeWithOptions(program ast.Program, options AnalyzeOptions) *ProgramInf
 	info.PackageScope = a.newScope(ScopePackage, program.NodeID, info.Universe)
 	a.declarePackage(program)
 	a.analyzeFiles(program)
+	a.resolveAssembly(&program)
 	a.validateMethodDeclarations(program)
 	a.validateTypeContracts(&program)
 	a.validateResolvedIdentifiers(&program)

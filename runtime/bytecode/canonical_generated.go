@@ -254,22 +254,6 @@ func encodeFixedJSON(value any) ([]byte, error, bool) {
 		} else {
 			w.encodeTypeDispatchPayload(v)
 		}
-	case CompareBranchPayload:
-		w.encodeCompareBranchPayload(&v)
-	case *CompareBranchPayload:
-		if v == nil {
-			w.data = append(w.data, "null"...)
-		} else {
-			w.encodeCompareBranchPayload(v)
-		}
-	case UpdateCompareBranchPayload:
-		w.encodeUpdateCompareBranchPayload(&v)
-	case *UpdateCompareBranchPayload:
-		if v == nil {
-			w.data = append(w.data, "null"...)
-		} else {
-			w.encodeUpdateCompareBranchPayload(v)
-		}
 	case FieldPathPayload:
 		w.encodeFieldPathPayload(&v)
 	case *FieldPathPayload:
@@ -277,6 +261,22 @@ func encodeFixedJSON(value any) ([]byte, error, bool) {
 			w.data = append(w.data, "null"...)
 		} else {
 			w.encodeFieldPathPayload(v)
+		}
+	case ReflectPayload:
+		w.encodeReflectPayload(&v)
+	case *ReflectPayload:
+		if v == nil {
+			w.data = append(w.data, "null"...)
+		} else {
+			w.encodeReflectPayload(v)
+		}
+	case OpSetPayload:
+		w.encodeOpSetPayload(&v)
+	case *OpSetPayload:
+		if v == nil {
+			w.data = append(w.data, "null"...)
+		} else {
+			w.encodeOpSetPayload(v)
 		}
 	case MicroCode:
 		w.encodeMicroCode(&v)
@@ -722,36 +722,6 @@ func (w *canonicalBuffer) encodeClosurePayload(v *ClosurePayload) {
 			w.data = append(w.data, ']')
 		}
 	}
-	w.data = append(w.data, '}')
-}
-func (w *canonicalBuffer) encodeCompareBranchPayload(v *CompareBranchPayload) {
-	w.data = append(w.data, '{')
-	comma := false
-	_ = comma
-	if comma {
-		w.data = append(w.data, ',')
-	}
-	comma = true
-	w.data = append(w.data, "\"operator\":"...)
-	w.string(string(v.Operator))
-	if comma {
-		w.data = append(w.data, ',')
-	}
-	comma = true
-	w.data = append(w.data, "\"type\":"...)
-	w.encodeTypeRef(&v.Type)
-	if comma {
-		w.data = append(w.data, ',')
-	}
-	comma = true
-	w.data = append(w.data, "\"label\":"...)
-	w.string(string(v.Label))
-	if comma {
-		w.data = append(w.data, ',')
-	}
-	comma = true
-	w.data = append(w.data, "\"when\":"...)
-	w.data = strconv.AppendBool(w.data, bool(v.When))
 	w.data = append(w.data, '}')
 }
 func (w *canonicalBuffer) encodeConstPayload(v *ConstPayload) {
@@ -1388,44 +1358,6 @@ func (w *canonicalBuffer) encodeDescriptorTables(v *DescriptorTables) {
 			w.data = append(w.data, ']')
 		}
 	}
-	if len(v.CompareBranch) != 0 {
-		if comma {
-			w.data = append(w.data, ',')
-		}
-		comma = true
-		w.data = append(w.data, "\"comparebranch\":"...)
-		if v.CompareBranch == nil {
-			w.data = append(w.data, "null"...)
-		} else {
-			w.data = append(w.data, '[')
-			for i0 := range v.CompareBranch {
-				if i0 > 0 {
-					w.data = append(w.data, ',')
-				}
-				w.encodeCompareBranchPayload(&v.CompareBranch[i0])
-			}
-			w.data = append(w.data, ']')
-		}
-	}
-	if len(v.UpdateCompareBranch) != 0 {
-		if comma {
-			w.data = append(w.data, ',')
-		}
-		comma = true
-		w.data = append(w.data, "\"updatecomparebranch\":"...)
-		if v.UpdateCompareBranch == nil {
-			w.data = append(w.data, "null"...)
-		} else {
-			w.data = append(w.data, '[')
-			for i0 := range v.UpdateCompareBranch {
-				if i0 > 0 {
-					w.data = append(w.data, ',')
-				}
-				w.encodeUpdateCompareBranchPayload(&v.UpdateCompareBranch[i0])
-			}
-			w.data = append(w.data, ']')
-		}
-	}
 	if len(v.FieldPath) != 0 {
 		if comma {
 			w.data = append(w.data, ',')
@@ -1441,6 +1373,44 @@ func (w *canonicalBuffer) encodeDescriptorTables(v *DescriptorTables) {
 					w.data = append(w.data, ',')
 				}
 				w.encodeFieldPathPayload(&v.FieldPath[i0])
+			}
+			w.data = append(w.data, ']')
+		}
+	}
+	if len(v.Reflect) != 0 {
+		if comma {
+			w.data = append(w.data, ',')
+		}
+		comma = true
+		w.data = append(w.data, "\"reflect\":"...)
+		if v.Reflect == nil {
+			w.data = append(w.data, "null"...)
+		} else {
+			w.data = append(w.data, '[')
+			for i0 := range v.Reflect {
+				if i0 > 0 {
+					w.data = append(w.data, ',')
+				}
+				w.encodeReflectPayload(&v.Reflect[i0])
+			}
+			w.data = append(w.data, ']')
+		}
+	}
+	if len(v.OpSet) != 0 {
+		if comma {
+			w.data = append(w.data, ',')
+		}
+		comma = true
+		w.data = append(w.data, "\"opset\":"...)
+		if v.OpSet == nil {
+			w.data = append(w.data, "null"...)
+		} else {
+			w.data = append(w.data, '[')
+			for i0 := range v.OpSet {
+				if i0 > 0 {
+					w.data = append(w.data, ',')
+				}
+				w.encodeOpSetPayload(&v.OpSet[i0])
 			}
 			w.data = append(w.data, ']')
 		}
@@ -1681,6 +1651,25 @@ func (w *canonicalBuffer) encodeFunction(v *Function) {
 	w.data = append(w.data, '{')
 	comma := false
 	_ = comma
+	if len(v.RequiredOps) != 0 {
+		if comma {
+			w.data = append(w.data, ',')
+		}
+		comma = true
+		w.data = append(w.data, "\"required_ops\":"...)
+		if v.RequiredOps == nil {
+			w.data = append(w.data, "null"...)
+		} else {
+			w.data = append(w.data, '[')
+			for i0 := range v.RequiredOps {
+				if i0 > 0 {
+					w.data = append(w.data, ',')
+				}
+				w.string(string(v.RequiredOps[i0]))
+			}
+			w.data = append(w.data, ']')
+		}
+	}
 	if comma {
 		w.data = append(w.data, ',')
 	}
@@ -1766,6 +1755,25 @@ func (w *canonicalBuffer) encodeFunctionSymbols(v *FunctionSymbols) {
 	w.data = append(w.data, '{')
 	comma := false
 	_ = comma
+	if len(v.InlineSites) != 0 {
+		if comma {
+			w.data = append(w.data, ',')
+		}
+		comma = true
+		w.data = append(w.data, "\"inline_sites\":"...)
+		if v.InlineSites == nil {
+			w.data = append(w.data, "null"...)
+		} else {
+			w.data = append(w.data, '[')
+			for i0 := range v.InlineSites {
+				if i0 > 0 {
+					w.data = append(w.data, ',')
+				}
+				w.encodeInlineSite(&v.InlineSites[i0])
+			}
+			w.data = append(w.data, ']')
+		}
+	}
 	if comma {
 		w.data = append(w.data, ',')
 	}
@@ -1936,6 +1944,44 @@ func (w *canonicalBuffer) encodeInitModulePayload(v *InitModulePayload) {
 	w.string(string(v.ModulePath))
 	w.data = append(w.data, '}')
 }
+func (w *canonicalBuffer) encodeInlineSite(v *InlineSite) {
+	w.data = append(w.data, '{')
+	comma := false
+	_ = comma
+	if comma {
+		w.data = append(w.data, ',')
+	}
+	comma = true
+	w.data = append(w.data, "\"local_prefix\":"...)
+	w.string(string(v.LocalPrefix))
+	if v.Parent != 0 {
+		if comma {
+			w.data = append(w.data, ',')
+		}
+		comma = true
+		w.data = append(w.data, "\"parent\":"...)
+		w.data = strconv.AppendInt(w.data, int64(v.Parent), 10)
+	}
+	if comma {
+		w.data = append(w.data, ',')
+	}
+	comma = true
+	w.data = append(w.data, "\"module\":"...)
+	w.string(string(v.Module))
+	if comma {
+		w.data = append(w.data, ',')
+	}
+	comma = true
+	w.data = append(w.data, "\"function\":"...)
+	w.string(string(v.Function))
+	if comma {
+		w.data = append(w.data, ',')
+	}
+	comma = true
+	w.data = append(w.data, "\"call\":"...)
+	w.encodeLocation(&v.Call)
+	w.data = append(w.data, '}')
+}
 func (w *canonicalBuffer) encodeInstruction(v *Instruction) {
 	w.data = append(w.data, '{')
 	comma := false
@@ -1960,6 +2006,14 @@ func (w *canonicalBuffer) encodeInstructionSymbol(v *InstructionSymbol) {
 	w.data = append(w.data, '{')
 	comma := false
 	_ = comma
+	if v.Inline != 0 {
+		if comma {
+			w.data = append(w.data, ',')
+		}
+		comma = true
+		w.data = append(w.data, "\"inline\":"...)
+		w.data = strconv.AppendInt(w.data, int64(v.Inline), 10)
+	}
 	if comma {
 		w.data = append(w.data, ',')
 	}
@@ -2059,6 +2113,14 @@ func (w *canonicalBuffer) encodeLocalSymbol(v *LocalSymbol) {
 	w.data = append(w.data, '{')
 	comma := false
 	_ = comma
+	if v.Optimized {
+		if comma {
+			w.data = append(w.data, ',')
+		}
+		comma = true
+		w.data = append(w.data, "\"optimized\":"...)
+		w.data = strconv.AppendBool(w.data, bool(v.Optimized))
+	}
 	if comma {
 		w.data = append(w.data, ',')
 	}
@@ -2107,6 +2169,14 @@ func (w *canonicalBuffer) encodeLocation(v *Location) {
 	w.data = append(w.data, '{')
 	comma := false
 	_ = comma
+	if len(v.Module) != 0 {
+		if comma {
+			w.data = append(w.data, ',')
+		}
+		comma = true
+		w.data = append(w.data, "\"module\":"...)
+		w.string(string(v.Module))
+	}
 	if comma {
 		w.data = append(w.data, ',')
 	}
@@ -2376,6 +2446,29 @@ func (w *canonicalBuffer) encodeModule(v *Module) {
 	w.string(string(v.Package))
 	w.data = append(w.data, '}')
 }
+func (w *canonicalBuffer) encodeOpSetPayload(v *OpSetPayload) {
+	w.data = append(w.data, '{')
+	comma := false
+	_ = comma
+	if comma {
+		w.data = append(w.data, ',')
+	}
+	comma = true
+	w.data = append(w.data, "\"ops\":"...)
+	if v.Ops == nil {
+		w.data = append(w.data, "null"...)
+	} else {
+		w.data = append(w.data, '[')
+		for i0 := range v.Ops {
+			if i0 > 0 {
+				w.data = append(w.data, ',')
+			}
+			w.string(string(v.Ops[i0]))
+		}
+		w.data = append(w.data, ']')
+	}
+	w.data = append(w.data, '}')
+}
 func (w *canonicalBuffer) encodeOperand(v *Operand) {
 	w.data = append(w.data, '[')
 	w.data = strconv.AppendUint(w.data, uint64(v.Kind), 10)
@@ -2589,6 +2682,18 @@ func (w *canonicalBuffer) encodeProgramSymbols(v *ProgramSymbols) {
 	comma = true
 	w.data = append(w.data, "\"hash\":"...)
 	w.string(string(v.Hash))
+	w.data = append(w.data, '}')
+}
+func (w *canonicalBuffer) encodeReflectPayload(v *ReflectPayload) {
+	w.data = append(w.data, '{')
+	comma := false
+	_ = comma
+	if comma {
+		w.data = append(w.data, ',')
+	}
+	comma = true
+	w.data = append(w.data, "\"op\":"...)
+	w.data = strconv.AppendUint(w.data, uint64(v.Op), 10)
 	w.data = append(w.data, '}')
 }
 func (w *canonicalBuffer) encodeRegisterFlow(v *RegisterFlow) {
@@ -2918,42 +3023,6 @@ func (w *canonicalBuffer) encodeTypePayload(v *TypePayload) {
 	comma = true
 	w.data = append(w.data, "\"type\":"...)
 	w.encodeTypeRef(&v.Type)
-	w.data = append(w.data, '}')
-}
-func (w *canonicalBuffer) encodeUpdateCompareBranchPayload(v *UpdateCompareBranchPayload) {
-	w.data = append(w.data, '{')
-	comma := false
-	_ = comma
-	if comma {
-		w.data = append(w.data, ',')
-	}
-	comma = true
-	w.data = append(w.data, "\"update\":"...)
-	w.string(string(v.Update))
-	if comma {
-		w.data = append(w.data, ',')
-	}
-	comma = true
-	w.data = append(w.data, "\"comparison\":"...)
-	w.string(string(v.Comparison))
-	if comma {
-		w.data = append(w.data, ',')
-	}
-	comma = true
-	w.data = append(w.data, "\"type\":"...)
-	w.encodeTypeRef(&v.Type)
-	if comma {
-		w.data = append(w.data, ',')
-	}
-	comma = true
-	w.data = append(w.data, "\"label\":"...)
-	w.string(string(v.Label))
-	if comma {
-		w.data = append(w.data, ',')
-	}
-	comma = true
-	w.data = append(w.data, "\"when\":"...)
-	w.data = strconv.AppendBool(w.data, bool(v.When))
 	w.data = append(w.data, '}')
 }
 func (w *canonicalBuffer) encodeUpvalue(v *Upvalue) {
@@ -4398,92 +4467,6 @@ func decodeFixedPayload(raw []byte, output any) (bool, error) {
 			}
 		}
 		return true, nil
-	case *CompareBranchPayload:
-		if v == nil {
-			return false, nil
-		}
-		r := payloadObject{raw: raw, pos: 1}
-		for r.next() {
-			var err error
-			switch {
-			case r.name == "operator":
-				if text, plain := plainPayloadString(r.value); plain {
-					v.Operator = string(text)
-				} else {
-					err = json.Unmarshal(r.value, &v.Operator)
-				}
-			case r.name == "type":
-				err = DecodeInstructionPayload(r.value, &v.Type)
-			case r.name == "label":
-				if text, plain := plainPayloadString(r.value); plain {
-					v.Label = string(text)
-				} else {
-					err = json.Unmarshal(r.value, &v.Label)
-				}
-			case r.name == "when":
-				switch string(bytes.TrimSpace(r.value)) {
-				case "true":
-					v.When = true
-				case "false":
-					v.When = false
-				case "null":
-				default:
-					err = json.Unmarshal(r.value, &v.When)
-				}
-			default:
-				return true, fmt.Errorf("json: unknown field %q", r.name)
-			}
-			if err != nil {
-				return true, err
-			}
-		}
-		return true, nil
-	case *UpdateCompareBranchPayload:
-		if v == nil {
-			return false, nil
-		}
-		r := payloadObject{raw: raw, pos: 1}
-		for r.next() {
-			var err error
-			switch {
-			case r.name == "update":
-				if text, plain := plainPayloadString(r.value); plain {
-					v.Update = string(text)
-				} else {
-					err = json.Unmarshal(r.value, &v.Update)
-				}
-			case r.name == "comparison":
-				if text, plain := plainPayloadString(r.value); plain {
-					v.Comparison = string(text)
-				} else {
-					err = json.Unmarshal(r.value, &v.Comparison)
-				}
-			case r.name == "type":
-				err = DecodeInstructionPayload(r.value, &v.Type)
-			case r.name == "label":
-				if text, plain := plainPayloadString(r.value); plain {
-					v.Label = string(text)
-				} else {
-					err = json.Unmarshal(r.value, &v.Label)
-				}
-			case r.name == "when":
-				switch string(bytes.TrimSpace(r.value)) {
-				case "true":
-					v.When = true
-				case "false":
-					v.When = false
-				case "null":
-				default:
-					err = json.Unmarshal(r.value, &v.When)
-				}
-			default:
-				return true, fmt.Errorf("json: unknown field %q", r.name)
-			}
-			if err != nil {
-				return true, err
-			}
-		}
-		return true, nil
 	case *FieldPathPayload:
 		if v == nil {
 			return false, nil
@@ -4496,6 +4479,49 @@ func decodeFixedPayload(raw []byte, output any) (bool, error) {
 				err = DecodeInstructionPayload(r.value, &v.Type)
 			case r.name == "fields":
 				err = strictUnmarshal(r.value, &v.Fields)
+			default:
+				return true, fmt.Errorf("json: unknown field %q", r.name)
+			}
+			if err != nil {
+				return true, err
+			}
+		}
+		return true, nil
+	case *ReflectPayload:
+		if v == nil {
+			return false, nil
+		}
+		r := payloadObject{raw: raw, pos: 1}
+		for r.next() {
+			var err error
+			switch {
+			case r.name == "op":
+				if text := string(bytes.TrimSpace(r.value)); text != "null" {
+					parsed, parseErr := strconv.ParseUint(text, 10, 16)
+					if parseErr == nil {
+						v.Op = ReflectOp(parsed)
+					} else {
+						err = json.Unmarshal(r.value, &v.Op)
+					}
+				}
+			default:
+				return true, fmt.Errorf("json: unknown field %q", r.name)
+			}
+			if err != nil {
+				return true, err
+			}
+		}
+		return true, nil
+	case *OpSetPayload:
+		if v == nil {
+			return false, nil
+		}
+		r := payloadObject{raw: raw, pos: 1}
+		for r.next() {
+			var err error
+			switch {
+			case r.name == "ops":
+				err = strictUnmarshal(r.value, &v.Ops)
 			default:
 				return true, fmt.Errorf("json: unknown field %q", r.name)
 			}
@@ -4663,36 +4689,36 @@ func decodeFixedPayload(raw []byte, output any) (bool, error) {
 		return false, nil
 	}
 }
-func (ConstPayload) instructionPayload()               {}
-func (LocalPayload) instructionPayload()               {}
-func (UpvaluePayload) instructionPayload()             {}
-func (GlobalPayload) instructionPayload()              {}
-func (AddressPayload) instructionPayload()             {}
-func (TypePayload) instructionPayload()                {}
-func (OperatorPayload) instructionPayload()            {}
-func (MinMaxPayload) instructionPayload()              {}
-func (MakeSequencePayload) instructionPayload()        {}
-func (MakeMapPayload) instructionPayload()             {}
-func (MakeStructPayload) instructionPayload()          {}
-func (MakeSlicePayload) instructionPayload()           {}
-func (MakeWaitablePayload) instructionPayload()        {}
-func (SelectPayload) instructionPayload()              {}
-func (CountPayload) instructionPayload()               {}
-func (FieldPayload) instructionPayload()               {}
-func (ExportPayload) instructionPayload()              {}
-func (InitModulePayload) instructionPayload()          {}
-func (LabelPayload) instructionPayload()               {}
-func (JumpPayload) instructionPayload()                {}
-func (CallPayload) instructionPayload()                {}
-func (CallInterfacePayload) instructionPayload()       {}
-func (ClosurePayload) instructionPayload()             {}
-func (ReturnPayload) instructionPayload()              {}
-func (DeferPayload) instructionPayload()               {}
-func (CallImportPayload) instructionPayload()          {}
-func (TypeDispatchPayload) instructionPayload()        {}
-func (CompareBranchPayload) instructionPayload()       {}
-func (UpdateCompareBranchPayload) instructionPayload() {}
-func (FieldPathPayload) instructionPayload()           {}
+func (ConstPayload) instructionPayload()         {}
+func (LocalPayload) instructionPayload()         {}
+func (UpvaluePayload) instructionPayload()       {}
+func (GlobalPayload) instructionPayload()        {}
+func (AddressPayload) instructionPayload()       {}
+func (TypePayload) instructionPayload()          {}
+func (OperatorPayload) instructionPayload()      {}
+func (MinMaxPayload) instructionPayload()        {}
+func (MakeSequencePayload) instructionPayload()  {}
+func (MakeMapPayload) instructionPayload()       {}
+func (MakeStructPayload) instructionPayload()    {}
+func (MakeSlicePayload) instructionPayload()     {}
+func (MakeWaitablePayload) instructionPayload()  {}
+func (SelectPayload) instructionPayload()        {}
+func (CountPayload) instructionPayload()         {}
+func (FieldPayload) instructionPayload()         {}
+func (ExportPayload) instructionPayload()        {}
+func (InitModulePayload) instructionPayload()    {}
+func (LabelPayload) instructionPayload()         {}
+func (JumpPayload) instructionPayload()          {}
+func (CallPayload) instructionPayload()          {}
+func (CallInterfacePayload) instructionPayload() {}
+func (ClosurePayload) instructionPayload()       {}
+func (ReturnPayload) instructionPayload()        {}
+func (DeferPayload) instructionPayload()         {}
+func (CallImportPayload) instructionPayload()    {}
+func (TypeDispatchPayload) instructionPayload()  {}
+func (FieldPathPayload) instructionPayload()     {}
+func (ReflectPayload) instructionPayload()       {}
+func (OpSetPayload) instructionPayload()         {}
 func (v ConstPayload) descriptorBytes() int {
 	n := 0
 	n += 16 + len(v.Constant)
@@ -4939,31 +4965,6 @@ func (v TypeDispatchPayload) descriptorBytes() int {
 	}
 	return n
 }
-func (v CompareBranchPayload) descriptorBytes() int {
-	n := 0
-	n += 16 + len(v.Operator)
-	n++
-	n++
-	n += 16 + len(v.Type.Named.ModulePath)
-	n += 16 + len(v.Type.Named.DeclID)
-	n += 16 + len(v.Type.Node)
-	n += 16 + len(v.Label)
-	n++
-	return n
-}
-func (v UpdateCompareBranchPayload) descriptorBytes() int {
-	n := 0
-	n += 16 + len(v.Update)
-	n += 16 + len(v.Comparison)
-	n++
-	n++
-	n += 16 + len(v.Type.Named.ModulePath)
-	n += 16 + len(v.Type.Named.DeclID)
-	n += 16 + len(v.Type.Node)
-	n += 16 + len(v.Label)
-	n++
-	return n
-}
 func (v FieldPathPayload) descriptorBytes() int {
 	n := 0
 	n++
@@ -4975,6 +4976,20 @@ func (v FieldPathPayload) descriptorBytes() int {
 	for j0 := range v.Fields {
 		_ = j0
 		n += 8
+	}
+	return n
+}
+func (v ReflectPayload) descriptorBytes() int {
+	n := 0
+	n += 8
+	return n
+}
+func (v OpSetPayload) descriptorBytes() int {
+	n := 0
+	n += 24
+	for j0 := range v.Ops {
+		_ = j0
+		n += 16 + len(v.Ops[j0])
 	}
 	return n
 }
@@ -5067,13 +5082,16 @@ func clonePayload(value Payload) Payload {
 			_ = j0
 		}
 		return v
-	case CompareBranchPayload:
-		return v
-	case UpdateCompareBranchPayload:
-		return v
 	case FieldPathPayload:
 		if v.Fields != nil {
 			v.Fields = append(make([]uint32, 0, len(v.Fields)), v.Fields...)
+		}
+		return v
+	case ReflectPayload:
+		return v
+	case OpSetPayload:
+		if v.Ops != nil {
+			v.Ops = append(make([]string, 0, len(v.Ops)), v.Ops...)
 		}
 		return v
 	default:
@@ -5136,11 +5154,11 @@ func descriptorBytes(value Payload) int {
 		return v.descriptorBytes()
 	case TypeDispatchPayload:
 		return v.descriptorBytes()
-	case CompareBranchPayload:
-		return v.descriptorBytes()
-	case UpdateCompareBranchPayload:
-		return v.descriptorBytes()
 	case FieldPathPayload:
+		return v.descriptorBytes()
+	case ReflectPayload:
+		return v.descriptorBytes()
+	case OpSetPayload:
 		return v.descriptorBytes()
 	default:
 		return 0
@@ -5204,12 +5222,12 @@ func (w *canonicalBuffer) payload(value Payload) {
 		w.encodeCallImportPayload(&v)
 	case TypeDispatchPayload:
 		w.encodeTypeDispatchPayload(&v)
-	case CompareBranchPayload:
-		w.encodeCompareBranchPayload(&v)
-	case UpdateCompareBranchPayload:
-		w.encodeUpdateCompareBranchPayload(&v)
 	case FieldPathPayload:
 		w.encodeFieldPathPayload(&v)
+	case ReflectPayload:
+		w.encodeReflectPayload(&v)
+	case OpSetPayload:
+		w.encodeOpSetPayload(&v)
 	default:
 		w.err = fmt.Errorf("unsupported instruction payload %T", value)
 	}
@@ -5353,18 +5371,18 @@ func ReadInstructionPayload(value Payload, output any) error {
 			*v = p
 			return nil
 		}
-	case *CompareBranchPayload:
-		if p, ok := value.(CompareBranchPayload); ok && v != nil {
-			*v = p
-			return nil
-		}
-	case *UpdateCompareBranchPayload:
-		if p, ok := value.(UpdateCompareBranchPayload); ok && v != nil {
-			*v = p
-			return nil
-		}
 	case *FieldPathPayload:
 		if p, ok := value.(FieldPathPayload); ok && v != nil {
+			*v = p
+			return nil
+		}
+	case *ReflectPayload:
+		if p, ok := value.(ReflectPayload); ok && v != nil {
+			*v = p
+			return nil
+		}
+	case *OpSetPayload:
+		if p, ok := value.(OpSetPayload); ok && v != nil {
 			*v = p
 			return nil
 		}
@@ -5622,26 +5640,8 @@ func decodePayload(op string, raw json.RawMessage) (Payload, error) {
 			return nil, err
 		}
 		return v, nil
-	case "compare_branch":
-		var v CompareBranchPayload
-		if err := DecodeInstructionPayload(raw, &v); err != nil {
-			return nil, err
-		}
-		return v, nil
 	case "get_path":
 		var v FieldPathPayload
-		if err := DecodeInstructionPayload(raw, &v); err != nil {
-			return nil, err
-		}
-		return v, nil
-	case "index_convert":
-		var v TypePayload
-		if err := DecodeInstructionPayload(raw, &v); err != nil {
-			return nil, err
-		}
-		return v, nil
-	case "len_compare_branch":
-		var v CompareBranchPayload
 		if err := DecodeInstructionPayload(raw, &v); err != nil {
 			return nil, err
 		}
@@ -5652,8 +5652,14 @@ func decodePayload(op string, raw json.RawMessage) (Payload, error) {
 			return nil, err
 		}
 		return v, nil
-	case "update_compare_branch":
-		var v UpdateCompareBranchPayload
+	case "reflect":
+		var v ReflectPayload
+		if err := DecodeInstructionPayload(raw, &v); err != nil {
+			return nil, err
+		}
+		return v, nil
+	case "has_ops":
+		var v OpSetPayload
 		if err := DecodeInstructionPayload(raw, &v); err != nil {
 			return nil, err
 		}

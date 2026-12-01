@@ -2,7 +2,7 @@ package optimize
 
 import "github.com/d7z-team/mini-go/compiler/hir"
 
-func removeDeadPureLocalStoresOnce(body []hir.Statement, resultLocals []string) ([]hir.Statement, bool) {
+func removeDeadPureLocalStoresOnce(body []hir.Statement, resultLocals []string, unavailable map[string]bool) ([]hir.Statement, bool) {
 	cfg := buildControlFlow(body)
 	localIndex := make(map[string]int)
 	addLocal := func(local string) {
@@ -64,6 +64,9 @@ func removeDeadPureLocalStoresOnce(body []hir.Statement, resultLocals []string) 
 		if statement.Kind == hir.StmtStoreLocal && !statement.Rebind && isPureValueExpression(statement.Expr) {
 			local := localIndex[statement.Local]
 			if !protectedBits[local] && !hasBit(liveOut[index], local) {
+				if unavailable != nil {
+					unavailable[statement.Local] = true
+				}
 				pending = appendUniqueLocations(pending, statement.SourcePoints)
 				changed = true
 				continue

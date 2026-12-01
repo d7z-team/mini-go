@@ -88,6 +88,18 @@ func IndexByte(s string, c byte) int {
 }
 
 func findByte(s string, start, end int, c byte) int {
+	if start >= 0 && start <= end && end <= len(s) && end - start <= 4096 {
+		return asm {
+			index := find_byte s, start, end, c
+			yield index
+		} else {
+			yield findByteGeneric(s, start, end, c)
+		}
+	}
+	return findByteGeneric(s, start, end, c)
+}
+
+func findByteGeneric(s string, start, end int, c byte) int {
 	for i := start; i < end; i++ {
 		if s[i] == c {
 			return i

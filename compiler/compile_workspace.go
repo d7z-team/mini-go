@@ -218,7 +218,7 @@ func (c *workspaceCompiler) loadOrCompilePackage(pkg workspace.PackageHeader) (i
 	}
 	compiled, err := compileParsedPackageWithLimits(c.request.Context, parsed, previous, lower.Options{
 		Dependencies: dependencyPackages(parsed.Imports, c.artifacts),
-	}, c.exports, c.request.Limits, c.request.Optimization)
+	}, c.exports, c.request.Limits, c.request.Optimization, c.request.TraceInline)
 	if err != nil {
 		return ir.Artifact{}, ir.PackageSymbols{}, cache.PackageData{}, cached, err
 	}

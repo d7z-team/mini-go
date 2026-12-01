@@ -12,10 +12,23 @@ use std::sync::Arc;
 #[derive(Debug)]
 pub(crate) struct Revision {
     pub generation: u64,
+    pub available_queries: Vec<bool>,
     pub program: Arc<Program>,
 }
 
 impl Revision {
+    pub(crate) fn new(generation: u64, program: Arc<Program>, allowed: Option<&[String]>) -> Self {
+        let available_queries = program
+            .operation_sets
+            .iter()
+            .map(|set| allowed.is_none_or(|names| set.iter().all(|op| names.contains(op))))
+            .collect();
+        Self {
+            generation,
+            program,
+            available_queries,
+        }
+    }
     pub(crate) fn function_by_index(
         &self,
         index: usize,
@@ -24,6 +37,7 @@ impl Revision {
     }
 }
 
+mod assembly;
 mod constant;
 pub(crate) use constant::PreparedConstant;
 mod construct;
@@ -129,6 +143,8 @@ pub(crate) struct PreparedFunction {
     pub globals: Vec<String>,
     pub targets: Vec<Option<usize>>,
     pub locations: Vec<Vec<wire::Location>>,
+    pub inline_sites: Vec<wire::InlineSite>,
+    pub inline_at_pc: HashMap<usize, usize>,
     pub declaration: wire::Function,
     pub code: PreparedCode,
     pub opcodes: Vec<&'static str>,
@@ -153,25 +169,10 @@ pub(crate) struct PreparedFunction {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum PreparedInstruction {
     GetPath(usize),
-    CompareBranch {
-        operator: crate::operators::PreparedOperator,
-        target: usize,
-        when: bool,
-    },
-    LenCompareBranch {
-        operator: crate::operators::PreparedOperator,
-        target: usize,
-        when: bool,
-    },
-    UpdateCompareBranch {
-        update: crate::operators::PreparedOperator,
-        comparison: crate::operators::PreparedOperator,
-        target: usize,
-        when: bool,
-    },
     Construct(usize),
     TypeDispatch(usize),
     Intrinsic(wire::Intrinsic),
+    HasOps(usize),
     Unary(crate::operators::PreparedOperator),
     Binary(crate::operators::PreparedOperator),
     MinMax {
@@ -379,14 +380,6 @@ fn prepare_reference_plan(function: &PreparedFunction) -> (Vec<Vec<u64>>, Vec<u3
                     successors[pc].push((pc + 1, None));
                 }
             }
-            PreparedInstruction::CompareBranch { target, .. }
-            | PreparedInstruction::LenCompareBranch { target, .. }
-            | PreparedInstruction::UpdateCompareBranch { target, .. } => {
-                successors[pc].push((*target, None));
-                if pc + 1 < count {
-                    successors[pc].push((pc + 1, None));
-                }
-            }
             PreparedInstruction::Operand => {
                 // Return, panic, and tail call terminate the current linear
                 // frame. All other wire operations resume at the next PC.
@@ -404,6 +397,7 @@ fn prepare_reference_plan(function: &PreparedFunction) -> (Vec<Vec<u64>>, Vec<u3
             }
             PreparedInstruction::Construct(_)
             | PreparedInstruction::GetPath(_)
+            | PreparedInstruction::HasOps(_)
             | PreparedInstruction::Intrinsic(_)
             | PreparedInstruction::Unary(_)
             | PreparedInstruction::Binary(_)
@@ -502,6 +496,7 @@ fn prepare_reference_plan(function: &PreparedFunction) -> (Vec<Vec<u64>>, Vec<u3
 }
 
 pub struct Program {
+    operation_sets: Vec<Vec<String>>,
     pub(crate) symbols: Option<wire::ProgramSymbols>,
     pub(crate) decoded: DecodedImage,
     pub(crate) functions: BTreeMap<(String, String), usize>,
@@ -563,6 +558,9 @@ impl Program {
     }
 
     pub fn prepare(decoded: DecodedImage) -> Result<Self, RuntimeError> {
+        let mut operation_sets = Vec::new();
+        let (mut set_count, mut member_count) = (0usize, 0usize);
+        let mut query_ids = HashMap::<Vec<String>, usize>::new();
         let mut functions = BTreeMap::new();
         let mut prepared_constants = BTreeMap::new();
         let mut constant_data = Vec::new();
@@ -593,6 +591,32 @@ impl Program {
                     .code
                     .as_ref()
                     .ok_or_else(|| RuntimeError::new("invalid_code", &path, "missing microcode"))?;
+                set_count += code.descriptors.opset.len();
+                member_count += declaration.required_ops.len();
+                for set in code.descriptors.opset.iter() {
+                    member_count += set.ops.len();
+                    if set
+                        .ops
+                        .iter()
+                        .any(|op| wire::optional_operation(op).is_none())
+                        || set.ops.windows(2).any(|p| p[0] >= p[1])
+                    {
+                        return Err(RuntimeError::new(
+                            "invalid_code",
+                            &path,
+                            "invalid operation set",
+                        ));
+                    }
+                }
+                if set_count > wire::MAX_OPERATION_SETS
+                    || member_count > wire::MAX_OPERATION_MEMBERS
+                {
+                    return Err(RuntimeError::new(
+                        "load_limit",
+                        &path,
+                        "operation set limit exceeded",
+                    ));
+                }
                 let locals = unique_ids(declaration.locals.iter().map(|value| &value.id), &path)?;
                 let upvalues =
                     unique_ids(declaration.upvalues.iter().map(|value| &value.id), &path)?;
@@ -643,6 +667,8 @@ impl Program {
                         .map(|typ| decoded.types().resolve(module, typ))
                         .collect::<Result<_, _>>()?,
                     locations: Vec::new(),
+                    inline_sites: Vec::new(),
+                    inline_at_pc: HashMap::new(),
                     declaration: declaration.clone(),
                     code: PreparedCode::default(),
                     opcodes: Vec::new(),
@@ -798,7 +824,6 @@ impl Program {
                                         | Instruction::Convert(_)
                                         | Instruction::LoadIndex
                                         | Instruction::StringNextRuneIndex
-                                        | Instruction::IndexConvert(_)
                                         | Instruction::CallDirect(_)
                                         | Instruction::MapIterNext(_)
                                         | Instruction::MinMax(_)
@@ -875,12 +900,6 @@ impl Program {
                         function.operands.push(operands);
                     }
                     let valid = match &instruction {
-                        Instruction::CompareBranch(payload) => {
-                            matches!(
-                                payload.operator.as_str(),
-                                "==" | "!=" | "<" | "<=" | ">" | ">="
-                            ) && decoded.types().resolve(module, &payload.r#type).is_ok()
-                        }
                         Instruction::TypeDispatch(payload) => {
                             function.locals.contains_key(&payload.subject)
                                 && (payload.default_local.is_empty()
@@ -1097,30 +1116,6 @@ impl Program {
                             function.field_paths.push(steps);
                             PreparedInstruction::GetPath(index)
                         }
-                        CompareBranch(payload) => PreparedInstruction::CompareBranch {
-                            operator: crate::operators::PreparedOperator::parse(&payload.operator)?,
-                            target: *labels.get(&payload.label).ok_or_else(|| {
-                                RuntimeError::new("invalid_jump", &path, &payload.label)
-                            })?,
-                            when: payload.when,
-                        },
-                        LenCompareBranch(payload) => PreparedInstruction::LenCompareBranch {
-                            operator: crate::operators::PreparedOperator::parse(&payload.operator)?,
-                            target: *labels.get(&payload.label).ok_or_else(|| {
-                                RuntimeError::new("invalid_jump", &path, &payload.label)
-                            })?,
-                            when: payload.when,
-                        },
-                        UpdateCompareBranch(payload) => PreparedInstruction::UpdateCompareBranch {
-                            update: crate::operators::PreparedOperator::parse(&payload.update)?,
-                            comparison: crate::operators::PreparedOperator::parse(
-                                &payload.comparison,
-                            )?,
-                            target: *labels.get(&payload.label).ok_or_else(|| {
-                                RuntimeError::new("invalid_jump", &path, &payload.label)
-                            })?,
-                            when: payload.when,
-                        },
                         MakeStruct(payload) => {
                             let index = function.aggregates.len();
                             function.aggregates.push(StructLayout::prepare(
@@ -1223,8 +1218,8 @@ impl Program {
                             });
                             PreparedInstruction::TypeDispatch(index)
                         }
-                        instruction if instruction.dynamic_operation().is_some() => {
-                            PreparedInstruction::Intrinsic(instruction.dynamic_operation().unwrap())
+                        instruction if instruction.primitive().is_some() => {
+                            PreparedInstruction::Intrinsic(instruction.primitive().unwrap())
                         }
                         CallImport(value)
                             if value.route.is_empty() && value.name != "host.call_bytes_v1" =>
@@ -1307,12 +1302,20 @@ impl Program {
                             conditional: matches!(instruction, JumpIf(_)),
                             negate: value.negate,
                         },
+                        Instruction::HasOps(query) => {
+                            let index = *query_ids.entry(query.ops.to_vec()).or_insert_with(|| {
+                                let index = operation_sets.len();
+                                operation_sets.push(query.ops.to_vec());
+                                index
+                            });
+                            PreparedInstruction::HasOps(index)
+                        }
                         _ => PreparedInstruction::Operand,
                     });
                     let typ = match instruction {
-                        Zero(value) | Convert(value) | TypeAssert(value) | TypeAssertOk(value)
-                        | IndexConvert(value) => Some(&value.r#type),
-                        UpdateCompareBranch(value) => Some(&value.r#type),
+                        Zero(value) | Convert(value) | TypeAssert(value) | TypeAssertOk(value) => {
+                            Some(&value.r#type)
+                        }
                         MakeStruct(value) => Some(&value.r#type),
                         MakeSequence(value) => Some(&value.r#type),
                         MakeSlice(value) => Some(&value.r#type),
@@ -1329,57 +1332,16 @@ impl Program {
                     for (pc, operands) in function.operands.iter().enumerate() {
                         let operation = match &mut function.execution[pc] {
                             PreparedInstruction::Unary(operation)
-                            | PreparedInstruction::Binary(operation)
-                            | PreparedInstruction::CompareBranch {
-                                operator: operation,
-                                ..
-                            } => operation,
-                            PreparedInstruction::LenCompareBranch {
-                                operator: operation,
-                                ..
-                            } => operation,
+                            | PreparedInstruction::Binary(operation) => operation,
                             _ => continue,
                         };
                         for (index, input) in operands.inputs.iter().enumerate() {
-                            let length_type =
-                                crate::types::TypeIdentity::Primitive(wire::PrimitiveInt);
-                            let typ =
-                                if matches!(function.code[pc], Instruction::LenCompareBranch(_))
-                                    && index == 0
-                                {
-                                    &length_type
-                                } else {
-                                    match input.kind {
-                                        0 => &function.slot_types[input.index as usize],
-                                        2 => &function.local_types[input.index as usize],
-                                        _ => &constant_types[input.index as usize],
-                                    }
-                                };
-                            operation.bind(index, typ, decoded.types())?;
-                        }
-                    }
-                    for (pc, prepared) in function.execution.iter_mut().enumerate() {
-                        let PreparedInstruction::UpdateCompareBranch {
-                            update, comparison, ..
-                        } = prepared
-                        else {
-                            continue;
-                        };
-                        let inputs = function.operands.inputs_at(pc);
-                        for (index, input) in inputs.iter().enumerate() {
                             let typ = match input.kind {
                                 0 => &function.slot_types[input.index as usize],
                                 2 => &function.local_types[input.index as usize],
                                 _ => &constant_types[input.index as usize],
                             };
-                            if index < 2 {
-                                update.bind(index, typ, decoded.types())?;
-                            }
-                            if index == 0 {
-                                comparison.bind(0, typ, decoded.types())?;
-                            } else if index == 2 {
-                                comparison.bind(1, typ, decoded.types())?;
-                            }
+                            operation.bind(index, typ, decoded.types())?;
                         }
                     }
                 }
@@ -1400,6 +1362,7 @@ impl Program {
             function_table[index] = Some(function);
         }
         let mut program = Self {
+            operation_sets,
             symbols: None,
             decoded,
             functions: function_indices,
@@ -1462,6 +1425,7 @@ impl Program {
                 }
             }
         }
+        assembly::verify(&program)?;
         for index in 0..program.function_table.len() {
             let function = &program.function_table[index];
             let targets = function
@@ -1544,7 +1508,14 @@ impl Program {
                     {
                         let function = Arc::make_mut(&mut self.function_table[*function]);
                         function.locations = vec![Vec::new(); function.code.len()];
+                        function.inline_sites = symbol.inline_sites.to_vec();
+                        function.inline_at_pc.clear();
                         for location in symbol.locations.iter() {
+                            if location.inline > 0 {
+                                function
+                                    .inline_at_pc
+                                    .insert(location.pc as usize, location.inline as usize);
+                            }
                             if let Some(points) = function.locations.get_mut(location.pc as usize) {
                                 *points = location.points.to_vec();
                             }
@@ -1651,9 +1622,6 @@ fn verify_control_flow(
     // Validate labels and counts even in unreachable instructions.
     for instruction in function.code.iter() {
         match instruction {
-            Instruction::CompareBranch(payload) if !labels.contains_key(&payload.label) => {
-                return Err(RuntimeError::new("invalid_jump", path, &payload.label));
-            }
             Instruction::TypeDispatch(payload) => {
                 if !labels.contains_key(&payload.default)
                     || payload
@@ -1734,6 +1702,13 @@ fn instruction_arity(
     }
     use Instruction::*;
     let arity = match instruction {
+        Reflect(payload) => {
+            return Err(RuntimeError::new(
+                "invalid_operand",
+                path,
+                format!("unknown reflection operation {}", payload.op),
+            ));
+        }
         MakeSlice(value) => (if value.has_capacity { 2 } else { 1 }, 1),
         MakeMap(value) => (
             value.entry_count as usize * 2 + usize::from(value.has_capacity),
@@ -1808,6 +1783,8 @@ mod reference_plan_tests {
             globals: Vec::new(),
             targets: Vec::new(),
             locations: Vec::new(),
+            inline_sites: Vec::new(),
+            inline_at_pc: HashMap::new(),
             declaration: wire::Function::default(),
             code: prepared_code,
             opcodes: Vec::new(),

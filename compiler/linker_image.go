@@ -108,6 +108,13 @@ func linkProgram(request linkRequest) (ir.ExecutionImage, *ir.ProgramSymbols, er
 		capabilities = append(capabilities, capability)
 	}
 	sort.Strings(capabilities)
+	assemblyModules := make(map[string]*ir.Artifact, len(artifacts))
+	for path, artifact := range artifacts {
+		assemblyModules[path] = &artifact
+	}
+	if err := ir.ValidateAssembly(assemblyModules, entries); err != nil {
+		return ir.ExecutionImage{}, nil, err
+	}
 	packages := make(map[string]ir.PackageArchive, len(order))
 	hashes := make(map[string]string, len(order))
 	for _, modulePath := range order {

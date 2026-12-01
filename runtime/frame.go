@@ -804,7 +804,11 @@ func (f *frame) readInlineLocal(index int) vmValue {
 	if !ok {
 		return vmValue{Type: f.localStorage[index].typ}
 	}
-	if cached := f.localStorage[index].value; isInlineView(cached) {
+	cached := f.localStorage[index].value
+	if layout.Primitive == types.PrimitiveString && cached.Data != nil {
+		return cached
+	}
+	if isInlineView(cached) {
 		cached = refreshInlineViewBatch(cached, f.allocationBatch)
 		cached.inlineOwner, cached.inlineIndex, cached.inlineTemp = f, index, false
 		f.localStorage[index].value = cached
@@ -812,7 +816,7 @@ func (f *frame) readInlineLocal(index int) vmValue {
 	}
 	value := readInlineAggregateOwned(f.module, f.localStorage[index].typ, layout, raw, f.allocationBatch)
 	value.inlineOwner, value.inlineIndex = f, index
-	if isInlineView(value) {
+	if layout.Primitive == types.PrimitiveString || isInlineView(value) {
 		f.localStorage[index].value = value
 	}
 	return value
@@ -874,28 +878,9 @@ func (f *frame) writeTempValue(index int, value vmValue) error {
 		f.tempInitialized[index] = true
 		return nil
 	}
-	if f.copyInlineValue(raw, f.tempLayouts[index], value) {
-		f.slotValues[index] = vmValue{}
-		f.tempInitialized[index] = true
-		return nil
-	}
-	if value.inlineOwner == nil || value.inlineOwner != f {
-		if err := f.module.writeInlineValueWithLayout(raw, 0, value, f.tempLayouts[index], map[uintptr]guestRef{}, f.allocationBatch); err != nil {
-			return err
-		}
-		f.slotValues[index] = vmValue{}
-		f.tempInitialized[index] = true
-		return nil
-	}
-	var scratch [maxInlineAggregateBytes]byte
-	prepared := scratch[:min(len(scratch), len(raw))]
-	if len(raw) > len(scratch) {
-		prepared = make([]byte, len(raw))
-	}
-	if err := f.module.writeInlineValueWithLayout(prepared, 0, value, f.tempLayouts[index], map[uintptr]guestRef{}, f.allocationBatch); err != nil {
+	if err := f.writeInlineBytes(raw, f.tempLayouts[index], value); err != nil {
 		return err
 	}
-	copy(raw, prepared)
 	f.slotValues[index] = vmValue{}
 	f.tempInitialized[index] = true
 	return nil
@@ -974,27 +959,38 @@ func (f *frame) writeInlineLocal(index int, value vmValue) error {
 	if !ok {
 		return fmt.Errorf("inline local %d is not prepared", index)
 	}
+	if err := f.writeInlineBytes(raw, layout, value); err != nil {
+		return err
+	}
+	f.markInlineLocalWritten(index)
+	return nil
+}
+
+func (f *frame) markInlineLocalWritten(index int) {
+	f.inlineInitialized[index] = true
+	// Aggregate views follow the frame bytes. A decoded Go string owns its
+	// bytes and is valid only until the next publication to this local.
+	if f.inlineLayouts[index].Primitive == types.PrimitiveString {
+		f.localStorage[index].value = vmValue{}
+	}
+}
+
+func (f *frame) writeInlineBytes(raw []byte, layout preparedValueLayout, value vmValue) error {
 	if f.copyInlineValue(raw, layout, value) {
-		f.inlineInitialized[index] = true
 		return nil
 	}
-	if value.inlineOwner == nil || value.inlineOwner != f {
-		if err := f.module.writeInlineValueWithLayout(raw, 0, value, layout, map[uintptr]guestRef{}, f.allocationBatch); err != nil {
-			return err
-		}
-		f.inlineInitialized[index] = true
-		return nil
+	if value.inlineOwner != f {
+		return f.module.writeInlineValueWithLayout(raw, 0, value, layout, map[uintptr]guestRef{}, f.allocationBatch)
 	}
 	var scratch [maxInlineAggregateBytes]byte
 	prepared := scratch[:min(len(scratch), len(raw))]
 	if len(raw) > len(scratch) {
 		prepared = make([]byte, len(raw))
 	}
-	if err := f.module.writeInlineValueWithLayout(prepared, 0, value, f.inlineLayouts[index], map[uintptr]guestRef{}, f.allocationBatch); err != nil {
+	if err := f.module.writeInlineValueWithLayout(prepared, 0, value, layout, map[uintptr]guestRef{}, f.allocationBatch); err != nil {
 		return err
 	}
 	copy(raw, prepared)
-	f.inlineInitialized[index] = true
 	return nil
 }
 
@@ -1416,8 +1412,10 @@ func (f *frame) copyLocalToOutput(source int) (bool, error) {
 	}
 	if src.inlineOwner == f && dst.inlineOwner == f && src.inlineIndex >= 0 && dst.inlineIndex >= 0 && src.inlineIndex < len(f.inlineInitialized) {
 		destinationLayout, destinationRaw, destinationOK := f.inlineLayout(dst.inlineIndex)
-		if destinationOK && f.inlineInitialized[src.inlineIndex] && f.copyInlineValue(destinationRaw, destinationLayout, src.load()) {
-			f.inlineInitialized[dst.inlineIndex] = true
+		sourceLayout, sourceRaw, sourceOK := f.inlineLayout(src.inlineIndex)
+		if sourceOK && destinationOK && f.inlineInitialized[src.inlineIndex] && sourceLayout.ID == destinationLayout.ID && len(sourceRaw) == len(destinationRaw) {
+			copy(destinationRaw, sourceRaw)
+			f.markInlineLocalWritten(dst.inlineIndex)
 			f.slotOutput++
 			return true, nil
 		}

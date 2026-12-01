@@ -179,7 +179,7 @@ func (l *loader) loadValidated(artifact ir.Artifact) (*executable, error) {
 			prepared.mode = fn.Code.Instructions[i].Mode
 			prepared.logicalCost = fn.Code.Instructions[i].LogicalCost()
 			prepared.operands = &fn.Code.Operands[fn.Code.Instructions[i].Operands]
-			if prepared.op == preparedUnary || prepared.op == preparedBinary || prepared.op == preparedCompareBranch || prepared.op == preparedUpdateCompareBranch {
+			if prepared.op == preparedUnary || prepared.op == preparedBinary {
 				for index, input := range prepared.operands.Inputs {
 					var typ types.TypeRef
 					switch input.Kind {
@@ -193,7 +193,7 @@ func (l *loader) loadValidated(artifact ir.Artifact) (*executable, error) {
 					if primitive, ok := types.View(&artifact.TypeTable, typ).Primitive(); ok && primitive >= types.PrimitiveInt && primitive <= types.PrimitiveComplex128 {
 						prepared.numericInputs[index] = primitive
 					}
-					if index == 0 && (prepared.op == preparedBinary || prepared.op == preparedCompareBranch || prepared.op == preparedUpdateCompareBranch) {
+					if index == 0 && prepared.op == preparedBinary {
 						prepared.runtimeType = runtimeTypeWithTable(typ, &artifact.TypeTable)
 					}
 				}
@@ -212,12 +212,6 @@ func (l *loader) loadValidated(artifact ir.Artifact) (*executable, error) {
 			}
 			if prepared.jump != nil {
 				prepared.jumpPC = labels[prepared.jump.Label]
-			}
-			if prepared.comparison != nil {
-				prepared.jumpPC = labels[prepared.comparison.Label]
-			}
-			if prepared.updateComparison != nil {
-				prepared.jumpPC = labels[prepared.updateComparison.Label]
 			}
 			if payload := prepared.typeDispatch; payload != nil {
 				dispatch := &preparedTypeSwitch{subject: localIndexes[payload.Subject], fallback: labels[payload.Default], fallbackLocal: -1}
@@ -426,7 +420,7 @@ func (inst *preparedInstruction) bindTypes(table *types.TypeTable, modulePath st
 	if ref.Valid() {
 		inst.runtimeType = runtimeTypeWithTable(ref, table)
 		inst.runtimeType.text = types.FormatWithTable(table, ref)
-		if inst.op == preparedConvert || inst.op == preparedIndexConvert {
+		if inst.op == preparedConvert {
 			inst.conversion = conversionMetadataFor(inst.runtimeType)
 		}
 		if signature, ok := table.IsFunction(ref); ok {

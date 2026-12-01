@@ -187,6 +187,35 @@ mini-go -C ./app run -module app -source company/rules=../rules .
 mini-go -C ./app check -source company/rules=../rules ./...
 ```
 
+### 手写 VM 汇编
+
+同一份镜像包含计算指令和源码回退。可复用的内核写成 `asm func`，一次性计算使用带 `yield` 的表达式。以下函数返回首个匹配字节的位置。
+
+```go
+import "vm/asm"
+
+asm func find(s string, key byte) int {
+    i := find_byte s, 0, len(s), key
+    return i
+}
+
+func Index(s string, key byte) int {
+    if len(s) <= 4096 && asm.Has(find) {
+        return find(s, key)
+    }
+    for i := 0; i < len(s); i++ {
+        if s[i] == key {
+            return i
+        }
+    }
+    return -1
+}
+```
+
+`asm.Has(find)` 查询该函数及其调用的内核所需的全部指令。`asm.Has("find_byte", "sha256_compress")`
+要求这两条指令都可用，`asm.Has(asm.Compute)` 查询整个计算组。`asm { … } else { … }` 按汇编体所需的指令选择分支。
+Go 嵌入方用 `bytecode.ParseExtensions` 将助记符转为集合，通过 `runtime.InstanceOptions.DisabledExtensions` 设置实例策略。
+
 ### 导出执行镜像
 
 在开发机或 CI 上使用匹配 SDK 版本的原生 Go CLI。要向 Rust、Node.js 或浏览器交付命令行程序，可运行

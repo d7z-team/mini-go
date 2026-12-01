@@ -1,6 +1,7 @@
 package bytecode
 
 import (
+	"errors"
 	"fmt"
 )
 
@@ -25,6 +26,11 @@ func instructionArity(inst *Instruction) (inputs, outputs int, err error) {
 		return 0, 0, fmt.Errorf("missing operand arity for %q", inst.Op)
 	}
 	switch inst.Op {
+	case OpReflect:
+		if d, ok := inst.operationContract(); ok {
+			return d.ArgCount, d.ResultCount, nil
+		}
+		return 0, 0, errors.New("unknown reflection operation")
 	case OpAppend:
 		payload, err := instructionPayload[CountPayload](inst)
 		if err != nil {
@@ -108,7 +114,7 @@ func instructionArity(inst *Instruction) (inputs, outputs int, err error) {
 		if err != nil {
 			return 0, 0, err
 		}
-		d, ok := payload.Contract()
+		d, ok := payload.contract()
 		if !ok {
 			return 0, 0, fmt.Errorf("unknown host import or signature %q", payload.Name)
 		}

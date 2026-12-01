@@ -330,7 +330,6 @@ func TestPrepareRetainsIntrinsicDynamicResultMethods(t *testing.T) {
 	for _, intrinsic := range []ir.IntrinsicID{"reflect.type_of", "reflect.value_of"} {
 		t.Run(string(intrinsic), func(t *testing.T) {
 			descriptor, _ := ir.Intrinsic(intrinsic)
-			op, _ := ir.ParseOpcode(descriptor.Operation)
 			methodSignature := types.FunctionSignature{Results: []types.TypeRef{types.Builtin(types.PrimitiveString)}}
 			interfaceKey := types.TypeKey{ModulePath: "reflect", DeclID: "Type"}
 			interfaceRef := types.TypeRef{Kind: types.Named, Named: interfaceKey, Node: "named.type"}
@@ -349,7 +348,7 @@ func TestPrepareRetainsIntrinsicDynamicResultMethods(t *testing.T) {
 					ID:     "fn.main",
 					Locals: []ir.Local{{ID: "local.type", Type: interfaceRef}},
 					Code: linkerTestCode([]types.TypeRef{interfaceRef, types.Builtin(types.PrimitiveString)}, []ir.Instruction{
-						{Op: op},
+						{Op: ir.OpReflect, Payload: ir.ReflectPayload{Op: descriptor.Reflect}},
 						{Op: ir.OpCallInterface, Payload: ir.CallInterfacePayload{InterfaceType: interfaceRef, Method: "Name", ResultCount: 1}},
 					}, []ir.RegisterFlow{
 						{Inputs: []ir.Operand{{Kind: ir.OperandLocal}}, Outputs: []uint32{0}},

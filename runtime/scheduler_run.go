@@ -558,7 +558,7 @@ func (machine *executionMachine) runTask(task *executionTask, slice *taskSlice) 
 				// A branch terminates the current straight-line run even when its
 				// target happens to remain inside the same numeric PC interval.
 				if callFrame.pc != fastPC+1 || fastInstruction.op == preparedJump ||
-					fastInstruction.op == preparedJumpIf || fastInstruction.op == preparedCompareBranch {
+					fastInstruction.op == preparedJumpIf {
 					break
 				}
 			}

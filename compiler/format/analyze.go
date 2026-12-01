@@ -282,6 +282,10 @@ func (c *factCollector) expr(expr *ast.Expression) {
 				c.markTokenBetween(item.Key.Span.End.Offset, item.Value.Span.Start.Offset, token.Colon, colonDefault)
 			}
 		}
+	case ast.ExprAssembly:
+		for i := range expr.AsmBlocks {
+			c.block(&expr.AsmBlocks[i])
+		}
 	case ast.ExprFunc:
 		c.function(expr.Func)
 	}

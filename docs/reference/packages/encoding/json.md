@@ -95,7 +95,7 @@ func Marshal(value any) ([]byte, error)
 
 Marshal returns the JSON encoding of v.
 
-Marshal traverses the value v recursively. If an encountered value implements [Marshaler](json.md#type-marshaler) and is not a nil pointer, Marshal calls \[Marshaler.MarshalJSON] to produce JSON. If no \[Marshaler.MarshalJSON] method is present but the value implements [encoding.TextMarshaler](../encoding.md#type-textmarshaler) instead, Marshal calls [encoding.TextMarshaler.MarshalText](../encoding.md#func-textmarshalermarshaltext) and encodes the result as a JSON string. The nil pointer exception is not strictly necessary but mimics a similar, necessary exception in the behavior of \[Unmarshaler.UnmarshalJSON].
+Marshal traverses the value v recursively. If an encountered value implements [Marshaler](json.md#type-marshaler) and is not a nil pointer, Marshal calls [Marshaler.MarshalJSON](json.md#method-marshalermarshaljson) to produce JSON. If no [Marshaler.MarshalJSON](json.md#method-marshalermarshaljson) method is present but the value implements [encoding.TextMarshaler](../encoding.md#type-textmarshaler) instead, Marshal calls [encoding.TextMarshaler.MarshalText](../encoding.md#method-textmarshalermarshaltext) and encodes the result as a JSON string. The nil pointer exception is not strictly necessary but mimics a similar, necessary exception in the behavior of [Unmarshaler.UnmarshalJSON](json.md#method-unmarshalerunmarshaljson).
 
 Otherwise, Marshal uses the following type-dependent default encodings:
 
@@ -214,7 +214,7 @@ Unmarshal uses the inverse of the encodings that [Marshal](json.md#func-marshal)
 
 To unmarshal JSON into a pointer, Unmarshal first handles the case of the JSON being the JSON literal null. In that case, Unmarshal sets the pointer to nil. Otherwise, Unmarshal unmarshals the JSON into the value pointed at by the pointer. If the pointer is nil, Unmarshal allocates a new value for it to point to.
 
-To unmarshal JSON into a value implementing [Unmarshaler](json.md#type-unmarshaler), Unmarshal calls that value's \[Unmarshaler.UnmarshalJSON] method, including when the input is a JSON null. Otherwise, if the value implements [encoding.TextUnmarshaler](../encoding.md#type-textunmarshaler) and the input is a JSON quoted string, Unmarshal calls [encoding.TextUnmarshaler.UnmarshalText](../encoding.md#func-textunmarshalerunmarshaltext) with the unquoted form of the string.
+To unmarshal JSON into a value implementing [Unmarshaler](json.md#type-unmarshaler), Unmarshal calls that value's [Unmarshaler.UnmarshalJSON](json.md#method-unmarshalerunmarshaljson) method, including when the input is a JSON null. Otherwise, if the value implements [encoding.TextUnmarshaler](../encoding.md#type-textunmarshaler) and the input is a JSON quoted string, Unmarshal calls [encoding.TextUnmarshaler.UnmarshalText](../encoding.md#method-textunmarshalerunmarshaltext) with the unquoted form of the string.
 
 To unmarshal JSON into a struct, Unmarshal matches incoming object keys to the keys used by [Marshal](json.md#func-marshal) (either the struct field name or its tag), ignoring case. If multiple struct fields match an object key, an exact case match is preferred over a case-insensitive one.
 

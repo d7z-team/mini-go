@@ -34,7 +34,7 @@ type Addr interface { ... }
 
 Addr represents a network end point address.
 
-The two methods \[Addr.Network] and \[Addr.String] conventionally return strings that can be passed as the arguments to \[Dial], but the exact form and meaning of the strings is up to the implementation.
+The two methods [Addr.Network](net.md#method-addrnetwork) and [Addr.String](net.md#method-addrstring) conventionally return strings that can be passed as the arguments to \[Dial], but the exact form and meaning of the strings is up to the implementation.
 
 #### method Addr.Network
 

@@ -29,12 +29,21 @@ func TestFullOptimizationInlinesSmallPureFunction(t *testing.T) {
 func TestFullOptimizationKeepsCallsWithRepeatedArgumentsOrPanickingBodies(t *testing.T) {
 	integer := types.Builtin(types.PrimitiveInt)
 	parameter := hir.Expression{Kind: hir.ExprLocal, Local: "value", Type: integer}
-	program := hir.Program{Functions: []hir.Function{
-		{ID: "repeat", Signature: types.FunctionSignature{Params: []types.TypeParam{{Type: integer}}, Results: []types.TypeRef{integer}}, Locals: []hir.Local{{ID: "value", Type: integer}}, Body: []hir.Statement{{Kind: hir.StmtReturn, Results: []hir.Expression{{Kind: hir.ExprBinary, Type: integer, Operator: "+", Left: &parameter, Right: &parameter}}}}},
-		{ID: "divide", Signature: types.FunctionSignature{Params: []types.TypeParam{{Type: integer}}, Results: []types.TypeRef{integer}}, Locals: []hir.Local{{ID: "value", Type: integer}}, Body: []hir.Statement{{Kind: hir.StmtReturn, Results: []hir.Expression{{Kind: hir.ExprBinary, Type: integer, Operator: "/", Left: &parameter, Right: &parameter}}}}},
-	}}
-	optimized := inlineSmallPureCalls(program.Functions)
-	if len(optimized) != 2 || optimized[0].Body[0].Results[0].Kind != hir.ExprBinary || optimized[1].Body[0].Results[0].Kind != hir.ExprBinary {
-		t.Fatalf("candidate filtering changed function bodies: %#v", optimized)
+	one := hir.Expression{Kind: hir.ExprLiteral, Type: integer, Value: constant.Scalar("1")}
+	for _, expr := range []hir.Expression{
+		{Kind: hir.ExprBinary, Type: integer, Operator: "+", Left: &parameter, Right: &parameter},
+		{Kind: hir.ExprBinary, Type: integer, Operator: "/", Left: &one, Right: &parameter},
+	} {
+		callee := hir.Function{
+			ID: "kernel", Locals: []hir.Local{{ID: "value", Type: integer}},
+			Signature: types.FunctionSignature{Params: []types.TypeParam{{Type: integer}}, Results: []types.TypeRef{integer}},
+			Body:      []hir.Statement{{Kind: hir.StmtReturn, Results: []hir.Expression{expr}}},
+		}
+		call := hir.Expression{Kind: hir.ExprCallDirect, Function: callee.ID, ResultCount: 1, Args: []hir.Expression{one}}
+		caller := hir.Function{ID: "main", Body: []hir.Statement{{Kind: hir.StmtExpr, Expr: call}}}
+		optimized := inlineSmallPureCalls([]hir.Function{callee, caller})
+		if got := optimized[1].Body[0].Expr; got.Kind != hir.ExprCallDirect || got.Function != callee.ID {
+			t.Errorf("call to %s body expanded to %s", expr.Operator, got.Kind)
+		}
 	}
 }

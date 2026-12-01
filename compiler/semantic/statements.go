@@ -276,7 +276,7 @@ func (a *analyzer) validateExpressionStatement(expr ast.Expression) {
 		a.addDiagnostic("semantic.statement.conversion", "conversion cannot be used as an expression statement", expr.Span)
 		return
 	}
-	if expr.Kind == ast.ExprReceive {
+	if expr.Kind == ast.ExprReceive || expr.Kind == ast.ExprAssembly || expr.Kind == ast.ExprInstruction {
 		return
 	}
 	if expr.Kind != ast.ExprCall || expr.Callee == nil {

@@ -24,6 +24,15 @@ func TestSourceIsIdempotentAndPreservesCommentsAndLiterals(t *testing.T) {
 	}
 }
 
+func TestAssemblyBlocksRoundTrip(t *testing.T) {
+	text := "package p\nasm func search(s string,b byte)int{n:=find_byte s,0,len(s),b;return n}\nfunc choose()int{return asm {i:=search(\"abc\",'b');yield i}else{yield -1}}\n"
+	first := format.Source("p", "search.mgo", text)
+	second := format.Source("p", "search.mgo", first.Text)
+	if len(first.Diagnostics)+len(second.Diagnostics) != 0 || first.Text != second.Text || !contains(first.Text, "find_byte s, 0, len(s), b") {
+		t.Fatalf("assembly format: %v %v\n%s", first.Diagnostics, second.Diagnostics, first.Text)
+	}
+}
+
 func TestGenericMethodsAndPromotedLiteralsRoundTrip(t *testing.T) {
 	text := "package p\ntype Inner struct{X int};type Box[T any] struct{Inner;V T}\nfunc(b Box[T])Map[U any](f func(T)U)U{return f(b.V)}\nfunc Main()int{return Box[int]{X:1,V:2}.Map(func(x int)int{return x})}\n"
 	formatted := format.Source("example", "methods.mgo", text)

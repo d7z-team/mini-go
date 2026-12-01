@@ -1,6 +1,10 @@
 package optimize
 
-import "github.com/d7z-team/mini-go/compiler/hir"
+import (
+	"iter"
+
+	"github.com/d7z-team/mini-go/compiler/hir"
+)
 
 type inlineCandidate struct {
 	parameters []string
@@ -15,7 +19,7 @@ type inlineCandidate struct {
 func inlineSmallPureCalls(functions []hir.Function) []hir.Function {
 	candidates := make(map[string]inlineCandidate)
 	for _, function := range functions {
-		if len(function.Upvalues) != 0 || len(function.ResultLocals) != 0 || function.Signature.Variadic ||
+		if function.Assembly || len(function.Upvalues) != 0 || len(function.ResultLocals) != 0 || function.Signature.Variadic ||
 			len(function.Body) != 1 || function.Body[0].Kind != hir.StmtReturn || len(function.Body[0].Results) != 1 ||
 			len(function.Signature.Results) != 1 || len(function.Signature.Params) > len(function.Locals) {
 			continue
@@ -51,7 +55,7 @@ func inlineSmallPureCalls(functions []hir.Function) []hir.Function {
 			changed := false
 			for statementIndex := range out[index].Body {
 				statement := &out[index].Body[statementIndex]
-				for _, expression := range statementExpressions(statement) {
+				for expression := range statementExpressions(statement) {
 					if rewriteInlineCalls(expression, out[index].ID, candidates) {
 						changed = true
 					}
@@ -83,7 +87,7 @@ func inspectInlineExpression(expression hir.Expression, parameters map[string]in
 		return 0, false
 	}
 	nodes := 1
-	for _, child := range expressionChildren(&expression) {
+	for child := range expressionChildren(&expression) {
 		count, ok := inspectInlineExpression(*child, parameters, uses)
 		if !ok {
 			return 0, false
@@ -101,7 +105,7 @@ func inlineArgumentSafe(expression hir.Expression) bool {
 		if expression.Operator == "/" || expression.Operator == "%" || expression.Operator == "<<" || expression.Operator == ">>" {
 			return false
 		}
-		for _, child := range expressionChildren(&expression) {
+		for child := range expressionChildren(&expression) {
 			if !inlineArgumentSafe(*child) {
 				return false
 			}
@@ -113,25 +117,9 @@ func inlineArgumentSafe(expression hir.Expression) bool {
 }
 
 func rewriteInlineCalls(expression *hir.Expression, owner string, candidates map[string]inlineCandidate) bool {
-	if expression == nil {
-		return false
-	}
 	changed := false
-	for _, child := range expressionChildren(expression) {
+	for child := range expressionChildren(expression) {
 		changed = rewriteInlineCalls(child, owner, candidates) || changed
-	}
-	for index := range expression.Args {
-		changed = rewriteInlineCalls(&expression.Args[index], owner, candidates) || changed
-	}
-	for index := range expression.Elements {
-		changed = rewriteInlineCalls(&expression.Elements[index], owner, candidates) || changed
-	}
-	for index := range expression.Entries {
-		changed = rewriteInlineCalls(&expression.Entries[index].Key, owner, candidates) || changed
-		changed = rewriteInlineCalls(&expression.Entries[index].Value, owner, candidates) || changed
-	}
-	for index := range expression.Fields {
-		changed = rewriteInlineCalls(&expression.Fields[index].Value, owner, candidates) || changed
 	}
 	if expression.Kind != hir.ExprCallDirect || expression.ModulePath != "" || expression.Function == owner || expression.ResultCount != 1 {
 		return changed
@@ -145,7 +133,7 @@ func rewriteInlineCalls(expression *hir.Expression, owner string, candidates map
 		if !inlineArgumentSafe(expression.Args[index]) {
 			return changed
 		}
-		arguments[parameter] = cloneExpression(expression.Args[index])
+		arguments[parameter] = expression.Args[index]
 	}
 	replacement := substituteInlineParameters(cloneExpression(candidate.result), arguments)
 	*expression = replacement
@@ -158,36 +146,52 @@ func substituteInlineParameters(expression hir.Expression, arguments map[string]
 			return cloneExpression(argument)
 		}
 	}
-	for _, child := range expressionChildren(&expression) {
+	for child := range expressionChildren(&expression) {
 		*child = substituteInlineParameters(*child, arguments)
 	}
 	return expression
 }
 
-func expressionChildren(expression *hir.Expression) []*hir.Expression {
-	all := []*hir.Expression{
-		expression.Left, expression.Right, expression.Operand, expression.Bind, expression.Body,
-		expression.Size, expression.Index, expression.Start, expression.End, expression.Max,
-	}
-	children := all[:0]
-	for _, child := range all {
-		if child != nil {
-			children = append(children, child)
+func expressionChildren(e *hir.Expression) iter.Seq[*hir.Expression] {
+	return func(yield func(*hir.Expression) bool) {
+		for _, child := range [...]*hir.Expression{e.Left, e.Right, e.Operand, e.Bind, e.Body, e.Size, e.Index, e.Start, e.End, e.Max} {
+			if child != nil && !yield(child) {
+				return
+			}
+		}
+		for _, list := range [...][]hir.Expression{e.Args, e.Elements} {
+			for i := range list {
+				if !yield(&list[i]) {
+					return
+				}
+			}
+		}
+		for i := range e.Entries {
+			if !yield(&e.Entries[i].Key) || !yield(&e.Entries[i].Value) {
+				return
+			}
+		}
+		for i := range e.Fields {
+			if !yield(&e.Fields[i].Value) {
+				return
+			}
 		}
 	}
-	return children
 }
 
-func statementExpressions(statement *hir.Statement) []*hir.Expression {
-	expressions := []*hir.Expression{&statement.Expr, &statement.Object, &statement.Index}
-	for index := range statement.Results {
-		expressions = append(expressions, &statement.Results[index])
+func statementExpressions(s *hir.Statement) iter.Seq[*hir.Expression] {
+	return func(yield func(*hir.Expression) bool) {
+		for _, e := range [...]*hir.Expression{&s.Expr, &s.Object, &s.Index} {
+			if e.Kind != "" && !yield(e) {
+				return
+			}
+		}
+		for _, list := range [...][]hir.Expression{s.Results, s.Values, s.Args} {
+			for i := range list {
+				if !yield(&list[i]) {
+					return
+				}
+			}
+		}
 	}
-	for index := range statement.Values {
-		expressions = append(expressions, &statement.Values[index])
-	}
-	for index := range statement.Args {
-		expressions = append(expressions, &statement.Args[index])
-	}
-	return expressions
 }

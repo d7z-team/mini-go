@@ -12,7 +12,7 @@ import (
 )
 
 func (e *packageEmitter) lowerFunction(function *hir.Function, symbols *ir.FunctionSymbols) (ir.MicroCode, error) {
-	l := slotLowerer{packageEmitter: e, locals: make(map[string]types.TypeRef, len(function.Locals)), upvalues: make(map[string]types.TypeRef, len(function.Upvalues))}
+	l := slotLowerer{packageEmitter: e, symbols: symbols, locals: make(map[string]types.TypeRef, len(function.Locals)), upvalues: make(map[string]types.TypeRef, len(function.Upvalues))}
 	for _, local := range function.Locals {
 		l.locals[local.ID] = local.Type
 	}
@@ -20,22 +20,76 @@ func (e *packageEmitter) lowerFunction(function *hir.Function, symbols *ir.Funct
 		l.upvalues[upvalue.ID] = upvalue.Type
 	}
 	for _, statement := range closeExitedMapIterators(function.Body) {
-		start := len(l.code.Instructions)
-		if err := l.statement(statement); err != nil {
+		if err := l.sourceStatement(statement, nil); err != nil {
 			return ir.MicroCode{}, fmt.Errorf("%s: %w", function.ID, err)
-		}
-		if symbols != nil && start < len(l.code.Instructions) {
-			if len(statement.SourcePoints) != 0 {
-				points := make([]ir.Location, len(statement.SourcePoints))
-				for i, point := range statement.SourcePoints {
-					points[i] = lowerLocation(point)
-				}
-				symbols.Locations = append(symbols.Locations, ir.InstructionSymbol{PC: start, Points: points})
-			}
-			addScopeRange(symbols, statement.Scope, start, len(l.code.Instructions))
 		}
 	}
 	return l.code, l.err
+}
+
+func (l *slotLowerer) sourceStatement(stmt hir.Statement, yielded *[]ir.Operand) error {
+	lower := func() error {
+		if stmt.Kind == hir.StmtYield && yielded != nil {
+			values, err := l.expressions(stmt.Results)
+			*yielded = values
+			return err
+		}
+		return l.statement(stmt)
+	}
+	if l.symbols == nil {
+		return lower()
+	}
+	start := len(l.code.Instructions)
+	oldID, oldPoints := l.inlineID, l.inlinePoints
+	defer func() { l.inlineID, l.inlinePoints = oldID, oldPoints }()
+	owner := l.artifact.Module.Path
+	id := 0
+	for _, site := range stmt.Inline {
+		if site.Call.Line <= 0 {
+			continue
+		}
+		call := lowerLocation(site.Call)
+		if owner != l.artifact.Module.Path {
+			call.Module = owner
+		}
+		key := ir.InlineSite{LocalPrefix: site.LocalPrefix, Parent: id, Function: site.Function, Module: site.Module, Call: call}
+		if l.siteIDs == nil {
+			l.siteIDs = make(map[ir.InlineSite]int)
+		}
+		id = l.siteIDs[key]
+		if id == 0 {
+			l.symbols.InlineSites = append(l.symbols.InlineSites, key)
+			id = len(l.symbols.InlineSites)
+			l.siteIDs[key] = id
+		}
+		owner = site.Module
+	}
+	points := make([]ir.Location, len(stmt.SourcePoints))
+	for i, p := range stmt.SourcePoints {
+		points[i] = lowerLocation(p)
+		if owner != l.artifact.Module.Path {
+			points[i].Module = owner
+		}
+	}
+	if len(stmt.Inline) > 0 {
+		l.inlineID, l.inlinePoints = id, points
+		if id != 0 && len(points) == 0 && oldID == id {
+			l.inlinePoints = oldPoints
+		}
+	}
+	if err := lower(); err != nil {
+		return err
+	}
+	if start == len(l.code.Instructions) {
+		return nil
+	}
+	if len(stmt.Inline) == 0 && len(points) > 0 {
+		l.symbols.Locations = append(l.symbols.Locations, ir.InstructionSymbol{PC: start, Points: points})
+	}
+	if stmt.Scope != 0 {
+		addScopeRange(l.symbols, stmt.Scope, start, len(l.code.Instructions))
+	}
+	return nil
 }
 
 // branch consumes a predicate directly. Logical subexpressions retain source
@@ -62,13 +116,6 @@ func (l *slotLowerer) branch(condition hir.Expression, target string, when bool)
 				return err
 			}
 			l.emit(ir.OpLabel, ir.LabelPayload{Label: end}, nil)
-			return nil
-		case "==", "!=", "<", "<=", ">", ">=":
-			inputs, err := l.expressions([]hir.Expression{*condition.Left, *condition.Right})
-			if err != nil {
-				return err
-			}
-			l.emit(ir.OpCompareBranch, ir.CompareBranchPayload{Operator: condition.Operator, Type: l.operandType(inputs[0]), Label: target, When: when}, inputs)
 			return nil
 		}
 	}

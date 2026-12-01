@@ -54,6 +54,7 @@ func GenerateRustContract(sources fs.FS) ([]byte, error) {
 	fmt.Fprintf(&out, "pub(crate) const ARTIFACT_VERSION: i64 = %d;\n", contract.Spec.Version)
 	fmt.Fprintf(&out, "pub(crate) const OPCODE_SET: &str = %q;\n", contract.Spec.OpcodeSet)
 	fmt.Fprintf(&out, "pub(crate) const SYMBOLS_FORMAT: &str = %q;\n", contract.Spec.SymbolsFormat)
+	fmt.Fprintf(&out, "pub(crate) const MAX_OPERATION_SETS: usize = %d;\npub(crate) const MAX_OPERATION_MEMBERS: usize = %d;\n", contract.Spec.MaxOperationSets, contract.Spec.MaxOperationMembers)
 	fmt.Fprintf(&out, "pub(crate) const SYMBOLS_VERSION: i64 = %d;\n", contract.Spec.SymbolsVersion)
 	fmt.Fprintf(&out, "pub(crate) const SYMBOLS_CONTRACT: &str = %q;\n", contract.Spec.SymbolsContract)
 	storageCosts := reflect.ValueOf(contract.StorageCosts)
@@ -68,6 +69,20 @@ func GenerateRustContract(sources fs.FS) ([]byte, error) {
 	out.WriteString("];\n")
 	out.WriteString("pub fn checked_storage_bytes(header: u64, count: u64, stride: u64) -> Option<u64> {\n    header.checked_add(count.checked_mul(stride)?).filter(|bytes| *bytes <= i64::MAX as u64)\n}\n")
 	fmt.Fprintf(&out, "pub const BOUND_IMPORT_SIGNATURE: &str = %q;\n", bytecode.BoundImportSignature)
+	out.WriteString("pub fn compute_extension(op:u16)->Option<&'static str>{match op{\n")
+	for i, op := range contract.Spec.Opcodes {
+		if op.Extension != "" {
+			fmt.Fprintf(&out, "%d=>Some(%q),\n", i+1, op.Extension)
+		}
+	}
+	out.WriteString("_=>None,}}\n")
+	out.WriteString("pub fn optional_operation(name:&str)->Option<&\x27static str>{match name{\n")
+	for _, op := range contract.Spec.Opcodes {
+		if op.Extension != "" {
+			fmt.Fprintf(&out, "%q=>Some(%q),\n", op.Op, op.Extension)
+		}
+	}
+	out.WriteString("_=>None,}}\n")
 	names := make([]string, len(contract.Intrinsics))
 	out.WriteString("#[derive(Clone, Copy, Debug, PartialEq, Eq)]\npub enum Intrinsic {\n")
 	for index, intrinsic := range contract.Intrinsics {
@@ -76,7 +91,7 @@ func GenerateRustContract(sources fs.FS) ([]byte, error) {
 	}
 	out.WriteString("}\nimpl Intrinsic {\n    pub fn host_import(id:&str,signature:&str) -> Option<Self> { Some(match (id,signature) {\n")
 	for index, d := range contract.Intrinsics {
-		if d.Operation == "" {
+		if d.Opcode() == bytecode.OpCallImport {
 			fmt.Fprintf(&out, "(%q,%q)=>Self::%s,\n", d.ID, d.Signature, names[index])
 		}
 	}
@@ -104,10 +119,18 @@ func GenerateRustContract(sources fs.FS) ([]byte, error) {
 		}
 		out.WriteString("]),\n")
 	}
-	out.WriteString("    } }\n    pub fn is_reflect(self) -> bool { matches!(self,\n")
+	out.WriteString("    } }\npub fn boxed_inputs(self)->bool { matches!(self,")
+	var boxed []string
+	for i, d := range contract.Intrinsics {
+		if d.BoxedInputs {
+			boxed = append(boxed, "Self::"+names[i])
+		}
+	}
+	out.WriteString(strings.Join(boxed, " | ") + ")}\n")
+	out.WriteString(" pub fn is_reflect(self) -> bool { matches!(self,\n")
 	separator := ""
 	for index, intrinsic := range contract.Intrinsics {
-		if strings.HasPrefix(string(intrinsic.ID), "reflect.") {
+		if intrinsic.Reflect != 0 {
 			fmt.Fprintf(&out, "%sSelf::%s", separator, names[index])
 			separator = " | "
 		}
@@ -143,16 +166,25 @@ func GenerateRustContract(sources fs.FS) ([]byte, error) {
 			out.WriteString("}\nimpl Instruction {pub fn opcode(&self)-> &'static str {match self {\n")
 			for _, opcode := range contract.Spec.Opcodes {
 				variant := rustVariantName(opcode.Op)
+				if opcode.Op == "reflect" {
+					for _, d := range contract.Intrinsics {
+						if d.Reflect != 0 {
+							fmt.Fprintf(&out, "Self::Reflect(value) if value.op == %d => %q,\n", d.Reflect, d.ReflectName())
+						}
+					}
+				}
 				if opcode.Payload != "" {
 					variant += "(_)"
 				}
 				fmt.Fprintf(&out, "Self::%s=>%q,\n", variant, opcode.Op)
 			}
 			out.WriteString("}}}\n")
-			out.WriteString("impl Instruction { pub fn dynamic_operation(&self) -> Option<Intrinsic> { Some(match self {\n")
+			out.WriteString("impl Instruction { pub fn primitive(&self) -> Option<Intrinsic> { Some(match self {\n")
 			for index, d := range contract.Intrinsics {
-				if d.Operation != "" {
-					fmt.Fprintf(&out, "Self::%s => Intrinsic::%s,\n", rustVariantName(d.Operation), names[index])
+				if d.Reflect != 0 {
+					fmt.Fprintf(&out, "Self::Reflect(value) if value.op == %d => Intrinsic::%s,\n", d.Reflect, names[index])
+				} else if d.Extension != "" {
+					fmt.Fprintf(&out, "Self::%s => Intrinsic::%s,\n", rustVariantName(d.Compute.String()), names[index])
 				}
 			}
 			out.WriteString("_ => return None,\n})}}\n")
@@ -169,6 +201,10 @@ func GenerateRustContract(sources fs.FS) ([]byte, error) {
 					}
 					fmt.Fprintf(&out, "Self::%s => Some((%d, %d)),\n", variant, opcode.Arity.Inputs, opcode.Arity.Outputs)
 				case "payload":
+					if opcode.Op == "reflect" {
+						out.WriteString("Self::Reflect(_) => self.primitive().map(|d| d.arity()),\n")
+						continue
+					}
 					if opcode.Payload == "" || opcode.Arity.Inputs != 0 || opcode.Arity.Outputs != 0 {
 						return nil, fmt.Errorf("invalid payload operand arity for %s", opcode.Op)
 					}
@@ -225,9 +261,9 @@ func runtimeContractRoots() []any {
 		bytecode.AddressPayload{},
 		bytecode.TypePayload{},
 		bytecode.TypeDispatchPayload{},
-		bytecode.CompareBranchPayload{},
-		bytecode.UpdateCompareBranchPayload{},
 		bytecode.FieldPathPayload{},
+		bytecode.ReflectPayload{},
+		bytecode.OpSetPayload{},
 		bytecode.TypeCase{},
 		bytecode.OperatorPayload{},
 		bytecode.MinMaxPayload{},
@@ -329,6 +365,30 @@ func GenerateTypeScriptContract(sources fs.FS) ([]byte, error) {
 	out.WriteString("export const STORAGE_COST = CONTRACT.storage_costs;\n\n")
 	out.WriteString("export const STORAGE_PRIMITIVE_BYTES = CONTRACT.primitive_storage;\n\n")
 	out.WriteString("export function checkedStorageBytes(header: bigint, count: bigint, stride: bigint): bigint | undefined {\n  if (header < 0n || count < 0n || stride < 0n) return undefined;\n  const bytes = header + count * stride;\n  return bytes <= 0x7fffffffffffffffn ? bytes : undefined;\n}\n\n")
+	out.WriteString("export const Opcode = {\n")
+	for i, op := range contract.Spec.Opcodes {
+		fmt.Fprintf(&out, "  %s: %d,\n", op.Op, i+1)
+	}
+	out.WriteString("} as const;\nexport const COMPUTE_EXTENSIONS = new Map<number,string>([\n")
+	for i, op := range contract.Spec.Opcodes {
+		if op.Extension != "" {
+			fmt.Fprintf(&out, "  [%d,%q],\n", i+1, op.Extension)
+		}
+	}
+	out.WriteString("]);\nexport const ReflectOp = {\n")
+	for _, d := range contract.Intrinsics {
+		if d.Reflect != 0 {
+			fmt.Fprintf(&out, " %s: %d,\n", strings.TrimPrefix(string(d.ID), "reflect."), d.Reflect)
+		}
+	}
+	out.WriteString("} as const;\nexport const REFLECT_OPERATIONS = new Map<number, {code:number; name:string; boxed:boolean}>([\n")
+	for _, d := range contract.Intrinsics {
+		if d.Reflect != 0 {
+			key := "ReflectOp." + strings.TrimPrefix(string(d.ID), "reflect.")
+			fmt.Fprintf(&out, " [%s, {code:%s, name:%q, boxed:%t}],\n", key, key, d.ReflectName(), d.BoxedInputs)
+		}
+	}
+	out.WriteString("]);\n")
 	out.WriteString("export const OPCODE_NAMES = [\n  \"invalid\",\n")
 	for _, opcode := range contract.Spec.Opcodes {
 		fmt.Fprintf(&out, "  %q,\n", opcode.Op)
@@ -390,18 +450,15 @@ func GenerateTypeScriptContract(sources fs.FS) ([]byte, error) {
 		out.WriteString("} as const;\n\n")
 	}
 	fmt.Fprintf(&out, "export const BOUND_IMPORT_SIGNATURE = %q;\n", bytecode.BoundImportSignature)
-	out.WriteString("export const DYNAMIC_OPERATIONS = new Map<string,string>([\n")
-	for _, d := range contract.Intrinsics {
-		if d.Operation != "" {
-			fmt.Fprintf(&out, "  [%q, %q],\n", d.Operation, d.ID)
-		}
-	}
-	out.WriteString("]);\n")
 	out.WriteString("export const PRIMITIVE_OPERANDS = new Map<string,readonly [readonly string[],readonly string[]]>([\n")
 	for _, d := range contract.Intrinsics {
-		key := d.Operation
-		if key == "" {
-			key = string(d.ID)
+		key := string(d.ID)
+		switch d.Opcode() {
+		case bytecode.OpReflect:
+			key = d.ReflectName()
+		case bytecode.OpCallImport:
+		default:
+			key = d.Compute.String()
 		}
 		in, _ := json.Marshal(append([]string{}, d.Inputs...))
 		res, _ := json.Marshal(append([]string{}, d.Outputs...))
@@ -410,7 +467,7 @@ func GenerateTypeScriptContract(sources fs.FS) ([]byte, error) {
 	out.WriteString("]);\n")
 	out.WriteString("export const HOST_IMPORTS = new Map<string,{args:number;results:number;signature:string}>([\n")
 	for _, intrinsic := range contract.Intrinsics {
-		if intrinsic.Operation != "" {
+		if intrinsic.Opcode() != bytecode.OpCallImport {
 			continue
 		}
 		fmt.Fprintf(&out, "  [%q, { args: %d, results: %d, signature: %q }],\n", intrinsic.ID, intrinsic.ArgCount, intrinsic.ResultCount, intrinsic.Signature)

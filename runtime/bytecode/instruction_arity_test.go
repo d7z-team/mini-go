@@ -50,7 +50,10 @@ func TestOpcodeArityContractCoversPayloadRules(t *testing.T) {
 				if spec.Payload == "" || spec.Arity.Inputs != 0 || spec.Arity.Outputs != 0 {
 					t.Fatal("invalid dynamic arity")
 				}
-				if op == OpCallImport {
+				if op == OpReflect {
+					d, _ := Intrinsic("reflect.value_recv")
+					instruction.Payload = ReflectPayload{Op: d.Reflect}
+				} else if op == OpCallImport {
 					instruction.Payload = CallImportPayload{Name: "host.clock_wall_v1", Signature: "function() tuple(Int64, Int64)"}
 				} else if err := json.Unmarshal([]byte(fmt.Sprintf(`{"op":%q,"payload":{}}`, spec.Op)), &instruction); err != nil {
 					t.Fatal(err)

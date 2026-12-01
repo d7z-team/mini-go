@@ -1,8 +1,12 @@
 package compiler
 
 import (
+	"bytes"
+	"encoding/gob"
 	"fmt"
 	"strings"
+
+	"github.com/d7z-team/mini-go/compiler/hir"
 
 	"github.com/d7z-team/mini-go/compiler/ast"
 	"github.com/d7z-team/mini-go/compiler/cache"
@@ -12,7 +16,7 @@ import (
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
-func buildPackageData(program ast.Program, artifact ir.Artifact, artifactHash string, symbols ir.PackageSymbols, info *check.ProgramInfo) (cache.PackageData, error) {
+func buildPackageData(program ast.Program, artifact ir.Artifact, artifactHash string, symbols ir.PackageSymbols, info *check.ProgramInfo, inlineExports []hir.Function) (cache.PackageData, error) {
 	data := cache.PackageData{
 		Format: cache.ExportFormat, Version: cache.ExportVersion,
 		ModulePath: artifact.Module.Path, Package: artifact.Module.Package,
@@ -20,6 +24,23 @@ func buildPackageData(program ast.Program, artifact ir.Artifact, artifactHash st
 		Constants:    append([]ir.Constant(nil), artifact.Constants...),
 		Exports:      append([]ir.Export(nil), artifact.Exports...),
 		Requirements: append([]ir.Requirement(nil), artifact.Requirements...),
+	}
+	if len(inlineExports) > 0 {
+		var encoded bytes.Buffer
+		if err := gob.NewEncoder(&encoded).Encode(inlineExports); err != nil {
+			return cache.PackageData{}, err
+		}
+		data.AssemblyBodies = encoded.Bytes()
+	}
+	for _, e := range data.Exports {
+		if e.Kind != "function" {
+			continue
+		}
+		if obj, ok := info.Lookup(info.PackageScope, e.Name); ok {
+			if ops, ok := info.AssemblyFunctions[obj.ID]; ok {
+				data.AssemblyExports = append(data.AssemblyExports, cache.AssemblyExport{ID: e.ID, RequiredOps: ops})
+			}
+		}
 	}
 	data.SourceFiles = append([]ir.SourceFile(nil), symbols.Files...)
 	genericTypes := make(map[string][]ast.TypeParam)
@@ -89,6 +110,7 @@ func buildPackageData(program ast.Program, artifact ir.Artifact, artifactHash st
 		}
 		if object, ok := info.Lookup(info.PackageScope, template.Name); ok {
 			template.Type = types.FormatWithTable(info.TypeTable, object.Type)
+			template.RequiredOps = info.AssemblyFunctions[object.ID]
 		}
 		for _, reference := range template.References {
 			if !reference.Generic || included[reference.Name] {

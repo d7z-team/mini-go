@@ -50,7 +50,7 @@ func validateStatement(stmt Statement, add func(string, string, source.Span)) {
 		for _, expr := range stmt.Right {
 			validateExpression(expr, add)
 		}
-	case StmtReturn:
+	case StmtReturn, StmtYield:
 		for _, expr := range stmt.Results {
 			validateExpression(expr, add)
 		}
@@ -224,6 +224,18 @@ func validateExpression(expr Expression, add func(string, string, source.Span)) 
 		}
 		validateExpression(*expr.Left, add)
 		validateExpression(*expr.Right, add)
+	case ExprAssembly:
+		if len(expr.AsmBlocks) < 1 || len(expr.AsmBlocks) > 2 {
+			add("ast.asm.block", "assembly expression requires a body and optional fallback", expr.Span)
+		}
+		for _, block := range expr.AsmBlocks {
+			validateBranchTargets(block, add)
+			validateBlock(block, add)
+		}
+	case ExprInstruction:
+		for _, arg := range expr.Args {
+			validateExpression(arg, add)
+		}
 	case ExprCall:
 		if expr.Callee == nil {
 			add("ast.expr.call.callee.missing", "missing call callee", expr.Span)

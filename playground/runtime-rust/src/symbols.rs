@@ -27,6 +27,17 @@ pub fn validate(program: &Program, symbols: &wire::ProgramSymbols) -> Result<(),
     if packages.len() != program.decoded.artifacts().len() {
         return Err(invalid("package closure mismatch"));
     }
+    let sources: HashSet<_> = packages
+        .iter()
+        .flat_map(|(module, pkg)| {
+            pkg.files.iter().flat_map(move |file| {
+                [
+                    (module.as_str(), file.id.as_str()),
+                    (module.as_str(), file.path.as_str()),
+                ]
+            })
+        })
+        .collect();
     for (module, artifact) in program.decoded.artifacts() {
         let package = packages
             .get(module)
@@ -81,7 +92,7 @@ pub fn validate(program: &Program, symbols: &wire::ProgramSymbols) -> Result<(),
             }
             let code = program.function(module, &function.id)?;
             if let Some(location) = &function.declaration {
-                validate_location(location, &files)?;
+                validate_location(location, &files, &sources)?;
             }
             let mut scopes = HashSet::new();
             for scope in function.scopes.iter() {
@@ -115,7 +126,7 @@ pub fn validate(program: &Program, symbols: &wire::ProgramSymbols) -> Result<(),
                     return Err(invalid("invalid local symbol"));
                 }
                 if let Some(location) = &local.declaration {
-                    validate_location(location, &files)?;
+                    validate_location(location, &files, &sources)?;
                 }
             }
             let mut upvalues: HashSet<_> = code.upvalues.keys().map(String::as_str).collect();
@@ -127,9 +138,23 @@ pub fn validate(program: &Program, symbols: &wire::ProgramSymbols) -> Result<(),
                     return Err(invalid("invalid upvalue symbol"));
                 }
             }
+            for (index, site) in function.inline_sites.iter().enumerate() {
+                if site.parent < 0
+                    || site.parent as usize > index
+                    || site.module.is_empty()
+                    || site.function.is_empty()
+                    || site.local_prefix.is_empty()
+                    || !packages.contains_key(&site.module)
+                {
+                    return Err(invalid("invalid inline site"));
+                }
+                validate_location(&site.call, &files, &sources)?;
+            }
             let mut previous = -1;
             for location in function.locations.iter() {
-                if location.pc <= previous
+                if location.inline < 0
+                    || location.inline as usize > function.inline_sites.len()
+                    || location.pc <= previous
                     || location.pc < 0
                     || location.pc >= code.code.len() as i64
                     || location.points.is_empty()
@@ -138,7 +163,7 @@ pub fn validate(program: &Program, symbols: &wire::ProgramSymbols) -> Result<(),
                 }
                 let mut points = HashSet::new();
                 for point in location.points.iter() {
-                    validate_location(point, &files)?;
+                    validate_location(point, &files, &sources)?;
                     if !points.insert((&point.file, point.line, point.column)) {
                         return Err(invalid("duplicate instruction source point"));
                     }
@@ -154,8 +179,18 @@ fn valid_hash(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-fn validate_location(location: &wire::Location, files: &HashSet<&str>) -> Result<(), RuntimeError> {
-    if !files.contains(location.file.trim()) || location.line <= 0 || location.column < 0 {
+fn validate_location(
+    location: &wire::Location,
+    files: &HashSet<&str>,
+    sources: &HashSet<(&str, &str)>,
+) -> Result<(), RuntimeError> {
+    if location.file.trim().is_empty()
+        || location.module.is_empty() && !files.contains(location.file.trim())
+        || !location.module.is_empty()
+            && !sources.contains(&(location.module.as_str(), location.file.as_str()))
+        || location.line <= 0
+        || location.column < 0
+    {
         return Err(RuntimeError::new(
             "invalid_symbols",
             "location",

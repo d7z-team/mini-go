@@ -13,6 +13,7 @@ type preparedOpcode uint8
 const (
 	preparedConst preparedOpcode = iota
 	preparedZero
+	preparedHasOps
 	preparedPop
 	preparedUnary
 	preparedBinary
@@ -79,11 +80,7 @@ const (
 	preparedCallIntrinsic
 	preparedSelect
 	preparedTypeDispatch
-	preparedCompareBranch
 	preparedGetPath
-	preparedIndexConvert
-	preparedLenCompareBranch
-	preparedUpdateCompareBranch
 	preparedReinterpret
 	preparedTimerArm
 	preparedTimerDisarm
@@ -97,21 +94,15 @@ const (
 )
 
 var preparedOpcodes = map[ir.Opcode]preparedOpcode{
-	ir.OpMapLookupDynamic:    preparedMapLookupDynamic,
-	ir.OpMapEntryIDs:         preparedMapEntryIDs,
-	ir.OpMapReadEntry:        preparedMapReadEntry,
-	ir.OpCollectionSize:      preparedCollectionSize,
-	ir.OpReinterpret:         preparedReinterpret,
-	ir.OpTimerArm:            preparedTimerArm,
-	ir.OpTimerDisarm:         preparedTimerDisarm,
-	ir.OpMutexLock:           preparedMutexLock,
-	ir.OpMutexTryLock:        preparedMutexTryLock,
-	ir.OpMutexUnlock:         preparedMutexUnlock,
-	ir.OpGetPath:             preparedGetPath,
-	ir.OpCompareBranch:       preparedCompareBranch,
-	ir.OpIndexConvert:        preparedIndexConvert,
-	ir.OpLenCompareBranch:    preparedLenCompareBranch,
-	ir.OpUpdateCompareBranch: preparedUpdateCompareBranch,
+	ir.OpHasOps:       preparedHasOps,
+	ir.OpReinterpret:  preparedReinterpret,
+	ir.OpTimerArm:     preparedTimerArm,
+	ir.OpTimerDisarm:  preparedTimerDisarm,
+	ir.OpMutexLock:    preparedMutexLock,
+	ir.OpMutexTryLock: preparedMutexTryLock,
+	ir.OpMutexUnlock:  preparedMutexUnlock,
+	ir.OpGetPath:      preparedGetPath,
+
 	ir.OpTypeDispatch:        preparedTypeDispatch,
 	ir.OpSelect:              preparedSelect,
 	ir.OpMapIterInit:         preparedMapIterInit,
@@ -267,6 +258,7 @@ func (operator preparedOperator) String() string {
 }
 
 type preparedInstruction struct {
+	queryID     uint32
 	operands    *ir.RegisterFlow
 	op          preparedOpcode
 	mode        uint16
@@ -279,41 +271,38 @@ type preparedInstruction struct {
 	fastScalar bool
 	canonical  ir.Instruction
 
-	constant         *ir.ConstPayload
-	typeOperand      *ir.TypePayload
-	operator         preparedOperator
-	numericInputs    [3]types.PrimitiveKind
-	makeSequence     *ir.MakeSequencePayload
-	makeMap          *ir.MakeMapPayload
-	makeStruct       *ir.MakeStructPayload
-	makeSlice        *ir.MakeSlicePayload
-	makeWaitable     *ir.MakeWaitablePayload
-	count            *ir.CountPayload
-	field            *ir.FieldPayload
-	export           *ir.ExportPayload
-	initModule       *ir.InitModulePayload
-	local            *ir.LocalPayload
-	upvalue          *ir.UpvaluePayload
-	global           *ir.GlobalPayload
-	address          *ir.AddressPayload
-	jump             *ir.JumpPayload
-	call             *ir.CallPayload
-	interfaceCall    *ir.CallInterfacePayload
-	closure          *ir.ClosurePayload
-	returnValue      *ir.ReturnPayload
-	deferValue       *ir.DeferPayload
-	binding          *ffi.Import
-	primitive        *ir.IntrinsicDescriptor
-	implementation   intrinsicFunc
-	selection        *ir.SelectPayload
-	typeDispatch     *ir.TypeDispatchPayload
-	dispatch         *preparedTypeSwitch
-	comparison       *ir.CompareBranchPayload
-	updateComparison *ir.UpdateCompareBranchPayload
-	updateOperator   preparedOperator
-	minMax           *ir.MinMaxPayload
-	fieldPath        *ir.FieldPathPayload
-	path             []preparedField
+	constant       *ir.ConstPayload
+	typeOperand    *ir.TypePayload
+	operator       preparedOperator
+	numericInputs  [3]types.PrimitiveKind
+	makeSequence   *ir.MakeSequencePayload
+	makeMap        *ir.MakeMapPayload
+	makeStruct     *ir.MakeStructPayload
+	makeSlice      *ir.MakeSlicePayload
+	makeWaitable   *ir.MakeWaitablePayload
+	count          *ir.CountPayload
+	field          *ir.FieldPayload
+	export         *ir.ExportPayload
+	initModule     *ir.InitModulePayload
+	local          *ir.LocalPayload
+	upvalue        *ir.UpvaluePayload
+	global         *ir.GlobalPayload
+	address        *ir.AddressPayload
+	jump           *ir.JumpPayload
+	call           *ir.CallPayload
+	interfaceCall  *ir.CallInterfacePayload
+	closure        *ir.ClosurePayload
+	returnValue    *ir.ReturnPayload
+	deferValue     *ir.DeferPayload
+	binding        *ffi.Import
+	primitive      *ir.IntrinsicDescriptor
+	implementation intrinsicFunc
+	selection      *ir.SelectPayload
+	typeDispatch   *ir.TypeDispatchPayload
+	dispatch       *preparedTypeSwitch
+	minMax         *ir.MinMaxPayload
+	fieldPath      *ir.FieldPathPayload
+	path           []preparedField
 
 	constantIndex     int
 	localIndex        int
@@ -354,15 +343,6 @@ func (inst *preparedInstruction) classifyFastScalar(localTypes []vmType, localEs
 		default:
 			return true
 		}
-	case preparedCompareBranch:
-		return scalar(inputPrimitive)
-	case preparedUpdateCompareBranch:
-		if !scalar(inputPrimitive) || len(inst.operands.Inputs) != 3 || inst.operands.Inputs[0].Kind != ir.OperandLocal {
-			return false
-		}
-		localIndex := int(inst.operands.Inputs[0].Index)
-		return localIndex >= 0 && localIndex < len(localTypes) && localIndex < len(localEscapes) &&
-			!localEscapes[localIndex] && directFrameLocal(localTypes[localIndex])
 	case preparedLoadLocal, preparedStoreLocal:
 		return inst.localIndex >= 0 && inst.localIndex < len(localTypes) &&
 			inst.localIndex < len(localEscapes) && !localEscapes[inst.localIndex] &&
@@ -377,7 +357,7 @@ func (inst *preparedInstruction) classifyFastScalar(localTypes []vmType, localEs
 }
 
 func (inst preparedInstruction) opcodeText() string {
-	return inst.canonical.Op.String()
+	return inst.canonical.DisplayName()
 }
 
 func decodePreparedPayload[T any](inst ir.Instruction) (*T, error) {
@@ -390,9 +370,20 @@ func decodePreparedPayload[T any](inst ir.Instruction) (*T, error) {
 
 func prepareInstruction(inst ir.Instruction) (preparedInstruction, error) {
 	op, ok := preparedOpcodes[inst.Op]
-	descriptor, dynamic := ir.DynamicInstruction(inst.Op)
+	descriptor, dynamic := inst.OperationContract()
 	if dynamic {
-		op = preparedCallIntrinsic
+		switch descriptor.ID {
+		case "reflect.map_lookup":
+			op = preparedMapLookupDynamic
+		case "reflect.map_entry_ids":
+			op = preparedMapEntryIDs
+		case "reflect.map_read_entry":
+			op = preparedMapReadEntry
+		case "reflect.collection_size":
+			op = preparedCollectionSize
+		default:
+			op = preparedCallIntrinsic
+		}
 	} else if !ok {
 		return preparedInstruction{}, fmt.Errorf("unknown opcode %q", inst.Op)
 	}
@@ -409,7 +400,7 @@ func prepareInstruction(inst ir.Instruction) (preparedInstruction, error) {
 		out.typeDispatch, err = decodePreparedPayload[ir.TypeDispatchPayload](inst)
 	case preparedConst:
 		out.constant, err = decodePreparedPayload[ir.ConstPayload](inst)
-	case preparedZero, preparedTypeAssert, preparedTypeAssertOK, preparedConvert, preparedIndexConvert:
+	case preparedZero, preparedTypeAssert, preparedTypeAssertOK, preparedConvert:
 		out.typeOperand, err = decodePreparedPayload[ir.TypePayload](inst)
 	case preparedUnary, preparedBinary:
 		var payload *ir.OperatorPayload
@@ -456,26 +447,6 @@ func prepareInstruction(inst ir.Instruction) (preparedInstruction, error) {
 		}
 	case preparedJump, preparedJumpIf:
 		out.jump, err = decodePreparedPayload[ir.JumpPayload](inst)
-	case preparedCompareBranch, preparedLenCompareBranch:
-		out.comparison, err = decodePreparedPayload[ir.CompareBranchPayload](inst)
-		if err == nil {
-			var ok bool
-			out.operator, ok = parsePreparedOperator(out.comparison.Operator)
-			if !ok {
-				err = fmt.Errorf("unknown comparison %q", out.comparison.Operator)
-			}
-		}
-	case preparedUpdateCompareBranch:
-		out.updateComparison, err = decodePreparedPayload[ir.UpdateCompareBranchPayload](inst)
-		if err == nil {
-			var ok bool
-			out.updateOperator, ok = parsePreparedOperator(out.updateComparison.Update)
-			if !ok {
-				err = fmt.Errorf("unknown update operator %q", out.updateComparison.Update)
-			} else if out.operator, ok = parsePreparedOperator(out.updateComparison.Comparison); !ok {
-				err = fmt.Errorf("unknown comparison %q", out.updateComparison.Comparison)
-			}
-		}
 	case preparedCallDirect, preparedTailCallDirect, preparedCallValue, preparedSpawn:
 		out.call, err = decodePreparedPayload[ir.CallPayload](inst)
 	case preparedCallInterface:
@@ -498,7 +469,7 @@ func prepareInstruction(inst ir.Instruction) (preparedInstruction, error) {
 				out.op, out.control = preparedCallFFI, true
 				break
 			}
-			if !ok || descriptor.Operation != "" {
+			if !ok {
 				return out, fmt.Errorf("unknown host import %q", payload.Name)
 			}
 		}

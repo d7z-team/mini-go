@@ -317,15 +317,19 @@ fn main() {
         if !fused {
             body.push(operation("store_local", 0, 2));
         }
-        body.extend([operation("compare_branch", 0, 3), operation("return", 0, 4)]);
+        body.extend([
+            operation("binary", 1, 3),
+            operation("jump_if", 0, 4),
+            operation("return", 0, 5),
+        ]);
         let image = support::image(
             json!({"constants":[{"id":"one","type":integer,"value":1},{"id":"zero","type":integer,"value":0}],"functions":[{
                 "id":"fn.Main","signature":{"params":[{"type":integer}],"results":[integer]},"locals":[{"id":"n","type":integer}],
-                "code":{"types":if fused {vec![]} else {vec![integer.clone()]},"instructions":body,
-                    "descriptors":{"label":[{"label":"loop"}],"operator":[{"operator":"-"}],"local":[{"local":"n"}],"comparebranch":[{"operator":">","type":integer,"label":"loop","when":true}],"return":[{"result_count":1}]},
+                "code":{"types":[integer,{"kind":3,"primitive":1}],"instructions":body,
+                    "descriptors":{"label":[{"label":"loop"}],"operator":[{"operator":"-"},{"operator":">"}],"local":[{"local":"n"}],"jump":[{"label":"loop"}],"return":[{"result_count":1}]},
                     "operands":[{}, {"inputs":[[2,0],[1,0]],"outputs":[if fused {1u32 << 31} else {0}]},
                         if fused {json!({})} else {json!({"inputs":[[0,0]],"release":[0]})},
-                        {"inputs":[[2,0],[1,1]]},{"inputs":[[2,0]]}]}
+                        {"inputs":[[2,0],[1,1]],"outputs":[1]},{"inputs":[[0,1]],"release":[1]},{"inputs":[[2,0]]}]}
             }]}),
         );
         run(

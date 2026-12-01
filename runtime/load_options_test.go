@@ -52,9 +52,10 @@ func TestArtifactLoadLimitsRejectOversizedShape(t *testing.T) {
 		t.Fatalf("validate artifact limit error = %v", err)
 	}
 	artifact = microcodeLoopArtifact(t, 9)
-	for _, limit := range []int{1, 4, 5} {
+	size := len(artifact.Functions[0].Code.Instructions)
+	for _, limit := range []int{1, size - 1, size} {
 		err := validateArtifactLoad(&artifact, normalizeLoadOptions(LoadOptions{MaxInstructions: limit}))
-		if limit < 5 {
+		if limit < size {
 			if err == nil || !strings.Contains(err.Error(), "instruction limit exceeded") {
 				t.Fatalf("micro-instruction limit %d: %v", limit, err)
 			}

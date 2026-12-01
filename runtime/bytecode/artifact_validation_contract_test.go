@@ -4,45 +4,33 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-
-	"github.com/d7z-team/mini-go/compiler/types"
 )
 
-func TestComparisonBranchPayloadValidation(t *testing.T) {
-	for _, op := range []Opcode{OpCompareBranch, OpLenCompareBranch} {
-		for _, scenario := range []string{"valid", "missing type", "missing target", "invalid operator"} {
-			t.Run(op.String()+"/"+scenario, func(t *testing.T) {
-				payload := CompareBranchPayload{Type: testType("Int"), Label: "done", Operator: "<"}
-				switch scenario {
-				case "missing type":
-					payload.Type = types.TypeRef{}
-				case "missing target":
-					payload.Label = ""
-				case "invalid operator":
-					payload.Operator = "+"
-				}
-				err := validateInstruction("functions[0].instructions[0]", &Instruction{Op: op, Payload: payload})
-				if scenario == "valid" {
-					if err != nil {
-						t.Fatal(err)
-					}
-					return
-				}
-				issue, ok := ValidationIssueFromError(err)
-				if !ok || issue.Path != "functions[0].instructions[0]" {
-					t.Fatalf("comparison diagnostic = %v", err)
-				}
-				message := "comparison requires a type and target"
-				if op == OpLenCompareBranch {
-					message = "length " + message
-				}
-				if scenario == "invalid operator" {
-					message = "invalid comparison operator"
-				}
-				if !strings.Contains(err.Error(), message) {
-					t.Fatalf("comparison diagnostic = %v, want %q", err, message)
-				}
-			})
+func TestReflectMapLookupRegisterContract(t *testing.T) {
+	d, _ := IntrinsicForSource("reflect", "mapLookup")
+	for _, tt := range []struct {
+		key, value string
+		op         ReflectOp
+		want       string
+	}{
+		{"Any", "Any", d.Reflect, ""},
+		{"Int", "Any", d.Reflect, "input 1 requires Any"},
+		{"Any", "Int", d.Reflect, "output 0 requires Any"},
+		{"Any", "Any", 0xffff, "unknown reflection operation"},
+	} {
+		a := NewArtifact("sample", "sample")
+		a.Functions = []Function{{
+			ID: "fn.lookup", Signature: testSignature("function() Void"),
+			Code: testMicroCode([]string{"Any", tt.key, tt.value, "Bool"}, []Instruction{
+				{Op: OpZero, Payload: TypePayload{Type: testType("Any")}},
+				{Op: OpZero, Payload: TypePayload{Type: testType(tt.key)}},
+				{Op: OpReflect, Payload: ReflectPayload{Op: tt.op}},
+				{Op: OpReturn, Payload: ReturnPayload{}},
+			}, [][2][]uint32{{nil, {0}}, {nil, {1}}, {{0, 1}, {2, 3}}, {nil, nil}}),
+		}}
+		err := testValidateArtifact(&a)
+		if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
+			t.Fatalf("reflect %d (%s, %s): %v, want %q", tt.op, tt.key, tt.value, err, tt.want)
 		}
 	}
 }

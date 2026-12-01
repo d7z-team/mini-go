@@ -2,7 +2,6 @@ package runtimecheck
 
 import (
 	"compress/gzip"
-	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -84,16 +83,28 @@ func TestDistributedExecutionImagesMatchIndependentResults(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			parallelism := []int{1}
-			if strings.HasPrefix(vector.Name, "parallel_") || vector.Name == "select_transaction" {
-				parallelism = []int{1, 2, 4}
+			type run struct {
+				workers  int
+				disabled []string
+				want     string
 			}
-			for _, workers := range parallelism {
-				instance, err := program.Instantiate(context.Background(), runtime.InstanceOptions{Parallelism: workers})
+			runs := []run{{1, nil, want}}
+			if strings.HasPrefix(vector.Name, "parallel_") || vector.Name == "select_transaction" {
+				runs = append(runs, run{2, nil, want}, run{4, nil, want})
+			}
+			if vector.Name == "stdlib_asm_dispatch" {
+				runs = append(runs, run{1, []string{"find_byte"}, "66"}, run{1, []string{"sha256_compress"}, "2"}, run{1, []string{"find_byte", "sha256_compress"}, "17"})
+			}
+			for _, test := range runs {
+				policy, err := bytecode.ParseExtensions(test.disabled)
 				if err != nil {
 					t.Fatal(err)
 				}
-				result, callErr := instance.Call(context.Background(), "default")
+				instance, err := program.Instantiate(t.Context(), runtime.InstanceOptions{Parallelism: test.workers, DisabledExtensions: policy})
+				if err != nil {
+					t.Fatal(err)
+				}
+				result, callErr := instance.Call(t.Context(), "default")
 				closeErr := instance.Close()
 				if callErr != nil {
 					t.Fatal(callErr)
@@ -102,8 +113,8 @@ func TestDistributedExecutionImagesMatchIndependentResults(t *testing.T) {
 					t.Fatal(closeErr)
 				}
 				value, ok := result.Values[0].Int64()
-				if !ok || strconv.FormatInt(value, 10) != want {
-					t.Fatalf("parallelism %d: result %v, want %s", workers, result.Values, want)
+				if !ok || strconv.FormatInt(value, 10) != test.want {
+					t.Fatalf("parallelism %d, disabled %v: result %v, want %s", test.workers, test.disabled, result.Values, test.want)
 				}
 			}
 		})

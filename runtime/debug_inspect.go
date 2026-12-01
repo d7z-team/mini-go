@@ -66,16 +66,21 @@ func resolveBreakpointLines(revision *instanceRevision, modulePath, file string,
 		return resolved, nil, nil
 	}
 	available := make(map[int]int)
-	packageSymbols := revision.symbols.packages[modulePath]
-	for _, function := range packageSymbols.functions {
-		for _, instruction := range function.Locations {
-			for _, location := range instruction.Points {
-				if location.File != file || location.Line <= 0 {
-					continue
-				}
-				column, exists := available[location.Line]
-				if !exists || location.Column < column {
-					available[location.Line] = location.Column
+	for owner, pkg := range revision.symbols.packages {
+		for _, function := range pkg.functions {
+			for _, instruction := range function.Locations {
+				for _, location := range instruction.Points {
+					origin := location.Module
+					if origin == "" {
+						origin = owner
+					}
+					if origin != modulePath || location.File != file || location.Line <= 0 {
+						continue
+					}
+					column, exists := available[location.Line]
+					if !exists || location.Column < column {
+						available[location.Line] = location.Column
+					}
 				}
 			}
 		}

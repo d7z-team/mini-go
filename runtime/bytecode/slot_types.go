@@ -66,14 +66,14 @@ func validateSlotTypes(function Function, operations []Instruction, refs artifac
 			}
 			return code.Types[operand.Index]
 		}
-		d, primitive := DynamicInstruction(operation.Op)
+		d, primitive := operation.operationContract()
 		if binding, ok := operation.Payload.(CallImportPayload); ok {
-			d, primitive = binding.Contract()
+			d, primitive = binding.contract()
 		}
 		if primitive {
 			for i, t := range d.Inputs {
-				if !matchesPrimitiveOperand(table, input(i), t, true) {
-					return fmt.Errorf("instruction %d %s input %d requires %s", pc, operation.Op, i, t)
+				if !matchesPrimitiveOperand(table, input(i), t, !d.BoxedInputs) {
+					return fmt.Errorf("instruction %d %s input %d requires %s", pc, operation.DisplayName(), i, t)
 				}
 			}
 			for i, t := range d.Outputs {
@@ -85,7 +85,7 @@ func validateSlotTypes(function Function, operations []Instruction, refs artifac
 					actual = code.Types[idx]
 				}
 				if !matchesPrimitiveOperand(table, actual, t, false) {
-					return fmt.Errorf("instruction %d %s output %d requires %s", pc, operation.Op, i, t)
+					return fmt.Errorf("instruction %d %s output %d requires %s", pc, operation.DisplayName(), i, t)
 				}
 			}
 		}
@@ -113,6 +113,8 @@ func validateSlotTypes(function Function, operations []Instruction, refs artifac
 			expectedOutputs = []types.TypeRef{refs.globalTypes[operation.Payload.(GlobalPayload).Global]}
 		case OpStoreGlobal:
 			expectedInputs = []types.TypeRef{refs.globalTypes[operation.Payload.(GlobalPayload).Global]}
+		case OpHasOps:
+			expectedOutputs = []types.TypeRef{types.Builtin(types.PrimitiveBool)}
 		case OpZero, OpConvert, OpTypeAssert:
 			expectedOutputs = []types.TypeRef{operation.Payload.(TypePayload).Type}
 		case OpTypeAssertOK:
@@ -270,40 +272,6 @@ func validateSlotTypes(function Function, operations []Instruction, refs artifac
 			if operation.Op == OpWaitableTrySend || operation.Op == OpWaitableRecvOK || operation.Op == OpWaitableTryRecv || operation.Op == OpWaitableCanRecv || operation.Op == OpWaitableCanSend {
 				expectedOutputs = append(expectedOutputs, types.Builtin(types.PrimitiveBool))
 			}
-		case OpCollectionSize:
-			expectedInputs = []types.TypeRef{{Kind: types.Any}, types.Builtin(types.PrimitiveBool)}
-			expectedOutputs = []types.TypeRef{types.Builtin(types.PrimitiveInt)}
-		case OpMapLookupDynamic, OpMapEntryIDs, OpMapReadEntry:
-			if input(0).Kind != types.Any {
-				return fmt.Errorf("instruction %d: expected boxed map", pc)
-			}
-			box := input(0)
-			boolean := types.Builtin(types.PrimitiveBool)
-			switch operation.Op {
-			case OpMapLookupDynamic:
-				if input(1).Kind != types.Any {
-					return fmt.Errorf("instruction %d: expected boxed key", pc)
-				}
-				expectedOutputs = []types.TypeRef{box, boolean}
-			case OpMapEntryIDs:
-				slot := operands.Outputs[0]
-				var out types.TypeRef
-				if slot&LocalOutput != 0 {
-					out = function.Locals[slot&^LocalOutput].Type
-				} else {
-					out = code.Types[slot]
-				}
-				view := types.View(table, out)
-				elem, _ := view.Elem()
-				if view.Shape() != types.Slice || elem != types.Builtin(types.PrimitiveUint64) {
-					return fmt.Errorf("instruction %d: expected entry identity slice", pc)
-				}
-			case OpMapReadEntry:
-				if input(1) != types.Builtin(types.PrimitiveUint64) {
-					return fmt.Errorf("instruction %d: expected entry identity", pc)
-				}
-				expectedOutputs = []types.TypeRef{box, box, boolean}
-			}
 		case OpReinterpret:
 			var dest types.PrimitiveKind
 			switch input(0) {
@@ -350,38 +318,6 @@ func validateSlotTypes(function Function, operations []Instruction, refs artifac
 				result = types.PrimitiveInt32
 			}
 			expectedOutputs = []types.TypeRef{types.Builtin(result)}
-		case OpIndexConvert:
-			view := types.View(table, input(0))
-			if view.Shape() == types.Pointer {
-				element, _ := view.Elem()
-				view = types.View(table, element)
-				if view.Shape() != types.Array {
-					return fmt.Errorf("instruction %d: index-convert pointer operand must point to a byte array", pc)
-				}
-			}
-			byteElement := false
-			switch view.Shape() {
-			case types.Primitive:
-				primitive, _ := view.Primitive()
-				byteElement = primitive == types.PrimitiveString
-			case types.Slice:
-				element, _ := view.Elem()
-				primitive, _ := types.View(table, element).Primitive()
-				byteElement = primitive == types.PrimitiveUint8
-			case types.Array:
-				_, element, _ := view.Array()
-				primitive, _ := types.View(table, element).Primitive()
-				byteElement = primitive == types.PrimitiveUint8
-			}
-			if !byteElement {
-				return fmt.Errorf("instruction %d: index-convert requires string or byte sequence", pc)
-			}
-			integerInputs = []int{1}
-			if !types.IsIntegerType(table, operation.Payload.(TypePayload).Type) {
-				return fmt.Errorf("instruction %d: index-convert target is not an integer", pc)
-			}
-			expectedInputs = []types.TypeRef{input(0), input(1)}
-			expectedOutputs = []types.TypeRef{operation.Payload.(TypePayload).Type}
 		case OpDelete:
 			key, _, ok := types.View(table, input(0)).Map()
 			if !ok {
@@ -437,52 +373,6 @@ func validateSlotTypes(function Function, operations []Instruction, refs artifac
 				return fmt.Errorf("instruction %d: min/max requires an ordered scalar type", pc)
 			}
 			expectedOutputs = []types.TypeRef{payload.Type}
-		case OpCompareBranch:
-			declared := operation.Payload.(CompareBranchPayload).Type
-			if !relations.Identical(input(0), declared).OK {
-				return fmt.Errorf("instruction %d: comparison operand type differs from descriptor", pc)
-			}
-			if _, err := scalarResultType(relations, operation.Payload.(CompareBranchPayload).Operator, []types.TypeRef{input(0), input(1)}); err != nil {
-				return fmt.Errorf("instruction %d: %w", pc, err)
-			}
-		case OpLenCompareBranch:
-			payload := operation.Payload.(CompareBranchPayload)
-			if !relations.Identical(payload.Type, types.Builtin(types.PrimitiveInt)).OK {
-				return fmt.Errorf("instruction %d: length comparison descriptor must use Int", pc)
-			}
-			view := types.View(table, input(0))
-			if view.Shape() == types.Pointer {
-				element, _ := view.Elem()
-				view = types.View(table, element)
-			}
-			shape := view.Shape()
-			if shape != types.Primitive && shape != types.Slice && shape != types.Array && shape != types.Map && shape != types.Waitable {
-				return fmt.Errorf("instruction %d: length comparison requires a length-bearing object", pc)
-			}
-			if primitive, ok := view.Primitive(); ok && primitive != types.PrimitiveString {
-				return fmt.Errorf("instruction %d: length comparison requires a length-bearing object", pc)
-			}
-			integerInputs = []int{1}
-		case OpUpdateCompareBranch:
-			payload := operation.Payload.(UpdateCompareBranchPayload)
-			if len(operands.Inputs) != 3 || len(operands.Outputs) != 0 {
-				return fmt.Errorf("instruction %d: update comparison requires three inputs and no outputs", pc)
-			}
-			if operands.Inputs[0].Kind != OperandLocal {
-				return fmt.Errorf("instruction %d: update comparison target must be a direct local", pc)
-			}
-			if !relations.Identical(input(0), payload.Type).OK || !relations.Identical(input(1), payload.Type).OK || !relations.Identical(input(2), payload.Type).OK {
-				return fmt.Errorf("instruction %d: update comparison operands differ from descriptor type", pc)
-			}
-			if !types.IsIntegerType(table, payload.Type) && !types.IsFloatType(table, payload.Type) {
-				return fmt.Errorf("instruction %d: update comparison requires a numeric scalar", pc)
-			}
-			if _, err := scalarResultType(relations, payload.Update, []types.TypeRef{input(0), input(1)}); err != nil {
-				return fmt.Errorf("instruction %d: %w", pc, err)
-			}
-			if _, err := scalarResultType(relations, payload.Comparison, []types.TypeRef{input(0), input(2)}); err != nil {
-				return fmt.Errorf("instruction %d: %w", pc, err)
-			}
 		}
 		for _, index := range integerInputs {
 			if !types.IsIntegerType(table, input(index)) {

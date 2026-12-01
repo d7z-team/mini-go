@@ -7,7 +7,14 @@ import type {
   Stats,
   VMOptions,
 } from "./types";
-import { Kind, PrimitiveKind, STORAGE_COST } from "./contract.generated";
+import {
+  CONTRACT,
+  Kind,
+  Opcode,
+  ReflectOp,
+  PrimitiveKind,
+  STORAGE_COST,
+} from "./contract.generated";
 import { VMError, fail } from "./json";
 import {
   binaryCode,
@@ -15,7 +22,6 @@ import {
   binaryScalar,
   compareCode,
   compareIntegerBits,
-  compareScalar,
   convert,
   unaryCode,
   unaryIntegerBits,
@@ -55,7 +61,6 @@ import {
   indexValue,
   intValue,
   nilValue,
-  normalize,
   primitive,
   setIndex,
   snapshot,
@@ -128,38 +133,15 @@ function isFreshScalar(value: Value): boolean {
 
 function isFreshScalarProducer(opcode: number): boolean {
   return (
-    opcode === 4 ||
-    opcode === 6 ||
-    opcode === 7 ||
-    opcode === 33 ||
-    opcode === 34 ||
-    opcode === 36 ||
-    opcode === 37 ||
-    opcode === 41
+    opcode === Opcode.zero ||
+    opcode === Opcode.unary ||
+    opcode === Opcode.binary ||
+    opcode === Opcode.string_rune_at ||
+    opcode === Opcode.string_next_rune_index ||
+    opcode === Opcode.len ||
+    opcode === Opcode.cap ||
+    opcode === Opcode.copy
   );
-}
-
-function compareLength(code: number, length: number, other: Value): boolean {
-  if (other.kind !== "int" && other.kind !== "uint")
-    invalid("length comparison requires an integer", "len_compare_branch");
-  const right = other.value as bigint;
-  const left = BigInt(length);
-  switch (code) {
-    case OperatorCode.Less:
-      return left < right;
-    case OperatorCode.LessEqual:
-      return left <= right;
-    case OperatorCode.Greater:
-      return left > right;
-    case OperatorCode.GreaterEqual:
-      return left >= right;
-    case OperatorCode.Equal:
-      return left === right;
-    case OperatorCode.NotEqual:
-      return left !== right;
-    default:
-      invalid("invalid length comparison operator", String(code));
-  }
 }
 
 function minMaxValues(values: readonly Value[], operator: string): Value {
@@ -340,6 +322,8 @@ interface Scope {
 }
 
 interface Revision {
+  queries: readonly boolean[];
+  debugFunctions?: Map<string, FunctionDebugInfo>;
   generation: number;
   program: Program;
   constants?: GuestHandle;
@@ -390,15 +374,26 @@ interface MapIteratorState {
 }
 
 interface DebugLocation {
+  module?: string;
   file: string;
   line: number;
   column: number;
 }
 
+interface InlineSite {
+  local_prefix: string;
+  parent: number;
+  module: string;
+  function: string;
+  call: DebugLocation;
+}
 interface FunctionDebugInfo {
+  sites: InlineSite[];
+  inline: Map<number, number>;
   name: string;
   locations: Map<number, DebugLocation[]>;
-  localNames: Map<string, string>;
+  locals: Map<string, { name: string; scope: number; generated: boolean; optimized: boolean }>;
+  scopes: Map<number, { start: number; end: number }[]>;
 }
 
 interface DebugEvent {
@@ -522,8 +517,8 @@ export class VirtualMachine {
    * record when retainReflectedType observes that publication. */
   private readonly pendingReflectedTypes = new Set<string>();
   private dynamicTypeBytes = 0;
-  private readonly debugFunctions = new Map<string, FunctionDebugInfo>();
-  private symbolProgramHash = "";
+  private debugStepDepth = Infinity;
+  private debugStepInstruction = false;
   private readonly debugBreakpoints = new Set<string>();
   private readonly debugEventsQueue: Record<string, unknown>[] = [];
   private readonly debugFrames = new Map<number, FrameRef>();
@@ -633,7 +628,11 @@ export class VirtualMachine {
       this.maxSteps !== undefined && this.maxSteps <= BigInt(Number.MAX_SAFE_INTEGER)
         ? Number(this.maxSteps)
         : undefined;
-    this.revision = { generation: this.generation, program };
+    this.revision = {
+      generation: this.generation,
+      program,
+      queries: program.bindOperations(options.load?.supportedExtensions),
+    };
     this.revisions.set(this.generation, this.revision);
     this.maxInputBytes = options.limits?.maxFfiBytes ?? 8 * 1024 * 1024;
     this.maxHostResultBytes = options.limits?.maxFfiResultBytes ?? 8 * 1024 * 1024;
@@ -654,7 +653,7 @@ export class VirtualMachine {
         "capability_unavailable",
         "image.capabilities",
       );
-    const machine = new VirtualMachine(program, options);
+    const machine = new VirtualMachine(program, { ...options, load: limits });
     if (options.symbols) await machine.loadDebugSymbols(options.symbols);
     return machine;
   }
@@ -757,13 +756,14 @@ export class VirtualMachine {
     };
     if (
       document.format !== "mini-go-program-symbols" ||
-      document.version !== 1 ||
+      document.version !== CONTRACT.spec.symbols_version ||
       document.program_hash !== this.revision.program.hash ||
       !document.packages ||
       typeof document.packages !== "object"
     )
       throw new VMError("program symbols do not match the image", "invalid_symbols", "symbols");
-    this.symbolProgramHash = this.revision.program.hash;
+    const functions = new Map<string, FunctionDebugInfo>();
+    const filesByModule = new Map<string, Map<string, string>>();
     for (const [modulePath, unknownPackage] of Object.entries(document.packages)) {
       if (!unknownPackage || typeof unknownPackage !== "object") continue;
       const packageSymbols = unknownPackage as { files?: unknown; functions?: unknown };
@@ -772,59 +772,130 @@ export class VirtualMachine {
         for (const item of packageSymbols.files) {
           if (!item || typeof item !== "object") continue;
           const file = item as { id?: unknown; path?: unknown };
-          if (typeof file.id === "string" && typeof file.path === "string")
+          if (typeof file.id === "string" && typeof file.path === "string") {
             files.set(file.id, file.path);
+            files.set(file.path, file.path);
+          }
         }
+      filesByModule.set(modulePath, files);
+    }
+    for (const [modulePath, unknownPackage] of Object.entries(document.packages)) {
+      if (!unknownPackage || typeof unknownPackage !== "object") continue;
+      const packageSymbols = unknownPackage as { functions?: unknown };
+      const resolveFile = (file: string, owner?: string) => {
+        const path = filesByModule.get(owner || modulePath)?.get(file);
+        if (!path && owner)
+          throw new VMError("unknown inline source file", "invalid_symbols", "symbols");
+        return path ?? file;
+      };
       if (!Array.isArray(packageSymbols.functions)) continue;
       for (const item of packageSymbols.functions) {
         if (!item || typeof item !== "object") continue;
         const fn = item as {
           id?: unknown;
           name?: unknown;
+          inline_sites?: InlineSite[];
+          scopes?: { id: number; ranges?: { start: number; end: number }[] }[];
           locals?: unknown;
           locations?: unknown;
         };
         if (typeof fn.id !== "string") continue;
         const info: FunctionDebugInfo = {
           name: typeof fn.name === "string" && fn.name ? fn.name : fn.id,
+          sites: [],
+          inline: new Map(),
           locations: new Map(),
-          localNames: new Map(),
+          locals: new Map(),
+          scopes: new Map(),
         };
+        for (const site of fn.inline_sites ?? []) {
+          const parent = site?.parent ?? 0;
+          if (
+            !Number.isSafeInteger(parent) ||
+            parent < 0 ||
+            parent > info.sites.length ||
+            typeof site?.local_prefix !== "string" ||
+            !site.local_prefix ||
+            typeof site?.module !== "string" ||
+            typeof site?.function !== "string" ||
+            typeof site?.call?.file !== "string" ||
+            !Number.isSafeInteger(site.call.line) ||
+            !Number.isSafeInteger(site.call.column)
+          )
+            throw new VMError("invalid inline site", "invalid_symbols", "symbols");
+          if (!filesByModule.has(site.module))
+            throw new VMError("unknown inline module", "invalid_symbols", "symbols");
+          info.sites.push({
+            ...site,
+            parent,
+            call: { ...site.call, file: resolveFile(site.call.file, site.call.module) },
+          });
+        }
+        for (const scope of fn.scopes ?? []) info.scopes.set(scope.id, scope.ranges ?? []);
         if (Array.isArray(fn.locals))
           for (const unknownLocal of fn.locals) {
             if (!unknownLocal || typeof unknownLocal !== "object") continue;
-            const local = unknownLocal as { id?: unknown; name?: unknown };
-            if (typeof local.id === "string" && typeof local.name === "string" && local.name)
-              info.localNames.set(local.id, local.name);
+            const local = unknownLocal as {
+              id?: unknown;
+              name?: unknown;
+              scope?: number;
+              generated?: boolean;
+              optimized?: boolean;
+            };
+            if (typeof local.id === "string")
+              info.locals.set(local.id, {
+                name: typeof local.name === "string" && local.name ? local.name : local.id,
+                scope: local.scope ?? 0,
+                generated: local.generated ?? false,
+                optimized: local.optimized ?? false,
+              });
           }
         if (Array.isArray(fn.locations))
           for (const unknownLocation of fn.locations) {
             if (!unknownLocation || typeof unknownLocation !== "object") continue;
-            const location = unknownLocation as { pc?: unknown; points?: unknown };
+            const location = unknownLocation as { pc?: unknown; points?: unknown; inline?: number };
             if (!Number.isSafeInteger(location.pc) || !Array.isArray(location.points)) continue;
             const points: DebugLocation[] = [];
             for (const unknownPoint of location.points) {
               if (!unknownPoint || typeof unknownPoint !== "object") continue;
-              const point = unknownPoint as { file?: unknown; line?: unknown; column?: unknown };
+              const point = unknownPoint as {
+                module?: unknown;
+                file?: unknown;
+                line?: unknown;
+                column?: unknown;
+              };
               if (
                 typeof point.file === "string" &&
                 Number.isSafeInteger(point.line) &&
                 Number.isSafeInteger(point.column)
               )
                 points.push({
-                  file: files.get(point.file) ?? point.file,
+                  ...(typeof point.module === "string" ? { module: point.module } : {}),
+                  file: resolveFile(
+                    point.file,
+                    typeof point.module === "string" ? point.module : undefined,
+                  ),
                   line: point.line as number,
                   column: point.column as number,
                 });
             }
-            const prepared = this.revision.program.module(modulePath)?.functions.get(fn.id ?? "");
-            const pc = prepared?.wireToExecutablePC[location.pc as number];
+            const pc = location.pc as number;
+            if (location.inline !== undefined) {
+              if (
+                !Number.isInteger(location.inline) ||
+                location.inline < 0 ||
+                location.inline > info.sites.length
+              )
+                throw new VMError("invalid inline location", "invalid_symbols", "symbols");
+              info.inline.set(pc, location.inline);
+            }
             if (points.length && pc !== undefined)
               info.locations.set(pc, [...(info.locations.get(pc) ?? []), ...points]);
           }
-        this.debugFunctions.set(`${modulePath}\0${fn.id}`, info);
+        functions.set(`${modulePath}\0${fn.id}`, info);
       }
     }
+    this.revision.debugFunctions = functions;
   }
 
   start(entryName: string, arguments_: HostValue[]): number {
@@ -1798,27 +1869,37 @@ export class VirtualMachine {
           this.debugStepTask === undefined &&
           !task.chargedInstructionSteps
         ) {
+          const grant = Math.min(
+            remaining,
+            TASK_INSTRUCTION_QUANTUM - executed,
+            (this.maxStepsNumber ?? Number.MAX_SAFE_INTEGER) - this.steps,
+          );
           let fastSteps = 0;
           while (fastFrame.pc < fastEnd && task.state === "runnable") {
             const pc = fastFrame.pc;
             const instruction = fastFrame.fn.instructions[pc]!;
             const cost = instruction.logicalCost;
-            if (
-              !instruction.fastScalar ||
-              cost > remaining - fastSteps ||
-              cost > TASK_INSTRUCTION_QUANTUM - executed - fastSteps ||
-              (this.maxStepsNumber !== undefined && cost > this.maxStepsNumber - this.steps) ||
-              this.steps > Number.MAX_SAFE_INTEGER - cost
-            )
-              break;
-            this.steps += cost;
-            fastFrame.pc = pc + 1;
+            const available = grant - fastSteps;
+            if (!instruction.fastScalar || cost > available) break;
+            const candidate = instruction.compareBranch;
+            const branch =
+              candidate && cost + candidate.logicalCost <= available ? candidate : undefined;
+            const charged = cost + (branch?.logicalCost ?? 0);
+            this.steps += charged;
+            fastFrame.pc = pc + (branch ? 2 : 1);
             for (const slot of instruction.operands.releaseBefore)
               this.clearFrameSlot(fastFrame, slot);
-            this.executeFastScalar(fastFrame, instruction);
+            this.executeFastScalar(fastFrame, instruction, branch);
             for (const slot of instruction.operands.release) this.clearFrameSlot(fastFrame, slot);
-            fastSteps += cost;
-            if (task.frames[task.frames.length - 1] !== fastFrame || fastFrame.pc !== pc + 1) break;
+            if (branch)
+              for (const slot of branch.operands.release) this.clearFrameSlot(fastFrame, slot);
+            fastSteps += charged;
+            if (
+              branch ||
+              task.frames[task.frames.length - 1] !== fastFrame ||
+              fastFrame.pc !== pc + 1
+            )
+              break;
           }
           if (fastSteps) {
             remaining -= fastSteps;
@@ -1863,8 +1944,19 @@ export class VirtualMachine {
           executed++;
         }
         if (this.debugStepTask === id && this.tasks.has(id) && counted) {
-          this.debugStepTask = undefined;
-          this.stopForDebugging("step", task);
+          const frames = this.debugStack(task);
+          const current = task.frames.at(-1);
+          if (
+            current &&
+            !current.returning &&
+            frames.length <= this.debugStepDepth &&
+            (this.debugStepInstruction ||
+              !current.revision.debugFunctions ||
+              frames[0]?.locations.length)
+          ) {
+            this.debugStepTask = undefined;
+            this.stopForDebugging("step", task);
+          }
         }
         this.allocationRoots.length = 0;
       }
@@ -1885,18 +1977,20 @@ export class VirtualMachine {
     if (!this.debugConfigured || !task.frames.length) return false;
     const current = task.frames[task.frames.length - 1]!;
     if (current.returning || current.pc >= current.fn.instructions.length) return false;
-    if (current.revision.program.hash !== this.symbolProgramHash) return false;
+    if (!current.revision.debugFunctions) return false;
     const key = `${task.id}:${current.fn.module.path}:${current.fn.id}:${current.pc}`;
     if (this.debugIgnoreBreakpoint === key) {
       this.debugIgnoreBreakpoint = "";
       return false;
     }
-    const locations = this.debugFunctions
+    const locations = current.revision.debugFunctions
       .get(`${current.fn.module.path}\0${current.fn.id}`)
       ?.locations.get(current.pc);
     if (
       !locations?.some((location) =>
-        this.debugBreakpoints.has(`${current.fn.module.path}\0${location.file}\0${location.line}`),
+        this.debugBreakpoints.has(
+          `${location.module ?? current.fn.module.path}\0${location.file}\0${location.line}`,
+        ),
       )
     )
       return false;
@@ -1980,10 +2074,8 @@ export class VirtualMachine {
     delete task.chargedInstructionSteps;
     frame.pc++;
     if (frame.profileKey) {
-      this.opcodeProfile.set(
-        instruction.name,
-        (this.opcodeProfile.get(instruction.name) ?? 0n) + 1n,
-      );
+      const name = instruction.name;
+      this.opcodeProfile.set(name, (this.opcodeProfile.get(name) ?? 0n) + 1n);
       this.profileDispatches++;
     }
     for (const slot of instruction.operands.releaseBefore) this.clearFrameSlot(frame, slot);
@@ -1998,15 +2090,18 @@ export class VirtualMachine {
     return true;
   }
 
-  private executeFastScalar(frame: Frame, instruction: PreparedInstruction): void {
+  private executeFastScalar(
+    frame: Frame,
+    instruction: PreparedInstruction,
+    branch?: PreparedInstruction,
+  ): void {
     const primitive = instruction.scalarPrimitive;
     const operator = instruction.operatorCode!;
     const output = instruction.output0!;
     const input0 = instruction.input0!;
     const input1 = instruction.input1!;
-    const input2 = instruction.input2!;
     switch (instruction.opcode) {
-      case 4:
+      case Opcode.zero:
         if (isIntegerPrimitive(primitive)) this.writeIntegerOutput(frame, output, 0, 0);
         else
           this.writeScalarOutput(
@@ -2015,7 +2110,7 @@ export class VirtualMachine {
             primitive === PrimitiveKind.PrimitiveBool ? false : 0,
           );
         return;
-      case 6:
+      case Opcode.unary:
         if (isIntegerPrimitive(primitive)) {
           this.integerOperandBitsAt(frame, input0[0], input0[1], 0);
           unaryIntegerBits(
@@ -2039,24 +2134,23 @@ export class VirtualMachine {
             unaryScalar(operator, primitive!, this.scalarOperandAt(frame, input0[0], input0[1])),
           );
         return;
-      case 7:
+      case Opcode.binary:
         if (isIntegerPrimitive(primitive)) {
           this.integerOperandBitsAt(frame, input0[0], input0[1], 0);
           this.integerOperandBitsAt(frame, input1[0], input1[1], 2);
-          if (operator >= OperatorCode.Equal && operator <= OperatorCode.GreaterEqual)
-            this.writeScalarOutput(
-              frame,
-              output,
-              compareIntegerBits(
-                operator,
-                primitive,
-                frame.integerScratch[0]!,
-                frame.integerScratch[1]!,
-                frame.integerScratch[2]!,
-                frame.integerScratch[3]!,
-              ),
+          if (operator >= OperatorCode.Equal && operator <= OperatorCode.GreaterEqual) {
+            const condition = compareIntegerBits(
+              operator,
+              primitive,
+              frame.integerScratch[0]!,
+              frame.integerScratch[1]!,
+              frame.integerScratch[2]!,
+              frame.integerScratch[3]!,
             );
-          else {
+            if (branch) {
+              if (condition !== Boolean(branch.negate)) frame.pc = branch.target!;
+            } else this.writeScalarOutput(frame, output, condition);
+          } else {
             binaryIntegerBits(
               operator,
               primitive,
@@ -2086,7 +2180,7 @@ export class VirtualMachine {
             ),
           );
         return;
-      case 8: {
+      case Opcode.load_local: {
         const local = instruction.local ?? instruction.input0![1];
         if (isIntegerPrimitive(primitive)) {
           if (!frame.localBank.readIntegerBits(local, frame.integerScratch, 0))
@@ -2100,7 +2194,7 @@ export class VirtualMachine {
         } else this.writeScalarOutput(frame, output, frame.localBank.readScalar(local)!);
         return;
       }
-      case 9: {
+      case Opcode.store_local: {
         const local = instruction.local ?? instruction.input0![1];
         if (isIntegerPrimitive(primitive)) {
           this.integerOperandBitsAt(frame, input0[0], input0[1], 0);
@@ -2118,86 +2212,12 @@ export class VirtualMachine {
           invalid("local scalar storage mismatch", frame.fn.id);
         return;
       }
-      case 15:
+      case Opcode.jump:
         frame.pc = instruction.target!;
         return;
-      case 16: {
+      case Opcode.jump_if: {
         const condition = this.scalarOperandAt(frame, input0[0], input0[1]);
         if (condition !== Boolean(instruction.negate)) frame.pc = instruction.target!;
-        return;
-      }
-      case 68: {
-        let compared: boolean;
-        if (isIntegerPrimitive(primitive)) {
-          this.integerOperandBitsAt(frame, input0[0], input0[1], 0);
-          this.integerOperandBitsAt(frame, input1[0], input1[1], 2);
-          compared = compareIntegerBits(
-            operator,
-            primitive,
-            frame.integerScratch[0]!,
-            frame.integerScratch[1]!,
-            frame.integerScratch[2]!,
-            frame.integerScratch[3]!,
-          );
-        } else
-          compared = compareScalar(
-            operator,
-            this.scalarOperandAt(frame, input0[0], input0[1]),
-            this.scalarOperandAt(frame, input1[0], input1[1]),
-          );
-        if (compared === Boolean(instruction.when)) frame.pc = instruction.target!;
-        return;
-      }
-      case 73: {
-        const local = instruction.local ?? instruction.input0![1];
-        if (isIntegerPrimitive(primitive)) {
-          this.integerOperandBitsAt(frame, input0[0], input0[1], 0);
-          this.integerOperandBitsAt(frame, input1[0], input1[1], 2);
-          this.integerOperandBitsAt(frame, input2[0], input2[1], 4);
-          binaryIntegerBits(
-            instruction.updateOperatorCode!,
-            primitive,
-            frame.integerScratch[0]!,
-            frame.integerScratch[1]!,
-            frame.integerScratch[2]!,
-            frame.integerScratch[3]!,
-            frame.integerScratch,
-            0,
-          );
-          if (
-            !frame.localBank.writeIntegerBits(
-              local,
-              frame.integerScratch[0]!,
-              frame.integerScratch[1]!,
-            )
-          )
-            invalid("update comparison local storage mismatch", frame.fn.id);
-          if (
-            compareIntegerBits(
-              operator,
-              primitive,
-              frame.integerScratch[0]!,
-              frame.integerScratch[1]!,
-              frame.integerScratch[4]!,
-              frame.integerScratch[5]!,
-            ) === Boolean(instruction.when)
-          )
-            frame.pc = instruction.target!;
-        } else {
-          const updated = binaryScalar(
-            instruction.updateOperatorCode!,
-            primitive!,
-            this.scalarOperandAt(frame, input0[0], input0[1]),
-            this.scalarOperandAt(frame, input1[0], input1[1]),
-          );
-          if (!frame.localBank.writeScalar(local, updated))
-            invalid("update comparison local storage mismatch", frame.fn.id);
-          if (
-            compareScalar(operator, updated, this.scalarOperandAt(frame, input2[0], input2[1])) ===
-            Boolean(instruction.when)
-          )
-            frame.pc = instruction.target!;
-        }
         return;
       }
       default:
@@ -2221,13 +2241,13 @@ export class VirtualMachine {
       input1 = instruction.input1 ? this.readOperand(frame, instruction.input1) : undefined;
     }
     switch (instruction.opcode) {
-      case 1:
+      case Opcode.type_dispatch:
         this.typeDispatch(frame, instruction.typeDispatch!);
         return;
-      case 2:
+      case Opcode.select:
         this.select(task, frame, instruction);
         return;
-      case 3: {
+      case Opcode.const: {
         const constant = instruction.constant!;
         if (isIntegerPrimitive(instruction.scalarPrimitive)) {
           const bits = frame.fn.module.constantIntegerBits;
@@ -2246,7 +2266,7 @@ export class VirtualMachine {
         else this.outputOne(frame, instruction, frame.fn.module.constants[constant]!);
         return;
       }
-      case 4:
+      case Opcode.zero:
         if (isIntegerPrimitive(instruction.scalarPrimitive))
           this.writeIntegerOutput(frame, instruction.output0!, 0, 0);
         else if (instruction.scalarPrimitive !== undefined) {
@@ -2267,9 +2287,9 @@ export class VirtualMachine {
             zero(this.outputType(frame, instruction.operands.outputs[0]!)),
           );
         return;
-      case 5:
+      case Opcode.pop:
         return;
-      case 6:
+      case Opcode.unary:
         if (isIntegerPrimitive(instruction.scalarPrimitive)) {
           this.integerOperandBits(frame, instruction.input0!, 0);
           unaryIntegerBits(
@@ -2298,7 +2318,7 @@ export class VirtualMachine {
           );
         else this.outputOne(frame, instruction, unaryCode(instruction.operatorCode!, input0!));
         return;
-      case 7:
+      case Opcode.binary:
         if (isIntegerPrimitive(instruction.scalarPrimitive)) {
           this.integerOperandBits(frame, instruction.input0!, 0);
           this.integerOperandBits(frame, instruction.input1!, 2);
@@ -2354,11 +2374,11 @@ export class VirtualMachine {
             binaryCode(instruction.operatorCode!, input0!, input1!),
           );
         return;
-      case 8:
-      case 9: {
+      case Opcode.load_local:
+      case Opcode.store_local: {
         const index = instruction.local!;
         if (isIntegerPrimitive(instruction.scalarPrimitive)) {
-          if (instruction.opcode === 8) {
+          if (instruction.opcode === Opcode.load_local) {
             if (!frame.localBank.readIntegerBits(index, frame.integerScratch, 0))
               invalid("local integer storage mismatch", frame.fn.id);
             this.writeIntegerOutput(
@@ -2379,13 +2399,13 @@ export class VirtualMachine {
               invalid("local integer storage mismatch", frame.fn.id);
           }
         } else if (instruction.scalarPrimitive !== undefined) {
-          if (instruction.opcode === 8)
+          if (instruction.opcode === Opcode.load_local)
             this.writeScalarOutput(frame, instruction.output0!, frame.localBank.readScalar(index)!);
           else if (
             !frame.localBank.writeScalar(index, this.scalarOperand(frame, instruction.input0!))
           )
             invalid("local scalar storage mismatch", frame.fn.id);
-        } else if (instruction.opcode === 8)
+        } else if (instruction.opcode === Opcode.load_local)
           this.outputOne(frame, instruction, localValue(this.frameLocal(frame, index)));
         else if (instruction.rebind && frame.fn.cellLocals.has(index)) {
           const value = this.coerceForStorage(input0!, frame.fn.localTypes[index]!);
@@ -2396,20 +2416,21 @@ export class VirtualMachine {
         }
         return;
       }
-      case 10:
-      case 11: {
+      case Opcode.load_upvalue:
+      case Opcode.store_upvalue: {
         const index = instruction.upvalue!;
         const address = frame.upvalues[index]!;
-        if (instruction.opcode === 10) this.outputOne(frame, instruction, dereference(address));
+        if (instruction.opcode === Opcode.load_upvalue)
+          this.outputOne(frame, instruction, dereference(address));
         else {
           assign(address, this.coerceForStorage(input0!, frame.fn.upvalueTypes[index]!));
         }
         return;
       }
-      case 12:
-      case 13: {
+      case Opcode.load_global:
+      case Opcode.store_global: {
         const index = instruction.global!;
-        if (instruction.opcode === 12)
+        if (instruction.opcode === Opcode.load_global)
           this.outputOne(frame, instruction, frame.fn.module.globals[index]!.read());
         else {
           frame.fn.module.globals[index]!.write(
@@ -2418,21 +2439,21 @@ export class VirtualMachine {
         }
         return;
       }
-      case 14:
+      case Opcode.label:
         return;
-      case 15:
+      case Opcode.jump:
         frame.pc = instruction.target!;
         return;
-      case 16: {
+      case Opcode.jump_if: {
         const condition = this.scalarOperand(frame, instruction.input0!);
         if (typeof condition !== "boolean") invalid("jump condition is not bool", "jump_if");
         if (condition !== Boolean(instruction.negate)) frame.pc = instruction.target!;
         return;
       }
-      case 17:
+      case Opcode.return:
         this.setReturning(frame, inputs!);
         return;
-      case 18:
+      case Opcode.panic:
         frame.panic = this.managedCell(
           input0!.kind === "nil"
             ? stringValue(
@@ -2443,10 +2464,10 @@ export class VirtualMachine {
         );
         this.setReturning(frame, []);
         return;
-      case 19:
+      case Opcode.recover:
         this.outputOne(frame, instruction, this.recover(task, frame));
         return;
-      case 20: {
+      case Opcode.defer_push: {
         const value = input0;
         if (value?.kind !== "function") invalid("deferred value is not callable", "defer");
         const ownerDepth = instruction.ownerDepth ?? 0;
@@ -2462,47 +2483,47 @@ export class VirtualMachine {
         }
         return;
       }
-      case 21:
-      case 22:
-      case 23:
+      case Opcode.call_value:
+      case Opcode.call_direct:
+      case Opcode.tail_call_direct:
         this.call(task, frame, instruction, inputs!);
         return;
-      case 24:
+      case Opcode.call_interface:
         this.callInterface(task, frame, instruction, inputs!);
         return;
-      case 25:
+      case Opcode.make_closure:
         this.outputOne(frame, instruction, this.makeClosure(frame, instruction));
         return;
-      case 26:
+      case Opcode.make_sequence:
         this.outputOne(frame, instruction, this.makeSequence(instruction, inputs!));
         return;
-      case 27:
+      case Opcode.make_map:
         this.outputOne(frame, instruction, this.makeMap(instruction, inputs!));
         return;
-      case 28:
+      case Opcode.make_struct:
         this.outputOne(frame, instruction, this.makeStruct(instruction, inputs!));
         return;
-      case 29:
+      case Opcode.make_slice:
         this.outputOne(
           frame,
           instruction,
           this.makeSlice(instruction.type!, Boolean(instruction.hasCapacity), inputs!),
         );
         return;
-      case 30:
+      case Opcode.make_waitable:
         this.outputOne(frame, instruction, this.makeChannel(instruction, input0!));
         return;
-      case 31: {
+      case Opcode.load_index: {
         const [value] = this.loadIndex(input0!, input1!);
         this.outputOne(frame, instruction, value);
         return;
       }
-      case 32: {
+      case Opcode.load_index_ok: {
         const [value, ok] = this.loadIndex(input0!, input1!);
         this.outputTwo(frame, instruction, value, boolValue(frame.fn.module.registry, ok));
         return;
       }
-      case 33: {
+      case Opcode.string_rune_at: {
         const bytes = expectBytes(input0!, "string_rune_at");
         const index = asIndex(input1!);
         const [rune] = decodeRune(bytes, index);
@@ -2513,7 +2534,7 @@ export class VirtualMachine {
         });
         return;
       }
-      case 34: {
+      case Opcode.string_next_rune_index: {
         const bytes = expectBytes(input0!, "string_next_rune_index");
         const index = asIndex(input1!);
         const [, width] = decodeRune(bytes, index);
@@ -2524,21 +2545,21 @@ export class VirtualMachine {
         );
         return;
       }
-      case 35:
+      case Opcode.slice:
         this.outputOne(frame, instruction, this.slice(frame, inputs!));
         return;
-      case 36:
-      case 37:
+      case Opcode.len:
+      case Opcode.cap:
         this.outputOne(
           frame,
           instruction,
           intValue(
             frame.fn.module.registry,
-            BigInt(this.measureLength(input0!, instruction.opcode === 37)),
+            BigInt(this.measureLength(input0!, instruction.opcode === Opcode.cap)),
           ),
         );
         return;
-      case 38: {
+      case Opcode.append: {
         const values = inputs!;
         const target = instruction.output0!;
         if ((target & LOCAL_OUTPUT) === 0 && frame.slotBank.read(target) === undefined) {
@@ -2550,31 +2571,31 @@ export class VirtualMachine {
         this.outputOne(frame, instruction, this.append(Boolean(instruction.expand), values));
         return;
       }
-      case 39:
+      case Opcode.delete:
         this.deleteMap(input0!, input1!);
         return;
-      case 40:
+      case Opcode.clear:
         this.clear(input0!);
         return;
-      case 41:
+      case Opcode.copy:
         this.outputOne(
           frame,
           instruction,
           intValue(frame.fn.module.registry, BigInt(this.copy(input0!, input1!))),
         );
         return;
-      case 42:
+      case Opcode.map_keys:
         this.outputOne(frame, instruction, this.mapKeys(frame, input0!));
         return;
-      case 43:
+      case Opcode.map_iter_init:
         if (instruction.iteratorLocal === undefined)
           invalid("map iterator local is unavailable", "map_iter_init");
         this.mapIterInit(frame, instruction.iteratorLocal, input0!);
         return;
-      case 44:
+      case Opcode.map_iter_next:
         this.outputs(frame, instruction.operands.outputs, this.mapIterNext(frame, instruction));
         return;
-      case 45:
+      case Opcode.map_iter_close:
         {
           const local = instruction.iteratorLocal;
           if (local === undefined) invalid("map iterator local is unavailable", "map_iter_close");
@@ -2583,20 +2604,20 @@ export class VirtualMachine {
           if (frame.mapIterators) frame.mapIterators[local] = undefined;
         }
         return;
-      case 46:
+      case Opcode.load_field:
         this.outputOne(frame, instruction, fieldValue(input0!, instruction.field!));
         return;
-      case 47:
+      case Opcode.store_index:
         this.storeIndex(input0!, input1!, inputs![2]!);
         return;
-      case 48:
+      case Opcode.store_field:
         this.storeField(input0!, instruction.field!, input1!);
         return;
-      case 49:
-      case 50: {
+      case Opcode.type_assert:
+      case Opcode.type_assert_ok: {
         const type = instruction.type!;
         const asserted = this.assertType(input0!, type);
-        if (instruction.opcode === 49) {
+        if (instruction.opcode === Opcode.type_assert) {
           if (!asserted) fail("interface conversion failed", "type_assert", "panic");
           this.outputOne(frame, instruction, asserted);
         } else
@@ -2608,39 +2629,45 @@ export class VirtualMachine {
           );
         return;
       }
-      case 51:
+      case Opcode.convert:
         this.outputOne(frame, instruction, this.convertValue(input0!, instruction.type!));
         return;
-      case 52:
+      case Opcode.address_of:
         this.outputOne(frame, instruction, this.addressOf(frame, instruction.address!));
         return;
-      case 53: {
+      case Opcode.load_indirect: {
         if (input0!.kind !== "pointer") fail("nil pointer dereference", "load_indirect", "panic");
         this.outputOne(frame, instruction, dereference(input0!.value as Address));
         return;
       }
-      case 54: {
+      case Opcode.store_indirect: {
         if (input0!.kind !== "pointer") fail("nil pointer dereference", "store_indirect", "panic");
         const address = input0!.value as Address;
 
         assign(address, input1!);
         return;
       }
-      case 55:
+      case Opcode.waitable_send:
         this.send(task, input0!, input1!);
         return;
-      case 56:
-      case 57:
-        this.receive(task, frame, instruction, input0!, instruction.opcode === 57);
+      case Opcode.waitable_recv:
+      case Opcode.waitable_recv_ok:
+        this.receive(
+          task,
+          frame,
+          instruction,
+          input0!,
+          instruction.opcode === Opcode.waitable_recv_ok,
+        );
         return;
-      case 58:
+      case Opcode.waitable_can_recv:
         this.outputOne(
           frame,
           instruction,
           boolValue(frame.fn.module.registry, this.canReceive(input0!)),
         );
         return;
-      case 59: {
+      case Opcode.waitable_try_recv: {
         const received = this.tryReceive(input0!);
         this.outputTwo(
           frame,
@@ -2650,102 +2677,43 @@ export class VirtualMachine {
         );
         return;
       }
-      case 60:
+      case Opcode.waitable_try_send:
         this.outputOne(
           frame,
           instruction,
           boolValue(frame.fn.module.registry, this.trySend(input0!, input1!)),
         );
         return;
-      case 61:
+      case Opcode.waitable_can_send:
         this.outputOne(
           frame,
           instruction,
           boolValue(frame.fn.module.registry, this.canSend(input0!)),
         );
         return;
-      case 62:
+      case Opcode.waitable_close:
         this.closeChannel(input0!);
         this.wakeSelects();
         return;
-      case 63:
+      case Opcode.init_module:
         this.initializeModule(task, frame, instruction.modulePath!);
         return;
-      case 64:
+      case Opcode.load_export:
         this.outputOne(
           frame,
           instruction,
           this.loadExport(frame, instruction.exportModule!, instruction.exported!),
         );
         return;
-      case 65:
+      case Opcode.spawn:
         this.spawn(task, frame, instruction, inputs!);
         return;
-      case 66:
+      case Opcode.call_import:
         if (instruction.hostImport || instruction.importName === "host.call_bytes_v1")
           this.callFFI(task, frame, instruction, inputs!);
         else this.hostImport(frame, instruction, instruction.importName!, inputs!);
         return;
-      case 67: {
-        const value = this.dynamicValue(input0!);
-        const kind = value && value.type.registry.underlying(value.type).ref.kind;
-        const capacity = input1!.value === true;
-        if (!value || (kind !== Kind.Waitable && (capacity || kind !== Kind.Map)))
-          fail("expected map length or channel size", instruction.name, "panic");
-        this.outputOne(
-          frame,
-          instruction,
-          intValue(frame.fn.module.registry, BigInt(this.measureLength(value, capacity))),
-        );
-        return;
-      }
-      case 80:
-      case 81:
-      case 82: {
-        const object = this.dynamicValue(input0!);
-        if (!object || object.type.registry.underlying(object.type).ref.kind !== Kind.Map)
-          fail("expected map", instruction.name, "panic");
-        const map = object.kind === "map" ? (object.value as TypedMap) : undefined;
-        const registry = frame.fn.module.registry;
-        if (instruction.opcode === 81) {
-          const type = this.outputType(frame, instruction.operands.outputs[0]!);
-          const ids = map?.snapshot() ?? [];
-          const element = this.elementType(type);
-          const items: Value[] = [];
-          for (let i = 0; i < ids.length; i += 2)
-            items.push({
-              type: element,
-              kind: "uint",
-              value: (BigInt(ids[i + 1]!) << 32n) | BigInt(ids[i]!),
-            });
-          this.outputOne(frame, instruction, this.sliceFromValues(type, items));
-        } else if (instruction.opcode === 80) {
-          const key = this.dynamicValue(input1!) ?? input1!;
-          const underlying = object.type.registry.underlying(object.type);
-          const keyType =
-            underlying.dynamic?.key ??
-            underlying.registry.runtime(underlying.registry.node(underlying)!.key!);
-          const [item, found] = this.loadIndex(object, this.coerce(key, keyType));
-          this.outputTwo(
-            frame,
-            instruction,
-            found ? this.coerce(item, input0!.type) : nilValue(input0!.type),
-            boolValue(registry, found),
-          );
-        } else {
-          const id = input1!.value as bigint;
-          const entry = map?.entry(Number(id & 0xffffffffn), Number(id >> 32n));
-          const box = (value: Value | undefined) =>
-            value ? this.coerce(value, input0!.type) : nilValue(input0!.type);
-          this.outputs(frame, instruction.operands.outputs, [
-            box(entry?.key),
-            box(entry?.value),
-            boolValue(registry, !!entry),
-          ]);
-        }
-        return;
-      }
-      case 74: {
+      case Opcode.reinterpret: {
         const type = this.outputType(frame, instruction.operands.outputs[0]!);
         const width =
           type.ref.primitive === PrimitiveKind.PrimitiveFloat32 ||
@@ -2761,7 +2729,7 @@ export class VirtualMachine {
         );
         return;
       }
-      case 75: {
+      case Opcode.timer_arm: {
         const signal = input0!;
         const channel = this.channel(signal);
         const delay = input1!.value as bigint;
@@ -2780,7 +2748,7 @@ export class VirtualMachine {
         });
         return;
       }
-      case 76: {
+      case Opcode.timer_disarm: {
         const channel = this.channel(input0!);
         const timer = this.timers.get(channel);
         if (timer) {
@@ -2791,21 +2759,21 @@ export class VirtualMachine {
         this.outputOne(frame, instruction, boolValue(frame.fn.module.registry, Boolean(timer)));
         return;
       }
-      case 78: {
+      case Opcode.mutex_try_lock: {
         const mutex = this.mutex(input0!);
         const acquired = mutex.length === 0;
         if (acquired) mutex.push(boolValue(frame.fn.module.registry, true));
         this.outputOne(frame, instruction, boolValue(frame.fn.module.registry, acquired));
         return;
       }
-      case 79: {
+      case Opcode.mutex_unlock: {
         const mutex = this.mutex(input0!);
         if (mutex.length === 0) fail("unlock of unlocked mutex", instruction.name, "panic");
         mutex.shift();
         this.wakeSelects();
         return;
       }
-      case 77: {
+      case Opcode.mutex_lock: {
         const mutex = this.mutex(input0!);
         if (mutex.length === 0) {
           mutex.push(boolValue(frame.fn.module.registry, true));
@@ -2815,130 +2783,45 @@ export class VirtualMachine {
         this.block(task, { kind: "select" });
         return;
       }
-      case 68: {
-        let compared: boolean;
-        if (isIntegerPrimitive(instruction.scalarPrimitive)) {
-          this.integerOperandBits(frame, instruction.input0!, 0);
-          this.integerOperandBits(frame, instruction.input1!, 2);
-          compared = compareIntegerBits(
-            instruction.operatorCode!,
-            instruction.scalarPrimitive,
-            frame.integerScratch[0]!,
-            frame.integerScratch[1]!,
-            frame.integerScratch[2]!,
-            frame.integerScratch[3]!,
-          );
-        } else
-          compared =
-            instruction.scalarPrimitive === undefined
-              ? compareCode(instruction.operatorCode!, input0!, input1!)
-              : compareScalar(
-                  instruction.operatorCode!,
-                  this.scalarOperand(frame, instruction.input0!),
-                  this.scalarOperand(frame, instruction.input1!),
-                );
-        if (compared === Boolean(instruction.when)) frame.pc = instruction.target!;
-        return;
-      }
-      case 69:
+      case Opcode.get_path:
         this.outputOne(
           frame,
           instruction,
           this.getPath(instruction.type!, input0!, instruction.fieldPath!),
         );
         return;
-      case 70: {
-        const type = instruction.type!;
-        const value = this.indexConvert(input0!, input1!, type);
-        this.outputOne(frame, instruction, value);
-        return;
-      }
-      case 71: {
-        const length = this.measureLength(input0!, false);
-        if (compareLength(instruction.operatorCode!, length, input1!) === Boolean(instruction.when))
-          frame.pc = instruction.target!;
-        return;
-      }
-      case 72:
+      case Opcode.min_max:
         this.outputOne(frame, instruction, minMaxValues(inputs!, instruction.minMax!));
         return;
-      case 73: {
-        const local = instruction.input0![1];
-        if (isIntegerPrimitive(instruction.scalarPrimitive)) {
-          this.integerOperandBits(frame, instruction.input0!, 0);
-          this.integerOperandBits(frame, instruction.input1!, 2);
-          this.integerOperandBits(frame, instruction.input2!, 4);
-          binaryIntegerBits(
-            instruction.updateOperatorCode!,
-            instruction.scalarPrimitive,
-            frame.integerScratch[0]!,
-            frame.integerScratch[1]!,
-            frame.integerScratch[2]!,
-            frame.integerScratch[3]!,
-            frame.integerScratch,
-            0,
-          );
-          if (
-            !frame.localBank.writeIntegerBits(
-              local,
-              frame.integerScratch[0]!,
-              frame.integerScratch[1]!,
-            )
-          )
-            invalid("update comparison local storage mismatch", frame.fn.id);
-          if (
-            compareIntegerBits(
-              instruction.operatorCode!,
-              instruction.scalarPrimitive,
-              frame.integerScratch[0]!,
-              frame.integerScratch[1]!,
-              frame.integerScratch[4]!,
-              frame.integerScratch[5]!,
-            ) === Boolean(instruction.when)
-          )
-            frame.pc = instruction.target!;
-        } else {
-          const updated = binaryScalar(
-            instruction.updateOperatorCode!,
-            instruction.scalarPrimitive!,
-            this.scalarOperand(frame, instruction.input0!),
-            this.scalarOperand(frame, instruction.input1!),
-          );
-          if (!frame.localBank.writeScalar(local, updated))
-            invalid("update comparison local storage mismatch", frame.fn.id);
-          if (
-            compareScalar(
-              instruction.operatorCode!,
-              updated,
-              this.scalarOperand(frame, instruction.input2!),
-            ) === Boolean(instruction.when)
-          )
-            frame.pc = instruction.target!;
-        }
+      case Opcode.has_ops:
+        this.outputOne(
+          frame,
+          instruction,
+          boolValue(frame.fn.module.registry, frame.revision.queries[instruction.queryID!]!),
+        );
+        return;
+      case Opcode.find_byte: {
+        const bytes = expectBytes(inputs![0]!, instruction.name),
+          start = asIndex(inputs![1]!),
+          end = asIndex(inputs![2]!);
+        if (end < start || end > bytes.length || end - start > 4096)
+          invalid("invalid byte search bounds", instruction.name);
+        const offset = bytes.subarray(start, end).indexOf(Number(inputs![3]!.value));
+        this.outputOne(
+          frame,
+          instruction,
+          intValue(frame.fn.module.registry, BigInt(offset < 0 ? -1 : start + offset)),
+        );
         return;
       }
-      default:
-        if (instruction.name === "find_byte") {
-          const bytes = expectBytes(inputs![0]!, instruction.name),
-            start = asIndex(inputs![1]!),
-            end = asIndex(inputs![2]!);
-          if (end < start || end > bytes.length || end - start > 4096)
-            invalid("invalid byte search bounds", instruction.name);
-          const offset = bytes.subarray(start, end).indexOf(Number(inputs![3]!.value));
-          this.outputOne(
-            frame,
-            instruction,
-            intValue(frame.fn.module.registry, BigInt(offset < 0 ? -1 : start + offset)),
-          );
-          return;
-        }
-        if (instruction.name === "sha256_compress") {
-          const input = inputs![1]!;
-          if (input.kind !== "slice" || (input.value as SliceValue).length !== 64)
-            invalid("expected one 64-byte block", instruction.name);
-          this.outputOne(frame, instruction, sha256Block(inputs![0]!, this.bytesFromSlice(input)));
-          return;
-        }
+      case Opcode.sha256_compress: {
+        const input = inputs![1]!;
+        if (input.kind !== "slice" || (input.value as SliceValue).length !== 64)
+          invalid("expected one 64-byte block", instruction.name);
+        this.outputOne(frame, instruction, sha256Block(inputs![0]!, this.bytesFromSlice(input)));
+        return;
+      }
+      case Opcode.reflect:
         this.executeReflection(task, frame, instruction, inputs!);
         return;
     }
@@ -3188,8 +3071,8 @@ export class VirtualMachine {
   }
 
   private call(task: Task, frame: Frame, instruction: PreparedInstruction, inputs: Value[]): void {
-    const indirect = instruction.opcode === 21;
-    const tail = instruction.opcode === 23;
+    const indirect = instruction.opcode === Opcode.call_value;
+    const tail = instruction.opcode === Opcode.tail_call_direct;
     let arguments_ = inputs;
     let revision: Revision;
     let fn: PreparedFunction;
@@ -3628,28 +3511,6 @@ export class VirtualMachine {
       return [zero(this.elementType(object.type)), false];
     }
     return [indexValue(object, asIndex(key)), true];
-  }
-
-  private indexConvert(object: Value, key: Value, type: RuntimeType): Value {
-    const index = asIndex(key);
-    if (object.kind === "string" || object.kind === "bytes") {
-      const bytes = object.value as Uint8Array;
-      if (index >= bytes.length) fail("index out of range", "index", "panic");
-      const primitiveKind = type.registry.underlying(type).ref.primitive;
-      const raw = BigInt(bytes[index]!);
-      if (
-        primitiveKind >= PrimitiveKind.PrimitiveInt &&
-        primitiveKind <= PrimitiveKind.PrimitiveInt64
-      )
-        return normalize({ type, kind: "int", value: raw });
-      if (
-        primitiveKind >= PrimitiveKind.PrimitiveUint &&
-        primitiveKind <= PrimitiveKind.PrimitiveUintptr
-      )
-        return normalize({ type, kind: "uint", value: raw });
-    }
-    const [value] = this.loadIndex(object, key);
-    return this.convertValue(value, type);
   }
 
   private storeIndex(object: Value, key: Value, value: Value): void {
@@ -4679,7 +4540,7 @@ export class VirtualMachine {
         if (other.id === task.id || other.blocked?.kind !== "select") continue;
         const otherFrame = other.frames[other.frames.length - 1]!;
         const otherInstruction = otherFrame.fn.instructions[otherFrame.pc];
-        if (!otherInstruction || otherInstruction.opcode !== 2) continue;
+        if (!otherInstruction || otherInstruction.opcode !== Opcode.select) continue;
         const otherCases = otherInstruction.selectCases!;
         for (let otherIndex = 0; otherIndex < otherCases.length; otherIndex++) {
           const candidate = otherCases[otherIndex]!;
@@ -4931,7 +4792,7 @@ export class VirtualMachine {
     instruction: PreparedInstruction,
     inputs: Value[],
   ): void {
-    const id = instruction.name;
+    const { code, name } = instruction.reflection!;
     const output = (...values: Value[]) =>
       this.outputs(frame, instruction.operands.outputs, values);
     const success = (...values: Value[]) =>
@@ -4940,487 +4801,567 @@ export class VirtualMachine {
         stringValue(frame.fn.module.registry, new Uint8Array()),
         boolValue(frame.fn.module.registry, true),
       );
-    try {
-      if (id === "inspect_value_type") {
+    switch (code) {
+      case ReflectOp.collection_size: {
         const value = this.dynamicValue(inputs[0]!);
-        let type = value?.type;
-        if (inputs[1]!.value) {
-          type =
-            type && type.registry.underlying(type).ref.kind === Kind.Pointer
-              ? this.elementType(type)
-              : undefined;
-        }
-        output(
-          {
-            type: this.outputType(frame, instruction.operands.outputs[0]!),
-            kind: "uint",
-            value: BigInt(type ? reflectKind(type) : 0),
-          },
-          boolValue(frame.fn.module.registry, !!type && this.typeComparable(type, new Set())),
-          boolValue(frame.fn.module.registry, !value || value.kind === "nil"),
+        const kind = value && value.type.registry.underlying(value.type).ref.kind;
+        const capacity = inputs[1]!.value === true;
+        if (!value || (kind !== Kind.Waitable && (capacity || kind !== Kind.Map)))
+          fail("expected map length or channel size", instruction.name, "panic");
+        this.outputOne(
+          frame,
+          instruction,
+          intValue(frame.fn.module.registry, BigInt(this.measureLength(value, capacity))),
         );
         return;
       }
-      if (id === "element_implements") {
-        const source = this.dynamicValue(inputs[0]!)?.type;
-        const target = this.dynamicValue(inputs[1]!)?.type;
-        const ok =
-          source &&
-          target &&
-          source.registry.underlying(source).ref.kind === Kind.Pointer &&
-          target.registry.underlying(target).ref.kind === Kind.Pointer &&
-          this.implements(this.elementType(source), this.elementType(target));
-        output(boolValue(frame.fn.module.registry, !!ok));
+      case ReflectOp.map_lookup:
+      case ReflectOp.map_entry_ids:
+      case ReflectOp.map_read_entry: {
+        const object = this.dynamicValue(inputs[0]!);
+        if (!object || object.type.registry.underlying(object.type).ref.kind !== Kind.Map)
+          fail("expected map", instruction.name, "panic");
+        const map = object.kind === "map" ? (object.value as TypedMap) : undefined;
+        const registry = frame.fn.module.registry;
+        if (code === ReflectOp.map_entry_ids) {
+          const type = this.outputType(frame, instruction.operands.outputs[0]!);
+          const ids = map?.snapshot() ?? [];
+          const element = this.elementType(type);
+          const items: Value[] = [];
+          for (let i = 0; i < ids.length; i += 2)
+            items.push({
+              type: element,
+              kind: "uint",
+              value: (BigInt(ids[i + 1]!) << 32n) | BigInt(ids[i]!),
+            });
+          this.outputOne(frame, instruction, this.sliceFromValues(type, items));
+        } else if (code === ReflectOp.map_lookup) {
+          const key = this.dynamicValue(inputs[1]!) ?? inputs[1]!;
+          const underlying = object.type.registry.underlying(object.type);
+          const keyType =
+            underlying.dynamic?.key ??
+            underlying.registry.runtime(underlying.registry.node(underlying)!.key!);
+          const [item, found] = this.loadIndex(object, this.coerce(key, keyType));
+          this.outputTwo(
+            frame,
+            instruction,
+            this.coerce(item, inputs[0]!.type),
+            boolValue(registry, found),
+          );
+        } else {
+          const id = inputs[1]!.value as bigint;
+          const entry = map?.entry(Number(id & 0xffffffffn), Number(id >> 32n));
+          const box = (value: Value | undefined) =>
+            value ? this.coerce(value, inputs[0]!.type) : nilValue(inputs[0]!.type);
+          this.outputs(frame, instruction.operands.outputs, [
+            box(entry?.key),
+            box(entry?.value),
+            boolValue(registry, !!entry),
+          ]);
+        }
         return;
       }
-      if (id === "store_assignable") {
-        const target = this.dynamicValue(inputs[0]!);
-        const source = this.dynamicValue(inputs[1]!);
-        let assigned = false;
-        if (target?.kind === "pointer") {
-          const element = this.elementType(target.type);
-          if (source ? this.assignableType(source.type, element) : isNilAssignable(element)) {
-            assign(target.value as Address, source ? this.coerce(source, element) : zero(element));
-            assigned = true;
+    }
+    try {
+      switch (code) {
+        case ReflectOp.inspect_describe: {
+          const value = this.dynamicValue(inputs[0]!);
+          let type = value?.type;
+          if (inputs[1]!.value) {
+            type =
+              type && type.registry.underlying(type).ref.kind === Kind.Pointer
+                ? this.elementType(type)
+                : undefined;
           }
+          output(
+            {
+              type: this.outputType(frame, instruction.operands.outputs[0]!),
+              kind: "uint",
+              value: BigInt(type ? reflectKind(type) : 0),
+            },
+            boolValue(frame.fn.module.registry, !!type && this.typeComparable(type, new Set())),
+            boolValue(frame.fn.module.registry, !value || value.kind === "nil"),
+          );
+          return;
         }
-        output(boolValue(frame.fn.module.registry, assigned));
-        return;
-      }
-      if (id === "dynamic_type") {
-        const dynamic = this.dynamicValue(inputs[0]!);
-        output(
-          dynamic
-            ? this.reflectType(
-                frame,
-                this.outputType(frame, instruction.operands.outputs[0]!),
-                dynamic.type,
-              )
-            : zero(this.outputType(frame, instruction.operands.outputs[0]!)),
-        );
-        return;
-      }
-      if (id === "dynamic_value") {
-        const dynamic = this.dynamicValue(inputs[0]!);
-        output(
-          this.reflectValue(
-            frame,
-            this.outputType(frame, instruction.operands.outputs[0]!),
-            dynamic ? this.ownedView(dynamic) : this.invalidView(),
-          ),
-        );
-        return;
-      }
-      if (id === "reference_equal") {
-        const leftInput = inputs[0];
-        const rightInput = inputs[1];
-        if (!leftInput || !rightInput) fail("reflect: missing comparison input", id, "reflect");
-        const left = this.reflectedView(leftInput);
-        const right = this.reflectedView(rightInput);
-        output(
-          boolValue(frame.fn.module.registry, this.sameReference(left.current, right.current)),
-        );
-        return;
-      }
-      if (id === "load_type_child") {
-        const type = this.reflectedType(inputs[0]!);
-        const parent = type.registry.underlying(type);
-        const node = parent.registry.node(parent);
-        const edge = asIndex(inputs[1]!);
-        const index = asIndex(inputs[2]!);
-        let child: RuntimeType | undefined;
-        switch (edge) {
-          case 0:
-            child = parent.registry.element(parent);
-            break;
-          case 1:
-            child =
-              parent.dynamic?.key ?? (node?.key ? parent.registry.runtime(node.key) : undefined);
-            break;
-          case 4:
-            child = this.typeFields(parent)[index]?.type;
-            break;
-          case 2:
-            child = this.typeSignature(parent)?.params[index];
-            break;
-          case 3:
-            child = this.typeSignature(parent)?.results[index];
-            break;
+        case ReflectOp.inspect_element_implements: {
+          const source = this.dynamicValue(inputs[0]!)?.type;
+          const target = this.dynamicValue(inputs[1]!)?.type;
+          const ok =
+            source &&
+            target &&
+            source.registry.underlying(source).ref.kind === Kind.Pointer &&
+            target.registry.underlying(target).ref.kind === Kind.Pointer &&
+            this.implements(this.elementType(source), this.elementType(target));
+          output(boolValue(frame.fn.module.registry, !!ok));
+          return;
         }
-        if (!child) fail("reflect: invalid type child", id, "reflect");
-        output(
-          this.reflectType(
-            frame,
-            this.outputType(frame, instruction.operands.outputs[0]!),
-            child,
-            this.reflectedOwner(inputs[0]!),
-          ),
-        );
-        return;
-      }
-      if (id === "type_assignable_to" || id === "type_convertible_to" || id === "type_implements") {
-        const source = this.reflectedType(inputs[0]!);
-        const target = this.reflectedType(inputs[1]!);
-        const answer =
-          id === "type_implements"
-            ? this.implements(source, target)
-            : id === "type_assignable_to"
-              ? this.assignableType(source, target)
-              : this.reflectConvertible(source, target);
-        output(boolValue(frame.fn.module.registry, answer));
-        return;
-      }
-      if (
-        [
-          "type_pointer_to",
-          "type_slice_of",
-          "type_array_of",
-          "type_map_of",
-          "type_chan_of",
-          "type_func_of",
-          "type_struct_of",
-        ].includes(id)
-      ) {
-        success(this.reflectConstructType(frame, instruction, id, inputs));
-        return;
-      }
-      if (id === "load_method_record") {
-        success(
-          this.reflectMethod(
-            frame,
-            this.outputType(frame, instruction.operands.outputs[0]!),
-            this.reflectedType(inputs[0]!),
-            asIndex(inputs[1]!),
-            this.reflectedOwner(inputs[0]!),
-          ),
-        );
-        return;
-      }
-      if (
-        id === "type_zero" ||
-        id === "type_new" ||
-        id === "type_make_slice" ||
-        id === "type_make_map" ||
-        id === "type_make_chan"
-      ) {
-        const type = this.reflectedType(inputs[0]!);
-        let value: Value;
-        if (id === "type_new") {
-          const root = this.managedCell(zero(type));
-          value = {
-            type: this.dynamicType(type.registry, { kind: Kind.Pointer, elem: type }),
-            kind: "pointer",
-            value: { root, path: [] } satisfies Address,
-          };
-        } else if (id === "type_make_slice") {
-          if (asIndex(inputs[1]!) > asIndex(inputs[2]!))
-            fail("reflect.MakeSlice: length exceeds capacity", id, "reflect");
-          value = this.makeSlice(type, true, inputs.slice(1));
-        } else if (id === "type_make_map") {
-          const map = this.createMap(type);
-          value = { type, kind: "map", value: map };
-        } else if (id === "type_make_chan") {
-          const channel = this.createChannel(type, asIndex(inputs[1]!));
-          value = {
-            type,
-            kind: "channel",
-            value: channel,
-          };
-        } else value = zero(type);
-        const view: ReflectedView =
-          id === "type_make_slice" || id === "type_make_map"
-            ? {
-                target: { root: this.managedCell(value), path: [] },
-                current: value,
-                addressable: true,
-                settable: true,
-                interfaceable: true,
-                embeddedReadOnly: false,
-              }
-            : this.ownedView(value);
-        success(
-          this.reflectValue(frame, this.outputType(frame, instruction.operands.outputs[0]!), view),
-        );
-        return;
-      }
-      if (id === "load_location") {
-        success(
-          this.reflectValue(
-            frame,
-            this.outputType(frame, instruction.operands.outputs[0]!),
-            this.reflectedView(inputs[0]!),
-          ),
-        );
-        return;
-      }
-      if (id === "dynamic_equal") {
-        const left = this.reflectedView(inputs[0]!).current;
-        const right = this.reflectedView(inputs[1]!).current;
-        success(
-          boolValue(
-            frame.fn.module.registry,
-            !left || !right ? left === right : guestEqual(left, right),
-          ),
-        );
-        return;
-      }
-      if (
-        id === "dynamic_elem" ||
-        id === "dynamic_addr" ||
-        id === "dynamic_index" ||
-        id === "dynamic_field_by_index" ||
-        id === "dynamic_slice" ||
-        id === "dynamic_slice3"
-      ) {
-        const view = this.reflectViewOperation(id, inputs);
-        success(
-          this.reflectValue(frame, this.outputType(frame, instruction.operands.outputs[0]!), view),
-        );
-        return;
-      }
-      if (id === "dynamic_convert") {
-        const view = this.reflectedView(inputs[0]!);
-        if (!view.current) fail("reflect: Convert of invalid Value", id, "reflect");
-        success(
-          this.reflectValue(
-            frame,
-            this.outputType(frame, instruction.operands.outputs[0]!),
-            this.ownedView(this.convertValue(view.current, this.reflectedType(inputs[1]!))),
-          ),
-        );
-        return;
-      }
-      if (id === "dynamic_set") {
-        const target = this.reflectedView(inputs[0]!);
-        const source = this.reflectedView(inputs[1]!).current;
-        if (!target.settable || !target.target || !source)
-          fail("reflect: value is not settable", id, "reflect");
-        assign(target.target, this.coerce(source, dereference(target.target).type));
-        success();
-        return;
-      }
-      if (id === "dynamic_append" || id === "dynamic_append_slice") {
-        const target = this.reflectedView(inputs[0]!).current;
-        if (!target) fail("reflect: append of invalid Value", id, "reflect");
-        const element = this.elementType(target.type);
-        if (id === "dynamic_append_slice") {
-          const source = this.reflectedView(inputs[1]!).current;
-          if (
-            !source ||
-            source.type.registry.underlying(source.type).ref.kind !== Kind.Slice ||
-            !element.registry.identical(element, this.elementType(source.type))
-          )
-            fail("reflect: AppendSlice requires matching slice element types", id, "reflect");
-        }
-        const values =
-          id === "dynamic_append"
-            ? this.sliceValues(inputs[1]!).map(
-                (item) =>
-                  this.reflectedView(item).current ??
-                  fail("reflect: invalid append value", id, "reflect"),
-              )
-            : this.sliceValues(
-                this.reflectedView(inputs[1]!).current ??
-                  fail("reflect: invalid append slice", id, "reflect"),
+        case ReflectOp.inspect_assign: {
+          const target = this.dynamicValue(inputs[0]!);
+          const source = this.dynamicValue(inputs[1]!);
+          let assigned = false;
+          if (target?.kind === "pointer") {
+            const element = this.elementType(target.type);
+            if (source ? this.assignableType(source.type, element) : isNilAssignable(element)) {
+              assign(
+                target.value as Address,
+                source ? this.coerce(source, element) : zero(element),
               );
-        for (let index = 0; index < values.length; index++) {
-          const value = values[index]!;
-          if (
-            value.type.ref.kind === Kind.Named &&
-            element.ref.kind === Kind.Named &&
-            !element.registry.identical(element, value.type)
-          )
-            fail("reflect: append value is not assignable", id, "reflect");
-          values[index] = this.coerce(value, element);
+              assigned = true;
+            }
+          }
+          output(boolValue(frame.fn.module.registry, assigned));
+          return;
         }
-        const appended = this.append(false, [target, ...values]);
-        success(
-          this.reflectValue(
-            frame,
-            this.outputType(frame, instruction.operands.outputs[0]!),
-            this.ownedView(appended),
-          ),
-        );
-        return;
-      }
-      if (id === "dynamic_copy") {
-        const destination = this.reflectedView(inputs[0]!).current;
-        const source = this.reflectedView(inputs[1]!).current;
-        if (!destination || !source) fail("reflect: Copy of invalid Value", id, "reflect");
-        const element = this.elementType(destination.type);
-        const sourceType = source.type.registry.underlying(source.type);
-        const validSource =
-          sourceType.ref.kind === Kind.Primitive &&
-          sourceType.ref.primitive === PrimitiveKind.PrimitiveString
-            ? element.ref.kind === Kind.Primitive &&
-              element.ref.primitive === PrimitiveKind.PrimitiveUint8
-            : sourceType.ref.kind === Kind.Slice &&
-              element.registry.identical(element, this.elementType(source.type));
-        if (!validSource) fail("reflect: Copy requires matching element types", id, "reflect");
-        success(intValue(frame.fn.module.registry, BigInt(this.copy(destination, source))));
-        return;
-      }
-      if (id === "dynamic_set_len" || id === "dynamic_set_cap" || id === "dynamic_grow") {
-        this.reflectResize(id, this.reflectedView(inputs[0]!), asIndex(inputs[1]!));
-        success();
-        return;
-      }
-      if (id === "dynamic_set_map_index") {
-        const map = this.reflectedView(inputs[0]!).current;
-        const key = this.reflectedView(inputs[1]!).current;
-        const element = this.reflectedView(inputs[2]!);
-        if (!map || !key || map.kind !== "map")
-          fail("reflect: SetMapIndex of non-map Value", id, "reflect");
-        if (!element.current) this.deleteMap(map, key);
-        else this.storeIndex(map, key, element.current);
-        success();
-        return;
-      }
-      if (id === "bind_method") {
-        const receiver = this.reflectedView(inputs[0]!).current;
-        const methodValue = inputs[1]!;
-        if (!receiver || methodValue.kind !== "struct")
-          fail("reflect: invalid Method", id, "reflect");
-        const callableValue = fieldValue(methodValue, "Func");
-        const callableView = callableValue ? this.reflectedView(callableValue).current : undefined;
-        const signature = fieldValue(methodValue, "Type");
-        if (!callableView || callableView.kind !== "function" || !signature)
-          fail("reflect: invalid Method", id, "reflect");
-        const method = {
-          function: callableView.value as FunctionValue,
-          type: this.reflectedType(signature),
-        };
-        let boundType = method.type;
-        if (method.type.dynamic) {
-          const dynamic: DynamicType = { ...method.type.dynamic };
-          if (method.type.dynamic.params) dynamic.params = method.type.dynamic.params.slice(1);
-          else delete dynamic.params;
-          boundType = this.dynamicType(method.type.registry, dynamic);
+        case ReflectOp.type_of: {
+          const dynamic = this.dynamicValue(inputs[0]!);
+          output(
+            dynamic
+              ? this.reflectType(
+                  frame,
+                  this.outputType(frame, instruction.operands.outputs[0]!),
+                  dynamic.type,
+                )
+              : zero(this.outputType(frame, instruction.operands.outputs[0]!)),
+          );
+          return;
         }
-        const callable: Value = {
-          type: boundType,
-          kind: "method",
-          value: { ...method.function, receiver: cloneValue(receiver) } satisfies FunctionValue,
-        };
-        success(
-          this.reflectValue(
-            frame,
-            this.outputType(frame, instruction.operands.outputs[0]!),
-            this.ownedView(callable),
-          ),
-        );
-        return;
-      }
-      if (id === "adapt_function") {
-        const type = this.reflectedType(inputs[0]!);
-        const callback = valueFromInterface(inputs[1]!);
-        if (callback.kind !== "function")
-          fail("reflect.MakeFunc: callback is not callable", id, "reflect");
-        const callable: Value = {
-          type,
-          kind: "dynamicFunction",
-          value: { callback: callback.value as FunctionValue },
-        };
-        success(
-          this.reflectValue(
-            frame,
-            this.outputType(frame, instruction.operands.outputs[0]!),
-            this.ownedView(callable),
-          ),
-        );
-        return;
-      }
-      if (id === "dynamic_try_recv" || id === "dynamic_recv") {
-        const channel = this.reflectedView(inputs[0]!).current;
-        if (!channel) fail("reflect: receive on invalid Value", id, "reflect");
-        const received = this.tryReceive(channel);
-        if (received) {
+        case ReflectOp.value_of: {
+          const dynamic = this.dynamicValue(inputs[0]!);
           output(
             this.reflectValue(
               frame,
               this.outputType(frame, instruction.operands.outputs[0]!),
-              this.ownedView(received[0]),
+              dynamic ? this.ownedView(dynamic) : this.invalidView(),
             ),
-            boolValue(frame.fn.module.registry, received[1]),
-            stringValue(frame.fn.module.registry, new Uint8Array()),
-            boolValue(frame.fn.module.registry, true),
           );
-        } else if (id === "dynamic_try_recv") {
+          return;
+        }
+        case ReflectOp.same_reference: {
+          const leftInput = inputs[0];
+          const rightInput = inputs[1];
+          if (!leftInput || !rightInput) fail("reflect: missing comparison input", name, "reflect");
+          const left = this.reflectedView(leftInput);
+          const right = this.reflectedView(rightInput);
           output(
-            zero(this.outputType(frame, instruction.operands.outputs[0]!)),
-            boolValue(frame.fn.module.registry, false),
-            stringValue(frame.fn.module.registry, new Uint8Array()),
-            boolValue(frame.fn.module.registry, true),
+            boolValue(frame.fn.module.registry, this.sameReference(left.current, right.current)),
           );
-        } else {
-          const raw = this.channel(channel);
-          raw.receivers.push(task.id);
-          this.block(task, {
-            kind: "receive",
-            channel: raw,
-            outputs: instruction.operands.outputs,
-            receiveOK: true,
-            reflected: true,
-          });
+          return;
         }
-        return;
-      }
-      if (id === "dynamic_try_send" || id === "dynamic_send") {
-        const channel = this.reflectedView(inputs[0]!).current;
-        const value = this.reflectedView(inputs[1]!).current;
-        if (!channel || !value) fail("reflect: send of invalid Value", id, "reflect");
-        if (id === "dynamic_try_send") {
-          const sent = this.trySend(channel, value);
-          success(boolValue(frame.fn.module.registry, sent));
-        } else {
-          success();
-          this.send(task, channel, value);
-        }
-        return;
-      }
-      if (id === "dynamic_close") {
-        const channel = this.reflectedView(inputs[0]!).current;
-        if (!channel) fail("reflect: close of invalid Value", id, "reflect");
-        this.closeChannel(channel);
-        success();
-        return;
-      }
-      if (id === "select_dynamic") {
-        const cases = this.sliceValues(inputs[0]!).map((value, index): ReflectedSelectCase => {
-          if (value.kind !== "struct") fail("reflect.Select: invalid case", id, "reflect");
-          const direction = asIndex(fieldValue(value, "Dir"));
-          if (direction === 3) return { index, receive: false, default: true };
-          if (direction !== 1 && direction !== 2)
-            fail("reflect.Select: invalid direction", id, "reflect");
-          const channel = this.reflectedView(fieldValue(value, "Chan")).current;
-          const selected: ReflectedSelectCase = {
-            index,
-            receive: direction === 2,
-            default: false,
-          };
-          if (channel) selected.channel = this.managedCell(channel);
-          if (direction === 1) {
-            const send = this.reflectedView(fieldValue(value, "Send")).current;
-            if (send) selected.send = this.managedCell(send);
+        case ReflectOp.type_child: {
+          const type = this.reflectedType(inputs[0]!);
+          const parent = type.registry.underlying(type);
+          const node = parent.registry.node(parent);
+          const edge = asIndex(inputs[1]!);
+          const index = asIndex(inputs[2]!);
+          let child: RuntimeType | undefined;
+          switch (edge) {
+            case 0:
+              child = parent.registry.element(parent);
+              break;
+            case 1:
+              child =
+                parent.dynamic?.key ?? (node?.key ? parent.registry.runtime(node.key) : undefined);
+              break;
+            case 4:
+              child = this.typeFields(parent)[index]?.type;
+              break;
+            case 2:
+              child = this.typeSignature(parent)?.params[index];
+              break;
+            case 3:
+              child = this.typeSignature(parent)?.results[index];
+              break;
           }
-          return selected;
-        });
-        if (!this.completeReflectSelect(frame, instruction.operands.outputs, cases)) {
-          const memory = this.reserveControl(BigInt(STORAGE_COST.control_record)).commit();
-          this.block(task, {
-            kind: "reflectSelect",
-            cases,
-            outputs: instruction.operands.outputs,
-            memory,
-          });
+          if (!child) fail("reflect: invalid type child", name, "reflect");
+          output(
+            this.reflectType(
+              frame,
+              this.outputType(frame, instruction.operands.outputs[0]!),
+              child,
+              this.reflectedOwner(inputs[0]!),
+            ),
+          );
+          return;
         }
-        return;
+        case ReflectOp.assignable_to:
+        case ReflectOp.convertible_to:
+        case ReflectOp.implements: {
+          const source = this.reflectedType(inputs[0]!);
+          const target = this.reflectedType(inputs[1]!);
+          const answer =
+            code === ReflectOp.implements
+              ? this.implements(source, target)
+              : code === ReflectOp.assignable_to
+                ? this.assignableType(source, target)
+                : this.reflectConvertible(source, target);
+          output(boolValue(frame.fn.module.registry, answer));
+          return;
+        }
+        case ReflectOp.pointer_to:
+        case ReflectOp.slice_of:
+        case ReflectOp.array_of:
+        case ReflectOp.map_of:
+        case ReflectOp.chan_of:
+        case ReflectOp.func_of:
+        case ReflectOp.struct_of: {
+          success(this.reflectConstructType(frame, instruction, inputs));
+          return;
+        }
+        case ReflectOp.type_method: {
+          success(
+            this.reflectMethod(
+              frame,
+              this.outputType(frame, instruction.operands.outputs[0]!),
+              this.reflectedType(inputs[0]!),
+              asIndex(inputs[1]!),
+              this.reflectedOwner(inputs[0]!),
+            ),
+          );
+          return;
+        }
+        case ReflectOp.zero:
+        case ReflectOp.new:
+        case ReflectOp.make_slice:
+        case ReflectOp.make_map:
+        case ReflectOp.make_chan: {
+          const type = this.reflectedType(inputs[0]!);
+          let value: Value;
+          if (code === ReflectOp.new) {
+            const root = this.managedCell(zero(type));
+            value = {
+              type: this.dynamicType(type.registry, { kind: Kind.Pointer, elem: type }),
+              kind: "pointer",
+              value: { root, path: [] } satisfies Address,
+            };
+          } else if (code === ReflectOp.make_slice) {
+            if (asIndex(inputs[1]!) > asIndex(inputs[2]!))
+              fail("reflect.MakeSlice: length exceeds capacity", name, "reflect");
+            value = this.makeSlice(type, true, inputs.slice(1));
+          } else if (code === ReflectOp.make_map) {
+            const map = this.createMap(type);
+            value = { type, kind: "map", value: map };
+          } else if (code === ReflectOp.make_chan) {
+            const channel = this.createChannel(type, asIndex(inputs[1]!));
+            value = {
+              type,
+              kind: "channel",
+              value: channel,
+            };
+          } else value = zero(type);
+          const view: ReflectedView =
+            code === ReflectOp.make_slice || code === ReflectOp.make_map
+              ? {
+                  target: { root: this.managedCell(value), path: [] },
+                  current: value,
+                  addressable: true,
+                  settable: true,
+                  interfaceable: true,
+                  embeddedReadOnly: false,
+                }
+              : this.ownedView(value);
+          success(
+            this.reflectValue(
+              frame,
+              this.outputType(frame, instruction.operands.outputs[0]!),
+              view,
+            ),
+          );
+          return;
+        }
+        case ReflectOp.value_current: {
+          success(
+            this.reflectValue(
+              frame,
+              this.outputType(frame, instruction.operands.outputs[0]!),
+              this.reflectedView(inputs[0]!),
+            ),
+          );
+          return;
+        }
+        case ReflectOp.value_equal: {
+          const left = this.reflectedView(inputs[0]!).current;
+          const right = this.reflectedView(inputs[1]!).current;
+          success(
+            boolValue(
+              frame.fn.module.registry,
+              !left || !right ? left === right : guestEqual(left, right),
+            ),
+          );
+          return;
+        }
+        case ReflectOp.value_elem:
+        case ReflectOp.value_addr:
+        case ReflectOp.value_index:
+        case ReflectOp.value_field_by_index:
+        case ReflectOp.value_slice:
+        case ReflectOp.value_slice3: {
+          const view = this.reflectViewOperation(instruction.reflection!, inputs);
+          success(
+            this.reflectValue(
+              frame,
+              this.outputType(frame, instruction.operands.outputs[0]!),
+              view,
+            ),
+          );
+          return;
+        }
+        case ReflectOp.value_convert: {
+          const view = this.reflectedView(inputs[0]!);
+          if (!view.current) fail("reflect: Convert of invalid Value", name, "reflect");
+          success(
+            this.reflectValue(
+              frame,
+              this.outputType(frame, instruction.operands.outputs[0]!),
+              this.ownedView(this.convertValue(view.current, this.reflectedType(inputs[1]!))),
+            ),
+          );
+          return;
+        }
+        case ReflectOp.value_set: {
+          const target = this.reflectedView(inputs[0]!);
+          const source = this.reflectedView(inputs[1]!).current;
+          if (!target.settable || !target.target || !source)
+            fail("reflect: value is not settable", name, "reflect");
+          assign(target.target, this.coerce(source, dereference(target.target).type));
+          success();
+          return;
+        }
+        case ReflectOp.value_append:
+        case ReflectOp.value_append_slice: {
+          const target = this.reflectedView(inputs[0]!).current;
+          if (!target) fail("reflect: append of invalid Value", name, "reflect");
+          const element = this.elementType(target.type);
+          if (code === ReflectOp.value_append_slice) {
+            const source = this.reflectedView(inputs[1]!).current;
+            if (
+              !source ||
+              source.type.registry.underlying(source.type).ref.kind !== Kind.Slice ||
+              !element.registry.identical(element, this.elementType(source.type))
+            )
+              fail("reflect: AppendSlice requires matching slice element types", name, "reflect");
+          }
+          const values =
+            code === ReflectOp.value_append
+              ? this.sliceValues(inputs[1]!).map(
+                  (item) =>
+                    this.reflectedView(item).current ??
+                    fail("reflect: invalid append value", name, "reflect"),
+                )
+              : this.sliceValues(
+                  this.reflectedView(inputs[1]!).current ??
+                    fail("reflect: invalid append slice", name, "reflect"),
+                );
+          for (let index = 0; index < values.length; index++) {
+            const value = values[index]!;
+            if (
+              value.type.ref.kind === Kind.Named &&
+              element.ref.kind === Kind.Named &&
+              !element.registry.identical(element, value.type)
+            )
+              fail("reflect: append value is not assignable", name, "reflect");
+            values[index] = this.coerce(value, element);
+          }
+          const appended = this.append(false, [target, ...values]);
+          success(
+            this.reflectValue(
+              frame,
+              this.outputType(frame, instruction.operands.outputs[0]!),
+              this.ownedView(appended),
+            ),
+          );
+          return;
+        }
+        case ReflectOp.value_copy: {
+          const destination = this.reflectedView(inputs[0]!).current;
+          const source = this.reflectedView(inputs[1]!).current;
+          if (!destination || !source) fail("reflect: Copy of invalid Value", name, "reflect");
+          const element = this.elementType(destination.type);
+          const sourceType = source.type.registry.underlying(source.type);
+          const validSource =
+            sourceType.ref.kind === Kind.Primitive &&
+            sourceType.ref.primitive === PrimitiveKind.PrimitiveString
+              ? element.ref.kind === Kind.Primitive &&
+                element.ref.primitive === PrimitiveKind.PrimitiveUint8
+              : sourceType.ref.kind === Kind.Slice &&
+                element.registry.identical(element, this.elementType(source.type));
+          if (!validSource) fail("reflect: Copy requires matching element types", name, "reflect");
+          success(intValue(frame.fn.module.registry, BigInt(this.copy(destination, source))));
+          return;
+        }
+        case ReflectOp.value_set_len:
+        case ReflectOp.value_set_cap:
+        case ReflectOp.value_grow: {
+          this.reflectResize(
+            instruction.reflection!,
+            this.reflectedView(inputs[0]!),
+            asIndex(inputs[1]!),
+          );
+          success();
+          return;
+        }
+        case ReflectOp.value_set_map_index: {
+          const map = this.reflectedView(inputs[0]!).current;
+          const key = this.reflectedView(inputs[1]!).current;
+          const element = this.reflectedView(inputs[2]!);
+          if (!map || !key || map.kind !== "map")
+            fail("reflect: SetMapIndex of non-map Value", name, "reflect");
+          if (!element.current) this.deleteMap(map, key);
+          else this.storeIndex(map, key, element.current);
+          success();
+          return;
+        }
+        case ReflectOp.value_method: {
+          const receiver = this.reflectedView(inputs[0]!).current;
+          const methodValue = inputs[1]!;
+          if (!receiver || methodValue.kind !== "struct")
+            fail("reflect: invalid Method", name, "reflect");
+          const callableValue = fieldValue(methodValue, "Func");
+          const callableView = callableValue
+            ? this.reflectedView(callableValue).current
+            : undefined;
+          const signature = fieldValue(methodValue, "Type");
+          if (!callableView || callableView.kind !== "function" || !signature)
+            fail("reflect: invalid Method", name, "reflect");
+          const method = {
+            function: callableView.value as FunctionValue,
+            type: this.reflectedType(signature),
+          };
+          let boundType = method.type;
+          if (method.type.dynamic) {
+            const dynamic: DynamicType = { ...method.type.dynamic };
+            if (method.type.dynamic.params) dynamic.params = method.type.dynamic.params.slice(1);
+            else delete dynamic.params;
+            boundType = this.dynamicType(method.type.registry, dynamic);
+          }
+          const callable: Value = {
+            type: boundType,
+            kind: "method",
+            value: { ...method.function, receiver: cloneValue(receiver) } satisfies FunctionValue,
+          };
+          success(
+            this.reflectValue(
+              frame,
+              this.outputType(frame, instruction.operands.outputs[0]!),
+              this.ownedView(callable),
+            ),
+          );
+          return;
+        }
+        case ReflectOp.make_func: {
+          const type = this.reflectedType(inputs[0]!);
+          const callback = valueFromInterface(inputs[1]!);
+          if (callback.kind !== "function")
+            fail("reflect.MakeFunc: callback is not callable", name, "reflect");
+          const callable: Value = {
+            type,
+            kind: "dynamicFunction",
+            value: { callback: callback.value as FunctionValue },
+          };
+          success(
+            this.reflectValue(
+              frame,
+              this.outputType(frame, instruction.operands.outputs[0]!),
+              this.ownedView(callable),
+            ),
+          );
+          return;
+        }
+        case ReflectOp.value_try_recv:
+        case ReflectOp.value_recv: {
+          const channel = this.reflectedView(inputs[0]!).current;
+          if (!channel) fail("reflect: receive on invalid Value", name, "reflect");
+          const received = this.tryReceive(channel);
+          if (received) {
+            output(
+              this.reflectValue(
+                frame,
+                this.outputType(frame, instruction.operands.outputs[0]!),
+                this.ownedView(received[0]),
+              ),
+              boolValue(frame.fn.module.registry, received[1]),
+              stringValue(frame.fn.module.registry, new Uint8Array()),
+              boolValue(frame.fn.module.registry, true),
+            );
+          } else if (code === ReflectOp.value_try_recv) {
+            output(
+              zero(this.outputType(frame, instruction.operands.outputs[0]!)),
+              boolValue(frame.fn.module.registry, false),
+              stringValue(frame.fn.module.registry, new Uint8Array()),
+              boolValue(frame.fn.module.registry, true),
+            );
+          } else {
+            const raw = this.channel(channel);
+            raw.receivers.push(task.id);
+            this.block(task, {
+              kind: "receive",
+              channel: raw,
+              outputs: instruction.operands.outputs,
+              receiveOK: true,
+              reflected: true,
+            });
+          }
+          return;
+        }
+        case ReflectOp.value_try_send:
+        case ReflectOp.value_send: {
+          const channel = this.reflectedView(inputs[0]!).current;
+          const value = this.reflectedView(inputs[1]!).current;
+          if (!channel || !value) fail("reflect: send of invalid Value", name, "reflect");
+          if (code === ReflectOp.value_try_send) {
+            const sent = this.trySend(channel, value);
+            success(boolValue(frame.fn.module.registry, sent));
+          } else {
+            success();
+            this.send(task, channel, value);
+          }
+          return;
+        }
+        case ReflectOp.value_close: {
+          const channel = this.reflectedView(inputs[0]!).current;
+          if (!channel) fail("reflect: close of invalid Value", name, "reflect");
+          this.closeChannel(channel);
+          success();
+          return;
+        }
+        case ReflectOp.select: {
+          const cases = this.sliceValues(inputs[0]!).map((value, index): ReflectedSelectCase => {
+            if (value.kind !== "struct") fail("reflect.Select: invalid case", name, "reflect");
+            const direction = asIndex(fieldValue(value, "Dir"));
+            if (direction === 3) return { index, receive: false, default: true };
+            if (direction !== 1 && direction !== 2)
+              fail("reflect.Select: invalid direction", name, "reflect");
+            const channel = this.reflectedView(fieldValue(value, "Chan")).current;
+            const selected: ReflectedSelectCase = {
+              index,
+              receive: direction === 2,
+              default: false,
+            };
+            if (channel) selected.channel = this.managedCell(channel);
+            if (direction === 1) {
+              const send = this.reflectedView(fieldValue(value, "Send")).current;
+              if (send) selected.send = this.managedCell(send);
+            }
+            return selected;
+          });
+          if (!this.completeReflectSelect(frame, instruction.operands.outputs, cases)) {
+            const memory = this.reserveControl(BigInt(STORAGE_COST.control_record)).commit();
+            this.block(task, {
+              kind: "reflectSelect",
+              cases,
+              outputs: instruction.operands.outputs,
+              memory,
+            });
+          }
+          return;
+        }
+        case ReflectOp.value_call: {
+          this.reflectCall(task, frame, instruction, inputs);
+          return;
+        }
+        default:
+          this.reflectFailure(frame, instruction, `unsupported reflection operation ${name}`);
       }
-      if (id === "call_dynamic") {
-        this.reflectCall(task, frame, instruction, inputs);
-        return;
-      }
-      this.reflectFailure(frame, instruction, `unsupported reflection operation ${id}`);
     } catch (error) {
       if (
         error instanceof VMError &&
@@ -5902,40 +5843,41 @@ export class VirtualMachine {
   private reflectConstructType(
     frame: Frame,
     instruction: PreparedInstruction,
-    id: string,
     inputs: Value[],
   ): Value {
+    const { code, name } = instruction.reflection!;
     const registry = frame.fn.module.registry;
     let type: RuntimeType;
-    if (id === "type_pointer_to" || id === "type_slice_of") {
+    if (code === ReflectOp.pointer_to || code === ReflectOp.slice_of) {
       type = this.dynamicType(registry, {
-        kind: id === "type_pointer_to" ? Kind.Pointer : Kind.Slice,
+        kind: code === ReflectOp.pointer_to ? Kind.Pointer : Kind.Slice,
         elem: this.reflectedType(inputs[0]!),
       });
-    } else if (id === "type_array_of") {
+    } else if (code === ReflectOp.array_of) {
       type = this.dynamicType(registry, {
         kind: Kind.Array,
         length: asIndex(inputs[0]!),
         elem: this.reflectedType(inputs[1]!),
       });
-    } else if (id === "type_map_of") {
+    } else if (code === ReflectOp.map_of) {
       const key = this.reflectedType(inputs[0]!);
       if (!this.typeComparable(key, new Set()))
-        fail("reflect.MapOf: invalid key type", id, "reflect");
+        fail("reflect.MapOf: invalid key type", name, "reflect");
       type = this.dynamicType(registry, {
         kind: Kind.Map,
         key,
         elem: this.reflectedType(inputs[1]!),
       });
-    } else if (id === "type_chan_of") {
+    } else if (code === ReflectOp.chan_of) {
       const direction = asIndex(inputs[0]!);
-      if (direction < 1 || direction > 3) fail("reflect.ChanOf: invalid direction", id, "reflect");
+      if (direction < 1 || direction > 3)
+        fail("reflect.ChanOf: invalid direction", name, "reflect");
       type = this.dynamicType(registry, {
         kind: Kind.Waitable,
         direction: direction === 3 ? 1 : direction === 1 ? 2 : 3,
         elem: this.reflectedType(inputs[1]!),
       });
-    } else if (id === "type_func_of") {
+    } else if (code === ReflectOp.func_of) {
       type = this.dynamicType(registry, {
         kind: Kind.Function,
         params: this.sliceValues(inputs[0]!).map((value) => this.reflectedType(value)),
@@ -5944,11 +5886,11 @@ export class VirtualMachine {
       });
     } else {
       const fields = this.sliceValues(inputs[0]!).map((field) => {
-        if (field.kind !== "struct") fail("reflect.StructOf: invalid field", id, "reflect");
+        if (field.kind !== "struct") fail("reflect.StructOf: invalid field", name, "reflect");
         return {
-          name: textDecoder.decode(expectBytes(fieldValue(field, "Name"), id)),
+          name: textDecoder.decode(expectBytes(fieldValue(field, "Name"), name)),
           type: this.reflectedType(fieldValue(field, "Type")),
-          tag: textDecoder.decode(expectBytes(fieldValue(field, "Tag"), id)),
+          tag: textDecoder.decode(expectBytes(fieldValue(field, "Tag"), name)),
           embedded: Boolean(fieldValue(field, "Anonymous").value),
         };
       });
@@ -6010,10 +5952,13 @@ export class VirtualMachine {
     return value;
   }
 
-  private reflectViewOperation(id: string, inputs: Value[]): ReflectedView {
+  private reflectViewOperation(
+    { code, name }: NonNullable<PreparedInstruction["reflection"]>,
+    inputs: Value[],
+  ): ReflectedView {
     let view = this.reflectedView(inputs[0]!);
-    if (!view.current) fail("reflect: operation on invalid Value", id, "reflect");
-    if (id === "dynamic_elem") {
+    if (!view.current) fail("reflect: operation on invalid Value", name, "reflect");
+    if (code === ReflectOp.value_elem) {
       if (view.current.kind === "pointer") {
         const target = view.current.value as Address;
         return {
@@ -6027,11 +5972,11 @@ export class VirtualMachine {
       }
       if (view.current.kind === "interface")
         return this.ownedView(valueFromInterface(view.current));
-      fail("reflect: Elem of unsupported Value", id, "reflect");
+      fail("reflect: Elem of unsupported Value", name, "reflect");
     }
-    if (id === "dynamic_addr") {
+    if (code === ReflectOp.value_addr) {
       if (!view.addressable || !view.target)
-        fail("reflect: Addr of unaddressable Value", id, "reflect");
+        fail("reflect: Addr of unaddressable Value", name, "reflect");
       return this.ownedView({
         type: this.dynamicType(view.current.type.registry, {
           kind: Kind.Pointer,
@@ -6041,7 +5986,7 @@ export class VirtualMachine {
         value: view.target,
       });
     }
-    if (id === "dynamic_index") {
+    if (code === ReflectOp.value_index) {
       const index = asIndex(inputs[1]!);
       const current = indexValue(view.current, index);
       let target: Address | undefined;
@@ -6062,13 +6007,13 @@ export class VirtualMachine {
       if (target) result.target = target;
       return result;
     }
-    if (id === "dynamic_field_by_index") {
+    if (code === ReflectOp.value_field_by_index) {
       let accessible = view.interfaceable || view.embeddedReadOnly;
       for (const item of this.sliceValues(inputs[1]!)) {
         const index = asIndex(item);
         const field = this.typeFields(view.current.type)[index];
         if (!field || view.current.kind !== "struct")
-          fail("reflect: Field index out of range", id, "reflect");
+          fail("reflect: Field index out of range", name, "reflect");
         view.current = fieldValue(view.current, field.name);
         view.declaredType = field.type;
         if (view.target)
@@ -6084,15 +6029,15 @@ export class VirtualMachine {
     }
     const low = asIndex(inputs[1]!);
     const high = asIndex(inputs[2]!);
-    const max = id === "dynamic_slice3" ? asIndex(inputs[3]!) : undefined;
+    const max = code === ReflectOp.value_slice3 ? asIndex(inputs[3]!) : undefined;
     const current = view.current;
     if (current.kind !== "slice" && current.kind !== "array" && current.kind !== "string")
-      fail("reflect: Slice of unsupported Value", id, "reflect");
+      fail("reflect: Slice of unsupported Value", name, "reflect");
     if (current.kind === "slice") {
       const source = current.value as SliceValue;
       const limit = max ?? source.capacity;
       if (low > high || high > limit || limit > source.capacity)
-        fail("reflect: slice bounds out of range", id, "reflect");
+        fail("reflect: slice bounds out of range", name, "reflect");
       return this.ownedView({
         ...current,
         value: { ...source, start: source.start + low, length: high - low, capacity: limit - low },
@@ -6101,13 +6046,13 @@ export class VirtualMachine {
     if (current.kind === "string") {
       const bytes = current.value as Uint8Array;
       if (max !== undefined || low > high || high > bytes.length)
-        fail("reflect: slice bounds out of range", id, "reflect");
+        fail("reflect: slice bounds out of range", name, "reflect");
       return this.ownedView({ ...current, value: bytes.slice(low, high) });
     }
     const length = packedLength(current) ?? (current.value as Value[]).length;
     const limit = max ?? length;
     if (low > high || high > limit || limit > length)
-      fail("reflect: slice bounds out of range", id, "reflect");
+      fail("reflect: slice bounds out of range", name, "reflect");
     const sliceType = this.dynamicType(current.type.registry, {
       kind: Kind.Slice,
       elem: this.elementType(current.type),
@@ -6125,16 +6070,20 @@ export class VirtualMachine {
     });
   }
 
-  private reflectResize(id: string, view: ReflectedView, amount: number): void {
+  private reflectResize(
+    { code, name }: NonNullable<PreparedInstruction["reflection"]>,
+    view: ReflectedView,
+    amount: number,
+  ): void {
     if (!view.settable || !view.target)
-      fail("reflect: slice header is not settable", id, "reflect");
+      fail("reflect: slice header is not settable", name, "reflect");
     const value = view.current;
     if (!value || value.type.registry.underlying(value.type).ref.kind !== Kind.Slice)
-      fail("reflect: operation on non-slice Value", id, "reflect");
+      fail("reflect: operation on non-slice Value", name, "reflect");
     const slice = value.kind === "slice" ? (value.value as SliceValue) : undefined;
     const length = slice?.length ?? 0;
     const capacity = slice?.capacity ?? 0;
-    if (id === "dynamic_grow") {
+    if (code === ReflectOp.value_grow) {
       if (amount <= capacity - length) return;
       const registry = value.type.registry;
       const grown = this.makeSlice(value.type, true, [
@@ -6145,9 +6094,9 @@ export class VirtualMachine {
       assign(view.target, grown);
       return;
     }
-    const setLength = id === "dynamic_set_len";
+    const setLength = code === ReflectOp.value_set_len;
     if (amount > capacity || (!setLength && amount < length))
-      fail("reflect: slice bounds out of range", id, "reflect");
+      fail("reflect: slice bounds out of range", name, "reflect");
     if (slice)
       assign(view.target, {
         ...value,
@@ -6598,7 +6547,11 @@ export class VirtualMachine {
 
     if (this.generation >= Number.MAX_SAFE_INTEGER)
       throw new VMError("revision generation exhausted", "revision_limit", "patch");
-    const revision: Revision = { generation: this.generation + 1, program };
+    const revision: Revision = {
+      generation: this.generation + 1,
+      program,
+      queries: program.bindOperations(this.options.load?.supportedExtensions),
+    };
     // Preserve global cells whose identity and layout match. New code binds to
     // these cells while active frames keep their old revision.
     for (const module of program.moduleValues()) {
@@ -6632,14 +6585,15 @@ export class VirtualMachine {
       (item) => item.state === "runnable" || item.state === "blocked",
     );
     if (!task) return [];
-    return [...task.frames].reverse().map((frame, depth) => {
-      const pc = this.paused ? frame.pc : Math.max(0, frame.pc - 1);
-      const info =
-        frame.revision.program.hash === this.symbolProgramHash
-          ? this.debugFunctions.get(`${frame.fn.module.path}\0${frame.fn.id}`)
-          : undefined;
+    return this.debugStack(task);
+  }
+
+  private debugStack(task: Task): PublicFrame[] {
+    return [...task.frames].reverse().flatMap((frame, depth) => {
+      const pc = depth === 0 ? frame.pc : Math.max(0, frame.pc - 1);
+      const info = frame.revision.debugFunctions?.get(`${frame.fn.module.path}\0${frame.fn.id}`);
       const lastWirePC = frame.fn.executableToWirePC[frame.fn.executableToWirePC.length - 1] ?? 0;
-      return {
+      const physical: PublicFrame = {
         reference: { epoch: this.epoch, task: BigInt(task.id), depth: BigInt(depth) },
         generation: BigInt(frame.revision.generation),
         scope: BigInt(task.scope),
@@ -6653,6 +6607,22 @@ export class VirtualMachine {
           column: BigInt(location.column),
         })),
       };
+      const frames: PublicFrame[] = [];
+      for (let site = info?.inline.get(pc) ?? 0; site; ) {
+        const note = info!.sites[site - 1]!;
+        frames.push({
+          ...physical,
+          module: note.module,
+          function: note.function,
+          reference: { ...physical.reference, inline: site },
+        });
+        physical.locations = [
+          { file: note.call.file, line: BigInt(note.call.line), column: BigInt(note.call.column) },
+        ];
+        site = note.parent;
+      }
+      frames.push(physical);
+      return frames;
     });
   }
 
@@ -6662,21 +6632,32 @@ export class VirtualMachine {
     const task = this.tasks.get(Number(reference.task));
     const frame = task?.frames[task.frames.length - 1 - Number(reference.depth)];
     if (!frame) throw new VMError("frame is unavailable", "stale", "debug");
-    const symbols =
-      frame.revision.program.hash === this.symbolProgramHash
-        ? this.debugFunctions.get(`${frame.fn.module.path}\0${frame.fn.id}`)
-        : undefined;
-    const names = [...frame.fn.localIndexes.keys()].map(
-      (name) => symbols?.localNames.get(name) ?? name,
-    );
-    return {
-      ...snapshot(
-        frame.locals.map((local, index) =>
-          cloneValue(localValue(local ?? frame.localBank.read(index)!)),
-        ),
-      ),
-      names,
-    };
+    const symbols = frame.revision.debugFunctions?.get(`${frame.fn.module.path}\0${frame.fn.id}`);
+    const prefix = reference.inline
+      ? symbols?.sites[reference.inline - 1]?.local_prefix
+      : undefined;
+    if (reference.inline && !prefix)
+      throw new VMError("inline frame unavailable", "stale", "debug");
+    const pc = reference.depth === 0n ? frame.pc : Math.max(0, frame.pc - 1);
+    const names: string[] = [];
+    const values: Value[] = [];
+    for (const [id, index] of frame.fn.localIndexes) {
+      const symbol = symbols?.locals.get(id);
+      if ((prefix ? !id.startsWith(prefix) : id.startsWith(".inline.")) || symbol?.generated)
+        continue;
+      if (
+        symbol?.scope &&
+        !symbols?.scopes.get(symbol.scope)?.some((r) => r.start <= pc && pc < r.end)
+      )
+        continue;
+      names.push(symbol?.name ?? id);
+      values.push(
+        symbol?.optimized
+          ? stringValue(frame.fn.module.registry, textEncoder.encode("<optimized out>"))
+          : cloneValue(localValue(frame.locals[index] ?? frame.localBank.read(index)!)),
+      );
+    }
+    return { ...snapshot(values), names };
   }
 
   breakpoints(module: string, file: string, lines: (number | bigint)[]): bigint[] {
@@ -6684,10 +6665,11 @@ export class VirtualMachine {
     for (const key of [...this.debugBreakpoints])
       if (key.startsWith(prefix)) this.debugBreakpoints.delete(key);
     const available = new Set<number>();
-    for (const [key, fn] of this.debugFunctions) {
-      if (!key.startsWith(`${module}\0`)) continue;
+    for (const [key, fn] of this.revision.debugFunctions ?? []) {
       for (const locations of fn.locations.values())
-        for (const location of locations) if (location.file === file) available.add(location.line);
+        for (const location of locations)
+          if ((location.module ?? key.split("\0")[0]) === module && location.file === file)
+            available.add(location.line);
     }
     const actual: bigint[] = [];
     for (const requested of lines) {
@@ -6770,32 +6752,25 @@ export class VirtualMachine {
       const taskID = Number(arguments_.threadId);
       const task = this.tasks.get(taskID);
       if (!task) throw new VMError("unknown thread", "invalid_request", "debug.thread");
-      const all = [...task.frames].reverse();
+      const all = this.debugStack(task);
       const start = Math.max(0, Number(arguments_.startFrame ?? 0));
       const levels = Math.min(1000, Math.max(1, Number(arguments_.levels ?? 100)));
-      const frames = all.slice(start, start + levels).map((frame, offset) => {
-        const depth = start + offset;
-        const reference = { epoch: this.epoch, task: BigInt(task.id), depth: BigInt(depth) };
+      const frames = all.slice(start, start + levels).map((frame) => {
         const handle = this.nextDebugHandle++;
-        this.debugFrames.set(handle, reference);
-        const pc = frame.pc;
-        const info =
-          frame.revision.program.hash === this.symbolProgramHash
-            ? this.debugFunctions.get(`${frame.fn.module.path}\0${frame.fn.id}`)
-            : undefined;
-        const location = info?.locations.get(pc)?.[0];
+        this.debugFrames.set(handle, frame.reference);
+        const location = frame.locations[0];
         const source = location
           ? ([...this.debugSources.entries()].find(
               ([, candidate]) =>
-                candidate.module === frame.fn.module.path && candidate.path === location.file,
+                candidate.module === frame.module && candidate.path === location.file,
             )?.[0] ?? location.file)
           : "";
         return {
           id: handle,
-          name: info?.name ?? frame.fn.id,
+          name: frame.function,
           source: { path: source },
-          line: location?.line ?? 1,
-          column: location?.column ?? 1,
+          line: Number(location?.line ?? 1),
+          column: Number(location?.column ?? 1),
         };
       });
       return { stackFrames: frames, totalFrames: all.length };
@@ -6834,7 +6809,14 @@ export class VirtualMachine {
       this.epoch++;
       this.debugFrames.clear();
       this.debugVariables.clear();
+      this.debugStepDepth =
+        command === "next"
+          ? this.debugStack(task).length
+          : command === "stepOut"
+            ? this.debugStack(task).length - 1
+            : Infinity;
       this.debugStepTask = command === "continue" ? undefined : task.id;
+      this.debugStepInstruction = arguments_.granularity === "instruction";
       return { allThreadsContinued: true };
     }
     throw new VMError("unsupported DAP request", "invalid_request", "debug.command");
@@ -6943,6 +6925,9 @@ function loadOptions(options: VMOptions): LoadOptions {
   return {
     maxImageBytes: options.load?.maxImageBytes ?? DEFAULT_MAX_IMAGE_BYTES,
     maxArtifactBytes: options.load?.maxArtifactBytes ?? 64 * 1024 * 1024,
+    ...(options.load?.supportedExtensions && {
+      supportedExtensions: [...options.load.supportedExtensions],
+    }),
     maxPackages: options.load?.maxPackages ?? 1024,
     maxTypeNodes: options.load?.maxTypeNodes ?? 100_000,
   };

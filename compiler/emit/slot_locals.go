@@ -1,6 +1,8 @@
 package emit
 
 import (
+	"slices"
+
 	"github.com/d7z-team/mini-go/compiler/hir"
 	"github.com/d7z-team/mini-go/compiler/types"
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
@@ -71,7 +73,7 @@ func forwardLocalOperands(code *ir.MicroCode, function *hir.Function, table *typ
 			if private[local] && lastUse[output] <= boundary && lastUse[output] <= nextWrite[local] && lastUse[output] < observationBoundary {
 				forwarded[output], removed[pc] = ir.Operand{Kind: ir.OperandLocal, Index: uint32(local)}, true
 			}
-		case ir.OpLabel, ir.OpJump, ir.OpJumpIf, ir.OpCompareBranch, ir.OpLenCompareBranch, ir.OpUpdateCompareBranch, ir.OpReturn, ir.OpPanic,
+		case ir.OpLabel, ir.OpJump, ir.OpJumpIf, ir.OpReturn, ir.OpPanic,
 			ir.OpTypeDispatch, ir.OpSelect, ir.OpMapIterInit, ir.OpMapIterNext, ir.OpMapIterClose,
 			ir.OpCallDirect, ir.OpCallValue, ir.OpCallInterface, ir.OpTailCallDirect, ir.OpCallImport,
 			ir.OpDeferPush, ir.OpSpawn, ir.OpInitModule:
@@ -272,7 +274,7 @@ func promoteTemporaries(code *ir.MicroCode, function *hir.Function, table *types
 		case ir.OpLoadLocal:
 			local := locals[code.Descriptors.Local[instruction.Descriptor].Local]
 			reads[local] = append(reads[local], pc)
-		case ir.OpJump, ir.OpJumpIf, ir.OpCompareBranch, ir.OpLenCompareBranch, ir.OpUpdateCompareBranch, ir.OpReturn, ir.OpPanic, ir.OpTypeDispatch:
+		case ir.OpJump, ir.OpJumpIf, ir.OpReturn, ir.OpPanic, ir.OpTypeDispatch:
 			block++
 		}
 	}
@@ -443,37 +445,37 @@ func directLocalResults(code *ir.MicroCode, function *hir.Function, table *types
 	return nil
 }
 
+func sourceBoundaries(symbols *ir.FunctionSymbols) map[int]bool {
+	boundaries := make(map[int]bool)
+	if symbols == nil {
+		return boundaries
+	}
+	var previous ir.InstructionSymbol
+	for _, location := range symbols.Locations {
+		// Adjacent PCs belonging to the very same inline statement are one
+		// source observation point. Keep individual PCs for precise suspension.
+		if len(location.Points) > 0 && (location.Inline == 0 || location.PC != previous.PC+1 || location.Inline != previous.Inline || !slices.Equal(location.Points, previous.Points)) {
+			boundaries[location.PC] = true
+		}
+		previous = location
+	}
+	for _, scope := range symbols.Scopes {
+		for _, span := range scope.Ranges {
+			boundaries[span.Start], boundaries[span.End] = true, true
+		}
+	}
+	return boundaries
+}
+
 func rewriteSlotLocals(code *ir.MicroCode, removed []bool, replacements map[uint32]ir.Operand, symbols *ir.FunctionSymbols) error {
-	return rewriteMicroCode(code, removed, replacements, nil, symbols)
-}
-
-func rewriteMicroCode(code *ir.MicroCode, removed []bool, replacements map[uint32]ir.Operand, overrides map[int]ir.Instruction, symbols *ir.FunctionSymbols) error {
-	return rewriteMicroCodeWithInsertions(code, removed, replacements, overrides, nil, symbols)
-}
-
-func rewriteMicroCodeWithInsertions(code *ir.MicroCode, removed []bool, replacements map[uint32]ir.Operand, overrides map[int]ir.Instruction, insertions map[int][]ir.Instruction, symbols *ir.FunctionSymbols) error {
 	pcs := make([]int, len(code.Instructions)+1)
-	instructions := make([]ir.MicroInstruction, 0, len(code.Instructions)+len(insertions))
-	operands := make([]ir.RegisterFlow, 0, len(code.Instructions)+len(insertions))
+	instructions := make([]ir.MicroInstruction, 0, len(code.Instructions))
+	operands := make([]ir.RegisterFlow, 0, len(code.Instructions))
 	var descriptors ir.DescriptorTables
 	for pc, instruction := range code.Instructions {
 		pcs[pc] = len(instructions)
-		for _, insertion := range insertions[pc] {
-			descriptor, err := descriptors.Append(insertion.Payload)
-			if err != nil {
-				return err
-			}
-			instructions = append(instructions, ir.MicroInstruction{
-				Op: insertion.Op, Descriptor: descriptor, Operands: uint32(len(operands)), Cost: 1,
-			})
-			operands = append(operands, ir.RegisterFlow{})
-		}
 		if removed[pc] {
 			continue
-		}
-		override, overridden := overrides[pc]
-		if overridden {
-			instruction.Op = override.Op
 		}
 		arguments := code.Operands[instruction.Operands]
 		for i, input := range arguments.Inputs {
@@ -486,15 +488,9 @@ func rewriteMicroCodeWithInsertions(code *ir.MicroCode, removed []bool, replacem
 			}
 			arguments.Inputs[i] = input
 		}
-		var payload ir.Payload
-		var err error
-		if overridden {
-			payload = override.Payload
-		} else {
-			payload, err = code.Descriptors.Payload(instruction.Op, instruction.Descriptor)
-			if err != nil {
-				return err
-			}
+		payload, err := code.Descriptors.Payload(instruction.Op, instruction.Descriptor)
+		if err != nil {
+			return err
 		}
 		instruction.Descriptor, err = descriptors.Append(payload)
 		if err != nil {

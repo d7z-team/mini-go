@@ -10,7 +10,6 @@ import (
 )
 
 type lowerer struct {
-	accelerateBlocks           bool
 	functions                  map[string]string
 	methods                    map[string]methodInfo
 	typeDecls                  map[string]ast.TypeExpr
@@ -57,6 +56,10 @@ type constantValue struct {
 }
 
 type funcScope struct {
+	yieldExit         string
+	labelPrefix       string
+	yieldTypes        []string
+	yieldTargets      []ir.StoreTarget
 	locals            map[string]string
 	localTypes        map[string]types.TypeRef
 	localVariadics    map[string]bool
@@ -105,15 +108,16 @@ type interfaceMethodInfo struct {
 }
 
 type moduleExportInfo struct {
-	ModulePath string
-	Kind       check.ObjectKind
-	Type       string
-	Underlying string
-	Value      *constant.Value
-	Fields     []check.DependencyTypeField
-	Methods    []check.DependencyTypeMethod
-	Variadic   bool
-	Untyped    bool
+	AssemblyTarget string
+	ModulePath     string
+	Kind           check.ObjectKind
+	Type           string
+	Underlying     string
+	Value          *constant.Value
+	Fields         []check.DependencyTypeField
+	Methods        []check.DependencyTypeMethod
+	Variadic       bool
+	Untyped        bool
 }
 
 type addressLet struct {

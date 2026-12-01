@@ -263,10 +263,11 @@ impl Instance {
                 return Err(error);
             }
         };
-        let next = Arc::new(crate::program::Revision {
+        let next = Arc::new(crate::program::Revision::new(
             generation,
-            program: plan.target,
-        });
+            plan.target,
+            self.supported_extensions.as_deref(),
+        ));
         self.retired_revisions
             .insert(self.revision.generation, self.revision.clone());
         allocations.commit();

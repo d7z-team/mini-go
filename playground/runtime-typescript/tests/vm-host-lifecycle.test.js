@@ -1,3 +1,4 @@
+import { Opcode } from "../src/vm/contract.generated";
 import assert from "node:assert/strict";
 import { test, vi } from "vitest";
 import { VirtualMachine } from "../src/vm/vm";
@@ -32,11 +33,11 @@ function ffiImage() {
       return: [{ result_count: 1 }],
     },
     instructions: [
-      [3, 0, 0],
-      [3, 1, 1],
-      [51, 0, 4],
-      [66, 0, 2],
-      [17, 0, 3],
+      [Opcode.const, 0, 0],
+      [Opcode.const, 1, 1],
+      [Opcode.convert, 0, 4],
+      [Opcode.call_import, 0, 2],
+      [Opcode.return, 0, 3],
     ],
     operands: [
       { outputs: [0] },
@@ -350,12 +351,12 @@ test("a periodic scope timer uses nanoseconds, skips missed ticks and releases o
     types: [signal, boolean, boolean, boolean],
     descriptors: { makewaitable: [{ type: signal }], return: [{ result_count: 1 }] },
     instructions: [
-      [30, 0, 0],
-      [75, 0, 1],
-      [56, 0, 2],
-      [56, 0, 3],
-      [76, 0, 4],
-      [17, 0, 5],
+      [Opcode.make_waitable, 0, 0],
+      [Opcode.timer_arm, 0, 1],
+      [Opcode.waitable_recv, 0, 2],
+      [Opcode.waitable_recv, 0, 3],
+      [Opcode.timer_disarm, 0, 4],
+      [Opcode.return, 0, 5],
     ],
     operands: [
       { inputs: [[1, 0]], outputs: [0] },

@@ -19,7 +19,7 @@ func (l *lowerer) expressionResultCount(expr ast.Expression, scope *funcScope) i
 		return 1
 	case ast.ExprIndex:
 		return 1
-	case ast.ExprCall:
+	case ast.ExprCall, ast.ExprInstruction, ast.ExprAssembly:
 		if results, ok := l.semanticExpressionResults(expr); ok {
 			return len(results)
 		}

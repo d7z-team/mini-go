@@ -8,11 +8,11 @@
   },
   "files": {
     "images/call.json.gz": {
-      "sha256": "ccbc81b89cb5191c0a7a80099d174d3fa9894f7d3659f3723af9fe5c4ac3d97f",
+      "sha256": "b8c4005b137f056be259b0413affc3ceb2f24d43ea5fa8836cb28c13375e0e2a",
       "kind": "image",
       "source": "source/call",
       "oracle": "independent Go and Rust execution",
-      "compiler_id": "6fa14c237010405c849f286ab733004d8d1c6e6e9f6c2b45f33804c96d5145ad"
+      "compiler_id": "2c988dfb2b82b283f1de0fc03bd79d63b1a96283f870dd07e54db0a925d571f0"
     },
     "scenarios.json": {
       "sha256": "b5caeceaf7a7b09315e1f498ae36347199479068360335c20b01d20f117384fd",
@@ -59,7 +59,7 @@
     "stdlib/src/crypto/rand/intrinsic.mgo": "323390c733f10aafa1f64af41f336a3b709c2f791bfb1c0fc8f450387fd34233",
     "stdlib/src/crypto/rand/rand.mgo": "8d2910e49f997ea103f334ba2656bd8e2b5fd8ad53035e942230fce4ec3634bb",
     "stdlib/src/crypto/rand/rand_test.mgo": "eb37bb2c6a38b48e093cd31e047d2f696bdb2586eb72c837e2ea6acf23e10ab5",
-    "stdlib/src/crypto/sha256/sha256.mgo": "78b4c0546a762dfe2df420c8ca24ea7d598c98641583cabb5debaa791790b0ea",
+    "stdlib/src/crypto/sha256/sha256.mgo": "6f49a2d59853349d21c7289387722dd161d9ca706f369d0e01cdc17202e82325",
     "stdlib/src/crypto/sha256/sha256_test.mgo": "d52c17d04e0d2871c27117291a62fb4559c47a2fa6c04c6cd9b0a8ebc2966b28",
     "stdlib/src/crypto/sha256/state.mgo": "2e93f634ecd94de10f153706c01167b0f81224e1ecefec613a78c5de539b1925",
     "stdlib/src/embed/embed.mgo": "5f78207adb7980f3a517e699ddd6584326c5be5486b72d85e8b9f68e720931bf",
@@ -97,7 +97,7 @@
     "stdlib/src/encoding/xml/typeinfo.mgo": "2e06d4edcf41b388d9fb9182b533fba076217c24ed70b0664ad79a0a0b3b15a3",
     "stdlib/src/encoding/xml/xml.mgo": "8cbed8935e431938302e458024a7fb9504c42c2cca87ca0c6f213b7abb9514f3",
     "stdlib/src/encoding/xml/xml_test.mgo": "30f93eace157e407c8f7689ad42df0d24663a6020ead7eb05af4e09565738432",
-    "stdlib/src/errors/errors.mgo": "093085edb883919cfa17e9db1081921cabd90d74c5cfb598ce97d5f4775dba6d",
+    "stdlib/src/errors/errors.mgo": "0777d323f2ea80dee1a008f54fc8f02808e36fe7368f41f25381b85544c52cd8",
     "stdlib/src/errors/errors_test.mgo": "457fc88900c56e71c1d0fae87efcfa3df67368e163ce6c04cdbf89a0bb492113",
     "stdlib/src/errors/join.mgo": "3f27f976a961d07635eaa863c7261e175370026f8c992128f049734dcf13fef8",
     "stdlib/src/ffi/ffi.mgo": "5461c52080524ac854f56a081a3114dc0d1780a35adc4a1ee422ff32d2642b30",
@@ -141,7 +141,7 @@
     "stdlib/src/html/template/urlpart_string.mgo": "03c59c75b13a31b66aba20aa60086d0c1795047f8ab84481fd82b38dbc13a4e8",
     "stdlib/src/io/fs/fs.mgo": "c25ab18b1dd35beb03e3fb7482cd9a94d5c5a3227d4f68f5cac8ac0d1ae5819d",
     "stdlib/src/io/fs/fs_test.mgo": "448bf35d795cb02f22b3e624f1598de9d5a706ad5e9607174b555d4406e4f8d9",
-    "stdlib/src/io/fs/path.mgo": "5a31720b6a0306e14204119fdfa3eaac5d860d66a9b163d76ee60a076a43e8e3",
+    "stdlib/src/io/fs/path.mgo": "27de01f09fdcac521e9472314725bf350055ae68e412c3b19054c5fcb8157ddd",
     "stdlib/src/io/fs/walk.mgo": "a3333366b5a09c6fd9d5f6380d843ea8726619fbdf8cf395672ad6970c630e0e",
     "stdlib/src/io/interfaces.mgo": "6fc5fc47a98782be27f8ac8f28cf5e80cf888a40b86e7b2bf89a64f6bf8b437d",
     "stdlib/src/io/io.mgo": "f01b30fdfd1f7d3b40da11c435d158d02e77a56b7a2ee5e1795e77604623e247",
@@ -229,15 +229,15 @@
     "stdlib/src/math/trig_reduce.mgo": "0edb3e36609497a38c4a98a6747d8102bda8f19245b7cdaa55bc98fb33f4c719",
     "stdlib/src/net/net.mgo": "64173e17d0e792ff14acfa9b1f189c020890d45052ec7b6780fff47e022e88d8",
     "stdlib/src/net/net_test.mgo": "e6860fbb00ea3c67ec20ba98cb8d8868de9ffa5e34f1ebc54e1e2dfd999843ee",
-    "stdlib/src/net/netip/addr.mgo": "c9e987624d9ffa9f95c9c92af31ee68f4eef503522b1af937e9976885c219fa2",
-    "stdlib/src/net/netip/addrport.mgo": "815c16293f88ac36db78d4e58cbe959a12658c2780404608844a6e67bc56ddc0",
+    "stdlib/src/net/netip/addr.mgo": "6def6ad20fb52c47719de251614ab6a1a275e11d4e87b9c2b32ccdf7a324b3a4",
+    "stdlib/src/net/netip/addrport.mgo": "238b57e370a60e679a2e64cfda698e44e6355f212cc4309d24a351f2e4f32a87",
     "stdlib/src/net/netip/netip_test.mgo": "603872b097fcd237afedcc429fe05271def7f5063cb576e398d7632d3fcedab2",
-    "stdlib/src/net/netip/prefix.mgo": "90d574e61951df4940e178e24cf9db9db2e2711ac467491ff9c057167dc9aa00",
+    "stdlib/src/net/netip/prefix.mgo": "73d4ca292608b447479cdcb351a0db20911e16442dbd30ce69fa7fd00c29433e",
     "stdlib/src/net/textproto/header.mgo": "63adc6f0804d70f03cca851915161567f15a7d3bc8b1e5b3e48559ce27ac327d",
     "stdlib/src/net/textproto/header_test.mgo": "e60fd04aacb0dd386a0b6ba7e7cf01d3f7e3de634f78659be2dfea7aa00f5f9d",
     "stdlib/src/net/url/clone_test.mgo": "cd029281cce100b73f26730abc58f4b8898454d837da756a06132ca3d3f8464c",
     "stdlib/src/net/url/escape.mgo": "f31b3b84788842333d3bb81817510ec7f04294ff4c0464df5a0ee19455e2bb87",
-    "stdlib/src/net/url/url.mgo": "50c08fb21ea61033c50d407fa5cd8a56c19782dbd7c8624f5f5c89e8c48fe9cf",
+    "stdlib/src/net/url/url.mgo": "7830580841b3048be443e0249b773608fe865093b415def15b834fbf17cf3324",
     "stdlib/src/net/url/url_test.mgo": "734c5fcf2dc0ca9b821811d15f972e355bd81d2b4ec8bb6af60e2eec81aa5bad",
     "stdlib/src/net/url/values.mgo": "a4f8202d700123c228bc91f20201537b9f528614d70baf62b42b1ee1e0166605",
     "stdlib/src/os/environment.mgo": "59ee479b18b915235f67471942b04aa34ecc900da3d5f21c6db3ef6b7fee4197",
@@ -326,7 +326,7 @@
     "stdlib/src/strings/reader_test.mgo": "6bab5d9db59b4bf85ab50b5b21d6a45b393281eaecbab72dad9cf7ec1b56e33a",
     "stdlib/src/strings/replace.mgo": "22938944c688a5586343fff0d757c35ee492124fc25328188430c57ccca0dde1",
     "stdlib/src/strings/replacer.mgo": "609dd87b2304c5d6e0f7a08f0ff8d1ef0d33e65a0cd6e804ce7c1501715bceb6",
-    "stdlib/src/strings/search.mgo": "383f86aed61b2d57c0c5e8cce56a19cb830792b8c0eab07a217e327061870c59",
+    "stdlib/src/strings/search.mgo": "707b1e1847003e042a8b064a7e4fa5e88c0b6232e17372158ab4284e296f9ff6",
     "stdlib/src/strings/search_boundary_test.mgo": "5675c87e5787a240379a1f17f3cada9a365dc9e4a90b48a65f4739c88b414d67",
     "stdlib/src/strings/seq.mgo": "f27072bf7de19324ba9ca5a1afc6db830c75a0dbff96ca31ea9b9fd0d94a1f7e",
     "stdlib/src/strings/split.mgo": "22ea46cd784bb5e186767ea9c1d7eb5d7a0b36a95bd700239865d39e67b7d2c0",
@@ -386,6 +386,7 @@
     "stdlib/src/unicode/utf8/utf8.mgo": "fb300fb98b617c8256aa732d2274c735fa27b22045fb9e55f3dfab6e087d7200",
     "stdlib/src/unicode/utf8/utf8_test.mgo": "f02efbac315ef3b487b57cd5aa151944678a5f598a29fecf45c4b12b6a2ae319",
     "stdlib/src/uuid/uuid.mgo": "610680f0d0bcedc59a6a068081d898d06318a9a435dc4fe20ac78789086517ad",
-    "stdlib/src/uuid/uuid_test.mgo": "03958208158da2d7d63957cba9f1fb9d825e5cf08e4e0f2d94e7dee61f33f979"
+    "stdlib/src/uuid/uuid_test.mgo": "03958208158da2d7d63957cba9f1fb9d825e5cf08e4e0f2d94e7dee61f33f979",
+    "stdlib/src/vm/asm/asm.mgo": "969d7ae15fc089d5a9af06cc08234e214e2cdf2fb67e20821bbc0b75eb66f043"
   }
 }

@@ -3,47 +3,52 @@ package bytecode
 import "encoding/json"
 
 type Spec struct {
-	Format                  string        `json:"format"`
-	Version                 int           `json:"version"`
-	OpcodeSet               string        `json:"opcode_set"`
-	SymbolsFormat           string        `json:"symbols_format"`
-	SymbolsVersion          int           `json:"symbols_version"`
-	SymbolsContract         string        `json:"symbols_contract"`
-	ArtifactFields          []FieldSpec   `json:"artifact_fields"`
-	ModuleFields            []FieldSpec   `json:"module_fields"`
-	TypeRefFields           []FieldSpec   `json:"type_ref_fields"`
-	TypeNodeFields          []FieldSpec   `json:"type_node_fields"`
-	FunctionTypeFields      []FieldSpec   `json:"function_type_fields"`
-	ConstantFields          []FieldSpec   `json:"constant_fields"`
-	GlobalFields            []FieldSpec   `json:"global_fields"`
-	FunctionFields          []FieldSpec   `json:"function_fields"`
-	LocalFields             []FieldSpec   `json:"local_fields"`
-	UpvalueFields           []FieldSpec   `json:"upvalue_fields"`
-	InstructionFields       []FieldSpec   `json:"instruction_fields"`
-	MicroCodeFields         []FieldSpec   `json:"micro_code_fields"`
-	MicroInstructionFields  []FieldSpec   `json:"micro_instruction_fields"`
-	OperandFields           []FieldSpec   `json:"operand_fields"`
-	RegisterFlowFields      []FieldSpec   `json:"register_flow_fields"`
-	ExportFields            []FieldSpec   `json:"export_fields"`
-	RequirementFields       []FieldSpec   `json:"requirement_fields"`
-	ProgramSymbolFields     []FieldSpec   `json:"program_symbol_fields"`
-	PackageSymbolFields     []FieldSpec   `json:"package_symbol_fields"`
-	GlobalSymbolFields      []FieldSpec   `json:"global_symbol_fields"`
-	FunctionSymbolFields    []FieldSpec   `json:"function_symbol_fields"`
-	LocalSymbolFields       []FieldSpec   `json:"local_symbol_fields"`
-	UpvalueSymbolFields     []FieldSpec   `json:"upvalue_symbol_fields"`
-	InstructionSymbolFields []FieldSpec   `json:"instruction_symbol_fields"`
-	DebugScopeFields        []FieldSpec   `json:"debug_scope_fields"`
-	PCRangeFields           []FieldSpec   `json:"pc_range_fields"`
-	SourceFileFields        []FieldSpec   `json:"source_file_fields"`
-	LocationFields          []FieldSpec   `json:"location_fields"`
-	ValidationLimits        []FieldSpec   `json:"validation_limits"`
-	Payloads                []PayloadSpec `json:"payloads"`
-	Opcodes                 []OpcodeSpec  `json:"opcodes"`
-	TypeRules               []string      `json:"type_rules"`
-	HashRule                string        `json:"hash_rule"`
-	RequirementRule         string        `json:"requirement_rule"`
-	SymbolRule              string        `json:"symbol_rule"`
+	Format                  string              `json:"format"`
+	Version                 int                 `json:"version"`
+	OpcodeSet               string              `json:"opcode_set"`
+	SymbolsFormat           string              `json:"symbols_format"`
+	SymbolsVersion          int                 `json:"symbols_version"`
+	SymbolsContract         string              `json:"symbols_contract"`
+	ArtifactFields          []FieldSpec         `json:"artifact_fields"`
+	ModuleFields            []FieldSpec         `json:"module_fields"`
+	TypeRefFields           []FieldSpec         `json:"type_ref_fields"`
+	TypeNodeFields          []FieldSpec         `json:"type_node_fields"`
+	FunctionTypeFields      []FieldSpec         `json:"function_type_fields"`
+	ConstantFields          []FieldSpec         `json:"constant_fields"`
+	GlobalFields            []FieldSpec         `json:"global_fields"`
+	FunctionFields          []FieldSpec         `json:"function_fields"`
+	LocalFields             []FieldSpec         `json:"local_fields"`
+	UpvalueFields           []FieldSpec         `json:"upvalue_fields"`
+	InstructionFields       []FieldSpec         `json:"instruction_fields"`
+	MicroCodeFields         []FieldSpec         `json:"micro_code_fields"`
+	MicroInstructionFields  []FieldSpec         `json:"micro_instruction_fields"`
+	OperandFields           []FieldSpec         `json:"operand_fields"`
+	RegisterFlowFields      []FieldSpec         `json:"register_flow_fields"`
+	ExportFields            []FieldSpec         `json:"export_fields"`
+	RequirementFields       []FieldSpec         `json:"requirement_fields"`
+	ProgramSymbolFields     []FieldSpec         `json:"program_symbol_fields"`
+	PackageSymbolFields     []FieldSpec         `json:"package_symbol_fields"`
+	GlobalSymbolFields      []FieldSpec         `json:"global_symbol_fields"`
+	FunctionSymbolFields    []FieldSpec         `json:"function_symbol_fields"`
+	LocalSymbolFields       []FieldSpec         `json:"local_symbol_fields"`
+	UpvalueSymbolFields     []FieldSpec         `json:"upvalue_symbol_fields"`
+	InstructionSymbolFields []FieldSpec         `json:"instruction_symbol_fields"`
+	InlineSiteFields        []FieldSpec         `json:"inline_site_fields"`
+	DebugScopeFields        []FieldSpec         `json:"debug_scope_fields"`
+	PCRangeFields           []FieldSpec         `json:"pc_range_fields"`
+	SourceFileFields        []FieldSpec         `json:"source_file_fields"`
+	LocationFields          []FieldSpec         `json:"location_fields"`
+	ValidationLimits        []FieldSpec         `json:"validation_limits"`
+	Payloads                []PayloadSpec       `json:"payloads"`
+	MaxOperationSets        int                 `json:"max_operation_sets"`
+	MaxOperationMembers     int                 `json:"max_operation_members"`
+	OperationGroups         map[string][]string `json:"operation_groups"`
+	Opcodes                 []OpcodeSpec        `json:"opcodes"`
+	ReflectOperations       []ReflectSpec       `json:"reflect_operations"`
+	TypeRules               []string            `json:"type_rules"`
+	HashRule                string              `json:"hash_rule"`
+	RequirementRule         string              `json:"requirement_rule"`
+	SymbolRule              string              `json:"symbol_rule"`
 }
 
 type FieldSpec struct {
@@ -59,13 +64,14 @@ type PayloadSpec struct {
 }
 
 type OpcodeSpec struct {
-	Op       string       `json:"op"`
-	Category string       `json:"category"`
-	Payload  string       `json:"payload,omitempty"`
-	Operands string       `json:"operands"`
-	Arity    OperandArity `json:"arity"`
-	Terminal bool         `json:"terminal,omitempty"`
-	Notes    string       `json:"notes,omitempty"`
+	Extension string       `json:"extension,omitempty"`
+	Op        string       `json:"op"`
+	Category  string       `json:"category"`
+	Payload   string       `json:"payload,omitempty"`
+	Operands  string       `json:"operands"`
+	Arity     OperandArity `json:"arity"`
+	Terminal  bool         `json:"terminal,omitempty"`
+	Notes     string       `json:"notes,omitempty"`
 }
 
 // OperandArity distinguishes fixed slot counts from payload-dependent counts.
@@ -76,7 +82,20 @@ type OperandArity struct {
 	Outputs int    `json:"outputs"`
 }
 
+type ReflectSpec struct {
+	Op          ReflectOp `json:"op"`
+	Name        string    `json:"name"`
+	Signature   string    `json:"signature"`
+	BoxedInputs bool      `json:"boxed_inputs,omitempty"`
+}
+
 func CurrentSpec() Spec {
+	var reflection []ReflectSpec
+	for _, d := range intrinsicDescriptors {
+		if d.Reflect != 0 {
+			reflection = append(reflection, ReflectSpec{Op: d.Reflect, Name: d.ReflectName(), Signature: d.Signature, BoxedInputs: d.BoxedInputs})
+		}
+	}
 	return Spec{
 		Format:             Format,
 		Version:            CurrentVersion,
@@ -114,7 +133,7 @@ func CurrentSpec() Spec {
 		},
 		RegisterFlowFields: []FieldSpec{
 			{Name: "inputs", Type: "[]Operand", Rule: "values evaluated in source order; direct locals must not be addressable"},
-			{Name: "outputs", Type: "[]uint32", Rule: "distinct typed targets: high bit clear selects a temporary slot disjoint from input slots; high bit set selects a private local value by the low 31 bits. Unary, binary, zero, len, cap, string-next-rune-index, index-convert, get-path and single-result producers require one output; call_direct and map_iter_next may write multiple results directly to distinct private locals"},
+			{Name: "outputs", Type: "[]uint32", Rule: "distinct typed targets: high bit clear selects a temporary slot disjoint from input slots; high bit set selects a private local value by the low 31 bits. Unary, binary, zero, len, cap, string-next-rune-index, get-path and single-result producers require one output; call_direct and map_iter_next may write multiple results directly to distinct private locals"},
 			{Name: "release", Type: "[]uint32", Rule: "clear after instruction completion, before entering the next instruction"},
 			{Name: "release_before", Type: "[]uint32", Rule: "clear on instruction entry, once across suspension and retries"},
 		},
@@ -127,17 +146,27 @@ func CurrentSpec() Spec {
 		LocalSymbolFields:       localSymbolFieldSpecs(),
 		UpvalueSymbolFields:     upvalueSymbolFieldSpecs(),
 		InstructionSymbolFields: instructionSymbolFieldSpecs(),
-		DebugScopeFields:        debugScopeFieldSpecs(),
-		PCRangeFields:           pcRangeFieldSpecs(),
-		SourceFileFields:        sourceFileFieldSpecs(),
-		LocationFields:          locationFieldSpecs(),
-		ValidationLimits:        validationLimitFieldSpecs(),
-		Payloads:                PayloadSpecs(),
-		Opcodes:                 OpcodeSpecs(),
-		TypeRules:               typeRules(),
-		HashRule:                "sha256 over EncodeJSON canonical artifact bytes; canonical JSON is validated, emitted with stable struct field order and no trailing newline",
-		RequirementRule:         "artifact requirements declare source modules by exact module_path, hash, and exports; loader rejects missing or mismatched requirements before execution",
-		SymbolRule:              "ProgramSymbols is an optional immutable sidecar bound to one ProgramHash and exact package CodeHash values; it never changes executable identity",
+		InlineSiteFields: []FieldSpec{
+			{Name: "local_prefix", Type: "string", Required: true, Rule: "prefix of the inlined callee's locals in the physical frame"},
+			{Name: "parent", Type: "int", Rule: "one-based index of an earlier inline site; zero denotes the physical frame"},
+			{Name: "module", Type: "module-path", Required: true},
+			{Name: "function", Type: "function-id", Required: true},
+			{Name: "call", Type: "Location", Required: true, Rule: "call site in the enclosing frame"},
+		},
+		DebugScopeFields: debugScopeFieldSpecs(),
+		PCRangeFields:    pcRangeFieldSpecs(),
+		SourceFileFields: sourceFileFieldSpecs(),
+		LocationFields:   locationFieldSpecs(),
+		ValidationLimits: validationLimitFieldSpecs(),
+		Payloads:         PayloadSpecs(),
+		MaxOperationSets: maxOperationSets, MaxOperationMembers: maxOperationMembers,
+		OperationGroups:   map[string][]string{"Compute": OperationGroup("Compute")},
+		Opcodes:           OpcodeSpecs(),
+		ReflectOperations: reflection,
+		TypeRules:         typeRules(),
+		HashRule:          "sha256 over EncodeJSON canonical artifact bytes; canonical JSON is validated, emitted with stable struct field order and no trailing newline",
+		RequirementRule:   "artifact requirements declare source modules by exact module_path, hash, and exports; loader rejects missing or mismatched requirements before execution",
+		SymbolRule:        "ProgramSymbols is an optional immutable sidecar bound to one ProgramHash and exact package CodeHash values; it never changes executable identity",
 	}
 }
 
@@ -217,7 +246,7 @@ func globalFieldSpecs() []FieldSpec {
 }
 
 func functionFieldSpecs() []FieldSpec {
-	return []FieldSpec{{Name: "id", Type: "string", Required: true}, {Name: "signature", Type: "FunctionSignature", Required: true}, {Name: "locals", Type: "[]Local"}, {Name: "result_locals", Type: "[]local-id", Rule: "must match named result order"}, {Name: "upvalues", Type: "[]Upvalue"}, {Name: "code", Type: "MicroCode", Required: true}}
+	return []FieldSpec{{Name: "id", Type: "string", Required: true}, {Name: "signature", Type: "FunctionSignature", Required: true}, {Name: "locals", Type: "[]Local"}, {Name: "required_ops", Type: "[]string"}, {Name: "result_locals", Type: "[]local-id", Rule: "must match named result order"}, {Name: "upvalues", Type: "[]Upvalue"}, {Name: "code", Type: "MicroCode", Required: true}}
 }
 
 func localFieldSpecs() []FieldSpec {
@@ -261,11 +290,11 @@ func globalSymbolFieldSpecs() []FieldSpec {
 }
 
 func functionSymbolFieldSpecs() []FieldSpec {
-	return []FieldSpec{{Name: "id", Type: "function-id", Required: true}, {Name: "name", Type: "string", Required: true}, {Name: "generated", Type: "bool"}, {Name: "declaration", Type: "Location"}, {Name: "locals", Type: "[]LocalSymbol"}, {Name: "upvalues", Type: "[]UpvalueSymbol"}, {Name: "scopes", Type: "[]DebugScope"}, {Name: "locations", Type: "[]InstructionSymbol"}}
+	return []FieldSpec{{Name: "id", Type: "function-id", Required: true}, {Name: "name", Type: "string", Required: true}, {Name: "generated", Type: "bool"}, {Name: "declaration", Type: "Location"}, {Name: "locals", Type: "[]LocalSymbol"}, {Name: "upvalues", Type: "[]UpvalueSymbol"}, {Name: "scopes", Type: "[]DebugScope"}, {Name: "locations", Type: "[]InstructionSymbol"}, {Name: "inline_sites", Type: "[]InlineSite"}}
 }
 
 func localSymbolFieldSpecs() []FieldSpec {
-	return []FieldSpec{{Name: "id", Type: "local-id", Required: true}, {Name: "name", Type: "string"}, {Name: "scope", Type: "scope-id"}, {Name: "generated", Type: "bool"}, {Name: "declaration", Type: "Location"}}
+	return []FieldSpec{{Name: "optimized", Type: "bool"}, {Name: "id", Type: "local-id", Required: true}, {Name: "name", Type: "string"}, {Name: "scope", Type: "scope-id"}, {Name: "generated", Type: "bool"}, {Name: "declaration", Type: "Location"}}
 }
 
 func upvalueSymbolFieldSpecs() []FieldSpec {
@@ -273,7 +302,7 @@ func upvalueSymbolFieldSpecs() []FieldSpec {
 }
 
 func instructionSymbolFieldSpecs() []FieldSpec {
-	return []FieldSpec{{Name: "pc", Type: "int", Required: true}, {Name: "points", Type: "[]Location", Required: true, Rule: "ordered unique source locations; first is primary"}}
+	return []FieldSpec{{Name: "inline", Type: "int", Rule: "one-based index in the function's inline_sites; zero denotes the physical frame"}, {Name: "pc", Type: "int", Required: true}, {Name: "points", Type: "[]Location", Required: true, Rule: "ordered unique source locations; first is primary"}}
 }
 
 func sourceFileFieldSpecs() []FieldSpec {
@@ -281,7 +310,7 @@ func sourceFileFieldSpecs() []FieldSpec {
 }
 
 func locationFieldSpecs() []FieldSpec {
-	return []FieldSpec{{Name: "file", Type: "debug-file-id-or-path", Required: true}, {Name: "line", Type: "int", Required: true, Rule: "positive"}, {Name: "column", Type: "int", Required: true, Rule: "non-negative"}}
+	return []FieldSpec{{Name: "module", Type: "string"}, {Name: "file", Type: "debug-file-id-or-path", Required: true}, {Name: "line", Type: "int", Required: true, Rule: "positive"}, {Name: "column", Type: "int", Required: true, Rule: "non-negative"}}
 }
 
 func validationLimitFieldSpecs() []FieldSpec {

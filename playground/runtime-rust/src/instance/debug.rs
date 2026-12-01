@@ -1,6 +1,6 @@
 //! Source-aware stops and detached inspection under the same machine owner.
 
-use super::*;
+use super::{scheduler::Task, *};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::atomic::{AtomicBool, Ordering},
@@ -26,11 +26,14 @@ pub struct FrameRef {
     pub epoch: u64,
     pub task: u64,
     pub depth: usize,
+    pub inline: usize,
 }
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct FrameInfo {
     pub generation: u64,
     pub reference: FrameRef,
+    #[serde(skip)]
+    logical_depth: usize,
     pub scope: u64,
     pub program_hash: String,
     pub module: String,
@@ -66,6 +69,7 @@ pub struct VariableRef {
 
 #[derive(Clone, Debug)]
 pub(super) enum VariableRoot {
+    Optimized,
     Address(Address),
     Local { frame: FrameRef, index: usize },
 }
@@ -162,13 +166,7 @@ impl Instance {
             return;
         }
         let frame = self.running.frames.last().unwrap();
-        let info = self.frame_info(
-            self.running.id,
-            self.running.scope,
-            self.running.frames.len() - 1,
-            frame,
-            frame.pc.saturating_sub(1),
-        );
+        let info = self.top_debug_frame(&self.running, frame.pc.saturating_sub(1));
         self.debug_stop(EventKind::Panic, info);
     }
 
@@ -196,7 +194,7 @@ impl Instance {
             return false;
         };
         let frame = task.frames.last().unwrap();
-        let info = self.frame_info(task.id, task.scope, task.frames.len() - 1, frame, frame.pc);
+        let info = self.top_debug_frame(task, frame.pc);
         self.debug.pause.store(false, Ordering::Release);
         self.debug_stop(EventKind::Pause, info);
         true
@@ -217,7 +215,14 @@ impl Instance {
                 if locations.iter().any(|point| {
                     self.debug
                         .breakpoints
-                        .get(&(function.module.to_string(), point.file.clone()))
+                        .get(&(
+                            if point.module.is_empty() {
+                                function.module.to_string()
+                            } else {
+                                point.module.clone()
+                            },
+                            point.file.clone(),
+                        ))
                         .is_some_and(|(_, lines)| lines.contains(&point.line))
                 }) {
                     self.debug.breakpoint_pcs.insert((function.index, pc));
@@ -285,17 +290,22 @@ impl Instance {
             ));
         }
         let requested: BTreeSet<_> = lines.iter().copied().collect();
-        let active: BTreeSet<_> = package
-            .functions
-            .iter()
-            .flat_map(|function| function.locations.iter())
-            .flat_map(|location| location.points.iter())
-            .filter(|point| {
-                (point.file == source.id || point.file == source.path)
-                    && requested.contains(&point.line)
-            })
-            .map(|point| point.line)
-            .collect();
+        let mut active = BTreeSet::new();
+        for f in &self.revision.program.function_table {
+            for p in f.locations.iter().flatten() {
+                let owner = if p.module.is_empty() {
+                    f.module.as_ref()
+                } else {
+                    &p.module
+                };
+                if owner == module
+                    && (p.file == source.id || p.file == source.path)
+                    && requested.contains(&p.line)
+                {
+                    active.insert(p.line);
+                }
+            }
+        }
         self.debug
             .breakpoints
             .remove(&(module.to_owned(), source.id.clone()));
@@ -336,7 +346,9 @@ impl Instance {
                 epoch: self.debug.epoch,
                 task,
                 depth,
+                inline: 0,
             },
+            logical_depth: depth,
             scope,
             program_hash: frame.revision.program.image().hash.clone(),
             module: frame.module.to_string(),
@@ -344,6 +356,51 @@ impl Instance {
             pc,
             locations,
         }
+    }
+
+    fn inline_stack(
+        &self,
+        task: u64,
+        scope: u64,
+        depth: usize,
+        f: &Frame,
+        pc: usize,
+    ) -> Vec<FrameInfo> {
+        let mut physical = self.frame_info(task, scope, depth, f, pc);
+        let mut stack = Vec::new();
+        let mut id = *f.prepared.inline_at_pc.get(&pc).unwrap_or(&0);
+        while id != 0 {
+            let site = &f.prepared.inline_sites[id - 1];
+            let mut entry = physical.clone();
+            entry.module.clone_from(&site.module);
+            entry.function.clone_from(&site.function);
+            entry.reference.inline = id;
+            stack.push(entry);
+            physical.locations = vec![site.call.clone()];
+            id = site.parent as usize;
+        }
+        let count = stack.len();
+        for (i, item) in stack.iter_mut().enumerate() {
+            item.logical_depth += count - i;
+        }
+        stack.push(physical);
+        stack
+    }
+
+    fn top_debug_frame(&self, task: &Task, pc: usize) -> FrameInfo {
+        let depth = task.frames.len() - 1;
+        let mut info = self
+            .inline_stack(task.id, task.scope, depth, &task.frames[depth], pc)
+            .remove(0);
+        for caller in &task.frames[..depth] {
+            let at = caller.pc.saturating_sub(1);
+            let mut site = *caller.prepared.inline_at_pc.get(&at).unwrap_or(&0);
+            while site != 0 {
+                info.logical_depth += 1;
+                site = caller.prepared.inline_sites[site - 1].parent as usize;
+            }
+        }
+        info
     }
 
     pub(super) fn debug_before_instruction(&mut self) -> bool {
@@ -369,13 +426,7 @@ impl Instance {
         {
             return false;
         }
-        let info = self.frame_info(
-            self.running.id,
-            self.running.scope,
-            self.running.frames.len() - 1,
-            frame,
-            frame.pc,
-        );
+        let info = self.top_debug_frame(&self.running, frame.pc);
         let mut kind = None;
         if self.debug.pause.swap(false, Ordering::AcqRel) {
             kind = Some(EventKind::Pause);
@@ -390,8 +441,8 @@ impl Instance {
                     StepMode::Continue => false,
                     StepMode::Instruction => true,
                     StepMode::Into => mapped,
-                    StepMode::Over => mapped && info.reference.depth <= previous.reference.depth,
-                    StepMode::Out => mapped && info.reference.depth < previous.reference.depth,
+                    StepMode::Over => mapped && info.logical_depth <= previous.logical_depth,
+                    StepMode::Out => mapped && info.logical_depth < previous.logical_depth,
                 };
             if stepped {
                 kind = Some(EventKind::Step);
@@ -510,18 +561,17 @@ impl Instance {
             ));
         }
         let mut frames = Vec::new();
-        for (depth, frame) in self.running.frames.iter().enumerate().rev() {
-            frames.push(self.frame_info(
-                self.running.id,
-                self.running.scope,
-                depth,
-                frame,
-                frame.pc,
-            ));
-        }
-        for task in self.runnable.iter().chain(self.blocked.iter()) {
+        for task in std::iter::once(&self.running)
+            .chain(self.runnable.iter())
+            .chain(self.blocked.iter())
+        {
             for (depth, frame) in task.frames.iter().enumerate().rev() {
-                frames.push(self.frame_info(task.id, task.scope, depth, frame, frame.pc));
+                let pc = if depth + 1 == task.frames.len() {
+                    frame.pc
+                } else {
+                    frame.pc.saturating_sub(1)
+                };
+                frames.extend(self.inline_stack(task.id, task.scope, depth, frame, pc));
             }
         }
         Ok(frames)
@@ -573,6 +623,7 @@ impl Instance {
 
     pub(super) fn debug_root_value(&self, root: &VariableRoot) -> Result<Value, RuntimeError> {
         match root {
+            VariableRoot::Optimized => Ok(Value::string("<optimized out>")),
             VariableRoot::Address(address) => self.snapshot_address(address),
             VariableRoot::Local { frame, index } => {
                 let frame = self.debug_frame(frame)?;
@@ -592,6 +643,17 @@ impl Instance {
     ) -> Result<Vec<(String, VariableRoot)>, RuntimeError> {
         let frame = self.debug_frame(reference)?;
         let function = &frame.prepared;
+        let prefix = reference
+            .inline
+            .checked_sub(1)
+            .map(|index| {
+                function
+                    .inline_sites
+                    .get(index)
+                    .map(|site| site.local_prefix.as_str())
+                    .ok_or_else(|| RuntimeError::new("stale", "debug", "inline frame unavailable"))
+            })
+            .transpose()?;
         let symbols = frame
             .revision
             .program
@@ -609,6 +671,13 @@ impl Instance {
         for (index, local) in function.declaration.locals.iter().enumerate() {
             let symbol = function_symbols
                 .and_then(|function| function.locals.iter().find(|symbol| symbol.id == local.id));
+            if prefix.map_or_else(
+                || local.id.starts_with(".inline."),
+                |prefix| !local.id.starts_with(prefix),
+            ) || symbol.is_some_and(|s| s.generated)
+            {
+                continue;
+            }
             if let Some(symbol) = symbol
                 && symbol.scope != 0
                 && !function_symbols.unwrap().scopes.iter().any(|scope| {
@@ -625,10 +694,17 @@ impl Instance {
                     .filter(|symbol| !symbol.name.is_empty())
                     .map_or_else(|| local.id.clone(), |symbol| symbol.name.clone()),
             );
-            addresses.push(VariableRoot::Local {
-                frame: reference.clone(),
-                index,
+            addresses.push(if symbol.is_some_and(|s| s.optimized) {
+                VariableRoot::Optimized
+            } else {
+                VariableRoot::Local {
+                    frame: reference.clone(),
+                    index,
+                }
             });
+        }
+        if prefix.is_some() {
+            return Ok(names.into_iter().zip(addresses).collect());
         }
         for (index, upvalue) in function.declaration.upvalues.iter().enumerate() {
             names.push(

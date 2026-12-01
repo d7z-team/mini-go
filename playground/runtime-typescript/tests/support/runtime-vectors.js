@@ -40,6 +40,13 @@ for (let match; (match = header.exec(source)); ) {
     optimization: Number(match[2]),
     result_integer: result[1],
     bytes: new TextEncoder().encode(source.slice(start, end)),
+    symbols() {
+      const field = ',"symbols":';
+      if (!source.startsWith(field, end)) throw new Error("runtime vector has no symbols");
+      return new TextEncoder().encode(
+        source.slice(end + field.length, source.indexOf(',"result_type":', end)),
+      );
+    },
   });
   header.lastIndex = end;
 }

@@ -19,6 +19,12 @@ func Disassemble(a *Artifact) (string, error) {
 }
 
 func WriteDisassembly(w io.Writer, a *Artifact) error {
+	return WriteDisassemblyWithSymbols(w, a, nil)
+}
+
+// WriteDisassemblyWithSymbols annotates executable PCs with source locations
+// and inline callers from the matching package sidecar.
+func WriteDisassemblyWithSymbols(w io.Writer, a *Artifact, symbols *PackageSymbols) error {
 	if err := ValidateArtifact(a); err != nil {
 		return err
 	}
@@ -29,7 +35,20 @@ func WriteDisassembly(w io.Writer, a *Artifact) error {
 	writeConstants(w, a.Constants, &a.TypeTable)
 	writeGlobals(w, a.Globals, &a.TypeTable)
 	writeExports(w, a.Exports, &a.TypeTable)
-	writeFunctions(w, a.Functions, &a.TypeTable)
+	functions := map[string]FunctionSymbols{}
+	if symbols != nil {
+		hash, err := Hash(a)
+		if err != nil {
+			return err
+		}
+		if err = ValidatePackageSymbols(a, hash, symbols); err != nil {
+			return err
+		}
+		for _, fn := range symbols.Functions {
+			functions[fn.ID] = fn
+		}
+	}
+	writeFunctions(w, a.Functions, &a.TypeTable, functions)
 	return nil
 }
 
@@ -103,9 +122,12 @@ func writeExports(w io.Writer, exports []Export, table *types.TypeTable) {
 	}
 }
 
-func writeFunctions(w io.Writer, functions []Function, table *types.TypeTable) {
+func writeFunctions(w io.Writer, functions []Function, table *types.TypeTable, symbols map[string]FunctionSymbols) {
 	for _, fn := range functions {
 		fmt.Fprintf(w, "func %s %s", fn.ID, types.FormatSignature(table, fn.Signature))
+		if len(fn.RequiredOps) > 0 {
+			writeStringList(w, " requires", fn.RequiredOps)
+		}
 		if fn.Signature.Variadic {
 			fmt.Fprint(w, " [variadic]")
 		}
@@ -126,8 +148,10 @@ func writeFunctions(w io.Writer, functions []Function, table *types.TypeTable) {
 			fmt.Fprintf(w, "  <invalid code: %v>\n", err)
 			continue
 		}
+		info := symbols[fn.ID]
+		pc, loc := 0, 0
 		for i, inst := range instructions {
-			fmt.Fprintf(w, "  %04d %s", i, inst.Op)
+			fmt.Fprintf(w, "  %04d %s", i, inst.DisplayName())
 			operands := fn.Code.Operands[fn.Code.Instructions[i].Operands]
 			fmt.Fprint(w, " outputs=[")
 			for j, output := range operands.Outputs {
@@ -162,6 +186,23 @@ func writeFunctions(w io.Writer, functions []Function, table *types.TypeTable) {
 				} else {
 					fmt.Fprintf(w, " %s", payload)
 				}
+			}
+			if inst.Op != OpLabel {
+				if len(symbols) > 0 {
+					fmt.Fprintf(w, " pc=%d", pc)
+				}
+				if loc < len(info.Locations) && info.Locations[loc].PC == pc {
+					at := info.Locations[loc]
+					p := at.Points[0]
+					fmt.Fprintf(w, " %s:%d:%d", p.File, p.Line, p.Column)
+					for site := at.Inline; site > 0; {
+						s := info.InlineSites[site-1]
+						fmt.Fprintf(w, " <- %s.%s at %s:%d:%d", s.Module, s.Function, s.Call.File, s.Call.Line, s.Call.Column)
+						site = s.Parent
+					}
+					loc++
+				}
+				pc++
 			}
 			fmt.Fprintln(w)
 		}

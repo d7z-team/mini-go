@@ -61,7 +61,7 @@ func compilePackage(pkg SourcePackage) (compiledPackage, error) {
 	if len(diagnostics) != 0 {
 		return compiledPackage{Diagnostics: diagnostics}, nil
 	}
-	return compileParsedPackageWithLimits(context.Background(), parsed, nil, lower.Options{}, nil, normalizeCompilerLimits(Limits{}), OptimizationDefault)
+	return compileParsedPackageWithLimits(context.Background(), parsed, nil, lower.Options{}, nil, normalizeCompilerLimits(Limits{}), OptimizationDefault, nil)
 }
 
 func compileTestSource(modulePath, path, source string) (compiledPackage, error) {

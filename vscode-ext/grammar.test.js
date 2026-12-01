@@ -23,6 +23,12 @@ test('generated grammar tokenizes language facts without matching strings and co
             assert(tokens.some(token => token.scopes.includes(scope)), `${text}: ${JSON.stringify(tokens)}`);
             if (text.startsWith('"') || text.startsWith('//')) assert(tokens.every(token => !token.scopes.includes('keyword.control.mgo')));
         }
+        for (const [line, keyword] of [['asm func lookup()', true], ['x := asm {', true], ['asm.Has(lookup)', false], ['asm := 1', false]]) {
+            const start = line.indexOf('asm');
+            const { tokens } = grammar.tokenizeLine(line, textmate.INITIAL);
+            const matched = tokens.find(token => token.startIndex <= start && token.endIndex > start);
+            assert.equal(matched.scopes.includes('keyword.control.mgo'), keyword, line);
+        }
         for (const text of ['Int64', 'async', 'await']) {
             const { tokens } = grammar.tokenizeLine(text, textmate.INITIAL);
             assert(tokens.every(token => !token.scopes.some(scope => scope.startsWith('keyword.') || scope.startsWith('storage.type'))));

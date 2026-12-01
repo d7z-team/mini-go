@@ -1,0 +1,37 @@
+package kernel
+
+import "vm/asm"
+
+asm func Search(s string, key byte, unused int) (int, int) {
+	found := find_byte s, 0, len(s), key
+	return found, found + found
+}
+
+asm func Generic[T any](s string, unused T) int {
+	i := find_byte s, 0, len(s), 'b'
+	return i
+}
+
+func Dispatch(s string) int {
+	if asm.Has(Search) {
+		i, _ := Search(s, 'b', 0)
+		return i
+	}
+	return 17
+}
+
+asm func At(s string, i int) byte {
+	return s[i]
+}
+
+asm func Read(s string, i int) byte {
+	return At(s, i)
+}
+
+var Last int
+
+asm func Save(n int) int {
+	var x int
+	Last, x = n, n + 1
+	return x
+}

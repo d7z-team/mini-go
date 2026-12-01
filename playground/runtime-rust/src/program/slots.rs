@@ -180,7 +180,7 @@ pub(super) fn verify_types(
             Instruction::CallImport(p) => {
                 wire::Intrinsic::host_import(&p.name, &p.signature).map(|d| d.operand_types())
             }
-            op => op.dynamic_operation().map(|d| d.operand_types()),
+            op => op.primitive().map(|d| d.operand_types()),
         };
         if let Some((params, results)) = abi {
             for (expected, typ, is_input) in params
@@ -199,7 +199,10 @@ pub(super) fn verify_types(
                     )
                 }))
             {
-                if is_input && expected == "Any" {
+                if is_input
+                    && expected == "Any"
+                    && !instruction.primitive().is_some_and(|op| op.boxed_inputs())
+                {
                     continue;
                 }
                 let actual = registry.canonical_text(typ, 8, 512)?;
@@ -249,64 +252,23 @@ pub(super) fn verify_types(
                     inputs = Some(vec![typ]);
                 }
             }
+            HasOps(query) => {
+                if query
+                    .ops
+                    .iter()
+                    .any(|name| wire::optional_operation(name).is_none())
+                    || query.ops.windows(2).any(|p| p[0] >= p[1])
+                {
+                    return Err(RuntimeError::new(
+                        "invalid_operand",
+                        path,
+                        "invalid operation set",
+                    ));
+                }
+                outputs = Some(vec![boolean.clone()])
+            }
             Zero(payload) | Convert(payload) | TypeAssert(payload) => {
                 outputs = Some(vec![resolve(&payload.r#type)?])
-            }
-            IndexConvert(payload) => {
-                let mut object = input(0).clone();
-                if let Some(element) = registry.pointer_element(&object)? {
-                    if !registry
-                        .node(&element)?
-                        .is_some_and(|(_, node)| node.kind == wire::Array)
-                    {
-                        return Err(RuntimeError::new(
-                            "invalid_operand",
-                            path,
-                            "index-convert pointer requires an array",
-                        ));
-                    }
-                    object = element;
-                }
-                let byte_sequence = match registry.underlying(&object)? {
-                    TypeIdentity::Primitive(wire::PrimitiveString) => true,
-                    TypeIdentity::Slice(element) => {
-                        registry.underlying(&element)?
-                            == TypeIdentity::Primitive(wire::PrimitiveUint8)
-                    }
-                    _ => registry.node(&object)?.is_some_and(|(module, node)| {
-                        if !matches!(node.kind, wire::Array | wire::Slice) {
-                            return false;
-                        }
-                        registry
-                            .resolve(module, &node.elem)
-                            .and_then(|element| registry.underlying(&element))
-                            .is_ok_and(|element| {
-                                element == TypeIdentity::Primitive(wire::PrimitiveUint8)
-                            })
-                    }),
-                };
-                if !byte_sequence {
-                    return Err(RuntimeError::new(
-                        "invalid_operand",
-                        path,
-                        "index-convert requires string or byte sequence",
-                    ));
-                }
-                integer_inputs.push(1);
-                let target = resolve(&payload.r#type)?;
-                if !matches!(
-                    registry.underlying(&target)?,
-                    TypeIdentity::Primitive(kind)
-                        if (wire::PrimitiveInt..=wire::PrimitiveUintptr).contains(&kind)
-                ) {
-                    return Err(RuntimeError::new(
-                        "invalid_operand",
-                        path,
-                        "index-convert target must be an integer",
-                    ));
-                }
-                inputs = Some(vec![input(0).clone(), input(1).clone()]);
-                outputs = Some(vec![target]);
             }
             TypeAssertOk(payload) => {
                 outputs = Some(vec![resolve(&payload.r#type)?, boolean.clone()])
@@ -563,49 +525,6 @@ pub(super) fn verify_types(
                     outputs.get_or_insert_with(Vec::new).push(boolean.clone());
                 }
             }
-            CollectionSize => {
-                if *input(0) != TypeIdentity::Any || *input(1) != boolean {
-                    return Err(RuntimeError::new(
-                        "invalid_operand",
-                        path,
-                        "expected boxed collection and capacity flag",
-                    ));
-                }
-                outputs = Some(vec![TypeIdentity::Primitive(wire::PrimitiveInt)]);
-            }
-            MapLookupDynamic | MapEntryIds | MapReadEntry => {
-                if *input(0) != TypeIdentity::Any {
-                    return Err(RuntimeError::new(
-                        "invalid_operand",
-                        path,
-                        "expected boxed map",
-                    ));
-                }
-                let uint64 = TypeIdentity::Primitive(wire::PrimitiveUint64);
-                match instruction {
-                    MapLookupDynamic => {
-                        if *input(1) != TypeIdentity::Any {
-                            return Err(RuntimeError::new(
-                                "invalid_operand",
-                                path,
-                                "expected boxed map key",
-                            ));
-                        }
-                        outputs = Some(vec![TypeIdentity::Any, boolean.clone()]);
-                    }
-                    MapReadEntry => {
-                        if *input(1) != uint64 {
-                            return Err(RuntimeError::new(
-                                "invalid_operand",
-                                path,
-                                "expected entry identity",
-                            ));
-                        }
-                        outputs = Some(vec![TypeIdentity::Any, TypeIdentity::Any, boolean.clone()]);
-                    }
-                    _ => outputs = Some(vec![TypeIdentity::Slice(uint64.into())]),
-                }
-            }
             Reinterpret => {
                 let result = match input(0) {
                     TypeIdentity::Primitive(wire::PrimitiveFloat32) => wire::PrimitiveUint32,
@@ -711,72 +630,6 @@ pub(super) fn verify_types(
                         format!("branch condition is not boolean at {pc}"),
                     ));
                 }
-            }
-            CompareBranch(payload) => {
-                if !registry.identical(input(0), &resolve(&payload.r#type)?)? {
-                    return Err(RuntimeError::new(
-                        "invalid_operand",
-                        path,
-                        format!("comparison type mismatch at {pc}"),
-                    ));
-                }
-                scalar_result_type(registry, &payload.operator, &[input(0), input(1)], path)?;
-            }
-            LenCompareBranch(payload) => {
-                if !registry.identical(
-                    &resolve(&payload.r#type)?,
-                    &TypeIdentity::Primitive(wire::PrimitiveInt),
-                )? || !matches!(
-                    payload.operator.as_str(),
-                    "==" | "!=" | "<" | "<=" | ">" | ">="
-                ) {
-                    return Err(RuntimeError::new(
-                        "invalid_operand",
-                        path,
-                        "length comparison requires Int descriptor and comparison operator",
-                    ));
-                }
-                integer_inputs.push(1);
-                let mut object = input(0).clone();
-                if let Some(element) = registry.pointer_element(&object)? {
-                    object = element;
-                }
-                let length_bearing = match registry.underlying(&object)? {
-                    TypeIdentity::Primitive(wire::PrimitiveString) | TypeIdentity::Slice(_) => true,
-                    _ => registry.node(&object)?.is_some_and(|(_, node)| {
-                        matches!(
-                            node.kind,
-                            wire::Array | wire::Slice | wire::Map | wire::Waitable
-                        )
-                    }),
-                };
-                if !length_bearing {
-                    return Err(RuntimeError::new(
-                        "invalid_operand",
-                        path,
-                        "length comparison requires a length-bearing object",
-                    ));
-                }
-            }
-            UpdateCompareBranch(payload) => {
-                if operands.inputs.len() != 3 || operands.inputs[0].kind != 2 {
-                    return Err(RuntimeError::new(
-                        "invalid_operand",
-                        path,
-                        "update comparison requires a direct local and two operands",
-                    ));
-                }
-                let declared = resolve(&payload.r#type)?;
-                if !(0..3).all(|index| registry.identical(input(index), &declared).unwrap_or(false))
-                {
-                    return Err(RuntimeError::new(
-                        "invalid_operand",
-                        path,
-                        format!("update comparison type mismatch at {pc}"),
-                    ));
-                }
-                scalar_result_type(registry, &payload.update, &[input(0), input(1)], path)?;
-                scalar_result_type(registry, &payload.comparison, &[input(0), input(2)], path)?;
             }
             Unary(payload) => {
                 outputs = Some(vec![scalar_result_type(
@@ -1110,8 +963,7 @@ pub(super) fn verify(
             }
             if matches!(
                 function.code[pc],
-                Instruction::CompareBranch(_)
-                    | Instruction::Jump(_)
+                Instruction::Jump(_)
                     | Instruction::JumpIf(_)
                     | Instruction::TypeDispatch(_)
                     | Instruction::Return(_)
@@ -1126,10 +978,6 @@ pub(super) fn verify(
         }
         successors.clear();
         match &function.code[pc] {
-            Instruction::CompareBranch(payload) => {
-                successors.push(labels[&payload.label]);
-                successors.push(pc + 1);
-            }
             Instruction::Jump(jump) => successors.push(labels[&jump.label]),
             Instruction::JumpIf(jump) => {
                 successors.push(labels[&jump.label]);

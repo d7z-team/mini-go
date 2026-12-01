@@ -247,36 +247,38 @@ type InstanceInfo struct {
 }
 
 type ProgramInfo struct {
-	ModulePath     string
-	Package        string
-	TypeTable      *types.TypeTable
-	Relations      types.Relations
-	Constants      map[ast.NodeID]constant.Value
-	ConstObjects   map[ObjectID]constant.Value
-	ArrayLengths   map[ast.NodeID]int64
-	Universe       ScopeID
-	PackageScope   ScopeID
-	Scopes         map[ScopeID]*Scope
-	NodeScopes     map[ast.NodeID]ScopeID
-	Objects        map[ObjectID]Object
-	Defs           map[ast.NodeID][]ObjectID
-	Uses           map[ast.NodeID]ObjectID
-	NameDefs       map[ast.NameID]ObjectID
-	NameUses       map[ast.NameID]ObjectID
-	Exprs          map[ast.NodeID]ExprInfo
-	Types          map[ast.NodeID]TypeInfo
-	Calls          map[ast.NodeID]CallInfo
-	Instances      map[ast.NodeID]InstanceInfo
-	Selections     map[ast.NodeID]Selection
-	Operators      map[ast.NodeID]OperatorSelection
-	Composites     map[ast.NodeID]CompositeInfo
-	Embeds         map[ast.NodeID]EmbedInfo
-	Switches       map[ast.NodeID]SwitchInfo
-	IntrinsicCalls map[ast.NodeID]bytecode.IntrinsicDescriptor
-	Diagnostics    []source.Diagnostic
-	GenericDecls   map[ObjectID][]ObjectID
-	GenericMethods []GenericMethod
-	Functions      map[ast.NodeID]ObjectID
+	ModulePath        string
+	Package           string
+	TypeTable         *types.TypeTable
+	Relations         types.Relations
+	Constants         map[ast.NodeID]constant.Value
+	ConstObjects      map[ObjectID]constant.Value
+	ArrayLengths      map[ast.NodeID]int64
+	Universe          ScopeID
+	PackageScope      ScopeID
+	Scopes            map[ScopeID]*Scope
+	NodeScopes        map[ast.NodeID]ScopeID
+	Objects           map[ObjectID]Object
+	Defs              map[ast.NodeID][]ObjectID
+	Uses              map[ast.NodeID]ObjectID
+	NameDefs          map[ast.NameID]ObjectID
+	NameUses          map[ast.NameID]ObjectID
+	Exprs             map[ast.NodeID]ExprInfo
+	Types             map[ast.NodeID]TypeInfo
+	Calls             map[ast.NodeID]CallInfo
+	Instances         map[ast.NodeID]InstanceInfo
+	Selections        map[ast.NodeID]Selection
+	Operators         map[ast.NodeID]OperatorSelection
+	Composites        map[ast.NodeID]CompositeInfo
+	Embeds            map[ast.NodeID]EmbedInfo
+	Switches          map[ast.NodeID]SwitchInfo
+	IntrinsicCalls    map[ast.NodeID]bytecode.IntrinsicDescriptor
+	AssemblyFunctions map[ObjectID][]string
+	OpSets            map[ast.NodeID][]string
+	Diagnostics       []source.Diagnostic
+	GenericDecls      map[ObjectID][]ObjectID
+	GenericMethods    []GenericMethod
+	Functions         map[ast.NodeID]ObjectID
 }
 
 // CheckedProgram is the immutable boundary between source semantic analysis

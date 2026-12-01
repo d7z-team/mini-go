@@ -209,6 +209,7 @@ pub struct Instance {
     scope_cancellations: BTreeMap<u64, crate::ffi::CancellationListener>,
     cancellation_events: Arc<crate::ffi::CancellationEvents>,
     pub(crate) debug: debug::DebugState,
+    supported_extensions: Option<Arc<[String]>>,
     host_capabilities: HashSet<String>,
     retired_revisions: BTreeMap<u64, Arc<crate::program::Revision>>,
 }
@@ -273,12 +274,14 @@ impl Instance {
         let type_registry_revision = heap.type_registry_revision();
         let wake = Arc::new(Wake::default());
         let mut instance = Self {
+            supported_extensions: program.decoded.supported_extensions.clone(),
             types,
             type_registry_revision,
-            revision: Arc::new(crate::program::Revision {
-                generation: 1,
-                program,
-            }),
+            revision: Arc::new(crate::program::Revision::new(
+                1,
+                program.clone(),
+                program.decoded.supported_extensions.as_deref(),
+            )),
             heap,
             managed_maps: ManagedMapOwner::default(),
             channel_records: std::sync::Mutex::new(HashMap::new()),
@@ -1828,6 +1831,9 @@ impl Instance {
                     frame.pc = pc;
                 }
             }
+            Prepared::HasOps(index) => {
+                result = Some(Value::boolean(revision.available_queries[index]))
+            }
             Prepared::Intrinsic(intrinsic) => self.execute_intrinsic(intrinsic)?,
             Prepared::Constant(index) => {
                 result = Some(self.load_prepared_constant(&revision, index)?)
@@ -1920,45 +1926,7 @@ impl Instance {
                 let value = self.running.pop()?;
                 result = Some(crate::operators::unary(operator, value, &self.types)?);
             }
-            Prepared::LenCompareBranch {
-                operator,
-                target,
-                when,
-            } => {
-                let frame = self.running.frames.last().unwrap();
-                let object = frame.operand_from_end(pc, 1).unwrap().clone();
-                let right = frame.operand_from_end(pc, 0).unwrap().clone();
-                let length = self.container_length(object, false)?;
-                let matched = crate::operators::compare_length(operator.operator, length, &right)?;
-                let frame = self.running.frames.last_mut().unwrap();
-                frame.slot_input = 0;
-                if matched == when {
-                    frame.pc = target;
-                }
-            }
-            Prepared::UpdateCompareBranch {
-                update,
-                comparison,
-                target,
-                when,
-            } => {
-                let comparison_value = self.running.pop()?;
-                let update_value = self.running.pop()?;
-                let current_value = self.running.pop()?;
-                let updated =
-                    crate::operators::binary(update, &current_value, &update_value, &self.types)?;
-                let local = function.operands.inputs_at(pc)[0].index as usize;
-                self.store_local_retry_after_collection(local, updated.clone(), false)?;
-                let matched =
-                    crate::operators::binary(comparison, &updated, &comparison_value, &self.types)?;
-                let Data::Bool(matched) = matched.data else {
-                    unreachable!("comparison returns bool")
-                };
-                if matched == when {
-                    self.running.frames.last_mut().unwrap().pc = target;
-                }
-            }
-            Prepared::Binary(operator) | Prepared::CompareBranch { operator, .. } => {
+            Prepared::Binary(operator) => {
                 // Inputs stay rooted in their slots until commit, including
                 // while string allocation requests collection.
                 let frame = self.running.frames.last().unwrap();
@@ -1986,16 +1954,7 @@ impl Instance {
                 let value =
                     crate::operators::binary(operator, &left_value, &right_value, &self.types)?;
                 self.running.frames.last_mut().unwrap().slot_input = 0;
-                if let Prepared::CompareBranch { target, when, .. } = function.execution[pc] {
-                    let Data::Bool(matched) = value.data else {
-                        unreachable!("comparison returns bool")
-                    };
-                    if matched == when {
-                        self.running.frames.last_mut().unwrap().pc = target;
-                    }
-                } else {
-                    result = Some(value);
-                }
+                result = Some(value);
             }
             Prepared::MinMax {
                 kind,
@@ -2015,14 +1974,10 @@ impl Instance {
             Prepared::Operand | Prepared::Construct(_) => match instruction
                 .expect("unprepared operation descriptor")
             {
-                TypeDispatch(_)
-                | CompareBranch(_)
-                | LenCompareBranch(_)
-                | UpdateCompareBranch(_)
-                | GetPath(_)
-                | MinMax(_) => {
+                TypeDispatch(_) | GetPath(_) | MinMax(_) => {
                     unreachable!("dispatch is prepared")
                 }
+                HasOps(_) => unreachable!("query is prepared"),
                 Zero(_) => {
                     result = Some(self.zero(function.operand_types[pc].as_ref().unwrap())?);
                 }
@@ -2248,13 +2203,6 @@ impl Instance {
                     } else {
                         result = Some(value);
                     }
-                }
-                IndexConvert(_) => {
-                    let key = self.running.pop()?;
-                    let object = self.running.pop()?;
-                    let (value, _) = self.index_value(&object, &key)?;
-                    let typ = function.operand_types[pc].as_ref().unwrap().clone();
-                    result = Some(self.convert_value(value, typ)?);
                 }
                 StoreIndex => {
                     let mut values = self.running.pop_values(&self.frame_pool, 3)?;
@@ -2780,88 +2728,6 @@ impl Instance {
                         values.len(),
                         values,
                     )?);
-                }
-                CollectionSize => {
-                    let capacity = matches!(self.running.pop()?.data, Data::Bool(true));
-                    let mut value = self.running.pop()?;
-                    while let Data::Interface(inner) = value.data {
-                        value = Arc::unwrap_or_clone(inner);
-                    }
-                    let kind = self.types.node(&value.typ)?.map(|(_, node)| node.kind);
-                    if kind != Some(wire::Waitable) && (capacity || kind != Some(wire::Map)) {
-                        return Err(RuntimeError::new(
-                            "panic",
-                            "collection_size",
-                            "expected map length or channel size",
-                        ));
-                    }
-                    result = Some(Value::int(self.container_length(value, capacity)?));
-                }
-                MapLookupDynamic | MapEntryIds | MapReadEntry => {
-                    let op = &function.code[self.running.frames.last().unwrap().pc - 1];
-                    let arg = if matches!(op, MapLookupDynamic | MapReadEntry) {
-                        Some(self.running.pop()?)
-                    } else {
-                        None
-                    };
-                    let mut object = self.running.pop()?;
-                    while let Data::Interface(inner) = object.data {
-                        object = Arc::unwrap_or_clone(inner);
-                    }
-                    if !self
-                        .types
-                        .node(&object.typ)?
-                        .is_some_and(|(_, n)| n.kind == wire::Map)
-                    {
-                        return Err(RuntimeError::new("panic", op.opcode(), "expected map"));
-                    }
-                    match op {
-                        MapEntryIds => {
-                            let uint64 = TypeIdentity::Primitive(wire::PrimitiveUint64);
-                            let ids = self
-                                .map_entry_ids(&object)?
-                                .into_iter()
-                                .map(|u| Value {
-                                    typ: uint64.clone(),
-                                    data: Data::Unsigned(u),
-                                })
-                                .collect::<Vec<_>>();
-                            result = Some(self.make_slice(
-                                TypeIdentity::Slice(Arc::new(uint64)),
-                                ids.len(),
-                                ids.len(),
-                                ids,
-                            )?);
-                        }
-                        MapReadEntry => {
-                            let Data::Unsigned(id) = arg.unwrap().data else {
-                                return Err(RuntimeError::new(
-                                    "type_error",
-                                    "map",
-                                    "expected entry identity",
-                                ));
-                            };
-                            let entry = self.read_map_entry(&object, id)?;
-                            let found = entry.is_some();
-                            let nil = Value {
-                                typ: TypeIdentity::Any,
-                                data: Data::Nil,
-                            };
-                            let (key, value) = entry.unwrap_or((nil.clone(), nil));
-                            let k = self.coerce(key, &TypeIdentity::Any)?;
-                            let v = self.coerce(value, &TypeIdentity::Any)?;
-                            self.extend_results(vec![k, v, Value::boolean(found)])?;
-                        }
-                        _ => {
-                            let mut key = arg.unwrap();
-                            while let Data::Interface(inner) = key.data {
-                                key = Arc::unwrap_or_clone(inner);
-                            }
-                            let (value, found) = self.index_value(&object, &key)?;
-                            let value = self.coerce(value, &TypeIdentity::Any)?;
-                            self.extend_results(vec![value, Value::boolean(found)])?;
-                        }
-                    }
                 }
                 Reinterpret => {
                     let value = self.running.pop()?;

@@ -23,10 +23,11 @@ type buildOptions struct {
 	maxSteps        int64
 	shutdownTimeout time.Duration
 	sources         sourceOptions
-	cacheLog        io.Writer
+	traceOutput     io.Writer
 	rpcAddress      string
 	rpcTimeout      time.Duration
 	tags            stringList
+	traceInline     bool
 	optimization    compiler.OptimizationLevel
 	symbols         bool
 	imagePath       string
@@ -38,11 +39,13 @@ type buildOptions struct {
 func parseBuildOptions(command string, args []string, stderr io.Writer) (buildOptions, []string, error) {
 	flags := flag.NewFlagSet("mini-go "+command, flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	options := buildOptions{cacheLog: stderr, rpcTimeout: 10 * time.Second}
+	options := buildOptions{traceOutput: stderr, rpcTimeout: 10 * time.Second}
 	options.sources.flags(flags)
 	flags.Var(&options.tags, "tag", "enable a Mini-Go build tag; repeatable")
+
 	optimization := int(compiler.OptimizationDefault)
 	if command == "build" || command == "run" {
+		flags.BoolVar(&options.traceInline, "trace-inline", false, "report assembly inlining decisions on compiled packages")
 		flags.IntVar(&optimization, "O", optimization, "compiler optimization level: 0, 1, or 2")
 	}
 	switch command {
@@ -179,10 +182,17 @@ func loadBuildContext(environment commandEnvironment, options buildOptions, oper
 }
 
 func (build *buildContext) openCompiler() (*compiler.Compiler, error) {
+	var report func(compiler.InlineDecision)
+	if build.options.traceInline {
+		report = func(d compiler.InlineDecision) {
+			fmt.Fprintf(build.options.traceOutput, "%s:%d:%d %s.%s -> %s.%s: %s (HIR cost %d)\n", d.Site.File, d.Site.Line, d.Site.Column, d.CallerModule, d.Caller, d.CalleeModule, d.Callee, d.Reason, d.Cost)
+		}
+	}
 	return compiler.New(compiler.Options{
 		Sources: build.sources, Target: target.Target{Tags: append([]string(nil), build.options.tags...)}, Cache: cache.New(build.cache),
 		CacheVerify: build.cacheConfig.verify, CacheHash: build.cacheConfig.hash,
-		TraceCache:   newCacheTrace(build.cacheConfig, build.options.cacheLog),
+		TraceCache:   newCacheTrace(build.cacheConfig, build.options.traceOutput),
+		TraceInline:  report,
 		Optimization: build.options.optimization,
 		Symbols:      build.options.symbols,
 	})

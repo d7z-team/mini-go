@@ -221,7 +221,7 @@ func instructionNeedsControlLock(inst *preparedInstruction) bool {
 		preparedWaitableCanSend, preparedWaitableClose:
 		return true
 	case preparedCallIntrinsic:
-		return inst.primitive != nil && inst.primitive.Operation != ""
+		return inst.primitive != nil && (inst.primitive.Reflect != 0 || inst.primitive.ID == "sha256.compress")
 	default:
 		return false
 	}

@@ -81,9 +81,7 @@ type aser interface {
 	As(any) bool
 }
 
-// ErrUnsupported indicates that a requested operation cannot be performed,
-// because it is unsupported. For example, a call to [os.Link] when using a
-// file system that does not support hard links.
+// ErrUnsupported indicates that the requested operation is unsupported.
 //
 // Functions and methods should not return this error but should instead
 // return an error including appropriate context that satisfies

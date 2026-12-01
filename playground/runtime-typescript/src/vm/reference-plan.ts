@@ -141,11 +141,6 @@ export function prepareFrameReferences(
         branch(instruction.target!);
         fallsThrough = instruction.name !== "jump";
         break;
-      case "compare_branch":
-      case "len_compare_branch":
-      case "update_compare_branch":
-        branch(instruction.target!);
-        break;
       case "return":
       case "panic":
       case "tail_call_direct":

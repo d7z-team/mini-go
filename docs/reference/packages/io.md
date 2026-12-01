@@ -298,7 +298,7 @@ TeeReader returns a [Reader](io.md#type-reader) that writes to w what it reads f
 func WriteString(w Writer, text string) (n int, err error)
 ```
 
-WriteString writes the contents of the string s to w, which accepts a slice of bytes. If w implements [StringWriter](io.md#type-stringwriter), \[StringWriter.WriteString] is invoked directly. Otherwise, \[Writer.Write] is called exactly once.
+WriteString writes the contents of the string s to w, which accepts a slice of bytes. If w implements [StringWriter](io.md#type-stringwriter), [StringWriter.WriteString](io.md#method-stringwriterwritestring) is invoked directly. Otherwise, [Writer.Write](io.md#method-writerwrite) is called exactly once.
 
 ## Types
 

@@ -192,11 +192,26 @@ func TestCurrentSpecDescribesArtifactAndOpcodes(t *testing.T) {
 	if !fieldSpecPresent(decoded.ConstantFields, "untyped") {
 		t.Fatalf("expected constant.untyped in spec, got %#v", decoded.ConstantFields)
 	}
-	if fieldSpecPresent(decoded.ArtifactFields, "debug") || fieldSpecPresent(decoded.FunctionFields, "name") || fieldSpecPresent(decoded.InstructionFields, "source_points") {
-		t.Fatalf("executable spec still contains source symbols: %#v", decoded)
-	}
 	if decoded.SymbolsFormat != SymbolsFormat || decoded.SymbolsVersion != SymbolsVersion || !fieldSpecPresent(decoded.ProgramSymbolFields, "program_hash") || !fieldSpecPresent(decoded.FunctionSymbolFields, "locations") {
 		t.Fatalf("program symbol sidecar is missing from spec: %#v", decoded)
+	}
+	site := InlineSite{LocalPrefix: ".inline.2.", Parent: 1, Module: "lib", Function: "fn.Find", Call: Location{File: "app.mgo", Line: 3}}
+	wire, err := json.Marshal(site)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(wire, &fields); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range decoded.InlineSiteFields {
+		if _, ok := fields[field.Name]; !ok || field.Required != (field.Name != "parent") {
+			t.Fatalf("inline site field %+v does not match %s", field, wire)
+		}
+		delete(fields, field.Name)
+	}
+	if len(fields) != 0 {
+		t.Fatalf("inline site wire fields missing from spec: %v", fields)
 	}
 }
 

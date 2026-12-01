@@ -1,0 +1,8 @@
+package main
+
+import "strings"
+
+func Main() int {
+	text := strings.Repeat("a", 4096) + "z"
+	return strings.IndexByte(text, 'z')
+}

@@ -7,11 +7,12 @@ import (
 )
 
 type LoadOptions struct {
-	MaxArtifactBytes int
-	MaxDependencies  int
-	MaxTypes         int
-	MaxFunctions     int
-	MaxInstructions  int
+	DisabledExtensions ir.Extensions
+	MaxArtifactBytes   int
+	MaxDependencies    int
+	MaxTypes           int
+	MaxFunctions       int
+	MaxInstructions    int
 }
 
 var defaultLoadOptions = LoadOptions{

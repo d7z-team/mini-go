@@ -2,17 +2,19 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub const CONTRACT_JSON: &str = r###"{"compiler_id":"6fa14c237010405c849f286ab733004d8d1c6e6e9f6c2b45f33804c96d5145ad","execution_format":"mini-go-execution-image","execution_version":21,"execution_contract":"minigo.execution.v25","intrinsic_schema":"minigo.intrinsic.v10","spec":{"format":"mini-go-ir","version":35,"opcode_set":"minigo.ir.v20","symbols_format":"mini-go-program-symbols","symbols_version":1,"symbols_contract":"minigo.symbols.v1","artifact_fields":[{"name":"format","type":"string","required":true,"rule":"must be \"mini-go-ir\""},{"name":"version","type":"int","required":true,"rule":"must match current IR version"},{"name":"opcode_set","type":"string","required":true,"rule":"must be \"minigo.ir.v20\""},{"name":"module","type":"Module","required":true},{"name":"type_table","type":"TypeTable","required":true,"rule":"structured TypeRef graph; no canonical type text"},{"name":"constants","type":"[]Constant"},{"name":"globals","type":"[]Global"},{"name":"functions","type":"[]Function"},{"name":"exports","type":"[]Export"},{"name":"requirements","type":"[]Requirement"}],"module_fields":[{"name":"path","type":"string","required":true},{"name":"package","type":"string","required":true}],"type_ref_fields":[{"name":"kind","type":"TypeKind","required":true},{"name":"primitive","type":"PrimitiveKind"},{"name":"named","type":"{module_path,decl_id}","rule":"stable named identity"},{"name":"node","type":"type-node-id","rule":"references TypeTable.nodes"}],"type_node_fields":[{"name":"id","type":"type-node-id","required":true},{"name":"kind","type":"TypeKind","required":true},{"name":"name","type":"string"},{"name":"primitive","type":"PrimitiveKind"},{"name":"identity","type":"{module_path,decl_id}"},{"name":"alias","type":"bool"},{"name":"alias_target","type":"TypeRef"},{"name":"underlying","type":"TypeRef"},{"name":"elem","type":"TypeRef"},{"name":"key","type":"TypeRef"},{"name":"length","type":"int64","rule":"arrays require a non-negative length"},{"name":"direction","type":"ChannelDir"},{"name":"signature","type":"FunctionSignature"},{"name":"tuple","type":"[]TypeRef"},{"name":"field_directory","type":"string","rule":"immutable embedded flags and NUL-terminated UTF-8 field names in declaration order"},{"name":"field_records","type":"string","rule":"relative base-128 record index; logical offset, flags, terminated UTF-8 name and remaining tag bytes"},{"name":"fields","type":"[]Field"},{"name":"methods","type":"[]Method"},{"name":"terms","type":"[]TypeTerm"},{"name":"type_set","type":"bool"},{"name":"constraint","type":"TypeRef","rule":"compiler-only"},{"name":"base","type":"TypeRef","rule":"compiler-only"},{"name":"type_args","type":"[]TypeRef","rule":"compiler-only"}],"function_type_fields":[{"name":"params","type":"[]{type:TypeRef}"},{"name":"results","type":"[]TypeRef"},{"name":"variadic","type":"bool","rule":"requires a final slice parameter"}],"constant_fields":[{"name":"id","type":"string","required":true},{"name":"type","type":"TypeRef","required":true},{"name":"value","type":"json","required":true,"rule":"must decode according to type; byte slice constants use canonical base64 strings; exact untyped numbers use canonical text"},{"name":"untyped","type":"bool"}],"global_fields":[{"name":"id","type":"string","required":true},{"name":"type","type":"TypeRef","required":true}],"function_fields":[{"name":"id","type":"string","required":true},{"name":"signature","type":"FunctionSignature","required":true},{"name":"locals","type":"[]Local"},{"name":"result_locals","type":"[]local-id","rule":"must match named result order"},{"name":"upvalues","type":"[]Upvalue"},{"name":"code","type":"MicroCode","required":true}],"local_fields":[{"name":"id","type":"local-id","required":true},{"name":"type","type":"TypeRef","required":true}],"upvalue_fields":[{"name":"id","type":"upvalue-id","required":true},{"name":"type","type":"TypeRef","required":true}],"instruction_fields":[{"name":"op","type":"opcode","required":true},{"name":"payload","type":"opcode-payload"}],"micro_code_fields":[{"name":"types","type":"[]TypeRef","rule":"temporary slot types"},{"name":"instructions","type":"[]MicroInstruction"},{"name":"blocks","type":"[]BasicBlock","rule":"maximal executable ranges with logical fuel"},{"name":"operands","type":"[]RegisterFlow"},{"name":"descriptors","type":"DescriptorTables","required":true,"rule":"typed payload tables indexed by instruction descriptor"}],"micro_instruction_fields":[{"name":"0","type":"uint32","required":true,"rule":"low uint16 opcode and high uint16 typed mode; tuple has exactly four elements"},{"name":"1","type":"uint32","required":true,"rule":"index in the opcode's descriptor table"},{"name":"2","type":"uint32","required":true,"rule":"operand record index"},{"name":"3","type":"uint32","required":true,"rule":"non-zero logical fuel cost"}],"operand_fields":[{"name":"0","type":"uint8","required":true,"rule":"0: temporary slot; 1: package constant; 2: private local value; tuple has exactly two elements"},{"name":"1","type":"uint32","required":true,"rule":"index in the selected storage domain"}],"register_flow_fields":[{"name":"inputs","type":"[]Operand","rule":"values evaluated in source order; direct locals must not be addressable"},{"name":"outputs","type":"[]uint32","rule":"distinct typed targets: high bit clear selects a temporary slot disjoint from input slots; high bit set selects a private local value by the low 31 bits. Unary, binary, zero, len, cap, string-next-rune-index, index-convert, get-path and single-result producers require one output; call_direct and map_iter_next may write multiple results directly to distinct private locals"},{"name":"release","type":"[]uint32","rule":"clear after instruction completion, before entering the next instruction"},{"name":"release_before","type":"[]uint32","rule":"clear on instruction entry, once across suspension and retries"}],"export_fields":[{"name":"name","type":"string","required":true},{"name":"kind","type":"string","required":true},{"name":"id","type":"string","required":true},{"name":"type","type":"TypeRef","rule":"required for constant exports"},{"name":"untyped","type":"bool","rule":"only valid for constant exports"}],"requirement_fields":[{"name":"kind","type":"string","required":true},{"name":"module_path","type":"string","required":true},{"name":"hash","type":"string"},{"name":"exports","type":"[]string"}],"program_symbol_fields":[{"name":"format","type":"string","required":true},{"name":"version","type":"int","required":true},{"name":"compiler_id","type":"string","required":true},{"name":"contract_id","type":"string","required":true},{"name":"program_hash","type":"sha256-string","required":true},{"name":"optimization","type":"uint8"},{"name":"packages","type":"map[module-path]PackageSymbols","required":true},{"name":"hash","type":"sha256-string","required":true}],"package_symbol_fields":[{"name":"module_path","type":"string","required":true},{"name":"code_hash","type":"sha256-string","required":true},{"name":"source_hash","type":"sha256-string"},{"name":"files","type":"[]SourceFile"},{"name":"globals","type":"[]GlobalSymbol"},{"name":"functions","type":"[]FunctionSymbols"}],"global_symbol_fields":[{"name":"id","type":"global-id","required":true},{"name":"name","type":"string","required":true}],"function_symbol_fields":[{"name":"id","type":"function-id","required":true},{"name":"name","type":"string","required":true},{"name":"generated","type":"bool"},{"name":"declaration","type":"Location"},{"name":"locals","type":"[]LocalSymbol"},{"name":"upvalues","type":"[]UpvalueSymbol"},{"name":"scopes","type":"[]DebugScope"},{"name":"locations","type":"[]InstructionSymbol"}],"local_symbol_fields":[{"name":"id","type":"local-id","required":true},{"name":"name","type":"string"},{"name":"scope","type":"scope-id"},{"name":"generated","type":"bool"},{"name":"declaration","type":"Location"}],"upvalue_symbol_fields":[{"name":"id","type":"upvalue-id","required":true},{"name":"name","type":"string"}],"instruction_symbol_fields":[{"name":"pc","type":"int","required":true},{"name":"points","type":"[]Location","required":true,"rule":"ordered unique source locations; first is primary"}],"debug_scope_fields":[{"name":"id","type":"scope-id","required":true},{"name":"parent","type":"scope-id"},{"name":"ranges","type":"[]PCRange"}],"pc_range_fields":[{"name":"start","type":"int","required":true},{"name":"end","type":"int","required":true,"rule":"half-open final instruction range [start,end)"}],"source_file_fields":[{"name":"id","type":"string","required":true},{"name":"path","type":"string","required":true},{"name":"hash","type":"sha256-string"}],"location_fields":[{"name":"file","type":"debug-file-id-or-path","required":true},{"name":"line","type":"int","required":true,"rule":"positive"},{"name":"column","type":"int","required":true,"rule":"non-negative"}],"validation_limits":[{"name":"MaxTypes","type":"int","rule":"maximum type declarations; non-positive disables this limit"},{"name":"MaxConstants","type":"int","rule":"maximum constants; non-positive disables this limit"},{"name":"MaxGlobals","type":"int","rule":"maximum globals; non-positive disables this limit"},{"name":"MaxFunctions","type":"int","rule":"maximum functions; non-positive disables this limit"},{"name":"MaxExports","type":"int","rule":"maximum exports; non-positive disables this limit"},{"name":"MaxRequirements","type":"int","rule":"maximum module requirements; non-positive disables this limit"},{"name":"MaxInstructions","type":"int","rule":"maximum total instructions; non-positive disables this limit"},{"name":"MaxLocalsPerFunction","type":"int","rule":"maximum locals per function; non-positive disables this limit"},{"name":"MaxUpvaluesPerFunction","type":"int","rule":"maximum upvalues per function; non-positive disables this limit"},{"name":"MaxPayloadBytes","type":"int","rule":"maximum single and aggregate logical descriptor bytes, including strings and tables; non-positive disables this limit"},{"name":"MaxConstantBytes","type":"int","rule":"maximum single constant bytes and total constant bytes; non-positive disables this limit"}],"payloads":[{"name":"field_path","fields":[{"name":"type","type":"TypeRef","required":true},{"name":"fields","type":"[]uint32","required":true}]},{"name":"compare_branch","fields":[{"name":"operator","type":"comparison","required":true},{"name":"type","type":"TypeRef","required":true},{"name":"label","type":"label","required":true},{"name":"when","type":"bool","required":true}]},{"name":"update_compare_branch","fields":[{"name":"update","type":"enum(+,-)","required":true},{"name":"comparison","type":"comparison","required":true},{"name":"type","type":"TypeRef","required":true},{"name":"label","type":"label","required":true},{"name":"when","type":"bool","required":true}]},{"name":"type_dispatch","fields":[{"name":"subject","type":"local-id","required":true},{"name":"default","type":"label","required":true},{"name":"default_local","type":"local-id"},{"name":"cases","type":"[]type-case","required":true}]},{"name":"select","fields":[{"name":"index","type":"local-id","required":true},{"name":"default","type":"bool"},{"name":"cases","type":"[]select-case","rule":"evaluated channel local and either send local or receive value/ok locals"}]},{"name":"const","fields":[{"name":"constant","type":"constant-id","required":true}]},{"name":"local","fields":[{"name":"local","type":"local-id","required":true},{"name":"rebind","type":"bool","rule":"store_local only: replace the runtime local before a declaration binding is stored"}]},{"name":"upvalue","fields":[{"name":"upvalue","type":"upvalue-id","required":true}]},{"name":"global","fields":[{"name":"global","type":"global-id","required":true}]},{"name":"address","fields":[{"name":"kind","type":"enum(local,upvalue,global,export)","required":true},{"name":"local","type":"local-id"},{"name":"upvalue","type":"upvalue-id"},{"name":"global","type":"global-id"},{"name":"module_path","type":"module-path","rule":"required for export addresses; mutually exclusive with local, upvalue and global ids"},{"name":"export","type":"export-name","rule":"required for export addresses; must resolve to a global variable"},{"name":"path","type":"[]address-segment(field,index,indirect)"}]},{"name":"type","fields":[{"name":"type","type":"canonical-type","required":true},{"name":"variadic","type":"bool","rule":"when true, type must be a function signature with a final Slice<T> parameter"}]},{"name":"operator","fields":[{"name":"operator","type":"string","required":true}]},{"name":"minmax","fields":[{"name":"type","type":"TypeRef","required":true},{"name":"operator","type":"string","required":true,"rule":"min or max"},{"name":"arg_count","type":"int","required":true,"rule":"at least one"}]},{"name":"make_sequence","fields":[{"name":"type","type":"canonical-type","required":true},{"name":"element_count","type":"int","required":true,"rule":"non-negative"}]},{"name":"make_map","fields":[{"name":"type","type":"canonical-type","required":true},{"name":"entry_count","type":"int","required":true,"rule":"non-negative key/value pair count"},{"name":"has_capacity","type":"bool","rule":"when true, the final input is a capacity hint after the key/value pairs"}]},{"name":"make_struct","fields":[{"name":"type","type":"canonical-type","required":true},{"name":"fields","type":"[]field-name"}]},{"name":"make_slice","fields":[{"name":"type","type":"canonical-type","required":true},{"name":"has_capacity","type":"bool"}]},{"name":"make_waitable","fields":[{"name":"type","type":"canonical-type","required":true}]},{"name":"count","fields":[{"name":"count","type":"int","required":true,"rule":"non-negative"},{"name":"expand","type":"bool"}]},{"name":"field","fields":[{"name":"field","type":"field-name","required":true}]},{"name":"export","fields":[{"name":"module_path","type":"module-path","required":true},{"name":"export","type":"export-name","required":true}]},{"name":"init_module","fields":[{"name":"module_path","type":"module-path","required":true}]},{"name":"label","fields":[{"name":"label","type":"label","required":true}]},{"name":"jump","fields":[{"name":"label","type":"label","required":true},{"name":"negate","type":"bool","rule":"jump_if branches when condition differs from negate; defaults to false; ignored by unconditional jump"}]},{"name":"call","fields":[{"name":"module_path","type":"module-path","rule":"optional exact target module; omitted for the current module"},{"name":"function","type":"function-id"},{"name":"arg_count","type":"int","required":true,"rule":"non-negative"},{"name":"result_count","type":"int","rule":"non-negative"}]},{"name":"call_interface","fields":[{"name":"interface_type","type":"canonical-type","required":true},{"name":"method","type":"method-name","required":true},{"name":"arg_count","type":"int","required":true,"rule":"non-negative"},{"name":"result_count","type":"int","rule":"non-negative"}]},{"name":"closure","fields":[{"name":"module_path","type":"module-path","rule":"optional exact target module; omitted for the current module"},{"name":"function","type":"function-id","required":true},{"name":"captures","type":"[]address","rule":"local, upvalue or global captures in the creating frame"}]},{"name":"return","fields":[{"name":"result_count","type":"int","required":true,"rule":"non-negative"}]},{"name":"defer","fields":[{"name":"owner_depth","type":"int","rule":"optional non-negative caller depth; omitted or zero registers on the current frame"}]},{"name":"call_import","fields":[{"name":"name","type":"string","required":true,"rule":"versioned host symbol"},{"name":"signature","type":"string","required":true,"rule":"canonical host signature"},{"name":"route","type":"string"},{"name":"contract_hash","type":"string"},{"name":"receiver_hash","type":"string"},{"name":"ownership","type":"string"}]}],"opcodes":[{"op":"type_dispatch","category":"control","payload":"type_dispatch","operands":"no temporary operands","arity":{"kind":"fixed","inputs":0,"outputs":0},"notes":"select the first matching type case and bind its local"},{"op":"select","category":"waitable","payload":"select","operands":"no temporary operands","arity":{"kind":"fixed","inputs":0,"outputs":0},"notes":"commit exactly one communication, storing index and receive results in locals; may suspend"},{"op":"const","category":"value","payload":"const","operands":"write constant","arity":{"kind":"fixed","inputs":0,"outputs":1}},{"op":"zero","category":"value","payload":"type","operands":"write zero value","arity":{"kind":"fixed","inputs":0,"outputs":1}},{"op":"pop","category":"value","operands":"read 1","arity":{"kind":"fixed","inputs":1,"outputs":0}},{"op":"unary","category":"value","payload":"operator","operands":"read 1, write 1","arity":{"kind":"fixed","inputs":1,"outputs":1}},{"op":"binary","category":"value","payload":"operator","operands":"read 2, write 1","arity":{"kind":"fixed","inputs":2,"outputs":1}},{"op":"load_local","category":"value","payload":"local","operands":"write local","arity":{"kind":"fixed","inputs":0,"outputs":1}},{"op":"store_local","category":"value","payload":"local","operands":"read value","arity":{"kind":"fixed","inputs":1,"outputs":0}},{"op":"load_upvalue","category":"value","payload":"upvalue","operands":"write upvalue","arity":{"kind":"fixed","inputs":0,"outputs":1}},{"op":"store_upvalue","category":"value","payload":"upvalue","operands":"read value","arity":{"kind":"fixed","inputs":1,"outputs":0}},{"op":"load_global","category":"value","payload":"global","operands":"write global","arity":{"kind":"fixed","inputs":0,"outputs":1}},{"op":"store_global","category":"value","payload":"global","operands":"read value","arity":{"kind":"fixed","inputs":1,"outputs":0}},{"op":"label","category":"control","payload":"label","operands":"no temporary operands","arity":{"kind":"fixed","inputs":0,"outputs":0}},{"op":"jump","category":"control","payload":"jump","operands":"no temporary operands","arity":{"kind":"fixed","inputs":0,"outputs":0},"terminal":true},{"op":"jump_if","category":"control","payload":"jump","operands":"read condition","arity":{"kind":"fixed","inputs":1,"outputs":0}},{"op":"return","category":"control","payload":"return","operands":"read count","arity":{"kind":"payload","inputs":0,"outputs":0},"terminal":true},{"op":"panic","category":"control","operands":"read panic value","arity":{"kind":"fixed","inputs":1,"outputs":0},"terminal":true},{"op":"recover","category":"control","operands":"write recovered panic value","arity":{"kind":"fixed","inputs":0,"outputs":1}},{"op":"defer_push","category":"control","payload":"defer","operands":"read function","arity":{"kind":"fixed","inputs":1,"outputs":0},"notes":"owner_depth lets compiler-lowered helper frames register a deferred call on an enclosing source frame"},{"op":"call_value","category":"call","payload":"call","operands":"read callee and args, write results","arity":{"kind":"payload","inputs":0,"outputs":0}},{"op":"call_direct","category":"call","payload":"call","operands":"read args, write results; results may target distinct private locals","arity":{"kind":"payload","inputs":0,"outputs":0}},{"op":"tail_call_direct","category":"call","payload":"call","operands":"read args and complete through target","arity":{"kind":"payload","inputs":0,"outputs":0},"terminal":true},{"op":"call_interface","category":"call","payload":"call_interface","operands":"read interface receiver and args, write results","arity":{"kind":"payload","inputs":0,"outputs":0},"notes":"dynamic dispatch by canonical interface method metadata; not Go source selector syntax"},{"op":"make_closure","category":"call","payload":"closure","operands":"write closure","arity":{"kind":"fixed","inputs":0,"outputs":1}},{"op":"make_sequence","category":"composite","payload":"make_sequence","operands":"read elements, write sequence","arity":{"kind":"payload","inputs":0,"outputs":0}},{"op":"make_map","category":"composite","payload":"make_map","operands":"read key/value pairs, write map","arity":{"kind":"payload","inputs":0,"outputs":0}},{"op":"make_struct","category":"composite","payload":"make_struct","operands":"read fields, write struct","arity":{"kind":"payload","inputs":0,"outputs":0}},{"op":"make_slice","category":"composite","payload":"make_slice","operands":"read len[/cap], write slice","arity":{"kind":"payload","inputs":0,"outputs":0}},{"op":"make_waitable","category":"resource","payload":"make_waitable","operands":"read capacity, write waitable resource","arity":{"kind":"fixed","inputs":1,"outputs":1},"notes":"compiler-defined communication resource; backend provides the waitable protocol"},{"op":"load_index","category":"composite","operands":"read object and index, write value","arity":{"kind":"fixed","inputs":2,"outputs":1}},{"op":"load_index_ok","category":"composite","operands":"read map and key, write value and ok","arity":{"kind":"fixed","inputs":2,"outputs":2}},{"op":"string_rune_at","category":"composite","operands":"read string and index, write rune","arity":{"kind":"fixed","inputs":2,"outputs":1}},{"op":"string_next_rune_index","category":"composite","operands":"read string and index, write next index","arity":{"kind":"fixed","inputs":2,"outputs":1}},{"op":"slice","category":"composite","operands":"read object/low/high/max, write slice","arity":{"kind":"fixed","inputs":4,"outputs":1}},{"op":"len","category":"composite","operands":"read object, write len","arity":{"kind":"fixed","inputs":1,"outputs":1}},{"op":"cap","category":"composite","operands":"read object, write cap","arity":{"kind":"fixed","inputs":1,"outputs":1}},{"op":"append","category":"composite","payload":"count","operands":"read slice and values, write slice","arity":{"kind":"payload","inputs":0,"outputs":0}},{"op":"delete","category":"composite","operands":"read map and key","arity":{"kind":"fixed","inputs":2,"outputs":0}},{"op":"clear","category":"composite","operands":"read container","arity":{"kind":"fixed","inputs":1,"outputs":0}},{"op":"copy","category":"composite","operands":"read dst/src, write copied count","arity":{"kind":"fixed","inputs":2,"outputs":1}},{"op":"map_keys","category":"composite","operands":"read map, write array of keys","arity":{"kind":"fixed","inputs":1,"outputs":1}},{"op":"map_iter_init","category":"composite","payload":"local","operands":"read map; replace frame-owned iterator identified by local","arity":{"kind":"fixed","inputs":1,"outputs":0}},{"op":"map_iter_next","category":"composite","payload":"local","operands":"write key, value, ok; skip deleted entries and observe current values","arity":{"kind":"fixed","inputs":0,"outputs":3}},{"op":"map_iter_close","category":"composite","payload":"local","operands":"no temporary operands; release frame-owned iterator","arity":{"kind":"fixed","inputs":0,"outputs":0}},{"op":"load_field","category":"composite","payload":"field","operands":"read object, write field","arity":{"kind":"fixed","inputs":1,"outputs":1}},{"op":"store_index","category":"composite","operands":"read object/index/value","arity":{"kind":"fixed","inputs":3,"outputs":0}},{"op":"store_field","category":"composite","payload":"field","operands":"read object/value","arity":{"kind":"fixed","inputs":2,"outputs":0}},{"op":"type_assert","category":"type_pointer","payload":"type","operands":"read value, write asserted value","arity":{"kind":"fixed","inputs":1,"outputs":1}},{"op":"type_assert_ok","category":"type_pointer","payload":"type","operands":"read value, write value and ok","arity":{"kind":"fixed","inputs":1,"outputs":2}},{"op":"convert","category":"type_pointer","payload":"type","operands":"read value, write converted value","arity":{"kind":"fixed","inputs":1,"outputs":1}},{"op":"address_of","category":"type_pointer","payload":"address","operands":"write pointer","arity":{"kind":"fixed","inputs":0,"outputs":1},"notes":"export addresses initialize the target module through the scheduler and refer to its global slot"},{"op":"load_indirect","category":"type_pointer","operands":"read pointer, write value","arity":{"kind":"fixed","inputs":1,"outputs":1}},{"op":"store_indirect","category":"type_pointer","operands":"read pointer/value","arity":{"kind":"fixed","inputs":2,"outputs":0}},{"op":"waitable_send","category":"waitable","operands":"read waitable/value","arity":{"kind":"fixed","inputs":2,"outputs":0},"notes":"compiler-defined send capability; may block through the generic scheduler"},{"op":"waitable_recv","category":"waitable","operands":"read waitable, write value","arity":{"kind":"fixed","inputs":1,"outputs":1},"notes":"compiler-defined receive capability"},{"op":"waitable_recv_ok","category":"waitable","operands":"read waitable, write value/ok","arity":{"kind":"fixed","inputs":1,"outputs":2},"notes":"compiler-defined receive capability with completion state"},{"op":"waitable_can_recv","category":"waitable","operands":"read waitable, write ready","arity":{"kind":"fixed","inputs":1,"outputs":1},"notes":"receive readiness probe"},{"op":"waitable_try_recv","category":"waitable","operands":"read waitable, write value/ready","arity":{"kind":"fixed","inputs":1,"outputs":2},"notes":"non-blocking receive attempt"},{"op":"waitable_try_send","category":"waitable","operands":"read waitable/value, write ready","arity":{"kind":"fixed","inputs":2,"outputs":1},"notes":"non-blocking send attempt"},{"op":"waitable_can_send","category":"waitable","operands":"read waitable, write ready","arity":{"kind":"fixed","inputs":1,"outputs":1},"notes":"send readiness probe"},{"op":"waitable_close","category":"waitable","operands":"read waitable","arity":{"kind":"fixed","inputs":1,"outputs":0},"notes":"compiler-defined resource close operation"},{"op":"init_module","category":"module","payload":"init_module","operands":"no temporary operands","arity":{"kind":"fixed","inputs":0,"outputs":0}},{"op":"load_export","category":"module","payload":"export","operands":"write module export","arity":{"kind":"fixed","inputs":0,"outputs":1}},{"op":"spawn","category":"scheduler","payload":"call","operands":"read callee and args","arity":{"kind":"payload","inputs":0,"outputs":0}},{"op":"call_import","category":"host","payload":"call_import","operands":"typed inputs and outputs of the resolved host import","arity":{"kind":"payload","inputs":0,"outputs":0}},{"op":"collection_size","category":"composite","operands":"read a boxed map length or channel length/capacity selected by a boolean","arity":{"kind":"fixed","inputs":2,"outputs":1}},{"op":"compare_branch","category":"control","payload":"compare_branch","operands":"consume two operands","arity":{"kind":"fixed","inputs":2,"outputs":0},"notes":"compare typed operands and branch with explicit polarity"},{"op":"get_path","category":"value","payload":"field_path","operands":"consume one operand, produce one result","arity":{"kind":"fixed","inputs":1,"outputs":1},"notes":"read a bounded sequence of declared fields"},{"op":"index_convert","category":"composite","payload":"type","operands":"read indexable object/index, write converted integer","arity":{"kind":"fixed","inputs":2,"outputs":1},"notes":"fused load_index followed by a scalar integer conversion"},{"op":"len_compare_branch","category":"control","payload":"compare_branch","operands":"read indexable object/integer, branch without materializing len","arity":{"kind":"fixed","inputs":2,"outputs":0},"notes":"length is the left comparison operand; compiler normalizes the operator when source length was on the right"},{"op":"min_max","category":"value","payload":"minmax","operands":"read ordered values, write selected value","arity":{"kind":"payload","inputs":0,"outputs":0}},{"op":"update_compare_branch","category":"control","payload":"update_compare_branch","operands":"read private local/update/comparison operands, update the local and branch","arity":{"kind":"fixed","inputs":3,"outputs":0},"notes":"fused scalar local update followed by a typed comparison"},{"op":"reinterpret","category":"value","operands":"reinterpret Float32/64 and Uint32/64 bits at the same width","arity":{"kind":"fixed","inputs":1,"outputs":1}},{"op":"timer_arm","category":"scheduler","operands":"arm a scope timer with delay and period in nanoseconds","arity":{"kind":"fixed","inputs":3,"outputs":0}},{"op":"timer_disarm","category":"scheduler","operands":"stop the active timer associated with a signal channel","arity":{"kind":"fixed","inputs":1,"outputs":1}},{"op":"mutex_lock","category":"scheduler","operands":"acquire a mutex or suspend the task","arity":{"kind":"fixed","inputs":1,"outputs":0}},{"op":"mutex_try_lock","category":"scheduler","operands":"try to acquire a mutex","arity":{"kind":"fixed","inputs":1,"outputs":1}},{"op":"mutex_unlock","category":"scheduler","operands":"release a mutex and hand off to a waiter","arity":{"kind":"fixed","inputs":1,"outputs":0}},{"op":"map_lookup_dynamic","category":"composite","operands":"look up a key in a boxed map, returning a boxed element and presence","arity":{"kind":"fixed","inputs":2,"outputs":2}},{"op":"map_entry_ids","category":"composite","operands":"capture generation-tagged identities for live map entries","arity":{"kind":"fixed","inputs":1,"outputs":1}},{"op":"map_read_entry","category":"composite","operands":"read the current key and value for a captured map entry identity","arity":{"kind":"fixed","inputs":2,"outputs":3}},{"op":"find_byte","category":"dynamic","operands":"function(String, Int, Int, Uint8) Int","arity":{"kind":"fixed","inputs":4,"outputs":1}},{"op":"sha256_compress","category":"dynamic","operands":"function(Array<8, Uint32>, Slice<Uint8>) Array<8, Uint32>","arity":{"kind":"fixed","inputs":2,"outputs":1}},{"op":"inspect_value_type","category":"dynamic","operands":"function(Any, Bool) tuple(Uint, Bool, Bool)","arity":{"kind":"fixed","inputs":2,"outputs":3}},{"op":"element_implements","category":"dynamic","operands":"function(Any, Any) Bool","arity":{"kind":"fixed","inputs":2,"outputs":1}},{"op":"store_assignable","category":"dynamic","operands":"function(Any, Any) Bool","arity":{"kind":"fixed","inputs":2,"outputs":1}},{"op":"dynamic_type","category":"dynamic","operands":"function(Any) reflect.Type","arity":{"kind":"fixed","inputs":1,"outputs":1}},{"op":"load_type_child","category":"dynamic","operands":"function(reflect.Type, Int, Int) reflect.Type","arity":{"kind":"fixed","inputs":3,"outputs":1}},{"op":"reference_equal","category":"dynamic","operands":"function(reflect.Value, reflect.Value) Bool","arity":{"kind":"fixed","inputs":2,"outputs":1}},{"op":"load_method_record","category":"dynamic","operands":"function(reflect.Type, Int) tuple(reflect.Method, String, Bool)","arity":{"kind":"fixed","inputs":2,"outputs":3}},{"op":"type_array_of","category":"dynamic","operands":"function(Int, reflect.Type) tuple(reflect.Type, String, Bool)","arity":{"kind":"fixed","inputs":2,"outputs":3}},{"op":"type_chan_of","category":"dynamic","operands":"function(reflect.ChanDir, reflect.Type) tuple(reflect.Type, String, Bool)","arity":{"kind":"fixed","inputs":2,"outputs":3}},{"op":"type_func_of","category":"dynamic","operands":"function(Slice<reflect.Type>, Slice<reflect.Type>, Bool) tuple(reflect.Type, String, Bool)","arity":{"kind":"fixed","inputs":3,"outputs":3}},{"op":"type_struct_of","category":"dynamic","operands":"function(Slice<reflect.StructField>) tuple(reflect.Type, String, Bool)","arity":{"kind":"fixed","inputs":1,"outputs":3}},{"op":"type_assignable_to","category":"dynamic","operands":"function(reflect.Type, reflect.Type) Bool","arity":{"kind":"fixed","inputs":2,"outputs":1}},{"op":"type_convertible_to","category":"dynamic","operands":"function(reflect.Type, reflect.Type) Bool","arity":{"kind":"fixed","inputs":2,"outputs":1}},{"op":"type_implements","category":"dynamic","operands":"function(reflect.Type, reflect.Type) Bool","arity":{"kind":"fixed","inputs":2,"outputs":1}},{"op":"type_pointer_to","category":"dynamic","operands":"function(reflect.Type) tuple(reflect.Type, String, Bool)","arity":{"kind":"fixed","inputs":1,"outputs":3}},{"op":"type_slice_of","category":"dynamic","operands":"function(reflect.Type) tuple(reflect.Type, String, Bool)","arity":{"kind":"fixed","inputs":1,"outputs":3}},{"op":"type_map_of","category":"dynamic","operands":"function(reflect.Type, reflect.Type) tuple(reflect.Type, String, Bool)","arity":{"kind":"fixed","inputs":2,"outputs":3}},{"op":"dynamic_value","category":"dynamic","operands":"function(Any) reflect.Value","arity":{"kind":"fixed","inputs":1,"outputs":1}},{"op":"dynamic_elem","category":"dynamic","operands":"function(reflect.Value) tuple(reflect.Value, String, Bool)","arity":{"kind":"fixed","inputs":1,"outputs":3}},{"op":"dynamic_addr","category":"dynamic","operands":"function(reflect.Value) tuple(reflect.Value, String, Bool)","arity":{"kind":"fixed","inputs":1,"outputs":3}},{"op":"dynamic_slice","category":"dynamic","operands":"function(reflect.Value, Int, Int) tuple(reflect.Value, String, Bool)","arity":{"kind":"fixed","inputs":3,"outputs":3}},{"op":"dynamic_slice3","category":"dynamic","operands":"function(reflect.Value, Int, Int, Int) tuple(reflect.Value, String, Bool)","arity":{"kind":"fixed","inputs":4,"outputs":3}},{"op":"load_location","category":"dynamic","operands":"function(reflect.Value) tuple(reflect.Value, String, Bool)","arity":{"kind":"fixed","inputs":1,"outputs":3}},{"op":"dynamic_equal","category":"dynamic","operands":"function(reflect.Value, reflect.Value) tuple(Bool, String, Bool)","arity":{"kind":"fixed","inputs":2,"outputs":3}},{"op":"dynamic_convert","category":"dynamic","operands":"function(reflect.Value, reflect.Type) tuple(reflect.Value, String, Bool)","arity":{"kind":"fixed","inputs":2,"outputs":3}},{"op":"dynamic_append","category":"dynamic","operands":"function(reflect.Value, Slice<reflect.Value>) tuple(reflect.Value, String, Bool)","arity":{"kind":"fixed","inputs":2,"outputs":3}},{"op":"dynamic_append_slice","category":"dynamic","operands":"function(reflect.Value, reflect.Value) tuple(reflect.Value, String, Bool)","arity":{"kind":"fixed","inputs":2,"outputs":3}},{"op":"dynamic_copy","category":"dynamic","operands":"function(reflect.Value, reflect.Value) tuple(Int, String, Bool)","arity":{"kind":"fixed","inputs":2,"outputs":3}},{"op":"dynamic_set_len","category":"dynamic","operands":"function(reflect.Value, Int) tuple(String, Bool)","arity":{"kind":"fixed","inputs":2,"outputs":2}},{"op":"dynamic_set_cap","category":"dynamic","operands":"function(reflect.Value, Int) tuple(String, Bool)","arity":{"kind":"fixed","inputs":2,"outputs":2}},{"op":"dynamic_grow","category":"dynamic","operands":"function(reflect.Value, Int) tuple(String, Bool)","arity":{"kind":"fixed","inputs":2,"outputs":2}},{"op":"dynamic_field_by_index","category":"dynamic","operands":"function(reflect.Value, Slice<Int>) tuple(reflect.Value, String, Bool)","arity":{"kind":"fixed","inputs":2,"outputs":3}},{"op":"dynamic_index","category":"dynamic","operands":"function(reflect.Value, Int) tuple(reflect.Value, String, Bool)","arity":{"kind":"fixed","inputs":2,"outputs":3}},{"op":"dynamic_set","category":"dynamic","operands":"function(reflect.Value, reflect.Value) tuple(String, Bool)","arity":{"kind":"fixed","inputs":2,"outputs":2}},{"op":"dynamic_set_map_index","category":"dynamic","operands":"function(reflect.Value, reflect.Value, reflect.Value) tuple(String, Bool)","arity":{"kind":"fixed","inputs":3,"outputs":2}},{"op":"bind_method","category":"dynamic","operands":"function(reflect.Value, reflect.Method) tuple(reflect.Value, String, Bool)","arity":{"kind":"fixed","inputs":2,"outputs":3}},{"op":"call_dynamic","category":"dynamic","operands":"function(reflect.Value, Slice<reflect.Value>, Bool) tuple(Slice<reflect.Value>, String, Bool)","arity":{"kind":"fixed","inputs":3,"outputs":3}},{"op":"adapt_function","category":"dynamic","operands":"function(reflect.Type, function(Slice<reflect.Value>) Slice<reflect.Value>) tuple(reflect.Value, String, Bool)","arity":{"kind":"fixed","inputs":2,"outputs":3}},{"op":"dynamic_recv","category":"dynamic","operands":"function(reflect.Value) tuple(reflect.Value, Bool, String, Bool)","arity":{"kind":"fixed","inputs":1,"outputs":4}},{"op":"type_make_chan","category":"dynamic","operands":"function(reflect.Type, Int) tuple(reflect.Value, String, Bool)","arity":{"kind":"fixed","inputs":2,"outputs":3}},{"op":"dynamic_send","category":"dynamic","operands":"function(reflect.Value, reflect.Value) tuple(String, Bool)","arity":{"kind":"fixed","inputs":2,"outputs":2}},{"op":"dynamic_try_recv","category":"dynamic","operands":"function(reflect.Value) tuple(reflect.Value, Bool, String, Bool)","arity":{"kind":"fixed","inputs":1,"outputs":4}},{"op":"dynamic_try_send","category":"dynamic","operands":"function(reflect.Value, reflect.Value) tuple(Bool, String, Bool)","arity":{"kind":"fixed","inputs":2,"outputs":3}},{"op":"dynamic_close","category":"dynamic","operands":"function(reflect.Value) tuple(String, Bool)","arity":{"kind":"fixed","inputs":1,"outputs":2}},{"op":"select_dynamic","category":"dynamic","operands":"function(Slice<reflect.SelectCase>) tuple(Int, reflect.Value, Bool, String, Bool)","arity":{"kind":"fixed","inputs":1,"outputs":5}},{"op":"type_zero","category":"dynamic","operands":"function(reflect.Type) tuple(reflect.Value, String, Bool)","arity":{"kind":"fixed","inputs":1,"outputs":3}},{"op":"type_new","category":"dynamic","operands":"function(reflect.Type) tuple(reflect.Value, String, Bool)","arity":{"kind":"fixed","inputs":1,"outputs":3}},{"op":"type_make_slice","category":"dynamic","operands":"function(reflect.Type, Int, Int) tuple(reflect.Value, String, Bool)","arity":{"kind":"fixed","inputs":3,"outputs":3}},{"op":"type_make_map","category":"dynamic","operands":"function(reflect.Type) tuple(reflect.Value, String, Bool)","arity":{"kind":"fixed","inputs":1,"outputs":3}}],"type_rules":["TypeRef.kind selects either an inline void/any/primitive/named value or a TypeTable node","named identity is the pair (module_path, decl_id)","slice and array are distinct kinds; array length is a non-negative part of type identity","function variadic metadata is retained in FunctionSignature","type parameters and instances are compiler-only and are rejected by runtime validation"],"hash_rule":"sha256 over EncodeJSON canonical artifact bytes; canonical JSON is validated, emitted with stable struct field order and no trailing newline","requirement_rule":"artifact requirements declare source modules by exact module_path, hash, and exports; loader rejects missing or mismatched requirements before execution","symbol_rule":"ProgramSymbols is an optional immutable sidecar bound to one ProgramHash and exact package CodeHash values; it never changes executable identity"},"intrinsics":[{"Inputs":["String","Int","Int","Uint8"],"Outputs":["Int"],"Operation":"find_byte","ID":"bytes.find","SourceModule":"strings","SourceFunction":"findByte","Signature":"function(String, Int, Int, Uint8) Int","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":4,"ResultCount":1,"Effect":0},{"Inputs":["String","Slice<Uint8>"],"Outputs":["Slice<Uint8>","String","Int"],"Operation":"","ID":"host.call_bytes_v1","SourceModule":"ffi","SourceFunction":"runtimeCall","Signature":"function(String, Slice<Uint8>) tuple(Slice<Uint8>, String, Int)","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":2,"ResultCount":3,"Effect":3},{"Inputs":null,"Outputs":["Int64","Int64"],"Operation":"","ID":"host.clock_wall_v1","SourceModule":"time","SourceFunction":"runtimeNow","Signature":"function() tuple(Int64, Int64)","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":0,"ResultCount":2,"Effect":4},{"Inputs":["Slice<Uint8>"],"Outputs":["Int","String","Bool"],"Operation":"","ID":"host.entropy_read_v1","SourceModule":"crypto/rand","SourceFunction":"runtimeRead","Signature":"function(Slice<Uint8>) tuple(Int, String, Bool)","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":1,"ResultCount":3,"Effect":3},{"Inputs":["Int","reflect.Type"],"Outputs":["reflect.Type","String","Bool"],"Operation":"type_array_of","ID":"reflect.array_of","SourceModule":"reflect","SourceFunction":"runtimeArrayOf","Signature":"function(Int, reflect.Type) tuple(reflect.Type, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":2,"ResultCount":3,"Effect":0},{"Inputs":["reflect.Type","reflect.Type"],"Outputs":["Bool"],"Operation":"type_assignable_to","ID":"reflect.assignable_to","SourceModule":"reflect","SourceFunction":"runtimeAssignableTo","Signature":"function(reflect.Type, reflect.Type) Bool","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":2,"ResultCount":1,"Effect":0},{"Inputs":["reflect.ChanDir","reflect.Type"],"Outputs":["reflect.Type","String","Bool"],"Operation":"type_chan_of","ID":"reflect.chan_of","SourceModule":"reflect","SourceFunction":"runtimeChanOf","Signature":"function(reflect.ChanDir, reflect.Type) tuple(reflect.Type, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":2,"ResultCount":3,"Effect":0},{"Inputs":["reflect.Type","reflect.Type"],"Outputs":["Bool"],"Operation":"type_convertible_to","ID":"reflect.convertible_to","SourceModule":"reflect","SourceFunction":"runtimeConvertibleTo","Signature":"function(reflect.Type, reflect.Type) Bool","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":2,"ResultCount":1,"Effect":0},{"Inputs":["Slice<reflect.Type>","Slice<reflect.Type>","Bool"],"Outputs":["reflect.Type","String","Bool"],"Operation":"type_func_of","ID":"reflect.func_of","SourceModule":"reflect","SourceFunction":"runtimeFuncOf","Signature":"function(Slice<reflect.Type>, Slice<reflect.Type>, Bool) tuple(reflect.Type, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":3,"ResultCount":3,"Effect":0},{"Inputs":["reflect.Type","reflect.Type"],"Outputs":["Bool"],"Operation":"type_implements","ID":"reflect.implements","SourceModule":"reflect","SourceFunction":"runtimeImplements","Signature":"function(reflect.Type, reflect.Type) Bool","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":2,"ResultCount":1,"Effect":0},{"Inputs":["Any","Any"],"Outputs":["Bool"],"Operation":"store_assignable","ID":"reflect.inspect_assign","SourceModule":"reflect/inspect","SourceFunction":"runtimeAssign","Signature":"function(Any, Any) Bool","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":2,"ResultCount":1,"Effect":1},{"Inputs":["Any","Bool"],"Outputs":["Uint","Bool","Bool"],"Operation":"inspect_value_type","ID":"reflect.inspect_describe","SourceModule":"reflect/inspect","SourceFunction":"runtimeDescribe","Signature":"function(Any, Bool) tuple(Uint, Bool, Bool)","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":2,"ResultCount":3,"Effect":0},{"Inputs":["Any","Any"],"Outputs":["Bool"],"Operation":"element_implements","ID":"reflect.inspect_element_implements","SourceModule":"reflect/inspect","SourceFunction":"runtimeElementImplements","Signature":"function(Any, Any) Bool","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":2,"ResultCount":1,"Effect":0},{"Inputs":["reflect.Type","Int"],"Outputs":["reflect.Value","String","Bool"],"Operation":"type_make_chan","ID":"reflect.make_chan","SourceModule":"reflect","SourceFunction":"runtimeMakeChan","Signature":"function(reflect.Type, Int) tuple(reflect.Value, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":2,"ResultCount":3,"Effect":1},{"Inputs":["reflect.Type","function(Slice<reflect.Value>) Slice<reflect.Value>"],"Outputs":["reflect.Value","String","Bool"],"Operation":"adapt_function","ID":"reflect.make_func","SourceModule":"reflect","SourceFunction":"runtimeMakeFunc","Signature":"function(reflect.Type, function(Slice<reflect.Value>) Slice<reflect.Value>) tuple(reflect.Value, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":2,"ResultCount":3,"Effect":0},{"Inputs":["reflect.Type"],"Outputs":["reflect.Value","String","Bool"],"Operation":"type_make_map","ID":"reflect.make_map","SourceModule":"reflect","SourceFunction":"runtimeMakeMap","Signature":"function(reflect.Type) tuple(reflect.Value, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":1,"ResultCount":3,"Effect":0},{"Inputs":["reflect.Type","Int","Int"],"Outputs":["reflect.Value","String","Bool"],"Operation":"type_make_slice","ID":"reflect.make_slice","SourceModule":"reflect","SourceFunction":"runtimeMakeSlice","Signature":"function(reflect.Type, Int, Int) tuple(reflect.Value, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":3,"ResultCount":3,"Effect":0},{"Inputs":["reflect.Type","reflect.Type"],"Outputs":["reflect.Type","String","Bool"],"Operation":"type_map_of","ID":"reflect.map_of","SourceModule":"reflect","SourceFunction":"runtimeMapOf","Signature":"function(reflect.Type, reflect.Type) tuple(reflect.Type, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":2,"ResultCount":3,"Effect":0},{"Inputs":["reflect.Type"],"Outputs":["reflect.Value","String","Bool"],"Operation":"type_new","ID":"reflect.new","SourceModule":"reflect","SourceFunction":"runtimeNew","Signature":"function(reflect.Type) tuple(reflect.Value, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":1,"ResultCount":3,"Effect":0},{"Inputs":["reflect.Type"],"Outputs":["reflect.Type","String","Bool"],"Operation":"type_pointer_to","ID":"reflect.pointer_to","SourceModule":"reflect","SourceFunction":"runtimePointerTo","Signature":"function(reflect.Type) tuple(reflect.Type, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":1,"ResultCount":3,"Effect":0},{"Inputs":["reflect.Value","reflect.Value"],"Outputs":["Bool"],"Operation":"reference_equal","ID":"reflect.same_reference","SourceModule":"reflect","SourceFunction":"runtimeSameReference","Signature":"function(reflect.Value, reflect.Value) Bool","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":2,"ResultCount":1,"Effect":0},{"Inputs":["Slice<reflect.SelectCase>"],"Outputs":["Int","reflect.Value","Bool","String","Bool"],"Operation":"select_dynamic","ID":"reflect.select","SourceModule":"reflect","SourceFunction":"runtimeSelect","Signature":"function(Slice<reflect.SelectCase>) tuple(Int, reflect.Value, Bool, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":1,"ResultCount":5,"Effect":3},{"Inputs":["reflect.Type"],"Outputs":["reflect.Type","String","Bool"],"Operation":"type_slice_of","ID":"reflect.slice_of","SourceModule":"reflect","SourceFunction":"runtimeSliceOf","Signature":"function(reflect.Type) tuple(reflect.Type, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":1,"ResultCount":3,"Effect":0},{"Inputs":["Slice<reflect.StructField>"],"Outputs":["reflect.Type","String","Bool"],"Operation":"type_struct_of","ID":"reflect.struct_of","SourceModule":"reflect","SourceFunction":"runtimeStructOf","Signature":"function(Slice<reflect.StructField>) tuple(reflect.Type, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":1,"ResultCount":3,"Effect":0},{"Inputs":["reflect.Type","Int","Int"],"Outputs":["reflect.Type"],"Operation":"load_type_child","ID":"reflect.type_child","SourceModule":"reflect","SourceFunction":"runtimeTypeChild","Signature":"function(reflect.Type, Int, Int) reflect.Type","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":3,"ResultCount":1,"Effect":0},{"Inputs":["reflect.Type","Int"],"Outputs":["reflect.Method","String","Bool"],"Operation":"load_method_record","ID":"reflect.type_method","SourceModule":"reflect","SourceFunction":"runtimeTypeMethod","Signature":"function(reflect.Type, Int) tuple(reflect.Method, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":2,"ResultCount":3,"Effect":0},{"Inputs":["Any"],"Outputs":["reflect.Type"],"Operation":"dynamic_type","ID":"reflect.type_of","SourceModule":"reflect","SourceFunction":"runtimeTypeOf","Signature":"function(Any) reflect.Type","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":1,"ResultCount":1,"Effect":0},{"Inputs":["reflect.Value"],"Outputs":["reflect.Value","String","Bool"],"Operation":"dynamic_addr","ID":"reflect.value_addr","SourceModule":"reflect","SourceFunction":"runtimeValueAddr","Signature":"function(reflect.Value) tuple(reflect.Value, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":1,"ResultCount":3,"Effect":0},{"Inputs":["reflect.Value","Slice<reflect.Value>"],"Outputs":["reflect.Value","String","Bool"],"Operation":"dynamic_append","ID":"reflect.value_append","SourceModule":"reflect","SourceFunction":"runtimeValueAppend","Signature":"function(reflect.Value, Slice<reflect.Value>) tuple(reflect.Value, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":2,"ResultCount":3,"Effect":1},{"Inputs":["reflect.Value","reflect.Value"],"Outputs":["reflect.Value","String","Bool"],"Operation":"dynamic_append_slice","ID":"reflect.value_append_slice","SourceModule":"reflect","SourceFunction":"runtimeValueAppendSlice","Signature":"function(reflect.Value, reflect.Value) tuple(reflect.Value, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":2,"ResultCount":3,"Effect":1},{"Inputs":["reflect.Value","Slice<reflect.Value>","Bool"],"Outputs":["Slice<reflect.Value>","String","Bool"],"Operation":"call_dynamic","ID":"reflect.value_call","SourceModule":"reflect","SourceFunction":"runtimeValueCall","Signature":"function(reflect.Value, Slice<reflect.Value>, Bool) tuple(Slice<reflect.Value>, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":3,"ResultCount":3,"Effect":2},{"Inputs":["reflect.Value"],"Outputs":["String","Bool"],"Operation":"dynamic_close","ID":"reflect.value_close","SourceModule":"reflect","SourceFunction":"runtimeValueClose","Signature":"function(reflect.Value) tuple(String, Bool)","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":1,"ResultCount":2,"Effect":1},{"Inputs":["reflect.Value","reflect.Type"],"Outputs":["reflect.Value","String","Bool"],"Operation":"dynamic_convert","ID":"reflect.value_convert","SourceModule":"reflect","SourceFunction":"runtimeValueConvert","Signature":"function(reflect.Value, reflect.Type) tuple(reflect.Value, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":2,"ResultCount":3,"Effect":0},{"Inputs":["reflect.Value","reflect.Value"],"Outputs":["Int","String","Bool"],"Operation":"dynamic_copy","ID":"reflect.value_copy","SourceModule":"reflect","SourceFunction":"runtimeValueCopy","Signature":"function(reflect.Value, reflect.Value) tuple(Int, String, Bool)","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":2,"ResultCount":3,"Effect":1},{"Inputs":["reflect.Value"],"Outputs":["reflect.Value","String","Bool"],"Operation":"load_location","ID":"reflect.value_current","SourceModule":"reflect","SourceFunction":"runtimeValueCurrent","Signature":"function(reflect.Value) tuple(reflect.Value, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":1,"ResultCount":3,"Effect":0},{"Inputs":["reflect.Value"],"Outputs":["reflect.Value","String","Bool"],"Operation":"dynamic_elem","ID":"reflect.value_elem","SourceModule":"reflect","SourceFunction":"runtimeValueElem","Signature":"function(reflect.Value) tuple(reflect.Value, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":1,"ResultCount":3,"Effect":0},{"Inputs":["reflect.Value","reflect.Value"],"Outputs":["Bool","String","Bool"],"Operation":"dynamic_equal","ID":"reflect.value_equal","SourceModule":"reflect","SourceFunction":"runtimeValueEqual","Signature":"function(reflect.Value, reflect.Value) tuple(Bool, String, Bool)","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":2,"ResultCount":3,"Effect":0},{"Inputs":["reflect.Value","Slice<Int>"],"Outputs":["reflect.Value","String","Bool"],"Operation":"dynamic_field_by_index","ID":"reflect.value_field_by_index","SourceModule":"reflect","SourceFunction":"runtimeValueFieldByIndex","Signature":"function(reflect.Value, Slice<Int>) tuple(reflect.Value, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":2,"ResultCount":3,"Effect":0},{"Inputs":["reflect.Value","Int"],"Outputs":["String","Bool"],"Operation":"dynamic_grow","ID":"reflect.value_grow","SourceModule":"reflect","SourceFunction":"runtimeValueGrow","Signature":"function(reflect.Value, Int) tuple(String, Bool)","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":2,"ResultCount":2,"Effect":1},{"Inputs":["reflect.Value","Int"],"Outputs":["reflect.Value","String","Bool"],"Operation":"dynamic_index","ID":"reflect.value_index","SourceModule":"reflect","SourceFunction":"runtimeValueIndex","Signature":"function(reflect.Value, Int) tuple(reflect.Value, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":2,"ResultCount":3,"Effect":0},{"Inputs":["reflect.Value","reflect.Method"],"Outputs":["reflect.Value","String","Bool"],"Operation":"bind_method","ID":"reflect.value_method","SourceModule":"reflect","SourceFunction":"runtimeValueMethod","Signature":"function(reflect.Value, reflect.Method) tuple(reflect.Value, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":2,"ResultCount":3,"Effect":0},{"Inputs":["Any"],"Outputs":["reflect.Value"],"Operation":"dynamic_value","ID":"reflect.value_of","SourceModule":"reflect","SourceFunction":"runtimeValueOf","Signature":"function(Any) reflect.Value","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":1,"ResultCount":1,"Effect":0},{"Inputs":["reflect.Value"],"Outputs":["reflect.Value","Bool","String","Bool"],"Operation":"dynamic_recv","ID":"reflect.value_recv","SourceModule":"reflect","SourceFunction":"runtimeValueRecv","Signature":"function(reflect.Value) tuple(reflect.Value, Bool, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":1,"ResultCount":4,"Effect":3},{"Inputs":["reflect.Value","reflect.Value"],"Outputs":["String","Bool"],"Operation":"dynamic_send","ID":"reflect.value_send","SourceModule":"reflect","SourceFunction":"runtimeValueSend","Signature":"function(reflect.Value, reflect.Value) tuple(String, Bool)","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":2,"ResultCount":2,"Effect":3},{"Inputs":["reflect.Value","reflect.Value"],"Outputs":["String","Bool"],"Operation":"dynamic_set","ID":"reflect.value_set","SourceModule":"reflect","SourceFunction":"runtimeValueSet","Signature":"function(reflect.Value, reflect.Value) tuple(String, Bool)","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":2,"ResultCount":2,"Effect":1},{"Inputs":["reflect.Value","Int"],"Outputs":["String","Bool"],"Operation":"dynamic_set_cap","ID":"reflect.value_set_cap","SourceModule":"reflect","SourceFunction":"runtimeValueSetCap","Signature":"function(reflect.Value, Int) tuple(String, Bool)","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":2,"ResultCount":2,"Effect":1},{"Inputs":["reflect.Value","Int"],"Outputs":["String","Bool"],"Operation":"dynamic_set_len","ID":"reflect.value_set_len","SourceModule":"reflect","SourceFunction":"runtimeValueSetLen","Signature":"function(reflect.Value, Int) tuple(String, Bool)","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":2,"ResultCount":2,"Effect":1},{"Inputs":["reflect.Value","reflect.Value","reflect.Value"],"Outputs":["String","Bool"],"Operation":"dynamic_set_map_index","ID":"reflect.value_set_map_index","SourceModule":"reflect","SourceFunction":"runtimeValueSetMapIndex","Signature":"function(reflect.Value, reflect.Value, reflect.Value) tuple(String, Bool)","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":3,"ResultCount":2,"Effect":1},{"Inputs":["reflect.Value","Int","Int"],"Outputs":["reflect.Value","String","Bool"],"Operation":"dynamic_slice","ID":"reflect.value_slice","SourceModule":"reflect","SourceFunction":"runtimeValueSlice","Signature":"function(reflect.Value, Int, Int) tuple(reflect.Value, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":3,"ResultCount":3,"Effect":0},{"Inputs":["reflect.Value","Int","Int","Int"],"Outputs":["reflect.Value","String","Bool"],"Operation":"dynamic_slice3","ID":"reflect.value_slice3","SourceModule":"reflect","SourceFunction":"runtimeValueSlice3","Signature":"function(reflect.Value, Int, Int, Int) tuple(reflect.Value, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":4,"ResultCount":3,"Effect":0},{"Inputs":["reflect.Value"],"Outputs":["reflect.Value","Bool","String","Bool"],"Operation":"dynamic_try_recv","ID":"reflect.value_try_recv","SourceModule":"reflect","SourceFunction":"runtimeValueTryRecv","Signature":"function(reflect.Value) tuple(reflect.Value, Bool, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":1,"ResultCount":4,"Effect":1},{"Inputs":["reflect.Value","reflect.Value"],"Outputs":["Bool","String","Bool"],"Operation":"dynamic_try_send","ID":"reflect.value_try_send","SourceModule":"reflect","SourceFunction":"runtimeValueTrySend","Signature":"function(reflect.Value, reflect.Value) tuple(Bool, String, Bool)","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":2,"ResultCount":3,"Effect":1},{"Inputs":["reflect.Type"],"Outputs":["reflect.Value","String","Bool"],"Operation":"type_zero","ID":"reflect.zero","SourceModule":"reflect","SourceFunction":"runtimeZero","Signature":"function(reflect.Type) tuple(reflect.Value, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":1,"ResultCount":3,"Effect":0},{"Inputs":["Array<8, Uint32>","Slice<Uint8>"],"Outputs":["Array<8, Uint32>"],"Operation":"sha256_compress","ID":"sha256.compress","SourceModule":"crypto/sha256","SourceFunction":"compressBlock","Signature":"function(Array<8, Uint32>, Slice<Uint8>) Array<8, Uint32>","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":2,"ResultCount":1,"Effect":0}],"storage_costs":{"version":1,"byte":1,"scalar":8,"reference":8,"dynamic":24,"string":24,"slice":32,"pointer":24,"record_header":16,"frame_header":32,"control_record":64,"map_bucket":4,"map_entry":16,"map_header":32,"channel_header":24},"primitive_storage":[0,1,24,8,1,2,4,8,8,1,2,4,8,8,4,8,8,16,24,8]}"###;
-pub(crate) const COMPILER_ID: &str = "6fa14c237010405c849f286ab733004d8d1c6e6e9f6c2b45f33804c96d5145ad";
+pub const CONTRACT_JSON: &str = r###"{"compiler_id":"2c988dfb2b82b283f1de0fc03bd79d63b1a96283f870dd07e54db0a925d571f0","execution_format":"mini-go-execution-image","execution_version":23,"execution_contract":"minigo.execution.v27","intrinsic_schema":"minigo.intrinsic.v11","spec":{"format":"mini-go-ir","version":37,"opcode_set":"minigo.ir.v22","symbols_format":"mini-go-program-symbols","symbols_version":2,"symbols_contract":"minigo.symbols.v2","artifact_fields":[{"name":"format","type":"string","required":true,"rule":"must be \"mini-go-ir\""},{"name":"version","type":"int","required":true,"rule":"must match current IR version"},{"name":"opcode_set","type":"string","required":true,"rule":"must be \"minigo.ir.v22\""},{"name":"module","type":"Module","required":true},{"name":"type_table","type":"TypeTable","required":true,"rule":"structured TypeRef graph; no canonical type text"},{"name":"constants","type":"[]Constant"},{"name":"globals","type":"[]Global"},{"name":"functions","type":"[]Function"},{"name":"exports","type":"[]Export"},{"name":"requirements","type":"[]Requirement"}],"module_fields":[{"name":"path","type":"string","required":true},{"name":"package","type":"string","required":true}],"type_ref_fields":[{"name":"kind","type":"TypeKind","required":true},{"name":"primitive","type":"PrimitiveKind"},{"name":"named","type":"{module_path,decl_id}","rule":"stable named identity"},{"name":"node","type":"type-node-id","rule":"references TypeTable.nodes"}],"type_node_fields":[{"name":"id","type":"type-node-id","required":true},{"name":"kind","type":"TypeKind","required":true},{"name":"name","type":"string"},{"name":"primitive","type":"PrimitiveKind"},{"name":"identity","type":"{module_path,decl_id}"},{"name":"alias","type":"bool"},{"name":"alias_target","type":"TypeRef"},{"name":"underlying","type":"TypeRef"},{"name":"elem","type":"TypeRef"},{"name":"key","type":"TypeRef"},{"name":"length","type":"int64","rule":"arrays require a non-negative length"},{"name":"direction","type":"ChannelDir"},{"name":"signature","type":"FunctionSignature"},{"name":"tuple","type":"[]TypeRef"},{"name":"field_directory","type":"string","rule":"immutable embedded flags and NUL-terminated UTF-8 field names in declaration order"},{"name":"field_records","type":"string","rule":"relative base-128 record index; logical offset, flags, terminated UTF-8 name and remaining tag bytes"},{"name":"fields","type":"[]Field"},{"name":"methods","type":"[]Method"},{"name":"terms","type":"[]TypeTerm"},{"name":"type_set","type":"bool"},{"name":"constraint","type":"TypeRef","rule":"compiler-only"},{"name":"base","type":"TypeRef","rule":"compiler-only"},{"name":"type_args","type":"[]TypeRef","rule":"compiler-only"}],"function_type_fields":[{"name":"params","type":"[]{type:TypeRef}"},{"name":"results","type":"[]TypeRef"},{"name":"variadic","type":"bool","rule":"requires a final slice parameter"}],"constant_fields":[{"name":"id","type":"string","required":true},{"name":"type","type":"TypeRef","required":true},{"name":"value","type":"json","required":true,"rule":"must decode according to type; byte slice constants use canonical base64 strings; exact untyped numbers use canonical text"},{"name":"untyped","type":"bool"}],"global_fields":[{"name":"id","type":"string","required":true},{"name":"type","type":"TypeRef","required":true}],"function_fields":[{"name":"id","type":"string","required":true},{"name":"signature","type":"FunctionSignature","required":true},{"name":"locals","type":"[]Local"},{"name":"required_ops","type":"[]string"},{"name":"result_locals","type":"[]local-id","rule":"must match named result order"},{"name":"upvalues","type":"[]Upvalue"},{"name":"code","type":"MicroCode","required":true}],"local_fields":[{"name":"id","type":"local-id","required":true},{"name":"type","type":"TypeRef","required":true}],"upvalue_fields":[{"name":"id","type":"upvalue-id","required":true},{"name":"type","type":"TypeRef","required":true}],"instruction_fields":[{"name":"op","type":"opcode","required":true},{"name":"payload","type":"opcode-payload"}],"micro_code_fields":[{"name":"types","type":"[]TypeRef","rule":"temporary slot types"},{"name":"instructions","type":"[]MicroInstruction"},{"name":"blocks","type":"[]BasicBlock","rule":"maximal executable ranges with logical fuel"},{"name":"operands","type":"[]RegisterFlow"},{"name":"descriptors","type":"DescriptorTables","required":true,"rule":"typed payload tables indexed by instruction descriptor"}],"micro_instruction_fields":[{"name":"0","type":"uint32","required":true,"rule":"low uint16 opcode and high uint16 typed mode; tuple has exactly four elements"},{"name":"1","type":"uint32","required":true,"rule":"index in the opcode's descriptor table"},{"name":"2","type":"uint32","required":true,"rule":"operand record index"},{"name":"3","type":"uint32","required":true,"rule":"non-zero logical fuel cost"}],"operand_fields":[{"name":"0","type":"uint8","required":true,"rule":"0: temporary slot; 1: package constant; 2: private local value; tuple has exactly two elements"},{"name":"1","type":"uint32","required":true,"rule":"index in the selected storage domain"}],"register_flow_fields":[{"name":"inputs","type":"[]Operand","rule":"values evaluated in source order; direct locals must not be addressable"},{"name":"outputs","type":"[]uint32","rule":"distinct typed targets: high bit clear selects a temporary slot disjoint from input slots; high bit set selects a private local value by the low 31 bits. Unary, binary, zero, len, cap, string-next-rune-index, get-path and single-result producers require one output; call_direct and map_iter_next may write multiple results directly to distinct private locals"},{"name":"release","type":"[]uint32","rule":"clear after instruction completion, before entering the next instruction"},{"name":"release_before","type":"[]uint32","rule":"clear on instruction entry, once across suspension and retries"}],"export_fields":[{"name":"name","type":"string","required":true},{"name":"kind","type":"string","required":true},{"name":"id","type":"string","required":true},{"name":"type","type":"TypeRef","rule":"required for constant exports"},{"name":"untyped","type":"bool","rule":"only valid for constant exports"}],"requirement_fields":[{"name":"kind","type":"string","required":true},{"name":"module_path","type":"string","required":true},{"name":"hash","type":"string"},{"name":"exports","type":"[]string"}],"program_symbol_fields":[{"name":"format","type":"string","required":true},{"name":"version","type":"int","required":true},{"name":"compiler_id","type":"string","required":true},{"name":"contract_id","type":"string","required":true},{"name":"program_hash","type":"sha256-string","required":true},{"name":"optimization","type":"uint8"},{"name":"packages","type":"map[module-path]PackageSymbols","required":true},{"name":"hash","type":"sha256-string","required":true}],"package_symbol_fields":[{"name":"module_path","type":"string","required":true},{"name":"code_hash","type":"sha256-string","required":true},{"name":"source_hash","type":"sha256-string"},{"name":"files","type":"[]SourceFile"},{"name":"globals","type":"[]GlobalSymbol"},{"name":"functions","type":"[]FunctionSymbols"}],"global_symbol_fields":[{"name":"id","type":"global-id","required":true},{"name":"name","type":"string","required":true}],"function_symbol_fields":[{"name":"id","type":"function-id","required":true},{"name":"name","type":"string","required":true},{"name":"generated","type":"bool"},{"name":"declaration","type":"Location"},{"name":"locals","type":"[]LocalSymbol"},{"name":"upvalues","type":"[]UpvalueSymbol"},{"name":"scopes","type":"[]DebugScope"},{"name":"locations","type":"[]InstructionSymbol"},{"name":"inline_sites","type":"[]InlineSite"}],"local_symbol_fields":[{"name":"optimized","type":"bool"},{"name":"id","type":"local-id","required":true},{"name":"name","type":"string"},{"name":"scope","type":"scope-id"},{"name":"generated","type":"bool"},{"name":"declaration","type":"Location"}],"upvalue_symbol_fields":[{"name":"id","type":"upvalue-id","required":true},{"name":"name","type":"string"}],"instruction_symbol_fields":[{"name":"inline","type":"int","rule":"one-based index in the function's inline_sites; zero denotes the physical frame"},{"name":"pc","type":"int","required":true},{"name":"points","type":"[]Location","required":true,"rule":"ordered unique source locations; first is primary"}],"inline_site_fields":[{"name":"local_prefix","type":"string","required":true,"rule":"prefix of the inlined callee's locals in the physical frame"},{"name":"parent","type":"int","rule":"one-based index of an earlier inline site; zero denotes the physical frame"},{"name":"module","type":"module-path","required":true},{"name":"function","type":"function-id","required":true},{"name":"call","type":"Location","required":true,"rule":"call site in the enclosing frame"}],"debug_scope_fields":[{"name":"id","type":"scope-id","required":true},{"name":"parent","type":"scope-id"},{"name":"ranges","type":"[]PCRange"}],"pc_range_fields":[{"name":"start","type":"int","required":true},{"name":"end","type":"int","required":true,"rule":"half-open final instruction range [start,end)"}],"source_file_fields":[{"name":"id","type":"string","required":true},{"name":"path","type":"string","required":true},{"name":"hash","type":"sha256-string"}],"location_fields":[{"name":"module","type":"string"},{"name":"file","type":"debug-file-id-or-path","required":true},{"name":"line","type":"int","required":true,"rule":"positive"},{"name":"column","type":"int","required":true,"rule":"non-negative"}],"validation_limits":[{"name":"MaxTypes","type":"int","rule":"maximum type declarations; non-positive disables this limit"},{"name":"MaxConstants","type":"int","rule":"maximum constants; non-positive disables this limit"},{"name":"MaxGlobals","type":"int","rule":"maximum globals; non-positive disables this limit"},{"name":"MaxFunctions","type":"int","rule":"maximum functions; non-positive disables this limit"},{"name":"MaxExports","type":"int","rule":"maximum exports; non-positive disables this limit"},{"name":"MaxRequirements","type":"int","rule":"maximum module requirements; non-positive disables this limit"},{"name":"MaxInstructions","type":"int","rule":"maximum total instructions; non-positive disables this limit"},{"name":"MaxLocalsPerFunction","type":"int","rule":"maximum locals per function; non-positive disables this limit"},{"name":"MaxUpvaluesPerFunction","type":"int","rule":"maximum upvalues per function; non-positive disables this limit"},{"name":"MaxPayloadBytes","type":"int","rule":"maximum single and aggregate logical descriptor bytes, including strings and tables; non-positive disables this limit"},{"name":"MaxConstantBytes","type":"int","rule":"maximum single constant bytes and total constant bytes; non-positive disables this limit"}],"payloads":[{"name":"op_set","fields":[{"name":"ops","type":"[]string","required":true,"rule":"sorted unique VM mnemonics"}]},{"name":"reflect","fields":[{"name":"op","type":"uint16","required":true,"rule":"reflection operation"}]},{"name":"field_path","fields":[{"name":"type","type":"TypeRef","required":true},{"name":"fields","type":"[]uint32","required":true}]},{"name":"type_dispatch","fields":[{"name":"subject","type":"local-id","required":true},{"name":"default","type":"label","required":true},{"name":"default_local","type":"local-id"},{"name":"cases","type":"[]type-case","required":true}]},{"name":"select","fields":[{"name":"index","type":"local-id","required":true},{"name":"default","type":"bool"},{"name":"cases","type":"[]select-case","rule":"evaluated channel local and either send local or receive value/ok locals"}]},{"name":"const","fields":[{"name":"constant","type":"constant-id","required":true}]},{"name":"local","fields":[{"name":"local","type":"local-id","required":true},{"name":"rebind","type":"bool","rule":"store_local only: replace the runtime local before a declaration binding is stored"}]},{"name":"upvalue","fields":[{"name":"upvalue","type":"upvalue-id","required":true}]},{"name":"global","fields":[{"name":"global","type":"global-id","required":true}]},{"name":"address","fields":[{"name":"kind","type":"enum(local,upvalue,global,export)","required":true},{"name":"local","type":"local-id"},{"name":"upvalue","type":"upvalue-id"},{"name":"global","type":"global-id"},{"name":"module_path","type":"module-path","rule":"required for export addresses; mutually exclusive with local, upvalue and global ids"},{"name":"export","type":"export-name","rule":"required for export addresses; must resolve to a global variable"},{"name":"path","type":"[]address-segment(field,index,indirect)"}]},{"name":"type","fields":[{"name":"type","type":"canonical-type","required":true},{"name":"variadic","type":"bool","rule":"when true, type must be a function signature with a final Slice<T> parameter"}]},{"name":"operator","fields":[{"name":"operator","type":"string","required":true}]},{"name":"minmax","fields":[{"name":"type","type":"TypeRef","required":true},{"name":"operator","type":"string","required":true,"rule":"min or max"},{"name":"arg_count","type":"int","required":true,"rule":"at least one"}]},{"name":"make_sequence","fields":[{"name":"type","type":"canonical-type","required":true},{"name":"element_count","type":"int","required":true,"rule":"non-negative"}]},{"name":"make_map","fields":[{"name":"type","type":"canonical-type","required":true},{"name":"entry_count","type":"int","required":true,"rule":"non-negative key/value pair count"},{"name":"has_capacity","type":"bool","rule":"when true, the final input is a capacity hint after the key/value pairs"}]},{"name":"make_struct","fields":[{"name":"type","type":"canonical-type","required":true},{"name":"fields","type":"[]field-name"}]},{"name":"make_slice","fields":[{"name":"type","type":"canonical-type","required":true},{"name":"has_capacity","type":"bool"}]},{"name":"make_waitable","fields":[{"name":"type","type":"canonical-type","required":true}]},{"name":"count","fields":[{"name":"count","type":"int","required":true,"rule":"non-negative"},{"name":"expand","type":"bool"}]},{"name":"field","fields":[{"name":"field","type":"field-name","required":true}]},{"name":"export","fields":[{"name":"module_path","type":"module-path","required":true},{"name":"export","type":"export-name","required":true}]},{"name":"init_module","fields":[{"name":"module_path","type":"module-path","required":true}]},{"name":"label","fields":[{"name":"label","type":"label","required":true}]},{"name":"jump","fields":[{"name":"label","type":"label","required":true},{"name":"negate","type":"bool","rule":"jump_if branches when condition differs from negate; defaults to false; ignored by unconditional jump"}]},{"name":"call","fields":[{"name":"module_path","type":"module-path","rule":"optional exact target module; omitted for the current module"},{"name":"function","type":"function-id"},{"name":"arg_count","type":"int","required":true,"rule":"non-negative"},{"name":"result_count","type":"int","rule":"non-negative"}]},{"name":"call_interface","fields":[{"name":"interface_type","type":"canonical-type","required":true},{"name":"method","type":"method-name","required":true},{"name":"arg_count","type":"int","required":true,"rule":"non-negative"},{"name":"result_count","type":"int","rule":"non-negative"}]},{"name":"closure","fields":[{"name":"module_path","type":"module-path","rule":"optional exact target module; omitted for the current module"},{"name":"function","type":"function-id","required":true},{"name":"captures","type":"[]address","rule":"local, upvalue or global captures in the creating frame"}]},{"name":"return","fields":[{"name":"result_count","type":"int","required":true,"rule":"non-negative"}]},{"name":"defer","fields":[{"name":"owner_depth","type":"int","rule":"optional non-negative caller depth; omitted or zero registers on the current frame"}]},{"name":"call_import","fields":[{"name":"name","type":"string","required":true,"rule":"versioned host symbol"},{"name":"signature","type":"string","required":true,"rule":"canonical host signature"},{"name":"route","type":"string"},{"name":"contract_hash","type":"string"},{"name":"receiver_hash","type":"string"},{"name":"ownership","type":"string"}]}],"max_operation_sets":65536,"max_operation_members":1048576,"operation_groups":{"Compute":["find_byte","sha256_compress"]},"opcodes":[{"op":"type_dispatch","category":"control","payload":"type_dispatch","operands":"no temporary operands","arity":{"kind":"fixed","inputs":0,"outputs":0},"notes":"select the first matching type case and bind its local"},{"op":"select","category":"waitable","payload":"select","operands":"no temporary operands","arity":{"kind":"fixed","inputs":0,"outputs":0},"notes":"commit exactly one communication, storing index and receive results in locals; may suspend"},{"op":"const","category":"value","payload":"const","operands":"write constant","arity":{"kind":"fixed","inputs":0,"outputs":1}},{"op":"zero","category":"value","payload":"type","operands":"write zero value","arity":{"kind":"fixed","inputs":0,"outputs":1}},{"op":"pop","category":"value","operands":"read 1","arity":{"kind":"fixed","inputs":1,"outputs":0}},{"op":"unary","category":"value","payload":"operator","operands":"read 1, write 1","arity":{"kind":"fixed","inputs":1,"outputs":1}},{"op":"binary","category":"value","payload":"operator","operands":"read 2, write 1","arity":{"kind":"fixed","inputs":2,"outputs":1}},{"op":"load_local","category":"value","payload":"local","operands":"write local","arity":{"kind":"fixed","inputs":0,"outputs":1}},{"op":"store_local","category":"value","payload":"local","operands":"read value","arity":{"kind":"fixed","inputs":1,"outputs":0}},{"op":"load_upvalue","category":"value","payload":"upvalue","operands":"write upvalue","arity":{"kind":"fixed","inputs":0,"outputs":1}},{"op":"store_upvalue","category":"value","payload":"upvalue","operands":"read value","arity":{"kind":"fixed","inputs":1,"outputs":0}},{"op":"load_global","category":"value","payload":"global","operands":"write global","arity":{"kind":"fixed","inputs":0,"outputs":1}},{"op":"store_global","category":"value","payload":"global","operands":"read value","arity":{"kind":"fixed","inputs":1,"outputs":0}},{"op":"label","category":"control","payload":"label","operands":"no temporary operands","arity":{"kind":"fixed","inputs":0,"outputs":0}},{"op":"jump","category":"control","payload":"jump","operands":"no temporary operands","arity":{"kind":"fixed","inputs":0,"outputs":0},"terminal":true},{"op":"jump_if","category":"control","payload":"jump","operands":"read condition","arity":{"kind":"fixed","inputs":1,"outputs":0}},{"op":"return","category":"control","payload":"return","operands":"read count","arity":{"kind":"payload","inputs":0,"outputs":0},"terminal":true},{"op":"panic","category":"control","operands":"read panic value","arity":{"kind":"fixed","inputs":1,"outputs":0},"terminal":true},{"op":"recover","category":"control","operands":"write recovered panic value","arity":{"kind":"fixed","inputs":0,"outputs":1}},{"op":"defer_push","category":"control","payload":"defer","operands":"read function","arity":{"kind":"fixed","inputs":1,"outputs":0},"notes":"owner_depth lets compiler-lowered helper frames register a deferred call on an enclosing source frame"},{"op":"call_value","category":"call","payload":"call","operands":"read callee and args, write results","arity":{"kind":"payload","inputs":0,"outputs":0}},{"op":"call_direct","category":"call","payload":"call","operands":"read args, write results; results may target distinct private locals","arity":{"kind":"payload","inputs":0,"outputs":0}},{"op":"tail_call_direct","category":"call","payload":"call","operands":"read args and complete through target","arity":{"kind":"payload","inputs":0,"outputs":0},"terminal":true},{"op":"call_interface","category":"call","payload":"call_interface","operands":"read interface receiver and args, write results","arity":{"kind":"payload","inputs":0,"outputs":0},"notes":"dynamic dispatch by canonical interface method metadata; not Go source selector syntax"},{"op":"make_closure","category":"call","payload":"closure","operands":"write closure","arity":{"kind":"fixed","inputs":0,"outputs":1}},{"op":"make_sequence","category":"composite","payload":"make_sequence","operands":"read elements, write sequence","arity":{"kind":"payload","inputs":0,"outputs":0}},{"op":"make_map","category":"composite","payload":"make_map","operands":"read key/value pairs, write map","arity":{"kind":"payload","inputs":0,"outputs":0}},{"op":"make_struct","category":"composite","payload":"make_struct","operands":"read fields, write struct","arity":{"kind":"payload","inputs":0,"outputs":0}},{"op":"make_slice","category":"composite","payload":"make_slice","operands":"read len[/cap], write slice","arity":{"kind":"payload","inputs":0,"outputs":0}},{"op":"make_waitable","category":"resource","payload":"make_waitable","operands":"read capacity, write waitable resource","arity":{"kind":"fixed","inputs":1,"outputs":1},"notes":"compiler-defined communication resource; backend provides the waitable protocol"},{"op":"load_index","category":"composite","operands":"read object and index, write value","arity":{"kind":"fixed","inputs":2,"outputs":1}},{"op":"load_index_ok","category":"composite","operands":"read map and key, write value and ok","arity":{"kind":"fixed","inputs":2,"outputs":2}},{"op":"string_rune_at","category":"composite","operands":"read string and index, write rune","arity":{"kind":"fixed","inputs":2,"outputs":1}},{"op":"string_next_rune_index","category":"composite","operands":"read string and index, write next index","arity":{"kind":"fixed","inputs":2,"outputs":1}},{"op":"slice","category":"composite","operands":"read object/low/high/max, write slice","arity":{"kind":"fixed","inputs":4,"outputs":1}},{"op":"len","category":"composite","operands":"read object, write len","arity":{"kind":"fixed","inputs":1,"outputs":1}},{"op":"cap","category":"composite","operands":"read object, write cap","arity":{"kind":"fixed","inputs":1,"outputs":1}},{"op":"append","category":"composite","payload":"count","operands":"read slice and values, write slice","arity":{"kind":"payload","inputs":0,"outputs":0}},{"op":"delete","category":"composite","operands":"read map and key","arity":{"kind":"fixed","inputs":2,"outputs":0}},{"op":"clear","category":"composite","operands":"read container","arity":{"kind":"fixed","inputs":1,"outputs":0}},{"op":"copy","category":"composite","operands":"read dst/src, write copied count","arity":{"kind":"fixed","inputs":2,"outputs":1}},{"op":"map_keys","category":"composite","operands":"read map, write array of keys","arity":{"kind":"fixed","inputs":1,"outputs":1}},{"op":"map_iter_init","category":"composite","payload":"local","operands":"read map; replace frame-owned iterator identified by local","arity":{"kind":"fixed","inputs":1,"outputs":0}},{"op":"map_iter_next","category":"composite","payload":"local","operands":"write key, value, ok; skip deleted entries and observe current values","arity":{"kind":"fixed","inputs":0,"outputs":3}},{"op":"map_iter_close","category":"composite","payload":"local","operands":"no temporary operands; release frame-owned iterator","arity":{"kind":"fixed","inputs":0,"outputs":0}},{"op":"load_field","category":"composite","payload":"field","operands":"read object, write field","arity":{"kind":"fixed","inputs":1,"outputs":1}},{"op":"store_index","category":"composite","operands":"read object/index/value","arity":{"kind":"fixed","inputs":3,"outputs":0}},{"op":"store_field","category":"composite","payload":"field","operands":"read object/value","arity":{"kind":"fixed","inputs":2,"outputs":0}},{"op":"type_assert","category":"type_pointer","payload":"type","operands":"read value, write asserted value","arity":{"kind":"fixed","inputs":1,"outputs":1}},{"op":"type_assert_ok","category":"type_pointer","payload":"type","operands":"read value, write value and ok","arity":{"kind":"fixed","inputs":1,"outputs":2}},{"op":"convert","category":"type_pointer","payload":"type","operands":"read value, write converted value","arity":{"kind":"fixed","inputs":1,"outputs":1}},{"op":"address_of","category":"type_pointer","payload":"address","operands":"write pointer","arity":{"kind":"fixed","inputs":0,"outputs":1},"notes":"export addresses initialize the target module through the scheduler and refer to its global slot"},{"op":"load_indirect","category":"type_pointer","operands":"read pointer, write value","arity":{"kind":"fixed","inputs":1,"outputs":1}},{"op":"store_indirect","category":"type_pointer","operands":"read pointer/value","arity":{"kind":"fixed","inputs":2,"outputs":0}},{"op":"waitable_send","category":"waitable","operands":"read waitable/value","arity":{"kind":"fixed","inputs":2,"outputs":0},"notes":"compiler-defined send capability; may block through the generic scheduler"},{"op":"waitable_recv","category":"waitable","operands":"read waitable, write value","arity":{"kind":"fixed","inputs":1,"outputs":1},"notes":"compiler-defined receive capability"},{"op":"waitable_recv_ok","category":"waitable","operands":"read waitable, write value/ok","arity":{"kind":"fixed","inputs":1,"outputs":2},"notes":"compiler-defined receive capability with completion state"},{"op":"waitable_can_recv","category":"waitable","operands":"read waitable, write ready","arity":{"kind":"fixed","inputs":1,"outputs":1},"notes":"receive readiness probe"},{"op":"waitable_try_recv","category":"waitable","operands":"read waitable, write value/ready","arity":{"kind":"fixed","inputs":1,"outputs":2},"notes":"non-blocking receive attempt"},{"op":"waitable_try_send","category":"waitable","operands":"read waitable/value, write ready","arity":{"kind":"fixed","inputs":2,"outputs":1},"notes":"non-blocking send attempt"},{"op":"waitable_can_send","category":"waitable","operands":"read waitable, write ready","arity":{"kind":"fixed","inputs":1,"outputs":1},"notes":"send readiness probe"},{"op":"waitable_close","category":"waitable","operands":"read waitable","arity":{"kind":"fixed","inputs":1,"outputs":0},"notes":"compiler-defined resource close operation"},{"op":"init_module","category":"module","payload":"init_module","operands":"no temporary operands","arity":{"kind":"fixed","inputs":0,"outputs":0}},{"op":"load_export","category":"module","payload":"export","operands":"write module export","arity":{"kind":"fixed","inputs":0,"outputs":1}},{"op":"spawn","category":"scheduler","payload":"call","operands":"read callee and args","arity":{"kind":"payload","inputs":0,"outputs":0}},{"op":"call_import","category":"host","payload":"call_import","operands":"typed inputs and outputs of the resolved host import","arity":{"kind":"payload","inputs":0,"outputs":0}},{"op":"get_path","category":"value","payload":"field_path","operands":"consume one operand, produce one result","arity":{"kind":"fixed","inputs":1,"outputs":1},"notes":"read a bounded sequence of declared fields"},{"op":"min_max","category":"value","payload":"minmax","operands":"read ordered values, write selected value","arity":{"kind":"payload","inputs":0,"outputs":0}},{"op":"reinterpret","category":"value","operands":"reinterpret Float32/64 and Uint32/64 bits at the same width","arity":{"kind":"fixed","inputs":1,"outputs":1}},{"op":"timer_arm","category":"scheduler","operands":"arm a scope timer with delay and period in nanoseconds","arity":{"kind":"fixed","inputs":3,"outputs":0}},{"op":"timer_disarm","category":"scheduler","operands":"stop the active timer associated with a signal channel","arity":{"kind":"fixed","inputs":1,"outputs":1}},{"op":"mutex_lock","category":"scheduler","operands":"acquire a mutex or suspend the task","arity":{"kind":"fixed","inputs":1,"outputs":0}},{"op":"mutex_try_lock","category":"scheduler","operands":"try to acquire a mutex","arity":{"kind":"fixed","inputs":1,"outputs":1}},{"op":"mutex_unlock","category":"scheduler","operands":"release a mutex and hand off to a waiter","arity":{"kind":"fixed","inputs":1,"outputs":0}},{"op":"reflect","category":"reflection","payload":"reflect","operands":"typed inputs and outputs of the reflection operation","arity":{"kind":"payload","inputs":0,"outputs":0}},{"op":"has_ops","category":"value","payload":"op_set","operands":"test whether the VM supports all operations","arity":{"kind":"fixed","inputs":0,"outputs":1}},{"extension":"find_byte","op":"find_byte","category":"compute","operands":"bounded string byte search","arity":{"kind":"fixed","inputs":4,"outputs":1},"notes":"Requires 0 <= start <= end <= len(s) and end-start <= 4096. Reads the string and returns an index or -1."},{"extension":"sha256_compress","op":"sha256_compress","category":"compute","operands":"compress one 64-byte block","arity":{"kind":"fixed","inputs":2,"outputs":1},"notes":"Requires exactly 64 input bytes. Reads state and block and returns the updated state by value."}],"reflect_operations":[{"op":1,"name":"reflect inspect.describe","signature":"function(Any, Bool) tuple(Uint, Bool, Bool)"},{"op":2,"name":"reflect inspect.element_implements","signature":"function(Any, Any) Bool"},{"op":3,"name":"reflect inspect.assign","signature":"function(Any, Any) Bool"},{"op":4,"name":"reflect type.of","signature":"function(Any) reflect.Type"},{"op":5,"name":"reflect type.child","signature":"function(reflect.Type, Int, Int) reflect.Type"},{"op":6,"name":"reflect same.reference","signature":"function(reflect.Value, reflect.Value) Bool"},{"op":7,"name":"reflect type.method","signature":"function(reflect.Type, Int) tuple(reflect.Method, String, Bool)"},{"op":8,"name":"reflect array.of","signature":"function(Int, reflect.Type) tuple(reflect.Type, String, Bool)"},{"op":9,"name":"reflect chan.of","signature":"function(reflect.ChanDir, reflect.Type) tuple(reflect.Type, String, Bool)"},{"op":10,"name":"reflect func.of","signature":"function(Slice<reflect.Type>, Slice<reflect.Type>, Bool) tuple(reflect.Type, String, Bool)"},{"op":11,"name":"reflect struct.of","signature":"function(Slice<reflect.StructField>) tuple(reflect.Type, String, Bool)"},{"op":12,"name":"reflect assignable.to","signature":"function(reflect.Type, reflect.Type) Bool"},{"op":13,"name":"reflect convertible.to","signature":"function(reflect.Type, reflect.Type) Bool"},{"op":14,"name":"reflect implements","signature":"function(reflect.Type, reflect.Type) Bool"},{"op":15,"name":"reflect pointer.to","signature":"function(reflect.Type) tuple(reflect.Type, String, Bool)"},{"op":16,"name":"reflect slice.of","signature":"function(reflect.Type) tuple(reflect.Type, String, Bool)"},{"op":17,"name":"reflect map.of","signature":"function(reflect.Type, reflect.Type) tuple(reflect.Type, String, Bool)"},{"op":18,"name":"reflect value.of","signature":"function(Any) reflect.Value"},{"op":19,"name":"reflect value.elem","signature":"function(reflect.Value) tuple(reflect.Value, String, Bool)"},{"op":20,"name":"reflect value.addr","signature":"function(reflect.Value) tuple(reflect.Value, String, Bool)"},{"op":21,"name":"reflect value.slice","signature":"function(reflect.Value, Int, Int) tuple(reflect.Value, String, Bool)"},{"op":22,"name":"reflect value.slice3","signature":"function(reflect.Value, Int, Int, Int) tuple(reflect.Value, String, Bool)"},{"op":23,"name":"reflect value.current","signature":"function(reflect.Value) tuple(reflect.Value, String, Bool)"},{"op":24,"name":"reflect value.equal","signature":"function(reflect.Value, reflect.Value) tuple(Bool, String, Bool)"},{"op":25,"name":"reflect value.convert","signature":"function(reflect.Value, reflect.Type) tuple(reflect.Value, String, Bool)"},{"op":26,"name":"reflect value.append","signature":"function(reflect.Value, Slice<reflect.Value>) tuple(reflect.Value, String, Bool)"},{"op":27,"name":"reflect value.append_slice","signature":"function(reflect.Value, reflect.Value) tuple(reflect.Value, String, Bool)"},{"op":28,"name":"reflect value.copy","signature":"function(reflect.Value, reflect.Value) tuple(Int, String, Bool)"},{"op":29,"name":"reflect value.set_len","signature":"function(reflect.Value, Int) tuple(String, Bool)"},{"op":30,"name":"reflect value.set_cap","signature":"function(reflect.Value, Int) tuple(String, Bool)"},{"op":31,"name":"reflect value.grow","signature":"function(reflect.Value, Int) tuple(String, Bool)"},{"op":32,"name":"reflect value.field_by_index","signature":"function(reflect.Value, Slice<Int>) tuple(reflect.Value, String, Bool)"},{"op":33,"name":"reflect value.index","signature":"function(reflect.Value, Int) tuple(reflect.Value, String, Bool)"},{"op":34,"name":"reflect value.set","signature":"function(reflect.Value, reflect.Value) tuple(String, Bool)"},{"op":35,"name":"reflect value.set_map_index","signature":"function(reflect.Value, reflect.Value, reflect.Value) tuple(String, Bool)"},{"op":36,"name":"reflect value.method","signature":"function(reflect.Value, reflect.Method) tuple(reflect.Value, String, Bool)"},{"op":37,"name":"reflect value.call","signature":"function(reflect.Value, Slice<reflect.Value>, Bool) tuple(Slice<reflect.Value>, String, Bool)"},{"op":38,"name":"reflect make.func","signature":"function(reflect.Type, function(Slice<reflect.Value>) Slice<reflect.Value>) tuple(reflect.Value, String, Bool)"},{"op":39,"name":"reflect value.recv","signature":"function(reflect.Value) tuple(reflect.Value, Bool, String, Bool)"},{"op":40,"name":"reflect make.chan","signature":"function(reflect.Type, Int) tuple(reflect.Value, String, Bool)"},{"op":41,"name":"reflect value.send","signature":"function(reflect.Value, reflect.Value) tuple(String, Bool)"},{"op":42,"name":"reflect value.try_recv","signature":"function(reflect.Value) tuple(reflect.Value, Bool, String, Bool)"},{"op":43,"name":"reflect value.try_send","signature":"function(reflect.Value, reflect.Value) tuple(Bool, String, Bool)"},{"op":44,"name":"reflect value.close","signature":"function(reflect.Value) tuple(String, Bool)"},{"op":45,"name":"reflect select","signature":"function(Slice<reflect.SelectCase>) tuple(Int, reflect.Value, Bool, String, Bool)"},{"op":46,"name":"reflect zero","signature":"function(reflect.Type) tuple(reflect.Value, String, Bool)"},{"op":47,"name":"reflect new","signature":"function(reflect.Type) tuple(reflect.Value, String, Bool)"},{"op":48,"name":"reflect make.slice","signature":"function(reflect.Type, Int, Int) tuple(reflect.Value, String, Bool)"},{"op":49,"name":"reflect make.map","signature":"function(reflect.Type) tuple(reflect.Value, String, Bool)"},{"op":50,"name":"reflect map.lookup","signature":"function(Any, Any) tuple(Any, Bool)","boxed_inputs":true},{"op":51,"name":"reflect map.entry_ids","signature":"function(Any) Slice<Uint64>","boxed_inputs":true},{"op":52,"name":"reflect map.read_entry","signature":"function(Any, Uint64) tuple(Any, Any, Bool)","boxed_inputs":true},{"op":53,"name":"reflect collection.size","signature":"function(Any, Bool) Int","boxed_inputs":true}],"type_rules":["TypeRef.kind selects either an inline void/any/primitive/named value or a TypeTable node","named identity is the pair (module_path, decl_id)","slice and array are distinct kinds; array length is a non-negative part of type identity","function variadic metadata is retained in FunctionSignature","type parameters and instances are compiler-only and are rejected by runtime validation"],"hash_rule":"sha256 over EncodeJSON canonical artifact bytes; canonical JSON is validated, emitted with stable struct field order and no trailing newline","requirement_rule":"artifact requirements declare source modules by exact module_path, hash, and exports; loader rejects missing or mismatched requirements before execution","symbol_rule":"ProgramSymbols is an optional immutable sidecar bound to one ProgramHash and exact package CodeHash values; it never changes executable identity"},"intrinsics":[{"Inputs":["String","Int","Int","Uint8"],"Outputs":["Int"],"Reflect":0,"Extension":"find_byte","BoxedInputs":false,"Compute":77,"ID":"bytes.find","SourceModule":"","SourceFunction":"","Signature":"function(String, Int, Int, Uint8) Int","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":4,"ResultCount":1,"Effect":0},{"Inputs":["String","Slice<Uint8>"],"Outputs":["Slice<Uint8>","String","Int"],"Reflect":0,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"host.call_bytes_v1","SourceModule":"ffi","SourceFunction":"runtimeCall","Signature":"function(String, Slice<Uint8>) tuple(Slice<Uint8>, String, Int)","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":2,"ResultCount":3,"Effect":3},{"Inputs":null,"Outputs":["Int64","Int64"],"Reflect":0,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"host.clock_wall_v1","SourceModule":"time","SourceFunction":"runtimeNow","Signature":"function() tuple(Int64, Int64)","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":0,"ResultCount":2,"Effect":4},{"Inputs":["Slice<Uint8>"],"Outputs":["Int","String","Bool"],"Reflect":0,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"host.entropy_read_v1","SourceModule":"crypto/rand","SourceFunction":"runtimeRead","Signature":"function(Slice<Uint8>) tuple(Int, String, Bool)","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":1,"ResultCount":3,"Effect":3},{"Inputs":["Int","reflect.Type"],"Outputs":["reflect.Type","String","Bool"],"Reflect":8,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.array_of","SourceModule":"reflect","SourceFunction":"runtimeArrayOf","Signature":"function(Int, reflect.Type) tuple(reflect.Type, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":2,"ResultCount":3,"Effect":0},{"Inputs":["reflect.Type","reflect.Type"],"Outputs":["Bool"],"Reflect":12,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.assignable_to","SourceModule":"reflect","SourceFunction":"runtimeAssignableTo","Signature":"function(reflect.Type, reflect.Type) Bool","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":2,"ResultCount":1,"Effect":0},{"Inputs":["reflect.ChanDir","reflect.Type"],"Outputs":["reflect.Type","String","Bool"],"Reflect":9,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.chan_of","SourceModule":"reflect","SourceFunction":"runtimeChanOf","Signature":"function(reflect.ChanDir, reflect.Type) tuple(reflect.Type, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":2,"ResultCount":3,"Effect":0},{"Inputs":["Any","Bool"],"Outputs":["Int"],"Reflect":53,"Extension":"","BoxedInputs":true,"Compute":0,"ID":"reflect.collection_size","SourceModule":"reflect","SourceFunction":"collectionSize","Signature":"function(Any, Bool) Int","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":2,"ResultCount":1,"Effect":0},{"Inputs":["reflect.Type","reflect.Type"],"Outputs":["Bool"],"Reflect":13,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.convertible_to","SourceModule":"reflect","SourceFunction":"runtimeConvertibleTo","Signature":"function(reflect.Type, reflect.Type) Bool","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":2,"ResultCount":1,"Effect":0},{"Inputs":["Slice<reflect.Type>","Slice<reflect.Type>","Bool"],"Outputs":["reflect.Type","String","Bool"],"Reflect":10,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.func_of","SourceModule":"reflect","SourceFunction":"runtimeFuncOf","Signature":"function(Slice<reflect.Type>, Slice<reflect.Type>, Bool) tuple(reflect.Type, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":3,"ResultCount":3,"Effect":0},{"Inputs":["reflect.Type","reflect.Type"],"Outputs":["Bool"],"Reflect":14,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.implements","SourceModule":"reflect","SourceFunction":"runtimeImplements","Signature":"function(reflect.Type, reflect.Type) Bool","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":2,"ResultCount":1,"Effect":0},{"Inputs":["Any","Any"],"Outputs":["Bool"],"Reflect":3,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.inspect_assign","SourceModule":"reflect/inspect","SourceFunction":"runtimeAssign","Signature":"function(Any, Any) Bool","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":2,"ResultCount":1,"Effect":1},{"Inputs":["Any","Bool"],"Outputs":["Uint","Bool","Bool"],"Reflect":1,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.inspect_describe","SourceModule":"reflect/inspect","SourceFunction":"runtimeDescribe","Signature":"function(Any, Bool) tuple(Uint, Bool, Bool)","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":2,"ResultCount":3,"Effect":0},{"Inputs":["Any","Any"],"Outputs":["Bool"],"Reflect":2,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.inspect_element_implements","SourceModule":"reflect/inspect","SourceFunction":"runtimeElementImplements","Signature":"function(Any, Any) Bool","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":2,"ResultCount":1,"Effect":0},{"Inputs":["reflect.Type","Int"],"Outputs":["reflect.Value","String","Bool"],"Reflect":40,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.make_chan","SourceModule":"reflect","SourceFunction":"runtimeMakeChan","Signature":"function(reflect.Type, Int) tuple(reflect.Value, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":2,"ResultCount":3,"Effect":1},{"Inputs":["reflect.Type","function(Slice<reflect.Value>) Slice<reflect.Value>"],"Outputs":["reflect.Value","String","Bool"],"Reflect":38,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.make_func","SourceModule":"reflect","SourceFunction":"runtimeMakeFunc","Signature":"function(reflect.Type, function(Slice<reflect.Value>) Slice<reflect.Value>) tuple(reflect.Value, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":2,"ResultCount":3,"Effect":0},{"Inputs":["reflect.Type"],"Outputs":["reflect.Value","String","Bool"],"Reflect":49,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.make_map","SourceModule":"reflect","SourceFunction":"runtimeMakeMap","Signature":"function(reflect.Type) tuple(reflect.Value, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":1,"ResultCount":3,"Effect":0},{"Inputs":["reflect.Type","Int","Int"],"Outputs":["reflect.Value","String","Bool"],"Reflect":48,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.make_slice","SourceModule":"reflect","SourceFunction":"runtimeMakeSlice","Signature":"function(reflect.Type, Int, Int) tuple(reflect.Value, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":3,"ResultCount":3,"Effect":0},{"Inputs":["Any"],"Outputs":["Slice<Uint64>"],"Reflect":51,"Extension":"","BoxedInputs":true,"Compute":0,"ID":"reflect.map_entry_ids","SourceModule":"reflect","SourceFunction":"mapEntryIDs","Signature":"function(Any) Slice<Uint64>","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":1,"ResultCount":1,"Effect":0},{"Inputs":["Any","Any"],"Outputs":["Any","Bool"],"Reflect":50,"Extension":"","BoxedInputs":true,"Compute":0,"ID":"reflect.map_lookup","SourceModule":"reflect","SourceFunction":"mapLookup","Signature":"function(Any, Any) tuple(Any, Bool)","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":2,"ResultCount":2,"Effect":0},{"Inputs":["reflect.Type","reflect.Type"],"Outputs":["reflect.Type","String","Bool"],"Reflect":17,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.map_of","SourceModule":"reflect","SourceFunction":"runtimeMapOf","Signature":"function(reflect.Type, reflect.Type) tuple(reflect.Type, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":2,"ResultCount":3,"Effect":0},{"Inputs":["Any","Uint64"],"Outputs":["Any","Any","Bool"],"Reflect":52,"Extension":"","BoxedInputs":true,"Compute":0,"ID":"reflect.map_read_entry","SourceModule":"reflect","SourceFunction":"mapReadEntry","Signature":"function(Any, Uint64) tuple(Any, Any, Bool)","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":2,"ResultCount":3,"Effect":0},{"Inputs":["reflect.Type"],"Outputs":["reflect.Value","String","Bool"],"Reflect":47,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.new","SourceModule":"reflect","SourceFunction":"runtimeNew","Signature":"function(reflect.Type) tuple(reflect.Value, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":1,"ResultCount":3,"Effect":0},{"Inputs":["reflect.Type"],"Outputs":["reflect.Type","String","Bool"],"Reflect":15,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.pointer_to","SourceModule":"reflect","SourceFunction":"runtimePointerTo","Signature":"function(reflect.Type) tuple(reflect.Type, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":1,"ResultCount":3,"Effect":0},{"Inputs":["reflect.Value","reflect.Value"],"Outputs":["Bool"],"Reflect":6,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.same_reference","SourceModule":"reflect","SourceFunction":"runtimeSameReference","Signature":"function(reflect.Value, reflect.Value) Bool","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":2,"ResultCount":1,"Effect":0},{"Inputs":["Slice<reflect.SelectCase>"],"Outputs":["Int","reflect.Value","Bool","String","Bool"],"Reflect":45,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.select","SourceModule":"reflect","SourceFunction":"runtimeSelect","Signature":"function(Slice<reflect.SelectCase>) tuple(Int, reflect.Value, Bool, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":1,"ResultCount":5,"Effect":3},{"Inputs":["reflect.Type"],"Outputs":["reflect.Type","String","Bool"],"Reflect":16,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.slice_of","SourceModule":"reflect","SourceFunction":"runtimeSliceOf","Signature":"function(reflect.Type) tuple(reflect.Type, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":1,"ResultCount":3,"Effect":0},{"Inputs":["Slice<reflect.StructField>"],"Outputs":["reflect.Type","String","Bool"],"Reflect":11,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.struct_of","SourceModule":"reflect","SourceFunction":"runtimeStructOf","Signature":"function(Slice<reflect.StructField>) tuple(reflect.Type, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":1,"ResultCount":3,"Effect":0},{"Inputs":["reflect.Type","Int","Int"],"Outputs":["reflect.Type"],"Reflect":5,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.type_child","SourceModule":"reflect","SourceFunction":"runtimeTypeChild","Signature":"function(reflect.Type, Int, Int) reflect.Type","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":3,"ResultCount":1,"Effect":0},{"Inputs":["reflect.Type","Int"],"Outputs":["reflect.Method","String","Bool"],"Reflect":7,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.type_method","SourceModule":"reflect","SourceFunction":"runtimeTypeMethod","Signature":"function(reflect.Type, Int) tuple(reflect.Method, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":2,"ResultCount":3,"Effect":0},{"Inputs":["Any"],"Outputs":["reflect.Type"],"Reflect":4,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.type_of","SourceModule":"reflect","SourceFunction":"runtimeTypeOf","Signature":"function(Any) reflect.Type","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":1,"ResultCount":1,"Effect":0},{"Inputs":["reflect.Value"],"Outputs":["reflect.Value","String","Bool"],"Reflect":20,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.value_addr","SourceModule":"reflect","SourceFunction":"runtimeValueAddr","Signature":"function(reflect.Value) tuple(reflect.Value, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":1,"ResultCount":3,"Effect":0},{"Inputs":["reflect.Value","Slice<reflect.Value>"],"Outputs":["reflect.Value","String","Bool"],"Reflect":26,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.value_append","SourceModule":"reflect","SourceFunction":"runtimeValueAppend","Signature":"function(reflect.Value, Slice<reflect.Value>) tuple(reflect.Value, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":2,"ResultCount":3,"Effect":1},{"Inputs":["reflect.Value","reflect.Value"],"Outputs":["reflect.Value","String","Bool"],"Reflect":27,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.value_append_slice","SourceModule":"reflect","SourceFunction":"runtimeValueAppendSlice","Signature":"function(reflect.Value, reflect.Value) tuple(reflect.Value, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":2,"ResultCount":3,"Effect":1},{"Inputs":["reflect.Value","Slice<reflect.Value>","Bool"],"Outputs":["Slice<reflect.Value>","String","Bool"],"Reflect":37,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.value_call","SourceModule":"reflect","SourceFunction":"runtimeValueCall","Signature":"function(reflect.Value, Slice<reflect.Value>, Bool) tuple(Slice<reflect.Value>, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":3,"ResultCount":3,"Effect":2},{"Inputs":["reflect.Value"],"Outputs":["String","Bool"],"Reflect":44,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.value_close","SourceModule":"reflect","SourceFunction":"runtimeValueClose","Signature":"function(reflect.Value) tuple(String, Bool)","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":1,"ResultCount":2,"Effect":1},{"Inputs":["reflect.Value","reflect.Type"],"Outputs":["reflect.Value","String","Bool"],"Reflect":25,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.value_convert","SourceModule":"reflect","SourceFunction":"runtimeValueConvert","Signature":"function(reflect.Value, reflect.Type) tuple(reflect.Value, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":2,"ResultCount":3,"Effect":0},{"Inputs":["reflect.Value","reflect.Value"],"Outputs":["Int","String","Bool"],"Reflect":28,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.value_copy","SourceModule":"reflect","SourceFunction":"runtimeValueCopy","Signature":"function(reflect.Value, reflect.Value) tuple(Int, String, Bool)","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":2,"ResultCount":3,"Effect":1},{"Inputs":["reflect.Value"],"Outputs":["reflect.Value","String","Bool"],"Reflect":23,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.value_current","SourceModule":"reflect","SourceFunction":"runtimeValueCurrent","Signature":"function(reflect.Value) tuple(reflect.Value, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":1,"ResultCount":3,"Effect":0},{"Inputs":["reflect.Value"],"Outputs":["reflect.Value","String","Bool"],"Reflect":19,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.value_elem","SourceModule":"reflect","SourceFunction":"runtimeValueElem","Signature":"function(reflect.Value) tuple(reflect.Value, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":1,"ResultCount":3,"Effect":0},{"Inputs":["reflect.Value","reflect.Value"],"Outputs":["Bool","String","Bool"],"Reflect":24,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.value_equal","SourceModule":"reflect","SourceFunction":"runtimeValueEqual","Signature":"function(reflect.Value, reflect.Value) tuple(Bool, String, Bool)","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":2,"ResultCount":3,"Effect":0},{"Inputs":["reflect.Value","Slice<Int>"],"Outputs":["reflect.Value","String","Bool"],"Reflect":32,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.value_field_by_index","SourceModule":"reflect","SourceFunction":"runtimeValueFieldByIndex","Signature":"function(reflect.Value, Slice<Int>) tuple(reflect.Value, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":2,"ResultCount":3,"Effect":0},{"Inputs":["reflect.Value","Int"],"Outputs":["String","Bool"],"Reflect":31,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.value_grow","SourceModule":"reflect","SourceFunction":"runtimeValueGrow","Signature":"function(reflect.Value, Int) tuple(String, Bool)","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":2,"ResultCount":2,"Effect":1},{"Inputs":["reflect.Value","Int"],"Outputs":["reflect.Value","String","Bool"],"Reflect":33,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.value_index","SourceModule":"reflect","SourceFunction":"runtimeValueIndex","Signature":"function(reflect.Value, Int) tuple(reflect.Value, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":2,"ResultCount":3,"Effect":0},{"Inputs":["reflect.Value","reflect.Method"],"Outputs":["reflect.Value","String","Bool"],"Reflect":36,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.value_method","SourceModule":"reflect","SourceFunction":"runtimeValueMethod","Signature":"function(reflect.Value, reflect.Method) tuple(reflect.Value, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":2,"ResultCount":3,"Effect":0},{"Inputs":["Any"],"Outputs":["reflect.Value"],"Reflect":18,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.value_of","SourceModule":"reflect","SourceFunction":"runtimeValueOf","Signature":"function(Any) reflect.Value","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":1,"ResultCount":1,"Effect":0},{"Inputs":["reflect.Value"],"Outputs":["reflect.Value","Bool","String","Bool"],"Reflect":39,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.value_recv","SourceModule":"reflect","SourceFunction":"runtimeValueRecv","Signature":"function(reflect.Value) tuple(reflect.Value, Bool, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":1,"ResultCount":4,"Effect":3},{"Inputs":["reflect.Value","reflect.Value"],"Outputs":["String","Bool"],"Reflect":41,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.value_send","SourceModule":"reflect","SourceFunction":"runtimeValueSend","Signature":"function(reflect.Value, reflect.Value) tuple(String, Bool)","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":2,"ResultCount":2,"Effect":3},{"Inputs":["reflect.Value","reflect.Value"],"Outputs":["String","Bool"],"Reflect":34,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.value_set","SourceModule":"reflect","SourceFunction":"runtimeValueSet","Signature":"function(reflect.Value, reflect.Value) tuple(String, Bool)","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":2,"ResultCount":2,"Effect":1},{"Inputs":["reflect.Value","Int"],"Outputs":["String","Bool"],"Reflect":30,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.value_set_cap","SourceModule":"reflect","SourceFunction":"runtimeValueSetCap","Signature":"function(reflect.Value, Int) tuple(String, Bool)","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":2,"ResultCount":2,"Effect":1},{"Inputs":["reflect.Value","Int"],"Outputs":["String","Bool"],"Reflect":29,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.value_set_len","SourceModule":"reflect","SourceFunction":"runtimeValueSetLen","Signature":"function(reflect.Value, Int) tuple(String, Bool)","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":2,"ResultCount":2,"Effect":1},{"Inputs":["reflect.Value","reflect.Value","reflect.Value"],"Outputs":["String","Bool"],"Reflect":35,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.value_set_map_index","SourceModule":"reflect","SourceFunction":"runtimeValueSetMapIndex","Signature":"function(reflect.Value, reflect.Value, reflect.Value) tuple(String, Bool)","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":3,"ResultCount":2,"Effect":1},{"Inputs":["reflect.Value","Int","Int"],"Outputs":["reflect.Value","String","Bool"],"Reflect":21,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.value_slice","SourceModule":"reflect","SourceFunction":"runtimeValueSlice","Signature":"function(reflect.Value, Int, Int) tuple(reflect.Value, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":3,"ResultCount":3,"Effect":0},{"Inputs":["reflect.Value","Int","Int","Int"],"Outputs":["reflect.Value","String","Bool"],"Reflect":22,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.value_slice3","SourceModule":"reflect","SourceFunction":"runtimeValueSlice3","Signature":"function(reflect.Value, Int, Int, Int) tuple(reflect.Value, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":4,"ResultCount":3,"Effect":0},{"Inputs":["reflect.Value"],"Outputs":["reflect.Value","Bool","String","Bool"],"Reflect":42,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.value_try_recv","SourceModule":"reflect","SourceFunction":"runtimeValueTryRecv","Signature":"function(reflect.Value) tuple(reflect.Value, Bool, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":1,"ResultCount":4,"Effect":1},{"Inputs":["reflect.Value","reflect.Value"],"Outputs":["Bool","String","Bool"],"Reflect":43,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.value_try_send","SourceModule":"reflect","SourceFunction":"runtimeValueTrySend","Signature":"function(reflect.Value, reflect.Value) tuple(Bool, String, Bool)","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":2,"ResultCount":3,"Effect":1},{"Inputs":["reflect.Type"],"Outputs":["reflect.Value","String","Bool"],"Reflect":46,"Extension":"","BoxedInputs":false,"Compute":0,"ID":"reflect.zero","SourceModule":"reflect","SourceFunction":"runtimeZero","Signature":"function(reflect.Type) tuple(reflect.Value, String, Bool)","DynamicResult":{"module_path":"reflect","decl_id":"runtimeType"},"ArgCount":1,"ResultCount":3,"Effect":0},{"Inputs":["Array<8, Uint32>","Slice<Uint8>"],"Outputs":["Array<8, Uint32>"],"Reflect":0,"Extension":"sha256_compress","BoxedInputs":false,"Compute":78,"ID":"sha256.compress","SourceModule":"","SourceFunction":"","Signature":"function(Array<8, Uint32>, Slice<Uint8>) Array<8, Uint32>","DynamicResult":{"module_path":"","decl_id":""},"ArgCount":2,"ResultCount":1,"Effect":0}],"storage_costs":{"version":1,"byte":1,"scalar":8,"reference":8,"dynamic":24,"string":24,"slice":32,"pointer":24,"record_header":16,"frame_header":32,"control_record":64,"map_bucket":4,"map_entry":16,"map_header":32,"channel_header":24},"primitive_storage":[0,1,24,8,1,2,4,8,8,1,2,4,8,8,4,8,8,16,24,8]}"###;
+pub(crate) const COMPILER_ID: &str = "2c988dfb2b82b283f1de0fc03bd79d63b1a96283f870dd07e54db0a925d571f0";
 pub(crate) const EXECUTION_FORMAT: &str = "mini-go-execution-image";
-pub(crate) const EXECUTION_VERSION: i64 = 21;
-pub(crate) const EXECUTION_CONTRACT: &str = "minigo.execution.v25";
+pub(crate) const EXECUTION_VERSION: i64 = 23;
+pub(crate) const EXECUTION_CONTRACT: &str = "minigo.execution.v27";
 pub(crate) const ARTIFACT_FORMAT: &str = "mini-go-ir";
-pub(crate) const ARTIFACT_VERSION: i64 = 35;
-pub(crate) const OPCODE_SET: &str = "minigo.ir.v20";
+pub(crate) const ARTIFACT_VERSION: i64 = 37;
+pub(crate) const OPCODE_SET: &str = "minigo.ir.v22";
 pub(crate) const SYMBOLS_FORMAT: &str = "mini-go-program-symbols";
-pub(crate) const SYMBOLS_VERSION: i64 = 1;
-pub(crate) const SYMBOLS_CONTRACT: &str = "minigo.symbols.v1";
+pub(crate) const MAX_OPERATION_SETS: usize = 65536;
+pub(crate) const MAX_OPERATION_MEMBERS: usize = 1048576;
+pub(crate) const SYMBOLS_VERSION: i64 = 2;
+pub(crate) const SYMBOLS_CONTRACT: &str = "minigo.symbols.v2";
 pub const STORAGE_VERSION: u64 = 1;
 pub const STORAGE_BYTE: u64 = 1;
 pub const STORAGE_SCALAR: u64 = 8;
@@ -33,6 +35,14 @@ pub fn checked_storage_bytes(header: u64, count: u64, stride: u64) -> Option<u64
     header.checked_add(count.checked_mul(stride)?).filter(|bytes| *bytes <= i64::MAX as u64)
 }
 pub const BOUND_IMPORT_SIGNATURE: &str = "function(Uint64, Uint64, Uint64, Int64, Slice<Uint8>) tuple(Slice<Uint8>, String, Int)";
+pub fn compute_extension(op:u16)->Option<&'static str>{match op{
+77=>Some("find_byte"),
+78=>Some("sha256_compress"),
+_=>None,}}
+pub fn optional_operation(name:&str)->Option<&'static str>{match name{
+"find_byte"=>Some("find_byte"),
+"sha256_compress"=>Some("sha256_compress"),
+_=>None,}}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Intrinsic {
     BytesFind,
@@ -42,6 +52,7 @@ pub enum Intrinsic {
     ReflectArrayOf,
     ReflectAssignableTo,
     ReflectChanOf,
+    ReflectCollectionSize,
     ReflectConvertibleTo,
     ReflectFuncOf,
     ReflectImplements,
@@ -52,7 +63,10 @@ pub enum Intrinsic {
     ReflectMakeFunc,
     ReflectMakeMap,
     ReflectMakeSlice,
+    ReflectMapEntryIds,
+    ReflectMapLookup,
     ReflectMapOf,
+    ReflectMapReadEntry,
     ReflectNew,
     ReflectPointerTo,
     ReflectSameReference,
@@ -105,6 +119,7 @@ _ => return None,
         "reflect.array_of" => Self::ReflectArrayOf,
         "reflect.assignable_to" => Self::ReflectAssignableTo,
         "reflect.chan_of" => Self::ReflectChanOf,
+        "reflect.collection_size" => Self::ReflectCollectionSize,
         "reflect.convertible_to" => Self::ReflectConvertibleTo,
         "reflect.func_of" => Self::ReflectFuncOf,
         "reflect.implements" => Self::ReflectImplements,
@@ -115,7 +130,10 @@ _ => return None,
         "reflect.make_func" => Self::ReflectMakeFunc,
         "reflect.make_map" => Self::ReflectMakeMap,
         "reflect.make_slice" => Self::ReflectMakeSlice,
+        "reflect.map_entry_ids" => Self::ReflectMapEntryIds,
+        "reflect.map_lookup" => Self::ReflectMapLookup,
         "reflect.map_of" => Self::ReflectMapOf,
+        "reflect.map_read_entry" => Self::ReflectMapReadEntry,
         "reflect.new" => Self::ReflectNew,
         "reflect.pointer_to" => Self::ReflectPointerTo,
         "reflect.same_reference" => Self::ReflectSameReference,
@@ -162,6 +180,7 @@ _ => return None,
         Self::ReflectArrayOf => "reflect.array_of",
         Self::ReflectAssignableTo => "reflect.assignable_to",
         Self::ReflectChanOf => "reflect.chan_of",
+        Self::ReflectCollectionSize => "reflect.collection_size",
         Self::ReflectConvertibleTo => "reflect.convertible_to",
         Self::ReflectFuncOf => "reflect.func_of",
         Self::ReflectImplements => "reflect.implements",
@@ -172,7 +191,10 @@ _ => return None,
         Self::ReflectMakeFunc => "reflect.make_func",
         Self::ReflectMakeMap => "reflect.make_map",
         Self::ReflectMakeSlice => "reflect.make_slice",
+        Self::ReflectMapEntryIds => "reflect.map_entry_ids",
+        Self::ReflectMapLookup => "reflect.map_lookup",
         Self::ReflectMapOf => "reflect.map_of",
+        Self::ReflectMapReadEntry => "reflect.map_read_entry",
         Self::ReflectNew => "reflect.new",
         Self::ReflectPointerTo => "reflect.pointer_to",
         Self::ReflectSameReference => "reflect.same_reference",
@@ -218,6 +240,7 @@ _ => return None,
         Self::ReflectArrayOf => (2, 3),
         Self::ReflectAssignableTo => (2, 1),
         Self::ReflectChanOf => (2, 3),
+        Self::ReflectCollectionSize => (2, 1),
         Self::ReflectConvertibleTo => (2, 1),
         Self::ReflectFuncOf => (3, 3),
         Self::ReflectImplements => (2, 1),
@@ -228,7 +251,10 @@ _ => return None,
         Self::ReflectMakeFunc => (2, 3),
         Self::ReflectMakeMap => (1, 3),
         Self::ReflectMakeSlice => (3, 3),
+        Self::ReflectMapEntryIds => (1, 1),
+        Self::ReflectMapLookup => (2, 2),
         Self::ReflectMapOf => (2, 3),
+        Self::ReflectMapReadEntry => (2, 3),
         Self::ReflectNew => (1, 3),
         Self::ReflectPointerTo => (1, 3),
         Self::ReflectSameReference => (2, 1),
@@ -274,6 +300,7 @@ Self::HostEntropyReadV1 => (&["Slice<Uint8>",],&["Int","String","Bool",]),
 Self::ReflectArrayOf => (&["Int","reflect.Type",],&["reflect.Type","String","Bool",]),
 Self::ReflectAssignableTo => (&["reflect.Type","reflect.Type",],&["Bool",]),
 Self::ReflectChanOf => (&["reflect.ChanDir","reflect.Type",],&["reflect.Type","String","Bool",]),
+Self::ReflectCollectionSize => (&["Any","Bool",],&["Int",]),
 Self::ReflectConvertibleTo => (&["reflect.Type","reflect.Type",],&["Bool",]),
 Self::ReflectFuncOf => (&["Slice<reflect.Type>","Slice<reflect.Type>","Bool",],&["reflect.Type","String","Bool",]),
 Self::ReflectImplements => (&["reflect.Type","reflect.Type",],&["Bool",]),
@@ -284,7 +311,10 @@ Self::ReflectMakeChan => (&["reflect.Type","Int",],&["reflect.Value","String","B
 Self::ReflectMakeFunc => (&["reflect.Type","function(Slice<reflect.Value>) Slice<reflect.Value>",],&["reflect.Value","String","Bool",]),
 Self::ReflectMakeMap => (&["reflect.Type",],&["reflect.Value","String","Bool",]),
 Self::ReflectMakeSlice => (&["reflect.Type","Int","Int",],&["reflect.Value","String","Bool",]),
+Self::ReflectMapEntryIds => (&["Any",],&["Slice<Uint64>",]),
+Self::ReflectMapLookup => (&["Any","Any",],&["Any","Bool",]),
 Self::ReflectMapOf => (&["reflect.Type","reflect.Type",],&["reflect.Type","String","Bool",]),
+Self::ReflectMapReadEntry => (&["Any","Uint64",],&["Any","Any","Bool",]),
 Self::ReflectNew => (&["reflect.Type",],&["reflect.Value","String","Bool",]),
 Self::ReflectPointerTo => (&["reflect.Type",],&["reflect.Type","String","Bool",]),
 Self::ReflectSameReference => (&["reflect.Value","reflect.Value",],&["Bool",]),
@@ -322,8 +352,9 @@ Self::ReflectValueTrySend => (&["reflect.Value","reflect.Value",],&["Bool","Stri
 Self::ReflectZero => (&["reflect.Type",],&["reflect.Value","String","Bool",]),
 Self::Sha256Compress => (&["Array<8, Uint32>","Slice<Uint8>",],&["Array<8, Uint32>",]),
     } }
-    pub fn is_reflect(self) -> bool { matches!(self,
-Self::ReflectArrayOf | Self::ReflectAssignableTo | Self::ReflectChanOf | Self::ReflectConvertibleTo | Self::ReflectFuncOf | Self::ReflectImplements | Self::ReflectInspectAssign | Self::ReflectInspectDescribe | Self::ReflectInspectElementImplements | Self::ReflectMakeChan | Self::ReflectMakeFunc | Self::ReflectMakeMap | Self::ReflectMakeSlice | Self::ReflectMapOf | Self::ReflectNew | Self::ReflectPointerTo | Self::ReflectSameReference | Self::ReflectSelect | Self::ReflectSliceOf | Self::ReflectStructOf | Self::ReflectTypeChild | Self::ReflectTypeMethod | Self::ReflectTypeOf | Self::ReflectValueAddr | Self::ReflectValueAppend | Self::ReflectValueAppendSlice | Self::ReflectValueCall | Self::ReflectValueClose | Self::ReflectValueConvert | Self::ReflectValueCopy | Self::ReflectValueCurrent | Self::ReflectValueElem | Self::ReflectValueEqual | Self::ReflectValueFieldByIndex | Self::ReflectValueGrow | Self::ReflectValueIndex | Self::ReflectValueMethod | Self::ReflectValueOf | Self::ReflectValueRecv | Self::ReflectValueSend | Self::ReflectValueSet | Self::ReflectValueSetCap | Self::ReflectValueSetLen | Self::ReflectValueSetMapIndex | Self::ReflectValueSlice | Self::ReflectValueSlice3 | Self::ReflectValueTryRecv | Self::ReflectValueTrySend | Self::ReflectZero
+pub fn boxed_inputs(self)->bool { matches!(self,Self::ReflectCollectionSize | Self::ReflectMapEntryIds | Self::ReflectMapLookup | Self::ReflectMapReadEntry)}
+ pub fn is_reflect(self) -> bool { matches!(self,
+Self::ReflectArrayOf | Self::ReflectAssignableTo | Self::ReflectChanOf | Self::ReflectCollectionSize | Self::ReflectConvertibleTo | Self::ReflectFuncOf | Self::ReflectImplements | Self::ReflectInspectAssign | Self::ReflectInspectDescribe | Self::ReflectInspectElementImplements | Self::ReflectMakeChan | Self::ReflectMakeFunc | Self::ReflectMakeMap | Self::ReflectMakeSlice | Self::ReflectMapEntryIds | Self::ReflectMapLookup | Self::ReflectMapOf | Self::ReflectMapReadEntry | Self::ReflectNew | Self::ReflectPointerTo | Self::ReflectSameReference | Self::ReflectSelect | Self::ReflectSliceOf | Self::ReflectStructOf | Self::ReflectTypeChild | Self::ReflectTypeMethod | Self::ReflectTypeOf | Self::ReflectValueAddr | Self::ReflectValueAppend | Self::ReflectValueAppendSlice | Self::ReflectValueCall | Self::ReflectValueClose | Self::ReflectValueConvert | Self::ReflectValueCopy | Self::ReflectValueCurrent | Self::ReflectValueElem | Self::ReflectValueEqual | Self::ReflectValueFieldByIndex | Self::ReflectValueGrow | Self::ReflectValueIndex | Self::ReflectValueMethod | Self::ReflectValueOf | Self::ReflectValueRecv | Self::ReflectValueSend | Self::ReflectValueSet | Self::ReflectValueSetCap | Self::ReflectValueSetLen | Self::ReflectValueSetMapIndex | Self::ReflectValueSlice | Self::ReflectValueSlice3 | Self::ReflectValueTryRecv | Self::ReflectValueTrySend | Self::ReflectZero
     ) }
 }
 
@@ -575,6 +606,8 @@ pub struct Global {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Function {
+    #[serde(rename = "required_ops", skip_serializing_if = "crate::contract::GoSlice::is_empty")]
+    pub r#required_ops: crate::contract::GoSlice<String>,
     #[serde(rename = "id")]
     pub r#id: String,
     #[serde(rename = "signature")]
@@ -741,12 +774,12 @@ pub struct DescriptorTables {
     pub r#callimport: crate::contract::GoSlice<CallImportPayload>,
     #[serde(rename = "typedispatch", skip_serializing_if = "crate::contract::GoSlice::is_empty")]
     pub r#typedispatch: crate::contract::GoSlice<TypeDispatchPayload>,
-    #[serde(rename = "comparebranch", skip_serializing_if = "crate::contract::GoSlice::is_empty")]
-    pub r#comparebranch: crate::contract::GoSlice<CompareBranchPayload>,
-    #[serde(rename = "updatecomparebranch", skip_serializing_if = "crate::contract::GoSlice::is_empty")]
-    pub r#updatecomparebranch: crate::contract::GoSlice<UpdateCompareBranchPayload>,
     #[serde(rename = "fieldpath", skip_serializing_if = "crate::contract::GoSlice::is_empty")]
     pub r#fieldpath: crate::contract::GoSlice<FieldPathPayload>,
+    #[serde(rename = "reflect", skip_serializing_if = "crate::contract::GoSlice::is_empty")]
+    pub r#reflect: crate::contract::GoSlice<ReflectPayload>,
+    #[serde(rename = "opset", skip_serializing_if = "crate::contract::GoSlice::is_empty")]
+    pub r#opset: crate::contract::GoSlice<OpSetPayload>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -1047,39 +1080,25 @@ pub struct TypeCase {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub struct CompareBranchPayload {
-    #[serde(rename = "operator")]
-    pub r#operator: String,
-    #[serde(rename = "type")]
-    pub r#type: TypeRef,
-    #[serde(rename = "label")]
-    pub r#label: String,
-    #[serde(rename = "when")]
-    pub r#when: bool,
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct UpdateCompareBranchPayload {
-    #[serde(rename = "update")]
-    pub r#update: String,
-    #[serde(rename = "comparison")]
-    pub r#comparison: String,
-    #[serde(rename = "type")]
-    pub r#type: TypeRef,
-    #[serde(rename = "label")]
-    pub r#label: String,
-    #[serde(rename = "when")]
-    pub r#when: bool,
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
 pub struct FieldPathPayload {
     #[serde(rename = "type")]
     pub r#type: TypeRef,
     #[serde(rename = "fields")]
     pub r#fields: crate::contract::GoSlice<u32>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ReflectPayload {
+    #[serde(rename = "op")]
+    pub r#op: u16,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct OpSetPayload {
+    #[serde(rename = "ops")]
+    pub r#ops: crate::contract::GoSlice<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -1245,20 +1264,10 @@ pub enum Instruction {
     Spawn(CallPayload),
     #[serde(rename="call_import")]
     CallImport(CallImportPayload),
-    #[serde(rename="collection_size")]
-    CollectionSize,
-    #[serde(rename="compare_branch")]
-    CompareBranch(CompareBranchPayload),
     #[serde(rename="get_path")]
     GetPath(FieldPathPayload),
-    #[serde(rename="index_convert")]
-    IndexConvert(TypePayload),
-    #[serde(rename="len_compare_branch")]
-    LenCompareBranch(CompareBranchPayload),
     #[serde(rename="min_max")]
     MinMax(MinMaxPayload),
-    #[serde(rename="update_compare_branch")]
-    UpdateCompareBranch(UpdateCompareBranchPayload),
     #[serde(rename="reinterpret")]
     Reinterpret,
     #[serde(rename="timer_arm")]
@@ -1271,114 +1280,14 @@ pub enum Instruction {
     MutexTryLock,
     #[serde(rename="mutex_unlock")]
     MutexUnlock,
-    #[serde(rename="map_lookup_dynamic")]
-    MapLookupDynamic,
-    #[serde(rename="map_entry_ids")]
-    MapEntryIds,
-    #[serde(rename="map_read_entry")]
-    MapReadEntry,
+    #[serde(rename="reflect")]
+    Reflect(ReflectPayload),
+    #[serde(rename="has_ops")]
+    HasOps(OpSetPayload),
     #[serde(rename="find_byte")]
     FindByte,
     #[serde(rename="sha256_compress")]
     Sha256Compress,
-    #[serde(rename="inspect_value_type")]
-    InspectValueType,
-    #[serde(rename="element_implements")]
-    ElementImplements,
-    #[serde(rename="store_assignable")]
-    StoreAssignable,
-    #[serde(rename="dynamic_type")]
-    DynamicType,
-    #[serde(rename="load_type_child")]
-    LoadTypeChild,
-    #[serde(rename="reference_equal")]
-    ReferenceEqual,
-    #[serde(rename="load_method_record")]
-    LoadMethodRecord,
-    #[serde(rename="type_array_of")]
-    TypeArrayOf,
-    #[serde(rename="type_chan_of")]
-    TypeChanOf,
-    #[serde(rename="type_func_of")]
-    TypeFuncOf,
-    #[serde(rename="type_struct_of")]
-    TypeStructOf,
-    #[serde(rename="type_assignable_to")]
-    TypeAssignableTo,
-    #[serde(rename="type_convertible_to")]
-    TypeConvertibleTo,
-    #[serde(rename="type_implements")]
-    TypeImplements,
-    #[serde(rename="type_pointer_to")]
-    TypePointerTo,
-    #[serde(rename="type_slice_of")]
-    TypeSliceOf,
-    #[serde(rename="type_map_of")]
-    TypeMapOf,
-    #[serde(rename="dynamic_value")]
-    DynamicValue,
-    #[serde(rename="dynamic_elem")]
-    DynamicElem,
-    #[serde(rename="dynamic_addr")]
-    DynamicAddr,
-    #[serde(rename="dynamic_slice")]
-    DynamicSlice,
-    #[serde(rename="dynamic_slice3")]
-    DynamicSlice3,
-    #[serde(rename="load_location")]
-    LoadLocation,
-    #[serde(rename="dynamic_equal")]
-    DynamicEqual,
-    #[serde(rename="dynamic_convert")]
-    DynamicConvert,
-    #[serde(rename="dynamic_append")]
-    DynamicAppend,
-    #[serde(rename="dynamic_append_slice")]
-    DynamicAppendSlice,
-    #[serde(rename="dynamic_copy")]
-    DynamicCopy,
-    #[serde(rename="dynamic_set_len")]
-    DynamicSetLen,
-    #[serde(rename="dynamic_set_cap")]
-    DynamicSetCap,
-    #[serde(rename="dynamic_grow")]
-    DynamicGrow,
-    #[serde(rename="dynamic_field_by_index")]
-    DynamicFieldByIndex,
-    #[serde(rename="dynamic_index")]
-    DynamicIndex,
-    #[serde(rename="dynamic_set")]
-    DynamicSet,
-    #[serde(rename="dynamic_set_map_index")]
-    DynamicSetMapIndex,
-    #[serde(rename="bind_method")]
-    BindMethod,
-    #[serde(rename="call_dynamic")]
-    CallDynamic,
-    #[serde(rename="adapt_function")]
-    AdaptFunction,
-    #[serde(rename="dynamic_recv")]
-    DynamicRecv,
-    #[serde(rename="type_make_chan")]
-    TypeMakeChan,
-    #[serde(rename="dynamic_send")]
-    DynamicSend,
-    #[serde(rename="dynamic_try_recv")]
-    DynamicTryRecv,
-    #[serde(rename="dynamic_try_send")]
-    DynamicTrySend,
-    #[serde(rename="dynamic_close")]
-    DynamicClose,
-    #[serde(rename="select_dynamic")]
-    SelectDynamic,
-    #[serde(rename="type_zero")]
-    TypeZero,
-    #[serde(rename="type_new")]
-    TypeNew,
-    #[serde(rename="type_make_slice")]
-    TypeMakeSlice,
-    #[serde(rename="type_make_map")]
-    TypeMakeMap,
 }
 impl Instruction {pub fn opcode(&self)-> &'static str {match self {
 Self::TypeDispatch(_)=>"type_dispatch",
@@ -1447,125 +1356,127 @@ Self::InitModule(_)=>"init_module",
 Self::LoadExport(_)=>"load_export",
 Self::Spawn(_)=>"spawn",
 Self::CallImport(_)=>"call_import",
-Self::CollectionSize=>"collection_size",
-Self::CompareBranch(_)=>"compare_branch",
 Self::GetPath(_)=>"get_path",
-Self::IndexConvert(_)=>"index_convert",
-Self::LenCompareBranch(_)=>"len_compare_branch",
 Self::MinMax(_)=>"min_max",
-Self::UpdateCompareBranch(_)=>"update_compare_branch",
 Self::Reinterpret=>"reinterpret",
 Self::TimerArm=>"timer_arm",
 Self::TimerDisarm=>"timer_disarm",
 Self::MutexLock=>"mutex_lock",
 Self::MutexTryLock=>"mutex_try_lock",
 Self::MutexUnlock=>"mutex_unlock",
-Self::MapLookupDynamic=>"map_lookup_dynamic",
-Self::MapEntryIds=>"map_entry_ids",
-Self::MapReadEntry=>"map_read_entry",
+Self::Reflect(value) if value.op == 8 => "reflect array.of",
+Self::Reflect(value) if value.op == 12 => "reflect assignable.to",
+Self::Reflect(value) if value.op == 9 => "reflect chan.of",
+Self::Reflect(value) if value.op == 53 => "reflect collection.size",
+Self::Reflect(value) if value.op == 13 => "reflect convertible.to",
+Self::Reflect(value) if value.op == 10 => "reflect func.of",
+Self::Reflect(value) if value.op == 14 => "reflect implements",
+Self::Reflect(value) if value.op == 3 => "reflect inspect.assign",
+Self::Reflect(value) if value.op == 1 => "reflect inspect.describe",
+Self::Reflect(value) if value.op == 2 => "reflect inspect.element_implements",
+Self::Reflect(value) if value.op == 40 => "reflect make.chan",
+Self::Reflect(value) if value.op == 38 => "reflect make.func",
+Self::Reflect(value) if value.op == 49 => "reflect make.map",
+Self::Reflect(value) if value.op == 48 => "reflect make.slice",
+Self::Reflect(value) if value.op == 51 => "reflect map.entry_ids",
+Self::Reflect(value) if value.op == 50 => "reflect map.lookup",
+Self::Reflect(value) if value.op == 17 => "reflect map.of",
+Self::Reflect(value) if value.op == 52 => "reflect map.read_entry",
+Self::Reflect(value) if value.op == 47 => "reflect new",
+Self::Reflect(value) if value.op == 15 => "reflect pointer.to",
+Self::Reflect(value) if value.op == 6 => "reflect same.reference",
+Self::Reflect(value) if value.op == 45 => "reflect select",
+Self::Reflect(value) if value.op == 16 => "reflect slice.of",
+Self::Reflect(value) if value.op == 11 => "reflect struct.of",
+Self::Reflect(value) if value.op == 5 => "reflect type.child",
+Self::Reflect(value) if value.op == 7 => "reflect type.method",
+Self::Reflect(value) if value.op == 4 => "reflect type.of",
+Self::Reflect(value) if value.op == 20 => "reflect value.addr",
+Self::Reflect(value) if value.op == 26 => "reflect value.append",
+Self::Reflect(value) if value.op == 27 => "reflect value.append_slice",
+Self::Reflect(value) if value.op == 37 => "reflect value.call",
+Self::Reflect(value) if value.op == 44 => "reflect value.close",
+Self::Reflect(value) if value.op == 25 => "reflect value.convert",
+Self::Reflect(value) if value.op == 28 => "reflect value.copy",
+Self::Reflect(value) if value.op == 23 => "reflect value.current",
+Self::Reflect(value) if value.op == 19 => "reflect value.elem",
+Self::Reflect(value) if value.op == 24 => "reflect value.equal",
+Self::Reflect(value) if value.op == 32 => "reflect value.field_by_index",
+Self::Reflect(value) if value.op == 31 => "reflect value.grow",
+Self::Reflect(value) if value.op == 33 => "reflect value.index",
+Self::Reflect(value) if value.op == 36 => "reflect value.method",
+Self::Reflect(value) if value.op == 18 => "reflect value.of",
+Self::Reflect(value) if value.op == 39 => "reflect value.recv",
+Self::Reflect(value) if value.op == 41 => "reflect value.send",
+Self::Reflect(value) if value.op == 34 => "reflect value.set",
+Self::Reflect(value) if value.op == 30 => "reflect value.set_cap",
+Self::Reflect(value) if value.op == 29 => "reflect value.set_len",
+Self::Reflect(value) if value.op == 35 => "reflect value.set_map_index",
+Self::Reflect(value) if value.op == 21 => "reflect value.slice",
+Self::Reflect(value) if value.op == 22 => "reflect value.slice3",
+Self::Reflect(value) if value.op == 42 => "reflect value.try_recv",
+Self::Reflect(value) if value.op == 43 => "reflect value.try_send",
+Self::Reflect(value) if value.op == 46 => "reflect zero",
+Self::Reflect(_)=>"reflect",
+Self::HasOps(_)=>"has_ops",
 Self::FindByte=>"find_byte",
 Self::Sha256Compress=>"sha256_compress",
-Self::InspectValueType=>"inspect_value_type",
-Self::ElementImplements=>"element_implements",
-Self::StoreAssignable=>"store_assignable",
-Self::DynamicType=>"dynamic_type",
-Self::LoadTypeChild=>"load_type_child",
-Self::ReferenceEqual=>"reference_equal",
-Self::LoadMethodRecord=>"load_method_record",
-Self::TypeArrayOf=>"type_array_of",
-Self::TypeChanOf=>"type_chan_of",
-Self::TypeFuncOf=>"type_func_of",
-Self::TypeStructOf=>"type_struct_of",
-Self::TypeAssignableTo=>"type_assignable_to",
-Self::TypeConvertibleTo=>"type_convertible_to",
-Self::TypeImplements=>"type_implements",
-Self::TypePointerTo=>"type_pointer_to",
-Self::TypeSliceOf=>"type_slice_of",
-Self::TypeMapOf=>"type_map_of",
-Self::DynamicValue=>"dynamic_value",
-Self::DynamicElem=>"dynamic_elem",
-Self::DynamicAddr=>"dynamic_addr",
-Self::DynamicSlice=>"dynamic_slice",
-Self::DynamicSlice3=>"dynamic_slice3",
-Self::LoadLocation=>"load_location",
-Self::DynamicEqual=>"dynamic_equal",
-Self::DynamicConvert=>"dynamic_convert",
-Self::DynamicAppend=>"dynamic_append",
-Self::DynamicAppendSlice=>"dynamic_append_slice",
-Self::DynamicCopy=>"dynamic_copy",
-Self::DynamicSetLen=>"dynamic_set_len",
-Self::DynamicSetCap=>"dynamic_set_cap",
-Self::DynamicGrow=>"dynamic_grow",
-Self::DynamicFieldByIndex=>"dynamic_field_by_index",
-Self::DynamicIndex=>"dynamic_index",
-Self::DynamicSet=>"dynamic_set",
-Self::DynamicSetMapIndex=>"dynamic_set_map_index",
-Self::BindMethod=>"bind_method",
-Self::CallDynamic=>"call_dynamic",
-Self::AdaptFunction=>"adapt_function",
-Self::DynamicRecv=>"dynamic_recv",
-Self::TypeMakeChan=>"type_make_chan",
-Self::DynamicSend=>"dynamic_send",
-Self::DynamicTryRecv=>"dynamic_try_recv",
-Self::DynamicTrySend=>"dynamic_try_send",
-Self::DynamicClose=>"dynamic_close",
-Self::SelectDynamic=>"select_dynamic",
-Self::TypeZero=>"type_zero",
-Self::TypeNew=>"type_new",
-Self::TypeMakeSlice=>"type_make_slice",
-Self::TypeMakeMap=>"type_make_map",
 }}}
-impl Instruction { pub fn dynamic_operation(&self) -> Option<Intrinsic> { Some(match self {
+impl Instruction { pub fn primitive(&self) -> Option<Intrinsic> { Some(match self {
 Self::FindByte => Intrinsic::BytesFind,
-Self::TypeArrayOf => Intrinsic::ReflectArrayOf,
-Self::TypeAssignableTo => Intrinsic::ReflectAssignableTo,
-Self::TypeChanOf => Intrinsic::ReflectChanOf,
-Self::TypeConvertibleTo => Intrinsic::ReflectConvertibleTo,
-Self::TypeFuncOf => Intrinsic::ReflectFuncOf,
-Self::TypeImplements => Intrinsic::ReflectImplements,
-Self::StoreAssignable => Intrinsic::ReflectInspectAssign,
-Self::InspectValueType => Intrinsic::ReflectInspectDescribe,
-Self::ElementImplements => Intrinsic::ReflectInspectElementImplements,
-Self::TypeMakeChan => Intrinsic::ReflectMakeChan,
-Self::AdaptFunction => Intrinsic::ReflectMakeFunc,
-Self::TypeMakeMap => Intrinsic::ReflectMakeMap,
-Self::TypeMakeSlice => Intrinsic::ReflectMakeSlice,
-Self::TypeMapOf => Intrinsic::ReflectMapOf,
-Self::TypeNew => Intrinsic::ReflectNew,
-Self::TypePointerTo => Intrinsic::ReflectPointerTo,
-Self::ReferenceEqual => Intrinsic::ReflectSameReference,
-Self::SelectDynamic => Intrinsic::ReflectSelect,
-Self::TypeSliceOf => Intrinsic::ReflectSliceOf,
-Self::TypeStructOf => Intrinsic::ReflectStructOf,
-Self::LoadTypeChild => Intrinsic::ReflectTypeChild,
-Self::LoadMethodRecord => Intrinsic::ReflectTypeMethod,
-Self::DynamicType => Intrinsic::ReflectTypeOf,
-Self::DynamicAddr => Intrinsic::ReflectValueAddr,
-Self::DynamicAppend => Intrinsic::ReflectValueAppend,
-Self::DynamicAppendSlice => Intrinsic::ReflectValueAppendSlice,
-Self::CallDynamic => Intrinsic::ReflectValueCall,
-Self::DynamicClose => Intrinsic::ReflectValueClose,
-Self::DynamicConvert => Intrinsic::ReflectValueConvert,
-Self::DynamicCopy => Intrinsic::ReflectValueCopy,
-Self::LoadLocation => Intrinsic::ReflectValueCurrent,
-Self::DynamicElem => Intrinsic::ReflectValueElem,
-Self::DynamicEqual => Intrinsic::ReflectValueEqual,
-Self::DynamicFieldByIndex => Intrinsic::ReflectValueFieldByIndex,
-Self::DynamicGrow => Intrinsic::ReflectValueGrow,
-Self::DynamicIndex => Intrinsic::ReflectValueIndex,
-Self::BindMethod => Intrinsic::ReflectValueMethod,
-Self::DynamicValue => Intrinsic::ReflectValueOf,
-Self::DynamicRecv => Intrinsic::ReflectValueRecv,
-Self::DynamicSend => Intrinsic::ReflectValueSend,
-Self::DynamicSet => Intrinsic::ReflectValueSet,
-Self::DynamicSetCap => Intrinsic::ReflectValueSetCap,
-Self::DynamicSetLen => Intrinsic::ReflectValueSetLen,
-Self::DynamicSetMapIndex => Intrinsic::ReflectValueSetMapIndex,
-Self::DynamicSlice => Intrinsic::ReflectValueSlice,
-Self::DynamicSlice3 => Intrinsic::ReflectValueSlice3,
-Self::DynamicTryRecv => Intrinsic::ReflectValueTryRecv,
-Self::DynamicTrySend => Intrinsic::ReflectValueTrySend,
-Self::TypeZero => Intrinsic::ReflectZero,
+Self::Reflect(value) if value.op == 8 => Intrinsic::ReflectArrayOf,
+Self::Reflect(value) if value.op == 12 => Intrinsic::ReflectAssignableTo,
+Self::Reflect(value) if value.op == 9 => Intrinsic::ReflectChanOf,
+Self::Reflect(value) if value.op == 53 => Intrinsic::ReflectCollectionSize,
+Self::Reflect(value) if value.op == 13 => Intrinsic::ReflectConvertibleTo,
+Self::Reflect(value) if value.op == 10 => Intrinsic::ReflectFuncOf,
+Self::Reflect(value) if value.op == 14 => Intrinsic::ReflectImplements,
+Self::Reflect(value) if value.op == 3 => Intrinsic::ReflectInspectAssign,
+Self::Reflect(value) if value.op == 1 => Intrinsic::ReflectInspectDescribe,
+Self::Reflect(value) if value.op == 2 => Intrinsic::ReflectInspectElementImplements,
+Self::Reflect(value) if value.op == 40 => Intrinsic::ReflectMakeChan,
+Self::Reflect(value) if value.op == 38 => Intrinsic::ReflectMakeFunc,
+Self::Reflect(value) if value.op == 49 => Intrinsic::ReflectMakeMap,
+Self::Reflect(value) if value.op == 48 => Intrinsic::ReflectMakeSlice,
+Self::Reflect(value) if value.op == 51 => Intrinsic::ReflectMapEntryIds,
+Self::Reflect(value) if value.op == 50 => Intrinsic::ReflectMapLookup,
+Self::Reflect(value) if value.op == 17 => Intrinsic::ReflectMapOf,
+Self::Reflect(value) if value.op == 52 => Intrinsic::ReflectMapReadEntry,
+Self::Reflect(value) if value.op == 47 => Intrinsic::ReflectNew,
+Self::Reflect(value) if value.op == 15 => Intrinsic::ReflectPointerTo,
+Self::Reflect(value) if value.op == 6 => Intrinsic::ReflectSameReference,
+Self::Reflect(value) if value.op == 45 => Intrinsic::ReflectSelect,
+Self::Reflect(value) if value.op == 16 => Intrinsic::ReflectSliceOf,
+Self::Reflect(value) if value.op == 11 => Intrinsic::ReflectStructOf,
+Self::Reflect(value) if value.op == 5 => Intrinsic::ReflectTypeChild,
+Self::Reflect(value) if value.op == 7 => Intrinsic::ReflectTypeMethod,
+Self::Reflect(value) if value.op == 4 => Intrinsic::ReflectTypeOf,
+Self::Reflect(value) if value.op == 20 => Intrinsic::ReflectValueAddr,
+Self::Reflect(value) if value.op == 26 => Intrinsic::ReflectValueAppend,
+Self::Reflect(value) if value.op == 27 => Intrinsic::ReflectValueAppendSlice,
+Self::Reflect(value) if value.op == 37 => Intrinsic::ReflectValueCall,
+Self::Reflect(value) if value.op == 44 => Intrinsic::ReflectValueClose,
+Self::Reflect(value) if value.op == 25 => Intrinsic::ReflectValueConvert,
+Self::Reflect(value) if value.op == 28 => Intrinsic::ReflectValueCopy,
+Self::Reflect(value) if value.op == 23 => Intrinsic::ReflectValueCurrent,
+Self::Reflect(value) if value.op == 19 => Intrinsic::ReflectValueElem,
+Self::Reflect(value) if value.op == 24 => Intrinsic::ReflectValueEqual,
+Self::Reflect(value) if value.op == 32 => Intrinsic::ReflectValueFieldByIndex,
+Self::Reflect(value) if value.op == 31 => Intrinsic::ReflectValueGrow,
+Self::Reflect(value) if value.op == 33 => Intrinsic::ReflectValueIndex,
+Self::Reflect(value) if value.op == 36 => Intrinsic::ReflectValueMethod,
+Self::Reflect(value) if value.op == 18 => Intrinsic::ReflectValueOf,
+Self::Reflect(value) if value.op == 39 => Intrinsic::ReflectValueRecv,
+Self::Reflect(value) if value.op == 41 => Intrinsic::ReflectValueSend,
+Self::Reflect(value) if value.op == 34 => Intrinsic::ReflectValueSet,
+Self::Reflect(value) if value.op == 30 => Intrinsic::ReflectValueSetCap,
+Self::Reflect(value) if value.op == 29 => Intrinsic::ReflectValueSetLen,
+Self::Reflect(value) if value.op == 35 => Intrinsic::ReflectValueSetMapIndex,
+Self::Reflect(value) if value.op == 21 => Intrinsic::ReflectValueSlice,
+Self::Reflect(value) if value.op == 22 => Intrinsic::ReflectValueSlice3,
+Self::Reflect(value) if value.op == 42 => Intrinsic::ReflectValueTryRecv,
+Self::Reflect(value) if value.op == 43 => Intrinsic::ReflectValueTrySend,
+Self::Reflect(value) if value.op == 46 => Intrinsic::ReflectZero,
 Self::Sha256Compress => Intrinsic::Sha256Compress,
 _ => return None,
 })}}
@@ -1636,73 +1547,18 @@ Self::InitModule(_) => Some((0, 0)),
 Self::LoadExport(_) => Some((0, 1)),
 Self::Spawn(_) => None,
 Self::CallImport(_) => None,
-Self::CollectionSize => Some((2, 1)),
-Self::CompareBranch(_) => Some((2, 0)),
 Self::GetPath(_) => Some((1, 1)),
-Self::IndexConvert(_) => Some((2, 1)),
-Self::LenCompareBranch(_) => Some((2, 0)),
 Self::MinMax(_) => None,
-Self::UpdateCompareBranch(_) => Some((3, 0)),
 Self::Reinterpret => Some((1, 1)),
 Self::TimerArm => Some((3, 0)),
 Self::TimerDisarm => Some((1, 1)),
 Self::MutexLock => Some((1, 0)),
 Self::MutexTryLock => Some((1, 1)),
 Self::MutexUnlock => Some((1, 0)),
-Self::MapLookupDynamic => Some((2, 2)),
-Self::MapEntryIds => Some((1, 1)),
-Self::MapReadEntry => Some((2, 3)),
+Self::Reflect(_) => self.primitive().map(|d| d.arity()),
+Self::HasOps(_) => Some((0, 1)),
 Self::FindByte => Some((4, 1)),
 Self::Sha256Compress => Some((2, 1)),
-Self::InspectValueType => Some((2, 3)),
-Self::ElementImplements => Some((2, 1)),
-Self::StoreAssignable => Some((2, 1)),
-Self::DynamicType => Some((1, 1)),
-Self::LoadTypeChild => Some((3, 1)),
-Self::ReferenceEqual => Some((2, 1)),
-Self::LoadMethodRecord => Some((2, 3)),
-Self::TypeArrayOf => Some((2, 3)),
-Self::TypeChanOf => Some((2, 3)),
-Self::TypeFuncOf => Some((3, 3)),
-Self::TypeStructOf => Some((1, 3)),
-Self::TypeAssignableTo => Some((2, 1)),
-Self::TypeConvertibleTo => Some((2, 1)),
-Self::TypeImplements => Some((2, 1)),
-Self::TypePointerTo => Some((1, 3)),
-Self::TypeSliceOf => Some((1, 3)),
-Self::TypeMapOf => Some((2, 3)),
-Self::DynamicValue => Some((1, 1)),
-Self::DynamicElem => Some((1, 3)),
-Self::DynamicAddr => Some((1, 3)),
-Self::DynamicSlice => Some((3, 3)),
-Self::DynamicSlice3 => Some((4, 3)),
-Self::LoadLocation => Some((1, 3)),
-Self::DynamicEqual => Some((2, 3)),
-Self::DynamicConvert => Some((2, 3)),
-Self::DynamicAppend => Some((2, 3)),
-Self::DynamicAppendSlice => Some((2, 3)),
-Self::DynamicCopy => Some((2, 3)),
-Self::DynamicSetLen => Some((2, 2)),
-Self::DynamicSetCap => Some((2, 2)),
-Self::DynamicGrow => Some((2, 2)),
-Self::DynamicFieldByIndex => Some((2, 3)),
-Self::DynamicIndex => Some((2, 3)),
-Self::DynamicSet => Some((2, 2)),
-Self::DynamicSetMapIndex => Some((3, 2)),
-Self::BindMethod => Some((2, 3)),
-Self::CallDynamic => Some((3, 3)),
-Self::AdaptFunction => Some((2, 3)),
-Self::DynamicRecv => Some((1, 4)),
-Self::TypeMakeChan => Some((2, 3)),
-Self::DynamicSend => Some((2, 2)),
-Self::DynamicTryRecv => Some((1, 4)),
-Self::DynamicTrySend => Some((2, 3)),
-Self::DynamicClose => Some((1, 2)),
-Self::SelectDynamic => Some((1, 5)),
-Self::TypeZero => Some((1, 3)),
-Self::TypeNew => Some((1, 3)),
-Self::TypeMakeSlice => Some((3, 3)),
-Self::TypeMakeMap => Some((1, 3)),
 }}}
 impl DescriptorTables { pub fn instruction(&self, op: u16, index: u32) -> Option<Instruction> { Some(match op {
 1 => Instruction::TypeDispatch(self.r#typedispatch.get(index as usize)?.clone()),
@@ -1771,73 +1627,18 @@ impl DescriptorTables { pub fn instruction(&self, op: u16, index: u32) -> Option
 64 => Instruction::LoadExport(self.r#export.get(index as usize)?.clone()),
 65 => Instruction::Spawn(self.r#call.get(index as usize)?.clone()),
 66 => Instruction::CallImport(self.r#callimport.get(index as usize)?.clone()),
-67 => Instruction::CollectionSize /* no descriptor */,
-68 => Instruction::CompareBranch(self.r#comparebranch.get(index as usize)?.clone()),
-69 => Instruction::GetPath(self.r#fieldpath.get(index as usize)?.clone()),
-70 => Instruction::IndexConvert(self.r#type.get(index as usize)?.clone()),
-71 => Instruction::LenCompareBranch(self.r#comparebranch.get(index as usize)?.clone()),
-72 => Instruction::MinMax(self.r#minmax.get(index as usize)?.clone()),
-73 => Instruction::UpdateCompareBranch(self.r#updatecomparebranch.get(index as usize)?.clone()),
-74 => Instruction::Reinterpret /* no descriptor */,
-75 => Instruction::TimerArm /* no descriptor */,
-76 => Instruction::TimerDisarm /* no descriptor */,
-77 => Instruction::MutexLock /* no descriptor */,
-78 => Instruction::MutexTryLock /* no descriptor */,
-79 => Instruction::MutexUnlock /* no descriptor */,
-80 => Instruction::MapLookupDynamic /* no descriptor */,
-81 => Instruction::MapEntryIds /* no descriptor */,
-82 => Instruction::MapReadEntry /* no descriptor */,
-83 => Instruction::FindByte /* no descriptor */,
-84 => Instruction::Sha256Compress /* no descriptor */,
-85 => Instruction::InspectValueType /* no descriptor */,
-86 => Instruction::ElementImplements /* no descriptor */,
-87 => Instruction::StoreAssignable /* no descriptor */,
-88 => Instruction::DynamicType /* no descriptor */,
-89 => Instruction::LoadTypeChild /* no descriptor */,
-90 => Instruction::ReferenceEqual /* no descriptor */,
-91 => Instruction::LoadMethodRecord /* no descriptor */,
-92 => Instruction::TypeArrayOf /* no descriptor */,
-93 => Instruction::TypeChanOf /* no descriptor */,
-94 => Instruction::TypeFuncOf /* no descriptor */,
-95 => Instruction::TypeStructOf /* no descriptor */,
-96 => Instruction::TypeAssignableTo /* no descriptor */,
-97 => Instruction::TypeConvertibleTo /* no descriptor */,
-98 => Instruction::TypeImplements /* no descriptor */,
-99 => Instruction::TypePointerTo /* no descriptor */,
-100 => Instruction::TypeSliceOf /* no descriptor */,
-101 => Instruction::TypeMapOf /* no descriptor */,
-102 => Instruction::DynamicValue /* no descriptor */,
-103 => Instruction::DynamicElem /* no descriptor */,
-104 => Instruction::DynamicAddr /* no descriptor */,
-105 => Instruction::DynamicSlice /* no descriptor */,
-106 => Instruction::DynamicSlice3 /* no descriptor */,
-107 => Instruction::LoadLocation /* no descriptor */,
-108 => Instruction::DynamicEqual /* no descriptor */,
-109 => Instruction::DynamicConvert /* no descriptor */,
-110 => Instruction::DynamicAppend /* no descriptor */,
-111 => Instruction::DynamicAppendSlice /* no descriptor */,
-112 => Instruction::DynamicCopy /* no descriptor */,
-113 => Instruction::DynamicSetLen /* no descriptor */,
-114 => Instruction::DynamicSetCap /* no descriptor */,
-115 => Instruction::DynamicGrow /* no descriptor */,
-116 => Instruction::DynamicFieldByIndex /* no descriptor */,
-117 => Instruction::DynamicIndex /* no descriptor */,
-118 => Instruction::DynamicSet /* no descriptor */,
-119 => Instruction::DynamicSetMapIndex /* no descriptor */,
-120 => Instruction::BindMethod /* no descriptor */,
-121 => Instruction::CallDynamic /* no descriptor */,
-122 => Instruction::AdaptFunction /* no descriptor */,
-123 => Instruction::DynamicRecv /* no descriptor */,
-124 => Instruction::TypeMakeChan /* no descriptor */,
-125 => Instruction::DynamicSend /* no descriptor */,
-126 => Instruction::DynamicTryRecv /* no descriptor */,
-127 => Instruction::DynamicTrySend /* no descriptor */,
-128 => Instruction::DynamicClose /* no descriptor */,
-129 => Instruction::SelectDynamic /* no descriptor */,
-130 => Instruction::TypeZero /* no descriptor */,
-131 => Instruction::TypeNew /* no descriptor */,
-132 => Instruction::TypeMakeSlice /* no descriptor */,
-133 => Instruction::TypeMakeMap /* no descriptor */,
+67 => Instruction::GetPath(self.r#fieldpath.get(index as usize)?.clone()),
+68 => Instruction::MinMax(self.r#minmax.get(index as usize)?.clone()),
+69 => Instruction::Reinterpret /* no descriptor */,
+70 => Instruction::TimerArm /* no descriptor */,
+71 => Instruction::TimerDisarm /* no descriptor */,
+72 => Instruction::MutexLock /* no descriptor */,
+73 => Instruction::MutexTryLock /* no descriptor */,
+74 => Instruction::MutexUnlock /* no descriptor */,
+75 => Instruction::Reflect(self.r#reflect.get(index as usize)?.clone()),
+76 => Instruction::HasOps(self.r#opset.get(index as usize)?.clone()),
+77 => Instruction::FindByte /* no descriptor */,
+78 => Instruction::Sha256Compress /* no descriptor */,
 _ => return None,
 }) } }
 
@@ -1902,6 +1703,8 @@ pub struct GlobalSymbol {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct FunctionSymbols {
+    #[serde(rename = "inline_sites", skip_serializing_if = "crate::contract::GoSlice::is_empty")]
+    pub r#inline_sites: crate::contract::GoSlice<InlineSite>,
     #[serde(rename = "id")]
     pub r#id: String,
     #[serde(rename = "name")]
@@ -1922,7 +1725,24 @@ pub struct FunctionSymbols {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+pub struct InlineSite {
+    #[serde(rename = "local_prefix")]
+    pub r#local_prefix: String,
+    #[serde(rename = "parent", skip_serializing_if = "crate::contract::is_default")]
+    pub r#parent: i64,
+    #[serde(rename = "module")]
+    pub r#module: String,
+    #[serde(rename = "function")]
+    pub r#function: String,
+    #[serde(rename = "call")]
+    pub r#call: Location,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Location {
+    #[serde(rename = "module", skip_serializing_if = "String::is_empty")]
+    pub r#module: String,
     #[serde(rename = "file")]
     pub r#file: String,
     #[serde(rename = "line")]
@@ -1934,6 +1754,8 @@ pub struct Location {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct LocalSymbol {
+    #[serde(rename = "optimized", skip_serializing_if = "crate::contract::is_default")]
+    pub r#optimized: bool,
     #[serde(rename = "id")]
     pub r#id: String,
     #[serde(rename = "name", skip_serializing_if = "String::is_empty")]
@@ -1978,6 +1800,8 @@ pub struct PCRange {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct InstructionSymbol {
+    #[serde(rename = "inline", skip_serializing_if = "crate::contract::is_default")]
+    pub r#inline: i64,
     #[serde(rename = "pc")]
     pub r#pc: i64,
     #[serde(rename = "points")]

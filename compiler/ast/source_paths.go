@@ -178,6 +178,9 @@ func rewriteExpressionPaths(expr *Expression, rewrite func(string) string) {
 		rewriteExpressionPaths(expr.Items[i].Key, rewrite)
 		rewriteExpressionPaths(&expr.Items[i].Value, rewrite)
 	}
+	for i := range expr.AsmBlocks {
+		rewriteBlockPaths(&expr.AsmBlocks[i], rewrite)
+	}
 	if expr.Kind == ExprFunc && expr.Func != nil {
 		rewriteFuncPaths(expr.Func, rewrite)
 	}

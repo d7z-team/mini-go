@@ -328,7 +328,7 @@ Sub returns an [FS](fs.md#type-fs) corresponding to the subtree rooted at fsys's
 
 If dir is ".", Sub returns fsys unchanged. Otherwise, if fs implements [SubFS](fs.md#type-subfs), Sub returns fsys.Sub(dir). Otherwise, Sub returns a new [FS](fs.md#type-fs) implementation sub that, in effect, implements sub.Open(name) as fsys.Open(path.Join(dir, name)). The implementation also translates calls to ReadDir, ReadFile, ReadLink, Lstat, and Glob appropriately.
 
-Note that Sub(os.DirFS("/"), "prefix") is equivalent to os.DirFS("/prefix") and that neither of them guarantees to avoid operating system accesses outside "/prefix", because the implementation of [os.DirFS](../os.md#dirfs) does not check for symbolic links inside "/prefix" that point to other directories. That is, [os.DirFS](../os.md#dirfs) is not a general substitute for a chroot-style security mechanism, and Sub does not change that fact.
+Symbolic link resolution follows the underlying file system's rules.
 
 ### func ValidPath
 
@@ -414,7 +414,7 @@ The FS interface is the minimum implementation required of the file system. A fi
 Open(name string) (File, error)
 ```
 
-Open opens the named file. \[File.Close] must be called to release any associated resources.
+Open opens the named file. [File.Close](fs.md#method-fileclose) must be called to release any associated resources.
 
 When Open returns an error, it should be of type \*PathError with the Op field set to "open", the Path field set to name, and the Err field describing the problem.
 

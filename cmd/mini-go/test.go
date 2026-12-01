@@ -28,7 +28,7 @@ type testCommandOptions struct {
 func runTestsContext(environment commandEnvironment, args []string, stdout, stderr io.Writer) error {
 	flags := flag.NewFlagSet("mini-go test", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	options := testCommandOptions{build: buildOptions{cacheLog: stderr, rpcTimeout: 10 * time.Second, optimization: compiler.OptimizationDefault}, run: ".", count: 1}
+	options := testCommandOptions{build: buildOptions{traceOutput: stderr, rpcTimeout: 10 * time.Second, optimization: compiler.OptimizationDefault}, run: ".", count: 1}
 	options.build.sources.flags(flags)
 	flags.Var(&options.build.tags, "tag", "enable a Mini-Go build tag; repeatable")
 	optimization := int(options.build.optimization)

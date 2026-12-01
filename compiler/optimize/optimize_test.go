@@ -373,7 +373,7 @@ func TestLivenessPreservesNestedSelectAddressAndCaptureReads(t *testing.T) {
 		{Kind: hir.StmtSelect, SelectCases: []hir.SelectCase{{Channel: "channel", Send: "send"}}, SelectDefault: true},
 		{Kind: hir.StmtReturn},
 	}
-	optimized, changed := removeDeadPureLocalStoresOnce(body, nil)
+	optimized, changed := removeDeadPureLocalStoresOnce(body, nil, nil)
 	if !changed || !reflect.DeepEqual(optimized, body[1:]) {
 		t.Fatalf("liveness must preserve every read and eliminate only the unused store: %#v", optimized)
 	}
@@ -427,14 +427,14 @@ func TestApplyIsIdempotentAndDoesNotMutateInput(t *testing.T) {
 func TestApplyDeepClonesNestedExpressionState(t *testing.T) {
 	integer := types.Builtin(types.PrimitiveInt)
 	program := hir.Program{Functions: []hir.Function{{ID: "fn.main", Body: []hir.Statement{{
-		Kind: hir.StmtExpr,
+		Kind: hir.StmtExpr, Inline: []hir.InlineSite{{Function: "fn.kernel"}},
 		Expr: hir.Expression{
 			Kind:        hir.ExprLetResults,
 			Locals:      []string{"binding"},
 			Captures:    []hir.CaptureTarget{{Kind: "local", Local: "captured"}},
 			Path:        []hir.AddressSegment{{Kind: "local", Local: "addressed"}},
 			ResultTypes: []types.TypeRef{integer},
-			Bind:        &hir.Expression{Kind: hir.ExprLiteral, Type: integer, Value: constant.Scalar("1")},
+			Bind:        &hir.Expression{Kind: hir.ExprPrimitive, Intrinsic: "has_ops", OpSet: []string{"find_byte"}, Type: types.Builtin(types.PrimitiveBool)},
 			Body:        &hir.Expression{Kind: hir.ExprLocal, Local: "binding", Type: integer},
 		},
 	}}}}}
@@ -447,6 +447,11 @@ func TestApplyDeepClonesNestedExpressionState(t *testing.T) {
 	optimized.Functions[0].Body[0].Expr.Path[0].Local = "changed"
 	optimized.Functions[0].Body[0].Expr.ResultTypes[0] = types.Builtin(types.PrimitiveString)
 	optimized.Functions[0].Body[0].Expr.Body.Local = "changed"
+	optimized.Functions[0].Body[0].Inline[0].Function = "changed"
+	optimized.Functions[0].Body[0].Expr.Bind.OpSet[0] = "changed"
+	if got := program.Functions[0].Body[0]; got.Inline[0].Function != "fn.kernel" || got.Expr.Bind.OpSet[0] != "find_byte" {
+		t.Fatal("editing optimized inline symbols or capabilities mutated the input")
+	}
 	if got := program.Functions[0].Body[0].Expr.Locals[0]; got != "binding" {
 		t.Fatalf("input let locals were aliased: %q", got)
 	}

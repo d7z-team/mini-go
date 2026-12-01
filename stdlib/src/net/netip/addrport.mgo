@@ -141,7 +141,7 @@ func (value AddrPort) MarshalBinary() ([]byte, error) {
 	return append(data, byte(value.port >> 8), byte(value.port)), nil
 }
 
-// AppendBinary implements the [encoding.BinaryAppendler] interface.
+// AppendBinary implements the [encoding.BinaryAppender] interface.
 // It returns [Addr.AppendBinary] with an additional two bytes appended
 // containing the port in little-endian.
 func (value AddrPort) AppendBinary(dst []byte) ([]byte, error) {

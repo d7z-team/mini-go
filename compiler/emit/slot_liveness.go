@@ -39,7 +39,7 @@ func allocateSlots(code *ir.MicroCode) error {
 			labels[name], leaders[pc] = pc, true
 		}
 		switch instruction.Op {
-		case ir.OpJump, ir.OpJumpIf, ir.OpCompareBranch, ir.OpLenCompareBranch, ir.OpUpdateCompareBranch, ir.OpTypeDispatch, ir.OpReturn, ir.OpPanic, ir.OpTailCallDirect:
+		case ir.OpJump, ir.OpJumpIf, ir.OpTypeDispatch, ir.OpReturn, ir.OpPanic, ir.OpTailCallDirect:
 			if pc+1 < count {
 				leaders[pc+1] = true
 			}
@@ -94,10 +94,6 @@ func allocateSlots(code *ir.MicroCode) error {
 		var targets []string
 		fallsThrough := true
 		switch last.Op {
-		case ir.OpCompareBranch, ir.OpLenCompareBranch:
-			targets = []string{payload.(ir.CompareBranchPayload).Label}
-		case ir.OpUpdateCompareBranch:
-			targets = []string{payload.(ir.UpdateCompareBranchPayload).Label}
 		case ir.OpJump, ir.OpJumpIf:
 			targets = []string{payload.(ir.JumpPayload).Label}
 			fallsThrough = last.Op == ir.OpJumpIf

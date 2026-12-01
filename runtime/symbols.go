@@ -1,8 +1,10 @@
 package runtime
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"slices"
 
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
@@ -39,6 +41,9 @@ func newSymbolIndex(code *programCode, symbols *ir.ProgramSymbols) (*symbolIndex
 		if err := ir.ValidatePackageSymbols(&executable.Artifact, code.packageHashes[modulePath], &pkg); err != nil {
 			return nil, fmt.Errorf("validate package symbols %q: %w", modulePath, err)
 		}
+	}
+	if err := ir.ValidateSymbolSources(symbols); err != nil {
+		return nil, err
 	}
 	hash, err := ir.HashProgramSymbols(*symbols)
 	if err != nil || symbols.Hash != hash {
@@ -83,6 +88,25 @@ func (s *symbolIndex) function(modulePath, functionID string) (ir.FunctionSymbol
 	}
 	function, ok := pkg.functions[functionID]
 	return function, ok
+}
+
+// inlineChain returns sites from the definition at pc out to its physical caller.
+func (s *symbolIndex) inlineChain(module, id string, pc int) []ir.InlineSite {
+	fn, ok := s.function(module, id)
+	if !ok || len(fn.InlineSites) == 0 {
+		return nil
+	}
+	i, ok := slices.BinarySearchFunc(fn.Locations, pc, func(loc ir.InstructionSymbol, pc int) int { return cmp.Compare(loc.PC, pc) })
+	if !ok {
+		return nil
+	}
+	var chain []ir.InlineSite
+	for site := fn.Locations[i].Inline; site != 0; {
+		s := fn.InlineSites[site-1]
+		chain = append(chain, s)
+		site = s.Parent
+	}
+	return chain
 }
 
 func (s *symbolIndex) locations(modulePath, functionID string, pc int) []ir.Location {

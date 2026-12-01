@@ -14,6 +14,8 @@
 `loader::DecodedImage::decode_gzip` 解码，再交给 `Program::prepare`。`Program` 可以跨实例共享，每个实例
 拥有独立的 heap、FFI session 和 revision。
 
+用 `LoadOptions.supported_extensions` 指定实例可执行的计算助记符，例如 `find_byte`。默认采用本端实现的操作，空集合选择源码回退。热补丁沿用原实例策略。[手写 VM 汇编](../../USAGE.md#手写-vm-汇编)
+
 ```rust
 use mini_go::{HostValue, InstanceOptions, Limits, LoadOptions, Program, ffi::Cancellation};
 use std::sync::Arc;

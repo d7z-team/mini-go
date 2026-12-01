@@ -151,28 +151,6 @@ func TestSlotInitializationRechecksBackedgesAndEntryReleases(t *testing.T) {
 	}
 }
 
-func TestSlotComparisonDescriptorSurvivesCanonicalEncoding(t *testing.T) {
-	code := MicroCode{}
-	expected := CompareBranchPayload{Operator: "<=", Type: types.Builtin(types.PrimitiveInt), Label: "next", When: false}
-	index, err := code.Descriptors.Append(expected)
-	if err != nil {
-		t.Fatal(err)
-	}
-	code.Instructions = []MicroInstruction{{Op: OpCompareBranch, Descriptor: index}}
-	encoded, err := encodeCanonicalValue(code)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var decoded MicroCode
-	if err := json.Unmarshal(encoded, &decoded); err != nil {
-		t.Fatal(err)
-	}
-	actual, err := decoded.Descriptors.Payload(decoded.Instructions[0].Op, decoded.Instructions[0].Descriptor)
-	if err != nil || actual != expected {
-		t.Fatalf("comparison descriptor changed: %v / %v", actual, err)
-	}
-}
-
 func TestSlotTypesRejectMismatchedStorageAndReturn(t *testing.T) {
 	integer, boolean := types.Builtin(types.PrimitiveInt), types.Builtin(types.PrimitiveBool)
 	for _, wrongReturn := range []bool{false, true} {
@@ -188,89 +166,6 @@ func TestSlotTypesRejectMismatchedStorageAndReturn(t *testing.T) {
 		artifact.Functions = []Function{{ID: "main", Signature: types.FunctionSignature{Results: []types.TypeRef{returnType}}, Code: &code}}
 		if err := ValidateArtifact(&artifact); err == nil {
 			t.Fatalf("wrongReturn=%v: accepted mismatched slot type", wrongReturn)
-		}
-	}
-}
-
-func TestSlotTypesRejectsIndexConvertWrongOutputType(t *testing.T) {
-	integer := types.Builtin(types.PrimitiveInt)
-	boolean := types.Builtin(types.PrimitiveBool)
-	text := types.Builtin(types.PrimitiveString)
-	artifact := NewArtifact("index-convert", "index-convert")
-	artifact.Constants = []Constant{
-		{ID: "text", Type: text, Value: json.RawMessage(`"abc"`)},
-		{ID: "index", Type: integer, Value: json.RawMessage(`1`)},
-	}
-	code := MicroCode{
-		Types: []types.TypeRef{boolean},
-		Operands: []RegisterFlow{
-			{Inputs: []Operand{{Kind: OperandConstant, Index: 0}, {Kind: OperandConstant, Index: 1}}, Outputs: []uint32{0}},
-			{Inputs: []Operand{{Kind: OperandSlot, Index: 0}}},
-		},
-	}
-	indexConvert, err := code.Descriptors.Append(TypePayload{Type: integer})
-	if err != nil {
-		t.Fatal(err)
-	}
-	returned, err := code.Descriptors.Append(ReturnPayload{ResultCount: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	code.Instructions = []MicroInstruction{
-		{Op: OpIndexConvert, Descriptor: indexConvert, Operands: 0},
-		{Op: OpReturn, Descriptor: returned, Operands: 1},
-	}
-	artifact.Functions = []Function{{ID: "main", Signature: types.FunctionSignature{Results: []types.TypeRef{boolean}}, Code: &code}}
-	if err := ValidateArtifact(&artifact); err == nil {
-		t.Fatal("accepted index-convert output with a mismatched slot type")
-	}
-}
-
-func TestSlotTypesLengthBranchAcceptsIntegerThresholds(t *testing.T) {
-	integer := types.Builtin(types.PrimitiveInt)
-	text := types.Builtin(types.PrimitiveString)
-	var thresholds []types.TypeRef
-	for kind := types.PrimitiveInt; kind <= types.PrimitiveUintptr; kind++ {
-		thresholds = append(thresholds, types.Builtin(kind))
-	}
-	thresholds = append(thresholds, types.TypeRef{
-		Kind: types.Named, Node: "decl.length-branch.Count",
-		Named: types.TypeKey{ModulePath: "length-branch", DeclID: "Count"},
-	})
-	for _, threshold := range thresholds {
-		artifact := NewArtifact("length-branch", "length-branch")
-		setTestNamedTypes(&artifact, []testNamedType{{Name: "Count", Underlying: types.Builtin(types.PrimitiveUint64)}})
-		artifact.Constants = []Constant{
-			{ID: "text", Type: text, Value: json.RawMessage(`"abc"`)},
-			{ID: "limit", Type: threshold, Value: json.RawMessage(`4`)},
-		}
-		code := MicroCode{Operands: []RegisterFlow{
-			{Inputs: []Operand{{Kind: OperandConstant, Index: 0}, {Kind: OperandConstant, Index: 1}}}, {}, {},
-		}}
-		comparison, err := code.Descriptors.Append(CompareBranchPayload{Type: integer, Operator: "<", Label: "done", When: true})
-		if err != nil {
-			t.Fatal(err)
-		}
-		label, err := code.Descriptors.Append(LabelPayload{Label: "done"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		returned, err := code.Descriptors.Append(ReturnPayload{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		code.Instructions = []MicroInstruction{
-			{Op: OpLenCompareBranch, Descriptor: comparison, Operands: 0},
-			{Op: OpLabel, Descriptor: label, Operands: 1},
-			{Op: OpReturn, Descriptor: returned, Operands: 2},
-		}
-		artifact.Functions = []Function{{ID: "main", Code: &code}}
-		if err := ValidateArtifact(&artifact); err != nil {
-			t.Fatalf("threshold %v: %v", threshold, err)
-		}
-		artifact.Constants[1].Type, artifact.Constants[1].Value = types.Builtin(types.PrimitiveBool), json.RawMessage(`true`)
-		if err := ValidateArtifact(&artifact); err == nil {
-			t.Fatal("accepted non-integer length threshold")
 		}
 	}
 }

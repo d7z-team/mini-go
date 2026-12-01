@@ -268,12 +268,7 @@ func (s *subFS) Sub(dir string) (FS, error) {
 // The implementation also translates calls to ReadDir, ReadFile,
 // ReadLink, Lstat, and Glob appropriately.
 //
-// Note that Sub(os.DirFS("/"), "prefix") is equivalent to os.DirFS("/prefix")
-// and that neither of them guarantees to avoid operating system
-// accesses outside "/prefix", because the implementation of [os.DirFS]
-// does not check for symbolic links inside "/prefix" that point to
-// other directories. That is, [os.DirFS] is not a general substitute for a
-// chroot-style security mechanism, and Sub does not change that fact.
+// Symbolic link resolution follows the underlying file system's rules.
 func Sub(filesystem FS, dir string) (FS, error) {
 	if !ValidPath(dir) {
 		return nil, &PathError{Op: "sub", Path: dir, Err: ErrInvalid}

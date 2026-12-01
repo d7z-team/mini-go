@@ -25,7 +25,12 @@ func (l *lowerer) lowerExpressionBody(expr ast.Expression, scope *funcScope) (ir
 		l.ensureSourceRequirement(expr.FunctionModule)
 		return ir.Expression{Kind: ir.ExprFunction, Function: expr.FunctionID, ModulePath: expr.FunctionModule, Type: l.hirType(l.resolveSourceTypePtr(expr.Type, scope))}, true
 	}
+	if ops, ok := l.semantic.OpSets[expr.NodeID]; ok && expr.Kind != ast.ExprAssembly {
+		return ir.Expression{Kind: ir.ExprPrimitive, Intrinsic: "has_ops", OpSet: ops, ResultCount: 1}, true
+	}
 	switch expr.Kind {
+	case ast.ExprAssembly:
+		return l.lowerAssemblyBlock(expr, scope)
 	case ast.ExprEmbed:
 		return l.lowerEmbedInitializer(expr)
 	case ast.ExprIdent:
@@ -110,8 +115,8 @@ func (l *lowerer) lowerExpressionBody(expr ast.Expression, scope *funcScope) (ir
 			return ir.Expression{}, false
 		}
 		return ir.Expression{Kind: ir.ExprBinary, Operator: expr.Operator, Type: l.hirType(l.binaryExpressionType(expr, scope)), Left: &left, Right: &right}, true
-	case ast.ExprCall:
-		if descriptor, ok := l.semantic.IntrinsicCalls[expr.NodeID]; ok && (l.accelerateBlocks || (descriptor.Operation != "find_byte" && descriptor.Operation != "sha256_compress")) {
+	case ast.ExprCall, ast.ExprInstruction:
+		if descriptor, ok := l.semantic.IntrinsicCalls[expr.NodeID]; ok {
 			signature := l.semantic.Calls[expr.NodeID].Signature
 			args, lowered := l.lowerCallArguments(expr, scope, l.signatureParamTypes(signature), signature.Variadic, nil)
 			if !lowered {
@@ -192,6 +197,10 @@ func (l *lowerer) lowerExpressionBody(expr ast.Expression, scope *funcScope) (ir
 						args[i].Value = v
 					}
 					return ir.Expression{Kind: ir.ExprPrimitive, Intrinsic: "bound_import", Args: args, ResultCount: len(signature.Results), ResultTypes: signature.Results}, true
+				}
+				if target := l.moduleExports[selection.ModulePath][selection.Name].AssemblyTarget; target != "" {
+					l.ensureSourceRequirement(selection.ModulePath)
+					return ir.Expression{Kind: ir.ExprCallDirect, ModulePath: selection.ModulePath, Function: target, Args: args, ResultCount: len(signature.Results), ResultTypes: signature.Results}, true
 				}
 				callee, ok := l.lowerExpression(*expr.Callee, scope)
 				if !ok {

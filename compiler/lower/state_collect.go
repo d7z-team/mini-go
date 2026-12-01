@@ -116,6 +116,9 @@ func (l *lowerer) collectDependencyExports(exports []check.DependencyExport) {
 			Variadic:   export.Variadic,
 			Untyped:    export.Untyped,
 		}
+		if export.RequiredOps != nil && export.Kind == check.ObjectFunc {
+			info.AssemblyTarget = export.ID
+		}
 		if info.Kind == check.ObjectConst && len(export.Value) != 0 {
 			ref, err := l.typeParser.Parse(info.Type)
 			if err != nil {

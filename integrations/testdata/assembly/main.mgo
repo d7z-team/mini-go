@@ -1,0 +1,111 @@
+package main
+
+import "vm/asm"
+import "example/asm/kernel"
+
+asm func index(s string, key byte) int {
+	i := find_byte s, 0, len(s), key
+	return i
+}
+
+asm func indexTwice(s string, key byte) int {
+	first := index(s, key)
+	second := index(s, key)
+	return first + second
+}
+
+func Main() int {
+	if asm.Has(indexTwice) {
+		return indexTwice("abc", 'b')
+	}
+	return 17
+}
+
+func Generic() int {
+	if asm.Has(kernel.Generic[int]) {
+		return asm {
+			i := kernel.Generic[int]("abc", 123)
+			yield i
+		}
+	}
+	return 17
+}
+
+asm func first(arr [1]int, view []int, ignored int) int {
+	return arr[0] * 10 + view[0]
+}
+
+func change(arr *[1]int, view []int) int {
+	arr[0] = 9
+	view[0] = 7
+	return 0
+}
+
+func BadIndex() int {
+	return int(kernel.Read("", 1))
+}
+
+func ImportedDispatch() int {
+	return kernel.Dispatch("abc")
+}
+
+func Save() int {
+	x := kernel.Save(3)
+	return kernel.Last * 10 + x
+}
+
+func Copies() int {
+	arr := [1]int{3}
+	view := []int{1}
+	return first(arr, view, change(&arr, view))
+}
+
+func Combo() int {
+	switch {
+		case asm.Has(asm.Compute):
+			return 4
+		case asm.Has("sha256_compress"):
+			return 2
+		case asm.Has(index):
+			return 1
+	}
+	return 0
+}
+
+var trace int
+
+func next(n int) int {
+	trace = trace * 10 + n
+	return n
+}
+
+func Imported() int {
+	trace = 0
+	if asm.Has(kernel.Search) {
+		a, b := kernel.Search("zzb", byte(96 + next(2)), next(1))
+		return 100 * trace + 10 * a + b
+	}
+	return trace
+}
+
+func Exits() int {
+	x, y := asm {
+		goto choose
+		choose:
+		if Main() == 2 {
+			yield 4, 2
+		} else {
+			yield 1, 7
+		}
+	}
+	return x * 10 + y
+}
+
+func Block() int {
+	return asm {
+		i := find_byte "abc", 0, 3, 'b'
+		yield i
+	} else {
+		yield 17
+	}
+}

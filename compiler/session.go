@@ -21,6 +21,7 @@ type Options struct {
 	CacheVerify      bool
 	CacheHash        bool
 	TraceCache       func(cache.Event)
+	TraceInline      func(InlineDecision)
 	TransientCache   cache.TransientConfig
 	Limits           Limits
 	HostCapabilities map[string][]string
@@ -89,8 +90,8 @@ func (s *Compiler) request(ctx context.Context, root string, entries []EntryPoin
 		Root:    root, Target: s.options.Target, Sources: s.options.Sources,
 		EntryPoints: append([]EntryPoint(nil), entries...), Cache: s.options.Cache,
 		CacheVerify: s.options.CacheVerify, CacheHash: s.options.CacheHash,
-		TraceCache: s.options.TraceCache,
-		Limits:     s.options.Limits, HostCapabilities: cloneHostCapabilities(s.options.HostCapabilities),
+		TraceCache: s.options.TraceCache, TraceInline: s.options.TraceInline,
+		Limits: s.options.Limits, HostCapabilities: cloneHostCapabilities(s.options.HostCapabilities),
 		Optimization:     s.options.Optimization,
 		Symbols:          s.options.Symbols,
 		PreviousAnalysis: s.options.PreviousAnalysis,

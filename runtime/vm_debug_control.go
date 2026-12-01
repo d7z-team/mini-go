@@ -46,12 +46,28 @@ func (vm *vm) resumePaused(stepMode debugStepMode) runOutcome {
 		vm.debugStep = debugStepState{
 			TaskID:     task.id,
 			Mode:       stepMode,
-			StartDepth: len(task.debugParents) + len(task.frames),
+			StartDepth: task.debugDepth(),
 			Active:     true,
 		}
 		vm.debugStepActive.Store(true)
 	}
 	return vm.runPrepared(defaultPollQuantum)
+}
+
+func (task *executionTask) debugDepth() int {
+	depth := len(task.debugParents) + len(task.frames)
+	for i, entry := range task.frames {
+		f := entry.frame
+		if f == nil || f.revision == nil || f.module == nil {
+			continue
+		}
+		pc := f.pc
+		if i+1 < len(task.frames) && pc > 0 {
+			pc--
+		}
+		depth += len(f.revision.symbols.inlineChain(f.module.modulePath(), f.function.Decl.ID, pc))
+	}
+	return depth
 }
 
 func (vm *vm) shouldPauseForStep(task *executionTask) bool {
@@ -62,9 +78,9 @@ func (vm *vm) shouldPauseForStep(task *executionTask) bool {
 	case debugStepInto:
 		return true
 	case debugStepOver:
-		return len(task.debugParents)+len(task.frames) <= vm.debugStep.StartDepth
+		return task.debugDepth() <= vm.debugStep.StartDepth
 	case debugStepOut:
-		return len(task.debugParents)+len(task.frames) < vm.debugStep.StartDepth
+		return task.debugDepth() < vm.debugStep.StartDepth
 	default:
 		return false
 	}

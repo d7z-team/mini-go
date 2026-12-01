@@ -10,8 +10,9 @@ use crate::{
 use std::collections::{BTreeMap, HashSet};
 use std::io::Read;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct LoadLimits {
+    pub supported_extensions: Option<std::sync::Arc<[String]>>,
     pub max_image_bytes: usize,
     pub max_artifact_bytes: usize,
     pub max_packages: usize,
@@ -21,6 +22,7 @@ pub struct LoadLimits {
 impl Default for LoadLimits {
     fn default() -> Self {
         Self {
+            supported_extensions: None,
             max_image_bytes: 64 << 20,
             max_artifact_bytes: 64 << 20,
             max_packages: 1024,
@@ -32,6 +34,7 @@ impl Default for LoadLimits {
 /// A decoded package graph, not yet a prepared executable. Its identity and
 /// type references have been checked, but this does not validate instructions.
 pub struct DecodedImage {
+    pub(crate) supported_extensions: Option<std::sync::Arc<[String]>>,
     image: wire::ExecutionImage,
     artifacts: BTreeMap<String, wire::Artifact>,
     types: TypeRegistry,
@@ -272,6 +275,7 @@ impl DecodedImage {
             }
         }
         Ok(Self {
+            supported_extensions: limits.supported_extensions,
             image,
             artifacts,
             types,

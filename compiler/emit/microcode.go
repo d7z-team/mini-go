@@ -91,24 +91,6 @@ func finalizeMicrocode(code *ir.MicroCode, function *hir.Function, constants []i
 			if next < executable {
 				leaders[next] = struct{}{}
 			}
-		case ir.CompareBranchPayload:
-			target, ok := labels[value.Label]
-			if !ok {
-				return fmt.Errorf("instruction %d: unknown label %q", pc, value.Label)
-			}
-			leaders[target] = struct{}{}
-			if next < executable {
-				leaders[next] = struct{}{}
-			}
-		case ir.UpdateCompareBranchPayload:
-			target, ok := labels[value.Label]
-			if !ok {
-				return fmt.Errorf("instruction %d: unknown label %q", pc, value.Label)
-			}
-			leaders[target] = struct{}{}
-			if next < executable {
-				leaders[next] = struct{}{}
-			}
 		case ir.TypeDispatchPayload:
 			target, ok := labels[value.Default]
 			if !ok {
@@ -160,4 +142,26 @@ func finalizeMicrocode(code *ir.MicroCode, function *hir.Function, constants []i
 	}
 	code.Blocks = blocks
 	return nil
+}
+
+func slotOperandType(code *ir.MicroCode, function *hir.Function, constants []ir.Constant, operand ir.Operand) (types.TypeRef, bool) {
+	switch operand.Kind {
+	case ir.OperandSlot:
+		if int(operand.Index) >= len(code.Types) {
+			return types.TypeRef{}, false
+		}
+		return code.Types[operand.Index], true
+	case ir.OperandLocal:
+		if int(operand.Index) >= len(function.Locals) {
+			return types.TypeRef{}, false
+		}
+		return function.Locals[operand.Index].Type, true
+	case ir.OperandConstant:
+		if int(operand.Index) >= len(constants) {
+			return types.TypeRef{}, false
+		}
+		return constants[operand.Index].Type, true
+	default:
+		return types.TypeRef{}, false
+	}
 }

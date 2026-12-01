@@ -66,6 +66,14 @@ func (machine *executionMachine) startPanic(task *executionTask, current *execut
 		Err:                panicState.err,
 		stack:              machine.panicStack(task, current, pc),
 	}
+	if stack := panicState.runtimeErr.stack; len(stack) > 0 {
+		panicState.err.ModulePath, panicState.err.FunctionID = stack[0].ModulePath, stack[0].FunctionID
+		panicState.runtimeErr.ModulePath, panicState.runtimeErr.FunctionID = stack[0].ModulePath, stack[0].FunctionID
+		panicState.runtimeErr.Err = panicState.err
+		if pc >= 0 && pc < len(current.frame.function.Instructions) {
+			panicState.runtimeErr.Op = current.frame.function.Instructions[pc].opcodeText()
+		}
+	}
 	current.setCompletion(frameCompletion{panic: panicState})
 }
 
@@ -80,14 +88,21 @@ func (machine *executionMachine) panicStack(task *executionTask, current *execut
 		if framePC < 0 {
 			framePC = 0
 		}
-		stack = append(stack, runtimeStackFrame{
+		physical := runtimeStackFrame{
 			Revision:           RevisionInfo{Generation: callFrame.revisionGeneration(), Hash: callFrame.revisionHash()},
 			ExecutionContextID: task.id,
 			ModulePath:         callFrame.module.modulePath(),
 			FunctionID:         callFrame.function.Decl.ID,
 			PC:                 framePC,
 			Loc:                runtimeLocation(callFrame, callFrame.function.Decl.ID, framePC),
-		})
+		}
+		for _, site := range callFrame.revision.symbols.inlineChain(physical.ModulePath, callFrame.function.Decl.ID, framePC) {
+			virtual := physical
+			virtual.ModulePath, virtual.FunctionID = site.Module, site.Function
+			stack = append(stack, virtual)
+			physical.Loc = &site.Call
+		}
+		stack = append(stack, physical)
 	}
 	for index := len(task.debugParents) - 1; index >= 0; index-- {
 		parent := task.debugParents[index]

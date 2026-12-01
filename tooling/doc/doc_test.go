@@ -45,7 +45,8 @@ type Reader interface {
 //export is ordinary documentation too.
 //line generated.mgo:1
 //go:generate ignored
-// Value returns [Answer]. Raw <script> is text and [unsafe] uses a blocked URL.
+// Value returns [Answer]. See [Reader.Read] and [Pair.Left].
+// Raw <script> is text and [unsafe] uses a blocked URL.
 //
 // [unsafe]: javascript:alert(1)
 func Value() int { return Answer }
@@ -95,7 +96,7 @@ func (p *Pair[T]) Get() T { return p.Left }
 		"Right is trailing documentation.", "Read consumes bytes.", "method Reader.Read", "Read([]byte) (int, error)",
 		"func Value() int", "func (p *Pair[T]) Get() T", "BUG(parser)", "sample.md#const-answer",
 		"notes remain visible. across continued lines.", "func Éclair()", "extern is ordinary documentation.",
-		"export is ordinary documentation too.",
+		"export is ordinary documentation too.", "sample.md#method-readerread", "sample.md#field-pairleft",
 	} {
 		if !strings.Contains(markdown, text) {
 			t.Fatalf("generated Markdown does not contain %q:\n%s", text, markdown)
@@ -139,6 +140,19 @@ func TestRenderRejectsDuplicateAnchors(t *testing.T) {
 	}}})
 	if err == nil || !strings.Contains(err.Error(), "duplicate Markdown anchor") {
 		t.Fatalf("duplicate anchor error: %v", err)
+	}
+}
+
+func TestCommentLinksResolveAgainstDocumentedPackage(t *testing.T) {
+	catalog := docgen.Catalog{Packages: []docgen.Package{
+		{ModulePath: "app", Name: "app", Generate: true, Imports: map[string]string{"dep": "example/dep"}},
+		{ModulePath: "example/dep", Name: "dep", Generate: true, Symbols: []docgen.Symbol{
+			{Kind: "type", Name: "Reader", Exported: true, Members: []docgen.Member{{Kind: "method", Name: "Read", Exported: true}}},
+		}},
+	}}
+	text := docgen.RenderComment(catalog, "app", docgen.Comment{Text: "See [dep.Reader.Read] and [dep.Reader.Close]."})
+	if want := "See [dep.Reader.Read](example/dep.md#method-readerread) and dep.Reader.Close."; text != want {
+		t.Fatalf("rendered comment = %q, want %q", text, want)
 	}
 }
 

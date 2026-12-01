@@ -19,10 +19,12 @@ import (
 
 const (
 	ExportFormat  = "mini-go-package-export"
-	ExportVersion = 12
+	ExportVersion = 13
 )
 
 type PackageData struct {
+	AssemblyExports  []AssemblyExport  `json:"assembly_exports,omitempty"`
+	AssemblyBodies   []byte            `json:"assembly_bodies,omitempty"`
 	Format           string            `json:"format"`
 	Version          int               `json:"version"`
 	ModulePath       string            `json:"module_path"`
@@ -37,7 +39,13 @@ type PackageData struct {
 	GenericTemplates []GenericTemplate `json:"generic_templates,omitempty"`
 }
 
+type AssemblyExport struct {
+	ID          string   `json:"id"`
+	RequiredOps []string `json:"required_ops,omitempty"`
+}
+
 type GenericTemplate struct {
+	RequiredOps []string               `json:"required_ops,omitempty"`
 	DeclID      types.DeclID           `json:"decl_id"`
 	Kind        string                 `json:"kind"`
 	Name        string                 `json:"name"`

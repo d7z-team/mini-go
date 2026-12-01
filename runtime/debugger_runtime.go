@@ -1,6 +1,10 @@
 package runtime
 
-import ir "github.com/d7z-team/mini-go/runtime/bytecode"
+import (
+	"strings"
+
+	ir "github.com/d7z-team/mini-go/runtime/bytecode"
+)
 
 func (vm *vm) appendDebugEvent(event debugEvent) {
 	if vm == nil || vm.debugger == nil {
@@ -59,7 +63,11 @@ func (vm *vm) checkDebugPause(task *executionTask, frame *frame, functionID stri
 	}
 	matched := false
 	for _, candidate := range locations {
-		if vm.debugger.hasBreakpoint(frame.revisionGeneration(), modulePath, candidate.File, candidate.Line) {
+		owner := candidate.Module
+		if owner == "" {
+			owner = modulePath
+		}
+		if vm.debugger.hasBreakpoint(frame.revisionGeneration(), owner, candidate.File, candidate.Line) {
 			loc = candidate
 			matched = true
 			break
@@ -140,7 +148,30 @@ func (task *executionTask) debugStack(current *frame, functionID string, pc int,
 			}
 			frameLoc, _ = frame.revision.symbols.nearestLocation(frame.module.modulePath(), frameFunctionID, framePC)
 		}
-		out = append(out, frame.debugFrame(frameFunctionID, framePC, frameLoc, scopeID))
+		physical := frame.debugFrame(frameFunctionID, framePC, frameLoc, scopeID)
+		locals := physical.Locals
+		for _, site := range frame.revision.symbols.inlineChain(physical.ModulePath, frameFunctionID, framePC) {
+			virtual := physical
+			virtual.ModulePath, virtual.FunctionID, virtual.Loc = site.Module, site.Function, frameLoc
+			virtual.SourceHash = frame.revision.symbols.sourceHash(site.Module, frameLoc.File)
+			virtual.Locals, virtual.Upvalues, virtual.Globals = nil, nil, nil
+			for _, local := range locals {
+				if strings.HasPrefix(local.ID, site.LocalPrefix) {
+					virtual.Locals = append(virtual.Locals, local)
+				}
+			}
+			out = append(out, virtual)
+			frameLoc = site.Call
+		}
+		physical.Locals = locals[:0]
+		for _, local := range locals {
+			if !strings.HasPrefix(local.ID, ".inline.") {
+				physical.Locals = append(physical.Locals, local)
+			}
+		}
+		physical.SourceHash = frame.revision.symbols.sourceHash(physical.ModulePath, frameLoc.File)
+		physical.Loc = frameLoc
+		out = append(out, physical)
 	}
 	for i := len(task.debugParents) - 1; i >= 0; i-- {
 		out = append(out, task.debugParents[i])
@@ -208,6 +239,10 @@ func (f *frame) debugLocals(pc int) []debugLocal {
 	for index, local := range f.function.Decl.Locals {
 		symbol, exists := locals[local.ID]
 		if !exists || symbol.Generated || !debugScopeContainsPC(function.Scopes, symbol.Scope, pc) {
+			continue
+		}
+		if symbol.Optimized {
+			out = append(out, debugLocal{ID: local.ID, Name: symbol.Name, Type: f.module.formatType(local.Type), Value: newVMValue("String", "<optimized out>")})
 			continue
 		}
 		if index >= len(f.localCells) || f.localCells[index] == nil {

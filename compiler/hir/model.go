@@ -46,6 +46,8 @@ type Global struct {
 }
 
 type Function struct {
+	Assembly     bool
+	RequiredOps  []string
 	ID           string
 	Name         string
 	Generated    bool
@@ -59,6 +61,7 @@ type Function struct {
 }
 
 type Local struct {
+	Optimized   bool
 	ID          string
 	Name        string
 	Type        types.TypeRef
@@ -99,6 +102,7 @@ const (
 	StmtExpr           StatementKind = "expr"
 	StmtMapIterInit    StatementKind = "map_iter_init"
 	StmtMapIterClose   StatementKind = "map_iter_close"
+	StmtYield          StatementKind = "yield"
 	StmtReturn         StatementKind = "return"
 	StmtTailCallDirect StatementKind = "tail_call_direct"
 	StmtStoreLocal     StatementKind = "store_local"
@@ -121,7 +125,13 @@ const (
 	StmtTypeDispatch   StatementKind = "type_dispatch"
 )
 
+type InlineSite struct {
+	Module, Function, LocalPrefix string
+	Call                          Location
+}
+
 type Statement struct {
+	Inline       []InlineSite
 	Kind         StatementKind
 	SourcePoints []Location
 	Scope        int
@@ -181,6 +191,7 @@ const (
 	ExprLet                 ExpressionKind = "let"
 	ExprLetResults          ExpressionKind = "let_results"
 	ExprValues              ExpressionKind = "values"
+	ExprBlock               ExpressionKind = "block"
 	ExprUnary               ExpressionKind = "unary"
 	ExprBinary              ExpressionKind = "binary"
 	ExprMinMax              ExpressionKind = "min_max"
@@ -225,6 +236,8 @@ const (
 )
 
 type Expression struct {
+	OpSet       []string
+	Statements  []Statement
 	Kind        ExpressionKind
 	Type        types.TypeRef
 	Untyped     bool

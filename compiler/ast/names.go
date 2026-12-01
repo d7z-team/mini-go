@@ -216,6 +216,9 @@ func collectExprNames(expr *Expression, add func(Identifier, NodeID, NameRole)) 
 	} else {
 		add(expr.NameID, expr.NodeID, NameReference)
 	}
+	for i := range expr.AsmBlocks {
+		collectBlockNames(&expr.AsmBlocks[i], add)
+	}
 	collectTypeNames(expr.Type, add)
 	collectExprNames(expr.Left, add)
 	collectExprNames(expr.Right, add)

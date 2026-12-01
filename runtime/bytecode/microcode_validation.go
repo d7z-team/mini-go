@@ -181,10 +181,6 @@ func validateMicroCode(code *MicroCode, constants []Constant, locals []Local, va
 		var targets []string
 		fallsThrough := true
 		switch instruction.Op {
-		case OpCompareBranch, OpLenCompareBranch:
-			targets = append(targets, payload.(CompareBranchPayload).Label)
-		case OpUpdateCompareBranch:
-			targets = append(targets, payload.(UpdateCompareBranchPayload).Label)
 		case OpJump, OpJumpIf:
 			targets = append(targets, payload.(JumpPayload).Label)
 			fallsThrough = instruction.Op == OpJumpIf

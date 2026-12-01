@@ -325,7 +325,7 @@ func retainReachableCode(ctx context.Context, source map[string]ir.Artifact, ent
 			return nil, err
 		}
 		for _, instruction := range operations {
-			if descriptor, ok := ir.DynamicInstruction(instruction.Op); ok && descriptor.DynamicResult.ModulePath != "" {
+			if descriptor, ok := instruction.OperationContract(); ok && descriptor.DynamicResult.ModulePath != "" {
 				dependency, ok := indexes[descriptor.DynamicResult.ModulePath]
 				if !ok {
 					return nil, fmt.Errorf("intrinsic %s requires unavailable dynamic result type %s.%s", descriptor.ID, descriptor.DynamicResult.ModulePath, descriptor.DynamicResult.DeclID)
@@ -337,10 +337,6 @@ func retainReachableCode(ctx context.Context, source map[string]ir.Artifact, ent
 				enqueueReachableType(dependency.table, dependency.reachableTypes, types.TypeRef{Kind: types.Named, Named: node.Identity, Node: node.ID})
 			}
 			switch instruction.Op {
-			case ir.OpCompareBranch, ir.OpLenCompareBranch:
-				enqueueReachableType(index.table, index.reachableTypes, instruction.Payload.(ir.CompareBranchPayload).Type)
-			case ir.OpUpdateCompareBranch:
-				enqueueReachableType(index.table, index.reachableTypes, instruction.Payload.(ir.UpdateCompareBranchPayload).Type)
 			case ir.OpTypeDispatch:
 				for _, match := range instruction.Payload.(ir.TypeDispatchPayload).Cases {
 					if match.Type.Valid() {
@@ -349,7 +345,7 @@ func retainReachableCode(ctx context.Context, source map[string]ir.Artifact, ent
 				}
 			case ir.OpGetPath:
 				enqueueReachableType(index.table, index.reachableTypes, instruction.Payload.(ir.FieldPathPayload).Type)
-			case ir.OpZero, ir.OpTypeAssert, ir.OpTypeAssertOK, ir.OpConvert, ir.OpIndexConvert:
+			case ir.OpZero, ir.OpTypeAssert, ir.OpTypeAssertOK, ir.OpConvert:
 				var payload ir.TypePayload
 				if err := ir.ReadInstructionPayload(instruction.Payload, &payload); err != nil {
 					return nil, fmt.Errorf("decode type payload in %s.%s: %w", ref.modulePath, ref.function, err)

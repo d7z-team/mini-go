@@ -205,6 +205,9 @@ func (s *genericSpecializer) rewriteExpr(expr *ast.Expression, substitutions map
 	if expr == nil || expr.Kind == ast.ExprInvalid {
 		return
 	}
+	for i := range expr.AsmBlocks {
+		s.rewriteBlock(&expr.AsmBlocks[i], substitutions)
+	}
 	if expr.FunctionID != "" {
 		s.rewriteType(expr.Type, substitutions)
 		return

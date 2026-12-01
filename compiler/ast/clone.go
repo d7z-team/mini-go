@@ -265,6 +265,12 @@ func CloneExpression(expr Expression) Expression {
 			out.EmbedFiles[i].Data = append([]byte(nil), file.Data...)
 		}
 	}
+	if expr.AsmBlocks != nil {
+		out.AsmBlocks = make([]BlockStmt, len(expr.AsmBlocks))
+		for i, b := range expr.AsmBlocks {
+			out.AsmBlocks[i] = cloneBlock(b)
+		}
+	}
 	if expr.Func != nil {
 		function := cloneFuncDecl(*expr.Func)
 		out.Func = &function

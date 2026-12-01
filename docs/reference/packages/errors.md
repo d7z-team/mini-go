@@ -67,7 +67,7 @@ because the former will succeed if err wraps an [\*io/fs.PathError](io/fs.md#typ
 var ErrUnsupported = New("unsupported operation")
 ```
 
-ErrUnsupported indicates that a requested operation cannot be performed, because it is unsupported. For example, a call to [os.Link](os.md#link) when using a file system that does not support hard links.
+ErrUnsupported indicates that the requested operation is unsupported.
 
 Functions and methods should not return this error but should instead return an error including appropriate context that satisfies
 

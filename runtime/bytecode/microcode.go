@@ -114,7 +114,7 @@ func IsDirectOutputType(table *types.TypeTable, typ types.TypeRef) bool {
 }
 
 func HasDirectOutput(op Opcode) bool {
-	return op == OpUnary || op == OpBinary || op == OpMinMax || op == OpZero || op == OpLen || op == OpCap || op == OpGetPath || op == OpConvert || op == OpLoadIndex || op == OpStringNextRuneIndex || op == OpIndexConvert || op == OpCallDirect || op == OpMapIterNext
+	return op == OpUnary || op == OpBinary || op == OpMinMax || op == OpZero || op == OpLen || op == OpCap || op == OpGetPath || op == OpConvert || op == OpLoadIndex || op == OpStringNextRuneIndex || op == OpCallDirect || op == OpMapIterNext
 }
 
 // AllowsDirectLocalOutputs reports whether an instruction can publish one or

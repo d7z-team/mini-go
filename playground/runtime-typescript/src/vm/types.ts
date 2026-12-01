@@ -75,6 +75,7 @@ export interface LoadLimits {
   maxArtifactBytes?: number;
   maxPackages?: number;
   maxTypeNodes?: number;
+  supportedExtensions?: readonly string[];
 }
 
 export interface ResourceOptions {
@@ -92,6 +93,7 @@ export interface VMOptions extends ResourceOptions {
 }
 
 export interface FrameRef {
+  inline?: number;
   epoch: bigint;
   task: bigint;
   depth: bigint;

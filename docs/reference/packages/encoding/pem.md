@@ -60,7 +60,7 @@ The encoded form is:
 	base64-encoded Bytes
 	-----END Type-----
 
-where \[Block.Headers] is a possibly empty sequence of Key: Value lines.
+where [Block.Headers](pem.md#field-blockheaders) is a possibly empty sequence of Key: Value lines.
 
 #### field Block.Type
 

@@ -8,6 +8,23 @@ import (
 
 func (l *lowerer) lowerStatement(stmt ast.Statement, scope *funcScope) ([]ir.Statement, bool) {
 	switch stmt.Kind {
+	case ast.StmtYield:
+		if scope.yieldExit == "" {
+			l.add("hirgen.asm.yield", "yield requires an assembly expression", stmt.Span)
+			return nil, false
+		}
+		pre, values, ok := l.lowerReturnValueList(stmt.Results, scope.yieldTypes, scope)
+		if !ok {
+			return nil, false
+		}
+		if len(values) > 0 {
+			if len(values) == 1 {
+				pre = append(pre, ir.Statement{Kind: ir.StmtStoreResults, Expr: values[0], Targets: scope.yieldTargets})
+			} else {
+				pre = append(pre, ir.Statement{Kind: ir.StmtStoreValues, Values: values, Targets: scope.yieldTargets})
+			}
+		}
+		return append(pre, ir.Statement{Kind: ir.StmtJump, Label: scope.yieldExit}), true
 	case ast.StmtDecl:
 		decls := statementDeclPtrs(&stmt)
 		if len(decls) == 0 {
@@ -116,7 +133,7 @@ func (l *lowerer) lowerStatement(stmt ast.Statement, scope *funcScope) ([]ir.Sta
 	case ast.StmtLabel:
 		return l.lowerLabel(stmt, scope)
 	case ast.StmtBranch:
-		return l.lowerBranch(stmt)
+		return l.lowerBranch(stmt, scope)
 	case ast.StmtPanic:
 		if stmt.Expr == nil {
 			l.add("hirgen.panic.expr.missing", "panic statement requires an expression", stmt.Span)

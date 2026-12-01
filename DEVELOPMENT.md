@@ -63,7 +63,7 @@ Rust benchmark 读取 crate 随附的示例。
 | `.mrpc` | Go、Mini-Go、Rust、TypeScript binding |
 | `go.mod`、存在的 `go.sum`、`compiler/` 与 `runtime/bytecode/` 中的 Go 和 Mini-Go 非测试源码（排除输出本身） | `CompilerIdentity` |
 | 标准库源码 | 包源码哈希、引用该包的执行镜像与相应测试 manifest |
-| Go 字节码模型、动态指令与宿主导入签名 | [字节码规范快照](spec/bytecode.json)和 Rust/TypeScript 描述 |
+| Go 字节码模型、反射子操作、计算扩展与宿主导入签名 | [字节码规范快照](spec/bytecode.json)和 Rust/TypeScript 描述 |
 | 共享输入与预期 | 测试镜像、差分数据和 manifest |
 | 词法、类型和固定 Unicode 数据 | grammar、字符表与名称表 |
 
@@ -80,6 +80,16 @@ make doc
 新增或调整指令时，从 [opcode_contract.go](runtime/bytecode/opcode_contract.go) 更新契约并重新生成三端
 描述。同步检查 compiler 求值顺序、三个 loader、执行语义、资源计费和调试映射；跨端输入和预期放入
 [共享测试数据](testdata/README.md)，后端特有构造留在所属测试中。
+
+反射子操作的稳定编号、签名、装箱与隐式结果类型由[原语声明](runtime/bytecode/intrinsic.go)拥有。
+子操作通过 `ReflectPayload.Op` 编码，共用输入、输出与释放表。有类型的计算操作在同一目录声明签名与助记符。
+编译器将 `asm.Has` 编码为 `has_ops`，同一函数内的相同集合复用描述符。三端加载器校验入口、控制流和可选操作，
+并在准备 Program 时合并跨函数的相同集合。每个实例按自身策略为各 revision 预计算查询结果。
+
+O1 可展开短直线汇编内核，O2 可展开带分支的内核与短分派函数。`build -trace-inline` 和 `run -trace-inline`
+显示实际编译的调用点、展开决策和 HIR 成本。缓存命中时复用已有结果。
+`bytecode.WriteDisassemblyWithSymbols` 用符号表中从 1 起算的 `inline_sites` 索引还原调用链，索引 0 对应物理帧。
+维护这些规则时使用[跨端语料](testdata/runtime/source/stdlib_asm_dispatch/main.mgo)核对四种能力组合。
 
 ### 外部参考
 

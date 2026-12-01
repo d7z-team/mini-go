@@ -56,6 +56,11 @@ func (p *parser) parseStatement() ast.Statement {
 		block := p.parseBlock()
 		return ast.Statement{Kind: ast.StmtBlock, Span: block.Span, Body: block}
 	case token.Ident:
+		if p.yieldBlock && p.current().Lexeme == "yield" {
+			start := p.advance()
+			results := p.parseExpressionListUntil(token.Semicolon, token.Rbrace, token.EOF)
+			return ast.Statement{Kind: ast.StmtYield, Span: spanJoin(start.Span, p.previous().Span), Results: results}
+		}
 		if p.peek(1).Kind == token.Colon {
 			label := p.advance()
 			p.advance()

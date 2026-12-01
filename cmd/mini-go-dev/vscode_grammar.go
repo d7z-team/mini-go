@@ -78,7 +78,12 @@ func runVSCodeGrammar(args []string, stderr io.Writer) error {
 			return errors.New("no language facts for " + input.declaration)
 		}
 		sort.Strings(names)
-		repository[input.category] = map[string]any{"patterns": []any{map[string]string{"name": input.scope, "match": `\b(?:` + strings.Join(names, "|") + `)\b`}}}
+		match := `\b(?:` + strings.Join(names, "|") + `)\b`
+		if input.category == "keywords" {
+			// asm is contextual: an imported package may also be named asm.
+			match += `|\basm(?=\s+func\b|\s*\{)`
+		}
+		repository[input.category] = map[string]any{"patterns": []any{map[string]string{"name": input.scope, "match": match}}}
 	}
 	repository["comments"] = map[string]any{"patterns": []any{
 		map[string]string{"name": "comment.line.double-slash.mgo", "match": "//.*"},

@@ -9,12 +9,53 @@ use std::sync::Arc;
 use support::micro_code;
 
 #[test]
+fn guarded_call_requires_every_member_of_the_callee_set() {
+    let dispatch = |ops| {
+        micro_code(
+            json!([{"kind":3,"primitive":1}]),
+            &[
+                ("has_ops", json!({"ops":ops}), json!({"outputs":[0]})),
+                (
+                    "jump_if",
+                    json!({"label":"done","negate":true}),
+                    json!({"inputs":[[0,0]],"release":[0]}),
+                ),
+                (
+                    "call_direct",
+                    json!({"function":"fn.Kernel","arg_count":0,"result_count":0}),
+                    json!({}),
+                ),
+                ("label", json!({"label":"done"}), json!({})),
+                ("return", json!({"result_count":0}), json!({})),
+            ],
+        )
+    };
+    for (ops, valid) in [
+        (vec!["find_byte", "sha256_compress"], true),
+        (vec!["find_byte"], false),
+    ] {
+        let bytes = support::image(json!({"functions":[
+            {"id":"fn.Main","signature":{},"code":dispatch(ops)},
+            {"id":"fn.Kernel","required_ops":["find_byte","sha256_compress"],"signature":{},"code":micro_code(json!([]),&[("return",json!({"result_count":0}),json!({}))])}
+        ]}));
+        match Program::load(&bytes, LoadOptions::default()) {
+            Ok(_) => assert!(valid),
+            Err(error) => assert!(
+                !valid && error.to_string().contains("requires sha256_compress"),
+                "{error}"
+            ),
+        }
+    }
+}
+
+#[test]
 fn bounded_image_mutations_and_patch_failures_preserve_the_active_revision() {
     let limits = LoadOptions {
         max_image_bytes: 64 << 10,
         max_artifact_bytes: 32 << 10,
         max_packages: 4,
         max_type_nodes: 64,
+        ..Default::default()
     };
     let image = |number: i64, mutation: u64| {
         let mut operations = vec![
@@ -47,7 +88,7 @@ fn bounded_image_mutations_and_patch_failures_preserve_the_active_revision() {
         }
         support::image(artifact)
     };
-    let original = Arc::new(Program::load(&image(42, 0), limits).unwrap());
+    let original = Arc::new(Program::load(&image(42, 0), limits.clone()).unwrap());
     let mut instance = Instance::new(
         original,
         ExecutionLimits {
@@ -74,7 +115,7 @@ fn bounded_image_mutations_and_patch_failures_preserve_the_active_revision() {
         }
         let revision = instance.revision();
         let heap = instance.heap_stats();
-        match Program::load(&bytes, limits) {
+        match Program::load(&bytes, limits.clone()) {
             Ok(program) => match instance.prepare_patch(Arc::new(program)) {
                 Ok(plan) => {
                     instance.apply_patch(plan).unwrap();

@@ -54,7 +54,10 @@ test("Node runtime enforces budgets and publishes hot patches atomically", async
   await assert.rejects(limited.start("default").result, { code: "step_limit" });
   await limited.close();
 
-  const vm = await createRuntime(initial.bytes, { limits: { maxSteps: 0 } });
+  const vm = await createRuntime(initial.bytes, {
+    limits: { maxSteps: 0 },
+    load: { supportedExtensions: [] },
+  });
   t.onTestFinished(() => vm.terminate());
   await assert.rejects(vm.patch(Uint8Array.of(1, 2, 3)), { code: "invalid_image" });
   await assert.rejects(vm.patch(initial.bytes), { code: "unchanged" });
@@ -74,6 +77,27 @@ test("Node runtime enforces budgets and publishes hot patches atomically", async
   await assert.rejects(retained.patch(replacement.bytes), { code: "resource_limit" });
   assert.equal((await retained.stats()).generation, 1n);
   await retained.close();
+});
+
+test("the instance selects its supported assembly paths after a patch", async (t) => {
+  for (const [supportedExtensions, expected] of [
+    [[], 17n],
+    [["find_byte"], 2n],
+    [["sha256_compress"], 66n],
+    [["sha256_compress", "find_byte"], 41n],
+  ]) {
+    const vm = await createRuntime(runtimeVector("stdlib_asm_dispatch", 0).bytes, {
+      load: { supportedExtensions },
+    });
+    t.onTestFinished(() => vm.terminate());
+    for (const level of [0, 1]) {
+      if (level) await vm.patch(runtimeVector("stdlib_asm_dispatch", level).bytes);
+      const call = vm.start("default");
+      assert.equal((await call.result).roots[0].data.Integer, expected);
+      await call.settled;
+    }
+    await vm.close();
+  }
 });
 
 test("Node rejects a named struct tag change before publishing a patch", async (t) => {

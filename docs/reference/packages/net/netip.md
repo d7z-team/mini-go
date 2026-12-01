@@ -8,7 +8,7 @@ package netip
 
 Package netip defines an IP address type that's a small value type. Building on that [Addr](netip.md#type-addr) type, the package also defines [AddrPort](netip.md#type-addrport) (an IP address and a port) and [Prefix](netip.md#type-prefix) (an IP address and a bit length prefix).
 
-Compared to the [net.IP](../net.md#ip) type, [Addr](netip.md#type-addr) type takes less memory, is immutable, and is comparable (supports == and being a map key).
+[Addr](netip.md#type-addr) values are immutable and can be compared or used as map keys.
 
 ## Index
 
@@ -117,7 +117,7 @@ AddrFrom4 returns the address of the IPv4 address given by the bytes in addr.
 func AddrFromSlice(value []byte) (Addr, bool)
 ```
 
-AddrFromSlice parses the 4- or 16-byte byte slice as an IPv4 or IPv6 address. Note that a [net.IP](../net.md#ip) can be passed directly as the \[]byte argument. If slice's length is not 4 or 16, AddrFromSlice returns [Addr](netip.md#type-addr){}, false.
+AddrFromSlice parses the 4- or 16-byte byte slice as an IPv4 or IPv6 address. If slice's length is not 4 or 16, AddrFromSlice returns [Addr](netip.md#type-addr){}, false.
 
 ### func AddrPortFrom
 
@@ -239,9 +239,9 @@ If bits is less than zero or greater than ip.BitLen, [Prefix.Bits](netip.md#func
 type Addr struct { ... }
 ```
 
-Addr represents an IPv4 or IPv6 address (with or without a scoped addressing zone), similar to [net.IP](../net.md#ip) or [net.IPAddr](../net.md#ipaddr).
+Addr represents an IPv4 or IPv6 address (with or without a scoped addressing zone).
 
-Unlike [net.IP](../net.md#ip) or [net.IPAddr](../net.md#ipaddr), Addr is a comparable value type (it supports == and can be a map key) and is immutable.
+Addr is immutable and comparable.
 
 The zero Addr is not a valid IP address. Addr{} is distinct from both 0.0.0.0 and ::.
 
@@ -395,7 +395,7 @@ IsMulticast reports whether ip is a multicast address.
 func (address Addr) IsPrivate() bool
 ```
 
-IsPrivate reports whether ip is a private address, according to RFC 1918 (IPv4 addresses) and RFC 4193 (IPv6 addresses). That is, it reports whether ip is in 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, or fc00::/7. This is the same as [net.IP.IsPrivate](../net.md#func-ipisprivate).
+IsPrivate reports whether ip is a private address, according to RFC 1918 (IPv4 addresses) and RFC 4193 (IPv6 addresses). That is, it reports whether ip is in 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, or fc00::/7.
 
 #### func Addr.IsUnspecified
 
@@ -555,7 +555,7 @@ Addr returns p's IP address.
 func (value AddrPort) AppendBinary(dst []byte) ([]byte, error)
 ```
 
-AppendBinary implements the [encoding.BinaryAppendler](../encoding.md#binaryappendler) interface. It returns [Addr.AppendBinary](netip.md#func-addrappendbinary) with an additional two bytes appended containing the port in little-endian.
+AppendBinary implements the [encoding.BinaryAppender](../encoding.md#type-binaryappender) interface. It returns [Addr.AppendBinary](netip.md#func-addrappendbinary) with an additional two bytes appended containing the port in little-endian.
 
 #### func AddrPort.AppendText
 
@@ -661,7 +661,7 @@ Addr returns p's IP address.
 func (prefix Prefix) AppendBinary(dst []byte) ([]byte, error)
 ```
 
-AppendBinary implements the [encoding.AppendMarshaler](../encoding.md#appendmarshaler) interface. It returns [Addr.AppendBinary](netip.md#func-addrappendbinary) with an additional byte appended containing the prefix bits.
+AppendBinary implements the [encoding.BinaryAppender](../encoding.md#type-binaryappender) interface. It returns [Addr.AppendBinary](netip.md#func-addrappendbinary) with an additional byte appended containing the prefix bits.
 
 #### func Prefix.AppendText
 

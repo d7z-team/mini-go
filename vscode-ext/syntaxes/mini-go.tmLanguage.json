@@ -46,7 +46,7 @@
     "keywords": {
       "patterns": [
         {
-          "match": "\\b(?:break|case|chan|const|continue|default|defer|else|fallthrough|for|func|go|goto|if|import|interface|map|package|range|return|select|struct|switch|type|var)\\b",
+          "match": "\\b(?:break|case|chan|const|continue|default|defer|else|fallthrough|for|func|go|goto|if|import|interface|map|package|range|return|select|struct|switch|type|var)\\b|\\basm(?=\\s+func\\b|\\s*\\{)",
           "name": "keyword.control.mgo"
         }
       ]

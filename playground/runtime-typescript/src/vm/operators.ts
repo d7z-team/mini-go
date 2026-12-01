@@ -18,11 +18,7 @@ import {
 
 const textEncoder = new TextEncoder();
 
-// Prepared instructions keep the operator discriminator as a small integer.  The
-// numeric values are private to the runtime image and deliberately do not form a
-// wire contract; the compiler still supplies the source spelling at the image
-// boundary.  Keeping this table here also makes compare_branch share exactly the
-// same operator validation as binary.
+// The loader resolves operator spellings to private numeric discriminators.
 export const enum OperatorCode {
   Add = 1,
   Subtract,

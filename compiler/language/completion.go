@@ -10,6 +10,7 @@ import (
 	"github.com/d7z-team/mini-go/compiler/ast"
 	check "github.com/d7z-team/mini-go/compiler/semantic"
 	"github.com/d7z-team/mini-go/compiler/types"
+	"github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
 func (e *Engine) Completion(uri DocumentURI, position Position) CompletionList {
@@ -49,6 +50,17 @@ func (e *Engine) Completion(uri DocumentURI, position Position) CompletionList {
 	}
 	seen := map[string]bool{}
 	var items []CompletionItem
+	if in, word := assemblyContext(pkg, document.Identity.Path, offset); in {
+		for _, op := range bytecode.OpcodeSpecs() {
+			if op.Extension == "" && op.Op != "has_ops" {
+				continue
+			}
+			if !matchesAssemblyOperands(pkg, op, word) {
+				continue
+			}
+			items = append(items, instructionCompletion(op))
+		}
+	}
 	for _, object := range info.Objects {
 		if object.Name == "_" || seen[object.Name] || !visibleScopes[object.Scope] {
 			continue

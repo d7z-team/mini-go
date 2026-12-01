@@ -328,10 +328,18 @@ func clonePackageData(data PackageData) PackageData {
 		out.Requirements[index] = requirement
 		out.Requirements[index].Exports = append([]string(nil), requirement.Exports...)
 	}
+	out.AssemblyBodies = append([]byte(nil), data.AssemblyBodies...)
+	out.AssemblyExports = append([]AssemblyExport(nil), data.AssemblyExports...)
+	for i, e := range out.AssemblyExports {
+		out.AssemblyExports[i].RequiredOps = append([]string(nil), e.RequiredOps...)
+	}
 	out.SourceFiles = append([]ir.SourceFile(nil), data.SourceFiles...)
 	out.GenericTemplates = make([]GenericTemplate, len(data.GenericTemplates))
 	for index, template := range data.GenericTemplates {
 		out.GenericTemplates[index] = template
+		out.GenericTemplates[index].RequiredOps = append([]string(nil), template.RequiredOps...)
+		out.GenericTemplates[index].TypeParams = append([]GenericTypeParameter(nil), template.TypeParams...)
+		out.GenericTemplates[index].Expressions = append([]GenericExpression(nil), template.Expressions...)
 		out.GenericTemplates[index].Decl = ast.CloneDecl(template.Decl)
 		out.GenericTemplates[index].References = append([]GenericReference(nil), template.References...)
 	}
@@ -372,7 +380,13 @@ func estimateArtifactBytes(artifact ir.Artifact) int64 {
 }
 
 func estimatePackageDataBytes(data PackageData) int64 {
-	size := cacheEntryBytes(data.ModulePath, int64(len(data.Format)+len(data.Package)+len(data.ArtifactHash)+len(data.ExportHash)))
+	size := cacheEntryBytes(data.ModulePath, int64(len(data.AssemblyBodies)), int64(len(data.Format)+len(data.Package)+len(data.ArtifactHash)+len(data.ExportHash)))
+	for _, e := range data.AssemblyExports {
+		size = cacheEntryBytes(e.ID, size)
+		for _, op := range e.RequiredOps {
+			size = cacheEntryBytes(op, size)
+		}
+	}
 	for _, node := range data.TypeTable.Nodes {
 		size = cacheEntryBytes(string(node.ID), size, 512, int64(len(node.Name)+len(node.Identity.ModulePath)+len(node.Identity.DeclID)))
 		for _, ref := range []types.TypeRef{node.AliasTarget, node.Underlying, node.Elem, node.Key, node.Constraint, node.Base} {
@@ -413,6 +427,9 @@ func estimatePackageDataBytes(data PackageData) int64 {
 	}
 	for _, template := range data.GenericTemplates {
 		size = cacheEntryBytes(template.Name, size, int64(len(template.DeclID)+len(template.Kind)+len(template.Type)), ast.EstimatedDeclBytes(template.Decl))
+		for _, name := range template.RequiredOps {
+			size = cacheEntryBytes(name, size)
+		}
 		for _, ref := range template.References {
 			size = cacheEntryBytes(ref.Name, size, int64(len(ref.Span.Start.File)+len(ref.Span.End.File)), 64)
 		}
@@ -487,6 +504,9 @@ func estimatePackageSymbolsBytes(symbols ir.PackageSymbols) int64 {
 	}
 	for _, function := range symbols.Functions {
 		size = cacheEntryBytes(function.ID, size, int64(len(function.Name)), 128)
+		for _, s := range function.InlineSites {
+			size = cacheEntryBytes(s.LocalPrefix, size, int64(len(s.Function)+len(s.Module)+len(s.Call.File)+len(s.Call.Module)))
+		}
 		if function.Declaration != nil {
 			size = cacheEntryBytes(function.Declaration.File, size)
 		}
