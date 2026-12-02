@@ -67,8 +67,8 @@ func decodeNumericConstant(typ any, raw json.RawMessage) (vmValue, bool, error) 
 }
 
 func normalizeSignedValue(typ vmType, value int64) vmValue {
-	if typ.Ref.Kind == types.Primitive {
-		switch typ.Ref.Primitive {
+	if typ.ref().Kind == types.Primitive {
+		switch typ.ref().Primitive {
 		case types.PrimitiveInt8:
 			value = int64(int8(value))
 		case types.PrimitiveInt16:
@@ -91,8 +91,8 @@ func normalizeSignedValue(typ vmType, value int64) vmValue {
 }
 
 func normalizeUnsignedValue(typ vmType, value uint64) vmValue {
-	if typ.Ref.Kind == types.Primitive {
-		switch typ.Ref.Primitive {
+	if typ.ref().Kind == types.Primitive {
+		switch typ.ref().Primitive {
 		case types.PrimitiveUint8:
 			value = uint64(uint8(value))
 		case types.PrimitiveUint16:
@@ -115,8 +115,8 @@ func normalizeUnsignedValue(typ vmType, value uint64) vmValue {
 }
 
 func normalizeFloatValue(typ vmType, value float64) vmValue {
-	if typ.Ref.Kind == types.Primitive {
-		if typ.Ref.Primitive == types.PrimitiveFloat32 {
+	if typ.ref().Kind == types.Primitive {
+		if typ.ref().Primitive == types.PrimitiveFloat32 {
 			value = float64(float32(value))
 		}
 		return newFloatVMValue(typ, value)
@@ -129,8 +129,8 @@ func normalizeFloatValue(typ vmType, value float64) vmValue {
 }
 
 func normalizeComplexValue(typ vmType, value complex128) vmValue {
-	if typ.Ref.Kind == types.Primitive {
-		if typ.Ref.Primitive == types.PrimitiveComplex64 {
+	if typ.ref().Kind == types.Primitive {
+		if typ.ref().Primitive == types.PrimitiveComplex64 {
 			value = complex(float64(float32(real(value))), float64(float32(imag(value))))
 		}
 		return vmValue{Type: typ, Data: value}

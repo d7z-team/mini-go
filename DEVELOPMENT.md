@@ -201,6 +201,11 @@ self time。宿主分配使用 CPU/heap sampling 分析，不能用 guest alloca
 物理布局与 guest 计费分开。共享向量见 [storage_cost.json](testdata/runtime/storage_cost.json)，
 以实际执行后的账本增量验证。
 
+执行计划由 [控制流图](runtime/bytecode/control_flow.go)、[指令效果](runtime/bytecode/effects.go) 与各端帧布局共同准备。
+修改寄存器或位置访问时，核对命名类型、聚合值复制、共享别名、函数结束与 defer 期间的 GC 根和帧复用；修改区间调度时，核对精确
+PollSteps、部分费用、异常 PC、分配重试与 owner 交接。跨端位置语义集中在
+[register_locations](testdata/runtime/source/register_locations/main.mgo)，调度故障使用 runtime 的生命周期与补丁 fuzz。
+
 ## 协议维护
 
 ### RPC 实现维护

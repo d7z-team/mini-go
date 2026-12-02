@@ -158,7 +158,7 @@ func TestManagedMapStorageOwnsKeyAndValueTypeClosures(t *testing.T) {
 	if !ok || managed == nil || managed.managed == nil {
 		t.Fatal("map did not materialize")
 	}
-	if managed.managed.keyType.Table == value.Type.Table || managed.managed.valueType.Table == value.Type.Table {
+	if managed.managed.keyType.table() == value.Type.table() || managed.managed.valueType.table() == value.Type.table() {
 		t.Fatal("managed map retained the source type table")
 	}
 }
@@ -399,7 +399,7 @@ func TestManagedWaitableResourceOwnsItsTypeClosure(t *testing.T) {
 	if !ok || resource == nil {
 		t.Fatal("waitable did not materialize")
 	}
-	if resource.Type.Table == channel.Type.Table {
+	if resource.Type.table() == channel.Type.table() {
 		t.Fatal("managed waitable resource retained the source type table")
 	}
 	info, ok := resource.Type.WaitableInfo()
@@ -407,7 +407,7 @@ func TestManagedWaitableResourceOwnsItsTypeClosure(t *testing.T) {
 	if !ok || !wantOK || info.Elem.String() != wantInfo.Elem.String() {
 		t.Fatalf("owned waitable type = %s, info=%+v", resource.Type, info)
 	}
-	if resource.ElemType.Table == channel.Type.Table {
+	if resource.ElemType.table() == channel.Type.table() {
 		t.Fatal("managed waitable element retained the source type table")
 	}
 }

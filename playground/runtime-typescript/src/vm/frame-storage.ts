@@ -10,6 +10,7 @@ import {
   type StorageOwner,
 } from "./aggregate-storage";
 import type { GuestHandle } from "./managed-heap";
+import { fail } from "./json";
 import type { RuntimeType, Value } from "./value";
 
 const KIND_NONE = 0;
@@ -115,6 +116,8 @@ export class FrameStorage {
   private readonly payload: Uint8Array;
   private readonly view: DataView;
   private readonly packedStorage: PackedStorage;
+  private readonly payloadStart: number;
+  private readonly payloadEnd: number;
 
   /** Numeric bank capacity, including slot offsets and initialization bits. */
   static byteLength(
@@ -157,7 +160,7 @@ export class FrameStorage {
     for (const release of this.dynamicReleases) release?.();
     this.dynamicReleases.fill(undefined);
     this.initialized.fill(0);
-    this.payload.fill(0);
+    this.payload.fill(0, this.payloadStart, this.payloadEnd);
   }
 
   values(count = this.types.length): Value[] {
@@ -172,7 +175,40 @@ export class FrameStorage {
     private readonly types: readonly RuntimeType[],
     private readonly owner: StorageOwner,
     preparedLayouts?: readonly StorageLayout[],
+    shared?: { bank: FrameStorage; start: number },
   ) {
+    if (shared) {
+      const bank = shared.bank,
+        start = shared.start,
+        end = start + types.length;
+      this.classes = bank.classes.subarray(start, end);
+      this.offsets = bank.offsets.subarray(start, end);
+      this.initialized = bank.initialized.subarray(start, end);
+      this.bools = bank.bools;
+      this.integerLow = bank.integerLow;
+      this.integerHigh = bank.integerHigh;
+      this.numbers = bank.numbers;
+      this.complexReal = bank.complexReal;
+      this.complexImag = bank.complexImag;
+      this.layouts = bank.layouts.slice(start, end);
+      this.payload = bank.payload;
+      this.view = bank.view;
+      this.packedStorage = bank.packedStorage;
+      this.payloadStart = bank.payload.byteLength;
+      this.payloadEnd = 0;
+      for (let index = 0; index < types.length; index++) {
+        const layout = this.layouts[index];
+        if (!layout) continue;
+        this.payloadStart = Math.min(this.payloadStart, this.offsets[index]!);
+        this.payloadEnd = Math.max(
+          this.payloadEnd,
+          this.offsets[index]! + (isInlineLayout(layout) ? layout.size : 8),
+        );
+      }
+      if (this.payloadEnd === 0) this.payloadStart = 0;
+      this.dynamicReleases = new Array(types.length);
+      return;
+    }
     this.classes = Uint8Array.from(types, typeKind);
     this.offsets = new Uint32Array(types.length);
     const counts = [0, 0, 0, 0, 0, 0];
@@ -202,6 +238,8 @@ export class FrameStorage {
       return layout;
     });
     this.payload = new Uint8Array(size);
+    this.payloadStart = 0;
+    this.payloadEnd = size;
     this.view = new DataView(this.payload.buffer);
     this.packedStorage = new FramePayloadStorage(this.payload);
     this.dynamicReleases = new Array(types.length);
@@ -263,6 +301,74 @@ export class FrameStorage {
     }
   }
 
+  /** String descriptors stay in the frame; reads are bounded by the requested prefix. */
+  readString(
+    index: number,
+    position: number,
+    destination: Uint8Array,
+    limit = destination.length,
+  ): number | undefined {
+    if (!this.initialized[index]) return undefined;
+    const at = this.offsets[index]!;
+    const length = this.view.getUint32(at + 12, true);
+    if (position > length) fail("index out of range", "index", "panic");
+    const handle = {
+      slot: this.view.getUint32(at, true),
+      generation: this.view.getUint32(at + 4, true),
+    };
+    const count = Math.min(limit, destination.length, length - position);
+    destination.fill(0);
+    for (let i = 0; i < count; i++)
+      destination[i] = Number(
+        this.owner.heap.readScalar(handle, this.view.getUint32(at + 8, true) + position + i, "u8"),
+      );
+    return count;
+  }
+
+  canCopyFrom(index: number, source: FrameStorage, sourceIndex: number): boolean {
+    const layout = this.layouts[index];
+    return (
+      source.initialized[sourceIndex] !== 0 &&
+      this.classes[index] === source.classes[sourceIndex] &&
+      (!layout || isInlineLayout(layout)) &&
+      this.types[index]!.registry.identical(this.types[index]!, source.types[sourceIndex]!)
+    );
+  }
+
+  /** Copy a proven same-type location without creating a language Value. */
+  copyFrom(index: number, source: FrameStorage, sourceIndex: number): boolean {
+    if (!this.canCopyFrom(index, source, sourceIndex)) return false;
+    const target = this.offsets[index]!,
+      at = source.offsets[sourceIndex]!;
+    switch (this.classes[index]) {
+      case KIND_BOOL:
+        this.bools[target] = source.bools[at]!;
+        break;
+      case KIND_INT:
+      case KIND_UINT:
+        this.integerLow[target] = source.integerLow[at]!;
+        this.integerHigh[target] = source.integerHigh[at]!;
+        break;
+      case KIND_FLOAT:
+        this.numbers[target] = source.numbers[at]!;
+        break;
+      case KIND_COMPLEX:
+        this.complexReal[target] = source.complexReal[at]!;
+        this.complexImag[target] = source.complexImag[at]!;
+        break;
+      default: {
+        const layout = this.layouts[index]!;
+        const bytes = source.payload.subarray(at, at + layout.size);
+        const retained = this.owner.retainDynamic?.(layout, bytes);
+        this.payload.set(bytes, target);
+        this.dynamicReleases[index]?.();
+        this.dynamicReleases[index] = retained;
+      }
+    }
+    this.initialized[index] = 1;
+    return true;
+  }
+
   /** Read a primitive lane without materializing a guest Value wrapper. */
   readScalar(index: number): ScalarLaneValue | undefined {
     if (!this.initialized[index]) return undefined;
@@ -293,6 +399,23 @@ export class FrameStorage {
     const offset = this.offsets[index]!;
     target[targetOffset] = this.integerLow[offset]!;
     target[targetOffset + 1] = this.integerHigh[offset]!;
+    return true;
+  }
+
+  readComplex(index: number, target: Float64Array, offset: number): boolean {
+    if (!this.initialized[index] || this.classes[index] !== KIND_COMPLEX) return false;
+    const at = this.offsets[index]!;
+    target[offset] = this.complexReal[at]!;
+    target[offset + 1] = this.complexImag[at]!;
+    return true;
+  }
+
+  writeComplex(index: number, real: number, imag: number): boolean {
+    if (this.classes[index] !== KIND_COMPLEX) return false;
+    const at = this.offsets[index]!;
+    this.complexReal[at] = real;
+    this.complexImag[at] = imag;
+    this.initialized[index] = 1;
     return true;
   }
 

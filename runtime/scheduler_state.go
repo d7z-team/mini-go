@@ -136,6 +136,7 @@ type executionTask struct {
 	stepsLeft          int64
 	frames             []*executionFrame
 	completingFrame    *executionFrame
+	executingFrame     *frame
 	preparingSelection *channelSelection
 	retryInstruction   bool
 	// chargedInstructionSteps holds logical fuel already consumed for the
@@ -250,7 +251,6 @@ func (task *executionTask) consumeStep(limit int64) error {
 type executionFrame struct {
 	frame            *frame
 	expectedResults  int
-	qualifyResults   bool
 	resume           func(*executionTask, *executionFrame, []vmValue) error
 	abort            func()
 	deferred         bool
@@ -307,6 +307,7 @@ func (request *artifactCallbackRequest) Error() string {
 }
 
 type frameCompletion struct {
+	forwarded    bool
 	returnValues []vmValue
 	panic        *machinePanic
 	resume       bool

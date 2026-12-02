@@ -12,7 +12,7 @@ func TestOwnedStringSurvivesSourceFrameReuse(t *testing.T) {
 	function := loadedFunction{
 		Decl: ir.Function{
 			ID: "fn.string-transfer", Code: &ir.MicroCode{},
-			Locals: []ir.Local{{ID: "value", Type: typ.Ref}},
+			Locals: []ir.Local{{ID: "value", Type: typ.ref()}},
 		},
 		LocalTypes: []vmType{typ}, LocalVariadic: []bool{false},
 	}
@@ -89,7 +89,7 @@ func TestDirectRendezvousPreservesAnyAggregateAfterSourceFrameReuse(t *testing.T
 
 func transferFrameFunction(id string, typ vmType) loadedFunction {
 	return loadedFunction{
-		Decl:       ir.Function{ID: id, Code: &ir.MicroCode{}, Locals: []ir.Local{{ID: "value", Type: typ.Ref}}},
+		Decl:       ir.Function{ID: id, Code: &ir.MicroCode{}, Locals: []ir.Local{{ID: "value", Type: typ.ref()}}},
 		LocalTypes: []vmType{typ}, LocalVariadic: []bool{false},
 	}
 }

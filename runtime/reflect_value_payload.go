@@ -12,7 +12,7 @@ func reflectDynamicValue(ctx intrinsicContext, value vmValue) (vmValue, bool, er
 	module := reflectRelationModule(ctx)
 	for {
 		switch {
-		case value.Type.Ref.Kind == types.Any:
+		case value.Type.ref().Kind == types.Any:
 			payload := value.payload()
 			if payload == nil {
 				return vmValue{}, false, nil
@@ -96,10 +96,10 @@ func reflectValuePayload(value vmValue) (reflectValueFields, error) {
 		}
 	}
 	data, exists := fieldType("data")
-	if !exists || data.Ref.Kind != types.Any {
+	if !exists || data.ref().Kind != types.Any {
 		return reflectValueFields{}, errors.New("reflect: Value payload field data has invalid type")
 	}
-	if target, exists := fieldType("target"); exists && target.Ref.Kind != types.Any {
+	if target, exists := fieldType("target"); exists && target.ref().Kind != types.Any {
 		return reflectValueFields{}, errors.New("reflect: Value payload field target has invalid type")
 	}
 	if typ, exists := fieldType("valueType"); !exists || (!typ.Is(types.Interface) && typ.String() != "reflect.Type") {
@@ -114,7 +114,7 @@ func isReflectValueTypeName(typ string) bool {
 }
 
 func reflectAnyPayload(value vmValue) (vmValue, bool) {
-	if value.Type.Ref.Kind != types.Any {
+	if value.Type.ref().Kind != types.Any {
 		return vmValue{}, false
 	}
 	inner, ok := value.payload().(vmValue)
@@ -145,7 +145,7 @@ func reflectCurrentValue(fields reflectValueFields) (vmValue, bool, error) {
 		if fields.value.owner != nil {
 			typ = fields.value.owner.rootModule().resolvedRuntimeType(typ)
 		}
-		if typ.Ref.Kind == types.Any || typ.ShapeKind() == types.Interface {
+		if typ.ref().Kind == types.Any || typ.ShapeKind() == types.Interface {
 			if !ok {
 				return newVMValue(typ, nil), true, nil
 			}

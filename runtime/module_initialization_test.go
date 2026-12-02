@@ -79,7 +79,7 @@ func TestModuleInitializationWaitsForAnotherTaskAndPropagatesFailure(t *testing.
 			if err := machine.initializeModule(owner, nil, module, nil); err != nil {
 				t.Fatal(err)
 			}
-			caller, err := instance.vm.newExecutionFrame(instance.vm.rootModule(), "fn.entry", nil, nil, 2, 1, false, 0)
+			caller, err := instance.vm.newExecutionFrame(instance.vm.rootModule(), "fn.entry", nil, nil, 2, 1, 0)
 			if err != nil {
 				t.Fatal(err)
 			}

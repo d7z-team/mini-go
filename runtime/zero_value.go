@@ -55,13 +55,13 @@ func zeroVMValue(typ string) vmValue {
 func (m *moduleInstance) zeroValue(value any) vmValue {
 	runtimeType := m.resolvedRuntimeType(value)
 	if m != nil {
-		if zero, ok := m.zeroValueCache.load(runtimeType.Ref); ok {
+		if zero, ok := m.zeroValueCache.load(runtimeType.ref()); ok {
 			return zero
 		}
 	}
 	if zero, ok := atomicZeroValue(runtimeType); ok {
 		if m != nil {
-			m.zeroValueCache.store(runtimeType.Ref, zero)
+			m.zeroValueCache.store(runtimeType.ref(), zero)
 		}
 		return zero
 	}
@@ -103,7 +103,7 @@ func (m *moduleInstance) zeroValueSeen(runtimeType vmType, seen map[string]struc
 				seen[key] = struct{}{}
 				value := owner.zeroNamedTypeValue(decl, seen)
 				delete(seen, key)
-				return owner.qualifyValueForExport(value)
+				return value
 			}
 		}
 	}
@@ -137,7 +137,7 @@ func atomicZeroValue(runtimeType vmType) (vmValue, bool) {
 		if zero, ok := zeroNumericValue(runtimeType); ok {
 			return zero, true
 		}
-		underlying := runtimeType.Underlying().Ref
+		underlying := runtimeType.Underlying().ref()
 		if underlying.Kind != types.Primitive {
 			return vmValue{}, false
 		}

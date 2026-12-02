@@ -591,9 +591,11 @@ export function binaryCode(code: number, left: Value, right: Value): Value {
     else if (code === OperatorCode.Subtract) [real, imag] = [a.real - b.real, a.imag - b.imag];
     else if (code === OperatorCode.Multiply)
       [real, imag] = [a.real * b.real - a.imag * b.imag, a.real * b.imag + a.imag * b.real];
-    else if (code === OperatorCode.Divide)
-      [real, imag] = complexDivide(a.real, a.imag, b.real, b.imag);
-    else invalid(operatorName(code));
+    else if (code === OperatorCode.Divide) {
+      const quotient = complexDivide(a.real, a.imag, b.real, b.imag);
+      real = quotient[0]!;
+      imag = quotient[1]!;
+    } else invalid(operatorName(code));
     return normalize({ ...left, value: { real: real!, imag: imag! } });
   }
   if (left.kind === "float" && right.kind === "float") {
@@ -850,7 +852,14 @@ function compareBytes(left: Uint8Array, right: Uint8Array): number {
   return left.length < right.length ? -1 : left.length > right.length ? 1 : 0;
 }
 
-function complexDivide(a: number, b: number, c: number, d: number): [number, number] {
+export function complexDivide(
+  a: number,
+  b: number,
+  c: number,
+  d: number,
+  target: Float64Array = new Float64Array(2),
+  offset = 0,
+): Float64Array {
   let real: number;
   let imag: number;
   if (Math.abs(c) >= Math.abs(d)) {
@@ -888,5 +897,7 @@ function complexDivide(a: number, b: number, c: number, d: number): [number, num
       imag = 0 * (b * normalizedC - a * normalizedD);
     }
   }
-  return [real, imag];
+  target[offset] = real;
+  target[offset + 1] = imag;
+  return target;
 }

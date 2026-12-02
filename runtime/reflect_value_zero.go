@@ -65,7 +65,7 @@ func reflectValueIsZero(module *moduleInstance, value vmValue) bool {
 }
 
 func reflectValueIsNil(value vmValue, info TypeInfo) bool {
-	if value.Type.Ref.Kind == types.Any {
+	if value.Type.ref().Kind == types.Any {
 		if value.payload() == nil {
 			return true
 		}

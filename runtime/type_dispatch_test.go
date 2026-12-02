@@ -8,13 +8,13 @@ func TestTypeDispatchRetainsSubjectAcrossCandidateSteps(t *testing.T) {
 	subject.publish(newVMValue("Any", newVMValue("Int", int64(42))))
 	result := &slot{typ: newVMValue("Int", nil).Type, module: module}
 	call := &frame{module: module, pc: 1, localCells: []*slot{subject, result}}
-	inst := &preparedInstruction{op: preparedTypeDispatch, dispatch: &preparedTypeSwitch{
+	inst := &preparedInstruction{op: preparedTypeDispatch, preparedInstructionData: &preparedInstructionData{dispatch: &preparedTypeSwitch{
 		subject: 0, fallback: 10, fallbackLocal: -1,
 		cases: []preparedTypeCase{
 			{typ: newVMValue("String", nil).Type, target: 10, binding: -1},
 			{typ: result.typ, target: 20, binding: 1},
 		},
-	}}
+	}}}
 	vm := &vm{}
 	if err := vm.executeInstructionBody(nil, call, inst); err != nil {
 		t.Fatal(err)

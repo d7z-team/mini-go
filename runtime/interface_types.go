@@ -17,7 +17,7 @@ func (m *moduleInstance) nilAssignableRuntimeType(typ any) bool {
 	if !runtimeType.Valid() {
 		return false
 	}
-	if runtimeType.Ref.Kind == types.Any || runtimeType.Primitive(types.PrimitiveFunction) {
+	if runtimeType.ref().Kind == types.Any || runtimeType.Primitive(types.PrimitiveFunction) {
 		return true
 	}
 	if m.isInterfaceType(runtimeType) {
@@ -81,7 +81,7 @@ func (m *moduleInstance) assertInterfaceValue(value vmValue, target string) (vmV
 func (m *moduleInstance) unwrapDynamicInterfaceValue(value vmValue, target string) (vmValue, bool, error) {
 	for i := 0; i < 64; i++ {
 		switch {
-		case value.Type.Ref.Kind == types.Any:
+		case value.Type.ref().Kind == types.Any:
 			payload := value.payload()
 			if payload == nil {
 				return vmValue{}, false, nil
@@ -162,7 +162,7 @@ func (m *moduleInstance) cacheInterfaceImplementation(key string, revision uint6
 }
 
 func sameNamedRuntimeType(left, right vmType) bool {
-	return left.Ref.Kind == types.Named && right.Ref.Kind == types.Named && left.Ref.Named == right.Ref.Named
+	return left.ref().Kind == types.Named && right.ref().Kind == types.Named && left.ref().Named == right.ref().Named
 }
 
 func (m *moduleInstance) interfaceMethods(typ string, seen map[string]struct{}) map[string]string {
@@ -233,7 +233,7 @@ func (m *moduleInstance) interfaceMethods(typ string, seen map[string]struct{}) 
 		if owner == "" {
 			owner = m.modulePath()
 		}
-		signature := types.FormatSignature(runtimeType.Table, method.Signature)
+		signature := types.FormatSignature(runtimeType.table(), method.Signature)
 		if signature != "" {
 			out[methodIdentity(owner, name)] = signature
 		}
@@ -242,7 +242,7 @@ func (m *moduleInstance) interfaceMethods(typ string, seen map[string]struct{}) 
 		if term.Approx || term.Union {
 			continue
 		}
-		member := strings.TrimSpace(types.FormatWithTable(runtimeType.Table, term.Type))
+		member := strings.TrimSpace(types.FormatWithTable(runtimeType.table(), term.Type))
 		if _, ok := m.interfaceType(member); !ok {
 			continue
 		}
@@ -315,7 +315,7 @@ func (m *moduleInstance) interfaceHasTypeSet(canonical string, seen map[string]s
 		if term.Approx || term.Union {
 			return true
 		}
-		member := strings.TrimSpace(types.FormatWithTable(runtimeType.Table, term.Type))
+		member := strings.TrimSpace(types.FormatWithTable(runtimeType.table(), term.Type))
 		if member == "Any" {
 			continue
 		}

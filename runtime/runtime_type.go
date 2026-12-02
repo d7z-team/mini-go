@@ -27,12 +27,12 @@ var runtimeNumericByPrimitive = func() [types.PrimitiveFunction + 1]runtimeNumer
 
 var predeclaredRuntimeTypes = func() map[string]vmType {
 	values := map[string]vmType{
-		"Void": {Ref: types.VoidType(), text: "Void"},
-		"Any":  {Ref: types.AnyType(), text: "Any"},
+		"Void": {descriptor: &runtimeTypeDescriptor{Ref: types.VoidType(), text: "Void"}},
+		"Any":  {descriptor: &runtimeTypeDescriptor{Ref: types.AnyType(), text: "Any"}},
 	}
 	for primitive := types.PrimitiveBool; primitive <= types.PrimitiveFunction; primitive++ {
 		name := types.PrimitiveName(primitive)
-		values[name] = vmType{Ref: types.Builtin(primitive), text: name}
+		values[name] = vmType{descriptor: &runtimeTypeDescriptor{Ref: types.Builtin(primitive), text: name}}
 	}
 	return values
 }()
@@ -81,14 +81,14 @@ func runtimeTypeFromText(text string) vmType {
 	parser := types.NewParser("runtime", table)
 	ref, err := parser.Parse(text)
 	var runtimeType vmType
+	display := text
 	if err != nil {
 		runtimeType = namedRuntimeTypeRef("runtime.invalid", text)
-		runtimeType.text = text
 	} else {
 		runtimeType = runtimeTypeWithTable(ref, table)
-		runtimeType.text = types.FormatWithTable(table, ref)
+		display = types.FormatWithTable(table, ref)
 	}
-	runtimeType.standalone = true
+	runtimeType = runtimeType.withDisplay(display, true)
 	if cacheIndex < 0 {
 		return runtimeType
 	}
@@ -108,7 +108,7 @@ func coerceRuntimeType(value any) vmType {
 	case vmType:
 		return value
 	case types.TypeRef:
-		return vmType{Ref: value}
+		return runtimeTypeWithTable(value, nil)
 	case string:
 		if runtimeType, ok := predeclaredRuntimeTypes[value]; ok {
 			return runtimeType
@@ -123,6 +123,10 @@ func coerceRuntimeType(value any) vmType {
 // retained with the reference so structural nodes remain resolvable after a
 // value crosses a function or module boundary.
 type vmType struct {
+	descriptor *runtimeTypeDescriptor
+}
+
+type runtimeTypeDescriptor struct {
 	Ref           types.TypeRef
 	Table         *types.TypeTable
 	text          string
@@ -131,14 +135,71 @@ type vmType struct {
 }
 
 func runtimeTypeWithTable(ref types.TypeRef, table *types.TypeTable) vmType {
-	runtimeType := vmType{Ref: ref, Table: table}
+	if ref.Kind == types.Primitive {
+		if known, ok := predeclaredRuntimeTypes[types.PrimitiveName(ref.Primitive)]; ok {
+			return known
+		}
+	}
+	runtimeType := vmType{descriptor: &runtimeTypeDescriptor{Ref: ref, Table: table}}
 	if table != nil && ref.Kind == types.Named {
 		underlying := table.Underlying(ref)
 		if underlying.Valid() && underlying != ref {
-			runtimeType.underlyingRef = &underlying
+			runtimeType.descriptor.underlyingRef = &underlying
 		}
 	}
 	return runtimeType
+}
+
+func (t vmType) ref() types.TypeRef {
+	if t.descriptor == nil {
+		return types.TypeRef{}
+	}
+	return t.descriptor.Ref
+}
+
+func (t vmType) table() *types.TypeTable {
+	if t.descriptor == nil {
+		return nil
+	}
+	return t.descriptor.Table
+}
+
+func (t vmType) display() string {
+	if t.descriptor == nil {
+		return ""
+	}
+	return t.descriptor.text
+}
+
+func (t vmType) underlying() *types.TypeRef {
+	if t.descriptor == nil {
+		return nil
+	}
+	return t.descriptor.underlyingRef
+}
+
+func (t vmType) isStandalone() bool {
+	return t.descriptor != nil && t.descriptor.standalone
+}
+
+func (t vmType) withDisplay(text string, standalone bool) vmType {
+	if t.display() == text && t.isStandalone() == standalone {
+		return t
+	}
+	var data runtimeTypeDescriptor
+	if t.descriptor != nil {
+		data = *t.descriptor
+	}
+	data.text, data.standalone = text, standalone
+	return vmType{descriptor: &data}
+}
+
+func (t vmType) withTable(table *types.TypeTable) vmType {
+	if t.table() == table {
+		return t
+	}
+	result := runtimeTypeWithTable(t.ref(), table)
+	return result.withDisplay(t.display(), t.isStandalone())
 }
 
 // MarshalJSON is the execution-result presentation boundary. Artifact type
@@ -149,45 +210,48 @@ func (t vmType) MarshalJSON() ([]byte, error) {
 }
 
 func (t vmType) Valid() bool {
-	return t.Ref.Valid()
+	return t.ref().Valid()
 }
 
 func (t vmType) String() string {
-	if t.text != "" {
-		return t.text
+	if t.display() != "" {
+		return t.display()
 	}
-	if !t.Ref.Valid() {
+	if !t.ref().Valid() {
 		return ""
 	}
-	return types.FormatWithTable(t.Table, t.Ref)
+	return types.FormatWithTable(t.table(), t.ref())
 }
 
 func (t vmType) Equal(other vmType) bool {
-	if t.standalone && other.standalone {
+	if t.isStandalone() && other.isStandalone() {
 		return t.String() == other.String()
 	}
-	if t.Ref == other.Ref {
-		if t.Ref.Node == "" || t.Table == other.Table {
+	if t.ref() == other.ref() {
+		if t.ref().Node == "" || t.table() == other.table() {
 			return true
 		}
 		return false
 	}
-	if t.Ref.Kind != types.Named || other.Ref.Kind != types.Named {
+	if t.ref().Kind != types.Named || other.ref().Kind != types.Named {
 		return false
 	}
-	return canonicalRuntimeTypeRef(t.Ref) == canonicalRuntimeTypeRef(other.Ref)
+	return canonicalRuntimeTypeRef(t.ref()) == canonicalRuntimeTypeRef(other.ref())
 }
 
 func (t vmType) derived(ref types.TypeRef) vmType {
-	derived := vmType{Ref: ref, Table: t.Table, standalone: t.standalone}
-	if t.standalone {
-		derived.text = types.FormatWithTable(t.Table, ref)
+	derived := runtimeTypeWithTable(ref, t.table())
+	if ref.Kind == types.Primitive {
+		return derived
+	}
+	if t.isStandalone() {
+		derived = derived.withDisplay(types.FormatWithTable(t.table(), ref), true)
 	}
 	return derived
 }
 
 func (t vmType) Is(kind types.Kind) bool {
-	if t.Ref.Kind == kind {
+	if t.ref().Kind == kind {
 		return true
 	}
 	return t.underlyingTypeRef().Kind == kind
@@ -224,7 +288,7 @@ type runtimeInterfaceInfo struct {
 
 func (t vmType) WaitableInfo() (runtimeWaitableInfo, bool) {
 	underlying := t.Underlying()
-	if underlying.Ref.Kind != types.Waitable {
+	if underlying.ref().Kind != types.Waitable {
 		return runtimeWaitableInfo{}, false
 	}
 	node, ok := underlying.Node()
@@ -238,11 +302,11 @@ func (t vmType) WaitableInfo() (runtimeWaitableInfo, bool) {
 }
 
 func (t vmType) FunctionInfo() (runtimeFunctionInfo, bool) {
-	if t.Ref.Kind == types.Primitive && t.Ref.Primitive == types.PrimitiveFunction {
+	if t.ref().Kind == types.Primitive && t.ref().Primitive == types.PrimitiveFunction {
 		return runtimeFunctionInfo{}, true
 	}
 	underlying := t.Underlying()
-	if underlying.Ref.Kind != types.Function {
+	if underlying.ref().Kind != types.Function {
 		return runtimeFunctionInfo{}, false
 	}
 	node, ok := underlying.Node()
@@ -253,11 +317,11 @@ func (t vmType) FunctionInfo() (runtimeFunctionInfo, bool) {
 }
 
 func (t vmType) InterfaceInfo() (runtimeInterfaceInfo, bool) {
-	if t.Ref.Kind == types.Named && t.Underlying().Ref.Kind == types.Any {
+	if t.ref().Kind == types.Named && t.Underlying().ref().Kind == types.Any {
 		return runtimeInterfaceInfo{}, true
 	}
 	underlying := t.Underlying()
-	if underlying.Ref.Kind != types.Interface {
+	if underlying.ref().Kind != types.Interface {
 		return runtimeInterfaceInfo{}, false
 	}
 	node, ok := underlying.Node()
@@ -273,7 +337,7 @@ func (t vmType) InterfaceInfo() (runtimeInterfaceInfo, bool) {
 
 func (t vmType) ShapeKind() types.Kind {
 	ref := t.underlyingTypeRef()
-	if ref.Kind == types.Any && t.Ref.Kind == types.Named || ref.Kind == types.Primitive && ref.Primitive == types.PrimitiveError {
+	if ref.Kind == types.Any && t.ref().Kind == types.Named || ref.Kind == types.Primitive && ref.Primitive == types.PrimitiveError {
 		return types.Interface
 	}
 	return ref.Kind
@@ -289,7 +353,7 @@ func (t vmType) SliceElem() (vmType, bool) {
 
 func (t vmType) ArrayInfo() (uint64, vmType, bool) {
 	underlying := t.Underlying()
-	if underlying.Ref.Kind != types.Array {
+	if underlying.ref().Kind != types.Array {
 		return 0, vmType{}, false
 	}
 	node, ok := underlying.Node()
@@ -304,7 +368,7 @@ func (t vmType) ArrayInfo() (uint64, vmType, bool) {
 
 func (t vmType) MapInfo() (vmType, vmType, bool) {
 	underlying := t.Underlying()
-	if underlying.Ref.Kind != types.Map {
+	if underlying.ref().Kind != types.Map {
 		return vmType{}, vmType{}, false
 	}
 	node, ok := underlying.Node()
@@ -316,7 +380,7 @@ func (t vmType) MapInfo() (vmType, vmType, bool) {
 
 func (t vmType) StructFields() ([]types.Field, bool) {
 	underlying := t.Underlying()
-	if underlying.Ref.Kind != types.Struct {
+	if underlying.ref().Kind != types.Struct {
 		return nil, false
 	}
 	node, ok := underlying.Node()
@@ -331,7 +395,7 @@ func (t vmType) StructFields() ([]types.Field, bool) {
 // every other value may carry a backing, a pointer, or a nested reference.
 // This deliberately errs toward retaining a root when a type is unfamiliar.
 func runtimeTypeMayOwnStorage(t vmType) bool {
-	if t.Ref.Kind == types.Void {
+	if t.ref().Kind == types.Void {
 		return false
 	}
 	if t.Primitive(types.PrimitiveBool) {
@@ -357,7 +421,7 @@ func runtimeStructFieldTypes(runtimeType vmType) ([]structFieldType, bool) {
 	out := make([]structFieldType, 0, len(fields))
 	for _, field := range fields {
 		name := strings.TrimSpace(field.Name)
-		fieldType := strings.TrimSpace(types.FormatWithTable(runtimeType.Table, field.Type))
+		fieldType := strings.TrimSpace(types.FormatWithTable(runtimeType.table(), field.Type))
 		if name == "" || name == "_" || fieldType == "" {
 			continue
 		}

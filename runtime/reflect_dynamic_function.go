@@ -37,11 +37,11 @@ func reflectMakeFunc(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
 	}
 	params := make([]vmType, len(function.Signature.Params))
 	for index, param := range function.Signature.Params {
-		params[index] = vmType{Ref: param.Type, Table: underlying.Table}
+		params[index] = runtimeTypeWithTable(param.Type, underlying.table())
 	}
 	results := make([]vmType, len(function.Signature.Results))
 	for index, result := range function.Signature.Results {
-		results[index] = vmType{Ref: result, Table: underlying.Table}
+		results[index] = runtimeTypeWithTable(result, underlying.table())
 	}
 	if ctx.vm == nil {
 		return reflectValueError("reflect: MakeFunc requires VM context"), nil
@@ -100,7 +100,6 @@ func (target reflectMakeFuncTarget) callbackRequest(vm *vm, args []vmValue) (*ar
 // Arguments and captures belong to the callee frame, not its completion handler.
 type reflectCallResult struct {
 	module    *moduleInstance
-	qualify   bool
 	makeFunc  bool
 	types     []vmType
 	reflected bool
@@ -132,9 +131,6 @@ func (result reflectCallResult) complete(values []vmValue) ([]vmValue, error) {
 			out = append(out, normalized)
 		}
 		values = out
-	}
-	if result.qualify {
-		values = result.module.qualifyValuesForExport(values)
 	}
 	if result.reflected {
 		return reflectValueCallResults(result.ctx, values)

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"sync"
 	"sync/atomic"
+
+	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
 // taskBatch is one owner-selected group of independent task quanta. The owner
@@ -188,6 +190,8 @@ func (machine *executionMachine) mergeTaskBatch(batch *taskBatch) runOutcome {
 }
 
 func (machine *executionMachine) runControlInstruction(task *executionTask, current *executionFrame, pc int, inst *preparedInstruction) (taskYield, bool, error) {
+	task.executingFrame = current.frame
+	defer func() { task.executingFrame = nil }()
 	machine.controlMu.Lock()
 	defer machine.controlMu.Unlock()
 	yield, handled, err := machine.executeControl(task, current, pc, inst)
@@ -211,24 +215,10 @@ func (machine *executionMachine) runControlInstruction(task *executionTask, curr
 	return yield, handled, nil
 }
 
-func instructionNeedsControlLock(inst *preparedInstruction) bool {
-	if inst == nil {
-		return false
-	}
-	switch inst.op {
-	case preparedTimerArm, preparedTimerDisarm, preparedMutexLock, preparedMutexTryLock, preparedMutexUnlock,
-		preparedWaitableTryRecv, preparedWaitableCanRecv, preparedWaitableTrySend,
-		preparedWaitableCanSend, preparedWaitableClose:
-		return true
-	case preparedCallIntrinsic:
-		return inst.primitive != nil && (inst.primitive.Reflect != 0 || inst.primitive.ID == "sha256.compress")
-	default:
-		return false
-	}
-}
-
 func (machine *executionMachine) runDataInstruction(task *executionTask, current *executionFrame, pc int, inst *preparedInstruction) (taskYield, error) {
-	if instructionNeedsControlLock(inst) {
+	task.executingFrame = current.frame
+	defer func() { task.executingFrame = nil }()
+	if inst.effects&ir.EffectControl != 0 {
 		machine.controlMu.Lock()
 		defer machine.controlMu.Unlock()
 	}
@@ -292,7 +282,7 @@ func (machine *executionMachine) runDataInstruction(task *executionTask, current
 		}
 		var request *artifactCallbackRequest
 		if errors.As(err, &request) {
-			callee, frameErr := machine.vm.newExecutionFrame(request.module, request.functionID, request.args, request.captureSlots, task.id, request.resultCount, false, 0, task.allocationBatch)
+			callee, frameErr := machine.vm.newExecutionFrame(request.module, request.functionID, request.args, request.captureSlots, task.id, request.resultCount, 0, task.allocationBatch)
 			if frameErr != nil {
 				return taskYield{}, machine.vm.runtimeInstructionError(callFrame, functionID, pc, inst, frameErr)
 			}

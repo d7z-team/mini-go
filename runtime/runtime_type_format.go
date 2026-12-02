@@ -200,7 +200,7 @@ func formatRuntimeFunctionSignature(table *types.TypeTable, signature types.Func
 
 func runtimeTypeElem(t vmType, kind types.Kind) (vmType, bool) {
 	underlying := t.Underlying()
-	if underlying.Ref.Kind != kind {
+	if underlying.ref().Kind != kind {
 		return vmType{}, false
 	}
 	node, ok := underlying.Node()
@@ -211,7 +211,7 @@ func runtimeTypeElem(t vmType, kind types.Kind) (vmType, bool) {
 }
 
 func (t vmType) Underlying() vmType {
-	if t.Table == nil || t.Ref.Kind != types.Named {
+	if t.table() == nil || t.ref().Kind != types.Named {
 		return t
 	}
 	return t.derived(t.underlyingTypeRef())
@@ -221,20 +221,20 @@ func (t vmType) Underlying() vmType {
 // reads that reference directly without rebuilding a type view or consulting
 // the shared type-table cache on every value access.
 func (t vmType) underlyingTypeRef() types.TypeRef {
-	if t.Table == nil || t.Ref.Kind != types.Named {
-		return t.Ref
+	if t.table() == nil || t.ref().Kind != types.Named {
+		return t.ref()
 	}
-	if t.underlyingRef != nil {
-		return *t.underlyingRef
+	if t.underlying() != nil {
+		return *t.underlying()
 	}
-	return t.Table.Underlying(t.Ref)
+	return t.table().Underlying(t.ref())
 }
 
 func (t vmType) Node() (types.TypeNode, bool) {
-	if t.Table == nil {
+	if t.table() == nil {
 		return types.TypeNode{}, false
 	}
-	return t.Table.Node(t.Ref)
+	return t.table().Node(t.ref())
 }
 
 func namedRuntimeTypeRef(modulePath, declID string) vmType {
@@ -242,10 +242,10 @@ func namedRuntimeTypeRef(modulePath, declID string) vmType {
 	if modulePath != "" {
 		text = modulePath + "." + declID
 	}
-	return vmType{Ref: types.TypeRef{Kind: types.Named, Named: types.TypeKey{
+	return vmType{descriptor: &runtimeTypeDescriptor{Ref: types.TypeRef{Kind: types.Named, Named: types.TypeKey{
 		ModulePath: modulePath,
 		DeclID:     types.DeclID(declID),
-	}}, text: text}
+	}}, text: text}}
 }
 
 func canonicalRuntimeTypeRef(ref types.TypeRef) types.TypeRef {

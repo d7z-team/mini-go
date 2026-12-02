@@ -9,16 +9,16 @@ import (
 func (m *moduleInstance) resolvedRuntimeType(value any) vmType {
 	switch value := value.(type) {
 	case vmType:
-		if value.Ref.Kind != types.Named || value.underlyingRef != nil {
-			if value.Table != nil || m == nil || m.executable == nil {
+		if value.ref().Kind != types.Named || value.underlying() != nil {
+			if value.table() != nil || m == nil || m.executable == nil {
 				return value
 			}
-			resolved := runtimeTypeWithTable(value.Ref, &m.executable.Artifact.TypeTable)
-			resolved.text = value.text
+			resolved := runtimeTypeWithTable(value.ref(), &m.executable.Artifact.TypeTable)
+			resolved = resolved.withDisplay(value.display(), resolved.isStandalone())
 			return resolved
 		}
 		if m != nil {
-			if cached, ok := m.resolvedRuntimeTypes.load(value.Ref); ok {
+			if cached, ok := m.resolvedRuntimeTypes.load(value.ref()); ok {
 				return cached
 			}
 			resolved := m.resolveNamedRuntimeType(value)
@@ -28,15 +28,15 @@ func (m *moduleInstance) resolvedRuntimeType(value any) vmType {
 				}
 			}
 			if resolved.ShapeKind() != types.Named {
-				m.resolvedRuntimeTypes.store(value.Ref, resolved)
+				m.resolvedRuntimeTypes.store(value.ref(), resolved)
 			}
 			return resolved
 		}
-		if value.Table != nil || m == nil || m.executable == nil {
+		if value.table() != nil || m == nil || m.executable == nil {
 			return value
 		}
-		resolved := runtimeTypeWithTable(value.Ref, &m.executable.Artifact.TypeTable)
-		resolved.text = value.text
+		resolved := runtimeTypeWithTable(value.ref(), &m.executable.Artifact.TypeTable)
+		resolved = resolved.withDisplay(value.display(), resolved.isStandalone())
 		return resolved
 	case types.TypeRef:
 		return m.runtimeType(value)
@@ -65,8 +65,8 @@ func (m *moduleInstance) resolvedRuntimeType(value any) vmType {
 			}
 		}
 		parsed := runtimeTypeFromText(text)
-		if m != nil && m.executable != nil && parsed.Table == nil {
-			parsed.Table = &m.executable.Artifact.TypeTable
+		if m != nil && m.executable != nil && parsed.table() == nil {
+			parsed = parsed.withTable(&m.executable.Artifact.TypeTable)
 		}
 		m.cacheRuntimeType(text, parsed)
 		return parsed
@@ -76,7 +76,7 @@ func (m *moduleInstance) resolvedRuntimeType(value any) vmType {
 }
 
 func (m *moduleInstance) resolveNamedRuntimeType(value vmType) vmType {
-	if value.standalone {
+	if value.isStandalone() {
 		if owner, name, ok := m.namedRuntimeType(value.String()); ok && owner != nil && owner.executable != nil {
 			if node, found := owner.executable.Types[name]; found {
 				if node.Alias && node.AliasTarget.Valid() {
@@ -88,32 +88,32 @@ func (m *moduleInstance) resolveNamedRuntimeType(value vmType) vmType {
 			}
 		}
 	}
-	if value.Ref.Named.ModulePath != "" && value.Ref.Named.DeclID != "" {
+	if value.ref().Named.ModulePath != "" && value.ref().Named.DeclID != "" {
 		var owner *moduleInstance
-		if m.modulePath() == value.Ref.Named.ModulePath {
+		if m.modulePath() == value.ref().Named.ModulePath {
 			owner = m
 		} else if m.registry != nil {
-			owner, _ = m.registry.module(value.Ref.Named.ModulePath)
+			owner, _ = m.registry.module(value.ref().Named.ModulePath)
 		}
 		if owner != nil && owner.executable != nil {
-			if node, ok := owner.executable.Types[string(value.Ref.Named.DeclID)]; ok {
+			if node, ok := owner.executable.Types[string(value.ref().Named.DeclID)]; ok {
 				if node.Alias && node.AliasTarget.Valid() {
 					return owner.resolvedRuntimeType(owner.runtimeType(node.AliasTarget))
 				}
-				return runtimeTypeWithTable(canonicalRuntimeTypeRef(value.Ref), &owner.executable.Artifact.TypeTable)
+				return runtimeTypeWithTable(canonicalRuntimeTypeRef(value.ref()), &owner.executable.Artifact.TypeTable)
 			}
 		}
-		if value.Table != nil {
-			if node, ok := value.Table.Named(value.Ref.Named); ok && (node.Underlying.Valid() || node.AliasTarget.Valid()) {
+		if value.table() != nil {
+			if node, ok := value.table().Named(value.ref().Named); ok && (node.Underlying.Valid() || node.AliasTarget.Valid()) {
 				return value
 			}
 		}
 	}
-	if value.Table != nil || m.executable == nil {
+	if value.table() != nil || m.executable == nil {
 		return value
 	}
-	resolved := runtimeTypeWithTable(value.Ref, &m.executable.Artifact.TypeTable)
-	resolved.text = value.text
+	resolved := runtimeTypeWithTable(value.ref(), &m.executable.Artifact.TypeTable)
+	resolved = resolved.withDisplay(value.display(), resolved.isStandalone())
 	return resolved
 }
 

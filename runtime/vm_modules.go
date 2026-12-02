@@ -26,13 +26,13 @@ func loadInitializedExport(module *moduleInstance, exportName string) (vmValue, 
 		if !ok {
 			return vmValue{}, fmt.Errorf("module %q missing constant %q", modulePath, export.ID)
 		}
-		return module.qualifyValueForExport(module.cloneValueForStore(value)), nil
+		return module.cloneValueForStore(value), nil
 	case "global":
 		slot, ok := module.state.globals[export.ID]
 		if !ok {
 			return vmValue{}, fmt.Errorf("module %q missing global %q", modulePath, export.ID)
 		}
-		return module.qualifyValueForExport(slot.load()), nil
+		return slot.load(), nil
 	default:
 		return vmValue{}, fmt.Errorf("module export %q is %s, not loadable yet", exportName, export.Kind)
 	}

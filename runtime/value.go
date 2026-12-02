@@ -13,6 +13,7 @@ const (
 	vmScalarSigned vmScalarKind = iota + 1
 	vmScalarUnsigned
 	vmScalarFloat
+	vmScalarBool
 )
 
 type vmValue struct {
@@ -255,20 +256,4 @@ func (value vmValue) materializedData() any {
 		}
 		return value.payload()
 	}
-}
-
-func (m *moduleInstance) qualifyValuesForExport(values []vmValue) []vmValue {
-	return values
-}
-
-func (m *moduleInstance) qualifyValuesForArgumentBoundary(values []vmValue) []vmValue {
-	return values
-}
-
-func (m *moduleInstance) qualifyValueForArgumentBoundary(value vmValue) vmValue {
-	return value
-}
-
-func (m *moduleInstance) qualifyValueForExport(value vmValue) vmValue {
-	return value
 }

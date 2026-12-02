@@ -11,11 +11,29 @@ import (
 
 func (vm *vm) executeInstruction(task *executionTask, frame *frame, inst *preparedInstruction) error {
 	err := vm.executeInstructionBody(task, frame, inst)
+	branch := frame.fusedBranch
+	frame.fusedBranch = nil
+	if err == nil && branch != nil {
+		frame.beginMicroInstruction(frame.pc, branch)
+		frame.pc++
+		err = vm.executeInstructionBody(task, frame, branch)
+	}
 	frame.releasePopValues()
 	return err
 }
 
 func (vm *vm) executeInstructionBody(task *executionTask, frame *frame, inst *preparedInstruction) error {
+	if inst.preparedInstructionData != nil && inst.operands != nil && len(inst.operands.Inputs) <= 2 {
+		if handled, err := frame.executeScalar(inst); handled {
+			return err
+		}
+		switch inst.op {
+		case preparedLoadIndex, preparedStringRuneAt, preparedStringNextRuneIndex, preparedLen, preparedCap, preparedLoadField, preparedGetPath:
+			if handled, err := frame.executePosition(inst); handled {
+				return err
+			}
+		}
+	}
 	switch inst.op {
 	case preparedTypeDispatch:
 		dispatch := inst.dispatch
@@ -104,42 +122,17 @@ func (vm *vm) executeInstructionBody(task *executionTask, frame *frame, inst *pr
 		if err != nil {
 			return err
 		}
-		out, err := frame.module.evalUnary(inst.operator, value, inst.numericInputs[0])
+		out, err := frame.module.evalUnary(inst.operator, value, inst.inputKinds[0])
 		if err != nil {
 			return err
 		}
 		frame.push(out)
 	case preparedBinary:
-		var out vmValue
-		var err error
-		handled := false
-		leftInfo := runtimeNumericByPrimitive[inst.numericInputs[0]].info
-		rightInfo := runtimeNumericByPrimitive[inst.numericInputs[1]].info
-		if frame.slotInput == 2 && (leftInfo.Kind == types.NumericSigned || leftInfo.Kind == types.NumericUnsigned) &&
-			(rightInfo.Kind == types.NumericSigned || rightInfo.Kind == types.NumericUnsigned) {
-			left, leftReady := frame.integerOperand(inst.operands.Inputs[0], leftInfo)
-			right, rightReady := frame.integerOperand(inst.operands.Inputs[1], rightInfo)
-			if leftReady && rightReady {
-				leftKind, rightKind := vmScalarSigned, vmScalarSigned
-				if leftInfo.Kind == types.NumericUnsigned {
-					leftKind = vmScalarUnsigned
-				}
-				if rightInfo.Kind == types.NumericUnsigned {
-					rightKind = vmScalarUnsigned
-				}
-				out, handled, err = evalIntegerBinary(inst.operator, inst.runtimeType, leftKind, left, rightKind, right)
-				if handled {
-					frame.slotInput = 0
-				}
-			}
+		left, right, err := frame.pop2()
+		if err != nil {
+			return err
 		}
-		if !handled {
-			left, right, popErr := frame.pop2()
-			if popErr != nil {
-				return popErr
-			}
-			out, err = frame.module.evalBinary(inst.operator, left, right, [2]types.PrimitiveKind{inst.numericInputs[0], inst.numericInputs[1]})
-		}
+		out, err := frame.module.evalBinary(inst.operator, left, right, [2]types.PrimitiveKind{inst.inputKinds[0], inst.inputKinds[1]})
 		if err != nil {
 			return err
 		}

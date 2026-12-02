@@ -1,0 +1,99 @@
+package main
+
+import "runtime/oracle/data"
+
+type Text string
+
+type Count int8
+
+func scan(text Text) int {
+	for i := 0; i < len(text); i++ {
+		if text[i] == 'z' {
+			return i
+		}
+	}
+	return -1
+}
+
+func emptyIndex(index int) (caught bool) {
+	defer func() {
+		caught = recover() != nil
+	}()
+	var empty [0]byte
+	_ = empty[index]
+	return
+}
+
+func quotient(divisor int) (caught bool) {
+	defer func() {
+		caught = recover() != nil
+	}()
+	value := 42 / divisor
+	return value == 0
+}
+
+func Main() int {
+	bytes := make([]byte, 4097)
+	for i := 0; i < len(bytes); i++ {
+		bytes[i] = 'a'
+	}
+	bytes[4096] = 'z'
+	text := Text(string(bytes))
+	if scan(text) != 4096 || scan(text[1024:]) != 3072 {
+		return 1
+	}
+	if len(text[4096:]) != 1 || text[4096] != 'z' {
+		return 2
+	}
+	original := data.Pair{Values: [2]int16{1, 2}, Text: string(text)}
+	changed, length := data.Change(original, 9)
+	if original.Values[0] != 1 || changed.Values[0] != 9 || length != 4097 {
+		return 3
+	}
+	view := []int16{3, 5, 7}
+	view = view[1:]
+	if view[0] != 5 || len(view) != 2 || cap(view) != 2 {
+		return 4
+	}
+	count := Count(120)
+	count += 10
+	if count != -126 {
+		return 5
+	}
+	value := float32(1.25)
+	value *= 2
+	if value != 2.5 {
+		return 6
+	}
+	number := complex(2.0, 3.0) * complex(1.0, -1.0)
+	if real(number) != 5 || imag(number) != 1 {
+		return 7
+	}
+	var boxed any = changed
+	recovered := boxed.(data.Pair)
+	recovered.Values[1] = 11
+	if changed.Values[1] != 2 || recovered.Values[1] != 11 {
+		return 8
+	}
+	if !emptyIndex(0) {
+		return 9
+	}
+	if !quotient(0) || quotient(2) {
+		return 10
+	}
+	call := data.Change
+	another, _ := call(changed, 7)
+	if another.Values[0] != 7 || changed.Values[0] != 9 {
+		return 11
+	}
+	letters := []rune(string([]byte{0xe4, 0xb8, 0xad, 0xf0, 0x9f, 0x99, 0x82, 0xe4, 0xb8}))
+	if len(letters) != 4 || letters[0] != '中' || letters[1] != '🙂' || letters[2] != '\ufffd' || letters[3] != '\ufffd' {
+		return 12
+	}
+	single := complex64(complex(1.25, 2.5))
+	single *= single
+	if real(single) != -4.6875 || imag(single) != 6.25 || single == 0 {
+		return 13
+	}
+	return 42
+}

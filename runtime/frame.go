@@ -25,16 +25,13 @@ type frame struct {
 	typeDispatchActive bool
 	localCells         []*slot
 	localStorage       []slot
-	// Small non-addressable values stay in the frame, including their reference
-	// and dynamic lanes. Their bytes are the canonical value storage; escaped
-	// cells retain independent managed identities.
-	inlineStorage     []byte
+	// Non-addressable locals and temporaries share payloadStorage. Their bytes
+	// include reference and dynamic lanes; escaped cells retain managed identities.
+	payloadStorage    []byte
 	inlineOffsets     []uint32
 	inlineLayouts     []preparedValueLayout
 	inlineInitialized []bool
-	// Temporaries use the same prepared byte layout as locals. Large aggregate
-	// slots retain a managed handle; slotValues also holds operation values.
-	tempStorage     []byte
+	// Large aggregate temporaries retain a managed handle in sparse slotValues.
 	tempOffsets     []uint32
 	tempLayouts     []preparedValueLayout
 	tempTypes       []vmType
@@ -46,10 +43,13 @@ type frame struct {
 	directScalars     []uint64
 	directKinds       []vmScalarKind
 	directInitialized []bool
+	registers         []uint64
+	tempScalars       []uint64
 	upvalueCells      []*slot
 	slotValues        []vmValue
 	slotOperands      *ir.RegisterFlow
 	slotPC            int
+	fusedBranch       *preparedInstruction
 	slotInput         int
 	slotOutput        int
 	popValues         []vmValue
@@ -200,9 +200,7 @@ func (s *slot) publish(value vmValue) {
 		return
 	}
 	if owner := s.directOwner; owner != nil && s.directIndex >= 0 && s.directIndex < len(owner.directTypes) {
-		owner.directTypes[s.directIndex] = value.Type
 		owner.directScalars[s.directIndex] = value.scalar
-		owner.directKinds[s.directIndex] = value.scalarKind
 		owner.directInitialized[s.directIndex] = true
 		return
 	}
@@ -302,7 +300,7 @@ func (s *slot) store(value vmValue) error {
 	if s == nil {
 		return errors.New("nil slot")
 	}
-	if s.typ.Ref.Kind == types.Any {
+	if s.typ.ref().Kind == types.Any {
 		normalized, err := s.module.coerceAssignableRuntimeValue(value, s.typ, false)
 		if err != nil {
 			return err
@@ -316,7 +314,7 @@ func (s *slot) store(value vmValue) error {
 	}
 	if s.typ.Equal(value.Type) {
 		value.Type = s.typ
-		switch s.typ.Ref.Kind {
+		switch s.typ.ref().Kind {
 		case types.Void, types.Primitive, types.Map, types.Pointer, types.Waitable, types.Function:
 			s.publish(value)
 			return nil
@@ -346,26 +344,9 @@ func (s *slot) store(value vmValue) error {
 }
 
 type frameArgumentSource struct {
-	caller   *frame
-	operands []ir.Operand
-}
-
-func (source *frameArgumentSource) valueAt(index int) (vmValue, error) {
-	if source == nil || source.caller == nil || index < 0 || index >= len(source.operands) {
-		return vmValue{}, errors.New("invalid direct call argument")
-	}
-	operand := source.operands[index]
-	switch operand.Kind {
-	case ir.OperandConstant:
-		return source.caller.module.constantValueAt(int(operand.Index))
-	case ir.OperandLocal:
-		if int(operand.Index) >= len(source.caller.localCells) {
-			return vmValue{}, errors.New("direct call local argument out of range")
-		}
-		return source.caller.localCells[operand.Index].load(), nil
-	default:
-		return source.caller.slotValue(int(operand.Index)), nil
-	}
+	caller    *frame
+	operands  []ir.Operand
+	transfers []preparedArgument
 }
 
 func newFrame(module *moduleInstance, function loadedFunction, args []vmValue, captured []*slot, executionContextID int64, batches ...*managedAllocationBatch) (*frame, bool, error) {
@@ -373,6 +354,11 @@ func newFrame(module *moduleInstance, function loadedFunction, args []vmValue, c
 }
 
 func newFrameWithArgumentSource(module *moduleInstance, function loadedFunction, args []vmValue, source *frameArgumentSource, captured []*slot, executionContextID int64, batches ...*managedAllocationBatch) (*frame, bool, error) {
+	if function.Storage == nil {
+		if err := prepareFrameStorage(&function, module); err != nil {
+			return nil, true, err
+		}
+	}
 	var callFrame *frame
 	allocated := true
 	module.framePoolMu.Lock()
@@ -412,9 +398,10 @@ func newFrameWithArgumentSource(module *moduleInstance, function loadedFunction,
 			}
 		}
 		physical := uint64(unsafe.Sizeof(frame{})) +
-			uint64(locals)*uint64(unsafe.Sizeof(slot{})+unsafe.Sizeof((*slot)(nil))+unsafe.Sizeof(vmType{})+unsafe.Sizeof(uint64(0))+unsafe.Sizeof(vmScalarKind(0))+2*unsafe.Sizeof(false)+unsafe.Sizeof(uint32(0))+unsafe.Sizeof(preparedValueLayout{})) +
+			uint64(locals)*uint64(unsafe.Sizeof(slot{})+unsafe.Sizeof((*slot)(nil))+unsafe.Sizeof(uint64(0))+2*unsafe.Sizeof(false)) +
 			uint64(locals)*uint64(unsafe.Sizeof((*mapIterator)(nil))) +
-			uint64(temporaries)*uint64(unsafe.Sizeof(uint32(0))+unsafe.Sizeof(preparedValueLayout{})+unsafe.Sizeof(vmType{})+2*unsafe.Sizeof(false)+unsafe.Sizeof(vmValue{})) +
+			uint64(temporaries)*uint64(unsafe.Sizeof(uint64(0))+unsafe.Sizeof(false)) +
+			uint64(len(function.Storage.valueSlots))*uint64(unsafe.Sizeof(vmValue{})) +
 			uint64(upvalues)*uint64(unsafe.Sizeof((*slot)(nil))) +
 			uint64(popped+len(function.ResultTypes))*uint64(unsafe.Sizeof(vmValue{}))
 		if err := callFrame.growResident(physical); err != nil {
@@ -422,25 +409,26 @@ func newFrameWithArgumentSource(module *moduleInstance, function loadedFunction,
 		}
 		callFrame.localStorage = make([]slot, locals)
 		callFrame.localCells = make([]*slot, locals)
-		callFrame.directTypes = make([]vmType, locals)
-		callFrame.directScalars = make([]uint64, locals)
-		callFrame.directKinds = make([]vmScalarKind, locals)
+		callFrame.registers = make([]uint64, locals+temporaries)
+		callFrame.directScalars, callFrame.tempScalars = callFrame.registers[:locals], callFrame.registers[locals:]
+		callFrame.directTypes = function.LocalTypes
+		callFrame.directKinds = function.Storage.scalarKinds[:locals]
 		callFrame.directInitialized = make([]bool, locals)
-		callFrame.inlineOffsets = make([]uint32, locals)
-		callFrame.inlineLayouts = make([]preparedValueLayout, locals)
+		callFrame.inlineOffsets = function.Storage.localOffsets
+		callFrame.inlineLayouts = function.Storage.localLayouts
 		callFrame.inlineInitialized = make([]bool, locals)
-		callFrame.tempOffsets = make([]uint32, temporaries)
-		callFrame.tempLayouts = make([]preparedValueLayout, temporaries)
-		callFrame.tempTypes = make([]vmType, temporaries)
+		callFrame.tempOffsets = function.Storage.tempOffsets
+		callFrame.tempLayouts = function.Storage.tempLayouts
+		callFrame.tempTypes = function.Storage.tempTypes
 		callFrame.tempInitialized = make([]bool, temporaries)
-		callFrame.tempHeap = make([]bool, temporaries)
+		callFrame.tempHeap = function.Storage.tempHeap
 		for i := range callFrame.localStorage {
 			callFrame.localStorage[i] = slot{typ: function.LocalTypes[i], module: module, variadic: function.LocalVariadic[i]}
 			callFrame.localCells[i] = &callFrame.localStorage[i]
 		}
 		callFrame.upvalueCells = make([]*slot, upvalues)
 		callFrame.mapIteratorSlots = make([]*mapIterator, locals)
-		callFrame.slotValues = make([]vmValue, temporaries)
+		callFrame.slotValues = make([]vmValue, len(function.Storage.valueSlots))
 		callFrame.popValues = make([]vmValue, 0, popped)
 		callFrame.returnValues = make([]vmValue, 0, len(function.ResultTypes))
 	}
@@ -460,15 +448,12 @@ func newFrameWithArgumentSource(module *moduleInstance, function loadedFunction,
 	callFrame.typeDispatchValue, callFrame.typeDispatchActive = vmValue{}, false
 	// A pool belongs to one function and revision. Its prepared offsets and
 	// layouts remain valid; recycle already cleared all invocation payload.
-	if allocated {
-		if err := callFrame.inlineBank(module, function); err != nil {
+	if allocated && function.Storage.payloadBytes != 0 {
+		if err := callFrame.growResident(uint64(function.Storage.payloadBytes)); err != nil {
 			callFrame.discardStorage()
-			return nil, allocated, err
+			return nil, true, err
 		}
-		if err := callFrame.tempBank(module, function); err != nil {
-			callFrame.discardStorage()
-			return nil, allocated, err
-		}
+		callFrame.payloadStorage = make([]byte, function.Storage.payloadBytes)
 	}
 	callFrame.defers = callFrame.defers[:0]
 	argumentCount := len(args)
@@ -488,7 +473,7 @@ func newFrameWithArgumentSource(module *moduleInstance, function loadedFunction,
 		if i < len(function.LocalEscapes) && function.LocalEscapes[i] {
 			cell = newSlot(function.LocalTypes[i], module, function.LocalVariadic[i])
 		} else {
-			if directFrameLocal(cell.typ) {
+			if function.Storage.scalarSlots[i] {
 				cell.directOwner, cell.directIndex = callFrame, i
 			} else if callFrame.inlineLayouts[i].Stride != 0 {
 				cell.inlineOwner, cell.inlineIndex = callFrame, i
@@ -502,10 +487,29 @@ func newFrameWithArgumentSource(module *moduleInstance, function loadedFunction,
 		}
 		callFrame.localCells[i] = cell
 		if i < argumentCount {
+			if source != nil && i < len(source.transfers) {
+				transfer := source.transfers[i]
+				if transfer.primitive != 0 && cell.directOwner == callFrame {
+					if bits, ready := source.caller.scalarOperand(source.operands[i], transfer.primitive); ready {
+						callFrame.directScalars[i] = normalizeRegisterBits(bits, transfer.primitive)
+						callFrame.directInitialized[i] = true
+						continue
+					}
+				}
+				if transfer.copy && cell.inlineOwner == callFrame {
+					_, raw, ready := source.caller.operandStorage(source.operands[i])
+					if ready {
+						offset := callFrame.inlineOffsets[i]
+						copy(callFrame.payloadStorage[offset:offset+callFrame.inlineLayouts[i].Stride], raw)
+						callFrame.markInlineLocalWritten(i)
+						continue
+					}
+				}
+			}
 			var value vmValue
 			if source != nil {
 				var err error
-				value, err = source.valueAt(i)
+				value, err = source.caller.readOperand(source.operands[i])
 				if err != nil {
 					callFrame.recycle()
 					return nil, allocated, fmt.Errorf("argument %s: %w", local.ID, err)
@@ -564,13 +568,10 @@ func (f *frame) recycle() {
 		// Only activation data and escaped identities are released here.
 		f.localCells[i] = &f.localStorage[i]
 	}
-	clear(f.directTypes)
-	clear(f.directScalars)
-	clear(f.directKinds)
+	clear(f.registers)
 	clear(f.directInitialized)
-	clear(f.inlineStorage)
+	clear(f.payloadStorage)
 	clear(f.inlineInitialized)
-	clear(f.tempStorage)
 	clear(f.tempInitialized)
 	for i := range f.upvalueCells {
 		f.upvalueCells[i] = nil
@@ -671,118 +672,6 @@ func directFrameLocal(typ vmType) bool {
 	return numeric && info.Kind != types.NumericComplex
 }
 
-// inlineBank prepares small aggregate locals once per frame shape. Keeping
-// these values in one contiguous frame allocation avoids a managed heap
-// record for every activation while preserving the typed byte layout used by
-// the heap codec, including its reference lanes.
-func (f *frame) inlineBank(module *moduleInstance, function loadedFunction) error {
-	if f == nil || module == nil || module.vm == nil || module.vm.valueLayouts == nil {
-		return nil
-	}
-	clear(f.inlineOffsets)
-	clear(f.inlineLayouts)
-	var total uint32
-	for index, typ := range function.LocalTypes {
-		if index >= len(f.inlineLayouts) || (index < len(function.LocalEscapes) && function.LocalEscapes[index]) || directFrameLocal(typ) {
-			continue
-		}
-		layout := preparedValueLayout{}
-		if index < len(function.LocalLayouts) {
-			layout = function.LocalLayouts[index]
-		}
-		if layout.Stride == 0 {
-			var err error
-			layout, err = module.vm.valueLayouts.layoutFor(typ)
-			if err != nil {
-				continue
-			}
-		}
-		if !inlineFrameLayout(layout) {
-			continue
-		}
-		if remainder := total % 8; remainder != 0 {
-			total += 8 - remainder
-		}
-		f.inlineOffsets[index] = total
-		f.inlineLayouts[index] = layout
-		total += layout.Stride
-	}
-	if total == 0 {
-		f.inlineStorage = f.inlineStorage[:0]
-		return nil
-	}
-	if cap(f.inlineStorage) >= int(total) {
-		f.inlineStorage = f.inlineStorage[:total]
-		clear(f.inlineStorage)
-	} else {
-		if err := f.growResident(uint64(total) - uint64(cap(f.inlineStorage))); err != nil {
-			return err
-		}
-		f.inlineStorage = make([]byte, total)
-	}
-	return nil
-}
-
-func (f *frame) tempBank(module *moduleInstance, function loadedFunction) error {
-	if f == nil || module == nil || module.vm == nil || module.vm.valueLayouts == nil {
-		return nil
-	}
-	clear(f.tempOffsets)
-	clear(f.tempLayouts)
-	clear(f.tempTypes)
-	clear(f.tempHeap)
-	var total uint32
-	for index, ref := range function.Decl.Code.Types {
-		typ := module.runtimeType(ref)
-		layout := preparedValueLayout{}
-		if index < len(function.TemporaryTypes) {
-			typ = function.TemporaryTypes[index]
-		}
-		if index < len(function.TemporaryLayouts) {
-			layout = function.TemporaryLayouts[index]
-		}
-		if layout.Stride == 0 {
-			var err error
-			layout, err = module.vm.valueLayouts.layoutFor(typ)
-			if err != nil {
-				continue
-			}
-		}
-		if layout.Stride == 0 {
-			continue
-		}
-		if !inlineFrameLayout(layout) {
-			_, numeric := typ.NumericInfo()
-			if !(typ.Primitive(types.PrimitiveBool) || numeric || typ.ShapeKind() == types.Array || typ.ShapeKind() == types.Struct) {
-				continue
-			}
-			if typ.ShapeKind() == types.Array || typ.ShapeKind() == types.Struct {
-				f.tempLayouts[index], f.tempTypes[index], f.tempHeap[index] = layout, typ, true
-				continue
-			}
-		}
-		if remainder := total % 8; remainder != 0 {
-			total += 8 - remainder
-		}
-		f.tempOffsets[index] = total
-		f.tempLayouts[index] = layout
-		f.tempTypes[index] = typ
-		total += layout.Stride
-	}
-	if cap(f.tempStorage) >= int(total) {
-		f.tempStorage = f.tempStorage[:total]
-		clear(f.tempStorage)
-	} else if total == 0 {
-		f.tempStorage = f.tempStorage[:0]
-	} else {
-		if err := f.growResident(uint64(total) - uint64(cap(f.tempStorage))); err != nil {
-			return err
-		}
-		f.tempStorage = make([]byte, total)
-	}
-	return nil
-}
-
 func inlineFrameLayout(layout preparedValueLayout) bool {
 	return layout.Stride != 0 && layout.Logical <= maxInlineAggregateBytes
 }
@@ -793,10 +682,10 @@ func (f *frame) inlineLayout(index int) (preparedValueLayout, []byte, bool) {
 	}
 	offset := f.inlineOffsets[index]
 	end := uint64(offset) + uint64(f.inlineLayouts[index].Stride)
-	if end > uint64(len(f.inlineStorage)) {
+	if end > uint64(len(f.payloadStorage)) {
 		return preparedValueLayout{}, nil, false
 	}
-	return f.inlineLayouts[index], f.inlineStorage[offset:end], true
+	return f.inlineLayouts[index], f.payloadStorage[offset:end], true
 }
 
 func (f *frame) readInlineLocal(index int) vmValue {
@@ -826,43 +715,26 @@ func (f *frame) tempLayout(index int) (preparedValueLayout, []byte, bool) {
 	if f == nil || index < 0 || index >= len(f.tempLayouts) || f.tempLayouts[index].Stride == 0 {
 		return preparedValueLayout{}, nil, false
 	}
-	if f.tempHeap[index] {
+	if f.tempHeap[index] || f.function.Storage != nil && f.function.Storage.scalarSlots[len(f.localCells)+index] {
 		return preparedValueLayout{}, nil, false
 	}
 	offset := f.tempOffsets[index]
 	end := uint64(offset) + uint64(f.tempLayouts[index].Stride)
-	if end > uint64(len(f.tempStorage)) {
+	if end > uint64(len(f.payloadStorage)) {
 		return preparedValueLayout{}, nil, false
 	}
-	return f.tempLayouts[index], f.tempStorage[offset:end], true
-}
-
-func (f *frame) readTempValue(index int) vmValue {
-	if index >= 0 && index < len(f.tempHeap) && f.tempHeap[index] {
-		if index >= len(f.tempInitialized) || !f.tempInitialized[index] {
-			return vmValue{Type: f.tempTypes[index]}
-		}
-		return f.slotValues[index]
-	}
-	if index >= 0 && index < len(f.slotValues) && f.slotValues[index].inlineOwner != nil {
-		return refreshInlineViewBatch(f.slotValues[index], f.allocationBatch)
-	}
-	layout, raw, ok := f.tempLayout(index)
-	if !ok {
-		return f.slotValues[index]
-	}
-	value := readInlineAggregateOwned(f.module, f.tempTypes[index], layout, raw, f.allocationBatch)
-	value.inlineOwner, value.inlineIndex, value.inlineTemp = f, index, true
-	if isInlineView(value) {
-		f.slotValues[index] = value
-	}
-	return value
+	return f.tempLayouts[index], f.payloadStorage[offset:end], true
 }
 
 func (f *frame) writeTempValue(index int, value vmValue) error {
+	if f.function.Storage != nil && f.function.Storage.scalarSlots[len(f.localCells)+index] {
+		f.tempScalars[index] = normalizeRegisterBits(value.scalar, f.tempLayouts[index].Primitive)
+		f.tempInitialized[index] = true
+		return nil
+	}
 	if index >= 0 && index < len(f.tempHeap) && f.tempHeap[index] {
 		published := f.module.adoptValueWithBatch(value, f.allocationBatch)
-		f.slotValues[index] = published
+		f.setRawSlotValue(index, published)
 		f.tempInitialized[index] = true
 		return nil
 	}
@@ -874,56 +746,88 @@ func (f *frame) writeTempValue(index int, value vmValue) error {
 		if err := writeScalarBytes(raw, 0, value); err != nil {
 			return err
 		}
-		f.slotValues[index] = vmValue{}
+		f.setRawSlotValue(index, vmValue{})
 		f.tempInitialized[index] = true
 		return nil
 	}
 	if err := f.writeInlineBytes(raw, f.tempLayouts[index], value); err != nil {
 		return err
 	}
-	f.slotValues[index] = vmValue{}
+	f.setRawSlotValue(index, vmValue{})
 	f.tempInitialized[index] = true
 	return nil
 }
 
 func (f *frame) clearSlotValue(index int) {
+	if index >= 0 && f.function.Storage != nil && f.function.Storage.scalarSlots[len(f.localCells)+index] {
+		f.tempInitialized[index] = false
+		return
+	}
 	if index < 0 {
 		return
 	}
 	if index < len(f.tempInitialized) && f.tempLayouts[index].Stride != 0 {
 		f.tempInitialized[index] = false
-		if index < len(f.slotValues) {
-			f.slotValues[index] = vmValue{}
-		}
-		if index < len(f.tempHeap) && f.tempHeap[index] {
+		f.setRawSlotValue(index, vmValue{})
+		if f.tempHeap[index] {
 			return
 		}
 		offset := f.tempOffsets[index]
 		end := offset + f.tempLayouts[index].Stride
-		if int(end) <= len(f.tempStorage) {
-			clear(f.tempStorage[offset:end])
+		if int(end) <= len(f.payloadStorage) {
+			clear(f.payloadStorage[offset:end])
 		}
 		return
 	}
-	if index < len(f.slotValues) {
-		f.slotValues[index] = vmValue{}
+	if f.function.Storage == nil && index < len(f.slotValues) || f.function.Storage != nil && index < len(f.tempInitialized) {
+		f.setRawSlotValue(index, vmValue{})
 	}
+}
+
+// readTempValue projects typed storage at the general-value boundary.
+func (f *frame) readTempValue(index int) vmValue {
+	if f.function.Storage != nil && f.function.Storage.scalarSlots[len(f.localCells)+index] {
+		kind := f.function.Storage.scalarKinds[len(f.localCells)+index]
+		if kind == 0 {
+			return vmValue{Type: f.tempTypes[index], Data: f.tempScalars[index] != 0, scalar: f.tempScalars[index]}
+		}
+		return vmValue{Type: f.tempTypes[index], Data: vmScalarData, scalar: f.tempScalars[index], scalarKind: kind}
+	}
+	if index >= 0 && index < len(f.tempHeap) && f.tempHeap[index] {
+		if index >= len(f.tempInitialized) || !f.tempInitialized[index] {
+			return vmValue{Type: f.tempTypes[index]}
+		}
+		return f.rawSlotValue(index)
+	}
+	if index >= 0 && index < len(f.tempInitialized) && f.rawSlotValue(index).inlineOwner != nil {
+		return refreshInlineViewBatch(f.rawSlotValue(index), f.allocationBatch)
+	}
+	layout, raw, ok := f.tempLayout(index)
+	if !ok {
+		return f.rawSlotValue(index)
+	}
+	value := readInlineAggregateOwned(f.module, f.tempTypes[index], layout, raw, f.allocationBatch)
+	value.inlineOwner, value.inlineIndex, value.inlineTemp = f, index, true
+	if isInlineView(value) {
+		f.setRawSlotValue(index, value)
+	}
+	return value
 }
 
 func (f *frame) slotValue(index int) vmValue {
 	if index >= 0 && index < len(f.tempInitialized) && f.tempLayouts[index].Stride != 0 {
 		if f.tempHeap[index] {
-			return f.slotValues[index]
+			return f.rawSlotValue(index)
 		}
-		if index < len(f.slotValues) && f.slotValues[index].inlineOwner != nil {
-			return refreshInlineViewBatch(f.slotValues[index], f.allocationBatch)
+		if index < len(f.tempInitialized) && f.rawSlotValue(index).inlineOwner != nil {
+			return refreshInlineViewBatch(f.rawSlotValue(index), f.allocationBatch)
 		}
 		if !f.tempInitialized[index] {
 			return vmValue{Type: f.tempTypes[index]}
 		}
 		return f.readTempValue(index)
 	}
-	return f.slotValues[index]
+	return f.rawSlotValue(index)
 }
 
 func (f *frame) storeSlotValue(index int, value vmValue) {
@@ -939,7 +843,7 @@ func (f *frame) storeSlotValue(index int, value vmValue) {
 		// transfers, below, use a byte copy so ordinary value assignment does
 		// not create an alias.
 		if value.inlineOwner == f && !value.inlineTemp {
-			f.slotValues[index] = value
+			f.setRawSlotValue(index, value)
 			f.tempInitialized[index] = false
 			return
 		}
@@ -951,7 +855,7 @@ func (f *frame) storeSlotValue(index int, value vmValue) {
 	if value.inlineOwner == nil {
 		value = f.module.adoptValueWithBatch(value, f.allocationBatch)
 	}
-	f.slotValues[index] = value
+	f.setRawSlotValue(index, value)
 }
 
 func (f *frame) writeInlineLocal(index int, value vmValue) error {
@@ -1063,8 +967,8 @@ func readInlineAggregateOwned(module *moduleInstance, typ vmType, layout prepare
 		// Keep that slow fallback while all frame-owned layouts use the cached
 		// classification above.
 		shape = typ.ShapeKind()
-		if underlying := typ.Underlying(); underlying.Ref.Kind == types.Primitive {
-			primitive = underlying.Ref.Primitive
+		if underlying := typ.Underlying(); underlying.ref().Kind == types.Primitive {
+			primitive = underlying.ref().Primitive
 		}
 		if info, ok := typ.NumericInfo(); ok {
 			numericKind, numericBits = info.Kind, uint16(info.Bits)
@@ -1210,14 +1114,13 @@ func readInlineAggregateOwned(module *moduleInstance, typ vmType, layout prepare
 	return decodeScalarBytes(typ, src)
 }
 
-func (f *frame) referenceLive(index int) bool {
+func (f *frame) referenceLive(pc, index int) bool {
 	if f == nil {
 		return false
 	}
 	if len(f.function.ReferenceMaps) == 0 {
 		return true
 	}
-	pc := f.pc
 	if pc < 0 {
 		pc = 0
 	}
@@ -1403,9 +1306,7 @@ func (f *frame) copyLocalToOutput(source int) (bool, error) {
 		if !f.directInitialized[src.directIndex] {
 			return false, nil
 		}
-		f.directTypes[dst.directIndex] = f.directTypes[src.directIndex]
 		f.directScalars[dst.directIndex] = f.directScalars[src.directIndex]
-		f.directKinds[dst.directIndex] = f.directKinds[src.directIndex]
 		f.directInitialized[dst.directIndex] = true
 		f.slotOutput++
 		return true, nil
@@ -1453,14 +1354,7 @@ func (f *frame) pop() (vmValue, error) {
 		return vmValue{}, errors.New("operand underflow")
 	}
 	f.slotInput--
-	operand := f.slotOperands.Inputs[f.slotInput]
-	if operand.Kind == ir.OperandConstant {
-		return f.module.constantValueAt(int(operand.Index))
-	}
-	if operand.Kind == ir.OperandLocal {
-		return f.localCells[operand.Index].load(), nil
-	}
-	return f.slotValue(int(operand.Index)), nil
+	return f.readOperand(f.slotOperands.Inputs[f.slotInput])
 }
 
 func (f *frame) popN(count int) ([]vmValue, error) {
@@ -1481,18 +1375,9 @@ func (f *frame) popN(count int) ([]vmValue, error) {
 		f.popValues = f.popValues[:count]
 	}
 	for index, operand := range f.slotOperands.Inputs[start:f.slotInput] {
-		var value vmValue
-		switch operand.Kind {
-		case ir.OperandConstant:
-			var err error
-			value, err = f.module.constantValueAt(int(operand.Index))
-			if err != nil {
-				return nil, err
-			}
-		case ir.OperandLocal:
-			value = f.localCells[operand.Index].load()
-		default:
-			value = f.slotValue(int(operand.Index))
+		value, err := f.readOperand(operand)
+		if err != nil {
+			return nil, err
 		}
 		f.popValues[index] = value
 	}

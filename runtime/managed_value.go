@@ -210,8 +210,8 @@ func (module *moduleInstance) initializeManagedValueWithBatch(dst []byte, layout
 	numeric := layout.NumericKind != types.NumericInvalid
 	if shape == types.Invalid {
 		shape = value.Type.ShapeKind()
-		if underlying := value.Type.Underlying(); underlying.Ref.Kind == types.Primitive {
-			primitive = underlying.Ref.Primitive
+		if underlying := value.Type.Underlying(); underlying.ref().Kind == types.Primitive {
+			primitive = underlying.ref().Primitive
 		}
 		_, numeric = value.Type.NumericInfo()
 	}
@@ -366,7 +366,7 @@ func (module *moduleInstance) initializeStructFieldsWithBatch(dst []byte, layout
 		}
 		// The string backing is shared by inline copies of a Type receiver, even
 		// after the original boxed record is collected.
-		if structure.schema.fields[index].Name == "key" && (typ.Ref.Named == reflectRuntimeTypeIdentity || typ.text == "reflect.runtimeType") {
+		if structure.schema.fields[index].Name == "key" && (typ.ref().Named == reflectRuntimeTypeIdentity || typ.display() == "reflect.runtimeType") {
 			if key, ok := value.payload().(string); ok {
 				ref := guestRef{slot: binary.LittleEndian.Uint32(dst[field.offset:]), generation: binary.LittleEndian.Uint32(dst[field.offset+4:])}
 				module.vm.trackReflectKeyBacking(ref, key)
@@ -407,8 +407,8 @@ func (module *moduleInstance) writeInlineValueWithLayout(dst []byte, offset int,
 	primitive := layout.Primitive
 	if shape == types.Invalid {
 		shape = value.Type.ShapeKind()
-		if underlying := value.Type.Underlying(); underlying.Ref.Kind == types.Primitive {
-			primitive = underlying.Ref.Primitive
+		if underlying := value.Type.Underlying(); underlying.ref().Kind == types.Primitive {
+			primitive = underlying.ref().Primitive
 		}
 		if !layout.Prepared {
 			resolvedLayout, err := module.vm.valueLayouts.layoutFor(value.Type)
@@ -883,8 +883,8 @@ func writeManagedInlineAt(heap *managedHeap, ref guestRef, offset uint32, typ vm
 	numericKind := layout.NumericKind
 	if shape == types.Invalid {
 		shape = typ.ShapeKind()
-		if underlying := typ.Underlying(); underlying.Ref.Kind == types.Primitive {
-			primitive = underlying.Ref.Primitive
+		if underlying := typ.Underlying(); underlying.ref().Kind == types.Primitive {
+			primitive = underlying.ref().Primitive
 		}
 		if info, ok := typ.NumericInfo(); ok {
 			numericKind = info.Kind
@@ -1002,8 +1002,8 @@ func decodeManagedInline(heap *managedHeap, ref guestRef, offset uint32, typ vmT
 	numericKind, numericBits := layout.NumericKind, layout.NumericBits
 	if shape == types.Invalid {
 		shape = typ.ShapeKind()
-		if underlying := typ.Underlying(); underlying.Ref.Kind == types.Primitive {
-			primitive = underlying.Ref.Primitive
+		if underlying := typ.Underlying(); underlying.ref().Kind == types.Primitive {
+			primitive = underlying.ref().Primitive
 		}
 		if info, ok := typ.NumericInfo(); ok {
 			numericKind, numericBits = info.Kind, uint16(info.Bits)

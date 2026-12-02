@@ -159,12 +159,9 @@ func reflectCallValue(ctx intrinsicContext, current vmValue, reflectedArgs []vmV
 		return nil, errors.New("reflect: Call requires VM context")
 	}
 	if target, ok := current.payload().(reflectMakeFuncTarget); ok {
-		callArgs, err := reflectPrepareCallArguments(module, target.handlerModule, target.functionType.String(), target.variadic, reflectedArgs, callSlice)
+		callArgs, err := reflectPrepareCallArguments(target.handlerModule, target.functionType.String(), target.variadic, reflectedArgs, callSlice)
 		if err != nil {
 			return nil, err
-		}
-		if module != nil && module != target.handlerModule {
-			callArgs = module.qualifyValuesForArgumentBoundary(callArgs)
 		}
 		request, err := target.callbackRequest(ctx.vm, callArgs)
 		if err != nil {
@@ -184,12 +181,9 @@ func reflectCallValue(ctx intrinsicContext, current vmValue, reflectedArgs []vmV
 		signature = types.FormatSignature(&targetModule.executable.Artifact.TypeTable, fn.Decl.Signature)
 		variadic = fn.Decl.Signature.Variadic
 	}
-	callArgs, err := reflectPrepareCallArguments(module, targetModule, signature, variadic, reflectedArgs, callSlice)
+	callArgs, err := reflectPrepareCallArguments(targetModule, signature, variadic, reflectedArgs, callSlice)
 	if err != nil {
 		return nil, err
-	}
-	if targetModule != module && module != nil {
-		callArgs = module.qualifyValuesForArgumentBoundary(callArgs)
 	}
 	function, ok := targetModule.executable.Functions[ref.FunctionID]
 	if !ok {
@@ -202,7 +196,7 @@ func reflectCallValue(ctx intrinsicContext, current vmValue, reflectedArgs []vmV
 		captureSlots: ref.captureSlots,
 		resultCount:  len(function.ResultTypes),
 	}
-	request.result = reflectCallResult{module: targetModule, qualify: targetModule != module}
+	request.result = reflectCallResult{module: targetModule}
 	return request, nil
 }
 
@@ -217,16 +211,12 @@ func reflectCallUnboundMethodTarget(ctx intrinsicContext, target reflectUnboundM
 	if err != nil {
 		return nil, err
 	}
-	currentModule := reflectRelationModule(ctx)
-	if currentModule != nil && currentModule != target.Module {
-		receiver = currentModule.qualifyValueForArgumentBoundary(receiver)
-	}
 	receiver, err = target.Module.coerceAssignableValue(receiver, target.Method.ReceiverType)
 	if err != nil {
 		return nil, fmt.Errorf("reflect: Call argument 0: %w", err)
 	}
 	signature := target.Method.SignatureType.String()
-	callArgs, err := reflectPrepareCallArguments(currentModule, target.Module, signature, target.Method.Variadic, reflectedArgs[1:], callSlice)
+	callArgs, err := reflectPrepareCallArguments(target.Module, signature, target.Method.Variadic, reflectedArgs[1:], callSlice)
 	if err != nil {
 		return nil, err
 	}
@@ -239,7 +229,7 @@ func reflectCallUnboundMethodTarget(ctx intrinsicContext, target reflectUnboundM
 		module: target.Module, functionID: target.Method.FunctionID,
 		args: args, resultCount: len(function.ResultTypes),
 	}
-	request.result = reflectCallResult{module: target.Module, qualify: target.Module != currentModule}
+	request.result = reflectCallResult{module: target.Module}
 	return request, nil
 }
 
@@ -250,20 +240,16 @@ func reflectCallMethodTarget(ctx intrinsicContext, target reflectMethodTarget, r
 	if ctx.vm == nil {
 		return nil, errors.New("reflect: Call requires VM context")
 	}
-	currentModule := reflectRelationModule(ctx)
 	targetModule := target.Module
 	if targetModule == nil {
 		return nil, fmt.Errorf("reflect: method %s has no defining module", target.Method.Name)
 	}
 	signature := target.Method.SignatureType.String()
-	callArgs, err := reflectPrepareCallArguments(currentModule, targetModule, signature, target.Method.Variadic, reflectedArgs, callSlice)
+	callArgs, err := reflectPrepareCallArguments(targetModule, signature, target.Method.Variadic, reflectedArgs, callSlice)
 	if err != nil {
 		return nil, err
 	}
 	args := append([]vmValue{target.Receiver}, callArgs...)
-	if targetModule != currentModule && currentModule != nil {
-		args = currentModule.qualifyValuesForArgumentBoundary(args)
-	}
 	function, ok := targetModule.executable.Functions[target.Method.FunctionID]
 	if !ok {
 		return nil, fmt.Errorf("reflect: method %s target %s is missing", target.Method.Name, target.Method.FunctionID)
@@ -274,7 +260,7 @@ func reflectCallMethodTarget(ctx intrinsicContext, target reflectMethodTarget, r
 		args:        args,
 		resultCount: len(function.ResultTypes),
 	}
-	request.result = reflectCallResult{module: targetModule, qualify: targetModule != currentModule}
+	request.result = reflectCallResult{module: targetModule}
 	return request, nil
 }
 
@@ -296,7 +282,7 @@ func reflectMethodModule(current *moduleInstance, method TypeMethodInfo) (*modul
 	return module, nil
 }
 
-func reflectPrepareCallArguments(current, target *moduleInstance, signature string, variadic bool, reflectedArgs []vmValue, callSlice bool) ([]vmValue, error) {
+func reflectPrepareCallArguments(target *moduleInstance, signature string, variadic bool, reflectedArgs []vmValue, callSlice bool) ([]vmValue, error) {
 	params, _, ok := parseFunctionSignatureParts(signature)
 	if !ok {
 		return nil, fmt.Errorf("reflect: Call of value with invalid function type %s", signature)
@@ -325,9 +311,6 @@ func reflectPrepareCallArguments(current, target *moduleInstance, signature stri
 		}
 		param := splitCanonicalFunctionParam(params[i])
 		if target != nil {
-			if current != nil && target != current {
-				value = current.qualifyValueForArgumentBoundary(value)
-			}
 			value, err = target.coerceAssignableValue(value, param)
 			if err != nil {
 				return nil, fmt.Errorf("reflect: Call argument %d: %w", i, err)
@@ -345,9 +328,6 @@ func reflectPrepareCallArguments(current, target *moduleInstance, signature stri
 			return nil, err
 		}
 		if target != nil {
-			if current != nil && target != current {
-				value = current.qualifyValueForArgumentBoundary(value)
-			}
 			value, err = target.coerceAssignableValue(value, finalParam)
 			if err != nil {
 				return nil, fmt.Errorf("reflect: CallSlice argument %d: %w", len(params)-1, err)
@@ -367,9 +347,6 @@ func reflectPrepareCallArguments(current, target *moduleInstance, signature stri
 			return nil, err
 		}
 		if target != nil {
-			if current != nil && target != current {
-				value = current.qualifyValueForArgumentBoundary(value)
-			}
 			converted, err := target.coerceAssignableValue(value, elemType)
 			if err != nil {
 				return nil, err

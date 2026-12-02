@@ -10,11 +10,11 @@ import (
 // value. External named types are resolved before cloning, and table-local
 // node IDs are rebased so a data owner never needs to retain a code revision.
 func ownedStorageType(root vmType, resolve func(any) vmType) (vmType, error) {
-	if root.Ref.Kind == types.Primitive || root.Ref.Kind == types.Any || root.Ref.Kind == types.Void {
-		root.Table = nil
+	if root.ref().Kind == types.Primitive || root.ref().Kind == types.Any || root.ref().Kind == types.Void {
+		root = root.withTable(nil)
 		return root, nil
 	}
-	if root.Table == nil {
+	if root.table() == nil {
 		return root, nil
 	}
 	type sourceNode struct {
@@ -38,7 +38,7 @@ func ownedStorageType(root vmType, resolve func(any) vmType) (vmType, error) {
 		return types.FunctionSignature{Params: params, Results: results, Variadic: signature.Variadic}
 	}
 	copyRef = func(typ vmType) types.TypeRef {
-		ref, table := typ.Ref, typ.Table
+		ref, table := typ.ref(), typ.table()
 		if !ref.Valid() || ref.Kind == types.Primitive || ref.Kind == types.Any || ref.Kind == types.Void {
 			return ref
 		}
@@ -54,10 +54,10 @@ func ownedStorageType(root vmType, resolve func(any) vmType) (vmType, error) {
 			}
 			if (!found || (!node.Underlying.Valid() && !node.AliasTarget.Valid())) && resolve != nil {
 				resolved := resolve(typ)
-				if resolved.Ref.Kind != types.Named {
+				if resolved.ref().Kind != types.Named {
 					return copyRef(resolved)
 				}
-				ref, table = resolved.Ref, resolved.Table
+				ref, table = resolved.ref(), resolved.table()
 				node, found = table.Node(ref)
 				if !found {
 					node, found = table.Named(ref.Named)
@@ -130,6 +130,6 @@ func ownedStorageType(root vmType, resolve func(any) vmType) (vmType, error) {
 		return vmType{}, err
 	}
 	result := runtimeTypeWithTable(ref, owned)
-	result.text, result.standalone = root.text, root.standalone
+	result = result.withDisplay(root.display(), root.isStandalone())
 	return result, nil
 }

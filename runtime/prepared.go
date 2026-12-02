@@ -258,23 +258,29 @@ func (operator preparedOperator) String() string {
 }
 
 type preparedInstruction struct {
-	queryID     uint32
-	operands    *ir.RegisterFlow
-	op          preparedOpcode
-	mode        uint16
-	logicalCost uint32
-	control     bool
-	// fastScalar is loader-proven: the instruction only touches private typed
-	// lanes, cannot allocate or block, and has no dynamic fault path. A task may
-	// execute consecutive fastScalar instructions without re-entering the owner
-	// checks between each dispatch.
-	fastScalar bool
-	canonical  ir.Instruction
+	*preparedInstructionData
+	operands      *ir.RegisterFlow
+	op            preparedOpcode
+	operator      preparedOperator
+	inputKinds    [3]types.PrimitiveKind
+	outputKind    types.PrimitiveKind
+	logicalCost   uint32
+	queryID       uint32
+	effects       ir.Effects
+	control       bool
+	private       bool
+	compareBranch bool
+}
+
+type preparedInstructionData struct {
+	arguments   []preparedArgument
+	arrayLength uint64
+	fieldOffset uint32
+	fieldLayout *preparedValueLayout
+	canonical   ir.Instruction
 
 	constant       *ir.ConstPayload
 	typeOperand    *ir.TypePayload
-	operator       preparedOperator
-	numericInputs  [3]types.PrimitiveKind
 	makeSequence   *ir.MakeSequencePayload
 	makeMap        *ir.MakeMapPayload
 	makeStruct     *ir.MakeStructPayload
@@ -319,30 +325,29 @@ type preparedInstruction struct {
 	minMaxKind        minMaxValueKind
 }
 
-func (inst *preparedInstruction) classifyFastScalar(localTypes []vmType, localEscapes []bool) bool {
+type preparedArgument struct {
+	primitive types.PrimitiveKind
+	copy      bool
+}
+
+func (inst *preparedInstruction) classifyPrivate(localTypes []vmType, localEscapes []bool) bool {
 	if inst == nil || inst.control || inst.logicalCost == 0 {
 		return false
 	}
-	inputPrimitive := types.PrimitiveKind(inst.mode & 0xff)
-	outputPrimitive := types.PrimitiveKind(inst.mode >> 8)
+	if inst.effects&(ir.EffectCall|ir.EffectSuspend|ir.EffectHost|ir.EffectControl) != 0 {
+		return false
+	}
+	inputPrimitive, outputPrimitive := inst.inputKinds[0], inst.outputKind
 	scalar := func(primitive types.PrimitiveKind) bool {
 		return primitive >= types.PrimitiveBool && primitive <= types.PrimitiveComplex128 && primitive != types.PrimitiveString
 	}
 	switch inst.op {
-	case preparedZero:
+	case preparedZero, preparedConst:
 		return scalar(outputPrimitive)
 	case preparedUnary:
 		return scalar(inputPrimitive) && scalar(outputPrimitive)
 	case preparedBinary:
-		if !scalar(inputPrimitive) || !scalar(outputPrimitive) {
-			return false
-		}
-		switch inst.operator {
-		case operatorDiv, operatorMod, operatorShiftLeft, operatorShiftRight:
-			return false
-		default:
-			return true
-		}
+		return scalar(inputPrimitive) && scalar(inst.inputKinds[1]) && scalar(outputPrimitive)
 	case preparedLoadLocal, preparedStoreLocal:
 		return inst.localIndex >= 0 && inst.localIndex < len(localTypes) &&
 			inst.localIndex < len(localEscapes) && !localEscapes[inst.localIndex] &&
@@ -351,6 +356,10 @@ func (inst *preparedInstruction) classifyFastScalar(localTypes []vmType, localEs
 		return true
 	case preparedJumpIf:
 		return inputPrimitive == types.PrimitiveBool
+	case preparedPop:
+		return scalar(inputPrimitive)
+	case preparedLoadIndex, preparedStringRuneAt, preparedStringNextRuneIndex:
+		return inputPrimitive == types.PrimitiveString && inst.inputKinds[1] >= types.PrimitiveInt && inst.inputKinds[1] <= types.PrimitiveUintptr
 	default:
 		return false
 	}
@@ -368,7 +377,7 @@ func decodePreparedPayload[T any](inst ir.Instruction) (*T, error) {
 	return nil, fmt.Errorf("instruction payload %T does not match %T", inst.Payload, payload)
 }
 
-func prepareInstruction(inst ir.Instruction) (preparedInstruction, error) {
+func prepareInstruction(inst ir.Instruction, cold ...*preparedInstructionData) (preparedInstruction, error) {
 	op, ok := preparedOpcodes[inst.Op]
 	descriptor, dynamic := inst.OperationContract()
 	if dynamic {
@@ -387,11 +396,15 @@ func prepareInstruction(inst ir.Instruction) (preparedInstruction, error) {
 	} else if !ok {
 		return preparedInstruction{}, fmt.Errorf("unknown opcode %q", inst.Op)
 	}
-	out := preparedInstruction{
-		op: op, control: preparedControlOpcode(op), canonical: inst, constantIndex: -1, localIndex: -1,
-		upvalueIndex: -1,
-		globalIndex:  -1, jumpPC: -1, callModuleIndex: -1, callFunctionIndex: -1,
+	data := &preparedInstructionData{}
+	if len(cold) != 0 {
+		data = cold[0]
 	}
+	data.canonical = inst
+	data.constantIndex, data.localIndex, data.upvalueIndex, data.globalIndex, data.jumpPC = -1, -1, -1, -1, -1
+	data.callModuleIndex, data.callFunctionIndex = -1, -1
+	out := preparedInstruction{preparedInstructionData: data, op: op, control: preparedControlOpcode(op), effects: inst.Effects()}
+
 	var err error
 	switch op {
 	case preparedSelect:

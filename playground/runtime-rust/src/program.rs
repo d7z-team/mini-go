@@ -132,7 +132,7 @@ pub(crate) struct PreparedFunction {
     pub result_types: Vec<crate::types::TypeIdentity>,
     pub result_locals: Vec<usize>,
     pub execution: Vec<PreparedInstruction>,
-    pub modes: Vec<u16>,
+    pub effects: Vec<u16>,
     pub costs: Vec<u32>,
     pub blocks: Vec<wire::BasicBlock>,
     pub block_at_pc: Vec<u32>,
@@ -638,7 +638,7 @@ impl Program {
                     addressable_locals: vec![false; declaration.locals.len()],
                     targets: Vec::new(),
                     execution: Vec::new(),
-                    modes: Vec::new(),
+                    effects: Vec::new(),
                     costs: Vec::new(),
                     blocks: code.blocks.iter().cloned().collect(),
                     block_at_pc: Vec::new(),
@@ -1018,7 +1018,7 @@ impl Program {
                     }
                     function.code.push(instruction);
                     function.opcodes.push(raw.opcode());
-                    function.modes.push(code.instructions[position].mode);
+                    function.effects.push(wire::operation_effects(raw.opcode()));
                     function.costs.push(code.instructions[position].cost);
                 }
                 let mut covered = 0usize;
@@ -1772,7 +1772,7 @@ mod reference_plan_tests {
             result_types: Vec::new(),
             result_locals: Vec::new(),
             execution,
-            modes: vec![0; operand_count],
+            effects: vec![0; operand_count],
             costs: vec![1; operand_count],
             blocks: Vec::new(),
             block_at_pc: vec![0; operand_count],

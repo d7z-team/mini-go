@@ -19,46 +19,27 @@ type slotBlock struct {
 // allocateSlots conservatively extends intervals across CFG edges, then
 // reuses only temporaries of the same type. Addressable cells are not part of
 // this allocation domain. Release happens after instruction completion.
-func allocateSlots(code *ir.MicroCode) error {
+func allocateSlots(code *ir.MicroCode, prepared ...*ir.ControlFlow) error {
 	count := len(code.Instructions)
 	if count == 0 {
 		return nil
 	}
-	labels := make(map[string]int)
-	leaders := map[int]bool{0: true}
-	for pc, instruction := range code.Instructions {
-		if instruction.Op == ir.OpLabel {
-			payload, err := code.Descriptors.Payload(instruction.Op, instruction.Descriptor)
-			if err != nil {
-				return err
-			}
-			name := payload.(ir.LabelPayload).Label
-			if _, duplicate := labels[name]; duplicate {
-				return fmt.Errorf("duplicate label %q", name)
-			}
-			labels[name], leaders[pc] = pc, true
-		}
-		switch instruction.Op {
-		case ir.OpJump, ir.OpJumpIf, ir.OpTypeDispatch, ir.OpReturn, ir.OpPanic, ir.OpTailCallDirect:
-			if pc+1 < count {
-				leaders[pc+1] = true
-			}
+	var flow *ir.ControlFlow
+	if len(prepared) != 0 {
+		flow = prepared[0]
+	} else {
+		var err error
+		flow, err = ir.AnalyzeControlFlow(code)
+		if err != nil {
+			return err
 		}
 	}
-	starts := make([]int, 0, len(leaders))
-	for pc := range leaders {
-		starts = append(starts, pc)
-	}
-	sort.Ints(starts)
-	blocks := make([]slotBlock, len(starts))
+	blocks := make([]slotBlock, len(flow.Blocks))
 	owners := make([]int, count)
 	words := (len(code.Types) + 63) / 64
-	for i, start := range starts {
-		end := count
-		if i+1 < len(starts) {
-			end = starts[i+1]
-		}
-		blocks[i] = slotBlock{start: start, end: end, use: make([]uint64, words), def: make([]uint64, words), in: make([]uint64, words), out: make([]uint64, words)}
+	for i, source := range flow.Blocks {
+		start, end := source.First, source.End
+		blocks[i] = slotBlock{start: start, end: end, successors: source.Successors, use: make([]uint64, words), def: make([]uint64, words), in: make([]uint64, words), out: make([]uint64, words)}
 		block := &blocks[i]
 		for pc := start; pc < end; pc++ {
 			owners[pc] = i
@@ -82,40 +63,6 @@ func allocateSlots(code *ir.MicroCode) error {
 				}
 				block.def[output/64] |= uint64(1) << (output % 64)
 			}
-		}
-	}
-	for i := range blocks {
-		block := &blocks[i]
-		last := code.Instructions[block.end-1]
-		payload, err := code.Descriptors.Payload(last.Op, last.Descriptor)
-		if err != nil {
-			return err
-		}
-		var targets []string
-		fallsThrough := true
-		switch last.Op {
-		case ir.OpJump, ir.OpJumpIf:
-			targets = []string{payload.(ir.JumpPayload).Label}
-			fallsThrough = last.Op == ir.OpJumpIf
-		case ir.OpTypeDispatch:
-			dispatch := payload.(ir.TypeDispatchPayload)
-			targets = append(targets, dispatch.Default)
-			for _, match := range dispatch.Cases {
-				targets = append(targets, match.Label)
-			}
-			fallsThrough = false
-		case ir.OpReturn, ir.OpPanic, ir.OpTailCallDirect:
-			fallsThrough = false
-		}
-		if fallsThrough && i+1 < len(blocks) {
-			block.successors = append(block.successors, i+1)
-		}
-		for _, target := range targets {
-			pc, found := labels[target]
-			if !found {
-				return fmt.Errorf("branch target %q not found", target)
-			}
-			block.successors = append(block.successors, owners[pc])
 		}
 	}
 	for changed := true; changed; {

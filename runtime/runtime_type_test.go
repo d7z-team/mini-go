@@ -12,8 +12,8 @@ import (
 func TestRuntimeTypeStructuredAccessors(t *testing.T) {
 	fnType := runtimeTypeFromText("function(Int, variadic Slice<String>) Bool")
 	fn, ok := fnType.FunctionInfo()
-	if !ok || !fn.Signature.Variadic || types.FormatSignature(fnType.Table, fn.Signature) != "function(Int, variadic Slice<String>) Bool" {
-		t.Fatalf("unexpected function info: ok=%v signature=%s variadic=%v", ok, types.FormatSignature(fnType.Table, fn.Signature), fn.Signature.Variadic)
+	if !ok || !fn.Signature.Variadic || types.FormatSignature(fnType.table(), fn.Signature) != "function(Int, variadic Slice<String>) Bool" {
+		t.Fatalf("unexpected function info: ok=%v signature=%s variadic=%v", ok, types.FormatSignature(fnType.table(), fn.Signature), fn.Signature.Variadic)
 	}
 
 	signature, variadic, ok := (*moduleInstance)(nil).functionTypeInfo("function(Int, variadic Slice<String>) Bool")
@@ -28,10 +28,28 @@ func TestRuntimeTypeStructuredAccessors(t *testing.T) {
 	}
 }
 
+func TestRuntimeTypeViewsKeepSharedMetadataImmutable(t *testing.T) {
+	ref := types.TypeRef{Kind: types.Named, Named: types.TypeKey{ModulePath: "example/view", DeclID: "Number"}}
+	first := types.NewTable(types.TypeNode{ID: "number", Kind: types.Named, Identity: ref.Named, Underlying: types.Builtin(types.PrimitiveInt8)})
+	second := types.NewTable(types.TypeNode{ID: "number", Kind: types.Named, Identity: ref.Named, Underlying: types.Builtin(types.PrimitiveFloat64)})
+	original := runtimeTypeWithTable(ref, first)
+	displayed := original.withDisplay("Number", true)
+	rebound := displayed.withTable(second)
+	if original.display() != "" || original.isStandalone() || original.table() != first || !original.Primitive(types.PrimitiveInt8) {
+		t.Fatalf("view changed original metadata: %#v", original.descriptor)
+	}
+	if displayed.String() != "Number" || displayed.table() != first || !displayed.Primitive(types.PrimitiveInt8) {
+		t.Fatalf("display changed type identity: %#v", displayed.descriptor)
+	}
+	if rebound.String() != "Number" || rebound.table() != second || !rebound.Primitive(types.PrimitiveFloat64) {
+		t.Fatalf("rebound type retained old definition: %#v", rebound.descriptor)
+	}
+}
+
 func TestRuntimePredeclaredTypesDoNotBuildTransientTables(t *testing.T) {
 	for _, name := range []string{"Void", "Any", "Bool", "String", "Int", "Uint64", "Float64"} {
 		runtimeType := runtimeTypeFromText(name)
-		if !runtimeType.Valid() || runtimeType.Table != nil || runtimeType.String() != name {
+		if !runtimeType.Valid() || runtimeType.table() != nil || runtimeType.String() != name {
 			t.Fatalf("runtime type %q = %#v", name, runtimeType)
 		}
 	}
@@ -54,7 +72,7 @@ func TestRuntimeTypeTextCacheEvictionPreservesIdentity(t *testing.T) {
 	}
 	runtimeTypeFromText(collision)
 	reparsed := runtimeTypeFromText(originalText)
-	if original.Table == reparsed.Table {
+	if original.table() == reparsed.table() {
 		t.Fatal("cache collision did not evict the original parsed table")
 	}
 	if !original.Equal(reparsed) {
@@ -107,7 +125,7 @@ func TestPreparedNamedTypeClassificationUsesItsOwnRevision(t *testing.T) {
 				ID: "item", Kind: types.Named, Identity: identity, Underlying: types.AnyType(),
 			})
 			other := runtimeTypeWithTable(ref, otherTable)
-			for _, typ := range []vmType{prepared, {Ref: ref, Table: table}} {
+			for _, typ := range []vmType{prepared, {descriptor: &runtimeTypeDescriptor{Ref: ref, Table: table}}} {
 				if !typ.Is(types.Named) || !typ.Is(types.Primitive) || !typ.Primitive(primitive) {
 					t.Fatalf("classification lost named identity or underlying primitive: %s", typ)
 				}
@@ -115,8 +133,8 @@ func TestPreparedNamedTypeClassificationUsesItsOwnRevision(t *testing.T) {
 				if primitive == types.PrimitiveError {
 					wantKind = types.Interface
 				}
-				if typ.ShapeKind() != wantKind || typ.Underlying().Ref != underlying {
-					t.Fatalf("underlying = %v, shape = %v", typ.Underlying().Ref, typ.ShapeKind())
+				if typ.ShapeKind() != wantKind || typ.Underlying().ref() != underlying {
+					t.Fatalf("underlying = %v, shape = %v", typ.Underlying().ref(), typ.ShapeKind())
 				}
 				gotInfo, gotNumeric := typ.NumericInfo()
 				wantInfo, wantNumeric := types.NumericTypeInfo(table, ref)
@@ -169,10 +187,10 @@ func TestNamedStringConversionProducesPredeclaredString(t *testing.T) {
 	if table == nil {
 		t.Fatal("create named string type table")
 	}
-	value := newVMValue(vmType{
+	value := newVMValue(vmType{descriptor: &runtimeTypeDescriptor{
 		Ref:   types.TypeRef{Kind: types.Named, Named: identity},
 		Table: table,
-	}, "mini")
+	}}, "mini")
 
 	converted, err := (&moduleInstance{}).convertValue(value, "String")
 	if err != nil {
@@ -205,12 +223,12 @@ func TestWaitableDirectionConversionPreservesResource(t *testing.T) {
 func TestRuntimeTypeRebindsImportedNamedTypeToOwnerCatalog(t *testing.T) {
 	identity := types.TypeKey{ModulePath: "example/dep", DeclID: "Reader"}
 	interfaceType := runtimeTypeFromText("interface{Read:function() Int}")
-	ownerTable := *interfaceType.Table
+	ownerTable := *interfaceType.table()
 	if err := ownerTable.Add(types.TypeNode{
 		ID:         "decl.example.dep.Reader",
 		Kind:       types.Named,
 		Identity:   identity,
-		Underlying: interfaceType.Ref,
+		Underlying: interfaceType.ref(),
 	}); err != nil {
 		t.Fatalf("add named interface type: %v", err)
 	}
@@ -235,12 +253,12 @@ func TestRuntimeTypeRebindsImportedNamedTypeToOwnerCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse imported named type: %v", err)
 	}
-	resolved := consumerModule.resolvedRuntimeType(vmType{Ref: placeholder, Table: consumerTable})
-	if resolved.Table != &owner.Artifact.TypeTable || resolved.ShapeKind() != types.Interface {
+	resolved := consumerModule.resolvedRuntimeType(vmType{descriptor: &runtimeTypeDescriptor{Ref: placeholder, Table: consumerTable}})
+	if resolved.table() != &owner.Artifact.TypeTable || resolved.ShapeKind() != types.Interface {
 		t.Fatalf("imported named type was not rebound to owner catalog: type=%s shape=%d", resolved, resolved.ShapeKind())
 	}
 	standalone := consumerModule.resolvedRuntimeType(runtimeTypeFromText("example/dep.Reader"))
-	if standalone.Table != &owner.Artifact.TypeTable || standalone.ShapeKind() != types.Interface {
+	if standalone.table() != &owner.Artifact.TypeTable || standalone.ShapeKind() != types.Interface {
 		t.Fatalf("boundary named type was not rebound to owner catalog: type=%s shape=%d", standalone, standalone.ShapeKind())
 	}
 	layouts := newPreparedLayoutRegistry()
@@ -281,7 +299,7 @@ func TestRuntimeTypeResolvesCrossPackageAlias(t *testing.T) {
 		t.Fatal(err)
 	}
 	osModule, _ := registry.module("os")
-	value := newVMValue(vmType{Ref: types.TypeRef{Kind: types.Named, Named: fileModeKey}, Table: fsTable}, uint64(0o644))
+	value := newVMValue(vmType{descriptor: &runtimeTypeDescriptor{Ref: types.TypeRef{Kind: types.Named, Named: fileModeKey}, Table: fsTable}}, uint64(0o644))
 	resolved, err := osModule.coerceAssignableValue(value, "os.FileMode")
 	if err != nil {
 		t.Fatalf("assign alias value: %v", err)
@@ -401,9 +419,9 @@ func TestQualifiedTypeCacheInvalidatesWhenRegistryChanges(t *testing.T) {
 	}
 
 	interfaceType := runtimeTypeFromText("interface{}")
-	table := types.CloneTable(*interfaceType.Table)
+	table := types.CloneTable(*interfaceType.table())
 	itemIdentity := types.TypeKey{ModulePath: "example/dep", DeclID: "Item"}
-	itemType := types.TypeNode{ID: "decl.example.dep.Item", Kind: types.Named, Identity: itemIdentity, Underlying: interfaceType.Ref}
+	itemType := types.TypeNode{ID: "decl.example.dep.Item", Kind: types.Named, Identity: itemIdentity, Underlying: interfaceType.ref()}
 	if err := table.Add(itemType); err != nil {
 		t.Fatalf("add dependency type: %v", err)
 	}
@@ -452,7 +470,7 @@ func TestRuntimeTypeTreatsDefinedAnyAsEmptyInterface(t *testing.T) {
 		Identity:   types.TypeKey{ModulePath: "example", DeclID: "Token"},
 		Underlying: types.AnyType(),
 	})
-	token := vmType{Ref: types.TypeRef{Kind: types.Named, Node: "token"}, Table: table}
+	token := vmType{descriptor: &runtimeTypeDescriptor{Ref: types.TypeRef{Kind: types.Named, Node: "token"}, Table: table}}
 	if token.ShapeKind() != types.Interface {
 		t.Fatalf("defined any shape = %v, want interface", token.ShapeKind())
 	}

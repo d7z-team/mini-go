@@ -314,6 +314,25 @@ func prepareModuleReferences(modules map[string]*executable) ([]string, error) {
 				}
 				instruction.callModuleIndex = moduleIndexes[targetPath]
 				instruction.callFunctionIndex = targetModule.FunctionIndexes[call.Function]
+				instruction.arguments = make([]preparedArgument, len(instruction.operands.Inputs))
+				for i, input := range instruction.operands.Inputs {
+					var source vmType
+					switch input.Kind {
+					case ir.OperandConstant:
+						source = runtimeTypeWithTable(executable.Artifact.Constants[input.Index].Type, &executable.Artifact.TypeTable)
+					case ir.OperandLocal:
+						source = function.LocalTypes[input.Index]
+					default:
+						source = function.TemporaryTypes[input.Index]
+					}
+					primitive := source.Underlying().ref().Primitive
+					targetLayout := target.LocalLayouts[i]
+					transfer := &instruction.arguments[i]
+					if primitive == targetLayout.Primitive && target.Storage.scalarSlots[i] {
+						transfer.primitive = primitive
+					}
+					transfer.copy = source.Equal(target.LocalTypes[i]) && input.Kind != ir.OperandConstant && target.Storage.localLayouts[i].Stride != 0
+				}
 			}
 			executable.Functions[functionID] = function
 		}

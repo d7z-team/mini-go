@@ -62,16 +62,72 @@ func TestSlotEntryReleasePreservesRetryInputs(t *testing.T) {
 	f := frame{slotPC: -1, slotValues: []vmValue{newVMValue("String", "expired"), newVMValue("String", "live")}}
 	inst := preparedInstruction{operands: &ir.RegisterFlow{ReleaseBefore: []uint32{0}}}
 	f.beginMicroInstruction(1, &inst)
-	if f.slotValues[0] != (vmValue{}) {
+	if f.rawSlotValue(0) != (vmValue{}) {
 		t.Fatal("block entry retained expired reference")
 	}
-	if f.slotValues[1] != newVMValue("String", "live") {
+	if f.rawSlotValue(1) != newVMValue("String", "live") {
 		t.Fatal("block entry cleared live reference")
 	}
 	f.slotValues[0] = newVMValue("String", "pending result")
 	f.beginMicroInstruction(1, &inst)
-	if f.slotValues[0] != newVMValue("String", "pending result") {
+	if f.rawSlotValue(0) != newVMValue("String", "pending result") {
 		t.Fatal("retry repeated entry release")
+	}
+}
+
+func TestComplexConstantAndLocalCopiesPreserveComponents(t *testing.T) {
+	artifact := ir.NewArtifact("register/complex-copy", "main")
+	typ := types.Builtin(types.PrimitiveComplex128)
+	artifact.Constants = []ir.Constant{{ID: "value", Type: typ, Value: json.RawMessage(`{"real":2,"imag":3}`)}}
+	artifact.Functions = []ir.Function{{ID: "fn.entry", Signature: testSignature("function() Complex128"), Locals: []ir.Local{{ID: "value", Type: typ}}, Code: testMicroCode([]string{"Complex128"}, []ir.Instruction{
+		{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "value"}},
+		{Op: ir.OpStoreLocal, Payload: ir.LocalPayload{Local: "value"}},
+		{Op: ir.OpLoadLocal, Payload: ir.LocalPayload{Local: "value"}},
+		{Op: ir.OpReturn, Payload: ir.ReturnPayload{ResultCount: 1}},
+	}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, {0}}, {{0}, nil}})}}
+	instance, err := patchTestProgram(t, artifact, "complex-copy").Instantiate(t.Context(), InstanceOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanupTestInstance(t, instance)
+	execution, err := instance.Start("run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		state, steps, err := execution.PollSteps(1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if steps > 1 {
+			t.Fatalf("one-step poll charged %d", steps)
+		}
+		if state == ExecutionCompleted {
+			break
+		}
+	}
+	result, err := execution.resultValues()
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireValues(t, result.Values, newVMValue("Complex128", complex(2, 3)))
+}
+
+func TestNumericConversionReportsBooleanOperand(t *testing.T) {
+	artifact := ir.NewArtifact("register/invalid-conversion", "main")
+	artifact.Constants = []ir.Constant{{ID: "value", Type: types.Builtin(types.PrimitiveBool), Value: json.RawMessage(`true`)}}
+	artifact.Functions = []ir.Function{{ID: "fn.entry", Signature: testSignature("function() Int"), Code: testMicroCode([]string{"Bool", "Int"}, []ir.Instruction{
+		{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "value"}},
+		{Op: ir.OpConvert, Payload: ir.TypePayload{Type: types.Builtin(types.PrimitiveInt)}},
+		{Op: ir.OpReturn, Payload: ir.ReturnPayload{ResultCount: 1}},
+	}, [][2][]uint32{{nil, {0}}, {{0}, {1}}, {{1}, nil}})}}
+	instance, err := patchTestProgram(t, artifact, "invalid-conversion").Instantiate(t.Context(), InstanceOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanupTestInstance(t, instance)
+	if _, err := instance.Call(t.Context(), "run"); err == nil || !strings.Contains(err.Error(), "cannot convert Bool to Int") {
+		t.Fatalf("boolean conversion diagnostic = %v", err)
 	}
 }
 
@@ -127,7 +183,7 @@ func TestDirectLocalOutputLoopCommitsWithinOneStep(t *testing.T) {
 	}
 }
 
-func TestFastScalarRunResumesAtCurrentInstructionAfterPartialPoll(t *testing.T) {
+func TestPrivateRunResumesAtCurrentInstructionAfterPartialPoll(t *testing.T) {
 	artifact := microcodeLoopArtifact(t, 3)
 	code := artifact.Functions[0].Code
 	// Split the charge of an arithmetic instruction across exact poll grants.

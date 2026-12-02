@@ -74,7 +74,7 @@ type preparedTypeVerification struct {
 
 func (verification preparedTypeVerification) remember(typ vmType) preparedTypeVerification {
 	index := verification.next % uint8(len(verification.tables))
-	verification.tables[index], verification.refs[index] = weak.Make(typ.Table), typ.Ref
+	verification.tables[index], verification.refs[index] = weak.Make(typ.table()), typ.ref()
 	verification.next = index + 1
 	return verification
 }
@@ -95,11 +95,11 @@ func (registry *preparedLayoutRegistry) load(typ vmType) (preparedValueLayout, b
 	if ok {
 		// Primitive representation is independent of the source table. Values
 		// read from different owned type closures share this same descriptor.
-		if typ.Ref.Kind == types.Primitive || typ.Ref.Kind == types.Any || typ.Ref.Kind == types.Void {
+		if typ.ref().Kind == types.Primitive || typ.ref().Kind == types.Any || typ.ref().Kind == types.Void {
 			return layout, true
 		}
 		for index, table := range verified.tables {
-			if table.Value() == typ.Table && verified.refs[index] == typ.Ref {
+			if table.Value() == typ.table() && verified.refs[index] == typ.ref() {
 				return layout, true
 			}
 		}
@@ -157,8 +157,8 @@ func (registry *preparedLayoutRegistry) layoutFor(typ vmType) (preparedValueLayo
 	// owned type closure. Host map buckets and allocator overhead remain host
 	// memory, rather than pretending to be exact guest residency.
 	resident := preparedLayoutResident(layout) + uint64(unsafe.Sizeof(vmType{})+unsafe.Sizeof(preparedTypeVerification{})) + uint64(len(key))
-	if dataType.Table != nil {
-		owned := dataType.Table
+	if dataType.table() != nil {
+		owned := dataType.table()
 		resident += uint64(unsafe.Sizeof(types.TypeTable{})) + uint64(cap(owned.Nodes))*uint64(unsafe.Sizeof(types.TypeNode{}))
 		for _, node := range owned.Nodes {
 			resident += uint64(cap(node.Fields))*uint64(unsafe.Sizeof(types.Field{})) + uint64(cap(node.Methods))*uint64(unsafe.Sizeof(types.Method{}))
@@ -439,14 +439,14 @@ func (registry *preparedLayoutRegistry) byID(id uint32) (preparedValueLayout, bo
 }
 
 func preparedTypeKey(typ vmType) string {
-	ref := typ.Ref
+	ref := typ.ref()
 	return fmt.Sprintf("%d:%d:%s:%s:%s", ref.Kind, ref.Primitive, ref.Named.ModulePath, ref.Named.DeclID, ref.Node)
 }
 
 func preparedResolvedTypeKey(typ vmType, resolve func(any) vmType) string {
-	if resolve != nil && typ.Ref.Kind == types.Named {
+	if resolve != nil && typ.ref().Kind == types.Named {
 		resolved := resolve(typ)
-		if resolved.Ref.Kind != types.Named {
+		if resolved.ref().Kind != types.Named {
 			typ = resolved
 		}
 	}
@@ -454,7 +454,7 @@ func preparedResolvedTypeKey(typ vmType, resolve func(any) vmType) string {
 }
 
 func buildPreparedValueLayout(typ vmType, active map[string]bool, resolve func(any) vmType) (layout preparedValueLayout, err error) {
-	if resolve != nil && typ.Ref.Kind == types.Named {
+	if resolve != nil && typ.ref().Kind == types.Named {
 		typ = resolve(typ)
 	}
 	key := preparedTypeKey(typ)
@@ -475,8 +475,8 @@ func buildPreparedValueLayout(typ vmType, active map[string]bool, resolve func(a
 		Stride: ir.StorageScalarBytes, Logical: ir.StorageScalarBytes, Prepared: true,
 		Shape: typ.ShapeKind(),
 	}
-	if underlying := typ.Underlying(); underlying.Ref.Kind == types.Primitive {
-		layout.Primitive = underlying.Ref.Primitive
+	if underlying := typ.Underlying(); underlying.ref().Kind == types.Primitive {
+		layout.Primitive = underlying.ref().Primitive
 	}
 	if info, ok := typ.NumericInfo(); ok {
 		layout.NumericKind = info.Kind

@@ -1197,6 +1197,7 @@ impl Instance {
                         {
                             return Ok(());
                         }
+                        self.running.private_fallback = false;
                         let pc = self.running.frames.last().unwrap().pc;
                         self.running.begin_instruction(pc);
                     }

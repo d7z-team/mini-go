@@ -40,7 +40,7 @@ func standaloneStructSchema(typ vmType) *structSchema {
 			continue
 		}
 		info = append(info, TypeFieldInfo{
-			Name: name, RuntimeType: vmType{Ref: field.Type, Table: typ.Table},
+			Name: name, RuntimeType: runtimeTypeWithTable(field.Type, typ.table()),
 			Tag: field.Tag, Embedded: field.Embedded,
 		})
 	}
@@ -363,7 +363,7 @@ func parseStructFields(typ string) []structFieldType {
 		}
 		out = append(out, structFieldType{
 			Name:     name,
-			Type:     types.FormatWithTable(runtimeType.Table, field.Type),
+			Type:     types.FormatWithTable(runtimeType.table(), field.Type),
 			Tag:      field.Tag,
 			Embedded: field.Embedded,
 		})

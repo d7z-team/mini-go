@@ -118,7 +118,7 @@ func (m *moduleInstance) typeInfo(decl types.TypeNode) TypeInfo {
 		Methods:       m.typeMethodInfo(decl.Methods),
 	}
 	declType := types.FormatWithTable(&m.executable.Artifact.TypeTable, decl.Underlying)
-	info.Align, info.FieldAlign, info.Size, info.Bits, info.ChanDir = reflectTypeLayoutValues(m.reflectRuntimeTypeLayoutSeen(vmType{Ref: decl.Underlying, Table: &m.executable.Artifact.TypeTable}, map[string]struct{}{}))
+	info.Align, info.FieldAlign, info.Size, info.Bits, info.ChanDir = reflectTypeLayoutValues(m.reflectRuntimeTypeLayoutSeen(m.runtimeType(decl.Underlying), map[string]struct{}{}))
 	if len(info.Fields) == 0 && info.Kind == "struct" {
 		info.Fields = m.canonicalStructFieldInfo(declType)
 	}
@@ -151,7 +151,7 @@ func (m *moduleInstance) typeFieldInfo(fields []types.Field) []TypeFieldInfo {
 	out := make([]TypeFieldInfo, 0, len(fields))
 	offset := uint64(0)
 	for _, field := range fields {
-		layout := m.reflectRuntimeTypeLayoutSeen(vmType{Ref: field.Type, Table: &m.executable.Artifact.TypeTable}, map[string]struct{}{})
+		layout := m.reflectRuntimeTypeLayoutSeen(m.runtimeType(field.Type), map[string]struct{}{})
 		if layout.align < 1 {
 			layout.align = 1
 		}
@@ -163,7 +163,7 @@ func (m *moduleInstance) typeFieldInfo(fields []types.Field) []TypeFieldInfo {
 		out = append(out, TypeFieldInfo{
 			Name:        strings.TrimSpace(field.Name),
 			PkgPath:     packagePathForField(m.modulePath(), field.Name),
-			RuntimeType: m.resolvedRuntimeType(vmType{Ref: field.Type, Table: &m.executable.Artifact.TypeTable}),
+			RuntimeType: m.resolvedRuntimeType(m.runtimeType(field.Type)),
 			Variadic:    variadic,
 			Tag:         field.Tag,
 			Embedded:    field.Embedded,
@@ -295,27 +295,27 @@ func canonicalTypeKind(typ string) string {
 	}
 	node, hasNode := runtimeType.Node()
 	switch {
-	case runtimeType.Ref.Kind == types.Struct || (hasNode && node.Kind == types.Struct):
+	case runtimeType.ref().Kind == types.Struct || (hasNode && node.Kind == types.Struct):
 		return "struct"
-	case runtimeType.Ref.Kind == types.Interface || (hasNode && node.Kind == types.Interface):
+	case runtimeType.ref().Kind == types.Interface || (hasNode && node.Kind == types.Interface):
 		return "interface"
-	case runtimeType.Ref.Kind == types.Slice || (hasNode && node.Kind == types.Slice):
+	case runtimeType.ref().Kind == types.Slice || (hasNode && node.Kind == types.Slice):
 		return "slice"
-	case runtimeType.Ref.Kind == types.Array || (hasNode && node.Kind == types.Array):
+	case runtimeType.ref().Kind == types.Array || (hasNode && node.Kind == types.Array):
 		return "array"
-	case runtimeType.Ref.Kind == types.Map || (hasNode && node.Kind == types.Map):
+	case runtimeType.ref().Kind == types.Map || (hasNode && node.Kind == types.Map):
 		return "map"
-	case runtimeType.Ref.Kind == types.Pointer || (hasNode && node.Kind == types.Pointer):
+	case runtimeType.ref().Kind == types.Pointer || (hasNode && node.Kind == types.Pointer):
 		return "pointer"
-	case runtimeType.Ref.Kind == types.Function || (hasNode && node.Kind == types.Function):
+	case runtimeType.ref().Kind == types.Function || (hasNode && node.Kind == types.Function):
 		return "function"
 	case hasNode && node.Kind == types.Waitable && node.Direction == types.ChannelReceive:
 		return "recv_chan"
 	case hasNode && node.Kind == types.Waitable && node.Direction == types.ChannelSend:
 		return "send_chan"
-	case runtimeType.Ref.Kind == types.Waitable || (hasNode && node.Kind == types.Waitable && node.Direction == types.ChannelBoth):
+	case runtimeType.ref().Kind == types.Waitable || (hasNode && node.Kind == types.Waitable && node.Direction == types.ChannelBoth):
 		return "chan"
-	case runtimeType.Ref.Kind == types.Void || runtimeType.Ref.Kind == types.Any || runtimeType.Ref.Kind == types.Primitive:
+	case runtimeType.ref().Kind == types.Void || runtimeType.ref().Kind == types.Any || runtimeType.ref().Kind == types.Primitive:
 		return "primitive"
 	default:
 		return "named"
@@ -327,7 +327,7 @@ func isPrimitiveTypeName(name string) bool {
 	case "Void", "Any":
 		return true
 	default:
-		return runtimeTypeFromText(strings.TrimSpace(name)).Ref.Kind == types.Primitive
+		return runtimeTypeFromText(strings.TrimSpace(name)).ref().Kind == types.Primitive
 	}
 }
 

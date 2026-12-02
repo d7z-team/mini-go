@@ -21,33 +21,33 @@ func typeDispatchIdentityOf(typ vmType) (typeDispatchIdentity, bool) {
 	if !typ.Valid() {
 		return typeDispatchIdentity{}, true
 	}
-	if typ.Table != nil {
-		typ = runtimeTypeWithTable(types.NewRelations(typ.Table).ResolveAlias(typ.Ref), typ.Table)
+	if typ.table() != nil {
+		typ = runtimeTypeWithTable(types.NewRelations(typ.table()).ResolveAlias(typ.ref()), typ.table())
 	}
 	key := typeDispatchIdentity{}
-	if typ.Ref.Kind == types.Pointer {
+	if typ.ref().Kind == types.Pointer {
 		elem, ok := typ.PointerElem()
 		if !ok {
 			return key, false
 		}
 		typ, key.pointer = elem, true
-		if typ.Table != nil {
-			typ = runtimeTypeWithTable(types.NewRelations(typ.Table).ResolveAlias(typ.Ref), typ.Table)
+		if typ.table() != nil {
+			typ = runtimeTypeWithTable(types.NewRelations(typ.table()).ResolveAlias(typ.ref()), typ.table())
 		}
 	}
-	switch typ.Ref.Kind {
+	switch typ.ref().Kind {
 	case types.Primitive:
-		if typ.Ref.Primitive < types.PrimitiveBool || typ.Ref.Primitive > types.PrimitiveComplex128 {
+		if typ.ref().Primitive < types.PrimitiveBool || typ.ref().Primitive > types.PrimitiveComplex128 {
 			return key, false
 		}
-		key.ref = types.Builtin(typ.Ref.Primitive)
+		key.ref = types.Builtin(typ.ref().Primitive)
 	case types.Named:
 		if !key.pointer {
 			if _, isInterface := typ.InterfaceInfo(); isInterface || typ.ShapeKind() == types.Function {
 				return key, false
 			}
 		}
-		key.ref = types.TypeRef{Kind: types.Named, Named: typ.Ref.Named}
+		key.ref = types.TypeRef{Kind: types.Named, Named: typ.ref().Named}
 	default:
 		return key, false
 	}

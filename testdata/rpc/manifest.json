@@ -56,25 +56,25 @@
       "oracle": "MRPC catalog and generator"
     },
     "images/call.json.gz": {
-      "sha256": "b2322ed93001a11d13ca61d2eefef02f4bfcdb83cce9030fc18a9eaad25fc57c",
+      "sha256": "16cf005ead999a5bc74353838d8a8117e8e7eeaf9375085add3e92bfaecce052",
       "kind": "image",
       "source": "source/call",
       "oracle": "independent Go and Rust execution",
-      "compiler_id": "2c988dfb2b82b283f1de0fc03bd79d63b1a96283f870dd07e54db0a925d571f0"
+      "compiler_id": "4eb06b5d8bec16b9ae61771ae0abe488eb067f89e7e8427b0dc3c983b1886199"
     },
     "images/provider-patch.json.gz": {
-      "sha256": "d62c843c392e492ef6898c07dd478dade7a92ac1adf5e1b63aa9cd600d5a92b1",
+      "sha256": "dda3cd95f47d91b67dc5384b35fe0e3f2e4237d9863bad8f87872313287aad1c",
       "kind": "image",
       "source": "source/provider",
       "oracle": "unoptimized revision with the same RPC contract",
-      "compiler_id": "2c988dfb2b82b283f1de0fc03bd79d63b1a96283f870dd07e54db0a925d571f0"
+      "compiler_id": "4eb06b5d8bec16b9ae61771ae0abe488eb067f89e7e8427b0dc3c983b1886199"
     },
     "images/provider.json.gz": {
-      "sha256": "3c877aa3100e9a3e2014fabcd1eada3fdc315ef4182072002fa34d0068f70aa2",
+      "sha256": "2d9ac06e9bb43fe1dbf8187014c31ecd8a6946b7ebec28425cf2af8aa68bd0a0",
       "kind": "image",
       "source": "source/provider",
       "oracle": "independent Go and Rust execution",
-      "compiler_id": "2c988dfb2b82b283f1de0fc03bd79d63b1a96283f870dd07e54db0a925d571f0"
+      "compiler_id": "4eb06b5d8bec16b9ae61771ae0abe488eb067f89e7e8427b0dc3c983b1886199"
     },
     "package.json": {
       "sha256": "609158e6c5fbc237939fa3ddf7faab80ab690bdc0c8d584414a885130103c4e8",

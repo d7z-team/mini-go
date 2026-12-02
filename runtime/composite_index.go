@@ -126,7 +126,7 @@ func indexValue(module *moduleInstance, object, index vmValue) (vmValue, error) 
 // Converted containers retain their backing storage but expose the element type
 // declared by the view, including anonymous structs with different field tags.
 func (m *moduleInstance) projectElementValue(value vmValue, container vmType) (vmValue, error) {
-	if value.Type.Ref.Kind == types.Primitive || value.Type.Ref.Kind == types.Any {
+	if value.Type.ref().Kind == types.Primitive || value.Type.ref().Kind == types.Any {
 		return value, nil
 	}
 	target := m.sequenceElementType(container)
@@ -244,7 +244,7 @@ func sliceValue(module *moduleInstance, object, start, end, maxValue vmValue) (v
 	if lo < 0 || hi < lo {
 		return vmValue{}, newGuestPanic(fmt.Errorf("invalid slice bounds [%d:%d]", lo, hi))
 	}
-	full := maxValue.Type.Valid() && maxValue.Type.Ref.Kind != types.Void
+	full := maxValue.Type.Valid() && maxValue.Type.ref().Kind != types.Void
 	maxIndex := hi
 	if full {
 		maxIndex, err = asInt64(maxValue)

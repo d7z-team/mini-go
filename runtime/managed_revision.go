@@ -120,9 +120,9 @@ func (vm *vm) reclaimManagedLayouts(epoch uint64) uint64 {
 				}
 				frame := active.frame
 				for bank := range 2 {
-					layouts, offsets, initialized, raw := frame.inlineLayouts, frame.inlineOffsets, frame.inlineInitialized, frame.inlineStorage
+					layouts, offsets, initialized, raw := frame.inlineLayouts, frame.inlineOffsets, frame.inlineInitialized, frame.payloadStorage
 					if bank == 1 {
-						layouts, offsets, initialized, raw = frame.tempLayouts, frame.tempOffsets, frame.tempInitialized, frame.tempStorage
+						layouts, offsets, initialized, raw = frame.tempLayouts, frame.tempOffsets, frame.tempInitialized, frame.payloadStorage
 					}
 					for index, layout := range layouts {
 						if index >= len(initialized) || !initialized[index] {

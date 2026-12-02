@@ -40,20 +40,13 @@ enum ScalarClass {
     Complex,
 }
 
-/// Columnar storage for scalar frame slots. Each logical slot has a stable
-/// class and column offset prepared at frame activation; the tagged enum is
-/// materialized only at the opcode boundary. The columns are retained by the
-/// frame pool and only their initialization bitmap is reset between calls.
+/// Prepared scalar slots use one word bank. Complex values occupy two words.
 #[derive(Clone, Debug, Default)]
 pub(super) struct ScalarBanks {
-    classes: Vec<Option<(ScalarClass, usize)>>,
+    classes: Vec<Option<ScalarClass>>,
+    offsets: Vec<usize>,
     initialized: Vec<bool>,
-    bools: Vec<bool>,
-    integers: Vec<i64>,
-    unsigned: Vec<u64>,
-    floats: Vec<f64>,
-    complex_real: Vec<f64>,
-    complex_imag: Vec<f64>,
+    words: Vec<u64>,
 }
 
 impl ScalarBanks {
@@ -90,78 +83,45 @@ impl ScalarBanks {
     }
 
     pub(super) fn for_types(types: &[TypeIdentity]) -> Self {
-        let mut classes = Vec::with_capacity(types.len());
-        let mut bools = 0;
-        let mut integers = 0;
-        let mut unsigned = 0;
-        let mut floats = 0;
-        let mut complex = 0;
-        for typ in types {
-            let class = match Self::class_for_type(typ) {
-                Some(ScalarClass::Bool) => {
-                    let slot = bools;
-                    bools += 1;
-                    Some((ScalarClass::Bool, slot))
-                }
-                Some(ScalarClass::Integer) => {
-                    let slot = integers;
-                    integers += 1;
-                    Some((ScalarClass::Integer, slot))
-                }
-                Some(ScalarClass::Unsigned) => {
-                    let slot = unsigned;
-                    unsigned += 1;
-                    Some((ScalarClass::Unsigned, slot))
-                }
-                Some(ScalarClass::Float) => {
-                    let slot = floats;
-                    floats += 1;
-                    Some((ScalarClass::Float, slot))
-                }
-                Some(ScalarClass::Complex) => {
-                    let slot = complex;
-                    complex += 1;
-                    Some((ScalarClass::Complex, slot))
-                }
-                None => None,
-            };
-            classes.push(class);
-        }
+        let classes = types.iter().map(Self::class_for_type).collect::<Vec<_>>();
+        let mut words = 0;
+        let offsets = classes
+            .iter()
+            .map(|class| {
+                let at = words;
+                words += match class {
+                    Some(ScalarClass::Complex) => 2,
+                    Some(_) => 1,
+                    None => 0,
+                };
+                at
+            })
+            .collect();
         Self {
-            initialized: vec![false; types.len()],
             classes,
-            bools: vec![false; bools],
-            integers: vec![0; integers],
-            unsigned: vec![0; unsigned],
-            floats: vec![0.; floats],
-            complex_real: vec![0.; complex],
-            complex_imag: vec![0.; complex],
+            offsets,
+            initialized: vec![false; types.len()],
+            words: vec![0; words],
         }
     }
 
-    /// Prepare the bank for another activation of the same prepared
-    /// function.  The column layout is stable for a pooled frame, so only
-    /// initialization state needs to be reset on the hot path.  A changed
-    /// function layout (which can happen after a patch) rebuilds the columns
-    /// before the frame becomes visible.
     pub(super) fn prepare(&mut self, types: &[TypeIdentity]) {
-        let same_layout = self.classes.len() == types.len()
-            && self.classes.iter().zip(types).all(|(class, typ)| {
-                let expected = Self::class_for_type(typ);
-                class.as_ref().map(|(actual, _)| *actual) == expected
-                    || class.is_none() && expected.is_none()
-            });
-        if !same_layout {
+        if self.classes.len() != types.len()
+            || !self
+                .classes
+                .iter()
+                .zip(types)
+                .all(|(class, typ)| *class == Self::class_for_type(typ))
+        {
             *self = Self::for_types(types);
-            return;
+        } else {
+            self.initialized.fill(false);
         }
-        self.initialized.fill(false);
     }
 
     pub(super) fn is_uninitialized(&self, index: usize) -> bool {
         !self.initialized[index]
     }
-
     pub(super) fn clear(&mut self, index: usize) {
         self.initialized[index] = false;
     }
@@ -170,18 +130,17 @@ impl ScalarBanks {
         if !self.initialized[index] {
             return InlineScalar::Uninitialized;
         }
-        let Some((class, slot)) = self.classes[index] else {
-            return InlineScalar::Uninitialized;
-        };
-        match class {
-            ScalarClass::Bool => InlineScalar::Bool(self.bools[slot]),
-            ScalarClass::Integer => InlineScalar::Integer(self.integers[slot]),
-            ScalarClass::Unsigned => InlineScalar::Unsigned(self.unsigned[slot]),
-            ScalarClass::Float => InlineScalar::Float(self.floats[slot]),
-            ScalarClass::Complex => InlineScalar::Complex {
-                real: self.complex_real[slot],
-                imag: self.complex_imag[slot],
+        let at = self.offsets[index];
+        match self.classes[index] {
+            Some(ScalarClass::Bool) => InlineScalar::Bool(self.words[at] != 0),
+            Some(ScalarClass::Integer) => InlineScalar::Integer(self.words[at] as i64),
+            Some(ScalarClass::Unsigned) => InlineScalar::Unsigned(self.words[at]),
+            Some(ScalarClass::Float) => InlineScalar::Float(f64::from_bits(self.words[at])),
+            Some(ScalarClass::Complex) => InlineScalar::Complex {
+                real: f64::from_bits(self.words[at]),
+                imag: f64::from_bits(self.words[at + 1]),
             },
+            None => InlineScalar::Uninitialized,
         }
     }
 
@@ -197,21 +156,15 @@ impl ScalarBanks {
             self.clear(index);
             return Ok(());
         }
-        let Some((class, slot)) = self.classes[index] else {
-            return Err(RuntimeError::new(
-                "invalid_local",
-                "frame",
-                "local is not an inline scalar",
-            ));
-        };
-        match (class, scalar) {
-            (ScalarClass::Bool, InlineScalar::Bool(value)) => self.bools[slot] = value,
-            (ScalarClass::Integer, InlineScalar::Integer(value)) => self.integers[slot] = value,
-            (ScalarClass::Unsigned, InlineScalar::Unsigned(value)) => self.unsigned[slot] = value,
-            (ScalarClass::Float, InlineScalar::Float(value)) => self.floats[slot] = value,
-            (ScalarClass::Complex, InlineScalar::Complex { real, imag }) => {
-                self.complex_real[slot] = real;
-                self.complex_imag[slot] = imag;
+        let at = self.offsets[index];
+        match (self.classes[index], scalar) {
+            (Some(ScalarClass::Bool), InlineScalar::Bool(v)) => self.words[at] = u64::from(v),
+            (Some(ScalarClass::Integer), InlineScalar::Integer(v)) => self.words[at] = v as u64,
+            (Some(ScalarClass::Unsigned), InlineScalar::Unsigned(v)) => self.words[at] = v,
+            (Some(ScalarClass::Float), InlineScalar::Float(v)) => self.words[at] = v.to_bits(),
+            (Some(ScalarClass::Complex), InlineScalar::Complex { real, imag }) => {
+                self.words[at] = real.to_bits();
+                self.words[at + 1] = imag.to_bits();
             }
             _ => {
                 return Err(RuntimeError::new(
@@ -225,24 +178,16 @@ impl ScalarBanks {
         Ok(())
     }
 
-    /// Copy a prepared scalar lane without materializing a `Value`. The
-    /// caller has already checked the exact TypeIdentity; matching the
-    /// prepared scalar class here keeps this primitive safe for pooled banks
-    /// and makes a mismatched destination a no-op.
     pub(super) fn copy_slot_from(
         &mut self,
         destination: usize,
         source: &Self,
         source_index: usize,
     ) -> bool {
-        let Some(Some((destination_class, destination_slot))) = self.classes.get(destination)
-        else {
+        let Some(Some(class)) = self.classes.get(destination) else {
             return false;
         };
-        let Some(Some((source_class, source_slot))) = source.classes.get(source_index) else {
-            return false;
-        };
-        if destination_class != source_class
+        if source.classes.get(source_index) != Some(&Some(*class))
             || !source
                 .initialized
                 .get(source_index)
@@ -251,32 +196,19 @@ impl ScalarBanks {
         {
             return false;
         }
-        match destination_class {
-            ScalarClass::Bool => self.bools[*destination_slot] = source.bools[*source_slot],
-            ScalarClass::Integer => {
-                self.integers[*destination_slot] = source.integers[*source_slot]
-            }
-            ScalarClass::Unsigned => {
-                self.unsigned[*destination_slot] = source.unsigned[*source_slot]
-            }
-            ScalarClass::Float => self.floats[*destination_slot] = source.floats[*source_slot],
-            ScalarClass::Complex => {
-                self.complex_real[*destination_slot] = source.complex_real[*source_slot];
-                self.complex_imag[*destination_slot] = source.complex_imag[*source_slot];
-            }
-        }
+        let count = if *class == ScalarClass::Complex { 2 } else { 1 };
+        let at = self.offsets[destination];
+        let from = source.offsets[source_index];
+        self.words[at..at + count].copy_from_slice(&source.words[from..from + count]);
         self.initialized[destination] = true;
         true
     }
 
     pub(super) fn bytes(&self) -> usize {
-        self.classes.len()
+        self.classes.len() * size_of::<Option<ScalarClass>>()
+            + self.offsets.len() * size_of::<usize>()
             + self.initialized.len()
-            + self.bools.len()
-            + self.integers.len() * size_of::<i64>()
-            + self.unsigned.len() * size_of::<u64>()
-            + self.floats.len() * size_of::<f64>()
-            + (self.complex_real.len() + self.complex_imag.len()) * size_of::<f64>()
+            + self.words.len() * size_of::<u64>()
     }
 }
 
@@ -364,17 +296,17 @@ impl PreparedStringDescriptor {
         }))
     }
 
-    pub(super) fn read(
+    pub(super) fn read_into<'a>(
         self,
         heap: &Heap,
         index: usize,
-        width: usize,
-    ) -> Result<Option<Vec<u8>>, RuntimeError> {
+        destination: &'a mut [u8],
+    ) -> Result<Option<&'a [u8]>, RuntimeError> {
         let length = self.length as usize;
         if index >= length {
             return Ok(None);
         }
-        let width = width.min(length - index);
+        let width = destination.len().min(length - index);
         if !self.root.valid() {
             return Ok(None);
         }
@@ -386,14 +318,8 @@ impl PreparedStringDescriptor {
             .ok_or_else(|| {
                 RuntimeError::new("invalid_value", "string", "string offset overflows")
             })?;
-        heap.read_storage(
-            self.root,
-            offset,
-            u32::try_from(width).map_err(|_| {
-                RuntimeError::new("invalid_value", "string", "string read width overflows")
-            })?,
-        )
-        .map(Some)
+        heap.read_storage_into(self.root, offset, &mut destination[..width])?;
+        Ok(Some(&destination[..width]))
     }
 }
 
@@ -3423,15 +3349,15 @@ mod pool_tests {
     }
 
     #[test]
-    fn scalar_frame_bank_accepts_uninitialized_and_rebuilds_type_columns() {
+    fn scalar_frame_bank_accepts_uninitialized_and_rebuilds_typed_layout() {
         let int = TypeIdentity::Primitive(crate::contract_generated::PrimitiveInt);
         let boolean = TypeIdentity::Primitive(crate::contract_generated::PrimitiveBool);
         let mut bank = ScalarBanks::for_types(std::slice::from_ref(&int));
         bank.set(0, &Value::int(7)).unwrap();
-        let integers = bank.integers.as_ptr();
+        let words = bank.words.as_ptr();
         bank.prepare(std::slice::from_ref(&int));
         assert!(bank.is_uninitialized(0));
-        assert_eq!(bank.integers.as_ptr(), integers);
+        assert_eq!(bank.words.as_ptr(), words);
         bank.set(
             0,
             &Value {
@@ -3632,12 +3558,24 @@ mod pool_tests {
         .unwrap();
         let descriptor = bank.string_descriptor(0, &typ, &types).unwrap().unwrap();
         assert_eq!(descriptor.length, 10);
-        assert_eq!(descriptor.read(&heap, 0, 1).unwrap().unwrap(), b"p");
+        let mut bytes = [0; 4];
         assert_eq!(
-            descriptor.read(&heap, 6, 4).unwrap().unwrap(),
+            descriptor
+                .read_into(&heap, 0, &mut bytes[..1])
+                .unwrap()
+                .unwrap(),
+            b"p"
+        );
+        assert_eq!(
+            descriptor.read_into(&heap, 6, &mut bytes).unwrap().unwrap(),
             b"\xF0\x9F\x8C\x8D"
         );
-        assert!(descriptor.read(&heap, 10, 1).unwrap().is_none());
+        assert!(
+            descriptor
+                .read_into(&heap, 10, &mut bytes)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

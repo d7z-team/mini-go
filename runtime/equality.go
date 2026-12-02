@@ -92,14 +92,14 @@ func (m *moduleInstance) equalValuesSeen(left, right vmValue, depth int) (bool, 
 }
 
 func (m *moduleInstance) equalConcreteValues(left, right vmValue, depth int) (bool, error) {
-	if left.Type.Ref.Kind == types.Primitive && right.Type.Ref.Kind == types.Primitive {
+	if left.Type.ref().Kind == types.Primitive && right.Type.ref().Kind == types.Primitive {
 		if isNumericValue(left) && isNumericValue(right) {
 			return equalNumericValues(left, right)
 		}
 		if !left.Type.Equal(right.Type) {
 			return false, fmt.Errorf("cannot compare %s and %s", left.Type, right.Type)
 		}
-		switch left.Type.Ref.Primitive {
+		switch left.Type.ref().Primitive {
 		case types.PrimitiveBool:
 			l, lok := left.boolValue()
 			r, rok := right.boolValue()
@@ -184,7 +184,7 @@ func (m *moduleInstance) equalConcreteValues(left, right vmValue, depth int) (bo
 		}
 		return true, nil
 	}
-	if left.Type.Ref.Named == reflectRuntimeTypeIdentity {
+	if left.Type.ref().Named == reflectRuntimeTypeIdentity {
 		l, err := reflectTypeKeyFromValue(left)
 		if err != nil {
 			return false, err
@@ -222,14 +222,14 @@ func (m *moduleInstance) equalConcreteValues(left, right vmValue, depth int) (bo
 }
 
 func (m *moduleInstance) unwrapComparableDynamicValue(value vmValue) (vmValue, bool, error) {
-	if value.Type.Ref.Kind == types.Any || m.isInterfaceType(value.Type) {
+	if value.Type.ref().Kind == types.Any || m.isInterfaceType(value.Type) {
 		return m.unwrapDynamicInterfaceValue(value, "Any")
 	}
 	return value, true, nil
 }
 
 func (m *moduleInstance) isDynamicComparableWrapper(value vmValue) bool {
-	return value.Type.Ref.Kind == types.Any || m.isInterfaceType(value.Type)
+	return value.Type.ref().Kind == types.Any || m.isInterfaceType(value.Type)
 }
 
 func (m *moduleInstance) requireComparableOperandTypes(left, right any) error {
@@ -244,7 +244,7 @@ func (m *moduleInstance) requireComparableOperandTypes(left, right any) error {
 	if m.predeclaredNumericComparable(leftType) && m.predeclaredNumericComparable(rightType) {
 		return nil
 	}
-	if m.isInterfaceType(leftType) || m.isInterfaceType(rightType) || leftType.Ref.Kind == types.Any || rightType.Ref.Kind == types.Any {
+	if m.isInterfaceType(leftType) || m.isInterfaceType(rightType) || leftType.ref().Kind == types.Any || rightType.ref().Kind == types.Any {
 		return nil
 	}
 	return fmt.Errorf("cannot compare %s and %s", leftType, rightType)
@@ -252,7 +252,7 @@ func (m *moduleInstance) requireComparableOperandTypes(left, right any) error {
 
 func (m *moduleInstance) predeclaredNumericComparable(typ any) bool {
 	runtimeType := m.resolvedRuntimeType(typ)
-	if !runtimeType.Valid() || runtimeType.Ref.Kind == types.Named {
+	if !runtimeType.Valid() || runtimeType.ref().Kind == types.Named {
 		return false
 	}
 	_, ok := runtimeType.NumericInfo()
@@ -270,7 +270,7 @@ func (m *moduleInstance) isComparableRuntimeType(typ any, seen map[string]struct
 	}
 	seen[identity] = struct{}{}
 	defer delete(seen, identity)
-	if m.isInterfaceType(runtimeType) || runtimeType.Ref.Kind == types.Any {
+	if m.isInterfaceType(runtimeType) || runtimeType.ref().Kind == types.Any {
 		return true, nil
 	}
 	runtimeType = m.resolvedRuntimeType(m.underlyingRuntimeType(runtimeType))

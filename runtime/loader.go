@@ -3,6 +3,7 @@ package runtime
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/d7z-team/mini-go/compiler/types"
@@ -20,6 +21,7 @@ type executable struct {
 	Constants       map[string]int
 	Globals         map[string]int
 	StorageTypeKeys []string
+	runtimeTypes    map[types.TypeRef]vmType
 }
 
 func (e *executable) hasType(name string) bool {
@@ -50,14 +52,13 @@ type loader struct {
 }
 
 type loadedFunction struct {
+	Storage      *frameStoragePlan
 	Decl         ir.Function
 	Instructions []preparedInstruction
-	Blocks       []ir.BasicBlock
-	BlockAtPC    []uint32
-	// FastRunEnd maps an executable PC to the exclusive end of its contiguous
+	// PrivateRunEnd maps an executable PC to the exclusive end of its contiguous
 	// loader-proven scalar run inside the same basic block. Zero means that the
 	// ordinary owner-aware path must execute the instruction.
-	FastRunEnd       []uint32
+	PrivateRunEnd    []uint32
 	LocalIndexes     map[string]int
 	UpvalueIndexes   map[string]int
 	ResultTypes      []vmType
@@ -73,11 +74,8 @@ type loadedFunction struct {
 	FrameValueBytes int64
 	// These facts classify storage only. Liveness remains a property of the
 	// current instruction and frame state.
-	LocalReferences []bool
-	SlotReferences  []bool
-	ReferenceCells  []bool
-	ReferenceMaps   [][]uint64
-	ReferenceAtPC   []uint32
+	ReferenceCells []bool
+	ReferenceMaps  [][]uint64
 }
 
 func newLoader() *loader {
@@ -113,23 +111,33 @@ func (l *loader) loadValidated(artifact ir.Artifact) (*executable, error) {
 	// Every reference here belongs to the same artifact table. Reuse its
 	// immutable plan across functions; the lookup itself ends with loading.
 	layouts := make(map[types.TypeRef]preparedValueLayout)
+	runtimeTypes := make(map[types.TypeRef]vmType)
+	prepareType := func(ref types.TypeRef) vmType {
+		if typ, ok := runtimeTypes[ref]; ok {
+			return typ
+		}
+		typ := runtimeTypeWithTable(ref, &artifact.TypeTable)
+		typ = typ.withDisplay(types.FormatWithTable(&artifact.TypeTable, ref), typ.isStandalone())
+		runtimeTypes[ref] = typ
+		return typ
+	}
 	prepareTypeLayout := func(typ vmType) preparedValueLayout {
-		if layout, ok := layouts[typ.Ref]; ok {
+		if layout, ok := layouts[typ.ref()]; ok {
 			return layout
 		}
 		layout, _ := buildPreparedValueLayout(typ, map[string]bool{}, nil)
-		layouts[typ.Ref] = layout
+		layouts[typ.ref()] = layout
 		return layout
 	}
 	for _, fn := range artifact.Functions {
-		operations, err := fn.Operations()
+		flow, err := ir.AnalyzeControlFlow(fn.Code)
 		if err != nil {
 			return nil, fmt.Errorf("function %s: %w", fn.ID, err)
 		}
+		operations := flow.Operations
 		resultTypes := make([]vmType, len(fn.Signature.Results))
 		for i, result := range fn.Signature.Results {
-			resultTypes[i] = runtimeTypeWithTable(result, &artifact.TypeTable)
-			resultTypes[i].text = types.FormatWithTable(&artifact.TypeTable, result)
+			resultTypes[i] = prepareType(result)
 		}
 		localIndexes := make(map[string]int, len(fn.Locals))
 		localTypes := make([]vmType, len(fn.Locals))
@@ -139,8 +147,7 @@ func (l *loader) loadValidated(artifact ir.Artifact) (*executable, error) {
 		localLayouts := make([]preparedValueLayout, len(fn.Locals))
 		for i, local := range fn.Locals {
 			localIndexes[local.ID] = i
-			localTypes[i] = runtimeTypeWithTable(local.Type, &artifact.TypeTable)
-			localTypes[i].text = types.FormatWithTable(&artifact.TypeTable, local.Type)
+			localTypes[i] = prepareType(local.Type)
 			localLayouts[i] = prepareTypeLayout(localTypes[i])
 			localReferences[i] = runtimeTypeMayOwnStorage(localTypes[i])
 			if signature, ok := artifact.TypeTable.IsFunction(local.Type); ok {
@@ -158,29 +165,31 @@ func (l *loader) loadValidated(artifact ir.Artifact) (*executable, error) {
 		temporaryTypes := make([]vmType, len(fn.Code.Types))
 		temporaryLayouts := make([]preparedValueLayout, len(fn.Code.Types))
 		for index, ref := range fn.Code.Types {
-			temporaryTypes[index] = runtimeTypeWithTable(ref, &artifact.TypeTable)
-			temporaryTypes[index].text = types.FormatWithTable(&artifact.TypeTable, ref)
+			temporaryTypes[index] = prepareType(ref)
 			temporaryLayouts[index] = prepareTypeLayout(temporaryTypes[index])
 		}
-		labels, _, err := instructionLayout(fn)
-		if err != nil {
-			return nil, fmt.Errorf("function %s: %w", fn.ID, err)
+		labels := make(map[string]int, len(flow.Labels))
+		for name, wirePC := range flow.Labels {
+			labels[name] = flow.WireToExecutable[wirePC]
 		}
 		instructions := make([]preparedInstruction, 0, len(operations)-len(labels))
+		cold := make([]preparedInstructionData, len(operations)-len(labels))
 		for i, inst := range operations {
 			if inst.Op == ir.OpLabel {
 				continue
 			}
-			prepared, err := prepareInstruction(inst)
+			prepared, err := prepareInstruction(inst, &cold[len(instructions)])
 			if err != nil {
 				return nil, fmt.Errorf("function %s instruction %d: %w", fn.ID, i, err)
 			}
-			prepared.bindTypes(&artifact.TypeTable, artifact.Module.Path)
-			prepared.mode = fn.Code.Instructions[i].Mode
+			prepared.bindTypes(&artifact.TypeTable, artifact.Module.Path, prepareType)
 			prepared.logicalCost = fn.Code.Instructions[i].LogicalCost()
 			prepared.operands = &fn.Code.Operands[fn.Code.Instructions[i].Operands]
-			if prepared.op == preparedUnary || prepared.op == preparedBinary {
+			if prepared.operands != nil {
 				for index, input := range prepared.operands.Inputs {
+					if index >= len(prepared.inputKinds) {
+						break
+					}
 					var typ types.TypeRef
 					switch input.Kind {
 					case ir.OperandConstant:
@@ -190,12 +199,48 @@ func (l *loader) loadValidated(artifact ir.Artifact) (*executable, error) {
 					default:
 						typ = fn.Code.Types[input.Index]
 					}
-					if primitive, ok := types.View(&artifact.TypeTable, typ).Primitive(); ok && primitive >= types.PrimitiveInt && primitive <= types.PrimitiveComplex128 {
-						prepared.numericInputs[index] = primitive
+					prepared.inputKinds[index], _ = types.View(&artifact.TypeTable, typ).Primitive()
+					if index == 0 {
+						length, _, _ := types.View(&artifact.TypeTable, typ).Array()
+						prepared.arrayLength = uint64(length)
+						if prepared.op == preparedLoadField || prepared.op == preparedGetPath {
+							layout := prepareTypeLayout(prepareType(typ))
+							if prepared.op == preparedLoadField && layout.StructPlan != nil {
+								fields, _ := types.View(&artifact.TypeTable, typ).StructFields()
+								for fieldIndex, field := range fields {
+									if field.Name == prepared.field.Field && fieldIndex < len(layout.StructPlan.fields) {
+										member := &layout.StructPlan.fields[fieldIndex]
+										prepared.fieldOffset = member.offset
+										prepared.fieldLayout = &member.layout
+										break
+									}
+								}
+							} else if prepared.op == preparedGetPath {
+								for stepIndex, step := range prepared.path {
+									if step.indirect || layout.StructPlan == nil || step.index >= len(layout.StructPlan.fields) {
+										break
+									}
+									member := &layout.StructPlan.fields[step.index]
+									prepared.fieldOffset += member.offset
+									layout = member.layout
+									if stepIndex == len(prepared.path)-1 {
+										prepared.fieldLayout = &member.layout
+									}
+								}
+							}
+						}
 					}
 					if index == 0 && prepared.op == preparedBinary {
-						prepared.runtimeType = runtimeTypeWithTable(typ, &artifact.TypeTable)
+						prepared.runtimeType = prepareType(typ)
 					}
+				}
+			}
+			if len(prepared.operands.Outputs) > 0 {
+				dst := prepared.operands.Outputs[0]
+				if dst&ir.LocalOutput != 0 {
+					prepared.outputKind = localLayouts[dst&^ir.LocalOutput].Primitive
+				} else {
+					prepared.outputKind = temporaryLayouts[dst].Primitive
 				}
 			}
 			if prepared.constant != nil {
@@ -219,7 +264,7 @@ func (l *loader) loadValidated(artifact ir.Artifact) (*executable, error) {
 					dispatch.fallbackLocal = localIndexes[payload.DefaultLocal]
 				}
 				for _, match := range payload.Cases {
-					entry := preparedTypeCase{typ: runtimeTypeWithTable(match.Type, &artifact.TypeTable), target: labels[match.Label], binding: -1, original: match.Original}
+					entry := preparedTypeCase{typ: prepareType(match.Type), target: labels[match.Label], binding: -1, original: match.Original}
 					if match.Binding != "" {
 						entry.binding = localIndexes[match.Binding]
 					}
@@ -258,7 +303,6 @@ func (l *loader) loadValidated(artifact ir.Artifact) (*executable, error) {
 		loaded := loadedFunction{
 			Decl:             fn,
 			Instructions:     instructions,
-			Blocks:           append([]ir.BasicBlock(nil), fn.Code.Blocks...),
 			LocalIndexes:     localIndexes,
 			UpvalueIndexes:   upvalueIndexes,
 			ResultTypes:      resultTypes,
@@ -269,35 +313,40 @@ func (l *loader) loadValidated(artifact ir.Artifact) (*executable, error) {
 			LocalEscapes:     localEscapes,
 			TemporaryTypes:   temporaryTypes,
 			TemporaryLayouts: temporaryLayouts,
-			LocalReferences:  localReferences,
-			SlotReferences:   runtimeTypeReferenceMask(fn.Code.Types, &artifact.TypeTable),
 		}
-		loaded.BlockAtPC = make([]uint32, len(instructions))
-		loaded.FastRunEnd = make([]uint32, len(instructions))
+		loaded.PrivateRunEnd = make([]uint32, len(instructions))
 		for index := range loaded.Instructions {
-			loaded.Instructions[index].fastScalar = loaded.Instructions[index].classifyFastScalar(localTypes, localEscapes)
+			loaded.Instructions[index].private = loaded.Instructions[index].classifyPrivate(localTypes, localEscapes)
 		}
-		for blockIndex, block := range loaded.Blocks {
-			for pc := block.First; pc < block.First+block.Count; pc++ {
-				loaded.BlockAtPC[pc] = uint32(blockIndex)
-			}
+		for _, block := range flow.ExecutableBlocks(fn.Code) {
 			end := block.First + block.Count
 			for start := block.First; start < end; {
-				if !loaded.Instructions[start].fastScalar {
+				if !loaded.Instructions[start].private {
 					start++
 					continue
 				}
 				runEnd := start + 1
-				for runEnd < end && loaded.Instructions[runEnd].fastScalar {
+				for runEnd < end && loaded.Instructions[runEnd].private {
 					runEnd++
 				}
 				for pc := start; pc < runEnd; pc++ {
-					loaded.FastRunEnd[pc] = runEnd
+					loaded.PrivateRunEnd[pc] = runEnd
+					cmp := &loaded.Instructions[pc]
+					if pc+1 < runEnd && cmp.op == preparedBinary && cmp.operator >= operatorEqual && cmp.operator <= operatorGreaterEqual &&
+						cmp.inputKinds[0] >= types.PrimitiveInt && cmp.inputKinds[0] <= types.PrimitiveUintptr && cmp.inputKinds[0] == cmp.inputKinds[1] {
+						branch := &loaded.Instructions[pc+1]
+						dst := cmp.operands.Outputs[0]
+						cmp.compareBranch = branch.op == preparedJumpIf && branch.operands.Inputs[0] == (ir.Operand{Kind: ir.OperandSlot, Index: dst}) &&
+							len(branch.operands.ReleaseBefore) == 0 && slices.Contains(branch.operands.Release, dst)
+					}
 				}
 				start = runEnd
 			}
 		}
 		loaded.FrameValueBytes = preparedFrameLogicalBytes(nil, loaded, 0)
+		if err := prepareFrameStorage(&loaded, nil); err != nil {
+			return nil, fmt.Errorf("function %s storage: %w", fn.ID, err)
+		}
 		storageCells := make([]bool, len(localTypes))
 		for index := range localTypes {
 			if directFrameLocal(localTypes[index]) {
@@ -305,26 +354,15 @@ func (l *loader) loadValidated(artifact ir.Artifact) (*executable, error) {
 			}
 			storageCells[index] = localLayouts[index].Stride == 0 || !inlineFrameLayout(localLayouts[index])
 		}
-		references, err := ir.PrepareFrameReferences(&fn, loaded.LocalReferences, loaded.SlotReferences, storageCells)
+		references, err := ir.PrepareFrameReferences(&fn, localReferences, runtimeTypeReferenceMask(fn.Code.Types, &artifact.TypeTable), storageCells, flow)
 		if err != nil {
 			return nil, fmt.Errorf("function %s reference plan: %w", fn.ID, err)
 		}
-		_, executionPCs, err := instructionLayout(fn)
-		if err != nil {
-			return nil, fmt.Errorf("function %s reference layout: %w", fn.ID, err)
-		}
 		loaded.ReferenceCells = references.Cells
 		loaded.ReferenceMaps = make([][]uint64, len(instructions)+1)
-		loaded.ReferenceAtPC = make([]uint32, len(instructions)+1)
-		for wirePC, execPC := range executionPCs {
-			if execPC < 0 || execPC >= len(loaded.ReferenceAtPC) || wirePC >= len(references.AtPC) {
-				continue
-			}
-			mapID := references.AtPC[wirePC]
-			loaded.ReferenceAtPC[execPC] = mapID
-			if int(mapID) < len(references.Maps) {
-				loaded.ReferenceMaps[execPC] = references.Maps[mapID]
-			}
+		// The end PC retains named results while completion and defers run.
+		for wirePC, execPC := range flow.WireToExecutable {
+			loaded.ReferenceMaps[execPC] = references.Maps[references.AtPC[wirePC]]
 		}
 		functions[fn.ID] = loaded
 		functionIndexes[fn.ID] = len(functionOrder)
@@ -344,9 +382,10 @@ func (l *loader) loadValidated(artifact ir.Artifact) (*executable, error) {
 		Hash:      hash,
 		Types:     typeIndex,
 		Functions: functions, FunctionOrder: functionOrder, FunctionIndexes: functionIndexes,
-		Exports:   exports,
-		Constants: constantIndexes,
-		Globals:   globalIndexes,
+		Exports:      exports,
+		Constants:    constantIndexes,
+		Globals:      globalIndexes,
+		runtimeTypes: runtimeTypes,
 	}
 	// TypeTable indexes belong to its address. Prepare the final copy before
 	// publishing the executable to instances and concurrent tasks.
@@ -378,27 +417,34 @@ func (l *loader) loadValidated(artifact ir.Artifact) (*executable, error) {
 	}
 	for _, fn := range functionOrder {
 		for _, typ := range fn.LocalTypes {
-			addStorageType(typ.Ref)
+			addStorageType(typ.ref())
 		}
 		for _, typ := range fn.TemporaryTypes {
-			addStorageType(typ.Ref)
+			addStorageType(typ.ref())
 		}
 		for _, typ := range fn.ResultTypes {
-			addStorageType(typ.Ref)
+			addStorageType(typ.ref())
 		}
 		for _, upvalue := range fn.Decl.Upvalues {
 			addStorageType(upvalue.Type)
 		}
 		for _, instruction := range fn.Instructions {
-			addStorageType(instruction.runtimeType.Ref)
+			addStorageType(instruction.runtimeType.ref())
 		}
 	}
 	return loaded, nil
 }
 
-func (inst *preparedInstruction) bindTypes(table *types.TypeTable, modulePath string) {
+func (inst *preparedInstruction) bindTypes(table *types.TypeTable, modulePath string, prepared ...func(types.TypeRef) vmType) {
 	if inst == nil || table == nil {
 		return
+	}
+	typeFor := func(ref types.TypeRef) vmType {
+		typ := runtimeTypeWithTable(ref, table)
+		return typ.withDisplay(types.FormatWithTable(table, ref), typ.isStandalone())
+	}
+	if len(prepared) != 0 {
+		typeFor = prepared[0]
 	}
 	var ref types.TypeRef
 	switch {
@@ -418,8 +464,7 @@ func (inst *preparedInstruction) bindTypes(table *types.TypeTable, modulePath st
 		ref = inst.makeWaitable.Type
 	}
 	if ref.Valid() {
-		inst.runtimeType = runtimeTypeWithTable(ref, table)
-		inst.runtimeType.text = types.FormatWithTable(table, ref)
+		inst.runtimeType = typeFor(ref)
 		if inst.op == preparedConvert {
 			inst.conversion = conversionMetadataFor(inst.runtimeType)
 		}
@@ -467,7 +512,7 @@ func (inst *preparedInstruction) bindTypes(table *types.TypeTable, modulePath st
 				}
 			}
 			current = fields[index].Type
-			step.typ = runtimeTypeWithTable(current, table)
+			step.typ = typeFor(current)
 			inst.path = append(inst.path, step)
 		}
 	}
@@ -486,30 +531,4 @@ func (l *loader) loadJSON(data []byte) (*executable, error) {
 		return nil, err
 	}
 	return l.loadValidated(artifact)
-}
-
-func instructionLayout(fn ir.Function) (map[string]int, []int, error) {
-	operations, err := fn.Operations()
-	if err != nil {
-		return nil, nil, err
-	}
-	labels := make(map[string]int)
-	executionPCs := make([]int, len(operations))
-	pc := 0
-	for i, inst := range operations {
-		executionPCs[i] = pc
-		if inst.Op != ir.OpLabel {
-			pc++
-			continue
-		}
-		var payload ir.LabelPayload
-		if err := ir.ReadInstructionPayload(inst.Payload, &payload); err != nil {
-			return nil, nil, fmt.Errorf("instruction %d label payload: %w", i, err)
-		}
-		if payload.Label == "" {
-			return nil, nil, fmt.Errorf("instruction %d label is empty", i)
-		}
-		labels[payload.Label] = pc
-	}
-	return labels, executionPCs, nil
 }

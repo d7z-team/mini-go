@@ -83,6 +83,22 @@ func GenerateRustContract(sources fs.FS) ([]byte, error) {
 		}
 	}
 	out.WriteString("_=>None,}}\n")
+	fmt.Fprintf(&out, "pub const EFFECT_OWNER: u16 = %d;\n", bytecode.EffectCall|bytecode.EffectSuspend|bytecode.EffectHost|bytecode.EffectControl)
+	out.WriteString("pub fn opcode_effects(op:u16)->u16 { match op {\n")
+	for i, op := range contract.Spec.Opcodes {
+		fmt.Fprintf(&out, "%d=>%d,\n", i+1, op.Effects)
+	}
+	out.WriteString("_=>127,}}\n")
+	out.WriteString("pub fn operation_effects(name:&str)->u16 { match name {\n")
+	for _, op := range contract.Spec.Opcodes {
+		fmt.Fprintf(&out, "%q=>%d,\n", op.Op, op.Effects)
+	}
+	for _, d := range contract.Intrinsics {
+		if d.Reflect != 0 {
+			fmt.Fprintf(&out, "%q=>%d,\n", d.ReflectName(), (bytecode.Instruction{Op: bytecode.OpReflect, Payload: bytecode.ReflectPayload{Op: d.Reflect}}).Effects())
+		}
+	}
+	out.WriteString("_=>255,}}\n")
 	names := make([]string, len(contract.Intrinsics))
 	out.WriteString("#[derive(Clone, Copy, Debug, PartialEq, Eq)]\npub enum Intrinsic {\n")
 	for index, intrinsic := range contract.Intrinsics {
@@ -381,17 +397,21 @@ func GenerateTypeScriptContract(sources fs.FS) ([]byte, error) {
 			fmt.Fprintf(&out, " %s: %d,\n", strings.TrimPrefix(string(d.ID), "reflect."), d.Reflect)
 		}
 	}
-	out.WriteString("} as const;\nexport const REFLECT_OPERATIONS = new Map<number, {code:number; name:string; boxed:boolean}>([\n")
+	out.WriteString("} as const;\nexport const REFLECT_OPERATIONS = new Map<number, {code:number; name:string; boxed:boolean; effects:number}>([\n")
 	for _, d := range contract.Intrinsics {
 		if d.Reflect != 0 {
 			key := "ReflectOp." + strings.TrimPrefix(string(d.ID), "reflect.")
-			fmt.Fprintf(&out, " [%s, {code:%s, name:%q, boxed:%t}],\n", key, key, d.ReflectName(), d.BoxedInputs)
+			fmt.Fprintf(&out, " [%s, {code:%s, name:%q, boxed:%t, effects:%d}],\n", key, key, d.ReflectName(), d.BoxedInputs, (bytecode.Instruction{Op: bytecode.OpReflect, Payload: bytecode.ReflectPayload{Op: d.Reflect}}).Effects())
 		}
 	}
 	out.WriteString("]);\n")
 	out.WriteString("export const OPCODE_NAMES = [\n  \"invalid\",\n")
 	for _, opcode := range contract.Spec.Opcodes {
 		fmt.Fprintf(&out, "  %q,\n", opcode.Op)
+	}
+	fmt.Fprintf(&out, "] as const;\n\nexport const Effect = { Trap:%d, Allocate:%d, ReadShared:%d, WriteShared:%d, Call:%d, Suspend:%d, Host:%d, Control:%d } as const;\nexport const OPCODE_EFFECTS = [0,\n", bytecode.EffectTrap, bytecode.EffectAllocate, bytecode.EffectReadShared, bytecode.EffectWriteShared, bytecode.EffectCall, bytecode.EffectSuspend, bytecode.EffectHost, bytecode.EffectControl)
+	for _, op := range contract.Spec.Opcodes {
+		fmt.Fprintf(&out, "%d,\n", op.Effects)
 	}
 	out.WriteString("] as const;\n\nexport const OPCODE_DESCRIPTOR_TABLES = [\n  \"\",\n")
 	for _, opcode := range contract.Spec.Opcodes {

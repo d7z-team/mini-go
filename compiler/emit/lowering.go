@@ -68,10 +68,14 @@ func LowerUnvalidatedWithSymbols(program hir.Program) (ir.Artifact, ir.PackageSy
 		if err := directLocalResults(&code, &fn, &artifact.TypeTable, &functionSymbols); err != nil {
 			return ir.Artifact{}, ir.PackageSymbols{}, err
 		}
-		if err := allocateSlots(&code); err != nil {
+		flow, err := ir.AnalyzeControlFlow(&code)
+		if err != nil {
 			return ir.Artifact{}, ir.PackageSymbols{}, err
 		}
-		if err := finalizeMicrocode(&code, &fn, artifact.Constants, &artifact.TypeTable); err != nil {
+		if err := allocateSlots(&code, flow); err != nil {
+			return ir.Artifact{}, ir.PackageSymbols{}, err
+		}
+		if err := finalizeMicrocode(&code, &fn, artifact.Constants, &artifact.TypeTable, flow); err != nil {
 			return ir.Artifact{}, ir.PackageSymbols{}, err
 		}
 		out.Code = &code

@@ -1,4 +1,5 @@
 {
+	"register_locations": "42",
 	"local_dataflow": "42",
 	"managed_graph_churn": "42",
 	"nested_value_storage": "42",

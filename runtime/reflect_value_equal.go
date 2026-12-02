@@ -73,7 +73,7 @@ func reflectEqualError(message string) []vmValue {
 
 func unboxComparableValue(module *moduleInstance, value vmValue) (vmValue, bool, error) {
 	for i := 0; i < 64; i++ {
-		if value.Type.Ref.Kind != types.Any && (module == nil || !module.isInterfaceType(value.Type)) {
+		if value.Type.ref().Kind != types.Any && (module == nil || !module.isInterfaceType(value.Type)) {
 			return value, true, nil
 		}
 		if value.payload() == nil {

@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/d7z-team/mini-go/compiler/types"
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
@@ -46,6 +47,141 @@ func TestOwnerReclaimsYoungChurnBeforeScanningStableOldGraph(t *testing.T) {
 	}
 	if after.scannedReferences != before.scannedReferences {
 		t.Fatalf("young churn rescanned stable old graph: %d edges", after.scannedReferences-before.scannedReferences)
+	}
+}
+
+func TestCollectionKeepsCurrentInstructionInputsUntilCommit(t *testing.T) {
+	module := newManagedValueTestModule()
+	machine := &executionMachine{vm: module.vm}
+	module.vm.machine = machine
+	heap := module.vm.heap
+	t.Cleanup(heap.close)
+	layout := managedTestLayout(t, heap, managedLayout{stride: 8})
+	input := managedTestObject(t, heap, layout, 1, 8)
+	active := &frame{
+		module: module, pc: 1, slotPC: 0,
+		function:   loadedFunction{Decl: ir.Function{Code: &ir.MicroCode{Types: []types.TypeRef{types.Builtin(types.PrimitiveUint64)}}}, ReferenceMaps: [][]uint64{{1}, nil}},
+		slotValues: []vmValue{{ref: input, heap: heap}},
+	}
+	task := &executionTask{id: 1, frames: []*executionFrame{{frame: active}}, executingFrame: active}
+	machine.addTask(task)
+	if err := module.vm.collectMajorManaged(); err != nil {
+		t.Fatal(err)
+	}
+	var raw [8]byte
+	if err := heap.read(input, 0, raw[:]); err != nil {
+		t.Fatalf("collection lost uncommitted input: %v", err)
+	}
+	task.executingFrame = nil
+	if err := module.vm.collectMajorManaged(); err != nil {
+		t.Fatal(err)
+	}
+	if err := heap.read(input, 0, raw[:]); err == nil {
+		t.Fatal("committed instruction retained dead input")
+	}
+}
+
+func TestCollectionKeepsNamedResultAtFunctionEnd(t *testing.T) {
+	artifact := ir.NewArtifact("memory/named-result", "main")
+	artifact.Constants = []ir.Constant{{ID: "value", Type: testType("Int"), Value: json.RawMessage(`41`)}}
+	artifact.Functions = []ir.Function{{
+		ID: "fn.main", Signature: testSignature("function() Slice<Int>"),
+		Locals: []ir.Local{{ID: "result", Type: testType("Slice<Int>")}}, ResultLocals: []string{"result"},
+		Code: testMicroCode([]string{"Int", "Slice<Int>"}, []ir.Instruction{
+			{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "value"}},
+			{Op: ir.OpMakeSequence, Payload: testArrayPayload("Slice<Int>", 1)},
+			{Op: ir.OpStoreLocal, Payload: ir.LocalPayload{Local: "result"}},
+		}, [][2][]uint32{{nil, {0}}, {{0}, {1}}, {{1}, nil}}),
+	}}
+	engine, err := loadTestEngine(artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(engine.heap.close)
+	module := engine.rootModule()
+	active, _, err := newFrame(module, module.executable.Functions["fn.main"], nil, nil, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(active.recycle)
+	for pc := range active.function.Instructions {
+		inst := &active.function.Instructions[pc]
+		active.beginMicroInstruction(pc, inst)
+		active.pc = pc + 1
+		if err := engine.executeInstruction(nil, active, inst); err != nil {
+			t.Fatal(err)
+		}
+	}
+	engine.machine = &executionMachine{vm: engine}
+	engine.machine.addTask(&executionTask{id: 1, frames: []*executionFrame{{frame: active}}})
+	if err := engine.collectMajorManaged(); err != nil {
+		t.Fatal(err)
+	}
+	values, err := active.currentResultValues()
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, err := indexValue(module, values[0], newVMValue("Int", int64(0)))
+	if err != nil || value.materializedData() != int64(41) {
+		t.Fatalf("named result after collection = %#v, error = %v", value, err)
+	}
+}
+
+func TestCollectionKeepsDeferredCapturesDuringFrameAdmission(t *testing.T) {
+	artifact := ir.NewArtifact("memory/deferred-capture", "main")
+	artifact.Functions = []ir.Function{
+		{ID: "fn.main", Signature: testSignature("function() Void"), Code: &ir.MicroCode{}},
+		{ID: "fn.deferred", Signature: testSignature("function() Void"), Upvalues: []ir.Upvalue{{ID: "captured", Type: testType("Int")}}, Code: testMicroCode([]string{"Int"}, []ir.Instruction{
+			{Op: ir.OpLoadUpvalue, Payload: ir.UpvaluePayload{Upvalue: "captured"}},
+			{Op: ir.OpPop},
+			{Op: ir.OpReturn, Payload: ir.ReturnPayload{}},
+		}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, nil}})},
+	}
+	engine, err := loadTestEngine(artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(engine.heap.close)
+	module := engine.rootModule()
+	active, _, err := newFrame(module, module.executable.Functions["fn.main"], nil, nil, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(active.recycle)
+	capture := newSlot(predeclaredRuntimeTypes["Int"], module, false)
+	cell, err := capture.ensureManagedCell()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := capture.store(newVMValue("Int", int64(41))); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.chargeAllocationBytes(ir.StorageControlRecordBytes); err != nil {
+		t.Fatal(err)
+	}
+	active.defers = []deferredCall{{caller: module, ref: functionRef{FunctionID: "fn.deferred", exact: module, captureSlots: []*slot{capture}}, admittedBytes: ir.StorageControlRecordBytes}}
+	engine.machine = &executionMachine{vm: engine}
+	task := &executionTask{id: 1, frames: []*executionFrame{{frame: active, completionActive: true}}}
+	engine.machine.addTask(task)
+	// Admission must collect dead storage while the deferred capture is its
+	// only live cell owner. Keep enough reclaimable space for the new frame.
+	layout := managedTestLayout(t, engine.heap, managedLayout{stride: 256})
+	managedTestObject(t, engine.heap, layout, 1, 256)
+	bytes := preparedFrameLogicalBytes(module, module.executable.Functions["fn.deferred"], 1)
+	beforeControl := engine.heap.controlBytes
+	engine.heap.maxGuestBytes = engine.heap.stats().occupiedBytes + uint64(bytes-ir.StorageControlRecordBytes) - 1
+	engine.owner.Store(true)
+	defer engine.owner.Store(false)
+	if _, _, err := engine.machine.advanceCompletion(task); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(task.frames[len(task.frames)-1].frame.recycle)
+	value, err := cell.read()
+	if err != nil || value.materializedData() != int64(41) {
+		t.Fatalf("deferred capture after admission = %#v, error = %v", value, err)
+	}
+	if got, want := engine.heap.controlBytes, beforeControl-uint64(ir.StorageControlRecordBytes)+uint64(bytes); got != want {
+		t.Fatalf("deferred frame charge = %d, want %d", got, want)
 	}
 }
 

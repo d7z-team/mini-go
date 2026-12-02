@@ -1,7 +1,7 @@
 {
   "format": "mini-go-ir",
-  "version": 37,
-  "opcode_set": "minigo.ir.v22",
+  "version": 38,
+  "opcode_set": "minigo.ir.v23",
   "symbols_format": "mini-go-program-symbols",
   "symbols_version": 2,
   "symbols_contract": "minigo.symbols.v2",
@@ -22,7 +22,7 @@
       "name": "opcode_set",
       "type": "string",
       "required": true,
-      "rule": "must be \"minigo.ir.v22\""
+      "rule": "must be \"minigo.ir.v23\""
     },
     {
       "name": "module",
@@ -1269,6 +1269,7 @@
   },
   "opcodes": [
     {
+      "effects": 3,
       "op": "type_dispatch",
       "category": "control",
       "payload": "type_dispatch",
@@ -1281,6 +1282,7 @@
       "notes": "select the first matching type case and bind its local"
     },
     {
+      "effects": 169,
       "op": "select",
       "category": "waitable",
       "payload": "select",
@@ -1293,6 +1295,7 @@
       "notes": "commit exactly one communication, storing index and receive results in locals; may suspend"
     },
     {
+      "effects": 3,
       "op": "const",
       "category": "value",
       "payload": "const",
@@ -1304,6 +1307,7 @@
       }
     },
     {
+      "effects": 3,
       "op": "zero",
       "category": "value",
       "payload": "type",
@@ -1315,6 +1319,7 @@
       }
     },
     {
+      "effects": 0,
       "op": "pop",
       "category": "value",
       "operands": "read 1",
@@ -1325,6 +1330,7 @@
       }
     },
     {
+      "effects": 3,
       "op": "unary",
       "category": "value",
       "payload": "operator",
@@ -1336,6 +1342,7 @@
       }
     },
     {
+      "effects": 3,
       "op": "binary",
       "category": "value",
       "payload": "operator",
@@ -1347,6 +1354,7 @@
       }
     },
     {
+      "effects": 3,
       "op": "load_local",
       "category": "value",
       "payload": "local",
@@ -1358,6 +1366,7 @@
       }
     },
     {
+      "effects": 3,
       "op": "store_local",
       "category": "value",
       "payload": "local",
@@ -1369,6 +1378,7 @@
       }
     },
     {
+      "effects": 7,
       "op": "load_upvalue",
       "category": "value",
       "payload": "upvalue",
@@ -1380,6 +1390,7 @@
       }
     },
     {
+      "effects": 11,
       "op": "store_upvalue",
       "category": "value",
       "payload": "upvalue",
@@ -1391,6 +1402,7 @@
       }
     },
     {
+      "effects": 7,
       "op": "load_global",
       "category": "value",
       "payload": "global",
@@ -1402,6 +1414,7 @@
       }
     },
     {
+      "effects": 11,
       "op": "store_global",
       "category": "value",
       "payload": "global",
@@ -1413,6 +1426,7 @@
       }
     },
     {
+      "effects": 0,
       "op": "label",
       "category": "control",
       "payload": "label",
@@ -1424,6 +1438,7 @@
       }
     },
     {
+      "effects": 0,
       "op": "jump",
       "category": "control",
       "payload": "jump",
@@ -1436,6 +1451,7 @@
       "terminal": true
     },
     {
+      "effects": 0,
       "op": "jump_if",
       "category": "control",
       "payload": "jump",
@@ -1447,6 +1463,7 @@
       }
     },
     {
+      "effects": 19,
       "op": "return",
       "category": "control",
       "payload": "return",
@@ -1459,6 +1476,7 @@
       "terminal": true
     },
     {
+      "effects": 19,
       "op": "panic",
       "category": "control",
       "operands": "read panic value",
@@ -1470,6 +1488,7 @@
       "terminal": true
     },
     {
+      "effects": 19,
       "op": "recover",
       "category": "control",
       "operands": "write recovered panic value",
@@ -1480,6 +1499,7 @@
       }
     },
     {
+      "effects": 19,
       "op": "defer_push",
       "category": "control",
       "payload": "defer",
@@ -1492,6 +1512,7 @@
       "notes": "owner_depth lets compiler-lowered helper frames register a deferred call on an enclosing source frame"
     },
     {
+      "effects": 19,
       "op": "call_value",
       "category": "call",
       "payload": "call",
@@ -1503,6 +1524,7 @@
       }
     },
     {
+      "effects": 19,
       "op": "call_direct",
       "category": "call",
       "payload": "call",
@@ -1514,6 +1536,7 @@
       }
     },
     {
+      "effects": 19,
       "op": "tail_call_direct",
       "category": "call",
       "payload": "call",
@@ -1526,6 +1549,7 @@
       "terminal": true
     },
     {
+      "effects": 19,
       "op": "call_interface",
       "category": "call",
       "payload": "call_interface",
@@ -1538,6 +1562,7 @@
       "notes": "dynamic dispatch by canonical interface method metadata; not Go source selector syntax"
     },
     {
+      "effects": 3,
       "op": "make_closure",
       "category": "call",
       "payload": "closure",
@@ -1549,6 +1574,7 @@
       }
     },
     {
+      "effects": 3,
       "op": "make_sequence",
       "category": "composite",
       "payload": "make_sequence",
@@ -1560,6 +1586,7 @@
       }
     },
     {
+      "effects": 3,
       "op": "make_map",
       "category": "composite",
       "payload": "make_map",
@@ -1571,6 +1598,7 @@
       }
     },
     {
+      "effects": 3,
       "op": "make_struct",
       "category": "composite",
       "payload": "make_struct",
@@ -1582,6 +1610,7 @@
       }
     },
     {
+      "effects": 3,
       "op": "make_slice",
       "category": "composite",
       "payload": "make_slice",
@@ -1593,6 +1622,7 @@
       }
     },
     {
+      "effects": 3,
       "op": "make_waitable",
       "category": "resource",
       "payload": "make_waitable",
@@ -1605,6 +1635,7 @@
       "notes": "compiler-defined communication resource; backend provides the waitable protocol"
     },
     {
+      "effects": 3,
       "op": "load_index",
       "category": "composite",
       "operands": "read object and index, write value",
@@ -1615,6 +1646,7 @@
       }
     },
     {
+      "effects": 7,
       "op": "load_index_ok",
       "category": "composite",
       "operands": "read map and key, write value and ok",
@@ -1625,6 +1657,7 @@
       }
     },
     {
+      "effects": 3,
       "op": "string_rune_at",
       "category": "composite",
       "operands": "read string and index, write rune",
@@ -1635,6 +1668,7 @@
       }
     },
     {
+      "effects": 3,
       "op": "string_next_rune_index",
       "category": "composite",
       "operands": "read string and index, write next index",
@@ -1645,6 +1679,7 @@
       }
     },
     {
+      "effects": 3,
       "op": "slice",
       "category": "composite",
       "operands": "read object/low/high/max, write slice",
@@ -1655,6 +1690,7 @@
       }
     },
     {
+      "effects": 3,
       "op": "len",
       "category": "composite",
       "operands": "read object, write len",
@@ -1665,6 +1701,7 @@
       }
     },
     {
+      "effects": 3,
       "op": "cap",
       "category": "composite",
       "operands": "read object, write cap",
@@ -1675,6 +1712,7 @@
       }
     },
     {
+      "effects": 11,
       "op": "append",
       "category": "composite",
       "payload": "count",
@@ -1686,6 +1724,7 @@
       }
     },
     {
+      "effects": 11,
       "op": "delete",
       "category": "composite",
       "operands": "read map and key",
@@ -1696,6 +1735,7 @@
       }
     },
     {
+      "effects": 11,
       "op": "clear",
       "category": "composite",
       "operands": "read container",
@@ -1706,6 +1746,7 @@
       }
     },
     {
+      "effects": 11,
       "op": "copy",
       "category": "composite",
       "operands": "read dst/src, write copied count",
@@ -1716,6 +1757,7 @@
       }
     },
     {
+      "effects": 7,
       "op": "map_keys",
       "category": "composite",
       "operands": "read map, write array of keys",
@@ -1726,6 +1768,7 @@
       }
     },
     {
+      "effects": 11,
       "op": "map_iter_init",
       "category": "composite",
       "payload": "local",
@@ -1737,6 +1780,7 @@
       }
     },
     {
+      "effects": 11,
       "op": "map_iter_next",
       "category": "composite",
       "payload": "local",
@@ -1748,6 +1792,7 @@
       }
     },
     {
+      "effects": 11,
       "op": "map_iter_close",
       "category": "composite",
       "payload": "local",
@@ -1759,6 +1804,7 @@
       }
     },
     {
+      "effects": 3,
       "op": "load_field",
       "category": "composite",
       "payload": "field",
@@ -1770,6 +1816,7 @@
       }
     },
     {
+      "effects": 11,
       "op": "store_index",
       "category": "composite",
       "operands": "read object/index/value",
@@ -1780,6 +1827,7 @@
       }
     },
     {
+      "effects": 11,
       "op": "store_field",
       "category": "composite",
       "payload": "field",
@@ -1791,6 +1839,7 @@
       }
     },
     {
+      "effects": 3,
       "op": "type_assert",
       "category": "type_pointer",
       "payload": "type",
@@ -1802,6 +1851,7 @@
       }
     },
     {
+      "effects": 3,
       "op": "type_assert_ok",
       "category": "type_pointer",
       "payload": "type",
@@ -1813,6 +1863,7 @@
       }
     },
     {
+      "effects": 3,
       "op": "convert",
       "category": "type_pointer",
       "payload": "type",
@@ -1824,6 +1875,7 @@
       }
     },
     {
+      "effects": 3,
       "op": "address_of",
       "category": "type_pointer",
       "payload": "address",
@@ -1836,6 +1888,7 @@
       "notes": "export addresses initialize the target module through the scheduler and refer to its global slot"
     },
     {
+      "effects": 7,
       "op": "load_indirect",
       "category": "type_pointer",
       "operands": "read pointer, write value",
@@ -1846,6 +1899,7 @@
       }
     },
     {
+      "effects": 11,
       "op": "store_indirect",
       "category": "type_pointer",
       "operands": "read pointer/value",
@@ -1856,6 +1910,7 @@
       }
     },
     {
+      "effects": 169,
       "op": "waitable_send",
       "category": "waitable",
       "operands": "read waitable/value",
@@ -1867,6 +1922,7 @@
       "notes": "compiler-defined send capability; may block through the generic scheduler"
     },
     {
+      "effects": 169,
       "op": "waitable_recv",
       "category": "waitable",
       "operands": "read waitable, write value",
@@ -1878,6 +1934,7 @@
       "notes": "compiler-defined receive capability"
     },
     {
+      "effects": 169,
       "op": "waitable_recv_ok",
       "category": "waitable",
       "operands": "read waitable, write value/ok",
@@ -1889,6 +1946,7 @@
       "notes": "compiler-defined receive capability with completion state"
     },
     {
+      "effects": 133,
       "op": "waitable_can_recv",
       "category": "waitable",
       "operands": "read waitable, write ready",
@@ -1900,6 +1958,7 @@
       "notes": "receive readiness probe"
     },
     {
+      "effects": 137,
       "op": "waitable_try_recv",
       "category": "waitable",
       "operands": "read waitable, write value/ready",
@@ -1911,6 +1970,7 @@
       "notes": "non-blocking receive attempt"
     },
     {
+      "effects": 137,
       "op": "waitable_try_send",
       "category": "waitable",
       "operands": "read waitable/value, write ready",
@@ -1922,6 +1982,7 @@
       "notes": "non-blocking send attempt"
     },
     {
+      "effects": 133,
       "op": "waitable_can_send",
       "category": "waitable",
       "operands": "read waitable, write ready",
@@ -1933,6 +1994,7 @@
       "notes": "send readiness probe"
     },
     {
+      "effects": 137,
       "op": "waitable_close",
       "category": "waitable",
       "operands": "read waitable",
@@ -1944,6 +2006,7 @@
       "notes": "compiler-defined resource close operation"
     },
     {
+      "effects": 19,
       "op": "init_module",
       "category": "module",
       "payload": "init_module",
@@ -1955,6 +2018,7 @@
       }
     },
     {
+      "effects": 19,
       "op": "load_export",
       "category": "module",
       "payload": "export",
@@ -1966,6 +2030,7 @@
       }
     },
     {
+      "effects": 19,
       "op": "spawn",
       "category": "scheduler",
       "payload": "call",
@@ -1977,6 +2042,7 @@
       }
     },
     {
+      "effects": 99,
       "op": "call_import",
       "category": "host",
       "payload": "call_import",
@@ -1988,6 +2054,7 @@
       }
     },
     {
+      "effects": 3,
       "op": "get_path",
       "category": "value",
       "payload": "field_path",
@@ -2000,6 +2067,7 @@
       "notes": "read a bounded sequence of declared fields"
     },
     {
+      "effects": 3,
       "op": "min_max",
       "category": "value",
       "payload": "minmax",
@@ -2011,6 +2079,7 @@
       }
     },
     {
+      "effects": 3,
       "op": "reinterpret",
       "category": "value",
       "operands": "reinterpret Float32/64 and Uint32/64 bits at the same width",
@@ -2021,6 +2090,7 @@
       }
     },
     {
+      "effects": 137,
       "op": "timer_arm",
       "category": "scheduler",
       "operands": "arm a scope timer with delay and period in nanoseconds",
@@ -2031,6 +2101,7 @@
       }
     },
     {
+      "effects": 137,
       "op": "timer_disarm",
       "category": "scheduler",
       "operands": "stop the active timer associated with a signal channel",
@@ -2041,6 +2112,7 @@
       }
     },
     {
+      "effects": 169,
       "op": "mutex_lock",
       "category": "scheduler",
       "operands": "acquire a mutex or suspend the task",
@@ -2051,6 +2123,7 @@
       }
     },
     {
+      "effects": 137,
       "op": "mutex_try_lock",
       "category": "scheduler",
       "operands": "try to acquire a mutex",
@@ -2061,6 +2134,7 @@
       }
     },
     {
+      "effects": 137,
       "op": "mutex_unlock",
       "category": "scheduler",
       "operands": "release a mutex and hand off to a waiter",
@@ -2071,6 +2145,7 @@
       }
     },
     {
+      "effects": 191,
       "op": "reflect",
       "category": "reflection",
       "payload": "reflect",
@@ -2082,6 +2157,7 @@
       }
     },
     {
+      "effects": 0,
       "op": "has_ops",
       "category": "value",
       "payload": "op_set",
@@ -2093,6 +2169,7 @@
       }
     },
     {
+      "effects": 3,
       "extension": "find_byte",
       "op": "find_byte",
       "category": "compute",
@@ -2105,6 +2182,7 @@
       "notes": "Requires 0 \u003c= start \u003c= end \u003c= len(s) and end-start \u003c= 4096. Reads the string and returns an index or -1."
     },
     {
+      "effects": 3,
       "extension": "sha256_compress",
       "op": "sha256_compress",
       "category": "compute",
@@ -2119,269 +2197,322 @@
   ],
   "reflect_operations": [
     {
+      "effects": 3,
       "op": 1,
       "name": "reflect inspect.describe",
       "signature": "function(Any, Bool) tuple(Uint, Bool, Bool)"
     },
     {
+      "effects": 3,
       "op": 2,
       "name": "reflect inspect.element_implements",
       "signature": "function(Any, Any) Bool"
     },
     {
+      "effects": 139,
       "op": 3,
       "name": "reflect inspect.assign",
       "signature": "function(Any, Any) Bool"
     },
     {
+      "effects": 3,
       "op": 4,
       "name": "reflect type.of",
       "signature": "function(Any) reflect.Type"
     },
     {
+      "effects": 3,
       "op": 5,
       "name": "reflect type.child",
       "signature": "function(reflect.Type, Int, Int) reflect.Type"
     },
     {
+      "effects": 3,
       "op": 6,
       "name": "reflect same.reference",
       "signature": "function(reflect.Value, reflect.Value) Bool"
     },
     {
+      "effects": 3,
       "op": 7,
       "name": "reflect type.method",
       "signature": "function(reflect.Type, Int) tuple(reflect.Method, String, Bool)"
     },
     {
+      "effects": 3,
       "op": 8,
       "name": "reflect array.of",
       "signature": "function(Int, reflect.Type) tuple(reflect.Type, String, Bool)"
     },
     {
+      "effects": 3,
       "op": 9,
       "name": "reflect chan.of",
       "signature": "function(reflect.ChanDir, reflect.Type) tuple(reflect.Type, String, Bool)"
     },
     {
+      "effects": 3,
       "op": 10,
       "name": "reflect func.of",
       "signature": "function(Slice\u003creflect.Type\u003e, Slice\u003creflect.Type\u003e, Bool) tuple(reflect.Type, String, Bool)"
     },
     {
+      "effects": 3,
       "op": 11,
       "name": "reflect struct.of",
       "signature": "function(Slice\u003creflect.StructField\u003e) tuple(reflect.Type, String, Bool)"
     },
     {
+      "effects": 3,
       "op": 12,
       "name": "reflect assignable.to",
       "signature": "function(reflect.Type, reflect.Type) Bool"
     },
     {
+      "effects": 3,
       "op": 13,
       "name": "reflect convertible.to",
       "signature": "function(reflect.Type, reflect.Type) Bool"
     },
     {
+      "effects": 3,
       "op": 14,
       "name": "reflect implements",
       "signature": "function(reflect.Type, reflect.Type) Bool"
     },
     {
+      "effects": 3,
       "op": 15,
       "name": "reflect pointer.to",
       "signature": "function(reflect.Type) tuple(reflect.Type, String, Bool)"
     },
     {
+      "effects": 3,
       "op": 16,
       "name": "reflect slice.of",
       "signature": "function(reflect.Type) tuple(reflect.Type, String, Bool)"
     },
     {
+      "effects": 3,
       "op": 17,
       "name": "reflect map.of",
       "signature": "function(reflect.Type, reflect.Type) tuple(reflect.Type, String, Bool)"
     },
     {
+      "effects": 3,
       "op": 18,
       "name": "reflect value.of",
       "signature": "function(Any) reflect.Value"
     },
     {
+      "effects": 3,
       "op": 19,
       "name": "reflect value.elem",
       "signature": "function(reflect.Value) tuple(reflect.Value, String, Bool)"
     },
     {
+      "effects": 3,
       "op": 20,
       "name": "reflect value.addr",
       "signature": "function(reflect.Value) tuple(reflect.Value, String, Bool)"
     },
     {
+      "effects": 3,
       "op": 21,
       "name": "reflect value.slice",
       "signature": "function(reflect.Value, Int, Int) tuple(reflect.Value, String, Bool)"
     },
     {
+      "effects": 3,
       "op": 22,
       "name": "reflect value.slice3",
       "signature": "function(reflect.Value, Int, Int, Int) tuple(reflect.Value, String, Bool)"
     },
     {
+      "effects": 3,
       "op": 23,
       "name": "reflect value.current",
       "signature": "function(reflect.Value) tuple(reflect.Value, String, Bool)"
     },
     {
+      "effects": 3,
       "op": 24,
       "name": "reflect value.equal",
       "signature": "function(reflect.Value, reflect.Value) tuple(Bool, String, Bool)"
     },
     {
+      "effects": 3,
       "op": 25,
       "name": "reflect value.convert",
       "signature": "function(reflect.Value, reflect.Type) tuple(reflect.Value, String, Bool)"
     },
     {
+      "effects": 139,
       "op": 26,
       "name": "reflect value.append",
       "signature": "function(reflect.Value, Slice\u003creflect.Value\u003e) tuple(reflect.Value, String, Bool)"
     },
     {
+      "effects": 139,
       "op": 27,
       "name": "reflect value.append_slice",
       "signature": "function(reflect.Value, reflect.Value) tuple(reflect.Value, String, Bool)"
     },
     {
+      "effects": 139,
       "op": 28,
       "name": "reflect value.copy",
       "signature": "function(reflect.Value, reflect.Value) tuple(Int, String, Bool)"
     },
     {
+      "effects": 139,
       "op": 29,
       "name": "reflect value.set_len",
       "signature": "function(reflect.Value, Int) tuple(String, Bool)"
     },
     {
+      "effects": 139,
       "op": 30,
       "name": "reflect value.set_cap",
       "signature": "function(reflect.Value, Int) tuple(String, Bool)"
     },
     {
+      "effects": 139,
       "op": 31,
       "name": "reflect value.grow",
       "signature": "function(reflect.Value, Int) tuple(String, Bool)"
     },
     {
+      "effects": 3,
       "op": 32,
       "name": "reflect value.field_by_index",
       "signature": "function(reflect.Value, Slice\u003cInt\u003e) tuple(reflect.Value, String, Bool)"
     },
     {
+      "effects": 3,
       "op": 33,
       "name": "reflect value.index",
       "signature": "function(reflect.Value, Int) tuple(reflect.Value, String, Bool)"
     },
     {
+      "effects": 139,
       "op": 34,
       "name": "reflect value.set",
       "signature": "function(reflect.Value, reflect.Value) tuple(String, Bool)"
     },
     {
+      "effects": 139,
       "op": 35,
       "name": "reflect value.set_map_index",
       "signature": "function(reflect.Value, reflect.Value, reflect.Value) tuple(String, Bool)"
     },
     {
+      "effects": 3,
       "op": 36,
       "name": "reflect value.method",
       "signature": "function(reflect.Value, reflect.Method) tuple(reflect.Value, String, Bool)"
     },
     {
+      "effects": 147,
       "op": 37,
       "name": "reflect value.call",
       "signature": "function(reflect.Value, Slice\u003creflect.Value\u003e, Bool) tuple(Slice\u003creflect.Value\u003e, String, Bool)"
     },
     {
+      "effects": 3,
       "op": 38,
       "name": "reflect make.func",
       "signature": "function(reflect.Type, function(Slice\u003creflect.Value\u003e) Slice\u003creflect.Value\u003e) tuple(reflect.Value, String, Bool)"
     },
     {
+      "effects": 171,
       "op": 39,
       "name": "reflect value.recv",
       "signature": "function(reflect.Value) tuple(reflect.Value, Bool, String, Bool)"
     },
     {
+      "effects": 139,
       "op": 40,
       "name": "reflect make.chan",
       "signature": "function(reflect.Type, Int) tuple(reflect.Value, String, Bool)"
     },
     {
+      "effects": 171,
       "op": 41,
       "name": "reflect value.send",
       "signature": "function(reflect.Value, reflect.Value) tuple(String, Bool)"
     },
     {
+      "effects": 139,
       "op": 42,
       "name": "reflect value.try_recv",
       "signature": "function(reflect.Value) tuple(reflect.Value, Bool, String, Bool)"
     },
     {
+      "effects": 139,
       "op": 43,
       "name": "reflect value.try_send",
       "signature": "function(reflect.Value, reflect.Value) tuple(Bool, String, Bool)"
     },
     {
+      "effects": 139,
       "op": 44,
       "name": "reflect value.close",
       "signature": "function(reflect.Value) tuple(String, Bool)"
     },
     {
+      "effects": 171,
       "op": 45,
       "name": "reflect select",
       "signature": "function(Slice\u003creflect.SelectCase\u003e) tuple(Int, reflect.Value, Bool, String, Bool)"
     },
     {
+      "effects": 3,
       "op": 46,
       "name": "reflect zero",
       "signature": "function(reflect.Type) tuple(reflect.Value, String, Bool)"
     },
     {
+      "effects": 3,
       "op": 47,
       "name": "reflect new",
       "signature": "function(reflect.Type) tuple(reflect.Value, String, Bool)"
     },
     {
+      "effects": 3,
       "op": 48,
       "name": "reflect make.slice",
       "signature": "function(reflect.Type, Int, Int) tuple(reflect.Value, String, Bool)"
     },
     {
+      "effects": 3,
       "op": 49,
       "name": "reflect make.map",
       "signature": "function(reflect.Type) tuple(reflect.Value, String, Bool)"
     },
     {
+      "effects": 3,
       "op": 50,
       "name": "reflect map.lookup",
       "signature": "function(Any, Any) tuple(Any, Bool)",
       "boxed_inputs": true
     },
     {
+      "effects": 3,
       "op": 51,
       "name": "reflect map.entry_ids",
       "signature": "function(Any) Slice\u003cUint64\u003e",
       "boxed_inputs": true
     },
     {
+      "effects": 3,
       "op": 52,
       "name": "reflect map.read_entry",
       "signature": "function(Any, Uint64) tuple(Any, Any, Bool)",
       "boxed_inputs": true
     },
     {
+      "effects": 3,
       "op": 53,
       "name": "reflect collection.size",
       "signature": "function(Any, Bool) Int",

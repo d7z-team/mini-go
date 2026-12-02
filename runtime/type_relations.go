@@ -21,13 +21,13 @@ func (m *moduleInstance) coerceAssignableRuntimeValue(value vmValue, targetType 
 		return value, nil
 	}
 	targetText := targetType.String()
-	if targetType.Ref.Kind == types.Any {
-		if value.Type.Ref.Kind == types.Any {
+	if targetType.ref().Kind == types.Any {
+		if value.Type.ref().Kind == types.Any {
 			return value, nil
 		}
 		return newVMValue(targetType, value), nil
 	}
-	if (targetType.Ref.Kind == types.Interface || targetType.Ref.Kind == types.Named) && m.isInterfaceType(targetType) {
+	if (targetType.ref().Kind == types.Interface || targetType.ref().Kind == types.Named) && m.isInterfaceType(targetType) {
 		out, ok := m.assertInterfaceValue(value, targetText)
 		if !ok {
 			candidateType := value.Type.String()
@@ -39,7 +39,7 @@ func (m *moduleInstance) coerceAssignableRuntimeValue(value vmValue, targetType 
 		out.Type = targetType
 		return out, nil
 	}
-	if value.Type.Ref.Kind == types.Any {
+	if value.Type.ref().Kind == types.Any {
 		payload := value.payload()
 		if payload == nil {
 			if m.nilAssignableRuntimeType(targetText) {
@@ -52,7 +52,7 @@ func (m *moduleInstance) coerceAssignableRuntimeValue(value vmValue, targetType 
 			return vmValue{}, errors.New("invalid Any value")
 		}
 		value = inner
-	} else if (value.Type.Ref.Kind == types.Interface || value.Type.Ref.Kind == types.Named) && m.isInterfaceType(value.Type) {
+	} else if (value.Type.ref().Kind == types.Interface || value.Type.ref().Kind == types.Named) && m.isInterfaceType(value.Type) {
 		payload := value.payload()
 		if payload == nil {
 			return vmValue{}, fmt.Errorf("type assertion failed: nil interface is not %s", targetText)
@@ -117,8 +117,8 @@ func (m *moduleInstance) matchTypeAssertion(value vmValue, target any, targetVar
 	if isNilDynamicInterface(m, value) {
 		return vmValue{}, false, nil
 	}
-	if targetType.Ref.Kind == types.Any {
-		if value.Type.Ref.Kind == types.Any {
+	if targetType.ref().Kind == types.Any {
+		if value.Type.ref().Kind == types.Any {
 			return value, true, nil
 		}
 		if m.isInterfaceType(value.Type) {
@@ -145,7 +145,7 @@ func (m *moduleInstance) matchTypeAssertion(value vmValue, target any, targetVar
 		}
 		return vmValue{}, false, nil
 	}
-	if value.Type.Ref.Kind == types.Any {
+	if value.Type.ref().Kind == types.Any {
 		inner, ok := value.payload().(vmValue)
 		if !ok {
 			return vmValue{}, false, errors.New("invalid Any value")
@@ -178,7 +178,7 @@ func (m *moduleInstance) assignableType(source, target any) bool {
 	if !sourceType.Valid() || !targetType.Valid() {
 		return false
 	}
-	if targetType.Ref.Kind == types.Any {
+	if targetType.ref().Kind == types.Any {
 		return true
 	}
 	if sourceType.Equal(targetType) || m.sameRuntimeType(sourceType, targetType) {
@@ -198,7 +198,7 @@ func (m *moduleInstance) assignableType(source, target any) bool {
 	if sourceUnderlying == "" || targetUnderlying == "" || sourceUnderlying != targetUnderlying {
 		return false
 	}
-	return sourceType.Ref.Kind != types.Named || targetType.Ref.Kind != types.Named
+	return sourceType.ref().Kind != types.Named || targetType.ref().Kind != types.Named
 }
 
 func (m *moduleInstance) convertibleType(source, target any) bool {
@@ -246,7 +246,7 @@ func (m *moduleInstance) functionTypeInfo(typ any) (string, bool, bool) {
 	signatureInfo := info.Signature
 	variadic := signatureInfo.Variadic
 	signatureInfo.Variadic = false
-	signature := types.FormatSignature(runtimeType.Table, signatureInfo)
+	signature := types.FormatSignature(runtimeType.table(), signatureInfo)
 	return m.qualifyLocalType(signature), variadic, true
 }
 
@@ -305,7 +305,7 @@ func (m *moduleInstance) waitableAssignableType(source, target any) bool {
 	if !m.sameRuntimeType(sourceChannel.elem, targetChannel.elem) {
 		return false
 	}
-	return m.resolvedRuntimeType(source).Ref.Kind != types.Named || m.resolvedRuntimeType(target).Ref.Kind != types.Named
+	return m.resolvedRuntimeType(source).ref().Kind != types.Named || m.resolvedRuntimeType(target).ref().Kind != types.Named
 }
 
 type waitableTypeInfo struct {
@@ -353,13 +353,13 @@ func (m *moduleInstance) runtimeTypeIdentity(typ any) string {
 		// Alias declarations can occur inside pointers, slices, and signatures,
 		// not just at the outermost type. Resolve their named leaves using the
 		// originating table before caching the qualified identity.
-		if resolvedType.Table != nil && m.executable != nil {
+		if resolvedType.table() != nil && m.executable != nil {
 			if normalized, ok := types.RewriteCanonicalText(identity, func(name string) (string, bool) {
-				ref := runtimeTypeFromText(name).Ref
+				ref := runtimeTypeFromText(name).ref()
 				if ref.Kind != types.Named {
 					return name, true
 				}
-				for _, table := range []*types.TypeTable{resolvedType.Table, &m.executable.Artifact.TypeTable} {
+				for _, table := range []*types.TypeTable{resolvedType.table(), &m.executable.Artifact.TypeTable} {
 					target := types.NewRelations(table).ResolveAlias(ref)
 					if target != ref {
 						return types.FormatWithTable(table, target), true
@@ -456,7 +456,7 @@ func (m *moduleInstance) modulePath() string {
 }
 
 func isNilDynamicInterface(m *moduleInstance, value vmValue) bool {
-	if value.Type.Ref.Kind == types.Any {
+	if value.Type.ref().Kind == types.Any {
 		return value.payload() == nil
 	}
 	return m.isInterfaceType(value.Type) && value.payload() == nil

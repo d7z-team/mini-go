@@ -129,17 +129,20 @@ func (machine *executionMachine) advanceCompletion(task *executionTask) ([]vmVal
 		if len(current.frame.defers) != 0 {
 			last := len(current.frame.defers) - 1
 			call := current.frame.defers[last]
-			current.frame.defers[last] = deferredCall{}
-			current.frame.defers = current.frame.defers[:last]
-			machine.vm.releaseAllocationBytes(call.admittedBytes)
 			module, err := machine.vm.moduleForFunctionRef(call.caller, call.ref)
 			if err != nil {
 				return nil, false, err
 			}
-			deferred, err := machine.vm.newExecutionFrame(module, call.ref.FunctionID, nil, call.ref.captureSlots, task.id, 0, false, 0, task.allocationBatch)
+			// Transfer the record's charge before admission, but keep its captures
+			// rooted in the owner until the new frame is ready.
+			machine.vm.releaseAllocationBytes(call.admittedBytes)
+			current.frame.defers[last].admittedBytes = 0
+			deferred, err := machine.vm.newExecutionFrame(module, call.ref.FunctionID, nil, call.ref.captureSlots, task.id, 0, 0, task.allocationBatch)
 			if err != nil {
 				return nil, false, err
 			}
+			current.frame.defers[last] = deferredCall{}
+			current.frame.defers = current.frame.defers[:last]
 			deferred.deferred = true
 			task.frames = append(task.frames, deferred)
 			return nil, false, nil
@@ -198,10 +201,10 @@ func (machine *executionMachine) advanceCompletion(task *executionTask) ([]vmVal
 			}
 			return nil, false, panicState.runtimeErr
 		}
-		values := current.completion.returnValues
-		if current.qualifyResults {
-			values = current.frame.module.qualifyValuesForExport(values)
+		if current.completion.forwarded {
+			return nil, false, nil
 		}
+		values := current.completion.returnValues
 		if len(task.frames) == 0 {
 			// Explicit return values may still occupy the completed frame's
 			// stack backing. The result also crosses the VM ownership boundary,
@@ -317,7 +320,7 @@ func normalizePanicValue(value vmValue) vmValue {
 	if value.payload() != nil {
 		return value
 	}
-	if value.Type.Ref.Kind == types.Any {
+	if value.Type.ref().Kind == types.Any {
 		return newVMValue("String", panicNilMessage)
 	}
 	if _, ok := value.Type.InterfaceInfo(); ok {

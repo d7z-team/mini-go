@@ -15,6 +15,8 @@ impl std::ops::Deref for ResourceRead {
 
 #[derive(Default)]
 pub(super) struct Task {
+    /// The current operation requires one owner transaction before redispatch.
+    pub private_fallback: bool,
     pub id: u64,
     pub scope: u64,
     pub frames: Vec<Frame>,

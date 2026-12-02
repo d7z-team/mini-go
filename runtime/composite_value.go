@@ -545,7 +545,7 @@ func (m *moduleInstance) cloneValueForStore(value vmValue) vmValue {
 	// Keep the decoded scalar/reference value, not a shortcut back into a
 	// reusable frame bank. Aggregates acquire their own storage below.
 	value.inlineOwner, value.inlineIndex, value.inlineTemp = nil, 0, false
-	if value.Type.Ref.Kind == types.Any || value.Type.ShapeKind() == types.Interface {
+	if value.Type.ref().Kind == types.Any || value.Type.ShapeKind() == types.Interface {
 		if inner, ok := value.payload().(vmValue); ok {
 			value = m.detachedValue(value, m.cloneValueForStore(inner))
 		}
@@ -559,7 +559,7 @@ func (m *moduleInstance) cloneValueForStore(value vmValue) vmValue {
 		}
 		return vmValue{Type: value.Type, ref: cell.ref, heap: cell.heap, owner: m.vm, module: m, layouts: m.vm.valueLayouts}
 	}
-	switch value.Type.Ref.Kind {
+	switch value.Type.ref().Kind {
 	case types.Void, types.Primitive, types.Map, types.Pointer, types.Waitable, types.Function:
 		return value
 	}
@@ -605,7 +605,7 @@ func (m *moduleInstance) cloneValueForStore(value vmValue) vmValue {
 		// aggregates still need independent addressable storage.
 		shareable := true
 		for _, field := range data.values {
-			for field.Type.Ref.Kind == types.Any || field.Type.ShapeKind() == types.Interface {
+			for field.Type.ref().Kind == types.Any || field.Type.ShapeKind() == types.Interface {
 				if field.payload() == nil {
 					field = vmValue{}
 					break
@@ -620,7 +620,7 @@ func (m *moduleInstance) cloneValueForStore(value vmValue) vmValue {
 			if !shareable {
 				break
 			}
-			switch field.Type.Ref.Kind {
+			switch field.Type.ref().Kind {
 			case types.Void, types.Primitive, types.Map, types.Pointer, types.Waitable, types.Function:
 				continue
 			}

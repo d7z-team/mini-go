@@ -200,18 +200,25 @@ func (vm *vm) visitManagedRoots(visit func(guestRef)) {
 					continue
 				}
 				frame := active.frame
+				pc := frame.pc
+				if task.executingFrame == frame {
+					pc = frame.slotPC
+				}
 				for index, cell := range frame.localCells {
-					if frame.referenceLive(index) {
+					if frame.referenceLive(pc, index) {
 						visitCell(cell)
 					}
 				}
 				for index, cell := range frame.upvalueCells {
-					if frame.referenceLive(len(frame.localCells) + len(frame.function.Decl.Code.Types) + index) {
+					if frame.referenceLive(pc, len(frame.localCells)+len(frame.function.Decl.Code.Types)+index) {
 						visitCell(cell)
 					}
 				}
 				for index, value := range frame.slotValues {
-					if !frame.referenceLive(len(frame.localCells) + index) {
+					if frame.function.Storage != nil {
+						index = frame.function.Storage.valueSlots[index]
+					}
+					if !frame.referenceLive(pc, len(frame.localCells)+index) {
 						continue
 					}
 					if value.inlineOwner != nil {

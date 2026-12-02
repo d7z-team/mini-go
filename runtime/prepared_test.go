@@ -66,7 +66,7 @@ func TestPreparedConversionBindsScalarMetadata(t *testing.T) {
 	if err := (&vm{}).executeInstruction(nil, frame, &instruction); err != nil {
 		t.Fatalf("prepared conversion: %v", err)
 	}
-	converted := frame.slotValues[0]
+	converted := frame.rawSlotValue(0)
 	if !converted.Type.Equal(instruction.runtimeType) || converted.materializedData() != int64(257) {
 		t.Fatalf("prepared conversion result = %#v", converted)
 	}
@@ -131,7 +131,7 @@ func TestPreparedConversionPreservesNamedScalarAndAggregateSemantics(t *testing.
 		if err := (&vm{}).executeInstruction(nil, frame, &instruction); err != nil {
 			return vmValue{}, err
 		}
-		return frame.slotValues[0], nil
+		return frame.rawSlotValue(0), nil
 	}
 
 	tests := []struct {
@@ -145,7 +145,7 @@ func TestPreparedConversionPreservesNamedScalarAndAggregateSemantics(t *testing.
 			target: namedInt,
 			input:  newVMValue("Int64", int64(257)),
 			check: func(t *testing.T, value vmValue) {
-				if value.Type.Ref != namedInt || value.materializedData() != int64(257) {
+				if value.Type.ref() != namedInt || value.materializedData() != int64(257) {
 					t.Fatalf("converted named integer = %#v", value)
 				}
 			},
@@ -155,7 +155,7 @@ func TestPreparedConversionPreservesNamedScalarAndAggregateSemantics(t *testing.
 			target: namedByte,
 			input:  newVMValue("Int64", int64(-1)),
 			check: func(t *testing.T, value vmValue) {
-				if value.Type.Ref != namedByte || value.materializedData() != uint64(255) {
+				if value.Type.ref() != namedByte || value.materializedData() != uint64(255) {
 					t.Fatalf("converted named byte = %#v", value)
 				}
 			},
@@ -165,7 +165,7 @@ func TestPreparedConversionPreservesNamedScalarAndAggregateSemantics(t *testing.
 			target: namedBool,
 			input:  newBoolValue(true),
 			check: func(t *testing.T, value vmValue) {
-				if value.Type.Ref != namedBool || value.materializedData() != true {
+				if value.Type.ref() != namedBool || value.materializedData() != true {
 					t.Fatalf("converted named boolean = %#v", value)
 				}
 			},
@@ -175,7 +175,7 @@ func TestPreparedConversionPreservesNamedScalarAndAggregateSemantics(t *testing.
 			target: namedString,
 			input:  newVMValue("Int32", int64('A')),
 			check: func(t *testing.T, value vmValue) {
-				if value.Type.Ref != namedString || value.materializedData() != "A" {
+				if value.Type.ref() != namedString || value.materializedData() != "A" {
 					t.Fatalf("converted named string = %#v", value)
 				}
 			},
@@ -186,7 +186,7 @@ func TestPreparedConversionPreservesNamedScalarAndAggregateSemantics(t *testing.
 			input:  newVMValue("String", "a尾"),
 			check: func(t *testing.T, value vmValue) {
 				values, ok := sliceValues(value)
-				if !ok || value.Type.Ref != namedRunes || len(values) != 2 || values[0].materializedData() != int64('a') || values[1].materializedData() != int64('尾') {
+				if !ok || value.Type.ref() != namedRunes || len(values) != 2 || values[0].materializedData() != int64('a') || values[1].materializedData() != int64('尾') {
 					t.Fatalf("converted named rune slice = %#v", value)
 				}
 			},

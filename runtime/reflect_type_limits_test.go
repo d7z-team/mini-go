@@ -106,9 +106,9 @@ func TestInlineReflectTypeTracksConcreteManagedOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	innerType := runtimeTypeWithTable(types.TypeRef{Kind: types.Struct, Node: "reflect.runtimeType.inline"}, table)
-	innerType.text = "reflect.runtimeType"
+	innerType = innerType.withDisplay("reflect.runtimeType", innerType.isStandalone())
 	typeValue := vmValue{
-		Type: vmType{Ref: types.TypeRef{Kind: types.Interface, Node: "reflect.Type.inline"}, Table: table, text: "reflect.Type"},
+		Type: vmType{descriptor: &runtimeTypeDescriptor{Ref: types.TypeRef{Kind: types.Interface, Node: "reflect.Type.inline"}, Table: table, text: "reflect.Type"}},
 		Data: newRuntimeStructValue(nil, innerType, map[string]vmValue{"key": newVMValue("String", info.Key)}),
 	}
 	layout, err := module.vm.valueLayouts.layoutFor(typeValue.Type)

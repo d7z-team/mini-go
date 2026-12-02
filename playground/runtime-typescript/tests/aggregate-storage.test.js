@@ -626,3 +626,53 @@ test("large frame arrays own independent managed storage across frame reuse and 
     assert.equal(packedIndex(target.read(0), 63).value, 63n);
   }
 });
+
+test("shared frame regions preserve returned descriptors after other regions reset", () => {
+  const { registry, owner, heap } = storageFixture();
+  const text = primitive(registry, PrimitiveKind.PrimitiveString);
+  const integer = primitive(registry, PrimitiveKind.PrimitiveInt64);
+  const bank = new FrameStorage([text, integer, text], owner);
+  const locals = new FrameStorage([text, integer], owner, undefined, { bank, start: 0 });
+  const results = new FrameStorage([text], owner, undefined, { bank, start: 2 });
+  locals.write(0, { type: text, kind: "string", value: new TextEncoder().encode("中🙂") });
+  locals.writeIntegerBits(1, 0xffff_ffff, 0xffff_ffff);
+  assert.equal(results.copyFrom(0, locals, 0), true);
+  locals.reset();
+  heap.collectMajor(results.allReferences());
+  const prefix = new Uint8Array(4);
+  assert.equal(results.readString(0, 3, prefix), 4);
+  assert.deepEqual([...prefix], [0xf0, 0x9f, 0x99, 0x82]);
+  assert.equal(results.readString(0, 6, prefix), 1);
+  assert.deepEqual([...prefix], [0x82, 0, 0, 0]);
+  assert.equal(results.readString(0, 7, prefix), 0);
+  assert.throws(() => results.readString(0, 8, prefix), /index out of range/);
+  results.reset();
+  assert.equal(results.read(0), undefined);
+});
+
+test("location copies preserve scalar bits and aggregate value semantics", () => {
+  const { registry, owner } = storageFixture();
+  const integer = primitive(registry, PrimitiveKind.PrimitiveInt64);
+  const record = {
+    ...integer,
+    ref: { ...integer.ref, kind: Kind.Struct },
+    dynamic: {
+      kind: Kind.Struct,
+      fields: [{ name: "Value", type: integer, tag: "", embedded: false }],
+    },
+  };
+  const source = new FrameStorage([integer, record], owner);
+  const target = new FrameStorage([integer, record], owner);
+  source.writeIntegerBits(0, 0x7654_3210, 0xfedc_ba98);
+  source.write(1, {
+    type: record,
+    kind: "struct",
+    value: new Map([["Value", { type: integer, kind: "int", value: 42n }]]),
+  });
+  assert.equal(target.copyFrom(0, source, 0), true);
+  assert.equal(target.copyFrom(1, source, 1), true);
+  writePackedField(source.read(1), "Value", { type: integer, kind: "int", value: 7n });
+  source.reset();
+  assert.equal(target.read(0).value, BigInt.asIntN(64, 0xfedc_ba98_7654_3210n));
+  assert.equal(packedField(target.read(1), "Value").value, 42n);
+});

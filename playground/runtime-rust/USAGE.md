@@ -17,7 +17,9 @@
 用 `LoadOptions.supported_extensions` 指定实例可执行的计算助记符，例如 `find_byte`。默认采用本端实现的操作，空集合选择源码回退。热补丁沿用原实例策略。[手写 VM 汇编](../../USAGE.md#手写-vm-汇编)
 
 ```rust
-use mini_go::{HostValue, InstanceOptions, Limits, LoadOptions, Program, ffi::Cancellation};
+use mini_go::{
+    HostValue, InstanceOptions, Limits, LoadOptions, Program, RuntimeError, ffi::Cancellation,
+};
 use std::sync::Arc;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -37,10 +39,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     })?;
     let cancellation = Cancellation::default();
 
-    let execution = instance.start("default", &[HostValue::int(10)])?;
-    let snapshot = execution.wait(&cancellation)?;
-    execution.wait_scope(&cancellation)?;
-    instance.shutdown(&cancellation)?;
+    let outcome = (|| -> Result<_, RuntimeError> {
+        let execution = instance.start("default", &[HostValue::int(10)])?;
+        let snapshot = execution.wait(&cancellation)?;
+        execution.wait_scope(&cancellation)?;
+        Ok(snapshot)
+    })();
+    let closed = instance.shutdown(&cancellation);
+    let snapshot = outcome?;
+    closed?;
     println!("{:?}", snapshot.roots);
     Ok(())
 }

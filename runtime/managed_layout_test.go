@@ -423,7 +423,7 @@ func TestStorageTypeClosureOwnsExternalTypesAndRebasesNodeIDs(t *testing.T) {
 	root := runtimeTypeWithTable(rootRef, source)
 	owned, err := ownedStorageType(root, func(value any) vmType {
 		typ := value.(vmType)
-		if typ.Ref.Kind == types.Named && typ.Ref.Named == key {
+		if typ.ref().Kind == types.Named && typ.ref().Named == key {
 			return runtimeTypeWithTable(externalRef, external)
 		}
 		return typ
@@ -431,12 +431,12 @@ func TestStorageTypeClosureOwnsExternalTypesAndRebasesNodeIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if owned.Table == source || owned.Table == external {
+	if owned.table() == source || owned.table() == external {
 		t.Fatal("storage type retained a source table")
 	}
 	before, err := buildPreparedValueLayout(root, map[string]bool{}, func(value any) vmType {
 		typ := value.(vmType)
-		if typ.Ref.Kind == types.Named {
+		if typ.ref().Kind == types.Named {
 			return runtimeTypeWithTable(externalRef, external)
 		}
 		return typ
@@ -456,7 +456,7 @@ func TestStorageTypeClosureOwnsExternalTypesAndRebasesNodeIDs(t *testing.T) {
 	if !ok || fields[0].Name != "Value" {
 		t.Fatalf("owned root fields = %+v", fields)
 	}
-	if _, found := owned.Table.Node(types.TypeRef{Kind: types.Slice, Node: "unrelated"}); found {
+	if _, found := owned.table().Node(types.TypeRef{Kind: types.Slice, Node: "unrelated"}); found {
 		t.Fatal("unrelated source type retained by data closure")
 	}
 }

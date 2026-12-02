@@ -11,6 +11,8 @@ import {
   OPCODE_ARITIES,
   OPCODE_DESCRIPTOR_TABLES,
   OPCODE_NAMES,
+  OPCODE_EFFECTS,
+  Effect,
   DESCRIPTOR_FIELDS,
   WIRE_FIELDS,
 } from "./contract.generated";
@@ -112,7 +114,7 @@ export interface PreparedInstruction {
   name: string;
   queryID?: number;
   queryOps?: bigint;
-  reflection?: { code: number; name: string; boxed: boolean };
+  reflection?: { code: number; name: string; boxed: boolean; effects: number };
   /** Index in the wire instruction array, retained for source/debug mapping. */
   wirePC: number;
   descriptor: Record<string, unknown> | undefined;
@@ -122,8 +124,11 @@ export interface PreparedInstruction {
   /** Effects not already accounted for at a value storage boundary. */
   changesReachability: boolean;
   /** Loader-proven private scalar operation with no allocation or fault exit. */
-  fastScalar?: boolean;
+  privateScalar?: boolean;
   compareBranch?: PreparedInstruction;
+  stringAccess?: number;
+  complexAccess?: { left: number; right: number; result: number };
+  effects?: number;
   target?: number;
   local?: number;
   upvalue?: number;
@@ -198,7 +203,7 @@ export interface PreparedFunction {
   readonly instructions: PreparedInstruction[];
   readonly blocks: readonly PreparedBlock[];
   readonly blockAtPC: readonly number[];
-  readonly fastRunEnd: readonly number[];
+  readonly privateRunEnd: readonly number[];
   readonly labels: ReadonlyMap<string, number>;
   /** Wire-to-executable mapping after label-only instructions are stripped. */
   readonly wireToExecutablePC: readonly number[];
@@ -877,7 +882,7 @@ function prepareModule(
       instructions,
       blocks,
       blockAtPC,
-      fastRunEnd: new Array<number>(instructions.length).fill(0),
+      privateRunEnd: new Array<number>(instructions.length).fill(0),
       labels,
       wireToExecutablePC,
       executableToWirePC,
@@ -902,7 +907,7 @@ function sealPreparedProgram(modules: Map<string, PreparedModule>): void {
       Object.freeze(fn.executableToWirePC);
       Object.freeze(fn.blocks);
       Object.freeze(fn.blockAtPC);
-      Object.freeze(fn.fastRunEnd);
+      Object.freeze(fn.privateRunEnd);
       for (const instruction of fn.instructions) {
         Object.freeze(instruction.operands.inputs);
         Object.freeze(instruction.operands.outputs);
@@ -1122,14 +1127,14 @@ function validateFunction(fn: PreparedFunction, modules: Map<string, PreparedMod
   for (const block of fn.blocks) {
     const end = block.first + block.count;
     for (let start = block.first; start < end; ) {
-      if (!fn.instructions[start]!.fastScalar) {
+      if (!fn.instructions[start]!.privateScalar) {
         start++;
         continue;
       }
       let runEnd = start + 1;
-      while (runEnd < end && fn.instructions[runEnd]!.fastScalar) runEnd++;
+      while (runEnd < end && fn.instructions[runEnd]!.privateScalar) runEnd++;
       for (let pc = start; pc < runEnd; pc++) {
-        (fn.fastRunEnd as number[])[pc] = runEnd;
+        (fn.privateRunEnd as number[])[pc] = runEnd;
         const compare = fn.instructions[pc]!;
         const branch = fn.instructions[pc + 1];
         if (
@@ -1173,6 +1178,8 @@ function prepareAddressPlan(descriptor: Record<string, unknown>): PreparedAddres
 }
 
 function prepareInstructionMetadata(fn: PreparedFunction, instruction: PreparedInstruction): void {
+  instruction.effects =
+    instruction.reflection?.effects ?? OPCODE_EFFECTS[instruction.opcode] ?? 255;
   const input0 = instruction.operands.inputs[0];
   const input1 = instruction.operands.inputs[1];
   const output0 = instruction.operands.outputs[0];
@@ -1181,8 +1188,7 @@ function prepareInstructionMetadata(fn: PreparedFunction, instruction: PreparedI
   if (input1 !== undefined) instruction.input1 = input1;
   if (output0 !== undefined) instruction.output0 = output0;
   if (output1 !== undefined) instruction.output1 = output1;
-  const descriptor = instruction.descriptor;
-  if (!descriptor) return;
+  const descriptor = instruction.descriptor ?? {};
   if (typeof descriptor.operator === "string" && instruction.name !== "min_max") {
     instruction.operatorCode =
       instruction.name === "unary"
@@ -1292,6 +1298,35 @@ function prepareInstructionMetadata(fn: PreparedFunction, instruction: PreparedI
     return fn.localTypes[operand[1]];
   };
   const scalar = inputType(0) ? primitiveKind(inputType(0)!) : undefined;
+  const target = instruction.output0;
+  const resultType =
+    target === undefined
+      ? undefined
+      : target >= LOCAL_OUTPUT
+        ? fn.localTypes[target - LOCAL_OUTPUT]
+        : fn.slotTypes[target];
+  const resultPrimitive = resultType ? primitiveKind(resultType) : undefined;
+  if (
+    (
+      [Opcode.const, Opcode.zero, Opcode.unary, Opcode.binary, Opcode.convert] as readonly number[]
+    ).includes(instruction.opcode) &&
+    (scalar === PrimitiveKind.PrimitiveComplex64 ||
+      scalar === PrimitiveKind.PrimitiveComplex128 ||
+      resultPrimitive === PrimitiveKind.PrimitiveComplex64 ||
+      resultPrimitive === PrimitiveKind.PrimitiveComplex128)
+  )
+    instruction.complexAccess = Object.freeze({
+      left: scalar ?? 0,
+      right: inputType(1) ? (primitiveKind(inputType(1)!) ?? 0) : 0,
+      result: resultPrimitive ?? 0,
+    });
+  if (
+    scalar === PrimitiveKind.PrimitiveString &&
+    (instruction.opcode === Opcode.load_index ||
+      instruction.opcode === Opcode.string_rune_at ||
+      instruction.opcode === Opcode.string_next_rune_index)
+  )
+    instruction.stringAccess = instruction.opcode;
   const directPrimitive =
     scalar !== undefined &&
     scalar !== PrimitiveKind.PrimitiveString &&
@@ -1329,8 +1364,11 @@ function prepareInstructionMetadata(fn: PreparedFunction, instruction: PreparedI
     instruction.operatorCode === OperatorCode.Remainder ||
     instruction.operatorCode === OperatorCode.ShiftLeft ||
     instruction.operatorCode === OperatorCode.ShiftRight;
-  instruction.fastScalar =
+  instruction.privateScalar =
     instruction.logicalCost > 0 &&
+    ((instruction.effects ?? 255) &
+      (Effect.Call | Effect.Suspend | Effect.Host | Effect.Control)) ===
+      0 &&
     (instruction.name === "jump" ||
       (instruction.scalarPrimitive !== undefined &&
         !riskyOperator &&

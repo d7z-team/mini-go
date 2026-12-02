@@ -84,13 +84,13 @@ func TestPreparedMapIteratorUsesIndexedCursor(t *testing.T) {
 		if err := f.nextMapIteratorAt(0, "range"); err != nil {
 			t.Fatal(err)
 		}
-		if got := f.slotValues[0].materializedData(); got != want[0] {
+		if got := f.rawSlotValue(0).materializedData(); got != want[0] {
 			t.Fatalf("indexed key = %#v, want %d", got, want[0])
 		}
-		if got := f.slotValues[1].materializedData(); got != want[1] {
+		if got := f.rawSlotValue(1).materializedData(); got != want[1] {
 			t.Fatalf("indexed value = %#v, want %d", got, want[1])
 		}
-		if f.slotValues[2].Data != true {
+		if f.rawSlotValue(2).Data != true {
 			t.Fatal("indexed iterator did not publish success")
 		}
 	}
@@ -98,7 +98,7 @@ func TestPreparedMapIteratorUsesIndexedCursor(t *testing.T) {
 	if err := f.nextMapIteratorAt(0, "range"); err != nil {
 		t.Fatal(err)
 	}
-	if f.slotValues[2].Data != false || f.mapIteratorSlots[0].admittedBytes != 0 {
+	if f.rawSlotValue(2).Data != false || f.mapIteratorSlots[0].admittedBytes != 0 {
 		t.Fatal("indexed iterator did not release at end")
 	}
 	if err := f.initMapIteratorAt(0, "range", object); err != nil {
@@ -167,7 +167,7 @@ func TestMapIteratorReplacementAdmissionFailureKeepsPreviousOwner(t *testing.T) 
 	if err := f.nextMapIteratorAt(0, "range"); err != nil {
 		t.Fatal(err)
 	}
-	if value, ok := f.slotValues[1].signedValue(); !ok || value != 42 {
+	if value, ok := f.rawSlotValue(1).signedValue(); !ok || value != 42 {
 		t.Fatalf("previous iterator lost its value: %+v", f.slotValues)
 	}
 }
@@ -204,7 +204,7 @@ func TestMapIteratorSkipsReinsertedKeyAndObservesUpdates(t *testing.T) {
 	if values[2].Data != false {
 		t.Fatal("reinserted key visited")
 	}
-	if err = module.vm.executeInstruction(nil, f, &preparedInstruction{op: preparedMapIterClose, local: &ir.LocalPayload{Local: "range"}}); err != nil {
+	if err = module.vm.executeInstruction(nil, f, &preparedInstruction{op: preparedMapIterClose, preparedInstructionData: &preparedInstructionData{local: &ir.LocalPayload{Local: "range"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if f.mapIteratorSlots[0] != nil {

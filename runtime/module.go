@@ -134,13 +134,16 @@ func (m *moduleInstance) formatType(ref types.TypeRef) string {
 
 func (m *moduleInstance) runtimeType(ref types.TypeRef) vmType {
 	if m == nil || m.executable == nil {
-		return vmType{Ref: ref}
+		return runtimeTypeWithTable(ref, nil)
+	}
+	if typ, ok := m.executable.runtimeTypes[ref]; ok {
+		return typ
 	}
 	if runtimeType, ok := m.runtimeTypes.load(ref); ok {
 		return runtimeType
 	}
 	runtimeType := runtimeTypeWithTable(ref, &m.executable.Artifact.TypeTable)
-	runtimeType.text = types.FormatWithTable(&m.executable.Artifact.TypeTable, ref)
+	runtimeType = runtimeType.withDisplay(types.FormatWithTable(&m.executable.Artifact.TypeTable, ref), runtimeType.isStandalone())
 
 	m.runtimeTypes.store(ref, runtimeType)
 	return runtimeType

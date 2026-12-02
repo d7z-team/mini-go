@@ -219,7 +219,7 @@ func TestFFIPayloadBytesRequiresStructuredByteSliceType(t *testing.T) {
 		t.Fatalf("alias nil byte slice = %q, %v", payload, err)
 	}
 
-	incomplete := vmType{Ref: ref, text: "Slice<Uint8>"}
+	incomplete := vmType{descriptor: &runtimeTypeDescriptor{Ref: ref, text: "Slice<Uint8>"}}
 	if _, err := ffiPayloadBytes(nil, newVMValue(incomplete, (*vmSlice)(nil))); err == nil {
 		t.Fatal("tableless composite type was accepted through its display text")
 	}

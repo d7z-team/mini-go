@@ -62,7 +62,7 @@ func reflectTypeChild(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
 	if !child.Valid() {
 		return nil, errors.New("reflect: invalid type child")
 	}
-	return []vmValue{reflectTypeValueForRuntimeType(ctx, module, vmType{Ref: child, Table: parent.Table})}, nil
+	return []vmValue{reflectTypeValueForRuntimeType(ctx, module, runtimeTypeWithTable(child, parent.table()))}, nil
 }
 
 func reflectTypeMethod(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
@@ -212,7 +212,7 @@ func reflectValueElem(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
 		return reflectValueError("reflect: Elem of invalid Value"), nil
 	}
 	module := reflectRelationModule(ctx)
-	if data.Type.Ref.Kind == types.Any || module != nil && module.isInterfaceType(data.Type) {
+	if data.Type.ref().Kind == types.Any || module != nil && module.isInterfaceType(data.Type) {
 		elem, ok, err := reflectDynamicValue(ctx, data)
 		if err != nil {
 			return reflectValueError(err.Error()), nil

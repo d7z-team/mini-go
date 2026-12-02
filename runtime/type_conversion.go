@@ -36,14 +36,14 @@ type conversionMetadata struct {
 func conversionMetadataFor(target vmType) conversionMetadata {
 	metadata := conversionMetadata{}
 	metadata.numeric, metadata.numericOK = target.NumericInfo()
-	if target.Table != nil && target.Ref.Kind == types.Named {
-		underlying := target.Table.Underlying(target.Ref)
+	if target.table() != nil && target.ref().Kind == types.Named {
+		underlying := target.table().Underlying(target.ref())
 		if underlying.Kind == types.Primitive {
 			metadata.primitive = underlying.Primitive
 			metadata.primitiveOK = true
 		}
-	} else if target.Ref.Kind == types.Primitive {
-		metadata.primitive = target.Ref.Primitive
+	} else if target.ref().Kind == types.Primitive {
+		metadata.primitive = target.ref().Primitive
 		metadata.primitiveOK = true
 	}
 	return metadata
@@ -143,8 +143,8 @@ func (m *moduleInstance) convertValueWithVariadic(value vmValue, target any, tar
 	if targetText == "" {
 		return vmValue{}, errors.New("missing target type")
 	}
-	if targetType.Ref.Kind == types.Any {
-		if value.Type.Ref.Kind == types.Any {
+	if targetType.ref().Kind == types.Any {
+		if value.Type.ref().Kind == types.Any {
 			return value, nil
 		}
 		return newVMValue(targetType, value), nil
@@ -157,7 +157,7 @@ func (m *moduleInstance) convertValueWithVariadic(value vmValue, target any, tar
 		out.Type = targetType
 		return out, nil
 	}
-	if value.Type.Ref.Kind == types.Any {
+	if value.Type.ref().Kind == types.Any {
 		return vmValue{}, fmt.Errorf("cannot convert Any to %s; use a type assertion", targetText)
 	} else if m.isInterfaceType(value.Type) {
 		return vmValue{}, fmt.Errorf("cannot convert %s to %s; use a type assertion", value.Type, targetText)
@@ -172,7 +172,7 @@ func (m *moduleInstance) convertValueWithVariadic(value vmValue, target any, tar
 		value.Type = targetType
 		return value, nil
 	}
-	if sourceElem, sourcePointer := value.Type.PointerElem(); sourcePointer && value.Type.Ref.Kind != types.Named && targetType.Ref.Kind != types.Named {
+	if sourceElem, sourcePointer := value.Type.PointerElem(); sourcePointer && value.Type.ref().Kind != types.Named && targetType.ref().Kind != types.Named {
 		if targetElem, targetPointer := targetType.PointerElem(); targetPointer &&
 			m.conversionUnderlyingIdentical(sourceElem, targetElem) {
 			pointer, ok := value.payload().(*vmPointer)

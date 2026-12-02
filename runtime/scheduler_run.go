@@ -123,7 +123,7 @@ func (machine *executionMachine) initializeModule(task *executionTask, caller *e
 		}
 		return ready(task, caller)
 	}
-	initFrame, err := machine.vm.newExecutionFrame(module, moduleInitFunctionID, nil, nil, task.id, 0, false, 0)
+	initFrame, err := machine.vm.newExecutionFrame(module, moduleInitFunctionID, nil, nil, task.id, 0, 0)
 	if err != nil {
 		return err
 	}
@@ -162,7 +162,7 @@ const (
 	taskYieldBudget    = "budget"
 )
 
-func (vm *vm) newExecutionFrame(module *moduleInstance, functionID string, args []vmValue, captureSlots []*slot, contextID int64, expectedResults int, qualifyResults bool, additionalStorage int64, batches ...*managedAllocationBatch) (*executionFrame, error) {
+func (vm *vm) newExecutionFrame(module *moduleInstance, functionID string, args []vmValue, captureSlots []*slot, contextID int64, expectedResults int, additionalStorage int64, batches ...*managedAllocationBatch) (*executionFrame, error) {
 	if module == nil || module.executable == nil {
 		return nil, errors.New("nil module")
 	}
@@ -170,18 +170,22 @@ func (vm *vm) newExecutionFrame(module *moduleInstance, functionID string, args 
 	if !ok {
 		return nil, fmt.Errorf("unknown function %q", functionID)
 	}
-	return vm.newPreparedExecutionFrame(module, fn, args, captureSlots, contextID, expectedResults, qualifyResults, additionalStorage, batches...)
+	return vm.newPreparedExecutionFrame(module, fn, args, captureSlots, contextID, expectedResults, additionalStorage, batches...)
 }
 
-func (vm *vm) newPreparedExecutionFrame(module *moduleInstance, fn loadedFunction, args []vmValue, captureSlots []*slot, contextID int64, expectedResults int, qualifyResults bool, additionalStorage int64, batches ...*managedAllocationBatch) (*executionFrame, error) {
-	return vm.newPreparedExecutionFrameWithSource(module, fn, args, nil, captureSlots, contextID, expectedResults, qualifyResults, additionalStorage, batches...)
+func (vm *vm) newPreparedExecutionFrame(module *moduleInstance, fn loadedFunction, args []vmValue, captureSlots []*slot, contextID int64, expectedResults int, additionalStorage int64, batches ...*managedAllocationBatch) (*executionFrame, error) {
+	return vm.newPreparedExecutionFrameWithSource(module, fn, args, nil, captureSlots, contextID, expectedResults, additionalStorage, batches...)
 }
 
-func (vm *vm) newPreparedExecutionFrameFromOperands(module *moduleInstance, fn loadedFunction, caller *frame, operands []ir.Operand, captureSlots []*slot, contextID int64, expectedResults int, qualifyResults bool, additionalStorage int64, batches ...*managedAllocationBatch) (*executionFrame, error) {
-	return vm.newPreparedExecutionFrameWithSource(module, fn, nil, &frameArgumentSource{caller: caller, operands: operands}, captureSlots, contextID, expectedResults, qualifyResults, additionalStorage, batches...)
+func (vm *vm) newPreparedExecutionFrameFromOperands(module *moduleInstance, fn loadedFunction, caller *frame, operands []ir.Operand, captureSlots []*slot, contextID int64, expectedResults int, batches ...*managedAllocationBatch) (*executionFrame, error) {
+	source := &frameArgumentSource{caller: caller, operands: operands}
+	if caller.slotPC >= 0 && caller.slotPC < len(caller.function.Instructions) {
+		source.transfers = caller.function.Instructions[caller.slotPC].arguments
+	}
+	return vm.newPreparedExecutionFrameWithSource(module, fn, nil, source, captureSlots, contextID, expectedResults, 0, batches...)
 }
 
-func (vm *vm) newPreparedExecutionFrameWithSource(module *moduleInstance, fn loadedFunction, args []vmValue, source *frameArgumentSource, captureSlots []*slot, contextID int64, expectedResults int, qualifyResults bool, additionalStorage int64, batches ...*managedAllocationBatch) (*executionFrame, error) {
+func (vm *vm) newPreparedExecutionFrameWithSource(module *moduleInstance, fn loadedFunction, args []vmValue, source *frameArgumentSource, captureSlots []*slot, contextID int64, expectedResults int, additionalStorage int64, batches ...*managedAllocationBatch) (*executionFrame, error) {
 	argumentCount := len(args)
 	if source != nil {
 		argumentCount = len(source.operands)
@@ -217,7 +221,6 @@ func (vm *vm) newPreparedExecutionFrameWithSource(module *moduleInstance, fn loa
 	callFrame.execution = executionFrame{
 		frame:           callFrame,
 		expectedResults: expectedResults,
-		qualifyResults:  qualifyResults,
 		pinnedRevision:  pinnedRevision,
 	}
 	return &callFrame.execution, nil
@@ -235,7 +238,7 @@ func (vm *vm) prepareScheduledFunction(module *moduleInstance, functionID string
 	if err := machine.admitTask(); err != nil {
 		return err
 	}
-	root, err := vm.newExecutionFrame(module, functionID, args, nil, contextID, -1, false, ir.StorageControlRecordBytes)
+	root, err := vm.newExecutionFrame(module, functionID, args, nil, contextID, -1, ir.StorageControlRecordBytes)
 	if err != nil {
 		return Error{
 			Generation:  module.revision.generation,
@@ -376,7 +379,7 @@ func (machine *executionMachine) runTask(task *executionTask, slice *taskSlice) 
 			callFrame := current.frame
 			pc := callFrame.pc
 			deferAllocationLease = (task.execution == nil || task.execution.profileEvery == 0) &&
-				pc < len(callFrame.function.FastRunEnd) && callFrame.function.FastRunEnd[pc] != 0
+				pc < len(callFrame.function.PrivateRunEnd) && callFrame.function.PrivateRunEnd[pc] != 0
 		}
 	}
 	// The serial owner path does not go through taskBatch.launch, so it must
@@ -506,13 +509,13 @@ func (machine *executionMachine) runTask(task *executionTask, slice *taskSlice) 
 		}
 		if !retrying && task.chargedInstructionSteps == 0 && !debugging &&
 			(task.execution == nil || task.execution.profileEvery == 0) &&
-			pc < len(callFrame.function.FastRunEnd) && callFrame.function.FastRunEnd[pc] != 0 {
-			runEnd := int(callFrame.function.FastRunEnd[pc])
+			pc < len(callFrame.function.PrivateRunEnd) && callFrame.function.PrivateRunEnd[pc] != 0 {
+			runEnd := int(callFrame.function.PrivateRunEnd[pc])
 			chargeInOwner := false
 			for callFrame.pc < runEnd {
 				fastPC := callFrame.pc
 				fastInstruction := &callFrame.function.Instructions[fastPC]
-				if !fastInstruction.fastScalar {
+				if !fastInstruction.private {
 					chargeInOwner = true
 					break
 				}
@@ -520,8 +523,20 @@ func (machine *executionMachine) runTask(task *executionTask, slice *taskSlice) 
 				if cost == 0 {
 					cost = 1
 				}
+				var branch *preparedInstruction
+				if fastInstruction.compareBranch {
+					next := &callFrame.function.Instructions[fastPC+1]
+					combined := cost + next.logicalCost
+					if combined >= cost && int64(combined) <= task.stepsLeft &&
+						combined <= uint32(taskInstructionQuantum-task.quantumSteps) &&
+						(slice.limit == 0 || int(combined) <= slice.limit-slice.attempted) {
+						branch = next
+						cost = combined
+					}
+				}
 				if cost > uint32(taskInstructionQuantum-task.quantumSteps) {
-					return taskYield{kind: taskYieldCooperate}, nil, nil
+					chargeInOwner = true
+					break
 				}
 				if slice.limit > 0 && int(cost) > slice.limit-slice.attempted {
 					chargeInOwner = true
@@ -552,12 +567,17 @@ func (machine *executionMachine) runTask(task *executionTask, slice *taskSlice) 
 				task.chargedInstructionSteps = 0
 				callFrame.beginMicroInstruction(fastPC, fastInstruction)
 				callFrame.pc++
-				if err := machine.vm.executeInstruction(task, callFrame, fastInstruction); err != nil {
-					return taskYield{}, nil, machine.vm.runtimeInstructionError(callFrame, functionID, fastPC, fastInstruction, err)
+				callFrame.fusedBranch = branch
+				yield, err := machine.runDataInstruction(task, current, fastPC, fastInstruction)
+				if err != nil {
+					return taskYield{}, nil, err
+				}
+				if yield.kind != "" {
+					return yield, nil, nil
 				}
 				// A branch terminates the current straight-line run even when its
 				// target happens to remain inside the same numeric PC interval.
-				if callFrame.pc != fastPC+1 || fastInstruction.op == preparedJump ||
+				if current.completionActive || callFrame.pc != fastPC+1 || fastInstruction.op == preparedJump ||
 					fastInstruction.op == preparedJumpIf {
 					break
 				}
@@ -566,7 +586,7 @@ func (machine *executionMachine) runTask(task *executionTask, slice *taskSlice) 
 				continue
 			}
 		}
-		if deferAllocationLease && !inst.fastScalar {
+		if deferAllocationLease && !inst.private {
 			return taskYield{kind: taskYieldCooperate}, nil, nil
 		}
 		if !retrying {

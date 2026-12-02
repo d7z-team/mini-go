@@ -1,19 +1,30 @@
 package runtime
 
 import (
-	"encoding/binary"
+	"math"
 
 	"github.com/d7z-team/mini-go/compiler/types"
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
-// integerOperand reads prepared lanes without constructing the general value
+func (f *frame) readOperand(operand ir.Operand) (vmValue, error) {
+	switch operand.Kind {
+	case ir.OperandConstant:
+		return f.module.constantValueAt(int(operand.Index))
+	case ir.OperandLocal:
+		return f.localCells[operand.Index].load(), nil
+	default:
+		return f.slotValue(int(operand.Index)), nil
+	}
+}
+
+// scalarOperand reads prepared lanes without constructing the general value
 // view. Shared/addressable cells keep the synchronized ordinary operand path.
-func (f *frame) integerOperand(operand ir.Operand, info types.NumericInfo) (uint64, bool) {
+func (f *frame) scalarOperand(operand ir.Operand, primitive types.PrimitiveKind) (uint64, bool) {
 	switch operand.Kind {
 	case ir.OperandConstant:
 		result := f.module.constantData[operand.Index].result.Load()
-		if result != nil && result.err == nil && result.value.scalarKind != 0 {
+		if result != nil && result.err == nil && (result.value.scalarKind != 0 || primitive == types.PrimitiveBool) {
 			return result.value.scalar, true
 		}
 	case ir.OperandLocal:
@@ -23,29 +34,70 @@ func (f *frame) integerOperand(operand ir.Operand, info types.NumericInfo) (uint
 		}
 	default:
 		index := int(operand.Index)
-		if f.tempInitialized[index] && !f.tempHeap[index] {
-			offset := f.tempOffsets[index]
-			raw := f.tempStorage[offset : offset+f.tempLayouts[index].Stride]
-			var bits uint64
-			switch len(raw) {
-			case 1:
-				bits = uint64(raw[0])
-			case 2:
-				bits = uint64(binary.LittleEndian.Uint16(raw))
-			case 4:
-				bits = uint64(binary.LittleEndian.Uint32(raw))
-			case 8:
-				bits = binary.LittleEndian.Uint64(raw)
-			default:
-				return 0, false
-			}
-			if info.Kind == types.NumericSigned && info.Bits < 64 {
-				bits = uint64(int64(bits<<uint(64-info.Bits)) >> uint(64-info.Bits))
-			}
-			return bits, true
+		if f.function.Storage != nil && f.function.Storage.scalarSlots[len(f.localCells)+index] {
+			return f.tempScalars[index], true
 		}
 	}
 	return 0, false
+}
+
+func normalizeRegisterBits(bits uint64, primitive types.PrimitiveKind) uint64 {
+	switch primitive {
+	case types.PrimitiveInt8:
+		return uint64(int64(int8(bits)))
+	case types.PrimitiveInt16:
+		return uint64(int64(int16(bits)))
+	case types.PrimitiveInt32:
+		return uint64(int64(int32(bits)))
+	case types.PrimitiveUint8:
+		return uint64(uint8(bits))
+	case types.PrimitiveUint16:
+		return uint64(uint16(bits))
+	case types.PrimitiveUint32:
+		return uint64(uint32(bits))
+	case types.PrimitiveFloat32:
+		return math.Float64bits(float64(float32(math.Float64frombits(bits))))
+	default:
+		return bits
+	}
+}
+
+func (f *frame) rawSlotValue(index int) vmValue {
+	if f.function.Storage != nil {
+		index = f.function.Storage.valueIndexes[index]
+	}
+	if index < 0 {
+		return vmValue{}
+	}
+	return f.slotValues[index]
+}
+
+func (f *frame) setRawSlotValue(index int, value vmValue) {
+	if f.function.Storage != nil {
+		index = f.function.Storage.valueIndexes[index]
+	}
+	if index >= 0 {
+		f.slotValues[index] = value
+	}
+}
+
+func (f *frame) writeScalar(target uint32, bits uint64, primitive types.PrimitiveKind) bool {
+	bits = normalizeRegisterBits(bits, primitive)
+	if target&ir.LocalOutput != 0 {
+		cell := f.localCells[target&^ir.LocalOutput]
+		if cell.directOwner != f {
+			return false
+		}
+		f.directScalars[cell.directIndex] = bits
+		f.directInitialized[cell.directIndex] = true
+		return true
+	}
+	if f.function.Storage == nil || !f.function.Storage.scalarSlots[len(f.localCells)+int(target)] {
+		return false
+	}
+	f.tempScalars[target] = bits
+	f.tempInitialized[target] = true
+	return true
 }
 
 func (f *frame) beginMicroInstruction(pc int, inst *preparedInstruction) {

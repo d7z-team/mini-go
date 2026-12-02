@@ -1,0 +1,11 @@
+package data
+
+type Pair struct {
+	Values [2]int16
+	Text string
+}
+
+func Change(pair Pair, value int16) (Pair, int) {
+	pair.Values[0] = value
+	return pair, len(pair.Text)
+}

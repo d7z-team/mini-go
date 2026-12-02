@@ -66,7 +66,8 @@ impl TaskBatch {
 }
 
 pub(super) fn can_execute_private_instruction(task: &Task) -> bool {
-    if task.pending_write.is_some()
+    if task.private_fallback
+        || task.pending_write.is_some()
         || task.selection_completion.is_some()
         || task.pending_error.is_some()
         || task.instruction_active
@@ -90,111 +91,20 @@ pub(super) fn can_execute_private_instruction(task: &Task) -> bool {
     {
         return false;
     }
-    match frame.prepared.execution[frame.pc] {
-        PreparedInstruction::GetPath(index) => !frame.prepared.field_paths[index]
-            .iter()
-            .any(|step| step.indirect),
-        PreparedInstruction::Constant(index) => matches!(
-            frame.revision.program.constant_data[index],
-            PreparedConstant::Scalar(_)
-        ),
-        PreparedInstruction::Local {
-            index,
-            store,
-            rebind,
-            move_source,
-        } => match &frame.locals[index] {
-            Local::Private(value) if !store => {
-                frame.heap.payload_initialized(*value).unwrap_or(false)
-            }
-            Local::Shared(value) if !store => {
-                frame.heap.payload_initialized(*value).unwrap_or(false)
-            }
-            Local::Inline(slot) if !store => !frame.scalar_values.is_uninitialized(*slot),
-            Local::Aggregate(slot) if !store => !frame.aggregate_values.is_uninitialized(*slot),
-            Local::Private(value) if !rebind => {
-                frame.operand_from_end(frame.pc, 0).is_some_and(|input| {
-                    frame
-                        .heap
-                        .payload_type(*value)
-                        .is_ok_and(|stored| stored.as_ref() == Some(&input.typ))
-                })
-            }
-            Local::Inline(slot) if !rebind => {
-                frame.operand_from_end(frame.pc, 0).is_some_and(|input| {
-                    crate::instance::frame::InlineScalar::from_value(&input).is_some()
-                        && !frame.scalar_values.is_uninitialized(*slot)
-                })
-            }
-            Local::Aggregate(destination) if store && !rebind && move_source != u32::MAX => {
-                frame.aggregate_values.can_copy_slot_from(
-                    *destination,
-                    &frame.slot_aggregate_values,
-                    move_source as usize,
-                )
-            }
-            _ => false,
-        },
-        PreparedInstruction::Jump { conditional, .. } => {
-            !conditional
-                || frame
-                    .operand_from_end(frame.pc, 0)
-                    .is_some_and(|value| matches!(value.data, Data::Bool(_)))
-        }
-        PreparedInstruction::Unary(_) => frame.operand_count(frame.pc) != 0,
-        PreparedInstruction::MinMax { arg_count, .. } => frame.operand_count(frame.pc) >= arg_count,
-        PreparedInstruction::Binary(operator) => {
-            frame.operand_count(frame.pc) >= 2
-                && !(operator.operator == crate::operators::Operator::Add
-                    && matches!(
-                        (
-                            &frame.operand_from_end(frame.pc, 1).unwrap().data,
-                            &frame.operand_from_end(frame.pc, 0).unwrap().data
-                        ),
-                        (Data::String(_), Data::String(_))
-                    ))
-        }
-        PreparedInstruction::Operand => match &frame.prepared.code[frame.pc] {
-            Instruction::LoadIndex => frame.operand_count(frame.pc) >= 2,
-            Instruction::Pop => frame.operand_count(frame.pc) != 0,
-            Instruction::Zero(_) => matches!(
-                frame.prepared.operand_types[frame.pc],
-                Some(
-                    TypeIdentity::Any
-                        | TypeIdentity::Primitive(_)
-                        | TypeIdentity::Pointer(_)
-                        | TypeIdentity::Slice(_)
-                )
-            ),
-            Instruction::LoadField(_) | Instruction::Len | Instruction::Cap => {
-                frame.operand_count(frame.pc) >= 1
-            }
-            Instruction::StringRuneAt | Instruction::StringNextRuneIndex => {
-                let descriptor = frame
-                    .operand_count(frame.pc)
-                    .checked_sub(2)
-                    .and_then(|position| frame.input_string_descriptor(frame.pc, position))
-                    .is_some();
-                frame.operand_count(frame.pc) >= 2
-                    && (descriptor
-                        || matches!(
-                            frame.operand_from_end(frame.pc, 1).unwrap().data,
-                            Data::String(_)
-                        ))
-                    && frame
-                        .operand_from_end(frame.pc, 0)
-                        .is_some_and(|value| value.index().is_ok())
-            }
-            Instruction::MapIterClose(_) => true,
-            _ => false,
-        },
-        PreparedInstruction::HasOps(_)
-        | PreparedInstruction::Intrinsic(_)
-        | PreparedInstruction::Construct(_)
-        | PreparedInstruction::Upvalue { .. }
-        | PreparedInstruction::Global { .. }
-        | PreparedInstruction::TypeDispatch(_) => false,
+    if frame.prepared.effects[frame.pc] & wire::EFFECT_OWNER != 0 {
+        return false;
     }
+    matches!(
+        frame.prepared.execution[frame.pc],
+        PreparedInstruction::GetPath(_)
+            | PreparedInstruction::Constant(_)
+            | PreparedInstruction::Local { .. }
+            | PreparedInstruction::Unary(_)
+            | PreparedInstruction::Binary(_)
+            | PreparedInstruction::Jump { .. }
+            | PreparedInstruction::Operand
+            | PreparedInstruction::MinMax { .. }
+    )
 }
 
 pub(super) fn run_private_batch(
@@ -298,9 +208,16 @@ pub(super) fn execute_private_slice(
         };
         let cost = (*cost).max(1) as usize;
         if remaining < cost as u64 || cost > quantum - steps {
+            if steps == 0 {
+                task.private_fallback = true;
+            }
+            break;
+        }
+        if frame.prepared.effects[pc] & wire::EFFECT_OWNER != 0 {
             break;
         }
         if !try_execute_private_instruction(task, types) {
+            task.private_fallback = true;
             break;
         }
         task.step_grant.as_mut().unwrap().remaining -= cost as u64;
@@ -649,12 +566,13 @@ pub(super) fn try_execute_private_instruction(task: &mut Task, types: &TypeRegis
                     .checked_sub(2)
                     .and_then(|position| frame.input_string_descriptor(pc, position));
                 if let Some(descriptor) = string_descriptor {
-                    let Ok(Some(bytes)) = descriptor.read(&frame.heap, index, 1) else {
+                    let mut byte = [0; 1];
+                    let Ok(Some(_)) = descriptor.read_into(&frame.heap, index, &mut byte) else {
                         return false;
                     };
                     result = Some(Value {
                         typ: TypeIdentity::Primitive(wire::PrimitiveUint8),
-                        data: Data::Unsigned(u64::from(bytes[0])),
+                        data: Data::Unsigned(u64::from(byte[0])),
                     });
                 } else {
                     let direct = frame
@@ -761,10 +679,12 @@ pub(super) fn try_execute_private_instruction(task: &mut Task, types: &TypeRegis
                     .checked_sub(2)
                     .and_then(|position| frame.input_string_descriptor(pc, position));
                 let (rune, width) = if let Some(descriptor) = string_descriptor {
-                    let Ok(Some(bytes)) = descriptor.read(&frame.heap, index, 4) else {
+                    let mut prefix = [0; 4];
+                    let Ok(Some(bytes)) = descriptor.read_into(&frame.heap, index, &mut prefix)
+                    else {
                         return false;
                     };
-                    crate::value::decode_rune(&bytes)
+                    crate::value::decode_rune(bytes)
                 } else {
                     let Some(Value {
                         data: Data::String(bytes),
@@ -955,6 +875,23 @@ mod tests {
                     ("binary",json!({"operator":"/"}),json!({"inputs":[[0,0],[0,1]],"outputs":[2],"release":[0,1]})),
                     ("return",json!({"result_count":1}),json!({"inputs":[[0,2]],"release":[2]}))])}]);
         })
+    }
+
+    #[test]
+    fn private_failure_returns_the_uncharged_operation_to_the_owner() {
+        let mut vm = Instance::new(division_program(0), ExecutionLimits::default()).unwrap();
+        vm.start("default", &[]).unwrap();
+        vm.running.step_grant = vm.scope_steps[&vm.running.scope].reserve(64, 64).unwrap();
+        let run = run_private_slice(std::mem::take(&mut vm.running), 64, vm.types.clone());
+        assert_eq!(run.steps, 2);
+        assert_eq!(run.task.frames.last().unwrap().pc, 2);
+        assert!(!can_execute_private_instruction(&run.task));
+        vm.running = run.task;
+        assert_eq!(vm.poll_steps(1).unwrap(), PollStatus::Running);
+        assert_eq!(vm.steps(), 1);
+        assert_eq!(vm.poll_steps(1).unwrap_err().code, "panic");
+        assert_eq!(vm.steps(), 1);
+        vm.close().unwrap();
     }
 
     #[test]

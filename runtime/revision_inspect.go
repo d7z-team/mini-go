@@ -267,6 +267,9 @@ func (i *Instance) RevisionRoots(ctx context.Context, generation uint64, limits 
 							break
 						}
 						if group.name == "slot" {
+							if frame.function.Storage != nil {
+								n = frame.function.Storage.valueSlots[n]
+							}
 							value = frame.slotValue(n)
 						}
 						ref := root

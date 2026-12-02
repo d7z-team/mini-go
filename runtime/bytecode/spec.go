@@ -64,6 +64,7 @@ type PayloadSpec struct {
 }
 
 type OpcodeSpec struct {
+	Effects   Effects      `json:"effects"`
 	Extension string       `json:"extension,omitempty"`
 	Op        string       `json:"op"`
 	Category  string       `json:"category"`
@@ -83,6 +84,7 @@ type OperandArity struct {
 }
 
 type ReflectSpec struct {
+	Effects     Effects   `json:"effects"`
 	Op          ReflectOp `json:"op"`
 	Name        string    `json:"name"`
 	Signature   string    `json:"signature"`
@@ -93,7 +95,10 @@ func CurrentSpec() Spec {
 	var reflection []ReflectSpec
 	for _, d := range intrinsicDescriptors {
 		if d.Reflect != 0 {
-			reflection = append(reflection, ReflectSpec{Op: d.Reflect, Name: d.ReflectName(), Signature: d.Signature, BoxedInputs: d.BoxedInputs})
+			reflection = append(reflection, ReflectSpec{
+				Op: d.Reflect, Name: d.ReflectName(), Signature: d.Signature, BoxedInputs: d.BoxedInputs,
+				Effects: (Instruction{Op: OpReflect, Payload: ReflectPayload{Op: d.Reflect}}).Effects(),
+			})
 		}
 	}
 	return Spec{
@@ -179,14 +184,20 @@ func EncodeSpecJSON() ([]byte, error) {
 }
 
 func OpcodeSpecs() []OpcodeSpec {
-	return append([]OpcodeSpec(nil), opcodeSpecs...)
+	out := append([]OpcodeSpec(nil), opcodeSpecs...)
+	for i := range out {
+		out[i].Effects = OpcodeEffects(Opcode(i + 1))
+	}
+	return out
 }
 
 func OpcodeSpecFor(op Opcode) (OpcodeSpec, bool) {
 	if !IsKnownOpcode(op) {
 		return OpcodeSpec{}, false
 	}
-	return opcodeSpecs[int(op)-1], true
+	spec := opcodeSpecs[int(op)-1]
+	spec.Effects = OpcodeEffects(op)
+	return spec, true
 }
 
 func PayloadSpecs() []PayloadSpec {

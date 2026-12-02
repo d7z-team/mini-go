@@ -28,23 +28,30 @@ type referenceEdge struct {
 // Addressed locals and upvalues are cells even when their contents are scalar.
 // storageCells additionally identifies backend-owned storage records: writes
 // need their existing identity even when the old value is otherwise dead.
-func PrepareFrameReferences(fn *Function, localReferences, temporaryReferences, storageCells []bool) (FrameReferences, error) {
+func PrepareFrameReferences(fn *Function, localReferences, temporaryReferences, storageCells []bool, prepared ...*ControlFlow) (FrameReferences, error) {
 	if fn == nil || fn.Code == nil || len(localReferences) != len(fn.Locals) || len(temporaryReferences) != len(fn.Code.Types) {
 		return FrameReferences{}, errors.New("reference plan storage does not match function")
 	}
 	if storageCells != nil && len(storageCells) != len(fn.Locals) {
 		return FrameReferences{}, errors.New("reference plan cells do not match function")
 	}
-	operations, err := fn.Operations()
-	if err != nil {
-		return FrameReferences{}, err
+	var flow *ControlFlow
+	var err error
+	if len(prepared) != 0 {
+		flow = prepared[0]
+	} else {
+		flow, err = AnalyzeControlFlow(fn.Code)
+		if err != nil {
+			return FrameReferences{}, err
+		}
 	}
+	operations := flow.Operations
 	count := len(operations)
 	localCount, temporaryCount := len(fn.Locals), len(fn.Code.Types)
 	storageCount := localCount + temporaryCount + len(fn.Upvalues)
 	words := (storageCount + 63) / 64
 	plan := FrameReferences{Cells: make([]bool, localCount), AtPC: make([]uint32, count+1)}
-	locals, upvalues, labels := make(map[string]int, localCount), make(map[string]int, len(fn.Upvalues)), make(map[string]int)
+	locals, upvalues := make(map[string]int, localCount), make(map[string]int, len(fn.Upvalues))
 	for index, local := range fn.Locals {
 		locals[local.ID] = index
 	}
@@ -74,7 +81,7 @@ func PrepareFrameReferences(fn *Function, localReferences, temporaryReferences, 
 			}
 		}
 	}
-	for pc, operation := range operations {
+	for _, operation := range operations {
 		switch payload := operation.Payload.(type) {
 		case AddressPayload:
 			markCell(payload)
@@ -82,11 +89,6 @@ func PrepareFrameReferences(fn *Function, localReferences, temporaryReferences, 
 			for _, capture := range payload.Captures {
 				markCell(capture)
 			}
-		case LabelPayload:
-			if _, exists := labels[payload.Label]; exists {
-				return FrameReferences{}, fmt.Errorf("reference plan has duplicate label %q", payload.Label)
-			}
-			labels[payload.Label] = pc
 		}
 	}
 	if err != nil {
@@ -173,7 +175,7 @@ func PrepareFrameReferences(fn *Function, localReferences, temporaryReferences, 
 			}
 		}
 		branch := func(label, binding string) {
-			target, found := labels[label]
+			target, found := flow.Labels[label]
 			if !found {
 				err = fmt.Errorf("reference plan has unknown label %q", label)
 				return

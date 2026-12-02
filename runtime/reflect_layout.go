@@ -40,12 +40,12 @@ func (m *moduleInstance) reflectTypeLayoutSeen(typ string, seen map[string]struc
 }
 
 func (m *moduleInstance) reflectRuntimeTypeLayoutSeen(typ vmType, seen map[string]struct{}) reflectTypeLayout {
-	table := typ.Table
+	table := typ.table()
 	layouts := types.ReflectionLayouts{Table: table}
-	if layout, ok := layouts.Layout(typ.Ref); ok {
+	if layout, ok := layouts.Layout(typ.ref()); ok {
 		return reflectTypeLayout{align: layout.Align, size: layout.Size, bits: layout.Bits, chanDir: layout.ChanDir}
 	}
-	if typ.Ref.Kind == types.Named && m != nil {
+	if typ.ref().Kind == types.Named && m != nil {
 		if owner, name, ok := m.qualifiedTypeModule(typ.String()); ok && owner != m {
 			return owner.reflectTypeLayoutSeen(name, seen)
 		}

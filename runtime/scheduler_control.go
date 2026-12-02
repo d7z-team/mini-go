@@ -106,11 +106,7 @@ func (machine *executionMachine) executeControlBody(task *executionTask, current
 				if err != nil {
 					return err
 				}
-				qualify := target.modulePath() != caller.frame.module.modulePath()
-				if qualify {
-					args = caller.frame.module.qualifyValuesForArgumentBoundary(args)
-				}
-				callee, err := machine.vm.newPreparedExecutionFrame(target, functionForInitialization, args, nil, task.id, payload.ResultCount, qualify, 0, task.allocationBatch)
+				callee, err := machine.vm.newPreparedExecutionFrame(target, functionForInitialization, args, nil, task.id, payload.ResultCount, 0, task.allocationBatch)
 				caller.frame.releasePopValues()
 				if err != nil {
 					return err
@@ -119,21 +115,11 @@ func (machine *executionMachine) executeControlBody(task *executionTask, current
 				return nil
 			})
 		}
-		var callee *executionFrame
-		if target == callFrame.module {
-			operands, operandErr := callFrame.takeCallOperands(payload.ArgCount)
-			if operandErr != nil {
-				return taskYield{}, true, operandErr
-			}
-			callee, err = machine.vm.newPreparedExecutionFrameFromOperands(target, function, callFrame, operands, nil, task.id, payload.ResultCount, false, 0, task.allocationBatch)
-		} else {
-			args, popErr := callFrame.popN(payload.ArgCount)
-			if popErr != nil {
-				return taskYield{}, true, popErr
-			}
-			args = callFrame.module.qualifyValuesForArgumentBoundary(args)
-			callee, err = machine.vm.newPreparedExecutionFrame(target, function, args, nil, task.id, payload.ResultCount, true, 0, task.allocationBatch)
+		operands, operandErr := callFrame.takeCallOperands(payload.ArgCount)
+		if operandErr != nil {
+			return taskYield{}, true, operandErr
 		}
+		callee, err := machine.vm.newPreparedExecutionFrameFromOperands(target, function, callFrame, operands, nil, task.id, payload.ResultCount, task.allocationBatch)
 		if err != nil {
 			return taskYield{}, true, err
 		}
@@ -154,20 +140,27 @@ func (machine *executionMachine) executeControlBody(task *executionTask, current
 		return taskYield{}, true, machine.enterDirectTailCall(task, current, target, function, payload)
 	case preparedCallValue:
 		payload := inst.call
-		values, err := callFrame.popN(payload.ArgCount + 1)
+		operands, err := callFrame.takeCallOperands(payload.ArgCount + 1)
 		if err != nil {
 			return taskYield{}, true, err
 		}
-		if target, ok := values[0].payload().(reflectMakeFuncTarget); ok {
-			args := values[1:]
-			if target.handlerModule != callFrame.module {
-				args = callFrame.module.qualifyValuesForArgumentBoundary(args)
+		value, err := callFrame.readOperand(operands[0])
+		if err != nil {
+			return taskYield{}, true, err
+		}
+		if target, ok := value.payload().(reflectMakeFuncTarget); ok {
+			args := make([]vmValue, len(operands)-1)
+			for i, operand := range operands[1:] {
+				args[i], err = callFrame.readOperand(operand)
+				if err != nil {
+					return taskYield{}, true, err
+				}
 			}
 			request, err := target.callbackRequest(machine.vm, args)
 			if err != nil {
 				return taskYield{}, true, err
 			}
-			callee, err := machine.vm.newExecutionFrame(request.module, request.functionID, request.args, request.captureSlots, task.id, request.resultCount, false, 0, task.allocationBatch)
+			callee, err := machine.vm.newExecutionFrame(request.module, request.functionID, request.args, request.captureSlots, task.id, request.resultCount, 0, task.allocationBatch)
 			if err != nil {
 				return taskYield{}, true, err
 			}
@@ -175,7 +168,7 @@ func (machine *executionMachine) executeControlBody(task *executionTask, current
 			task.frames = append(task.frames, callee)
 			return taskYield{}, true, nil
 		}
-		target, ref, err := machine.vm.resolveFunctionValue(callFrame.module, values[0])
+		target, ref, err := machine.vm.resolveFunctionValue(callFrame.module, value)
 		if err != nil {
 			if errors.Is(err, errNilFunctionCall) {
 				machine.startPanic(task, current, pc, newVMValue("String", errNilFunctionCall.Error()))
@@ -183,12 +176,11 @@ func (machine *executionMachine) executeControlBody(task *executionTask, current
 			}
 			return taskYield{}, true, err
 		}
-		args := values[1:]
-		qualify := target.modulePath() != callFrame.module.modulePath()
-		if qualify {
-			args = callFrame.module.qualifyValuesForArgumentBoundary(args)
+		function, ok := target.executable.Functions[ref.FunctionID]
+		if !ok {
+			return taskYield{}, true, fmt.Errorf("unknown function %q", ref.FunctionID)
 		}
-		callee, err := machine.vm.newExecutionFrame(target, ref.FunctionID, args, ref.captureSlots, task.id, payload.ResultCount, qualify, 0, task.allocationBatch)
+		callee, err := machine.vm.newPreparedExecutionFrameFromOperands(target, function, callFrame, operands[1:], ref.captureSlots, task.id, payload.ResultCount, task.allocationBatch)
 		if err != nil {
 			return taskYield{}, true, err
 		}
@@ -213,11 +205,7 @@ func (machine *executionMachine) executeControlBody(task *executionTask, current
 		// second argument slice before frame activation.
 		values[0] = receiver
 		args := values
-		qualify := target.modulePath() != callFrame.module.modulePath()
-		if qualify {
-			args = callFrame.module.qualifyValuesForArgumentBoundary(args)
-		}
-		callee, err := machine.vm.newExecutionFrame(target, functionID, args, nil, task.id, payload.ResultCount, qualify, 0, task.allocationBatch)
+		callee, err := machine.vm.newExecutionFrame(target, functionID, args, nil, task.id, payload.ResultCount, 0, task.allocationBatch)
 		if err != nil {
 			return taskYield{}, true, err
 		}
@@ -234,13 +222,10 @@ func (machine *executionMachine) executeControlBody(task *executionTask, current
 			return taskYield{}, true, err
 		}
 		args := values[1:]
-		if target.modulePath() != callFrame.module.modulePath() {
-			args = callFrame.module.qualifyValuesForArgumentBoundary(args)
-		}
 		childID := machine.vm.nextSpawnExecutionContextID()
 		// Spawn has no caller result slots; the child's declared return values
 		// are discarded when its task completes.
-		childFrame, err := machine.vm.newExecutionFrame(target, ref.FunctionID, args, ref.captureSlots, childID, -1, false, ir.StorageControlRecordBytes)
+		childFrame, err := machine.vm.newExecutionFrame(target, ref.FunctionID, args, ref.captureSlots, childID, -1, ir.StorageControlRecordBytes)
 		if err != nil {
 			return taskYield{}, true, err
 		}
@@ -385,6 +370,11 @@ func (machine *executionMachine) executeControlBody(task *executionTask, current
 		return taskYield{}, true, nil
 	case preparedReturn:
 		payload := inst.returnValue
+		if len(task.frames) > 1 && len(callFrame.defers) == 0 && !callFrame.hasResultLocals() && current.resume == nil && !current.deferred &&
+			payload.ResultCount == current.expectedResults && callFrame.returnRegisters(task.frames[len(task.frames)-2].frame, inst.operands.Inputs) {
+			current.setCompletion(frameCompletion{forwarded: true})
+			return taskYield{}, true, nil
+		}
 		values, err := callFrame.popN(payload.ResultCount)
 		if err != nil {
 			return taskYield{}, true, err
@@ -406,20 +396,13 @@ func (machine *executionMachine) enterDirectTailCall(task *executionTask, curren
 	if payload == nil {
 		return errors.New("tail call missing descriptor")
 	}
-	inputs, err := callFrame.popN(payload.ArgCount)
+	operands, err := callFrame.takeCallOperands(payload.ArgCount)
 	if err != nil {
 		return err
 	}
-	// newFrame copies arguments into callee-owned storage before this frame
-	// can yield, so the reusable pop buffer is safe to pass directly.
-	args := inputs
-	qualify := target.modulePath() != callFrame.module.modulePath()
-	if qualify {
-		args = callFrame.module.qualifyValuesForArgumentBoundary(args)
-	}
 	debugging := machine.vm.breakpointsActive.Load() || machine.vm.debugStepActive.Load() || machine.vm.hostPauseRequested.Load()
-	if !debugging && len(callFrame.defers) == 0 && !qualify {
-		callee, err := machine.vm.newPreparedExecutionFrame(target, function, args, nil, task.id, current.expectedResults, current.qualifyResults, 0, task.allocationBatch)
+	if !debugging && len(callFrame.defers) == 0 {
+		callee, err := machine.vm.newPreparedExecutionFrameFromOperands(target, function, callFrame, operands, nil, task.id, current.expectedResults, task.allocationBatch)
 		if err != nil {
 			return err
 		}
@@ -433,7 +416,7 @@ func (machine *executionMachine) enterDirectTailCall(task *executionTask, curren
 		callFrame.recycle()
 		return nil
 	}
-	callee, err := machine.vm.newPreparedExecutionFrame(target, function, args, nil, task.id, payload.ResultCount, qualify, 0, task.allocationBatch)
+	callee, err := machine.vm.newPreparedExecutionFrameFromOperands(target, function, callFrame, operands, nil, task.id, payload.ResultCount, task.allocationBatch)
 	if err != nil {
 		return err
 	}

@@ -31,7 +31,7 @@ func reflectZeroValue(module *moduleInstance, typ string) vmValue {
 	if module != nil {
 		if target, name, ok := module.qualifiedTypeModule(typ); ok {
 			value := target.zeroValue(name)
-			return target.qualifyValueForExport(value)
+			return value
 		}
 		return module.zeroValue(typ)
 	}
@@ -185,8 +185,8 @@ func reflectTypeValueForRuntimeType(ctx intrinsicContext, module *moduleInstance
 	if !typ.Valid() {
 		return zeroReflectTypeValue()
 	}
-	if typ.Ref.Kind == types.Named && typ.Ref.Named.ModulePath != "" && typ.Ref.Named.DeclID != "" && module != nil && module.registry != nil {
-		if info, ok := module.registry.findType(typ.Ref.Named.ModulePath, string(typ.Ref.Named.DeclID)); ok {
+	if typ.ref().Kind == types.Named && typ.ref().Named.ModulePath != "" && typ.ref().Named.DeclID != "" && module != nil && module.registry != nil {
+		if info, ok := module.registry.findType(typ.ref().Named.ModulePath, string(typ.ref().Named.DeclID)); ok {
 			return reflectTypeRecord(ctx, info)
 		}
 	}
@@ -198,7 +198,7 @@ func reflectTypeValueForRuntimeType(ctx intrinsicContext, module *moduleInstance
 }
 
 func reflectKindCode(typ vmType) int {
-	ref := typ.Ref
+	ref := typ.ref()
 	if ref.Kind == types.Any {
 		return 20
 	}

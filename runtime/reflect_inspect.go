@@ -88,7 +88,7 @@ func reflectInspectAssign(ctx intrinsicContext, args []vmValue) ([]vmValue, erro
 	} else {
 		// Signature coercion also handles untyped function references. It must
 		// not erase the identity of two distinct defined function types.
-		if source.Type.Ref.Kind == types.Named && pointer.Type.Ref.Kind == types.Named &&
+		if source.Type.ref().Kind == types.Named && pointer.Type.ref().Kind == types.Named &&
 			!module.isInterfaceType(pointer.Type) && !module.sameRuntimeType(source.Type, pointer.Type) {
 			return []vmValue{newVMValue("Bool", false)}, nil
 		}

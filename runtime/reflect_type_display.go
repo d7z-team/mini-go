@@ -11,7 +11,7 @@ import (
 // reflect.Type.String. Runtime identity continues to use the structured
 // TypeRef and its canonical key.
 func reflectSourceType(module *moduleInstance, typ vmType) string {
-	return reflectSourceTypeRef(module, typ.Table, typ.Ref, make(map[types.TypeID]bool))
+	return reflectSourceTypeRef(module, typ.table(), typ.ref(), make(map[types.TypeID]bool))
 }
 
 func reflectSourceTypeRef(module *moduleInstance, table *types.TypeTable, ref types.TypeRef, seen map[types.TypeID]bool) string {
