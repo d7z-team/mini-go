@@ -5,6 +5,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -16,25 +18,25 @@ import (
 
 const (
 	Format  = "mini-go-compile-cache"
-	Version = 32
+	Version = 37
 
-	packageActionDomain   = "mini-go/package-action/binary/v2"
-	packageManifestDomain = "minigo/package-manifest/v5\x00"
-	prepareActionDomain   = "mini-go/prepare-action/binary/v1"
+	packageActionDomain   = "mini-go/package-action/binary/v3"
+	packageManifestDomain = "minigo/package-manifest/v6\x00"
+	prepareActionDomain   = "mini-go/prepare-action/binary/v2"
 	symbolActionDomain    = "mini-go/symbol-action/binary/v1"
 )
 
 // Cache stores compiler-derived package and execution-image state and owns
 // per-action process locks used to suppress duplicate work.
 type Cache interface {
-	LookupCompileManifest(Action) (ManifestLookup, error)
-	LookupCompile(Action) (Lookup, error)
-	StoreCompile(action Action, artifact CompiledArtifact, symbols ir.PackageSymbols, packageData PackageData) (Manifest, error)
+	LookupCompileManifest(CompileAction) (ManifestLookup, error)
+	LookupCompile(CompileAction) (Lookup, error)
+	StoreCompile(action CompileAction, pkg CompiledPackage) (Manifest, error)
 	LookupPrepare(PrepareAction) (PrepareLookup, error)
 	StorePrepare(PrepareAction, PreparedOutput) error
 	LookupSymbols(SymbolAction) (SymbolLookup, error)
 	StoreSymbols(SymbolAction, ir.ProgramSymbols) error
-	LockCompile(context.Context, Action) (func(), error)
+	LockCompile(context.Context, CompileAction) (func(), error)
 	LockPrepare(context.Context, PrepareAction) (func(), error)
 	LockSymbols(context.Context, SymbolAction) (func(), error)
 }
@@ -51,38 +53,105 @@ type Dependency struct {
 }
 
 type Action struct {
-	LimitsHash       string        `json:"limits_hash"`
-	Format           string        `json:"format"`
-	Version          int           `json:"version"`
-	Compiler         string        `json:"compiler"`
-	IRFormat         string        `json:"ir_format"`
-	IRVersion        int           `json:"ir_version"`
-	OpcodeSet        string        `json:"opcode_set"`
-	IntrinsicSchema  string        `json:"intrinsic_schema"`
-	Optimization     uint8         `json:"optimization"`
-	Target           target.Target `json:"target"`
-	PackageID        string        `json:"package_id"`
-	ModulePath       string        `json:"module_path"`
-	Package          string        `json:"package"`
-	SourceFiles      []SourceFile  `json:"source_files,omitempty"`
-	ResourceFiles    []SourceFile  `json:"resource_files,omitempty"`
-	DependencyHashes []Dependency  `json:"dependency_hashes,omitempty"`
+	// InlineInputs is the current dependency body inventory. It validates the
+	// cached usage receipt without invalidating unrelated bodies in the action ID.
+	InlineInputs     map[InlineReference]string `json:"-"`
+	LimitsHash       string                     `json:"limits_hash"`
+	Format           string                     `json:"format"`
+	Version          int                        `json:"version"`
+	Compiler         string                     `json:"compiler"`
+	IRFormat         string                     `json:"ir_format"`
+	IRVersion        int                        `json:"ir_version"`
+	OpcodeSet        string                     `json:"opcode_set"`
+	IntrinsicSchema  string                     `json:"intrinsic_schema"`
+	Optimization     uint8                      `json:"optimization"`
+	Target           target.Target              `json:"target"`
+	PackageID        string                     `json:"package_id"`
+	ModulePath       string                     `json:"module_path"`
+	Package          string                     `json:"package"`
+	SourceFiles      []SourceFile               `json:"source_files,omitempty"`
+	ResourceFiles    []SourceFile               `json:"resource_files,omitempty"`
+	DependencyHashes []Dependency               `json:"dependency_hashes,omitempty"`
+}
+
+// CompileAction owns normalized inputs and their identity. Cache operations
+// share this immutable snapshot, independently of the caller's mutable builder.
+type CompileAction struct{ data *compileActionData }
+
+type compileActionData struct {
+	input Action
+	id    ActionID
+	key   string
+	err   error
+}
+
+func (a Action) Prepare() CompileAction {
+	input, err := a.normalized()
+	data := &compileActionData{input: input, err: err}
+	if err == nil {
+		data.input.InlineInputs = maps.Clone(a.InlineInputs)
+		w := identity.New(packageActionDomain)
+		EncodeIdentityAction(w, input)
+		sum, encodeErr := w.Sum()
+		data.id, data.err = ActionID(sum), encodeErr
+		data.key = data.id.String()
+	}
+	return CompileAction{data: data}
+}
+
+func (a CompileAction) ID() (ActionID, error) {
+	if a.data == nil {
+		return ActionID{}, errors.New("missing compile action")
+	}
+	return a.data.id, a.data.err
+}
+
+func (a CompileAction) Key() (string, error) {
+	if _, err := a.ID(); err != nil {
+		return "", err
+	}
+	return a.data.key, nil
+}
+
+func (a CompileAction) ModulePath() string {
+	if a.data == nil {
+		return ""
+	}
+	return a.data.input.ModulePath
+}
+
+func (a CompileAction) MaterialJSON() ([]byte, error) {
+	if _, err := a.ID(); err != nil {
+		return nil, err
+	}
+	return canonicalJSON(a.data.input)
+}
+
+func (a CompileAction) Inputs() (Action, error) {
+	if _, err := a.ID(); err != nil {
+		return Action{}, err
+	}
+	input := a.data.input
+	input.Target.Tags = slices.Clone(input.Target.Tags)
+	input.SourceFiles = slices.Clone(input.SourceFiles)
+	input.ResourceFiles = slices.Clone(input.ResourceFiles)
+	input.DependencyHashes = slices.Clone(input.DependencyHashes)
+	input.InlineInputs = maps.Clone(a.data.input.InlineInputs)
+	return input, nil
 }
 
 type Lookup struct {
-	Artifact     ir.Artifact
-	Symbols      ir.PackageSymbols
-	ExportData   PackageData
-	ArtifactHash string
-	ExportHash   string
-	Hit          bool
-	Reason       string
+	Package CompiledPackage
+	Hit     bool
+	Reason  string
 }
 
 type Manifest struct {
 	ArtifactHash        string
 	ExportHash          string
 	RuntimeDependencies []string
+	InlineHashes        []InlineFingerprint
+	InlineDependencies  []InlineDependency
 }
 
 type ManifestLookup struct {
@@ -93,7 +162,7 @@ type ManifestLookup struct {
 
 type PrepareArtifact struct {
 	ModulePath string `json:"module_path"`
-	// Hash identifies the package artifact before dependency hashes are bound.
+	// Hash identifies package code before reachable distribution content is selected.
 	Hash string `json:"hash"`
 }
 
@@ -162,14 +231,7 @@ func NewCompileAction(compiler string, buildTarget target.Target, modulePath, pa
 }
 
 func (a Action) ID() (ActionID, error) {
-	data, err := a.normalized()
-	if err != nil {
-		return ActionID{}, err
-	}
-	w := identity.New(packageActionDomain)
-	EncodeIdentityAction(w, data)
-	sum, err := w.Sum()
-	return ActionID(sum), err
+	return a.Prepare().ID()
 }
 
 func (a Action) Key() (string, error) {

@@ -11,7 +11,7 @@ func TestReflectedFunctionMetadataRetainsCapturedRevision(t *testing.T) {
 	var revisions []*moduleInstance
 	for _, kind := range []types.PrimitiveKind{types.PrimitiveInt, types.PrimitiveString} {
 		typ := types.Builtin(kind)
-		function := loadedFunction{Decl: ir.Function{
+		function := &loadedFunction{Decl: ir.Function{
 			ID: "fn.saved",
 			Signature: types.FunctionSignature{
 				Params: []types.TypeParam{{Type: typ}}, Results: []types.TypeRef{typ},
@@ -19,7 +19,7 @@ func TestReflectedFunctionMetadataRetainsCapturedRevision(t *testing.T) {
 		}}
 		revisions = append(revisions, newModuleInstance(&executable{
 			Artifact:  ir.NewArtifact("example/library", "library"),
-			Functions: map[string]loadedFunction{function.Decl.ID: function},
+			Functions: map[string]*loadedFunction{function.Decl.ID: function},
 		}))
 	}
 	saved := newVMValue("Function", functionRef{ModulePath: "example/library", FunctionID: "fn.saved", exact: revisions[0]})

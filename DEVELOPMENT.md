@@ -90,13 +90,27 @@ O1 可展开短直线汇编内核，O2 可展开带分支的内核与短分派�
 显示实际编译的调用点、展开决策和 HIR 成本。缓存命中时复用已有结果。
 `bytecode.WriteDisassemblyWithSymbols` 用符号表中从 1 起算的 `inline_sites` 索引还原调用链，索引 0 对应物理帧。
 维护这些规则时使用[跨端语料](testdata/runtime/source/stdlib_asm_dispatch/main.mgo)核对四种能力组合。
-O2 还按相同体积与深度预算展开跨包小函数；内联体及新增传递依赖参与编译缓存身份。
+O2 还按相同体积与深度预算展开跨包小函数，支持字段 getter、非挂起的反射 wrapper、固定引用字段及命名返回。
+内联保持实参求值顺序，每次激活重置命名返回；实际查询的候选及其效果调用闭包记录为缓存使用凭据，
+依赖导出契约、候选体变化和候选体的可用性共同决定复用。
 跨包与汇编调用的资格、依赖闭包及增长预算集中在[源码内联](compiler/optimize/source_inline.go)。
 包导出数据的 `InlineBodies` 保存可展开源码体，格式版本由 [export.go](compiler/cache/export.go) 管理。
+内联体由 [inline-binary](cmd/mini-go-dev/inline_binary.go) 按 HIR 模型生成固定 schema 编解码。
+每个函数独立编码，目录记录边界和摘要；缓存命中核对原始记录，编译使用时再解码函数体。
+优化函数按需拥有 CFG、def/use、程序点保护和支配树，传播与活跃性使用基本块 worklist；
+有界整数表达式范围用于比较折叠与无异常外提。函数实际变化后失效相关事实，工作预算耗尽保留原表达式。
 JSON 的固定模型解码由 [bytecode-json](cmd/mini-go-dev/bytecode_json.go) 生成，字段分派同时检查重复键、未知字段和 null；
 嵌套动态数据继续经过严格校验；差分测试以通用 schema 校验和 `encoding/json` 解码为独立参考。
 执行代码的 `instructions`、`blocks`、`operands` 使用规范 padded base64 二进制区段：版本字节为 1，记录数量及字段使用规范 ULEB128 u32。
 各端先检查版本、整数范围、剩余载荷和尾随数据，再执行类型、CFG、根映射与能力校验。编码规则由 [sections.go](runtime/bytecode/sections.go) 拥有，三端契约同步生成。
+完整包体由 [bytecode-binary](cmd/mini-go-dev/bytecode_binary.go) 从 Go 模型生成 Go/Rust codec 与 TypeScript 读取 schema。
+`MGB` 加版本字节标识包格式，区段目录使用 little-endian u32 的编号和长度；字符串池去重文本，
+记录以字段掩码表示可选字段，整数使用规范 ULEB128，带符号数使用 ZigZag，集合以 0 和长度加一表示 nil 与内容。
+代码区段沿用上述 packed 表示。外部输入先核对区段、宽度、计数、掩码和尾随数据，再执行语义校验。
+包体在外层 JSON 中以规范 base64 字符串携带，摘要覆盖该 JSON 字符串的实际字节。
+包体字符串内直接使用未转义的 base64 字符，三端在加载边界执行相同的编码约束。
+`bytecode.CanonicalJSON` 提供结构化诊断投影；`EncodeJSON` 和 `EncodeExecutionImage` 交付执行产物。
+镜像摘要只遍历 manifest，模块路径按 UTF-8 字节排序。
 
 ### 外部参考
 

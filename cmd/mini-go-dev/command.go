@@ -37,6 +37,16 @@ func runDevCLI(args []string, stdout, stderr io.Writer) error {
 			return errors.New("bytecode-json accepts no arguments")
 		}
 		return generateBytecodeJSON()
+	case "bytecode-binary":
+		if len(args) != 1 {
+			return errors.New("bytecode-binary accepts no arguments")
+		}
+		return generateBytecodeBinary()
+	case "inline-binary":
+		if len(args) != 1 {
+			return errors.New("inline-binary accepts no arguments")
+		}
+		return generateInlineBinary()
 	case "runtime-contract":
 		return runRuntimeContract(args[1:], stderr)
 	case "runtime-vectors", "runtime-stdlib-vectors":

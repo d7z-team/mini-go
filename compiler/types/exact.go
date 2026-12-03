@@ -13,7 +13,7 @@ func (t *TypeTable) TypeExact(ref TypeRef) bool {
 	if t == nil {
 		return false
 	}
-	if t.byID == nil || t.indexOwner != t {
+	if t.byID == nil {
 		if err := t.rebuildIndexes(); err != nil {
 			return false
 		}

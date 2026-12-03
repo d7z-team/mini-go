@@ -185,7 +185,7 @@ func (h *hidden) Read() int64 {
 		t.Fatalf("expected main artifact")
 	}
 	var sawQualifiedLocal bool
-	if fn, functionSymbols, ok := artifactFunctionByName(mainArtifact, result.PackageSymbols["example/main"], "Main"); ok {
+	if fn, functionSymbols, ok := artifactFunctionByName(mainArtifact, result.Packages["example/main"].CopySymbols(), "Main"); ok {
 		localNames := functionLocalNames(functionSymbols)
 		for _, local := range fn.Locals {
 			if localNames[local.ID] == "value" && types.FormatWithTable(&mainArtifact.TypeTable, local.Type) == "Ptr<example/lib.hidden>" {

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { gunzipSync } from "node:zlib";
 import { operandSection, wordSection } from "../../src/vm/sections";
+import { decodePackageBinary, encodePackageBinary } from "../../src/vm/package-binary";
 
 const source = gunzipSync(
   await readFile(new URL("../../../../testdata/runtime/execution.json.gz", import.meta.url)),
@@ -100,12 +101,47 @@ export function sealImage(image) {
         (code.operands ?? []).length,
       );
     }
+    if (typeof archive.artifact !== "string")
+      archive.artifact = encodePackageBinary(archive.artifact);
     archive.artifact_hash = createHash("sha256")
       .update(JSON.stringify(archive.artifact))
       .digest("hex");
   }
-  image.hash = "";
-  image.hash = createHash("sha256").update(JSON.stringify(image)).digest("hex");
+  const hash = createHash("sha256").update("minigo.image.manifest.v1\0");
+  const count = (value) => {
+    const data = Buffer.alloc(8);
+    data.writeBigUInt64LE(BigInt(value));
+    hash.update(data);
+  };
+  const text = (value) => {
+    const data = Buffer.from(value);
+    count(data.length);
+    hash.update(data);
+  };
+  text(image.format);
+  count(image.version);
+  text(image.compiler_id);
+  text(image.contract_id);
+  count(image.target.tags.length);
+  image.target.tags.forEach(text);
+  text(image.root);
+  count(image.entries.length);
+  for (const entry of image.entries) {
+    text(entry.name);
+    text(entry.module_path);
+    text(entry.function_id);
+  }
+  count(image.capabilities?.length ?? 0);
+  image.capabilities?.forEach(text);
+  const paths = Object.keys(image.packages).sort((left, right) =>
+    Buffer.compare(Buffer.from(left), Buffer.from(right)),
+  );
+  count(paths.length);
+  for (const path of paths) {
+    text(path);
+    text(image.packages[path].artifact_hash);
+  }
+  image.hash = hash.digest("hex");
   return new TextEncoder().encode(JSON.stringify(image));
 }
 
@@ -124,6 +160,20 @@ function encodeSection(words, count = words.length / 4) {
 export function mutableImage(bytes) {
   const image = JSON.parse(new TextDecoder().decode(bytes));
   for (const archive of Object.values(image.packages)) {
+    archive.artifact = JSON.parse(
+      JSON.stringify(decodePackageBinary(archive.artifact), (_key, value) => {
+        if (
+          value &&
+          typeof value === "object" &&
+          "raw" in value &&
+          Object.keys(value).length === 1
+        ) {
+          const number = Number(value.raw);
+          if (Number.isSafeInteger(number)) return number;
+        }
+        return value;
+      }),
+    );
     for (const fn of archive.artifact.functions ?? []) {
       const code = fn.code;
       if (!code) continue;

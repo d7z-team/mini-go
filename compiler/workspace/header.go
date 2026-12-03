@@ -1,8 +1,6 @@
 package workspace
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"sort"
 	"strconv"
@@ -22,6 +20,7 @@ type PackageHeader struct {
 	Imports     []string
 	Hash        string
 	importSpans map[string]source.Span
+	snapshot    SourceSnapshot
 }
 
 func ScanPackageHeader(pkg SourcePackage) (PackageHeader, []source.Diagnostic, error) {
@@ -30,16 +29,22 @@ func ScanPackageHeader(pkg SourcePackage) (PackageHeader, []source.Diagnostic, e
 
 func ScanPackageHeaderWithLimits(pkg SourcePackage, limits Limits) (PackageHeader, []source.Diagnostic, error) {
 	limits = normalizeLimits(limits)
-	pkg, err := normalizePackage(pkg)
+	snapshot, err := FreezeSourcePackage(pkg)
 	if err != nil {
 		return PackageHeader{}, nil, err
 	}
+	header, diagnostics := scanPackageHeader(snapshot, limits)
+	header.Source = snapshot.Copy()
+	return header, diagnostics, nil
+}
+
+func scanPackageHeader(snapshot SourceSnapshot, limits Limits) (PackageHeader, []source.Diagnostic) {
+	pkg := snapshot.data.source
 	packageName := ""
 	importSpans := map[string]source.Span{}
 	collector := source.NewDiagnosticCollector(limits.MaxDiagnostics)
 	for fileIndex := range pkg.Files {
 		file := source.InitializeFile(pkg.Files[fileIndex])
-		pkg.Files[fileIndex] = file
 		if file.OriginPath != "" {
 			file.Path = file.OriginPath
 		}
@@ -63,18 +68,19 @@ func ScanPackageHeaderWithLimits(pkg SourcePackage, limits Limits) (PackageHeade
 		ordered = append(ordered, modulePath)
 	}
 	sort.Strings(ordered)
-	hasher := sha256.New()
-	hasher.Write([]byte(source.HashFiles(pkg.Files)))
-	for _, resource := range pkg.Resources {
-		hasher.Write([]byte{0})
-		hasher.Write([]byte(resource.Path))
-		hasher.Write([]byte{0})
-		hasher.Write([]byte(resource.Hash))
-	}
 	return PackageHeader{
-		Source: pkg, Candidates: append([]SourceCandidate(nil), pkg.SourceCandidates...), Package: packageName,
-		Imports: ordered, Hash: hex.EncodeToString(hasher.Sum(nil)), importSpans: importSpans,
-	}, collector.Diagnostics(), nil
+		snapshot: snapshot,
+		Source:   pkg, Candidates: append([]SourceCandidate(nil), pkg.SourceCandidates...), Package: packageName,
+		Imports: ordered, Hash: snapshot.data.contentHash, importSpans: importSpans,
+	}, collector.Diagnostics()
+}
+
+// ParseSnapshotWithLimits parses the same input that established this header.
+func (header PackageHeader) ParseSnapshotWithLimits(limits Limits) (OwnedPackage, []source.Diagnostic, error) {
+	if header.snapshot.data == nil {
+		return ParseOwnedPackageWithLimits(header.Source, limits)
+	}
+	return parseSourceSnapshot(header.snapshot, limits)
 }
 
 func scanFileHeader(scanned scanner.Result) (string, map[string]source.Span, []source.Diagnostic) {

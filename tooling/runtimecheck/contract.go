@@ -378,6 +378,7 @@ func GenerateTypeScriptContract(sources fs.FS) ([]byte, error) {
 	out.WriteString("export const CONTRACT = ")
 	out.Write(encoded)
 	out.WriteString(" as const;\n\n")
+	fmt.Fprintf(&out, "export const PACKAGE_BINARY_SCHEMA = %s as const;\n\n", bytecode.PackageBinarySchema)
 	out.WriteString("export const STORAGE_COST = CONTRACT.storage_costs;\n\n")
 	out.WriteString("export const STORAGE_PRIMITIVE_BYTES = CONTRACT.primitive_storage;\n\n")
 	out.WriteString("export function checkedStorageBytes(header: bigint, count: bigint, stride: bigint): bigint | undefined {\n  if (header < 0n || count < 0n || stride < 0n) return undefined;\n  const bytes = header + count * stride;\n  return bytes <= 0x7fffffffffffffffn ? bytes : undefined;\n}\n\n")

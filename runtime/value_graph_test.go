@@ -57,13 +57,13 @@ func TestRuntimeValueWalkerFindsNestedMethodRevision(t *testing.T) {
 func TestReflectMethodCallUsesCapturedModule(t *testing.T) {
 	oldModule := &moduleInstance{executable: &executable{
 		Artifact: ir.Artifact{Module: ir.Module{Path: "example/method"}},
-		Functions: map[string]loadedFunction{
+		Functions: map[string]*loadedFunction{
 			"fn.method.old": {ResultTypes: []vmType{coerceRuntimeType("Int")}},
 		},
 	}}
 	currentModule := &moduleInstance{executable: &executable{
 		Artifact:  ir.Artifact{Module: ir.Module{Path: "example/method"}},
-		Functions: map[string]loadedFunction{},
+		Functions: map[string]*loadedFunction{},
 	}}
 	target := reflectMethodTarget{
 		Receiver: newVMValue("Int", int64(1)),

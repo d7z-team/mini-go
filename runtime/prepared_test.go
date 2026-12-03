@@ -58,6 +58,7 @@ func TestPreparedConversionBindsScalarMetadata(t *testing.T) {
 		t.Fatal("numeric conversion was not classified as scalar")
 	}
 	frame := &frame{
+		function:     &loadedFunction{},
 		module:       &moduleInstance{},
 		slotValues:   []vmValue{newVMValue("Int64", int64(257))},
 		slotOperands: &ir.RegisterFlow{Inputs: []ir.Operand{{Kind: ir.OperandSlot, Index: 0}}, Outputs: []uint32{0}},
@@ -123,6 +124,7 @@ func TestPreparedConversionPreservesNamedScalarAndAggregateSemantics(t *testing.
 		}
 		instruction.bindTypes(table, "example/module")
 		frame := &frame{
+			function:     &loadedFunction{},
 			module:       &moduleInstance{},
 			slotValues:   []vmValue{input},
 			slotOperands: &ir.RegisterFlow{Inputs: []ir.Operand{{Kind: ir.OperandSlot, Index: 0}}, Outputs: []uint32{0}},

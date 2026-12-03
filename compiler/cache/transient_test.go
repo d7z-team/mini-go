@@ -13,28 +13,29 @@ func TestTransientCacheOwnsValuesAndEvictsAsOneEntry(t *testing.T) {
 	store := NewTransient(TransientConfig{MaxEntries: 1, MaxBytes: 1 << 20})
 	firstAction := testCacheAction("example/first", "first", nil, nil)
 	firstArtifact := ir.NewArtifact("example/first", "first")
-	if _, err := store.StoreCompile(firstAction, mustSealArtifact(t, firstArtifact), mustPackageSymbols(t, firstArtifact), mustPackageData(t, firstArtifact)); err != nil {
+	if _, err := store.StoreCompile(firstAction.Prepare(), mustCompiledPackage(t, firstArtifact)); err != nil {
 		t.Fatal(err)
 	}
-	lookup, err := store.LookupCompile(firstAction)
+	lookup, err := store.LookupCompile(firstAction.Prepare())
 	if err != nil || !lookup.Hit {
 		t.Fatalf("first lookup = %#v, %v", lookup, err)
 	}
-	lookup.Artifact.Module.Path = "mutated"
-	again, err := store.LookupCompile(firstAction)
-	if err != nil || !again.Hit || again.Artifact.Module.Path != "example/first" {
+	mutable := lookup.Package.Code().Copy()
+	mutable.Module.Path = "mutated"
+	again, err := store.LookupCompile(firstAction.Prepare())
+	if err != nil || !again.Hit || again.Package.Code().Copy().Module.Path != "example/first" {
 		t.Fatalf("cache shared caller mutation: %#v, %v", again, err)
 	}
 
 	secondAction := testCacheAction("example/second", "second", nil, nil)
 	secondArtifact := ir.NewArtifact("example/second", "second")
-	if _, err := store.StoreCompile(secondAction, mustSealArtifact(t, secondArtifact), mustPackageSymbols(t, secondArtifact), mustPackageData(t, secondArtifact)); err != nil {
+	if _, err := store.StoreCompile(secondAction.Prepare(), mustCompiledPackage(t, secondArtifact)); err != nil {
 		t.Fatal(err)
 	}
-	if evicted, err := store.LookupCompile(firstAction); err != nil || evicted.Hit {
+	if evicted, err := store.LookupCompile(firstAction.Prepare()); err != nil || evicted.Hit {
 		t.Fatalf("evicted lookup = %#v, %v", evicted, err)
 	}
-	if manifest, err := store.LookupCompileManifest(firstAction); err != nil || manifest.Hit {
+	if manifest, err := store.LookupCompileManifest(firstAction.Prepare()); err != nil || manifest.Hit {
 		t.Fatalf("evicted manifest = %#v, %v", manifest, err)
 	}
 	stats := store.Stats()
@@ -66,13 +67,6 @@ func TestTransientEstimatesIncludeVariablePayloads(t *testing.T) {
 		"symbol location": estimatePackageSymbolsBytes(ir.PackageSymbols{Functions: []ir.FunctionSymbols{{
 			Locations: []ir.InstructionSymbol{{Points: []ir.Location{{File: text}}}},
 		}}}),
-	}
-	artifact := ir.NewArtifact("slots", "slots")
-	artifact.Functions = []ir.Function{{ID: "main", Code: &ir.MicroCode{Operands: []ir.RegisterFlow{{}}}}}
-	before := estimateArtifactBytes(artifact)
-	artifact.Functions[0].Code.Operands[0].ReleaseBefore = make([]uint32, 1024)
-	if growth := estimateArtifactBytes(artifact) - before; growth < 4096 {
-		t.Fatalf("entry release metadata underestimated: %d bytes", growth)
 	}
 	for name, size := range cases {
 		if size < int64(len(text)) {
@@ -130,13 +124,17 @@ func TestTransientCompileCacheCountsPackageSymbols(t *testing.T) {
 	symbols := mustPackageSymbols(t, artifact)
 	symbols.Files = []ir.SourceFile{{ID: "file.large", Path: strings.Repeat("source/", 1024)}}
 	data := mustPackageData(t, artifact)
-	baseSize := estimateArtifactBytes(artifact) + estimatePackageDataBytes(data)
+	baseSize := mustFreezePackage(t, artifact).RetainedBytes() + estimatePackageDataBytes(data)
 	symbolSize := estimatePackageSymbolsBytes(symbols)
 	store := NewTransient(TransientConfig{MaxEntries: 4, MaxBytes: baseSize + symbolSize - 1})
-	if _, err := store.StoreCompile(action, mustSealArtifact(t, artifact), symbols, data); err != nil {
+	compiled, err := NewCompiledPackage(mustFreezePackage(t, artifact), symbols, data)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if lookup, err := store.LookupCompile(action); err != nil || lookup.Hit {
+	if _, err := store.StoreCompile(action.Prepare(), compiled); err != nil {
+		t.Fatal(err)
+	}
+	if lookup, err := store.LookupCompile(action.Prepare()); err != nil || lookup.Hit {
 		t.Fatalf("oversized symbol entry remained cached: %#v, %v", lookup, err)
 	}
 	stats := store.Stats()

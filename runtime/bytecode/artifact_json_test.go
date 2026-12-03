@@ -29,11 +29,11 @@ func TestHashIsStableForSameArtifact(t *testing.T) {
 	}
 }
 
-func TestHashMatchesCanonicalJSONSHA256(t *testing.T) {
+func TestHashMatchesEncodedPackageSHA256(t *testing.T) {
 	artifact := NewArtifact("example/module", "main")
 	artifact.Functions = []Function{{Code: &MicroCode{}, ID: "fn.main", Signature: testSignature("function() Void")}}
 
-	payload, err := CanonicalJSON(&artifact)
+	payload, err := EncodeJSON(&artifact)
 	if err != nil {
 		t.Fatalf("CanonicalJSON failed: %v", err)
 	}
@@ -65,18 +65,22 @@ func TestMarshalPayloadUsesArtifactStringPolicy(t *testing.T) {
 	}
 }
 
-func TestExecutionImageHashUsesCanonicalStringPolicy(t *testing.T) {
+func TestExecutionImageHashBindsPackageDigests(t *testing.T) {
+	firstBytes := json.RawMessage(`{"operator":">"}`)
+	firstDigest := sha256.Sum256(firstBytes)
 	image := ExecutionImage{
 		Format: ExecutionFormat, Version: ExecutionVersion,
 		Packages: map[string]PackageArchive{
-			"example/main": {Artifact: json.RawMessage(`{"operator":">"}`)},
+			"example/main": {Artifact: firstBytes, ArtifactHash: hex.EncodeToString(firstDigest[:])},
 		},
 	}
 	first, err := HashExecutionImage(image)
 	if err != nil {
 		t.Fatal(err)
 	}
-	image.Packages["example/main"] = PackageArchive{Artifact: json.RawMessage(`{"operator":"\u003e"}`)}
+	secondBytes := json.RawMessage(`{"operator":"\u003e"}`)
+	secondDigest := sha256.Sum256(secondBytes)
+	image.Packages["example/main"] = PackageArchive{Artifact: secondBytes, ArtifactHash: hex.EncodeToString(secondDigest[:])}
 	second, err := HashExecutionImage(image)
 	if err != nil {
 		t.Fatal(err)
@@ -86,7 +90,7 @@ func TestExecutionImageHashUsesCanonicalStringPolicy(t *testing.T) {
 	}
 }
 
-func TestExecutionImageStreamingHashMatchesCanonicalEncoding(t *testing.T) {
+func TestExecutionImageManifestIdentity(t *testing.T) {
 	image := ExecutionImage{
 		Format: ExecutionFormat, Version: ExecutionVersion, CompilerID: "compiler", ContractID: ExecutionContract,
 		Root: "example/main", Entries: []Entry{{Name: DefaultEntryName, ModulePath: "example/main", FunctionID: "main"}},
@@ -97,17 +101,26 @@ func TestExecutionImageStreamingHashMatchesCanonicalEncoding(t *testing.T) {
 			},
 		},
 	}
-	payload, err := encodeCanonicalValue(image)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := sha256.Sum256(payload)
 	got, err := HashExecutionImage(image)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != hex.EncodeToString(want[:]) {
-		t.Fatalf("streaming hash = %s, want %x", got, want)
+	// This fixed framing vector is independent of the JSON serializer and
+	// shared with the non-Go image loaders through runtime wire vectors.
+	if got != "9a909edc95f7ce839f39f2a2bfb956c794a525c15026806972c33d07f5f757a7" {
+		t.Fatalf("manifest hash = %s", got)
+	}
+	image.Hash = "transport metadata"
+	archive := image.Packages["example/main"]
+	archive.Artifact = json.RawMessage(`{"other":"payload"}`)
+	image.Packages["example/main"] = archive
+	if unchanged, err := HashExecutionImage(image); err != nil || unchanged != got {
+		t.Fatalf("payload affected manifest identity: %s %v", unchanged, err)
+	}
+	archive.ArtifactHash = strings.Repeat("b", 64)
+	image.Packages["example/main"] = archive
+	if changed, err := HashExecutionImage(image); err != nil || changed == got {
+		t.Fatalf("binding did not affect manifest identity: %s %v", changed, err)
 	}
 }
 

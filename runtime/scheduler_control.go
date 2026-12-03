@@ -416,7 +416,7 @@ func (machine *executionMachine) executeControlBody(task *executionTask, current
 	}
 }
 
-func (machine *executionMachine) enterDirectTailCall(task *executionTask, current *executionFrame, target *moduleInstance, function loadedFunction, payload *ir.CallPayload) error {
+func (machine *executionMachine) enterDirectTailCall(task *executionTask, current *executionFrame, target *moduleInstance, function *loadedFunction, payload *ir.CallPayload) error {
 	callFrame := current.frame
 	if payload == nil {
 		return errors.New("tail call missing descriptor")

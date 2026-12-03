@@ -13,32 +13,32 @@ import (
 )
 
 func TestFrameResidentAdmissionCacheAndRevisionRelease(t *testing.T) {
-	function := loadedFunction{Decl: ir.Function{ID: "fn.resident", Code: &ir.MicroCode{}}}
+	function := &loadedFunction{Decl: ir.Function{ID: "fn.resident", Code: &ir.MicroCode{}}}
 	heap := newManagedHeap()
-	heap.maxResidentBytes = uint64(unsafe.Sizeof(frame{})) - 1
+	heap.maxResidentBytes = uint64(unsafe.Sizeof(frame{function: &loadedFunction{}})) - 1
 	machine := &vm{heap: heap}
 	module := &moduleInstance{vm: machine}
-	if _, _, err := newFrame(module, function, nil, nil, 1); !errors.Is(err, errManagedLimit) {
+	if _, _, err := newTestFrame(t, module, function, nil, nil, 1); !errors.Is(err, errManagedLimit) {
 		t.Fatalf("frame resident admission: %v", err)
 	}
 	if stats := heap.stats(); stats.residentPageBytes != 0 || stats.reservedBytes != 0 || stats.totalAllocatedBytes != 0 {
 		t.Fatalf("failed construction changed accounting: %+v", stats)
 	}
-	heap.maxResidentBytes++
+	heap.maxResidentBytes += 1 + uint64(unsafe.Sizeof((*frame)(nil)))
 	revision := &instanceRevision{owner: machine, moduleOrder: []*moduleInstance{module}}
 	machine.revision.Store(revision)
 	module.revision = revision
-	first, _, err := newFrame(module, function, nil, nil, 1)
+	first, _, err := newTestFrame(t, module, function, nil, nil, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	physical := heap.stats().residentPageBytes
 	first.recycle()
-	if heap.stats().residentPageBytes != physical || uint64(machine.idleFrameBytes.Load()) != physical {
+	if heap.stats().residentPageBytes != physical+module.framePoolResidentBytes || uint64(machine.idleFrameBytes.Load()) != physical {
 		t.Fatal("cached buffers lost resident ownership")
 	}
-	second, allocated, err := newFrame(module, function, nil, nil, 2)
-	if err != nil || allocated || second != first || heap.stats().residentPageBytes != physical {
+	second, allocated, err := newTestFrame(t, module, function, nil, nil, 2)
+	if err != nil || allocated || second != first || heap.stats().residentPageBytes != physical+module.framePoolResidentBytes {
 		t.Fatalf("cached frame double-admitted backing: allocated=%v err=%v", allocated, err)
 	}
 	second.recycle()
@@ -58,13 +58,13 @@ func TestTaskFrameCacheTransfersResidentOwnershipToModule(t *testing.T) {
 			machine.revision.Store(revision)
 			module.revision = revision
 			t.Cleanup(revision.close)
-			function := loadedFunction{Decl: ir.Function{ID: "fn.task-cache", Code: &ir.MicroCode{}}}
-			cached, _, err := newFrame(module, function, nil, nil, 1)
+			function := &loadedFunction{Decl: ir.Function{ID: "fn.task-cache", Code: &ir.MicroCode{}}}
+			cached, _, err := newTestFrame(t, module, function, nil, nil, 1)
 			if err != nil {
 				t.Fatal(err)
 			}
 			physical := heap.stats().residentPageBytes
-			task := &executionTask{id: 1, frames: []*executionFrame{{frame: &frame{revision: revision}}}}
+			task := &executionTask{id: 1, frames: []*executionFrame{{frame: &frame{function: &loadedFunction{}, revision: revision}}}}
 			cached.task = task
 			cached.recycle()
 			if task.frameCacheBytes != physical || machine.idleFrameBytes.Load() != 0 {
@@ -80,10 +80,10 @@ func TestTaskFrameCacheTransfersResidentOwnershipToModule(t *testing.T) {
 				t.Fatal("completed task retained frame backing")
 			}
 			if !retired {
-				if heap.stats().residentPageBytes != physical || uint64(machine.idleFrameBytes.Load()) != physical {
+				if heap.stats().residentPageBytes != physical+module.framePoolResidentBytes || uint64(machine.idleFrameBytes.Load()) != physical {
 					t.Fatal("completed task did not transfer resident ownership to its module")
 				}
-				reused, allocated, err := newFrame(module, function, nil, nil, 2)
+				reused, allocated, err := newTestFrame(t, module, function, nil, nil, 2)
 				if err != nil || allocated || reused != cached {
 					t.Fatalf("next task: allocated=%t same=%t err=%v", allocated, reused == cached, err)
 				}
@@ -98,11 +98,14 @@ func TestTaskFrameCacheTransfersResidentOwnershipToModule(t *testing.T) {
 }
 
 func TestConcurrentFramePoolKeepsPrivateInvocationState(t *testing.T) {
-	function := loadedFunction{
+	function := &loadedFunction{
 		Decl:       ir.Function{ID: "fn.concurrent", Locals: []ir.Local{{ID: "value", Type: types.Builtin(types.PrimitiveInt)}}, Code: &ir.MicroCode{Types: []types.TypeRef{types.Builtin(types.PrimitiveInt)}}},
 		LocalTypes: []vmType{predeclaredRuntimeTypes["Int"]}, LocalVariadic: []bool{false},
 	}
 	module := &moduleInstance{vm: &vm{}}
+	if err := prepareFrameStorage(function, module); err != nil {
+		t.Fatal(err)
+	}
 	var group sync.WaitGroup
 	var mu sync.Mutex
 	active := make(map[*frame]bool)
@@ -110,7 +113,7 @@ func TestConcurrentFramePoolKeepsPrivateInvocationState(t *testing.T) {
 		group.Go(func() {
 			for sequence := range 100 {
 				id := int64(worker*100 + sequence)
-				invocation, _, err := newFrame(module, function, []vmValue{newVMValue("Int", id)}, nil, id)
+				invocation, _, err := newTestFrame(t, module, function, []vmValue{newVMValue("Int", id)}, nil, id)
 				if err != nil {
 					t.Error(err)
 					return
@@ -144,12 +147,12 @@ func TestConcurrentFramePoolKeepsPrivateInvocationState(t *testing.T) {
 func TestReboundFrameLocalSurvivesTemporaryReuse(t *testing.T) {
 	module := newManagedValueTestModule()
 	typ := predeclaredRuntimeTypes["String"]
-	function := loadedFunction{
+	function := &loadedFunction{
 		Decl:       ir.Function{ID: "fn.rebind", Locals: []ir.Local{{ID: "value", Type: typ.ref()}}, Code: &ir.MicroCode{Types: []types.TypeRef{typ.ref()}}},
 		LocalTypes: []vmType{typ}, LocalVariadic: []bool{false}, LocalEscapes: []bool{false},
 	}
 	module.executable = &executable{Artifact: ir.NewArtifact("example/module", "main")}
-	callFrame, _, err := newFrame(module, function, nil, nil, 1)
+	callFrame, _, err := newTestFrame(t, module, function, nil, nil, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +175,7 @@ func TestReboundFrameLocalSurvivesTemporaryReuse(t *testing.T) {
 
 func TestScalarLocalUsesFrameBankWhileEscapingLocalKeepsCellStorage(t *testing.T) {
 	intType := predeclaredRuntimeTypes["Int"]
-	function := loadedFunction{
+	function := &loadedFunction{
 		Decl: ir.Function{ID: "fn.frame-bank", Locals: []ir.Local{
 			{ID: "scalar", Type: types.Builtin(types.PrimitiveInt)},
 			{ID: "escaped", Type: types.Builtin(types.PrimitiveInt)},
@@ -181,7 +184,7 @@ func TestScalarLocalUsesFrameBankWhileEscapingLocalKeepsCellStorage(t *testing.T
 		LocalEscapes: []bool{false, true},
 	}
 	module := &moduleInstance{framePools: make(map[string][]*frame)}
-	callFrame, _, err := newFrame(module, function, []vmValue{
+	callFrame, _, err := newTestFrame(t, module, function, []vmValue{
 		newVMValue(intType, int64(11)), newVMValue(intType, int64(22)),
 	}, nil, 1)
 	if err != nil {
@@ -208,7 +211,7 @@ func TestScalarLocalUsesFrameBankWhileEscapingLocalKeepsCellStorage(t *testing.T
 func TestSmallScalarAggregateLocalUsesInlineFrameBank(t *testing.T) {
 	arrayType := runtimeTypeFromText("Array<2, Int>")
 	intType := predeclaredRuntimeTypes["Int"]
-	function := loadedFunction{
+	function := &loadedFunction{
 		Decl:       ir.Function{ID: "fn.inline-array", Locals: []ir.Local{{ID: "array", Type: arrayType.ref()}}, Code: &ir.MicroCode{}},
 		LocalTypes: []vmType{arrayType}, LocalVariadic: []bool{false}, LocalEscapes: []bool{false},
 	}
@@ -217,7 +220,7 @@ func TestSmallScalarAggregateLocalUsesInlineFrameBank(t *testing.T) {
 		framePools: make(map[string][]*frame),
 	}
 	input := newVMValue(arrayType, []vmValue{newVMValue(intType, int64(3)), newVMValue(intType, int64(5))})
-	callFrame, _, err := newFrame(module, function, []vmValue{input}, nil, 1)
+	callFrame, _, err := newTestFrame(t, module, function, []vmValue{input}, nil, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +236,7 @@ func TestSmallScalarAggregateLocalUsesInlineFrameBank(t *testing.T) {
 		t.Fatal(err)
 	}
 	callFrame.recycle()
-	reused, _, err := newFrame(module, function, nil, nil, 2)
+	reused, _, err := newTestFrame(t, module, function, nil, nil, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +265,7 @@ func TestLogicalInlineFrameRetainsPaddedPhysicalAndManagedLanes(t *testing.T) {
 	if len(layout.References) != 1 || len(layout.Dynamics) != 1 {
 		t.Fatalf("padding layout lanes = references:%v dynamics:%v", layout.References, layout.Dynamics)
 	}
-	function := loadedFunction{
+	function := &loadedFunction{
 		Decl: ir.Function{
 			ID:     "fn.padded-inline",
 			Locals: []ir.Local{{ID: "value", Type: typ.ref()}},
@@ -279,7 +282,7 @@ func TestLogicalInlineFrameRetainsPaddedPhysicalAndManagedLanes(t *testing.T) {
 		fields[fmt.Sprintf("I%d", index)] = newVMValue("Int64", int64(index+1))
 	}
 	input := newRuntimeStructValue(module, typ, fields)
-	first, _, err := newFrame(module, function, []vmValue{input}, nil, 1)
+	first, _, err := newTestFrame(t, module, function, []vmValue{input}, nil, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,7 +310,7 @@ func TestLogicalInlineFrameRetainsPaddedPhysicalAndManagedLanes(t *testing.T) {
 		t.Fatalf("dynamic lane after inline write = %d, err=%v", got, err)
 	}
 
-	second, _, err := newFrame(module, function, nil, nil, 2)
+	second, _, err := newTestFrame(t, module, function, nil, nil, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -333,11 +336,11 @@ func TestLogicalInlineFrameRetainsPaddedPhysicalAndManagedLanes(t *testing.T) {
 	if got, err := asInt64(secondInner); err != nil || got != 23 {
 		t.Fatalf("typed frame copy aliases source dynamic lane: %d, err=%v", got, err)
 	}
-	tempFunction := loadedFunction{
+	tempFunction := &loadedFunction{
 		Decl:           ir.Function{ID: "fn.padded-temp", Code: &ir.MicroCode{Types: []types.TypeRef{typ.ref()}}},
 		TemporaryTypes: []vmType{typ}, TemporaryLayouts: []preparedValueLayout{layout},
 	}
-	tempFrame, _, err := newFrame(module, tempFunction, nil, nil, 4)
+	tempFrame, _, err := newTestFrame(t, module, tempFunction, nil, nil, 4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -365,7 +368,7 @@ func TestLogicalInlineFrameRetainsPaddedPhysicalAndManagedLanes(t *testing.T) {
 	first.recycle()
 	second.recycle()
 
-	zero, _, err := newFrame(module, function, nil, nil, 3)
+	zero, _, err := newTestFrame(t, module, function, nil, nil, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -389,7 +392,7 @@ func TestLogicalInlineFrameRetainsPaddedPhysicalAndManagedLanes(t *testing.T) {
 
 func TestAggregateTemporaryUsesTypedFrameStorage(t *testing.T) {
 	arrayType := runtimeTypeFromText("Array<2, Int>")
-	function := loadedFunction{Decl: ir.Function{
+	function := &loadedFunction{Decl: ir.Function{
 		ID:   "fn.temp-array",
 		Code: &ir.MicroCode{Types: []types.TypeRef{arrayType.ref()}},
 	}}
@@ -400,7 +403,7 @@ func TestAggregateTemporaryUsesTypedFrameStorage(t *testing.T) {
 	artifact := ir.NewArtifact("example/module", "main")
 	artifact.TypeTable = *arrayType.table()
 	module.executable = &executable{Artifact: artifact}
-	callFrame, _, err := newFrame(module, function, nil, nil, 1)
+	callFrame, _, err := newTestFrame(t, module, function, nil, nil, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -416,7 +419,7 @@ func TestAggregateTemporaryUsesTypedFrameStorage(t *testing.T) {
 		t.Fatalf("temporary retained host payload: %#v", callFrame.rawSlotValue(0))
 	}
 	value := callFrame.slotValue(0)
-	array, ok := value.Data.(*vmArray)
+	array, ok := value.payload().(*vmArray)
 	if !ok || array == nil || array.valueAt(0).materializedData() != int64(4) || array.valueAt(1).materializedData() != int64(9) {
 		t.Fatalf("typed temporary = %#v", value)
 	}
@@ -424,7 +427,7 @@ func TestAggregateTemporaryUsesTypedFrameStorage(t *testing.T) {
 
 func TestAggregateFrameBankCopyDoesNotAliasSource(t *testing.T) {
 	arrayType := runtimeTypeFromText("Array<2, Int>")
-	function := loadedFunction{Decl: ir.Function{ID: "fn.bank-copy", Code: &ir.MicroCode{Types: []types.TypeRef{arrayType.ref(), arrayType.ref()}}}}
+	function := &loadedFunction{Decl: ir.Function{ID: "fn.bank-copy", Code: &ir.MicroCode{Types: []types.TypeRef{arrayType.ref(), arrayType.ref()}}}}
 	module := &moduleInstance{
 		vm:         &vm{valueLayouts: newPreparedLayoutRegistry()},
 		framePools: make(map[string][]*frame),
@@ -432,7 +435,7 @@ func TestAggregateFrameBankCopyDoesNotAliasSource(t *testing.T) {
 	artifact := ir.NewArtifact("example/module", "main")
 	artifact.TypeTable = *arrayType.table()
 	module.executable = &executable{Artifact: artifact}
-	frame, _, err := newFrame(module, function, nil, nil, 1)
+	frame, _, err := newTestFrame(t, module, function, nil, nil, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -442,27 +445,27 @@ func TestAggregateFrameBankCopyDoesNotAliasSource(t *testing.T) {
 	frame.beginMicroInstruction(1, &preparedInstruction{operands: &ir.RegisterFlow{Inputs: []ir.Operand{{Kind: ir.OperandSlot, Index: 0}}, Outputs: []uint32{1}}})
 	frame.push(frame.slotValue(0))
 	copied := frame.slotValue(1)
-	array, ok := copied.Data.(*vmArray)
+	array, ok := copied.payload().(*vmArray)
 	if !ok || array == nil || array.valueAt(0).materializedData() != int64(1) || array.valueAt(1).materializedData() != int64(2) {
 		t.Fatalf("copied aggregate = %#v", copied)
 	}
 	if err := frame.writeTempValue(0, newVMValue(arrayType, []vmValue{newVMValue("Int", int64(7)), newVMValue("Int", int64(8))})); err != nil {
 		t.Fatal(err)
 	}
-	if got := frame.slotValue(1).Data.(*vmArray).valueAt(0).materializedData(); got != int64(1) {
+	if got := frame.slotValue(1).payload().(*vmArray).valueAt(0).materializedData(); got != int64(1) {
 		t.Fatalf("frame bank copy aliases source: got %v", got)
 	}
 }
 
 func TestLargeAggregateTemporaryUsesManagedReference(t *testing.T) {
 	arrayType := runtimeTypeFromText("Array<32, Int>")
-	function := loadedFunction{Decl: ir.Function{
+	function := &loadedFunction{Decl: ir.Function{
 		ID:   "fn.large-temp-array",
 		Code: &ir.MicroCode{Types: []types.TypeRef{arrayType.ref()}},
 	}}
 	module := newManagedValueTestModule()
 	module.executable = &executable{Artifact: ir.Artifact{TypeTable: *arrayType.table()}}
-	frame, _, err := newFrame(module, function, nil, nil, 1)
+	frame, _, err := newTestFrame(t, module, function, nil, nil, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -492,12 +495,12 @@ func TestLargeAggregateTemporaryUsesManagedReference(t *testing.T) {
 
 func TestDynamicLocalUsesPreparedDescriptorStorage(t *testing.T) {
 	typ := predeclaredRuntimeTypes["Any"]
-	function := loadedFunction{
+	function := &loadedFunction{
 		Decl:       ir.Function{ID: "fn.dynamic-local", Locals: []ir.Local{{ID: "value", Type: typ.ref()}}, Code: &ir.MicroCode{}},
 		LocalTypes: []vmType{typ}, LocalVariadic: []bool{false}, LocalEscapes: []bool{false},
 	}
 	module := newManagedValueTestModule()
-	frame, _, err := newFrame(module, function, nil, nil, 1)
+	frame, _, err := newTestFrame(t, module, function, nil, nil, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -529,12 +532,12 @@ func TestScalarTemporaryNormalizesAndReusesLane(t *testing.T) {
 	} {
 		t.Run(test.typ, func(t *testing.T) {
 			typ := predeclaredRuntimeTypes[test.typ]
-			function := loadedFunction{Decl: ir.Function{
+			function := &loadedFunction{Decl: ir.Function{
 				ID:   "fn.temporary",
 				Code: &ir.MicroCode{Types: []types.TypeRef{typ.ref()}},
 			}}
 			module := &moduleInstance{vm: &vm{valueLayouts: newPreparedLayoutRegistry()}}
-			active, _, err := newFrame(module, function, nil, nil, 1)
+			active, _, err := newTestFrame(t, module, function, nil, nil, 1)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -545,7 +548,7 @@ func TestScalarTemporaryNormalizesAndReusesLane(t *testing.T) {
 			active.clearSlotValue(0)
 			active.storeSlotValue(0, newVMValue(typ, test.input))
 			active.recycle()
-			reused, _, err := newFrame(module, function, nil, nil, 2)
+			reused, _, err := newTestFrame(t, module, function, nil, nil, 2)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -561,12 +564,12 @@ func TestComplexFrameLocalPreservesBothComponents(t *testing.T) {
 	for _, name := range []string{"Complex64", "Complex128"} {
 		t.Run(name, func(t *testing.T) {
 			typ := runtimeTypeFromText(name)
-			function := loadedFunction{
+			function := &loadedFunction{
 				Decl:       ir.Function{ID: "fn.complex", Locals: []ir.Local{{ID: "value", Type: typ.ref()}}, Code: &ir.MicroCode{}},
 				LocalTypes: []vmType{typ}, LocalVariadic: []bool{false}, LocalEscapes: []bool{false},
 			}
 			module := newManagedValueTestModule()
-			callFrame, _, err := newFrame(module, function, []vmValue{newVMValue(typ, complex(1.5, -2.25))}, nil, 1)
+			callFrame, _, err := newTestFrame(t, module, function, []vmValue{newVMValue(typ, complex(1.5, -2.25))}, nil, 1)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -587,7 +590,7 @@ func TestComplexFrameLocalPreservesBothComponents(t *testing.T) {
 
 func TestInlineAggregateReferenceLanesUseManagedHandles(t *testing.T) {
 	arrayType := runtimeTypeFromText("Array<2, String>")
-	function := loadedFunction{
+	function := &loadedFunction{
 		Decl:       ir.Function{ID: "fn.inline-string-array", Locals: []ir.Local{{ID: "array", Type: arrayType.ref()}}, Code: &ir.MicroCode{}},
 		LocalTypes: []vmType{arrayType}, LocalVariadic: []bool{false}, LocalEscapes: []bool{false},
 	}
@@ -596,7 +599,7 @@ func TestInlineAggregateReferenceLanesUseManagedHandles(t *testing.T) {
 		framePools: make(map[string][]*frame),
 	}
 	input := newVMValue(arrayType, []vmValue{newVMValue("String", "left"), newVMValue("String", "right")})
-	callFrame, _, err := newFrame(module, function, []vmValue{input}, nil, 1)
+	callFrame, _, err := newTestFrame(t, module, function, []vmValue{input}, nil, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -638,13 +641,13 @@ func TestInlineAggregateReferenceLanesUseManagedHandles(t *testing.T) {
 }
 
 func TestOversizedFrameReleasesStorageAndRebuildsInvocation(t *testing.T) {
-	function := loadedFunction{
+	function := &loadedFunction{
 		Decl:          ir.Function{ID: "fn.physical", Locals: []ir.Local{{ID: "value", Type: types.Builtin(types.PrimitiveInt)}}, Code: &ir.MicroCode{Types: make([]types.TypeRef, maxPhysicalFrameCacheBytes/int(unsafe.Sizeof(vmValue{}))+1)}},
 		LocalTypes:    []vmType{predeclaredRuntimeTypes["Int"]},
 		LocalVariadic: []bool{false},
 	}
 	module := &moduleInstance{vm: &vm{}}
-	first, allocated, err := newFrame(module, function, []vmValue{newVMValue("Int", int64(7))}, nil, 1)
+	first, allocated, err := newTestFrame(t, module, function, []vmValue{newVMValue("Int", int64(7))}, nil, 1)
 	if err != nil || !allocated {
 		t.Fatalf("first frame: allocated=%v err=%v", allocated, err)
 	}
@@ -657,7 +660,7 @@ func TestOversizedFrameReleasesStorageAndRebuildsInvocation(t *testing.T) {
 	if first.slotValues != nil {
 		t.Fatal("oversized physical backing retained")
 	}
-	second, allocated, err := newFrame(module, function, []vmValue{newVMValue("Int", int64(42))}, nil, 2)
+	second, allocated, err := newTestFrame(t, module, function, []vmValue{newVMValue("Int", int64(42))}, nil, 2)
 	if err != nil || !allocated {
 		t.Fatalf("new activation: allocated=%v err=%v", allocated, err)
 	}
@@ -679,7 +682,7 @@ func TestOversizedFrameReleasesStorageAndRebuildsInvocation(t *testing.T) {
 
 func TestReusableFrameClearsInvocationState(t *testing.T) {
 	intType := predeclaredRuntimeTypes["Int"]
-	function := loadedFunction{
+	function := &loadedFunction{
 		Decl: ir.Function{
 			ID:     "fn.reusable",
 			Code:   &ir.MicroCode{Types: []types.TypeRef{types.Builtin(types.PrimitiveString)}},
@@ -689,7 +692,7 @@ func TestReusableFrameClearsInvocationState(t *testing.T) {
 		LocalVariadic: []bool{false},
 	}
 	module := &moduleInstance{framePools: make(map[string][]*frame)}
-	first, allocated, err := newFrame(module, function, []vmValue{newVMValue("Int", int64(7))}, nil, 1)
+	first, allocated, err := newTestFrame(t, module, function, []vmValue{newVMValue("Int", int64(7))}, nil, 1)
 	if err != nil || !allocated {
 		t.Fatalf("first frame = (%v, %v), want a new frame", allocated, err)
 	}
@@ -697,7 +700,7 @@ func TestReusableFrameClearsInvocationState(t *testing.T) {
 	first.push(newVMValue("String", "stale"))
 	first.recycle()
 
-	second, allocated, err := newFrame(module, function, nil, nil, 2)
+	second, allocated, err := newTestFrame(t, module, function, nil, nil, 2)
 	if err != nil || allocated {
 		t.Fatalf("second frame = (%v, %v), want a pooled frame", allocated, err)
 	}
@@ -722,11 +725,11 @@ func TestFramePoolDropsIdleFrameAcrossRevisionPatch(t *testing.T) {
 	machine := &vm{}
 	machine.revision.Store(oldRevision)
 	module := &moduleInstance{vm: machine, revision: oldRevision, framePools: make(map[string][]*frame)}
-	function := loadedFunction{
+	function := &loadedFunction{
 		Decl:       ir.Function{ID: "fn.patch-shape", Code: &ir.MicroCode{}},
 		LocalTypes: []vmType{predeclaredRuntimeTypes["Int"]}, LocalVariadic: []bool{false},
 	}
-	first, allocated, err := newFrame(module, function, []vmValue{newVMValue("Int", int64(1))}, nil, 1)
+	first, allocated, err := newTestFrame(t, module, function, []vmValue{newVMValue("Int", int64(1))}, nil, 1)
 	if err != nil || !allocated {
 		t.Fatalf("initial frame: allocated=%v err=%v", allocated, err)
 	}
@@ -736,14 +739,14 @@ func TestFramePoolDropsIdleFrameAcrossRevisionPatch(t *testing.T) {
 	}
 	machine.revision.Store(newRevision)
 	module.revision = newRevision
-	second, allocated, err := newFrame(module, function, []vmValue{newVMValue("Int", int64(2))}, nil, 2)
+	second, allocated, err := newTestFrame(t, module, function, []vmValue{newVMValue("Int", int64(2))}, nil, 2)
 	if err != nil || !allocated || second == first {
 		t.Fatalf("patched frame reused stale activation: allocated=%v same=%v err=%v", allocated, second == first, err)
 	}
 	if idle := len(module.framePools[function.Decl.ID]); idle != 0 {
 		t.Fatalf("discarded revision left %d idle frame entries", idle)
 	}
-	third, allocated, err := newFrame(module, function, nil, nil, 3)
+	third, allocated, err := newTestFrame(t, module, function, nil, nil, 3)
 	if err != nil || !allocated || third == first || third == second {
 		t.Fatalf("concurrent patched frame: allocated=%v err=%v", allocated, err)
 	}
@@ -754,7 +757,7 @@ func TestFramePoolDropsIdleFrameAcrossRevisionPatch(t *testing.T) {
 func TestPreparedLocalForwardCopiesInlineAggregateBytes(t *testing.T) {
 	module := newManagedValueTestModule()
 	arrayType := runtimeTypeFromText("Array<2, Int>")
-	function := loadedFunction{
+	function := &loadedFunction{
 		Decl: ir.Function{
 			ID:   "fn.forward",
 			Code: &ir.MicroCode{},
@@ -767,7 +770,7 @@ func TestPreparedLocalForwardCopiesInlineAggregateBytes(t *testing.T) {
 		LocalVariadic: []bool{false, false},
 	}
 	value := newVMValue(arrayType, []vmValue{newVMValue("Int", int64(7)), newVMValue("Int", int64(42))})
-	frame, _, err := newFrame(module, function, []vmValue{value}, nil, 1)
+	frame, _, err := newTestFrame(t, module, function, []vmValue{value}, nil, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -778,7 +781,7 @@ func TestPreparedLocalForwardCopiesInlineAggregateBytes(t *testing.T) {
 		t.Fatalf("prepared local forwarding: copied=%v err=%v", copied, err)
 	}
 	got := frame.localCells[1].load()
-	items, ok := got.Data.(*vmArray)
+	items, ok := got.payload().(*vmArray)
 	if !ok || items.valueAt(0).materializedData() != int64(7) || items.valueAt(1).materializedData() != int64(42) {
 		t.Fatalf("forwarded aggregate = %#v", got)
 	}
@@ -787,13 +790,13 @@ func TestPreparedLocalForwardCopiesInlineAggregateBytes(t *testing.T) {
 func TestInlineStringReadsFollowLocalWritesAndFrameReuse(t *testing.T) {
 	module := newManagedValueTestModule()
 	typ := predeclaredRuntimeTypes["String"]
-	function := loadedFunction{
+	function := &loadedFunction{
 		Decl: ir.Function{ID: "fn.strings", Code: &ir.MicroCode{}, Locals: []ir.Local{
 			{ID: "a", Type: typ.ref()}, {ID: "b", Type: typ.ref()},
 		}},
 		LocalTypes: []vmType{typ, typ}, LocalVariadic: []bool{false, false},
 	}
-	f, _, err := newFrame(module, function, []vmValue{newVMValue(typ, "a\x00"), newVMValue(typ, "bb")}, nil, 1)
+	f, _, err := newTestFrame(t, module, function, []vmValue{newVMValue(typ, "a\x00"), newVMValue(typ, "bb")}, nil, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -813,7 +816,7 @@ func TestInlineStringReadsFollowLocalWritesAndFrameReuse(t *testing.T) {
 		t.Fatalf("current = %q, snapshot = %q", got, snapshot)
 	}
 	f.recycle()
-	reused, _, err := newFrame(module, function, nil, nil, 2)
+	reused, _, err := newTestFrame(t, module, function, nil, nil, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -826,6 +829,7 @@ func TestInlineStringReadsFollowLocalWritesAndFrameReuse(t *testing.T) {
 func TestInlineCopyRejectsAggregateSubview(t *testing.T) {
 	layout := preparedValueLayout{ID: 1, Stride: 8, Logical: 8}
 	owner := &frame{
+		function:          &loadedFunction{},
 		inlineLayouts:     []preparedValueLayout{layout},
 		inlineOffsets:     []uint32{0},
 		payloadStorage:    make([]byte, 16),
@@ -840,9 +844,9 @@ func TestInlineCopyRejectsAggregateSubview(t *testing.T) {
 }
 
 func TestFramePoolRejectsFrameAboveModuleBudget(t *testing.T) {
-	function := loadedFunction{Decl: ir.Function{ID: "fn.large", Code: &ir.MicroCode{Types: make([]types.TypeRef, maxIdleFrameBytesPerModule/int(ir.StorageReferenceBytes)+1)}}}
+	function := &loadedFunction{Decl: ir.Function{ID: "fn.large", Code: &ir.MicroCode{Types: make([]types.TypeRef, maxIdleFrameBytesPerModule/int(ir.StorageReferenceBytes)+1)}}}
 	module := &moduleInstance{framePools: make(map[string][]*frame)}
-	callFrame, _, err := newFrame(module, function, nil, nil, 1)
+	callFrame, _, err := newTestFrame(t, module, function, nil, nil, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -853,7 +857,7 @@ func TestFramePoolRejectsFrameAboveModuleBudget(t *testing.T) {
 }
 
 func TestFrameOperandsRemainRootedUntilReleaseAndReuseResultStorage(t *testing.T) {
-	callFrame := &frame{slotValues: make([]vmValue, 2), slotPC: -1}
+	callFrame := &frame{function: &loadedFunction{}, slotValues: make([]vmValue, 2), slotPC: -1}
 	callFrame.beginMicroInstruction(0, &preparedInstruction{operands: &ir.RegisterFlow{Outputs: []uint32{0, 1}}})
 	callFrame.push(newVMValue("String", "first"))
 	callFrame.push(newVMValue("String", "second"))
@@ -886,7 +890,7 @@ func TestFrameOperandsRemainRootedUntilReleaseAndReuseResultStorage(t *testing.T
 
 func TestEscapingLocalSurvivesFrameReuse(t *testing.T) {
 	intType := predeclaredRuntimeTypes["Int"]
-	function := loadedFunction{
+	function := &loadedFunction{
 		Decl:          ir.Function{ID: "fn.escaping", Locals: []ir.Local{{ID: "local.value", Type: types.Builtin(types.PrimitiveInt)}}, Code: &ir.MicroCode{}},
 		LocalIndexes:  map[string]int{"local.value": 0},
 		LocalTypes:    []vmType{intType},
@@ -894,7 +898,7 @@ func TestEscapingLocalSurvivesFrameReuse(t *testing.T) {
 		LocalEscapes:  []bool{true},
 	}
 	module := &moduleInstance{framePools: make(map[string][]*frame)}
-	first, allocated, err := newFrame(module, function, []vmValue{newVMValue("Int", int64(7))}, nil, 1)
+	first, allocated, err := newTestFrame(t, module, function, []vmValue{newVMValue("Int", int64(7))}, nil, 1)
 	if err != nil || !allocated {
 		t.Fatalf("frame = (%v, %v), want a new frame", allocated, err)
 	}
@@ -903,7 +907,7 @@ func TestEscapingLocalSurvivesFrameReuse(t *testing.T) {
 		t.Fatalf("capture local: %v", err)
 	}
 	first.recycle()
-	second, allocated, err := newFrame(module, function, []vmValue{newVMValue("Int", int64(9))}, nil, 2)
+	second, allocated, err := newTestFrame(t, module, function, []vmValue{newVMValue("Int", int64(9))}, nil, 2)
 	if err != nil || allocated || second != first {
 		t.Fatalf("second frame = (%v, %v), want the pooled frame", allocated, err)
 	}
@@ -921,7 +925,7 @@ func TestEscapingLocalSurvivesFrameReuse(t *testing.T) {
 func TestAddressPathKeepsEvaluatedIndexAfterFrameReuse(t *testing.T) {
 	intType := predeclaredRuntimeTypes["Int"]
 	arrayType := runtimeTypeFromText("Array<2, Int>")
-	function := loadedFunction{
+	function := &loadedFunction{
 		Decl: ir.Function{
 			ID:   "fn.indexed",
 			Code: &ir.MicroCode{},
@@ -940,7 +944,7 @@ func TestAddressPathKeepsEvaluatedIndexAfterFrameReuse(t *testing.T) {
 		newVMValue(intType, int64(1)),
 		newVMValue(intType, int64(2)),
 	})
-	first, _, err := newFrame(module, function, []vmValue{array, newVMValue(intType, int64(0))}, nil, 1)
+	first, _, err := newTestFrame(t, module, function, []vmValue{array, newVMValue(intType, int64(0))}, nil, 1)
 	if err != nil {
 		t.Fatalf("first frame: %v", err)
 	}
@@ -954,7 +958,7 @@ func TestAddressPathKeepsEvaluatedIndexAfterFrameReuse(t *testing.T) {
 	}
 	escapedArray := first.localCells[0]
 	first.recycle()
-	if _, _, err := newFrame(module, function, []vmValue{array, newVMValue(intType, int64(1))}, nil, 2); err != nil {
+	if _, _, err := newTestFrame(t, module, function, []vmValue{array, newVMValue(intType, int64(1))}, nil, 2); err != nil {
 		t.Fatalf("reuse frame: %v", err)
 	}
 	if err := storePointer(pointer, newVMValue(intType, int64(9))); err != nil {
@@ -967,12 +971,12 @@ func TestAddressPathKeepsEvaluatedIndexAfterFrameReuse(t *testing.T) {
 }
 
 func TestFramePoolBoundsIdleFrames(t *testing.T) {
-	function := loadedFunction{Decl: ir.Function{ID: "fn.bounded", Code: &ir.MicroCode{}}}
+	function := &loadedFunction{Decl: ir.Function{ID: "fn.bounded", Code: &ir.MicroCode{}}}
 	module := &moduleInstance{framePools: make(map[string][]*frame)}
 	frames := make([]*frame, maxIdleFramesPerFunction+4)
 	for i := range frames {
 		var err error
-		frames[i], _, err = newFrame(module, function, nil, nil, int64(i+1))
+		frames[i], _, err = newTestFrame(t, module, function, nil, nil, int64(i+1))
 		if err != nil {
 			t.Fatalf("new frame %d: %v", i, err)
 		}

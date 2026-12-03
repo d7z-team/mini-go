@@ -150,3 +150,10 @@ func (s *overlaySourceSet) Package(path string) (SourcePackage, bool, error) {
 	}
 	return s.base.Package(path)
 }
+
+func (s *overlaySourceSet) PackageSnapshot(path string) (SourceSnapshot, bool, error) {
+	if _, found := s.overridden[path]; found {
+		return s.changed.PackageSnapshot(path)
+	}
+	return loadSourceSnapshot(s.base, path)
+}

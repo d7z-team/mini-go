@@ -1372,6 +1372,11 @@ mod tests {
         prepare_code(&mut artifact, &contract);
         let artifact: crate::contract_generated::Artifact =
             serde_json::from_value(artifact).unwrap();
+        let payload = crate::contract::binary::encode_package(&artifact).unwrap();
+        let artifact_hash = {
+            use sha2::{Digest, Sha256};
+            format!("{:x}", Sha256::digest(&payload))
+        };
         let mut image: crate::contract_generated::ExecutionImage = serde_json::from_value(json!({
             "format":contract["execution_format"],"version":contract["execution_version"],
             "contract_id":contract["execution_contract"],"compiler_id":contract["compiler_id"],
@@ -1380,8 +1385,9 @@ mod tests {
                 {"name":"default","module_path":"test","function_id":"fn.Main"},
                 {"name":"background","module_path":"test","function_id":"fn.Background"}
             ],
-            "packages":{"test":{"artifact":{},"artifact_hash":crate::contract::canonical_hash(&artifact).unwrap()}}
-        })).unwrap();
+            "packages":{"test":{"artifact":{},"artifact_hash":artifact_hash}}
+        }))
+        .unwrap();
         image
             .packages
             .as_mut()
@@ -1389,12 +1395,9 @@ mod tests {
             .get_mut("test")
             .unwrap()
             .artifact = Some(
-            serde_json::value::RawValue::from_string(
-                String::from_utf8(crate::contract::canonical_json(&artifact).unwrap()).unwrap(),
-            )
-            .unwrap(),
+            serde_json::value::RawValue::from_string(String::from_utf8(payload).unwrap()).unwrap(),
         );
-        image.hash = crate::contract::canonical_hash(&image).unwrap();
+        image.hash = crate::contract::execution_image_hash(&image);
         Arc::new(
             Program::load(
                 &crate::contract::canonical_json(&image).unwrap(),

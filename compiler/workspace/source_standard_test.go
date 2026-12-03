@@ -106,7 +106,7 @@ func TestComposeStandardSourceSetsMergesPackageMaterial(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pkg.Files) != 2 || len(pkg.TestFiles) != 2 || len(pkg.Resources) != 2 || len(pkg.SourceCandidates) != 2 {
+	if len(pkg.Files) != 2 || len(pkg.TestFiles) != 2 || len(pkg.Resources) != 2 || len(pkg.SourceCandidates) != 4 {
 		t.Fatalf("merged package shape = files:%d tests:%d resources:%d candidates:%d", len(pkg.Files), len(pkg.TestFiles), len(pkg.Resources), len(pkg.SourceCandidates))
 	}
 }

@@ -10,12 +10,13 @@ import (
 )
 
 type executable struct {
+	SymbolLayout       ir.SymbolLayout
 	InterfaceCallSites int
 	Artifact           ir.Artifact
 	Hash               string
 	Types              map[string]types.TypeNode
-	Functions          map[string]loadedFunction
-	FunctionOrder      []loadedFunction
+	Functions          map[string]*loadedFunction
+	FunctionOrder      []*loadedFunction
 	FunctionIndexes    map[string]int
 	Exports            map[string]ir.Export
 	Constants          map[string]int
@@ -81,20 +82,18 @@ func newLoader() *loader {
 }
 
 func (l *loader) load(artifact ir.Artifact) (*executable, error) {
-	if err := ir.ValidateArtifactWithLimits(&artifact, l.validationLimits()); err != nil {
-		return nil, err
-	}
-	return l.loadValidated(artifact)
-}
-
-func (l *loader) loadValidated(artifact ir.Artifact) (*executable, error) {
-	if err := artifact.TypeTable.Reindex(); err != nil {
-		return nil, err
-	}
-	hash, err := ir.HashValidated(&artifact)
+	pkg, err := ir.FreezePackage(artifact)
 	if err != nil {
 		return nil, err
 	}
+	return l.loadPackage(pkg)
+}
+
+func (l *loader) loadPackage(pkg ir.Package) (*executable, error) {
+	if err := pkg.CheckLimits(l.validationLimits()); err != nil {
+		return nil, err
+	}
+	artifact, hash := pkg.CopyDeclarations(), pkg.Hash()
 	constantIndexes := make(map[string]int, len(artifact.Constants))
 	for i, constant := range artifact.Constants {
 		constantIndexes[constant.ID] = i
@@ -103,19 +102,23 @@ func (l *loader) loadValidated(artifact ir.Artifact) (*executable, error) {
 	for i, global := range artifact.Globals {
 		globalIndexes[global.ID] = i
 	}
-	functions := make(map[string]loadedFunction, len(artifact.Functions))
-	functionOrder := make([]loadedFunction, 0, len(artifact.Functions))
+	functions := make(map[string]*loadedFunction, len(artifact.Functions))
+	functionOrder := make([]*loadedFunction, 0, len(artifact.Functions))
 	functionIndexes := make(map[string]int, len(artifact.Functions))
 	interfaceCallSites := 0
 	// Every reference here belongs to the same artifact table. Reuse its
 	// immutable plan across functions; the lookup itself ends with loading.
 	layouts := make(map[types.TypeRef]preparedValueLayout)
 	runtimeTypes := make(map[types.TypeRef]vmType)
+	typeDirectory := newRuntimeTypeDirectory(&artifact.TypeTable)
 	prepareType := func(ref types.TypeRef) vmType {
 		if typ, ok := runtimeTypes[ref]; ok {
 			return typ
 		}
-		typ := runtimeTypeWithTable(ref, &artifact.TypeTable)
+		typ, exists := typeDirectory.types[ref]
+		if !exists {
+			typ = runtimeTypeWithTable(ref, &artifact.TypeTable)
+		}
 		typ = typ.withDisplay(types.FormatWithTable(&artifact.TypeTable, ref), typ.isStandalone())
 		runtimeTypes[ref] = typ
 		return typ
@@ -128,12 +131,13 @@ func (l *loader) loadValidated(artifact ir.Artifact) (*executable, error) {
 		layouts[typ.ref()] = layout
 		return layout
 	}
-	for _, fn := range artifact.Functions {
-		flow, err := ir.AnalyzeControlFlow(fn.Code)
+	for functionIndex, fn := range artifact.Functions {
+		code := pkg.FunctionCode(functionIndex)
+		operands := code.CopyOperands()
+		flow, err := pkg.CopyControlFlow(fn.ID)
 		if err != nil {
 			return nil, fmt.Errorf("function %s: %w", fn.ID, err)
 		}
-		operations := flow.Operations
 		resultTypes := make([]vmType, len(fn.Signature.Results))
 		for i, result := range fn.Signature.Results {
 			resultTypes[i] = prepareType(result)
@@ -171,19 +175,24 @@ func (l *loader) loadValidated(artifact ir.Artifact) (*executable, error) {
 		for name, wirePC := range flow.Labels {
 			labels[name] = flow.WireToExecutable[wirePC]
 		}
-		instructions := make([]preparedInstruction, 0, len(operations)-len(labels))
-		cold := make([]preparedInstructionData, len(operations)-len(labels))
-		for i, inst := range operations {
-			if inst.Op == ir.OpLabel {
+		instructions := make([]preparedInstruction, 0, code.InstructionCount()-len(labels))
+		cold := make([]preparedInstructionData, code.InstructionCount()-len(labels))
+		for i, packed := range code.Instructions() {
+			if packed.Op == ir.OpLabel {
 				continue
 			}
+			payload, err := code.CopyPayload(packed.Op, packed.Descriptor)
+			if err != nil {
+				return nil, err
+			}
+			inst := ir.Instruction{Op: packed.Op, Payload: payload}
 			prepared, err := prepareInstruction(inst, &cold[len(instructions)])
 			if err != nil {
 				return nil, fmt.Errorf("function %s instruction %d: %w", fn.ID, i, err)
 			}
 			prepared.bindTypes(&artifact.TypeTable, artifact.Module.Path, prepareType)
-			prepared.logicalCost = fn.Code.Instructions[i].LogicalCost()
-			prepared.operands = &fn.Code.Operands[fn.Code.Instructions[i].Operands]
+			prepared.logicalCost = packed.LogicalCost()
+			prepared.operands = &operands[packed.Operands]
 			if prepared.operands != nil {
 				for index, input := range prepared.operands.Inputs {
 					if index >= len(prepared.inputKinds) {
@@ -301,7 +310,7 @@ func (l *loader) loadValidated(artifact ir.Artifact) (*executable, error) {
 			}
 			instructions = append(instructions, prepared)
 		}
-		preparePlaces(instructions, flow.ExecutableBlocks(fn.Code), localIndexes, localTypes, localLayouts, temporaryTypes)
+		preparePlaces(instructions, code.ExecutableBlocks(flow), localIndexes, localTypes, localLayouts, temporaryTypes)
 		for index := range instructions {
 			instruction := &instructions[index]
 			if instruction.preparedInstructionAux != nil && instruction.address != nil && instruction.address.Kind == "local" {
@@ -315,7 +324,7 @@ func (l *loader) loadValidated(artifact ir.Artifact) (*executable, error) {
 				localEscapes[localIndexes[instruction.address.Local]] = true
 			}
 		}
-		loaded := loadedFunction{
+		loaded := &loadedFunction{
 			Decl:             fn,
 			Instructions:     instructions,
 			LocalIndexes:     localIndexes,
@@ -421,7 +430,7 @@ func (l *loader) loadValidated(artifact ir.Artifact) (*executable, error) {
 			}
 		}
 		loaded.FrameValueBytes = preparedFrameLogicalBytes(nil, loaded, 0)
-		if err := prepareFrameStorage(&loaded, nil); err != nil {
+		if err := prepareFrameStorage(loaded, nil); err != nil {
 			return nil, fmt.Errorf("function %s storage: %w", fn.ID, err)
 		}
 		loaded.prepareOperations()
@@ -432,7 +441,7 @@ func (l *loader) loadValidated(artifact ir.Artifact) (*executable, error) {
 			}
 			storageCells[index] = localLayouts[index].Stride == 0 || !inlineFrameLayout(localLayouts[index])
 		}
-		references, err := ir.PrepareFrameReferences(&fn, localReferences, runtimeTypeReferenceMask(fn.Code.Types, &artifact.TypeTable), storageCells, flow)
+		references, err := code.PrepareReferences(localReferences, runtimeTypeReferenceMask(fn.Code.Types, &artifact.TypeTable), storageCells, flow)
 		if err != nil {
 			return nil, fmt.Errorf("function %s reference plan: %w", fn.ID, err)
 		}
@@ -456,6 +465,7 @@ func (l *loader) loadValidated(artifact ir.Artifact) (*executable, error) {
 		exports[export.Name] = export
 	}
 	loaded := &executable{
+		SymbolLayout:       pkg.SymbolLayout(),
 		InterfaceCallSites: interfaceCallSites,
 		Artifact:           artifact,
 		Hash:               hash,
@@ -465,11 +475,6 @@ func (l *loader) loadValidated(artifact ir.Artifact) (*executable, error) {
 		Constants:    constantIndexes,
 		Globals:      globalIndexes,
 		runtimeTypes: runtimeTypes,
-	}
-	// TypeTable indexes belong to its address. Prepare the final copy before
-	// publishing the executable to instances and concurrent tasks.
-	if err := loaded.Artifact.TypeTable.Reindex(); err != nil {
-		return nil, err
 	}
 	// Code owns the static type descriptors it can use in future activations.
 	// Resolve those keys once here; collection only marks existing registry
@@ -602,12 +607,4 @@ func (l *loader) validationLimits() ir.ValidationLimits {
 		return ir.DefaultValidationLimits()
 	}
 	return l.Limits
-}
-
-func (l *loader) loadJSON(data []byte) (*executable, error) {
-	artifact, err := ir.ReadJSONWithLimits(bytes.NewReader(data), l.validationLimits())
-	if err != nil {
-		return nil, err
-	}
-	return l.loadValidated(artifact)
 }

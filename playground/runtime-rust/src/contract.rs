@@ -6,7 +6,10 @@ use std::collections::{BTreeMap, HashSet};
 use std::io::{self, BufWriter, Write};
 use std::ops::{Deref, DerefMut};
 
+pub mod binary;
 pub mod sections;
+#[rustfmt::skip]
+mod binary_generated;
 
 struct UniqueJson;
 
@@ -175,6 +178,43 @@ pub fn canonical_hash(value: &impl Serialize) -> Result<String, serde_json::Erro
         .into_inner()
         .map_err(|error| serde_json::Error::io(error.into_error()))?;
     Ok(format!("{:x}", digest.0.finalize()))
+}
+
+/// Hashes the manifest and package code identities without serializing payloads.
+pub fn execution_image_hash(image: &crate::contract_generated::ExecutionImage) -> String {
+    fn text(hash: &mut Sha256, value: &str) {
+        hash.update((value.len() as u64).to_le_bytes());
+        hash.update(value.as_bytes());
+    }
+    let mut hash = Sha256::new();
+    hash.update(b"minigo.image.manifest.v1\0");
+    text(&mut hash, &image.format);
+    hash.update((image.version as u64).to_le_bytes());
+    text(&mut hash, &image.compiler_id);
+    text(&mut hash, &image.contract_id);
+    hash.update((image.target.tags.len() as u64).to_le_bytes());
+    for tag in image.target.tags.iter() {
+        text(&mut hash, tag);
+    }
+    text(&mut hash, &image.root);
+    hash.update((image.entries.len() as u64).to_le_bytes());
+    for entry in image.entries.iter() {
+        text(&mut hash, &entry.name);
+        text(&mut hash, &entry.module_path);
+        text(&mut hash, &entry.function_id);
+    }
+    hash.update((image.capabilities.len() as u64).to_le_bytes());
+    for capability in image.capabilities.iter() {
+        text(&mut hash, capability);
+    }
+    hash.update((image.packages.as_ref().map_or(0, BTreeMap::len) as u64).to_le_bytes());
+    if let Some(packages) = &image.packages {
+        for (path, package) in packages {
+            text(&mut hash, path);
+            text(&mut hash, &package.artifact_hash);
+        }
+    }
+    format!("{:x}", hash.finalize())
 }
 
 // RawValue preserves number spelling and object order. Go compacts whitespace

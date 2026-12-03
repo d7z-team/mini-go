@@ -1,6 +1,6 @@
 {
   "format": "mini-go-ir",
-  "version": 39,
+  "version": 41,
   "opcode_set": "minigo.ir.v23",
   "symbols_format": "mini-go-program-symbols",
   "symbols_version": 2,
@@ -436,10 +436,6 @@
       "name": "module_path",
       "type": "string",
       "required": true
-    },
-    {
-      "name": "hash",
-      "type": "string"
     },
     {
       "name": "exports",
@@ -2576,7 +2572,7 @@
     "function variadic metadata is retained in FunctionSignature",
     "type parameters and instances are compiler-only and are rejected by runtime validation"
   ],
-  "hash_rule": "sha256 over EncodeJSON canonical artifact bytes; canonical JSON is validated, emitted with stable struct field order and no trailing newline",
-  "requirement_rule": "artifact requirements declare source modules by exact module_path, hash, and exports; loader rejects missing or mismatched requirements before execution",
+  "hash_rule": "package CodeID is sha256 over its exact payload bytes, canonically encoded once by producers; ImageID hashes minigo.image.manifest.v1 followed by little-endian uint64 framed format, version, compiler, contract, target tags, root, entries, capabilities and sorted module/CodeID bindings; package payloads and image.hash are excluded from ImageID",
+  "requirement_rule": "artifact requirements declare source module paths and exports; the image manifest binds module paths to package content identities",
   "symbol_rule": "ProgramSymbols is an optional immutable sidecar bound to one ProgramHash and exact package CodeHash values; it never changes executable identity"
 }

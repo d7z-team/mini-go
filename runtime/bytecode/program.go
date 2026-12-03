@@ -3,8 +3,10 @@ package bytecode
 
 import (
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"sort"
 
 	"github.com/d7z-team/mini-go/compiler/target"
 )
@@ -12,26 +14,61 @@ import (
 // HashExecutionImage returns the content identity of an unsealed image.
 // The Hash field itself is excluded from the identity.
 func HashExecutionImage(image ExecutionImage) (string, error) {
-	image.Hash = ""
 	hasher := sha256.New()
-	if err := encodeCanonicalValueTo(hasher, image); err != nil {
-		return "", err
+	_, _ = hasher.Write([]byte("minigo.image.manifest.v1\x00"))
+	var word [8]byte
+	writeCount := func(count uint64) {
+		binary.LittleEndian.PutUint64(word[:], count)
+		_, _ = hasher.Write(word[:])
+	}
+	writeText := func(value string) {
+		writeCount(uint64(len(value)))
+		_, _ = hasher.Write([]byte(value))
+	}
+	writeText(image.Format)
+	writeCount(uint64(image.Version))
+	writeText(image.CompilerID)
+	writeText(image.ContractID)
+	writeCount(uint64(len(image.Target.Tags)))
+	for _, tag := range image.Target.Tags {
+		writeText(tag)
+	}
+	writeText(image.Root)
+	writeCount(uint64(len(image.Entries)))
+	for _, entry := range image.Entries {
+		writeText(entry.Name)
+		writeText(entry.ModulePath)
+		writeText(entry.FunctionID)
+	}
+	writeCount(uint64(len(image.Capabilities)))
+	for _, capability := range image.Capabilities {
+		writeText(capability)
+	}
+	paths := make([]string, 0, len(image.Packages))
+	for path := range image.Packages {
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+	writeCount(uint64(len(paths)))
+	for _, path := range paths {
+		writeText(path)
+		writeText(image.Packages[path].ArtifactHash)
 	}
 	return hex.EncodeToString(hasher.Sum(nil)), nil
 }
 
 const (
 	ExecutionFormat   = "mini-go-execution-image"
-	ExecutionVersion  = 25
-	ExecutionContract = "minigo.execution.v29"
+	ExecutionVersion  = 27
+	ExecutionContract = "minigo.execution.v31"
 	DefaultEntryName  = "default"
 )
 
-// PackageArchive contains the validated runtime artifact for one package.
+// PackageArchive carries a binary package as a canonical base64 JSON string.
 type PackageArchive struct {
 	Artifact     json.RawMessage `json:"artifact"`
 	ArtifactHash string          `json:"artifact_hash"`
-	validated    *archiveValidation
+	frozen       Package
 }
 
 type Entry struct {
@@ -54,8 +91,8 @@ type ExecutionImage struct {
 	Hash         string                    `json:"hash"`
 }
 
-// EncodeExecutionImage encodes a prepared image with canonical field, map-key
-// and string ordering. Package payloads must remain valid JSON.
+// EncodeExecutionImage encodes a prepared image with canonical envelope ordering
+// while preserving the exact package string bytes covered by each identity.
 func EncodeExecutionImage(image *ExecutionImage) ([]byte, error) {
 	return encodeCanonicalValue(image)
 }

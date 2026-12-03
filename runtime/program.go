@@ -166,7 +166,7 @@ func LoadExecutionImageWithOptions(image ir.ExecutionImage, options LoadOptions)
 	if imageHash != image.Hash {
 		return nil, errors.New("execution image hash mismatch")
 	}
-	root, err := newLoader().loadJSON(rootArchive.Artifact)
+	root, err := loadArchivedPackage(rootArchive)
 	if err != nil {
 		return nil, fmt.Errorf("load root package %s: %w", rootPath, err)
 	}
@@ -198,7 +198,7 @@ func LoadExecutionImageWithOptions(image ir.ExecutionImage, options LoadOptions)
 		if modulePath == rootPath {
 			continue
 		}
-		dependency, err := newLoader().loadJSON(archive.Artifact)
+		dependency, err := loadArchivedPackage(archive)
 		if err != nil {
 			return nil, fmt.Errorf("load package %s: %w", modulePath, err)
 		}
@@ -258,6 +258,15 @@ func LoadExecutionImageWithOptions(image ir.ExecutionImage, options LoadOptions)
 		image: ownedImage, queries: queries, disabledExtensions: options.DisabledExtensions, root: root, modules: modules, moduleOrder: moduleOrder,
 		entries: entries, packageHashes: packageHashes,
 	}}, nil
+}
+
+func loadArchivedPackage(archive ir.PackageArchive) (*executable, error) {
+	loader := newLoader()
+	pkg, err := archive.Open(loader.validationLimits())
+	if err != nil {
+		return nil, err
+	}
+	return loader.loadPackage(pkg)
 }
 
 func prepareModuleReferences(modules map[string]*executable) ([]string, error) {

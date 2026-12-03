@@ -36,13 +36,8 @@ func TestCompileBuildsReachableDependencyGraph(t *testing.T) {
 	if _, ok := result.Artifact("example/unused"); ok {
 		t.Fatal("unreachable package was compiled")
 	}
-	app := result.Artifacts["example/app"]
-	dependency := result.Artifacts["example/lib"]
-	dependencyHash, err := ir.Hash(&dependency)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(app.Requirements) != 1 || app.Requirements[0].Hash != dependencyHash {
+	app := result.Packages["example/app"].Code().Copy()
+	if len(app.Requirements) != 1 || app.Requirements[0].ModulePath != "example/lib" {
 		t.Fatalf("dependency requirement mismatch: %#v", app.Requirements)
 	}
 }
@@ -70,12 +65,12 @@ func TestCompileIsIndependentOfSourceOrdering(t *testing.T) {
 	}
 	left := compile(first)
 	right := compile(second)
-	leftArtifact := left.Artifacts["example/app"]
+	leftArtifact := left.Packages["example/app"].Code().Copy()
 	leftHash, err := ir.Hash(&leftArtifact)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rightArtifact := right.Artifacts["example/app"]
+	rightArtifact := right.Packages["example/app"].Code().Copy()
 	rightHash, err := ir.Hash(&rightArtifact)
 	if err != nil {
 		t.Fatal(err)

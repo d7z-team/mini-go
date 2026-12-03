@@ -31,7 +31,7 @@ type vmValue struct {
 	inlineOwner *frame
 	inlineIndex int
 	inlineTemp  bool
-	dynamicType *vmType
+	dynamicType vmType
 	dynamicKind managedValueRepresentation
 	dynamicHi   uint64
 }
@@ -40,7 +40,19 @@ type vmValue struct {
 // values are decoded by their prepared typed view; they must never resolve to
 // an owning host object through a generic heap lookup.
 func (value vmValue) payload() any {
-	if value.dynamicType != nil {
+	if value.Data == nil && value.inlineOwner != nil && !value.ref.valid() &&
+		(value.Type.ShapeKind() == types.Struct || value.Type.ShapeKind() == types.Array) {
+		owner := value.inlineOwner
+		var layout preparedValueLayout
+		var raw []byte
+		if value.inlineTemp {
+			layout, raw, _ = owner.tempLayout(value.inlineIndex)
+		} else {
+			layout, raw, _ = owner.inlineLayout(value.inlineIndex)
+		}
+		return readInlineAggregateOwned(owner.module, value.Type, layout, raw, owner.allocationBatch).Data
+	}
+	if value.dynamicType.descriptor != nil {
 		if inner, present, _ := value.dynamicValue(); present {
 			return inner
 		}
@@ -112,8 +124,8 @@ func (value vmValue) payload() any {
 // into a Go interface. The concrete type and scalar/reference descriptor are
 // snapshots; they remain valid when a source activation is reused.
 func (value vmValue) dynamicValue() (vmValue, bool, error) {
-	if value.dynamicType != nil {
-		encoded := managedValueEncoding{typ: *value.dynamicType, representation: value.dynamicKind, lo: value.scalar, hi: value.dynamicHi, ref: value.ref}
+	if value.dynamicType.descriptor != nil {
+		encoded := managedValueEncoding{typ: value.dynamicType, representation: value.dynamicKind, lo: value.scalar, hi: value.dynamicHi, ref: value.ref}
 		return decodeManagedValueWithLayouts(encoded, value.heap, value.layouts, value.owner), true, nil
 	}
 	if value.ref.valid() {
@@ -169,7 +181,7 @@ func (value *vmValue) setPayload(payload any) {
 func (m *moduleInstance) detachedValue(value vmValue, payload any) vmValue {
 	value.ref, value.heap, value.offset = guestRef{}, nil, 0
 	value.inlineOwner, value.inlineIndex = nil, 0
-	value.dynamicType, value.dynamicKind, value.dynamicHi = nil, managedValueEmpty, 0
+	value.dynamicType, value.dynamicKind, value.dynamicHi = vmType{}, managedValueEmpty, 0
 	value.Data = payload
 	return m.adoptValue(value)
 }
@@ -182,6 +194,29 @@ func newVMValue(typ, data any) vmValue {
 		runtimeType = coerceRuntimeType(typ)
 	}
 	switch data := data.(type) {
+	case vmValue:
+		if shape := runtimeType.ShapeKind(); shape == types.Any || shape == types.Interface {
+			// Normalize at the boxing boundary. Internal interface values hold
+			// one concrete type and payload, including scalar zero and typed nil.
+			if data.Type.ShapeKind() == types.Any || data.Type.ShapeKind() == types.Interface {
+				inner, present, err := data.dynamicValue()
+				if err != nil {
+					return vmValue{Type: runtimeType, Data: data}
+				}
+				if !present {
+					return vmValue{Type: runtimeType}
+				}
+				data = inner
+			}
+			if encoded, err := encodeManagedValue(data); err == nil {
+				return vmValue{
+					Type: runtimeType, dynamicType: data.Type, dynamicKind: encoded.representation,
+					scalar: encoded.lo, dynamicHi: encoded.hi, ref: encoded.ref, offset: uint32(encoded.hi),
+					heap: data.heap, owner: data.owner, layouts: data.layouts, module: data.module,
+				}
+			}
+		}
+		return vmValue{Type: runtimeType, Data: data}
 	case []vmValue:
 		return vmValue{Type: runtimeType, Data: &vmArray{vmSlice: vmSlice{
 			vmSliceStorage: newValueSliceStorage(data), Len: len(data), Cap: len(data),

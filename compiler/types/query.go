@@ -11,7 +11,7 @@ func (t *TypeTable) Underlying(ref TypeRef) TypeRef {
 	if t == nil || ref.Kind != Named {
 		return ref
 	}
-	if t.indexOwner != t {
+	if t.byID == nil {
 		if err := t.rebuildIndexes(); err != nil {
 			return ref
 		}

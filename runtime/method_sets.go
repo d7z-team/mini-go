@@ -122,10 +122,10 @@ type interfaceCallCache struct {
 	next    uint8
 }
 
-func (m *moduleInstance) resolveInterfaceCall(receiver vmValue, inst *preparedInstruction) (vmValue, *moduleInstance, loadedFunction, error) {
+func (m *moduleInstance) resolveInterfaceCall(receiver vmValue, inst *preparedInstruction) (vmValue, *moduleInstance, *loadedFunction, error) {
 	dynamic, present, err := m.unwrapDynamicInterfaceValue(receiver, "interface call")
 	if err != nil {
-		return vmValue{}, nil, loadedFunction{}, err
+		return vmValue{}, nil, nil, err
 	}
 	dynamicType := dynamic.Type
 	var cache *interfaceCallCache
@@ -148,30 +148,29 @@ func (m *moduleInstance) resolveInterfaceCall(receiver vmValue, inst *preparedIn
 	interfaceType := strings.TrimSpace(m.formatType(inst.interfaceCall.InterfaceType))
 	method := strings.TrimSpace(inst.interfaceCall.Method)
 	if interfaceType == "" {
-		return vmValue{}, nil, loadedFunction{}, errors.New("missing interface type")
+		return vmValue{}, nil, nil, errors.New("missing interface type")
 	}
 	if method == "" {
-		return vmValue{}, nil, loadedFunction{}, errors.New("missing interface method")
+		return vmValue{}, nil, nil, errors.New("missing interface method")
 	}
 	methods := m.interfaceMethods(interfaceType, map[string]struct{}{})
 	expectedSignature, ok := methods[methodIdentity(m.modulePath(), method)]
 	if !ok {
-		return vmValue{}, nil, loadedFunction{}, fmt.Errorf("interface %s has no method %s", interfaceType, method)
+		return vmValue{}, nil, nil, fmt.Errorf("interface %s has no method %s", interfaceType, method)
 	}
 	asserted, err := m.coerceAssignableValue(receiver, interfaceType)
 	if err != nil {
-		return vmValue{}, nil, loadedFunction{}, err
+		return vmValue{}, nil, nil, err
 	}
 	dynamic = asserted
-	for m.isInterfaceType(dynamic.Type) {
-		if dynamic.payload() == nil {
-			return vmValue{}, nil, loadedFunction{}, fmt.Errorf("nil interface method call: %s.%s", interfaceType, method)
+	if m.isInterfaceType(dynamic.Type) {
+		dynamic, present, err = dynamic.dynamicValue()
+		if err != nil {
+			return vmValue{}, nil, nil, err
 		}
-		inner, ok := dynamic.payload().(vmValue)
-		if !ok {
-			return vmValue{}, nil, loadedFunction{}, fmt.Errorf("invalid interface value: type=%s data=%T", dynamic.Type, dynamic.payload())
+		if !present {
+			return vmValue{}, nil, nil, fmt.Errorf("nil interface method call: %s.%s", interfaceType, method)
 		}
-		dynamic = inner
 	}
 	methodModule, functionID, actualSignature, receiverType, direct := m.methodFunction(dynamic.Type, method)
 	cacheable := present && direct && dynamic.Type == dynamicType
@@ -180,17 +179,17 @@ func (m *moduleInstance) resolveInterfaceCall(receiver vmValue, inst *preparedIn
 		var promotedReceiver vmValue
 		promotedReceiver, methodModule, functionID, actualSignature, ok = m.promotedMethodFunction(dynamic, method, map[string]struct{}{})
 		if !ok {
-			return vmValue{}, nil, loadedFunction{}, fmt.Errorf("%s does not implement method %s", dynamic.Type, method)
+			return vmValue{}, nil, nil, fmt.Errorf("%s does not implement method %s", dynamic.Type, method)
 		}
 		dynamic = promotedReceiver
 	} else {
 		dynamic, err = projectMethodReceiver(dynamic, methodModule, receiverType)
 		if err != nil {
-			return vmValue{}, nil, loadedFunction{}, err
+			return vmValue{}, nil, nil, err
 		}
 	}
 	if actualSignature != expectedSignature {
-		return vmValue{}, nil, loadedFunction{}, fmt.Errorf("method %s signature mismatch: got %s, want %s", method, actualSignature, expectedSignature)
+		return vmValue{}, nil, nil, fmt.Errorf("method %s signature mismatch: got %s, want %s", method, actualSignature, expectedSignature)
 	}
 	function := methodModule.executable.Functions[functionID]
 	if cacheable && inst.interfaceCallIndex < len(m.interfaceCalls) {

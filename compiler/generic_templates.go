@@ -1,8 +1,6 @@
 package compiler
 
 import (
-	"bytes"
-	"encoding/gob"
 	"fmt"
 	"strings"
 
@@ -25,12 +23,8 @@ func buildPackageData(program ast.Program, artifact ir.Artifact, artifactHash st
 		Exports:      append([]ir.Export(nil), artifact.Exports...),
 		Requirements: append([]ir.Requirement(nil), artifact.Requirements...),
 	}
-	if len(inlineExports) > 0 {
-		var encoded bytes.Buffer
-		if err := gob.NewEncoder(&encoded).Encode(inlineExports); err != nil {
-			return cache.PackageData{}, err
-		}
-		data.InlineBodies = encoded.Bytes()
+	if err := data.SetInlineBodies(inlineExports); err != nil {
+		return cache.PackageData{}, err
 	}
 	for _, e := range data.Exports {
 		if e.Kind != "function" {

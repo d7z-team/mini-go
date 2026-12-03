@@ -22,7 +22,6 @@ func TestDisassembleProducesStableSnapshot(t *testing.T) {
 	artifact.Requirements = []Requirement{{
 		Kind:       "source",
 		ModulePath: "test/dependency",
-		Hash:       strings.Repeat("a", 64),
 		Exports:    []string{"Add"},
 	}}
 	artifact.Constants = []Constant{{ID: "c.answer", Type: testType("Int64"), Value: json.RawMessage(`42`)}}
@@ -49,7 +48,7 @@ func TestDisassembleProducesStableSnapshot(t *testing.T) {
 	want := strings.Join([]string{
 		fmt.Sprintf("format mini-go-ir version %d opcode_set %s", CurrentVersion, OpcodeSet),
 		"module example/module package main",
-		"require source test/dependency hash " + strings.Repeat("a", 64) + " exports [Add]",
+		"require source test/dependency exports [Add]",
 		"type type.User User = struct{ID:Int64 `json:\"id\"`}",
 		`  field ID Int64 tag "json:\"id\""`,
 		"const c.answer Int64 = 42",

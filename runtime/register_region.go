@@ -7,14 +7,17 @@ import "github.com/d7z-team/mini-go/compiler/types"
 // Negative inputs select a function-local constant; nonnegative inputs are
 // physical scalar bank positions. Every operation retains its logical PC.
 type preparedOperation struct {
-	left, right int32
-	output      int32
-	target      int32
-	cost        uint32
-	kernel      scalarKernel
-	primitive   types.PrimitiveKind
-	kind        regionOperation
-	negate      bool
+	left, right    int32
+	output         int32
+	target         int32
+	cost           uint32
+	kernel         scalarKernel
+	primitive      types.PrimitiveKind
+	kind           regionOperation
+	negate         bool
+	scalarReleases bool
+	normalize      bool
+	branchCost     uint32
 }
 
 type regionOperation uint8
@@ -29,6 +32,7 @@ const (
 )
 
 func (fn *loadedFunction) prepareOperations() {
+	fn.preparePositions()
 	fn.Operations = make([]preparedOperation, len(fn.Instructions))
 	constants := make(map[uint64]int32)
 	input := func(operand preparedScalarOperand) int32 {
@@ -50,12 +54,17 @@ func (fn *loadedFunction) prepareOperations() {
 			continue
 		}
 		op.cost = max(1, inst.logicalCost)
+		op.scalarReleases = inst.scalarReleases
 		op.kind = regionPrecise
 		if inst.scalarReleases {
 			switch {
 			case inst.kernel != kernelNone:
 				op.kind, op.kernel, op.primitive = regionScalar, inst.kernel, inst.outputKind
 				op.left, op.right, op.output = input(inst.scalarInputs[0]), input(inst.scalarInputs[1]), inst.scalarOutput
+				switch inst.outputKind {
+				case types.PrimitiveInt8, types.PrimitiveInt16, types.PrimitiveInt32, types.PrimitiveUint8, types.PrimitiveUint16, types.PrimitiveUint32, types.PrimitiveFloat32:
+					op.normalize = true
+				}
 			case inst.op == preparedJump:
 				op.kind, op.target = regionJump, int32(inst.jumpPC)
 			case inst.op == preparedJumpIf && inst.scalarInputs[0].register >= -1:
@@ -64,6 +73,14 @@ func (fn *loadedFunction) prepareOperations() {
 				inst.op == preparedGetPath || inst.op == preparedStringRuneAt || inst.op == preparedStringNextRuneIndex:
 				op.kind = regionPosition
 			}
+		}
+	}
+	for pc := 0; pc+1 < len(fn.Operations); pc++ {
+		op, branch := &fn.Operations[pc], &fn.Operations[pc+1]
+		if op.kind == regionScalar && op.primitive == types.PrimitiveBool &&
+			branch.kind == regionBranch && branch.left == op.output &&
+			op.scalarReleases && branch.scalarReleases {
+			op.branchCost, op.target, op.negate = branch.cost, branch.target, branch.negate
 		}
 	}
 }
@@ -78,17 +95,19 @@ func (f *frame) executeRegion(allowance uint32, reads *privateReadLease) (charge
 	release := true
 	for count := 0; count < 64 && pc >= 0 && pc < len(operations); count++ {
 		op := &operations[pc]
-		if op.kind == regionBoundary || op.cost > allowance-charged {
+		if op.kind == regionBoundary {
 			break
 		}
-		inst := &f.function.Instructions[pc]
-		if release || op.kind == regionPrecise {
-			f.beginMicroInstruction(pc, inst)
+		if op.cost > allowance-charged {
+			break
 		}
-		release = !inst.scalarReleases
+		charged += op.cost
+		if release || op.kind == regionPrecise {
+			f.beginMicroInstruction(pc, &f.function.Instructions[pc])
+		}
+		release = !op.scalarReleases
 		last, failurePC = pc, pc
 		pc++
-		charged += op.cost
 		switch op.kind {
 		case regionScalar:
 			var left, right uint64
@@ -102,7 +121,20 @@ func (f *frame) executeRegion(allowance uint32, reads *privateReadLease) (charge
 			} else {
 				right = constants[^op.right]
 			}
-			registers[op.output] = normalizeRegisterBits(evaluateScalarKernel(op.kernel, left, right), op.primitive)
+			result := evaluateScalarKernel(op.kernel, left, right)
+			if op.normalize {
+				result = normalizeRegisterBits(result, op.primitive)
+			}
+			registers[op.output] = result
+			if op.branchCost != 0 && count < 63 && op.branchCost <= allowance-charged {
+				charged += op.branchCost
+				last, failurePC = pc, pc
+				pc++
+				count++
+				if (result != 0) != op.negate {
+					pc = int(op.target)
+				}
+			}
 		case regionJump:
 			pc = int(op.target)
 		case regionBranch:
@@ -116,6 +148,7 @@ func (f *frame) executeRegion(allowance uint32, reads *privateReadLease) (charge
 				pc = int(op.target)
 			}
 		case regionPosition, regionPrecise:
+			inst := &f.function.Instructions[pc-1]
 			f.pc = pc
 			var handled bool
 			if op.kind == regionPosition {

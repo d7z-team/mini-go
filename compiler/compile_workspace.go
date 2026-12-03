@@ -13,23 +13,20 @@ import (
 )
 
 type workspaceCompiler struct {
-	bindDependencies    bool
-	request             Request
-	buildCache          *workspaceBuildCache
-	graph               *resolvedSourceGraph
-	artifacts           map[string]ir.Artifact
-	symbols             map[string]ir.PackageSymbols
-	exports             map[string]cache.PackageData
-	boundArtifactHashes map[string]string
-	packageActionHashes map[string]string
-	exportHash          map[string]string
-	dependencies        dependencyTraversal
-	diagnostics         []source.Diagnostic
-	stats               Stats
-	previousAnalysis    *AnalysisResult
+	request           Request
+	buildCache        *workspaceBuildCache
+	graph             *resolvedSourceGraph
+	packages          map[string]cache.CompiledPackage
+	packageCodeHashes map[string]string
+	exportHash        map[string]string
+	inlineInputs      map[cache.InlineReference]string
+	dependencies      dependencyTraversal
+	diagnostics       []source.Diagnostic
+	stats             Stats
+	previousAnalysis  *AnalysisResult
 }
 
-func compileWorkspace(request Request, buildCache *workspaceBuildCache, bindDependencies bool) (Result, error) {
+func compileWorkspace(request Request, buildCache *workspaceBuildCache) (Result, error) {
 	if err := request.Context.Err(); err != nil {
 		return Result{}, err
 	}
@@ -43,20 +40,18 @@ func compileWorkspace(request Request, buildCache *workspaceBuildCache, bindDepe
 	stats := Stats{PackagesScanned: len(headerGraph.Packages)}
 	if len(headerGraph.Diagnostics) != 0 {
 		return Result{
-			Target: headerGraph.Target, Artifacts: map[string]ir.Artifact{}, GraphHash: headerGraph.Hash,
+			Target: headerGraph.Target, Packages: map[string]cache.CompiledPackage{}, GraphHash: headerGraph.Hash,
 			Diagnostics: headerGraph.Diagnostics, Stats: stats,
 		}, nil
 	}
 	packages := len(headerGraph.Packages)
 	build := &workspaceCompiler{
-		request: request, buildCache: buildCache, graph: newResolvedSourceGraph(headerGraph), stats: stats, bindDependencies: bindDependencies,
-		artifacts:           make(map[string]ir.Artifact, packages),
-		symbols:             make(map[string]ir.PackageSymbols, packages),
-		exports:             make(map[string]cache.PackageData, packages),
-		boundArtifactHashes: make(map[string]string, packages),
-		packageActionHashes: make(map[string]string, packages),
-		exportHash:          make(map[string]string, packages),
-		dependencies:        newDependencyTraversal(packages),
+		request: request, buildCache: buildCache, graph: newResolvedSourceGraph(headerGraph), stats: stats,
+		packages:          make(map[string]cache.CompiledPackage, packages),
+		packageCodeHashes: make(map[string]string, packages),
+		exportHash:        make(map[string]string, packages),
+		inlineInputs:      make(map[cache.InlineReference]string),
+		dependencies:      newDependencyTraversal(packages),
 	}
 	if previous := request.PreviousAnalysis; previous != nil && previous.GraphHash == headerGraph.Hash &&
 		previous.Target.Equal(headerGraph.Target) && previous.Limits == request.Limits && !source.HasErrors(previous.Diagnostics) {
@@ -66,16 +61,14 @@ func compileWorkspace(request Request, buildCache *workspaceBuildCache, bindDepe
 		return Result{}, err
 	}
 	result := Result{
-		Target: headerGraph.Target, Artifacts: build.artifacts, PackageSymbols: build.symbols,
+		Target: headerGraph.Target, Packages: build.packages,
 		Order: build.dependencies.order, GraphHash: build.graph.hash(request.Root, build.dependencies.order),
 		Diagnostics: build.diagnostics, Stats: build.stats,
 	}
 	if source.HasErrors(build.diagnostics) {
 		return result, nil
 	}
-	result.ArtifactHashes = build.boundArtifactHashes
-	result.PackageActionHashes = build.packageActionHashes
-	result.ExportData = build.exports
+	result.ArtifactHashes = build.packageCodeHashes
 	result.ExportHashes = build.exportHash
 	return result, nil
 }
@@ -116,13 +109,13 @@ func (c *workspaceCompiler) compilePackage(modulePath string) error {
 		return err
 	}
 
-	artifact, symbols, data, _, err := c.loadOrCompilePackage(pkg)
+	compiled, _, err := c.loadOrCompilePackage(pkg)
 	if err != nil || source.HasErrors(c.diagnostics) {
 		return err
 	}
-	for _, requirement := range artifact.Requirements {
+	for _, requirement := range compiled.Code().Requirements() {
 		dependency := strings.TrimSpace(requirement.ModulePath)
-		if requirement.Kind != ir.RequirementSource || dependency == "" || c.boundArtifactHashes[dependency] != "" {
+		if requirement.Kind != ir.RequirementSource || dependency == "" || c.packageCodeHashes[dependency] != "" {
 			continue
 		}
 		if err := c.compilePackage(dependency); err != nil {
@@ -132,41 +125,27 @@ func (c *workspaceCompiler) compilePackage(modulePath string) error {
 			return nil
 		}
 	}
-	hash := data.ArtifactHash
-	if c.bindDependencies {
-		if !finalizeDirectArtifactRequirements(modulePath, &artifact, c.boundArtifactHashes, &c.diagnostics) {
-			return nil
-		}
-		hash, err = ir.HashValidated(&artifact)
-		if err != nil {
-			return err
-		}
-		// Binding dependency identities changes no exported declarations.
-		data, err = data.BindArtifact(artifact, hash)
-		if err != nil {
-			return err
-		}
+	hash := compiled.Hash()
+	c.packages[modulePath] = compiled
+	c.packageCodeHashes[modulePath] = hash
+	c.exportHash[modulePath] = compiled.ExportHash()
+	for _, body := range compiled.CopyInlineHashes() {
+		c.inlineInputs[cache.InlineReference{ModulePath: modulePath, Function: body.Function}] = body.Hash
 	}
-	symbols.CodeHash = hash
-	c.artifacts[modulePath] = artifact
-	c.symbols[modulePath] = symbols
-	c.exports[modulePath] = data
-	c.boundArtifactHashes[modulePath] = hash
-	c.exportHash[modulePath] = data.ExportHash
 	c.dependencies.complete(modulePath)
 	return nil
 }
 
-func (c *workspaceCompiler) loadOrCompilePackage(pkg workspace.PackageHeader) (ir.Artifact, ir.PackageSymbols, cache.PackageData, packageCacheLookup, error) {
+func (c *workspaceCompiler) loadOrCompilePackage(pkg workspace.PackageHeader) (cache.CompiledPackage, packageCacheLookup, error) {
 	if err := c.request.Context.Err(); err != nil {
-		return ir.Artifact{}, ir.PackageSymbols{}, cache.PackageData{}, packageCacheLookup{}, err
+		return cache.CompiledPackage{}, packageCacheLookup{}, err
 	}
 	cached := packageCacheLookup{}
 	var err error
 	if c.buildCache != nil {
-		cached, err = c.buildCache.Lookup(pkg, c.exportHash)
+		cached, err = c.buildCache.Lookup(pkg, c.exportHash, c.inlineInputs)
 		if err != nil {
-			return ir.Artifact{}, ir.PackageSymbols{}, cache.PackageData{}, cached, err
+			return cache.CompiledPackage{}, cached, err
 		}
 		if cached.Hit {
 			c.stats.PackageCacheHits++
@@ -176,10 +155,9 @@ func (c *workspaceCompiler) loadOrCompilePackage(pkg workspace.PackageHeader) (i
 	}
 	if cached.Hit && cached.ReuseArtifact {
 		if err := c.request.Context.Err(); err != nil {
-			return ir.Artifact{}, ir.PackageSymbols{}, cache.PackageData{}, cached, err
+			return cache.CompiledPackage{}, cached, err
 		}
-		c.packageActionHashes[pkg.Source.ModulePath] = cached.ArtifactHash
-		return cached.Artifact, cached.Symbols, cached.ExportData, cached, nil
+		return cached.Package, cached, nil
 	}
 
 	release := cached.Unlock
@@ -200,27 +178,25 @@ func (c *workspaceCompiler) loadOrCompilePackage(pkg workspace.PackageHeader) (i
 	}
 	if previous == nil {
 		var diagnostics []source.Diagnostic
-		parsed, diagnostics, err = workspace.ParseOwnedPackageWithLimits(pkg.Source, c.request.Limits.workspaceLimits())
+		parsed, diagnostics, err = pkg.ParseSnapshotWithLimits(c.request.Limits.workspaceLimits())
 		c.stats.PackagesParsed++
 		if err != nil {
-			return ir.Artifact{}, ir.PackageSymbols{}, cache.PackageData{}, cached, err
+			return cache.CompiledPackage{}, cached, err
 		}
 		if len(diagnostics) != 0 {
 			c.diagnostics = append(c.diagnostics, diagnostics...)
-			return ir.Artifact{}, ir.PackageSymbols{}, cache.PackageData{}, cached, nil
+			return cache.CompiledPackage{}, cached, nil
 		}
 	}
 	if err := c.request.Context.Err(); err != nil {
-		return ir.Artifact{}, ir.PackageSymbols{}, cache.PackageData{}, cached, err
+		return cache.CompiledPackage{}, cached, err
 	}
 	if previous == nil {
 		c.stats.PackagesAnalyzed++
 	}
-	compiled, err := compileParsedPackageWithLimits(c.request.Context, parsed, previous, lower.Options{
-		Dependencies: dependencyPackages(parsed.Imports, c.artifacts),
-	}, c.exports, c.request.Limits, c.request.Optimization, c.request.TraceInline)
+	compiled, err := compileParsedPackageWithLimits(c.request.Context, parsed, previous, lower.Options{}, c.packages, c.request.Limits, c.request.Optimization, c.request.TraceInline)
 	if err != nil {
-		return ir.Artifact{}, ir.PackageSymbols{}, cache.PackageData{}, cached, err
+		return cache.CompiledPackage{}, cached, err
 	}
 	if compiled.Artifact.Module.Path != "" {
 		c.stats.PackagesLowered++
@@ -228,26 +204,23 @@ func (c *workspaceCompiler) loadOrCompilePackage(pkg workspace.PackageHeader) (i
 	c.stats.PackagesCompiled++
 	if !compiled.OK() {
 		c.diagnostics = append(c.diagnostics, compiled.Diagnostics...)
-		return ir.Artifact{}, ir.PackageSymbols{}, cache.PackageData{}, cached, nil
+		return cache.CompiledPackage{}, cached, nil
 	}
-	hash := compiled.ExportData.ArtifactHash
-	c.packageActionHashes[pkg.Source.ModulePath] = hash
-	compiled.Symbols.CodeHash = hash
 	if c.buildCache != nil {
 		if err := c.request.Context.Err(); err != nil {
-			return ir.Artifact{}, ir.PackageSymbols{}, cache.PackageData{}, cached, err
+			return cache.CompiledPackage{}, cached, err
 		}
 		if cached.Hit {
-			if err := c.buildCache.Verify(cached, compiled.ExportData, hash); err != nil {
-				return ir.Artifact{}, ir.PackageSymbols{}, cache.PackageData{}, cached, err
+			if err := c.buildCache.Verify(cached, compiled.Cached); err != nil {
+				return cache.CompiledPackage{}, cached, err
 			}
-		} else if err := c.buildCache.Store(cached, compiled.CacheArtifact, compiled.Symbols, compiled.ExportData); err != nil {
-			return ir.Artifact{}, ir.PackageSymbols{}, cache.PackageData{}, cached, err
+		} else if err := c.buildCache.Store(cached, compiled.Cached); err != nil {
+			return cache.CompiledPackage{}, cached, err
 		}
 	}
 	if release != nil {
 		release()
 		release = nil
 	}
-	return compiled.Artifact, compiled.Symbols, compiled.ExportData, cached, nil
+	return compiled.Cached, cached, nil
 }

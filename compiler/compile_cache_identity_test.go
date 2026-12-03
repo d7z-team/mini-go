@@ -31,11 +31,15 @@ func TestCompileCacheActionUsesStructuredPackageIdentity(t *testing.T) {
 			},
 			Package: "main",
 		}
-		action, key, err := workspaceCacheAction(header, nil, OptimizationDefault, Limits{})
+		action, key, err := workspaceCacheAction(header, nil, OptimizationDefault, Limits{}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return action.PackageID, key
+		input, err := action.Inputs()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return input.PackageID, key
 	}
 
 	firstID, firstKey := actionFor("workspace:first")

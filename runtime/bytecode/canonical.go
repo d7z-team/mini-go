@@ -100,10 +100,9 @@ func Hash(a *Artifact) (string, error) {
 	return hash, nil
 }
 
-// HashValidated hashes an artifact that has already passed validation and has
-// only had content-addressed dependency hashes rebound by the compiler.
+// HashValidated hashes build data that has already passed validation.
 func HashValidated(a *Artifact) (string, error) {
-	payload, err := encodeCanonicalJSON(a)
+	payload, err := encodePackagePayload(a)
 	if err != nil {
 		return "", err
 	}
@@ -121,7 +120,7 @@ func EncodeJSONAndHash(a *Artifact) ([]byte, string, error) {
 // EncodeValidatedJSONAndHash encodes an artifact already validated by its
 // producing or decoding boundary.
 func EncodeValidatedJSONAndHash(a *Artifact) ([]byte, string, error) {
-	payload, err := encodeCanonicalJSON(a)
+	payload, err := encodePackagePayload(a)
 	if err != nil {
 		return nil, "", err
 	}

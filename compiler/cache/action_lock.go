@@ -64,7 +64,7 @@ func (l *actionLocks) acquire(ctx context.Context, key string) (func(), error) {
 	}
 }
 
-func (s Store) LockCompile(ctx context.Context, action Action) (func(), error) {
+func (s Store) LockCompile(ctx context.Context, action CompileAction) (func(), error) {
 	id, err := action.ID()
 	if err != nil {
 		return nil, err

@@ -69,6 +69,44 @@ func main() { _ = Keep[int](1); _ = Keep[string]("value") }
 	}
 }
 
+func TestPrepareEntryUsesPackageFunctionAcrossCacheHits(t *testing.T) {
+	sources, err := workspace.NewMemorySourceSet([]workspace.SourcePackage{{ModulePath: "app", Files: []source.File{{Path: "main.mgo", Text: `package app
+type Value struct{}
+func (v Value) Main() int { return 1 }
+func Main() int { return 42 }
+`}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, backend := range []string{"none", "serialized", "transient"} {
+		t.Run(backend, func(t *testing.T) {
+			request := compiler.Request{Root: "app", Sources: sources, EntryPoints: []compiler.EntryPoint{{Name: "default", Function: "Main"}}}
+			switch backend {
+			case "serialized":
+				request.Cache = cache.New(cache.NewMemoryBackend())
+			case "transient":
+				local := cache.NewTransient(cache.TransientConfig{})
+				t.Cleanup(local.Close)
+				request.Cache = local
+			}
+			compiled, err := compiler.Compile(request)
+			if err != nil || !compiled.OK() {
+				t.Fatalf("compile: %v %v", err, compiled.Diagnostics)
+			}
+			for range 2 {
+				prepared, err := compiler.Prepare(request)
+				if err != nil || prepared.Image == nil {
+					t.Fatalf("prepare: %v %v", err, prepared.Checked.Diagnostics)
+				}
+				entry, ok := prepared.Image.DefaultEntry()
+				if !ok || entry.FunctionID != "fn.Main" {
+					t.Fatalf("entry selected a method instead of the package function: %+v", entry)
+				}
+			}
+		})
+	}
+}
+
 func TestPrepareCacheReusesLinkedImageAcrossSessions(t *testing.T) {
 	sources, err := workspace.NewMemorySourceSet([]workspace.SourcePackage{{
 		ModulePath: "example/main",

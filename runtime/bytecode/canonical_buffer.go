@@ -3,6 +3,7 @@ package bytecode
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"unicode/utf8"
 
 	"github.com/d7z-team/mini-go/compiler/types"
@@ -85,4 +86,16 @@ func (w *canonicalBuffer) raw(value json.RawMessage) {
 		return
 	}
 	w.data = append(w.data, buffer.Bytes()...)
+}
+
+func (w *canonicalBuffer) rawExact(value json.RawMessage) {
+	if value == nil {
+		w.data = append(w.data, "null"...)
+		return
+	}
+	if !json.Valid(value) {
+		w.err = errors.New("invalid package JSON")
+		return
+	}
+	w.data = append(w.data, bytes.Trim(value, " \n\t\r")...)
 }

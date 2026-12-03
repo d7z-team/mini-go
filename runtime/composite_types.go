@@ -78,9 +78,16 @@ func (m *moduleInstance) normalizedMapKey(object, key vmValue) (vmMapKey, error)
 			object.layouts.mu.RUnlock()
 		}
 	}
-	keyType, _, typed := m.resolvedRuntimeType(object.Type).MapInfo()
+	return m.mapKeyWithLayout(object.Type, key, plan)
+}
+
+func (m *moduleInstance) mapKeyWithLayout(container vmType, key vmValue, plan *preparedMapLayout) (vmMapKey, error) {
+	var keyType vmType
+	typed := plan != nil
 	if plan != nil {
-		keyType, typed = plan.keyType, true
+		keyType = plan.keyType
+	} else {
+		keyType, _, typed = m.resolvedRuntimeType(container).MapInfo()
 	}
 	if typed && !key.Type.Equal(keyType) {
 		normalized, err := m.coerceAssignableRuntimeValue(key, keyType, false)

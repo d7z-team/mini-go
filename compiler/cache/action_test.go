@@ -3,7 +3,6 @@ package cache
 import (
 	"context"
 	"errors"
-	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -17,7 +16,7 @@ func TestCompileActionLockSerializesSameKey(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		store := New(NewMemoryBackend())
 		action := testCacheAction("example/main", "main", nil, nil)
-		releaseFirst, err := store.LockCompile(t.Context(), action)
+		releaseFirst, err := store.LockCompile(t.Context(), action.Prepare())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -26,7 +25,7 @@ func TestCompileActionLockSerializesSameKey(t *testing.T) {
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
-			release, err := store.LockCompile(t.Context(), action)
+			release, err := store.LockCompile(t.Context(), action.Prepare())
 			if err != nil {
 				t.Error(err)
 				return
@@ -55,14 +54,14 @@ func TestCompileActionLocksAreIndependentAcrossStores(t *testing.T) {
 	first := New(NewMemoryBackend())
 	second := New(NewMemoryBackend())
 	action := testCacheAction("example/main", "main", nil, nil)
-	release, err := first.LockCompile(t.Context(), action)
+	release, err := first.LockCompile(t.Context(), action.Prepare())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer release()
 	acquired := make(chan struct{})
 	go func() {
-		unlock, err := second.LockCompile(t.Context(), action)
+		unlock, err := second.LockCompile(t.Context(), action.Prepare())
 		if err != nil {
 			t.Error(err)
 			return
@@ -79,7 +78,7 @@ func TestCompileActionLocksAreIndependentAcrossStores(t *testing.T) {
 
 func BenchmarkCompileActionLock(b *testing.B) {
 	store := New(NewMemoryBackend())
-	action := testCacheAction("example/main", "main", nil, nil)
+	action := testCacheAction("example/main", "main", nil, nil).Prepare()
 	b.ReportAllocs()
 	for b.Loop() {
 		release, err := store.LockCompile(context.Background(), action)
@@ -124,31 +123,23 @@ func TestActionIdentityIsDeterministic(t *testing.T) {
 }
 
 func TestStoreCompilePublishesStateAndManifest(t *testing.T) {
-	backend := &countingBackend{Backend: NewMemoryBackend()}
-	store := New(backend)
+	store := New(NewMemoryBackend())
 	input := testCacheAction("example/main", "main", []SourceFile{{Path: "main.mgo", Hash: "source-hash", Selected: true}}, nil)
 	artifact := ir.NewArtifact("example/main", "main")
-	stored, err := store.StoreCompile(input, mustSealArtifact(t, artifact), mustPackageSymbols(t, artifact), mustPackageData(t, artifact))
+	stored, err := store.StoreCompile(input.Prepare(), mustCompiledPackage(t, artifact))
 	if err != nil {
 		t.Fatalf("StoreCompile failed: %v", err)
 	}
-	if backend.putActions != 2 || backend.putOutputs != 2 {
-		t.Fatalf("store operations: actions=%d outputs=%d", backend.putActions, backend.putOutputs)
-	}
-	manifest, err := store.LookupCompileManifest(input)
+	manifest, err := store.LookupCompileManifest(input.Prepare())
 	if err != nil || !manifest.Hit || manifest.ArtifactHash != stored.ArtifactHash || manifest.ExportHash != stored.ExportHash {
 		t.Fatalf("LookupCompileManifest = %#v, %v", manifest, err)
 	}
-	backend.resetReads()
-	lookup, err := store.LookupCompile(input)
+	lookup, err := store.LookupCompile(input.Prepare())
 	if err != nil {
 		t.Fatalf("LookupCompile failed: %v", err)
 	}
-	if !lookup.Hit || lookup.Artifact.Module.Path != "example/main" || lookup.ArtifactHash != stored.ArtifactHash || lookup.ExportHash != stored.ExportHash {
+	if !lookup.Hit || lookup.Package.Code().Copy().Module.Path != "example/main" || lookup.Package.Hash() != stored.ArtifactHash || lookup.Package.ExportHash() != stored.ExportHash {
 		t.Fatalf("unexpected lookup: %#v", lookup)
-	}
-	if backend.getActions != 1 || backend.getOutputs != 1 {
-		t.Fatalf("lookup operations: actions=%d outputs=%d", backend.getActions, backend.getOutputs)
 	}
 }
 
@@ -157,7 +148,7 @@ func TestLookupTreatsCorruptOutputAsMiss(t *testing.T) {
 	store := New(backend)
 	input := testCacheAction("example/main", "main", nil, nil)
 	artifact := ir.NewArtifact("example/main", "main")
-	if _, err := store.StoreCompile(input, mustSealArtifact(t, artifact), mustPackageSymbols(t, artifact), mustPackageData(t, artifact)); err != nil {
+	if _, err := store.StoreCompile(input.Prepare(), mustCompiledPackage(t, artifact)); err != nil {
 		t.Fatal(err)
 	}
 	actionID, _ := input.ID()
@@ -167,7 +158,7 @@ func TestLookupTreatsCorruptOutputAsMiss(t *testing.T) {
 	}
 	backend.output = entry.Output
 	backend.data = []byte(`{"format":"broken"}`)
-	lookup, err := store.LookupCompile(input)
+	lookup, err := store.LookupCompile(input.Prepare())
 	if err != nil || lookup.Hit || lookup.Reason != "output missing or corrupt" {
 		t.Fatalf("LookupCompile = %#v, %v", lookup, err)
 	}
@@ -182,7 +173,7 @@ func TestLookupRejectsInvalidPackageState(t *testing.T) {
 	outputID := OutputIDFor(data)
 	_ = backend.PutOutput(outputID, data)
 	_ = backend.PutAction(actionID, Entry{Output: outputID, Size: int64(len(data))})
-	lookup, err := store.LookupCompile(input)
+	lookup, err := store.LookupCompile(input.Prepare())
 	if err != nil || lookup.Hit || lookup.Reason != "package state invalid" {
 		t.Fatalf("LookupCompile = %#v, %v", lookup, err)
 	}
@@ -192,7 +183,7 @@ func TestLookupCompileManifestRejectsInvalidState(t *testing.T) {
 	backend := NewMemoryBackend()
 	store := New(backend)
 	input := testCacheAction("example/main", "main", nil, nil)
-	actionID, err := packageManifestActionID(input)
+	actionID, err := packageManifestActionID(input.Prepare())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +195,7 @@ func TestLookupCompileManifestRejectsInvalidState(t *testing.T) {
 	if err := backend.PutAction(actionID, Entry{Output: outputID, Size: int64(len(data))}); err != nil {
 		t.Fatal(err)
 	}
-	lookup, err := store.LookupCompileManifest(input)
+	lookup, err := store.LookupCompileManifest(input.Prepare())
 	if err != nil || lookup.Hit || lookup.Reason != "package manifest invalid" {
 		t.Fatalf("LookupCompileManifest = %#v, %v", lookup, err)
 	}
@@ -215,13 +206,13 @@ func TestCompileActionChangesMiss(t *testing.T) {
 	input := testCacheAction("example/main", "main", nil, []Dependency{{ModulePath: "example/lib", ExportHash: "old-export"}})
 	artifact := ir.NewArtifact("example/main", "main")
 	artifact.Requirements = []ir.Requirement{{Kind: "source", ModulePath: "example/lib"}}
-	if _, err := store.StoreCompile(input, mustSealArtifact(t, artifact), mustPackageSymbols(t, artifact), mustPackageData(t, artifact)); err != nil {
+	if _, err := store.StoreCompile(input.Prepare(), mustCompiledPackage(t, artifact)); err != nil {
 		t.Fatal(err)
 	}
 	for _, changed := range []Action{
 		testCacheAction("example/main", "main", nil, []Dependency{{ModulePath: "example/lib", ExportHash: "new-export"}}),
 	} {
-		lookup, err := store.LookupCompile(changed)
+		lookup, err := store.LookupCompile(changed.Prepare())
 		if err != nil || lookup.Hit {
 			t.Fatalf("changed action lookup = %#v, %v", lookup, err)
 		}
@@ -229,12 +220,10 @@ func TestCompileActionChangesMiss(t *testing.T) {
 }
 
 func TestStoreRejectsInvalidPackageState(t *testing.T) {
-	store := New(NewMemoryBackend())
-	input := testCacheAction("example/main", "main", nil, nil)
 	artifact := ir.NewArtifact("example/main", "main")
 	wrong := mustPackageData(t, artifact)
 	wrong.ModulePath = "example/other"
-	if _, err := store.StoreCompile(input, mustSealArtifact(t, artifact), mustPackageSymbols(t, artifact), wrong); err == nil {
+	if _, err := NewCompiledPackage(mustFreezePackage(t, artifact), mustPackageSymbols(t, artifact), wrong); err == nil {
 		t.Fatal("mismatched export data was stored")
 	}
 }
@@ -243,13 +232,8 @@ func TestStoreAcceptsCompileOnlyDependency(t *testing.T) {
 	store := New(NewMemoryBackend())
 	input := testCacheAction("example/main", "main", nil, []Dependency{{ModulePath: "example/dependency", ExportHash: "compile-time-export"}})
 	artifact := ir.NewArtifact("example/main", "main")
-	if _, err := store.StoreCompile(input, mustSealArtifact(t, artifact), mustPackageSymbols(t, artifact), mustPackageData(t, artifact)); err != nil {
+	if _, err := store.StoreCompile(input.Prepare(), mustCompiledPackage(t, artifact)); err != nil {
 		t.Fatalf("StoreCompile rejected compile-only dependency: %v", err)
-	}
-
-	artifact.Requirements = []ir.Requirement{{Kind: "source", ModulePath: "example/unknown", Hash: strings.Repeat("0", 64)}}
-	if _, err := store.StoreCompile(input, mustSealArtifact(t, artifact), mustPackageSymbols(t, artifact), mustPackageData(t, artifact)); err == nil {
-		t.Fatal("StoreCompile accepted a dependency-bound package artifact")
 	}
 }
 
@@ -276,9 +260,9 @@ func TestStorePublishesActionAfterOutput(t *testing.T) {
 	input := testCacheAction("example/main", "main", nil, nil)
 	artifact := ir.NewArtifact("example/main", "main")
 
-	outputFailure := &faultBackend{Backend: NewMemoryBackend(), failPutOutput: true}
+	outputFailure := &faultBackend{Backend: NewMemoryBackend(), operation: "put-output"}
 	store := New(outputFailure)
-	if _, err := store.StoreCompile(input, mustSealArtifact(t, artifact), mustPackageSymbols(t, artifact), mustPackageData(t, artifact)); err == nil {
+	if _, err := store.StoreCompile(input.Prepare(), mustCompiledPackage(t, artifact)); err == nil {
 		t.Fatal("StoreCompile succeeded after output failure")
 	}
 	actionID, _ := input.ID()
@@ -286,16 +270,13 @@ func TestStorePublishesActionAfterOutput(t *testing.T) {
 		t.Fatal("action was published before its output")
 	}
 
-	actionFailure := &faultBackend{Backend: NewMemoryBackend(), failPutAction: true}
+	actionFailure := &faultBackend{Backend: NewMemoryBackend(), operation: "put-action"}
 	store = New(actionFailure)
-	if _, err := store.StoreCompile(input, mustSealArtifact(t, artifact), mustPackageSymbols(t, artifact), mustPackageData(t, artifact)); err == nil {
+	if _, err := store.StoreCompile(input.Prepare(), mustCompiledPackage(t, artifact)); err == nil {
 		t.Fatal("StoreCompile succeeded after action failure")
 	}
 	if _, found, _ := actionFailure.GetAction(actionID); found {
 		t.Fatal("failed action was published")
-	}
-	if actionFailure.outputWrites != 1 {
-		t.Fatalf("action failure wrote %d outputs, want 1", actionFailure.outputWrites)
 	}
 }
 
@@ -311,20 +292,14 @@ func TestBackendErrorsAreReported(t *testing.T) {
 		}
 		var err error
 		if operation == "get-action" || operation == "get-output" {
-			_, err = store.LookupCompile(input)
+			_, err = store.LookupCompile(input.Prepare())
 		} else {
-			_, err = store.StoreCompile(input, mustSealArtifact(t, artifact), mustPackageSymbols(t, artifact), mustPackageData(t, artifact))
+			_, err = store.StoreCompile(input.Prepare(), mustCompiledPackage(t, artifact))
 		}
 		if err == nil {
 			t.Fatalf("%s failure was not reported", operation)
 		}
 	}
-}
-
-type countingBackend struct {
-	Backend
-	getActions, getOutputs int
-	putActions, putOutputs int
 }
 
 type corruptOutputBackend struct {
@@ -340,34 +315,9 @@ func (b *corruptOutputBackend) GetOutput(id OutputID) ([]byte, bool, error) {
 	return b.Backend.GetOutput(id)
 }
 
-func (b *countingBackend) GetAction(id ActionID) (Entry, bool, error) {
-	b.getActions++
-	return b.Backend.GetAction(id)
-}
-
-func (b *countingBackend) GetOutput(id OutputID) ([]byte, bool, error) {
-	b.getOutputs++
-	return b.Backend.GetOutput(id)
-}
-
-func (b *countingBackend) PutAction(id ActionID, entry Entry) error {
-	b.putActions++
-	return b.Backend.PutAction(id, entry)
-}
-
-func (b *countingBackend) PutOutput(id OutputID, data []byte) error {
-	b.putOutputs++
-	return b.Backend.PutOutput(id, data)
-}
-
-func (b *countingBackend) resetReads() { b.getActions, b.getOutputs = 0, 0 }
-
 type faultBackend struct {
 	Backend
-	operation     string
-	failPutOutput bool
-	failPutAction bool
-	outputWrites  int
+	operation string
 }
 
 func (b *faultBackend) GetAction(id ActionID) (Entry, bool, error) {
@@ -385,18 +335,14 @@ func (b *faultBackend) GetOutput(id OutputID) ([]byte, bool, error) {
 }
 
 func (b *faultBackend) PutOutput(id OutputID, data []byte) error {
-	if b.operation == "put-output" || b.failPutOutput {
+	if b.operation == "put-output" {
 		return errors.New("put output failed")
 	}
-	if err := b.Backend.PutOutput(id, data); err != nil {
-		return err
-	}
-	b.outputWrites++
-	return nil
+	return b.Backend.PutOutput(id, data)
 }
 
 func (b *faultBackend) PutAction(id ActionID, entry Entry) error {
-	if b.operation == "put-action" || b.failPutAction {
+	if b.operation == "put-action" {
 		return errors.New("put action failed")
 	}
 	return b.Backend.PutAction(id, entry)

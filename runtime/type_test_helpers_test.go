@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"bytes"
 	"reflect"
 	"testing"
 
@@ -9,6 +10,14 @@ import (
 )
 
 var testTypeTable = &types.TypeTable{}
+
+func (l *loader) loadJSON(data []byte) (*executable, error) {
+	artifact, err := ir.ReadJSONWithLimits(bytes.NewReader(data), l.validationLimits())
+	if err != nil {
+		return nil, err
+	}
+	return l.load(artifact)
+}
 
 type testNamedType struct {
 	Name       string

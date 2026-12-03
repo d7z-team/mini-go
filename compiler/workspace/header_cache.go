@@ -2,7 +2,9 @@ package workspace
 
 import (
 	"errors"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/d7z-team/mini-go/compiler/source"
@@ -20,41 +22,57 @@ type packageHeaderCache struct {
 	values map[string]cachedPackageHeader
 }
 
-func loadCachedPackageHeader(cache *packageHeaderCache, pkg SourcePackage, buildTarget target.Target, limits Limits) (SourcePackage, PackageHeader, []source.Diagnostic, bool, error) {
-	key := pkg.ModulePath
-	if cache != nil {
-		cache.mu.RLock()
-		cached, found := cache.values[key]
-		cache.mu.RUnlock()
-		if found {
-			return clonePackage(cached.source), clonePackageHeader(cached.header), cloneDiagnostics(cached.diagnostics), true, nil
-		}
+func loadSnapshotHeader(snapshot SourceSnapshot, buildTarget target.Target, limits Limits) (cachedPackageHeader, error) {
+	key := snapshotHeaderKey{target: strings.Join(buildTarget.Tags, "\x00"), maxSourceBytes: limits.MaxSourceBytes, maxTokens: limits.MaxTokens, maxDiagnostics: limits.MaxDiagnostics}
+	snapshot.data.mu.RLock()
+	cached, found := snapshot.data.headers[key]
+	snapshot.data.mu.RUnlock()
+	if found {
+		return cached, nil
 	}
-	raw := clonePackage(pkg)
-	selected, diagnostics, err := SelectPackage(raw, buildTarget)
+	raw := snapshot.data.source
+	selected, diagnostics, err := selectPackage(raw, buildTarget)
 	if err != nil || source.HasErrors(diagnostics) {
-		return raw, PackageHeader{}, diagnostics, true, err
+		return cachedPackageHeader{source: raw, diagnostics: diagnostics}, err
 	}
-	header, scannedDiagnostics, err := ScanPackageHeaderWithLimits(selected, limits)
+	header, scannedDiagnostics := scanPackageHeader(ownSourceSnapshot(selected), limits)
 	diagnostics = append(diagnostics, scannedDiagnostics...)
-	if err != nil {
-		return raw, PackageHeader{}, diagnostics, true, err
+	value := cachedPackageHeader{source: raw, header: header, diagnostics: diagnostics}
+	snapshot.data.mu.Lock()
+	if snapshot.data.headers == nil {
+		snapshot.data.headers = make(map[snapshotHeaderKey]cachedPackageHeader)
 	}
-	if cache != nil {
-		value := cachedPackageHeader{source: raw, header: header, diagnostics: cloneDiagnostics(diagnostics)}
-		cache.mu.Lock()
-		cache.values[key] = value
-		cache.mu.Unlock()
+	if _, exists := snapshot.data.headers[key]; !exists {
+		if len(snapshot.data.order) == 4 {
+			delete(snapshot.data.headers, snapshot.data.order[0])
+			snapshot.data.order = snapshot.data.order[1:]
+		}
+		snapshot.data.order = append(snapshot.data.order, key)
 	}
-	return clonePackage(raw), clonePackageHeader(header), cloneDiagnostics(diagnostics), true, nil
+	snapshot.data.headers[key] = value
+	snapshot.data.mu.Unlock()
+	return value, nil
 }
 
 func (l *Loader) loadPackageHeader(modulePath string) (SourcePackage, PackageHeader, []source.Diagnostic, bool, error) {
-	pkg, found, err := l.sources.Package(modulePath)
+	l.headers.mu.RLock()
+	cached, found := l.headers.values[modulePath]
+	l.headers.mu.RUnlock()
+	if found {
+		return cached.source, cached.header, cloneDiagnostics(cached.diagnostics), true, nil
+	}
+	snapshot, found, err := loadSourceSnapshot(l.sources, modulePath)
 	if err != nil || !found {
 		return SourcePackage{}, PackageHeader{}, nil, found, err
 	}
-	return loadCachedPackageHeader(l.headers, pkg, l.target, l.limits)
+	cached, err = loadSnapshotHeader(snapshot, l.target, l.limits)
+	if err != nil {
+		return SourcePackage{}, PackageHeader{}, nil, true, err
+	}
+	l.headers.mu.Lock()
+	l.headers.values[modulePath] = cached
+	l.headers.mu.Unlock()
+	return cached.source, cached.header, cloneDiagnostics(cached.diagnostics), true, nil
 }
 
 func clonePackageHeader(header PackageHeader) PackageHeader {
@@ -86,10 +104,13 @@ func cloneDiagnostics(diagnostics []source.Diagnostic) []source.Diagnostic {
 
 // Loader reuses immutable package headers and dependency graphs for one source snapshot.
 type Loader struct {
-	sources SourceSet
-	target  target.Target
-	limits  Limits
-	headers *packageHeaderCache
+	sources   SourceSet
+	target    target.Target
+	limits    Limits
+	headers   *packageHeaderCache
+	mu        sync.RWMutex
+	lastRoots string
+	lastGraph *HeaderGraph
 }
 
 func NewLoader(sources SourceSet, buildTarget target.Target, limits Limits) (*Loader, error) {
@@ -116,5 +137,23 @@ func (l *Loader) LoadHeadersForRoots(roots []string) (HeaderGraph, error) {
 		}
 	}
 	sort.Strings(normalizedRoots)
-	return l.loadHeadersForRoots(normalizedRoots)
+	normalizedRoots = slices.Compact(normalizedRoots)
+	key := strings.Join(normalizedRoots, "\x00")
+	l.mu.RLock()
+	cached := l.lastGraph
+	if l.lastRoots != key {
+		cached = nil
+	}
+	l.mu.RUnlock()
+	if cached != nil {
+		return cached.Copy(), nil
+	}
+	graph, err := l.loadHeadersForRoots(normalizedRoots)
+	if err != nil {
+		return graph, err
+	}
+	l.mu.Lock()
+	l.lastRoots, l.lastGraph = key, &graph
+	l.mu.Unlock()
+	return graph.Copy(), nil
 }

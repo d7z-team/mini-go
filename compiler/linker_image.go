@@ -7,22 +7,19 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/d7z-team/mini-go/compiler/cache"
 	"github.com/d7z-team/mini-go/compiler/target"
-	"github.com/d7z-team/mini-go/compiler/types"
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
 type linkRequest struct {
-	// validatedBodies is set only by Prepare immediately after owned compilation.
-	validatedBodies  bool
 	Context          context.Context
 	CompilerID       string
 	ContractID       string
 	Target           target.Target
 	Root             string
 	Entries          []entrySelection
-	Artifacts        map[string]ir.Artifact
-	Symbols          map[string]ir.PackageSymbols
+	Packages         map[string]cache.CompiledPackage
 	Order            []string
 	HostCapabilities map[string][]string
 	Optimization     OptimizationLevel
@@ -42,7 +39,7 @@ func linkProgram(request linkRequest) (ir.ExecutionImage, *ir.ProgramSymbols, er
 	if root == "" {
 		return ir.ExecutionImage{}, nil, errors.New("linker requires root module")
 	}
-	if _, ok := request.Artifacts[root]; !ok {
+	if _, ok := request.Packages[root]; !ok {
 		return ir.ExecutionImage{}, nil, fmt.Errorf("linker root module %q is missing", root)
 	}
 	selections := append([]entrySelection(nil), request.Entries...)
@@ -66,7 +63,7 @@ func linkProgram(request linkRequest) (ir.ExecutionImage, *ir.ProgramSymbols, er
 		if entry.ModulePath != root {
 			return ir.ExecutionImage{}, nil, fmt.Errorf("entry %q must belong to root module %q", entry.Name, root)
 		}
-		functionID, ok := resolveSymbolFunction(request.Symbols[entry.ModulePath], entry.Function)
+		functionID, ok := request.Packages[entry.ModulePath].FunctionID(entry.Function)
 		if !ok {
 			return ir.ExecutionImage{}, nil, fmt.Errorf("entry %q references unknown function %s.%s", entry.Name, entry.ModulePath, entry.Function)
 		}
@@ -76,18 +73,22 @@ func linkProgram(request linkRequest) (ir.ExecutionImage, *ir.ProgramSymbols, er
 		entries = append(entries, ir.Entry{Name: entry.Name, ModulePath: entry.ModulePath, FunctionID: functionID})
 	}
 
-	modules, err := retainReachableModules(request.Context, request.Artifacts, root)
+	packages, err := retainReachableModules(request.Context, request.Packages, root)
 	if err != nil {
 		return ir.ExecutionImage{}, nil, err
 	}
-	if err := validateLinkedReferences(request.Context, modules, !request.validatedBodies); err != nil {
+	modules := make(map[string]ir.Artifact, len(packages))
+	for path, pkg := range packages {
+		if pkg.Hash() == "" {
+			return ir.ExecutionImage{}, nil, fmt.Errorf("missing validated package %q", path)
+		}
+		modules[path] = pkg.Code().Copy()
+	}
+	if err := validateLinkedReferences(request.Context, modules, false); err != nil {
 		return ir.ExecutionImage{}, nil, err
 	}
 	artifacts, err := retainReachableCode(request.Context, modules, entries)
 	if err != nil {
-		return ir.ExecutionImage{}, nil, err
-	}
-	if err := validateLinkedReferences(request.Context, artifacts, false); err != nil {
 		return ir.ExecutionImage{}, nil, err
 	}
 	order := dependencyOrder(request.Order, artifacts)
@@ -115,47 +116,42 @@ func linkProgram(request linkRequest) (ir.ExecutionImage, *ir.ProgramSymbols, er
 	if err := ir.ValidateAssembly(assemblyModules, entries); err != nil {
 		return ir.ExecutionImage{}, nil, err
 	}
-	packages := make(map[string]ir.PackageArchive, len(order))
-	hashes := make(map[string]string, len(order))
+	archives := make(map[string]ir.PackageArchive, len(order))
+	methods := make(map[string][]string, len(artifacts))
+	for path, artifact := range artifacts {
+		for _, function := range artifact.Functions {
+			methods[path] = append(methods[path], function.ID)
+		}
+	}
+	methodTargets, err := ir.NewFunctionSet(methods)
+	if err != nil {
+		return ir.ExecutionImage{}, nil, err
+	}
 	for _, modulePath := range order {
 		artifact := artifacts[modulePath]
-		if _, reflectUsed := artifacts["reflect"]; reflectUsed {
-			artifact.TypeTable.Nodes = append([]types.TypeNode(nil), artifact.TypeTable.Nodes...)
-			layouts := types.ReflectionLayouts{Table: &artifact.TypeTable}
-			for i := range artifact.TypeTable.Nodes {
-				node := &artifact.TypeTable.Nodes[i]
-				if node.Kind == types.Struct {
-					node.FieldDirectory = types.FieldDirectory(node.Fields)
-					if layout, ok := layouts.Layout(types.Ref(*node)); ok {
-						node.FieldRecords = types.FieldRecords(node.Fields, layout.FieldOffsets)
-					}
-				}
-			}
+		_, reflectUsed := artifacts["reflect"]
+		selection := ir.PackageSelection{Methods: methodTargets, Reflection: reflectUsed, Requirements: make(map[string][]string, len(artifact.Requirements))}
+		for _, function := range artifact.Functions {
+			selection.Functions = append(selection.Functions, function.ID)
 		}
-		for i := range artifact.Requirements {
-			requirement := &artifact.Requirements[i]
-			if requirement.Kind != ir.RequirementSource {
-				continue
-			}
-			hash, ok := hashes[requirement.ModulePath]
-			if !ok {
-				return ir.ExecutionImage{}, nil, fmt.Errorf("package %q requires unavailable module %q", modulePath, requirement.ModulePath)
-			}
-			requirement.Hash = hash
+		for _, export := range artifact.Exports {
+			selection.Exports = append(selection.Exports, export.Name)
 		}
-		archive, err := ir.NewPackageArchive(&artifact)
+		for _, requirement := range artifact.Requirements {
+			selection.Requirements[requirement.ModulePath] = requirement.Exports
+		}
+		pkg, err := packages[modulePath].Code().Select(selection)
 		if err != nil {
 			return ir.ExecutionImage{}, nil, err
 		}
-		packages[modulePath] = archive
-		hashes[modulePath] = archive.ArtifactHash
+		archives[modulePath] = pkg.Archive()
 	}
 	image := ir.ExecutionImage{
 		Format: ir.ExecutionFormat, Version: ir.ExecutionVersion,
 		CompilerID: strings.TrimSpace(request.CompilerID), ContractID: strings.TrimSpace(request.ContractID),
 		Target:  normalizedTarget,
 		Root:    root,
-		Entries: entries, Capabilities: capabilities, Packages: packages,
+		Entries: entries, Capabilities: capabilities, Packages: archives,
 	}
 	if image.CompilerID == "" || image.ContractID == "" {
 		return ir.ExecutionImage{}, nil, errors.New("linker requires compiler and contract identities")
@@ -167,11 +163,11 @@ func linkProgram(request linkRequest) (ir.ExecutionImage, *ir.ProgramSymbols, er
 	if !request.IncludeSymbols {
 		return image, nil, nil
 	}
-	symbols, err := linkProgramSymbols(request.Context, image, artifacts, request.Symbols, request.Optimization)
+	symbols, err := linkProgramSymbols(request.Context, image, artifacts, request.Packages, request.Optimization)
 	return image, symbols, err
 }
 
-func linkProgramSymbols(ctx context.Context, image ir.ExecutionImage, artifacts map[string]ir.Artifact, source map[string]ir.PackageSymbols, optimization OptimizationLevel) (*ir.ProgramSymbols, error) {
+func linkProgramSymbols(ctx context.Context, image ir.ExecutionImage, artifacts map[string]ir.Artifact, source map[string]cache.CompiledPackage, optimization OptimizationLevel) (*ir.ProgramSymbols, error) {
 	symbols := ir.ProgramSymbols{
 		Format: ir.SymbolsFormat, Version: ir.SymbolsVersion, CompilerID: image.CompilerID,
 		ContractID: ir.SymbolsContract, ProgramHash: image.Hash, Optimization: uint8(optimization),
@@ -189,7 +185,7 @@ func linkProgramSymbols(ctx context.Context, image ir.ExecutionImage, artifacts 
 				return nil, fmt.Errorf("decode linked package %s: %w", modulePath, err)
 			}
 		}
-		pkg := retainPackageSymbols(source[modulePath], artifact)
+		pkg := retainPackageSymbols(source[modulePath].CopySymbols(), artifact)
 		pkg.CodeHash = archive.ArtifactHash
 		symbols.Packages[modulePath] = pkg
 	}
@@ -202,15 +198,6 @@ func linkProgramSymbols(ctx context.Context, image ir.ExecutionImage, artifacts 
 		return nil, err
 	}
 	return &symbols, nil
-}
-
-func resolveSymbolFunction(symbols ir.PackageSymbols, name string) (string, bool) {
-	for _, function := range symbols.Functions {
-		if function.Name == name {
-			return function.ID, true
-		}
-	}
-	return "", false
 }
 
 func retainPackageSymbols(symbols ir.PackageSymbols, artifact ir.Artifact) ir.PackageSymbols {
@@ -238,8 +225,8 @@ func retainPackageSymbols(symbols ir.PackageSymbols, artifact ir.Artifact) ir.Pa
 	return out
 }
 
-func retainReachableModules(ctx context.Context, source map[string]ir.Artifact, root string) (map[string]ir.Artifact, error) {
-	retained := make(map[string]ir.Artifact)
+func retainReachableModules(ctx context.Context, source map[string]cache.CompiledPackage, root string) (map[string]cache.CompiledPackage, error) {
+	retained := make(map[string]cache.CompiledPackage)
 	queue := []string{root}
 	for next := 0; next < len(queue); next++ {
 		if err := ctx.Err(); err != nil {
@@ -254,7 +241,7 @@ func retainReachableModules(ctx context.Context, source map[string]ir.Artifact, 
 			return nil, fmt.Errorf("linked package %q is missing", modulePath)
 		}
 		retained[modulePath] = artifact
-		for _, requirement := range artifact.Requirements {
+		for _, requirement := range artifact.Code().Requirements() {
 			if requirement.Kind == ir.RequirementSource {
 				queue = append(queue, requirement.ModulePath)
 			}

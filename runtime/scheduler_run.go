@@ -49,7 +49,7 @@ func (vm *vm) pausedEvent() debugEvent {
 	return debugEvent{}
 }
 
-func (machine *executionMachine) directCallTarget(frame *frame, inst *preparedInstruction) (*moduleInstance, loadedFunction, error) {
+func (machine *executionMachine) directCallTarget(frame *frame, inst *preparedInstruction) (*moduleInstance, *loadedFunction, error) {
 	modulePath := inst.callModule
 	if modulePath == "" {
 		modulePath = strings.TrimSpace(inst.call.ModulePath)
@@ -58,7 +58,7 @@ func (machine *executionMachine) directCallTarget(frame *frame, inst *preparedIn
 		}
 	}
 	if frame == nil || frame.revision == nil || frame.revision.modules == nil {
-		return nil, loadedFunction{}, errors.New("direct call has no execution revision")
+		return nil, nil, errors.New("direct call has no execution revision")
 	}
 	revision := frame.revision
 	if inst.callModuleIndex >= 0 && inst.callModuleIndex < len(revision.moduleOrder) {
@@ -69,11 +69,11 @@ func (machine *executionMachine) directCallTarget(frame *frame, inst *preparedIn
 	}
 	target, ok := revision.modules.module(modulePath)
 	if !ok || target == nil || target.executable == nil {
-		return nil, loadedFunction{}, fmt.Errorf("module %q is not loaded in execution revision", modulePath)
+		return nil, nil, fmt.Errorf("module %q is not loaded in execution revision", modulePath)
 	}
 	function, ok := target.executable.Functions[inst.call.Function]
 	if !ok {
-		return nil, loadedFunction{}, fmt.Errorf("unknown function %q", inst.call.Function)
+		return nil, nil, fmt.Errorf("unknown function %q", inst.call.Function)
 	}
 	return target, function, nil
 }
@@ -166,11 +166,11 @@ func (vm *vm) newExecutionFrame(module *moduleInstance, functionID string, args 
 	return vm.newPreparedExecutionFrame(module, fn, args, captureSlots, contextID, expectedResults, additionalStorage, batches...)
 }
 
-func (vm *vm) newPreparedExecutionFrame(module *moduleInstance, fn loadedFunction, args []vmValue, captureSlots []*slot, contextID int64, expectedResults int, additionalStorage int64, batches ...*managedAllocationBatch) (*executionFrame, error) {
+func (vm *vm) newPreparedExecutionFrame(module *moduleInstance, fn *loadedFunction, args []vmValue, captureSlots []*slot, contextID int64, expectedResults int, additionalStorage int64, batches ...*managedAllocationBatch) (*executionFrame, error) {
 	return vm.newPreparedExecutionFrameWithSource(module, fn, args, nil, captureSlots, contextID, expectedResults, additionalStorage, batches...)
 }
 
-func (vm *vm) newPreparedExecutionFrameFromOperands(module *moduleInstance, fn loadedFunction, caller *frame, operands []ir.Operand, captureSlots []*slot, contextID int64, expectedResults int, batches ...*managedAllocationBatch) (*executionFrame, error) {
+func (vm *vm) newPreparedExecutionFrameFromOperands(module *moduleInstance, fn *loadedFunction, caller *frame, operands []ir.Operand, captureSlots []*slot, contextID int64, expectedResults int, batches ...*managedAllocationBatch) (*executionFrame, error) {
 	source := &frameArgumentSource{caller: caller, operands: operands}
 	if caller.slotPC >= 0 && caller.slotPC < len(caller.function.Instructions) {
 		instruction := &caller.function.Instructions[caller.slotPC]
@@ -183,7 +183,7 @@ func (vm *vm) newPreparedExecutionFrameFromOperands(module *moduleInstance, fn l
 	return vm.newPreparedExecutionFrameWithSource(module, fn, nil, source, captureSlots, contextID, expectedResults, 0, batches...)
 }
 
-func (vm *vm) newPreparedExecutionFrameWithSource(module *moduleInstance, fn loadedFunction, args []vmValue, source *frameArgumentSource, captureSlots []*slot, contextID int64, expectedResults int, additionalStorage int64, batches ...*managedAllocationBatch) (*executionFrame, error) {
+func (vm *vm) newPreparedExecutionFrameWithSource(module *moduleInstance, fn *loadedFunction, args []vmValue, source *frameArgumentSource, captureSlots []*slot, contextID int64, expectedResults int, additionalStorage int64, batches ...*managedAllocationBatch) (*executionFrame, error) {
 	argumentCount := len(args)
 	if source != nil {
 		argumentCount = len(source.operands)

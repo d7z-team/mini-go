@@ -1,8 +1,12 @@
 package types
 
-// CloneTable returns an owned type table without copying transient indexes.
+// CloneTable owns its nodes and shares immutable indexes for the same graph.
+// Add, Replace and Reindex detach those indexes before changing the graph.
 func CloneTable(table TypeTable) TypeTable {
-	out := TypeTable{Nodes: make([]TypeNode, len(table.Nodes))}
+	out := TypeTable{Nodes: make([]TypeNode, len(table.Nodes)), byID: table.byID, byName: table.byName}
+	if table.byID != nil {
+		out.cache = newTypeTableCache()
+	}
 	for index, node := range table.Nodes {
 		out.Nodes[index] = node
 		out.Nodes[index].Tuple = append([]TypeRef(nil), node.Tuple...)

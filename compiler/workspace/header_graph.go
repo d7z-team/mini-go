@@ -23,6 +23,20 @@ type HeaderGraph struct {
 	Diagnostics []source.Diagnostic
 }
 
+// Copy creates editable graph metadata while the loader retains its snapshot.
+func (graph HeaderGraph) Copy() HeaderGraph {
+	out := graph
+	out.Roots = append([]string(nil), graph.Roots...)
+	out.Target.Tags = append([]string(nil), graph.Target.Tags...)
+	out.Order = append([]string(nil), graph.Order...)
+	out.Diagnostics = cloneDiagnostics(graph.Diagnostics)
+	out.Packages = make(map[string]PackageHeader, len(graph.Packages))
+	for path, header := range graph.Packages {
+		out.Packages[path] = clonePackageHeader(header)
+	}
+	return out
+}
+
 func LoadHeaders(root string, sources SourceSet, buildTarget target.Target) (HeaderGraph, error) {
 	return LoadHeadersWithLimits(root, sources, buildTarget, Limits{})
 }

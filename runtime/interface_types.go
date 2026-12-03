@@ -78,18 +78,15 @@ func (m *moduleInstance) assertInterfaceValue(value vmValue, target string) (vmV
 }
 
 func (m *moduleInstance) unwrapDynamicInterfaceValue(value vmValue, target string) (vmValue, bool, error) {
-	for i := 0; i < 64; i++ {
-		shape := value.Type.ShapeKind()
-		if shape != types.Any && shape != types.Interface {
-			return value, true, nil
-		}
-		inner, present, err := value.dynamicValue()
-		if err != nil || !present {
-			return vmValue{}, false, err
-		}
-		value = inner
+	shape := value.Type.ShapeKind()
+	if shape != types.Any && shape != types.Interface {
+		return value, true, nil
 	}
-	return vmValue{}, false, fmt.Errorf("dynamic value nesting limit exceeded while converting to %s", strings.TrimSpace(target))
+	inner, present, err := value.dynamicValue()
+	if err != nil {
+		return vmValue{}, false, fmt.Errorf("invalid dynamic value for %s: %w", target, err)
+	}
+	return inner, present, nil
 }
 
 func (m *moduleInstance) implementsInterface(valueType any, target string) bool {

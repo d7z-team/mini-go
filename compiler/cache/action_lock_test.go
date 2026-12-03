@@ -20,14 +20,14 @@ func TestActionLockCancellationAndClear(t *testing.T) {
 			store, locks, clearCache = local, &local.locks, local.Clear
 		}
 		t.Run(name, func(t *testing.T) {
-			release, err := store.LockCompile(t.Context(), action)
+			release, err := store.LockCompile(t.Context(), action.Prepare())
 			if err != nil {
 				t.Fatal(err)
 			}
 			clearCache()
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
 			defer cancel()
-			second, err := store.LockCompile(ctx, action)
+			second, err := store.LockCompile(ctx, action.Prepare())
 			if second != nil {
 				second()
 				t.Error("waiter acquired a held action after Clear")
@@ -42,7 +42,7 @@ func TestActionLockCancellationAndClear(t *testing.T) {
 			if len(locks.flights) != 0 {
 				t.Fatalf("released flights retained: %d", len(locks.flights))
 			}
-			third, err := store.LockCompile(t.Context(), action)
+			third, err := store.LockCompile(t.Context(), action.Prepare())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -80,7 +80,7 @@ func TestActionLocksReleaseConcurrentWaiters(t *testing.T) {
 
 func TestStoreLockRequiresInitializedStore(t *testing.T) {
 	var store Store
-	if release, err := store.LockCompile(t.Context(), testCacheAction("example/main", "main", nil, nil)); err == nil || release != nil {
+	if release, err := store.LockCompile(t.Context(), testCacheAction("example/main", "main", nil, nil).Prepare()); err == nil || release != nil {
 		t.Fatalf("zero Store lock = %v, %v", release != nil, err)
 	}
 }

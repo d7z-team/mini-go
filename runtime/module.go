@@ -62,6 +62,7 @@ type moduleInstance struct {
 	framePools             map[string][]*frame
 	framePoolBytes         int64
 	framePoolPhysicalBytes int64
+	framePoolResidentBytes uint64
 
 	localizeTypeCache            metadataCache[string, string]
 	qualifyTypeCache             metadataCache[string, string]

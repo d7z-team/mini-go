@@ -1,11 +1,8 @@
 mod support;
 
 use mini_go::{
-    Executor, InstanceOptions, LoadOptions, Program,
-    contract::{canonical_hash, canonical_json},
-    contract_generated as wire,
-    ffi::Cancellation,
-    snapshot::HostData,
+    Executor, InstanceOptions, LoadOptions, Program, contract::canonical_json,
+    contract_generated as wire, ffi::Cancellation, snapshot::HostData,
 };
 use serde_json::json;
 use std::sync::Arc;
@@ -138,7 +135,7 @@ fn tasks_share_initialization_and_resume_without_recharging_the_call() {
         .unwrap(),
     );
     image.hash.clear();
-    image.hash = canonical_hash(&image).unwrap();
+    image.hash = mini_go::contract::execution_image_hash(&image);
     let program =
         Arc::new(Program::load(&canonical_json(&image).unwrap(), LoadOptions::default()).unwrap());
     for workers in [1, 2, 4] {

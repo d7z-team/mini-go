@@ -19,7 +19,7 @@ func TestValueReuseInvalidatesChangedOperands(t *testing.T) {
 		{Kind: hir.StmtStoreValues, Targets: []hir.StoreTarget{{Kind: "local", Local: "a"}, {Kind: "local", Local: "b"}}, Values: []hir.Expression{b, a}},
 		{Kind: hir.StmtReturn, Results: []hir.Expression{cloneExpression(sum)}},
 	}}
-	reuseFunctionValues(&function, &types.TypeTable{})
+	(&functionFacts{function: &function}).reuseFunctionValues(&types.TypeTable{})
 	if got := function.Body[1].Expr; got.Kind != hir.ExprLocal || got.Local != "saved" {
 		t.Fatalf("reused value = %+v", got)
 	}
@@ -35,7 +35,7 @@ func TestValueReuseDistinguishesComplexComponents(t *testing.T) {
 		{Kind: hir.StmtStoreLocal, Local: "second", Expr: hir.Expression{Kind: hir.ExprLiteral, Type: complexType, Value: &constant.Value{Real: "1", Imag: "3"}}},
 		{Kind: hir.StmtReturn, Results: []hir.Expression{{Kind: hir.ExprLiteral, Type: complexType, Value: &constant.Value{Real: "1", Imag: "2"}}}},
 	}}
-	reuseFunctionValues(&function, &types.TypeTable{})
+	(&functionFacts{function: &function}).reuseFunctionValues(&types.TypeTable{})
 	if got := function.Body[1].Expr; got.Kind != hir.ExprLiteral || got.Value.Imag != "3" {
 		t.Fatalf("distinct complex literal = %+v", got)
 	}
@@ -62,7 +62,7 @@ func TestLoopInvariantKeepsTrapsAndMutableOperandsInLoop(t *testing.T) {
 		{Kind: hir.StmtJump, Label: "loop"},
 		{Kind: hir.StmtLabel, Label: "exit"},
 	}}
-	reuseFunctionValues(&function, &types.TypeTable{})
+	(&functionFacts{function: &function}).reuseFunctionValues(&types.TypeTable{})
 	if got := function.Body[1]; got.Kind != hir.StmtStoreLocal || got.Expr.Kind != hir.ExprLen {
 		t.Fatalf("loop preheader = %+v", got)
 	}
@@ -85,7 +85,7 @@ func TestLoopInvariantRequiresFallthroughPreheader(t *testing.T) {
 		{Kind: hir.StmtStoreLocal, Local: "size", Expr: hir.Expression{Kind: hir.ExprLen, Type: integer, Operand: &text}},
 		{Kind: hir.StmtJump, Label: "loop"},
 	}}
-	reuseFunctionValues(&function, &types.TypeTable{})
+	(&functionFacts{function: &function}).reuseFunctionValues(&types.TypeTable{})
 	if got := function.Body[1]; got.Kind != hir.StmtLabel {
 		t.Fatalf("invariant initialization can be bypassed: %+v", got)
 	}

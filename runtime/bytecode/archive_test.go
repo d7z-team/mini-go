@@ -47,7 +47,16 @@ func TestPackageArchiveValidationTracksContent(t *testing.T) {
 	}
 	clone := CloneExecutionImage(image)
 	changed := clone.Packages["example/main"]
-	changed.Artifact = bytes.ReplaceAll(changed.Artifact, []byte("fn.main"), []byte("fn.gone"))
+	pkg, err := changed.Open(DefaultValidationLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mutable := pkg.Copy()
+	mutable.Functions[0].ID = "fn.gone"
+	changed.Artifact, err = EncodeJSON(&mutable)
+	if err != nil {
+		t.Fatal(err)
+	}
 	sum := sha256.Sum256(changed.Artifact)
 	changed.ArtifactHash = hex.EncodeToString(sum[:])
 	if err := changed.Validate("example/main", entries); err == nil {

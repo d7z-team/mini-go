@@ -10,74 +10,103 @@ import (
 // on the same immutable value or scalar copy. Writes kill the old fact before
 // installing a fact for their right-hand side, and multi-assignment evaluates
 // all right-hand sides against the incoming state first.
-func propagateLocalValues(body []hir.Statement, table *types.TypeTable) []hir.Statement {
-	cfg := buildControlFlow(body)
-	protected := cfg.protected
+func (facts *functionFacts) propagateLocalValues(table *types.TypeTable) bool {
+	body := facts.function.Body
+	cfg := facts.controlFlow()
 	// Facts are immutable scalar expressions. States share their payloads so
 	// a CFG edge copies references rather than complete HIR expression trees.
-	in := make([]map[string]*hir.Expression, len(body))
-	out := make([]map[string]*hir.Expression, len(body))
-	if len(body) != 0 {
-		in[0] = map[string]*hir.Expression{}
+	in := make([]map[string]*hir.Expression, len(cfg.blocks))
+	out := make([]map[string]*hir.Expression, len(cfg.blocks))
+	if len(body) == 0 {
+		return false
 	}
-	for iteration, changed := 0, true; changed; iteration++ {
-		if iteration >= len(body)*2+8 {
-			return body
+	in[0] = map[string]*hir.Expression{}
+	queue := []int{0}
+	queued := make([]bool, len(cfg.blocks))
+	queued[0] = true
+	// Each queue visit processes only one changed block. Keep deterministic
+	// work bounded; on exhaustion leave the original function untouched.
+	remaining := (len(body)*2 + 8) * max(len(cfg.locals), 1)
+	for len(queue) != 0 {
+		index := queue[len(queue)-1]
+		queue = queue[:len(queue)-1]
+		queued[index] = false
+		block := cfg.blocks[index]
+		state := in[index]
+		if index != 0 {
+			state = mergeFacts(block.predecessors, out)
+			in[index] = state
 		}
-		changed = false
-		for index := range body {
-			if index != 0 && len(cfg.predecessors[index]) == 0 {
-				continue
+		for pc := block.first; pc < block.end; pc++ {
+			remaining--
+			if remaining < 0 {
+				return false
 			}
-			incoming := in[index]
-			if index != 0 {
-				incoming = mergeFacts(cfg.predecessors[index], out)
-			}
-			if !equalFacts(in[index], incoming) {
-				in[index] = incoming
-				changed = true
-			}
-			transferred := transferFacts(body[index], incoming, protected, table)
-			if !equalFacts(out[index], transferred) {
-				out[index] = transferred
-				changed = true
+			state = transferFacts(body[pc], state, cfg.protectionAt(pc), table)
+		}
+		if equalFacts(out[index], state) {
+			continue
+		}
+		out[index] = state
+		for _, next := range block.successors {
+			if !queued[next] {
+				queued[next] = true
+				queue = append(queue, next)
 			}
 		}
 	}
 
-	result := append([]hir.Statement(nil), body...)
+	result := body
+	changed := false
+	var state map[string]*hir.Expression
 	for index := range result {
-		facts := in[index]
-		if facts == nil {
+		block := cfg.blocks[cfg.blockAt[index]]
+		if index == block.first {
+			state = in[cfg.blockAt[index]]
+		}
+		if state == nil {
 			continue
 		}
 		statement := &result[index]
-		if replacement, ok := replaceKnownLocals(statement.Expr, facts); ok {
+		protection := cfg.protectionAt(index)
+		current := protection.filter(state)
+		next := transferFacts(*statement, current, protection, table)
+		if replacement, ok := replaceKnownLocals(statement.Expr, current); ok {
 			statement.Expr = replacement
+			changed = true
 		}
-		if replacement, ok := replaceKnownLocals(statement.Object, facts); ok {
+		if replacement, ok := replaceKnownLocals(statement.Object, current); ok {
 			statement.Object = replacement
+			changed = true
 		}
-		if replacement, ok := replaceKnownLocals(statement.Index, facts); ok {
+		if replacement, ok := replaceKnownLocals(statement.Index, current); ok {
 			statement.Index = replacement
+			changed = true
 		}
 		for i := range statement.Results {
-			if replacement, ok := replaceKnownLocals(statement.Results[i], facts); ok {
+			if replacement, ok := replaceKnownLocals(statement.Results[i], current); ok {
 				statement.Results[i] = replacement
+				changed = true
 			}
 		}
 		for i := range statement.Values {
-			if replacement, ok := replaceKnownLocals(statement.Values[i], facts); ok {
+			if replacement, ok := replaceKnownLocals(statement.Values[i], current); ok {
 				statement.Values[i] = replacement
+				changed = true
 			}
 		}
 		for i := range statement.Args {
-			if replacement, ok := replaceKnownLocals(statement.Args[i], facts); ok {
+			if replacement, ok := replaceKnownLocals(statement.Args[i], current); ok {
 				statement.Args[i] = replacement
+				changed = true
 			}
 		}
+		state = next
 	}
-	return result
+	if changed {
+		facts.invalidate()
+	}
+	return changed
 }
 
 func mergeFacts(predecessors []int, states []map[string]*hir.Expression) map[string]*hir.Expression {
@@ -96,11 +125,11 @@ func mergeFacts(predecessors []int, states []map[string]*hir.Expression) map[str
 	return merged
 }
 
-func transferFacts(statement hir.Statement, incoming map[string]*hir.Expression, protected map[string]struct{}, table *types.TypeTable) map[string]*hir.Expression {
+func transferFacts(statement hir.Statement, incoming map[string]*hir.Expression, protected localProtection, table *types.TypeTable) map[string]*hir.Expression {
 	if incoming == nil {
 		return nil
 	}
-	state := cloneFacts(incoming)
+	state := cloneFacts(protected.filter(incoming))
 	written := make(map[string]struct{})
 	switch statement.Kind {
 	case hir.StmtStoreLocal:
@@ -154,12 +183,12 @@ func killWrittenFacts(state map[string]*hir.Expression, written map[string]struc
 	}
 }
 
-func safeCopyFact(fact *hir.Expression, target string, protected, written map[string]struct{}) bool {
-	if _, escaped := protected[target]; escaped {
+func safeCopyFact(fact *hir.Expression, target string, protected localProtection, written map[string]struct{}) bool {
+	if protected.contains(target) {
 		return false
 	}
 	if fact.Kind == hir.ExprLocal {
-		if _, escaped := protected[fact.Local]; escaped {
+		if protected.contains(fact.Local) {
 			return false
 		}
 		if _, overwritten := written[fact.Local]; overwritten {

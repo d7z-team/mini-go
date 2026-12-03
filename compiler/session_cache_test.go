@@ -32,7 +32,7 @@ func TestCompileValidatesCustomCacheArtifacts(t *testing.T) {
 	if err != nil || !result.OK() {
 		t.Fatalf("rebuild after corrupt cache hit: %v %+v", err, result.Diagnostics)
 	}
-	artifact := result.Artifacts["sample"]
+	artifact := result.Packages["sample"].Code().Copy()
 	if err := ir.ValidateArtifact(&artifact); err != nil {
 		t.Fatalf("custom cache bypassed artifact validation: %v", err)
 	}
@@ -54,40 +54,41 @@ func TestSessionCacheRefillOwnsNestedValues(t *testing.T) {
 	if err != nil || !result.OK() {
 		t.Fatalf("compile: %v %+v", err, result.Diagnostics)
 	}
-	sealed, err := cache.SealArtifact(result.Artifacts["sample"])
-	if err != nil {
-		t.Fatal(err)
-	}
+	sealed := result.Packages["sample"]
 	action := cache.NewCompileAction(ir.CompilerIdentity, result.Target, "sample", "sample", nil, nil)
-	if _, err := shared.StoreCompile(action, sealed, result.PackageSymbols["sample"], result.ExportData["sample"]); err != nil {
+	if _, err := shared.StoreCompile(action.Prepare(), sealed); err != nil {
 		t.Fatal(err)
 	}
 	session := newSessionCache(shared, cache.TransientConfig{})
 	defer session.Close()
-	lookup, err := session.LookupCompile(action)
+	lookup, err := session.LookupCompile(action.Prepare())
 	if err != nil || !lookup.Hit {
 		t.Fatalf("shared refill: %+v %v", lookup, err)
 	}
-	lookup.Artifact.Functions[0].Code.Instructions[0].Op = ir.Opcode(65535)
-	lookup.Symbols.Functions[0].ID = "changed"
+	mutable := lookup.Package.Code().Copy()
+	mutable.Functions[0].Code.Instructions[0].Op = ir.Opcode(65535)
+	mutableSymbols := lookup.Package.CopySymbols()
+	mutableSymbols.Functions[0].ID = "changed"
 	shared.Clear()
-	local, err := session.LookupCompile(action)
+	local, err := session.LookupCompile(action.Prepare())
 	if err != nil || !local.Hit {
 		t.Fatalf("local hit: %+v %v", local, err)
 	}
-	hash, err := ir.Hash(&local.Artifact)
+	code := local.Package.Code().Copy()
+	hash, err := ir.Hash(&code)
 	if err != nil || hash != sealed.Hash() {
 		t.Fatalf("refill leaked caller mutation: %s %v", hash, err)
 	}
-	if err := ir.ValidatePackageSymbols(&local.Artifact, hash, &local.Symbols); err != nil {
+	symbols := local.Package.CopySymbols()
+	if err := local.Package.Code().ValidateSymbols(&symbols); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func (c corruptArtifactCache) LookupCompile(action cache.Action) (cache.Lookup, error) {
+func (c corruptArtifactCache) LookupCompile(action cache.CompileAction) (cache.Lookup, error) {
 	lookup, err := c.Cache.LookupCompile(action)
 	if err == nil && lookup.Hit {
-		lookup.Artifact.Functions[0].Code.Instructions[0].Op = ir.Opcode(65535)
+		lookup.Package = cache.CompiledPackage{}
 	}
 	return lookup, err
 }
@@ -129,13 +130,13 @@ func TestSessionCacheCancellationReleasesLocalLock(t *testing.T) {
 	session := newSessionCache(shared, cache.TransientConfig{})
 	defer session.Close()
 	action := cache.NewCompileAction(Identity(), target.Target{}, "example/data", "data", nil, nil)
-	release, err := shared.LockCompile(t.Context(), action)
+	release, err := shared.LockCompile(t.Context(), action.Prepare())
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
 	defer cancel()
-	unlock, err := session.LockCompile(ctx, action)
+	unlock, err := session.LockCompile(ctx, action.Prepare())
 	release()
 	if unlock != nil {
 		unlock()
@@ -146,7 +147,7 @@ func TestSessionCacheCancellationReleasesLocalLock(t *testing.T) {
 	}
 	retryCtx, retryCancel := context.WithTimeout(t.Context(), time.Second)
 	defer retryCancel()
-	unlock, err = session.LockCompile(retryCtx, action)
+	unlock, err = session.LockCompile(retryCtx, action.Prepare())
 	if err != nil {
 		t.Fatalf("local lock retained after cancel: %v", err)
 	}
@@ -157,7 +158,7 @@ func TestSessionCacheReleasesCompileLockAfterStore(t *testing.T) {
 	shared := cache.New(cache.NewMemoryBackend())
 	session := newSessionCache(shared, cache.TransientConfig{})
 	action := cache.NewCompileAction(Identity(), target.Target{}, "example/data", "data", nil, nil)
-	release, err := session.LockCompile(t.Context(), action)
+	release, err := session.LockCompile(t.Context(), action.Prepare())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,15 +176,19 @@ func TestSessionCacheReleasesCompileLockAfterStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	symbols := ir.PackageSymbols{ModulePath: artifact.Module.Path, CodeHash: artifactHash}
-	sealed, err := cache.SealArtifact(artifact)
+	sealed, err := ir.FreezePackage(artifact)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := session.StoreCompile(action, sealed, symbols, data); err != nil {
+	compiled, err := cache.NewCompiledPackage(sealed, symbols, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.StoreCompile(action.Prepare(), compiled); err != nil {
 		t.Fatal(err)
 	}
 	release()
-	second, err := session.LockCompile(t.Context(), action)
+	second, err := session.LockCompile(t.Context(), action.Prepare())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,10 +199,10 @@ func TestSessionCacheRejectsInvalidActions(t *testing.T) {
 	session := newSessionCache(nil, cache.TransientConfig{})
 	defer session.Close()
 	invalidTarget := target.Target{Tags: []string{"invalid tag"}}
-	if _, err := session.LookupCompile(cache.Action{Target: invalidTarget}); err == nil {
+	if _, err := session.LookupCompile((cache.Action{Target: invalidTarget}).Prepare()); err == nil {
 		t.Fatal("invalid compile action accepted")
 	}
-	if _, err := session.LookupCompileManifest(cache.Action{Target: invalidTarget}); err == nil {
+	if _, err := session.LookupCompileManifest((cache.Action{Target: invalidTarget}).Prepare()); err == nil {
 		t.Fatal("invalid manifest action accepted")
 	}
 	if _, err := session.LookupPrepare(cache.PrepareAction{Target: invalidTarget}); err == nil {
@@ -211,7 +216,7 @@ func BenchmarkSessionCacheManifestMiss(b *testing.B) {
 	action := cache.NewCompileAction(Identity(), target.Target{}, "example/data", "data", nil, nil)
 	b.ReportAllocs()
 	for b.Loop() {
-		lookup, err := session.LookupCompileManifest(action)
+		lookup, err := session.LookupCompileManifest(action.Prepare())
 		if err != nil || lookup.Hit {
 			b.Fatalf("lookup = %v, %v", lookup, err)
 		}

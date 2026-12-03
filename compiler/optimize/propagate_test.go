@@ -28,6 +28,23 @@ func TestPropagationInvalidatesCopiesWhenSourcesChange(t *testing.T) {
 	}
 }
 
+func TestPropagationUsesValuesBeforeAddressPublication(t *testing.T) {
+	integer := types.Builtin(types.PrimitiveInt)
+	local := hir.Expression{Kind: hir.ExprLocal, Local: "value", Type: integer}
+	body := propagateLocalValues([]hir.Statement{
+		{Kind: hir.StmtStoreLocal, Local: "value", Expr: hir.Expression{Kind: hir.ExprLiteral, Type: integer, Value: constant.Scalar("42")}},
+		{Kind: hir.StmtStoreLocal, Local: "copy", Expr: local},
+		{Kind: hir.StmtExpr, Expr: hir.Expression{Kind: hir.ExprAddressOf, Local: "value"}},
+		{Kind: hir.StmtReturn, Results: []hir.Expression{local}},
+	}, &types.TypeTable{})
+	if body[1].Expr.Kind != hir.ExprLiteral || body[1].Expr.Value.Text != "42" {
+		t.Fatalf("private value was not propagated: %+v", body[1].Expr)
+	}
+	if body[3].Results[0].Kind != hir.ExprLocal {
+		t.Fatalf("propagation crossed publication: %+v", body[3])
+	}
+}
+
 func TestPropagationDoesNotAliasCapturedCopySources(t *testing.T) {
 	integer := types.Builtin(types.PrimitiveInt)
 	body := propagateLocalValues([]hir.Statement{

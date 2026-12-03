@@ -284,6 +284,7 @@ type preparedInstructionData struct {
 	arrayLength   uint64
 	fieldOffset   uint32
 	fieldLayout   *preparedValueLayout
+	position      *positionPlan
 	constant      *ir.ConstPayload
 	local         *ir.LocalPayload
 	jump          *ir.JumpPayload
@@ -323,6 +324,7 @@ type preparedInstructionAux struct {
 	binding            *ffi.Import
 	primitive          *ir.IntrinsicDescriptor
 	reflectRead        bool
+	reflectWrite       bool
 	implementation     intrinsicFunc
 	selection          *ir.SelectPayload
 	typeDispatch       *ir.TypeDispatchPayload
@@ -400,7 +402,7 @@ func (inst *preparedInstruction) classifyPrivate(localTypes []vmType, localEscap
 	case preparedPop:
 		return scalar(inputPrimitive)
 	case preparedLoadIndex, preparedStringRuneAt, preparedStringNextRuneIndex:
-		return (inputPrimitive == types.PrimitiveString || inst.arrayLength != 0 && scalar(outputPrimitive)) && inst.inputKinds[1] >= types.PrimitiveInt && inst.inputKinds[1] <= types.PrimitiveUintptr
+		return (inputPrimitive == types.PrimitiveString || (inst.arrayLength != 0 || inst.inputShape == types.Slice) && scalar(outputPrimitive)) && inst.inputKinds[1] >= types.PrimitiveInt && inst.inputKinds[1] <= types.PrimitiveUintptr
 	case preparedLen, preparedCap:
 		// Descriptor reads touch frame-owned headers. Channel state still uses
 		// the owner path; a slice's backing need not be read for len/cap.
@@ -556,6 +558,7 @@ func prepareInstruction(inst ir.Instruction, cold ...*preparedInstructionData) (
 		}
 		out.primitive = &descriptor
 		out.reflectRead = strings.HasPrefix(string(descriptor.ID), "reflect.value_read_")
+		out.reflectWrite = descriptor.ID == "reflect.value_write"
 		out.implementation = intrinsicImplementations[descriptor.ID]
 		if out.implementation == nil {
 			return out, fmt.Errorf("missing implementation for %s", descriptor.ID)

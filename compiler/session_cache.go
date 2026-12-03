@@ -49,7 +49,7 @@ func (c *sessionCache) StorePrepare(action cache.PrepareAction, output cache.Pre
 	return nil
 }
 
-func (c *sessionCache) LookupCompile(action cache.Action) (cache.Lookup, error) {
+func (c *sessionCache) LookupCompile(action cache.CompileAction) (cache.Lookup, error) {
 	if value, err := c.local.LookupCompile(action); err != nil || value.Hit {
 		return value, err
 	}
@@ -58,16 +58,12 @@ func (c *sessionCache) LookupCompile(action cache.Action) (cache.Lookup, error) 
 	}
 	value, err := c.shared.LookupCompile(action)
 	if err == nil && value.Hit {
-		var sealed cache.CompiledArtifact
-		sealed, err = cache.SealArtifact(value.Artifact)
-		if err == nil {
-			_, err = c.local.StoreCompile(action, sealed, value.Symbols, value.ExportData)
-		}
+		_, err = c.local.StoreCompile(action, value.Package)
 	}
 	return value, err
 }
 
-func (c *sessionCache) LookupCompileManifest(action cache.Action) (cache.ManifestLookup, error) {
+func (c *sessionCache) LookupCompileManifest(action cache.CompileAction) (cache.ManifestLookup, error) {
 	if value, err := c.local.LookupCompileManifest(action); err != nil || value.Hit {
 		return value, err
 	}
@@ -77,13 +73,13 @@ func (c *sessionCache) LookupCompileManifest(action cache.Action) (cache.Manifes
 	return c.shared.LookupCompileManifest(action)
 }
 
-func (c *sessionCache) StoreCompile(action cache.Action, artifact cache.CompiledArtifact, symbols ir.PackageSymbols, data cache.PackageData) (cache.Manifest, error) {
-	manifest, err := c.local.StoreCompile(action, artifact, symbols, data)
+func (c *sessionCache) StoreCompile(action cache.CompileAction, pkg cache.CompiledPackage) (cache.Manifest, error) {
+	manifest, err := c.local.StoreCompile(action, pkg)
 	if err != nil {
 		return cache.Manifest{}, err
 	}
 	if c.shared != nil {
-		return c.shared.StoreCompile(action, artifact, symbols, data)
+		return c.shared.StoreCompile(action, pkg)
 	}
 	return manifest, nil
 }
@@ -112,7 +108,7 @@ func (c *sessionCache) StoreSymbols(action cache.SymbolAction, symbols ir.Progra
 	return nil
 }
 
-func (c *sessionCache) LockCompile(ctx context.Context, action cache.Action) (func(), error) {
+func (c *sessionCache) LockCompile(ctx context.Context, action cache.CompileAction) (func(), error) {
 	localRelease, err := c.local.LockCompile(ctx, action)
 	if err != nil {
 		return nil, err

@@ -1,15 +1,12 @@
 package compiler
 
 import (
-	"bytes"
 	"context"
-	"encoding/gob"
 	"sort"
 	"strings"
 
 	"github.com/d7z-team/mini-go/compiler/cache"
 	"github.com/d7z-team/mini-go/compiler/emit"
-	"github.com/d7z-team/mini-go/compiler/hir"
 	"github.com/d7z-team/mini-go/compiler/lower"
 	"github.com/d7z-team/mini-go/compiler/optimize"
 	check "github.com/d7z-team/mini-go/compiler/semantic"
@@ -22,19 +19,15 @@ import (
 )
 
 type Result struct {
-	Target         target.Target
-	Artifacts      map[string]ir.Artifact
-	PackageSymbols map[string]ir.PackageSymbols
-	// ArtifactHashes identify artifacts with their dependency hashes bound.
+	Target   target.Target
+	Packages map[string]cache.CompiledPackage
+	// ArtifactHashes identify package code independently of image bindings.
 	ArtifactHashes map[string]string
-	// PackageActionHashes identify unbound package artifacts stored by compile actions.
-	PackageActionHashes map[string]string
-	ExportData          map[string]cache.PackageData
-	ExportHashes        map[string]string
-	Order               []string
-	GraphHash           string
-	Diagnostics         []source.Diagnostic
-	Stats               Stats
+	ExportHashes   map[string]string
+	Order          []string
+	GraphHash      string
+	Diagnostics    []source.Diagnostic
+	Stats          Stats
 }
 
 type Stats struct {
@@ -85,27 +78,36 @@ func (r Result) OK() bool {
 }
 
 func (r Result) Artifact(modulePath string) (ir.Artifact, bool) {
-	if r.Artifacts == nil {
+	if r.Packages == nil {
 		return ir.Artifact{}, false
 	}
-	artifact, ok := r.Artifacts[strings.TrimSpace(modulePath)]
-	return artifact, ok
+	artifact, ok := r.Packages[strings.TrimSpace(modulePath)]
+	return artifact.Code().Copy(), ok
+}
+
+// CopyArtifacts returns independently owned build data for editing a graph.
+func (r Result) CopyArtifacts() map[string]ir.Artifact {
+	out := make(map[string]ir.Artifact, len(r.Packages))
+	for path, pkg := range r.Packages {
+		out[path] = pkg.Code().Copy()
+	}
+	return out
 }
 
 type compiledPackage struct {
-	CacheArtifact cache.CompiledArtifact
-	Artifact      ir.Artifact
-	Symbols       ir.PackageSymbols
-	Checked       check.CheckedProgram
-	ExportData    cache.PackageData
-	Diagnostics   []source.Diagnostic
+	Cached      cache.CompiledPackage
+	Artifact    ir.Artifact
+	Symbols     ir.PackageSymbols
+	Checked     check.CheckedProgram
+	ExportData  cache.PackageData
+	Diagnostics []source.Diagnostic
 }
 
 func (r compiledPackage) OK() bool {
 	return !source.HasErrors(r.Diagnostics)
 }
 
-func compileParsedPackageWithLimits(ctx context.Context, parsed workspace.OwnedPackage, previous *check.CheckedProgram, options lower.Options, dependencies map[string]cache.PackageData, limits Limits, optimization OptimizationLevel, report func(InlineDecision)) (compiledPackage, error) {
+func compileParsedPackageWithLimits(ctx context.Context, parsed workspace.OwnedPackage, previous *check.CheckedProgram, options lower.Options, dependencies map[string]cache.CompiledPackage, limits Limits, optimization OptimizationLevel, report func(InlineDecision)) (compiledPackage, error) {
 	if previous == nil {
 		parsed.Syntax.DiscardDocuments()
 	}
@@ -116,10 +118,11 @@ func compileParsedPackageWithLimits(ctx context.Context, parsed workspace.OwnedP
 		if _, seen := packageDependencies[path]; seen {
 			continue
 		}
-		data, ok := dependencies[path]
+		cached, ok := dependencies[path]
 		if !ok {
 			continue
 		}
+		data := cached.CopyExports()
 		packageDependencies[path] = data
 		for _, requirement := range data.Requirements {
 			if requirement.Kind == ir.RequirementSource {
@@ -127,9 +130,20 @@ func compileParsedPackageWithLimits(ctx context.Context, parsed workspace.OwnedP
 			}
 		}
 	}
+	if len(options.Dependencies) == 0 {
+		options.Dependencies = dependencyPackages(parsed.Imports, packageDependencies)
+	}
 	// Runtime exports contain concrete declarations. Source analysis also needs
 	// the signatures of generic templates, including file-scoped dot imports.
 	options.Dependencies = append([]check.DependencyPackage(nil), options.Dependencies...)
+	dependencyIndexes := make(map[string]int, len(options.Dependencies))
+	for i := range options.Dependencies {
+		dependency := &options.Dependencies[i]
+		if _, found := dependencyIndexes[dependency.ModulePath]; !found {
+			dependencyIndexes[dependency.ModulePath] = i
+		}
+		dependency.Members = append([]check.DependencyExport(nil), dependency.Members...)
+	}
 	// Checked templates can refer to values in their own dependency closure.
 	// Keep that metadata available; file imports still control source visibility.
 	dependencyArtifacts := make(map[string]ir.Artifact, len(packageDependencies))
@@ -142,34 +156,28 @@ func compileParsedPackageWithLimits(ctx context.Context, parsed workspace.OwnedP
 	}
 	sort.Strings(dependencyPaths)
 	for _, path := range dependencyPaths {
-		index := -1
-		for i := range options.Dependencies {
-			if options.Dependencies[i].ModulePath == path {
-				index = i
-				break
-			}
-		}
-		if index < 0 {
+		index, found := dependencyIndexes[path]
+		if !found {
 			index = len(options.Dependencies)
+			dependencyIndexes[path] = index
 			options.Dependencies = append(options.Dependencies, check.DependencyPackage{ModulePath: path})
 		}
 		dependency := &options.Dependencies[index]
-		dependency.Members = append([]check.DependencyExport(nil), dependency.Members...)
+		members := make(map[string]bool, len(dependency.Members))
+		for _, member := range dependency.Members {
+			members[member.Name] = true
+		}
 		for _, export := range packageDependencies[path].Exports {
-			found := false
-			for _, member := range dependency.Members {
-				found = found || member.Name == export.Name
-			}
-			if !found {
+			if !members[export.Name] {
+				members[export.Name] = true
 				dependency.Members = append(dependency.Members, dependencyExportInfo(path, dependencyArtifacts[path], export, dependencyArtifacts))
 			}
 		}
 	}
 	for i := range options.Dependencies {
 		dependency := &options.Dependencies[i]
-		dependency.Members = append([]check.DependencyExport(nil), dependency.Members...)
 		path := dependency.ModulePath
-		data := dependencies[path]
+		data := packageDependencies[path]
 		ops := make(map[string][]string, len(data.AssemblyExports))
 		for _, e := range data.AssemblyExports {
 			ops[e.ID] = e.RequiredOps
@@ -267,16 +275,20 @@ func compileParsedPackageWithLimits(ctx context.Context, parsed workspace.OwnedP
 	}
 	inlineExports := optimize.ExportInlineBodies(hirProgram)
 	imports := map[string]optimize.InlineModule{}
+	inlineUses := make(map[cache.InlineReference]string)
 	if optimization != OptimizationNone {
 		for path, data := range packageDependencies {
-			if len(data.InlineBodies) == 0 {
-				continue
-			}
-			var bodies []hir.Function
-			if err := gob.NewDecoder(bytes.NewReader(data.InlineBodies)).Decode(&bodies); err != nil {
+			bodies, err := data.InlineFunctions()
+			if err != nil {
 				return compiledPackage{}, err
 			}
-			imports[path] = optimize.InlineModule{Functions: bodies, Types: &data.TypeTable}
+			hashes := make(map[string]string, len(data.InlineHashes))
+			for _, body := range data.InlineHashes {
+				hashes[body.Function] = body.Hash
+			}
+			imports[path] = optimize.InlineModule{Functions: bodies, Types: &data.TypeTable, RecordUse: func(id string) {
+				inlineUses[cache.InlineReference{ModulePath: path, Function: id}] = hashes[id]
+			}}
 		}
 	}
 	hirProgram, err = optimize.ApplyWithImports(hirProgram, optimize.Level(optimization), imports, report)
@@ -290,7 +302,7 @@ func compileParsedPackageWithLimits(ctx context.Context, parsed workspace.OwnedP
 	if err != nil {
 		return compiledPackage{Diagnostics: []source.Diagnostic{diagnostic("compiler.emit", "lower module "+sourceProgram.ModulePath+": "+err.Error())}}, nil
 	}
-	sealed, err := cache.SealArtifact(artifact)
+	sealed, err := ir.FreezePackage(artifact)
 	if err != nil {
 		return compiledPackage{Diagnostics: []source.Diagnostic{diagnostic("compiler.emit", "validate module "+sourceProgram.ModulePath+": "+err.Error())}}, nil
 	}
@@ -304,29 +316,40 @@ func compileParsedPackageWithLimits(ctx context.Context, parsed workspace.OwnedP
 	if err != nil {
 		return compiledPackage{}, err
 	}
-	return compiledPackage{Artifact: artifact, CacheArtifact: sealed, Symbols: symbols, Checked: sourceChecked, ExportData: packageData}, nil
+	for ref, hash := range inlineUses {
+		packageData.InlineDependencies = append(packageData.InlineDependencies, cache.InlineDependency{ModulePath: ref.ModulePath, Function: ref.Function, Hash: hash})
+	}
+	sort.Slice(packageData.InlineDependencies, func(i, j int) bool {
+		left, right := packageData.InlineDependencies[i], packageData.InlineDependencies[j]
+		if left.ModulePath != right.ModulePath {
+			return left.ModulePath < right.ModulePath
+		}
+		return left.Function < right.Function
+	})
+	symbols.CodeHash = sealed.Hash()
+	cached, err := cache.NewCompiledPackage(sealed, symbols, packageData)
+	if err != nil {
+		return compiledPackage{}, err
+	}
+	return compiledPackage{Cached: cached, Artifact: artifact, Symbols: symbols, Checked: sourceChecked, ExportData: packageData}, nil
 }
 
 type packageCacheLookup struct {
-	Artifact      ir.Artifact
-	Symbols       ir.PackageSymbols
-	ExportData    cache.PackageData
+	Package       cache.CompiledPackage
 	ArtifactHash  string
 	ExportHash    string
 	Hit           bool
 	ReuseArtifact bool
-	Action        cache.Action
+	Action        cache.CompileAction
 	ActionKey     string
 	Unlock        func()
 }
 
 func Compile(request Request) (Result, error) {
-	return compile(request, true)
+	return compile(request)
 }
 
-// Prepare keeps action artifacts unbound until reachable code has been pruned.
-// Public Compile still returns fully bound, content-addressed artifacts.
-func compile(request Request, bindDependencies bool) (Result, error) {
+func compile(request Request) (Result, error) {
 	request.Context = requestContext(request.Context)
 	if err := request.Context.Err(); err != nil {
 		return Result{}, err
@@ -350,9 +373,9 @@ func compile(request Request, bindDependencies bool) (Result, error) {
 		request.Cache = session
 	}
 	if request.Cache == nil && !request.CacheHash {
-		return compileWorkspace(request, nil, bindDependencies)
+		return compileWorkspace(request, nil)
 	}
-	return compileWorkspace(request, &workspaceBuildCache{request: request}, bindDependencies)
+	return compileWorkspace(request, &workspaceBuildCache{request: request})
 }
 
 func requestContext(ctx context.Context) context.Context {

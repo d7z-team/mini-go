@@ -82,8 +82,17 @@ func reflectValueWrite(ctx intrinsicContext, args []vmValue) ([]vmValue, error) 
 	if len(args) != 3 {
 		return nil, fmt.Errorf("reflect.value_write expects 3 arguments, got %d", len(args))
 	}
-	fields, err := reflectValuePayload(args[0])
+	err := writeReflectProperty(ctx, args[0], args[1], args[2])
+	if err != nil {
+		return []vmValue{newVMValue("String", err.Error()), newBoolValue(false)}, nil
+	}
+	return []vmValue{newVMValue("String", ""), newBoolValue(true)}, nil
+}
+
+func writeReflectProperty(ctx intrinsicContext, reflected, input, propertyValue vmValue) error {
+	fields, err := reflectValuePayload(reflected)
 	var pointer *vmPointer
+	var location vmPointer
 	if err == nil && !reflectBoolField(fields.get("settable")) {
 		err = errors.New("reflect: Set of unsettable Value")
 	}
@@ -95,13 +104,18 @@ func reflectValueWrite(ctx intrinsicContext, args []vmValue) ([]vmValue, error) 
 			err = errors.New("reflect: Set of unsettable Value")
 		}
 		if err == nil {
-			pointer, err = pointerValue(target)
+			if view, managed := managedPointerView(target); managed {
+				location = view
+				pointer = &location
+			} else {
+				pointer, err = pointerValue(target)
+			}
 		}
 	}
 	if err == nil {
-		value, ok, dynamicErr := reflectDynamicValue(ctx, args[1])
+		value, ok, dynamicErr := reflectDynamicValue(ctx, input)
 		err = dynamicErr
-		property, valid := args[2].unsignedValue()
+		property, valid := propertyValue.unsignedValue()
 		if err == nil && (!ok || !valid || property > 5) {
 			err = errors.New("reflect: invalid scalar assignment")
 		}
@@ -128,8 +142,5 @@ func reflectValueWrite(ctx intrinsicContext, args []vmValue) ([]vmValue, error) 
 			}
 		}
 	}
-	if err != nil {
-		return []vmValue{newVMValue("String", err.Error()), newBoolValue(false)}, nil
-	}
-	return []vmValue{newVMValue("String", ""), newBoolValue(true)}, nil
+	return err
 }

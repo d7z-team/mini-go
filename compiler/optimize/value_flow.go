@@ -34,11 +34,22 @@ func visitValueExpression(expression *hir.Expression, visit func(*hir.Expression
 // Scalar replacement applies only to private, single-definition records whose
 // reads are field projections. Initializer expressions retain source order;
 // address-taking, captures, whole-value copies and field mutation keep records.
-func scalarizePrivateRecords(function *hir.Function, table *types.TypeTable) {
+func (facts *functionFacts) scalarizePrivateRecords(table *types.TypeTable) {
+	function := facts.function
 	if function.Assembly {
 		return
 	}
-	cfg := buildControlFlow(function.Body, function.ResultLocals...)
+	candidate := false
+	for i, local := range function.Locals {
+		if i >= len(function.Signature.Params) && types.View(table, local.Type).Shape() == types.Struct {
+			candidate = true
+			break
+		}
+	}
+	if !candidate {
+		return
+	}
+	cfg := facts.controlFlow()
 	type record struct {
 		fields     []hir.Local
 		byName     map[string]int
@@ -69,7 +80,9 @@ func scalarizePrivateRecords(function *hir.Function, table *types.TypeTable) {
 		prepared := &record{definition: definition, byName: make(map[string]int)}
 		for _, field := range fields {
 			primitive, scalar := types.View(table, field.Type).Primitive()
-			if !scalar || primitive == types.PrimitiveString || primitive > types.PrimitiveComplex128 || field.Name == "_" {
+			shape := types.View(table, field.Type).Shape()
+			descriptor := shape == types.Pointer || shape == types.Slice || shape == types.Map || shape == types.Waitable || shape == types.Function || shape == types.Interface
+			if (!scalar || primitive > types.PrimitiveComplex128) && !descriptor || field.Name == "_" {
 				valid = false
 				break
 			}
@@ -148,13 +161,25 @@ func scalarizePrivateRecords(function *hir.Function, table *types.TypeTable) {
 		}
 	}
 	function.Body = body
+	facts.invalidate()
 }
 
-func devirtualizeKnownInterfaces(function *hir.Function, program *hir.Program) {
+func (facts *functionFacts) devirtualizeKnownInterfaces(program *hir.Program) {
+	function := facts.function
 	if function.Assembly {
 		return
 	}
-	cfg := buildControlFlow(function.Body, function.ResultLocals...)
+	candidate := false
+	for i, local := range function.Locals {
+		if i >= len(function.Signature.Params) && types.View(&program.TypeTable, local.Type).Shape() == types.Interface {
+			candidate = true
+			break
+		}
+	}
+	if !candidate {
+		return
+	}
+	cfg := facts.controlFlow()
 	known := make(map[string]types.TypeRef)
 	for i, local := range function.Locals {
 		if i < len(function.Signature.Params) || types.View(&program.TypeTable, local.Type).Shape() != types.Interface || len(cfg.definitions[local.ID]) != 1 {
@@ -208,6 +233,7 @@ func devirtualizeKnownInterfaces(function *hir.Function, program *hir.Program) {
 					call.Kind, call.Function, call.ModulePath, call.Type = hir.ExprCallDirect, method.FunctionID, "", call.ResultTypes[0]
 					call.Args = append([]hir.Expression{receiver}, call.Args...)
 					call.Operand, call.Field = nil, ""
+					facts.invalidate()
 					break
 				}
 				return true

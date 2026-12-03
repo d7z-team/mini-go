@@ -68,18 +68,14 @@ func GenerateStateVectors(ctx context.Context, inputs map[string][]byte) ([]byte
 		}
 		for _, artifact := range artifacts {
 			artifact.Format, artifact.Version, artifact.OpcodeSet = bytecode.Format, bytecode.CurrentVersion, bytecode.OpcodeSet
-			hash, err := bytecode.Hash(&artifact)
-			if err != nil {
-				return nil, err
-			}
-			encoded, err := json.Marshal(artifact)
+			archive, err := bytecode.NewPackageArchive(&artifact)
 			if err != nil {
 				return nil, err
 			}
 			if _, exists := image.Packages[artifact.Module.Path]; exists {
 				return nil, fmt.Errorf("%s: duplicate module %s", name, artifact.Module.Path)
 			}
-			image.Packages[artifact.Module.Path] = bytecode.PackageArchive{Artifact: encoded, ArtifactHash: hash}
+			image.Packages[artifact.Module.Path] = archive
 		}
 		var err error
 		image.Hash, err = bytecode.HashExecutionImage(image)

@@ -13,6 +13,7 @@ import (
 type InlineModule struct {
 	Functions []hir.Function
 	Types     *types.TypeTable
+	RecordUse func(string)
 }
 
 // InlineDecision describes one static call considered during optimization.
@@ -64,7 +65,7 @@ func ExportInlineBodies(program hir.Program) []hir.Function {
 			kernels[f.ID] = true
 		}
 	}
-	ordinary, _ := sourceInlineCandidates(all, "", LevelFull, false)
+	ordinary, _ := sourceInlineCandidates(all, LevelFull, false)
 	var bodies []hir.Function
 	for _, f := range program.Functions {
 		if len(f.Body) > maxInlineStatements || len(f.Locals) > maxInlineLocals {
@@ -91,11 +92,11 @@ func ExportInlineBodies(program hir.Program) []hir.Function {
 	return bodies
 }
 
-func sourceInlineCandidates(bodies map[inlineTarget]hir.Function, ownerModule string, level Level, explain bool) (map[inlineTarget]sourceInlineCandidate, map[inlineTarget]string) {
+func sourceInlineCandidates(bodies map[inlineTarget]hir.Function, level Level, explain bool) (map[inlineTarget]sourceInlineCandidate, map[inlineTarget]string) {
 	candidates := map[inlineTarget]sourceInlineCandidate{}
 	reasons := map[inlineTarget]string{}
 	for target, fn := range bodies {
-		if len(fn.Body) > maxInlineStatements || len(fn.Locals) > maxInlineLocals || len(fn.Upvalues) != 0 || len(fn.ResultLocals) != 0 || fn.Signature.Variadic || len(fn.Locals) < len(fn.Signature.Params) {
+		if len(fn.Body) > maxInlineStatements || len(fn.Locals) > maxInlineLocals || len(fn.Upvalues) != 0 || fn.Signature.Variadic || len(fn.Locals) < len(fn.Signature.Params) {
 			if explain && fn.Assembly {
 				reasons[target] = "frame or body exceeds inline limits"
 			}
@@ -107,7 +108,7 @@ func sourceInlineCandidates(bodies map[inlineTarget]hir.Function, ownerModule st
 			roots = append(roots, local.Type)
 		}
 		roots = append(roots, fn.Signature.Results...)
-		relevant := fn.Assembly || target.module != ownerModule && level >= LevelFull && len(fn.Body) <= 4 && len(fn.Locals) <= 8
+		relevant := fn.Assembly || level >= LevelFull && len(fn.Body) <= 8 && len(fn.Locals) <= 12
 		safe := true
 		cost := 0
 		returns := 0
@@ -138,11 +139,11 @@ func sourceInlineCandidates(bodies map[inlineTarget]hir.Function, ownerModule st
 						cost++
 					}
 					switch e.Kind {
-					case "", hir.ExprLocal, hir.ExprLiteral, hir.ExprZero, hir.ExprBinary, hir.ExprUnary, hir.ExprConvert, hir.ExprLen, hir.ExprValues, hir.ExprLoadIndex:
+					case "", hir.ExprLocal, hir.ExprLiteral, hir.ExprZero, hir.ExprBinary, hir.ExprUnary, hir.ExprConvert, hir.ExprLen, hir.ExprCap, hir.ExprValues, hir.ExprLoadIndex, hir.ExprLoadField, hir.ExprTypeAssert:
 					case hir.ExprPrimitive:
 						if e.Intrinsic == "has_ops" {
 							relevant = true
-						} else if d, ok := bytecode.Intrinsic(bytecode.IntrinsicID(e.Intrinsic)); !ok || d.Compute == 0 {
+						} else if d, ok := bytecode.Intrinsic(bytecode.IntrinsicID(e.Intrinsic)); !ok || d.Compute == 0 && (d.Reflect == 0 || d.Effect == bytecode.IntrinsicMayBlock || d.Effect == bytecode.IntrinsicMayCallGuest) {
 							safe = false
 						}
 					case hir.ExprCallDirect:
@@ -212,7 +213,8 @@ func sourceInlineCandidates(bodies map[inlineTarget]hir.Function, ownerModule st
 	return candidates, reasons
 }
 
-func inlineSourceCalls(program *hir.Program, level Level, imports map[string]InlineModule, report func(InlineDecision)) {
+func inlineSourceCalls(program *hir.Program, level Level, imports map[string]InlineModule, report func(InlineDecision)) map[string]bool {
+	changed := make(map[string]bool)
 	bodies := map[inlineTarget]hir.Function{}
 	requireSource := func(module string) {
 		if module == "" || module == program.ModulePath {
@@ -234,10 +236,35 @@ func inlineSourceCalls(program *hir.Program, level Level, imports map[string]Inl
 	for _, fn := range program.Functions {
 		bodies[inlineTarget{program.ModulePath, fn.ID}] = fn
 	}
-	candidates, reasons := sourceInlineCandidates(bodies, program.ModulePath, level, report != nil)
-	if len(candidates) == 0 && report == nil {
-		return
+	// Candidate effects depend on the reachable call closure, including a
+	// missing body that may become available on a later dependency build.
+	observed := make(map[inlineTarget]bool)
+	var recordUse func(inlineTarget)
+	recordUse = func(target inlineTarget) {
+		if observed[target] {
+			return
+		}
+		observed[target] = true
+		if record := imports[target.module].RecordUse; record != nil {
+			record(target.id)
+		}
+		function := bodies[target]
+		for i := range function.Body {
+			for root := range statementExpressions(&function.Body[i]) {
+				visitInlineExpression(root, func(e *hir.Expression) {
+					if e.Kind != hir.ExprCallDirect {
+						return
+					}
+					module := e.ModulePath
+					if module == "" {
+						module = target.module
+					}
+					recordUse(inlineTarget{module, e.Function})
+				})
+			}
+		}
 	}
+	candidates, reasons := sourceInlineCandidates(bodies, level, report != nil)
 	program.TypeTable.Nodes = slices.Clip(program.TypeTable.Nodes)
 	for i := range program.Functions {
 		owner := &program.Functions[i]
@@ -261,6 +288,7 @@ func inlineSourceCalls(program *hir.Program, level Level, imports map[string]Inl
 				target.module = program.ModulePath
 			}
 			module := target.module
+			recordUse(target)
 			candidate, ok := candidates[target]
 			if !ok || active[target] || candidate.cost > budget || len(chain) >= 8 {
 				if report != nil {
@@ -317,6 +345,11 @@ func inlineSourceCalls(program *hir.Program, level Level, imports map[string]Inl
 			for i, arg := range e.Args {
 				out.Statements = append(out.Statements, hir.Statement{Kind: hir.StmtStoreLocal, Local: locals[fn.Locals[i].ID], Expr: arg})
 			}
+			// Named results are activated for every call, including an inline
+			// site reached repeatedly by a loop in the caller's physical frame.
+			for j, local := range fn.ResultLocals {
+				out.Statements = append(out.Statements, hir.Statement{Kind: hir.StmtStoreLocal, Local: locals[local], Expr: hir.Expression{Kind: hir.ExprZero, Type: fn.Signature.Results[j]}})
+			}
 			if module != program.ModulePath {
 				requireSource(module)
 				out.Statements = append(out.Statements, hir.Statement{Kind: hir.StmtInitModule, Module: module})
@@ -333,6 +366,11 @@ func inlineSourceCalls(program *hir.Program, level Level, imports map[string]Inl
 			}
 			stack := append(append([]hir.InlineSite(nil), chain...), hir.InlineSite{Module: module, Function: fn.ID, LocalPrefix: prefix, Call: site})
 			for _, s := range cloneStatements(fn.Body) {
+				if s.Kind == hir.StmtReturn && len(s.Results) == 0 {
+					for j, local := range fn.ResultLocals {
+						s.Results = append(s.Results, hir.Expression{Kind: hir.ExprLocal, Local: local, Type: fn.Signature.Results[j]})
+					}
+				}
 				s.Scope = scopes[s.Scope]
 				s.Inline = stack
 				// These private, renamed locals cannot be captured or addressed by an eligible body.
@@ -391,6 +429,7 @@ func inlineSourceCalls(program *hir.Program, level Level, imports map[string]Inl
 				report(InlineDecision{CallerModule: program.ModulePath, Caller: owner.ID, CalleeModule: module, Callee: target.id, Site: site, Cost: candidate.cost, Expanded: true, Reason: "expanded"})
 			}
 			*e = out
+			changed[owner.ID] = true
 		}
 		for j := range owner.Body {
 			s := &owner.Body[j]
@@ -403,4 +442,5 @@ func inlineSourceCalls(program *hir.Program, level Level, imports map[string]Inl
 			}
 		}
 	}
+	return changed
 }

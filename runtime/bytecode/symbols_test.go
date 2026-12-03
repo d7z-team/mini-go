@@ -76,7 +76,7 @@ func TestValidateProgramSymbolsRejectsBrokenBindings(t *testing.T) {
 				candidate := CloneExecutionImage(image)
 				if !sealed {
 					archive := candidate.Packages[image.Root]
-					archive.validated = nil
+					archive.frozen = Package{}
 					candidate.Packages[image.Root] = archive
 				}
 				if err := ValidateProgramSymbols(&candidate, &symbols); err == nil {
@@ -138,6 +138,22 @@ func TestCloneProgramSymbolsOwnsNestedData(t *testing.T) {
 
 func TestProgramSymbolProofOwnsShapeAndTracksChangedCode(t *testing.T) {
 	image, symbols := testProgramSymbols(t)
+	frozen, err := image.Packages[image.Root].Open(DefaultValidationLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	layout := frozen.SymbolLayout()
+	bound := symbols.Packages[image.Root]
+	if err := layout.Validate(&bound); err != nil {
+		t.Fatal(err)
+	}
+	originalID := bound.Functions[0].ID
+	bound.Functions[0].ID = "other"
+	if err := layout.Validate(&bound); err == nil {
+		t.Fatal("symbol shape accepted a changed function")
+	}
+	// Restore the independently owned sidecar for the image binding checks.
+	bound.Functions[0].ID = originalID
 	archive := image.Packages[image.Root]
 	artifact, err := DecodeJSON(archive.Artifact)
 	if err != nil {

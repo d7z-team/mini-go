@@ -17,6 +17,10 @@ func SelectPackage(pkg SourcePackage, buildTarget target.Target) (SourcePackage,
 	if err != nil {
 		return SourcePackage{}, nil, err
 	}
+	return selectPackage(pkg, normalizedTarget)
+}
+
+func selectPackage(pkg SourcePackage, normalizedTarget target.Target) (SourcePackage, []source.Diagnostic, error) {
 	if len(pkg.SourceCandidates) != 0 {
 		if !pkg.SelectionTarget.Equal(normalizedTarget) {
 			return SourcePackage{}, nil, fmt.Errorf("source package %q was selected for a different target", pkg.ModulePath)
@@ -28,9 +32,6 @@ func SelectPackage(pkg SourcePackage, buildTarget target.Target) (SourcePackage,
 	var diagnostics []source.Diagnostic
 	selectFiles := func(files []source.File, tests bool) {
 		for _, file := range files {
-			if file.Hash == "" {
-				file.Hash = source.HashText(file.Text)
-			}
 			selected, matchErr := target.MatchSource(file.Text, normalizedTarget)
 			candidateHash := file.Hash
 			if file.OriginPath != "" {

@@ -17,7 +17,7 @@ func TestMapIteratorTracksEntriesAcrossMutation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &frame{module: module, mapIteratorSlots: make([]*mapIterator, 1), slotValues: make([]vmValue, 3), slotOperands: &ir.RegisterFlow{Outputs: []uint32{0, 1, 2}}}
+	f := &frame{function: &loadedFunction{}, module: module, mapIteratorSlots: make([]*mapIterator, 1), slotValues: make([]vmValue, 3), slotOperands: &ir.RegisterFlow{Outputs: []uint32{0, 1, 2}}}
 	if err = f.initMapIteratorAt(0, "range", object); err != nil {
 		t.Fatal(err)
 	}
@@ -69,6 +69,7 @@ func TestPreparedMapIteratorUsesIndexedCursor(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := &frame{
+		function:         &loadedFunction{},
 		module:           module,
 		localStorage:     make([]slot, 1),
 		localCells:       []*slot{newSlot(predeclaredRuntimeTypes["Int"], module, false)},
@@ -116,7 +117,7 @@ func TestPreparedMapIteratorUsesIndexedCursor(t *testing.T) {
 
 func TestMapIteratorAllocationFailureAndUninitializedAccess(t *testing.T) {
 	machine := &vm{limits: normalizeLimits(Limits{MaxGuestBytes: 1})}
-	f := &frame{module: &moduleInstance{vm: machine}}
+	f := &frame{function: &loadedFunction{}, module: &moduleInstance{vm: machine}}
 	if err := f.nextMapIteratorAt(0, "missing"); err == nil {
 		t.Fatal("missing cursor must fail")
 	}
@@ -137,7 +138,7 @@ func TestMapIteratorReplacementAdmissionFailureKeepsPreviousOwner(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &frame{module: module, mapIteratorSlots: make([]*mapIterator, 1), slotValues: make([]vmValue, 3), slotOperands: &ir.RegisterFlow{Outputs: []uint32{0, 1, 2}}}
+	f := &frame{function: &loadedFunction{}, module: module, mapIteratorSlots: make([]*mapIterator, 1), slotValues: make([]vmValue, 3), slotOperands: &ir.RegisterFlow{Outputs: []uint32{0, 1, 2}}}
 	defer f.recycle()
 	if err := f.initMapIteratorAt(0, "range", object); err != nil {
 		t.Fatal(err)
@@ -178,7 +179,7 @@ func TestMapIteratorSkipsReinsertedKeyAndObservesUpdates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &frame{module: module, mapIteratorSlots: make([]*mapIterator, 1), slotValues: make([]vmValue, 3), slotOperands: &ir.RegisterFlow{Outputs: []uint32{0, 1, 2}}}
+	f := &frame{function: &loadedFunction{}, module: module, mapIteratorSlots: make([]*mapIterator, 1), slotValues: make([]vmValue, 3), slotOperands: &ir.RegisterFlow{Outputs: []uint32{0, 1, 2}}}
 	if err = f.initMapIteratorAt(0, "range", object); err != nil {
 		t.Fatal(err)
 	}

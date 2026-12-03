@@ -270,7 +270,7 @@ fn surviving_tasks_keep_their_scope_budget_across_new_invocations() {
             .unwrap(),
     );
     image.hash.clear();
-    image.hash = mini_go::contract::canonical_hash(&image).unwrap();
+    image.hash = mini_go::contract::execution_image_hash(&image);
     let program = Arc::new(
         Program::load(
             &mini_go::contract::canonical_json(&image).unwrap(),

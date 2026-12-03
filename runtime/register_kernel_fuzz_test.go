@@ -45,7 +45,7 @@ func FuzzScalarKernels(f *testing.F) {
 		}
 		var want uint64
 		for _, fast := range []bool{false, true} {
-			callFrame := frame{registers: []uint64{left, right, 0}}
+			callFrame := frame{function: &loadedFunction{}, registers: []uint64{left, right, 0}}
 			instruction := inst
 			if !fast {
 				instruction.kernel = kernelNone

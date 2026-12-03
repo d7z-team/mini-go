@@ -7,11 +7,27 @@ import (
 	"strings"
 )
 
-// Only symbol-relevant shape is retained; no decoded instructions or type
-// graphs are kept alive by a sealed archive.
+// Symbol-relevant shape is shared by package and image sidecar checks.
 type packageSymbolLayout struct {
 	globals   []string
 	functions map[string]functionSymbolLayout
+}
+
+// SymbolLayout binds debug symbols to a validated package without retaining
+// its execution payload. Copies share private, immutable shape information.
+type SymbolLayout struct {
+	module, hash string
+	shape        packageSymbolLayout
+}
+
+func (layout SymbolLayout) Validate(symbols *PackageSymbols) error {
+	if layout.hash == "" {
+		return errors.New("missing validated package")
+	}
+	if symbols == nil {
+		return errors.New("package symbols are required")
+	}
+	return validatePackageSymbolLayout(layout.module, layout.hash, layout.shape, symbols)
 }
 
 type functionSymbolLayout struct {
@@ -83,21 +99,11 @@ func ValidateProgramSymbols(image *ExecutionImage, symbols *ProgramSymbols) erro
 		if !ok {
 			return fmt.Errorf("program symbols missing package %q", modulePath)
 		}
-		if archive.validated != nil && archive.validated.hash == archive.ArtifactHash && archive.hasCanonicalProof() {
-			if err := validatePackageSymbolLayout(archive.validated.module, archive.ArtifactHash, archive.validated.symbols, &pkg); err != nil {
-				return fmt.Errorf("validate package symbols %q: %w", modulePath, err)
-			}
-			continue
-		}
-		artifact, err := DecodeJSON(archive.Artifact)
+		code, err := archive.Open(DefaultValidationLimits())
 		if err != nil {
 			return fmt.Errorf("decode package %q: %w", modulePath, err)
 		}
-		artifactHash, err := Hash(&artifact)
-		if err != nil || artifactHash != archive.ArtifactHash {
-			return fmt.Errorf("package %q code hash mismatch", modulePath)
-		}
-		if err := ValidatePackageSymbols(&artifact, archive.ArtifactHash, &pkg); err != nil {
+		if err := code.ValidateSymbols(&pkg); err != nil {
 			return fmt.Errorf("validate package symbols %q: %w", modulePath, err)
 		}
 	}

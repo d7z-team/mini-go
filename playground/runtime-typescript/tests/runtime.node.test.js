@@ -102,7 +102,7 @@ test("the instance selects its supported assembly paths after a patch", async (t
 
 test("Node rejects a named struct tag change before publishing a patch", async (t) => {
   const initial = runtimeVector("array_value_copies");
-  const changed = JSON.parse(new TextDecoder().decode(initial.bytes));
+  const changed = mutableImage(initial.bytes);
   const nodes = changed.packages[changed.root].artifact.type_table.nodes;
   const declaration = nodes.find((node) => node.identity.decl_id === "Record");
   const record = nodes.find((node) => node.id === declaration.underlying.node);

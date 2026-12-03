@@ -41,7 +41,10 @@ func ApplyWithImports(program hir.Program, level Level, imports map[string]Inlin
 	for _, constant := range program.Constants {
 		constants[constant.ID] = constant.Value
 	}
+	analyses := make([]functionFacts, len(out.Functions))
 	for index := range out.Functions {
+		facts := &analyses[index]
+		facts.function = &out.Functions[index]
 		body := cloneStatements(out.Functions[index].Body)
 		optimized, err := optimizeBody(body, constants)
 		if err != nil {
@@ -51,40 +54,56 @@ func ApplyWithImports(program hir.Program, level Level, imports map[string]Inlin
 		if level >= LevelFull {
 			body, _ := foldPureBooleanBranches(out.Functions[index].Body)
 			body, _ = propagateAdjacentBooleanLocals(body)
-			body = propagateLocalValues(body, &out.TypeTable)
-			body, err = optimizeBody(body, constants)
-			if err != nil {
-				return hir.Program{}, fmt.Errorf("function %s: %w", out.Functions[index].ID, err)
-			}
 			out.Functions[index].Body = body
-			eliminateDeadLocalStores(&out.Functions[index])
+			if facts.propagateLocalValues(&out.TypeTable) {
+				body, err = optimizeBody(out.Functions[index].Body, constants)
+				if err != nil {
+					return hir.Program{}, fmt.Errorf("function %s: %w", out.Functions[index].ID, err)
+				}
+				out.Functions[index].Body = body
+			}
+			facts.eliminateDeadLocalStores()
 		}
 	}
-	inlineSourceCalls(&out, level, imports, report)
+	var leaves map[string]bool
+	if level >= LevelFull {
+		out.Functions, leaves = inlineSmallPureCalls(out.Functions)
+	}
+	inlined := inlineSourceCalls(&out, level, imports, report)
 	if level < LevelFull {
 		for i := range out.Functions {
 			markDirectTailCall(&out.Functions[i], logicalFunctions)
 		}
 	}
 	if level >= LevelFull {
-		out.Functions = inlineSmallPureCalls(out.Functions)
 		for index := range out.Functions {
-			body, err := optimizeBody(out.Functions[index].Body, constants)
-			if err != nil {
-				return hir.Program{}, fmt.Errorf("function %s after inline: %w", out.Functions[index].ID, err)
+			facts := &analyses[index]
+			facts.function = &out.Functions[index]
+			if inlined[facts.function.ID] || leaves[facts.function.ID] {
+				facts.invalidate()
+				body, err := optimizeBody(facts.function.Body, constants)
+				if err != nil {
+					return hir.Program{}, fmt.Errorf("function %s after inline: %w", facts.function.ID, err)
+				}
+				facts.function.Body = body
 			}
-			out.Functions[index].Body = body
-			scalarizePrivateRecords(&out.Functions[index], &out.TypeTable)
-			devirtualizeKnownInterfaces(&out.Functions[index], &out)
-			reuseFunctionValues(&out.Functions[index], &out.TypeTable)
-			foldIntegerComparisons(&out.Functions[index], &out.TypeTable)
-			body = propagateLocalValues(out.Functions[index].Body, &out.TypeTable)
-			body, err = optimizeBody(body, constants)
+			facts.scalarizePrivateRecords(&out.TypeTable)
+			facts.devirtualizeKnownInterfaces(&out)
+			facts.reuseFunctionValues(&out.TypeTable)
+			if foldIntegerComparisons(&out.Functions[index], &out.TypeTable) {
+				facts.invalidate()
+			}
+			facts.propagateLocalValues(&out.TypeTable)
+			previous := out.Functions[index].Body
+			body, err := optimizeBody(out.Functions[index].Body, constants)
 			if err != nil {
 				return hir.Program{}, fmt.Errorf("function %s after value flow: %w", out.Functions[index].ID, err)
 			}
 			out.Functions[index].Body = body
-			eliminateDeadLocalStores(&out.Functions[index])
+			if len(previous) != len(body) || len(body) != 0 && &previous[0] != &body[0] {
+				facts.invalidate()
+			}
+			facts.eliminateDeadLocalStores()
 			markDirectTailCall(&out.Functions[index], logicalFunctions)
 		}
 	}
@@ -195,6 +214,7 @@ func cloneExpression(expression hir.Expression) hir.Expression {
 }
 
 func optimizeBody(body []hir.Statement, constants map[string]*constant.Value) ([]hir.Statement, error) {
+	original, modified := body, false
 	limit := len(body)*2 + 8
 	for iteration := 0; iteration < limit; iteration++ {
 		if _, err := labelIndexes(body); err != nil {
@@ -224,8 +244,12 @@ func optimizeBody(body []hir.Statement, constants map[string]*constant.Value) ([
 		body, passChanged = removeUnreferencedLabels(body)
 		changed = changed || passChanged
 		if !changed {
+			if !modified {
+				return original, nil
+			}
 			return body, nil
 		}
+		modified = true
 	}
 	return nil, errors.New("control-flow optimization did not converge")
 }

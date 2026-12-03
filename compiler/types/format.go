@@ -95,7 +95,7 @@ func FormatWithTable(table *TypeTable, ref TypeRef) string {
 	if table == nil {
 		return formatRef(ref, nil, map[TypeID]bool{})
 	}
-	if table.indexOwner != table {
+	if table.byID == nil {
 		if err := table.rebuildIndexes(); err != nil {
 			return formatRef(ref, table, map[TypeID]bool{})
 		}

@@ -150,15 +150,23 @@ func managedMapFieldOffsets(key, value []uint32, valueBase uint32) []uint32 {
 }
 
 func prepareManagedMap(value vmValue) (*managedMapStorage, error) {
+	storage, err := resolveManagedMap(value)
+	if err != nil {
+		return nil, err
+	}
+	return &storage, nil
+}
+
+func resolveManagedMap(value vmValue) (managedMapStorage, error) {
 	if value.heap == nil || value.layouts == nil || value.owner == nil {
-		return nil, errors.New("managed map has no owner")
+		return managedMapStorage{}, errors.New("managed map has no owner")
 	}
 	registry := value.layouts
 	typeLayout, err := registry.layoutFor(value.Type)
 	if err != nil {
-		return nil, err
+		return managedMapStorage{}, err
 	}
-	storage := &managedMapStorage{heap: value.heap, identity: value.ref, layouts: registry, owner: value.owner}
+	storage := managedMapStorage{heap: value.heap, identity: value.ref, layouts: registry, owner: value.owner}
 	registry.mu.RLock()
 	storage.preparedMapLayout = registry.mapLayouts[typeLayout.ID]
 	registry.mu.RUnlock()
@@ -168,18 +176,18 @@ func prepareManagedMap(value vmValue) (*managedMapStorage, error) {
 	ownedType, _ := registry.typeByID(typeLayout.ID)
 	keyType, valueType, ok := ownedType.MapInfo()
 	if !ok {
-		return nil, fmt.Errorf("map type %s has no key/value layout", value.Type)
+		return managedMapStorage{}, fmt.Errorf("map type %s has no key/value layout", value.Type)
 	}
 	keyLayout, err := registry.layoutFor(keyType)
 	if err != nil {
-		return nil, err
+		return managedMapStorage{}, err
 	}
 	valueLayout, err := registry.layoutFor(valueType)
 	if err != nil {
-		return nil, err
+		return managedMapStorage{}, err
 	}
 	if uint64(managedMapMetadata)+uint64(keyLayout.Stride)+uint64(valueLayout.Stride)+14 > math.MaxUint32/uint64(managedMapSlabEntries) {
-		return nil, errors.New("managed map entry storage overflows")
+		return managedMapStorage{}, errors.New("managed map entry storage overflows")
 	}
 	valueOffset := alignManagedOffset(managedMapMetadata + keyLayout.Stride)
 	prepared := &preparedMapLayout{
@@ -204,7 +212,7 @@ func prepareManagedMap(value vmValue) (*managedMapStorage, error) {
 		if !value.heap.admitResident(resident) {
 			registry.mu.Unlock()
 			value.heap.mu.Unlock()
-			return nil, errManagedLimit
+			return managedMapStorage{}, errManagedLimit
 		}
 		registry.mapLayouts[typeLayout.ID] = prepared
 		registry.resident[typeLayout.ID] += resident
@@ -226,7 +234,7 @@ func (module *moduleInstance) newManagedMapWithBatch(typ vmType, entries []manag
 		module.vm.valueLayouts = newPreparedLayoutRegistry()
 	}
 	value := vmValue{Type: typ, heap: module.vm.heap, owner: module.vm, module: module, layouts: module.vm.valueLayouts}
-	storage, err := prepareManagedMap(value)
+	storage, err := resolveManagedMap(value)
 	if err != nil {
 		return vmValue{}, err
 	}
@@ -520,41 +528,47 @@ func (storage *managedMapStorage) readEntry(header managedMapHeader, index, gene
 	return vmMapEntry{identity: identity, Key: key, Value: value}, true, nil
 }
 
-func (storage *managedMapStorage) findEntry(header managedMapHeader, key vmMapKey, hash uint32) (uint32, uint32, uint32, error) {
+type managedMapMatch struct {
+	index, previous, generation uint32
+	slab                        guestRef
+	offset                      uint32
+}
+
+func (storage *managedMapStorage) findEntry(header managedMapHeader, key vmMapKey, hash uint32) (managedMapMatch, error) {
 	if key.NonReflexive || !header.buckets.valid() {
-		return 0, 0, 0, nil
+		return managedMapMatch{}, nil
 	}
 	buckets, err := storage.heap.resolveObject(header.buckets)
 	if err != nil {
-		return 0, 0, 0, err
+		return managedMapMatch{}, err
 	}
 	bucketCount := buckets.size / 4
 	if bucketCount == 0 {
-		return 0, 0, 0, errors.New("managed map has an empty bucket table")
+		return managedMapMatch{}, errors.New("managed map has an empty bucket table")
 	}
 	index, err := storage.word(header.buckets, hash%bucketCount*4)
 	var previous uint32
 	for index != 0 && err == nil {
 		slab, offset, locErr := storage.location(header, index)
 		if locErr != nil {
-			return 0, 0, 0, locErr
+			return managedMapMatch{}, locErr
 		}
 		var raw [managedMapMetadata]byte
 		if err := storage.heap.read(slab, offset, raw[:]); err != nil {
-			return 0, 0, 0, err
+			return managedMapMatch{}, err
 		}
 		if binary.LittleEndian.Uint32(raw[8:]) == hash {
 			match, err := storage.keyMatches(slab, offset+managedMapMetadata, key)
 			if err != nil {
-				return 0, 0, 0, err
+				return managedMapMatch{}, err
 			}
 			if match && binary.LittleEndian.Uint32(raw[:]) != 0 {
-				return index, previous, binary.LittleEndian.Uint32(raw[4:]), nil
+				return managedMapMatch{index: index, previous: previous, generation: binary.LittleEndian.Uint32(raw[4:]), slab: slab, offset: offset}, nil
 			}
 		}
 		previous, index = index, binary.LittleEndian.Uint32(raw[12:])
 	}
-	return 0, 0, 0, err
+	return managedMapMatch{}, err
 }
 
 func (storage *managedMapStorage) keyMatches(ref guestRef, offset uint32, key vmMapKey) (bool, error) {
@@ -607,6 +621,41 @@ func (storage *managedMapStorage) acquireMutationBatch() (*managedAllocationBatc
 	return batch, nil
 }
 
+// Store preparation owns publications until the complete map mutation commits.
+// Direct positions and materialized views share allocation charging and rollback.
+func (storage *managedMapStorage) storeTypedEntry(module *moduleInstance, keyValue, value vmValue, batch *managedAllocationBatch) (failure error) {
+	var owned *managedAllocationBatch
+	if batch == nil && managedMapValueNeedsAllocation(keyValue, value) {
+		var err error
+		owned, err = storage.acquireMutationBatch()
+		if err != nil {
+			return err
+		}
+		batch = owned
+		defer func() {
+			if failure == nil {
+				failure = owned.flush()
+			}
+			if failure != nil {
+				_ = rollbackMutationBatch(owned)
+			}
+		}()
+	}
+	value = module.adoptValueWithBatch(value, batch)
+	if batch != nil && batch.failure != nil {
+		return batch.failure
+	}
+	keyValue = module.adoptValueWithBatch(keyValue, batch)
+	if batch != nil && batch.failure != nil {
+		return batch.failure
+	}
+	key, err := module.mapKeyWithLayout(vmType{}, keyValue, storage.preparedMapLayout)
+	if err != nil {
+		return err
+	}
+	return storage.storeEntryWithBatch(key, vmMapEntry{Key: keyValue, Value: value}, batch)
+}
+
 func rollbackMutationBatch(batch *managedAllocationBatch) error {
 	if batch == nil {
 		return nil
@@ -646,7 +695,8 @@ func (storage *managedMapStorage) storeEntryWithBatch(key vmMapKey, entry vmMapE
 		return err
 	}
 	hash := managedMapKeyHash(key)
-	index, _, _, err := storage.findEntry(header, key, hash)
+	match, err := storage.findEntry(header, key, hash)
+	index := match.index
 	if err != nil {
 		return err
 	}
@@ -662,10 +712,7 @@ func (storage *managedMapStorage) storeEntryWithBatch(key vmMapKey, entry vmMapE
 		return err
 	}
 	if index != 0 {
-		slab, offset, err := storage.location(header, index)
-		if err != nil {
-			return err
-		}
+		slab, offset := match.slab, match.offset
 		return storage.heap.write(slab, offset+storage.valueOffset, encoded[storage.valueOffset:storage.valueOffset+storage.valueLayout.Stride])
 	}
 	if err := module.writeInlineValueWithLayout(encoded, int(managedMapMetadata), entry.Key, storage.keyLayout, seen, storage.batch); err != nil {
@@ -738,14 +785,12 @@ func (storage *managedMapStorage) deleteEntryWithBatch(key vmMapKey, batch *mana
 		return err
 	}
 	hash := managedMapKeyHash(key)
-	index, previous, generation, err := storage.findEntry(header, key, hash)
+	match, err := storage.findEntry(header, key, hash)
+	index, previous, generation := match.index, match.previous, match.generation
 	if err != nil || index == 0 {
 		return err
 	}
-	slab, offset, err := storage.location(header, index)
-	if err != nil {
-		return err
-	}
+	slab, offset := match.slab, match.offset
 	next, err := storage.word(slab, offset+12)
 	if err != nil {
 		return err
@@ -850,15 +895,11 @@ func (storage *managedMapStorage) loadValue(key vmMapKey) (vmValue, bool) {
 	if err != nil {
 		return vmValue{}, false
 	}
-	index, _, generation, err := storage.findEntry(header, key, managedMapKeyHash(key))
-	if err != nil || index == 0 {
+	match, err := storage.findEntry(header, key, managedMapKeyHash(key))
+	if err != nil || match.index == 0 {
 		return vmValue{}, false
 	}
-	slab, offset, _, err := storage.liveEntryLocation(header, index, generation)
-	if err != nil || !slab.valid() {
-		return vmValue{}, false
-	}
-	value := decodeManagedInline(storage.heap, slab, offset+storage.valueOffset, storage.valueType, storage.valueLayout, storage.layouts, storage.owner)
+	value := decodeManagedInline(storage.heap, match.slab, match.offset+storage.valueOffset, storage.valueType, storage.valueLayout, storage.layouts, storage.owner)
 	value.module = storage.currentModule()
 	return value, true
 }

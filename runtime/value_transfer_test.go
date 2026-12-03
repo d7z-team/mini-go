@@ -9,20 +9,20 @@ import (
 func TestOwnedStringSurvivesSourceFrameReuse(t *testing.T) {
 	module := newManagedValueTestModule()
 	typ := predeclaredRuntimeTypes["String"]
-	function := loadedFunction{
+	function := &loadedFunction{
 		Decl: ir.Function{
 			ID: "fn.string-transfer", Code: &ir.MicroCode{},
 			Locals: []ir.Local{{ID: "value", Type: typ.ref()}},
 		},
 		LocalTypes: []vmType{typ}, LocalVariadic: []bool{false},
 	}
-	source, _, err := newFrame(module, function, []vmValue{newVMValue(typ, "kept")}, nil, 1)
+	source, _, err := newTestFrame(t, module, function, []vmValue{newVMValue(typ, "kept")}, nil, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	owned := module.cloneValueForStore(source.localCells[0].load())
 	source.recycle()
-	destination, _, err := newFrame(module, function, []vmValue{owned}, nil, 2)
+	destination, _, err := newTestFrame(t, module, function, []vmValue{owned}, nil, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +36,7 @@ func TestDirectRendezvousPreservesInlineSliceAfterSourceFrameReuse(t *testing.T)
 	module := newManagedValueTestModule()
 	typ := module.resolvedRuntimeType("Slice<Int>")
 	function := transferFrameFunction("fn.slice-transfer", typ)
-	source, _, err := newFrame(module, function, []vmValue{newOwnedSliceValue(typ, []vmValue{
+	source, _, err := newTestFrame(t, module, function, []vmValue{newOwnedSliceValue(typ, []vmValue{
 		newVMValue("Int", int64(7)), newVMValue("Int", int64(11)),
 	})}, nil, 1)
 	if err != nil {
@@ -63,7 +63,7 @@ func TestDirectRendezvousPreservesAnyAggregateAfterSourceFrameReuse(t *testing.T
 	sourceValue := newVMValue(typ, newRuntimeStructValue(module, recordType, map[string]vmValue{
 		"Items": newVMValue("Array<2, Int>", []vmValue{newVMValue("Int", int64(13)), newVMValue("Int", int64(17))}),
 	}))
-	source, _, err := newFrame(module, function, []vmValue{sourceValue}, nil, 1)
+	source, _, err := newTestFrame(t, module, function, []vmValue{sourceValue}, nil, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,14 +87,14 @@ func TestDirectRendezvousPreservesAnyAggregateAfterSourceFrameReuse(t *testing.T
 	}
 }
 
-func transferFrameFunction(id string, typ vmType) loadedFunction {
-	return loadedFunction{
+func transferFrameFunction(id string, typ vmType) *loadedFunction {
+	return &loadedFunction{
 		Decl:       ir.Function{ID: id, Code: &ir.MicroCode{}, Locals: []ir.Local{{ID: "value", Type: typ.ref()}}},
 		LocalTypes: []vmType{typ}, LocalVariadic: []bool{false},
 	}
 }
 
-func directRendezvous(t *testing.T, module *moduleInstance, function loadedFunction, value vmValue, source *frame) vmValue {
+func directRendezvous(t *testing.T, module *moduleInstance, function *loadedFunction, value vmValue, source *frame) vmValue {
 	t.Helper()
 	channel, err := makeWaitableValue(module, "Waitable<"+function.LocalTypes[0].String()+">", newVMValue("Int", int64(0)))
 	if err != nil {
@@ -115,7 +115,7 @@ func directRendezvous(t *testing.T, module *moduleInstance, function loadedFunct
 	// Reuse the producer activation before publishing the selected value into
 	// the receiver. This is the lifetime boundary that a blocked receiver sees.
 	source.recycle()
-	destination, _, err := newFrame(module, function, nil, nil, 2)
+	destination, _, err := newTestFrame(t, module, function, nil, nil, 2)
 	if err != nil {
 		t.Fatal(err)
 	}

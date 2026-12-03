@@ -7,6 +7,7 @@ type prepareManifestResolver struct {
 	graph        *resolvedSourceGraph
 	stats        *Stats
 	exportHashes map[string]string
+	inlineInputs map[cache.InlineReference]string
 	manifests    map[string]cache.Manifest
 	dependencies dependencyTraversal
 	miss         bool
@@ -17,6 +18,7 @@ func newPrepareManifestResolver(request Request, graph *resolvedSourceGraph, sta
 	return &prepareManifestResolver{
 		request: request, graph: graph, stats: stats,
 		exportHashes: make(map[string]string, packages),
+		inlineInputs: make(map[cache.InlineReference]string),
 		manifests:    make(map[string]cache.Manifest, packages),
 		dependencies: newDependencyTraversal(packages),
 	}
@@ -58,7 +60,7 @@ func (r *prepareManifestResolver) load(modulePath string) error {
 	if r.miss {
 		return nil
 	}
-	action, key, err := workspaceCacheAction(pkg, r.exportHashes, r.request.Optimization, r.request.Limits)
+	action, key, err := workspaceCacheAction(pkg, r.exportHashes, r.request.Optimization, r.request.Limits, r.inlineInputs)
 	if err != nil {
 		return err
 	}
@@ -76,6 +78,9 @@ func (r *prepareManifestResolver) load(modulePath string) error {
 	r.stats.PackageCacheHits++
 	r.exportHashes[modulePath] = cached.ExportHash
 	r.manifests[modulePath] = cached.Manifest
+	for _, body := range cached.InlineHashes {
+		r.inlineInputs[cache.InlineReference{ModulePath: modulePath, Function: body.Function}] = body.Hash
+	}
 	tracePrepareCache(r.request, cache.Event{Kind: "package_manifest_hit", ModulePath: modulePath, ActionKey: key, ArtifactHash: cached.ArtifactHash, ExportHash: cached.ExportHash, Reason: cached.Reason})
 	for _, dependency := range cached.RuntimeDependencies {
 		if err := r.load(dependency); err != nil {

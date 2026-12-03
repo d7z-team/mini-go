@@ -22,14 +22,15 @@ func TestArtifactLimitsIdentifyIndividualAndAggregateExcess(t *testing.T) {
 		{ValidationLimits{MaxConstantBytes: 3}, "constant_value_bytes"},
 	} {
 		t.Run(test.path, func(t *testing.T) {
-			issue, ok := ValidationIssueFromError(validateArtifactLimits(&artifact, test.limits))
+			_, err := measureArtifact(&artifact, test.limits)
+			issue, ok := ValidationIssueFromError(err)
 			if !ok || issue.Code != ValidationLimitExceeded || issue.Path != test.path {
 				t.Fatalf("got %+v; want limit exceeded at %s", issue, test.path)
 			}
 		})
 	}
 	for _, limits := range []ValidationLimits{{}, {MaxLocalsPerFunction: 2, MaxUpvaluesPerFunction: 2, MaxInstructions: 2, MaxPayloadBytes: DescriptorBytes(ReturnPayload{}) + DescriptorBytes(CallPayload{}) + 24, MaxConstantBytes: 4}} {
-		if err := validateArtifactLimits(&artifact, limits); err != nil {
+		if _, err := measureArtifact(&artifact, limits); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -12,6 +12,34 @@ import { executeVM, initializeVM } from "./support/vm.js";
 
 const opcodeOf = (instruction) => instruction[0] & 0xffff;
 
+test("package hashes bind canonical base64 JSON bytes", async () => {
+  const source = new TextDecoder().decode(runtimeVector("arithmetic", 0).bytes);
+  const escaped = source.replace(
+    /("artifact"\s*:\s*")([A-Za-z0-9+/])/,
+    (_, prefix, char) => `${prefix}\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+  assert.notEqual(escaped, source);
+  await assert.rejects(async () => {
+    const vm = await VirtualMachine.create(new TextEncoder().encode(escaped), {});
+    vm.close();
+    vm.pump(1);
+  }, /canonical.*package|package.*base64|base64.*package/);
+});
+
+test("manifest module order follows UTF-8 bytes across Unicode planes", async () => {
+  const image = mutableImage(runtimeVector("arithmetic", 0).bytes);
+  for (const path of ["example/\u{10000}", "example/\ue000"]) {
+    const archive = structuredClone(image.packages[image.root]);
+    archive.artifact.module.path = path;
+    image.packages[path] = archive;
+  }
+  const vm = await VirtualMachine.create(sealImage(image), {});
+  initializeVM(vm);
+  vm.close();
+  vm.pump(1);
+  assert.equal(vm.stats().occupiedBytes, 0n);
+});
+
 test.each(allRuntimeVectors)("direct VM executes $name O$optimization", async (vector) => {
   const vm = await VirtualMachine.create(vector.bytes, {});
   initializeVM(vm, `${vector.name} O${vector.optimization}`);

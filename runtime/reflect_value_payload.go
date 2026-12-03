@@ -9,32 +9,20 @@ import (
 )
 
 func reflectDynamicValue(ctx intrinsicContext, value vmValue) (vmValue, bool, error) {
-	module := reflectRelationModule(ctx)
 	for {
-		switch {
-		case value.Type.ref().Kind == types.Any:
-			payload := value.payload()
-			if payload == nil {
-				return vmValue{}, false, nil
-			}
-			inner, ok := payload.(vmValue)
-			if !ok {
-				return vmValue{}, false, errors.New("reflect.value_of invalid Any value")
-			}
-			value = inner
-		case module != nil && module.isInterfaceType(value.Type):
-			payload := value.payload()
-			if payload == nil {
-				return vmValue{}, false, nil
-			}
-			inner, ok := payload.(vmValue)
-			if !ok {
-				return vmValue{}, false, errors.New("reflect.value_of invalid interface value")
-			}
-			value = inner
-		default:
+		kind := value.Type.ShapeKind()
+		if kind == types.Named && ctx.module != nil {
+			value.Type = ctx.module.resolvedRuntimeType(value.Type)
+			kind = value.Type.ShapeKind()
+		}
+		if kind != types.Any && kind != types.Interface {
 			return value, true, nil
 		}
+		inner, present, err := value.dynamicValue()
+		if err != nil || !present {
+			return vmValue{}, false, err
+		}
+		value = inner
 	}
 }
 
@@ -116,8 +104,10 @@ func setReflectValueFlag(value *vmStruct, name string, enabled bool) {
 }
 
 func reflectValuePayload(value vmValue) (reflectValueFields, error) {
-	if name := strings.TrimSpace(value.Type.String()); name != "Value" && name != "reflect.Value" {
-		return reflectValueFields{}, fmt.Errorf("reflect: expected Value, got %s", value.Type)
+	if key := value.Type.ref().Named; key.ModulePath != "reflect" || key.DeclID != "Value" {
+		if name := strings.TrimSpace(value.Type.String()); name != "Value" && name != "reflect.Value" {
+			return reflectValueFields{}, fmt.Errorf("reflect: expected Value, got %s", value.Type)
+		}
 	}
 	fields := reflectValueFields{source: value, owner: value.owner}
 	if owner := value.inlineOwner; owner != nil {

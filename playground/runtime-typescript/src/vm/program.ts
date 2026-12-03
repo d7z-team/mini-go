@@ -49,6 +49,7 @@ import { operationSet, supportedOperations, verifyAssembly } from "./assembly";
 import type { FrameReferences } from "./reference-plan";
 import { prepareFrameReferences } from "./reference-plan";
 import { operandSection, wordSection } from "./sections";
+import { decodePackageBinary } from "./package-binary";
 
 export interface LoadOptions {
   supportedExtensions?: readonly string[];
@@ -359,8 +360,11 @@ export class Program {
   }
 
   static async load(bytes: Uint8Array, limits: LoadOptions): Promise<Program> {
-    const document = await decodeJson(bytes, limits.maxImageBytes);
-    const image = schemaObject(document.value, "image", WIRE_FIELDS.ExecutionImage);
+    const image = schemaObject(
+      await decodeJson(bytes, limits.maxImageBytes),
+      "image",
+      WIRE_FIELDS.ExecutionImage,
+    );
     if (string(image.format, "image.format") !== CONTRACT.execution_format)
       fail("unsupported execution image format", "image.format");
     if (integer(image.version, "image.version") !== CONTRACT.execution_version)
@@ -404,18 +408,19 @@ export class Program {
     for (const modulePath of packageNames) {
       const archivePath = `image.packages.${modulePath}`;
       const archive = schemaObject(packages[modulePath]!, archivePath, WIRE_FIELDS.PackageArchive);
-      const artifact = schemaObject(
-        archive.artifact!,
-        `${archivePath}.artifact`,
-        WIRE_FIELDS.Artifact,
-      );
+      const packageText = string(archive.artifact, `${archivePath}.artifact`);
       const artifactHash = string(archive.artifact_hash, `${archivePath}.artifact_hash`);
-      const encodedArtifact = document.bytes(artifact);
+      const encodedArtifact = new TextEncoder().encode(JSON.stringify(packageText));
       artifactBytes += encodedArtifact.byteLength;
       if (artifactBytes > limits.maxArtifactBytes)
         fail("artifact bytes exceed limit", archivePath, "load_limit");
       if ((await sha256Hex(encodedArtifact)) !== artifactHash)
         fail("artifact hash mismatch", `${archivePath}.artifact_hash`);
+      const artifact = schemaObject(
+        decodePackageBinary(packageText),
+        `${archivePath}.artifact`,
+        WIRE_FIELDS.Artifact,
+      );
       if (string(artifact.format, `${archivePath}.artifact.format`) !== CONTRACT.spec.format)
         fail("unsupported artifact format", `${archivePath}.artifact.format`);
       if (integer(artifact.version, `${archivePath}.artifact.version`) !== CONTRACT.spec.version)
@@ -524,7 +529,7 @@ export class Program {
     }
     if (!entries.size) fail("execution image contains no entries", "image.entries");
     const imageHash = string(image.hash, "image.hash");
-    const calculatedHash = await sha256Hex(document.replacingProperty(image, "hash", '""'));
+    const calculatedHash = await executionImageHash(image);
     if (calculatedHash !== imageHash) fail("execution image hash mismatch", "image.hash");
     return new Program(
       imageHash,
@@ -924,6 +929,63 @@ function sealPreparedProgram(modules: Map<string, PreparedModule>): void {
 
 type ArtifactSource = { artifact: Record<string, JsonValue>; hash: string };
 
+async function executionImageHash(image: Record<string, JsonValue>): Promise<string> {
+  const encoder = new TextEncoder();
+  const parts: Uint8Array[] = [encoder.encode("minigo.image.manifest.v1\0")];
+  const count = (value: number): void => {
+    const bytes = new Uint8Array(8);
+    new DataView(bytes.buffer).setBigUint64(0, BigInt(value), true);
+    parts.push(bytes);
+  };
+  const text = (value: string): void => {
+    const bytes = encoder.encode(value);
+    count(bytes.length);
+    parts.push(bytes);
+  };
+  text(string(image.format, "image.format"));
+  count(integer(image.version, "image.version"));
+  text(string(image.compiler_id, "image.compiler_id"));
+  text(string(image.contract_id, "image.contract_id"));
+  const tags = array(object(image.target!, "image.target").tags, "image.target.tags");
+  count(tags.length);
+  for (const tag of tags) text(string(tag, "image.target.tags"));
+  text(string(image.root, "image.root"));
+  const entries = array(image.entries, "image.entries");
+  count(entries.length);
+  for (const value of entries) {
+    const entry = object(value, "image.entries");
+    for (const field of ["name", "module_path", "function_id"])
+      text(string(entry[field], `image.entries.${field}`));
+  }
+  const capabilities = array(image.capabilities, "image.capabilities");
+  count(capabilities.length);
+  for (const capability of capabilities) text(string(capability, "image.capabilities"));
+  const packages = object(image.packages!, "image.packages");
+  const paths = Object.keys(packages).map((text) => ({ text, bytes: encoder.encode(text) }));
+  paths.sort((left, right) => {
+    for (let i = 0; i < Math.min(left.bytes.length, right.bytes.length); i++) {
+      const difference = left.bytes[i]! - right.bytes[i]!;
+      if (difference) return difference;
+    }
+    return left.bytes.length - right.bytes.length;
+  });
+  count(paths.length);
+  for (const path of paths) {
+    count(path.bytes.length);
+    parts.push(path.bytes);
+    text(
+      string(object(packages[path.text]!, path.text).artifact_hash, `${path.text}.artifact_hash`),
+    );
+  }
+  const data = new Uint8Array(parts.reduce((size, part) => size + part.length, 0));
+  let offset = 0;
+  for (const part of parts) {
+    data.set(part, offset);
+    offset += part.length;
+  }
+  return sha256Hex(data);
+}
+
 function validateRequirements(
   modules: Map<string, PreparedModule>,
   artifacts: Map<string, ArtifactSource>,
@@ -943,11 +1005,6 @@ function validateRequirements(
       const dependencySource = artifacts.get(dependencyPath);
       if (!dependency || !dependencySource)
         fail("required module is missing", `${path}.module_path`, "missing_dependency");
-      const requiredHash = string(requirement.hash, `${path}.hash`, true);
-      if (requiredHash && !/^[0-9a-f]{64}$/.test(requiredHash))
-        fail("requirement hash is invalid", `${path}.hash`, "link_error");
-      if (requiredHash && requiredHash !== dependencySource.hash)
-        fail("required module hash does not match", `${path}.hash`, "link_error");
       const names = new Set<string>();
       for (const [exportIndex, value] of array(requirement.exports, `${path}.exports`).entries()) {
         const name = string(value, `${path}.exports[${exportIndex}]`);
@@ -2680,16 +2737,18 @@ function validateInstructionTypes(
 function validateSlotInitialization(fn: PreparedFunction): void {
   const count = fn.instructions.length;
   if (!count) return;
-  if (Math.ceil(fn.slotTypes.length / 64) * count > 4 * 1024 * 1024)
-    fail("slot initialization analysis exceeds limit", fn.id, "load_limit");
   const successors: number[][] = Array.from({ length: count }, () => []);
+  const leaders = new Uint8Array(count);
+  leaders[0] = 1;
   for (let pc = 0; pc < count; pc++) {
     const instruction = fn.instructions[pc]!;
     const addTarget = (target: number): void => {
       // A label after the final executable instruction maps to the normal
       // fallthrough completion PC after labels are stripped.
-      if (target < count) successors[pc]!.push(target);
-      else if (target > count) fail("jump target is outside function", fn.id, "invalid_jump");
+      if (target < count) {
+        successors[pc]!.push(target);
+        leaders[target] = 1;
+      } else if (target > count) fail("jump target is outside function", fn.id, "invalid_jump");
     };
     let fallthrough = true;
     if (instruction.name === "jump" || instruction.name === "jump_if") {
@@ -2703,39 +2762,56 @@ function validateSlotInitialization(fn: PreparedFunction): void {
       fallthrough = false;
     }
     if (fallthrough && pc + 1 < count) successors[pc]!.push(pc + 1);
+    if (successors[pc]!.length !== 1 || successors[pc]![0] !== pc + 1)
+      if (pc + 1 < count) leaders[pc + 1] = 1;
   }
 
-  const states: Array<Set<number> | undefined> = new Array(count);
-  states[0] = new Set();
+  const words = Math.ceil(fn.slotTypes.length / 32);
+  const entries = leaders.reduce((total, leader) => total + leader, 0);
+  if (words * (entries + 1) > 8 * 1024 * 1024)
+    fail("slot initialization analysis exceeds limit", fn.id, "load_limit");
+  const states: Array<Uint32Array | undefined> = new Array(count);
+  states[0] = new Uint32Array(words);
+  const state = new Uint32Array(words);
   const queue = [0];
-  const queued = new Set(queue);
+  const queued = new Uint8Array(count);
+  queued[0] = 1;
   while (queue.length) {
-    const pc = queue.pop()!;
-    queued.delete(pc);
-    const state = new Set(states[pc]!);
-    const operands = fn.instructions[pc]!.operands;
-    for (const slot of operands.releaseBefore) state.delete(slot);
-    for (const [kind, slot] of operands.inputs)
-      if (kind === 0 && !state.has(slot))
-        fail(
-          `temporary slot ${slot} may be uninitialized`,
-          `${fn.id}.instructions[${pc}]`,
-          "invalid_operand",
-        );
-    for (const output of operands.outputs) if (output < LOCAL_OUTPUT) state.add(output);
-    for (const slot of operands.release) state.delete(slot);
+    let pc = queue.pop()!;
+    queued[pc] = 0;
+    state.set(states[pc]!);
+    for (;;) {
+      const operands = fn.instructions[pc]!.operands;
+      for (const slot of operands.releaseBefore) state[slot >>> 5]! &= ~(1 << (slot & 31));
+      for (const [kind, slot] of operands.inputs)
+        if (kind === 0 && (state[slot >>> 5]! & (1 << (slot & 31))) === 0)
+          fail(
+            `temporary slot ${slot} may be uninitialized`,
+            `${fn.id}.instructions[${pc}]`,
+            "invalid_operand",
+          );
+      for (const output of operands.outputs)
+        if (output < LOCAL_OUTPUT) state[output >>> 5]! |= 1 << (output & 31);
+      for (const slot of operands.release) state[slot >>> 5]! &= ~(1 << (slot & 31));
+      const next = successors[pc]!;
+      if (next.length !== 1 || next[0] !== pc + 1 || leaders[pc + 1]) break;
+      pc++;
+    }
     for (const target of successors[pc]!) {
       const previous = states[target];
       let changed = previous === undefined;
-      if (!previous) states[target] = new Set(state);
-      else
-        for (const slot of [...previous])
-          if (!state.has(slot)) {
-            previous.delete(slot);
+      if (!previous) states[target] = state.slice();
+      else {
+        for (let word = 0; word < words; word++) {
+          const shared = (previous[word]! & state[word]!) >>> 0;
+          if (previous[word] !== shared) {
+            previous[word] = shared;
             changed = true;
           }
-      if (changed && !queued.has(target)) {
-        queued.add(target);
+        }
+      }
+      if (changed && !queued[target]) {
+        queued[target] = 1;
         queue.push(target);
       }
     }

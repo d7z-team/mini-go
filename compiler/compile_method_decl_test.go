@@ -160,7 +160,7 @@ func Main() error { return errors.New("failure") }
 	if !ok {
 		t.Fatal("missing dependency artifact")
 	}
-	function, _, ok := artifactFunctionByName(artifact, result.PackageSymbols["example/errors"], "Error")
+	function, _, ok := artifactFunctionByName(artifact, result.Packages["example/errors"].CopySymbols(), "Error")
 	if ok && function.ID == "method.Ptr<Error>.Error" {
 		return
 	}

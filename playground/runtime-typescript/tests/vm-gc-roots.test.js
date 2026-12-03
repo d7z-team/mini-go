@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { VirtualMachine } from "../src/vm/vm";
-import { runtimeVector, sealImage } from "./support/runtime-vectors.js";
+import { mutableImage, runtimeVector, sealImage } from "./support/runtime-vectors.js";
 
 test("young allocation growth does not request a full old graph scan", async () => {
   const vm = await VirtualMachine.create(runtimeVector("arithmetic").bytes, {});
@@ -82,7 +82,7 @@ test.each([
 
 test("forced collection preserves an active closure across a hot patch", async () => {
   const original = runtimeVector("closure").bytes;
-  const replacementImage = JSON.parse(new TextDecoder().decode(original));
+  const replacementImage = mutableImage(original);
   const constant = Object.values(replacementImage.packages)[0].artifact.constants.find(
     (item) => typeof item.value === "number",
   );

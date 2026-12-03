@@ -48,6 +48,21 @@ func TestLoaderReturnsImmutableCachedGraph(t *testing.T) {
 	}
 }
 
+func TestMemorySourceSnapshotOwnsInputMetadata(t *testing.T) {
+	file := source.NewFile("input", "main.mgo", "package main\nfunc Main() {}\n")
+	inputs := []SourcePackage{{ModulePath: "example/main", Files: []source.File{file}}}
+	set, err := NewMemorySourceSet(inputs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inputs[0].Files[0].LineStarts[0] = 100
+	inputs[0].Files[0].Text = "changed"
+	pkg, found, err := set.Package("example/main")
+	if err != nil || !found || pkg.Files[0].Text != file.Text || pkg.Files[0].LineStarts[0] != 0 {
+		t.Fatalf("source snapshot changed: %+v %v", pkg, err)
+	}
+}
+
 func TestPackageHeaderCacheSeparatesTargets(t *testing.T) {
 	sources, err := NewMemorySourceSet([]SourcePackage{{
 		ModulePath: "example/main",

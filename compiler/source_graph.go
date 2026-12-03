@@ -1,6 +1,8 @@
 package compiler
 
 import (
+	"slices"
+
 	"github.com/d7z-team/mini-go/compiler/source"
 	"github.com/d7z-team/mini-go/compiler/target"
 	"github.com/d7z-team/mini-go/compiler/workspace"
@@ -9,12 +11,15 @@ import (
 // resolvedSourceGraph owns the package headers used by one compile or Prepare
 // attempt, including dependencies discovered after lowering.
 type resolvedSourceGraph struct {
-	target   target.Target
-	packages map[string]workspace.PackageHeader
+	target    target.Target
+	packages  map[string]workspace.PackageHeader
+	hashRoot  string
+	hashOrder []string
+	hashValue string
 }
 
 func newResolvedSourceGraph(graph workspace.HeaderGraph) *resolvedSourceGraph {
-	return &resolvedSourceGraph{target: graph.Target, packages: graph.Packages}
+	return &resolvedSourceGraph{target: graph.Target, packages: graph.Packages, hashRoot: graph.Root, hashOrder: graph.Order, hashValue: graph.Hash}
 }
 
 func (g *resolvedSourceGraph) loadPackageClosure(request Request, modulePath string) (int, []source.Diagnostic, error) {
@@ -34,11 +39,17 @@ func (g *resolvedSourceGraph) loadPackageClosure(request Request, modulePath str
 			continue
 		}
 		g.packages[path] = header
+		g.hashValue = ""
 		added++
 	}
 	return added, nil, nil
 }
 
 func (g *resolvedSourceGraph) hash(root string, order []string) string {
-	return workspace.HashHeaderGraph([]string{root}, g.target, g.packages, order)
+	if g.hashValue != "" && g.hashRoot == root && slices.Equal(g.hashOrder, order) {
+		return g.hashValue
+	}
+	g.hashRoot, g.hashOrder = root, slices.Clone(order)
+	g.hashValue = workspace.HashHeaderGraph([]string{root}, g.target, g.packages, order)
+	return g.hashValue
 }

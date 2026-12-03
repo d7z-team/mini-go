@@ -45,41 +45,6 @@ func TestVMRejectsMissingDependencyExport(t *testing.T) {
 	}
 }
 
-func TestVMRejectsModuleHashMismatch(t *testing.T) {
-	libArtifact := ir.NewArtifact("example/lib", "lib")
-	libArtifact.Functions = []ir.Function{{
-		Code:      &ir.MicroCode{},
-		ID:        "fn.value",
-		Signature: testSignature("function() Void"),
-	}}
-	libArtifact.Exports = []ir.Export{{Name: "Value", Kind: "function", ID: "fn.value"}}
-	modules := newModuleRegistry()
-	libExecutable, err := newLoader().load(libArtifact)
-	if err != nil {
-		t.Fatalf("load dependency artifact failed: %v", err)
-	}
-	if err := modules.addExecutable(libExecutable); err != nil {
-		t.Fatalf("AddArtifact failed: %v", err)
-	}
-	mainArtifact := ir.NewArtifact("example/main", "main")
-	mainArtifact.Requirements = []ir.Requirement{{
-		Kind:       "source",
-		ModulePath: "example/lib",
-		Hash:       "not-the-module-hash",
-		Exports:    []string{"Value"},
-	}}
-	mainArtifact.Functions = []ir.Function{{
-		Code:      &ir.MicroCode{},
-		ID:        "fn.main",
-		Signature: testSignature("function() Void"),
-	}}
-
-	_, err = loadTestEngineWithOptions(mainArtifact, InstanceOptions{modules: modules})
-	if err == nil {
-		t.Fatal("expected module hash mismatch error")
-	}
-}
-
 func TestVMRejectsModuleRequirementCycle(t *testing.T) {
 	dependency := ir.NewArtifact("example/dependency", "dependency")
 	dependency.Requirements = []ir.Requirement{{Kind: ir.RequirementSource, ModulePath: "example/main"}}

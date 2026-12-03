@@ -5,11 +5,27 @@ use serde_json::json;
 use support::micro_code;
 
 #[test]
+fn package_payload_requires_canonical_base64_json_bytes() {
+    use mini_go::contract::{canonical_json, execution_image_hash};
+    use mini_go::contract_generated::ExecutionImage;
+    use sha2::{Digest, Sha256};
+
+    let bytes = support::image(json!({"functions":[{"id":"fn.Main","code":{"descriptors":{}}}]}));
+    Program::load(&bytes, LoadLimits::default()).unwrap();
+    let mut image: ExecutionImage = serde_json::from_slice(&bytes).unwrap();
+    let archive = image.packages.as_mut().unwrap().get_mut("test").unwrap();
+    let raw = archive.artifact.as_ref().unwrap().get();
+    let escaped = format!("\"\\u{:04x}{}", raw.as_bytes()[1], &raw[2..]);
+    archive.artifact_hash = format!("{:x}", Sha256::digest(escaped.as_bytes()));
+    archive.artifact = Some(serde_json::value::RawValue::from_string(escaped).unwrap());
+    image.hash = execution_image_hash(&image);
+    let error = Program::load(&canonical_json(&image).unwrap(), LoadLimits::default()).unwrap_err();
+    assert_eq!(error.code, "invalid_image");
+}
+
+#[test]
 fn missing_dependency_export_is_rejected_at_load() {
-    use mini_go::{
-        contract::{canonical_hash, canonical_json},
-        contract_generated::ExecutionImage,
-    };
+    use mini_go::{contract::canonical_json, contract_generated::ExecutionImage};
     let dependency: ExecutionImage = serde_json::from_slice(&support::image(json!({
         "module": {"path": "dependency", "package": "dependency"},
         "functions": [{"id": "fn.Main", "code":{"descriptors":{}}}]
@@ -26,7 +42,7 @@ fn missing_dependency_export_is_rejected_at_load() {
         .unwrap()
         .extend(dependency.packages.unwrap());
     image.hash.clear();
-    image.hash = canonical_hash(&image).unwrap();
+    image.hash = mini_go::contract::execution_image_hash(&image);
     let error = Program::load(&canonical_json(&image).unwrap(), LoadLimits::default())
         .err()
         .unwrap();

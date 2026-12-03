@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/d7z-team/mini-go/compiler/target"
@@ -64,17 +65,25 @@ func (s Store) StorePrepare(input PrepareAction, output PreparedOutput) error {
 	if err != nil {
 		return err
 	}
-	imageJSON, err := canonicalJSON(output.Image)
+	imageJSON, err := ir.EncodeExecutionImage(&output.Image)
 	if err != nil {
 		return err
 	}
-	stateJSON, err := canonicalJSON(prepareState{
-		Format: prepareStateFormat, Version: prepareStateVersion,
-		ActionID: actionID.String(), Image: imageJSON, TestManifest: append([]TestEntry(nil), output.TestManifest...),
-	})
+	manifestJSON, err := canonicalJSON(output.TestManifest)
 	if err != nil {
 		return err
 	}
+	// Preserve package payload bytes through the enclosing cache state.
+	stateJSON := make([]byte, 0, len(imageJSON)+len(manifestJSON)+160)
+	stateJSON = append(stateJSON, `{"format":"`+prepareStateFormat+`","version":`...)
+	stateJSON = strconv.AppendInt(stateJSON, int64(prepareStateVersion), 10)
+	stateJSON = append(stateJSON, `,"action_id":"`+actionID.String()+`","image":`...)
+	stateJSON = append(stateJSON, imageJSON...)
+	if len(output.TestManifest) != 0 {
+		stateJSON = append(stateJSON, `,"test_manifest":`...)
+		stateJSON = append(stateJSON, manifestJSON...)
+	}
+	stateJSON = append(stateJSON, '}')
 	return s.store(actionID, stateJSON)
 }
 

@@ -7,11 +7,11 @@ import (
 	"io"
 )
 
+// EncodeJSON returns the canonical JSON string carrying a binary package.
+// CanonicalJSON provides the expanded object representation for diagnostics.
 func EncodeJSON(a *Artifact) ([]byte, error) {
-	if err := ValidateArtifact(a); err != nil {
-		return nil, err
-	}
-	return CanonicalJSON(a)
+	data, _, err := EncodeJSONAndHash(a)
+	return data, err
 }
 
 func DecodeJSON(data []byte) (Artifact, error) {
@@ -43,8 +43,16 @@ func ReadJSONWithLimits(r io.Reader, limits ValidationLimits) (Artifact, error) 
 }
 
 func readJSON(r io.Reader) (Artifact, error) {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return Artifact{}, err
+	}
+	data = bytes.TrimSpace(data)
+	if len(data) != 0 && data[0] == '"' {
+		return decodePackagePayload(data)
+	}
 	var artifact Artifact
-	decoder := json.NewDecoder(r)
+	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&artifact); err != nil {
 		return Artifact{}, err

@@ -17,7 +17,7 @@ func (vm *vm) executeInstruction(task *executionTask, frame *frame, inst *prepar
 }
 
 func (vm *vm) executeInstructionBody(task *executionTask, frame *frame, inst *preparedInstruction) error {
-	if inst.preparedInstructionAux != nil && inst.reflectRead {
+	if inst.preparedInstructionAux != nil && (inst.reflectRead || inst.reflectWrite) {
 		operand := inst.operands.Inputs[0]
 		var reflected vmValue
 		if operand.Kind == ir.OperandLocal && frame.localCells[operand.Index].inlineOwner != nil {
@@ -35,6 +35,21 @@ func (vm *vm) executeInstructionBody(task *executionTask, frame *frame, inst *pr
 		property, err := frame.readOperand(inst.operands.Inputs[1])
 		if err != nil {
 			return err
+		}
+		if inst.reflectWrite {
+			selector, err := frame.readOperand(inst.operands.Inputs[2])
+			if err != nil {
+				return err
+			}
+			writeErr := writeReflectProperty(intrinsicContext{vm: vm, module: frame.module, batch: frame.allocationBatch}, reflected, property, selector)
+			message := ""
+			if writeErr != nil {
+				message = writeErr.Error()
+			}
+			frame.slotInput = 0
+			frame.push(newVMValue("String", message))
+			frame.push(newBoolValue(writeErr == nil))
+			return nil
 		}
 		result, readErr := readReflectProperty(intrinsicContext{vm: vm, module: frame.module, batch: frame.allocationBatch}, reflected, property)
 		if readErr == nil && !result.Type.Primitive(inst.outputKind) {

@@ -2,11 +2,12 @@
 //! control-flow verification is a separate step from this wire boundary.
 
 use crate::{
-    contract::{canonical_hash, strict_json_from_slice},
+    contract::{execution_image_hash, strict_json_from_slice},
     contract_generated as wire,
     error::RuntimeError,
     types::TypeRegistry,
 };
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
 use std::io::Read;
 
@@ -81,7 +82,7 @@ impl DecodedImage {
                 "image byte limit exceeded",
             ));
         }
-        let mut image: wire::ExecutionImage = strict_json_from_slice(bytes)?;
+        let image: wire::ExecutionImage = strict_json_from_slice(bytes)?;
         if image.format != wire::EXECUTION_FORMAT
             || image.version != wire::EXECUTION_VERSION
             || image.contract_id != wire::EXECUTION_CONTRACT
@@ -147,11 +148,7 @@ impl DecodedImage {
                     RuntimeError::new("load_limit", "packages", "artifact byte limit exceeded")
                 })?;
         }
-        // The image is still exclusively owned here; hashing its unsealed form
-        // need not duplicate every package's raw artifact bytes.
-        let expected_hash = std::mem::take(&mut image.hash);
-        let actual_hash = canonical_hash(&image)?;
-        image.hash = expected_hash;
+        let actual_hash = execution_image_hash(&image);
         if actual_hash != image.hash {
             return Err(RuntimeError::new(
                 "hash_mismatch",
@@ -162,8 +159,19 @@ impl DecodedImage {
         let mut artifacts = BTreeMap::new();
         let mut type_nodes = 0usize;
         for (path, archive) in packages {
-            let artifact: wire::Artifact =
-                serde_json::from_str(archive.artifact.as_ref().unwrap().get())?;
+            let package_text = archive.artifact.as_ref().unwrap().get();
+            let package_text = package_text
+                .strip_prefix('"')
+                .and_then(|text| text.strip_suffix('"'))
+                .ok_or_else(|| {
+                    RuntimeError::new(
+                        "invalid_image",
+                        path,
+                        "package payload requires a base64 string",
+                    )
+                })?;
+            let artifact = crate::contract::binary::decode_package(package_text)
+                .map_err(|message| RuntimeError::new("invalid_image", path, message))?;
             if artifact.format != wire::ARTIFACT_FORMAT
                 || artifact.version != wire::ARTIFACT_VERSION
                 || artifact.opcode_set != wire::OPCODE_SET
@@ -175,7 +183,11 @@ impl DecodedImage {
                     "artifact identity or module path mismatch",
                 ));
             }
-            if canonical_hash(&artifact)? != archive.artifact_hash {
+            if format!(
+                "{:x}",
+                Sha256::digest(archive.artifact.as_ref().unwrap().get().as_bytes())
+            ) != archive.artifact_hash
+            {
                 return Err(RuntimeError::new(
                     "hash_mismatch",
                     path,
@@ -193,14 +205,11 @@ impl DecodedImage {
                 let dependency = artifacts.get(&requirement.module_path).ok_or_else(|| {
                     RuntimeError::new("missing_dependency", module, &requirement.module_path)
                 })?;
-                if requirement.kind != "source"
-                    || (!requirement.hash.is_empty()
-                        && packages[&requirement.module_path].artifact_hash != requirement.hash)
-                {
+                if requirement.kind != "source" {
                     return Err(RuntimeError::new(
                         "identity_mismatch",
                         module,
-                        "dependency kind or hash mismatch",
+                        "dependency kind mismatch",
                     ));
                 }
                 for name in requirement.exports.iter() {

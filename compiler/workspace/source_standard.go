@@ -16,9 +16,9 @@ type standardSourceSet struct {
 }
 
 type standardPackage struct {
-	once   sync.Once
-	source SourcePackage
-	err    error
+	once     sync.Once
+	snapshot SourceSnapshot
+	err      error
 }
 
 // ComposeStandardSourceSets combines additive standard-library source trees.
@@ -59,15 +59,20 @@ func (s *standardSourceSet) PackagePaths() ([]string, error) {
 }
 
 func (s *standardSourceSet) Package(modulePath string) (SourcePackage, bool, error) {
+	snapshot, found, err := s.PackageSnapshot(modulePath)
+	return snapshot.Copy(), found, err
+}
+
+func (s *standardSourceSet) PackageSnapshot(modulePath string) (SourceSnapshot, bool, error) {
 	modulePath = strings.TrimSpace(modulePath)
 	entry, found := s.packages[modulePath]
 	if !found {
-		return SourcePackage{}, false, nil
+		return SourceSnapshot{}, false, nil
 	}
 	entry.once.Do(func() {
 		merged := SourcePackage{ID: PackageID{Namespace: "std", Path: modulePath}, ModulePath: modulePath}
 		for _, owner := range s.owners[modulePath] {
-			pkg, exists, err := s.sets[owner].Package(modulePath)
+			snapshot, exists, err := loadSourceSnapshot(s.sets[owner], modulePath)
 			if err != nil {
 				entry.err = err
 				return
@@ -76,6 +81,7 @@ func (s *standardSourceSet) Package(modulePath string) (SourcePackage, bool, err
 				entry.err = fmt.Errorf("standard source set advertised package %q but did not provide it", modulePath)
 				return
 			}
+			pkg := snapshot.data.source
 			if pkg.ID.Namespace != "std" || pkg.ID.Path != modulePath {
 				entry.err = fmt.Errorf("standard package %q has identity %q", modulePath, pkg.ID.String())
 				return
@@ -92,11 +98,11 @@ func (s *standardSourceSet) Package(modulePath string) (SourcePackage, bool, err
 			merged.SourceCandidates = append(merged.SourceCandidates, pkg.SourceCandidates...)
 		}
 		if entry.err == nil {
-			entry.source, entry.err = normalizePackage(merged)
+			entry.snapshot, entry.err = FreezeSourcePackage(merged)
 		}
 	})
 	if entry.err != nil {
-		return SourcePackage{}, true, entry.err
+		return SourceSnapshot{}, true, entry.err
 	}
-	return clonePackage(entry.source), true, nil
+	return entry.snapshot, true, nil
 }

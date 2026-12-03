@@ -11,7 +11,6 @@ import (
 	"github.com/d7z-team/mini-go/compiler/cache"
 	"github.com/d7z-team/mini-go/compiler/source"
 	"github.com/d7z-team/mini-go/compiler/workspace"
-	"github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
 func FuzzGenericImportCache(f *testing.F) {
@@ -50,19 +49,22 @@ func FuzzGenericImportCache(f *testing.F) {
 		if err != nil || !warm.OK() || warm.Stats.PackagesCompiled != 0 || warm.Stats.PackageCacheHits == 0 {
 			t.Fatalf("warm: %v %v %+v", err, warm.Diagnostics, warm.Stats)
 		}
-		for path, artifact := range cold.Artifacts {
-			cached := warm.Artifacts[path]
-			freshHash, freshErr := bytecode.Hash(&artifact)
-			cachedHash, cachedErr := bytecode.Hash(&cached)
-			if freshErr != nil || cachedErr != nil || freshHash != cachedHash {
-				t.Fatalf("artifact %s: fresh=%s (%v), cached=%s (%v)", path, freshHash, freshErr, cachedHash, cachedErr)
+		for path, artifact := range cold.Packages {
+			cached := warm.Packages[path]
+			if artifact.Hash() != cached.Hash() {
+				t.Fatalf("artifact %s: fresh=%s, cached=%s", path, artifact.Hash(), cached.Hash())
 			}
 		}
-		freshSymbols, err := json.Marshal(cold.PackageSymbols)
+		freshMetadata, cachedMetadata := make(map[string]any), make(map[string]any)
+		for path, pkg := range cold.Packages {
+			freshMetadata[path] = pkg.CopySymbols()
+			cachedMetadata[path] = warm.Packages[path].CopySymbols()
+		}
+		freshSymbols, err := json.Marshal(freshMetadata)
 		if err != nil {
 			t.Fatal(err)
 		}
-		cachedSymbols, err := json.Marshal(warm.PackageSymbols)
+		cachedSymbols, err := json.Marshal(cachedMetadata)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -97,7 +97,6 @@ func LowerUnvalidatedWithSymbols(program hir.Program) (ir.Artifact, ir.PackageSy
 		artifact.Requirements = append(artifact.Requirements, ir.Requirement{
 			Kind:       ir.RequirementKind(requirement.Kind),
 			ModulePath: requirement.ModulePath,
-			Hash:       requirement.Hash,
 			Exports:    append([]string(nil), requirement.Exports...),
 		})
 	}
@@ -148,7 +147,7 @@ func normalizeFunctionSymbolPCs(function ir.Function, symbols *ir.FunctionSymbol
 	if symbols == nil {
 		return
 	}
-	instructions, _ := function.Operations() // Emitter has constructed valid descriptors.
+	instructions := function.Code.Instructions
 	pcs := make([]int, len(instructions)+1)
 	pc := 0
 	for index, instruction := range instructions {

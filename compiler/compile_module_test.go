@@ -70,7 +70,7 @@ func TestCompilePackageReportsPackageMismatch(t *testing.T) {
 	}
 }
 
-func TestCompileWorkspaceFillsModuleRequirementHash(t *testing.T) {
+func TestCompileWorkspaceRecordsImportRequirements(t *testing.T) {
 	result, err := compileTestWorkspace([]SourcePackage{{
 		ModulePath: "example/main",
 		Files: []SourceFile{{
@@ -108,19 +108,12 @@ func Add(left int64, right int64) int64 {
 	if !ok {
 		t.Fatalf("expected main artifact")
 	}
-	libArtifact, ok := result.Artifact("example/lib")
+	_, ok = result.Artifact("example/lib")
 	if !ok {
 		t.Fatalf("expected lib artifact")
 	}
-	libHash, err := ir.Hash(&libArtifact)
-	if err != nil {
-		t.Fatalf("Hash lib failed: %v", err)
-	}
 	if len(mainArtifact.Requirements) != 1 || mainArtifact.Requirements[0].ModulePath != "example/lib" {
 		t.Fatalf("expected lib requirement, got %#v", mainArtifact.Requirements)
-	}
-	if mainArtifact.Requirements[0].Hash != libHash {
-		t.Fatalf("expected lib requirement hash %q, got %#v", libHash, mainArtifact.Requirements[0])
 	}
 }
 

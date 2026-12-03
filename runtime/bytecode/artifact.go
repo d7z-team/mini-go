@@ -8,7 +8,7 @@ import (
 
 const (
 	Format         = "mini-go-ir"
-	CurrentVersion = 39
+	CurrentVersion = 41
 	OpcodeSet      = "minigo.ir.v23"
 )
 
@@ -78,7 +78,6 @@ type Export struct {
 type Requirement struct {
 	Kind       RequirementKind `json:"kind"`
 	ModulePath string          `json:"module_path"`
-	Hash       string          `json:"hash,omitempty"`
 	Exports    []string        `json:"exports,omitempty"`
 }
 

@@ -169,8 +169,8 @@ func CurrentSpec() Spec {
 		Opcodes:           OpcodeSpecs(),
 		ReflectOperations: reflection,
 		TypeRules:         typeRules(),
-		HashRule:          "sha256 over EncodeJSON canonical artifact bytes; canonical JSON is validated, emitted with stable struct field order and no trailing newline",
-		RequirementRule:   "artifact requirements declare source modules by exact module_path, hash, and exports; loader rejects missing or mismatched requirements before execution",
+		HashRule:          "package CodeID is sha256 over its exact payload bytes, canonically encoded once by producers; ImageID hashes minigo.image.manifest.v1 followed by little-endian uint64 framed format, version, compiler, contract, target tags, root, entries, capabilities and sorted module/CodeID bindings; package payloads and image.hash are excluded from ImageID",
+		RequirementRule:   "artifact requirements declare source module paths and exports; the image manifest binds module paths to package content identities",
 		SymbolRule:        "ProgramSymbols is an optional immutable sidecar bound to one ProgramHash and exact package CodeHash values; it never changes executable identity",
 	}
 }
@@ -285,7 +285,7 @@ func exportFieldSpecs() []FieldSpec {
 }
 
 func requirementFieldSpecs() []FieldSpec {
-	return []FieldSpec{{Name: "kind", Type: "string", Required: true}, {Name: "module_path", Type: "string", Required: true}, {Name: "hash", Type: "string"}, {Name: "exports", Type: "[]string"}}
+	return []FieldSpec{{Name: "kind", Type: "string", Required: true}, {Name: "module_path", Type: "string", Required: true}, {Name: "exports", Type: "[]string"}}
 }
 
 func programSymbolFieldSpecs() []FieldSpec {

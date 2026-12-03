@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"strconv"
@@ -26,7 +27,7 @@ func TestPrepareRetainsEntryInitAndCallClosure(t *testing.T) {
 	unreachable := ir.NewArtifact("example/unreachable", "unreachable")
 	unreachable.TypeTable = *types.NewTable()
 	artifacts := map[string]ir.Artifact{"example/main": artifact, "example/unreachable": unreachable}
-	image, err := linkExecutionImage(linkRequest{
+	image, err := linkExecutionImage(linkTestRequest{
 		CompilerID: "compiler", ContractID: ir.ExecutionContract, Root: "example/main",
 		Entries:   []entrySelection{{Name: ir.DefaultEntryName, ModulePath: "example/main", Function: "main"}},
 		Artifacts: artifacts, Symbols: linkerSymbols(artifacts),
@@ -62,8 +63,7 @@ func TestReachabilityRejectsMissingInstructionDescriptor(t *testing.T) {
 	}
 	_, err := retainReachableCode(context.Background(),
 		map[string]ir.Artifact{"example/main": artifact},
-		[]ir.Entry{{Name: "default", ModulePath: "example/main", FunctionID: "fn.main"}},
-	)
+		[]ir.Entry{{Name: "default", ModulePath: "example/main", FunctionID: "fn.main"}})
 	if err == nil || !strings.Contains(err.Error(), "descriptor") {
 		t.Fatalf("reachability error = %v, want missing call descriptor", err)
 	}
@@ -109,7 +109,7 @@ func TestLinkRejectsMissingDependencyMembersBeforePruning(t *testing.T) {
 				{ID: "fn.unused", Code: linkerTestCode(slotTypes, instructions, operands)},
 			}
 			artifacts := map[string]ir.Artifact{"example/main": root, "example/lib": dependency}
-			_, err := linkExecutionImage(linkRequest{CompilerID: "compiler", ContractID: ir.ExecutionContract, Root: "example/main", Entries: []entrySelection{{Name: ir.DefaultEntryName, ModulePath: "example/main", Function: "main"}}, Artifacts: artifacts, Symbols: linkerSymbols(artifacts)})
+			_, err := linkExecutionImage(linkTestRequest{CompilerID: "compiler", ContractID: ir.ExecutionContract, Root: "example/main", Entries: []entrySelection{{Name: ir.DefaultEntryName, ModulePath: "example/main", Function: "main"}}, Artifacts: artifacts, Symbols: linkerSymbols(artifacts)})
 			if err == nil || !strings.Contains(err.Error(), "Missing") {
 				t.Fatalf("link error: %v", err)
 			}
@@ -139,22 +139,33 @@ func TestPrepareDoesNotMutateInputArtifacts(t *testing.T) {
 		{ID: "fn.second", Code: linkerTestCode(nil, []ir.Instruction{{Op: ir.OpReturn, Payload: ir.ReturnPayload{}}}, []ir.RegisterFlow{{}})},
 	}
 	artifact.Exports = []ir.Export{{Name: "First", Kind: "function", ID: "fn.first"}, {Name: "Second", Kind: "function", ID: "fn.second"}}
+	for _, target := range []string{"first", "second"} {
+		artifact.Functions = append(artifact.Functions, ir.Function{ID: "fn." + target + "Entry", Code: linkerTestCode(nil, []ir.Instruction{
+			{Op: ir.OpCallDirect, Payload: ir.CallPayload{Function: "fn." + target}},
+			{Op: ir.OpReturn, Payload: ir.ReturnPayload{}},
+		}, []ir.RegisterFlow{{}, {}})})
+	}
+	before, err := ir.CanonicalJSON(&artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
 	artifacts := map[string]ir.Artifact{"example/main": artifact}
-	request := linkRequest{
+	request := linkTestRequest{
 		CompilerID: "compiler", ContractID: ir.ExecutionContract, Root: "example/main",
-		Entries:   []entrySelection{{Name: ir.DefaultEntryName, ModulePath: "example/main", Function: "first"}},
+		Entries:   []entrySelection{{Name: ir.DefaultEntryName, ModulePath: "example/main", Function: "firstEntry"}},
 		Artifacts: artifacts, Symbols: linkerSymbols(artifacts), Order: []string{"example/main"},
 	}
 	if _, err := linkExecutionImage(request); err != nil {
 		t.Fatal(err)
 	}
-	unchanged := artifacts["example/main"]
-	if len(unchanged.Functions) != 2 || unchanged.Functions[0].ID != "fn.first" || unchanged.Functions[1].ID != "fn.second" || len(unchanged.Exports) != 2 || len(unchanged.TypeTable.Nodes[0].Methods) != 2 {
-		t.Fatalf("Prepare mutated input artifact: %#v", unchanged)
-	}
-	request.Entries[0].Function = "second"
+	request.Entries[0].Function = "secondEntry"
 	if _, err := linkExecutionImage(request); err != nil {
 		t.Fatalf("second Prepare using the same artifact failed: %v", err)
+	}
+	unchanged := artifacts["example/main"]
+	after, err := ir.CanonicalJSON(&unchanged)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("Prepare changed caller-owned declarations, code or methods: %v", err)
 	}
 }
 
@@ -177,7 +188,7 @@ func TestPreparePrunesUnreachableDependencyFunctions(t *testing.T) {
 		{Name: "Used", Kind: "function", ID: "fn.used"},
 	}
 	artifacts := map[string]ir.Artifact{"example/main": main, "example/lib": lib}
-	image, err := linkExecutionImage(linkRequest{
+	image, err := linkExecutionImage(linkTestRequest{
 		CompilerID: "compiler", ContractID: ir.ExecutionContract, Root: "example/main",
 		Entries:   []entrySelection{{Name: ir.DefaultEntryName, ModulePath: "example/main", Function: "main"}},
 		Artifacts: artifacts, Symbols: linkerSymbols(artifacts),

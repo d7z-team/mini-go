@@ -1,4 +1,3 @@
-const textEncoder = new TextEncoder();
 const strictTextDecoder = new TextDecoder("utf-8", { fatal: true });
 
 export class JsonNumber {
@@ -24,39 +23,6 @@ export type JsonValue =
   | JsonValue[]
   | { [key: string]: JsonValue };
 
-interface Span {
-  start: number;
-  end: number;
-}
-
-export class JsonDocument {
-  constructor(
-    readonly value: JsonValue,
-    private readonly source: string,
-    private readonly artifactSpans: WeakMap<object, Span>,
-    private readonly image: object,
-    private readonly imageSpan: Span,
-    private readonly imageHashSpan: Span | undefined,
-  ) {}
-
-  bytes(value: object): Uint8Array {
-    const span = this.artifactSpans.get(value);
-    if (!span) fail("JSON value has no source span", "image");
-    return textEncoder.encode(this.source.slice(span.start, span.end));
-  }
-
-  replacingProperty(value: object, key: string, replacement: string): Uint8Array {
-    if (value !== this.image || key !== "hash" || !this.imageHashSpan)
-      fail(`JSON property ${key} has no source span`, `image.${key}`);
-    const property = this.imageHashSpan;
-    return textEncoder.encode(
-      this.source.slice(this.imageSpan.start, property.start) +
-        replacement +
-        this.source.slice(property.end, this.imageSpan.end),
-    );
-  }
-}
-
 export class VMError extends Error {
   constructor(
     message: string,
@@ -71,7 +37,7 @@ export function fail(message: string, path: string, code = "invalid_image"): nev
   throw new VMError(message, code, path);
 }
 
-export async function decodeJson(input: Uint8Array, maxBytes: number): Promise<JsonDocument> {
+export async function decodeJson(input: Uint8Array, maxBytes: number): Promise<JsonValue> {
   let bytes = input;
   if (input[0] === 0x1f && input[1] === 0x8b) {
     if (typeof DecompressionStream !== "function")
@@ -108,47 +74,52 @@ export async function decodeJson(input: Uint8Array, maxBytes: number): Promise<J
   return new StrictJsonParser(text!, Math.max(1, Math.ceil(maxBytes / 8))).parse();
 }
 
+export function parseJsonValue(bytes: Uint8Array): JsonValue {
+  let text: string;
+  try {
+    text = strictTextDecoder.decode(bytes);
+  } catch {
+    return fail("invalid constant UTF-8", "package");
+  }
+  return new StrictJsonParser(text, Math.max(1, bytes.length)).parseValue();
+}
+
 class StrictJsonParser {
   private offset = 0;
   private nodes = 0;
-  private readonly artifactSpans = new WeakMap<object, Span>();
-  private image!: object;
-  private imageSpan!: Span;
-  private imageHashSpan: Span | undefined;
 
   constructor(
     private readonly source: string,
     private readonly maxNodes: number,
   ) {}
 
-  parse(): JsonDocument {
-    const value = this.value(0, "$", true, Track.Image);
+  parse(): JsonValue {
+    const value = this.value(0, "$", JsonContext.Image);
     if (!value || typeof value !== "object" || Array.isArray(value) || value instanceof JsonNumber)
       this.error("execution image must be an object");
     this.space();
     if (this.offset !== this.source.length) this.error("trailing JSON input");
-    return new JsonDocument(
-      value,
-      this.source,
-      this.artifactSpans,
-      this.image,
-      this.imageSpan,
-      this.imageHashSpan,
-    );
+    return value;
   }
 
-  private value(depth: number, path: string, count: boolean, track = Track.None): JsonValue {
+  parseValue(): JsonValue {
+    const value = this.value(0, "$");
+    this.space();
+    if (this.offset !== this.source.length) this.error("trailing JSON input");
+    return value;
+  }
+
+  private value(depth: number, path: string, context = JsonContext.None): JsonValue {
     this.space();
     if (depth > 128) fail("JSON nesting exceeds limit", path, "load_limit");
-    if (count && ++this.nodes > this.maxNodes)
-      fail("JSON node count exceeds limit", path, "load_limit");
+    if (++this.nodes > this.maxNodes) fail("JSON node count exceeds limit", path, "load_limit");
     switch (this.source[this.offset]) {
       case "{":
-        return this.object(depth + 1, path, track);
+        return this.object(depth + 1, path, context);
       case "[":
         return this.array(depth + 1, path);
       case '"':
-        return this.string();
+        return this.string(context === JsonContext.PackagePayload ? path : undefined);
       case "t":
         return this.keyword("true", true);
       case "f":
@@ -160,8 +131,7 @@ class StrictJsonParser {
     }
   }
 
-  private object(depth: number, path: string, track: Track): { [key: string]: JsonValue } {
-    const start = this.offset;
+  private object(depth: number, path: string, context: JsonContext): { [key: string]: JsonValue } {
     this.offset++;
     const result: { [key: string]: JsonValue } = Object.create(null) as {
       [key: string]: JsonValue;
@@ -169,18 +139,8 @@ class StrictJsonParser {
     this.space();
     if (this.source[this.offset] === "}") {
       this.offset++;
-      if (track === Track.Image) {
-        this.image = result;
-        this.imageSpan = { start, end: this.offset };
-      } else if (track === Track.Artifact)
-        this.artifactSpans.set(result, { start, end: this.offset });
       return result;
     }
-    if (track === Track.Image) {
-      this.image = result;
-      this.imageSpan = { start, end: 0 };
-    }
-    if (track === Track.Artifact) this.artifactSpans.set(result, { start, end: 0 });
     for (;;) {
       if (this.source[this.offset] !== '"') this.error("expected object key");
       const key = this.string();
@@ -188,23 +148,19 @@ class StrictJsonParser {
       this.space();
       if (this.source[this.offset++] !== ":") this.error("expected ':'");
       this.space();
-      const valueStart = this.offset;
-      const childTrack =
-        track === Track.Image && key === "packages"
-          ? Track.Packages
-          : track === Track.Packages
-            ? Track.Archive
-            : track === Track.Archive && key === "artifact"
-              ? Track.Artifact
-              : Track.None;
-      result[key] = this.value(depth, path, true, childTrack);
-      if (track === Track.Image && key === "hash")
-        this.imageHashSpan = { start: valueStart, end: this.offset };
+      const childContext =
+        context === JsonContext.Image && key === "packages"
+          ? JsonContext.Packages
+          : context === JsonContext.Packages
+            ? JsonContext.Archive
+            : context === JsonContext.Archive && key === "artifact"
+              ? JsonContext.PackagePayload
+              : JsonContext.None;
+      const childPath = childContext === JsonContext.None ? path : `${path}.${key}`;
+      result[key] = this.value(depth, childPath, childContext);
       this.space();
       const delimiter = this.source[this.offset++];
       if (delimiter === "}") {
-        if (track === Track.Image) this.imageSpan.end = this.offset;
-        else if (track === Track.Artifact) this.artifactSpans.get(result)!.end = this.offset;
         return result;
       }
       if (delimiter !== ",") this.error("expected ',' or '}'");
@@ -221,7 +177,7 @@ class StrictJsonParser {
       return result;
     }
     for (;;) {
-      result.push(this.value(depth, path, true));
+      result.push(this.value(depth, path));
       this.space();
       const delimiter = this.source[this.offset++];
       if (delimiter === "]") {
@@ -232,13 +188,15 @@ class StrictJsonParser {
     }
   }
 
-  private string(): string {
+  private string(packagePath?: string): string {
     const start = this.offset++;
     let escaped = false;
     for (;;) {
       const code = this.source.charCodeAt(this.offset++);
       if (code === 0x22) break;
       if (code === 0x5c) {
+        if (packagePath !== undefined)
+          fail("package JSON string requires canonical base64", packagePath);
         escaped = true;
         const escapeCode = this.source.charCodeAt(this.offset++);
         if (escapeCode === 0x75) {
@@ -295,12 +253,12 @@ class StrictJsonParser {
   }
 }
 
-const enum Track {
+const enum JsonContext {
   None,
   Image,
   Packages,
   Archive,
-  Artifact,
+  PackagePayload,
 }
 
 export function object(value: JsonValue, path: string): Record<string, JsonValue> {

@@ -50,46 +50,63 @@ func TestCompileStoresPreserveNestedSnapshotOwnership(t *testing.T) {
 					case "disk":
 						store = cache.New(cache.NewDiskBackend(t.TempDir()))
 					}
-					artifact := ir.CloneArtifact(compiled.Artifacts["sample"])
-					sealed, err := cache.SealArtifact(artifact)
+					artifact := compiled.Packages["sample"].Code().Copy()
+					sealed, err := ir.FreezePackage(artifact)
 					if err != nil {
 						t.Fatal(err)
 					}
 					action := cache.NewCompileAction(ir.CompilerIdentity, compiled.Target, "sample", "sample", nil, nil)
-					manifest, err := store.StoreCompile(action, sealed, compiled.PackageSymbols["sample"], compiled.ExportData["sample"])
+					mutableSymbols, mutableExports := compiled.Packages["sample"].CopySymbols(), compiled.Packages["sample"].CopyExports()
+					entry, err := cache.NewCompiledPackage(sealed, mutableSymbols, mutableExports)
+					if err != nil {
+						t.Fatal(err)
+					}
+					manifest, err := store.StoreCompile(action.Prepare(), entry)
 					if err != nil {
 						t.Fatal(err)
 					}
 					mutable := artifact
 					if boundary == "copy" {
 						mutable = sealed.Copy()
+						mutableSymbols, mutableExports = entry.CopySymbols(), entry.CopyExports()
 					}
 					if boundary == "lookup" {
-						lookup, err := store.LookupCompile(action)
+						lookup, err := store.LookupCompile(action.Prepare())
 						if err != nil || !lookup.Hit {
 							t.Fatalf("lookup: %v %+v", err, lookup)
 						}
-						mutable = lookup.Artifact
+						mutable = lookup.Package.Code().Copy()
+						mutableSymbols, mutableExports = lookup.Package.CopySymbols(), lookup.Package.CopyExports()
 					}
 					mutate(&mutable)
-					lookup, err := store.LookupCompile(action)
+					mutableSymbols.Functions[0].Name = "changed"
+					mutableExports.TypeTable.Nodes[0].ID = "changed"
+					if len(mutableExports.InlineBodies) != 0 {
+						mutableExports.InlineBodies[0] ^= 255
+					}
+					lookup, err := store.LookupCompile(action.Prepare())
 					if err != nil || !lookup.Hit {
 						t.Fatalf("lookup after mutation: %v %+v", err, lookup)
 					}
-					hash, err := ir.Hash(&lookup.Artifact)
-					if err != nil || hash != sealed.Hash() || manifest.ArtifactHash != hash || lookup.ArtifactHash != hash {
+					fresh := lookup.Package.Code().Copy()
+					hash, err := ir.Hash(&fresh)
+					if err != nil || hash != sealed.Hash() || manifest.ArtifactHash != hash || lookup.Package.Hash() != hash {
 						t.Fatalf("snapshot identity changed: %s %s %v", hash, sealed.Hash(), err)
 					}
-					gotSymbols, err := ir.HashPackageSymbols(lookup.Symbols)
+					gotSymbols, err := ir.HashPackageSymbols(lookup.Package.CopySymbols())
 					if err != nil {
 						t.Fatal(err)
 					}
-					wantSymbols, err := ir.HashPackageSymbols(compiled.PackageSymbols["sample"])
+					wantSymbols, err := ir.HashPackageSymbols(compiled.Packages["sample"].CopySymbols())
 					if err != nil {
 						t.Fatal(err)
 					}
-					if gotSymbols != wantSymbols || lookup.ExportHash != compiled.ExportHashes["sample"] {
-						t.Fatalf("cached metadata changed: symbols=%s want=%s export=%s want=%s", gotSymbols, wantSymbols, lookup.ExportHash, compiled.ExportHashes["sample"])
+					if gotSymbols != wantSymbols || lookup.Package.ExportHash() != compiled.ExportHashes["sample"] {
+						t.Fatalf("cached metadata changed: symbols=%s want=%s export=%s want=%s", gotSymbols, wantSymbols, lookup.Package.ExportHash(), compiled.ExportHashes["sample"])
+					}
+					exports := lookup.Package.CopyExports()
+					if err := exports.Validate(); err != nil {
+						t.Fatalf("exports changed through a mutable copy: %v", err)
 					}
 				})
 			}

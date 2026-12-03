@@ -12,7 +12,7 @@ import (
 
 const (
 	GraphFormat  = "mini-go-workspace-graph"
-	GraphVersion = 3
+	GraphVersion = 4
 )
 
 type Package struct {
@@ -82,23 +82,23 @@ func ParsePackageWithLimits(pkg SourcePackage, limits Limits) (Package, []source
 // ParseOwnedPackageWithLimits binds source resources before finalizing a tree
 // that has never been exposed to mutable callers.
 func ParseOwnedPackageWithLimits(pkg SourcePackage, limits Limits) (OwnedPackage, []source.Diagnostic, error) {
-	limits = normalizeLimits(limits)
-	pkg, err := normalizePackage(pkg)
+	snapshot, err := FreezeSourcePackage(pkg)
 	if err != nil {
 		return OwnedPackage{}, nil, err
 	}
-	for i := range pkg.Files {
-		if pkg.Files[i].Hash == "" {
-			pkg.Files[i].Hash = source.HashText(pkg.Files[i].Text)
-		}
-	}
+	return parseSourceSnapshot(snapshot, limits)
+}
+
+func parseSourceSnapshot(snapshot SourceSnapshot, limits Limits) (OwnedPackage, []source.Diagnostic, error) {
+	limits = normalizeLimits(limits)
+	pkg := snapshot.data.source
 	builder := parser.NewPackageBuilder(pkg.ModulePath, pkg.Files, limits.parserLimits())
 	embedDiagnostics := resolveEmbeds(builder, pkg.Resources)
 	syntax, imports, diagnostics := builder.Finalize()
 	collector := source.NewDiagnosticCollector(limits.MaxDiagnostics)
 	collector.AddAll(diagnostics...)
 	collector.AddAll(embedDiagnostics...)
-	return OwnedPackage{Source: pkg, Syntax: syntax, Imports: imports, Hash: packageContentHash(pkg)}, source.NormalizeDiagnostics(collector.Diagnostics()), nil
+	return OwnedPackage{Source: snapshot.Copy(), Syntax: syntax, Imports: imports, Hash: snapshot.data.contentHash}, source.NormalizeDiagnostics(collector.Diagnostics()), nil
 }
 
 func packageContentHash(pkg SourcePackage) string {
@@ -107,6 +107,7 @@ func packageContentHash(pkg SourcePackage) string {
 	for _, resource := range pkg.Resources {
 		hasher.Write([]byte{0})
 		hasher.Write([]byte(resource.Path))
+		hasher.Write([]byte{0})
 		hasher.Write([]byte{0})
 		hasher.Write([]byte(resource.Hash))
 	}

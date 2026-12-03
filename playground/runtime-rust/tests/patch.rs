@@ -1,7 +1,7 @@
 mod support;
 
 use mini_go::{
-    contract::{canonical_hash, canonical_json},
+    contract::canonical_json,
     contract_generated as wire,
     instance::{ExecutionLimits, Instance, PollStatus},
     loader::LoadLimits,
@@ -361,15 +361,16 @@ fn program_with_extra_module(root: Arc<Program>, extra_globals: usize) -> Arc<Pr
         "functions":[{"id":"fn.Main","code":support::micro_code(json!([]), &[("return", json!({}), json!({}))])}]
     }))).unwrap();
     let mut archive = extra.packages.unwrap().remove("test").unwrap();
-    let mut artifact: wire::Artifact =
-        serde_json::from_str(archive.artifact.as_ref().unwrap().get()).unwrap();
+    let text: String = serde_json::from_str(archive.artifact.as_ref().unwrap().get()).unwrap();
+    let mut artifact = mini_go::contract::binary::decode_package(&text).unwrap();
     artifact.module.path = "extra".into();
-    archive.artifact_hash = canonical_hash(&artifact).unwrap();
+    let payload = mini_go::contract::binary::encode_package(&artifact).unwrap();
+    archive.artifact_hash = {
+        use sha2::{Digest, Sha256};
+        format!("{:x}", Sha256::digest(&payload))
+    };
     archive.artifact = Some(
-        serde_json::value::RawValue::from_string(
-            String::from_utf8(canonical_json(&artifact).unwrap()).unwrap(),
-        )
-        .unwrap(),
+        serde_json::value::RawValue::from_string(String::from_utf8(payload).unwrap()).unwrap(),
     );
     image
         .packages
@@ -377,7 +378,7 @@ fn program_with_extra_module(root: Arc<Program>, extra_globals: usize) -> Arc<Pr
         .unwrap()
         .insert("extra".into(), archive);
     image.hash.clear();
-    image.hash = canonical_hash(&image).unwrap();
+    image.hash = mini_go::contract::execution_image_hash(&image);
     Arc::new(Program::load(&canonical_json(&image).unwrap(), LoadLimits::default()).unwrap())
 }
 
@@ -608,8 +609,9 @@ fn function_reordering_preserves_active_revisions_and_other_instances() {
         .values()
         .next()
         .unwrap();
-    let mut artifact: serde_json::Value =
-        serde_json::from_str(package.artifact.as_ref().unwrap().get()).unwrap();
+    let text: String = serde_json::from_str(package.artifact.as_ref().unwrap().get()).unwrap();
+    let mut artifact =
+        serde_json::to_value(mini_go::contract::binary::decode_package(&text).unwrap()).unwrap();
     artifact["functions"].as_array_mut().unwrap().reverse();
     let reordered =
         Arc::new(Program::load(&support::image(artifact), LoadLimits::default()).unwrap());

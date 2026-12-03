@@ -113,15 +113,15 @@ func prepareBuiltResult(request Request, built Result, mode string, manifest []c
 		return result, nil
 	}
 	rootPackage := ""
-	if root, ok := built.Artifact(request.Root); ok {
-		rootPackage = root.Module.Package
+	if root, ok := built.Packages[request.Root]; ok {
+		rootPackage = root.Code().Module().Package
 	}
 	entries, diagnostic := prepareEntries(request, rootPackage)
 	if diagnostic != nil {
 		result.Checked.Diagnostics = append(result.Checked.Diagnostics, *diagnostic)
 		return result, nil
 	}
-	modules, err := retainReachableModules(request.Context, built.Artifacts, request.Root)
+	modules, err := retainReachableModules(request.Context, built.Packages, request.Root)
 	if err != nil {
 		return PrepareResult{}, err
 	}
@@ -130,7 +130,7 @@ func prepareBuiltResult(request Request, built Result, mode string, manifest []c
 		if _, retained := modules[modulePath]; !retained {
 			continue
 		}
-		hash := built.PackageActionHashes[modulePath]
+		hash := built.Packages[modulePath].Hash()
 		if hash == "" {
 			return PrepareResult{}, fmt.Errorf("package %q has no action artifact hash", modulePath)
 		}
@@ -200,12 +200,11 @@ func prepareBuiltResult(request Request, built Result, mode string, manifest []c
 		}()
 	}
 	image, symbols, err := linkProgram(linkRequest{
-		validatedBodies: true,
-		Context:         request.Context,
-		CompilerID:      Identity(), ContractID: ir.ExecutionContract,
+		Context:    request.Context,
+		CompilerID: Identity(), ContractID: ir.ExecutionContract,
 		Target: built.Target,
 		Root:   request.Root, Entries: entries,
-		Artifacts: built.Artifacts, Symbols: built.PackageSymbols, Order: built.Order,
+		Packages: built.Packages, Order: built.Order,
 		HostCapabilities: request.HostCapabilities,
 		Optimization:     request.Optimization, IncludeSymbols: request.Symbols,
 	})
@@ -287,7 +286,7 @@ func loadPreparedSymbols(request Request, built Result, image ir.ExecutionImage,
 		symbols := cached.Symbols
 		return &symbols, nil
 	}
-	symbols, err := linkProgramSymbols(request.Context, image, nil, built.PackageSymbols, request.Optimization)
+	symbols, err := linkProgramSymbols(request.Context, image, nil, built.Packages, request.Optimization)
 	if err != nil {
 		return nil, err
 	}

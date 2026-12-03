@@ -65,6 +65,61 @@ func TestCompileCacheSeparatesOptimizationLevels(t *testing.T) {
 	}
 }
 
+func TestCompileCacheTracksReferencedInlineBodies(t *testing.T) {
+	const declarations = "func Used(x int) int { return helper(x) }\nfunc helper(x int) int { return x + 1 }\nfunc Other(x int) int { return x + 2 }\n"
+	cases := []struct {
+		name, before, after string
+		reuse               bool
+	}{
+		{"unreferenced", declarations, strings.Replace(declarations, "x + 2", "x + 3", 1), true},
+		{"referenced closure", declarations, strings.Replace(declarations, "x + 1", "x + 4", 1), false},
+		{"body becomes available", strings.Replace(declarations, "return x + 1", "for i := 0; i < x; i++ {} ; return x + 1", 1), declarations, false},
+		{"body becomes unavailable", declarations, strings.Replace(declarations, "return x + 1", "for i := 0; i < x; i++ {} ; return x + 1", 1), false},
+	}
+	for _, kind := range []string{"transient", "memory", "disk"} {
+		for _, tc := range cases {
+			t.Run(kind+"/"+tc.name, func(t *testing.T) {
+				var store cache.Cache
+				switch kind {
+				case "transient":
+					local := cache.NewTransient(cache.TransientConfig{})
+					t.Cleanup(local.Close)
+					store = local
+				case "memory":
+					store = cache.New(cache.NewMemoryBackend())
+				case "disk":
+					store = cache.New(cache.NewDiskBackend(t.TempDir()))
+				}
+				build := func(body string, cached cache.Cache, events *[]cache.Event) compiler.Result {
+					sources, err := workspace.NewMemorySourceSet(cachedWorkspacePackages("return lib.Used(40)", body))
+					if err != nil {
+						t.Fatal(err)
+					}
+					result, err := compiler.Compile(compiler.Request{Root: "example/main", Sources: sources, Cache: cached, Optimization: compiler.OptimizationFull, TraceCache: func(event cache.Event) {
+						if events != nil {
+							*events = append(*events, event)
+						}
+					}})
+					if err != nil || !result.OK() {
+						t.Fatalf("compile: %v %v", err, result.Diagnostics)
+					}
+					return result
+				}
+				build(tc.before, store, nil)
+				var events []cache.Event
+				warm := build(tc.after, store, &events)
+				cold := build(tc.after, nil, nil)
+				if warm.ArtifactHashes["example/main"] != cold.ArtifactHashes["example/main"] {
+					t.Fatal("cached code differs from a fresh compilation")
+				}
+				if hasCacheEvent(events, "hit", "example/main") != tc.reuse {
+					t.Fatalf("unexpected caller invalidation: reuse=%v events=%v", tc.reuse, events)
+				}
+			})
+		}
+	}
+}
+
 func TestCompileCacheIsolatesBuildTagsAndHashesExcludedCandidates(t *testing.T) {
 	packages := func(excludedBody string) []workspace.SourcePackage {
 		return []workspace.SourcePackage{{ModulePath: "example/main", Files: []source.File{
@@ -108,7 +163,7 @@ func TestCompileCacheHitsRepeatedBuild(t *testing.T) {
 	if err != nil || !first.OK() {
 		t.Fatalf("first build failed: %v %#v", err, first.Diagnostics)
 	}
-	firstHash := artifactHash(t, first.Artifacts["example/main"])
+	firstHash := artifactHash(t, first.Packages["example/main"].Code().Copy())
 	var events []cache.Event
 	second, err := compileWorkspace(packages, testWorkspaceOptions{Cache: backend, CacheHash: true, TraceCache: func(event cache.Event) { events = append(events, event) }})
 	if err != nil || !second.OK() {
@@ -132,7 +187,7 @@ func TestCompileCacheHitsRepeatedBuild(t *testing.T) {
 	if action.Compiler != compiler.Identity() || action.IntrinsicSchema != ir.IntrinsicSchema {
 		t.Fatalf("incomplete cache identity: %#v", action)
 	}
-	if got := artifactHash(t, second.Artifacts["example/main"]); got != firstHash {
+	if got := artifactHash(t, second.Packages["example/main"].Code().Copy()); got != firstHash {
 		t.Fatalf("cached build changed artifact hash: %s != %s", got, firstHash)
 	}
 }
@@ -224,13 +279,13 @@ const Value = complex(Third, -Third)
 	}
 }
 
-func TestCompileCacheRebindsNonInlineableDependencyChange(t *testing.T) {
+func TestCompileCacheSharesImporterCodeAcrossDependencyImplementations(t *testing.T) {
 	backend := cache.NewMemoryBackend()
 	first, err := compileWorkspace(cachedWorkspacePackages("return lib.Value()\n", "func Value() int { value := 41; for i := 0; i < 1; i++ { value += i }; return value }\n"), testWorkspaceOptions{Cache: backend})
 	if err != nil || !first.OK() {
 		t.Fatalf("first build failed: %v %#v", err, first.Diagnostics)
 	}
-	firstDependencyHash := artifactHash(t, first.Artifacts["example/lib"])
+	firstDependencyHash := artifactHash(t, first.Packages["example/lib"].Code().Copy())
 	var events []cache.Event
 	second, err := compileWorkspace(cachedWorkspacePackages("return lib.Value()\n", "func Value() int { value := 42; for i := 0; i < 1; i++ { value += i }; return value }\n"), testWorkspaceOptions{
 		Cache: backend, TraceCache: func(event cache.Event) { events = append(events, event) },
@@ -244,13 +299,12 @@ func TestCompileCacheRebindsNonInlineableDependencyChange(t *testing.T) {
 	if second.Stats.PackagesParsed != 1 || second.Stats.PackagesAnalyzed != 1 || second.Stats.PackagesLowered != 1 || second.Stats.PackagesCompiled != 1 || second.Stats.PackageCacheHits != 1 || second.Stats.PackageCacheMisses != 1 {
 		t.Fatalf("implementation-only edit rebuilt the wrong packages: %#v", second.Stats)
 	}
-	dependencyHash := artifactHash(t, second.Artifacts["example/lib"])
+	dependencyHash := artifactHash(t, second.Packages["example/lib"].Code().Copy())
 	if dependencyHash == firstDependencyHash {
 		t.Fatal("dependency implementation edit did not change artifact")
 	}
-	main := second.Artifacts["example/main"]
-	if len(main.Requirements) != 1 || main.Requirements[0].Hash != dependencyHash {
-		t.Fatalf("cached importer was not rebound: %#v", main.Requirements)
+	if got := artifactHash(t, second.Packages["example/main"].Code().Copy()); got != artifactHash(t, first.Packages["example/main"].Code().Copy()) {
+		t.Fatal("implementation-only dependency edit changed importer code identity")
 	}
 }
 
@@ -337,18 +391,8 @@ func TestCompileCacheVerifyDetectsWrongHit(t *testing.T) {
 	if err != nil || !wrong.OK() {
 		t.Fatalf("wrong build failed: %v %#v", err, wrong.Diagnostics)
 	}
-	wrongArtifact := wrong.Artifacts["example/main"]
-	wrongSymbols := wrong.PackageSymbols["example/main"]
-	wrongData, err := cache.FromArtifact(wrongArtifact)
-	if err != nil {
-		t.Fatal(err)
-	}
 	store := cache.New(backend)
-	sealed, err := cache.SealArtifact(wrongArtifact)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.StoreCompile(action, sealed, wrongSymbols, wrongData); err != nil {
+	if _, err := store.StoreCompile(action.Prepare(), wrong.Packages["example/main"]); err != nil {
 		t.Fatal(err)
 	}
 	_, err = compileWorkspace([]workspace.SourcePackage{pkg}, testWorkspaceOptions{Cache: backend, CacheVerify: true})

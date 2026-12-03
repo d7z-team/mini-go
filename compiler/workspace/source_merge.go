@@ -50,3 +50,11 @@ func (s *mergedSourceSet) Package(modulePath string) (SourcePackage, bool, error
 	}
 	return s.sets[owner].Package(modulePath)
 }
+
+func (s *mergedSourceSet) PackageSnapshot(modulePath string) (SourceSnapshot, bool, error) {
+	owner, found := s.owner[strings.TrimSpace(modulePath)]
+	if !found {
+		return SourceSnapshot{}, false, nil
+	}
+	return loadSourceSnapshot(s.sets[owner], modulePath)
+}

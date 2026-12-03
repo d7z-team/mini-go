@@ -92,7 +92,6 @@ type Export struct {
 type Requirement struct {
 	Kind       string
 	ModulePath string
-	Hash       string
 	Exports    []string
 }
 

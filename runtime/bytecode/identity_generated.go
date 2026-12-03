@@ -38,7 +38,6 @@ func EncodeIdentityRequirement(w *identity.Writer, value Requirement) {
 	}
 	w.String(string(value.Kind))
 	w.String(string(value.ModulePath))
-	w.String(string(value.Hash))
 	w.Uint(uint64(len(value.Exports)))
 	for i0 := range value.Exports {
 		w.String(string(value.Exports[i0]))

@@ -6,13 +6,22 @@ import (
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
-func mustSealArtifact(t testing.TB, artifact ir.Artifact) CompiledArtifact {
+func mustFreezePackage(t testing.TB, artifact ir.Artifact) ir.Package {
 	t.Helper()
-	sealed, err := SealArtifact(artifact)
+	sealed, err := ir.FreezePackage(artifact)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return sealed
+}
+
+func mustCompiledPackage(t testing.TB, artifact ir.Artifact) CompiledPackage {
+	t.Helper()
+	compiled, err := NewCompiledPackage(mustFreezePackage(t, artifact), mustPackageSymbols(t, artifact), mustPackageData(t, artifact))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return compiled
 }
 
 func testCacheAction(modulePath, packageName string, sources []SourceFile, dependencies []Dependency) Action {

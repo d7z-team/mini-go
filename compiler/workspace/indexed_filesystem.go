@@ -27,9 +27,9 @@ type IndexedSourceSet struct {
 }
 
 type indexedPackage struct {
-	once   sync.Once
-	source SourcePackage
-	err    error
+	once     sync.Once
+	snapshot SourceSnapshot
+	err      error
 }
 
 // DiscoverIndexedPackageTree maps directories to bare import paths while
@@ -106,17 +106,28 @@ func (s *IndexedSourceSet) PackagePaths() ([]string, error) {
 }
 
 func (s *IndexedSourceSet) Package(modulePath string) (SourcePackage, bool, error) {
+	snapshot, found, err := s.PackageSnapshot(modulePath)
+	return snapshot.Copy(), found, err
+}
+
+func (s *IndexedSourceSet) PackageSnapshot(modulePath string) (SourceSnapshot, bool, error) {
 	if s == nil {
-		return SourcePackage{}, false, errors.New("nil indexed source set")
+		return SourceSnapshot{}, false, errors.New("nil indexed source set")
 	}
 	modulePath = strings.TrimSpace(modulePath)
 	directory, exists := s.directories[modulePath]
 	if !exists {
-		return SourcePackage{}, false, nil
+		return SourceSnapshot{}, false, nil
 	}
 	cached := s.packages[modulePath]
-	cached.once.Do(func() { cached.source, cached.err = s.loadPackage(modulePath, directory) })
-	return clonePackage(cached.source), true, cached.err
+	cached.once.Do(func() {
+		pkg, err := s.loadPackage(modulePath, directory)
+		cached.err = err
+		if err == nil {
+			cached.snapshot = ownSourceSnapshot(pkg)
+		}
+	})
+	return cached.snapshot, true, cached.err
 }
 
 func (s *IndexedSourceSet) loadPackage(modulePath, directory string) (SourcePackage, error) {

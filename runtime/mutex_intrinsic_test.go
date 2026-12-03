@@ -78,7 +78,7 @@ func TestMutexGrantCancellationAndDelivery(t *testing.T) {
 	if resource.grant != waits[2].waiter {
 		t.Fatal("canceled grant was not handed to next waiter")
 	}
-	frame := &executionFrame{frame: &frame{}}
+	frame := &executionFrame{frame: &frame{function: &loadedFunction{}}}
 	task := &executionTask{frames: []*executionFrame{frame}}
 	machine := &executionMachine{vm: ctx.vm}
 	ready, err := machine.resumeBlocked(task, &blockedOperation{kind: "mutex", mutex: waits[2]})

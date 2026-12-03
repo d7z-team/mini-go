@@ -43,6 +43,10 @@ func decodeSection(raw []byte) (sectionReader, uint32, error) {
 	if err != nil {
 		return sectionReader{}, 0, err
 	}
+	return openSection(data)
+}
+
+func openSection(data []byte) (sectionReader, uint32, error) {
 	if len(data) == 0 || data[0] != 1 {
 		return sectionReader{}, 0, errors.New("invalid binary section version")
 	}
@@ -84,13 +88,17 @@ func (r *sectionReader) finish() error {
 }
 
 func (section InstructionSection) MarshalJSON() ([]byte, error) {
+	return encodeSection(section.encodeBinary())
+}
+
+func (section InstructionSection) encodeBinary() []byte {
 	data := binary.AppendUvarint([]byte{1}, uint64(len(section)))
 	for _, inst := range section {
 		for _, word := range [...]uint32{uint32(inst.Op) | uint32(inst.Mode)<<16, inst.Descriptor, inst.Operands, inst.LogicalCost()} {
 			data = binary.AppendUvarint(data, uint64(word))
 		}
 	}
-	return encodeSection(data)
+	return data
 }
 
 func (section *InstructionSection) UnmarshalJSON(raw []byte) error {
@@ -98,6 +106,18 @@ func (section *InstructionSection) UnmarshalJSON(raw []byte) error {
 	if err != nil {
 		return err
 	}
+	return section.readBinary(r, count)
+}
+
+func (section *InstructionSection) decodeBinary(data []byte) error {
+	r, count, err := openSection(data)
+	if err != nil {
+		return err
+	}
+	return section.readBinary(r, count)
+}
+
+func (section *InstructionSection) readBinary(r sectionReader, count uint32) error {
 	decoded := make(InstructionSection, count)
 	for i := range decoded {
 		word := r.word()
@@ -114,13 +134,17 @@ func (section *InstructionSection) UnmarshalJSON(raw []byte) error {
 }
 
 func (section BlockSection) MarshalJSON() ([]byte, error) {
+	return encodeSection(section.encodeBinary())
+}
+
+func (section BlockSection) encodeBinary() []byte {
 	data := binary.AppendUvarint([]byte{1}, uint64(len(section)))
 	for _, block := range section {
 		for _, word := range [...]uint32{block.First, block.Count, block.Fallthrough, block.Cost} {
 			data = binary.AppendUvarint(data, uint64(word))
 		}
 	}
-	return encodeSection(data)
+	return data
 }
 
 func (section *BlockSection) UnmarshalJSON(raw []byte) error {
@@ -128,6 +152,18 @@ func (section *BlockSection) UnmarshalJSON(raw []byte) error {
 	if err != nil {
 		return err
 	}
+	return section.readBinary(r, count)
+}
+
+func (section *BlockSection) decodeBinary(data []byte) error {
+	r, count, err := openSection(data)
+	if err != nil {
+		return err
+	}
+	return section.readBinary(r, count)
+}
+
+func (section *BlockSection) readBinary(r sectionReader, count uint32) error {
 	decoded := make(BlockSection, count)
 	for i := range decoded {
 		decoded[i] = BasicBlock{First: r.word(), Count: r.word(), Fallthrough: r.word(), Cost: r.word()}
@@ -140,6 +176,10 @@ func (section *BlockSection) UnmarshalJSON(raw []byte) error {
 }
 
 func (section OperandSection) MarshalJSON() ([]byte, error) {
+	return encodeSection(section.encodeBinary())
+}
+
+func (section OperandSection) encodeBinary() []byte {
 	data := binary.AppendUvarint([]byte{1}, uint64(len(section)))
 	for _, flow := range section {
 		data = binary.AppendUvarint(data, uint64(len(flow.Inputs)))
@@ -154,7 +194,7 @@ func (section OperandSection) MarshalJSON() ([]byte, error) {
 			}
 		}
 	}
-	return encodeSection(data)
+	return data
 }
 
 func (section *OperandSection) UnmarshalJSON(raw []byte) error {
@@ -162,6 +202,18 @@ func (section *OperandSection) UnmarshalJSON(raw []byte) error {
 	if err != nil {
 		return err
 	}
+	return section.readBinary(r, count)
+}
+
+func (section *OperandSection) decodeBinary(data []byte) error {
+	r, count, err := openSection(data)
+	if err != nil {
+		return err
+	}
+	return section.readBinary(r, count)
+}
+
+func (section *OperandSection) readBinary(r sectionReader, count uint32) error {
 	decoded := make(OperandSection, count)
 	for i := range decoded {
 		flow := &decoded[i]

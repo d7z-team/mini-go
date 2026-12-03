@@ -2,7 +2,7 @@ mod support;
 
 use mini_go::{
     InstanceOptions,
-    contract::{canonical_hash, canonical_json},
+    contract::canonical_json,
     contract_generated as wire,
     error::RuntimeError,
     execution::{Execution, ExecutionState, SharedInstance},
@@ -91,7 +91,7 @@ fn program() -> Arc<Program> {
         );
     }
     image.hash.clear();
-    image.hash = canonical_hash(&image).unwrap();
+    image.hash = mini_go::contract::execution_image_hash(&image);
     Arc::new(Program::load(&canonical_json(&image).unwrap(), LoadLimits::default()).unwrap())
 }
 

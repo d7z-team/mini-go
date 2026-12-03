@@ -59,7 +59,7 @@ func TestLoopInvariantDivisionRequiresNonzeroRange(t *testing.T) {
 			{Kind: hir.StmtStoreLocal, Local: "result", Expr: division},
 			{Kind: hir.StmtJump, Label: "loop"},
 		}}
-		reuseFunctionValues(&function, &types.TypeTable{})
+		(&functionFacts{function: &function}).reuseFunctionValues(&types.TypeTable{})
 		if divisor.Kind == hir.ExprBinary {
 			if got := function.Body[1]; got.Kind != hir.StmtStoreLocal || got.Expr.Kind != hir.ExprBinary || got.Expr.Operator != "/" {
 				t.Fatalf("nontrapping invariant = %+v", function.Body)

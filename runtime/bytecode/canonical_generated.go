@@ -2485,7 +2485,7 @@ func (w *canonicalBuffer) encodePackageArchive(v *PackageArchive) {
 	if v.hasCanonicalProof() {
 		w.data = append(w.data, v.Artifact...)
 	} else {
-		w.raw(v.Artifact)
+		w.rawExact(v.Artifact)
 	}
 	if comma {
 		w.data = append(w.data, ',')
@@ -2761,14 +2761,6 @@ func (w *canonicalBuffer) encodeRequirement(v *Requirement) {
 	comma = true
 	w.data = append(w.data, "\"module_path\":"...)
 	w.string(string(v.ModulePath))
-	if len(v.Hash) != 0 {
-		if comma {
-			w.data = append(w.data, ',')
-		}
-		comma = true
-		w.data = append(w.data, "\"hash\":"...)
-		w.string(string(v.Hash))
-	}
 	if len(v.Exports) != 0 {
 		if comma {
 			w.data = append(w.data, ',')

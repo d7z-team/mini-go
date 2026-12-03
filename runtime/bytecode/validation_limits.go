@@ -20,59 +20,88 @@ func DefaultValidationLimits() ValidationLimits {
 	return defaultValidationLimits
 }
 
-func validateArtifactLimits(a *Artifact, limits ValidationLimits) error {
-	if err := validateCountLimit("types", len(a.TypeTable.Nodes), limits.MaxTypes); err != nil {
-		return err
+type artifactCounts struct {
+	types, constants, globals, functions, exports, requirements int
+	instructions, payloadBytes, constantBytes                   int
+	locals, upvalues, slots                                     []int
+	constantsBytes                                              []int
+}
+
+func measureArtifact(a *Artifact, limits ValidationLimits) (artifactCounts, error) {
+	counts := artifactCounts{types: len(a.TypeTable.Nodes), constants: len(a.Constants), globals: len(a.Globals), functions: len(a.Functions), exports: len(a.Exports), requirements: len(a.Requirements)}
+	if err := counts.checkTables(limits); err != nil {
+		return artifactCounts{}, err
 	}
-	if err := validateCountLimit("constants", len(a.Constants), limits.MaxConstants); err != nil {
-		return err
-	}
-	if err := validateCountLimit("globals", len(a.Globals), limits.MaxGlobals); err != nil {
-		return err
-	}
-	if err := validateCountLimit("functions", len(a.Functions), limits.MaxFunctions); err != nil {
-		return err
-	}
-	if err := validateCountLimit("exports", len(a.Exports), limits.MaxExports); err != nil {
-		return err
-	}
-	if err := validateCountLimit("requirements", len(a.Requirements), limits.MaxRequirements); err != nil {
-		return err
-	}
-	totalInstructions := 0
-	totalPayloadBytes := 0
+	counts.locals, counts.upvalues, counts.slots = make([]int, len(a.Functions)), make([]int, len(a.Functions)), make([]int, len(a.Functions))
+	counts.constantsBytes = make([]int, len(a.Constants))
 	for i, fn := range a.Functions {
-		if limits.MaxLocalsPerFunction > 0 && len(fn.Locals) > limits.MaxLocalsPerFunction {
-			return validateCountLimit(fmt.Sprintf("functions[%d].locals", i), len(fn.Locals), limits.MaxLocalsPerFunction)
-		}
-		if limits.MaxUpvaluesPerFunction > 0 && len(fn.Upvalues) > limits.MaxUpvaluesPerFunction {
-			return validateCountLimit(fmt.Sprintf("functions[%d].upvalues", i), len(fn.Upvalues), limits.MaxUpvaluesPerFunction)
-		}
-		if fn.Code != nil {
-			totalInstructions += len(fn.Code.Instructions)
-			totalPayloadBytes += fn.Code.Descriptors.Bytes() + len(fn.Code.Instructions)*12 + len(fn.Code.Types)*32
-			if limits.MaxLocalsPerFunction > 0 && len(fn.Code.Types) > limits.MaxLocalsPerFunction {
-				return validateCountLimit(fmt.Sprintf("functions[%d].code.types", i), len(fn.Code.Types), limits.MaxLocalsPerFunction)
-			}
-			for _, operands := range fn.Code.Operands {
-				totalPayloadBytes += len(operands.Inputs)*8 + (len(operands.Outputs)+len(operands.Release)+len(operands.ReleaseBefore))*4
+		counts.locals[i], counts.upvalues[i] = len(fn.Locals), len(fn.Upvalues)
+		if code := fn.Code; code != nil {
+			counts.slots[i] = len(code.Types)
+			counts.instructions += len(code.Instructions)
+			counts.payloadBytes += code.Descriptors.Bytes() + len(code.Instructions)*12 + len(code.Types)*32
+			for _, operands := range code.Operands {
+				counts.payloadBytes += len(operands.Inputs)*8 + (len(operands.Outputs)+len(operands.Release)+len(operands.ReleaseBefore))*4
 			}
 		}
 	}
-	if err := validateCountLimit("instructions", totalInstructions, limits.MaxInstructions); err != nil {
-		return err
-	}
-	if err := validateCountLimit("instruction_payload_bytes", totalPayloadBytes, limits.MaxPayloadBytes); err != nil {
-		return err
-	}
-	totalConstantBytes := 0
 	for i, constant := range a.Constants {
-		totalConstantBytes += len(constant.Value)
-		if limits.MaxConstantBytes > 0 && len(constant.Value) > limits.MaxConstantBytes {
-			return validateCountLimit(fmt.Sprintf("constants[%d].value_bytes", i), len(constant.Value), limits.MaxConstantBytes)
+		counts.constantsBytes[i] = len(constant.Value)
+		counts.constantBytes += len(constant.Value)
+	}
+	return counts, counts.checkBody(limits)
+}
+
+func (counts artifactCounts) check(limits ValidationLimits) error {
+	if err := counts.checkTables(limits); err != nil {
+		return err
+	}
+	return counts.checkBody(limits)
+}
+
+func (counts artifactCounts) checkTables(limits ValidationLimits) error {
+	if err := validateCountLimit("types", counts.types, limits.MaxTypes); err != nil {
+		return err
+	}
+	if err := validateCountLimit("constants", counts.constants, limits.MaxConstants); err != nil {
+		return err
+	}
+	if err := validateCountLimit("globals", counts.globals, limits.MaxGlobals); err != nil {
+		return err
+	}
+	if err := validateCountLimit("functions", counts.functions, limits.MaxFunctions); err != nil {
+		return err
+	}
+	if err := validateCountLimit("exports", counts.exports, limits.MaxExports); err != nil {
+		return err
+	}
+	return validateCountLimit("requirements", counts.requirements, limits.MaxRequirements)
+}
+
+func (counts artifactCounts) checkBody(limits ValidationLimits) error {
+	for i, locals := range counts.locals {
+		if limits.MaxLocalsPerFunction > 0 && locals > limits.MaxLocalsPerFunction {
+			return validateCountLimit(fmt.Sprintf("functions[%d].locals", i), locals, limits.MaxLocalsPerFunction)
+		}
+		if limits.MaxUpvaluesPerFunction > 0 && counts.upvalues[i] > limits.MaxUpvaluesPerFunction {
+			return validateCountLimit(fmt.Sprintf("functions[%d].upvalues", i), counts.upvalues[i], limits.MaxUpvaluesPerFunction)
+		}
+		if limits.MaxLocalsPerFunction > 0 && counts.slots[i] > limits.MaxLocalsPerFunction {
+			return validateCountLimit(fmt.Sprintf("functions[%d].code.types", i), counts.slots[i], limits.MaxLocalsPerFunction)
 		}
 	}
-	return validateCountLimit("constant_value_bytes", totalConstantBytes, limits.MaxConstantBytes)
+	if err := validateCountLimit("instructions", counts.instructions, limits.MaxInstructions); err != nil {
+		return err
+	}
+	if err := validateCountLimit("instruction_payload_bytes", counts.payloadBytes, limits.MaxPayloadBytes); err != nil {
+		return err
+	}
+	for i, size := range counts.constantsBytes {
+		if limits.MaxConstantBytes > 0 && size > limits.MaxConstantBytes {
+			return validateCountLimit(fmt.Sprintf("constants[%d].value_bytes", i), size, limits.MaxConstantBytes)
+		}
+	}
+	return validateCountLimit("constant_value_bytes", counts.constantBytes, limits.MaxConstantBytes)
 }
 
 func validateCountLimit(path string, got, limit int) error {

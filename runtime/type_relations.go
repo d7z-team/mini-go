@@ -25,7 +25,7 @@ func (m *moduleInstance) coerceAssignableRuntimeValue(value vmValue, targetType 
 		if value.Type.ref().Kind == types.Any {
 			return value, nil
 		}
-		if value.dynamicType != nil {
+		if value.dynamicType.descriptor != nil {
 			value.Type = targetType
 			return value, nil
 		}
@@ -116,12 +116,12 @@ func (m *moduleInstance) matchTypeAssertion(value vmValue, target any, targetVar
 	if targetText == "" {
 		return vmValue{}, false, errors.New("missing target type")
 	}
-	if value.dynamicType != nil && targetType.ShapeKind() != types.Interface && targetType.ShapeKind() != types.Function &&
+	if value.dynamicType.descriptor != nil && targetType.ShapeKind() != types.Interface && targetType.ShapeKind() != types.Function &&
 		targetType.ref().Kind != types.Any && !targetType.Primitive(types.PrimitiveFunction) {
 		// Primitive and declared type identities do not depend on a table's
 		// structural node IDs. Read the owned descriptor directly; function
 		// and interface targets retain their signature and method checks.
-		if sameConcreteTypeIdentity(*value.dynamicType, targetType) {
+		if sameConcreteTypeIdentity(value.dynamicType, targetType) {
 			out, present, err := value.dynamicValue()
 			if err != nil || !present {
 				return vmValue{}, false, err
@@ -138,7 +138,7 @@ func (m *moduleInstance) matchTypeAssertion(value vmValue, target any, targetVar
 			return value, true, nil
 		}
 		if m.isInterfaceType(value.Type) {
-			if value.dynamicType != nil {
+			if value.dynamicType.descriptor != nil {
 				value.Type = targetType
 				return value, true, nil
 			}
@@ -478,7 +478,7 @@ func (m *moduleInstance) modulePath() string {
 }
 
 func isNilDynamicInterface(m *moduleInstance, value vmValue) bool {
-	if value.dynamicType != nil {
+	if value.dynamicType.descriptor != nil {
 		return false
 	}
 	if value.Type.ref().Kind == types.Any || m.isInterfaceType(value.Type) {

@@ -203,7 +203,7 @@ func TestPrepareTestKeepsProductionPackageCacheSeparate(t *testing.T) {
 	if _, ok := built.Artifact("example/value"); !ok {
 		t.Fatal("production dependency artifact is missing")
 	}
-	for _, function := range built.PackageSymbols["example/value"].Functions {
+	for _, function := range built.Packages["example/value"].CopySymbols().Functions {
 		if function.Name == "TestValue" {
 			t.Fatal("test variant was reused as the production package artifact")
 		}

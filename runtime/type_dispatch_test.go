@@ -7,7 +7,7 @@ func TestTypeDispatchRetainsSubjectAcrossCandidateSteps(t *testing.T) {
 	subject := &slot{typ: newVMValue("Any", nil).Type, module: module}
 	subject.publish(newVMValue("Any", newVMValue("Int", int64(42))))
 	result := &slot{typ: newVMValue("Int", nil).Type, module: module}
-	call := &frame{module: module, pc: 1, localCells: []*slot{subject, result}}
+	call := &frame{function: &loadedFunction{}, module: module, pc: 1, localCells: []*slot{subject, result}}
 	inst := &preparedInstruction{op: preparedTypeDispatch, preparedInstructionData: &preparedInstructionData{preparedInstructionAux: &preparedInstructionAux{dispatch: &preparedTypeSwitch{
 		subject: 0, fallback: 10, fallbackLocal: -1,
 		cases: []preparedTypeCase{

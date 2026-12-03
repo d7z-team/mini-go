@@ -18,7 +18,7 @@ type frame struct {
 	controlBatch       *managedAllocationBatch
 	revision           *instanceRevision
 	module             *moduleInstance
-	function           loadedFunction
+	function           *loadedFunction
 	shape              frameShapeIdentity
 	executionContextID int64
 	pc                 int
@@ -55,6 +55,7 @@ type frame struct {
 	slotOutput         int
 	popValues          []vmValue
 	returnValues       []vmValue
+	returnTransfers    []registerTransfer
 	defers             []deferredCall
 	// Prepared local indexes are the sole iterator owner. Diagnostics project
 	// the local name from function metadata instead of maintaining a second
@@ -85,7 +86,7 @@ type frameShapeIdentity struct {
 	resultCount      int
 }
 
-func preparedFrameShape(function loadedFunction) frameShapeIdentity {
+func preparedFrameShape(function *loadedFunction) frameShapeIdentity {
 	shape := frameShapeIdentity{
 		code:           function.Decl.Code,
 		localCount:     len(function.LocalTypes),
@@ -354,16 +355,11 @@ type frameArgumentSource struct {
 	validated   bool
 }
 
-func newFrame(module *moduleInstance, function loadedFunction, args []vmValue, captured []*slot, executionContextID int64, batches ...*managedAllocationBatch) (*frame, bool, error) {
+func newFrame(module *moduleInstance, function *loadedFunction, args []vmValue, captured []*slot, executionContextID int64, batches ...*managedAllocationBatch) (*frame, bool, error) {
 	return newFrameWithArgumentSource(module, function, args, nil, captured, executionContextID, batches...)
 }
 
-func newFrameWithArgumentSource(module *moduleInstance, function loadedFunction, args []vmValue, source *frameArgumentSource, captured []*slot, executionContextID int64, batches ...*managedAllocationBatch) (*frame, bool, error) {
-	if function.Storage == nil {
-		if err := prepareFrameStorage(&function, module); err != nil {
-			return nil, true, err
-		}
-	}
+func newFrameWithArgumentSource(module *moduleInstance, function *loadedFunction, args []vmValue, source *frameArgumentSource, captured []*slot, executionContextID int64, batches ...*managedAllocationBatch) (*frame, bool, error) {
 	var callFrame *frame
 	allocated := true
 	shape := function.Storage.shape
@@ -405,9 +401,7 @@ func newFrameWithArgumentSource(module *moduleInstance, function loadedFunction,
 			}
 			candidate.discardStorage()
 		}
-		if len(pool) == 0 {
-			delete(module.framePools, function.Decl.ID)
-		} else {
+		if cap(pool) != 0 {
 			module.framePools[function.Decl.ID] = pool
 		}
 		module.framePoolMu.Unlock()
@@ -415,19 +409,15 @@ func newFrameWithArgumentSource(module *moduleInstance, function loadedFunction,
 	if callFrame == nil {
 		callFrame = &frame{module: module}
 		locals, upvalues, temporaries := len(function.Decl.Locals), len(function.Decl.Upvalues), len(function.Decl.Code.Types)
-		popped := 0
-		for _, instruction := range function.Instructions {
-			if instruction.operands != nil {
-				popped = max(popped, len(instruction.operands.Inputs))
-			}
-		}
+		popped := function.Storage.maxInputs
 		physical := uint64(unsafe.Sizeof(frame{})) +
 			uint64(locals)*uint64(unsafe.Sizeof(slot{})+unsafe.Sizeof((*slot)(nil))+unsafe.Sizeof(uint64(0))+unsafe.Sizeof(false)) +
 			uint64(locals)*uint64(unsafe.Sizeof((*mapIterator)(nil))) +
 			uint64(temporaries)*uint64(unsafe.Sizeof(uint64(0))+unsafe.Sizeof(false)) +
 			uint64(len(function.Storage.valueSlots))*uint64(unsafe.Sizeof(vmValue{})) +
 			uint64(upvalues)*uint64(unsafe.Sizeof((*slot)(nil))) +
-			uint64(popped+len(function.ResultTypes))*uint64(unsafe.Sizeof(vmValue{}))
+			uint64(popped+len(function.ResultTypes))*uint64(unsafe.Sizeof(vmValue{})) +
+			uint64(len(function.ResultTypes))*uint64(unsafe.Sizeof(registerTransfer{}))
 		if err := callFrame.growResident(physical); err != nil {
 			return nil, true, err
 		}
@@ -461,6 +451,7 @@ func newFrameWithArgumentSource(module *moduleInstance, function loadedFunction,
 		callFrame.slotValues = make([]vmValue, len(function.Storage.valueSlots))
 		callFrame.popValues = make([]vmValue, 0, popped)
 		callFrame.returnValues = make([]vmValue, 0, len(function.ResultTypes))
+		callFrame.returnTransfers = make([]registerTransfer, len(function.ResultTypes))
 	}
 	callFrame.revision = module.revision
 	if source != nil {
@@ -603,6 +594,7 @@ func (f *frame) recycle() {
 	f.slotOperands = nil
 	clear(f.popValues)
 	clear(f.returnValues)
+	clear(f.returnTransfers)
 	for index := range f.defers {
 		module.vm.releaseAllocationBytes(f.defers[index].admittedBytes)
 	}
@@ -642,6 +634,25 @@ func (f *frame) releaseToModulePool() {
 	pool := module.framePools[functionID]
 	logicalBytes := f.logicalBytes()
 	if len(pool) < maxIdleFramesPerFunction && module.framePoolBytes <= maxIdleFrameBytesPerModule-logicalBytes {
+		if len(pool) == cap(pool) {
+			capacity := min(maxIdleFramesPerFunction, max(1, cap(pool)*2))
+			bytes := uint64(capacity-cap(pool)) * uint64(unsafe.Sizeof((*frame)(nil)))
+			if module.vm != nil && module.vm.heap != nil {
+				heap := module.vm.heap
+				heap.mu.Lock()
+				admitted := !heap.closed && heap.admitResident(bytes)
+				heap.mu.Unlock()
+				if !admitted {
+					f.discardStorage()
+					return
+				}
+				module.framePoolResidentBytes += bytes
+			}
+			grown := make([]*frame, len(pool), capacity)
+			copy(grown, pool)
+			pool = grown
+			module.framePools[functionID] = pool
+		}
 		physicalBytes := int64(f.residentBytes)
 		retainPhysical := physicalBytes <= maxPhysicalFrameCacheBytes-module.framePoolPhysicalBytes
 		if module.vm != nil {
@@ -743,6 +754,9 @@ func (f *frame) readInlineLocal(index int) vmValue {
 		cached.inlineOwner, cached.inlineIndex, cached.inlineTemp = f, index, false
 		f.localStorage[index].value = cached
 		return cached
+	}
+	if layout.Shape == types.Struct || layout.Shape == types.Array {
+		return vmValue{Type: f.localStorage[index].typ, inlineOwner: f, inlineIndex: index}
 	}
 	value := readInlineAggregateOwned(f.module, f.localStorage[index].typ, layout, raw, f.allocationBatch)
 	if layout.Shape != types.Any && layout.Shape != types.Interface {
@@ -848,6 +862,9 @@ func (f *frame) readTempValue(index int) vmValue {
 	layout, raw, ok := f.tempLayout(index)
 	if !ok {
 		return f.rawSlotValue(index)
+	}
+	if layout.Shape == types.Struct || layout.Shape == types.Array {
+		return vmValue{Type: f.tempTypes[index], inlineOwner: f, inlineIndex: index, inlineTemp: true}
 	}
 	value := readInlineAggregateOwned(f.module, f.tempTypes[index], layout, raw, f.allocationBatch)
 	if layout.Shape != types.Any && layout.Shape != types.Interface {
@@ -1089,7 +1106,7 @@ func readInlineAggregateOwned(module *moduleInstance, typ vmType, layout prepare
 			return vmValue{Type: typ}
 		}
 		return vmValue{
-			Type: typ, dynamicType: encoded.typePointer, dynamicKind: encoded.representation, scalar: encoded.lo,
+			Type: typ, dynamicType: *encoded.typePointer, dynamicKind: encoded.representation, scalar: encoded.lo,
 			ref: encoded.ref, offset: uint32(encoded.hi), dynamicHi: encoded.hi,
 			module: module, heap: module.vm.heap, owner: module.vm, layouts: module.vm.valueLayouts,
 		}
@@ -1197,7 +1214,7 @@ func (f *frame) logicalBytes() int64 {
 	return ir.StorageFrameHeaderBytes + int64(cap(f.localStorage)+cap(f.upvalueCells)+cap(f.slotValues)+cap(f.popValues)+cap(f.returnValues)+cap(f.defers))*ir.StorageReferenceBytes
 }
 
-func preparedFrameLogicalBytes(module *moduleInstance, function loadedFunction, upvalues int) int64 {
+func preparedFrameLogicalBytes(module *moduleInstance, function *loadedFunction, upvalues int) int64 {
 	if function.FrameValueBytes != 0 {
 		return function.FrameValueBytes + int64(upvalues)*ir.StorageReferenceBytes
 	}

@@ -123,6 +123,15 @@ func (revision *instanceRevision) releasePayloadLocked() {
 			module.framePoolPhysicalBytes = 0
 		}
 		module.framePoolBytes = 0
+		if module.framePoolResidentBytes != 0 && module.vm != nil && module.vm.heap != nil {
+			heap := module.vm.heap
+			heap.mu.Lock()
+			if !heap.closed {
+				heap.counters.residentPageBytes -= module.framePoolResidentBytes
+			}
+			heap.mu.Unlock()
+			module.framePoolResidentBytes = 0
+		}
 		module.framePools = nil
 		module.framePoolMu.Unlock()
 		module.interfaceCalls = nil

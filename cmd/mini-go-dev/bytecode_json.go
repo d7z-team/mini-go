@@ -185,7 +185,7 @@ func generateBytecodeJSON() error {
 			encoded, _ := json.Marshal(key)
 			fmt.Fprintf(&out, "if comma {w.data=append(w.data,',')}\ncomma=true\nw.data=append(w.data,%q...)\n", string(encoded)+":")
 			if t == reflect.TypeFor[bytecode.PackageArchive]() && f.Name == "Artifact" {
-				out.WriteString("if v.hasCanonicalProof() {w.data=append(w.data,v.Artifact...)} else {w.raw(v.Artifact)}\n")
+				out.WriteString("if v.hasCanonicalProof() {w.data=append(w.data,v.Artifact...)} else {w.rawExact(v.Artifact)}\n")
 			} else if t.Name() == "MicroInstruction" && f.Name == "Op" {
 				fmt.Fprintf(&out, "w.data=strconv.AppendUint(w.data,uint64(%s),10)\n", value)
 			} else if err := emit(f.Type, value, 0); err != nil {

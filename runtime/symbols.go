@@ -38,7 +38,7 @@ func newSymbolIndex(code *programCode, symbols *ir.ProgramSymbols) (*symbolIndex
 		if !ok {
 			return nil, fmt.Errorf("program symbols missing package %q", modulePath)
 		}
-		if err := ir.ValidatePackageSymbols(&executable.Artifact, code.packageHashes[modulePath], &pkg); err != nil {
+		if err := executable.SymbolLayout.Validate(&pkg); err != nil {
 			return nil, fmt.Errorf("validate package symbols %q: %w", modulePath, err)
 		}
 	}

@@ -22,6 +22,7 @@ type frameStoragePlan struct {
 	payloadBytes uint32
 	valueIndexes []int
 	valueSlots   []int
+	maxInputs    int
 }
 
 func prepareFrameStorage(function *loadedFunction, module *moduleInstance) error {
@@ -35,6 +36,11 @@ func prepareFrameStorage(function *loadedFunction, module *moduleInstance) error
 	}
 	for i := range plan.valueIndexes {
 		plan.valueIndexes[i] = -1
+	}
+	for _, instruction := range function.Instructions {
+		if instruction.operands != nil {
+			plan.maxInputs = max(plan.maxInputs, len(instruction.operands.Inputs))
+		}
 	}
 	var total uint64
 	for index := 0; index < localCount+tempCount; index++ {
@@ -119,6 +125,6 @@ func prepareFrameStorage(function *loadedFunction, module *moduleInstance) error
 		}
 	}
 	function.Storage = plan
-	plan.shape = preparedFrameShape(*function)
+	plan.shape = preparedFrameShape(function)
 	return nil
 }

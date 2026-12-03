@@ -68,13 +68,14 @@ func NewTransient(config TransientConfig) *TransientCache {
 	}
 }
 
-func (c *TransientCache) LookupCompileManifest(action Action) (ManifestLookup, error) {
+func (c *TransientCache) LookupCompileManifest(action CompileAction) (ManifestLookup, error) {
 	key, err := action.Key()
 	if err != nil {
 		return ManifestLookup{}, err
 	}
 	c.mu.Lock()
 	entry, ok := c.compile[key]
+	ok = ok && inlineDependenciesMatch(action, entry.manifest.InlineDependencies)
 	if ok {
 		c.stats.Hits++
 	} else {
@@ -86,16 +87,19 @@ func (c *TransientCache) LookupCompileManifest(action Action) (ManifestLookup, e
 	}
 	manifest := entry.manifest
 	manifest.RuntimeDependencies = append([]string(nil), manifest.RuntimeDependencies...)
+	manifest.InlineHashes = append([]InlineFingerprint(nil), manifest.InlineHashes...)
+	manifest.InlineDependencies = append([]InlineDependency(nil), manifest.InlineDependencies...)
 	return ManifestLookup{Manifest: manifest, Hit: true, Reason: "transient hit"}, nil
 }
 
-func (c *TransientCache) LookupCompile(action Action) (Lookup, error) {
+func (c *TransientCache) LookupCompile(action CompileAction) (Lookup, error) {
 	key, err := action.Key()
 	if err != nil {
 		return Lookup{}, err
 	}
 	c.mu.Lock()
 	entry, ok := c.compile[key]
+	ok = ok && inlineDependenciesMatch(action, entry.manifest.InlineDependencies)
 	if ok {
 		c.stats.Hits++
 	} else {
@@ -106,25 +110,23 @@ func (c *TransientCache) LookupCompile(action Action) (Lookup, error) {
 		return Lookup{Reason: "transient action missing"}, nil
 	}
 	lookup := entry.lookup
-	lookup.Artifact = ir.CloneArtifact(lookup.Artifact)
-	lookup.Symbols = ir.ClonePackageSymbols(lookup.Symbols)
-	lookup.ExportData = clonePackageData(lookup.ExportData)
 	lookup.Hit = true
 	lookup.Reason = "transient hit"
 	return lookup, nil
 }
 
-func (c *TransientCache) StoreCompile(action Action, sealed CompiledArtifact, symbols ir.PackageSymbols, data PackageData) (Manifest, error) {
-	if err := validateCompileEntry(action, sealed, symbols, data); err != nil {
+func (c *TransientCache) StoreCompile(action CompileAction, pkg CompiledPackage) (Manifest, error) {
+	if err := validateCompileEntry(action, pkg); err != nil {
 		return Manifest{}, err
 	}
-	artifact, artifactHash := sealed.artifact, sealed.hash
 	key, err := action.Key()
 	if err != nil {
 		return Manifest{}, err
 	}
-	manifest := NewManifest(artifact, artifactHash, data.ExportHash)
-	size := cacheEntryBytes(key, estimateArtifactBytes(artifact), estimatePackageSymbolsBytes(symbols), estimatePackageDataBytes(data))
+	manifest := NewManifest(pkg.Code(), pkg.ExportHash())
+	manifest.InlineHashes = pkg.CopyInlineHashes()
+	manifest.InlineDependencies = append([]InlineDependency(nil), pkg.state.exports.InlineDependencies...)
+	size := cacheEntryBytes(key, pkg.RetainedBytes())
 	for _, dependency := range manifest.RuntimeDependencies {
 		size = cacheEntryBytes(dependency, size)
 	}
@@ -132,7 +134,7 @@ func (c *TransientCache) StoreCompile(action Action, sealed CompiledArtifact, sy
 		return manifest, nil
 	}
 	entry := transientCompileEntry{
-		lookup:   Lookup{Artifact: artifact, Symbols: ir.ClonePackageSymbols(symbols), ExportData: clonePackageData(data), ArtifactHash: artifactHash, ExportHash: data.ExportHash},
+		lookup:   Lookup{Package: pkg},
 		manifest: manifest, size: size,
 	}
 	c.mu.Lock()
@@ -147,6 +149,8 @@ func (c *TransientCache) StoreCompile(action Action, sealed CompiledArtifact, sy
 	c.evictLocked()
 	c.mu.Unlock()
 	manifest.RuntimeDependencies = append([]string(nil), manifest.RuntimeDependencies...)
+	manifest.InlineHashes = append([]InlineFingerprint(nil), manifest.InlineHashes...)
+	manifest.InlineDependencies = append([]InlineDependency(nil), manifest.InlineDependencies...)
 	return manifest, nil
 }
 
@@ -250,7 +254,7 @@ func (c *TransientCache) storePrepareEntry(key string, entry transientPrepareEnt
 	c.mu.Unlock()
 }
 
-func (c *TransientCache) LockCompile(ctx context.Context, action Action) (func(), error) {
+func (c *TransientCache) LockCompile(ctx context.Context, action CompileAction) (func(), error) {
 	key, err := action.Key()
 	if err != nil {
 		return nil, err
@@ -329,6 +333,8 @@ func clonePackageData(data PackageData) PackageData {
 		out.Requirements[index].Exports = append([]string(nil), requirement.Exports...)
 	}
 	out.InlineBodies = append([]byte(nil), data.InlineBodies...)
+	out.InlineHashes = append([]InlineFingerprint(nil), data.InlineHashes...)
+	out.InlineDependencies = append([]InlineDependency(nil), data.InlineDependencies...)
 	out.AssemblyExports = append([]AssemblyExport(nil), data.AssemblyExports...)
 	for i, e := range out.AssemblyExports {
 		out.AssemblyExports[i].RequiredOps = append([]string(nil), e.RequiredOps...)
@@ -346,41 +352,14 @@ func clonePackageData(data PackageData) PackageData {
 	return out
 }
 
-func estimateArtifactBytes(artifact ir.Artifact) int64 {
-	size := estimatePackageDataBytes(PackageData{
-		ModulePath: artifact.Module.Path, Package: artifact.Module.Package,
-		TypeTable: artifact.TypeTable, Constants: artifact.Constants, Exports: artifact.Exports, Requirements: artifact.Requirements,
-	})
-	size = cacheEntryBytes(artifact.Format, size, int64(len(artifact.OpcodeSet)))
-	for _, global := range artifact.Globals {
-		size = cacheEntryBytes(global.ID, size, estimateTypeRefBytes(global.Type))
-	}
-	for _, function := range artifact.Functions {
-		size = cacheEntryBytes(function.ID, size, estimateSignatureBytes(function.Signature))
-		for _, local := range function.Locals {
-			size = cacheEntryBytes(local.ID, size, estimateTypeRefBytes(local.Type))
-		}
-		for _, upvalue := range function.Upvalues {
-			size = cacheEntryBytes(upvalue.ID, size, estimateTypeRefBytes(upvalue.Type))
-		}
-		for _, local := range function.ResultLocals {
-			size = cacheEntryBytes(local, size)
-		}
-		if code := function.Code; code != nil {
-			size += int64(code.Descriptors.Bytes()) + int64(len(code.Instructions))*12
-			for _, typ := range code.Types {
-				size += estimateTypeRefBytes(typ)
-			}
-			for _, operands := range code.Operands {
-				size += int64(len(operands.Inputs))*8 + int64(len(operands.Outputs)+len(operands.Release)+len(operands.ReleaseBefore))*4
-			}
-		}
-	}
-	return size
-}
-
 func estimatePackageDataBytes(data PackageData) int64 {
 	size := cacheEntryBytes(data.ModulePath, int64(len(data.InlineBodies)), int64(len(data.Format)+len(data.Package)+len(data.ArtifactHash)+len(data.ExportHash)))
+	for _, body := range data.InlineHashes {
+		size = cacheEntryBytes(body.Function, size, int64(len(body.Hash)))
+	}
+	for _, use := range data.InlineDependencies {
+		size = cacheEntryBytes(use.ModulePath, size, int64(len(use.Function)+len(use.Hash)))
+	}
 	for _, e := range data.AssemblyExports {
 		size = cacheEntryBytes(e.ID, size)
 		for _, op := range e.RequiredOps {
@@ -417,7 +396,7 @@ func estimatePackageDataBytes(data PackageData) int64 {
 		size = cacheEntryBytes(export.Name, size, int64(len(export.ID)+len(export.Kind)), estimateTypeRefBytes(export.Type))
 	}
 	for _, requirement := range data.Requirements {
-		size = cacheEntryBytes(requirement.ModulePath, size, int64(len(requirement.Hash)+len(requirement.Kind)))
+		size = cacheEntryBytes(requirement.ModulePath, size, int64(len(requirement.Kind)))
 		for _, name := range requirement.Exports {
 			size = cacheEntryBytes(name, size)
 		}

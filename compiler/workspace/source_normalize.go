@@ -26,6 +26,7 @@ func normalizePackage(pkg SourcePackage) (SourcePackage, error) {
 		ID: packageID, ModulePath: modulePath, SelectionTarget: pkg.SelectionTarget,
 		SourceCandidates: append([]SourceCandidate(nil), pkg.SourceCandidates...),
 	}
+	out.SelectionTarget.Tags = append([]string(nil), pkg.SelectionTarget.Tags...)
 	seen := map[string]struct{}{}
 	appendFiles := func(files []source.File, tests bool) error {
 		for _, file := range files {
@@ -51,6 +52,7 @@ func normalizePackage(pkg SourcePackage) (SourcePackage, error) {
 			seen[name] = struct{}{}
 			file.Path = name
 			file.ID = "file:" + modulePath + "/" + name
+			file = source.NormalizeFile(file)
 			if tests {
 				out.TestFiles = append(out.TestFiles, file)
 			} else {
@@ -77,14 +79,32 @@ func normalizePackage(pkg SourcePackage) (SourcePackage, error) {
 		resourceSeen[name] = struct{}{}
 		resource.Path = name
 		resource.Data = append([]byte(nil), resource.Data...)
-		if resource.Hash == "" {
-			resource.Hash = source.HashText(string(resource.Data))
-		}
+		resource.Hash = source.HashText(string(resource.Data))
 		out.Resources = append(out.Resources, resource)
 	}
 	sort.Slice(out.Files, func(i, j int) bool { return out.Files[i].Path < out.Files[j].Path })
 	sort.Slice(out.TestFiles, func(i, j int) bool { return out.TestFiles[i].Path < out.TestFiles[j].Path })
 	sort.Slice(out.Resources, func(i, j int) bool { return out.Resources[i].Path < out.Resources[j].Path })
+	if len(out.SourceCandidates) != 0 {
+		candidates := make(map[string]int, len(out.SourceCandidates))
+		for i, candidate := range out.SourceCandidates {
+			candidates[candidate.Path] = i
+		}
+		for _, files := range [][]source.File{out.Files, out.TestFiles} {
+			for _, file := range files {
+				hash := file.Hash
+				if file.OriginPath != "" {
+					hash = source.HashText(file.OriginPath + "\x00" + hash)
+				}
+				candidate := SourceCandidate{Path: file.Path, Hash: hash, Size: len(file.Text), Selected: true, Test: isTestFile(file.Path)}
+				if i, found := candidates[file.Path]; found {
+					out.SourceCandidates[i] = candidate
+				} else {
+					out.SourceCandidates = append(out.SourceCandidates, candidate)
+				}
+			}
+		}
+	}
 	return out, nil
 }
 

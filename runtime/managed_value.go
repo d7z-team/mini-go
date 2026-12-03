@@ -58,7 +58,9 @@ func (module *moduleInstance) adoptValueWithBatch(value vmValue, batch *managedA
 		return value
 	}
 	value.Type = module.resolvedRuntimeType(value.Type)
-	value.inlineOwner, value.inlineIndex, value.inlineTemp = nil, 0, false
+	if value.ref.valid() || value.Type.ShapeKind() != types.Struct && value.Type.ShapeKind() != types.Array {
+		value.inlineOwner, value.inlineIndex, value.inlineTemp = nil, 0, false
+	}
 	aggregateZero := value.Data == nil && (value.Type.ShapeKind() == types.Array || value.Type.ShapeKind() == types.Struct)
 	if value.scalarKind != 0 || value.Type.Primitive(types.PrimitiveBool) || value.ref.valid() || value.Data == nil && !aggregateZero {
 		if value.ref.valid() {
@@ -95,7 +97,9 @@ func (module *moduleInstance) importDetachedValueWithBatch(value vmValue, seen m
 		return value, errors.New("managed value has no heap owner")
 	}
 	value.Type = module.resolvedRuntimeType(value.Type)
-	value.inlineOwner, value.inlineIndex, value.inlineTemp = nil, 0, false
+	if value.ref.valid() || value.Type.ShapeKind() != types.Struct && value.Type.ShapeKind() != types.Array {
+		value.inlineOwner, value.inlineIndex, value.inlineTemp = nil, 0, false
+	}
 	if value.ref.valid() && value.heap == module.vm.heap {
 		value.owner, value.module, value.layouts = module.vm, module, module.vm.valueLayouts
 		return value, nil
@@ -195,6 +199,7 @@ func (module *moduleInstance) importDetachedValueWithBatch(value vmValue, seen m
 		return vmValue{}, errors.New("managed value publication failed")
 	}
 	value.ref, value.heap, value.owner, value.module, value.layouts, value.Data = ref, module.vm.heap, module.vm, module, module.vm.valueLayouts, nil
+	value.inlineOwner, value.inlineIndex, value.inlineTemp = nil, 0, false
 	return value, nil
 }
 
@@ -272,6 +277,20 @@ func (module *moduleInstance) initializeManagedValueWithBatch(dst []byte, layout
 // The destination is private scratch or an unpublished reservation, so its owner
 // publishes the complete write (and the required cards) after this returns.
 func copyAggregateStorage(dst []byte, value vmValue) (bool, error) {
+	if value.inlineOwner != nil && value.Data == nil {
+		owner := value.inlineOwner
+		var source []byte
+		var ok bool
+		if value.inlineTemp {
+			_, source, ok = owner.tempLayout(value.inlineIndex)
+		} else {
+			_, source, ok = owner.inlineLayout(value.inlineIndex)
+		}
+		if ok && len(source) >= len(dst) {
+			copy(dst, source[:len(dst)])
+			return true, nil
+		}
+	}
 	if value.ref.valid() && value.heap != nil {
 		return true, value.heap.read(value.ref, value.offset, dst)
 	}
@@ -558,8 +577,8 @@ func (module *moduleInstance) dynamicEncoding(value vmValue, seen map[uintptr]gu
 
 func (module *moduleInstance) dynamicEncodingWithBatch(value vmValue, seen map[uintptr]guestRef, batch *managedAllocationBatch) (managedValueEncoding, error) {
 	value.Type = module.resolvedRuntimeType(value.Type)
-	if value.dynamicType != nil {
-		return managedValueEncoding{typ: *value.dynamicType, representation: value.dynamicKind, lo: value.scalar, hi: value.dynamicHi, ref: value.ref}, nil
+	if value.dynamicType.descriptor != nil {
+		return managedValueEncoding{typ: value.dynamicType, representation: value.dynamicKind, lo: value.scalar, hi: value.dynamicHi, ref: value.ref}, nil
 	}
 	if value.scalarKind != 0 || value.Type.Primitive(types.PrimitiveBool) {
 		return encodeManagedValue(value)
@@ -736,7 +755,7 @@ func materializeManagedStringAt(heap *managedHeap, ref guestRef, offset uint32) 
 }
 
 func materializeManagedDynamic(value vmValue) (vmValue, bool) {
-	if value.dynamicType != nil {
+	if value.dynamicType.descriptor != nil {
 		inner, present, _ := value.dynamicValue()
 		return inner, present
 	}

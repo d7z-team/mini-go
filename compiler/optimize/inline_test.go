@@ -80,7 +80,7 @@ func TestFullOptimizationKeepsCallsWithRepeatedArgumentsOrPanickingBodies(t *tes
 		}
 		call := hir.Expression{Kind: hir.ExprCallDirect, Function: callee.ID, ResultCount: 1, Args: []hir.Expression{one}}
 		caller := hir.Function{ID: "main", Body: []hir.Statement{{Kind: hir.StmtExpr, Expr: call}}}
-		optimized := inlineSmallPureCalls([]hir.Function{callee, caller})
+		optimized, _ := inlineSmallPureCalls([]hir.Function{callee, caller})
 		if got := optimized[1].Body[0].Expr; got.Kind != hir.ExprCallDirect || got.Function != callee.ID {
 			t.Errorf("call to %s body expanded to %s", expr.Operator, got.Kind)
 		}

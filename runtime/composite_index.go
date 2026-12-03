@@ -51,6 +51,10 @@ func makeSliceValue(module *moduleInstance, typ any, length, capacity vmValue) (
 }
 
 func indexValue(module *moduleInstance, object, index vmValue) (vmValue, error) {
+	if object.ref.valid() && object.Type.ShapeKind() == types.Map {
+		value, _, err := managedMapIndex(module, object, index)
+		return value, err
+	}
 	if _, ok := object.Type.PointerElem(); ok {
 		target, err := derefPointer(object)
 		if err != nil {
@@ -144,6 +148,10 @@ func (m *moduleInstance) projectElementValue(value vmValue, container vmType) (v
 }
 
 func mapIndexOKValues(module *moduleInstance, object, index vmValue) (vmValue, vmValue, error) {
+	if object.ref.valid() && object.Type.ShapeKind() == types.Map {
+		value, found, err := managedMapIndex(module, object, index)
+		return value, newBoolValue(found), err
+	}
 	if _, ok := object.Type.PointerElem(); ok {
 		target, err := derefPointer(object)
 		if err != nil {
@@ -178,6 +186,23 @@ func mapIndexOKValues(module *moduleInstance, object, index vmValue) (vmValue, v
 		return module.zeroValue(valueType), newVMValue("Bool", false), nil
 	}
 	return zeroVMValue(valueType.String()), newVMValue("Bool", false), nil
+}
+
+func managedMapIndex(module *moduleInstance, object, index vmValue) (vmValue, bool, error) {
+	storage, err := resolveManagedMap(object)
+	if err != nil {
+		return vmValue{}, false, err
+	}
+	key, err := module.mapKeyWithLayout(object.Type, index, storage.preparedMapLayout)
+	if err != nil {
+		return vmValue{}, false, err
+	}
+	value, found := storage.loadValue(key)
+	if !found {
+		return module.zeroValue(storage.valueType), false, nil
+	}
+	value, err = module.projectElementValue(value, object.Type)
+	return value, true, err
 }
 
 func stringRuneAtValue(object, index vmValue) (vmValue, error) {

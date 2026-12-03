@@ -16,7 +16,7 @@ type inlineCandidate struct {
 // read at most once, and no non-parameter local may escape the callee frame.
 // A compiled revision is immutable, so the resulting dependency is naturally
 // discarded when a hot patch publishes the next revision.
-func inlineSmallPureCalls(functions []hir.Function) []hir.Function {
+func inlineSmallPureCalls(functions []hir.Function) ([]hir.Function, map[string]bool) {
 	candidates := make(map[string]inlineCandidate)
 	for _, function := range functions {
 		if function.Assembly || len(function.Upvalues) != 0 || len(function.ResultLocals) != 0 || function.Signature.Variadic ||
@@ -47,8 +47,9 @@ func inlineSmallPureCalls(functions []hir.Function) []hir.Function {
 		}
 	}
 	if len(candidates) == 0 {
-		return functions
+		return functions, nil
 	}
+	changedFunctions := make(map[string]bool)
 	out := append([]hir.Function(nil), functions...)
 	for index := range out {
 		for iteration := 0; iteration < 2; iteration++ {
@@ -58,6 +59,7 @@ func inlineSmallPureCalls(functions []hir.Function) []hir.Function {
 				for expression := range statementExpressions(statement) {
 					if rewriteInlineCalls(expression, out[index].ID, candidates) {
 						changed = true
+						changedFunctions[out[index].ID] = true
 					}
 				}
 			}
@@ -66,7 +68,7 @@ func inlineSmallPureCalls(functions []hir.Function) []hir.Function {
 			}
 		}
 	}
-	return out
+	return out, changedFunctions
 }
 
 func inspectInlineExpression(expression hir.Expression, parameters map[string]int, uses []int) (int, bool) {

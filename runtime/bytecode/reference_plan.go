@@ -45,7 +45,7 @@ func PrepareFrameReferences(fn *Function, localReferences, temporaryReferences, 
 			return FrameReferences{}, err
 		}
 	}
-	operations := flow.Operations
+	operations := fn.Code.Instructions
 	count := len(operations)
 	localCount, temporaryCount := len(fn.Locals), len(fn.Code.Types)
 	storageCount := localCount + temporaryCount + len(fn.Upvalues)
@@ -82,7 +82,14 @@ func PrepareFrameReferences(fn *Function, localReferences, temporaryReferences, 
 		}
 	}
 	for _, operation := range operations {
-		switch payload := operation.Payload.(type) {
+		if operation.Op != OpAddressOf && operation.Op != OpMakeClosure {
+			continue
+		}
+		payload, decodeErr := fn.Code.Descriptors.Payload(operation.Op, operation.Descriptor)
+		if decodeErr != nil {
+			return FrameReferences{}, decodeErr
+		}
+		switch payload := payload.(type) {
 		case AddressPayload:
 			markCell(payload)
 		case ClosurePayload:
@@ -120,12 +127,16 @@ func PrepareFrameReferences(fn *Function, localReferences, temporaryReferences, 
 		set(resultRoots, lookupLocal(result))
 	}
 	copy(incoming[count*words:], resultRoots)
-	for pc, operation := range operations {
+	for pc, instruction := range operations {
+		payload, decodeErr := fn.Code.Descriptors.Payload(instruction.Op, instruction.Descriptor)
+		if decodeErr != nil {
+			return FrameReferences{}, decodeErr
+		}
+		operation := Instruction{Op: instruction.Op, Payload: payload}
 		use, def := uses[pc*words:(pc+1)*words], defs[pc*words:(pc+1)*words]
 		// Any instruction can fail and unwind through a recovering defer. Named
 		// results remain observable through that implicit completion path.
 		copy(use, resultRoots)
-		instruction := fn.Code.Instructions[pc]
 		if int(instruction.Operands) >= len(fn.Code.Operands) {
 			return FrameReferences{}, fmt.Errorf("reference plan operands out of range at %d", pc)
 		}

@@ -2,29 +2,51 @@ package optimize
 
 import "github.com/d7z-team/mini-go/compiler/hir"
 
-func removeDeadPureLocalStoresOnce(body []hir.Statement, resultLocals []string, unavailable map[string]bool) ([]hir.Statement, bool) {
-	cfg := buildControlFlow(body, resultLocals...)
+func removeDeadPureLocalStoresOnce(body []hir.Statement, cfg *functionCFG, unavailable map[string]bool) ([]hir.Statement, bool) {
 	localIndex, protected := cfg.locals, cfg.protected
 	uses, defs := cfg.uses, cfg.defs
 	words := (len(localIndex) + 63) / 64
-	liveIn := make([][]uint64, len(body))
-	liveOut := make([][]uint64, len(body))
-	for index := range body {
+	liveIn := make([][]uint64, len(cfg.blocks))
+	liveOut := make([][]uint64, len(cfg.blocks))
+	for index := range cfg.blocks {
 		liveIn[index] = make([]uint64, words)
 		liveOut[index] = make([]uint64, words)
 	}
-	for changed := true; changed; {
-		changed = false
-		for index := len(body) - 1; index >= 0; index-- {
-			for word := 0; word < words; word++ {
-				var out uint64
-				for _, successor := range cfg.successors[index] {
-					out |= liveIn[successor][word]
-				}
-				in := uses[index][word] | (out &^ defs[index][word])
-				if liveOut[index][word] != out || liveIn[index][word] != in {
-					liveOut[index][word], liveIn[index][word] = out, in
-					changed = true
+	queue := make([]int, len(cfg.blocks))
+	queued := make([]bool, len(cfg.blocks))
+	for i := range queue {
+		queue[i], queued[i] = i, true
+	}
+	scratch := make([]uint64, words)
+	for len(queue) != 0 {
+		index := queue[len(queue)-1]
+		queue = queue[:len(queue)-1]
+		queued[index] = false
+		block := cfg.blocks[index]
+		clear(scratch)
+		for _, successor := range block.successors {
+			for word := range scratch {
+				scratch[word] |= liveIn[successor][word]
+			}
+		}
+		copy(liveOut[index], scratch)
+		for pc := block.end - 1; pc >= block.first; pc-- {
+			for word := range scratch {
+				scratch[word] = uses[pc][word] | (scratch[word] &^ defs[pc][word])
+			}
+		}
+		changed := false
+		for word := range scratch {
+			if liveIn[index][word] != scratch[word] {
+				changed = true
+				liveIn[index][word] = scratch[word]
+			}
+		}
+		if changed {
+			for _, previous := range block.predecessors {
+				if !queued[previous] {
+					queued[previous] = true
+					queue = append(queue, previous)
 				}
 			}
 		}
@@ -35,20 +57,35 @@ func removeDeadPureLocalStoresOnce(body []hir.Statement, resultLocals []string, 
 			protectedBits[index] = true
 		}
 	}
+	remove := make([]bool, len(body))
+	for index, block := range cfg.blocks {
+		copy(scratch, liveOut[index])
+		for pc := block.end - 1; pc >= block.first; pc-- {
+			statement := body[pc]
+			if statement.Kind == hir.StmtStoreLocal && !statement.Rebind && isPureValueExpression(statement.Expr) {
+				local := localIndex[statement.Local]
+				remove[pc] = !protectedBits[local] && !hasBit(scratch, local)
+			}
+			// A removed store contributes no reads, allowing chains of dead
+			// straight-line definitions to disappear in this same traversal.
+			if !remove[pc] {
+				for word := range scratch {
+					scratch[word] = uses[pc][word] | (scratch[word] &^ defs[pc][word])
+				}
+			}
+		}
+	}
 	result := make([]hir.Statement, 0, len(body))
 	var pending []hir.Location
 	changed := false
 	for index, statement := range body {
-		if statement.Kind == hir.StmtStoreLocal && !statement.Rebind && isPureValueExpression(statement.Expr) {
-			local := localIndex[statement.Local]
-			if !protectedBits[local] && !hasBit(liveOut[index], local) {
-				if unavailable != nil {
-					unavailable[statement.Local] = true
-				}
-				pending = appendUniqueLocations(pending, statement.SourcePoints)
-				changed = true
-				continue
+		if remove[index] {
+			if unavailable != nil {
+				unavailable[statement.Local] = true
 			}
+			pending = appendUniqueLocations(pending, statement.SourcePoints)
+			changed = true
+			continue
 		}
 		if len(pending) != 0 {
 			statement.SourcePoints = prependUniqueLocations(pending, statement.SourcePoints)

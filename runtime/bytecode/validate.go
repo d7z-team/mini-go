@@ -15,6 +15,10 @@ func ValidateArtifact(a *Artifact) error {
 }
 
 func ValidateArtifactWithLimits(a *Artifact, limits ValidationLimits) error {
+	return validateArtifact(a, limits, nil)
+}
+
+func validateArtifact(a *Artifact, limits ValidationLimits, facts *packageFacts) error {
 	if a == nil {
 		return newCodedValidationError(ValidationArtifactNil, "artifact", errors.New("nil artifact"))
 	}
@@ -33,8 +37,13 @@ func ValidateArtifactWithLimits(a *Artifact, limits ValidationLimits) error {
 	if strings.TrimSpace(a.Module.Package) == "" {
 		return missingValidationError("module.package", errors.New("missing package name"))
 	}
-	if err := validateArtifactLimits(a, limits); err != nil {
+	counts, err := measureArtifact(a, limits)
+	if err != nil {
 		return err
+	}
+	if facts != nil {
+		facts.counts = counts
+		facts.graphs = make(map[string]*ControlFlow, len(a.Functions))
 	}
 	if err := a.TypeTable.Validate(); err != nil {
 		return newValidationError("type_table", err)
@@ -110,6 +119,13 @@ func ValidateArtifactWithLimits(a *Artifact, limits ValidationLimits) error {
 		}
 		if err := validateFunctionBody(path, fn, refs, &a.TypeTable); err != nil {
 			return err
+		}
+		if facts != nil {
+			graph, err := AnalyzeControlFlow(fn.Code)
+			if err != nil {
+				return newValidationError(path+".code", err)
+			}
+			facts.graphs[fn.ID] = graph
 		}
 	}
 	exportNames := make(map[string]struct{}, len(a.Exports))

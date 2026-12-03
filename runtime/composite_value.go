@@ -551,7 +551,6 @@ func (m *moduleInstance) cloneValueForStore(value vmValue) vmValue {
 		value.inlineOwner, value.inlineIndex, value.inlineTemp = nil, 0, false
 		return value
 	}
-	value.inlineOwner, value.inlineIndex, value.inlineTemp = nil, 0, false
 	if m != nil && m.vm != nil && (value.Type.ShapeKind() == types.Array || value.Type.ShapeKind() == types.Struct) {
 		cell, err := m.newManagedCell(value.Type, value)
 		if err != nil {
@@ -560,6 +559,10 @@ func (m *moduleInstance) cloneValueForStore(value vmValue) vmValue {
 		}
 		return vmValue{Type: value.Type, ref: cell.ref, heap: cell.heap, owner: m.vm, module: m, layouts: m.vm.valueLayouts}
 	}
+	if value.inlineOwner != nil && value.Data == nil {
+		value.Data = value.payload()
+	}
+	value.inlineOwner, value.inlineIndex, value.inlineTemp = nil, 0, false
 	switch value.Type.ref().Kind {
 	case types.Void, types.Primitive, types.Map, types.Pointer, types.Waitable, types.Function:
 		return value

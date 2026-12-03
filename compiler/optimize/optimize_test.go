@@ -373,7 +373,7 @@ func TestLivenessPreservesNestedSelectAddressAndCaptureReads(t *testing.T) {
 		{Kind: hir.StmtSelect, SelectCases: []hir.SelectCase{{Channel: "channel", Send: "send"}}, SelectDefault: true},
 		{Kind: hir.StmtReturn},
 	}
-	optimized, changed := removeDeadPureLocalStoresOnce(body, nil, nil)
+	optimized, changed := removeDeadPureLocalStoresOnce(body, (&functionFacts{function: &hir.Function{Body: body}}).controlFlow(), nil)
 	if !changed || !reflect.DeepEqual(optimized, body[1:]) {
 		t.Fatalf("liveness must preserve every read and eliminate only the unused store: %#v", optimized)
 	}

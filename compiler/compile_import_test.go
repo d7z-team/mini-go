@@ -250,7 +250,7 @@ func Main(program h.Program, _ i.Function) int64 {
 	if err != nil {
 		t.Fatalf("compileTestWorkspace failed: %v", err)
 	}
-	hirArtifact := result.Artifacts["example/hir"]
+	hirArtifact := result.Packages["example/hir"].Code().Copy()
 	for _, decl := range hirArtifact.TypeTable.DefinedNamed(hirArtifact.Module.Path) {
 		if decl.Identity.DeclID != "Program" {
 			continue
@@ -265,7 +265,7 @@ func Main(program h.Program, _ i.Function) int64 {
 		if export.Kind != "type" || export.Name != "Function" {
 			continue
 		}
-		info := dependencyExportInfo("example/hir", hirArtifact, export, result.Artifacts)
+		info := dependencyExportInfo("example/hir", hirArtifact, export, result.CopyArtifacts())
 		for _, field := range info.Fields {
 			if field.Name == "Locals" && field.Type != "Slice<example/hir.Local>" {
 				t.Fatalf("unexpected hir.Function.Locals dependency type: %q", field.Type)
@@ -305,11 +305,11 @@ type Box struct {
 	if !result.OK() {
 		t.Fatalf("expected no diagnostics, got %#v", result.Diagnostics)
 	}
-	libArtifact := result.Artifacts["example/lib"]
+	libArtifact := result.Packages["example/lib"].Code().Copy()
 	exports := map[string]hirgenDependencyExport{}
 	for _, export := range libArtifact.Exports {
 		if export.Kind == "type" {
-			info := dependencyExportInfo("example/lib", libArtifact, export, result.Artifacts)
+			info := dependencyExportInfo("example/lib", libArtifact, export, result.CopyArtifacts())
 			exports[export.Name] = hirgenDependencyExport{underlying: info.Underlying, fields: info.Fields}
 		}
 	}
@@ -392,8 +392,8 @@ func UseRight(v lib.Box, items []lib.Value) map[lib.Key]lib.Value {
 	if !result.OK() {
 		t.Fatalf("expected no diagnostics, got %#v", result.Diagnostics)
 	}
-	mainArtifact := result.Artifacts["example/main"]
-	mainSymbols := result.PackageSymbols["example/main"]
+	mainArtifact := result.Packages["example/main"].Code().Copy()
+	mainSymbols := result.Packages["example/main"].CopySymbols()
 	globalNames := packageGlobalNames(mainSymbols)
 	globalTypes := map[string]string{}
 	for _, global := range mainArtifact.Globals {

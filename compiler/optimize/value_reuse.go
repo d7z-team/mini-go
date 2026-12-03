@@ -102,12 +102,14 @@ func scalarExpressionNumber(expression hir.Expression, table *types.TypeTable, p
 	return number, true
 }
 
-func reuseFunctionValues(function *hir.Function, table *types.TypeTable) {
+func (facts *functionFacts) reuseFunctionValues(table *types.TypeTable) {
+	function := facts.function
 	if function.Assembly || len(function.Body) == 0 {
 		return
 	}
 	body := function.Body
-	cfg := buildControlFlow(body)
+	cfg := facts.controlFlow()
+	changed := false
 	protected := cfg.protected
 	localNames := make(map[string]struct{}, len(function.Locals))
 	for _, local := range function.Locals {
@@ -191,6 +193,7 @@ func reuseFunctionValues(function *hir.Function, table *types.TypeTable) {
 					insertions[header] = append(insertions[header], hir.Statement{Kind: hir.StmtStoreLocal, Local: local, Expr: cloneExpression(*expression)})
 				}
 				*expression = hir.Expression{Kind: hir.ExprLocal, Local: local, Type: expression.Type}
+				changed = true
 				return
 			}
 			if expression.Kind == hir.ExprUnary || expression.Kind == hir.ExprBinary {
@@ -212,7 +215,9 @@ func reuseFunctionValues(function *hir.Function, table *types.TypeTable) {
 			out = append(out, statement)
 		}
 		body = out
-		cfg = buildControlFlow(body)
+		function.Body = body
+		facts.invalidate()
+		cfg = facts.controlFlow()
 	}
 	type availableValue struct {
 		local string
@@ -226,6 +231,7 @@ func reuseFunctionValues(function *hir.Function, table *types.TypeTable) {
 		if number, ok := scalarExpressionNumber(*expression, table, protected, numbers, &reads, &budget); ok {
 			if value, found := available[number]; found {
 				*expression = hir.Expression{Kind: hir.ExprLocal, Type: expression.Type, Local: value.local}
+				changed = true
 				return
 			}
 		}
@@ -312,4 +318,7 @@ func reuseFunctionValues(function *hir.Function, table *types.TypeTable) {
 		}
 	}
 	function.Body = body
+	if changed {
+		facts.invalidate()
+	}
 }

@@ -55,9 +55,6 @@ func WriteDisassemblyWithSymbols(w io.Writer, a *Artifact, symbols *PackageSymbo
 func writeRequirements(w io.Writer, requirements []Requirement) {
 	for _, requirement := range requirements {
 		fmt.Fprintf(w, "require %s %s", requirement.Kind, requirement.ModulePath)
-		if requirement.Hash != "" {
-			fmt.Fprintf(w, " hash %s", requirement.Hash)
-		}
 		writeStringList(w, " exports", requirement.Exports)
 		fmt.Fprintln(w)
 	}

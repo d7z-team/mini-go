@@ -20,6 +20,28 @@ func setIndexValueWithBatch(module *moduleInstance, object, index, value vmValue
 }
 
 func setIndexValueModeWithBatch(module *moduleInstance, object, index, value vmValue, clone bool, batch *managedAllocationBatch) (vmValue, error) {
+	if object.ref.valid() && object.Type.ShapeKind() == types.Map {
+		storage, err := resolveManagedMap(object)
+		if err != nil {
+			return vmValue{}, err
+		}
+		if !index.Type.Equal(storage.keyType) {
+			index, err = module.coerceAssignableRuntimeValue(index, storage.keyType, false)
+			if err != nil {
+				return vmValue{}, fmt.Errorf("map key: %w", err)
+			}
+		}
+		if !value.Type.Equal(storage.valueType) {
+			value, err = module.coerceAssignableRuntimeValue(value, storage.valueType, false)
+			if err != nil {
+				return vmValue{}, fmt.Errorf("map value: %w", err)
+			}
+		}
+		if err := storage.storeTypedEntry(module, index, value, batch); err != nil {
+			return vmValue{}, err
+		}
+		return object, nil
+	}
 	if _, ok := object.Type.PointerElem(); ok {
 		target, err := derefPointer(object)
 		if err != nil {
@@ -100,54 +122,28 @@ func setIndexValueModeWithBatch(module *moduleInstance, object, index, value vmV
 			}
 			valueToStore = normalizedValue
 		}
-		mutationBatch := batch
-		var ownedBatch *managedAllocationBatch
-		if mutationBatch == nil && data.managed != nil &&
-			managedMapValueNeedsAllocation(keyValue, valueToStore) {
-			var err error
-			ownedBatch, err = data.managed.acquireMutationBatch()
-			if err != nil {
-				return vmValue{}, err
-			}
-			mutationBatch = ownedBatch
-		}
-		result, mutationErr := func() (vmValue, error) {
-			valueToStore = module.adoptValueWithBatch(valueToStore, mutationBatch)
-			if mutationBatch != nil && mutationBatch.failure != nil {
-				return vmValue{}, mutationBatch.failure
-			}
-			keyValue = module.adoptValueWithBatch(keyValue, mutationBatch)
-			if mutationBatch != nil && mutationBatch.failure != nil {
-				return vmValue{}, mutationBatch.failure
-			}
-			key, err := module.mapKey(keyValue)
-			if err != nil {
-				return vmValue{}, err
-			}
-			key = data.keyForStore(key)
-			if data.managed == nil {
-				keyValue = module.cloneValueForStore(keyValue)
-				valueToStore = module.cloneValueForStore(valueToStore)
-			}
-			if err := data.storeWithBatch(key, vmMapEntry{
-				Key:   keyValue,
-				Value: valueToStore,
-			}, mutationBatch); err != nil {
+		if data.managed != nil {
+			if err := data.managed.storeTypedEntry(module, keyValue, valueToStore, batch); err != nil {
 				return vmValue{}, err
 			}
 			return object, nil
-		}()
-		if ownedBatch != nil {
-			if mutationErr != nil {
-				_ = rollbackMutationBatch(ownedBatch)
-				return vmValue{}, mutationErr
-			}
-			if err := ownedBatch.flush(); err != nil {
-				_ = rollbackMutationBatch(ownedBatch)
-				return vmValue{}, err
-			}
 		}
-		return result, mutationErr
+		valueToStore = module.adoptValueWithBatch(valueToStore, batch)
+		keyValue = module.adoptValueWithBatch(keyValue, batch)
+		if batch != nil && batch.failure != nil {
+			return vmValue{}, batch.failure
+		}
+		key, err := module.mapKey(keyValue)
+		if err != nil {
+			return vmValue{}, err
+		}
+		key = data.keyForStore(key)
+		keyValue = module.cloneValueForStore(keyValue)
+		valueToStore = module.cloneValueForStore(valueToStore)
+		if err := data.storeWithBatch(key, vmMapEntry{Key: keyValue, Value: valueToStore}, batch); err != nil {
+			return vmValue{}, err
+		}
+		return object, nil
 	default:
 		if module.isMapType(object.Type) && object.payload() == nil {
 			return vmValue{}, newGuestPanic(errors.New("assignment to entry in nil map"))

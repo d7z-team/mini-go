@@ -3,9 +3,9 @@
 use super::GoSlice;
 use crate::contract_generated::{BasicBlock, MicroInstruction, Operand, RegisterFlow};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use serde::{Deserialize, Deserializer, Serializer, de::Error as _, ser::Error as _};
+use serde::{Deserialize, Deserializer, Serializer, de::Error as _};
 
-struct Reader<'a> {
+pub(crate) struct Reader<'a> {
     bytes: &'a [u8],
 }
 
@@ -49,7 +49,7 @@ fn word(bytes: &mut Vec<u8>, mut value: u32) {
     bytes.push(value as u8);
 }
 
-trait Record: Sized {
+pub(crate) trait Record: Sized {
     fn read(reader: &mut Reader<'_>) -> Result<Self, String>;
     fn write(&self, bytes: &mut Vec<u8>);
 }
@@ -148,18 +148,19 @@ fn serialize<T: Record, S: Serializer>(
     records: &GoSlice<T>,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
-    let Some(records) = &records.0 else {
+    if records.0.is_none() {
         return serializer.serialize_none();
-    };
+    }
+    serializer.serialize_str(&STANDARD.encode(encode_binary(records)))
+}
+
+pub(crate) fn encode_binary<T: Record>(records: &GoSlice<T>) -> Vec<u8> {
     let mut bytes = vec![1];
-    word(
-        &mut bytes,
-        u32::try_from(records.len()).map_err(S::Error::custom)?,
-    );
-    for record in records {
+    word(&mut bytes, records.len() as u32);
+    for record in records.iter() {
         record.write(&mut bytes);
     }
-    serializer.serialize_str(&STANDARD.encode(bytes))
+    bytes
 }
 
 fn deserialize<'de, T: Record, D: Deserializer<'de>>(
@@ -169,20 +170,22 @@ fn deserialize<'de, T: Record, D: Deserializer<'de>>(
         return Ok(GoSlice(None));
     };
     let bytes = STANDARD.decode(text).map_err(D::Error::custom)?;
-    let (&version, rest) = bytes
-        .split_first()
-        .ok_or_else(|| D::Error::custom("empty binary section"))?;
+    decode_binary(&bytes).map_err(D::Error::custom)
+}
+
+pub(crate) fn decode_binary<T: Record>(bytes: &[u8]) -> Result<GoSlice<T>, String> {
+    let (&version, rest) = bytes.split_first().ok_or("empty binary section")?;
     if version != 1 {
-        return Err(D::Error::custom("invalid binary section version"));
+        return Err("invalid binary section version".into());
     }
     let mut reader = Reader { bytes: rest };
-    let count = reader.count(4).map_err(D::Error::custom)?;
+    let count = reader.count(4)?;
     let mut records = Vec::with_capacity(count);
     for _ in 0..count {
-        records.push(T::read(&mut reader).map_err(D::Error::custom)?);
+        records.push(T::read(&mut reader)?);
     }
     if !reader.bytes.is_empty() {
-        return Err(D::Error::custom("unexpected trailing binary section data"));
+        return Err("unexpected trailing binary section data".into());
     }
     Ok(GoSlice(Some(records)))
 }

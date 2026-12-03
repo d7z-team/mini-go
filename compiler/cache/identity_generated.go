@@ -146,10 +146,40 @@ func EncodeIdentityGenericTypeParameter(w *identity.Writer, value GenericTypePar
 	w.LeaveStructure()
 }
 
+// EncodeIdentityInlineDependency writes the compiler identity schema fields.
+func EncodeIdentityInlineDependency(w *identity.Writer, value InlineDependency) {
+	if !w.EnterStructure() {
+		return
+	}
+	w.String(string(value.ModulePath))
+	w.String(string(value.Function))
+	w.String(string(value.Hash))
+	w.LeaveStructure()
+}
+
+// EncodeIdentityInlineFingerprint writes the compiler identity schema fields.
+func EncodeIdentityInlineFingerprint(w *identity.Writer, value InlineFingerprint) {
+	if !w.EnterStructure() {
+		return
+	}
+	w.Uint(uint64(value.End))
+	w.String(string(value.Function))
+	w.String(string(value.Hash))
+	w.LeaveStructure()
+}
+
 // EncodeIdentityPackageData writes the compiler identity schema fields.
 func EncodeIdentityPackageData(w *identity.Writer, value PackageData) {
 	if !w.EnterStructure() {
 		return
+	}
+	w.Uint(uint64(len(value.InlineHashes)))
+	for i0 := range value.InlineHashes {
+		EncodeIdentityInlineFingerprint(w, value.InlineHashes[i0])
+	}
+	w.Uint(uint64(len(value.InlineDependencies)))
+	for i0 := range value.InlineDependencies {
+		EncodeIdentityInlineDependency(w, value.InlineDependencies[i0])
 	}
 	w.Uint(uint64(len(value.AssemblyExports)))
 	for i0 := range value.AssemblyExports {

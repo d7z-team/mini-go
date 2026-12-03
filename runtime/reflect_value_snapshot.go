@@ -48,7 +48,11 @@ func reflectValueSnapshotWithTarget(ctx intrinsicContext, value, target vmValue,
 }
 
 func reflectTypeInfoForValue(module *moduleInstance, value vmValue) TypeInfo {
-	if ref, ok := value.payload().(functionRef); ok {
+	if value.Type.ShapeKind() != types.Function && !value.Type.Primitive(types.PrimitiveFunction) {
+		return reflectTypeInfoForTypeText(module, value.Type.String())
+	}
+	payload := value.payload()
+	if ref, ok := payload.(functionRef); ok {
 		if target, fn, ok := reflectFunctionRefTarget(module, ref); ok {
 			signature := fn.Decl.Signature
 			info := reflectTypeInfoForTypeText(target, types.FormatSignature(&target.executable.Artifact.TypeTable, signature))
@@ -57,14 +61,14 @@ func reflectTypeInfoForValue(module *moduleInstance, value vmValue) TypeInfo {
 			return info
 		}
 	}
-	if target, ok := value.payload().(reflectMethodTarget); ok {
+	if target, ok := payload.(reflectMethodTarget); ok {
 		signature := target.Method.SignatureType.String()
 		info := reflectTypeInfoForTypeText(module, signature)
 		info.Kind = "function"
 		info.Variadic = target.Method.Variadic
 		return info
 	}
-	if target, ok := value.payload().(reflectUnboundMethodTarget); ok {
+	if target, ok := payload.(reflectUnboundMethodTarget); ok {
 		signature := reflectUnboundMethodSignature(
 			target.Method.ReceiverType.String(),
 			target.Method.SignatureType.String(),
@@ -78,13 +82,13 @@ func reflectTypeInfoForValue(module *moduleInstance, value vmValue) TypeInfo {
 	return reflectTypeInfoForTypeText(module, value.Type.String())
 }
 
-func reflectFunctionRefTarget(module *moduleInstance, ref functionRef) (*moduleInstance, loadedFunction, bool) {
+func reflectFunctionRefTarget(module *moduleInstance, ref functionRef) (*moduleInstance, *loadedFunction, bool) {
 	if module == nil {
-		return nil, loadedFunction{}, false
+		return nil, nil, false
 	}
 	target, err := module.vm.moduleForFunctionRef(module, ref)
 	if err != nil || target == nil || target.executable == nil {
-		return nil, loadedFunction{}, false
+		return nil, nil, false
 	}
 	fn, ok := target.executable.Functions[ref.FunctionID]
 	return target, fn, ok

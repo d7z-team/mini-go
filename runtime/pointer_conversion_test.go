@@ -34,7 +34,7 @@ func TestArrayElementAddressesDistinguishScalarIndices(t *testing.T) {
 		t.Fatal(err)
 	}
 	index := newSlot(coerceRuntimeType("Int"), module, false)
-	frame := &frame{function: loadedFunction{LocalIndexes: map[string]int{"index": 0}}, localCells: []*slot{index}}
+	frame := &frame{function: &loadedFunction{LocalIndexes: map[string]int{"index": 0}}, localCells: []*slot{index}}
 	payload := ir.AddressPayload{Path: []ir.AddressPathSegment{{Kind: "index", Local: "index"}}}
 	var pointers []vmValue
 	for _, value := range []int64{0, 1, 0} {
@@ -61,7 +61,7 @@ func TestManagedArrayFieldElementAddressKeepsOwningStorage(t *testing.T) {
 	typ := coerceRuntimeType("struct{Prefix:Array<32, Uint8>,Values:Array<256, Uint8>}")
 	root := newSlot(typ, module, false)
 	index := &slot{typ: coerceRuntimeType("Int"), module: module, value: newVMValue("Int", int64(65)), initialized: true}
-	frame := &frame{module: module, function: loadedFunction{LocalIndexes: map[string]int{"index": 0}}, localCells: []*slot{index}}
+	frame := &frame{module: module, function: &loadedFunction{LocalIndexes: map[string]int{"index": 0}}, localCells: []*slot{index}}
 	pointer, err := frame.pathAddress(root, ir.AddressPayload{Path: []ir.AddressPathSegment{{Kind: "field", Field: "Values"}, {Kind: "index", Local: "index"}}})
 	if err != nil {
 		t.Fatal(err)
@@ -123,7 +123,7 @@ func TestSequenceElementPointersKeepBackingAndShareIdentity(t *testing.T) {
 	view := newSliceViewValue("Slice<Int>", &array.Data.(*vmArray).vmSlice, 0, 2, 2)
 	sliceRoot := &slot{typ: view.Type, module: module, value: view, initialized: true}
 	index := &slot{typ: coerceRuntimeType("Int"), module: module, value: newVMValue("Int", int64(1)), initialized: true}
-	frame := &frame{function: loadedFunction{LocalIndexes: map[string]int{"index": 0}}, localCells: []*slot{index}}
+	frame := &frame{function: &loadedFunction{LocalIndexes: map[string]int{"index": 0}}, localCells: []*slot{index}}
 	payload := ir.AddressPayload{Path: []ir.AddressPathSegment{{Kind: "index", Local: "index"}}}
 	var pointers []vmValue
 	for _, cell := range []*slot{root, sliceRoot} {
@@ -187,7 +187,7 @@ func TestZeroStructArrayElementAddressMaterializesOwningField(t *testing.T) {
 	typ := coerceRuntimeType("struct{Values:Array<2, Int>}")
 	root := newSlot(typ, module, false)
 	index := &slot{typ: coerceRuntimeType("Int"), module: module, value: newVMValue("Int", int64(0)), initialized: true}
-	frame := &frame{function: loadedFunction{LocalIndexes: map[string]int{"index": 0}}, localCells: []*slot{index}}
+	frame := &frame{function: &loadedFunction{LocalIndexes: map[string]int{"index": 0}}, localCells: []*slot{index}}
 	payload := ir.AddressPayload{Path: []ir.AddressPathSegment{{Kind: "field", Field: "Values"}, {Kind: "index", Local: "index"}}}
 	pointer, err := frame.pathAddress(root, payload)
 	if err != nil {

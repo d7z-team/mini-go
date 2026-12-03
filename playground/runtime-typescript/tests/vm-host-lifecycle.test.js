@@ -3,14 +3,14 @@ import assert from "node:assert/strict";
 import { test, vi } from "vitest";
 import { VirtualMachine } from "../src/vm/vm";
 import { OPCODE_NAMES } from "../src/vm/contract.generated";
-import { runtimeVector, sealImage } from "./support/runtime-vectors.js";
+import { mutableImage, runtimeVector, sealImage } from "./support/runtime-vectors.js";
 
 const integer = { kind: 3, primitive: 3 };
 const string = { kind: 3, primitive: 2 };
 const bytes = { kind: 5, node: "bytes" };
 
 function ffiImage() {
-  const image = JSON.parse(new TextDecoder().decode(runtimeVector("arithmetic").bytes));
+  const image = mutableImage(runtimeVector("arithmetic").bytes);
   const artifact = Object.values(image.packages)[0].artifact;
   const fn = artifact.functions.find((candidate) => candidate.id === "fn.Main");
   artifact.type_table = { nodes: [{ id: "bytes", kind: 5, elem: { kind: 3, primitive: 9 } }] };
@@ -94,7 +94,7 @@ function settle(vm, execution) {
 }
 
 test("entropy failure reports only completed Web Crypto chunks", async () => {
-  const image = JSON.parse(new TextDecoder().decode(runtimeVector("arithmetic").bytes));
+  const image = mutableImage(runtimeVector("arithmetic").bytes);
   const artifact = Object.values(image.packages)[0].artifact;
   const fn = artifact.functions.find((candidate) => candidate.id === "fn.Main");
   const byte = { kind: 3, primitive: 9 };
@@ -334,7 +334,7 @@ test("FFI reply quota failures settle the execution and reject the reply once", 
 });
 
 test("a periodic scope timer uses nanoseconds, skips missed ticks and releases on stop or cancel", async () => {
-  const image = JSON.parse(new TextDecoder().decode(runtimeVector("arithmetic").bytes));
+  const image = mutableImage(runtimeVector("arithmetic").bytes);
   const artifact = Object.values(image.packages)[0].artifact;
   const fn = artifact.functions.find((item) => item.id === "fn.Main");
   const boolean = { kind: 3, primitive: 1 };

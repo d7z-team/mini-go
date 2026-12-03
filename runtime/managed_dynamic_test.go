@@ -78,7 +78,7 @@ func TestInlineDynamicAssertionPreservesConcreteIdentity(t *testing.T) {
 			if err != nil || !present || !asserted.Type.Equal(test.target) {
 				t.Fatalf("concrete assertion = %+v, %t, %v", asserted, present, err)
 			}
-			frame := frame{localCells: []*slot{{value: value, initialized: true}}, registers: []uint64{0}}
+			frame := frame{function: &loadedFunction{}, localCells: []*slot{{value: value, initialized: true}}, registers: []uint64{0}}
 			instruction := preparedInstruction{
 				op: preparedTypeAssert, outputKind: test.primitive,
 				preparedInstructionData: &preparedInstructionData{

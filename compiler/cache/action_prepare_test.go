@@ -1,6 +1,7 @@
 package cache
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
@@ -13,17 +14,16 @@ import (
 
 func TestPrepareActionStoresValidatedOutput(t *testing.T) {
 	action, output := testPreparedOutput(t)
-	backend := &countingBackend{Backend: NewMemoryBackend()}
-	store := New(backend)
+	store := New(NewMemoryBackend())
 	if err := store.StorePrepare(action, output); err != nil {
 		t.Fatal(err)
-	}
-	if backend.putActions != 1 || backend.putOutputs != 1 {
-		t.Fatalf("store operations: actions=%d outputs=%d", backend.putActions, backend.putOutputs)
 	}
 	lookup, err := store.LookupPrepare(action)
 	if err != nil || !lookup.Hit || lookup.Image.Hash != output.Image.Hash || len(lookup.TestManifest) != 1 {
 		t.Fatalf("LookupPrepare = %#v, %v", lookup, err)
+	}
+	if !bytes.Equal(lookup.Image.Packages[action.Root].Artifact, output.Image.Packages[action.Root].Artifact) {
+		t.Fatal("prepare cache changed the package payload")
 	}
 
 	changed := action

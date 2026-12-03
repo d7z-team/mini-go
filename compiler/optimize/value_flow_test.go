@@ -24,7 +24,7 @@ func TestRecordProjectionsPreserveInitializerEvaluationOrder(t *testing.T) {
 		}}},
 		{Kind: hir.StmtReturn, Results: []hir.Expression{{Kind: hir.ExprLoadField, Type: integer, Operand: &local, Field: "Left"}}},
 	}}
-	scalarizePrivateRecords(&function, &table)
+	(&functionFacts{function: &function}).scalarizePrivateRecords(&table)
 	if function.Body[0].Expr.Function != "second" || function.Body[1].Expr.Function != "first" {
 		t.Fatalf("initializer evaluation order = %+v", function.Body)
 	}
@@ -54,7 +54,7 @@ func TestKnownInterfaceCallUsesDominatingConcreteValue(t *testing.T) {
 		if conditional {
 			function.Body = append([]hir.Statement{{Kind: hir.StmtJumpIf, Label: "call", Expr: hir.Expression{Kind: hir.ExprLocal, Local: "condition"}}}, function.Body...)
 		}
-		devirtualizeKnownInterfaces(&function, &program)
+		(&functionFacts{function: &function}).devirtualizeKnownInterfaces(&program)
 		call := function.Body[len(function.Body)-1].Results[0]
 		if conditional {
 			if call.Kind != hir.ExprCallInterface {
@@ -86,7 +86,7 @@ func Main(seed int) int { var reader Reader = Number(seed); return reader.Read()
 		if function.ID != "fn.Main" {
 			continue
 		}
-		devirtualizeKnownInterfaces(function, &program)
+		(&functionFacts{function: function}).devirtualizeKnownInterfaces(&program)
 		bound := false
 		for i := range function.Body {
 			for expression := range statementExpressions(&function.Body[i]) {

@@ -78,7 +78,7 @@ func (vm *vm) visitManagedRoots(visit func(guestRef)) {
 	}
 	var visitValue func(vmValue)
 	visitValue = func(value vmValue) {
-		if value.dynamicType != nil {
+		if value.dynamicType.descriptor != nil {
 			vm.valueLayouts.markPreparedTypes([]string{value.dynamicType.String()}, vm.heap.epoch)
 		}
 		if value.ref.valid() && value.heap == vm.heap {

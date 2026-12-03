@@ -1,6 +1,7 @@
 package bytecode
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 )
@@ -8,7 +9,6 @@ import (
 // ControlFlow is the decoded graph used by allocation, validation and loading.
 // Ranges and successors use wire PCs. Executable maps omit labels.
 type ControlFlow struct {
-	Operations       []Instruction
 	Labels           map[string]int
 	WireToExecutable []int
 	Blocks           []ControlBlock
@@ -22,18 +22,21 @@ type ControlBlock struct {
 
 // AnalyzeControlFlow decodes the control graph and validates branch labels.
 func AnalyzeControlFlow(code *MicroCode) (*ControlFlow, error) {
-	function := Function{Code: code}
-	operations, err := function.Operations()
-	if err != nil {
-		return nil, err
+	if code == nil {
+		return nil, errors.New("missing microcode")
 	}
-	graph := &ControlFlow{Operations: operations, Labels: make(map[string]int), WireToExecutable: make([]int, len(operations)+1)}
+	operations := code.Instructions
+	graph := &ControlFlow{Labels: make(map[string]int), WireToExecutable: make([]int, len(operations)+1)}
 	leaders := map[int]bool{0: true}
 	executable := 0
 	for pc, inst := range operations {
 		graph.WireToExecutable[pc] = executable
 		if inst.Op == OpLabel {
-			name := inst.Payload.(LabelPayload).Label
+			payload, err := code.Descriptors.Payload(inst.Op, inst.Descriptor)
+			if err != nil {
+				return nil, err
+			}
+			name := payload.(LabelPayload).Label
 			if _, found := graph.Labels[name]; found {
 				return nil, fmt.Errorf("duplicate label %q", name)
 			}
@@ -75,10 +78,18 @@ func AnalyzeControlFlow(code *MicroCode) (*ControlFlow, error) {
 		var targets []string
 		switch inst.Op {
 		case OpJump, OpJumpIf:
-			targets = []string{inst.Payload.(JumpPayload).Label}
+			payload, err := code.Descriptors.Payload(inst.Op, inst.Descriptor)
+			if err != nil {
+				return nil, err
+			}
+			targets = []string{payload.(JumpPayload).Label}
 			fallsThrough = inst.Op == OpJumpIf
 		case OpTypeDispatch:
-			p := inst.Payload.(TypeDispatchPayload)
+			payload, err := code.Descriptors.Payload(inst.Op, inst.Descriptor)
+			if err != nil {
+				return nil, err
+			}
+			p := payload.(TypeDispatchPayload)
 			targets = append(targets, p.Default)
 			for _, c := range p.Cases {
 				targets = append(targets, c.Label)
@@ -116,7 +127,7 @@ func (graph *ControlFlow) ExecutableBlocks(code *MicroCode) []BasicBlock {
 				p.Cost += code.Instructions[pc].LogicalCost()
 			}
 		}
-		last := graph.Operations[block.End-1].Op
+		last := code.Instructions[block.End-1].Op
 		if i+1 < len(graph.Blocks) && last != OpJump && last != OpReturn && last != OpPanic && last != OpTailCallDirect && last != OpTypeDispatch {
 			p.Fallthrough = uint32(len(out) + 1)
 		}

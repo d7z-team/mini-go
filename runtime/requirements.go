@@ -35,9 +35,6 @@ func bindExecutableRequirements(module *moduleInstance, modules *moduleRegistry,
 		if !ok {
 			return fmt.Errorf("missing module %q", requirement.ModulePath)
 		}
-		if requirement.Hash != "" && dependency.executable.Hash != requirement.Hash {
-			return fmt.Errorf("module %q hash mismatch", requirement.ModulePath)
-		}
 		for _, exportName := range requirement.Exports {
 			if _, ok := dependency.executable.Exports[exportName]; !ok && !dependency.executable.hasType(exportName) {
 				return fmt.Errorf("module %q missing export %q", requirement.ModulePath, exportName)

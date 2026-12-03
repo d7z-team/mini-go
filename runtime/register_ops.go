@@ -28,7 +28,7 @@ func (f *frame) executeScalar(inst *preparedInstruction) (bool, error) {
 		if err != nil {
 			return true, err
 		}
-		if value.dynamicType == nil || !sameConcreteTypeIdentity(*value.dynamicType, inst.runtimeType) {
+		if value.dynamicType.descriptor == nil || !sameConcreteTypeIdentity(value.dynamicType, inst.runtimeType) {
 			return false, nil
 		}
 		f.writeInstructionScalar(inst, value.scalar)

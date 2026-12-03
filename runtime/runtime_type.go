@@ -132,6 +132,24 @@ type runtimeTypeDescriptor struct {
 	text          string
 	underlyingRef *types.TypeRef
 	standalone    bool
+	directory     *runtimeTypeDirectory
+}
+
+// A directory owns the executable types of one immutable package table. Child
+// queries share descriptors instead of allocating a new view on every access.
+type runtimeTypeDirectory struct {
+	types map[types.TypeRef]vmType
+}
+
+func newRuntimeTypeDirectory(table *types.TypeTable) *runtimeTypeDirectory {
+	directory := &runtimeTypeDirectory{types: make(map[types.TypeRef]vmType, len(table.Nodes))}
+	for _, node := range table.Nodes {
+		ref := types.Ref(node)
+		typ := runtimeTypeWithTable(ref, table)
+		typ.descriptor.directory = directory
+		directory.types[ref] = typ
+	}
+	return directory
 }
 
 func runtimeTypeWithTable(ref types.TypeRef, table *types.TypeTable) vmType {
@@ -248,6 +266,11 @@ func sameConcreteTypeIdentity(left, right vmType) bool {
 }
 
 func (t vmType) derived(ref types.TypeRef) vmType {
+	if t.descriptor != nil && t.descriptor.directory != nil {
+		if derived, ok := t.descriptor.directory.types[ref]; ok {
+			return derived
+		}
+	}
 	derived := runtimeTypeWithTable(ref, t.table())
 	if ref.Kind == types.Primitive {
 		return derived

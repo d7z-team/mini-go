@@ -1,8 +1,6 @@
 package bytecode
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"strconv"
@@ -17,9 +15,6 @@ func validateRequirements(requirements []Requirement) error {
 		}
 		switch requirement.Kind {
 		case RequirementSource:
-			if requirement.Hash != "" && !validSHA256(requirement.Hash) {
-				return requirementValidationError(path+".hash", errors.New("invalid source artifact hash"))
-			}
 			seen := make(map[string]struct{}, len(requirement.Exports))
 			for j, name := range requirement.Exports {
 				if strings.TrimSpace(name) == "" || name != strings.TrimSpace(name) {
@@ -35,11 +30,6 @@ func validateRequirements(requirements []Requirement) error {
 		}
 	}
 	return nil
-}
-
-func validSHA256(value string) bool {
-	decoded, err := hex.DecodeString(value)
-	return err == nil && len(decoded) == sha256.Size
 }
 
 func requirementValidationError(path string, err error) ValidationError {

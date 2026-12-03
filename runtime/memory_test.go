@@ -60,7 +60,7 @@ func TestCollectionKeepsCurrentInstructionInputsUntilCommit(t *testing.T) {
 	input := managedTestObject(t, heap, layout, 1, 8)
 	active := &frame{
 		module: module, pc: 1, slotPC: 0,
-		function:   loadedFunction{Decl: ir.Function{Code: &ir.MicroCode{Types: []types.TypeRef{types.Builtin(types.PrimitiveUint64)}}}, ReferenceMaps: [][]uint64{{1}, nil}},
+		function:   &loadedFunction{Decl: ir.Function{Code: &ir.MicroCode{Types: []types.TypeRef{types.Builtin(types.PrimitiveUint64)}}}, ReferenceMaps: [][]uint64{{1}, nil}},
 		slotValues: []vmValue{{ref: input, heap: heap}},
 	}
 	task := &executionTask{id: 1, frames: []*executionFrame{{frame: active}}, executingFrame: active}

@@ -18,9 +18,8 @@ func BenchmarkCompileCacheWrite(b *testing.B) {
 		code.Instructions = []ir.MicroInstruction{{Op: ir.OpReturn, Descriptor: descriptor}}
 		artifact.Functions = append(artifact.Functions, ir.Function{ID: fmt.Sprintf("fn%d", index), Code: code})
 	}
-	sealed := mustSealArtifact(b, artifact)
-	data, symbols := mustPackageData(b, artifact), mustPackageSymbols(b, artifact)
-	action := testCacheAction("bench", "bench", nil, nil)
+	compiled := mustCompiledPackage(b, artifact)
+	action := testCacheAction("bench", "bench", nil, nil).Prepare()
 	for _, backend := range []string{"transient", "serialized"} {
 		b.Run(backend, func(b *testing.B) {
 			store := New(NewMemoryBackend())
@@ -32,7 +31,7 @@ func BenchmarkCompileCacheWrite(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for b.Loop() {
-				if _, err := store.StoreCompile(action, sealed, symbols, data); err != nil {
+				if _, err := store.StoreCompile(action, compiled); err != nil {
 					b.Fatal(err)
 				}
 			}

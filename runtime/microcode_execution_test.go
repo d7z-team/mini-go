@@ -59,7 +59,7 @@ func TestMicrocodeLoopRespectsPollAndInstanceBudgets(t *testing.T) {
 }
 
 func TestSlotEntryReleasePreservesRetryInputs(t *testing.T) {
-	f := frame{slotPC: -1, slotValues: []vmValue{newVMValue("String", "expired"), newVMValue("String", "live")}}
+	f := frame{function: &loadedFunction{}, slotPC: -1, slotValues: []vmValue{newVMValue("String", "expired"), newVMValue("String", "live")}}
 	inst := preparedInstruction{operands: &ir.RegisterFlow{ReleaseBefore: []uint32{0}}}
 	f.beginMicroInstruction(1, &inst)
 	if f.rawSlotValue(0) != (vmValue{}) {

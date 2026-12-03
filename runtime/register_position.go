@@ -50,45 +50,160 @@ func readRegisterBytes(raw []byte, primitive types.PrimitiveKind) uint64 {
 	return normalizeRegisterBits(bits, primitive)
 }
 
-// executePosition applies element and descriptor operations to their prepared
-// storage. Only the selected byte range is read.
-func (f *frame) executePosition(inst *preparedInstruction, reads *privateReadLease) (bool, error) {
-	if len(inst.operands.Inputs) == 0 {
-		return false, nil
-	}
-	layout, raw, ready := f.operandStorage(inst.operands.Inputs[0])
-	if !ready {
-		return false, nil
-	}
+type positionKind uint8
+
+const (
+	positionLength positionKind = iota + 1
+	positionArrayLength
+	positionString
+	positionArray
+	positionSlice
+	positionField
+)
+
+type positionPlan struct {
+	kind         positionKind
+	primitive    types.PrimitiveKind
+	width, at    uint32
+	offset, size uint32
+	temporary    int32
+	output       int32
+}
+
+// Position semantics are selected at preparation. The fallback uses the same
+// kernel for addressable storage whose physical owner is discovered at runtime.
+func planPosition(inst *preparedInstruction, layout preparedValueLayout) (positionPlan, bool) {
+	plan := positionPlan{temporary: -1, output: -1}
 	switch inst.op {
 	case preparedLen, preparedCap:
-		var length uint64
-		switch {
-		case layout.Primitive == types.PrimitiveString && inst.op == preparedLen:
-			length = binary.LittleEndian.Uint64(raw[16:])
-		case layout.Shape == types.Slice:
-			at := 16
-			if inst.op == preparedCap {
-				at = 24
-			}
-			length = binary.LittleEndian.Uint64(raw[at:])
-		case layout.Shape == types.Array:
-			length = inst.arrayLength
-		default:
-			return false, nil
+		if layout.Shape == types.Array {
+			plan.kind = positionArrayLength
+			break
 		}
-		if !f.writeInstructionScalar(inst, length) {
-			return false, nil
+		if layout.Shape != types.Slice && (layout.Primitive != types.PrimitiveString || inst.op != preparedLen) {
+			return plan, false
+		}
+		plan.kind, plan.at = positionLength, 16
+		if inst.op == preparedCap {
+			plan.at = 24
 		}
 	case preparedLoadIndex, preparedStringRuneAt, preparedStringNextRuneIndex:
+		if layout.Primitive == types.PrimitiveString {
+			plan.kind = positionString
+			break
+		}
+		if inst.op != preparedLoadIndex {
+			return plan, false
+		}
+		var element *preparedValueLayout
+		switch layout.Shape {
+		case types.Array:
+			plan.kind, element = positionArray, layout.ArrayElement
+		case types.Slice:
+			plan.kind, element = positionSlice, layout.SliceElement
+		}
+		if element == nil || element.Stride > 8 || element.Primitive == types.PrimitiveString || element.NumericKind == types.NumericInvalid && element.Primitive != types.PrimitiveBool {
+			return plan, false
+		}
+		plan.width, plan.primitive = element.Stride, element.Primitive
+	case preparedLoadField, preparedGetPath:
+		field := inst.fieldLayout
+		if field == nil || field.Stride > 8 || field.NumericKind == types.NumericInvalid && field.Primitive != types.PrimitiveBool {
+			return plan, false
+		}
+		plan.kind, plan.at, plan.width, plan.primitive = positionField, inst.fieldOffset, field.Stride, field.Primitive
+	default:
+		return plan, false
+	}
+	return plan, true
+}
+
+func (fn *loadedFunction) preparePositions() {
+	storage := fn.Storage
+	if storage == nil {
+		return
+	}
+	for i := range fn.Instructions {
+		inst := &fn.Instructions[i]
+		if inst.scalarOutput < 0 || len(inst.operands.Inputs) == 0 {
+			continue
+		}
+		input := inst.operands.Inputs[0]
+		var layout preparedValueLayout
+		var offset uint32
+		switch input.Kind {
+		case ir.OperandLocal:
+			layout, offset = storage.localLayouts[input.Index], storage.localOffsets[input.Index]
+		case ir.OperandSlot:
+			if storage.tempHeap[input.Index] {
+				continue
+			}
+			layout, offset = storage.tempLayouts[input.Index], storage.tempOffsets[input.Index]
+		default:
+			continue
+		}
+		if layout.Stride == 0 {
+			continue
+		}
+		plan, valid := planPosition(inst, layout)
+		if !valid {
+			continue
+		}
+		plan.offset, plan.size, plan.output = offset, layout.Stride, inst.scalarOutput
+		if input.Kind == ir.OperandSlot {
+			plan.temporary = int32(input.Index)
+		}
+		inst.position = &plan
+	}
+}
+
+// executePosition applies the prepared mode to the actual storage owner.
+func (f *frame) executePosition(inst *preparedInstruction, reads *privateReadLease) (bool, error) {
+	plan := inst.position
+	var raw []byte
+	if plan != nil {
+		owner, offset := f, plan.offset
+		if plan.temporary >= 0 {
+			if value := f.rawSlotValue(int(plan.temporary)); value.inlineOwner != nil {
+				owner = value.inlineOwner
+				if value.inlineTemp {
+					offset = owner.tempOffsets[value.inlineIndex]
+				} else {
+					offset = owner.inlineOffsets[value.inlineIndex]
+				}
+			}
+		}
+		raw = owner.payloadStorage[offset : offset+plan.size]
+	} else {
+		if len(inst.operands.Inputs) == 0 {
+			return false, nil
+		}
+		layout, storage, ready := f.operandStorage(inst.operands.Inputs[0])
+		if !ready {
+			return false, nil
+		}
+		fallback, valid := planPosition(inst, layout)
+		if !valid {
+			return false, nil
+		}
+		plan, raw = &fallback, storage
+	}
+	var result uint64
+	switch plan.kind {
+	case positionLength:
+		result = binary.LittleEndian.Uint64(raw[plan.at:])
+	case positionArrayLength:
+		result = inst.arrayLength
+	case positionField:
+		result = readRegisterBytes(raw[plan.at:plan.at+plan.width], plan.primitive)
+	case positionString, positionArray, positionSlice:
 		index, ok := f.instructionScalar(inst, 1)
 		if !ok {
 			return false, nil
 		}
 		i := int64(index)
-		var result uint64
-		switch {
-		case layout.Primitive == types.PrimitiveString:
+		switch plan.kind {
+		case positionString:
 			length := binary.LittleEndian.Uint64(raw[16:])
 			if i < 0 || index >= length {
 				if inst.op == preparedStringNextRuneIndex && i >= 0 && index == length {
@@ -135,60 +250,41 @@ func (f *frame) executePosition(inst *preparedInstruction, reads *privateReadLea
 					result = index + uint64(size)
 				}
 			}
-		case layout.Shape == types.Array || layout.Shape == types.Slice:
-			if inst.op != preparedLoadIndex {
-				return false, nil
-			}
-			element := layout.ArrayElement
-			if layout.Shape == types.Slice {
-				element = layout.SliceElement
-			}
-			if element == nil || element.Primitive == types.PrimitiveString || element.Stride > 8 ||
-				element.NumericKind == types.NumericInvalid && element.Primitive != types.PrimitiveBool {
-				return false, nil
-			}
+		case positionArray, positionSlice:
 			var bytes []byte
-			if layout.Shape == types.Array {
+			if plan.kind == positionArray {
 				length := inst.arrayLength
 				if !inst.indexInRange && (i < 0 || index >= length) {
 					return true, newGuestPanic(fmt.Errorf("array index out of range: %d", i))
 				}
-				at := index * uint64(element.Stride)
-				bytes = raw[at : at+uint64(element.Stride)]
+				at := index * uint64(plan.width)
+				bytes = raw[at : at+uint64(plan.width)]
 			} else {
 				length := binary.LittleEndian.Uint64(raw[16:])
 				if i < 0 || index >= length {
 					return true, newGuestPanic(fmt.Errorf("slice index out of range: %d", i))
 				}
-				start := binary.LittleEndian.Uint64(raw[8:]) + index*uint64(element.Stride)
+				start := binary.LittleEndian.Uint64(raw[8:]) + index*uint64(plan.width)
 				if start > math.MaxUint32 {
 					return true, errors.New("slice offset exceeds managed storage")
 				}
 				var scalar [8]byte
 				ref := guestRef{slot: binary.LittleEndian.Uint32(raw), generation: binary.LittleEndian.Uint32(raw[4:])}
-				if err := f.module.vm.heap.read(ref, uint32(start), scalar[:element.Stride]); err != nil {
+				if err := f.module.vm.heap.read(ref, uint32(start), scalar[:plan.width]); err != nil {
 					return true, err
 				}
-				bytes = scalar[:element.Stride]
+				bytes = scalar[:plan.width]
 			}
-			result = readRegisterBytes(bytes, element.Primitive)
+			result = readRegisterBytes(bytes, plan.primitive)
 		default:
 			return false, nil
 		}
-		if !f.writeInstructionScalar(inst, result) {
-			return false, nil
-		}
-	case preparedLoadField, preparedGetPath:
-		field := inst.fieldLayout
-		if field == nil || field.Stride > 8 || field.NumericKind == types.NumericInvalid && field.Primitive != types.PrimitiveBool {
-			return false, nil
-		}
-		at := inst.fieldOffset
-		result := readRegisterBytes(raw[at:at+field.Stride], field.Primitive)
-		if !f.writeInstructionScalar(inst, result) {
-			return false, nil
-		}
 	default:
+		return false, nil
+	}
+	if plan.output >= 0 {
+		f.registers[plan.output] = normalizeRegisterBits(result, inst.outputKind)
+	} else if !f.writeInstructionScalar(inst, result) {
 		return false, nil
 	}
 	f.slotInput = 0

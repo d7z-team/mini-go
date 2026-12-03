@@ -7,15 +7,14 @@ import (
 
 	"github.com/d7z-team/mini-go/compiler/cache"
 	"github.com/d7z-team/mini-go/compiler/workspace"
-	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
 type workspaceBuildCache struct {
 	request Request
 }
 
-func (c *workspaceBuildCache) Lookup(pkg workspace.PackageHeader, dependencyExportHashes map[string]string) (packageCacheLookup, error) {
-	action, key, err := workspaceCacheAction(pkg, dependencyExportHashes, c.request.Optimization, c.request.Limits)
+func (c *workspaceBuildCache) Lookup(pkg workspace.PackageHeader, dependencyExportHashes map[string]string, inlineInputs map[cache.InlineReference]string) (packageCacheLookup, error) {
+	action, key, err := workspaceCacheAction(pkg, dependencyExportHashes, c.request.Optimization, c.request.Limits, inlineInputs)
 	if err != nil {
 		return packageCacheLookup{}, err
 	}
@@ -48,10 +47,10 @@ func (c *workspaceBuildCache) Lookup(pkg workspace.PackageHeader, dependencyExpo
 			}
 			if retry.Hit {
 				release()
-				c.trace(cache.Event{Kind: "shared", ModulePath: pkg.Source.ModulePath, ActionKey: key, ArtifactHash: retry.ArtifactHash, Reason: "reused in-process package build"})
+				c.trace(cache.Event{Kind: "shared", ModulePath: pkg.Source.ModulePath, ActionKey: key, ArtifactHash: retry.Package.Hash(), Reason: "reused in-process package build"})
 				return packageCacheLookup{
-					Artifact: retry.Artifact, Symbols: retry.Symbols, ExportData: retry.ExportData,
-					ArtifactHash: retry.ArtifactHash, ExportHash: retry.ExportHash,
+					Package:      retry.Package,
+					ArtifactHash: retry.Package.Hash(), ExportHash: retry.Package.ExportHash(),
 					Hit: true, ReuseArtifact: true, Action: action, ActionKey: key,
 				}, nil
 			}
@@ -59,13 +58,11 @@ func (c *workspaceBuildCache) Lookup(pkg workspace.PackageHeader, dependencyExpo
 		}
 		return packageCacheLookup{Action: action, ActionKey: key}, nil
 	}
-	c.trace(cache.Event{Kind: "hit", ModulePath: pkg.Source.ModulePath, ActionKey: key, ArtifactHash: result.ArtifactHash, Reason: result.Reason})
+	c.trace(cache.Event{Kind: "hit", ModulePath: pkg.Source.ModulePath, ActionKey: key, ArtifactHash: result.Package.Hash(), Reason: result.Reason})
 	return packageCacheLookup{
-		Artifact:      result.Artifact,
-		Symbols:       result.Symbols,
-		ExportData:    result.ExportData,
-		ArtifactHash:  result.ArtifactHash,
-		ExportHash:    result.ExportHash,
+		Package:       result.Package,
+		ArtifactHash:  result.Package.Hash(),
+		ExportHash:    result.Package.ExportHash(),
 		Hit:           true,
 		ReuseArtifact: !c.request.CacheVerify,
 		Action:        action,
@@ -73,29 +70,30 @@ func (c *workspaceBuildCache) Lookup(pkg workspace.PackageHeader, dependencyExpo
 	}, nil
 }
 
-func (c *workspaceBuildCache) Store(lookup packageCacheLookup, artifact cache.CompiledArtifact, symbols ir.PackageSymbols, packageData cache.PackageData) error {
+func (c *workspaceBuildCache) Store(lookup packageCacheLookup, pkg cache.CompiledPackage) error {
 	if c.request.Cache == nil {
 		return nil
 	}
 	action, key := lookup.Action, lookup.ActionKey
-	manifest, err := c.request.Cache.StoreCompile(action, artifact, symbols, packageData)
+	manifest, err := c.request.Cache.StoreCompile(action, pkg)
 	if err != nil {
-		c.trace(cache.Event{Kind: "write_error", ModulePath: action.ModulePath, ActionKey: key, Reason: err.Error()})
+		c.trace(cache.Event{Kind: "write_error", ModulePath: action.ModulePath(), ActionKey: key, Reason: err.Error()})
 		return nil
 	}
-	c.trace(cache.Event{Kind: "store", ModulePath: action.ModulePath, ActionKey: key, ArtifactHash: manifest.ArtifactHash, ExportHash: manifest.ExportHash, Reason: "stored artifact and export data"})
+	c.trace(cache.Event{Kind: "store", ModulePath: action.ModulePath(), ActionKey: key, ArtifactHash: manifest.ArtifactHash, ExportHash: manifest.ExportHash, Reason: "stored artifact and export data"})
 	return nil
 }
 
-func (c *workspaceBuildCache) Verify(lookup packageCacheLookup, packageData cache.PackageData, hash string) error {
-	modulePath := lookup.Action.ModulePath
+func (c *workspaceBuildCache) Verify(lookup packageCacheLookup, pkg cache.CompiledPackage) error {
+	hash := pkg.Hash()
+	modulePath := lookup.Action.ModulePath()
 	if hash != lookup.ArtifactHash {
 		return fmt.Errorf("compile cache verify failed for %q: rebuilt artifact hash %s, cached %s", modulePath, hash, lookup.ArtifactHash)
 	}
-	if packageData.ExportHash != lookup.ExportHash {
-		return fmt.Errorf("compile cache verify failed for %q: rebuilt export hash %s, cached %s", modulePath, packageData.ExportHash, lookup.ExportHash)
+	if pkg.ExportHash() != lookup.ExportHash {
+		return fmt.Errorf("compile cache verify failed for %q: rebuilt export hash %s, cached %s", modulePath, pkg.ExportHash(), lookup.ExportHash)
 	}
-	c.trace(cache.Event{Kind: "verify", ModulePath: modulePath, ActionKey: lookup.ActionKey, ArtifactHash: hash, ExportHash: packageData.ExportHash, Reason: "rebuilt package state matches cache"})
+	c.trace(cache.Event{Kind: "verify", ModulePath: modulePath, ActionKey: lookup.ActionKey, ArtifactHash: hash, ExportHash: pkg.ExportHash(), Reason: "rebuilt package state matches cache"})
 	return nil
 }
 
@@ -105,7 +103,7 @@ func (c *workspaceBuildCache) trace(event cache.Event) {
 	}
 }
 
-func workspaceCacheAction(pkg workspace.PackageHeader, dependencyExportHashes map[string]string, optimization OptimizationLevel, limits Limits) (cache.Action, string, error) {
+func workspaceCacheAction(pkg workspace.PackageHeader, dependencyExportHashes map[string]string, optimization OptimizationLevel, limits Limits, inlineInputs map[cache.InlineReference]string) (cache.CompileAction, string, error) {
 	action := cache.NewCompileAction(
 		Identity(),
 		pkg.Source.SelectionTarget,
@@ -122,8 +120,10 @@ func workspaceCacheAction(pkg workspace.PackageHeader, dependencyExportHashes ma
 			Path: cachePath(resource.Path), Hash: resource.Hash, Selected: true,
 		})
 	}
-	key, err := action.Key()
-	return action, key, err
+	action.InlineInputs = inlineInputs
+	prepared := action.Prepare()
+	key, err := prepared.Key()
+	return prepared, key, err
 }
 
 func cacheSourceCandidates(files []workspace.SourceCandidate) []cache.SourceFile {

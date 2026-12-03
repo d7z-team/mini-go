@@ -221,6 +221,7 @@ Go 嵌入方用 `bytecode.ParseExtensions` 将助记符转为集合，通过 `ru
 在开发机或 CI 上使用匹配 SDK 版本的原生 Go CLI。要向 Rust、Node.js 或浏览器交付命令行程序，可运行
 `mini-go build -o program.json main.mgo`。对带有 `main` 的根包，省略 `-entry` 时生成名为
 `default` 的入口。库函数可用可重复的 `-entry 名称=函数` 显式导出。
+入口按包级函数名解析，同名类型方法通过实例的方法调用使用。
 
 在本仓库根目录运行以下示例，会把调试文件写到指定目录，入口 `default` 返回 42。
 
@@ -240,6 +241,8 @@ mini-go -C testdata/debug/source build -module sample -entry default=Answer \
 Go 嵌入方可直接调用 `(*compiler.Compiler).PrepareContext`，检查 `Checked.OK()`，然后分别用
 `bytecode.EncodeExecutionImage` 和 `bytecode.EncodeProgramSymbols` 编码结果。
 程序化语言分析使用 `compiler/language` 或 `compiler/service.Session`。
+底层 `compiler.Compile` 的 `Result.Packages` 返回不可变包句柄：`Code()` 取得冻结代码，
+`CopyExports()`、`CopySymbols()` 和 `Code().Copy()` 取得独立的可变副本。
 
 Rust 的 `Program::load` 和 TypeScript 的 `createRuntime` 加载构建好的镜像。离线浏览器应用应随应用交付这些镜像。
 Rust stdio 调试器通过 `mini-go-tools dap` 加载镜像、可选符号与源码映射。
@@ -247,7 +250,10 @@ Rust stdio 调试器通过 `mini-go-tools dap` 加载镜像、可选符号与源
 ## 编译缓存
 
 编译缓存默认使用 Mini-Go 缓存目录，`MINIGO_CACHE` 可指定绝对路径；Go 嵌入方可通过 `Config.Cache`
-注入 `compiler/cache.Backend`。CLI 提供：
+注入 `compiler/cache.Backend`。直接使用 compiler API 时，`Request.Cache` 接收 `compiler/cache.Cache`，
+可使用 `cache.New(backend)` 或 `cache.NewTransient(config)`。自定义 `Cache` 实现接收 `CompileAction`：
+调用方先配置 `Action`，再用 `Prepare()` 冻结输入；同一轮查找、加锁和保存复用该快照。
+`Inputs()` 返回独立副本，`ID()` 和 `Key()` 复用已准备的身份，`MaterialJSON()` 交付同一快照的诊断材料。CLI 提供：
 
 ```bash
 mini-go cache inspect

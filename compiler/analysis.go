@@ -12,7 +12,6 @@ import (
 	check "github.com/d7z-team/mini-go/compiler/semantic"
 	"github.com/d7z-team/mini-go/compiler/source"
 	"github.com/d7z-team/mini-go/compiler/target"
-	"github.com/d7z-team/mini-go/compiler/workspace"
 )
 
 // AnalysisRequest selects a semantic snapshot without emitting bytecode.
@@ -130,7 +129,7 @@ func analyzePackages(request AnalysisRequest, retainFacts bool) (AnalysisResult,
 				continue
 			}
 		}
-		parsed, diagnostics, parseErr := workspace.ParseOwnedPackageWithLimits(header.Source, limits)
+		parsed, diagnostics, parseErr := header.ParseSnapshotWithLimits(limits)
 		result.Stats.PackagesParsed++
 		if parseErr != nil {
 			return AnalysisResult{}, parseErr

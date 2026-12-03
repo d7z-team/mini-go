@@ -1,10 +1,68 @@
 package cache
 
 import (
+	"reflect"
 	"testing"
+
+	"github.com/d7z-team/mini-go/compiler/hir"
 
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
+
+func TestInlineBodiesPreserveIdentitiesAcrossSerialization(t *testing.T) {
+	data, err := FromArtifact(ir.NewArtifact("example/lib", "lib"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	functions := []hir.Function{{ID: "first"}, {ID: "second"}}
+	if err := data.SetInlineBodies(functions); err != nil {
+		t.Fatal(err)
+	}
+	wire, err := EncodeJSON(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := DecodeJSON(wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bodies, err := decoded.InlineFunctions()
+	if err != nil || !reflect.DeepEqual(bodies, functions) || !reflect.DeepEqual(data.InlineHashes, decoded.InlineHashes) {
+		t.Fatalf("inline stream round trip: %v %v", bodies, err)
+	}
+	for _, mutation := range []string{"body", "identity", "fingerprint", "trailing"} {
+		t.Run(mutation, func(t *testing.T) {
+			changed := clonePackageData(data)
+			switch mutation {
+			case "body":
+				changed.InlineBodies[len(changed.InlineBodies)-1] ^= 255
+			case "identity":
+				changed.InlineHashes[0].Function = "other"
+			case "fingerprint":
+				changed.InlineHashes[0].Hash = changed.InlineHashes[1].Hash
+			case "trailing":
+				changed.InlineBodies = append(changed.InlineBodies, 0)
+			}
+			if err := changed.Validate(); err == nil {
+				t.Fatal("accepted inconsistent inline metadata")
+			}
+		})
+	}
+}
+
+func TestInlineBodyIdentityIsIndependentOfRecordOrder(t *testing.T) {
+	functions := []hir.Function{{ID: "first", Body: []hir.Statement{{Kind: hir.StmtReturn}}}, {ID: "second"}}
+	var first, second PackageData
+	if err := first.SetInlineBodies(functions); err != nil {
+		t.Fatal(err)
+	}
+	if err := second.SetInlineBodies([]hir.Function{functions[1], functions[0]}); err != nil {
+		t.Fatal(err)
+	}
+	if first.InlineHashes[0].Hash != second.InlineHashes[1].Hash || first.InlineHashes[1].Hash != second.InlineHashes[0].Hash {
+		t.Fatal("record order changed a function identity")
+	}
+}
 
 func TestArtifactProjectionJSONRoundTrip(t *testing.T) {
 	artifact := ir.NewArtifact("example/lib", "lib")

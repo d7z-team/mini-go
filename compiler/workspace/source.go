@@ -41,21 +41,22 @@ type SourceCandidate struct {
 }
 
 type MemorySourceSet struct {
-	packages map[string]SourcePackage
+	packages map[string]SourceSnapshot
 	paths    []string
 }
 
 func NewMemorySourceSet(packages []SourcePackage) (MemorySourceSet, error) {
-	out := MemorySourceSet{packages: make(map[string]SourcePackage, len(packages))}
+	out := MemorySourceSet{packages: make(map[string]SourceSnapshot, len(packages))}
 	for _, source := range packages {
-		pkg, err := normalizePackage(source)
+		snapshot, err := FreezeSourcePackage(source)
 		if err != nil {
 			return MemorySourceSet{}, err
 		}
+		pkg := snapshot.data.source
 		if _, exists := out.packages[pkg.ModulePath]; exists {
 			return MemorySourceSet{}, fmt.Errorf("duplicate source package %q", pkg.ModulePath)
 		}
-		out.packages[pkg.ModulePath] = pkg
+		out.packages[pkg.ModulePath] = snapshot
 		out.paths = append(out.paths, pkg.ModulePath)
 	}
 	sort.Strings(out.paths)
@@ -67,9 +68,14 @@ func (s MemorySourceSet) PackagePaths() ([]string, error) {
 }
 
 func (s MemorySourceSet) Package(modulePath string) (SourcePackage, bool, error) {
+	snapshot, found, err := s.PackageSnapshot(modulePath)
+	return snapshot.Copy(), found, err
+}
+
+func (s MemorySourceSet) PackageSnapshot(modulePath string) (SourceSnapshot, bool, error) {
 	pkg, ok := s.packages[strings.TrimSpace(modulePath)]
 	if !ok {
-		return SourcePackage{}, false, nil
+		return SourceSnapshot{}, false, nil
 	}
-	return clonePackage(pkg), true, nil
+	return pkg, true, nil
 }

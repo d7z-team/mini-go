@@ -21,10 +21,7 @@ func (t *TypeTable) rebuildIndexes() error {
 	}
 	t.byID = make(map[TypeID]int, len(t.Nodes))
 	t.byName = make(map[TypeKey]TypeID)
-	t.cache = &typeTableCache{
-		underlying: make(map[TypeRef]TypeRef),
-		formatted:  make(map[TypeRef]string),
-	}
+	t.cache = newTypeTableCache()
 	for i := range t.Nodes {
 		node := &t.Nodes[i]
 		if node.ID == "" {
@@ -48,14 +45,15 @@ func (t *TypeTable) rebuildIndexes() error {
 
 func (t *TypeTable) Reindex() error { return t.rebuildIndexes() }
 
+func newTypeTableCache() *typeTableCache {
+	return &typeTableCache{underlying: make(map[TypeRef]TypeRef), formatted: make(map[TypeRef]string)}
+}
+
 // Add preserves successful exactness queries because their reachable nodes are
 // already complete. Replace changes that graph and also invalidates exactness.
 func (t *TypeTable) resetDerivedCaches(clearExact bool) {
 	if t.cache == nil {
-		t.cache = &typeTableCache{
-			underlying: make(map[TypeRef]TypeRef),
-			formatted:  make(map[TypeRef]string),
-		}
+		t.cache = newTypeTableCache()
 		return
 	}
 	t.cache.Lock()
@@ -71,7 +69,7 @@ func (t *TypeTable) Node(ref TypeRef) (TypeNode, bool) {
 	if t == nil || ref.Node == "" {
 		return TypeNode{}, false
 	}
-	if t.byID == nil || t.indexOwner != t {
+	if t.byID == nil {
 		if err := t.rebuildIndexes(); err != nil {
 			return TypeNode{}, false
 		}
@@ -94,7 +92,7 @@ func (t *TypeTable) Named(key TypeKey) (TypeNode, bool) {
 	if t == nil {
 		return TypeNode{}, false
 	}
-	if t.byName == nil || t.indexOwner != t {
+	if t.byName == nil {
 		if err := t.rebuildIndexes(); err != nil {
 			return TypeNode{}, false
 		}
@@ -115,6 +113,7 @@ func (t *TypeTable) Add(node TypeNode) error {
 		return errors.New("type node has no id")
 	}
 	if t.byID == nil || t.indexOwner != t {
+		t.Nodes = append([]TypeNode(nil), t.Nodes...)
 		if err := t.rebuildIndexes(); err != nil {
 			return err
 		}
@@ -150,6 +149,7 @@ func (t *TypeTable) Replace(node TypeNode) error {
 		return errors.New("type node has no id")
 	}
 	if t.byID == nil || t.indexOwner != t {
+		t.Nodes = append([]TypeNode(nil), t.Nodes...)
 		if err := t.rebuildIndexes(); err != nil {
 			return err
 		}

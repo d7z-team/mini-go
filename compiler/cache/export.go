@@ -3,6 +3,8 @@ package cache
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -11,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/d7z-team/mini-go/compiler/ast"
+	"github.com/d7z-team/mini-go/compiler/hir"
 	"github.com/d7z-team/mini-go/compiler/identity"
 	"github.com/d7z-team/mini-go/compiler/source"
 	"github.com/d7z-team/mini-go/compiler/types"
@@ -19,24 +22,42 @@ import (
 
 const (
 	ExportFormat  = "mini-go-package-export"
-	ExportVersion = 14
+	ExportVersion = 19
 )
 
 type PackageData struct {
-	AssemblyExports  []AssemblyExport  `json:"assembly_exports,omitempty"`
-	InlineBodies     []byte            `json:"inline_bodies,omitempty"`
-	Format           string            `json:"format"`
-	Version          int               `json:"version"`
-	ModulePath       string            `json:"module_path"`
-	Package          string            `json:"package"`
-	ArtifactHash     string            `json:"artifact_hash"`
-	ExportHash       string            `json:"export_hash"`
-	TypeTable        types.TypeTable   `json:"type_table"`
-	Constants        []ir.Constant     `json:"constants,omitempty"`
-	Exports          []ir.Export       `json:"exports,omitempty"`
-	Requirements     []ir.Requirement  `json:"requirements,omitempty"`
-	SourceFiles      []ir.SourceFile   `json:"source_files,omitempty"`
-	GenericTemplates []GenericTemplate `json:"generic_templates,omitempty"`
+	InlineHashes       []InlineFingerprint `json:"inline_hashes,omitempty"`
+	InlineDependencies []InlineDependency  `json:"inline_dependencies,omitempty"`
+	AssemblyExports    []AssemblyExport    `json:"assembly_exports,omitempty"`
+	InlineBodies       []byte              `json:"inline_bodies,omitempty"`
+	Format             string              `json:"format"`
+	Version            int                 `json:"version"`
+	ModulePath         string              `json:"module_path"`
+	Package            string              `json:"package"`
+	ArtifactHash       string              `json:"artifact_hash"`
+	ExportHash         string              `json:"export_hash"`
+	TypeTable          types.TypeTable     `json:"type_table"`
+	Constants          []ir.Constant       `json:"constants,omitempty"`
+	Exports            []ir.Export         `json:"exports,omitempty"`
+	Requirements       []ir.Requirement    `json:"requirements,omitempty"`
+	SourceFiles        []ir.SourceFile     `json:"source_files,omitempty"`
+	GenericTemplates   []GenericTemplate   `json:"generic_templates,omitempty"`
+}
+
+type (
+	InlineReference   struct{ ModulePath, Function string }
+	InlineFingerprint struct {
+		End      int    `json:"end"`
+		Function string `json:"function"`
+		Hash     string `json:"hash"`
+	}
+)
+
+type InlineDependency struct {
+	ModulePath string `json:"module_path"`
+	Function   string `json:"function"`
+	// Empty means the referenced function had no available inline body.
+	Hash string `json:"hash"`
 }
 
 type AssemblyExport struct {
@@ -133,22 +154,6 @@ func (p PackageData) WithArtifact(artifact ir.Artifact) (PackageData, error) {
 	return p, nil
 }
 
-// BindArtifact records dependency hashes finalized after a package cache hit.
-// The package's exported API is unchanged, so its existing export hash remains valid.
-func (p PackageData) BindArtifact(artifact ir.Artifact, artifactHash string) (PackageData, error) {
-	modulePath := strings.TrimSpace(artifact.Module.Path)
-	packageName := strings.TrimSpace(artifact.Module.Package)
-	if p.ModulePath != modulePath || p.Package != packageName {
-		return PackageData{}, fmt.Errorf("artifact module %s/%s does not match export data %s/%s", modulePath, packageName, p.ModulePath, p.Package)
-	}
-	if !validHash(artifactHash) {
-		return PackageData{}, errors.New("artifact contains an invalid hash")
-	}
-	p.ArtifactHash = artifactHash
-	p.Requirements = append([]ir.Requirement(nil), artifact.Requirements...)
-	return p, nil
-}
-
 func (p PackageData) ArtifactView() ir.Artifact {
 	return ir.Artifact{
 		Format: ir.Format, Version: ir.CurrentVersion, OpcodeSet: ir.OpcodeSet,
@@ -179,6 +184,17 @@ func (p PackageData) Validate() error {
 	}
 	if hash != p.ExportHash {
 		return errors.New("export data hash mismatch")
+	}
+	if err := p.validateInlineRecords(); err != nil {
+		return err
+	}
+	seenUses := make(map[InlineReference]bool, len(p.InlineDependencies))
+	for _, use := range p.InlineDependencies {
+		key := InlineReference{use.ModulePath, use.Function}
+		if use.ModulePath == "" || use.Function == "" || seenUses[key] || use.Hash != "" && !validHash(use.Hash) {
+			return errors.New("invalid inline dependency")
+		}
+		seenUses[key] = true
 	}
 	seen := make(map[types.DeclID]struct{}, len(p.GenericTemplates))
 	for _, template := range p.GenericTemplates {
@@ -217,12 +233,83 @@ func (p PackageData) Validate() error {
 	return nil
 }
 
+// SetInlineBodies owns the serialized source bodies and their individual identities.
+func (p *PackageData) SetInlineBodies(functions []hir.Function) error {
+	var encoded []byte
+	hashes := make([]InlineFingerprint, 0, len(functions))
+	seen := make(map[string]bool, len(functions))
+	for _, function := range functions {
+		if function.ID == "" || seen[function.ID] {
+			return errors.New("invalid inline function identity")
+		}
+		seen[function.ID] = true
+		start := len(encoded)
+		encoded = append(encoded, encodeInlineFunction(&function)...)
+		hashes = append(hashes, InlineFingerprint{Function: function.ID, End: len(encoded), Hash: inlineRecordHash(function.ID, encoded[start:])})
+	}
+	p.InlineBodies, p.InlineHashes = encoded, hashes
+	return nil
+}
+
+// InlineFunctions decodes owned records after verifying their individual identities.
+func (p PackageData) InlineFunctions() ([]hir.Function, error) {
+	if err := p.validateInlineRecords(); err != nil {
+		return nil, err
+	}
+	functions := make([]hir.Function, 0, len(p.InlineHashes))
+	start := 0
+	for _, fingerprint := range p.InlineHashes {
+		function, err := decodeInlineFunction(p.InlineBodies[start:fingerprint.End])
+		if err != nil {
+			return nil, fmt.Errorf("decode inline body: %w", err)
+		}
+		if function.ID != fingerprint.Function {
+			return nil, errors.New("inline body fingerprint mismatch")
+		}
+		functions = append(functions, function)
+		start = fingerprint.End
+	}
+	return functions, nil
+}
+
+func (p PackageData) validateInlineRecords() error {
+	start := 0
+	seen := make(map[string]bool, len(p.InlineHashes))
+	for _, fingerprint := range p.InlineHashes {
+		if fingerprint.End <= start || fingerprint.End > len(p.InlineBodies) || fingerprint.Function == "" || seen[fingerprint.Function] {
+			return errors.New("invalid inline body index")
+		}
+		if inlineRecordHash(fingerprint.Function, p.InlineBodies[start:fingerprint.End]) != fingerprint.Hash {
+			return errors.New("inline body fingerprint mismatch")
+		}
+		start = fingerprint.End
+		seen[fingerprint.Function] = true
+	}
+	if start != len(p.InlineBodies) {
+		return errors.New("inline body index mismatch")
+	}
+	return nil
+}
+
+func inlineRecordHash(function string, data []byte) string {
+	hash := sha256.New()
+	var length [8]byte
+	binary.LittleEndian.PutUint64(length[:], uint64(len(function)))
+	hash.Write(length[:])
+	hash.Write([]byte(function))
+	hash.Write(data)
+	return hex.EncodeToString(hash.Sum(nil))
+}
+
 func (p PackageData) Hash() (string, error) {
 	data := p
 	data.ArtifactHash = ""
 	data.ExportHash = ""
 	data.SourceFiles = nil
 	data.Requirements = nil
+	data.InlineBodies = nil
+	data.InlineHashes = nil
+	data.InlineDependencies = nil
 	exportedConstants := map[string]struct{}{}
 	for _, exported := range data.Exports {
 		if exported.Kind == "const" {
@@ -232,11 +319,16 @@ func (p PackageData) Hash() (string, error) {
 	constants := make([]ir.Constant, 0, len(exportedConstants))
 	for _, constant := range data.Constants {
 		if _, ok := exportedConstants[strings.TrimSpace(constant.ID)]; ok {
+			var compact bytes.Buffer
+			if err := json.Compact(&compact, constant.Value); err != nil {
+				return "", err
+			}
+			constant.Value = compact.Bytes()
 			constants = append(constants, constant)
 		}
 	}
 	data.Constants = constants
-	w := identity.New("mini-go/export/binary/v5")
+	w := identity.New("mini-go/export/binary/v10")
 	EncodeIdentityPackageData(w, data)
 	sum, err := w.Sum()
 	if err != nil {

@@ -1,35 +1,23 @@
 package compiler
 
 import (
-	"fmt"
 	"strings"
 
+	"github.com/d7z-team/mini-go/compiler/cache"
 	check "github.com/d7z-team/mini-go/compiler/semantic"
-	"github.com/d7z-team/mini-go/compiler/source"
 	"github.com/d7z-team/mini-go/compiler/types"
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
-func finalizeDirectArtifactRequirements(modulePath string, artifact *ir.Artifact, dependencyHashes map[string]string, diagnostics *[]source.Diagnostic) bool {
-	artifact.Requirements = append([]ir.Requirement(nil), artifact.Requirements...)
-	ok := true
-	for i, requirement := range artifact.Requirements {
-		if requirement.Kind != ir.RequirementSource {
-			continue
+func dependencyPackages(imports []string, exports map[string]cache.PackageData) []check.DependencyPackage {
+	artifacts := make(map[string]ir.Artifact, len(exports))
+	for path, data := range exports {
+		artifact := data.ArtifactView()
+		for _, assembly := range data.AssemblyExports {
+			artifact.Functions = append(artifact.Functions, ir.Function{ID: assembly.ID, RequiredOps: assembly.RequiredOps})
 		}
-		dependencyPath := strings.TrimSpace(requirement.ModulePath)
-		hash := strings.TrimSpace(dependencyHashes[dependencyPath])
-		if hash == "" {
-			*diagnostics = append(*diagnostics, diagnostic("compiler.workspace.module.missing", fmt.Sprintf("missing module %q required by %q", dependencyPath, modulePath)))
-			ok = false
-			continue
-		}
-		artifact.Requirements[i].Hash = hash
+		artifacts[path] = artifact
 	}
-	return ok
-}
-
-func dependencyPackages(imports []string, artifacts map[string]ir.Artifact) []check.DependencyPackage {
 	return semanticDependencies(imports, func(modulePath string) ([]check.DependencyExport, []string, bool) {
 		artifact, ok := artifacts[modulePath]
 		if !ok {

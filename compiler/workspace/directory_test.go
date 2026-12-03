@@ -89,8 +89,8 @@ func TestFilesystemAndMemorySourcesCompileIdentically(t *testing.T) {
 	}
 	left := compile(filesystem.Sources)
 	right := compile(memory)
-	leftRoot := left.Artifacts["example.com/project"]
-	rightRoot := right.Artifacts["example.com/project"]
+	leftRoot := left.Packages["example.com/project"].Code().Copy()
+	rightRoot := right.Packages["example.com/project"].Code().Copy()
 	leftHash, err := ir.Hash(&leftRoot)
 	if err != nil {
 		t.Fatal(err)
