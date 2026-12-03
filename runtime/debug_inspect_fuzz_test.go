@@ -11,6 +11,8 @@ func FuzzDebugVariables(f *testing.F) {
 	f.Add(0, 0, 1, true)
 	f.Add(1, 1, 1, true)
 	f.Add(-1, 1, 1, true)
+	f.Add(0, -1, 1, true)
+	f.Add(0, 0, 2, true)
 	f.Fuzz(func(t *testing.T, start, count, reference int, paused bool) {
 		state := ExecutionRunning
 		if paused {
@@ -28,13 +30,30 @@ func FuzzDebugVariables(f *testing.F) {
 			if err == nil {
 				t.Fatal("invalid debug variable request succeeded")
 			}
-			return
+			if !paused {
+				return
+			}
+			start, count = 0, 0
+			variables, err = execution.DebugVariables(1, start, count)
 		}
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(variables) > 2 {
-			t.Fatalf("returned %d variables", len(variables))
+		var selected []int
+		for index := range 2 {
+			if index >= start && (count == 0 || len(selected) < count) {
+				selected = append(selected, index)
+			}
+		}
+		if len(variables) != len(selected) {
+			t.Fatalf("page(%d, %d) returned %d variables, want %d", start, count, len(variables), len(selected))
+		}
+		for i, index := range selected {
+			variable := variables[i]
+			if variable.Name != [...]string{"first", "second"}[index] || variable.Value != [...]string{"1", "2"}[index] ||
+				variable.Type != "Int" || variable.VariablesReference != 0 {
+				t.Fatalf("page(%d, %d) variable %d = %+v", start, count, i, variable)
+			}
 		}
 	})
 }

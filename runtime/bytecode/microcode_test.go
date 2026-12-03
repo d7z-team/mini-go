@@ -63,12 +63,12 @@ func TestMicroCodeRoundTripPreservesNumericOperationsAndConcreteDescriptors(t *t
 		t.Fatalf("unstable slot encoding: %s / %s / %v", encoded, reencoded, err)
 	}
 	var shape struct {
-		Instructions [][3]uint32 `json:"instructions"`
+		Instructions InstructionSection `json:"instructions"`
 	}
 	if err := json.Unmarshal(encoded, &shape); err != nil {
 		t.Fatal(err)
 	}
-	if Opcode(shape.Instructions[0][0]) != OpZero {
+	if shape.Instructions[0].Op != OpZero {
 		t.Fatalf("unexpected encoded opcode: %s", encoded)
 	}
 }

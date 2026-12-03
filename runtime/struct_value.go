@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -11,9 +12,12 @@ import (
 // structSchema is the immutable executable layout of a struct type. Values use
 // field indexes internally; names remain available for reflection and display.
 type structSchema struct {
-	typ     vmType
-	fields  []TypeFieldInfo
-	indexes map[string]int
+	typ            vmType
+	fields         []TypeFieldInfo
+	indexes        map[string]int
+	reflectIndexes [4]int
+	reflectError   error
+	reflectValue   bool
 }
 
 func newStructSchema(typ vmType, fields []TypeFieldInfo) *structSchema {
@@ -24,6 +28,30 @@ func newStructSchema(typ vmType, fields []TypeFieldInfo) *structSchema {
 	}
 	for index, field := range schema.fields {
 		schema.indexes[field.Name] = index
+	}
+	if name := typ.String(); name == "reflect.Value" || name == "Value" {
+		schema.reflectValue = true
+		for i, name := range [...]string{"flags", "data", "target", "valueType"} {
+			index, field, found := schema.field(name)
+			schema.reflectIndexes[i] = index
+			if !found {
+				schema.reflectIndexes[i] = -1
+			}
+			valid := false
+			switch i {
+			case 0:
+				valid = found && field.RuntimeType.Primitive(types.PrimitiveUint)
+			case 1:
+				valid = found && field.RuntimeType.ref().Kind == types.Any
+			case 2:
+				valid = !found || field.RuntimeType.ref().Kind == types.Any
+			case 3:
+				valid = found && (field.RuntimeType.Is(types.Interface) || field.RuntimeType.String() == "reflect.Type")
+			}
+			if !valid && schema.reflectError == nil {
+				schema.reflectError = fmt.Errorf("reflect: Value payload field %s has invalid type", name)
+			}
+		}
 	}
 	return schema
 }

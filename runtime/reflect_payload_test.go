@@ -7,17 +7,12 @@ import (
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
-func TestReflectValuePayloadAllowsSparseDerivedFields(t *testing.T) {
+func TestReflectValuePayloadValidatesDynamicData(t *testing.T) {
 	value := zeroReflectValueValue()
 	if _, err := reflectValuePayload(value); err != nil {
 		t.Fatalf("zero Value payload: %v", err)
 	}
 	fields := value.Data.(*vmStruct)
-	capacity, _, _ := fields.schema.field("capacity")
-	fields.values[capacity] = vmValue{}
-	if _, err := reflectValuePayload(value); err != nil {
-		t.Fatalf("sparse Value payload: %v", err)
-	}
 	data, _, _ := fields.schema.field("data")
 	fields.values[data] = vmValue{}
 	if _, err := reflectValuePayload(value); err == nil || !strings.Contains(err.Error(), "data") {

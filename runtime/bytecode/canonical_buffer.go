@@ -8,6 +8,15 @@ import (
 	"github.com/d7z-team/mini-go/compiler/types"
 )
 
+func (w *canonicalBuffer) section(value json.Marshaler) {
+	encoded, err := value.MarshalJSON()
+	if err != nil {
+		w.err = err
+		return
+	}
+	w.data = append(w.data, encoded...)
+}
+
 // canonicalBuffer implements the string and raw-token policy shared by the
 // generated fixed-schema encoders. It retains no state outside one encoding.
 type canonicalBuffer struct {

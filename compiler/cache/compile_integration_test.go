@@ -224,15 +224,15 @@ const Value = complex(Third, -Third)
 	}
 }
 
-func TestCompileCacheRebindsImplementationOnlyDependencyChange(t *testing.T) {
+func TestCompileCacheRebindsNonInlineableDependencyChange(t *testing.T) {
 	backend := cache.NewMemoryBackend()
-	first, err := compileWorkspace(cachedWorkspacePackages("return lib.Value()\n", "func Value() int { return 41 }\n"), testWorkspaceOptions{Cache: backend})
+	first, err := compileWorkspace(cachedWorkspacePackages("return lib.Value()\n", "func Value() int { value := 41; for i := 0; i < 1; i++ { value += i }; return value }\n"), testWorkspaceOptions{Cache: backend})
 	if err != nil || !first.OK() {
 		t.Fatalf("first build failed: %v %#v", err, first.Diagnostics)
 	}
 	firstDependencyHash := artifactHash(t, first.Artifacts["example/lib"])
 	var events []cache.Event
-	second, err := compileWorkspace(cachedWorkspacePackages("return lib.Value()\n", "func Value() int { return 42 }\n"), testWorkspaceOptions{
+	second, err := compileWorkspace(cachedWorkspacePackages("return lib.Value()\n", "func Value() int { value := 42; for i := 0; i < 1; i++ { value += i }; return value }\n"), testWorkspaceOptions{
 		Cache: backend, TraceCache: func(event cache.Event) { events = append(events, event) },
 	})
 	if err != nil || !second.OK() {

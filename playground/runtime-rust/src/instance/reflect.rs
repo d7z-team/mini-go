@@ -4,7 +4,7 @@
 use super::*;
 
 impl Instance {
-    fn reflect_dynamic_value<'a>(
+    pub(super) fn reflect_dynamic_value<'a>(
         &self,
         mut value: &'a Value,
     ) -> Result<Option<&'a Value>, RuntimeError> {

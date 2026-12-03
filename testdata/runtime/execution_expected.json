@@ -1,4 +1,7 @@
 {
+	"stdlib_execution_regions": "42",
+	"typed_places": "42",
+	"stdlib_typed_views": "42",
 	"register_locations": "42",
 	"local_dataflow": "42",
 	"managed_graph_churn": "42",

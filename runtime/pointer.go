@@ -232,6 +232,9 @@ func pointerType(elem vmType) vmType {
 }
 
 func derefPointer(value vmValue) (vmValue, error) {
+	if pointer, ok := managedPointerView(value); ok {
+		return pointer.loadValue()
+	}
 	pointer, err := pointerValue(value)
 	if err != nil {
 		return vmValue{}, err
@@ -240,6 +243,9 @@ func derefPointer(value vmValue) (vmValue, error) {
 }
 
 func storePointer(pointerValueInput, value vmValue) error {
+	if pointer, ok := managedPointerView(pointerValueInput); ok {
+		return pointer.storeValue(value, false)
+	}
 	pointer, err := pointerValue(pointerValueInput)
 	if err != nil {
 		return err

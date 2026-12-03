@@ -10,6 +10,13 @@ import (
 	"github.com/d7z-team/mini-go/compiler/types"
 )
 
+func decodePayloadReference(raw []byte, output any) error {
+	if err := validateStrictJSON(raw, reflect.TypeOf(output)); err != nil {
+		return err
+	}
+	return unmarshalValidatedJSON(raw, output)
+}
+
 func TestCanonicalTypeReferencesRetainIndependentTokens(t *testing.T) {
 	var writer canonicalBuffer
 	ref := types.TypeRef{Kind: types.Named, Named: types.TypeKey{ModulePath: "example/\ufffd<>&", DeclID: "T"}, Node: "node"}
@@ -127,7 +134,7 @@ func TestFixedCanonicalEncodingMatchesJSON(t *testing.T) {
 				if err := DecodeInstructionPayload(actual, decoded.Interface()); err != nil {
 					t.Fatal(err)
 				}
-				if err := strictUnmarshal(actual, reference.Interface()); err != nil {
+				if err := decodePayloadReference(actual, reference.Interface()); err != nil {
 					t.Fatal(err)
 				}
 				if !reflect.DeepEqual(decoded.Interface(), reference.Interface()) {
@@ -151,7 +158,7 @@ func TestFixedPayloadDecodingMatchesStrictSchema(t *testing.T) {
 			actual.Elem().Set(reflect.ValueOf(initial))
 			expected.Elem().Set(reflect.ValueOf(initial))
 			err := DecodeInstructionPayload([]byte(raw), actual.Interface())
-			wantErr := strictUnmarshal([]byte(raw), expected.Interface())
+			wantErr := decodePayloadReference([]byte(raw), expected.Interface())
 			if (err == nil) != (wantErr == nil) {
 				t.Fatalf("%T %s: error=%v want=%v", initial, raw, err, wantErr)
 			}
@@ -211,14 +218,14 @@ func FuzzFixedPayloadDecodingMatchesStrictJSON(f *testing.F) {
 			actual.Elem().Set(reflect.ValueOf(initial))
 			reference.Elem().Set(reflect.ValueOf(initial))
 			err := DecodeInstructionPayload(raw, actual.Interface())
-			wantErr := strictUnmarshal(raw, reference.Interface())
+			wantErr := decodePayloadReference(raw, reference.Interface())
 			if (err == nil) != (wantErr == nil) || (err == nil && !reflect.DeepEqual(actual.Interface(), reference.Interface())) {
 				t.Fatalf("%T %q: got %+v, %v; want %+v, %v", initial, raw, actual.Interface(), err, reference.Interface(), wantErr)
 			}
 			if json.Valid(raw) {
 				validated := reflect.New(reflect.TypeOf(initial))
 				validated.Elem().Set(reflect.ValueOf(initial))
-				err := decodeInstructionPayload(raw, validated.Interface(), true)
+				err := decodeStrictJSON(raw, validated.Interface(), true)
 				if (err == nil) != (wantErr == nil) || (err == nil && !reflect.DeepEqual(validated.Interface(), reference.Interface())) {
 					t.Fatalf("validated %T %q: got %+v, %v; want %+v, %v", initial, raw, validated.Interface(), err, reference.Interface(), wantErr)
 				}

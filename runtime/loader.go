@@ -3,7 +3,6 @@ package runtime
 import (
 	"bytes"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/d7z-team/mini-go/compiler/types"
@@ -11,17 +10,18 @@ import (
 )
 
 type executable struct {
-	Artifact        ir.Artifact
-	Hash            string
-	Types           map[string]types.TypeNode
-	Functions       map[string]loadedFunction
-	FunctionOrder   []loadedFunction
-	FunctionIndexes map[string]int
-	Exports         map[string]ir.Export
-	Constants       map[string]int
-	Globals         map[string]int
-	StorageTypeKeys []string
-	runtimeTypes    map[types.TypeRef]vmType
+	InterfaceCallSites int
+	Artifact           ir.Artifact
+	Hash               string
+	Types              map[string]types.TypeNode
+	Functions          map[string]loadedFunction
+	FunctionOrder      []loadedFunction
+	FunctionIndexes    map[string]int
+	Exports            map[string]ir.Export
+	Constants          map[string]int
+	Globals            map[string]int
+	StorageTypeKeys    []string
+	runtimeTypes       map[types.TypeRef]vmType
 }
 
 func (e *executable) hasType(name string) bool {
@@ -52,13 +52,11 @@ type loader struct {
 }
 
 type loadedFunction struct {
-	Storage      *frameStoragePlan
-	Decl         ir.Function
-	Instructions []preparedInstruction
-	// PrivateRunEnd maps an executable PC to the exclusive end of its contiguous
-	// loader-proven scalar run inside the same basic block. Zero means that the
-	// ordinary owner-aware path must execute the instruction.
-	PrivateRunEnd    []uint32
+	Storage          *frameStoragePlan
+	Decl             ir.Function
+	Instructions     []preparedInstruction
+	Operations       []preparedOperation
+	ScalarConstants  []uint64
 	LocalIndexes     map[string]int
 	UpvalueIndexes   map[string]int
 	ResultTypes      []vmType
@@ -108,6 +106,7 @@ func (l *loader) loadValidated(artifact ir.Artifact) (*executable, error) {
 	functions := make(map[string]loadedFunction, len(artifact.Functions))
 	functionOrder := make([]loadedFunction, 0, len(artifact.Functions))
 	functionIndexes := make(map[string]int, len(artifact.Functions))
+	interfaceCallSites := 0
 	// Every reference here belongs to the same artifact table. Reuse its
 	// immutable plan across functions; the lookup itself ends with loading.
 	layouts := make(map[types.TypeRef]preparedValueLayout)
@@ -201,6 +200,7 @@ func (l *loader) loadValidated(artifact ir.Artifact) (*executable, error) {
 					}
 					prepared.inputKinds[index], _ = types.View(&artifact.TypeTable, typ).Primitive()
 					if index == 0 {
+						prepared.inputShape = prepareType(typ).ShapeKind()
 						length, _, _ := types.View(&artifact.TypeTable, typ).Array()
 						prepared.arrayLength = uint64(length)
 						if prepared.op == preparedLoadField || prepared.op == preparedGetPath {
@@ -249,56 +249,71 @@ func (l *loader) loadValidated(artifact ir.Artifact) (*executable, error) {
 			if prepared.local != nil {
 				prepared.localIndex = localIndexes[prepared.local.Local]
 			}
-			if prepared.upvalue != nil {
-				prepared.upvalueIndex = upvalueIndexes[prepared.upvalue.Upvalue]
-			}
-			if prepared.global != nil {
-				prepared.globalIndex = globalIndexes[prepared.global.Global]
-			}
 			if prepared.jump != nil {
 				prepared.jumpPC = labels[prepared.jump.Label]
 			}
-			if payload := prepared.typeDispatch; payload != nil {
-				dispatch := &preparedTypeSwitch{subject: localIndexes[payload.Subject], fallback: labels[payload.Default], fallbackLocal: -1}
-				if payload.DefaultLocal != "" {
-					dispatch.fallbackLocal = localIndexes[payload.DefaultLocal]
+			if prepared.preparedInstructionAux != nil {
+				if prepared.op == preparedCallInterface {
+					prepared.interfaceCallIndex = interfaceCallSites
+					interfaceCallSites++
 				}
-				for _, match := range payload.Cases {
-					entry := preparedTypeCase{typ: prepareType(match.Type), target: labels[match.Label], binding: -1, original: match.Original}
-					if match.Binding != "" {
-						entry.binding = localIndexes[match.Binding]
+				if prepared.upvalue != nil {
+					prepared.upvalueIndex = upvalueIndexes[prepared.upvalue.Upvalue]
+				}
+				if prepared.global != nil {
+					prepared.globalIndex = globalIndexes[prepared.global.Global]
+				}
+				if payload := prepared.typeDispatch; payload != nil {
+					dispatch := &preparedTypeSwitch{subject: localIndexes[payload.Subject], fallback: labels[payload.Default], fallbackLocal: -1}
+					if payload.DefaultLocal != "" {
+						dispatch.fallbackLocal = localIndexes[payload.DefaultLocal]
 					}
-					if dispatch.concreteEnd == len(dispatch.cases) {
-						if key, ok := typeDispatchIdentityOf(entry.typ); ok {
-							if dispatch.concrete == nil {
-								dispatch.concrete = make(map[typeDispatchIdentity]int)
-							}
-							if _, exists := dispatch.concrete[key]; !exists {
-								dispatch.concrete[key] = len(dispatch.cases)
-							}
-							dispatch.concreteEnd++
+					for _, match := range payload.Cases {
+						entry := preparedTypeCase{typ: prepareType(match.Type), target: labels[match.Label], binding: -1, original: match.Original}
+						if match.Binding != "" {
+							entry.binding = localIndexes[match.Binding]
 						}
+						if dispatch.concreteEnd == len(dispatch.cases) {
+							if key, ok := typeDispatchIdentityOf(entry.typ); ok {
+								if dispatch.concrete == nil {
+									dispatch.concrete = make(map[typeDispatchIdentity]int)
+								}
+								if _, exists := dispatch.concrete[key]; !exists {
+									dispatch.concrete[key] = len(dispatch.cases)
+								}
+								dispatch.concreteEnd++
+							}
+						}
+						dispatch.cases = append(dispatch.cases, entry)
 					}
-					dispatch.cases = append(dispatch.cases, entry)
+					prepared.dispatch = dispatch
 				}
-				prepared.dispatch = dispatch
-			}
-			if prepared.address != nil && prepared.address.Kind == "local" {
-				if index, ok := localIndexes[prepared.address.Local]; ok {
-					localEscapes[index] = true
-				}
-			}
-			if prepared.closure != nil {
-				for _, capture := range prepared.closure.Captures {
-					if capture.Kind != "local" {
-						continue
-					}
-					if index, ok := localIndexes[capture.Local]; ok {
-						localEscapes[index] = true
+				if prepared.closure != nil {
+					for _, capture := range prepared.closure.Captures {
+						if capture.Kind != "local" {
+							continue
+						}
+						if index, ok := localIndexes[capture.Local]; ok {
+							localEscapes[index] = true
+						}
 					}
 				}
 			}
 			instructions = append(instructions, prepared)
+		}
+		preparePlaces(instructions, flow.ExecutableBlocks(fn.Code), localIndexes, localTypes, localLayouts, temporaryTypes)
+		for index := range instructions {
+			instruction := &instructions[index]
+			if instruction.preparedInstructionAux != nil && instruction.address != nil && instruction.address.Kind == "local" {
+				root := localIndexes[instruction.address.Local]
+				instruction.addressPlan, err = prepareAddressPath(root, localTypes[root], localLayouts[root], instruction.address.Path, localIndexes)
+				if err != nil {
+					return nil, fmt.Errorf("function %s address: %w", fn.ID, err)
+				}
+			}
+			if instruction.preparedInstructionAux != nil && instruction.address != nil && instruction.address.Kind == "local" && instruction.place == nil {
+				localEscapes[localIndexes[instruction.address.Local]] = true
+			}
 		}
 		loaded := loadedFunction{
 			Decl:             fn,
@@ -314,39 +329,102 @@ func (l *loader) loadValidated(artifact ir.Artifact) (*executable, error) {
 			TemporaryTypes:   temporaryTypes,
 			TemporaryLayouts: temporaryLayouts,
 		}
-		loaded.PrivateRunEnd = make([]uint32, len(instructions))
 		for index := range loaded.Instructions {
-			loaded.Instructions[index].private = loaded.Instructions[index].classifyPrivate(localTypes, localEscapes)
-		}
-		for _, block := range flow.ExecutableBlocks(fn.Code) {
-			end := block.First + block.Count
-			for start := block.First; start < end; {
-				if !loaded.Instructions[start].private {
-					start++
-					continue
-				}
-				runEnd := start + 1
-				for runEnd < end && loaded.Instructions[runEnd].private {
-					runEnd++
-				}
-				for pc := start; pc < runEnd; pc++ {
-					loaded.PrivateRunEnd[pc] = runEnd
-					cmp := &loaded.Instructions[pc]
-					if pc+1 < runEnd && cmp.op == preparedBinary && cmp.operator >= operatorEqual && cmp.operator <= operatorGreaterEqual &&
-						cmp.inputKinds[0] >= types.PrimitiveInt && cmp.inputKinds[0] <= types.PrimitiveUintptr && cmp.inputKinds[0] == cmp.inputKinds[1] {
-						branch := &loaded.Instructions[pc+1]
-						dst := cmp.operands.Outputs[0]
-						cmp.compareBranch = branch.op == preparedJumpIf && branch.operands.Inputs[0] == (ir.Operand{Kind: ir.OperandSlot, Index: dst}) &&
-							len(branch.operands.ReleaseBefore) == 0 && slices.Contains(branch.operands.Release, dst)
+			instruction := &loaded.Instructions[index]
+			instruction.scalarReleases = true
+			for _, releases := range [][]uint32{instruction.operands.ReleaseBefore, instruction.operands.Release} {
+				for _, slot := range releases {
+					kind := temporaryLayouts[slot].Primitive
+					if kind != types.PrimitiveBool && (kind < types.PrimitiveInt || kind > types.PrimitiveFloat64) {
+						instruction.scalarReleases = false
 					}
 				}
-				start = runEnd
+			}
+			instruction.private = instruction.classifyPrivate(localTypes, localEscapes)
+			if instruction.private {
+				instruction.effects &^= ir.EffectAllocate
+				if instruction.op != preparedLoadIndex && instruction.op != preparedStringRuneAt && instruction.op != preparedStringNextRuneIndex &&
+					instruction.op != preparedTypeAssert &&
+					instruction.operator != operatorDiv && instruction.operator != operatorMod && instruction.operator != operatorShiftLeft && instruction.operator != operatorShiftRight {
+					instruction.effects &^= ir.EffectTrap
+				}
+			}
+			for inputIndex, operand := range instruction.operands.Inputs {
+				if inputIndex >= len(instruction.scalarInputs) {
+					break
+				}
+				kind := instruction.inputKinds[inputIndex]
+				if kind != types.PrimitiveBool && (kind < types.PrimitiveInt || kind > types.PrimitiveFloat64) {
+					continue
+				}
+				position := &instruction.scalarInputs[inputIndex]
+				switch operand.Kind {
+				case ir.OperandLocal:
+					if !localEscapes[operand.Index] {
+						position.register = int32(operand.Index)
+					}
+				case ir.OperandSlot:
+					position.register = int32(len(localTypes)) + int32(operand.Index)
+				case ir.OperandConstant:
+					constant := artifact.Constants[operand.Index]
+					value, numeric, err := decodeNumericConstant(prepareType(constant.Type), constant.Value)
+					if err != nil {
+						return nil, fmt.Errorf("constant %s: %w", constant.ID, err)
+					}
+					if numeric {
+						position.bits, position.register = value.scalar, -1
+					} else if kind == types.PrimitiveBool {
+						position.register = -1
+						if bytes.Equal(bytes.TrimSpace(constant.Value), []byte("true")) {
+							position.bits = 1
+						}
+					}
+				}
+			}
+			if len(instruction.operands.Outputs) != 0 {
+				output := instruction.operands.Outputs[0]
+				kind := instruction.outputKind
+				if kind == types.PrimitiveBool || kind >= types.PrimitiveInt && kind <= types.PrimitiveFloat64 {
+					if output&ir.LocalOutput == 0 {
+						instruction.scalarOutput = int32(len(localTypes)) + int32(output)
+					} else if !localEscapes[output&^ir.LocalOutput] {
+						instruction.scalarOutput = int32(output &^ ir.LocalOutput)
+					}
+				}
+			}
+			if instruction.op == preparedLoadIndex && instruction.arrayLength != 0 && len(instruction.operands.Inputs) == 2 {
+				index := instruction.scalarInputs[1]
+				instruction.indexInRange = index.register == -1 && index.bits < instruction.arrayLength
+			}
+			if instruction.private && instruction.op == preparedLoadLocal && instruction.scalarOutput >= 0 {
+				instruction.scalarInputs[0].register = int32(instruction.localIndex)
+			}
+			if instruction.private && instruction.op == preparedStoreLocal && directFrameLocal(localTypes[instruction.localIndex]) {
+				instruction.scalarOutput = int32(instruction.localIndex)
+				instruction.outputKind = localLayouts[instruction.localIndex].Primitive
+			}
+			instruction.prepareKernel()
+			if instruction.op == preparedCallValue || instruction.op == preparedCallInterface {
+				instruction.arguments = make([]preparedArgument, len(instruction.operands.Inputs))
+				for i, input := range instruction.operands.Inputs {
+					var typ vmType
+					switch input.Kind {
+					case ir.OperandLocal:
+						typ = localTypes[input.Index]
+					case ir.OperandSlot:
+						typ = temporaryTypes[input.Index]
+					case ir.OperandConstant:
+						typ = prepareType(artifact.Constants[input.Index].Type)
+					}
+					instruction.arguments[i] = preparedArgument{typ: typ, primitive: typ.Underlying().ref().Primitive, copy: input.Kind != ir.OperandConstant}
+				}
 			}
 		}
 		loaded.FrameValueBytes = preparedFrameLogicalBytes(nil, loaded, 0)
 		if err := prepareFrameStorage(&loaded, nil); err != nil {
 			return nil, fmt.Errorf("function %s storage: %w", fn.ID, err)
 		}
+		loaded.prepareOperations()
 		storageCells := make([]bool, len(localTypes))
 		for index := range localTypes {
 			if directFrameLocal(localTypes[index]) {
@@ -378,10 +456,11 @@ func (l *loader) loadValidated(artifact ir.Artifact) (*executable, error) {
 		exports[export.Name] = export
 	}
 	loaded := &executable{
-		Artifact:  artifact,
-		Hash:      hash,
-		Types:     typeIndex,
-		Functions: functions, FunctionOrder: functionOrder, FunctionIndexes: functionIndexes,
+		InterfaceCallSites: interfaceCallSites,
+		Artifact:           artifact,
+		Hash:               hash,
+		Types:              typeIndex,
+		Functions:          functions, FunctionOrder: functionOrder, FunctionIndexes: functionIndexes,
 		Exports:      exports,
 		Constants:    constantIndexes,
 		Globals:      globalIndexes,
@@ -436,7 +515,7 @@ func (l *loader) loadValidated(artifact ir.Artifact) (*executable, error) {
 }
 
 func (inst *preparedInstruction) bindTypes(table *types.TypeTable, modulePath string, prepared ...func(types.TypeRef) vmType) {
-	if inst == nil || table == nil {
+	if inst == nil || table == nil || inst.preparedInstructionAux == nil {
 		return
 	}
 	typeFor := func(ref types.TypeRef) vmType {

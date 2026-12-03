@@ -3,32 +3,10 @@ package optimize
 import "github.com/d7z-team/mini-go/compiler/hir"
 
 func removeDeadPureLocalStoresOnce(body []hir.Statement, resultLocals []string, unavailable map[string]bool) ([]hir.Statement, bool) {
-	cfg := buildControlFlow(body)
-	localIndex := make(map[string]int)
-	addLocal := func(local string) {
-		if local != "" {
-			if _, ok := localIndex[local]; !ok {
-				localIndex[local] = len(localIndex)
-			}
-		}
-	}
-	protected := make(map[string]struct{})
-	for _, local := range resultLocals {
-		addLocal(local)
-		protected[local] = struct{}{}
-	}
-	uses := make([][]uint64, len(body))
-	defs := make([][]uint64, len(body))
-	for _, statement := range body {
-		collectStatementProtectedLocals(statement, protected)
-		collectStatementLocalNames(statement, addLocal)
-	}
+	cfg := buildControlFlow(body, resultLocals...)
+	localIndex, protected := cfg.locals, cfg.protected
+	uses, defs := cfg.uses, cfg.defs
 	words := (len(localIndex) + 63) / 64
-	for index, statement := range body {
-		uses[index] = make([]uint64, words)
-		defs[index] = make([]uint64, words)
-		collectStatementBits(statement, localIndex, uses[index], defs[index])
-	}
 	liveIn := make([][]uint64, len(body))
 	liveOut := make([][]uint64, len(body))
 	for index := range body {

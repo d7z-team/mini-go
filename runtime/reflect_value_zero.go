@@ -7,6 +7,9 @@ import (
 )
 
 func reflectValueIsZero(module *moduleInstance, value vmValue) bool {
+	if value.Type.ref().Kind == types.Any || module.isInterfaceType(value.Type) {
+		return isNilDynamicInterface(module, value)
+	}
 	data := value.materializedData()
 	if data == nil {
 		return true
@@ -24,9 +27,6 @@ func reflectValueIsZero(module *moduleInstance, value vmValue) bool {
 		return data == 0
 	case complex128:
 		return data == 0
-	case vmValue:
-		// A boxed interface is nonzero even when its dynamic value is zero.
-		return false
 	case *vmSlice:
 		return data == nil
 	case *vmArray:
@@ -66,11 +66,7 @@ func reflectValueIsZero(module *moduleInstance, value vmValue) bool {
 
 func reflectValueIsNil(value vmValue, info TypeInfo) bool {
 	if value.Type.ref().Kind == types.Any {
-		if value.payload() == nil {
-			return true
-		}
-		inner, ok := value.payload().(vmValue)
-		return ok && reflectValueIsNil(inner, reflectTypeInfoForTypeText(nil, inner.Type.String()))
+		return value.payload() == nil
 	}
 	switch strings.TrimSpace(info.Kind) {
 	case "slice":

@@ -8,7 +8,7 @@ import (
 
 const (
 	Format         = "mini-go-ir"
-	CurrentVersion = 38
+	CurrentVersion = 39
 	OpcodeSet      = "minigo.ir.v23"
 )
 

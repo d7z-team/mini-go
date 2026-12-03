@@ -14,7 +14,7 @@ type IntrinsicID string
 
 // IntrinsicSchema identifies the descriptor and execution semantics used by
 // source primitives, fixed dynamic instructions and typed host imports.
-const IntrinsicSchema = "minigo.intrinsic.v12"
+const IntrinsicSchema = "minigo.intrinsic.v14"
 
 // IntrinsicEffect describes how an intrinsic interacts with VM state.
 type IntrinsicEffect uint8
@@ -106,6 +106,14 @@ var intrinsicDescriptors = []IntrinsicDescriptor{
 	{ID: "reflect.map_entry_ids", Reflect: 51, BoxedInputs: true, SourceModule: "reflect", SourceFunction: "mapEntryIDs", Signature: "function(Any) Slice<Uint64>", ArgCount: 1, ResultCount: 1},
 	{ID: "reflect.map_read_entry", Reflect: 52, BoxedInputs: true, SourceModule: "reflect", SourceFunction: "mapReadEntry", Signature: "function(Any, Uint64) tuple(Any, Any, Bool)", ArgCount: 2, ResultCount: 3},
 	{ID: "reflect.collection_size", Reflect: 53, BoxedInputs: true, SourceModule: "reflect", SourceFunction: "collectionSize", Signature: "function(Any, Bool) Int", ArgCount: 2, ResultCount: 1},
+	{ID: "reflect.value_read_bool", Reflect: 54, SourceModule: "reflect", SourceFunction: "runtimeValueReadBool", Signature: "function(reflect.Value, Uint) tuple(Bool, String, Bool)", ArgCount: 2, ResultCount: 3},
+	{ID: "reflect.value_write", Reflect: 55, SourceModule: "reflect", SourceFunction: "runtimeValueWrite", Signature: "function(reflect.Value, Any, Uint) tuple(String, Bool)", ArgCount: 3, ResultCount: 2, Effect: IntrinsicMutatesVM},
+	{ID: "reflect.value_read_int", Reflect: 56, SourceModule: "reflect", SourceFunction: "runtimeValueReadInt", Signature: "function(reflect.Value, Uint) tuple(Int, String, Bool)", ArgCount: 2, ResultCount: 3},
+	{ID: "reflect.value_read_int64", Reflect: 57, SourceModule: "reflect", SourceFunction: "runtimeValueReadInt64", Signature: "function(reflect.Value, Uint) tuple(Int64, String, Bool)", ArgCount: 2, ResultCount: 3},
+	{ID: "reflect.value_read_uint64", Reflect: 58, SourceModule: "reflect", SourceFunction: "runtimeValueReadUint64", Signature: "function(reflect.Value, Uint) tuple(Uint64, String, Bool)", ArgCount: 2, ResultCount: 3},
+	{ID: "reflect.value_read_float64", Reflect: 59, SourceModule: "reflect", SourceFunction: "runtimeValueReadFloat64", Signature: "function(reflect.Value, Uint) tuple(Float64, String, Bool)", ArgCount: 2, ResultCount: 3},
+	{ID: "reflect.value_read_complex128", Reflect: 60, SourceModule: "reflect", SourceFunction: "runtimeValueReadComplex128", Signature: "function(reflect.Value, Uint) tuple(Complex128, String, Bool)", ArgCount: 2, ResultCount: 3},
+	{ID: "reflect.value_read_string", Reflect: 61, SourceModule: "reflect", SourceFunction: "runtimeValueReadString", Signature: "function(reflect.Value, Uint) tuple(String, String, Bool)", ArgCount: 2, ResultCount: 3},
 	{ID: "host.clock_wall_v1", SourceModule: "time", SourceFunction: "runtimeNow", Signature: "function() tuple(Int64, Int64)", ResultCount: 2, Effect: IntrinsicReadsRuntime},
 }
 

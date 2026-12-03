@@ -9,13 +9,13 @@ import (
 	"github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
-// InlineModule carries checked assembly bodies and their defining type table.
+// InlineModule carries bounded source bodies and their defining type table.
 type InlineModule struct {
 	Functions []hir.Function
 	Types     *types.TypeTable
 }
 
-// InlineDecision describes one assembly call considered during optimization.
+// InlineDecision describes one static call considered during optimization.
 // Cost counts HIR statements and expressions copied into the caller.
 type InlineDecision struct {
 	CallerModule, Caller, CalleeModule, Callee string
@@ -25,16 +25,16 @@ type InlineDecision struct {
 	Reason                                     string
 }
 
-type asmTarget struct{ module, id string }
+type inlineTarget struct{ module, id string }
 
 const (
-	maxInlineStatements   = 40
-	maxInlineLocals       = 40
-	maxAssemblyInlineCost = 90
+	maxInlineStatements = 40
+	maxInlineLocals     = 40
+	maxSourceInlineCost = 90
 )
 
-type assemblyCandidate struct {
-	calls       []asmTarget
+type sourceInlineCandidate struct {
+	calls       []inlineTarget
 	roots       []types.TypeRef
 	fn          hir.Function
 	directYield bool
@@ -53,21 +53,25 @@ func visitInlineExpression(e *hir.Expression, visit func(*hir.Expression)) {
 	visit(e)
 }
 
-// ExportInlineBodies retains the small source kernels and dispatchers an importing
-// package may expand, including private helpers called by an exported kernel.
+// ExportInlineBodies retains small source functions and assembly dispatchers,
+// including the private helpers needed to prove an acyclic inline closure.
 func ExportInlineBodies(program hir.Program) []hir.Function {
 	kernels := make(map[string]bool)
+	all := make(map[inlineTarget]hir.Function, len(program.Functions))
 	for _, f := range program.Functions {
+		all[inlineTarget{program.ModulePath, f.ID}] = f
 		if f.Assembly {
 			kernels[f.ID] = true
 		}
 	}
+	ordinary, _ := sourceInlineCandidates(all, "", LevelFull, false)
 	var bodies []hir.Function
 	for _, f := range program.Functions {
 		if len(f.Body) > maxInlineStatements || len(f.Locals) > maxInlineLocals {
 			continue
 		}
-		relevant := f.Assembly
+		_, eligible := ordinary[inlineTarget{program.ModulePath, f.ID}]
+		relevant := f.Assembly || eligible
 		for i := range f.Body {
 			if relevant {
 				break
@@ -87,9 +91,9 @@ func ExportInlineBodies(program hir.Program) []hir.Function {
 	return bodies
 }
 
-func assemblyInlineCandidates(bodies map[asmTarget]hir.Function, level Level, explain bool) (map[asmTarget]assemblyCandidate, map[asmTarget]string) {
-	candidates := map[asmTarget]assemblyCandidate{}
-	reasons := map[asmTarget]string{}
+func sourceInlineCandidates(bodies map[inlineTarget]hir.Function, ownerModule string, level Level, explain bool) (map[inlineTarget]sourceInlineCandidate, map[inlineTarget]string) {
+	candidates := map[inlineTarget]sourceInlineCandidate{}
+	reasons := map[inlineTarget]string{}
 	for target, fn := range bodies {
 		if len(fn.Body) > maxInlineStatements || len(fn.Locals) > maxInlineLocals || len(fn.Upvalues) != 0 || len(fn.ResultLocals) != 0 || fn.Signature.Variadic || len(fn.Locals) < len(fn.Signature.Params) {
 			if explain && fn.Assembly {
@@ -97,13 +101,13 @@ func assemblyInlineCandidates(bodies map[asmTarget]hir.Function, level Level, ex
 			}
 			continue
 		}
-		var calls []asmTarget
+		var calls []inlineTarget
 		var roots []types.TypeRef
 		for _, local := range fn.Locals {
 			roots = append(roots, local.Type)
 		}
 		roots = append(roots, fn.Signature.Results...)
-		relevant := fn.Assembly
+		relevant := fn.Assembly || target.module != ownerModule && level >= LevelFull && len(fn.Body) <= 4 && len(fn.Locals) <= 8
 		safe := true
 		cost := 0
 		returns := 0
@@ -146,12 +150,12 @@ func assemblyInlineCandidates(bodies map[asmTarget]hir.Function, level Level, ex
 						if module == "" {
 							module = target.module
 						}
-						key := asmTarget{module, e.Function}
+						key := inlineTarget{module, e.Function}
 						calls = append(calls, key)
 						callee := bodies[key]
 						if callee.Assembly {
 							relevant = true
-						} else {
+						} else if level < LevelFull || callee.ID == "" {
 							safe = false
 						}
 					default:
@@ -164,21 +168,21 @@ func assemblyInlineCandidates(bodies map[asmTarget]hir.Function, level Level, ex
 			switch {
 			case !safe:
 				reasons[target] = "control flow, call or operation needs a real frame at this level"
-			case cost > maxAssemblyInlineCost:
+			case cost > maxSourceInlineCost:
 				reasons[target] = "callee growth exceeds budget"
 			default:
 				reasons[target] = "exit shape requires a higher optimization level"
 			}
 		}
-		if relevant && safe && returns != 0 && (level >= LevelFull || fn.Assembly && returns == 1) && cost <= maxAssemblyInlineCost {
-			candidates[target] = assemblyCandidate{fn: fn, cost: cost, directYield: returns == 1 && fn.Body[len(fn.Body)-1].Kind == hir.StmtReturn, calls: calls, roots: roots}
+		if relevant && safe && returns != 0 && (level >= LevelFull || fn.Assembly && returns == 1) && cost <= maxSourceInlineCost {
+			candidates[target] = sourceInlineCandidate{fn: fn, cost: cost, directYield: returns == 1 && fn.Body[len(fn.Body)-1].Kind == hir.StmtReturn, calls: calls, roots: roots}
 		}
 	}
 	// Only closed, acyclic chains of eligible kernels can lose their frames.
 	// Peel leaves first. Cycles and callers of a suspending kernel stay real calls.
-	remaining := make(map[asmTarget]int)
-	parents := make(map[asmTarget][]asmTarget)
-	var leaves []asmTarget
+	remaining := make(map[inlineTarget]int)
+	parents := make(map[inlineTarget][]inlineTarget)
+	var leaves []inlineTarget
 	for id, c := range candidates {
 		remaining[id] = len(c.calls)
 		if len(c.calls) == 0 {
@@ -208,20 +212,29 @@ func assemblyInlineCandidates(bodies map[asmTarget]hir.Function, level Level, ex
 	return candidates, reasons
 }
 
-func inlineAssembly(program *hir.Program, level Level, imports map[string]InlineModule, report func(InlineDecision)) {
-	bodies := map[asmTarget]hir.Function{}
-	exported := map[asmTarget]asmTarget{}
+func inlineSourceCalls(program *hir.Program, level Level, imports map[string]InlineModule, report func(InlineDecision)) {
+	bodies := map[inlineTarget]hir.Function{}
+	requireSource := func(module string) {
+		if module == "" || module == program.ModulePath {
+			return
+		}
+		for _, requirement := range program.Requirements {
+			if requirement.ModulePath == module {
+				return
+			}
+		}
+		program.Requirements = append(program.Requirements, hir.Requirement{Kind: "source", ModulePath: module})
+	}
 	for path, imp := range imports {
 		for _, fn := range imp.Functions {
-			target := asmTarget{path, fn.ID}
+			target := inlineTarget{path, fn.ID}
 			bodies[target] = fn
-			exported[asmTarget{path, fn.Name}] = target
 		}
 	}
 	for _, fn := range program.Functions {
-		bodies[asmTarget{program.ModulePath, fn.ID}] = fn
+		bodies[inlineTarget{program.ModulePath, fn.ID}] = fn
 	}
-	candidates, reasons := assemblyInlineCandidates(bodies, level, report != nil)
+	candidates, reasons := sourceInlineCandidates(bodies, program.ModulePath, level, report != nil)
 	if len(candidates) == 0 && report == nil {
 		return
 	}
@@ -232,22 +245,16 @@ func inlineAssembly(program *hir.Program, level Level, imports map[string]Inline
 		owner.DebugScopes = slices.Clip(owner.DebugScopes)
 		// Apply already owns this body. A candidate also serves as a template
 		// for other callers, so keep its unexpanded statements intact.
-		if _, template := candidates[asmTarget{program.ModulePath, owner.ID}]; template {
+		if _, template := candidates[inlineTarget{program.ModulePath, owner.ID}]; template {
 			owner.Body = cloneStatements(owner.Body)
 		}
 		budget := 192
 		serial := 0
-		active := map[asmTarget]bool{{program.ModulePath, owner.ID}: true}
+		active := map[inlineTarget]bool{{program.ModulePath, owner.ID}: true}
 		var expand func(*hir.Expression, []hir.InlineSite, hir.Location)
 		expand = func(e *hir.Expression, chain []hir.InlineSite, site hir.Location) {
-			target := asmTarget{e.ModulePath, e.Function}
-			staticExport := e.Kind == hir.ExprCallValue && e.Operand != nil && e.Operand.Kind == hir.ExprLoadExport
-			if staticExport {
-				target = exported[asmTarget{e.Operand.ModulePath, e.Operand.Export}]
-				if target.id == "" {
-					return
-				}
-			} else if e.Kind != hir.ExprCallDirect {
+			target := inlineTarget{e.ModulePath, e.Function}
+			if e.Kind != hir.ExprCallDirect {
 				return
 			}
 			if target.module == "" {
@@ -307,13 +314,11 @@ func inlineAssembly(program *hir.Program, level Level, imports map[string]Inline
 				owner.Locals = append(owner.Locals, v)
 			}
 			out := hir.Expression{Kind: hir.ExprBlock, ResultCount: e.ResultCount, Type: e.Type, ResultTypes: e.ResultTypes}
-			if staticExport {
-				out.Statements = append(out.Statements, hir.Statement{Kind: hir.StmtInitModule, Module: module})
-			}
 			for i, arg := range e.Args {
 				out.Statements = append(out.Statements, hir.Statement{Kind: hir.StmtStoreLocal, Local: locals[fn.Locals[i].ID], Expr: arg})
 			}
-			if !staticExport && module != program.ModulePath {
+			if module != program.ModulePath {
+				requireSource(module)
 				out.Statements = append(out.Statements, hir.Statement{Kind: hir.StmtInitModule, Module: module})
 			}
 			exit := prefix + "end"
@@ -353,6 +358,9 @@ func inlineAssembly(program *hir.Program, level Level, imports map[string]Inline
 						}
 						if x.Kind == hir.ExprCallDirect && x.ModulePath == "" && module != program.ModulePath {
 							x.ModulePath = module
+						}
+						if x.Kind == hir.ExprCallDirect {
+							requireSource(x.ModulePath)
 						}
 						expand(x, stack, pos)
 					})

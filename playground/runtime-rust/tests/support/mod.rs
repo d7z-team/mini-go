@@ -1,5 +1,5 @@
 use mini_go::{
-    contract::{canonical_hash, canonical_json},
+    contract::{self, canonical_hash, canonical_json},
     contract_generated as wire,
 };
 use serde_json::json;
@@ -17,7 +17,7 @@ pub fn image(mut artifact: serde_json::Value) -> Vec<u8> {
     if artifact.get("module").is_none() {
         artifact["module"] = json!({"path": "test", "package": "main"});
     }
-    microcode::complete_blocks(&mut artifact, &contract);
+    microcode::prepare_code(&mut artifact, &contract);
     let artifact: wire::Artifact = serde_json::from_value(artifact).unwrap();
     let module = &artifact.module.path;
     let mut image: wire::ExecutionImage = serde_json::from_value(json!({

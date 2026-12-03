@@ -56,19 +56,11 @@ func ApplyWithImports(program hir.Program, level Level, imports map[string]Inlin
 			if err != nil {
 				return hir.Program{}, fmt.Errorf("function %s: %w", out.Functions[index].ID, err)
 			}
-			unavailable := map[string]bool{}
-			body, _ = removeDeadPureLocalStores(body, out.Functions[index].ResultLocals, unavailable)
-			if len(unavailable) > 0 {
-				locals := append([]hir.Local(nil), out.Functions[index].Locals...)
-				for i := range locals {
-					locals[i].Optimized = unavailable[locals[i].ID]
-				}
-				out.Functions[index].Locals = locals
-			}
 			out.Functions[index].Body = body
+			eliminateDeadLocalStores(&out.Functions[index])
 		}
 	}
-	inlineAssembly(&out, level, imports, report)
+	inlineSourceCalls(&out, level, imports, report)
 	if level < LevelFull {
 		for i := range out.Functions {
 			markDirectTailCall(&out.Functions[i], logicalFunctions)
@@ -82,6 +74,17 @@ func ApplyWithImports(program hir.Program, level Level, imports map[string]Inlin
 				return hir.Program{}, fmt.Errorf("function %s after inline: %w", out.Functions[index].ID, err)
 			}
 			out.Functions[index].Body = body
+			scalarizePrivateRecords(&out.Functions[index], &out.TypeTable)
+			devirtualizeKnownInterfaces(&out.Functions[index], &out)
+			reuseFunctionValues(&out.Functions[index], &out.TypeTable)
+			foldIntegerComparisons(&out.Functions[index], &out.TypeTable)
+			body = propagateLocalValues(out.Functions[index].Body, &out.TypeTable)
+			body, err = optimizeBody(body, constants)
+			if err != nil {
+				return hir.Program{}, fmt.Errorf("function %s after value flow: %w", out.Functions[index].ID, err)
+			}
+			out.Functions[index].Body = body
+			eliminateDeadLocalStores(&out.Functions[index])
 			markDirectTailCall(&out.Functions[index], logicalFunctions)
 		}
 	}

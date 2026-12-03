@@ -48,6 +48,55 @@ func TestFrameResidentAdmissionCacheAndRevisionRelease(t *testing.T) {
 	}
 }
 
+func TestTaskFrameCacheTransfersResidentOwnershipToModule(t *testing.T) {
+	for _, retired := range []bool{false, true} {
+		t.Run(fmt.Sprintf("retired=%t", retired), func(t *testing.T) {
+			heap := newManagedHeap()
+			machine := &vm{heap: heap}
+			module := &moduleInstance{vm: machine}
+			revision := &instanceRevision{owner: machine, moduleOrder: []*moduleInstance{module}}
+			machine.revision.Store(revision)
+			module.revision = revision
+			t.Cleanup(revision.close)
+			function := loadedFunction{Decl: ir.Function{ID: "fn.task-cache", Code: &ir.MicroCode{}}}
+			cached, _, err := newFrame(module, function, nil, nil, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			physical := heap.stats().residentPageBytes
+			task := &executionTask{id: 1, frames: []*executionFrame{{frame: &frame{revision: revision}}}}
+			cached.task = task
+			cached.recycle()
+			if task.frameCacheBytes != physical || machine.idleFrameBytes.Load() != 0 {
+				t.Fatal("task did not retain exclusive resident ownership")
+			}
+			if retired {
+				machine.revision.Store(&instanceRevision{generation: 2})
+			}
+			task.frames = nil
+			scheduler := executionMachine{vm: machine}
+			scheduler.finishTask(task, nil)
+			if task.frameCacheBytes != 0 || len(task.frameCache) != 0 {
+				t.Fatal("completed task retained frame backing")
+			}
+			if !retired {
+				if heap.stats().residentPageBytes != physical || uint64(machine.idleFrameBytes.Load()) != physical {
+					t.Fatal("completed task did not transfer resident ownership to its module")
+				}
+				reused, allocated, err := newFrame(module, function, nil, nil, 2)
+				if err != nil || allocated || reused != cached {
+					t.Fatalf("next task: allocated=%t same=%t err=%v", allocated, reused == cached, err)
+				}
+				reused.recycle()
+			}
+			revision.close()
+			if heap.stats().residentPageBytes != 0 || machine.idleFrameBytes.Load() != 0 {
+				t.Fatal("revision release retained frame backing")
+			}
+		})
+	}
+}
+
 func TestConcurrentFramePoolKeepsPrivateInvocationState(t *testing.T) {
 	function := loadedFunction{
 		Decl:       ir.Function{ID: "fn.concurrent", Locals: []ir.Local{{ID: "value", Type: types.Builtin(types.PrimitiveInt)}}, Code: &ir.MicroCode{Types: []types.TypeRef{types.Builtin(types.PrimitiveInt)}}},
@@ -467,7 +516,7 @@ func TestDynamicLocalUsesPreparedDescriptorStorage(t *testing.T) {
 	}
 }
 
-func TestScalarTemporaryNormalizesAndClearsOnReuse(t *testing.T) {
+func TestScalarTemporaryNormalizesAndReusesLane(t *testing.T) {
 	for _, test := range []struct {
 		typ   string
 		input any
@@ -494,9 +543,6 @@ func TestScalarTemporaryNormalizesAndClearsOnReuse(t *testing.T) {
 				t.Fatalf("temporary = %#v, want %#v", got, test.want)
 			}
 			active.clearSlotValue(0)
-			if value := active.slotValue(0); !value.Type.Equal(typ) || value.Data != nil {
-				t.Fatalf("released temporary = %#v", value)
-			}
 			active.storeSlotValue(0, newVMValue(typ, test.input))
 			active.recycle()
 			reused, _, err := newFrame(module, function, nil, nil, 2)
@@ -504,7 +550,7 @@ func TestScalarTemporaryNormalizesAndClearsOnReuse(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer reused.recycle()
-			if value := reused.slotValue(0); !value.Type.Equal(typ) || value.Data != nil {
+			if value := reused.slotValue(0); !value.Type.Equal(typ) || value.scalar != 0 {
 				t.Fatalf("reused temporary = %#v", value)
 			}
 		})

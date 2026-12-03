@@ -131,6 +131,29 @@ pub enum PollStatus {
     Paused,
 }
 
+#[derive(Hash, PartialEq, Eq)]
+struct InterfaceCallKey {
+    revision: u64,
+    function: usize,
+    pc: usize,
+    receiver: TypeIdentity,
+}
+
+#[derive(Clone)]
+struct InterfaceCallPlan {
+    index: Option<usize>,
+    module: Arc<str>,
+    function: Arc<str>,
+    receiver: TypeIdentity,
+}
+
+#[derive(Clone, Default)]
+struct ModuleInitialization {
+    ready: HashSet<String>,
+    active: HashMap<String, u64>,
+    failed: BTreeMap<String, RuntimeError>,
+}
+
 pub struct Instance {
     revision: Arc<crate::program::Revision>,
     types: crate::types::TypeRegistry,
@@ -147,14 +170,13 @@ pub struct Instance {
         HashMap<Handle, Arc<std::sync::Mutex<crate::managed_channel::ManagedChannel>>>,
     >,
     revision_anchors: BTreeMap<u64, Handle>,
-    globals: BTreeMap<(String, String), Handle>,
+    globals: Arc<BTreeMap<(String, String), Handle>>,
     constant_values: BTreeMap<(u64, usize), Value>,
     running: scheduler::Task,
     frame_pool: Arc<frame::FramePool>,
+    interface_calls: HashMap<InterfaceCallKey, InterfaceCallPlan>,
     preparing_task: Option<scheduler::Task>,
-    initialized: HashSet<String>,
-    initializing: HashMap<String, u64>,
-    failed_initializations: BTreeMap<String, RuntimeError>,
+    module_initialization: BTreeMap<u64, ModuleInitialization>,
     root_initialization: Option<u64>,
     cleanup: Option<crate::ffi::Shutdown<'static>>,
     cleanup_result: Option<Result<(), RuntimeError>>,
@@ -273,6 +295,7 @@ impl Instance {
         heap.set_type_registry(types.clone());
         let type_registry_revision = heap.type_registry_revision();
         let wake = Arc::new(Wake::default());
+        let globals = Arc::new(BTreeMap::new());
         let mut instance = Self {
             supported_extensions: program.decoded.supported_extensions.clone(),
             types,
@@ -281,19 +304,19 @@ impl Instance {
                 1,
                 program.clone(),
                 program.decoded.supported_extensions.as_deref(),
+                globals.clone(),
             )),
             heap,
             managed_maps: ManagedMapOwner::default(),
             channel_records: std::sync::Mutex::new(HashMap::new()),
             revision_anchors: BTreeMap::new(),
-            globals: BTreeMap::new(),
+            globals,
             constant_values: BTreeMap::new(),
             running: scheduler::Task::default(),
             frame_pool: Arc::default(),
+            interface_calls: HashMap::new(),
             preparing_task: None,
-            initialized: HashSet::new(),
-            initializing: HashMap::new(),
-            failed_initializations: BTreeMap::new(),
+            module_initialization: BTreeMap::from([(1, ModuleInitialization::default())]),
             root_initialization: None,
             cleanup: None,
             cleanup_result: None,
@@ -364,8 +387,12 @@ impl Instance {
                 data: Data::Uninitialized,
             };
             let handle = instance.allocate(value)?;
-            instance.globals.insert((module, global.id), handle);
+            Arc::make_mut(&mut instance.globals).insert((module, global.id), handle);
         }
+        // No code has been published while preparing initial global cells.
+        Arc::get_mut(&mut instance.revision)
+            .expect("initial revision is private")
+            .globals = instance.globals.clone();
         // Code records retain the revision's global cells through numeric
         // reference lanes, with the shared record-header accounting.
         let anchor = instance
@@ -432,7 +459,8 @@ impl Instance {
         !self.closed
             && self.root_initialization.is_none()
             && self
-                .initialized
+                .module_state(self.revision.generation)
+                .ready
                 .contains(&self.revision.program.image().root)
     }
 
@@ -486,7 +514,12 @@ impl Instance {
             ));
         }
         let root = self.revision.program.image().root.clone();
-        if self.root_initialization.is_none() && self.initialized.contains(&root) {
+        if self.root_initialization.is_none()
+            && self
+                .module_state(self.revision.generation)
+                .ready
+                .contains(&root)
+        {
             return Ok(PollStatus::Ready);
         }
         if self.root_initialization.is_none()
@@ -506,7 +539,9 @@ impl Instance {
                     .functions
                     .contains_key(&(root.clone(), "fn.init".to_owned()))
                 {
-                    self.initialized.insert(root);
+                    self.module_state_mut(self.revision.generation)
+                        .ready
+                        .insert(root);
                     return Ok(PollStatus::Ready);
                 }
                 let task = self.allocate_task_id()?;
@@ -647,8 +682,7 @@ impl Instance {
                 ..scheduler::Task::default()
             },
         ));
-        let initialized = self.initialized.clone();
-        let initializing = self.initializing.clone();
+        let module_state = self.module_state(self.revision.generation).clone();
         let frame_result = self.push_frame(
             FunctionValue {
                 index: None,
@@ -669,8 +703,8 @@ impl Instance {
         let prepared_task =
             std::mem::replace(&mut self.running, self.preparing_task.take().unwrap());
         if let Err(error) = result {
-            self.initialized = initialized;
-            self.initializing = initializing;
+            self.module_initialization
+                .insert(self.revision.generation, module_state);
             drop(prepared_task);
             self.collect_at_boundary()?;
             return Err(error);
@@ -1402,16 +1436,20 @@ impl Instance {
         for task in removed {
             for frame in task.frames.iter().chain(&task.suspended_frames) {
                 if frame.initializing {
-                    self.initializing.remove(frame.module.as_ref());
+                    self.module_state_mut(frame.revision.generation)
+                        .active
+                        .remove(frame.module.as_ref());
                     self.blocked.notify_module(frame.module.as_ref());
-                    self.failed_initializations.insert(
-                        frame.module.to_string(),
-                        RuntimeError::new(
-                            "runtime.error",
-                            "module_init",
-                            "module initialization aborted",
-                        ),
-                    );
+                    self.module_state_mut(frame.revision.generation)
+                        .failed
+                        .insert(
+                            frame.module.to_string(),
+                            RuntimeError::new(
+                                "runtime.error",
+                                "module_init",
+                                "module initialization aborted",
+                            ),
+                        );
                 }
             }
             if let Some(scheduler::Blocked::Mutex(handle)) = task.blocked {
@@ -1453,8 +1491,9 @@ impl Instance {
         self.closed = true;
         self.lifetime.cancel();
         self.ffi_calls.close();
-        self.globals.clear();
+        self.globals = Arc::default();
         self.constant_values.clear();
+        self.interface_calls.clear();
         self.frame_pool.clear();
         self.retired_revisions.clear();
         self.reflected_types.clear();
@@ -1470,7 +1509,7 @@ impl Instance {
         self.dynamic_type_owner_counts.clear();
         self.dynamic_type_owners.clear();
         self.interface_assignments.get_mut().unwrap().clear();
-        self.failed_initializations.clear();
+        self.module_initialization.clear();
         self.types.clear_dynamic();
         self.revision_anchors.clear();
         self.scope_steps.clear();
@@ -1532,11 +1571,17 @@ impl Instance {
     fn abort(&mut self) -> Result<(), RuntimeError> {
         // A failed initializer must not publish a partially initialized module.
         // Poison the instance if initialization was interrupted.
-        if !self.initializing.is_empty() {
+        if self
+            .module_initialization
+            .values()
+            .any(|state| !state.active.is_empty())
+        {
             self.closed = true;
-            self.globals.clear();
+            self.globals = Arc::default();
         }
-        self.initializing.clear();
+        for state in self.module_initialization.values_mut() {
+            state.active.clear();
+        }
         for task in std::iter::once(&self.running)
             .chain(&self.preparing_task)
             .chain(&self.resuming_task)
@@ -1588,14 +1633,32 @@ impl Instance {
         }
     }
 
+    fn module_state(&self, revision: u64) -> &ModuleInitialization {
+        self.module_initialization
+            .get(&revision)
+            .expect("live revision owns module initialization")
+    }
+
+    fn module_state_mut(&mut self, revision: u64) -> &mut ModuleInitialization {
+        self.module_initialization
+            .get_mut(&revision)
+            .expect("live revision owns module initialization")
+    }
+
     fn initialize_module(&mut self, module: &str) -> Result<bool, RuntimeError> {
-        if let Some(error) = self.failed_initializations.get(module) {
+        let revision = self
+            .running
+            .frames
+            .last()
+            .map_or_else(|| self.revision.clone(), |frame| frame.revision.clone());
+        let generation = revision.generation;
+        if let Some(error) = self.module_state(generation).failed.get(module) {
             return Err(error.clone());
         }
-        if self.initialized.contains(module) {
+        if self.module_state(generation).ready.contains(module) {
             return Ok(false);
         }
-        if let Some(&owner) = self.initializing.get(module) {
+        if let Some(&owner) = self.module_state(generation).active.get(module) {
             let mut owner = Some(owner);
             while let Some(task) = owner {
                 if task == self.running.id {
@@ -1611,7 +1674,13 @@ impl Instance {
                     .find(|waiting| waiting.id == task)
                     .and_then(|waiting| match &waiting.blocked {
                         Some(scheduler::Blocked::Module(module)) => {
-                            self.initializing.get(module).copied()
+                            let generation = waiting
+                                .frames
+                                .last()
+                                .map_or(self.revision.generation, |frame| {
+                                    frame.revision.generation
+                                });
+                            self.module_state(generation).active.get(module).copied()
                         }
                         _ => None,
                     });
@@ -1619,20 +1688,21 @@ impl Instance {
             self.park(scheduler::Blocked::Module(module.to_owned()));
             return Ok(true);
         }
-        if !self
-            .revision
+        if !revision
             .program
             .functions
             .contains_key(&(module.to_owned(), "fn.init".to_owned()))
         {
-            self.initialized.insert(module.to_owned());
+            self.module_state_mut(generation)
+                .ready
+                .insert(module.to_owned());
             return Ok(false);
         }
         let prepared = self.push_frame(
             FunctionValue {
                 index: None,
-                revision: None,
-                revision_generation: None,
+                revision: Some(revision.clone()),
+                revision_generation: Some(revision.generation),
                 revision_anchor: None,
                 module: module.into(),
                 function: "fn.init".into(),
@@ -1644,11 +1714,15 @@ impl Instance {
             0,
         );
         if let Err(error) = prepared {
-            self.failed_initializations
+            self.module_state_mut(generation)
+                .failed
                 .insert(module.to_owned(), error.clone());
             return Err(error);
         }
-        self.initializing.insert(module.to_owned(), self.running.id);
+        let owner = self.running.id;
+        self.module_state_mut(generation)
+            .active
+            .insert(module.to_owned(), owner);
         Ok(true)
     }
 
@@ -1729,8 +1803,11 @@ impl Instance {
         if let Some(target) = initialization_target
             && !target.is_empty()
             && target.as_str() != module.as_ref()
-            && !self.initialized.contains(target)
-            && self.initializing.get(target) != Some(&self.running.id)
+            && !self
+                .module_state(revision.generation)
+                .ready
+                .contains(target)
+            && self.module_state(revision.generation).active.get(target) != Some(&self.running.id)
         {
             let caller = self.running.frames.len() - 1;
             self.running.frames[caller].after_init = Some(pc);
@@ -1908,7 +1985,7 @@ impl Instance {
             }
             Prepared::GetPath(index) => {
                 let mut value = self.running.pop()?;
-                for step in &function.field_paths[index] {
+                for step in &function.field_paths[index].steps {
                     if step.indirect {
                         let Data::Pointer(address) = value.data else {
                             return Err(RuntimeError::new(
@@ -2272,6 +2349,7 @@ impl Instance {
                             suspended: false,
                             start,
                             count,
+                            receiver: None,
                         })
                     } else {
                         None
@@ -2387,42 +2465,72 @@ impl Instance {
                     }
                 }
                 CallInterface(payload) => {
-                    let mut arguments = self
-                        .running
-                        .pop_values(&self.frame_pool, payload.arg_count as usize + 1)?;
-                    let value = arguments.remove(0);
+                    let value = self.running.frames.last().unwrap().input_value(0)?;
                     let receiver = match value.data {
                         Data::Interface(value) => Arc::unwrap_or_clone(value),
                         _ => value,
                     };
-                    let (owner, method) = self
-                        .types
-                        .method(&receiver.typ, &payload.method)?
-                        .ok_or_else(|| {
-                            RuntimeError::new(
-                                "panic",
-                                "call_interface",
-                                "dynamic type has no matching method",
-                            )
-                        })?;
-                    let expected = self.types.resolve(&owner, &method.receiver)?;
-                    let receiver = self.method_receiver(receiver, &expected)?;
-                    arguments.insert(0, receiver);
-                    self.push_frame(
+                    let frame = self.running.frames.last().unwrap();
+                    let key = InterfaceCallKey {
+                        revision: frame.revision.generation,
+                        function: function.index,
+                        pc,
+                        receiver: receiver.typ.clone(),
+                    };
+                    let plan = if let Some(plan) = self.interface_calls.get(&key) {
+                        plan.clone()
+                    } else {
+                        let (owner, method) = self
+                            .types
+                            .method(&receiver.typ, &payload.method)?
+                            .ok_or_else(|| {
+                                RuntimeError::new(
+                                    "panic",
+                                    "call_interface",
+                                    "dynamic type has no matching method",
+                                )
+                            })?;
+                        let expected = self.types.resolve(&owner, &method.receiver)?;
+                        let module = if method.module_path.is_empty() {
+                            Arc::<str>::from(owner)
+                        } else {
+                            Arc::<str>::from(method.module_path)
+                        };
+                        let name = Arc::<str>::from(method.function_id);
+                        let plan = InterfaceCallPlan {
+                            index: revision.program.function_index(&module, &name),
+                            module,
+                            function: name,
+                            receiver: expected,
+                        };
+                        if self.interface_calls.len() < 256 {
+                            self.interface_calls.insert(key, plan.clone());
+                        }
+                        plan
+                    };
+                    let receiver = self.method_receiver(receiver, &plan.receiver)?;
+                    let caller_index = self.running.frames.len() - 1;
+                    self.running.popped_frame = Some(caller_index);
+                    let caller = &mut self.running.frames[caller_index];
+                    let count = payload.arg_count as usize + 1;
+                    caller.memory.popped = memory::grow_frame_buffer(caller.memory.popped, count)?;
+                    self.push_frame_arguments(
                         FunctionValue {
-                            index: None,
-                            revision: None,
-                            revision_generation: None,
+                            index: plan.index,
+                            revision: Some(revision.clone()),
+                            revision_generation: Some(revision.generation),
                             revision_anchor: None,
-                            module: if method.module_path.is_empty() {
-                                owner.into()
-                            } else {
-                                method.module_path.into()
-                            },
-                            function: method.function_id.into(),
+                            module: plan.module,
+                            function: plan.function,
                             captures: Vec::new(),
                         },
-                        arguments,
+                        frame::FrameArguments::Caller {
+                            frame: caller_index,
+                            suspended: false,
+                            start: 0,
+                            count,
+                            receiver: Some(receiver),
+                        },
                         payload.result_count as usize,
                         false,
                         0,
@@ -2501,7 +2609,6 @@ impl Instance {
                     }
                 }
                 LoadExport(payload) => {
-                    let revision = self.revision.clone();
                     let export = revision
                         .program
                         .export(&payload.module_path, &payload.export)?;
@@ -2517,16 +2624,19 @@ impl Instance {
                                 index: revision
                                     .program
                                     .function_index(&payload.module_path, &export.id),
-                                revision: Some(self.revision.clone()),
-                                revision_generation: Some(self.revision.generation),
-                                revision_anchor: None,
+                                revision: Some(revision.clone()),
+                                revision_generation: Some(revision.generation),
+                                revision_anchor: self
+                                    .revision_anchors
+                                    .get(&revision.generation)
+                                    .copied(),
                                 module: payload.module_path.clone().into(),
                                 function: export.id.clone().into(),
                                 captures: Vec::new(),
                             })),
                         },
                         "global" => self.heap.read_typed_value(
-                            self.globals[&(payload.module_path.clone(), export.id.clone())],
+                            revision.globals[&(payload.module_path.clone(), export.id.clone())],
                         )?,
                         _ => {
                             return Err(RuntimeError::new(

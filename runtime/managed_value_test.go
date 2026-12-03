@@ -530,11 +530,11 @@ func TestManagedPointerCopySurvivesMapRemovalAndCollection(t *testing.T) {
 		t.Fatal(err)
 	}
 	managed, _ := materializeManagedMap(container)
-	entry, ok := managed.managed.loadEntry(vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 1})
+	entry, ok := managed.managed.loadValue(vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 1})
 	if !ok {
 		t.Fatal("pointer entry is missing")
 	}
-	saved := entry.Value
+	saved := entry
 	if err := deleteValue(module, container, key); err != nil {
 		t.Fatal(err)
 	}

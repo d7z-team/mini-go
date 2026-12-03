@@ -39,30 +39,121 @@ func reflectDynamicValue(ctx intrinsicContext, value vmValue) (vmValue, bool, er
 }
 
 type reflectValueFields struct {
-	value *vmStruct
+	value  *vmStruct
+	source vmValue
+	plan   *preparedStructLayout
+	raw    []byte
+	owner  *vm
 }
 
 func (fields reflectValueFields) lookup(name string) (vmValue, bool) {
+	if fields.plan != nil {
+		schema := fields.plan.schema
+		index, found := 0, true
+		if schema.reflectValue {
+			switch name {
+			case "flags":
+				index = schema.reflectIndexes[0]
+			case "data":
+				index = schema.reflectIndexes[1]
+			case "target":
+				index = schema.reflectIndexes[2]
+			case "valueType":
+				index = schema.reflectIndexes[3]
+			default:
+				found = false
+			}
+		} else {
+			index, _, found = schema.field(name)
+		}
+		if !found || index < 0 {
+			return vmValue{}, false
+		}
+		field := fields.plan.fields[index]
+		if fields.raw != nil {
+			return readInlineAggregateOwned(fields.source.module, field.typ, field.layout, fields.raw[field.offset:field.offset+field.layout.Stride], nil), true
+		}
+		return decodeManagedInline(fields.source.heap, fields.source.ref, fields.source.offset+field.offset, field.typ, field.layout, fields.source.layouts, fields.owner), true
+	}
 	return structValueField(fields.value, name)
 }
 
 func (fields reflectValueFields) get(name string) vmValue {
+	if mask := reflectValueFlag(name); mask != 0 {
+		flags, _ := fields.lookup("flags")
+		bits, _ := flags.unsignedValue()
+		return newBoolValue(bits&mask != 0)
+	}
 	value, _ := fields.lookup(name)
 	return value
 }
 
+func reflectValueFlag(name string) uint64 {
+	switch name {
+	case "valid":
+		return 1
+	case "addressable":
+		return 2
+	case "settable":
+		return 4
+	case "interfaceable":
+		return 8
+	case "embeddedReadOnly":
+		return 16
+	}
+	return 0
+}
+
+func setReflectValueFlag(value *vmStruct, name string, enabled bool) {
+	current, _ := structValueField(value, "flags")
+	bits, _ := current.unsignedValue()
+	mask := reflectValueFlag(name)
+	bits &^= mask
+	if enabled {
+		bits |= mask
+	}
+	setRuntimeStructField(value, "flags", newVMValue("Uint", bits))
+}
+
 func reflectValuePayload(value vmValue) (reflectValueFields, error) {
-	if !isReflectValueTypeName(value.Type.String()) {
+	if name := strings.TrimSpace(value.Type.String()); name != "Value" && name != "reflect.Value" {
 		return reflectValueFields{}, fmt.Errorf("reflect: expected Value, got %s", value.Type)
 	}
-	payload, ok := value.payload().(*vmStruct)
-	if !ok || payload == nil || payload.schema == nil {
-		return reflectValueFields{}, errors.New("reflect: invalid Value payload")
+	fields := reflectValueFields{source: value, owner: value.owner}
+	if owner := value.inlineOwner; owner != nil {
+		var layout preparedValueLayout
+		if value.inlineTemp {
+			layout, fields.raw, _ = owner.tempLayout(value.inlineIndex)
+		} else {
+			layout, fields.raw, _ = owner.inlineLayout(value.inlineIndex)
+		}
+		fields.plan = layout.StructPlan
+		fields.source.module, fields.owner = owner.module, owner.module.vm
+	} else if value.ref.valid() && value.layouts != nil {
+		layout, err := value.layouts.layoutFor(value.Type)
+		if err != nil {
+			return reflectValueFields{}, err
+		}
+		fields.plan = layout.StructPlan
 	}
-	fields := reflectValueFields{value: payload}
+	if fields.plan == nil {
+		payload, ok := value.payload().(*vmStruct)
+		if !ok || payload == nil || payload.schema == nil {
+			return reflectValueFields{}, errors.New("reflect: invalid Value payload")
+		}
+		fields.value, fields.owner = payload, payload.owner
+	}
+	if fields.plan != nil && fields.plan.schema.reflectValue {
+		return fields, fields.plan.schema.reflectError
+	}
 	// Typed storage fixes field types at publication. Validate its schema
 	// without decoding unrelated strings, dynamic values or slice headers.
 	fieldType := func(name string) (vmType, bool) {
+		if fields.plan != nil {
+			_, field, exists := fields.plan.schema.field(name)
+			return field.RuntimeType, exists
+		}
+		payload := fields.value
 		if payload.inlineRaw != nil || payload.managedRef.valid() {
 			_, field, exists := payload.schema.field(name)
 			return field.RuntimeType, exists
@@ -70,30 +161,8 @@ func reflectValuePayload(value vmValue) (reflectValueFields, error) {
 		field, exists := fields.lookup(name)
 		return field.Type, exists
 	}
-	for _, field := range []struct {
-		name      string
-		primitive types.PrimitiveKind
-	}{
-		{"valid", types.PrimitiveBool},
-		{"addressable", types.PrimitiveBool},
-		{"settable", types.PrimitiveBool},
-		{"interfaceable", types.PrimitiveBool},
-		{"embeddedReadOnly", types.PrimitiveBool},
-		{"zero", types.PrimitiveBool},
-		{"nilValue", types.PrimitiveBool},
-		{"length", types.PrimitiveInt},
-		{"capacity", types.PrimitiveInt},
-		{"boolValue", types.PrimitiveBool},
-		{"intValue", types.PrimitiveInt64},
-		{"uintValue", types.PrimitiveUint64},
-		{"floatValue", types.PrimitiveFloat64},
-		{"complexValue", types.PrimitiveComplex128},
-		{"stringValue", types.PrimitiveString},
-	} {
-		item, exists := fieldType(field.name)
-		if exists && !item.Primitive(field.primitive) {
-			return reflectValueFields{}, fmt.Errorf("reflect: Value payload field %s has invalid type", field.name)
-		}
+	if flags, exists := fieldType("flags"); !exists || !flags.Primitive(types.PrimitiveUint) {
+		return reflectValueFields{}, errors.New("reflect: Value payload field flags has invalid type")
 	}
 	data, exists := fieldType("data")
 	if !exists || data.ref().Kind != types.Any {
@@ -108,17 +177,12 @@ func reflectValuePayload(value vmValue) (reflectValueFields, error) {
 	return fields, nil
 }
 
-func isReflectValueTypeName(typ string) bool {
-	typ = strings.TrimSpace(typ)
-	return typ == "Value" || typ == "reflect.Value"
-}
-
 func reflectAnyPayload(value vmValue) (vmValue, bool) {
 	if value.Type.ref().Kind != types.Any {
 		return vmValue{}, false
 	}
-	inner, ok := value.payload().(vmValue)
-	if !ok {
+	inner, present, err := value.dynamicValue()
+	if err != nil || !present {
 		return vmValue{}, false
 	}
 	return inner, true
@@ -142,8 +206,8 @@ func reflectCurrentValue(fields reflectValueFields) (vmValue, bool, error) {
 	// instead of treating the concrete value as the field's declared type.
 	if key, err := reflectTypeKeyFromValue(fields.get("valueType")); err == nil {
 		typ := runtimeTypeFromText(key)
-		if fields.value.owner != nil {
-			typ = fields.value.owner.rootModule().resolvedRuntimeType(typ)
+		if fields.owner != nil {
+			typ = fields.owner.rootModule().resolvedRuntimeType(typ)
 		}
 		if typ.ref().Kind == types.Any || typ.ShapeKind() == types.Interface {
 			if !ok {

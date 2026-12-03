@@ -16,12 +16,20 @@ fn stored_closure_keeps_its_revision_through_collection_and_repeated_patches() {
     let function = json!({"kind":wire::Function,"node":"callback"});
     let build = |answer: i64, operation: &str| {
         let mut operations = match operation {
-            "save" => vec![
-                (
-                    "make_closure",
-                    json!({"function":"value"}),
-                    json!({"outputs":[0]}),
-                ),
+            "save" | "save_export" => vec![
+                if operation == "save_export" {
+                    (
+                        "load_export",
+                        json!({"module_path":"test","export":"Value"}),
+                        json!({"outputs":[0]}),
+                    )
+                } else {
+                    (
+                        "make_closure",
+                        json!({"function":"value"}),
+                        json!({"outputs":[0]}),
+                    )
+                },
                 (
                     "store_global",
                     json!({"global":"held"}),
@@ -69,6 +77,7 @@ fn stored_closure_keeps_its_revision_through_collection_and_repeated_patches() {
             "type_table":{"nodes":[{"id":"callback","kind":wire::Function,"signature":{"results":[integer]}}]},
             "constants":[{"id":"answer","type":integer,"value":answer}],
             "globals":[{"id":"held","type":function}],
+			"exports":[{"name":"Value","kind":"function","id":"value"}],
             "functions":[
                 {"id":"fn.Main","signature":{"results":[integer]},"code":support::micro_code(json!([function,integer]), &operations)},
                 {"id":"value","signature":{"results":[integer]},"code":support::micro_code(json!([integer]), &[
@@ -78,38 +87,40 @@ fn stored_closure_keeps_its_revision_through_collection_and_repeated_patches() {
             ]
         })), LoadLimits::default()).unwrap())
     };
-    let mut instance = Instance::new(build(20, "save"), ExecutionLimits::default()).unwrap();
-    let original = instance.revision();
-    instance.start("default", &[]).unwrap();
-    assert_eq!(instance.poll_steps(16).unwrap(), PollStatus::Ready);
-    instance.collect_garbage().unwrap();
-    for answer in [30, 40, 50] {
-        let patch = instance.prepare_patch(build(answer, "call")).unwrap();
-        instance.apply_patch(patch).unwrap();
-        instance.collect_garbage().unwrap();
+    for save in ["save", "save_export"] {
+        let mut instance = Instance::new(build(20, save), ExecutionLimits::default()).unwrap();
+        let original = instance.revision();
         instance.start("default", &[]).unwrap();
         assert_eq!(instance.poll_steps(16).unwrap(), PollStatus::Ready);
+        instance.collect_garbage().unwrap();
+        for answer in [30, 40, 50] {
+            let patch = instance.prepare_patch(build(answer, "call")).unwrap();
+            instance.apply_patch(patch).unwrap();
+            instance.collect_garbage().unwrap();
+            instance.start("default", &[]).unwrap();
+            assert_eq!(instance.poll_steps(16).unwrap(), PollStatus::Ready);
+            assert_eq!(
+                instance.snapshot_results(Default::default()).unwrap().roots[0]
+                    .integer()
+                    .unwrap(),
+                20
+            );
+            assert!(instance.retained_revisions().contains(&original));
+        }
+        let patch = instance.prepare_patch(build(42, "clear")).unwrap();
+        instance.apply_patch(patch).unwrap();
+        instance.start("default", &[]).unwrap();
+        assert_eq!(instance.poll_steps(16).unwrap(), PollStatus::Ready);
+        instance.collect_garbage().unwrap();
         assert_eq!(
             instance.snapshot_results(Default::default()).unwrap().roots[0]
                 .integer()
                 .unwrap(),
-            20
+            42
         );
-        assert!(instance.retained_revisions().contains(&original));
+        assert_eq!(instance.retained_revisions(), [instance.revision()]);
+        instance.close().unwrap();
     }
-    let patch = instance.prepare_patch(build(42, "clear")).unwrap();
-    instance.apply_patch(patch).unwrap();
-    instance.start("default", &[]).unwrap();
-    assert_eq!(instance.poll_steps(16).unwrap(), PollStatus::Ready);
-    instance.collect_garbage().unwrap();
-    assert_eq!(
-        instance.snapshot_results(Default::default()).unwrap().roots[0]
-            .integer()
-            .unwrap(),
-        42
-    );
-    assert_eq!(instance.retained_revisions(), [instance.revision()]);
-    instance.close().unwrap();
 }
 
 #[test]
@@ -470,6 +481,118 @@ fn active_call_trees_keep_their_program_revision() {
         );
         instance.close().unwrap();
         assert_eq!(instance.heap_stats().live_objects, 0);
+    }
+}
+
+#[test]
+fn interface_calls_keep_the_active_revision_across_patch() {
+    let integer = json!({"kind":wire::Primitive,"primitive":wire::PrimitiveInt});
+    let named = json!({"kind":wire::Named,"named":{"module_path":"test","decl_id":"Number"}});
+    let reader = json!({"kind":wire::Interface,"node":"reader"});
+    let signature = json!({"results":[integer]});
+    let build = |answer: i64| {
+        Arc::new(Program::load(&support::image(json!({
+            "type_table":{"nodes":[
+                {"id":"reader","kind":wire::Interface,"methods":[{"name":"Value","signature":signature}]},
+                {"id":"number","kind":wire::Named,"identity":{"module_path":"test","decl_id":"Number"},
+                    "underlying":integer,"methods":[{"name":"Value","receiver":named,"signature":signature,
+                        "function_id":"value","module_path":"test"}]}]},
+            "constants":[{"id":"answer","type":integer,"value":answer}],
+            "functions":[
+                {"id":"fn.Main","signature":{"params":[{"type":reader}],"results":[integer]},
+                    "locals":[{"id":"input","type":reader}],"code":support::micro_code(json!([reader,integer]), &[
+                        ("load_local",json!({"local":"input"}),json!({"outputs":[0]})),
+                        ("call_interface",json!({"interface_type":reader,"method":"Value","result_count":1}),json!({"inputs":[[0,0]],"outputs":[1],"release":[0]})),
+                        ("return",json!({"result_count":1}),json!({"inputs":[[0,1]],"release":[1]}))])},
+                {"id":"value","signature":{"params":[{"type":named}],"results":[integer]},
+                    "locals":[{"id":"self","type":named}],"code":support::micro_code(json!([integer]), &[
+                        ("const",json!({"constant":"answer"}),json!({"outputs":[0]})),
+                        ("return",json!({"result_count":1}),json!({"inputs":[[0,0]],"release":[0]}))])}]
+        })), LoadLimits::default()).unwrap())
+    };
+    let old = build(20);
+    let receiver = mini_go::HostValue {
+        typ: old
+            .types()
+            .resolve("test", &serde_json::from_value(named.clone()).unwrap())
+            .unwrap(),
+        data: mini_go::snapshot::HostData::Integer(1),
+    };
+    let mut instance = Instance::new(old, ExecutionLimits::default()).unwrap();
+    instance.start_profile(1, 100).unwrap();
+    instance
+        .start("default", std::slice::from_ref(&receiver))
+        .unwrap();
+    assert_eq!(instance.poll_steps(100).unwrap(), PollStatus::Ready);
+    instance
+        .start("default", std::slice::from_ref(&receiver))
+        .unwrap();
+    assert_eq!(instance.poll_steps(1).unwrap(), PollStatus::Running);
+    let plan = instance.prepare_patch(build(42)).unwrap();
+    instance.apply_patch(plan).unwrap();
+    assert_eq!(instance.poll_steps(100).unwrap(), PollStatus::Ready);
+    assert_eq!(
+        instance.snapshot_results(Default::default()).unwrap().roots[0]
+            .integer()
+            .unwrap(),
+        20
+    );
+    instance.start("default", &[receiver]).unwrap();
+    assert_eq!(instance.poll_steps(100).unwrap(), PollStatus::Ready);
+    assert_eq!(
+        instance.snapshot_results(Default::default()).unwrap().roots[0]
+            .integer()
+            .unwrap(),
+        42
+    );
+    instance.close().unwrap();
+}
+
+#[test]
+fn exported_function_values_bind_the_callers_revision() {
+    let integer = json!({"kind":wire::Primitive,"primitive":wire::PrimitiveInt});
+    let callback = json!({"kind":wire::Function,"node":"callback"});
+    let build = |answer: i64| {
+        let global = if answer == 20 { "saved" } else { "other" };
+        Arc::new(Program::load(&support::image(json!({
+			"type_table":{"nodes":[{"id":"callback","kind":wire::Function,"signature":{"results":[integer]}}]},
+			"constants":[{"id":"answer","type":integer,"value":answer}],
+            "globals":[{"id":global,"type":integer}],
+			"exports":[{"kind":"function","name":"Value","id":"fn.Value"}],
+			"functions":[
+				{"id":"fn.Main","signature":{"results":[integer]},"code":support::micro_code(json!([integer,callback,integer]), &[
+					("const",json!({"constant":"answer"}),json!({"outputs":[0]})),
+					("store_global",json!({"global":global}),json!({"inputs":[[0,0]],"release":[0]})),
+                    ("load_export",json!({"module_path":"test","export":"Value"}),json!({"outputs":[1]})),
+					("call_value",json!({"result_count":1}),json!({"inputs":[[0,1]],"outputs":[2],"release":[1]})),
+					("return",json!({"result_count":1}),json!({"inputs":[[0,2]],"release":[2]}))])},
+				{"id":"fn.Value","signature":{"results":[integer]},"code":support::micro_code(json!([integer]), &[
+					("load_global",json!({"global":global}),json!({"outputs":[0]})),
+					("return",json!({"result_count":1}),json!({"inputs":[[0,0]],"release":[0]}))])}]
+		})), LoadLimits::default()).unwrap())
+    };
+    for prefix in [2, 3] {
+        let mut instance = Instance::new(build(20), ExecutionLimits::default()).unwrap();
+        instance.start("default", &[]).unwrap();
+        assert_eq!(instance.poll_steps(prefix).unwrap(), PollStatus::Running);
+        let patch = instance.prepare_patch(build(42)).unwrap();
+        instance.apply_patch(patch).unwrap();
+        assert_eq!(instance.poll_steps(100).unwrap(), PollStatus::Ready);
+        assert_eq!(
+            instance.snapshot_results(Default::default()).unwrap().roots[0]
+                .integer()
+                .unwrap(),
+            20
+        );
+        instance.start("default", &[]).unwrap();
+        assert_eq!(instance.poll_steps(100).unwrap(), PollStatus::Ready);
+        assert_eq!(
+            instance.snapshot_results(Default::default()).unwrap().roots[0]
+                .integer()
+                .unwrap(),
+            42
+        );
+        instance.close().unwrap();
     }
 }
 

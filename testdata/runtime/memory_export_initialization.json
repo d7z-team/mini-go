@@ -62,118 +62,9 @@
               }
             ]
           },
-          "instructions": [
-            [
-              64,
-              0,
-              0,
-              1
-            ],
-            [
-              5,
-              0,
-              1,
-              1
-            ],
-            [
-              52,
-              0,
-              2,
-              1
-            ],
-            [
-              53,
-              0,
-              3,
-              1
-            ],
-            [
-              17,
-              0,
-              4,
-              1
-            ]
-          ],
-          "operands": [
-            {
-              "outputs": [
-                0
-              ]
-            },
-            {
-              "inputs": [
-                [
-                  0,
-                  0
-                ]
-              ],
-              "release": [
-                0
-              ]
-            },
-            {
-              "outputs": [
-                1
-              ]
-            },
-            {
-              "inputs": [
-                [
-                  0,
-                  1
-                ]
-              ],
-              "release": [
-                1
-              ],
-              "outputs": [
-                0
-              ]
-            },
-            {
-              "inputs": [
-                [
-                  0,
-                  0
-                ]
-              ],
-              "release": [
-                0
-              ]
-            }
-          ],
-          "blocks": [
-            {
-              "first": 0,
-              "count": 1,
-              "fallthrough": 4294967295,
-              "cost": 1
-            },
-            {
-              "first": 1,
-              "count": 1,
-              "fallthrough": 4294967295,
-              "cost": 1
-            },
-            {
-              "first": 2,
-              "count": 1,
-              "fallthrough": 4294967295,
-              "cost": 1
-            },
-            {
-              "first": 3,
-              "count": 1,
-              "fallthrough": 4294967295,
-              "cost": 1
-            },
-            {
-              "first": 4,
-              "count": 1,
-              "fallthrough": 4294967295,
-              "cost": 1
-            }
-          ]
+          "instructions": "AQVAAAABBQABATQAAgE1AAMBEQAEAQ==",
+          "operands": "AQUAAQAAAAEAAAABAAAAAQEAAAEAAQEAAQEAAQAAAAEAAA==",
+          "blocks": "AQUAAf////8PAQEB/////w8BAgH/////DwEDAf////8PAQQB/////w8B"
         }
       }
     ],
@@ -243,65 +134,9 @@
               {}
             ]
           },
-          "instructions": [
-            [
-              4,
-              0,
-              0,
-              1
-            ],
-            [
-              13,
-              0,
-              1,
-              1
-            ],
-            [
-              17,
-              0,
-              2,
-              1
-            ]
-          ],
-          "operands": [
-            {
-              "outputs": [
-                0
-              ]
-            },
-            {
-              "inputs": [
-                [
-                  0,
-                  0
-                ]
-              ],
-              "release": [
-                0
-              ]
-            },
-            {}
-          ],
-          "blocks": [
-            {
-              "first": 0,
-              "count": 1,
-              "fallthrough": 4294967295,
-              "cost": 1
-            },
-            {
-              "first": 1,
-              "count": 1,
-              "fallthrough": 4294967295,
-              "cost": 1
-            },
-            {
-              "first": 2,
-              "count": 1,
-              "fallthrough": 4294967295,
-              "cost": 1
-            }
-          ]
+          "instructions": "AQMEAAABDQABAREAAgE=",
+          "operands": "AQMAAQAAAAEAAAABAAAAAAAA",
+          "blocks": "AQMAAf////8PAQEB/////w8BAgH/////DwE="
         }
       }
     ],
@@ -369,65 +204,9 @@
               {}
             ]
           },
-          "instructions": [
-            [
-              3,
-              0,
-              0,
-              1
-            ],
-            [
-              13,
-              0,
-              1,
-              1
-            ],
-            [
-              17,
-              0,
-              2,
-              1
-            ]
-          ],
-          "operands": [
-            {
-              "outputs": [
-                0
-              ]
-            },
-            {
-              "inputs": [
-                [
-                  0,
-                  0
-                ]
-              ],
-              "release": [
-                0
-              ]
-            },
-            {}
-          ],
-          "blocks": [
-            {
-              "first": 0,
-              "count": 1,
-              "fallthrough": 4294967295,
-              "cost": 1
-            },
-            {
-              "first": 1,
-              "count": 1,
-              "fallthrough": 4294967295,
-              "cost": 1
-            },
-            {
-              "first": 2,
-              "count": 1,
-              "fallthrough": 4294967295,
-              "cost": 1
-            }
-          ]
+          "instructions": "AQMDAAABDQABAREAAgE=",
+          "operands": "AQMAAQAAAAEAAAABAAAAAAAA",
+          "blocks": "AQMAAf////8PAQEB/////w8BAgH/////DwE="
         }
       }
     ],

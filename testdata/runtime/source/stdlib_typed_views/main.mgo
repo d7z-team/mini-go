@@ -1,0 +1,73 @@
+package main
+
+import "reflect"
+
+type Counter interface {
+	Add(int) int
+}
+
+type First int
+
+type Second int
+
+func (value First) Add(n int) int {
+	return int(value) + n
+}
+
+func (value Second) Add(n int) int {
+	return int(value) - n
+}
+
+type State struct {
+	Values [3]int
+	Text string
+}
+
+func reuse(text string, scale, n int) int {
+	total := 0
+	for i := 0; i < n; i++ {
+		a := scale * 2
+		b := scale * 2
+		total += a + b + len(text)
+	}
+	return total
+}
+
+func Main() int {
+	state := State{Values: [3]int{1, 2, 3}, Text: "abcdefz"}
+	alias := &state.Values[1]
+	state.Values[0], state.Values[1] = state.Values[1], state.Values[0]
+	*alias += 6
+	if state.Values[0] != 2 || state.Values[1] != 7 {
+		return 1
+	}
+	copy := state
+	copy.Values[0] = 9
+	if state.Values[0] != 2 {
+		return 2
+	}
+	field := reflect.ValueOf(&state).Elem().FieldByName("Values").Index(2)
+	for i := 0; i < 7; i++ {
+		field.SetInt(int64(i * 3))
+		if field.Int() != int64(i * 3) {
+			return 3
+		}
+	}
+	if state.Values[2] != 18 || field.IsZero() {
+		return 4
+	}
+	var target Counter = First(5)
+	total := 0
+	for i := 0; i < 6; i++ {
+		if i % 2 == 0 {
+			target = First(5)
+		} else {
+			target = Second(7)
+		}
+		total += target.Add(i)
+	}
+	if total != 33 || reuse(state.Text, 3, 5) != 95 {
+		return 5
+	}
+	return 42
+}

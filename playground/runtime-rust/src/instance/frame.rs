@@ -126,6 +126,19 @@ impl ScalarBanks {
         self.initialized[index] = false;
     }
 
+    pub(super) fn word(&self, index: usize) -> Option<u64> {
+        (self.initialized[index] && self.has_word(index)).then(|| self.words[self.offsets[index]])
+    }
+
+    pub(super) fn has_word(&self, index: usize) -> bool {
+        matches!(self.classes.get(index), Some(Some(class)) if *class != ScalarClass::Complex)
+    }
+
+    pub(super) fn set_word(&mut self, index: usize, bits: u64) {
+        self.words[self.offsets[index]] = bits;
+        self.initialized[index] = true;
+    }
+
     pub(super) fn get(&self, index: usize, _typ: &TypeIdentity) -> InlineScalar {
         if !self.initialized[index] {
             return InlineScalar::Uninitialized;
@@ -1013,6 +1026,7 @@ pub(super) enum FrameArguments {
         suspended: bool,
         start: usize,
         count: usize,
+        receiver: Option<Value>,
     },
 }
 
@@ -2251,7 +2265,11 @@ impl Instance {
                     suspended,
                     start,
                     count,
+                    receiver,
                 } => {
+                    if let Some(receiver) = receiver {
+                        receiver.trace(&mut |handle| self.running.transient_roots.push(handle));
+                    }
                     // A borrowed call transfers values from the caller only after
                     // all callee preparation has succeeded.  Keep those source
                     // slots rooted across preparation: the current PC may already
@@ -2427,6 +2445,7 @@ impl Instance {
                                 frame,
                                 suspended,
                                 start,
+                                receiver,
                                 ..
                             } => {
                                 let caller = if *suspended {
@@ -2434,7 +2453,11 @@ impl Instance {
                                 } else {
                                     &self.running.frames[*frame]
                                 };
-                                caller.scalar_input(*start + index, typ)
+                                if index == 0 && receiver.is_some() {
+                                    None
+                                } else {
+                                    caller.scalar_input(*start + index, typ)
+                                }
                             }
                             FrameArguments::Owned(_) => None,
                         }
@@ -2466,6 +2489,7 @@ impl Instance {
                                 frame,
                                 suspended,
                                 start,
+                                receiver,
                                 ..
                             } => {
                                 let caller = if *suspended {
@@ -2473,7 +2497,11 @@ impl Instance {
                                 } else {
                                     &self.running.frames[*frame]
                                 };
-                                caller.transferable_aggregate_input(*start + index, typ)
+                                if index == 0 && receiver.is_some() {
+                                    None
+                                } else {
+                                    caller.transferable_aggregate_input(*start + index, typ)
+                                }
                             }
                             FrameArguments::Owned(_) => None,
                         }
@@ -2526,6 +2554,7 @@ impl Instance {
                             frame,
                             suspended,
                             start,
+                            receiver,
                             ..
                         } => {
                             let caller = if *suspended {
@@ -2533,7 +2562,13 @@ impl Instance {
                             } else {
                                 &self.running.frames[*frame]
                             };
-                            caller.input_value(*start + index)?
+                            if index == 0
+                                && let Some(receiver) = receiver
+                            {
+                                receiver.clone()
+                            } else {
+                                caller.input_value(*start + index)?
+                            }
                         }
                     }
                 };
@@ -2662,6 +2697,7 @@ impl Instance {
                     suspended,
                     start,
                     count,
+                    receiver,
                 } => {
                     let caller = if *suspended {
                         &self.running.suspended_frames[*frame]
@@ -2670,6 +2706,9 @@ impl Instance {
                     };
                     let mut sources = Vec::new();
                     for index in 0..*count {
+                        if index == 0 && receiver.is_some() {
+                            continue;
+                        }
                         if function.addressable_locals[index] {
                             continue;
                         }
@@ -2698,7 +2737,7 @@ impl Instance {
                     function
                         .globals
                         .iter()
-                        .map(|id| self.globals[&(function_module.to_string(), id.clone())]),
+                        .map(|id| revision.globals[&(function_module.to_string(), id.clone())]),
                 );
             }
             let memory = memory::FrameBufferCapacities::default();
@@ -2957,6 +2996,7 @@ impl Instance {
             }
         }
         let frame = self.running.frames.pop().unwrap();
+        let generation = frame.revision.generation;
         let panic = frame.panic;
         let recovered = frame.recovered;
         let (deferred, initializing, expected_results) =
@@ -3011,8 +3051,9 @@ impl Instance {
                 ));
             }
             if initializing {
-                self.initializing.remove(module.as_ref());
-                self.initialized.insert(module.to_string());
+                let state = self.module_state_mut(generation);
+                state.active.remove(module.as_ref());
+                state.ready.insert(module.to_string());
                 self.blocked.notify_module(module.as_ref());
             }
             if !self.running.frames.is_empty() {
@@ -3940,6 +3981,7 @@ mod pool_tests {
                     suspended,
                     start: 0,
                     count,
+                    receiver: None,
                 },
                 0,
                 false,
@@ -4289,6 +4331,7 @@ mod pool_tests {
                     suspended: false,
                     start: 0,
                     count: 1,
+                    receiver: None,
                 },
                 0,
                 false,
@@ -4312,6 +4355,7 @@ mod pool_tests {
                 suspended: false,
                 start: 0,
                 count: 1,
+                receiver: None,
             },
             0,
             false,

@@ -125,6 +125,7 @@ func (revision *instanceRevision) releasePayloadLocked() {
 		module.framePoolBytes = 0
 		module.framePools = nil
 		module.framePoolMu.Unlock()
+		module.interfaceCalls = nil
 	}
 	revision.code = nil
 	revision.symbols = nil

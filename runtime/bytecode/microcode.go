@@ -132,9 +132,9 @@ func AllowsDirectLocalOutputs(op Opcode, count int) bool {
 
 type MicroCode struct {
 	Types        []types.TypeRef    `json:"types,omitempty"`
-	Instructions []MicroInstruction `json:"instructions,omitempty"`
-	Blocks       []BasicBlock       `json:"blocks,omitempty"`
-	Operands     []RegisterFlow     `json:"operands,omitempty"`
+	Instructions InstructionSection `json:"instructions,omitempty"`
+	Blocks       BlockSection       `json:"blocks,omitempty"`
+	Operands     OperandSection     `json:"operands,omitempty"`
 	Descriptors  DescriptorTables   `json:"descriptors"`
 }
 

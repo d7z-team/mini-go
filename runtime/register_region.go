@@ -1,0 +1,147 @@
+package runtime
+
+import "github.com/d7z-team/mini-go/compiler/types"
+
+// preparedOperation is the execution representation. Descriptors, register
+// liveness and diagnostics stay in Instructions and are consulted at boundaries.
+// Negative inputs select a function-local constant; nonnegative inputs are
+// physical scalar bank positions. Every operation retains its logical PC.
+type preparedOperation struct {
+	left, right int32
+	output      int32
+	target      int32
+	cost        uint32
+	kernel      scalarKernel
+	primitive   types.PrimitiveKind
+	kind        regionOperation
+	negate      bool
+}
+
+type regionOperation uint8
+
+const (
+	regionBoundary regionOperation = iota
+	regionScalar
+	regionJump
+	regionBranch
+	regionPosition
+	regionPrecise
+)
+
+func (fn *loadedFunction) prepareOperations() {
+	fn.Operations = make([]preparedOperation, len(fn.Instructions))
+	constants := make(map[uint64]int32)
+	input := func(operand preparedScalarOperand) int32 {
+		if operand.register >= 0 {
+			return operand.register
+		}
+		index, exists := constants[operand.bits]
+		if !exists {
+			index = int32(len(fn.ScalarConstants))
+			constants[operand.bits] = index
+			fn.ScalarConstants = append(fn.ScalarConstants, operand.bits)
+		}
+		return ^index
+	}
+	for pc := range fn.Instructions {
+		inst := &fn.Instructions[pc]
+		op := &fn.Operations[pc]
+		if !inst.private {
+			continue
+		}
+		op.cost = max(1, inst.logicalCost)
+		op.kind = regionPrecise
+		if inst.scalarReleases {
+			switch {
+			case inst.kernel != kernelNone:
+				op.kind, op.kernel, op.primitive = regionScalar, inst.kernel, inst.outputKind
+				op.left, op.right, op.output = input(inst.scalarInputs[0]), input(inst.scalarInputs[1]), inst.scalarOutput
+			case inst.op == preparedJump:
+				op.kind, op.target = regionJump, int32(inst.jumpPC)
+			case inst.op == preparedJumpIf && inst.scalarInputs[0].register >= -1:
+				op.kind, op.left, op.target, op.negate = regionBranch, input(inst.scalarInputs[0]), int32(inst.jumpPC), inst.jump.Negate
+			case inst.op == preparedLoadIndex || inst.op == preparedLen || inst.op == preparedCap || inst.op == preparedLoadField ||
+				inst.op == preparedGetPath || inst.op == preparedStringRuneAt || inst.op == preparedStringNextRuneIndex:
+				op.kind = regionPosition
+			}
+		}
+	}
+}
+
+// executeRegion crosses private branches within a bounded logical allowance.
+// It returns before an operation whose complete cost is unavailable, so the
+// ordinary path can consume its exact partial cost without executing it early.
+func (f *frame) executeRegion(allowance uint32, reads *privateReadLease) (charged uint32, failurePC int, failure error) {
+	pc := f.pc
+	operations, registers, constants := f.function.Operations, f.registers, f.function.ScalarConstants
+	last := -1
+	release := true
+	for count := 0; count < 64 && pc >= 0 && pc < len(operations); count++ {
+		op := &operations[pc]
+		if op.kind == regionBoundary || op.cost > allowance-charged {
+			break
+		}
+		inst := &f.function.Instructions[pc]
+		if release || op.kind == regionPrecise {
+			f.beginMicroInstruction(pc, inst)
+		}
+		release = !inst.scalarReleases
+		last, failurePC = pc, pc
+		pc++
+		charged += op.cost
+		switch op.kind {
+		case regionScalar:
+			var left, right uint64
+			if op.left >= 0 {
+				left = registers[op.left]
+			} else {
+				left = constants[^op.left]
+			}
+			if op.right >= 0 {
+				right = registers[op.right]
+			} else {
+				right = constants[^op.right]
+			}
+			registers[op.output] = normalizeRegisterBits(evaluateScalarKernel(op.kernel, left, right), op.primitive)
+		case regionJump:
+			pc = int(op.target)
+		case regionBranch:
+			var value uint64
+			if op.left >= 0 {
+				value = registers[op.left]
+			} else {
+				value = constants[^op.left]
+			}
+			if (value != 0) != op.negate {
+				pc = int(op.target)
+			}
+		case regionPosition, regionPrecise:
+			f.pc = pc
+			var handled bool
+			if op.kind == regionPosition {
+				handled, failure = f.executePosition(inst, reads)
+			} else {
+				handled, failure = f.executeScalar(inst)
+			}
+			if !handled && failure == nil {
+				// No state was changed. Let the ordinary instruction path handle
+				// the representation that the private operation could not consume.
+				charged -= op.cost
+				pc--
+				f.pc = pc
+				return charged, failurePC, nil
+			}
+			pc = f.pc
+		}
+		if failure != nil {
+			break
+		}
+	}
+	f.pc = pc
+	if last >= 0 {
+		inst := &f.function.Instructions[last]
+		f.slotPC, f.slotOperands, f.slotScalarReleases = last, inst.operands, inst.scalarReleases
+		f.slotInput, f.slotOutput = 0, len(inst.operands.Outputs)
+	}
+	return charged, failurePC, failure
+}

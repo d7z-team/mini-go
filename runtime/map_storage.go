@@ -58,16 +58,6 @@ type vmMapEntry struct {
 	Value    vmValue
 }
 
-func (data *vmMap) storeEntry(key vmMapKey, entry vmMapEntry) {
-	if data != nil && data.managed != nil {
-		_ = data.managed.storeEntry(key, entry)
-		return
-	}
-	data.mu.Lock()
-	defer data.mu.Unlock()
-	data.storeEntryLocked(key, entry)
-}
-
 func (data *vmMap) storeEntryLocked(key vmMapKey, entry vmMapEntry) {
 	entry.identity = data.entries[key].identity
 	if entry.identity == 0 {
@@ -137,21 +127,17 @@ func (data *vmMap) length() int {
 	return len(data.entries)
 }
 
-func (data *vmMap) loadEntry(key vmMapKey) (vmMapEntry, bool) {
+func (data *vmMap) loadValue(key vmMapKey) (vmValue, bool) {
 	if data == nil {
-		return vmMapEntry{}, false
+		return vmValue{}, false
 	}
 	if data.managed != nil {
-		return data.managed.loadEntry(key)
+		return data.managed.loadValue(key)
 	}
 	data.mu.Lock()
 	defer data.mu.Unlock()
 	entry, exists := data.entries[key]
-	return entry, exists
-}
-
-func (data *vmMap) deleteEntry(key vmMapKey) {
-	_ = data.deleteEntryWithBatch(key, nil)
+	return entry.Value, exists
 }
 
 func (data *vmMap) deleteEntryWithBatch(key vmMapKey, batch *managedAllocationBatch) error {
@@ -166,10 +152,6 @@ func (data *vmMap) deleteEntryWithBatch(key vmMapKey, batch *managedAllocationBa
 	delete(data.entryKeys, data.entries[key].identity)
 	delete(data.entries, key)
 	return nil
-}
-
-func (data *vmMap) clear() {
-	_ = data.clearWithBatch(nil)
 }
 
 func (data *vmMap) clearWithBatch(batch *managedAllocationBatch) error {
@@ -210,10 +192,6 @@ func (data *vmMap) loadIdentity(identity uint64) (vmMapEntry, bool) {
 	defer data.mu.Unlock()
 	key, exists := data.entryKeys[identity]
 	return data.entries[key], exists
-}
-
-func (data *vmMap) store(key vmMapKey, entry vmMapEntry) error {
-	return data.storeWithBatch(key, entry, nil)
 }
 
 func (data *vmMap) storeWithBatch(key vmMapKey, entry vmMapEntry, batch *managedAllocationBatch) error {

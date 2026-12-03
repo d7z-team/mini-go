@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/d7z-team/mini-go/compiler/types"
 )
 
 const maxDebugReferences = 100_000
@@ -321,11 +323,10 @@ func (e *Execution) DebugVariables(reference, start, count int) ([]DebugVariable
 				}
 			}
 			variable.VariablesReference = childReference
-			if _, indexed := binding.Value.payload().(*vmArray); indexed {
+			switch binding.Value.materializedData().(type) {
+			case *vmArray, *vmSlice:
 				variable.IndexedVariables = len(children)
-			} else if _, indexed := binding.Value.payload().(*vmSlice); indexed {
-				variable.IndexedVariables = len(children)
-			} else {
+			default:
 				variable.NamedVariables = len(children)
 			}
 		}
@@ -344,6 +345,17 @@ func (e *Execution) addDebugReference(reference debugReference) (int, error) {
 }
 
 func debugValueIdentity(value vmValue) (debugObjectIdentity, bool) {
+	shape := value.Type.ShapeKind()
+	if shape == types.Any || shape == types.Interface {
+		inner, present, err := value.dynamicValue()
+		if err != nil || !present {
+			return debugObjectIdentity{}, false
+		}
+		return debugValueIdentity(inner)
+	}
+	if value.ref.valid() && (shape == types.Slice || shape == types.Map) {
+		return debugObjectIdentity{kind: "managed", value: managedValueIdentity{heap: value.heap, ref: value.ref, offset: value.offset, typ: value.Type.String()}}, true
+	}
 	switch data := value.payload().(type) {
 	case *vmSlice:
 		return debugObjectIdentity{kind: "slice", value: data}, data != nil
@@ -356,10 +368,9 @@ func debugValueIdentity(value vmValue) (debugObjectIdentity, bool) {
 
 func debugValueChildren(value vmValue) []debugLocal {
 	var result []debugLocal
-	switch data := value.payload().(type) {
+	switch data := value.materializedData().(type) {
 	case *vmSlice:
-		items, _ := sliceValues(value)
-		for index, item := range items {
+		for index, item := range data.values() {
 			result = append(result, debugLocal{ID: strconv.Itoa(index), Name: fmt.Sprintf("[%d]", index), Type: item.Type.String(), Value: item})
 		}
 	case *vmArray:

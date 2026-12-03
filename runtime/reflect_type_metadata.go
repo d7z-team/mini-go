@@ -355,22 +355,9 @@ func zeroReflectTypeValue() vmValue {
 
 func zeroReflectValueValue() vmValue {
 	return newRuntimeStructValue(nil, "reflect.Value", map[string]vmValue{
-		"valid":         newVMValue("Bool", false),
-		"valueType":     zeroReflectTypeValue(),
-		"data":          newVMValue("Any", nil),
-		"target":        newVMValue("Any", nil),
-		"addressable":   newVMValue("Bool", false),
-		"settable":      newVMValue("Bool", false),
-		"interfaceable": newVMValue("Bool", false),
-		"zero":          newVMValue("Bool", true),
-		"nilValue":      newVMValue("Bool", true),
-		"length":        newVMValue("Int", int64(0)),
-		"capacity":      newVMValue("Int", int64(0)),
-		"boolValue":     newVMValue("Bool", false),
-		"intValue":      newVMValue("Int64", int64(0)),
-		"uintValue":     newVMValue("Uint64", uint64(0)),
-		"floatValue":    newVMValue("Float64", float64(0)),
-		"complexValue":  newVMValue("Complex128", complex128(0)),
-		"stringValue":   newVMValue("String", ""),
+		"flags":     newVMValue("Uint", uint64(0)),
+		"valueType": zeroReflectTypeValue(),
+		"data":      newVMValue("Any", nil),
+		"target":    newVMValue("Any", nil),
 	})
 }

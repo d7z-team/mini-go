@@ -303,7 +303,7 @@ func projectDebugValue(value vmValue) Value {
 		out.String = &v
 	case *vmSlice:
 		out.Kind = ValueArray
-		items, _ := sliceValues(value)
+		items := data.values()
 		out.Items = make([]Value, 0, len(items))
 		for _, item := range items {
 			out.Items = append(out.Items, projectDebugValue(item))

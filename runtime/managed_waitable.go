@@ -77,11 +77,6 @@ func (module *moduleInstance) newManagedWaitableWithBatch(typ, elem vmType, capa
 	if module.vm.valueLayouts == nil {
 		module.vm.valueLayouts = newPreparedLayoutRegistry()
 	}
-	var err error
-	elem, err = ownedStorageType(elem, module.resolvedRuntimeType)
-	if err != nil {
-		return vmValue{}, err
-	}
 	layout, err := module.vm.valueLayouts.layoutFor(elem)
 	if err != nil {
 		return vmValue{}, err
@@ -90,6 +85,12 @@ func (module *moduleInstance) newManagedWaitableWithBatch(typ, elem vmType, capa
 	if err != nil {
 		return vmValue{}, err
 	}
+	ownedType, _ := module.vm.valueLayouts.typeByID(typeLayout.ID)
+	info, ok := ownedType.WaitableInfo()
+	if !ok {
+		return vmValue{}, errors.New("managed waitable type unavailable")
+	}
+	elem = info.Elem
 	identityLayout, err := module.vm.heap.registerLayout(managedLayout{stride: managedWaitableIdentityBytes, typeID: typeLayout.ID, references: []uint32{0}})
 	if err != nil {
 		return vmValue{}, err
@@ -116,6 +117,13 @@ func (module *moduleInstance) newManagedWaitableWithBatch(typ, elem vmType, capa
 	if err := storage.initialize(uint64(capacity)); err != nil {
 		return vmValue{}, err
 	}
+	storage.batch = nil
+	module.vm.managedWaitablesMu.Lock()
+	if module.vm.managedWaitables == nil {
+		module.vm.managedWaitables = make(map[guestRef]*waitableResource)
+	}
+	module.vm.managedWaitables[ref] = &waitableResource{Type: ownedType, ElemType: elem, Capacity: capacity, managed: storage}
+	module.vm.managedWaitablesMu.Unlock()
 	completed = true
 	return vmValue{Type: typ, ref: ref, heap: module.vm.heap, owner: module.vm, module: module, layouts: module.vm.valueLayouts}, nil
 }
@@ -299,20 +307,19 @@ func materializeManagedWaitable(value vmValue) (*waitableResource, bool) {
 	if value.heap == nil || !value.ref.valid() || value.Type.ShapeKind() != types.Waitable || value.owner == nil {
 		return nil, false
 	}
-	module := value.module
-	if module == nil {
-		module = value.owner.runtimeModule()
+	value.owner.managedWaitablesMu.Lock()
+	existing := value.owner.managedWaitables[value.ref]
+	value.owner.managedWaitablesMu.Unlock()
+	if existing != nil {
+		return existing, true
 	}
-	if module == nil {
-		return nil, false
-	}
-	// The resource can outlive the revision that created it. Clone the
-	// complete waitable type graph before storing it in the host-side resource
-	// index, then use the same owned element type for the managed payload.
-	ownedType, err := ownedStorageType(value.Type, module.resolvedRuntimeType)
+	// Reconstruct only when importing a managed identity. The registry owns
+	// the data-only type closure; reads reuse the published resource.
+	typeLayout, err := value.layouts.layoutFor(value.Type)
 	if err != nil {
 		return nil, false
 	}
+	ownedType, _ := value.layouts.typeByID(typeLayout.ID)
 	info, ok := ownedType.WaitableInfo()
 	if !ok {
 		return nil, false

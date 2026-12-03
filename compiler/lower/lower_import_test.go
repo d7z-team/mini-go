@@ -85,8 +85,8 @@ func TestLowerImportSelectorBecomesExportRequirement(t *testing.T) {
 		t.Fatalf("expected Main function, got %#v", program.Functions)
 	}
 	call := fn.Body[0].Results[0]
-	if call.Kind != ir.ExprCallValue || call.Operand == nil || call.Operand.Kind != ir.ExprLoadExport {
-		t.Fatalf("expected module member call, got %#v", call)
+	if call.Kind != ir.ExprCallDirect || call.ModulePath != "example/lib" || call.Function != "fn.Add" {
+		t.Fatalf("expected static module function call, got %#v", call)
 	}
 }
 

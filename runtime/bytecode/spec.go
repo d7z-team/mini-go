@@ -121,9 +121,9 @@ func CurrentSpec() Spec {
 		InstructionFields:  instructionFieldSpecs(),
 		MicroCodeFields: []FieldSpec{
 			{Name: "types", Type: "[]TypeRef", Rule: "temporary slot types"},
-			{Name: "instructions", Type: "[]MicroInstruction"},
-			{Name: "blocks", Type: "[]BasicBlock", Rule: "maximal executable ranges with logical fuel"},
-			{Name: "operands", Type: "[]RegisterFlow"},
+			{Name: "instructions", Type: "base64", Rule: "binary section v1: u8 version, ULEB128 u32 count, then packed opcode/mode, descriptor, operands and nonzero cost per record"},
+			{Name: "blocks", Type: "base64", Rule: "binary section v1: version and count, then first, count, fallthrough and logical cost as canonical ULEB128 u32"},
+			{Name: "operands", Type: "base64", Rule: "binary section v1: version and count; each record contains input count and kind/index pairs, followed by counted output, release and release_before u32 lists"},
 			{Name: "descriptors", Type: "DescriptorTables", Required: true, Rule: "typed payload tables indexed by instruction descriptor"},
 		},
 		MicroInstructionFields: []FieldSpec{

@@ -155,7 +155,7 @@ func EncodeIdentityPackageData(w *identity.Writer, value PackageData) {
 	for i0 := range value.AssemblyExports {
 		EncodeIdentityAssemblyExport(w, value.AssemblyExports[i0])
 	}
-	w.Bytes(value.AssemblyBodies)
+	w.Bytes(value.InlineBodies)
 	w.String(string(value.Format))
 	w.Uint(uint64(value.Version))
 	w.String(string(value.ModulePath))

@@ -41,6 +41,25 @@ func (f *frame) scalarOperand(operand ir.Operand, primitive types.PrimitiveKind)
 	return 0, false
 }
 
+func (f *frame) instructionScalar(inst *preparedInstruction, index int) (uint64, bool) {
+	position := inst.scalarInputs[index]
+	if position.register >= 0 {
+		return f.registers[position.register], true
+	}
+	if position.register == -1 {
+		return position.bits, true
+	}
+	return f.scalarOperand(inst.operands.Inputs[index], inst.inputKinds[index])
+}
+
+func (f *frame) writeInstructionScalar(inst *preparedInstruction, bits uint64) bool {
+	if inst.scalarOutput < 0 {
+		return f.writeScalar(inst.operands.Outputs[0], bits, inst.outputKind)
+	}
+	f.registers[inst.scalarOutput] = normalizeRegisterBits(bits, inst.outputKind)
+	return true
+}
+
 func normalizeRegisterBits(bits uint64, primitive types.PrimitiveKind) uint64 {
 	switch primitive {
 	case types.PrimitiveInt8:
@@ -89,28 +108,29 @@ func (f *frame) writeScalar(target uint32, bits uint64, primitive types.Primitiv
 			return false
 		}
 		f.directScalars[cell.directIndex] = bits
-		f.directInitialized[cell.directIndex] = true
 		return true
 	}
 	if f.function.Storage == nil || !f.function.Storage.scalarSlots[len(f.localCells)+int(target)] {
 		return false
 	}
 	f.tempScalars[target] = bits
-	f.tempInitialized[target] = true
 	return true
 }
 
 func (f *frame) beginMicroInstruction(pc int, inst *preparedInstruction) {
-	if f.slotPC != pc && f.slotOperands != nil {
+	// Dead scalar lanes have no owned resources or GC edges. Their next
+	// definition overwrites the bits; liveness remains in the wire root plan.
+	if f.slotPC != pc && f.slotOperands != nil && !f.slotScalarReleases {
 		for _, slot := range f.slotOperands.Release {
 			f.clearSlotValue(int(slot))
 		}
 	}
-	if f.slotPC != pc {
+	if f.slotPC != pc && !inst.scalarReleases {
 		for _, slot := range inst.operands.ReleaseBefore {
 			f.clearSlotValue(int(slot))
 		}
 	}
 	f.slotPC, f.slotOperands = pc, inst.operands
+	f.slotScalarReleases = inst.scalarReleases
 	f.slotInput, f.slotOutput = len(inst.operands.Inputs), 0
 }

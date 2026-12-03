@@ -11,6 +11,15 @@ import (
 )
 
 func strictUnmarshal(raw json.RawMessage, out any) error {
+	return decodeStrictJSON(raw, out, false)
+}
+
+func decodeStrictJSON(raw json.RawMessage, out any, validJSON bool) error {
+	if validJSON || json.Valid(raw) {
+		if handled, err := decodeFixedPayload(raw, out); handled {
+			return err
+		}
+	}
 	if err := validateStrictJSON(raw, reflect.TypeOf(out)); err != nil {
 		return err
 	}
@@ -93,6 +102,10 @@ func validateJSONToken(decoder *json.Decoder, token json.Token, target reflect.T
 			return nil
 		}
 		kind := target.Kind()
+		switch target {
+		case reflect.TypeFor[InstructionSection](), reflect.TypeFor[BlockSection](), reflect.TypeFor[OperandSection]():
+			kind = reflect.String
+		}
 		valid := false
 		switch token.(type) {
 		case string:
@@ -212,21 +225,8 @@ func validateJSONToken(decoder *json.Decoder, token json.Token, target reflect.T
 // DecodeInstructionPayload decodes one instruction payload using the current
 // strict field, null, duplicate-key, integer-range and framing rules.
 func DecodeInstructionPayload(raw json.RawMessage, out any) error {
-	return decodeInstructionPayload(raw, out, false)
-}
-
-func decodeInstructionPayload(raw json.RawMessage, out any, validJSON bool) error {
 	if len(raw) == 0 {
 		raw = json.RawMessage(`{}`)
-		validJSON = true
 	}
-	if err := validateStrictJSON(raw, reflect.TypeOf(out)); err != nil {
-		return err
-	}
-	if validJSON || json.Valid(raw) {
-		if handled, err := decodeFixedPayload(raw, out); handled && err == nil {
-			return nil
-		}
-	}
-	return unmarshalValidatedJSON(raw, out)
+	return strictUnmarshal(raw, out)
 }

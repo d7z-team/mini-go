@@ -782,10 +782,18 @@ impl Instance {
                         }
                     }
                     Blocked::Module(module) => {
-                        if let Some(error) = self.failed_initializations.get(module) {
+                        let generation = self
+                            .resuming_task
+                            .as_ref()
+                            .unwrap()
+                            .frames
+                            .last()
+                            .map_or(self.revision.generation, |frame| frame.revision.generation);
+                        let state = self.module_state(generation);
+                        if let Some(error) = state.failed.get(module) {
                             return Err(error.clone());
                         }
-                        !self.initializing.contains_key(module)
+                        !state.active.contains_key(module)
                     }
                     Blocked::Ffi(id, target) => {
                         if let Some((payload, ffi_error)) = self.ffi_calls.preview(*id) {

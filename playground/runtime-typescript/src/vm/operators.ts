@@ -212,7 +212,7 @@ function signedInteger(kind: number): boolean {
   return kind >= PrimitiveKind.PrimitiveInt && kind <= PrimitiveKind.PrimitiveInt64;
 }
 
-function normalizeIntegerBits(kind: number, output: Uint32Array, offset: number): void {
+export function normalizeIntegerBits(kind: number, output: Uint32Array, offset: number): void {
   const width = integerWidth(kind);
   if (width === 64) return;
   const mask = width === 32 ? 0xffff_ffff : 2 ** width - 1;

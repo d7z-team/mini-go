@@ -135,6 +135,8 @@ type executionTask struct {
 	stepGrant          int64
 	stepsLeft          int64
 	frames             []*executionFrame
+	frameCache         []*frame
+	frameCacheBytes    uint64
 	completingFrame    *executionFrame
 	executingFrame     *frame
 	preparingSelection *channelSelection

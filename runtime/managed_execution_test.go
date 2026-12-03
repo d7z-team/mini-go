@@ -14,7 +14,9 @@ import (
 // poisoning makes a stale nursery view observable on its next read.
 func TestManagedExecutionSurvivesCollectionAtEveryInstruction(t *testing.T) {
 	want := map[string]int64{
-		"channel_buffer": 42, "defer_result": 42, "frame_cell_rebind": 42,
+		"typed_places":       42,
+		"stdlib_typed_views": 42,
+		"channel_buffer":     42, "defer_result": 42, "frame_cell_rebind": 42,
 		"closure": 8, "recover_panic": 42,
 		"loop_capture": 333, "managed_graph_churn": 42, "map_range": 35,
 		"nested_value_storage": 42,

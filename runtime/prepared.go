@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/d7z-team/mini-go/compiler/types"
 	"github.com/d7z-team/mini-go/ffi"
@@ -259,73 +260,94 @@ func (operator preparedOperator) String() string {
 
 type preparedInstruction struct {
 	*preparedInstructionData
-	operands      *ir.RegisterFlow
-	op            preparedOpcode
-	operator      preparedOperator
-	inputKinds    [3]types.PrimitiveKind
-	outputKind    types.PrimitiveKind
-	logicalCost   uint32
-	queryID       uint32
-	effects       ir.Effects
-	control       bool
-	private       bool
-	compareBranch bool
+	operands       *ir.RegisterFlow
+	op             preparedOpcode
+	wireOpcode     ir.Opcode
+	kernel         scalarKernel
+	operator       preparedOperator
+	inputKinds     [3]types.PrimitiveKind
+	inputShape     types.Kind
+	outputKind     types.PrimitiveKind
+	logicalCost    uint32
+	queryID        uint32
+	effects        ir.Effects
+	control        bool
+	private        bool
+	indexInRange   bool
+	scalarReleases bool
 }
 
 type preparedInstructionData struct {
-	arguments   []preparedArgument
-	arrayLength uint64
-	fieldOffset uint32
-	fieldLayout *preparedValueLayout
-	canonical   ir.Instruction
+	*preparedInstructionAux
+	scalarInputs  [2]preparedScalarOperand
+	scalarOutput  int32
+	arrayLength   uint64
+	fieldOffset   uint32
+	fieldLayout   *preparedValueLayout
+	constant      *ir.ConstPayload
+	local         *ir.LocalPayload
+	jump          *ir.JumpPayload
+	constantIndex int
+	localIndex    int
+	upvalueIndex  int
+	globalIndex   int
+	jumpPC        int
+	runtimeType   vmType
+}
 
-	constant       *ir.ConstPayload
-	typeOperand    *ir.TypePayload
-	makeSequence   *ir.MakeSequencePayload
-	makeMap        *ir.MakeMapPayload
-	makeStruct     *ir.MakeStructPayload
-	makeSlice      *ir.MakeSlicePayload
-	makeWaitable   *ir.MakeWaitablePayload
-	count          *ir.CountPayload
-	field          *ir.FieldPayload
-	export         *ir.ExportPayload
-	initModule     *ir.InitModulePayload
-	local          *ir.LocalPayload
-	upvalue        *ir.UpvaluePayload
-	global         *ir.GlobalPayload
-	address        *ir.AddressPayload
-	jump           *ir.JumpPayload
-	call           *ir.CallPayload
-	interfaceCall  *ir.CallInterfacePayload
-	closure        *ir.ClosurePayload
-	returnValue    *ir.ReturnPayload
-	deferValue     *ir.DeferPayload
-	binding        *ffi.Import
-	primitive      *ir.IntrinsicDescriptor
-	implementation intrinsicFunc
-	selection      *ir.SelectPayload
-	typeDispatch   *ir.TypeDispatchPayload
-	dispatch       *preparedTypeSwitch
-	minMax         *ir.MinMaxPayload
-	fieldPath      *ir.FieldPathPayload
-	path           []preparedField
+// Variable-arity and dynamic descriptors are absent from ordinary scalar ops.
+type preparedInstructionAux struct {
+	opset              *ir.OpSetPayload
+	place              *preparedPlace
+	addressPlan        *preparedAddress
+	arguments          []preparedArgument
+	typeOperand        *ir.TypePayload
+	makeSequence       *ir.MakeSequencePayload
+	makeMap            *ir.MakeMapPayload
+	makeStruct         *ir.MakeStructPayload
+	makeSlice          *ir.MakeSlicePayload
+	makeWaitable       *ir.MakeWaitablePayload
+	count              *ir.CountPayload
+	field              *ir.FieldPayload
+	export             *ir.ExportPayload
+	initModule         *ir.InitModulePayload
+	upvalue            *ir.UpvaluePayload
+	global             *ir.GlobalPayload
+	address            *ir.AddressPayload
+	call               *ir.CallPayload
+	interfaceCall      *ir.CallInterfacePayload
+	interfaceCallIndex int
+	closure            *ir.ClosurePayload
+	returnValue        *ir.ReturnPayload
+	deferValue         *ir.DeferPayload
+	binding            *ffi.Import
+	primitive          *ir.IntrinsicDescriptor
+	reflectRead        bool
+	implementation     intrinsicFunc
+	selection          *ir.SelectPayload
+	typeDispatch       *ir.TypeDispatchPayload
+	dispatch           *preparedTypeSwitch
+	minMax             *ir.MinMaxPayload
+	fieldPath          *ir.FieldPathPayload
+	path               []preparedField
+	typeVariadic       bool
+	structSchema       *structSchema
+	callModule         string
+	callModuleIndex    int
+	callFunctionIndex  int
+	conversion         conversionMetadata
+	minMaxKind         minMaxValueKind
+}
 
-	constantIndex     int
-	localIndex        int
-	upvalueIndex      int
-	globalIndex       int
-	jumpPC            int
-	runtimeType       vmType
-	typeVariadic      bool
-	structSchema      *structSchema
-	callModule        string
-	callModuleIndex   int
-	callFunctionIndex int
-	conversion        conversionMetadata
-	minMaxKind        minMaxValueKind
+// A negative register denotes immutable bits prepared by the loader. Frame
+// registers use physical offsets shared by local and temporary scalar banks.
+type preparedScalarOperand struct {
+	bits     uint64
+	register int32
 }
 
 type preparedArgument struct {
+	typ       vmType
 	primitive types.PrimitiveKind
 	copy      bool
 }
@@ -337,6 +359,20 @@ func (inst *preparedInstruction) classifyPrivate(localTypes []vmType, localEscap
 	if inst.effects&(ir.EffectCall|ir.EffectSuspend|ir.EffectHost|ir.EffectControl) != 0 {
 		return false
 	}
+	for index, operand := range inst.operands.Inputs {
+		if operand.Kind == ir.OperandLocal && localEscapes[operand.Index] {
+			return false
+		}
+		if operand.Kind == ir.OperandConstant && index < len(inst.inputKinds) &&
+			(inst.inputKinds[index] == types.PrimitiveString || inst.inputKinds[index] == types.PrimitiveComplex64 || inst.inputKinds[index] == types.PrimitiveComplex128) {
+			return false
+		}
+	}
+	for _, output := range inst.operands.Outputs {
+		if output&ir.LocalOutput != 0 && localEscapes[output&^ir.LocalOutput] {
+			return false
+		}
+	}
 	inputPrimitive, outputPrimitive := inst.inputKinds[0], inst.outputKind
 	scalar := func(primitive types.PrimitiveKind) bool {
 		return primitive >= types.PrimitiveBool && primitive <= types.PrimitiveComplex128 && primitive != types.PrimitiveString
@@ -344,6 +380,11 @@ func (inst *preparedInstruction) classifyPrivate(localTypes []vmType, localEscap
 	switch inst.op {
 	case preparedZero, preparedConst:
 		return scalar(outputPrimitive)
+	case preparedTypeAssert:
+		return scalar(outputPrimitive) && outputPrimitive <= types.PrimitiveFloat64
+	case preparedConvert:
+		return scalar(inputPrimitive) && scalar(outputPrimitive) &&
+			(inputPrimitive == types.PrimitiveBool) == (outputPrimitive == types.PrimitiveBool)
 	case preparedUnary:
 		return scalar(inputPrimitive) && scalar(outputPrimitive)
 	case preparedBinary:
@@ -359,14 +400,23 @@ func (inst *preparedInstruction) classifyPrivate(localTypes []vmType, localEscap
 	case preparedPop:
 		return scalar(inputPrimitive)
 	case preparedLoadIndex, preparedStringRuneAt, preparedStringNextRuneIndex:
-		return inputPrimitive == types.PrimitiveString && inst.inputKinds[1] >= types.PrimitiveInt && inst.inputKinds[1] <= types.PrimitiveUintptr
+		return (inputPrimitive == types.PrimitiveString || inst.arrayLength != 0 && scalar(outputPrimitive)) && inst.inputKinds[1] >= types.PrimitiveInt && inst.inputKinds[1] <= types.PrimitiveUintptr
+	case preparedLen, preparedCap:
+		// Descriptor reads touch frame-owned headers. Channel state still uses
+		// the owner path; a slice's backing need not be read for len/cap.
+		return inst.inputShape == types.Array || inst.inputShape == types.Slice || inputPrimitive == types.PrimitiveString && inst.op == preparedLen
+	case preparedLoadField, preparedGetPath:
+		return inst.fieldLayout != nil && scalar(outputPrimitive)
 	default:
 		return false
 	}
 }
 
 func (inst preparedInstruction) opcodeText() string {
-	return inst.canonical.DisplayName()
+	if inst.wireOpcode == ir.OpReflect && inst.preparedInstructionAux != nil && inst.primitive != nil {
+		return inst.primitive.ReflectName()
+	}
+	return inst.wireOpcode.String()
 }
 
 func decodePreparedPayload[T any](inst ir.Instruction) (*T, error) {
@@ -400,13 +450,23 @@ func prepareInstruction(inst ir.Instruction, cold ...*preparedInstructionData) (
 	if len(cold) != 0 {
 		data = cold[0]
 	}
-	data.canonical = inst
+	data.scalarOutput = -1
+	for index := range data.scalarInputs {
+		data.scalarInputs[index].register = -2
+	}
 	data.constantIndex, data.localIndex, data.upvalueIndex, data.globalIndex, data.jumpPC = -1, -1, -1, -1, -1
-	data.callModuleIndex, data.callFunctionIndex = -1, -1
-	out := preparedInstruction{preparedInstructionData: data, op: op, control: preparedControlOpcode(op), effects: inst.Effects()}
+	switch op {
+	case preparedUnary, preparedBinary, preparedConst, preparedLoadLocal, preparedStoreLocal,
+		preparedJump, preparedJumpIf, preparedPop, preparedLoadIndex, preparedLen, preparedCap:
+	default:
+		data.preparedInstructionAux = &preparedInstructionAux{callModuleIndex: -1, callFunctionIndex: -1}
+	}
+	out := preparedInstruction{preparedInstructionData: data, op: op, wireOpcode: inst.Op, control: preparedControlOpcode(op), effects: inst.Effects()}
 
 	var err error
 	switch op {
+	case preparedHasOps:
+		out.opset, err = decodePreparedPayload[ir.OpSetPayload](inst)
 	case preparedSelect:
 		out.selection, err = decodePreparedPayload[ir.SelectPayload](inst)
 	case preparedTypeDispatch:
@@ -495,6 +555,7 @@ func prepareInstruction(inst ir.Instruction, cold ...*preparedInstructionData) (
 			break
 		}
 		out.primitive = &descriptor
+		out.reflectRead = strings.HasPrefix(string(descriptor.ID), "reflect.value_read_")
 		out.implementation = intrinsicImplementations[descriptor.ID]
 		if out.implementation == nil {
 			return out, fmt.Errorf("missing implementation for %s", descriptor.ID)

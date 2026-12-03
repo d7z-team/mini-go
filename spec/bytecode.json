@@ -1,6 +1,6 @@
 {
   "format": "mini-go-ir",
-  "version": 38,
+  "version": 39,
   "opcode_set": "minigo.ir.v23",
   "symbols_format": "mini-go-program-symbols",
   "symbols_version": 2,
@@ -317,16 +317,18 @@
     },
     {
       "name": "instructions",
-      "type": "[]MicroInstruction"
+      "type": "base64",
+      "rule": "binary section v1: u8 version, ULEB128 u32 count, then packed opcode/mode, descriptor, operands and nonzero cost per record"
     },
     {
       "name": "blocks",
-      "type": "[]BasicBlock",
-      "rule": "maximal executable ranges with logical fuel"
+      "type": "base64",
+      "rule": "binary section v1: version and count, then first, count, fallthrough and logical cost as canonical ULEB128 u32"
     },
     {
       "name": "operands",
-      "type": "[]RegisterFlow"
+      "type": "base64",
+      "rule": "binary section v1: version and count; each record contains input count and kind/index pairs, followed by counted output, release and release_before u32 lists"
     },
     {
       "name": "descriptors",
@@ -2517,6 +2519,54 @@
       "name": "reflect collection.size",
       "signature": "function(Any, Bool) Int",
       "boxed_inputs": true
+    },
+    {
+      "effects": 3,
+      "op": 54,
+      "name": "reflect value.read_bool",
+      "signature": "function(reflect.Value, Uint) tuple(Bool, String, Bool)"
+    },
+    {
+      "effects": 139,
+      "op": 55,
+      "name": "reflect value.write",
+      "signature": "function(reflect.Value, Any, Uint) tuple(String, Bool)"
+    },
+    {
+      "effects": 3,
+      "op": 56,
+      "name": "reflect value.read_int",
+      "signature": "function(reflect.Value, Uint) tuple(Int, String, Bool)"
+    },
+    {
+      "effects": 3,
+      "op": 57,
+      "name": "reflect value.read_int64",
+      "signature": "function(reflect.Value, Uint) tuple(Int64, String, Bool)"
+    },
+    {
+      "effects": 3,
+      "op": 58,
+      "name": "reflect value.read_uint64",
+      "signature": "function(reflect.Value, Uint) tuple(Uint64, String, Bool)"
+    },
+    {
+      "effects": 3,
+      "op": 59,
+      "name": "reflect value.read_float64",
+      "signature": "function(reflect.Value, Uint) tuple(Float64, String, Bool)"
+    },
+    {
+      "effects": 3,
+      "op": 60,
+      "name": "reflect value.read_complex128",
+      "signature": "function(reflect.Value, Uint) tuple(Complex128, String, Bool)"
+    },
+    {
+      "effects": 3,
+      "op": 61,
+      "name": "reflect value.read_string",
+      "signature": "function(reflect.Value, Uint) tuple(String, String, Bool)"
     }
   ],
   "type_rules": [

@@ -1,0 +1,13 @@
+package main
+
+import "review/import/lib"
+
+func Run() (result int) {
+	saved := lib.Add
+	marker := 0 // pause
+	lib.Apply = lib.Twice
+	lib.Number++
+	defer lib.Bump(&result)
+	result = lib.Add(10, 2) + saved(10, 2) + lib.Apply(3, 3) + lib.Number + marker
+	return result
+}

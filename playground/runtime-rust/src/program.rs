@@ -4,6 +4,7 @@
 use crate::{
     contract_generated as wire,
     error::RuntimeError,
+    heap::Handle,
     loader::{DecodedImage, LoadLimits},
 };
 use std::collections::{BTreeMap, HashMap};
@@ -14,10 +15,16 @@ pub(crate) struct Revision {
     pub generation: u64,
     pub available_queries: Vec<bool>,
     pub program: Arc<Program>,
+    pub globals: Arc<BTreeMap<(String, String), Handle>>,
 }
 
 impl Revision {
-    pub(crate) fn new(generation: u64, program: Arc<Program>, allowed: Option<&[String]>) -> Self {
+    pub(crate) fn new(
+        generation: u64,
+        program: Arc<Program>,
+        allowed: Option<&[String]>,
+        globals: Arc<BTreeMap<(String, String), Handle>>,
+    ) -> Self {
         let available_queries = program
             .operation_sets
             .iter()
@@ -27,6 +34,7 @@ impl Revision {
             generation,
             program,
             available_queries,
+            globals,
         }
     }
     pub(crate) fn function_by_index(
@@ -49,6 +57,12 @@ use slots::PreparedOperands;
 pub(crate) struct PreparedField {
     pub index: usize,
     pub indirect: bool,
+}
+
+#[derive(Clone)]
+pub(crate) struct PreparedFieldPath {
+    pub steps: Vec<PreparedField>,
+    pub direct: Option<Vec<usize>>,
 }
 
 pub(crate) use wire::Instruction;
@@ -134,12 +148,13 @@ pub(crate) struct PreparedFunction {
     pub execution: Vec<PreparedInstruction>,
     pub effects: Vec<u16>,
     pub costs: Vec<u32>,
+    pub conversions: Vec<Option<(u8, u8)>>,
     pub blocks: Vec<wire::BasicBlock>,
     pub block_at_pc: Vec<u32>,
     pub operand_types: Vec<Option<crate::types::TypeIdentity>>,
     pub type_dispatches: Vec<PreparedTypeDispatch>,
     pub aggregates: Vec<StructLayout>,
-    pub field_paths: Vec<Vec<PreparedField>>,
+    pub field_paths: Vec<PreparedFieldPath>,
     pub globals: Vec<String>,
     pub targets: Vec<Option<usize>>,
     pub locations: Vec<Vec<wire::Location>>,
@@ -640,6 +655,7 @@ impl Program {
                     execution: Vec::new(),
                     effects: Vec::new(),
                     costs: Vec::new(),
+                    conversions: vec![None; code.instructions.len()],
                     blocks: code.blocks.iter().cloned().collect(),
                     block_at_pc: Vec::new(),
                     operand_types: Vec::new(),
@@ -1113,7 +1129,13 @@ impl Program {
                                 typ = decoded.types().resolve(owner, &field.r#type)?;
                             }
                             let index = function.field_paths.len();
-                            function.field_paths.push(steps);
+                            let direct = steps
+                                .iter()
+                                .all(|step| !step.indirect)
+                                .then(|| steps.iter().map(|step| step.index).collect());
+                            function
+                                .field_paths
+                                .push(PreparedFieldPath { steps, direct });
                             PreparedInstruction::GetPath(index)
                         }
                         MakeStruct(payload) => {
@@ -1330,6 +1352,49 @@ impl Program {
                 {
                     slots::verify_types(&function, &decoded, &constant_types, &signatures, &path)?;
                     for (pc, operands) in function.operands.iter().enumerate() {
+                        if matches!(function.code[pc], Instruction::Convert(_)) {
+                            let input = &operands.inputs[0];
+                            let source = match input.kind {
+                                0 => &function.slot_types[input.index as usize],
+                                2 => &function.local_types[input.index as usize],
+                                _ => &constant_types[input.index as usize],
+                            };
+                            if let (
+                                crate::types::TypeIdentity::Primitive(source),
+                                crate::types::TypeIdentity::Primitive(target),
+                            ) = (
+                                decoded.types().underlying(source)?,
+                                decoded
+                                    .types()
+                                    .underlying(function.operand_types[pc].as_ref().unwrap())?,
+                            ) && crate::operators::convert_word(source, target, 0).is_some()
+                            {
+                                function.conversions[pc] = Some((source, target));
+                            }
+                        }
+                        if let Instruction::LoadField(payload) = &function.code[pc] {
+                            let input = &operands.inputs[0];
+                            let typ = match input.kind {
+                                0 => &function.slot_types[input.index as usize],
+                                2 => &function.local_types[input.index as usize],
+                                _ => &constant_types[input.index as usize],
+                            };
+                            if let Some(crate::types::StorageTypeLayout::Struct { fields }) =
+                                decoded.types().storage_layout(typ)?
+                                && let Some(index) =
+                                    fields.iter().position(|(name, _)| name == &payload.field)
+                            {
+                                let path = function.field_paths.len();
+                                function.field_paths.push(PreparedFieldPath {
+                                    steps: vec![PreparedField {
+                                        indirect: false,
+                                        index,
+                                    }],
+                                    direct: Some(vec![index]),
+                                });
+                                function.execution[pc] = PreparedInstruction::GetPath(path);
+                            }
+                        }
                         let operation = match &mut function.execution[pc] {
                             PreparedInstruction::Unary(operation)
                             | PreparedInstruction::Binary(operation) => operation,
@@ -1774,6 +1839,7 @@ mod reference_plan_tests {
             execution,
             effects: vec![0; operand_count],
             costs: vec![1; operand_count],
+            conversions: vec![None; operand_count],
             blocks: Vec::new(),
             block_at_pc: vec![0; operand_count],
             operand_types: vec![None; operand_count],

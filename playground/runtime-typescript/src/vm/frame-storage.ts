@@ -102,6 +102,7 @@ function typeKind(type: RuntimeType): number {
  * their root lanes are enumerated without materializing guest Values.
  */
 export class FrameStorage {
+  readonly root: FrameStorage;
   private readonly classes: Uint8Array;
   private readonly offsets: Uint32Array;
   private readonly initialized: Uint8Array;
@@ -177,6 +178,7 @@ export class FrameStorage {
     preparedLayouts?: readonly StorageLayout[],
     shared?: { bank: FrameStorage; start: number },
   ) {
+    this.root = shared?.bank.root ?? this;
     if (shared) {
       const bank = shared.bank,
         start = shared.start,

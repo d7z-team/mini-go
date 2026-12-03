@@ -122,15 +122,23 @@ func propagateAdjacentBooleanLocals(body []hir.Statement) ([]hir.Statement, bool
 	return out, changed
 }
 
-func removeDeadPureLocalStores(body []hir.Statement, resultLocals []string, unavailable map[string]bool) ([]hir.Statement, bool) {
-	out := append([]hir.Statement(nil), body...)
-	changed := false
+func eliminateDeadLocalStores(function *hir.Function) {
+	body := append([]hir.Statement(nil), function.Body...)
+	unavailable := map[string]bool{}
 	for {
-		next, removed := removeDeadPureLocalStoresOnce(out, resultLocals, unavailable)
-		out = next
-		changed = changed || removed
+		next, removed := removeDeadPureLocalStoresOnce(body, function.ResultLocals, unavailable)
+		body = next
 		if !removed {
-			return out, changed
+			break
+		}
+	}
+	function.Body = body
+	if len(unavailable) != 0 {
+		function.Locals = append([]hir.Local(nil), function.Locals...)
+		for i := range function.Locals {
+			if unavailable[function.Locals[i].ID] {
+				function.Locals[i].Optimized = true
+			}
 		}
 	}
 }

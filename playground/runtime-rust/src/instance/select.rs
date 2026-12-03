@@ -631,8 +631,7 @@ mod tests {
             })
             .unwrap();
         vm.register_channel_resource(handle, &resource);
-        vm.globals
-            .insert(("test".into(), "string_channel".into()), handle);
+        Arc::make_mut(&mut vm.globals).insert(("test".into(), "string_channel".into()), handle);
         let channel = Value {
             typ: TypeIdentity::Slice(Arc::new(element)),
             data: Data::ResourceRef(handle),
@@ -694,8 +693,7 @@ mod tests {
             })
             .unwrap();
         vm.register_channel_resource(handle, &resource);
-        vm.globals
-            .insert(("test".into(), "string_channel".into()), handle);
+        Arc::make_mut(&mut vm.globals).insert(("test".into(), "string_channel".into()), handle);
         let channel = Value {
             typ: TypeIdentity::Slice(Arc::new(element)),
             data: Data::ResourceRef(handle),
@@ -726,8 +724,7 @@ mod tests {
             })
             .unwrap();
         vm.register_channel_resource(handle, &resource);
-        vm.globals
-            .insert(("test".into(), "any_channel".into()), handle);
+        Arc::make_mut(&mut vm.globals).insert(("test".into(), "any_channel".into()), handle);
         let channel = Value {
             typ: TypeIdentity::Slice(Arc::new(element)),
             data: Data::ResourceRef(handle),

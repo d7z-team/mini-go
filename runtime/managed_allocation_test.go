@@ -7,6 +7,51 @@ import (
 	"testing"
 )
 
+func TestTaskLeaseSeparatesFrameAdmissionFromPayloadPages(t *testing.T) {
+	heap := newManagedHeap()
+	defer heap.close()
+	heap.maxGuestBytes = 128
+	layout := managedTestLayout(t, heap, managedLayout{stride: 32})
+	batch, err := heap.acquireBatch(128, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame, ready := batch.reserveFrame(96)
+	if !ready {
+		t.Fatal("frame admission failed")
+	}
+	frame.commit()
+	if len(batch.pages) != 0 || batch.reservationCapacity != 0 {
+		t.Fatal("control storage leased payload resources")
+	}
+	if _, ready := batch.reserveFrame(33); ready {
+		t.Fatal("frame admission exceeded shared credit")
+	}
+	payload, err := batch.reserve(layout, 1, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := payload.commit()
+	if _, err := heap.reserveControl(1, batch); !errors.Is(err, errManagedCollection) {
+		t.Fatalf("shared admission = %v", err)
+	}
+	if err := batch.flush(); err != nil {
+		t.Fatal(err)
+	}
+	stats := heap.stats()
+	if stats.occupiedBytes != 128 || stats.reservedBytes != 0 || stats.totalAllocatedBytes != 128 || stats.allocations != 2 {
+		t.Fatalf("published task accounting = %+v", stats)
+	}
+	collection, err := heap.collect([]guestRef{ref}, true)
+	if err != nil || collection.reachableBytes != 128 {
+		t.Fatalf("collection = %+v, %v", collection, err)
+	}
+	heap.releaseControl(96)
+	if stats := heap.stats(); stats.occupiedBytes != 32 || stats.reclaimedBytes != 96 {
+		t.Fatalf("released frame = %+v", stats)
+	}
+}
+
 func TestManagedControlReservationPublishesAndReleasesOnce(t *testing.T) {
 	heap := newManagedHeap()
 	heap.maxGuestBytes = 64

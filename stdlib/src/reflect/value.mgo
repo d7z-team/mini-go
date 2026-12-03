@@ -301,8 +301,15 @@ func MakeFunc(typ Type, fn func(args []Value) (results []Value)) Value {
 	panic(message)
 }
 
+func (value Value) write(other any, property uint) {
+	message, ok := runtimeValueWrite(value, other, property)
+	if !ok {
+		panic(message)
+	}
+}
+
 func (value Value) current() Value {
-	if value.valid && value.target != nil {
+	if (value.flags & flagValid) != 0 && value.target != nil {
 		current, message, ok := runtimeValueCurrent(value)
 		if ok {
 			return current
@@ -318,7 +325,7 @@ func (value Value) current() Value {
 // Most functions and methods never return an invalid Value.
 // If one does, its documentation states the conditions explicitly.
 func (value Value) IsValid() bool {
-	return value.valid
+	return (value.flags & flagValid) != 0
 }
 
 // Type returns v's type.
@@ -330,7 +337,7 @@ func (value Value) Type() Type {
 // Kind returns v's Kind.
 // If v is the zero Value ([Value.IsValid] returns false), Kind returns Invalid.
 func (value Value) Kind() Kind {
-	if !value.valid {
+	if (value.flags & flagValid) == 0 {
 		return Invalid
 	}
 	return value.valueType.Kind()
@@ -346,7 +353,7 @@ func (value Value) Kind() Kind {
 func (value Value) Interface() any {
 	current := value.current()
 	requireValue(current, "Interface")
-	if !current.interfaceable {
+	if (current.flags & flagInterfaceable) == 0 {
 		panic("reflect: Interface of value obtained from unexported field")
 	}
 	return current.data
@@ -355,9 +362,12 @@ func (value Value) Interface() any {
 // IsZero reports whether v is the zero value for its type.
 // It panics if the argument is invalid.
 func (value Value) IsZero() bool {
-	current := value.current()
-	requireValue(current, "IsZero")
-	return current.zero
+	requireValue(value, "IsZero")
+	result, message, ok := runtimeValueReadBool(value, 8)
+	if !ok {
+		panic(message)
+	}
+	return result
 }
 
 // IsNil reports whether its argument v is nil. The argument must be
@@ -368,17 +378,20 @@ func (value Value) IsZero() bool {
 // i==nil will be true but v.IsNil will panic as v will be the zero
 // Value.
 func (value Value) IsNil() bool {
-	current := value.current()
-	requireValue(current, "IsNil")
-	if !isNilCapableValue(current) {
-		panicValueError("IsNil", current)
+	requireValue(value, "IsNil")
+	if !isNilCapableValue(value) {
+		panicValueError("IsNil", value)
 	}
-	return current.nilValue
+	result, message, ok := runtimeValueReadBool(value, 9)
+	if !ok {
+		panic(message)
+	}
+	return result
 }
 
 // CanInterface reports whether [Value.Interface] can be used without panicking.
 func (value Value) CanInterface() bool {
-	return value.valid && value.interfaceable
+	return (value.flags & flagValid) != 0 && (value.flags & flagInterfaceable) != 0
 }
 
 // CanAddr reports whether the value's address can be obtained with [Value.Addr].
@@ -387,7 +400,7 @@ func (value Value) CanInterface() bool {
 // a field of an addressable struct, or the result of dereferencing a pointer.
 // If CanAddr returns false, calling [Value.Addr] will panic.
 func (value Value) CanAddr() bool {
-	return value.addressable
+	return (value.flags & flagAddressable) != 0
 }
 
 // CanSet reports whether the value of v can be changed.
@@ -396,13 +409,13 @@ func (value Value) CanAddr() bool {
 // If CanSet returns false, calling [Value.Set] or any type-specific
 // setter (e.g., [Value.SetBool], [Value.SetInt]) will panic.
 func (value Value) CanSet() bool {
-	return value.settable
+	return (value.flags & flagSettable) != 0
 }
 
 // CanConvert reports whether the value v can be converted to type t.
 // If v.CanConvert(t) returns true then v.Convert(t) will not panic.
 func (value Value) CanConvert(target Type) bool {
-	if !value.valid {
+	if (value.flags & flagValid) == 0 {
 		return false
 	}
 	source := value.Type()
@@ -506,89 +519,106 @@ func (value Value) Convert(target Type) Value {
 // Len returns v's length.
 // It panics if v's Kind is not [Array], [Chan], [Map], [Slice], [String], or pointer to [Array].
 func (value Value) Len() int {
-	current := value.current()
-	requireValue(current, "Len")
-	switch current.Kind() {
-		case Map, Chan:
-			return collectionSize(current.data, false)
-		case Array, Slice, String:
-			return current.length
+	requireValue(value, "Len")
+	switch value.Kind() {
+		case Map, Chan, Array, Slice, String:
+			result, message, ok := runtimeValueReadInt(value, 6)
+			if !ok {
+				panic(message)
+			}
+			return result
 		case Pointer:
-			if element := current.Type().Elem(); element.Kind() == Array {
+			if element := value.Type().Elem(); element.Kind() == Array {
 				return element.Len()
 			}
 	}
-	panicValueError("Len", current)
+	panicValueError("Len", value)
 	return 0
 }
 
 // Cap returns v's capacity.
 // It panics if v's Kind is not [Array], [Chan], [Slice] or pointer to [Array].
 func (value Value) Cap() int {
-	current := value.current()
-	requireValue(current, "Cap")
-	switch current.Kind() {
-		case Chan:
-			return collectionSize(current.data, true)
-		case Array, Slice:
-			return current.capacity
+	requireValue(value, "Cap")
+	switch value.Kind() {
+		case Chan, Array, Slice:
+			result, message, ok := runtimeValueReadInt(value, 7)
+			if !ok {
+				panic(message)
+			}
+			return result
 		case Pointer:
-			if element := current.Type().Elem(); element.Kind() == Array {
+			if element := value.Type().Elem(); element.Kind() == Array {
 				return element.Len()
 			}
 	}
-	panicValueError("Cap", current)
+	panicValueError("Cap", value)
 	return 0
 }
 
 // Bool returns v's underlying value.
 // It panics if v's kind is not [Bool].
 func (value Value) Bool() bool {
-	current := value.current()
-	if !isBoolValue(current) {
-		panicValueError("Bool", current)
+	if !isBoolValue(value) {
+		panicValueError("Bool", value)
 	}
-	return current.boolValue
+	result, message, ok := runtimeValueReadBool(value, 0)
+	if !ok {
+		panic(message)
+	}
+	return result
 }
 
 // Int returns v's underlying value, as an int64.
 // It panics if v's Kind is not [Int], [Int8], [Int16], [Int32], or [Int64].
 func (value Value) Int() int64 {
-	current := value.current()
-	if !isIntValue(current) {
-		panicValueError("Int", current)
+	if !isIntValue(value) {
+		panicValueError("Int", value)
 	}
-	return current.intValue
+	result, message, ok := runtimeValueReadInt64(value, 1)
+	if !ok {
+		panic(message)
+	}
+	return result
 }
 
 // Uint returns v's underlying value, as a uint64.
 // It panics if v's Kind is not [Uint], [Uintptr], [Uint8], [Uint16], [Uint32], or [Uint64].
 func (value Value) Uint() uint64 {
-	current := value.current()
-	if !isUintValue(current) {
-		panicValueError("Uint", current)
+	if !isUintValue(value) {
+		panicValueError("Uint", value)
 	}
-	return current.uintValue
+	result, message, ok := runtimeValueReadUint64(value, 2)
+	if !ok {
+		panic(message)
+	}
+	return result
 }
 
 // Float returns v's underlying value, as a float64.
 // It panics if v's Kind is not [Float32] or [Float64]
 func (value Value) Float() float64 {
-	current := value.current()
-	if !isFloatValue(current) {
-		panicValueError("Float", current)
+	if !isFloatValue(value) {
+		panicValueError("Float", value)
 	}
-	return current.floatValue
+	result, message, ok := runtimeValueReadFloat64(value, 3)
+	if !ok {
+		panic(message)
+	}
+	return result
 }
 
 // Complex returns v's underlying value, as a complex128.
 // It panics if v's Kind is not [Complex64] or [Complex128]
 func (value Value) Complex() complex128 {
-	current := value.current()
-	if !isComplexValue(current) {
-		panicValueError("Complex", current)
+	if !isComplexValue(value) {
+		panicValueError("Complex", value)
 	}
-	return current.complexValue
+	result, message, ok := runtimeValueReadComplex128(value, 4)
+	if !ok {
+		panic(message)
+	}
+	return result
 }
 
 // String returns the string v's underlying value, as a string.
@@ -601,11 +631,14 @@ func (value Value) String() string {
 	if !value.IsValid() {
 		return "<invalid Value>"
 	}
-	current := value.current()
-	if isStringValue(current) {
-		return current.stringValue
+	if isStringValue(value) {
+		result, message, ok := runtimeValueReadString(value, 5)
+		if !ok {
+			panic(message)
+		}
+		return result
 	}
-	return "<" + current.Type().String() + " Value>"
+	return "<" + value.Type().String() + " Value>"
 }
 
 // Field returns the i'th field of the struct v.
@@ -833,10 +866,17 @@ func (value Value) MapKeys() []Value {
 // mapElement preserves the declared interface type, including a nil interface element.
 func mapElement(data any, typ Type, accessible bool) Value {
 	if typ.Kind() == Interface {
-		return Value{valid: true, valueType: typ, data: data, zero: data == nil, nilValue: data == nil, interfaceable: accessible}
+		flags := flagValid
+		if accessible {
+			flags |= flagInterfaceable
+		}
+		return Value{flags: flags, valueType: typ, data: data}
 	}
 	out := ValueOf(data)
-	out.interfaceable = accessible
+	out.flags &^= flagInterfaceable
+	if accessible {
+		out.flags |= flagInterfaceable
+	}
 	return out
 }
 
@@ -857,7 +897,7 @@ func (value Value) MapIndex(key Value) Value {
 	if !found {
 		return Value{}
 	}
-	return mapElement(data, current.valueType.Elem(), current.interfaceable && key.interfaceable)
+	return mapElement(data, current.valueType.Elem(), (current.flags & flagInterfaceable) != 0 && (key.flags & flagInterfaceable) != 0)
 }
 
 // SetMapIndex sets the element associated with key in the map v to elem.
@@ -915,8 +955,8 @@ func (iter *MapIter) Next() bool {
 		iter.index++
 		key, elem, found := mapReadEntry(iter.source.data, id)
 		if found {
-			iter.key = mapElement(key, iter.source.valueType.Key(), iter.source.interfaceable)
-			iter.elem = mapElement(elem, iter.source.valueType.Elem(), iter.source.interfaceable)
+			iter.key = mapElement(key, iter.source.valueType.Key(), (iter.source.flags & flagInterfaceable) != 0)
+			iter.elem = mapElement(elem, iter.source.valueType.Elem(), (iter.source.flags & flagInterfaceable) != 0)
 			iter.valid = true
 			return true
 		}
@@ -1146,7 +1186,7 @@ func (value Value) SetBool(other bool) {
 	if value.Kind() != Bool {
 		panicValueError("SetBool", value)
 	}
-	value.setConverted(ValueOf(other))
+	value.write(other, 0)
 }
 
 // SetInt sets v's underlying value to x.
@@ -1155,7 +1195,7 @@ func (value Value) SetBool(other bool) {
 func (value Value) SetInt(other int64) {
 	switch value.Kind() {
 		case Int, Int8, Int16, Int32, Int64:
-			value.setConverted(ValueOf(other))
+			value.write(other, 1)
 			return
 	}
 	panicValueError("SetInt", value)
@@ -1167,7 +1207,7 @@ func (value Value) SetInt(other int64) {
 func (value Value) SetUint(other uint64) {
 	switch value.Kind() {
 		case Uint, Uint8, Uint16, Uint32, Uint64, Uintptr:
-			value.setConverted(ValueOf(other))
+			value.write(other, 2)
 			return
 	}
 	panicValueError("SetUint", value)
@@ -1179,7 +1219,7 @@ func (value Value) SetUint(other uint64) {
 func (value Value) SetFloat(other float64) {
 	switch value.Kind() {
 		case Float32, Float64:
-			value.setConverted(ValueOf(other))
+			value.write(other, 3)
 			return
 	}
 	panicValueError("SetFloat", value)
@@ -1191,7 +1231,7 @@ func (value Value) SetFloat(other float64) {
 func (value Value) SetComplex(other complex128) {
 	switch value.Kind() {
 		case Complex64, Complex128:
-			value.setConverted(ValueOf(other))
+			value.write(other, 4)
 			return
 	}
 	panicValueError("SetComplex", value)
@@ -1203,7 +1243,7 @@ func (value Value) SetString(other string) {
 	if value.Kind() != String {
 		panicValueError("SetString", value)
 	}
-	value.setConverted(ValueOf(other))
+	value.write(other, 5)
 }
 
 func (value Value) setConverted(other Value) {
@@ -1214,7 +1254,7 @@ func (value Value) setConverted(other Value) {
 }
 
 func requireValue(value Value, op string) {
-	if !value.valid {
+	if (value.flags & flagValid) == 0 {
 		panicValueError(op, value)
 	}
 }

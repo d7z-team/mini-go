@@ -38,31 +38,16 @@ impl Instance {
                 "reflect: invalid Value",
             ));
         }
-        for (name, primitive) in [
-            ("valid", wire::PrimitiveBool),
-            ("addressable", wire::PrimitiveBool),
-            ("settable", wire::PrimitiveBool),
-            ("interfaceable", wire::PrimitiveBool),
-            ("embeddedReadOnly", wire::PrimitiveBool),
-            ("zero", wire::PrimitiveBool),
-            ("nilValue", wire::PrimitiveBool),
-            ("length", wire::PrimitiveInt),
-            ("capacity", wire::PrimitiveInt),
-            ("boolValue", wire::PrimitiveBool),
-            ("intValue", wire::PrimitiveInt64),
-            ("uintValue", wire::PrimitiveUint64),
-            ("floatValue", wire::PrimitiveFloat64),
-            ("complexValue", wire::PrimitiveComplex128),
-            ("stringValue", wire::PrimitiveString),
-        ] {
-            if value.field(name)?.typ != TypeIdentity::Primitive(primitive) {
+        let flags = match value.field("flags")?.data {
+            Data::Unsigned(flags) => flags,
+            _ => {
                 return Err(RuntimeError::new(
                     "reflect",
                     "Value",
-                    format!("reflect: Value payload field {name} has invalid type"),
+                    "reflect: invalid flags",
                 ));
             }
-        }
+        };
         let data_value = value.field("data")?;
         let target_value = value.field("target")?;
         if data_value.typ != TypeIdentity::Any || target_value.typ != TypeIdentity::Any {
@@ -90,13 +75,10 @@ impl Instance {
         // while ValueOf has already unwrapped its argument and records the
         // concrete payload type.  Use this authoritative type to decide
         // whether the interface boundary must be retained below.
-        let valid = matches!(value.field("valid")?.data, Data::Bool(true));
+        let valid = flags & 1 != 0;
         let reflected_type = valid
             .then(|| self.reflected_type(&type_value))
             .transpose()?;
-        let flag = |name: &str| -> Result<bool, RuntimeError> {
-            Ok(matches!(value.field(name)?.data, Data::Bool(true)))
-        };
         let target = match &target_value.data {
             Data::Interface(value) => match &value.data {
                 Data::Pointer(address) => Some((**address).clone()),
@@ -186,10 +168,10 @@ impl Instance {
         Ok(ReflectedValue {
             current,
             target,
-            addressable: flag("addressable")?,
-            settable: flag("settable")?,
-            interfaceable: flag("interfaceable")?,
-            embedded_read_only: flag("embeddedReadOnly")?,
+            addressable: 2 & flags != 0,
+            settable: 4 & flags != 0,
+            interfaceable: 8 & flags != 0,
+            embedded_read_only: 16 & flags != 0,
             normalize_any_map: false,
         })
     }
@@ -208,54 +190,6 @@ impl Instance {
                 }),
             _ => value,
         };
-        let mut pending = vec![value.clone()];
-        let mut zero = true;
-        while let Some(value) = pending.pop() {
-            match &value.data {
-                Data::Nil => (),
-                Data::Bool(value) => zero &= !value,
-                Data::Integer(value) => zero &= *value == 0,
-                Data::Unsigned(value) => zero &= *value == 0,
-                Data::Float(value) => zero &= *value == 0.0,
-                Data::Complex { real, imag } => zero &= *real == 0.0 && *imag == 0.0,
-                Data::String(value) => zero &= value.is_empty(),
-                Data::Array(values) => pending.extend(values.iter().cloned()),
-                Data::Struct(fields) => pending.extend(
-                    fields
-                        .iter()
-                        .filter(|(name, _)| *name != "_")
-                        .map(|(_, value)| value.clone()),
-                ),
-                Data::Aggregate(aggregate) => {
-                    for index in 0..aggregate.len() {
-                        if aggregate.field_name(index) != Some("_") {
-                            pending.push(aggregate.get(index)?);
-                        }
-                    }
-                }
-                _ => zero = false,
-            }
-            if !zero {
-                break;
-            }
-        }
-        let (length, capacity) = match &value.data {
-            Data::String(value) => (value.len(), 0),
-            Data::Array(value) => (value.len(), value.len()),
-            Data::Struct(value) => (value.len(), 0),
-            Data::Aggregate(value) => (value.len(), if value.is_array() { value.len() } else { 0 }),
-            Data::Slice(value) => (value.length, value.capacity),
-            Data::Map(handle) => (
-                self.managed_maps
-                    .get(*handle)
-                    .ok_or_else(|| {
-                        RuntimeError::new("invalid_map", "reflect", "map owner is missing")
-                    })?
-                    .len()? as usize,
-                0,
-            ),
-            _ => (0, 0),
-        };
         let typ = self.reflect_value_type(&value)?;
         let value_type = self.reflect_type(&typ)?;
         let target = match view.target {
@@ -268,8 +202,19 @@ impl Instance {
             },
             None => self.zero(&TypeIdentity::Any)?,
         };
-        let mut fields = vec![
-            ("valid", Value::boolean(true)),
+        let flags = 1
+            | (u64::from(view.addressable) << 1)
+            | (u64::from(view.settable) << 2)
+            | (u64::from(view.interfaceable) << 3)
+            | (u64::from(view.embedded_read_only) << 4);
+        let fields = vec![
+            (
+                "flags",
+                Value {
+                    typ: TypeIdentity::Primitive(wire::PrimitiveUint),
+                    data: Data::Unsigned(flags),
+                },
+            ),
             ("valueType", value_type),
             (
                 "data",
@@ -284,34 +229,75 @@ impl Instance {
                 },
             ),
             ("target", target),
-            ("addressable", Value::boolean(view.addressable)),
-            ("settable", Value::boolean(view.settable)),
-            ("interfaceable", Value::boolean(view.interfaceable)),
-            ("embeddedReadOnly", Value::boolean(view.embedded_read_only)),
-            ("zero", Value::boolean(zero)),
-            ("nilValue", Value::boolean(matches!(value.data, Data::Nil))),
-            ("length", Value::int(length as i64)),
-            ("capacity", Value::int(capacity as i64)),
         ];
-        let scalar = match value.data {
-            Data::Bool(_) => Some(("boolValue", wire::PrimitiveBool)),
-            Data::Integer(_) => Some(("intValue", wire::PrimitiveInt64)),
-            Data::Unsigned(_) => Some(("uintValue", wire::PrimitiveUint64)),
-            Data::Float(_) => Some(("floatValue", wire::PrimitiveFloat64)),
-            Data::Complex { .. } => Some(("complexValue", wire::PrimitiveComplex128)),
-            Data::String(_) => Some(("stringValue", wire::PrimitiveString)),
+        self.reflect_struct("Value", fields)
+    }
+
+    fn reflect_read_property(
+        &mut self,
+        value: Value,
+        property: usize,
+    ) -> Result<Value, RuntimeError> {
+        let primitive = match (&value.data, property) {
+            (Data::Bool(_), 0) => Some(wire::PrimitiveBool),
+            (Data::Integer(_), 1) => Some(wire::PrimitiveInt64),
+            (Data::Unsigned(_), 2) => Some(wire::PrimitiveUint64),
+            (Data::Float(_), 3) => Some(wire::PrimitiveFloat64),
+            (Data::Complex { .. }, 4) => Some(wire::PrimitiveComplex128),
+            (Data::String(_), 5) => Some(wire::PrimitiveString),
             _ => None,
         };
-        if let Some((name, primitive)) = scalar {
-            fields.push((
-                name,
-                Value {
-                    typ: TypeIdentity::Primitive(primitive),
-                    data: value.data,
-                },
-            ));
+        if let Some(primitive) = primitive {
+            return Ok(Value {
+                typ: TypeIdentity::Primitive(primitive),
+                data: value.data,
+            });
         }
-        self.reflect_struct("Value", fields)
+        if property == 6 || property == 7 {
+            return Ok(Value::int(self.container_length(value, property == 7)?));
+        }
+        if property == 9 {
+            return Ok(Value::boolean(matches!(value.data, Data::Nil)));
+        }
+        if property == 8 {
+            let mut pending = vec![value.clone()];
+            let mut zero = true;
+            while let Some(value) = pending.pop() {
+                match &value.data {
+                    Data::Nil => (),
+                    Data::Bool(value) => zero &= !value,
+                    Data::Integer(value) => zero &= *value == 0,
+                    Data::Unsigned(value) => zero &= *value == 0,
+                    Data::Float(value) => zero &= *value == 0.0,
+                    Data::Complex { real, imag } => zero &= *real == 0.0 && *imag == 0.0,
+                    Data::String(value) => zero &= value.is_empty(),
+                    Data::Array(values) => pending.extend(values.iter().cloned()),
+                    Data::Struct(fields) => pending.extend(
+                        fields
+                            .iter()
+                            .filter(|(name, _)| *name != "_")
+                            .map(|(_, value)| value.clone()),
+                    ),
+                    Data::Aggregate(aggregate) => {
+                        for index in 0..aggregate.len() {
+                            if aggregate.field_name(index) != Some("_") {
+                                pending.push(aggregate.get(index)?);
+                            }
+                        }
+                    }
+                    _ => zero = false,
+                }
+                if !zero {
+                    break;
+                }
+            }
+            return Ok(Value::boolean(zero));
+        }
+        Err(RuntimeError::new(
+            "reflect",
+            "value_read",
+            "reflect: value does not support requested property",
+        ))
     }
 
     pub(super) fn execute_reflect_value(
@@ -392,12 +378,23 @@ impl Instance {
         let mutation = matches!(
             operation,
             ReflectValueSet
+                | ReflectValueWrite
                 | ReflectValueSetLen
                 | ReflectValueSetCap
                 | ReflectValueSetMapIndex
                 | ReflectValueGrow
         );
         let type_result = matches!(operation, ReflectPointerTo | ReflectSliceOf);
+        let read_type = match operation {
+            ReflectValueReadBool => Some(TypeIdentity::Primitive(wire::PrimitiveBool)),
+            ReflectValueReadInt => Some(TypeIdentity::Primitive(wire::PrimitiveInt)),
+            ReflectValueReadInt64 => Some(TypeIdentity::Primitive(wire::PrimitiveInt64)),
+            ReflectValueReadUint64 => Some(TypeIdentity::Primitive(wire::PrimitiveUint64)),
+            ReflectValueReadFloat64 => Some(TypeIdentity::Primitive(wire::PrimitiveFloat64)),
+            ReflectValueReadComplex128 => Some(TypeIdentity::Primitive(wire::PrimitiveComplex128)),
+            ReflectValueReadString => Some(TypeIdentity::Primitive(wire::PrimitiveString)),
+            _ => None,
+        };
         let outcome = (|| -> Result<Option<Value>, RuntimeError> {
             if type_result {
                 let element = self.reflected_type(&arguments[0])?;
@@ -476,6 +473,26 @@ impl Instance {
             }
             let mut view = self.reflected_value(&arguments[0])?;
             match operation {
+                ReflectValueReadBool
+                | ReflectValueReadInt
+                | ReflectValueReadInt64
+                | ReflectValueReadUint64
+                | ReflectValueReadFloat64
+                | ReflectValueReadComplex128
+                | ReflectValueReadString => {
+                    let current = view.current.ok_or_else(|| {
+                        RuntimeError::new("reflect", id, "reflect: read of invalid Value")
+                    })?;
+                    let result = self.reflect_read_property(current, arguments[1].index()?)?;
+                    if Some(&result.typ) != read_type.as_ref() {
+                        return Err(RuntimeError::new(
+                            "reflect",
+                            id,
+                            "reflect: property result type mismatch",
+                        ));
+                    }
+                    return Ok(Some(result));
+                }
                 ReflectValueCurrent => (),
                 ReflectValueSlice | ReflectValueSlice3 => {
                     let mut current = view.current.take().ok_or_else(|| {
@@ -811,7 +828,7 @@ impl Instance {
                     view.addressable = false;
                     view.settable = false;
                 }
-                ReflectValueSet | ReflectValueSetLen | ReflectValueSetCap => {
+                ReflectValueSet | ReflectValueWrite | ReflectValueSetLen | ReflectValueSetCap => {
                     if !view.settable {
                         return Err(RuntimeError::new(
                             "reflect",
@@ -825,8 +842,18 @@ impl Instance {
                     let mut current = view.current.ok_or_else(|| {
                         RuntimeError::new("reflect", id, "reflect: invalid Value")
                     })?;
-                    if operation == ReflectValueSet {
-                        let source =
+                    if operation == ReflectValueSet || operation == ReflectValueWrite {
+                        let source = if operation == ReflectValueWrite {
+                            self.reflect_dynamic_value(&arguments[1])?
+                                .cloned()
+                                .ok_or_else(|| {
+                                    RuntimeError::new(
+                                        "reflect",
+                                        id,
+                                        "reflect: invalid scalar assignment",
+                                    )
+                                })?
+                        } else {
                             self.reflected_value(&arguments[1])?
                                 .current
                                 .ok_or_else(|| {
@@ -835,7 +862,27 @@ impl Instance {
                                         id,
                                         "reflect: Set from invalid Value",
                                     )
-                                })?;
+                                })?
+                        };
+                        if operation == ReflectValueWrite {
+                            let property = arguments[2].index()?;
+                            let valid = matches!(
+                                (property, &current.data, &source.data),
+                                (0, Data::Bool(_), Data::Bool(_))
+                                    | (1, Data::Integer(_), Data::Integer(_))
+                                    | (2, Data::Unsigned(_), Data::Unsigned(_))
+                                    | (3, Data::Float(_), Data::Float(_))
+                                    | (4, Data::Complex { .. }, Data::Complex { .. })
+                                    | (5, Data::String(_), Data::String(_))
+                            );
+                            if !valid {
+                                return Err(RuntimeError::new(
+                                    "reflect",
+                                    id,
+                                    "reflect: scalar assignment kind mismatch",
+                                ));
+                            }
+                        }
                         current = crate::operators::convert(
                             source.clone(),
                             current.typ.clone(),
@@ -914,7 +961,9 @@ impl Instance {
                     return Err(error);
                 }
                 if !mutation {
-                    results.push(if operation == ReflectValueCopy {
+                    results.push(if let Some(typ) = &read_type {
+                        self.zero(typ)?
+                    } else if operation == ReflectValueCopy {
                         Value::int(0)
                     } else if type_result {
                         self.reflect_type(&TypeIdentity::Void)?

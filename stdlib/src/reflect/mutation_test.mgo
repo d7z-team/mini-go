@@ -5,6 +5,35 @@ import (
 	"testing"
 )
 
+func TestReflectViewsObserveReboundTargets(t *testing.T) {
+	values := []int{1, 2, 3}
+	slice := reflect.ValueOf(&values).Elem()
+	values = make([]int, 1, 7)
+	if slice.Len() != 1 || slice.Cap() != 7 || slice.IsNil() {
+		t.Fatal("slice view did not observe the current header")
+	}
+	values = nil
+	if slice.Len() != 0 || slice.Cap() != 0 || !slice.IsNil() || !slice.IsZero() {
+		t.Fatal("slice view did not observe nil assignment")
+	}
+	lookup := map[int]int{1: 1}
+	mapView := reflect.ValueOf(&lookup).Elem()
+	lookup = map[int]int{2: 2, 3: 3}
+	if mapView.Len() != 2 {
+		t.Fatal("map view retained the previous map")
+	}
+	var erased any
+	view := reflect.ValueOf(&erased).Elem()
+	if !view.IsNil() {
+		t.Fatal("zero interface is not nil")
+	}
+	var pointer *int
+	erased = pointer
+	if view.IsNil() || view.IsZero() {
+		t.Fatal("interface containing a typed nil lost its dynamic type")
+	}
+}
+
 func TestReflectWritableValue(t *testing.T) {
 	s := sample{A: 1, B: "old"}
 	value := reflect.ValueOf(&s).Elem()

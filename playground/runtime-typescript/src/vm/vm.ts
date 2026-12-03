@@ -19,6 +19,7 @@ import { VMError, fail } from "./json";
 import {
   binaryCode,
   binaryIntegerBits,
+  normalizeIntegerBits,
   binaryScalar,
   compareCode,
   compareIntegerBits,
@@ -266,6 +267,7 @@ interface FrameArguments {
   readonly frame: Frame;
   readonly operands: readonly (readonly [number, number])[];
   readonly start?: number;
+  readonly receiver?: Value;
 }
 
 interface PreparedFrameLayout {
@@ -274,6 +276,9 @@ interface PreparedFrameLayout {
   readonly results: readonly StorageLayout[];
   readonly resultTypes: readonly RuntimeType[];
   readonly logical: bigint;
+  readonly types: readonly RuntimeType[];
+  readonly layouts: readonly StorageLayout[];
+  readonly bytes: number;
 }
 
 type LocalSlot = Value | Cell;
@@ -334,6 +339,8 @@ interface Scope {
 }
 
 interface Revision {
+  readonly initialized: Set<string>;
+  readonly initializing: Set<string>;
   queries: readonly boolean[];
   debugFunctions?: Map<string, FunctionDebugInfo>;
   generation: number;
@@ -431,8 +438,6 @@ export class VirtualMachine {
   private readonly frameCache: ReusableFrameStorage[] = [];
   private frameCacheByFunction = new WeakMap<PreparedFunction, ReusableFrameStorage[]>();
   private frameCacheBytes = 0;
-  private readonly initialized = new Set<string>();
-  private readonly initializing = new Set<string>();
   private readonly options: VMOptions;
   private paused = false;
   private closing = false;
@@ -508,6 +513,10 @@ export class VirtualMachine {
   >();
   private readonly preparedFrameLayouts = new WeakMap<PreparedFunction, PreparedFrameLayout>();
   private readonly storageLayouts = new WeakMap<RuntimeType, StorageLayout>();
+  private interfaceCalls = new WeakMap<
+    PreparedInstruction,
+    Map<RuntimeType, { fn: PreparedFunction; generation: number }>
+  >();
   private referencedRevisions = new Set<number>();
   private readonly dynamicTypes = new Map<string, RuntimeType>();
   private readonly dynamicTypeLeases = new Map<
@@ -641,6 +650,8 @@ export class VirtualMachine {
         ? Number(this.maxSteps)
         : undefined;
     this.revision = {
+      initialized: new Set(),
+      initializing: new Set(),
       generation: this.generation,
       program,
       queries: program.bindOperations(options.load?.supportedExtensions),
@@ -676,13 +687,13 @@ export class VirtualMachine {
     if (!module) fail("root module is unavailable", "image.root", "link_error");
     const initializer = module.functions.get("fn.init");
     if (!initializer) {
-      this.initialized.add(root);
+      this.revision.initialized.add(root);
       this.ready = true;
       return;
     }
     const scope: Scope = { tasks: new Set() };
     this.scopes.set(0, scope);
-    this.initializing.add(root);
+    this.revision.initializing.add(root);
     const task = this.createTask(0, initializer, [], []);
     task.frames[0]!.initializing = root;
   }
@@ -1012,13 +1023,15 @@ export class VirtualMachine {
 
   private scalarOperandAt(frame: Frame, kind: number, index: number): ScalarValue {
     const value =
-      kind === 0
-        ? frame.slotBank.readScalar(index)
-        : kind === 1
-          ? (frame.fn.module.constants[index]?.value as ScalarValue | undefined)
-          : kind === 2
-            ? frame.localBank.readScalar(index)
-            : undefined;
+      kind === 3
+        ? frame.localBank.root.readScalar(index)
+        : kind === 0
+          ? frame.slotBank.readScalar(index)
+          : kind === 1
+            ? (frame.fn.module.constants[index]?.value as ScalarValue | undefined)
+            : kind === 2
+              ? frame.localBank.readScalar(index)
+              : undefined;
     if (value === undefined) invalid("scalar operand is not initialized", "operand");
     return value;
   }
@@ -1038,7 +1051,9 @@ export class VirtualMachine {
     targetOffset: number,
   ): void {
     let found = false;
-    if (kind === 0)
+    if (kind === 3)
+      found = frame.localBank.root.readIntegerBits(index, frame.integerScratch, targetOffset);
+    else if (kind === 0)
       found = frame.slotBank.readIntegerBits(index, frame.integerScratch, targetOffset);
     else if (kind === 1) {
       const bits = frame.fn.module.constantIntegerBits;
@@ -1051,15 +1066,33 @@ export class VirtualMachine {
   }
 
   private writeIntegerOutput(frame: Frame, target: number, low: number, high: number): void {
-    const bank = (target & LOCAL_OUTPUT) !== 0 ? frame.localBank : frame.slotBank;
-    const index = (target & LOCAL_OUTPUT) !== 0 ? target & ~LOCAL_OUTPUT : target;
+    const physical = (target & 0x40000000) !== 0;
+    const bank = physical
+      ? frame.localBank.root
+      : (target & LOCAL_OUTPUT) !== 0
+        ? frame.localBank
+        : frame.slotBank;
+    const index = physical
+      ? target & ~0x40000000
+      : (target & LOCAL_OUTPUT) !== 0
+        ? target & ~LOCAL_OUTPUT
+        : target;
     if (!bank.writeIntegerBits(index, low, high))
       invalid("integer output storage mismatch", frame.fn.id);
   }
 
   private writeScalarOutput(frame: Frame, target: number, value: ScalarValue): void {
-    const bank = (target & LOCAL_OUTPUT) !== 0 ? frame.localBank : frame.slotBank;
-    const index = (target & LOCAL_OUTPUT) !== 0 ? target & ~LOCAL_OUTPUT : target;
+    const physical = (target & 0x40000000) !== 0;
+    const bank = physical
+      ? frame.localBank.root
+      : (target & LOCAL_OUTPUT) !== 0
+        ? frame.localBank
+        : frame.slotBank;
+    const index = physical
+      ? target & ~0x40000000
+      : (target & LOCAL_OUTPUT) !== 0
+        ? target & ~LOCAL_OUTPUT
+        : target;
     if (!bank.writeScalar(index, value)) invalid("scalar output storage mismatch", frame.fn.id);
   }
 
@@ -1665,7 +1698,18 @@ export class VirtualMachine {
       ) +
       FrameStorage.logicalByteLength(slots) +
       FrameStorage.logicalByteLength(results);
-    const prepared = { locals, slots, results, resultTypes, logical } satisfies PreparedFrameLayout;
+    const types = [...fn.localTypes, ...fn.slotTypes, ...resultTypes];
+    const layouts = [...locals, ...slots, ...results];
+    const prepared = {
+      locals,
+      slots,
+      results,
+      resultTypes,
+      logical,
+      types,
+      layouts,
+      bytes: FrameStorage.byteLength(types, layouts),
+    } satisfies PreparedFrameLayout;
     this.preparedFrameLayouts.set(fn, prepared);
     return prepared;
   }
@@ -1766,10 +1810,7 @@ export class VirtualMachine {
     const storageBytes =
       storage?.bytes ??
       FRAME_CACHE_ENTRY_BYTES +
-        FrameStorage.byteLength(
-          [...fn.localTypes, ...fn.slotTypes, ...prepared.resultTypes],
-          [...prepared.locals, ...prepared.slots, ...prepared.results],
-        ) +
+        prepared.bytes +
         (fn.localTypes.length + fn.upvalueTypes.length + fn.maxInputArity) *
           FRAME_CACHE_VALUE_BYTES +
         6 * Uint32Array.BYTES_PER_ELEMENT +
@@ -1793,11 +1834,7 @@ export class VirtualMachine {
         slotBank = storage.slotBank;
         resultBank = storage.resultBank;
       } else {
-        const bank = new FrameStorage(
-          [...fn.localTypes, ...fn.slotTypes, ...prepared.resultTypes],
-          this.storageOwner,
-          [...prepared.locals, ...prepared.slots, ...prepared.results],
-        );
+        const bank = new FrameStorage(prepared.types, this.storageOwner, prepared.layouts);
         localBank = new FrameStorage(fn.localTypes, this.storageOwner, undefined, {
           bank,
           start: 0,
@@ -1813,11 +1850,13 @@ export class VirtualMachine {
       }
       for (let index = 0; index < fn.localTypes.length; index++) {
         locals[index] = undefined;
-        if (!fn.cellLocals.has(index)) localBank.initializeZero(index);
+        if (index >= argumentCount && !fn.cellLocals.has(index)) localBank.initializeZero(index);
       }
       for (let index = 0; index < argumentCount; index++) {
         const operand = source?.operands[index + (source.start ?? 0)];
-        const sourceBank = source && operand ? this.operandBank(source.frame, operand) : undefined;
+        const receiver = index === 0 ? source?.receiver : undefined;
+        const sourceBank =
+          source && operand && !receiver ? this.operandBank(source.frame, operand) : undefined;
         if (
           !fn.cellLocals.has(index) &&
           sourceBank &&
@@ -1825,9 +1864,10 @@ export class VirtualMachine {
         )
           continue;
         const argument =
-          source && operand
+          receiver ??
+          (source && operand
             ? this.readOperand(source.frame, operand)
-            : (arguments_ as Value[])[index]!;
+            : (arguments_ as Value[])[index]!);
         const value = this.coerceForStorage(argument, fn.localTypes[index]!);
         if (fn.cellLocals.has(index)) locals[index] = this.managedCell(value);
         else if (!localBank.write(index, value)) invalid("frame argument storage mismatch", fn.id);
@@ -1908,11 +1948,11 @@ export class VirtualMachine {
         !this.paused
       ) {
         const fastFrame = task.frames[task.frames.length - 1];
-        const fastEnd = fastFrame?.fn.privateRunEnd[fastFrame.pc] ?? 0;
+        const fastCost = fastFrame?.fn.privateCosts[fastFrame.pc] ?? 0;
         if (
           fastFrame &&
           !fastFrame.returning &&
-          fastEnd > fastFrame.pc &&
+          fastCost > 0 &&
           this.stepsOverflow === undefined &&
           !this.options.profile &&
           !this.profileTiming &&
@@ -1926,33 +1966,38 @@ export class VirtualMachine {
             (this.maxStepsNumber ?? Number.MAX_SAFE_INTEGER) - this.steps,
           );
           let fastSteps = 0;
-          while (fastFrame.pc < fastEnd && task.state === "runnable") {
+          let operations = 0;
+          while (
+            operations < 64 &&
+            (fastFrame.fn.privateCosts[fastFrame.pc] ?? 0) > 0 &&
+            task.state === "runnable"
+          ) {
             const pc = fastFrame.pc;
             const instruction = fastFrame.fn.instructions[pc]!;
-            const cost = instruction.logicalCost;
+            const cost = fastFrame.fn.privateCosts[pc]!;
             const available = grant - fastSteps;
-            if (!instruction.privateScalar || cost > available) break;
+            if (cost > available) break;
             const candidate = instruction.compareBranch;
             const branch =
-              candidate && cost + candidate.logicalCost <= available ? candidate : undefined;
+              candidate && operations < 63 && cost + candidate.logicalCost <= available
+                ? candidate
+                : undefined;
             const charged = cost + (branch?.logicalCost ?? 0);
-            this.steps += charged;
             fastFrame.pc = pc + (branch ? 2 : 1);
-            for (const slot of instruction.operands.releaseBefore)
-              this.clearFrameSlot(fastFrame, slot);
+            if (!instruction.scalarReleases)
+              for (const slot of instruction.operands.releaseBefore)
+                this.clearFrameSlot(fastFrame, slot);
             this.executeScalar(fastFrame, instruction, branch);
-            for (const slot of instruction.operands.release) this.clearFrameSlot(fastFrame, slot);
-            if (branch)
+            if (!instruction.scalarReleases)
+              for (const slot of instruction.operands.release) this.clearFrameSlot(fastFrame, slot);
+            if (branch && !branch.scalarReleases)
               for (const slot of branch.operands.release) this.clearFrameSlot(fastFrame, slot);
             fastSteps += charged;
-            if (
-              branch ||
-              task.frames[task.frames.length - 1] !== fastFrame ||
-              fastFrame.pc !== pc + 1
-            )
-              break;
+            operations += branch ? 2 : 1;
+            if (task.frames[task.frames.length - 1] !== fastFrame) break;
           }
           if (fastSteps) {
+            this.steps += fastSteps;
             remaining -= fastSteps;
             executed += fastSteps;
             this.allocationRoots.length = 0;
@@ -2148,9 +2193,9 @@ export class VirtualMachine {
   ): void {
     const primitive = instruction.scalarPrimitive;
     const operator = instruction.operatorCode!;
-    const output = instruction.output0!;
-    const input0 = instruction.input0!;
-    const input1 = instruction.input1!;
+    const output = instruction.scalarOutput ?? instruction.output0!;
+    const input0 = instruction.scalarInput0 ?? instruction.input0!;
+    const input1 = instruction.scalarInput1 ?? instruction.input1!;
     switch (instruction.opcode) {
       case Opcode.const: {
         const index = instruction.constant!;
@@ -2174,6 +2219,31 @@ export class VirtualMachine {
             primitive === PrimitiveKind.PrimitiveBool ? false : 0,
           );
         return;
+      case Opcode.convert: {
+        const target = instruction.type!.registry.underlying(instruction.type!).ref.primitive;
+        if (isIntegerPrimitive(primitive) && isIntegerPrimitive(target)) {
+          this.integerOperandBitsAt(frame, input0[0], input0[1], 0);
+          normalizeIntegerBits(target, frame.integerScratch, 0);
+          this.writeIntegerOutput(
+            frame,
+            output,
+            frame.integerScratch[0]!,
+            frame.integerScratch[1]!,
+          );
+        } else {
+          const value = this.scalarOperandAt(frame, input0[0], input0[1]);
+          this.writeScalarOutput(
+            frame,
+            output,
+            target === PrimitiveKind.PrimitiveBool
+              ? value
+              : target === PrimitiveKind.PrimitiveFloat32
+                ? Math.fround(Number(value))
+                : Number(value),
+          );
+        }
+        return;
+      }
       case Opcode.unary:
         if (isIntegerPrimitive(primitive)) {
           this.integerOperandBitsAt(frame, input0[0], input0[1], 0);
@@ -2446,6 +2516,10 @@ export class VirtualMachine {
       }
       return;
     }
+    if (instruction.opcode === Opcode.call_interface) {
+      this.callInterface(task, frame, instruction);
+      return;
+    }
     if (instruction.scalarPrimitive !== undefined) {
       switch (instruction.opcode) {
         case Opcode.const:
@@ -2455,6 +2529,7 @@ export class VirtualMachine {
         case Opcode.load_local:
         case Opcode.store_local:
         case Opcode.jump_if:
+        case Opcode.convert:
           this.executeScalar(frame, instruction);
           return;
       }
@@ -2569,9 +2644,6 @@ export class VirtualMachine {
         }
         return;
       }
-      case Opcode.call_interface:
-        this.callInterface(task, frame, instruction, inputs!);
-        return;
       case Opcode.make_closure:
         this.outputOne(frame, instruction, this.makeClosure(frame, instruction));
         return;
@@ -3074,8 +3146,8 @@ export class VirtualMachine {
       }
       task.frames.pop();
       if (frame.initializing) {
-        this.initializing.delete(frame.initializing);
-        this.initialized.add(frame.initializing);
+        frame.revision.initializing.delete(frame.initializing);
+        frame.revision.initialized.add(frame.initializing);
       }
       delete directCaller.rootPC;
       this.recycleFrame(frame);
@@ -3086,8 +3158,8 @@ export class VirtualMachine {
     frame.memory.release();
     task.frames.pop();
     if (frame.initializing) {
-      this.initializing.delete(frame.initializing);
-      this.initialized.add(frame.initializing);
+      frame.revision.initializing.delete(frame.initializing);
+      frame.revision.initialized.add(frame.initializing);
     }
     if (frame.panic && !frame.recovered) {
       if (!task.frames.length) {
@@ -4324,26 +4396,26 @@ export class VirtualMachine {
           module: module.path,
           function: exported.id,
           captures: [],
-          revision: this.revision.generation,
+          revision: frame.revision.generation,
         } satisfies FunctionValue,
       };
     invalid("unsupported export kind", "load_export");
   }
 
   private initializeModule(task: Task, caller: Frame, modulePath: string): void {
-    if (this.initialized.has(modulePath) || this.initializing.has(modulePath)) return;
-    const module = this.revision.program.module(modulePath);
+    if (caller.revision.initialized.has(modulePath) || caller.revision.initializing.has(modulePath))
+      return;
+    const module = caller.revision.program.module(modulePath);
     if (!module) invalid("unknown module", modulePath);
     const fn = module.functions.get("fn.init");
     if (!fn) {
-      this.initialized.add(modulePath);
+      caller.revision.initialized.add(modulePath);
       return;
     }
-    this.initializing.add(modulePath);
-    const frame = this.createFrame(fn, this.revision, [], [], [], false);
+    caller.revision.initializing.add(modulePath);
+    const frame = this.createFrame(fn, caller.revision, [], [], [], false);
     frame.initializing = modulePath;
     this.pushFrame(task, frame);
-    void caller;
   }
 
   private spawn(task: Task, frame: Frame, instruction: PreparedInstruction, inputs: Value[]): void {
@@ -5208,6 +5280,61 @@ export class VirtualMachine {
           );
           return;
         }
+        case ReflectOp.value_read_bool:
+        case ReflectOp.value_read_int:
+        case ReflectOp.value_read_int64:
+        case ReflectOp.value_read_uint64:
+        case ReflectOp.value_read_float64:
+        case ReflectOp.value_read_complex128:
+        case ReflectOp.value_read_string: {
+          const current = this.reflectedView(inputs[0]!).current;
+          if (!current) fail("reflect: read of invalid Value", name, "reflect");
+          const property = asIndex(inputs[1]!);
+          const expected = ["bool", "int", "uint", "float", "complex", "string"];
+          let result: Value;
+          if (property < 6 && current.kind === expected[property]) {
+            const primitiveKind = [
+              PrimitiveKind.PrimitiveBool,
+              PrimitiveKind.PrimitiveInt64,
+              PrimitiveKind.PrimitiveUint64,
+              PrimitiveKind.PrimitiveFloat64,
+              PrimitiveKind.PrimitiveComplex128,
+              PrimitiveKind.PrimitiveString,
+            ][property]!;
+            result = { ...current, type: primitive(frame.fn.module.registry, primitiveKind) };
+          } else if (property === 6 || property === 7) {
+            result = intValue(
+              frame.fn.module.registry,
+              BigInt(this.measureLength(current, property === 7)),
+            );
+          } else if (property === 8)
+            result = boolValue(frame.fn.module.registry, this.isZeroValue(current, new Set()));
+          else if (property === 9)
+            result = boolValue(frame.fn.module.registry, current.kind === "nil");
+          else fail("reflect: value does not support requested property", name, "reflect");
+          const outputType = this.outputType(frame, instruction.operands.outputs[0]!);
+          if (!outputType.registry.identical(outputType, result.type))
+            fail("reflect: property result type mismatch", name, "reflect");
+          success(result);
+          return;
+        }
+        case ReflectOp.value_write: {
+          const target = this.reflectedView(inputs[0]!);
+          const source = this.dynamicValue(inputs[1]!);
+          const property = asIndex(inputs[2]!);
+          const expected = ["bool", "int", "uint", "float", "complex", "string"];
+          if (!target.settable || !target.target || !target.current || !source)
+            fail("reflect: value is not settable", name, "reflect");
+          if (
+            property >= expected.length ||
+            target.current.kind !== expected[property] ||
+            source.kind !== expected[property]
+          )
+            fail("reflect: scalar assignment kind mismatch", name, "reflect");
+          assign(target.target, this.convertValue(source, target.current.type));
+          success();
+          return;
+        }
         case ReflectOp.value_current: {
           success(
             this.reflectValue(
@@ -5539,12 +5666,13 @@ export class VirtualMachine {
 
   private reflectedView(value: Value): ReflectedView {
     if (value.kind !== "struct") fail("reflect: invalid Value", "reflect", "reflect");
-    if (!fieldValue(value, "valid").value) return this.invalidView();
+    const flags = Number(fieldValue(value, "flags").value);
+    if ((flags & 1) === 0) return this.invalidView();
     const result: ReflectedView = {
-      addressable: Boolean(fieldValue(value, "addressable").value),
-      settable: Boolean(fieldValue(value, "settable").value),
-      interfaceable: Boolean(fieldValue(value, "interfaceable").value),
-      embeddedReadOnly: Boolean(fieldValue(value, "embeddedReadOnly").value),
+      addressable: (flags & 2) !== 0,
+      settable: (flags & 4) !== 0,
+      interfaceable: (flags & 8) !== 0,
+      embeddedReadOnly: (flags & 16) !== 0,
     };
     const reflectedType = fieldValue(value, "valueType");
     if (reflectedType) result.declaredType = this.reflectedType(reflectedType);
@@ -5779,7 +5907,17 @@ export class VirtualMachine {
       const destination = fields.get(name);
       if (destination) fields.set(name, this.coerce(value, destination.type));
     };
-    put("valid", boolValue(frame.fn.module.registry, true));
+    const flags =
+      1 |
+      (Number(view.addressable) << 1) |
+      (Number(view.settable) << 2) |
+      (Number(view.interfaceable) << 3) |
+      (Number(view.embeddedReadOnly) << 4);
+    put("flags", {
+      type: primitive(frame.fn.module.registry, PrimitiveKind.PrimitiveUint),
+      kind: "uint",
+      value: BigInt(flags),
+    });
     const valueType = fields.get("valueType");
     if (valueType)
       fields.set(
@@ -5794,58 +5932,6 @@ export class VirtualMachine {
         value: view.target,
       });
     }
-    put("addressable", boolValue(frame.fn.module.registry, view.addressable));
-    put("settable", boolValue(frame.fn.module.registry, view.settable));
-    put("interfaceable", boolValue(frame.fn.module.registry, view.interfaceable));
-    put("embeddedReadOnly", boolValue(frame.fn.module.registry, view.embeddedReadOnly));
-    put("zero", boolValue(frame.fn.module.registry, this.isZeroValue(current, new Set())));
-    put("nilValue", boolValue(frame.fn.module.registry, current.kind === "nil"));
-    const length =
-      current.kind === "string"
-        ? (current.value as Uint8Array).length
-        : current.kind === "array"
-          ? (packedLength(current) ?? (current.value as Value[]).length)
-          : current.kind === "slice"
-            ? (current.value as SliceValue).length
-            : current.kind === "map"
-              ? (current.value as TypedMap).size
-              : current.kind === "channel"
-                ? (current.value as Channel).queue.length
-                : current.kind === "struct"
-                  ? (packedLength(current) ?? (current.value as Map<string, Value>).size)
-                  : 0;
-    const capacity =
-      current.kind === "array"
-        ? (packedLength(current) ?? (current.value as Value[]).length)
-        : current.kind === "slice"
-          ? (current.value as SliceValue).capacity
-          : current.kind === "channel"
-            ? (current.value as Channel).capacity
-            : 0;
-    put("length", intValue(frame.fn.module.registry, BigInt(length)));
-    put("capacity", intValue(frame.fn.module.registry, BigInt(capacity)));
-    if (current.kind === "bool") put("boolValue", current);
-    else if (current.kind === "int")
-      put("intValue", {
-        ...current,
-        type: primitive(frame.fn.module.registry, PrimitiveKind.PrimitiveInt64),
-      });
-    else if (current.kind === "uint")
-      put("uintValue", {
-        ...current,
-        type: primitive(frame.fn.module.registry, PrimitiveKind.PrimitiveUint64),
-      });
-    else if (current.kind === "float")
-      put("floatValue", {
-        ...current,
-        type: primitive(frame.fn.module.registry, PrimitiveKind.PrimitiveFloat64),
-      });
-    else if (current.kind === "complex")
-      put("complexValue", {
-        ...current,
-        type: primitive(frame.fn.module.registry, PrimitiveKind.PrimitiveComplex128),
-      });
-    else if (current.kind === "string") put("stringValue", current);
     return result;
   }
 
@@ -5859,7 +5945,7 @@ export class VirtualMachine {
       return complex.real === 0 && complex.imag === 0;
     }
     if (value.kind === "string") return (value.value as Uint8Array).length === 0;
-    if (value.kind === "interface") return this.isZeroValue(value.value as Value, seen);
+    if (value.kind === "interface") return false;
     if (value.kind === "pointer") {
       const address = value.value as Address;
       if (seen.has(address.root.id)) return false;
@@ -6517,33 +6603,34 @@ export class VirtualMachine {
     this.outputs(frame, instruction.operands.outputs, values);
   }
 
-  private callInterface(
-    task: Task,
-    frame: Frame,
-    instruction: PreparedInstruction,
-    inputs: Value[],
-  ): void {
-    const wrapped = inputs[0]!;
+  private callInterface(task: Task, frame: Frame, instruction: PreparedInstruction): void {
+    const wrapped = this.readOperand(frame, instruction.input0!);
     const receiver = wrapped.kind === "interface" ? (wrapped.value as Value) : wrapped;
-    const node = this.methodNode(receiver.type);
-    const method = node?.methods.find((item) => item.name === instruction.method);
-    if (!method?.function_id)
-      fail("dynamic type has no matching method", "call_interface", "panic");
-    const module = method.module_path || receiver.type.module;
-    const fnValue: FunctionValue = {
-      module,
-      function: method.function_id,
-      captures: [],
-      revision: frame.revision.generation,
-    };
-    const revision = this.functionRevision(fnValue);
-    const fn = revision.program.function(fnValue.module, fnValue.function);
+    let entries = this.interfaceCalls.get(instruction);
+    let target = entries?.get(receiver.type);
+    if (!target || target.generation !== frame.revision.generation) {
+      const method = this.methodNode(receiver.type)?.methods.find(
+        (item) => item.name === instruction.method,
+      );
+      if (!method?.function_id)
+        fail("dynamic type has no matching method", "call_interface", "panic");
+      const module = method.module_path || receiver.type.module;
+      target = {
+        fn: frame.revision.program.function(module, method.function_id),
+        generation: frame.revision.generation,
+      };
+      if (!entries) {
+        entries = new Map();
+        this.interfaceCalls.set(instruction, entries);
+      }
+      if (entries.size < 4 || entries.has(receiver.type)) entries.set(receiver.type, target);
+    }
     this.pushFrame(
       task,
       this.createFrame(
-        fn,
-        revision,
-        [cloneValue(receiver), ...inputs.slice(1)],
+        target.fn,
+        frame.revision,
+        { frame, operands: instruction.operands.inputs, receiver },
         [],
         instruction.operands.outputs,
         false,
@@ -6601,9 +6688,10 @@ export class VirtualMachine {
   private failTask(task: Task, error: VMError): void {
     task.state = error.code === "canceled" ? "canceled" : "failed";
     task.error = error;
-    const initialization = task.frames.find((frame) => frame.initializing)?.initializing;
+    const initializationFrame = task.frames.find((frame) => frame.initializing);
+    const initialization = initializationFrame?.initializing;
     if (initialization || task.scope === 0) {
-      if (initialization) this.initializing.delete(initialization);
+      if (initialization) initializationFrame!.revision.initializing.delete(initialization);
       if (!(this.closing && error.code === "canceled")) this.initializationError = error;
       this.closing = true;
     }
@@ -6661,7 +6749,7 @@ export class VirtualMachine {
   }
 
   async patch(image: Uint8Array): Promise<void> {
-    if (this.initializing.size)
+    if ([...this.revisions.values()].some((revision) => revision.initializing.size))
       throw new VMError("module initialization is active", "initialization_active", "patch");
     this.collectHeap(true);
     const retainedLimit = this.options.limits?.maxRetainedRevisions ?? 16;
@@ -6688,6 +6776,10 @@ export class VirtualMachine {
     if (this.generation >= Number.MAX_SAFE_INTEGER)
       throw new VMError("revision generation exhausted", "revision_limit", "patch");
     const revision: Revision = {
+      initialized: new Set(
+        [...this.revision.initialized].filter((module) => program.module(module)),
+      ),
+      initializing: new Set(),
       generation: this.generation + 1,
       program,
       queries: program.bindOperations(this.options.load?.supportedExtensions),
@@ -7047,6 +7139,7 @@ export class VirtualMachine {
     // a caller. Drop the whole index so cached frame payloads cannot survive
     // close through a PreparedFunction key held by the caller.
     this.frameCacheByFunction = new WeakMap();
+    this.interfaceCalls = new WeakMap();
     for (const execution of this.executions.values()) this.cancel(execution.id);
     for (const taskID of [...(this.scopes.get(0)?.tasks ?? [])]) {
       const task = this.tasks.get(taskID);

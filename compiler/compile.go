@@ -269,11 +269,11 @@ func compileParsedPackageWithLimits(ctx context.Context, parsed workspace.OwnedP
 	imports := map[string]optimize.InlineModule{}
 	if optimization != OptimizationNone {
 		for path, data := range packageDependencies {
-			if len(data.AssemblyBodies) == 0 {
+			if len(data.InlineBodies) == 0 {
 				continue
 			}
 			var bodies []hir.Function
-			if err := gob.NewDecoder(bytes.NewReader(data.AssemblyBodies)).Decode(&bodies); err != nil {
+			if err := gob.NewDecoder(bytes.NewReader(data.InlineBodies)).Decode(&bodies); err != nil {
 				return compiledPackage{}, err
 			}
 			imports[path] = optimize.InlineModule{Functions: bodies, Types: &data.TypeTable}

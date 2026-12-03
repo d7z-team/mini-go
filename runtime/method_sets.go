@@ -108,53 +108,109 @@ type promotedRuntimeMethodFunctionCandidate struct {
 	count       int
 }
 
-func (m *moduleInstance) resolveInterfaceMethod(receiver vmValue, interfaceType, method string) (vmValue, *moduleInstance, string, error) {
-	interfaceType = strings.TrimSpace(interfaceType)
-	method = strings.TrimSpace(method)
+type interfaceDispatchPlan struct {
+	module      *moduleInstance
+	typ         vmType
+	function    int
+	receiver    vmType
+	dereference bool
+}
+
+type interfaceCallCache struct {
+	entries [4]interfaceDispatchPlan
+	count   uint8
+	next    uint8
+}
+
+func (m *moduleInstance) resolveInterfaceCall(receiver vmValue, inst *preparedInstruction) (vmValue, *moduleInstance, loadedFunction, error) {
+	dynamic, present, err := m.unwrapDynamicInterfaceValue(receiver, "interface call")
+	if err != nil {
+		return vmValue{}, nil, loadedFunction{}, err
+	}
+	dynamicType := dynamic.Type
+	var cache *interfaceCallCache
+	if present && inst.interfaceCallIndex < len(m.interfaceCalls) {
+		cache = m.interfaceCalls[inst.interfaceCallIndex].Load()
+		if cache != nil {
+			for i := uint8(0); i < cache.count; i++ {
+				plan := &cache.entries[i]
+				if plan.typ != dynamicType {
+					continue
+				}
+				if plan.dereference {
+					dynamic, err = derefPointer(dynamic)
+					dynamic.Type = plan.receiver
+				}
+				return dynamic, plan.module, plan.module.executable.FunctionOrder[plan.function], err
+			}
+		}
+	}
+	interfaceType := strings.TrimSpace(m.formatType(inst.interfaceCall.InterfaceType))
+	method := strings.TrimSpace(inst.interfaceCall.Method)
 	if interfaceType == "" {
-		return vmValue{}, nil, "", errors.New("missing interface type")
+		return vmValue{}, nil, loadedFunction{}, errors.New("missing interface type")
 	}
 	if method == "" {
-		return vmValue{}, nil, "", errors.New("missing interface method")
+		return vmValue{}, nil, loadedFunction{}, errors.New("missing interface method")
 	}
 	methods := m.interfaceMethods(interfaceType, map[string]struct{}{})
 	expectedSignature, ok := methods[methodIdentity(m.modulePath(), method)]
 	if !ok {
-		return vmValue{}, nil, "", fmt.Errorf("interface %s has no method %s", interfaceType, method)
+		return vmValue{}, nil, loadedFunction{}, fmt.Errorf("interface %s has no method %s", interfaceType, method)
 	}
 	asserted, err := m.coerceAssignableValue(receiver, interfaceType)
 	if err != nil {
-		return vmValue{}, nil, "", err
+		return vmValue{}, nil, loadedFunction{}, err
 	}
-	dynamic := asserted
+	dynamic = asserted
 	for m.isInterfaceType(dynamic.Type) {
 		if dynamic.payload() == nil {
-			return vmValue{}, nil, "", fmt.Errorf("nil interface method call: %s.%s", interfaceType, method)
+			return vmValue{}, nil, loadedFunction{}, fmt.Errorf("nil interface method call: %s.%s", interfaceType, method)
 		}
 		inner, ok := dynamic.payload().(vmValue)
 		if !ok {
-			return vmValue{}, nil, "", fmt.Errorf("invalid interface value: type=%s data=%T", dynamic.Type, dynamic.payload())
+			return vmValue{}, nil, loadedFunction{}, fmt.Errorf("invalid interface value: type=%s data=%T", dynamic.Type, dynamic.payload())
 		}
 		dynamic = inner
 	}
-	methodModule, functionID, actualSignature, receiverType, ok := m.methodFunction(dynamic.Type, method)
-	if !ok {
+	methodModule, functionID, actualSignature, receiverType, direct := m.methodFunction(dynamic.Type, method)
+	cacheable := present && direct && dynamic.Type == dynamicType
+	pointerReceiver := dynamic.Type.ShapeKind() == types.Pointer
+	if !direct {
 		var promotedReceiver vmValue
 		promotedReceiver, methodModule, functionID, actualSignature, ok = m.promotedMethodFunction(dynamic, method, map[string]struct{}{})
 		if !ok {
-			return vmValue{}, nil, "", fmt.Errorf("%s does not implement method %s", dynamic.Type, method)
+			return vmValue{}, nil, loadedFunction{}, fmt.Errorf("%s does not implement method %s", dynamic.Type, method)
 		}
 		dynamic = promotedReceiver
 	} else {
 		dynamic, err = projectMethodReceiver(dynamic, methodModule, receiverType)
 		if err != nil {
-			return vmValue{}, nil, "", err
+			return vmValue{}, nil, loadedFunction{}, err
 		}
 	}
 	if actualSignature != expectedSignature {
-		return vmValue{}, nil, "", fmt.Errorf("method %s signature mismatch: got %s, want %s", method, actualSignature, expectedSignature)
+		return vmValue{}, nil, loadedFunction{}, fmt.Errorf("method %s signature mismatch: got %s, want %s", method, actualSignature, expectedSignature)
 	}
-	return dynamic, methodModule, functionID, nil
+	function := methodModule.executable.Functions[functionID]
+	if cacheable && inst.interfaceCallIndex < len(m.interfaceCalls) {
+		receiver := methodModule.resolvedRuntimeType(methodModule.qualifyLocalType(receiverType))
+		next := &interfaceCallCache{}
+		if cache != nil {
+			*next = *cache
+		}
+		next.entries[next.next] = interfaceDispatchPlan{
+			module: methodModule, typ: dynamicType,
+			function: methodModule.executable.FunctionIndexes[functionID], receiver: receiver,
+			dereference: pointerReceiver && receiver.ShapeKind() != types.Pointer,
+		}
+		next.count = min(4, next.count+1)
+		next.next = (next.next + 1) % 4
+		// A racing miss may win publication. Both plans are immutable and
+		// revision-local, so dropping this candidate requires no retry.
+		m.interfaceCalls[inst.interfaceCallIndex].CompareAndSwap(cache, next)
+	}
+	return dynamic, methodModule, function, nil
 }
 
 func (m *moduleInstance) methodFunction(valueType any, method string) (*moduleInstance, string, string, string, bool) {

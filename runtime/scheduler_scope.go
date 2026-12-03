@@ -47,6 +47,11 @@ func (machine *executionMachine) finishTask(task *executionTask, err error) {
 		return
 	}
 	delete(machine.tasks, task.id)
+	for _, frame := range task.frameCache {
+		frame.releaseToModulePool()
+	}
+	task.frameCache = nil
+	task.frameCacheBytes = 0
 	if task.scope != nil && !task.scope.settled && task.scope.tasks > 0 {
 		task.scope.tasks--
 	}

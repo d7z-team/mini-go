@@ -90,6 +90,13 @@ O1 可展开短直线汇编内核，O2 可展开带分支的内核与短分派�
 显示实际编译的调用点、展开决策和 HIR 成本。缓存命中时复用已有结果。
 `bytecode.WriteDisassemblyWithSymbols` 用符号表中从 1 起算的 `inline_sites` 索引还原调用链，索引 0 对应物理帧。
 维护这些规则时使用[跨端语料](testdata/runtime/source/stdlib_asm_dispatch/main.mgo)核对四种能力组合。
+O2 还按相同体积与深度预算展开跨包小函数；内联体及新增传递依赖参与编译缓存身份。
+跨包与汇编调用的资格、依赖闭包及增长预算集中在[源码内联](compiler/optimize/source_inline.go)。
+包导出数据的 `InlineBodies` 保存可展开源码体，格式版本由 [export.go](compiler/cache/export.go) 管理。
+JSON 的固定模型解码由 [bytecode-json](cmd/mini-go-dev/bytecode_json.go) 生成，字段分派同时检查重复键、未知字段和 null；
+嵌套动态数据继续经过严格校验；差分测试以通用 schema 校验和 `encoding/json` 解码为独立参考。
+执行代码的 `instructions`、`blocks`、`operands` 使用规范 padded base64 二进制区段：版本字节为 1，记录数量及字段使用规范 ULEB128 u32。
+各端先检查版本、整数范围、剩余载荷和尾随数据，再执行类型、CFG、根映射与能力校验。编码规则由 [sections.go](runtime/bytecode/sections.go) 拥有，三端契约同步生成。
 
 ### 外部参考
 
@@ -187,6 +194,9 @@ MINIGO_DEBUG=cachehash=1,cacheverify=1 go run ./cmd/mini-go check main.mgo
 TypeScript 的 `profile: true` 记录 step、dispatch、opcode 和函数调用；`profileTiming: true` 增加逐步
 self time。宿主分配使用 CPU/heap sampling 分析，不能用 guest allocation 或 JavaScript heap 差值替代。
 
+`go test ./runtime -run '^$' -bench '^BenchmarkManagedMapLookup$' -benchmem` 测量已有受管 map 的整数和字符串键查询，
+不含构造与插入。基准同时校验查询结果和 guest 分配不变；其宿主分配与端到端 VM 调用分别比较。
+
 ### 观测口径
 
 | 指标 | 含义 |
@@ -201,10 +211,41 @@ self time。宿主分配使用 CPU/heap sampling 分析，不能用 guest alloca
 物理布局与 guest 计费分开。共享向量见 [storage_cost.json](testdata/runtime/storage_cost.json)，
 以实际执行后的账本增量验证。
 
+### 执行计划
+
 执行计划由 [控制流图](runtime/bytecode/control_flow.go)、[指令效果](runtime/bytecode/effects.go) 与各端帧布局共同准备。
+Go 分离热操作与冷描述符，类型值引用不可变描述符；局部变量和临时值共用标量区与数据区，帧借用函数的静态布局。
+加载器将标量输入固定为物理位置或常量位，准备紧凑操作；每个多基本块区间最多执行 64 条操作，区间退出时提交局部 PC。
+Rust 算术、分支和静态数值转换直接消费机器字；TypeScript 使用精确整数位、浮点区、物理位置与有界执行区间。
+
+Go 字符串索引只读目标字节，rune 解码只读所需前缀。聚合地址路径在加载时准备为字段偏移、元素 stride、索引位置和解引用步进。
+短命间接读写位置可由 loader 证明后直接指向帧内数据；指针与 slice 在取址时固定 backing，逃逸地址使用稳定受管存储。
+调用与返回优先在帧位置间传递，保留数组／结构体复制及 slice／指针别名。
+同 revision 的嵌套位置调用借用父帧代码 pin，尾调用转移其拥有的 pin，跨 revision 调用独立保留与释放。
+Go task 在活动调用期间保留最多 8 个、合计 1 MiB 的空闲帧，结束时归还模块池；超限或旧 revision 的存储立即释放。
+普通 guest 调用与直接结果转移由 task 私有执行；初始化、等待和共享状态操作由 owner 处理。
+帧计费使用 task 控制额度，数据页和 handle 在实际数据分配时租用。
+
+Go 的标量类型断言按 concrete 身份读取描述并写入寄存器；接口与函数目标继续核对方法和签名。
+受管 map 按类型布局比较键，命中后只解码 value；遍历读取完整键值对，占用状态与 generation 共同判定条目有效性。
+channel、mutex 和 timer 在创建或导入时发布数据描述，复用布局注册表的类型图；热读按资源身份查询。
+就绪的单 channel 操作直接交付，等待和多 case select 使用统一注册协议，保持相同的逻辑控制存储计费。
+
 修改寄存器或位置访问时，核对命名类型、聚合值复制、共享别名、函数结束与 defer 期间的 GC 根和帧复用；修改区间调度时，核对精确
 PollSteps、部分费用、异常 PC、分配重试与 owner 交接。跨端位置语义集中在
-[register_locations](testdata/runtime/source/register_locations/main.mgo)，调度故障使用 runtime 的生命周期与补丁 fuzz。
+[register_locations](testdata/runtime/source/register_locations/main.mgo)，聚合位置、反射视图和动态调用使用
+[stdlib_typed_views](testdata/runtime/source/stdlib_typed_views/main.mgo)。`FuzzPrivateExecutionSafepoints` 比较普通和观察模式，
+交错精确轮询与搬移回收，并核对逻辑费用与分配；[typed_places](testdata/runtime/source/typed_places/main.mgo) 覆盖赋值位置、重绑与递归。
+`FuzzScalarKernels` 对照类型化核与通用标量语义；`FuzzExecutionSections` 核对区段成功往返和失败后的目标完整性。
+动态值回归核对不同存储表示下的展示、接口零值与集合展开；`FuzzDebugVariables` 核对分页结果及非法请求后的状态完整性。
+[stdlib_execution_regions](testdata/runtime/source/stdlib_execution_regions/main.mgo) 覆盖多块循环、字段替换、接口调用和动态快照；调度故障使用 runtime 的生命周期与补丁 fuzz。
+
+### 编译优化
+
+O2 在现有 HIR 控制流上复用有界的纯表达式，并将单入口循环中的无异常不变表达式移入前置块。
+CFG 共用局部变量的定义、使用与逃逸事实。仅用于字段投影的小型私有结构可替换为标量局部变量；单一定义支配调用时，已知 concrete 接口可直接绑定本包方法。
+有界整数范围分析供比较折叠和循环值复用共享；只有证明除数非零时，整数除法与余数才能参与循环不变量复用。范围溢出退回类型边界，保留潜在异常和有副作用的求值。
+字符串、slice 和 array 的私有长度／容量可参与不变量复用。地址、捕获、表达式内写入和变量覆写会限制优化；除零、索引和浮点求值顺序保持所属操作的规则。
 
 ## 协议维护
 

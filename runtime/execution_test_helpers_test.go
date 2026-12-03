@@ -41,7 +41,7 @@ func runTestModuleExport(machine *vm, name string, args ...vmValue) (vmResult, e
 	return execution.result, execution.err
 }
 
-func openExecutionVectors(t *testing.T) *json.Decoder {
+func openExecutionVectors(t testing.TB) *json.Decoder {
 	t.Helper()
 	file, err := os.Open("../testdata/runtime/execution.json.gz")
 	if errors.Is(err, os.ErrNotExist) {

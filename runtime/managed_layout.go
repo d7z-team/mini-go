@@ -48,7 +48,7 @@ type preparedLayoutRegistry struct {
 	nextID        uint32
 	byType        map[string]preparedValueLayout
 	layouts       map[uint32]preparedValueLayout
-	types         map[uint32]vmType
+	types         map[uint32]*vmType
 	verified      map[string]preparedTypeVerification
 	marked        map[uint32]uint64
 	resident      map[uint32]uint64
@@ -80,7 +80,7 @@ func (verification preparedTypeVerification) remember(typ vmType) preparedTypeVe
 }
 
 func newPreparedLayoutRegistry() *preparedLayoutRegistry {
-	return &preparedLayoutRegistry{nextID: 1, byType: make(map[string]preparedValueLayout), layouts: make(map[uint32]preparedValueLayout), types: make(map[uint32]vmType), verified: make(map[string]preparedTypeVerification), marked: make(map[uint32]uint64), resident: make(map[uint32]uint64)}
+	return &preparedLayoutRegistry{nextID: 1, byType: make(map[string]preparedValueLayout), layouts: make(map[uint32]preparedValueLayout), types: make(map[uint32]*vmType), verified: make(map[string]preparedTypeVerification), marked: make(map[uint32]uint64), resident: make(map[uint32]uint64)}
 }
 
 func (registry *preparedLayoutRegistry) load(typ vmType) (preparedValueLayout, bool) {
@@ -184,7 +184,7 @@ func (registry *preparedLayoutRegistry) layoutFor(typ vmType) (preparedValueLayo
 		registry.layouts = make(map[uint32]preparedValueLayout)
 	}
 	if registry.types == nil {
-		registry.types = make(map[uint32]vmType)
+		registry.types = make(map[uint32]*vmType)
 	}
 	if registry.verified == nil {
 		registry.verified = make(map[string]preparedTypeVerification)
@@ -206,7 +206,7 @@ func (registry *preparedLayoutRegistry) layoutFor(typ vmType) (preparedValueLayo
 	registry.nextID++
 	registry.byType[key] = layout
 	registry.layouts[layout.ID] = layout
-	registry.types[layout.ID] = dataType
+	registry.types[layout.ID] = &dataType
 	if registry.heap != nil {
 		registry.resident[layout.ID] = resident
 	}
@@ -346,7 +346,7 @@ func (registry *preparedLayoutRegistry) structLayout(typ vmType) (*preparedStruc
 	}
 	registry.mu.RLock()
 	existing := registry.structLayouts[parent.ID]
-	owned := registry.types[parent.ID]
+	owned := *registry.types[parent.ID]
 	registry.mu.RUnlock()
 	if existing != nil {
 		return existing, nil
@@ -411,8 +411,16 @@ func (registry *preparedLayoutRegistry) structLayout(typ vmType) (*preparedStruc
 }
 
 func (registry *preparedLayoutRegistry) typeByID(id uint32) (vmType, bool) {
-	if registry == nil {
+	typ, ok := registry.typePointerByID(id)
+	if !ok {
 		return vmType{}, false
+	}
+	return *typ, true
+}
+
+func (registry *preparedLayoutRegistry) typePointerByID(id uint32) (*vmType, bool) {
+	if registry == nil {
+		return nil, false
 	}
 	registry.mu.RLock()
 	typ, ok := registry.types[id]
@@ -426,7 +434,10 @@ func (registry *preparedLayoutRegistry) resolvedType(typ vmType) (vmType, bool) 
 	}
 	registry.mu.RLock()
 	layout, ok := registry.byType[typ.String()]
-	resolved := registry.types[layout.ID]
+	var resolved vmType
+	if owned := registry.types[layout.ID]; owned != nil {
+		resolved = *owned
+	}
 	registry.mu.RUnlock()
 	return resolved, ok && resolved.ShapeKind() != types.Named
 }

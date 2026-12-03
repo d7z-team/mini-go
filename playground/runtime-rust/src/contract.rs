@@ -6,6 +6,8 @@ use std::collections::{BTreeMap, HashSet};
 use std::io::{self, BufWriter, Write};
 use std::ops::{Deref, DerefMut};
 
+pub mod sections;
+
 struct UniqueJson;
 
 impl<'de> Deserialize<'de> for UniqueJson {

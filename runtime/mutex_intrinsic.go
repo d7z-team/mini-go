@@ -18,12 +18,13 @@ type mutexResource struct {
 }
 
 func (module *moduleInstance) importManagedMutex(value vmValue, resource *mutexResource, batch *managedAllocationBatch) (vmValue, error) {
-	ownedType, err := ownedStorageType(value.Type, module.resolvedRuntimeType)
-	if err != nil {
-		return vmValue{}, err
-	}
 	if !resource.ref.valid() {
-		layout, err := module.vm.heap.registerLayout(managedLayout{stride: managedWaitableIdentityBytes})
+		typeLayout, err := module.vm.valueLayouts.layoutFor(value.Type)
+		if err != nil {
+			return vmValue{}, err
+		}
+		ownedType, _ := module.vm.valueLayouts.typeByID(typeLayout.ID)
+		layout, err := module.vm.heap.registerLayout(managedLayout{stride: managedWaitableIdentityBytes, typeID: typeLayout.ID})
 		if err != nil {
 			return vmValue{}, err
 		}

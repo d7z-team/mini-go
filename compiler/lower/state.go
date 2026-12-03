@@ -108,16 +108,16 @@ type interfaceMethodInfo struct {
 }
 
 type moduleExportInfo struct {
-	AssemblyTarget string
-	ModulePath     string
-	Kind           check.ObjectKind
-	Type           string
-	Underlying     string
-	Value          *constant.Value
-	Fields         []check.DependencyTypeField
-	Methods        []check.DependencyTypeMethod
-	Variadic       bool
-	Untyped        bool
+	Function   string
+	ModulePath string
+	Kind       check.ObjectKind
+	Type       string
+	Underlying string
+	Value      *constant.Value
+	Fields     []check.DependencyTypeField
+	Methods    []check.DependencyTypeMethod
+	Variadic   bool
+	Untyped    bool
 }
 
 type addressLet struct {

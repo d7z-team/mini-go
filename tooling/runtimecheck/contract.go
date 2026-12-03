@@ -659,6 +659,14 @@ value.cost,
 			name = field.Name
 		}
 		attribute := fmt.Sprintf("rename = %q", name)
+		switch field.Type {
+		case reflect.TypeFor[bytecode.InstructionSection]():
+			attribute += ", with = \"crate::contract::sections::instructions\""
+		case reflect.TypeFor[bytecode.BlockSection]():
+			attribute += ", with = \"crate::contract::sections::blocks\""
+		case reflect.TypeFor[bytecode.OperandSection]():
+			attribute += ", with = \"crate::contract::sections::operands\""
+		}
 		if len(parts) > 1 && parts[1] == "omitempty" {
 			skip := ""
 			switch field.Type.Kind() {

@@ -51,6 +51,10 @@ func generateBytecodeJSON() error {
 	out.WriteString("default: return nil,nil,false\n}\nreturn w.data,w.err,true\n}\n")
 	var emit func(reflect.Type, string, int) error
 	emit = func(t reflect.Type, value string, depth int) error {
+		if t == reflect.TypeFor[bytecode.InstructionSection]() || t == reflect.TypeFor[bytecode.BlockSection]() || t == reflect.TypeFor[bytecode.OperandSection]() {
+			fmt.Fprintf(&out, "w.section(%s)\n", value)
+			return nil
+		}
 		if t == reflect.TypeOf(bytecode.OpConst) {
 			fmt.Fprintf(&out, "w.string(%s.String())\n", value)
 			return nil
@@ -197,12 +201,15 @@ func generateBytecodeJSON() error {
 		}
 		out.WriteString("}\n")
 	}
-	// Decoding is restricted to payload roots. Nested values retain the strict
-	// standard decoder, while small scalar fields avoid struct tag reflection.
+	// Each generated field dispatch validates and decodes together. Nested
+	// values keep the same strict contract without revalidating their parent.
 	out.WriteString("// decodeFixedPayload requires syntactically valid JSON from its caller.\nfunc decodeFixedPayload(raw []byte, output any) (bool,error) {\nraw=bytes.TrimSpace(raw)\nif len(raw)==0 || raw[0]!='{' {return false,nil}\nswitch v:=output.(type) {\n")
 	for _, root := range roots[1:] {
 		t := reflect.TypeOf(root)
-		fmt.Fprintf(&out, "case *%s:\nif v==nil {return false,nil}\nr:=payloadObject{raw:raw,pos:1}\nfor r.next() {\nvar err error\nswitch {\n", name(t))
+		if t.NumField() > 64 {
+			return fmt.Errorf("strict decoder field mask exceeds 64 fields for %s", t)
+		}
+		fmt.Fprintf(&out, "case *%s:\nif v==nil {return false,nil}\nr:=payloadObject{raw:raw,pos:1}\nvar seen uint64\nfor r.next() {\nvar err error\nswitch {\n", name(t))
 		for i := 0; i < t.NumField(); i++ {
 			f := t.Field(i)
 			key := strings.Split(f.Tag.Get("json"), ",")[0]
@@ -213,6 +220,10 @@ func generateBytecodeJSON() error {
 				key = f.Name
 			}
 			fmt.Fprintf(&out, "case r.name==%q:\n", key)
+			fmt.Fprintf(&out, "if seen & (1<<%d)!=0 {return true,fmt.Errorf(\"json: duplicate field %%q\",r.name)}\nseen|=1<<%d\n", i, i)
+			if f.Type.Kind() != reflect.Pointer && f.Type.Kind() != reflect.Slice && f.Type.Kind() != reflect.Map && f.Type.Kind() != reflect.Interface {
+				fmt.Fprintf(&out, "if bytes.Equal(bytes.TrimSpace(r.value),[]byte(\"null\")) {return true,fmt.Errorf(\"json: null is not valid for field %%q\",r.name)}\n")
+			}
 			bits := 0
 			if f.Type.Kind() >= reflect.Int8 && f.Type.Kind() <= reflect.Int64 || f.Type.Kind() >= reflect.Uint8 && f.Type.Kind() <= reflect.Uint64 {
 				bits = f.Type.Bits()
@@ -227,7 +238,7 @@ func generateBytecodeJSON() error {
 			case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 				fmt.Fprintf(&out, "if text:=string(bytes.TrimSpace(r.value));text!=\"null\" {parsed,parseErr:=strconv.ParseUint(text,10,%d);if parseErr==nil {v.%s=%s(parsed)} else {err=json.Unmarshal(r.value,&v.%s)}}\n", bits, f.Name, name(f.Type), f.Name)
 			case reflect.Struct:
-				fmt.Fprintf(&out, "err=DecodeInstructionPayload(r.value,&v.%s)\n", f.Name)
+				fmt.Fprintf(&out, "err=decodeStrictJSON(r.value,&v.%s,true)\n", f.Name)
 			default:
 				fmt.Fprintf(&out, "err=strictUnmarshal(r.value,&v.%s)\n", f.Name)
 			}

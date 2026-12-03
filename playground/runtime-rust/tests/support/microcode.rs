@@ -1,10 +1,9 @@
-use super::wire;
+use super::{contract, wire};
 use serde_json::json;
 
-/// Completes compact hand-written test artifacts with valid one-instruction
-/// basic blocks. Tests that exercise block validation provide `blocks`
-/// explicitly and are left unchanged.
-pub fn complete_blocks(artifact: &mut serde_json::Value, contract: &serde_json::Value) {
+/// Completes hand-written test artifacts with basic blocks and encodes their
+/// typed execution sections. Explicit block fixtures retain their own ranges.
+pub fn prepare_code(artifact: &mut serde_json::Value, contract: &serde_json::Value) {
     let label_opcode = contract["spec"]["opcodes"]
         .as_array()
         .unwrap()
@@ -25,11 +24,10 @@ pub fn complete_blocks(artifact: &mut serde_json::Value, contract: &serde_json::
         else {
             continue;
         };
-        if code.contains_key("blocks") {
-            continue;
-        }
         let mut blocks = Vec::new();
-        if let Some(instructions) = code.get("instructions").and_then(|value| value.as_array()) {
+        if !code.contains_key("blocks")
+            && let Some(instructions) = code.get("instructions").and_then(|value| value.as_array())
+        {
             for instruction in instructions {
                 let words = instruction.as_array().unwrap();
                 if words[0].as_u64().unwrap() & 0xffff == label_opcode {
@@ -43,7 +41,37 @@ pub fn complete_blocks(artifact: &mut serde_json::Value, contract: &serde_json::
                 }));
             }
         }
-        code.insert("blocks".into(), blocks.into());
+        code.entry("blocks").or_insert_with(|| blocks.into());
+        if code
+            .get("instructions")
+            .is_some_and(|value| value.is_array())
+        {
+            let records = serde_json::from_value(code["instructions"].clone()).unwrap();
+            code.insert(
+                "instructions".into(),
+                contract::sections::instructions::serialize(
+                    &records,
+                    serde_json::value::Serializer,
+                )
+                .unwrap(),
+            );
+        }
+        if code.get("blocks").is_some_and(|value| value.is_array()) {
+            let records = serde_json::from_value(code["blocks"].clone()).unwrap();
+            code.insert(
+                "blocks".into(),
+                contract::sections::blocks::serialize(&records, serde_json::value::Serializer)
+                    .unwrap(),
+            );
+        }
+        if code.get("operands").is_some_and(|value| value.is_array()) {
+            let records = serde_json::from_value(code["operands"].clone()).unwrap();
+            code.insert(
+                "operands".into(),
+                contract::sections::operands::serialize(&records, serde_json::value::Serializer)
+                    .unwrap(),
+            );
+        }
     }
 }
 

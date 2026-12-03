@@ -52,7 +52,7 @@ func readRegisterBytes(raw []byte, primitive types.PrimitiveKind) uint64 {
 
 // executePosition applies element and descriptor operations to their prepared
 // storage. Only the selected byte range is read.
-func (f *frame) executePosition(inst *preparedInstruction) (bool, error) {
+func (f *frame) executePosition(inst *preparedInstruction, reads *privateReadLease) (bool, error) {
 	if len(inst.operands.Inputs) == 0 {
 		return false, nil
 	}
@@ -77,11 +77,11 @@ func (f *frame) executePosition(inst *preparedInstruction) (bool, error) {
 		default:
 			return false, nil
 		}
-		if !f.writeScalar(inst.operands.Outputs[0], length, inst.outputKind) {
+		if !f.writeInstructionScalar(inst, length) {
 			return false, nil
 		}
 	case preparedLoadIndex, preparedStringRuneAt, preparedStringNextRuneIndex:
-		index, ok := f.scalarOperand(inst.operands.Inputs[1], inst.inputKinds[1])
+		index, ok := f.instructionScalar(inst, 1)
 		if !ok {
 			return false, nil
 		}
@@ -111,7 +111,19 @@ func (f *frame) executePosition(inst *preparedInstruction) (bool, error) {
 			if inst.op != preparedLoadIndex {
 				width = min(uint64(len(prefix)), length-index)
 			}
-			if err := f.module.vm.heap.read(ref, uint32(start), prefix[:width]); err != nil {
+			if reads != nil {
+				if reads.ref != ref {
+					bytes, err := f.module.vm.heap.borrowReadOnly(ref)
+					if err != nil {
+						return true, err
+					}
+					reads.ref, reads.bytes = ref, bytes
+				}
+				if start+width > uint64(len(reads.bytes)) {
+					return true, errors.New("managed read outside payload")
+				}
+				copy(prefix[:width], reads.bytes[start:start+width])
+			} else if err := f.module.vm.heap.read(ref, uint32(start), prefix[:width]); err != nil {
 				return true, err
 			}
 			if inst.op == preparedLoadIndex {
@@ -138,7 +150,7 @@ func (f *frame) executePosition(inst *preparedInstruction) (bool, error) {
 			var bytes []byte
 			if layout.Shape == types.Array {
 				length := inst.arrayLength
-				if i < 0 || index >= length {
+				if !inst.indexInRange && (i < 0 || index >= length) {
 					return true, newGuestPanic(fmt.Errorf("array index out of range: %d", i))
 				}
 				at := index * uint64(element.Stride)
@@ -163,7 +175,7 @@ func (f *frame) executePosition(inst *preparedInstruction) (bool, error) {
 		default:
 			return false, nil
 		}
-		if !f.writeScalar(inst.operands.Outputs[0], result, inst.outputKind) {
+		if !f.writeInstructionScalar(inst, result) {
 			return false, nil
 		}
 	case preparedLoadField, preparedGetPath:
@@ -173,7 +185,7 @@ func (f *frame) executePosition(inst *preparedInstruction) (bool, error) {
 		}
 		at := inst.fieldOffset
 		result := readRegisterBytes(raw[at:at+field.Stride], field.Primitive)
-		if !f.writeScalar(inst.operands.Outputs[0], result, inst.outputKind) {
+		if !f.writeInstructionScalar(inst, result) {
 			return false, nil
 		}
 	default:
@@ -182,4 +194,11 @@ func (f *frame) executePosition(inst *preparedInstruction) (bool, error) {
 	f.slotInput = 0
 	f.slotOutput = len(inst.operands.Outputs)
 	return true, nil
+}
+
+// A task's non-allocating execution lease pins managed pages until the next
+// owner boundary. This cache borrows immutable bytes only and never escapes it.
+type privateReadLease struct {
+	ref   guestRef
+	bytes []byte
 }

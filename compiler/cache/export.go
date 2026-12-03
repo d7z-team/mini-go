@@ -19,12 +19,12 @@ import (
 
 const (
 	ExportFormat  = "mini-go-package-export"
-	ExportVersion = 13
+	ExportVersion = 14
 )
 
 type PackageData struct {
 	AssemblyExports  []AssemblyExport  `json:"assembly_exports,omitempty"`
-	AssemblyBodies   []byte            `json:"assembly_bodies,omitempty"`
+	InlineBodies     []byte            `json:"inline_bodies,omitempty"`
 	Format           string            `json:"format"`
 	Version          int               `json:"version"`
 	ModulePath       string            `json:"module_path"`

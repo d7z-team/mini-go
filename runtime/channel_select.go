@@ -129,7 +129,8 @@ func (selection *channelSelection) tryCommit() bool {
 	if selection.done {
 		return true
 	}
-	var ready []int
+	var readyStorage [8]int
+	ready := readyStorage[:0]
 	for index := range selection.cases {
 		selected := &selection.cases[index]
 		resource := selected.resource

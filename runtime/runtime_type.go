@@ -239,6 +239,14 @@ func (t vmType) Equal(other vmType) bool {
 	return canonicalRuntimeTypeRef(t.ref()) == canonicalRuntimeTypeRef(other.ref())
 }
 
+// sameConcreteTypeIdentity compares identities independent of structural node
+// indexes. Callers handle interface conformance and function signatures.
+func sameConcreteTypeIdentity(left, right vmType) bool {
+	source, target := left.ref(), right.ref()
+	return source.Kind == types.Primitive && source == target || source.Kind == types.Named && target.Kind == types.Named &&
+		source.Named.ModulePath != "" && source.Named == target.Named
+}
+
 func (t vmType) derived(ref types.TypeRef) vmType {
 	derived := runtimeTypeWithTable(ref, t.table())
 	if ref.Kind == types.Primitive {

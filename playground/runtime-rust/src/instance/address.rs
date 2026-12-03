@@ -743,15 +743,16 @@ impl Instance {
             "upvalue" => frame.upvalues[function.upvalues[&payload.upvalue]].clone(),
             "global" => Address {
                 identity: std::sync::Arc::default(),
-                root: self.globals[&(frame.module.to_string(), payload.global.clone())],
+                root: frame.revision.globals[&(frame.module.to_string(), payload.global.clone())],
                 path: Vec::new(),
             },
             "export" => {
-                let export = self
+                let export = frame
                     .revision
                     .program
                     .export(&payload.module_path, &payload.export)?;
-                let root = self
+                let root = frame
+                    .revision
                     .globals
                     .get(&(payload.module_path.clone(), export.id.clone()))
                     .copied()

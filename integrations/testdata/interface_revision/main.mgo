@@ -1,0 +1,23 @@
+package main
+
+type Counter interface {
+	Add(int) int
+}
+
+type Number int
+
+func (value Number) Add(n int) int {
+	return int(value) + n
+}
+
+func Run() int {
+	var counter Counter = Number(1)
+	total := 0
+	for i := 0; i < 4; i++ {
+		total += counter.Add(i)
+		if i == 1 {
+			total += 0 // pause
+		}
+	}
+	return total
+}

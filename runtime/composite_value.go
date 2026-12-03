@@ -544,13 +544,14 @@ func (m *moduleInstance) cloneValueForStore(value vmValue) vmValue {
 	// An owned value may outlive the activation that supplied its payload.
 	// Keep the decoded scalar/reference value, not a shortcut back into a
 	// reusable frame bank. Aggregates acquire their own storage below.
-	value.inlineOwner, value.inlineIndex, value.inlineTemp = nil, 0, false
 	if value.Type.ref().Kind == types.Any || value.Type.ShapeKind() == types.Interface {
-		if inner, ok := value.payload().(vmValue); ok {
+		if inner, present, err := value.dynamicValue(); err == nil && present {
 			value = m.detachedValue(value, m.cloneValueForStore(inner))
 		}
+		value.inlineOwner, value.inlineIndex, value.inlineTemp = nil, 0, false
 		return value
 	}
+	value.inlineOwner, value.inlineIndex, value.inlineTemp = nil, 0, false
 	if m != nil && m.vm != nil && (value.Type.ShapeKind() == types.Array || value.Type.ShapeKind() == types.Struct) {
 		cell, err := m.newManagedCell(value.Type, value)
 		if err != nil {

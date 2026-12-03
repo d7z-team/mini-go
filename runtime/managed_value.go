@@ -31,6 +31,7 @@ const (
 // lo/hi contain scalar or descriptor bits; ref is the complete slot and
 // generation ticket whenever representation is Ref or Box.
 type managedValueEncoding struct {
+	typePointer    *vmType
 	typ            vmType
 	representation managedValueRepresentation
 	lo             uint64
@@ -557,6 +558,9 @@ func (module *moduleInstance) dynamicEncoding(value vmValue, seen map[uintptr]gu
 
 func (module *moduleInstance) dynamicEncodingWithBatch(value vmValue, seen map[uintptr]guestRef, batch *managedAllocationBatch) (managedValueEncoding, error) {
 	value.Type = module.resolvedRuntimeType(value.Type)
+	if value.dynamicType != nil {
+		return managedValueEncoding{typ: *value.dynamicType, representation: value.dynamicKind, lo: value.scalar, hi: value.dynamicHi, ref: value.ref}, nil
+	}
 	if value.scalarKind != 0 || value.Type.Primitive(types.PrimitiveBool) {
 		return encodeManagedValue(value)
 	}
@@ -732,6 +736,10 @@ func materializeManagedStringAt(heap *managedHeap, ref guestRef, offset uint32) 
 }
 
 func materializeManagedDynamic(value vmValue) (vmValue, bool) {
+	if value.dynamicType != nil {
+		inner, present, _ := value.dynamicValue()
+		return inner, present
+	}
 	if value.heap == nil || !value.ref.valid() || value.layouts == nil {
 		return vmValue{}, false
 	}
@@ -1243,8 +1251,8 @@ func decodeManagedDynamicWithRegistry(src []byte, typ vmType, heap *managedHeap,
 		hi:             binary.LittleEndian.Uint64(src[16:24]),
 	}
 	if layouts != nil {
-		if concrete, ok := layouts.typeByID(binary.LittleEndian.Uint32(src[0:4])); ok {
-			encoded.typ = concrete
+		if concrete, ok := layouts.typePointerByID(binary.LittleEndian.Uint32(src[0:4])); ok {
+			encoded.typ, encoded.typePointer = *concrete, concrete
 		}
 	}
 	if encoded.representation == managedValueRef || encoded.representation == managedValueBox {

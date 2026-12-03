@@ -48,7 +48,7 @@ func (machine *executionMachine) executeControlBody(task *executionTask, current
 		return taskYield{}, true, selection.deliver(callFrame, payload, false)
 	case preparedAddressOf:
 		payload := inst.address
-		module, err := machine.module(payload.ModulePath)
+		module, err := machine.vm.directCallModule(callFrame.module, payload.ModulePath)
 		if err != nil {
 			return taskYield{}, true, err
 		}
@@ -70,7 +70,7 @@ func (machine *executionMachine) executeControlBody(task *executionTask, current
 		return taskYield{}, true, machine.initializeModule(task, current, module, ready)
 	case preparedLoadExport:
 		payload := inst.export
-		module, err := machine.module(payload.ModulePath)
+		module, err := machine.vm.directCallModule(callFrame.module, payload.ModulePath)
 		if err != nil {
 			return taskYield{}, true, err
 		}
@@ -88,7 +88,7 @@ func (machine *executionMachine) executeControlBody(task *executionTask, current
 		return taskYield{}, true, machine.initializeModule(task, current, module, ready)
 	case preparedInitModule:
 		payload := inst.initModule
-		module, err := machine.module(payload.ModulePath)
+		module, err := machine.vm.directCallModule(callFrame.module, payload.ModulePath)
 		if err != nil {
 			return taskYield{}, true, err
 		}
@@ -99,7 +99,7 @@ func (machine *executionMachine) executeControlBody(task *executionTask, current
 		if err != nil {
 			return taskYield{}, true, err
 		}
-		if target.state != callFrame.module.state && target.state.initState != moduleReady && target.state.initTask != task {
+		if target.state != callFrame.module.state && !target.state.ready.Load() && target.state.initTask != task {
 			functionForInitialization := function
 			return taskYield{}, true, machine.initializeModule(task, current, target, func(task *executionTask, caller *executionFrame) error {
 				args, err := caller.frame.popN(payload.ArgCount)
@@ -131,7 +131,7 @@ func (machine *executionMachine) executeControlBody(task *executionTask, current
 		if err != nil {
 			return taskYield{}, true, err
 		}
-		if target.state != callFrame.module.state && target.state.initState != moduleReady && target.state.initTask != task {
+		if target.state != callFrame.module.state && !target.state.ready.Load() && target.state.initTask != task {
 			err = machine.initializeModule(task, current, target, func(task *executionTask, caller *executionFrame) error {
 				return machine.enterDirectTailCall(task, caller, target, function, payload)
 			})
@@ -188,24 +188,20 @@ func (machine *executionMachine) executeControlBody(task *executionTask, current
 		return taskYield{}, true, nil
 	case preparedCallInterface:
 		payload := inst.interfaceCall
-		values, err := callFrame.popN(payload.ArgCount + 1)
+		operands, err := callFrame.takeCallOperands(payload.ArgCount + 1)
 		if err != nil {
 			return taskYield{}, true, err
 		}
-		receiver, target, functionID, err := callFrame.module.resolveInterfaceMethod(values[0], callFrame.module.formatType(payload.InterfaceType), payload.Method)
+		value, err := callFrame.readOperand(operands[0])
 		if err != nil {
 			return taskYield{}, true, err
 		}
-		target, err = machine.module(target.modulePath())
+		receiver, target, function, err := callFrame.module.resolveInterfaceCall(value, inst)
 		if err != nil {
 			return taskYield{}, true, err
 		}
-		// popN owns a reusable argument buffer. The resolved receiver replaces
-		// the interface operand in place, so interface calls do not allocate a
-		// second argument slice before frame activation.
-		values[0] = receiver
-		args := values
-		callee, err := machine.vm.newExecutionFrame(target, functionID, args, nil, task.id, payload.ResultCount, 0, task.allocationBatch)
+		source := &frameArgumentSource{caller: callFrame, operands: operands, receiver: receiver, hasReceiver: true, transfers: inst.arguments, validated: true}
+		callee, err := machine.vm.newPreparedExecutionFrameWithSource(target, function, nil, source, nil, task.id, payload.ResultCount, 0, task.allocationBatch)
 		if err != nil {
 			return taskYield{}, true, err
 		}
@@ -240,6 +236,35 @@ func (machine *executionMachine) executeControlBody(task *executionTask, current
 			selected.channel, err = callFrame.pop()
 		}
 		if err != nil {
+			return taskYield{}, true, err
+		}
+		resource, err := waitableValueData(callFrame.module, selected.channel)
+		if err != nil {
+			return taskYield{}, true, err
+		}
+		ready := waitableRecvReady(resource)
+		if selected.send {
+			ready = waitableSendReady(resource)
+		}
+		if ready {
+			// Keep the logical control admission of a one-case selection. A
+			// ready operation needs no registration or selection host object.
+			const logicalBytes = 2*ir.StorageControlRecordBytes + 3*ir.StorageDynamicBytes
+			if err := machine.vm.chargeAllocationBytes(logicalBytes, task.allocationBatch); err != nil {
+				return taskYield{}, true, err
+			}
+			defer machine.vm.releaseAllocationBytes(logicalBytes)
+			if selected.send {
+				_, err := waitableTrySendValue(callFrame.module, selected.channel, selected.value, task.allocationBatch)
+				return taskYield{}, true, err
+			}
+			value, ok, _, err := waitableTryRecvValue(callFrame.module, selected.channel, task.allocationBatch)
+			if err == nil {
+				callFrame.push(value)
+				if inst.op == preparedWaitableRecvOK {
+					callFrame.push(newBoolValue(ok))
+				}
+			}
 			return taskYield{}, true, err
 		}
 		selection, err := machine.vm.prepareChannelSelection(task, callFrame.module, []channelSelectCase{selected})
@@ -410,6 +435,10 @@ func (machine *executionMachine) enterDirectTailCall(task *executionTask, curren
 		callee.abort = current.abort
 		callee.deferred = current.deferred
 		callee.recoveredPanic = current.recoveredPanic
+		if callee.frame.revision == callFrame.revision {
+			callee.pinnedRevision = current.pinnedRevision
+			current.pinnedRevision = nil
+		}
 		current.resume = nil
 		current.abort = nil
 		task.frames[len(task.frames)-1] = callee

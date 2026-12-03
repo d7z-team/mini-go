@@ -230,11 +230,7 @@ func LoadExecutionImageWithOptions(image ir.ExecutionImage, options LoadOptions)
 				if inst.op != preparedHasOps {
 					continue
 				}
-				p, err := decodePreparedPayload[ir.OpSetPayload](inst.canonical)
-				if err != nil {
-					return nil, err
-				}
-				set, err := ir.OperationExtensions(p.Ops)
+				set, err := ir.OperationExtensions(inst.opset.Ops)
 				if err != nil {
 					return nil, err
 				}

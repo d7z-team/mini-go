@@ -198,9 +198,11 @@ func (l *lowerer) lowerExpressionBody(expr ast.Expression, scope *funcScope) (ir
 					}
 					return ir.Expression{Kind: ir.ExprPrimitive, Intrinsic: "bound_import", Args: args, ResultCount: len(signature.Results), ResultTypes: signature.Results}, true
 				}
-				if target := l.moduleExports[selection.ModulePath][selection.Name].AssemblyTarget; target != "" {
-					l.ensureSourceRequirement(selection.ModulePath)
-					return ir.Expression{Kind: ir.ExprCallDirect, ModulePath: selection.ModulePath, Function: target, Args: args, ResultCount: len(signature.Results), ResultTypes: signature.Results}, true
+				if exported := l.moduleExports[selection.ModulePath][selection.Name]; exported.Function != "" {
+					l.markImportExport(selection.ModulePath, selection.Name)
+					l.markImportExportsInType(selection.ModulePath, exported.Type)
+					l.markImportExportsInType(selection.ModulePath, exported.Underlying)
+					return ir.Expression{Kind: ir.ExprCallDirect, ModulePath: selection.ModulePath, Function: exported.Function, Args: args, ResultCount: len(signature.Results), ResultTypes: signature.Results}, true
 				}
 				callee, ok := l.lowerExpression(*expr.Callee, scope)
 				if !ok {
@@ -215,6 +217,21 @@ func (l *lowerer) lowerExpressionBody(expr ast.Expression, scope *funcScope) (ir
 			}
 		}
 		if expr.Callee.Kind == ast.ExprIdent {
+			object, imported := l.semantic.Object(l.semantic.Exprs[expr.Callee.NodeID].Object)
+			if imported && expr.Callee.FunctionID == "" && object.Kind == check.ObjectFunc && object.ModulePath != "" && object.ModulePath != l.modulePath {
+				if target, ok := l.dotImportExport(expr.Callee.Name, expr.Callee.Span); ok && target.Function != "" {
+					signature, found := l.semanticCallSignature(expr)
+					if !found {
+						l.add("hirgen.semantic.call", "imported function call is missing semantic signature", expr.Span)
+						return ir.Expression{}, false
+					}
+					args, ok := l.lowerCallArguments(expr, scope, l.signatureParamTypes(signature), signature.Variadic, nil)
+					if !ok {
+						return ir.Expression{}, false
+					}
+					return ir.Expression{Kind: ir.ExprCallDirect, ModulePath: target.ModulePath, Function: target.Function, Args: args, ResultCount: len(signature.Results), ResultTypes: signature.Results}, true
+				}
+			}
 			if expr.Callee.FunctionID != "" {
 				signature, found := l.semanticCallSignature(expr)
 				if !found {

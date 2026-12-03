@@ -211,11 +211,11 @@ func TestPrepareCacheHitDoesNotReadFullPackageState(t *testing.T) {
 	}
 }
 
-func TestPrepareCacheTracksDependencyImplementation(t *testing.T) {
+func TestPrepareCacheTracksNonInlineableDependencyImplementation(t *testing.T) {
 	backend := cache.NewMemoryBackend()
 	build := func(value int) compiler.PrepareResult {
 		sources, err := workspace.NewMemorySourceSet([]workspace.SourcePackage{
-			{ModulePath: "example/lib", Files: []source.File{{Path: "lib.mgo", Text: fmt.Sprintf("package lib\nfunc Value() int { return %d }\n", value)}}},
+			{ModulePath: "example/lib", Files: []source.File{{Path: "lib.mgo", Text: fmt.Sprintf("package lib\nfunc Value() int { value := %d; for i := 0; i < 1; i++ { value += i }; return value }\n", value)}}},
 			{ModulePath: "example/main", Files: []source.File{{Path: "main.mgo", Text: "package main\nimport \"example/lib\"\nfunc main() { _ = lib.Value() }\n"}}},
 		})
 		if err != nil {

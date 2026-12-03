@@ -235,6 +235,49 @@ pub(super) fn try_execute_private_instruction(task: &mut Task, types: &TypeRegis
     if pc >= function.execution.len() {
         return false;
     }
+    if let Some((source, target)) = function.conversions.get(pc).copied().flatten() {
+        return frame
+            .input_word(pc, 0)
+            .and_then(|bits| crate::operators::convert_word(source, target, bits))
+            .is_some_and(|bits| frame.commit_word_result(pc, bits));
+    }
+    match function.execution[pc] {
+        PreparedInstruction::Unary(operation) => {
+            if let Some(bits) = frame
+                .input_word(pc, 0)
+                .and_then(|left| operation.words(left, None))
+                && frame.commit_word_result(pc, bits)
+            {
+                return true;
+            }
+        }
+        PreparedInstruction::Binary(operation) => {
+            if let (Some(left), Some(right)) = (frame.input_word(pc, 0), frame.input_word(pc, 1))
+                && let Some(bits) = operation.words(left, Some(right))
+                && frame.commit_word_result(pc, bits)
+            {
+                return true;
+            }
+        }
+        PreparedInstruction::Jump {
+            target,
+            conditional: true,
+            negate,
+        } => {
+            if let Some(bits) = frame.input_word(pc, 0) {
+                frame.begin_slots(pc);
+                frame.slot_input = 0;
+                frame.pc = if (bits != 0) != negate {
+                    target
+                } else {
+                    pc + 1
+                };
+                return true;
+            }
+        }
+        _ => {}
+    }
+    let function = &frame.prepared;
     // Every fallible check precedes the commit. Returning false must leave the
     // continuation and accounting untouched so the owner can retry normally.
     let popped = match function.execution[pc] {
@@ -422,27 +465,22 @@ pub(super) fn try_execute_private_instruction(task: &mut Task, types: &TypeRegis
         }
         PreparedInstruction::GetPath(index) => {
             let direct = function.field_paths[index]
-                .iter()
-                .all(|step| !step.indirect)
-                .then(|| {
-                    let path = function.field_paths[index]
-                        .iter()
-                        .map(|step| step.index)
-                        .collect::<Vec<_>>();
+                .direct
+                .as_ref()
+                .and_then(|path| {
                     let position = function.operands.inputs_at(pc).len().checked_sub(1)?;
                     frame
-                        .input_prepared_path(pc, position, &path, types)
+                        .input_prepared_path(pc, position, path, types)
                         .ok()
                         .flatten()
-                })
-                .flatten();
+                });
             if let Some(value) = direct {
                 result = Some(value);
             } else {
                 let Some(mut value) = frame.operand_from_end(pc, 0) else {
                     return false;
                 };
-                for step in &function.field_paths[index] {
+                for step in &function.field_paths[index].steps {
                     if step.indirect {
                         return false;
                     }

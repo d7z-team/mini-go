@@ -10,6 +10,7 @@ import (
 // frameStoragePlan belongs to immutable code. Local and temporary locations
 // share the scalar and payload banks of each activation.
 type frameStoragePlan struct {
+	shape        frameShapeIdentity
 	localLayouts []preparedValueLayout
 	localOffsets []uint32
 	tempLayouts  []preparedValueLayout
@@ -118,5 +119,6 @@ func prepareFrameStorage(function *loadedFunction, module *moduleInstance) error
 		}
 	}
 	function.Storage = plan
+	plan.shape = preparedFrameShape(*function)
 	return nil
 }

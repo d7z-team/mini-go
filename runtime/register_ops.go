@@ -11,14 +11,37 @@ import (
 // executeScalar consumes the register ABI. Dynamic values are handled by the
 // operation's language implementation at its value boundary.
 func (f *frame) executeScalar(inst *preparedInstruction) (bool, error) {
+	if inst.kernel != kernelNone {
+		f.executeKernel(inst)
+		return true, nil
+	}
 	leftKind, rightKind := inst.inputKinds[0], inst.inputKinds[1]
 	scalar := func(p types.PrimitiveKind) bool {
 		return p == types.PrimitiveBool || p >= types.PrimitiveInt && p <= types.PrimitiveFloat64
 	}
 	switch inst.op {
+	case preparedTypeAssert:
+		if !scalar(inst.outputKind) || inst.scalarOutput < 0 {
+			return false, nil
+		}
+		value, err := f.readOperand(inst.operands.Inputs[0])
+		if err != nil {
+			return true, err
+		}
+		if value.dynamicType == nil || !sameConcreteTypeIdentity(*value.dynamicType, inst.runtimeType) {
+			return false, nil
+		}
+		f.writeInstructionScalar(inst, value.scalar)
+		f.slotInput, f.slotOutput = 0, len(inst.operands.Outputs)
+		return true, nil
 	case preparedLoadLocal:
 		if inst.localIndex < 0 || inst.localIndex >= len(f.localCells) || !scalar(inst.outputKind) {
 			return false, nil
+		}
+		if inst.scalarOutput >= 0 && f.function.Storage != nil && f.function.Storage.scalarSlots[inst.localIndex] {
+			f.writeInstructionScalar(inst, f.directScalars[inst.localIndex])
+			f.slotInput, f.slotOutput = 0, len(inst.operands.Outputs)
+			return true, nil
 		}
 		cell := f.localCells[inst.localIndex]
 		if cell.directOwner != f || !f.writeScalar(inst.operands.Outputs[0], f.directScalars[cell.directIndex], inst.outputKind) {
@@ -30,7 +53,12 @@ func (f *frame) executeScalar(inst *preparedInstruction) (bool, error) {
 		if !scalar(leftKind) || inst.localIndex < 0 || inst.localIndex >= len(f.function.LocalLayouts) || f.function.LocalLayouts[inst.localIndex].Primitive != leftKind {
 			return false, nil
 		}
-		bits, ready := f.scalarOperand(inst.operands.Inputs[0], leftKind)
+		bits, ready := f.instructionScalar(inst, 0)
+		if ready && inst.private {
+			f.directScalars[inst.localIndex] = normalizeRegisterBits(bits, leftKind)
+			f.slotInput, f.slotOutput = 0, 0
+			return true, nil
+		}
 		if !ready || !f.writeScalar(ir.LocalOutput|uint32(inst.localIndex), bits, leftKind) {
 			return false, nil
 		}
@@ -49,7 +77,7 @@ func (f *frame) executeScalar(inst *preparedInstruction) (bool, error) {
 	var left, right uint64
 	var ok bool
 	if inst.op != preparedZero {
-		left, ok = f.scalarOperand(inst.operands.Inputs[0], leftKind)
+		left, ok = f.instructionScalar(inst, 0)
 		if !ok {
 			return false, nil
 		}
@@ -115,7 +143,7 @@ func (f *frame) executeScalar(inst *preparedInstruction) (bool, error) {
 		if !scalar(rightKind) {
 			return false, nil
 		}
-		right, ok = f.scalarOperand(inst.operands.Inputs[1], rightKind)
+		right, ok = f.instructionScalar(inst, 1)
 		if !ok {
 			return false, nil
 		}
@@ -192,17 +220,7 @@ func (f *frame) executeScalar(inst *preparedInstruction) (bool, error) {
 	default:
 		return false, nil
 	}
-	if branch := f.fusedBranch; branch != nil && inst.op == preparedBinary {
-		f.fusedBranch = nil
-		f.beginMicroInstruction(f.pc, branch)
-		f.pc++
-		if (result != 0) != branch.jump.Negate {
-			f.pc = branch.jumpPC
-		}
-		f.slotInput = 0
-		return true, nil
-	}
-	if !f.writeScalar(inst.operands.Outputs[0], result, inst.outputKind) {
+	if !f.writeInstructionScalar(inst, result) {
 		return false, nil
 	}
 	f.slotInput = 0
@@ -298,7 +316,7 @@ func (f *frame) executeComplex(inst *preparedInstruction) (bool, error) {
 	}
 	target := inst.operands.Outputs[0]
 	if scalar {
-		if !f.writeScalar(target, scalarResult, inst.outputKind) {
+		if !f.writeInstructionScalar(inst, scalarResult) {
 			return false, nil
 		}
 	} else {

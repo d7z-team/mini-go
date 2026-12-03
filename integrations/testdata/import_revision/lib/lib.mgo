@@ -1,0 +1,17 @@
+package lib
+
+var Number = 4
+
+var Apply = Add
+
+func Add(a, b int) int {
+	return a + b
+}
+
+func Twice(a, b int) int {
+	return (a + b) * 2
+}
+
+func Bump(value *int) {
+	*value++
+}

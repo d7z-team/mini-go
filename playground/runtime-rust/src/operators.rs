@@ -262,7 +262,8 @@ impl PreparedOperator {
     ) -> Result<(), RuntimeError> {
         self.numeric[index] = Some(match registry.underlying(typ)? {
             TypeIdentity::Primitive(kind)
-                if (wire::PrimitiveInt..=wire::PrimitiveComplex128).contains(&kind) =>
+                if kind == wire::PrimitiveBool
+                    || (wire::PrimitiveInt..=wire::PrimitiveComplex128).contains(&kind) =>
             {
                 kind
             }
@@ -270,6 +271,177 @@ impl PreparedOperator {
         });
         Ok(())
     }
+
+    /// Execute a statically typed one-word operation. Rejection leaves the
+    /// frame untouched so traps keep the ordinary owner diagnostic and cost.
+    pub(crate) fn words(self, left: u64, right: Option<u64>) -> Option<u64> {
+        use Operator::*;
+        let kind = self.numeric[0]?;
+        let signed = (wire::PrimitiveInt..=wire::PrimitiveInt64).contains(&kind);
+        let unsigned = (wire::PrimitiveUint..=wire::PrimitiveUintptr).contains(&kind);
+        let float = kind == wire::PrimitiveFloat32 || kind == wire::PrimitiveFloat64;
+        let result = if let Some(right) = right {
+            let right_kind = self.numeric[1]?;
+            if kind == wire::PrimitiveBool && right_kind == kind {
+                u64::from(match self.operator {
+                    Equal => left == right,
+                    NotEqual => left != right,
+                    LogicalAnd => left != 0 && right != 0,
+                    LogicalOr => left != 0 || right != 0,
+                    _ => return None,
+                })
+            } else if float && right_kind == kind {
+                let a = f64::from_bits(left);
+                let b = f64::from_bits(right);
+                match self.operator {
+                    Add => (a + b).to_bits(),
+                    Subtract => (a - b).to_bits(),
+                    Multiply => (a * b).to_bits(),
+                    Divide => (a / b).to_bits(),
+                    Equal => return Some(u64::from(a == b)),
+                    NotEqual => return Some(u64::from(a != b)),
+                    Less => return Some(u64::from(a < b)),
+                    LessEqual => return Some(u64::from(a <= b)),
+                    Greater => return Some(u64::from(a > b)),
+                    GreaterEqual => return Some(u64::from(a >= b)),
+                    _ => return None,
+                }
+            } else if signed || unsigned {
+                if matches!(self.operator, ShiftLeft | ShiftRight) {
+                    if (wire::PrimitiveInt..=wire::PrimitiveInt64).contains(&right_kind)
+                        && (right as i64) < 0
+                    {
+                        return None;
+                    }
+                    match self.operator {
+                        ShiftLeft => {
+                            if right >= 64 {
+                                0
+                            } else {
+                                left << right
+                            }
+                        }
+                        ShiftRight if signed => {
+                            if right >= 64 {
+                                ((left as i64) >> 63) as u64
+                            } else {
+                                ((left as i64) >> right) as u64
+                            }
+                        }
+                        ShiftRight => {
+                            if right >= 64 {
+                                0
+                            } else {
+                                left >> right
+                            }
+                        }
+                        _ => unreachable!(),
+                    }
+                } else {
+                    if right_kind != kind {
+                        return None;
+                    }
+                    match self.operator {
+                        Add => left.wrapping_add(right),
+                        Subtract => left.wrapping_sub(right),
+                        Multiply => left.wrapping_mul(right),
+                        Divide if right == 0 => return None,
+                        Divide if signed => (left as i64).wrapping_div(right as i64) as u64,
+                        Divide => left / right,
+                        Remainder if right == 0 => return None,
+                        Remainder if signed => (left as i64).wrapping_rem(right as i64) as u64,
+                        Remainder => left % right,
+                        And => left & right,
+                        Or => left | right,
+                        Xor => left ^ right,
+                        AndNot => left & !right,
+                        Equal => return Some(u64::from(left == right)),
+                        NotEqual => return Some(u64::from(left != right)),
+                        Less => {
+                            return Some(u64::from(if signed {
+                                (left as i64) < right as i64
+                            } else {
+                                left < right
+                            }));
+                        }
+                        LessEqual => {
+                            return Some(u64::from(if signed {
+                                (left as i64) <= right as i64
+                            } else {
+                                left <= right
+                            }));
+                        }
+                        Greater => {
+                            return Some(u64::from(if signed {
+                                (left as i64) > right as i64
+                            } else {
+                                left > right
+                            }));
+                        }
+                        GreaterEqual => {
+                            return Some(u64::from(if signed {
+                                (left as i64) >= right as i64
+                            } else {
+                                left >= right
+                            }));
+                        }
+                        _ => return None,
+                    }
+                }
+            } else {
+                return None;
+            }
+        } else {
+            match self.operator {
+                Not if kind == wire::PrimitiveBool => u64::from(left == 0),
+                Add if signed || unsigned || float => left,
+                Subtract if float => (-f64::from_bits(left)).to_bits(),
+                Subtract if signed || unsigned => left.wrapping_neg(),
+                Xor if signed || unsigned => !left,
+                _ => return None,
+            }
+        };
+        Some(normalize_word(kind, result))
+    }
+}
+
+fn normalize_word(kind: u8, bits: u64) -> u64 {
+    match kind {
+        wire::PrimitiveInt8 => bits as i8 as i64 as u64,
+        wire::PrimitiveInt16 => bits as i16 as i64 as u64,
+        wire::PrimitiveInt32 => bits as i32 as i64 as u64,
+        wire::PrimitiveUint8 => bits as u8 as u64,
+        wire::PrimitiveUint16 => bits as u16 as u64,
+        wire::PrimitiveUint32 => bits as u32 as u64,
+        wire::PrimitiveFloat32 => (f64::from_bits(bits) as f32 as f64).to_bits(),
+        _ => bits,
+    }
+}
+
+pub(crate) fn convert_word(source: u8, target: u8, bits: u64) -> Option<u64> {
+    if source == wire::PrimitiveBool && target == source {
+        return Some(bits);
+    }
+    if !(wire::PrimitiveInt..=wire::PrimitiveFloat64).contains(&source)
+        || !(wire::PrimitiveInt..=wire::PrimitiveFloat64).contains(&target)
+    {
+        return None;
+    }
+    let source_float = source >= wire::PrimitiveFloat32;
+    let target_float = target >= wire::PrimitiveFloat32;
+    if source_float && !target_float {
+        return None;
+    }
+    let converted = if target_float && !source_float {
+        if source <= wire::PrimitiveInt64 {
+            (bits as i64 as f64).to_bits()
+        } else {
+            (bits as f64).to_bits()
+        }
+    } else {
+        bits
+    };
+    Some(normalize_word(target, converted))
 }
 
 pub(crate) fn unary(
@@ -880,6 +1052,22 @@ mod tests {
             let mut prepared = dynamic;
             prepared.bind(0, &left.typ, &registry).unwrap();
             prepared.bind(1, &right.typ, &registry).unwrap();
+            let bits = |data: &Data| match data {
+                Data::Bool(value) => Some(u64::from(*value)),
+                Data::Integer(value) => Some(*value as u64),
+                Data::Unsigned(value) => Some(*value),
+                Data::Float(value) => Some(value.to_bits()),
+                _ => None,
+            };
+            if let (Some(a), Some(b), Some(want)) =
+                (bits(&left.data), bits(&right.data), bits(&expected))
+            {
+                assert_eq!(
+                    prepared.words(a, Some(b)),
+                    Some(want),
+                    "word operation {operator}"
+                );
+            }
             for operation in [dynamic, prepared] {
                 let value = binary(operation, &left, &right, &registry).unwrap();
                 assert_eq!(format!("{:?}", value.data), format!("{expected:?}"));

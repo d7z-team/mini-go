@@ -1,6 +1,58 @@
 use super::*;
 
 impl Frame {
+    pub(super) fn input_word(&self, pc: usize, position: usize) -> Option<u64> {
+        let input = self.prepared.operands.inputs_at(pc).get(position)?;
+        let index = input.index as usize;
+        match input.kind {
+            0 => self.slot_scalar_values.word(index),
+            2 => match self.locals.get(index)? {
+                frame::Local::Inline(slot) => self.scalar_values.word(*slot),
+                _ => None,
+            },
+            1 => match &self.revision.program.constant_data[index] {
+                crate::program::PreparedConstant::Scalar(value) => match value.data {
+                    Data::Bool(v) => Some(u64::from(v)),
+                    Data::Integer(v) => Some(v as u64),
+                    Data::Unsigned(v) => Some(v),
+                    Data::Float(v) => Some(v.to_bits()),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    pub(super) fn commit_word_result(&mut self, pc: usize, bits: u64) -> bool {
+        let Some(&output) = self.prepared.operands.outputs_at(pc).first() else {
+            return false;
+        };
+        let local = output & crate::program::LOCAL_OUTPUT != 0;
+        let index = (output & !crate::program::LOCAL_OUTPUT) as usize;
+        let destination = if local {
+            match self.locals.get(index) {
+                Some(frame::Local::Inline(slot)) if self.scalar_values.has_word(*slot) => *slot,
+                _ => return false,
+            }
+        } else {
+            if !self.slot_scalar_values.has_word(index) {
+                return false;
+            }
+            index
+        };
+        self.begin_slots(pc);
+        if local {
+            self.scalar_values.set_word(destination, bits);
+        } else {
+            self.slot_scalar_values.set_word(destination, bits);
+        }
+        self.slot_input = 0;
+        self.slot_output = 1;
+        self.pc = pc + 1;
+        true
+    }
+
     pub(super) fn begin_slots(&mut self, pc: usize) {
         if self.slot_pc != Some(pc) {
             if let Some(previous) = self.slot_pc {

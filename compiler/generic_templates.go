@@ -30,7 +30,7 @@ func buildPackageData(program ast.Program, artifact ir.Artifact, artifactHash st
 		if err := gob.NewEncoder(&encoded).Encode(inlineExports); err != nil {
 			return cache.PackageData{}, err
 		}
-		data.AssemblyBodies = encoded.Bytes()
+		data.InlineBodies = encoded.Bytes()
 	}
 	for _, e := range data.Exports {
 		if e.Kind != "function" {

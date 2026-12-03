@@ -1045,7 +1045,7 @@ mod tests {
             panic!("map root")
         };
         vm.results.push(map.clone());
-        vm.globals.insert(("test".into(), "map".into()), root);
+        Arc::make_mut(&mut vm.globals).insert(("test".into(), "map".into()), root);
         let mut collection = WriteCollection::IMMEDIATE;
         for (key, value) in [(1, 42), (2, 7)] {
             let mut write = MapWrite {

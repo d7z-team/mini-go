@@ -206,7 +206,11 @@ impl Instance {
                 "base revision is no longer current",
             ));
         }
-        if !self.initializing.is_empty() {
+        if self
+            .module_initialization
+            .values()
+            .any(|state| !state.active.is_empty())
+        {
             return Err(RuntimeError::new(
                 "initialization_active",
                 "patch",
@@ -224,7 +228,7 @@ impl Instance {
         // preparation failure so a rejected patch is observationally atomic.
         let previous_types = self.types.clone();
         self.heap.set_type_registry(plan.types.clone());
-        let mut globals = self.globals.clone();
+        let mut globals = (*self.globals).clone();
         globals.retain(|(module, id), _| {
             plan.target
                 .decoded
@@ -263,26 +267,31 @@ impl Instance {
                 return Err(error);
             }
         };
+        let globals = Arc::new(globals);
         let next = Arc::new(crate::program::Revision::new(
             generation,
             plan.target,
             self.supported_extensions.as_deref(),
+            globals.clone(),
         ));
+        let modules = next.program.decoded.artifacts();
+        let mut state = self.module_state(self.revision.generation).clone();
+        state.ready.retain(|module| modules.contains_key(module));
+        state
+            .failed
+            .retain(|module, _| modules.contains_key(module));
         self.retired_revisions
             .insert(self.revision.generation, self.revision.clone());
         allocations.commit();
         self.revision = next;
+        self.module_initialization.insert(generation, state);
+        self.interface_calls.clear();
         self.frame_pool.clear();
         self.types = plan.types;
         self.heap.set_type_registry(self.types.clone());
         self.interface_assignments.get_mut().unwrap().clear();
         self.globals = globals;
         self.revision_anchors.insert(generation, anchor);
-        let modules = self.revision.program.decoded.artifacts();
-        self.initialized
-            .retain(|module| modules.contains_key(module));
-        self.failed_initializations
-            .retain(|module, _| modules.contains_key(module));
         self.debug_revision_changed();
         Ok(PatchResult {
             previous: plan.base,

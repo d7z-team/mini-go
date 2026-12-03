@@ -1,8 +1,65 @@
 package runtime
 
-import (
-	"testing"
-)
+import "testing"
+
+func TestDebugInterfaceSlicePreservesElements(t *testing.T) {
+	value := newVMValue("Any", newSliceValue("Slice<Int>", []vmValue{newVMValue("Int", int64(7)), newVMValue("Int", int64(11))}))
+	projected := projectDebugValue(value)
+	if projected.Type != "Any" || projected.Kind != ValueArray || projected.Text != "Any(len=2)" || len(projected.Items) != 2 {
+		t.Fatalf("slice projection = %+v", projected)
+	}
+	for i, want := range []int64{7, 11} {
+		item := projected.Items[i]
+		if item.Kind != ValueInt64 || item.Int64 == nil || *item.Int64 != want {
+			t.Fatalf("slice element %d = %+v, want %d", i, item, want)
+		}
+	}
+}
+
+func TestDebugVariablesExpandDynamicCollectionsAndReuseReferences(t *testing.T) {
+	module := newManagedValueTestModule()
+	defer module.vm.heap.close()
+	slice, err := module.importDetachedValue(newSliceValue("Slice<Int>", []vmValue{newVMValue("Int", int64(7)), newVMValue("Int", int64(11))}), map[uintptr]guestRef{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mapping, err := newMapValueWithCapacityBatch(module, "Map<Int, Int>", nil, 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := setIndexValue(module, mapping, newVMValue("Int", int64(17)), newVMValue("Int", int64(9))); err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []vmValue{slice, newVMValue("Any", slice), mapping, newVMValue("Any", mapping)} {
+		execution := &Execution{state: ExecutionPaused, nextDebugReference: 1, debugInspection: &debugInspection{
+			references: map[int]debugReference{1: {bindings: []debugLocal{{Name: "value", Type: value.Type.String(), Value: value}}}},
+			objects:    make(map[debugObjectIdentity]int),
+		}}
+		var reference int
+		for range 3 {
+			variables, err := execution.DebugVariables(1, 0, 0)
+			if err != nil || len(variables) != 1 || variables[0].VariablesReference == 0 {
+				t.Fatalf("collection %s = %+v, %v", value.Type, variables, err)
+			}
+			variable := variables[0]
+			if reference != 0 && reference != variable.VariablesReference {
+				t.Fatalf("repeated inspection changed reference: %d -> %d", reference, variable.VariablesReference)
+			}
+			reference = variable.VariablesReference
+			children, err := execution.DebugVariables(reference, 0, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if variable.IndexedVariables != 0 {
+				if variable.IndexedVariables != 2 || variable.NamedVariables != 0 || len(children) != 2 || children[0].Value != "7" || children[1].Value != "11" {
+					t.Fatalf("slice children = %+v, %+v", variable, children)
+				}
+			} else if variable.NamedVariables != 1 || len(children) != 1 || children[0].Name != "[17]" || children[0].Value != "9" {
+				t.Fatalf("map children = %+v, %+v", variable, children)
+			}
+		}
+	}
+}
 
 func TestExecutionSchemaProjectsUnwrappedResourceLimit(t *testing.T) {
 	projected, err := ProjectExecutionError(ResourceLimitError{

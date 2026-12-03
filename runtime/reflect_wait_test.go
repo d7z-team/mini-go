@@ -57,7 +57,7 @@ func TestReflectSelectWaitingOwnsSendValueUntilCancellation(t *testing.T) {
 	}
 	wrap := func(value vmValue) vmValue {
 		out := zeroReflectValueValue()
-		setRuntimeStructField(out.Data.(*vmStruct), "valid", newBoolValue(true))
+		setReflectValueFlag(out.Data.(*vmStruct), "valid", true)
 		setRuntimeStructField(out.Data.(*vmStruct), "data", newVMValue("Any", value))
 		return out
 	}

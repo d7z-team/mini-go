@@ -108,6 +108,38 @@ func runtimeValueCurrent(value Value) (Value, string, bool) {
 	panic("reflect intrinsic")
 }
 
+func runtimeValueReadBool(value Value, property uint) (bool, string, bool) {
+	panic("reflect intrinsic")
+}
+
+func runtimeValueReadInt(value Value, property uint) (int, string, bool) {
+	panic("reflect intrinsic")
+}
+
+func runtimeValueReadInt64(value Value, property uint) (int64, string, bool) {
+	panic("reflect intrinsic")
+}
+
+func runtimeValueReadUint64(value Value, property uint) (uint64, string, bool) {
+	panic("reflect intrinsic")
+}
+
+func runtimeValueReadFloat64(value Value, property uint) (float64, string, bool) {
+	panic("reflect intrinsic")
+}
+
+func runtimeValueReadComplex128(value Value, property uint) (complex128, string, bool) {
+	panic("reflect intrinsic")
+}
+
+func runtimeValueReadString(value Value, property uint) (string, string, bool) {
+	panic("reflect intrinsic")
+}
+
+func runtimeValueWrite(value Value, other any, property uint) (string, bool) {
+	panic("reflect intrinsic")
+}
+
 func runtimeValueEqual(left Value, right Value) (bool, string, bool) {
 	panic("reflect intrinsic")
 }

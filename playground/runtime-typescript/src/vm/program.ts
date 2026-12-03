@@ -48,6 +48,7 @@ import { OperatorCode, operatorCode, unaryOperatorCode, type UnaryOperatorCode }
 import { operationSet, supportedOperations, verifyAssembly } from "./assembly";
 import type { FrameReferences } from "./reference-plan";
 import { prepareFrameReferences } from "./reference-plan";
+import { operandSection, wordSection } from "./sections";
 
 export interface LoadOptions {
   supportedExtensions?: readonly string[];
@@ -125,6 +126,7 @@ export interface PreparedInstruction {
   changesReachability: boolean;
   /** Loader-proven private scalar operation with no allocation or fault exit. */
   privateScalar?: boolean;
+  scalarReleases?: boolean;
   compareBranch?: PreparedInstruction;
   stringAccess?: number;
   complexAccess?: { left: number; right: number; result: number };
@@ -143,6 +145,10 @@ export interface PreparedInstruction {
   operatorCode?: OperatorCode | UnaryOperatorCode;
   /** Source primitive for the allocation-free scalar lane path. */
   scalarPrimitive?: number;
+  /** Scalar positions use kind 3 for a physical offset in the shared bank. */
+  scalarInput0?: readonly [number, number];
+  scalarInput1?: readonly [number, number];
+  scalarOutput?: number;
   rebind?: boolean;
   negate?: boolean;
   ownerDepth?: number;
@@ -156,7 +162,7 @@ export interface PreparedInstruction {
   exportName?: string;
   structFields?: readonly string[];
   selectDefault?: boolean;
-  /** Valid only in the caller's source Program; old logical calls resolve current by identity. */
+  /** Prepared target owned by the caller's immutable Program/revision. */
   callTarget?: PreparedFunction;
   method?: string;
   importName?: string;
@@ -203,7 +209,7 @@ export interface PreparedFunction {
   readonly instructions: PreparedInstruction[];
   readonly blocks: readonly PreparedBlock[];
   readonly blockAtPC: readonly number[];
-  readonly privateRunEnd: readonly number[];
+  readonly privateCosts: Uint32Array;
   readonly labels: ReadonlyMap<string, number>;
   /** Wire-to-executable mapping after label-only instructions are stripped. */
   readonly wireToExecutablePC: readonly number[];
@@ -641,9 +647,9 @@ function prepareModule(
     const slotTypes = array(code.types, `${path}.code.types`).map((type, typeIndex) =>
       module.registry.runtime(parseTypeRef(type, `${path}.code.types[${typeIndex}]`)),
     );
-    const operandRecords = array(code.operands, `${path}.code.operands`).map(
-      (record, recordIndex) => prepareOperands(record, `${path}.code.operands[${recordIndex}]`),
-    );
+    const operandRecords = operandSection(code.operands, `${path}.code.operands`);
+    const instructionWords = wordSection(code.instructions, `${path}.code.instructions`);
+    const blockWords = wordSection(code.blocks, `${path}.code.blocks`);
     const descriptors = schemaObject(
       code.descriptors!,
       `${path}.code.descriptors`,
@@ -668,23 +674,14 @@ function prepareModule(
     const executableToWirePC: number[] = [];
     let executablePC = 0;
     let maxInputArity = 0;
-    for (const [pc, item] of array(code.instructions, `${path}.code.instructions`).entries()) {
+    for (let pc = 0; pc < instructionWords.length / 4; pc++) {
       const instructionPath = `${path}.code.instructions[${pc}]`;
-      if (!Array.isArray(item) || item.length !== 4)
-        fail(
-          "instruction must contain packed opcode/mode, descriptor, operands and cost",
-          instructionPath,
-        );
-      const opcodeAndMode = integer(item[0], `${instructionPath}[0]`);
-      validateU32(opcodeAndMode, `${instructionPath}[0]`);
+      const opcodeAndMode = instructionWords[pc * 4]!;
       const opcode = opcodeAndMode & 0xffff;
       const mode = opcodeAndMode >>> 16;
-      const descriptorIndex = integer(item[1], `${instructionPath}[1]`);
-      const operandIndex = integer(item[2], `${instructionPath}[2]`);
-      const logicalCost = integer(item[3], `${instructionPath}[3]`);
-      validateU32(descriptorIndex, `${instructionPath}[1]`);
-      validateU32(operandIndex, `${instructionPath}[2]`);
-      validateU32(logicalCost, `${instructionPath}[3]`);
+      const descriptorIndex = instructionWords[pc * 4 + 1]!;
+      const operandIndex = instructionWords[pc * 4 + 2]!;
+      const logicalCost = instructionWords[pc * 4 + 3]!;
       if (logicalCost === 0) fail("instruction cost must be positive", `${instructionPath}[3]`);
       let name: string | undefined = OPCODE_NAMES[opcode];
       if (!name || opcode === 0) fail("unknown opcode", `${instructionPath}[0]`);
@@ -790,20 +787,12 @@ function prepareModule(
     const blocks: PreparedBlock[] = [];
     const blockAtPC = new Array<number>(instructions.length);
     let expectedFirst = 0;
-    for (const [blockIndex, item] of array(code.blocks, `${path}.code.blocks`).entries()) {
+    for (let blockIndex = 0; blockIndex < blockWords.length / 4; blockIndex++) {
       const blockPath = `${path}.code.blocks[${blockIndex}]`;
-      const rawBlock = schemaObject(item, blockPath, WIRE_FIELDS.BasicBlock);
-      const first = integer(rawBlock.first, `${blockPath}.first`);
-      const count = integer(rawBlock.count, `${blockPath}.count`);
-      const fallthrough = integer(rawBlock.fallthrough, `${blockPath}.fallthrough`);
-      const logicalCost = integer(rawBlock.cost, `${blockPath}.cost`);
-      for (const [value, field] of [
-        [first, "first"],
-        [count, "count"],
-        [fallthrough, "fallthrough"],
-        [logicalCost, "cost"],
-      ] as const)
-        validateU32(value, `${blockPath}.${field}`);
+      const first = blockWords[blockIndex * 4]!;
+      const count = blockWords[blockIndex * 4 + 1]!;
+      const fallthrough = blockWords[blockIndex * 4 + 2]!;
+      const logicalCost = blockWords[blockIndex * 4 + 3]!;
       if (first !== expectedFirst || count === 0 || first + count > instructions.length)
         fail("basic blocks must be contiguous non-empty executable ranges", blockPath);
       let calculatedCost = 0;
@@ -818,10 +807,7 @@ function prepareModule(
         logicalCost,
         ...(fallthrough === MAX_U32 ? {} : { fallthrough }),
       };
-      if (
-        prepared.fallthrough !== undefined &&
-        prepared.fallthrough >= array(code.blocks, `${path}.code.blocks`).length
-      )
+      if (prepared.fallthrough !== undefined && prepared.fallthrough >= blockWords.length / 4)
         fail("basic block fallthrough is out of range", `${blockPath}.fallthrough`);
       blocks.push(Object.freeze(prepared));
       expectedFirst += count;
@@ -882,7 +868,7 @@ function prepareModule(
       instructions,
       blocks,
       blockAtPC,
-      privateRunEnd: new Array<number>(instructions.length).fill(0),
+      privateCosts: new Uint32Array(instructions.length),
       labels,
       wireToExecutablePC,
       executableToWirePC,
@@ -907,7 +893,6 @@ function sealPreparedProgram(modules: Map<string, PreparedModule>): void {
       Object.freeze(fn.executableToWirePC);
       Object.freeze(fn.blocks);
       Object.freeze(fn.blockAtPC);
-      Object.freeze(fn.privateRunEnd);
       for (const instruction of fn.instructions) {
         Object.freeze(instruction.operands.inputs);
         Object.freeze(instruction.operands.outputs);
@@ -1124,36 +1109,25 @@ function validateFunction(fn: PreparedFunction, modules: Map<string, PreparedMod
     prepareInstructionMetadata(fn, instruction);
   }
   validateSlotInitialization(fn);
-  for (const block of fn.blocks) {
-    const end = block.first + block.count;
-    for (let start = block.first; start < end; ) {
-      if (!fn.instructions[start]!.privateScalar) {
-        start++;
-        continue;
-      }
-      let runEnd = start + 1;
-      while (runEnd < end && fn.instructions[runEnd]!.privateScalar) runEnd++;
-      for (let pc = start; pc < runEnd; pc++) {
-        (fn.privateRunEnd as number[])[pc] = runEnd;
-        const compare = fn.instructions[pc]!;
-        const branch = fn.instructions[pc + 1];
-        if (
-          pc + 1 < runEnd &&
-          compare.opcode === Opcode.binary &&
-          compare.operatorCode! >= OperatorCode.Equal &&
-          compare.operatorCode! <= OperatorCode.GreaterEqual &&
-          compare.scalarPrimitive! >= PrimitiveKind.PrimitiveInt &&
-          compare.scalarPrimitive! <= PrimitiveKind.PrimitiveUintptr &&
-          branch?.opcode === Opcode.jump_if &&
-          branch.input0![0] === 0 &&
-          branch.input0![1] === compare.output0 &&
-          branch.operands.releaseBefore.length === 0 &&
-          branch.operands.release.includes(compare.output0!)
-        )
-          compare.compareBranch = branch;
-      }
-      start = runEnd;
-    }
+  for (let pc = 0; pc < fn.instructions.length; pc++) {
+    const compare = fn.instructions[pc]!;
+    if (!compare.privateScalar) continue;
+    fn.privateCosts[pc] = compare.logicalCost;
+    const branch = fn.instructions[pc + 1];
+    if (
+      compare.opcode === Opcode.binary &&
+      compare.operatorCode! >= OperatorCode.Equal &&
+      compare.operatorCode! <= OperatorCode.GreaterEqual &&
+      compare.scalarPrimitive! >= PrimitiveKind.PrimitiveInt &&
+      compare.scalarPrimitive! <= PrimitiveKind.PrimitiveUintptr &&
+      branch?.privateScalar &&
+      branch.opcode === Opcode.jump_if &&
+      branch.input0![0] === 0 &&
+      branch.input0![1] === compare.output0 &&
+      branch.operands.releaseBefore.length === 0 &&
+      branch.operands.release.includes(compare.output0!)
+    )
+      compare.compareBranch = branch;
   }
 }
 
@@ -1332,13 +1306,27 @@ function prepareInstructionMetadata(fn: PreparedFunction, instruction: PreparedI
     scalar !== PrimitiveKind.PrimitiveString &&
     scalar !== PrimitiveKind.PrimitiveComplex64 &&
     scalar !== PrimitiveKind.PrimitiveComplex128;
+  const scalarConversion =
+    instruction.name === "convert" &&
+    directPrimitive &&
+    resultPrimitive !== undefined &&
+    resultPrimitive !== PrimitiveKind.PrimitiveString &&
+    resultPrimitive !== PrimitiveKind.PrimitiveComplex64 &&
+    resultPrimitive !== PrimitiveKind.PrimitiveComplex128 &&
+    (scalar === PrimitiveKind.PrimitiveBool) ===
+      (resultPrimitive === PrimitiveKind.PrimitiveBool) &&
+    !(
+      scalar! >= PrimitiveKind.PrimitiveFloat32 && resultPrimitive < PrimitiveKind.PrimitiveFloat32
+    );
   if (
     directPrimitive &&
     instruction.operatorCode !== OperatorCode.Complex &&
-    (["unary", "binary", "jump_if"].includes(instruction.name) ||
+    (scalarConversion ||
+      ["unary", "binary", "jump_if"].includes(instruction.name) ||
       (instruction.name === "load_local" && !fn.cellLocals.has(instruction.local!)) ||
       (instruction.name === "store_local" &&
         !fn.cellLocals.has(instruction.local!) &&
+        primitiveKind(fn.localTypes[instruction.local!]!) === scalar &&
         !instruction.rebind))
   )
     instruction.scalarPrimitive = scalar;
@@ -1372,9 +1360,37 @@ function prepareInstructionMetadata(fn: PreparedFunction, instruction: PreparedI
     (instruction.name === "jump" ||
       (instruction.scalarPrimitive !== undefined &&
         !riskyOperator &&
-        ["zero", "unary", "binary", "load_local", "store_local", "jump_if"].includes(
+        ["zero", "unary", "binary", "convert", "load_local", "store_local", "jump_if"].includes(
           instruction.name,
         )));
+  instruction.scalarReleases = [
+    ...instruction.operands.releaseBefore,
+    ...instruction.operands.release,
+  ].every((slot) => {
+    const primitive = primitiveKind(fn.slotTypes[slot]!);
+    return (
+      primitive !== undefined &&
+      primitive >= PrimitiveKind.PrimitiveBool &&
+      primitive <= PrimitiveKind.PrimitiveFloat64 &&
+      primitive !== PrimitiveKind.PrimitiveString
+    );
+  });
+  if (instruction.scalarPrimitive !== undefined) {
+    const position = (input: readonly [number, number]): readonly [number, number] => {
+      if (input[0] === 1) return input;
+      return Object.freeze([3, input[0] === 2 ? input[1] : fn.localTypes.length + input[1]]);
+    };
+    if (instruction.input0) instruction.scalarInput0 = position(instruction.input0);
+    if (instruction.input1) instruction.scalarInput1 = position(instruction.input1);
+    if (instruction.output0 !== undefined) {
+      const output = instruction.output0;
+      instruction.scalarOutput =
+        0x40000000 |
+        ((output & LOCAL_OUTPUT) !== 0 ? output & ~LOCAL_OUTPUT : fn.localTypes.length + output);
+    }
+    if (instruction.privateScalar)
+      instruction.effects = (instruction.effects ?? 0) & ~Effect.Allocate;
+  }
 }
 
 function validateOperands(
@@ -2848,26 +2864,6 @@ function nonNegative(value: number, path: string): void {
 function nonNegativeCounts(descriptor: Record<string, unknown>, path: string): void {
   nonNegative(descriptorInteger(descriptor, "arg_count", path), path);
   nonNegative(descriptorInteger(descriptor, "result_count", path, true), path);
-}
-
-function prepareOperands(value: JsonValue, path: string): PreparedOperands {
-  const raw = schemaObject(value, path, WIRE_FIELDS.RegisterFlow);
-  return {
-    inputs: array(raw.inputs, `${path}.inputs`).map((input, index) => {
-      const inputPath = `${path}.inputs[${index}]`;
-      if (!Array.isArray(input) || input.length !== 2) fail("invalid operand", inputPath);
-      return [integer(input[0], `${inputPath}[0]`), integer(input[1], `${inputPath}[1]`)] as const;
-    }),
-    outputs: array(raw.outputs, `${path}.outputs`).map((item, index) =>
-      integer(item, `${path}.outputs[${index}]`),
-    ),
-    release: array(raw.release, `${path}.release`).map((item, index) =>
-      integer(item, `${path}.release[${index}]`),
-    ),
-    releaseBefore: array(raw.release_before, `${path}.release_before`).map((item, index) =>
-      integer(item, `${path}.release_before[${index}]`),
-    ),
-  };
 }
 
 function plainObject(

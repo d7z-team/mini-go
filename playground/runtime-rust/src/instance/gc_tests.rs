@@ -142,8 +142,7 @@ fn nursery_pressure_prefers_minor_recovery_for_young_churn() {
     // old from first publication; their descriptors remain rooted by globals.
     for index in 0..512 {
         let handle = vm.allocate(Value::string(vec![b'x'; 20_000])).unwrap();
-        vm.globals
-            .insert(("gc-test".into(), index.to_string()), handle);
+        Arc::make_mut(&mut vm.globals).insert(("gc-test".into(), index.to_string()), handle);
         vm.running.transient_roots.clear();
     }
     vm.collect_rooted().unwrap();

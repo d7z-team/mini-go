@@ -18,6 +18,24 @@ type managedPointerLocation struct {
 	typ    vmType
 }
 
+// Slot addresses are layout positions. Resolving their path does not require
+// constructing pointer identities or decoding aggregate ancestors.
+func (f *frame) managedSlotAddress(root *slot, address ir.AddressPayload) (vmValue, error) {
+	location, err := f.resolveSlotLocation(root, address, false)
+	if err != nil {
+		return vmValue{}, err
+	}
+	module := f.module
+	output := f.slotOperands.Outputs[f.slotOutput]
+	var typ vmType
+	if output&ir.LocalOutput != 0 {
+		typ = f.function.LocalTypes[output&^ir.LocalOutput]
+	} else {
+		typ = f.tempTypes[output]
+	}
+	return vmValue{Type: typ, ref: location.ref, offset: location.offset, heap: module.vm.heap, owner: module.vm, module: module, layouts: module.vm.valueLayouts}, nil
+}
+
 func (module *moduleInstance) newManagedPointer(pointer *vmPointer) (vmValue, error) {
 	location, err := module.resolveManagedPointer(pointer)
 	if err != nil {
@@ -185,12 +203,20 @@ func (module *moduleInstance) resolveManagedPointer(pointer *vmPointer) (managed
 }
 
 func materializeManagedPointer(value vmValue) (*vmPointer, bool) {
-	if value.Type.ShapeKind() != types.Pointer || value.heap == nil || !value.ref.valid() || value.owner == nil {
+	pointer, ok := managedPointerView(value)
+	if !ok {
 		return nil, false
+	}
+	return &pointer, true
+}
+
+func managedPointerView(value vmValue) (vmPointer, bool) {
+	if value.Type.ShapeKind() != types.Pointer || value.heap == nil || !value.ref.valid() || value.owner == nil {
+		return vmPointer{}, false
 	}
 	typ, ok := value.Type.PointerElem()
 	if !ok {
-		return nil, false
+		return vmPointer{}, false
 	}
 	module := value.module
 	if module == nil {
@@ -201,5 +227,5 @@ func materializeManagedPointer(value vmValue) (*vmPointer, bool) {
 	} else if resolved, ok := value.layouts.resolvedType(typ); ok {
 		typ = resolved
 	}
-	return &vmPointer{Type: typ, module: module, owner: value.owner, storage: value.ref, offset: value.offset}, true
+	return vmPointer{Type: typ, module: module, owner: value.owner, storage: value.ref, offset: value.offset}, true
 }

@@ -1206,7 +1206,7 @@ impl Execution {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::instance::test_helpers::{complete_blocks, micro_code};
+    use crate::instance::test_helpers::{micro_code, prepare_code};
     use serde_json::json;
     use std::{
         collections::HashSet,
@@ -1369,7 +1369,7 @@ mod tests {
         artifact["format"] = contract["spec"]["format"].clone();
         artifact["version"] = contract["spec"]["version"].clone();
         artifact["opcode_set"] = contract["spec"]["opcode_set"].clone();
-        complete_blocks(&mut artifact, &contract);
+        prepare_code(&mut artifact, &contract);
         let artifact: crate::contract_generated::Artifact =
             serde_json::from_value(artifact).unwrap();
         let mut image: crate::contract_generated::ExecutionImage = serde_json::from_value(json!({

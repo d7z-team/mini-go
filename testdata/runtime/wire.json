@@ -293,7 +293,7 @@
     },
     "canonical": "",
     "hash": "",
-    "error": "json: duplicate field \"primitive\" at $"
+    "error": "json: duplicate field \"primitive\""
   },
   {
     "name": "null_scalar",
@@ -304,7 +304,7 @@
     },
     "canonical": "",
     "hash": "",
-    "error": "json: null is not valid for types.PrimitiveKind at $.primitive"
+    "error": "json: null is not valid for field \"primitive\""
   },
   {
     "name": "duplicate_nested_field",
@@ -319,7 +319,7 @@
     },
     "canonical": "",
     "hash": "",
-    "error": "json: duplicate field \"named\" at $"
+    "error": "json: duplicate field \"named\""
   },
   {
     "name": "wrong_field_case",
@@ -330,7 +330,7 @@
     },
     "canonical": "",
     "hash": "",
-    "error": "json: unknown field \"KIND\" at $"
+    "error": "json: unknown field \"KIND\""
   },
   {
     "name": "unicode_wrong_field_case",
@@ -341,7 +341,7 @@
     },
     "canonical": "",
     "hash": "",
-    "error": "json: unknown field \"Kind\" at $"
+    "error": "json: unknown field \"Kind\""
   },
   {
     "name": "null_object",
@@ -364,7 +364,7 @@
     },
     "canonical": "",
     "hash": "",
-    "error": "json: duplicate field \"packages\" at $"
+    "error": "json: duplicate field \"packages\""
   },
   {
     "name": "nullable_map",
@@ -419,7 +419,7 @@
     },
     "canonical": "",
     "hash": "",
-    "error": "json: unknown field \"unknown\" at $"
+    "error": "json: unknown field \"unknown\""
   },
   {
     "name": "invalid_numeric_type",
@@ -429,6 +429,6 @@
     },
     "canonical": "",
     "hash": "",
-    "error": "json: invalid value for types.PrimitiveKind at $.primitive"
+    "error": "json: cannot unmarshal bool into Go value of type types.PrimitiveKind"
   }
 ]

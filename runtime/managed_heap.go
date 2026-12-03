@@ -436,7 +436,7 @@ func (heap *managedHeap) admitGuestBytes(logical uint64, batches ...*managedAllo
 	if heap.maxGuestBytes != 0 && logical > heap.maxGuestBytes-min(heap.maxGuestBytes, used) && len(batches) != 0 {
 		batch := batches[0]
 		if batch != nil && batch.heap == heap && !batch.finished {
-			available := batch.credit - batch.committed - batch.reserved
+			available := batch.credit - batch.committed - batch.reserved - batch.controlCommitted
 			needed := logical - (heap.maxGuestBytes - min(heap.maxGuestBytes, used))
 			released := min(available, needed)
 			batch.credit -= released
@@ -654,6 +654,17 @@ func (heap *managedHeap) read(ref guestRef, offset uint32, dst []byte) error {
 	return nil
 }
 
+func (heap *managedHeap) borrowReadOnly(ref guestRef) ([]byte, error) {
+	stripe := &heap.stripes[ref.slot%managedStripeCount]
+	stripe.Lock()
+	defer stripe.Unlock()
+	entry, err := heap.resolveObject(ref)
+	if err != nil {
+		return nil, err
+	}
+	return heap.pageDirectory.Load().pages[entry.page].data[entry.offset : entry.offset+entry.size], nil
+}
+
 // readString copies directly from a validated page span. The returned string
 // owns its bytes after the stripe is released, including across relocation.
 func (heap *managedHeap) readString(ref guestRef, offset, length uint64) (string, error) {
@@ -844,7 +855,16 @@ func (heap *managedHeap) stats() managedHeapStats {
 // flight, and it is released explicitly by its owner.
 type managedControlReservation struct {
 	heap  *managedHeap
+	batch *managedAllocationBatch
 	bytes uint64
+}
+
+func (batch *managedAllocationBatch) reserveFrame(logical uint64) (managedControlReservation, bool) {
+	if batch == nil || batch.finished || logical > batch.credit-batch.reserved-batch.committed-batch.controlCommitted {
+		return managedControlReservation{}, false
+	}
+	batch.reserved += logical
+	return managedControlReservation{batch: batch, bytes: logical}, true
 }
 
 func (heap *managedHeap) reserveControl(logical uint64, batches ...*managedAllocationBatch) (managedControlReservation, error) {
@@ -867,6 +887,14 @@ func (heap *managedHeap) reserveControl(logical uint64, batches ...*managedAlloc
 }
 
 func (reservation *managedControlReservation) commit() {
+	if batch := reservation.batch; batch != nil {
+		batch.reserved -= reservation.bytes
+		batch.controlCommitted += reservation.bytes
+		batch.totalAllocatedBytes += reservation.bytes
+		batch.allocations++
+		reservation.batch = nil
+		return
+	}
 	if reservation.heap == nil {
 		return
 	}
@@ -885,6 +913,11 @@ func (reservation *managedControlReservation) commit() {
 }
 
 func (reservation *managedControlReservation) abort() {
+	if batch := reservation.batch; batch != nil {
+		batch.reserved -= reservation.bytes
+		reservation.batch = nil
+		return
+	}
 	if reservation.heap == nil {
 		return
 	}

@@ -24,6 +24,7 @@ const (
 )
 
 type moduleState struct {
+	ready     atomic.Bool
 	globals   map[string]*slot
 	initState moduleInitState
 	initErr   error
@@ -44,6 +45,7 @@ func (s *moduleState) finishInitialization(err error) {
 		s.initErr = err
 	} else {
 		s.initState = moduleReady
+		s.ready.Store(true)
 	}
 	s.initTask = nil
 }
@@ -77,6 +79,7 @@ type moduleInstance struct {
 	declaredMethodSetCache       metadataCache[string, methodSetResolution]
 	valueMethodSetCache          metadataCache[string, methodSetResolution]
 	methodFunctionCache          metadataCache[string, methodFunctionResolution]
+	interfaceCalls               []atomic.Pointer[interfaceCallCache]
 	interfaceImplementationCache metadataCache[string, boolResolution]
 	typeInfoCache                metadataCache[types.TypeID, TypeInfo]
 }
@@ -232,12 +235,14 @@ func (m *moduleInstance) clone() *moduleInstance {
 		constantData[i].result.Store(m.constantData[i].result.Load())
 	}
 	cloned := &moduleInstance{
-		executable:   m.executable,
-		registry:     m.registry,
-		state:        &moduleState{globals: make(map[string]*slot, len(m.state.globals)), initState: m.state.initState, initErr: m.state.initErr},
-		constantData: constantData,
-		globalCells:  make([]*slot, len(m.globalCells)),
+		interfaceCalls: make([]atomic.Pointer[interfaceCallCache], m.executable.InterfaceCallSites),
+		executable:     m.executable,
+		registry:       m.registry,
+		state:          &moduleState{globals: make(map[string]*slot, len(m.state.globals)), initState: m.state.initState, initErr: m.state.initErr},
+		constantData:   constantData,
+		globalCells:    make([]*slot, len(m.globalCells)),
 	}
+	cloned.state.ready.Store(m.state.initState == moduleReady)
 	if m.state.initState == moduleInitializing {
 		cloned.state.beginInitialization()
 	}
@@ -258,11 +263,12 @@ func (m *moduleInstance) clone() *moduleInstance {
 
 func newModuleInstance(executable *executable) *moduleInstance {
 	instance := &moduleInstance{
-		executable:   executable,
-		state:        &moduleState{globals: make(map[string]*slot, len(executable.Artifact.Globals))},
-		constantData: make([]cachedConstant, len(executable.Artifact.Constants)),
-		globalCells:  make([]*slot, len(executable.Artifact.Globals)),
-		framePools:   make(map[string][]*frame),
+		interfaceCalls: make([]atomic.Pointer[interfaceCallCache], executable.InterfaceCallSites),
+		executable:     executable,
+		state:          &moduleState{globals: make(map[string]*slot, len(executable.Artifact.Globals))},
+		constantData:   make([]cachedConstant, len(executable.Artifact.Constants)),
+		globalCells:    make([]*slot, len(executable.Artifact.Globals)),
+		framePools:     make(map[string][]*frame),
 	}
 	globals := make(map[string]*slot, len(executable.Artifact.Globals))
 	for i, global := range executable.Artifact.Globals {
@@ -285,6 +291,7 @@ func bindModuleState(executable *executable, previous *moduleInstance) (*moduleI
 		initState: previous.state.initState,
 		initErr:   previous.state.initErr,
 	}
+	bound.state.ready.Store(previous.state.initState == moduleReady)
 	for index, global := range executable.Artifact.Globals {
 		newType := bound.runtimeType(global.Type)
 		cell := previous.state.globals[global.ID]

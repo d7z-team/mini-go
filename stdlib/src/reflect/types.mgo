@@ -315,25 +315,19 @@ type SelectCase struct {
 // Using == on two Values does not compare the underlying values
 // they represent.
 type Value struct {
-	valid bool
+	flags uint
 	valueType Type
 	data any
 	target any
-	addressable bool
-	settable bool
-	interfaceable bool
-	embeddedReadOnly bool
-	zero bool
-	nilValue bool
-	length int
-	capacity int
-	boolValue bool
-	intValue int64
-	uintValue uint64
-	floatValue float64
-	complexValue complex128
-	stringValue string
 }
+
+const (
+	flagValid uint = 1
+	flagAddressable uint = 2
+	flagSettable uint = 4
+	flagInterfaceable uint = 8
+	flagEmbeddedReadOnly uint = 16
+)
 
 // A MapIter is an iterator for ranging over a map.
 // See [Value.MapRange].

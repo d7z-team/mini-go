@@ -12,10 +12,7 @@ import (
 // all right-hand sides against the incoming state first.
 func propagateLocalValues(body []hir.Statement, table *types.TypeTable) []hir.Statement {
 	cfg := buildControlFlow(body)
-	protected := make(map[string]struct{})
-	for _, statement := range body {
-		collectStatementProtectedLocals(statement, protected)
-	}
+	protected := cfg.protected
 	// Facts are immutable scalar expressions. States share their payloads so
 	// a CFG edge copies references rather than complete HIR expression trees.
 	in := make([]map[string]*hir.Expression, len(body))

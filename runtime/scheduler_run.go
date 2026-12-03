@@ -49,14 +49,6 @@ func (vm *vm) pausedEvent() debugEvent {
 	return debugEvent{}
 }
 
-func (machine *executionMachine) module(modulePath string) (*moduleInstance, error) {
-	module, ok := machine.vm.moduleRegistry().module(strings.TrimSpace(modulePath))
-	if !ok {
-		return nil, fmt.Errorf("module %q is not loaded", modulePath)
-	}
-	return module, nil
-}
-
 func (machine *executionMachine) directCallTarget(frame *frame, inst *preparedInstruction) (*moduleInstance, loadedFunction, error) {
 	modulePath := inst.callModule
 	if modulePath == "" {
@@ -118,6 +110,7 @@ func (machine *executionMachine) initializeModule(task *executionTask, caller *e
 	}
 	if _, ok := module.executable.Functions[moduleInitFunctionID]; !ok {
 		module.state.initState = moduleReady
+		module.state.ready.Store(true)
 		if ready == nil {
 			return nil
 		}
@@ -180,7 +173,12 @@ func (vm *vm) newPreparedExecutionFrame(module *moduleInstance, fn loadedFunctio
 func (vm *vm) newPreparedExecutionFrameFromOperands(module *moduleInstance, fn loadedFunction, caller *frame, operands []ir.Operand, captureSlots []*slot, contextID int64, expectedResults int, batches ...*managedAllocationBatch) (*executionFrame, error) {
 	source := &frameArgumentSource{caller: caller, operands: operands}
 	if caller.slotPC >= 0 && caller.slotPC < len(caller.function.Instructions) {
-		source.transfers = caller.function.Instructions[caller.slotPC].arguments
+		instruction := &caller.function.Instructions[caller.slotPC]
+		source.transfers = instruction.arguments
+		source.validated = (instruction.op == preparedCallDirect || instruction.op == preparedTailCallDirect) && instruction.callFunctionIndex >= 0
+		if len(source.transfers) > len(operands) {
+			source.transfers = source.transfers[len(source.transfers)-len(operands):]
+		}
 	}
 	return vm.newPreparedExecutionFrameWithSource(module, fn, nil, source, captureSlots, contextID, expectedResults, 0, batches...)
 }
@@ -190,14 +188,22 @@ func (vm *vm) newPreparedExecutionFrameWithSource(module *moduleInstance, fn loa
 	if source != nil {
 		argumentCount = len(source.operands)
 	}
-	if argumentCount != len(fn.Decl.Signature.Params) {
+	if (source == nil || !source.validated) && argumentCount != len(fn.Decl.Signature.Params) {
 		return nil, fmt.Errorf("function %s argument count mismatch: got %d, want %d", fn.Decl.ID, argumentCount, len(fn.Decl.Signature.Params))
 	}
-	if expectedResults >= 0 && expectedResults != len(fn.Decl.Signature.Results) {
+	if (source == nil || !source.validated) && expectedResults >= 0 && expectedResults != len(fn.Decl.Signature.Results) {
 		return nil, fmt.Errorf("function %s result count mismatch: got %d, want %d", fn.Decl.ID, expectedResults, len(fn.Decl.Signature.Results))
 	}
 	allocationBytes := additionalStorage + preparedFrameLogicalBytes(module, fn, len(captureSlots))
-	reservation, err := vm.reserveControlBytes(allocationBytes, batches...)
+	var reservation managedControlReservation
+	var reserved bool
+	if source != nil && len(batches) != 0 {
+		reservation, reserved = batches[0].reserveFrame(uint64(allocationBytes))
+	}
+	var err error
+	if !reserved {
+		reservation, err = vm.reserveControlBytes(allocationBytes, batches...)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -211,11 +217,12 @@ func (vm *vm) newPreparedExecutionFrameWithSource(module *moduleInstance, fn loa
 		reservation.abort()
 		return nil, err
 	}
+	callFrame.controlBatch = reservation.batch
 	reservation.commit()
 	callFrame.admittedBytes = allocationBytes
 	callFrame.allocationAdmitted = true
 	var pinnedRevision *instanceRevision
-	if module.revision.retain() {
+	if (source == nil || source.caller.revision != module.revision) && module.revision.retain() {
 		pinnedRevision = module.revision
 	}
 	callFrame.execution = executionFrame{
@@ -278,6 +285,7 @@ func (vm *vm) prepareRootInitialization() (int64, bool, error) {
 	}
 	if _, ok := root.executable.Functions[moduleInitFunctionID]; !ok {
 		root.state.initState = moduleReady
+		root.state.ready.Store(true)
 		return 0, false, nil
 	}
 	scopeID := vm.beginRun()
@@ -362,6 +370,7 @@ func (machine *executionMachine) run(instructionBudget int) (outcome runOutcome)
 }
 
 func (machine *executionMachine) runTask(task *executionTask, slice *taskSlice) (yield taskYield, values []vmValue, err error) {
+	var reads privateReadLease
 	defer task.releaseStepGrant()
 	defer func() { task.preparingSelection = nil }()
 	if task.blocked != nil {
@@ -379,7 +388,7 @@ func (machine *executionMachine) runTask(task *executionTask, slice *taskSlice) 
 			callFrame := current.frame
 			pc := callFrame.pc
 			deferAllocationLease = (task.execution == nil || task.execution.profileEvery == 0) &&
-				pc < len(callFrame.function.PrivateRunEnd) && callFrame.function.PrivateRunEnd[pc] != 0
+				pc < len(callFrame.function.Instructions) && callFrame.function.Instructions[pc].private
 		}
 	}
 	// The serial owner path does not go through taskBatch.launch, so it must
@@ -404,7 +413,7 @@ func (machine *executionMachine) runTask(task *executionTask, slice *taskSlice) 
 		// able to consume the remaining budget, and the owner reservation path
 		// is exact for these small heaps.
 		if credit >= managedBatchCredit {
-			batch, _ = heap.acquireBatch(credit, managedBatchHandles)
+			batch, _ = heap.acquireBatch(credit, 0)
 		}
 		// A lease is an optional fast path. Tiny heaps may be unable to admit
 		// the nursery pair even though the owner allocator can still produce the
@@ -421,6 +430,7 @@ func (machine *executionMachine) runTask(task *executionTask, slice *taskSlice) 
 				task.retainedFrames(func(_ int, frame *executionFrame) bool {
 					if frame != nil {
 						frame.frame.allocationBatch = nil
+						frame.frame.controlBatch = nil
 					}
 					return true
 				})
@@ -449,9 +459,16 @@ func (machine *executionMachine) runTask(task *executionTask, slice *taskSlice) 
 		}
 		current := task.frames[len(task.frames)-1]
 		if current != nil && current.frame != nil {
+			current.frame.task = task
 			current.frame.allocationBatch = task.allocationBatch
 		}
 		if current.completionActive {
+			if current.completion.forwarded && len(task.frames) > 1 {
+				task.frames[len(task.frames)-1] = nil
+				task.frames = task.frames[:len(task.frames)-1]
+				current.frame.recycle()
+				continue
+			}
 			machine.controlMu.Lock()
 			values, done, err := machine.advanceCompletion(task)
 			machine.controlMu.Unlock()
@@ -509,83 +526,30 @@ func (machine *executionMachine) runTask(task *executionTask, slice *taskSlice) 
 		}
 		if !retrying && task.chargedInstructionSteps == 0 && !debugging &&
 			(task.execution == nil || task.execution.profileEvery == 0) &&
-			pc < len(callFrame.function.PrivateRunEnd) && callFrame.function.PrivateRunEnd[pc] != 0 {
-			runEnd := int(callFrame.function.PrivateRunEnd[pc])
-			chargeInOwner := false
-			for callFrame.pc < runEnd {
-				fastPC := callFrame.pc
-				fastInstruction := &callFrame.function.Instructions[fastPC]
-				if !fastInstruction.private {
-					chargeInOwner = true
-					break
-				}
-				cost := fastInstruction.logicalCost
-				if cost == 0 {
-					cost = 1
-				}
-				var branch *preparedInstruction
-				if fastInstruction.compareBranch {
-					next := &callFrame.function.Instructions[fastPC+1]
-					combined := cost + next.logicalCost
-					if combined >= cost && int64(combined) <= task.stepsLeft &&
-						combined <= uint32(taskInstructionQuantum-task.quantumSteps) &&
-						(slice.limit == 0 || int(combined) <= slice.limit-slice.attempted) {
-						branch = next
-						cost = combined
-					}
-				}
-				if cost > uint32(taskInstructionQuantum-task.quantumSteps) {
-					chargeInOwner = true
-					break
-				}
-				if slice.limit > 0 && int(cost) > slice.limit-slice.attempted {
-					chargeInOwner = true
-					break
-				}
-				for task.chargedInstructionSteps < cost {
-					if err := task.consumeStep(machine.vm.maxSteps); err != nil {
-						if errors.Is(err, errStepBudgetReserved) {
-							return taskYield{kind: taskYieldBudget}, nil, nil
-						}
-						return taskYield{}, nil, Error{
-							Generation:         callFrame.revisionGeneration(),
-							ProgramHash:        callFrame.revisionHash(),
-							ModulePath:         callFrame.module.modulePath(),
-							FunctionID:         functionID,
-							PC:                 fastPC,
-							Op:                 fastInstruction.opcodeText(),
-							ExecutionContextID: callFrame.executionContextID,
-							Loc:                runtimeLocation(callFrame, functionID, fastPC),
-							Err:                err,
-						}
-					}
-					task.chargedInstructionSteps++
-					slice.attempted++
-					slice.executed++
-					task.quantumSteps++
-				}
-				task.chargedInstructionSteps = 0
-				callFrame.beginMicroInstruction(fastPC, fastInstruction)
-				callFrame.pc++
-				callFrame.fusedBranch = branch
-				yield, err := machine.runDataInstruction(task, current, fastPC, fastInstruction)
-				if err != nil {
-					return taskYield{}, nil, err
-				}
-				if yield.kind != "" {
-					return yield, nil, nil
-				}
-				// A branch terminates the current straight-line run even when its
-				// target happens to remain inside the same numeric PC interval.
-				if current.completionActive || callFrame.pc != fastPC+1 || fastInstruction.op == preparedJump ||
-					fastInstruction.op == preparedJumpIf {
-					break
-				}
+			pc < len(callFrame.function.Operations) && callFrame.function.Operations[pc].kind != regionBoundary {
+			allowance := uint32(max(0, min(int64(taskInstructionQuantum-task.quantumSteps), task.stepsLeft)))
+			if slice.limit > 0 {
+				allowance = min(allowance, uint32(max(0, slice.limit-slice.attempted)))
 			}
-			if !chargeInOwner || callFrame.pc != pc {
-				continue
+			if allowance != 0 {
+				charged, failurePC, failure := callFrame.executeRegion(allowance, &reads)
+				task.stepsLeft -= int64(charged)
+				task.quantumSteps += int(charged)
+				slice.attempted += int(charged)
+				slice.executed += int(charged)
+				if failure != nil {
+					reads = privateReadLease{}
+					yield, err := machine.dataInstructionFailure(task, current, failurePC, &callFrame.function.Instructions[failurePC], failure)
+					if err != nil || yield.kind != "" {
+						return yield, nil, err
+					}
+				}
+				if charged != 0 {
+					continue
+				}
 			}
 		}
+		reads = privateReadLease{}
 		if deferAllocationLease && !inst.private {
 			return taskYield{kind: taskYieldCooperate}, nil, nil
 		}

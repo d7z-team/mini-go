@@ -104,7 +104,7 @@ func (batch *taskBatch) launch() {
 				canLease := heap.maxGuestBytes == 0 || used <= heap.maxGuestBytes && heap.maxGuestBytes-used >= managedBatchCredit
 				heap.mu.Unlock()
 				if canLease {
-					allocationBatch, _ = heap.acquireBatch(managedBatchCredit, managedBatchHandles)
+					allocationBatch, _ = heap.acquireBatch(managedBatchCredit, 0)
 				}
 				// A batch is an optional fast path. Its admission failure is not
 				// itself a guest allocation failure: scalar instructions can still
@@ -130,6 +130,7 @@ func (batch *taskBatch) launch() {
 			run.task.retainedFrames(func(_ int, frame *executionFrame) bool {
 				if frame != nil {
 					frame.frame.allocationBatch = nil
+					frame.frame.controlBatch = nil
 				}
 				return true
 			})
@@ -192,9 +193,20 @@ func (machine *executionMachine) mergeTaskBatch(batch *taskBatch) runOutcome {
 func (machine *executionMachine) runControlInstruction(task *executionTask, current *executionFrame, pc int, inst *preparedInstruction) (taskYield, bool, error) {
 	task.executingFrame = current.frame
 	defer func() { task.executingFrame = nil }()
-	machine.controlMu.Lock()
-	defer machine.controlMu.Unlock()
+	private := inst.op == preparedReturn || inst.op == preparedCallInterface || inst.op == preparedCallValue
+	if inst.op == preparedCallDirect || inst.op == preparedTailCallDirect {
+		target, _, err := machine.directCallTarget(current.frame, inst)
+		private = err == nil && (target.state == current.frame.module.state || target.state.ready.Load())
+	}
+	if !private {
+		machine.controlMu.Lock()
+		defer machine.controlMu.Unlock()
+	}
 	yield, handled, err := machine.executeControl(task, current, pc, inst)
+	if private && err != nil {
+		machine.controlMu.Lock()
+		defer machine.controlMu.Unlock()
+	}
 	if err != nil {
 		if errors.Is(err, errManagedCollection) {
 			yield, retryErr := machine.retryManagedCollection(task, current.frame, pc, inst)
@@ -290,12 +302,7 @@ func (machine *executionMachine) runDataInstruction(task *executionTask, current
 			task.frames = append(task.frames, callee)
 			return taskYield{}, nil
 		}
-		var guestFault *guestPanic
-		if errors.As(err, &guestFault) {
-			machine.startPanic(task, current, pc, guestFault.value)
-			return taskYield{}, nil
-		}
-		return taskYield{}, machine.vm.runtimeInstructionError(callFrame, functionID, pc, inst, err)
+		return machine.dataInstructionFailure(task, current, pc, inst, err)
 	}
 	if task.allocationBatch != nil && task.allocationBatch.failure != nil {
 		err := task.allocationBatch.failure
@@ -305,6 +312,10 @@ func (machine *executionMachine) runDataInstruction(task *executionTask, current
 		}
 		return taskYield{}, machine.vm.runtimeInstructionError(callFrame, functionID, pc, inst, err)
 	}
+	if inst.effects&ir.EffectAllocate == 0 {
+		task.allocationRetries = 0
+		return taskYield{}, nil
+	}
 	if err := machine.vm.takeAllocationFailure(); err != nil {
 		if errors.Is(err, errManagedCollection) {
 			return machine.retryManagedCollection(task, callFrame, pc, inst)
@@ -313,6 +324,18 @@ func (machine *executionMachine) runDataInstruction(task *executionTask, current
 	}
 	task.allocationRetries = 0
 	return taskYield{}, nil
+}
+
+func (machine *executionMachine) dataInstructionFailure(task *executionTask, current *executionFrame, pc int, inst *preparedInstruction, err error) (taskYield, error) {
+	var guestFault *guestPanic
+	if errors.As(err, &guestFault) {
+		// Private blocks publish their active frame only at an allocating exit.
+		task.executingFrame = current.frame
+		defer func() { task.executingFrame = nil }()
+		machine.startPanic(task, current, pc, guestFault.value)
+		return taskYield{}, nil
+	}
+	return taskYield{}, machine.vm.runtimeInstructionError(current.frame, current.frame.function.Decl.ID, pc, inst, err)
 }
 
 // retryManagedCollection returns control to the owner so it can flush the

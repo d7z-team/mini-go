@@ -87,7 +87,7 @@ func reflectValueFieldByIndex(ctx intrinsicContext, args []vmValue) ([]vmValue, 
 		if err != nil {
 			return reflectValueError(err.Error()), nil
 		}
-		setRuntimeStructField(out.payload().(*vmStruct), "embeddedReadOnly", newBoolValue(embeddedReadOnly))
+		setReflectValueFlag(out.payload().(*vmStruct), "embeddedReadOnly", embeddedReadOnly)
 		return []vmValue{out, newVMValue("String", ""), newVMValue("Bool", true)}, nil
 	}
 	fieldPtr, interfaceable, embeddedReadOnly, err := reflectFieldPointerByIndex(reflectRelationModule(ctx), target, index, nil, reflectBoolField(value.get("interfaceable")) || reflectBoolField(value.get("embeddedReadOnly")))
@@ -102,7 +102,7 @@ func reflectValueFieldByIndex(ctx intrinsicContext, args []vmValue) ([]vmValue, 
 	if err != nil {
 		return reflectValueError(err.Error()), nil
 	}
-	setRuntimeStructField(out.payload().(*vmStruct), "embeddedReadOnly", newBoolValue(embeddedReadOnly))
+	setReflectValueFlag(out.payload().(*vmStruct), "embeddedReadOnly", embeddedReadOnly)
 	return []vmValue{out, newVMValue("String", ""), newVMValue("Bool", true)}, nil
 }
 

@@ -328,7 +328,7 @@ func clonePackageData(data PackageData) PackageData {
 		out.Requirements[index] = requirement
 		out.Requirements[index].Exports = append([]string(nil), requirement.Exports...)
 	}
-	out.AssemblyBodies = append([]byte(nil), data.AssemblyBodies...)
+	out.InlineBodies = append([]byte(nil), data.InlineBodies...)
 	out.AssemblyExports = append([]AssemblyExport(nil), data.AssemblyExports...)
 	for i, e := range out.AssemblyExports {
 		out.AssemblyExports[i].RequiredOps = append([]string(nil), e.RequiredOps...)
@@ -380,7 +380,7 @@ func estimateArtifactBytes(artifact ir.Artifact) int64 {
 }
 
 func estimatePackageDataBytes(data PackageData) int64 {
-	size := cacheEntryBytes(data.ModulePath, int64(len(data.AssemblyBodies)), int64(len(data.Format)+len(data.Package)+len(data.ArtifactHash)+len(data.ExportHash)))
+	size := cacheEntryBytes(data.ModulePath, int64(len(data.InlineBodies)), int64(len(data.Format)+len(data.Package)+len(data.ArtifactHash)+len(data.ExportHash)))
 	for _, e := range data.AssemblyExports {
 		size = cacheEntryBytes(e.ID, size)
 		for _, op := range e.RequiredOps {

@@ -720,7 +720,7 @@ impl Instance {
             );
             addresses.push(VariableRoot::Address(frame.upvalues[index].clone()));
         }
-        for ((module, id), handle) in &self.globals {
+        for ((module, id), handle) in frame.revision.globals.iter() {
             if module.as_str() != frame.module.as_ref() {
                 continue;
             }

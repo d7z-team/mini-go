@@ -1,0 +1,52 @@
+package main
+
+type Vector struct {
+	Values [4]int
+	Bias int
+}
+
+func change(value Vector, n int) Vector {
+	value.Values[0] += n
+	value.Values[1], value.Values[2] = value.Values[2], value.Values[1]
+	return value
+}
+
+func rebind(target *[]int) int {
+	*target = []int{90, 91}
+	return 17
+}
+
+func recurse(n int, value Vector) Vector {
+	if n == 0 {
+		return value
+	}
+	defer func() {
+		value.Bias++
+	}()
+	return recurse(n - 1, change(value, 1))
+}
+
+func Main() int {
+	value := Vector{Values: [4]int{1, 2, 3, 4}, Bias: 5}
+	updated := change(value, 6)
+	if value.Values[0] != 1 || updated.Values[0] != 7 || updated.Values[1] != 3 || updated.Values[2] != 2 {
+		return 1
+	}
+	backing := []int{10, 11}
+	view := backing
+	backing[0] = rebind(&backing)
+	if backing[0] != 90 || view[0] != 17 {
+		return 2
+	}
+	first, second := &Vector{}, &Vector{}
+	pointer := first
+	pointer.Values[2], pointer = 23, second
+	if first.Values[2] != 23 || second.Values[2] != 0 {
+		return 3
+	}
+	changed := recurse(7, value)
+	if changed.Values[0] != 8 || value.Values[0] != 1 {
+		return 4
+	}
+	return 42
+}

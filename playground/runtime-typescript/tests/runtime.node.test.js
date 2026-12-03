@@ -6,7 +6,7 @@ import { createRuntime } from "@d7z-team/mini-go";
 import * as nativeRPC from "@d7z-team/mini-go/rpc";
 import { exerciseNativeRPC } from "./support/native-rpc.js";
 import { exerciseRPC } from "./support/rpc.js";
-import { runtimeVector, sealImage } from "./support/runtime-vectors.js";
+import { mutableImage, runtimeVector, sealImage } from "./support/runtime-vectors.js";
 import { root, startPeer } from "./support/peer.js";
 import * as nativeBindings from "../../../testdata/rpc/generated/typescript/service";
 
@@ -34,7 +34,7 @@ test("Node runtime enforces budgets and publishes hot patches atomically", async
   const hashOffset = new TextDecoder().decode(tampered).lastIndexOf('"hash":"') + 8;
   tampered[hashOffset] = tampered[hashOffset] === 0x30 ? 0x31 : 0x30;
   await assert.rejects(createRuntime(tampered), /hash mismatch/);
-  const malformed = JSON.parse(new TextDecoder().decode(initial.bytes));
+  const malformed = mutableImage(initial.bytes);
   const artifact = Object.values(malformed.packages)[0].artifact;
   artifact.functions[0].code.operands[0].outputs = [0xffffffff];
   await assert.rejects(createRuntime(sealImage(malformed)), { code: "invalid_operand" });

@@ -1,7 +1,6 @@
 package runtime
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 
@@ -80,32 +79,15 @@ func (m *moduleInstance) assertInterfaceValue(value vmValue, target string) (vmV
 
 func (m *moduleInstance) unwrapDynamicInterfaceValue(value vmValue, target string) (vmValue, bool, error) {
 	for i := 0; i < 64; i++ {
-		switch {
-		case value.Type.ref().Kind == types.Any:
-			payload := value.payload()
-			if payload == nil {
-				return vmValue{}, false, nil
-			}
-			inner, ok := payload.(vmValue)
-			if !ok {
-				return vmValue{}, false, errors.New("invalid Any value")
-			}
-			value = inner
-			continue
-		case m.isInterfaceType(value.Type):
-			payload := value.payload()
-			if payload == nil {
-				return vmValue{}, false, nil
-			}
-			inner, ok := payload.(vmValue)
-			if !ok {
-				return vmValue{}, false, fmt.Errorf("invalid interface value: type=%s data=%T", value.Type, payload)
-			}
-			value = inner
-			continue
-		default:
+		shape := value.Type.ShapeKind()
+		if shape != types.Any && shape != types.Interface {
 			return value, true, nil
 		}
+		inner, present, err := value.dynamicValue()
+		if err != nil || !present {
+			return vmValue{}, false, err
+		}
+		value = inner
 	}
 	return vmValue{}, false, fmt.Errorf("dynamic value nesting limit exceeded while converting to %s", strings.TrimSpace(target))
 }

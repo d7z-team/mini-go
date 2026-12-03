@@ -12,8 +12,10 @@ import (
 )
 
 type frame struct {
+	task               *executionTask
 	execution          executionFrame
 	allocationBatch    *managedAllocationBatch
+	controlBatch       *managedAllocationBatch
 	revision           *instanceRevision
 	module             *moduleInstance
 	function           loadedFunction
@@ -39,22 +41,21 @@ type frame struct {
 	tempHeap        []bool
 	// Scalar locals use typed lanes owned by the frame. Address-taken locals
 	// continue to use stable cells; aggregate locals never enter this bank.
-	directTypes       []vmType
-	directScalars     []uint64
-	directKinds       []vmScalarKind
-	directInitialized []bool
-	registers         []uint64
-	tempScalars       []uint64
-	upvalueCells      []*slot
-	slotValues        []vmValue
-	slotOperands      *ir.RegisterFlow
-	slotPC            int
-	fusedBranch       *preparedInstruction
-	slotInput         int
-	slotOutput        int
-	popValues         []vmValue
-	returnValues      []vmValue
-	defers            []deferredCall
+	directTypes        []vmType
+	directScalars      []uint64
+	directKinds        []vmScalarKind
+	registers          []uint64
+	tempScalars        []uint64
+	upvalueCells       []*slot
+	slotValues         []vmValue
+	slotOperands       *ir.RegisterFlow
+	slotScalarReleases bool
+	slotPC             int
+	slotInput          int
+	slotOutput         int
+	popValues          []vmValue
+	returnValues       []vmValue
+	defers             []deferredCall
 	// Prepared local indexes are the sole iterator owner. Diagnostics project
 	// the local name from function metadata instead of maintaining a second
 	// string keyed map in every activation.
@@ -148,7 +149,9 @@ func (s *slot) snapshot() (vmValue, bool) {
 			return vmValue{}, false
 		}
 		value := owner.readInlineLocal(s.inlineIndex)
-		value.inlineOwner, value.inlineIndex = owner, s.inlineIndex
+		if shape := owner.inlineLayouts[s.inlineIndex].Shape; shape != types.Any && shape != types.Interface {
+			value.inlineOwner, value.inlineIndex = owner, s.inlineIndex
+		}
 		return value, true
 	}
 	if s.managedCell != nil {
@@ -166,7 +169,7 @@ func (s *slot) snapshot() (vmValue, bool) {
 		if value.Type.Primitive(types.PrimitiveBool) {
 			value.Data = value.scalar != 0
 		}
-		return value, owner.directInitialized[s.directIndex]
+		return value, true
 	}
 	if s.mu == nil {
 		return s.value, s.initialized
@@ -201,7 +204,6 @@ func (s *slot) publish(value vmValue) {
 	}
 	if owner := s.directOwner; owner != nil && s.directIndex >= 0 && s.directIndex < len(owner.directTypes) {
 		owner.directScalars[s.directIndex] = value.scalar
-		owner.directInitialized[s.directIndex] = true
 		return
 	}
 	if module != nil {
@@ -344,9 +346,12 @@ func (s *slot) store(value vmValue) error {
 }
 
 type frameArgumentSource struct {
-	caller    *frame
-	operands  []ir.Operand
-	transfers []preparedArgument
+	caller      *frame
+	operands    []ir.Operand
+	transfers   []preparedArgument
+	receiver    vmValue
+	hasReceiver bool
+	validated   bool
 }
 
 func newFrame(module *moduleInstance, function loadedFunction, args []vmValue, captured []*slot, executionContextID int64, batches ...*managedAllocationBatch) (*frame, bool, error) {
@@ -361,33 +366,52 @@ func newFrameWithArgumentSource(module *moduleInstance, function loadedFunction,
 	}
 	var callFrame *frame
 	allocated := true
-	module.framePoolMu.Lock()
-	pool := module.framePools[function.Decl.ID]
-	for last := len(pool) - 1; last >= 0; last-- {
-		candidate := pool[last]
-		pool[last] = nil
-		pool = pool[:last]
-		module.framePoolBytes -= candidate.logicalBytes()
-		module.framePoolPhysicalBytes -= candidate.idlePhysicalBytes
-		if module.vm != nil {
-			module.vm.idleFrameBytes.Add(-candidate.idlePhysicalBytes)
-		}
-		candidate.idlePhysicalBytes = 0
-		if frameShapeCompatible(candidate, module, function) {
+	shape := function.Storage.shape
+	if source != nil && source.caller.task != nil {
+		task := source.caller.task
+		for i := len(task.frameCache) - 1; i >= 0; i-- {
+			candidate := task.frameCache[i]
+			if candidate.module != module || candidate.shape != shape {
+				continue
+			}
 			callFrame = candidate
-			module.framePoolBytes = max(0, module.framePoolBytes)
-			module.framePoolPhysicalBytes = max(0, module.framePoolPhysicalBytes)
+			copy(task.frameCache[i:], task.frameCache[i+1:])
+			task.frameCache[len(task.frameCache)-1] = nil
+			task.frameCache = task.frameCache[:len(task.frameCache)-1]
+			task.frameCacheBytes -= candidate.residentBytes
 			allocated = false
 			break
 		}
-		candidate.discardStorage()
 	}
-	if len(pool) == 0 {
-		delete(module.framePools, function.Decl.ID)
-	} else {
-		module.framePools[function.Decl.ID] = pool
+	if callFrame == nil {
+		module.framePoolMu.Lock()
+		pool := module.framePools[function.Decl.ID]
+		for last := len(pool) - 1; last >= 0; last-- {
+			candidate := pool[last]
+			pool[last] = nil
+			pool = pool[:last]
+			module.framePoolBytes -= candidate.logicalBytes()
+			module.framePoolPhysicalBytes -= candidate.idlePhysicalBytes
+			if module.vm != nil {
+				module.vm.idleFrameBytes.Add(-candidate.idlePhysicalBytes)
+			}
+			candidate.idlePhysicalBytes = 0
+			if candidate.module == module && candidate.revision == module.revision && candidate.shape == shape {
+				callFrame = candidate
+				module.framePoolBytes = max(0, module.framePoolBytes)
+				module.framePoolPhysicalBytes = max(0, module.framePoolPhysicalBytes)
+				allocated = false
+				break
+			}
+			candidate.discardStorage()
+		}
+		if len(pool) == 0 {
+			delete(module.framePools, function.Decl.ID)
+		} else {
+			module.framePools[function.Decl.ID] = pool
+		}
+		module.framePoolMu.Unlock()
 	}
-	module.framePoolMu.Unlock()
 	if callFrame == nil {
 		callFrame = &frame{module: module}
 		locals, upvalues, temporaries := len(function.Decl.Locals), len(function.Decl.Upvalues), len(function.Decl.Code.Types)
@@ -398,7 +422,7 @@ func newFrameWithArgumentSource(module *moduleInstance, function loadedFunction,
 			}
 		}
 		physical := uint64(unsafe.Sizeof(frame{})) +
-			uint64(locals)*uint64(unsafe.Sizeof(slot{})+unsafe.Sizeof((*slot)(nil))+unsafe.Sizeof(uint64(0))+2*unsafe.Sizeof(false)) +
+			uint64(locals)*uint64(unsafe.Sizeof(slot{})+unsafe.Sizeof((*slot)(nil))+unsafe.Sizeof(uint64(0))+unsafe.Sizeof(false)) +
 			uint64(locals)*uint64(unsafe.Sizeof((*mapIterator)(nil))) +
 			uint64(temporaries)*uint64(unsafe.Sizeof(uint64(0))+unsafe.Sizeof(false)) +
 			uint64(len(function.Storage.valueSlots))*uint64(unsafe.Sizeof(vmValue{})) +
@@ -413,7 +437,6 @@ func newFrameWithArgumentSource(module *moduleInstance, function loadedFunction,
 		callFrame.directScalars, callFrame.tempScalars = callFrame.registers[:locals], callFrame.registers[locals:]
 		callFrame.directTypes = function.LocalTypes
 		callFrame.directKinds = function.Storage.scalarKinds[:locals]
-		callFrame.directInitialized = make([]bool, locals)
 		callFrame.inlineOffsets = function.Storage.localOffsets
 		callFrame.inlineLayouts = function.Storage.localLayouts
 		callFrame.inlineInitialized = make([]bool, locals)
@@ -424,6 +447,13 @@ func newFrameWithArgumentSource(module *moduleInstance, function loadedFunction,
 		callFrame.tempHeap = function.Storage.tempHeap
 		for i := range callFrame.localStorage {
 			callFrame.localStorage[i] = slot{typ: function.LocalTypes[i], module: module, variadic: function.LocalVariadic[i]}
+			if i >= len(function.LocalEscapes) || !function.LocalEscapes[i] {
+				if function.Storage.scalarSlots[i] {
+					callFrame.localStorage[i].directOwner, callFrame.localStorage[i].directIndex = callFrame, i
+				} else if callFrame.inlineLayouts[i].Stride != 0 {
+					callFrame.localStorage[i].inlineOwner, callFrame.localStorage[i].inlineIndex = callFrame, i
+				}
+			}
 			callFrame.localCells[i] = &callFrame.localStorage[i]
 		}
 		callFrame.upvalueCells = make([]*slot, upvalues)
@@ -433,9 +463,12 @@ func newFrameWithArgumentSource(module *moduleInstance, function loadedFunction,
 		callFrame.returnValues = make([]vmValue, 0, len(function.ResultTypes))
 	}
 	callFrame.revision = module.revision
+	if source != nil {
+		callFrame.task = source.caller.task
+	}
 	callFrame.module = module
 	callFrame.function = function
-	callFrame.shape = preparedFrameShape(function)
+	callFrame.shape = shape
 	if len(batches) != 0 {
 		callFrame.allocationBatch = batches[0]
 	}
@@ -462,41 +495,30 @@ func newFrameWithArgumentSource(module *moduleInstance, function loadedFunction,
 	}
 	for i, local := range function.Decl.Locals {
 		cell := &callFrame.localStorage[i]
-		// A pooled activation has the same shape but must rebuild ownership
-		// links for this invocation. Keeping a stale direct/inline owner here
-		// makes a slot read through the previous activation's bank and also
-		// prevents an escaped local from taking the managed-cell path.
-		cell.directOwner, cell.inlineOwner = nil, nil
-		cell.directIndex, cell.inlineIndex = 0, 0
-		cell.managedCell = nil
-		cell.value, cell.initialized = vmValue{}, false
 		if i < len(function.LocalEscapes) && function.LocalEscapes[i] {
 			cell = newSlot(function.LocalTypes[i], module, function.LocalVariadic[i])
-		} else {
-			if function.Storage.scalarSlots[i] {
-				cell.directOwner, cell.directIndex = callFrame, i
-			} else if callFrame.inlineLayouts[i].Stride != 0 {
-				cell.inlineOwner, cell.inlineIndex = callFrame, i
-			}
-			if cell.directOwner == nil && cell.inlineOwner == nil && module != nil && module.vm != nil {
-				if _, err := cell.ensureManagedCell(); err != nil {
-					callFrame.recycle()
-					return nil, allocated, fmt.Errorf("local %s storage: %w", local.ID, err)
-				}
+		} else if cell.directOwner == nil && cell.inlineOwner == nil && module != nil && module.vm != nil {
+			if _, err := cell.ensureManagedCell(); err != nil {
+				callFrame.recycle()
+				return nil, allocated, fmt.Errorf("local %s storage: %w", local.ID, err)
 			}
 		}
 		callFrame.localCells[i] = cell
 		if i < argumentCount {
-			if source != nil && i < len(source.transfers) {
+			if source != nil && i == 0 && source.hasReceiver && cell.directOwner == callFrame &&
+				(source.receiver.scalarKind != 0 || function.LocalLayouts[i].Primitive == types.PrimitiveBool) {
+				callFrame.directScalars[i] = normalizeRegisterBits(source.receiver.scalar, function.LocalLayouts[i].Primitive)
+				continue
+			}
+			if source != nil && i < len(source.transfers) && !(i == 0 && source.hasReceiver) {
 				transfer := source.transfers[i]
-				if transfer.primitive != 0 && cell.directOwner == callFrame {
+				if transfer.primitive != 0 && cell.directOwner == callFrame && function.LocalLayouts[i].Primitive == transfer.primitive {
 					if bits, ready := source.caller.scalarOperand(source.operands[i], transfer.primitive); ready {
 						callFrame.directScalars[i] = normalizeRegisterBits(bits, transfer.primitive)
-						callFrame.directInitialized[i] = true
 						continue
 					}
 				}
-				if transfer.copy && cell.inlineOwner == callFrame {
+				if transfer.copy && cell.inlineOwner == callFrame && (!transfer.typ.Valid() || transfer.typ.Equal(cell.typ)) {
 					_, raw, ready := source.caller.operandStorage(source.operands[i])
 					if ready {
 						offset := callFrame.inlineOffsets[i]
@@ -509,7 +531,11 @@ func newFrameWithArgumentSource(module *moduleInstance, function loadedFunction,
 			var value vmValue
 			if source != nil {
 				var err error
-				value, err = source.caller.readOperand(source.operands[i])
+				if i == 0 && source.hasReceiver {
+					value = source.receiver
+				} else {
+					value, err = source.caller.readOperand(source.operands[i])
+				}
 				if err != nil {
 					callFrame.recycle()
 					return nil, allocated, fmt.Errorf("argument %s: %w", local.ID, err)
@@ -537,22 +563,22 @@ func newFrameWithArgumentSource(module *moduleInstance, function loadedFunction,
 	return callFrame, allocated, nil
 }
 
-func frameShapeCompatible(candidate *frame, module *moduleInstance, function loadedFunction) bool {
-	return candidate != nil && candidate.module == module && candidate.revision == module.revision && candidate.shape == preparedFrameShape(function)
-}
-
 func (f *frame) recycle() {
 	if f == nil || f.module == nil {
 		return
 	}
 	module := f.module
-	functionID := f.function.Decl.ID
 	if f.execution.pinnedRevision != nil {
 		f.execution.pinnedRevision.release()
 	}
 	if f.allocationAdmitted && f.admittedBytes > 0 && module.vm != nil {
-		module.vm.releaseAllocationBytes(f.admittedBytes)
+		if batch := f.controlBatch; batch != nil && !batch.finished {
+			batch.controlCommitted -= uint64(f.admittedBytes)
+		} else {
+			module.vm.releaseAllocationBytes(f.admittedBytes)
+		}
 	}
+	f.controlBatch = nil
 	f.allocationAdmitted = false
 	f.admittedBytes = 0
 	f.execution = executionFrame{}
@@ -560,16 +586,11 @@ func (f *frame) recycle() {
 		f.localStorage[i].value = vmValue{}
 		f.localStorage[i].initialized = false
 		f.localStorage[i].managedCell = nil
-		f.localStorage[i].directOwner = nil
-		f.localStorage[i].inlineOwner = nil
-		f.localStorage[i].directIndex = 0
-		f.localStorage[i].inlineIndex = 0
 		// Bank locations belong to this function's reusable frame shape.
 		// Only activation data and escaped identities are released here.
 		f.localCells[i] = &f.localStorage[i]
 	}
 	clear(f.registers)
-	clear(f.directInitialized)
 	clear(f.payloadStorage)
 	clear(f.inlineInitialized)
 	clear(f.tempInitialized)
@@ -596,6 +617,23 @@ func (f *frame) recycle() {
 	f.popValues = f.popValues[:0]
 	f.returnValues = f.returnValues[:0]
 	f.defers = f.defers[:0]
+	task := f.task
+	f.task = nil
+	if task != nil && len(task.frameCache) < maxIdleFramesPerFunction && f.residentBytes <= (1<<20)-task.frameCacheBytes {
+		for _, active := range task.frames {
+			if active.frame != nil && active.frame != f && active.frame.revision == f.revision {
+				task.frameCache = append(task.frameCache, f)
+				task.frameCacheBytes += f.residentBytes
+				return
+			}
+		}
+	}
+	f.releaseToModulePool()
+}
+
+func (f *frame) releaseToModulePool() {
+	module := f.module
+	functionID := f.function.Decl.ID
 	module.framePoolMu.Lock()
 	defer module.framePoolMu.Unlock()
 	if module.framePools == nil {
@@ -694,6 +732,9 @@ func (f *frame) readInlineLocal(index int) vmValue {
 		return vmValue{Type: f.localStorage[index].typ}
 	}
 	cached := f.localStorage[index].value
+	if (layout.Shape == types.Any || layout.Shape == types.Interface) && cached.Type.Valid() {
+		return cached
+	}
 	if layout.Primitive == types.PrimitiveString && cached.Data != nil {
 		return cached
 	}
@@ -704,8 +745,10 @@ func (f *frame) readInlineLocal(index int) vmValue {
 		return cached
 	}
 	value := readInlineAggregateOwned(f.module, f.localStorage[index].typ, layout, raw, f.allocationBatch)
-	value.inlineOwner, value.inlineIndex = f, index
-	if layout.Primitive == types.PrimitiveString || isInlineView(value) {
+	if layout.Shape != types.Any && layout.Shape != types.Interface {
+		value.inlineOwner, value.inlineIndex = f, index
+	}
+	if layout.Primitive == types.PrimitiveString || layout.Shape == types.Any || layout.Shape == types.Interface || isInlineView(value) {
 		f.localStorage[index].value = value
 	}
 	return value
@@ -807,7 +850,9 @@ func (f *frame) readTempValue(index int) vmValue {
 		return f.rawSlotValue(index)
 	}
 	value := readInlineAggregateOwned(f.module, f.tempTypes[index], layout, raw, f.allocationBatch)
-	value.inlineOwner, value.inlineIndex, value.inlineTemp = f, index, true
+	if layout.Shape != types.Any && layout.Shape != types.Interface {
+		value.inlineOwner, value.inlineIndex, value.inlineTemp = f, index, true
+	}
 	if isInlineView(value) {
 		f.setRawSlotValue(index, value)
 	}
@@ -815,6 +860,9 @@ func (f *frame) readTempValue(index int) vmValue {
 }
 
 func (f *frame) slotValue(index int) vmValue {
+	if index >= 0 && f.function.Storage != nil && f.function.Storage.scalarSlots[len(f.localCells)+index] {
+		return f.readTempValue(index)
+	}
 	if index >= 0 && index < len(f.tempInitialized) && f.tempLayouts[index].Stride != 0 {
 		if f.tempHeap[index] {
 			return f.rawSlotValue(index)
@@ -874,7 +922,8 @@ func (f *frame) markInlineLocalWritten(index int) {
 	f.inlineInitialized[index] = true
 	// Aggregate views follow the frame bytes. A decoded Go string owns its
 	// bytes and is valid only until the next publication to this local.
-	if f.inlineLayouts[index].Primitive == types.PrimitiveString {
+	layout := f.inlineLayouts[index]
+	if layout.Primitive == types.PrimitiveString || layout.Shape == types.Any || layout.Shape == types.Interface {
 		f.localStorage[index].value = vmValue{}
 	}
 }
@@ -916,7 +965,7 @@ func (f *frame) copyInlineValue(dst []byte, layout preparedValueLayout, value vm
 	} else {
 		sourceLayout, source, ok = owner.inlineLayout(value.inlineIndex)
 	}
-	if !ok || sourceLayout.ID != layout.ID || sourceLayout.Stride != layout.Stride || len(source) != len(dst) {
+	if !ok || sourceLayout.Fingerprint != layout.Fingerprint || sourceLayout.Stride != layout.Stride || len(source) != len(dst) {
 		return false
 	}
 	// A field or element view may retain the same frame owner/index while its
@@ -1036,8 +1085,14 @@ func readInlineAggregateOwned(module *moduleInstance, typ vmType, layout prepare
 		if err != nil || encoded.representation == managedValueEmpty {
 			return vmValue{Type: typ}
 		}
-		decoded := decodeManagedValueWithLayouts(encoded, module.vm.heap, module.vm.valueLayouts, module.vm)
-		return vmValue{Type: typ, Data: decoded, module: module, heap: module.vm.heap, owner: module.vm, layouts: module.vm.valueLayouts}
+		if encoded.typePointer == nil {
+			return vmValue{Type: typ}
+		}
+		return vmValue{
+			Type: typ, dynamicType: encoded.typePointer, dynamicKind: encoded.representation, scalar: encoded.lo,
+			ref: encoded.ref, offset: uint32(encoded.hi), dynamicHi: encoded.hi,
+			module: module, heap: module.vm.heap, owner: module.vm, layouts: module.vm.valueLayouts,
+		}
 	case types.Primitive:
 		if primitive != types.PrimitiveString {
 			break
@@ -1302,12 +1357,8 @@ func (f *frame) copyLocalToOutput(source int) (bool, error) {
 	if dst == nil {
 		return false, nil
 	}
-	if src.directOwner == f && dst.directOwner == f && src.directIndex >= 0 && dst.directIndex >= 0 && src.directIndex < len(f.directInitialized) && dst.directIndex < len(f.directInitialized) {
-		if !f.directInitialized[src.directIndex] {
-			return false, nil
-		}
+	if src.directOwner == f && dst.directOwner == f && src.directIndex >= 0 && dst.directIndex >= 0 {
 		f.directScalars[dst.directIndex] = f.directScalars[src.directIndex]
-		f.directInitialized[dst.directIndex] = true
 		f.slotOutput++
 		return true, nil
 	}
@@ -1426,6 +1477,9 @@ func (f *frame) address(payload ir.AddressPayload) (vmValue, error) {
 func (f *frame) slotAddress(slot *slot, payload ir.AddressPayload) (vmValue, error) {
 	if slot == nil {
 		return vmValue{}, errors.New("address target has no storage")
+	}
+	if f.module != nil && f.module.vm != nil && f.module.vm.heap != nil && f.slotOperands != nil {
+		return f.managedSlotAddress(slot, payload)
 	}
 	if len(payload.Path) != 0 {
 		return f.pathAddress(slot, payload)

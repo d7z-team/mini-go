@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"errors"
 	"fmt"
 	"math"
 
@@ -30,12 +31,21 @@ type vmValue struct {
 	inlineOwner *frame
 	inlineIndex int
 	inlineTemp  bool
+	dynamicType *vmType
+	dynamicKind managedValueRepresentation
+	dynamicHi   uint64
 }
 
 // payload exposes only detached data and scalar lanes. Published aggregate
 // values are decoded by their prepared typed view; they must never resolve to
 // an owning host object through a generic heap lookup.
 func (value vmValue) payload() any {
+	if value.dynamicType != nil {
+		if inner, present, _ := value.dynamicValue(); present {
+			return inner
+		}
+		return nil
+	}
 	if !value.ref.valid() {
 		return value.Data
 	}
@@ -98,6 +108,28 @@ func (value vmValue) payload() any {
 	return nil
 }
 
+// dynamicValue reads an interface/Any lane without boxing the concrete value
+// into a Go interface. The concrete type and scalar/reference descriptor are
+// snapshots; they remain valid when a source activation is reused.
+func (value vmValue) dynamicValue() (vmValue, bool, error) {
+	if value.dynamicType != nil {
+		encoded := managedValueEncoding{typ: *value.dynamicType, representation: value.dynamicKind, lo: value.scalar, hi: value.dynamicHi, ref: value.ref}
+		return decodeManagedValueWithLayouts(encoded, value.heap, value.layouts, value.owner), true, nil
+	}
+	if value.ref.valid() {
+		inner, present := materializeManagedDynamic(value)
+		return inner, present, nil
+	}
+	if value.Data == nil {
+		return vmValue{}, false, nil
+	}
+	inner, valid := value.Data.(vmValue)
+	if !valid {
+		return vmValue{}, false, errors.New("invalid dynamic value payload")
+	}
+	return inner, true, nil
+}
+
 func (value *vmValue) setPayload(payload any) {
 	if value == nil {
 		return
@@ -137,6 +169,7 @@ func (value *vmValue) setPayload(payload any) {
 func (m *moduleInstance) detachedValue(value vmValue, payload any) vmValue {
 	value.ref, value.heap, value.offset = guestRef{}, nil, 0
 	value.inlineOwner, value.inlineIndex = nil, 0
+	value.dynamicType, value.dynamicKind, value.dynamicHi = nil, managedValueEmpty, 0
 	value.Data = payload
 	return m.adoptValue(value)
 }
@@ -247,13 +280,12 @@ func (value vmValue) materializedData() any {
 	case vmScalarFloat:
 		return math.Float64frombits(value.scalar)
 	default:
-		// Prepared dynamic frame lanes retain the declared Any/interface
-		// wrapper while storing the concrete value as a nested vmValue.  Debug
-		// and reflection boundaries expose the concrete materialized payload;
-		// otherwise a typed nil would be reported as an opaque vmValue.
-		if decoded, ok := value.Data.(vmValue); ok {
+		// Detached, managed and inline dynamic values share the same
+		// presentation projection. Their declared type stays on the value.
+		payload := value.payload()
+		if decoded, ok := payload.(vmValue); ok {
 			return decoded.materializedData()
 		}
-		return value.payload()
+		return payload
 	}
 }

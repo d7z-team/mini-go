@@ -17,7 +17,7 @@ func loadInitializedExport(module *moduleInstance, exportName string) (vmValue, 
 	}
 	switch export.Kind {
 	case "function":
-		return newVMValue("Function", functionRef{ModulePath: modulePath, FunctionID: export.ID}), nil
+		return newVMValue("Function", functionRef{ModulePath: modulePath, FunctionID: export.ID, exact: module}), nil
 	case "const":
 		value, ok, err := module.constantValue(export.ID)
 		if err != nil {
@@ -61,11 +61,7 @@ func (vm *vm) moduleForFunctionRef(current *moduleInstance, ref functionRef) (*m
 	if modulePath == "" {
 		modulePath = current.modulePath()
 	}
-	module, ok := vm.moduleRegistry().module(modulePath)
-	if !ok {
-		return nil, fmt.Errorf("module %q is not loaded", ref.ModulePath)
-	}
-	return module, nil
+	return vm.directCallModule(current, modulePath)
 }
 
 func (vm *vm) resolveFunctionValue(current *moduleInstance, value vmValue) (*moduleInstance, functionRef, error) {

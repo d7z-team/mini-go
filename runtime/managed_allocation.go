@@ -25,6 +25,7 @@ type managedAllocationBatch struct {
 	credit              uint64
 	reserved            uint64
 	committed           uint64
+	controlCommitted    uint64
 	totalAllocatedBytes uint64
 	allocations         uint64
 	used                uint32
@@ -62,12 +63,22 @@ func (batch *managedAllocationBatch) publishedRefs() []guestRef {
 func (heap *managedHeap) acquireBatch(credit uint64, handles uint32) (*managedAllocationBatch, error) {
 	heap.mu.Lock()
 	defer heap.mu.Unlock()
-	if heap.closed || credit == 0 || handles == 0 || handles > managedSegmentSize {
+	if heap.closed || credit == 0 || handles > managedSegmentSize {
 		return nil, errors.New("invalid managed allocation batch")
 	}
 	used := heap.counters.occupiedBytes + heap.counters.reservedBytes
 	if credit > math.MaxInt64-used || heap.maxGuestBytes != 0 && credit > heap.maxGuestBytes-min(heap.maxGuestBytes, used) {
 		return nil, errManagedCollection
+	}
+	if handles == 0 {
+		resident := uint64(unsafe.Sizeof(managedAllocationBatch{}))
+		if !heap.admitResident(resident) {
+			return nil, errManagedLimit
+		}
+		batch := &managedAllocationBatch{heap: heap, credit: credit, resident: resident}
+		heap.counters.reservedBytes += credit
+		heap.activeBatches++
+		return batch, nil
 	}
 	// Free tickets at generation exhaustion retire instead of wrapping. This
 	// pass runs at refill, never in a worker allocation or collection.
@@ -125,7 +136,7 @@ func (heap *managedHeap) acquireBatch(credit uint64, handles uint32) (*managedAl
 // existing unpublished reservations and switches to a newly leased nursery
 // page; collection remains excluded until the eventual flush.
 func (batch *managedAllocationBatch) refill(credit uint64, handles uint32) error {
-	if batch == nil || batch.finished || credit == 0 || handles == 0 {
+	if batch == nil || batch.finished || handles == 0 {
 		return errManagedCollection
 	}
 	heap := batch.heap
@@ -177,7 +188,6 @@ func (batch *managedAllocationBatch) refill(credit uint64, handles uint32) error
 		copy(cards, batch.cards)
 		batch.cards = cards
 	}
-	heap.pages[batch.page].leased = true
 	heap.pages[pageID].leased = true
 	batch.pages = append(batch.pages, pageID)
 	batch.page = pageID
@@ -199,9 +209,14 @@ func (batch *managedAllocationBatch) reserve(layout, count uint32, logical uint6
 	if physical > uint64(managedPageBytes/4) {
 		return nil, errManagedCollection
 	}
+	if batch.reservationCapacity == 0 {
+		if err := batch.refill(0, managedBatchHandles); err != nil {
+			return nil, err
+		}
+	}
 	size := uint32(max(uint64(8), (physical+7)&^7))
 	page := batch.heap.pageDirectory.Load().pages[batch.page]
-	if batch.used == batch.reservationCapacity || size > uint32(len(page.data))-page.used || logical > batch.credit-batch.reserved-batch.committed {
+	if batch.used == batch.reservationCapacity || size > uint32(len(page.data))-page.used || logical > batch.credit-batch.reserved-batch.committed-batch.controlCommitted {
 		return nil, errManagedCollection
 	}
 	index := batch.used
@@ -364,11 +379,12 @@ func (batch *managedAllocationBatch) flush() error {
 	heap.pendingCards = append(heap.pendingCards, batch.cards...)
 	heap.cardsMu.Unlock()
 	heap.counters.reservedBytes -= batch.credit
-	heap.counters.occupiedBytes += batch.committed
+	heap.counters.occupiedBytes += batch.committed + batch.controlCommitted
+	heap.controlBytes += batch.controlCommitted
 	heap.youngBytes += batch.committed
 	heap.counters.totalAllocatedBytes += batch.totalAllocatedBytes
 	heap.counters.allocations += batch.allocations
-	heap.counters.reclaimedBytes += batch.totalAllocatedBytes - batch.committed
+	heap.counters.reclaimedBytes += batch.totalAllocatedBytes - batch.committed - batch.controlCommitted
 	if heap.counters.occupiedBytes >= heap.nextMajorBytes {
 		heap.collectionRequested.Store(true)
 	}

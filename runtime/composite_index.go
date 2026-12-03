@@ -87,8 +87,8 @@ func indexValue(module *moduleInstance, object, index vmValue) (vmValue, error) 
 			return vmValue{}, err
 		}
 		if data != nil {
-			if entry, ok := data.loadEntry(key); ok {
-				return module.projectElementValue(entry.Value, object.Type)
+			if value, ok := data.loadValue(key); ok {
+				return module.projectElementValue(value, object.Type)
 			}
 		}
 		if _, valueType, ok := module.mapKeyValueTypes(object.Type); ok {
@@ -129,11 +129,15 @@ func (m *moduleInstance) projectElementValue(value vmValue, container vmType) (v
 	if value.Type.ref().Kind == types.Primitive || value.Type.ref().Kind == types.Any {
 		return value, nil
 	}
-	target := m.sequenceElementType(container)
-	if m.isMapType(container) {
-		_, target, _ = m.mapKeyValueTypes(container)
+	container = m.resolvedRuntimeType(container)
+	target, found := container.SliceElem()
+	if _, elem, ok := container.ArrayInfo(); ok {
+		target, found = elem, true
 	}
-	if value.Type.String() == target || target == "" {
+	if _, elem, ok := container.MapInfo(); ok {
+		target, found = elem, true
+	}
+	if !found || value.Type.Equal(target) {
 		return value, nil
 	}
 	return m.convertValue(value, target)
@@ -154,8 +158,8 @@ func mapIndexOKValues(module *moduleInstance, object, index vmValue) (vmValue, v
 	switch data := object.payload().(type) {
 	case *vmMap:
 		if data != nil {
-			if entry, exists := data.loadEntry(key); exists {
-				value, err := module.projectElementValue(entry.Value, object.Type)
+			if stored, exists := data.loadValue(key); exists {
+				value, err := module.projectElementValue(stored, object.Type)
 				return value, newVMValue("Bool", true), err
 			}
 		}
@@ -166,14 +170,14 @@ func mapIndexOKValues(module *moduleInstance, object, index vmValue) (vmValue, v
 	default:
 		return vmValue{}, vmValue{}, fmt.Errorf("cannot map-index-ok %s", object.Type)
 	}
-	_, valueType, typed := module.mapKeyValueTypes(object.Type)
+	_, valueType, typed := module.resolvedRuntimeType(object.Type).MapInfo()
 	if !typed {
 		return vmValue{}, vmValue{}, fmt.Errorf("missing map key %s", key)
 	}
 	if module != nil {
 		return module.zeroValue(valueType), newVMValue("Bool", false), nil
 	}
-	return zeroVMValue(valueType), newVMValue("Bool", false), nil
+	return zeroVMValue(valueType.String()), newVMValue("Bool", false), nil
 }
 
 func stringRuneAtValue(object, index vmValue) (vmValue, error) {

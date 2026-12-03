@@ -80,22 +80,23 @@ func TestManagedMapIndexRehashDeleteAndReinsertPreserveIdentityRules(t *testing.
 	if _, err := module.vm.heap.collect([]guestRef{value.ref}, true); err != nil {
 		t.Fatal(err)
 	}
-	entry, found := managed.managed.loadEntry(vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 17})
-	if !found || entry.Value.materializedData() != int64(117) {
+	encodedKey := vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 17}
+	entry, found := managed.managed.loadValue(encodedKey)
+	if !found || entry.materializedData() != int64(117) {
 		t.Fatalf("indexed lookup = %#v, found=%v", entry, found)
 	}
-	oldIdentity := entry.identity
+	oldIdentity := managed.snapshot()[encodedKey].identity
 	if err := deleteValue(module, value, newVMValue("Int", int64(17))); err != nil {
 		t.Fatal(err)
 	}
-	if _, found := managed.managed.loadEntry(vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 17}); found {
+	if _, found := managed.managed.loadValue(encodedKey); found {
 		t.Fatal("deleted map key remained in bucket index")
 	}
 	if _, err := setIndexValue(module, value, newVMValue("Int", int64(17)), newVMValue("Int", int64(217))); err != nil {
 		t.Fatal(err)
 	}
-	entry, found = managed.managed.loadEntry(vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 17})
-	if !found || entry.Value.materializedData() != int64(217) || entry.identity == oldIdentity {
+	entry, found = managed.managed.loadValue(encodedKey)
+	if !found || entry.materializedData() != int64(217) || managed.snapshot()[encodedKey].identity == oldIdentity {
 		t.Fatalf("reinserted entry = %#v, old identity=%d", entry, oldIdentity)
 	}
 }
@@ -119,8 +120,8 @@ func TestManagedMapScalarUpdateAtGuestLimit(t *testing.T) {
 	if !ok {
 		t.Fatal("map storage missing")
 	}
-	entry, found := managed.managed.loadEntry(vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 7})
-	if !found || entry.Value.materializedData() != int64(42) {
+	entry, found := managed.managed.loadValue(vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 7})
+	if !found || entry.materializedData() != int64(42) {
 		t.Fatalf("updated entry = %#v, found=%v", entry, found)
 	}
 	after := module.vm.heap.stats()
@@ -234,11 +235,11 @@ func TestManagedMapGrowthFailurePreservesExistingEntries(t *testing.T) {
 	if got := managed.managed.length(); got != 64 {
 		t.Fatalf("failed growth changed map length: %d", got)
 	}
-	entry, found := managed.managed.loadEntry(vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 63})
-	if !found || entry.Value.materializedData() != int64(163) {
+	entry, found := managed.managed.loadValue(vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 63})
+	if !found || entry.materializedData() != int64(163) {
 		t.Fatalf("failed growth damaged existing entry: %#v found=%t", entry, found)
 	}
-	if _, found := managed.managed.loadEntry(vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 64}); found {
+	if _, found := managed.managed.loadValue(vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 64}); found {
 		t.Fatal("failed growth published the new entry")
 	}
 	if stats := module.vm.heap.stats(); stats.occupiedBytes != before.occupiedBytes || stats.reservedBytes != before.reservedBytes {
@@ -280,8 +281,8 @@ func TestManagedMapGrowthFailureReleasesNestedStringForImmediateRetry(t *testing
 	if _, err := setIndexValue(module, value, newVMValue("Int", int64(64)), newVMValue("String", "retry")); err != nil {
 		t.Fatalf("immediate retry after failed growth: %v", err)
 	}
-	entry, found := managed.managed.loadEntry(vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 64})
-	if !found || entry.Value.materializedData() != "retry" {
+	entry, found := managed.managed.loadValue(vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 64})
+	if !found || entry.materializedData() != "retry" {
 		t.Fatalf("retried map value = %#v, found=%t", entry, found)
 	}
 }
@@ -303,8 +304,8 @@ func TestManagedMapRetiredGenerationIsNeverReused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry, found := managed.managed.loadEntry(vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 1})
-	if !found {
+	entry := managed.snapshot()[vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 1}]
+	if entry.identity == 0 {
 		t.Fatal("initial entry missing")
 	}
 	slab, offset, err := managed.managed.location(header, uint32(entry.identity))
@@ -320,8 +321,8 @@ func TestManagedMapRetiredGenerationIsNeverReused(t *testing.T) {
 	if _, err := setIndexValue(module, value, newVMValue("Int", int64(2)), newVMValue("Int", int64(22))); err != nil {
 		t.Fatal(err)
 	}
-	newEntry, found := managed.managed.loadEntry(vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 2})
-	if !found || uint32(newEntry.identity) == uint32(entry.identity) {
+	newEntry := managed.snapshot()[vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 2}]
+	if newEntry.identity == 0 || uint32(newEntry.identity) == uint32(entry.identity) {
 		t.Fatalf("retired entry was reused: old=%d new=%d", entry.identity, newEntry.identity)
 	}
 }
@@ -342,13 +343,13 @@ func TestManagedMapReferencesKeepYoungBackingAlive(t *testing.T) {
 	if !ok {
 		t.Fatal("map did not materialize after collection")
 	}
-	entry, found := managed.managed.loadEntry(vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 1})
+	entry, found := managed.managed.loadValue(vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 1})
 	if !found {
 		t.Fatal("collected entry missing")
 	}
-	slice, ok := entry.Value.payload().(*vmSlice)
+	slice, ok := entry.payload().(*vmSlice)
 	if !ok || slice == nil || slice.valueAt(0).materializedData() != int64(7) {
-		t.Fatalf("map value lost its backing after collection: %#v", entry.Value)
+		t.Fatalf("map value lost its backing after collection: %#v", entry)
 	}
 }
 
@@ -379,13 +380,13 @@ func TestManagedMapMutationUsesCurrentWorkerBatch(t *testing.T) {
 	if !ok {
 		t.Fatal("map did not materialize")
 	}
-	entry, found := managed.managed.loadEntry(vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 1})
+	entry, found := managed.managed.loadValue(vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 1})
 	if !found {
 		t.Fatal("batch mutation did not publish map entry")
 	}
-	slice, ok := entry.Value.payload().(*vmSlice)
+	slice, ok := entry.payload().(*vmSlice)
 	if !ok || slice == nil || slice.valueAt(0).materializedData() != int64(9) {
-		t.Fatalf("batch mutation produced invalid map value: %#v", entry.Value)
+		t.Fatalf("batch mutation produced invalid map value: %#v", entry)
 	}
 }
 

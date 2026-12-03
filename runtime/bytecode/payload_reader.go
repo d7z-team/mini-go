@@ -20,8 +20,8 @@ func plainPayloadString(raw []byte) (string, bool) {
 	return string(raw[1 : len(raw)-1]), true
 }
 
-// payloadObject visits fields in source order. Its input has already passed
-// the strict schema validator, including duplicate-key rejection.
+// payloadObject visits syntactically valid fields in source order. Generated
+// consumers enforce the exact field schema, duplicates and nullability.
 type payloadObject struct {
 	raw   []byte
 	pos   int

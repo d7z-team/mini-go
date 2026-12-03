@@ -366,6 +366,8 @@ impl Instance {
         let retired = &self.retired_revisions;
         let is_live_revision =
             |generation| generation == current || retired.contains_key(&generation);
+        self.module_initialization
+            .retain(|generation, _| is_live_revision(*generation));
         self.constant_values
             .retain(|(generation, _), _| is_live_revision(*generation));
     }

@@ -25,6 +25,10 @@ func (m *moduleInstance) coerceAssignableRuntimeValue(value vmValue, targetType 
 		if value.Type.ref().Kind == types.Any {
 			return value, nil
 		}
+		if value.dynamicType != nil {
+			value.Type = targetType
+			return value, nil
+		}
 		return newVMValue(targetType, value), nil
 	}
 	if (targetType.ref().Kind == types.Interface || targetType.ref().Kind == types.Named) && m.isInterfaceType(targetType) {
@@ -40,26 +44,24 @@ func (m *moduleInstance) coerceAssignableRuntimeValue(value vmValue, targetType 
 		return out, nil
 	}
 	if value.Type.ref().Kind == types.Any {
-		payload := value.payload()
-		if payload == nil {
+		inner, present, err := value.dynamicValue()
+		if err != nil {
+			return vmValue{}, errors.New("invalid Any value")
+		}
+		if !present {
 			if m.nilAssignableRuntimeType(targetText) {
 				return m.zeroValue(targetType), nil
 			}
 			return vmValue{}, fmt.Errorf("type assertion failed: nil is not %s", targetText)
 		}
-		inner, ok := payload.(vmValue)
-		if !ok {
-			return vmValue{}, errors.New("invalid Any value")
-		}
 		value = inner
 	} else if (value.Type.ref().Kind == types.Interface || value.Type.ref().Kind == types.Named) && m.isInterfaceType(value.Type) {
-		payload := value.payload()
-		if payload == nil {
-			return vmValue{}, fmt.Errorf("type assertion failed: nil interface is not %s", targetText)
+		inner, present, err := value.dynamicValue()
+		if err != nil {
+			return vmValue{}, fmt.Errorf("invalid interface value: type=%s data=%T", value.Type, value.payload())
 		}
-		inner, ok := payload.(vmValue)
-		if !ok {
-			return vmValue{}, fmt.Errorf("invalid interface value: type=%s data=%T", value.Type, payload)
+		if !present {
+			return vmValue{}, fmt.Errorf("type assertion failed: nil interface is not %s", targetText)
 		}
 		value = inner
 	}
@@ -114,6 +116,20 @@ func (m *moduleInstance) matchTypeAssertion(value vmValue, target any, targetVar
 	if targetText == "" {
 		return vmValue{}, false, errors.New("missing target type")
 	}
+	if value.dynamicType != nil && targetType.ShapeKind() != types.Interface && targetType.ShapeKind() != types.Function &&
+		targetType.ref().Kind != types.Any && !targetType.Primitive(types.PrimitiveFunction) {
+		// Primitive and declared type identities do not depend on a table's
+		// structural node IDs. Read the owned descriptor directly; function
+		// and interface targets retain their signature and method checks.
+		if sameConcreteTypeIdentity(*value.dynamicType, targetType) {
+			out, present, err := value.dynamicValue()
+			if err != nil || !present {
+				return vmValue{}, false, err
+			}
+			out.Type = targetType
+			return out, true, nil
+		}
+	}
 	if isNilDynamicInterface(m, value) {
 		return vmValue{}, false, nil
 	}
@@ -122,6 +138,10 @@ func (m *moduleInstance) matchTypeAssertion(value vmValue, target any, targetVar
 			return value, true, nil
 		}
 		if m.isInterfaceType(value.Type) {
+			if value.dynamicType != nil {
+				value.Type = targetType
+				return value, true, nil
+			}
 			inner, ok := value.payload().(vmValue)
 			if !ok {
 				return vmValue{}, false, fmt.Errorf("invalid interface value: type=%s data=%T", value.Type, value.payload())
@@ -146,24 +166,26 @@ func (m *moduleInstance) matchTypeAssertion(value vmValue, target any, targetVar
 		return vmValue{}, false, nil
 	}
 	if value.Type.ref().Kind == types.Any {
-		inner, ok := value.payload().(vmValue)
-		if !ok {
+		inner, present, err := value.dynamicValue()
+		if err != nil || !present {
 			return vmValue{}, false, errors.New("invalid Any value")
 		}
 		value = inner
 	} else if m.isInterfaceType(value.Type) {
-		inner, ok := value.payload().(vmValue)
-		if !ok {
+		inner, present, err := value.dynamicValue()
+		if err != nil || !present {
 			return vmValue{}, false, fmt.Errorf("invalid interface value: type=%s data=%T", value.Type, value.payload())
 		}
 		value = inner
 	}
-	if _, ok := value.payload().(functionRef); ok && m.isFunctionType(targetText) {
-		if !m.functionValueAssignable(value, targetText, &targetVariadic) {
-			return vmValue{}, false, nil
+	if targetType.ShapeKind() == types.Function || targetType.Primitive(types.PrimitiveFunction) {
+		if _, ok := value.payload().(functionRef); ok {
+			if !m.functionValueAssignable(value, targetText, &targetVariadic) {
+				return vmValue{}, false, nil
+			}
+			value.Type = targetType
+			return value, true, nil
 		}
-		value.Type = targetType
-		return value, true, nil
 	}
 	if !m.sameRuntimeType(value.Type, targetType) {
 		return vmValue{}, false, nil
@@ -456,8 +478,12 @@ func (m *moduleInstance) modulePath() string {
 }
 
 func isNilDynamicInterface(m *moduleInstance, value vmValue) bool {
-	if value.Type.ref().Kind == types.Any {
-		return value.payload() == nil
+	if value.dynamicType != nil {
+		return false
 	}
-	return m.isInterfaceType(value.Type) && value.payload() == nil
+	if value.Type.ref().Kind == types.Any || m.isInterfaceType(value.Type) {
+		_, present, err := value.dynamicValue()
+		return err == nil && !present
+	}
+	return false
 }

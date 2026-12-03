@@ -1,0 +1,7 @@
+package main
+
+import "test/inline/lib"
+
+func Run() int {
+	return lib.Add(20, 21)
+}

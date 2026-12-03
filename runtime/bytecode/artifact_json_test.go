@@ -338,6 +338,14 @@ func TestDecodeJSONRejectsUnknownArtifactField(t *testing.T) {
 }
 
 func TestDecodeJSONRejectsUnknownPayloadField(t *testing.T) {
+	instructions, err := json.Marshal(InstructionSection{{Op: OpConst}, {Op: OpReturn, Operands: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	operands, err := json.Marshal(OperandSection{{Outputs: []uint32{0}}, {Inputs: []Operand{{Kind: OperandSlot}}, Release: []uint32{0}}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	data := []byte(fmt.Sprintf(`{
 		"format":"mini-go-ir",
 		"version":%d,
@@ -350,14 +358,14 @@ func TestDecodeJSONRejectsUnknownPayloadField(t *testing.T) {
 			"signature":{"params":[],"results":[{"kind":3,"primitive":7}]},
 			"code":{
 				"types":[{"kind":3,"primitive":7}],
-				"instructions":[[%d,0,0,1],[%d,0,1,1]],
+				"instructions":%s,
 				"descriptors":{"const":[{"constant":"c.answer","extra":true}],"return":[{"result_count":1}]},
-				"operands":[{"outputs":[0]},{"inputs":[[0,0]],"release":[0]}]
+				"operands":%s
 			}
 		}]
-	}`, CurrentVersion, OpcodeSet, OpConst, OpReturn))
+	}`, CurrentVersion, OpcodeSet, instructions, operands))
 
-	_, err := DecodeJSON(data)
+	_, err = DecodeJSON(data)
 	if err == nil || !strings.Contains(err.Error(), "unknown field") {
 		t.Fatalf("expected unknown payload field error, got %v", err)
 	}

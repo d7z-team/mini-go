@@ -7,29 +7,70 @@ import (
 	"time"
 
 	"github.com/d7z-team/mini-go/compiler/types"
+	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
 func (vm *vm) executeInstruction(task *executionTask, frame *frame, inst *preparedInstruction) error {
 	err := vm.executeInstructionBody(task, frame, inst)
-	branch := frame.fusedBranch
-	frame.fusedBranch = nil
-	if err == nil && branch != nil {
-		frame.beginMicroInstruction(frame.pc, branch)
-		frame.pc++
-		err = vm.executeInstructionBody(task, frame, branch)
-	}
 	frame.releasePopValues()
 	return err
 }
 
 func (vm *vm) executeInstructionBody(task *executionTask, frame *frame, inst *preparedInstruction) error {
+	if inst.preparedInstructionAux != nil && inst.reflectRead {
+		operand := inst.operands.Inputs[0]
+		var reflected vmValue
+		if operand.Kind == ir.OperandLocal && frame.localCells[operand.Index].inlineOwner != nil {
+			cell := frame.localCells[operand.Index]
+			reflected = vmValue{Type: cell.typ, inlineOwner: cell.inlineOwner, inlineIndex: cell.inlineIndex}
+		} else if operand.Kind == ir.OperandSlot && frame.rawSlotValue(int(operand.Index)).inlineOwner == nil && !frame.tempHeap[operand.Index] {
+			reflected = vmValue{Type: frame.tempTypes[operand.Index], inlineOwner: frame, inlineIndex: int(operand.Index), inlineTemp: true}
+		} else {
+			var err error
+			reflected, err = frame.readOperand(operand)
+			if err != nil {
+				return err
+			}
+		}
+		property, err := frame.readOperand(inst.operands.Inputs[1])
+		if err != nil {
+			return err
+		}
+		result, readErr := readReflectProperty(intrinsicContext{vm: vm, module: frame.module, batch: frame.allocationBatch}, reflected, property)
+		if readErr == nil && !result.Type.Primitive(inst.outputKind) {
+			readErr = errors.New("reflect: property result type mismatch")
+		}
+		message := ""
+		if readErr != nil {
+			message = readErr.Error()
+		}
+		frame.slotInput = 0
+		if readErr == nil {
+			frame.push(result)
+		} else {
+			target := inst.operands.Outputs[0]
+			var typ vmType
+			if target&ir.LocalOutput != 0 {
+				typ = frame.function.LocalTypes[target&^ir.LocalOutput]
+			} else {
+				typ = frame.tempTypes[target]
+			}
+			frame.push(frame.module.zeroValue(typ))
+		}
+		frame.push(newVMValue("String", message))
+		frame.push(newBoolValue(readErr == nil))
+		return nil
+	}
+	if inst.preparedInstructionAux != nil && inst.place != nil {
+		return frame.executePlace(inst)
+	}
 	if inst.preparedInstructionData != nil && inst.operands != nil && len(inst.operands.Inputs) <= 2 {
 		if handled, err := frame.executeScalar(inst); handled {
 			return err
 		}
 		switch inst.op {
 		case preparedLoadIndex, preparedStringRuneAt, preparedStringNextRuneIndex, preparedLen, preparedCap, preparedLoadField, preparedGetPath:
-			if handled, err := frame.executePosition(inst); handled {
+			if handled, err := frame.executePosition(inst, nil); handled {
 				return err
 			}
 		}

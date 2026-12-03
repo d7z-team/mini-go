@@ -24,6 +24,10 @@ func reflectValueLen(module *moduleInstance, value vmValue) int64 {
 			return 0
 		}
 		return int64(data.length())
+	case *waitableResource:
+		if data != nil {
+			return int64(data.bufferLen())
+		}
 	}
 	return 0
 }
@@ -38,6 +42,10 @@ func reflectValueCap(module *moduleInstance, value vmValue) int64 {
 	case *vmArray:
 		if module != nil && module.isArrayType(value.Type) {
 			return int64(data.Len)
+		}
+	case *waitableResource:
+		if data != nil {
+			return int64(data.Capacity)
 		}
 	}
 	return 0
