@@ -98,9 +98,9 @@ fn tail_call_keeps_pending_defers_and_counts_only_bytecode_steps() {
         json!([integer]),
         &[
             (
-                "const",
-                json!({"constant":"answer"}),
-                json!({"outputs":[0]}),
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"answer"]],"outputs":[0]}),
             ),
             (
                 "return",
@@ -112,7 +112,11 @@ fn tail_call_keeps_pending_defers_and_counts_only_bytecode_steps() {
     let cleanup = support::micro_code(
         json!([integer]),
         &[
-            ("const", json!({"constant":"delta"}), json!({"outputs":[0]})),
+            (
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"delta"]],"outputs":[0]}),
+            ),
             (
                 "store_global",
                 json!({"global":"deferred"}),

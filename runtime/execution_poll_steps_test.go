@@ -15,9 +15,9 @@ func TestExecutionPollStepsUsesExactSliceBudget(t *testing.T) {
 		ID: "fn.entry", Signature: testSignature("function() Void"),
 		Code: testMicroCode([]string{"Bool"}, []ir.Instruction{
 			{Op: ir.OpZero, Payload: testTypePayload("Bool")},
-			{Op: ir.OpPop},
+			{Op: ir.OpJump, Payload: ir.JumpPayload{Target: 2}},
 			{Op: ir.OpReturn, Payload: ir.ReturnPayload{}},
-		}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, nil}}),
+		}, [][2][]uint32{{nil, {0}}, {{testReleaseOperand(0)}, nil}, {nil, nil}}),
 	}}
 	instance, err := patchTestProgram(t, artifact, "poll-steps").Instantiate(context.Background(), InstanceOptions{})
 	if err != nil {
@@ -64,9 +64,9 @@ func TestExecutionPollStepsPreservesCumulativeScopeLimit(t *testing.T) {
 		ID: "fn.entry", Signature: testSignature("function() Void"),
 		Code: testMicroCode([]string{"Bool"}, []ir.Instruction{
 			{Op: ir.OpZero, Payload: testTypePayload("Bool")},
-			{Op: ir.OpPop},
+			{Op: ir.OpJump, Payload: ir.JumpPayload{Target: 2}},
 			{Op: ir.OpReturn, Payload: ir.ReturnPayload{}},
-		}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, nil}}),
+		}, [][2][]uint32{{nil, {0}}, {{testReleaseOperand(0)}, nil}, {nil, nil}}),
 	}}
 	instance, err := patchTestProgram(t, artifact, "poll-limit").Instantiate(context.Background(), InstanceOptions{Limits: Limits{MaxSteps: 2}})
 	if err != nil {

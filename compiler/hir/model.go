@@ -122,6 +122,7 @@ const (
 	StmtJump           StatementKind = "jump"
 	StmtJumpIf         StatementKind = "jump_if"
 	StmtTypeDispatch   StatementKind = "type_dispatch"
+	StmtSwitchValue    StatementKind = "switch_value"
 )
 
 type InlineSite struct {
@@ -156,6 +157,7 @@ type Statement struct {
 	SelectCases     []SelectCase
 	SelectDefault   bool
 	TypeCases       []TypeCase
+	ValueCases      []ValueCase
 	DefaultLocal    string
 }
 
@@ -167,6 +169,11 @@ type TypeCase struct {
 	Label    string
 	Binding  string
 	Original bool
+}
+
+type ValueCase struct {
+	Value Expression
+	Label string
 }
 
 // SelectCase refers to already evaluated local operands. Receive destinations
@@ -181,57 +188,51 @@ type SelectCase struct {
 type ExpressionKind string
 
 const (
-	ExprLiteral             ExpressionKind = "literal"
-	ExprConst               ExpressionKind = "const"
-	ExprZero                ExpressionKind = "zero"
-	ExprLocal               ExpressionKind = "local"
-	ExprUpvalue             ExpressionKind = "upvalue"
-	ExprGlobal              ExpressionKind = "global"
-	ExprLet                 ExpressionKind = "let"
-	ExprLetResults          ExpressionKind = "let_results"
-	ExprValues              ExpressionKind = "values"
-	ExprBlock               ExpressionKind = "block"
-	ExprUnary               ExpressionKind = "unary"
-	ExprBinary              ExpressionKind = "binary"
-	ExprMinMax              ExpressionKind = "min_max"
-	ExprCallDirect          ExpressionKind = "call_direct"
-	ExprPrimitive           ExpressionKind = "primitive"
-	ExprCallValue           ExpressionKind = "call_value"
-	ExprCallInterface       ExpressionKind = "call_interface"
-	ExprFunction            ExpressionKind = "function"
-	ExprLoadExport          ExpressionKind = "load_export"
-	ExprSequence            ExpressionKind = "sequence"
-	ExprMap                 ExpressionKind = "map"
-	ExprStruct              ExpressionKind = "struct"
-	ExprMakeSlice           ExpressionKind = "make_slice"
-	ExprMakeChan            ExpressionKind = "make_chan"
-	ExprLoadIndex           ExpressionKind = "load_index"
-	ExprLoadIndexOK         ExpressionKind = "load_index_ok"
-	ExprStringRuneAt        ExpressionKind = "string_rune_at"
-	ExprStringNextRuneIndex ExpressionKind = "string_next_rune_index"
-	ExprSlice               ExpressionKind = "slice"
-	ExprLen                 ExpressionKind = "len"
-	ExprCap                 ExpressionKind = "cap"
-	ExprAppend              ExpressionKind = "append"
-	ExprDelete              ExpressionKind = "delete"
-	ExprClear               ExpressionKind = "clear"
-	ExprCopy                ExpressionKind = "copy"
-	ExprMapKeys             ExpressionKind = "map_keys"
-	ExprMapIterNext         ExpressionKind = "map_iter_next"
-	ExprLoadField           ExpressionKind = "load_field"
-	ExprTypeAssert          ExpressionKind = "type_assert"
-	ExprTypeAssertOK        ExpressionKind = "type_assert_ok"
-	ExprConvert             ExpressionKind = "convert"
-	ExprAddressOf           ExpressionKind = "address_of"
-	ExprLoadIndirect        ExpressionKind = "load_indirect"
-	ExprChanRecv            ExpressionKind = "chan_recv"
-	ExprChanRecvOK          ExpressionKind = "chan_recv_ok"
-	ExprChanCanRecv         ExpressionKind = "chan_can_recv"
-	ExprChanTryRecv         ExpressionKind = "chan_try_recv"
-	ExprChanTrySend         ExpressionKind = "chan_try_send"
-	ExprChanCanSend         ExpressionKind = "chan_can_send"
-	ExprChanClose           ExpressionKind = "chan_close"
-	ExprRecover             ExpressionKind = "recover"
+	ExprLiteral          ExpressionKind = "literal"
+	ExprConst            ExpressionKind = "const"
+	ExprZero             ExpressionKind = "zero"
+	ExprLocal            ExpressionKind = "local"
+	ExprUpvalue          ExpressionKind = "upvalue"
+	ExprGlobal           ExpressionKind = "global"
+	ExprLet              ExpressionKind = "let"
+	ExprLetResults       ExpressionKind = "let_results"
+	ExprValues           ExpressionKind = "values"
+	ExprBlock            ExpressionKind = "block"
+	ExprUnary            ExpressionKind = "unary"
+	ExprBinary           ExpressionKind = "binary"
+	ExprMinMax           ExpressionKind = "min_max"
+	ExprCallDirect       ExpressionKind = "call_direct"
+	ExprPrimitive        ExpressionKind = "primitive"
+	ExprCallValue        ExpressionKind = "call_value"
+	ExprCallInterface    ExpressionKind = "call_interface"
+	ExprFunction         ExpressionKind = "function"
+	ExprLoadExport       ExpressionKind = "load_export"
+	ExprSequence         ExpressionKind = "sequence"
+	ExprMap              ExpressionKind = "map"
+	ExprStruct           ExpressionKind = "struct"
+	ExprMakeSlice        ExpressionKind = "make_slice"
+	ExprMakeChan         ExpressionKind = "make_chan"
+	ExprLoadIndex        ExpressionKind = "load_index"
+	ExprLoadIndexOK      ExpressionKind = "load_index_ok"
+	ExprStringDecodeRune ExpressionKind = "string_decode_rune"
+	ExprSlice            ExpressionKind = "slice"
+	ExprLen              ExpressionKind = "len"
+	ExprCap              ExpressionKind = "cap"
+	ExprAppend           ExpressionKind = "append"
+	ExprDelete           ExpressionKind = "delete"
+	ExprClear            ExpressionKind = "clear"
+	ExprCopy             ExpressionKind = "copy"
+	ExprMapIterNext      ExpressionKind = "map_iter_next"
+	ExprLoadField        ExpressionKind = "load_field"
+	ExprTypeAssert       ExpressionKind = "type_assert"
+	ExprTypeAssertOK     ExpressionKind = "type_assert_ok"
+	ExprConvert          ExpressionKind = "convert"
+	ExprAddressOf        ExpressionKind = "address_of"
+	ExprLoadIndirect     ExpressionKind = "load_indirect"
+	ExprChanRecv         ExpressionKind = "chan_recv"
+	ExprChanRecvOK       ExpressionKind = "chan_recv_ok"
+	ExprChanClose        ExpressionKind = "chan_close"
+	ExprRecover          ExpressionKind = "recover"
 )
 
 type Expression struct {

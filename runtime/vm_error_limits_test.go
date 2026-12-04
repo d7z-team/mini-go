@@ -102,7 +102,6 @@ func TestVMReportsEveryBlockedExecutionContext(t *testing.T) {
 	wait := []ir.Instruction{
 		{Op: ir.OpZero, Payload: ir.TypePayload{Type: testType("Waitable<Int>")}},
 		{Op: ir.OpWaitableRecv},
-		{Op: ir.OpPop},
 		{Op: ir.OpReturn, Payload: ir.ReturnPayload{}},
 	}
 	artifact := ir.NewArtifact("example/all-blocked", "main")
@@ -112,9 +111,9 @@ func TestVMReportsEveryBlockedExecutionContext(t *testing.T) {
 			Code: testMicroCode([]string{"function() Void", "Waitable<Int>", "Int"}, append([]ir.Instruction{
 				{Op: ir.OpMakeClosure, Payload: ir.ClosurePayload{Function: "fn.child"}},
 				{Op: ir.OpSpawn, Payload: ir.CallPayload{}},
-			}, wait...), [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, {1}}, {{1}, {2}}, {{2}, nil}, {nil, nil}}),
+			}, wait...), [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, {1}}, {{1}, {2}}, {nil, nil}}),
 		},
-		{ID: "fn.child", Signature: testSignature("function() Void"), Code: testMicroCode([]string{"Waitable<Int>", "Int"}, wait, [][2][]uint32{{nil, {0}}, {{0}, {1}}, {{1}, nil}, {nil, nil}})},
+		{ID: "fn.child", Signature: testSignature("function() Void"), Code: testMicroCode([]string{"Waitable<Int>", "Int"}, wait, [][2][]uint32{{nil, {0}}, {{0}, {1}}, {nil, nil}})},
 	}
 	artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.main"}}
 	vm, err := loadTestEngine(artifact)
@@ -169,13 +168,12 @@ func TestVMEnforcesStepLimitInsideLoopAndKeepsLibraryOpen(t *testing.T) {
 	artifact.Functions = []ir.Function{{
 		ID:        "fn.main",
 		Signature: testSignature("function() Void"),
-		Code: testMicroCode([]string{}, []ir.Instruction{{
-			Op:      ir.OpLabel,
-			Payload: ir.LabelPayload{Label: "loop"},
-		}, {
-			Op:      ir.OpJump,
-			Payload: ir.JumpPayload{Label: "loop"},
-		}}, [][2][]uint32{{nil, nil}, {nil, nil}}),
+		Code: testMicroCode([]string{}, []ir.Instruction{
+			{
+				Op:      ir.OpJump,
+				Payload: ir.JumpPayload{Target: 0},
+			},
+		}, [][2][]uint32{{nil, nil}}),
 	}}
 	artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.main"}}
 

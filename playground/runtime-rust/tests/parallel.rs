@@ -43,7 +43,11 @@ fn shared_program() -> Arc<Program> {
             json!({"upvalue":"counter"}),
             json!({"outputs":[1]}),
         ),
-        ("const", json!({"constant":"one"}), json!({"outputs":[2]})),
+        (
+            "convert",
+            json!({}),
+            json!({"inputs":[[1,"one"]],"outputs":[2]}),
+        ),
         (
             "binary",
             json!({"operator":"+"}),
@@ -72,7 +76,7 @@ fn shared_program() -> Arc<Program> {
                 json!({"type":slice,"element_count":0}),
                 json!({"outputs":[4]}),
             ),
-            ("pop", json!({}), json!({"inputs":[[0,4]],"release":[4]})),
+            ("jump", json!({}), json!({"release":[4]})),
         ]);
     }
     worker.extend([
@@ -92,9 +96,9 @@ fn shared_program() -> Arc<Program> {
 
     let mut main = vec![
         (
-            "const",
-            json!({"constant":"workers"}),
-            json!({"outputs":[0]}),
+            "convert",
+            json!({}),
+            json!({"inputs":[[1,"workers"]],"outputs":[0]}),
         ),
         (
             "make_waitable",
@@ -135,7 +139,7 @@ fn shared_program() -> Arc<Program> {
                 json!({}),
                 json!({"inputs":[[0,1]],"outputs":[3],"release":[1]}),
             ),
-            ("pop", json!({}), json!({"inputs":[[0,3]],"release":[3]})),
+            ("jump", json!({}), json!({"release":[3]})),
         ]);
     }
     main.extend([
@@ -187,9 +191,12 @@ fn call_defer_program() -> Arc<Program> {
     let boolean = json!({"kind":3,"primitive":1});
     let function = json!({"kind":10,"node":"function"});
     let helper = [
-        ("label", json!({"label":"loop"}), json!({})),
         ("load_local", json!({"local":"i"}), json!({"outputs":[0]})),
-        ("const", json!({"constant":"one"}), json!({"outputs":[1]})),
+        (
+            "convert",
+            json!({}),
+            json!({"inputs":[[1,"one"]],"outputs":[1]}),
+        ),
         (
             "binary",
             json!({"operator":"+"}),
@@ -201,7 +208,11 @@ fn call_defer_program() -> Arc<Program> {
             json!({"inputs":[[0,2]],"release":[2]}),
         ),
         ("load_local", json!({"local":"i"}), json!({"outputs":[0]})),
-        ("const", json!({"constant":"limit"}), json!({"outputs":[1]})),
+        (
+            "convert",
+            json!({}),
+            json!({"inputs":[[1,"limit"]],"outputs":[1]}),
+        ),
         (
             "binary",
             json!({"operator":"<"}),
@@ -209,13 +220,13 @@ fn call_defer_program() -> Arc<Program> {
         ),
         (
             "jump_if",
-            json!({"label":"loop"}),
+            json!({"target":0}),
             json!({"inputs":[[0,3]],"release":[3]}),
         ),
         (
-            "const",
-            json!({"constant":"answer"}),
-            json!({"outputs":[0]}),
+            "convert",
+            json!({}),
+            json!({"inputs":[[1,"answer"]],"outputs":[0]}),
         ),
         (
             "return",
@@ -227,9 +238,9 @@ fn call_defer_program() -> Arc<Program> {
     for global in ["start", "done"] {
         main.extend([
             (
-                "const",
-                json!({"constant":"workers"}),
-                json!({"outputs":[0]}),
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"workers"]],"outputs":[0]}),
             ),
             (
                 "make_waitable",
@@ -328,9 +339,9 @@ fn call_defer_program() -> Arc<Program> {
                     {"id":"worker","locals":[{"id":"result","type":integer}],"code":micro_code(json!([channel,integer]), &[
                         ("load_global",json!({"global":"start"}),json!({"outputs":[0]})),
                         ("waitable_recv",json!({}),json!({"inputs":[[0,0]],"outputs":[1],"release":[0]})),
-                        ("pop",json!({}),json!({"inputs":[[0,1]],"release":[1]})),
+                        ("jump",json!({}),json!({"release":[1]})),
                         ("call_direct",json!({"function":"recovered","result_count":1}),json!({"outputs":[1]})),
-                        ("pop",json!({}),json!({"inputs":[[0,1]],"release":[1]})),
+                        ("jump",json!({}),json!({"release":[1]})),
                         ("call_direct",json!({"function":"nested","result_count":1}),json!({"outputs":[1]})),
                         ("store_local",json!({"local":"result"}),json!({"inputs":[[0,1]],"release":[1]})),
                         ("load_global",json!({"global":"done"}),json!({"outputs":[0]})),
@@ -348,13 +359,13 @@ fn call_defer_program() -> Arc<Program> {
                     {"id":"recovered","signature":{"results":[integer]},"code":micro_code(json!([function,{"kind":3,"primitive":2},integer]), &[
                         ("make_closure",json!({"function":"recoverer"}),json!({"outputs":[0]})),
                         ("defer_push",json!({}),json!({"inputs":[[0,0]],"release":[0]})),
-                        ("const",json!({"constant":"panic"}),json!({"outputs":[1]})),
+                        ("convert", json!({}), json!({"inputs":[[1,"panic"]],"outputs":[1]})),
                         ("panic",json!({}),json!({"inputs":[[0,1]],"release":[1]})),
                         ("zero",json!({"type":integer}),json!({"outputs":[2]})),
                         ("return",json!({"result_count":1}),json!({"inputs":[[0,2]],"release":[2]}))])},
                     {"id":"recoverer","code":micro_code(json!([{"kind":2}]), &[
                         ("recover",json!({}),json!({"outputs":[0]})),
-                        ("pop",json!({}),json!({"inputs":[[0,0]],"release":[0]})),
+                        ("jump",json!({}),json!({"release":[0]})),
                         ("return",json!({}),json!({}))])}
                 ]
             })),

@@ -184,23 +184,21 @@ func writeFunctions(w io.Writer, functions []Function, table *types.TypeTable, s
 					fmt.Fprintf(w, " %s", payload)
 				}
 			}
-			if inst.Op != OpLabel {
-				if len(symbols) > 0 {
-					fmt.Fprintf(w, " pc=%d", pc)
-				}
-				if loc < len(info.Locations) && info.Locations[loc].PC == pc {
-					at := info.Locations[loc]
-					p := at.Points[0]
-					fmt.Fprintf(w, " %s:%d:%d", p.File, p.Line, p.Column)
-					for site := at.Inline; site > 0; {
-						s := info.InlineSites[site-1]
-						fmt.Fprintf(w, " <- %s.%s at %s:%d:%d", s.Module, s.Function, s.Call.File, s.Call.Line, s.Call.Column)
-						site = s.Parent
-					}
-					loc++
-				}
-				pc++
+			if len(symbols) > 0 {
+				fmt.Fprintf(w, " pc=%d", pc)
 			}
+			if loc < len(info.Locations) && info.Locations[loc].PC == pc {
+				at := info.Locations[loc]
+				p := at.Points[0]
+				fmt.Fprintf(w, " %s:%d:%d", p.File, p.Line, p.Column)
+				for site := at.Inline; site > 0; {
+					s := info.InlineSites[site-1]
+					fmt.Fprintf(w, " <- %s.%s at %s:%d:%d", s.Module, s.Function, s.Call.File, s.Call.Line, s.Call.Column)
+					site = s.Parent
+				}
+				loc++
+			}
+			pc++
 			fmt.Fprintln(w)
 		}
 	}

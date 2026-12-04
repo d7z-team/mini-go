@@ -15,10 +15,10 @@ func TestInstantiateCompletesRootInitialization(t *testing.T) {
 	artifact.Globals = []ir.Global{{ID: "global.ready", Type: testType("Bool")}}
 	artifact.Functions = []ir.Function{
 		{ID: moduleInitFunctionID, Signature: testSignature("function() Void"), Code: testMicroCode([]string{"Bool"}, []ir.Instruction{
-			{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "const.true"}},
+			{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Bool")}},
 			{Op: ir.OpStoreGlobal, Payload: ir.GlobalPayload{Global: "global.ready"}},
 			{Op: ir.OpReturn, Payload: ir.ReturnPayload{}},
-		}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, nil}})},
+		}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, nil}, {nil, nil}})},
 		{ID: "fn.entry", Signature: testSignature("function() Bool"), Code: testMicroCode([]string{"Bool"}, []ir.Instruction{
 			{Op: ir.OpLoadGlobal, Payload: ir.GlobalPayload{Global: "global.ready"}},
 			{Op: ir.OpReturn, Payload: ir.ReturnPayload{ResultCount: 1}},
@@ -89,9 +89,9 @@ func TestInstantiateFailureClosesFFISession(t *testing.T) {
 	artifact.Constants = []ir.Constant{{ID: "const.failure", Type: testType("String"), Value: json.RawMessage(`"init failed"`)}}
 	artifact.Functions = []ir.Function{
 		{ID: moduleInitFunctionID, Signature: testSignature("function() Void"), Code: testMicroCode([]string{"String"}, []ir.Instruction{
-			{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "const.failure"}},
+			{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("String")}},
 			{Op: ir.OpPanic},
-		}, [][2][]uint32{{nil, {0}}, {{0}, nil}})},
+		}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, nil}})},
 		{ID: "fn.entry", Signature: testSignature("function() Void"), Code: testMicroCode([]string{}, []ir.Instruction{{Op: ir.OpReturn, Payload: ir.ReturnPayload{}}}, [][2][]uint32{{nil, nil}})},
 	}
 	bridge := &instanceLifecycleBridge{}

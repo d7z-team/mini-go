@@ -171,16 +171,9 @@ func (l *loader) loadPackage(pkg ir.Package) (*executable, error) {
 			temporaryTypes[index] = prepareType(ref)
 			temporaryLayouts[index] = prepareTypeLayout(temporaryTypes[index])
 		}
-		labels := make(map[string]int, len(flow.Labels))
-		for name, wirePC := range flow.Labels {
-			labels[name] = flow.WireToExecutable[wirePC]
-		}
-		instructions := make([]preparedInstruction, 0, code.InstructionCount()-len(labels))
-		cold := make([]preparedInstructionData, code.InstructionCount()-len(labels))
+		instructions := make([]preparedInstruction, 0, code.InstructionCount())
+		cold := make([]preparedInstructionData, code.InstructionCount())
 		for i, packed := range code.Instructions() {
-			if packed.Op == ir.OpLabel {
-				continue
-			}
 			payload, err := code.CopyPayload(packed.Op, packed.Descriptor)
 			if err != nil {
 				return nil, err
@@ -252,16 +245,19 @@ func (l *loader) loadPackage(pkg ir.Package) (*executable, error) {
 					prepared.outputKind = temporaryLayouts[dst].Primitive
 				}
 			}
-			if prepared.constant != nil {
-				prepared.constantIndex = constantIndexes[prepared.constant.Constant]
-			}
 			if prepared.local != nil {
 				prepared.localIndex = localIndexes[prepared.local.Local]
 			}
 			if prepared.jump != nil {
-				prepared.jumpPC = labels[prepared.jump.Label]
+				prepared.jumpPC = int(prepared.jump.Target)
 			}
 			if prepared.preparedInstructionAux != nil {
+				if prepared.op == preparedSwitchValue {
+					prepared.valueSwitch, err = prepareValueSwitch(payload.(ir.SwitchValuePayload), &artifact, constantIndexes)
+					if err != nil {
+						return nil, fmt.Errorf("function %s: %w", fn.ID, err)
+					}
+				}
 				if prepared.op == preparedCallInterface {
 					prepared.interfaceCallIndex = interfaceCallSites
 					interfaceCallSites++
@@ -273,12 +269,12 @@ func (l *loader) loadPackage(pkg ir.Package) (*executable, error) {
 					prepared.globalIndex = globalIndexes[prepared.global.Global]
 				}
 				if payload := prepared.typeDispatch; payload != nil {
-					dispatch := &preparedTypeSwitch{subject: localIndexes[payload.Subject], fallback: labels[payload.Default], fallbackLocal: -1}
+					dispatch := &preparedTypeSwitch{subject: localIndexes[payload.Subject], fallback: int(payload.DefaultTarget), fallbackLocal: -1}
 					if payload.DefaultLocal != "" {
 						dispatch.fallbackLocal = localIndexes[payload.DefaultLocal]
 					}
 					for _, match := range payload.Cases {
-						entry := preparedTypeCase{typ: prepareType(match.Type), target: labels[match.Label], binding: -1, original: match.Original}
+						entry := preparedTypeCase{typ: prepareType(match.Type), target: int(match.Target), binding: -1, original: match.Original}
 						if match.Binding != "" {
 							entry.binding = localIndexes[match.Binding]
 						}
@@ -352,7 +348,7 @@ func (l *loader) loadPackage(pkg ir.Package) (*executable, error) {
 			instruction.private = instruction.classifyPrivate(localTypes, localEscapes)
 			if instruction.private {
 				instruction.effects &^= ir.EffectAllocate
-				if instruction.op != preparedLoadIndex && instruction.op != preparedStringRuneAt && instruction.op != preparedStringNextRuneIndex &&
+				if instruction.op != preparedLoadIndex && instruction.op != preparedStringDecodeRune &&
 					instruction.op != preparedTypeAssert &&
 					instruction.operator != operatorDiv && instruction.operator != operatorMod && instruction.operator != operatorShiftLeft && instruction.operator != operatorShiftRight {
 					instruction.effects &^= ir.EffectTrap
@@ -448,8 +444,8 @@ func (l *loader) loadPackage(pkg ir.Package) (*executable, error) {
 		loaded.ReferenceCells = references.Cells
 		loaded.ReferenceMaps = make([][]uint64, len(instructions)+1)
 		// The end PC retains named results while completion and defers run.
-		for wirePC, execPC := range flow.WireToExecutable {
-			loaded.ReferenceMaps[execPC] = references.Maps[references.AtPC[wirePC]]
+		for pc := range loaded.ReferenceMaps {
+			loaded.ReferenceMaps[pc] = references.Maps[references.AtPC[pc]]
 		}
 		functions[fn.ID] = loaded
 		functionIndexes[fn.ID] = len(functionOrder)

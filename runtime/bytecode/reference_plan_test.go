@@ -57,14 +57,14 @@ func TestFrameReferencesTypeDispatchKillsOnlySelectedBinding(t *testing.T) {
 		fn := Function{
 			Locals: []Local{{ID: "subject", Type: testType("Any")}, {ID: "binding", Type: testType("String")}, {ID: "fallback", Type: testType("String")}},
 			Code: testMicroCode([]string{"String"}, []Instruction{
-				{Op: OpTypeDispatch, Payload: TypeDispatchPayload{Subject: "subject", Default: "default", Cases: []TypeCase{{Type: testType("String"), Label: "match", Binding: "binding"}}}},
-				{Op: OpLabel, Payload: LabelPayload{Label: "match"}},
+				{Op: OpTypeDispatch, Payload: TypeDispatchPayload{Subject: "subject", DefaultTarget: 3, Cases: []TypeCase{{Type: testType("String"), Target: 1, Binding: "binding"}}}},
+
 				{Op: OpLoadLocal, Payload: LocalPayload{Local: "binding"}},
 				{Op: OpReturn, Payload: ReturnPayload{ResultCount: 1}},
-				{Op: OpLabel, Payload: LabelPayload{Label: "default"}},
+
 				{Op: OpLoadLocal, Payload: LocalPayload{Local: defaultValue}},
 				{Op: OpReturn, Payload: ReturnPayload{ResultCount: 1}},
-			}, [][2][]uint32{{nil, nil}, {nil, nil}, {nil, {0}}, {{0}, nil}, {nil, nil}, {nil, {0}}, {{0}, nil}}),
+			}, [][2][]uint32{{nil, nil}, {nil, {0}}, {{0}, nil}, {nil, {0}}, {{0}, nil}}),
 		}
 		plan, err := PrepareFrameReferences(&fn, []bool{true, true, true}, []bool{true}, nil)
 		if err != nil {
@@ -76,8 +76,12 @@ func TestFrameReferencesTypeDispatchKillsOnlySelectedBinding(t *testing.T) {
 			assertReferenceRoots(t, plan, 0, 0, 2)
 		}
 		assertReferenceRoots(t, plan, 1, 1)
-		assertReferenceRoots(t, plan, 2, 1)
-		assertReferenceRoots(t, plan, 3, 3)
+		assertReferenceRoots(t, plan, 2, 3)
+		if preserveDefault {
+			assertReferenceRoots(t, plan, 3, 1)
+		} else {
+			assertReferenceRoots(t, plan, 3, 2)
+		}
 	}
 }
 
@@ -140,12 +144,11 @@ func TestFrameReferencesLoopAndNamedResultUnwind(t *testing.T) {
 		ResultLocals: []string{"result"},
 		Upvalues:     []Upvalue{{ID: "shared", Type: testType("Int")}},
 		Code: testMicroCode([]string{"Bool", "String"}, []Instruction{
-			{Op: OpLabel, Payload: LabelPayload{Label: "again"}},
 			{Op: OpLoadLocal, Payload: LocalPayload{Local: "loop"}},
 			{Op: OpStoreUpvalue, Payload: UpvaluePayload{Upvalue: "shared"}},
-			{Op: OpJumpIf, Payload: JumpPayload{Label: "again"}},
+			{Op: OpJumpIf, Payload: JumpPayload{Target: 0}},
 			{Op: OpPanic},
-		}, [][2][]uint32{{nil, nil}, {nil, {1}}, {nil, nil}, {{0}, nil}, {{1}, nil}}),
+		}, [][2][]uint32{{nil, {1}}, {nil, nil}, {{0}, nil}, {{1}, nil}}),
 	}
 	fn.Code.Operands[2].Inputs = []Operand{{Kind: OperandConstant, Index: 0}}
 	plan, err := PrepareFrameReferences(&fn, []bool{true, true}, []bool{false, true}, nil)
@@ -153,11 +156,10 @@ func TestFrameReferencesLoopAndNamedResultUnwind(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertReferenceRoots(t, plan, 0, 0, 1, 4)
-	assertReferenceRoots(t, plan, 1, 0, 1, 4)
+	assertReferenceRoots(t, plan, 1, 0, 1, 3, 4)
 	assertReferenceRoots(t, plan, 2, 0, 1, 3, 4)
-	assertReferenceRoots(t, plan, 3, 0, 1, 3, 4)
-	assertReferenceRoots(t, plan, 4, 0, 3)
-	assertReferenceRoots(t, plan, 5, 0)
+	assertReferenceRoots(t, plan, 3, 0, 3)
+	assertReferenceRoots(t, plan, 4, 0)
 }
 
 func TestFrameReferencesValidateReleaseAcrossInstructionBoundary(t *testing.T) {

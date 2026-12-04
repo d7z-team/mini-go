@@ -1,7 +1,7 @@
 {
   "format": "mini-go-ir",
-  "version": 41,
-  "opcode_set": "minigo.ir.v23",
+  "version": 42,
+  "opcode_set": "minigo.ir.v24",
   "symbols_format": "mini-go-program-symbols",
   "symbols_version": 2,
   "symbols_contract": "minigo.symbols.v2",
@@ -22,7 +22,7 @@
       "name": "opcode_set",
       "type": "string",
       "required": true,
-      "rule": "must be \"minigo.ir.v23\""
+      "rule": "must be \"minigo.ir.v24\""
     },
     {
       "name": "module",
@@ -386,7 +386,7 @@
     {
       "name": "outputs",
       "type": "[]uint32",
-      "rule": "distinct typed targets: high bit clear selects a temporary slot disjoint from input slots; high bit set selects a private local value by the low 31 bits. Unary, binary, zero, len, cap, string-next-rune-index, get-path and single-result producers require one output; call_direct and map_iter_next may write multiple results directly to distinct private locals"
+      "rule": "distinct typed targets: high bit clear selects a temporary slot disjoint from input slots; high bit set selects a private local value by the low 31 bits. Unary, binary, zero, len, cap, get-path and single-result producers require one output; call_direct, map_iter_next and string_decode_rune may write multiple results directly to distinct private locals"
     },
     {
       "name": "release",
@@ -774,6 +774,26 @@
   ],
   "payloads": [
     {
+      "name": "switch_value",
+      "fields": [
+        {
+          "name": "type",
+          "type": "TypeRef",
+          "required": true
+        },
+        {
+          "name": "default",
+          "type": "uint32",
+          "required": true
+        },
+        {
+          "name": "cases",
+          "type": "[]value-case",
+          "required": true
+        }
+      ]
+    },
+    {
       "name": "op_set",
       "fields": [
         {
@@ -820,7 +840,7 @@
         },
         {
           "name": "default",
-          "type": "label",
+          "type": "uint32",
           "required": true
         },
         {
@@ -831,6 +851,21 @@
           "name": "cases",
           "type": "[]type-case",
           "required": true
+        }
+      ]
+    },
+    {
+      "name": "jump",
+      "fields": [
+        {
+          "name": "target",
+          "type": "uint32",
+          "required": true,
+          "rule": "executable instruction index or completion"
+        },
+        {
+          "name": "negate",
+          "type": "bool"
         }
       ]
     },
@@ -850,16 +885,6 @@
           "name": "cases",
           "type": "[]select-case",
           "rule": "evaluated channel local and either send local or receive value/ok locals"
-        }
-      ]
-    },
-    {
-      "name": "const",
-      "fields": [
-        {
-          "name": "constant",
-          "type": "constant-id",
-          "required": true
         }
       ]
     },
@@ -1107,31 +1132,6 @@
       ]
     },
     {
-      "name": "label",
-      "fields": [
-        {
-          "name": "label",
-          "type": "label",
-          "required": true
-        }
-      ]
-    },
-    {
-      "name": "jump",
-      "fields": [
-        {
-          "name": "label",
-          "type": "label",
-          "required": true
-        },
-        {
-          "name": "negate",
-          "type": "bool",
-          "rule": "jump_if branches when condition differs from negate; defaults to false; ignored by unconditional jump"
-        }
-      ]
-    },
-    {
       "name": "call",
       "fields": [
         {
@@ -1294,18 +1294,6 @@
     },
     {
       "effects": 3,
-      "op": "const",
-      "category": "value",
-      "payload": "const",
-      "operands": "write constant",
-      "arity": {
-        "kind": "fixed",
-        "inputs": 0,
-        "outputs": 1
-      }
-    },
-    {
-      "effects": 3,
       "op": "zero",
       "category": "value",
       "payload": "type",
@@ -1314,17 +1302,6 @@
         "kind": "fixed",
         "inputs": 0,
         "outputs": 1
-      }
-    },
-    {
-      "effects": 0,
-      "op": "pop",
-      "category": "value",
-      "operands": "read 1",
-      "arity": {
-        "kind": "fixed",
-        "inputs": 1,
-        "outputs": 0
       }
     },
     {
@@ -1420,18 +1397,6 @@
       "arity": {
         "kind": "fixed",
         "inputs": 1,
-        "outputs": 0
-      }
-    },
-    {
-      "effects": 0,
-      "op": "label",
-      "category": "control",
-      "payload": "label",
-      "operands": "no temporary operands",
-      "arity": {
-        "kind": "fixed",
-        "inputs": 0,
         "outputs": 0
       }
     },
@@ -1656,28 +1621,6 @@
     },
     {
       "effects": 3,
-      "op": "string_rune_at",
-      "category": "composite",
-      "operands": "read string and index, write rune",
-      "arity": {
-        "kind": "fixed",
-        "inputs": 2,
-        "outputs": 1
-      }
-    },
-    {
-      "effects": 3,
-      "op": "string_next_rune_index",
-      "category": "composite",
-      "operands": "read string and index, write next index",
-      "arity": {
-        "kind": "fixed",
-        "inputs": 2,
-        "outputs": 1
-      }
-    },
-    {
-      "effects": 3,
       "op": "slice",
       "category": "composite",
       "operands": "read object/low/high/max, write slice",
@@ -1751,17 +1694,6 @@
       "arity": {
         "kind": "fixed",
         "inputs": 2,
-        "outputs": 1
-      }
-    },
-    {
-      "effects": 7,
-      "op": "map_keys",
-      "category": "composite",
-      "operands": "read map, write array of keys",
-      "arity": {
-        "kind": "fixed",
-        "inputs": 1,
         "outputs": 1
       }
     },
@@ -1942,54 +1874,6 @@
         "outputs": 2
       },
       "notes": "compiler-defined receive capability with completion state"
-    },
-    {
-      "effects": 133,
-      "op": "waitable_can_recv",
-      "category": "waitable",
-      "operands": "read waitable, write ready",
-      "arity": {
-        "kind": "fixed",
-        "inputs": 1,
-        "outputs": 1
-      },
-      "notes": "receive readiness probe"
-    },
-    {
-      "effects": 137,
-      "op": "waitable_try_recv",
-      "category": "waitable",
-      "operands": "read waitable, write value/ready",
-      "arity": {
-        "kind": "fixed",
-        "inputs": 1,
-        "outputs": 2
-      },
-      "notes": "non-blocking receive attempt"
-    },
-    {
-      "effects": 137,
-      "op": "waitable_try_send",
-      "category": "waitable",
-      "operands": "read waitable/value, write ready",
-      "arity": {
-        "kind": "fixed",
-        "inputs": 2,
-        "outputs": 1
-      },
-      "notes": "non-blocking send attempt"
-    },
-    {
-      "effects": 133,
-      "op": "waitable_can_send",
-      "category": "waitable",
-      "operands": "read waitable, write ready",
-      "arity": {
-        "kind": "fixed",
-        "inputs": 1,
-        "outputs": 1
-      },
-      "notes": "send readiness probe"
     },
     {
       "effects": 137,
@@ -2191,6 +2075,30 @@
         "outputs": 1
       },
       "notes": "Requires exactly 64 input bytes. Reads state and block and returns the updated state by value."
+    },
+    {
+      "effects": 3,
+      "op": "string_decode_rune",
+      "category": "composite",
+      "operands": "read string and byte index, write rune and next byte index",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 2,
+        "outputs": 2
+      }
+    },
+    {
+      "effects": 0,
+      "op": "switch_value",
+      "category": "control",
+      "payload": "switch_value",
+      "operands": "read a value and branch to a constant case or default",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 1,
+        "outputs": 0
+      },
+      "terminal": true
     }
   ],
   "reflect_operations": [

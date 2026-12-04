@@ -12,10 +12,8 @@ import (
 type preparedOpcode uint8
 
 const (
-	preparedConst preparedOpcode = iota
-	preparedZero
+	preparedZero preparedOpcode = iota
 	preparedHasOps
-	preparedPop
 	preparedUnary
 	preparedBinary
 	preparedMinMax
@@ -43,8 +41,6 @@ const (
 	preparedMakeWaitable
 	preparedLoadIndex
 	preparedLoadIndexOK
-	preparedStringRuneAt
-	preparedStringNextRuneIndex
 	preparedSlice
 	preparedLen
 	preparedCap
@@ -52,7 +48,6 @@ const (
 	preparedDelete
 	preparedClear
 	preparedCopy
-	preparedMapKeys
 	preparedMapIterInit
 	preparedMapIterNext
 	preparedMapIterClose
@@ -68,10 +63,6 @@ const (
 	preparedWaitableSend
 	preparedWaitableRecv
 	preparedWaitableRecvOK
-	preparedWaitableCanRecv
-	preparedWaitableTryRecv
-	preparedWaitableTrySend
-	preparedWaitableCanSend
 	preparedWaitableClose
 	preparedInitModule
 	preparedLoadExport
@@ -92,84 +83,79 @@ const (
 	preparedMapEntryIDs
 	preparedMapReadEntry
 	preparedCollectionSize
+	preparedStringDecodeRune
+	preparedSwitchValue
 )
 
 var preparedOpcodes = map[ir.Opcode]preparedOpcode{
-	ir.OpHasOps:       preparedHasOps,
-	ir.OpReinterpret:  preparedReinterpret,
-	ir.OpTimerArm:     preparedTimerArm,
-	ir.OpTimerDisarm:  preparedTimerDisarm,
-	ir.OpMutexLock:    preparedMutexLock,
-	ir.OpMutexTryLock: preparedMutexTryLock,
-	ir.OpMutexUnlock:  preparedMutexUnlock,
-	ir.OpGetPath:      preparedGetPath,
+	ir.OpStringDecodeRune: preparedStringDecodeRune,
+	ir.OpSwitchValue:      preparedSwitchValue,
+	ir.OpHasOps:           preparedHasOps,
+	ir.OpReinterpret:      preparedReinterpret,
+	ir.OpTimerArm:         preparedTimerArm,
+	ir.OpTimerDisarm:      preparedTimerDisarm,
+	ir.OpMutexLock:        preparedMutexLock,
+	ir.OpMutexTryLock:     preparedMutexTryLock,
+	ir.OpMutexUnlock:      preparedMutexUnlock,
+	ir.OpGetPath:          preparedGetPath,
 
-	ir.OpTypeDispatch:        preparedTypeDispatch,
-	ir.OpSelect:              preparedSelect,
-	ir.OpMapIterInit:         preparedMapIterInit,
-	ir.OpMapIterNext:         preparedMapIterNext,
-	ir.OpMapIterClose:        preparedMapIterClose,
-	ir.OpConst:               preparedConst,
-	ir.OpZero:                preparedZero,
-	ir.OpPop:                 preparedPop,
-	ir.OpUnary:               preparedUnary,
-	ir.OpBinary:              preparedBinary,
-	ir.OpMinMax:              preparedMinMax,
-	ir.OpLoadLocal:           preparedLoadLocal,
-	ir.OpStoreLocal:          preparedStoreLocal,
-	ir.OpLoadUpvalue:         preparedLoadUpvalue,
-	ir.OpStoreUpvalue:        preparedStoreUpvalue,
-	ir.OpLoadGlobal:          preparedLoadGlobal,
-	ir.OpStoreGlobal:         preparedStoreGlobal,
-	ir.OpJump:                preparedJump,
-	ir.OpJumpIf:              preparedJumpIf,
-	ir.OpReturn:              preparedReturn,
-	ir.OpPanic:               preparedPanic,
-	ir.OpRecover:             preparedRecover,
-	ir.OpDeferPush:           preparedDeferPush,
-	ir.OpCallValue:           preparedCallValue,
-	ir.OpCallDirect:          preparedCallDirect,
-	ir.OpCallInterface:       preparedCallInterface,
-	ir.OpTailCallDirect:      preparedTailCallDirect,
-	ir.OpMakeClosure:         preparedMakeClosure,
-	ir.OpMakeSequence:        preparedMakeSequence,
-	ir.OpMakeMap:             preparedMakeMap,
-	ir.OpMakeStruct:          preparedMakeStruct,
-	ir.OpMakeSlice:           preparedMakeSlice,
-	ir.OpMakeWaitable:        preparedMakeWaitable,
-	ir.OpLoadIndex:           preparedLoadIndex,
-	ir.OpLoadIndexOK:         preparedLoadIndexOK,
-	ir.OpStringRuneAt:        preparedStringRuneAt,
-	ir.OpStringNextRuneIndex: preparedStringNextRuneIndex,
-	ir.OpSlice:               preparedSlice,
-	ir.OpLen:                 preparedLen,
-	ir.OpCap:                 preparedCap,
-	ir.OpAppend:              preparedAppend,
-	ir.OpDelete:              preparedDelete,
-	ir.OpClear:               preparedClear,
-	ir.OpCopy:                preparedCopy,
-	ir.OpMapKeys:             preparedMapKeys,
-	ir.OpLoadField:           preparedLoadField,
-	ir.OpStoreIndex:          preparedStoreIndex,
-	ir.OpStoreField:          preparedStoreField,
-	ir.OpTypeAssert:          preparedTypeAssert,
-	ir.OpTypeAssertOK:        preparedTypeAssertOK,
-	ir.OpConvert:             preparedConvert,
-	ir.OpAddressOf:           preparedAddressOf,
-	ir.OpLoadIndirect:        preparedLoadIndirect,
-	ir.OpStoreIndirect:       preparedStoreIndirect,
-	ir.OpWaitableSend:        preparedWaitableSend,
-	ir.OpWaitableRecv:        preparedWaitableRecv,
-	ir.OpWaitableRecvOK:      preparedWaitableRecvOK,
-	ir.OpWaitableCanRecv:     preparedWaitableCanRecv,
-	ir.OpWaitableTryRecv:     preparedWaitableTryRecv,
-	ir.OpWaitableTrySend:     preparedWaitableTrySend,
-	ir.OpWaitableCanSend:     preparedWaitableCanSend,
-	ir.OpWaitableClose:       preparedWaitableClose,
-	ir.OpInitModule:          preparedInitModule,
-	ir.OpLoadExport:          preparedLoadExport,
-	ir.OpSpawn:               preparedSpawn,
-	ir.OpCallImport:          preparedCallIntrinsic,
+	ir.OpTypeDispatch:   preparedTypeDispatch,
+	ir.OpSelect:         preparedSelect,
+	ir.OpMapIterInit:    preparedMapIterInit,
+	ir.OpMapIterNext:    preparedMapIterNext,
+	ir.OpMapIterClose:   preparedMapIterClose,
+	ir.OpZero:           preparedZero,
+	ir.OpUnary:          preparedUnary,
+	ir.OpBinary:         preparedBinary,
+	ir.OpMinMax:         preparedMinMax,
+	ir.OpLoadLocal:      preparedLoadLocal,
+	ir.OpStoreLocal:     preparedStoreLocal,
+	ir.OpLoadUpvalue:    preparedLoadUpvalue,
+	ir.OpStoreUpvalue:   preparedStoreUpvalue,
+	ir.OpLoadGlobal:     preparedLoadGlobal,
+	ir.OpStoreGlobal:    preparedStoreGlobal,
+	ir.OpJump:           preparedJump,
+	ir.OpJumpIf:         preparedJumpIf,
+	ir.OpReturn:         preparedReturn,
+	ir.OpPanic:          preparedPanic,
+	ir.OpRecover:        preparedRecover,
+	ir.OpDeferPush:      preparedDeferPush,
+	ir.OpCallValue:      preparedCallValue,
+	ir.OpCallDirect:     preparedCallDirect,
+	ir.OpCallInterface:  preparedCallInterface,
+	ir.OpTailCallDirect: preparedTailCallDirect,
+	ir.OpMakeClosure:    preparedMakeClosure,
+	ir.OpMakeSequence:   preparedMakeSequence,
+	ir.OpMakeMap:        preparedMakeMap,
+	ir.OpMakeStruct:     preparedMakeStruct,
+	ir.OpMakeSlice:      preparedMakeSlice,
+	ir.OpMakeWaitable:   preparedMakeWaitable,
+	ir.OpLoadIndex:      preparedLoadIndex,
+	ir.OpLoadIndexOK:    preparedLoadIndexOK,
+	ir.OpSlice:          preparedSlice,
+	ir.OpLen:            preparedLen,
+	ir.OpCap:            preparedCap,
+	ir.OpAppend:         preparedAppend,
+	ir.OpDelete:         preparedDelete,
+	ir.OpClear:          preparedClear,
+	ir.OpCopy:           preparedCopy,
+	ir.OpLoadField:      preparedLoadField,
+	ir.OpStoreIndex:     preparedStoreIndex,
+	ir.OpStoreField:     preparedStoreField,
+	ir.OpTypeAssert:     preparedTypeAssert,
+	ir.OpTypeAssertOK:   preparedTypeAssertOK,
+	ir.OpConvert:        preparedConvert,
+	ir.OpAddressOf:      preparedAddressOf,
+	ir.OpLoadIndirect:   preparedLoadIndirect,
+	ir.OpStoreIndirect:  preparedStoreIndirect,
+	ir.OpWaitableSend:   preparedWaitableSend,
+	ir.OpWaitableRecv:   preparedWaitableRecv,
+	ir.OpWaitableRecvOK: preparedWaitableRecvOK,
+	ir.OpWaitableClose:  preparedWaitableClose,
+	ir.OpInitModule:     preparedInitModule,
+	ir.OpLoadExport:     preparedLoadExport,
+	ir.OpSpawn:          preparedSpawn,
+	ir.OpCallImport:     preparedCallIntrinsic,
 }
 
 type preparedOperator uint8
@@ -279,21 +265,19 @@ type preparedInstruction struct {
 
 type preparedInstructionData struct {
 	*preparedInstructionAux
-	scalarInputs  [2]preparedScalarOperand
-	scalarOutput  int32
-	arrayLength   uint64
-	fieldOffset   uint32
-	fieldLayout   *preparedValueLayout
-	position      *positionPlan
-	constant      *ir.ConstPayload
-	local         *ir.LocalPayload
-	jump          *ir.JumpPayload
-	constantIndex int
-	localIndex    int
-	upvalueIndex  int
-	globalIndex   int
-	jumpPC        int
-	runtimeType   vmType
+	scalarInputs [2]preparedScalarOperand
+	scalarOutput int32
+	arrayLength  uint64
+	fieldOffset  uint32
+	fieldLayout  *preparedValueLayout
+	position     *positionPlan
+	local        *ir.LocalPayload
+	jump         *ir.JumpPayload
+	localIndex   int
+	upvalueIndex int
+	globalIndex  int
+	jumpPC       int
+	runtimeType  vmType
 }
 
 // Variable-arity and dynamic descriptors are absent from ordinary scalar ops.
@@ -328,6 +312,7 @@ type preparedInstructionAux struct {
 	implementation     intrinsicFunc
 	selection          *ir.SelectPayload
 	typeDispatch       *ir.TypeDispatchPayload
+	valueSwitch        *preparedValueSwitch
 	dispatch           *preparedTypeSwitch
 	minMax             *ir.MinMaxPayload
 	fieldPath          *ir.FieldPathPayload
@@ -380,7 +365,7 @@ func (inst *preparedInstruction) classifyPrivate(localTypes []vmType, localEscap
 		return primitive >= types.PrimitiveBool && primitive <= types.PrimitiveComplex128 && primitive != types.PrimitiveString
 	}
 	switch inst.op {
-	case preparedZero, preparedConst:
+	case preparedZero:
 		return scalar(outputPrimitive)
 	case preparedTypeAssert:
 		return scalar(outputPrimitive) && outputPrimitive <= types.PrimitiveFloat64
@@ -399,9 +384,9 @@ func (inst *preparedInstruction) classifyPrivate(localTypes []vmType, localEscap
 		return true
 	case preparedJumpIf:
 		return inputPrimitive == types.PrimitiveBool
-	case preparedPop:
-		return scalar(inputPrimitive)
-	case preparedLoadIndex, preparedStringRuneAt, preparedStringNextRuneIndex:
+	case preparedSwitchValue:
+		return inputPrimitive >= types.PrimitiveInt && inputPrimitive <= types.PrimitiveUintptr
+	case preparedLoadIndex, preparedStringDecodeRune:
 		return (inputPrimitive == types.PrimitiveString || (inst.arrayLength != 0 || inst.inputShape == types.Slice) && scalar(outputPrimitive)) && inst.inputKinds[1] >= types.PrimitiveInt && inst.inputKinds[1] <= types.PrimitiveUintptr
 	case preparedLen, preparedCap:
 		// Descriptor reads touch frame-owned headers. Channel state still uses
@@ -456,10 +441,9 @@ func prepareInstruction(inst ir.Instruction, cold ...*preparedInstructionData) (
 	for index := range data.scalarInputs {
 		data.scalarInputs[index].register = -2
 	}
-	data.constantIndex, data.localIndex, data.upvalueIndex, data.globalIndex, data.jumpPC = -1, -1, -1, -1, -1
+	data.localIndex, data.upvalueIndex, data.globalIndex, data.jumpPC = -1, -1, -1, -1
 	switch op {
-	case preparedUnary, preparedBinary, preparedConst, preparedLoadLocal, preparedStoreLocal,
-		preparedJump, preparedJumpIf, preparedPop, preparedLoadIndex, preparedLen, preparedCap:
+	case preparedUnary, preparedBinary, preparedLoadLocal, preparedStoreLocal, preparedJump, preparedJumpIf, preparedLoadIndex, preparedLen, preparedCap:
 	default:
 		data.preparedInstructionAux = &preparedInstructionAux{callModuleIndex: -1, callFunctionIndex: -1}
 	}
@@ -473,8 +457,6 @@ func prepareInstruction(inst ir.Instruction, cold ...*preparedInstructionData) (
 		out.selection, err = decodePreparedPayload[ir.SelectPayload](inst)
 	case preparedTypeDispatch:
 		out.typeDispatch, err = decodePreparedPayload[ir.TypeDispatchPayload](inst)
-	case preparedConst:
-		out.constant, err = decodePreparedPayload[ir.ConstPayload](inst)
 	case preparedZero, preparedTypeAssert, preparedTypeAssertOK, preparedConvert:
 		out.typeOperand, err = decodePreparedPayload[ir.TypePayload](inst)
 	case preparedUnary, preparedBinary:
@@ -560,7 +542,7 @@ func prepareInstruction(inst ir.Instruction, cold ...*preparedInstructionData) (
 		out.reflectRead = strings.HasPrefix(string(descriptor.ID), "reflect.value_read_")
 		out.reflectWrite = descriptor.ID == "reflect.value_write"
 		out.implementation = intrinsicImplementations[descriptor.ID]
-		if out.implementation == nil {
+		if out.implementation == nil && descriptor.Compute == 0 {
 			return out, fmt.Errorf("missing implementation for %s", descriptor.ID)
 		}
 	}

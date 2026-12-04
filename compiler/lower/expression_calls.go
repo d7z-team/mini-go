@@ -385,7 +385,7 @@ func hirResultCount(expr ir.Expression) int {
 	switch expr.Kind {
 	case ir.ExprBlock, ir.ExprCallDirect, ir.ExprPrimitive, ir.ExprCallValue, ir.ExprCallInterface:
 		return expr.ResultCount
-	case ir.ExprChanRecvOK, ir.ExprChanTryRecv:
+	case ir.ExprChanRecvOK:
 		return 2
 	case ir.ExprLoadIndexOK, ir.ExprTypeAssertOK:
 		return 2

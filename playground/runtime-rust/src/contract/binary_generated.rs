@@ -47,10 +47,6 @@ if mask & (1<<1)!=0 {v.r#function=r.text()?.to_owned();}
 if mask & (1<<2)!=0 {v.r#captures=r.sequence(read_AddressPayload)?;}
 r.leave();Ok(v)}
 #[allow(non_snake_case)]
-fn read_ConstPayload(r:&mut Reader<'_>)->Result<ConstPayload,String>{r.enter()?;let mask=r.unsigned(64)?;if mask & !1u64 !=0 || mask & 1 != 1 {return Err("invalid ConstPayload field mask".into())} let mut v=ConstPayload::default();
-if mask & (1<<0)!=0 {v.r#constant=r.text()?.to_owned();}
-r.leave();Ok(v)}
-#[allow(non_snake_case)]
 fn read_Constant(r:&mut Reader<'_>)->Result<Constant,String>{r.enter()?;let mask=r.unsigned(64)?;if mask & !15u64 !=0 || mask & 7 != 7 {return Err("invalid Constant field mask".into())} let mut v=Constant::default();
 if mask & (1<<0)!=0 {v.r#id=r.text()?.to_owned();}
 if mask & (1<<1)!=0 {v.r#type=read_TypeRef(r)?;}
@@ -67,37 +63,36 @@ fn read_DeferPayload(r:&mut Reader<'_>)->Result<DeferPayload,String>{r.enter()?;
 if mask & (1<<0)!=0 {v.r#owner_depth=r.signed(64)?;}
 r.leave();Ok(v)}
 #[allow(non_snake_case)]
-fn read_DescriptorTables(r:&mut Reader<'_>)->Result<DescriptorTables,String>{r.enter()?;let mask=r.unsigned(64)?;if mask & !1073741823u64 !=0 {return Err("invalid DescriptorTables field mask".into())} let mut v=DescriptorTables::default();
-if mask & (1<<0)!=0 {v.r#const=r.sequence(read_ConstPayload)?;}
-if mask & (1<<1)!=0 {v.r#local=r.sequence(read_LocalPayload)?;}
-if mask & (1<<2)!=0 {v.r#upvalue=r.sequence(read_UpvaluePayload)?;}
-if mask & (1<<3)!=0 {v.r#global=r.sequence(read_GlobalPayload)?;}
-if mask & (1<<4)!=0 {v.r#address=r.sequence(read_AddressPayload)?;}
-if mask & (1<<5)!=0 {v.r#type=r.sequence(read_TypePayload)?;}
-if mask & (1<<6)!=0 {v.r#operator=r.sequence(read_OperatorPayload)?;}
-if mask & (1<<7)!=0 {v.r#minmax=r.sequence(read_MinMaxPayload)?;}
-if mask & (1<<8)!=0 {v.r#makesequence=r.sequence(read_MakeSequencePayload)?;}
-if mask & (1<<9)!=0 {v.r#makemap=r.sequence(read_MakeMapPayload)?;}
-if mask & (1<<10)!=0 {v.r#makestruct=r.sequence(read_MakeStructPayload)?;}
-if mask & (1<<11)!=0 {v.r#makeslice=r.sequence(read_MakeSlicePayload)?;}
-if mask & (1<<12)!=0 {v.r#makewaitable=r.sequence(read_MakeWaitablePayload)?;}
-if mask & (1<<13)!=0 {v.r#select=r.sequence(read_SelectPayload)?;}
-if mask & (1<<14)!=0 {v.r#count=r.sequence(read_CountPayload)?;}
-if mask & (1<<15)!=0 {v.r#field=r.sequence(read_FieldPayload)?;}
-if mask & (1<<16)!=0 {v.r#export=r.sequence(read_ExportPayload)?;}
-if mask & (1<<17)!=0 {v.r#initmodule=r.sequence(read_InitModulePayload)?;}
-if mask & (1<<18)!=0 {v.r#label=r.sequence(read_LabelPayload)?;}
-if mask & (1<<19)!=0 {v.r#jump=r.sequence(read_JumpPayload)?;}
-if mask & (1<<20)!=0 {v.r#call=r.sequence(read_CallPayload)?;}
-if mask & (1<<21)!=0 {v.r#callinterface=r.sequence(read_CallInterfacePayload)?;}
-if mask & (1<<22)!=0 {v.r#closure=r.sequence(read_ClosurePayload)?;}
-if mask & (1<<23)!=0 {v.r#return=r.sequence(read_ReturnPayload)?;}
-if mask & (1<<24)!=0 {v.r#defer=r.sequence(read_DeferPayload)?;}
-if mask & (1<<25)!=0 {v.r#callimport=r.sequence(read_CallImportPayload)?;}
-if mask & (1<<26)!=0 {v.r#typedispatch=r.sequence(read_TypeDispatchPayload)?;}
-if mask & (1<<27)!=0 {v.r#fieldpath=r.sequence(read_FieldPathPayload)?;}
-if mask & (1<<28)!=0 {v.r#reflect=r.sequence(read_ReflectPayload)?;}
-if mask & (1<<29)!=0 {v.r#opset=r.sequence(read_OpSetPayload)?;}
+fn read_DescriptorTables(r:&mut Reader<'_>)->Result<DescriptorTables,String>{r.enter()?;let mask=r.unsigned(64)?;if mask & !536870911u64 !=0 {return Err("invalid DescriptorTables field mask".into())} let mut v=DescriptorTables::default();
+if mask & (1<<0)!=0 {v.r#local=r.sequence(read_LocalPayload)?;}
+if mask & (1<<1)!=0 {v.r#upvalue=r.sequence(read_UpvaluePayload)?;}
+if mask & (1<<2)!=0 {v.r#global=r.sequence(read_GlobalPayload)?;}
+if mask & (1<<3)!=0 {v.r#address=r.sequence(read_AddressPayload)?;}
+if mask & (1<<4)!=0 {v.r#type=r.sequence(read_TypePayload)?;}
+if mask & (1<<5)!=0 {v.r#operator=r.sequence(read_OperatorPayload)?;}
+if mask & (1<<6)!=0 {v.r#minmax=r.sequence(read_MinMaxPayload)?;}
+if mask & (1<<7)!=0 {v.r#makesequence=r.sequence(read_MakeSequencePayload)?;}
+if mask & (1<<8)!=0 {v.r#makemap=r.sequence(read_MakeMapPayload)?;}
+if mask & (1<<9)!=0 {v.r#makestruct=r.sequence(read_MakeStructPayload)?;}
+if mask & (1<<10)!=0 {v.r#makeslice=r.sequence(read_MakeSlicePayload)?;}
+if mask & (1<<11)!=0 {v.r#makewaitable=r.sequence(read_MakeWaitablePayload)?;}
+if mask & (1<<12)!=0 {v.r#select=r.sequence(read_SelectPayload)?;}
+if mask & (1<<13)!=0 {v.r#count=r.sequence(read_CountPayload)?;}
+if mask & (1<<14)!=0 {v.r#field=r.sequence(read_FieldPayload)?;}
+if mask & (1<<15)!=0 {v.r#export=r.sequence(read_ExportPayload)?;}
+if mask & (1<<16)!=0 {v.r#initmodule=r.sequence(read_InitModulePayload)?;}
+if mask & (1<<17)!=0 {v.r#jump=r.sequence(read_JumpPayload)?;}
+if mask & (1<<18)!=0 {v.r#call=r.sequence(read_CallPayload)?;}
+if mask & (1<<19)!=0 {v.r#callinterface=r.sequence(read_CallInterfacePayload)?;}
+if mask & (1<<20)!=0 {v.r#closure=r.sequence(read_ClosurePayload)?;}
+if mask & (1<<21)!=0 {v.r#return=r.sequence(read_ReturnPayload)?;}
+if mask & (1<<22)!=0 {v.r#defer=r.sequence(read_DeferPayload)?;}
+if mask & (1<<23)!=0 {v.r#callimport=r.sequence(read_CallImportPayload)?;}
+if mask & (1<<24)!=0 {v.r#typedispatch=r.sequence(read_TypeDispatchPayload)?;}
+if mask & (1<<25)!=0 {v.r#switchvalue=r.sequence(read_SwitchValuePayload)?;}
+if mask & (1<<26)!=0 {v.r#fieldpath=r.sequence(read_FieldPathPayload)?;}
+if mask & (1<<27)!=0 {v.r#reflect=r.sequence(read_ReflectPayload)?;}
+if mask & (1<<28)!=0 {v.r#opset=r.sequence(read_OpSetPayload)?;}
 r.leave();Ok(v)}
 #[allow(non_snake_case)]
 fn read_Export(r:&mut Reader<'_>)->Result<Export,String>{r.enter()?;let mask=r.unsigned(64)?;if mask & !31u64 !=0 || mask & 7 != 7 {return Err("invalid Export field mask".into())} let mut v=Export::default();
@@ -146,12 +141,8 @@ if mask & (1<<0)!=0 {v.r#module_path=r.text()?.to_owned();}
 r.leave();Ok(v)}
 #[allow(non_snake_case)]
 fn read_JumpPayload(r:&mut Reader<'_>)->Result<JumpPayload,String>{r.enter()?;let mask=r.unsigned(64)?;if mask & !3u64 !=0 || mask & 1 != 1 {return Err("invalid JumpPayload field mask".into())} let mut v=JumpPayload::default();
-if mask & (1<<0)!=0 {v.r#label=r.text()?.to_owned();}
+if mask & (1<<0)!=0 {v.r#target=r.unsigned(32)? as u32;}
 if mask & (1<<1)!=0 {v.r#negate=r.boolean()?;}
-r.leave();Ok(v)}
-#[allow(non_snake_case)]
-fn read_LabelPayload(r:&mut Reader<'_>)->Result<LabelPayload,String>{r.enter()?;let mask=r.unsigned(64)?;if mask & !1u64 !=0 || mask & 1 != 1 {return Err("invalid LabelPayload field mask".into())} let mut v=LabelPayload::default();
-if mask & (1<<0)!=0 {v.r#label=r.text()?.to_owned();}
 r.leave();Ok(v)}
 #[allow(non_snake_case)]
 fn read_Local(r:&mut Reader<'_>)->Result<Local,String>{r.enter()?;let mask=r.unsigned(64)?;if mask & !3u64 !=0 || mask & 3 != 3 {return Err("invalid Local field mask".into())} let mut v=Local::default();
@@ -243,16 +234,22 @@ if mask & (1<<1)!=0 {v.r#default=r.boolean()?;}
 if mask & (1<<2)!=0 {v.r#cases=r.sequence(read_SelectCase)?;}
 r.leave();Ok(v)}
 #[allow(non_snake_case)]
+fn read_SwitchValuePayload(r:&mut Reader<'_>)->Result<SwitchValuePayload,String>{r.enter()?;let mask=r.unsigned(64)?;if mask & !7u64 !=0 || mask & 7 != 7 {return Err("invalid SwitchValuePayload field mask".into())} let mut v=SwitchValuePayload::default();
+if mask & (1<<0)!=0 {v.r#type=read_TypeRef(r)?;}
+if mask & (1<<1)!=0 {v.r#default=r.unsigned(32)? as u32;}
+if mask & (1<<2)!=0 {v.r#cases=r.sequence(read_ValueCase)?;}
+r.leave();Ok(v)}
+#[allow(non_snake_case)]
 fn read_TypeCase(r:&mut Reader<'_>)->Result<TypeCase,String>{r.enter()?;let mask=r.unsigned(64)?;if mask & !15u64 !=0 || mask & 3 != 3 {return Err("invalid TypeCase field mask".into())} let mut v=TypeCase::default();
 if mask & (1<<0)!=0 {v.r#type=read_TypeRef(r)?;}
-if mask & (1<<1)!=0 {v.r#label=r.text()?.to_owned();}
+if mask & (1<<1)!=0 {v.r#target=r.unsigned(32)? as u32;}
 if mask & (1<<2)!=0 {v.r#binding=r.text()?.to_owned();}
 if mask & (1<<3)!=0 {v.r#original=r.boolean()?;}
 r.leave();Ok(v)}
 #[allow(non_snake_case)]
 fn read_TypeDispatchPayload(r:&mut Reader<'_>)->Result<TypeDispatchPayload,String>{r.enter()?;let mask=r.unsigned(64)?;if mask & !15u64 !=0 || mask & 11 != 11 {return Err("invalid TypeDispatchPayload field mask".into())} let mut v=TypeDispatchPayload::default();
 if mask & (1<<0)!=0 {v.r#subject=r.text()?.to_owned();}
-if mask & (1<<1)!=0 {v.r#default=r.text()?.to_owned();}
+if mask & (1<<1)!=0 {v.r#default=r.unsigned(32)? as u32;}
 if mask & (1<<2)!=0 {v.r#default_local=r.text()?.to_owned();}
 if mask & (1<<3)!=0 {v.r#cases=r.sequence(read_TypeCase)?;}
 r.leave();Ok(v)}
@@ -268,6 +265,11 @@ r.leave();Ok(v)}
 #[allow(non_snake_case)]
 fn read_UpvaluePayload(r:&mut Reader<'_>)->Result<UpvaluePayload,String>{r.enter()?;let mask=r.unsigned(64)?;if mask & !1u64 !=0 || mask & 1 != 1 {return Err("invalid UpvaluePayload field mask".into())} let mut v=UpvaluePayload::default();
 if mask & (1<<0)!=0 {v.r#upvalue=r.text()?.to_owned();}
+r.leave();Ok(v)}
+#[allow(non_snake_case)]
+fn read_ValueCase(r:&mut Reader<'_>)->Result<ValueCase,String>{r.enter()?;let mask=r.unsigned(64)?;if mask & !3u64 !=0 || mask & 3 != 3 {return Err("invalid ValueCase field mask".into())} let mut v=ValueCase::default();
+if mask & (1<<0)!=0 {v.r#constant=r.text()?.to_owned();}
+if mask & (1<<1)!=0 {v.r#target=r.unsigned(32)? as u32;}
 r.leave();Ok(v)}
 #[allow(non_snake_case)]
 fn read_Field(r:&mut Reader<'_>)->Result<Field,String>{r.enter()?;let mask=r.unsigned(64)?;if mask & !15u64 !=0 || mask & 3 != 3 {return Err("invalid Field field mask".into())} let mut v=Field::default();
@@ -492,14 +494,6 @@ write_AddressPayload(w,value0);
 }
 }
 #[allow(non_snake_case)]
-fn write_ConstPayload(w:&mut Writer,v:&ConstPayload){let mut mask=0u64;
-if true {mask|=1<<0;}
-w.word(mask);
-if mask & (1<<0)!=0 {
-w.text(&v.r#constant);
-}
-}
-#[allow(non_snake_case)]
 fn write_Constant(w:&mut Writer,v:&Constant){let mut mask=0u64;
 if true {mask|=1<<0;}
 if true {mask|=1<<1;}
@@ -541,183 +535,177 @@ w.signed(v.r#owner_depth);
 }
 #[allow(non_snake_case)]
 fn write_DescriptorTables(w:&mut Writer,v:&DescriptorTables){let mut mask=0u64;
-if !v.r#const.is_empty() {mask|=1<<0;}
-if !v.r#local.is_empty() {mask|=1<<1;}
-if !v.r#upvalue.is_empty() {mask|=1<<2;}
-if !v.r#global.is_empty() {mask|=1<<3;}
-if !v.r#address.is_empty() {mask|=1<<4;}
-if !v.r#type.is_empty() {mask|=1<<5;}
-if !v.r#operator.is_empty() {mask|=1<<6;}
-if !v.r#minmax.is_empty() {mask|=1<<7;}
-if !v.r#makesequence.is_empty() {mask|=1<<8;}
-if !v.r#makemap.is_empty() {mask|=1<<9;}
-if !v.r#makestruct.is_empty() {mask|=1<<10;}
-if !v.r#makeslice.is_empty() {mask|=1<<11;}
-if !v.r#makewaitable.is_empty() {mask|=1<<12;}
-if !v.r#select.is_empty() {mask|=1<<13;}
-if !v.r#count.is_empty() {mask|=1<<14;}
-if !v.r#field.is_empty() {mask|=1<<15;}
-if !v.r#export.is_empty() {mask|=1<<16;}
-if !v.r#initmodule.is_empty() {mask|=1<<17;}
-if !v.r#label.is_empty() {mask|=1<<18;}
-if !v.r#jump.is_empty() {mask|=1<<19;}
-if !v.r#call.is_empty() {mask|=1<<20;}
-if !v.r#callinterface.is_empty() {mask|=1<<21;}
-if !v.r#closure.is_empty() {mask|=1<<22;}
-if !v.r#return.is_empty() {mask|=1<<23;}
-if !v.r#defer.is_empty() {mask|=1<<24;}
-if !v.r#callimport.is_empty() {mask|=1<<25;}
-if !v.r#typedispatch.is_empty() {mask|=1<<26;}
-if !v.r#fieldpath.is_empty() {mask|=1<<27;}
-if !v.r#reflect.is_empty() {mask|=1<<28;}
-if !v.r#opset.is_empty() {mask|=1<<29;}
+if !v.r#local.is_empty() {mask|=1<<0;}
+if !v.r#upvalue.is_empty() {mask|=1<<1;}
+if !v.r#global.is_empty() {mask|=1<<2;}
+if !v.r#address.is_empty() {mask|=1<<3;}
+if !v.r#type.is_empty() {mask|=1<<4;}
+if !v.r#operator.is_empty() {mask|=1<<5;}
+if !v.r#minmax.is_empty() {mask|=1<<6;}
+if !v.r#makesequence.is_empty() {mask|=1<<7;}
+if !v.r#makemap.is_empty() {mask|=1<<8;}
+if !v.r#makestruct.is_empty() {mask|=1<<9;}
+if !v.r#makeslice.is_empty() {mask|=1<<10;}
+if !v.r#makewaitable.is_empty() {mask|=1<<11;}
+if !v.r#select.is_empty() {mask|=1<<12;}
+if !v.r#count.is_empty() {mask|=1<<13;}
+if !v.r#field.is_empty() {mask|=1<<14;}
+if !v.r#export.is_empty() {mask|=1<<15;}
+if !v.r#initmodule.is_empty() {mask|=1<<16;}
+if !v.r#jump.is_empty() {mask|=1<<17;}
+if !v.r#call.is_empty() {mask|=1<<18;}
+if !v.r#callinterface.is_empty() {mask|=1<<19;}
+if !v.r#closure.is_empty() {mask|=1<<20;}
+if !v.r#return.is_empty() {mask|=1<<21;}
+if !v.r#defer.is_empty() {mask|=1<<22;}
+if !v.r#callimport.is_empty() {mask|=1<<23;}
+if !v.r#typedispatch.is_empty() {mask|=1<<24;}
+if !v.r#switchvalue.is_empty() {mask|=1<<25;}
+if !v.r#fieldpath.is_empty() {mask|=1<<26;}
+if !v.r#reflect.is_empty() {mask|=1<<27;}
+if !v.r#opset.is_empty() {mask|=1<<28;}
 w.word(mask);
 if mask & (1<<0)!=0 {
-if let Some(values0)=&v.r#const.0 {w.word(values0.len() as u64+1);for value0 in values0 {
-write_ConstPayload(w,value0);
-}} else {w.word(0)}
-}
-if mask & (1<<1)!=0 {
 if let Some(values0)=&v.r#local.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_LocalPayload(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<2)!=0 {
+if mask & (1<<1)!=0 {
 if let Some(values0)=&v.r#upvalue.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_UpvaluePayload(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<3)!=0 {
+if mask & (1<<2)!=0 {
 if let Some(values0)=&v.r#global.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_GlobalPayload(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<4)!=0 {
+if mask & (1<<3)!=0 {
 if let Some(values0)=&v.r#address.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_AddressPayload(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<5)!=0 {
+if mask & (1<<4)!=0 {
 if let Some(values0)=&v.r#type.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_TypePayload(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<6)!=0 {
+if mask & (1<<5)!=0 {
 if let Some(values0)=&v.r#operator.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_OperatorPayload(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<7)!=0 {
+if mask & (1<<6)!=0 {
 if let Some(values0)=&v.r#minmax.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_MinMaxPayload(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<8)!=0 {
+if mask & (1<<7)!=0 {
 if let Some(values0)=&v.r#makesequence.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_MakeSequencePayload(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<9)!=0 {
+if mask & (1<<8)!=0 {
 if let Some(values0)=&v.r#makemap.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_MakeMapPayload(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<10)!=0 {
+if mask & (1<<9)!=0 {
 if let Some(values0)=&v.r#makestruct.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_MakeStructPayload(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<11)!=0 {
+if mask & (1<<10)!=0 {
 if let Some(values0)=&v.r#makeslice.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_MakeSlicePayload(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<12)!=0 {
+if mask & (1<<11)!=0 {
 if let Some(values0)=&v.r#makewaitable.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_MakeWaitablePayload(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<13)!=0 {
+if mask & (1<<12)!=0 {
 if let Some(values0)=&v.r#select.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_SelectPayload(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<14)!=0 {
+if mask & (1<<13)!=0 {
 if let Some(values0)=&v.r#count.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_CountPayload(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<15)!=0 {
+if mask & (1<<14)!=0 {
 if let Some(values0)=&v.r#field.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_FieldPayload(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<16)!=0 {
+if mask & (1<<15)!=0 {
 if let Some(values0)=&v.r#export.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_ExportPayload(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<17)!=0 {
+if mask & (1<<16)!=0 {
 if let Some(values0)=&v.r#initmodule.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_InitModulePayload(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<18)!=0 {
-if let Some(values0)=&v.r#label.0 {w.word(values0.len() as u64+1);for value0 in values0 {
-write_LabelPayload(w,value0);
-}} else {w.word(0)}
-}
-if mask & (1<<19)!=0 {
+if mask & (1<<17)!=0 {
 if let Some(values0)=&v.r#jump.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_JumpPayload(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<20)!=0 {
+if mask & (1<<18)!=0 {
 if let Some(values0)=&v.r#call.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_CallPayload(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<21)!=0 {
+if mask & (1<<19)!=0 {
 if let Some(values0)=&v.r#callinterface.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_CallInterfacePayload(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<22)!=0 {
+if mask & (1<<20)!=0 {
 if let Some(values0)=&v.r#closure.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_ClosurePayload(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<23)!=0 {
+if mask & (1<<21)!=0 {
 if let Some(values0)=&v.r#return.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_ReturnPayload(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<24)!=0 {
+if mask & (1<<22)!=0 {
 if let Some(values0)=&v.r#defer.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_DeferPayload(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<25)!=0 {
+if mask & (1<<23)!=0 {
 if let Some(values0)=&v.r#callimport.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_CallImportPayload(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<26)!=0 {
+if mask & (1<<24)!=0 {
 if let Some(values0)=&v.r#typedispatch.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_TypeDispatchPayload(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<27)!=0 {
+if mask & (1<<25)!=0 {
+if let Some(values0)=&v.r#switchvalue.0 {w.word(values0.len() as u64+1);for value0 in values0 {
+write_SwitchValuePayload(w,value0);
+}} else {w.word(0)}
+}
+if mask & (1<<26)!=0 {
 if let Some(values0)=&v.r#fieldpath.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_FieldPathPayload(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<28)!=0 {
+if mask & (1<<27)!=0 {
 if let Some(values0)=&v.r#reflect.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_ReflectPayload(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<29)!=0 {
+if mask & (1<<28)!=0 {
 if let Some(values0)=&v.r#opset.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_OpSetPayload(w,value0);
 }} else {w.word(0)}
@@ -857,18 +845,10 @@ if true {mask|=1<<0;}
 if v.r#negate {mask|=1<<1;}
 w.word(mask);
 if mask & (1<<0)!=0 {
-w.text(&v.r#label);
+w.word(v.r#target as u64);
 }
 if mask & (1<<1)!=0 {
 w.boolean(v.r#negate);
-}
-}
-#[allow(non_snake_case)]
-fn write_LabelPayload(w:&mut Writer,v:&LabelPayload){let mut mask=0u64;
-if true {mask|=1<<0;}
-w.word(mask);
-if mask & (1<<0)!=0 {
-w.text(&v.r#label);
 }
 }
 #[allow(non_snake_case)]
@@ -1102,6 +1082,24 @@ write_SelectCase(w,value0);
 }
 }
 #[allow(non_snake_case)]
+fn write_SwitchValuePayload(w:&mut Writer,v:&SwitchValuePayload){let mut mask=0u64;
+if true {mask|=1<<0;}
+if true {mask|=1<<1;}
+if true {mask|=1<<2;}
+w.word(mask);
+if mask & (1<<0)!=0 {
+write_TypeRef(w,&v.r#type);
+}
+if mask & (1<<1)!=0 {
+w.word(v.r#default as u64);
+}
+if mask & (1<<2)!=0 {
+if let Some(values0)=&v.r#cases.0 {w.word(values0.len() as u64+1);for value0 in values0 {
+write_ValueCase(w,value0);
+}} else {w.word(0)}
+}
+}
+#[allow(non_snake_case)]
 fn write_TypeCase(w:&mut Writer,v:&TypeCase){let mut mask=0u64;
 if true {mask|=1<<0;}
 if true {mask|=1<<1;}
@@ -1112,7 +1110,7 @@ if mask & (1<<0)!=0 {
 write_TypeRef(w,&v.r#type);
 }
 if mask & (1<<1)!=0 {
-w.text(&v.r#label);
+w.word(v.r#target as u64);
 }
 if mask & (1<<2)!=0 {
 w.text(&v.r#binding);
@@ -1132,7 +1130,7 @@ if mask & (1<<0)!=0 {
 w.text(&v.r#subject);
 }
 if mask & (1<<1)!=0 {
-w.text(&v.r#default);
+w.word(v.r#default as u64);
 }
 if mask & (1<<2)!=0 {
 w.text(&v.r#default_local);
@@ -1169,6 +1167,18 @@ if true {mask|=1<<0;}
 w.word(mask);
 if mask & (1<<0)!=0 {
 w.text(&v.r#upvalue);
+}
+}
+#[allow(non_snake_case)]
+fn write_ValueCase(w:&mut Writer,v:&ValueCase){let mut mask=0u64;
+if true {mask|=1<<0;}
+if true {mask|=1<<1;}
+w.word(mask);
+if mask & (1<<0)!=0 {
+w.text(&v.r#constant);
+}
+if mask & (1<<1)!=0 {
+w.word(v.r#target as u64);
 }
 }
 #[allow(non_snake_case)]

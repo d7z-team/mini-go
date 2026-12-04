@@ -494,11 +494,11 @@ mod tests {
                     ("make_map",json!({"type":{"kind":7,"node":"map"}}),json!({"outputs":[0]})),
                     ("store_local",json!({"local":"map"}),json!({"inputs":[[0,0]],"release":[0]})),
                     ("load_local",json!({"local":"map"}),json!({"outputs":[0]})),
-                    ("const",json!({"constant":"key"}),json!({"outputs":[1]})),
-                    ("const",json!({"constant":"answer"}),json!({"outputs":[2]})),
+                    ("convert", json!({}), json!({"inputs":[[1,"key"]],"outputs":[1]})),
+                    ("convert", json!({}), json!({"inputs":[[1,"answer"]],"outputs":[2]})),
                     ("store_index",json!({}),json!({"inputs":[[0,0],[0,1],[0,2]],"release":[0,1,2]})),
                     ("load_local",json!({"local":"map"}),json!({"outputs":[0]})),
-                    ("const",json!({"constant":"key"}),json!({"outputs":[1]})),
+                    ("convert", json!({}), json!({"inputs":[[1,"key"]],"outputs":[1]})),
                     ("load_index",json!({}),json!({"inputs":[[0,0],[0,1]],"outputs":[2],"release":[0,1]})),
                     ("return",json!({"result_count":1}),json!({"inputs":[[0,2]],"release":[2]}))])
             }]);

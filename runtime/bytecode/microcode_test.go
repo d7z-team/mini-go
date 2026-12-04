@@ -87,14 +87,13 @@ func TestSlotInitializationRejectsMissingBranchDefinitionAndUseAfterRelease(t *t
 			code.Operands = append(code.Operands, operands)
 		}
 		if !release {
-			appendInstruction(OpJumpIf, JumpPayload{Label: "join"}, RegisterFlow{Inputs: []Operand{{Kind: OperandConstant, Index: 0}}})
+			appendInstruction(OpJumpIf, JumpPayload{Target: 2}, RegisterFlow{Inputs: []Operand{{Kind: OperandConstant, Index: 0}}})
 		}
 		initialization := RegisterFlow{Outputs: []uint32{0}}
 		if release {
 			initialization.Release = []uint32{0}
 		}
 		appendInstruction(OpZero, TypePayload{Type: integer}, initialization)
-		appendInstruction(OpLabel, LabelPayload{Label: "join"}, RegisterFlow{})
 		appendInstruction(OpReturn, ReturnPayload{ResultCount: 1}, RegisterFlow{Inputs: []Operand{{Kind: OperandSlot, Index: 0}}})
 		err := ValidateMicroCode(&code, []Constant{{ID: "branch", Type: boolean, Value: json.RawMessage("true")}})
 		if err == nil || !strings.Contains(err.Error(), "uninitialized") {
@@ -126,7 +125,6 @@ func TestSlotInitializationRechecksBackedgesAndEntryReleases(t *testing.T) {
 				code.Operands = append(code.Operands, operands)
 			}
 			appendInstruction(OpZero, TypePayload{Type: integer}, RegisterFlow{Outputs: []uint32{0}})
-			appendInstruction(OpLabel, LabelPayload{Label: "again"}, RegisterFlow{})
 			if test.redefine {
 				appendInstruction(OpZero, TypePayload{Type: integer}, RegisterFlow{Outputs: []uint32{0}})
 			}
@@ -138,7 +136,7 @@ func TestSlotInitializationRechecksBackedgesAndEntryReleases(t *testing.T) {
 				read.ReleaseBefore = []uint32{0}
 			}
 			appendInstruction(OpStoreLocal, LocalPayload{Local: "value"}, read)
-			appendInstruction(OpJumpIf, JumpPayload{Label: "again"}, RegisterFlow{Inputs: []Operand{{Kind: OperandConstant}}})
+			appendInstruction(OpJumpIf, JumpPayload{Target: 1}, RegisterFlow{Inputs: []Operand{{Kind: OperandConstant}}})
 			appendInstruction(OpZero, TypePayload{Type: integer}, RegisterFlow{Outputs: []uint32{0}})
 			appendInstruction(OpReturn, ReturnPayload{ResultCount: 1}, RegisterFlow{Inputs: []Operand{{Kind: OperandSlot}}, Release: []uint32{0}})
 			// This read is unreachable, but still has a valid operand shape.
@@ -319,24 +317,14 @@ func TestSlotScalarTypesMatchOperatorResults(t *testing.T) {
 	}
 }
 
-func TestRegisterFlowRejectDuplicateDestinationsAndLabelEffects(t *testing.T) {
+func TestRegisterFlowRejectDuplicateDestinations(t *testing.T) {
 	integer := types.Builtin(types.PrimitiveInt)
-	for _, label := range []bool{false, true} {
-		code := MicroCode{Types: []types.TypeRef{integer, types.Builtin(types.PrimitiveBool)}}
-		var op Opcode
-		var payload Payload
-		var operands RegisterFlow
-		if label {
-			op, payload, operands = OpLabel, LabelPayload{Label: "entry"}, RegisterFlow{Release: []uint32{0}}
-		} else {
-			op, payload = OpTypeAssertOK, TypePayload{Type: integer}
-			operands = RegisterFlow{Inputs: []Operand{{Kind: OperandConstant}}, Outputs: []uint32{0, 0}}
-		}
-		index, _ := code.Descriptors.Append(payload)
-		code.Instructions, code.Operands = []MicroInstruction{{Op: op, Descriptor: index}}, []RegisterFlow{operands}
-		if err := ValidateMicroCode(&code, []Constant{{Type: integer}}); err == nil {
-			t.Fatalf("label=%v: accepted ambiguous operands", label)
-		}
+	code := MicroCode{Types: []types.TypeRef{integer, types.Builtin(types.PrimitiveBool)}}
+	index, _ := code.Descriptors.Append(TypePayload{Type: integer})
+	code.Instructions = []MicroInstruction{{Op: OpTypeAssertOK, Descriptor: index}}
+	code.Operands = []RegisterFlow{{Inputs: []Operand{{Kind: OperandConstant}}, Outputs: []uint32{0, 0}}}
+	if err := ValidateMicroCode(&code, []Constant{{Type: integer}}); err == nil {
+		t.Fatal("accepted ambiguous operands")
 	}
 }
 
@@ -383,13 +371,9 @@ func TestSlotCollectionAccessChecksKeysValuesAndSizes(t *testing.T) {
 		{"slice size", OpMakeSlice, MakeSlicePayload{Type: sequence}, []types.TypeRef{integer}, []types.TypeRef{sequence}, 0},
 		{"field write", OpStoreField, FieldPayload{Field: "value"}, []types.TypeRef{record, integer}, nil, 1},
 		{"channel send", OpWaitableSend, nil, []types.TypeRef{channel, integer}, nil, 1},
-		{"channel try send", OpWaitableTrySend, nil, []types.TypeRef{channel, integer}, []types.TypeRef{boolean}, 1},
 		{"channel receive", OpWaitableRecvOK, nil, []types.TypeRef{channel}, []types.TypeRef{integer, boolean}, 0},
-		{"channel try receive", OpWaitableTryRecv, nil, []types.TypeRef{channel}, []types.TypeRef{integer, boolean}, 0},
-		{"channel readiness", OpWaitableCanSend, nil, []types.TypeRef{channel}, []types.TypeRef{boolean}, 0},
 		{"channel close", OpWaitableClose, nil, []types.TypeRef{channel}, nil, 0},
-		{"rune input", OpStringRuneAt, nil, []types.TypeRef{text, integer}, []types.TypeRef{types.Builtin(types.PrimitiveInt32)}, 0},
-		{"rune index", OpStringNextRuneIndex, nil, []types.TypeRef{text, integer}, []types.TypeRef{integer}, 1},
+		{"rune input", OpStringDecodeRune, nil, []types.TypeRef{text, integer}, []types.TypeRef{types.Builtin(types.PrimitiveInt32), integer}, 0},
 		{"map delete", OpDelete, nil, []types.TypeRef{mapping, text}, nil, 1},
 		{"slice clear", OpClear, nil, []types.TypeRef{sequence}, nil, 0},
 	} {
@@ -438,7 +422,7 @@ func TestSlotChannelAccessHonorsDirectionAndResultTypes(t *testing.T) {
 	integer, boolean := types.Builtin(types.PrimitiveInt), types.Builtin(types.PrimitiveBool)
 	channel := types.TypeRef{Kind: types.Waitable, Node: "channel"}
 	for _, direction := range []types.ChannelDir{types.ChannelBoth, types.ChannelSend, types.ChannelReceive} {
-		for _, operation := range []Opcode{OpWaitableSend, OpWaitableTrySend, OpWaitableRecv, OpWaitableRecvOK, OpWaitableTryRecv, OpWaitableCanSend, OpWaitableCanRecv, OpWaitableClose} {
+		for _, operation := range []Opcode{OpWaitableSend, OpWaitableRecv, OpWaitableRecvOK, OpWaitableClose} {
 			for _, forgedResult := range []bool{false, true} {
 				artifact := NewArtifact("channels", "channels")
 				artifact.TypeTable.Nodes = []types.TypeNode{{ID: "channel", Kind: types.Waitable, Direction: direction, Elem: integer}}
@@ -448,15 +432,15 @@ func TestSlotChannelAccessHonorsDirectionAndResultTypes(t *testing.T) {
 				returned, _ := code.Descriptors.Append(ReturnPayload{})
 				code.Instructions = []MicroInstruction{{Op: OpZero, Descriptor: channelZero}, {Op: OpZero, Descriptor: valueZero, Operands: 1}, {Op: operation, Operands: 2}, {Op: OpReturn, Descriptor: returned, Operands: 3}}
 				operands := RegisterFlow{Inputs: []Operand{{Kind: OperandSlot, Index: 0}}}
-				sending := operation == OpWaitableSend || operation == OpWaitableTrySend || operation == OpWaitableCanSend || operation == OpWaitableClose
-				if operation == OpWaitableSend || operation == OpWaitableTrySend {
+				sending := operation == OpWaitableSend || operation == OpWaitableClose
+				if operation == OpWaitableSend {
 					operands.Inputs = append(operands.Inputs, Operand{Kind: OperandSlot, Index: 1})
 				}
-				if operation == OpWaitableRecv || operation == OpWaitableRecvOK || operation == OpWaitableTryRecv {
+				if operation == OpWaitableRecv || operation == OpWaitableRecvOK {
 					operands.Outputs = append(operands.Outputs, uint32(len(code.Types)))
 					code.Types = append(code.Types, integer)
 				}
-				if operation == OpWaitableRecvOK || operation == OpWaitableTryRecv || operation == OpWaitableTrySend || operation == OpWaitableCanSend || operation == OpWaitableCanRecv {
+				if operation == OpWaitableRecvOK {
 					operands.Outputs = append(operands.Outputs, uint32(len(code.Types)))
 					code.Types = append(code.Types, boolean)
 				}

@@ -1,7 +1,6 @@
 //! Fixed workloads; counts are observations, not machine-dependent pass limits.
 use mini_go::{
     Executor, HostValue, InstanceOptions, LoadOptions, Program,
-    contract_generated::Instruction,
     ffi::Cancellation,
     instance::{ExecutionLimits, Instance, PollStatus},
     loader::DecodedImage,
@@ -132,17 +131,10 @@ fn report_exact_profile(name: &str, image: &[u8], vm: &Instance, steps: u64) {
     for (module, artifact) in decoded.artifacts() {
         for function in artifact.functions.iter() {
             if let Some(code) = &function.code {
-                // Profile PCs index executable instructions; labels occupy no PC.
                 let costs: Vec<_> = code
                     .instructions
                     .iter()
-                    .filter_map(|word| {
-                        let op = code
-                            .descriptors
-                            .instruction(word.op, word.descriptor)
-                            .unwrap();
-                        (!matches!(op, Instruction::Label(_))).then_some(u64::from(word.cost))
-                    })
+                    .map(|word| u64::from(word.cost))
                     .collect();
                 executable_costs.insert((module.as_str(), function.id.as_str()), costs);
             }
@@ -313,7 +305,7 @@ fn main() {
         false,
     );
     for fused in [false, true] {
-        let mut body = vec![operation("label", 0, 0), operation("binary", 0, 1)];
+        let mut body = vec![operation("binary", 0, 1)];
         if !fused {
             body.push(operation("store_local", 0, 2));
         }
@@ -326,7 +318,7 @@ fn main() {
             json!({"constants":[{"id":"one","type":integer,"value":1},{"id":"zero","type":integer,"value":0}],"functions":[{
                 "id":"fn.Main","signature":{"params":[{"type":integer}],"results":[integer]},"locals":[{"id":"n","type":integer}],
                 "code":{"types":[integer,{"kind":3,"primitive":1}],"instructions":body,
-                    "descriptors":{"label":[{"label":"loop"}],"operator":[{"operator":"-"},{"operator":">"}],"local":[{"local":"n"}],"jump":[{"label":"loop"}],"return":[{"result_count":1}]},
+                    "descriptors":{"operator":[{"operator":"-"},{"operator":">"}],"local":[{"local":"n"}],"jump":[{"target":0}],"return":[{"result_count":1}]},
                     "operands":[{}, {"inputs":[[2,0],[1,0]],"outputs":[if fused {1u32 << 31} else {0}]},
                         if fused {json!({})} else {json!({"inputs":[[0,0]],"release":[0]})},
                         {"inputs":[[2,0],[1,1]],"outputs":[1]},{"inputs":[[0,1]],"release":[1]},{"inputs":[[2,0]]}]}

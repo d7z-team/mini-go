@@ -3,50 +3,10 @@ package bytecode
 
 import "fmt"
 
-type DescriptorTables struct {
-	Const         []ConstPayload         `json:"const,omitempty"`
-	Local         []LocalPayload         `json:"local,omitempty"`
-	Upvalue       []UpvaluePayload       `json:"upvalue,omitempty"`
-	Global        []GlobalPayload        `json:"global,omitempty"`
-	Address       []AddressPayload       `json:"address,omitempty"`
-	Type          []TypePayload          `json:"type,omitempty"`
-	Operator      []OperatorPayload      `json:"operator,omitempty"`
-	MinMax        []MinMaxPayload        `json:"minmax,omitempty"`
-	MakeSequence  []MakeSequencePayload  `json:"makesequence,omitempty"`
-	MakeMap       []MakeMapPayload       `json:"makemap,omitempty"`
-	MakeStruct    []MakeStructPayload    `json:"makestruct,omitempty"`
-	MakeSlice     []MakeSlicePayload     `json:"makeslice,omitempty"`
-	MakeWaitable  []MakeWaitablePayload  `json:"makewaitable,omitempty"`
-	Select        []SelectPayload        `json:"select,omitempty"`
-	Count         []CountPayload         `json:"count,omitempty"`
-	Field         []FieldPayload         `json:"field,omitempty"`
-	Export        []ExportPayload        `json:"export,omitempty"`
-	InitModule    []InitModulePayload    `json:"initmodule,omitempty"`
-	Label         []LabelPayload         `json:"label,omitempty"`
-	Jump          []JumpPayload          `json:"jump,omitempty"`
-	Call          []CallPayload          `json:"call,omitempty"`
-	CallInterface []CallInterfacePayload `json:"callinterface,omitempty"`
-	Closure       []ClosurePayload       `json:"closure,omitempty"`
-	Return        []ReturnPayload        `json:"return,omitempty"`
-	Defer         []DeferPayload         `json:"defer,omitempty"`
-	CallImport    []CallImportPayload    `json:"callimport,omitempty"`
-	TypeDispatch  []TypeDispatchPayload  `json:"typedispatch,omitempty"`
-	FieldPath     []FieldPathPayload     `json:"fieldpath,omitempty"`
-	Reflect       []ReflectPayload       `json:"reflect,omitempty"`
-	OpSet         []OpSetPayload         `json:"opset,omitempty"`
-}
-
 func (t *DescriptorTables) Append(value Payload) (uint32, error) {
 	switch v := value.(type) {
 	case nil:
 		return 0, nil
-	case ConstPayload:
-		if uint64(len(t.Const)) >= 1<<32 {
-			return 0, fmt.Errorf("descriptor table exceeds uint32")
-		}
-		index := uint32(len(t.Const))
-		t.Const = append(t.Const, v)
-		return index, nil
 	case LocalPayload:
 		if uint64(len(t.Local)) >= 1<<32 {
 			return 0, fmt.Errorf("descriptor table exceeds uint32")
@@ -166,13 +126,6 @@ func (t *DescriptorTables) Append(value Payload) (uint32, error) {
 		index := uint32(len(t.InitModule))
 		t.InitModule = append(t.InitModule, v)
 		return index, nil
-	case LabelPayload:
-		if uint64(len(t.Label)) >= 1<<32 {
-			return 0, fmt.Errorf("descriptor table exceeds uint32")
-		}
-		index := uint32(len(t.Label))
-		t.Label = append(t.Label, v)
-		return index, nil
 	case JumpPayload:
 		if uint64(len(t.Jump)) >= 1<<32 {
 			return 0, fmt.Errorf("descriptor table exceeds uint32")
@@ -229,6 +182,13 @@ func (t *DescriptorTables) Append(value Payload) (uint32, error) {
 		index := uint32(len(t.TypeDispatch))
 		t.TypeDispatch = append(t.TypeDispatch, v)
 		return index, nil
+	case SwitchValuePayload:
+		if uint64(len(t.SwitchValue)) >= 1<<32 {
+			return 0, fmt.Errorf("descriptor table exceeds uint32")
+		}
+		index := uint32(len(t.SwitchValue))
+		t.SwitchValue = append(t.SwitchValue, v)
+		return index, nil
 	case FieldPathPayload:
 		if uint64(len(t.FieldPath)) >= 1<<32 {
 			return 0, fmt.Errorf("descriptor table exceeds uint32")
@@ -264,116 +224,116 @@ func (t *DescriptorTables) Payload(op Opcode, index uint32) (Payload, error) {
 			return t.Select[index], nil
 		}
 	case Opcode(3):
-		if uint64(index) < uint64(len(t.Const)) {
-			return t.Const[index], nil
-		}
-	case Opcode(4):
 		if uint64(index) < uint64(len(t.Type)) {
 			return t.Type[index], nil
 		}
+	case Opcode(4):
+		if uint64(index) < uint64(len(t.Operator)) {
+			return t.Operator[index], nil
+		}
 	case Opcode(5):
-		if index == 0 {
-			return nil, nil
+		if uint64(index) < uint64(len(t.Operator)) {
+			return t.Operator[index], nil
 		}
 	case Opcode(6):
-		if uint64(index) < uint64(len(t.Operator)) {
-			return t.Operator[index], nil
+		if uint64(index) < uint64(len(t.Local)) {
+			return t.Local[index], nil
 		}
 	case Opcode(7):
-		if uint64(index) < uint64(len(t.Operator)) {
-			return t.Operator[index], nil
+		if uint64(index) < uint64(len(t.Local)) {
+			return t.Local[index], nil
 		}
 	case Opcode(8):
-		if uint64(index) < uint64(len(t.Local)) {
-			return t.Local[index], nil
+		if uint64(index) < uint64(len(t.Upvalue)) {
+			return t.Upvalue[index], nil
 		}
 	case Opcode(9):
-		if uint64(index) < uint64(len(t.Local)) {
-			return t.Local[index], nil
+		if uint64(index) < uint64(len(t.Upvalue)) {
+			return t.Upvalue[index], nil
 		}
 	case Opcode(10):
-		if uint64(index) < uint64(len(t.Upvalue)) {
-			return t.Upvalue[index], nil
+		if uint64(index) < uint64(len(t.Global)) {
+			return t.Global[index], nil
 		}
 	case Opcode(11):
-		if uint64(index) < uint64(len(t.Upvalue)) {
-			return t.Upvalue[index], nil
+		if uint64(index) < uint64(len(t.Global)) {
+			return t.Global[index], nil
 		}
 	case Opcode(12):
-		if uint64(index) < uint64(len(t.Global)) {
-			return t.Global[index], nil
+		if uint64(index) < uint64(len(t.Jump)) {
+			return t.Jump[index], nil
 		}
 	case Opcode(13):
-		if uint64(index) < uint64(len(t.Global)) {
-			return t.Global[index], nil
+		if uint64(index) < uint64(len(t.Jump)) {
+			return t.Jump[index], nil
 		}
 	case Opcode(14):
-		if uint64(index) < uint64(len(t.Label)) {
-			return t.Label[index], nil
-		}
-	case Opcode(15):
-		if uint64(index) < uint64(len(t.Jump)) {
-			return t.Jump[index], nil
-		}
-	case Opcode(16):
-		if uint64(index) < uint64(len(t.Jump)) {
-			return t.Jump[index], nil
-		}
-	case Opcode(17):
 		if uint64(index) < uint64(len(t.Return)) {
 			return t.Return[index], nil
 		}
-	case Opcode(18):
+	case Opcode(15):
 		if index == 0 {
 			return nil, nil
 		}
-	case Opcode(19):
+	case Opcode(16):
 		if index == 0 {
 			return nil, nil
 		}
-	case Opcode(20):
+	case Opcode(17):
 		if uint64(index) < uint64(len(t.Defer)) {
 			return t.Defer[index], nil
 		}
+	case Opcode(18):
+		if uint64(index) < uint64(len(t.Call)) {
+			return t.Call[index], nil
+		}
+	case Opcode(19):
+		if uint64(index) < uint64(len(t.Call)) {
+			return t.Call[index], nil
+		}
+	case Opcode(20):
+		if uint64(index) < uint64(len(t.Call)) {
+			return t.Call[index], nil
+		}
 	case Opcode(21):
-		if uint64(index) < uint64(len(t.Call)) {
-			return t.Call[index], nil
-		}
-	case Opcode(22):
-		if uint64(index) < uint64(len(t.Call)) {
-			return t.Call[index], nil
-		}
-	case Opcode(23):
-		if uint64(index) < uint64(len(t.Call)) {
-			return t.Call[index], nil
-		}
-	case Opcode(24):
 		if uint64(index) < uint64(len(t.CallInterface)) {
 			return t.CallInterface[index], nil
 		}
-	case Opcode(25):
+	case Opcode(22):
 		if uint64(index) < uint64(len(t.Closure)) {
 			return t.Closure[index], nil
 		}
-	case Opcode(26):
+	case Opcode(23):
 		if uint64(index) < uint64(len(t.MakeSequence)) {
 			return t.MakeSequence[index], nil
 		}
-	case Opcode(27):
+	case Opcode(24):
 		if uint64(index) < uint64(len(t.MakeMap)) {
 			return t.MakeMap[index], nil
 		}
-	case Opcode(28):
+	case Opcode(25):
 		if uint64(index) < uint64(len(t.MakeStruct)) {
 			return t.MakeStruct[index], nil
 		}
-	case Opcode(29):
+	case Opcode(26):
 		if uint64(index) < uint64(len(t.MakeSlice)) {
 			return t.MakeSlice[index], nil
 		}
-	case Opcode(30):
+	case Opcode(27):
 		if uint64(index) < uint64(len(t.MakeWaitable)) {
 			return t.MakeWaitable[index], nil
+		}
+	case Opcode(28):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(29):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(30):
+		if index == 0 {
+			return nil, nil
 		}
 	case Opcode(31):
 		if index == 0 {
@@ -384,8 +344,8 @@ func (t *DescriptorTables) Payload(op Opcode, index uint32) (Payload, error) {
 			return nil, nil
 		}
 	case Opcode(33):
-		if index == 0 {
-			return nil, nil
+		if uint64(index) < uint64(len(t.Count)) {
+			return t.Count[index], nil
 		}
 	case Opcode(34):
 		if index == 0 {
@@ -400,92 +360,92 @@ func (t *DescriptorTables) Payload(op Opcode, index uint32) (Payload, error) {
 			return nil, nil
 		}
 	case Opcode(37):
-		if index == 0 {
-			return nil, nil
+		if uint64(index) < uint64(len(t.Local)) {
+			return t.Local[index], nil
 		}
 	case Opcode(38):
-		if uint64(index) < uint64(len(t.Count)) {
-			return t.Count[index], nil
+		if uint64(index) < uint64(len(t.Local)) {
+			return t.Local[index], nil
 		}
 	case Opcode(39):
-		if index == 0 {
-			return nil, nil
+		if uint64(index) < uint64(len(t.Local)) {
+			return t.Local[index], nil
 		}
 	case Opcode(40):
-		if index == 0 {
-			return nil, nil
+		if uint64(index) < uint64(len(t.Field)) {
+			return t.Field[index], nil
 		}
 	case Opcode(41):
 		if index == 0 {
 			return nil, nil
 		}
 	case Opcode(42):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(43):
-		if uint64(index) < uint64(len(t.Local)) {
-			return t.Local[index], nil
-		}
-	case Opcode(44):
-		if uint64(index) < uint64(len(t.Local)) {
-			return t.Local[index], nil
-		}
-	case Opcode(45):
-		if uint64(index) < uint64(len(t.Local)) {
-			return t.Local[index], nil
-		}
-	case Opcode(46):
 		if uint64(index) < uint64(len(t.Field)) {
 			return t.Field[index], nil
+		}
+	case Opcode(43):
+		if uint64(index) < uint64(len(t.Type)) {
+			return t.Type[index], nil
+		}
+	case Opcode(44):
+		if uint64(index) < uint64(len(t.Type)) {
+			return t.Type[index], nil
+		}
+	case Opcode(45):
+		if uint64(index) < uint64(len(t.Type)) {
+			return t.Type[index], nil
+		}
+	case Opcode(46):
+		if uint64(index) < uint64(len(t.Address)) {
+			return t.Address[index], nil
 		}
 	case Opcode(47):
 		if index == 0 {
 			return nil, nil
 		}
 	case Opcode(48):
-		if uint64(index) < uint64(len(t.Field)) {
-			return t.Field[index], nil
+		if index == 0 {
+			return nil, nil
 		}
 	case Opcode(49):
-		if uint64(index) < uint64(len(t.Type)) {
-			return t.Type[index], nil
+		if index == 0 {
+			return nil, nil
 		}
 	case Opcode(50):
-		if uint64(index) < uint64(len(t.Type)) {
-			return t.Type[index], nil
+		if index == 0 {
+			return nil, nil
 		}
 	case Opcode(51):
-		if uint64(index) < uint64(len(t.Type)) {
-			return t.Type[index], nil
+		if index == 0 {
+			return nil, nil
 		}
 	case Opcode(52):
-		if uint64(index) < uint64(len(t.Address)) {
-			return t.Address[index], nil
+		if index == 0 {
+			return nil, nil
 		}
 	case Opcode(53):
-		if index == 0 {
-			return nil, nil
+		if uint64(index) < uint64(len(t.InitModule)) {
+			return t.InitModule[index], nil
 		}
 	case Opcode(54):
-		if index == 0 {
-			return nil, nil
+		if uint64(index) < uint64(len(t.Export)) {
+			return t.Export[index], nil
 		}
 	case Opcode(55):
-		if index == 0 {
-			return nil, nil
+		if uint64(index) < uint64(len(t.Call)) {
+			return t.Call[index], nil
 		}
 	case Opcode(56):
-		if index == 0 {
-			return nil, nil
+		if uint64(index) < uint64(len(t.CallImport)) {
+			return t.CallImport[index], nil
 		}
 	case Opcode(57):
-		if index == 0 {
-			return nil, nil
+		if uint64(index) < uint64(len(t.FieldPath)) {
+			return t.FieldPath[index], nil
 		}
 	case Opcode(58):
-		if index == 0 {
-			return nil, nil
+		if uint64(index) < uint64(len(t.MinMax)) {
+			return t.MinMax[index], nil
 		}
 	case Opcode(59):
 		if index == 0 {
@@ -504,80 +464,42 @@ func (t *DescriptorTables) Payload(op Opcode, index uint32) (Payload, error) {
 			return nil, nil
 		}
 	case Opcode(63):
-		if uint64(index) < uint64(len(t.InitModule)) {
-			return t.InitModule[index], nil
+		if index == 0 {
+			return nil, nil
 		}
 	case Opcode(64):
-		if uint64(index) < uint64(len(t.Export)) {
-			return t.Export[index], nil
+		if index == 0 {
+			return nil, nil
 		}
 	case Opcode(65):
-		if uint64(index) < uint64(len(t.Call)) {
-			return t.Call[index], nil
+		if uint64(index) < uint64(len(t.Reflect)) {
+			return t.Reflect[index], nil
 		}
 	case Opcode(66):
-		if uint64(index) < uint64(len(t.CallImport)) {
-			return t.CallImport[index], nil
+		if uint64(index) < uint64(len(t.OpSet)) {
+			return t.OpSet[index], nil
 		}
 	case Opcode(67):
-		if uint64(index) < uint64(len(t.FieldPath)) {
-			return t.FieldPath[index], nil
+		if index == 0 {
+			return nil, nil
 		}
 	case Opcode(68):
-		if uint64(index) < uint64(len(t.MinMax)) {
-			return t.MinMax[index], nil
+		if index == 0 {
+			return nil, nil
 		}
 	case Opcode(69):
 		if index == 0 {
 			return nil, nil
 		}
 	case Opcode(70):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(71):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(72):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(73):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(74):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(75):
-		if uint64(index) < uint64(len(t.Reflect)) {
-			return t.Reflect[index], nil
-		}
-	case Opcode(76):
-		if uint64(index) < uint64(len(t.OpSet)) {
-			return t.OpSet[index], nil
-		}
-	case Opcode(77):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(78):
-		if index == 0 {
-			return nil, nil
+		if uint64(index) < uint64(len(t.SwitchValue)) {
+			return t.SwitchValue[index], nil
 		}
 	}
 	return nil, fmt.Errorf("invalid descriptor %d for opcode %s", index, op)
 }
 func (t *DescriptorTables) Clone() DescriptorTables {
 	out := DescriptorTables{}
-	if t.Const != nil {
-		out.Const = make([]ConstPayload, len(t.Const))
-		for i, v := range t.Const {
-			out.Const[i] = clonePayload(v).(ConstPayload)
-		}
-	}
 	if t.Local != nil {
 		out.Local = make([]LocalPayload, len(t.Local))
 		for i, v := range t.Local {
@@ -680,12 +602,6 @@ func (t *DescriptorTables) Clone() DescriptorTables {
 			out.InitModule[i] = clonePayload(v).(InitModulePayload)
 		}
 	}
-	if t.Label != nil {
-		out.Label = make([]LabelPayload, len(t.Label))
-		for i, v := range t.Label {
-			out.Label[i] = clonePayload(v).(LabelPayload)
-		}
-	}
 	if t.Jump != nil {
 		out.Jump = make([]JumpPayload, len(t.Jump))
 		for i, v := range t.Jump {
@@ -734,6 +650,12 @@ func (t *DescriptorTables) Clone() DescriptorTables {
 			out.TypeDispatch[i] = clonePayload(v).(TypeDispatchPayload)
 		}
 	}
+	if t.SwitchValue != nil {
+		out.SwitchValue = make([]SwitchValuePayload, len(t.SwitchValue))
+		for i, v := range t.SwitchValue {
+			out.SwitchValue[i] = clonePayload(v).(SwitchValuePayload)
+		}
+	}
 	if t.FieldPath != nil {
 		out.FieldPath = make([]FieldPathPayload, len(t.FieldPath))
 		for i, v := range t.FieldPath {
@@ -756,9 +678,6 @@ func (t *DescriptorTables) Clone() DescriptorTables {
 }
 func (t *DescriptorTables) Bytes() int {
 	total := 0
-	for _, v := range t.Const {
-		total += v.descriptorBytes()
-	}
 	for _, v := range t.Local {
 		total += v.descriptorBytes()
 	}
@@ -810,9 +729,6 @@ func (t *DescriptorTables) Bytes() int {
 	for _, v := range t.InitModule {
 		total += v.descriptorBytes()
 	}
-	for _, v := range t.Label {
-		total += v.descriptorBytes()
-	}
 	for _, v := range t.Jump {
 		total += v.descriptorBytes()
 	}
@@ -835,6 +751,9 @@ func (t *DescriptorTables) Bytes() int {
 		total += v.descriptorBytes()
 	}
 	for _, v := range t.TypeDispatch {
+		total += v.descriptorBytes()
+	}
+	for _, v := range t.SwitchValue {
 		total += v.descriptorBytes()
 	}
 	for _, v := range t.FieldPath {

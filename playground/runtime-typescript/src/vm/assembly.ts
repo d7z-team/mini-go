@@ -1,4 +1,5 @@
 import { COMPUTE_EXTENSIONS, OPCODE_NAMES } from "./contract.generated";
+import { computeImplementations } from "./compute";
 import { fail } from "./json";
 import type { PreparedFunction, PreparedModule } from "./program";
 
@@ -25,7 +26,10 @@ export function operationSet(names: readonly unknown[], path: string): bigint {
 
 export function supportedOperations(names?: readonly string[]): bigint {
   let supported = 0n;
-  for (const [name, bit] of bits) if (!names || names.includes(name)) supported |= bit;
+  for (const opcode of computeImplementations.keys()) {
+    const name = OPCODE_NAMES[opcode]!;
+    if (!names || names.includes(name)) supported |= bits.get(name) ?? 0n;
+  }
   return supported;
 }
 
@@ -138,7 +142,10 @@ function verifyFunction(fn: PreparedFunction): void {
       if (produced && !escaped.has(slot)) facts.set(slot, produced);
     }
     for (const slot of inst.operands.release) facts.delete(slot);
-    if (inst.typeDispatch) {
+    if (inst.valueSwitch) {
+      merge(inst.valueSwitch.fallback, known, facts);
+      for (const target of inst.valueSwitch.targets) merge(target, known, facts);
+    } else if (inst.typeDispatch) {
       merge(inst.typeDispatch.defaultTarget, known, facts);
       for (const arm of inst.typeDispatch.cases) merge(arm.target, known, facts);
     } else if (inst.name === "jump") merge(inst.target!, known, facts);

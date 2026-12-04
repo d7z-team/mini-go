@@ -370,16 +370,16 @@ func TestStartFFICallRejectsOversizedRequest(t *testing.T) {
 
 func TestBackgroundFFICallOutlivesInvocationAndReleasesWithScope(t *testing.T) {
 	artifact := lifecycleArtifact(testMicroCode([]string{"String", "Slice<Uint8>", "Slice<Uint8>", "String", "Int", "Int", "Bool"}, []ir.Instruction{
-		{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "const.route"}},
-		{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "const.payload"}},
+		{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("String")}},
+		{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Slice<Uint8>")}},
 		{Op: ir.OpCallImport, Payload: ir.CallImportPayload{Name: "host.call_bytes_v1", Signature: "function(String, Slice<Uint8>) tuple(Slice<Uint8>, String, Int)"}},
 		{Op: ir.OpZero, Payload: testTypePayload("Int")},
 		{Op: ir.OpBinary, Payload: ir.OperatorPayload{Operator: "=="}},
 		{Op: ir.OpStoreGlobal, Payload: ir.GlobalPayload{Global: "global.completed"}},
-		{Op: ir.OpPop},
-		{Op: ir.OpPop},
+		{Op: ir.OpJump, Payload: ir.JumpPayload{Target: 7}},
+		{Op: ir.OpJump, Payload: ir.JumpPayload{Target: 8}},
 		{Op: ir.OpReturn, Payload: ir.ReturnPayload{}},
-	}, [][2][]uint32{{nil, {0}}, {nil, {1}}, {{0, 1}, {2, 3, 4}}, {nil, {5}}, {{4, 5}, {6}}, {{6}, nil}, {{3}, nil}, {{2}, nil}, {nil, nil}}))
+	}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {[]uint32{testConstantOperand(1)}, {1}}, {{0, 1}, {2, 3, 4}}, {nil, {5}}, {{4, 5}, {6}}, {{6}, nil}, {{testReleaseOperand(3)}, nil}, {{testReleaseOperand(2)}, nil}, {nil, nil}}))
 	artifact.Constants = []ir.Constant{
 		{ID: "const.route", Type: testType("String"), Value: json.RawMessage(`"background"`)},
 		{ID: "const.payload", Type: testType("Slice<Uint8>"), Value: json.RawMessage(`null`)},

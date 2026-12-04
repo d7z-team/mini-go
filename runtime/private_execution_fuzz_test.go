@@ -19,7 +19,7 @@ func FuzzPrivateExecutionSafepoints(f *testing.F) {
 		if err := decoder.Decode(&vector); err != nil {
 			f.Fatal(err)
 		}
-		if vector.Name != "stdlib_typed_views" && vector.Name != "typed_places" && vector.Name != "stdlib_execution_regions" || vector.Optimization != 2 {
+		if vector.Name != "stdlib_typed_views" && vector.Name != "typed_places" && vector.Name != "stdlib_execution_regions" && vector.Name != "instruction_control" || vector.Optimization != 2 {
 			continue
 		}
 		var image ir.ExecutionImage
@@ -32,7 +32,7 @@ func FuzzPrivateExecutionSafepoints(f *testing.F) {
 			f.Fatal(err)
 		}
 	}
-	for _, name := range []string{"stdlib_typed_views", "typed_places", "stdlib_execution_regions"} {
+	for _, name := range []string{"stdlib_typed_views", "typed_places", "stdlib_execution_regions", "instruction_control"} {
 		if programs[name] == nil {
 			f.Fatalf("execution fixture %s is missing", name)
 		}
@@ -44,7 +44,7 @@ func FuzzPrivateExecutionSafepoints(f *testing.F) {
 		if len(pattern) > 64 {
 			pattern = pattern[:64]
 		}
-		for _, name := range []string{"stdlib_typed_views", "typed_places", "stdlib_execution_regions"} {
+		for _, name := range []string{"stdlib_typed_views", "typed_places", "stdlib_execution_regions", "instruction_control"} {
 			program := programs[name]
 			var wantSteps int
 			var wantAllocated int64

@@ -91,8 +91,8 @@ func TestLinkRejectsMissingDependencyMembersBeforePruning(t *testing.T) {
 					t.Fatal(err)
 				}
 				slotTypes = []types.TypeRef{ref}
-				operands = []ir.RegisterFlow{{Outputs: []uint32{0}}, {Inputs: []ir.Operand{{Kind: ir.OperandSlot}}, Release: []uint32{0}}, {}}
-				instructions = append([]ir.Instruction{{Op: ir.OpMakeClosure, Payload: ir.ClosurePayload{ModulePath: "example/lib", Function: "fn.Missing"}}, {Op: ir.OpPop}}, instructions...)
+				operands = []ir.RegisterFlow{{Outputs: []uint32{0}, Release: []uint32{0}}, {}}
+				instructions = append([]ir.Instruction{{Op: ir.OpMakeClosure, Payload: ir.ClosurePayload{ModulePath: "example/lib", Function: "fn.Missing"}}}, instructions...)
 			case "global":
 				ref := types.TypeRef{Kind: types.Pointer, Node: "fixture.pointer"}
 				err := root.TypeTable.Add(types.TypeNode{ID: ref.Node, Kind: types.Pointer, Elem: types.Builtin(types.PrimitiveInt)})
@@ -100,9 +100,9 @@ func TestLinkRejectsMissingDependencyMembersBeforePruning(t *testing.T) {
 					t.Fatal(err)
 				}
 				slotTypes = []types.TypeRef{ref}
-				operands = []ir.RegisterFlow{{Outputs: []uint32{0}}, {Inputs: []ir.Operand{{Kind: ir.OperandSlot}}, Release: []uint32{0}}, {}}
+				operands = []ir.RegisterFlow{{Outputs: []uint32{0}, Release: []uint32{0}}, {}}
 				root.Requirements[0].Exports = []string{"Missing"}
-				instructions = append([]ir.Instruction{{Op: ir.OpAddressOf, Payload: ir.AddressPayload{Kind: "export", ModulePath: "example/lib", Export: "Missing"}}, {Op: ir.OpPop}}, instructions...)
+				instructions = append([]ir.Instruction{{Op: ir.OpAddressOf, Payload: ir.AddressPayload{Kind: "export", ModulePath: "example/lib", Export: "Missing"}}}, instructions...)
 			}
 			root.Functions = []ir.Function{
 				{ID: "fn.main", Code: linkerTestCode(nil, []ir.Instruction{{Op: ir.OpReturn, Payload: ir.ReturnPayload{}}}, []ir.RegisterFlow{{}})},
@@ -423,10 +423,9 @@ func BenchmarkRetainReachableConstants(b *testing.B) {
 		artifact.Constants[index] = ir.Constant{
 			ID: id, Type: types.Builtin(types.PrimitiveInt), Value: json.RawMessage(strconv.Itoa(index)),
 		}
-		operands = append(operands, ir.RegisterFlow{Outputs: []uint32{0}}, ir.RegisterFlow{Inputs: []ir.Operand{{Kind: ir.OperandSlot}}, Release: []uint32{0}})
+		operands = append(operands, ir.RegisterFlow{Inputs: []ir.Operand{{Kind: ir.OperandConstant, Index: uint32(index)}}, Outputs: []uint32{0}, Release: []uint32{0}})
 		instructions = append(instructions,
-			ir.Instruction{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: id}},
-			ir.Instruction{Op: ir.OpPop},
+			ir.Instruction{Op: ir.OpConvert, Payload: ir.TypePayload{Type: types.Builtin(types.PrimitiveInt)}},
 		)
 	}
 	artifact.Functions = []ir.Function{{ID: "fn.main", Code: linkerTestCode([]types.TypeRef{types.Builtin(types.PrimitiveInt)}, instructions, operands)}}

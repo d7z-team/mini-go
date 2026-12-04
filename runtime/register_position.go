@@ -87,7 +87,7 @@ func planPosition(inst *preparedInstruction, layout preparedValueLayout) (positi
 		if inst.op == preparedCap {
 			plan.at = 24
 		}
-	case preparedLoadIndex, preparedStringRuneAt, preparedStringNextRuneIndex:
+	case preparedLoadIndex, preparedStringDecodeRune:
 		if layout.Primitive == types.PrimitiveString {
 			plan.kind = positionString
 			break
@@ -125,7 +125,7 @@ func (fn *loadedFunction) preparePositions() {
 	}
 	for i := range fn.Instructions {
 		inst := &fn.Instructions[i]
-		if inst.scalarOutput < 0 || len(inst.operands.Inputs) == 0 {
+		if inst.scalarOutput < 0 && inst.op != preparedStringDecodeRune || len(inst.operands.Inputs) == 0 {
 			continue
 		}
 		input := inst.operands.Inputs[0]
@@ -206,15 +206,8 @@ func (f *frame) executePosition(inst *preparedInstruction, reads *privateReadLea
 		case positionString:
 			length := binary.LittleEndian.Uint64(raw[16:])
 			if i < 0 || index >= length {
-				if inst.op == preparedStringNextRuneIndex && i >= 0 && index == length {
-					result = index
-					break
-				}
 				err := fmt.Errorf("string index out of range: %d", i)
-				if inst.op == preparedLoadIndex {
-					return true, newGuestPanic(err)
-				}
-				return true, err
+				return true, newGuestPanic(err)
 			}
 			start := binary.LittleEndian.Uint64(raw[8:]) + index
 			if start > math.MaxUint32 {
@@ -245,10 +238,11 @@ func (f *frame) executePosition(inst *preparedInstruction, reads *privateReadLea
 				result = uint64(prefix[0])
 			} else {
 				r, size := utf8.DecodeRune(prefix[:width])
-				result = uint64(int64(r))
-				if inst.op == preparedStringNextRuneIndex {
-					result = index + uint64(size)
+				if !f.writeScalar(inst.operands.Outputs[0], uint64(r), types.PrimitiveInt32) ||
+					!f.writeScalar(inst.operands.Outputs[1], index+uint64(size), types.PrimitiveInt) {
+					return true, errors.New("rune decode output is not scalar storage")
 				}
+				return true, nil
 			}
 		case positionArray, positionSlice:
 			var bytes []byte

@@ -213,30 +213,6 @@ func deleteValueWithBatch(module *moduleInstance, object, key vmValue, batch *ma
 	return nil
 }
 
-func mapKeysValue(module *moduleInstance, object vmValue) (vmValue, error) {
-	keyType := "Any"
-	if parsedKeyType, _, ok := module.mapKeyValueTypes(object.Type); ok {
-		keyType = parsedKeyType
-	}
-	var values []vmValue
-	switch data := object.payload().(type) {
-	case *vmMap:
-		entries := data.snapshot()
-		keys := sortedVMMapKeys(entries)
-		values = make([]vmValue, 0, len(keys))
-		for _, key := range keys {
-			values = append(values, module.cloneValueForStore(entries[key].Key))
-		}
-	case nil:
-		if !module.isMapType(object.Type) {
-			return vmValue{}, fmt.Errorf("cannot get map keys from %s", object.Type)
-		}
-	default:
-		return vmValue{}, fmt.Errorf("cannot get map keys from %s", object.Type)
-	}
-	return newSliceValue("Slice<"+keyType+">", values), nil
-}
-
 func clearValue(module *moduleInstance, object vmValue) error {
 	return clearValueWithBatch(module, object, nil)
 }

@@ -136,7 +136,7 @@ func (facts *functionFacts) reuseFunctionValues(table *types.TypeTable) {
 	for _, header := range headers {
 		preheader := body[header-1]
 		if preheader.Kind == hir.StmtJump || preheader.Kind == hir.StmtJumpIf ||
-			preheader.Kind == hir.StmtSelect || preheader.Kind == hir.StmtTypeDispatch {
+			preheader.Kind == hir.StmtSelect || preheader.Kind == hir.StmtTypeDispatch || preheader.Kind == hir.StmtSwitchValue {
 			continue
 		}
 		end := ends[header]

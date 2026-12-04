@@ -60,10 +60,10 @@ fn canonical_wire_matches_go_without_losing_raw_numbers() {
 #[test]
 fn payload_rejects_unknown_fields_and_trailing_values() {
     for input in [
-        r#"{"constant":"one","unexpected":true}"#,
-        r#"{"constant":"one"} {}"#,
+        r#"{"local":"one","unexpected":true}"#,
+        r#"{"local":"one"} {}"#,
     ] {
-        assert!(strict_json_from_str::<ConstPayload>(input).is_err());
+        assert!(strict_json_from_str::<LocalPayload>(input).is_err());
     }
 }
 

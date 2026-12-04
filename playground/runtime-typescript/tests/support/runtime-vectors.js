@@ -77,7 +77,6 @@ export function sealImage(image) {
         let executablePC = 0;
         code.blocks = [];
         for (const instruction of code.instructions) {
-          if ((instruction[0] & 0xffff) === 14) continue;
           code.blocks.push({
             first: executablePC++,
             count: 1,

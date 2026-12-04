@@ -24,7 +24,34 @@ type slotLowerer struct {
 	code         ir.MicroCode
 	opSets       map[string]uint32
 	labels       int
+	labelPCs     map[string]uint32
+	branches     []branchTarget
 	err          error
+}
+
+type branchTarget struct {
+	op         ir.Opcode
+	descriptor uint32
+	caseIndex  int
+	label      string
+}
+
+func (l *slotLowerer) markLabel(label string) {
+	if l.labelPCs == nil {
+		l.labelPCs = make(map[string]uint32)
+	}
+	if _, exists := l.labelPCs[label]; exists {
+		l.err = fmt.Errorf("duplicate label %q", label)
+		return
+	}
+	l.labelPCs[label] = uint32(len(l.code.Instructions))
+}
+
+func (l *slotLowerer) jump(op ir.Opcode, label string, negate bool, inputs []ir.Operand) {
+	l.emit(op, ir.JumpPayload{Negate: negate}, inputs)
+	if l.err == nil {
+		l.branches = append(l.branches, branchTarget{op: op, descriptor: l.code.Instructions[len(l.code.Instructions)-1].Descriptor, label: label})
+	}
 }
 
 type packageEmitter struct {
@@ -108,7 +135,7 @@ func (l *slotLowerer) operation(op ir.Opcode, payload ir.Payload, operands ir.Re
 		l.err = err
 		return
 	}
-	if l.inlineID != 0 && op != ir.OpLabel && len(l.inlinePoints) > 0 {
+	if l.inlineID != 0 && len(l.inlinePoints) > 0 {
 		l.symbols.Locations = append(l.symbols.Locations, ir.InstructionSymbol{PC: len(l.code.Instructions), Points: l.inlinePoints, Inline: l.inlineID})
 	}
 	l.code.Instructions = append(l.code.Instructions, ir.MicroInstruction{Op: op, Descriptor: index, Operands: uint32(len(l.code.Operands))})
@@ -392,7 +419,7 @@ func (l *slotLowerer) expression(expr hir.Expression) ([]ir.Operand, error) {
 			}
 			op, payload = ir.OpMakeWaitable, ir.MakeWaitablePayload{Type: expr.Type}
 		}
-	case hir.ExprLoadIndex, hir.ExprLoadIndexOK, hir.ExprStringRuneAt, hir.ExprStringNextRuneIndex, hir.ExprDelete:
+	case hir.ExprLoadIndex, hir.ExprLoadIndexOK, hir.ExprStringDecodeRune, hir.ExprDelete:
 		if expr.Operand == nil || expr.Index == nil {
 			return nil, fmt.Errorf("%s missing collection or index", expr.Kind)
 		}
@@ -402,10 +429,8 @@ func (l *slotLowerer) expression(expr hir.Expression) ([]ir.Operand, error) {
 			op = ir.OpLoadIndex
 		case hir.ExprLoadIndexOK:
 			op = ir.OpLoadIndexOK
-		case hir.ExprStringRuneAt:
-			op = ir.OpStringRuneAt
-		case hir.ExprStringNextRuneIndex:
-			op = ir.OpStringNextRuneIndex
+		case hir.ExprStringDecodeRune:
+			op, results = ir.OpStringDecodeRune, []types.TypeRef{types.Builtin(types.PrimitiveInt32), types.Builtin(types.PrimitiveInt)}
 		case hir.ExprDelete:
 			op, results = ir.OpDelete, nil
 		}
@@ -494,10 +519,7 @@ func (l *slotLowerer) expression(expr hir.Expression) ([]ir.Operand, error) {
 		op, payload = ir.OpAddressOf, address
 	case hir.ExprRecover:
 		op, results = ir.OpRecover, []types.TypeRef{types.AnyType()}
-	case hir.ExprLen, hir.ExprCap, hir.ExprClear, hir.ExprMapKeys,
-		hir.ExprTypeAssert, hir.ExprTypeAssertOK, hir.ExprConvert, hir.ExprLoadIndirect,
-		hir.ExprChanRecv, hir.ExprChanRecvOK, hir.ExprChanCanRecv, hir.ExprChanTryRecv,
-		hir.ExprChanTrySend, hir.ExprChanCanSend, hir.ExprChanClose:
+	case hir.ExprLen, hir.ExprCap, hir.ExprClear, hir.ExprTypeAssert, hir.ExprTypeAssertOK, hir.ExprConvert, hir.ExprLoadIndirect, hir.ExprChanRecv, hir.ExprChanRecvOK, hir.ExprChanClose:
 		if expr.Operand == nil {
 			return nil, fmt.Errorf("%s missing operand", expr.Kind)
 		}
@@ -509,8 +531,6 @@ func (l *slotLowerer) expression(expr hir.Expression) ([]ir.Operand, error) {
 			op = ir.OpCap
 		case hir.ExprClear:
 			op, results = ir.OpClear, nil
-		case hir.ExprMapKeys:
-			op = ir.OpMapKeys
 		case hir.ExprTypeAssert:
 			op, payload = ir.OpTypeAssert, ir.TypePayload{Type: expr.Type}
 		case hir.ExprTypeAssertOK:
@@ -527,18 +547,6 @@ func (l *slotLowerer) expression(expr hir.Expression) ([]ir.Operand, error) {
 			op = ir.OpWaitableRecv
 		case hir.ExprChanRecvOK:
 			op = ir.OpWaitableRecvOK
-		case hir.ExprChanCanRecv:
-			op = ir.OpWaitableCanRecv
-		case hir.ExprChanTryRecv:
-			op = ir.OpWaitableTryRecv
-		case hir.ExprChanTrySend:
-			if expr.Right == nil {
-				return nil, errors.New("channel send missing value")
-			}
-			children = append(children, *expr.Right)
-			op = ir.OpWaitableTrySend
-		case hir.ExprChanCanSend:
-			op = ir.OpWaitableCanSend
 		case hir.ExprChanClose:
 			op, results = ir.OpWaitableClose, nil
 		}
@@ -554,13 +562,9 @@ func (l *slotLowerer) expression(expr hir.Expression) ([]ir.Operand, error) {
 		if len(results) == 0 && len(inputs) != 0 {
 			view := types.View(&l.artifact.TypeTable, l.operandType(inputs[0]))
 			switch expr.Kind {
-			case hir.ExprLen, hir.ExprCap, hir.ExprStringNextRuneIndex:
+			case hir.ExprLen, hir.ExprCap:
 				results = []types.TypeRef{types.Builtin(types.PrimitiveInt)}
-			case hir.ExprStringRuneAt:
-				results = []types.TypeRef{types.Builtin(types.PrimitiveInt32)}
-			case hir.ExprChanCanRecv, hir.ExprChanCanSend, hir.ExprChanTrySend:
-				results = []types.TypeRef{types.Builtin(types.PrimitiveBool)}
-			case hir.ExprLoadIndirect, hir.ExprChanRecv, hir.ExprChanRecvOK, hir.ExprChanTryRecv, hir.ExprLoadIndex, hir.ExprLoadIndexOK:
+			case hir.ExprLoadIndirect, hir.ExprChanRecv, hir.ExprChanRecvOK, hir.ExprLoadIndex, hir.ExprLoadIndexOK:
 				typ, found := view.Elem()
 				if !found {
 					_, typ, found = view.Map()
@@ -650,19 +654,19 @@ func (l *slotLowerer) logical(expr hir.Expression) ([]ir.Operand, error) {
 	if expr.Operator == "||" {
 		condition = l.emit(ir.OpUnary, ir.OperatorPayload{Operator: "!"}, left, types.Builtin(types.PrimitiveBool))
 	}
-	l.emit(ir.OpJumpIf, ir.JumpPayload{Label: rightLabel}, condition)
+	l.jump(ir.OpJumpIf, rightLabel, false, condition)
 	copyInto := func(value ir.Operand) {
 		l.operation(ir.OpConvert, ir.TypePayload{Type: types.Builtin(types.PrimitiveBool)}, ir.RegisterFlow{Inputs: []ir.Operand{value}, Outputs: []uint32{output[0].Index}})
 	}
 	copyInto(left[0])
-	l.emit(ir.OpJump, ir.JumpPayload{Label: endLabel}, nil)
-	l.emit(ir.OpLabel, ir.LabelPayload{Label: rightLabel}, nil)
+	l.jump(ir.OpJump, endLabel, false, nil)
+	l.markLabel(rightLabel)
 	right, err := l.expression(*expr.Right)
 	if err != nil || len(right) != 1 {
 		return nil, fmt.Errorf("logical right operand: %v", err)
 	}
 	copyInto(right[0])
-	l.emit(ir.OpLabel, ir.LabelPayload{Label: endLabel}, nil)
+	l.markLabel(endLabel)
 	return output, nil
 }
 
@@ -691,7 +695,7 @@ func expressionResultCount(expr hir.Expression) int {
 		return 3
 	case hir.ExprBlock, hir.ExprCallDirect, hir.ExprPrimitive, hir.ExprCallValue, hir.ExprCallInterface:
 		return expr.ResultCount
-	case hir.ExprChanRecvOK, hir.ExprChanTryRecv:
+	case hir.ExprChanRecvOK, hir.ExprStringDecodeRune:
 		return 2
 	case hir.ExprLoadIndexOK:
 		return 2

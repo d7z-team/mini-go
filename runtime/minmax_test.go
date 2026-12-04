@@ -121,13 +121,13 @@ func TestProgramExecutesPreparedMinMax(t *testing.T) {
 	artifact.Functions = []ir.Function{{
 		ID: "fn.entry", Signature: testSignature("function() Int32"),
 		Code: testMicroCode([]string{"Int32", "Int32", "Int32"}, []ir.Instruction{
-			{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "small"}},
-			{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "large"}},
+			{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int32")}},
+			{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int32")}},
 			{Op: ir.OpMinMax, Payload: ir.MinMaxPayload{Type: testType("Int32"), Operator: "max", ArgCount: 2}},
 			{Op: ir.OpReturn, Payload: ir.ReturnPayload{ResultCount: 1}},
 		}, [][2][]uint32{
-			{nil, {0}},
-			{nil, {1}},
+			{[]uint32{testConstantOperand(0)}, {0}},
+			{[]uint32{testConstantOperand(1)}, {1}},
 			{{0, 1}, {2}},
 			{{2}, nil},
 		}),

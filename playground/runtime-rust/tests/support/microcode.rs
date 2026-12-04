@@ -3,14 +3,16 @@ use serde_json::json;
 
 /// Completes hand-written test artifacts with basic blocks and encodes their
 /// typed execution sections. Explicit block fixtures retain their own ranges.
-pub fn prepare_code(artifact: &mut serde_json::Value, contract: &serde_json::Value) {
-    let label_opcode = contract["spec"]["opcodes"]
+pub fn prepare_code(artifact: &mut serde_json::Value) {
+    let constants: std::collections::HashMap<String, usize> = artifact["constants"]
         .as_array()
-        .unwrap()
-        .iter()
-        .position(|entry| entry["op"] == "label")
-        .unwrap() as u64
-        + 1;
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter_map(|(index, constant)| {
+            constant["id"].as_str().map(|name| (name.to_owned(), index))
+        })
+        .collect();
     let Some(functions) = artifact
         .get_mut("functions")
         .and_then(|value| value.as_array_mut())
@@ -30,9 +32,6 @@ pub fn prepare_code(artifact: &mut serde_json::Value, contract: &serde_json::Val
         {
             for instruction in instructions {
                 let words = instruction.as_array().unwrap();
-                if words[0].as_u64().unwrap() & 0xffff == label_opcode {
-                    continue;
-                }
                 blocks.push(json!({
                     "first": blocks.len(),
                     "count": 1,
@@ -65,6 +64,18 @@ pub fn prepare_code(artifact: &mut serde_json::Value, contract: &serde_json::Val
             );
         }
         if code.get("operands").is_some_and(|value| value.is_array()) {
+            for flow in code["operands"].as_array_mut().unwrap() {
+                if let Some(inputs) = flow["inputs"].as_array_mut() {
+                    for input in inputs {
+                        if input[0] == 1
+                            && let Some(name) = input[1].as_str()
+                        {
+                            input[1] =
+                                json!(constants.get(name).copied().unwrap_or(u32::MAX as usize));
+                        }
+                    }
+                }
+            }
             let records = serde_json::from_value(code["operands"].clone()).unwrap();
             code.insert(
                 "operands".into(),
@@ -86,6 +97,13 @@ pub fn micro_code(
     let catalog = contract["spec"]["opcodes"].as_array().unwrap();
     let mut code = json!({"types":types,"instructions":[],"operands":[],"descriptors":{}});
     for (pc, (name, payload, operands)) in operations.iter().enumerate() {
+        let payload = if *name == "convert" && payload.get("type").is_none() {
+            json!({"type":types[operands["outputs"][0].as_u64().unwrap() as usize]})
+        } else if *name == "jump" && payload.get("target").is_none() {
+            json!({"target":pc+1})
+        } else {
+            payload.clone()
+        };
         let opcode = catalog
             .iter()
             .position(|entry| entry["op"] == *name)
@@ -101,7 +119,7 @@ pub fn micro_code(
                 .as_array_mut()
                 .unwrap();
             descriptor = table.len();
-            table.push(payload.clone());
+            table.push(payload);
         }
         code["instructions"]
             .as_array_mut()

@@ -68,23 +68,20 @@ func TestDebuggerSchemaNestedDeferredRecoverThenTail(t *testing.T) {
 			Payload: ir.ClosurePayload{Function: "fn.recover"},
 		}, {
 			Op: ir.OpDeferPush, Payload: ir.DeferPayload{},
-		}, {
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.message"},
-		}, {
+		}, {Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("String")}}, {
 			Op: ir.OpPanic,
-		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, {0}}, {{0}, nil}, {nil, {1}}, {{1}, nil}}),
+		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, {0}}, {{0}, nil}, {[]uint32{testConstantOperand(0)}, {1}}, {{1}, nil}}),
 	}, {
 		ID:        "fn.recover",
 		Signature: testSignature("function() Void"),
 		Code: testMicroCode([]string{"Any"}, []ir.Instruction{{
 			Op: ir.OpRecover,
 		}, {
-			Op: ir.OpPop,
+			Op: ir.OpJump, Payload: ir.JumpPayload{Target: 2},
 		}, {
 			Op:      ir.OpReturn,
 			Payload: ir.ReturnPayload{ResultCount: 0},
-		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, nil}}),
+		}}, [][2][]uint32{{nil, {0}}, {{testReleaseOperand(0)}, nil}, {nil, nil}}),
 	}, {
 		ID:        "fn.tail",
 		Signature: testSignature("function() Void"),
@@ -197,23 +194,20 @@ func TestDebuggerSchemaRecoverContextClearedForLaterDefer(t *testing.T) {
 			Payload: ir.ClosurePayload{Function: "fn.recover"},
 		}, {
 			Op: ir.OpDeferPush, Payload: ir.DeferPayload{},
-		}, {
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.message"},
-		}, {
+		}, {Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("String")}}, {
 			Op: ir.OpPanic,
-		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, {0}}, {{0}, nil}, {nil, {1}}, {{1}, nil}}),
+		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, {0}}, {{0}, nil}, {[]uint32{testConstantOperand(0)}, {1}}, {{1}, nil}}),
 	}, {
 		ID:        "fn.recover",
 		Signature: testSignature("function() Void"),
 		Code: testMicroCode([]string{"Any"}, []ir.Instruction{{
 			Op: ir.OpRecover,
 		}, {
-			Op: ir.OpPop,
+			Op: ir.OpJump, Payload: ir.JumpPayload{Target: 2},
 		}, {
 			Op:      ir.OpReturn,
 			Payload: ir.ReturnPayload{ResultCount: 0},
-		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, nil}}),
+		}}, [][2][]uint32{{nil, {0}}, {{testReleaseOperand(0)}, nil}, {nil, nil}}),
 	}, {
 		ID:        "fn.observe",
 		Signature: testSignature("function() Void"),
@@ -289,25 +283,19 @@ func TestDebuggerSchemaDeferredRepanicReplacesOwnerPanic(t *testing.T) {
 			Payload: ir.ClosurePayload{Function: "fn.repanic"},
 		}, {
 			Op: ir.OpDeferPush, Payload: ir.DeferPayload{},
-		}, {
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.owner"},
-		}, {
+		}, {Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("String")}}, {
 			Op: ir.OpPanic,
-		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, {1}}, {{1}, nil}}),
+		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {[]uint32{testConstantOperand(0)}, {1}}, {{1}, nil}}),
 	}, {
 		ID:        "fn.repanic",
 		Signature: testSignature("function() Void"),
 		Code: testMicroCode([]string{"Any", "String"}, []ir.Instruction{{
 			Op: ir.OpRecover,
 		}, {
-			Op: ir.OpPop,
-		}, {
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.replacement"},
-		}, {
+			Op: ir.OpJump, Payload: ir.JumpPayload{Target: 2},
+		}, {Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("String")}}, {
 			Op: ir.OpPanic,
-		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, {1}}, {{1}, nil}}),
+		}}, [][2][]uint32{{nil, {0}}, {{testReleaseOperand(0)}, nil}, {[]uint32{testConstantOperand(1)}, {1}}, {{1}, nil}}),
 	}}
 	artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.main"}}
 	setTestInstructionLocations(t, &artifact, testInstructionLocation{function: "fn.repanic", pc: 3, line: 8, column: 2})

@@ -7,7 +7,7 @@ import (
 	"github.com/d7z-team/mini-go/compiler/types"
 )
 
-const PackageBinarySchema = "{\"records\":{\"AddressPathSegment\":[[\"kind\",\"string\",false],[\"field\",\"string\",true],[\"local\",\"string\",true]],\"AddressPayload\":[[\"module_path\",\"string\",true],[\"export\",\"string\",true],[\"kind\",\"string\",false],[\"local\",\"string\",true],[\"upvalue\",\"string\",true],[\"global\",\"string\",true],[\"path\",[\"slice\",\"AddressPathSegment\"],true]],\"Artifact\":[[\"format\",\"string\",false],[\"version\",\"i64\",false],[\"opcode_set\",\"string\",false],[\"module\",\"Module\",false],[\"type_table\",\"TypeTable\",false],[\"constants\",[\"slice\",\"Constant\"],true],[\"globals\",[\"slice\",\"Global\"],true],[\"functions\",[\"slice\",\"Function\"],true],[\"exports\",[\"slice\",\"Export\"],true],[\"requirements\",[\"slice\",\"Requirement\"],true]],\"BasicBlock\":[[\"first\",\"u32\",false],[\"count\",\"u32\",false],[\"fallthrough\",\"u32\",false],[\"cost\",\"u32\",false]],\"CallImportPayload\":[[\"route\",\"string\",true],[\"contract_hash\",\"string\",true],[\"receiver_hash\",\"string\",true],[\"ownership\",\"string\",true],[\"name\",\"string\",false],[\"signature\",\"string\",false]],\"CallInterfacePayload\":[[\"interface_type\",\"TypeRef\",false],[\"method\",\"string\",false],[\"arg_count\",\"i64\",false],[\"result_count\",\"i64\",true]],\"CallPayload\":[[\"module_path\",\"string\",true],[\"function\",\"string\",true],[\"arg_count\",\"i64\",false],[\"result_count\",\"i64\",true]],\"ClosurePayload\":[[\"module_path\",\"string\",true],[\"function\",\"string\",false],[\"captures\",[\"slice\",\"AddressPayload\"],true]],\"ConstPayload\":[[\"constant\",\"string\",false]],\"Constant\":[[\"id\",\"string\",false],[\"type\",\"TypeRef\",false],[\"value\",\"raw\",false],[\"untyped\",\"bool\",true]],\"CountPayload\":[[\"count\",\"i64\",false],[\"expand\",\"bool\",true]],\"DeferPayload\":[[\"owner_depth\",\"i64\",true]],\"DescriptorTables\":[[\"const\",[\"slice\",\"ConstPayload\"],true],[\"local\",[\"slice\",\"LocalPayload\"],true],[\"upvalue\",[\"slice\",\"UpvaluePayload\"],true],[\"global\",[\"slice\",\"GlobalPayload\"],true],[\"address\",[\"slice\",\"AddressPayload\"],true],[\"type\",[\"slice\",\"TypePayload\"],true],[\"operator\",[\"slice\",\"OperatorPayload\"],true],[\"minmax\",[\"slice\",\"MinMaxPayload\"],true],[\"makesequence\",[\"slice\",\"MakeSequencePayload\"],true],[\"makemap\",[\"slice\",\"MakeMapPayload\"],true],[\"makestruct\",[\"slice\",\"MakeStructPayload\"],true],[\"makeslice\",[\"slice\",\"MakeSlicePayload\"],true],[\"makewaitable\",[\"slice\",\"MakeWaitablePayload\"],true],[\"select\",[\"slice\",\"SelectPayload\"],true],[\"count\",[\"slice\",\"CountPayload\"],true],[\"field\",[\"slice\",\"FieldPayload\"],true],[\"export\",[\"slice\",\"ExportPayload\"],true],[\"initmodule\",[\"slice\",\"InitModulePayload\"],true],[\"label\",[\"slice\",\"LabelPayload\"],true],[\"jump\",[\"slice\",\"JumpPayload\"],true],[\"call\",[\"slice\",\"CallPayload\"],true],[\"callinterface\",[\"slice\",\"CallInterfacePayload\"],true],[\"closure\",[\"slice\",\"ClosurePayload\"],true],[\"return\",[\"slice\",\"ReturnPayload\"],true],[\"defer\",[\"slice\",\"DeferPayload\"],true],[\"callimport\",[\"slice\",\"CallImportPayload\"],true],[\"typedispatch\",[\"slice\",\"TypeDispatchPayload\"],true],[\"fieldpath\",[\"slice\",\"FieldPathPayload\"],true],[\"reflect\",[\"slice\",\"ReflectPayload\"],true],[\"opset\",[\"slice\",\"OpSetPayload\"],true]],\"Export\":[[\"name\",\"string\",false],[\"kind\",\"string\",false],[\"id\",\"string\",false],[\"type\",\"TypeRef\",true],[\"untyped\",\"bool\",true]],\"ExportPayload\":[[\"module_path\",\"string\",false],[\"export\",\"string\",false]],\"Field\":[[\"name\",\"string\",false],[\"type\",\"TypeRef\",false],[\"tag\",\"string\",true],[\"embedded\",\"bool\",true]],\"FieldPathPayload\":[[\"type\",\"TypeRef\",false],[\"fields\",[\"slice\",\"u32\"],false]],\"FieldPayload\":[[\"field\",\"string\",false]],\"Function\":[[\"required_ops\",[\"slice\",\"string\"],true],[\"id\",\"string\",false],[\"signature\",\"FunctionSignature\",false],[\"locals\",[\"slice\",\"Local\"],true],[\"result_locals\",[\"slice\",\"string\"],true],[\"upvalues\",[\"slice\",\"Upvalue\"],true],[\"code\",[\"pointer\",\"MicroCode\"],false]],\"FunctionSignature\":[[\"params\",[\"slice\",\"TypeParam\"],true],[\"results\",[\"slice\",\"TypeRef\"],true],[\"variadic\",\"bool\",true]],\"Global\":[[\"id\",\"string\",false],[\"type\",\"TypeRef\",false]],\"GlobalPayload\":[[\"global\",\"string\",false]],\"InitModulePayload\":[[\"module_path\",\"string\",false]],\"JumpPayload\":[[\"label\",\"string\",false],[\"negate\",\"bool\",true]],\"LabelPayload\":[[\"label\",\"string\",false]],\"Local\":[[\"id\",\"string\",false],[\"type\",\"TypeRef\",false]],\"LocalPayload\":[[\"local\",\"string\",false],[\"rebind\",\"bool\",true]],\"MakeMapPayload\":[[\"type\",\"TypeRef\",false],[\"entry_count\",\"i64\",false],[\"has_capacity\",\"bool\",true]],\"MakeSequencePayload\":[[\"type\",\"TypeRef\",false],[\"element_count\",\"i64\",false]],\"MakeSlicePayload\":[[\"type\",\"TypeRef\",false],[\"has_capacity\",\"bool\",true]],\"MakeStructPayload\":[[\"type\",\"TypeRef\",false],[\"fields\",[\"slice\",\"string\"],true]],\"MakeWaitablePayload\":[[\"type\",\"TypeRef\",false]],\"Method\":[[\"name\",\"string\",false],[\"receiver\",\"TypeRef\",false],[\"signature\",\"FunctionSignature\",false],[\"function_id\",\"string\",true],[\"module_path\",\"string\",true]],\"MicroCode\":[[\"types\",[\"slice\",\"TypeRef\"],true],[\"instructions\",\"section\",true],[\"blocks\",\"section\",true],[\"operands\",\"section\",true],[\"descriptors\",\"DescriptorTables\",false]],\"MicroInstruction\":[[\"op\",\"u16\",false],[\"mode\",\"u16\",false],[\"descriptor\",\"u32\",false],[\"operands\",\"u32\",false],[\"cost\",\"u32\",false]],\"MinMaxPayload\":[[\"type\",\"TypeRef\",false],[\"operator\",\"string\",false],[\"arg_count\",\"i64\",false]],\"Module\":[[\"path\",\"string\",false],[\"package\",\"string\",false]],\"OpSetPayload\":[[\"ops\",[\"slice\",\"string\"],false]],\"Operand\":[[\"kind\",\"u8\",false],[\"index\",\"u32\",false]],\"OperatorPayload\":[[\"operator\",\"string\",false]],\"ReflectPayload\":[[\"op\",\"u16\",false]],\"RegisterFlow\":[[\"inputs\",[\"slice\",\"Operand\"],true],[\"outputs\",[\"slice\",\"u32\"],true],[\"release\",[\"slice\",\"u32\"],true],[\"release_before\",[\"slice\",\"u32\"],true]],\"Requirement\":[[\"kind\",\"string\",false],[\"module_path\",\"string\",false],[\"exports\",[\"slice\",\"string\"],true]],\"ReturnPayload\":[[\"result_count\",\"i64\",false]],\"SelectCase\":[[\"channel\",\"string\",false],[\"send\",\"string\",true],[\"value\",\"string\",true],[\"ok\",\"string\",true]],\"SelectPayload\":[[\"index\",\"string\",false],[\"default\",\"bool\",true],[\"cases\",[\"slice\",\"SelectCase\"],true]],\"TypeCase\":[[\"type\",\"TypeRef\",false],[\"label\",\"string\",false],[\"binding\",\"string\",true],[\"original\",\"bool\",true]],\"TypeDispatchPayload\":[[\"subject\",\"string\",false],[\"default\",\"string\",false],[\"default_local\",\"string\",true],[\"cases\",[\"slice\",\"TypeCase\"],false]],\"TypeKey\":[[\"module_path\",\"string\",false],[\"decl_id\",\"string\",false]],\"TypeNode\":[[\"id\",\"string\",false],[\"kind\",\"u8\",false],[\"name\",\"string\",true],[\"primitive\",\"u8\",true],[\"identity\",\"TypeKey\",true],[\"alias\",\"bool\",true],[\"alias_target\",\"TypeRef\",true],[\"underlying\",\"TypeRef\",true],[\"elem\",\"TypeRef\",true],[\"key\",\"TypeRef\",true],[\"length\",\"i64\",true],[\"direction\",\"u8\",true],[\"signature\",[\"pointer\",\"FunctionSignature\"],true],[\"tuple\",[\"slice\",\"TypeRef\"],true],[\"field_directory\",\"string\",true],[\"field_records\",\"string\",true],[\"fields\",[\"slice\",\"Field\"],true],[\"methods\",[\"slice\",\"Method\"],true],[\"terms\",[\"slice\",\"TypeTerm\"],true],[\"type_set\",\"bool\",true],[\"constraint\",\"TypeRef\",true],[\"base\",\"TypeRef\",true],[\"type_args\",[\"slice\",\"TypeRef\"],true]],\"TypeParam\":[[\"type\",\"TypeRef\",false]],\"TypePayload\":[[\"type\",\"TypeRef\",false]],\"TypeRef\":[[\"kind\",\"u8\",false],[\"primitive\",\"u8\",true],[\"named\",\"TypeKey\",true],[\"node\",\"string\",true]],\"TypeTable\":[[\"nodes\",[\"slice\",\"TypeNode\"],true]],\"TypeTerm\":[[\"type\",\"TypeRef\",false],[\"approx\",\"bool\",true],[\"union\",\"bool\",true]],\"Upvalue\":[[\"id\",\"string\",false],[\"type\",\"TypeRef\",false]],\"UpvaluePayload\":[[\"upvalue\",\"string\",false]]},\"sections\":[[\"format\",\"string\"],[\"version\",\"i64\"],[\"opcode_set\",\"string\"],[\"module\",\"Module\"],[\"type_table\",\"TypeTable\"],[\"constants\",[\"slice\",\"Constant\"]],[\"globals\",[\"slice\",\"Global\"]],[\"functions\",[\"slice\",\"Function\"]],[\"exports\",[\"slice\",\"Export\"]],[\"requirements\",[\"slice\",\"Requirement\"]]]}"
+const PackageBinarySchema = "{\"records\":{\"AddressPathSegment\":[[\"kind\",\"string\",false],[\"field\",\"string\",true],[\"local\",\"string\",true]],\"AddressPayload\":[[\"module_path\",\"string\",true],[\"export\",\"string\",true],[\"kind\",\"string\",false],[\"local\",\"string\",true],[\"upvalue\",\"string\",true],[\"global\",\"string\",true],[\"path\",[\"slice\",\"AddressPathSegment\"],true]],\"Artifact\":[[\"format\",\"string\",false],[\"version\",\"i64\",false],[\"opcode_set\",\"string\",false],[\"module\",\"Module\",false],[\"type_table\",\"TypeTable\",false],[\"constants\",[\"slice\",\"Constant\"],true],[\"globals\",[\"slice\",\"Global\"],true],[\"functions\",[\"slice\",\"Function\"],true],[\"exports\",[\"slice\",\"Export\"],true],[\"requirements\",[\"slice\",\"Requirement\"],true]],\"BasicBlock\":[[\"first\",\"u32\",false],[\"count\",\"u32\",false],[\"fallthrough\",\"u32\",false],[\"cost\",\"u32\",false]],\"CallImportPayload\":[[\"route\",\"string\",true],[\"contract_hash\",\"string\",true],[\"receiver_hash\",\"string\",true],[\"ownership\",\"string\",true],[\"name\",\"string\",false],[\"signature\",\"string\",false]],\"CallInterfacePayload\":[[\"interface_type\",\"TypeRef\",false],[\"method\",\"string\",false],[\"arg_count\",\"i64\",false],[\"result_count\",\"i64\",true]],\"CallPayload\":[[\"module_path\",\"string\",true],[\"function\",\"string\",true],[\"arg_count\",\"i64\",false],[\"result_count\",\"i64\",true]],\"ClosurePayload\":[[\"module_path\",\"string\",true],[\"function\",\"string\",false],[\"captures\",[\"slice\",\"AddressPayload\"],true]],\"Constant\":[[\"id\",\"string\",false],[\"type\",\"TypeRef\",false],[\"value\",\"raw\",false],[\"untyped\",\"bool\",true]],\"CountPayload\":[[\"count\",\"i64\",false],[\"expand\",\"bool\",true]],\"DeferPayload\":[[\"owner_depth\",\"i64\",true]],\"DescriptorTables\":[[\"local\",[\"slice\",\"LocalPayload\"],true],[\"upvalue\",[\"slice\",\"UpvaluePayload\"],true],[\"global\",[\"slice\",\"GlobalPayload\"],true],[\"address\",[\"slice\",\"AddressPayload\"],true],[\"type\",[\"slice\",\"TypePayload\"],true],[\"operator\",[\"slice\",\"OperatorPayload\"],true],[\"minmax\",[\"slice\",\"MinMaxPayload\"],true],[\"makesequence\",[\"slice\",\"MakeSequencePayload\"],true],[\"makemap\",[\"slice\",\"MakeMapPayload\"],true],[\"makestruct\",[\"slice\",\"MakeStructPayload\"],true],[\"makeslice\",[\"slice\",\"MakeSlicePayload\"],true],[\"makewaitable\",[\"slice\",\"MakeWaitablePayload\"],true],[\"select\",[\"slice\",\"SelectPayload\"],true],[\"count\",[\"slice\",\"CountPayload\"],true],[\"field\",[\"slice\",\"FieldPayload\"],true],[\"export\",[\"slice\",\"ExportPayload\"],true],[\"initmodule\",[\"slice\",\"InitModulePayload\"],true],[\"jump\",[\"slice\",\"JumpPayload\"],true],[\"call\",[\"slice\",\"CallPayload\"],true],[\"callinterface\",[\"slice\",\"CallInterfacePayload\"],true],[\"closure\",[\"slice\",\"ClosurePayload\"],true],[\"return\",[\"slice\",\"ReturnPayload\"],true],[\"defer\",[\"slice\",\"DeferPayload\"],true],[\"callimport\",[\"slice\",\"CallImportPayload\"],true],[\"typedispatch\",[\"slice\",\"TypeDispatchPayload\"],true],[\"switchvalue\",[\"slice\",\"SwitchValuePayload\"],true],[\"fieldpath\",[\"slice\",\"FieldPathPayload\"],true],[\"reflect\",[\"slice\",\"ReflectPayload\"],true],[\"opset\",[\"slice\",\"OpSetPayload\"],true]],\"Export\":[[\"name\",\"string\",false],[\"kind\",\"string\",false],[\"id\",\"string\",false],[\"type\",\"TypeRef\",true],[\"untyped\",\"bool\",true]],\"ExportPayload\":[[\"module_path\",\"string\",false],[\"export\",\"string\",false]],\"Field\":[[\"name\",\"string\",false],[\"type\",\"TypeRef\",false],[\"tag\",\"string\",true],[\"embedded\",\"bool\",true]],\"FieldPathPayload\":[[\"type\",\"TypeRef\",false],[\"fields\",[\"slice\",\"u32\"],false]],\"FieldPayload\":[[\"field\",\"string\",false]],\"Function\":[[\"required_ops\",[\"slice\",\"string\"],true],[\"id\",\"string\",false],[\"signature\",\"FunctionSignature\",false],[\"locals\",[\"slice\",\"Local\"],true],[\"result_locals\",[\"slice\",\"string\"],true],[\"upvalues\",[\"slice\",\"Upvalue\"],true],[\"code\",[\"pointer\",\"MicroCode\"],false]],\"FunctionSignature\":[[\"params\",[\"slice\",\"TypeParam\"],true],[\"results\",[\"slice\",\"TypeRef\"],true],[\"variadic\",\"bool\",true]],\"Global\":[[\"id\",\"string\",false],[\"type\",\"TypeRef\",false]],\"GlobalPayload\":[[\"global\",\"string\",false]],\"InitModulePayload\":[[\"module_path\",\"string\",false]],\"JumpPayload\":[[\"target\",\"u32\",false],[\"negate\",\"bool\",true]],\"Local\":[[\"id\",\"string\",false],[\"type\",\"TypeRef\",false]],\"LocalPayload\":[[\"local\",\"string\",false],[\"rebind\",\"bool\",true]],\"MakeMapPayload\":[[\"type\",\"TypeRef\",false],[\"entry_count\",\"i64\",false],[\"has_capacity\",\"bool\",true]],\"MakeSequencePayload\":[[\"type\",\"TypeRef\",false],[\"element_count\",\"i64\",false]],\"MakeSlicePayload\":[[\"type\",\"TypeRef\",false],[\"has_capacity\",\"bool\",true]],\"MakeStructPayload\":[[\"type\",\"TypeRef\",false],[\"fields\",[\"slice\",\"string\"],true]],\"MakeWaitablePayload\":[[\"type\",\"TypeRef\",false]],\"Method\":[[\"name\",\"string\",false],[\"receiver\",\"TypeRef\",false],[\"signature\",\"FunctionSignature\",false],[\"function_id\",\"string\",true],[\"module_path\",\"string\",true]],\"MicroCode\":[[\"types\",[\"slice\",\"TypeRef\"],true],[\"instructions\",\"section\",true],[\"blocks\",\"section\",true],[\"operands\",\"section\",true],[\"descriptors\",\"DescriptorTables\",false]],\"MicroInstruction\":[[\"op\",\"u16\",false],[\"mode\",\"u16\",false],[\"descriptor\",\"u32\",false],[\"operands\",\"u32\",false],[\"cost\",\"u32\",false]],\"MinMaxPayload\":[[\"type\",\"TypeRef\",false],[\"operator\",\"string\",false],[\"arg_count\",\"i64\",false]],\"Module\":[[\"path\",\"string\",false],[\"package\",\"string\",false]],\"OpSetPayload\":[[\"ops\",[\"slice\",\"string\"],false]],\"Operand\":[[\"kind\",\"u8\",false],[\"index\",\"u32\",false]],\"OperatorPayload\":[[\"operator\",\"string\",false]],\"ReflectPayload\":[[\"op\",\"u16\",false]],\"RegisterFlow\":[[\"inputs\",[\"slice\",\"Operand\"],true],[\"outputs\",[\"slice\",\"u32\"],true],[\"release\",[\"slice\",\"u32\"],true],[\"release_before\",[\"slice\",\"u32\"],true]],\"Requirement\":[[\"kind\",\"string\",false],[\"module_path\",\"string\",false],[\"exports\",[\"slice\",\"string\"],true]],\"ReturnPayload\":[[\"result_count\",\"i64\",false]],\"SelectCase\":[[\"channel\",\"string\",false],[\"send\",\"string\",true],[\"value\",\"string\",true],[\"ok\",\"string\",true]],\"SelectPayload\":[[\"index\",\"string\",false],[\"default\",\"bool\",true],[\"cases\",[\"slice\",\"SelectCase\"],true]],\"SwitchValuePayload\":[[\"type\",\"TypeRef\",false],[\"default\",\"u32\",false],[\"cases\",[\"slice\",\"ValueCase\"],false]],\"TypeCase\":[[\"type\",\"TypeRef\",false],[\"target\",\"u32\",false],[\"binding\",\"string\",true],[\"original\",\"bool\",true]],\"TypeDispatchPayload\":[[\"subject\",\"string\",false],[\"default\",\"u32\",false],[\"default_local\",\"string\",true],[\"cases\",[\"slice\",\"TypeCase\"],false]],\"TypeKey\":[[\"module_path\",\"string\",false],[\"decl_id\",\"string\",false]],\"TypeNode\":[[\"id\",\"string\",false],[\"kind\",\"u8\",false],[\"name\",\"string\",true],[\"primitive\",\"u8\",true],[\"identity\",\"TypeKey\",true],[\"alias\",\"bool\",true],[\"alias_target\",\"TypeRef\",true],[\"underlying\",\"TypeRef\",true],[\"elem\",\"TypeRef\",true],[\"key\",\"TypeRef\",true],[\"length\",\"i64\",true],[\"direction\",\"u8\",true],[\"signature\",[\"pointer\",\"FunctionSignature\"],true],[\"tuple\",[\"slice\",\"TypeRef\"],true],[\"field_directory\",\"string\",true],[\"field_records\",\"string\",true],[\"fields\",[\"slice\",\"Field\"],true],[\"methods\",[\"slice\",\"Method\"],true],[\"terms\",[\"slice\",\"TypeTerm\"],true],[\"type_set\",\"bool\",true],[\"constraint\",\"TypeRef\",true],[\"base\",\"TypeRef\",true],[\"type_args\",[\"slice\",\"TypeRef\"],true]],\"TypeParam\":[[\"type\",\"TypeRef\",false]],\"TypePayload\":[[\"type\",\"TypeRef\",false]],\"TypeRef\":[[\"kind\",\"u8\",false],[\"primitive\",\"u8\",true],[\"named\",\"TypeKey\",true],[\"node\",\"string\",true]],\"TypeTable\":[[\"nodes\",[\"slice\",\"TypeNode\"],true]],\"TypeTerm\":[[\"type\",\"TypeRef\",false],[\"approx\",\"bool\",true],[\"union\",\"bool\",true]],\"Upvalue\":[[\"id\",\"string\",false],[\"type\",\"TypeRef\",false]],\"UpvaluePayload\":[[\"upvalue\",\"string\",false]],\"ValueCase\":[[\"constant\",\"string\",false],[\"target\",\"u32\",false]]},\"sections\":[[\"format\",\"string\"],[\"version\",\"i64\"],[\"opcode_set\",\"string\"],[\"module\",\"Module\"],[\"type_table\",\"TypeTable\"],[\"constants\",[\"slice\",\"Constant\"]],[\"globals\",[\"slice\",\"Global\"]],[\"functions\",[\"slice\",\"Function\"]],[\"exports\",[\"slice\",\"Export\"]],[\"requirements\",[\"slice\",\"Requirement\"]]]}"
 
 func (w *packageBinaryWriter) encodeAddressPathSegment(v *AddressPathSegment) {
 	var mask uint64
@@ -582,30 +582,6 @@ func (r *packageBinaryReader) decodeClosurePayload(v *ClosurePayload) {
 		}
 	}
 }
-func (w *packageBinaryWriter) encodeConstPayload(v *ConstPayload) {
-	var mask uint64
-	if true {
-		mask |= 1 << 0
-	}
-	w.word(mask)
-	if mask&(1<<0) != 0 {
-		w.text(string(v.Constant))
-	}
-}
-func (r *packageBinaryReader) decodeConstPayload(v *ConstPayload) {
-	if !r.enter() {
-		return
-	}
-	defer r.leave()
-	mask := r.unsigned(64)
-	if mask & ^uint64(1) != 0 || mask&1 != 1 {
-		r.err = fmt.Errorf("invalid ConstPayload field mask")
-		return
-	}
-	if mask&(1<<0) != 0 {
-		v.Constant = string(r.text())
-	}
-}
 func (w *packageBinaryWriter) encodeConstant(v *Constant) {
 	var mask uint64
 	if true {
@@ -716,108 +692,95 @@ func (r *packageBinaryReader) decodeDeferPayload(v *DeferPayload) {
 }
 func (w *packageBinaryWriter) encodeDescriptorTables(v *DescriptorTables) {
 	var mask uint64
-	if len(v.Const) != 0 {
+	if len(v.Local) != 0 {
 		mask |= 1 << 0
 	}
-	if len(v.Local) != 0 {
+	if len(v.Upvalue) != 0 {
 		mask |= 1 << 1
 	}
-	if len(v.Upvalue) != 0 {
+	if len(v.Global) != 0 {
 		mask |= 1 << 2
 	}
-	if len(v.Global) != 0 {
+	if len(v.Address) != 0 {
 		mask |= 1 << 3
 	}
-	if len(v.Address) != 0 {
+	if len(v.Type) != 0 {
 		mask |= 1 << 4
 	}
-	if len(v.Type) != 0 {
+	if len(v.Operator) != 0 {
 		mask |= 1 << 5
 	}
-	if len(v.Operator) != 0 {
+	if len(v.MinMax) != 0 {
 		mask |= 1 << 6
 	}
-	if len(v.MinMax) != 0 {
+	if len(v.MakeSequence) != 0 {
 		mask |= 1 << 7
 	}
-	if len(v.MakeSequence) != 0 {
+	if len(v.MakeMap) != 0 {
 		mask |= 1 << 8
 	}
-	if len(v.MakeMap) != 0 {
+	if len(v.MakeStruct) != 0 {
 		mask |= 1 << 9
 	}
-	if len(v.MakeStruct) != 0 {
+	if len(v.MakeSlice) != 0 {
 		mask |= 1 << 10
 	}
-	if len(v.MakeSlice) != 0 {
+	if len(v.MakeWaitable) != 0 {
 		mask |= 1 << 11
 	}
-	if len(v.MakeWaitable) != 0 {
+	if len(v.Select) != 0 {
 		mask |= 1 << 12
 	}
-	if len(v.Select) != 0 {
+	if len(v.Count) != 0 {
 		mask |= 1 << 13
 	}
-	if len(v.Count) != 0 {
+	if len(v.Field) != 0 {
 		mask |= 1 << 14
 	}
-	if len(v.Field) != 0 {
+	if len(v.Export) != 0 {
 		mask |= 1 << 15
 	}
-	if len(v.Export) != 0 {
+	if len(v.InitModule) != 0 {
 		mask |= 1 << 16
 	}
-	if len(v.InitModule) != 0 {
+	if len(v.Jump) != 0 {
 		mask |= 1 << 17
 	}
-	if len(v.Label) != 0 {
+	if len(v.Call) != 0 {
 		mask |= 1 << 18
 	}
-	if len(v.Jump) != 0 {
+	if len(v.CallInterface) != 0 {
 		mask |= 1 << 19
 	}
-	if len(v.Call) != 0 {
+	if len(v.Closure) != 0 {
 		mask |= 1 << 20
 	}
-	if len(v.CallInterface) != 0 {
+	if len(v.Return) != 0 {
 		mask |= 1 << 21
 	}
-	if len(v.Closure) != 0 {
+	if len(v.Defer) != 0 {
 		mask |= 1 << 22
 	}
-	if len(v.Return) != 0 {
+	if len(v.CallImport) != 0 {
 		mask |= 1 << 23
 	}
-	if len(v.Defer) != 0 {
+	if len(v.TypeDispatch) != 0 {
 		mask |= 1 << 24
 	}
-	if len(v.CallImport) != 0 {
+	if len(v.SwitchValue) != 0 {
 		mask |= 1 << 25
 	}
-	if len(v.TypeDispatch) != 0 {
+	if len(v.FieldPath) != 0 {
 		mask |= 1 << 26
 	}
-	if len(v.FieldPath) != 0 {
+	if len(v.Reflect) != 0 {
 		mask |= 1 << 27
 	}
-	if len(v.Reflect) != 0 {
-		mask |= 1 << 28
-	}
 	if len(v.OpSet) != 0 {
-		mask |= 1 << 29
+		mask |= 1 << 28
 	}
 	w.word(mask)
 	if mask&(1<<0) != 0 {
-		if v.Const == nil {
-			w.word(0)
-		} else {
-			w.word(uint64(len(v.Const)) + 1)
-			for i0 := range v.Const {
-				w.encodeConstPayload(&v.Const[i0])
-			}
-		}
-	}
-	if mask&(1<<1) != 0 {
 		if v.Local == nil {
 			w.word(0)
 		} else {
@@ -827,7 +790,7 @@ func (w *packageBinaryWriter) encodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<2) != 0 {
+	if mask&(1<<1) != 0 {
 		if v.Upvalue == nil {
 			w.word(0)
 		} else {
@@ -837,7 +800,7 @@ func (w *packageBinaryWriter) encodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<3) != 0 {
+	if mask&(1<<2) != 0 {
 		if v.Global == nil {
 			w.word(0)
 		} else {
@@ -847,7 +810,7 @@ func (w *packageBinaryWriter) encodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<4) != 0 {
+	if mask&(1<<3) != 0 {
 		if v.Address == nil {
 			w.word(0)
 		} else {
@@ -857,7 +820,7 @@ func (w *packageBinaryWriter) encodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<5) != 0 {
+	if mask&(1<<4) != 0 {
 		if v.Type == nil {
 			w.word(0)
 		} else {
@@ -867,7 +830,7 @@ func (w *packageBinaryWriter) encodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<6) != 0 {
+	if mask&(1<<5) != 0 {
 		if v.Operator == nil {
 			w.word(0)
 		} else {
@@ -877,7 +840,7 @@ func (w *packageBinaryWriter) encodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<7) != 0 {
+	if mask&(1<<6) != 0 {
 		if v.MinMax == nil {
 			w.word(0)
 		} else {
@@ -887,7 +850,7 @@ func (w *packageBinaryWriter) encodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<8) != 0 {
+	if mask&(1<<7) != 0 {
 		if v.MakeSequence == nil {
 			w.word(0)
 		} else {
@@ -897,7 +860,7 @@ func (w *packageBinaryWriter) encodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<9) != 0 {
+	if mask&(1<<8) != 0 {
 		if v.MakeMap == nil {
 			w.word(0)
 		} else {
@@ -907,7 +870,7 @@ func (w *packageBinaryWriter) encodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<10) != 0 {
+	if mask&(1<<9) != 0 {
 		if v.MakeStruct == nil {
 			w.word(0)
 		} else {
@@ -917,7 +880,7 @@ func (w *packageBinaryWriter) encodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<11) != 0 {
+	if mask&(1<<10) != 0 {
 		if v.MakeSlice == nil {
 			w.word(0)
 		} else {
@@ -927,7 +890,7 @@ func (w *packageBinaryWriter) encodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<12) != 0 {
+	if mask&(1<<11) != 0 {
 		if v.MakeWaitable == nil {
 			w.word(0)
 		} else {
@@ -937,7 +900,7 @@ func (w *packageBinaryWriter) encodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<13) != 0 {
+	if mask&(1<<12) != 0 {
 		if v.Select == nil {
 			w.word(0)
 		} else {
@@ -947,7 +910,7 @@ func (w *packageBinaryWriter) encodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<14) != 0 {
+	if mask&(1<<13) != 0 {
 		if v.Count == nil {
 			w.word(0)
 		} else {
@@ -957,7 +920,7 @@ func (w *packageBinaryWriter) encodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<15) != 0 {
+	if mask&(1<<14) != 0 {
 		if v.Field == nil {
 			w.word(0)
 		} else {
@@ -967,7 +930,7 @@ func (w *packageBinaryWriter) encodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<16) != 0 {
+	if mask&(1<<15) != 0 {
 		if v.Export == nil {
 			w.word(0)
 		} else {
@@ -977,7 +940,7 @@ func (w *packageBinaryWriter) encodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<17) != 0 {
+	if mask&(1<<16) != 0 {
 		if v.InitModule == nil {
 			w.word(0)
 		} else {
@@ -987,17 +950,7 @@ func (w *packageBinaryWriter) encodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<18) != 0 {
-		if v.Label == nil {
-			w.word(0)
-		} else {
-			w.word(uint64(len(v.Label)) + 1)
-			for i0 := range v.Label {
-				w.encodeLabelPayload(&v.Label[i0])
-			}
-		}
-	}
-	if mask&(1<<19) != 0 {
+	if mask&(1<<17) != 0 {
 		if v.Jump == nil {
 			w.word(0)
 		} else {
@@ -1007,7 +960,7 @@ func (w *packageBinaryWriter) encodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<20) != 0 {
+	if mask&(1<<18) != 0 {
 		if v.Call == nil {
 			w.word(0)
 		} else {
@@ -1017,7 +970,7 @@ func (w *packageBinaryWriter) encodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<21) != 0 {
+	if mask&(1<<19) != 0 {
 		if v.CallInterface == nil {
 			w.word(0)
 		} else {
@@ -1027,7 +980,7 @@ func (w *packageBinaryWriter) encodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<22) != 0 {
+	if mask&(1<<20) != 0 {
 		if v.Closure == nil {
 			w.word(0)
 		} else {
@@ -1037,7 +990,7 @@ func (w *packageBinaryWriter) encodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<23) != 0 {
+	if mask&(1<<21) != 0 {
 		if v.Return == nil {
 			w.word(0)
 		} else {
@@ -1047,7 +1000,7 @@ func (w *packageBinaryWriter) encodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<24) != 0 {
+	if mask&(1<<22) != 0 {
 		if v.Defer == nil {
 			w.word(0)
 		} else {
@@ -1057,7 +1010,7 @@ func (w *packageBinaryWriter) encodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<25) != 0 {
+	if mask&(1<<23) != 0 {
 		if v.CallImport == nil {
 			w.word(0)
 		} else {
@@ -1067,7 +1020,7 @@ func (w *packageBinaryWriter) encodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<26) != 0 {
+	if mask&(1<<24) != 0 {
 		if v.TypeDispatch == nil {
 			w.word(0)
 		} else {
@@ -1077,7 +1030,17 @@ func (w *packageBinaryWriter) encodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<27) != 0 {
+	if mask&(1<<25) != 0 {
+		if v.SwitchValue == nil {
+			w.word(0)
+		} else {
+			w.word(uint64(len(v.SwitchValue)) + 1)
+			for i0 := range v.SwitchValue {
+				w.encodeSwitchValuePayload(&v.SwitchValue[i0])
+			}
+		}
+	}
+	if mask&(1<<26) != 0 {
 		if v.FieldPath == nil {
 			w.word(0)
 		} else {
@@ -1087,7 +1050,7 @@ func (w *packageBinaryWriter) encodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<28) != 0 {
+	if mask&(1<<27) != 0 {
 		if v.Reflect == nil {
 			w.word(0)
 		} else {
@@ -1097,7 +1060,7 @@ func (w *packageBinaryWriter) encodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<29) != 0 {
+	if mask&(1<<28) != 0 {
 		if v.OpSet == nil {
 			w.word(0)
 		} else {
@@ -1114,19 +1077,11 @@ func (r *packageBinaryReader) decodeDescriptorTables(v *DescriptorTables) {
 	}
 	defer r.leave()
 	mask := r.unsigned(64)
-	if mask & ^uint64(1073741823) != 0 || mask&0 != 0 {
+	if mask & ^uint64(536870911) != 0 || mask&0 != 0 {
 		r.err = fmt.Errorf("invalid DescriptorTables field mask")
 		return
 	}
 	if mask&(1<<0) != 0 {
-		if n0 := r.count(); n0 >= 0 {
-			v.Const = make([]ConstPayload, n0)
-			for i0 := range v.Const {
-				r.decodeConstPayload(&v.Const[i0])
-			}
-		}
-	}
-	if mask&(1<<1) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.Local = make([]LocalPayload, n0)
 			for i0 := range v.Local {
@@ -1134,7 +1089,7 @@ func (r *packageBinaryReader) decodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<2) != 0 {
+	if mask&(1<<1) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.Upvalue = make([]UpvaluePayload, n0)
 			for i0 := range v.Upvalue {
@@ -1142,7 +1097,7 @@ func (r *packageBinaryReader) decodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<3) != 0 {
+	if mask&(1<<2) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.Global = make([]GlobalPayload, n0)
 			for i0 := range v.Global {
@@ -1150,7 +1105,7 @@ func (r *packageBinaryReader) decodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<4) != 0 {
+	if mask&(1<<3) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.Address = make([]AddressPayload, n0)
 			for i0 := range v.Address {
@@ -1158,7 +1113,7 @@ func (r *packageBinaryReader) decodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<5) != 0 {
+	if mask&(1<<4) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.Type = make([]TypePayload, n0)
 			for i0 := range v.Type {
@@ -1166,7 +1121,7 @@ func (r *packageBinaryReader) decodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<6) != 0 {
+	if mask&(1<<5) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.Operator = make([]OperatorPayload, n0)
 			for i0 := range v.Operator {
@@ -1174,7 +1129,7 @@ func (r *packageBinaryReader) decodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<7) != 0 {
+	if mask&(1<<6) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.MinMax = make([]MinMaxPayload, n0)
 			for i0 := range v.MinMax {
@@ -1182,7 +1137,7 @@ func (r *packageBinaryReader) decodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<8) != 0 {
+	if mask&(1<<7) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.MakeSequence = make([]MakeSequencePayload, n0)
 			for i0 := range v.MakeSequence {
@@ -1190,7 +1145,7 @@ func (r *packageBinaryReader) decodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<9) != 0 {
+	if mask&(1<<8) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.MakeMap = make([]MakeMapPayload, n0)
 			for i0 := range v.MakeMap {
@@ -1198,7 +1153,7 @@ func (r *packageBinaryReader) decodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<10) != 0 {
+	if mask&(1<<9) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.MakeStruct = make([]MakeStructPayload, n0)
 			for i0 := range v.MakeStruct {
@@ -1206,7 +1161,7 @@ func (r *packageBinaryReader) decodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<11) != 0 {
+	if mask&(1<<10) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.MakeSlice = make([]MakeSlicePayload, n0)
 			for i0 := range v.MakeSlice {
@@ -1214,7 +1169,7 @@ func (r *packageBinaryReader) decodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<12) != 0 {
+	if mask&(1<<11) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.MakeWaitable = make([]MakeWaitablePayload, n0)
 			for i0 := range v.MakeWaitable {
@@ -1222,7 +1177,7 @@ func (r *packageBinaryReader) decodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<13) != 0 {
+	if mask&(1<<12) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.Select = make([]SelectPayload, n0)
 			for i0 := range v.Select {
@@ -1230,7 +1185,7 @@ func (r *packageBinaryReader) decodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<14) != 0 {
+	if mask&(1<<13) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.Count = make([]CountPayload, n0)
 			for i0 := range v.Count {
@@ -1238,7 +1193,7 @@ func (r *packageBinaryReader) decodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<15) != 0 {
+	if mask&(1<<14) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.Field = make([]FieldPayload, n0)
 			for i0 := range v.Field {
@@ -1246,7 +1201,7 @@ func (r *packageBinaryReader) decodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<16) != 0 {
+	if mask&(1<<15) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.Export = make([]ExportPayload, n0)
 			for i0 := range v.Export {
@@ -1254,7 +1209,7 @@ func (r *packageBinaryReader) decodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<17) != 0 {
+	if mask&(1<<16) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.InitModule = make([]InitModulePayload, n0)
 			for i0 := range v.InitModule {
@@ -1262,15 +1217,7 @@ func (r *packageBinaryReader) decodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<18) != 0 {
-		if n0 := r.count(); n0 >= 0 {
-			v.Label = make([]LabelPayload, n0)
-			for i0 := range v.Label {
-				r.decodeLabelPayload(&v.Label[i0])
-			}
-		}
-	}
-	if mask&(1<<19) != 0 {
+	if mask&(1<<17) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.Jump = make([]JumpPayload, n0)
 			for i0 := range v.Jump {
@@ -1278,7 +1225,7 @@ func (r *packageBinaryReader) decodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<20) != 0 {
+	if mask&(1<<18) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.Call = make([]CallPayload, n0)
 			for i0 := range v.Call {
@@ -1286,7 +1233,7 @@ func (r *packageBinaryReader) decodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<21) != 0 {
+	if mask&(1<<19) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.CallInterface = make([]CallInterfacePayload, n0)
 			for i0 := range v.CallInterface {
@@ -1294,7 +1241,7 @@ func (r *packageBinaryReader) decodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<22) != 0 {
+	if mask&(1<<20) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.Closure = make([]ClosurePayload, n0)
 			for i0 := range v.Closure {
@@ -1302,7 +1249,7 @@ func (r *packageBinaryReader) decodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<23) != 0 {
+	if mask&(1<<21) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.Return = make([]ReturnPayload, n0)
 			for i0 := range v.Return {
@@ -1310,7 +1257,7 @@ func (r *packageBinaryReader) decodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<24) != 0 {
+	if mask&(1<<22) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.Defer = make([]DeferPayload, n0)
 			for i0 := range v.Defer {
@@ -1318,7 +1265,7 @@ func (r *packageBinaryReader) decodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<25) != 0 {
+	if mask&(1<<23) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.CallImport = make([]CallImportPayload, n0)
 			for i0 := range v.CallImport {
@@ -1326,7 +1273,7 @@ func (r *packageBinaryReader) decodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<26) != 0 {
+	if mask&(1<<24) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.TypeDispatch = make([]TypeDispatchPayload, n0)
 			for i0 := range v.TypeDispatch {
@@ -1334,7 +1281,15 @@ func (r *packageBinaryReader) decodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<27) != 0 {
+	if mask&(1<<25) != 0 {
+		if n0 := r.count(); n0 >= 0 {
+			v.SwitchValue = make([]SwitchValuePayload, n0)
+			for i0 := range v.SwitchValue {
+				r.decodeSwitchValuePayload(&v.SwitchValue[i0])
+			}
+		}
+	}
+	if mask&(1<<26) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.FieldPath = make([]FieldPathPayload, n0)
 			for i0 := range v.FieldPath {
@@ -1342,7 +1297,7 @@ func (r *packageBinaryReader) decodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<28) != 0 {
+	if mask&(1<<27) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.Reflect = make([]ReflectPayload, n0)
 			for i0 := range v.Reflect {
@@ -1350,7 +1305,7 @@ func (r *packageBinaryReader) decodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<29) != 0 {
+	if mask&(1<<28) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.OpSet = make([]OpSetPayload, n0)
 			for i0 := range v.OpSet {
@@ -1744,7 +1699,7 @@ func (w *packageBinaryWriter) encodeJumpPayload(v *JumpPayload) {
 	}
 	w.word(mask)
 	if mask&(1<<0) != 0 {
-		w.text(string(v.Label))
+		w.word(uint64(v.Target))
 	}
 	if mask&(1<<1) != 0 {
 		w.boolean(v.Negate)
@@ -1761,34 +1716,10 @@ func (r *packageBinaryReader) decodeJumpPayload(v *JumpPayload) {
 		return
 	}
 	if mask&(1<<0) != 0 {
-		v.Label = string(r.text())
+		v.Target = uint32(r.unsigned(32))
 	}
 	if mask&(1<<1) != 0 {
 		v.Negate = r.boolean()
-	}
-}
-func (w *packageBinaryWriter) encodeLabelPayload(v *LabelPayload) {
-	var mask uint64
-	if true {
-		mask |= 1 << 0
-	}
-	w.word(mask)
-	if mask&(1<<0) != 0 {
-		w.text(string(v.Label))
-	}
-}
-func (r *packageBinaryReader) decodeLabelPayload(v *LabelPayload) {
-	if !r.enter() {
-		return
-	}
-	defer r.leave()
-	mask := r.unsigned(64)
-	if mask & ^uint64(1) != 0 || mask&1 != 1 {
-		r.err = fmt.Errorf("invalid LabelPayload field mask")
-		return
-	}
-	if mask&(1<<0) != 0 {
-		v.Label = string(r.text())
 	}
 }
 func (w *packageBinaryWriter) encodeLocal(v *Local) {
@@ -2640,6 +2571,60 @@ func (r *packageBinaryReader) decodeSelectPayload(v *SelectPayload) {
 		}
 	}
 }
+func (w *packageBinaryWriter) encodeSwitchValuePayload(v *SwitchValuePayload) {
+	var mask uint64
+	if true {
+		mask |= 1 << 0
+	}
+	if true {
+		mask |= 1 << 1
+	}
+	if true {
+		mask |= 1 << 2
+	}
+	w.word(mask)
+	if mask&(1<<0) != 0 {
+		w.encodeTypeRef(&v.Type)
+	}
+	if mask&(1<<1) != 0 {
+		w.word(uint64(v.Default))
+	}
+	if mask&(1<<2) != 0 {
+		if v.Cases == nil {
+			w.word(0)
+		} else {
+			w.word(uint64(len(v.Cases)) + 1)
+			for i0 := range v.Cases {
+				w.encodeValueCase(&v.Cases[i0])
+			}
+		}
+	}
+}
+func (r *packageBinaryReader) decodeSwitchValuePayload(v *SwitchValuePayload) {
+	if !r.enter() {
+		return
+	}
+	defer r.leave()
+	mask := r.unsigned(64)
+	if mask & ^uint64(7) != 0 || mask&7 != 7 {
+		r.err = fmt.Errorf("invalid SwitchValuePayload field mask")
+		return
+	}
+	if mask&(1<<0) != 0 {
+		r.decodeTypeRef(&v.Type)
+	}
+	if mask&(1<<1) != 0 {
+		v.Default = uint32(r.unsigned(32))
+	}
+	if mask&(1<<2) != 0 {
+		if n0 := r.count(); n0 >= 0 {
+			v.Cases = make([]ValueCase, n0)
+			for i0 := range v.Cases {
+				r.decodeValueCase(&v.Cases[i0])
+			}
+		}
+	}
+}
 func (w *packageBinaryWriter) encodeTypeCase(v *TypeCase) {
 	var mask uint64
 	if true {
@@ -2659,7 +2644,7 @@ func (w *packageBinaryWriter) encodeTypeCase(v *TypeCase) {
 		w.encodeTypeRef(&v.Type)
 	}
 	if mask&(1<<1) != 0 {
-		w.text(string(v.Label))
+		w.word(uint64(v.Target))
 	}
 	if mask&(1<<2) != 0 {
 		w.text(string(v.Binding))
@@ -2682,7 +2667,7 @@ func (r *packageBinaryReader) decodeTypeCase(v *TypeCase) {
 		r.decodeTypeRef(&v.Type)
 	}
 	if mask&(1<<1) != 0 {
-		v.Label = string(r.text())
+		v.Target = uint32(r.unsigned(32))
 	}
 	if mask&(1<<2) != 0 {
 		v.Binding = string(r.text())
@@ -2710,7 +2695,7 @@ func (w *packageBinaryWriter) encodeTypeDispatchPayload(v *TypeDispatchPayload) 
 		w.text(string(v.Subject))
 	}
 	if mask&(1<<1) != 0 {
-		w.text(string(v.Default))
+		w.word(uint64(v.DefaultTarget))
 	}
 	if mask&(1<<2) != 0 {
 		w.text(string(v.DefaultLocal))
@@ -2740,7 +2725,7 @@ func (r *packageBinaryReader) decodeTypeDispatchPayload(v *TypeDispatchPayload) 
 		v.Subject = string(r.text())
 	}
 	if mask&(1<<1) != 0 {
-		v.Default = string(r.text())
+		v.DefaultTarget = uint32(r.unsigned(32))
 	}
 	if mask&(1<<2) != 0 {
 		v.DefaultLocal = string(r.text())
@@ -2833,6 +2818,39 @@ func (r *packageBinaryReader) decodeUpvaluePayload(v *UpvaluePayload) {
 	}
 	if mask&(1<<0) != 0 {
 		v.Upvalue = string(r.text())
+	}
+}
+func (w *packageBinaryWriter) encodeValueCase(v *ValueCase) {
+	var mask uint64
+	if true {
+		mask |= 1 << 0
+	}
+	if true {
+		mask |= 1 << 1
+	}
+	w.word(mask)
+	if mask&(1<<0) != 0 {
+		w.text(string(v.Constant))
+	}
+	if mask&(1<<1) != 0 {
+		w.word(uint64(v.Target))
+	}
+}
+func (r *packageBinaryReader) decodeValueCase(v *ValueCase) {
+	if !r.enter() {
+		return
+	}
+	defer r.leave()
+	mask := r.unsigned(64)
+	if mask & ^uint64(3) != 0 || mask&3 != 3 {
+		r.err = fmt.Errorf("invalid ValueCase field mask")
+		return
+	}
+	if mask&(1<<0) != 0 {
+		v.Constant = string(r.text())
+	}
+	if mask&(1<<1) != 0 {
+		v.Target = uint32(r.unsigned(32))
 	}
 }
 func (w *packageBinaryWriter) encodeField(v *types.Field) {

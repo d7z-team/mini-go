@@ -36,11 +36,10 @@ func loopingLifecycleArtifact() ir.Artifact {
 	artifact.Functions = []ir.Function{{
 		ID: "fn.entry", Signature: testSignature("function() Void"),
 		Code: testMicroCode([]string{"Bool"}, []ir.Instruction{
-			{Op: ir.OpLabel, Payload: ir.LabelPayload{Label: "loop"}},
 			{Op: ir.OpZero, Payload: testTypePayload("Bool")},
-			{Op: ir.OpPop},
-			{Op: ir.OpJump, Payload: ir.JumpPayload{Label: "loop"}},
-		}, [][2][]uint32{{nil, nil}, {nil, {0}}, {{0}, nil}, {nil, nil}}),
+			{Op: ir.OpJump, Payload: ir.JumpPayload{Target: 2}},
+			{Op: ir.OpJump, Payload: ir.JumpPayload{Target: 0}},
+		}, [][2][]uint32{{nil, {0}}, {{testReleaseOperand(0)}, nil}, {nil, nil}}),
 	}}
 	artifact.Exports = []ir.Export{{Name: "Run", Kind: "function", ID: "fn.entry"}}
 	return artifact
@@ -92,9 +91,9 @@ func TestCancelOneBackgroundScopeKeepsOtherScope(t *testing.T) {
 	artifact := lifecycleArtifact(testMicroCode([]string{"Waitable<Int>", "Int"}, []ir.Instruction{
 		{Op: ir.OpZero, Payload: ir.TypePayload{Type: testType("Waitable<Int>")}},
 		{Op: ir.OpWaitableRecv},
-		{Op: ir.OpPop},
+		{Op: ir.OpJump, Payload: ir.JumpPayload{Target: 3}},
 		{Op: ir.OpReturn, Payload: ir.ReturnPayload{}},
-	}, [][2][]uint32{{nil, {0}}, {{0}, {1}}, {{1}, nil}, {nil, nil}}))
+	}, [][2][]uint32{{nil, {0}}, {{0}, {1}}, {{testReleaseOperand(1)}, nil}, {nil, nil}}))
 	instance, err := patchTestProgram(t, artifact, "independent-scopes").Instantiate(context.Background(), InstanceOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -124,10 +123,10 @@ func TestCancelOneBackgroundScopeKeepsOtherScope(t *testing.T) {
 
 func TestLibraryInvocationLeavesSpawnedTaskRunning(t *testing.T) {
 	artifact := lifecycleArtifact(delayedLifecycleChild(testMicroCode([]string{"Bool"}, []ir.Instruction{
-		{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "const.true"}},
+		{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Bool")}},
 		{Op: ir.OpStoreGlobal, Payload: ir.GlobalPayload{Global: "global.completed"}},
 		{Op: ir.OpReturn, Payload: ir.ReturnPayload{}},
-	}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, nil}})))
+	}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, nil}, {nil, nil}})))
 	artifact.Constants = []ir.Constant{{ID: "const.true", Type: testType("Bool"), Value: json.RawMessage(`true`)}}
 	program := patchTestProgram(t, artifact, "library-background")
 	instance, err := program.Instantiate(context.Background(), InstanceOptions{})
@@ -162,9 +161,9 @@ func TestCancelCompletedRootReleasesBlockedBackgroundTask(t *testing.T) {
 	artifact := lifecycleArtifact(testMicroCode([]string{"Waitable<Int>", "Int"}, []ir.Instruction{
 		{Op: ir.OpZero, Payload: ir.TypePayload{Type: testType("Waitable<Int>")}},
 		{Op: ir.OpWaitableRecv},
-		{Op: ir.OpPop},
+		{Op: ir.OpJump, Payload: ir.JumpPayload{Target: 3}},
 		{Op: ir.OpReturn, Payload: ir.ReturnPayload{}},
-	}, [][2][]uint32{{nil, {0}}, {{0}, {1}}, {{1}, nil}, {nil, nil}}))
+	}, [][2][]uint32{{nil, {0}}, {{0}, {1}}, {{testReleaseOperand(1)}, nil}, {nil, nil}}))
 	instance, err := patchTestProgram(t, artifact, "library-background-cancel").Instantiate(context.Background(), InstanceOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -200,9 +199,9 @@ func TestCancelCompletedRootReleasesBlockedBackgroundTask(t *testing.T) {
 
 func TestLibraryBackgroundPanicFaultsInstance(t *testing.T) {
 	artifact := lifecycleArtifact(delayedLifecycleChild(testMicroCode([]string{"String"}, []ir.Instruction{
-		{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "const.failure"}},
+		{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("String")}},
 		{Op: ir.OpPanic},
-	}, [][2][]uint32{{nil, {0}}, {{0}, nil}})))
+	}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, nil}})))
 	artifact.Constants = []ir.Constant{{ID: "const.failure", Type: testType("String"), Value: json.RawMessage(`"background failed"`)}}
 	program := patchTestProgram(t, artifact, "library-background-panic")
 	instance, err := program.Instantiate(context.Background(), InstanceOptions{})
@@ -229,9 +228,9 @@ func TestLibraryBackgroundPanicFaultsInstance(t *testing.T) {
 func TestSpawnedTasksShareScopeStepBudget(t *testing.T) {
 	artifact := lifecycleArtifact(testMicroCode([]string{"Bool"}, []ir.Instruction{
 		{Op: ir.OpZero, Payload: testTypePayload("Bool")},
-		{Op: ir.OpPop},
+		{Op: ir.OpJump, Payload: ir.JumpPayload{Target: 2}},
 		{Op: ir.OpReturn, Payload: ir.ReturnPayload{}},
-	}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, nil}}))
+	}, [][2][]uint32{{nil, {0}}, {{testReleaseOperand(0)}, nil}, {nil, nil}}))
 	instance, err := patchTestProgram(t, artifact, "shared-scope-budget").Instantiate(context.Background(), InstanceOptions{Limits: Limits{MaxSteps: 2}})
 	if err != nil {
 		t.Fatal(err)

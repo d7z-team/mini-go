@@ -17,7 +17,7 @@ fn guarded_call_requires_every_member_of_the_callee_set() {
                 ("has_ops", json!({"ops":ops}), json!({"outputs":[0]})),
                 (
                     "jump_if",
-                    json!({"label":"done","negate":true}),
+                    json!({"target":3,"negate":true}),
                     json!({"inputs":[[0,0]],"release":[0]}),
                 ),
                 (
@@ -25,7 +25,6 @@ fn guarded_call_requires_every_member_of_the_callee_set() {
                     json!({"function":"fn.Kernel","arg_count":0,"result_count":0}),
                     json!({}),
                 ),
-                ("label", json!({"label":"done"}), json!({})),
                 ("return", json!({"result_count":0}), json!({})),
             ],
         )
@@ -60,9 +59,9 @@ fn bounded_image_mutations_and_patch_failures_preserve_the_active_revision() {
     let image = |number: i64, mutation: u64| {
         let mut operations = vec![
             (
-                "const",
-                json!({"constant":"answer"}),
-                json!({"outputs":[0]}),
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"answer"]],"outputs":[0]}),
             ),
             (
                 "return",
@@ -71,9 +70,15 @@ fn bounded_image_mutations_and_patch_failures_preserve_the_active_revision() {
             ),
         ];
         match mutation % 8 {
-            1 => operations[0].1["constant"] = json!("missing"),
-            2 => operations[0] = ("jump", json!({"label":"missing"}), json!({})),
-            3 => operations[0] = ("pop", json!({}), json!({"inputs":[[0,0]]})),
+            1 => operations[0].2["inputs"][0][1] = json!("missing"),
+            2 => operations[0] = ("jump", json!({"target":4294967295u32}), json!({})),
+            3 => {
+                operations[0] = (
+                    "unary",
+                    json!({"operator":"+"}),
+                    json!({"inputs":[[0,0]],"outputs":[0]}),
+                )
+            }
             4 => operations[1].1["result_count"] = json!(2),
             _ => {}
         }

@@ -18,24 +18,15 @@ func TestVMRunsCompositeAccess(t *testing.T) {
 	artifact.Functions = []ir.Function{{
 		ID:        "fn.main",
 		Signature: testSignature("function() Int64"),
-		Code: testMicroCode([]string{"Int64", "Int64", "Slice<Int64>"}, []ir.Instruction{{
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.one"},
-		}, {
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.answer"},
-		}, {
+		Code: testMicroCode([]string{"Int64", "Int64", "Slice<Int64>"}, []ir.Instruction{{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}}, {Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}}, {
 			Op:      ir.OpMakeSequence,
 			Payload: testArrayPayload("Slice<Int64>", 2),
-		}, {
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.one"},
-		}, {
+		}, {Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}}, {
 			Op: ir.OpLoadIndex,
 		}, {
 			Op:      ir.OpReturn,
 			Payload: ir.ReturnPayload{ResultCount: 1},
-		}}, [][2][]uint32{{nil, {0}}, {nil, {1}}, {{0, 1}, {2}}, {nil, {0}}, {{2, 0}, {1}}, {{1}, nil}}),
+		}}, [][2][]uint32{{[]uint32{testConstantOperand(1)}, {0}}, {[]uint32{testConstantOperand(2)}, {1}}, {{0, 1}, {2}}, {[]uint32{testConstantOperand(1)}, {0}}, {{2, 0}, {1}}, {{1}, nil}}),
 	}}
 	artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.main"}}
 
@@ -61,13 +52,7 @@ func TestVMRunsCompositeMutation(t *testing.T) {
 		ID:        "fn.main",
 		Signature: testSignature("function() Int64"),
 		Locals:    []ir.Local{{ID: "local.arr", Type: testType("Slice<Int64>")}},
-		Code: testMicroCode([]string{"Int64", "Int64", "Slice<Int64>"}, []ir.Instruction{{
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.zero"},
-		}, {
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.one"},
-		}, {
+		Code: testMicroCode([]string{"Int64", "Int64", "Slice<Int64>"}, []ir.Instruction{{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}}, {Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}}, {
 			Op:      ir.OpMakeSequence,
 			Payload: testArrayPayload("Slice<Int64>", 2),
 		}, {
@@ -76,26 +61,17 @@ func TestVMRunsCompositeMutation(t *testing.T) {
 		}, {
 			Op:      ir.OpLoadLocal,
 			Payload: ir.LocalPayload{Local: "local.arr"},
-		}, {
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.one"},
-		}, {
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.answer"},
-		}, {
+		}, {Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}}, {Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}}, {
 			Op: ir.OpStoreIndex,
 		}, {
 			Op:      ir.OpLoadLocal,
 			Payload: ir.LocalPayload{Local: "local.arr"},
-		}, {
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.one"},
-		}, {
+		}, {Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}}, {
 			Op: ir.OpLoadIndex,
 		}, {
 			Op:      ir.OpReturn,
 			Payload: ir.ReturnPayload{ResultCount: 1},
-		}}, [][2][]uint32{{nil, {0}}, {nil, {1}}, {{0, 1}, {2}}, {{2}, nil}, {nil, {2}}, {nil, {0}}, {nil, {1}}, {{2, 0, 1}, nil}, {nil, {2}}, {nil, {0}}, {{2, 0}, {1}}, {{1}, nil}}),
+		}}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {[]uint32{testConstantOperand(1)}, {1}}, {{0, 1}, {2}}, {{2}, nil}, {nil, {2}}, {[]uint32{testConstantOperand(1)}, {0}}, {[]uint32{testConstantOperand(2)}, {1}}, {{2, 0, 1}, nil}, {nil, {2}}, {[]uint32{testConstantOperand(1)}, {0}}, {{2, 0}, {1}}, {{1}, nil}}),
 	}}
 	artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.main"}}
 
@@ -124,10 +100,7 @@ func TestVMRunsStructMember(t *testing.T) {
 	artifact.Functions = []ir.Function{{
 		ID:        "fn.main",
 		Signature: testSignature("function() Int64"),
-		Code: testMicroCode([]string{"Int64", "Point"}, []ir.Instruction{{
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.answer"},
-		}, {
+		Code: testMicroCode([]string{"Int64", "Point"}, []ir.Instruction{{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}}, {
 			Op:      ir.OpMakeStruct,
 			Payload: testStructPayload("Point", "X"),
 		}, {
@@ -136,7 +109,7 @@ func TestVMRunsStructMember(t *testing.T) {
 		}, {
 			Op:      ir.OpReturn,
 			Payload: ir.ReturnPayload{ResultCount: 1},
-		}}, [][2][]uint32{{nil, {0}}, {{0}, {1}}, {{1}, {0}}, {{0}, nil}}),
+		}}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, {1}}, {{1}, {0}}, {{0}, nil}}),
 	}}
 	artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.main"}}
 
@@ -243,10 +216,7 @@ func TestVMNamedStructMemberReadUsesTypeFieldMetadata(t *testing.T) {
 	artifact.Functions = []ir.Function{{
 		ID:        "fn.main",
 		Signature: testSignature("function() String"),
-		Code: testMicroCode([]string{"Int64", "User", "String"}, []ir.Instruction{{
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.id"},
-		}, {
+		Code: testMicroCode([]string{"Int64", "User", "String"}, []ir.Instruction{{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}}, {
 			Op:      ir.OpMakeStruct,
 			Payload: testStructPayload("User", "ID"),
 		}, {
@@ -255,7 +225,7 @@ func TestVMNamedStructMemberReadUsesTypeFieldMetadata(t *testing.T) {
 		}, {
 			Op:      ir.OpReturn,
 			Payload: ir.ReturnPayload{ResultCount: 1},
-		}}, [][2][]uint32{{nil, {0}}, {{0}, {1}}, {{1}, {2}}, {{2}, nil}}),
+		}}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, {1}}, {{1}, {2}}, {{2}, nil}}),
 	}}
 	artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.main"}}
 
@@ -284,15 +254,12 @@ func TestLoaderNamedStructMakeStructRejectsUnknownField(t *testing.T) {
 	artifact.Functions = []ir.Function{{
 		ID:        "fn.main",
 		Signature: testSignature("function() Void"),
-		Code: testMicroCode([]string{"Int64", "User"}, []ir.Instruction{{
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.age"},
-		}, {
+		Code: testMicroCode([]string{"Int64", "User"}, []ir.Instruction{{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}}, {
 			Op:      ir.OpMakeStruct,
 			Payload: testStructPayload("User", "Age"),
 		}, {
-			Op: ir.OpPop,
-		}}, [][2][]uint32{{nil, {0}}, {{0}, {1}}, {{1}, nil}}),
+			Op: ir.OpJump, Payload: ir.JumpPayload{Target: 3},
+		}}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, {1}}, {{testReleaseOperand(1)}, nil}}),
 	}}
 	artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.main"}}
 
@@ -316,15 +283,12 @@ func TestLoaderNamedStructMakeStructRejectsWrongFieldType(t *testing.T) {
 	artifact.Functions = []ir.Function{{
 		ID:        "fn.main",
 		Signature: testSignature("function() Void"),
-		Code: testMicroCode([]string{"Int64", "User"}, []ir.Instruction{{
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.bad"},
-		}, {
+		Code: testMicroCode([]string{"Int64", "User"}, []ir.Instruction{{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}}, {
 			Op:      ir.OpMakeStruct,
 			Payload: testStructPayload("User", "Name"),
 		}, {
-			Op: ir.OpPop,
-		}}, [][2][]uint32{{nil, {0}}, {{0}, {1}}, {{1}, nil}}),
+			Op: ir.OpJump, Payload: ir.JumpPayload{Target: 3},
+		}}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, {1}}, {{testReleaseOperand(1)}, nil}}),
 	}}
 	artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.main"}}
 
@@ -361,10 +325,7 @@ func TestVMNamedStructStoreFieldUsesTypeFieldMetadata(t *testing.T) {
 		}, {
 			Op:      ir.OpLoadLocal,
 			Payload: ir.LocalPayload{Local: "local.user"},
-		}, {
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.name"},
-		}, {
+		}, {Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("String")}}, {
 			Op:      ir.OpStoreField,
 			Payload: ir.FieldPayload{Field: "Name"},
 		}, {
@@ -376,7 +337,7 @@ func TestVMNamedStructStoreFieldUsesTypeFieldMetadata(t *testing.T) {
 		}, {
 			Op:      ir.OpReturn,
 			Payload: ir.ReturnPayload{ResultCount: 1},
-		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, {0}}, {nil, {1}}, {{0, 1}, nil}, {nil, {0}}, {{0}, {1}}, {{1}, nil}}),
+		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, {0}}, {[]uint32{testConstantOperand(0)}, {1}}, {{0, 1}, nil}, {nil, {0}}, {{0}, {1}}, {{1}, nil}}),
 	}}
 	artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.main"}}
 
@@ -408,13 +369,10 @@ func TestLoaderNamedStructStoreFieldRejectsWrongType(t *testing.T) {
 		Code: testMicroCode([]string{"User", "Int64"}, []ir.Instruction{{
 			Op:      ir.OpZero,
 			Payload: testTypePayload("User"),
-		}, {
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.bad"},
-		}, {
+		}, {Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}}, {
 			Op:      ir.OpStoreField,
 			Payload: ir.FieldPayload{Field: "Name"},
-		}}, [][2][]uint32{{nil, {0}}, {nil, {1}}, {{0, 1}, nil}}),
+		}}, [][2][]uint32{{nil, {0}}, {[]uint32{testConstantOperand(0)}, {1}}, {{0, 1}, nil}}),
 	}}
 	artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.main"}}
 

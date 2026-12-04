@@ -61,8 +61,13 @@ fn core_instance_preserves_its_extension_policy_across_patches() {
         (vec!["sha256_compress"], 66),
         (vec!["find_byte", "sha256_compress"], 41),
     ] {
-        let base = load(0, Some(ops.into_iter().map(str::to_owned).collect()));
-        let mut vm = Instance::new(base, ExecutionLimits::default()).unwrap();
+        let base = load(0, None);
+        let mut vm = Instance::with_operation_policy(
+            base,
+            ExecutionLimits::default(),
+            Some(ops.into_iter().map(str::to_owned).collect()),
+        )
+        .unwrap();
         for level in [0, 1] {
             if level != 0 {
                 let plan = vm.prepare_patch(load(level, None)).unwrap();

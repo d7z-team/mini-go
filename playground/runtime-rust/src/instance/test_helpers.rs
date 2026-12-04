@@ -21,8 +21,7 @@ pub(super) fn program_with_artifact(update: impl FnOnce(&mut serde_json::Value))
     let mut artifact =
         serde_json::to_value(contract::binary::decode_package(&text).unwrap()).unwrap();
     update(&mut artifact);
-    let contract: serde_json::Value = serde_json::from_str(wire::CONTRACT_JSON).unwrap();
-    microcode::prepare_code(&mut artifact, &contract);
+    microcode::prepare_code(&mut artifact);
     let artifact: wire::Artifact = serde_json::from_value(artifact).unwrap();
     let payload = contract::binary::encode_package(&artifact).unwrap();
     package.artifact_hash = format!("{:x}", Sha256::digest(&payload));

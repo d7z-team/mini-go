@@ -67,7 +67,7 @@ func validateArtifact(a *Artifact, limits ValidationLimits, facts *packageFacts)
 	refs := artifactRefs{
 		modulePath:         strings.TrimSpace(a.Module.Path),
 		types:              collectIDs(len(definedTypes), func(i int) string { return "type." + string(definedTypes[i].Identity.DeclID) }),
-		constants:          collectIDs(len(a.Constants), func(i int) string { return a.Constants[i].ID }),
+		constants:          make(map[string]Constant, len(a.Constants)),
 		constantOrder:      a.Constants,
 		untypedConstants:   make(map[string]bool, len(a.Constants)),
 		globals:            collectIDs(len(a.Globals), func(i int) string { return a.Globals[i].ID }),
@@ -86,6 +86,7 @@ func validateArtifact(a *Artifact, limits ValidationLimits, facts *packageFacts)
 	constantTypes := make(map[string]types.TypeRef, len(a.Constants))
 	constantUntyped := make(map[string]bool, len(a.Constants))
 	for i, constant := range a.Constants {
+		refs.constants[constant.ID] = constant
 		path := "constants[" + strconv.Itoa(i) + "]"
 		if err := validateTypeRef(path+".type", constant.Type, &a.TypeTable); err != nil {
 			return err
@@ -178,7 +179,7 @@ func validateArtifact(a *Artifact, limits ValidationLimits, facts *packageFacts)
 type artifactRefs struct {
 	modulePath         string
 	types              map[string]struct{}
-	constants          map[string]struct{}
+	constants          map[string]Constant
 	constantOrder      []Constant
 	untypedConstants   map[string]bool
 	globals            map[string]struct{}

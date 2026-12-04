@@ -175,6 +175,8 @@ pub struct InstanceOptions {
     /// Cancellation applies to construction and root initialization only.
     pub cancellation: Cancellation,
     pub limits: ExecutionLimits,
+    /// Optional compute operations allowed for this instance and its patches.
+    pub supported_extensions: Option<Arc<[String]>>,
     pub bridge: Option<Arc<dyn crate::ffi::Bridge>>,
     pub clock: Arc<dyn crate::environment::Clock>,
     pub entropy: Arc<dyn crate::environment::Entropy>,
@@ -192,6 +194,7 @@ impl Default for InstanceOptions {
         Self {
             cancellation: Cancellation::default(),
             limits: ExecutionLimits::default(),
+            supported_extensions: None,
             bridge: None,
             clock: Arc::new(crate::environment::SystemClock::default()),
             entropy: Arc::new(crate::environment::SystemEntropy),
@@ -1227,9 +1230,9 @@ mod tests {
         for global in ["start", "ready", "release", "done"] {
             main.extend([
                 (
-                    "const",
-                    json!({"constant":"capacity"}),
-                    json!({"outputs":[0]}),
+                    "convert",
+                    json!({}),
+                    json!({"inputs":[[1,"capacity"]],"outputs":[0]}),
                 ),
                 (
                     "make_waitable",
@@ -1284,7 +1287,7 @@ mod tests {
                     json!({}),
                     json!({"inputs":[[0,1]],"outputs":[0],"release":[1]}),
                 ),
-                ("pop", json!({}), json!({"inputs":[[0,0]],"release":[0]})),
+                ("jump", json!({}), json!({"release":[0]})),
             ]);
         }
         for _ in 0..4 {
@@ -1318,7 +1321,7 @@ mod tests {
                 ),
             ]);
             if index != 3 {
-                main.push(("pop", json!({}), json!({"inputs":[[0,0]],"release":[0]})));
+                main.push(("jump", json!({}), json!({"release":[0]})));
             }
         }
         main.push((
@@ -1344,22 +1347,22 @@ mod tests {
                 {"id":"worker","locals":[{"id":"i","type":integer}],"code":micro_code(json!([channel,integer,integer,integer,{"kind":3,"primitive":1}]), &[
                     ("load_global",json!({"global":"start"}),json!({"outputs":[0]})),
                     ("waitable_recv",json!({}),json!({"inputs":[[0,0]],"outputs":[1],"release":[0]})),
-                    ("pop",json!({}),json!({"inputs":[[0,1]],"release":[1]})),
+                    ("jump",json!({}),json!({"release":[1]})),
                     ("load_global",json!({"global":"ready"}),json!({"outputs":[0]})),
                     ("zero",json!({"type":integer}),json!({"outputs":[1]})),
                     ("waitable_send",json!({}),json!({"inputs":[[0,0],[0,1]],"release":[0,1]})),
                     ("load_global",json!({"global":"release"}),json!({"outputs":[0]})),
                     ("waitable_recv",json!({}),json!({"inputs":[[0,0]],"outputs":[1],"release":[0]})),
-                    ("pop",json!({}),json!({"inputs":[[0,1]],"release":[1]})),
-                    ("label",json!({"label":"loop"}),json!({})),
+                    ("jump",json!({}),json!({"release":[1]})),
+
                     ("load_local",json!({"local":"i"}),json!({"outputs":[1]})),
-                    ("const",json!({"constant":"one"}),json!({"outputs":[2]})),
+                    ("convert", json!({}), json!({"inputs":[[1,"one"]],"outputs":[2]})),
                     ("binary",json!({"operator":"+"}),json!({"inputs":[[0,1],[0,2]],"outputs":[3],"release":[1,2]})),
                     ("store_local",json!({"local":"i"}),json!({"inputs":[[0,3]],"release":[3]})),
                     ("load_local",json!({"local":"i"}),json!({"outputs":[1]})),
-                    ("const",json!({"constant":"limit"}),json!({"outputs":[2]})),
+                    ("convert", json!({}), json!({"inputs":[[1,"limit"]],"outputs":[2]})),
                     ("binary",json!({"operator":"<"}),json!({"inputs":[[0,1],[0,2]],"outputs":[4],"release":[1,2]})),
-                    ("jump_if",json!({"label":"loop"}),json!({"inputs":[[0,4]],"release":[4]})),
+                    ("jump_if",json!({"target":9}),json!({"inputs":[[0,4]],"release":[4]})),
                     ("load_global",json!({"global":"done"}),json!({"outputs":[0]})),
                     ("load_local",json!({"local":"i"}),json!({"outputs":[1]})),
                     ("waitable_send",json!({}),json!({"inputs":[[0,0],[0,1]],"release":[0,1]})),
@@ -1369,7 +1372,7 @@ mod tests {
         artifact["format"] = contract["spec"]["format"].clone();
         artifact["version"] = contract["spec"]["version"].clone();
         artifact["opcode_set"] = contract["spec"]["opcode_set"].clone();
-        prepare_code(&mut artifact, &contract);
+        prepare_code(&mut artifact);
         let artifact: crate::contract_generated::Artifact =
             serde_json::from_value(artifact).unwrap();
         let payload = crate::contract::binary::encode_package(&artifact).unwrap();

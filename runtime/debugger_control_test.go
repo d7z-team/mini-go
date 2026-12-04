@@ -14,10 +14,7 @@ func TestDebuggerSchemaBreakpoint(t *testing.T) {
 		ID:        "fn.main",
 		Signature: testSignature("function() Int64"),
 		Locals:    []ir.Local{{ID: "local.answer", Type: testType("Int64")}},
-		Code: testMicroCode([]string{"Int64"}, []ir.Instruction{{
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.answer"},
-		}, {
+		Code: testMicroCode([]string{"Int64"}, []ir.Instruction{{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}}, {
 			Op:      ir.OpStoreLocal,
 			Payload: ir.LocalPayload{Local: "local.answer"},
 		}, {
@@ -26,7 +23,7 @@ func TestDebuggerSchemaBreakpoint(t *testing.T) {
 		}, {
 			Op:      ir.OpReturn,
 			Payload: ir.ReturnPayload{ResultCount: 1},
-		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, {0}}, {{0}, nil}}),
+		}}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, nil}, {nil, {0}}, {{0}, nil}}),
 	}}
 	artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.main"}}
 	setTestInstructionLocations(t, &artifact, testInstructionLocation{function: "fn.main", pc: 2, line: 5, column: 1})
@@ -70,10 +67,7 @@ func TestDebuggerSchemaStep(t *testing.T) {
 		ID:        "fn.main",
 		Signature: testSignature("function() Int64"),
 		Locals:    []ir.Local{{ID: "local.answer", Type: testType("Int64")}},
-		Code: testMicroCode([]string{"Int64"}, []ir.Instruction{{
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.answer"},
-		}, {
+		Code: testMicroCode([]string{"Int64"}, []ir.Instruction{{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}}, {
 			Op:      ir.OpStoreLocal,
 			Payload: ir.LocalPayload{Local: "local.answer"},
 		}, {
@@ -82,7 +76,7 @@ func TestDebuggerSchemaStep(t *testing.T) {
 		}, {
 			Op:      ir.OpReturn,
 			Payload: ir.ReturnPayload{ResultCount: 1},
-		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, {0}}, {{0}, nil}}),
+		}}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, nil}, {nil, {0}}, {{0}, nil}}),
 	}}
 	artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.main"}}
 	setTestInstructionLocations(t, &artifact,
@@ -135,13 +129,10 @@ func TestDebuggerSchemaStepOut(t *testing.T) {
 	}, {
 		ID:        "fn.inner",
 		Signature: testSignature("function() Int64"),
-		Code: testMicroCode([]string{"Int64"}, []ir.Instruction{{
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.answer"},
-		}, {
+		Code: testMicroCode([]string{"Int64"}, []ir.Instruction{{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}}, {
 			Op:      ir.OpReturn,
 			Payload: ir.ReturnPayload{ResultCount: 1},
-		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}}),
+		}}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, nil}}),
 	}}
 	artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.main"}}
 	setTestInstructionLocations(t, &artifact,
@@ -198,13 +189,10 @@ func TestDebuggerSchemaRequestedPause(t *testing.T) {
 	artifact.Functions = []ir.Function{{
 		ID:        "fn.main",
 		Signature: testSignature("function() Int64"),
-		Code: testMicroCode([]string{"Int64"}, []ir.Instruction{{
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.answer"},
-		}, {
+		Code: testMicroCode([]string{"Int64"}, []ir.Instruction{{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}}, {
 			Op:      ir.OpReturn,
 			Payload: ir.ReturnPayload{ResultCount: 1},
-		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}}),
+		}}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, nil}}),
 	}}
 	artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.main"}}
 	setTestInstructionLocations(t, &artifact, testInstructionLocation{function: "fn.main", pc: 0, line: 4, column: 1})

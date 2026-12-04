@@ -21,7 +21,11 @@ fn byte_append_growth_keeps_the_old_backing_and_copies_only_visible_bytes() {
                 json!({"local":"input"}),
                 json!({"outputs":[0]}),
             ),
-            ("const", json!({"constant":"byte"}), json!({"outputs":[1]})),
+            (
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"byte"]],"outputs":[1]}),
+            ),
             (
                 "append",
                 json!({"count":1}),
@@ -38,7 +42,11 @@ fn byte_append_growth_keeps_the_old_backing_and_copies_only_visible_bytes() {
                 json!({"outputs":[2]}),
             ),
             ("zero", json!({"type":integer}), json!({"outputs":[3]})),
-            ("const", json!({"constant":"byte"}), json!({"outputs":[1]})),
+            (
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"byte"]],"outputs":[1]}),
+            ),
             (
                 "store_index",
                 json!({}),
@@ -131,8 +139,16 @@ fn byte_backing_mutation_preserves_pointer_aliases_with_a_byte_sized_budget() {
                 json!({"local":"input"}),
                 json!({"outputs":[0]}),
             ),
-            ("const", json!({"constant":"one"}), json!({"outputs":[3]})),
-            ("const", json!({"constant":"byte"}), json!({"outputs":[4]})),
+            (
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"one"]],"outputs":[3]}),
+            ),
+            (
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"byte"]],"outputs":[4]}),
+            ),
             (
                 "store_index",
                 json!({}),
@@ -230,9 +246,9 @@ fn repeated_pointer_type_views_write_original_storage_and_survive_in_snapshots()
             json!({"outputs":[1]}),
         ),
         (
-            "const",
-            json!({"constant":"answer"}),
-            json!({"outputs":[2]}),
+            "convert",
+            json!({}),
+            json!({"inputs":[[1,"answer"]],"outputs":[2]}),
         ),
         (
             "store_indirect",

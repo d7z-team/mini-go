@@ -104,7 +104,9 @@ global 使用新存储。
 时使用导出的 `UNLIMITED_STEPS`；任务、宿主调用和内存限额仍然有效。`stats()` 返回实例状态和累计执行
 统计。
 
-`createRuntime(image, { load: { supportedExtensions: ["find_byte"] } })` 允许该实例执行字节查找指令，其他计算路径使用源码回退。空数组选择核心指令，省略选项使用本 VM 提供的操作。补丁沿用实例策略。[手写 VM 汇编](../../USAGE.md#手写-vm-汇编)
+`createRuntime(image, { load: { supportedExtensions: ["find_byte"] } })` 将实例的可选计算操作限定为字节查找。
+可用集合取本端实际实现与配置集合的交集，其他计算路径使用源码回退。空数组选择源码回退，省略选项使用本端实际实现的操作。
+热补丁保留实例策略。参见[手写 VM 汇编](../../USAGE.md#手写-vm-汇编)。
 
 ## 调试预编译程序
 

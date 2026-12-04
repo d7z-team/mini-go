@@ -246,6 +246,11 @@ fn verify_absent(
                     merge(pc + 1);
                 }
             }
+            PreparedInstruction::ValueSwitch(i) => {
+                for target in f.value_switches[i].targets() {
+                    merge(target);
+                }
+            }
             PreparedInstruction::TypeDispatch(i) => {
                 let d = &f.type_dispatches[i];
                 merge(d.fallback);

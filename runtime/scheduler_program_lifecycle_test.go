@@ -11,9 +11,9 @@ import (
 
 func TestProgramMainReturnStopsSpawnedTasks(t *testing.T) {
 	artifact := lifecycleArtifact(delayedLifecycleChild(testMicroCode([]string{"String"}, []ir.Instruction{
-		{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "const.failure"}},
+		{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("String")}},
 		{Op: ir.OpPanic},
-	}, [][2][]uint32{{nil, {0}}, {{0}, nil}})))
+	}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, nil}})))
 	artifact.Constants = []ir.Constant{{ID: "const.failure", Type: testType("String"), Value: json.RawMessage(`"too late"`)}}
 	program := patchTestProgram(t, artifact, "program-main-return")
 	instance, err := program.Instantiate(context.Background(), InstanceOptions{})
@@ -48,9 +48,9 @@ func TestCancelProgramMainClosesOtherScopes(t *testing.T) {
 	artifact := lifecycleArtifact(testMicroCode([]string{"Waitable<Int>", "Int"}, []ir.Instruction{
 		{Op: ir.OpZero, Payload: ir.TypePayload{Type: testType("Waitable<Int>")}},
 		{Op: ir.OpWaitableRecv},
-		{Op: ir.OpPop},
+		{Op: ir.OpJump, Payload: ir.JumpPayload{Target: 3}},
 		{Op: ir.OpReturn, Payload: ir.ReturnPayload{}},
-	}, [][2][]uint32{{nil, {0}}, {{0}, {1}}, {{1}, nil}, {nil, nil}}))
+	}, [][2][]uint32{{nil, {0}}, {{0}, {1}}, {{testReleaseOperand(1)}, nil}, {nil, nil}}))
 	instance, err := patchTestProgram(t, artifact, "program-main-cancel").Instantiate(context.Background(), InstanceOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -86,9 +86,9 @@ func TestCancelProgramMainClosesOtherScopes(t *testing.T) {
 
 func TestProgramChildPanicBeforeMainReturnFails(t *testing.T) {
 	artifact := lifecycleArtifact(testMicroCode([]string{"String"}, []ir.Instruction{
-		{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "const.failure"}},
+		{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("String")}},
 		{Op: ir.OpPanic},
-	}, [][2][]uint32{{nil, {0}}, {{0}, nil}}))
+	}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, nil}}))
 	artifact.Constants = []ir.Constant{{ID: "const.failure", Type: testType("String"), Value: json.RawMessage(`"early"`)}}
 	instance, err := patchTestProgram(t, artifact, "program-child-panic").Instantiate(context.Background(), InstanceOptions{})
 	if err != nil {

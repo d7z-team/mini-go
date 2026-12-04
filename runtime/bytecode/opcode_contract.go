@@ -1,13 +1,14 @@
 package bytecode
 
 var payloadSpecs = []PayloadSpec{
+	{Name: "switch_value", Fields: []FieldSpec{{Name: "type", Type: "TypeRef", Required: true}, {Name: "default", Type: "uint32", Required: true}, {Name: "cases", Type: "[]value-case", Required: true}}},
 	{Name: "op_set", Fields: []FieldSpec{{Name: "ops", Type: "[]string", Required: true, Rule: "sorted unique VM mnemonics"}}},
 	{Name: "reflect", Fields: []FieldSpec{{Name: "op", Type: "uint16", Required: true, Rule: "reflection operation"}}},
 	{Name: "field_path", Fields: []FieldSpec{{Name: "type", Type: "TypeRef", Required: true}, {Name: "fields", Type: "[]uint32", Required: true}}},
 
-	{Name: "type_dispatch", Fields: []FieldSpec{{Name: "subject", Type: "local-id", Required: true}, {Name: "default", Type: "label", Required: true}, {Name: "default_local", Type: "local-id"}, {Name: "cases", Type: "[]type-case", Required: true}}},
+	{Name: "type_dispatch", Fields: []FieldSpec{{Name: "subject", Type: "local-id", Required: true}, {Name: "default", Type: "uint32", Required: true}, {Name: "default_local", Type: "local-id"}, {Name: "cases", Type: "[]type-case", Required: true}}},
+	{Name: "jump", Fields: []FieldSpec{{Name: "target", Type: "uint32", Required: true, Rule: "executable instruction index or completion"}, {Name: "negate", Type: "bool"}}},
 	{Name: "select", Fields: []FieldSpec{{Name: "index", Type: "local-id", Required: true}, {Name: "default", Type: "bool"}, {Name: "cases", Type: "[]select-case", Rule: "evaluated channel local and either send local or receive value/ok locals"}}},
-	{Name: "const", Fields: []FieldSpec{{Name: "constant", Type: "constant-id", Required: true}}},
 	{Name: "local", Fields: []FieldSpec{{Name: "local", Type: "local-id", Required: true}, {Name: "rebind", Type: "bool", Rule: "store_local only: replace the runtime local before a declaration binding is stored"}}},
 	{Name: "upvalue", Fields: []FieldSpec{{Name: "upvalue", Type: "upvalue-id", Required: true}}},
 	{Name: "global", Fields: []FieldSpec{{Name: "global", Type: "global-id", Required: true}}},
@@ -24,8 +25,6 @@ var payloadSpecs = []PayloadSpec{
 	{Name: "field", Fields: []FieldSpec{{Name: "field", Type: "field-name", Required: true}}},
 	{Name: "export", Fields: []FieldSpec{{Name: "module_path", Type: "module-path", Required: true}, {Name: "export", Type: "export-name", Required: true}}},
 	{Name: "init_module", Fields: []FieldSpec{{Name: "module_path", Type: "module-path", Required: true}}},
-	{Name: "label", Fields: []FieldSpec{{Name: "label", Type: "label", Required: true}}},
-	{Name: "jump", Fields: []FieldSpec{{Name: "label", Type: "label", Required: true}, {Name: "negate", Type: "bool", Rule: "jump_if branches when condition differs from negate; defaults to false; ignored by unconditional jump"}}},
 	{Name: "call", Fields: []FieldSpec{{Name: "module_path", Type: "module-path", Rule: "optional exact target module; omitted for the current module"}, {Name: "function", Type: "function-id"}, {Name: "arg_count", Type: "int", Required: true, Rule: "non-negative"}, {Name: "result_count", Type: "int", Rule: "non-negative"}}},
 	{Name: "call_interface", Fields: []FieldSpec{{Name: "interface_type", Type: "canonical-type", Required: true}, {Name: "method", Type: "method-name", Required: true}, {Name: "arg_count", Type: "int", Required: true, Rule: "non-negative"}, {Name: "result_count", Type: "int", Rule: "non-negative"}}},
 	{Name: "closure", Fields: []FieldSpec{{Name: "module_path", Type: "module-path", Rule: "optional exact target module; omitted for the current module"}, {Name: "function", Type: "function-id", Required: true}, {Name: "captures", Type: "[]address", Rule: "local, upvalue or global captures in the creating frame"}}},
@@ -37,9 +36,7 @@ var payloadSpecs = []PayloadSpec{
 var opcodeSpecs = []OpcodeSpec{
 	{Op: "type_dispatch", Arity: OperandArity{Kind: "fixed", Inputs: 0, Outputs: 0}, Category: "control", Payload: "type_dispatch", Operands: "no temporary operands", Notes: "select the first matching type case and bind its local"},
 	{Op: "select", Arity: OperandArity{Kind: "fixed", Inputs: 0, Outputs: 0}, Category: "waitable", Payload: "select", Operands: "no temporary operands", Notes: "commit exactly one communication, storing index and receive results in locals; may suspend"},
-	{Op: "const", Arity: OperandArity{Kind: "fixed", Inputs: 0, Outputs: 1}, Category: "value", Payload: "const", Operands: "write constant"},
 	{Op: "zero", Arity: OperandArity{Kind: "fixed", Inputs: 0, Outputs: 1}, Category: "value", Payload: "type", Operands: "write zero value"},
-	{Op: "pop", Arity: OperandArity{Kind: "fixed", Inputs: 1, Outputs: 0}, Category: "value", Operands: "read 1"},
 	{Op: "unary", Arity: OperandArity{Kind: "fixed", Inputs: 1, Outputs: 1}, Category: "value", Payload: "operator", Operands: "read 1, write 1"},
 	{Op: "binary", Arity: OperandArity{Kind: "fixed", Inputs: 2, Outputs: 1}, Category: "value", Payload: "operator", Operands: "read 2, write 1"},
 	{Op: "load_local", Arity: OperandArity{Kind: "fixed", Inputs: 0, Outputs: 1}, Category: "value", Payload: "local", Operands: "write local"},
@@ -48,7 +45,6 @@ var opcodeSpecs = []OpcodeSpec{
 	{Op: "store_upvalue", Arity: OperandArity{Kind: "fixed", Inputs: 1, Outputs: 0}, Category: "value", Payload: "upvalue", Operands: "read value"},
 	{Op: "load_global", Arity: OperandArity{Kind: "fixed", Inputs: 0, Outputs: 1}, Category: "value", Payload: "global", Operands: "write global"},
 	{Op: "store_global", Arity: OperandArity{Kind: "fixed", Inputs: 1, Outputs: 0}, Category: "value", Payload: "global", Operands: "read value"},
-	{Op: "label", Arity: OperandArity{Kind: "fixed", Inputs: 0, Outputs: 0}, Category: "control", Payload: "label", Operands: "no temporary operands"},
 	{Op: "jump", Arity: OperandArity{Kind: "fixed", Inputs: 0, Outputs: 0}, Category: "control", Payload: "jump", Operands: "no temporary operands", Terminal: true},
 	{Op: "jump_if", Arity: OperandArity{Kind: "fixed", Inputs: 1, Outputs: 0}, Category: "control", Payload: "jump", Operands: "read condition"},
 	{Op: "return", Arity: OperandArity{Kind: "payload"}, Category: "control", Payload: "return", Operands: "read count", Terminal: true},
@@ -67,8 +63,6 @@ var opcodeSpecs = []OpcodeSpec{
 	{Op: "make_waitable", Arity: OperandArity{Kind: "fixed", Inputs: 1, Outputs: 1}, Category: "resource", Payload: "make_waitable", Operands: "read capacity, write waitable resource", Notes: "compiler-defined communication resource; backend provides the waitable protocol"},
 	{Op: "load_index", Arity: OperandArity{Kind: "fixed", Inputs: 2, Outputs: 1}, Category: "composite", Operands: "read object and index, write value"},
 	{Op: "load_index_ok", Arity: OperandArity{Kind: "fixed", Inputs: 2, Outputs: 2}, Category: "composite", Operands: "read map and key, write value and ok"},
-	{Op: "string_rune_at", Arity: OperandArity{Kind: "fixed", Inputs: 2, Outputs: 1}, Category: "composite", Operands: "read string and index, write rune"},
-	{Op: "string_next_rune_index", Arity: OperandArity{Kind: "fixed", Inputs: 2, Outputs: 1}, Category: "composite", Operands: "read string and index, write next index"},
 	{Op: "slice", Arity: OperandArity{Kind: "fixed", Inputs: 4, Outputs: 1}, Category: "composite", Operands: "read object/low/high/max, write slice"},
 	{Op: "len", Arity: OperandArity{Kind: "fixed", Inputs: 1, Outputs: 1}, Category: "composite", Operands: "read object, write len"},
 	{Op: "cap", Arity: OperandArity{Kind: "fixed", Inputs: 1, Outputs: 1}, Category: "composite", Operands: "read object, write cap"},
@@ -76,7 +70,6 @@ var opcodeSpecs = []OpcodeSpec{
 	{Op: "delete", Arity: OperandArity{Kind: "fixed", Inputs: 2, Outputs: 0}, Category: "composite", Operands: "read map and key"},
 	{Op: "clear", Arity: OperandArity{Kind: "fixed", Inputs: 1, Outputs: 0}, Category: "composite", Operands: "read container"},
 	{Op: "copy", Arity: OperandArity{Kind: "fixed", Inputs: 2, Outputs: 1}, Category: "composite", Operands: "read dst/src, write copied count"},
-	{Op: "map_keys", Arity: OperandArity{Kind: "fixed", Inputs: 1, Outputs: 1}, Category: "composite", Operands: "read map, write array of keys"},
 	{Op: "map_iter_init", Arity: OperandArity{Kind: "fixed", Inputs: 1, Outputs: 0}, Category: "composite", Payload: "local", Operands: "read map; replace frame-owned iterator identified by local"},
 	{Op: "map_iter_next", Arity: OperandArity{Kind: "fixed", Inputs: 0, Outputs: 3}, Category: "composite", Payload: "local", Operands: "write key, value, ok; skip deleted entries and observe current values"},
 	{Op: "map_iter_close", Arity: OperandArity{Kind: "fixed", Inputs: 0, Outputs: 0}, Category: "composite", Payload: "local", Operands: "no temporary operands; release frame-owned iterator"},
@@ -92,10 +85,6 @@ var opcodeSpecs = []OpcodeSpec{
 	{Op: "waitable_send", Arity: OperandArity{Kind: "fixed", Inputs: 2, Outputs: 0}, Category: "waitable", Operands: "read waitable/value", Notes: "compiler-defined send capability; may block through the generic scheduler"},
 	{Op: "waitable_recv", Arity: OperandArity{Kind: "fixed", Inputs: 1, Outputs: 1}, Category: "waitable", Operands: "read waitable, write value", Notes: "compiler-defined receive capability"},
 	{Op: "waitable_recv_ok", Arity: OperandArity{Kind: "fixed", Inputs: 1, Outputs: 2}, Category: "waitable", Operands: "read waitable, write value/ok", Notes: "compiler-defined receive capability with completion state"},
-	{Op: "waitable_can_recv", Arity: OperandArity{Kind: "fixed", Inputs: 1, Outputs: 1}, Category: "waitable", Operands: "read waitable, write ready", Notes: "receive readiness probe"},
-	{Op: "waitable_try_recv", Arity: OperandArity{Kind: "fixed", Inputs: 1, Outputs: 2}, Category: "waitable", Operands: "read waitable, write value/ready", Notes: "non-blocking receive attempt"},
-	{Op: "waitable_try_send", Arity: OperandArity{Kind: "fixed", Inputs: 2, Outputs: 1}, Category: "waitable", Operands: "read waitable/value, write ready", Notes: "non-blocking send attempt"},
-	{Op: "waitable_can_send", Arity: OperandArity{Kind: "fixed", Inputs: 1, Outputs: 1}, Category: "waitable", Operands: "read waitable, write ready", Notes: "send readiness probe"},
 	{Op: "waitable_close", Arity: OperandArity{Kind: "fixed", Inputs: 1, Outputs: 0}, Category: "waitable", Operands: "read waitable", Notes: "compiler-defined resource close operation"},
 	{Op: "init_module", Arity: OperandArity{Kind: "fixed", Inputs: 0, Outputs: 0}, Category: "module", Payload: "init_module", Operands: "no temporary operands"},
 	{Op: "load_export", Arity: OperandArity{Kind: "fixed", Inputs: 0, Outputs: 1}, Category: "module", Payload: "export", Operands: "write module export"},
@@ -117,6 +106,8 @@ var opcodeSpecs = []OpcodeSpec{
 	{Op: "has_ops", Category: "value", Payload: "op_set", Arity: OperandArity{Kind: "fixed", Outputs: 1}, Operands: "test whether the VM supports all operations"},
 	{Op: "find_byte", Category: "compute", Extension: "find_byte", Arity: OperandArity{Kind: "fixed", Inputs: 4, Outputs: 1}, Operands: "bounded string byte search", Notes: "Requires 0 <= start <= end <= len(s) and end-start <= 4096. Reads the string and returns an index or -1."},
 	{Op: "sha256_compress", Category: "compute", Extension: "sha256_compress", Arity: OperandArity{Kind: "fixed", Inputs: 2, Outputs: 1}, Operands: "compress one 64-byte block", Notes: "Requires exactly 64 input bytes. Reads state and block and returns the updated state by value."},
+	{Op: "string_decode_rune", Category: "composite", Arity: OperandArity{Kind: "fixed", Inputs: 2, Outputs: 2}, Operands: "read string and byte index, write rune and next byte index"},
+	{Op: "switch_value", Category: "control", Payload: "switch_value", Arity: OperandArity{Kind: "fixed", Inputs: 1}, Operands: "read a value and branch to a constant case or default", Terminal: true},
 }
 
 var knownOpcodes = func() map[string]Opcode {

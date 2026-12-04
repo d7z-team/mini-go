@@ -138,7 +138,7 @@ func CurrentSpec() Spec {
 		},
 		RegisterFlowFields: []FieldSpec{
 			{Name: "inputs", Type: "[]Operand", Rule: "values evaluated in source order; direct locals must not be addressable"},
-			{Name: "outputs", Type: "[]uint32", Rule: "distinct typed targets: high bit clear selects a temporary slot disjoint from input slots; high bit set selects a private local value by the low 31 bits. Unary, binary, zero, len, cap, string-next-rune-index, get-path and single-result producers require one output; call_direct and map_iter_next may write multiple results directly to distinct private locals"},
+			{Name: "outputs", Type: "[]uint32", Rule: "distinct typed targets: high bit clear selects a temporary slot disjoint from input slots; high bit set selects a private local value by the low 31 bits. Unary, binary, zero, len, cap, get-path and single-result producers require one output; call_direct, map_iter_next and string_decode_rune may write multiple results directly to distinct private locals"},
 			{Name: "release", Type: "[]uint32", Rule: "clear after instruction completion, before entering the next instruction"},
 			{Name: "release_before", Type: "[]uint32", Rule: "clear on instruction entry, once across suspension and retries"},
 		},

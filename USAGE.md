@@ -214,7 +214,8 @@ func Index(s string, key byte) int {
 
 `asm.Has(find)` 查询该函数及其调用的内核所需的全部指令。`asm.Has("find_byte", "sha256_compress")`
 要求这两条指令都可用，`asm.Has(asm.Compute)` 查询整个计算组。`asm { … } else { … }` 按汇编体所需的指令选择分支。
-Go 嵌入方用 `bytecode.ParseExtensions` 将助记符转为集合，通过 `runtime.InstanceOptions.DisabledExtensions` 设置实例策略。
+Go 嵌入方用 `bytecode.ParseExtensions` 将助记符转为集合，通过 `runtime.LoadOptions.DisabledExtensions` 设置 Program 策略，
+通过 `runtime.InstanceOptions.DisabledExtensions` 设置实例策略。查询结果取后端实际实现与两级策略的交集，热补丁保留实例策略。
 
 ### 导出执行镜像
 

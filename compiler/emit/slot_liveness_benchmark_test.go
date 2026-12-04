@@ -26,8 +26,7 @@ func BenchmarkSlotLiveness(b *testing.B) {
 						code.Operands = append(code.Operands, ir.RegisterFlow{Outputs: []uint32{uint32(i)}})
 						inputs[i] = ir.Operand{Kind: ir.OperandSlot, Index: uint32(i)}
 						if !overlap {
-							code.Instructions = append(code.Instructions, ir.MicroInstruction{Op: ir.OpPop, Operands: uint32(len(code.Operands))})
-							code.Operands = append(code.Operands, ir.RegisterFlow{Inputs: []ir.Operand{inputs[i]}})
+							code.Operands[len(code.Operands)-1].Release = []uint32{uint32(i)}
 						}
 					}
 					if !overlap {

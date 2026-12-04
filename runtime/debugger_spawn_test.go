@@ -19,13 +19,10 @@ func TestDebuggerSchemaSpawnedContext(t *testing.T) {
 		}, {
 			Op:      ir.OpSpawn,
 			Payload: ir.CallPayload{ArgCount: 0},
-		}, {
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.answer"},
-		}, {
+		}, {Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}}, {
 			Op:      ir.OpReturn,
 			Payload: ir.ReturnPayload{ResultCount: 1},
-		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, {1}}, {{1}, nil}}),
+		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {[]uint32{testConstantOperand(0)}, {1}}, {{1}, nil}}),
 	}, {
 		ID:        "fn.child",
 		Signature: testSignature("function() Void"),

@@ -46,6 +46,7 @@ import {
 } from "./value";
 import { OperatorCode, operatorCode, unaryOperatorCode, type UnaryOperatorCode } from "./operators";
 import { operationSet, supportedOperations, verifyAssembly } from "./assembly";
+import { computeImplementations, type ComputeImplementation } from "./compute";
 import type { FrameReferences } from "./reference-plan";
 import { prepareFrameReferences } from "./reference-plan";
 import { operandSection, wordSection } from "./sections";
@@ -118,7 +119,6 @@ export interface PreparedInstruction {
   queryOps?: bigint;
   reflection?: { code: number; name: string; boxed: boolean; effects: number };
   /** Index in the wire instruction array, retained for source/debug mapping. */
-  wirePC: number;
   descriptor: Record<string, unknown> | undefined;
   operands: PreparedOperands;
   arity: readonly [number, number];
@@ -129,14 +129,15 @@ export interface PreparedInstruction {
   privateScalar?: boolean;
   scalarReleases?: boolean;
   compareBranch?: PreparedInstruction;
+  compute?: ComputeImplementation | undefined;
   stringAccess?: number;
+  valueSwitch?: PreparedValueSwitch;
   complexAccess?: { left: number; right: number; result: number };
   effects?: number;
   target?: number;
   local?: number;
   upvalue?: number;
   global?: number;
-  constant?: number;
   type?: RuntimeType;
   /** First two operands and first two outputs are read without inputScratch. */
   input0?: readonly [number, number];
@@ -211,11 +212,6 @@ export interface PreparedFunction {
   readonly blocks: readonly PreparedBlock[];
   readonly blockAtPC: readonly number[];
   readonly privateCosts: Uint32Array;
-  readonly labels: ReadonlyMap<string, number>;
-  /** Wire-to-executable mapping after label-only instructions are stripped. */
-  readonly wireToExecutablePC: readonly number[];
-  /** Executable instruction to original wire PC mapping. */
-  readonly executableToWirePC: readonly number[];
   references?: FrameReferences;
 }
 
@@ -352,6 +348,7 @@ export class Program {
     readonly targetTags: readonly string[],
     readonly capabilities: readonly string[],
     readonly operationSets: readonly bigint[],
+    private readonly allowedOperations: bigint,
     entries: Map<string, ProgramEntry>,
     modules: Map<string, PreparedModule>,
   ) {
@@ -538,13 +535,14 @@ export class Program {
       targetTags,
       capabilities,
       Object.freeze([...queryIDs.keys()]),
+      supportedOperations(limits.supportedExtensions),
       entries,
       modules,
     );
   }
 
   bindOperations(names?: readonly string[]): readonly boolean[] {
-    const mask = supportedOperations(names);
+    const mask = this.allowedOperations & supportedOperations(names);
     return Object.freeze(this.operationSets.map((set) => (set & mask) === set));
   }
 
@@ -674,10 +672,6 @@ function prepareModule(
     )
       fail("operation set limit exceeded", path, "load_limit");
     const instructions: PreparedInstruction[] = [];
-    const labels = new Map<string, number>();
-    const wireToExecutablePC: number[] = [];
-    const executableToWirePC: number[] = [];
-    let executablePC = 0;
     let maxInputArity = 0;
     for (let pc = 0; pc < instructionWords.length / 4; pc++) {
       const instructionPath = `${path}.code.instructions[${pc}]`;
@@ -713,28 +707,12 @@ function prepareModule(
       if (reflection) name = reflection.name;
       if (operandIndex >= operandRecords.length)
         fail("operand index out of range", `${instructionPath}[2]`);
-      wireToExecutablePC[pc] = executablePC;
-      if (name === "label") {
-        const label = descriptor?.label;
-        if (typeof label !== "string" || !label.trim() || labels.has(label))
-          fail("invalid or duplicate label", instructionPath);
-        const operands = operandRecords[operandIndex]!;
-        const arity = instructionArity({ opcode, name, descriptor }, instructionPath);
-        if (operands.inputs.length !== arity[0] || operands.outputs.length !== arity[1])
-          fail("operand arity mismatch", instructionPath, "invalid_operand");
-        if (operands.release.length || operands.releaseBefore.length)
-          fail("label cannot release slots", instructionPath, "invalid_operand");
-        labels.set(label, executablePC);
-        continue;
-      }
-      executableToWirePC.push(pc);
       const prepared = {
         opcode,
         mode,
         logicalCost,
         name,
         ...(reflection && { reflection }),
-        wirePC: pc,
         descriptor,
         operands: operandRecords[operandIndex]!,
       };
@@ -786,9 +764,7 @@ function prepareModule(
           ].some((op) => op === opcode),
       });
       maxInputArity = Math.max(maxInputArity, prepared.operands.inputs.length);
-      executablePC++;
     }
-    wireToExecutablePC.push(executablePC);
     const blocks: PreparedBlock[] = [];
     const blockAtPC = new Array<number>(instructions.length);
     let expectedFirst = 0;
@@ -874,9 +850,6 @@ function prepareModule(
       blocks,
       blockAtPC,
       privateCosts: new Uint32Array(instructions.length),
-      labels,
-      wireToExecutablePC,
-      executableToWirePC,
     };
     (module.functions as Map<string, PreparedFunction>).set(id, fn);
   }
@@ -888,14 +861,11 @@ function sealPreparedProgram(modules: Map<string, PreparedModule>): void {
       Object.defineProperties(fn, {
         localIndexes: { value: new ReadonlyMapSnapshot(fn.localIndexes) },
         upvalueIndexes: { value: new ReadonlyMapSnapshot(fn.upvalueIndexes) },
-        labels: { value: new ReadonlyMapSnapshot(fn.labels) },
       });
       Object.freeze(fn.localTypes);
       Object.freeze(fn.resultLocals);
       Object.freeze(fn.upvalueTypes);
       Object.freeze(fn.slotTypes);
-      Object.freeze(fn.wireToExecutablePC);
-      Object.freeze(fn.executableToWirePC);
       Object.freeze(fn.blocks);
       Object.freeze(fn.blockAtPC);
       for (const instruction of fn.instructions) {
@@ -1043,7 +1013,7 @@ const DIRECT_LOCAL_OUTPUTS = new Set([
   "get_path",
   "call_direct",
   "map_iter_next",
-  "string_next_rune_index",
+  "string_decode_rune",
 
   "min_max",
 ]);
@@ -1209,6 +1179,7 @@ function prepareAddressPlan(descriptor: Record<string, unknown>): PreparedAddres
 }
 
 function prepareInstructionMetadata(fn: PreparedFunction, instruction: PreparedInstruction): void {
+  instruction.compute = computeImplementations.get(instruction.opcode);
   instruction.effects =
     instruction.reflection?.effects ?? OPCODE_EFFECTS[instruction.opcode] ?? 255;
   const input0 = instruction.operands.inputs[0];
@@ -1231,7 +1202,6 @@ function prepareInstructionMetadata(fn: PreparedFunction, instruction: PreparedI
   if (typeof descriptor.$local === "number") instruction.local = descriptor.$local;
   if (typeof descriptor.$upvalue === "number") instruction.upvalue = descriptor.$upvalue;
   if (typeof descriptor.$global === "number") instruction.global = descriptor.$global;
-  if (typeof descriptor.$constant === "number") instruction.constant = descriptor.$constant;
   if (descriptor.$type && typeof descriptor.$type === "object")
     instruction.type = descriptor.$type as RuntimeType;
   if (typeof descriptor.method === "string") instruction.method = descriptor.method;
@@ -1338,9 +1308,9 @@ function prepareInstructionMetadata(fn: PreparedFunction, instruction: PreparedI
         : fn.slotTypes[target];
   const resultPrimitive = resultType ? primitiveKind(resultType) : undefined;
   if (
-    (
-      [Opcode.const, Opcode.zero, Opcode.unary, Opcode.binary, Opcode.convert] as readonly number[]
-    ).includes(instruction.opcode) &&
+    ([Opcode.zero, Opcode.unary, Opcode.binary, Opcode.convert] as readonly number[]).includes(
+      instruction.opcode,
+    ) &&
     (scalar === PrimitiveKind.PrimitiveComplex64 ||
       scalar === PrimitiveKind.PrimitiveComplex128 ||
       resultPrimitive === PrimitiveKind.PrimitiveComplex64 ||
@@ -1353,9 +1323,7 @@ function prepareInstructionMetadata(fn: PreparedFunction, instruction: PreparedI
     });
   if (
     scalar === PrimitiveKind.PrimitiveString &&
-    (instruction.opcode === Opcode.load_index ||
-      instruction.opcode === Opcode.string_rune_at ||
-      instruction.opcode === Opcode.string_next_rune_index)
+    (instruction.opcode === Opcode.load_index || instruction.opcode === Opcode.string_decode_rune)
   )
     instruction.stringAccess = instruction.opcode;
   const directPrimitive =
@@ -1484,7 +1452,8 @@ function validateOperands(
         !DIRECT_LOCAL_OUTPUTS.has(instruction.name) ||
         (operands.outputs.length !== 1 &&
           instruction.name !== "call_direct" &&
-          instruction.name !== "map_iter_next") ||
+          instruction.name !== "map_iter_next" &&
+          instruction.name !== "string_decode_rune") ||
         output - LOCAL_OUTPUT >= fn.localTypes.length
       )
         fail("invalid direct local output", `${path}.outputs`, "invalid_operand");
@@ -1511,8 +1480,6 @@ function validateOperands(
         fail("release slot is out of range", `${path}.${name}`, "invalid_operand");
     }
   }
-  if (instruction.name === "label" && (operands.release.length || operands.releaseBefore.length))
-    fail("label cannot release slots", path, "invalid_operand");
 }
 
 function instructionArity(
@@ -1627,10 +1594,14 @@ function validateDescriptor(
     if (index === undefined) fail("unknown local", `${path}.${name}`, "link_error");
     return index;
   };
-  const label = (value: unknown, labelPath: string): number => {
-    if (typeof value !== "string" || !value.trim() || !fn.labels.has(value))
-      fail("unknown jump label", labelPath, "invalid_jump");
-    return fn.labels.get(value)!;
+  const target = (value: unknown, targetPath: string): number => {
+    if (
+      !Number.isSafeInteger(value) ||
+      (value as number) < 0 ||
+      (value as number) > fn.instructions.length
+    )
+      fail("jump target is outside function", targetPath, "invalid_jump");
+    return value as number;
   };
   const targetModule = (name = "module_path", allowCurrent = true): PreparedModule => {
     const modulePath = descriptorString(descriptor, name, path, allowCurrent);
@@ -1746,14 +1717,6 @@ function validateDescriptor(
   };
 
   switch (instruction.name) {
-    case "const": {
-      const id = descriptorString(descriptor, "constant", path);
-      const index = fn.module.constantIndexes.get(id);
-      if (index === undefined || fn.module.constantUntyped[index])
-        fail("unknown or untyped constant", `${path}.constant`, "invalid_operand");
-      descriptor.$constant = index;
-      break;
-    }
     case "load_local":
     case "store_local":
     case "map_iter_init":
@@ -1771,14 +1734,9 @@ function validateDescriptor(
     case "store_global":
       descriptor.$global = localFrom(descriptor, "global", fn.module.globalIndexes, path);
       break;
-    case "label": {
-      const value = descriptorString(descriptor, "label", path);
-      if (!value.trim()) fail("label is empty", `${path}.label`, "invalid_label");
-      break;
-    }
     case "jump":
     case "jump_if":
-      descriptor.$target = label(descriptor.label, `${path}.label`);
+      descriptor.$target = target(descriptor.target, `${path}.target`);
       break;
     case "min_max": {
       const type = validateTypeDescriptor(fn.module, descriptor.type, `${path}.type`);
@@ -1804,16 +1762,45 @@ function validateDescriptor(
       descriptor.$type = type;
       break;
     }
+    case "switch_value": {
+      const type = validateTypeDescriptor(fn.module, descriptor.type, `${path}.type`)!;
+      if (!isIntegerScalar(type) && primitiveKind(type) !== PrimitiveKind.PrimitiveString)
+        fail("switch requires an integer or string", path, "invalid_operand");
+      const fallback = target(descriptor.default, `${path}.default`);
+      const cases = new Map<bigint | string, number>();
+      for (const [index, raw] of descriptorList(descriptor, "cases", path).entries()) {
+        const casePath = `${path}.cases[${index}]`;
+        const candidate = descriptorRecord(raw, casePath);
+        assertAllowedFields(candidate, WIRE_FIELDS.ValueCase, casePath);
+        const constantIndex = fn.module.constantIndexes.get(
+          descriptorString(candidate, "constant", casePath),
+        );
+        if (constantIndex === undefined || fn.module.constantUntyped[constantIndex])
+          fail("unknown or untyped switch constant", casePath, "invalid_operand");
+        const constant = fn.module.constants[constantIndex]!;
+        if (!type.registry.identical(type, constant.type))
+          fail("switch constant type differs from subject", casePath, "invalid_operand");
+        const key =
+          constant.kind === "string"
+            ? byteKey(constant.value as Uint8Array)
+            : (constant.value as bigint);
+        if (cases.has(key)) fail("duplicate switch case", casePath, "invalid_operand");
+        cases.set(key, target(candidate.target, `${casePath}.target`));
+      }
+      instruction.valueSwitch = prepareValueSwitch(fallback, cases);
+      descriptor.$type = type;
+      break;
+    }
     case "type_dispatch":
       descriptor.$subject = local("subject");
       descriptor.$default_local = local("default_local", true);
-      descriptor.$target = label(descriptor.default, `${path}.default`);
+      descriptor.$target = target(descriptor.default, `${path}.default`);
       for (const [index, value] of descriptorList(descriptor, "cases", path).entries()) {
         const casePath = `${path}.cases[${index}]`;
         const candidate = descriptorRecord(value, casePath);
         assertAllowedFields(candidate, WIRE_FIELDS.TypeCase, casePath);
         candidate.$binding = localFrom(candidate, "binding", fn.localIndexes, casePath, true);
-        candidate.$target = label(candidate.label, `${casePath}.label`);
+        candidate.$target = target(candidate.target, `${casePath}.target`);
         if (candidate.type !== undefined)
           candidate.$type = validateTypeDescriptor(
             fn.module,
@@ -2193,9 +2180,6 @@ function validateInstructionTypes(
   };
 
   switch (instruction.name) {
-    case "const":
-      expectOutputs([fn.module.constants[descriptor.$constant as number]!.type]);
-      return;
     case "has_ops":
       expectOutputs([boolType]);
       return;
@@ -2502,19 +2486,14 @@ function validateInstructionTypes(
         expectOutputs([boolType]);
       return;
     }
-    case "string_rune_at":
-    case "string_next_rune_index":
+    case "switch_value":
+      expectInputs([declaredType!]);
+      return;
+    case "string_decode_rune":
       if (primitiveKind(input(0)) !== PrimitiveKind.PrimitiveString)
         fail("rune operation requires a string", path, "invalid_operand");
       integerInput(1);
-      expectOutputs([
-        primitive(
-          fn.module.registry,
-          instruction.name === "string_rune_at"
-            ? PrimitiveKind.PrimitiveInt32
-            : PrimitiveKind.PrimitiveInt,
-        ),
-      ]);
+      expectOutputs([primitive(fn.module.registry, PrimitiveKind.PrimitiveInt32), intType]);
       return;
     case "type_assert":
       expectOutputs([declaredType!]);
@@ -2624,18 +2603,6 @@ function validateInstructionTypes(
       expectOutputs([intType]);
       return;
     }
-    case "map_keys": {
-      const parts = mapParts(input(0));
-      const resultElement = elementType(output(0));
-      if (
-        !parts ||
-        underlyingKind(output(0)) !== Kind.Slice ||
-        !resultElement ||
-        !identical(parts[0], resultElement)
-      )
-        fail("map_keys result type does not match the map key", path, "invalid_operand");
-      return;
-    }
     case "map_iter_init": {
       if (!mapParts(input(0))) fail("map iterator requires a map", path, "invalid_operand");
       return;
@@ -2674,20 +2641,17 @@ function validateInstructionTypes(
         if (underlyingKind(input(index)) !== Kind.Void) integerInput(index);
       return;
     }
-    case "waitable_send":
-    case "waitable_try_send": {
+    case "waitable_send": {
       const element = elementType(input(0));
       if (underlyingKind(input(0)) !== Kind.Waitable || !element)
         fail("channel operation requires a channel", path, "invalid_operand");
       if (channelDirection(input(0)) === 2)
         fail("channel direction does not permit send", path, "invalid_operand");
       expectInputs([input(0), element]);
-      if (instruction.name === "waitable_try_send") expectOutputs([boolType]);
       return;
     }
     case "waitable_recv":
-    case "waitable_recv_ok":
-    case "waitable_try_recv": {
+    case "waitable_recv_ok": {
       const element = elementType(input(0));
       if (underlyingKind(input(0)) !== Kind.Waitable || !element)
         fail("channel operation requires a channel", path, "invalid_operand");
@@ -2696,17 +2660,6 @@ function validateInstructionTypes(
       expectOutputs(instruction.name === "waitable_recv" ? [element] : [element, boolType]);
       return;
     }
-    case "waitable_can_recv":
-    case "waitable_can_send":
-      if (underlyingKind(input(0)) !== Kind.Waitable)
-        fail("channel operation requires a channel", path, "invalid_operand");
-      if (
-        (instruction.name === "waitable_can_recv" && channelDirection(input(0)) === 3) ||
-        (instruction.name === "waitable_can_send" && channelDirection(input(0)) === 2)
-      )
-        fail("channel direction does not permit operation", path, "invalid_operand");
-      expectOutputs([boolType]);
-      return;
     case "waitable_close":
       if (underlyingKind(input(0)) !== Kind.Waitable)
         fail("channel operation requires a channel", path, "invalid_operand");
@@ -2743,8 +2696,7 @@ function validateSlotInitialization(fn: PreparedFunction): void {
   for (let pc = 0; pc < count; pc++) {
     const instruction = fn.instructions[pc]!;
     const addTarget = (target: number): void => {
-      // A label after the final executable instruction maps to the normal
-      // fallthrough completion PC after labels are stripped.
+      // The completion PC is a valid branch target.
       if (target < count) {
         successors[pc]!.push(target);
         leaders[target] = 1;
@@ -2754,6 +2706,10 @@ function validateSlotInitialization(fn: PreparedFunction): void {
     if (instruction.name === "jump" || instruction.name === "jump_if") {
       addTarget(instruction.target!);
       fallthrough = instruction.name === "jump_if";
+    } else if (instruction.valueSwitch) {
+      addTarget(instruction.valueSwitch.fallback);
+      for (const target of instruction.valueSwitch.targets) addTarget(target);
+      fallthrough = false;
     } else if (instruction.name === "type_dispatch") {
       addTarget(instruction.typeDispatch!.defaultTarget);
       for (const candidate of instruction.typeDispatch!.cases) addTarget(candidate.target);
@@ -2965,4 +2921,57 @@ function plain(value: JsonValue, path: string): unknown {
     return result;
   }
   return value;
+}
+
+export function byteKey(bytes: Uint8Array): string {
+  let key = "";
+  for (const byte of bytes) key += String.fromCharCode(byte);
+  return key;
+}
+
+export interface PreparedValueSwitch {
+  readonly fallback: number;
+  readonly targets: readonly number[];
+  target(key: bigint | string): number;
+}
+
+function prepareValueSwitch(
+  fallback: number,
+  cases: Map<bigint | string, number>,
+): PreparedValueSwitch {
+  const targets = Object.freeze([...cases.values()]);
+  if (cases.size <= 4) {
+    const entries = [...cases];
+    return Object.freeze({
+      fallback,
+      targets,
+      target: (key: bigint | string) => {
+        for (const [value, target] of entries) if (value === key) return target;
+        return fallback;
+      },
+    });
+  }
+  if (typeof cases.keys().next().value === "bigint") {
+    const keys = [...cases.keys()] as bigint[];
+    keys.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    const base = keys[0]!,
+      width = keys[keys.length - 1]! - base;
+    if (width < 4096n && width < BigInt(cases.size * 2)) {
+      const dense = new Uint32Array(Number(width) + 1).fill(fallback);
+      for (const [key, target] of cases) dense[Number((key as bigint) - base)] = target;
+      return Object.freeze({
+        fallback,
+        targets,
+        target: (key: bigint | string) => {
+          const offset = (key as bigint) - base;
+          return offset >= 0n && offset < BigInt(dense.length) ? dense[Number(offset)]! : fallback;
+        },
+      });
+    }
+  }
+  return Object.freeze({
+    fallback,
+    targets,
+    target: (key: bigint | string) => cases.get(key) ?? fallback,
+  });
 }

@@ -19,10 +19,10 @@ func TestStateVectorsPreserveFailedStartAccountingAndDeterminism(t *testing.T) {
 		Module:    bytecode.Module{Path: "test", Package: "main"},
 		Constants: []bytecode.Constant{{ID: "answer", Type: integer, Value: json.RawMessage(`42`)}},
 		Functions: []bytecode.Function{{ID: "fn.Main", Signature: types.FunctionSignature{Results: []types.TypeRef{integer}}, Code: &bytecode.MicroCode{
-			Types: []types.TypeRef{integer}, Instructions: bytecode.InstructionSection{{Op: bytecode.OpConst, Cost: 1}, {Op: bytecode.OpReturn, Operands: 1, Cost: 1}},
+			Types: []types.TypeRef{integer}, Instructions: bytecode.InstructionSection{{Op: bytecode.OpConvert, Cost: 1}, {Op: bytecode.OpReturn, Operands: 1, Cost: 1}},
 			Blocks:      bytecode.BlockSection{{Count: 1, Fallthrough: 1, Cost: 1}, {First: 1, Count: 1, Fallthrough: bytecode.NoBlock, Cost: 1}},
-			Operands:    bytecode.OperandSection{{Outputs: []uint32{0}}, {Inputs: []bytecode.Operand{{Kind: bytecode.OperandSlot}}, Release: []uint32{0}}},
-			Descriptors: bytecode.DescriptorTables{Const: []bytecode.ConstPayload{{Constant: "answer"}}, Return: []bytecode.ReturnPayload{{ResultCount: 1}}},
+			Operands:    bytecode.OperandSection{{Inputs: []bytecode.Operand{{Kind: bytecode.OperandConstant}}, Outputs: []uint32{0}}, {Inputs: []bytecode.Operand{{Kind: bytecode.OperandSlot}}, Release: []uint32{0}}},
+			Descriptors: bytecode.DescriptorTables{Type: []bytecode.TypePayload{{Type: integer}}, Return: []bytecode.ReturnPayload{{ResultCount: 1}}},
 		}}},
 	}
 	input, err := json.Marshal(artifact)

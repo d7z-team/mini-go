@@ -62,7 +62,7 @@ func TestPackageCopiesPreserveCodeAndAnalysis(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	graph.WireToExecutable[0] = 99
+	graph.Blocks[0].First = 99
 	graph.Blocks[0].End = 99
 	data := pkg.Encoded()
 	decoded, err := DecodePackage(data, DefaultValidationLimits())
@@ -92,7 +92,7 @@ func TestPackageCopiesPreserveCodeAndAnalysis(t *testing.T) {
 			t.Fatal(err)
 		}
 		fresh, err := value.CopyControlFlow("fn.main")
-		if err != nil || fresh.WireToExecutable[0] != 0 || fresh.Blocks[0].End != 1 {
+		if err != nil || fresh.Blocks[0].First != 0 || fresh.Blocks[0].End != 1 {
 			t.Fatalf("analysis ownership: %+v %v", fresh, err)
 		}
 	}

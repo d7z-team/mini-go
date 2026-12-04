@@ -4184,7 +4184,7 @@ mod pool_tests {
                         "code":test_helpers::micro_code(
                             json!([string.clone(),wide.clone()]),
                             &[
-                                ("const",json!({"constant":"child"}),json!({"outputs":[0]})),
+                                ("convert", json!({}), json!({"inputs":[[1,"child"]],"outputs":[0]})),
                                 ("zero",json!({"type":wide.clone()}),json!({"outputs":[1]})),
                                 (
                                     "return",

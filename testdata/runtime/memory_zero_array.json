@@ -88,14 +88,6 @@
               "local": "records"
             }
           ],
-          "const": [
-            {
-              "constant": "length"
-            },
-            {
-              "constant": "length"
-            }
-          ],
           "makeslice": [
             {
               "type": {
@@ -116,16 +108,39 @@
                 "kind": 3,
                 "primitive": 3
               }
+            },
+            {
+              "type": {
+                "kind": 3,
+                "primitive": 3
+              }
+            },
+            {
+              "type": {
+                "kind": 3,
+                "primitive": 3
+              }
             }
           ],
           "return": [
             {
               "result_count": 1
             }
+          ],
+          "jump": [
+            {
+              "target": 2
+            },
+            {
+              "target": 5
+            },
+            {
+              "target": 8
+            }
           ]
         },
-        "instructions": "AQoIAAABBQABAQMAAgEdAAMBBQAEAQMBBQEdAQYBBQAHAQQACAERAAkB",
-        "operands": "AQoAAQAAAAEAAAABAAAAAQEAAAEAAQECAQEAAQACAAECAAABAQAAAQABAQIBAQABAAIAAQIAAAEBAAABAAEAAQEA",
+        "instructions": "AQoGAAABDAABAS0BAgEaAAMBDAEEAS0CBQEaAQYBDAIHAQMACAEOAAkB",
+        "operands": "AQoAAQAAAAAAAQAAAQEAAQEAAAEAAQECAQEAAAABAgABAQABAQAAAQABAQIBAQAAAAECAAABAQAAAQABAAEBAA==",
         "blocks": "AQoAAf////8PAQEB/////w8BAgH/////DwEDAf////8PAQQB/////w8BBQH/////DwEGAf////8PAQcB/////w8BCAH/////DwEJAf////8PAQ=="
       }
     }

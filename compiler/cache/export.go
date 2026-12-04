@@ -22,7 +22,7 @@ import (
 
 const (
 	ExportFormat  = "mini-go-package-export"
-	ExportVersion = 19
+	ExportVersion = 20
 )
 
 type PackageData struct {
@@ -328,7 +328,7 @@ func (p PackageData) Hash() (string, error) {
 		}
 	}
 	data.Constants = constants
-	w := identity.New("mini-go/export/binary/v10")
+	w := identity.New("mini-go/export/binary/v11")
 	EncodeIdentityPackageData(w, data)
 	sum, err := w.Sum()
 	if err != nil {

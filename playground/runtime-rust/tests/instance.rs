@@ -19,7 +19,7 @@ fn entry_admission_counts_background_tasks_after_root_completion() {
     // then completes before the worker reaches its second spawn.
     for _ in 0..256 {
         worker.push(("zero", json!({"type":boolean}), json!({"outputs":[0]})));
-        worker.push(("pop", json!({}), json!({"inputs":[[0,0]],"release":[0]})));
+        worker.push(("jump", json!({}), json!({"release":[0]})));
     }
     worker.extend([
         (
@@ -38,7 +38,7 @@ fn entry_admission_counts_background_tasks_after_root_completion() {
             json!({}),
             json!({"inputs":[[0,2]],"outputs":[3],"release":[2]}),
         ),
-        ("pop", json!({}), json!({"inputs":[[0,3]],"release":[3]})),
+        ("jump", json!({}), json!({"release":[3]})),
     ]);
     let worker = support::micro_code(json!([boolean, callable, channel, integer]), &worker);
     let main = support::micro_code(
@@ -66,7 +66,7 @@ fn entry_admission_counts_background_tasks_after_root_completion() {
                 json!({}),
                 json!({"inputs":[[0,0]],"outputs":[1],"release":[0]}),
             ),
-            ("pop", json!({}), json!({"inputs":[[0,1]],"release":[1]})),
+            ("jump", json!({}), json!({"release":[1]})),
         ],
     );
     let image = support::image(json!({
@@ -111,16 +111,16 @@ fn backing_capacity_overflow_returns_a_resource_error() {
             json!([{"kind":3,"primitive":3},{"kind":5,"node":"slice"}]),
             &[
                 (
-                    "const",
-                    json!({"constant":"length"}),
-                    json!({"outputs":[0]}),
+                    "convert",
+                    json!({}),
+                    json!({"inputs":[[1,"length"]],"outputs":[0]}),
                 ),
                 (
                     "make_slice",
                     json!({"type":{"kind":5,"node":"slice"}}),
                     json!({"inputs":[[0,0]],"outputs":[1],"release":[0]}),
                 ),
-                ("pop", json!({}), json!({"inputs":[[0,1]],"release":[1]})),
+                ("jump", json!({}), json!({"release":[1]})),
             ],
         );
         let image = support::image(json!({
@@ -152,8 +152,16 @@ fn concatenation_and_snapshot_use_their_own_storage_budgets() {
     let code = support::micro_code(
         json!([string, string, string]),
         &[
-            ("const", json!({"constant":"left"}), json!({"outputs":[0]})),
-            ("const", json!({"constant":"right"}), json!({"outputs":[1]})),
+            (
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"left"]],"outputs":[0]}),
+            ),
+            (
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"right"]],"outputs":[1]}),
+            ),
             (
                 "binary",
                 json!({"operator":"+"}),
@@ -212,9 +220,9 @@ fn surviving_tasks_keep_their_scope_budget_across_new_invocations() {
                 json!({"inputs":[[0,0]],"release":[0]}),
             ),
             (
-                "const",
-                json!({"constant":"answer"}),
-                json!({"outputs":[1]}),
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"answer"]],"outputs":[1]}),
             ),
             (
                 "return",
@@ -223,20 +231,14 @@ fn surviving_tasks_keep_their_scope_budget_across_new_invocations() {
             ),
         ],
     );
-    let worker = support::micro_code(
-        json!([]),
-        &[
-            ("label", json!({"label":"loop"}), json!({})),
-            ("jump", json!({"label":"loop"}), json!({})),
-        ],
-    );
+    let worker = support::micro_code(json!([]), &[("jump", json!({"target":0}), json!({}))]);
     let quick = support::micro_code(
         json!([integer]),
         &[
             (
-                "const",
-                json!({"constant":"answer"}),
-                json!({"outputs":[0]}),
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"answer"]],"outputs":[0]}),
             ),
             (
                 "return",
@@ -356,9 +358,9 @@ fn named_string_conversion_preserves_binary_bytes_and_detached_results() {
                 json!({"inputs":[[0,0]],"outputs":[1],"release":[0]}),
             ),
             (
-                "const",
-                json!({"constant":"suffix"}),
-                json!({"outputs":[2]}),
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"suffix"]],"outputs":[2]}),
             ),
             (
                 "binary",
@@ -461,7 +463,7 @@ fn nested_array_layout_fails_within_budget_before_materialization() {
                 json!({"local":"large"}),
                 json!({"outputs":[0]}),
             ),
-            ("pop", json!({}), json!({"inputs":[[0,0]],"release":[0]})),
+            ("jump", json!({}), json!({"release":[0]})),
         ],
     );
     let image = support::image(json!({
@@ -495,9 +497,9 @@ fn unused_array_slots_do_not_materialize_their_layout() {
         json!([{"kind":3,"primitive":3}]),
         &[
             (
-                "const",
-                json!({"constant":"answer"}),
-                json!({"outputs":[0]}),
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"answer"]],"outputs":[0]}),
             ),
             (
                 "return",
@@ -539,9 +541,9 @@ fn unrecovered_guest_panic_faults_the_instance_and_releases_frames() {
         json!([{"kind":3,"primitive":2}]),
         &[
             (
-                "const",
-                json!({"constant":"message"}),
-                json!({"outputs":[0]}),
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"message"]],"outputs":[0]}),
             ),
             ("panic", json!({}), json!({"inputs":[[0,0]],"release":[0]})),
         ],

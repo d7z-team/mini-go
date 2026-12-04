@@ -183,6 +183,11 @@ func expressionChildren(e *hir.Expression) iter.Seq[*hir.Expression] {
 
 func statementExpressions(s *hir.Statement) iter.Seq[*hir.Expression] {
 	return func(yield func(*hir.Expression) bool) {
+		for i := range s.ValueCases {
+			if !yield(&s.ValueCases[i].Value) {
+				return
+			}
+		}
 		for _, e := range [...]*hir.Expression{&s.Expr, &s.Object, &s.Index} {
 			if e.Kind != "" && !yield(e) {
 				return

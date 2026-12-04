@@ -6,10 +6,6 @@ type OpSetPayload struct {
 	Ops []string `json:"ops"`
 }
 
-type ConstPayload struct {
-	Constant string `json:"constant"`
-}
-
 type LocalPayload struct {
 	Local  string `json:"local"`
 	Rebind bool   `json:"rebind,omitempty"`
@@ -44,15 +40,15 @@ type TypePayload struct {
 }
 
 type TypeDispatchPayload struct {
-	Subject      string     `json:"subject"`
-	Default      string     `json:"default"`
-	DefaultLocal string     `json:"default_local,omitempty"`
-	Cases        []TypeCase `json:"cases"`
+	Subject       string     `json:"subject"`
+	DefaultTarget uint32     `json:"default"`
+	DefaultLocal  string     `json:"default_local,omitempty"`
+	Cases         []TypeCase `json:"cases"`
 }
 
 type TypeCase struct {
 	Type     types.TypeRef `json:"type"`
-	Label    string        `json:"label"`
+	Target   uint32        `json:"target"`
 	Binding  string        `json:"binding,omitempty"`
 	Original bool          `json:"original,omitempty"`
 }
@@ -139,13 +135,21 @@ type InitModulePayload struct {
 	ModulePath string `json:"module_path"`
 }
 
-type LabelPayload struct {
-	Label string `json:"label"`
+type JumpPayload struct {
+	Target uint32 `json:"target"`
+	Negate bool   `json:"negate,omitempty"`
 }
 
-type JumpPayload struct {
-	Label  string `json:"label"`
-	Negate bool   `json:"negate,omitempty"`
+// SwitchValuePayload preserves a constant switch and its executable targets.
+type SwitchValuePayload struct {
+	Type    types.TypeRef `json:"type"`
+	Default uint32        `json:"default"`
+	Cases   []ValueCase   `json:"cases"`
+}
+
+type ValueCase struct {
+	Constant string `json:"constant"`
+	Target   uint32 `json:"target"`
 }
 
 type CallPayload struct {

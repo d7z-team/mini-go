@@ -191,14 +191,12 @@ func TestSlotLivenessClearsReferencesWhenBranchSkipsLastUse(t *testing.T) {
 		{Outputs: []uint32{0}},
 		{Inputs: []ir.Operand{{Kind: ir.OperandConstant, Index: 0}}},
 		{Inputs: []ir.Operand{{Kind: ir.OperandSlot, Index: 0}}},
-		{},
 		{Inputs: []ir.Operand{{Kind: ir.OperandConstant, Index: 1}}},
 	}}
 	for pc, instruction := range []ir.Instruction{
 		{Op: ir.OpZero, Payload: ir.TypePayload{Type: text}},
-		{Op: ir.OpJumpIf, Payload: ir.JumpPayload{Label: "join"}},
+		{Op: ir.OpJumpIf, Payload: ir.JumpPayload{Target: 3}},
 		{Op: ir.OpReturn, Payload: ir.ReturnPayload{ResultCount: 1}},
-		{Op: ir.OpLabel, Payload: ir.LabelPayload{Label: "join"}},
 		{Op: ir.OpReturn, Payload: ir.ReturnPayload{ResultCount: 1}},
 	} {
 		index, err := code.Descriptors.Append(instruction.Payload)
@@ -217,7 +215,7 @@ func TestSlotLivenessClearsReferencesWhenBranchSkipsLastUse(t *testing.T) {
 	if err := ir.ValidateMicroCode(&code, constants); err != nil {
 		t.Fatal(err)
 	}
-	if released := code.Operands[4].ReleaseBefore; len(released) != 1 || released[0] != 0 {
+	if released := code.Operands[3].ReleaseBefore; len(released) != 1 || released[0] != 0 {
 		t.Fatalf("branch join retains dead string: %v", released)
 	}
 	if len(code.Operands[2].ReleaseBefore) != 0 {
@@ -227,32 +225,24 @@ func TestSlotLivenessClearsReferencesWhenBranchSkipsLastUse(t *testing.T) {
 
 func TestSlotEntryReleaseTracksReferencesAcrossPredecessors(t *testing.T) {
 	text := types.Builtin(types.PrimitiveString)
-	code := ir.MicroCode{Types: []types.TypeRef{text, text}, Operands: []ir.RegisterFlow{
+	code := ir.MicroCode{Types: []types.TypeRef{text, text, types.Builtin(types.PrimitiveInt)}, Operands: []ir.RegisterFlow{
 		{Outputs: []uint32{0}},
-		{Inputs: []ir.Operand{{Kind: ir.OperandSlot, Index: 0}}},
-		{},
-		{},
+		{Inputs: []ir.Operand{{Kind: ir.OperandSlot, Index: 0}}, Outputs: []uint32{2}},
 		{Outputs: []uint32{1}},
 		{Inputs: []ir.Operand{{Kind: ir.OperandConstant, Index: 0}}},
-		{Inputs: []ir.Operand{{Kind: ir.OperandSlot, Index: 1}}},
-		{},
-		{},
+		{Inputs: []ir.Operand{{Kind: ir.OperandSlot, Index: 1}}, Outputs: []uint32{2}},
 		{},
 		{},
 		{},
 	}}
 	for pc, instruction := range []ir.Instruction{
 		{Op: ir.OpZero, Payload: ir.TypePayload{Type: text}},
-		{Op: ir.OpPop},
-		{Op: ir.OpJump, Payload: ir.JumpPayload{Label: "next"}},
-		{Op: ir.OpLabel, Payload: ir.LabelPayload{Label: "next"}},
+		{Op: ir.OpLen},
 		{Op: ir.OpZero, Payload: ir.TypePayload{Type: text}},
-		{Op: ir.OpJumpIf, Payload: ir.JumpPayload{Label: "skip"}},
-		{Op: ir.OpPop},
-		{Op: ir.OpJump, Payload: ir.JumpPayload{Label: "join"}},
-		{Op: ir.OpLabel, Payload: ir.LabelPayload{Label: "skip"}},
-		{Op: ir.OpJump, Payload: ir.JumpPayload{Label: "join"}},
-		{Op: ir.OpLabel, Payload: ir.LabelPayload{Label: "join"}},
+		{Op: ir.OpJumpIf, Payload: ir.JumpPayload{Target: 6}},
+		{Op: ir.OpLen},
+		{Op: ir.OpJump, Payload: ir.JumpPayload{Target: 7}},
+		{Op: ir.OpJump, Payload: ir.JumpPayload{Target: 7}},
 		{Op: ir.OpReturn, Payload: ir.ReturnPayload{}},
 	} {
 		descriptor, err := code.Descriptors.Append(instruction.Payload)
@@ -267,14 +257,14 @@ func TestSlotEntryReleaseTracksReferencesAcrossPredecessors(t *testing.T) {
 	if err := ir.ValidateMicroCode(&code, []ir.Constant{{ID: "branch", Type: types.Builtin(types.PrimitiveBool), Value: json.RawMessage(`true`)}}); err != nil {
 		t.Fatal(err)
 	}
-	if len(code.Operands[4].ReleaseBefore) != 0 {
-		t.Fatalf("entry repeats predecessor's completed release: %v", code.Operands[4].ReleaseBefore)
+	if len(code.Operands[2].ReleaseBefore) != 0 {
+		t.Fatalf("entry repeats predecessor's completed release: %v", code.Operands[2].ReleaseBefore)
 	}
-	retained := code.Operands[4].Outputs[0]
-	if released := code.Operands[9].ReleaseBefore; len(released) != 1 || released[0] != retained {
+	retained := code.Operands[2].Outputs[0]
+	if released := code.Operands[6].ReleaseBefore; len(released) != 1 || released[0] != retained {
 		t.Fatalf("skipped last-use path retains root %d: %v", retained, released)
 	}
-	if released := code.Operands[11].ReleaseBefore; len(released) != 1 || released[0] != retained {
+	if released := code.Operands[7].ReleaseBefore; len(released) != 1 || released[0] != retained {
 		t.Fatalf("join fails to account for predecessor root %d: %v", retained, released)
 	}
 }
@@ -390,7 +380,7 @@ func TestTemporaryPromotionPreservesStorageBoundaries(t *testing.T) {
 				appendOperation(ir.OpStoreLocal, ir.LocalPayload{Local: "value"}, ir.RegisterFlow{Inputs: []ir.Operand{{Kind: ir.OperandSlot}}})
 			}
 			if test.branch {
-				appendOperation(ir.OpLabel, ir.LabelPayload{Label: "join"}, ir.RegisterFlow{})
+				appendOperation(ir.OpJump, ir.JumpPayload{Target: uint32(len(code.Instructions) + 1)}, ir.RegisterFlow{})
 			}
 			appendOperation(ir.OpLoadLocal, ir.LocalPayload{Local: "value"}, ir.RegisterFlow{Outputs: []uint32{1}})
 			appendOperation(ir.OpReturn, ir.ReturnPayload{ResultCount: 1}, ir.RegisterFlow{Inputs: []ir.Operand{{Kind: ir.OperandSlot, Index: 1}}})
@@ -468,13 +458,13 @@ func TestPrivateAggregateLocalForwardingPreservesEscapeBoundaries(t *testing.T) 
 			}
 			appendOperation(ir.OpStoreLocal, ir.LocalPayload{Local: "value"}, ir.RegisterFlow{Inputs: []ir.Operand{{Kind: ir.OperandSlot}}})
 			if boundary == "other consumer" {
-				appendOperation(ir.OpPop, nil, ir.RegisterFlow{Inputs: []ir.Operand{{Kind: ir.OperandSlot}}})
+				appendOperation(ir.OpLen, nil, ir.RegisterFlow{Inputs: []ir.Operand{{Kind: ir.OperandSlot}}, Outputs: []uint32{2}})
 			}
 			if boundary == "addressed" {
 				appendOperation(ir.OpAddressOf, ir.AddressPayload{Kind: "local", Local: "value"}, ir.RegisterFlow{Outputs: []uint32{3}})
 			}
 			if boundary == "branch" {
-				appendOperation(ir.OpLabel, ir.LabelPayload{Label: "join"}, ir.RegisterFlow{})
+				appendOperation(ir.OpJump, ir.JumpPayload{Target: uint32(len(code.Instructions) + 1)}, ir.RegisterFlow{})
 			}
 			appendOperation(ir.OpLoadLocal, ir.LocalPayload{Local: "value"}, ir.RegisterFlow{Outputs: []uint32{1}})
 			appendOperation(ir.OpReturn, ir.ReturnPayload{ResultCount: 1}, ir.RegisterFlow{Inputs: []ir.Operand{{Kind: ir.OperandSlot, Index: 1}}})

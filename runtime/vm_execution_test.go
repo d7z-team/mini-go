@@ -24,16 +24,13 @@ func TestVMRunsDirectCallWithLocals(t *testing.T) {
 	}, {
 		ID:        "fn.main",
 		Signature: testSignature("function() String"),
-		Code: testMicroCode([]string{"String", "String"}, []ir.Instruction{{
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.input"},
-		}, {
+		Code: testMicroCode([]string{"String", "String"}, []ir.Instruction{{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("String")}}, {
 			Op:      ir.OpCallDirect,
 			Payload: ir.CallPayload{Function: "fn.echo", ArgCount: 1, ResultCount: 1},
 		}, {
 			Op:      ir.OpReturn,
 			Payload: ir.ReturnPayload{ResultCount: 1},
-		}}, [][2][]uint32{{nil, {0}}, {{0}, {1}}, {{1}, nil}}),
+		}}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, {1}}, {{1}, nil}}),
 	}}
 	artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.main"}}
 
@@ -61,25 +58,25 @@ func TestVMTailCallDoesNotConsumeCallDepth(t *testing.T) {
 			Locals: []ir.Local{{ID: "local.n", Type: testType("Int64")}},
 			Code: testMicroCode([]string{"Int64", "Int64", "Bool", "Int64"}, []ir.Instruction{
 				{Op: ir.OpLoadLocal, Payload: ir.LocalPayload{Local: "local.n"}},
-				{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "c.zero"}},
+				{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}},
 				{Op: ir.OpBinary, Payload: ir.OperatorPayload{Operator: "=="}},
-				{Op: ir.OpJumpIf, Payload: ir.JumpPayload{Label: "done"}},
+				{Op: ir.OpJumpIf, Payload: ir.JumpPayload{Target: 8}},
 				{Op: ir.OpLoadLocal, Payload: ir.LocalPayload{Local: "local.n"}},
-				{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "c.one"}},
+				{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}},
 				{Op: ir.OpBinary, Payload: ir.OperatorPayload{Operator: "-"}},
 				{Op: ir.OpTailCallDirect, Payload: ir.CallPayload{Function: "fn.count", ArgCount: 1, ResultCount: 1}},
-				{Op: ir.OpLabel, Payload: ir.LabelPayload{Label: "done"}},
+
 				{Op: ir.OpLoadLocal, Payload: ir.LocalPayload{Local: "local.n"}},
 				{Op: ir.OpReturn, Payload: ir.ReturnPayload{ResultCount: 1}},
-			}, [][2][]uint32{{nil, {0}}, {nil, {1}}, {{0, 1}, {2}}, {{2}, nil}, {nil, {0}}, {nil, {1}}, {{0, 1}, {3}}, {{3}, nil}, {nil, nil}, {nil, {0}}, {{0}, nil}}),
+			}, [][2][]uint32{{nil, {0}}, {[]uint32{testConstantOperand(1)}, {1}}, {{0, 1}, {2}}, {{2}, nil}, {nil, {0}}, {[]uint32{testConstantOperand(2)}, {1}}, {{0, 1}, {3}}, {{3}, nil}, {nil, {0}}, {{0}, nil}}),
 		},
 		{
 			ID: "fn.main", Signature: testSignature("function() Int64"),
 			Code: testMicroCode([]string{"Int64", "Int64"}, []ir.Instruction{
-				{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "c.depth"}},
+				{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}},
 				{Op: ir.OpCallDirect, Payload: ir.CallPayload{Function: "fn.count", ArgCount: 1, ResultCount: 1}},
 				{Op: ir.OpReturn, Payload: ir.ReturnPayload{ResultCount: 1}},
-			}, [][2][]uint32{{nil, {0}}, {{0}, {1}}, {{1}, nil}}),
+			}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, {1}}, {{1}, nil}}),
 		},
 	}
 	artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.main"}}
@@ -104,28 +101,24 @@ func TestVMRunsConditionalJump(t *testing.T) {
 	artifact.Functions = []ir.Function{{
 		ID:        "fn.main",
 		Signature: testSignature("function() Int64"),
-		Code: testMicroCode([]string{"Bool", "Int64"}, []ir.Instruction{{
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.true"},
-		}, {
-			Op:      ir.OpJumpIf,
-			Payload: ir.JumpPayload{Label: "truthy"},
-		}, {
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.zero"},
-		}, {
-			Op:      ir.OpReturn,
-			Payload: ir.ReturnPayload{ResultCount: 1},
-		}, {
-			Op:      ir.OpLabel,
-			Payload: ir.LabelPayload{Label: "truthy"},
-		}, {
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.one"},
-		}, {
-			Op:      ir.OpReturn,
-			Payload: ir.ReturnPayload{ResultCount: 1},
-		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, {1}}, {{1}, nil}, {nil, nil}, {nil, {1}}, {{1}, nil}}),
+		Code: testMicroCode([]string{"Bool", "Int64"}, []ir.Instruction{
+			{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Bool")}},
+			{
+				Op:      ir.OpJumpIf,
+				Payload: ir.JumpPayload{Target: 4},
+			},
+			{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}},
+			{
+				Op:      ir.OpReturn,
+				Payload: ir.ReturnPayload{ResultCount: 1},
+			},
+
+			{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}},
+			{
+				Op:      ir.OpReturn,
+				Payload: ir.ReturnPayload{ResultCount: 1},
+			},
+		}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, nil}, {[]uint32{testConstantOperand(1)}, {1}}, {{1}, nil}, {[]uint32{testConstantOperand(2)}, {1}}, {{1}, nil}}),
 	}}
 	artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.main"}}
 
@@ -149,19 +142,10 @@ func TestVMRunsBinaryAndUnaryOperators(t *testing.T) {
 	artifact.Functions = []ir.Function{{
 		ID:        "fn.main",
 		Signature: testSignature("function() Bool"),
-		Code: testMicroCode([]string{"Int64", "Int64", "Int64", "Bool", "Bool"}, []ir.Instruction{{
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.two"},
-		}, {
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.three"},
-		}, {
+		Code: testMicroCode([]string{"Int64", "Int64", "Int64", "Bool", "Bool"}, []ir.Instruction{{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}}, {Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}}, {
 			Op:      ir.OpBinary,
 			Payload: ir.OperatorPayload{Operator: "+"},
-		}, {
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.three"},
-		}, {
+		}, {Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}}, {
 			Op:      ir.OpBinary,
 			Payload: ir.OperatorPayload{Operator: ">"},
 		}, {
@@ -173,7 +157,7 @@ func TestVMRunsBinaryAndUnaryOperators(t *testing.T) {
 		}, {
 			Op:      ir.OpReturn,
 			Payload: ir.ReturnPayload{ResultCount: 1},
-		}}, [][2][]uint32{{nil, {0}}, {nil, {1}}, {{0, 1}, {2}}, {nil, {0}}, {{2, 0}, {3}}, {{3}, {4}}, {{4}, {3}}, {{3}, nil}}),
+		}}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {[]uint32{testConstantOperand(1)}, {1}}, {{0, 1}, {2}}, {[]uint32{testConstantOperand(1)}, {0}}, {{2, 0}, {3}}, {{3}, {4}}, {{4}, {3}}, {{3}, nil}}),
 	}}
 	artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.main"}}
 
@@ -195,10 +179,7 @@ func TestVMStoresAndLoadsGlobal(t *testing.T) {
 	artifact.Functions = []ir.Function{{
 		ID:        "fn.main",
 		Signature: testSignature("function() Int64"),
-		Code: testMicroCode([]string{"Int64"}, []ir.Instruction{{
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.value"},
-		}, {
+		Code: testMicroCode([]string{"Int64"}, []ir.Instruction{{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}}, {
 			Op:      ir.OpStoreGlobal,
 			Payload: ir.GlobalPayload{Global: "global.value"},
 		}, {
@@ -207,7 +188,7 @@ func TestVMStoresAndLoadsGlobal(t *testing.T) {
 		}, {
 			Op:      ir.OpReturn,
 			Payload: ir.ReturnPayload{ResultCount: 1},
-		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, {0}}, {{0}, nil}}),
+		}}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, nil}, {nil, {0}}, {{0}, nil}}),
 	}}
 	artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.main"}}
 
@@ -235,16 +216,13 @@ func TestVMRunModuleExportRunsRootInitOnce(t *testing.T) {
 		Code: testMicroCode([]string{"Int64", "Int64", "Int64"}, []ir.Instruction{{
 			Op:      ir.OpLoadGlobal,
 			Payload: ir.GlobalPayload{Global: "global.count"},
-		}, {
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.one"},
-		}, {
+		}, {Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}}, {
 			Op:      ir.OpBinary,
 			Payload: ir.OperatorPayload{Operator: "+"},
 		}, {
 			Op:      ir.OpStoreGlobal,
 			Payload: ir.GlobalPayload{Global: "global.count"},
-		}}, [][2][]uint32{{nil, {0}}, {nil, {1}}, {{0, 1}, {2}}, {{2}, nil}}),
+		}}, [][2][]uint32{{nil, {0}}, {[]uint32{testConstantOperand(0)}, {1}}, {{0, 1}, {2}}, {{2}, nil}}),
 	}, {
 		ID:        "fn.main",
 		Signature: testSignature("function() Int64"),

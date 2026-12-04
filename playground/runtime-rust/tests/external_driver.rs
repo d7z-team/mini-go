@@ -63,16 +63,16 @@ fn initialization_fixture() -> Vec<u8> {
         "constants":[{"id":"route","type":{"kind":3,"primitive":2},"value":"external.test"},{"id":"answer","type":{"kind":3,"primitive":3},"value":42}],
         "functions":[
             {"id":"fn.Main","signature":{"results":[integer]},"code":micro_code(json!([integer]),&[
-                ("const",json!({"constant":"answer"}),json!({"outputs":[0]})),
+                ("convert", json!({}), json!({"inputs":[[1,"answer"]],"outputs":[0]})),
                 ("return",json!({"result_count":1}),json!({"inputs":[[0,0]],"release":[0]})),
             ])},
             {"id":"fn.init","code":micro_code(json!([string,bytes,bytes,string,integer]),&[
-                ("const",json!({"constant":"route"}),json!({"outputs":[0]})),
+                ("convert", json!({}), json!({"inputs":[[1,"route"]],"outputs":[0]})),
                 ("zero",json!({"type":bytes}),json!({"outputs":[1]})),
                 ("call_import",json!({"name":"host.call_bytes_v1","signature":"function(String, Slice<Uint8>) tuple(Slice<Uint8>, String, Int)"}),json!({"inputs":[[0,0],[0,1]],"outputs":[2,3,4],"release":[0,1]})),
-                ("pop",json!({}),json!({"inputs":[[0,4]],"release":[4]})),
-                ("pop",json!({}),json!({"inputs":[[0,3]],"release":[3]})),
-                ("pop",json!({}),json!({"inputs":[[0,2]],"release":[2]})),
+                ("jump",json!({}),json!({"release":[4]})),
+                ("jump",json!({}),json!({"release":[3]})),
+                ("jump",json!({}),json!({"release":[2]})),
                 ("return",json!({}),json!({})),
             ])},
         ]
@@ -136,8 +136,8 @@ fn external_driver_initializes_asynchronously_and_retains_cleanup_until_complete
 fn external_driver_cancels_running_work() {
     let bytes = support::image(json!({
         "functions":[{"id":"fn.Main","code":micro_code(json!([]), &[
-            ("label",json!({"label":"loop"}),json!({})),
-            ("jump",json!({"label":"loop"}),json!({})),
+
+            ("jump",json!({"target":0}),json!({})),
         ])}]
     }));
     let program = Arc::new(Program::load(&bytes, LoadOptions::default()).unwrap());

@@ -11,8 +11,8 @@ fn saturated_totals_preserve_poll_fairness_and_sampling() {
             {"id":"fn.Main", "code":micro_code(json!([{"kind":10,"node":"function"}]), &[
                 ("make_closure",json!({"function":"child"}),json!({"outputs":[0]})),
                 ("spawn",json!({"arg_count":0}),json!({"inputs":[[0,0]],"release":[0]})),
-                ("label",json!({"label":"loop"}),json!({})),
-                ("jump",json!({"label":"loop"}),json!({}))])},
+
+                ("jump",json!({"target":2}),json!({}))])},
             {"id":"child", "code":micro_code(json!([]), &[("return",json!({}),json!({}))])}
         ]);
     });
@@ -106,8 +106,8 @@ fn internal_bytes_accept_unsigned_indices_and_sizes_without_host_boundary_charge
             "code": micro_code(
                 json!([bytes.clone(), unsigned.clone(), byte.clone(), integer.clone(), integer.clone()]),
                 &[
-                    ("const", json!({"constant": "data"}), json!({"outputs": [0]})),
-                    ("const", json!({"constant": "index"}), json!({"outputs": [1]})),
+                    ("convert", json!({}), json!({"inputs":[[1,"data"]],"outputs":[0]})),
+                    ("convert", json!({}), json!({"inputs":[[1,"index"]],"outputs":[1]})),
                     ("load_index", json!({}), json!({
                         "inputs": [[0, 0], [0, 1]],
                         "outputs": [2],
@@ -118,7 +118,7 @@ fn internal_bytes_accept_unsigned_indices_and_sizes_without_host_boundary_charge
                         "outputs": [3],
                         "release": [2]
                     })),
-                    ("const", json!({"constant": "length"}), json!({"outputs": [1]})),
+                    ("convert", json!({}), json!({"inputs":[[1,"length"]],"outputs":[1]})),
                     ("make_slice", json!({"type": bytes.clone()}), json!({
                         "inputs": [[0, 1]],
                         "outputs": [0],

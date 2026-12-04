@@ -14,18 +14,18 @@ fn tasks_share_initialization_and_resume_without_recharging_the_call() {
     for _ in 0..128 {
         initialization.extend([
             (
-                "const",
-                json!({"constant":"answer"}),
-                json!({"outputs":[0]}),
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"answer"]],"outputs":[0]}),
             ),
-            ("pop", json!({}), json!({"inputs":[[0,0]],"release":[0]})),
+            ("jump", json!({}), json!({"release":[0]})),
         ]);
     }
     initialization.extend([
         (
-            "const",
-            json!({"constant":"answer"}),
-            json!({"outputs":[0]}),
+            "convert",
+            json!({}),
+            json!({"inputs":[[1,"answer"]],"outputs":[0]}),
         ),
         (
             "store_global",

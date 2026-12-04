@@ -42,13 +42,11 @@ func BenchmarkVMSchedulerRotation(b *testing.B) {
 	}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, {1}}, {{1}, nil}})
 	insertTestDelay(main, len(main.Instructions), workPairs)
 	appendTestMicroCode(main, []ir.Instruction{
-		{Op: ir.OpLabel, Payload: ir.LabelPayload{Label: "wait"}},
 		{Op: ir.OpLoadGlobal, Payload: ir.GlobalPayload{Global: "global.done"}},
-		{Op: ir.OpJumpIf, Payload: ir.JumpPayload{Label: "done"}},
-		{Op: ir.OpJump, Payload: ir.JumpPayload{Label: "wait"}},
-		{Op: ir.OpLabel, Payload: ir.LabelPayload{Label: "done"}},
+		{Op: ir.OpJumpIf, Payload: ir.JumpPayload{Target: uint32(len(main.Instructions) + 3)}},
+		{Op: ir.OpJump, Payload: ir.JumpPayload{Target: uint32(len(main.Instructions))}},
 		{Op: ir.OpReturn, Payload: ir.ReturnPayload{}},
-	}, [][2][]uint32{{nil, nil}, {nil, {0}}, {{0}, nil}, {nil, nil}, {nil, nil}, {nil, nil}})
+	}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, nil}, {nil, nil}})
 	artifact.Functions = []ir.Function{
 		{ID: "fn.main", Signature: testSignature("function() Void"), Code: main},
 		{ID: "fn.child", Signature: testSignature("function() Void"), Code: child},

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"time"
+	"unicode/utf8"
 
 	"github.com/d7z-team/mini-go/compiler/types"
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
@@ -17,6 +18,9 @@ func (vm *vm) executeInstruction(task *executionTask, frame *frame, inst *prepar
 }
 
 func (vm *vm) executeInstructionBody(task *executionTask, frame *frame, inst *preparedInstruction) error {
+	if inst.op == preparedCallIntrinsic && inst.primitive != nil && inst.primitive.Compute != 0 && inst.implementation == nil {
+		return fmt.Errorf("VM operation %s is unavailable", inst.primitive.Compute)
+	}
 	if inst.preparedInstructionAux != nil && (inst.reflectRead || inst.reflectWrite) {
 		operand := inst.operands.Inputs[0]
 		var reflected vmValue
@@ -84,13 +88,40 @@ func (vm *vm) executeInstructionBody(task *executionTask, frame *frame, inst *pr
 			return err
 		}
 		switch inst.op {
-		case preparedLoadIndex, preparedStringRuneAt, preparedStringNextRuneIndex, preparedLen, preparedCap, preparedLoadField, preparedGetPath:
+		case preparedLoadIndex, preparedStringDecodeRune, preparedLen, preparedCap, preparedLoadField, preparedGetPath:
 			if handled, err := frame.executePosition(inst, nil); handled {
 				return err
 			}
 		}
 	}
 	switch inst.op {
+	case preparedSwitchValue:
+		value, err := frame.pop()
+		if err != nil {
+			return err
+		}
+		frame.pc = inst.valueSwitch.target(value)
+		return nil
+	case preparedStringDecodeRune:
+		text, index, err := frame.pop2()
+		if err != nil {
+			return err
+		}
+		data, ok := text.payload().(string)
+		if !ok {
+			return errors.New("rune operation requires a string")
+		}
+		i, err := asInt64(index)
+		if err != nil {
+			return err
+		}
+		if i < 0 || i >= int64(len(data)) {
+			return newGuestPanic(fmt.Errorf("string index out of range: %d", i))
+		}
+		r, width := utf8.DecodeRuneInString(data[int(i):])
+		frame.push(newSignedVMValue(predeclaredRuntimeTypes["Int32"], int64(r)))
+		frame.push(newSignedVMValue(predeclaredRuntimeTypes["Int"], i+int64(width)))
+		return nil
 	case preparedTypeDispatch:
 		dispatch := inst.dispatch
 		if !frame.typeDispatchActive {
@@ -151,12 +182,6 @@ func (vm *vm) executeInstructionBody(task *executionTask, frame *frame, inst *pr
 		return fmt.Errorf("control opcode %q reached non-scheduler instruction path", inst.opcodeText())
 	case preparedHasOps:
 		frame.push(newBoolValue(frame.revision.availableOps[inst.queryID]))
-	case preparedConst:
-		value, err := frame.module.constantValueAt(inst.constantIndex)
-		if err != nil {
-			return err
-		}
-		frame.push(value)
 	case preparedZero:
 		payload := inst.typeOperand
 		typ := inst.runtimeType
@@ -170,9 +195,6 @@ func (vm *vm) executeInstructionBody(task *executionTask, frame *frame, inst *pr
 		} else {
 			frame.push(frame.module.zeroValue(typ))
 		}
-	case preparedPop:
-		_, err := frame.pop()
-		return err
 	case preparedUnary:
 		value, err := frame.pop()
 		if err != nil {
@@ -385,26 +407,6 @@ func (vm *vm) executeInstructionBody(task *executionTask, frame *frame, inst *pr
 		}
 		frame.push(out)
 		frame.push(ok)
-	case preparedStringRuneAt:
-		text, index, err := frame.pop2()
-		if err != nil {
-			return err
-		}
-		out, err := stringRuneAtValue(text, index)
-		if err != nil {
-			return err
-		}
-		frame.push(out)
-	case preparedStringNextRuneIndex:
-		text, index, err := frame.pop2()
-		if err != nil {
-			return err
-		}
-		out, err := stringNextIndexValue(text, index)
-		if err != nil {
-			return err
-		}
-		frame.push(out)
 	case preparedSlice:
 		values, err := frame.popN(4)
 		if err != nil {
@@ -454,16 +456,6 @@ func (vm *vm) executeInstructionBody(task *executionTask, frame *frame, inst *pr
 		if inst.localIndex >= 0 && inst.localIndex < len(frame.mapIteratorSlots) {
 			frame.mapIteratorSlots[inst.localIndex] = nil
 		}
-	case preparedMapKeys:
-		value, err := frame.pop()
-		if err != nil {
-			return err
-		}
-		out, err := mapKeysValue(frame.module, value)
-		if err != nil {
-			return err
-		}
-		frame.push(out)
 	case preparedAppend:
 		payload := inst.count
 		values, err := frame.popN(payload.Count + 1)
@@ -584,47 +576,6 @@ func (vm *vm) executeInstructionBody(task *executionTask, frame *frame, inst *pr
 		if err := storePointer(pointer, value); err != nil {
 			return err
 		}
-	case preparedWaitableTryRecv:
-		value, err := frame.pop()
-		if err != nil {
-			return err
-		}
-		out, ok, err := waitableTryRecvValues(frame.module, value, frame.allocationBatch)
-		if err != nil {
-			return err
-		}
-		frame.push(out)
-		frame.push(ok)
-	case preparedWaitableCanRecv:
-		value, err := frame.pop()
-		if err != nil {
-			return err
-		}
-		ready, err := waitableReadyRecvValue(frame.module, value)
-		if err != nil {
-			return err
-		}
-		frame.push(ready)
-	case preparedWaitableTrySend:
-		waitable, value, err := frame.pop2()
-		if err != nil {
-			return err
-		}
-		ok, err := waitableTrySendValue(frame.module, waitable, value, frame.allocationBatch)
-		if err != nil {
-			return err
-		}
-		frame.push(newVMValue("Bool", ok))
-	case preparedWaitableCanSend:
-		value, err := frame.pop()
-		if err != nil {
-			return err
-		}
-		ready, err := waitableReadySendValue(frame.module, value)
-		if err != nil {
-			return err
-		}
-		frame.push(ready)
 	case preparedWaitableClose:
 		value, err := frame.pop()
 		if err != nil {

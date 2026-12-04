@@ -145,6 +145,10 @@ func cloneStatements(statements []hir.Statement) []hir.Statement {
 		out[index].Inline = slices.Clone(statements[index].Inline)
 		out[index].SourcePoints = slices.Clone(statements[index].SourcePoints)
 		out[index].TypeCases = slices.Clone(statements[index].TypeCases)
+		out[index].ValueCases = slices.Clone(statements[index].ValueCases)
+		for i := range out[index].ValueCases {
+			out[index].ValueCases[i].Value = cloneExpression(out[index].ValueCases[i].Value)
+		}
 		out[index].SelectCases = slices.Clone(statements[index].SelectCases)
 		out[index].Targets = slices.Clone(statements[index].Targets)
 		out[index].Expr = cloneExpression(statements[index].Expr)
@@ -345,7 +349,7 @@ func coalesceLabels(body []hir.Statement) ([]hir.Statement, bool) {
 		return out, changed
 	}
 	for index := range out {
-		if out[index].Kind != hir.StmtJump && out[index].Kind != hir.StmtJumpIf && out[index].Kind != hir.StmtTypeDispatch {
+		if out[index].Kind != hir.StmtJump && out[index].Kind != hir.StmtJumpIf && out[index].Kind != hir.StmtTypeDispatch && out[index].Kind != hir.StmtSwitchValue {
 			continue
 		}
 		for {
@@ -362,6 +366,15 @@ func coalesceLabels(body []hir.Statement) ([]hir.Statement, bool) {
 					break
 				}
 				out[index].TypeCases[i].Label = target
+			}
+		}
+		for i := range out[index].ValueCases {
+			for {
+				target, exists := aliases[out[index].ValueCases[i].Label]
+				if !exists {
+					break
+				}
+				out[index].ValueCases[i].Label = target
 			}
 		}
 	}
@@ -425,16 +438,18 @@ func retainReachable(body []hir.Statement) ([]hir.Statement, bool, error) {
 		reachable[index] = true
 		statement := body[index]
 		switch statement.Kind {
-		case hir.StmtTypeDispatch:
-			target, exists := labels[statement.Label]
-			if !exists {
-				return nil, false, fmt.Errorf("type dispatch references unknown label %q", statement.Label)
+		case hir.StmtSwitchValue, hir.StmtTypeDispatch:
+			branches := []string{statement.Label}
+			for _, c := range statement.TypeCases {
+				branches = append(branches, c.Label)
 			}
-			queue = append(queue, target)
-			for _, match := range statement.TypeCases {
-				target, exists := labels[match.Label]
+			for _, c := range statement.ValueCases {
+				branches = append(branches, c.Label)
+			}
+			for _, label := range branches {
+				target, exists := labels[label]
 				if !exists {
-					return nil, false, fmt.Errorf("type dispatch references unknown label %q", match.Label)
+					return nil, false, fmt.Errorf("dispatch references unknown label %q", label)
 				}
 				queue = append(queue, target)
 			}
@@ -483,10 +498,13 @@ func removeRedundantJumps(body []hir.Statement) ([]hir.Statement, bool) {
 func removeUnreferencedLabels(body []hir.Statement) ([]hir.Statement, bool) {
 	referenced := make(map[string]struct{})
 	for _, statement := range body {
-		if statement.Kind == hir.StmtJump || statement.Kind == hir.StmtJumpIf || statement.Kind == hir.StmtTypeDispatch {
+		if statement.Kind == hir.StmtJump || statement.Kind == hir.StmtJumpIf || statement.Kind == hir.StmtTypeDispatch || statement.Kind == hir.StmtSwitchValue {
 			referenced[statement.Label] = struct{}{}
 		}
 		for _, match := range statement.TypeCases {
+			referenced[match.Label] = struct{}{}
+		}
+		for _, match := range statement.ValueCases {
 			referenced[match.Label] = struct{}{}
 		}
 	}

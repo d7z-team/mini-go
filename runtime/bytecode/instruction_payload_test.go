@@ -14,8 +14,8 @@ func TestInstructionDescriptorsRoundTripAndCloneWithoutSharingTables(t *testing.
 		{Op: OpMakeClosure, Payload: ClosurePayload{Function: "f", Captures: []AddressPayload{{Kind: "local", Local: "x", Path: []AddressPathSegment{{Kind: "field", Field: "Value"}}}}}},
 		{Op: OpMakeStruct, Payload: MakeStructPayload{Fields: []string{"Value"}}},
 		{Op: OpSelect, Payload: SelectPayload{Index: "i", Cases: []SelectCase{{Channel: "ch", Send: "x"}}}},
-		{Op: OpTypeDispatch, Payload: TypeDispatchPayload{Subject: "x", Default: "done", Cases: []TypeCase{{Label: "nil", Original: true}}}},
-		{Op: OpTypeDispatch, Payload: TypeDispatchPayload{Subject: "x", Default: "done", Cases: []TypeCase{}}},
+		{Op: OpTypeDispatch, Payload: TypeDispatchPayload{Subject: "x", DefaultTarget: 2, Cases: []TypeCase{{Target: 1, Original: true}}}},
+		{Op: OpTypeDispatch, Payload: TypeDispatchPayload{Subject: "x", DefaultTarget: 2, Cases: []TypeCase{}}},
 		{Op: OpDeferPush, Payload: DeferPayload{}},
 	}, make([][2][]uint32, 7))}}
 	before, err := CanonicalJSON(&artifact)
@@ -42,7 +42,7 @@ func TestInstructionDescriptorsRoundTripAndCloneWithoutSharingTables(t *testing.
 	ins[1].Payload.(ClosurePayload).Captures[0].Path[0].Field = "Changed"
 	ins[2].Payload.(MakeStructPayload).Fields[0] = "Changed"
 	ins[3].Payload.(SelectPayload).Cases[0].Send = "Changed"
-	ins[4].Payload.(TypeDispatchPayload).Cases[0].Label = "Changed"
+	ins[4].Payload.(TypeDispatchPayload).Cases[0].Target = 99
 	after, err := CanonicalJSON(&artifact)
 	if err != nil || !bytes.Equal(before, after) {
 		t.Fatalf("clone shared a descriptor table: %v", err)
@@ -55,7 +55,7 @@ func TestInstructionDecodeRejectsMalformedPayloadWithoutReplacingDestination(t *
 		`{"op":"return","payload":{"result_count":0} {}}`,
 		`{"op":"return","payload":{"result_count":0,}}`,
 		`{"op":"return","payload":{"result_count":0}`,
-		`{"op":"pop","payload":{"unexpected":true}}`,
+		`{"op":"panic","payload":{"unexpected":true}}`,
 	} {
 		before := Instruction{Op: OpReturn, Payload: ReturnPayload{ResultCount: 1}}
 		instruction := before

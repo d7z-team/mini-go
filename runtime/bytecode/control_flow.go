@@ -6,63 +6,77 @@ import (
 	"sort"
 )
 
-// ControlFlow is the decoded graph used by allocation, validation and loading.
-// Ranges and successors use wire PCs. Executable maps omit labels.
+// ControlFlow is the decoded graph shared by allocation, validation and loading.
+// Every range and branch target uses the same executable instruction index.
 type ControlFlow struct {
-	Labels           map[string]int
-	WireToExecutable []int
-	Blocks           []ControlBlock
+	Blocks []ControlBlock
 }
 
-// ControlBlock is a half-open wire instruction range with successor block indexes.
 type ControlBlock struct {
 	First, End int
 	Successors []int
 }
 
-// AnalyzeControlFlow decodes the control graph and validates branch labels.
 func AnalyzeControlFlow(code *MicroCode) (*ControlFlow, error) {
 	if code == nil {
 		return nil, errors.New("missing microcode")
 	}
-	operations := code.Instructions
-	graph := &ControlFlow{Labels: make(map[string]int), WireToExecutable: make([]int, len(operations)+1)}
+	count := len(code.Instructions)
 	leaders := map[int]bool{0: true}
-	executable := 0
-	for pc, inst := range operations {
-		graph.WireToExecutable[pc] = executable
-		if inst.Op == OpLabel {
-			payload, err := code.Descriptors.Payload(inst.Op, inst.Descriptor)
+	targets := make(map[int][]uint32)
+	terminal := make(map[int]bool)
+	for pc, instruction := range code.Instructions {
+		switch instruction.Op {
+		case OpJump, OpJumpIf, OpTypeDispatch, OpSwitchValue:
+			payload, err := code.Descriptors.Payload(instruction.Op, instruction.Descriptor)
 			if err != nil {
 				return nil, err
 			}
-			name := payload.(LabelPayload).Label
-			if _, found := graph.Labels[name]; found {
-				return nil, fmt.Errorf("duplicate label %q", name)
+			switch p := payload.(type) {
+			case JumpPayload:
+				targets[pc] = []uint32{p.Target}
+				terminal[pc] = instruction.Op == OpJump
+			case TypeDispatchPayload:
+				targets[pc] = append(targets[pc], p.DefaultTarget)
+				for _, c := range p.Cases {
+					targets[pc] = append(targets[pc], c.Target)
+				}
+				terminal[pc] = true
+			case SwitchValuePayload:
+				targets[pc] = append(targets[pc], p.Default)
+				for _, c := range p.Cases {
+					targets[pc] = append(targets[pc], c.Target)
+				}
+				terminal[pc] = true
 			}
-			graph.Labels[name] = pc
-			leaders[pc] = true
-		} else {
-			executable++
+		case OpReturn, OpPanic, OpTailCallDirect:
+			terminal[pc] = true
+		default:
+			continue
 		}
-		switch inst.Op {
-		case OpJump, OpJumpIf, OpTypeDispatch, OpReturn, OpPanic, OpTailCallDirect:
-			if pc+1 < len(operations) {
-				leaders[pc+1] = true
+		if pc+1 < count {
+			leaders[pc+1] = true
+		}
+		for _, target := range targets[pc] {
+			if uint64(target) > uint64(count) {
+				return nil, fmt.Errorf("instruction %d: branch target %d outside function", pc, target)
+			}
+			if int(target) < count {
+				leaders[int(target)] = true
 			}
 		}
 	}
-	graph.WireToExecutable[len(operations)] = executable
 	starts := make([]int, 0, len(leaders))
 	for pc := range leaders {
-		if pc < len(operations) {
+		if pc < count {
 			starts = append(starts, pc)
 		}
 	}
 	sort.Ints(starts)
-	owners := make([]int, len(operations))
+	graph := &ControlFlow{}
+	owners := make([]int, count)
 	for i, first := range starts {
-		end := len(operations)
+		end := count
 		if i+1 < len(starts) {
 			end = starts[i+1]
 		}
@@ -73,68 +87,31 @@ func AnalyzeControlFlow(code *MicroCode) (*ControlFlow, error) {
 	}
 	for i := range graph.Blocks {
 		block := &graph.Blocks[i]
-		inst := operations[block.End-1]
-		fallsThrough := true
-		var targets []string
-		switch inst.Op {
-		case OpJump, OpJumpIf:
-			payload, err := code.Descriptors.Payload(inst.Op, inst.Descriptor)
-			if err != nil {
-				return nil, err
-			}
-			targets = []string{payload.(JumpPayload).Label}
-			fallsThrough = inst.Op == OpJumpIf
-		case OpTypeDispatch:
-			payload, err := code.Descriptors.Payload(inst.Op, inst.Descriptor)
-			if err != nil {
-				return nil, err
-			}
-			p := payload.(TypeDispatchPayload)
-			targets = append(targets, p.Default)
-			for _, c := range p.Cases {
-				targets = append(targets, c.Label)
-			}
-			fallsThrough = false
-		case OpReturn, OpPanic, OpTailCallDirect:
-			fallsThrough = false
-		}
-		if fallsThrough && i+1 < len(graph.Blocks) {
+		last := block.End - 1
+		if !terminal[last] && i+1 < len(graph.Blocks) {
 			block.Successors = append(block.Successors, i+1)
 		}
-		for _, name := range targets {
-			pc, found := graph.Labels[name]
-			if !found {
-				return nil, fmt.Errorf("branch target %q not found", name)
+		for _, target := range targets[last] {
+			if int(target) < count {
+				block.Successors = append(block.Successors, owners[target])
 			}
-			block.Successors = append(block.Successors, owners[pc])
 		}
 	}
 	return graph, nil
 }
 
-// ExecutableBlocks projects the graph after register allocation without decoding
-// descriptors again. Costs are read from the final instruction stream.
 func (graph *ControlFlow) ExecutableBlocks(code *MicroCode) []BasicBlock {
-	var out []BasicBlock
+	out := make([]BasicBlock, len(graph.Blocks))
 	for i, block := range graph.Blocks {
-		first, end := graph.WireToExecutable[block.First], graph.WireToExecutable[block.End]
-		if first == end {
-			continue
-		}
-		p := BasicBlock{First: uint32(first), Count: uint32(end - first), Fallthrough: NoBlock}
+		p := BasicBlock{First: uint32(block.First), Count: uint32(block.End - block.First), Fallthrough: NoBlock}
 		for pc := block.First; pc < block.End; pc++ {
-			if code.Instructions[pc].Op != OpLabel {
-				p.Cost += code.Instructions[pc].LogicalCost()
-			}
+			p.Cost += code.Instructions[pc].LogicalCost()
 		}
 		last := code.Instructions[block.End-1].Op
-		if i+1 < len(graph.Blocks) && last != OpJump && last != OpReturn && last != OpPanic && last != OpTailCallDirect && last != OpTypeDispatch {
-			p.Fallthrough = uint32(len(out) + 1)
+		if i+1 < len(graph.Blocks) && last != OpJump && last != OpReturn && last != OpPanic && last != OpTailCallDirect && last != OpTypeDispatch && last != OpSwitchValue {
+			p.Fallthrough = uint32(i + 1)
 		}
-		out = append(out, p)
-	}
-	if len(out) > 0 && out[len(out)-1].Fallthrough >= uint32(len(out)) {
-		out[len(out)-1].Fallthrough = NoBlock
+		out[i] = p
 	}
 	return out
 }

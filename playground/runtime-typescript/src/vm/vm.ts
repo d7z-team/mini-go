@@ -34,6 +34,7 @@ import {
 } from "./operators";
 import {
   Program,
+  byteKey,
   isNilAssignable,
   type LoadOptions,
   type PreparedAddressPlan,
@@ -139,8 +140,7 @@ function isFreshScalarProducer(opcode: number): boolean {
     opcode === Opcode.zero ||
     opcode === Opcode.unary ||
     opcode === Opcode.binary ||
-    opcode === Opcode.string_rune_at ||
-    opcode === Opcode.string_next_rune_index ||
+    opcode === Opcode.string_decode_rune ||
     opcode === Opcode.len ||
     opcode === Opcode.cap ||
     opcode === Opcode.copy
@@ -2197,19 +2197,6 @@ export class VirtualMachine {
     const input0 = instruction.scalarInput0 ?? instruction.input0!;
     const input1 = instruction.scalarInput1 ?? instruction.input1!;
     switch (instruction.opcode) {
-      case Opcode.const: {
-        const index = instruction.constant!;
-        if (isIntegerPrimitive(primitive)) {
-          const bits = frame.fn.module.constantIntegerBits;
-          this.writeIntegerOutput(frame, output, bits[index * 2]!, bits[index * 2 + 1]!);
-        } else
-          this.writeScalarOutput(
-            frame,
-            output,
-            frame.fn.module.constants[index]!.value as ScalarValue,
-          );
-        return;
-      }
       case Opcode.zero:
         if (isIntegerPrimitive(primitive)) this.writeIntegerOutput(frame, output, 0, 0);
         else
@@ -2380,14 +2367,7 @@ export class VirtualMachine {
     let real = 0,
       imag = 0;
     let scalar: number | boolean | undefined;
-    if (instruction.opcode === Opcode.const) {
-      const value = frame.fn.module.constants[instruction.constant!]!.value as {
-        real: number;
-        imag: number;
-      };
-      real = value.real;
-      imag = value.imag;
-    } else if (instruction.opcode !== Opcode.zero) {
+    if (instruction.opcode !== Opcode.zero) {
       read(instruction.input0!, access.left, 0);
       real = scratch[0]!;
       imag = scratch[1]!;
@@ -2452,6 +2432,11 @@ export class VirtualMachine {
   }
 
   private execute(task: Task, frame: Frame, instruction: PreparedInstruction): void {
+    if (
+      (instruction.opcode === Opcode.find_byte || instruction.opcode === Opcode.sha256_compress) &&
+      !instruction.compute
+    )
+      fail("VM operation is unavailable", instruction.name, "unavailable_operation");
     if (instruction.complexAccess && this.executeComplex(frame, instruction)) return;
     if (instruction.stringAccess !== undefined) {
       const [kind, slot] = instruction.input0!;
@@ -2474,20 +2459,20 @@ export class VirtualMachine {
           instruction.stringAccess === Opcode.load_index ? 1 : 4,
         );
         if (count !== undefined) {
-          if (count === 0 && instruction.stringAccess !== Opcode.string_next_rune_index)
-            fail("string index out of range", "string", "panic");
+          if (count === 0) fail("string index out of range", "string", "panic");
           let result = frame.byteScratch[0]!;
-          if (count === 0) result = index;
-          else if (instruction.stringAccess !== Opcode.load_index) {
-            const [rune, width] = decodeRune(frame.byteScratch, 0);
-            result = instruction.stringAccess === Opcode.string_rune_at ? rune : index + width;
+          if (instruction.stringAccess === Opcode.string_decode_rune) {
+            const [rune, width] = decodeRune(frame.byteScratch.subarray(0, count), 0);
+            result = rune;
+            const next = index + width;
+            this.writeIntegerOutput(
+              frame,
+              instruction.output1!,
+              next >>> 0,
+              Math.floor(next / 0x100000000),
+            );
           }
-          this.writeIntegerOutput(
-            frame,
-            instruction.output0!,
-            result >>> 0,
-            Math.floor(result / 0x100000000),
-          );
+          this.writeIntegerOutput(frame, instruction.output0!, result >>> 0, 0);
           return;
         }
       }
@@ -2522,7 +2507,6 @@ export class VirtualMachine {
     }
     if (instruction.scalarPrimitive !== undefined) {
       switch (instruction.opcode) {
-        case Opcode.const:
         case Opcode.zero:
         case Opcode.unary:
         case Opcode.binary:
@@ -2555,13 +2539,8 @@ export class VirtualMachine {
       case Opcode.select:
         this.select(task, frame, instruction);
         return;
-      case Opcode.const:
-        this.outputOne(frame, instruction, frame.fn.module.constants[instruction.constant!]!);
-        return;
       case Opcode.zero:
         this.outputOne(frame, instruction, zero(this.outputType(frame, instruction.output0!)));
-        return;
-      case Opcode.pop:
         return;
       case Opcode.unary:
         this.outputOne(frame, instruction, unaryCode(instruction.operatorCode!, input0!));
@@ -2603,7 +2582,12 @@ export class VirtualMachine {
         }
         return;
       }
-      case Opcode.label:
+      case Opcode.switch_value:
+        frame.pc = instruction.valueSwitch!.target(
+          input0!.kind === "string"
+            ? byteKey(input0!.value as Uint8Array)
+            : (input0!.value as bigint),
+        );
         return;
       case Opcode.jump:
         frame.pc = instruction.target!;
@@ -2676,24 +2660,19 @@ export class VirtualMachine {
         this.outputTwo(frame, instruction, value, boolValue(frame.fn.module.registry, ok));
         return;
       }
-      case Opcode.string_rune_at: {
-        const bytes = expectBytes(input0!, "string_rune_at");
+      case Opcode.string_decode_rune: {
+        const bytes = expectBytes(input0!, "string_decode_rune");
         const index = asIndex(input1!);
-        const [rune] = decodeRune(bytes, index);
-        this.outputOne(frame, instruction, {
-          type: this.outputType(frame, instruction.operands.outputs[0]!),
-          kind: "int",
-          value: BigInt.asIntN(32, BigInt(rune)),
-        });
-        return;
-      }
-      case Opcode.string_next_rune_index: {
-        const bytes = expectBytes(input0!, "string_next_rune_index");
-        const index = asIndex(input1!);
-        const width = index === bytes.length ? 0 : decodeRune(bytes, index)[1];
-        this.outputOne(
+        if (index >= bytes.length) fail("string index out of range", "string", "panic");
+        const [rune, width] = decodeRune(bytes, index);
+        this.outputTwo(
           frame,
           instruction,
+          {
+            type: this.outputType(frame, instruction.output0!),
+            kind: "int",
+            value: BigInt(rune),
+          },
           intValue(frame.fn.module.registry, BigInt(index + width)),
         );
         return;
@@ -2736,9 +2715,6 @@ export class VirtualMachine {
           instruction,
           intValue(frame.fn.module.registry, BigInt(this.copy(input0!, input1!))),
         );
-        return;
-      case Opcode.map_keys:
-        this.outputOne(frame, instruction, this.mapKeys(frame, input0!));
         return;
       case Opcode.map_iter_init:
         if (instruction.iteratorLocal === undefined)
@@ -2811,37 +2787,6 @@ export class VirtualMachine {
           instruction,
           input0!,
           instruction.opcode === Opcode.waitable_recv_ok,
-        );
-        return;
-      case Opcode.waitable_can_recv:
-        this.outputOne(
-          frame,
-          instruction,
-          boolValue(frame.fn.module.registry, this.canReceive(input0!)),
-        );
-        return;
-      case Opcode.waitable_try_recv: {
-        const received = this.tryReceive(input0!);
-        this.outputTwo(
-          frame,
-          instruction,
-          received?.[0] ?? zero(this.channelElement(input0!.type)),
-          boolValue(frame.fn.module.registry, Boolean(received)),
-        );
-        return;
-      }
-      case Opcode.waitable_try_send:
-        this.outputOne(
-          frame,
-          instruction,
-          boolValue(frame.fn.module.registry, this.trySend(input0!, input1!)),
-        );
-        return;
-      case Opcode.waitable_can_send:
-        this.outputOne(
-          frame,
-          instruction,
-          boolValue(frame.fn.module.registry, this.canSend(input0!)),
         );
         return;
       case Opcode.waitable_close:
@@ -2953,27 +2898,14 @@ export class VirtualMachine {
           boolValue(frame.fn.module.registry, frame.revision.queries[instruction.queryID!]!),
         );
         return;
-      case Opcode.find_byte: {
-        const bytes = expectBytes(inputs![0]!, instruction.name),
-          start = asIndex(inputs![1]!),
-          end = asIndex(inputs![2]!);
-        if (end < start || end > bytes.length || end - start > 4096)
-          invalid("invalid byte search bounds", instruction.name);
-        const offset = bytes.subarray(start, end).indexOf(Number(inputs![3]!.value));
+      case Opcode.find_byte:
+      case Opcode.sha256_compress:
         this.outputOne(
           frame,
           instruction,
-          intValue(frame.fn.module.registry, BigInt(offset < 0 ? -1 : start + offset)),
+          instruction.compute!(inputs!, (value) => this.bytesFromSlice(value)),
         );
         return;
-      }
-      case Opcode.sha256_compress: {
-        const input = inputs![1]!;
-        if (input.kind !== "slice" || (input.value as SliceValue).length !== 64)
-          invalid("expected one 64-byte block", instruction.name);
-        this.outputOne(frame, instruction, sha256Block(inputs![0]!, this.bytesFromSlice(input)));
-        return;
-      }
       case Opcode.reflect:
         this.executeReflection(task, frame, instruction, inputs!);
         return;
@@ -4053,15 +3985,6 @@ export class VirtualMachine {
       const element = this.elementType(value.type);
       for (let index = 0; index < slice.length; index++) setIndex(value, index, zero(element));
     } else invalid("clear target is not map or slice", "clear");
-  }
-
-  private mapKeys(frame: Frame, value: Value): Value {
-    const keys =
-      value.kind === "nil"
-        ? []
-        : [...(value.value as TypedMap).entries()].map((entry) => entry.key);
-    const type = frame.fn.slotTypes[frame.fn.instructions[frame.pc - 1]!.operands.outputs[0]!]!;
-    return { type, kind: "array", value: keys };
   }
 
   private mapIterInit(frame: Frame, local: number, value: Value): void {
@@ -6824,7 +6747,7 @@ export class VirtualMachine {
     return [...task.frames].reverse().flatMap((frame, depth) => {
       const pc = depth === 0 ? frame.pc : Math.max(0, frame.pc - 1);
       const info = frame.revision.debugFunctions?.get(`${frame.fn.module.path}\0${frame.fn.id}`);
-      const lastWirePC = frame.fn.executableToWirePC[frame.fn.executableToWirePC.length - 1] ?? 0;
+      const lastWirePC = Math.max(0, frame.fn.instructions.length - 1);
       const physical: PublicFrame = {
         reference: { epoch: this.epoch, task: BigInt(task.id), depth: BigInt(depth) },
         generation: BigInt(frame.revision.generation),
@@ -6832,7 +6755,7 @@ export class VirtualMachine {
         program_hash: frame.revision.program.hash,
         module: frame.fn.module.path,
         function: info?.name ?? frame.fn.id,
-        pc: BigInt(frame.fn.executableToWirePC[pc] ?? lastWirePC),
+        pc: BigInt(Math.min(pc, lastWirePC)),
         locations: (info?.locations.get(pc) ?? []).map((location) => ({
           file: location.file,
           line: BigInt(location.line),
@@ -7257,84 +7180,4 @@ function bitsFloat(value: bigint, width: 32 | 64): number {
   }
   view.setBigUint64(0, BigInt.asUintN(64, value), true);
   return view.getFloat64(0, true);
-}
-
-const sha256Constants = [
-  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
-];
-
-function sha256Block(state: Value, bytes: Uint8Array): Value {
-  if (
-    state.kind !== "array" ||
-    (packedLength(state) ?? (state.value as Value[]).length) !== 8 ||
-    bytes.length !== 64
-  )
-    invalid("sha256 state layout is invalid", "sha256_compress");
-  const stateValues = Array.from({ length: 8 }, (_, index) => indexValue(state, index));
-  const hash = stateValues.map((word) => {
-    if (word.kind !== "uint") invalid("sha256 state word is invalid", "sha256_compress");
-    return Number(BigInt.asUintN(32, word.value as bigint));
-  });
-
-  const rotate = (value: number, count: number): number =>
-    (value >>> count) | (value << (32 - count));
-  {
-    const words = new Uint32Array(64);
-    for (let index = 0; index < 16; index++) {
-      const base = index * 4;
-      words[index] =
-        ((bytes[base]! << 24) |
-          (bytes[base + 1]! << 16) |
-          (bytes[base + 2]! << 8) |
-          bytes[base + 3]!) >>>
-        0;
-    }
-    for (let index = 16; index < 64; index++) {
-      const a = words[index - 15]!;
-      const b = words[index - 2]!;
-      const s0 = rotate(a, 7) ^ rotate(a, 18) ^ (a >>> 3);
-      const s1 = rotate(b, 17) ^ rotate(b, 19) ^ (b >>> 10);
-      words[index] = (words[index - 16]! + s0 + words[index - 7]! + s1) >>> 0;
-    }
-    let [a, b, c, d, e, f, g, h] = hash;
-    for (let index = 0; index < 64; index++) {
-      const sum1 = rotate(e!, 6) ^ rotate(e!, 11) ^ rotate(e!, 25);
-      const choice = (e! & f!) ^ (~e! & g!);
-      const first = (h! + sum1 + choice + sha256Constants[index]! + words[index]!) >>> 0;
-      const sum0 = rotate(a!, 2) ^ rotate(a!, 13) ^ rotate(a!, 22);
-      const majority = (a! & b!) ^ (a! & c!) ^ (b! & c!);
-      const second = (sum0 + majority) >>> 0;
-      h = g;
-      g = f;
-      f = e;
-      e = (d! + first) >>> 0;
-      d = c;
-      c = b;
-      b = a;
-      a = (first + second) >>> 0;
-    }
-    hash[0] = (hash[0]! + a!) >>> 0;
-    hash[1] = (hash[1]! + b!) >>> 0;
-    hash[2] = (hash[2]! + c!) >>> 0;
-    hash[3] = (hash[3]! + d!) >>> 0;
-    hash[4] = (hash[4]! + e!) >>> 0;
-    hash[5] = (hash[5]! + f!) >>> 0;
-    hash[6] = (hash[6]! + g!) >>> 0;
-    hash[7] = (hash[7]! + h!) >>> 0;
-  }
-  return {
-    ...state,
-    value: hash.map((word, index) => ({
-      ...stateValues[index]!,
-      kind: "uint" as const,
-      value: BigInt(word),
-    })),
-  };
 }

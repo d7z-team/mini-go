@@ -80,7 +80,7 @@ func LowerUnvalidatedWithSymbols(program hir.Program) (ir.Artifact, ir.PackageSy
 		}
 		out.Code = &code
 		out.Locals = lowerLocals(fn.Locals)
-		normalizeFunctionSymbolPCs(out, &functionSymbols)
+		normalizeFunctionSymbols(len(out.Code.Instructions), &functionSymbols)
 		artifact.Functions = append(artifact.Functions, out)
 		symbols.Functions = append(symbols.Functions, functionSymbols)
 	}
@@ -143,24 +143,14 @@ func lowerUpvalueSymbols(upvalues []hir.Upvalue) []ir.UpvalueSymbol {
 	return out
 }
 
-func normalizeFunctionSymbolPCs(function ir.Function, symbols *ir.FunctionSymbols) {
+func normalizeFunctionSymbols(instructionCount int, symbols *ir.FunctionSymbols) {
 	if symbols == nil {
 		return
 	}
-	instructions := function.Code.Instructions
-	pcs := make([]int, len(instructions)+1)
-	pc := 0
-	for index, instruction := range instructions {
-		pcs[index] = pc
-		if instruction.Op != ir.OpLabel {
-			pc++
-		}
-	}
-	pcs[len(instructions)] = pc
 	inlineByPC := make(map[int]int)
 	locationsByPC := make(map[int][]ir.Location, len(symbols.Locations))
 	for _, location := range symbols.Locations {
-		finalPC := pcs[location.PC]
+		finalPC := location.PC
 		if location.Inline != 0 {
 			inlineByPC[finalPC] = location.Inline
 		}
@@ -178,7 +168,7 @@ func normalizeFunctionSymbolPCs(function ir.Function, symbols *ir.FunctionSymbol
 	}
 	symbols.Locations = symbols.Locations[:0]
 	for finalPC, points := range locationsByPC {
-		if finalPC < pc && len(points) != 0 {
+		if finalPC >= 0 && finalPC < instructionCount && len(points) != 0 {
 			symbols.Locations = append(symbols.Locations, ir.InstructionSymbol{PC: finalPC, Points: points, Inline: inlineByPC[finalPC]})
 		}
 	}
@@ -187,7 +177,6 @@ func normalizeFunctionSymbolPCs(function ir.Function, symbols *ir.FunctionSymbol
 		ranges := symbols.Scopes[scopeIndex].Ranges
 		normalized := ranges[:0]
 		for _, pcRange := range ranges {
-			pcRange.Start, pcRange.End = pcs[pcRange.Start], pcs[pcRange.End]
 			if pcRange.Start >= pcRange.End {
 				continue
 			}

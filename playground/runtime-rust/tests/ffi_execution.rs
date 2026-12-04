@@ -76,11 +76,11 @@ fn program() -> Arc<Program> {
         "constants": [{"id": "route", "type": {"kind": 3, "primitive": 2}, "value": "echo"}],
         "functions": [{"id": "fn.Main", "signature": {"results": [{"kind": 3, "primitive": 3}]},
         "code":micro_code(json!([{"kind":3,"primitive":2},{"kind":5,"node":"bytes"},{"kind":5,"node":"bytes"},{"kind":3,"primitive":2},{"kind":3,"primitive":3}]), &[
-            ("const",json!({"constant":"route"}),json!({"outputs":[0]})),
+            ("convert", json!({}), json!({"inputs":[[1,"route"]],"outputs":[0]})),
             ("zero",json!({"type":{"kind":5,"node":"bytes"}}),json!({"outputs":[1]})),
             ("call_import",json!({"name":"host.call_bytes_v1","signature":"function(String, Slice<Uint8>) tuple(Slice<Uint8>, String, Int)"}),json!({"inputs":[[0,0],[0,1]],"outputs":[2,3,4],"release":[0,1]})),
-            ("pop",json!({}),json!({"inputs":[[0,4]],"release":[4]})),
-            ("pop",json!({}),json!({"inputs":[[0,3]],"release":[3]})),
+            ("jump",json!({}),json!({"release":[4]})),
+            ("jump",json!({}),json!({"release":[3]})),
             ("len",json!({}),json!({"inputs":[[0,2]],"outputs":[4],"release":[2]})),
             ("return",json!({"result_count":1}),json!({"inputs":[[0,4]],"release":[4]}))])}]
     }));
@@ -136,7 +136,7 @@ fn pending_host_call_keeps_its_revision_until_delivery_or_cancellation() {
         "type_table":{"nodes":[{"id":"bytes","kind":5,"elem":{"kind":3,"primitive":9}}]},
         "constants":[{"id":"answer","type":{"kind":3,"primitive":3},"value":42}],
         "functions":[{"id":"fn.Main","signature":{"results":[{"kind":3,"primitive":3}]},"code":micro_code(json!([{"kind":3,"primitive":3}]), &[
-            ("const",json!({"constant":"answer"}),json!({"outputs":[0]})),
+            ("convert", json!({}), json!({"inputs":[[1,"answer"]],"outputs":[0]})),
             ("return",json!({"result_count":1}),json!({"inputs":[[0,0]],"release":[0]}))])}]
     })), LoadLimits::default()).unwrap());
     for cancel in [false, true] {
@@ -259,12 +259,12 @@ fn result_admission_transfers_or_discards_reply_exactly_once() {
         "constants":[{"id":"route","type":{"kind":3,"primitive":2},"value":"echo"}],
         "functions":[{"id":"fn.Main","signature":{"results":[{"kind":3,"primitive":3}]},"locals":[{"id":"status","type":{"kind":3,"primitive":3}}],
         "code":micro_code(json!([{"kind":3,"primitive":2},{"kind":5,"node":"bytes"},{"kind":5,"node":"bytes"},{"kind":3,"primitive":2},{"kind":3,"primitive":3}]), &[
-            ("const",json!({"constant":"route"}),json!({"outputs":[0]})),
+            ("convert", json!({}), json!({"inputs":[[1,"route"]],"outputs":[0]})),
             ("zero",json!({"type":{"kind":5,"node":"bytes"}}),json!({"outputs":[1]})),
             ("call_import",json!({"name":"host.call_bytes_v1","signature":"function(String, Slice<Uint8>) tuple(Slice<Uint8>, String, Int)"}),json!({"inputs":[[0,0],[0,1]],"outputs":[2,3,4],"release":[0,1]})),
             ("store_local",json!({"local":"status"}),json!({"inputs":[[0,4]],"release":[4]})),
-            ("pop",json!({}),json!({"inputs":[[0,3]],"release":[3]})),
-            ("pop",json!({}),json!({"inputs":[[0,2]],"release":[2]})),
+            ("jump",json!({}),json!({"release":[3]})),
+            ("jump",json!({}),json!({"release":[2]})),
             ("load_local",json!({"local":"status"}),json!({"outputs":[4]})),
             ("return",json!({"result_count":1}),json!({"inputs":[[0,4]],"release":[4]}))])}]
     }));
@@ -328,11 +328,11 @@ fn construction_waits_for_initialization_and_cancellation_closes_its_session() {
         "globals":[{"id":"size","type":{"kind":3,"primitive":3}}],
         "functions":[
             {"id":"fn.init","code":micro_code(json!([{"kind":3,"primitive":2},{"kind":5,"node":"bytes"},{"kind":5,"node":"bytes"},{"kind":3,"primitive":2},{"kind":3,"primitive":3}]), &[
-                ("const",json!({"constant":"route"}),json!({"outputs":[0]})),
+                ("convert", json!({}), json!({"inputs":[[1,"route"]],"outputs":[0]})),
                 ("zero",json!({"type":{"kind":5,"node":"bytes"}}),json!({"outputs":[1]})),
                 ("call_import",json!({"name":"host.call_bytes_v1","signature":"function(String, Slice<Uint8>) tuple(Slice<Uint8>, String, Int)"}),json!({"inputs":[[0,0],[0,1]],"outputs":[2,3,4],"release":[0,1]})),
-                ("pop",json!({}),json!({"inputs":[[0,4]],"release":[4]})),
-                ("pop",json!({}),json!({"inputs":[[0,3]],"release":[3]})),
+                ("jump",json!({}),json!({"release":[4]})),
+                ("jump",json!({}),json!({"release":[3]})),
                 ("len",json!({}),json!({"inputs":[[0,2]],"outputs":[4],"release":[2]})),
                 ("store_global",json!({"global":"size"}),json!({"inputs":[[0,4]],"release":[4]})),
                 ("return",json!({}),json!({}))])},

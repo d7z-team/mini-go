@@ -4,7 +4,7 @@
 
 use super::{frame::Local, scheduler::Task, *};
 use crate::executor_pool::{Next, Pool};
-use crate::program::{Instruction, PreparedConstant, PreparedInstruction};
+use crate::program::{Instruction, PreparedInstruction};
 use std::{
     sync::{
         Arc, Mutex,
@@ -97,7 +97,6 @@ pub(super) fn can_execute_private_instruction(task: &Task) -> bool {
     matches!(
         frame.prepared.execution[frame.pc],
         PreparedInstruction::GetPath(_)
-            | PreparedInstruction::Constant(_)
             | PreparedInstruction::Local { .. }
             | PreparedInstruction::Unary(_)
             | PreparedInstruction::Binary(_)
@@ -289,10 +288,8 @@ pub(super) fn try_execute_private_instruction(task: &mut Task, types: &TypeRegis
         | PreparedInstruction::GetPath(_) => 1,
         PreparedInstruction::Binary(_) => 2,
         PreparedInstruction::Operand => match function.code[pc] {
-            Instruction::Pop | Instruction::LoadField(_) | Instruction::Len | Instruction::Cap => 1,
-            Instruction::LoadIndex
-            | Instruction::StringRuneAt
-            | Instruction::StringNextRuneIndex => 2,
+            Instruction::LoadField(_) | Instruction::Len | Instruction::Cap => 1,
+            Instruction::LoadIndex | Instruction::StringDecodeRune => 2,
             _ => 0,
         },
         _ => 0,
@@ -302,6 +299,7 @@ pub(super) fn try_execute_private_instruction(task: &mut Task, types: &TypeRegis
     }
     let mut next_pc = pc + 1;
     let mut result = None;
+    let mut next_index_result = None;
     let mut direct_local_result = None;
     match function.execution[pc] {
         PreparedInstruction::MinMax {
@@ -324,13 +322,6 @@ pub(super) fn try_execute_private_instruction(task: &mut Task, types: &TypeRegis
                 return false;
             };
             result = Some(value);
-        }
-        PreparedInstruction::Constant(index) => {
-            let PreparedConstant::Scalar(value) = &frame.revision.program.constant_data[index]
-            else {
-                return false;
-            };
-            result = Some(value.clone());
         }
         PreparedInstruction::Local {
             index,
@@ -525,7 +516,6 @@ pub(super) fn try_execute_private_instruction(task: &mut Task, types: &TypeRegis
             result = Some(value);
         }
         PreparedInstruction::Operand => match &function.code[pc] {
-            Instruction::Pop => {}
             Instruction::Zero(_) => {
                 let Some(typ) = function.operand_types[pc].as_ref() else {
                     return false;
@@ -703,7 +693,7 @@ pub(super) fn try_execute_private_instruction(task: &mut Task, types: &TypeRegis
                     }
                 }
             }
-            Instruction::StringRuneAt | Instruction::StringNextRuneIndex => {
+            Instruction::StringDecodeRune => {
                 if frame.operand_count(pc) < 2 {
                     return false;
                 }
@@ -736,14 +726,10 @@ pub(super) fn try_execute_private_instruction(task: &mut Task, types: &TypeRegis
                     }
                     crate::value::decode_rune(&bytes[index..])
                 };
-                let next = matches!(function.code[pc], Instruction::StringNextRuneIndex);
-                result = Some(if next {
-                    Value::int((index + width) as i64)
-                } else {
-                    Value {
-                        typ: TypeIdentity::Primitive(wire::PrimitiveInt32),
-                        data: Data::Integer(i64::from(rune)),
-                    }
+                next_index_result = Some(Value::int((index + width) as i64));
+                result = Some(Value {
+                    typ: TypeIdentity::Primitive(wire::PrimitiveInt32),
+                    data: Data::Integer(i64::from(rune)),
                 });
             }
             Instruction::MapIterClose(_) => {
@@ -763,11 +749,13 @@ pub(super) fn try_execute_private_instruction(task: &mut Task, types: &TypeRegis
             _ => return false,
         },
         PreparedInstruction::HasOps(_)
+        | PreparedInstruction::Compute { .. }
         | PreparedInstruction::Intrinsic(_)
         | PreparedInstruction::Construct(_)
         | PreparedInstruction::Upvalue { .. }
         | PreparedInstruction::Global { .. }
-        | PreparedInstruction::TypeDispatch(_) => return false,
+        | PreparedInstruction::TypeDispatch(_)
+        | PreparedInstruction::ValueSwitch(_) => return false,
     }
     if let Some(value) = result.as_ref() {
         let Some(output) = frame.prepared.operands.outputs_at(pc).first().copied() else {
@@ -823,6 +811,11 @@ pub(super) fn try_execute_private_instruction(task: &mut Task, types: &TypeRegis
     {
         return false;
     }
+    if let Some(value) = next_index_result
+        && frame.push_result(&value).is_err()
+    {
+        return false;
+    }
     frame.pc = next_pc;
     true
 }
@@ -849,8 +842,8 @@ mod tests {
                 "id":"fn.Main","signature":{"results":[integer]},
                 "locals":[{"id":"record","type":record}],
                 "code":micro_code(json!([integer,integer,record,record,integer]), &[
-                    ("const",json!({"constant":"a"}),json!({"outputs":[0]})),
-                    ("const",json!({"constant":"b"}),json!({"outputs":[1]})),
+                    ("convert", json!({}), json!({"inputs":[[1,"a"]],"outputs":[0]})),
+                    ("convert", json!({}), json!({"inputs":[[1,"b"]],"outputs":[1]})),
                     ("make_struct",json!({"type":record,"fields":["a","b"]}),json!({"inputs":[[0,0],[0,1]],"outputs":[2],"release":[0,1]})),
                     ("store_local",json!({"local":"record"}),json!({"inputs":[[0,2]],"release":[2]})),
                     ("load_local",json!({"local":"record"}),json!({"outputs":[3]})),
@@ -880,7 +873,7 @@ mod tests {
                 "signature":{"results":[integer.clone(),integer.clone()]},
                 "locals":[{"id":"value","type":slice.clone()}],
                 "code":micro_code(json!([integer.clone(),slice.clone(),integer.clone(),integer.clone()]), &[
-                    ("const",json!({"constant":"length"}),json!({"outputs":[0]})),
+                    ("convert", json!({}), json!({"inputs":[[1,"length"]],"outputs":[0]})),
                     ("make_slice",json!({"type":slice.clone()}),json!({"inputs":[[0,0]],"outputs":[1],"release":[0]})),
                     // The aggregate slot is copied into the addressable local
                     // as a prepared lane; Len/Cap must then read its header.
@@ -908,8 +901,8 @@ mod tests {
             artifact["functions"] = serde_json::json!([{
                 "id":"fn.Main", "signature":{"results":[{"kind":3,"primitive":3}]},
                 "code":micro_code(json!(vec![json!({"kind":3,"primitive":3});3]), &[
-                    ("const",json!({"constant":"a"}),json!({"outputs":[0]})),
-                    ("const",json!({"constant":"b"}),json!({"outputs":[1]})),
+                    ("convert", json!({}), json!({"inputs":[[1,"a"]],"outputs":[0]})),
+                    ("convert", json!({}), json!({"inputs":[[1,"b"]],"outputs":[1]})),
                     ("binary",json!({"operator":"/"}),json!({"inputs":[[0,0],[0,1]],"outputs":[2],"release":[0,1]})),
                     ("return",json!({"result_count":1}),json!({"inputs":[[0,2]],"release":[2]}))])}]);
         })

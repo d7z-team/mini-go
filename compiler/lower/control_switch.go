@@ -7,6 +7,7 @@ import (
 	"github.com/d7z-team/mini-go/compiler/ast"
 	ir "github.com/d7z-team/mini-go/compiler/hir"
 	check "github.com/d7z-team/mini-go/compiler/semantic"
+	"github.com/d7z-team/mini-go/compiler/types"
 )
 
 func (l *lowerer) lowerSwitchWithLabel(stmt ast.Statement, scope *funcScope, userLabel string) ([]ir.Statement, bool) {
@@ -50,7 +51,7 @@ func (l *lowerer) lowerSwitchWithLabel(stmt ast.Statement, scope *funcScope, use
 		}
 		tagLocal := l.newSyntheticLocal(switchScope, "switch.tag", tagType)
 		out = append(out, ir.Statement{Kind: ir.StmtStoreLocal, Local: tagLocal, Expr: tagExpr})
-		tagRefExpr := ir.Expression{Kind: ir.ExprLocal, Local: tagLocal}
+		tagRefExpr := ir.Expression{Kind: ir.ExprLocal, Local: tagLocal, Type: l.hirType(tagType)}
 		tagRef = &tagRefExpr
 	}
 	if tagRef != nil {
@@ -70,19 +71,49 @@ func (l *lowerer) lowerSwitchWithLabel(stmt ast.Statement, scope *funcScope, use
 	if !l.validateSwitchCases(stmt.Cases, tagType, switchScope) {
 		return nil, false
 	}
-	for i, clause := range stmt.Cases {
-		if clause.Default {
-			continue
-		}
-		for _, value := range clause.Values {
-			cond, ok := l.lowerSwitchCaseCondition(tagRef, tagType, value, switchScope)
-			if !ok {
-				return nil, false
+	var valueCases []ir.ValueCase
+	constantDispatch := tagRef != nil
+	if constantDispatch {
+		primitive, ok := types.View(l.typeTable, l.hirType(tagType)).Primitive()
+		constantDispatch = ok && (primitive >= types.PrimitiveInt && primitive <= types.PrimitiveUintptr || primitive == types.PrimitiveString)
+	}
+	if constantDispatch {
+		for i, clause := range stmt.Cases {
+			for _, value := range clause.Values {
+				raw, sourceType, ok := l.constValue(value, switchScope)
+				if !ok {
+					constantDispatch = false
+					break
+				}
+				converted, _, ok := l.convertConstValue(raw, sourceType, tagType)
+				if !ok {
+					constantDispatch = false
+					break
+				}
+				valueCases = append(valueCases, ir.ValueCase{Label: caseLabels[i], Value: ir.Expression{Kind: ir.ExprLiteral, Type: l.hirType(tagType), Value: converted}})
 			}
-			out = append(out, ir.Statement{Kind: ir.StmtJumpIf, Expr: cond, Label: caseLabels[i]})
+			if !constantDispatch {
+				break
+			}
 		}
 	}
-	out = append(out, ir.Statement{Kind: ir.StmtJump, Label: defaultLabel})
+	if constantDispatch {
+		out = append(out, ir.Statement{Kind: ir.StmtSwitchValue, Expr: *tagRef, Label: defaultLabel, ValueCases: valueCases})
+	} else {
+		for i, clause := range stmt.Cases {
+			if clause.Default {
+				continue
+			}
+			for _, value := range clause.Values {
+				cond, ok := l.lowerSwitchCaseCondition(tagRef, tagType, value, switchScope)
+				if !ok {
+					return nil, false
+				}
+				out = append(out, ir.Statement{Kind: ir.StmtJumpIf, Expr: cond, Label: caseLabels[i]})
+			}
+		}
+		out = append(out, ir.Statement{Kind: ir.StmtJump, Label: defaultLabel})
+	}
 	for i, clause := range stmt.Cases {
 		afterCase := l.newLabel("switch.after_case")
 		out = append(out, ir.Statement{Kind: ir.StmtLabel, Label: caseLabels[i]})

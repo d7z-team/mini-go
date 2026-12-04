@@ -22,7 +22,11 @@ fn detached_snapshot_preserves_cycles_and_survives_instance_close() {
                 json!({"inputs":[[0,0]],"release":[0]}),
             ),
             ("load_local", json!({"local":"map"}), json!({"outputs":[0]})),
-            ("const", json!({"constant":"key"}), json!({"outputs":[1]})),
+            (
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"key"]],"outputs":[1]}),
+            ),
             ("load_local", json!({"local":"map"}), json!({"outputs":[2]})),
             (
                 "store_index",
@@ -81,7 +85,11 @@ fn byte_snapshot_owns_binary_data_after_guest_storage_is_released() {
     let code = support::micro_code(
         json!([bytes]),
         &[
-            ("const", json!({"constant":"data"}), json!({"outputs":[0]})),
+            (
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"data"]],"outputs":[0]}),
+            ),
             (
                 "return",
                 json!({"result_count":1}),

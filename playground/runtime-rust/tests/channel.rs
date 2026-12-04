@@ -26,9 +26,9 @@ fn buffered_zero_sized_elements_preserve_type_through_ring_wrap() {
     ] {
         let mut instructions = vec![
             (
-                "const",
-                json!({"constant":"capacity"}),
-                json!({"outputs":[0]}),
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"capacity"]],"outputs":[0]}),
             ),
             (
                 "make_waitable",
@@ -87,7 +87,7 @@ fn buffered_zero_sized_elements_preserve_type_through_ring_wrap() {
 }
 
 #[test]
-fn unbuffered_try_send_delivers_to_waiting_task_without_buffering() {
+fn unbuffered_send_delivers_to_waiting_task_without_buffering() {
     let channel = json!({"kind":9,"node":"channel"});
     let integer = json!({"kind":3,"primitive":3});
     let boolean = json!({"kind":3,"primitive":1});
@@ -98,28 +98,30 @@ fn unbuffered_try_send_delivers_to_waiting_task_without_buffering() {
         "constants":[{"id":"answer","type":integer,"value":42},{"id":"capacity","type":integer,"value":1}],
         "functions":[
             {"id":"fn.Main","signature":{"results":[integer,integer,{"kind":3,"primitive":1}]},
-             "locals":[{"id":"sent","type":boolean}],"code":micro_code(json!([integer,channel,function,boolean,integer]), &[
+             "locals":[{"id":"sent","type":boolean}],"code":micro_code(json!([integer,channel,function,boolean,boolean,integer]), &[
                 ("zero",json!({"type":integer}),json!({"outputs":[0]})),
                 ("make_waitable",json!({"type":channel}),json!({"inputs":[[0,0]],"outputs":[1],"release":[0]})),
                 ("store_global",json!({"global":"channel"}),json!({"inputs":[[0,1]],"release":[1]})),
-                ("const",json!({"constant":"capacity"}),json!({"outputs":[0]})),
+                ("convert", json!({}), json!({"inputs":[[1,"capacity"]],"outputs":[0]})),
                 ("make_waitable",json!({"type":channel}),json!({"inputs":[[0,0]],"outputs":[1],"release":[0]})),
                 ("store_global",json!({"global":"ack"}),json!({"inputs":[[0,1]],"release":[1]})),
                 ("make_closure",json!({"function":"receiver"}),json!({"outputs":[2]})),
                 ("spawn",json!({"arg_count":0}),json!({"inputs":[[0,2]],"release":[2]})),
                 ("load_global",json!({"global":"ack"}),json!({"outputs":[1]})),
                 ("waitable_recv",json!({}),json!({"inputs":[[0,1]],"outputs":[0],"release":[1]})),
-                ("pop",json!({}),json!({"inputs":[[0,0]],"release":[0]})),
+                ("jump",json!({}),json!({"release":[0]})),
                 ("load_global",json!({"global":"channel"}),json!({"outputs":[1]})),
-                ("const",json!({"constant":"answer"}),json!({"outputs":[0]})),
-                ("waitable_try_send",json!({}),json!({"inputs":[[0,1],[0,0]],"outputs":[3],"release":[1,0]})),
-                ("store_local",json!({"local":"sent"}),json!({"inputs":[[0,3]],"release":[3]})),
+                ("convert", json!({}), json!({"inputs":[[1,"answer"]],"outputs":[0]})),
+                ("waitable_send",json!({}),json!({"inputs":[[0,1],[0,0]],"release":[1,0]})),
+                ("zero",json!({"type":boolean}),json!({"outputs":[3]})),
+                ("unary",json!({"operator":"!"}),json!({"inputs":[[0,3]],"outputs":[4],"release":[3]})),
+                ("store_local",json!({"local":"sent"}),json!({"inputs":[[0,4]],"release":[4]})),
                 ("load_global",json!({"global":"channel"}),json!({"outputs":[1]})),
-                ("len",json!({}),json!({"inputs":[[0,1]],"outputs":[4],"release":[1]})),
+                ("len",json!({}),json!({"inputs":[[0,1]],"outputs":[5],"release":[1]})),
                 ("load_global",json!({"global":"ack"}),json!({"outputs":[1]})),
                 ("waitable_recv",json!({}),json!({"inputs":[[0,1]],"outputs":[0],"release":[1]})),
                 ("load_local",json!({"local":"sent"}),json!({"outputs":[3]})),
-                ("return",json!({"result_count":3}),json!({"inputs":[[0,4],[0,0],[0,3]],"release":[4,0,3]}))])},
+                ("return",json!({"result_count":3}),json!({"inputs":[[0,5],[0,0],[0,3]],"release":[5,0,3]}))])},
             {"id":"receiver","code":micro_code(json!([channel,integer,channel]), &[
                 ("load_global",json!({"global":"ack"}),json!({"outputs":[0]})),
                 ("zero",json!({"type":integer}),json!({"outputs":[1]})),

@@ -74,14 +74,13 @@ func TestExportAddressInitializationFailure(t *testing.T) {
 			root, dependency := exportAddressArtifacts()
 			if cancel {
 				dependency.Functions[0].Code = testMicroCode(nil, []ir.Instruction{
-					{Op: ir.OpLabel, Payload: ir.LabelPayload{Label: "loop"}},
-					{Op: ir.OpJump, Payload: ir.JumpPayload{Label: "loop"}},
-				}, [][2][]uint32{{nil, nil}, {nil, nil}})
+					{Op: ir.OpJump, Payload: ir.JumpPayload{Target: 0}},
+				}, [][2][]uint32{{nil, nil}})
 			} else {
 				dependency.Functions[0].Code = testMicroCode([]string{"Int64"}, []ir.Instruction{
-					{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "const.initial"}},
+					{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}},
 					{Op: ir.OpPanic},
-				}, [][2][]uint32{{nil, {0}}, {{0}, nil}})
+				}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, nil}})
 			}
 			instance, err := patchMultiModuleProgram(t, root, dependency, name).Instantiate(context.Background(), InstanceOptions{})
 			if err != nil {

@@ -576,33 +576,6 @@ impl Instance {
         }
     }
 
-    pub(super) fn channel_ready(
-        &self,
-        channel: &Value,
-        sending: bool,
-    ) -> Result<bool, RuntimeError> {
-        if matches!(channel.data, Data::Nil) {
-            return Ok(false);
-        }
-        let handle = Self::resource_handle(channel)?;
-        let Resource::Channel { channel } = &*self.resource(handle)? else {
-            return Err(RuntimeError::new(
-                "type_error",
-                "channel",
-                "expected channel",
-            ));
-        };
-        let channel = channel
-            .lock()
-            .map_err(|_| RuntimeError::new("runtime", "channel", "channel lock poisoned"))?;
-        Ok(channel.is_closed()
-            || if sending {
-                channel.ready_to_send() || self.blocked.select_peer(handle, true).is_some()
-            } else {
-                !channel.is_empty() || self.blocked.select_peer(handle, false).is_some()
-            })
-    }
-
     pub(super) fn try_send(&mut self, channel: &Value, value: Value) -> Result<bool, RuntimeError> {
         let element = match self.element_type(&channel.typ) {
             Ok(element) => element,
@@ -1062,38 +1035,15 @@ impl Instance {
                     data: Data::ResourceRef(handle),
                 });
             }
-            WaitableSend | WaitableTrySend => {
-                let blocking = matches!(instruction, WaitableSend);
+            WaitableSend => {
                 let value = self.running.pop()?;
                 let channel = self.running.pop()?;
-                if blocking {
-                    self.wait_channel(channel, Some(value), false, None)?;
-                } else {
-                    result = Some(Value::boolean(self.try_send(&channel, value)?));
-                }
+                self.wait_channel(channel, Some(value), false, None)?;
             }
-            WaitableRecv | WaitableRecvOk | WaitableTryRecv => {
-                let with_ok = !matches!(instruction, WaitableRecv);
-                let blocking = !matches!(instruction, WaitableTryRecv);
+            WaitableRecv | WaitableRecvOk => {
+                let with_ok = matches!(instruction, WaitableRecvOk);
                 let channel = self.running.pop()?;
-                if blocking {
-                    self.wait_channel(channel, None, with_ok, None)?;
-                } else if let Some((value, ok)) = self.try_receive(&channel)? {
-                    self.push_result(value)?;
-                    if with_ok {
-                        result = Some(Value::boolean(ok));
-                    }
-                } else {
-                    let zero = self.zero(&self.element_type(&channel.typ)?)?;
-                    self.push_result(zero)?;
-                    result = Some(Value::boolean(false));
-                }
-            }
-            WaitableCanRecv | WaitableCanSend => {
-                let channel = self.running.pop()?;
-                result = Some(Value::boolean(
-                    self.channel_ready(&channel, matches!(instruction, WaitableCanSend))?,
-                ));
+                self.wait_channel(channel, None, with_ok, None)?;
             }
             WaitableClose => {
                 let channel = self.running.pop()?;

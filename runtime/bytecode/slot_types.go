@@ -92,6 +92,14 @@ func validateSlotTypes(function Function, operations []Instruction, refs artifac
 		var expectedInputs, expectedOutputs []types.TypeRef
 		var integerInputs []int
 		switch operation.Op {
+		case OpSwitchValue:
+			expectedInputs = []types.TypeRef{operation.Payload.(SwitchValuePayload).Type}
+		case OpStringDecodeRune:
+			if primitive, _ := types.View(table, input(0)).Primitive(); primitive != types.PrimitiveString {
+				return fmt.Errorf("instruction %d: rune operation requires a string", pc)
+			}
+			integerInputs = []int{1}
+			expectedOutputs = []types.TypeRef{types.Builtin(types.PrimitiveInt32), types.Builtin(types.PrimitiveInt)}
 		case OpLen, OpCap:
 			expectedOutputs = []types.TypeRef{types.Builtin(types.PrimitiveInt)}
 		case OpGetPath:
@@ -253,23 +261,22 @@ func validateSlotTypes(function Function, operations []Instruction, refs artifac
 				expectedInputs = append(expectedInputs, param.Type)
 			}
 			expectedOutputs = signature.Results
-		case OpWaitableSend, OpWaitableTrySend, OpWaitableRecv, OpWaitableRecvOK,
-			OpWaitableTryRecv, OpWaitableCanRecv, OpWaitableCanSend, OpWaitableClose:
+		case OpWaitableSend, OpWaitableRecv, OpWaitableRecvOK, OpWaitableClose:
 			direction, element, ok := types.View(table, input(0)).Waitable()
 			if !ok {
 				return fmt.Errorf("instruction %d: channel operation requires a channel", pc)
 			}
-			sending := operation.Op == OpWaitableSend || operation.Op == OpWaitableTrySend || operation.Op == OpWaitableCanSend || operation.Op == OpWaitableClose
+			sending := operation.Op == OpWaitableSend || operation.Op == OpWaitableClose
 			if sending && direction == types.ChannelReceive || !sending && direction == types.ChannelSend {
 				return fmt.Errorf("instruction %d: channel direction does not permit operation", pc)
 			}
 			switch operation.Op {
-			case OpWaitableSend, OpWaitableTrySend:
+			case OpWaitableSend:
 				expectedInputs = []types.TypeRef{input(0), element}
-			case OpWaitableRecv, OpWaitableRecvOK, OpWaitableTryRecv:
+			case OpWaitableRecv, OpWaitableRecvOK:
 				expectedOutputs = []types.TypeRef{element}
 			}
-			if operation.Op == OpWaitableTrySend || operation.Op == OpWaitableRecvOK || operation.Op == OpWaitableTryRecv || operation.Op == OpWaitableCanRecv || operation.Op == OpWaitableCanSend {
+			if operation.Op == OpWaitableRecvOK {
 				expectedOutputs = append(expectedOutputs, types.Builtin(types.PrimitiveBool))
 			}
 		case OpReinterpret:
@@ -308,16 +315,6 @@ func validateSlotTypes(function Function, operations []Instruction, refs artifac
 			if operation.Op == OpTimerDisarm || operation.Op == OpMutexTryLock {
 				expectedOutputs = []types.TypeRef{types.Builtin(types.PrimitiveBool)}
 			}
-		case OpStringRuneAt, OpStringNextRuneIndex:
-			if primitive, _ := types.View(table, input(0)).Primitive(); primitive != types.PrimitiveString {
-				return fmt.Errorf("instruction %d: rune operation requires a string", pc)
-			}
-			integerInputs = []int{1}
-			result := types.PrimitiveInt
-			if operation.Op == OpStringRuneAt {
-				result = types.PrimitiveInt32
-			}
-			expectedOutputs = []types.TypeRef{types.Builtin(result)}
 		case OpDelete:
 			key, _, ok := types.View(table, input(0)).Map()
 			if !ok {

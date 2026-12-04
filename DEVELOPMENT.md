@@ -78,13 +78,21 @@ make doc
 改变 schema、envelope 或缓存格式时同步更新所属版本或 identity，并核对 Git 差异。
 
 新增或调整指令时，从 [opcode_contract.go](runtime/bytecode/opcode_contract.go) 更新契约并重新生成三端
-描述。同步检查 compiler 求值顺序、三个 loader、执行语义、资源计费和调试映射；跨端输入和预期放入
+描述。[descriptor.go](runtime/bytecode/descriptor.go) 拥有手写载荷表结构，字段模型位于
+[payload.go](runtime/bytecode/payload.go)；生成器从这些事实源派生编解码与描述符分派。
+同步检查 compiler 求值顺序、三个 loader、执行语义、资源计费和调试映射；跨端输入和预期放入
 [共享测试数据](testdata/README.md)，后端特有构造留在所属测试中。
 
 反射子操作的稳定编号、签名、装箱与隐式结果类型由[原语声明](runtime/bytecode/intrinsic.go)拥有。
 子操作通过 `ReflectPayload.Op` 编码，共用输入、输出与释放表。有类型的计算操作在同一目录声明签名与助记符。
 编译器将 `asm.Has` 编码为 `has_ops`，同一函数内的相同集合复用描述符。三端加载器校验入口、控制流和可选操作，
-并在准备 Program 时合并跨函数的相同集合。每个实例按自身策略为各 revision 预计算查询结果。
+并在准备 Program 时合并跨函数的相同集合。每个后端从计算实现表绑定执行器与真实能力集合，
+实例结合 Program 与自身策略为各 revision 预计算查询结果。已知可选操作即使本端缺少实现，也校验签名与能力守卫，
+使同一镜像能够选择源码回退。
+
+分支描述符保存可执行 PC；符号、CFG 与轮询使用同一编号。`switch_value` 保留静态整数／字符串 case，
+`string_decode_rune` 同时写入 rune 与下一字节位置。调整多结果快路时，同时核对临时槽、直接局部输出与观察模式。
+Go 分派计划复用包级常量索引；各后端按选定表示保留查找数据。
 
 O1 可展开短直线汇编内核，O2 可展开带分支的内核与短分派函数。`build -trace-inline` 和 `run -trace-inline`
 显示实际编译的调用点、展开决策和 HIR 成本。缓存命中时复用已有结果。
@@ -98,7 +106,8 @@ O2 还按相同体积与深度预算展开跨包小函数，支持字段 getter�
 内联体由 [inline-binary](cmd/mini-go-dev/inline_binary.go) 按 HIR 模型生成固定 schema 编解码。
 每个函数独立编码，目录记录边界和摘要；缓存命中核对原始记录，编译使用时再解码函数体。
 优化函数按需拥有 CFG、def/use、程序点保护和支配树，传播与活跃性使用基本块 worklist；
-有界整数表达式范围用于比较折叠与无异常外提。函数实际变化后失效相关事实，工作预算耗尽保留原表达式。
+有界整数表达式范围用于比较折叠与无异常外提，循环外提在顺序进入的前置块初始化不变量。
+函数实际变化后失效相关事实，工作预算耗尽保留原表达式。
 JSON 的固定模型解码由 [bytecode-json](cmd/mini-go-dev/bytecode_json.go) 生成，字段分派同时检查重复键、未知字段和 null；
 嵌套动态数据继续经过严格校验；差分测试以通用 schema 校验和 `encoding/json` 解码为独立参考。
 执行代码的 `instructions`、`blocks`、`operands` 使用规范 padded base64 二进制区段：版本字节为 1，记录数量及字段使用规范 ULEB128 u32。

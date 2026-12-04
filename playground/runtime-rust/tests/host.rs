@@ -64,7 +64,7 @@ fn repeated_interface_assignments_keep_receiver_identity_and_reject_missing_meth
         0..0,
         [
             ("zero", json!({"type":integer}), json!({"outputs":[1]})),
-            ("pop", json!({}), json!({"inputs":[[0,1]],"release":[1]})),
+            ("jump", json!({}), json!({"release":[1]})),
         ],
     );
     artifact["functions"][0]["code"] = micro_code(json!([reader, integer]), &main);
@@ -176,12 +176,12 @@ fn typed_host_collections_are_copied_and_failure_preserves_prior_results() {
         "locals":[{"id":"map","type":map},{"id":"slice","type":slice},{"id":"flag","type":{"kind":3,"primitive":1}},{"id":"payload","type":structure}],
         "code":micro_code(json!([{"kind":3,"primitive":1},map,{"kind":3,"primitive":2},integer,slice,integer,integer,structure]), &[
             ("load_local",json!({"local":"flag"}),json!({"outputs":[0]})),
-            ("jump_if",json!({"label":"sum"}),json!({"inputs":[[0,0]],"release":[0]})),
+            ("jump_if",json!({"target":4}),json!({"inputs":[[0,0]],"release":[0]})),
             ("zero",json!({"type":integer}),json!({"outputs":[3]})),
             ("return",json!({"result_count":1}),json!({"inputs":[[0,3]],"release":[3]})),
-            ("label",json!({"label":"sum"}),json!({})),
+
             ("load_local",json!({"local":"map"}),json!({"outputs":[1]})),
-            ("const",json!({"constant":"key"}),json!({"outputs":[2]})),
+            ("convert", json!({}), json!({"inputs":[[1,"key"]],"outputs":[2]})),
             ("load_index",json!({}),json!({"inputs":[[0,1],[0,2]],"outputs":[3],"release":[1,2]})),
             ("load_local",json!({"local":"slice"}),json!({"outputs":[4]})),
             ("zero",json!({"type":integer}),json!({"outputs":[5]})),

@@ -27,7 +27,7 @@ func TestAddressAndCapturePathsReportInvalidSegments(t *testing.T) {
 				instruction = Instruction{Op: OpMakeClosure, Payload: ClosurePayload{Function: "child", Captures: []AddressPayload{payload}}}
 				resultType = "function() Void"
 			}
-			artifact.Functions = append(artifact.Functions, Function{ID: "main", Signature: testSignature("function() Void"), Code: testMicroCode([]string{resultType}, []Instruction{instruction, {Op: OpPop}}, [][2][]uint32{{nil, {0}}, {{0}, nil}})})
+			artifact.Functions = append(artifact.Functions, Function{ID: "main", Signature: testSignature("function() Void"), Code: testMicroCode([]string{resultType}, []Instruction{instruction, {Op: OpJump, Payload: JumpPayload{Target: 2}}}, [][2][]uint32{{nil, {0}}, {{testReleaseOperand(0)}, nil}})})
 			err := testValidateArtifact(&artifact)
 			var diagnostic ValidationError
 			if !errors.As(err, &diagnostic) || diagnostic.Code != test.code || !strings.HasSuffix(diagnostic.Path, ".path[0]"+test.suffix) {
@@ -79,8 +79,8 @@ func TestClosureCaptureAddressValidation(t *testing.T) {
 		{Code: &MicroCode{}, ID: "fn.child", Signature: testSignature("function() Void"), Upvalues: []Upvalue{{ID: "x", Type: testType("Int64")}}},
 		{ID: "fn.main", Signature: testSignature("function() Void"), Code: testMicroCode([]string{"function() Void"}, []Instruction{
 			{Op: OpMakeClosure, Payload: ClosurePayload{Function: "fn.child", Captures: []AddressPayload{{Kind: "global", Global: "value", ModulePath: "lib", Export: "Value"}}}},
-			{Op: OpPop},
-		}, [][2][]uint32{{nil, {0}}, {{0}, nil}})},
+			{Op: OpJump, Payload: JumpPayload{Target: 2}},
+		}, [][2][]uint32{{nil, {0}}, {{testReleaseOperand(0)}, nil}})},
 	}
 	if err := testValidateArtifact(&artifact); err == nil || !strings.Contains(err.Error(), "capture cannot contain export identity") {
 		t.Fatalf("capture validation: %v", err)

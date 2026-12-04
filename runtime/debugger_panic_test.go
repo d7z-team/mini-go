@@ -15,10 +15,7 @@ func TestDebuggerSchemaPanic(t *testing.T) {
 		ID:        "fn.main",
 		Signature: testSignature("function() Void"),
 		Locals:    []ir.Local{{ID: "local.msg", Type: testType("String")}},
-		Code: testMicroCode([]string{"String"}, []ir.Instruction{{
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.message"},
-		}, {
+		Code: testMicroCode([]string{"String"}, []ir.Instruction{{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("String")}}, {
 			Op:      ir.OpStoreLocal,
 			Payload: ir.LocalPayload{Local: "local.msg"},
 		}, {
@@ -26,7 +23,7 @@ func TestDebuggerSchemaPanic(t *testing.T) {
 			Payload: ir.LocalPayload{Local: "local.msg"},
 		}, {
 			Op: ir.OpPanic,
-		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, {0}}, {{0}, nil}}),
+		}}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, nil}, {nil, {0}}, {{0}, nil}}),
 	}}
 	artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.main"}}
 	setTestInstructionLocations(t, &artifact, testInstructionLocation{function: "fn.main", pc: 3, line: 9, column: 2})
@@ -68,13 +65,10 @@ func TestDebuggerSchemaDeferredReturn(t *testing.T) {
 			Payload: ir.ClosurePayload{Function: "fn.cleanup"},
 		}, {
 			Op: ir.OpDeferPush, Payload: ir.DeferPayload{},
-		}, {
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.answer"},
-		}, {
+		}, {Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}}, {
 			Op:      ir.OpReturn,
 			Payload: ir.ReturnPayload{ResultCount: 1},
-		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, {1}}, {{1}, nil}}),
+		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {[]uint32{testConstantOperand(0)}, {1}}, {{1}, nil}}),
 	}, {
 		ID:        "fn.cleanup",
 		Signature: testSignature("function() Void"),
@@ -117,9 +111,9 @@ func TestDebuggerSchemaDeferredReturn(t *testing.T) {
 func TestDebuggerSchemaDeferredRecover(t *testing.T) {
 	artifact := deferredPanicTestArtifact(testMicroCode([]string{"Any"}, []ir.Instruction{
 		{Op: ir.OpRecover},
-		{Op: ir.OpPop},
+		{Op: ir.OpJump, Payload: ir.JumpPayload{Target: 2}},
 		{Op: ir.OpReturn, Payload: ir.ReturnPayload{ResultCount: 0}},
-	}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, nil}}))
+	}, [][2][]uint32{{nil, {0}}, {{testReleaseOperand(0)}, nil}, {nil, nil}}))
 	setTestInstructionLocations(t, &artifact, testInstructionLocation{function: "fn.cleanup", pc: 0, line: 8, column: 2})
 
 	debugger := NewDebugger()

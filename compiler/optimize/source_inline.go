@@ -381,6 +381,9 @@ func inlineSourceCalls(program *hir.Program, level Level, imports map[string]Inl
 				if s.Label != "" {
 					s.Label = prefix + s.Label
 				}
+				for i := range s.ValueCases {
+					s.ValueCases[i].Label = prefix + s.ValueCases[i].Label
+				}
 				for i := range s.Targets {
 					s.Targets[i].Local = locals[s.Targets[i].Local]
 					s.Targets[i].Rebind = false

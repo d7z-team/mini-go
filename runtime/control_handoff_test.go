@@ -14,9 +14,9 @@ func TestControlRequestReturnsTaskAtInstructionBoundaryWithoutConsumingBudget(t 
 		ID: "fn.main", Signature: testSignature("function()"),
 		Code: testMicroCode([]string{"Bool"}, []ir.Instruction{
 			{Op: ir.OpZero, Payload: testTypePayload("Bool")},
-			{Op: ir.OpPop},
+			{Op: ir.OpJump, Payload: ir.JumpPayload{Target: 2}},
 			{Op: ir.OpReturn, Payload: ir.ReturnPayload{}},
-		}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, nil}}),
+		}, [][2][]uint32{{nil, {0}}, {{testReleaseOperand(0)}, nil}, {nil, nil}}),
 	}}
 	vm, err := loadTestEngine(artifact)
 	if err != nil {

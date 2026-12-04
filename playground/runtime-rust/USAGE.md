@@ -17,7 +17,10 @@
 镜像中的包体使用分段二进制编码，并封装为 JSON 字符串。需要读取或构造包时使用
 `contract::binary::decode_package`、`contract::binary::encode_package`；镜像清单与独立调试符号仍为 JSON。
 
-用 `LoadOptions.supported_extensions` 指定实例可执行的计算助记符，例如 `find_byte`。默认采用本端实现的操作，空集合选择源码回退。热补丁沿用原实例策略。[手写 VM 汇编](../../USAGE.md#手写-vm-汇编)
+用 `LoadOptions.supported_extensions` 设置 Program 允许的计算助记符，用 `InstanceOptions.supported_extensions`
+设置实例策略，例如 `find_byte`。底层 VM 可用 `instance::Instance::with_operation_policy` 指定实例策略。
+查询取后端实现与两级策略的交集；省略策略使用本端实现，空集合选择源码回退。热补丁保留实例策略。
+参见[手写 VM 汇编](../../USAGE.md#手写-vm-汇编)。
 
 ```rust
 use mini_go::{
@@ -76,8 +79,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## 手动推进与并行执行
 
-同步 owner 可以使用 `mini_go::instance::Instance::poll_steps` 推进指定数量的 guest 指令，并通过
-`Instance::wake` 等待异步事件。长期运行示例见 [long_running.rs](examples/long_running.rs)。
+同步 owner 可以使用 `mini_go::instance::Instance::poll_steps(count)` 推进至多 `count` 个逻辑步数，
+通过 `Instance::wake` 取得异步事件唤醒器。等待时在轮询前读取 `Wake::epoch`，按观察到的 epoch 调用
+`Wake::wait`，避免遗漏轮询期间到达的事件。长期运行示例见 [long_running.rs](examples/long_running.rs)。
 
 共享句柄通过 `InstanceOptions::parallelism` 设置实例内同时推进的 task；多个实例可以共享由宿主创建的
 `Executor`，并在所有实例关闭后关闭 executor：

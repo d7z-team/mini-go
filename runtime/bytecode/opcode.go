@@ -7,9 +7,7 @@ const (
 	OpInvalid Opcode = iota
 	OpTypeDispatch
 	OpSelect
-	OpConst
 	OpZero
-	OpPop
 	OpUnary
 	OpBinary
 	OpLoadLocal
@@ -18,7 +16,6 @@ const (
 	OpStoreUpvalue
 	OpLoadGlobal
 	OpStoreGlobal
-	OpLabel
 	OpJump
 	OpJumpIf
 	OpReturn
@@ -37,8 +34,6 @@ const (
 	OpMakeWaitable
 	OpLoadIndex
 	OpLoadIndexOK
-	OpStringRuneAt
-	OpStringNextRuneIndex
 	OpSlice
 	OpLen
 	OpCap
@@ -46,7 +41,6 @@ const (
 	OpDelete
 	OpClear
 	OpCopy
-	OpMapKeys
 	OpMapIterInit
 	OpMapIterNext
 	OpMapIterClose
@@ -62,10 +56,6 @@ const (
 	OpWaitableSend
 	OpWaitableRecv
 	OpWaitableRecvOK
-	OpWaitableCanRecv
-	OpWaitableTryRecv
-	OpWaitableTrySend
-	OpWaitableCanSend
 	OpWaitableClose
 	OpInitModule
 	OpLoadExport
@@ -83,6 +73,8 @@ const (
 	OpHasOps
 	OpFindByte
 	OpSHA256Compress
+	OpStringDecodeRune
+	OpSwitchValue
 	opcodeLimit
 )
 

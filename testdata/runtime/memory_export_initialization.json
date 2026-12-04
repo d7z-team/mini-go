@@ -60,10 +60,15 @@
               {
                 "result_count": 1
               }
+            ],
+            "jump": [
+              {
+                "target": 2
+              }
             ]
           },
-          "instructions": "AQVAAAABBQABATQAAgE1AAMBEQAEAQ==",
-          "operands": "AQUAAQAAAAEAAAABAAAAAQEAAAEAAQEAAQEAAQAAAAEAAA==",
+          "instructions": "AQU2AAABDAABAS4AAgEvAAMBDgAEAQ==",
+          "operands": "AQUAAQAAAAAAAQAAAAEBAAABAAEBAAEBAAEAAAABAAA=",
           "blocks": "AQUAAf////8PAQEB/////w8BAgH/////DwEDAf////8PAQQB/////w8B"
         }
       }
@@ -134,7 +139,7 @@
               {}
             ]
           },
-          "instructions": "AQMEAAABDQABAREAAgE=",
+          "instructions": "AQMDAAABCwABAQ4AAgE=",
           "operands": "AQMAAQAAAAEAAAABAAAAAAAA",
           "blocks": "AQMAAf////8PAQEB/////w8BAgH/////DwE="
         }
@@ -190,11 +195,6 @@
             }
           ],
           "descriptors": {
-            "const": [
-              {
-                "constant": "answer"
-              }
-            ],
             "global": [
               {
                 "global": "value"
@@ -202,10 +202,18 @@
             ],
             "return": [
               {}
+            ],
+            "type": [
+              {
+                "type": {
+                  "kind": 3,
+                  "primitive": 3
+                }
+              }
             ]
           },
-          "instructions": "AQMDAAABDQABAREAAgE=",
-          "operands": "AQMAAQAAAAEAAAABAAAAAAAA",
+          "instructions": "AQMtAAABCwABAQ4AAgE=",
+          "operands": "AQMBAQABAAAAAQAAAAEAAAAAAAA=",
           "blocks": "AQMAAf////8PAQEB/////w8BAgH/////DwE="
         }
       }

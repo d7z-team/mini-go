@@ -112,14 +112,6 @@
               "local": "pointer"
             }
           ],
-          "const": [
-            {
-              "constant": "length"
-            },
-            {
-              "constant": "length"
-            }
-          ],
           "makeslice": [
             {
               "type": {
@@ -138,10 +130,32 @@
             {
               "result_count": 1
             }
+          ],
+          "type": [
+            {
+              "type": {
+                "kind": 3,
+                "primitive": 3
+              }
+            },
+            {
+              "type": {
+                "kind": 3,
+                "primitive": 3
+              }
+            }
+          ],
+          "jump": [
+            {
+              "target": 5
+            },
+            {
+              "target": 8
+            }
           ]
         },
-        "instructions": "AQs0AAABCQABAQMAAgEdAAMBBQAEAQMBBQEdAQYBBQAHAQgBCAE1AAkBEQAKAQ==",
-        "operands": "AQsAAQAAAAEAAAABAAAAAQEAAAEAAQECAQEAAQACAAECAAABAQAAAQABAQIBAQABAAIAAQIAAAEAAAABAAABAQEAAAEAAQABAQA=",
+        "instructions": "AQsuAAABBwABAS0AAgEaAAMBDAAEAS0BBQEaAQYBDAEHAQYBCAEvAAkBDgAKAQ==",
+        "operands": "AQsAAQAAAAEAAAABAAABAQABAQAAAQABAQIBAQAAAAECAAEBAAEBAAABAAEBAgEBAAAAAQIAAAEAAAABAAABAQEAAAEAAQABAQA=",
         "blocks": "AQsAAf////8PAQEB/////w8BAgH/////DwEDAf////8PAQQB/////w8BBQH/////DwEGAf////8PAQcB/////w8BCAH/////DwEJAf////8PAQoB/////w8B"
       }
     }

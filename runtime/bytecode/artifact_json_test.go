@@ -107,7 +107,7 @@ func TestExecutionImageManifestIdentity(t *testing.T) {
 	}
 	// This fixed framing vector is independent of the JSON serializer and
 	// shared with the non-Go image loaders through runtime wire vectors.
-	if got != "9a909edc95f7ce839f39f2a2bfb956c794a525c15026806972c33d07f5f757a7" {
+	if got != "e4e32c9677ffc66f0e3b44a28e5b304e43a5b030a2f148d8254d19d1fdd10b4f" {
 		t.Fatalf("manifest hash = %s", got)
 	}
 	image.Hash = "transport metadata"
@@ -140,12 +140,13 @@ func TestDecodeJSONRoundTrip(t *testing.T) {
 		ID:        "fn.main",
 		Signature: testSignature("function() Int64"),
 		Code: testMicroCode([]string{"Int64"}, []Instruction{{
-			Op:      OpConst,
-			Payload: ConstPayload{Constant: "c.answer"},
+			Op: OpConvert,
+
+			Payload: TypePayload{Type: testType("Int64")},
 		}, {
 			Op:      OpReturn,
 			Payload: ReturnPayload{ResultCount: 1},
-		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}}),
+		}}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, nil}}),
 	}}
 	artifact.Exports = []Export{{Name: "Main", Kind: "function", ID: "fn.main"}}
 	attachTestTypeNodes(&artifact)
@@ -279,12 +280,13 @@ func TestValidationIssueCodesAreStable(t *testing.T) {
 		ID:        "fn.main",
 		Signature: testSignature("function() Void"),
 		Code: testMicroCode([]string{"Int"}, []Instruction{{
-			Op:      OpConst,
-			Payload: ConstPayload{Constant: "c.absent"},
-		}}, [][2][]uint32{{nil, {0}}}),
+			Op: OpConvert,
+
+			Payload: TypePayload{Type: testType("Int")},
+		}}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}}),
 	}}
 	err = testValidateArtifact(&artifact)
-	if code := ValidationCode(err); code != "ir.reference.unknown" {
+	if code := ValidationCode(err); code != "ir.validation.failed" {
 		t.Fatalf("expected unknown reference code, got %q from %v", code, err)
 	}
 
@@ -292,7 +294,7 @@ func TestValidationIssueCodesAreStable(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected validation issue")
 	}
-	if issue.Code != "ir.reference.unknown" || issue.Path == "" || issue.Message == "" {
+	if issue.Code != "ir.validation.failed" || issue.Path == "" || issue.Message == "" {
 		t.Fatalf("unexpected validation issue: %#v", issue)
 	}
 }
@@ -351,7 +353,7 @@ func TestDecodeJSONRejectsUnknownArtifactField(t *testing.T) {
 }
 
 func TestDecodeJSONRejectsUnknownPayloadField(t *testing.T) {
-	instructions, err := json.Marshal(InstructionSection{{Op: OpConst}, {Op: OpReturn, Operands: 1}})
+	instructions, err := json.Marshal(InstructionSection{{Op: OpZero}, {Op: OpReturn, Operands: 1}})
 	if err != nil {
 		t.Fatal(err)
 	}

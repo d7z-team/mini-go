@@ -9,7 +9,7 @@ import (
 // FrameReferences describes references at instruction entry. Bit positions are
 // locals, then temporaries, then upvalue cells. A runtime intersects each map
 // with initialized storage and traces each selected storage location's layout.
-// Maps use wire PCs, including labels; loaders apply their existing PC mapping.
+// Maps use executable instruction indexes, including the completion PC.
 // Operation temporaries and suspended continuations are separate runtime roots.
 type FrameReferences struct {
 	Cells []bool
@@ -35,12 +35,9 @@ func PrepareFrameReferences(fn *Function, localReferences, temporaryReferences, 
 	if storageCells != nil && len(storageCells) != len(fn.Locals) {
 		return FrameReferences{}, errors.New("reference plan cells do not match function")
 	}
-	var flow *ControlFlow
 	var err error
-	if len(prepared) != 0 {
-		flow = prepared[0]
-	} else {
-		flow, err = AnalyzeControlFlow(fn.Code)
+	if len(prepared) == 0 {
+		_, err = AnalyzeControlFlow(fn.Code)
 		if err != nil {
 			return FrameReferences{}, err
 		}
@@ -185,10 +182,9 @@ func PrepareFrameReferences(fn *Function, localReferences, temporaryReferences, 
 				}
 			}
 		}
-		branch := func(label, binding string) {
-			target, found := flow.Labels[label]
-			if !found {
-				err = fmt.Errorf("reference plan has unknown label %q", label)
+		branch := func(target uint32, binding string) {
+			if uint64(target) > uint64(count) {
+				err = fmt.Errorf("reference plan target %d outside function", target)
 				return
 			}
 			kill := -1
@@ -200,10 +196,17 @@ func PrepareFrameReferences(fn *Function, localReferences, temporaryReferences, 
 					kill = -1
 				}
 			}
-			edges[pc] = append(edges[pc], referenceEdge{pc: target, kill: kill})
+			edges[pc] = append(edges[pc], referenceEdge{pc: int(target), kill: kill})
 		}
 		fallthroughEdge := true
 		switch operation.Op {
+		case OpSwitchValue:
+			payload := operation.Payload.(SwitchValuePayload)
+			branch(payload.Default, "")
+			for _, c := range payload.Cases {
+				branch(c.Target, "")
+			}
+			fallthroughEdge = false
 		case OpLoadLocal:
 			set(use, lookupLocal(operation.Payload.(LocalPayload).Local))
 		case OpStoreLocal:
@@ -228,9 +231,9 @@ func PrepareFrameReferences(fn *Function, localReferences, temporaryReferences, 
 		case OpTypeDispatch:
 			payload := operation.Payload.(TypeDispatchPayload)
 			set(use, lookupLocal(payload.Subject))
-			branch(payload.Default, payload.DefaultLocal)
+			branch(payload.DefaultTarget, payload.DefaultLocal)
 			for _, match := range payload.Cases {
-				branch(match.Label, match.Binding)
+				branch(match.Target, match.Binding)
 			}
 			fallthroughEdge = false
 		case OpSelect:
@@ -258,7 +261,7 @@ func PrepareFrameReferences(fn *Function, localReferences, temporaryReferences, 
 				}
 			}
 		case OpJump, OpJumpIf:
-			branch(operation.Payload.(JumpPayload).Label, "")
+			branch(operation.Payload.(JumpPayload).Target, "")
 			fallthroughEdge = operation.Op != OpJump
 		case OpReturn, OpPanic, OpTailCallDirect:
 			fallthroughEdge = false

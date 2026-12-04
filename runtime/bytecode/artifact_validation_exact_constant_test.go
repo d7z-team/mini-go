@@ -52,12 +52,13 @@ func TestArtifactValidationRejectsUntypedConstantInRuntimeInstruction(t *testing
 		ID:        "fn.main",
 		Signature: testSignature("function() Void"),
 		Code: testMicroCode([]string{"Float64"}, []Instruction{{
-			Op:      OpConst,
-			Payload: ConstPayload{Constant: "const.Third"},
-		}}, [][2][]uint32{{nil, {0}}}),
+			Op: OpConvert,
+
+			Payload: TypePayload{Type: testType("Float64")},
+		}}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}}),
 	}}
 	err := testValidateArtifact(&artifact)
-	if err == nil || !strings.Contains(err.Error(), "cannot be used by runtime instructions") {
+	if err == nil || !strings.Contains(err.Error(), "untyped constant is not an execution operand") {
 		t.Fatalf("Validate error = %v", err)
 	}
 }

@@ -62,9 +62,9 @@ func testSchedulerRotation(t *testing.T, budgets []int) {
 		Code: testMicroCode([]string{"function() Void", "Bool"}, []ir.Instruction{
 			{Op: ir.OpMakeClosure, Payload: ir.ClosurePayload{Function: "fn.child"}},
 			{Op: ir.OpSpawn, Payload: ir.CallPayload{}},
-			{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "const.true"}},
+			{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Bool")}},
 			{Op: ir.OpStoreGlobal, Payload: ir.GlobalPayload{Global: "global.ready"}},
-		}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, {1}}, {{1}, nil}}),
+		}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {[]uint32{testConstantOperand(0)}, {1}}, {{1}, nil}}),
 	}, {
 		ID: "fn.child", Signature: testSignature("function() Void"), Code: child,
 	}}

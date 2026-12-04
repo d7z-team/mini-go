@@ -19,9 +19,9 @@ func exportAddressArtifacts() (ir.Artifact, ir.Artifact) {
 	dependency.Constants = []ir.Constant{{ID: "const.initial", Type: testType("Int64"), Value: []byte("1")}}
 	dependency.Functions = []ir.Function{{ID: "fn.init", Signature: testSignature("function() Void"), Code: testMicroCode([]string{"Ptr<Int64>", "Int64"}, []ir.Instruction{
 		{Op: ir.OpAddressOf, Payload: ir.AddressPayload{Kind: "global", Global: "global.item", Path: []ir.AddressPathSegment{{Kind: "field", Field: "N"}}}},
-		{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "const.initial"}},
+		{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}},
 		{Op: ir.OpStoreIndirect},
 		{Op: ir.OpReturn, Payload: ir.ReturnPayload{}},
-	}, [][2][]uint32{{nil, {0}}, {nil, {1}}, {{0, 1}, nil}, {nil, nil}})}}
+	}, [][2][]uint32{{nil, {0}}, {[]uint32{testConstantOperand(0)}, {1}}, {{0, 1}, nil}, {nil, nil}})}}
 	return root, dependency
 }

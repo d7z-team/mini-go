@@ -80,11 +80,11 @@ func TestComplexConstantAndLocalCopiesPreserveComponents(t *testing.T) {
 	typ := types.Builtin(types.PrimitiveComplex128)
 	artifact.Constants = []ir.Constant{{ID: "value", Type: typ, Value: json.RawMessage(`{"real":2,"imag":3}`)}}
 	artifact.Functions = []ir.Function{{ID: "fn.entry", Signature: testSignature("function() Complex128"), Locals: []ir.Local{{ID: "value", Type: typ}}, Code: testMicroCode([]string{"Complex128"}, []ir.Instruction{
-		{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "value"}},
+		{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Complex128")}},
 		{Op: ir.OpStoreLocal, Payload: ir.LocalPayload{Local: "value"}},
 		{Op: ir.OpLoadLocal, Payload: ir.LocalPayload{Local: "value"}},
 		{Op: ir.OpReturn, Payload: ir.ReturnPayload{ResultCount: 1}},
-	}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, {0}}, {{0}, nil}})}}
+	}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, nil}, {nil, {0}}, {{0}, nil}})}}
 	instance, err := patchTestProgram(t, artifact, "complex-copy").Instantiate(t.Context(), InstanceOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -117,10 +117,10 @@ func TestNumericConversionReportsBooleanOperand(t *testing.T) {
 	artifact := ir.NewArtifact("register/invalid-conversion", "main")
 	artifact.Constants = []ir.Constant{{ID: "value", Type: types.Builtin(types.PrimitiveBool), Value: json.RawMessage(`true`)}}
 	artifact.Functions = []ir.Function{{ID: "fn.entry", Signature: testSignature("function() Int"), Code: testMicroCode([]string{"Bool", "Int"}, []ir.Instruction{
-		{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "value"}},
+		{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Bool")}},
 		{Op: ir.OpConvert, Payload: ir.TypePayload{Type: types.Builtin(types.PrimitiveInt)}},
 		{Op: ir.OpReturn, Payload: ir.ReturnPayload{ResultCount: 1}},
-	}, [][2][]uint32{{nil, {0}}, {{0}, {1}}, {{1}, nil}})}}
+	}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, {1}}, {{1}, nil}})}}
 	instance, err := patchTestProgram(t, artifact, "invalid-conversion").Instantiate(t.Context(), InstanceOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -134,14 +134,14 @@ func TestNumericConversionReportsBooleanOperand(t *testing.T) {
 func TestDirectLocalOutputLoopCommitsWithinOneStep(t *testing.T) {
 	artifact := microcodeLoopArtifact(t, 9)
 	code := artifact.Functions[0].Code
-	code.Operands[1].Outputs[0] = ir.LocalOutput
-	code.Instructions = append(code.Instructions[:2], code.Instructions[3:]...)
+	code.Operands[0].Outputs[0] = ir.LocalOutput
+	code.Instructions = append(code.Instructions[:1], code.Instructions[2:]...)
 	// The eliminated store's temporary is never produced or observed.
 	code.Types = code.Types[1:]
-	code.Operands[3].Outputs[0] = 0
-	code.Operands[4].Inputs[0].Index = 0
-	code.Operands[4].Release[0] = 0
-	code.Operands[2] = ir.RegisterFlow{}
+	code.Operands[2].Outputs[0] = 0
+	code.Operands[3].Inputs[0].Index = 0
+	code.Operands[3].Release[0] = 0
+	code.Operands[1] = ir.RegisterFlow{}
 	code.Blocks = []ir.BasicBlock{
 		{First: 0, Count: 3, Fallthrough: 1, Cost: 3},
 		{First: 3, Count: 1, Fallthrough: ir.NoBlock, Cost: 1},

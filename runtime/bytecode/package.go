@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"iter"
-	"maps"
 	"slices"
 
 	"github.com/d7z-team/mini-go/compiler/types"
@@ -220,8 +219,6 @@ func (p Package) CopyControlFlow(function string) (*ControlFlow, error) {
 		return nil, fmt.Errorf("unknown package function %q", function)
 	}
 	graph := *p.data.facts.graphs[function]
-	graph.Labels = maps.Clone(graph.Labels)
-	graph.WireToExecutable = slices.Clone(graph.WireToExecutable)
 	graph.Blocks = slices.Clone(graph.Blocks)
 	for i := range graph.Blocks {
 		graph.Blocks[i].Successors = slices.Clone(graph.Blocks[i].Successors)

@@ -34,14 +34,15 @@ func (p *Program) Identity() ProgramIdentity {
 }
 
 type programCode struct {
-	queries            []ir.Extensions
-	disabledExtensions ir.Extensions
-	image              ir.ExecutionImage
-	root               *executable
-	modules            map[string]*executable
-	moduleOrder        []string
-	entries            map[string]string
-	packageHashes      map[string]string
+	queries               []ir.Extensions
+	disabledExtensions    ir.Extensions
+	implementedExtensions ir.Extensions
+	image                 ir.ExecutionImage
+	root                  *executable
+	modules               map[string]*executable
+	moduleOrder           []string
+	entries               map[string]string
+	packageHashes         map[string]string
 }
 
 func (p *Program) Hash() string {
@@ -222,6 +223,16 @@ func LoadExecutionImageWithOptions(image ir.ExecutionImage, options LoadOptions)
 		return nil, err
 	}
 	var queries []ir.Extensions
+	var implementedNames []string
+	for _, operation := range ir.IntrinsicDescriptors() {
+		if operation.Compute != 0 && intrinsicImplementations[operation.ID] != nil {
+			implementedNames = append(implementedNames, operation.Compute.String())
+		}
+	}
+	implemented, err := ir.ParseExtensions(implementedNames)
+	if err != nil {
+		return nil, err
+	}
 	ids := make(map[ir.Extensions]uint32)
 	for _, path := range moduleOrder {
 		for _, fn := range modules[path].Functions {
@@ -256,7 +267,7 @@ func LoadExecutionImageWithOptions(image ir.ExecutionImage, options LoadOptions)
 	}
 	return &Program{code: &programCode{
 		image: ownedImage, queries: queries, disabledExtensions: options.DisabledExtensions, root: root, modules: modules, moduleOrder: moduleOrder,
-		entries: entries, packageHashes: packageHashes,
+		entries: entries, packageHashes: packageHashes, implementedExtensions: implemented,
 	}}, nil
 }
 
@@ -389,7 +400,7 @@ func (p *Program) newVM(options InstanceOptions) (*vm, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := vm.installInitialRevision(p, p.code.disabledExtensions.Union(options.DisabledExtensions)); err != nil {
+	if err := vm.installInitialRevision(p, options.DisabledExtensions); err != nil {
 		vm.closeRevisions()
 		return nil, err
 	}

@@ -14,7 +14,11 @@ fn any_constants_follow_go_scalar_decoding_and_host_boundary_failures() {
     let returning = support::micro_code(
         json!([{"kind":2}]),
         &[
-            ("const", json!({"constant":"raw"}), json!({"outputs":[0]})),
+            (
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"raw"]],"outputs":[0]}),
+            ),
             (
                 "return",
                 json!({"result_count":1}),
@@ -25,8 +29,12 @@ fn any_constants_follow_go_scalar_decoding_and_host_boundary_failures() {
     let discarded = support::micro_code(
         json!([{"kind":2}]),
         &[
-            ("const", json!({"constant":"raw"}), json!({"outputs":[0]})),
-            ("pop", json!({}), json!({"inputs":[[0,0]],"release":[0]})),
+            (
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"raw"]],"outputs":[0]}),
+            ),
+            ("jump", json!({}), json!({"release":[0]})),
         ],
     );
     for (raw, expected) in [
@@ -116,8 +124,12 @@ fn preparation_validates_constant_ranges_and_exact_metadata() {
     let code = support::micro_code(
         json!([{"kind":3,"primitive":15}]),
         &[
-            ("const", json!({"constant":"third"}), json!({"outputs":[0]})),
-            ("pop", json!({}), json!({"inputs":[[0,0]],"release":[0]})),
+            (
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"third"]],"outputs":[0]}),
+            ),
+            ("jump", json!({}), json!({"release":[0]})),
         ],
     );
     let image =
@@ -139,8 +151,16 @@ fn byte_constant_backing_is_shared_within_an_instance_and_isolated_between_insta
     let code = support::micro_code(
         json!([slice, integer, byte, integer]),
         &[
-            ("const", json!({"constant":"data"}), json!({"outputs":[0]})),
-            ("const", json!({"constant":"index"}), json!({"outputs":[1]})),
+            (
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"data"]],"outputs":[0]}),
+            ),
+            (
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"index"]],"outputs":[1]}),
+            ),
             (
                 "load_index",
                 json!({}),
@@ -156,9 +176,21 @@ fn byte_constant_backing_is_shared_within_an_instance_and_isolated_between_insta
                 json!({"local":"previous"}),
                 json!({"inputs":[[0,3]],"release":[3]}),
             ),
-            ("const", json!({"constant":"data"}), json!({"outputs":[0]})),
-            ("const", json!({"constant":"index"}), json!({"outputs":[1]})),
-            ("const", json!({"constant":"value"}), json!({"outputs":[2]})),
+            (
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"data"]],"outputs":[0]}),
+            ),
+            (
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"index"]],"outputs":[1]}),
+            ),
+            (
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"value"]],"outputs":[2]}),
+            ),
             (
                 "store_index",
                 json!({}),

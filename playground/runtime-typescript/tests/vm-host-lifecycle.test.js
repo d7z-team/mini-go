@@ -22,8 +22,7 @@ function ffiImage() {
   fn.code = {
     types: [string, string, bytes, string, integer, bytes],
     descriptors: {
-      const: [{ constant: "route" }, { constant: "payload" }],
-      type: [{ type: bytes }],
+      type: [{ type: bytes }, { type: string }],
       callimport: [
         {
           name: "host.call_bytes_v1",
@@ -33,15 +32,15 @@ function ffiImage() {
       return: [{ result_count: 1 }],
     },
     instructions: [
-      [Opcode.const, 0, 0],
-      [Opcode.const, 1, 1],
+      [Opcode.convert, 1, 0],
+      [Opcode.convert, 1, 1],
       [Opcode.convert, 0, 4],
       [Opcode.call_import, 0, 2],
       [Opcode.return, 0, 3],
     ],
     operands: [
-      { outputs: [0] },
-      { outputs: [1] },
+      { inputs: [[1, 0]], outputs: [0] },
+      { inputs: [[1, 1]], outputs: [1] },
       {
         inputs: [
           [0, 0],

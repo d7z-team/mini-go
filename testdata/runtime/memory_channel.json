@@ -95,14 +95,6 @@
           }
         ],
         "descriptors": {
-          "const": [
-            {
-              "constant": "capacity"
-            },
-            {
-              "constant": "answer"
-            }
-          ],
           "makewaitable": [
             {
               "type": {
@@ -141,10 +133,24 @@
             {
               "result_count": 2
             }
+          ],
+          "type": [
+            {
+              "type": {
+                "kind": 3,
+                "primitive": 3
+              }
+            },
+            {
+              "type": {
+                "kind": 3,
+                "primitive": 3
+              }
+            }
           ]
         },
-        "instructions": "AQoDAAABHgABAQkAAgEIAQMBAwEEATcABQECAAYBCAIHAQgDCAERAAkB",
-        "operands": "AQoAAQAAAAEAAAEBAQAAAQABAAEBAAABAQAAAAEAAAACAAEAAAACAQAAAAAAAAABAAAAAAECAAACAAAAAgACAAIA",
+        "instructions": "AQotAAABGwABAQcAAgEGAQMBLQEEATEABQECAAYBBgIHAQYDCAEOAAkB",
+        "operands": "AQoBAQABAAAAAQAAAQEBAAABAAEAAQEAAAEBAAABAQEBAAAAAgABAAAAAgEAAAAAAAAAAQAAAAABAgAAAgAAAAIAAgACAA==",
         "blocks": "AQoAAf////8PAQEB/////w8BAgH/////DwEDAf////8PAQQB/////w8BBQH/////DwEGAf////8PAQcB/////w8BCAH/////DwEJAf////8PAQ=="
       }
     }

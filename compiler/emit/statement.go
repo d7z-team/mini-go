@@ -24,6 +24,30 @@ func (e *packageEmitter) lowerFunction(function *hir.Function, symbols *ir.Funct
 			return ir.MicroCode{}, fmt.Errorf("%s: %w", function.ID, err)
 		}
 	}
+	for _, branch := range l.branches {
+		target, ok := l.labelPCs[branch.label]
+		if !ok {
+			return ir.MicroCode{}, fmt.Errorf("branch target %q not found", branch.label)
+		}
+		switch branch.op {
+		case ir.OpJump, ir.OpJumpIf:
+			l.code.Descriptors.Jump[branch.descriptor].Target = target
+		case ir.OpTypeDispatch:
+			p := &l.code.Descriptors.TypeDispatch[branch.descriptor]
+			if branch.caseIndex < 0 {
+				p.DefaultTarget = target
+			} else {
+				p.Cases[branch.caseIndex].Target = target
+			}
+		case ir.OpSwitchValue:
+			p := &l.code.Descriptors.SwitchValue[branch.descriptor]
+			if branch.caseIndex < 0 {
+				p.Default = target
+			} else {
+				p.Cases[branch.caseIndex].Target = target
+			}
+		}
+	}
 	return l.code, l.err
 }
 
@@ -81,6 +105,9 @@ func (l *slotLowerer) sourceStatement(stmt hir.Statement, yielded *[]ir.Operand)
 		return err
 	}
 	if start == len(l.code.Instructions) {
+		if stmt.Kind == hir.StmtLabel && len(points) > 0 {
+			l.symbols.Locations = append(l.symbols.Locations, ir.InstructionSymbol{PC: start, Points: points, Inline: id})
+		}
 		return nil
 	}
 	if len(stmt.Inline) == 0 && len(points) > 0 {
@@ -115,7 +142,7 @@ func (l *slotLowerer) branch(condition hir.Expression, target string, when bool)
 			if err := l.branch(*condition.Right, target, when); err != nil {
 				return err
 			}
-			l.emit(ir.OpLabel, ir.LabelPayload{Label: end}, nil)
+			l.markLabel(end)
 			return nil
 		}
 	}
@@ -123,7 +150,7 @@ func (l *slotLowerer) branch(condition hir.Expression, target string, when bool)
 	if err != nil {
 		return err
 	}
-	l.emit(ir.OpJumpIf, ir.JumpPayload{Label: target, Negate: !when}, inputs)
+	l.jump(ir.OpJumpIf, target, !when, inputs)
 	return nil
 }
 
@@ -148,7 +175,7 @@ func (l *slotLowerer) statement(stmt hir.Statement) error {
 				if err := l.statement(hir.Statement{Kind: hir.StmtReturn, Results: []hir.Expression{*condition.Right}}); err != nil {
 					return err
 				}
-				l.emit(ir.OpLabel, ir.LabelPayload{Label: short}, nil)
+				l.markLabel(short)
 				value := []byte("false")
 				if when {
 					value = []byte("true")
@@ -215,9 +242,11 @@ func (l *slotLowerer) statement(stmt hir.Statement) error {
 	case hir.StmtJumpIf:
 		return l.branch(stmt.Expr, stmt.Label, !stmt.BranchNegated)
 	case hir.StmtJump:
-		op, payload = ir.OpJump, ir.JumpPayload{Label: stmt.Label}
+		l.jump(ir.OpJump, stmt.Label, false, nil)
+		return l.err
 	case hir.StmtLabel:
-		op, payload = ir.OpLabel, ir.LabelPayload{Label: stmt.Label}
+		l.markLabel(stmt.Label)
+		return l.err
 	case hir.StmtInitModule:
 		op, payload = ir.OpInitModule, ir.InitModulePayload{ModulePath: stmt.Module}
 	case hir.StmtMapIterInit, hir.StmtMapIterClose:
@@ -234,9 +263,35 @@ func (l *slotLowerer) statement(stmt hir.Statement) error {
 	case hir.StmtTypeDispatch:
 		cases := make([]ir.TypeCase, len(stmt.TypeCases))
 		for i, match := range stmt.TypeCases {
-			cases[i] = ir.TypeCase{Type: match.Type, Label: match.Label, Binding: match.Binding, Original: match.Original}
+			cases[i] = ir.TypeCase{Type: match.Type, Binding: match.Binding, Original: match.Original}
 		}
-		op, payload = ir.OpTypeDispatch, ir.TypeDispatchPayload{Subject: stmt.Local, Default: stmt.Label, DefaultLocal: stmt.DefaultLocal, Cases: cases}
+		descriptor := uint32(len(l.code.Descriptors.TypeDispatch))
+		l.branches = append(l.branches, branchTarget{op: ir.OpTypeDispatch, descriptor: descriptor, caseIndex: -1, label: stmt.Label})
+		for i, match := range stmt.TypeCases {
+			l.branches = append(l.branches, branchTarget{op: ir.OpTypeDispatch, descriptor: descriptor, caseIndex: i, label: match.Label})
+		}
+		op, payload = ir.OpTypeDispatch, ir.TypeDispatchPayload{Subject: stmt.Local, DefaultLocal: stmt.DefaultLocal, Cases: cases}
+	case hir.StmtSwitchValue:
+		inputs, err := l.expression(stmt.Expr)
+		if err != nil {
+			return err
+		}
+		descriptor := uint32(len(l.code.Descriptors.SwitchValue))
+		p := ir.SwitchValuePayload{Type: stmt.Expr.Type, Cases: make([]ir.ValueCase, len(stmt.ValueCases))}
+		l.branches = append(l.branches, branchTarget{op: ir.OpSwitchValue, descriptor: descriptor, caseIndex: -1, label: stmt.Label})
+		for i, match := range stmt.ValueCases {
+			value, err := l.expression(match.Value)
+			if err != nil {
+				return err
+			}
+			if len(value) != 1 || value[0].Kind != ir.OperandConstant {
+				return errors.New("switch case must be constant")
+			}
+			p.Cases[i].Constant = l.artifact.Constants[value[0].Index].ID
+			l.branches = append(l.branches, branchTarget{op: ir.OpSwitchValue, descriptor: descriptor, caseIndex: i, label: match.Label})
+		}
+		l.emit(ir.OpSwitchValue, p, inputs)
+		return l.err
 	default:
 		return fmt.Errorf("unsupported statement %q", stmt.Kind)
 	}

@@ -23,8 +23,6 @@ const (
 	ValidationPayloadUnexpected          = "ir.payload.unexpected"
 	ValidationPayloadInvalidJSON         = "ir.payload.invalid_json"
 	ValidationIDDuplicate                = "ir.id.duplicate"
-	ValidationLabelDuplicate             = "ir.label.duplicate"
-	ValidationLabelUnknown               = "ir.label.unknown"
 	ValidationDebugFileDuplicate         = "ir.debug.file.duplicate"
 	ValidationReferenceOutOfRange        = "ir.reference.out_of_range"
 	ValidationSchemaMismatch             = "ir.schema.mismatch"

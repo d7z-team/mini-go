@@ -8,53 +8,6 @@ import (
 	ir "github.com/d7z-team/mini-go/compiler/hir"
 )
 
-func TestLowerControlFlowUsesExplicitLabels(t *testing.T) {
-	boolType := ast.TypeExpr{Kind: ast.TypeName, Name: "Bool"}
-	intType := ast.TypeExpr{Kind: ast.TypeName, Name: "Int64"}
-	program, diagnostics := lowerTestProgram(ast.Program{
-		ModulePath: "example/main",
-		Package:    "main",
-		Files: []ast.File{{
-			Path: "main.mgo",
-			Decls: []ast.Decl{{
-				Kind: ast.DeclFunc,
-				Func: &ast.FuncDecl{
-					Name: "Main",
-					Body: ast.BlockStmt{Stmts: []ast.Statement{{
-						Kind: ast.StmtIf,
-						Cond: &ast.Expression{Kind: ast.ExprLiteral, Literal: "true", Type: &boolType},
-						Body: ast.BlockStmt{},
-					}, {
-						Kind: ast.StmtFor,
-						Cond: &ast.Expression{Kind: ast.ExprLiteral, Literal: "false", Type: &boolType},
-						Body: ast.BlockStmt{},
-					}, {
-						Kind: ast.StmtSwitch,
-						Expr: &ast.Expression{Kind: ast.ExprLiteral, Literal: "1", Type: &intType},
-						Cases: []ast.CaseClause{{
-							Values: []ast.Expression{{Kind: ast.ExprLiteral, Literal: "1", Type: &intType}},
-							Body:   ast.BlockStmt{},
-						}, {
-							Default: true,
-							Body:    ast.BlockStmt{},
-						}},
-					}}},
-				},
-			}},
-		}},
-	})
-	if len(diagnostics) != 0 {
-		t.Fatalf("Lower returned diagnostics: %#v", diagnostics)
-	}
-	body := program.Functions[0].Body
-	if countStatements(body, ir.StmtJumpIf) != 3 {
-		t.Fatalf("expected three jump_if statements, got %#v", body)
-	}
-	if countStatements(body, ir.StmtLabel) < 8 {
-		t.Fatalf("expected synthetic labels, got %#v", body)
-	}
-}
-
 func TestLowerSwitchTagEvaluatesOnce(t *testing.T) {
 	intType := ast.TypeExpr{Kind: ast.TypeName, Name: "Int64"}
 	program, diagnostics := lowerTestProgram(ast.Program{
@@ -100,23 +53,28 @@ func TestLowerSwitchTagEvaluatesOnce(t *testing.T) {
 		t.Fatalf("expected Main function, got %#v", program.Functions)
 	}
 	var tagLocal string
+	var dispatch ir.Statement
 	for _, stmt := range fn.Body {
 		if stmt.Kind == ir.StmtStoreLocal && strings.Contains(stmt.Local, "switch.tag") {
-			if stmt.Expr.Kind != ir.ExprCallDirect || stmt.Expr.Function != "fn.Next" {
+			if tagLocal != "" || stmt.Expr.Kind != ir.ExprCallDirect || stmt.Expr.Function != "fn.Next" {
 				t.Fatalf("expected switch tag direct call store, got %#v", stmt)
 			}
 			tagLocal = stmt.Local
-			break
+		}
+		if stmt.Kind == ir.StmtSwitchValue {
+			dispatch = stmt
 		}
 	}
 	if tagLocal == "" {
 		t.Fatalf("expected switch tag temp store, got %#v", fn.Body)
 	}
-	for _, stmt := range fn.Body {
-		if stmt.Kind == ir.StmtJumpIf && stmt.Expr.Kind == ir.ExprBinary {
-			if stmt.Expr.Left == nil || stmt.Expr.Left.Kind != ir.ExprLocal || stmt.Expr.Left.Local != tagLocal {
-				t.Fatalf("expected case condition to read switch tag temp %q, got %#v", tagLocal, stmt.Expr)
-			}
+	if dispatch.Expr.Kind != ir.ExprLocal || dispatch.Expr.Local != tagLocal || len(dispatch.ValueCases) != 2 {
+		t.Fatalf("expected static cases to read switch tag temp %q, got %#v", tagLocal, dispatch)
+	}
+	for i, want := range []string{"1", "2"} {
+		value := dispatch.ValueCases[i].Value
+		if value.Kind != ir.ExprLiteral || value.Value == nil || value.Value.Text != want {
+			t.Fatalf("case %d: expected %s, got %#v", i, want, value)
 		}
 	}
 }
@@ -159,13 +117,8 @@ func TestLowerSwitchFallthroughJumpsToNextCase(t *testing.T) {
 	}
 	var firstCaseLabel, secondCaseLabel string
 	for _, stmt := range fn.Body {
-		if stmt.Kind == ir.StmtJumpIf {
-			if firstCaseLabel == "" {
-				firstCaseLabel = stmt.Label
-				continue
-			}
-			secondCaseLabel = stmt.Label
-			break
+		if stmt.Kind == ir.StmtSwitchValue && len(stmt.ValueCases) == 2 {
+			firstCaseLabel, secondCaseLabel = stmt.ValueCases[0].Label, stmt.ValueCases[1].Label
 		}
 	}
 	if firstCaseLabel == "" || secondCaseLabel == "" || firstCaseLabel == secondCaseLabel {

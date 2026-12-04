@@ -2,6 +2,7 @@ import { CONTRACT, Kind, Opcode, PrimitiveKind, ReflectOp } from "../src/vm/cont
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { VirtualMachine } from "../src/vm/vm";
+import { computeImplementations } from "../src/vm/compute";
 import {
   allRuntimeVectors,
   mutableImage,
@@ -11,6 +12,45 @@ import {
 import { executeVM, initializeVM } from "./support/vm.js";
 
 const opcodeOf = (instruction) => instruction[0] & 0xffff;
+
+test("guarded kernels fall back when backend implementations are absent", async () => {
+  const original = new Map(computeImplementations);
+  const expected = [17n, 2n, 66n, 41n];
+  try {
+    for (let mask = 0; mask < 4; mask++) {
+      computeImplementations.clear();
+      for (const [index, [opcode, implementation]] of [...original].entries())
+        if (mask & (1 << index)) computeImplementations.set(opcode, implementation);
+      for (const level of [0, 2]) {
+        for (const allowed of [undefined, []]) {
+          const vm = await VirtualMachine.create(
+            runtimeVector("stdlib_asm_dispatch", level).bytes,
+            allowed ? { load: { supportedExtensions: allowed } } : {},
+          );
+          try {
+            initializeVM(vm);
+            assert.equal(
+              executeVM(vm, vm.start("default", [])).roots[0].data.Integer,
+              expected[allowed ? 0 : mask],
+            );
+            await vm.patch(runtimeVector("stdlib_asm_dispatch", level === 0 ? 2 : 0).bytes);
+            assert.equal(
+              executeVM(vm, vm.start("default", [])).roots[0].data.Integer,
+              expected[allowed ? 0 : mask],
+            );
+          } finally {
+            vm.close();
+            vm.pump(1);
+          }
+        }
+      }
+    }
+  } finally {
+    computeImplementations.clear();
+    for (const [opcode, implementation] of original)
+      computeImplementations.set(opcode, implementation);
+  }
+});
 
 test("package hashes bind canonical base64 JSON bytes", async () => {
   const source = new TextDecoder().decode(runtimeVector("arithmetic", 0).bytes);
@@ -324,32 +364,14 @@ test("program loading rejects statically invalid scalar operators", async () => 
   );
 });
 
-test("label instructions retain their zero-operand contract after preparation", async () => {
-  const image = mutableImage(runtimeVector("arithmetic").bytes);
-  const artifact = Object.values(image.packages)[0].artifact;
-  const functionWithLabel = artifact.functions.find((fn) =>
-    fn.code?.instructions?.some((instruction) => opcodeOf(instruction) === 14),
-  );
-  assert.ok(functionWithLabel);
-  const instruction = functionWithLabel.code.instructions.find(
-    (candidate) => opcodeOf(candidate) === 14,
-  );
-  assert.ok(instruction);
-  instruction[2] = functionWithLabel.code.operands.length;
-  functionWithLabel.code.operands.push({ inputs: [[0, 0]] });
-  await assert.rejects(
-    VirtualMachine.create(sealImage(image), {}),
-    /operand arity mismatch/,
-    "a label must not silently discard operands when labels are stripped",
-  );
-});
-
 test("map iteration publishes direct key/value locals with an ordinary ok slot", async () => {
   const vector = runtimeVector("map_range");
   const image = mutableImage(vector.bytes);
   const artifact = Object.values(image.packages)[0].artifact;
   const main = artifact.functions.find((candidate) => candidate.id === "fn.Main");
-  const next = main.code.instructions.find((instruction) => opcodeOf(instruction) === 44);
+  const next = main.code.instructions.find(
+    (instruction) => opcodeOf(instruction) === Opcode.map_iter_next,
+  );
   assert.ok(next, "map_iter_next instruction");
   const operands = main.code.operands[next[2]];
   assert.equal(operands.outputs.length, 3);
@@ -375,14 +397,13 @@ test("reused local storage clears a slice before len observes it", async () => {
   main.code = {
     types: [integer, slice, slice, integer],
     descriptors: {
-      const: [{ constant: "one" }],
       makeslice: [{ has_capacity: true, type: slice }],
-      type: [{ type: slice }],
+      type: [{ type: slice }, { type: integer }],
       local: [{ local: "local.slice" }],
       return: [{ result_count: 1 }],
     },
     instructions: [
-      [Opcode.const, 0, 0],
+      [Opcode.convert, 1, 0],
       [Opcode.make_slice, 0, 1],
       [Opcode.store_local, 0, 2],
       [Opcode.zero, 0, 3],
@@ -391,7 +412,7 @@ test("reused local storage clears a slice before len observes it", async () => {
       [Opcode.return, 0, 6],
     ],
     operands: [
-      { outputs: [0] },
+      { inputs: [[1, 0]], outputs: [0] },
       {
         inputs: [
           [0, 0],
@@ -416,9 +437,9 @@ test("reused local storage clears a slice before len observes it", async () => {
 
 test("direct outputs require private locals while ordinary declarations can be rebound", async () => {
   for (const [name, optimization, functionID, localID, opcode] of [
-    ["direct_call_results", 0, "fn.deferred", "local.value", 22],
-    ["direct_call_results", 0, "fn.deferred", "local.result", 22],
-    ["slot_locals", 2, "fn.pointers", "local.x", 7],
+    ["direct_call_results", 0, "fn.deferred", "local.value", Opcode.call_direct],
+    ["direct_call_results", 0, "fn.deferred", "local.result", Opcode.call_direct],
+    ["slot_locals", 2, "fn.pointers", "local.x", Opcode.binary],
   ]) {
     const image = mutableImage(runtimeVector(name, optimization).bytes);
     const artifact = Object.values(image.packages)[0].artifact;
@@ -464,7 +485,9 @@ test("direct calls in a running call tree use its captured revision", async () =
   const artifact = Object.values(image.packages)[0].artifact;
   const add = artifact.functions.find((fn) => fn.id === "fn.add");
   const original = sealImage(image);
-  const binary = add.code.instructions.find((instruction) => opcodeOf(instruction) === 7);
+  const binary = add.code.instructions.find(
+    (instruction) => opcodeOf(instruction) === Opcode.binary,
+  );
   const constant = add.code.operands[binary[2]].inputs.find(([kind]) => kind === 1)[1];
   artifact.constants[constant].value += 10;
   const replacement = sealImage(image);
@@ -507,11 +530,14 @@ test("cached interface calls retain the active revision across a patch", async (
   method.code = {
     types: [integer],
     instructions: [
-      [Opcode.const, 0, 0],
+      [Opcode.convert, 0, 0],
       [Opcode.return, 0, 1],
     ],
-    descriptors: { const: [{ constant: "patch.answer" }], return: [{ result_count: 1 }] },
-    operands: [{ outputs: [0] }, { inputs: [[0, 0]], release: [0] }],
+    descriptors: { type: [{ type: integer }], return: [{ result_count: 1 }] },
+    operands: [
+      { inputs: [[1, artifact.constants.length - 1]], outputs: [0] },
+      { inputs: [[0, 0]], release: [0] },
+    ],
   };
   const vm = await VirtualMachine.create(vector.bytes, {});
   t.onTestFinished(() => {
@@ -563,21 +589,21 @@ test("exported function values bind the caller's revision", async (t) => {
         code: {
           types: [integer, callback, integer],
           instructions: [
-            [Opcode.const, 0, 0],
+            [Opcode.convert, 0, 0],
             [Opcode.store_global, 0, 1],
             [Opcode.load_export, 0, 2],
             [Opcode.call_value, 0, 3],
             [Opcode.return, 0, 4],
           ],
           descriptors: {
-            const: [{ constant: "answer" }],
+            type: [{ type: integer }],
             global: [{ global: "saved" }],
             export: [{ module_path: image.root, export: "Value" }],
             call: [{ arg_count: 0, result_count: 1 }],
             return: [{ result_count: 1 }],
           },
           operands: [
-            { outputs: [0] },
+            { inputs: [[1, 0]], outputs: [0] },
             { inputs: [[0, 0]], release: [0] },
             { outputs: [1] },
             { inputs: [[0, 1]], outputs: [2], release: [1] },
@@ -799,19 +825,14 @@ test("frame cache charges entry and scratch capacity against its bound", async (
   assert.equal(active.frameCacheBytes, 0, "closing must release the frame cache budget");
 });
 
-test("debugger maps stripped label locations back to wire PCs", async () => {
+test("debugger uses executable PCs for symbols and stack frames", async () => {
   const vector = runtimeVector("arithmetic");
   const image = mutableImage(vector.bytes);
   const modulePath = Object.keys(image.packages)[0];
   const artifact = image.packages[modulePath].artifact;
-  const fn = artifact.functions.find((candidate) =>
-    candidate.code?.instructions?.some((instruction) => opcodeOf(instruction) === Opcode.label),
-  );
+  const fn = artifact.functions.find((candidate) => candidate.id === "fn.Main");
   assert.ok(fn);
-  const labelPC = fn.code.instructions.findIndex(
-    (instruction) => opcodeOf(instruction) === Opcode.label,
-  );
-  assert.ok(labelPC >= 0);
+  const instructionPC = 0;
   const line = 73;
   const symbols = {
     format: CONTRACT.spec.symbols_format,
@@ -824,7 +845,7 @@ test("debugger maps stripped label locations back to wire PCs", async () => {
           {
             id: fn.id,
             name: "Main",
-            locations: [{ pc: labelPC, points: [{ file: "source", line, column: 1 }] }],
+            locations: [{ pc: instructionPC, points: [{ file: "source", line, column: 1 }] }],
           },
         ],
       },
@@ -849,13 +870,13 @@ test("debugger maps stripped label locations back to wire PCs", async () => {
     vm.pump(1);
     stopped = vm.debugEvents().find((event) => event.event === "stopped");
   }
-  assert.ok(stopped, "the breakpoint on the stripped label should stop execution");
+  assert.ok(stopped, "the breakpoint should stop before its instruction");
   const stack = vm.stack();
   assert.equal(stack.length, 1);
   assert.equal(
     stack[0].pc,
-    BigInt(labelPC + 1),
-    "stack PC must use the executable instruction wire PC",
+    BigInt(instructionPC),
+    "stack PC must use the executable instruction PC",
   );
   assert.deepEqual(stack[0].locations, [{ file: "main.mgo", line: BigInt(line), column: 1n }]);
 

@@ -26,16 +26,16 @@ fn type_dispatch_resumes_candidates_and_preserves_the_matching_binding() {
             "functions":[{"id":"fn.Main","signature":{"results":[integer]},
                 "locals":[{"id":"subject","type":any},{"id":"result","type":integer}],
                 "code":micro_code(json!([integer]), &[
-                    ("const",json!({"constant":"answer"}),json!({"outputs":[0]})),
+                    ("convert", json!({}), json!({"inputs":[[1,"answer"]],"outputs":[0]})),
                     ("store_local",json!({"local":"subject"}),json!({"inputs":[[0,0]],"release":[0]})),
-                    ("type_dispatch",json!({"subject":"subject","default":"failure","cases":[
-                        {"type":first_case,"label":"failure"},
-                        {"type":integer,"label":"success","binding":"result"}
+                    ("type_dispatch",json!({"subject":"subject","default":3,"cases":[
+                        {"type":first_case,"target":3},
+                        {"type":integer,"target":5,"binding":"result"}
                     ]}),json!({})),
-                    ("label",json!({"label":"failure"}),json!({})),
+
                     ("zero",json!({"type":integer}),json!({"outputs":[0]})),
                     ("return",json!({"result_count":1}),json!({"inputs":[[0,0]],"release":[0]})),
-                    ("label",json!({"label":"success"}),json!({})),
+
                     ("load_local",json!({"local":"result"}),json!({"outputs":[0]})),
                     ("return",json!({"result_count":1}),json!({"inputs":[[0,0]],"release":[0]}))])}]
         }));

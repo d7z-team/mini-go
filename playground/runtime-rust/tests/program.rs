@@ -67,11 +67,11 @@ fn dependency_cycles_are_rejected_before_preparation() {
 fn rejects_invalid_control_flow_and_captures_before_instantiation() {
     let cases = [
         (
-            json!({"id": "fn.Main", "code":micro_code(json!([]), &[("pop",json!({}),json!({}))])}),
+            json!({"id": "fn.Main", "code":micro_code(json!([]), &[("unary",json!({"operator":"!"}),json!({}))])}),
             "invalid_operand",
         ),
         (
-            json!({"id": "fn.Main", "code":micro_code(json!([]), &[("jump",json!({"label":"missing"}),json!({}))])}),
+            json!({"id": "fn.Main", "code":micro_code(json!([]), &[("jump",json!({"target":4294967295u32}),json!({}))])}),
             "invalid_jump",
         ),
         (
@@ -81,7 +81,7 @@ fn rejects_invalid_control_flow_and_captures_before_instantiation() {
         (
             json!({"id": "fn.Main", "code":micro_code(json!([{"kind":2}]), &[
                 ("make_closure",json!({"function":"fn.Main","captures":[{"kind":"local","local":"missing"}]}),json!({"outputs":[0]})),
-                ("pop",json!({}),json!({"inputs":[[0,0]],"release":[0]}))])}),
+                ("jump",json!({}),json!({"release":[0]}))])}),
             "invalid_operand",
         ),
         (
@@ -206,12 +206,12 @@ fn rejects_invalid_min_max_operator_types_and_result_shapes() {
 fn branch_join_requires_inputs_initialized_on_every_predecessor() {
     let image = support::image(json!({
         "constants": [{"id": "condition", "type": {"kind": 3, "primitive": 1}, "value": true}],
-        "functions": [{"id": "fn.Main", "code":micro_code(json!([{"kind":3,"primitive":1},{"kind":3,"primitive":3}]), &[
-            ("const",json!({"constant":"condition"}),json!({"outputs":[0]})),
-            ("jump_if",json!({"label":"join"}),json!({"inputs":[[0,0]],"release":[0]})),
+        "functions": [{"id": "fn.Main", "signature":{"results":[{"kind":3,"primitive":3}]}, "code":micro_code(json!([{"kind":3,"primitive":1},{"kind":3,"primitive":3}]), &[
+            ("convert", json!({}), json!({"inputs":[[1,"condition"]],"outputs":[0]})),
+            ("jump_if",json!({"target":3}),json!({"inputs":[[0,0]],"release":[0]})),
             ("zero",json!({"type":{"kind":3,"primitive":3}}),json!({"outputs":[1]})),
-            ("label",json!({"label":"join"}),json!({})),
-            ("pop",json!({}),json!({"inputs":[[0,1]],"release":[1]}))])}]
+
+            ("return",json!({"result_count":1}),json!({"inputs":[[0,1]],"release":[1]}))])}]
     }));
     assert_eq!(
         Program::load(&image, LoadLimits::default())

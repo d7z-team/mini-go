@@ -147,9 +147,10 @@ func (revision *instanceRevision) releasePayloadLocked() {
 }
 
 func (code *programCode) bindOperations(disabled ir.Extensions) []bool {
+	disabled = disabled.Union(code.disabledExtensions)
 	available := make([]bool, len(code.queries))
 	for i, query := range code.queries {
-		available[i] = query.Intersection(disabled).Empty()
+		available[i] = query.Intersection(code.implementedExtensions) == query && query.Intersection(disabled).Empty()
 	}
 	return available
 }

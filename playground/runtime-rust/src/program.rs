@@ -28,7 +28,20 @@ impl Revision {
         let available_queries = program
             .operation_sets
             .iter()
-            .map(|set| allowed.is_none_or(|names| set.iter().all(|op| names.contains(op))))
+            .map(|set| {
+                set.iter().all(|op| {
+                    program
+                        .implemented_operations
+                        .iter()
+                        .any(|name| *name == op)
+                        && program
+                            .decoded
+                            .supported_extensions
+                            .as_deref()
+                            .is_none_or(|names| names.contains(op))
+                        && allowed.is_none_or(|names| names.contains(op))
+                })
+            })
             .collect();
         Self {
             generation,
@@ -46,7 +59,11 @@ impl Revision {
 }
 
 mod assembly;
+mod value_switch;
+use value_switch::PreparedValueSwitch;
 mod constant;
+#[cfg(test)]
+mod operation_tests;
 pub(crate) use constant::PreparedConstant;
 mod construct;
 pub(crate) use construct::StructLayout;
@@ -153,6 +170,7 @@ pub(crate) struct PreparedFunction {
     pub block_at_pc: Vec<u32>,
     pub operand_types: Vec<Option<crate::types::TypeIdentity>>,
     pub type_dispatches: Vec<PreparedTypeDispatch>,
+    pub value_switches: Vec<PreparedValueSwitch>,
     pub aggregates: Vec<StructLayout>,
     pub field_paths: Vec<PreparedFieldPath>,
     pub globals: Vec<String>,
@@ -187,6 +205,10 @@ pub(crate) enum PreparedInstruction {
     Construct(usize),
     TypeDispatch(usize),
     Intrinsic(wire::Intrinsic),
+    Compute {
+        intrinsic: wire::Intrinsic,
+        implementation: Option<crate::instance::ComputeImplementation>,
+    },
     HasOps(usize),
     Unary(crate::operators::PreparedOperator),
     Binary(crate::operators::PreparedOperator),
@@ -195,7 +217,7 @@ pub(crate) enum PreparedInstruction {
         choose_min: bool,
         arg_count: usize,
     },
-    Constant(usize),
+    ValueSwitch(usize),
     Local {
         index: usize,
         // A single temporary released on every successor can be transferred
@@ -385,6 +407,10 @@ fn prepare_reference_plan(function: &PreparedFunction) -> (Vec<Vec<u64>>, Vec<u3
                     successors[pc].push((case.target, kill));
                 }
             }
+            PreparedInstruction::ValueSwitch(index) => {
+                let switch = &function.value_switches[*index];
+                successors[pc].extend(switch.targets().map(|target| (target, None)));
+            }
             PreparedInstruction::Jump {
                 target,
                 conditional,
@@ -413,11 +439,11 @@ fn prepare_reference_plan(function: &PreparedFunction) -> (Vec<Vec<u64>>, Vec<u3
             PreparedInstruction::Construct(_)
             | PreparedInstruction::GetPath(_)
             | PreparedInstruction::HasOps(_)
+            | PreparedInstruction::Compute { .. }
             | PreparedInstruction::Intrinsic(_)
             | PreparedInstruction::Unary(_)
             | PreparedInstruction::Binary(_)
             | PreparedInstruction::MinMax { .. }
-            | PreparedInstruction::Constant(_)
             | PreparedInstruction::Global { .. } => {
                 if pc + 1 < count {
                     successors[pc].push((pc + 1, None));
@@ -512,6 +538,7 @@ fn prepare_reference_plan(function: &PreparedFunction) -> (Vec<Vec<u64>>, Vec<u3
 
 pub struct Program {
     operation_sets: Vec<Vec<String>>,
+    implemented_operations: Vec<&'static str>,
     pub(crate) symbols: Option<wire::ProgramSymbols>,
     pub(crate) decoded: DecodedImage,
     pub(crate) functions: BTreeMap<(String, String), usize>,
@@ -559,6 +586,7 @@ impl Program {
             )?,
             None => crate::instance::Instance::new(self.clone(), options.limits)?,
         };
+        machine.bind_operation_policy(options.supported_extensions);
         machine.set_environment(options.clock, options.entropy)?;
         machine.initialize_root(&options.cancellation)?;
         crate::execution::SharedInstance::from_machine_with_options(
@@ -573,6 +601,17 @@ impl Program {
     }
 
     pub fn prepare(decoded: DecodedImage) -> Result<Self, RuntimeError> {
+        Self::prepare_with_compute(decoded, crate::instance::COMPUTE_IMPLEMENTATIONS)
+    }
+
+    pub(crate) fn prepare_with_compute(
+        decoded: DecodedImage,
+        implementations: &[(
+            &'static str,
+            wire::Intrinsic,
+            crate::instance::ComputeImplementation,
+        )],
+    ) -> Result<Self, RuntimeError> {
         let mut operation_sets = Vec::new();
         let (mut set_count, mut member_count) = (0usize, 0usize);
         let mut query_ids = HashMap::<Vec<String>, usize>::new();
@@ -590,7 +629,7 @@ impl Program {
             })
             .collect();
         for (module, artifact) in decoded.artifacts() {
-            let constants = unique_ids(artifact.constants.iter().map(|value| &value.id), module)?;
+            unique_ids(artifact.constants.iter().map(|value| &value.id), module)?;
             let globals = unique_ids(artifact.globals.iter().map(|value| &value.id), module)?;
             unique_ids(artifact.functions.iter().map(|value| &value.id), module)?;
             unique_ids(artifact.exports.iter().map(|value| &value.name), module)?;
@@ -648,7 +687,6 @@ impl Program {
                         "missing parameter locals",
                     ));
                 }
-                let mut labels = HashMap::new();
                 let mut function = PreparedFunction {
                     addressable_locals: vec![false; declaration.locals.len()],
                     targets: Vec::new(),
@@ -660,6 +698,7 @@ impl Program {
                     block_at_pc: Vec::new(),
                     operand_types: Vec::new(),
                     type_dispatches: Vec::new(),
+                    value_switches: Vec::new(),
                     aggregates: Vec::new(),
                     field_paths: Vec::new(),
                     globals: artifact
@@ -737,41 +776,6 @@ impl Program {
                 };
                 for (position, raw) in operations.iter().enumerate() {
                     let instruction = raw.clone();
-                    if let Instruction::Label(label) = instruction {
-                        {
-                            let operands = code
-                                .operands
-                                .get(code.instructions[position].operands as usize)
-                                .ok_or_else(|| {
-                                    RuntimeError::new(
-                                        "invalid_operand",
-                                        &path,
-                                        "label operand descriptor out of range",
-                                    )
-                                })?;
-                            if !operands.inputs.is_empty()
-                                || !operands.outputs.is_empty()
-                                || !operands.release.is_empty()
-                                || !operands.release_before.is_empty()
-                            {
-                                return Err(RuntimeError::new(
-                                    "invalid_operand",
-                                    &path,
-                                    "label cannot carry operands or releases",
-                                ));
-                            }
-                        }
-                        if label.label.is_empty()
-                            || labels.insert(label.label, function.code.len()).is_some()
-                        {
-                            return Err(RuntimeError::new(
-                                "invalid_label",
-                                &path,
-                                "empty or duplicate label",
-                            ));
-                        }
-                        continue;
-                    }
                     {
                         let record = &code.instructions[position];
                         let mut operands = code
@@ -839,14 +843,16 @@ impl Program {
                                         | Instruction::GetPath(_)
                                         | Instruction::Convert(_)
                                         | Instruction::LoadIndex
-                                        | Instruction::StringNextRuneIndex
+                                        | Instruction::StringDecodeRune
                                         | Instruction::CallDirect(_)
                                         | Instruction::MapIterNext(_)
                                         | Instruction::MinMax(_)
                                 ) && (operands.outputs.len() == 1
                                     || matches!(
                                         instruction,
-                                        Instruction::CallDirect(_) | Instruction::MapIterNext(_)
+                                        Instruction::CallDirect(_)
+                                            | Instruction::MapIterNext(_)
+                                            | Instruction::StringDecodeRune
                                     ))
                                     && ((output & !LOCAL_OUTPUT) as usize)
                                         < function.local_types.len()
@@ -942,9 +948,6 @@ impl Program {
                                         }
                                 })
                         }
-                        Instruction::Const(value) => constants
-                            .get(&value.constant)
-                            .is_some_and(|index| !artifact.constants[*index].untyped),
                         Instruction::LoadLocal(value)
                         | Instruction::StoreLocal(value)
                         | Instruction::MapIterInit(value)
@@ -1080,7 +1083,7 @@ impl Program {
                         "basic blocks do not cover executable code",
                     ));
                 }
-                verify_control_flow(&function, &labels, &path)?;
+                verify_control_flow(&function, &path)?;
                 for (pc, instruction) in function.code.iter().enumerate() {
                     use Instruction::*;
                     function.execution.push(match instruction {
@@ -1193,7 +1196,7 @@ impl Program {
                                     } else {
                                         Some(decoded.types().resolve(module, &case.r#type)?)
                                     },
-                                    target: labels[&case.label],
+                                    target: case.target as usize,
                                     binding: function.locals.get(&case.binding).copied(),
                                     original: case.original,
                                 });
@@ -1229,7 +1232,7 @@ impl Program {
                             }
                             function.type_dispatches.push(PreparedTypeDispatch {
                                 subject: function.locals[&payload.subject],
-                                fallback: labels[&payload.default],
+                                fallback: payload.default as usize,
                                 fallback_local: function
                                     .locals
                                     .get(&payload.default_local)
@@ -1239,6 +1242,15 @@ impl Program {
                                 concrete_end,
                             });
                             PreparedInstruction::TypeDispatch(index)
+                        }
+                        instruction if wire::optional_operation(instruction.opcode()).is_some() => {
+                            PreparedInstruction::Compute {
+                                intrinsic: instruction.primitive().unwrap(),
+                                implementation: implementations
+                                    .iter()
+                                    .find(|(name, _, _)| *name == instruction.opcode())
+                                    .map(|(_, _, implementation)| *implementation),
+                            }
                         }
                         instruction if instruction.primitive().is_some() => {
                             PreparedInstruction::Intrinsic(instruction.primitive().unwrap())
@@ -1290,9 +1302,16 @@ impl Program {
                                 arg_count,
                             }
                         }
-                        Const(value) => PreparedInstruction::Constant(
-                            prepared_constants[&(module.clone(), value.constant.clone())],
-                        ),
+                        SwitchValue(payload) => {
+                            let index = function.value_switches.len();
+                            function.value_switches.push(PreparedValueSwitch::new(
+                                payload,
+                                artifact,
+                                decoded.types(),
+                                &path,
+                            )?);
+                            PreparedInstruction::ValueSwitch(index)
+                        }
                         LoadLocal(value) | StoreLocal(value) => PreparedInstruction::Local {
                             index: function.locals[&value.local],
                             move_source: {
@@ -1320,7 +1339,7 @@ impl Program {
                             store: matches!(instruction, StoreGlobal(_)),
                         },
                         Jump(value) | JumpIf(value) => PreparedInstruction::Jump {
-                            target: labels[&value.label],
+                            target: value.target as usize,
                             conditional: matches!(instruction, JumpIf(_)),
                             negate: value.negate,
                         },
@@ -1428,6 +1447,7 @@ impl Program {
         }
         let mut program = Self {
             operation_sets,
+            implemented_operations: implementations.iter().map(|(name, _, _)| *name).collect(),
             symbols: None,
             decoded,
             functions: function_indices,
@@ -1679,32 +1699,45 @@ fn valid_address(
             })
 }
 
-fn verify_control_flow(
-    function: &PreparedFunction,
-    labels: &HashMap<String, usize>,
-    path: &str,
-) -> Result<(), RuntimeError> {
-    // Validate labels and counts even in unreachable instructions.
+fn verify_control_flow(function: &PreparedFunction, path: &str) -> Result<(), RuntimeError> {
+    // Validate branch targets and counts even in unreachable instructions.
     for instruction in function.code.iter() {
         match instruction {
             Instruction::TypeDispatch(payload) => {
-                if !labels.contains_key(&payload.default)
+                if payload.default as usize > function.code.len()
                     || payload
                         .cases
                         .iter()
-                        .any(|case| !labels.contains_key(&case.label))
+                        .any(|case| case.target as usize > function.code.len())
                 {
                     return Err(RuntimeError::new(
                         "invalid_jump",
                         path,
-                        "unknown type dispatch label",
+                        "type dispatch target outside function",
                     ));
                 }
             }
-            Instruction::Jump(jump) | Instruction::JumpIf(jump)
-                if !labels.contains_key(&jump.label) =>
+            Instruction::SwitchValue(payload)
+                if payload.default as usize > function.code.len()
+                    || payload
+                        .cases
+                        .iter()
+                        .any(|case| case.target as usize > function.code.len()) =>
             {
-                return Err(RuntimeError::new("invalid_jump", path, &jump.label));
+                return Err(RuntimeError::new(
+                    "invalid_jump",
+                    path,
+                    "switch target outside function",
+                ));
+            }
+            Instruction::Jump(jump) | Instruction::JumpIf(jump)
+                if jump.target as usize > function.code.len() =>
+            {
+                return Err(RuntimeError::new(
+                    "invalid_jump",
+                    path,
+                    "jump target outside function",
+                ));
             }
             Instruction::Spawn(call)
             | Instruction::CallDirect(call)
@@ -1730,7 +1763,7 @@ fn verify_control_flow(
             _ => {}
         }
     }
-    slots::verify(function, labels, path)
+    slots::verify(function, path)
 }
 
 impl wire::CallImportPayload {
@@ -1844,6 +1877,7 @@ mod reference_plan_tests {
             block_at_pc: vec![0; operand_count],
             operand_types: vec![None; operand_count],
             type_dispatches: Vec::new(),
+            value_switches: Vec::new(),
             aggregates: Vec::new(),
             field_paths: Vec::new(),
             globals: Vec::new(),
@@ -1898,7 +1932,7 @@ mod reference_plan_tests {
             HashMap::from([(String::from("x"), 0), (String::from("y"), 1)]),
             HashMap::new(),
             vec![
-                PreparedInstruction::Constant(0),
+                PreparedInstruction::Operand,
                 PreparedInstruction::Local {
                     index: 0,
                     move_source: u32::MAX,
@@ -1913,7 +1947,7 @@ mod reference_plan_tests {
                 },
             ],
             vec![
-                Instruction::Const(wire::ConstPayload::default()),
+                Instruction::Zero(wire::TypePayload::default()),
                 Instruction::StoreLocal(wire::LocalPayload::default()),
                 Instruction::LoadLocal(wire::LocalPayload::default()),
             ],
@@ -1929,7 +1963,7 @@ mod reference_plan_tests {
             HashMap::new(),
             HashMap::from([(String::from("x"), 0), (String::from("y"), 1)]),
             vec![
-                PreparedInstruction::Constant(0),
+                PreparedInstruction::Operand,
                 PreparedInstruction::Upvalue {
                     index: 0,
                     store: true,
@@ -1940,7 +1974,7 @@ mod reference_plan_tests {
                 },
             ],
             vec![
-                Instruction::Const(wire::ConstPayload::default()),
+                Instruction::Zero(wire::TypePayload::default()),
                 Instruction::StoreUpvalue(wire::UpvaluePayload::default()),
                 Instruction::LoadUpvalue(wire::UpvaluePayload::default()),
             ],

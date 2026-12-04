@@ -66,9 +66,7 @@ func packageSymbolLayoutFor(artifact *Artifact, validated bool) (packageSymbolLa
 					return packageSymbolLayout{}, err
 				}
 			}
-			if instruction.Op != OpLabel {
-				shape.pcCount++
-			}
+			shape.pcCount++
 		}
 		layout.functions[function.ID] = shape
 	}

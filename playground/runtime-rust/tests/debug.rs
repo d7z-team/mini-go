@@ -31,21 +31,19 @@ fn selected_task_steps_after_its_own_instruction() {
                 json!({"arg_count":0}),
                 json!({"inputs":[[0,0]],"release":[0]}),
             ),
-            ("label", json!({"label":"loop"}), json!({})),
-            ("jump", json!({"label":"loop"}), json!({})),
+            ("jump", json!({"target":2}), json!({})),
         ],
     );
     let worker = support::micro_code(
         json!([{"kind":3,"primitive":3}]),
         &[
             (
-                "const",
-                json!({"constant":"answer"}),
-                json!({"outputs":[0]}),
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"answer"]],"outputs":[0]}),
             ),
-            ("pop", json!({}), json!({"inputs":[[0,0]],"release":[0]})),
-            ("label", json!({"label":"loop"}), json!({})),
-            ("jump", json!({"label":"loop"}), json!({})),
+            ("jump", json!({}), json!({"release":[0]})),
+            ("jump", json!({"target":2}), json!({})),
         ],
     );
     let image = support::image(json!({
@@ -92,9 +90,9 @@ fn panic_stop_preserves_the_frame_before_resuming_unwinding() {
         json!([{"kind":3,"primitive":2}]),
         &[
             (
-                "const",
-                json!({"constant":"message"}),
-                json!({"outputs":[0]}),
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"message"]],"outputs":[0]}),
             ),
             ("panic", json!({}), json!({"inputs":[[0,0]],"release":[0]})),
         ],
@@ -186,7 +184,11 @@ fn program(base: i64) -> Arc<Program> {
     let main = support::micro_code(
         json!([integer, integer]),
         &[
-            ("const", json!({"constant":"base"}), json!({"outputs":[0]})),
+            (
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"base"]],"outputs":[0]}),
+            ),
             (
                 "store_local",
                 json!({"local":"n"}),
@@ -209,7 +211,11 @@ fn program(base: i64) -> Arc<Program> {
         json!([integer, integer, integer]),
         &[
             ("load_local", json!({"local":"x"}), json!({"outputs":[0]})),
-            ("const", json!({"constant":"delta"}), json!({"outputs":[1]})),
+            (
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"delta"]],"outputs":[1]}),
+            ),
             (
                 "binary",
                 json!({"operator":"+"}),
@@ -444,13 +450,13 @@ fn patch_rebinds_breakpoints_and_expires_inspection_without_rewriting_old_frames
     for sample in profile.samples {
         let expected = match sample.function.as_str() {
             "fn.Main" => [
-                "const",
+                "convert",
                 "store_local",
                 "load_local",
                 "call_direct",
                 "return",
             ][sample.pc],
-            "add" => ["load_local", "const", "binary", "return"][sample.pc],
+            "add" => ["load_local", "convert", "binary", "return"][sample.pc],
             name => panic!("unexpected profiled function {name}"),
         };
         assert_eq!(sample.opcode, expected);

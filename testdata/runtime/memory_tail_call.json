@@ -46,7 +46,7 @@
             }
           ]
         },
-        "instructions": "AQEXAAAB",
+        "instructions": "AQEUAAAB",
         "operands": "AQEAAAAA",
         "blocks": "AQEAAf////8PAQ=="
       }
@@ -73,14 +73,6 @@
           }
         ],
         "descriptors": {
-          "const": [
-            {
-              "constant": "length"
-            },
-            {
-              "constant": "length"
-            }
-          ],
           "makeslice": [
             {
               "type": {
@@ -101,16 +93,36 @@
                 "kind": 3,
                 "primitive": 3
               }
+            },
+            {
+              "type": {
+                "kind": 3,
+                "primitive": 3
+              }
+            },
+            {
+              "type": {
+                "kind": 3,
+                "primitive": 3
+              }
             }
           ],
           "return": [
             {
               "result_count": 1
             }
+          ],
+          "jump": [
+            {
+              "target": 3
+            },
+            {
+              "target": 6
+            }
           ]
         },
-        "instructions": "AQgDAAABHQABAQUAAgEDAQMBHQEEAQUABQEEAAYBEQAHAQ==",
-        "operands": "AQgAAQAAAAEAAAEBAQAAAQABAAEBAAABAAAAAQAAAQEBAAABAAEAAQEAAAEAAAABAAAAAQAA",
+        "instructions": "AQgtAQABGgABAQwAAgEtAgMBGgEEAQwBBQEDAAYBDgAHAQ==",
+        "operands": "AQgBAQABAAAAAQAAAQEBAAAAAAEBAAEBAAEAAAABAAABAQEAAAAAAQEAAAEAAAABAAAAAQAA",
         "blocks": "AQgAAf////8PAQEB/////w8BAgH/////DwEDAf////8PAQQB/////w8BBQH/////DwEGAf////8PAQcB/////w8B"
       }
     }

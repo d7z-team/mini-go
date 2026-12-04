@@ -22,15 +22,12 @@ func TestLoaderMakeSequenceRejectsWrongElementType(t *testing.T) {
 	artifact.Functions = []ir.Function{{
 		ID:        "fn.main",
 		Signature: testSignature("function() Void"),
-		Code: testMicroCode([]string{"String", "Slice<User>"}, []ir.Instruction{{
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.bad"},
-		}, {
+		Code: testMicroCode([]string{"String", "Slice<User>"}, []ir.Instruction{{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("String")}}, {
 			Op:      ir.OpMakeSequence,
 			Payload: testArrayPayload("Slice<User>", 1),
 		}, {
-			Op: ir.OpPop,
-		}}, [][2][]uint32{{nil, {0}}, {{0}, {1}}, {{1}, nil}}),
+			Op: ir.OpJump, Payload: ir.JumpPayload{Target: 3},
+		}}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, {1}}, {{testReleaseOperand(1)}, nil}}),
 	}}
 	artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.main"}}
 
@@ -57,18 +54,12 @@ func TestLoaderMakeMapRejectsWrongValueType(t *testing.T) {
 	artifact.Functions = []ir.Function{{
 		ID:        "fn.main",
 		Signature: testSignature("function() Void"),
-		Code: testMicroCode([]string{"String", "String", "Map<String, User>"}, []ir.Instruction{{
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.key"},
-		}, {
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.bad"},
-		}, {
+		Code: testMicroCode([]string{"String", "String", "Map<String, User>"}, []ir.Instruction{{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("String")}}, {Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("String")}}, {
 			Op:      ir.OpMakeMap,
 			Payload: testMapPayload("Map<String, User>", 1),
 		}, {
-			Op: ir.OpPop,
-		}}, [][2][]uint32{{nil, {0}}, {nil, {1}}, {{0, 1}, {2}}, {{2}, nil}}),
+			Op: ir.OpJump, Payload: ir.JumpPayload{Target: 4},
+		}}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {[]uint32{testConstantOperand(1)}, {1}}, {{0, 1}, {2}}, {{testReleaseOperand(2)}, nil}}),
 	}}
 	artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.main"}}
 
@@ -95,15 +86,12 @@ func TestVMAppendRejectsWrongElementType(t *testing.T) {
 		Code: testMicroCode([]string{"Slice<User>", "String", "Slice<User>"}, []ir.Instruction{{
 			Op:      ir.OpMakeSequence,
 			Payload: testArrayPayload("Slice<User>", 0),
-		}, {
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.bad"},
-		}, {
+		}, {Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("String")}}, {
 			Op:      ir.OpAppend,
 			Payload: ir.CountPayload{Count: 1},
 		}, {
-			Op: ir.OpPop,
-		}}, [][2][]uint32{{nil, {0}}, {nil, {1}}, {{0, 1}, {2}}, {{2}, nil}}),
+			Op: ir.OpJump, Payload: ir.JumpPayload{Target: 4},
+		}}, [][2][]uint32{{nil, {0}}, {[]uint32{testConstantOperand(0)}, {1}}, {{0, 1}, {2}}, {{testReleaseOperand(2)}, nil}}),
 	}}
 	artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.main"}}
 
@@ -125,13 +113,11 @@ func TestVMAppendExpandsEveryUTF8Byte(t *testing.T) {
 		Signature: testSignature("function() Slice<Uint8>"),
 		Code: testMicroCode([]string{"Slice<Uint8>", "String", "Slice<Uint8>"}, []ir.Instruction{{
 			Op: ir.OpMakeSequence, Payload: testArrayPayload("Slice<Uint8>", 0),
-		}, {
-			Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "c.text"},
-		}, {
+		}, {Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("String")}}, {
 			Op: ir.OpAppend, Payload: ir.CountPayload{Count: 1, Expand: true},
 		}, {
 			Op: ir.OpReturn, Payload: ir.ReturnPayload{ResultCount: 1},
-		}}, [][2][]uint32{{nil, {0}}, {nil, {1}}, {{0, 1}, {2}}, {{2}, nil}}),
+		}}, [][2][]uint32{{nil, {0}}, {[]uint32{testConstantOperand(0)}, {1}}, {{0, 1}, {2}}, {{2}, nil}}),
 	}}
 	artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.main"}}
 
@@ -177,16 +163,16 @@ func TestVMSliceStoreAndClearPreserveElementMetadata(t *testing.T) {
 				{ID: "c.name", Type: testType("String"), Value: json.RawMessage(`"Ada"`)},
 			}
 			instructions := []ir.Instruction{
-				{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "c.one"}},
+				{Op: ir.OpConvert, Payload: testTypePayload("Int64")},
 				{Op: ir.OpMakeSlice, Payload: testMakeSlicePayload("Slice<User>")},
 				{Op: ir.OpStoreLocal, Payload: ir.LocalPayload{Local: "local.users"}},
 				{Op: ir.OpLoadLocal, Payload: ir.LocalPayload{Local: "local.users"}},
-				{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "c.zero"}},
-				{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "c.name"}},
+				{Op: ir.OpConvert, Payload: testTypePayload("Int64")},
+				{Op: ir.OpConvert, Payload: testTypePayload("String")},
 				{Op: ir.OpMakeStruct, Payload: testStructPayload("User", "Name")},
 				{Op: ir.OpStoreIndex},
 			}
-			operands := [][2][]uint32{{nil, {0}}, {{0}, {1}}, {{1}, nil}, {nil, {1}}, {nil, {0}}, {nil, {2}}, {{2}, {3}}, {{1, 0, 3}, nil}}
+			operands := [][2][]uint32{{{testConstantOperand(0)}, {0}}, {{0}, {1}}, {{1}, nil}, {nil, {1}}, {{testConstantOperand(1)}, {0}}, {{testConstantOperand(2)}, {2}}, {{2}, {3}}, {{1, 0, 3}, nil}}
 			if tc.clear {
 				operands = append(operands, [2][]uint32{nil, {1}}, [2][]uint32{{1}, nil})
 				instructions = append(instructions,
@@ -196,7 +182,7 @@ func TestVMSliceStoreAndClearPreserveElementMetadata(t *testing.T) {
 			}
 			instructions = append(instructions,
 				ir.Instruction{Op: ir.OpLoadLocal, Payload: ir.LocalPayload{Local: "local.users"}},
-				ir.Instruction{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "c.zero"}},
+				ir.Instruction{Op: ir.OpConvert, Payload: testTypePayload("Int64")},
 				ir.Instruction{Op: ir.OpLoadIndex},
 				ir.Instruction{Op: ir.OpLoadField, Payload: ir.FieldPayload{Field: "Name"}},
 				ir.Instruction{Op: ir.OpReturn, Payload: ir.ReturnPayload{ResultCount: 1}},
@@ -205,7 +191,7 @@ func TestVMSliceStoreAndClearPreserveElementMetadata(t *testing.T) {
 				ID:        "fn.main",
 				Signature: testSignature("function() String"),
 				Locals:    []ir.Local{{ID: "local.users", Type: testType("Slice<User>")}},
-				Code:      testMicroCode([]string{"Int64", "Slice<User>", "String", "User"}, instructions, append(operands, [2][]uint32{nil, {1}}, [2][]uint32{nil, {0}}, [2][]uint32{{1, 0}, {3}}, [2][]uint32{{3}, {2}}, [2][]uint32{{2}, nil})),
+				Code:      testMicroCode([]string{"Int64", "Slice<User>", "String", "User"}, instructions, append(operands, [2][]uint32{nil, {1}}, [2][]uint32{{testConstantOperand(1)}, {0}}, [2][]uint32{{1, 0}, {3}}, [2][]uint32{{3}, {2}}, [2][]uint32{{2}, nil})),
 			}}
 			artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.main"}}
 
@@ -244,19 +230,13 @@ func TestVMCopySliceUsesElementTypeMetadata(t *testing.T) {
 			{ID: "local.dst", Type: testType("Slice<User>")},
 			{ID: "local.src", Type: testType("Slice<User>")},
 		},
-		Code: testMicroCode([]string{"Int64", "Slice<User>", "String", "User", "Slice<User>", "Int"}, []ir.Instruction{{
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.one"},
-		}, {
+		Code: testMicroCode([]string{"Int64", "Slice<User>", "String", "User", "Slice<User>", "Int"}, []ir.Instruction{{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}}, {
 			Op:      ir.OpMakeSlice,
 			Payload: testMakeSlicePayload("Slice<User>"),
 		}, {
 			Op:      ir.OpStoreLocal,
 			Payload: ir.LocalPayload{Local: "local.dst"},
-		}, {
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.one"},
-		}, {
+		}, {Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}}, {
 			Op:      ir.OpMakeSlice,
 			Payload: testMakeSlicePayload("Slice<User>"),
 		}, {
@@ -265,13 +245,7 @@ func TestVMCopySliceUsesElementTypeMetadata(t *testing.T) {
 		}, {
 			Op:      ir.OpLoadLocal,
 			Payload: ir.LocalPayload{Local: "local.src"},
-		}, {
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.zero"},
-		}, {
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.name"},
-		}, {
+		}, {Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}}, {Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("String")}}, {
 			Op:      ir.OpMakeStruct,
 			Payload: testStructPayload("User", "Name"),
 		}, {
@@ -285,14 +259,11 @@ func TestVMCopySliceUsesElementTypeMetadata(t *testing.T) {
 		}, {
 			Op: ir.OpCopy,
 		}, {
-			Op: ir.OpPop,
+			Op: ir.OpJump, Payload: ir.JumpPayload{Target: 15},
 		}, {
 			Op:      ir.OpLoadLocal,
 			Payload: ir.LocalPayload{Local: "local.dst"},
-		}, {
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.zero"},
-		}, {
+		}, {Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}}, {
 			Op: ir.OpLoadIndex,
 		}, {
 			Op:      ir.OpLoadField,
@@ -300,7 +271,7 @@ func TestVMCopySliceUsesElementTypeMetadata(t *testing.T) {
 		}, {
 			Op:      ir.OpReturn,
 			Payload: ir.ReturnPayload{ResultCount: 1},
-		}}, [][2][]uint32{{nil, {0}}, {{0}, {1}}, {{1}, nil}, {nil, {0}}, {{0}, {1}}, {{1}, nil}, {nil, {1}}, {nil, {0}}, {nil, {2}}, {{2}, {3}}, {{1, 0, 3}, nil}, {nil, {1}}, {nil, {4}}, {{1, 4}, {5}}, {{5}, nil}, {nil, {1}}, {nil, {0}}, {{1, 0}, {3}}, {{3}, {2}}, {{2}, nil}}),
+		}}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, {1}}, {{1}, nil}, {[]uint32{testConstantOperand(0)}, {0}}, {{0}, {1}}, {{1}, nil}, {nil, {1}}, {[]uint32{testConstantOperand(1)}, {0}}, {[]uint32{testConstantOperand(2)}, {2}}, {{2}, {3}}, {{1, 0, 3}, nil}, {nil, {1}}, {nil, {4}}, {{1, 4}, {5}}, {{testReleaseOperand(5)}, nil}, {nil, {1}}, {[]uint32{testConstantOperand(1)}, {0}}, {{1, 0}, {3}}, {{3}, {2}}, {{2}, nil}}),
 	}}
 	artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.main"}}
 
@@ -332,23 +303,17 @@ func TestVMCopySliceRejectsWrongElementType(t *testing.T) {
 	artifact.Functions = []ir.Function{{
 		ID:        "fn.main",
 		Signature: testSignature("function() Void"),
-		Code: testMicroCode([]string{"Int64", "Slice<User>", "String", "Slice<String>", "Int"}, []ir.Instruction{{
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.one"},
-		}, {
+		Code: testMicroCode([]string{"Int64", "Slice<User>", "String", "Slice<String>", "Int"}, []ir.Instruction{{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}}, {
 			Op:      ir.OpMakeSlice,
 			Payload: testMakeSlicePayload("Slice<User>"),
-		}, {
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.bad"},
-		}, {
+		}, {Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("String")}}, {
 			Op:      ir.OpMakeSequence,
 			Payload: testArrayPayload("Slice<String>", 1),
 		}, {
 			Op: ir.OpCopy,
 		}, {
-			Op: ir.OpPop,
-		}}, [][2][]uint32{{nil, {0}}, {{0}, {1}}, {nil, {2}}, {{2}, {3}}, {{1, 3}, {4}}, {{4}, nil}}),
+			Op: ir.OpJump, Payload: ir.JumpPayload{Target: 6},
+		}}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, {1}}, {[]uint32{testConstantOperand(1)}, {2}}, {{2}, {3}}, {{1, 3}, {4}}, {{testReleaseOperand(4)}, nil}}),
 	}}
 	artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.main"}}
 

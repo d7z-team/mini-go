@@ -9,6 +9,7 @@ import (
 	"github.com/d7z-team/mini-go/compiler/constant"
 	ir "github.com/d7z-team/mini-go/compiler/hir"
 	check "github.com/d7z-team/mini-go/compiler/semantic"
+	"github.com/d7z-team/mini-go/compiler/types"
 )
 
 func (l *lowerer) lowerRangeWithLabel(stmt ast.Statement, scope *funcScope, userLabel string) ([]ir.Statement, bool) {
@@ -83,15 +84,23 @@ func (l *lowerer) lowerRangeWithLabel(stmt ast.Statement, scope *funcScope, user
 	if !evaluateObject {
 		out = out[1:]
 	}
+	var runeLocal, nextLocal string
+	if l.isStringType(objectType) {
+		nextLocal = l.newSyntheticLocal(rangeScope, "range.next", "Int")
+		targets := []ir.StoreTarget{{Kind: "discard"}, {Kind: "local", Local: nextLocal}}
+		if stmt.Value != nil {
+			runeLocal = l.newSyntheticLocal(rangeScope, "range.rune", "Int32")
+			targets[0] = ir.StoreTarget{Kind: "local", Local: runeLocal}
+		}
+		out = append(out, ir.Statement{Kind: ir.StmtStoreResults, Targets: targets, Expr: ir.Expression{Kind: ir.ExprStringDecodeRune, Operand: &objectRef, Index: &indexRef, ResultCount: 2, ResultTypes: []types.TypeRef{l.hirType("Int32"), l.hirType("Int")}}})
+	}
 	values := []ir.Expression{indexRef}
 	if stmt.Value != nil {
 		valueType := l.indexElementType(elementContainer)
-		valueKind := ir.ExprLoadIndex
+		value := ir.Expression{Kind: ir.ExprLoadIndex, Type: l.hirType(valueType), Operand: &objectRef, Index: &indexRef}
 		if l.isStringType(objectType) {
-			valueType = "Int32"
-			valueKind = ir.ExprStringRuneAt
+			value = ir.Expression{Kind: ir.ExprLocal, Type: l.hirType("Int32"), Local: runeLocal}
 		}
-		value := ir.Expression{Kind: valueKind, Type: l.hirType(valueType), Operand: &objectRef, Index: &indexRef}
 		values = append(values, value)
 	}
 	stores, ok := l.lowerRangeTargets(stmt, values, rangeScope)
@@ -113,7 +122,7 @@ func (l *lowerer) lowerRangeWithLabel(stmt ast.Statement, scope *funcScope, user
 		Right:    &one,
 	}
 	if l.isStringType(objectType) {
-		postExpression = ir.Expression{Kind: ir.ExprStringNextRuneIndex, Operand: &objectRef, Index: &indexRef}
+		postExpression = ir.Expression{Kind: ir.ExprLocal, Local: nextLocal, Type: l.hirType("Int")}
 	}
 	out = append(out,
 		ir.Statement{Kind: ir.StmtLabel, Label: postLabel},

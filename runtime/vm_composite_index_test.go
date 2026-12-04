@@ -25,16 +25,10 @@ func TestVMMakeSliceUsesNamedStructTypeMetadata(t *testing.T) {
 	artifact.Functions = []ir.Function{{
 		ID:        "fn.main",
 		Signature: testSignature("function() String"),
-		Code: testMicroCode([]string{"Int64", "Slice<User>", "User", "String"}, []ir.Instruction{{
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.one"},
-		}, {
+		Code: testMicroCode([]string{"Int64", "Slice<User>", "User", "String"}, []ir.Instruction{{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}}, {
 			Op:      ir.OpMakeSlice,
 			Payload: testMakeSlicePayload("Slice<User>"),
-		}, {
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.zero"},
-		}, {
+		}, {Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}}, {
 			Op: ir.OpLoadIndex,
 		}, {
 			Op:      ir.OpLoadField,
@@ -42,7 +36,7 @@ func TestVMMakeSliceUsesNamedStructTypeMetadata(t *testing.T) {
 		}, {
 			Op:      ir.OpReturn,
 			Payload: ir.ReturnPayload{ResultCount: 1},
-		}}, [][2][]uint32{{nil, {0}}, {{0}, {1}}, {nil, {0}}, {{1, 0}, {2}}, {{2}, {3}}, {{3}, nil}}),
+		}}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, {1}}, {[]uint32{testConstantOperand(1)}, {0}}, {{1, 0}, {2}}, {{2}, {3}}, {{3}, nil}}),
 	}}
 	artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.main"}}
 
@@ -75,21 +69,12 @@ func TestLoaderSetIndexSliceRejectsWrongElementType(t *testing.T) {
 	artifact.Functions = []ir.Function{{
 		ID:        "fn.main",
 		Signature: testSignature("function() Void"),
-		Code: testMicroCode([]string{"Int64", "Slice<User>", "String"}, []ir.Instruction{{
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.one"},
-		}, {
+		Code: testMicroCode([]string{"Int64", "Slice<User>", "String"}, []ir.Instruction{{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}}, {
 			Op:      ir.OpMakeSlice,
 			Payload: testMakeSlicePayload("Slice<User>"),
-		}, {
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.zero"},
-		}, {
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.bad"},
-		}, {
+		}, {Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}}, {Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("String")}}, {
 			Op: ir.OpStoreIndex,
-		}}, [][2][]uint32{{nil, {0}}, {{0}, {1}}, {nil, {0}}, {nil, {2}}, {{1, 0, 2}, nil}}),
+		}}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, {1}}, {[]uint32{testConstantOperand(1)}, {0}}, {[]uint32{testConstantOperand(2)}, {2}}, {{1, 0, 2}, nil}}),
 	}}
 	artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.main"}}
 

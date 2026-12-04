@@ -45,30 +45,3 @@ func TestLoaderValidatesSlotDestinationsForStructuredAndJSONInputs(t *testing.T)
 		}
 	}
 }
-
-func TestLoaderRemovesLabelsAndRelocatesJumps(t *testing.T) {
-	artifact := ir.NewArtifact("test/labels", "labels")
-	artifact.Functions = []ir.Function{{
-		ID:        "fn.main",
-		Signature: testSignature("function() Void"),
-		Code: testMicroCode([]string{}, []ir.Instruction{
-			{Op: ir.OpLabel, Payload: ir.LabelPayload{Label: "entry"}},
-			{Op: ir.OpJump, Payload: ir.JumpPayload{Label: "exit"}},
-			{Op: ir.OpLabel, Payload: ir.LabelPayload{Label: "exit"}},
-			{Op: ir.OpReturn, Payload: ir.ReturnPayload{}},
-		}, [][2][]uint32{{nil, nil}, {nil, nil}, {nil, nil}, {nil, nil}}),
-	}}
-	attachRuntimeTestTypeNodes(&artifact)
-
-	executable, err := newLoader().load(artifact)
-	if err != nil {
-		t.Fatalf("load artifact: %v", err)
-	}
-	function := executable.Functions["fn.main"]
-	if len(function.Instructions) != 2 {
-		t.Fatalf("prepared instruction count = %d, want 2", len(function.Instructions))
-	}
-	if function.Instructions[0].op != preparedJump || function.Instructions[0].jumpPC != 1 {
-		t.Fatalf("prepared jump = %#v, want target pc 1", function.Instructions[0])
-	}
-}

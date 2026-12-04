@@ -18,23 +18,18 @@ const (
 // OpcodeEffects returns the conservative effects before typed preparation.
 func OpcodeEffects(op Opcode) Effects {
 	switch op {
-	case OpLabel, OpJump, OpJumpIf, OpPop, OpHasOps:
+	case OpJump, OpJumpIf, OpHasOps, OpSwitchValue:
 		return 0
-	case OpConst, OpZero, OpUnary, OpBinary, OpMinMax, OpConvert,
-		OpLoadLocal, OpStoreLocal, OpGetPath, OpLoadField, OpLoadIndex,
-		OpLen, OpCap, OpStringRuneAt, OpStringNextRuneIndex, OpReinterpret:
+	case OpZero, OpUnary, OpBinary, OpMinMax, OpConvert, OpLoadLocal, OpStoreLocal, OpGetPath, OpLoadField, OpLoadIndex, OpLen, OpCap, OpStringDecodeRune, OpReinterpret:
 		return EffectTrap | EffectAllocate
-	case OpLoadGlobal, OpLoadUpvalue, OpLoadIndirect, OpLoadIndexOK, OpMapKeys:
+	case OpLoadGlobal, OpLoadUpvalue, OpLoadIndirect, OpLoadIndexOK:
 		return EffectTrap | EffectAllocate | EffectReadShared
 	case OpStoreGlobal, OpStoreUpvalue, OpStoreIndirect, OpStoreField, OpStoreIndex,
 		OpAppend, OpDelete, OpClear, OpCopy, OpMapIterInit, OpMapIterNext, OpMapIterClose:
 		return EffectTrap | EffectAllocate | EffectWriteShared
 	case OpWaitableSend, OpWaitableRecv, OpWaitableRecvOK, OpSelect:
 		return EffectTrap | EffectWriteShared | EffectSuspend | EffectControl
-	case OpWaitableCanRecv, OpWaitableCanSend:
-		return EffectTrap | EffectReadShared | EffectControl
-	case OpWaitableTryRecv, OpWaitableTrySend, OpWaitableClose,
-		OpTimerArm, OpTimerDisarm, OpMutexTryLock, OpMutexUnlock:
+	case OpWaitableClose, OpTimerArm, OpTimerDisarm, OpMutexTryLock, OpMutexUnlock:
 		return EffectTrap | EffectWriteShared | EffectControl
 	case OpMutexLock:
 		return EffectTrap | EffectWriteShared | EffectSuspend | EffectControl

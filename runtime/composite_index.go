@@ -3,7 +3,6 @@ package runtime
 import (
 	"errors"
 	"fmt"
-	"unicode/utf8"
 
 	"github.com/d7z-team/mini-go/compiler/types"
 )
@@ -203,44 +202,6 @@ func managedMapIndex(module *moduleInstance, object, index vmValue) (vmValue, bo
 	}
 	value, err = module.projectElementValue(value, object.Type)
 	return value, true, err
-}
-
-func stringRuneAtValue(object, index vmValue) (vmValue, error) {
-	data, ok := object.payload().(string)
-	if !ok {
-		return vmValue{}, fmt.Errorf("cannot read rune from %s", object.Type)
-	}
-	i, err := asInt64(index)
-	if err != nil {
-		return vmValue{}, err
-	}
-	if i < 0 || int(i) >= len(data) {
-		return vmValue{}, fmt.Errorf("string index out of range: %d", i)
-	}
-	r, _ := utf8.DecodeRuneInString(data[int(i):])
-	return newVMValue("Int32", int64(r)), nil
-}
-
-func stringNextIndexValue(object, index vmValue) (vmValue, error) {
-	data, ok := object.payload().(string)
-	if !ok {
-		return vmValue{}, fmt.Errorf("cannot advance string index for %s", object.Type)
-	}
-	i, err := asInt64(index)
-	if err != nil {
-		return vmValue{}, err
-	}
-	if i < 0 || int(i) > len(data) {
-		return vmValue{}, fmt.Errorf("string index out of range: %d", i)
-	}
-	if int(i) == len(data) {
-		return newVMValue("Int", i), nil
-	}
-	_, size := utf8.DecodeRuneInString(data[int(i):])
-	if size <= 0 {
-		size = 1
-	}
-	return newVMValue("Int", i+int64(size)), nil
 }
 
 func sliceValue(module *moduleInstance, object, start, end, maxValue vmValue) (vmValue, error) {

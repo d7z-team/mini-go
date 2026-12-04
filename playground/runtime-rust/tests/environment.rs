@@ -46,13 +46,13 @@ fn computing_with_a_timer_reads_time_at_bounded_owner_boundaries() {
         "constants":[{"id":"capacity","type":{"kind":3,"primitive":3},"value":1},
             {"id":"delay","type":{"kind":3,"primitive":7},"value":1000000}],
         "functions":[{"id":"fn.Main","code":micro_code(json!([{"kind":3,"primitive":3},{"kind":9,"node":"channel"},{"kind":3,"primitive":7},{"kind":3,"primitive":7}]), &[
-            ("const",json!({"constant":"capacity"}),json!({"outputs":[0]})),
+            ("convert", json!({}), json!({"inputs":[[1,"capacity"]],"outputs":[0]})),
             ("make_waitable",json!({"type":{"kind":9,"node":"channel"}}),json!({"inputs":[[0,0]],"outputs":[1],"release":[0]})),
-            ("const",json!({"constant":"delay"}),json!({"outputs":[2]})),
+            ("convert", json!({}), json!({"inputs":[[1,"delay"]],"outputs":[2]})),
             ("zero",json!({"type":{"kind":3,"primitive":7}}),json!({"outputs":[3]})),
             ("timer_arm",json!(null),json!({"inputs":[[0,1],[0,2],[0,3]],"release":[1,2,3]})),
-            ("label",json!({"label":"loop"}),json!({})),
-            ("jump",json!({"label":"loop"}),json!({}))])}]
+
+            ("jump",json!({"target":5}),json!({}))])}]
     }));
     let program = Arc::new(Program::load(&image, LoadLimits::default()).unwrap());
     let clock = Arc::new(CountingClock(AtomicU64::new(0)));
@@ -92,17 +92,17 @@ fn timer_event_resumes_a_blocked_task_only_after_deadline() {
         ],
         "functions": [{"id": "fn.Main", "signature": {"results": [{"kind": 3, "primitive": 3}]}, "locals": [{"id": "channel", "type": {"kind": 9, "node": "channel"}}],
         "code":micro_code(json!([{"kind":3,"primitive":3},{"kind":9,"node":"channel"},{"kind":3,"primitive":7},{"kind":3,"primitive":7},{"kind":3,"primitive":1}]), &[
-            ("const",json!({"constant":"capacity"}),json!({"outputs":[0]})),
+            ("convert", json!({}), json!({"inputs":[[1,"capacity"]],"outputs":[0]})),
             ("make_waitable",json!({"type":{"kind":9,"node":"channel"}}),json!({"inputs":[[0,0]],"outputs":[1],"release":[0]})),
             ("store_local",json!({"local":"channel"}),json!({"inputs":[[0,1]],"release":[1]})),
             ("load_local",json!({"local":"channel"}),json!({"outputs":[1]})),
-            ("const",json!({"constant":"delay"}),json!({"outputs":[2]})),
+            ("convert", json!({}), json!({"inputs":[[1,"delay"]],"outputs":[2]})),
             ("zero",json!({"type":{"kind":3,"primitive":7}}),json!({"outputs":[3]})),
             ("timer_arm",json!(null),json!({"inputs":[[0,1],[0,2],[0,3]],"release":[1,2,3]})),
             ("load_local",json!({"local":"channel"}),json!({"outputs":[1]})),
             ("waitable_recv",json!({}),json!({"inputs":[[0,1]],"outputs":[4],"release":[1]})),
-            ("pop",json!({}),json!({"inputs":[[0,4]],"release":[4]})),
-            ("const",json!({"constant":"result"}),json!({"outputs":[0]})),
+            ("jump",json!({}),json!({"release":[4]})),
+            ("convert", json!({}), json!({"inputs":[[1,"result"]],"outputs":[0]})),
             ("return",json!({"result_count":1}),json!({"inputs":[[0,0]],"release":[0]}))])}]
     }));
     let program = Arc::new(Program::load(&image, LoadLimits::default()).unwrap());
@@ -169,20 +169,20 @@ fn partial_entropy_failure_preserves_written_bytes_and_count() {
         "functions": [{"id": "fn.Main", "signature": {"results": [{"kind": 3, "primitive": 3}, {"kind": 3, "primitive": 1}]},
         "locals": [{"id": "bytes", "type": {"kind": 5, "node": "bytes"}}, {"id": "ok", "type": {"kind": 3, "primitive": 1}}],
         "code":micro_code(json!([{"kind":3,"primitive":3},{"kind":5,"node":"bytes"},{"kind":3,"primitive":2},{"kind":3,"primitive":1},{"kind":3,"primitive":3},{"kind":3,"primitive":9},{"kind":3,"primitive":3}]), &[
-            ("const",json!({"constant":"length"}),json!({"outputs":[0]})),
+            ("convert", json!({}), json!({"inputs":[[1,"length"]],"outputs":[0]})),
             ("make_slice",json!({"type":{"kind":5,"node":"bytes"}}),json!({"inputs":[[0,0]],"outputs":[1],"release":[0]})),
             ("store_local",json!({"local":"bytes"}),json!({"inputs":[[0,1]],"release":[1]})),
             ("load_local",json!({"local":"bytes"}),json!({"outputs":[1]})),
             ("call_import",json!({"name":"host.entropy_read_v1","signature":"function(Slice<Uint8>) tuple(Int, String, Bool)"}),json!({"inputs":[[0,1]],"outputs":[0,2,3],"release":[1]})),
             ("store_local",json!({"local":"ok"}),json!({"inputs":[[0,3]],"release":[3]})),
-            ("pop",json!({}),json!({"inputs":[[0,2]],"release":[2]})),
+            ("jump",json!({}),json!({"release":[2]})),
             ("load_local",json!({"local":"bytes"}),json!({"outputs":[1]})),
             ("zero",json!({"type":{"kind":3,"primitive":3}}),json!({"outputs":[4]})),
             ("load_index",json!({}),json!({"inputs":[[0,1],[0,4]],"outputs":[5],"release":[1,4]})),
             ("convert",json!({"type":{"kind":3,"primitive":3}}),json!({"inputs":[[0,5]],"outputs":[4],"release":[5]})),
             ("binary",json!({"operator":"+"}),json!({"inputs":[[0,0],[0,4]],"outputs":[6],"release":[0,4]})),
             ("load_local",json!({"local":"bytes"}),json!({"outputs":[1]})),
-            ("const",json!({"constant":"one"}),json!({"outputs":[4]})),
+            ("convert", json!({}), json!({"inputs":[[1,"one"]],"outputs":[4]})),
             ("load_index",json!({}),json!({"inputs":[[0,1],[0,4]],"outputs":[5],"release":[1,4]})),
             ("convert",json!({"type":{"kind":3,"primitive":3}}),json!({"inputs":[[0,5]],"outputs":[4],"release":[5]})),
             ("binary",json!({"operator":"+"}),json!({"inputs":[[0,6],[0,4]],"outputs":[0],"release":[6,4]})),
@@ -231,16 +231,16 @@ fn stopping_a_timer_closes_its_signal_and_releases_waiters() {
         "constants":[{"id":"capacity","type":{"kind":3,"primitive":3},"value":1},{"id":"delay","type":{"kind":3,"primitive":7},"value":30000000000_i64}],
         "functions":[{"id":"fn.Main","signature":{"results":[{"kind":3,"primitive":1}]},"locals":[{"id":"signal","type":{"kind":9,"node":"signal"}}],
         "code":micro_code(json!([{"kind":3,"primitive":3},{"kind":9,"node":"signal"},{"kind":3,"primitive":7},{"kind":3,"primitive":7},{"kind":3,"primitive":1}]), &[
-            ("const",json!({"constant":"capacity"}),json!({"outputs":[0]})),
+            ("convert", json!({}), json!({"inputs":[[1,"capacity"]],"outputs":[0]})),
             ("make_waitable",json!({"type":{"kind":9,"node":"signal"}}),json!({"inputs":[[0,0]],"outputs":[1],"release":[0]})),
             ("store_local",json!({"local":"signal"}),json!({"inputs":[[0,1]],"release":[1]})),
             ("load_local",json!({"local":"signal"}),json!({"outputs":[1]})),
-            ("const",json!({"constant":"delay"}),json!({"outputs":[2]})),
+            ("convert", json!({}), json!({"inputs":[[1,"delay"]],"outputs":[2]})),
             ("zero",json!({"type":{"kind":3,"primitive":7}}),json!({"outputs":[3]})),
             ("timer_arm",json!(null),json!({"inputs":[[0,1],[0,2],[0,3]],"release":[1,2,3]})),
             ("load_local",json!({"local":"signal"}),json!({"outputs":[1]})),
             ("timer_disarm",json!(null),json!({"inputs":[[0,1]],"outputs":[4],"release":[1]})),
-            ("pop",json!({}),json!({"inputs":[[0,4]],"release":[4]})),
+            ("jump",json!({}),json!({"release":[4]})),
             ("load_local",json!({"local":"signal"}),json!({"outputs":[1]})),
             ("waitable_recv",json!({}),json!({"inputs":[[0,1]],"outputs":[4],"release":[1]})),
             ("return",json!({"result_count":1}),json!({"inputs":[[0,4]],"release":[4]}))])}]

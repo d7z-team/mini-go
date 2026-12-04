@@ -35,8 +35,16 @@ fn min_max_micro_instruction_reduces_typed_arguments() {
         let code = support::micro_code(
             json!([integer, integer, integer]),
             &[
-                ("const", json!({"constant":"low"}), json!({"outputs":[0]})),
-                ("const", json!({"constant":"high"}), json!({"outputs":[1]})),
+                (
+                    "convert",
+                    json!({}),
+                    json!({"inputs":[[1,"low"]],"outputs":[0]}),
+                ),
+                (
+                    "convert",
+                    json!({}),
+                    json!({"inputs":[[1,"high"]],"outputs":[1]}),
+                ),
                 (
                     "min_max",
                     json!({"type":integer,"operator":"min","arg_count":2}),
@@ -114,15 +122,12 @@ fn direct_call_initializes_zero_sized_and_large_aggregate_locals() {
 }
 
 #[test]
-fn labels_resolve_to_executable_pcs_and_profile_names() {
+fn numeric_branches_preserve_exact_cost_and_profile_names() {
     let mut code = support::micro_code(
         json!([]),
         &[
-            ("jump", json!({"label":"second"}), json!({})),
-            ("label", json!({"label":"first"}), json!({})),
-            ("label", json!({"label":"second"}), json!({})),
+            ("jump", json!({"target":1}), json!({})),
             ("return", json!({"result_count":0}), json!({})),
-            ("label", json!({"label":"end"}), json!({})),
         ],
     );
     code["instructions"][0][3] = json!(3); // The jump charges three logical steps in one dispatch.
@@ -166,32 +171,6 @@ fn labels_resolve_to_executable_pcs_and_profile_names() {
     shared.begin_shutdown();
     shared.drive(8).unwrap();
     shared.shutdown_result().unwrap().unwrap();
-}
-
-#[test]
-fn invalid_labels_are_checked_in_unreachable_code() {
-    for (labels, target, expected) in [
-        (vec!["again", "again"], "again", "invalid_label"),
-        (vec![""], "", "invalid_label"),
-        (vec!["valid"], "missing", "invalid_jump"),
-    ] {
-        let mut operations = vec![("return", json!({"result_count":0}), json!({}))];
-        operations.extend(
-            labels
-                .into_iter()
-                .map(|label| ("label", json!({"label":label}), json!({}))),
-        );
-        operations.push(("jump", json!({"label":target}), json!({})));
-        let code = support::micro_code(json!([]), &operations);
-        let bytes =
-            support::image(json!({"functions":[{"id":"fn.Main","signature":{},"code":code}]}));
-        assert_eq!(
-            Program::load(&bytes, LoadLimits::default())
-                .unwrap_err()
-                .code,
-            expected
-        );
-    }
 }
 
 #[test]
@@ -273,8 +252,8 @@ fn direct_local_results_preserve_budget_and_reject_invalid_destinations() {
         let bytes = support::image(json!({
             "constants":[{"id":"one","type":integer,"value":1},{"id":"end","type":integer,"value":9}],
             "functions":[{"id":"fn.Main","signature":{"results":[integer]},"locals":[{"id":"counter","type":local_type}],"code":{
-                "types":[boolean],"descriptors":{"operator":[{"operator":"+"},{"operator":"<"}],"jump":[{"label":"loop"}],"label":[{"label":"loop"}],"return":[{"result_count":1}]},
-                "instructions":[operation("label",0,0),operation("binary",0,1),operation("binary",1,2),operation("jump_if",0,3),operation("return",0,4)],
+                "types":[boolean],"descriptors":{"operator":[{"operator":"+"},{"operator":"<"}],"jump":[{"target":0}],"return":[{"result_count":1}]},
+                "instructions":[operation("binary",0,1),operation("binary",1,2),operation("jump_if",0,3),operation("return",0,4)],
                 "operands":[{}, {"inputs":[[2,0],[1,0]],"outputs":[target]}, {"inputs":[[2,0],[1,1]],"outputs":[0]}, {"inputs":[[0,0]],"release":[0]}, {"inputs":[[2,0]]}]
             }}]
         }));
@@ -319,7 +298,7 @@ fn initialization_rechecks_backedges_and_entry_releases() {
         (true, true, false, true),
         (false, false, true, false),
     ] {
-        let mut instructions = vec![operation("zero", 0, 0), operation("label", 0, 1)];
+        let mut instructions = vec![operation("zero", 0, 0)];
         if redefine {
             instructions.push(operation("zero", 0, 0));
         }
@@ -334,7 +313,7 @@ fn initialization_rechecks_backedges_and_entry_releases() {
             "constants":[{"id":"branch","type":boolean,"value":true}],
             "functions":[{"id":"fn.Main","signature":{"results":[integer]},"locals":[{"id":"value","type":integer}],"code":{
                 "types":[integer],
-                "descriptors":{"type":[{"type":integer}],"label":[{"label":"again"}],"jump":[{"label":"again"}],"local":[{"local":"value"}],"return":[{"result_count":1}]},
+                "descriptors":{"type":[{"type":integer}],"jump":[{"target":1}],"local":[{"local":"value"}],"return":[{"result_count":1}]},
                 "instructions":instructions,
                 "operands":[{"outputs":[0]},{},{"inputs":[[0,0]],"release":if release {vec![0]} else {vec![]},"release_before":if on_entry {vec![0]} else {vec![]}}, {"inputs":[[1,0]]},{"inputs":[[0,0]],"release":[0]}]
             }}]
@@ -598,47 +577,22 @@ fn collection_access_checks_keys_values_and_sizes() {
             1,
         ),
         (
-            "waitable_try_send",
-            None,
-            vec![channel.clone(), integer.clone()],
-            vec![boolean.clone()],
-            1,
-        ),
-        (
             "waitable_recv_ok",
             None,
             vec![channel.clone()],
             vec![integer.clone(), boolean.clone()],
             0,
         ),
-        (
-            "waitable_try_recv",
-            None,
-            vec![channel.clone()],
-            vec![integer.clone(), boolean.clone()],
-            0,
-        ),
-        (
-            "waitable_can_send",
-            None,
-            vec![channel.clone()],
-            vec![boolean.clone()],
-            0,
-        ),
         ("waitable_close", None, vec![channel.clone()], vec![], 0),
         (
-            "string_rune_at",
+            "string_decode_rune",
             None,
             vec![text.clone(), integer.clone()],
-            vec![json!({"kind":wire::Primitive,"primitive":wire::PrimitiveInt32})],
+            vec![
+                json!({"kind":wire::Primitive,"primitive":wire::PrimitiveInt32}),
+                integer.clone(),
+            ],
             0,
-        ),
-        (
-            "string_next_rune_index",
-            None,
-            vec![text.clone(), integer.clone()],
-            vec![integer.clone()],
-            1,
         ),
         (
             "delete",
@@ -707,40 +661,23 @@ fn channel_access_honors_direction_and_result_types() {
     for direction in [wire::ChannelBoth, wire::ChannelSend, wire::ChannelReceive] {
         for op in [
             "waitable_send",
-            "waitable_try_send",
             "waitable_recv",
             "waitable_recv_ok",
-            "waitable_try_recv",
-            "waitable_can_send",
-            "waitable_can_recv",
             "waitable_close",
         ] {
             for forged_result in [false, true] {
                 let mut types = vec![channel.clone(), integer.clone()];
                 let mut inputs = vec![json!([0, 0])];
                 let mut outputs = Vec::new();
-                let sending = matches!(
-                    op,
-                    "waitable_send" | "waitable_try_send" | "waitable_can_send" | "waitable_close"
-                );
-                if matches!(op, "waitable_send" | "waitable_try_send") {
+                let sending = matches!(op, "waitable_send" | "waitable_close");
+                if matches!(op, "waitable_send") {
                     inputs.push(json!([0, 1]));
                 }
-                if matches!(
-                    op,
-                    "waitable_recv" | "waitable_recv_ok" | "waitable_try_recv"
-                ) {
+                if matches!(op, "waitable_recv" | "waitable_recv_ok") {
                     outputs.push(types.len());
                     types.push(integer.clone());
                 }
-                if matches!(
-                    op,
-                    "waitable_recv_ok"
-                        | "waitable_try_recv"
-                        | "waitable_try_send"
-                        | "waitable_can_send"
-                        | "waitable_can_recv"
-                ) {
+                if matches!(op, "waitable_recv_ok") {
                     outputs.push(types.len());
                     types.push(boolean.clone());
                 }
@@ -925,8 +862,8 @@ fn repeated_calls_reset_private_locals_and_keep_unused_cells_lazy() {
             }},
             {"id":"callee","signature":{"params":[{"type":boolean}],"results":[integer]},
                 "locals":[{"id":"skip","type":boolean},{"id":"result","type":integer},{"id":"unused","type":integer}],"code":{
-                "descriptors":{"jump":[{"label":"done"}],"label":[{"label":"done"}],"local":[{"local":"result"}],"return":[{"result_count":1}]},
-                "instructions":[operation("jump_if",0,0),operation("store_local",0,1),operation("label",0,2),operation("return",0,3)],
+                "descriptors":{"jump":[{"target":2}],"local":[{"local":"result"}],"return":[{"result_count":1}]},
+                "instructions":[operation("jump_if",0,0),operation("store_local",0,1),operation("return",0,3)],
                 "operands":[{"inputs":[[2,0]]},{"inputs":[[1,2]]},{},{"inputs":[[2,1]]}]
             }}
         ]
@@ -1047,10 +984,10 @@ fn microcode_loop_preserves_exact_work_across_poll_and_instance_limits() {
         "functions":[{"id":"fn.Main","signature":{"results":[integer]},
             "locals":[{"id":"counter","type":integer}],"code":{
                 "types":[integer,{"kind":wire::Primitive,"primitive":wire::PrimitiveBool}],
-                "descriptors":{"label":[{"label":"loop"}],"operator":[{"operator":"+"},{"operator":"<"}],
-                    "local":[{"local":"counter"}],"jump":[{"label":"loop"}],
+                "descriptors":{"operator":[{"operator":"+"},{"operator":"<"}],
+                    "local":[{"local":"counter"}],"jump":[{"target":0}],
                     "return":[{"result_count":1}]},
-                "instructions":[operation("label",0,0),operation("binary",0,1),operation("store_local",0,2),operation("binary",1,3),operation("jump_if",0,4),operation("return",0,5)],
+                "instructions":[operation("binary",0,1),operation("store_local",0,2),operation("binary",1,3),operation("jump_if",0,4),operation("return",0,5)],
                 "operands":[{}, {"inputs":[[2,0],[1,0]],"outputs":[0]}, {"inputs":[[0,0]],"release":[0]},
                     {"inputs":[[2,0],[1,1]],"outputs":[1]}, {"inputs":[[0,1]],"release":[1]}, {"inputs":[[2,0]]}]
             }}]

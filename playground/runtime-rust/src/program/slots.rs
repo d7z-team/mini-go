@@ -479,8 +479,7 @@ pub(super) fn verify_types(
                         .collect::<Result<_, _>>()?,
                 );
             }
-            WaitableSend | WaitableTrySend | WaitableRecv | WaitableRecvOk | WaitableTryRecv
-            | WaitableCanRecv | WaitableCanSend | WaitableClose => {
+            WaitableSend | WaitableRecv | WaitableRecvOk | WaitableClose => {
                 let (module, node) = registry
                     .node(input(0))?
                     .filter(|(_, node)| node.kind == wire::Waitable)
@@ -491,10 +490,7 @@ pub(super) fn verify_types(
                             "channel operation requires a channel",
                         )
                     })?;
-                let sending = matches!(
-                    instruction,
-                    WaitableSend | WaitableTrySend | WaitableCanSend | WaitableClose
-                );
+                let sending = matches!(instruction, WaitableSend | WaitableClose);
                 if sending && node.direction == wire::ChannelReceive
                     || !sending && node.direction == wire::ChannelSend
                 {
@@ -506,22 +502,11 @@ pub(super) fn verify_types(
                 }
                 let element = registry.resolve(module, &node.elem)?;
                 match instruction {
-                    WaitableSend | WaitableTrySend => {
-                        inputs = Some(vec![input(0).clone(), element])
-                    }
-                    WaitableRecv | WaitableRecvOk | WaitableTryRecv => {
-                        outputs = Some(vec![element])
-                    }
+                    WaitableSend => inputs = Some(vec![input(0).clone(), element]),
+                    WaitableRecv | WaitableRecvOk => outputs = Some(vec![element]),
                     _ => {}
                 }
-                if matches!(
-                    instruction,
-                    WaitableTrySend
-                        | WaitableRecvOk
-                        | WaitableTryRecv
-                        | WaitableCanRecv
-                        | WaitableCanSend
-                ) {
+                if matches!(instruction, WaitableRecvOk) {
                     outputs.get_or_insert_with(Vec::new).push(boolean.clone());
                 }
             }
@@ -582,7 +567,10 @@ pub(super) fn verify_types(
                     outputs = Some(vec![boolean.clone()]);
                 }
             }
-            StringRuneAt | StringNextRuneIndex => {
+            SwitchValue(payload) => {
+                inputs = Some(vec![resolve(&payload.r#type)?]);
+            }
+            StringDecodeRune => {
                 if registry.underlying(input(0))? != TypeIdentity::Primitive(wire::PrimitiveString)
                 {
                     return Err(RuntimeError::new(
@@ -592,13 +580,10 @@ pub(super) fn verify_types(
                     ));
                 }
                 integer_inputs.push(1);
-                outputs = Some(vec![TypeIdentity::Primitive(
-                    if matches!(instruction, StringRuneAt) {
-                        wire::PrimitiveInt32
-                    } else {
-                        wire::PrimitiveInt
-                    },
-                )]);
+                outputs = Some(vec![
+                    TypeIdentity::Primitive(wire::PrimitiveInt32),
+                    TypeIdentity::Primitive(wire::PrimitiveInt),
+                ]);
             }
             Delete => {
                 let (module, node) = registry
@@ -892,11 +877,7 @@ fn scalar_result_type(
     Ok(result)
 }
 
-pub(super) fn verify(
-    function: &PreparedFunction,
-    labels: &std::collections::HashMap<String, usize>,
-    path: &str,
-) -> Result<(), RuntimeError> {
+pub(super) fn verify(function: &PreparedFunction, path: &str) -> Result<(), RuntimeError> {
     let operands = &function.operands;
     for (pc, instruction) in function.code.iter().enumerate() {
         let (inputs, outputs) = instruction_arity(instruction, path)?;
@@ -921,9 +902,27 @@ pub(super) fn verify(
     }
     let mut states = vec![None; function.code.len()];
     let mut leaders = vec![false; function.code.len()];
-    for &target in labels.values() {
-        if target < leaders.len() {
-            leaders[target] = true;
+    for instruction in function.code.iter() {
+        let mut mark = |target: u32| {
+            if let Some(leader) = leaders.get_mut(target as usize) {
+                *leader = true;
+            }
+        };
+        match instruction {
+            Instruction::Jump(jump) | Instruction::JumpIf(jump) => mark(jump.target),
+            Instruction::TypeDispatch(dispatch) => {
+                mark(dispatch.default);
+                for case in dispatch.cases.iter() {
+                    mark(case.target);
+                }
+            }
+            Instruction::SwitchValue(dispatch) => {
+                mark(dispatch.default);
+                for case in dispatch.cases.iter() {
+                    mark(case.target);
+                }
+            }
+            _ => {}
         }
     }
     states[0] = Some(vec![0u64; words]);
@@ -978,14 +977,18 @@ pub(super) fn verify(
         }
         successors.clear();
         match &function.code[pc] {
-            Instruction::Jump(jump) => successors.push(labels[&jump.label]),
+            Instruction::Jump(jump) => successors.push(jump.target as usize),
             Instruction::JumpIf(jump) => {
-                successors.push(labels[&jump.label]);
+                successors.push(jump.target as usize);
                 successors.push(pc + 1);
             }
+            Instruction::SwitchValue(dispatch) => {
+                successors.push(dispatch.default as usize);
+                successors.extend(dispatch.cases.iter().map(|case| case.target as usize));
+            }
             Instruction::TypeDispatch(dispatch) => {
-                successors.push(labels[&dispatch.default]);
-                successors.extend(dispatch.cases.iter().map(|case| labels[&case.label]));
+                successors.push(dispatch.default as usize);
+                successors.extend(dispatch.cases.iter().map(|case| case.target as usize));
             }
             Instruction::Return(_) | Instruction::Panic | Instruction::TailCallDirect(_) => {}
             _ => successors.push(pc + 1),

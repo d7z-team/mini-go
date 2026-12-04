@@ -54,7 +54,7 @@ impl Writer {
         }
         let mut all = vec![std::mem::take(&mut self.data)];
         all.extend(sections);
-        let mut out = b"MGB\x01".to_vec();
+        let mut out = b"MGB\x02".to_vec();
         out.extend_from_slice(&(all.len() as u32).to_le_bytes());
         for (i, data) in all.iter().enumerate() {
             let size =
@@ -188,7 +188,7 @@ pub fn decode_package(text: &str) -> Result<Artifact, String> {
     if STANDARD.encode(&bytes) != text {
         return Err("noncanonical package base64".into());
     }
-    if bytes.len() < 8 || &bytes[..4] != b"MGB\x01" {
+    if bytes.len() < 8 || &bytes[..4] != b"MGB\x02" {
         return Err("invalid binary package version".into());
     }
     let count = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;

@@ -53,15 +53,16 @@ func TestValidateArtifactAcceptsTypedInterfaceCallOperands(t *testing.T) {
 			Op:      OpLoadLocal,
 			Payload: LocalPayload{Local: "local.a"},
 		}, {
-			Op:      OpConst,
-			Payload: ConstPayload{Constant: "c.delta"},
+			Op: OpConvert,
+
+			Payload: TypePayload{Type: testType("Int64")},
 		}, {
 			Op:      OpCallInterface,
 			Payload: CallInterfacePayload{InterfaceType: testType("Adder"), Method: "Add", ArgCount: 1, ResultCount: 1},
 		}, {
 			Op:      OpReturn,
 			Payload: ReturnPayload{ResultCount: 1},
-		}}, [][2][]uint32{{nil, {0}}, {nil, {1}}, {{0, 1}, {2}}, {{2}, nil}}),
+		}}, [][2][]uint32{{nil, {0}}, {[]uint32{testConstantOperand(0)}, {1}}, {{0, 1}, {2}}, {{2}, nil}}),
 	}}
 
 	if err := testValidateArtifact(&artifact); err != nil {
@@ -103,27 +104,30 @@ func TestValidateArtifactAcceptsValueAndPresenceDestinations(t *testing.T) {
 		ID:        "fn.main",
 		Signature: testSignature("function() Void"),
 		Code: testMicroCode([]string{"String", "Int64", "Map<String, Int64>", "Bool"}, []Instruction{{
-			Op:      OpConst,
-			Payload: ConstPayload{Constant: "c.key"},
+			Op: OpConvert,
+
+			Payload: TypePayload{Type: testType("String")},
 		}, {
-			Op:      OpConst,
-			Payload: ConstPayload{Constant: "c.value"},
+			Op: OpConvert,
+
+			Payload: TypePayload{Type: testType("Int64")},
 		}, {
 			Op:      OpMakeMap,
 			Payload: MakeMapPayload{Type: testType("Map<String, Int64>"), EntryCount: 1},
 		}, {
-			Op:      OpConst,
-			Payload: ConstPayload{Constant: "c.key"},
+			Op: OpConvert,
+
+			Payload: TypePayload{Type: testType("String")},
 		}, {
 			Op: OpLoadIndexOK,
 		}, {
-			Op: OpPop,
+			Op: OpJump, Payload: JumpPayload{Target: 6},
 		}, {
-			Op: OpPop,
+			Op: OpJump, Payload: JumpPayload{Target: 7},
 		}, {
 			Op:      OpReturn,
 			Payload: ReturnPayload{ResultCount: 0},
-		}}, [][2][]uint32{{nil, {0}}, {nil, {1}}, {{0, 1}, {2}}, {nil, {0}}, {{2, 0}, {1, 3}}, {{3}, nil}, {{1}, nil}, {nil, nil}}),
+		}}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {[]uint32{testConstantOperand(1)}, {1}}, {{0, 1}, {2}}, {[]uint32{testConstantOperand(0)}, {0}}, {{2, 0}, {1, 3}}, {{testReleaseOperand(3)}, nil}, {{testReleaseOperand(1)}, nil}, {nil, nil}}),
 	}}
 
 	if err := testValidateArtifact(&artifact); err != nil {

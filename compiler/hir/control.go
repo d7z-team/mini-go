@@ -4,6 +4,12 @@ package hir
 func Successors(body []Statement, labels map[string]int, index int) []int {
 	statement := body[index]
 	switch statement.Kind {
+	case StmtSwitchValue:
+		out := []int{labels[statement.Label]}
+		for _, match := range statement.ValueCases {
+			out = append(out, labels[match.Label])
+		}
+		return out
 	case StmtTypeDispatch:
 		out := []int{labels[statement.Label]}
 		for _, match := range statement.TypeCases {

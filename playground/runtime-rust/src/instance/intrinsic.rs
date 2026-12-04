@@ -37,72 +37,6 @@ impl Instance {
         }
         let mut results = Vec::new();
         match intrinsic {
-            BytesFind => {
-                let Data::String(text) = &arguments[0].data else {
-                    return Err(RuntimeError::new("type_error", id, "expected string"));
-                };
-                let start = arguments[1].integer()?;
-                let end = arguments[2].integer()?;
-                let Data::Unsigned(needle) = arguments[3].data else {
-                    return Err(RuntimeError::new("type_error", id, "expected byte"));
-                };
-                if start < 0
-                    || end < start
-                    || end as u64 > text.len() as u64
-                    || end - start > 4096
-                    || !(0..=255).contains(&needle)
-                {
-                    return Err(RuntimeError::new("intrinsic", id, "invalid bounded search"));
-                }
-                let offset = text[start as usize..end as usize]
-                    .iter()
-                    .position(|byte| *byte == needle as u8)
-                    .map_or(-1, |offset| start + offset as i64);
-                results.push(Value::int(offset));
-            }
-            Sha256Compress => {
-                if arguments[0].data.aggregate_shape() != Some((true, 8)) {
-                    return Err(RuntimeError::new(
-                        "type_error",
-                        id,
-                        "SHA256 state requires eight words",
-                    ));
-                }
-                let mut words = [0u32; 8];
-                for (index, word) in words.iter_mut().enumerate() {
-                    let Data::Unsigned(value) = arguments[0].element(index)?.data else {
-                        return Err(RuntimeError::new(
-                            "type_error",
-                            id,
-                            "expected unsigned state word",
-                        ));
-                    };
-                    *word = value as u32;
-                }
-                if !matches!(&arguments[1].data,Data::Slice(slice) if slice.length==64) {
-                    return Err(RuntimeError::new(
-                        "type_error",
-                        id,
-                        "SHA256 requires one 64-byte block",
-                    ));
-                }
-                let bytes = self.read_byte_range(&arguments[1], 0, 64)?;
-                let block: [u8; 64] = bytes.try_into().unwrap();
-                sha2::compress256(&mut words, &[block.into()]);
-                results.push(Value {
-                    typ: arguments[0].typ.clone(),
-                    data: Data::Array(
-                        words
-                            .into_iter()
-                            .map(|word| Value {
-                                typ: TypeIdentity::Primitive(wire::PrimitiveUint32),
-                                data: Data::Unsigned(u64::from(word)),
-                            })
-                            .collect::<Vec<_>>()
-                            .into(),
-                    ),
-                });
-            }
             HostEntropyReadV1 => {
                 let value = arguments.pop().unwrap();
                 let length = match &value.data {
@@ -160,4 +94,85 @@ impl Instance {
             .recycle_operands(results, self.limits.max_frame_cache_bytes);
         Ok(())
     }
+}
+
+pub(crate) type ComputeImplementation = fn(&mut Instance, &[Value]) -> Result<Value, RuntimeError>;
+pub(crate) const COMPUTE_IMPLEMENTATIONS: &[(&str, wire::Intrinsic, ComputeImplementation)] = &[
+    ("find_byte", wire::Intrinsic::BytesFind, find_byte),
+    (
+        "sha256_compress",
+        wire::Intrinsic::Sha256Compress,
+        sha256_compress,
+    ),
+];
+
+fn find_byte(_instance: &mut Instance, arguments: &[Value]) -> Result<Value, RuntimeError> {
+    let id = "find_byte";
+
+    let Data::String(text) = &arguments[0].data else {
+        return Err(RuntimeError::new("type_error", id, "expected string"));
+    };
+    let start = arguments[1].integer()?;
+    let end = arguments[2].integer()?;
+    let Data::Unsigned(needle) = arguments[3].data else {
+        return Err(RuntimeError::new("type_error", id, "expected byte"));
+    };
+    if start < 0
+        || end < start
+        || end as u64 > text.len() as u64
+        || end - start > 4096
+        || !(0..=255).contains(&needle)
+    {
+        return Err(RuntimeError::new("intrinsic", id, "invalid bounded search"));
+    }
+    let offset = text[start as usize..end as usize]
+        .iter()
+        .position(|byte| *byte == needle as u8)
+        .map_or(-1, |offset| start + offset as i64);
+    Ok(Value::int(offset))
+}
+fn sha256_compress(instance: &mut Instance, arguments: &[Value]) -> Result<Value, RuntimeError> {
+    let id = "sha256_compress";
+
+    if arguments[0].data.aggregate_shape() != Some((true, 8)) {
+        return Err(RuntimeError::new(
+            "type_error",
+            id,
+            "SHA256 state requires eight words",
+        ));
+    }
+    let mut words = [0u32; 8];
+    for (index, word) in words.iter_mut().enumerate() {
+        let Data::Unsigned(value) = arguments[0].element(index)?.data else {
+            return Err(RuntimeError::new(
+                "type_error",
+                id,
+                "expected unsigned state word",
+            ));
+        };
+        *word = value as u32;
+    }
+    if !matches!(&arguments[1].data,Data::Slice(slice) if slice.length==64) {
+        return Err(RuntimeError::new(
+            "type_error",
+            id,
+            "SHA256 requires one 64-byte block",
+        ));
+    }
+    let bytes = instance.read_byte_range(&arguments[1], 0, 64)?;
+    let block: [u8; 64] = bytes.try_into().unwrap();
+    sha2::compress256(&mut words, &[block.into()]);
+    Ok(Value {
+        typ: arguments[0].typ.clone(),
+        data: Data::Array(
+            words
+                .into_iter()
+                .map(|word| Value {
+                    typ: TypeIdentity::Primitive(wire::PrimitiveUint32),
+                    data: Data::Unsigned(u64::from(word)),
+                })
+                .collect::<Vec<_>>()
+                .into(),
+        ),
+    })
 }

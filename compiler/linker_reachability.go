@@ -337,6 +337,14 @@ func retainReachableCode(ctx context.Context, source map[string]ir.Artifact, ent
 				enqueueReachableType(dependency.table, dependency.reachableTypes, types.TypeRef{Kind: types.Named, Named: node.Identity, Node: node.ID})
 			}
 			switch instruction.Op {
+			case ir.OpSwitchValue:
+				payload := instruction.Payload.(ir.SwitchValuePayload)
+				enqueueReachableType(index.table, index.reachableTypes, payload.Type)
+				for _, c := range payload.Cases {
+					if typ, ok := index.constants[c.Constant]; ok {
+						enqueueReachableType(index.table, index.reachableTypes, typ)
+					}
+				}
 			case ir.OpTypeDispatch:
 				for _, match := range instruction.Payload.(ir.TypeDispatchPayload).Cases {
 					if match.Type.Valid() {
@@ -436,14 +444,6 @@ func retainReachableCode(ctx context.Context, source map[string]ir.Artifact, ent
 					case "NumMethod", "Method", "MethodByName", "Methods":
 						enableReflectMethods()
 					}
-				}
-			case ir.OpConst:
-				var payload ir.ConstPayload
-				if err := ir.ReadInstructionPayload(instruction.Payload, &payload); err != nil {
-					return nil, fmt.Errorf("decode const in %s.%s: %w", ref.modulePath, ref.function, err)
-				}
-				if typ, ok := index.constants[payload.Constant]; ok {
-					enqueueReachableType(index.table, index.reachableTypes, typ)
 				}
 			case ir.OpLoadGlobal:
 				var payload ir.GlobalPayload

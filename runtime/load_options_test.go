@@ -43,9 +43,9 @@ func TestArtifactLoadLimitsRejectOversizedShape(t *testing.T) {
 		ID: "fn.main",
 		Code: testMicroCode([]string{"Bool"}, []ir.Instruction{
 			{Op: ir.OpZero, Payload: testTypePayload("Bool")},
-			{Op: ir.OpPop},
+			{Op: ir.OpJump, Payload: ir.JumpPayload{Target: 2}},
 			{Op: ir.OpReturn, Payload: ir.ReturnPayload{}},
-		}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, nil}}),
+		}, [][2][]uint32{{nil, {0}}, {{testReleaseOperand(0)}, nil}, {nil, nil}}),
 	}}
 	err := validateArtifactLoad(&artifact, normalizeLoadOptions(LoadOptions{MaxInstructions: 1}))
 	if err == nil || !strings.Contains(err.Error(), "instruction limit exceeded") {

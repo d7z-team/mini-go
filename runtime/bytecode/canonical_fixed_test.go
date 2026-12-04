@@ -65,7 +65,7 @@ func TestCanonicalStringsMatchJSONAcrossBufferReuse(t *testing.T) {
 }
 
 func TestFixedCanonicalEncodingMatchesJSON(t *testing.T) {
-	values := []any{Artifact{}, ExecutionImage{}, ProgramSymbols{}, ConstPayload{}, LocalPayload{}, UpvaluePayload{}, GlobalPayload{}, AddressPayload{}, TypePayload{}, OperatorPayload{}, MakeSequencePayload{}, MakeMapPayload{}, MakeStructPayload{}, MakeSlicePayload{}, MakeWaitablePayload{}, SelectPayload{}, CountPayload{}, FieldPayload{}, ExportPayload{}, InitModulePayload{}, LabelPayload{}, JumpPayload{}, CallPayload{}, CallInterfacePayload{}, ClosurePayload{}, ReturnPayload{}, DeferPayload{}, CallImportPayload{}, ReflectPayload{}}
+	values := []any{Artifact{}, ExecutionImage{}, ProgramSymbols{}, LocalPayload{}, UpvaluePayload{}, GlobalPayload{}, AddressPayload{}, TypePayload{}, OperatorPayload{}, MakeSequencePayload{}, MakeMapPayload{}, MakeStructPayload{}, MakeSlicePayload{}, MakeWaitablePayload{}, SelectPayload{}, CountPayload{}, FieldPayload{}, ExportPayload{}, InitModulePayload{}, JumpPayload{}, SwitchValuePayload{}, CallPayload{}, CallInterfacePayload{}, ClosurePayload{}, ReturnPayload{}, DeferPayload{}, CallImportPayload{}, ReflectPayload{}}
 	var populate func(reflect.Value, int)
 	populate = func(value reflect.Value, depth int) {
 		if depth > 12 {

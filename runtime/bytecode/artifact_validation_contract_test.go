@@ -72,8 +72,8 @@ func TestValidateArtifactRejectsUnknownExportRequirement(t *testing.T) {
 			Op:      OpLoadExport,
 			Payload: ExportPayload{ModulePath: "example/lib", Export: "Missing"},
 		}, {
-			Op: OpPop,
-		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}}),
+			Op: OpJump, Payload: JumpPayload{Target: 2},
+		}}, [][2][]uint32{{nil, {0}}, {{testReleaseOperand(0)}, nil}}),
 	}}
 
 	err := testValidateArtifact(&artifact)
@@ -151,20 +151,20 @@ func TestValidateArtifactRejectsTypeAliasExportWithoutType(t *testing.T) {
 	}
 }
 
-func TestValidateArtifactRejectsUnknownJumpLabel(t *testing.T) {
+func TestValidateArtifactRejectsOutOfRangeJumpTarget(t *testing.T) {
 	artifact := NewArtifact("example/module", "main")
 	artifact.Functions = []Function{{
 		ID:        "fn.main",
 		Signature: testSignature("function() Void"),
 		Code: testMicroCode([]string{}, []Instruction{{
 			Op:      OpJump,
-			Payload: JumpPayload{Label: "missing"},
+			Payload: JumpPayload{Target: 2},
 		}}, [][2][]uint32{{nil, nil}}),
 	}}
 
 	err := testValidateArtifact(&artifact)
-	if err == nil || !strings.Contains(err.Error(), "unknown label") {
-		t.Fatalf("expected unknown label error, got %v", err)
+	if err == nil || !strings.Contains(err.Error(), "outside function") {
+		t.Fatalf("expected out-of-range target error, got %v", err)
 	}
 }
 
@@ -199,12 +199,13 @@ func TestValidateArtifactWithLimitsRejectsInstructionLimit(t *testing.T) {
 		ID:        "fn.main",
 		Signature: testSignature("function() Int64"),
 		Code: testMicroCode([]string{"Int64"}, []Instruction{{
-			Op:      OpConst,
-			Payload: ConstPayload{Constant: "c.zero"},
+			Op: OpConvert,
+
+			Payload: TypePayload{Type: testType("Int64")},
 		}, {
 			Op:      OpReturn,
 			Payload: ReturnPayload{ResultCount: 1},
-		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}}),
+		}}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, nil}}),
 	}}
 	limits := DefaultValidationLimits()
 	limits.MaxInstructions = 1

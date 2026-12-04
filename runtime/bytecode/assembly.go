@@ -216,10 +216,9 @@ func assemblyRequirementPath(modules map[string]*Artifact, module, id, op string
 }
 
 // Analysis runs only for bodies containing constrained instructions or calls.
-// Each merge can only lose facts. A label reached from two branches retains their intersection.
+// Each merge can only lose facts. A block reached from two branches retains their intersection.
 func verifyCapabilityFlow(fn *Function, entry Extensions, demands map[int]Extensions) error {
 	code := fn.Code
-	labels := map[string]int{}
 	locals := map[string]Operand{}
 	for i, v := range fn.Locals {
 		locals[v.ID] = Operand{Kind: OperandLocal, Index: uint32(i)}
@@ -256,11 +255,6 @@ func verifyCapabilityFlow(fn *Function, entry Extensions, demands map[int]Extens
 			if key, ok := locals[c.OK]; ok {
 				escaped[key] = true
 			}
-		}
-	}
-	for pc, word := range code.Instructions {
-		if word.Op == OpLabel {
-			labels[code.Descriptors.Label[word.Descriptor].Label] = pc
 		}
 	}
 	states := map[int]capabilityFacts{}
@@ -311,14 +305,8 @@ func verifyCapabilityFlow(fn *Function, entry Extensions, demands map[int]Extens
 			return errors.New("capability verification work limit exceeded")
 		}
 		if missing := demands[pc].difference(s.known); !missing.Empty() {
-			logicalPC := pc
-			for _, word := range code.Instructions[:pc] {
-				if word.Op == OpLabel {
-					logicalPC--
-				}
-			}
 			inst := code.Instructions[pc]
-			failure := &GuardError{Function: fn.ID, PC: logicalPC, Missing: missing.Names()}
+			failure := &GuardError{Function: fn.ID, PC: pc, Missing: missing.Names()}
 			target := inst.Op.String()
 			if inst.Op == OpCallDirect || inst.Op == OpTailCallDirect {
 				call := code.Descriptors.Call[inst.Descriptor]
@@ -375,19 +363,26 @@ func verifyCapabilityFlow(fn *Function, entry Extensions, demands map[int]Extens
 		case OpJump, OpJumpIf:
 			jump := code.Descriptors.Jump[inst.Descriptor]
 			if inst.Op == OpJump {
-				merge(labels[jump.Label], s)
+				merge(int(jump.Target), s)
 				continue
 			}
 			if jump.Negate {
 				pred.yes, pred.no = pred.no, pred.yes
 			}
-			merge(labels[jump.Label], capabilityFacts{s.known.Union(pred.yes), s.predicates})
+			merge(int(jump.Target), capabilityFacts{s.known.Union(pred.yes), s.predicates})
 			s.known = s.known.Union(pred.no)
 		case OpTypeDispatch:
 			d := code.Descriptors.TypeDispatch[inst.Descriptor]
-			merge(labels[d.Default], s)
+			merge(int(d.DefaultTarget), s)
 			for _, c := range d.Cases {
-				merge(labels[c.Label], s)
+				merge(int(c.Target), s)
+			}
+			continue
+		case OpSwitchValue:
+			d := code.Descriptors.SwitchValue[inst.Descriptor]
+			merge(int(d.Default), s)
+			for _, c := range d.Cases {
+				merge(int(c.Target), s)
 			}
 			continue
 		case OpReturn, OpPanic, OpTailCallDirect:

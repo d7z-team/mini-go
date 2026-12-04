@@ -119,17 +119,17 @@ func FuzzDebuggerBreakpointUpdates(f *testing.F) {
 		for line := 1; line <= 32; line++ {
 			instructions = append(instructions,
 				ir.Instruction{Op: ir.OpZero, Payload: testTypePayload("Bool")},
-				ir.Instruction{Op: ir.OpPop},
+				ir.Instruction{Op: ir.OpJump, Payload: ir.JumpPayload{Target: uint32(len(instructions) + 2)}},
 			)
 			locations = append(locations, testInstructionLocation{function: "fn.entry", pc: len(instructions) - 2, line: line, column: 1})
-			operands = append(operands, [2][]uint32{nil, {0}}, [2][]uint32{{0}, nil})
+			operands = append(operands, [2][]uint32{nil, {0}}, [2][]uint32{{testReleaseOperand(0)}, nil})
 		}
 		instructions = append(instructions,
 			ir.Instruction{Op: ir.OpZero, Payload: testTypePayload("Bool")},
-			ir.Instruction{Op: ir.OpPop},
+			ir.Instruction{Op: ir.OpJump, Payload: ir.JumpPayload{Target: uint32(len(instructions) + 2)}},
 			ir.Instruction{Op: ir.OpReturn, Payload: ir.ReturnPayload{}},
 		)
-		operands = append(operands, [2][]uint32{nil, {0}}, [2][]uint32{{0}, nil}, [2][]uint32{})
+		operands = append(operands, [2][]uint32{nil, {0}}, [2][]uint32{{testReleaseOperand(0)}, nil}, [2][]uint32{})
 		artifact.Functions = []ir.Function{{ID: "fn.entry", Signature: testSignature("function() Void"), Code: testMicroCode([]string{"Bool"}, instructions, operands)}}
 		artifact.Exports = []ir.Export{{Name: "Run", Kind: "function", ID: "fn.entry"}}
 		locations = append(locations, testInstructionLocation{function: "fn.entry", pc: len(instructions) - 3, file: "other.mgo", line: 5, column: 1})

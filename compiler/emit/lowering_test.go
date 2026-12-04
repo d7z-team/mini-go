@@ -44,6 +44,27 @@ func TestLowerProducesExecutableInstructions(t *testing.T) {
 	}
 }
 
+func TestLabelLocationsShareTheFollowingExecutablePC(t *testing.T) {
+	artifact, symbols, err := LowerUnvalidatedWithSymbols(hir.Program{
+		ModulePath: "example/module", Package: "main",
+		Functions: []hir.Function{{ID: "fn.main", Name: "main", Body: []hir.Statement{
+			{Kind: hir.StmtLabel, Label: "entry", SourcePoints: []hir.Location{{File: "main.mgo", Line: 2, Column: 1}}},
+			{Kind: hir.StmtReturn, SourcePoints: []hir.Location{{File: "main.mgo", Line: 3, Column: 1}}},
+			{Kind: hir.StmtLabel, Label: "end", SourcePoints: []hir.Location{{File: "main.mgo", Line: 4, Column: 1}}},
+		}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	locations := symbols.Functions[0].Locations
+	if len(artifact.Functions[0].Code.Instructions) != 1 || len(locations) != 1 || locations[0].PC != 0 {
+		t.Fatalf("executable symbols: %+v", locations)
+	}
+	if len(locations[0].Points) != 2 || locations[0].Points[0].Line != 2 || locations[0].Points[1].Line != 3 {
+		t.Fatalf("label and return locations: %+v", locations[0].Points)
+	}
+}
+
 func TestLowerLogicalBinaryUsesShortCircuitControlFlow(t *testing.T) {
 	left := hir.Expression{Kind: hir.ExprLiteral, Type: testHIRType("Bool"), Value: constant.Scalar(`false`)}
 	right := hir.Expression{Kind: hir.ExprCallDirect, Function: "fn.fail", ResultCount: 1}
@@ -180,17 +201,13 @@ func TestLowerBuiltinAppendDeleteExpressions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Lower failed: %v", err)
 	}
-	var sawAppend, sawDelete, sawPop bool
+	var sawAppend, sawDelete bool
 	for _, inst := range functionOperations(t, artifact.Functions[0]) {
 		sawAppend = sawAppend || inst.Op == ir.OpAppend
 		sawDelete = sawDelete || inst.Op == ir.OpDelete
-		sawPop = sawPop || inst.Op == ir.OpPop
 	}
 	if !sawAppend || !sawDelete {
 		t.Fatalf("expected append/delete instructions, got %#v", functionOperations(t, artifact.Functions[0]))
-	}
-	if sawPop {
-		t.Fatalf("delete expression should produce no pop, got %#v", functionOperations(t, artifact.Functions[0]))
 	}
 }
 
@@ -317,16 +334,12 @@ func TestLowerBuiltinClearCopyExpressions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Lower failed: %v", err)
 	}
-	var sawClear, sawCopy, sawPop bool
+	var sawClear, sawCopy bool
 	for _, inst := range functionOperations(t, artifact.Functions[0]) {
 		sawClear = sawClear || inst.Op == ir.OpClear
 		sawCopy = sawCopy || inst.Op == ir.OpCopy
-		sawPop = sawPop || inst.Op == ir.OpPop
 	}
 	if !sawClear || !sawCopy {
 		t.Fatalf("expected clear/copy instructions, got %#v", functionOperations(t, artifact.Functions[0]))
-	}
-	if sawPop {
-		t.Fatalf("clear expression should produce no pop, got %#v", functionOperations(t, artifact.Functions[0]))
 	}
 }

@@ -178,14 +178,18 @@
                 "kind": 3,
                 "primitive": 3
               }
-            }
-          ],
-          "const": [
-            {
-              "constant": "length"
             },
             {
-              "constant": "length"
+              "type": {
+                "kind": 3,
+                "primitive": 3
+              }
+            },
+            {
+              "type": {
+                "kind": 3,
+                "primitive": 3
+              }
             }
           ],
           "makeslice": [
@@ -206,10 +210,18 @@
             {
               "result_count": 1
             }
+          ],
+          "jump": [
+            {
+              "target": 11
+            },
+            {
+              "target": 14
+            }
           ]
         },
-        "instructions": "ARA0AAABCQABAQgBAgEzAAMBCQIEAQgDBQEzAQYBCQQHAQMACAEdAAkBBQAKAQMBCwEdAQwBBQANAQQCDgERAA8B",
-        "operands": "ARAAAQAAAAEAAAABAAAAAQAAAAEAAAEBAQAAAQABAAEBAAABAQAAAQABAQABAQABAAAAAQAAAAECAAABAAIBAwECAAEAAwABAwAAAQIAAAEAAgEDAQIAAQADAAEDAAABAgAAAQACAAECAA==",
+        "instructions": "ARAuAAABBwABAQYBAgEtAAMBBwIEAQYDBQEtAQYBBwQHAS0DCAEaAAkBDAAKAS0ECwEaAQwBDAENAQMCDgEOAA8B",
+        "operands": "ARAAAQAAAAEAAAABAAAAAQAAAAEAAAEBAQAAAQABAAEBAAABAQAAAQABAQABAQABAAAAAQAAAQEAAQIAAAEAAgEDAQIAAAABAwABAQABAgAAAQACAQMBAgAAAAEDAAABAgAAAQACAAECAA==",
         "blocks": "ARAAAf////8PAQEB/////w8BAgH/////DwEDAf////8PAQQB/////w8BBQH/////DwEGAf////8PAQcB/////w8BCAH/////DwEJAf////8PAQoB/////w8BCwH/////DwEMAf////8PAQ0B/////w8BDgH/////DwEPAf////8PAQ=="
       }
     }

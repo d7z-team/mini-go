@@ -15,12 +15,13 @@ func TestValidateArtifactAcceptsMinimalArtifact(t *testing.T) {
 		ID:        "fn.main",
 		Signature: testSignature("function() Int64"),
 		Code: testMicroCode([]string{"Int64"}, []Instruction{{
-			Op:      OpConst,
-			Payload: ConstPayload{Constant: "c.zero"},
+			Op: OpConvert,
+
+			Payload: TypePayload{Type: testType("Int64")},
 		}, {
 			Op:      OpReturn,
 			Payload: ReturnPayload{ResultCount: 1},
-		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}}),
+		}}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, nil}}),
 	}}
 
 	if err := testValidateArtifact(&artifact); err != nil {
@@ -88,26 +89,6 @@ func TestValidateArtifactChecksFunctionResultLocals(t *testing.T) {
 	}
 }
 
-func TestValidateArtifactRejectsMissingPayloadField(t *testing.T) {
-	artifact := NewArtifact("example/module", "main")
-	artifact.Functions = []Function{{
-		ID:        "fn.main",
-		Signature: testSignature("function() Void"),
-		Code: testMicroCode([]string{"Int"}, []Instruction{{
-			Op:      OpConst,
-			Payload: ConstPayload{},
-		}}, [][2][]uint32{{nil, {0}}}),
-	}}
-
-	err := testValidateArtifact(&artifact)
-	if err == nil || !strings.Contains(err.Error(), "missing constant id") {
-		t.Fatalf("expected missing constant id error, got %v", err)
-	}
-	if code := ValidationCode(err); code != "ir.field.missing" {
-		t.Fatalf("expected missing field code, got %q", code)
-	}
-}
-
 func TestValidateArtifactRejectsMissingTypePayload(t *testing.T) {
 	artifact := NewArtifact("example/module", "main")
 	artifact.Functions = []Function{{
@@ -126,7 +107,7 @@ func TestValidateArtifactRejectsMissingTypePayload(t *testing.T) {
 }
 
 func TestValidateArtifactRejectsPayloadForNoPayloadOpcode(t *testing.T) {
-	err := validateInstruction("instruction", &Instruction{Op: OpPop, Payload: ReturnPayload{}})
+	err := validateInstruction("instruction", &Instruction{Op: OpPanic, Payload: ReturnPayload{}})
 	if err == nil || !strings.Contains(err.Error(), "must not have payload") {
 		t.Fatalf("expected no-payload opcode error, got %v", err)
 	}

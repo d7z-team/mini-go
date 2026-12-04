@@ -68,6 +68,9 @@ func (l *lowerer) finalizeHIRTypeTable(program *ir.Program) error {
 }
 
 func collectStatementTypes(stmt *ir.Statement, roots *[]types.TypeRef) {
+	for i := range stmt.ValueCases {
+		collectExpressionTypes(&stmt.ValueCases[i].Value, roots)
+	}
 	for _, match := range stmt.TypeCases {
 		if match.Type.Valid() {
 			*roots = append(*roots, match.Type)

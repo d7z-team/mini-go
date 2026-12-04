@@ -79,14 +79,24 @@ func TestLoopInvariantKeepsTrapsAndMutableOperandsInLoop(t *testing.T) {
 func TestLoopInvariantRequiresFallthroughPreheader(t *testing.T) {
 	integer := types.Builtin(types.PrimitiveInt)
 	text := hir.Expression{Kind: hir.ExprLocal, Local: "text", Type: types.Builtin(types.PrimitiveString)}
-	function := hir.Function{Body: []hir.Statement{
-		{Kind: hir.StmtJumpIf, Label: "loop", Expr: hir.Expression{Kind: hir.ExprLocal, Local: "condition", Type: types.Builtin(types.PrimitiveBool)}},
-		{Kind: hir.StmtLabel, Label: "loop"},
-		{Kind: hir.StmtStoreLocal, Local: "size", Expr: hir.Expression{Kind: hir.ExprLen, Type: integer, Operand: &text}},
-		{Kind: hir.StmtJump, Label: "loop"},
-	}}
-	(&functionFacts{function: &function}).reuseFunctionValues(&types.TypeTable{})
-	if got := function.Body[1]; got.Kind != hir.StmtLabel {
-		t.Fatalf("invariant initialization can be bypassed: %+v", got)
+	for _, preheader := range []hir.Statement{
+		{Kind: hir.StmtJump},
+		{Kind: hir.StmtJumpIf, Expr: hir.Expression{Kind: hir.ExprLocal, Local: "condition", Type: types.Builtin(types.PrimitiveBool)}},
+		{Kind: hir.StmtTypeDispatch, Local: "subject"},
+		{Kind: hir.StmtSwitchValue, Expr: hir.Expression{Kind: hir.ExprLocal, Local: "tag", Type: integer}},
+	} {
+		t.Run(string(preheader.Kind), func(t *testing.T) {
+			preheader.Label = "loop"
+			function := hir.Function{Body: []hir.Statement{
+				preheader,
+				{Kind: hir.StmtLabel, Label: "loop"},
+				{Kind: hir.StmtStoreLocal, Local: "size", Expr: hir.Expression{Kind: hir.ExprLen, Type: integer, Operand: &text}},
+				{Kind: hir.StmtJump, Label: "loop"},
+			}}
+			(&functionFacts{function: &function}).reuseFunctionValues(&types.TypeTable{})
+			if got := function.Body[1]; got.Kind != hir.StmtLabel {
+				t.Fatalf("invariant initialization can be bypassed: %+v", got)
+			}
+		})
 	}
 }

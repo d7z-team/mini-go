@@ -44,10 +44,9 @@ func FuzzAssemblyGuard(f *testing.F) {
 				add(OpHasOps, OpSetPayload{Ops: []string{"find_byte", "sha256_compress"}}, nil, next)
 			}
 		}
-		add(OpJumpIf, JumpPayload{Label: "end", Negate: negate}, inputs())
+		add(OpJumpIf, JumpPayload{Target: uint32(len(code.Instructions) + 2), Negate: negate}, inputs())
 		demand := len(code.Instructions)
 		add(OpFindByte, nil, nil)
-		add(OpLabel, LabelPayload{Label: "end"}, nil)
 		add(OpReturn, ReturnPayload{}, nil)
 		need := optionalBit(OpFindByte)
 		entry := Extensions{}

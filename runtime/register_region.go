@@ -27,6 +27,7 @@ const (
 	regionScalar
 	regionJump
 	regionBranch
+	regionValueSwitch
 	regionPosition
 	regionPrecise
 )
@@ -69,8 +70,10 @@ func (fn *loadedFunction) prepareOperations() {
 				op.kind, op.target = regionJump, int32(inst.jumpPC)
 			case inst.op == preparedJumpIf && inst.scalarInputs[0].register >= -1:
 				op.kind, op.left, op.target, op.negate = regionBranch, input(inst.scalarInputs[0]), int32(inst.jumpPC), inst.jump.Negate
+			case inst.op == preparedSwitchValue && inst.scalarInputs[0].register >= -1:
+				op.kind, op.left = regionValueSwitch, input(inst.scalarInputs[0])
 			case inst.op == preparedLoadIndex || inst.op == preparedLen || inst.op == preparedCap || inst.op == preparedLoadField ||
-				inst.op == preparedGetPath || inst.op == preparedStringRuneAt || inst.op == preparedStringNextRuneIndex:
+				inst.op == preparedGetPath || inst.op == preparedStringDecodeRune:
 				op.kind = regionPosition
 			}
 		}
@@ -147,6 +150,14 @@ func (f *frame) executeRegion(allowance uint32, reads *privateReadLease) (charge
 			if (value != 0) != op.negate {
 				pc = int(op.target)
 			}
+		case regionValueSwitch:
+			var value uint64
+			if op.left >= 0 {
+				value = registers[op.left]
+			} else {
+				value = constants[^op.left]
+			}
+			pc = f.function.Instructions[pc-1].valueSwitch.numericTarget(value)
 		case regionPosition, regionPrecise:
 			inst := &f.function.Instructions[pc-1]
 			f.pc = pc

@@ -32,12 +32,13 @@ func TestDisassembleProducesStableSnapshot(t *testing.T) {
 		Locals:       []Local{{ID: "local.tmp", Type: testType("Int64")}},
 		ResultLocals: []string{"local.tmp"},
 		Code: testMicroCode([]string{"Int64"}, []Instruction{{
-			Op:      OpConst,
-			Payload: ConstPayload{Constant: "c.answer"},
+			Op: OpConvert,
+
+			Payload: TypePayload{Type: testType("Int64")},
 		}, {
 			Op:      OpReturn,
 			Payload: ReturnPayload{ResultCount: 1},
-		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}}),
+		}}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, nil}}),
 	}}
 	artifact.Exports = []Export{{Name: "Main", Kind: "function", ID: "fn.main"}}
 	attachTestTypeNodes(&artifact)
@@ -57,7 +58,7 @@ func TestDisassembleProducesStableSnapshot(t *testing.T) {
 		"func fn.main function() Int64",
 		"  local local.tmp Int64",
 		"  result_local local.tmp",
-		`  0000 const outputs=[0] inputs=[] release=[] release_before=[] {"constant":"c.answer"}`,
+		`  0000 convert outputs=[0] inputs=[c0] release=[] release_before=[] {"type":{"kind":3,"primitive":7,"named":{"module_path":"","decl_id":""}}}`,
 		`  0001 return outputs=[] inputs=[s0] release=[0] release_before=[] {"result_count":1}`,
 		"",
 	}, "\n")

@@ -85,18 +85,10 @@ func testSymbolIndex(artifact *ir.Artifact) *symbolIndex {
 		testInstructionSymbols.RLock()
 		locations := append([]ir.InstructionSymbol(nil), testInstructionSymbols.functions[function]...)
 		testInstructionSymbols.RUnlock()
-		pcs := make([]int, len(function.Code.Instructions))
-		finalPC := 0
-		for instructionIndex, instruction := range function.Code.Instructions {
-			pcs[instructionIndex] = finalPC
-			if instruction.Op != ir.OpLabel {
-				finalPC++
-			}
-		}
 		byPC := make(map[int][]ir.Location, len(locations))
 		for _, location := range locations {
-			pc := pcs[location.PC]
-			if pc < finalPC {
+			pc := location.PC
+			if pc < len(function.Code.Instructions) {
 				byPC[pc] = append(byPC[pc], location.Points...)
 			}
 		}
@@ -181,9 +173,9 @@ func deferredPanicTestArtifact(cleanup *ir.MicroCode) ir.Artifact {
 		Code: testMicroCode([]string{"function() Void", "String"}, []ir.Instruction{
 			{Op: ir.OpMakeClosure, Payload: ir.ClosurePayload{Function: "fn.cleanup"}},
 			{Op: ir.OpDeferPush, Payload: ir.DeferPayload{}},
-			{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "c.message"}},
+			{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("String")}},
 			{Op: ir.OpPanic},
-		}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, {1}}, {{1}, nil}}),
+		}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {[]uint32{testConstantOperand(0)}, {1}}, {{1}, nil}}),
 	}, {
 		ID:        "fn.cleanup",
 		Signature: testSignature("function() Void"),

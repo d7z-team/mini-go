@@ -63,21 +63,21 @@ fn program() -> Arc<Program> {
             {"id":"fn.Main","signature":{"results":[{"kind":3,"primitive":3}]},"code":micro_code(json!([{"kind":10,"node":"function"},{"kind":3,"primitive":3}]), &[
                 ("make_closure",json!({"function":"worker"}),json!({"outputs":[0]})),
                 ("spawn",json!({"arg_count":0}),json!({"inputs":[[0,0]],"release":[0]})),
-                ("const",json!({"constant":"answer"}),json!({"outputs":[1]})),
+                ("convert", json!({}), json!({"inputs":[[1,"answer"]],"outputs":[1]})),
                 ("return",json!({"result_count":1}),json!({"inputs":[[0,1]],"release":[1]}))])},
             {"id":"worker","code":micro_code(json!([{"kind":3,"primitive":2},{"kind":5,"node":"bytes"},{"kind":5,"node":"bytes"},{"kind":3,"primitive":2},{"kind":3,"primitive":3}]), &[
-                ("const",json!({"constant":"route"}),json!({"outputs":[0]})),
+                ("convert", json!({}), json!({"inputs":[[1,"route"]],"outputs":[0]})),
                 ("zero",json!({"type":{"kind":5,"node":"bytes"}}),json!({"outputs":[1]})),
                 ("call_import",json!({"name":"host.call_bytes_v1","signature":"function(String, Slice<Uint8>) tuple(Slice<Uint8>, String, Int)"}),json!({"inputs":[[0,0],[0,1]],"outputs":[2,3,4],"release":[0,1]})),
-                ("pop",json!({}),json!({"inputs":[[0,4]],"release":[4]})),
-                ("pop",json!({}),json!({"inputs":[[0,3]],"release":[3]})),
-                ("pop",json!({}),json!({"inputs":[[0,2]],"release":[2]})),
-                ("const",json!({"constant":"answer"}),json!({"outputs":[4]})),
+                ("jump",json!({}),json!({"release":[4]})),
+                ("jump",json!({}),json!({"release":[3]})),
+                ("jump",json!({}),json!({"release":[2]})),
+                ("convert", json!({}), json!({"inputs":[[1,"answer"]],"outputs":[4]})),
                 ("store_global",json!({"global":"answer"}),json!({"inputs":[[0,4]],"release":[4]}))])},
             {"id":"park","code":micro_code(json!([{"kind":9,"node":"channel"},{"kind":3,"primitive":3}]), &[
                 ("zero",json!({"type":{"kind":9,"node":"channel"}}),json!({"outputs":[0]})),
                 ("waitable_recv",json!({}),json!({"inputs":[[0,0]],"outputs":[1],"release":[0]})),
-                ("pop",json!({}),json!({"inputs":[[0,1]],"release":[1]}))])},
+                ("jump",json!({}),json!({"release":[1]}))])},
             {"id":"read","signature":{"results":[{"kind":3,"primitive":3}]},"code":micro_code(json!([{"kind":3,"primitive":3}]), &[
                 ("load_global",json!({"global":"answer"}),json!({"outputs":[0]})),
                 ("return",json!({"result_count":1}),json!({"inputs":[[0,0]],"release":[0]}))])}

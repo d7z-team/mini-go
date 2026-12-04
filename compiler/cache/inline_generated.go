@@ -1245,8 +1245,11 @@ func (w *inlineWriter) writeStatement(v *hir.Statement) {
 	if len(v.TypeCases) != 0 {
 		mask |= 1 << 22
 	}
-	if len(v.DefaultLocal) != 0 {
+	if len(v.ValueCases) != 0 {
 		mask |= 1 << 23
+	}
+	if len(v.DefaultLocal) != 0 {
+		mask |= 1 << 24
 	}
 	w.word(mask)
 	if mask&(1<<0) != 0 {
@@ -1375,6 +1378,16 @@ func (w *inlineWriter) writeStatement(v *hir.Statement) {
 		}
 	}
 	if mask&(1<<23) != 0 {
+		if len(v.ValueCases) == 0 {
+			w.word(0)
+		} else {
+			w.word(uint64(len(v.ValueCases)) + 1)
+			for i0 := range v.ValueCases {
+				w.writeValueCase(&v.ValueCases[i0])
+			}
+		}
+	}
+	if mask&(1<<24) != 0 {
 		w.text(string(v.DefaultLocal))
 	}
 }
@@ -1383,7 +1396,7 @@ func (r *inlineReader) readStatement(v *hir.Statement) {
 		return
 	}
 	defer r.leave()
-	mask := r.word(24)
+	mask := r.word(25)
 	if mask&(1<<0) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.Inline = make([]hir.InlineSite, n0)
@@ -1494,6 +1507,14 @@ func (r *inlineReader) readStatement(v *hir.Statement) {
 		}
 	}
 	if mask&(1<<23) != 0 {
+		if n0 := r.count(); n0 >= 0 {
+			v.ValueCases = make([]hir.ValueCase, n0)
+			for i0 := range v.ValueCases {
+				r.readValueCase(&v.ValueCases[i0])
+			}
+		}
+	}
+	if mask&(1<<24) != 0 {
 		v.DefaultLocal = string(r.text())
 	}
 }
@@ -1636,6 +1657,35 @@ func (r *inlineReader) readUpvalue(v *hir.Upvalue) {
 	}
 	if mask&(1<<2) != 0 {
 		r.readTypeRef(&v.Type)
+	}
+}
+func (w *inlineWriter) writeValueCase(v *hir.ValueCase) {
+	var mask uint64
+	if true {
+		mask |= 1 << 0
+	}
+	if len(v.Label) != 0 {
+		mask |= 1 << 1
+	}
+	w.word(mask)
+	if mask&(1<<0) != 0 {
+		w.writeExpression(&v.Value)
+	}
+	if mask&(1<<1) != 0 {
+		w.text(string(v.Label))
+	}
+}
+func (r *inlineReader) readValueCase(v *hir.ValueCase) {
+	if !r.enter() {
+		return
+	}
+	defer r.leave()
+	mask := r.word(2)
+	if mask&(1<<0) != 0 {
+		r.readExpression(&v.Value)
+	}
+	if mask&(1<<1) != 0 {
+		v.Label = string(r.text())
 	}
 }
 func (w *inlineWriter) writeFunctionSignature(v *types.FunctionSignature) {

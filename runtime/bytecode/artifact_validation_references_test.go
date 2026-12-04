@@ -173,8 +173,8 @@ func TestValidateArtifactAcceptsCrossModuleClosureRequirement(t *testing.T) {
 			Op:      OpMakeClosure,
 			Payload: ClosurePayload{ModulePath: "example/lib", Function: "method.Counter.Add"},
 		}, {
-			Op: OpPop,
-		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}}),
+			Op: OpJump, Payload: JumpPayload{Target: 2},
+		}}, [][2][]uint32{{nil, {0}}, {{testReleaseOperand(0)}, nil}}),
 	}}
 
 	if err := testValidateArtifact(&artifact); err != nil {
@@ -239,8 +239,8 @@ func TestValidateArtifactRejectsClosureCaptureCountMismatch(t *testing.T) {
 			Op:      OpMakeClosure,
 			Payload: ClosurePayload{Function: "fn.child"},
 		}, {
-			Op: OpPop,
-		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}}),
+			Op: OpJump, Payload: JumpPayload{Target: 2},
+		}}, [][2][]uint32{{nil, {0}}, {{testReleaseOperand(0)}, nil}}),
 	}}
 
 	err := testValidateArtifact(&artifact)

@@ -15,7 +15,7 @@ TypeScript 运行时支持浏览器和 Node.js；`mini-go` CLI 可以脱离宿�
 - 共用字节码契约的 Go、Rust 和 TypeScript 运行时。
 - 格式化、LSP、DAP、缓存和 VS Code 扩展。
 
-Mini-Go 实现的标准库表面以[生成参考](./docs/reference/README.md)为准。
+Mini-Go 的标准库支持范围以[生成参考](./docs/reference/README.md)为准。
 
 ## 快速开始
 

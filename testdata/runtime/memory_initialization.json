@@ -42,7 +42,7 @@
               }
             ]
           },
-          "instructions": "AQIWAAABEQABAQ==",
+          "instructions": "AQITAAABDgABAQ==",
           "operands": "AQIAAQAAAAEAAAABAAA=",
           "blocks": "AQIAAf////8PAQEB/////w8B"
         }
@@ -98,11 +98,6 @@
             }
           ],
           "descriptors": {
-            "const": [
-              {
-                "constant": "answer"
-              }
-            ],
             "global": [
               {
                 "global": "value"
@@ -110,10 +105,18 @@
             ],
             "return": [
               {}
+            ],
+            "type": [
+              {
+                "type": {
+                  "kind": 3,
+                  "primitive": 3
+                }
+              }
             ]
           },
-          "instructions": "AQMDAAABDQABAREAAgE=",
-          "operands": "AQMAAQAAAAEAAAABAAAAAAAA",
+          "instructions": "AQMtAAABCwABAQ4AAgE=",
+          "operands": "AQMBAQABAAAAAQAAAAEAAAAAAAA=",
           "blocks": "AQMAAf////8PAQEB/////w8BAgH/////DwE="
         }
       },
@@ -146,7 +149,7 @@
               }
             ]
           },
-          "instructions": "AQIMAAABEQABAQ==",
+          "instructions": "AQIKAAABDgABAQ==",
           "operands": "AQIAAQAAAAEAAAABAAA=",
           "blocks": "AQIAAf////8PAQEB/////w8B"
         }

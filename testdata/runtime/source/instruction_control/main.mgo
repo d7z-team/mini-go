@@ -1,0 +1,97 @@
+package main
+
+func dense(v int) int {
+    switch v {
+    case -4: return 1
+    case -3: return 2
+    case -2: return 3
+    case -1: return 4
+    case 0: return 5
+    case 1: return 6
+    case 2: return 7
+    case 3: return 8
+    case 4: return 9
+    }
+    return 0
+}
+
+func sparse(v uint64) int {
+    switch v {
+    case 0: return 1
+    case 17: return 2
+    case 65536: return 3
+    case 1 << 40: return 4
+    case 1 << 63: return 5
+    case 1 << 64 - 1: return 6
+    }
+    return 0
+}
+
+func unsignedDense(v uint64) int {
+    switch v {
+    case 0: return 1
+    case 1: return 2
+    case 2: return 3
+    case 4: return 4
+    case 5: return 5
+    }
+    return 0
+}
+
+func text(v string) int {
+    switch v {
+    case "": return 1
+    case "alpha": return 2
+    case "beta": return 3
+    case "é": return 4
+    case "\xff": return 5
+    case "\xfe": return 6
+    }
+    return 0
+}
+
+func Main() int {
+    for i := -6; i <= 6; i++ {
+        want := 0
+        if i >= -4 && i <= 4 { want = i + 5 }
+        if dense(i) != want { panic("dense switch") }
+    }
+    if sparse(1 << 64 - 1) != 6 || sparse(1 << 63) != 5 || sparse(18) != 0 {
+        panic("sparse switch")
+    }
+    if unsignedDense(5) != 5 || unsignedDense(3) != 0 || unsignedDense(1 << 32) != 0 || unsignedDense(1 << 64 - 1) != 0 {
+        panic("unsigned dense switch")
+    }
+    if text("\xff") != 5 || text("\xfe") != 6 || text("é") != 4 || text("absent") != 0 {
+        panic("string switch")
+    }
+    order := 0
+    next := func(v int) int { order = order*10 + v; return v }
+    switch next(2) {
+    case next(1): panic("dynamic first")
+    case next(2):
+    case next(3): panic("dynamic later")
+    }
+    if order != 212 { panic("case evaluation order") }
+    sum := 0
+    for i, r := range "\xff\x80Aé世" {
+        if i == 1 { continue }
+        sum += i + int(r)
+    }
+    if sum != 85831 { panic("rune decode") }
+    indices := 0
+    for i := range "\xff\x80Aé世" { indices = indices*10 + i }
+    if indices != 1235 { panic("index range") }
+    count := 0
+    for range "" { count++ }
+    if count != 0 { panic("empty range") }
+    switch 1 {
+    case 1:
+        count++
+        fallthrough
+    case 2:
+        count++
+    }
+    if count != 2 { panic("fallthrough") }
+    return 42
+}

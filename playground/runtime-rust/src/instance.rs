@@ -35,6 +35,7 @@ mod host;
 #[cfg(test)]
 mod initialization_tests;
 mod intrinsic;
+pub(crate) use intrinsic::{COMPUTE_IMPLEMENTATIONS, ComputeImplementation};
 pub mod memory;
 mod mutation;
 mod mutex;
@@ -282,6 +283,26 @@ impl Instance {
         Self::create(program, limits)
     }
 
+    pub fn with_operation_policy(
+        program: Arc<Program>,
+        limits: ExecutionLimits,
+        allowed: Option<Arc<[String]>>,
+    ) -> Result<Self, RuntimeError> {
+        let mut instance = Self::new(program, limits)?;
+        instance.bind_operation_policy(allowed);
+        Ok(instance)
+    }
+
+    pub(crate) fn bind_operation_policy(&mut self, allowed: Option<Arc<[String]>>) {
+        self.supported_extensions = allowed;
+        self.revision = Arc::new(crate::program::Revision::new(
+            self.revision.generation,
+            self.revision.program.clone(),
+            self.supported_extensions.as_deref(),
+            self.globals.clone(),
+        ));
+    }
+
     fn create(program: Arc<Program>, limits: ExecutionLimits) -> Result<Self, RuntimeError> {
         let limits = limits.normalize()?;
         let mut types = program.decoded.types().clone();
@@ -297,13 +318,13 @@ impl Instance {
         let wake = Arc::new(Wake::default());
         let globals = Arc::new(BTreeMap::new());
         let mut instance = Self {
-            supported_extensions: program.decoded.supported_extensions.clone(),
+            supported_extensions: None,
             types,
             type_registry_revision,
             revision: Arc::new(crate::program::Revision::new(
                 1,
                 program.clone(),
-                program.decoded.supported_extensions.as_deref(),
+                None,
                 globals.clone(),
             )),
             heap,
@@ -1781,6 +1802,19 @@ impl Instance {
             self.running.frames.last_mut().unwrap().pc += 1;
             pc
         };
+        if matches!(
+            function.execution[pc],
+            crate::program::PreparedInstruction::Compute {
+                implementation: None,
+                ..
+            }
+        ) {
+            return Err(RuntimeError::new(
+                "unavailable_operation",
+                &*function.name,
+                "VM operation is unavailable",
+            ));
+        }
         let instruction = function.code.descriptor(pc);
         if let Err(error) = self.begin_micro_instruction(pc) {
             if error.code != "collection_required" {
@@ -1913,8 +1947,23 @@ impl Instance {
                 result = Some(Value::boolean(revision.available_queries[index]))
             }
             Prepared::Intrinsic(intrinsic) => self.execute_intrinsic(intrinsic)?,
-            Prepared::Constant(index) => {
-                result = Some(self.load_prepared_constant(&revision, index)?)
+            Prepared::Compute {
+                intrinsic,
+                implementation: Some(implementation),
+            } => {
+                let arguments = self
+                    .running
+                    .pop_values(&self.frame_pool, intrinsic.arity().0)?;
+                result = Some(implementation(self, &arguments)?);
+            }
+            Prepared::Compute {
+                implementation: None,
+                ..
+            } => unreachable!("checked before instruction entry"),
+            Prepared::ValueSwitch(index) => {
+                let value = self.running.pop()?;
+                self.running.frames.last_mut().unwrap().pc =
+                    function.value_switches[index].target(&value)?;
             }
             Prepared::Local {
                 index,
@@ -2058,9 +2107,6 @@ impl Instance {
                 HasOps(_) => unreachable!("query is prepared"),
                 Zero(_) => {
                     result = Some(self.zero(function.operand_types[pc].as_ref().unwrap())?);
-                }
-                Pop => {
-                    self.running.pop()?;
                 }
                 AddressOf(payload) => {
                     let mut address = self.resolve_address(payload)?;
@@ -2812,34 +2858,6 @@ impl Instance {
                         *iterator = None;
                     }
                 }
-                MapKeys => {
-                    let object = self.running.pop()?;
-                    let values = match &object.data {
-                        Data::Map(root) => self
-                            .materialize_managed_map(*root, &object.typ)?
-                            .into_iter()
-                            .map(|(key, _)| key)
-                            .collect(),
-                        Data::Nil => Vec::new(),
-                        _ => {
-                            return Err(RuntimeError::new(
-                                "type_error",
-                                "map_keys",
-                                "expected map",
-                            ));
-                        }
-                    };
-                    let (module, node) = self.types.node(&object.typ)?.ok_or_else(|| {
-                        RuntimeError::new("type_error", "map_keys", "missing map type")
-                    })?;
-                    let key = self.types.resolve(module, &node.key)?;
-                    result = Some(self.make_slice(
-                        TypeIdentity::Slice(std::sync::Arc::new(key)),
-                        values.len(),
-                        values.len(),
-                        values,
-                    )?);
-                }
                 Reinterpret => {
                     let value = self.running.pop()?;
                     let (typ, data) = match (value.typ, value.data) {
@@ -2894,11 +2912,7 @@ impl Instance {
                     }
                     result = Some(Value::boolean(previous.is_some()));
                 }
-                StringRuneAt | StringNextRuneIndex => {
-                    let next_index = matches!(
-                        function.code[self.running.frames.last().unwrap().pc - 1],
-                        StringNextRuneIndex
-                    );
+                StringDecodeRune => {
                     let index = self.running.pop()?.index()?;
                     let object = self.running.pop()?;
                     let Data::String(bytes) = object.data else {
@@ -2912,14 +2926,11 @@ impl Instance {
                         ));
                     }
                     let (rune, width) = crate::value::decode_rune(&bytes[index..]);
-                    result = Some(if next_index {
-                        Value::int((index + width) as i64)
-                    } else {
-                        Value {
-                            typ: TypeIdentity::Primitive(wire::PrimitiveInt32),
-                            data: Data::Integer(i64::from(rune)),
-                        }
-                    });
+                    self.push_result(Value {
+                        typ: TypeIdentity::Primitive(wire::PrimitiveInt32),
+                        data: Data::Integer(i64::from(rune)),
+                    })?;
+                    result = Some(Value::int((index + width) as i64));
                 }
                 TypeAssert(_) | TypeAssertOk(_) => {
                     let with_ok = matches!(
@@ -2978,9 +2989,7 @@ impl Instance {
                     result = Some(self.convert_value(value, typ)?);
                 }
                 instruction @ (CallImport(_) | Spawn(_) | MakeWaitable(_) | Select(_)
-                | WaitableSend | WaitableRecv | WaitableRecvOk | WaitableTryRecv
-                | WaitableTrySend | WaitableCanRecv | WaitableCanSend
-                | WaitableClose) => {
+                | WaitableSend | WaitableRecv | WaitableRecvOk | WaitableClose) => {
                     self.execute_wait(instruction.clone(), module)?;
                 }
                 _ => {

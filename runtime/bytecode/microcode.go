@@ -114,7 +114,7 @@ func IsDirectOutputType(table *types.TypeTable, typ types.TypeRef) bool {
 }
 
 func HasDirectOutput(op Opcode) bool {
-	return op == OpUnary || op == OpBinary || op == OpMinMax || op == OpZero || op == OpLen || op == OpCap || op == OpGetPath || op == OpConvert || op == OpLoadIndex || op == OpStringNextRuneIndex || op == OpCallDirect || op == OpMapIterNext
+	return op == OpUnary || op == OpBinary || op == OpMinMax || op == OpZero || op == OpLen || op == OpCap || op == OpGetPath || op == OpConvert || op == OpLoadIndex || op == OpCallDirect || op == OpMapIterNext
 }
 
 // AllowsDirectLocalOutputs reports whether an instruction can publish one or
@@ -124,7 +124,7 @@ func AllowsDirectLocalOutputs(op Opcode, count int) bool {
 	if count == 0 {
 		return false
 	}
-	if op == OpCallDirect || op == OpMapIterNext {
+	if op == OpCallDirect || op == OpMapIterNext || op == OpStringDecodeRune {
 		return true
 	}
 	return count == 1 && HasDirectOutput(op)
@@ -140,8 +140,7 @@ type MicroCode struct {
 
 const NoBlock uint32 = ^uint32(0)
 
-// BasicBlock describes a maximal straight-line executable range after labels
-// have been removed. First and Count use executable PCs rather than wire PCs.
+// BasicBlock describes a maximal straight-line range of executable PCs.
 type BasicBlock struct {
 	First       uint32 `json:"first"`
 	Count       uint32 `json:"count"`

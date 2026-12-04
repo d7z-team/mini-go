@@ -19,7 +19,6 @@ func validateMicroCode(code *MicroCode, constants []Constant, locals []Local, va
 	if code == nil {
 		return errors.New("missing microcode")
 	}
-	labels := make(map[string]int)
 	for pc, instruction := range code.Instructions {
 		if uint64(instruction.Operands) >= uint64(len(code.Operands)) {
 			return fmt.Errorf("instruction %d: operands out of range", pc)
@@ -38,7 +37,6 @@ func validateMicroCode(code *MicroCode, constants []Constant, locals []Local, va
 				return prependValidationPath(path, err)
 			}
 		}
-		payload := inst.Payload
 		inputCount, outputCount, err := instructionArity(&inst)
 		if err != nil {
 			return err
@@ -107,16 +105,6 @@ func validateMicroCode(code *MicroCode, constants []Constant, locals []Local, va
 				releases[slot] = true
 			}
 		}
-		if instruction.Op == OpLabel {
-			if len(operands.Release) != 0 || len(operands.ReleaseBefore) != 0 {
-				return fmt.Errorf("instruction %d: label cannot release slots", pc)
-			}
-			label := payload.(LabelPayload).Label
-			if _, found := labels[label]; found {
-				return fmt.Errorf("duplicate label %q", label)
-			}
-			labels[label] = pc
-		}
 		clear(releases)
 		if len(operands.ReleaseBefore) > 1 && releases == nil {
 			releases = make(map[uint32]bool, len(operands.ReleaseBefore))
@@ -144,9 +132,7 @@ func validateMicroCode(code *MicroCode, constants []Constant, locals []Local, va
 			if instruction.Cost == 0 {
 				return fmt.Errorf("instruction %d: logical cost must be positive", pc)
 			}
-			if instruction.Op != OpLabel {
-				executableCosts = append(executableCosts, instruction.Cost)
-			}
+			executableCosts = append(executableCosts, instruction.Cost)
 		}
 		covered := uint32(0)
 		for index, block := range code.Blocks {
@@ -178,17 +164,24 @@ func validateMicroCode(code *MicroCode, constants []Constant, locals []Local, va
 		} else {
 			payload, _ = code.Descriptors.Payload(instruction.Op, instruction.Descriptor)
 		}
-		var targets []string
+		var targets []uint32
 		fallsThrough := true
 		switch instruction.Op {
 		case OpJump, OpJumpIf:
-			targets = append(targets, payload.(JumpPayload).Label)
+			targets = append(targets, payload.(JumpPayload).Target)
 			fallsThrough = instruction.Op == OpJumpIf
 		case OpTypeDispatch:
 			dispatch := payload.(TypeDispatchPayload)
-			targets = append(targets, dispatch.Default)
+			targets = append(targets, dispatch.DefaultTarget)
 			for _, match := range dispatch.Cases {
-				targets = append(targets, match.Label)
+				targets = append(targets, match.Target)
+			}
+			fallsThrough = false
+		case OpSwitchValue:
+			dispatch := payload.(SwitchValuePayload)
+			targets = append(targets, dispatch.Default)
+			for _, c := range dispatch.Cases {
+				targets = append(targets, c.Target)
 			}
 			fallsThrough = false
 		case OpPanic, OpReturn, OpTailCallDirect:
@@ -200,10 +193,13 @@ func validateMicroCode(code *MicroCode, constants []Constant, locals []Local, va
 		if (len(targets) != 0 || !fallsThrough) && pc+1 < len(leaders) {
 			leaders[pc+1] = true
 		}
-		for _, label := range targets {
-			target, found := labels[label]
-			if !found {
-				return fmt.Errorf("instruction %d: unknown label %q", pc, label)
+		for _, raw := range targets {
+			target := int(raw)
+			if uint64(raw) > uint64(len(code.Instructions)) {
+				return fmt.Errorf("instruction %d: branch target %d outside function", pc, raw)
+			}
+			if target == len(code.Instructions) {
+				continue
 			}
 			successors[pc] = append(successors[pc], target)
 			leaders[target] = true

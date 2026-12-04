@@ -77,36 +77,6 @@ func waitableTrySendValue(module *moduleInstance, waitableValue, value vmValue, 
 	return true, nil
 }
 
-func waitableTryRecvValues(module *moduleInstance, waitableValue vmValue, batches ...*managedAllocationBatch) (vmValue, vmValue, error) {
-	value, ok, _, err := waitableTryRecvValue(module, waitableValue, batches...)
-	if err != nil {
-		return vmValue{}, vmValue{}, err
-	}
-	return value, newVMValue("Bool", ok), nil
-}
-
-func waitableReadyRecvValue(module *moduleInstance, waitableValue vmValue) (vmValue, error) {
-	resource, err := waitableValueData(module, waitableValue)
-	if err != nil {
-		return vmValue{}, err
-	}
-	if !module.waitableCanRecv(waitableValue.Type) {
-		return vmValue{}, fmt.Errorf("cannot receive from send-only waitable %s", waitableValue.Type)
-	}
-	return newVMValue("Bool", waitableRecvReady(resource)), nil
-}
-
-func waitableReadySendValue(module *moduleInstance, waitableValue vmValue) (vmValue, error) {
-	resource, err := waitableValueData(module, waitableValue)
-	if err != nil {
-		return vmValue{}, err
-	}
-	if !module.waitableCanSend(waitableValue.Type) {
-		return vmValue{}, fmt.Errorf("cannot send on receive-only waitable %s", waitableValue.Type)
-	}
-	return newVMValue("Bool", waitableSendReady(resource)), nil
-}
-
 func waitableTryRecvValue(module *moduleInstance, waitableValue vmValue, batches ...*managedAllocationBatch) (vmValue, bool, bool, error) {
 	resource, err := waitableValueData(module, waitableValue)
 	if err != nil {

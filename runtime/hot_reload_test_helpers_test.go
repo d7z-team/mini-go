@@ -80,8 +80,8 @@ func patchCallArtifact(base, value int64) ir.Artifact {
 		{ID: "const.value", Type: testType("Int64"), Value: json.RawMessage(jsonInt(value))},
 	}
 	entry := ir.Function{ID: "fn.entry", Signature: testSignature("function() Int64"), Code: testMicroCode([]string{"Int64"}, []ir.Instruction{
-		{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "const.base"}},
-	}, [][2][]uint32{{nil, {0}}})}
+		{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}},
+	}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}})}
 	entry.Code.Types = append(entry.Code.Types, testType("Int64"), testType("Int64"))
 	insertTestDelay(entry.Code, len(entry.Code.Instructions), 2)
 	appendTestMicroCode(entry.Code, []ir.Instruction{
@@ -92,9 +92,9 @@ func patchCallArtifact(base, value int64) ir.Artifact {
 	artifact.Functions = []ir.Function{
 		entry,
 		{ID: "fn.value", Signature: testSignature("function() Int64"), Code: testMicroCode([]string{"Int64"}, []ir.Instruction{
-			{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "const.value"}},
+			{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}},
 			{Op: ir.OpReturn, Payload: ir.ReturnPayload{ResultCount: 1}},
-		}, [][2][]uint32{{nil, {0}}, {{0}, nil}})},
+		}, [][2][]uint32{{[]uint32{testConstantOperand(1)}, {0}}, {{0}, nil}})},
 	}
 	artifact.Exports = []ir.Export{{Name: "Run", Kind: "function", ID: "fn.entry"}}
 	return artifact
@@ -118,9 +118,9 @@ func patchTailCallArtifact(value int64) ir.Artifact {
 	artifact.Functions = []ir.Function{
 		entry,
 		{ID: "fn.value", Signature: testSignature("function() Int64"), Code: testMicroCode([]string{"Int64"}, []ir.Instruction{
-			{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "const.value"}},
+			{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}},
 			{Op: ir.OpReturn, Payload: ir.ReturnPayload{ResultCount: 1}},
-		}, [][2][]uint32{{nil, {0}}, {{0}, nil}})},
+		}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, nil}})},
 	}
 	artifact.Exports = []ir.Export{{Name: "Run", Kind: "function", ID: "fn.entry"}}
 	return artifact
@@ -131,8 +131,8 @@ func patchMultiRootArtifact(base int64) ir.Artifact {
 	artifact.Constants = []ir.Constant{{ID: "const.base", Type: testType("Int64"), Value: json.RawMessage(jsonInt(base))}}
 	artifact.Requirements = []ir.Requirement{{Kind: "source", ModulePath: "patch/dep"}}
 	entry := ir.Function{ID: "fn.entry", Signature: testSignature("function() Int64"), Code: testMicroCode([]string{"Int64"}, []ir.Instruction{
-		{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "const.base"}},
-	}, [][2][]uint32{{nil, {0}}})}
+		{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}},
+	}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}})}
 	entry.Code.Types = append(entry.Code.Types, testType("Int64"), testType("Int64"))
 	insertTestDelay(entry.Code, len(entry.Code.Instructions), 2)
 	appendTestMicroCode(entry.Code, []ir.Instruction{
@@ -151,9 +151,9 @@ func patchMultiDependencyArtifact(value int64) ir.Artifact {
 	artifact.Functions = []ir.Function{{
 		ID: "fn.value", Signature: testSignature("function() Int64"),
 		Code: testMicroCode([]string{"Int64"}, []ir.Instruction{
-			{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "const.value"}},
+			{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}},
 			{Op: ir.OpReturn, Payload: ir.ReturnPayload{ResultCount: 1}},
-		}, [][2][]uint32{{nil, {0}}, {{0}, nil}}),
+		}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, nil}}),
 	}}
 	artifact.Exports = []ir.Export{{Name: "Value", Kind: "function", ID: "fn.value"}}
 	return artifact
@@ -174,9 +174,9 @@ func patchClosureArtifact(value int64) ir.Artifact {
 	artifact.Functions = []ir.Function{
 		entry,
 		{ID: "fn.literal.1", Signature: testSignature("function() Int64"), Code: testMicroCode([]string{"Int64"}, []ir.Instruction{
-			{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "const.value"}},
+			{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}},
 			{Op: ir.OpReturn, Payload: ir.ReturnPayload{ResultCount: 1}},
-		}, [][2][]uint32{{nil, {0}}, {{0}, nil}})},
+		}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, nil}})},
 	}
 	artifact.Exports = []ir.Export{{Name: "Run", Kind: "function", ID: "fn.entry"}}
 	return artifact
@@ -190,12 +190,12 @@ func patchGlobalArtifact(delta int64) ir.Artifact {
 		ID: "fn.entry", Signature: testSignature("function() Int64"),
 		Code: testMicroCode([]string{"Int64", "Int64", "Int64"}, []ir.Instruction{
 			{Op: ir.OpLoadGlobal, Payload: ir.GlobalPayload{Global: "global.total"}},
-			{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "const.delta"}},
+			{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}},
 			{Op: ir.OpBinary, Payload: ir.OperatorPayload{Operator: "+"}},
 			{Op: ir.OpStoreGlobal, Payload: ir.GlobalPayload{Global: "global.total"}},
 			{Op: ir.OpLoadGlobal, Payload: ir.GlobalPayload{Global: "global.total"}},
 			{Op: ir.OpReturn, Payload: ir.ReturnPayload{ResultCount: 1}},
-		}, [][2][]uint32{{nil, {0}}, {nil, {1}}, {{0, 1}, {2}}, {{2}, nil}, {nil, {0}}, {{0}, nil}}),
+		}, [][2][]uint32{{nil, {0}}, {[]uint32{testConstantOperand(0)}, {1}}, {{0, 1}, {2}}, {{2}, nil}, {nil, {0}}, {{0}, nil}}),
 	}}
 	artifact.Exports = []ir.Export{{Name: "Run", Kind: "function", ID: "fn.entry"}}
 	return artifact
@@ -209,9 +209,9 @@ func patchPanicArtifact(message string) ir.Artifact {
 	entry.Code.Types = append(entry.Code.Types, testType("String"))
 	insertTestDelay(entry.Code, 0, 2)
 	appendTestMicroCode(entry.Code, []ir.Instruction{
-		{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "const.message"}},
+		{Op: ir.OpConvert, Payload: testTypePayload("String")},
 		{Op: ir.OpPanic},
-	}, [][2][]uint32{{nil, {0}}, {{0}, nil}})
+	}, [][2][]uint32{{{testConstantOperand(0)}, {0}}, {{0}, nil}})
 	artifact.Functions = []ir.Function{entry}
 	artifact.Exports = []ir.Export{{Name: "Run", Kind: "function", ID: "fn.entry"}}
 	return artifact
@@ -226,11 +226,11 @@ func patchFFIArtifact() ir.Artifact {
 	artifact.Functions = []ir.Function{{
 		ID: "fn.entry", Signature: testSignature("function() tuple(Slice<Uint8>, String, Int)"),
 		Code: testMicroCode([]string{"String", "Slice<Uint8>", "Slice<Uint8>", "String", "Int"}, []ir.Instruction{
-			{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "const.route"}},
-			{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "const.payload"}},
+			{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("String")}},
+			{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Slice<Uint8>")}},
 			{Op: ir.OpCallImport, Payload: ir.CallImportPayload{Name: "host.call_bytes_v1", Signature: "function(String, Slice<Uint8>) tuple(Slice<Uint8>, String, Int)"}},
 			{Op: ir.OpReturn, Payload: ir.ReturnPayload{ResultCount: 3}},
-		}, [][2][]uint32{{nil, {0}}, {nil, {1}}, {{0, 1}, {2, 3, 4}}, {{2, 3, 4}, nil}}),
+		}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {[]uint32{testConstantOperand(1)}, {1}}, {{0, 1}, {2, 3, 4}}, {{2, 3, 4}, nil}}),
 	}}
 	artifact.Exports = []ir.Export{{Name: "Run", Kind: "function", ID: "fn.entry"}}
 	return artifact

@@ -40,7 +40,7 @@
             {}
           ]
         },
-        "instructions": "AQMEAAABDQABAREAAgE=",
+        "instructions": "AQMDAAABCwABAQ4AAgE=",
         "operands": "AQMAAQAAAAEAAAABAAAAAAAA",
         "blocks": "AQMAAf////8PAQEB/////w8BAgH/////DwE="
       }
@@ -74,7 +74,7 @@
             }
           ]
         },
-        "instructions": "AQIMAAABEQABAQ==",
+        "instructions": "AQIKAAABDgABAQ==",
         "operands": "AQIAAQAAAAEAAAABAAA=",
         "blocks": "AQIAAf////8PAQEB/////w8B"
       }

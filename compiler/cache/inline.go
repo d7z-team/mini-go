@@ -88,14 +88,14 @@ func (r *inlineReader) enter() bool {
 func (r *inlineReader) leave() { r.depth-- }
 
 func encodeInlineFunction(function *hir.Function) []byte {
-	w := inlineWriter{data: []byte{1}}
+	w := inlineWriter{data: []byte{2}}
 	w.writeFunction(function)
 	return w.data
 }
 
 func decodeInlineFunction(data []byte) (hir.Function, error) {
 	var function hir.Function
-	if len(data) == 0 || data[0] != 1 {
+	if len(data) == 0 || data[0] != 2 {
 		return function, errors.New("invalid inline record version")
 	}
 	r := inlineReader{data: data[1:]}

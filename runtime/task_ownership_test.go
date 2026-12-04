@@ -48,12 +48,12 @@ func TestScopeCancellationReclaimsHandoffTaskAndItsReservedBudget(t *testing.T) 
 func TestEntryAdmissionCountsBackgroundTasksBeforeAllocation(t *testing.T) {
 	artifact := ir.NewArtifact("scheduler/task-admission", "main")
 
-	wait := []ir.Instruction{{Op: ir.OpZero, Payload: ir.TypePayload{Type: testType("Waitable<Int>")}}, {Op: ir.OpWaitableRecv}, {Op: ir.OpPop}}
+	wait := []ir.Instruction{{Op: ir.OpZero, Payload: ir.TypePayload{Type: testType("Waitable<Int>")}}, {Op: ir.OpWaitableRecv}}
 	worker := testMicroCode([]string{"function() Void", "Waitable<Int>", "Int"}, []ir.Instruction{
 		{Op: ir.OpMakeClosure, Payload: ir.ClosurePayload{Function: "fn.child"}},
 		{Op: ir.OpSpawn, Payload: ir.CallPayload{}},
 	}, [][2][]uint32{{nil, {0}}, {{0}, nil}})
-	appendTestMicroCode(worker, wait, [][2][]uint32{{nil, {1}}, {{1}, {2}}, {{2}, nil}})
+	appendTestMicroCode(worker, wait, [][2][]uint32{{nil, {1}}, {{1}, {2}}})
 	insertTestDelay(worker, 0, taskInstructionQuantum)
 	artifact.Functions = []ir.Function{
 		{ID: "fn.entry", Signature: testSignature("function() Void"), Code: testMicroCode([]string{"function() Void"}, []ir.Instruction{
@@ -62,7 +62,7 @@ func TestEntryAdmissionCountsBackgroundTasksBeforeAllocation(t *testing.T) {
 			{Op: ir.OpReturn, Payload: ir.ReturnPayload{}},
 		}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, nil}})},
 		{ID: "fn.worker", Signature: testSignature("function() Void"), Code: worker},
-		{ID: "fn.child", Signature: testSignature("function() Void"), Code: testMicroCode([]string{"Waitable<Int>", "Int"}, wait, [][2][]uint32{{nil, {0}}, {{0}, {1}}, {{1}, nil}})},
+		{ID: "fn.child", Signature: testSignature("function() Void"), Code: testMicroCode([]string{"Waitable<Int>", "Int"}, wait, [][2][]uint32{{nil, {0}}, {{0}, {1}}})},
 	}
 	instance, err := patchTestProgram(t, artifact, "task-admission").Instantiate(t.Context(), InstanceOptions{Limits: Limits{MaxTasks: 2}})
 	if err != nil {

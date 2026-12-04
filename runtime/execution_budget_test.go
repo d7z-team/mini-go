@@ -83,9 +83,9 @@ func TestReservedStepAllowanceParksDriverUntilGrantReturns(t *testing.T) {
 	artifact := ir.NewArtifact("budget/handoff", "main")
 	artifact.Functions = []ir.Function{{ID: "fn.main", Signature: testSignature("function()"), Code: testMicroCode([]string{"Bool"}, []ir.Instruction{
 		{Op: ir.OpZero, Payload: testTypePayload("Bool")},
-		{Op: ir.OpPop},
+		{Op: ir.OpJump, Payload: ir.JumpPayload{Target: 2}},
 		{Op: ir.OpReturn, Payload: ir.ReturnPayload{}},
-	}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, nil}})}}
+	}, [][2][]uint32{{nil, {0}}, {{testReleaseOperand(0)}, nil}, {nil, nil}})}}
 	vm, err := loadTestEngine(artifact)
 	if err != nil {
 		t.Fatal(err)
@@ -148,9 +148,8 @@ func TestSharedStepLimits(t *testing.T) {
 func TestUnlimitedStepsPreservePollCountsAndSampling(t *testing.T) {
 	artifact := ir.NewArtifact("budget/loop", "main")
 	artifact.Functions = []ir.Function{{ID: "fn.entry", Signature: testSignature("function() Void"), Code: testMicroCode([]string{}, []ir.Instruction{
-		{Op: ir.OpLabel, Payload: ir.LabelPayload{Label: "loop"}},
-		{Op: ir.OpJump, Payload: ir.JumpPayload{Label: "loop"}},
-	}, [][2][]uint32{{nil, nil}, {nil, nil}})}}
+		{Op: ir.OpJump, Payload: ir.JumpPayload{Target: 0}},
+	}, [][2][]uint32{{nil, nil}})}}
 	instance, err := patchTestProgram(t, artifact, "budget-loop").Instantiate(t.Context(), InstanceOptions{Limits: Limits{MaxSteps: UnlimitedSteps}, GuestProfile: GuestProfileOptions{SampleEvery: 4, MaxEntries: 8}})
 	if err != nil {
 		t.Fatal(err)

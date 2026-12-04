@@ -18,7 +18,7 @@ pub fn image(mut artifact: serde_json::Value) -> Vec<u8> {
     if artifact.get("module").is_none() {
         artifact["module"] = json!({"path": "test", "package": "main"});
     }
-    microcode::prepare_code(&mut artifact, &contract);
+    microcode::prepare_code(&mut artifact);
     let artifact: wire::Artifact = serde_json::from_value(artifact).unwrap();
     let payload = contract::binary::encode_package(&artifact).unwrap();
     let module = &artifact.module.path;

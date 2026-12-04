@@ -15,11 +15,15 @@ fn frame_owned_map_iterator_is_traced_and_released_on_completion_cancel_and_clos
     let code = support::micro_code(
         json!([integer,integer,map,integer,integer,{"kind":3,"primitive":1}]),
         &[
-            ("const", json!({"constant":"key"}), json!({"outputs":[0]})),
             (
-                "const",
-                json!({"constant":"answer"}),
-                json!({"outputs":[1]}),
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"key"]],"outputs":[0]}),
+            ),
+            (
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"answer"]],"outputs":[1]}),
             ),
             (
                 "make_map",
@@ -36,13 +40,13 @@ fn frame_owned_map_iterator_is_traced_and_released_on_completion_cancel_and_clos
                 json!({"local":"cursor"}),
                 json!({"outputs":[3,4,5]}),
             ),
-            ("pop", json!({}), json!({"inputs":[[0,5]],"release":[5]})),
+            ("jump", json!({}), json!({"release":[5]})),
             (
                 "store_local",
                 json!({"local":"answer"}),
                 json!({"inputs":[[0,4]],"release":[4]}),
             ),
-            ("pop", json!({}), json!({"inputs":[[0,3]],"release":[3]})),
+            ("jump", json!({}), json!({"release":[3]})),
             ("map_iter_close", json!({"local":"cursor"}), json!({})),
             (
                 "load_local",
@@ -105,13 +109,13 @@ fn allocation_pressure_preserves_popped_arguments_and_unpublished_frame_slots() 
             json!({"type":slice,"element_count":0}),
             json!({"outputs":[0]}),
         ));
-        operations.push(("pop", json!({}), json!({"inputs":[[0,0]],"release":[0]})));
+        operations.push(("jump", json!({}), json!({"release":[0]})));
     }
     operations.extend([
         (
-            "const",
-            json!({"constant":"answer"}),
-            json!({"outputs":[1]}),
+            "convert",
+            json!({}),
+            json!({"inputs":[[1,"answer"]],"outputs":[1]}),
         ),
         (
             "make_sequence",
@@ -138,7 +142,11 @@ fn allocation_pressure_preserves_popped_arguments_and_unpublished_frame_slots() 
                 json!({"local":"input"}),
                 json!({"outputs":[0]}),
             ),
-            ("const", json!({"constant":"index"}), json!({"outputs":[1]})),
+            (
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"index"]],"outputs":[1]}),
+            ),
             (
                 "load_index",
                 json!({}),

@@ -61,21 +61,12 @@ func Value() float64 {
 	if !result.OK() {
 		t.Fatalf("compileTestSource diagnostics: %#v", result.Diagnostics)
 	}
-	untyped := map[string]bool{}
-	for _, constant := range result.Artifact.Constants {
-		untyped[constant.ID] = constant.Untyped
-	}
 	for _, function := range result.Artifact.Functions {
-		for _, instruction := range functionOperations(t, function) {
-			if instruction.Op != ir.OpConst {
-				continue
-			}
-			var payload ir.ConstPayload
-			if err := ir.ReadInstructionPayload(instruction.Payload, &payload); err != nil {
-				t.Fatalf("decode const payload: %v", err)
-			}
-			if untyped[payload.Constant] {
-				t.Fatalf("function %s references untyped constant %s", function.ID, payload.Constant)
+		for _, flow := range function.Code.Operands {
+			for _, operand := range flow.Inputs {
+				if operand.Kind == ir.OperandConstant && result.Artifact.Constants[operand.Index].Untyped {
+					t.Fatalf("function %s references untyped constant", function.ID)
+				}
 			}
 		}
 	}

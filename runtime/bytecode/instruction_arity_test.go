@@ -11,7 +11,6 @@ func TestInstructionOperandArity(t *testing.T) {
 		instruction     Instruction
 		inputs, outputs int
 	}{
-		{Instruction{Op: OpLabel, Payload: LabelPayload{Label: "next"}}, 0, 0},
 		{Instruction{Op: OpBinary, Payload: OperatorPayload{Operator: "+"}}, 2, 1},
 		{Instruction{Op: OpMapIterNext, Payload: LocalPayload{Local: "iter"}}, 0, 3},
 		{Instruction{Op: OpMakeMap, Payload: MakeMapPayload{EntryCount: 3, HasCapacity: true}}, 7, 1},
@@ -26,7 +25,7 @@ func TestInstructionOperandArity(t *testing.T) {
 			t.Fatalf("%s: (%d,%d), %v", tc.instruction.Op, inputs, outputs, err)
 		}
 	}
-	for _, instruction := range []Instruction{{Op: Opcode(65535)}, {Op: OpCallDirect, Payload: LabelPayload{}}, {Op: OpMakeMap}} {
+	for _, instruction := range []Instruction{{Op: Opcode(65535)}, {Op: OpCallDirect, Payload: ReturnPayload{}}, {Op: OpMakeMap}} {
 		if _, _, err := instructionArity(&instruction); err == nil {
 			t.Fatalf("accepted invalid instruction: %+v", instruction)
 		}

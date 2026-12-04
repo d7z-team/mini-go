@@ -1,7 +1,6 @@
 package lower
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/d7z-team/mini-go/compiler/ast"
@@ -137,13 +136,14 @@ func TestLowerStringRangeUsesRuneAndNextIndexPrimitives(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected Main function, got %#v", program.Functions)
 	}
-	var sawRuneAt, sawNextIndex bool
+	var decoded bool
 	for _, stmt := range fn.Body {
-		sawRuneAt = sawRuneAt || stmt.Kind == ir.StmtStoreLocal && stmt.Expr.Kind == ir.ExprStringRuneAt
-		sawNextIndex = sawNextIndex || stmt.Kind == ir.StmtStoreLocal && strings.HasPrefix(stmt.Local, "local.range.index") && stmt.Expr.Kind == ir.ExprStringNextRuneIndex
+		if stmt.Kind == ir.StmtStoreResults && stmt.Expr.Kind == ir.ExprStringDecodeRune {
+			decoded = len(stmt.Targets) == 2
+		}
 	}
-	if !sawRuneAt || !sawNextIndex {
-		t.Fatalf("expected string range to use rune-at and next-index primitives, got %#v", fn.Body)
+	if !decoded {
+		t.Fatalf("string range must retain rune and next index: %#v", fn.Body)
 	}
 }
 

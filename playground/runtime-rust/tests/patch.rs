@@ -36,9 +36,9 @@ fn stored_closure_keeps_its_revision_through_collection_and_repeated_patches() {
                     json!({"inputs":[[0,0]],"release":[0]}),
                 ),
                 (
-                    "const",
-                    json!({"constant":"answer"}),
-                    json!({"outputs":[1]}),
+                    "convert",
+                    json!({}),
+                    json!({"inputs":[[1,"answer"]],"outputs":[1]}),
                 ),
             ],
             "call" => vec![
@@ -61,9 +61,9 @@ fn stored_closure_keeps_its_revision_through_collection_and_repeated_patches() {
                     json!({"inputs":[[0,0]],"release":[0]}),
                 ),
                 (
-                    "const",
-                    json!({"constant":"answer"}),
-                    json!({"outputs":[1]}),
+                    "convert",
+                    json!({}),
+                    json!({"inputs":[[1,"answer"]],"outputs":[1]}),
                 ),
             ],
             _ => unreachable!(),
@@ -81,7 +81,7 @@ fn stored_closure_keeps_its_revision_through_collection_and_repeated_patches() {
             "functions":[
                 {"id":"fn.Main","signature":{"results":[integer]},"code":support::micro_code(json!([function,integer]), &operations)},
                 {"id":"value","signature":{"results":[integer]},"code":support::micro_code(json!([integer]), &[
-                    ("const",json!({"constant":"answer"}),json!({"outputs":[0]})),
+                    ("convert", json!({}), json!({"inputs":[[1,"answer"]],"outputs":[0]})),
                     ("return",json!({"result_count":1}),json!({"inputs":[[0,0]],"release":[0]}))
                 ])}
             ]
@@ -135,7 +135,7 @@ fn patch_static_types_and_dynamic_metadata_have_separate_budgets() {
             "constants":[{"id":"answer","type":integer,"value":answer}],
             "functions":[{"id":"fn.Main","signature":{"results":[integer]},
                 "code":support::micro_code(json!([integer]), &[
-                    ("const",json!({"constant":"answer"}),json!({"outputs":[0]})),
+                    ("convert", json!({}), json!({"inputs":[[1,"answer"]],"outputs":[0]})),
                     ("return",json!({"result_count":1}),json!({"inputs":[[0,0]],"release":[0]}))
                 ])}]
         })), LoadLimits::default()).unwrap())
@@ -169,9 +169,9 @@ fn method_rebinding_rejects_patch_and_preserves_existing_receiver_metadata() {
         json!([{"kind":3,"primitive":3}]),
         &[
             (
-                "const",
-                json!({"constant":"answer"}),
-                json!({"outputs":[0]}),
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"answer"]],"outputs":[0]}),
             ),
             (
                 "return",
@@ -313,8 +313,12 @@ fn program(number: i64, closure: bool) -> Arc<Program> {
             json!({"inputs":[[0,0]],"outputs":[1],"release":[0]}),
         ));
     } else {
-        operations.push(("const", json!({"constant":"n"}), json!({"outputs":[0]})));
-        operations.push(("pop", json!({}), json!({"inputs":[[0,0]],"release":[0]})));
+        operations.push((
+            "convert",
+            json!({}),
+            json!({"inputs":[[1,"n"]],"outputs":[0]}),
+        ));
+        operations.push(("jump", json!({}), json!({"release":[0]})));
         operations.push((
             "call_direct",
             json!({"function":"value","result_count":1}),
@@ -335,7 +339,11 @@ fn program(number: i64, closure: bool) -> Arc<Program> {
     let value = support::micro_code(
         json!([integer]),
         &[
-            ("const", json!({"constant":"n"}), json!({"outputs":[0]})),
+            (
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"n"]],"outputs":[0]}),
+            ),
             (
                 "return",
                 json!({"result_count":1}),
@@ -403,7 +411,7 @@ fn anonymous_types_are_resolved_in_their_frame_revision() {
         json!([array,{"kind":3,"primitive":3}]),
         &[
             ("zero", json!({"type":array}), json!({"outputs":[0]})),
-            ("pop", json!({}), json!({"inputs":[[0,0]],"release":[0]})),
+            ("jump", json!({}), json!({"release":[0]})),
             ("zero", json!({"type":array}), json!({"outputs":[0]})),
             (
                 "len",
@@ -507,7 +515,7 @@ fn interface_calls_keep_the_active_revision_across_patch() {
                         ("return",json!({"result_count":1}),json!({"inputs":[[0,1]],"release":[1]}))])},
                 {"id":"value","signature":{"params":[{"type":named}],"results":[integer]},
                     "locals":[{"id":"self","type":named}],"code":support::micro_code(json!([integer]), &[
-                        ("const",json!({"constant":"answer"}),json!({"outputs":[0]})),
+                        ("convert", json!({}), json!({"inputs":[[1,"answer"]],"outputs":[0]})),
                         ("return",json!({"result_count":1}),json!({"inputs":[[0,0]],"release":[0]}))])}]
         })), LoadLimits::default()).unwrap())
     };
@@ -562,7 +570,7 @@ fn exported_function_values_bind_the_callers_revision() {
 			"exports":[{"kind":"function","name":"Value","id":"fn.Value"}],
 			"functions":[
 				{"id":"fn.Main","signature":{"results":[integer]},"code":support::micro_code(json!([integer,callback,integer]), &[
-					("const",json!({"constant":"answer"}),json!({"outputs":[0]})),
+					("convert", json!({}), json!({"inputs":[[1,"answer"]],"outputs":[0]})),
 					("store_global",json!({"global":global}),json!({"inputs":[[0,0]],"release":[0]})),
                     ("load_export",json!({"module_path":"test","export":"Value"}),json!({"outputs":[1]})),
 					("call_value",json!({"result_count":1}),json!({"inputs":[[0,1]],"outputs":[2],"release":[1]})),
@@ -675,7 +683,11 @@ fn deferred_closure_runs_old_code_then_releases_the_revision() {
     let save = support::micro_code(
         json!([integer]),
         &[
-            ("const", json!({"constant":"n"}), json!({"outputs":[0]})),
+            (
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"n"]],"outputs":[0]}),
+            ),
             (
                 "store_global",
                 json!({"global":"answer"}),
@@ -759,7 +771,11 @@ fn patch_reuses_identical_globals_and_replaces_changed_global_types() {
                     json!({"global":"counter"}),
                     json!({"outputs":[0]}),
                 ),
-                ("const", json!({"constant":"delta"}), json!({"outputs":[1]})),
+                (
+                    "convert",
+                    json!({}),
+                    json!({"inputs":[[1,"delta"]],"outputs":[1]}),
+                ),
                 (
                     "binary",
                     json!({"operator":"+"}),

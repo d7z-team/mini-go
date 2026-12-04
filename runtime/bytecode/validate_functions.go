@@ -67,7 +67,6 @@ func validateFunctionBody(path string, fn Function, refs artifactRefs, table *ty
 		return newValidationError(path+".code", err)
 	}
 	instructions := operations
-	labels := make(map[string]int)
 	locals := make(map[string]types.TypeRef, len(fn.Locals))
 	for _, local := range fn.Locals {
 		locals[local.ID] = local.Type
@@ -107,57 +106,9 @@ func validateFunctionBody(path string, fn Function, refs artifactRefs, table *ty
 				return schemaMismatchValidationError(instPath+".payload.result_count", fmt.Errorf("tail call result count mismatch: got %d, want %d", payload.ResultCount, len(fn.Signature.Results)))
 			}
 		}
-		if inst.Op == OpLabel {
-			instPath := path + ".instructions[" + strconv.Itoa(j) + "]"
-			payload, err := validationPayload[LabelPayload](instPath, inst)
-			if err != nil {
-				return err
-			}
-			label := strings.TrimSpace(payload.Label)
-			if label == "" {
-				return missingValidationError(instPath+".payload.label", errors.New("missing label"))
-			}
-			if prev, ok := labels[label]; ok {
-				return newCodedValidationError(ValidationLabelDuplicate, instPath+".payload.label", fmt.Errorf("duplicate label %q first seen at instruction %d", label, prev))
-			}
-			labels[label] = j
-		}
 	}
-	for j := range instructions {
-		inst := &instructions[j]
-		switch inst.Op {
-		case OpTypeDispatch, OpJump, OpJumpIf:
-		default:
-			continue
-		}
-		instPath := path + ".instructions[" + strconv.Itoa(j) + "]"
-		switch inst.Op {
-		case OpTypeDispatch:
-			payload, err := validationPayload[TypeDispatchPayload](instPath, inst)
-			if err != nil {
-				return err
-			}
-			if _, ok := labels[payload.Default]; !ok {
-				return newCodedValidationError(ValidationLabelUnknown, instPath, fmt.Errorf("unknown label %q", payload.Default))
-			}
-			for _, match := range payload.Cases {
-				if _, ok := labels[match.Label]; !ok {
-					return newCodedValidationError(ValidationLabelUnknown, instPath, fmt.Errorf("unknown label %q", match.Label))
-				}
-			}
-		case OpJump, OpJumpIf:
-			payload, err := validationPayload[JumpPayload](instPath, inst)
-			if err != nil {
-				return err
-			}
-			label := strings.TrimSpace(payload.Label)
-			if label == "" {
-				return missingValidationError(instPath+".payload.label", errors.New("missing jump label"))
-			}
-			if _, ok := labels[label]; !ok {
-				return newCodedValidationError(ValidationLabelUnknown, instPath+".payload.label", fmt.Errorf("unknown label %q", label))
-			}
-		}
+	if _, err := AnalyzeControlFlow(fn.Code); err != nil {
+		return newValidationError(path+".code", err)
 	}
 	for i, typ := range fn.Code.Types {
 		if err := validateTypeRef(path+".code.types["+strconv.Itoa(i)+"]", typ, table); err != nil {
@@ -208,6 +159,46 @@ func validateInstructionRefs(path string, inst *Instruction, refs artifactRefs, 
 		return err
 	case OpMinMax:
 		return validateTypeRef(path+".type", inst.Payload.(MinMaxPayload).Type, table)
+	case OpSwitchValue:
+		payload := inst.Payload.(SwitchValuePayload)
+		if err := validateTypeRef(path+".type", payload.Type, table); err != nil {
+			return err
+		}
+		kind, ok := types.View(table, payload.Type).Primitive()
+		if !ok || !(kind >= types.PrimitiveInt && kind <= types.PrimitiveUintptr || kind == types.PrimitiveString) {
+			return newValidationError(path, errors.New("switch requires an integer or string"))
+		}
+		relations := types.NewRelations(table)
+		seen := make(map[string]bool, len(payload.Cases))
+		for _, c := range payload.Cases {
+			value, ok := refs.constants[c.Constant]
+			if !ok {
+				return unknownValidationError(path, fmt.Errorf("unknown switch constant %q", c.Constant))
+			}
+			if value.Untyped || !relations.Identical(value.Type, payload.Type).OK {
+				return newValidationError(path, errors.New("switch constant type does not match subject"))
+			}
+			var key string
+			if kind == types.PrimitiveString {
+				var err error
+				if key, err = DecodeStringConstant(value.Value); err != nil {
+					return newValidationError(path, err)
+				}
+			} else {
+				key, _ = constantNumberText(value.Value)
+				if kind >= types.PrimitiveInt && kind <= types.PrimitiveInt64 {
+					n, _ := strconv.ParseInt(key, 10, 64)
+					key = strconv.FormatInt(n, 10)
+				} else {
+					n, _ := strconv.ParseUint(key, 10, 64)
+					key = strconv.FormatUint(n, 10)
+				}
+			}
+			if seen[key] {
+				return newValidationError(path, errors.New("duplicate switch case"))
+			}
+			seen[key] = true
+		}
 	case OpTypeDispatch:
 		payload, err := validationPayload[TypeDispatchPayload](path, inst)
 		if err != nil {
@@ -252,17 +243,6 @@ func validateInstructionRefs(path string, inst *Instruction, refs artifactRefs, 
 			if !relations.Identical(locals[match.Binding], wanted).OK {
 				return newValidationError(path, errors.New("type dispatch case binding has incompatible type"))
 			}
-		}
-	case OpConst:
-		payload, err := validationPayload[ConstPayload](path, inst)
-		if err != nil {
-			return err
-		}
-		if _, ok := refs.constants[payload.Constant]; !ok {
-			return unknownValidationError(path+".payload.constant", fmt.Errorf("unknown constant id %q", payload.Constant))
-		}
-		if refs.untypedConstants[payload.Constant] {
-			return newValidationError(path+".payload.constant", fmt.Errorf("untyped constant %q cannot be used by runtime instructions", payload.Constant))
 		}
 	case OpSelect:
 		payload, err := validationPayload[SelectPayload](path, inst)

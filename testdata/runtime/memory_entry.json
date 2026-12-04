@@ -32,19 +32,22 @@
           }
         ],
         "descriptors": {
-          "const": [
-            {
-              "constant": "answer"
-            }
-          ],
           "return": [
             {
               "result_count": 1
             }
+          ],
+          "type": [
+            {
+              "type": {
+                "kind": 3,
+                "primitive": 3
+              }
+            }
           ]
         },
-        "instructions": "AQIDAAABEQABAQ==",
-        "operands": "AQIAAQAAAAEAAAABAAA=",
+        "instructions": "AQItAAABDgABAQ==",
+        "operands": "AQIBAQABAAAAAQAAAAEAAA==",
         "blocks": "AQIAAf////8PAQEB/////w8B"
       }
     }

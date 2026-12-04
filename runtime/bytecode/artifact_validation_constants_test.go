@@ -14,13 +14,14 @@ func TestValidateArtifactRejectsUnknownConstantReference(t *testing.T) {
 		ID:        "fn.main",
 		Signature: testSignature("function() Void"),
 		Code: testMicroCode([]string{"Int"}, []Instruction{{
-			Op:      OpConst,
-			Payload: ConstPayload{Constant: "c.missing"},
-		}}, [][2][]uint32{{nil, {0}}}),
+			Op: OpConvert,
+
+			Payload: TypePayload{Type: testType("Int")},
+		}}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}}),
 	}}
 
 	err := testValidateArtifact(&artifact)
-	if err == nil || !strings.Contains(err.Error(), "unknown constant id") {
+	if err == nil || !strings.Contains(err.Error(), "constant out of range") {
 		t.Fatalf("expected unknown constant id error, got %v", err)
 	}
 }

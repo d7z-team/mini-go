@@ -1,4 +1,5 @@
 {
+	"instruction_control": "42",
 	"stdlib_execution_regions": "42",
 	"typed_places": "42",
 	"stdlib_typed_views": "42",

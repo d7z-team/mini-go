@@ -56,13 +56,26 @@ func validateInstructionPayload(path string, inst *Instruction) error {
 		if err != nil {
 			return err
 		}
-		if payload.Subject == "" || payload.Default == "" {
-			return missingValidationError(path, errors.New("type dispatch requires subject and default label"))
+		if payload.Subject == "" {
+			return missingValidationError(path, errors.New("type dispatch requires subject"))
 		}
 		var nilType types.TypeRef
 		for _, match := range payload.Cases {
-			if match.Label == "" || (!match.Type.Valid() && (match.Type != nilType || !match.Original)) {
-				return newValidationError(path, errors.New("type case requires label and a type or nil binding"))
+			if !match.Type.Valid() && (match.Type != nilType || !match.Original) {
+				return newValidationError(path, errors.New("type case requires a type or nil binding"))
+			}
+		}
+	case OpSwitchValue:
+		payload, err := validationPayload[SwitchValuePayload](path, inst)
+		if err != nil {
+			return err
+		}
+		if !payload.Type.Valid() {
+			return missingValidationError(path, errors.New("switch requires a value type"))
+		}
+		for _, c := range payload.Cases {
+			if c.Constant == "" {
+				return missingValidationError(path, errors.New("switch case requires a constant"))
 			}
 		}
 	case OpSelect:
@@ -79,14 +92,6 @@ func validateInstructionPayload(path string, inst *Instruction) error {
 				(selected.Send != "" && (selected.Value != "" || selected.OK != "")) {
 				return newValidationError(path+".payload.cases["+strconv.Itoa(index)+"]", errors.New("select case requires channel and either send or value/ok locals"))
 			}
-		}
-	case OpConst:
-		payload, err := validationPayload[ConstPayload](path, inst)
-		if err != nil {
-			return err
-		}
-		if strings.TrimSpace(payload.Constant) == "" {
-			return missingValidationError(path+".payload.constant", errors.New("missing constant id"))
 		}
 	case OpZero, OpTypeAssert, OpTypeAssertOK, OpConvert:
 		payload, err := validationPayload[TypePayload](path, inst)
@@ -271,21 +276,10 @@ func validateInstructionPayload(path string, inst *Instruction) error {
 		if err := validateAddressPath(path+".payload.path", payload.Path, nil); err != nil {
 			return err
 		}
-	case OpLabel:
-		payload, err := validationPayload[LabelPayload](path, inst)
-		if err != nil {
-			return err
-		}
-		if strings.TrimSpace(payload.Label) == "" {
-			return missingValidationError(path+".payload.label", errors.New("missing label"))
-		}
 	case OpJump, OpJumpIf:
-		payload, err := validationPayload[JumpPayload](path, inst)
+		_, err := validationPayload[JumpPayload](path, inst)
 		if err != nil {
 			return err
-		}
-		if strings.TrimSpace(payload.Label) == "" {
-			return missingValidationError(path+".payload.label", errors.New("missing jump label"))
 		}
 	case OpCallDirect, OpTailCallDirect:
 		payload, err := validationPayload[CallPayload](path, inst)

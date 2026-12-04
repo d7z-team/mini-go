@@ -15,13 +15,10 @@ func TestLoaderStoreLocalRejectsWrongDeclaredType(t *testing.T) {
 		ID:        "fn.main",
 		Signature: testSignature("function() Void"),
 		Locals:    []ir.Local{{ID: "local.value", Type: testType("Int64")}},
-		Code: testMicroCode([]string{"String"}, []ir.Instruction{{
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.bad"},
-		}, {
+		Code: testMicroCode([]string{"String"}, []ir.Instruction{{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("String")}}, {
 			Op:      ir.OpStoreLocal,
 			Payload: ir.LocalPayload{Local: "local.value"},
-		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}}),
+		}}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, nil}}),
 	}}
 	artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.main"}}
 
@@ -38,13 +35,10 @@ func TestLoaderStoreGlobalRejectsWrongDeclaredType(t *testing.T) {
 	artifact.Functions = []ir.Function{{
 		ID:        "fn.main",
 		Signature: testSignature("function() Void"),
-		Code: testMicroCode([]string{"String"}, []ir.Instruction{{
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.bad"},
-		}, {
+		Code: testMicroCode([]string{"String"}, []ir.Instruction{{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("String")}}, {
 			Op:      ir.OpStoreGlobal,
 			Payload: ir.GlobalPayload{Global: "global.value"},
-		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}}),
+		}}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, nil}}),
 	}}
 	artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.main"}}
 
@@ -65,13 +59,10 @@ func TestLoaderFunctionArgumentRejectsWrongDeclaredType(t *testing.T) {
 	}, {
 		ID:        "fn.main",
 		Signature: testSignature("function() Void"),
-		Code: testMicroCode([]string{"String"}, []ir.Instruction{{
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.bad"},
-		}, {
+		Code: testMicroCode([]string{"String"}, []ir.Instruction{{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("String")}}, {
 			Op:      ir.OpCallDirect,
 			Payload: ir.CallPayload{Function: "fn.accept", ArgCount: 1, ResultCount: 0},
-		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}}),
+		}}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, nil}}),
 	}}
 	artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.main"}}
 
@@ -87,13 +78,10 @@ func TestLoaderReturnRejectsWrongDeclaredType(t *testing.T) {
 	artifact.Functions = []ir.Function{{
 		ID:        "fn.main",
 		Signature: testSignature("function() Int64"),
-		Code: testMicroCode([]string{"String"}, []ir.Instruction{{
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.bad"},
-		}, {
+		Code: testMicroCode([]string{"String"}, []ir.Instruction{{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("String")}}, {
 			Op:      ir.OpReturn,
 			Payload: ir.ReturnPayload{ResultCount: 1},
-		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}}),
+		}}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, nil}}),
 	}}
 	artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.main"}}
 
@@ -137,16 +125,13 @@ func TestVMReturnNamedStructCopiesValue(t *testing.T) {
 	artifact.Functions = []ir.Function{{
 		ID:        "fn.init",
 		Signature: testSignature("function() Void"),
-		Code: testMicroCode([]string{"String", "User"}, []ir.Instruction{{
-			Op:      ir.OpConst,
-			Payload: ir.ConstPayload{Constant: "c.name"},
-		}, {
+		Code: testMicroCode([]string{"String", "User"}, []ir.Instruction{{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("String")}}, {
 			Op:      ir.OpMakeStruct,
 			Payload: testStructPayload("User", "Name"),
 		}, {
 			Op:      ir.OpStoreGlobal,
 			Payload: ir.GlobalPayload{Global: "global.user"},
-		}}, [][2][]uint32{{nil, {0}}, {{0}, {1}}, {{1}, nil}}),
+		}}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, {1}}, {{1}, nil}}),
 	}, {
 		ID:        "fn.main",
 		Signature: testSignature("function() User"),

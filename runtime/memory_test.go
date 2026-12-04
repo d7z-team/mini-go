@@ -88,10 +88,10 @@ func TestCollectionKeepsNamedResultAtFunctionEnd(t *testing.T) {
 		ID: "fn.main", Signature: testSignature("function() Slice<Int>"),
 		Locals: []ir.Local{{ID: "result", Type: testType("Slice<Int>")}}, ResultLocals: []string{"result"},
 		Code: testMicroCode([]string{"Int", "Slice<Int>"}, []ir.Instruction{
-			{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "value"}},
+			{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int")}},
 			{Op: ir.OpMakeSequence, Payload: testArrayPayload("Slice<Int>", 1)},
 			{Op: ir.OpStoreLocal, Payload: ir.LocalPayload{Local: "result"}},
-		}, [][2][]uint32{{nil, {0}}, {{0}, {1}}, {{1}, nil}}),
+		}, [][2][]uint32{{[]uint32{testConstantOperand(0)}, {0}}, {{0}, {1}}, {{1}, nil}}),
 	}}
 	engine, err := loadTestEngine(artifact)
 	if err != nil {
@@ -133,9 +133,9 @@ func TestCollectionKeepsDeferredCapturesDuringFrameAdmission(t *testing.T) {
 		{ID: "fn.main", Signature: testSignature("function() Void"), Code: &ir.MicroCode{}},
 		{ID: "fn.deferred", Signature: testSignature("function() Void"), Upvalues: []ir.Upvalue{{ID: "captured", Type: testType("Int")}}, Code: testMicroCode([]string{"Int"}, []ir.Instruction{
 			{Op: ir.OpLoadUpvalue, Payload: ir.UpvaluePayload{Upvalue: "captured"}},
-			{Op: ir.OpPop},
+			{Op: ir.OpJump, Payload: ir.JumpPayload{Target: 2}},
 			{Op: ir.OpReturn, Payload: ir.ReturnPayload{}},
-		}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, nil}})},
+		}, [][2][]uint32{{nil, {0}}, {{testReleaseOperand(0)}, nil}, {nil, nil}})},
 	}
 	engine, err := loadTestEngine(artifact)
 	if err != nil {

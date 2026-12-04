@@ -162,41 +162,6 @@
           }
         ],
         "descriptors": {
-          "const": [
-            {
-              "constant": "length"
-            },
-            {
-              "constant": "length"
-            },
-            {
-              "constant": "length"
-            },
-            {
-              "constant": "length"
-            },
-            {
-              "constant": "length"
-            },
-            {
-              "constant": "length"
-            },
-            {
-              "constant": "length"
-            },
-            {
-              "constant": "length"
-            },
-            {
-              "constant": "length"
-            },
-            {
-              "constant": "length"
-            },
-            {
-              "constant": "length"
-            }
-          ],
           "makestruct": [
             {
               "type": {
@@ -241,16 +206,90 @@
                 "kind": 3,
                 "primitive": 3
               }
+            },
+            {
+              "type": {
+                "kind": 3,
+                "primitive": 3
+              }
+            },
+            {
+              "type": {
+                "kind": 3,
+                "primitive": 3
+              }
+            },
+            {
+              "type": {
+                "kind": 3,
+                "primitive": 3
+              }
+            },
+            {
+              "type": {
+                "kind": 3,
+                "primitive": 3
+              }
+            },
+            {
+              "type": {
+                "kind": 3,
+                "primitive": 3
+              }
+            },
+            {
+              "type": {
+                "kind": 3,
+                "primitive": 3
+              }
+            },
+            {
+              "type": {
+                "kind": 3,
+                "primitive": 3
+              }
+            },
+            {
+              "type": {
+                "kind": 3,
+                "primitive": 3
+              }
+            },
+            {
+              "type": {
+                "kind": 3,
+                "primitive": 3
+              }
+            },
+            {
+              "type": {
+                "kind": 3,
+                "primitive": 3
+              }
+            },
+            {
+              "type": {
+                "kind": 3,
+                "primitive": 3
+              }
             }
           ],
           "return": [
             {
               "result_count": 1
             }
+          ],
+          "jump": [
+            {
+              "target": 14
+            },
+            {
+              "target": 17
+            }
           ]
         },
-        "instructions": "ARMDAAABAwEBAQMCAgEDAwMBAwQEAQMFBQEDBgYBAwcHAQMICAEcAAkBCQAKAQMJCwEdAAwBBQANAQMKDgEdAQ8BBQAQAQQAEQERABIB",
-        "operands": "ARMAAQAAAAABAQAAAAECAAAAAQMAAAABBAAAAAEFAAAAAQYAAAABBwAAAAEIAAAJAAAAAQACAAMABAAFAAYABwAIAQkJAAECAwQFBgcIAAEACQABCQAAAQAAAAEAAAEKAQAAAQAKAAEKAAABAAAAAQAAAQoBAAABAAoAAQoAAAEAAAABAAAAAQAA",
+        "instructions": "ARMtAQABLQIBAS0DAgEtBAMBLQUEAS0GBQEtBwYBLQgHAS0JCAEZAAkBBwAKAS0KCwEaAAwBDAANAS0LDgEaAQ8BDAEQAQMAEQEOABIB",
+        "operands": "ARMBAQABAAAAAQEAAQEAAAEBAAECAAABAQABAwAAAQEAAQQAAAEBAAEFAAABAQABBgAAAQEAAQcAAAEBAAEIAAAJAAAAAQACAAMABAAFAAYABwAIAQkJAAECAwQFBgcIAAEACQABCQABAQABAAAAAQAAAQoBAAAAAAEKAAEBAAEAAAABAAABCgEAAAAAAQoAAAEAAAABAAAAAQAA",
         "blocks": "ARMAAf////8PAQEB/////w8BAgH/////DwEDAf////8PAQQB/////w8BBQH/////DwEGAf////8PAQcB/////w8BCAH/////DwEJAf////8PAQoB/////w8BCwH/////DwEMAf////8PAQ0B/////w8BDgH/////DwEPAf////8PARAB/////w8BEQH/////DwESAf////8PAQ=="
       }
     }

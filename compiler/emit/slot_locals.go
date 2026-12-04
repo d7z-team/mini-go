@@ -45,7 +45,7 @@ func forwardLocalOperands(code *ir.MicroCode, function *hir.Function, table *typ
 		nextWrite[i] = len(code.Instructions)
 	}
 	lastUse := make([]int, len(code.Types))
-	boundaries := sourceBoundaries(symbols)
+	boundaries := instructionBoundaries(code, symbols)
 	for i := range lastUse {
 		lastUse[i] = -1
 	}
@@ -73,7 +73,7 @@ func forwardLocalOperands(code *ir.MicroCode, function *hir.Function, table *typ
 			if private[local] && lastUse[output] <= boundary && lastUse[output] <= nextWrite[local] && lastUse[output] < observationBoundary {
 				forwarded[output], removed[pc] = ir.Operand{Kind: ir.OperandLocal, Index: uint32(local)}, true
 			}
-		case ir.OpLabel, ir.OpJump, ir.OpJumpIf, ir.OpReturn, ir.OpPanic,
+		case ir.OpJump, ir.OpJumpIf, ir.OpReturn, ir.OpPanic,
 			ir.OpTypeDispatch, ir.OpSelect, ir.OpMapIterInit, ir.OpMapIterNext, ir.OpMapIterClose,
 			ir.OpCallDirect, ir.OpCallValue, ir.OpCallInterface, ir.OpTailCallDirect, ir.OpCallImport,
 			ir.OpDeferPush, ir.OpSpawn, ir.OpInitModule:
@@ -241,7 +241,15 @@ func promoteTemporaries(code *ir.MicroCode, function *hir.Function, table *types
 	producers := make([]ir.Opcode, len(code.Types))
 	definitions := make([]int, len(code.Types))
 	uses := make([]int, len(code.Types))
-	block := 0
+	flow, err := ir.AnalyzeControlFlow(code)
+	if err != nil {
+		return err
+	}
+	for i, b := range flow.Blocks {
+		for pc := b.First; pc < b.End; pc++ {
+			blocks[pc] = i
+		}
+	}
 	for pc, instruction := range code.Instructions {
 		operands := code.Operands[instruction.Operands]
 		for _, output := range operands.Outputs {
@@ -253,10 +261,6 @@ func promoteTemporaries(code *ir.MicroCode, function *hir.Function, table *types
 				uses[input.Index]++
 			}
 		}
-		if instruction.Op == ir.OpLabel {
-			block++
-		}
-		blocks[pc] = block
 		switch instruction.Op {
 		case ir.OpStoreLocal:
 			payload := code.Descriptors.Local[instruction.Descriptor]
@@ -274,8 +278,6 @@ func promoteTemporaries(code *ir.MicroCode, function *hir.Function, table *types
 		case ir.OpLoadLocal:
 			local := locals[code.Descriptors.Local[instruction.Descriptor].Local]
 			reads[local] = append(reads[local], pc)
-		case ir.OpJump, ir.OpJumpIf, ir.OpReturn, ir.OpPanic, ir.OpTypeDispatch:
-			block++
 		}
 	}
 	removed := make([]bool, len(code.Instructions))
@@ -354,7 +356,7 @@ func directLocalResults(code *ir.MicroCode, function *hir.Function, table *types
 			}
 		}
 	}
-	boundaries := sourceBoundaries(symbols)
+	boundaries := instructionBoundaries(code, symbols)
 	removed := make([]bool, len(code.Instructions))
 	changed := false
 	relations := types.NewRelations(table)
@@ -445,8 +447,23 @@ func directLocalResults(code *ir.MicroCode, function *hir.Function, table *types
 	return nil
 }
 
-func sourceBoundaries(symbols *ir.FunctionSymbols) map[int]bool {
+func instructionBoundaries(code *ir.MicroCode, symbols *ir.FunctionSymbols) map[int]bool {
 	boundaries := make(map[int]bool)
+	for _, p := range code.Descriptors.Jump {
+		boundaries[int(p.Target)] = true
+	}
+	for _, p := range code.Descriptors.TypeDispatch {
+		boundaries[int(p.DefaultTarget)] = true
+		for _, c := range p.Cases {
+			boundaries[int(c.Target)] = true
+		}
+	}
+	for _, p := range code.Descriptors.SwitchValue {
+		boundaries[int(p.Default)] = true
+		for _, c := range p.Cases {
+			boundaries[int(c.Target)] = true
+		}
+	}
 	if symbols == nil {
 		return boundaries
 	}
@@ -501,6 +518,24 @@ func rewriteSlotLocals(code *ir.MicroCode, removed []bool, replacements map[uint
 		instructions = append(instructions, instruction)
 	}
 	pcs[len(code.Instructions)] = len(instructions)
+	for i := range descriptors.SwitchValue {
+		p := &descriptors.SwitchValue[i]
+		p.Default = uint32(pcs[p.Default])
+		for j := range p.Cases {
+			p.Cases[j].Target = uint32(pcs[p.Cases[j].Target])
+		}
+	}
+	for i := range descriptors.Jump {
+		p := &descriptors.Jump[i]
+		p.Target = uint32(pcs[p.Target])
+	}
+	for i := range descriptors.TypeDispatch {
+		p := &descriptors.TypeDispatch[i]
+		p.DefaultTarget = uint32(pcs[p.DefaultTarget])
+		for j := range p.Cases {
+			p.Cases[j].Target = uint32(pcs[p.Cases[j].Target])
+		}
+	}
 	code.Instructions, code.Operands, code.Descriptors = instructions, operands, descriptors
 	if symbols != nil {
 		for i := range symbols.Locations {

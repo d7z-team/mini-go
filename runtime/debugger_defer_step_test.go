@@ -36,13 +36,10 @@ func TestDebuggerSchemaStepOutFromDeferredCleanup(t *testing.T) {
 					Payload: ir.ClosurePayload{Function: "fn.cleanup"},
 				}, {
 					Op: ir.OpDeferPush, Payload: ir.DeferPayload{},
-				}, {
-					Op:      ir.OpConst,
-					Payload: ir.ConstPayload{Constant: "c.answer"},
-				}, {
+				}, {Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}}, {
 					Op:      ir.OpReturn,
 					Payload: ir.ReturnPayload{ResultCount: 1},
-				}}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, {1}}, {{1}, nil}}),
+				}}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {[]uint32{testConstantOperand(0)}, {1}}, {{1}, nil}}),
 			}, {
 				ID:        "fn.cleanup",
 				Signature: testSignature("function() Void"),
@@ -57,20 +54,21 @@ func TestDebuggerSchemaStepOutFromDeferredCleanup(t *testing.T) {
 				})
 				artifact.Functions[0].Code = testMicroCode([]string{"Int64"}, []ir.Instruction{
 					{Op: ir.OpCallDirect, Payload: ir.CallPayload{Function: "fn.inner", ArgCount: 0, ResultCount: 0}},
-					{Op: ir.OpConst, Payload: ir.ConstPayload{Constant: "c.answer"}},
+					{Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}},
 					{Op: ir.OpReturn, Payload: ir.ReturnPayload{ResultCount: 1}},
-				}, [][2][]uint32{{nil, nil}, {nil, {0}}, {{0}, nil}})
+				}, [][2][]uint32{{nil, nil}, {[]uint32{testConstantOperand(0)}, {0}}, {{0}, nil}})
 				inner := &artifact.Functions[1]
 				inner.Signature = testSignature("function() Void")
 				inner.Code.Types[1] = testType("String")
-				inner.Code.Descriptors.Const[0] = ir.ConstPayload{Constant: "c.message"}
+				inner.Code.Operands[2].Inputs = []ir.Operand{{Kind: ir.OperandConstant, Index: 1}}
+				inner.Code.Descriptors.Type[0] = ir.TypePayload{Type: testType("String")}
 				inner.Code.Instructions[3].Op = ir.OpPanic
 				inner.Code.Instructions[3].Descriptor = 0
 				artifact.Functions[2].Code = testMicroCode([]string{"Any"}, []ir.Instruction{
 					{Op: ir.OpRecover},
-					{Op: ir.OpPop},
+					{Op: ir.OpJump, Payload: ir.JumpPayload{Target: 2}},
 					{Op: ir.OpReturn, Payload: ir.ReturnPayload{ResultCount: 0}},
-				}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, nil}})
+				}, [][2][]uint32{{nil, {0}}, {{testReleaseOperand(0)}, nil}, {nil, nil}})
 			}
 			artifact.Exports = []ir.Export{{Name: "Main", Kind: "function", ID: "fn.main"}}
 			setTestInstructionLocations(t, &artifact,

@@ -229,9 +229,6 @@ func allocateSlots(code *ir.MicroCode, prepared ...*ir.ControlFlow) error {
 	live := make([]bool, len(physical))
 	for _, block := range blocks[1:] {
 		pc := block.start
-		for pc < block.end && code.Instructions[pc].Op == ir.OpLabel {
-			pc++
-		}
 		if pc == block.end {
 			continue
 		}

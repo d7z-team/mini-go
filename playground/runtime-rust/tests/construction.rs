@@ -20,9 +20,9 @@ fn struct_construction_fills_defaults_and_preserves_copied_array_fields() {
         json!([integer, integer, array, record, pointer]),
         &[
             (
-                "const",
-                json!({"constant":"answer"}),
-                json!({"outputs":[0]}),
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"answer"]],"outputs":[0]}),
             ),
             ("zero", json!({"type":integer}), json!({"outputs":[1]})),
             (
@@ -154,8 +154,16 @@ fn struct_field_paths_follow_declaration_order_across_local_and_temporary_storag
     let code = support::micro_code(
         json!([integer, integer, record, integer, integer]),
         &[
-            ("const", json!({"constant":"first"}), json!({"outputs":[0]})),
-            ("const", json!({"constant":"last"}), json!({"outputs":[1]})),
+            (
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"first"]],"outputs":[0]}),
+            ),
+            (
+                "convert",
+                json!({}),
+                json!({"inputs":[[1,"last"]],"outputs":[1]}),
+            ),
             (
                 "make_struct",
                 json!({"type":record,"fields":["Zulu","Alpha"]}),

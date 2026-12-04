@@ -22,14 +22,6 @@ func encodeFixedJSON(value any) ([]byte, error, bool) {
 		} else {
 			w.encodeArtifact(v)
 		}
-	case ConstPayload:
-		w.encodeConstPayload(&v)
-	case *ConstPayload:
-		if v == nil {
-			w.data = append(w.data, "null"...)
-		} else {
-			w.encodeConstPayload(v)
-		}
 	case LocalPayload:
 		w.encodeLocalPayload(&v)
 	case *LocalPayload:
@@ -166,14 +158,6 @@ func encodeFixedJSON(value any) ([]byte, error, bool) {
 		} else {
 			w.encodeInitModulePayload(v)
 		}
-	case LabelPayload:
-		w.encodeLabelPayload(&v)
-	case *LabelPayload:
-		if v == nil {
-			w.data = append(w.data, "null"...)
-		} else {
-			w.encodeLabelPayload(v)
-		}
 	case JumpPayload:
 		w.encodeJumpPayload(&v)
 	case *JumpPayload:
@@ -230,22 +214,6 @@ func encodeFixedJSON(value any) ([]byte, error, bool) {
 		} else {
 			w.encodeCallImportPayload(v)
 		}
-	case types.TypeRef:
-		w.encodeTypeRef(&v)
-	case *types.TypeRef:
-		if v == nil {
-			w.data = append(w.data, "null"...)
-		} else {
-			w.encodeTypeRef(v)
-		}
-	case Instruction:
-		w.encodeInstruction(&v)
-	case *Instruction:
-		if v == nil {
-			w.data = append(w.data, "null"...)
-		} else {
-			w.encodeInstruction(v)
-		}
 	case TypeDispatchPayload:
 		w.encodeTypeDispatchPayload(&v)
 	case *TypeDispatchPayload:
@@ -253,6 +221,14 @@ func encodeFixedJSON(value any) ([]byte, error, bool) {
 			w.data = append(w.data, "null"...)
 		} else {
 			w.encodeTypeDispatchPayload(v)
+		}
+	case SwitchValuePayload:
+		w.encodeSwitchValuePayload(&v)
+	case *SwitchValuePayload:
+		if v == nil {
+			w.data = append(w.data, "null"...)
+		} else {
+			w.encodeSwitchValuePayload(v)
 		}
 	case FieldPathPayload:
 		w.encodeFieldPathPayload(&v)
@@ -277,6 +253,22 @@ func encodeFixedJSON(value any) ([]byte, error, bool) {
 			w.data = append(w.data, "null"...)
 		} else {
 			w.encodeOpSetPayload(v)
+		}
+	case types.TypeRef:
+		w.encodeTypeRef(&v)
+	case *types.TypeRef:
+		if v == nil {
+			w.data = append(w.data, "null"...)
+		} else {
+			w.encodeTypeRef(v)
+		}
+	case Instruction:
+		w.encodeInstruction(&v)
+	case *Instruction:
+		if v == nil {
+			w.data = append(w.data, "null"...)
+		} else {
+			w.encodeInstruction(v)
 		}
 	case MicroCode:
 		w.encodeMicroCode(&v)
@@ -724,18 +716,6 @@ func (w *canonicalBuffer) encodeClosurePayload(v *ClosurePayload) {
 	}
 	w.data = append(w.data, '}')
 }
-func (w *canonicalBuffer) encodeConstPayload(v *ConstPayload) {
-	w.data = append(w.data, '{')
-	comma := false
-	_ = comma
-	if comma {
-		w.data = append(w.data, ',')
-	}
-	comma = true
-	w.data = append(w.data, "\"constant\":"...)
-	w.string(string(v.Constant))
-	w.data = append(w.data, '}')
-}
 func (w *canonicalBuffer) encodeConstant(v *Constant) {
 	w.data = append(w.data, '{')
 	comma := false
@@ -845,25 +825,6 @@ func (w *canonicalBuffer) encodeDescriptorTables(v *DescriptorTables) {
 	w.data = append(w.data, '{')
 	comma := false
 	_ = comma
-	if len(v.Const) != 0 {
-		if comma {
-			w.data = append(w.data, ',')
-		}
-		comma = true
-		w.data = append(w.data, "\"const\":"...)
-		if v.Const == nil {
-			w.data = append(w.data, "null"...)
-		} else {
-			w.data = append(w.data, '[')
-			for i0 := range v.Const {
-				if i0 > 0 {
-					w.data = append(w.data, ',')
-				}
-				w.encodeConstPayload(&v.Const[i0])
-			}
-			w.data = append(w.data, ']')
-		}
-	}
 	if len(v.Local) != 0 {
 		if comma {
 			w.data = append(w.data, ',')
@@ -1187,25 +1148,6 @@ func (w *canonicalBuffer) encodeDescriptorTables(v *DescriptorTables) {
 			w.data = append(w.data, ']')
 		}
 	}
-	if len(v.Label) != 0 {
-		if comma {
-			w.data = append(w.data, ',')
-		}
-		comma = true
-		w.data = append(w.data, "\"label\":"...)
-		if v.Label == nil {
-			w.data = append(w.data, "null"...)
-		} else {
-			w.data = append(w.data, '[')
-			for i0 := range v.Label {
-				if i0 > 0 {
-					w.data = append(w.data, ',')
-				}
-				w.encodeLabelPayload(&v.Label[i0])
-			}
-			w.data = append(w.data, ']')
-		}
-	}
 	if len(v.Jump) != 0 {
 		if comma {
 			w.data = append(w.data, ',')
@@ -1354,6 +1296,25 @@ func (w *canonicalBuffer) encodeDescriptorTables(v *DescriptorTables) {
 					w.data = append(w.data, ',')
 				}
 				w.encodeTypeDispatchPayload(&v.TypeDispatch[i0])
+			}
+			w.data = append(w.data, ']')
+		}
+	}
+	if len(v.SwitchValue) != 0 {
+		if comma {
+			w.data = append(w.data, ',')
+		}
+		comma = true
+		w.data = append(w.data, "\"switchvalue\":"...)
+		if v.SwitchValue == nil {
+			w.data = append(w.data, "null"...)
+		} else {
+			w.data = append(w.data, '[')
+			for i0 := range v.SwitchValue {
+				if i0 > 0 {
+					w.data = append(w.data, ',')
+				}
+				w.encodeSwitchValuePayload(&v.SwitchValue[i0])
 			}
 			w.data = append(w.data, ']')
 		}
@@ -2047,8 +2008,8 @@ func (w *canonicalBuffer) encodeJumpPayload(v *JumpPayload) {
 		w.data = append(w.data, ',')
 	}
 	comma = true
-	w.data = append(w.data, "\"label\":"...)
-	w.string(string(v.Label))
+	w.data = append(w.data, "\"target\":"...)
+	w.data = strconv.AppendUint(w.data, uint64(v.Target), 10)
 	if v.Negate {
 		if comma {
 			w.data = append(w.data, ',')
@@ -2057,18 +2018,6 @@ func (w *canonicalBuffer) encodeJumpPayload(v *JumpPayload) {
 		w.data = append(w.data, "\"negate\":"...)
 		w.data = strconv.AppendBool(w.data, bool(v.Negate))
 	}
-	w.data = append(w.data, '}')
-}
-func (w *canonicalBuffer) encodeLabelPayload(v *LabelPayload) {
-	w.data = append(w.data, '{')
-	comma := false
-	_ = comma
-	if comma {
-		w.data = append(w.data, ',')
-	}
-	comma = true
-	w.data = append(w.data, "\"label\":"...)
-	w.string(string(v.Label))
 	w.data = append(w.data, '}')
 }
 func (w *canonicalBuffer) encodeLocal(v *Local) {
@@ -2895,6 +2844,41 @@ func (w *canonicalBuffer) encodeSourceFile(v *SourceFile) {
 	}
 	w.data = append(w.data, '}')
 }
+func (w *canonicalBuffer) encodeSwitchValuePayload(v *SwitchValuePayload) {
+	w.data = append(w.data, '{')
+	comma := false
+	_ = comma
+	if comma {
+		w.data = append(w.data, ',')
+	}
+	comma = true
+	w.data = append(w.data, "\"type\":"...)
+	w.encodeTypeRef(&v.Type)
+	if comma {
+		w.data = append(w.data, ',')
+	}
+	comma = true
+	w.data = append(w.data, "\"default\":"...)
+	w.data = strconv.AppendUint(w.data, uint64(v.Default), 10)
+	if comma {
+		w.data = append(w.data, ',')
+	}
+	comma = true
+	w.data = append(w.data, "\"cases\":"...)
+	if v.Cases == nil {
+		w.data = append(w.data, "null"...)
+	} else {
+		w.data = append(w.data, '[')
+		for i0 := range v.Cases {
+			if i0 > 0 {
+				w.data = append(w.data, ',')
+			}
+			w.encodeValueCase(&v.Cases[i0])
+		}
+		w.data = append(w.data, ']')
+	}
+	w.data = append(w.data, '}')
+}
 func (w *canonicalBuffer) encodeTypeCase(v *TypeCase) {
 	w.data = append(w.data, '{')
 	comma := false
@@ -2909,8 +2893,8 @@ func (w *canonicalBuffer) encodeTypeCase(v *TypeCase) {
 		w.data = append(w.data, ',')
 	}
 	comma = true
-	w.data = append(w.data, "\"label\":"...)
-	w.string(string(v.Label))
+	w.data = append(w.data, "\"target\":"...)
+	w.data = strconv.AppendUint(w.data, uint64(v.Target), 10)
 	if len(v.Binding) != 0 {
 		if comma {
 			w.data = append(w.data, ',')
@@ -2944,7 +2928,7 @@ func (w *canonicalBuffer) encodeTypeDispatchPayload(v *TypeDispatchPayload) {
 	}
 	comma = true
 	w.data = append(w.data, "\"default\":"...)
-	w.string(string(v.Default))
+	w.data = strconv.AppendUint(w.data, uint64(v.DefaultTarget), 10)
 	if len(v.DefaultLocal) != 0 {
 		if comma {
 			w.data = append(w.data, ',')
@@ -3032,6 +3016,24 @@ func (w *canonicalBuffer) encodeUpvalueSymbol(v *UpvalueSymbol) {
 		w.data = append(w.data, "\"name\":"...)
 		w.string(string(v.Name))
 	}
+	w.data = append(w.data, '}')
+}
+func (w *canonicalBuffer) encodeValueCase(v *ValueCase) {
+	w.data = append(w.data, '{')
+	comma := false
+	_ = comma
+	if comma {
+		w.data = append(w.data, ',')
+	}
+	comma = true
+	w.data = append(w.data, "\"constant\":"...)
+	w.string(string(v.Constant))
+	if comma {
+		w.data = append(w.data, ',')
+	}
+	comma = true
+	w.data = append(w.data, "\"target\":"...)
+	w.data = strconv.AppendUint(w.data, uint64(v.Target), 10)
 	w.data = append(w.data, '}')
 }
 func (w *canonicalBuffer) encodeTarget(v *target.Target) {
@@ -3551,36 +3553,6 @@ func decodeFixedPayload(raw []byte, output any) (bool, error) {
 		return false, nil
 	}
 	switch v := output.(type) {
-	case *ConstPayload:
-		if v == nil {
-			return false, nil
-		}
-		r := payloadObject{raw: raw, pos: 1}
-		var seen uint64
-		for r.next() {
-			var err error
-			switch {
-			case r.name == "constant":
-				if seen&(1<<0) != 0 {
-					return true, fmt.Errorf("json: duplicate field %q", r.name)
-				}
-				seen |= 1 << 0
-				if bytes.Equal(bytes.TrimSpace(r.value), []byte("null")) {
-					return true, fmt.Errorf("json: null is not valid for field %q", r.name)
-				}
-				if text, plain := plainPayloadString(r.value); plain {
-					v.Constant = string(text)
-				} else {
-					err = json.Unmarshal(r.value, &v.Constant)
-				}
-			default:
-				return true, fmt.Errorf("json: unknown field %q", r.name)
-			}
-			if err != nil {
-				return true, err
-			}
-		}
-		return true, nil
 	case *LocalPayload:
 		if v == nil {
 			return false, nil
@@ -4308,36 +4280,6 @@ func decodeFixedPayload(raw []byte, output any) (bool, error) {
 			}
 		}
 		return true, nil
-	case *LabelPayload:
-		if v == nil {
-			return false, nil
-		}
-		r := payloadObject{raw: raw, pos: 1}
-		var seen uint64
-		for r.next() {
-			var err error
-			switch {
-			case r.name == "label":
-				if seen&(1<<0) != 0 {
-					return true, fmt.Errorf("json: duplicate field %q", r.name)
-				}
-				seen |= 1 << 0
-				if bytes.Equal(bytes.TrimSpace(r.value), []byte("null")) {
-					return true, fmt.Errorf("json: null is not valid for field %q", r.name)
-				}
-				if text, plain := plainPayloadString(r.value); plain {
-					v.Label = string(text)
-				} else {
-					err = json.Unmarshal(r.value, &v.Label)
-				}
-			default:
-				return true, fmt.Errorf("json: unknown field %q", r.name)
-			}
-			if err != nil {
-				return true, err
-			}
-		}
-		return true, nil
 	case *JumpPayload:
 		if v == nil {
 			return false, nil
@@ -4347,7 +4289,7 @@ func decodeFixedPayload(raw []byte, output any) (bool, error) {
 		for r.next() {
 			var err error
 			switch {
-			case r.name == "label":
+			case r.name == "target":
 				if seen&(1<<0) != 0 {
 					return true, fmt.Errorf("json: duplicate field %q", r.name)
 				}
@@ -4355,10 +4297,13 @@ func decodeFixedPayload(raw []byte, output any) (bool, error) {
 				if bytes.Equal(bytes.TrimSpace(r.value), []byte("null")) {
 					return true, fmt.Errorf("json: null is not valid for field %q", r.name)
 				}
-				if text, plain := plainPayloadString(r.value); plain {
-					v.Label = string(text)
-				} else {
-					err = json.Unmarshal(r.value, &v.Label)
+				if text := string(bytes.TrimSpace(r.value)); text != "null" {
+					parsed, parseErr := strconv.ParseUint(text, 10, 32)
+					if parseErr == nil {
+						v.Target = uint32(parsed)
+					} else {
+						err = json.Unmarshal(r.value, &v.Target)
+					}
 				}
 			case r.name == "negate":
 				if seen&(1<<1) != 0 {
@@ -4741,6 +4686,207 @@ func decodeFixedPayload(raw []byte, output any) (bool, error) {
 			}
 		}
 		return true, nil
+	case *TypeDispatchPayload:
+		if v == nil {
+			return false, nil
+		}
+		r := payloadObject{raw: raw, pos: 1}
+		var seen uint64
+		for r.next() {
+			var err error
+			switch {
+			case r.name == "subject":
+				if seen&(1<<0) != 0 {
+					return true, fmt.Errorf("json: duplicate field %q", r.name)
+				}
+				seen |= 1 << 0
+				if bytes.Equal(bytes.TrimSpace(r.value), []byte("null")) {
+					return true, fmt.Errorf("json: null is not valid for field %q", r.name)
+				}
+				if text, plain := plainPayloadString(r.value); plain {
+					v.Subject = string(text)
+				} else {
+					err = json.Unmarshal(r.value, &v.Subject)
+				}
+			case r.name == "default":
+				if seen&(1<<1) != 0 {
+					return true, fmt.Errorf("json: duplicate field %q", r.name)
+				}
+				seen |= 1 << 1
+				if bytes.Equal(bytes.TrimSpace(r.value), []byte("null")) {
+					return true, fmt.Errorf("json: null is not valid for field %q", r.name)
+				}
+				if text := string(bytes.TrimSpace(r.value)); text != "null" {
+					parsed, parseErr := strconv.ParseUint(text, 10, 32)
+					if parseErr == nil {
+						v.DefaultTarget = uint32(parsed)
+					} else {
+						err = json.Unmarshal(r.value, &v.DefaultTarget)
+					}
+				}
+			case r.name == "default_local":
+				if seen&(1<<2) != 0 {
+					return true, fmt.Errorf("json: duplicate field %q", r.name)
+				}
+				seen |= 1 << 2
+				if bytes.Equal(bytes.TrimSpace(r.value), []byte("null")) {
+					return true, fmt.Errorf("json: null is not valid for field %q", r.name)
+				}
+				if text, plain := plainPayloadString(r.value); plain {
+					v.DefaultLocal = string(text)
+				} else {
+					err = json.Unmarshal(r.value, &v.DefaultLocal)
+				}
+			case r.name == "cases":
+				if seen&(1<<3) != 0 {
+					return true, fmt.Errorf("json: duplicate field %q", r.name)
+				}
+				seen |= 1 << 3
+				err = strictUnmarshal(r.value, &v.Cases)
+			default:
+				return true, fmt.Errorf("json: unknown field %q", r.name)
+			}
+			if err != nil {
+				return true, err
+			}
+		}
+		return true, nil
+	case *SwitchValuePayload:
+		if v == nil {
+			return false, nil
+		}
+		r := payloadObject{raw: raw, pos: 1}
+		var seen uint64
+		for r.next() {
+			var err error
+			switch {
+			case r.name == "type":
+				if seen&(1<<0) != 0 {
+					return true, fmt.Errorf("json: duplicate field %q", r.name)
+				}
+				seen |= 1 << 0
+				if bytes.Equal(bytes.TrimSpace(r.value), []byte("null")) {
+					return true, fmt.Errorf("json: null is not valid for field %q", r.name)
+				}
+				err = decodeStrictJSON(r.value, &v.Type, true)
+			case r.name == "default":
+				if seen&(1<<1) != 0 {
+					return true, fmt.Errorf("json: duplicate field %q", r.name)
+				}
+				seen |= 1 << 1
+				if bytes.Equal(bytes.TrimSpace(r.value), []byte("null")) {
+					return true, fmt.Errorf("json: null is not valid for field %q", r.name)
+				}
+				if text := string(bytes.TrimSpace(r.value)); text != "null" {
+					parsed, parseErr := strconv.ParseUint(text, 10, 32)
+					if parseErr == nil {
+						v.Default = uint32(parsed)
+					} else {
+						err = json.Unmarshal(r.value, &v.Default)
+					}
+				}
+			case r.name == "cases":
+				if seen&(1<<2) != 0 {
+					return true, fmt.Errorf("json: duplicate field %q", r.name)
+				}
+				seen |= 1 << 2
+				err = strictUnmarshal(r.value, &v.Cases)
+			default:
+				return true, fmt.Errorf("json: unknown field %q", r.name)
+			}
+			if err != nil {
+				return true, err
+			}
+		}
+		return true, nil
+	case *FieldPathPayload:
+		if v == nil {
+			return false, nil
+		}
+		r := payloadObject{raw: raw, pos: 1}
+		var seen uint64
+		for r.next() {
+			var err error
+			switch {
+			case r.name == "type":
+				if seen&(1<<0) != 0 {
+					return true, fmt.Errorf("json: duplicate field %q", r.name)
+				}
+				seen |= 1 << 0
+				if bytes.Equal(bytes.TrimSpace(r.value), []byte("null")) {
+					return true, fmt.Errorf("json: null is not valid for field %q", r.name)
+				}
+				err = decodeStrictJSON(r.value, &v.Type, true)
+			case r.name == "fields":
+				if seen&(1<<1) != 0 {
+					return true, fmt.Errorf("json: duplicate field %q", r.name)
+				}
+				seen |= 1 << 1
+				err = strictUnmarshal(r.value, &v.Fields)
+			default:
+				return true, fmt.Errorf("json: unknown field %q", r.name)
+			}
+			if err != nil {
+				return true, err
+			}
+		}
+		return true, nil
+	case *ReflectPayload:
+		if v == nil {
+			return false, nil
+		}
+		r := payloadObject{raw: raw, pos: 1}
+		var seen uint64
+		for r.next() {
+			var err error
+			switch {
+			case r.name == "op":
+				if seen&(1<<0) != 0 {
+					return true, fmt.Errorf("json: duplicate field %q", r.name)
+				}
+				seen |= 1 << 0
+				if bytes.Equal(bytes.TrimSpace(r.value), []byte("null")) {
+					return true, fmt.Errorf("json: null is not valid for field %q", r.name)
+				}
+				if text := string(bytes.TrimSpace(r.value)); text != "null" {
+					parsed, parseErr := strconv.ParseUint(text, 10, 16)
+					if parseErr == nil {
+						v.Op = ReflectOp(parsed)
+					} else {
+						err = json.Unmarshal(r.value, &v.Op)
+					}
+				}
+			default:
+				return true, fmt.Errorf("json: unknown field %q", r.name)
+			}
+			if err != nil {
+				return true, err
+			}
+		}
+		return true, nil
+	case *OpSetPayload:
+		if v == nil {
+			return false, nil
+		}
+		r := payloadObject{raw: raw, pos: 1}
+		var seen uint64
+		for r.next() {
+			var err error
+			switch {
+			case r.name == "ops":
+				if seen&(1<<0) != 0 {
+					return true, fmt.Errorf("json: duplicate field %q", r.name)
+				}
+				seen |= 1 << 0
+				err = strictUnmarshal(r.value, &v.Ops)
+			default:
+				return true, fmt.Errorf("json: unknown field %q", r.name)
+			}
+			if err != nil {
+				return true, err
+			}
+		}
+		return true, nil
 	case *types.TypeRef:
 		if v == nil {
 			return false, nil
@@ -4843,156 +4989,6 @@ func decodeFixedPayload(raw []byte, output any) (bool, error) {
 				}
 				seen |= 1 << 1
 				err = strictUnmarshal(r.value, &v.Payload)
-			default:
-				return true, fmt.Errorf("json: unknown field %q", r.name)
-			}
-			if err != nil {
-				return true, err
-			}
-		}
-		return true, nil
-	case *TypeDispatchPayload:
-		if v == nil {
-			return false, nil
-		}
-		r := payloadObject{raw: raw, pos: 1}
-		var seen uint64
-		for r.next() {
-			var err error
-			switch {
-			case r.name == "subject":
-				if seen&(1<<0) != 0 {
-					return true, fmt.Errorf("json: duplicate field %q", r.name)
-				}
-				seen |= 1 << 0
-				if bytes.Equal(bytes.TrimSpace(r.value), []byte("null")) {
-					return true, fmt.Errorf("json: null is not valid for field %q", r.name)
-				}
-				if text, plain := plainPayloadString(r.value); plain {
-					v.Subject = string(text)
-				} else {
-					err = json.Unmarshal(r.value, &v.Subject)
-				}
-			case r.name == "default":
-				if seen&(1<<1) != 0 {
-					return true, fmt.Errorf("json: duplicate field %q", r.name)
-				}
-				seen |= 1 << 1
-				if bytes.Equal(bytes.TrimSpace(r.value), []byte("null")) {
-					return true, fmt.Errorf("json: null is not valid for field %q", r.name)
-				}
-				if text, plain := plainPayloadString(r.value); plain {
-					v.Default = string(text)
-				} else {
-					err = json.Unmarshal(r.value, &v.Default)
-				}
-			case r.name == "default_local":
-				if seen&(1<<2) != 0 {
-					return true, fmt.Errorf("json: duplicate field %q", r.name)
-				}
-				seen |= 1 << 2
-				if bytes.Equal(bytes.TrimSpace(r.value), []byte("null")) {
-					return true, fmt.Errorf("json: null is not valid for field %q", r.name)
-				}
-				if text, plain := plainPayloadString(r.value); plain {
-					v.DefaultLocal = string(text)
-				} else {
-					err = json.Unmarshal(r.value, &v.DefaultLocal)
-				}
-			case r.name == "cases":
-				if seen&(1<<3) != 0 {
-					return true, fmt.Errorf("json: duplicate field %q", r.name)
-				}
-				seen |= 1 << 3
-				err = strictUnmarshal(r.value, &v.Cases)
-			default:
-				return true, fmt.Errorf("json: unknown field %q", r.name)
-			}
-			if err != nil {
-				return true, err
-			}
-		}
-		return true, nil
-	case *FieldPathPayload:
-		if v == nil {
-			return false, nil
-		}
-		r := payloadObject{raw: raw, pos: 1}
-		var seen uint64
-		for r.next() {
-			var err error
-			switch {
-			case r.name == "type":
-				if seen&(1<<0) != 0 {
-					return true, fmt.Errorf("json: duplicate field %q", r.name)
-				}
-				seen |= 1 << 0
-				if bytes.Equal(bytes.TrimSpace(r.value), []byte("null")) {
-					return true, fmt.Errorf("json: null is not valid for field %q", r.name)
-				}
-				err = decodeStrictJSON(r.value, &v.Type, true)
-			case r.name == "fields":
-				if seen&(1<<1) != 0 {
-					return true, fmt.Errorf("json: duplicate field %q", r.name)
-				}
-				seen |= 1 << 1
-				err = strictUnmarshal(r.value, &v.Fields)
-			default:
-				return true, fmt.Errorf("json: unknown field %q", r.name)
-			}
-			if err != nil {
-				return true, err
-			}
-		}
-		return true, nil
-	case *ReflectPayload:
-		if v == nil {
-			return false, nil
-		}
-		r := payloadObject{raw: raw, pos: 1}
-		var seen uint64
-		for r.next() {
-			var err error
-			switch {
-			case r.name == "op":
-				if seen&(1<<0) != 0 {
-					return true, fmt.Errorf("json: duplicate field %q", r.name)
-				}
-				seen |= 1 << 0
-				if bytes.Equal(bytes.TrimSpace(r.value), []byte("null")) {
-					return true, fmt.Errorf("json: null is not valid for field %q", r.name)
-				}
-				if text := string(bytes.TrimSpace(r.value)); text != "null" {
-					parsed, parseErr := strconv.ParseUint(text, 10, 16)
-					if parseErr == nil {
-						v.Op = ReflectOp(parsed)
-					} else {
-						err = json.Unmarshal(r.value, &v.Op)
-					}
-				}
-			default:
-				return true, fmt.Errorf("json: unknown field %q", r.name)
-			}
-			if err != nil {
-				return true, err
-			}
-		}
-		return true, nil
-	case *OpSetPayload:
-		if v == nil {
-			return false, nil
-		}
-		r := payloadObject{raw: raw, pos: 1}
-		var seen uint64
-		for r.next() {
-			var err error
-			switch {
-			case r.name == "ops":
-				if seen&(1<<0) != 0 {
-					return true, fmt.Errorf("json: duplicate field %q", r.name)
-				}
-				seen |= 1 << 0
-				err = strictUnmarshal(r.value, &v.Ops)
 			default:
 				return true, fmt.Errorf("json: unknown field %q", r.name)
 			}
@@ -5300,7 +5296,6 @@ func decodeFixedPayload(raw []byte, output any) (bool, error) {
 		return false, nil
 	}
 }
-func (ConstPayload) instructionPayload()         {}
 func (LocalPayload) instructionPayload()         {}
 func (UpvaluePayload) instructionPayload()       {}
 func (GlobalPayload) instructionPayload()        {}
@@ -5318,7 +5313,6 @@ func (CountPayload) instructionPayload()         {}
 func (FieldPayload) instructionPayload()         {}
 func (ExportPayload) instructionPayload()        {}
 func (InitModulePayload) instructionPayload()    {}
-func (LabelPayload) instructionPayload()         {}
 func (JumpPayload) instructionPayload()          {}
 func (CallPayload) instructionPayload()          {}
 func (CallInterfacePayload) instructionPayload() {}
@@ -5327,14 +5321,10 @@ func (ReturnPayload) instructionPayload()        {}
 func (DeferPayload) instructionPayload()         {}
 func (CallImportPayload) instructionPayload()    {}
 func (TypeDispatchPayload) instructionPayload()  {}
+func (SwitchValuePayload) instructionPayload()   {}
 func (FieldPathPayload) instructionPayload()     {}
 func (ReflectPayload) instructionPayload()       {}
 func (OpSetPayload) instructionPayload()         {}
-func (v ConstPayload) descriptorBytes() int {
-	n := 0
-	n += 16 + len(v.Constant)
-	return n
-}
 func (v LocalPayload) descriptorBytes() int {
 	n := 0
 	n += 16 + len(v.Local)
@@ -5483,14 +5473,9 @@ func (v InitModulePayload) descriptorBytes() int {
 	n += 16 + len(v.ModulePath)
 	return n
 }
-func (v LabelPayload) descriptorBytes() int {
-	n := 0
-	n += 16 + len(v.Label)
-	return n
-}
 func (v JumpPayload) descriptorBytes() int {
 	n := 0
-	n += 16 + len(v.Label)
+	n += 8
 	n++
 	return n
 }
@@ -5560,7 +5545,7 @@ func (v CallImportPayload) descriptorBytes() int {
 func (v TypeDispatchPayload) descriptorBytes() int {
 	n := 0
 	n += 16 + len(v.Subject)
-	n += 16 + len(v.Default)
+	n += 8
 	n += 16 + len(v.DefaultLocal)
 	n += 24
 	for j0 := range v.Cases {
@@ -5570,9 +5555,25 @@ func (v TypeDispatchPayload) descriptorBytes() int {
 		n += 16 + len(v.Cases[j0].Type.Named.ModulePath)
 		n += 16 + len(v.Cases[j0].Type.Named.DeclID)
 		n += 16 + len(v.Cases[j0].Type.Node)
-		n += 16 + len(v.Cases[j0].Label)
+		n += 8
 		n += 16 + len(v.Cases[j0].Binding)
 		n++
+	}
+	return n
+}
+func (v SwitchValuePayload) descriptorBytes() int {
+	n := 0
+	n++
+	n++
+	n += 16 + len(v.Type.Named.ModulePath)
+	n += 16 + len(v.Type.Named.DeclID)
+	n += 16 + len(v.Type.Node)
+	n += 8
+	n += 24
+	for j0 := range v.Cases {
+		_ = j0
+		n += 16 + len(v.Cases[j0].Constant)
+		n += 8
 	}
 	return n
 }
@@ -5606,8 +5607,6 @@ func (v OpSetPayload) descriptorBytes() int {
 }
 func clonePayload(value Payload) Payload {
 	switch v := value.(type) {
-	case ConstPayload:
-		return v
 	case LocalPayload:
 		return v
 	case UpvaluePayload:
@@ -5657,8 +5656,6 @@ func clonePayload(value Payload) Payload {
 		return v
 	case InitModulePayload:
 		return v
-	case LabelPayload:
-		return v
 	case JumpPayload:
 		return v
 	case CallPayload:
@@ -5693,6 +5690,14 @@ func clonePayload(value Payload) Payload {
 			_ = j0
 		}
 		return v
+	case SwitchValuePayload:
+		if v.Cases != nil {
+			v.Cases = append(make([]ValueCase, 0, len(v.Cases)), v.Cases...)
+		}
+		for j0 := range v.Cases {
+			_ = j0
+		}
+		return v
 	case FieldPathPayload:
 		if v.Fields != nil {
 			v.Fields = append(make([]uint32, 0, len(v.Fields)), v.Fields...)
@@ -5711,8 +5716,6 @@ func clonePayload(value Payload) Payload {
 }
 func descriptorBytes(value Payload) int {
 	switch v := value.(type) {
-	case ConstPayload:
-		return v.descriptorBytes()
 	case LocalPayload:
 		return v.descriptorBytes()
 	case UpvaluePayload:
@@ -5747,8 +5750,6 @@ func descriptorBytes(value Payload) int {
 		return v.descriptorBytes()
 	case InitModulePayload:
 		return v.descriptorBytes()
-	case LabelPayload:
-		return v.descriptorBytes()
 	case JumpPayload:
 		return v.descriptorBytes()
 	case CallPayload:
@@ -5765,6 +5766,8 @@ func descriptorBytes(value Payload) int {
 		return v.descriptorBytes()
 	case TypeDispatchPayload:
 		return v.descriptorBytes()
+	case SwitchValuePayload:
+		return v.descriptorBytes()
 	case FieldPathPayload:
 		return v.descriptorBytes()
 	case ReflectPayload:
@@ -5779,8 +5782,6 @@ func (w *canonicalBuffer) payload(value Payload) {
 	switch v := value.(type) {
 	case nil:
 		w.data = append(w.data, "null"...)
-	case ConstPayload:
-		w.encodeConstPayload(&v)
 	case LocalPayload:
 		w.encodeLocalPayload(&v)
 	case UpvaluePayload:
@@ -5815,8 +5816,6 @@ func (w *canonicalBuffer) payload(value Payload) {
 		w.encodeExportPayload(&v)
 	case InitModulePayload:
 		w.encodeInitModulePayload(&v)
-	case LabelPayload:
-		w.encodeLabelPayload(&v)
 	case JumpPayload:
 		w.encodeJumpPayload(&v)
 	case CallPayload:
@@ -5833,6 +5832,8 @@ func (w *canonicalBuffer) payload(value Payload) {
 		w.encodeCallImportPayload(&v)
 	case TypeDispatchPayload:
 		w.encodeTypeDispatchPayload(&v)
+	case SwitchValuePayload:
+		w.encodeSwitchValuePayload(&v)
 	case FieldPathPayload:
 		w.encodeFieldPathPayload(&v)
 	case ReflectPayload:
@@ -5847,11 +5848,6 @@ func (w *canonicalBuffer) payload(value Payload) {
 // ReadInstructionPayload copies a typed instruction descriptor.
 func ReadInstructionPayload(value Payload, output any) error {
 	switch v := output.(type) {
-	case *ConstPayload:
-		if p, ok := value.(ConstPayload); ok && v != nil {
-			*v = p
-			return nil
-		}
 	case *LocalPayload:
 		if p, ok := value.(LocalPayload); ok && v != nil {
 			*v = p
@@ -5937,11 +5933,6 @@ func ReadInstructionPayload(value Payload, output any) error {
 			*v = p
 			return nil
 		}
-	case *LabelPayload:
-		if p, ok := value.(LabelPayload); ok && v != nil {
-			*v = p
-			return nil
-		}
 	case *JumpPayload:
 		if p, ok := value.(JumpPayload); ok && v != nil {
 			*v = p
@@ -5982,6 +5973,11 @@ func ReadInstructionPayload(value Payload, output any) error {
 			*v = p
 			return nil
 		}
+	case *SwitchValuePayload:
+		if p, ok := value.(SwitchValuePayload); ok && v != nil {
+			*v = p
+			return nil
+		}
 	case *FieldPathPayload:
 		if p, ok := value.(FieldPathPayload); ok && v != nil {
 			*v = p
@@ -6013,12 +6009,6 @@ func decodePayload(op string, raw json.RawMessage) (Payload, error) {
 		return v, nil
 	case "select":
 		var v SelectPayload
-		if err := DecodeInstructionPayload(raw, &v); err != nil {
-			return nil, err
-		}
-		return v, nil
-	case "const":
-		var v ConstPayload
 		if err := DecodeInstructionPayload(raw, &v); err != nil {
 			return nil, err
 		}
@@ -6073,12 +6063,6 @@ func decodePayload(op string, raw json.RawMessage) (Payload, error) {
 		return v, nil
 	case "store_global":
 		var v GlobalPayload
-		if err := DecodeInstructionPayload(raw, &v); err != nil {
-			return nil, err
-		}
-		return v, nil
-	case "label":
-		var v LabelPayload
 		if err := DecodeInstructionPayload(raw, &v); err != nil {
 			return nil, err
 		}
@@ -6271,6 +6255,12 @@ func decodePayload(op string, raw json.RawMessage) (Payload, error) {
 		return v, nil
 	case "has_ops":
 		var v OpSetPayload
+		if err := DecodeInstructionPayload(raw, &v); err != nil {
+			return nil, err
+		}
+		return v, nil
+	case "switch_value":
+		var v SwitchValuePayload
 		if err := DecodeInstructionPayload(raw, &v); err != nil {
 			return nil, err
 		}
