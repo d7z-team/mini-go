@@ -19,9 +19,14 @@ type endpointFragment struct {
 }
 
 type endpointAssembly struct {
-	messageID uint64
-	data      []byte
-	received  int
+	messages map[uint64]*endpointMessage
+	bytes    int
+	limit    int
+}
+
+type endpointMessage struct {
+	data     []byte
+	received int
 }
 
 func encodeEndpointFragmentTo(dst []byte, messageID uint64, total, offset int, data []byte, maxFrameBytes int) ([]byte, error) {
@@ -94,26 +99,37 @@ func (assembly *endpointAssembly) append(fragment endpointFragment, previousID *
 		}
 		return fragment.data, nil
 	}
-	if assembly.data == nil {
+	message := assembly.messages[fragment.messageID]
+	if message == nil {
 		if fragment.offset != 0 || fragment.messageID != *previousID+1 {
 			return nil, errors.New("rpc fragment sequence is not strictly increasing")
 		}
-		assembly.messageID = fragment.messageID
-		assembly.data = make([]byte, int(fragment.total))
-		assembly.received = 0
-	} else if fragment.messageID != assembly.messageID || fragment.total != uint64(len(assembly.data)) {
+		limit := assembly.limit
+		if limit == 0 {
+			limit = normalizeLimits(Limits{}).MaxInFlightBytes
+		}
+		if fragment.total > uint64(limit-assembly.bytes) {
+			return nil, errors.New("rpc assembly byte limit exceeded")
+		}
+		if assembly.messages == nil {
+			assembly.messages = make(map[uint64]*endpointMessage)
+		}
+		message = &endpointMessage{data: make([]byte, int(fragment.total))}
+		assembly.messages[fragment.messageID] = message
+		assembly.bytes += int(fragment.total)
+		*previousID = fragment.messageID
+	} else if fragment.total != uint64(len(message.data)) {
 		return nil, errors.New("rpc fragment changed an incomplete message")
 	}
-	if fragment.offset != uint64(assembly.received) {
+	if fragment.offset != uint64(message.received) {
 		return nil, errors.New("rpc fragment offset is not contiguous")
 	}
-	copy(assembly.data[assembly.received:], fragment.data)
-	assembly.received += len(fragment.data)
-	if assembly.received != len(assembly.data) {
+	copy(message.data[message.received:], fragment.data)
+	message.received += len(fragment.data)
+	if message.received != len(message.data) {
 		return nil, nil
 	}
-	message := assembly.data
-	*previousID = assembly.messageID
-	*assembly = endpointAssembly{}
-	return message, nil
+	delete(assembly.messages, fragment.messageID)
+	assembly.bytes -= len(message.data)
+	return message.data, nil
 }

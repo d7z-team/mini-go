@@ -22,6 +22,7 @@ type PublishProviderFunc func(context.Context, Provider) (func() error, error)
 // Binder enables outbound calls and PublishProvider enables guest providers;
 // at least one must be set.
 type sessionConfig struct {
+	Observer        CallObserver
 	Binder          Binder
 	Limits          Limits
 	PublishProvider PublishProviderFunc
@@ -31,8 +32,9 @@ type sessionConfig struct {
 // ffiSession exposes one Binder through the opaque VM FFI boundary. The session
 // owns RouteSets that it creates, but it does not own the Binder or Providers.
 type ffiSession struct {
-	binder Binder
-	limits Limits
+	observer CallObserver
+	binder   Binder
+	limits   Limits
 
 	mu              sync.Mutex
 	closed          bool
@@ -64,7 +66,8 @@ func newFFISession(config sessionConfig) (*ffiSession, error) {
 	}
 	callContext, cancelCalls := context.WithCancel(context.Background())
 	return &ffiSession{
-		binder: config.Binder, limits: normalizeLimits(config.Limits), publish: config.PublishProvider,
+		observer: config.Observer,
+		binder:   config.Binder, limits: normalizeLimits(config.Limits), publish: config.PublishProvider,
 		interceptors: append([]UnaryInterceptor(nil), config.Interceptors...),
 		leases:       make(map[uint64]*RouteSet), providers: make(map[uint64]*ffiProvider),
 		shutdownDone: make(chan struct{}),
@@ -100,7 +103,7 @@ func (b *ffiSession) StartImport(ctx context.Context, in ffi.Invocation, complet
 	}
 	method := Method{
 		ID: in.Name, Service: in.Name[:i], Name: in.Name[i+1:],
-		ContractHash: in.ContractHash, ResourceTypeHash: in.ReceiverHash,
+		ContractHash: in.ContractHash, ResourceTypeHash: in.ReceiverHash, Final: in.Ownership == "data",
 	}
 	if err := validateMethod(method); err != nil {
 		return nil, err
@@ -257,12 +260,31 @@ func (b *ffiSession) open(ctx context.Context, contract Contract, options BindOp
 	return lease, nil
 }
 
-func (b *ffiSession) call(ctx context.Context, request ffiRequest) ([]byte, uint64, func() error, error) {
-	arguments, err := DecodeValues(request.Payload, b.limits)
+func (b *ffiSession) call(ctx context.Context, request ffiRequest) (retPayload []byte, retID uint64, retRelease func() error, retErr error) {
+	observed := observation(ctx)
+	if b.observer != nil {
+		observed = &callObservation{}
+		ctx = context.WithValue(ctx, observationKey{}, observed)
+	}
+	started := observed.start()
+	defer func() {
+		if b.observer != nil {
+			code, _ := CodeOf(retErr)
+			b.observer(observed.event(CallEvent{Phase: "call", CallID: retID, Method: request.Method, Side: "client", Duration: time.Since(started), Code: code, RequestBytes: len(request.Payload), ResponseBytes: len(retPayload)}))
+		}
+	}()
+	var routes *RouteSet
+	err := b.withLease(request.Lease, func(bound *RouteSet) error { routes = bound; return nil })
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	stage := observed.start()
+	arguments, err := routes.schema.parseOwned(request.Payload)
+	observed.add("decode", stage)
 	if err != nil {
 		return nil, 0, nil, StatusError{Code: CodeInvalidArgument, Message: err.Error()}
 	}
-	call := Call{Method: request.Method, Receiver: request.Receiver, Arguments: arguments}
+	call := Call{Method: request.Method, Receiver: request.Receiver, Encoded: arguments}
 	invoke := UnaryInvoker(func(ctx context.Context, call Call) (*Result, error) {
 		var result *Result
 		err := b.withLease(request.Lease, func(routes *RouteSet) error {
@@ -282,7 +304,9 @@ func (b *ffiSession) call(ctx context.Context, request ffiRequest) ([]byte, uint
 			return interceptor(ctx, call, next)
 		}
 	}
+	stage = observed.start()
 	result, err := invoke(ctx, call)
+	observed.add("handler", stage)
 	if err != nil {
 		return nil, 0, nil, err
 	}
@@ -296,13 +320,22 @@ func (b *ffiSession) call(ctx context.Context, request ffiRequest) ([]byte, uint
 		}
 	}()
 	if request.Operation == "call_data" {
-		for _, value := range result.Values {
-			if value.Resource != nil {
-				return nil, 0, nil, StatusError{Code: CodeProtocol, Message: "data method returned a resource"}
-			}
+		for range valueReferences(result.Values, result.Encoded) {
+			return nil, 0, nil, StatusError{Code: CodeProtocol, Message: "data method returned a resource"}
 		}
 	}
-	encoded, err := EncodeValues(result.Values, b.limits)
+	var encoded []byte
+	stage = observed.start()
+	if result.Encoded != nil {
+		var payload *EncodedValues
+		payload, err = routes.schema.Convert(result.Encoded)
+		if err == nil {
+			encoded = payload.data
+		}
+	} else {
+		encoded, err = routes.schema.Encode(result.Values)
+	}
+	observed.add("encode", stage)
 	if err != nil {
 		return nil, 0, nil, StatusError{Code: CodeInternal, Message: err.Error()}
 	}
@@ -317,6 +350,22 @@ func (b *ffiSession) call(ctx context.Context, request ffiRequest) ([]byte, uint
 		}
 		b.nextResult++
 		id := b.nextResult
+		if b.observer != nil {
+			decide := result.accept
+			result.accept = func(accept bool) (err error) {
+				observed := &callObservation{id: id}
+				started := observed.start()
+				defer func() {
+					observed.add("decision", started)
+					code, _ := CodeOf(err)
+					b.observer(observed.event(CallEvent{Phase: "decision", Method: request.Method, Side: "client", Duration: time.Since(started), Code: code}))
+				}()
+				if decide != nil {
+					return decide(accept)
+				}
+				return nil
+			}
+		}
 		b.results[id] = ffiPendingResult{lease: request.Lease, result: result, bytes: len(encoded)}
 		b.resultBytes += len(encoded)
 		transferred = true

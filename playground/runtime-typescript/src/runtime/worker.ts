@@ -250,11 +250,17 @@ export function runRuntimeWorker(
     try {
       if (data.kind === "create") {
         if (vm) throw new Error("worker already owns an instance");
-        const { providerModule, rpcUrl, rpcOptions, ...configuration } = data.options;
+        const { providerModule, rpcUrl, rpcOptions, rpcObserve, ...configuration } = data.options;
         if (providerModule)
           provider = (await import(/* @vite-ignore */ providerModule)) as WorkerProvider;
         if (rpcUrl)
-          rpc = await RuntimeRPCBridge.connect(rpcUrl, rpcOptions ?? {}, schedule, failWorker);
+          rpc = await RuntimeRPCBridge.connect(
+            rpcUrl,
+            rpcOptions ?? {},
+            schedule,
+            failWorker,
+            rpcObserve ? (event) => send({ kind: "rpcObserved", event }) : undefined,
+          );
         vm = await VirtualMachine.create(data.image, configuration);
         send({
           kind: "limits",

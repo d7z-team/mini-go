@@ -37,7 +37,6 @@ service Greeter { Hello(request Request = 1) returns (response Response = 1); }
 	}
 	for _, expected := range []string{
 		"type Request struct", "type GreeterClient struct", "type GreeterHandler interface", "func ServeGreeter", "func NewGreeterClient", catalog.ContractID,
-		`Type: "[]example.greeter.v1.Header"`,
 	} {
 		if !strings.Contains(string(generated), expected) {
 			t.Fatalf("generated source misses %q:\n%s", expected, generated)
@@ -90,7 +89,7 @@ func Timeout() string {
 	if err != nil || !prepared.Checked.OK() || prepared.Image == nil {
 		t.Fatalf("prepare generated source: err=%v diagnostics=%#v", err, prepared.Checked.Diagnostics)
 	}
-	method := rpc.Method{ID: "example.greeter.v1::Greeter.Hello", Service: "example.greeter.v1::Greeter", Name: "Hello", ContractHash: catalog.ContractID}
+	method := rpc.Method{ID: "example.greeter.v1::Greeter.Hello", Service: "example.greeter.v1::Greeter", Name: "Hello", ContractHash: catalog.ContractID, Final: true}
 	provider, err := rpc.NewProvider(rpc.MethodBinding{Method: method, Invoke: func(ctx context.Context, arguments []rpc.Value) ([]rpc.Value, error) {
 		if len(arguments) != 1 || arguments[0].Type != "example.greeter.v1.Request" {
 			t.Fatalf("arguments = %#v", arguments)
@@ -141,7 +140,7 @@ func Timeout() string {
 	}
 }
 
-func TestGenerateResourceFloatingPointImportsMath(t *testing.T) {
+func TestGenerateResourceFloatingPointCodecCompiles(t *testing.T) {
 	file, diagnostics := mrpc.Parse(mrpc.Source{Path: "stream.mrpc", Text: `syntax = "mrpc/v2";
 namespace example.stream.v1;
 option mgo_package = "example/stream";
@@ -157,9 +156,6 @@ resource Stream { Scale(value float64 = 1) returns (result complex128 = 1); }
 	generated, err := mgo.Generate(catalog, mgo.Options{Package: "stream"})
 	if err != nil {
 		t.Fatal(err)
-	}
-	if !strings.Contains(string(generated), `"math"`) {
-		t.Fatalf("generated resource codec misses math import:\n%s", generated)
 	}
 	application, err := workspace.NewMemorySourceSet([]workspace.SourcePackage{{
 		ModulePath: "example/stream", Files: []source.File{{Path: "stream_mrpc_gen.mgo", Text: string(generated)}},

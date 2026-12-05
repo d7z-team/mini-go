@@ -1,6 +1,7 @@
 //! Owned FFI and Endpoint envelopes. Decoding consumes one complete bounded message.
 use super::wire::{Decoder, Encoder};
 use super::*;
+use std::sync::Arc;
 
 #[derive(Clone, Debug, Default)]
 pub struct Frame {
@@ -26,10 +27,14 @@ pub struct Frame {
     pub lease_ttl: i64,
     pub admission_timeout: i64,
     pub max_call_duration: i64,
+    pub metadata: std::collections::BTreeMap<String, String>,
+    pub trailers: std::collections::BTreeMap<String, String>,
+    #[doc(hidden)]
+    pub receipt: Option<Arc<super::endpoint::ReceiveCredit>>,
 }
 #[derive(Clone, Debug)]
 pub struct WireCall {
-    pub method: Method,
+    pub slot: u64,
     pub receiver: Option<ResourceRef>,
     pub arguments: Vec<u8>,
 }
@@ -47,6 +52,8 @@ pub const RENEW_ACK: u64 = 11;
 pub const ACCEPTED: u64 = 12;
 pub const OFFER: u64 = 13;
 pub const DONE: u64 = 14;
+pub const DRAIN: u64 = 15;
+pub const CREDIT: u64 = 16;
 pub const LEASE_BINDING: u8 = 1;
 pub const LEASE_OPERATION: u8 = 2;
 
@@ -83,7 +90,7 @@ impl Limits {
     }
     pub fn validate_endpoint(&self) -> Result<()> {
         if self.max_frame_bytes < 256
-            || self.max_in_flight_bytes < self.max_message_bytes
+            || self.max_in_flight_bytes / 2 < self.max_message_bytes
             || self.wire_values().contains(&0)
         {
             return Err(Status::new(
@@ -104,7 +111,10 @@ impl Limits {
 
 impl Frame {
     pub fn validate(&self) -> Result<()> {
+        validate_metadata(&self.metadata)?;
+        validate_metadata(&self.trailers)?;
         let valid = if self.origin.is_empty()
+            || self.origin.len() > 64
             || self.lease_ttl < 0
             || self.admission_timeout < 0
             || self.max_call_duration < 0
@@ -124,6 +134,10 @@ impl Frame {
                 && self.max_call_duration >= 0
         } else if self.kind == READY {
             !self.reply && self.id == 0 && self.target_id == 0
+        } else if self.kind == CREDIT {
+            !self.reply && self.id == 0 && self.target_id == 0 && self.binding != 0
+        } else if self.kind == DRAIN {
+            !self.reply && self.id == 0
         } else if !(BIND..=DONE).contains(&self.kind) {
             false
         } else if self.reply {
@@ -160,47 +174,72 @@ impl Frame {
     }
     pub fn encode(&self, limit: usize) -> Result<Vec<u8>> {
         self.validate()?;
-        let mut e = Encoder(b"MGRP\x01".to_vec());
+        let mut e = Encoder(b"MGRP\x02".to_vec());
         e.uint(self.kind);
-        e.string(&self.protocol);
-        e.bool(self.limits.is_some());
-        if let Some(limits) = &self.limits {
-            for value in limits.wire_values() {
-                e.uint(value as u64);
-            }
-        }
-        e.int(self.lease_ttl);
-        e.int(self.admission_timeout);
-        e.int(self.max_call_duration);
         e.string(&self.origin);
         e.uint(self.id);
         e.uint(self.target_id);
         e.uint(self.binding);
         e.bool(self.reply);
-        e.uint(self.epoch);
-        e.bool(self.contract.is_some());
-        if let Some(contract) = &self.contract {
-            e.string(&contract.protocol);
-            e.uint(contract.methods.len() as u64);
-            for method in &contract.methods {
-                e.method(method);
+        if self.reply {
+            e.string(&self.code);
+            e.string(&self.message);
+            e.uint(self.epoch);
+            e.int(self.lease_ttl);
+            e.raw(&self.values);
+            e.labels(&self.metadata);
+            e.labels(&self.trailers);
+        } else {
+            match self.kind {
+                HELLO => {
+                    e.string(&self.protocol);
+                    e.bool(self.limits.is_some());
+                    if let Some(limits) = &self.limits {
+                        for value in limits.wire_values() {
+                            e.uint(value as u64);
+                        }
+                    }
+                    e.int(self.lease_ttl);
+                    e.int(self.admission_timeout);
+                    e.int(self.max_call_duration);
+                }
+                BIND => {
+                    e.bool(self.contract.is_some());
+                    if let Some(contract) = &self.contract {
+                        e.string(&contract.protocol);
+                        e.uint(contract.methods.len() as u64);
+                        for method in &contract.methods {
+                            e.method(method);
+                        }
+                        e.uint(contract.value_types.len() as u64);
+                        for typ in &contract.value_types {
+                            e.string(typ);
+                        }
+                    }
+                    e.string(&self.options.affinity_key);
+                    e.labels(&self.options.labels);
+                    e.int(self.hops);
+                }
+                CALL => {
+                    e.bool(self.call.is_some());
+                    if let Some(call) = &self.call {
+                        e.uint(call.slot);
+                        e.resource(call.receiver.as_ref());
+                        e.raw(&call.arguments);
+                    }
+                }
+                DECISION => e.bool(self.accept),
+                DROP => e.resource(self.reference.as_ref()),
+                RENEW => e.raw(&self.values),
+                _ => {}
+            }
+            if !matches!(self.kind, HELLO | READY | CANCEL | DRAIN | CREDIT) {
+                e.int(self.timeout);
+            }
+            if self.kind == CALL {
+                e.labels(&self.metadata);
             }
         }
-        e.string(&self.options.affinity_key);
-        e.labels(&self.options.labels);
-        e.int(self.hops);
-        e.bool(self.call.is_some());
-        if let Some(call) = &self.call {
-            e.method(&call.method);
-            e.resource(call.receiver.as_ref());
-            e.raw(&call.arguments);
-        }
-        e.resource(self.reference.as_ref());
-        e.raw(&self.values);
-        e.bool(self.accept);
-        e.string(&self.code);
-        e.string(&self.message);
-        e.int(self.timeout);
         if e.0.len() > limit {
             return Err(Status::exhausted("RPC frame message limit exceeded"));
         }
@@ -208,103 +247,113 @@ impl Frame {
     }
     pub fn decode(payload: &[u8], limits: &Limits) -> Result<Self> {
         let mut d = Decoder::new(payload, limits.max_message_bytes)?;
-        if d.fixed(5)? != b"MGRP\x01" {
+        if d.fixed(5)? != b"MGRP\x02" {
             return Err(Status::protocol("invalid RPC frame header"));
         }
-        let kind = d.uint()?;
-        let protocol = d.string()?;
-        let peer_limits = if d.bool()? {
-            let mut values = [0; 11];
-            for value in &mut values {
-                *value = usize::try_from(d.uint()?)
-                    .map_err(|_| Status::protocol("RPC limit overflow"))?;
+        let mut frame = Self {
+            kind: d.uint()?,
+            origin: d.string()?,
+            id: d.uint()?,
+            target_id: d.uint()?,
+            binding: d.uint()?,
+            reply: d.bool()?,
+            ..Self::default()
+        };
+        if frame.reply {
+            frame.code = d.string()?;
+            frame.message = d.string()?;
+            frame.epoch = d.uint()?;
+            frame.lease_ttl = d.int()?;
+            frame.values = d.raw()?.to_vec();
+            frame.metadata = d.labels(64)?;
+            frame.trailers = d.labels(64)?;
+        } else {
+            match frame.kind {
+                HELLO => {
+                    frame.protocol = d.string()?;
+                    if d.bool()? {
+                        let mut values = [0; 11];
+                        for value in &mut values {
+                            *value = usize::try_from(d.uint()?)
+                                .map_err(|_| Status::protocol("RPC limit overflow"))?;
+                        }
+                        frame.limits = Some(Limits::from_wire(values));
+                    }
+                    frame.lease_ttl = d.int()?;
+                    frame.admission_timeout = d.int()?;
+                    frame.max_call_duration = d.int()?;
+                }
+                BIND => {
+                    if d.bool()? {
+                        let protocol = d.string()?;
+                        let count = d.count(limits.max_methods)?;
+                        let mut methods = Vec::with_capacity(count);
+                        for _ in 0..count {
+                            methods.push(d.method()?);
+                        }
+                        let count = d.count(limits.max_methods)?;
+                        let mut value_types = Vec::with_capacity(count);
+                        for _ in 0..count {
+                            value_types.push(d.string()?);
+                        }
+                        frame.contract = Some(Contract {
+                            protocol,
+                            methods,
+                            value_types,
+                        });
+                    }
+                    frame.options = BindOptions {
+                        affinity_key: d.string()?,
+                        labels: d.labels(limits.max_methods)?,
+                    };
+                    frame.hops = d.int()?;
+                }
+                CALL => {
+                    if d.bool()? {
+                        frame.call = Some(WireCall {
+                            slot: d.uint()?,
+                            receiver: d.resource()?,
+                            arguments: d.raw()?.to_vec(),
+                        });
+                    }
+                }
+                DECISION => frame.accept = d.bool()?,
+                DROP => frame.reference = d.resource()?,
+                RENEW => frame.values = d.raw()?.to_vec(),
+                READY | CANCEL | CLOSE | DRAIN | CREDIT => {}
+                _ => return Err(Status::protocol("invalid RPC frame kind")),
             }
-            Some(Limits::from_wire(values))
-        } else {
-            None
-        };
-        let lease_ttl = d.int()?;
-        let admission_timeout = d.int()?;
-        let max_call_duration = d.int()?;
-        let origin = d.string()?;
-        let id = d.uint()?;
-        let target_id = d.uint()?;
-        let binding = d.uint()?;
-        let reply = d.bool()?;
-        let epoch = d.uint()?;
-        let contract = if d.bool()? {
-            let protocol = d.string()?;
-            let count = d.count(limits.max_methods)?;
-            let mut methods = Vec::new();
-            for _ in 0..count {
-                methods.push(d.method()?);
+            if !matches!(frame.kind, HELLO | READY | CANCEL | DRAIN | CREDIT) {
+                frame.timeout = d.int()?;
             }
-            Some(Contract { protocol, methods })
-        } else {
-            None
-        };
-        let options = BindOptions {
-            affinity_key: d.string()?,
-            labels: d.labels(limits.max_methods)?,
-        };
-        let hops = d.int()?;
-        let call = if d.bool()? {
-            Some(WireCall {
-                method: d.method()?,
-                receiver: d.resource()?,
-                arguments: d.raw()?.to_vec(),
-            })
-        } else {
-            None
-        };
-        let frame = Self {
-            kind,
-            protocol,
-            limits: peer_limits,
-            origin,
-            id,
-            target_id,
-            binding,
-            reply,
-            epoch,
-            contract,
-            options,
-            hops,
-            call,
-            reference: d.resource()?,
-            values: d.raw()?.to_vec(),
-            accept: d.bool()?,
-            code: d.string()?,
-            message: d.string()?,
-            timeout: d.int()?,
-            lease_ttl,
-            admission_timeout,
-            max_call_duration,
-        };
+            if frame.kind == CALL {
+                frame.metadata = d.labels(64)?;
+            }
+        }
         d.done()?;
         frame.validate()?;
         Ok(frame)
     }
 }
 
-/// Reassembles one data message at a time. A control message uses ID zero and
-/// is always a complete single fragment, so it can pass between data chunks.
+/// Bounded interleaved messages. ID zero carries one complete control frame.
 #[derive(Default)]
 pub struct Assembly {
     previous: u64,
-    current: u64,
-    total: usize,
-    data: Vec<u8>,
+    messages: std::collections::BTreeMap<u64, (usize, Vec<u8>)>,
+    bytes: usize,
+    pub(crate) started: Option<(u64, u64, bool)>,
     control: bool,
 }
 impl Assembly {
     pub fn has_pending_data(&self) -> bool {
-        self.current != 0
+        !self.messages.is_empty()
     }
     pub fn last_was_control(&self) -> bool {
         self.control
     }
     pub fn push(&mut self, payload: &[u8], limits: &Limits) -> Result<Option<Vec<u8>>> {
+        self.started = None;
         let mut d = Decoder::new(payload, limits.max_frame_bytes)?;
         if d.fixed(5)? != b"MGRF\x01" {
             return Err(Status::protocol("invalid RPC fragment header"));
@@ -330,28 +379,45 @@ impl Assembly {
             self.control = true;
             return Ok(Some(bytes.to_vec()));
         }
-        if self.current == 0 {
+        if !self.messages.contains_key(&id) {
             if offset != 0 || self.previous.checked_add(1) != Some(id) {
                 return Err(Status::protocol(
                     "RPC fragment sequence is not strictly increasing",
                 ));
             }
-            self.current = id;
-            self.total = total;
+            if self.bytes + total > limits.max_in_flight_bytes
+                || self.messages.len() >= limits.max_pending_calls
+            {
+                return Err(Status::exhausted("RPC assembly limit exceeded"));
+            }
+            self.previous = id;
+            self.bytes += total;
+            self.messages.insert(id, (total, Vec::with_capacity(total)));
+            // Raw fragment fixtures need not contain an Endpoint frame.
+            if bytes.starts_with(b"MGRP\x02") {
+                let mut header = Decoder::new(bytes, limits.max_message_bytes)?;
+                header.fixed(5)?;
+                let kind = header.uint()?;
+                header.string()?;
+                let request = header.uint()?;
+                header.uint()?;
+                header.uint()?;
+                self.started = Some((kind, request, header.bool()?));
+            }
         }
-        if self.current != id || self.total != total || self.data.len() != offset as usize {
+        let (expected, data) = self.messages.get_mut(&id).unwrap();
+        if *expected != total || data.len() != offset as usize {
             return Err(Status::protocol("RPC fragment is not contiguous"));
         }
         self.control = false;
-        self.data.extend_from_slice(bytes);
-        if self.data.len() != self.total {
+        data.extend_from_slice(bytes);
+        if data.len() != total {
             return Ok(None);
         }
-        self.previous = id;
-        self.current = 0;
-        self.total = 0;
+        let (_, data) = self.messages.remove(&id).unwrap();
+        self.bytes -= total;
         self.control = false;
-        Ok(Some(std::mem::take(&mut self.data)))
+        Ok(Some(data))
     }
 }
 
@@ -450,6 +516,7 @@ impl Default for FfiRequest {
             contract: Contract {
                 protocol: String::new(),
                 methods: Vec::new(),
+                value_types: Vec::new(),
             },
             options: BindOptions::default(),
             method: Method::default(),
@@ -476,12 +543,21 @@ impl FfiRequest {
         for _ in 0..count {
             methods.push(d.method()?);
         }
+        let count = d.count(limits.max_methods)?;
+        let mut value_types = Vec::with_capacity(count);
+        for _ in 0..count {
+            value_types.push(d.string()?);
+        }
         let request = Self {
             version,
             operation,
             target,
             lease,
-            contract: Contract { protocol, methods },
+            contract: Contract {
+                protocol,
+                methods,
+                value_types,
+            },
             options: BindOptions {
                 affinity_key: d.string()?,
                 labels: d.labels(limits.max_methods)?,
@@ -508,6 +584,10 @@ impl FfiRequest {
         e.uint(self.contract.methods.len() as u64);
         for method in &self.contract.methods {
             e.method(method);
+        }
+        e.uint(self.contract.value_types.len() as u64);
+        for typ in &self.contract.value_types {
+            e.string(typ);
         }
         e.string(&self.options.affinity_key);
         e.labels(&self.options.labels);

@@ -2,16 +2,17 @@ package rpc
 
 import (
 	"bytes"
+	"encoding/binary"
 	"math"
 	"reflect"
 	"testing"
 )
 
 func TestMethodAndResourceWireEncoding(t *testing.T) {
-	method := Method{ID: "i", Service: "s", Name: "n", ContractHash: "c", ResourceTypeHash: "r"}
+	method := Method{ID: "i", Service: "s", Name: "n", ContractHash: "c", ResourceTypeHash: "r", Final: true}
 	var encodedMethod wireEncoder
 	encodeWireMethod(&encodedMethod, method)
-	wantMethod := []byte{1, 'i', 1, 's', 1, 'n', 1, 'c', 1, 'r'}
+	wantMethod := []byte{1, 'i', 1, 's', 1, 'n', 1, 'c', 1, 'r', 1}
 	if !bytes.Equal(encodedMethod.data, wantMethod) {
 		t.Fatalf("method encoding = %x, want %x", encodedMethod.data, wantMethod)
 	}
@@ -192,4 +193,29 @@ func TestDecoderRejectsMalformedValues(t *testing.T) {
 	if _, err := newWireDecoder([]byte{1, 0xff}, 1<<20).String(); err == nil {
 		t.Fatal("invalid UTF-8 was accepted")
 	}
+}
+
+func FuzzWireUint(f *testing.F) {
+	for _, value := range []uint64{0, 127, 128, 16383, 16384, math.MaxUint64} {
+		encoded := binary.AppendUvarint(nil, value)
+		f.Add(encoded)
+		f.Add(encoded[:len(encoded)-1])
+		overlong := append([]byte(nil), encoded...)
+		overlong[len(overlong)-1] |= 0x80
+		f.Add(append(overlong, 0))
+	}
+	f.Add(bytes.Repeat([]byte{0xff}, 10))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		want, size := binary.Uvarint(data)
+		valid := size > 0 && bytes.Equal(data[:size], binary.AppendUvarint(nil, want))
+		decoder := newWireDecoder(data, len(data))
+		got, err := decoder.Uint()
+		if valid {
+			if err != nil || got != want || decoder.Remaining() != len(data)-size {
+				t.Fatalf("Uint(%x) = %d / %v, want %d with %d bytes remaining", data, got, err, want, len(data)-size)
+			}
+		} else if err == nil || decoder.Remaining() != len(data) {
+			t.Fatalf("invalid Uint(%x) = %d / %v advanced input", data, got, err)
+		}
+	})
 }

@@ -73,7 +73,7 @@ export const ScalarsCodec: RPCCodec<Scalars> = messageCodec<Scalars>("conformanc
   { id: 16, name: "next", codec: optionalCodec("optional[conformance.types.v1.Scalars]", lazyCodec(() => ScalarsCodec)) as RPCCodec<unknown> },
 ]);
 
-const counterAddMethod: RPCMethod = { id: "conformance.types.v1::Counter.Add", service: "conformance.types.v1::Counter", name: "Add", contractHash: "248320ddb22a94bbc9c5fb1bdb3bdc2c51b79d7c328fccaf2ee66fdef8ae6174", resourceTypeHash: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d" };
+const counterAddMethod: RPCMethod = { id: "conformance.types.v1::Counter.Add", service: "conformance.types.v1::Counter", name: "Add", contractHash: "248320ddb22a94bbc9c5fb1bdb3bdc2c51b79d7c328fccaf2ee66fdef8ae6174", resourceTypeHash: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", final: true };
 export interface CounterHandler {
   add(context: RPCServerContext, delta: bigint): bigint | Promise<bigint>;
   close(): void | Promise<void>;
@@ -81,16 +81,16 @@ export interface CounterHandler {
 
 export const CounterResourceDescriptor: RPCResourceDescriptor<CounterHandler> = {
   typeHash: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d",
-  async invoke(handler, context, method, arguments_) {
+  async invokeEncoded(handler, context, method, arguments_) {
     switch (method) {
     case "Add": {
-      if (arguments_.length !== 1)
-        throw new RPCStatus("invalid_argument", "invalid MRPC argument count");
-      const argument0 = rpcCodecs.int64.decode(arguments_[0]!);
+      const d=arguments_.decoder(1);
+      const argument0 = rpcCodecs.int64.read(d);
+      d.done();
       const result = await handler.add(context, argument0);
-      return [
-        rpcCodecs.int64.encode(result),
-      ];
+      const w=arguments_.encoder(1);
+rpcCodecs.int64.write(w,result);
+      return w.finish();
     }
     default:
       throw new RPCStatus("unimplemented", `unknown MRPC resource method ${method}`);
@@ -111,15 +111,14 @@ export class CounterClient {
     return this.resource.value();
   }
   add(delta: bigint, options: RPCCallOptions = {}): Promise<bigint> {
-    return this.resource.invoke(
+    const w=this.resource.schema.encoder(1);
+rpcCodecs.int64.write(w,delta);
+    return this.resource.invokeEncoded(
       counterAddMethod,
-      [
-        rpcCodecs.int64.encode(delta),
-      ],
+      w.finish(),
       (values) => {
-        if (values.length !== 1)
-          throw new RPCStatus("protocol", "invalid MRPC result count");
-        return rpcCodecs.int64.decode(values[0]!);
+        const d=values.decoder(1);
+        const result=rpcCodecs.int64.read(d);d.done();return result;
       },
       options,
     );

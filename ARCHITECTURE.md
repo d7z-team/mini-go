@@ -175,6 +175,14 @@ Go 接口调用点缓存属于实例的代码 revision，每个调用点保留�
 标准库在源码中选择字节查找与 SHA-224/256 的分块路径。调用计算指令前，查找代码确保跨度至多 4096 字节，
 哈希代码确保每块恰好 64 字节。[手写 VM 汇编](USAGE.md#手写-vm-汇编)
 
-RPC 按契约身份绑定客户端与 provider。resource 属于创建它的 binding，Endpoint 管理连接与传输，Router
-管理服务选择，Publication 与 Gateway 管理发布。MRPC 仓库只在整批契约校验成功后发布新快照。公开用法见
-[RPC 指南](RPC.md)。
+RPC 按契约身份绑定客户端与 provider，resource 属于创建它的 binding。
+生成 codec 直接消费绑定 schema；FFI 与网络边界验证不可变载荷，动态 handler 才构造动态值树。
+调用观测由各自 owner 记录编码、队列、写出、等待、解码、handler 与结果决策，响应等待包含对端执行。
+
+Endpoint 管理连接、传输、发送队列、接收窗口和待决结果的字节计费；组装完成后将接收额度交给调用或回复消费者，
+消费后归还 credit。Gateway 通过共享 Budget 约束所有连接的网络存储与 handler 准入。
+Bind 准备方法序号和类型表；纯数据 Final 结果在服务端完成决策，resource Provisional 结果等待消费方确认。
+drain 保留已接纳调用、决策、释放和续租，连接终止后的等待 API 负责确认 owner 清理。
+
+Router 管理服务选择，在转发时映射资源身份并保留数据字节。Publication 与 Gateway 管理发布。
+MRPC 仓库只在整批契约校验成功后发布新快照。公开用法见 [RPC 指南](RPC.md)。

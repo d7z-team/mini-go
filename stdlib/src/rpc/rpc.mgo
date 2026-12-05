@@ -10,10 +10,10 @@ import (
 
 const ffiRoute = "minigo.mrpc/v2"
 
-const ffiVersion = "minigo.mrpc.ffi/v4"
+const ffiVersion = "minigo.mrpc.ffi/v6"
 
 // ContractProtocol identifies generated MRPC method contracts.
-const ContractProtocol = "minigo.rpc.contract.v2"
+const ContractProtocol = "minigo.rpc.contract.v3"
 
 // Method is the stable identity of one generated MRPC method.
 type Method struct {
@@ -27,6 +27,8 @@ type Method struct {
 	ContractHash string
 	// ResourceTypeHash is non-empty for resource methods.
 	ResourceTypeHash string
+	// Final consumes data-only provider decisions before delivering the result.
+	Final bool
 }
 
 // Contract is the complete immutable method set bound by a Client.
@@ -35,6 +37,8 @@ type Contract struct {
 	Protocol string
 	// Methods is the exact immutable method closure.
 	Methods []Method
+	// ValueTypes is the canonical vocabulary used by the bound Endpoint codec.
+	ValueTypes []string
 }
 
 // BindOptions contains runtime route-selection input and is not part of the
@@ -202,6 +206,7 @@ type ffiResponse struct {
 // Client owns one lazily established exact route binding.
 type Client struct {
 	contract Contract
+	schema *Schema
 	options BindOptions
 	timeoutNanoseconds int64
 	mu sync.Mutex
@@ -213,7 +218,12 @@ type Client struct {
 // NewClient creates a lazy MRPC client. It performs no host call until the
 // first method invocation.
 func NewClient(contract Contract, options ClientOptions) *Client {
-	return &Client{contract: contract, options: options.Bind, timeoutNanoseconds: options.TimeoutNanoseconds}
+	return &Client{contract: contract, schema: NewSchema(contract.ValueTypes), options: options.Bind, timeoutNanoseconds: options.TimeoutNanoseconds}
+}
+
+// Schema returns the immutable codec of this binding.
+func (c *Client) Schema() *Schema {
+	return c.schema
 }
 
 // Bind establishes the exact route without invoking a business method.
@@ -365,6 +375,8 @@ type Event struct {
 	Receiver *Resource
 	// Arguments contains canonical call arguments.
 	Arguments []Value
+	// Encoded retains typed call bytes for generated handlers.
+	Encoded *EncodedValues
 }
 
 // Context reports cancellation of one accepted provider call.
@@ -419,7 +431,11 @@ func (c *Context) cancel(err error) {
 // ResourceHandler dispatches methods for one generated resource implementation.
 type ResourceHandler func(*Context, Method, []Value) ([]Value, error)
 
+// EncodedResourceHandler serves resource calls without dynamic value trees.
+type EncodedResourceHandler func(*Context, Method, *EncodedValues) (*EncodedValues, error)
+
 type serverResource struct {
+	encoded EncodedResourceHandler
 	value any
 	typeHash string
 	handler ResourceHandler
@@ -427,6 +443,7 @@ type serverResource struct {
 
 // Server owns one pull-based guest provider lease.
 type Server struct {
+	schema *Schema
 	mu sync.Mutex
 	lease uint64
 	closed bool
@@ -441,11 +458,25 @@ func NewServer(options ServerOptions, contract Contract) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Server{lease: response.Lease, resources: make(map[uint64]serverResource), requests: make(map[uint64]*Context)}, nil
+	return &Server{schema: NewSchema(contract.ValueTypes), lease: response.Lease, resources: make(map[uint64]serverResource), requests: make(map[uint64]*Context)}, nil
+}
+
+// Schema returns the immutable provider vocabulary.
+func (s *Server) Schema() *Schema {
+	return s.schema
 }
 
 // Accept waits for the next provider event.
 func (s *Server) Accept() (Event, error) {
+	event, err := s.AcceptEncoded()
+	if err == nil && event.Encoded != nil {
+		event.Arguments, err = event.Encoded.Values()
+	}
+	return event, err
+}
+
+// AcceptEncoded waits for a provider event and retains its schema bytes.
+func (s *Server) AcceptEncoded() (Event, error) {
 	if s == nil {
 		return Event{}, errors.New("nil MRPC server")
 	}
@@ -460,14 +491,14 @@ func (s *Server) Accept() (Event, error) {
 	if err != nil {
 		return Event{}, err
 	}
-	arguments := []Value(nil)
+	var arguments *EncodedValues
 	if response.Operation == "call" {
-		arguments, err = decodeValues(response.Payload)
+		arguments, err = s.schema.parseOwned(response.Payload)
 		if err != nil {
 			return Event{}, err
 		}
 	}
-	return Event{Kind: response.Operation, RequestID: response.RequestID, Method: response.Method, Receiver: response.Receiver, Arguments: arguments}, nil
+	return Event{Kind: response.Operation, RequestID: response.RequestID, Method: response.Method, Receiver: response.Receiver, Encoded: arguments}, nil
 }
 
 // Begin creates the cancellation context for one accepted call.
@@ -503,6 +534,21 @@ func (s *Server) Cancel(requestID uint64) {
 
 // Respond completes one accepted call.
 func (s *Server) Respond(requestID uint64, values []Value, callErr error) (resultErr error) {
+	var encoded *EncodedValues
+	if callErr == nil {
+		data, err := s.schema.Encode(values)
+		if err == nil {
+			encoded, err = s.schema.parseOwned(data)
+		}
+		if err != nil {
+			callErr = err
+		}
+	}
+	return s.RespondEncoded(requestID, encoded, callErr)
+}
+
+// RespondEncoded completes a call with typed bytes and the same export cleanup.
+func (s *Server) RespondEncoded(requestID uint64, values *EncodedValues, callErr error) (resultErr error) {
 	if s == nil {
 		return errors.New("nil MRPC server")
 	}
@@ -517,11 +563,9 @@ func (s *Server) Respond(requestID uint64, values []Value, callErr error) (resul
 	defer func() {
 		context.cancel(NewError("canceled", "MRPC request completed"))
 		keep := map[uint64]bool{}
-		if resultErr == nil && callErr == nil {
-			for _, value := range values {
-				if value.Resource != nil {
-					keep[value.Resource.ObjectID] = true
-				}
+		if resultErr == nil && callErr == nil && values != nil {
+			for _, resource := range values.resources {
+				keep[resource.ObjectID] = true
 			}
 		}
 		context.mu.Lock()
@@ -560,11 +604,10 @@ func (s *Server) Respond(requestID uint64, values []Value, callErr error) (resul
 			code, message = "internal", callErr.Error()
 		}
 	} else {
-		var err error
-		payload, err = encodeValues(values)
-		if err != nil {
-			return err
+		if values == nil || values.schema != s.schema {
+			return errors.New("RPC response schema mismatch")
 		}
+		payload = values.data
 	}
 	_, err := callFFI(ffiRequest{Operation: "respond", Lease: lease, RequestID: requestID, Payload: payload, Code: code, Message: message}, 0)
 	return err
@@ -573,7 +616,16 @@ func (s *Server) Respond(requestID uint64, values []Value, callErr error) (resul
 // Export retains a generated resource implementation until its remote handle
 // is released or the Server closes.
 func (s *Server) Export(context *Context, value any, typeHash string, handler ResourceHandler) (*Resource, error) {
-	if s == nil || handler == nil || typeHash == "" {
+	return s.exportResource(context, value, typeHash, handler, nil)
+}
+
+// ExportEncoded retains a typed resource implementation until release.
+func (s *Server) ExportEncoded(context *Context, value any, typeHash string, handler EncodedResourceHandler) (*Resource, error) {
+	return s.exportResource(context, value, typeHash, nil, handler)
+}
+
+func (s *Server) exportResource(context *Context, value any, typeHash string, handler ResourceHandler, encoded EncodedResourceHandler) (*Resource, error) {
+	if s == nil || (handler == nil && encoded == nil) || typeHash == "" {
 		return nil, errors.New("invalid MRPC resource export")
 	}
 	if context == nil {
@@ -591,7 +643,7 @@ func (s *Server) Export(context *Context, value any, typeHash string, handler Re
 	}
 	s.nextResource++
 	objectID := s.nextResource
-	s.resources[objectID] = serverResource{value: value, typeHash: typeHash, handler: handler}
+	s.resources[objectID] = serverResource{value: value, typeHash: typeHash, handler: handler, encoded: encoded}
 	context.exports = append(context.exports, objectID)
 	return &Resource{Epoch: 1, ObjectID: objectID, TypeHash: typeHash}, nil
 }
@@ -631,11 +683,37 @@ func (s *Server) DispatchResource(context *Context, event Event) bool {
 		}
 		return true
 	}
-	if !ok || entry.handler == nil {
+	if !ok || (entry.handler == nil && entry.encoded == nil) {
 		_ = s.Respond(event.RequestID, nil, NewError("not_found", "MRPC resource is closed"))
 		return true
 	}
 	go func() {
+		if entry.encoded != nil {
+			arguments := event.Encoded
+			if arguments == nil {
+				data, err := s.schema.Encode(event.Arguments)
+				if err != nil {
+					_ = s.RespondEncoded(event.RequestID, nil, err)
+					return
+				}
+				arguments, err = s.schema.parseOwned(data)
+				if err != nil {
+					_ = s.RespondEncoded(event.RequestID, nil, err)
+					return
+				}
+			}
+			values, err := entry.encoded(context, event.Method, arguments)
+			_ = s.RespondEncoded(event.RequestID, values, err)
+			return
+		}
+		if event.Arguments == nil && event.Encoded != nil {
+			var err error
+			event.Arguments, err = event.Encoded.Values()
+			if err != nil {
+				_ = s.Respond(event.RequestID, nil, err)
+				return
+			}
+		}
 		values, err := entry.handler(context, event.Method, event.Arguments)
 		_ = s.Respond(event.RequestID, values, err)
 	}()

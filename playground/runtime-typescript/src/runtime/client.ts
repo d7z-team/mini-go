@@ -104,7 +104,7 @@ export class RuntimeClient {
     options: Options,
     factory: RuntimeWorkerFactory,
   ): Promise<RuntimeClient> {
-    const { signal, provider, workerUrl: _, providerModule, ...rest } = options;
+    const { signal, provider, workerUrl: _, providerModule, rpcObserver, ...rest } = options;
     if (signal?.aborted) throw toError(signal.reason ?? "initialization canceled");
     for (const [group, values] of Object.entries({ limits: options.limits, load: options.load })) {
       for (const [name, value] of Object.entries(values ?? {})) {
@@ -145,9 +145,10 @@ export class RuntimeClient {
     if (options.load?.maxImageBytes !== undefined && image.byteLength > options.load.maxImageBytes)
       throw new Error("image exceeds load limit");
     const configuration: RuntimeConfiguration = { ...rest };
+    if (rpcObserver) configuration.rpcObserve = true;
     if (providerModule !== undefined) configuration.providerModule = providerModule.toString();
     validateTransferInput(configuration);
-    const vm = new RuntimeClient(factory(options), provider);
+    const vm = new RuntimeClient(factory(options), provider, rpcObserver);
     const abort = () => {
       vm.ready.reject(toError(signal?.reason ?? "initialization canceled"));
       void vm.close();
@@ -170,6 +171,7 @@ export class RuntimeClient {
   private constructor(
     private readonly worker: RuntimeWorkerConnection,
     private readonly provider: Options["provider"],
+    private readonly rpcObserver: Options["rpcObserver"],
   ) {
     worker.listen(
       (message) => this.handleWorkerMessage(message),
@@ -179,6 +181,9 @@ export class RuntimeClient {
 
   private handleWorkerMessage(message: RuntimeResponse): void {
     switch (message.kind) {
+      case "rpcObserved":
+        this.rpcObserver?.(message.event);
+        break;
       case "limits":
         this.maxInputBytes = message.maxInputBytes;
         this.maxHostResultBytes = message.maxHostResultBytes;

@@ -2168,7 +2168,7 @@ export class VirtualMachine {
       return true;
     }
     delete task.chargedInstructionSteps;
-    frame.pc++;
+    const instructionPC = frame.pc++;
     if (frame.profileKey) {
       const name = instruction.name;
       this.opcodeProfile.set(name, (this.opcodeProfile.get(name) ?? 0n) + 1n);
@@ -2182,7 +2182,10 @@ export class VirtualMachine {
       if (task.state === "runnable" && task.frames[task.frames.length - 1] === frame)
         delete frame.rootPC;
     }
-    for (const slot of instruction.operands.release) this.clearFrameSlot(frame, slot);
+    // A suspended instruction may rewind its PC to retry after wakeup. Its
+    // inputs remain live until that instruction actually completes.
+    if (task.state !== "blocked" || frame.pc !== instructionPC)
+      for (const slot of instruction.operands.release) this.clearFrameSlot(frame, slot);
     return true;
   }
 

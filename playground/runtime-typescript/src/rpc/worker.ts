@@ -1,4 +1,4 @@
-import { RPCEndpoint } from "./endpoint";
+import { RPCEndpoint, Schema } from "./endpoint";
 import {
   attachRPCSocket,
   connectRPCSocket,
@@ -9,9 +9,16 @@ import type { RPCFailure, RPCRequest, RPCWorkerPort } from "./protocol";
 
 function failure(reason: unknown): RPCFailure {
   if (reason && typeof reason === "object") {
-    const value = reason as { code?: unknown; message?: unknown };
+    const value = reason as {
+      code?: unknown;
+      message?: unknown;
+      metadata?: Readonly<Record<string, string>>;
+      trailers?: Readonly<Record<string, string>>;
+    };
     const result: RPCFailure = { message: String(value.message ?? reason) };
     if (typeof value.code === "string") result.code = value.code;
+    if (value.metadata) result.metadata = value.metadata;
+    if (value.trailers) result.trailers = value.trailers;
     return result;
   }
   return { message: String(reason) };
@@ -28,7 +35,7 @@ export function runRPCWorker(
   let closed = false;
   let closing = false;
   let flushTimer: ReturnType<typeof setTimeout> | undefined;
-  const outgoing: { id: number; payload: number[] }[] = [];
+  const outgoing: { id: number; payload: Uint8Array }[] = [];
   const send = port.send;
 
   const fail = (reason: unknown) => {
@@ -51,7 +58,27 @@ export function runRPCWorker(
   function drive(): void {
     if (!rpc || closed) return;
     try {
-      for (const action of rpc.actions()) send(action);
+      for (const action of rpc.actions()) {
+        if (action.kind !== "providerCall") {
+          send(action);
+          continue;
+        }
+        send({
+          kind: action.kind,
+          id: action.id,
+          provider: action.provider,
+          method: action.method,
+          arguments: [],
+          encoded: action.encoded,
+          valueTypes: action.valueTypes,
+          peer: action.peer,
+          providerName: action.providerName,
+          metadata: action.metadata,
+          requestBytes: action.requestBytes,
+          ...(action.resource === undefined ? {} : { resource: action.resource }),
+          ...(action.timeoutMs === undefined ? {} : { timeoutMs: action.timeoutMs }),
+        });
+      }
       clearTimeout(flushTimer);
       flushTimer = undefined;
       if (flushRPCSocket(socket, rpc as RPCTransportOwner, outgoing))
@@ -123,7 +150,14 @@ export function runRPCWorker(
       else if (data.kind === "cancel") rpc?.cancel(data.id);
       else if (data.kind === "providerResult") {
         const settled = rpc
-          ? rpc.providerComplete(data.call, data.values, data.error)
+          ? rpc.providerComplete(
+              data.call,
+              data.encoded ? new Schema(data.valueTypes).parse(data.encoded) : data.values,
+              data.error,
+              data.metadata,
+              data.trailers,
+              data.stages,
+            )
           : Promise.resolve([]);
         void settled
           .then((retained) => send({ kind: "providerSettled", id: data.call, retained }))
@@ -138,14 +172,30 @@ export function runRPCWorker(
             break;
           case "invoke":
             respond(data.id, () =>
-              owner.invoke(
-                data.id,
-                data.binding,
-                data.method,
-                data.receiver,
-                data.arguments,
-                data.timeoutMs,
-              ),
+              owner
+                .invoke(
+                  data.id,
+                  data.binding,
+                  data.method,
+                  data.receiver,
+                  data.encoded ? new Schema(data.valueTypes).parse(data.encoded) : data.arguments,
+                  data.timeoutMs,
+                  data.metadata,
+                )
+                .then((result) => ({
+                  result: result.result,
+                  metadata: result.metadata,
+                  trailers: result.trailers,
+                  requestBytes: result.requestBytes,
+                  responseBytes: result.responseBytes,
+                  ...(result.metrics ? { metrics: result.metrics } : {}),
+                  ...(data.encoded
+                    ? {
+                        encoded: result.encoded.bytes(),
+                        valueTypes: result.encoded.schema.types ?? [],
+                      }
+                    : { values: result.values }),
+                })),
             );
             break;
           case "accept":
@@ -168,6 +218,9 @@ export function runRPCWorker(
             break;
           case "stats":
             respond(data.id, () => owner.stats());
+            break;
+          case "drain":
+            respond(data.id, () => owner.drain(data.timeoutMs));
             break;
         }
       }

@@ -3,6 +3,7 @@
 package service
 
 import (
+	"sort"
 	__mrpc "rpc"
 	types "rpcfixture/generated/mgo/types"
 	__mffi "ffi"
@@ -24,329 +25,477 @@ type Node struct {
 	Next *Node
 }
 
-func __mrpcEncodePacket(value Packet) __mrpc.Value {
-	fields := make([]__mrpc.Field, 0, 6)
-	encoded0 := __mrpc.Value{Type: "[]uint8", Kind: "nil"}
-	if value.Data != nil {
-		encoded0.Kind, encoded0.Bytes = "bytes", append([]byte{}, value.Data...)
+// EncodePacket encodes a message as a dynamic wire value.
+func EncodePacket(value Packet) (__mrpc.Value, error) {
+	schema := __mrpc.NewSchema(nil)
+	w := schema.Encoder(1)
+	if err := WritePacket(w, value); err != nil {
+		return __mrpc.Value{}, err
 	}
-	fields = append(fields, __mrpc.Field{ID: 1, Value: encoded0})
-	encoded1 := __mrpc.Value{Type: "[]int64", Kind: "nil"}
-	if value.Values != nil {
-		items := make([]__mrpc.Value, 0, len(value.Values))
-		for _, item := range value.Values {
-			encodedItem := __mrpc.Value{Type: "int64", Kind: "int", Signed: int64(item)}
-			items = append(items, encodedItem)
-		}
-		encoded1.Kind, encoded1.Values = "slice", items
+	encoded, err := w.Finish()
+	if err != nil {
+		return __mrpc.Value{}, err
 	}
-	fields = append(fields, __mrpc.Field{ID: 2, Value: encoded1})
-	encoded2 := __mrpc.Value{Type: "map[string]string", Kind: "nil"}
-	if value.Labels != nil {
-		entries := make([]__mrpc.MapEntry, 0, len(value.Labels))
-		for key, item := range value.Labels {
-			encodedKey := __mrpc.Value{Type: "string", Kind: "string", Text: key}
-			encodedItem := __mrpc.Value{Type: "string", Kind: "string", Text: item}
-			entries = append(entries, __mrpc.MapEntry{Key: encodedKey, Value: encodedItem})
-		}
-		encoded2.Kind, encoded2.Entries = "map", entries
+	values, err := encoded.Values()
+	if err != nil {
+		return __mrpc.Value{}, err
 	}
-	fields = append(fields, __mrpc.Field{ID: 3, Value: encoded2})
-	encoded3 := __mrpc.Value{Type: "optional[[]uint8]", Kind: "nil"}
-	if value.Optional_data != nil {
-		item := __mrpc.Value{Type: "[]uint8", Kind: "nil"}
-		if (*value.Optional_data) != nil {
-			item.Kind, item.Bytes = "bytes", append([]byte{}, (*value.Optional_data)...)
-		}
-		encoded3.Kind, encoded3.Optional = "optional", &item
-	}
-	fields = append(fields, __mrpc.Field{ID: 4, Value: encoded3})
-	encoded4 := types.EncodeDetails(value.Details)
-	fields = append(fields, __mrpc.Field{ID: 5, Value: encoded4})
-	encoded5 := __mrpc.Value{Type: "optional[conformance.types.v1.Scalars]", Kind: "nil"}
-	if value.Scalars != nil {
-		item := types.EncodeScalars((*value.Scalars))
-		encoded5.Kind, encoded5.Optional = "optional", &item
-	}
-	fields = append(fields, __mrpc.Field{ID: 6, Value: encoded5})
-	return __mrpc.Value{Type: "conformance.service.v1.Packet", Kind: "struct", Fields: fields}
+	return values[0], nil
 }
 
-func __mrpcDecodePacket(value __mrpc.Value) (out Packet, err error) {
-	if value.Type != "conformance.service.v1.Packet" || value.Kind != "struct" {
-		err = __mrpc.NewError("protocol", "invalid Packet value")
+// DecodePacket decodes a dynamic wire value as a typed message.
+func DecodePacket(value __mrpc.Value) (out Packet, err error) {
+	schema := __mrpc.NewSchema(nil)
+	data, err := schema.Encode([]__mrpc.Value{value})
+	if err != nil {
 		return
 	}
-	found0 := false
-	found1 := false
-	found2 := false
-	found3 := false
-	found4 := false
-	found5 := false
-	for _, field := range value.Fields {
-		switch field.ID {
+	encoded, err := schema.Parse(data)
+	if err != nil {
+		return
+	}
+	d := encoded.Decoder(1)
+	out, err = ReadPacket(d)
+	if err == nil {
+		err = d.Done()
+	}
+	return
+}
+
+// WritePacket encodes one typed message into the binding writer.
+func WritePacket(w *__mrpc.ValueEncoder, value Packet) (err error) {
+	if !w.Begin("conformance.service.v1.Packet", __mrpc.ValueStruct) {
+		return w.Err()
+	}
+	if !w.Size(6, 1) {
+		return w.Err()
+	}
+	w.Uint(1)
+	if value.Data == nil {
+		if !w.Begin("[]uint8", __mrpc.ValueNil) {
+			err = w.Err()
+			return
+		}
+		w.End()
+	} else {
+		if !w.Begin("[]uint8", __mrpc.ValueBytes) {
+			err = w.Err()
+			return
+		}
+		w.Bytes(value.Data)
+		w.End()
+	}
+	w.Uint(2)
+	if value.Values == nil {
+		if !w.Begin("[]int64", __mrpc.ValueNil) {
+			err = w.Err()
+			return
+		}
+		w.End()
+	} else {
+		if !w.Begin("[]int64", __mrpc.ValueSlice) {
+			err = w.Err()
+			return
+		}
+		if !w.Size(len(value.Values), 1) {
+			err = w.Err()
+			return
+		}
+		for _, item := range value.Values {
+			if !w.Begin("int64", __mrpc.ValueInt) {
+				err = w.Err()
+				return
+			}
+			w.Int(int64(item))
+			w.End()
+		}
+		w.End()
+	}
+	w.Uint(3)
+	if value.Labels == nil {
+		if !w.Begin("map[string]string", __mrpc.ValueNil) {
+			err = w.Err()
+			return
+		}
+		w.End()
+	} else {
+		if !w.Begin("map[string]string", __mrpc.ValueMap) {
+			err = w.Err()
+			return
+		}
+		if !w.Size(len(value.Labels), 2) {
+			err = w.Err()
+			return
+		}
+		entries := make([]struct {
+			key string
+			wire *__mrpc.EncodedValues
+		}, 0, len(value.Labels))
+		for key := range value.Labels {
+			keyWriter := w.KeyEncoder()
+			if !keyWriter.Begin("string", __mrpc.ValueString) {
+				err = keyWriter.Err()
+				return
+			}
+			keyWriter.String(key)
+			keyWriter.End()
+			wire, encodeErr := keyWriter.Finish()
+			if encodeErr != nil {
+				err = encodeErr
+				return
+			}
+			entries = append(entries, struct {
+				key string
+				wire *__mrpc.EncodedValues
+			}{key, wire})
+		}
+		sort.Slice(entries, func(i, j int)bool {
+			return entries[i].wire.Less(entries[j].wire)
+		})
+		for _, entry := range entries {
+			w.Key(entry.wire)
+			item := value.Labels[entry.key]
+			if !w.Begin("string", __mrpc.ValueString) {
+				err = w.Err()
+				return
+			}
+			w.String(item)
+			w.End()
+		}
+		w.End()
+	}
+	w.Uint(4)
+	if value.Optional_data == nil {
+		if !w.Begin("optional[[]uint8]", __mrpc.ValueNil) {
+			err = w.Err()
+			return
+		}
+		w.End()
+	} else {
+		if !w.Begin("optional[[]uint8]", __mrpc.ValueOptional) {
+			err = w.Err()
+			return
+		}
+		if *(value.Optional_data) == nil {
+			if !w.Begin("[]uint8", __mrpc.ValueNil) {
+				err = w.Err()
+				return
+			}
+			w.End()
+		} else {
+			if !w.Begin("[]uint8", __mrpc.ValueBytes) {
+				err = w.Err()
+				return
+			}
+			w.Bytes(*(value.Optional_data))
+			w.End()
+		}
+		w.End()
+	}
+	w.Uint(5)
+	err = types.WriteDetails(w, value.Details)
+	if err != nil {
+		return
+	}
+	w.Uint(6)
+	if value.Scalars == nil {
+		if !w.Begin("optional[conformance.types.v1.Scalars]", __mrpc.ValueNil) {
+			err = w.Err()
+			return
+		}
+		w.End()
+	} else {
+		if !w.Begin("optional[conformance.types.v1.Scalars]", __mrpc.ValueOptional) {
+			err = w.Err()
+			return
+		}
+		err = types.WriteScalars(w, *(value.Scalars))
+		if err != nil {
+			return
+		}
+		w.End()
+	}
+	w.End()
+	return w.Err()
+}
+
+// ReadPacket decodes one typed message from the binding reader.
+func ReadPacket(d *__mrpc.ValueDecoder) (out Packet, err error) {
+	if d.Header("conformance.service.v1.Packet") != __mrpc.ValueStruct {
+		return out, __mrpc.NewError("protocol", "invalid MRPC message")
+	}
+	if d.Count() != 6 {
+		return out, __mrpc.NewError("protocol", "invalid MRPC field count")
+	}
+	var found0 bool
+	var found1 bool
+	var found2 bool
+	var found3 bool
+	var found4 bool
+	var found5 bool
+	for i := 0; i < 6; i++ {
+		switch d.Uint() {
 			case 1:
 				if found0 {
-					err = __mrpc.NewError("protocol", "duplicate Packet.data")
+					return out, __mrpc.NewError("protocol", "duplicate MRPC field")
+				}
+				found0 = true
+				var field0 []uint8
+				kindfield0 := d.Header("[]uint8")
+				if kindfield0 == __mrpc.ValueBytes {
+					field0 = d.Bytes()
+				} else if kindfield0 != __mrpc.ValueNil {
+					err = __mrpc.NewError("protocol", "invalid MRPC collection")
 					return
 				}
-				var decoded0 []byte
-				if field.Value.Type != "[]uint8" {
-					err = __mrpc.NewError("protocol", "invalid []byte value")
-					return
-				}
-				if field.Value.Kind == "bytes" {
-					decoded0 = append([]byte{}, field.Value.Bytes...)
-				} else if field.Value.Kind != "nil" {
-					err = __mrpc.NewError("protocol", "invalid []byte value")
-					return
-				}
-				out.Data, found0 = decoded0, true
+				out.Data = field0
 			case 2:
 				if found1 {
-					err = __mrpc.NewError("protocol", "duplicate Packet.values")
-					return
+					return out, __mrpc.NewError("protocol", "duplicate MRPC field")
 				}
-				var decoded1 []int64
-				if field.Value.Type != "[]int64" {
-					err = __mrpc.NewError("protocol", "invalid slice value")
-					return
-				}
-				if field.Value.Kind == "slice" {
-					decoded1 = make([]int64, 0, len(field.Value.Values))
-					for _, item := range field.Value.Values {
-						if item.Type != "int64" || item.Kind != "int" {
-							err = __mrpc.NewError("protocol", "invalid int64 value")
+				found1 = true
+				var field1 []int64
+				kindfield1 := d.Header("[]int64")
+				if kindfield1 == __mrpc.ValueSlice {
+					count := d.Count()
+					field1 = make([]int64, 0, count)
+					for i := 0; i < count; i++ {
+						if d.Header("int64") != __mrpc.ValueInt {
+							err = __mrpc.NewError("protocol", "invalid MRPC typed value")
 							return
 						}
-						decodedItem := int64(item.Signed)
-						if int64(decodedItem) != item.Signed {
-							err = __mrpc.NewError("protocol", "numeric overflow")
+						rawitem := d.Int()
+						item := int64(rawitem)
+						if int64(item) != rawitem {
+							err = __mrpc.NewError("protocol", "MRPC numeric overflow")
 							return
 						}
-						decoded1 = append(decoded1, decodedItem)
+						field1 = append(field1, item)
 					}
-				} else if field.Value.Kind != "nil" {
-					err = __mrpc.NewError("protocol", "invalid slice value")
+				} else if kindfield1 != __mrpc.ValueNil {
+					err = __mrpc.NewError("protocol", "invalid MRPC collection")
 					return
 				}
-				out.Values, found1 = decoded1, true
+				out.Values = field1
 			case 3:
 				if found2 {
-					err = __mrpc.NewError("protocol", "duplicate Packet.labels")
-					return
+					return out, __mrpc.NewError("protocol", "duplicate MRPC field")
 				}
-				var decoded2 map[string]string
-				if field.Value.Type != "map[string]string" {
-					err = __mrpc.NewError("protocol", "invalid map value")
-					return
-				}
-				if field.Value.Kind == "map" {
-					decoded2 = make(map[string]string, len(field.Value.Entries))
-					for _, entry := range field.Value.Entries {
-						if entry.Key.Type != "string" || entry.Key.Kind != "string" {
-							err = __mrpc.NewError("protocol", "invalid string value")
+				found2 = true
+				var field2 map[string]string
+				kindfield2 := d.Header("map[string]string")
+				if kindfield2 == __mrpc.ValueMap {
+					count := d.Count()
+					field2 = make(map[string]string, count)
+					for i := 0; i < count; i++ {
+						if d.Header("string") != __mrpc.ValueString {
+							err = __mrpc.NewError("protocol", "invalid MRPC typed value")
 							return
 						}
-						decodedKey := entry.Key.Text
-						if entry.Value.Type != "string" || entry.Value.Kind != "string" {
-							err = __mrpc.NewError("protocol", "invalid string value")
+						rawkey := d.String()
+						key := string(rawkey)
+						if d.Header("string") != __mrpc.ValueString {
+							err = __mrpc.NewError("protocol", "invalid MRPC typed value")
 							return
 						}
-						decodedItem := entry.Value.Text
-						decoded2[decodedKey] = decodedItem
+						rawitem := d.String()
+						item := string(rawitem)
+						if _, exists := field2[key]; exists {
+							err = __mrpc.NewError("protocol", "duplicate MRPC map key")
+							return
+						}
+						field2[key] = item
 					}
-				} else if field.Value.Kind != "nil" {
-					err = __mrpc.NewError("protocol", "invalid map value")
+				} else if kindfield2 != __mrpc.ValueNil {
+					err = __mrpc.NewError("protocol", "invalid MRPC collection")
 					return
 				}
-				out.Labels, found2 = decoded2, true
+				out.Labels = field2
 			case 4:
 				if found3 {
-					err = __mrpc.NewError("protocol", "duplicate Packet.optional_data")
-					return
+					return out, __mrpc.NewError("protocol", "duplicate MRPC field")
 				}
-				var decoded3 *[]uint8
-				if field.Value.Type != "optional[[]uint8]" {
-					err = __mrpc.NewError("protocol", "invalid optional value")
-					return
-				}
-				if field.Value.Kind == "optional" && field.Value.Optional != nil {
-					var decodedItem []byte
-					if (*field.Value.Optional).Type != "[]uint8" {
-						err = __mrpc.NewError("protocol", "invalid []byte value")
+				found3 = true
+				var field3 *[]uint8
+				kindfield3 := d.Header("optional[[]uint8]")
+				if kindfield3 == __mrpc.ValueOptional {
+					var item []uint8
+					kinditem := d.Header("[]uint8")
+					if kinditem == __mrpc.ValueBytes {
+						item = d.Bytes()
+					} else if kinditem != __mrpc.ValueNil {
+						err = __mrpc.NewError("protocol", "invalid MRPC collection")
 						return
 					}
-					if (*field.Value.Optional).Kind == "bytes" {
-						decodedItem = append([]byte{}, (*field.Value.Optional).Bytes...)
-					} else if (*field.Value.Optional).Kind != "nil" {
-						err = __mrpc.NewError("protocol", "invalid []byte value")
-						return
-					}
-					decoded3 = &decodedItem
-				} else if field.Value.Kind != "nil" {
-					err = __mrpc.NewError("protocol", "invalid optional value")
+					field3 = &item
+				} else if kindfield3 != __mrpc.ValueNil {
+					err = __mrpc.NewError("protocol", "invalid MRPC collection")
 					return
 				}
-				out.Optional_data, found3 = decoded3, true
+				out.Optional_data = field3
 			case 5:
 				if found4 {
-					err = __mrpc.NewError("protocol", "duplicate Packet.details")
-					return
+					return out, __mrpc.NewError("protocol", "duplicate MRPC field")
 				}
-				var decoded4 types.Details
-				decoded4, err = types.DecodeDetails(field.Value)
+				found4 = true
+				var field4 types.Details
+				field4, err = types.ReadDetails(d)
 				if err != nil {
 					return
 				}
-				out.Details, found4 = decoded4, true
+				out.Details = field4
 			case 6:
 				if found5 {
-					err = __mrpc.NewError("protocol", "duplicate Packet.scalars")
-					return
+					return out, __mrpc.NewError("protocol", "duplicate MRPC field")
 				}
-				var decoded5 *types.Scalars
-				if field.Value.Type != "optional[conformance.types.v1.Scalars]" {
-					err = __mrpc.NewError("protocol", "invalid optional value")
-					return
-				}
-				if field.Value.Kind == "optional" && field.Value.Optional != nil {
-					var decodedItem types.Scalars
-					decodedItem, err = types.DecodeScalars((*field.Value.Optional))
+				found5 = true
+				var field5 *types.Scalars
+				kindfield5 := d.Header("optional[conformance.types.v1.Scalars]")
+				if kindfield5 == __mrpc.ValueOptional {
+					var item types.Scalars
+					item, err = types.ReadScalars(d)
 					if err != nil {
 						return
 					}
-					decoded5 = &decodedItem
-				} else if field.Value.Kind != "nil" {
-					err = __mrpc.NewError("protocol", "invalid optional value")
+					field5 = &item
+				} else if kindfield5 != __mrpc.ValueNil {
+					err = __mrpc.NewError("protocol", "invalid MRPC collection")
 					return
 				}
-				out.Scalars, found5 = decoded5, true
+				out.Scalars = field5
 			default:
-				err = __mrpc.NewError("protocol", "unknown MRPC field ID")
-				return
+				return out, __mrpc.NewError("protocol", "unknown MRPC field")
 		}
 	}
-	if !found0 {
-		err = __mrpc.NewError("protocol", "missing Packet.data")
+	return out, d.Err()
+}
+
+// EncodeNode encodes a message as a dynamic wire value.
+func EncodeNode(value Node) (__mrpc.Value, error) {
+	schema := __mrpc.NewSchema(nil)
+	w := schema.Encoder(1)
+	if err := WriteNode(w, value); err != nil {
+		return __mrpc.Value{}, err
+	}
+	encoded, err := w.Finish()
+	if err != nil {
+		return __mrpc.Value{}, err
+	}
+	values, err := encoded.Values()
+	if err != nil {
+		return __mrpc.Value{}, err
+	}
+	return values[0], nil
+}
+
+// DecodeNode decodes a dynamic wire value as a typed message.
+func DecodeNode(value __mrpc.Value) (out Node, err error) {
+	schema := __mrpc.NewSchema(nil)
+	data, err := schema.Encode([]__mrpc.Value{value})
+	if err != nil {
 		return
 	}
-	if !found1 {
-		err = __mrpc.NewError("protocol", "missing Packet.values")
+	encoded, err := schema.Parse(data)
+	if err != nil {
 		return
 	}
-	if !found2 {
-		err = __mrpc.NewError("protocol", "missing Packet.labels")
-		return
-	}
-	if !found3 {
-		err = __mrpc.NewError("protocol", "missing Packet.optional_data")
-		return
-	}
-	if !found4 {
-		err = __mrpc.NewError("protocol", "missing Packet.details")
-		return
-	}
-	if !found5 {
-		err = __mrpc.NewError("protocol", "missing Packet.scalars")
-		return
+	d := encoded.Decoder(1)
+	out, err = ReadNode(d)
+	if err == nil {
+		err = d.Done()
 	}
 	return
 }
 
-// EncodePacket converts a message to its RPC wire value.
-func EncodePacket(value Packet) __mrpc.Value {
-	return __mrpcEncodePacket(value)
-}
-
-// DecodePacket validates and decodes an RPC wire value.
-func DecodePacket(value __mrpc.Value) (Packet, error) {
-	return __mrpcDecodePacket(value)
-}
-
-func __mrpcEncodeNode(value Node) __mrpc.Value {
-	fields := make([]__mrpc.Field, 0, 2)
-	encoded0 := __mrpc.Value{Type: "int64", Kind: "int", Signed: int64(value.Value)}
-	fields = append(fields, __mrpc.Field{ID: 1, Value: encoded0})
-	encoded1 := __mrpc.Value{Type: "optional[conformance.service.v1.Node]", Kind: "nil"}
-	if value.Next != nil {
-		item := __mrpcEncodeNode((*value.Next))
-		encoded1.Kind, encoded1.Optional = "optional", &item
+// WriteNode encodes one typed message into the binding writer.
+func WriteNode(w *__mrpc.ValueEncoder, value Node) (err error) {
+	if !w.Begin("conformance.service.v1.Node", __mrpc.ValueStruct) {
+		return w.Err()
 	}
-	fields = append(fields, __mrpc.Field{ID: 2, Value: encoded1})
-	return __mrpc.Value{Type: "conformance.service.v1.Node", Kind: "struct", Fields: fields}
-}
-
-func __mrpcDecodeNode(value __mrpc.Value) (out Node, err error) {
-	if value.Type != "conformance.service.v1.Node" || value.Kind != "struct" {
-		err = __mrpc.NewError("protocol", "invalid Node value")
+	if !w.Size(2, 1) {
+		return w.Err()
+	}
+	w.Uint(1)
+	if !w.Begin("int64", __mrpc.ValueInt) {
+		err = w.Err()
 		return
 	}
-	found0 := false
-	found1 := false
-	for _, field := range value.Fields {
-		switch field.ID {
+	w.Int(int64(value.Value))
+	w.End()
+	w.Uint(2)
+	if value.Next == nil {
+		if !w.Begin("optional[conformance.service.v1.Node]", __mrpc.ValueNil) {
+			err = w.Err()
+			return
+		}
+		w.End()
+	} else {
+		if !w.Begin("optional[conformance.service.v1.Node]", __mrpc.ValueOptional) {
+			err = w.Err()
+			return
+		}
+		err = WriteNode(w, *(value.Next))
+		if err != nil {
+			return
+		}
+		w.End()
+	}
+	w.End()
+	return w.Err()
+}
+
+// ReadNode decodes one typed message from the binding reader.
+func ReadNode(d *__mrpc.ValueDecoder) (out Node, err error) {
+	if d.Header("conformance.service.v1.Node") != __mrpc.ValueStruct {
+		return out, __mrpc.NewError("protocol", "invalid MRPC message")
+	}
+	if d.Count() != 2 {
+		return out, __mrpc.NewError("protocol", "invalid MRPC field count")
+	}
+	var found0 bool
+	var found1 bool
+	for i := 0; i < 2; i++ {
+		switch d.Uint() {
 			case 1:
 				if found0 {
-					err = __mrpc.NewError("protocol", "duplicate Node.value")
+					return out, __mrpc.NewError("protocol", "duplicate MRPC field")
+				}
+				found0 = true
+				if d.Header("int64") != __mrpc.ValueInt {
+					err = __mrpc.NewError("protocol", "invalid MRPC typed value")
 					return
 				}
-				if field.Value.Type != "int64" || field.Value.Kind != "int" {
-					err = __mrpc.NewError("protocol", "invalid int64 value")
+				rawfield0 := d.Int()
+				field0 := int64(rawfield0)
+				if int64(field0) != rawfield0 {
+					err = __mrpc.NewError("protocol", "MRPC numeric overflow")
 					return
 				}
-				decoded0 := int64(field.Value.Signed)
-				if int64(decoded0) != field.Value.Signed {
-					err = __mrpc.NewError("protocol", "numeric overflow")
-					return
-				}
-				out.Value, found0 = decoded0, true
+				out.Value = field0
 			case 2:
 				if found1 {
-					err = __mrpc.NewError("protocol", "duplicate Node.next")
-					return
+					return out, __mrpc.NewError("protocol", "duplicate MRPC field")
 				}
-				var decoded1 *Node
-				if field.Value.Type != "optional[conformance.service.v1.Node]" {
-					err = __mrpc.NewError("protocol", "invalid optional value")
-					return
-				}
-				if field.Value.Kind == "optional" && field.Value.Optional != nil {
-					var decodedItem Node
-					decodedItem, err = __mrpcDecodeNode((*field.Value.Optional))
+				found1 = true
+				var field1 *Node
+				kindfield1 := d.Header("optional[conformance.service.v1.Node]")
+				if kindfield1 == __mrpc.ValueOptional {
+					var item Node
+					item, err = ReadNode(d)
 					if err != nil {
 						return
 					}
-					decoded1 = &decodedItem
-				} else if field.Value.Kind != "nil" {
-					err = __mrpc.NewError("protocol", "invalid optional value")
+					field1 = &item
+				} else if kindfield1 != __mrpc.ValueNil {
+					err = __mrpc.NewError("protocol", "invalid MRPC collection")
 					return
 				}
-				out.Next, found1 = decoded1, true
+				out.Next = field1
 			default:
-				err = __mrpc.NewError("protocol", "unknown MRPC field ID")
-				return
+				return out, __mrpc.NewError("protocol", "unknown MRPC field")
 		}
 	}
-	if !found0 {
-		err = __mrpc.NewError("protocol", "missing Node.value")
-		return
-	}
-	if !found1 {
-		err = __mrpc.NewError("protocol", "missing Node.next")
-		return
-	}
-	return
-}
-
-// EncodeNode converts a message to its RPC wire value.
-func EncodeNode(value Node) __mrpc.Value {
-	return __mrpcEncodeNode(value)
-}
-
-// DecodeNode validates and decodes an RPC wire value.
-func DecodeNode(value __mrpc.Value) (Node, error) {
-	return __mrpcDecodeNode(value)
+	return out, d.Err()
 }
 
 type LaboratoryHandler interface {
@@ -380,12 +529,41 @@ func BindLaboratoryClient(options __mrpc.ClientOptions) (*LaboratoryClient, erro
 // LaboratoryContract returns the service and resource method contract.
 func LaboratoryContract() __mrpc.Contract {
 	return __mrpc.Contract{Protocol: __mrpc.ContractProtocol, Methods: []__mrpc.Method{
-			__mrpc.Method{ID: "conformance.service.v1::Laboratory.Echo", Service: "conformance.service.v1::Laboratory", Name: "Echo", ContractHash: mrpcContractID, ResourceTypeHash: ""},
-			__mrpc.Method{ID: "conformance.service.v1::Laboratory.Tree", Service: "conformance.service.v1::Laboratory", Name: "Tree", ContractHash: mrpcContractID, ResourceTypeHash: ""},
-			__mrpc.Method{ID: "conformance.service.v1::Laboratory.Open", Service: "conformance.service.v1::Laboratory", Name: "Open", ContractHash: mrpcContractID, ResourceTypeHash: ""},
-			__mrpc.Method{ID: "conformance.service.v1::Laboratory.Read", Service: "conformance.service.v1::Laboratory", Name: "Read", ContractHash: mrpcContractID, ResourceTypeHash: ""},
-			__mrpc.Method{ID: "conformance.service.v1::Laboratory.Wait", Service: "conformance.service.v1::Laboratory", Name: "Wait", ContractHash: mrpcContractID, ResourceTypeHash: ""},
-			__mrpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: "248320ddb22a94bbc9c5fb1bdb3bdc2c51b79d7c328fccaf2ee66fdef8ae6174", ResourceTypeHash: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d"},
+			__mrpc.Method{ID: "conformance.service.v1::Laboratory.Echo", Service: "conformance.service.v1::Laboratory", Name: "Echo", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: true},
+			__mrpc.Method{ID: "conformance.service.v1::Laboratory.Tree", Service: "conformance.service.v1::Laboratory", Name: "Tree", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: true},
+			__mrpc.Method{ID: "conformance.service.v1::Laboratory.Open", Service: "conformance.service.v1::Laboratory", Name: "Open", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: false},
+			__mrpc.Method{ID: "conformance.service.v1::Laboratory.Read", Service: "conformance.service.v1::Laboratory", Name: "Read", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: true},
+			__mrpc.Method{ID: "conformance.service.v1::Laboratory.Wait", Service: "conformance.service.v1::Laboratory", Name: "Wait", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: true},
+			__mrpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: "248320ddb22a94bbc9c5fb1bdb3bdc2c51b79d7c328fccaf2ee66fdef8ae6174", ResourceTypeHash: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", Final: true},
+		}, ValueTypes: []string{
+			"1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d",
+			"[]int64",
+			"[]uint8",
+			"bool",
+			"complex128",
+			"complex64",
+			"conformance.service.v1.Node",
+			"conformance.service.v1.Packet",
+			"conformance.types.v1.Details",
+			"conformance.types.v1.Mode",
+			"conformance.types.v1.Scalars",
+			"float32",
+			"float64",
+			"int16",
+			"int32",
+			"int64",
+			"int8",
+			"map[bool]string",
+			"map[int64]string",
+			"map[string]string",
+			"optional[[]uint8]",
+			"optional[conformance.service.v1.Node]",
+			"optional[conformance.types.v1.Scalars]",
+			"string",
+			"uint16",
+			"uint32",
+			"uint64",
+			"uint8",
 		}}
 }
 
@@ -396,26 +574,33 @@ func (c *LaboratoryClient) Echo(arg0 Packet) (out0 Packet, err error) {
 			out0 = zero0
 		}
 	}()
-	arguments := make([]__mrpc.Value, 0, 1)
-	argument0 := __mrpcEncodePacket(arg0)
-	arguments = append(arguments, argument0)
-	values, callErr := c.client.CallData(__mrpc.Method{ID: "conformance.service.v1::Laboratory.Echo", Service: "conformance.service.v1::Laboratory", Name: "Echo", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+	w := c.client.Schema().Encoder(1)
+	err = WritePacket(w, arg0)
+	if err != nil {
+		return
+	}
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	__mrpcResult, callErr := c.client.CallEncoded(__mrpc.Method{ID: "conformance.service.v1::Laboratory.Echo", Service: "conformance.service.v1::Laboratory", Name: "Echo", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: true}, nil, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
 		return __mffi.Invoke("minigo.mrpc/v2", "conformance.service.v1::Laboratory.Echo", mrpcContractID, "", "data", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {
 		err = callErr
 		return
 	}
-	if len(values) != 1 {
-		err = __mrpc.NewError("protocol", "invalid result count")
-		return
-	}
+	d := __mrpcResult.Encoded.Decoder(1)
 	var decoded0 Packet
-	decoded0, err = __mrpcDecodePacket(values[0])
+	decoded0, err = ReadPacket(d)
 	if err != nil {
 		return
 	}
 	out0 = decoded0
+	if err = d.Done(); err != nil {
+		return
+	}
 	return
 }
 
@@ -426,26 +611,33 @@ func (c *LaboratoryClient) Tree(arg0 Node) (out0 Node, err error) {
 			out0 = zero0
 		}
 	}()
-	arguments := make([]__mrpc.Value, 0, 1)
-	argument0 := __mrpcEncodeNode(arg0)
-	arguments = append(arguments, argument0)
-	values, callErr := c.client.CallData(__mrpc.Method{ID: "conformance.service.v1::Laboratory.Tree", Service: "conformance.service.v1::Laboratory", Name: "Tree", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+	w := c.client.Schema().Encoder(1)
+	err = WriteNode(w, arg0)
+	if err != nil {
+		return
+	}
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	__mrpcResult, callErr := c.client.CallEncoded(__mrpc.Method{ID: "conformance.service.v1::Laboratory.Tree", Service: "conformance.service.v1::Laboratory", Name: "Tree", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: true}, nil, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
 		return __mffi.Invoke("minigo.mrpc/v2", "conformance.service.v1::Laboratory.Tree", mrpcContractID, "", "data", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {
 		err = callErr
 		return
 	}
-	if len(values) != 1 {
-		err = __mrpc.NewError("protocol", "invalid result count")
-		return
-	}
+	d := __mrpcResult.Encoded.Decoder(1)
 	var decoded0 Node
-	decoded0, err = __mrpcDecodeNode(values[0])
+	decoded0, err = ReadNode(d)
 	if err != nil {
 		return
 	}
 	out0 = decoded0
+	if err = d.Done(); err != nil {
+		return
+	}
 	return
 }
 
@@ -458,10 +650,19 @@ func (c *LaboratoryClient) Open(arg0 int64) (out0 types.Counter, out1 types.Deta
 			out1 = zero1
 		}
 	}()
-	arguments := make([]__mrpc.Value, 0, 1)
-	argument0 := __mrpc.Value{Type: "int64", Kind: "int", Signed: int64(arg0)}
-	arguments = append(arguments, argument0)
-	__mrpcResult, callErr := c.client.CallOwned(__mrpc.Method{ID: "conformance.service.v1::Laboratory.Open", Service: "conformance.service.v1::Laboratory", Name: "Open", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+	w := c.client.Schema().Encoder(1)
+	if !w.Begin("int64", __mrpc.ValueInt) {
+		err = w.Err()
+		return
+	}
+	w.Int(int64(arg0))
+	w.End()
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	__mrpcResult, callErr := c.client.CallEncoded(__mrpc.Method{ID: "conformance.service.v1::Laboratory.Open", Service: "conformance.service.v1::Laboratory", Name: "Open", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: false}, nil, arguments, true, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
 		return __mffi.Invoke("minigo.mrpc/v2", "conformance.service.v1::Laboratory.Open", mrpcContractID, "", "owned", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {
@@ -469,21 +670,29 @@ func (c *LaboratoryClient) Open(arg0 int64) (out0 types.Counter, out1 types.Deta
 		return
 	}
 	defer __mrpcResult.Discard()
-	values := __mrpcResult.Values
-	if len(values) != 2 {
-		err = __mrpc.NewError("protocol", "invalid result count")
+	d := __mrpcResult.Encoded.Decoder(2)
+	reference0 := __mrpc.Value{Type: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", Kind: "nil"}
+	kindreference0 := d.Header("1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d")
+	if kindreference0 == __mrpc.ValueResource {
+		reference0.Resource = d.Resource()
+		reference0.Kind = "resource"
+	} else if kindreference0 != __mrpc.ValueNil {
+		err = __mrpc.NewError("protocol", "invalid MRPC resource")
 		return
 	}
-	out0, err = types.NewCounter(c.client, values[0])
+	out0, err = types.NewCounter(c.client, reference0)
 	if err != nil {
 		return
 	}
 	var decoded1 types.Details
-	decoded1, err = types.DecodeDetails(values[1])
+	decoded1, err = types.ReadDetails(d)
 	if err != nil {
 		return
 	}
 	out1 = decoded1
+	if err = d.Done(); err != nil {
+		return
+	}
 	err = __mrpcResult.Accept()
 	return
 }
@@ -495,34 +704,52 @@ func (c *LaboratoryClient) Read(arg0 types.Counter) (out0 int64, err error) {
 			out0 = zero0
 		}
 	}()
-	arguments := make([]__mrpc.Value, 0, 1)
+	w := c.client.Schema().Encoder(1)
 	argument0, referenceErr := types.ReferenceCounter(c.client, arg0)
 	if referenceErr != nil {
 		err = referenceErr
 		return
 	}
-	arguments = append(arguments, argument0)
-	values, callErr := c.client.CallData(__mrpc.Method{ID: "conformance.service.v1::Laboratory.Read", Service: "conformance.service.v1::Laboratory", Name: "Read", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+	if argument0.Resource == nil {
+		if !w.Begin("1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", __mrpc.ValueNil) {
+			err = w.Err()
+			return
+		}
+	} else {
+		if !w.Begin("1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", __mrpc.ValueResource) {
+			err = w.Err()
+			return
+		}
+		w.Resource(argument0.Resource)
+	}
+	w.End()
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	__mrpcResult, callErr := c.client.CallEncoded(__mrpc.Method{ID: "conformance.service.v1::Laboratory.Read", Service: "conformance.service.v1::Laboratory", Name: "Read", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: true}, nil, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
 		return __mffi.Invoke("minigo.mrpc/v2", "conformance.service.v1::Laboratory.Read", mrpcContractID, "", "data", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {
 		err = callErr
 		return
 	}
-	if len(values) != 1 {
-		err = __mrpc.NewError("protocol", "invalid result count")
+	d := __mrpcResult.Encoded.Decoder(1)
+	if d.Header("int64") != __mrpc.ValueInt {
+		err = __mrpc.NewError("protocol", "invalid MRPC typed value")
 		return
 	}
-	if values[0].Type != "int64" || values[0].Kind != "int" {
-		err = __mrpc.NewError("protocol", "invalid int64 value")
-		return
-	}
-	decoded0 := int64(values[0].Signed)
-	if int64(decoded0) != values[0].Signed {
-		err = __mrpc.NewError("protocol", "numeric overflow")
+	rawdecoded0 := d.Int()
+	decoded0 := int64(rawdecoded0)
+	if int64(decoded0) != rawdecoded0 {
+		err = __mrpc.NewError("protocol", "MRPC numeric overflow")
 		return
 	}
 	out0 = decoded0
+	if err = d.Done(); err != nil {
+		return
+	}
 	return
 }
 
@@ -533,28 +760,34 @@ func (c *LaboratoryClient) Wait() (out0 int64, err error) {
 			out0 = zero0
 		}
 	}()
-	arguments := make([]__mrpc.Value, 0, 0)
-	values, callErr := c.client.CallData(__mrpc.Method{ID: "conformance.service.v1::Laboratory.Wait", Service: "conformance.service.v1::Laboratory", Name: "Wait", ContractHash: mrpcContractID, ResourceTypeHash: ""}, nil, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+	w := c.client.Schema().Encoder(0)
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	__mrpcResult, callErr := c.client.CallEncoded(__mrpc.Method{ID: "conformance.service.v1::Laboratory.Wait", Service: "conformance.service.v1::Laboratory", Name: "Wait", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: true}, nil, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
 		return __mffi.Invoke("minigo.mrpc/v2", "conformance.service.v1::Laboratory.Wait", mrpcContractID, "", "data", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {
 		err = callErr
 		return
 	}
-	if len(values) != 1 {
-		err = __mrpc.NewError("protocol", "invalid result count")
+	d := __mrpcResult.Encoded.Decoder(1)
+	if d.Header("int64") != __mrpc.ValueInt {
+		err = __mrpc.NewError("protocol", "invalid MRPC typed value")
 		return
 	}
-	if values[0].Type != "int64" || values[0].Kind != "int" {
-		err = __mrpc.NewError("protocol", "invalid int64 value")
-		return
-	}
-	decoded0 := int64(values[0].Signed)
-	if int64(decoded0) != values[0].Signed {
-		err = __mrpc.NewError("protocol", "numeric overflow")
+	rawdecoded0 := d.Int()
+	decoded0 := int64(rawdecoded0)
+	if int64(decoded0) != rawdecoded0 {
+		err = __mrpc.NewError("protocol", "MRPC numeric overflow")
 		return
 	}
 	out0 = decoded0
+	if err = d.Done(); err != nil {
+		return
+	}
 	return
 }
 
@@ -566,132 +799,173 @@ func (c *LaboratoryClient) Close() error {
 	return c.client.Close()
 }
 
-func __mrpcInvokeLaboratoryEcho(context *__mrpc.Context, server *__mrpc.Server, handler LaboratoryHandler, arguments []__mrpc.Value) (values []__mrpc.Value, err error) {
+func __mrpcInvokeLaboratoryEcho(context *__mrpc.Context, server *__mrpc.Server, handler LaboratoryHandler, arguments *__mrpc.EncodedValues) (values *__mrpc.EncodedValues, err error) {
 	defer func() {
 		if recover() != nil {
 			values = nil
 			err = __mrpc.NewError("internal", "MRPC handler panicked")
 		}
 	}()
-	if len(arguments) != 1 {
-		return nil, __mrpc.NewError("invalid_argument", "invalid MRPC argument count")
-	}
+	d := arguments.Decoder(1)
 	var argument0 Packet
-	argument0, err = __mrpcDecodePacket(arguments[0])
+	argument0, err = ReadPacket(d)
 	if err != nil {
+		return
+	}
+	if err = d.Done(); err != nil {
 		return
 	}
 	result0, callErr := handler.Echo(context, argument0)
 	if callErr != nil {
 		return nil, callErr
 	}
-	values = make([]__mrpc.Value, 0, 1)
-	encoded0 := __mrpcEncodePacket(result0)
-	values = append(values, encoded0)
-	return values, nil
+	w := server.Schema().Encoder(1)
+	err = WritePacket(w, result0)
+	if err != nil {
+		return
+	}
+	return w.Finish()
 }
 
-func __mrpcInvokeLaboratoryTree(context *__mrpc.Context, server *__mrpc.Server, handler LaboratoryHandler, arguments []__mrpc.Value) (values []__mrpc.Value, err error) {
+func __mrpcInvokeLaboratoryTree(context *__mrpc.Context, server *__mrpc.Server, handler LaboratoryHandler, arguments *__mrpc.EncodedValues) (values *__mrpc.EncodedValues, err error) {
 	defer func() {
 		if recover() != nil {
 			values = nil
 			err = __mrpc.NewError("internal", "MRPC handler panicked")
 		}
 	}()
-	if len(arguments) != 1 {
-		return nil, __mrpc.NewError("invalid_argument", "invalid MRPC argument count")
-	}
+	d := arguments.Decoder(1)
 	var argument0 Node
-	argument0, err = __mrpcDecodeNode(arguments[0])
+	argument0, err = ReadNode(d)
 	if err != nil {
+		return
+	}
+	if err = d.Done(); err != nil {
 		return
 	}
 	result0, callErr := handler.Tree(context, argument0)
 	if callErr != nil {
 		return nil, callErr
 	}
-	values = make([]__mrpc.Value, 0, 1)
-	encoded0 := __mrpcEncodeNode(result0)
-	values = append(values, encoded0)
-	return values, nil
+	w := server.Schema().Encoder(1)
+	err = WriteNode(w, result0)
+	if err != nil {
+		return
+	}
+	return w.Finish()
 }
 
-func __mrpcInvokeLaboratoryOpen(context *__mrpc.Context, server *__mrpc.Server, handler LaboratoryHandler, arguments []__mrpc.Value) (values []__mrpc.Value, err error) {
+func __mrpcInvokeLaboratoryOpen(context *__mrpc.Context, server *__mrpc.Server, handler LaboratoryHandler, arguments *__mrpc.EncodedValues) (values *__mrpc.EncodedValues, err error) {
 	defer func() {
 		if recover() != nil {
 			values = nil
 			err = __mrpc.NewError("internal", "MRPC handler panicked")
 		}
 	}()
-	if len(arguments) != 1 {
-		return nil, __mrpc.NewError("invalid_argument", "invalid MRPC argument count")
-	}
-	if arguments[0].Type != "int64" || arguments[0].Kind != "int" {
-		err = __mrpc.NewError("protocol", "invalid int64 value")
+	d := arguments.Decoder(1)
+	if d.Header("int64") != __mrpc.ValueInt {
+		err = __mrpc.NewError("protocol", "invalid MRPC typed value")
 		return
 	}
-	argument0 := int64(arguments[0].Signed)
-	if int64(argument0) != arguments[0].Signed {
-		err = __mrpc.NewError("protocol", "numeric overflow")
+	rawargument0 := d.Int()
+	argument0 := int64(rawargument0)
+	if int64(argument0) != rawargument0 {
+		err = __mrpc.NewError("protocol", "MRPC numeric overflow")
+		return
+	}
+	if err = d.Done(); err != nil {
 		return
 	}
 	result0, result1, callErr := handler.Open(context, argument0)
 	if callErr != nil {
 		return nil, callErr
 	}
-	values = make([]__mrpc.Value, 0, 2)
+	w := server.Schema().Encoder(2)
 	encoded0, exportErr := types.ExportCounter(context, server, result0)
 	if exportErr != nil {
 		return nil, exportErr
 	}
-	values = append(values, encoded0)
-	encoded1 := types.EncodeDetails(result1)
-	values = append(values, encoded1)
-	return values, nil
+	if encoded0.Resource == nil {
+		if !w.Begin("1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", __mrpc.ValueNil) {
+			err = w.Err()
+			return
+		}
+	} else {
+		if !w.Begin("1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", __mrpc.ValueResource) {
+			err = w.Err()
+			return
+		}
+		w.Resource(encoded0.Resource)
+	}
+	w.End()
+	err = types.WriteDetails(w, result1)
+	if err != nil {
+		return
+	}
+	return w.Finish()
 }
 
-func __mrpcInvokeLaboratoryRead(context *__mrpc.Context, server *__mrpc.Server, handler LaboratoryHandler, arguments []__mrpc.Value) (values []__mrpc.Value, err error) {
+func __mrpcInvokeLaboratoryRead(context *__mrpc.Context, server *__mrpc.Server, handler LaboratoryHandler, arguments *__mrpc.EncodedValues) (values *__mrpc.EncodedValues, err error) {
 	defer func() {
 		if recover() != nil {
 			values = nil
 			err = __mrpc.NewError("internal", "MRPC handler panicked")
 		}
 	}()
-	if len(arguments) != 1 {
-		return nil, __mrpc.NewError("invalid_argument", "invalid MRPC argument count")
+	d := arguments.Decoder(1)
+	reference0 := __mrpc.Value{Type: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", Kind: "nil"}
+	kindreference0 := d.Header("1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d")
+	if kindreference0 == __mrpc.ValueResource {
+		reference0.Resource = d.Resource()
+		reference0.Kind = "resource"
+	} else if kindreference0 != __mrpc.ValueNil {
+		err = __mrpc.NewError("protocol", "invalid MRPC resource")
+		return
 	}
-	argument0, resolveErr := types.ResolveCounter(context, server, arguments[0])
+	argument0, resolveErr := types.ResolveCounter(context, server, reference0)
 	if resolveErr != nil {
 		return nil, resolveErr
+	}
+	if err = d.Done(); err != nil {
+		return
 	}
 	result0, callErr := handler.Read(context, argument0)
 	if callErr != nil {
 		return nil, callErr
 	}
-	values = make([]__mrpc.Value, 0, 1)
-	encoded0 := __mrpc.Value{Type: "int64", Kind: "int", Signed: int64(result0)}
-	values = append(values, encoded0)
-	return values, nil
+	w := server.Schema().Encoder(1)
+	if !w.Begin("int64", __mrpc.ValueInt) {
+		err = w.Err()
+		return
+	}
+	w.Int(int64(result0))
+	w.End()
+	return w.Finish()
 }
 
-func __mrpcInvokeLaboratoryWait(context *__mrpc.Context, server *__mrpc.Server, handler LaboratoryHandler, arguments []__mrpc.Value) (values []__mrpc.Value, err error) {
+func __mrpcInvokeLaboratoryWait(context *__mrpc.Context, server *__mrpc.Server, handler LaboratoryHandler, arguments *__mrpc.EncodedValues) (values *__mrpc.EncodedValues, err error) {
 	defer func() {
 		if recover() != nil {
 			values = nil
 			err = __mrpc.NewError("internal", "MRPC handler panicked")
 		}
 	}()
-	if len(arguments) != 0 {
-		return nil, __mrpc.NewError("invalid_argument", "invalid MRPC argument count")
+	d := arguments.Decoder(0)
+	if err = d.Done(); err != nil {
+		return
 	}
 	result0, callErr := handler.Wait(context)
 	if callErr != nil {
 		return nil, callErr
 	}
-	values = make([]__mrpc.Value, 0, 1)
-	encoded0 := __mrpc.Value{Type: "int64", Kind: "int", Signed: int64(result0)}
-	values = append(values, encoded0)
-	return values, nil
+	w := server.Schema().Encoder(1)
+	if !w.Begin("int64", __mrpc.ValueInt) {
+		err = w.Err()
+		return
+	}
+	w.Int(int64(result0))
+	w.End()
+	return w.Finish()
 }
 
 // ServeLaboratory runs a pull-based provider until its FFI publication closes.
@@ -705,7 +979,7 @@ func ServeLaboratory(handler LaboratoryHandler, options __mrpc.ServerOptions) er
 	}
 	defer server.Close()
 	for {
-		event, err := server.Accept()
+		event, err := server.AcceptEncoded()
 		if err != nil {
 			return err
 		}
@@ -725,23 +999,23 @@ func ServeLaboratory(handler LaboratoryHandler, options __mrpc.ServerOptions) er
 			continue
 		}
 		go func(event __mrpc.Event) {
-			var values []__mrpc.Value
+			var values *__mrpc.EncodedValues
 			var callErr error
 			switch event.Method.Name {
 				case "Echo":
-					values, callErr = __mrpcInvokeLaboratoryEcho(context, server, handler, event.Arguments)
+					values, callErr = __mrpcInvokeLaboratoryEcho(context, server, handler, event.Encoded)
 				case "Tree":
-					values, callErr = __mrpcInvokeLaboratoryTree(context, server, handler, event.Arguments)
+					values, callErr = __mrpcInvokeLaboratoryTree(context, server, handler, event.Encoded)
 				case "Open":
-					values, callErr = __mrpcInvokeLaboratoryOpen(context, server, handler, event.Arguments)
+					values, callErr = __mrpcInvokeLaboratoryOpen(context, server, handler, event.Encoded)
 				case "Read":
-					values, callErr = __mrpcInvokeLaboratoryRead(context, server, handler, event.Arguments)
+					values, callErr = __mrpcInvokeLaboratoryRead(context, server, handler, event.Encoded)
 				case "Wait":
-					values, callErr = __mrpcInvokeLaboratoryWait(context, server, handler, event.Arguments)
+					values, callErr = __mrpcInvokeLaboratoryWait(context, server, handler, event.Encoded)
 				default:
 					callErr = __mrpc.NewError("not_found", "MRPC method is not implemented")
 			}
-			_ = server.Respond(event.RequestID, values, callErr)
+			_ = server.RespondEncoded(event.RequestID, values, callErr)
 		}(event)
 	}
 }

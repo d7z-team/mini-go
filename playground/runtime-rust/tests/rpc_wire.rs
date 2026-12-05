@@ -122,6 +122,121 @@ fn shared_value_wire() {
 }
 
 #[test]
+fn shared_schema_wire() {
+    #[derive(Deserialize)]
+    struct Case {
+        name: String,
+        types: Vec<String>,
+        values: String,
+        schema: String,
+    }
+    let cases: Vec<Case> =
+        serde_json::from_str(include_str!("../../../testdata/rpc/wire/schemas.json")).unwrap();
+    for case in cases {
+        let limits = Limits::default();
+        let schema = Schema::new(&case.types, &limits).unwrap();
+        let values = decode_values(&unhex(&case.values), &limits).unwrap();
+        assert_eq!(
+            schema.encode(&values, &limits).unwrap(),
+            unhex(&case.schema),
+            "{}",
+            case.name
+        );
+        assert_eq!(
+            schema.decode(&unhex(&case.schema), &limits).unwrap(),
+            values,
+            "{}",
+            case.name
+        );
+        let encoded = schema.parse(&unhex(&case.schema), &limits).unwrap();
+        assert_eq!(encoded.values().unwrap(), values);
+        let generic = Schema::new(&[], &limits).unwrap();
+        let converted = generic.convert(&encoded, &limits).unwrap();
+        assert_eq!(converted.bytes(), unhex(&case.values));
+        let mut types = case.types.clone();
+        types.reverse();
+        let target = Schema::new(&types, &limits).unwrap();
+        assert_eq!(
+            target.convert(&encoded, &limits).unwrap().values().unwrap(),
+            values
+        );
+    }
+}
+
+#[test]
+fn typed_bytes_ownership_and_resource_mapping() {
+    let limits = Limits::default();
+    let hash = "a".repeat(64);
+    let schema = Schema::new(&[hash.clone(), "[]uint8".into()], &limits).unwrap();
+    let mut writer = schema.encoder(2, &limits).unwrap();
+    writer.begin(&hash, ValueKind::Resource).unwrap();
+    writer
+        .resource(&ResourceRef {
+            epoch: 1,
+            object_id: 128,
+            type_hash: hash.clone(),
+        })
+        .unwrap();
+    writer.end();
+    writer.begin("[]uint8", ValueKind::Bytes).unwrap();
+    writer.bytes(&[]).unwrap();
+    writer.end();
+    let values = writer.finish().unwrap();
+    let mapped = values
+        .map_resources(|reference| {
+            Ok(ResourceRef {
+                epoch: 300,
+                object_id: 1,
+                ..reference.clone()
+            })
+        })
+        .unwrap();
+    assert_eq!(values.resources().next().unwrap().object_id, 128);
+    let mut decoder = mapped.decoder(2).unwrap();
+    decoder.header(&hash, ValueKind::Resource).unwrap();
+    assert_eq!(decoder.resource().unwrap().epoch, 300);
+    decoder.header("[]uint8", ValueKind::Bytes).unwrap();
+    assert!(decoder.bytes().unwrap().is_empty());
+    decoder.done().unwrap();
+    for index in 0..values.bytes().len() {
+        let mut data = values.bytes().to_vec();
+        data[index] ^= 255;
+        if let Ok(changed) = schema.parse(&data, &limits) {
+            assert!(changed.values().is_ok());
+        }
+        assert!(schema.parse(values.bytes(), &limits).is_ok());
+    }
+}
+
+#[test]
+fn vocabulary_conversion_bounds_destination_bytes() {
+    let bounded = Limits {
+        max_message_bytes: 4096,
+        max_value_elements: 128,
+        ..Limits::default()
+    };
+    let table = Schema::new(&["string".into()], &bounded).unwrap();
+    let values = vec![Value::new("string", Data::String("x".repeat(35))); 100];
+    let encoded = table.encode_values(&values, &bounded).unwrap();
+    assert_eq!(encoded.bytes().len(), 3801);
+    assert_eq!(encoded.values().unwrap(), values);
+    let limits = Limits::default();
+    let generic = Schema::new(&[], &limits).unwrap();
+    let source = generic
+        .encode_values(&[Value::new("string", Data::String("x".into()))], &limits)
+        .unwrap();
+    let small = Limits {
+        max_message_bytes: 5,
+        ..limits.clone()
+    };
+    let compact = Schema::new(&["string".into()], &small).unwrap();
+    let converted = compact.convert(&source, &small).unwrap();
+    assert_eq!(converted.bytes(), &[1, 0, 6, 1, b'x']);
+    assert!(generic.convert(&converted, &small).is_err());
+    assert!(converted.values().is_ok());
+}
+
+#[test]
 fn aggregate_limits_and_nested_shapes() {
     let values = vec![Value::new(
         "[]int64",

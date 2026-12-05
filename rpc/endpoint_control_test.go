@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -91,7 +92,11 @@ func (c *controlInterleaveConn) Write(ctx context.Context, data []byte) error {
 
 func TestEndpointControlInterleavesLargeRequestFragments(t *testing.T) {
 	method := Method{ID: "example::Service.Echo", Service: "example::Service", Name: "Echo", ContractHash: testContractHash}
-	provider := newTestProvider(t, method, func(_ context.Context, arguments []Value) ([]Value, error) { return arguments, nil })
+	invocations := make(chan int, 2)
+	provider := newTestProvider(t, method, func(_ context.Context, arguments []Value) ([]Value, error) {
+		invocations <- len(arguments[0].Data.(string))
+		return arguments, nil
+	})
 	binder, err := NewLocalBinder(LocalBinderOptions{}, provider)
 	if err != nil {
 		t.Fatal(err)
@@ -132,6 +137,26 @@ func TestEndpointControlInterleavesLargeRequestFragments(t *testing.T) {
 		called <- err
 	}()
 	<-conn.started
+	smallCalled := make(chan error, 1)
+	go func() {
+		result, err := routes.Call(t.Context(), Call{Method: method, Arguments: []Value{{Type: "string", Data: "small"}}})
+		if err == nil {
+			err = result.Accept(t.Context())
+		}
+		smallCalled <- err
+	}()
+	for {
+		client.mu.Lock()
+		pending := client.pendingData
+		client.mu.Unlock()
+		if pending == 2 {
+			break
+		}
+		if t.Context().Err() != nil {
+			t.Fatal(t.Context().Err())
+		}
+		runtime.Gosched()
+	}
 	// The completed BIND operation is a valid historical cancellation target.
 	// Its control frame must not disturb the in-progress CALL assembly.
 	for range 8 {
@@ -140,6 +165,12 @@ func TestEndpointControlInterleavesLargeRequestFragments(t *testing.T) {
 		}
 	}
 	resume()
+	if size := <-invocations; size != len("small") {
+		t.Fatalf("large message monopolized the data lane: first invocation size=%d", size)
+	}
+	if err := <-smallCalled; err != nil {
+		t.Fatal(err)
+	}
 	if err := <-called; err != nil {
 		t.Fatal(err)
 	}

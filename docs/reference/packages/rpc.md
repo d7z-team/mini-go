@@ -18,11 +18,13 @@ Package rpc provides the transport-neutral support used by generated MRPC client
   - [Client.Bind](#func-clientbind)
   - [Client.Call](#func-clientcall)
   - [Client.CallData](#func-clientcalldata)
+  - [Client.CallEncoded](#func-clientcallencoded)
   - [Client.CallOwned](#func-clientcallowned)
   - [Client.Close](#func-clientclose)
   - [Client.DecodeResource](#func-clientdecoderesource)
   - [Client.Reference](#func-clientreference)
   - [Client.Release](#func-clientrelease)
+  - [Client.Schema](#func-clientschema)
 - [type ClientOptions](#type-clientoptions)
 - [func CodeOf](#func-codeof)
 - [type Context](#type-context)
@@ -31,6 +33,14 @@ Package rpc provides the transport-neutral support used by generated MRPC client
   - [Context.RequestID](#func-contextrequestid)
 - [type Contract](#type-contract)
 - [const ContractProtocol](#const-contractprotocol)
+- [type EncodedResourceHandler](#type-encodedresourcehandler)
+- [type EncodedValues](#type-encodedvalues)
+  - [EncodedValues.Bytes](#func-encodedvaluesbytes)
+  - [EncodedValues.Count](#func-encodedvaluescount)
+  - [EncodedValues.Decoder](#func-encodedvaluesdecoder)
+  - [EncodedValues.Less](#func-encodedvaluesless)
+  - [EncodedValues.Schema](#func-encodedvaluesschema)
+  - [EncodedValues.Values](#func-encodedvaluesvalues)
 - [type Error](#type-error)
   - [Error.Error](#func-errorerror)
   - [Error.Is](#func-erroris)
@@ -41,30 +51,185 @@ Package rpc provides the transport-neutral support used by generated MRPC client
 - [type Method](#type-method)
 - [func NewClient](#func-newclient)
 - [func NewError](#func-newerror)
+- [func NewSchema](#func-newschema)
 - [func NewServer](#func-newserver)
 - [type Resource](#type-resource)
 - [type ResourceHandler](#type-resourcehandler)
+- [type Schema](#type-schema)
+  - [Schema.Decode](#func-schemadecode)
+  - [Schema.Encode](#func-schemaencode)
+  - [Schema.Encoder](#func-schemaencoder)
+  - [Schema.Parse](#func-schemaparse)
 - [type Server](#type-server)
   - [Server.Accept](#func-serveraccept)
+  - [Server.AcceptEncoded](#func-serveracceptencoded)
   - [Server.Begin](#func-serverbegin)
   - [Server.Cancel](#func-servercancel)
   - [Server.Close](#func-serverclose)
   - [Server.DispatchResource](#func-serverdispatchresource)
   - [Server.Export](#func-serverexport)
+  - [Server.ExportEncoded](#func-serverexportencoded)
   - [Server.ResourceValue](#func-serverresourcevalue)
   - [Server.Respond](#func-serverrespond)
+  - [Server.RespondEncoded](#func-serverrespondencoded)
+  - [Server.Schema](#func-serverschema)
 - [type ServerOptions](#type-serveroptions)
 - [type Value](#type-value)
+- [const ValueBool](#const-valuebool)
+- [const ValueBytes](#const-valuebytes)
+- [const ValueComplex](#const-valuecomplex)
+- [type ValueDecoder](#type-valuedecoder)
+  - [ValueDecoder.Bool](#func-valuedecoderbool)
+  - [ValueDecoder.Bytes](#func-valuedecoderbytes)
+  - [ValueDecoder.Count](#func-valuedecodercount)
+  - [ValueDecoder.Done](#func-valuedecoderdone)
+  - [ValueDecoder.Err](#func-valuedecodererr)
+  - [ValueDecoder.Float](#func-valuedecoderfloat)
+  - [ValueDecoder.Header](#func-valuedecoderheader)
+  - [ValueDecoder.Int](#func-valuedecoderint)
+  - [ValueDecoder.Resource](#func-valuedecoderresource)
+  - [ValueDecoder.String](#func-valuedecoderstring)
+  - [ValueDecoder.Uint](#func-valuedecoderuint)
+- [type ValueEncoder](#type-valueencoder)
+  - [ValueEncoder.Begin](#func-valueencoderbegin)
+  - [ValueEncoder.Bool](#func-valueencoderbool)
+  - [ValueEncoder.Bytes](#func-valueencoderbytes)
+  - [ValueEncoder.End](#func-valueencoderend)
+  - [ValueEncoder.Err](#func-valueencodererr)
+  - [ValueEncoder.Finish](#func-valueencoderfinish)
+  - [ValueEncoder.Float](#func-valueencoderfloat)
+  - [ValueEncoder.Int](#func-valueencoderint)
+  - [ValueEncoder.Key](#func-valueencoderkey)
+  - [ValueEncoder.KeyEncoder](#func-valueencoderkeyencoder)
+  - [ValueEncoder.Resource](#func-valueencoderresource)
+  - [ValueEncoder.Size](#func-valueencodersize)
+  - [ValueEncoder.String](#func-valueencoderstring)
+  - [ValueEncoder.Uint](#func-valueencoderuint)
+- [const ValueFloat](#const-valuefloat)
+- [const ValueInt](#const-valueint)
+- [type ValueKind](#type-valuekind)
+- [const ValueMap](#const-valuemap)
+- [const ValueNil](#const-valuenil)
+- [const ValueOptional](#const-valueoptional)
+- [const ValueResource](#const-valueresource)
+- [const ValueSlice](#const-valueslice)
+- [const ValueString](#const-valuestring)
+- [const ValueStruct](#const-valuestruct)
+- [const ValueUint](#const-valueuint)
 
 ## Constants
 
 ### const ContractProtocol
 
 ```go
-const ContractProtocol = "minigo.rpc.contract.v2"
+const ContractProtocol = "minigo.rpc.contract.v3"
 ```
 
 ContractProtocol identifies generated MRPC method contracts.
+
+### const ValueBool
+
+```go
+
+```
+
+ValueBool identifies the bool wire body.
+
+### const ValueBytes
+
+```go
+
+```
+
+ValueBytes identifies the bytes wire body.
+
+### const ValueComplex
+
+```go
+
+```
+
+ValueComplex identifies the complex wire body.
+
+### const ValueFloat
+
+```go
+
+```
+
+ValueFloat identifies the float wire body.
+
+### const ValueInt
+
+```go
+
+```
+
+ValueInt identifies the int wire body.
+
+### const ValueMap
+
+```go
+
+```
+
+ValueMap identifies the map wire body.
+
+### const ValueNil
+
+```go
+const ValueNil ValueKind = iota
+```
+
+ValueNil identifies the nil wire body.
+
+### const ValueOptional
+
+```go
+
+```
+
+ValueOptional identifies the optional wire body.
+
+### const ValueResource
+
+```go
+
+```
+
+ValueResource identifies the resource wire body.
+
+### const ValueSlice
+
+```go
+
+```
+
+ValueSlice identifies the slice wire body.
+
+### const ValueString
+
+```go
+
+```
+
+ValueString identifies the string wire body.
+
+### const ValueStruct
+
+```go
+
+```
+
+ValueStruct identifies the struct wire body.
+
+### const ValueUint
+
+```go
+
+```
+
+ValueUint identifies the uint wire body.
 
 ## Functions
 
@@ -91,6 +256,14 @@ func NewError(code string, message string) error
 ```
 
 NewError constructs a status error. An empty code represents success.
+
+### func NewSchema
+
+```go
+func NewSchema(types []string) *Schema
+```
+
+NewSchema copies the type vocabulary, preserving its wire slot order.
 
 ### func NewServer
 
@@ -142,6 +315,14 @@ Values []Value
 
 Values contains the wire values pending acceptance by typed decoding.
 
+#### field CallResult.Encoded
+
+```go
+Encoded *EncodedValues
+```
+
+Encoded retains typed result bytes until the result is decided.
+
 #### func CallResult.Accept
 
 ```go
@@ -190,6 +371,14 @@ func (c *Client) CallData(method Method, receiver *Resource, arguments []Value, 
 
 CallData invokes a method whose declared results contain only data.
 
+#### func Client.CallEncoded
+
+```go
+func (c *Client) CallEncoded(method Method, receiver *Resource, arguments *EncodedValues, owned bool, binding ImportFunc) (*CallResult, error)
+```
+
+CallEncoded invokes a generated method without constructing dynamic values.
+
 #### func Client.CallOwned
 
 ```go
@@ -229,6 +418,14 @@ func (c *Client) Release(resource *Resource) error
 ```
 
 Release releases one remote resource. Repeated release is harmless.
+
+#### func Client.Schema
+
+```go
+func (c *Client) Schema() *Schema
+```
+
+Schema returns the immutable codec of this binding.
 
 ### type ClientOptions
 
@@ -309,6 +506,78 @@ Methods []Method
 ```
 
 Methods is the exact immutable method closure.
+
+#### field Contract.ValueTypes
+
+```go
+ValueTypes []string
+```
+
+ValueTypes is the canonical vocabulary used by the bound Endpoint codec.
+
+### type EncodedResourceHandler
+
+```go
+type EncodedResourceHandler func(*Context, Method, *EncodedValues) (*EncodedValues, error
+```
+
+EncodedResourceHandler serves resource calls without dynamic value trees.
+
+### type EncodedValues
+
+```go
+type EncodedValues struct { ... }
+```
+
+EncodedValues owns a validated schema payload without a dynamic value tree.
+
+#### func EncodedValues.Bytes
+
+```go
+func (v *EncodedValues) Bytes() []byte
+```
+
+Bytes returns a caller-owned payload copy.
+
+#### func EncodedValues.Count
+
+```go
+func (v *EncodedValues) Count() int
+```
+
+Count reports the number of tuple elements.
+
+#### func EncodedValues.Decoder
+
+```go
+func (v *EncodedValues) Decoder(count int) *ValueDecoder
+```
+
+Decoder opens a reader for a tuple of the expected size.
+
+#### func EncodedValues.Less
+
+```go
+func (v *EncodedValues) Less(other *EncodedValues) bool
+```
+
+Less compares canonical map keys under the same schema.
+
+#### func EncodedValues.Schema
+
+```go
+func (v *EncodedValues) Schema() *Schema
+```
+
+Schema returns the immutable binding vocabulary.
+
+#### func EncodedValues.Values
+
+```go
+func (v *EncodedValues) Values() ([]Value, error)
+```
+
+Values materializes dynamic values at a dynamic API boundary.
 
 ### type Error
 
@@ -397,6 +666,14 @@ Arguments []Value
 ```
 
 Arguments contains canonical call arguments.
+
+#### field Event.Encoded
+
+```go
+Encoded *EncodedValues
+```
+
+Encoded retains typed call bytes for generated handlers.
 
 ### type Field
 
@@ -502,6 +779,14 @@ ResourceTypeHash string
 
 ResourceTypeHash is non-empty for resource methods.
 
+#### field Method.Final
+
+```go
+Final bool
+```
+
+Final consumes data-only provider decisions before delivering the result.
+
 ### type Resource
 
 ```go
@@ -542,6 +827,46 @@ type ResourceHandler func(*Context, Method, []Value) ([]Value, error
 
 ResourceHandler dispatches methods for one generated resource implementation.
 
+### type Schema
+
+```go
+type Schema struct { ... }
+```
+
+Schema owns the immutable type vocabulary for one binding.
+
+#### func Schema.Decode
+
+```go
+func (s *Schema) Decode(data []byte) ([]Value, error)
+```
+
+Decode materializes dynamic values using the binding vocabulary.
+
+#### func Schema.Encode
+
+```go
+func (s *Schema) Encode(values []Value) ([]byte, error)
+```
+
+Encode writes dynamic values using the binding vocabulary.
+
+#### func Schema.Encoder
+
+```go
+func (s *Schema) Encoder(count int) *ValueEncoder
+```
+
+Encoder creates a bounded writer for a tuple.
+
+#### func Schema.Parse
+
+```go
+func (s *Schema) Parse(data []byte) (*EncodedValues, error)
+```
+
+Parse copies and validates a public input once at the schema boundary.
+
 ### type Server
 
 ```go
@@ -557,6 +882,14 @@ func (s *Server) Accept() (Event, error)
 ```
 
 Accept waits for the next provider event.
+
+#### func Server.AcceptEncoded
+
+```go
+func (s *Server) AcceptEncoded() (Event, error)
+```
+
+AcceptEncoded waits for a provider event and retains its schema bytes.
 
 #### func Server.Begin
 
@@ -598,6 +931,14 @@ func (s *Server) Export(context *Context, value any, typeHash string, handler Re
 
 Export retains a generated resource implementation until its remote handle is released or the Server closes.
 
+#### func Server.ExportEncoded
+
+```go
+func (s *Server) ExportEncoded(context *Context, value any, typeHash string, handler EncodedResourceHandler) (*Resource, error)
+```
+
+ExportEncoded retains a typed resource implementation until release.
+
 #### func Server.ResourceValue
 
 ```go
@@ -613,6 +954,22 @@ func (s *Server) Respond(requestID uint64, values []Value, callErr error) (resul
 ```
 
 Respond completes one accepted call.
+
+#### func Server.RespondEncoded
+
+```go
+func (s *Server) RespondEncoded(requestID uint64, values *EncodedValues, callErr error) (resultErr error)
+```
+
+RespondEncoded completes a call with typed bytes and the same export cleanup.
+
+#### func Server.Schema
+
+```go
+func (s *Server) Schema() *Schema
+```
+
+Schema returns the immutable provider vocabulary.
 
 ### type ServerOptions
 
@@ -749,3 +1106,227 @@ Resource *Resource `json:"resource,omitempty"`
 ```
 
 Resource stores an opaque resource identity.
+
+### type ValueDecoder
+
+```go
+type ValueDecoder struct { ... }
+```
+
+ValueDecoder reads typed values directly from a validated payload.
+
+#### func ValueDecoder.Bool
+
+```go
+func (d *ValueDecoder) Bool() bool
+```
+
+Bool reads a boolean scalar.
+
+#### func ValueDecoder.Bytes
+
+```go
+func (d *ValueDecoder) Bytes() []byte
+```
+
+Bytes returns a caller-owned byte slice.
+
+#### func ValueDecoder.Count
+
+```go
+func (d *ValueDecoder) Count() int
+```
+
+Count reads a bounded collection count.
+
+#### func ValueDecoder.Done
+
+```go
+func (d *ValueDecoder) Done() error
+```
+
+Done verifies complete tuple consumption.
+
+#### func ValueDecoder.Err
+
+```go
+func (d *ValueDecoder) Err() error
+```
+
+Err returns the first decoding error.
+
+#### func ValueDecoder.Float
+
+```go
+func (d *ValueDecoder) Float() float64
+```
+
+Float reads a floating-point scalar.
+
+#### func ValueDecoder.Header
+
+```go
+func (d *ValueDecoder) Header(typ string) ValueKind
+```
+
+Header validates a value type and reads its wire kind.
+
+#### func ValueDecoder.Int
+
+```go
+func (d *ValueDecoder) Int() int64
+```
+
+Int reads a zigzag signed scalar.
+
+#### func ValueDecoder.Resource
+
+```go
+func (d *ValueDecoder) Resource() *Resource
+```
+
+Resource reads a top-level resource identity.
+
+#### func ValueDecoder.String
+
+```go
+func (d *ValueDecoder) String() string
+```
+
+String reads a UTF-8 string.
+
+#### func ValueDecoder.Uint
+
+```go
+func (d *ValueDecoder) Uint() uint64
+```
+
+Uint reads an unsigned scalar, field ID or count.
+
+### type ValueEncoder
+
+```go
+type ValueEncoder struct { ... }
+```
+
+ValueEncoder writes typed values directly into binding bytes.
+
+#### func ValueEncoder.Begin
+
+```go
+func (w *ValueEncoder) Begin(typ string, kind ValueKind) bool
+```
+
+Begin writes a typed value header and enters its body.
+
+#### func ValueEncoder.Bool
+
+```go
+func (w *ValueEncoder) Bool(v bool)
+```
+
+Bool writes a boolean scalar.
+
+#### func ValueEncoder.Bytes
+
+```go
+func (w *ValueEncoder) Bytes(v []byte)
+```
+
+Bytes copies a byte span into the payload.
+
+#### func ValueEncoder.End
+
+```go
+func (w *ValueEncoder) End()
+```
+
+End completes the current value body.
+
+#### func ValueEncoder.Err
+
+```go
+func (w *ValueEncoder) Err() error
+```
+
+Err returns the first encoding error.
+
+#### func ValueEncoder.Finish
+
+```go
+func (w *ValueEncoder) Finish() (*EncodedValues, error)
+```
+
+Finish validates the tuple and seals the writer.
+
+#### func ValueEncoder.Float
+
+```go
+func (w *ValueEncoder) Float(v float64)
+```
+
+Float writes a floating-point scalar.
+
+#### func ValueEncoder.Int
+
+```go
+func (w *ValueEncoder) Int(v int64)
+```
+
+Int writes a signed scalar using zigzag encoding.
+
+#### func ValueEncoder.Key
+
+```go
+func (w *ValueEncoder) Key(key *EncodedValues)
+```
+
+Key appends a key prepared under this writer's schema.
+
+#### func ValueEncoder.KeyEncoder
+
+```go
+func (w *ValueEncoder) KeyEncoder() *ValueEncoder
+```
+
+KeyEncoder creates a writer for one canonical map key.
+
+#### func ValueEncoder.Resource
+
+```go
+func (w *ValueEncoder) Resource(ref *Resource)
+```
+
+Resource writes a top-level resource identity.
+
+#### func ValueEncoder.Size
+
+```go
+func (w *ValueEncoder) Size(count int, width int) bool
+```
+
+Size checks a collection count and writes it.
+
+#### func ValueEncoder.String
+
+```go
+func (w *ValueEncoder) String(v string)
+```
+
+String writes a UTF-8 string.
+
+#### func ValueEncoder.Uint
+
+```go
+func (w *ValueEncoder) Uint(v uint64)
+```
+
+Uint writes an unsigned scalar, field ID or count.
+
+### type ValueKind
+
+```go
+type ValueKind uint64
+```
+
+ValueKind identifies the schema wire representation.

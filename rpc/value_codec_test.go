@@ -32,7 +32,7 @@ func TestValueCodecRejectsOutOfRangeKind(t *testing.T) {
 	var encoded wireEncoder
 	encoded.Uint(1)
 	encoded.String("int64")
-	encoded.Uint(256 + uint64(wireNil))
+	encoded.Uint(256 + uint64(ValueNil))
 	if _, err := DecodeValues(encoded.Bytes(), Limits{}); err == nil {
 		t.Fatal("out-of-range value kind was accepted")
 	}

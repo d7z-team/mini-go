@@ -28,8 +28,10 @@ const (
 )
 
 type StatusError struct {
-	Code    Code
-	Message string
+	Code     Code
+	Message  string
+	Metadata Metadata
+	Trailers Metadata
 }
 
 // Is reports whether the status describes an unsupported operation.

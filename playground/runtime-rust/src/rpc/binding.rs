@@ -41,6 +41,14 @@ pub trait Provider: Send + Sync {
     ) -> BoxFuture<'_, Result<Arc<dyn ProviderLease>>>;
 }
 pub trait ProviderLease: Send + Sync {
+    fn invoke_encoded(
+        &self,
+        context: CallContext,
+        method: Method,
+        arguments: EncodedValues,
+    ) -> BoxFuture<'_, Result<ProviderResult>> {
+        Box::pin(async move { self.invoke(context, method, arguments.values()?).await })
+    }
     fn invoke(
         &self,
         context: CallContext,
@@ -50,6 +58,19 @@ pub trait ProviderLease: Send + Sync {
     fn close(&self) -> BoxFuture<'_, Result<()>>;
 }
 pub trait Resource: Send + Sync + std::any::Any {
+    fn invoke_encoded(
+        &self,
+        context: CallContext,
+        method: String,
+        arguments: EncodedValues,
+    ) -> BoxFuture<'_, Result<EncodedValues>> {
+        Box::pin(async move {
+            let values = self.invoke(context, method, arguments.values()?).await?;
+            arguments
+                .schema()
+                .encode_values(&values, arguments.limits())
+        })
+    }
     fn invoke(
         &self,
         context: CallContext,
@@ -72,11 +93,23 @@ pub struct MethodBinding {
     pub method: Method,
     pub invoke: Option<MethodHandler>,
 }
+pub type EncodedMethodHandler = Arc<
+    dyn Fn(CallContext, EncodedValues) -> BoxFuture<'static, Result<EncodedValues>> + Send + Sync,
+>;
+pub struct EncodedMethodBinding {
+    pub method: Method,
+    pub invoke: Option<EncodedMethodHandler>,
+}
+#[derive(Clone)]
+enum Handler {
+    Dynamic(MethodHandler),
+    Encoded(EncodedMethodHandler),
+}
 
 /// Immutable provider declarations; each binding owns its selected handler set.
 pub struct StaticProvider {
     contract: Contract,
-    handlers: BTreeMap<Method, MethodHandler>,
+    handlers: BTreeMap<Method, Handler>,
 }
 impl StaticProvider {
     pub fn new(bindings: Vec<MethodBinding>) -> Result<Self> {
@@ -88,7 +121,24 @@ impl StaticProvider {
             }
             methods.push(binding.method.clone());
             if let Some(handler) = binding.invoke {
-                handlers.insert(binding.method, handler);
+                handlers.insert(binding.method, Handler::Dynamic(handler));
+            }
+        }
+        Ok(Self {
+            contract: Contract::new(methods).normalized(&Limits::default())?,
+            handlers,
+        })
+    }
+    pub fn new_encoded(bindings: Vec<EncodedMethodBinding>) -> Result<Self> {
+        let mut methods = Vec::new();
+        let mut handlers = BTreeMap::new();
+        for binding in bindings {
+            if binding.invoke.is_none() && binding.method.resource_type_hash.is_empty() {
+                return Err(Status::new("invalid_argument", "RPC method has no handler"));
+            }
+            methods.push(binding.method.clone());
+            if let Some(handler) = binding.invoke {
+                handlers.insert(binding.method, Handler::Encoded(handler));
             }
         }
         Ok(Self {
@@ -123,7 +173,7 @@ impl Provider for StaticProvider {
     }
 }
 struct StaticLease {
-    handlers: BTreeMap<Method, MethodHandler>,
+    handlers: BTreeMap<Method, Handler>,
     closed: AtomicBool,
 }
 impl ProviderLease for StaticLease {
@@ -141,7 +191,42 @@ impl ProviderLease for StaticLease {
                 .handlers
                 .get(&method)
                 .ok_or_else(|| Status::new("unimplemented", "RPC handler unavailable"))?;
-            Ok(ProviderResult::new(handler(context, arguments).await?))
+            match handler {
+                Handler::Dynamic(handler) => {
+                    Ok(ProviderResult::new(handler(context, arguments).await?))
+                }
+                Handler::Encoded(handler) => {
+                    let schema = Schema::new(&[], &Limits::default())?;
+                    let arguments = schema.encode_values(&arguments, &Limits::default())?;
+                    Ok(ProviderResult::new(
+                        handler(context, arguments).await?.values()?,
+                    ))
+                }
+            }
+        })
+    }
+    fn invoke_encoded(
+        &self,
+        context: CallContext,
+        method: Method,
+        arguments: EncodedValues,
+    ) -> BoxFuture<'_, Result<ProviderResult>> {
+        Box::pin(async move {
+            if self.closed.load(Ordering::Acquire) {
+                return Err(Status::new("unavailable", "RPC provider lease closed"));
+            }
+            match self
+                .handlers
+                .get(&method)
+                .ok_or_else(|| Status::new("unimplemented", "RPC handler unavailable"))?
+            {
+                Handler::Dynamic(handler) => Ok(ProviderResult::new(
+                    handler(context, arguments.values()?).await?,
+                )),
+                Handler::Encoded(handler) => {
+                    Ok(ProviderResult::encoded(handler(context, arguments).await?))
+                }
+            }
         })
     }
     fn close(&self) -> BoxFuture<'_, Result<()>> {
@@ -155,18 +240,28 @@ impl ProviderLease for StaticLease {
 /// Proxy providers retain a downstream decision until their caller decides.
 pub struct ProviderResult {
     pub values: Vec<Value>,
+    pub encoded: Option<EncodedValues>,
     pub decision: Option<PendingResult>,
 }
 impl ProviderResult {
     pub fn new(values: Vec<Value>) -> Self {
         Self {
             values,
+            encoded: None,
+            decision: None,
+        }
+    }
+    pub fn encoded(values: EncodedValues) -> Self {
+        Self {
+            values: Vec::new(),
+            encoded: Some(values),
             decision: None,
         }
     }
     pub fn proxy(result: PendingResult) -> Self {
         Self {
             values: result.values.clone(),
+            encoded: result.encoded.clone(),
             decision: Some(result),
         }
     }
@@ -184,10 +279,21 @@ type Decision = (bool, oneshot::Sender<Result<AcceptedResult>>);
 /// A provisional reply; dropping it requests discard from its existing owner.
 pub struct PendingResult {
     pub values: Vec<Value>,
+    pub encoded: Option<EncodedValues>,
+    pub metadata: BTreeMap<String, String>,
+    pub trailers: BTreeMap<String, String>,
     pub(crate) decision: Option<oneshot::Sender<Decision>>,
 }
 impl PendingResult {
     pub async fn accept(mut self) -> Result<AcceptedResult> {
+        if self.decision.is_none() {
+            return Ok(AcceptedResult {
+                values: std::mem::take(&mut self.values),
+                encoded: self.encoded.take(),
+                release: None,
+                forwarded: Vec::new(),
+            });
+        }
         let (sender, receiver) = oneshot::channel();
         self.decision
             .take()
@@ -225,16 +331,39 @@ impl Drop for PendingResult {
 /// Accepted resources remain protected until their final consumer commits delivery.
 pub struct AcceptedResult {
     pub values: Vec<Value>,
+    pub encoded: Option<EncodedValues>,
     pub(crate) release: Option<Box<dyn FnOnce() + Send>>,
     pub(crate) forwarded: Vec<AcceptedResult>,
 }
 impl AcceptedResult {
+    pub fn consume_encoded(mut self, schema: &Schema, limits: &Limits) -> Result<EncodedValues> {
+        let values = if let Some(values) = self.encoded.take() {
+            schema.convert(&values, limits)?
+        } else {
+            schema.encode_values(&self.values, limits)?
+        };
+        self.release = None;
+        for forwarded in std::mem::take(&mut self.forwarded) {
+            forwarded.commit();
+        }
+        Ok(values)
+    }
     pub fn consume(mut self) -> Vec<Value> {
         self.release = None;
         for forwarded in std::mem::take(&mut self.forwarded) {
-            forwarded.consume();
+            forwarded.commit();
+        }
+        if let Some(encoded) = self.encoded.take() {
+            return encoded.values().expect("validated RPC payload");
         }
         std::mem::take(&mut self.values)
+    }
+    /// Commits ownership without materializing dynamic values.
+    pub fn commit(mut self) {
+        self.release = None;
+        for forwarded in std::mem::take(&mut self.forwarded) {
+            forwarded.commit();
+        }
     }
 }
 impl Drop for AcceptedResult {
@@ -246,6 +375,23 @@ impl Drop for AcceptedResult {
 }
 
 pub(crate) trait Binding: Send + Sync {
+    fn invoke_encoded(
+        &self,
+        context: CallContext,
+        call: Call,
+        arguments: EncodedValues,
+    ) -> BoxFuture<'_, Result<PendingResult>> {
+        Box::pin(async move {
+            self.invoke(
+                context,
+                Call {
+                    arguments: arguments.values()?,
+                    ..call
+                },
+            )
+            .await
+        })
+    }
     fn resource_count(&self) -> usize;
     fn drain(&self);
     fn invoke(&self, context: CallContext, call: Call) -> BoxFuture<'_, Result<PendingResult>>;
@@ -262,6 +408,7 @@ pub(crate) trait Binding: Send + Sync {
 pub struct RouteSet {
     pub contract: Contract,
     pub epoch: u64,
+    schema: Schema,
     pub(crate) binding: Arc<dyn Binding>,
     handles: Mutex<BTreeMap<u64, Weak<ResourceHandle>>>,
 }
@@ -273,20 +420,112 @@ impl RouteSet {
     pub fn close(&self) {
         self.binding.drain();
     }
-    pub(crate) fn new(contract: Contract, epoch: u64, binding: Arc<dyn Binding>) -> Arc<Self> {
+    pub(crate) fn new(
+        contract: Contract,
+        epoch: u64,
+        binding: Arc<dyn Binding>,
+        schema: Schema,
+    ) -> Arc<Self> {
         Arc::new(Self {
+            schema,
             contract,
             epoch,
             binding,
             handles: Mutex::new(BTreeMap::new()),
         })
     }
+    pub fn schema(&self) -> &Schema {
+        &self.schema
+    }
     pub async fn invoke(&self, context: CallContext, call: Call) -> Result<PendingResult> {
+        let mut result = self.invoke_prepared(context, call, None).await?;
+        if let Some(encoded) = result.encoded.take() {
+            result.values = encoded.values()?;
+        }
+        Ok(result)
+    }
+    pub async fn invoke_encoded(
+        &self,
+        context: CallContext,
+        method: Method,
+        receiver: Option<ResourceRef>,
+        arguments: EncodedValues,
+    ) -> Result<PendingResult> {
+        self.invoke_prepared(
+            context,
+            Call {
+                method,
+                receiver,
+                arguments: Vec::new(),
+            },
+            Some(arguments),
+        )
+        .await
+    }
+    async fn invoke_prepared(
+        &self,
+        context: CallContext,
+        call: Call,
+        arguments: Option<EncodedValues>,
+    ) -> Result<PendingResult> {
         context.check()?;
         if !self.contract.methods.contains(&call.method) {
             return Err(Status::new("unimplemented", "RPC method is not bound"));
         }
-        self.binding.invoke(context, call).await
+        let final_result = call.method.final_result;
+        let response_metadata = context.response_metadata.clone();
+        let result = if let Some(arguments) = arguments {
+            self.binding.invoke_encoded(context, call, arguments).await
+        } else {
+            self.binding.invoke(context, call).await
+        };
+        let result = result.map_err(|mut error| {
+            let response = response_metadata.lock().unwrap();
+            if error.metadata.is_empty() {
+                error.metadata = response.headers.clone();
+            }
+            if error.trailers.is_empty() {
+                error.trailers = response.trailers.clone();
+            }
+            error
+        })?;
+        if !final_result {
+            return Ok(result);
+        }
+        if result
+            .encoded
+            .as_ref()
+            .is_some_and(|values| values.resources().next().is_some())
+            || result
+                .values
+                .iter()
+                .any(|value| matches!(value.data, Data::Resource(_)))
+        {
+            result.discard().await?;
+            return Err(Status::new(
+                "failed_precondition",
+                "RPC final delivery requires data-only results",
+            ));
+        }
+        let mut metadata = result.metadata.clone();
+        let mut trailers = result.trailers.clone();
+        let mut accepted = result.accept().await?;
+        let encoded = accepted.encoded.take();
+        let values = accepted.consume();
+        let response = response_metadata.lock().unwrap();
+        if !response.headers.is_empty() {
+            metadata = response.headers.clone();
+        }
+        if !response.trailers.is_empty() {
+            trailers = response.trailers.clone();
+        }
+        Ok(PendingResult {
+            values,
+            encoded,
+            metadata,
+            trailers,
+            decision: None,
+        })
     }
     pub fn bind_resource(self: &Arc<Self>, reference: ResourceRef) -> Result<Arc<ResourceHandle>> {
         self.binding.validate_resource(&reference)?;
@@ -540,15 +779,13 @@ impl LocalState {
 }
 
 struct LocalBinding(Arc<LocalState>);
-impl Binding for LocalBinding {
-    fn resource_count(&self) -> usize {
-        self.0.resources.lock().unwrap().len()
-    }
-    fn drain(&self) {
-        self.0.draining.store(true, Ordering::Release);
-        self.0.finalize_if_idle();
-    }
-    fn invoke(&self, mut context: CallContext, call: Call) -> BoxFuture<'_, Result<PendingResult>> {
+impl LocalBinding {
+    fn invoke_prepared(
+        &self,
+        mut context: CallContext,
+        call: Call,
+        arguments: Option<EncodedValues>,
+    ) -> BoxFuture<'_, Result<PendingResult>> {
         Box::pin(async move {
             let state = &self.0;
             if state.closing.is_cancelled()
@@ -556,8 +793,17 @@ impl Binding for LocalBinding {
             {
                 return Err(Status::new("unavailable", "RPC binding closed"));
             }
-            validate_values(&call.arguments, &state.limits)?;
+            if let Some(arguments) = &arguments {
+                arguments.validate(&state.limits)?;
+            } else {
+                validate_values(&call.arguments, &state.limits)?;
+            }
             let mut borrowed = BTreeMap::new();
+            if let Some(arguments) = &arguments {
+                for reference in arguments.resources() {
+                    borrowed.insert(reference.object_id, state.resource(reference, true)?);
+                }
+            }
             for value in &call.arguments {
                 if let Data::Resource(reference) = &value.data {
                     borrowed.insert(reference.object_id, state.resource(reference, true)?);
@@ -637,7 +883,10 @@ impl Binding for LocalBinding {
             let wait_context = context.clone();
             self.0.runtime.spawn(async move {
                 let invocation = async {
-                    if let Some(resource) = resource { Ok(ProviderResult::new(resource.resource.invoke(context.clone(), call.method.name, call.arguments).await?)) }
+                    if let Some(resource) = resource {
+                        if let Some(arguments)=arguments { Ok(ProviderResult::encoded(resource.resource.invoke_encoded(context.clone(),call.method.name,arguments).await?)) }
+                        else { Ok(ProviderResult::new(resource.resource.invoke(context.clone(), call.method.name, call.arguments).await?)) }
+                    } else if let Some(arguments)=arguments { lease.unwrap().invoke_encoded(context.clone(),call.method,arguments).await }
                     else { lease.unwrap().invoke(context.clone(), call.method, call.arguments).await }
                 };
                 let response = tokio::select! {
@@ -648,20 +897,26 @@ impl Binding for LocalBinding {
                 let entries = exports.entries.lock().unwrap().take().unwrap_or_default();
                 exports.borrowed.lock().unwrap().clear();
                 drop(resource_permits);
-                let response = response.and_then(|response| { validate_values(&response.values, &state.limits)?; Ok(response) });
+                let response = response.and_then(|response| { if let Some(encoded)=&response.encoded { encoded.validate(&state.limits)?; } else {validate_values(&response.values, &state.limits)?;} Ok(response) });
                 match response {
                     Err(error) => { let _ = send.send(Err(error)); for entry in entries { entry.closing.cancel(); } }
                     Ok(mut response) => {
+                        if let Some(proxy)=&response.decision {
+                            let mut metadata=context.response_metadata.lock().unwrap();
+                            if metadata.headers.is_empty(){metadata.headers=proxy.metadata.clone();}
+                            if metadata.trailers.is_empty(){metadata.trailers=proxy.trailers.clone();}
+                        }
                         let (decision, decisions) = oneshot::channel();
                         let values = response.values.clone();
-                        let _ = send.send(Ok(PendingResult { values, decision: Some(decision) }));
+                        let metadata = context.response_metadata.lock().unwrap().clone();
+                        let _ = send.send(Ok(PendingResult { values, encoded:response.encoded.clone(), metadata:metadata.headers, trailers:metadata.trailers, decision: Some(decision) }));
                         let decision = tokio::select! { _ = state.closing.cancelled() => None, decision = decisions => decision.ok() };
                         if let Some((true, ack)) = decision {
                             let accepted = if let Some(proxy) = response.decision.take() { proxy.accept().await.map(Some) } else { Ok(None) };
                             match accepted {
                                 Ok(proxy) => {
                                     for entry in &entries { entry.active.store(true, Ordering::Release); }
-                                    let _ = ack.send(Ok(AcceptedResult { values: response.values, forwarded: proxy.into_iter().collect(), release: Some(Box::new(move || {
+                                    let _ = ack.send(Ok(AcceptedResult { values: response.values, encoded:response.encoded, forwarded: proxy.into_iter().collect(), release: Some(Box::new(move || {
                                         for entry in entries { entry.closing.cancel(); }
                                     })) }));
                                 }
@@ -676,7 +931,7 @@ impl Binding for LocalBinding {
                                 let closed = done.wait_for(|v| v.is_some()).await;
                                 if let Ok(closed) = closed && let Some(Err(error)) = &*closed { result = Err(error.clone()); }
                             }
-                            if let Some((false, ack)) = decision { let _ = ack.send(result.map(|()| AcceptedResult { values: Vec::new(), release: None, forwarded: Vec::new() })); }
+                            if let Some((false, ack)) = decision { let _ = ack.send(result.map(|()| AcceptedResult { values: Vec::new(), encoded:None, release: None, forwarded: Vec::new() })); }
                         }
                     }
                 }
@@ -692,6 +947,26 @@ impl Binding for LocalBinding {
                 })
                 .await
         })
+    }
+}
+impl Binding for LocalBinding {
+    fn resource_count(&self) -> usize {
+        self.0.resources.lock().unwrap().len()
+    }
+    fn drain(&self) {
+        self.0.draining.store(true, Ordering::Release);
+        self.0.finalize_if_idle();
+    }
+    fn invoke(&self, context: CallContext, call: Call) -> BoxFuture<'_, Result<PendingResult>> {
+        self.invoke_prepared(context, call, None)
+    }
+    fn invoke_encoded(
+        &self,
+        context: CallContext,
+        call: Call,
+        arguments: EncodedValues,
+    ) -> BoxFuture<'_, Result<PendingResult>> {
+        self.invoke_prepared(context, call, Some(arguments))
     }
     fn validate_resource(&self, reference: &ResourceRef) -> Result<()> {
         self.0.resource(reference, false).map(|_| ())
@@ -833,6 +1108,7 @@ impl Binder for LocalBinder {
         Box::pin(async move {
             context.check()?;
             let contract = request.contract.normalized(&self.limits)?;
+            let schema = Schema::new(&contract.value_types, &self.limits)?;
             let mut groups: BTreeMap<String, Vec<Method>> = BTreeMap::new();
             let mut available = Vec::new();
             for method in &contract.methods {
@@ -865,7 +1141,7 @@ impl Binder for LocalBinder {
                 let mut failure = None;
                 for (service, methods) in groups {
                     let mut selected = request.clone();
-                    selected.contract = Contract::new(methods);
+                    selected.contract = Contract::new(methods).with_value_types(contract.value_types.clone());
                     let bound = tokio::select! {
                         _ = sender.closed() => Err(Status::new("canceled", "RPC bind caller dropped")),
                         result = context
@@ -922,7 +1198,7 @@ impl Binder for LocalBinder {
                     peer: request.peer,
                     provider: request.provider,
                 });
-                let routes = RouteSet::new(contract, epoch, Arc::new(LocalBinding(state.clone())));
+                let routes = RouteSet::new(contract, epoch, Arc::new(LocalBinding(state.clone())),schema);
                 runtime.spawn(async move {
                     state.closing.cancelled().await;
                     let _calls = state

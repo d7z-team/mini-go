@@ -1,11 +1,52 @@
 [
-  {"name":"close-lease-seven","kind":"ffi-request","hex":"126d696e69676f2e6d7270632e6666692f763305636c6f7365000700000000000000000000000000000000"},
-  {"name":"lease-seven-reply","kind":"ffi-response","hex":"126d696e69676f2e6d7270632e6666692f7633000700000000000000000000"},
-  {"name":"ready-from-p","kind":"endpoint","hex":"4d47525001020000000000017000000000000000000000000000000000"},
-  {"name":"whole-abc","kind":"fragment","hex":"4d47524601010300616263"},
-  {"name":"truncated-request","kind":"ffi-request","hex":"116d69","invalid":true},
-  {"name":"trailing-reply","kind":"ffi-response","hex":"126d696e69676f2e6d7270632e6666692f763300070000000000000000000001","invalid":true},
-  {"name":"unsupported-envelope-version","kind":"endpoint","hex":"4d4752500202000001700000000000000000000000000000000000","invalid":true},
-  {"name":"noncanonical-kind","kind":"endpoint","hex":"4d475250018200000001700000000000000000000000000000000000","invalid":true},
-  {"name":"fragment-past-total","kind":"fragment","hex":"4d47524601010303616263","invalid":true}
+  {
+    "hex": "126d696e69676f2e6d7270632e6666692f763505636c6f73650007000000000000000000000000000000000000",
+    "kind": "ffi-request",
+    "name": "close-lease-seven"
+  },
+  {
+    "hex": "126d696e69676f2e6d7270632e6666692f763500070000000000000000000000",
+    "kind": "ffi-response",
+    "name": "lease-seven-reply"
+  },
+  {
+    "hex": "4d4752500202017000000000",
+    "kind": "endpoint",
+    "name": "ready-from-p"
+  },
+  {
+    "hex": "4d47524601010300616263",
+    "kind": "fragment",
+    "name": "whole-abc"
+  },
+  {
+    "hex": "116d69",
+    "invalid": true,
+    "kind": "ffi-request",
+    "name": "truncated-request"
+  },
+  {
+    "hex": "126d696e69676f2e6d7270632e6666692f763300070000000000000000000001",
+    "invalid": true,
+    "kind": "ffi-response",
+    "name": "trailing-reply"
+  },
+  {
+    "hex": "4d4752500302017000000000",
+    "invalid": true,
+    "kind": "endpoint",
+    "name": "unsupported-envelope-version"
+  },
+  {
+    "hex": "4d475250028200017000000000",
+    "invalid": true,
+    "kind": "endpoint",
+    "name": "noncanonical-kind"
+  },
+  {
+    "hex": "4d47524601010303616263",
+    "invalid": true,
+    "kind": "fragment",
+    "name": "fragment-past-total"
+  }
 ]

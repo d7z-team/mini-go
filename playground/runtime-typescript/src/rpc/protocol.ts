@@ -7,14 +7,19 @@ import type {
   RPCPublishOptions,
   RPCStats,
   RPCValue,
+  RPCCallStages,
 } from "./types";
 
 export interface RPCFailure {
   message: string;
   code?: string;
+  metadata?: Readonly<Record<string, string>>;
+  trailers?: Readonly<Record<string, string>>;
 }
 
-export type RPCConfiguration = Omit<RPCConnectOptions, "signal" | "workerUrl">;
+export type RPCConfiguration = Omit<RPCConnectOptions, "signal" | "workerUrl" | "observer"> & {
+  observe?: boolean;
+};
 
 export type RPCRequest =
   | { kind: "create"; url: string; options: RPCConfiguration }
@@ -31,7 +36,10 @@ export type RPCRequest =
       method: RPCMethod;
       receiver?: number;
       arguments: readonly RPCValue[];
+      encoded?: Uint8Array;
+      valueTypes?: readonly string[];
       timeoutMs?: number;
+      metadata?: Readonly<Record<string, string>>;
     }
   | { kind: "accept" | "discard"; id: number; result: number }
   | { kind: "closeBinding"; id: number; binding: number }
@@ -45,17 +53,24 @@ export type RPCRequest =
     }
   | { kind: "closePublication"; id: number; publication: number }
   | { kind: "stats"; id: number }
+  | { kind: "drain"; id: number; timeoutMs?: number }
   | { kind: "cancel"; id: number }
   | {
       kind: "providerResult";
       call: number;
       values: readonly RPCValue[];
+      encoded?: Uint8Array;
+      valueTypes?: readonly string[];
       error?: RPCFailure;
+      metadata?: Readonly<Record<string, string>>;
+      trailers?: Readonly<Record<string, string>>;
+      stages?: Partial<RPCCallStages>;
     }
   | { kind: "resourceClosed"; close: number; error?: RPCFailure }
   | { kind: "close" };
 
 export type RPCResponse =
+  | { kind: "callObserved"; event: import("./types").RPCCallEvent }
   | { kind: "ready" | "closed" }
   | { kind: "fatal"; error: RPCFailure }
   | { kind: "response"; id: number; value?: unknown; error?: RPCFailure }
@@ -66,8 +81,12 @@ export type RPCResponse =
       resource?: number;
       method: string;
       arguments: readonly RPCValue[];
+      encoded?: Uint8Array;
+      valueTypes?: readonly string[];
       peer: { identity: string; attributes: Record<string, string> };
       providerName: string;
+      metadata: Readonly<Record<string, string>>;
+      requestBytes: number;
       timeoutMs?: number;
     }
   | { kind: "providerCancel"; id: number }

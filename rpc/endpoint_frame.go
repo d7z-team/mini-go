@@ -8,11 +8,11 @@ import (
 )
 
 // EndpointProtocol identifies the binary Endpoint wire contract.
-const EndpointProtocol = "minigo.rpc.endpoint.v12"
+const EndpointProtocol = "minigo.rpc.endpoint.v13"
 
 const (
 	endpointFrameMagic   = "MGRP"
-	endpointFrameVersion = byte(1)
+	endpointFrameVersion = byte(2)
 )
 
 const (
@@ -30,6 +30,8 @@ const (
 	endpointKindAccepted
 	endpointKindOffer
 	endpointKindDone
+	endpointKindDrain
+	endpointKindCredit
 )
 
 var endpointKinds = map[string]uint64{
@@ -38,6 +40,8 @@ var endpointKinds = map[string]uint64{
 	"close": endpointKindClose, "cancel": endpointKindCancel,
 	"renew": endpointKindRenew, "renew_ack": endpointKindRenewAck, "accepted": endpointKindAccepted,
 	"offer": endpointKindOffer, "done": endpointKindDone,
+	"drain":  endpointKindDrain,
+	"credit": endpointKindCredit,
 }
 
 type endpointFrame struct {
@@ -63,8 +67,12 @@ type endpointFrame struct {
 	LeaseTTL         int64
 	AdmissionTimeout int64
 	MaxCallDuration  int64
+	Metadata         Metadata
+	Trailers         Metadata
+	receipt          *endpointReceipt
 	queuedAt         time.Time
 	writeDone        chan error
+	observation      *callObservation
 }
 
 type wireLimits struct {
@@ -82,13 +90,19 @@ type wireLimits struct {
 }
 
 type wireCall struct {
-	Method    Method
+	Slot      uint64
 	Receiver  *ResourceRef
 	Arguments []byte
 }
 
 func validateEndpointFrame(frame endpointFrame) error {
-	if frame.Origin == "" || !utf8.ValidString(frame.Origin) {
+	if err := validateMetadata(frame.Metadata); err != nil {
+		return err
+	}
+	if err := validateMetadata(frame.Trailers); err != nil {
+		return err
+	}
+	if frame.Origin == "" || len(frame.Origin) > 64 || !utf8.ValidString(frame.Origin) {
 		return errors.New("rpc frame has no origin")
 	}
 	if frame.LeaseTTL < 0 || frame.AdmissionTimeout < 0 || frame.MaxCallDuration < 0 {
@@ -113,13 +127,23 @@ func validateEndpointFrame(frame endpointFrame) error {
 			}
 		}
 	}
-	if frame.Call != nil && (!validWireMethodText(frame.Call.Method) || frame.Call.Receiver != nil && !utf8.ValidString(frame.Call.Receiver.TypeHash)) {
+	if frame.Call != nil && frame.Call.Receiver != nil && !utf8.ValidString(frame.Call.Receiver.TypeHash) {
 		return errors.New("rpc call contains invalid UTF-8")
 	}
 	if frame.Ref != nil && !utf8.ValidString(frame.Ref.TypeHash) {
 		return errors.New("rpc resource contains invalid UTF-8")
 	}
 	switch frame.Kind {
+	case "credit":
+		if frame.Reply || frame.ID != 0 || frame.TargetID != 0 || frame.Binding == 0 {
+			return errors.New("invalid rpc credit frame")
+		}
+		return nil
+	case "drain":
+		if frame.Reply || frame.ID != 0 {
+			return errors.New("invalid rpc drain frame")
+		}
+		return nil
 	case "hello":
 		if frame.Reply || frame.Protocol == "" || frame.Limits == nil || frame.ID != 0 || frame.TargetID != 0 {
 			return errors.New("invalid rpc hello frame")
@@ -218,7 +242,7 @@ func limitsFromWire(limits wireLimits) Limits {
 }
 
 func validateWireLimits(limits wireLimits) error {
-	if limits.FrameBytes < 256 || limits.MessageBytes <= 0 || limits.InFlightBytes < limits.MessageBytes ||
+	if limits.FrameBytes < 256 || limits.MessageBytes <= 0 || limits.InFlightBytes/2 < limits.MessageBytes ||
 		limits.Bindings <= 0 || limits.PendingCalls <= 0 || limits.PendingResults <= 0 || limits.PendingControls <= 0 ||
 		limits.Resources <= 0 || limits.Methods <= 0 || limits.ValueDepth <= 0 || limits.ValueElements <= 0 {
 		return errors.New("invalid rpc endpoint limits")

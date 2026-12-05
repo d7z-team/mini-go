@@ -76,3 +76,54 @@ func TestValueCodecPreservesByteSlicePresence(t *testing.T) {
 		t.Fatal("non-canonical varint was accepted")
 	}
 }
+
+func TestTypedSchemaCodec(t *testing.T) {
+	schema := NewSchema([]string{"example.Message", "[]uint8", "int32"})
+	w := schema.Encoder(1)
+	w.Begin("example.Message", ValueStruct)
+	w.Size(2, 1)
+	w.Uint(1)
+	w.Begin("[]uint8", ValueBytes)
+	w.Bytes([]byte{})
+	w.End()
+	w.Uint(2)
+	w.Begin("int32", ValueInt)
+	w.Int(-42)
+	w.End()
+	w.End()
+	values, err := w.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected, err := schema.Encode([]Value{{Type: "example.Message", Kind: "struct", Fields: []Field{
+				{ID: 1, Value: Value{Type: "[]uint8", Kind: "bytes", Bytes: []byte{}}},
+				{ID: 2, Value: Value{Type: "int32", Kind: "int", Signed: -42}},
+			}}})
+	if err != nil || string(values.Bytes()) != string(expected) {
+		t.Fatalf("typed payload = %v / %v", values.Bytes(), err)
+	}
+	parsed, err := schema.Parse(expected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected[0] = 0
+	d := parsed.Decoder(1)
+	if d.Header("example.Message") != ValueStruct || d.Count() != 2 || d.Uint() != 1 || d.Header("[]uint8") != ValueBytes {
+		t.Fatal("message shape changed")
+	}
+	if data := d.Bytes(); data == nil || len(data) != 0 {
+		t.Fatal("empty byte presence changed")
+	}
+	if d.Uint() != 2 || d.Header("int32") != ValueInt || d.Int() != -42 {
+		t.Fatal("signed value changed")
+	}
+	if err := d.Done(); err != nil {
+		t.Fatal(err)
+	}
+	if w.Begin("int32", ValueInt) {
+		t.Fatal("finished writer accepted another value")
+	}
+	if _, err := schema.Parse([]byte{1, 1, 1, 1}); err == nil {
+		t.Fatal("type/kind mismatch accepted")
+	}
+}

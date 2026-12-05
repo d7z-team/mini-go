@@ -13,6 +13,23 @@ use std::time::Instant;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 
 pub trait UnaryInvoker: Send + Sync {
+    fn invoke_encoded(
+        &self,
+        context: CallContext,
+        call: Call,
+        arguments: EncodedValues,
+    ) -> BoxFuture<'_, Result<PendingResult>> {
+        Box::pin(async move {
+            self.invoke(
+                context,
+                Call {
+                    arguments: arguments.values()?,
+                    ..call
+                },
+            )
+            .await
+        })
+    }
     fn invoke(&self, context: CallContext, call: Call) -> BoxFuture<'_, Result<PendingResult>>;
 }
 pub trait UnaryInterceptor: Send + Sync {
@@ -37,6 +54,17 @@ pub trait ProviderPublisher: Send + Sync {
 }
 struct BoundInvoker(Arc<RouteSet>);
 impl UnaryInvoker for BoundInvoker {
+    fn invoke_encoded(
+        &self,
+        context: CallContext,
+        call: Call,
+        arguments: EncodedValues,
+    ) -> BoxFuture<'_, Result<PendingResult>> {
+        Box::pin(
+            self.0
+                .invoke_encoded(context, call.method, call.receiver, arguments),
+        )
+    }
     fn invoke(&self, context: CallContext, call: Call) -> BoxFuture<'_, Result<PendingResult>> {
         Box::pin(self.0.invoke(context, call))
     }
@@ -52,6 +80,7 @@ impl UnaryInvoker for Intercepted {
 }
 
 pub struct HostOptions {
+    pub observer: Option<CallObserver>,
     pub runtime: Handle,
     pub providers: Vec<Arc<dyn Provider>>,
     pub fallback: Option<Arc<dyn Binder>>,
@@ -65,6 +94,7 @@ impl HostOptions {
     pub fn new(runtime: Handle) -> Self {
         let limits = Limits::default();
         Self {
+            observer: None,
             runtime,
             providers: Vec::new(),
             fallback: None,
@@ -302,6 +332,7 @@ impl Lease {
     }
 }
 struct HeldResult {
+    method: Method,
     lease: u64,
     result: PendingResult,
     _slot: OwnedSemaphorePermit,
@@ -416,84 +447,145 @@ impl SessionState {
                 discard = Some(Box::new(move || lease.closing.cancel()));
             }
             "call" | "call_data" | "call_owned" => {
-                let lease = self
-                    .leases
-                    .lock()
-                    .unwrap()
-                    .get(&request.lease)
-                    .cloned()
-                    .ok_or_else(|| Status::new("unavailable", "RPC lease closed"))?;
-                if lease.closing.is_cancelled() {
-                    return Err(Status::new("unavailable", "RPC lease closed"));
+                let mut context = context;
+                if self.options.observer.is_some() {
+                    context.observation =
+                        Some(Arc::new(super::observation::Observation::default()));
                 }
-                let LeaseValue::Routes(routes) = &lease.value else {
-                    return Err(Status::new("invalid_argument", "RPC lease is a provider"));
-                };
-                let mut invoke: Arc<dyn UnaryInvoker> = Arc::new(BoundInvoker(routes.clone()));
-                for interceptor in self.options.interceptors.iter().rev() {
-                    invoke = Arc::new(Intercepted {
-                        interceptor: interceptor.clone(),
-                        next: invoke,
-                    });
-                }
-                let result = invoke
-                    .invoke(
-                        context,
-                        Call {
-                            method: request.method,
-                            receiver: request.receiver,
-                            arguments: decode_values(&request.payload, &self.options.limits)?,
-                        },
-                    )
-                    .await?;
-                if request.operation == "call_data"
-                    && result
-                        .values
-                        .iter()
-                        .any(|v| matches!(v.data, Data::Resource(_)))
-                {
-                    result.discard().await?;
-                    return Err(Status::protocol("data method returned a resource"));
-                }
-                response.payload = encode_values(&result.values, &self.options.limits)?;
-                if request.operation == "call_owned" {
-                    let slot = self
-                        .result_slots
-                        .clone()
-                        .try_acquire_owned()
-                        .map_err(|_| Status::exhausted("RPC pending result limit exceeded"))?;
-                    let bytes = self
-                        .result_bytes
-                        .clone()
-                        .try_acquire_many_owned(response.payload.len() as u32)
-                        .map_err(|_| Status::exhausted("RPC pending result byte limit exceeded"))?;
-                    let id = self
-                        .next_result
-                        .try_update(Ordering::AcqRel, Ordering::Acquire, |v| v.checked_add(1))
-                        .map_err(|_| Status::exhausted("RPC result IDs exhausted"))?;
-                    let mut results = self.results.lock().unwrap();
-                    if lease.closing.is_cancelled() || self.closing.is_cancelled() {
+                let observed = context.observation.clone();
+                let started = context.stage();
+                let method = request.method.clone();
+                let request_bytes = request.payload.len();
+                let outcome: Result<()> = async {
+                    let lease = self
+                        .leases
+                        .lock()
+                        .unwrap()
+                        .get(&request.lease)
+                        .cloned()
+                        .ok_or_else(|| Status::new("unavailable", "RPC lease closed"))?;
+                    if lease.closing.is_cancelled() {
                         return Err(Status::new("unavailable", "RPC lease closed"));
                     }
-                    results.insert(
-                        id,
-                        HeldResult {
-                            lease: request.lease,
-                            result,
-                            _slot: slot,
-                            _bytes: bytes,
-                        },
-                    );
-                    let owner = Arc::downgrade(self);
-                    discard = Some(Box::new(move || {
-                        if let Some(owner) = owner.upgrade() {
-                            owner.results.lock().unwrap().remove(&id);
+                    let LeaseValue::Routes(routes) = &lease.value else {
+                        return Err(Status::new("invalid_argument", "RPC lease is a provider"));
+                    };
+                    let mut invoke: Arc<dyn UnaryInvoker> = Arc::new(BoundInvoker(routes.clone()));
+                    for interceptor in self.options.interceptors.iter().rev() {
+                        invoke = Arc::new(Intercepted {
+                            interceptor: interceptor.clone(),
+                            next: invoke,
+                        });
+                    }
+                    let stage = context.stage();
+                    let arguments = routes
+                        .schema()
+                        .parse_owned(request.payload, &self.options.limits)?;
+                    context.record("decode", stage);
+                    let stage = context.stage();
+                    let result = invoke
+                        .invoke_encoded(
+                            context.clone(),
+                            Call {
+                                method: request.method,
+                                receiver: request.receiver,
+                                arguments: Vec::new(),
+                            },
+                            arguments,
+                        )
+                        .await?;
+                    context.record("handler", stage);
+                    if request.operation == "call_data"
+                        && (result
+                            .encoded
+                            .as_ref()
+                            .is_some_and(|values| values.resources().next().is_some())
+                            || result
+                                .values
+                                .iter()
+                                .any(|v| matches!(v.data, Data::Resource(_))))
+                    {
+                        result.discard().await?;
+                        return Err(Status::protocol("data method returned a resource"));
+                    }
+                    let stage = context.stage();
+                    response.payload = if let Some(encoded) = &result.encoded {
+                        routes
+                            .schema()
+                            .convert(encoded, &self.options.limits)?
+                            .bytes()
+                            .to_vec()
+                    } else {
+                        routes
+                            .schema()
+                            .encode(&result.values, &self.options.limits)?
+                    };
+                    context.record("encode", stage);
+                    if request.operation == "call_owned" {
+                        let slot =
+                            self.result_slots.clone().try_acquire_owned().map_err(|_| {
+                                Status::exhausted("RPC pending result limit exceeded")
+                            })?;
+                        let bytes = self
+                            .result_bytes
+                            .clone()
+                            .try_acquire_many_owned(response.payload.len() as u32)
+                            .map_err(|_| {
+                                Status::exhausted("RPC pending result byte limit exceeded")
+                            })?;
+                        let id = self
+                            .next_result
+                            .try_update(Ordering::AcqRel, Ordering::Acquire, |v| v.checked_add(1))
+                            .map_err(|_| Status::exhausted("RPC result IDs exhausted"))?;
+                        let mut results = self.results.lock().unwrap();
+                        if lease.closing.is_cancelled() || self.closing.is_cancelled() {
+                            return Err(Status::new("unavailable", "RPC lease closed"));
                         }
-                    }));
-                    response.request_id = id;
-                } else {
-                    accepted = Some(result.accept().await?);
+                        results.insert(
+                            id,
+                            HeldResult {
+                                method: method.clone(),
+                                lease: request.lease,
+                                result,
+                                _slot: slot,
+                                _bytes: bytes,
+                            },
+                        );
+                        let owner = Arc::downgrade(self);
+                        discard = Some(Box::new(move || {
+                            if let Some(owner) = owner.upgrade() {
+                                owner.results.lock().unwrap().remove(&id);
+                            }
+                        }));
+                        response.request_id = id;
+                    } else {
+                        accepted = Some(result.accept().await?);
+                    }
+                    Ok(())
                 }
+                .await;
+                if let (Some(observer), Some(observed), Some(started)) =
+                    (&self.options.observer, observed, started)
+                {
+                    observer(
+                        observed.event(CallEvent {
+                            phase: "call",
+                            call_id: response.request_id,
+                            method,
+                            side: "client",
+                            duration: started.elapsed(),
+                            code: outcome
+                                .as_ref()
+                                .err()
+                                .map_or_else(String::new, |error| error.code.clone()),
+                            request_bytes,
+                            response_bytes: response.payload.len(),
+                            sent_bytes: 0,
+                            stages: CallStages::default(),
+                        }),
+                    );
+                }
+                outcome?;
             }
             "accept_result" | "discard_result" => {
                 let result = {
@@ -510,11 +602,34 @@ impl SessionState {
                     results.remove(&request.request_id)
                 };
                 if let Some(result) = result {
-                    if request.operation == "accept_result" {
-                        accepted = Some(result.result.accept().await?);
+                    let started = self.options.observer.as_ref().map(|_| Instant::now());
+                    let outcome = if request.operation == "accept_result" {
+                        result.result.accept().await.map(Some)
                     } else {
-                        result.result.discard().await?;
+                        result.result.discard().await.map(|()| None)
+                    };
+                    if let (Some(observer), Some(started)) = (&self.options.observer, started) {
+                        let duration = started.elapsed();
+                        observer(CallEvent {
+                            phase: "decision",
+                            call_id: request.request_id,
+                            method: result.method,
+                            side: "client",
+                            duration,
+                            code: outcome
+                                .as_ref()
+                                .err()
+                                .map_or_else(String::new, |error| error.code.clone()),
+                            request_bytes: 0,
+                            response_bytes: 0,
+                            sent_bytes: 0,
+                            stages: CallStages {
+                                decision: duration,
+                                ..CallStages::default()
+                            },
+                        });
                     }
+                    accepted = outcome?;
                 } else if request.operation == "accept_result" {
                     return Err(Status::new("not_found", "RPC result closed"));
                 }
@@ -599,7 +714,7 @@ impl SessionState {
             )
             .on_consumed(move || {
                 if let Some(accepted) = consumed.lock().unwrap().take() {
-                    accepted.consume();
+                    accepted.commit();
                 }
             }))
         } else if let Some(event) = event {
@@ -718,6 +833,7 @@ impl ffi::Session for Session {
             name: name.to_owned(),
             contract_hash: d.contract_hash,
             resource_type_hash: d.receiver_hash.clone(),
+            final_result: d.ownership == "data",
         };
         if !matches!(d.ownership.as_str(), "data" | "owned")
             || (d.receiver_hash.is_empty() && (input.epoch != 0 || input.object != 0))

@@ -11,6 +11,7 @@ import (
 // provider. Direct providers leave the decision empty.
 type ProviderResult struct {
 	Values      []Value
+	Encoded     *EncodedValues
 	decide      func(bool) error
 	once        sync.Once
 	decisionErr error
@@ -19,6 +20,11 @@ type ProviderResult struct {
 // NewProviderResult creates a provisional result for proxy Provider implementations.
 func NewProviderResult(values []Value, decide func(bool) error) *ProviderResult {
 	return &ProviderResult{Values: cloneValues(values), decide: decide}
+}
+
+// NewEncodedProviderResult retains an immutable payload and its proxy decision.
+func NewEncodedProviderResult(values *EncodedValues, decide func(bool) error) *ProviderResult {
+	return &ProviderResult{Encoded: values, decide: decide}
 }
 
 func (r *ProviderResult) accept() error  { return r.finish(true) }
@@ -41,11 +47,15 @@ func (r *ProviderResult) finish(accept bool) error {
 	return r.decisionErr
 }
 
-// Result is a provisional RPC result. Exactly one of Accept or Discard is
-// applied. A canceled waiter does not cancel an adopted decision.
+// Result contains final data or a provisional result. Provisional results apply
+// exactly one decision; final data needs no further ownership acknowledgement.
 type Result struct {
-	Values []Value
-	accept func(bool) error
+	final    bool
+	Values   []Value
+	Encoded  *EncodedValues
+	Metadata Metadata
+	Trailers Metadata
+	accept   func(bool) error
 	// release owns only resources created by this result, after Accept succeeds.
 	// The FFI handoff uses it when the VM cannot consume the accepted reply.
 	release     func() error
@@ -68,6 +78,12 @@ func (r *Result) decide(ctx context.Context, accept bool) error {
 	}
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if r.final {
+		if accept && ctx.Err() != nil {
+			return statusError(ctx.Err())
+		}
+		return nil
 	}
 	r.mu.Lock()
 	if r.done == nil {
@@ -156,6 +172,9 @@ func (r *Result) releaseAbandoned(release func() error) {
 // finishForShutdown joins an adopted decision instead of attempting its
 // opposite. The RouteSet owns final resource reclamation after this returns.
 func (r *Result) finishForShutdown() error {
+	if r.final {
+		return nil
+	}
 	r.mu.Lock()
 	if r.done == nil {
 		r.done = make(chan struct{})

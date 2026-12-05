@@ -50,11 +50,11 @@ export const NodeCodec: RPCCodec<Node> = messageCodec<Node>("conformance.service
   { id: 2, name: "next", codec: optionalCodec("optional[conformance.service.v1.Node]", lazyCodec(() => NodeCodec)) as RPCCodec<unknown> },
 ]);
 
-const laboratoryEchoMethod: RPCMethod = { id: "conformance.service.v1::Laboratory.Echo", service: "conformance.service.v1::Laboratory", name: "Echo", contractHash: "14d44d37912f9a304a57fcd63a09a4203cdb72ccbc278ed718de937510883312", resourceTypeHash: "" };
-const laboratoryTreeMethod: RPCMethod = { id: "conformance.service.v1::Laboratory.Tree", service: "conformance.service.v1::Laboratory", name: "Tree", contractHash: "14d44d37912f9a304a57fcd63a09a4203cdb72ccbc278ed718de937510883312", resourceTypeHash: "" };
-const laboratoryOpenMethod: RPCMethod = { id: "conformance.service.v1::Laboratory.Open", service: "conformance.service.v1::Laboratory", name: "Open", contractHash: "14d44d37912f9a304a57fcd63a09a4203cdb72ccbc278ed718de937510883312", resourceTypeHash: "" };
-const laboratoryReadMethod: RPCMethod = { id: "conformance.service.v1::Laboratory.Read", service: "conformance.service.v1::Laboratory", name: "Read", contractHash: "14d44d37912f9a304a57fcd63a09a4203cdb72ccbc278ed718de937510883312", resourceTypeHash: "" };
-const laboratoryWaitMethod: RPCMethod = { id: "conformance.service.v1::Laboratory.Wait", service: "conformance.service.v1::Laboratory", name: "Wait", contractHash: "14d44d37912f9a304a57fcd63a09a4203cdb72ccbc278ed718de937510883312", resourceTypeHash: "" };
+const laboratoryEchoMethod: RPCMethod = { id: "conformance.service.v1::Laboratory.Echo", service: "conformance.service.v1::Laboratory", name: "Echo", contractHash: "14d44d37912f9a304a57fcd63a09a4203cdb72ccbc278ed718de937510883312", resourceTypeHash: "", final: true };
+const laboratoryTreeMethod: RPCMethod = { id: "conformance.service.v1::Laboratory.Tree", service: "conformance.service.v1::Laboratory", name: "Tree", contractHash: "14d44d37912f9a304a57fcd63a09a4203cdb72ccbc278ed718de937510883312", resourceTypeHash: "", final: true };
+const laboratoryOpenMethod: RPCMethod = { id: "conformance.service.v1::Laboratory.Open", service: "conformance.service.v1::Laboratory", name: "Open", contractHash: "14d44d37912f9a304a57fcd63a09a4203cdb72ccbc278ed718de937510883312", resourceTypeHash: "", final: false };
+const laboratoryReadMethod: RPCMethod = { id: "conformance.service.v1::Laboratory.Read", service: "conformance.service.v1::Laboratory", name: "Read", contractHash: "14d44d37912f9a304a57fcd63a09a4203cdb72ccbc278ed718de937510883312", resourceTypeHash: "", final: true };
+const laboratoryWaitMethod: RPCMethod = { id: "conformance.service.v1::Laboratory.Wait", service: "conformance.service.v1::Laboratory", name: "Wait", contractHash: "14d44d37912f9a304a57fcd63a09a4203cdb72ccbc278ed718de937510883312", resourceTypeHash: "", final: true };
 export interface LaboratoryHandler {
   echo(context: RPCServerContext, packet: Packet): Packet | Promise<Packet>;
   tree(context: RPCServerContext, node: Node): Node | Promise<Node>;
@@ -64,68 +64,98 @@ export interface LaboratoryHandler {
 }
 
 export const LaboratoryContract: RPCContract = {
-  protocol: "minigo.rpc.contract.v2",
+  protocol: "minigo.rpc.contract.v3",
   methods: [
-    { id: "conformance.service.v1::Laboratory.Echo", service: "conformance.service.v1::Laboratory", name: "Echo", contractHash: "14d44d37912f9a304a57fcd63a09a4203cdb72ccbc278ed718de937510883312", resourceTypeHash: "" },
-    { id: "conformance.service.v1::Laboratory.Tree", service: "conformance.service.v1::Laboratory", name: "Tree", contractHash: "14d44d37912f9a304a57fcd63a09a4203cdb72ccbc278ed718de937510883312", resourceTypeHash: "" },
-    { id: "conformance.service.v1::Laboratory.Open", service: "conformance.service.v1::Laboratory", name: "Open", contractHash: "14d44d37912f9a304a57fcd63a09a4203cdb72ccbc278ed718de937510883312", resourceTypeHash: "" },
-    { id: "conformance.service.v1::Laboratory.Read", service: "conformance.service.v1::Laboratory", name: "Read", contractHash: "14d44d37912f9a304a57fcd63a09a4203cdb72ccbc278ed718de937510883312", resourceTypeHash: "" },
-    { id: "conformance.service.v1::Laboratory.Wait", service: "conformance.service.v1::Laboratory", name: "Wait", contractHash: "14d44d37912f9a304a57fcd63a09a4203cdb72ccbc278ed718de937510883312", resourceTypeHash: "" },
-    { id: "conformance.types.v1::Counter.Add", service: "conformance.types.v1::Counter", name: "Add", contractHash: "248320ddb22a94bbc9c5fb1bdb3bdc2c51b79d7c328fccaf2ee66fdef8ae6174", resourceTypeHash: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d" },
+    { id: "conformance.service.v1::Laboratory.Echo", service: "conformance.service.v1::Laboratory", name: "Echo", contractHash: "14d44d37912f9a304a57fcd63a09a4203cdb72ccbc278ed718de937510883312", resourceTypeHash: "", final: true },
+    { id: "conformance.service.v1::Laboratory.Tree", service: "conformance.service.v1::Laboratory", name: "Tree", contractHash: "14d44d37912f9a304a57fcd63a09a4203cdb72ccbc278ed718de937510883312", resourceTypeHash: "", final: true },
+    { id: "conformance.service.v1::Laboratory.Open", service: "conformance.service.v1::Laboratory", name: "Open", contractHash: "14d44d37912f9a304a57fcd63a09a4203cdb72ccbc278ed718de937510883312", resourceTypeHash: "", final: false },
+    { id: "conformance.service.v1::Laboratory.Read", service: "conformance.service.v1::Laboratory", name: "Read", contractHash: "14d44d37912f9a304a57fcd63a09a4203cdb72ccbc278ed718de937510883312", resourceTypeHash: "", final: true },
+    { id: "conformance.service.v1::Laboratory.Wait", service: "conformance.service.v1::Laboratory", name: "Wait", contractHash: "14d44d37912f9a304a57fcd63a09a4203cdb72ccbc278ed718de937510883312", resourceTypeHash: "", final: true },
+    { id: "conformance.types.v1::Counter.Add", service: "conformance.types.v1::Counter", name: "Add", contractHash: "248320ddb22a94bbc9c5fb1bdb3bdc2c51b79d7c328fccaf2ee66fdef8ae6174", resourceTypeHash: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", final: true },
+  ],
+  valueTypes: [
+"1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d",
+"[]int64",
+"[]uint8",
+"bool",
+"complex128",
+"complex64",
+"conformance.service.v1.Node",
+"conformance.service.v1.Packet",
+"conformance.types.v1.Details",
+"conformance.types.v1.Mode",
+"conformance.types.v1.Scalars",
+"float32",
+"float64",
+"int16",
+"int32",
+"int64",
+"int8",
+"map[bool]string",
+"map[int64]string",
+"map[string]string",
+"optional[[]uint8]",
+"optional[conformance.service.v1.Node]",
+"optional[conformance.types.v1.Scalars]",
+"string",
+"uint16",
+"uint32",
+"uint64",
+"uint8",
   ],
 };
 
 export function createLaboratoryProvider(handler: LaboratoryHandler): RPCProvider {
   return {
     contract: LaboratoryContract,
-    async invoke(context, method, arguments_) {
+    async invokeEncoded(context, method, arguments_) {
       switch (method) {
       case "conformance.service.v1::Laboratory.Echo": {
-      if (arguments_.length !== 1)
-        throw new RPCStatus("invalid_argument", "invalid MRPC argument count");
-      const argument0 = lazyCodec(() => PacketCodec).decode(arguments_[0]!);
+      const d=arguments_.decoder(1);
+      const argument0 = lazyCodec(() => PacketCodec).read(d);
+      d.done();
       const result = await handler.echo(context, argument0);
-      return [
-        lazyCodec(() => PacketCodec).encode(result),
-      ];
+      const w=arguments_.encoder(1);
+lazyCodec(() => PacketCodec).write(w,result);
+      return w.finish();
       }
       case "conformance.service.v1::Laboratory.Tree": {
-      if (arguments_.length !== 1)
-        throw new RPCStatus("invalid_argument", "invalid MRPC argument count");
-      const argument0 = lazyCodec(() => NodeCodec).decode(arguments_[0]!);
+      const d=arguments_.decoder(1);
+      const argument0 = lazyCodec(() => NodeCodec).read(d);
+      d.done();
       const result = await handler.tree(context, argument0);
-      return [
-        lazyCodec(() => NodeCodec).encode(result),
-      ];
+      const w=arguments_.encoder(1);
+lazyCodec(() => NodeCodec).write(w,result);
+      return w.finish();
       }
       case "conformance.service.v1::Laboratory.Open": {
-      if (arguments_.length !== 1)
-        throw new RPCStatus("invalid_argument", "invalid MRPC argument count");
-      const argument0 = rpcCodecs.int64.decode(arguments_[0]!);
+      const d=arguments_.decoder(1);
+      const argument0 = rpcCodecs.int64.read(d);
+      d.done();
       const result = await handler.open(context, argument0);
       if (!Array.isArray(result) || result.length !== 2)
         throw new RPCStatus("internal", "MRPC handler returned an invalid result tuple");
-      return [
-        providedResource("1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", types.CounterResourceDescriptor, result[0]),
-        lazyCodec(() => types.DetailsCodec).encode(result[1]),
-      ];
+      const w=arguments_.encoder(2);
+w.reference(providedResource("1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", types.CounterResourceDescriptor, result[0]));
+lazyCodec(() => types.DetailsCodec).write(w,result[1]);
+      return w.finish();
       }
       case "conformance.service.v1::Laboratory.Read": {
-      if (arguments_.length !== 1)
-        throw new RPCStatus("invalid_argument", "invalid MRPC argument count");
-      const argument0 = localResource(arguments_[0]!, "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", types.CounterResourceDescriptor);
+      const d=arguments_.decoder(1);
+      const argument0 = localResource(d.reference("1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d"), "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", types.CounterResourceDescriptor);
+      d.done();
       const result = await handler.read(context, argument0);
-      return [
-        rpcCodecs.int64.encode(result),
-      ];
+      const w=arguments_.encoder(1);
+rpcCodecs.int64.write(w,result);
+      return w.finish();
       }
       case "conformance.service.v1::Laboratory.Wait": {
-      if (arguments_.length !== 0)
-        throw new RPCStatus("invalid_argument", "invalid MRPC argument count");
+      const d=arguments_.decoder(0);
+      d.done();
       const result = await handler.wait(context);
-      return [
-        rpcCodecs.int64.encode(result),
-      ];
+      const w=arguments_.encoder(1);
+rpcCodecs.int64.write(w,result);
+      return w.finish();
       }
       default:
         throw new RPCStatus("unimplemented", `unknown MRPC service method ${method}`);
@@ -143,73 +173,68 @@ export class LaboratoryClient {
     return new LaboratoryClient(await connection.bind(LaboratoryContract, options));
   }
   echo(packet: Packet, options: RPCCallOptions = {}): Promise<Packet> {
-    return this.binding.invoke(
+    const w=this.binding.schema.encoder(1);
+lazyCodec(() => PacketCodec).write(w,packet);
+    return this.binding.invokeEncoded(
       laboratoryEchoMethod,
-      [
-        lazyCodec(() => PacketCodec).encode(packet),
-      ],
+      w.finish(),
       (values) => {
-        if (values.length !== 1)
-          throw new RPCStatus("protocol", "invalid MRPC result count");
-        return lazyCodec(() => PacketCodec).decode(values[0]!);
+        const d=values.decoder(1);
+        const result=lazyCodec(() => PacketCodec).read(d);d.done();return result;
       },
       options,
     );
   }
   tree(node: Node, options: RPCCallOptions = {}): Promise<Node> {
-    return this.binding.invoke(
+    const w=this.binding.schema.encoder(1);
+lazyCodec(() => NodeCodec).write(w,node);
+    return this.binding.invokeEncoded(
       laboratoryTreeMethod,
-      [
-        lazyCodec(() => NodeCodec).encode(node),
-      ],
+      w.finish(),
       (values) => {
-        if (values.length !== 1)
-          throw new RPCStatus("protocol", "invalid MRPC result count");
-        return lazyCodec(() => NodeCodec).decode(values[0]!);
+        const d=values.decoder(1);
+        const result=lazyCodec(() => NodeCodec).read(d);d.done();return result;
       },
       options,
     );
   }
   open(initial: bigint, options: RPCCallOptions = {}): Promise<[counter: types.CounterClient | null, details: types.Details]> {
-    return this.binding.invoke(
+    const w=this.binding.schema.encoder(1);
+rpcCodecs.int64.write(w,initial);
+    return this.binding.invokeEncoded(
       laboratoryOpenMethod,
-      [
-        rpcCodecs.int64.encode(initial),
-      ],
+      w.finish(),
       (values) => {
-        if (values.length !== 2)
-          throw new RPCStatus("protocol", "invalid MRPC result count");
-        return [
-          types.CounterClient.from(this.binding, values[0]!),
-          lazyCodec(() => types.DetailsCodec).decode(values[1]!),
-        ];
+        const d=values.decoder(2);
+        const result: [counter: types.CounterClient | null, details: types.Details] = [
+          types.CounterClient.from(this.binding, d.reference("1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d")),
+          lazyCodec(() => types.DetailsCodec).read(d),
+        ];d.done();return result;
       },
       options,
     );
   }
   read(counter: types.CounterClient | null, options: RPCCallOptions = {}): Promise<bigint> {
-    return this.binding.invoke(
+    const w=this.binding.schema.encoder(1);
+w.reference(counter === null ? { type: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", data: { kind: "nil" } } : counter.toValue());
+    return this.binding.invokeEncoded(
       laboratoryReadMethod,
-      [
-        counter === null ? { type: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", data: { kind: "nil" } } : counter.toValue(),
-      ],
+      w.finish(),
       (values) => {
-        if (values.length !== 1)
-          throw new RPCStatus("protocol", "invalid MRPC result count");
-        return rpcCodecs.int64.decode(values[0]!);
+        const d=values.decoder(1);
+        const result=rpcCodecs.int64.read(d);d.done();return result;
       },
       options,
     );
   }
   wait(options: RPCCallOptions = {}): Promise<bigint> {
-    return this.binding.invoke(
+    const w=this.binding.schema.encoder(0);
+    return this.binding.invokeEncoded(
       laboratoryWaitMethod,
-      [
-      ],
+      w.finish(),
       (values) => {
-        if (values.length !== 1)
-          throw new RPCStatus("protocol", "invalid MRPC result count");
-        return rpcCodecs.int64.decode(values[0]!);
+        const d=values.decoder(1);
+        const result=rpcCodecs.int64.read(d);d.done();return result;
       },
       options,
     );

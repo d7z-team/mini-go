@@ -295,8 +295,9 @@ func (g *generator) message(item mrpc.Message) {
 }
 
 func (g *generator) method(owner mrpc.Catalog, service, method, resourceHash string) string {
+	final := gen.FinalMethod(owner, service, method)
 	service = owner.Namespace + "::" + service
-	return fmt.Sprintf("{ id: %s, service: %s, name: %s, contractHash: %s, resourceTypeHash: %s }", quote(service+"."+method), quote(service), quote(method), quote(owner.ContractID), quote(resourceHash))
+	return fmt.Sprintf("{ id: %s, service: %s, name: %s, contractHash: %s, resourceTypeHash: %s, final: %t }", quote(service+"."+method), quote(service), quote(method), quote(owner.ContractID), quote(resourceHash), final)
 }
 
 func (g *generator) methodConstant(owner, method string) string {
@@ -364,17 +365,17 @@ func (g *generator) encode(typ mrpc.Type, expression string, provider bool) stri
 }
 
 func (g *generator) invokeHandler(handler string, method mrpc.Method) {
-	g.line("      if (arguments_.length !== %d)", len(method.Params))
-	g.line("        throw new RPCStatus(\"invalid_argument\", \"invalid MRPC argument count\");")
+	g.line("      const d=arguments_.decoder(%d);", len(method.Params))
 	args := []string{"context"}
 	for i, field := range method.Params {
 		name := "argument" + strconv.Itoa(i)
-		g.line("      const %s = %s;", name, g.decode(field.Type, fmt.Sprintf("arguments_[%d]!", i), true, ""))
+		g.line("      const %s = %s;", name, g.readEncoded(field.Type, true, ""))
 		args = append(args, name)
 	}
+	g.line("      d.done();")
 	if len(method.Results) == 0 {
 		g.line("      await %s.%s(%s);", handler, lowerCamel(method.Name), strings.Join(args, ", "))
-		g.line("      return [];")
+		g.line("      return arguments_.encoder(0).finish();")
 		return
 	}
 	g.line("      const result = await %s.%s(%s);", handler, lowerCamel(method.Name), strings.Join(args, ", "))
@@ -382,15 +383,30 @@ func (g *generator) invokeHandler(handler string, method mrpc.Method) {
 		g.line("      if (!Array.isArray(result) || result.length !== %d)", len(method.Results))
 		g.line("        throw new RPCStatus(\"internal\", \"MRPC handler returned an invalid result tuple\");")
 	}
-	g.line("      return [")
+	g.line("      const w=arguments_.encoder(%d);", len(method.Results))
 	for i, field := range method.Results {
 		expression := "result"
 		if len(method.Results) > 1 {
 			expression = fmt.Sprintf("result[%d]", i)
 		}
-		g.line("        %s,", g.encode(field.Type, expression, true))
+		g.writeEncoded(field.Type, expression, true)
 	}
-	g.line("      ];")
+	g.line("      return w.finish();")
+}
+
+func (g *generator) readEncoded(typ mrpc.Type, provider bool, binding string) string {
+	if _, resource := g.resourceType(typ); resource {
+		return g.decode(typ, "d.reference("+quote(g.resourceHash(typ))+")", provider, binding)
+	}
+	return g.codec(typ) + ".read(d)"
+}
+
+func (g *generator) writeEncoded(typ mrpc.Type, expression string, provider bool) {
+	if _, resource := g.resourceType(typ); resource {
+		g.line("w.reference(%s);", g.encode(typ, expression, provider))
+		return
+	}
+	g.line("%s.write(w,%s);", g.codec(typ), expression)
 }
 
 func (g *generator) clientMethod(target, owner string, method mrpc.Method) {
@@ -401,27 +417,25 @@ func (g *generator) clientMethod(target, owner string, method mrpc.Method) {
 	params = append(params, "options: RPCCallOptions = {}")
 	g.doc(method.Doc, "  ")
 	g.line("  %s(%s): Promise<%s> {", lowerCamel(method.Name), strings.Join(params, ", "), g.signature(method, false, false))
-	g.line("    return this.%s.invoke(", target)
-	g.line("      %s,", g.methodConstant(owner, method.Name))
-	g.line("      [")
+	g.line("    const w=this.%s.schema.encoder(%d);", target, len(method.Params))
 	for _, field := range method.Params {
-		name := lowerCamel(field.Name)
-		g.line("        %s,", g.encode(field.Type, name, false))
+		g.writeEncoded(field.Type, lowerCamel(field.Name), false)
 	}
-	g.line("      ],")
+	g.line("    return this.%s.invokeEncoded(", target)
+	g.line("      %s,", g.methodConstant(owner, method.Name))
+	g.line("      w.finish(),")
 	g.line("      (values) => {")
-	g.line("        if (values.length !== %d)", len(method.Results))
-	g.line("          throw new RPCStatus(\"protocol\", \"invalid MRPC result count\");")
+	g.line("        const d=values.decoder(%d);", len(method.Results))
 	if len(method.Results) == 0 {
-		g.line("        return;")
+		g.line("        d.done();return;")
 	} else if len(method.Results) == 1 {
-		g.line("        return %s;", g.decode(method.Results[0].Type, "values[0]!", false, "this.binding"))
+		g.line("        const result=%s;d.done();return result;", g.readEncoded(method.Results[0].Type, false, "this.binding"))
 	} else {
-		g.line("        return [")
-		for i, field := range method.Results {
-			g.line("          %s,", g.decode(field.Type, fmt.Sprintf("values[%d]!", i), false, "this.binding"))
+		g.line("        const result: %s = [", g.signature(method, false, false))
+		for _, field := range method.Results {
+			g.line("          %s,", g.readEncoded(field.Type, false, "this.binding"))
 		}
-		g.line("        ];")
+		g.line("        ];d.done();return result;")
 	}
 	g.line("      },")
 	g.line("      options,")
@@ -444,7 +458,7 @@ func (g *generator) resource(item mrpc.Resource) {
 	g.line("")
 	g.line("export const %sResourceDescriptor: RPCResourceDescriptor<%sHandler> = {", name, name)
 	g.line("  typeHash: %s,", quote(hash))
-	g.line("  async invoke(handler, context, method, arguments_) {")
+	g.line("  async invokeEncoded(handler, context, method, arguments_) {")
 	g.line("    switch (method) {")
 	for _, method := range item.Methods {
 		g.line("    case %s: {", quote(method.Name))
@@ -509,7 +523,7 @@ func (g *generator) service(item mrpc.Service) {
 	g.line("}")
 	g.line("")
 	g.line("export const %sContract: RPCContract = {", name)
-	g.line("  protocol: \"minigo.rpc.contract.v2\",")
+	g.line("  protocol: \"minigo.rpc.contract.v3\",")
 	g.line("  methods: [")
 	seen := make(map[string]bool)
 	for _, method := range item.Methods {
@@ -527,12 +541,21 @@ func (g *generator) service(item mrpc.Service) {
 		}
 	}
 	g.line("  ],")
+	types, err := gen.ValueTypes(g.catalog)
+	if err != nil {
+		g.err = err
+	}
+	g.line("  valueTypes: [")
+	for _, typ := range types {
+		g.line("%s,", quote(typ))
+	}
+	g.line("  ],")
 	g.line("};")
 	g.line("")
 	g.line("export function create%sProvider(handler: %sHandler): RPCProvider {", name, name)
 	g.line("  return {")
 	g.line("    contract: %sContract,", name)
-	g.line("    async invoke(context, method, arguments_) {")
+	g.line("    async invokeEncoded(context, method, arguments_) {")
 	g.line("      switch (method) {")
 	for _, method := range item.Methods {
 		service := g.catalog.Namespace + "::" + item.Name

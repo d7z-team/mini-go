@@ -112,7 +112,7 @@ func (b *LocalBinder) Bind(ctx context.Context, request BindRequest) (*RouteSet,
 			return nil, err
 		}
 		lease, bindErr := implementation.provider.BindRPC(ctx, BindRequest{
-			Contract: Contract{Protocol: ContractProtocol, Methods: groups[service]},
+			Contract: Contract{Protocol: ContractProtocol, Methods: groups[service], ValueTypes: contract.ValueTypes},
 			Options:  request.Options, Peer: request.Peer, Provider: request.Provider, Hops: request.Hops,
 		})
 		if bindErr != nil {
@@ -174,7 +174,12 @@ func NewRouteSet(limits Limits, contract Contract, leases map[string]ProviderLea
 	for service, provider := range leases {
 		services[service] = newServiceLease(provider)
 	}
-	return newRouteSet(epoch, limits, normalized.Methods, services), nil
+	routes := newRouteSet(epoch, limits, normalized.Methods, services)
+	routes.schema, err = NewSchema(normalized.ValueTypes, limits)
+	if err != nil {
+		return nil, err
+	}
+	return routes, nil
 }
 
 type serviceLease struct {
@@ -193,7 +198,7 @@ func newServiceLease(provider ProviderLease) *serviceLease {
 	return &serviceLease{ctx: ctx, cancel: cancel, provider: provider}
 }
 
-func (l *serviceLease) Invoke(ctx context.Context, method Method, arguments []Value) (*ProviderResult, error) {
+func (l *serviceLease) invoke(ctx context.Context, method Method, arguments []Value, encoded *EncodedValues) (*ProviderResult, error) {
 	if l == nil || l.provider == nil {
 		return nil, StatusError{Code: CodeUnavailable, Message: "RPC provider lease is closed"}
 	}
@@ -212,6 +217,16 @@ func (l *serviceLease) Invoke(ctx context.Context, method Method, arguments []Va
 		stop()
 		cancel()
 	}()
+	if encoded != nil {
+		if provider, ok := l.provider.(EncodedProviderLease); ok {
+			return provider.InvokeEncoded(callCtx, method, encoded)
+		}
+		var err error
+		arguments, err = encoded.Values()
+		if err != nil {
+			return nil, err
+		}
+	}
 	return l.provider.Invoke(callCtx, method, arguments)
 }
 

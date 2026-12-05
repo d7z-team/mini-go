@@ -124,7 +124,7 @@ service Service { Get(value model.Model = 1) returns (); }
 		t.Fatal(err)
 	}
 	generated, err := os.ReadFile(output)
-	if err != nil || !bytes.Contains(generated, []byte(`model "example/model"`)) || !bytes.Contains(generated, []byte(`model.EncodeModel(arg0)`)) {
+	if err != nil || !bytes.Contains(generated, []byte(`model "example/model"`)) || !bytes.Contains(generated, []byte(`model.WriteModel(w, arg0)`)) {
 		t.Fatalf("generated imported binding = %q, %v", generated, err)
 	}
 }

@@ -1,9 +1,8 @@
-export const endpointProtocol = "minigo.rpc.endpoint.v12";
+export const endpointProtocol = "minigo.rpc.endpoint.v13";
 const handshakeTimeoutMs = 10_000;
 const maximumFrameBytes = 1024 * 1024;
 const maximumPendingFrames = 64;
 const maximumPendingBytes = 8 * 1024 * 1024;
-const maximumSendQueue = 64;
 const maximumBufferedBytes = 1024 * 1024;
 
 interface PendingSocket {
@@ -15,7 +14,7 @@ interface PendingSocket {
 const pendingSockets = new WeakMap<WebSocket, PendingSocket>();
 
 export interface RPCTransportOwner {
-  outgoing(): { id: number; payload: number[] }[];
+  outgoing(): { id: number; payload: Uint8Array }[];
   sent(id: number): void;
   receive(frame: Uint8Array): void;
   disconnect(): void;
@@ -96,19 +95,16 @@ export function attachRPCSocket(
 export function flushRPCSocket(
   socket: WebSocket | undefined,
   owner: Partial<RPCTransportOwner>,
-  queue: { id: number; payload: number[] }[],
+  queue: { id: number; payload: Uint8Array }[],
 ): boolean {
   if (!socket) return false;
-  queue.push(...(owner.outgoing?.() ?? []));
-  if (queue.length > maximumSendQueue) throw new Error("RPC send queue exhausted");
-  while (
-    queue.length &&
-    socket.readyState === WebSocket.OPEN &&
-    socket.bufferedAmount < maximumBufferedBytes
-  ) {
+  while (socket.readyState === WebSocket.OPEN && socket.bufferedAmount < maximumBufferedBytes) {
+    if (!queue.length) queue.push(...(owner.outgoing?.() ?? []));
+    if (!queue.length) return false;
     const frame = queue.shift()!;
-    socket.send(Uint8Array.from(frame.payload));
+    socket.send(frame.payload);
     owner.sent?.(frame.id);
   }
-  return queue.length > 0;
+  // bufferedAmount may be full while the endpoint still owns lazy messages.
+  return socket.readyState === WebSocket.OPEN;
 }

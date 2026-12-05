@@ -93,7 +93,7 @@ service Service { Get(request model.Model = 1) returns (); }
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, expected := range []string{`model "example/model"`, "Get(context.Context, model.APIModel)", "model.EncodeAPIModel(arg0)", "model.DecodeAPIModel(arguments[0])"} {
+	for _, expected := range []string{`model "example/model"`, "Get(context.Context, model.APIModel)", "model.WriteAPIModel(w, arg0)", "model.ReadAPIModel(d)"} {
 		if !strings.Contains(string(generated), expected) {
 			t.Fatalf("generated source misses %q:\n%s", expected, generated)
 		}

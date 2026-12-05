@@ -5,6 +5,7 @@ package rpcservice
 import (
 	"context"
 	"fmt"
+	"sort"
 
 	minigorpc "github.com/d7z-team/mini-go/rpc"
 	types "github.com/d7z-team/mini-go/testdata/rpc/generated/go/types"
@@ -22,246 +23,335 @@ type Packet struct {
 }
 
 func EncodePacket(value Packet) (out minigorpc.Value, err error) {
-	fields := make([]minigorpc.Field, 0, 6)
-	encoded0 := minigorpc.Value{Type: "[]uint8"}
-	if value.Data != nil {
-		encoded0.Data = append([]byte{}, value.Data...)
+	schema, _ := minigorpc.NewSchema(nil, minigorpc.Limits{})
+	w := schema.Encoder(1)
+	if err = WritePacket(w, value); err != nil {
+		return
 	}
-	fields = append(fields, minigorpc.Field{ID: 1, Value: encoded0})
-	encoded1 := minigorpc.Value{Type: "[]int64"}
-	if value.Values != nil {
-		items := make([]minigorpc.Value, 0, len(value.Values))
-		for _, item := range value.Values {
-			encodedItem := minigorpc.Value{Type: "int64", Data: int64(item)}
-			items = append(items, encodedItem)
-		}
-		encoded1.Data = items
-	}
-	fields = append(fields, minigorpc.Field{ID: 2, Value: encoded1})
-	encoded2 := minigorpc.Value{Type: "map[string]string"}
-	if value.Labels != nil {
-		entries := make([]minigorpc.MapEntry, 0, len(value.Labels))
-		for key, item := range value.Labels {
-			encodedKey := minigorpc.Value{Type: "string", Data: key}
-			encodedItem := minigorpc.Value{Type: "string", Data: item}
-			entries = append(entries, minigorpc.MapEntry{Key: encodedKey, Value: encodedItem})
-		}
-		encoded2.Data = entries
-	}
-	fields = append(fields, minigorpc.Field{ID: 3, Value: encoded2})
-	encoded3 := minigorpc.Value{Type: "optional[[]uint8]"}
-	if value.Optional_data != nil {
-		encodedItem := minigorpc.Value{Type: "[]uint8"}
-		if *value.Optional_data != nil {
-			encodedItem.Data = append([]byte{}, *value.Optional_data...)
-		}
-		encoded3.Data = encodedItem
-	}
-	fields = append(fields, minigorpc.Field{ID: 4, Value: encoded3})
-	var encoded4 minigorpc.Value
-	encoded4, err = types.EncodeDetails(value.Details)
+	encoded, err := w.Finish()
 	if err != nil {
 		return
 	}
-	fields = append(fields, minigorpc.Field{ID: 5, Value: encoded4})
-	encoded5 := minigorpc.Value{Type: "optional[conformance.types.v1.Scalars]"}
-	if value.Scalars != nil {
-		var encodedItem minigorpc.Value
-		encodedItem, err = types.EncodeScalars(*value.Scalars)
+	values, err := encoded.Values()
+	if err != nil {
+		return
+	}
+	return values[0], nil
+}
+func DecodePacket(value minigorpc.Value) (out Packet, err error) {
+	schema, _ := minigorpc.NewSchema(nil, minigorpc.Limits{})
+	encoded, err := schema.EncodeValues([]minigorpc.Value{value})
+	if err != nil {
+		return
+	}
+	d := encoded.Decoder(1)
+	out, err = ReadPacket(d)
+	if err == nil {
+		err = d.Done()
+	}
+	return
+}
+func WritePacket(w *minigorpc.ValueEncoder, value Packet) (err error) {
+	if !w.Begin("conformance.service.v1.Packet", minigorpc.ValueStruct) {
+		return w.Err()
+	}
+	if !w.Size(6, 1) {
+		return w.Err()
+	}
+	w.Uint(1)
+	if value.Data == nil {
+		if !w.Begin("[]uint8", minigorpc.ValueNil) {
+			err = w.Err()
+			return
+		}
+		w.End()
+	} else {
+		if !w.Begin("[]uint8", minigorpc.ValueBytes) {
+			err = w.Err()
+			return
+		}
+		w.Bytes(value.Data)
+		w.End()
+	}
+	w.Uint(2)
+	if value.Values == nil {
+		if !w.Begin("[]int64", minigorpc.ValueNil) {
+			err = w.Err()
+			return
+		}
+		w.End()
+	} else {
+		if !w.Begin("[]int64", minigorpc.ValueSlice) {
+			err = w.Err()
+			return
+		}
+		if !w.Size(len(value.Values), 1) {
+			err = w.Err()
+			return
+		}
+		for _, item := range value.Values {
+			if !w.Begin("int64", minigorpc.ValueInt) {
+				err = w.Err()
+				return
+			}
+			w.Int(int64(item))
+			w.End()
+		}
+		w.End()
+	}
+	w.Uint(3)
+	if value.Labels == nil {
+		if !w.Begin("map[string]string", minigorpc.ValueNil) {
+			err = w.Err()
+			return
+		}
+		w.End()
+	} else {
+		if !w.Begin("map[string]string", minigorpc.ValueMap) {
+			err = w.Err()
+			return
+		}
+		if !w.Size(len(value.Labels), 2) {
+			err = w.Err()
+			return
+		}
+		entries := make([]struct {
+			key  string
+			wire *minigorpc.EncodedValues
+		}, 0, len(value.Labels))
+		for key := range value.Labels {
+			keyWriter := w.KeyEncoder()
+			if !keyWriter.Begin("string", minigorpc.ValueString) {
+				err = keyWriter.Err()
+				return
+			}
+			keyWriter.String(key)
+			keyWriter.End()
+			wire, encodeErr := keyWriter.Finish()
+			if encodeErr != nil {
+				err = encodeErr
+				return
+			}
+			entries = append(entries, struct {
+				key  string
+				wire *minigorpc.EncodedValues
+			}{key, wire})
+		}
+		sort.Slice(entries, func(i, j int) bool { return entries[i].wire.Compare(entries[j].wire) < 0 })
+		for _, entry := range entries {
+			w.Key(entry.wire)
+			item := value.Labels[entry.key]
+			if !w.Begin("string", minigorpc.ValueString) {
+				err = w.Err()
+				return
+			}
+			w.String(item)
+			w.End()
+		}
+		w.End()
+	}
+	w.Uint(4)
+	if value.Optional_data == nil {
+		if !w.Begin("optional[[]uint8]", minigorpc.ValueNil) {
+			err = w.Err()
+			return
+		}
+		w.End()
+	} else {
+		if !w.Begin("optional[[]uint8]", minigorpc.ValueOptional) {
+			err = w.Err()
+			return
+		}
+		if *(value.Optional_data) == nil {
+			if !w.Begin("[]uint8", minigorpc.ValueNil) {
+				err = w.Err()
+				return
+			}
+			w.End()
+		} else {
+			if !w.Begin("[]uint8", minigorpc.ValueBytes) {
+				err = w.Err()
+				return
+			}
+			w.Bytes(*(value.Optional_data))
+			w.End()
+		}
+		w.End()
+	}
+	w.Uint(5)
+	err = types.WriteDetails(w, value.Details)
+	if err != nil {
+		return
+	}
+	w.Uint(6)
+	if value.Scalars == nil {
+		if !w.Begin("optional[conformance.types.v1.Scalars]", minigorpc.ValueNil) {
+			err = w.Err()
+			return
+		}
+		w.End()
+	} else {
+		if !w.Begin("optional[conformance.types.v1.Scalars]", minigorpc.ValueOptional) {
+			err = w.Err()
+			return
+		}
+		err = types.WriteScalars(w, *(value.Scalars))
 		if err != nil {
 			return
 		}
-		encoded5.Data = encodedItem
+		w.End()
 	}
-	fields = append(fields, minigorpc.Field{ID: 6, Value: encoded5})
-	out = minigorpc.Value{Type: "conformance.service.v1.Packet", Data: fields}
-	return
+	w.End()
+	return w.Err()
 }
-func DecodePacket(value minigorpc.Value) (out Packet, err error) {
-	if value.Type != "conformance.service.v1.Packet" {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid Packet value"}
+func ReadPacket(d *minigorpc.ValueDecoder) (out Packet, err error) {
+	if d.Header("conformance.service.v1.Packet") != minigorpc.ValueStruct {
+		return out, fmt.Errorf("invalid MRPC message")
 	}
-	fields, ok := value.Data.([]minigorpc.Field)
-	if !ok {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid Packet fields"}
+	if d.Count() != 6 {
+		return out, fmt.Errorf("invalid MRPC field count")
 	}
-	found0 := false
-	found1 := false
-	found2 := false
-	found3 := false
-	found4 := false
-	found5 := false
-	for _, field := range fields {
-		switch field.ID {
+	var found0 bool
+	var found1 bool
+	var found2 bool
+	var found3 bool
+	var found4 bool
+	var found5 bool
+	for i := 0; i < 6; i++ {
+		switch d.Uint() {
 		case 1:
 			if found0 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate Packet.Data"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			var decoded0 []uint8
-			if field.Value.Type != "[]uint8" {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid []uint8 value"}
+			found0 = true
+			var field0 []uint8
+			kindfield0 := d.Header("[]uint8")
+			if kindfield0 == minigorpc.ValueBytes {
+				field0 = d.Bytes()
+			} else if kindfield0 != minigorpc.ValueNil {
+				err = fmt.Errorf("invalid MRPC collection")
 				return
 			}
-			if field.Value.Data != nil {
-				raw, ok := field.Value.Data.([]byte)
-				if !ok {
-					err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid []uint8 value"}
-					return
-				}
-				decoded0 = append([]byte{}, raw...)
-			}
-			out.Data, found0 = decoded0, true
+			out.Data = field0
 		case 2:
 			if found1 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate Packet.Values"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			var decoded1 []int64
-			if field.Value.Type != "[]int64" {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid slice value"}
+			found1 = true
+			var field1 []int64
+			kindfield1 := d.Header("[]int64")
+			if kindfield1 == minigorpc.ValueSlice {
+				count := d.Count()
+				field1 = make([]int64, 0, count)
+				for i := 0; i < count; i++ {
+					if d.Header("int64") != minigorpc.ValueInt {
+						err = fmt.Errorf("invalid MRPC typed value")
+						return
+					}
+					rawitem := d.Int()
+					item := int64(rawitem)
+					if int64(item) != rawitem {
+						err = fmt.Errorf("MRPC numeric overflow")
+						return
+					}
+					field1 = append(field1, item)
+				}
+			} else if kindfield1 != minigorpc.ValueNil {
+				err = fmt.Errorf("invalid MRPC collection")
 				return
 			}
-			if field.Value.Data != nil {
-				items, ok := field.Value.Data.([]minigorpc.Value)
-				if !ok {
-					err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid slice value"}
-					return
-				}
-				decoded1 = make([]int64, 0, len(items))
-				for _, item := range items {
-					rawdecodedItem, ok := item.Data.(int64)
-					if item.Type != "int64" || !ok {
-						err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid int64 value"}
-						return
-					}
-					decodedItem := int64(rawdecodedItem)
-					if int64(decodedItem) != rawdecodedItem {
-						err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
-						return
-					}
-					decoded1 = append(decoded1, decodedItem)
-				}
-			}
-			out.Values, found1 = decoded1, true
+			out.Values = field1
 		case 3:
 			if found2 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate Packet.Labels"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			var decoded2 map[string]string
-			if field.Value.Type != "map[string]string" {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid map value"}
+			found2 = true
+			var field2 map[string]string
+			kindfield2 := d.Header("map[string]string")
+			if kindfield2 == minigorpc.ValueMap {
+				count := d.Count()
+				field2 = make(map[string]string, count)
+				for i := 0; i < count; i++ {
+					if d.Header("string") != minigorpc.ValueString {
+						err = fmt.Errorf("invalid MRPC typed value")
+						return
+					}
+					rawkey := d.String()
+					key := string(rawkey)
+					if d.Header("string") != minigorpc.ValueString {
+						err = fmt.Errorf("invalid MRPC typed value")
+						return
+					}
+					rawitem := d.String()
+					item := string(rawitem)
+					if _, exists := field2[key]; exists {
+						err = fmt.Errorf("duplicate MRPC map key")
+						return
+					}
+					field2[key] = item
+				}
+			} else if kindfield2 != minigorpc.ValueNil {
+				err = fmt.Errorf("invalid MRPC collection")
 				return
 			}
-			if field.Value.Data != nil {
-				entries, ok := field.Value.Data.([]minigorpc.MapEntry)
-				if !ok {
-					err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid map value"}
-					return
-				}
-				decoded2 = make(map[string]string, len(entries))
-				for _, entry := range entries {
-					rawdecodedKey, ok := entry.Key.Data.(string)
-					if entry.Key.Type != "string" || !ok {
-						err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
-						return
-					}
-					decodedKey := string(rawdecodedKey)
-					rawdecodedItem, ok := entry.Value.Data.(string)
-					if entry.Value.Type != "string" || !ok {
-						err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
-						return
-					}
-					decodedItem := string(rawdecodedItem)
-					decoded2[decodedKey] = decodedItem
-				}
-			}
-			out.Labels, found2 = decoded2, true
+			out.Labels = field2
 		case 4:
 			if found3 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate Packet.Optional_data"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			var decoded3 *[]uint8
-			if field.Value.Type != "optional[[]uint8]" {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid optional value"}
+			found3 = true
+			var field3 *[]uint8
+			kindfield3 := d.Header("optional[[]uint8]")
+			if kindfield3 == minigorpc.ValueOptional {
+				var item []uint8
+				kinditem := d.Header("[]uint8")
+				if kinditem == minigorpc.ValueBytes {
+					item = d.Bytes()
+				} else if kinditem != minigorpc.ValueNil {
+					err = fmt.Errorf("invalid MRPC collection")
+					return
+				}
+				field3 = &item
+			} else if kindfield3 != minigorpc.ValueNil {
+				err = fmt.Errorf("invalid MRPC collection")
 				return
 			}
-			if field.Value.Data != nil {
-				raw, ok := field.Value.Data.(minigorpc.Value)
-				if !ok {
-					err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid optional value"}
-					return
-				}
-				var decodedItem []uint8
-				if raw.Type != "[]uint8" {
-					err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid []uint8 value"}
-					return
-				}
-				if raw.Data != nil {
-					raw, ok := raw.Data.([]byte)
-					if !ok {
-						err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid []uint8 value"}
-						return
-					}
-					decodedItem = append([]byte{}, raw...)
-				}
-				decoded3 = &decodedItem
-			}
-			out.Optional_data, found3 = decoded3, true
+			out.Optional_data = field3
 		case 5:
 			if found4 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate Packet.Details"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			var decoded4 types.Details
-			decoded4, err = types.DecodeDetails(field.Value)
+			found4 = true
+			var field4 types.Details
+			field4, err = types.ReadDetails(d)
 			if err != nil {
 				return
 			}
-			out.Details, found4 = decoded4, true
+			out.Details = field4
 		case 6:
 			if found5 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate Packet.Scalars"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			var decoded5 *types.Scalars
-			if field.Value.Type != "optional[conformance.types.v1.Scalars]" {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid optional value"}
-				return
-			}
-			if field.Value.Data != nil {
-				raw, ok := field.Value.Data.(minigorpc.Value)
-				if !ok {
-					err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid optional value"}
-					return
-				}
-				var decodedItem types.Scalars
-				decodedItem, err = types.DecodeScalars(raw)
+			found5 = true
+			var field5 *types.Scalars
+			kindfield5 := d.Header("optional[conformance.types.v1.Scalars]")
+			if kindfield5 == minigorpc.ValueOptional {
+				var item types.Scalars
+				item, err = types.ReadScalars(d)
 				if err != nil {
 					return
 				}
-				decoded5 = &decodedItem
+				field5 = &item
+			} else if kindfield5 != minigorpc.ValueNil {
+				err = fmt.Errorf("invalid MRPC collection")
+				return
 			}
-			out.Scalars, found5 = decoded5, true
+			out.Scalars = field5
 		default:
-			return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "unknown MRPC field ID"}
+			return out, fmt.Errorf("unknown MRPC field")
 		}
 	}
-	if !found0 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing Packet.Data"}
-	}
-	if !found1 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing Packet.Values"}
-	}
-	if !found2 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing Packet.Labels"}
-	}
-	if !found3 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing Packet.Optional_data"}
-	}
-	if !found4 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing Packet.Details"}
-	}
-	if !found5 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing Packet.Scalars"}
-	}
-	return out, nil
+	return out, d.Err()
 }
 
 type Node struct {
@@ -270,83 +360,120 @@ type Node struct {
 }
 
 func EncodeNode(value Node) (out minigorpc.Value, err error) {
-	fields := make([]minigorpc.Field, 0, 2)
-	encoded0 := minigorpc.Value{Type: "int64", Data: int64(value.Value)}
-	fields = append(fields, minigorpc.Field{ID: 1, Value: encoded0})
-	encoded1 := minigorpc.Value{Type: "optional[conformance.service.v1.Node]"}
-	if value.Next != nil {
-		var encodedItem minigorpc.Value
-		encodedItem, err = EncodeNode(*value.Next)
+	schema, _ := minigorpc.NewSchema(nil, minigorpc.Limits{})
+	w := schema.Encoder(1)
+	if err = WriteNode(w, value); err != nil {
+		return
+	}
+	encoded, err := w.Finish()
+	if err != nil {
+		return
+	}
+	values, err := encoded.Values()
+	if err != nil {
+		return
+	}
+	return values[0], nil
+}
+func DecodeNode(value minigorpc.Value) (out Node, err error) {
+	schema, _ := minigorpc.NewSchema(nil, minigorpc.Limits{})
+	encoded, err := schema.EncodeValues([]minigorpc.Value{value})
+	if err != nil {
+		return
+	}
+	d := encoded.Decoder(1)
+	out, err = ReadNode(d)
+	if err == nil {
+		err = d.Done()
+	}
+	return
+}
+func WriteNode(w *minigorpc.ValueEncoder, value Node) (err error) {
+	if !w.Begin("conformance.service.v1.Node", minigorpc.ValueStruct) {
+		return w.Err()
+	}
+	if !w.Size(2, 1) {
+		return w.Err()
+	}
+	w.Uint(1)
+	if !w.Begin("int64", minigorpc.ValueInt) {
+		err = w.Err()
+		return
+	}
+	w.Int(int64(value.Value))
+	w.End()
+	w.Uint(2)
+	if value.Next == nil {
+		if !w.Begin("optional[conformance.service.v1.Node]", minigorpc.ValueNil) {
+			err = w.Err()
+			return
+		}
+		w.End()
+	} else {
+		if !w.Begin("optional[conformance.service.v1.Node]", minigorpc.ValueOptional) {
+			err = w.Err()
+			return
+		}
+		err = WriteNode(w, *(value.Next))
 		if err != nil {
 			return
 		}
-		encoded1.Data = encodedItem
+		w.End()
 	}
-	fields = append(fields, minigorpc.Field{ID: 2, Value: encoded1})
-	out = minigorpc.Value{Type: "conformance.service.v1.Node", Data: fields}
-	return
+	w.End()
+	return w.Err()
 }
-func DecodeNode(value minigorpc.Value) (out Node, err error) {
-	if value.Type != "conformance.service.v1.Node" {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid Node value"}
+func ReadNode(d *minigorpc.ValueDecoder) (out Node, err error) {
+	if d.Header("conformance.service.v1.Node") != minigorpc.ValueStruct {
+		return out, fmt.Errorf("invalid MRPC message")
 	}
-	fields, ok := value.Data.([]minigorpc.Field)
-	if !ok {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid Node fields"}
+	if d.Count() != 2 {
+		return out, fmt.Errorf("invalid MRPC field count")
 	}
-	found0 := false
-	found1 := false
-	for _, field := range fields {
-		switch field.ID {
+	var found0 bool
+	var found1 bool
+	for i := 0; i < 2; i++ {
+		switch d.Uint() {
 		case 1:
 			if found0 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate Node.Value"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded0, ok := field.Value.Data.(int64)
-			if field.Value.Type != "int64" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid int64 value"}
+			found0 = true
+			if d.Header("int64") != minigorpc.ValueInt {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded0 := int64(rawdecoded0)
-			if int64(decoded0) != rawdecoded0 {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			rawfield0 := d.Int()
+			field0 := int64(rawfield0)
+			if int64(field0) != rawfield0 {
+				err = fmt.Errorf("MRPC numeric overflow")
 				return
 			}
-			out.Value, found0 = decoded0, true
+			out.Value = field0
 		case 2:
 			if found1 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate Node.Next"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			var decoded1 *Node
-			if field.Value.Type != "optional[conformance.service.v1.Node]" {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid optional value"}
-				return
-			}
-			if field.Value.Data != nil {
-				raw, ok := field.Value.Data.(minigorpc.Value)
-				if !ok {
-					err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid optional value"}
-					return
-				}
-				var decodedItem Node
-				decodedItem, err = DecodeNode(raw)
+			found1 = true
+			var field1 *Node
+			kindfield1 := d.Header("optional[conformance.service.v1.Node]")
+			if kindfield1 == minigorpc.ValueOptional {
+				var item Node
+				item, err = ReadNode(d)
 				if err != nil {
 					return
 				}
-				decoded1 = &decodedItem
+				field1 = &item
+			} else if kindfield1 != minigorpc.ValueNil {
+				err = fmt.Errorf("invalid MRPC collection")
+				return
 			}
-			out.Next, found1 = decoded1, true
+			out.Next = field1
 		default:
-			return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "unknown MRPC field ID"}
+			return out, fmt.Errorf("unknown MRPC field")
 		}
 	}
-	if !found0 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing Node.Value"}
-	}
-	if !found1 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing Node.Next"}
-	}
-	return out, nil
+	return out, d.Err()
 }
 
 type LaboratoryHandler interface {
@@ -357,8 +484,8 @@ type LaboratoryHandler interface {
 	Wait(context.Context) (int64, error)
 }
 
-func invokeLaboratoryEcho(handler LaboratoryHandler) minigorpc.MethodHandler {
-	return func(ctx context.Context, arguments []minigorpc.Value) (values []minigorpc.Value, err error) {
+func invokeLaboratoryEcho(handler LaboratoryHandler) minigorpc.EncodedMethodHandler {
+	return func(ctx context.Context, arguments *minigorpc.EncodedValues) (values *minigorpc.EncodedValues, err error) {
 		defer func() {
 			if recover() != nil {
 				values = nil
@@ -368,12 +495,13 @@ func invokeLaboratoryEcho(handler LaboratoryHandler) minigorpc.MethodHandler {
 		if handler == nil {
 			return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: "service handler is unavailable"}
 		}
-		if len(arguments) != 1 {
-			return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: "invalid argument count"}
-		}
+		d := arguments.Decoder(1)
 		var argument0 Packet
-		argument0, err = DecodePacket(arguments[0])
+		argument0, err = ReadPacket(d)
 		if err != nil {
+			return
+		}
+		if err = d.Done(); err != nil {
 			return
 		}
 		var result0 Packet
@@ -381,18 +509,16 @@ func invokeLaboratoryEcho(handler LaboratoryHandler) minigorpc.MethodHandler {
 		if err != nil {
 			return nil, err
 		}
-		values = make([]minigorpc.Value, 0, 1)
-		var encoded0 minigorpc.Value
-		encoded0, err = EncodePacket(result0)
+		w := arguments.Schema().Encoder(1)
+		err = WritePacket(w, result0)
 		if err != nil {
 			return
 		}
-		values = append(values, encoded0)
-		return values, nil
+		return w.Finish()
 	}
 }
-func invokeLaboratoryTree(handler LaboratoryHandler) minigorpc.MethodHandler {
-	return func(ctx context.Context, arguments []minigorpc.Value) (values []minigorpc.Value, err error) {
+func invokeLaboratoryTree(handler LaboratoryHandler) minigorpc.EncodedMethodHandler {
+	return func(ctx context.Context, arguments *minigorpc.EncodedValues) (values *minigorpc.EncodedValues, err error) {
 		defer func() {
 			if recover() != nil {
 				values = nil
@@ -402,12 +528,13 @@ func invokeLaboratoryTree(handler LaboratoryHandler) minigorpc.MethodHandler {
 		if handler == nil {
 			return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: "service handler is unavailable"}
 		}
-		if len(arguments) != 1 {
-			return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: "invalid argument count"}
-		}
+		d := arguments.Decoder(1)
 		var argument0 Node
-		argument0, err = DecodeNode(arguments[0])
+		argument0, err = ReadNode(d)
 		if err != nil {
+			return
+		}
+		if err = d.Done(); err != nil {
 			return
 		}
 		var result0 Node
@@ -415,18 +542,16 @@ func invokeLaboratoryTree(handler LaboratoryHandler) minigorpc.MethodHandler {
 		if err != nil {
 			return nil, err
 		}
-		values = make([]minigorpc.Value, 0, 1)
-		var encoded0 minigorpc.Value
-		encoded0, err = EncodeNode(result0)
+		w := arguments.Schema().Encoder(1)
+		err = WriteNode(w, result0)
 		if err != nil {
 			return
 		}
-		values = append(values, encoded0)
-		return values, nil
+		return w.Finish()
 	}
 }
-func invokeLaboratoryOpen(handler LaboratoryHandler) minigorpc.MethodHandler {
-	return func(ctx context.Context, arguments []minigorpc.Value) (values []minigorpc.Value, err error) {
+func invokeLaboratoryOpen(handler LaboratoryHandler) minigorpc.EncodedMethodHandler {
+	return func(ctx context.Context, arguments *minigorpc.EncodedValues) (values *minigorpc.EncodedValues, err error) {
 		defer func() {
 			if recover() != nil {
 				values = nil
@@ -436,17 +561,18 @@ func invokeLaboratoryOpen(handler LaboratoryHandler) minigorpc.MethodHandler {
 		if handler == nil {
 			return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: "service handler is unavailable"}
 		}
-		if len(arguments) != 1 {
-			return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: "invalid argument count"}
-		}
-		rawargument0, ok := arguments[0].Data.(int64)
-		if arguments[0].Type != "int64" || !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid int64 value"}
+		d := arguments.Decoder(1)
+		if d.Header("int64") != minigorpc.ValueInt {
+			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
+		rawargument0 := d.Int()
 		argument0 := int64(rawargument0)
 		if int64(argument0) != rawargument0 {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			err = fmt.Errorf("MRPC numeric overflow")
+			return
+		}
+		if err = d.Done(); err != nil {
 			return
 		}
 		var result0 types.CounterHandler
@@ -455,24 +581,34 @@ func invokeLaboratoryOpen(handler LaboratoryHandler) minigorpc.MethodHandler {
 		if err != nil {
 			return nil, err
 		}
-		values = make([]minigorpc.Value, 0, 2)
+		w := arguments.Schema().Encoder(2)
 		var encoded0 minigorpc.Value
 		encoded0, err = types.ExportCounter(ctx, result0)
 		if err != nil {
 			return nil, err
 		}
-		values = append(values, encoded0)
-		var encoded1 minigorpc.Value
-		encoded1, err = types.EncodeDetails(result1)
+		if encoded0.Resource == nil {
+			if !w.Begin("1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", minigorpc.ValueNil) {
+				err = w.Err()
+				return
+			}
+		} else {
+			if !w.Begin("1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", minigorpc.ValueResource) {
+				err = w.Err()
+				return
+			}
+			w.Resource(*encoded0.Resource)
+		}
+		w.End()
+		err = types.WriteDetails(w, result1)
 		if err != nil {
 			return
 		}
-		values = append(values, encoded1)
-		return values, nil
+		return w.Finish()
 	}
 }
-func invokeLaboratoryRead(handler LaboratoryHandler) minigorpc.MethodHandler {
-	return func(ctx context.Context, arguments []minigorpc.Value) (values []minigorpc.Value, err error) {
+func invokeLaboratoryRead(handler LaboratoryHandler) minigorpc.EncodedMethodHandler {
+	return func(ctx context.Context, arguments *minigorpc.EncodedValues) (values *minigorpc.EncodedValues, err error) {
 		defer func() {
 			if recover() != nil {
 				values = nil
@@ -482,26 +618,40 @@ func invokeLaboratoryRead(handler LaboratoryHandler) minigorpc.MethodHandler {
 		if handler == nil {
 			return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: "service handler is unavailable"}
 		}
-		if len(arguments) != 1 {
-			return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: "invalid argument count"}
+		d := arguments.Decoder(1)
+		reference0 := minigorpc.Value{Type: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d"}
+		kindreference0 := d.Header("1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d")
+		if kindreference0 == minigorpc.ValueResource {
+			ref := d.Resource()
+			reference0.Resource = &ref
+		} else if kindreference0 != minigorpc.ValueNil {
+			err = fmt.Errorf("invalid MRPC resource")
+			return
 		}
-		argument0, resolveErr := types.ResolveCounter(ctx, arguments[0])
+		argument0, resolveErr := types.ResolveCounter(ctx, reference0)
 		if resolveErr != nil {
 			return nil, resolveErr
+		}
+		if err = d.Done(); err != nil {
+			return
 		}
 		var result0 int64
 		result0, err = handler.Read(ctx, argument0)
 		if err != nil {
 			return nil, err
 		}
-		values = make([]minigorpc.Value, 0, 1)
-		encoded0 := minigorpc.Value{Type: "int64", Data: int64(result0)}
-		values = append(values, encoded0)
-		return values, nil
+		w := arguments.Schema().Encoder(1)
+		if !w.Begin("int64", minigorpc.ValueInt) {
+			err = w.Err()
+			return
+		}
+		w.Int(int64(result0))
+		w.End()
+		return w.Finish()
 	}
 }
-func invokeLaboratoryWait(handler LaboratoryHandler) minigorpc.MethodHandler {
-	return func(ctx context.Context, arguments []minigorpc.Value) (values []minigorpc.Value, err error) {
+func invokeLaboratoryWait(handler LaboratoryHandler) minigorpc.EncodedMethodHandler {
+	return func(ctx context.Context, arguments *minigorpc.EncodedValues) (values *minigorpc.EncodedValues, err error) {
 		defer func() {
 			if recover() != nil {
 				values = nil
@@ -511,28 +661,33 @@ func invokeLaboratoryWait(handler LaboratoryHandler) minigorpc.MethodHandler {
 		if handler == nil {
 			return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: "service handler is unavailable"}
 		}
-		if len(arguments) != 0 {
-			return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: "invalid argument count"}
+		d := arguments.Decoder(0)
+		if err = d.Done(); err != nil {
+			return
 		}
 		var result0 int64
 		result0, err = handler.Wait(ctx)
 		if err != nil {
 			return nil, err
 		}
-		values = make([]minigorpc.Value, 0, 1)
-		encoded0 := minigorpc.Value{Type: "int64", Data: int64(result0)}
-		values = append(values, encoded0)
-		return values, nil
+		w := arguments.Schema().Encoder(1)
+		if !w.Begin("int64", minigorpc.ValueInt) {
+			err = w.Err()
+			return
+		}
+		w.Int(int64(result0))
+		w.End()
+		return w.Finish()
 	}
 }
 func NewLaboratoryProvider(handler LaboratoryHandler) (minigorpc.Provider, error) {
 	provider, err := minigorpc.NewProvider(
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "conformance.service.v1::Laboratory.Echo", Service: "conformance.service.v1::Laboratory", Name: "Echo", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Invoke: invokeLaboratoryEcho(handler)},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "conformance.service.v1::Laboratory.Tree", Service: "conformance.service.v1::Laboratory", Name: "Tree", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Invoke: invokeLaboratoryTree(handler)},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "conformance.service.v1::Laboratory.Open", Service: "conformance.service.v1::Laboratory", Name: "Open", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Invoke: invokeLaboratoryOpen(handler)},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "conformance.service.v1::Laboratory.Read", Service: "conformance.service.v1::Laboratory", Name: "Read", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Invoke: invokeLaboratoryRead(handler)},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "conformance.service.v1::Laboratory.Wait", Service: "conformance.service.v1::Laboratory", Name: "Wait", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Invoke: invokeLaboratoryWait(handler)},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: "248320ddb22a94bbc9c5fb1bdb3bdc2c51b79d7c328fccaf2ee66fdef8ae6174", ResourceTypeHash: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d"}},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "conformance.service.v1::Laboratory.Echo", Service: "conformance.service.v1::Laboratory", Name: "Echo", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeLaboratoryEcho(handler)},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "conformance.service.v1::Laboratory.Tree", Service: "conformance.service.v1::Laboratory", Name: "Tree", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeLaboratoryTree(handler)},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "conformance.service.v1::Laboratory.Open", Service: "conformance.service.v1::Laboratory", Name: "Open", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: false}, InvokeEncoded: invokeLaboratoryOpen(handler)},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "conformance.service.v1::Laboratory.Read", Service: "conformance.service.v1::Laboratory", Name: "Read", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeLaboratoryRead(handler)},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "conformance.service.v1::Laboratory.Wait", Service: "conformance.service.v1::Laboratory", Name: "Wait", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeLaboratoryWait(handler)},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: "248320ddb22a94bbc9c5fb1bdb3bdc2c51b79d7c328fccaf2ee66fdef8ae6174", ResourceTypeHash: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", Final: true}},
 	)
 	return provider, err
 }
@@ -551,12 +706,41 @@ func BindLaboratoryClient(ctx context.Context, binder minigorpc.Binder, options 
 }
 func LaboratoryContract() minigorpc.Contract {
 	return minigorpc.Contract{Protocol: minigorpc.ContractProtocol, Methods: []minigorpc.Method{
-		minigorpc.Method{ID: "conformance.service.v1::Laboratory.Echo", Service: "conformance.service.v1::Laboratory", Name: "Echo", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "conformance.service.v1::Laboratory.Tree", Service: "conformance.service.v1::Laboratory", Name: "Tree", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "conformance.service.v1::Laboratory.Open", Service: "conformance.service.v1::Laboratory", Name: "Open", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "conformance.service.v1::Laboratory.Read", Service: "conformance.service.v1::Laboratory", Name: "Read", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "conformance.service.v1::Laboratory.Wait", Service: "conformance.service.v1::Laboratory", Name: "Wait", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: "248320ddb22a94bbc9c5fb1bdb3bdc2c51b79d7c328fccaf2ee66fdef8ae6174", ResourceTypeHash: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d"},
+		minigorpc.Method{ID: "conformance.service.v1::Laboratory.Echo", Service: "conformance.service.v1::Laboratory", Name: "Echo", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "conformance.service.v1::Laboratory.Tree", Service: "conformance.service.v1::Laboratory", Name: "Tree", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "conformance.service.v1::Laboratory.Open", Service: "conformance.service.v1::Laboratory", Name: "Open", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: false},
+		minigorpc.Method{ID: "conformance.service.v1::Laboratory.Read", Service: "conformance.service.v1::Laboratory", Name: "Read", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "conformance.service.v1::Laboratory.Wait", Service: "conformance.service.v1::Laboratory", Name: "Wait", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: "248320ddb22a94bbc9c5fb1bdb3bdc2c51b79d7c328fccaf2ee66fdef8ae6174", ResourceTypeHash: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", Final: true},
+	}, ValueTypes: []string{
+		"1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d",
+		"[]int64",
+		"[]uint8",
+		"bool",
+		"complex128",
+		"complex64",
+		"conformance.service.v1.Node",
+		"conformance.service.v1.Packet",
+		"conformance.types.v1.Details",
+		"conformance.types.v1.Mode",
+		"conformance.types.v1.Scalars",
+		"float32",
+		"float64",
+		"int16",
+		"int32",
+		"int64",
+		"int8",
+		"map[bool]string",
+		"map[int64]string",
+		"map[string]string",
+		"optional[[]uint8]",
+		"optional[conformance.service.v1.Node]",
+		"optional[conformance.types.v1.Scalars]",
+		"string",
+		"uint16",
+		"uint32",
+		"uint64",
+		"uint8",
 	}}
 }
 func (c *LaboratoryClient) Echo(ctx context.Context, arg0 Packet) (out0 Packet, err error) {
@@ -566,29 +750,32 @@ func (c *LaboratoryClient) Echo(ctx context.Context, arg0 Packet) (out0 Packet, 
 			out0 = zero0
 		}
 	}()
-	arguments := make([]minigorpc.Value, 0, 1)
-	var encoded0 minigorpc.Value
-	encoded0, err = EncodePacket(arg0)
+	w := c.routes.Schema().Encoder(1)
+	err = WritePacket(w, arg0)
 	if err != nil {
 		return
 	}
-	arguments = append(arguments, encoded0)
-	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "conformance.service.v1::Laboratory.Echo", Service: "conformance.service.v1::Laboratory", Name: "Echo", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Receiver: nil, Arguments: arguments})
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "conformance.service.v1::Laboratory.Echo", Service: "conformance.service.v1::Laboratory", Name: "Echo", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, Receiver: nil, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
 	}
 	defer result.Discard(context.Background())
-	if len(result.Values) != 1 {
-		err = fmt.Errorf("MRPC method returned %d values, want 1", len(result.Values))
-		return
-	}
+	d := result.Encoded.Decoder(1)
 	var decoded0 Packet
-	decoded0, err = DecodePacket(result.Values[0])
+	decoded0, err = ReadPacket(d)
 	if err != nil {
 		return
 	}
 	out0 = decoded0
+	if err = d.Done(); err != nil {
+		return
+	}
 	if acceptErr := result.Accept(ctx); acceptErr != nil {
 		err = acceptErr
 	}
@@ -601,29 +788,32 @@ func (c *LaboratoryClient) Tree(ctx context.Context, arg0 Node) (out0 Node, err 
 			out0 = zero0
 		}
 	}()
-	arguments := make([]minigorpc.Value, 0, 1)
-	var encoded0 minigorpc.Value
-	encoded0, err = EncodeNode(arg0)
+	w := c.routes.Schema().Encoder(1)
+	err = WriteNode(w, arg0)
 	if err != nil {
 		return
 	}
-	arguments = append(arguments, encoded0)
-	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "conformance.service.v1::Laboratory.Tree", Service: "conformance.service.v1::Laboratory", Name: "Tree", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Receiver: nil, Arguments: arguments})
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "conformance.service.v1::Laboratory.Tree", Service: "conformance.service.v1::Laboratory", Name: "Tree", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, Receiver: nil, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
 	}
 	defer result.Discard(context.Background())
-	if len(result.Values) != 1 {
-		err = fmt.Errorf("MRPC method returned %d values, want 1", len(result.Values))
-		return
-	}
+	d := result.Encoded.Decoder(1)
 	var decoded0 Node
-	decoded0, err = DecodeNode(result.Values[0])
+	decoded0, err = ReadNode(d)
 	if err != nil {
 		return
 	}
 	out0 = decoded0
+	if err = d.Done(); err != nil {
+		return
+	}
 	if acceptErr := result.Accept(ctx); acceptErr != nil {
 		err = acceptErr
 	}
@@ -638,29 +828,47 @@ func (c *LaboratoryClient) Open(ctx context.Context, arg0 int64) (out0 *types.Co
 			out1 = zero1
 		}
 	}()
-	arguments := make([]minigorpc.Value, 0, 1)
-	encoded0 := minigorpc.Value{Type: "int64", Data: int64(arg0)}
-	arguments = append(arguments, encoded0)
-	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "conformance.service.v1::Laboratory.Open", Service: "conformance.service.v1::Laboratory", Name: "Open", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Receiver: nil, Arguments: arguments})
+	w := c.routes.Schema().Encoder(1)
+	if !w.Begin("int64", minigorpc.ValueInt) {
+		err = w.Err()
+		return
+	}
+	w.Int(int64(arg0))
+	w.End()
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "conformance.service.v1::Laboratory.Open", Service: "conformance.service.v1::Laboratory", Name: "Open", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: false}, Receiver: nil, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
 	}
 	defer result.Discard(context.Background())
-	if len(result.Values) != 2 {
-		err = fmt.Errorf("MRPC method returned %d values, want 2", len(result.Values))
+	d := result.Encoded.Decoder(2)
+	reference0 := minigorpc.Value{Type: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d"}
+	kindreference0 := d.Header("1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d")
+	if kindreference0 == minigorpc.ValueResource {
+		ref := d.Resource()
+		reference0.Resource = &ref
+	} else if kindreference0 != minigorpc.ValueNil {
+		err = fmt.Errorf("invalid MRPC resource")
 		return
 	}
-	out0, err = types.NewCounterClient(ctx, c.routes, result.Values[0])
+	out0, err = types.NewCounterClient(ctx, c.routes, reference0)
 	if err != nil {
 		return
 	}
 	var decoded1 types.Details
-	decoded1, err = types.DecodeDetails(result.Values[1])
+	decoded1, err = types.ReadDetails(d)
 	if err != nil {
 		return
 	}
 	out1 = decoded1
+	if err = d.Done(); err != nil {
+		return
+	}
 	if acceptErr := result.Accept(ctx); acceptErr != nil {
 		err = acceptErr
 	}
@@ -673,34 +881,51 @@ func (c *LaboratoryClient) Read(ctx context.Context, arg0 *types.CounterClient) 
 			out0 = zero0
 		}
 	}()
-	arguments := make([]minigorpc.Value, 0, 1)
+	w := c.routes.Schema().Encoder(1)
 	encoded0, referenceErr := types.ReferenceCounter(ctx, c.routes, arg0)
 	if referenceErr != nil {
 		err = referenceErr
 		return
 	}
-	arguments = append(arguments, encoded0)
-	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "conformance.service.v1::Laboratory.Read", Service: "conformance.service.v1::Laboratory", Name: "Read", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Receiver: nil, Arguments: arguments})
+	if encoded0.Resource == nil {
+		if !w.Begin("1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", minigorpc.ValueNil) {
+			err = w.Err()
+			return
+		}
+	} else {
+		if !w.Begin("1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", minigorpc.ValueResource) {
+			err = w.Err()
+			return
+		}
+		w.Resource(*encoded0.Resource)
+	}
+	w.End()
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "conformance.service.v1::Laboratory.Read", Service: "conformance.service.v1::Laboratory", Name: "Read", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, Receiver: nil, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
 	}
 	defer result.Discard(context.Background())
-	if len(result.Values) != 1 {
-		err = fmt.Errorf("MRPC method returned %d values, want 1", len(result.Values))
+	d := result.Encoded.Decoder(1)
+	if d.Header("int64") != minigorpc.ValueInt {
+		err = fmt.Errorf("invalid MRPC typed value")
 		return
 	}
-	rawdecoded0, ok := result.Values[0].Data.(int64)
-	if result.Values[0].Type != "int64" || !ok {
-		err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid int64 value"}
-		return
-	}
+	rawdecoded0 := d.Int()
 	decoded0 := int64(rawdecoded0)
 	if int64(decoded0) != rawdecoded0 {
-		err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+		err = fmt.Errorf("MRPC numeric overflow")
 		return
 	}
 	out0 = decoded0
+	if err = d.Done(); err != nil {
+		return
+	}
 	if acceptErr := result.Accept(ctx); acceptErr != nil {
 		err = acceptErr
 	}
@@ -713,28 +938,33 @@ func (c *LaboratoryClient) Wait(ctx context.Context) (out0 int64, err error) {
 			out0 = zero0
 		}
 	}()
-	arguments := make([]minigorpc.Value, 0, 0)
-	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "conformance.service.v1::Laboratory.Wait", Service: "conformance.service.v1::Laboratory", Name: "Wait", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Receiver: nil, Arguments: arguments})
+	w := c.routes.Schema().Encoder(0)
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "conformance.service.v1::Laboratory.Wait", Service: "conformance.service.v1::Laboratory", Name: "Wait", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, Receiver: nil, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
 	}
 	defer result.Discard(context.Background())
-	if len(result.Values) != 1 {
-		err = fmt.Errorf("MRPC method returned %d values, want 1", len(result.Values))
+	d := result.Encoded.Decoder(1)
+	if d.Header("int64") != minigorpc.ValueInt {
+		err = fmt.Errorf("invalid MRPC typed value")
 		return
 	}
-	rawdecoded0, ok := result.Values[0].Data.(int64)
-	if result.Values[0].Type != "int64" || !ok {
-		err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid int64 value"}
-		return
-	}
+	rawdecoded0 := d.Int()
 	decoded0 := int64(rawdecoded0)
 	if int64(decoded0) != rawdecoded0 {
-		err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+		err = fmt.Errorf("MRPC numeric overflow")
 		return
 	}
 	out0 = decoded0
+	if err = d.Done(); err != nil {
+		return
+	}
 	if acceptErr := result.Accept(ctx); acceptErr != nil {
 		err = acceptErr
 	}
@@ -748,11 +978,40 @@ func (c *LaboratoryClient) Close() error {
 }
 func Contract() minigorpc.Contract {
 	return minigorpc.Contract{Protocol: minigorpc.ContractProtocol, Methods: []minigorpc.Method{
-		minigorpc.Method{ID: "conformance.service.v1::Laboratory.Echo", Service: "conformance.service.v1::Laboratory", Name: "Echo", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "conformance.service.v1::Laboratory.Tree", Service: "conformance.service.v1::Laboratory", Name: "Tree", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "conformance.service.v1::Laboratory.Open", Service: "conformance.service.v1::Laboratory", Name: "Open", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "conformance.service.v1::Laboratory.Read", Service: "conformance.service.v1::Laboratory", Name: "Read", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "conformance.service.v1::Laboratory.Wait", Service: "conformance.service.v1::Laboratory", Name: "Wait", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: "248320ddb22a94bbc9c5fb1bdb3bdc2c51b79d7c328fccaf2ee66fdef8ae6174", ResourceTypeHash: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d"},
+		minigorpc.Method{ID: "conformance.service.v1::Laboratory.Echo", Service: "conformance.service.v1::Laboratory", Name: "Echo", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "conformance.service.v1::Laboratory.Tree", Service: "conformance.service.v1::Laboratory", Name: "Tree", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "conformance.service.v1::Laboratory.Open", Service: "conformance.service.v1::Laboratory", Name: "Open", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: false},
+		minigorpc.Method{ID: "conformance.service.v1::Laboratory.Read", Service: "conformance.service.v1::Laboratory", Name: "Read", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "conformance.service.v1::Laboratory.Wait", Service: "conformance.service.v1::Laboratory", Name: "Wait", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: "248320ddb22a94bbc9c5fb1bdb3bdc2c51b79d7c328fccaf2ee66fdef8ae6174", ResourceTypeHash: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", Final: true},
+	}, ValueTypes: []string{
+		"1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d",
+		"[]int64",
+		"[]uint8",
+		"bool",
+		"complex128",
+		"complex64",
+		"conformance.service.v1.Node",
+		"conformance.service.v1.Packet",
+		"conformance.types.v1.Details",
+		"conformance.types.v1.Mode",
+		"conformance.types.v1.Scalars",
+		"float32",
+		"float64",
+		"int16",
+		"int32",
+		"int64",
+		"int8",
+		"map[bool]string",
+		"map[int64]string",
+		"map[string]string",
+		"optional[[]uint8]",
+		"optional[conformance.service.v1.Node]",
+		"optional[conformance.types.v1.Scalars]",
+		"string",
+		"uint16",
+		"uint32",
+		"uint64",
+		"uint8",
 	}}
 }

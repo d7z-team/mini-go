@@ -3,6 +3,7 @@
 package types
 
 import (
+	"sort"
 	"math"
 	__mrpc "rpc"
 	__mffi "ffi"
@@ -52,499 +53,700 @@ type Scalars struct {
 	Next *Scalars
 }
 
-func __mrpcEncodeDetails(value Details) __mrpc.Value {
-	fields := make([]__mrpc.Field, 0, 2)
-	encoded0 := __mrpc.Value{Type: "string", Kind: "string", Text: value.Label}
-	fields = append(fields, __mrpc.Field{ID: 1, Value: encoded0})
-	encoded1 := __mrpc.Value{Type: "conformance.types.v1.Mode", Kind: "int", Signed: int64(value.Mode)}
-	fields = append(fields, __mrpc.Field{ID: 2, Value: encoded1})
-	return __mrpc.Value{Type: "conformance.types.v1.Details", Kind: "struct", Fields: fields}
+// EncodeDetails encodes a message as a dynamic wire value.
+func EncodeDetails(value Details) (__mrpc.Value, error) {
+	schema := __mrpc.NewSchema(nil)
+	w := schema.Encoder(1)
+	if err := WriteDetails(w, value); err != nil {
+		return __mrpc.Value{}, err
+	}
+	encoded, err := w.Finish()
+	if err != nil {
+		return __mrpc.Value{}, err
+	}
+	values, err := encoded.Values()
+	if err != nil {
+		return __mrpc.Value{}, err
+	}
+	return values[0], nil
 }
 
-func __mrpcDecodeDetails(value __mrpc.Value) (out Details, err error) {
-	if value.Type != "conformance.types.v1.Details" || value.Kind != "struct" {
-		err = __mrpc.NewError("protocol", "invalid Details value")
+// DecodeDetails decodes a dynamic wire value as a typed message.
+func DecodeDetails(value __mrpc.Value) (out Details, err error) {
+	schema := __mrpc.NewSchema(nil)
+	data, err := schema.Encode([]__mrpc.Value{value})
+	if err != nil {
 		return
 	}
-	found0 := false
-	found1 := false
-	for _, field := range value.Fields {
-		switch field.ID {
-			case 1:
-				if found0 {
-					err = __mrpc.NewError("protocol", "duplicate Details.label")
-					return
-				}
-				if field.Value.Type != "string" || field.Value.Kind != "string" {
-					err = __mrpc.NewError("protocol", "invalid string value")
-					return
-				}
-				decoded0 := field.Value.Text
-				out.Label, found0 = decoded0, true
-			case 2:
-				if found1 {
-					err = __mrpc.NewError("protocol", "duplicate Details.mode")
-					return
-				}
-				if field.Value.Type != "conformance.types.v1.Mode" || field.Value.Kind != "int" {
-					err = __mrpc.NewError("protocol", "invalid Mode value")
-					return
-				}
-				decoded1 := Mode(field.Value.Signed)
-				if int64(decoded1) != field.Value.Signed {
-					err = __mrpc.NewError("protocol", "numeric overflow")
-					return
-				}
-				out.Mode, found1 = decoded1, true
-			default:
-				err = __mrpc.NewError("protocol", "unknown MRPC field ID")
-				return
-		}
-	}
-	if !found0 {
-		err = __mrpc.NewError("protocol", "missing Details.label")
+	encoded, err := schema.Parse(data)
+	if err != nil {
 		return
 	}
-	if !found1 {
-		err = __mrpc.NewError("protocol", "missing Details.mode")
-		return
+	d := encoded.Decoder(1)
+	out, err = ReadDetails(d)
+	if err == nil {
+		err = d.Done()
 	}
 	return
 }
 
-// EncodeDetails converts a message to its RPC wire value.
-func EncodeDetails(value Details) __mrpc.Value {
-	return __mrpcEncodeDetails(value)
-}
-
-// DecodeDetails validates and decodes an RPC wire value.
-func DecodeDetails(value __mrpc.Value) (Details, error) {
-	return __mrpcDecodeDetails(value)
-}
-
-func __mrpcEncodeScalars(value Scalars) __mrpc.Value {
-	fields := make([]__mrpc.Field, 0, 16)
-	encoded0 := __mrpc.Value{Type: "int8", Kind: "int", Signed: int64(value.I8)}
-	fields = append(fields, __mrpc.Field{ID: 1, Value: encoded0})
-	encoded1 := __mrpc.Value{Type: "int16", Kind: "int", Signed: int64(value.I16)}
-	fields = append(fields, __mrpc.Field{ID: 2, Value: encoded1})
-	encoded2 := __mrpc.Value{Type: "int32", Kind: "int", Signed: int64(value.I32)}
-	fields = append(fields, __mrpc.Field{ID: 3, Value: encoded2})
-	encoded3 := __mrpc.Value{Type: "int64", Kind: "int", Signed: int64(value.I64)}
-	fields = append(fields, __mrpc.Field{ID: 4, Value: encoded3})
-	encoded4 := __mrpc.Value{Type: "uint8", Kind: "uint", Unsigned: uint64(value.U8)}
-	fields = append(fields, __mrpc.Field{ID: 5, Value: encoded4})
-	encoded5 := __mrpc.Value{Type: "uint16", Kind: "uint", Unsigned: uint64(value.U16)}
-	fields = append(fields, __mrpc.Field{ID: 6, Value: encoded5})
-	encoded6 := __mrpc.Value{Type: "uint32", Kind: "uint", Unsigned: uint64(value.U32)}
-	fields = append(fields, __mrpc.Field{ID: 7, Value: encoded6})
-	encoded7 := __mrpc.Value{Type: "uint64", Kind: "uint", Unsigned: uint64(value.U64)}
-	fields = append(fields, __mrpc.Field{ID: 8, Value: encoded7})
-	encoded8 := __mrpc.Value{Type: "float32", Kind: "float", RealBits: math.Float64bits(float64(value.F32))}
-	fields = append(fields, __mrpc.Field{ID: 9, Value: encoded8})
-	encoded9 := __mrpc.Value{Type: "float64", Kind: "float", RealBits: math.Float64bits(value.F64)}
-	fields = append(fields, __mrpc.Field{ID: 10, Value: encoded9})
-	encoded10 := __mrpc.Value{Type: "complex64", Kind: "complex", RealBits: math.Float64bits(float64(real(value.C64))), ImagBits: math.Float64bits(float64(imag(value.C64)))}
-	fields = append(fields, __mrpc.Field{ID: 11, Value: encoded10})
-	encoded11 := __mrpc.Value{Type: "complex128", Kind: "complex", RealBits: math.Float64bits(real(value.C128)), ImagBits: math.Float64bits(imag(value.C128))}
-	fields = append(fields, __mrpc.Field{ID: 12, Value: encoded11})
-	encoded12 := __mrpc.Value{Type: "map[bool]string", Kind: "nil"}
-	if value.Flags != nil {
-		entries := make([]__mrpc.MapEntry, 0, len(value.Flags))
-		for key, item := range value.Flags {
-			encodedKey := __mrpc.Value{Type: "bool", Kind: "bool", Bool: key}
-			encodedItem := __mrpc.Value{Type: "string", Kind: "string", Text: item}
-			entries = append(entries, __mrpc.MapEntry{Key: encodedKey, Value: encodedItem})
-		}
-		encoded12.Kind, encoded12.Entries = "map", entries
+// WriteDetails encodes one typed message into the binding writer.
+func WriteDetails(w *__mrpc.ValueEncoder, value Details) (err error) {
+	if !w.Begin("conformance.types.v1.Details", __mrpc.ValueStruct) {
+		return w.Err()
 	}
-	fields = append(fields, __mrpc.Field{ID: 13, Value: encoded12})
-	encoded13 := __mrpc.Value{Type: "map[int64]string", Kind: "nil"}
-	if value.Numbers != nil {
-		entries := make([]__mrpc.MapEntry, 0, len(value.Numbers))
-		for key, item := range value.Numbers {
-			encodedKey := __mrpc.Value{Type: "int64", Kind: "int", Signed: int64(key)}
-			encodedItem := __mrpc.Value{Type: "string", Kind: "string", Text: item}
-			entries = append(entries, __mrpc.MapEntry{Key: encodedKey, Value: encodedItem})
-		}
-		encoded13.Kind, encoded13.Entries = "map", entries
+	if !w.Size(2, 1) {
+		return w.Err()
 	}
-	fields = append(fields, __mrpc.Field{ID: 14, Value: encoded13})
-	encoded14 := __mrpc.Value{Type: "string", Kind: "string", Text: value.Type}
-	fields = append(fields, __mrpc.Field{ID: 15, Value: encoded14})
-	encoded15 := __mrpc.Value{Type: "optional[conformance.types.v1.Scalars]", Kind: "nil"}
-	if value.Next != nil {
-		item := __mrpcEncodeScalars((*value.Next))
-		encoded15.Kind, encoded15.Optional = "optional", &item
-	}
-	fields = append(fields, __mrpc.Field{ID: 16, Value: encoded15})
-	return __mrpc.Value{Type: "conformance.types.v1.Scalars", Kind: "struct", Fields: fields}
-}
-
-func __mrpcDecodeScalars(value __mrpc.Value) (out Scalars, err error) {
-	if value.Type != "conformance.types.v1.Scalars" || value.Kind != "struct" {
-		err = __mrpc.NewError("protocol", "invalid Scalars value")
+	w.Uint(1)
+	if !w.Begin("string", __mrpc.ValueString) {
+		err = w.Err()
 		return
 	}
-	found0 := false
-	found1 := false
-	found2 := false
-	found3 := false
-	found4 := false
-	found5 := false
-	found6 := false
-	found7 := false
-	found8 := false
-	found9 := false
-	found10 := false
-	found11 := false
-	found12 := false
-	found13 := false
-	found14 := false
-	found15 := false
-	for _, field := range value.Fields {
-		switch field.ID {
+	w.String(value.Label)
+	w.End()
+	w.Uint(2)
+	if !w.Begin("conformance.types.v1.Mode", __mrpc.ValueInt) {
+		err = w.Err()
+		return
+	}
+	w.Int(int64(value.Mode))
+	w.End()
+	w.End()
+	return w.Err()
+}
+
+// ReadDetails decodes one typed message from the binding reader.
+func ReadDetails(d *__mrpc.ValueDecoder) (out Details, err error) {
+	if d.Header("conformance.types.v1.Details") != __mrpc.ValueStruct {
+		return out, __mrpc.NewError("protocol", "invalid MRPC message")
+	}
+	if d.Count() != 2 {
+		return out, __mrpc.NewError("protocol", "invalid MRPC field count")
+	}
+	var found0 bool
+	var found1 bool
+	for i := 0; i < 2; i++ {
+		switch d.Uint() {
 			case 1:
 				if found0 {
-					err = __mrpc.NewError("protocol", "duplicate Scalars.i8")
+					return out, __mrpc.NewError("protocol", "duplicate MRPC field")
+				}
+				found0 = true
+				if d.Header("string") != __mrpc.ValueString {
+					err = __mrpc.NewError("protocol", "invalid MRPC typed value")
 					return
 				}
-				if field.Value.Type != "int8" || field.Value.Kind != "int" {
-					err = __mrpc.NewError("protocol", "invalid int8 value")
-					return
-				}
-				decoded0 := int8(field.Value.Signed)
-				if int64(decoded0) != field.Value.Signed {
-					err = __mrpc.NewError("protocol", "numeric overflow")
-					return
-				}
-				out.I8, found0 = decoded0, true
+				rawfield0 := d.String()
+				field0 := string(rawfield0)
+				out.Label = field0
 			case 2:
 				if found1 {
-					err = __mrpc.NewError("protocol", "duplicate Scalars.i16")
+					return out, __mrpc.NewError("protocol", "duplicate MRPC field")
+				}
+				found1 = true
+				if d.Header("conformance.types.v1.Mode") != __mrpc.ValueInt {
+					err = __mrpc.NewError("protocol", "invalid MRPC typed value")
 					return
 				}
-				if field.Value.Type != "int16" || field.Value.Kind != "int" {
-					err = __mrpc.NewError("protocol", "invalid int16 value")
+				rawfield1 := d.Int()
+				field1 := Mode(rawfield1)
+				if int64(field1) != rawfield1 {
+					err = __mrpc.NewError("protocol", "MRPC numeric overflow")
 					return
 				}
-				decoded1 := int16(field.Value.Signed)
-				if int64(decoded1) != field.Value.Signed {
-					err = __mrpc.NewError("protocol", "numeric overflow")
+				out.Mode = field1
+			default:
+				return out, __mrpc.NewError("protocol", "unknown MRPC field")
+		}
+	}
+	return out, d.Err()
+}
+
+// EncodeScalars encodes a message as a dynamic wire value.
+func EncodeScalars(value Scalars) (__mrpc.Value, error) {
+	schema := __mrpc.NewSchema(nil)
+	w := schema.Encoder(1)
+	if err := WriteScalars(w, value); err != nil {
+		return __mrpc.Value{}, err
+	}
+	encoded, err := w.Finish()
+	if err != nil {
+		return __mrpc.Value{}, err
+	}
+	values, err := encoded.Values()
+	if err != nil {
+		return __mrpc.Value{}, err
+	}
+	return values[0], nil
+}
+
+// DecodeScalars decodes a dynamic wire value as a typed message.
+func DecodeScalars(value __mrpc.Value) (out Scalars, err error) {
+	schema := __mrpc.NewSchema(nil)
+	data, err := schema.Encode([]__mrpc.Value{value})
+	if err != nil {
+		return
+	}
+	encoded, err := schema.Parse(data)
+	if err != nil {
+		return
+	}
+	d := encoded.Decoder(1)
+	out, err = ReadScalars(d)
+	if err == nil {
+		err = d.Done()
+	}
+	return
+}
+
+// WriteScalars encodes one typed message into the binding writer.
+func WriteScalars(w *__mrpc.ValueEncoder, value Scalars) (err error) {
+	if !w.Begin("conformance.types.v1.Scalars", __mrpc.ValueStruct) {
+		return w.Err()
+	}
+	if !w.Size(16, 1) {
+		return w.Err()
+	}
+	w.Uint(1)
+	if !w.Begin("int8", __mrpc.ValueInt) {
+		err = w.Err()
+		return
+	}
+	w.Int(int64(value.I8))
+	w.End()
+	w.Uint(2)
+	if !w.Begin("int16", __mrpc.ValueInt) {
+		err = w.Err()
+		return
+	}
+	w.Int(int64(value.I16))
+	w.End()
+	w.Uint(3)
+	if !w.Begin("int32", __mrpc.ValueInt) {
+		err = w.Err()
+		return
+	}
+	w.Int(int64(value.I32))
+	w.End()
+	w.Uint(4)
+	if !w.Begin("int64", __mrpc.ValueInt) {
+		err = w.Err()
+		return
+	}
+	w.Int(int64(value.I64))
+	w.End()
+	w.Uint(5)
+	if !w.Begin("uint8", __mrpc.ValueUint) {
+		err = w.Err()
+		return
+	}
+	w.Uint(uint64(value.U8))
+	w.End()
+	w.Uint(6)
+	if !w.Begin("uint16", __mrpc.ValueUint) {
+		err = w.Err()
+		return
+	}
+	w.Uint(uint64(value.U16))
+	w.End()
+	w.Uint(7)
+	if !w.Begin("uint32", __mrpc.ValueUint) {
+		err = w.Err()
+		return
+	}
+	w.Uint(uint64(value.U32))
+	w.End()
+	w.Uint(8)
+	if !w.Begin("uint64", __mrpc.ValueUint) {
+		err = w.Err()
+		return
+	}
+	w.Uint(uint64(value.U64))
+	w.End()
+	w.Uint(9)
+	if !w.Begin("float32", __mrpc.ValueFloat) {
+		err = w.Err()
+		return
+	}
+	w.Float(float64(value.F32))
+	w.End()
+	w.Uint(10)
+	if !w.Begin("float64", __mrpc.ValueFloat) {
+		err = w.Err()
+		return
+	}
+	w.Float(float64(value.F64))
+	w.End()
+	w.Uint(11)
+	if !w.Begin("complex64", __mrpc.ValueComplex) {
+		err = w.Err()
+		return
+	}
+	w.Float(float64(real(value.C64)))
+	w.Float(float64(imag(value.C64)))
+	w.End()
+	w.Uint(12)
+	if !w.Begin("complex128", __mrpc.ValueComplex) {
+		err = w.Err()
+		return
+	}
+	w.Float(float64(real(value.C128)))
+	w.Float(float64(imag(value.C128)))
+	w.End()
+	w.Uint(13)
+	if value.Flags == nil {
+		if !w.Begin("map[bool]string", __mrpc.ValueNil) {
+			err = w.Err()
+			return
+		}
+		w.End()
+	} else {
+		if !w.Begin("map[bool]string", __mrpc.ValueMap) {
+			err = w.Err()
+			return
+		}
+		if !w.Size(len(value.Flags), 2) {
+			err = w.Err()
+			return
+		}
+		entries := make([]struct {
+			key bool
+			wire *__mrpc.EncodedValues
+		}, 0, len(value.Flags))
+		for key := range value.Flags {
+			keyWriter := w.KeyEncoder()
+			if !keyWriter.Begin("bool", __mrpc.ValueBool) {
+				err = keyWriter.Err()
+				return
+			}
+			keyWriter.Bool(key)
+			keyWriter.End()
+			wire, encodeErr := keyWriter.Finish()
+			if encodeErr != nil {
+				err = encodeErr
+				return
+			}
+			entries = append(entries, struct {
+				key bool
+				wire *__mrpc.EncodedValues
+			}{key, wire})
+		}
+		sort.Slice(entries, func(i, j int)bool {
+			return entries[i].wire.Less(entries[j].wire)
+		})
+		for _, entry := range entries {
+			w.Key(entry.wire)
+			item := value.Flags[entry.key]
+			if !w.Begin("string", __mrpc.ValueString) {
+				err = w.Err()
+				return
+			}
+			w.String(item)
+			w.End()
+		}
+		w.End()
+	}
+	w.Uint(14)
+	if value.Numbers == nil {
+		if !w.Begin("map[int64]string", __mrpc.ValueNil) {
+			err = w.Err()
+			return
+		}
+		w.End()
+	} else {
+		if !w.Begin("map[int64]string", __mrpc.ValueMap) {
+			err = w.Err()
+			return
+		}
+		if !w.Size(len(value.Numbers), 2) {
+			err = w.Err()
+			return
+		}
+		entries := make([]struct {
+			key int64
+			wire *__mrpc.EncodedValues
+		}, 0, len(value.Numbers))
+		for key := range value.Numbers {
+			keyWriter := w.KeyEncoder()
+			if !keyWriter.Begin("int64", __mrpc.ValueInt) {
+				err = keyWriter.Err()
+				return
+			}
+			keyWriter.Int(int64(key))
+			keyWriter.End()
+			wire, encodeErr := keyWriter.Finish()
+			if encodeErr != nil {
+				err = encodeErr
+				return
+			}
+			entries = append(entries, struct {
+				key int64
+				wire *__mrpc.EncodedValues
+			}{key, wire})
+		}
+		sort.Slice(entries, func(i, j int)bool {
+			return entries[i].wire.Less(entries[j].wire)
+		})
+		for _, entry := range entries {
+			w.Key(entry.wire)
+			item := value.Numbers[entry.key]
+			if !w.Begin("string", __mrpc.ValueString) {
+				err = w.Err()
+				return
+			}
+			w.String(item)
+			w.End()
+		}
+		w.End()
+	}
+	w.Uint(15)
+	if !w.Begin("string", __mrpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(value.Type)
+	w.End()
+	w.Uint(16)
+	if value.Next == nil {
+		if !w.Begin("optional[conformance.types.v1.Scalars]", __mrpc.ValueNil) {
+			err = w.Err()
+			return
+		}
+		w.End()
+	} else {
+		if !w.Begin("optional[conformance.types.v1.Scalars]", __mrpc.ValueOptional) {
+			err = w.Err()
+			return
+		}
+		err = WriteScalars(w, *(value.Next))
+		if err != nil {
+			return
+		}
+		w.End()
+	}
+	w.End()
+	return w.Err()
+}
+
+// ReadScalars decodes one typed message from the binding reader.
+func ReadScalars(d *__mrpc.ValueDecoder) (out Scalars, err error) {
+	if d.Header("conformance.types.v1.Scalars") != __mrpc.ValueStruct {
+		return out, __mrpc.NewError("protocol", "invalid MRPC message")
+	}
+	if d.Count() != 16 {
+		return out, __mrpc.NewError("protocol", "invalid MRPC field count")
+	}
+	var found0 bool
+	var found1 bool
+	var found2 bool
+	var found3 bool
+	var found4 bool
+	var found5 bool
+	var found6 bool
+	var found7 bool
+	var found8 bool
+	var found9 bool
+	var found10 bool
+	var found11 bool
+	var found12 bool
+	var found13 bool
+	var found14 bool
+	var found15 bool
+	for i := 0; i < 16; i++ {
+		switch d.Uint() {
+			case 1:
+				if found0 {
+					return out, __mrpc.NewError("protocol", "duplicate MRPC field")
+				}
+				found0 = true
+				if d.Header("int8") != __mrpc.ValueInt {
+					err = __mrpc.NewError("protocol", "invalid MRPC typed value")
 					return
 				}
-				out.I16, found1 = decoded1, true
+				rawfield0 := d.Int()
+				field0 := int8(rawfield0)
+				if int64(field0) != rawfield0 {
+					err = __mrpc.NewError("protocol", "MRPC numeric overflow")
+					return
+				}
+				out.I8 = field0
+			case 2:
+				if found1 {
+					return out, __mrpc.NewError("protocol", "duplicate MRPC field")
+				}
+				found1 = true
+				if d.Header("int16") != __mrpc.ValueInt {
+					err = __mrpc.NewError("protocol", "invalid MRPC typed value")
+					return
+				}
+				rawfield1 := d.Int()
+				field1 := int16(rawfield1)
+				if int64(field1) != rawfield1 {
+					err = __mrpc.NewError("protocol", "MRPC numeric overflow")
+					return
+				}
+				out.I16 = field1
 			case 3:
 				if found2 {
-					err = __mrpc.NewError("protocol", "duplicate Scalars.i32")
+					return out, __mrpc.NewError("protocol", "duplicate MRPC field")
+				}
+				found2 = true
+				if d.Header("int32") != __mrpc.ValueInt {
+					err = __mrpc.NewError("protocol", "invalid MRPC typed value")
 					return
 				}
-				if field.Value.Type != "int32" || field.Value.Kind != "int" {
-					err = __mrpc.NewError("protocol", "invalid int32 value")
+				rawfield2 := d.Int()
+				field2 := int32(rawfield2)
+				if int64(field2) != rawfield2 {
+					err = __mrpc.NewError("protocol", "MRPC numeric overflow")
 					return
 				}
-				decoded2 := int32(field.Value.Signed)
-				if int64(decoded2) != field.Value.Signed {
-					err = __mrpc.NewError("protocol", "numeric overflow")
-					return
-				}
-				out.I32, found2 = decoded2, true
+				out.I32 = field2
 			case 4:
 				if found3 {
-					err = __mrpc.NewError("protocol", "duplicate Scalars.i64")
+					return out, __mrpc.NewError("protocol", "duplicate MRPC field")
+				}
+				found3 = true
+				if d.Header("int64") != __mrpc.ValueInt {
+					err = __mrpc.NewError("protocol", "invalid MRPC typed value")
 					return
 				}
-				if field.Value.Type != "int64" || field.Value.Kind != "int" {
-					err = __mrpc.NewError("protocol", "invalid int64 value")
+				rawfield3 := d.Int()
+				field3 := int64(rawfield3)
+				if int64(field3) != rawfield3 {
+					err = __mrpc.NewError("protocol", "MRPC numeric overflow")
 					return
 				}
-				decoded3 := int64(field.Value.Signed)
-				if int64(decoded3) != field.Value.Signed {
-					err = __mrpc.NewError("protocol", "numeric overflow")
-					return
-				}
-				out.I64, found3 = decoded3, true
+				out.I64 = field3
 			case 5:
 				if found4 {
-					err = __mrpc.NewError("protocol", "duplicate Scalars.u8")
+					return out, __mrpc.NewError("protocol", "duplicate MRPC field")
+				}
+				found4 = true
+				if d.Header("uint8") != __mrpc.ValueUint {
+					err = __mrpc.NewError("protocol", "invalid MRPC typed value")
 					return
 				}
-				if field.Value.Type != "uint8" || field.Value.Kind != "uint" {
-					err = __mrpc.NewError("protocol", "invalid uint8 value")
+				rawfield4 := d.Uint()
+				field4 := uint8(rawfield4)
+				if uint64(field4) != rawfield4 {
+					err = __mrpc.NewError("protocol", "MRPC numeric overflow")
 					return
 				}
-				decoded4 := uint8(field.Value.Unsigned)
-				if uint64(decoded4) != field.Value.Unsigned {
-					err = __mrpc.NewError("protocol", "numeric overflow")
-					return
-				}
-				out.U8, found4 = decoded4, true
+				out.U8 = field4
 			case 6:
 				if found5 {
-					err = __mrpc.NewError("protocol", "duplicate Scalars.u16")
+					return out, __mrpc.NewError("protocol", "duplicate MRPC field")
+				}
+				found5 = true
+				if d.Header("uint16") != __mrpc.ValueUint {
+					err = __mrpc.NewError("protocol", "invalid MRPC typed value")
 					return
 				}
-				if field.Value.Type != "uint16" || field.Value.Kind != "uint" {
-					err = __mrpc.NewError("protocol", "invalid uint16 value")
+				rawfield5 := d.Uint()
+				field5 := uint16(rawfield5)
+				if uint64(field5) != rawfield5 {
+					err = __mrpc.NewError("protocol", "MRPC numeric overflow")
 					return
 				}
-				decoded5 := uint16(field.Value.Unsigned)
-				if uint64(decoded5) != field.Value.Unsigned {
-					err = __mrpc.NewError("protocol", "numeric overflow")
-					return
-				}
-				out.U16, found5 = decoded5, true
+				out.U16 = field5
 			case 7:
 				if found6 {
-					err = __mrpc.NewError("protocol", "duplicate Scalars.u32")
+					return out, __mrpc.NewError("protocol", "duplicate MRPC field")
+				}
+				found6 = true
+				if d.Header("uint32") != __mrpc.ValueUint {
+					err = __mrpc.NewError("protocol", "invalid MRPC typed value")
 					return
 				}
-				if field.Value.Type != "uint32" || field.Value.Kind != "uint" {
-					err = __mrpc.NewError("protocol", "invalid uint32 value")
+				rawfield6 := d.Uint()
+				field6 := uint32(rawfield6)
+				if uint64(field6) != rawfield6 {
+					err = __mrpc.NewError("protocol", "MRPC numeric overflow")
 					return
 				}
-				decoded6 := uint32(field.Value.Unsigned)
-				if uint64(decoded6) != field.Value.Unsigned {
-					err = __mrpc.NewError("protocol", "numeric overflow")
-					return
-				}
-				out.U32, found6 = decoded6, true
+				out.U32 = field6
 			case 8:
 				if found7 {
-					err = __mrpc.NewError("protocol", "duplicate Scalars.u64")
+					return out, __mrpc.NewError("protocol", "duplicate MRPC field")
+				}
+				found7 = true
+				if d.Header("uint64") != __mrpc.ValueUint {
+					err = __mrpc.NewError("protocol", "invalid MRPC typed value")
 					return
 				}
-				if field.Value.Type != "uint64" || field.Value.Kind != "uint" {
-					err = __mrpc.NewError("protocol", "invalid uint64 value")
+				rawfield7 := d.Uint()
+				field7 := uint64(rawfield7)
+				if uint64(field7) != rawfield7 {
+					err = __mrpc.NewError("protocol", "MRPC numeric overflow")
 					return
 				}
-				decoded7 := uint64(field.Value.Unsigned)
-				if uint64(decoded7) != field.Value.Unsigned {
-					err = __mrpc.NewError("protocol", "numeric overflow")
-					return
-				}
-				out.U64, found7 = decoded7, true
+				out.U64 = field7
 			case 9:
 				if found8 {
-					err = __mrpc.NewError("protocol", "duplicate Scalars.f32")
+					return out, __mrpc.NewError("protocol", "duplicate MRPC field")
+				}
+				found8 = true
+				if d.Header("float32") != __mrpc.ValueFloat {
+					err = __mrpc.NewError("protocol", "invalid MRPC typed value")
 					return
 				}
-				if field.Value.Type != "float32" || field.Value.Kind != "float" {
-					err = __mrpc.NewError("protocol", "invalid float32 value")
+				rawfield8 := d.Float()
+				field8 := float32(rawfield8)
+				if !math.IsNaN(rawfield8) && float64(field8) != rawfield8 {
+					err = __mrpc.NewError("protocol", "MRPC numeric overflow")
 					return
 				}
-				decoded8 := float32(math.Float64frombits(field.Value.RealBits))
-				out.F32, found8 = decoded8, true
+				out.F32 = field8
 			case 10:
 				if found9 {
-					err = __mrpc.NewError("protocol", "duplicate Scalars.f64")
+					return out, __mrpc.NewError("protocol", "duplicate MRPC field")
+				}
+				found9 = true
+				if d.Header("float64") != __mrpc.ValueFloat {
+					err = __mrpc.NewError("protocol", "invalid MRPC typed value")
 					return
 				}
-				if field.Value.Type != "float64" || field.Value.Kind != "float" {
-					err = __mrpc.NewError("protocol", "invalid float64 value")
-					return
-				}
-				decoded9 := math.Float64frombits(field.Value.RealBits)
-				out.F64, found9 = decoded9, true
+				rawfield9 := d.Float()
+				field9 := float64(rawfield9)
+				out.F64 = field9
 			case 11:
 				if found10 {
-					err = __mrpc.NewError("protocol", "duplicate Scalars.c64")
+					return out, __mrpc.NewError("protocol", "duplicate MRPC field")
+				}
+				found10 = true
+				if d.Header("complex64") != __mrpc.ValueComplex {
+					err = __mrpc.NewError("protocol", "invalid MRPC typed value")
 					return
 				}
-				if field.Value.Type != "complex64" || field.Value.Kind != "complex" {
-					err = __mrpc.NewError("protocol", "invalid complex64 value")
+				rawfield10 := complex(d.Float(), d.Float())
+				field10 := complex64(rawfield10)
+				if (!math.IsNaN(real(rawfield10)) && float64(real(field10)) != real(rawfield10)) || (!math.IsNaN(imag(rawfield10)) && float64(imag(field10)) != imag(rawfield10)) {
+					err = __mrpc.NewError("protocol", "MRPC numeric overflow")
 					return
 				}
-				decoded10 := complex(float32(math.Float64frombits(field.Value.RealBits)), float32(math.Float64frombits(field.Value.ImagBits)))
-				out.C64, found10 = decoded10, true
+				out.C64 = field10
 			case 12:
 				if found11 {
-					err = __mrpc.NewError("protocol", "duplicate Scalars.c128")
+					return out, __mrpc.NewError("protocol", "duplicate MRPC field")
+				}
+				found11 = true
+				if d.Header("complex128") != __mrpc.ValueComplex {
+					err = __mrpc.NewError("protocol", "invalid MRPC typed value")
 					return
 				}
-				if field.Value.Type != "complex128" || field.Value.Kind != "complex" {
-					err = __mrpc.NewError("protocol", "invalid complex128 value")
-					return
-				}
-				decoded11 := complex(math.Float64frombits(field.Value.RealBits), math.Float64frombits(field.Value.ImagBits))
-				out.C128, found11 = decoded11, true
+				rawfield11 := complex(d.Float(), d.Float())
+				field11 := complex128(rawfield11)
+				out.C128 = field11
 			case 13:
 				if found12 {
-					err = __mrpc.NewError("protocol", "duplicate Scalars.flags")
-					return
+					return out, __mrpc.NewError("protocol", "duplicate MRPC field")
 				}
-				var decoded12 map[bool]string
-				if field.Value.Type != "map[bool]string" {
-					err = __mrpc.NewError("protocol", "invalid map value")
-					return
-				}
-				if field.Value.Kind == "map" {
-					decoded12 = make(map[bool]string, len(field.Value.Entries))
-					for _, entry := range field.Value.Entries {
-						if entry.Key.Type != "bool" || entry.Key.Kind != "bool" {
-							err = __mrpc.NewError("protocol", "invalid bool value")
+				found12 = true
+				var field12 map[bool]string
+				kindfield12 := d.Header("map[bool]string")
+				if kindfield12 == __mrpc.ValueMap {
+					count := d.Count()
+					field12 = make(map[bool]string, count)
+					for i := 0; i < count; i++ {
+						if d.Header("bool") != __mrpc.ValueBool {
+							err = __mrpc.NewError("protocol", "invalid MRPC typed value")
 							return
 						}
-						decodedKey := entry.Key.Bool
-						if entry.Value.Type != "string" || entry.Value.Kind != "string" {
-							err = __mrpc.NewError("protocol", "invalid string value")
+						rawkey := d.Bool()
+						key := bool(rawkey)
+						if d.Header("string") != __mrpc.ValueString {
+							err = __mrpc.NewError("protocol", "invalid MRPC typed value")
 							return
 						}
-						decodedItem := entry.Value.Text
-						decoded12[decodedKey] = decodedItem
+						rawitem := d.String()
+						item := string(rawitem)
+						if _, exists := field12[key]; exists {
+							err = __mrpc.NewError("protocol", "duplicate MRPC map key")
+							return
+						}
+						field12[key] = item
 					}
-				} else if field.Value.Kind != "nil" {
-					err = __mrpc.NewError("protocol", "invalid map value")
+				} else if kindfield12 != __mrpc.ValueNil {
+					err = __mrpc.NewError("protocol", "invalid MRPC collection")
 					return
 				}
-				out.Flags, found12 = decoded12, true
+				out.Flags = field12
 			case 14:
 				if found13 {
-					err = __mrpc.NewError("protocol", "duplicate Scalars.numbers")
-					return
+					return out, __mrpc.NewError("protocol", "duplicate MRPC field")
 				}
-				var decoded13 map[int64]string
-				if field.Value.Type != "map[int64]string" {
-					err = __mrpc.NewError("protocol", "invalid map value")
-					return
-				}
-				if field.Value.Kind == "map" {
-					decoded13 = make(map[int64]string, len(field.Value.Entries))
-					for _, entry := range field.Value.Entries {
-						if entry.Key.Type != "int64" || entry.Key.Kind != "int" {
-							err = __mrpc.NewError("protocol", "invalid int64 value")
+				found13 = true
+				var field13 map[int64]string
+				kindfield13 := d.Header("map[int64]string")
+				if kindfield13 == __mrpc.ValueMap {
+					count := d.Count()
+					field13 = make(map[int64]string, count)
+					for i := 0; i < count; i++ {
+						if d.Header("int64") != __mrpc.ValueInt {
+							err = __mrpc.NewError("protocol", "invalid MRPC typed value")
 							return
 						}
-						decodedKey := int64(entry.Key.Signed)
-						if int64(decodedKey) != entry.Key.Signed {
-							err = __mrpc.NewError("protocol", "numeric overflow")
+						rawkey := d.Int()
+						key := int64(rawkey)
+						if int64(key) != rawkey {
+							err = __mrpc.NewError("protocol", "MRPC numeric overflow")
 							return
 						}
-						if entry.Value.Type != "string" || entry.Value.Kind != "string" {
-							err = __mrpc.NewError("protocol", "invalid string value")
+						if d.Header("string") != __mrpc.ValueString {
+							err = __mrpc.NewError("protocol", "invalid MRPC typed value")
 							return
 						}
-						decodedItem := entry.Value.Text
-						decoded13[decodedKey] = decodedItem
+						rawitem := d.String()
+						item := string(rawitem)
+						if _, exists := field13[key]; exists {
+							err = __mrpc.NewError("protocol", "duplicate MRPC map key")
+							return
+						}
+						field13[key] = item
 					}
-				} else if field.Value.Kind != "nil" {
-					err = __mrpc.NewError("protocol", "invalid map value")
+				} else if kindfield13 != __mrpc.ValueNil {
+					err = __mrpc.NewError("protocol", "invalid MRPC collection")
 					return
 				}
-				out.Numbers, found13 = decoded13, true
+				out.Numbers = field13
 			case 15:
 				if found14 {
-					err = __mrpc.NewError("protocol", "duplicate Scalars.type")
+					return out, __mrpc.NewError("protocol", "duplicate MRPC field")
+				}
+				found14 = true
+				if d.Header("string") != __mrpc.ValueString {
+					err = __mrpc.NewError("protocol", "invalid MRPC typed value")
 					return
 				}
-				if field.Value.Type != "string" || field.Value.Kind != "string" {
-					err = __mrpc.NewError("protocol", "invalid string value")
-					return
-				}
-				decoded14 := field.Value.Text
-				out.Type, found14 = decoded14, true
+				rawfield14 := d.String()
+				field14 := string(rawfield14)
+				out.Type = field14
 			case 16:
 				if found15 {
-					err = __mrpc.NewError("protocol", "duplicate Scalars.next")
-					return
+					return out, __mrpc.NewError("protocol", "duplicate MRPC field")
 				}
-				var decoded15 *Scalars
-				if field.Value.Type != "optional[conformance.types.v1.Scalars]" {
-					err = __mrpc.NewError("protocol", "invalid optional value")
-					return
-				}
-				if field.Value.Kind == "optional" && field.Value.Optional != nil {
-					var decodedItem Scalars
-					decodedItem, err = __mrpcDecodeScalars((*field.Value.Optional))
+				found15 = true
+				var field15 *Scalars
+				kindfield15 := d.Header("optional[conformance.types.v1.Scalars]")
+				if kindfield15 == __mrpc.ValueOptional {
+					var item Scalars
+					item, err = ReadScalars(d)
 					if err != nil {
 						return
 					}
-					decoded15 = &decodedItem
-				} else if field.Value.Kind != "nil" {
-					err = __mrpc.NewError("protocol", "invalid optional value")
+					field15 = &item
+				} else if kindfield15 != __mrpc.ValueNil {
+					err = __mrpc.NewError("protocol", "invalid MRPC collection")
 					return
 				}
-				out.Next, found15 = decoded15, true
+				out.Next = field15
 			default:
-				err = __mrpc.NewError("protocol", "unknown MRPC field ID")
-				return
+				return out, __mrpc.NewError("protocol", "unknown MRPC field")
 		}
 	}
-	if !found0 {
-		err = __mrpc.NewError("protocol", "missing Scalars.i8")
-		return
-	}
-	if !found1 {
-		err = __mrpc.NewError("protocol", "missing Scalars.i16")
-		return
-	}
-	if !found2 {
-		err = __mrpc.NewError("protocol", "missing Scalars.i32")
-		return
-	}
-	if !found3 {
-		err = __mrpc.NewError("protocol", "missing Scalars.i64")
-		return
-	}
-	if !found4 {
-		err = __mrpc.NewError("protocol", "missing Scalars.u8")
-		return
-	}
-	if !found5 {
-		err = __mrpc.NewError("protocol", "missing Scalars.u16")
-		return
-	}
-	if !found6 {
-		err = __mrpc.NewError("protocol", "missing Scalars.u32")
-		return
-	}
-	if !found7 {
-		err = __mrpc.NewError("protocol", "missing Scalars.u64")
-		return
-	}
-	if !found8 {
-		err = __mrpc.NewError("protocol", "missing Scalars.f32")
-		return
-	}
-	if !found9 {
-		err = __mrpc.NewError("protocol", "missing Scalars.f64")
-		return
-	}
-	if !found10 {
-		err = __mrpc.NewError("protocol", "missing Scalars.c64")
-		return
-	}
-	if !found11 {
-		err = __mrpc.NewError("protocol", "missing Scalars.c128")
-		return
-	}
-	if !found12 {
-		err = __mrpc.NewError("protocol", "missing Scalars.flags")
-		return
-	}
-	if !found13 {
-		err = __mrpc.NewError("protocol", "missing Scalars.numbers")
-		return
-	}
-	if !found14 {
-		err = __mrpc.NewError("protocol", "missing Scalars.type")
-		return
-	}
-	if !found15 {
-		err = __mrpc.NewError("protocol", "missing Scalars.next")
-		return
-	}
-	return
-}
-
-// EncodeScalars converts a message to its RPC wire value.
-func EncodeScalars(value Scalars) __mrpc.Value {
-	return __mrpcEncodeScalars(value)
-}
-
-// DecodeScalars validates and decodes an RPC wire value.
-func DecodeScalars(value __mrpc.Value) (Scalars, error) {
-	return __mrpcDecodeScalars(value)
+	return out, d.Err()
 }
 
 type CounterHandler interface {
@@ -579,7 +781,7 @@ func ExportCounter(context *__mrpc.Context, server *__mrpc.Server, handler Count
 	if handler == nil {
 		return __mrpc.Value{Type: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", Kind: "nil"}, nil
 	}
-	resource, err := server.Export(context, handler, "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", __mrpcWrapCounter(server, handler))
+	resource, err := server.ExportEncoded(context, handler, "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", __mrpcWrapCounter(server, handler))
 	if err != nil {
 		return __mrpc.Value{}, err
 	}
@@ -618,30 +820,40 @@ func (r *Counter) Add(arg0 int64) (out0 int64, err error) {
 		err = __mrpc.NewError("not_found", "resource is closed")
 		return
 	}
-	arguments := make([]__mrpc.Value, 0, 1)
-	argument0 := __mrpc.Value{Type: "int64", Kind: "int", Signed: int64(arg0)}
-	arguments = append(arguments, argument0)
-	values, callErr := r.client.CallData(__mrpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: mrpcContractID, ResourceTypeHash: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d"}, r.resource, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+	w := r.client.Schema().Encoder(1)
+	if !w.Begin("int64", __mrpc.ValueInt) {
+		err = w.Err()
+		return
+	}
+	w.Int(int64(arg0))
+	w.End()
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	__mrpcResult, callErr := r.client.CallEncoded(__mrpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: mrpcContractID, ResourceTypeHash: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", Final: true}, r.resource, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
 		return __mffi.Invoke("minigo.mrpc/v2", "conformance.types.v1::Counter.Add", mrpcContractID, "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", "data", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {
 		err = callErr
 		return
 	}
-	if len(values) != 1 {
-		err = __mrpc.NewError("protocol", "invalid result count")
+	d := __mrpcResult.Encoded.Decoder(1)
+	if d.Header("int64") != __mrpc.ValueInt {
+		err = __mrpc.NewError("protocol", "invalid MRPC typed value")
 		return
 	}
-	if values[0].Type != "int64" || values[0].Kind != "int" {
-		err = __mrpc.NewError("protocol", "invalid int64 value")
-		return
-	}
-	decoded0 := int64(values[0].Signed)
-	if int64(decoded0) != values[0].Signed {
-		err = __mrpc.NewError("protocol", "numeric overflow")
+	rawdecoded0 := d.Int()
+	decoded0 := int64(rawdecoded0)
+	if int64(decoded0) != rawdecoded0 {
+		err = __mrpc.NewError("protocol", "MRPC numeric overflow")
 		return
 	}
 	out0 = decoded0
+	if err = d.Done(); err != nil {
+		return
+	}
 	return
 }
 
@@ -658,37 +870,43 @@ func (r *Counter) Close() error {
 	return err
 }
 
-func __mrpcInvokeCounterAdd(context *__mrpc.Context, server *__mrpc.Server, handler CounterHandler, arguments []__mrpc.Value) (values []__mrpc.Value, err error) {
+func __mrpcInvokeCounterAdd(context *__mrpc.Context, server *__mrpc.Server, handler CounterHandler, arguments *__mrpc.EncodedValues) (values *__mrpc.EncodedValues, err error) {
 	defer func() {
 		if recover() != nil {
 			values = nil
 			err = __mrpc.NewError("internal", "MRPC handler panicked")
 		}
 	}()
-	if len(arguments) != 1 {
-		return nil, __mrpc.NewError("invalid_argument", "invalid MRPC argument count")
-	}
-	if arguments[0].Type != "int64" || arguments[0].Kind != "int" {
-		err = __mrpc.NewError("protocol", "invalid int64 value")
+	d := arguments.Decoder(1)
+	if d.Header("int64") != __mrpc.ValueInt {
+		err = __mrpc.NewError("protocol", "invalid MRPC typed value")
 		return
 	}
-	argument0 := int64(arguments[0].Signed)
-	if int64(argument0) != arguments[0].Signed {
-		err = __mrpc.NewError("protocol", "numeric overflow")
+	rawargument0 := d.Int()
+	argument0 := int64(rawargument0)
+	if int64(argument0) != rawargument0 {
+		err = __mrpc.NewError("protocol", "MRPC numeric overflow")
+		return
+	}
+	if err = d.Done(); err != nil {
 		return
 	}
 	result0, callErr := handler.Add(context, argument0)
 	if callErr != nil {
 		return nil, callErr
 	}
-	values = make([]__mrpc.Value, 0, 1)
-	encoded0 := __mrpc.Value{Type: "int64", Kind: "int", Signed: int64(result0)}
-	values = append(values, encoded0)
-	return values, nil
+	w := server.Schema().Encoder(1)
+	if !w.Begin("int64", __mrpc.ValueInt) {
+		err = w.Err()
+		return
+	}
+	w.Int(int64(result0))
+	w.End()
+	return w.Finish()
 }
 
-func __mrpcWrapCounter(server *__mrpc.Server, handler CounterHandler) __mrpc.ResourceHandler {
-	return func(context *__mrpc.Context, method __mrpc.Method, arguments []__mrpc.Value) ([]__mrpc.Value, error) {
+func __mrpcWrapCounter(server *__mrpc.Server, handler CounterHandler) __mrpc.EncodedResourceHandler {
+	return func(context *__mrpc.Context, method __mrpc.Method, arguments *__mrpc.EncodedValues) (*__mrpc.EncodedValues, error) {
 		switch method.Name {
 			case "Add":
 				return __mrpcInvokeCounterAdd(context, server, handler, arguments)

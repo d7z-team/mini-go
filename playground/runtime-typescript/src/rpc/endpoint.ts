@@ -1,8 +1,10 @@
 import type { RPCFailure, RPCWorkerStats } from "./protocol";
 import { deferred, type Deferred } from "../deferred";
+import { EncodedValues, ValueEncoder } from "./encoded";
+import { CallObservation, type CallMetrics } from "./observation";
 import type { RPCBindOptions, RPCContract, RPCMethod, RPCPublishOptions, RPCValue } from "./types";
 
-const ENDPOINT_PROTOCOL = "minigo.rpc.endpoint.v12";
+const ENDPOINT_PROTOCOL = "minigo.rpc.endpoint.v13";
 const HELLO = 1;
 const READY = 2;
 const BIND = 3;
@@ -16,14 +18,16 @@ const RENEW_ACK = 11;
 const ACCEPTED = 12;
 const OFFER = 13;
 const DONE = 14;
+const DRAIN = 15;
+const CREDIT = 16;
 const LEASE_BINDING = 1;
 const LEASE_OPERATION = 2;
-const HEADER = new Uint8Array([0x4d, 0x47, 0x52, 0x50, 1]);
+const HEADER = new Uint8Array([0x4d, 0x47, 0x52, 0x50, 2]);
 const FRAGMENT_HEADER = new Uint8Array([0x4d, 0x47, 0x52, 0x46, 1]);
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder("utf-8", { fatal: true });
 
-interface Limits {
+export interface Limits {
   maxFrameBytes: number;
   maxMessageBytes: number;
   maxInFlightBytes: number;
@@ -37,7 +41,7 @@ interface Limits {
   maxValueElements: number;
 }
 
-const limits: Limits = {
+export const limits: Limits = {
   maxFrameBytes: 1 << 20,
   maxMessageBytes: 64 << 20,
   maxInFlightBytes: 128 << 20,
@@ -81,12 +85,13 @@ export type RPCResourceReference = ResourceReference;
 export type RPCWireValue = WireValue;
 
 interface WireCall {
-  method: RPCMethod;
+  slot: number;
   receiver?: ResourceReference;
   arguments: Uint8Array;
 }
 
 interface Frame {
+  observation?: CallObservation;
   kind: number;
   protocol: string;
   limits?: Limits;
@@ -110,6 +115,9 @@ interface Frame {
   code: string;
   message: string;
   timeout: bigint;
+  metadata: Record<string, string>;
+  trailers: Record<string, string>;
+  receivedBytes?: number;
 }
 
 export interface RPCFfiRequest {
@@ -163,13 +171,17 @@ function frame(kind: number): Frame {
     code: "",
     message: "",
     timeout: 0n,
+    metadata: {},
+    trailers: {},
   };
 }
 
-class RPCError extends Error {
+export class RPCError extends Error {
   constructor(
     readonly code: string,
     message: string,
+    readonly metadata: Readonly<Record<string, string>> = {},
+    readonly trailers: Readonly<Record<string, string>> = {},
   ) {
     super(message);
     this.name = "RPCError";
@@ -179,31 +191,76 @@ class RPCError extends Error {
 function status(reason: unknown, fallback = "unknown"): RPCError {
   if (reason instanceof RPCError) return reason;
   if (reason && typeof reason === "object") {
-    const value = reason as { code?: unknown; message?: unknown };
+    const value = reason as Partial<RPCFailure>;
     return new RPCError(
       typeof value.code === "string" ? value.code : fallback,
       String(value.message ?? reason),
+      value.metadata,
+      value.trailers,
     );
   }
   return new RPCError(fallback, String(reason));
 }
 
-class Encoder {
-  private readonly bytes: number[] = [];
+export class Encoder {
+  constructor(readonly types?: ReadonlyMap<string, number>) {}
+  private bytes = new Uint8Array(128);
+  private length = 0;
+  get byteLength(): number {
+    return this.length;
+  }
+
+  private reserve(count: number): void {
+    const needed = this.length + count;
+    if (needed > limits.maxMessageBytes)
+      throw new RPCError("resource_exhausted", "RPC encoded bytes limit exceeded");
+    if (needed > this.bytes.byteLength) {
+      const grown = new Uint8Array(
+        Math.max(needed, Math.min(limits.maxMessageBytes, this.bytes.byteLength * 2)),
+      );
+      grown.set(this.bytes.subarray(0, this.length));
+      this.bytes = grown;
+    }
+  }
 
   fixed(value: Uint8Array): void {
-    for (const byte of value) this.bytes.push(byte);
+    this.reserve(value.byteLength);
+    this.bytes.set(value, this.length);
+    this.length += value.byteLength;
   }
 
   uint(input: number | bigint): void {
-    let value = typeof input === "number" ? BigInt(input) : input;
-    if (value < 0n || value > 0xffff_ffff_ffff_ffffn)
+    if (
+      (typeof input === "number" && (!Number.isSafeInteger(input) || input < 0)) ||
+      (typeof input !== "number" &&
+        (typeof input !== "bigint" || input < 0n || input > 0xffff_ffff_ffff_ffffn))
+    )
       throw new RPCError("invalid_argument", "RPC unsigned integer is out of range");
+    let needed = 10;
+    if (limits.maxMessageBytes - this.length < 10) {
+      needed = 1;
+      if (typeof input === "number") {
+        for (let value = input; value >= 128; value = Math.floor(value / 128)) needed++;
+      } else {
+        for (let value = input; value >= 128n; value >>= 7n) needed++;
+      }
+    }
+    this.reserve(needed);
+    if (typeof input === "number") {
+      let value = input;
+      while (value >= 128) {
+        this.bytes[this.length++] = value % 128 | 128;
+        value = Math.floor(value / 128);
+      }
+      this.bytes[this.length++] = value;
+      return;
+    }
+    let value = input;
     while (value >= 128n) {
-      this.bytes.push(Number(value & 127n) | 128);
+      this.bytes[this.length++] = Number(value & 127n) | 128;
       value >>= 7n;
     }
-    this.bytes.push(Number(value));
+    this.bytes[this.length++] = Number(value);
   }
 
   int(value: bigint): void {
@@ -213,7 +270,8 @@ class Encoder {
   }
 
   bool(value: boolean): void {
-    this.bytes.push(value ? 1 : 0);
+    this.reserve(1);
+    this.bytes[this.length++] = value ? 1 : 0;
   }
 
   raw(value: Uint8Array): void {
@@ -224,6 +282,16 @@ class Encoder {
   string(value: string): void {
     this.raw(textEncoder.encode(value));
   }
+  type(value: string): void {
+    if (!this.types) {
+      this.string(value);
+      return;
+    }
+    const slot = this.types.get(value);
+    if (slot === undefined)
+      throw new RPCError("invalid_argument", "RPC type is not in the binding schema");
+    this.uint(slot);
+  }
 
   float(value: number): void {
     const bytes = new Uint8Array(8);
@@ -232,22 +300,33 @@ class Encoder {
   }
 
   result(): Uint8Array {
-    return Uint8Array.from(this.bytes);
+    return this.bytes.slice(0, this.length);
   }
 }
 
-class Decoder {
+export class Decoder {
   private offset = 0;
 
   constructor(
     private readonly data: Uint8Array,
     limit: number,
+    private readonly types?: readonly string[],
   ) {
     if (data.byteLength > limit) throw new RPCError("protocol", "RPC payload byte limit exceeded");
   }
 
   get remaining(): number {
     return this.data.byteLength - this.offset;
+  }
+  get position(): number {
+    return this.offset;
+  }
+  type(): string {
+    if (!this.types) return this.string();
+    const type = this.types[this.number()];
+    if (type === undefined)
+      throw new RPCError("protocol", "RPC type slot is not in the binding schema");
+    return type;
   }
 
   done(): void {
@@ -330,6 +409,7 @@ function encodeMethod(encoder: Encoder, method: RPCMethod): void {
   encoder.string(method.name);
   encoder.string(method.contractHash);
   encoder.string(method.resourceTypeHash);
+  encoder.bool(Boolean(method.final));
 }
 
 function decodeMethod(decoder: Decoder): RPCMethod {
@@ -339,6 +419,7 @@ function decodeMethod(decoder: Decoder): RPCMethod {
     name: decoder.string(),
     contractHash: decoder.string(),
     resourceTypeHash: decoder.string(),
+    final: decoder.bool(),
   };
 }
 
@@ -380,6 +461,9 @@ export function decodeRPCFfiRequest(payload: Uint8Array): RPCFfiRequest {
   const count = decoder.count(limits.maxMethods);
   const methods: RPCMethod[] = [];
   for (let index = 0; index < count; index++) methods.push(decodeMethod(decoder));
+  const typeCount = decoder.count(limits.maxMethods),
+    valueTypes: string[] = [];
+  for (let i = 0; i < typeCount; i++) valueTypes.push(decoder.string());
   const affinityKey = decoder.string();
   const labelCount = decoder.count(limits.maxMethods);
   const labels: Record<string, string> = {};
@@ -401,7 +485,7 @@ export function decodeRPCFfiRequest(payload: Uint8Array): RPCFfiRequest {
     operation,
     target,
     lease,
-    contract: { protocol: protocol as RPCContract["protocol"], methods },
+    contract: { protocol: protocol as RPCContract["protocol"], methods, valueTypes },
     affinityKey,
     labels,
     method,
@@ -419,7 +503,7 @@ export function decodeRPCFfiRequest(payload: Uint8Array): RPCFfiRequest {
 
 export function encodeRPCFfiResponse(response: RPCFfiResponse): Uint8Array {
   const encoder = new Encoder();
-  encoder.string(response.version ?? "minigo.mrpc.ffi/v4");
+  encoder.string(response.version ?? "minigo.mrpc.ffi/v6");
   encoder.string(response.operation ?? "");
   encoder.uint(response.lease ?? 0);
   encoder.uint(response.requestId ?? 0);
@@ -451,44 +535,71 @@ function encodeFrame(value: Frame, limit: number): Uint8Array {
   const encoder = new Encoder();
   encoder.fixed(HEADER);
   encoder.uint(value.kind);
-  encoder.string(value.protocol);
-  encoder.bool(Boolean(value.limits));
-  if (value.limits) for (const item of limitValues(value.limits)) encoder.uint(item);
-  encoder.int(value.leaseTtl);
-  encoder.int(value.admissionTimeout);
-  encoder.int(value.maxCallDuration);
   encoder.string(value.origin);
   encoder.uint(value.id);
   encoder.uint(value.targetId);
   encoder.uint(value.binding);
   encoder.bool(value.reply);
-  encoder.uint(value.epoch);
-  encoder.bool(Boolean(value.contract));
-  if (value.contract) {
-    encoder.string(value.contract.protocol);
-    encoder.uint(value.contract.methods.length);
-    for (const method of value.contract.methods) encodeMethod(encoder, method);
+  if (value.reply) {
+    encoder.string(value.code);
+    encoder.string(value.message);
+    encoder.uint(value.epoch);
+    encoder.int(value.leaseTtl);
+    encoder.raw(value.values);
+    encodeMetadata(encoder, value.metadata);
+    encodeMetadata(encoder, value.trailers);
+  } else {
+    switch (value.kind) {
+      case HELLO:
+        encoder.string(value.protocol);
+        encoder.bool(Boolean(value.limits));
+        if (value.limits) for (const item of limitValues(value.limits)) encoder.uint(item);
+        encoder.int(value.leaseTtl);
+        encoder.int(value.admissionTimeout);
+        encoder.int(value.maxCallDuration);
+        break;
+      case BIND: {
+        encoder.bool(Boolean(value.contract));
+        if (value.contract) {
+          encoder.string(value.contract.protocol);
+          encoder.uint(value.contract.methods.length);
+          for (const method of value.contract.methods) encodeMethod(encoder, method);
+          encoder.uint(value.contract.valueTypes?.length ?? 0);
+          for (const typ of value.contract.valueTypes ?? []) encoder.string(typ);
+        }
+        encoder.string(value.affinityKey);
+        const labels = Object.entries(value.labels).sort(([a], [b]) =>
+          compareBytes(textEncoder.encode(a), textEncoder.encode(b)),
+        );
+        encoder.uint(labels.length);
+        for (const [key, label] of labels) {
+          encoder.string(key);
+          encoder.string(label);
+        }
+        encoder.int(value.hops);
+        break;
+      }
+      case CALL:
+        encoder.bool(Boolean(value.call));
+        if (value.call) {
+          encoder.uint(value.call.slot);
+          encodeReference(encoder, value.call.receiver);
+          encoder.raw(value.call.arguments);
+        }
+        break;
+      case DECISION:
+        encoder.bool(value.accept);
+        break;
+      case DROP:
+        encodeReference(encoder, value.reference);
+        break;
+      case RENEW:
+        encoder.raw(value.values);
+        break;
+    }
+    if (![HELLO, READY, CANCEL, DRAIN, CREDIT].includes(value.kind)) encoder.int(value.timeout);
+    if (value.kind === CALL) encodeMetadata(encoder, value.metadata);
   }
-  encoder.string(value.affinityKey);
-  const labels = Object.entries(value.labels).sort(([left], [right]) => left.localeCompare(right));
-  encoder.uint(labels.length);
-  for (const [key, label] of labels) {
-    encoder.string(key);
-    encoder.string(label);
-  }
-  encoder.int(value.hops);
-  encoder.bool(Boolean(value.call));
-  if (value.call) {
-    encodeMethod(encoder, value.call.method);
-    encodeReference(encoder, value.call.receiver);
-    encoder.raw(value.call.arguments);
-  }
-  encodeReference(encoder, value.reference);
-  encoder.raw(value.values);
-  encoder.bool(value.accept);
-  encoder.string(value.code);
-  encoder.string(value.message);
-  encoder.int(value.timeout);
   const result = encoder.result();
   if (result.byteLength > limit)
     throw new RPCError("resource_exhausted", "RPC frame message limit exceeded");
@@ -500,68 +611,135 @@ function decodeFrame(payload: Uint8Array): Frame {
   if (!equalBytes(decoder.fixed(5), HEADER))
     throw new RPCError("protocol", "invalid RPC frame header");
   const value = frame(decoder.number());
-  value.protocol = decoder.string();
-  if (decoder.bool()) {
-    value.limits = {
-      maxFrameBytes: decoder.number(),
-      maxMessageBytes: decoder.number(),
-      maxInFlightBytes: decoder.number(),
-      maxBindings: decoder.number(),
-      maxPendingCalls: decoder.number(),
-      maxPendingResults: decoder.number(),
-      maxPendingControls: decoder.number(),
-      maxResources: decoder.number(),
-      maxMethods: decoder.number(),
-      maxValueDepth: decoder.number(),
-      maxValueElements: decoder.number(),
-    };
-  }
-  value.leaseTtl = decoder.int();
-  value.admissionTimeout = decoder.int();
-  value.maxCallDuration = decoder.int();
   value.origin = decoder.string();
   value.id = decoder.number();
   value.targetId = decoder.number();
   value.binding = decoder.number();
   value.reply = decoder.bool();
-  value.epoch = decoder.number();
-  if (decoder.bool()) {
-    const protocol = decoder.string();
-    const count = decoder.count(limits.maxMethods);
-    value.contract = { protocol: protocol as RPCContract["protocol"], methods: [] };
-    for (let index = 0; index < count; index++)
-      (value.contract.methods as RPCMethod[]).push(decodeMethod(decoder));
+  if (value.reply) {
+    value.code = decoder.string();
+    value.message = decoder.string();
+    value.epoch = decoder.number();
+    value.leaseTtl = decoder.int();
+    value.values = decoder.raw().slice();
+    value.metadata = decodeMetadata(decoder);
+    value.trailers = decodeMetadata(decoder);
+  } else {
+    switch (value.kind) {
+      case HELLO:
+        value.protocol = decoder.string();
+        if (decoder.bool()) {
+          value.limits = {
+            maxFrameBytes: decoder.number(),
+            maxMessageBytes: decoder.number(),
+            maxInFlightBytes: decoder.number(),
+            maxBindings: decoder.number(),
+            maxPendingCalls: decoder.number(),
+            maxPendingResults: decoder.number(),
+            maxPendingControls: decoder.number(),
+            maxResources: decoder.number(),
+            maxMethods: decoder.number(),
+            maxValueDepth: decoder.number(),
+            maxValueElements: decoder.number(),
+          };
+        }
+        value.leaseTtl = decoder.int();
+        value.admissionTimeout = decoder.int();
+        value.maxCallDuration = decoder.int();
+        break;
+      case BIND: {
+        if (decoder.bool()) {
+          const protocol = decoder.string() as RPCContract["protocol"];
+          const count = decoder.count(limits.maxMethods);
+          const methods: RPCMethod[] = [];
+          for (let i = 0; i < count; i++) methods.push(decodeMethod(decoder));
+          const typeCount = decoder.count(limits.maxMethods),
+            valueTypes: string[] = [];
+          for (let i = 0; i < typeCount; i++) valueTypes.push(decoder.string());
+          value.contract = { protocol, methods, valueTypes };
+        }
+        value.affinityKey = decoder.string();
+        const count = decoder.count(limits.maxMethods);
+        for (let i = 0; i < count; i++) {
+          const key = decoder.string();
+          if (!key || Object.hasOwn(value.labels, key))
+            throw new RPCError("protocol", "invalid RPC labels");
+          value.labels[key] = decoder.string();
+        }
+        value.hops = decoder.int();
+        break;
+      }
+      case CALL:
+        if (decoder.bool()) {
+          const call: WireCall = {
+            slot: decoder.number(),
+            arguments: new Uint8Array(),
+          };
+          const receiver = decodeReference(decoder);
+          if (receiver) call.receiver = receiver;
+          call.arguments = decoder.raw().slice();
+          value.call = call;
+        }
+        break;
+      case DECISION:
+        value.accept = decoder.bool();
+        break;
+      case DROP: {
+        const reference = decodeReference(decoder);
+        if (reference) value.reference = reference;
+        break;
+      }
+      case RENEW:
+        value.values = decoder.raw().slice();
+        break;
+      case READY:
+      case CANCEL:
+      case CLOSE:
+      case DRAIN:
+      case CREDIT:
+        break;
+      default:
+        throw new RPCError("protocol", "unknown RPC frame kind");
+    }
+    if (![HELLO, READY, CANCEL, DRAIN, CREDIT].includes(value.kind)) value.timeout = decoder.int();
+    if (value.kind === CALL) value.metadata = decodeMetadata(decoder);
   }
-  value.affinityKey = decoder.string();
-  const labels = decoder.count(limits.maxMethods);
-  for (let index = 0; index < labels; index++) {
-    const key = decoder.string();
-    if (!key || Object.hasOwn(value.labels, key))
-      throw new RPCError("protocol", "invalid RPC labels");
-    value.labels[key] = decoder.string();
-  }
-  value.hops = decoder.int();
-  if (decoder.bool()) {
-    const method = decodeMethod(decoder);
-    const receiver = decodeReference(decoder);
-    const arguments_ = Uint8Array.from(decoder.raw());
-    const call: WireCall = {
-      method,
-      arguments: arguments_,
-    };
-    if (receiver) call.receiver = receiver;
-    value.call = call;
-  }
-  const reference = decodeReference(decoder);
-  if (reference) value.reference = reference;
-  value.values = Uint8Array.from(decoder.raw());
-  value.accept = decoder.bool();
-  value.code = decoder.string();
-  value.message = decoder.string();
-  value.timeout = decoder.int();
   decoder.done();
-  if (!value.origin) throw new RPCError("protocol", "RPC frame has no origin");
+  if (!value.origin || value.origin.length > 64)
+    throw new RPCError("protocol", "invalid RPC frame origin");
   return value;
+}
+
+function encodeMetadata(encoder: Encoder, metadata: Readonly<Record<string, string>>): void {
+  const entries = Object.entries(metadata).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  let bytes = 0;
+  if (entries.length > 64)
+    throw new RPCError("resource_exhausted", "RPC metadata entry limit exceeded");
+  encoder.uint(entries.length);
+  for (const [key, value] of entries) {
+    if (!/^[a-z0-9._-]+$/.test(key))
+      throw new RPCError("invalid_argument", "invalid RPC metadata key");
+    bytes += textEncoder.encode(key).byteLength + textEncoder.encode(value).byteLength;
+    encoder.string(key);
+    encoder.string(value);
+  }
+  if (bytes > 16 * 1024)
+    throw new RPCError("resource_exhausted", "RPC metadata byte limit exceeded");
+}
+
+function decodeMetadata(decoder: Decoder): Record<string, string> {
+  const count = decoder.count(64);
+  const result: Record<string, string> = {};
+  let bytes = 0;
+  for (let i = 0; i < count; i++) {
+    const key = decoder.string(),
+      value = decoder.string();
+    bytes += textEncoder.encode(key).byteLength + textEncoder.encode(value).byteLength;
+    if (!/^[a-z0-9._-]+$/.test(key) || Object.hasOwn(result, key) || bytes > 16 * 1024)
+      throw new RPCError("protocol", "invalid RPC metadata");
+    result[key] = value;
+  }
+  return result;
 }
 
 function equalBytes(left: Uint8Array, right: Uint8Array): boolean {
@@ -578,7 +756,7 @@ function encodeValue(
 ): void {
   if (depth > limits.maxValueDepth || --budget.value < 0)
     throw new RPCError("resource_exhausted", "RPC value limit exceeded");
-  encoder.string(value.type);
+  encoder.type(value.type);
   switch (value.data.kind) {
     case "nil":
       encoder.uint(0);
@@ -622,7 +800,7 @@ function encodeValue(
       encoder.uint(9);
       encoder.uint(value.data.value.length);
       const entries = value.data.value.map((entry) => {
-        const key = new Encoder();
+        const key = new Encoder(encoder.types);
         encodeValue(key, entry.key as WireValue, depth + 1, budget);
         return { key: key.result(), value: entry.value as WireValue };
       });
@@ -654,7 +832,7 @@ function encodeValue(
   }
 }
 
-function compareBytes(left: Uint8Array, right: Uint8Array): number {
+export function compareBytes(left: Uint8Array, right: Uint8Array): number {
   for (let index = 0; index < Math.min(left.byteLength, right.byteLength); index++) {
     const leftByte = left[index];
     const rightByte = right[index];
@@ -665,8 +843,8 @@ function compareBytes(left: Uint8Array, right: Uint8Array): number {
   return left.byteLength - right.byteLength;
 }
 
-function encodeValues(values: readonly WireValue[]): Uint8Array {
-  const encoder = new Encoder();
+function encodeValues(values: readonly WireValue[], schema?: Schema): Uint8Array {
+  const encoder = new Encoder(schema?.slots);
   encoder.uint(values.length);
   const budget = { value: limits.maxValueElements };
   for (const value of values) encodeValue(encoder, value, 0, budget);
@@ -683,7 +861,7 @@ export function encodeRPCWireValues(values: readonly RPCWireValue[]): Uint8Array
 function decodeValue(decoder: Decoder, depth: number, budget: { value: number }): WireValue {
   if (depth > limits.maxValueDepth || --budget.value < 0)
     throw new RPCError("protocol", "RPC value limit exceeded");
-  const type = decoder.string();
+  const type = decoder.type();
   if (!type) throw new RPCError("protocol", "RPC value has no type");
   switch (decoder.number()) {
     case 0:
@@ -749,8 +927,8 @@ function decodeValue(decoder: Decoder, depth: number, budget: { value: number })
   }
 }
 
-function decodeValues(payload: Uint8Array): WireValue[] {
-  const decoder = new Decoder(payload, limits.maxMessageBytes);
+function decodeValues(payload: Uint8Array, schema?: Schema): WireValue[] {
+  const decoder = new Decoder(payload, limits.maxMessageBytes, schema?.types);
   const count = decoder.count(limits.maxValueElements);
   const budget = { value: limits.maxValueElements };
   const result: WireValue[] = [];
@@ -799,12 +977,46 @@ function decodeLeaseTargets(payload: Uint8Array): { bindings: number[]; operatio
   return { bindings, operations };
 }
 
+export class Schema {
+  readonly identity: string;
+  readonly types: readonly string[] | undefined;
+  readonly slots: ReadonlyMap<string, number> | undefined;
+  constructor(types: readonly string[] = []) {
+    this.identity = JSON.stringify(types);
+    if (
+      types.length > limits.maxMethods ||
+      types.some((type) => !type) ||
+      new Set(types).size !== types.length
+    )
+      throw new RPCError("invalid_argument", "invalid RPC schema vocabulary");
+    this.types = types.length ? [...types] : undefined;
+    this.slots = types.length ? new Map(types.map((type, index) => [type, index])) : undefined;
+  }
+  encode(values: readonly RPCWireValue[]): Uint8Array {
+    return encodeValues(values, this);
+  }
+  decode(payload: Uint8Array): RPCWireValue[] {
+    return decodeValues(payload, this);
+  }
+  parse(payload: Uint8Array): EncodedValues {
+    return EncodedValues.parse(this, payload);
+  }
+  encoder(count: number): ValueEncoder {
+    return new ValueEncoder(this, count);
+  }
+  convert(values: EncodedValues): EncodedValues {
+    return values.convert(this);
+  }
+}
+
 class Assembly {
+  clear(): void {
+    this.messages.clear();
+    this.bytes = 0;
+  }
   private previous = 0;
-  private current = 0;
-  private total = 0;
-  private chunks: Uint8Array[] = [];
-  private received = 0;
+  private readonly messages = new Map<number, { data: Uint8Array; received: number }>();
+  private bytes = 0;
 
   push(payload: Uint8Array): Uint8Array | undefined {
     const decoder = new Decoder(payload, limits.maxFrameBytes);
@@ -815,7 +1027,7 @@ class Assembly {
     const offset = decoder.number();
     if (!total || total > limits.maxMessageBytes || offset > total || !decoder.remaining)
       throw new RPCError("protocol", "invalid RPC fragment bounds");
-    const bytes = Uint8Array.from(decoder.fixed(decoder.remaining));
+    const bytes = decoder.fixed(decoder.remaining);
     if (bytes.byteLength > total - offset)
       throw new RPCError("protocol", "invalid RPC fragment bounds");
     if (id === 0) {
@@ -823,33 +1035,33 @@ class Assembly {
         throw new RPCError("protocol", "RPC control fragment must be complete");
       return bytes;
     }
-    if (!this.current) {
+    let message = this.messages.get(id);
+    if (!message) {
       if (offset !== 0 || id !== this.previous + 1)
         throw new RPCError("protocol", "RPC fragment sequence is not strictly increasing");
-      this.current = id;
-      this.total = total;
+      if (
+        this.bytes + total > limits.maxInFlightBytes / 2 ||
+        this.messages.size >= limits.maxPendingCalls
+      )
+        throw new RPCError("resource_exhausted", "RPC assembly limit exceeded");
+      message = { data: new Uint8Array(total), received: 0 };
+      this.messages.set(id, message);
+      this.previous = id;
+      this.bytes += total;
     }
-    if (id !== this.current || total !== this.total || offset !== this.received)
+    if (total !== message.data.byteLength || offset !== message.received)
       throw new RPCError("protocol", "RPC fragment is not contiguous");
-    this.chunks.push(bytes);
-    this.received += bytes.byteLength;
-    if (this.received !== total) return;
-    const result = new Uint8Array(total);
-    let cursor = 0;
-    for (const chunk of this.chunks) {
-      result.set(chunk, cursor);
-      cursor += chunk.byteLength;
-    }
-    this.previous = id;
-    this.current = 0;
-    this.total = 0;
-    this.chunks = [];
-    this.received = 0;
-    return result;
+    message.data.set(bytes, message.received);
+    message.received += bytes.byteLength;
+    if (message.received !== total) return;
+    this.messages.delete(id);
+    this.bytes -= total;
+    return message.data;
   }
 }
 
 interface PendingRequest {
+  control: boolean;
   kind: number;
   binding: number;
   operation: number | undefined;
@@ -858,11 +1070,26 @@ interface PendingRequest {
   timer?: ReturnType<typeof setTimeout>;
 }
 
+interface OutgoingMessage {
+  observation?: CallObservation;
+  observedReady?: number;
+  writeStarted?: number;
+  wireBytes?: number;
+  payload: Uint8Array;
+  message: number;
+  offset: number;
+  control: boolean;
+  exempt: boolean;
+  kind: number;
+  request: number;
+}
+
 interface OutboundBinding {
   wire: number;
   epoch: number;
   contract: RPCContract;
   draining: boolean;
+  schema: Schema;
 }
 
 interface ClientResource {
@@ -872,9 +1099,11 @@ interface ClientResource {
 }
 
 interface ClientResult {
+  observation?: CallObservation;
   binding: number;
   call: number;
   resources: number[];
+  final: boolean;
 }
 
 interface Publication {
@@ -897,10 +1126,20 @@ interface InboundBinding {
   contract: RPCContract;
   epoch: number;
   resources: Map<number, ProviderResource>;
+  schema: Schema;
 }
 
 interface ProviderCompletion {
-  result: Deferred<{ values: readonly RPCValue[]; error?: RPCFailure }>;
+  observation?: CallObservation;
+  binding: number;
+  bytes?: number;
+  delivered?: number[];
+  result: Deferred<{
+    values: readonly RPCValue[] | EncodedValues;
+    error?: RPCFailure;
+    metadata?: Readonly<Record<string, string>>;
+    trailers?: Readonly<Record<string, string>>;
+  }>;
   retained: Deferred<number[]>;
 }
 
@@ -909,6 +1148,7 @@ interface ResourceCompletion {
 }
 
 export type RPCEndpointAction =
+  | { kind: "callObserved"; event: import("./types").RPCCallEvent }
   | {
       kind: "providerCall";
       id: number;
@@ -916,14 +1156,19 @@ export type RPCEndpointAction =
       resource?: number;
       method: string;
       arguments: RPCValue[];
+      encoded: Uint8Array;
+      valueTypes: readonly string[];
       peer: { identity: string; attributes: Record<string, string> };
       providerName: string;
+      metadata: Readonly<Record<string, string>>;
+      requestBytes: number;
       timeoutMs?: number;
     }
   | { kind: "providerCancel"; id: number }
   | { kind: "resourceClose"; id: number; resource: number };
 
 export interface RPCEndpointOptions {
+  observe?: boolean;
   leaseTtlMs?: number;
   admissionTimeoutMs?: number;
   maxCallDurationMs?: number;
@@ -935,9 +1180,23 @@ export class RPCEndpoint {
   ).join("");
   private readonly readyState = deferred<void>();
   private readonly assembly = new Assembly();
-  private readonly outgoingFrames: Array<{ id: number; payload: number[] }> = [];
+  private readonly outgoingMessages: OutgoingMessage[] = [];
+  private readonly sending = new Map<number, OutgoingMessage>();
+  private outgoingBytes = 0;
+  private controlBytes = 0;
+  private retainedBytes = 0;
+  private receivedBytes = 0;
+  private readonly receiving = new Map<number, number>();
+  private readonly outboundLimits: Limits = { ...limits };
+  private peerCredit = 0;
+  private peerRequest = 0;
+  private activeDispatches = 0;
+  private drainSent = false;
+  private controlBurst = 0;
   private readonly actionsQueue: RPCEndpointAction[] = [];
   private readonly pending = new Map<number, PendingRequest>();
+  private pendingData = 0;
+  private pendingControls = 0;
   private readonly operations = new Map<number, number>();
   private readonly outboundBindings = new Map<number, OutboundBinding>();
   private readonly clientResources = new Map<number, ClientResource>();
@@ -956,16 +1215,20 @@ export class RPCEndpoint {
   private nextBinding = 1;
   private nextEpoch = 1;
   private closed = false;
+  private draining = false;
+  private peerDraining = false;
   private maintenance?: ReturnType<typeof setInterval>;
   private readonly leaseTtlMs: number;
   private readonly admissionTimeoutMs: number;
   private readonly maxCallDurationMs: number | undefined;
+  private readonly observe: boolean;
 
   constructor(
     options: RPCEndpointOptions,
     private readonly wake: () => void,
     private readonly fatal: (reason: unknown) => void,
   ) {
+    this.observe = options.observe === true;
     this.leaseTtlMs = options.leaseTtlMs ?? 60_000;
     this.admissionTimeoutMs = options.admissionTimeoutMs ?? 10_000;
     this.maxCallDurationMs = options.maxCallDurationMs;
@@ -982,11 +1245,85 @@ export class RPCEndpoint {
     return this.readyState.promise;
   }
 
-  outgoing(): Array<{ id: number; payload: number[] }> {
-    return this.outgoingFrames.splice(0);
+  outgoing(): Array<{ id: number; payload: Uint8Array }> {
+    // The transport asks only when the socket has room. Retain at most one
+    // materialized fragment until sent() hands it to the socket.
+    if (this.sending.size || !this.outgoingMessages.length) return [];
+    let index = this.outgoingMessages.findIndex((message) => message.control);
+    let blockedStart = false;
+    const data = this.outgoingMessages.findIndex((message) => {
+      if (message.control) return false;
+      if (message.message || message.exempt) return true;
+      const eligible = !blockedStart && message.payload.byteLength <= this.peerCredit;
+      blockedStart = true;
+      return eligible;
+    });
+    if (index < 0 || (this.controlBurst >= 4 && data >= 0)) index = data;
+    if (index < 0) return [];
+    const message = this.outgoingMessages.splice(index, 1)[0]!;
+    const observed = message.observation,
+      stage = observed?.start();
+    observed?.end("queue", message.observedReady);
+    if (message.control) this.controlBurst++;
+    else {
+      this.controlBurst = 0;
+      if (!message.message) {
+        if (!message.exempt) this.peerCredit -= message.payload.byteLength;
+        message.message = ++this.nextWireMessage;
+      }
+    }
+    const chunk = message.payload.subarray(
+      message.offset,
+      message.offset + this.outboundLimits.maxFrameBytes - 35,
+    );
+    const encoder = new Encoder();
+    encoder.fixed(FRAGMENT_HEADER);
+    encoder.uint(message.control ? 0 : message.message);
+    encoder.uint(message.payload.byteLength);
+    encoder.uint(message.offset);
+    encoder.fixed(chunk);
+    message.offset += chunk.byteLength;
+    const id = this.allocateIdentity();
+    this.sending.set(id, message);
+    const payload = encoder.result();
+    observed?.end("encode", stage);
+    if (observed) {
+      message.writeStarted = observed.start();
+      message.wireBytes = payload.byteLength;
+    }
+    return [{ id, payload }];
   }
 
-  sent(_id: number): void {}
+  sent(id: number): void {
+    const message = this.sending.get(id);
+    if (!message) return;
+    this.sending.delete(id);
+    const observed = message.observation;
+    if (observed) {
+      observed.end("write", message.writeStarted);
+      observed.sentBytes += message.wireBytes ?? 0;
+      message.observedReady = observed.start();
+    }
+    if (message.offset < message.payload.byteLength) this.outgoingMessages.push(message);
+    else if (message.control) {
+      this.controlBytes -= message.payload.byteLength;
+      if (message.kind === DRAIN) this.drainSent = true;
+    } else this.outgoingBytes -= message.payload.byteLength;
+    if (observed && message.offset === message.payload.byteLength) {
+      observed.waitStarted = observed.start();
+      if (observed.event) {
+        this.actionsQueue.push({
+          kind: "callObserved",
+          event: {
+            ...observed.event,
+            ...observed.metrics(),
+            durationMs: performance.now() - observed.started,
+          },
+        });
+        this.wake();
+      }
+    }
+  }
 
   actions(): RPCEndpointAction[] {
     return this.actionsQueue.splice(0);
@@ -995,10 +1332,43 @@ export class RPCEndpoint {
   receive(fragment: Uint8Array): void {
     if (this.closed) return;
     try {
+      const header = new Decoder(fragment, limits.maxFrameBytes);
+      if (!equalBytes(header.fixed(5), FRAGMENT_HEADER))
+        throw new RPCError("protocol", "invalid RPC fragment header");
+      const id = header.number(),
+        total = header.number(),
+        offset = header.number();
+      if (id && !offset) {
+        const prefix = new Decoder(header.fixed(header.remaining), limits.maxMessageBytes);
+        if (!equalBytes(prefix.fixed(5), HEADER))
+          throw new RPCError("protocol", "invalid RPC frame header");
+        const kind = prefix.number();
+        prefix.string();
+        const request = prefix.number();
+        prefix.number();
+        prefix.number();
+        const reply = prefix.bool();
+        if (!reply && [BIND, CALL, DROP, CLOSE].includes(kind)) {
+          if (request <= this.peerRequest)
+            throw new RPCError("protocol", "RPC request IDs are not increasing");
+          this.peerRequest = request;
+        }
+        if (![HELLO, READY].includes(kind)) {
+          if (total > limits.maxInFlightBytes / 2 - this.receivedBytes)
+            throw new RPCError("resource_exhausted", "RPC receive byte budget exhausted");
+          this.receivedBytes += total;
+          this.receiving.set(id, total);
+        }
+      }
       const payload = this.assembly.push(fragment);
       if (!payload) return;
       const incoming = decodeFrame(payload);
-      void this.handle(incoming).catch((reason) => this.fail(reason));
+      const received = this.receiving.get(id);
+      this.receiving.delete(id);
+      if (received !== undefined) incoming.receivedBytes = received;
+      void this.handle(incoming)
+        .finally(() => this.releaseIncoming(incoming))
+        .catch((reason) => this.fail(reason));
     } catch (reason) {
       this.fail(reason);
     }
@@ -1017,22 +1387,46 @@ export class RPCEndpoint {
   private send(outgoing: Frame): void {
     if (this.closed) throw new RPCError("unavailable", "RPC endpoint is closed");
     outgoing.origin = this.origin;
-    const payload = encodeFrame(outgoing, limits.maxMessageBytes);
-    const control = [ACCEPTED, RENEW, RENEW_ACK, CANCEL, DECISION, DONE].includes(outgoing.kind);
-    const message =
-      control && payload.byteLength <= limits.maxFrameBytes - 35 ? 0 : ++this.nextWireMessage;
-    const chunkSize = limits.maxFrameBytes - 35;
-    for (let offset = 0; offset < payload.byteLength; offset += chunkSize) {
-      const chunk = payload.subarray(offset, offset + chunkSize);
-      const encoder = new Encoder();
-      encoder.fixed(FRAGMENT_HEADER);
-      encoder.uint(message);
-      encoder.uint(payload.byteLength);
-      encoder.uint(offset);
-      encoder.fixed(chunk);
-      this.outgoingFrames.push({ id: this.allocateIdentity(), payload: [...encoder.result()] });
-    }
+    const stage = outgoing.observation?.start();
+    const payload = encodeFrame(outgoing, this.outboundLimits.maxMessageBytes);
+    outgoing.observation?.end("encode", stage);
+    const control =
+      [ACCEPTED, RENEW, RENEW_ACK, CANCEL, DECISION, DONE, DRAIN, CREDIT].includes(outgoing.kind) &&
+      payload.byteLength <= this.outboundLimits.maxFrameBytes - 35;
+    if (
+      (!control &&
+        this.outgoingBytes + this.retainedBytes + payload.byteLength >
+          this.outboundLimits.maxInFlightBytes / 2) ||
+      (control &&
+        this.controlBytes + payload.byteLength >
+          Math.min(limits.maxInFlightBytes, 32 * limits.maxFrameBytes))
+    )
+      throw new RPCError("resource_exhausted", "RPC outgoing byte limit exceeded");
+    if (control) this.controlBytes += payload.byteLength;
+    else this.outgoingBytes += payload.byteLength;
+    this.outgoingMessages.push({
+      payload,
+      message: 0,
+      offset: 0,
+      control,
+      exempt: [HELLO, READY].includes(outgoing.kind),
+      kind: outgoing.kind,
+      request: outgoing.id,
+      ...(outgoing.observation
+        ? { observation: outgoing.observation, observedReady: outgoing.observation.start() }
+        : {}),
+    });
     this.wake();
+  }
+
+  private releaseIncoming(incoming: Frame): void {
+    if (!incoming.receivedBytes || this.closed) return;
+    const bytes = incoming.receivedBytes;
+    delete incoming.receivedBytes;
+    this.receivedBytes -= bytes;
+    const credit = frame(CREDIT);
+    credit.binding = bytes;
+    this.send(credit);
   }
 
   private async request(
@@ -1042,10 +1436,20 @@ export class RPCEndpoint {
   ): Promise<{ id: number; reply: Frame }> {
     await this.ready;
     if (this.closed) throw new RPCError("unavailable", "RPC endpoint is closed");
+    const control = ![CALL, BIND].includes(outgoing.kind);
+    if (
+      (control && this.pendingControls >= this.outboundLimits.maxPendingControls) ||
+      (!control && this.pendingData >= this.outboundLimits.maxPendingCalls)
+    )
+      throw new RPCError("resource_exhausted", "RPC pending operation limit exceeded");
+    if (this.peerDraining && [CALL, BIND].includes(outgoing.kind))
+      throw new RPCError("unavailable", "RPC peer is draining");
     const id = outgoing.kind === DECISION ? outgoing.targetId : this.nextRequest++;
     outgoing.id = id;
+    if (outgoing.observation) outgoing.observation.callId = id;
     const pending = deferred<Frame>();
     const entry: PendingRequest = {
+      control,
       kind: outgoing.kind,
       binding: outgoing.binding,
       operation,
@@ -1061,22 +1465,21 @@ export class RPCEndpoint {
     if (duration !== undefined) {
       outgoing.timeout = BigInt(duration) * 1_000_000n;
       entry.timer = setTimeout(() => {
-        if (!this.pending.delete(id)) return;
-        if (operation !== undefined) this.operations.delete(operation);
-        const cancel = frame(CANCEL);
-        cancel.targetId = id;
-        this.send(cancel);
-        pending.reject(new RPCError("deadline_exceeded", "RPC deadline exceeded"));
+        this.abandon(id, new RPCError("deadline_exceeded", "RPC deadline exceeded"));
       }, duration);
     }
     this.pending.set(id, entry);
+    if (control) this.pendingControls++;
+    else this.pendingData++;
     try {
       this.send(outgoing);
-      return { id, reply: await pending.promise };
+      const reply = await pending.promise;
+      return { id, reply };
     } catch (reason) {
-      if (this.pending.delete(id)) clearTimeout(entry.timer);
+      this.takePending(id);
       throw reason;
     } finally {
+      outgoing.observation?.end("wait", outgoing.observation.waitStarted);
       if (operation !== undefined) this.operations.delete(operation);
     }
   }
@@ -1084,12 +1487,42 @@ export class RPCEndpoint {
   cancel(operation: number): void {
     const request = this.operations.get(operation);
     if (!request) return;
-    this.operations.delete(operation);
-    const pending = this.pending.get(request);
-    if (pending) {
-      this.pending.delete(request);
-      clearTimeout(pending.timer);
-      pending.reject(new RPCError("canceled", "RPC call canceled"));
+    this.abandon(request, new RPCError("canceled", "RPC call canceled"));
+  }
+
+  private takePending(id: number): PendingRequest | undefined {
+    const pending = this.pending.get(id);
+    if (!pending) return;
+    this.pending.delete(id);
+    clearTimeout(pending.timer);
+    if (pending.control) this.pendingControls--;
+    else this.pendingData--;
+    return pending;
+  }
+
+  private abandon(request: number, reason: RPCError): void {
+    const pending = this.takePending(request);
+    if (!pending) return;
+    if (pending.operation !== undefined) this.operations.delete(pending.operation);
+    pending.reject(reason);
+    const queued = this.outgoingMessages.findIndex(
+      (message) => message.request === request && !message.control,
+    );
+    if (queued >= 0) {
+      const message = this.outgoingMessages[queued]!;
+      if (!message.message) {
+        this.outgoingMessages.splice(queued, 1);
+        this.outgoingBytes -= message.payload.byteLength;
+        return;
+      }
+      this.fail(new RPCError("unavailable", "RPC partial write canceled"));
+      return;
+    }
+    if (
+      [...this.sending.values()].some((message) => message.request === request && !message.control)
+    ) {
+      this.fail(new RPCError("unavailable", "RPC physical write canceled"));
+      return;
     }
     const cancel = frame(CANCEL);
     cancel.targetId = request;
@@ -1102,6 +1535,8 @@ export class RPCEndpoint {
     options: Omit<RPCBindOptions, "signal">,
   ): Promise<number> {
     validateContract(contract);
+    if (this.outboundBindings.size >= this.outboundLimits.maxBindings)
+      throw new RPCError("resource_exhausted", "RPC binding limit exceeded");
     const request = frame(BIND);
     request.contract = contract;
     request.affinityKey = options.affinityKey ?? "";
@@ -1115,6 +1550,7 @@ export class RPCEndpoint {
       epoch: reply.epoch,
       contract,
       draining: false,
+      schema: new Schema(contract.valueTypes),
     });
     try {
       await this.renew([reply.binding], []);
@@ -1130,9 +1566,19 @@ export class RPCEndpoint {
     bindingId: number,
     method: RPCMethod,
     receiver: number | undefined,
-    arguments_: readonly RPCValue[],
+    arguments_: readonly RPCValue[] | EncodedValues,
     timeoutMs?: number,
-  ): Promise<{ result: number; values: RPCValue[] }> {
+    metadata: Readonly<Record<string, string>> = {},
+  ): Promise<{
+    metrics?: CallMetrics;
+    result: number;
+    values: RPCValue[];
+    encoded: EncodedValues;
+    metadata: Record<string, string>;
+    trailers: Record<string, string>;
+    requestBytes: number;
+    responseBytes: number;
+  }> {
     const binding = this.outboundBindings.get(bindingId);
     if (!binding) throw new RPCError("unavailable", "RPC binding is closed");
     if (binding.draining && receiver === undefined)
@@ -1141,66 +1587,138 @@ export class RPCEndpoint {
     if (!supported || !sameMethod(supported, method))
       throw new RPCError("unimplemented", "RPC method is not bound");
     const request = frame(CALL);
+    const observed = this.observe ? new CallObservation() : undefined;
+    if (observed) request.observation = observed;
+    const stage = observed?.start();
     request.binding = binding.wire;
+    request.metadata = { ...metadata };
     const receiverReference =
       receiver === undefined ? undefined : this.clientResource(bindingId, receiver);
     const wireCall: WireCall = {
-      method,
-      arguments: encodeValues(arguments_.map((value) => this.outboundValue(bindingId, value))),
+      slot: binding.contract.methods.findIndex((candidate) => sameMethod(candidate, method)),
+      arguments:
+        arguments_ instanceof EncodedValues
+          ? binding.schema
+              .convert(
+                arguments_.mapResources((reference) => {
+                  const mapped = this.outboundValue(bindingId, {
+                    type: reference.typeHash,
+                    data: { kind: "resource", value: reference.objectId },
+                  });
+                  if (mapped.data.kind !== "wireResource")
+                    throw new RPCError("protocol", "invalid RPC resource");
+                  return mapped.data.value;
+                }),
+              )
+              .bytes()
+          : encodeValues(
+              arguments_.map((value) => this.outboundValue(bindingId, value)),
+              binding.schema,
+            ),
     };
     if (receiverReference) wireCall.receiver = receiverReference;
     request.call = wireCall;
+    observed?.end("encode", stage);
     const { id: call, reply } = await this.request(request, operation, timeoutMs);
     const resources: number[] = [];
-    let values: RPCValue[];
+    let encoded: EncodedValues;
     try {
-      values = decodeValues(reply.values).map((value) =>
-        this.inboundValue(bindingId, binding, value, resources),
-      );
+      const stage = observed?.start();
+      encoded = binding.schema.parse(reply.values).mapResources((reference) => {
+        const value = this.inboundValue(
+          bindingId,
+          binding,
+          { type: reference.typeHash, data: { kind: "wireResource", value: reference } },
+          resources,
+        );
+        if (value.data.kind !== "resource") throw new RPCError("protocol", "invalid RPC resource");
+        return { epoch: 1, objectId: value.data.value, typeHash: reference.typeHash };
+      });
+      observed?.end("decode", stage);
     } catch (reason) {
-      await this.decide(binding.wire, call, false).catch(() => {});
+      if (reply.kind !== DONE) await this.decide(binding.wire, call, false).catch(() => {});
       for (const resource of resources) this.clientResources.delete(resource);
       throw reason;
     }
     const result = this.allocateIdentity();
-    this.clientResults.set(result, { binding: bindingId, call, resources });
-    return { result, values };
+    this.clientResults.set(result, {
+      binding: bindingId,
+      call,
+      resources,
+      final: reply.kind === DONE,
+      ...(observed ? { observation: observed } : {}),
+    });
+    return {
+      result,
+      encoded,
+      get values() {
+        return encoded.values().map((value) =>
+          value.data.kind === "wireResource"
+            ? {
+                type: value.type,
+                data: { kind: "resource" as const, value: value.data.value.objectId },
+              }
+            : (value as RPCValue),
+        );
+      },
+      metadata: reply.metadata,
+      trailers: reply.trailers,
+      requestBytes: wireCall.arguments.byteLength,
+      responseBytes: reply.values.byteLength,
+      ...(observed ? { metrics: observed.metrics() } : {}),
+    };
   }
 
-  async accept(result: number): Promise<void> {
+  async accept(result: number): Promise<CallMetrics | undefined> {
     const pending = this.clientResults.get(result);
     if (!pending) throw new RPCError("not_found", "RPC result is unavailable");
     this.clientResults.delete(result);
     const binding = this.outboundBindings.get(pending.binding);
     if (!binding) throw new RPCError("unavailable", "RPC binding is closed");
     try {
-      await this.decide(binding.wire, pending.call, true);
+      const stage = pending.observation?.start();
+      if (!pending.final) await this.decide(binding.wire, pending.call, true, pending.observation);
+      if (!pending.final) pending.observation?.end("decision", stage);
       for (const resource of pending.resources) {
         const entry = this.clientResources.get(resource);
         if (entry) entry.active = true;
       }
       await this.finalizeBinding(pending.binding);
+      return pending.observation?.metrics();
     } catch (reason) {
       for (const resource of pending.resources) this.clientResources.delete(resource);
       throw reason;
     }
   }
 
-  async discard(result: number): Promise<void> {
+  async discard(result: number): Promise<CallMetrics | undefined> {
     const pending = this.clientResults.get(result);
     if (!pending) throw new RPCError("not_found", "RPC result is unavailable");
     this.clientResults.delete(result);
     const binding = this.outboundBindings.get(pending.binding);
     for (const resource of pending.resources) this.clientResources.delete(resource);
-    if (binding) await this.decide(binding.wire, pending.call, false);
+    const stage = pending.observation?.start();
+    if (binding && !pending.final)
+      await this.decide(binding.wire, pending.call, false, pending.observation);
+    if (!pending.final) pending.observation?.end("decision", stage);
     await this.finalizeBinding(pending.binding);
+    return pending.observation?.metrics();
   }
 
-  private async decide(binding: number, call: number, accept: boolean): Promise<void> {
+  private async decide(
+    binding: number,
+    call: number,
+    accept: boolean,
+    observation?: CallObservation,
+  ): Promise<void> {
     const request = frame(DECISION);
     request.binding = binding;
     request.targetId = call;
     request.accept = accept;
+    if (observation) {
+      observation.waitStarted = undefined;
+      request.observation = observation;
+    }
     await this.request(request);
   }
 
@@ -1245,12 +1763,18 @@ export class RPCEndpoint {
 
   providerComplete(
     call: number,
-    values: readonly RPCValue[],
+    values: readonly RPCValue[] | EncodedValues,
     error?: RPCFailure,
+    metadata: Readonly<Record<string, string>> = {},
+    trailers: Readonly<Record<string, string>> = {},
+    stages?: Partial<import("./types").RPCCallStages>,
   ): Promise<number[]> {
     const completion = this.providerCalls.get(call);
     if (!completion) return Promise.resolve([]);
-    completion.result.resolve(error ? { values, error } : { values });
+    completion.observation?.merge(stages);
+    completion.result.resolve(
+      error ? { values, error, metadata, trailers } : { values, metadata, trailers },
+    );
     return completion.retained.promise;
   }
 
@@ -1273,18 +1797,46 @@ export class RPCEndpoint {
   }
 
   decodeClientValues(bindingId: number, payload: Uint8Array): RPCValue[] {
+    return this.decodeClientEncoded(bindingId, payload)
+      .values()
+      .map((value) =>
+        value.data.kind === "wireResource"
+          ? { type: value.type, data: { kind: "resource", value: value.data.value.objectId } }
+          : (value as RPCValue),
+      );
+  }
+
+  decodeClientEncoded(bindingId: number, payload: Uint8Array): EncodedValues {
     const binding = this.outboundBindings.get(bindingId);
     if (!binding) throw new RPCError("unavailable", "RPC binding is closed");
-    return decodeValues(payload).map((value) => {
-      if (value.data.kind !== "wireResource") return value as RPCValue;
-      const id = this.findClientResource(bindingId, value.data.value);
-      return { type: value.type, data: { kind: "resource", value: id } };
+    return binding.schema.parse(payload).mapResources((reference) => {
+      const id = this.findClientResource(bindingId, reference);
+      return { epoch: 1, objectId: id, typeHash: reference.typeHash };
     });
   }
 
+  encodeClientEncoded(bindingId: number, values: EncodedValues): Uint8Array {
+    const binding = this.outboundBindings.get(bindingId);
+    if (!binding) throw new RPCError("unavailable", "RPC binding is closed");
+    return binding.schema
+      .convert(
+        values.mapResources((reference) => {
+          const resource = this.clientResources.get(reference.objectId);
+          if (
+            !resource ||
+            resource.binding !== bindingId ||
+            resource.reference.typeHash !== reference.typeHash
+          )
+            throw new RPCError("invalid_argument", "RPC resource belongs to another binding");
+          return resource.reference;
+        }),
+      )
+      .bytes();
+  }
+
   encodeClientValues(bindingId: number, values: readonly RPCValue[]): Uint8Array {
-    if (!this.outboundBindings.has(bindingId))
-      throw new RPCError("unavailable", "RPC binding is closed");
+    const binding = this.outboundBindings.get(bindingId);
+    if (!binding) throw new RPCError("unavailable", "RPC binding is closed");
     return encodeValues(
       values.map((value) => {
         if (value.data.kind !== "resource") return value as WireValue;
@@ -1295,6 +1847,7 @@ export class RPCEndpoint {
           throw new RPCError("invalid_argument", "RPC resource belongs to another binding");
         return { type: value.type, data: { kind: "wireResource", value: resource.reference } };
       }),
+      binding.schema,
     );
   }
 
@@ -1312,6 +1865,33 @@ export class RPCEndpoint {
     this.closed = true;
     clearInterval(this.maintenance);
     if (failures.length) throw failures[0];
+  }
+
+  async beginDrain(): Promise<void> {
+    if (this.draining) return;
+    this.draining = true;
+    await this.ready;
+    this.send(frame(DRAIN));
+  }
+
+  async drain(timeoutMs = this.admissionTimeoutMs): Promise<void> {
+    await this.beginDrain();
+    const deadline = performance.now() + timeoutMs;
+    while (
+      !this.drainSent ||
+      this.activeDispatches ||
+      this.providerCalls.size ||
+      this.outgoingMessages.some((message) => !message.control) ||
+      this.sending.size
+    ) {
+      if (this.closed) throw new RPCError("unavailable", "RPC endpoint closed while draining");
+      if (performance.now() >= deadline) {
+        const error = new RPCError("deadline_exceeded", "RPC drain deadline exceeded");
+        this.fail(error);
+        throw error;
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, 5));
+    }
   }
 
   private clientResource(binding: number, id: number): ResourceReference {
@@ -1408,7 +1988,11 @@ export class RPCEndpoint {
     const activeBindings = new Set(
       [...this.outboundBindings.values()].map((binding) => binding.wire),
     );
-    const activeOperations = new Set([...this.clientResults.values()].map((result) => result.call));
+    const activeOperations = new Set(
+      [...this.clientResults.values()]
+        .filter((result) => !result.final)
+        .map((result) => result.call),
+    );
     const confirmedBindings = new Set(confirmed.bindings);
     const confirmedOperations = new Set(confirmed.operations);
     if (
@@ -1423,7 +2007,9 @@ export class RPCEndpoint {
     this.maintenance = setInterval(
       () => {
         const bindings = [...this.outboundBindings.values()].map((binding) => binding.wire);
-        const operations = [...this.clientResults.values()].map((result) => result.call);
+        const operations = [...this.clientResults.values()]
+          .filter((result) => !result.final)
+          .map((result) => result.call);
         void this.renew(bindings, operations).catch((reason) => this.fail(reason));
       },
       Math.max(100, Math.floor(this.leaseTtlMs / 3)),
@@ -1435,6 +2021,16 @@ export class RPCEndpoint {
       if (incoming.protocol !== ENDPOINT_PROTOCOL || this.peer || incoming.origin === this.origin)
         throw new RPCError("protocol", "invalid or duplicate RPC hello");
       this.peer = incoming.origin;
+      if (
+        !incoming.limits ||
+        incoming.limits.maxFrameBytes < 256 ||
+        incoming.limits.maxInFlightBytes / 2 < incoming.limits.maxMessageBytes ||
+        limitValues(incoming.limits).some((value) => !Number.isSafeInteger(value) || value <= 0)
+      )
+        throw new RPCError("protocol", "invalid RPC peer limits");
+      for (const key of Object.keys(this.outboundLimits) as Array<keyof Limits>)
+        this.outboundLimits[key] = Math.min(limits[key], incoming.limits[key]);
+      this.peerCredit = this.outboundLimits.maxInFlightBytes / 2;
       const ready = frame(READY);
       this.send(ready);
       return;
@@ -1450,20 +2046,32 @@ export class RPCEndpoint {
     }
     if (incoming.reply) {
       const pending = this.pending.get(incoming.targetId);
-      if (!pending) return;
+      if (!pending) {
+        if (incoming.kind === OFFER && !incoming.code)
+          await this.decide(incoming.binding, incoming.targetId, false).catch((reason) => {
+            if (status(reason).code !== "not_found") throw reason;
+          });
+        else if (incoming.kind === DONE && !incoming.code && incoming.epoch && incoming.binding) {
+          const close = frame(CLOSE);
+          close.binding = incoming.binding;
+          await this.request(close);
+        }
+        return;
+      }
       if (incoming.kind === ACCEPTED) return;
-      this.pending.delete(incoming.targetId);
-      clearTimeout(pending.timer);
+      this.takePending(incoming.targetId);
       const compatible =
         (pending.kind === RENEW && incoming.kind === RENEW_ACK) ||
-        (pending.kind === CALL &&
-          (incoming.kind === OFFER || (incoming.kind === DONE && Boolean(incoming.code)))) ||
+        (pending.kind === CALL && (incoming.kind === OFFER || incoming.kind === DONE)) ||
         ([BIND, DROP, CLOSE, DECISION].includes(pending.kind) && incoming.kind === DONE);
       if (!compatible || (pending.kind !== BIND && pending.binding !== incoming.binding)) {
         pending.reject(new RPCError("protocol", "RPC response kind mismatch"));
         return;
       }
-      if (incoming.code) pending.reject(new RPCError(incoming.code, incoming.message));
+      if (incoming.code)
+        pending.reject(
+          new RPCError(incoming.code, incoming.message, incoming.metadata, incoming.trailers),
+        );
       else pending.resolve(incoming);
       return;
     }
@@ -1474,20 +2082,72 @@ export class RPCEndpoint {
         if (completion) {
           this.actionsQueue.push({ kind: "providerCancel", id: incoming.targetId });
           this.wake();
+          completion.result.reject(new RPCError("canceled", "RPC call canceled"));
+          const discard = frame(DECISION);
+          discard.targetId = incoming.targetId;
+          discard.binding = completion.binding;
+          await this.handleDecision(discard, frame(DONE));
         }
       }
       return;
     }
-    void this.dispatch(incoming);
+    if (incoming.kind === DRAIN) {
+      this.peerDraining = true;
+      return;
+    }
+    if (incoming.kind === CREDIT) {
+      if (
+        incoming.reply ||
+        incoming.id ||
+        incoming.targetId ||
+        !incoming.binding ||
+        incoming.binding > this.outboundLimits.maxInFlightBytes / 2 - this.peerCredit
+      )
+        throw new RPCError("protocol", "invalid RPC credit");
+      this.peerCredit += incoming.binding;
+      this.wake();
+      return;
+    }
+    if (this.draining && [CALL, BIND].includes(incoming.kind)) {
+      const reply = frame(DONE);
+      reply.reply = true;
+      reply.targetId = incoming.id;
+      reply.binding = incoming.binding;
+      reply.code = "unavailable";
+      reply.message = "RPC endpoint is draining";
+      this.releaseIncoming(incoming);
+      this.send(reply);
+      return;
+    }
+    await this.dispatch(incoming);
   }
 
   private async dispatch(incoming: Frame): Promise<void> {
+    this.activeDispatches++;
     const reply = frame(
       incoming.kind === CALL ? OFFER : incoming.kind === RENEW ? RENEW_ACK : DONE,
     );
     reply.reply = true;
     reply.targetId = incoming.id;
     reply.binding = incoming.binding;
+    const observed =
+      this.observe && [CALL, DECISION].includes(incoming.kind) ? new CallObservation() : undefined;
+    if (observed) {
+      observed.callId = incoming.kind === DECISION ? incoming.targetId : incoming.id;
+      const method = incoming.call
+        ? this.inboundBindings.get(incoming.binding)?.contract.methods[incoming.call.slot]?.id
+        : this.providerCalls.get(incoming.targetId)?.observation?.event?.method;
+      observed.event = {
+        phase: incoming.kind === DECISION ? "decision" : "call",
+        method: method ?? "",
+        side: "server",
+        code: "",
+        requestBytes: incoming.call?.arguments.byteLength ?? 0,
+        responseBytes: 0,
+      };
+      incoming.observation = observed;
+      reply.observation = observed;
+    }
     if ([BIND, CALL, DROP, CLOSE, DECISION].includes(incoming.kind)) {
       const accepted = frame(ACCEPTED);
       accepted.reply = true;
@@ -1520,13 +2180,30 @@ export class RPCEndpoint {
       }
     } catch (reason) {
       const failure = status(reason, "internal");
+      if (incoming.kind === CALL) reply.kind = DONE;
       reply.code = failure.code;
       reply.message = failure.message;
+      if (Object.keys(failure.metadata).length) reply.metadata = { ...failure.metadata };
+      if (Object.keys(failure.trailers).length) reply.trailers = { ...failure.trailers };
     }
-    this.send(reply);
+    try {
+      this.releaseIncoming(incoming);
+      if (observed?.event) {
+        observed.event = {
+          ...observed.event,
+          code: reply.code,
+          responseBytes: reply.values.byteLength,
+        };
+      }
+      this.send(reply);
+    } finally {
+      this.activeDispatches--;
+    }
   }
 
   private async handleBind(incoming: Frame, reply: Frame): Promise<void> {
+    if (this.inboundBindings.size >= limits.maxBindings)
+      throw new RPCError("resource_exhausted", "RPC binding limit exceeded");
     if (!incoming.contract) throw new RPCError("protocol", "RPC bind has no contract");
     const contract = incoming.contract;
     validateContract(contract);
@@ -1572,6 +2249,7 @@ export class RPCEndpoint {
       contract,
       epoch,
       resources: new Map(),
+      schema: new Schema(contract.valueTypes),
     });
     reply.binding = binding;
     reply.epoch = epoch;
@@ -1579,21 +2257,34 @@ export class RPCEndpoint {
   }
 
   private async handleCall(incoming: Frame, reply: Frame): Promise<void> {
+    if (this.providerCalls.size >= limits.maxPendingResults)
+      throw new RPCError("resource_exhausted", "RPC pending result limit exceeded");
     const binding = this.inboundBindings.get(incoming.binding);
     if (!binding || !incoming.call) throw new RPCError("not_found", "RPC binding is closed");
-    const method = binding.contract.methods.find(
-      (candidate) => candidate.id === incoming.call!.method.id,
-    );
-    if (!method || !sameMethod(method, incoming.call.method))
-      throw new RPCError("unimplemented", "RPC method is not bound");
+    const method = binding.contract.methods[incoming.call.slot];
+    if (!method) throw new RPCError("unimplemented", "RPC method is not bound");
     const resource = incoming.call.receiver
       ? this.providerResource(binding, incoming.call.receiver).local
       : undefined;
-    const arguments_ = decodeValues(incoming.call.arguments).map((value) =>
-      this.providerArgument(binding, value),
-    );
+    const observed = incoming.observation,
+      stage = observed?.start();
+    const arguments_ = binding.schema.parse(incoming.call.arguments).mapResources((reference) => {
+      const value = this.providerArgument(binding, {
+        type: reference.typeHash,
+        data: { kind: "wireResource", value: reference },
+      });
+      if (value.data.kind !== "localResource" || typeof value.data.value !== "number")
+        throw new RPCError("protocol", "invalid RPC resource");
+      return { epoch: 1, objectId: value.data.value, typeHash: reference.typeHash };
+    });
+    observed?.end("decode", stage);
     const call = incoming.id;
-    const completion: ProviderCompletion = { result: deferred(), retained: deferred() };
+    const completion: ProviderCompletion = {
+      binding: incoming.binding,
+      result: deferred(),
+      retained: deferred(),
+      ...(observed ? { observation: observed } : {}),
+    };
     this.providerCalls.set(call, completion);
     this.inboundOperations.add(call);
     const timeoutMs = durationMilliseconds(incoming.timeout, this.maxCallDurationMs);
@@ -1601,37 +2292,120 @@ export class RPCEndpoint {
       kind: "providerCall",
       id: call,
       provider: binding.provider,
-      method: resource === undefined ? incoming.call.method.id : incoming.call.method.name,
-      arguments: arguments_,
+      method: resource === undefined ? method.id : method.name,
+      encoded: arguments_.bytes(),
+      valueTypes: binding.contract.valueTypes ?? [],
+      get arguments() {
+        return arguments_.values().map((value) =>
+          value.data.kind === "wireResource"
+            ? {
+                type: value.type,
+                data: { kind: "localResource" as const, value: value.data.value.objectId },
+              }
+            : (value as RPCValue),
+        );
+      },
       peer: { identity: "", attributes: {} },
       providerName: binding.providerName,
+      metadata: { ...incoming.metadata },
+      requestBytes: incoming.call.arguments.byteLength,
     };
     if (resource !== undefined) action.resource = resource;
     if (timeoutMs !== undefined) action.timeoutMs = timeoutMs;
     this.actionsQueue.push(action);
     this.wake();
     const completed = await completion.result.promise;
-    if (completed.error) {
-      this.providerCalls.delete(call);
-      completion.retained.resolve([]);
-      this.inboundOperations.delete(call);
-      throw new RPCError(completed.error.code ?? "unknown", completed.error.message);
-    }
+    if (
+      this.inboundBindings.get(incoming.binding) !== binding ||
+      this.providerCalls.get(call) !== completion
+    )
+      throw new RPCError("unavailable", "RPC binding closed during call");
+    reply.metadata = { ...completed.metadata };
+    reply.trailers = { ...completed.trailers };
     const delivered: number[] = [];
-    const values = completed.values.map((value) => this.providerResult(binding, value, delivered));
-    reply.values = encodeValues(values);
-    reply.targetId = call;
-    reply.leaseTtl = BigInt(this.leaseTtlMs) * 1_000_000n;
-    (completion as ProviderCompletion & { delivered?: number[] }).delivered = delivered;
+    try {
+      const stage = observed?.start();
+      if (completed.error)
+        throw new RPCError(
+          completed.error.code ?? "unknown",
+          completed.error.message,
+          completed.error.metadata,
+          completed.error.trailers,
+        );
+      if (completed.values instanceof EncodedValues) {
+        const aliases = new Map<number, ResourceReference>();
+        reply.values = binding.schema
+          .convert(
+            completed.values.mapResources((reference) => {
+              const known = aliases.get(reference.objectId);
+              if (known) return known;
+              const value = this.providerResult(
+                binding,
+                {
+                  type: reference.typeHash,
+                  data: { kind: "localResource", value: reference.objectId },
+                },
+                delivered,
+              );
+              if (value.data.kind !== "wireResource")
+                throw new RPCError("protocol", "invalid RPC resource");
+              aliases.set(reference.objectId, value.data.value);
+              return value.data.value;
+            }),
+          )
+          .bytes();
+      } else {
+        const values = completed.values.map((value) =>
+          this.providerResult(binding, value, delivered),
+        );
+        reply.values = encodeValues(values, binding.schema);
+      }
+      observed?.end("encode", stage);
+      if (method.final) {
+        if (delivered.length)
+          throw new RPCError(
+            "failed_precondition",
+            "RPC final delivery requires data-only results",
+          );
+        this.takeProviderCall(call);
+        completion.retained.resolve([]);
+        reply.kind = DONE;
+        return;
+      }
+      reply.targetId = call;
+      reply.leaseTtl = BigInt(this.leaseTtlMs) * 1_000_000n;
+      completion.delivered = delivered;
+      if (
+        reply.values.byteLength >
+        this.outboundLimits.maxInFlightBytes / 2 - this.outgoingBytes - this.retainedBytes
+      )
+        throw new RPCError("resource_exhausted", "RPC retained result byte limit exceeded");
+      completion.bytes = reply.values.byteLength;
+      this.retainedBytes += completion.bytes;
+    } catch (reason) {
+      this.takeProviderCall(call);
+      completion.retained.resolve([]);
+      for (const [id, resource] of binding.resources)
+        if (delivered.includes(resource.local)) binding.resources.delete(id);
+      throw reason;
+    }
+  }
+
+  private takeProviderCall(id: number): ProviderCompletion | undefined {
+    const completion = this.providerCalls.get(id);
+    if (!completion) return;
+    this.providerCalls.delete(id);
+    this.inboundOperations.delete(id);
+    this.retainedBytes -= completion.bytes ?? 0;
+    return completion;
   }
 
   private async handleDecision(incoming: Frame, reply: Frame): Promise<void> {
-    const completion = this.providerCalls.get(incoming.targetId) as
-      | (ProviderCompletion & { delivered?: number[] })
-      | undefined;
-    if (!completion) throw new RPCError("not_found", "RPC result decision is stale");
-    this.providerCalls.delete(incoming.targetId);
-    this.inboundOperations.delete(incoming.targetId);
+    const stage = incoming.observation?.start();
+    const completion = this.providerCalls.get(incoming.targetId);
+    if (!completion || completion.binding !== incoming.binding)
+      throw new RPCError("not_found", "RPC result decision is stale");
+    this.takeProviderCall(incoming.targetId);
     const delivered = completion.delivered ?? [];
     const binding = this.inboundBindings.get(incoming.binding);
     if (binding) {
@@ -1644,6 +2418,7 @@ export class RPCEndpoint {
       }
     }
     completion.retained.resolve(incoming.accept ? delivered : []);
+    incoming.observation?.end("decision", stage);
     reply.kind = DONE;
   }
 
@@ -1727,6 +2502,19 @@ export class RPCEndpoint {
 
   private async releaseInboundBinding(id: number, binding: InboundBinding): Promise<void> {
     this.inboundBindings.delete(id);
+    for (const [call, completion] of this.providerCalls) {
+      if (completion.binding !== id) continue;
+      this.takeProviderCall(call);
+      if (completion.bytes === undefined)
+        this.actionsQueue.push({ kind: "providerCancel", id: call });
+      completion.result.reject(new RPCError("unavailable", "RPC binding is closed"));
+      completion.retained.resolve([]);
+    }
+    // Provisional exports are released by their provider completion. Active
+    // resources have transferred to the binding and are closed here.
+    for (const [object, resource] of binding.resources)
+      if (!resource.active) binding.resources.delete(object);
+    this.wake();
     const publication = this.publications.get(binding.publication);
     if (publication && publication.leases) publication.leases--;
     const failures: unknown[] = [];
@@ -1739,6 +2527,14 @@ export class RPCEndpoint {
   private fail(reason: unknown): void {
     if (this.closed) return;
     this.closed = true;
+    this.outgoingMessages.length = 0;
+    this.assembly.clear();
+    this.sending.clear();
+    this.outgoingBytes = 0;
+    this.controlBytes = 0;
+    this.retainedBytes = 0;
+    this.receivedBytes = 0;
+    this.receiving.clear();
     clearInterval(this.maintenance);
     const failure = status(reason, "unavailable");
     this.readyState.reject(failure);
@@ -1749,6 +2545,8 @@ export class RPCEndpoint {
       pending.reject(failure);
     }
     this.pending.clear();
+    this.pendingData = 0;
+    this.pendingControls = 0;
     for (const [id, completion] of this.providerCalls) {
       this.actionsQueue.push({ kind: "providerCancel", id });
       completion.result.reject(failure);
@@ -1763,7 +2561,7 @@ export class RPCEndpoint {
 }
 
 function validateContract(contract: RPCContract): void {
-  if (contract?.protocol !== "minigo.rpc.contract.v2" || !Array.isArray(contract.methods))
+  if (contract?.protocol !== "minigo.rpc.contract.v3" || !Array.isArray(contract.methods))
     throw new RPCError("invalid_argument", "invalid RPC contract");
   const ids = new Set<string>();
   for (const method of contract.methods) {
@@ -1786,7 +2584,8 @@ function sameMethod(left: RPCMethod, right: RPCMethod): boolean {
     left.service === right.service &&
     left.name === right.name &&
     left.contractHash === right.contractHash &&
-    left.resourceTypeHash === right.resourceTypeHash
+    left.resourceTypeHash === right.resourceTypeHash &&
+    Boolean(left.final) === Boolean(right.final)
   );
 }
 

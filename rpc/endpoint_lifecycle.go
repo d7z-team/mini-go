@@ -69,6 +69,7 @@ func (e *Endpoint) fail(err error) {
 		e.activeData = 0
 		e.activeControls = 0
 		e.inbound = nil
+		e.inboundPlans = nil
 		e.inboundOperations = nil
 		e.outbound = nil
 		e.inboundLease = nil
@@ -111,6 +112,19 @@ func (e *Endpoint) fail(err error) {
 			}
 			<-e.writerDone
 			<-e.readerDone
+			e.maintenanceWG.Wait()
+			e.mu.Lock()
+			receipts := make([]*endpointReceipt, 0, len(e.receipts))
+			for receipt := range e.receipts {
+				receipts = append(receipts, receipt)
+			}
+			resultBytes := e.resultBytes
+			e.resultBytes = 0
+			e.mu.Unlock()
+			for _, receipt := range receipts {
+				receipt.release()
+			}
+			e.options.Budget.release(resultBytes, 0)
 			e.mu.Lock()
 			e.services = EndpointServices{}
 			e.conn = nil

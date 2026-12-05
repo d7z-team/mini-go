@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import { RPCClient } from "../src/rpc/client";
 import { RPCEndpoint } from "../src/rpc/endpoint";
-import { RPCStatus, providedResource, rpcCodecs } from "../src/rpc/types";
+import { RPCStatus, providedResource, rpcCodecs, ValueKind } from "../src/rpc/types";
 
 const contract = {
-  protocol: "minigo.rpc.contract.v2",
+  protocol: "minigo.rpc.contract.v3",
   methods: [],
 };
 const method = {
@@ -103,6 +103,58 @@ test("RPC connection options reject durations outside the wire range", async () 
   assert.equal(workers, 0);
 });
 
+test("typed provider encoding owns partial exports and rejects an expired call owner", async (t) => {
+  const h = await harness(t);
+  let writer,
+    closes = 0;
+  const descriptor = {
+    typeHash: "a".repeat(64),
+    invoke() {
+      return [];
+    },
+    close() {
+      closes++;
+    },
+  };
+  const resource = () => providedResource(descriptor.typeHash, descriptor, {});
+  await h.connection.publish({
+    contract,
+    invokeEncoded(_context, method, arguments_) {
+      writer = arguments_.encoder(method === "partial" ? 2 : 1);
+      if (method !== "partial") return arguments_.encoder(0).finish();
+      writer.reference(resource());
+      writer.begin("bool", ValueKind.String);
+      writer.string("invalid");
+      writer.end();
+      return writer.finish();
+    },
+  });
+  const provider = h.sent.find((message) => message.kind === "publish").provider;
+  const call = (id, method) =>
+    h.receive({
+      kind: "providerCall",
+      id,
+      provider,
+      method,
+      arguments: [],
+      peer: { identity: "", attributes: {} },
+      providerName: "test",
+    });
+  call(61, "complete");
+  await eventually(() =>
+    h.sent.find((message) => message.kind === "providerResult" && message.call === 61),
+  );
+  assert.throws(() => writer.reference(resource()), /call has finished/);
+  assert.equal(h.connection.providerResources.size, 0);
+  call(62, "partial");
+  const result = await eventually(() =>
+    h.sent.find((message) => message.kind === "providerResult" && message.call === 62),
+  );
+  assert.equal(result.error.code, "internal");
+  assert.equal(closes, 1);
+  assert.equal(h.connection.providerResources.size, 0);
+});
+
 test("renewal rejects missing active owners and permits concurrent retirement", async () => {
   const endpoint = new RPCEndpoint(
     { leaseTtlMs: 60_000 },
@@ -116,6 +168,26 @@ test("renewal rejects missing active owners and permits concurrent retirement", 
   endpoint.clientResults.set(1, result);
   endpoint.request = async () => ({ id: 1, reply: { values: new Uint8Array([0]) } });
   await assert.rejects(endpoint.renew([binding.wire], [result.call]), /did not renew/);
+  endpoint.clientResults.set(2, { binding: 1, call: 10, resources: [], final: true });
+  await endpoint.renew([], [10]);
+
+  let tick;
+  const interval = vi.spyOn(globalThis, "setInterval").mockImplementation((callback) => {
+    tick = callback;
+    return 0;
+  });
+  try {
+    endpoint.startMaintenance();
+    endpoint.request = async (request) => {
+      assert.deepEqual([...request.values], [2, 1, 7, 2, 9]);
+      return { id: 2, reply: { values: request.values } };
+    };
+    tick();
+    await Promise.resolve();
+  } finally {
+    interval.mockRestore();
+  }
+  endpoint.clientResults.delete(2);
 
   endpoint.request = async () => {
     endpoint.outboundBindings.delete(1);
@@ -199,7 +271,13 @@ test("provider resources settle, close once and reject late replies", async (t) 
       if (incoming === "generic") {
         throw Object.assign(new Error("provider failed"), { code: "permission_denied" });
       }
-      if (incoming === "status") throw new RPCStatus("permission_denied", "denied");
+      if (incoming === "status")
+        throw new RPCStatus(
+          "permission_denied",
+          "denied",
+          { server: "status" },
+          { complete: "yes" },
+        );
       if (incoming === "forged")
         return [{ type: "resource-hash", data: { kind: "localResource", value: 99 } }];
       if (incoming === "partial") return [resource(), resource()];
@@ -257,7 +335,13 @@ test("provider resources settle, close once and reject late replies", async (t) 
   call(43, "generic");
   assert.equal((await result(43)).error.code, "internal");
   call(44, "status");
-  assert.equal((await result(44)).error.code, "permission_denied");
+  const denied = await result(44);
+  assert.equal(denied.error.code, "permission_denied");
+  assert.deepEqual(denied.error.metadata, { server: "status" });
+  assert.deepEqual(denied.error.trailers, { complete: "yes" });
+  const restored = RPCStatus.from(denied.error);
+  assert.deepEqual(restored.metadata, denied.error.metadata);
+  assert.deepEqual(restored.trailers, denied.error.trailers);
   call(48, "forged");
   assert.equal((await result(48)).error.code, "internal");
 

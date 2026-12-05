@@ -1,15 +1,22 @@
 /** Stable MRPC method identity generated from one contract catalog. */
+import { EncodedValues, ValueDecoder, ValueEncoder, ValueKind } from "./encoded";
+import { Schema } from "./endpoint";
+export { EncodedValues, ValueDecoder, ValueEncoder, ValueKind, Schema };
+
 export interface RPCMethod {
   readonly id: string;
   readonly service: string;
   readonly name: string;
   readonly contractHash: string;
   readonly resourceTypeHash: string;
+  /** Complete the provider decision before delivering a data-only response. */
+  readonly final?: boolean;
 }
 
 export interface RPCContract {
-  readonly protocol: "minigo.rpc.contract.v2";
+  readonly protocol: "minigo.rpc.contract.v3";
   readonly methods: readonly RPCMethod[];
+  readonly valueTypes?: readonly string[];
 }
 
 export interface RPCComplex {
@@ -57,11 +64,19 @@ export interface RPCValue {
 }
 
 export interface RPCCodec<T> {
+  write(writer: ValueEncoder, value: T): void;
+  read(reader: ValueDecoder): T;
   encode(value: T): RPCValue;
   decode(value: RPCValue): T;
 }
 
 export interface RPCCallOptions {
+  /** Caller-supplied request metadata. */
+  metadata?: Readonly<Record<string, string>>;
+  onMetadata?: (
+    headers: Readonly<Record<string, string>>,
+    trailers: Readonly<Record<string, string>>,
+  ) => void;
   signal?: AbortSignal;
   /** Relative deadline. Omit it for calls that may run indefinitely. */
   timeoutMs?: number;
@@ -81,6 +96,7 @@ export interface RPCPublishOptions {
 }
 
 export interface RPCConnectOptions {
+  observer?: (event: RPCCallEvent) => void;
   signal?: AbortSignal;
   leaseTtlMs?: number;
   admissionTimeoutMs?: number;
@@ -94,14 +110,48 @@ export interface RPCPeer {
 }
 
 export interface RPCServerContext {
+  readonly metadata: Readonly<Record<string, string>>;
+  setResponseMetadata(
+    headers: Readonly<Record<string, string>>,
+    trailers?: Readonly<Record<string, string>>,
+  ): void;
   readonly signal: AbortSignal;
   readonly peer: RPCPeer;
   readonly provider: string;
 }
 
+export interface RPCCallEvent {
+  readonly phase: "call" | "decision";
+  readonly callId: number;
+  readonly method: string;
+  readonly side: "client" | "server";
+  readonly durationMs: number;
+  readonly code: string;
+  readonly requestBytes: number;
+  readonly responseBytes: number;
+  readonly sentBytes: number;
+  readonly stages: RPCCallStages;
+}
+
+/** Local measured durations in milliseconds; wait includes peer processing. */
+export interface RPCCallStages {
+  encode: number;
+  queue: number;
+  write: number;
+  wait: number;
+  decode: number;
+  handler: number;
+  decision: number;
+}
+
 export interface RPCProvider {
   readonly contract: RPCContract;
-  invoke(
+  invokeEncoded?(
+    context: RPCServerContext,
+    method: string,
+    arguments_: EncodedValues,
+  ): EncodedValues | Promise<EncodedValues>;
+  invoke?(
     context: RPCServerContext,
     method: string,
     arguments_: readonly RPCValue[],
@@ -110,7 +160,13 @@ export interface RPCProvider {
 
 export interface RPCResourceDescriptor<H> {
   readonly typeHash: string;
-  invoke(
+  invokeEncoded?(
+    handler: H,
+    context: RPCServerContext,
+    method: string,
+    arguments_: EncodedValues,
+  ): EncodedValues | Promise<EncodedValues>;
+  invoke?(
     handler: H,
     context: RPCServerContext,
     method: string,
@@ -120,6 +176,13 @@ export interface RPCResourceDescriptor<H> {
 }
 
 export interface RPCResource {
+  readonly schema: Schema;
+  invokeEncoded<T>(
+    method: RPCMethod,
+    arguments_: EncodedValues,
+    decode: (values: EncodedValues) => T,
+    options?: RPCCallOptions,
+  ): Promise<T>;
   readonly typeHash: string;
   /** Encodes this handle for a parameter on its owning binding. */
   value(): RPCValue;
@@ -133,6 +196,13 @@ export interface RPCResource {
 }
 
 export interface RPCBinding {
+  readonly schema: Schema;
+  invokeEncoded<T>(
+    method: RPCMethod,
+    arguments_: EncodedValues,
+    decode: (values: EncodedValues) => T,
+    options?: RPCCallOptions,
+  ): Promise<T>;
   invoke<T>(
     method: RPCMethod,
     arguments_: readonly RPCValue[],
@@ -160,6 +230,7 @@ export interface RPCConnection {
   bind(contract: RPCContract, options?: RPCBindOptions): Promise<RPCBinding>;
   publish(provider: RPCProvider, options?: RPCPublishOptions): Promise<RPCPublication>;
   stats(): Promise<RPCStats>;
+  drain(options?: { timeoutMs?: number; signal?: AbortSignal }): Promise<void>;
   close(options?: { signal?: AbortSignal }): Promise<void>;
   terminate(reason?: unknown): void;
 }
@@ -168,6 +239,8 @@ export class RPCStatus extends Error {
   constructor(
     readonly code: string,
     message: string,
+    readonly metadata: Readonly<Record<string, string>> = {},
+    readonly trailers: Readonly<Record<string, string>> = {},
   ) {
     super(message);
     this.name = "RPCStatus";
@@ -176,9 +249,14 @@ export class RPCStatus extends Error {
   static from(reason: unknown, fallback = "unknown"): RPCStatus {
     if (reason instanceof RPCStatus) return reason;
     if (reason && typeof reason === "object") {
-      const value = reason as { code?: unknown; message?: unknown };
+      const value = reason as {
+        code?: unknown;
+        message?: unknown;
+        metadata?: Readonly<Record<string, string>>;
+        trailers?: Readonly<Record<string, string>>;
+      };
       const code = typeof value.code === "string" ? value.code : fallback;
-      return new RPCStatus(code, String(value.message ?? reason));
+      return new RPCStatus(code, String(value.message ?? reason), value.metadata, value.trailers);
     }
     return new RPCStatus(fallback, String(reason));
   }
@@ -204,6 +282,25 @@ function integerCodec(type: string, signed: boolean, bits: number): RPCCodec<num
   const kind = signed ? "int" : "uint";
   const wide = bits === 64;
   return {
+    write(w, value) {
+      if (
+        (wide && typeof value !== "bigint") ||
+        (!wide && (typeof value !== "number" || !Number.isSafeInteger(value)))
+      )
+        invalid(`${type} requires an exact integer`);
+      const number = BigInt(value);
+      if (number < minimum || number > maximum) invalid(`${type} is out of range`);
+      w.begin(type, signed ? ValueKind.Int : ValueKind.Uint);
+      if (signed) w.int(number);
+      else w.uint(number);
+      w.end();
+    },
+    read(d) {
+      d.header(type, signed ? ValueKind.Int : ValueKind.Uint);
+      const value = signed ? d.int() : d.uint();
+      if (value < minimum || value > maximum) protocol(`${type} is out of range`);
+      return wide ? value : Number(value);
+    },
     encode(value) {
       if (wide && typeof value !== "bigint") invalid(`${type} requires bigint`);
       if (!wide && (typeof value !== "number" || !Number.isSafeInteger(value)))
@@ -223,6 +320,19 @@ function integerCodec(type: string, signed: boolean, bits: number): RPCCodec<num
 
 function floatCodec(type: "float32" | "float64"): RPCCodec<number> {
   return {
+    write(w, value) {
+      if (typeof value !== "number") invalid(`${type} requires number`);
+      w.begin(type, ValueKind.Float);
+      w.float(type === "float32" ? Math.fround(value) : value);
+      w.end();
+    },
+    read(d) {
+      d.header(type, ValueKind.Float);
+      const value = d.float();
+      if (type === "float32" && !Number.isNaN(value) && Math.fround(value) !== value)
+        protocol(`${type} is out of range`);
+      return value;
+    },
     encode(value) {
       if (typeof value !== "number") invalid(`${type} requires number`);
       return {
@@ -240,6 +350,26 @@ function floatCodec(type: "float32" | "float64"): RPCCodec<number> {
 
 function complexCodec(type: "complex64" | "complex128"): RPCCodec<RPCComplex> {
   return {
+    write(w, value) {
+      if (!value || typeof value.re !== "number" || typeof value.im !== "number")
+        invalid(`${type} requires real and imaginary numbers`);
+      w.begin(type, ValueKind.Complex);
+      w.float(type === "complex64" ? Math.fround(value.re) : value.re);
+      w.float(type === "complex64" ? Math.fround(value.im) : value.im);
+      w.end();
+    },
+    read(d) {
+      d.header(type, ValueKind.Complex);
+      const re = d.float(),
+        im = d.float();
+      if (
+        type === "complex64" &&
+        ((!Number.isNaN(re) && Math.fround(re) !== re) ||
+          (!Number.isNaN(im) && Math.fround(im) !== im))
+      )
+        protocol(`${type} is out of range`);
+      return { re, im };
+    },
     encode(value) {
       if (!value || typeof value.re !== "number" || typeof value.im !== "number")
         invalid(`${type} requires real and imaginary numbers`);
@@ -263,6 +393,16 @@ function complexCodec(type: "complex64" | "complex128"): RPCCodec<RPCComplex> {
 
 export const rpcCodecs = {
   bool: {
+    write(w: ValueEncoder, value: boolean) {
+      if (typeof value !== "boolean") invalid("bool requires boolean");
+      w.begin("bool", ValueKind.Bool);
+      w.bool(value);
+      w.end();
+    },
+    read(d: ValueDecoder) {
+      d.header("bool", ValueKind.Bool);
+      return d.bool();
+    },
     encode(value: boolean): RPCValue {
       if (typeof value !== "boolean") invalid("bool requires boolean");
       return { type: "bool", data: { kind: "bool", value } };
@@ -274,6 +414,16 @@ export const rpcCodecs = {
     },
   } satisfies RPCCodec<boolean>,
   string: {
+    write(w: ValueEncoder, value: string) {
+      if (typeof value !== "string") invalid("string requires a string");
+      w.begin("string", ValueKind.String);
+      w.string(value);
+      w.end();
+    },
+    read(d: ValueDecoder) {
+      d.header("string", ValueKind.String);
+      return d.string();
+    },
     encode(value: string): RPCValue {
       if (typeof value !== "string") invalid("string requires a string");
       return { type: "string", data: { kind: "string", value } };
@@ -302,6 +452,19 @@ export const rpcCodecs = {
 export function enumCodec(type: string): RPCCodec<number> {
   const base = rpcCodecs.int32;
   return {
+    write(w, value) {
+      if (!Number.isInteger(value) || value < -2147483648 || value > 2147483647)
+        invalid(`${type} is out of range`);
+      w.begin(type, ValueKind.Int);
+      w.int(BigInt(value));
+      w.end();
+    },
+    read(d) {
+      d.header(type, ValueKind.Int);
+      const value = d.int();
+      if (value < -2147483648n || value > 2147483647n) protocol(`${type} is out of range`);
+      return Number(value);
+    },
     encode(value) {
       const encoded = base.encode(value);
       return { type, data: encoded.data };
@@ -316,6 +479,12 @@ export function enumCodec(type: string): RPCCodec<number> {
 /** Defers named codec lookup so recursive and mutually recursive messages initialize safely. */
 export function lazyCodec<T>(resolve: () => RPCCodec<T>): RPCCodec<T> {
   return {
+    write(w, value) {
+      resolve().write(w, value);
+    },
+    read(d) {
+      return resolve().read(d);
+    },
     encode(value) {
       return resolve().encode(value);
     },
@@ -327,6 +496,23 @@ export function lazyCodec<T>(resolve: () => RPCCodec<T>): RPCCodec<T> {
 
 export function bytesCodec(type = "[]uint8"): RPCCodec<Uint8Array | null> {
   return {
+    write(w, value) {
+      if (value === null) {
+        w.begin(type, ValueKind.Nil);
+        w.end();
+        return;
+      }
+      if (!(value instanceof Uint8Array)) invalid(`${type} requires Uint8Array or null`);
+      w.begin(type, ValueKind.Bytes);
+      w.bytes(value);
+      w.end();
+    },
+    read(d) {
+      const kind = d.kind(type);
+      if (kind === ValueKind.Nil) return null;
+      if (kind !== ValueKind.Bytes) protocol(`invalid ${type}`);
+      return d.bytes();
+    },
     encode(value) {
       if (value === null) return { type, data: { kind: "nil" } };
       if (!(value instanceof Uint8Array)) invalid(`${type} requires Uint8Array or null`);
@@ -344,6 +530,27 @@ export function bytesCodec(type = "[]uint8"): RPCCodec<Uint8Array | null> {
 
 export function sliceCodec<T>(type: string, element: RPCCodec<T>): RPCCodec<T[] | null> {
   return {
+    write(w, value) {
+      if (value === null) {
+        w.begin(type, ValueKind.Nil);
+        w.end();
+        return;
+      }
+      if (!Array.isArray(value)) invalid(`${type} requires array or null`);
+      w.begin(type, ValueKind.Slice);
+      w.size(value.length, 1);
+      for (const item of value) element.write(w, item);
+      w.end();
+    },
+    read(d) {
+      const kind = d.kind(type);
+      if (kind === ValueKind.Nil) return null;
+      if (kind !== ValueKind.Slice) protocol(`invalid ${type}`);
+      const count = d.count(),
+        values: T[] = [];
+      for (let i = 0; i < count; i++) values.push(element.read(d));
+      return values;
+    },
     encode(value) {
       if (value === null) return { type, data: { kind: "nil" } };
       if (!Array.isArray(value)) invalid(`${type} requires an array or null`);
@@ -365,6 +572,41 @@ export function mapCodec<K, V>(
   element: RPCCodec<V>,
 ): RPCCodec<Map<K, V> | null> {
   return {
+    write(w, value) {
+      if (value === null) {
+        w.begin(type, ValueKind.Nil);
+        w.end();
+        return;
+      }
+      if (!(value instanceof Map)) invalid(`${type} requires Map or null`);
+      w.begin(type, ValueKind.Map);
+      w.size(value.size, 2);
+      const entries = [...value].map(([item, value]) => {
+        const writer = w.keyEncoder();
+        key.write(writer, item);
+        return { key: writer.finish(), value };
+      });
+      entries.sort((a, b) => a.key.compare(b.key));
+      for (const entry of entries) {
+        w.key(entry.key);
+        element.write(w, entry.value);
+      }
+      w.end();
+    },
+    read(d) {
+      const kind = d.kind(type);
+      if (kind === ValueKind.Nil) return null;
+      if (kind !== ValueKind.Map) protocol(`invalid ${type}`);
+      const count = d.count(),
+        values = new Map<K, V>();
+      for (let i = 0; i < count; i++) {
+        const itemKey = key.read(d),
+          itemValue = element.read(d);
+        if (values.has(itemKey)) protocol(`duplicate ${type} key`);
+        values.set(itemKey, itemValue);
+      }
+      return values;
+    },
     encode(value) {
       if (value === null) return { type, data: { kind: "nil" } };
       if (!(value instanceof Map)) invalid(`${type} requires Map or null`);
@@ -388,7 +630,10 @@ export function mapCodec<K, V>(
       for (const entry of value.data.value) {
         if (!entry || typeof entry !== "object" || !("key" in entry) || !("value" in entry))
           protocol(`invalid MRPC ${type} map entry`);
-        decoded.set(key.decode(entry.key), element.decode(entry.value));
+        const itemKey = key.decode(entry.key),
+          itemValue = element.decode(entry.value);
+        if (decoded.has(itemKey)) protocol(`duplicate ${type} key`);
+        decoded.set(itemKey, itemValue);
       }
       return decoded;
     },
@@ -397,6 +642,17 @@ export function mapCodec<K, V>(
 
 export function optionalCodec<T>(type: string, element: RPCCodec<T>): RPCCodec<T | undefined> {
   return {
+    write(w, value) {
+      w.begin(type, value === undefined ? ValueKind.Nil : ValueKind.Optional);
+      if (value !== undefined) element.write(w, value);
+      w.end();
+    },
+    read(d) {
+      const kind = d.kind(type);
+      if (kind === ValueKind.Nil) return undefined;
+      if (kind !== ValueKind.Optional) protocol(`invalid ${type}`);
+      return element.read(d);
+    },
     encode(value) {
       return value === undefined
         ? { type, data: { kind: "nil" } }
@@ -421,7 +677,33 @@ export function messageCodec<T extends object>(
   type: string,
   fields: readonly RPCMessageField<T>[],
 ): RPCCodec<T> {
+  const ordered = [...fields].sort((a, b) => a.id - b.id),
+    byID = new Map(ordered.map((field) => [field.id, field]));
   return {
+    write(w, value) {
+      if (!value || typeof value !== "object") invalid(`${type} requires object`);
+      w.begin(type, ValueKind.Struct);
+      w.size(ordered.length, 1);
+      for (const field of ordered) {
+        w.uint(field.id);
+        field.codec.write(w, value[field.name]);
+      }
+      w.end();
+    },
+    read(d) {
+      d.header(type, ValueKind.Struct);
+      if (d.count() !== ordered.length) protocol(`invalid ${type} field count`);
+      const found = new Set<number>(),
+        value: Record<string, unknown> = {};
+      for (let i = 0; i < ordered.length; i++) {
+        const id = d.number(),
+          field = byID.get(id);
+        if (!field || found.has(id)) protocol(`invalid ${type} field`);
+        found.add(id);
+        value[field.name] = field.codec.read(d);
+      }
+      return value as T;
+    },
     encode(value) {
       if (!value || typeof value !== "object") invalid(`${type} requires an object`);
       return {

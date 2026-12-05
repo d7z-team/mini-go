@@ -55,10 +55,18 @@ func appendWireString(data []byte, value string) []byte {
 }
 
 func encodeValues(values []Value) ([]byte, error) {
+	return (&Schema{}).Encode(values)
+}
+
+// Encode writes dynamic values using the binding vocabulary.
+func (s *Schema) Encode(values []Value) ([]byte, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
 	data := appendWireUint(nil, uint64(len(values)))
 	var err error
 	for _, value := range values {
-		data, err = encodeValue(data, value)
+		data, err = s.encodeValue(data, value)
 		if err != nil {
 			return nil, err
 		}
@@ -67,10 +75,22 @@ func encodeValues(values []Value) ([]byte, error) {
 }
 
 func encodeValue(data []byte, value Value) ([]byte, error) {
+	return (&Schema{}).encodeValue(data, value)
+}
+
+func (s *Schema) encodeValue(data []byte, value Value) ([]byte, error) {
 	if value.Type == "" {
 		return nil, errors.New("rpc value has no type")
 	}
-	data = appendWireString(data, value.Type)
+	if len(s.types) == 0 {
+		data = appendWireString(data, value.Type)
+	} else {
+		slot, ok := s.slots[value.Type]
+		if !ok {
+			return nil, errors.New("RPC type is not bound")
+		}
+		data = appendWireUint(data, slot)
+	}
 	if value.Resource != nil {
 		data = appendWireUint(data, wireResource)
 		data = appendWireUint(data, value.Resource.Epoch)
@@ -104,7 +124,7 @@ func encodeValue(data []byte, value Value) ([]byte, error) {
 			data = appendWireUint(data, uint64(len(value.Values)))
 			var err error
 			for _, item := range value.Values {
-				data, err = encodeValue(data, item)
+				data, err = s.encodeValue(data, item)
 				if err != nil {
 					return nil, err
 				}
@@ -115,11 +135,11 @@ func encodeValue(data []byte, value Value) ([]byte, error) {
 			data = appendWireUint(data, uint64(len(value.Entries)))
 			encoded := make([]encodedMapEntry, len(value.Entries))
 			for index, entry := range value.Entries {
-				key, err := encodeValue(nil, entry.Key)
+				key, err := s.encodeValue(nil, entry.Key)
 				if err != nil {
 					return nil, err
 				}
-				item, err := encodeValue(nil, entry.Value)
+				item, err := s.encodeValue(nil, entry.Value)
 				if err != nil {
 					return nil, err
 				}
@@ -151,7 +171,7 @@ func encodeValue(data []byte, value Value) ([]byte, error) {
 			var err error
 			for _, field := range fields {
 				data = appendWireUint(data, uint64(field.ID))
-				data, err = encodeValue(data, field.Value)
+				data, err = s.encodeValue(data, field.Value)
 				if err != nil {
 					return nil, err
 				}
@@ -161,7 +181,7 @@ func encodeValue(data []byte, value Value) ([]byte, error) {
 			if value.Optional == nil {
 				return nil, errors.New("rpc optional value is missing its element")
 			}
-			return encodeValue(appendWireUint(data, wireOptional), *value.Optional)
+			return s.encodeValue(appendWireUint(data, wireOptional), *value.Optional)
 	}
 	return nil, errors.New("unknown rpc value kind")
 }
@@ -231,13 +251,21 @@ func readWireString(data []byte, offset int) (string, int, error) {
 }
 
 func decodeValues(data []byte) ([]Value, error) {
+	return (&Schema{}).Decode(data)
+}
+
+// Decode materializes dynamic values using the binding vocabulary.
+func (s *Schema) Decode(data []byte) ([]Value, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
 	count, offset, err := readWireUint(data, 0)
 	if err != nil || count > uint64(len(data)) {
 		return nil, errors.New("invalid rpc value count")
 	}
 	values := make([]Value, int(count))
 	for index := range values {
-		values[index], offset, err = decodeValue(data, offset, 0)
+		values[index], offset, err = s.decodeValue(data, offset, 0)
 		if err != nil {
 			return nil, err
 		}
@@ -248,11 +276,11 @@ func decodeValues(data []byte) ([]Value, error) {
 	return values, nil
 }
 
-func decodeValue(data []byte, offset int, depth int) (Value, int, error) {
+func (s *Schema) decodeValue(data []byte, offset int, depth int) (Value, int, error) {
 	if depth > 64 {
 		return Value{}, offset, errors.New("rpc value depth limit exceeded")
 	}
-	typeName, offset, err := readWireString(data, offset)
+	typeName, offset, err := s.readType(data, offset)
 	if err != nil || typeName == "" {
 		return Value{}, offset, errors.New("invalid rpc value type")
 	}
@@ -297,17 +325,17 @@ func decodeValue(data []byte, offset int, depth int) (Value, int, error) {
 			}
 		case wireSlice:
 			value.Kind = "slice"
-			value.Values, offset, err = decodeValueSlice(data, offset, depth)
+			value.Values, offset, err = s.decodeValueSlice(data, offset, depth)
 		case wireMap:
 			value.Kind = "map"
-			value.Entries, offset, err = decodeMapEntries(data, offset, depth)
+			value.Entries, offset, err = s.decodeMapEntries(data, offset, depth)
 		case wireStruct:
 			value.Kind = "struct"
-			value.Fields, offset, err = decodeFields(data, offset, depth)
+			value.Fields, offset, err = s.decodeFields(data, offset, depth)
 		case wireOptional:
 			value.Kind = "optional"
 			var item Value
-			item, offset, err = decodeValue(data, offset, depth + 1)
+			item, offset, err = s.decodeValue(data, offset, depth + 1)
 			value.Optional = &item
 		case wireResource:
 			value.Kind = "resource"
@@ -326,14 +354,14 @@ func decodeValue(data []byte, offset int, depth int) (Value, int, error) {
 	return value, offset, err
 }
 
-func decodeValueSlice(data []byte, offset int, depth int) ([]Value, int, error) {
+func (s *Schema) decodeValueSlice(data []byte, offset int, depth int) ([]Value, int, error) {
 	count, offset, err := readWireUint(data, offset)
 	if err != nil || count > uint64(len(data)) {
 		return nil, offset, errors.New("invalid rpc slice length")
 	}
 	values := make([]Value, int(count))
 	for index := range values {
-		values[index], offset, err = decodeValue(data, offset, depth + 1)
+		values[index], offset, err = s.decodeValue(data, offset, depth + 1)
 		if err != nil {
 			return nil, offset, err
 		}
@@ -341,16 +369,16 @@ func decodeValueSlice(data []byte, offset int, depth int) ([]Value, int, error) 
 	return values, offset, nil
 }
 
-func decodeMapEntries(data []byte, offset int, depth int) ([]MapEntry, int, error) {
+func (s *Schema) decodeMapEntries(data []byte, offset int, depth int) ([]MapEntry, int, error) {
 	count, offset, err := readWireUint(data, offset)
 	if err != nil || count > uint64(len(data)) {
 		return nil, offset, errors.New("invalid rpc map length")
 	}
 	entries := make([]MapEntry, int(count))
 	for index := range entries {
-		entries[index].Key, offset, err = decodeValue(data, offset, depth + 1)
+		entries[index].Key, offset, err = s.decodeValue(data, offset, depth + 1)
 		if err == nil {
-			entries[index].Value, offset, err = decodeValue(data, offset, depth + 1)
+			entries[index].Value, offset, err = s.decodeValue(data, offset, depth + 1)
 		}
 		if err != nil {
 			return nil, offset, err
@@ -359,7 +387,7 @@ func decodeMapEntries(data []byte, offset int, depth int) ([]MapEntry, int, erro
 	return entries, offset, nil
 }
 
-func decodeFields(data []byte, offset int, depth int) ([]Field, int, error) {
+func (s *Schema) decodeFields(data []byte, offset int, depth int) ([]Field, int, error) {
 	count, offset, err := readWireUint(data, offset)
 	if err != nil || count > uint64(len(data)) {
 		return nil, offset, errors.New("invalid rpc field count")
@@ -373,7 +401,7 @@ func decodeFields(data []byte, offset int, depth int) ([]Field, int, error) {
 		}
 		fields[index].ID = uint32(id)
 		if err == nil {
-			fields[index].Value, offset, err = decodeValue(data, offset, depth + 1)
+			fields[index].Value, offset, err = s.decodeValue(data, offset, depth + 1)
 		}
 		if err != nil {
 			return nil, offset, err
@@ -391,6 +419,10 @@ func encodeFFIRequest(request ffiRequest) ([]byte, error) {
 	data = appendWireUint(data, uint64(len(request.Contract.Methods)))
 	for _, method := range request.Contract.Methods {
 		data = appendWireMethod(data, method)
+	}
+	data = appendWireUint(data, uint64(len(request.Contract.ValueTypes)))
+	for _, typ := range request.Contract.ValueTypes {
+		data = appendWireString(data, typ)
 	}
 	data = appendWireString(data, request.Options.AffinityKey)
 	keys := make([]string, 0, len(request.Options.Labels))
@@ -425,7 +457,11 @@ func appendWireMethod(data []byte, method Method) []byte {
 	data = appendWireString(data, method.Service)
 	data = appendWireString(data, method.Name)
 	data = appendWireString(data, method.ContractHash)
-	return appendWireString(data, method.ResourceTypeHash)
+	data = appendWireString(data, method.ResourceTypeHash)
+	if method.Final {
+		return append(data, 1)
+	}
+	return append(data, 0)
 }
 
 func appendWireResource(data []byte, resource *Resource) []byte {
@@ -491,6 +527,13 @@ func readWireMethod(data []byte, offset int) (Method, int, error) {
 	}
 	if err == nil {
 		method.ResourceTypeHash, offset, err = readWireString(data, offset)
+	}
+	if err == nil {
+		if offset >= len(data) || data[offset] > 1 {
+			return method, offset, errors.New("invalid rpc delivery mode")
+		}
+		method.Final = data[offset] == 1
+		offset++
 	}
 	return method, offset, err
 }

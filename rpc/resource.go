@@ -23,6 +23,11 @@ type Resource interface {
 	Close(context.Context) error
 }
 
+// EncodedResource preserves typed payloads through resource invocations.
+type EncodedResource interface {
+	InvokeEncoded(context.Context, string, *EncodedValues) (*EncodedValues, error)
+}
+
 type Exporter interface {
 	Export(Resource, string) (Value, error)
 }

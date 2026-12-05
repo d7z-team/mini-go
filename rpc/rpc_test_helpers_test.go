@@ -30,6 +30,10 @@ func encodeFFIRequest(request ffiRequest) []byte {
 	for _, method := range request.Contract.Methods {
 		encodeWireMethod(&encoder, method)
 	}
+	encoder.Uint(uint64(len(request.Contract.ValueTypes)))
+	for _, typ := range request.Contract.ValueTypes {
+		encoder.String(typ)
+	}
 	encoder.String(request.Options.AffinityKey)
 	encodeWireLabels(&encoder, request.Options.Labels)
 	encodeWireMethod(&encoder, request.Method)

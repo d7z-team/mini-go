@@ -32,6 +32,7 @@ export interface RPCOptions {
 }
 
 export interface Options extends VMOptions {
+  rpcObserver?: (event: import("../rpc/types").RPCCallEvent) => void;
   signal?: AbortSignal;
   provider?: (request: HostRequest) => Uint8Array | Promise<Uint8Array>;
   /** Absolute URL of a worker provider module exporting call and optional close. */

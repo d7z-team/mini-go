@@ -35,6 +35,7 @@ async fn websocket_publication_catalog_and_disconnect_release_routes() {
         name: "echo".into(),
         contract_hash: "a".repeat(64),
         resource_type_hash: String::new(),
+        final_result: false,
     };
     let echo: Arc<dyn Provider> = Arc::new(
         StaticProvider::new(vec![MethodBinding {
@@ -299,12 +300,14 @@ fn shared_catalog_identities_and_repository_rollback() {
             id: "echo".into(),
             contract: control::Contract {
                 protocol: CONTRACT_PROTOCOL.into(),
+                value_types: None,
                 methods: Some(vec![control::Method {
                     id: method["ID"].as_str().unwrap().into(),
                     service: method["Service"].as_str().unwrap().into(),
                     name: method["Name"].as_str().unwrap().into(),
                     contract_hash: method["ContractHash"].as_str().unwrap().into(),
                     resource_type_hash: String::new(),
+                    r#final: false,
                 }]),
             },
             options: control::RegistrationOptions {

@@ -9,57 +9,81 @@ pub struct OsOperationFault {
 }
 impl OsOperationFault {
     pub fn encode(&self) -> __rpc::Result<__rpc::Value> {
-        Ok(__rpc::Value::new(
-            "std.os.v1.operationFault",
-            __rpc::Data::Struct(vec![
-                __rpc::Field {
-                    id: 1,
-                    value: __rpc::Value::new("string", __rpc::Data::String((self.code).clone())),
-                },
-                __rpc::Field {
-                    id: 2,
-                    value: __rpc::Value::new("string", __rpc::Data::String((self.message).clone())),
-                },
-            ]),
-        ))
+        let limits = __rpc::Limits::default();
+        let schema = __rpc::Schema::new(&[], &limits)?;
+        let mut writer = schema.encoder(1, &limits)?;
+        self.write(&mut writer)?;
+        Ok(writer.finish()?.values()?.remove(0))
     }
     pub fn decode(value: &__rpc::Value) -> __rpc::Result<Self> {
-        value.expect_type("std.os.v1.operationFault")?;
-        let __rpc::Data::Struct(items) = &value.data else {
-            return Err(__rpc::Status::new("protocol", "invalid message"));
-        };
-        let mut fields = std::collections::BTreeMap::new();
-        for item in items {
-            if fields.insert(item.id, &item.value).is_some() {
-                return Err(__rpc::Status::new("protocol", "duplicate message field"));
+        let limits = __rpc::Limits::default();
+        let schema = __rpc::Schema::new(&[], &limits)?;
+        let values = schema.encode_values(std::slice::from_ref(value), &limits)?;
+        let mut reader = values.decoder(1)?;
+        let value = Self::read(&mut reader)?;
+        reader.done()?;
+        Ok(value)
+    }
+}
+impl OsOperationFault {
+    pub fn write(&self, w: &mut __rpc::ValueEncoder) -> __rpc::Result<()> {
+        w.begin("std.os.v1.operationFault", __rpc::ValueKind::Struct)?;
+        w.size(2, 1)?;
+        w.uint(1)?;
+        {
+            let value = &self.code;
+            w.begin("string", __rpc::ValueKind::String)?;
+            w.string(value)?;
+            w.end();
+        }
+        w.uint(2)?;
+        {
+            let value = &self.message;
+            w.begin("string", __rpc::ValueKind::String)?;
+            w.string(value)?;
+            w.end();
+        }
+        w.end();
+        Ok(())
+    }
+    pub fn read(d: &mut __rpc::ValueDecoder<'_>) -> __rpc::Result<Self> {
+        d.header("std.os.v1.operationFault", __rpc::ValueKind::Struct)?;
+        if d.count()? != 2 {
+            return Err(__rpc::Status::new(
+                "protocol",
+                "invalid message field count",
+            ));
+        }
+        let mut field_1 = None;
+        let mut field_2 = None;
+        for _ in 0..2 {
+            match d.uint()? {
+                1 => {
+                    if field_1.is_some() {
+                        return Err(__rpc::Status::new("protocol", "duplicate message field"));
+                    }
+                    field_1 = Some({
+                        d.header("string", __rpc::ValueKind::String)?;
+                        d.string()?
+                    });
+                }
+                2 => {
+                    if field_2.is_some() {
+                        return Err(__rpc::Status::new("protocol", "duplicate message field"));
+                    }
+                    field_2 = Some({
+                        d.header("string", __rpc::ValueKind::String)?;
+                        d.string()?
+                    });
+                }
+                _ => return Err(__rpc::Status::new("protocol", "unknown message field")),
             }
         }
-        let value = Self {
-            code: {
-                let v = fields
-                    .remove(&1)
-                    .ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?;
-                v.expect_type("string")?;
-                match &v.data {
-                    __rpc::Data::String(item) => item.clone(),
-                    _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
-                }
-            },
-            message: {
-                let v = fields
-                    .remove(&2)
-                    .ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?;
-                v.expect_type("string")?;
-                match &v.data {
-                    __rpc::Data::String(item) => item.clone(),
-                    _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
-                }
-            },
-        };
-        if !fields.is_empty() {
-            return Err(__rpc::Status::new("protocol", "unknown message field"));
-        }
-        Ok(value)
+        Ok(Self {
+            code: field_1.ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?,
+            message: field_2
+                .ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?,
+        })
     }
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -73,114 +97,156 @@ pub struct OsFileMetadata {
 }
 impl OsFileMetadata {
     pub fn encode(&self) -> __rpc::Result<__rpc::Value> {
-        Ok(__rpc::Value::new(
-            "std.os.v1.fileMetadata",
-            __rpc::Data::Struct(vec![
-                __rpc::Field {
-                    id: 1,
-                    value: __rpc::Value::new("string", __rpc::Data::String((self.name).clone())),
-                },
-                __rpc::Field {
-                    id: 2,
-                    value: __rpc::Value::new("int64", __rpc::Data::Int(self.size)),
-                },
-                __rpc::Field {
-                    id: 3,
-                    value: __rpc::Value::new("uint32", __rpc::Data::Uint(self.mode as u64)),
-                },
-                __rpc::Field {
-                    id: 4,
-                    value: __rpc::Value::new("int64", __rpc::Data::Int(self.modified_seconds)),
-                },
-                __rpc::Field {
-                    id: 5,
-                    value: __rpc::Value::new("int64", __rpc::Data::Int(self.modified_nanoseconds)),
-                },
-                __rpc::Field {
-                    id: 6,
-                    value: __rpc::Value::new("bool", __rpc::Data::Bool(self.directory)),
-                },
-            ]),
-        ))
+        let limits = __rpc::Limits::default();
+        let schema = __rpc::Schema::new(&[], &limits)?;
+        let mut writer = schema.encoder(1, &limits)?;
+        self.write(&mut writer)?;
+        Ok(writer.finish()?.values()?.remove(0))
     }
     pub fn decode(value: &__rpc::Value) -> __rpc::Result<Self> {
-        value.expect_type("std.os.v1.fileMetadata")?;
-        let __rpc::Data::Struct(items) = &value.data else {
-            return Err(__rpc::Status::new("protocol", "invalid message"));
-        };
-        let mut fields = std::collections::BTreeMap::new();
-        for item in items {
-            if fields.insert(item.id, &item.value).is_some() {
-                return Err(__rpc::Status::new("protocol", "duplicate message field"));
+        let limits = __rpc::Limits::default();
+        let schema = __rpc::Schema::new(&[], &limits)?;
+        let values = schema.encode_values(std::slice::from_ref(value), &limits)?;
+        let mut reader = values.decoder(1)?;
+        let value = Self::read(&mut reader)?;
+        reader.done()?;
+        Ok(value)
+    }
+}
+impl OsFileMetadata {
+    pub fn write(&self, w: &mut __rpc::ValueEncoder) -> __rpc::Result<()> {
+        w.begin("std.os.v1.fileMetadata", __rpc::ValueKind::Struct)?;
+        w.size(6, 1)?;
+        w.uint(1)?;
+        {
+            let value = &self.name;
+            w.begin("string", __rpc::ValueKind::String)?;
+            w.string(value)?;
+            w.end();
+        }
+        w.uint(2)?;
+        {
+            let value = &self.size;
+            w.begin("int64", __rpc::ValueKind::Int)?;
+            w.int(*value)?;
+            w.end();
+        }
+        w.uint(3)?;
+        {
+            let value = &self.mode;
+            w.begin("uint32", __rpc::ValueKind::Uint)?;
+            w.uint(*value as u64)?;
+            w.end();
+        }
+        w.uint(4)?;
+        {
+            let value = &self.modified_seconds;
+            w.begin("int64", __rpc::ValueKind::Int)?;
+            w.int(*value)?;
+            w.end();
+        }
+        w.uint(5)?;
+        {
+            let value = &self.modified_nanoseconds;
+            w.begin("int64", __rpc::ValueKind::Int)?;
+            w.int(*value)?;
+            w.end();
+        }
+        w.uint(6)?;
+        {
+            let value = &self.directory;
+            w.begin("bool", __rpc::ValueKind::Bool)?;
+            w.bool(*value)?;
+            w.end();
+        }
+        w.end();
+        Ok(())
+    }
+    pub fn read(d: &mut __rpc::ValueDecoder<'_>) -> __rpc::Result<Self> {
+        d.header("std.os.v1.fileMetadata", __rpc::ValueKind::Struct)?;
+        if d.count()? != 6 {
+            return Err(__rpc::Status::new(
+                "protocol",
+                "invalid message field count",
+            ));
+        }
+        let mut field_1 = None;
+        let mut field_2 = None;
+        let mut field_3 = None;
+        let mut field_4 = None;
+        let mut field_5 = None;
+        let mut field_6 = None;
+        for _ in 0..6 {
+            match d.uint()? {
+                1 => {
+                    if field_1.is_some() {
+                        return Err(__rpc::Status::new("protocol", "duplicate message field"));
+                    }
+                    field_1 = Some({
+                        d.header("string", __rpc::ValueKind::String)?;
+                        d.string()?
+                    });
+                }
+                2 => {
+                    if field_2.is_some() {
+                        return Err(__rpc::Status::new("protocol", "duplicate message field"));
+                    }
+                    field_2 = Some({
+                        d.header("int64", __rpc::ValueKind::Int)?;
+                        d.int()?
+                    });
+                }
+                3 => {
+                    if field_3.is_some() {
+                        return Err(__rpc::Status::new("protocol", "duplicate message field"));
+                    }
+                    field_3 = Some({
+                        d.header("uint32", __rpc::ValueKind::Uint)?;
+                        u32::try_from(d.uint()?)
+                            .map_err(|_| __rpc::Status::new("protocol", "integer overflow"))?
+                    });
+                }
+                4 => {
+                    if field_4.is_some() {
+                        return Err(__rpc::Status::new("protocol", "duplicate message field"));
+                    }
+                    field_4 = Some({
+                        d.header("int64", __rpc::ValueKind::Int)?;
+                        d.int()?
+                    });
+                }
+                5 => {
+                    if field_5.is_some() {
+                        return Err(__rpc::Status::new("protocol", "duplicate message field"));
+                    }
+                    field_5 = Some({
+                        d.header("int64", __rpc::ValueKind::Int)?;
+                        d.int()?
+                    });
+                }
+                6 => {
+                    if field_6.is_some() {
+                        return Err(__rpc::Status::new("protocol", "duplicate message field"));
+                    }
+                    field_6 = Some({
+                        d.header("bool", __rpc::ValueKind::Bool)?;
+                        d.bool()?
+                    });
+                }
+                _ => return Err(__rpc::Status::new("protocol", "unknown message field")),
             }
         }
-        let value = Self {
-            name: {
-                let v = fields
-                    .remove(&1)
-                    .ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?;
-                v.expect_type("string")?;
-                match &v.data {
-                    __rpc::Data::String(item) => item.clone(),
-                    _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
-                }
-            },
-            size: {
-                let v = fields
-                    .remove(&2)
-                    .ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?;
-                v.expect_type("int64")?;
-                match &v.data {
-                    __rpc::Data::Int(item) => *item,
-                    _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
-                }
-            },
-            mode: {
-                let v = fields
-                    .remove(&3)
-                    .ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?;
-                v.expect_type("uint32")?;
-                match &v.data {
-                    __rpc::Data::Uint(item) => u32::try_from(*item)
-                        .map_err(|_| __rpc::Status::new("protocol", "integer overflow"))?,
-                    _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
-                }
-            },
-            modified_seconds: {
-                let v = fields
-                    .remove(&4)
-                    .ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?;
-                v.expect_type("int64")?;
-                match &v.data {
-                    __rpc::Data::Int(item) => *item,
-                    _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
-                }
-            },
-            modified_nanoseconds: {
-                let v = fields
-                    .remove(&5)
-                    .ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?;
-                v.expect_type("int64")?;
-                match &v.data {
-                    __rpc::Data::Int(item) => *item,
-                    _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
-                }
-            },
-            directory: {
-                let v = fields
-                    .remove(&6)
-                    .ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?;
-                v.expect_type("bool")?;
-                match &v.data {
-                    __rpc::Data::Bool(item) => *item,
-                    _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
-                }
-            },
-        };
-        if !fields.is_empty() {
-            return Err(__rpc::Status::new("protocol", "unknown message field"));
-        }
-        Ok(value)
+        Ok(Self {
+            name: field_1.ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?,
+            size: field_2.ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?,
+            mode: field_3.ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?,
+            modified_seconds: field_4
+                .ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?,
+            modified_nanoseconds: field_5
+                .ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?,
+            directory: field_6
+                .ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?,
+        })
     }
 }
 #[allow(clippy::type_complexity)]
@@ -273,237 +339,224 @@ impl __rpc::Resource for OsFileHandleResource {
         arguments: Vec<__rpc::Value>,
     ) -> __rpc::BoxFuture<'_, __rpc::Result<Vec<__rpc::Value>>> {
         Box::pin(async move {
+            let limits = __rpc::Limits::default();
+            let schema = __rpc::Schema::new(&[], &limits)?;
+            let arguments = schema.encode_values(&arguments, &limits)?;
+            self.invoke_encoded(context, method, arguments)
+                .await?
+                .values()
+        })
+    }
+    fn invoke_encoded(
+        &self,
+        context: __rpc::CallContext,
+        method: String,
+        arguments: __rpc::EncodedValues,
+    ) -> __rpc::BoxFuture<'_, __rpc::Result<__rpc::EncodedValues>> {
+        Box::pin(async move {
             match method.as_str() {
                 "Read" => {
-                    if arguments.len() != 1 {
-                        return Err(__rpc::Status::new(
-                            "invalid_argument",
-                            "invalid argument count",
-                        ));
-                    }
+                    let mut decoder = arguments.decoder(1)?;
+                    let d = &mut decoder;
                     let arg0 = {
-                        let v = &arguments[0];
-                        v.expect_type("int64")?;
-                        match &v.data {
-                            __rpc::Data::Int(item) => *item,
-                            _ => {
-                                return Err(__rpc::Status::new(
-                                    "protocol",
-                                    "invalid typed MRPC value",
-                                ));
+                        d.header("int64", __rpc::ValueKind::Int)?;
+                        d.int()?
+                    };
+                    d.done()?;
+                    let result = self.handler.read(context.clone(), arg0).await?;
+                    let mut encoder = arguments.schema().encoder(2, arguments.limits())?;
+                    let w = &mut encoder;
+                    {
+                        let value = &result.0;
+                        match value.as_ref() {
+                            None => {
+                                w.begin("[]uint8", __rpc::ValueKind::Nil)?;
+                                w.end();
+                            }
+                            Some(item) => {
+                                w.begin("[]uint8", __rpc::ValueKind::Bytes)?;
+                                w.bytes(item)?;
+                                w.end();
                             }
                         }
-                    };
-                    let result = self.handler.read(context.clone(), arg0).await?;
-                    Ok(vec![
-                        __rpc::Value::new(
-                            "[]uint8",
-                            match &result.0 {
-                                None => __rpc::Data::Nil,
-                                Some(v) => __rpc::Data::Bytes(v.clone()),
-                            },
-                        ),
-                        (result.1).encode()?,
-                    ])
+                    }
+                    {
+                        let value = &result.1;
+                        value.write(w)?;
+                    }
+                    encoder.finish()
                 }
                 "Write" => {
-                    if arguments.len() != 1 {
-                        return Err(__rpc::Status::new(
-                            "invalid_argument",
-                            "invalid argument count",
-                        ));
-                    }
-                    let arg0 = {
-                        let v = &arguments[0];
-                        v.expect_type("[]uint8")?;
-                        match &v.data {
-                            __rpc::Data::Nil => None,
-                            __rpc::Data::Bytes(items) => Some(items.clone()),
-                            _ => {
-                                return Err(__rpc::Status::new(
-                                    "protocol",
-                                    "invalid typed MRPC value",
-                                ));
-                            }
+                    let mut decoder = arguments.decoder(1)?;
+                    let d = &mut decoder;
+                    let arg0 = match d.kind("[]uint8")? {
+                        __rpc::ValueKind::Nil => None,
+                        __rpc::ValueKind::Bytes => Some(d.bytes()?),
+                        _ => {
+                            return Err(__rpc::Status::new("protocol", "invalid MRPC typed value"));
                         }
                     };
+                    d.done()?;
                     let result = self.handler.write(context.clone(), arg0).await?;
-                    Ok(vec![
-                        __rpc::Value::new("int64", __rpc::Data::Int(result.0)),
-                        (result.1).encode()?,
-                    ])
+                    let mut encoder = arguments.schema().encoder(2, arguments.limits())?;
+                    let w = &mut encoder;
+                    {
+                        let value = &result.0;
+                        w.begin("int64", __rpc::ValueKind::Int)?;
+                        w.int(*value)?;
+                        w.end();
+                    }
+                    {
+                        let value = &result.1;
+                        value.write(w)?;
+                    }
+                    encoder.finish()
                 }
                 "ReadAt" => {
-                    if arguments.len() != 2 {
-                        return Err(__rpc::Status::new(
-                            "invalid_argument",
-                            "invalid argument count",
-                        ));
-                    }
+                    let mut decoder = arguments.decoder(2)?;
+                    let d = &mut decoder;
                     let arg0 = {
-                        let v = &arguments[0];
-                        v.expect_type("int64")?;
-                        match &v.data {
-                            __rpc::Data::Int(item) => *item,
-                            _ => {
-                                return Err(__rpc::Status::new(
-                                    "protocol",
-                                    "invalid typed MRPC value",
-                                ));
-                            }
-                        }
+                        d.header("int64", __rpc::ValueKind::Int)?;
+                        d.int()?
                     };
                     let arg1 = {
-                        let v = &arguments[1];
-                        v.expect_type("int64")?;
-                        match &v.data {
-                            __rpc::Data::Int(item) => *item,
-                            _ => {
-                                return Err(__rpc::Status::new(
-                                    "protocol",
-                                    "invalid typed MRPC value",
-                                ));
+                        d.header("int64", __rpc::ValueKind::Int)?;
+                        d.int()?
+                    };
+                    d.done()?;
+                    let result = self.handler.read_at(context.clone(), arg0, arg1).await?;
+                    let mut encoder = arguments.schema().encoder(2, arguments.limits())?;
+                    let w = &mut encoder;
+                    {
+                        let value = &result.0;
+                        match value.as_ref() {
+                            None => {
+                                w.begin("[]uint8", __rpc::ValueKind::Nil)?;
+                                w.end();
+                            }
+                            Some(item) => {
+                                w.begin("[]uint8", __rpc::ValueKind::Bytes)?;
+                                w.bytes(item)?;
+                                w.end();
                             }
                         }
-                    };
-                    let result = self.handler.read_at(context.clone(), arg0, arg1).await?;
-                    Ok(vec![
-                        __rpc::Value::new(
-                            "[]uint8",
-                            match &result.0 {
-                                None => __rpc::Data::Nil,
-                                Some(v) => __rpc::Data::Bytes(v.clone()),
-                            },
-                        ),
-                        (result.1).encode()?,
-                    ])
+                    }
+                    {
+                        let value = &result.1;
+                        value.write(w)?;
+                    }
+                    encoder.finish()
                 }
                 "WriteAt" => {
-                    if arguments.len() != 2 {
-                        return Err(__rpc::Status::new(
-                            "invalid_argument",
-                            "invalid argument count",
-                        ));
-                    }
-                    let arg0 = {
-                        let v = &arguments[0];
-                        v.expect_type("[]uint8")?;
-                        match &v.data {
-                            __rpc::Data::Nil => None,
-                            __rpc::Data::Bytes(items) => Some(items.clone()),
-                            _ => {
-                                return Err(__rpc::Status::new(
-                                    "protocol",
-                                    "invalid typed MRPC value",
-                                ));
-                            }
+                    let mut decoder = arguments.decoder(2)?;
+                    let d = &mut decoder;
+                    let arg0 = match d.kind("[]uint8")? {
+                        __rpc::ValueKind::Nil => None,
+                        __rpc::ValueKind::Bytes => Some(d.bytes()?),
+                        _ => {
+                            return Err(__rpc::Status::new("protocol", "invalid MRPC typed value"));
                         }
                     };
                     let arg1 = {
-                        let v = &arguments[1];
-                        v.expect_type("int64")?;
-                        match &v.data {
-                            __rpc::Data::Int(item) => *item,
-                            _ => {
-                                return Err(__rpc::Status::new(
-                                    "protocol",
-                                    "invalid typed MRPC value",
-                                ));
-                            }
-                        }
+                        d.header("int64", __rpc::ValueKind::Int)?;
+                        d.int()?
                     };
+                    d.done()?;
                     let result = self.handler.write_at(context.clone(), arg0, arg1).await?;
-                    Ok(vec![
-                        __rpc::Value::new("int64", __rpc::Data::Int(result.0)),
-                        (result.1).encode()?,
-                    ])
+                    let mut encoder = arguments.schema().encoder(2, arguments.limits())?;
+                    let w = &mut encoder;
+                    {
+                        let value = &result.0;
+                        w.begin("int64", __rpc::ValueKind::Int)?;
+                        w.int(*value)?;
+                        w.end();
+                    }
+                    {
+                        let value = &result.1;
+                        value.write(w)?;
+                    }
+                    encoder.finish()
                 }
                 "Seek" => {
-                    if arguments.len() != 2 {
-                        return Err(__rpc::Status::new(
-                            "invalid_argument",
-                            "invalid argument count",
-                        ));
-                    }
+                    let mut decoder = arguments.decoder(2)?;
+                    let d = &mut decoder;
                     let arg0 = {
-                        let v = &arguments[0];
-                        v.expect_type("int64")?;
-                        match &v.data {
-                            __rpc::Data::Int(item) => *item,
-                            _ => {
-                                return Err(__rpc::Status::new(
-                                    "protocol",
-                                    "invalid typed MRPC value",
-                                ));
-                            }
-                        }
+                        d.header("int64", __rpc::ValueKind::Int)?;
+                        d.int()?
                     };
                     let arg1 = {
-                        let v = &arguments[1];
-                        v.expect_type("int64")?;
-                        match &v.data {
-                            __rpc::Data::Int(item) => *item,
-                            _ => {
-                                return Err(__rpc::Status::new(
-                                    "protocol",
-                                    "invalid typed MRPC value",
-                                ));
-                            }
-                        }
+                        d.header("int64", __rpc::ValueKind::Int)?;
+                        d.int()?
                     };
+                    d.done()?;
                     let result = self.handler.seek(context.clone(), arg0, arg1).await?;
-                    Ok(vec![
-                        __rpc::Value::new("int64", __rpc::Data::Int(result.0)),
-                        (result.1).encode()?,
-                    ])
+                    let mut encoder = arguments.schema().encoder(2, arguments.limits())?;
+                    let w = &mut encoder;
+                    {
+                        let value = &result.0;
+                        w.begin("int64", __rpc::ValueKind::Int)?;
+                        w.int(*value)?;
+                        w.end();
+                    }
+                    {
+                        let value = &result.1;
+                        value.write(w)?;
+                    }
+                    encoder.finish()
                 }
                 "Stat" => {
-                    if !arguments.is_empty() {
-                        return Err(__rpc::Status::new(
-                            "invalid_argument",
-                            "invalid argument count",
-                        ));
-                    }
+                    let mut decoder = arguments.decoder(0)?;
+                    let d = &mut decoder;
+                    d.done()?;
                     let result = self.handler.stat(context.clone()).await?;
-                    Ok(vec![(result.0).encode()?, (result.1).encode()?])
+                    let mut encoder = arguments.schema().encoder(2, arguments.limits())?;
+                    let w = &mut encoder;
+                    {
+                        let value = &result.0;
+                        value.write(w)?;
+                    }
+                    {
+                        let value = &result.1;
+                        value.write(w)?;
+                    }
+                    encoder.finish()
                 }
                 "ReadDir" => {
-                    if arguments.len() != 1 {
-                        return Err(__rpc::Status::new(
-                            "invalid_argument",
-                            "invalid argument count",
-                        ));
-                    }
+                    let mut decoder = arguments.decoder(1)?;
+                    let d = &mut decoder;
                     let arg0 = {
-                        let v = &arguments[0];
-                        v.expect_type("int64")?;
-                        match &v.data {
-                            __rpc::Data::Int(item) => *item,
-                            _ => {
-                                return Err(__rpc::Status::new(
-                                    "protocol",
-                                    "invalid typed MRPC value",
-                                ));
+                        d.header("int64", __rpc::ValueKind::Int)?;
+                        d.int()?
+                    };
+                    d.done()?;
+                    let result = self.handler.read_dir(context.clone(), arg0).await?;
+                    let mut encoder = arguments.schema().encoder(2, arguments.limits())?;
+                    let w = &mut encoder;
+                    {
+                        let value = &result.0;
+                        match value.as_ref() {
+                            None => {
+                                w.begin("[]std.os.v1.fileMetadata", __rpc::ValueKind::Nil)?;
+                                w.end();
+                            }
+                            Some(item) => {
+                                w.begin("[]std.os.v1.fileMetadata", __rpc::ValueKind::Slice)?;
+                                w.size(item.len(), 1)?;
+                                for child in item {
+                                    {
+                                        let value = child;
+                                        value.write(w)?;
+                                    }
+                                }
+                                w.end();
                             }
                         }
-                    };
-                    let result = self.handler.read_dir(context.clone(), arg0).await?;
-                    Ok(vec![
-                        __rpc::Value::new(
-                            "[]std.os.v1.fileMetadata",
-                            match &result.0 {
-                                None => __rpc::Data::Nil,
-                                Some(items) => {
-                                    let mut values = Vec::with_capacity(items.len());
-                                    for v in items {
-                                        values.push((v).encode()?);
-                                    }
-                                    __rpc::Data::Slice(values)
-                                }
-                            },
-                        ),
-                        (result.1).encode()?,
-                    ])
+                    }
+                    {
+                        let value = &result.1;
+                        value.write(w)?;
+                    }
+                    encoder.finish()
                 }
                 _ => Err(__rpc::Status::new(
                     "unimplemented",
@@ -551,45 +604,50 @@ impl OsFileHandleClient {
         arg0: i64,
     ) -> __rpc::Result<(Option<Vec<u8>>, OsOperationFault)> {
         let routes = self.handle.routes();
-        let arguments = vec![__rpc::Value::new("int64", __rpc::Data::Int(arg0))];
+        let limits = __rpc::Limits::default();
+        let mut encoder = routes.schema().encoder(1, &limits)?;
+        let w = &mut encoder;
+        {
+            let value = &arg0;
+            w.begin("int64", __rpc::ValueKind::Int)?;
+            w.int(*value)?;
+            w.end();
+        }
         let result = routes
-            .invoke(
+            .invoke_encoded(
                 context,
-                __rpc::Call {
-                    method: __rpc::Method {
-                        id: "std.os.v1::fileHandle.Read".into(),
-                        service: "std.os.v1::fileHandle".into(),
-                        name: "Read".into(),
-                        contract_hash:
-                            "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
-                                .into(),
-                        resource_type_hash:
-                            "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"
-                                .into(),
-                    },
-                    receiver: Some(self.handle.reference(routes)?),
-                    arguments,
+                __rpc::Method {
+                    id: "std.os.v1::fileHandle.Read".into(),
+                    service: "std.os.v1::fileHandle".into(),
+                    name: "Read".into(),
+                    contract_hash:
+                        "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd".into(),
+                    resource_type_hash:
+                        "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703".into(),
+                    final_result: true,
                 },
+                Some(self.handle.reference(routes)?),
+                encoder.finish()?,
             )
             .await?;
-        if result.values.len() != 2 {
-            return Err(__rpc::Status::new("protocol", "invalid result count"));
-        }
-        let out0 = {
-            let v = &result.values[0];
-            v.expect_type("[]uint8")?;
-            match &v.data {
-                __rpc::Data::Nil => None,
-                __rpc::Data::Bytes(items) => Some(items.clone()),
-                _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
-            }
+        let values = if let Some(values) = &result.encoded {
+            values.clone()
+        } else {
+            routes.schema().encode_values(&result.values, &limits)?
         };
-        let out1 = {
-            let v = &result.values[1];
-            v.expect_type("std.os.v1.operationFault")?;
-            OsOperationFault::decode(v)?
+        let mut decoder = values.decoder(2)?;
+        let d = &mut decoder;
+        let out0 = match d.kind("[]uint8")? {
+            __rpc::ValueKind::Nil => None,
+            __rpc::ValueKind::Bytes => Some(d.bytes()?),
+            _ => return Err(__rpc::Status::new("protocol", "invalid MRPC typed value")),
         };
-        result.accept().await?.consume();
+        let out1 = OsOperationFault::read(d)?;
+        d.done()?;
+        result
+            .accept()
+            .await?
+            .consume_encoded(routes.schema(), &limits)?;
         Ok((out0, out1))
     }
     pub async fn write(
@@ -598,50 +656,57 @@ impl OsFileHandleClient {
         arg0: Option<Vec<u8>>,
     ) -> __rpc::Result<(i64, OsOperationFault)> {
         let routes = self.handle.routes();
-        let arguments = vec![__rpc::Value::new(
-            "[]uint8",
-            match &arg0 {
-                None => __rpc::Data::Nil,
-                Some(v) => __rpc::Data::Bytes(v.clone()),
-            },
-        )];
+        let limits = __rpc::Limits::default();
+        let mut encoder = routes.schema().encoder(1, &limits)?;
+        let w = &mut encoder;
+        {
+            let value = &arg0;
+            match value.as_ref() {
+                None => {
+                    w.begin("[]uint8", __rpc::ValueKind::Nil)?;
+                    w.end();
+                }
+                Some(item) => {
+                    w.begin("[]uint8", __rpc::ValueKind::Bytes)?;
+                    w.bytes(item)?;
+                    w.end();
+                }
+            }
+        }
         let result = routes
-            .invoke(
+            .invoke_encoded(
                 context,
-                __rpc::Call {
-                    method: __rpc::Method {
-                        id: "std.os.v1::fileHandle.Write".into(),
-                        service: "std.os.v1::fileHandle".into(),
-                        name: "Write".into(),
-                        contract_hash:
-                            "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
-                                .into(),
-                        resource_type_hash:
-                            "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"
-                                .into(),
-                    },
-                    receiver: Some(self.handle.reference(routes)?),
-                    arguments,
+                __rpc::Method {
+                    id: "std.os.v1::fileHandle.Write".into(),
+                    service: "std.os.v1::fileHandle".into(),
+                    name: "Write".into(),
+                    contract_hash:
+                        "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd".into(),
+                    resource_type_hash:
+                        "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703".into(),
+                    final_result: true,
                 },
+                Some(self.handle.reference(routes)?),
+                encoder.finish()?,
             )
             .await?;
-        if result.values.len() != 2 {
-            return Err(__rpc::Status::new("protocol", "invalid result count"));
-        }
+        let values = if let Some(values) = &result.encoded {
+            values.clone()
+        } else {
+            routes.schema().encode_values(&result.values, &limits)?
+        };
+        let mut decoder = values.decoder(2)?;
+        let d = &mut decoder;
         let out0 = {
-            let v = &result.values[0];
-            v.expect_type("int64")?;
-            match &v.data {
-                __rpc::Data::Int(item) => *item,
-                _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
-            }
+            d.header("int64", __rpc::ValueKind::Int)?;
+            d.int()?
         };
-        let out1 = {
-            let v = &result.values[1];
-            v.expect_type("std.os.v1.operationFault")?;
-            OsOperationFault::decode(v)?
-        };
-        result.accept().await?.consume();
+        let out1 = OsOperationFault::read(d)?;
+        d.done()?;
+        result
+            .accept()
+            .await?
+            .consume_encoded(routes.schema(), &limits)?;
         Ok((out0, out1))
     }
     pub async fn read_at(
@@ -651,48 +716,56 @@ impl OsFileHandleClient {
         arg1: i64,
     ) -> __rpc::Result<(Option<Vec<u8>>, OsOperationFault)> {
         let routes = self.handle.routes();
-        let arguments = vec![
-            __rpc::Value::new("int64", __rpc::Data::Int(arg0)),
-            __rpc::Value::new("int64", __rpc::Data::Int(arg1)),
-        ];
+        let limits = __rpc::Limits::default();
+        let mut encoder = routes.schema().encoder(2, &limits)?;
+        let w = &mut encoder;
+        {
+            let value = &arg0;
+            w.begin("int64", __rpc::ValueKind::Int)?;
+            w.int(*value)?;
+            w.end();
+        }
+        {
+            let value = &arg1;
+            w.begin("int64", __rpc::ValueKind::Int)?;
+            w.int(*value)?;
+            w.end();
+        }
         let result = routes
-            .invoke(
+            .invoke_encoded(
                 context,
-                __rpc::Call {
-                    method: __rpc::Method {
-                        id: "std.os.v1::fileHandle.ReadAt".into(),
-                        service: "std.os.v1::fileHandle".into(),
-                        name: "ReadAt".into(),
-                        contract_hash:
-                            "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
-                                .into(),
-                        resource_type_hash:
-                            "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"
-                                .into(),
-                    },
-                    receiver: Some(self.handle.reference(routes)?),
-                    arguments,
+                __rpc::Method {
+                    id: "std.os.v1::fileHandle.ReadAt".into(),
+                    service: "std.os.v1::fileHandle".into(),
+                    name: "ReadAt".into(),
+                    contract_hash:
+                        "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd".into(),
+                    resource_type_hash:
+                        "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703".into(),
+                    final_result: true,
                 },
+                Some(self.handle.reference(routes)?),
+                encoder.finish()?,
             )
             .await?;
-        if result.values.len() != 2 {
-            return Err(__rpc::Status::new("protocol", "invalid result count"));
-        }
-        let out0 = {
-            let v = &result.values[0];
-            v.expect_type("[]uint8")?;
-            match &v.data {
-                __rpc::Data::Nil => None,
-                __rpc::Data::Bytes(items) => Some(items.clone()),
-                _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
-            }
+        let values = if let Some(values) = &result.encoded {
+            values.clone()
+        } else {
+            routes.schema().encode_values(&result.values, &limits)?
         };
-        let out1 = {
-            let v = &result.values[1];
-            v.expect_type("std.os.v1.operationFault")?;
-            OsOperationFault::decode(v)?
+        let mut decoder = values.decoder(2)?;
+        let d = &mut decoder;
+        let out0 = match d.kind("[]uint8")? {
+            __rpc::ValueKind::Nil => None,
+            __rpc::ValueKind::Bytes => Some(d.bytes()?),
+            _ => return Err(__rpc::Status::new("protocol", "invalid MRPC typed value")),
         };
-        result.accept().await?.consume();
+        let out1 = OsOperationFault::read(d)?;
+        d.done()?;
+        result
+            .accept()
+            .await?
+            .consume_encoded(routes.schema(), &limits)?;
         Ok((out0, out1))
     }
     pub async fn write_at(
@@ -702,53 +775,63 @@ impl OsFileHandleClient {
         arg1: i64,
     ) -> __rpc::Result<(i64, OsOperationFault)> {
         let routes = self.handle.routes();
-        let arguments = vec![
-            __rpc::Value::new(
-                "[]uint8",
-                match &arg0 {
-                    None => __rpc::Data::Nil,
-                    Some(v) => __rpc::Data::Bytes(v.clone()),
-                },
-            ),
-            __rpc::Value::new("int64", __rpc::Data::Int(arg1)),
-        ];
+        let limits = __rpc::Limits::default();
+        let mut encoder = routes.schema().encoder(2, &limits)?;
+        let w = &mut encoder;
+        {
+            let value = &arg0;
+            match value.as_ref() {
+                None => {
+                    w.begin("[]uint8", __rpc::ValueKind::Nil)?;
+                    w.end();
+                }
+                Some(item) => {
+                    w.begin("[]uint8", __rpc::ValueKind::Bytes)?;
+                    w.bytes(item)?;
+                    w.end();
+                }
+            }
+        }
+        {
+            let value = &arg1;
+            w.begin("int64", __rpc::ValueKind::Int)?;
+            w.int(*value)?;
+            w.end();
+        }
         let result = routes
-            .invoke(
+            .invoke_encoded(
                 context,
-                __rpc::Call {
-                    method: __rpc::Method {
-                        id: "std.os.v1::fileHandle.WriteAt".into(),
-                        service: "std.os.v1::fileHandle".into(),
-                        name: "WriteAt".into(),
-                        contract_hash:
-                            "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
-                                .into(),
-                        resource_type_hash:
-                            "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"
-                                .into(),
-                    },
-                    receiver: Some(self.handle.reference(routes)?),
-                    arguments,
+                __rpc::Method {
+                    id: "std.os.v1::fileHandle.WriteAt".into(),
+                    service: "std.os.v1::fileHandle".into(),
+                    name: "WriteAt".into(),
+                    contract_hash:
+                        "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd".into(),
+                    resource_type_hash:
+                        "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703".into(),
+                    final_result: true,
                 },
+                Some(self.handle.reference(routes)?),
+                encoder.finish()?,
             )
             .await?;
-        if result.values.len() != 2 {
-            return Err(__rpc::Status::new("protocol", "invalid result count"));
-        }
+        let values = if let Some(values) = &result.encoded {
+            values.clone()
+        } else {
+            routes.schema().encode_values(&result.values, &limits)?
+        };
+        let mut decoder = values.decoder(2)?;
+        let d = &mut decoder;
         let out0 = {
-            let v = &result.values[0];
-            v.expect_type("int64")?;
-            match &v.data {
-                __rpc::Data::Int(item) => *item,
-                _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
-            }
+            d.header("int64", __rpc::ValueKind::Int)?;
+            d.int()?
         };
-        let out1 = {
-            let v = &result.values[1];
-            v.expect_type("std.os.v1.operationFault")?;
-            OsOperationFault::decode(v)?
-        };
-        result.accept().await?.consume();
+        let out1 = OsOperationFault::read(d)?;
+        d.done()?;
+        result
+            .accept()
+            .await?
+            .consume_encoded(routes.schema(), &limits)?;
         Ok((out0, out1))
     }
     pub async fn seek(
@@ -758,47 +841,55 @@ impl OsFileHandleClient {
         arg1: i64,
     ) -> __rpc::Result<(i64, OsOperationFault)> {
         let routes = self.handle.routes();
-        let arguments = vec![
-            __rpc::Value::new("int64", __rpc::Data::Int(arg0)),
-            __rpc::Value::new("int64", __rpc::Data::Int(arg1)),
-        ];
+        let limits = __rpc::Limits::default();
+        let mut encoder = routes.schema().encoder(2, &limits)?;
+        let w = &mut encoder;
+        {
+            let value = &arg0;
+            w.begin("int64", __rpc::ValueKind::Int)?;
+            w.int(*value)?;
+            w.end();
+        }
+        {
+            let value = &arg1;
+            w.begin("int64", __rpc::ValueKind::Int)?;
+            w.int(*value)?;
+            w.end();
+        }
         let result = routes
-            .invoke(
+            .invoke_encoded(
                 context,
-                __rpc::Call {
-                    method: __rpc::Method {
-                        id: "std.os.v1::fileHandle.Seek".into(),
-                        service: "std.os.v1::fileHandle".into(),
-                        name: "Seek".into(),
-                        contract_hash:
-                            "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
-                                .into(),
-                        resource_type_hash:
-                            "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"
-                                .into(),
-                    },
-                    receiver: Some(self.handle.reference(routes)?),
-                    arguments,
+                __rpc::Method {
+                    id: "std.os.v1::fileHandle.Seek".into(),
+                    service: "std.os.v1::fileHandle".into(),
+                    name: "Seek".into(),
+                    contract_hash:
+                        "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd".into(),
+                    resource_type_hash:
+                        "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703".into(),
+                    final_result: true,
                 },
+                Some(self.handle.reference(routes)?),
+                encoder.finish()?,
             )
             .await?;
-        if result.values.len() != 2 {
-            return Err(__rpc::Status::new("protocol", "invalid result count"));
-        }
+        let values = if let Some(values) = &result.encoded {
+            values.clone()
+        } else {
+            routes.schema().encode_values(&result.values, &limits)?
+        };
+        let mut decoder = values.decoder(2)?;
+        let d = &mut decoder;
         let out0 = {
-            let v = &result.values[0];
-            v.expect_type("int64")?;
-            match &v.data {
-                __rpc::Data::Int(item) => *item,
-                _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
-            }
+            d.header("int64", __rpc::ValueKind::Int)?;
+            d.int()?
         };
-        let out1 = {
-            let v = &result.values[1];
-            v.expect_type("std.os.v1.operationFault")?;
-            OsOperationFault::decode(v)?
-        };
-        result.accept().await?.consume();
+        let out1 = OsOperationFault::read(d)?;
+        d.done()?;
+        result
+            .accept()
+            .await?
+            .consume_encoded(routes.schema(), &limits)?;
         Ok((out0, out1))
     }
     pub async fn stat(
@@ -806,41 +897,39 @@ impl OsFileHandleClient {
         context: __rpc::CallContext,
     ) -> __rpc::Result<(OsFileMetadata, OsOperationFault)> {
         let routes = self.handle.routes();
-        let arguments = vec![];
+        let limits = __rpc::Limits::default();
+        let encoder = routes.schema().encoder(0, &limits)?;
         let result = routes
-            .invoke(
+            .invoke_encoded(
                 context,
-                __rpc::Call {
-                    method: __rpc::Method {
-                        id: "std.os.v1::fileHandle.Stat".into(),
-                        service: "std.os.v1::fileHandle".into(),
-                        name: "Stat".into(),
-                        contract_hash:
-                            "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
-                                .into(),
-                        resource_type_hash:
-                            "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"
-                                .into(),
-                    },
-                    receiver: Some(self.handle.reference(routes)?),
-                    arguments,
+                __rpc::Method {
+                    id: "std.os.v1::fileHandle.Stat".into(),
+                    service: "std.os.v1::fileHandle".into(),
+                    name: "Stat".into(),
+                    contract_hash:
+                        "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd".into(),
+                    resource_type_hash:
+                        "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703".into(),
+                    final_result: true,
                 },
+                Some(self.handle.reference(routes)?),
+                encoder.finish()?,
             )
             .await?;
-        if result.values.len() != 2 {
-            return Err(__rpc::Status::new("protocol", "invalid result count"));
-        }
-        let out0 = {
-            let v = &result.values[0];
-            v.expect_type("std.os.v1.fileMetadata")?;
-            OsFileMetadata::decode(v)?
+        let values = if let Some(values) = &result.encoded {
+            values.clone()
+        } else {
+            routes.schema().encode_values(&result.values, &limits)?
         };
-        let out1 = {
-            let v = &result.values[1];
-            v.expect_type("std.os.v1.operationFault")?;
-            OsOperationFault::decode(v)?
-        };
-        result.accept().await?.consume();
+        let mut decoder = values.decoder(2)?;
+        let d = &mut decoder;
+        let out0 = OsFileMetadata::read(d)?;
+        let out1 = OsOperationFault::read(d)?;
+        d.done()?;
+        result
+            .accept()
+            .await?
+            .consume_encoded(routes.schema(), &limits)?;
         Ok((out0, out1))
     }
     pub async fn read_dir(
@@ -849,55 +938,57 @@ impl OsFileHandleClient {
         arg0: i64,
     ) -> __rpc::Result<(Option<Vec<OsFileMetadata>>, OsOperationFault)> {
         let routes = self.handle.routes();
-        let arguments = vec![__rpc::Value::new("int64", __rpc::Data::Int(arg0))];
+        let limits = __rpc::Limits::default();
+        let mut encoder = routes.schema().encoder(1, &limits)?;
+        let w = &mut encoder;
+        {
+            let value = &arg0;
+            w.begin("int64", __rpc::ValueKind::Int)?;
+            w.int(*value)?;
+            w.end();
+        }
         let result = routes
-            .invoke(
+            .invoke_encoded(
                 context,
-                __rpc::Call {
-                    method: __rpc::Method {
-                        id: "std.os.v1::fileHandle.ReadDir".into(),
-                        service: "std.os.v1::fileHandle".into(),
-                        name: "ReadDir".into(),
-                        contract_hash:
-                            "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
-                                .into(),
-                        resource_type_hash:
-                            "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"
-                                .into(),
-                    },
-                    receiver: Some(self.handle.reference(routes)?),
-                    arguments,
+                __rpc::Method {
+                    id: "std.os.v1::fileHandle.ReadDir".into(),
+                    service: "std.os.v1::fileHandle".into(),
+                    name: "ReadDir".into(),
+                    contract_hash:
+                        "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd".into(),
+                    resource_type_hash:
+                        "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703".into(),
+                    final_result: true,
                 },
+                Some(self.handle.reference(routes)?),
+                encoder.finish()?,
             )
             .await?;
-        if result.values.len() != 2 {
-            return Err(__rpc::Status::new("protocol", "invalid result count"));
-        }
-        let out0 = {
-            let v = &result.values[0];
-            v.expect_type("[]std.os.v1.fileMetadata")?;
-            match &v.data {
-                __rpc::Data::Nil => None,
-                __rpc::Data::Slice(items) => {
-                    let mut values = Vec::with_capacity(items.len());
-                    for item in items {
-                        values.push({
-                            let v = item;
-                            v.expect_type("std.os.v1.fileMetadata")?;
-                            OsFileMetadata::decode(v)?
-                        });
-                    }
-                    Some(values)
+        let values = if let Some(values) = &result.encoded {
+            values.clone()
+        } else {
+            routes.schema().encode_values(&result.values, &limits)?
+        };
+        let mut decoder = values.decoder(2)?;
+        let d = &mut decoder;
+        let out0 = match d.kind("[]std.os.v1.fileMetadata")? {
+            __rpc::ValueKind::Nil => None,
+            __rpc::ValueKind::Slice => Some({
+                let count = d.count()?;
+                let mut values = Vec::with_capacity(count);
+                for _ in 0..count {
+                    values.push(OsFileMetadata::read(d)?);
                 }
-                _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
-            }
+                values
+            }),
+            _ => return Err(__rpc::Status::new("protocol", "invalid MRPC typed value")),
         };
-        let out1 = {
-            let v = &result.values[1];
-            v.expect_type("std.os.v1.operationFault")?;
-            OsOperationFault::decode(v)?
-        };
-        result.accept().await?.consume();
+        let out1 = OsOperationFault::read(d)?;
+        d.done()?;
+        result
+            .accept()
+            .await?
+            .consume_encoded(routes.schema(), &limits)?;
         Ok((out0, out1))
     }
 }
@@ -973,76 +1064,22 @@ pub fn os_filesystem_provider(
     let mut bindings = Vec::new();
     {
         let handler = handler.clone();
-        bindings.push(__rpc::MethodBinding {
-            method: __rpc::Method {
-                id: "std.os.v1::filesystem.Open".into(),
-                service: "std.os.v1::filesystem".into(),
-                name: "Open".into(),
-                contract_hash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
-                    .into(),
-                resource_type_hash: "".into(),
-            },
-            invoke: Some(std::sync::Arc::new(move |context, arguments| {
-                let handler = handler.clone();
-                Box::pin(async move {
-                    if arguments.len() != 3 {
-                        return Err(__rpc::Status::new(
-                            "invalid_argument",
-                            "invalid argument count",
-                        ));
-                    }
-                    let arg0 = {
-                        let v = &arguments[0];
-                        v.expect_type("string")?;
-                        match &v.data {
-                            __rpc::Data::String(item) => item.clone(),
-                            _ => {
-                                return Err(__rpc::Status::new(
-                                    "protocol",
-                                    "invalid typed MRPC value",
-                                ));
-                            }
-                        }
-                    };
-                    let arg1 = {
-                        let v = &arguments[1];
-                        v.expect_type("int64")?;
-                        match &v.data {
-                            __rpc::Data::Int(item) => *item,
-                            _ => {
-                                return Err(__rpc::Status::new(
-                                    "protocol",
-                                    "invalid typed MRPC value",
-                                ));
-                            }
-                        }
-                    };
-                    let arg2 = {
-                        let v = &arguments[2];
-                        v.expect_type("uint32")?;
-                        match &v.data {
-                            __rpc::Data::Uint(item) => u32::try_from(*item)
-                                .map_err(|_| __rpc::Status::new("protocol", "integer overflow"))?,
-                            _ => {
-                                return Err(__rpc::Status::new(
-                                    "protocol",
-                                    "invalid typed MRPC value",
-                                ));
-                            }
-                        }
-                    };
-                    let result = handler.open(context.clone(), arg0, arg1, arg2).await?;
-                    Ok(vec![
-                        OsFileHandleResource::export(&context, result.0)?,
-                        (result.1).encode()?,
-                    ])
-                })
-            })),
-        });
+        bindings.push(__rpc::EncodedMethodBinding { method: __rpc::Method { id: "std.os.v1::filesystem.Open".into(), service: "std.os.v1::filesystem".into(), name: "Open".into(), contract_hash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd".into(), resource_type_hash: "".into(), final_result: false }, invoke: Some(std::sync::Arc::new(move |context, arguments| { let handler = handler.clone(); Box::pin(async move {
+let mut decoder=arguments.decoder(3)?;let d=&mut decoder;
+let arg0={d.header("string",__rpc::ValueKind::String)?;d.string()?};
+let arg1={d.header("int64",__rpc::ValueKind::Int)?;d.int()?};
+let arg2={d.header("uint32",__rpc::ValueKind::Uint)?;u32::try_from(d.uint()?).map_err(|_|__rpc::Status::new("protocol","integer overflow"))?};
+d.done()?;
+let result=handler.open(context.clone(),arg0,arg1,arg2).await?;
+let mut encoder=arguments.schema().encoder(2,arguments.limits())?;let w=&mut encoder;
+let reference=OsFileHandleResource::export(&context,result.0)?;{let value=&reference;value.expect_type("6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703")?;match &value.data {__rpc::Data::Nil=>{w.begin("6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703",__rpc::ValueKind::Nil)?;},__rpc::Data::Resource(reference)=>{w.begin("6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703",__rpc::ValueKind::Resource)?;w.resource(reference)?;},_=>return Err(__rpc::Status::new("protocol","invalid resource"))};w.end();}
+{let value=&result.1;value.write(w)?;}
+encoder.finish()
+}) })) });
     }
     {
         let handler = handler.clone();
-        bindings.push(__rpc::MethodBinding {
+        bindings.push(__rpc::EncodedMethodBinding {
             method: __rpc::Method {
                 id: "std.os.v1::filesystem.Stat".into(),
                 service: "std.os.v1::filesystem".into(),
@@ -1050,51 +1087,41 @@ pub fn os_filesystem_provider(
                 contract_hash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
                     .into(),
                 resource_type_hash: "".into(),
+                final_result: true,
             },
             invoke: Some(std::sync::Arc::new(move |context, arguments| {
                 let handler = handler.clone();
                 Box::pin(async move {
-                    if arguments.len() != 2 {
-                        return Err(__rpc::Status::new(
-                            "invalid_argument",
-                            "invalid argument count",
-                        ));
-                    }
+                    let mut decoder = arguments.decoder(2)?;
+                    let d = &mut decoder;
                     let arg0 = {
-                        let v = &arguments[0];
-                        v.expect_type("string")?;
-                        match &v.data {
-                            __rpc::Data::String(item) => item.clone(),
-                            _ => {
-                                return Err(__rpc::Status::new(
-                                    "protocol",
-                                    "invalid typed MRPC value",
-                                ));
-                            }
-                        }
+                        d.header("string", __rpc::ValueKind::String)?;
+                        d.string()?
                     };
                     let arg1 = {
-                        let v = &arguments[1];
-                        v.expect_type("bool")?;
-                        match &v.data {
-                            __rpc::Data::Bool(item) => *item,
-                            _ => {
-                                return Err(__rpc::Status::new(
-                                    "protocol",
-                                    "invalid typed MRPC value",
-                                ));
-                            }
-                        }
+                        d.header("bool", __rpc::ValueKind::Bool)?;
+                        d.bool()?
                     };
+                    d.done()?;
                     let result = handler.stat(context.clone(), arg0, arg1).await?;
-                    Ok(vec![(result.0).encode()?, (result.1).encode()?])
+                    let mut encoder = arguments.schema().encoder(2, arguments.limits())?;
+                    let w = &mut encoder;
+                    {
+                        let value = &result.0;
+                        value.write(w)?;
+                    }
+                    {
+                        let value = &result.1;
+                        value.write(w)?;
+                    }
+                    encoder.finish()
                 })
             })),
         });
     }
     {
         let handler = handler.clone();
-        bindings.push(__rpc::MethodBinding {
+        bindings.push(__rpc::EncodedMethodBinding {
             method: __rpc::Method {
                 id: "std.os.v1::filesystem.ReadDir".into(),
                 service: "std.os.v1::filesystem".into(),
@@ -1102,53 +1129,53 @@ pub fn os_filesystem_provider(
                 contract_hash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
                     .into(),
                 resource_type_hash: "".into(),
+                final_result: true,
             },
             invoke: Some(std::sync::Arc::new(move |context, arguments| {
                 let handler = handler.clone();
                 Box::pin(async move {
-                    if arguments.len() != 1 {
-                        return Err(__rpc::Status::new(
-                            "invalid_argument",
-                            "invalid argument count",
-                        ));
-                    }
+                    let mut decoder = arguments.decoder(1)?;
+                    let d = &mut decoder;
                     let arg0 = {
-                        let v = &arguments[0];
-                        v.expect_type("string")?;
-                        match &v.data {
-                            __rpc::Data::String(item) => item.clone(),
-                            _ => {
-                                return Err(__rpc::Status::new(
-                                    "protocol",
-                                    "invalid typed MRPC value",
-                                ));
+                        d.header("string", __rpc::ValueKind::String)?;
+                        d.string()?
+                    };
+                    d.done()?;
+                    let result = handler.read_dir(context.clone(), arg0).await?;
+                    let mut encoder = arguments.schema().encoder(2, arguments.limits())?;
+                    let w = &mut encoder;
+                    {
+                        let value = &result.0;
+                        match value.as_ref() {
+                            None => {
+                                w.begin("[]std.os.v1.fileMetadata", __rpc::ValueKind::Nil)?;
+                                w.end();
+                            }
+                            Some(item) => {
+                                w.begin("[]std.os.v1.fileMetadata", __rpc::ValueKind::Slice)?;
+                                w.size(item.len(), 1)?;
+                                for child in item {
+                                    {
+                                        let value = child;
+                                        value.write(w)?;
+                                    }
+                                }
+                                w.end();
                             }
                         }
-                    };
-                    let result = handler.read_dir(context.clone(), arg0).await?;
-                    Ok(vec![
-                        __rpc::Value::new(
-                            "[]std.os.v1.fileMetadata",
-                            match &result.0 {
-                                None => __rpc::Data::Nil,
-                                Some(items) => {
-                                    let mut values = Vec::with_capacity(items.len());
-                                    for v in items {
-                                        values.push((v).encode()?);
-                                    }
-                                    __rpc::Data::Slice(values)
-                                }
-                            },
-                        ),
-                        (result.1).encode()?,
-                    ])
+                    }
+                    {
+                        let value = &result.1;
+                        value.write(w)?;
+                    }
+                    encoder.finish()
                 })
             })),
         });
     }
     {
         let handler = handler.clone();
-        bindings.push(__rpc::MethodBinding {
+        bindings.push(__rpc::EncodedMethodBinding {
             method: __rpc::Method {
                 id: "std.os.v1::filesystem.Mkdir".into(),
                 service: "std.os.v1::filesystem".into(),
@@ -1156,52 +1183,38 @@ pub fn os_filesystem_provider(
                 contract_hash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
                     .into(),
                 resource_type_hash: "".into(),
+                final_result: true,
             },
             invoke: Some(std::sync::Arc::new(move |context, arguments| {
                 let handler = handler.clone();
                 Box::pin(async move {
-                    if arguments.len() != 2 {
-                        return Err(__rpc::Status::new(
-                            "invalid_argument",
-                            "invalid argument count",
-                        ));
-                    }
+                    let mut decoder = arguments.decoder(2)?;
+                    let d = &mut decoder;
                     let arg0 = {
-                        let v = &arguments[0];
-                        v.expect_type("string")?;
-                        match &v.data {
-                            __rpc::Data::String(item) => item.clone(),
-                            _ => {
-                                return Err(__rpc::Status::new(
-                                    "protocol",
-                                    "invalid typed MRPC value",
-                                ));
-                            }
-                        }
+                        d.header("string", __rpc::ValueKind::String)?;
+                        d.string()?
                     };
                     let arg1 = {
-                        let v = &arguments[1];
-                        v.expect_type("uint32")?;
-                        match &v.data {
-                            __rpc::Data::Uint(item) => u32::try_from(*item)
-                                .map_err(|_| __rpc::Status::new("protocol", "integer overflow"))?,
-                            _ => {
-                                return Err(__rpc::Status::new(
-                                    "protocol",
-                                    "invalid typed MRPC value",
-                                ));
-                            }
-                        }
+                        d.header("uint32", __rpc::ValueKind::Uint)?;
+                        u32::try_from(d.uint()?)
+                            .map_err(|_| __rpc::Status::new("protocol", "integer overflow"))?
                     };
+                    d.done()?;
                     let result = handler.mkdir(context.clone(), arg0, arg1).await?;
-                    Ok(vec![(result.0).encode()?])
+                    let mut encoder = arguments.schema().encoder(1, arguments.limits())?;
+                    let w = &mut encoder;
+                    {
+                        let value = &result.0;
+                        value.write(w)?;
+                    }
+                    encoder.finish()
                 })
             })),
         });
     }
     {
         let handler = handler.clone();
-        bindings.push(__rpc::MethodBinding {
+        bindings.push(__rpc::EncodedMethodBinding {
             method: __rpc::Method {
                 id: "std.os.v1::filesystem.Remove".into(),
                 service: "std.os.v1::filesystem".into(),
@@ -1209,38 +1222,33 @@ pub fn os_filesystem_provider(
                 contract_hash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
                     .into(),
                 resource_type_hash: "".into(),
+                final_result: true,
             },
             invoke: Some(std::sync::Arc::new(move |context, arguments| {
                 let handler = handler.clone();
                 Box::pin(async move {
-                    if arguments.len() != 1 {
-                        return Err(__rpc::Status::new(
-                            "invalid_argument",
-                            "invalid argument count",
-                        ));
-                    }
+                    let mut decoder = arguments.decoder(1)?;
+                    let d = &mut decoder;
                     let arg0 = {
-                        let v = &arguments[0];
-                        v.expect_type("string")?;
-                        match &v.data {
-                            __rpc::Data::String(item) => item.clone(),
-                            _ => {
-                                return Err(__rpc::Status::new(
-                                    "protocol",
-                                    "invalid typed MRPC value",
-                                ));
-                            }
-                        }
+                        d.header("string", __rpc::ValueKind::String)?;
+                        d.string()?
                     };
+                    d.done()?;
                     let result = handler.remove(context.clone(), arg0).await?;
-                    Ok(vec![(result.0).encode()?])
+                    let mut encoder = arguments.schema().encoder(1, arguments.limits())?;
+                    let w = &mut encoder;
+                    {
+                        let value = &result.0;
+                        value.write(w)?;
+                    }
+                    encoder.finish()
                 })
             })),
         });
     }
     {
         let handler = handler.clone();
-        bindings.push(__rpc::MethodBinding {
+        bindings.push(__rpc::EncodedMethodBinding {
             method: __rpc::Method {
                 id: "std.os.v1::filesystem.Rename".into(),
                 service: "std.os.v1::filesystem".into(),
@@ -1248,51 +1256,37 @@ pub fn os_filesystem_provider(
                 contract_hash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
                     .into(),
                 resource_type_hash: "".into(),
+                final_result: true,
             },
             invoke: Some(std::sync::Arc::new(move |context, arguments| {
                 let handler = handler.clone();
                 Box::pin(async move {
-                    if arguments.len() != 2 {
-                        return Err(__rpc::Status::new(
-                            "invalid_argument",
-                            "invalid argument count",
-                        ));
-                    }
+                    let mut decoder = arguments.decoder(2)?;
+                    let d = &mut decoder;
                     let arg0 = {
-                        let v = &arguments[0];
-                        v.expect_type("string")?;
-                        match &v.data {
-                            __rpc::Data::String(item) => item.clone(),
-                            _ => {
-                                return Err(__rpc::Status::new(
-                                    "protocol",
-                                    "invalid typed MRPC value",
-                                ));
-                            }
-                        }
+                        d.header("string", __rpc::ValueKind::String)?;
+                        d.string()?
                     };
                     let arg1 = {
-                        let v = &arguments[1];
-                        v.expect_type("string")?;
-                        match &v.data {
-                            __rpc::Data::String(item) => item.clone(),
-                            _ => {
-                                return Err(__rpc::Status::new(
-                                    "protocol",
-                                    "invalid typed MRPC value",
-                                ));
-                            }
-                        }
+                        d.header("string", __rpc::ValueKind::String)?;
+                        d.string()?
                     };
+                    d.done()?;
                     let result = handler.rename(context.clone(), arg0, arg1).await?;
-                    Ok(vec![(result.0).encode()?])
+                    let mut encoder = arguments.schema().encoder(1, arguments.limits())?;
+                    let w = &mut encoder;
+                    {
+                        let value = &result.0;
+                        value.write(w)?;
+                    }
+                    encoder.finish()
                 })
             })),
         });
     }
     {
         let handler = handler.clone();
-        bindings.push(__rpc::MethodBinding {
+        bindings.push(__rpc::EncodedMethodBinding {
             method: __rpc::Method {
                 id: "std.os.v1::filesystem.Readlink".into(),
                 service: "std.os.v1::filesystem".into(),
@@ -1300,41 +1294,39 @@ pub fn os_filesystem_provider(
                 contract_hash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
                     .into(),
                 resource_type_hash: "".into(),
+                final_result: true,
             },
             invoke: Some(std::sync::Arc::new(move |context, arguments| {
                 let handler = handler.clone();
                 Box::pin(async move {
-                    if arguments.len() != 1 {
-                        return Err(__rpc::Status::new(
-                            "invalid_argument",
-                            "invalid argument count",
-                        ));
-                    }
+                    let mut decoder = arguments.decoder(1)?;
+                    let d = &mut decoder;
                     let arg0 = {
-                        let v = &arguments[0];
-                        v.expect_type("string")?;
-                        match &v.data {
-                            __rpc::Data::String(item) => item.clone(),
-                            _ => {
-                                return Err(__rpc::Status::new(
-                                    "protocol",
-                                    "invalid typed MRPC value",
-                                ));
-                            }
-                        }
+                        d.header("string", __rpc::ValueKind::String)?;
+                        d.string()?
                     };
+                    d.done()?;
                     let result = handler.readlink(context.clone(), arg0).await?;
-                    Ok(vec![
-                        __rpc::Value::new("string", __rpc::Data::String((result.0).clone())),
-                        (result.1).encode()?,
-                    ])
+                    let mut encoder = arguments.schema().encoder(2, arguments.limits())?;
+                    let w = &mut encoder;
+                    {
+                        let value = &result.0;
+                        w.begin("string", __rpc::ValueKind::String)?;
+                        w.string(value)?;
+                        w.end();
+                    }
+                    {
+                        let value = &result.1;
+                        value.write(w)?;
+                    }
+                    encoder.finish()
                 })
             })),
         });
     }
     {
         let handler = handler.clone();
-        bindings.push(__rpc::MethodBinding {
+        bindings.push(__rpc::EncodedMethodBinding {
             method: __rpc::Method {
                 id: "std.os.v1::filesystem.Chtimes".into(),
                 service: "std.os.v1::filesystem".into(),
@@ -1342,92 +1334,51 @@ pub fn os_filesystem_provider(
                 contract_hash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
                     .into(),
                 resource_type_hash: "".into(),
+                final_result: true,
             },
             invoke: Some(std::sync::Arc::new(move |context, arguments| {
                 let handler = handler.clone();
                 Box::pin(async move {
-                    if arguments.len() != 5 {
-                        return Err(__rpc::Status::new(
-                            "invalid_argument",
-                            "invalid argument count",
-                        ));
-                    }
+                    let mut decoder = arguments.decoder(5)?;
+                    let d = &mut decoder;
                     let arg0 = {
-                        let v = &arguments[0];
-                        v.expect_type("string")?;
-                        match &v.data {
-                            __rpc::Data::String(item) => item.clone(),
-                            _ => {
-                                return Err(__rpc::Status::new(
-                                    "protocol",
-                                    "invalid typed MRPC value",
-                                ));
-                            }
-                        }
+                        d.header("string", __rpc::ValueKind::String)?;
+                        d.string()?
                     };
                     let arg1 = {
-                        let v = &arguments[1];
-                        v.expect_type("int64")?;
-                        match &v.data {
-                            __rpc::Data::Int(item) => *item,
-                            _ => {
-                                return Err(__rpc::Status::new(
-                                    "protocol",
-                                    "invalid typed MRPC value",
-                                ));
-                            }
-                        }
+                        d.header("int64", __rpc::ValueKind::Int)?;
+                        d.int()?
                     };
                     let arg2 = {
-                        let v = &arguments[2];
-                        v.expect_type("int64")?;
-                        match &v.data {
-                            __rpc::Data::Int(item) => *item,
-                            _ => {
-                                return Err(__rpc::Status::new(
-                                    "protocol",
-                                    "invalid typed MRPC value",
-                                ));
-                            }
-                        }
+                        d.header("int64", __rpc::ValueKind::Int)?;
+                        d.int()?
                     };
                     let arg3 = {
-                        let v = &arguments[3];
-                        v.expect_type("int64")?;
-                        match &v.data {
-                            __rpc::Data::Int(item) => *item,
-                            _ => {
-                                return Err(__rpc::Status::new(
-                                    "protocol",
-                                    "invalid typed MRPC value",
-                                ));
-                            }
-                        }
+                        d.header("int64", __rpc::ValueKind::Int)?;
+                        d.int()?
                     };
                     let arg4 = {
-                        let v = &arguments[4];
-                        v.expect_type("int64")?;
-                        match &v.data {
-                            __rpc::Data::Int(item) => *item,
-                            _ => {
-                                return Err(__rpc::Status::new(
-                                    "protocol",
-                                    "invalid typed MRPC value",
-                                ));
-                            }
-                        }
+                        d.header("int64", __rpc::ValueKind::Int)?;
+                        d.int()?
                     };
+                    d.done()?;
                     let result = handler
                         .chtimes(context.clone(), arg0, arg1, arg2, arg3, arg4)
                         .await?;
-                    Ok(vec![(result.0).encode()?])
+                    let mut encoder = arguments.schema().encoder(1, arguments.limits())?;
+                    let w = &mut encoder;
+                    {
+                        let value = &result.0;
+                        value.write(w)?;
+                    }
+                    encoder.finish()
                 })
             })),
         });
     }
     {
         let handler = handler.clone();
-        bindings.push(__rpc::MethodBinding {
+        bindings.push(__rpc::EncodedMethodBinding {
             method: __rpc::Method {
                 id: "std.os.v1::filesystem.Getwd".into(),
                 service: "std.os.v1::filesystem".into(),
@@ -1435,28 +1386,35 @@ pub fn os_filesystem_provider(
                 contract_hash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
                     .into(),
                 resource_type_hash: "".into(),
+                final_result: true,
             },
             invoke: Some(std::sync::Arc::new(move |context, arguments| {
                 let handler = handler.clone();
                 Box::pin(async move {
-                    if !arguments.is_empty() {
-                        return Err(__rpc::Status::new(
-                            "invalid_argument",
-                            "invalid argument count",
-                        ));
-                    }
+                    let mut decoder = arguments.decoder(0)?;
+                    let d = &mut decoder;
+                    d.done()?;
                     let result = handler.getwd(context.clone()).await?;
-                    Ok(vec![
-                        __rpc::Value::new("string", __rpc::Data::String((result.0).clone())),
-                        (result.1).encode()?,
-                    ])
+                    let mut encoder = arguments.schema().encoder(2, arguments.limits())?;
+                    let w = &mut encoder;
+                    {
+                        let value = &result.0;
+                        w.begin("string", __rpc::ValueKind::String)?;
+                        w.string(value)?;
+                        w.end();
+                    }
+                    {
+                        let value = &result.1;
+                        value.write(w)?;
+                    }
+                    encoder.finish()
                 })
             })),
         });
     }
     {
         let handler = handler.clone();
-        bindings.push(__rpc::MethodBinding {
+        bindings.push(__rpc::EncodedMethodBinding {
             method: __rpc::Method {
                 id: "std.os.v1::filesystem.UserCacheDir".into(),
                 service: "std.os.v1::filesystem".into(),
@@ -1464,26 +1422,33 @@ pub fn os_filesystem_provider(
                 contract_hash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
                     .into(),
                 resource_type_hash: "".into(),
+                final_result: true,
             },
             invoke: Some(std::sync::Arc::new(move |context, arguments| {
                 let handler = handler.clone();
                 Box::pin(async move {
-                    if !arguments.is_empty() {
-                        return Err(__rpc::Status::new(
-                            "invalid_argument",
-                            "invalid argument count",
-                        ));
-                    }
+                    let mut decoder = arguments.decoder(0)?;
+                    let d = &mut decoder;
+                    d.done()?;
                     let result = handler.user_cache_dir(context.clone()).await?;
-                    Ok(vec![
-                        __rpc::Value::new("string", __rpc::Data::String((result.0).clone())),
-                        (result.1).encode()?,
-                    ])
+                    let mut encoder = arguments.schema().encoder(2, arguments.limits())?;
+                    let w = &mut encoder;
+                    {
+                        let value = &result.0;
+                        w.begin("string", __rpc::ValueKind::String)?;
+                        w.string(value)?;
+                        w.end();
+                    }
+                    {
+                        let value = &result.1;
+                        value.write(w)?;
+                    }
+                    encoder.finish()
                 })
             })),
         });
     }
-    bindings.push(__rpc::MethodBinding {
+    bindings.push(__rpc::EncodedMethodBinding {
         method: __rpc::Method {
             id: "std.os.v1::fileHandle.Read".into(),
             service: "std.os.v1::fileHandle".into(),
@@ -1492,10 +1457,11 @@ pub fn os_filesystem_provider(
                 .into(),
             resource_type_hash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"
                 .into(),
+            final_result: true,
         },
         invoke: None,
     });
-    bindings.push(__rpc::MethodBinding {
+    bindings.push(__rpc::EncodedMethodBinding {
         method: __rpc::Method {
             id: "std.os.v1::fileHandle.Write".into(),
             service: "std.os.v1::fileHandle".into(),
@@ -1504,10 +1470,11 @@ pub fn os_filesystem_provider(
                 .into(),
             resource_type_hash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"
                 .into(),
+            final_result: true,
         },
         invoke: None,
     });
-    bindings.push(__rpc::MethodBinding {
+    bindings.push(__rpc::EncodedMethodBinding {
         method: __rpc::Method {
             id: "std.os.v1::fileHandle.ReadAt".into(),
             service: "std.os.v1::fileHandle".into(),
@@ -1516,10 +1483,11 @@ pub fn os_filesystem_provider(
                 .into(),
             resource_type_hash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"
                 .into(),
+            final_result: true,
         },
         invoke: None,
     });
-    bindings.push(__rpc::MethodBinding {
+    bindings.push(__rpc::EncodedMethodBinding {
         method: __rpc::Method {
             id: "std.os.v1::fileHandle.WriteAt".into(),
             service: "std.os.v1::fileHandle".into(),
@@ -1528,10 +1496,11 @@ pub fn os_filesystem_provider(
                 .into(),
             resource_type_hash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"
                 .into(),
+            final_result: true,
         },
         invoke: None,
     });
-    bindings.push(__rpc::MethodBinding {
+    bindings.push(__rpc::EncodedMethodBinding {
         method: __rpc::Method {
             id: "std.os.v1::fileHandle.Seek".into(),
             service: "std.os.v1::fileHandle".into(),
@@ -1540,10 +1509,11 @@ pub fn os_filesystem_provider(
                 .into(),
             resource_type_hash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"
                 .into(),
+            final_result: true,
         },
         invoke: None,
     });
-    bindings.push(__rpc::MethodBinding {
+    bindings.push(__rpc::EncodedMethodBinding {
         method: __rpc::Method {
             id: "std.os.v1::fileHandle.Stat".into(),
             service: "std.os.v1::fileHandle".into(),
@@ -1552,10 +1522,11 @@ pub fn os_filesystem_provider(
                 .into(),
             resource_type_hash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"
                 .into(),
+            final_result: true,
         },
         invoke: None,
     });
-    bindings.push(__rpc::MethodBinding {
+    bindings.push(__rpc::EncodedMethodBinding {
         method: __rpc::Method {
             id: "std.os.v1::fileHandle.ReadDir".into(),
             service: "std.os.v1::fileHandle".into(),
@@ -1564,10 +1535,13 @@ pub fn os_filesystem_provider(
                 .into(),
             resource_type_hash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"
                 .into(),
+            final_result: true,
         },
         invoke: None,
     });
-    Ok(std::sync::Arc::new(__rpc::StaticProvider::new(bindings)?))
+    Ok(std::sync::Arc::new(__rpc::StaticProvider::new_encoded(
+        bindings,
+    )?))
 }
 #[derive(Clone)]
 pub struct OsFilesystemClient {
@@ -1583,6 +1557,7 @@ impl OsFilesystemClient {
                 contract_hash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
                     .into(),
                 resource_type_hash: "".into(),
+                final_result: false,
             },
             __rpc::Method {
                 id: "std.os.v1::filesystem.Stat".into(),
@@ -1591,6 +1566,7 @@ impl OsFilesystemClient {
                 contract_hash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
                     .into(),
                 resource_type_hash: "".into(),
+                final_result: true,
             },
             __rpc::Method {
                 id: "std.os.v1::filesystem.ReadDir".into(),
@@ -1599,6 +1575,7 @@ impl OsFilesystemClient {
                 contract_hash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
                     .into(),
                 resource_type_hash: "".into(),
+                final_result: true,
             },
             __rpc::Method {
                 id: "std.os.v1::filesystem.Mkdir".into(),
@@ -1607,6 +1584,7 @@ impl OsFilesystemClient {
                 contract_hash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
                     .into(),
                 resource_type_hash: "".into(),
+                final_result: true,
             },
             __rpc::Method {
                 id: "std.os.v1::filesystem.Remove".into(),
@@ -1615,6 +1593,7 @@ impl OsFilesystemClient {
                 contract_hash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
                     .into(),
                 resource_type_hash: "".into(),
+                final_result: true,
             },
             __rpc::Method {
                 id: "std.os.v1::filesystem.Rename".into(),
@@ -1623,6 +1602,7 @@ impl OsFilesystemClient {
                 contract_hash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
                     .into(),
                 resource_type_hash: "".into(),
+                final_result: true,
             },
             __rpc::Method {
                 id: "std.os.v1::filesystem.Readlink".into(),
@@ -1631,6 +1611,7 @@ impl OsFilesystemClient {
                 contract_hash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
                     .into(),
                 resource_type_hash: "".into(),
+                final_result: true,
             },
             __rpc::Method {
                 id: "std.os.v1::filesystem.Chtimes".into(),
@@ -1639,6 +1620,7 @@ impl OsFilesystemClient {
                 contract_hash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
                     .into(),
                 resource_type_hash: "".into(),
+                final_result: true,
             },
             __rpc::Method {
                 id: "std.os.v1::filesystem.Getwd".into(),
@@ -1647,6 +1629,7 @@ impl OsFilesystemClient {
                 contract_hash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
                     .into(),
                 resource_type_hash: "".into(),
+                final_result: true,
             },
             __rpc::Method {
                 id: "std.os.v1::filesystem.UserCacheDir".into(),
@@ -1655,6 +1638,7 @@ impl OsFilesystemClient {
                 contract_hash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
                     .into(),
                 resource_type_hash: "".into(),
+                final_result: true,
             },
             __rpc::Method {
                 id: "std.os.v1::fileHandle.Read".into(),
@@ -1664,6 +1648,7 @@ impl OsFilesystemClient {
                     .into(),
                 resource_type_hash:
                     "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703".into(),
+                final_result: true,
             },
             __rpc::Method {
                 id: "std.os.v1::fileHandle.Write".into(),
@@ -1673,6 +1658,7 @@ impl OsFilesystemClient {
                     .into(),
                 resource_type_hash:
                     "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703".into(),
+                final_result: true,
             },
             __rpc::Method {
                 id: "std.os.v1::fileHandle.ReadAt".into(),
@@ -1682,6 +1668,7 @@ impl OsFilesystemClient {
                     .into(),
                 resource_type_hash:
                     "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703".into(),
+                final_result: true,
             },
             __rpc::Method {
                 id: "std.os.v1::fileHandle.WriteAt".into(),
@@ -1691,6 +1678,7 @@ impl OsFilesystemClient {
                     .into(),
                 resource_type_hash:
                     "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703".into(),
+                final_result: true,
             },
             __rpc::Method {
                 id: "std.os.v1::fileHandle.Seek".into(),
@@ -1700,6 +1688,7 @@ impl OsFilesystemClient {
                     .into(),
                 resource_type_hash:
                     "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703".into(),
+                final_result: true,
             },
             __rpc::Method {
                 id: "std.os.v1::fileHandle.Stat".into(),
@@ -1709,6 +1698,7 @@ impl OsFilesystemClient {
                     .into(),
                 resource_type_hash:
                     "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703".into(),
+                final_result: true,
             },
             __rpc::Method {
                 id: "std.os.v1::fileHandle.ReadDir".into(),
@@ -1718,7 +1708,20 @@ impl OsFilesystemClient {
                     .into(),
                 resource_type_hash:
                     "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703".into(),
+                final_result: true,
             },
+        ])
+        .with_value_types(vec![
+            "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703".into(),
+            "[]std.os.v1.fileMetadata".into(),
+            "[]uint8".into(),
+            "bool".into(),
+            "int64".into(),
+            "std.os.v1.fileMetadata".into(),
+            "std.os.v1.operationFault".into(),
+            "string".into(),
+            "uint32".into(),
+            "uint8".into(),
         ])
     }
     pub async fn bind(
@@ -1744,39 +1747,67 @@ impl OsFilesystemClient {
         arg2: u32,
     ) -> __rpc::Result<(Option<OsFileHandleClient>, OsOperationFault)> {
         let routes = &self.routes;
-        let arguments = vec![
-            __rpc::Value::new("string", __rpc::Data::String((arg0).clone())),
-            __rpc::Value::new("int64", __rpc::Data::Int(arg1)),
-            __rpc::Value::new("uint32", __rpc::Data::Uint(arg2 as u64)),
-        ];
+        let limits = __rpc::Limits::default();
+        let mut encoder = routes.schema().encoder(3, &limits)?;
+        let w = &mut encoder;
+        {
+            let value = &arg0;
+            w.begin("string", __rpc::ValueKind::String)?;
+            w.string(value)?;
+            w.end();
+        }
+        {
+            let value = &arg1;
+            w.begin("int64", __rpc::ValueKind::Int)?;
+            w.int(*value)?;
+            w.end();
+        }
+        {
+            let value = &arg2;
+            w.begin("uint32", __rpc::ValueKind::Uint)?;
+            w.uint(*value as u64)?;
+            w.end();
+        }
         let result = routes
-            .invoke(
+            .invoke_encoded(
                 context,
-                __rpc::Call {
-                    method: __rpc::Method {
-                        id: "std.os.v1::filesystem.Open".into(),
-                        service: "std.os.v1::filesystem".into(),
-                        name: "Open".into(),
-                        contract_hash:
-                            "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
-                                .into(),
-                        resource_type_hash: "".into(),
-                    },
-                    receiver: None,
-                    arguments,
+                __rpc::Method {
+                    id: "std.os.v1::filesystem.Open".into(),
+                    service: "std.os.v1::filesystem".into(),
+                    name: "Open".into(),
+                    contract_hash:
+                        "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd".into(),
+                    resource_type_hash: "".into(),
+                    final_result: false,
                 },
+                None,
+                encoder.finish()?,
             )
             .await?;
-        if result.values.len() != 2 {
-            return Err(__rpc::Status::new("protocol", "invalid result count"));
-        }
-        let out0 = OsFileHandleClient::from_value(routes, &result.values[0])?;
-        let out1 = {
-            let v = &result.values[1];
-            v.expect_type("std.os.v1.operationFault")?;
-            OsOperationFault::decode(v)?
+        let values = if let Some(values) = &result.encoded {
+            values.clone()
+        } else {
+            routes.schema().encode_values(&result.values, &limits)?
         };
-        result.accept().await?.consume();
+        let mut decoder = values.decoder(2)?;
+        let d = &mut decoder;
+        let out0 = OsFileHandleClient::from_value(
+            routes,
+            &(match d.kind("6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703")? {
+                __rpc::ValueKind::Nil => __rpc::Value::new(
+                    "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703",
+                    __rpc::Data::Nil,
+                ),
+                __rpc::ValueKind::Resource => __rpc::Value::resource(d.resource()?),
+                _ => return Err(__rpc::Status::new("protocol", "invalid resource")),
+            }),
+        )?;
+        let out1 = OsOperationFault::read(d)?;
+        d.done()?;
+        result
+            .accept()
+            .await?
+            .consume_encoded(routes.schema(), &limits)?;
         Ok((out0, out1))
     }
     pub async fn stat(
@@ -1786,42 +1817,51 @@ impl OsFilesystemClient {
         arg1: bool,
     ) -> __rpc::Result<(OsFileMetadata, OsOperationFault)> {
         let routes = &self.routes;
-        let arguments = vec![
-            __rpc::Value::new("string", __rpc::Data::String((arg0).clone())),
-            __rpc::Value::new("bool", __rpc::Data::Bool(arg1)),
-        ];
+        let limits = __rpc::Limits::default();
+        let mut encoder = routes.schema().encoder(2, &limits)?;
+        let w = &mut encoder;
+        {
+            let value = &arg0;
+            w.begin("string", __rpc::ValueKind::String)?;
+            w.string(value)?;
+            w.end();
+        }
+        {
+            let value = &arg1;
+            w.begin("bool", __rpc::ValueKind::Bool)?;
+            w.bool(*value)?;
+            w.end();
+        }
         let result = routes
-            .invoke(
+            .invoke_encoded(
                 context,
-                __rpc::Call {
-                    method: __rpc::Method {
-                        id: "std.os.v1::filesystem.Stat".into(),
-                        service: "std.os.v1::filesystem".into(),
-                        name: "Stat".into(),
-                        contract_hash:
-                            "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
-                                .into(),
-                        resource_type_hash: "".into(),
-                    },
-                    receiver: None,
-                    arguments,
+                __rpc::Method {
+                    id: "std.os.v1::filesystem.Stat".into(),
+                    service: "std.os.v1::filesystem".into(),
+                    name: "Stat".into(),
+                    contract_hash:
+                        "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd".into(),
+                    resource_type_hash: "".into(),
+                    final_result: true,
                 },
+                None,
+                encoder.finish()?,
             )
             .await?;
-        if result.values.len() != 2 {
-            return Err(__rpc::Status::new("protocol", "invalid result count"));
-        }
-        let out0 = {
-            let v = &result.values[0];
-            v.expect_type("std.os.v1.fileMetadata")?;
-            OsFileMetadata::decode(v)?
+        let values = if let Some(values) = &result.encoded {
+            values.clone()
+        } else {
+            routes.schema().encode_values(&result.values, &limits)?
         };
-        let out1 = {
-            let v = &result.values[1];
-            v.expect_type("std.os.v1.operationFault")?;
-            OsOperationFault::decode(v)?
-        };
-        result.accept().await?.consume();
+        let mut decoder = values.decoder(2)?;
+        let d = &mut decoder;
+        let out0 = OsFileMetadata::read(d)?;
+        let out1 = OsOperationFault::read(d)?;
+        d.done()?;
+        result
+            .accept()
+            .await?
+            .consume_encoded(routes.schema(), &limits)?;
         Ok((out0, out1))
     }
     pub async fn read_dir(
@@ -1830,56 +1870,56 @@ impl OsFilesystemClient {
         arg0: String,
     ) -> __rpc::Result<(Option<Vec<OsFileMetadata>>, OsOperationFault)> {
         let routes = &self.routes;
-        let arguments = vec![__rpc::Value::new(
-            "string",
-            __rpc::Data::String((arg0).clone()),
-        )];
+        let limits = __rpc::Limits::default();
+        let mut encoder = routes.schema().encoder(1, &limits)?;
+        let w = &mut encoder;
+        {
+            let value = &arg0;
+            w.begin("string", __rpc::ValueKind::String)?;
+            w.string(value)?;
+            w.end();
+        }
         let result = routes
-            .invoke(
+            .invoke_encoded(
                 context,
-                __rpc::Call {
-                    method: __rpc::Method {
-                        id: "std.os.v1::filesystem.ReadDir".into(),
-                        service: "std.os.v1::filesystem".into(),
-                        name: "ReadDir".into(),
-                        contract_hash:
-                            "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
-                                .into(),
-                        resource_type_hash: "".into(),
-                    },
-                    receiver: None,
-                    arguments,
+                __rpc::Method {
+                    id: "std.os.v1::filesystem.ReadDir".into(),
+                    service: "std.os.v1::filesystem".into(),
+                    name: "ReadDir".into(),
+                    contract_hash:
+                        "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd".into(),
+                    resource_type_hash: "".into(),
+                    final_result: true,
                 },
+                None,
+                encoder.finish()?,
             )
             .await?;
-        if result.values.len() != 2 {
-            return Err(__rpc::Status::new("protocol", "invalid result count"));
-        }
-        let out0 = {
-            let v = &result.values[0];
-            v.expect_type("[]std.os.v1.fileMetadata")?;
-            match &v.data {
-                __rpc::Data::Nil => None,
-                __rpc::Data::Slice(items) => {
-                    let mut values = Vec::with_capacity(items.len());
-                    for item in items {
-                        values.push({
-                            let v = item;
-                            v.expect_type("std.os.v1.fileMetadata")?;
-                            OsFileMetadata::decode(v)?
-                        });
-                    }
-                    Some(values)
+        let values = if let Some(values) = &result.encoded {
+            values.clone()
+        } else {
+            routes.schema().encode_values(&result.values, &limits)?
+        };
+        let mut decoder = values.decoder(2)?;
+        let d = &mut decoder;
+        let out0 = match d.kind("[]std.os.v1.fileMetadata")? {
+            __rpc::ValueKind::Nil => None,
+            __rpc::ValueKind::Slice => Some({
+                let count = d.count()?;
+                let mut values = Vec::with_capacity(count);
+                for _ in 0..count {
+                    values.push(OsFileMetadata::read(d)?);
                 }
-                _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
-            }
+                values
+            }),
+            _ => return Err(__rpc::Status::new("protocol", "invalid MRPC typed value")),
         };
-        let out1 = {
-            let v = &result.values[1];
-            v.expect_type("std.os.v1.operationFault")?;
-            OsOperationFault::decode(v)?
-        };
-        result.accept().await?.consume();
+        let out1 = OsOperationFault::read(d)?;
+        d.done()?;
+        result
+            .accept()
+            .await?
+            .consume_encoded(routes.schema(), &limits)?;
         Ok((out0, out1))
     }
     pub async fn mkdir(
@@ -1889,37 +1929,50 @@ impl OsFilesystemClient {
         arg1: u32,
     ) -> __rpc::Result<(OsOperationFault,)> {
         let routes = &self.routes;
-        let arguments = vec![
-            __rpc::Value::new("string", __rpc::Data::String((arg0).clone())),
-            __rpc::Value::new("uint32", __rpc::Data::Uint(arg1 as u64)),
-        ];
+        let limits = __rpc::Limits::default();
+        let mut encoder = routes.schema().encoder(2, &limits)?;
+        let w = &mut encoder;
+        {
+            let value = &arg0;
+            w.begin("string", __rpc::ValueKind::String)?;
+            w.string(value)?;
+            w.end();
+        }
+        {
+            let value = &arg1;
+            w.begin("uint32", __rpc::ValueKind::Uint)?;
+            w.uint(*value as u64)?;
+            w.end();
+        }
         let result = routes
-            .invoke(
+            .invoke_encoded(
                 context,
-                __rpc::Call {
-                    method: __rpc::Method {
-                        id: "std.os.v1::filesystem.Mkdir".into(),
-                        service: "std.os.v1::filesystem".into(),
-                        name: "Mkdir".into(),
-                        contract_hash:
-                            "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
-                                .into(),
-                        resource_type_hash: "".into(),
-                    },
-                    receiver: None,
-                    arguments,
+                __rpc::Method {
+                    id: "std.os.v1::filesystem.Mkdir".into(),
+                    service: "std.os.v1::filesystem".into(),
+                    name: "Mkdir".into(),
+                    contract_hash:
+                        "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd".into(),
+                    resource_type_hash: "".into(),
+                    final_result: true,
                 },
+                None,
+                encoder.finish()?,
             )
             .await?;
-        if result.values.len() != 1 {
-            return Err(__rpc::Status::new("protocol", "invalid result count"));
-        }
-        let out0 = {
-            let v = &result.values[0];
-            v.expect_type("std.os.v1.operationFault")?;
-            OsOperationFault::decode(v)?
+        let values = if let Some(values) = &result.encoded {
+            values.clone()
+        } else {
+            routes.schema().encode_values(&result.values, &limits)?
         };
-        result.accept().await?.consume();
+        let mut decoder = values.decoder(1)?;
+        let d = &mut decoder;
+        let out0 = OsOperationFault::read(d)?;
+        d.done()?;
+        result
+            .accept()
+            .await?
+            .consume_encoded(routes.schema(), &limits)?;
         Ok((out0,))
     }
     pub async fn remove(
@@ -1928,37 +1981,44 @@ impl OsFilesystemClient {
         arg0: String,
     ) -> __rpc::Result<(OsOperationFault,)> {
         let routes = &self.routes;
-        let arguments = vec![__rpc::Value::new(
-            "string",
-            __rpc::Data::String((arg0).clone()),
-        )];
+        let limits = __rpc::Limits::default();
+        let mut encoder = routes.schema().encoder(1, &limits)?;
+        let w = &mut encoder;
+        {
+            let value = &arg0;
+            w.begin("string", __rpc::ValueKind::String)?;
+            w.string(value)?;
+            w.end();
+        }
         let result = routes
-            .invoke(
+            .invoke_encoded(
                 context,
-                __rpc::Call {
-                    method: __rpc::Method {
-                        id: "std.os.v1::filesystem.Remove".into(),
-                        service: "std.os.v1::filesystem".into(),
-                        name: "Remove".into(),
-                        contract_hash:
-                            "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
-                                .into(),
-                        resource_type_hash: "".into(),
-                    },
-                    receiver: None,
-                    arguments,
+                __rpc::Method {
+                    id: "std.os.v1::filesystem.Remove".into(),
+                    service: "std.os.v1::filesystem".into(),
+                    name: "Remove".into(),
+                    contract_hash:
+                        "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd".into(),
+                    resource_type_hash: "".into(),
+                    final_result: true,
                 },
+                None,
+                encoder.finish()?,
             )
             .await?;
-        if result.values.len() != 1 {
-            return Err(__rpc::Status::new("protocol", "invalid result count"));
-        }
-        let out0 = {
-            let v = &result.values[0];
-            v.expect_type("std.os.v1.operationFault")?;
-            OsOperationFault::decode(v)?
+        let values = if let Some(values) = &result.encoded {
+            values.clone()
+        } else {
+            routes.schema().encode_values(&result.values, &limits)?
         };
-        result.accept().await?.consume();
+        let mut decoder = values.decoder(1)?;
+        let d = &mut decoder;
+        let out0 = OsOperationFault::read(d)?;
+        d.done()?;
+        result
+            .accept()
+            .await?
+            .consume_encoded(routes.schema(), &limits)?;
         Ok((out0,))
     }
     pub async fn rename(
@@ -1968,37 +2028,50 @@ impl OsFilesystemClient {
         arg1: String,
     ) -> __rpc::Result<(OsOperationFault,)> {
         let routes = &self.routes;
-        let arguments = vec![
-            __rpc::Value::new("string", __rpc::Data::String((arg0).clone())),
-            __rpc::Value::new("string", __rpc::Data::String((arg1).clone())),
-        ];
+        let limits = __rpc::Limits::default();
+        let mut encoder = routes.schema().encoder(2, &limits)?;
+        let w = &mut encoder;
+        {
+            let value = &arg0;
+            w.begin("string", __rpc::ValueKind::String)?;
+            w.string(value)?;
+            w.end();
+        }
+        {
+            let value = &arg1;
+            w.begin("string", __rpc::ValueKind::String)?;
+            w.string(value)?;
+            w.end();
+        }
         let result = routes
-            .invoke(
+            .invoke_encoded(
                 context,
-                __rpc::Call {
-                    method: __rpc::Method {
-                        id: "std.os.v1::filesystem.Rename".into(),
-                        service: "std.os.v1::filesystem".into(),
-                        name: "Rename".into(),
-                        contract_hash:
-                            "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
-                                .into(),
-                        resource_type_hash: "".into(),
-                    },
-                    receiver: None,
-                    arguments,
+                __rpc::Method {
+                    id: "std.os.v1::filesystem.Rename".into(),
+                    service: "std.os.v1::filesystem".into(),
+                    name: "Rename".into(),
+                    contract_hash:
+                        "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd".into(),
+                    resource_type_hash: "".into(),
+                    final_result: true,
                 },
+                None,
+                encoder.finish()?,
             )
             .await?;
-        if result.values.len() != 1 {
-            return Err(__rpc::Status::new("protocol", "invalid result count"));
-        }
-        let out0 = {
-            let v = &result.values[0];
-            v.expect_type("std.os.v1.operationFault")?;
-            OsOperationFault::decode(v)?
+        let values = if let Some(values) = &result.encoded {
+            values.clone()
+        } else {
+            routes.schema().encode_values(&result.values, &limits)?
         };
-        result.accept().await?.consume();
+        let mut decoder = values.decoder(1)?;
+        let d = &mut decoder;
+        let out0 = OsOperationFault::read(d)?;
+        d.done()?;
+        result
+            .accept()
+            .await?
+            .consume_encoded(routes.schema(), &limits)?;
         Ok((out0,))
     }
     pub async fn readlink(
@@ -2007,45 +2080,48 @@ impl OsFilesystemClient {
         arg0: String,
     ) -> __rpc::Result<(String, OsOperationFault)> {
         let routes = &self.routes;
-        let arguments = vec![__rpc::Value::new(
-            "string",
-            __rpc::Data::String((arg0).clone()),
-        )];
+        let limits = __rpc::Limits::default();
+        let mut encoder = routes.schema().encoder(1, &limits)?;
+        let w = &mut encoder;
+        {
+            let value = &arg0;
+            w.begin("string", __rpc::ValueKind::String)?;
+            w.string(value)?;
+            w.end();
+        }
         let result = routes
-            .invoke(
+            .invoke_encoded(
                 context,
-                __rpc::Call {
-                    method: __rpc::Method {
-                        id: "std.os.v1::filesystem.Readlink".into(),
-                        service: "std.os.v1::filesystem".into(),
-                        name: "Readlink".into(),
-                        contract_hash:
-                            "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
-                                .into(),
-                        resource_type_hash: "".into(),
-                    },
-                    receiver: None,
-                    arguments,
+                __rpc::Method {
+                    id: "std.os.v1::filesystem.Readlink".into(),
+                    service: "std.os.v1::filesystem".into(),
+                    name: "Readlink".into(),
+                    contract_hash:
+                        "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd".into(),
+                    resource_type_hash: "".into(),
+                    final_result: true,
                 },
+                None,
+                encoder.finish()?,
             )
             .await?;
-        if result.values.len() != 2 {
-            return Err(__rpc::Status::new("protocol", "invalid result count"));
-        }
+        let values = if let Some(values) = &result.encoded {
+            values.clone()
+        } else {
+            routes.schema().encode_values(&result.values, &limits)?
+        };
+        let mut decoder = values.decoder(2)?;
+        let d = &mut decoder;
         let out0 = {
-            let v = &result.values[0];
-            v.expect_type("string")?;
-            match &v.data {
-                __rpc::Data::String(item) => item.clone(),
-                _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
-            }
+            d.header("string", __rpc::ValueKind::String)?;
+            d.string()?
         };
-        let out1 = {
-            let v = &result.values[1];
-            v.expect_type("std.os.v1.operationFault")?;
-            OsOperationFault::decode(v)?
-        };
-        result.accept().await?.consume();
+        let out1 = OsOperationFault::read(d)?;
+        d.done()?;
+        result
+            .accept()
+            .await?
+            .consume_encoded(routes.schema(), &limits)?;
         Ok((out0, out1))
     }
     pub async fn chtimes(
@@ -2058,40 +2134,68 @@ impl OsFilesystemClient {
         arg4: i64,
     ) -> __rpc::Result<(OsOperationFault,)> {
         let routes = &self.routes;
-        let arguments = vec![
-            __rpc::Value::new("string", __rpc::Data::String((arg0).clone())),
-            __rpc::Value::new("int64", __rpc::Data::Int(arg1)),
-            __rpc::Value::new("int64", __rpc::Data::Int(arg2)),
-            __rpc::Value::new("int64", __rpc::Data::Int(arg3)),
-            __rpc::Value::new("int64", __rpc::Data::Int(arg4)),
-        ];
+        let limits = __rpc::Limits::default();
+        let mut encoder = routes.schema().encoder(5, &limits)?;
+        let w = &mut encoder;
+        {
+            let value = &arg0;
+            w.begin("string", __rpc::ValueKind::String)?;
+            w.string(value)?;
+            w.end();
+        }
+        {
+            let value = &arg1;
+            w.begin("int64", __rpc::ValueKind::Int)?;
+            w.int(*value)?;
+            w.end();
+        }
+        {
+            let value = &arg2;
+            w.begin("int64", __rpc::ValueKind::Int)?;
+            w.int(*value)?;
+            w.end();
+        }
+        {
+            let value = &arg3;
+            w.begin("int64", __rpc::ValueKind::Int)?;
+            w.int(*value)?;
+            w.end();
+        }
+        {
+            let value = &arg4;
+            w.begin("int64", __rpc::ValueKind::Int)?;
+            w.int(*value)?;
+            w.end();
+        }
         let result = routes
-            .invoke(
+            .invoke_encoded(
                 context,
-                __rpc::Call {
-                    method: __rpc::Method {
-                        id: "std.os.v1::filesystem.Chtimes".into(),
-                        service: "std.os.v1::filesystem".into(),
-                        name: "Chtimes".into(),
-                        contract_hash:
-                            "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
-                                .into(),
-                        resource_type_hash: "".into(),
-                    },
-                    receiver: None,
-                    arguments,
+                __rpc::Method {
+                    id: "std.os.v1::filesystem.Chtimes".into(),
+                    service: "std.os.v1::filesystem".into(),
+                    name: "Chtimes".into(),
+                    contract_hash:
+                        "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd".into(),
+                    resource_type_hash: "".into(),
+                    final_result: true,
                 },
+                None,
+                encoder.finish()?,
             )
             .await?;
-        if result.values.len() != 1 {
-            return Err(__rpc::Status::new("protocol", "invalid result count"));
-        }
-        let out0 = {
-            let v = &result.values[0];
-            v.expect_type("std.os.v1.operationFault")?;
-            OsOperationFault::decode(v)?
+        let values = if let Some(values) = &result.encoded {
+            values.clone()
+        } else {
+            routes.schema().encode_values(&result.values, &limits)?
         };
-        result.accept().await?.consume();
+        let mut decoder = values.decoder(1)?;
+        let d = &mut decoder;
+        let out0 = OsOperationFault::read(d)?;
+        d.done()?;
+        result
+            .accept()
+            .await?
+            .consume_encoded(routes.schema(), &limits)?;
         Ok((out0,))
     }
     pub async fn getwd(
@@ -2099,42 +2203,41 @@ impl OsFilesystemClient {
         context: __rpc::CallContext,
     ) -> __rpc::Result<(String, OsOperationFault)> {
         let routes = &self.routes;
-        let arguments = vec![];
+        let limits = __rpc::Limits::default();
+        let encoder = routes.schema().encoder(0, &limits)?;
         let result = routes
-            .invoke(
+            .invoke_encoded(
                 context,
-                __rpc::Call {
-                    method: __rpc::Method {
-                        id: "std.os.v1::filesystem.Getwd".into(),
-                        service: "std.os.v1::filesystem".into(),
-                        name: "Getwd".into(),
-                        contract_hash:
-                            "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
-                                .into(),
-                        resource_type_hash: "".into(),
-                    },
-                    receiver: None,
-                    arguments,
+                __rpc::Method {
+                    id: "std.os.v1::filesystem.Getwd".into(),
+                    service: "std.os.v1::filesystem".into(),
+                    name: "Getwd".into(),
+                    contract_hash:
+                        "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd".into(),
+                    resource_type_hash: "".into(),
+                    final_result: true,
                 },
+                None,
+                encoder.finish()?,
             )
             .await?;
-        if result.values.len() != 2 {
-            return Err(__rpc::Status::new("protocol", "invalid result count"));
-        }
+        let values = if let Some(values) = &result.encoded {
+            values.clone()
+        } else {
+            routes.schema().encode_values(&result.values, &limits)?
+        };
+        let mut decoder = values.decoder(2)?;
+        let d = &mut decoder;
         let out0 = {
-            let v = &result.values[0];
-            v.expect_type("string")?;
-            match &v.data {
-                __rpc::Data::String(item) => item.clone(),
-                _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
-            }
+            d.header("string", __rpc::ValueKind::String)?;
+            d.string()?
         };
-        let out1 = {
-            let v = &result.values[1];
-            v.expect_type("std.os.v1.operationFault")?;
-            OsOperationFault::decode(v)?
-        };
-        result.accept().await?.consume();
+        let out1 = OsOperationFault::read(d)?;
+        d.done()?;
+        result
+            .accept()
+            .await?
+            .consume_encoded(routes.schema(), &limits)?;
         Ok((out0, out1))
     }
     pub async fn user_cache_dir(
@@ -2142,42 +2245,41 @@ impl OsFilesystemClient {
         context: __rpc::CallContext,
     ) -> __rpc::Result<(String, OsOperationFault)> {
         let routes = &self.routes;
-        let arguments = vec![];
+        let limits = __rpc::Limits::default();
+        let encoder = routes.schema().encoder(0, &limits)?;
         let result = routes
-            .invoke(
+            .invoke_encoded(
                 context,
-                __rpc::Call {
-                    method: __rpc::Method {
-                        id: "std.os.v1::filesystem.UserCacheDir".into(),
-                        service: "std.os.v1::filesystem".into(),
-                        name: "UserCacheDir".into(),
-                        contract_hash:
-                            "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
-                                .into(),
-                        resource_type_hash: "".into(),
-                    },
-                    receiver: None,
-                    arguments,
+                __rpc::Method {
+                    id: "std.os.v1::filesystem.UserCacheDir".into(),
+                    service: "std.os.v1::filesystem".into(),
+                    name: "UserCacheDir".into(),
+                    contract_hash:
+                        "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd".into(),
+                    resource_type_hash: "".into(),
+                    final_result: true,
                 },
+                None,
+                encoder.finish()?,
             )
             .await?;
-        if result.values.len() != 2 {
-            return Err(__rpc::Status::new("protocol", "invalid result count"));
-        }
+        let values = if let Some(values) = &result.encoded {
+            values.clone()
+        } else {
+            routes.schema().encode_values(&result.values, &limits)?
+        };
+        let mut decoder = values.decoder(2)?;
+        let d = &mut decoder;
         let out0 = {
-            let v = &result.values[0];
-            v.expect_type("string")?;
-            match &v.data {
-                __rpc::Data::String(item) => item.clone(),
-                _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
-            }
+            d.header("string", __rpc::ValueKind::String)?;
+            d.string()?
         };
-        let out1 = {
-            let v = &result.values[1];
-            v.expect_type("std.os.v1.operationFault")?;
-            OsOperationFault::decode(v)?
-        };
-        result.accept().await?.consume();
+        let out1 = OsOperationFault::read(d)?;
+        d.done()?;
+        result
+            .accept()
+            .await?
+            .consume_encoded(routes.schema(), &limits)?;
         Ok((out0, out1))
     }
 }
@@ -2195,7 +2297,7 @@ pub fn os_environment_provider(
     let mut bindings = Vec::new();
     {
         let handler = handler.clone();
-        bindings.push(__rpc::MethodBinding {
+        bindings.push(__rpc::EncodedMethodBinding {
             method: __rpc::Method {
                 id: "std.os.v1::environment.Lookup".into(),
                 service: "std.os.v1::environment".into(),
@@ -2203,39 +2305,41 @@ pub fn os_environment_provider(
                 contract_hash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
                     .into(),
                 resource_type_hash: "".into(),
+                final_result: true,
             },
             invoke: Some(std::sync::Arc::new(move |context, arguments| {
                 let handler = handler.clone();
                 Box::pin(async move {
-                    if arguments.len() != 1 {
-                        return Err(__rpc::Status::new(
-                            "invalid_argument",
-                            "invalid argument count",
-                        ));
-                    }
+                    let mut decoder = arguments.decoder(1)?;
+                    let d = &mut decoder;
                     let arg0 = {
-                        let v = &arguments[0];
-                        v.expect_type("string")?;
-                        match &v.data {
-                            __rpc::Data::String(item) => item.clone(),
-                            _ => {
-                                return Err(__rpc::Status::new(
-                                    "protocol",
-                                    "invalid typed MRPC value",
-                                ));
-                            }
-                        }
+                        d.header("string", __rpc::ValueKind::String)?;
+                        d.string()?
                     };
+                    d.done()?;
                     let result = handler.lookup(context.clone(), arg0).await?;
-                    Ok(vec![
-                        __rpc::Value::new("string", __rpc::Data::String((result.0).clone())),
-                        __rpc::Value::new("bool", __rpc::Data::Bool(result.1)),
-                    ])
+                    let mut encoder = arguments.schema().encoder(2, arguments.limits())?;
+                    let w = &mut encoder;
+                    {
+                        let value = &result.0;
+                        w.begin("string", __rpc::ValueKind::String)?;
+                        w.string(value)?;
+                        w.end();
+                    }
+                    {
+                        let value = &result.1;
+                        w.begin("bool", __rpc::ValueKind::Bool)?;
+                        w.bool(*value)?;
+                        w.end();
+                    }
+                    encoder.finish()
                 })
             })),
         });
     }
-    Ok(std::sync::Arc::new(__rpc::StaticProvider::new(bindings)?))
+    Ok(std::sync::Arc::new(__rpc::StaticProvider::new_encoded(
+        bindings,
+    )?))
 }
 #[derive(Clone)]
 pub struct OsEnvironmentClient {
@@ -2250,7 +2354,20 @@ impl OsEnvironmentClient {
             contract_hash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
                 .into(),
             resource_type_hash: "".into(),
+            final_result: true,
         }])
+        .with_value_types(vec![
+            "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703".into(),
+            "[]std.os.v1.fileMetadata".into(),
+            "[]uint8".into(),
+            "bool".into(),
+            "int64".into(),
+            "std.os.v1.fileMetadata".into(),
+            "std.os.v1.operationFault".into(),
+            "string".into(),
+            "uint32".into(),
+            "uint8".into(),
+        ])
     }
     pub async fn bind(
         context: __rpc::CallContext,
@@ -2273,48 +2390,51 @@ impl OsEnvironmentClient {
         arg0: String,
     ) -> __rpc::Result<(String, bool)> {
         let routes = &self.routes;
-        let arguments = vec![__rpc::Value::new(
-            "string",
-            __rpc::Data::String((arg0).clone()),
-        )];
+        let limits = __rpc::Limits::default();
+        let mut encoder = routes.schema().encoder(1, &limits)?;
+        let w = &mut encoder;
+        {
+            let value = &arg0;
+            w.begin("string", __rpc::ValueKind::String)?;
+            w.string(value)?;
+            w.end();
+        }
         let result = routes
-            .invoke(
+            .invoke_encoded(
                 context,
-                __rpc::Call {
-                    method: __rpc::Method {
-                        id: "std.os.v1::environment.Lookup".into(),
-                        service: "std.os.v1::environment".into(),
-                        name: "Lookup".into(),
-                        contract_hash:
-                            "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
-                                .into(),
-                        resource_type_hash: "".into(),
-                    },
-                    receiver: None,
-                    arguments,
+                __rpc::Method {
+                    id: "std.os.v1::environment.Lookup".into(),
+                    service: "std.os.v1::environment".into(),
+                    name: "Lookup".into(),
+                    contract_hash:
+                        "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd".into(),
+                    resource_type_hash: "".into(),
+                    final_result: true,
                 },
+                None,
+                encoder.finish()?,
             )
             .await?;
-        if result.values.len() != 2 {
-            return Err(__rpc::Status::new("protocol", "invalid result count"));
-        }
+        let values = if let Some(values) = &result.encoded {
+            values.clone()
+        } else {
+            routes.schema().encode_values(&result.values, &limits)?
+        };
+        let mut decoder = values.decoder(2)?;
+        let d = &mut decoder;
         let out0 = {
-            let v = &result.values[0];
-            v.expect_type("string")?;
-            match &v.data {
-                __rpc::Data::String(item) => item.clone(),
-                _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
-            }
+            d.header("string", __rpc::ValueKind::String)?;
+            d.string()?
         };
         let out1 = {
-            let v = &result.values[1];
-            v.expect_type("bool")?;
-            match &v.data {
-                __rpc::Data::Bool(item) => *item,
-                _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
-            }
+            d.header("bool", __rpc::ValueKind::Bool)?;
+            d.bool()?
         };
-        result.accept().await?.consume();
+        d.done()?;
+        result
+            .accept()
+            .await?
+            .consume_encoded(routes.schema(), &limits)?;
         Ok((out0, out1))
     }
 }
@@ -2328,6 +2448,7 @@ pub fn contract() -> __rpc::Contract {
                 .into(),
             resource_type_hash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"
                 .into(),
+            final_result: true,
         },
         __rpc::Method {
             id: "std.os.v1::fileHandle.Write".into(),
@@ -2337,6 +2458,7 @@ pub fn contract() -> __rpc::Contract {
                 .into(),
             resource_type_hash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"
                 .into(),
+            final_result: true,
         },
         __rpc::Method {
             id: "std.os.v1::fileHandle.ReadAt".into(),
@@ -2346,6 +2468,7 @@ pub fn contract() -> __rpc::Contract {
                 .into(),
             resource_type_hash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"
                 .into(),
+            final_result: true,
         },
         __rpc::Method {
             id: "std.os.v1::fileHandle.WriteAt".into(),
@@ -2355,6 +2478,7 @@ pub fn contract() -> __rpc::Contract {
                 .into(),
             resource_type_hash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"
                 .into(),
+            final_result: true,
         },
         __rpc::Method {
             id: "std.os.v1::fileHandle.Seek".into(),
@@ -2364,6 +2488,7 @@ pub fn contract() -> __rpc::Contract {
                 .into(),
             resource_type_hash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"
                 .into(),
+            final_result: true,
         },
         __rpc::Method {
             id: "std.os.v1::fileHandle.Stat".into(),
@@ -2373,6 +2498,7 @@ pub fn contract() -> __rpc::Contract {
                 .into(),
             resource_type_hash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"
                 .into(),
+            final_result: true,
         },
         __rpc::Method {
             id: "std.os.v1::fileHandle.ReadDir".into(),
@@ -2382,6 +2508,7 @@ pub fn contract() -> __rpc::Contract {
                 .into(),
             resource_type_hash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"
                 .into(),
+            final_result: true,
         },
         __rpc::Method {
             id: "std.os.v1::filesystem.Open".into(),
@@ -2390,6 +2517,7 @@ pub fn contract() -> __rpc::Contract {
             contract_hash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
                 .into(),
             resource_type_hash: "".into(),
+            final_result: false,
         },
         __rpc::Method {
             id: "std.os.v1::filesystem.Stat".into(),
@@ -2398,6 +2526,7 @@ pub fn contract() -> __rpc::Contract {
             contract_hash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
                 .into(),
             resource_type_hash: "".into(),
+            final_result: true,
         },
         __rpc::Method {
             id: "std.os.v1::filesystem.ReadDir".into(),
@@ -2406,6 +2535,7 @@ pub fn contract() -> __rpc::Contract {
             contract_hash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
                 .into(),
             resource_type_hash: "".into(),
+            final_result: true,
         },
         __rpc::Method {
             id: "std.os.v1::filesystem.Mkdir".into(),
@@ -2414,6 +2544,7 @@ pub fn contract() -> __rpc::Contract {
             contract_hash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
                 .into(),
             resource_type_hash: "".into(),
+            final_result: true,
         },
         __rpc::Method {
             id: "std.os.v1::filesystem.Remove".into(),
@@ -2422,6 +2553,7 @@ pub fn contract() -> __rpc::Contract {
             contract_hash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
                 .into(),
             resource_type_hash: "".into(),
+            final_result: true,
         },
         __rpc::Method {
             id: "std.os.v1::filesystem.Rename".into(),
@@ -2430,6 +2562,7 @@ pub fn contract() -> __rpc::Contract {
             contract_hash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
                 .into(),
             resource_type_hash: "".into(),
+            final_result: true,
         },
         __rpc::Method {
             id: "std.os.v1::filesystem.Readlink".into(),
@@ -2438,6 +2571,7 @@ pub fn contract() -> __rpc::Contract {
             contract_hash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
                 .into(),
             resource_type_hash: "".into(),
+            final_result: true,
         },
         __rpc::Method {
             id: "std.os.v1::filesystem.Chtimes".into(),
@@ -2446,6 +2580,7 @@ pub fn contract() -> __rpc::Contract {
             contract_hash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
                 .into(),
             resource_type_hash: "".into(),
+            final_result: true,
         },
         __rpc::Method {
             id: "std.os.v1::filesystem.Getwd".into(),
@@ -2454,6 +2589,7 @@ pub fn contract() -> __rpc::Contract {
             contract_hash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
                 .into(),
             resource_type_hash: "".into(),
+            final_result: true,
         },
         __rpc::Method {
             id: "std.os.v1::filesystem.UserCacheDir".into(),
@@ -2462,6 +2598,7 @@ pub fn contract() -> __rpc::Contract {
             contract_hash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
                 .into(),
             resource_type_hash: "".into(),
+            final_result: true,
         },
         __rpc::Method {
             id: "std.os.v1::environment.Lookup".into(),
@@ -2470,6 +2607,7 @@ pub fn contract() -> __rpc::Contract {
             contract_hash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
                 .into(),
             resource_type_hash: "".into(),
+            final_result: true,
         },
     ])
 }

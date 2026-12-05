@@ -35,11 +35,38 @@ func (r *guestProviderResource) Invoke(ctx context.Context, method string, argum
 	if !ok {
 		return nil, StatusError{Code: CodeNotFound, Message: "MRPC guest resource method is unavailable"}
 	}
-	result, err := provider.invoke(ctx, contractMethod, &ref, arguments)
+	result, err := provider.invoke(ctx, contractMethod, &ref, arguments, nil)
 	if err != nil {
 		return nil, err
 	}
+	if result.Encoded != nil {
+		return result.Encoded.Values()
+	}
 	return result.Values, nil
+}
+
+func (r *guestProviderResource) InvokeEncoded(ctx context.Context, method string, arguments *EncodedValues) (*EncodedValues, error) {
+	if r == nil {
+		return nil, StatusError{Code: CodeNotFound, Message: "MRPC guest resource is closed"}
+	}
+	r.mu.Lock()
+	provider, ref, open := r.provider, r.ref, r.state == providerResourceOpen
+	r.mu.Unlock()
+	if provider == nil || !open {
+		return nil, StatusError{Code: CodeNotFound, Message: "MRPC guest resource is closed"}
+	}
+	contractMethod, ok := provider.resourceMethod(ref.TypeHash, method)
+	if !ok {
+		return nil, StatusError{Code: CodeNotFound, Message: "MRPC guest resource method is unavailable"}
+	}
+	result, err := provider.invoke(ctx, contractMethod, &ref, nil, arguments)
+	if err != nil {
+		return nil, err
+	}
+	if result.Encoded != nil {
+		return result.Encoded, nil
+	}
+	return provider.schema.EncodeValues(result.Values)
 }
 
 func (r *guestProviderResource) Close(ctx context.Context) error {

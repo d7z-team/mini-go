@@ -10,6 +10,8 @@ type resourceKey struct {
 type CallResult struct {
 	// Values contains the wire values pending acceptance by typed decoding.
 	Values []Value
+	// Encoded retains typed result bytes until the result is decided.
+	Encoded *EncodedValues
 	client *Client
 	lease uint64
 	requestID uint64
@@ -21,11 +23,15 @@ type CallResult struct {
 type ImportFunc func(uint64, uint64, uint64, int64, []byte) ([]byte, string, int)
 
 func (c *Client) invoke(operation string, method Method, receiver *Resource, arguments []Value, binding ImportFunc) (ffiResponse, uint64, error) {
-	lease, err := c.ensureLease()
+	payload, err := c.schema.Encode(arguments)
 	if err != nil {
 		return ffiResponse{}, 0, err
 	}
-	payload, err := encodeValues(arguments)
+	return c.invokeEncoded(operation, method, receiver, payload, binding)
+}
+
+func (c *Client) invokeEncoded(operation string, method Method, receiver *Resource, payload []byte, binding ImportFunc) (ffiResponse, uint64, error) {
+	lease, err := c.ensureLease()
 	if err != nil {
 		return ffiResponse{}, 0, err
 	}
@@ -53,17 +59,56 @@ func (c *Client) CallData(method Method, receiver *Resource, arguments []Value, 
 	if err != nil {
 		return nil, err
 	}
-	return decodeValues(response.Payload)
+	return c.schema.Decode(response.Payload)
 }
 
 // CallOwned leaves returned resources pending until typed decoding succeeds.
 func (c *Client) CallOwned(method Method, receiver *Resource, arguments []Value, binding ImportFunc) (*CallResult, error) {
-	response, lease, err := c.invoke("call_owned", method, receiver, arguments, binding)
+	data, err := c.schema.Encode(arguments)
 	if err != nil {
 		return nil, err
 	}
-	result := &CallResult{client: c, lease: lease, requestID: response.RequestID}
-	values, err := decodeValues(response.Payload)
+	encoded, err := c.schema.parseOwned(data)
+	if err != nil {
+		return nil, err
+	}
+	result, err := c.CallEncoded(method, receiver, encoded, true, binding)
+	if err != nil {
+		return nil, err
+	}
+	values, err := result.Encoded.Values()
+	if err != nil {
+		result.Discard()
+		return nil, err
+	}
+	for i := range values {
+		if values[i].Resource != nil {
+			values[i].Resource, err = c.DecodeResource(values[i], values[i].Type)
+			if err != nil {
+				result.Discard()
+				return nil, err
+			}
+		}
+	}
+	result.Values = values
+	return result, nil
+}
+
+// CallEncoded invokes a generated method without constructing dynamic values.
+func (c *Client) CallEncoded(method Method, receiver *Resource, arguments *EncodedValues, owned bool, binding ImportFunc) (*CallResult, error) {
+	if arguments == nil || arguments.schema != c.schema {
+		return nil, NewError("invalid_argument", "RPC argument schema mismatch")
+	}
+	operation := "call_data"
+	if owned {
+		operation = "call_owned"
+	}
+	response, lease, err := c.invokeEncoded(operation, method, receiver, arguments.data, binding)
+	if err != nil {
+		return nil, err
+	}
+	result := &CallResult{client: c, lease: lease, requestID: response.RequestID, finished: !owned}
+	result.Encoded, err = c.schema.parseOwned(response.Payload)
 	if err != nil {
 		result.Discard()
 		return nil, err
@@ -77,14 +122,10 @@ func (c *Client) CallOwned(method Method, receiver *Resource, arguments []Value,
 	if c.resources == nil {
 		c.resources = make(map[resourceKey]*Resource)
 	}
-	result.Values = values
-	for i := range values {
-		resource := values[i].Resource
+	for _, resource := range result.Encoded.resources {
 		if resource != nil {
 			key := resourceKey{resource.Epoch, resource.ObjectID, resource.TypeHash}
-			if shared := c.resources[key]; shared != nil {
-				values[i].Resource = shared
-			} else {
+			if c.resources[key] == nil {
 				resource.client = c
 				c.resources[key] = resource
 				result.owned = append(result.owned, resource)
@@ -126,6 +167,7 @@ func (r *CallResult) Discard() error {
 	r.client.mu.Unlock()
 	r.owned = nil
 	r.Values = nil
+	r.Encoded = nil
 	return err
 }
 
@@ -151,8 +193,11 @@ func (c *Client) DecodeResource(value Value, typeHash string) (*Resource, error)
 	if value.Type != typeHash || value.Kind != "resource" || value.Resource == nil || value.Resource.Epoch == 0 {
 		return nil, NewError("protocol", "invalid resource value")
 	}
-	if _, err := c.Reference(value.Resource, typeHash); err != nil {
+	c.mu.Lock()
+	resource := c.resources[resourceKey{value.Resource.Epoch, value.Resource.ObjectID, value.Resource.TypeHash}]
+	c.mu.Unlock()
+	if _, err := c.Reference(resource, typeHash); err != nil {
 		return nil, err
 	}
-	return value.Resource, nil
+	return resource, nil
 }

@@ -1,4 +1,4 @@
-import { Opcode } from "../src/vm/contract.generated";
+import { Kind, Opcode } from "../src/vm/contract.generated";
 import assert from "node:assert/strict";
 import { test, vi } from "vitest";
 import { VirtualMachine } from "../src/vm/vm";
@@ -212,6 +212,67 @@ test("FFI result is consumed once and survives forced collection", async () => {
     vm.close();
     vm.pump(1);
   }
+});
+
+test("contended mutex retries retain input storage through wakeup and collection", async () => {
+  const image = mutableImage(ffiImage());
+  const artifact = Object.values(image.packages)[0].artifact;
+  const fn = artifact.functions.find((item) => item.id === "fn.Main");
+  const signal = { kind: Kind.Waitable, node: "signal" };
+  const pointer = { kind: Kind.Pointer, node: "mutex" };
+  artifact.type_table.nodes.push(
+    {
+      id: "signal",
+      kind: Kind.Waitable,
+      direction: 1,
+      elem: { kind: Kind.Primitive, primitive: 1 },
+    },
+    { id: "mutex", kind: Kind.Pointer, elem: signal },
+  );
+  artifact.globals = [{ id: "mutex", type: signal }];
+  fn.code.types.push(pointer, pointer);
+  fn.code.descriptors.address = [{ kind: "global", global: "mutex" }];
+  fn.code.operands.push(
+    { outputs: [6] },
+    { inputs: [[0, 6]], release: [6] },
+    { outputs: [7] },
+    { inputs: [[0, 7]], release: [7] },
+  );
+  fn.code.instructions.unshift([Opcode.address_of, 0, 5], [Opcode.mutex_lock, 0, 6]);
+  fn.code.instructions.splice(-1, 0, [Opcode.address_of, 0, 7], [Opcode.mutex_unlock, 0, 8]);
+  delete fn.code.blocks;
+  const vm = await VirtualMachine.create(sealImage(image), {});
+  vm.guestMemory.managedHeap.poisonCollected = true;
+  try {
+    initialize(vm);
+    for (const canceled of [false, true]) {
+      const holder = vm.start("default", []);
+      const held = waitForHostCall(vm, holder);
+      const contender = vm.start("default", []);
+      const state = vm.pump(64);
+      assert.equal(state.executions.find((item) => item.id === contender).state, "Running");
+      assert.deepEqual(vm.actions(), []);
+      assert.equal(vm.pendingHost.size, 1);
+      vm.collectHeap(true);
+      if (canceled) vm.cancel(contender);
+      vm.complete(held.id, Uint8Array.of(1));
+      if (!canceled) {
+        const acquired = waitForHostCall(vm, contender);
+        vm.complete(acquired.id, Uint8Array.of(2));
+      }
+      settle(vm, holder);
+      settle(vm, contender);
+      assert.equal(vm.result(holder).roots[0].data.Integer, 0n);
+      if (canceled) assert.throws(() => vm.result(contender), { code: "canceled" });
+      else assert.equal(vm.result(contender).roots[0].data.Integer, 0n);
+      vm.release(holder);
+      vm.release(contender);
+    }
+  } finally {
+    vm.close();
+    vm.pump(1);
+  }
+  assert.equal(vm.guestMemory.stats().occupiedBytes, 0n);
 });
 
 test("cancel and close emit one host cancellation and one close action", async () => {

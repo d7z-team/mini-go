@@ -239,7 +239,11 @@ func TestFFIProviderCommittedResponseWinsLaterCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 	call := &ffiProviderCall{result: make(chan ffiProviderOutcome, 1), queued: true, accepted: true}
-	provider := &ffiProvider{limits: normalizeLimits(Limits{}), pending: map[uint64]*ffiProviderCall{1: call}}
+	schema, err := NewSchema(nil, Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := &ffiProvider{limits: normalizeLimits(Limits{}), schema: schema, pending: map[uint64]*ffiProviderCall{1: call}}
 	if err := provider.respond(1, payload, "", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +251,8 @@ func TestFFIProviderCommittedResponseWinsLaterCancellation(t *testing.T) {
 		t.Fatal("cancellation replaced an already committed response")
 	}
 	outcome := <-call.result
-	if outcome.err != nil || len(outcome.values) != 1 || outcome.values[0].Data != "ready" {
+	values, decodeErr := outcome.encoded.Values()
+	if outcome.err != nil || decodeErr != nil || len(values) != 1 || values[0].Data != "ready" {
 		t.Fatalf("response outcome = %#v", outcome)
 	}
 	provider.removePending(1)

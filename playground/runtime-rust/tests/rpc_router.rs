@@ -11,6 +11,7 @@ fn provider(text: &'static str) -> Arc<dyn Provider> {
                 name: "echo".into(),
                 contract_hash: "a".repeat(64),
                 resource_type_hash: String::new(),
+                final_result: false,
             },
             invoke: Some(Arc::new(move |_, _| {
                 Box::pin(async move { Ok(vec![Value::new("string", Data::String(text.into()))]) })

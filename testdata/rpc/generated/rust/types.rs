@@ -32,54 +32,84 @@ pub struct Details {
 }
 impl Details {
     pub fn encode(&self) -> __rpc::Result<__rpc::Value> {
-        Ok(__rpc::Value::new(
-            "conformance.types.v1.Details",
-            __rpc::Data::Struct(vec![
-                __rpc::Field {
-                    id: 1,
-                    value: __rpc::Value::new("string", __rpc::Data::String((self.label).clone())),
-                },
-                __rpc::Field {
-                    id: 2,
-                    value: (self.mode).encode()?,
-                },
-            ]),
-        ))
+        let limits = __rpc::Limits::default();
+        let schema = __rpc::Schema::new(&[], &limits)?;
+        let mut writer = schema.encoder(1, &limits)?;
+        self.write(&mut writer)?;
+        Ok(writer.finish()?.values()?.remove(0))
     }
     pub fn decode(value: &__rpc::Value) -> __rpc::Result<Self> {
-        value.expect_type("conformance.types.v1.Details")?;
-        let __rpc::Data::Struct(items) = &value.data else {
-            return Err(__rpc::Status::new("protocol", "invalid message"));
-        };
-        let mut fields = std::collections::BTreeMap::new();
-        for item in items {
-            if fields.insert(item.id, &item.value).is_some() {
-                return Err(__rpc::Status::new("protocol", "duplicate message field"));
+        let limits = __rpc::Limits::default();
+        let schema = __rpc::Schema::new(&[], &limits)?;
+        let values = schema.encode_values(std::slice::from_ref(value), &limits)?;
+        let mut reader = values.decoder(1)?;
+        let value = Self::read(&mut reader)?;
+        reader.done()?;
+        Ok(value)
+    }
+}
+impl Details {
+    pub fn write(&self, w: &mut __rpc::ValueEncoder) -> __rpc::Result<()> {
+        w.begin("conformance.types.v1.Details", __rpc::ValueKind::Struct)?;
+        w.size(2, 1)?;
+        w.uint(1)?;
+        {
+            let value = &self.label;
+            w.begin("string", __rpc::ValueKind::String)?;
+            w.string(value)?;
+            w.end();
+        }
+        w.uint(2)?;
+        {
+            let value = &self.mode;
+            w.begin("conformance.types.v1.Mode", __rpc::ValueKind::Int)?;
+            w.int(value.0 as i64)?;
+            w.end();
+        }
+        w.end();
+        Ok(())
+    }
+    pub fn read(d: &mut __rpc::ValueDecoder<'_>) -> __rpc::Result<Self> {
+        d.header("conformance.types.v1.Details", __rpc::ValueKind::Struct)?;
+        if d.count()? != 2 {
+            return Err(__rpc::Status::new(
+                "protocol",
+                "invalid message field count",
+            ));
+        }
+        let mut field_1 = None;
+        let mut field_2 = None;
+        for _ in 0..2 {
+            match d.uint()? {
+                1 => {
+                    if field_1.is_some() {
+                        return Err(__rpc::Status::new("protocol", "duplicate message field"));
+                    }
+                    field_1 = Some({
+                        d.header("string", __rpc::ValueKind::String)?;
+                        d.string()?
+                    });
+                }
+                2 => {
+                    if field_2.is_some() {
+                        return Err(__rpc::Status::new("protocol", "duplicate message field"));
+                    }
+                    field_2 = Some({
+                        d.header("conformance.types.v1.Mode", __rpc::ValueKind::Int)?;
+                        Mode(
+                            i32::try_from(d.int()?)
+                                .map_err(|_| __rpc::Status::new("protocol", "enum overflow"))?,
+                        )
+                    });
+                }
+                _ => return Err(__rpc::Status::new("protocol", "unknown message field")),
             }
         }
-        let value = Self {
-            label: {
-                let v = fields
-                    .remove(&1)
-                    .ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?;
-                v.expect_type("string")?;
-                match &v.data {
-                    __rpc::Data::String(item) => item.clone(),
-                    _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
-                }
-            },
-            mode: {
-                let v = fields
-                    .remove(&2)
-                    .ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?;
-                v.expect_type("conformance.types.v1.Mode")?;
-                Mode::decode(v)?
-            },
-        };
-        if !fields.is_empty() {
-            return Err(__rpc::Status::new("protocol", "unknown message field"));
-        }
-        Ok(value)
+        Ok(Self {
+            label: field_1
+                .ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?,
+            mode: field_2.ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?,
+        })
     }
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -103,384 +133,496 @@ pub struct Scalars {
 }
 impl Scalars {
     pub fn encode(&self) -> __rpc::Result<__rpc::Value> {
-        Ok(__rpc::Value::new(
-            "conformance.types.v1.Scalars",
-            __rpc::Data::Struct(vec![
-                __rpc::Field {
-                    id: 1,
-                    value: __rpc::Value::new("int8", __rpc::Data::Int(self.i8 as i64)),
-                },
-                __rpc::Field {
-                    id: 2,
-                    value: __rpc::Value::new("int16", __rpc::Data::Int(self.i16 as i64)),
-                },
-                __rpc::Field {
-                    id: 3,
-                    value: __rpc::Value::new("int32", __rpc::Data::Int(self.i32 as i64)),
-                },
-                __rpc::Field {
-                    id: 4,
-                    value: __rpc::Value::new("int64", __rpc::Data::Int(self.i64)),
-                },
-                __rpc::Field {
-                    id: 5,
-                    value: __rpc::Value::new("uint8", __rpc::Data::Uint(self.u8 as u64)),
-                },
-                __rpc::Field {
-                    id: 6,
-                    value: __rpc::Value::new("uint16", __rpc::Data::Uint(self.u16 as u64)),
-                },
-                __rpc::Field {
-                    id: 7,
-                    value: __rpc::Value::new("uint32", __rpc::Data::Uint(self.u32 as u64)),
-                },
-                __rpc::Field {
-                    id: 8,
-                    value: __rpc::Value::new("uint64", __rpc::Data::Uint(self.u64)),
-                },
-                __rpc::Field {
-                    id: 9,
-                    value: __rpc::Value::new("float32", __rpc::Data::Float(self.f32 as f64)),
-                },
-                __rpc::Field {
-                    id: 10,
-                    value: __rpc::Value::new("float64", __rpc::Data::Float(self.f64)),
-                },
-                __rpc::Field {
-                    id: 11,
-                    value: __rpc::Value::new(
-                        "complex64",
-                        __rpc::Data::Complex((self.c64).re as f64, (self.c64).im as f64),
-                    ),
-                },
-                __rpc::Field {
-                    id: 12,
-                    value: __rpc::Value::new(
-                        "complex128",
-                        __rpc::Data::Complex((self.c128).re, (self.c128).im),
-                    ),
-                },
-                __rpc::Field {
-                    id: 13,
-                    value: __rpc::Value::new(
-                        "map[bool]string",
-                        match &self.flags {
-                            None => __rpc::Data::Nil,
-                            Some(items) => {
-                                let mut values = Vec::with_capacity(items.len());
-                                for (k, v) in items {
-                                    values.push(__rpc::MapEntry {
-                                        key: __rpc::Value::new("bool", __rpc::Data::Bool(*(k))),
-                                        value: __rpc::Value::new(
-                                            "string",
-                                            __rpc::Data::String((v).clone()),
-                                        ),
-                                    });
-                                }
-                                __rpc::Data::Map(values)
-                            }
-                        },
-                    ),
-                },
-                __rpc::Field {
-                    id: 14,
-                    value: __rpc::Value::new(
-                        "map[int64]string",
-                        match &self.numbers {
-                            None => __rpc::Data::Nil,
-                            Some(items) => {
-                                let mut values = Vec::with_capacity(items.len());
-                                for (k, v) in items {
-                                    values.push(__rpc::MapEntry {
-                                        key: __rpc::Value::new("int64", __rpc::Data::Int(*(k))),
-                                        value: __rpc::Value::new(
-                                            "string",
-                                            __rpc::Data::String((v).clone()),
-                                        ),
-                                    });
-                                }
-                                __rpc::Data::Map(values)
-                            }
-                        },
-                    ),
-                },
-                __rpc::Field {
-                    id: 15,
-                    value: __rpc::Value::new("string", __rpc::Data::String((self.r#type).clone())),
-                },
-                __rpc::Field {
-                    id: 16,
-                    value: __rpc::Value::new(
-                        "optional[conformance.types.v1.Scalars]",
-                        match (self.next).as_ref() {
-                            None => __rpc::Data::Nil,
-                            Some(v) => __rpc::Data::Optional(Box::new((v).encode()?)),
-                        },
-                    ),
-                },
-            ]),
-        ))
+        let limits = __rpc::Limits::default();
+        let schema = __rpc::Schema::new(&[], &limits)?;
+        let mut writer = schema.encoder(1, &limits)?;
+        self.write(&mut writer)?;
+        Ok(writer.finish()?.values()?.remove(0))
     }
     pub fn decode(value: &__rpc::Value) -> __rpc::Result<Self> {
-        value.expect_type("conformance.types.v1.Scalars")?;
-        let __rpc::Data::Struct(items) = &value.data else {
-            return Err(__rpc::Status::new("protocol", "invalid message"));
-        };
-        let mut fields = std::collections::BTreeMap::new();
-        for item in items {
-            if fields.insert(item.id, &item.value).is_some() {
-                return Err(__rpc::Status::new("protocol", "duplicate message field"));
+        let limits = __rpc::Limits::default();
+        let schema = __rpc::Schema::new(&[], &limits)?;
+        let values = schema.encode_values(std::slice::from_ref(value), &limits)?;
+        let mut reader = values.decoder(1)?;
+        let value = Self::read(&mut reader)?;
+        reader.done()?;
+        Ok(value)
+    }
+}
+impl Scalars {
+    pub fn write(&self, w: &mut __rpc::ValueEncoder) -> __rpc::Result<()> {
+        w.begin("conformance.types.v1.Scalars", __rpc::ValueKind::Struct)?;
+        w.size(16, 1)?;
+        w.uint(1)?;
+        {
+            let value = &self.i8;
+            w.begin("int8", __rpc::ValueKind::Int)?;
+            w.int(*value as i64)?;
+            w.end();
+        }
+        w.uint(2)?;
+        {
+            let value = &self.i16;
+            w.begin("int16", __rpc::ValueKind::Int)?;
+            w.int(*value as i64)?;
+            w.end();
+        }
+        w.uint(3)?;
+        {
+            let value = &self.i32;
+            w.begin("int32", __rpc::ValueKind::Int)?;
+            w.int(*value as i64)?;
+            w.end();
+        }
+        w.uint(4)?;
+        {
+            let value = &self.i64;
+            w.begin("int64", __rpc::ValueKind::Int)?;
+            w.int(*value)?;
+            w.end();
+        }
+        w.uint(5)?;
+        {
+            let value = &self.u8;
+            w.begin("uint8", __rpc::ValueKind::Uint)?;
+            w.uint(*value as u64)?;
+            w.end();
+        }
+        w.uint(6)?;
+        {
+            let value = &self.u16;
+            w.begin("uint16", __rpc::ValueKind::Uint)?;
+            w.uint(*value as u64)?;
+            w.end();
+        }
+        w.uint(7)?;
+        {
+            let value = &self.u32;
+            w.begin("uint32", __rpc::ValueKind::Uint)?;
+            w.uint(*value as u64)?;
+            w.end();
+        }
+        w.uint(8)?;
+        {
+            let value = &self.u64;
+            w.begin("uint64", __rpc::ValueKind::Uint)?;
+            w.uint(*value)?;
+            w.end();
+        }
+        w.uint(9)?;
+        {
+            let value = &self.f32;
+            w.begin("float32", __rpc::ValueKind::Float)?;
+            w.float(*value as f64)?;
+            w.end();
+        }
+        w.uint(10)?;
+        {
+            let value = &self.f64;
+            w.begin("float64", __rpc::ValueKind::Float)?;
+            w.float(*value)?;
+            w.end();
+        }
+        w.uint(11)?;
+        {
+            let value = &self.c64;
+            w.begin("complex64", __rpc::ValueKind::Complex)?;
+            w.float(value.re as f64)?;
+            w.float(value.im as f64)?;
+            w.end();
+        }
+        w.uint(12)?;
+        {
+            let value = &self.c128;
+            w.begin("complex128", __rpc::ValueKind::Complex)?;
+            w.float(value.re)?;
+            w.float(value.im)?;
+            w.end();
+        }
+        w.uint(13)?;
+        {
+            let value = &self.flags;
+            match value.as_ref() {
+                None => {
+                    w.begin("map[bool]string", __rpc::ValueKind::Nil)?;
+                    w.end();
+                }
+                Some(item) => {
+                    w.begin("map[bool]string", __rpc::ValueKind::Map)?;
+                    w.size(item.len(), 2)?;
+                    let mut entries = Vec::with_capacity(item.len());
+                    for (key, value) in item {
+                        let mut key_writer = w.key_encoder()?;
+                        {
+                            let w = &mut key_writer;
+                            {
+                                let value = key;
+                                w.begin("bool", __rpc::ValueKind::Bool)?;
+                                w.bool(*value)?;
+                                w.end();
+                            }
+                        }
+                        entries.push((key_writer.finish()?, value));
+                    }
+                    entries.sort_by(|a, b| a.0.bytes().cmp(b.0.bytes()));
+                    for (key, value) in entries {
+                        w.key(&key)?;
+                        {
+                            w.begin("string", __rpc::ValueKind::String)?;
+                            w.string(value)?;
+                            w.end();
+                        }
+                    }
+                    w.end();
+                }
             }
         }
-        let value = Self {
-            i8: {
-                let v = fields
-                    .remove(&1)
-                    .ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?;
-                v.expect_type("int8")?;
-                match &v.data {
-                    __rpc::Data::Int(item) => i8::try_from(*item)
-                        .map_err(|_| __rpc::Status::new("protocol", "integer overflow"))?,
-                    _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
+        w.uint(14)?;
+        {
+            let value = &self.numbers;
+            match value.as_ref() {
+                None => {
+                    w.begin("map[int64]string", __rpc::ValueKind::Nil)?;
+                    w.end();
                 }
-            },
-            i16: {
-                let v = fields
-                    .remove(&2)
-                    .ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?;
-                v.expect_type("int16")?;
-                match &v.data {
-                    __rpc::Data::Int(item) => i16::try_from(*item)
-                        .map_err(|_| __rpc::Status::new("protocol", "integer overflow"))?,
-                    _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
-                }
-            },
-            i32: {
-                let v = fields
-                    .remove(&3)
-                    .ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?;
-                v.expect_type("int32")?;
-                match &v.data {
-                    __rpc::Data::Int(item) => i32::try_from(*item)
-                        .map_err(|_| __rpc::Status::new("protocol", "integer overflow"))?,
-                    _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
-                }
-            },
-            i64: {
-                let v = fields
-                    .remove(&4)
-                    .ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?;
-                v.expect_type("int64")?;
-                match &v.data {
-                    __rpc::Data::Int(item) => *item,
-                    _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
-                }
-            },
-            u8: {
-                let v = fields
-                    .remove(&5)
-                    .ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?;
-                v.expect_type("uint8")?;
-                match &v.data {
-                    __rpc::Data::Uint(item) => u8::try_from(*item)
-                        .map_err(|_| __rpc::Status::new("protocol", "integer overflow"))?,
-                    _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
-                }
-            },
-            u16: {
-                let v = fields
-                    .remove(&6)
-                    .ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?;
-                v.expect_type("uint16")?;
-                match &v.data {
-                    __rpc::Data::Uint(item) => u16::try_from(*item)
-                        .map_err(|_| __rpc::Status::new("protocol", "integer overflow"))?,
-                    _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
-                }
-            },
-            u32: {
-                let v = fields
-                    .remove(&7)
-                    .ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?;
-                v.expect_type("uint32")?;
-                match &v.data {
-                    __rpc::Data::Uint(item) => u32::try_from(*item)
-                        .map_err(|_| __rpc::Status::new("protocol", "integer overflow"))?,
-                    _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
-                }
-            },
-            u64: {
-                let v = fields
-                    .remove(&8)
-                    .ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?;
-                v.expect_type("uint64")?;
-                match &v.data {
-                    __rpc::Data::Uint(item) => *item,
-                    _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
-                }
-            },
-            f32: {
-                let v = fields
-                    .remove(&9)
-                    .ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?;
-                v.expect_type("float32")?;
-                match &v.data {
-                    __rpc::Data::Float(item) => *item as f32,
-                    _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
-                }
-            },
-            f64: {
-                let v = fields
-                    .remove(&10)
-                    .ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?;
-                v.expect_type("float64")?;
-                match &v.data {
-                    __rpc::Data::Float(item) => *item,
-                    _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
-                }
-            },
-            c64: {
-                let v = fields
-                    .remove(&11)
-                    .ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?;
-                v.expect_type("complex64")?;
-                match &v.data {
-                    __rpc::Data::Complex(re, im) => __rpc::Complex32 {
-                        re: *re as _,
-                        im: *im as _,
-                    },
-                    _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
-                }
-            },
-            c128: {
-                let v = fields
-                    .remove(&12)
-                    .ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?;
-                v.expect_type("complex128")?;
-                match &v.data {
-                    __rpc::Data::Complex(re, im) => __rpc::Complex64 {
-                        re: *re as _,
-                        im: *im as _,
-                    },
-                    _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
-                }
-            },
-            flags: {
-                let v = fields
-                    .remove(&13)
-                    .ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?;
-                v.expect_type("map[bool]string")?;
-                match &v.data {
-                    __rpc::Data::Nil => None,
-                    __rpc::Data::Map(items) => {
-                        let mut values = std::collections::BTreeMap::new();
-                        for item in items {
-                            let key = {
-                                let v = &item.key;
-                                v.expect_type("bool")?;
-                                match &v.data {
-                                    __rpc::Data::Bool(item) => *item,
-                                    _ => {
-                                        return Err(__rpc::Status::new(
-                                            "protocol",
-                                            "invalid typed MRPC value",
-                                        ));
-                                    }
-                                }
-                            };
-                            let value = {
-                                let v = &item.value;
-                                v.expect_type("string")?;
-                                match &v.data {
-                                    __rpc::Data::String(item) => item.clone(),
-                                    _ => {
-                                        return Err(__rpc::Status::new(
-                                            "protocol",
-                                            "invalid typed MRPC value",
-                                        ));
-                                    }
-                                }
-                            };
-                            values.insert(key, value);
+                Some(item) => {
+                    w.begin("map[int64]string", __rpc::ValueKind::Map)?;
+                    w.size(item.len(), 2)?;
+                    let mut entries = Vec::with_capacity(item.len());
+                    for (key, value) in item {
+                        let mut key_writer = w.key_encoder()?;
+                        {
+                            let w = &mut key_writer;
+                            {
+                                let value = key;
+                                w.begin("int64", __rpc::ValueKind::Int)?;
+                                w.int(*value)?;
+                                w.end();
+                            }
                         }
-                        Some(values)
+                        entries.push((key_writer.finish()?, value));
                     }
-                    _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
-                }
-            },
-            numbers: {
-                let v = fields
-                    .remove(&14)
-                    .ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?;
-                v.expect_type("map[int64]string")?;
-                match &v.data {
-                    __rpc::Data::Nil => None,
-                    __rpc::Data::Map(items) => {
-                        let mut values = std::collections::BTreeMap::new();
-                        for item in items {
-                            let key = {
-                                let v = &item.key;
-                                v.expect_type("int64")?;
-                                match &v.data {
-                                    __rpc::Data::Int(item) => *item,
-                                    _ => {
-                                        return Err(__rpc::Status::new(
-                                            "protocol",
-                                            "invalid typed MRPC value",
-                                        ));
-                                    }
-                                }
-                            };
-                            let value = {
-                                let v = &item.value;
-                                v.expect_type("string")?;
-                                match &v.data {
-                                    __rpc::Data::String(item) => item.clone(),
-                                    _ => {
-                                        return Err(__rpc::Status::new(
-                                            "protocol",
-                                            "invalid typed MRPC value",
-                                        ));
-                                    }
-                                }
-                            };
-                            values.insert(key, value);
+                    entries.sort_by(|a, b| a.0.bytes().cmp(b.0.bytes()));
+                    for (key, value) in entries {
+                        w.key(&key)?;
+                        {
+                            w.begin("string", __rpc::ValueKind::String)?;
+                            w.string(value)?;
+                            w.end();
                         }
-                        Some(values)
                     }
-                    _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
+                    w.end();
                 }
-            },
-            r#type: {
-                let v = fields
-                    .remove(&15)
-                    .ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?;
-                v.expect_type("string")?;
-                match &v.data {
-                    __rpc::Data::String(item) => item.clone(),
-                    _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
-                }
-            },
-            next: {
-                let v = fields
-                    .remove(&16)
-                    .ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?;
-                v.expect_type("optional[conformance.types.v1.Scalars]")?;
-                match &v.data {
-                    __rpc::Data::Nil => None,
-                    __rpc::Data::Optional(item) => Some({
-                        let v = item;
-                        v.expect_type("conformance.types.v1.Scalars")?;
-                        Box::new(Scalars::decode(v)?)
-                    }),
-                    _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
-                }
-            },
-        };
-        if !fields.is_empty() {
-            return Err(__rpc::Status::new("protocol", "unknown message field"));
+            }
         }
-        Ok(value)
+        w.uint(15)?;
+        {
+            let value = &self.r#type;
+            w.begin("string", __rpc::ValueKind::String)?;
+            w.string(value)?;
+            w.end();
+        }
+        w.uint(16)?;
+        {
+            let value = &self.next;
+            match value.as_ref() {
+                None => {
+                    w.begin(
+                        "optional[conformance.types.v1.Scalars]",
+                        __rpc::ValueKind::Nil,
+                    )?;
+                    w.end();
+                }
+                Some(item) => {
+                    w.begin(
+                        "optional[conformance.types.v1.Scalars]",
+                        __rpc::ValueKind::Optional,
+                    )?;
+                    {
+                        let value = item;
+                        value.write(w)?;
+                    }
+                    w.end();
+                }
+            }
+        }
+        w.end();
+        Ok(())
+    }
+    pub fn read(d: &mut __rpc::ValueDecoder<'_>) -> __rpc::Result<Self> {
+        d.header("conformance.types.v1.Scalars", __rpc::ValueKind::Struct)?;
+        if d.count()? != 16 {
+            return Err(__rpc::Status::new(
+                "protocol",
+                "invalid message field count",
+            ));
+        }
+        let mut field_1 = None;
+        let mut field_2 = None;
+        let mut field_3 = None;
+        let mut field_4 = None;
+        let mut field_5 = None;
+        let mut field_6 = None;
+        let mut field_7 = None;
+        let mut field_8 = None;
+        let mut field_9 = None;
+        let mut field_10 = None;
+        let mut field_11 = None;
+        let mut field_12 = None;
+        let mut field_13 = None;
+        let mut field_14 = None;
+        let mut field_15 = None;
+        let mut field_16 = None;
+        for _ in 0..16 {
+            match d.uint()? {
+                1 => {
+                    if field_1.is_some() {
+                        return Err(__rpc::Status::new("protocol", "duplicate message field"));
+                    }
+                    field_1 = Some({
+                        d.header("int8", __rpc::ValueKind::Int)?;
+                        i8::try_from(d.int()?)
+                            .map_err(|_| __rpc::Status::new("protocol", "integer overflow"))?
+                    });
+                }
+                2 => {
+                    if field_2.is_some() {
+                        return Err(__rpc::Status::new("protocol", "duplicate message field"));
+                    }
+                    field_2 = Some({
+                        d.header("int16", __rpc::ValueKind::Int)?;
+                        i16::try_from(d.int()?)
+                            .map_err(|_| __rpc::Status::new("protocol", "integer overflow"))?
+                    });
+                }
+                3 => {
+                    if field_3.is_some() {
+                        return Err(__rpc::Status::new("protocol", "duplicate message field"));
+                    }
+                    field_3 = Some({
+                        d.header("int32", __rpc::ValueKind::Int)?;
+                        i32::try_from(d.int()?)
+                            .map_err(|_| __rpc::Status::new("protocol", "integer overflow"))?
+                    });
+                }
+                4 => {
+                    if field_4.is_some() {
+                        return Err(__rpc::Status::new("protocol", "duplicate message field"));
+                    }
+                    field_4 = Some({
+                        d.header("int64", __rpc::ValueKind::Int)?;
+                        d.int()?
+                    });
+                }
+                5 => {
+                    if field_5.is_some() {
+                        return Err(__rpc::Status::new("protocol", "duplicate message field"));
+                    }
+                    field_5 = Some({
+                        d.header("uint8", __rpc::ValueKind::Uint)?;
+                        u8::try_from(d.uint()?)
+                            .map_err(|_| __rpc::Status::new("protocol", "integer overflow"))?
+                    });
+                }
+                6 => {
+                    if field_6.is_some() {
+                        return Err(__rpc::Status::new("protocol", "duplicate message field"));
+                    }
+                    field_6 = Some({
+                        d.header("uint16", __rpc::ValueKind::Uint)?;
+                        u16::try_from(d.uint()?)
+                            .map_err(|_| __rpc::Status::new("protocol", "integer overflow"))?
+                    });
+                }
+                7 => {
+                    if field_7.is_some() {
+                        return Err(__rpc::Status::new("protocol", "duplicate message field"));
+                    }
+                    field_7 = Some({
+                        d.header("uint32", __rpc::ValueKind::Uint)?;
+                        u32::try_from(d.uint()?)
+                            .map_err(|_| __rpc::Status::new("protocol", "integer overflow"))?
+                    });
+                }
+                8 => {
+                    if field_8.is_some() {
+                        return Err(__rpc::Status::new("protocol", "duplicate message field"));
+                    }
+                    field_8 = Some({
+                        d.header("uint64", __rpc::ValueKind::Uint)?;
+                        d.uint()?
+                    });
+                }
+                9 => {
+                    if field_9.is_some() {
+                        return Err(__rpc::Status::new("protocol", "duplicate message field"));
+                    }
+                    field_9 = Some({
+                        d.header("float32", __rpc::ValueKind::Float)?;
+                        {
+                            let raw = d.float()?;
+                            let value = raw as f32;
+                            if !raw.is_nan() && value as f64 != raw {
+                                return Err(__rpc::Status::new("protocol", "float overflow"));
+                            }
+                            value
+                        }
+                    });
+                }
+                10 => {
+                    if field_10.is_some() {
+                        return Err(__rpc::Status::new("protocol", "duplicate message field"));
+                    }
+                    field_10 = Some({
+                        d.header("float64", __rpc::ValueKind::Float)?;
+                        d.float()?
+                    });
+                }
+                11 => {
+                    if field_11.is_some() {
+                        return Err(__rpc::Status::new("protocol", "duplicate message field"));
+                    }
+                    field_11 = Some({
+                        d.header("complex64", __rpc::ValueKind::Complex)?;
+                        {
+                            let re = d.float()?;
+                            let im = d.float()?;
+                            if (!re.is_nan() && (re as f32) as f64 != re)
+                                || (!im.is_nan() && (im as f32) as f64 != im)
+                            {
+                                return Err(__rpc::Status::new("protocol", "complex overflow"));
+                            }
+                            __rpc::Complex32 {
+                                re: re as f32,
+                                im: im as f32,
+                            }
+                        }
+                    });
+                }
+                12 => {
+                    if field_12.is_some() {
+                        return Err(__rpc::Status::new("protocol", "duplicate message field"));
+                    }
+                    field_12 = Some({
+                        d.header("complex128", __rpc::ValueKind::Complex)?;
+                        {
+                            let re = d.float()?;
+                            let im = d.float()?;
+                            __rpc::Complex64 { re, im }
+                        }
+                    });
+                }
+                13 => {
+                    if field_13.is_some() {
+                        return Err(__rpc::Status::new("protocol", "duplicate message field"));
+                    }
+                    field_13 = Some(match d.kind("map[bool]string")? {
+                        __rpc::ValueKind::Nil => None,
+                        __rpc::ValueKind::Map => Some({
+                            let count = d.count()?;
+                            let mut values = std::collections::BTreeMap::new();
+                            for _ in 0..count {
+                                let key = {
+                                    d.header("bool", __rpc::ValueKind::Bool)?;
+                                    d.bool()?
+                                };
+                                let value = {
+                                    d.header("string", __rpc::ValueKind::String)?;
+                                    d.string()?
+                                };
+                                if values.insert(key, value).is_some() {
+                                    return Err(__rpc::Status::new(
+                                        "protocol",
+                                        "duplicate MRPC map key",
+                                    ));
+                                }
+                            }
+                            values
+                        }),
+                        _ => {
+                            return Err(__rpc::Status::new("protocol", "invalid MRPC typed value"));
+                        }
+                    });
+                }
+                14 => {
+                    if field_14.is_some() {
+                        return Err(__rpc::Status::new("protocol", "duplicate message field"));
+                    }
+                    field_14 = Some(match d.kind("map[int64]string")? {
+                        __rpc::ValueKind::Nil => None,
+                        __rpc::ValueKind::Map => Some({
+                            let count = d.count()?;
+                            let mut values = std::collections::BTreeMap::new();
+                            for _ in 0..count {
+                                let key = {
+                                    d.header("int64", __rpc::ValueKind::Int)?;
+                                    d.int()?
+                                };
+                                let value = {
+                                    d.header("string", __rpc::ValueKind::String)?;
+                                    d.string()?
+                                };
+                                if values.insert(key, value).is_some() {
+                                    return Err(__rpc::Status::new(
+                                        "protocol",
+                                        "duplicate MRPC map key",
+                                    ));
+                                }
+                            }
+                            values
+                        }),
+                        _ => {
+                            return Err(__rpc::Status::new("protocol", "invalid MRPC typed value"));
+                        }
+                    });
+                }
+                15 => {
+                    if field_15.is_some() {
+                        return Err(__rpc::Status::new("protocol", "duplicate message field"));
+                    }
+                    field_15 = Some({
+                        d.header("string", __rpc::ValueKind::String)?;
+                        d.string()?
+                    });
+                }
+                16 => {
+                    if field_16.is_some() {
+                        return Err(__rpc::Status::new("protocol", "duplicate message field"));
+                    }
+                    field_16 = Some(match d.kind("optional[conformance.types.v1.Scalars]")? {
+                        __rpc::ValueKind::Nil => None,
+                        __rpc::ValueKind::Optional => Some(Box::new(Scalars::read(d)?)),
+                        _ => {
+                            return Err(__rpc::Status::new("protocol", "invalid MRPC typed value"));
+                        }
+                    });
+                }
+                _ => return Err(__rpc::Status::new("protocol", "unknown message field")),
+            }
+        }
+        Ok(Self {
+            i8: field_1.ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?,
+            i16: field_2.ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?,
+            i32: field_3.ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?,
+            i64: field_4.ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?,
+            u8: field_5.ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?,
+            u16: field_6.ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?,
+            u32: field_7.ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?,
+            u64: field_8.ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?,
+            f32: field_9.ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?,
+            f64: field_10.ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?,
+            c64: field_11.ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?,
+            c128: field_12
+                .ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?,
+            flags: field_13
+                .ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?,
+            numbers: field_14
+                .ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?,
+            r#type: field_15
+                .ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?,
+            next: field_16
+                .ok_or_else(|| __rpc::Status::new("protocol", "missing message field"))?,
+        })
     }
 }
 #[allow(clippy::type_complexity)]
@@ -541,29 +683,40 @@ impl __rpc::Resource for CounterResource {
         arguments: Vec<__rpc::Value>,
     ) -> __rpc::BoxFuture<'_, __rpc::Result<Vec<__rpc::Value>>> {
         Box::pin(async move {
+            let limits = __rpc::Limits::default();
+            let schema = __rpc::Schema::new(&[], &limits)?;
+            let arguments = schema.encode_values(&arguments, &limits)?;
+            self.invoke_encoded(context, method, arguments)
+                .await?
+                .values()
+        })
+    }
+    fn invoke_encoded(
+        &self,
+        context: __rpc::CallContext,
+        method: String,
+        arguments: __rpc::EncodedValues,
+    ) -> __rpc::BoxFuture<'_, __rpc::Result<__rpc::EncodedValues>> {
+        Box::pin(async move {
             match method.as_str() {
                 "Add" => {
-                    if arguments.len() != 1 {
-                        return Err(__rpc::Status::new(
-                            "invalid_argument",
-                            "invalid argument count",
-                        ));
-                    }
+                    let mut decoder = arguments.decoder(1)?;
+                    let d = &mut decoder;
                     let arg0 = {
-                        let v = &arguments[0];
-                        v.expect_type("int64")?;
-                        match &v.data {
-                            __rpc::Data::Int(item) => *item,
-                            _ => {
-                                return Err(__rpc::Status::new(
-                                    "protocol",
-                                    "invalid typed MRPC value",
-                                ));
-                            }
-                        }
+                        d.header("int64", __rpc::ValueKind::Int)?;
+                        d.int()?
                     };
+                    d.done()?;
                     let result = self.handler.add(context.clone(), arg0).await?;
-                    Ok(vec![__rpc::Value::new("int64", __rpc::Data::Int(result.0))])
+                    let mut encoder = arguments.schema().encoder(1, arguments.limits())?;
+                    let w = &mut encoder;
+                    {
+                        let value = &result.0;
+                        w.begin("int64", __rpc::ValueKind::Int)?;
+                        w.int(*value)?;
+                        w.end();
+                    }
+                    encoder.finish()
                 }
                 _ => Err(__rpc::Status::new(
                     "unimplemented",
@@ -607,39 +760,48 @@ impl CounterClient {
     }
     pub async fn add(&self, context: __rpc::CallContext, arg0: i64) -> __rpc::Result<(i64,)> {
         let routes = self.handle.routes();
-        let arguments = vec![__rpc::Value::new("int64", __rpc::Data::Int(arg0))];
+        let limits = __rpc::Limits::default();
+        let mut encoder = routes.schema().encoder(1, &limits)?;
+        let w = &mut encoder;
+        {
+            let value = &arg0;
+            w.begin("int64", __rpc::ValueKind::Int)?;
+            w.int(*value)?;
+            w.end();
+        }
         let result = routes
-            .invoke(
+            .invoke_encoded(
                 context,
-                __rpc::Call {
-                    method: __rpc::Method {
-                        id: "conformance.types.v1::Counter.Add".into(),
-                        service: "conformance.types.v1::Counter".into(),
-                        name: "Add".into(),
-                        contract_hash:
-                            "248320ddb22a94bbc9c5fb1bdb3bdc2c51b79d7c328fccaf2ee66fdef8ae6174"
-                                .into(),
-                        resource_type_hash:
-                            "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d"
-                                .into(),
-                    },
-                    receiver: Some(self.handle.reference(routes)?),
-                    arguments,
+                __rpc::Method {
+                    id: "conformance.types.v1::Counter.Add".into(),
+                    service: "conformance.types.v1::Counter".into(),
+                    name: "Add".into(),
+                    contract_hash:
+                        "248320ddb22a94bbc9c5fb1bdb3bdc2c51b79d7c328fccaf2ee66fdef8ae6174".into(),
+                    resource_type_hash:
+                        "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d".into(),
+                    final_result: true,
                 },
+                Some(self.handle.reference(routes)?),
+                encoder.finish()?,
             )
             .await?;
-        if result.values.len() != 1 {
-            return Err(__rpc::Status::new("protocol", "invalid result count"));
-        }
-        let out0 = {
-            let v = &result.values[0];
-            v.expect_type("int64")?;
-            match &v.data {
-                __rpc::Data::Int(item) => *item,
-                _ => return Err(__rpc::Status::new("protocol", "invalid typed MRPC value")),
-            }
+        let values = if let Some(values) = &result.encoded {
+            values.clone()
+        } else {
+            routes.schema().encode_values(&result.values, &limits)?
         };
-        result.accept().await?.consume();
+        let mut decoder = values.decoder(1)?;
+        let d = &mut decoder;
+        let out0 = {
+            d.header("int64", __rpc::ValueKind::Int)?;
+            d.int()?
+        };
+        d.done()?;
+        result
+            .accept()
+            .await?
+            .consume_encoded(routes.schema(), &limits)?;
         Ok((out0,))
     }
 }
@@ -651,5 +813,6 @@ pub fn contract() -> __rpc::Contract {
         contract_hash: "248320ddb22a94bbc9c5fb1bdb3bdc2c51b79d7c328fccaf2ee66fdef8ae6174".into(),
         resource_type_hash: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d"
             .into(),
+        final_result: true,
     }])
 }

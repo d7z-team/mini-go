@@ -28,6 +28,8 @@ pub struct EndpointOptions {
     pub lease_ttl: Duration,
     pub admission_timeout: Duration,
     pub max_call_duration: Option<Duration>,
+    pub observer: Option<CallObserver>,
+    pub budget: Option<Arc<Budget>>,
 }
 impl Default for EndpointOptions {
     fn default() -> Self {
@@ -37,27 +39,36 @@ impl Default for EndpointOptions {
             lease_ttl: Duration::from_secs(60),
             admission_timeout: Duration::from_secs(10),
             max_call_duration: None,
+            observer: None,
+            budget: None,
         }
     }
 }
 
 struct Queued {
     frame: Frame,
+    payload: Vec<u8>,
     queued: Instant,
     context: Option<CallContext>,
     written: oneshot::Sender<Result<Instant>>,
     _bytes: OwnedSemaphorePermit,
+    _shared_bytes: Option<super::budget::BudgetBytes>,
 }
 struct InboundBinding {
     routes: Arc<RouteSet>,
     _permit: OwnedSemaphorePermit,
+    schema: Arc<Schema>,
+    methods: Vec<Method>,
 }
 struct InboundResult {
+    method: Method,
     binding: u64,
     result: PendingResult,
     expiration: Cancellation,
     expires_at: Instant,
     _permit: OwnedSemaphorePermit,
+    _bytes: OwnedSemaphorePermit,
+    _shared_bytes: Option<super::budget::BudgetBytes>,
 }
 struct Pending {
     kind: u64,
@@ -97,6 +108,8 @@ struct EndpointState {
     origin: String,
     state: Mutex<ProtocolState>,
     stopping: Cancellation,
+    draining: AtomicBool,
+    peer_draining: AtomicBool,
     ready: watch::Receiver<bool>,
     done: watch::Receiver<bool>,
     next_request: AtomicU64,
@@ -110,6 +123,9 @@ struct EndpointState {
     result_slots: Arc<Semaphore>,
     outbound_results: Arc<Semaphore>,
     bytes: Arc<Semaphore>,
+    receive_bytes: Arc<Semaphore>,
+    peer_credit: Arc<Semaphore>,
+    credit_changed: tokio::sync::Notify,
     control_bytes: Arc<Semaphore>,
     replies: mpsc::Sender<Queued>,
     requests: mpsc::Sender<Queued>,
@@ -118,6 +134,50 @@ struct EndpointState {
 
 pub struct Endpoint {
     state: Arc<EndpointState>,
+}
+
+#[doc(hidden)]
+pub struct ReceiveCredit {
+    owner: std::sync::Weak<EndpointState>,
+    bytes: usize,
+    permits: Mutex<Option<(OwnedSemaphorePermit, Option<super::budget::BudgetBytes>)>>,
+}
+impl std::fmt::Debug for ReceiveCredit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReceiveCredit")
+            .field("bytes", &self.bytes)
+            .finish()
+    }
+}
+impl ReceiveCredit {
+    fn release(&self) -> Option<(Arc<EndpointState>, u64)> {
+        drop(self.permits.lock().unwrap().take()?);
+        if let Some(owner) = self.owner.upgrade()
+            && !owner.stopping.is_cancelled()
+        {
+            return Some((owner, self.bytes as u64));
+        }
+        None
+    }
+}
+impl Drop for ReceiveCredit {
+    fn drop(&mut self) {
+        if let Some((owner, bytes)) = self.release() {
+            let runtime = owner.runtime.clone();
+            runtime.spawn(async move {
+                if let Err(error) = owner
+                    .enqueue(Frame {
+                        kind: CREDIT,
+                        binding: bytes,
+                        ..Frame::default()
+                    })
+                    .await
+                {
+                    owner.fail(error);
+                }
+            });
+        }
+    }
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EndpointStats {
@@ -223,17 +283,22 @@ impl Endpoint {
             outbound_bindings: Arc::new(Semaphore::new(limits.max_bindings)),
             result_slots: Arc::new(Semaphore::new(limits.max_pending_results)),
             outbound_results: Arc::new(Semaphore::new(limits.max_pending_results)),
-            bytes: Arc::new(Semaphore::new(limits.max_in_flight_bytes)),
+            bytes: Arc::new(Semaphore::new(limits.max_in_flight_bytes / 2)),
+            receive_bytes: Arc::new(Semaphore::new(limits.max_in_flight_bytes / 2)),
+            peer_credit: Arc::new(Semaphore::new(0)),
+            credit_changed: tokio::sync::Notify::new(),
             control_bytes: Arc::new(Semaphore::new(
                 limits
                     .max_frame_bytes
-                    .saturating_mul(limits.max_pending_controls)
+                    .saturating_mul(32)
                     .min(limits.max_in_flight_bytes),
             )),
             replies,
             requests,
             options,
             request_gate: Arc::new(tokio::sync::Mutex::new(())),
+            draining: AtomicBool::new(false),
+            peer_draining: AtomicBool::new(false),
         });
         let owner = state.clone();
         runtime.spawn(async move {
@@ -357,6 +422,52 @@ impl Endpoint {
         self.state
             .fail(Status::new("unavailable", "RPC endpoint shut down"));
     }
+    pub async fn begin_drain(&self) -> Result<()> {
+        if !self.state.draining.swap(true, Ordering::AcqRel) {
+            self.state
+                .ready(CallContext::with_deadline(
+                    Instant::now() + self.state.options.lease_ttl,
+                ))
+                .await?;
+            self.state
+                .enqueue(Frame {
+                    kind: DRAIN,
+                    ..Frame::default()
+                })
+                .await?;
+        }
+        Ok(())
+    }
+    pub async fn drain(&self, context: CallContext) -> Result<()> {
+        if let Err(error) = context.run(self.begin_drain()).await {
+            self.state.fail(error.clone());
+            return Err(error);
+        }
+        let result = context
+            .run(async {
+                loop {
+                    {
+                        let state = self.state.state.lock().unwrap();
+                        if state.active.is_empty()
+                            && state.results.is_empty()
+                            && self.state.inbound_slots.available_permits()
+                                == self.state.options.limits.max_pending_calls
+                        {
+                            return Ok(());
+                        }
+                        if let Some(error) = &state.failure {
+                            return Err(error.clone());
+                        }
+                    }
+                    super::platform::sleep_until(Instant::now() + Duration::from_millis(5)).await;
+                }
+            })
+            .await;
+        if let Err(error) = &result {
+            self.state.fail(error.clone());
+        }
+        result
+    }
     pub async fn shutdown(&self) -> Result<()> {
         self.begin_shutdown();
         let mut done = self.state.done.clone();
@@ -464,7 +575,17 @@ impl EndpointState {
     ) -> Result<oneshot::Receiver<Result<Instant>>> {
         frame.origin = self.origin.clone();
         let limits = self.state.lock().unwrap().outbound_limits.clone();
-        let size = frame.encode(limits.max_message_bytes)?.len();
+        let stage = context.as_ref().and_then(CallContext::stage);
+        let payload = frame.encode(limits.max_message_bytes)?;
+        if let Some(context) = &context {
+            context.record("encode", stage);
+        }
+        let size = payload.len();
+        if frame.timeout == 0 {
+            frame.values.clear();
+            frame.call = None;
+            frame.contract = None;
+        }
         if matches!(frame.kind, RENEW | RENEW_ACK)
             && size > limits.max_frame_bytes.saturating_sub(35)
         {
@@ -481,6 +602,18 @@ impl EndpointState {
             .clone()
             .try_acquire_many_owned(size as u32)
             .map_err(|_| Status::exhausted("RPC queued bytes limit exceeded"))?;
+        let shared_bytes = self
+            .options
+            .budget
+            .as_ref()
+            .map(|budget| {
+                if control {
+                    budget.reserve_control_bytes(size)
+                } else {
+                    budget.reserve_bytes(size)
+                }
+            })
+            .transpose()?;
         let queue = if control {
             &self.replies
         } else {
@@ -489,7 +622,7 @@ impl EndpointState {
         let (written, receipt) = oneshot::channel();
         tokio::select! {
             _ = self.stopping.cancelled() => Err(self.error()),
-            result = super::platform::timeout(self.options.lease_ttl, queue.send(Queued { frame, context, written, queued: Instant::now(), _bytes: bytes })) => result.map_err(|_| Status::new("deadline_exceeded", "RPC write queue stalled"))?.map_err(|_| self.error()),
+            result = super::platform::timeout(self.options.lease_ttl, queue.send(Queued { frame, payload, context, written, queued: Instant::now(), _bytes: bytes, _shared_bytes:shared_bytes })) => result.map_err(|_| Status::new("deadline_exceeded", "RPC write queue stalled"))?.map_err(|_| self.error()),
         }?;
         drop(gate);
         Ok(receipt)
@@ -499,68 +632,104 @@ impl EndpointState {
         mut replies: mpsc::Receiver<Queued>,
         mut requests: mpsc::Receiver<Queued>,
     ) {
+        struct Sending {
+            queued: Queued,
+            payload: Vec<u8>,
+            offset: usize,
+            id: u64,
+        }
         let result: Result<()> = async {
+            let mut messages = std::collections::VecDeque::<Sending>::new();
             let mut id = 0u64;
+            let mut control_burst = 0;
             loop {
-                let queued = tokio::select! {
-                    _ = self.stopping.cancelled() => return Ok(()),
-                    value = replies.recv() => value,
-                    value = requests.recv() => value,
-                };
-                let Some(mut queued) = queued else { return Ok(()); };
-                if let Some(context) = &queued.context
-                    && let Err(error) = context.check() {
-                    let _ = queued.written.send(Err(error));
-                    continue;
+                if self.stopping.is_cancelled() { return Ok(()); }
+                if let Ok(mut queued) = requests.try_recv() {
+                    let limits = self.state.lock().unwrap().outbound_limits.clone();
+                    let payload = self.prepare_payload(&mut queued, &limits)?;
+                    messages.push_back(Sending { queued, payload, offset:0, id:0 });
                 }
-                if queued.queued.elapsed() >= self.options.lease_ttl {
-                    let _ = queued.written.send(Err(Status::new("deadline_exceeded", "RPC write queue stalled")));
-                    continue;
+                let mut control = if messages.is_empty() || control_burst < 4 { replies.try_recv().ok() } else { None };
+                if control.is_none() && messages.is_empty() {
+                    let queued = tokio::select! {
+                        _ = self.stopping.cancelled() => return Ok(()),
+                        value = replies.recv() => { control = value; None },
+                        value = requests.recv() => value,
+                    };
+                    if let Some(mut queued) = queued {
+                        let limits = self.state.lock().unwrap().outbound_limits.clone();
+                        let payload = self.prepare_payload(&mut queued, &limits)?;
+                        messages.push_back(Sending { queued, payload, offset:0, id:0 });
+                    }
+                    if control.is_none() && messages.is_empty() { return Ok(()); }
                 }
                 let limits = self.state.lock().unwrap().outbound_limits.clone();
-                let payload = self.prepare_payload(&mut queued, &limits)?;
-                let message_id = self.message_id(queued.frame.kind, payload.len(), &limits, &mut id)?;
-                if message_id == 0 {
-                    self.write_payload(&payload, &limits, message_id).await?;
+                if let Some(mut queued) = control {
+                    if let Some(context) = &queued.context && let Err(error) = context.check() { let _ = queued.written.send(Err(error)); continue; }
+                    let payload = self.prepare_payload(&mut queued, &limits)?;
+                    if let Some(observation)=queued.context.as_ref().and_then(|context|context.observation.as_ref()){observation.record("queue",queued.queued.elapsed());}
+                    self.write_payload(&payload, &limits, 0, queued.context.as_ref()).await?;
                     self.complete_write(queued, Instant::now());
+                    control_burst += 1;
                     continue;
                 }
-                let chunk_size = limits.max_frame_bytes - 35;
-                let mut sent_at = Instant::now();
-                for (index, chunk) in payload.chunks(chunk_size).enumerate() {
-                    for _ in 0..4 {
-                        if let Ok(mut control) = replies.try_recv() {
-                            if let Some(context) = &control.context
-                                && let Err(error) = context.check() {
-                                let _ = control.written.send(Err(error));
+                let mut message = messages.pop_front().unwrap();
+                if message.offset==0 && message.queued.queued.elapsed()>=self.options.lease_ttl {
+                    let _=message.queued.written.send(Err(Status::new("deadline_exceeded","RPC write queue stalled")));continue;
+                }
+                if let Some(context) = &message.queued.context && let Err(error) = context.check() {
+                    let _ = message.queued.written.send(Err(error.clone()));
+                    if message.offset != 0 { return Err(error); }
+                    continue;
+                }
+                if message.id==0 && !matches!(message.queued.frame.kind,HELLO|READY) {
+                    match self.peer_credit.clone().try_acquire_many_owned(message.payload.len() as u32) {
+                        Ok(permit)=>permit.forget(),
+                        Err(_)=> {
+                            if let Some(index)=messages.iter().position(|message|message.id!=0) {
+                                messages.push_front(message);
+                                message=messages.remove(index+1).unwrap();
+                            } else {
+                                messages.push_front(message);
+                                let waiting=messages.front().unwrap().queued.context.clone().unwrap_or_default();
+                                tokio::select! {
+                                    _=self.stopping.cancelled()=>return Ok(()),
+                                    _=waiting.cancellation.cancelled()=>{},
+                                    _=super::platform::sleep_until(waiting.deadline.unwrap_or_else(||Instant::now()+self.options.lease_ttl))=>{},
+                                    _=self.credit_changed.notified()=>{},
+                                    control=replies.recv()=>{
+                                        if let Some(mut control)=control {
+                                            let payload=self.prepare_payload(&mut control,&limits)?;
+                                            if let Some(observation)=control.context.as_ref().and_then(|context|context.observation.as_ref()){observation.record("queue",control.queued.elapsed());}
+                                            self.write_payload(&payload,&limits,0,control.context.as_ref()).await?;
+                                            self.complete_write(control,Instant::now());
+                                        }
+                                    }
+                                }
                                 continue;
                             }
-                            let control_payload = self.prepare_payload(&mut control, &limits)?;
-                            self.write_payload(&control_payload, &limits, 0).await?;
-                            self.complete_write(control, Instant::now());
-                        } else {
-                            break;
                         }
                     }
-                    let fragment = encode_fragment(
-                        message_id,
-                        payload.len(),
-                        index * chunk_size,
-                        chunk,
-                        limits.max_frame_bytes,
-                    )?;
-                    sent_at = Instant::now();
-                    if (index + 1) * chunk_size >= payload.len() { self.record_operation(&queued, sent_at); }
-                    let write = async {
-                        super::platform::timeout(self.options.lease_ttl, self.conn.write(fragment)).await
-                            .map_err(|_| Status::new("deadline_exceeded", "RPC physical write timed out"))?
-                    };
-                    tokio::select! {
-                        _ = self.stopping.cancelled() => return Ok(()),
-                        result = async { if let Some(context) = &queued.context { context.run(write).await } else { write.await } } => result?,
-                    }
                 }
-                self.complete_write(queued, sent_at);
+                if message.id == 0 {
+                    id = id.checked_add(1).ok_or_else(|| Status::exhausted("RPC fragment ID exhausted"))?;
+                    message.id = id;
+                }
+                let end = (message.offset + limits.max_frame_bytes - 35).min(message.payload.len());
+                let fragment = encode_fragment(message.id, message.payload.len(), message.offset, &message.payload[message.offset..end], limits.max_frame_bytes)?;
+                let sent_at = Instant::now();
+                let wire_bytes=fragment.len();
+                if let Some(observation)=message.queued.context.as_ref().and_then(|context|context.observation.as_ref()){observation.record("queue",sent_at.saturating_duration_since(message.queued.queued));}
+                if end == message.payload.len() { self.record_operation(&message.queued, sent_at); }
+                let write = async { super::platform::timeout(self.options.lease_ttl, self.conn.write(fragment)).await.map_err(|_| Status::new("deadline_exceeded", "RPC physical write timed out"))? };
+                tokio::select! {
+                    _ = self.stopping.cancelled() => return Ok(()),
+                    result = async { if let Some(context) = &message.queued.context { context.run(write).await } else { write.await } } => result?,
+                }
+                if let Some(observation)=message.queued.context.as_ref().and_then(|context|context.observation.as_ref()){observation.record("write",sent_at.elapsed());observation.sent(wire_bytes);message.queued.queued=Instant::now();}
+                message.offset = end;
+                control_burst = 0;
+                if end == message.payload.len() { self.complete_write(message.queued, sent_at); } else { messages.push_back(message); }
             }
         }.await;
         if let Err(error) = result {
@@ -582,6 +751,9 @@ impl EndpointState {
         }
     }
     fn prepare_payload(&self, queued: &mut Queued, limits: &Limits) -> Result<Vec<u8>> {
+        if queued.frame.timeout == 0 {
+            return Ok(std::mem::take(&mut queued.payload));
+        }
         if queued.frame.timeout > 0 {
             queued.frame.timeout = queued
                 .frame
@@ -590,27 +762,19 @@ impl EndpointState {
                 .max(1);
         }
         let payload = queued.frame.encode(limits.max_message_bytes)?;
+        queued.payload = Vec::new();
+        queued.frame.call = None;
+        queued.frame.contract = None;
+        queued.frame.values = Vec::new();
         Ok(payload)
     }
-    fn message_id(
+    async fn write_payload(
         &self,
-        kind: u64,
-        payload_len: usize,
+        payload: &[u8],
         limits: &Limits,
-        id: &mut u64,
-    ) -> Result<u64> {
-        let message_id =
-            if is_zero_control(kind) && payload_len <= limits.max_frame_bytes.saturating_sub(35) {
-                0
-            } else {
-                *id = id
-                    .checked_add(1)
-                    .ok_or_else(|| Status::exhausted("RPC fragment ID exhausted"))?;
-                *id
-            };
-        Ok(message_id)
-    }
-    async fn write_payload(&self, payload: &[u8], limits: &Limits, id: u64) -> Result<()> {
+        id: u64,
+        context: Option<&CallContext>,
+    ) -> Result<()> {
         let chunk_size = limits.max_frame_bytes - 35;
         for (index, chunk) in payload.chunks(chunk_size).enumerate() {
             let fragment = encode_fragment(
@@ -620,12 +784,20 @@ impl EndpointState {
                 chunk,
                 limits.max_frame_bytes,
             )?;
+            let stage = context.and_then(CallContext::stage);
+            let wire_bytes = fragment.len();
             tokio::select! {
                 _ = self.stopping.cancelled() => return Ok(()),
                 result = super::platform::timeout(self.options.lease_ttl, self.conn.write(fragment)) => {
                     result
                         .map_err(|_| Status::new("deadline_exceeded", "RPC physical write timed out"))??;
                 },
+            }
+            if let Some(context) = context {
+                context.record("write", stage);
+                if let Some(observation) = &context.observation {
+                    observation.sent(wire_bytes);
+                }
             }
         }
         Ok(())
@@ -636,7 +808,11 @@ impl EndpointState {
         mut frame: Frame,
     ) -> BoxFuture<'_, Result<Frame>> {
         Box::pin(async move {
+            let outcome: Result<Frame> = async {
+
             self.ready(context.clone()).await?;
+            if self.peer_draining.load(Ordering::Acquire) && matches!(frame.kind,BIND|CALL) { return Err(Status::new("unavailable","RPC peer is draining")); }
+            if frame.kind == CALL { frame.metadata = context.metadata.clone(); }
             let control = !matches!(frame.kind, BIND | CALL);
             let semaphore = if control {
                 &self.control_slots
@@ -675,6 +851,7 @@ impl EndpointState {
                     .min(i64::MAX as u128) as i64;
             }
             let id = frame.id;
+            if let Some(observation)=&context.observation{observation.identify(id);}
             let (reply, response) = oneshot::channel();
             let (accepted, mut accepted_rx) = watch::channel(false);
             let (mut deliver, delivered) = oneshot::channel();
@@ -723,6 +900,7 @@ impl EndpointState {
                     _ = context.cancellation.cancelled() => { queued_cancellation.cancel(); (&mut enqueued).await },
                 };
                 let sent = enqueued.is_ok();
+                let wait_started=context.stage();
                 let expiration = state
                     .state
                     .lock()
@@ -758,6 +936,7 @@ impl EndpointState {
                     _ = async { if let Some(deadline) = context.deadline { super::platform::sleep_until(deadline).await } else { std::future::pending().await } } => Err(CallStopped::Report(Status::new("deadline_exceeded", "RPC deadline exceeded"))),
                 };
                 let mut delivery = Some(deliver);
+                context.record("wait",wait_started);
                 let response_before_cancel = match wait_outcome {
                     Ok(value) => Some(value),
                     Err(CallStopped::CallerDropped) => {
@@ -845,13 +1024,17 @@ impl EndpointState {
             let _ = received.send(());
             reservation.lock().unwrap().take();
             if !frame.code.is_empty() {
-                return Err(Status::new(frame.code, frame.message));
+                return Err(Status::new(frame.code, frame.message).with_metadata(frame.metadata,frame.trailers));
             }
             Ok(frame)
+
+            }.await;
+            outcome
         })
     }
     async fn read_loop(self: &Arc<Self>, ready: watch::Sender<bool>) -> Result<()> {
         let mut assembly = Assembly::default();
+        let mut receiving = BTreeMap::new();
         let mut data_progress = Instant::now();
         loop {
             let read_timeout = if assembly.has_pending_data() {
@@ -868,7 +1051,56 @@ impl EndpointState {
                         .map_err(|_| Status::new("deadline_exceeded", "RPC physical read timed out"))??
                 },
             };
+            let mut header =
+                super::wire::Decoder::new(&fragment, self.options.limits.max_frame_bytes)?;
+            if header.fixed(5)? != b"MGRF\x01" {
+                return Err(Status::protocol("invalid RPC fragment header"));
+            }
+            let message_id = header.uint()?;
+            let total = header.uint()?;
+            let offset = header.uint()?;
+            if message_id != 0 && offset == 0 {
+                let bytes = header.fixed(header.remaining())?;
+                let mut prefix =
+                    super::wire::Decoder::new(bytes, self.options.limits.max_message_bytes)?;
+                if prefix.fixed(5)? != b"MGRP\x02" {
+                    return Err(Status::protocol("invalid RPC frame header"));
+                }
+                let kind = prefix.uint()?;
+                if !matches!(kind, HELLO | READY) {
+                    let size = u32::try_from(total)
+                        .map_err(|_| Status::protocol("RPC message size overflow"))?;
+                    let local = self
+                        .receive_bytes
+                        .clone()
+                        .try_acquire_many_owned(size)
+                        .map_err(|_| Status::exhausted("RPC receive byte budget exhausted"))?;
+                    let shared = self
+                        .options
+                        .budget
+                        .as_ref()
+                        .map(|budget| budget.reserve_bytes(size as usize))
+                        .transpose()?;
+                    receiving.insert(
+                        message_id,
+                        Arc::new(ReceiveCredit {
+                            owner: Arc::downgrade(self),
+                            bytes: size as usize,
+                            permits: Mutex::new(Some((local, shared))),
+                        }),
+                    );
+                }
+            }
             let assembled = assembly.push(&fragment, &self.options.limits)?;
+            if let Some((kind, id, false)) = assembly.started
+                && matches!(kind, BIND | CALL | DROP | CLOSE)
+            {
+                let mut state = self.state.lock().unwrap();
+                if id <= state.peer_request {
+                    return Err(Status::protocol("RPC request IDs are not increasing"));
+                }
+                state.peer_request = id;
+            }
             if !assembly.last_was_control() {
                 data_progress = Instant::now();
             }
@@ -876,7 +1108,8 @@ impl EndpointState {
                 continue;
             };
             let physical_control = assembly.last_was_control();
-            let frame = Frame::decode(&payload, &self.options.limits)?;
+            let mut frame = Frame::decode(&payload, &self.options.limits)?;
+            frame.receipt = receiving.remove(&message_id);
             if physical_control && !is_zero_control(frame.kind) {
                 return Err(Status::protocol("RPC data message used control lane"));
             }
@@ -899,6 +1132,8 @@ impl EndpointState {
                     // these capacities cannot race an existing reservation.
                     let local = &self.options.limits;
                     let outbound = &state.outbound_limits;
+                    self.peer_credit
+                        .add_permits(outbound.max_in_flight_bytes / 2);
                     self.data_slots
                         .forget_permits(local.max_pending_calls - outbound.max_pending_calls);
                     self.control_slots
@@ -948,9 +1183,7 @@ impl EndpointState {
                 };
                 if let Some(pending) = pending {
                     let compatible = pending.kind == RENEW && frame.kind == RENEW_ACK
-                        || pending.kind == CALL
-                            && (frame.kind == OFFER
-                                || frame.kind == DONE && !frame.code.is_empty())
+                        || pending.kind == CALL && matches!(frame.kind, OFFER | DONE)
                         || matches!(pending.kind, BIND | DROP | CLOSE | DECISION)
                             && frame.kind == DONE;
                     if !compatible || pending.kind != BIND && pending.binding != frame.binding {
@@ -979,6 +1212,40 @@ impl EndpointState {
                 }
                 continue;
             }
+            if frame.kind == DRAIN {
+                self.peer_draining.store(true, Ordering::Release);
+                continue;
+            }
+            if frame.kind == CREDIT {
+                let window = self
+                    .state
+                    .lock()
+                    .unwrap()
+                    .outbound_limits
+                    .max_in_flight_bytes
+                    / 2;
+                let bytes = usize::try_from(frame.binding)
+                    .map_err(|_| Status::protocol("RPC credit overflow"))?;
+                if bytes > window - self.peer_credit.available_permits() {
+                    return Err(Status::protocol("RPC credit exceeds receive window"));
+                }
+                self.peer_credit.add_permits(bytes);
+                self.credit_changed.notify_one();
+                continue;
+            }
+            if self.draining.load(Ordering::Acquire) && matches!(frame.kind, BIND | CALL) {
+                self.enqueue(Frame {
+                    kind: DONE,
+                    reply: true,
+                    target_id: frame.id,
+                    binding: frame.binding,
+                    code: "unavailable".into(),
+                    message: "RPC endpoint is draining".into(),
+                    ..Frame::default()
+                })
+                .await?;
+                continue;
+            }
             {
                 let mut state = self.state.lock().unwrap();
                 if frame.kind == RENEW {
@@ -986,12 +1253,6 @@ impl EndpointState {
                         return Err(Status::protocol("RPC renewal IDs are not increasing"));
                     }
                     state.peer_renew = frame.id;
-                } else if frame.id <= state.peer_request
-                    && !(frame.kind == DECISION && frame.id == frame.target_id)
-                {
-                    return Err(Status::protocol("RPC request IDs are not increasing"));
-                } else if frame.kind != DECISION {
-                    state.peer_request = frame.id;
                 }
                 if frame.kind == DECISION {
                     if let Some(accept) = state.decisions.get(&frame.id) {
@@ -1062,6 +1323,30 @@ impl EndpointState {
                     continue;
                 }
             };
+            let shared_call = if matches!(frame.kind, BIND | CALL) {
+                if let Some(budget) = &self.options.budget {
+                    match budget.calls.clone().try_acquire_owned() {
+                        Ok(permit) => Some(permit),
+                        Err(_) => {
+                            self.enqueue(Frame {
+                                kind: DONE,
+                                reply: true,
+                                target_id: frame.id,
+                                binding: frame.binding,
+                                code: "resource_exhausted".into(),
+                                message: "RPC shared handler budget exhausted".into(),
+                                ..Frame::default()
+                            })
+                            .await?;
+                            continue;
+                        }
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
             let cancellation = Cancellation::default();
             {
                 let mut state = self.state.lock().unwrap();
@@ -1095,15 +1380,40 @@ impl EndpointState {
             {
                 timeout = self.options.max_call_duration;
             }
-            let context = CallContext {
+            let mut context = CallContext {
                 cancellation,
                 deadline: timeout.map(|timeout| Instant::now() + timeout),
                 peer: self.options.peer.clone(),
+                metadata: frame.metadata.clone(),
                 ..CallContext::default()
             };
+            if self.options.observer.is_some() && matches!(frame.kind, CALL | DECISION) {
+                context.observation = Some(Arc::new(super::observation::Observation::default()));
+            }
             let state = self.clone();
             self.runtime.spawn(async move {
                 let kind = frame.kind;
+                let receipt = frame.receipt.take();
+                let started = context.stage();
+                let request_bytes = frame.call.as_ref().map_or(0, |call| call.arguments.len());
+                let method = frame.call.as_ref().and_then(|call| {
+                    state
+                        .state
+                        .lock()
+                        .unwrap()
+                        .bindings
+                        .get(&frame.binding)
+                        .and_then(|binding| binding.methods.get(call.slot as usize).cloned())
+                });
+                let method = method.or_else(|| {
+                    state
+                        .state
+                        .lock()
+                        .unwrap()
+                        .results
+                        .get(&frame.target_id)
+                        .map(|result| result.method.clone())
+                });
                 let mut reply = Frame {
                     kind: match frame.kind {
                         CALL => OFFER,
@@ -1116,10 +1426,35 @@ impl EndpointState {
                     ..Frame::default()
                 };
                 if let Err(error) =
-                    super::binding::invoke_user(state.dispatch(context, frame, &mut reply)).await
+                    super::binding::invoke_user(state.dispatch(context.clone(), frame, &mut reply))
+                        .await
                 {
+                    if kind == CALL {
+                        reply.kind = DONE;
+                    }
                     reply.code = error.code;
                     reply.message = error.message;
+                    reply.metadata = error.metadata;
+                    reply.trailers = error.trailers;
+                }
+                let metadata = context.response_metadata.lock().unwrap().clone();
+                if reply.metadata.is_empty() {
+                    reply.metadata = metadata.headers;
+                }
+                if reply.trailers.is_empty() {
+                    reply.trailers = metadata.trailers;
+                }
+                if let Some(receipt) = receipt
+                    && let Some((owner, bytes)) = receipt.release()
+                    && let Err(error) = owner
+                        .enqueue(Frame {
+                            kind: CREDIT,
+                            binding: bytes,
+                            ..Frame::default()
+                        })
+                        .await
+                {
+                    owner.fail(error);
                 }
                 if kind == CALL {
                     let mut protocol = state.state.lock().unwrap();
@@ -1128,8 +1463,34 @@ impl EndpointState {
                     protocol.active_bindings.remove(&reply.target_id);
                     protocol.result_admissions.remove(&reply.target_id);
                 }
-                if let Err(error) = state.enqueue_written(reply.clone(), None, None).await {
+                let send_context = CallContext {
+                    observation: context.observation.clone(),
+                    ..CallContext::default()
+                };
+                if let Err(error) = state
+                    .enqueue_written(reply.clone(), Some(send_context), None)
+                    .await
+                {
                     state.fail(error);
+                }
+                if let (Some(observer), Some(method), Some(started), Some(observed)) = (
+                    &state.options.observer,
+                    method,
+                    started,
+                    &context.observation,
+                ) {
+                    observer(observed.event(CallEvent {
+                        phase: if kind == DECISION { "decision" } else { "call" },
+                        call_id: reply.target_id,
+                        method,
+                        side: "server",
+                        duration: started.elapsed(),
+                        code: reply.code.clone(),
+                        request_bytes,
+                        response_bytes: reply.values.len(),
+                        sent_bytes: 0,
+                        stages: CallStages::default(),
+                    }));
                 }
                 {
                     let mut protocol = state.state.lock().unwrap();
@@ -1145,6 +1506,7 @@ impl EndpointState {
                     }
                 }
                 drop(permit);
+                drop(shared_call);
             });
         }
     }
@@ -1193,6 +1555,11 @@ impl EndpointState {
                     hops: frame.hops,
                     provider: String::new(),
                 };
+                let schema = Arc::new(Schema::new(
+                    &request.contract.value_types,
+                    &self.options.limits,
+                )?);
+                let methods = request.contract.methods.clone();
                 let routes = context.run(binder.bind(context.clone(), request)).await?;
                 context.check()?;
                 let id = self
@@ -1211,6 +1578,8 @@ impl EndpointState {
                     id,
                     InboundBinding {
                         routes,
+                        schema,
+                        methods,
                         _permit: permit,
                     },
                 );
@@ -1218,6 +1587,19 @@ impl EndpointState {
             }
             CALL => {
                 let routes = self.inbound_routes(frame.binding)?;
+                let (schema, method) = self
+                    .state
+                    .lock()
+                    .unwrap()
+                    .bindings
+                    .get(&frame.binding)
+                    .and_then(|binding| {
+                        binding
+                            .methods
+                            .get(frame.call.as_ref().unwrap().slot as usize)
+                            .map(|method| (binding.schema.clone(), method.clone()))
+                    })
+                    .ok_or_else(|| Status::new("unimplemented", "RPC method slot is not bound"))?;
                 let permit = self
                     .state
                     .lock()
@@ -1226,18 +1608,31 @@ impl EndpointState {
                     .remove(&frame.id)
                     .ok_or_else(|| Status::exhausted("RPC result admission expired"))?;
                 let call = frame.call.unwrap();
+                let final_result = method.final_result;
+                let method_identity = method.clone();
+                let stage = context.stage();
+                let arguments = schema.parse_owned(call.arguments, &self.options.limits)?;
+                context.record("decode", stage);
+                let stage = context.stage();
                 let result = routes
-                    .invoke(
-                        context.clone(),
-                        Call {
-                            method: call.method,
-                            receiver: call.receiver,
-                            arguments: decode_values(&call.arguments, &self.options.limits)?,
-                        },
-                    )
+                    .invoke_encoded(context.clone(), method, call.receiver, arguments)
                     .await?;
+                context.record("handler", stage);
                 context.check()?;
-                reply.values = encode_values(&result.values, &self.options.limits)?;
+                let stage = context.stage();
+                reply.values = if let Some(encoded) = &result.encoded {
+                    schema
+                        .convert(encoded, &self.options.limits)?
+                        .bytes()
+                        .to_vec()
+                } else {
+                    schema.encode(&result.values, &self.options.limits)?
+                };
+                context.record("encode", stage);
+                if final_result {
+                    reply.kind = DONE;
+                    return Ok(());
+                }
                 let expiration = Cancellation::default();
                 let result_expires = self
                     .state
@@ -1257,11 +1652,25 @@ impl EndpointState {
                     state.results.insert(
                         frame.id,
                         InboundResult {
+                            method: method_identity,
                             binding: frame.binding,
                             result,
                             expiration: expiration.clone(),
                             expires_at: result_expires,
                             _permit: permit,
+                            _bytes: self
+                                .bytes
+                                .clone()
+                                .try_acquire_many_owned(reply.values.len() as u32)
+                                .map_err(|_| {
+                                    Status::exhausted("RPC retained result byte limit exceeded")
+                                })?,
+                            _shared_bytes: self
+                                .options
+                                .budget
+                                .as_ref()
+                                .map(|budget| budget.reserve_bytes(reply.values.len()))
+                                .transpose()?,
                         },
                     );
                 }
@@ -1289,15 +1698,17 @@ impl EndpointState {
                     .unwrap()
                     .result_admissions
                     .insert(frame.id, entry._permit);
+                let stage = context.stage();
                 let outcome = if frame.accept {
                     entry.result.accept().await.map(|result| {
                         if !context.cancellation.is_cancelled() {
-                            result.consume();
+                            result.commit();
                         }
                     })
                 } else {
                     entry.result.discard().await
                 };
+                context.record("decision", stage);
                 outcome?;
                 reply.kind = DONE;
             }
@@ -1377,7 +1788,7 @@ impl EndpointState {
 fn is_zero_control(kind: u64) -> bool {
     matches!(
         kind,
-        ACCEPTED | RENEW | RENEW_ACK | CANCEL | DECISION | DONE
+        ACCEPTED | RENEW | RENEW_ACK | CANCEL | DECISION | DONE | DRAIN | CREDIT
     )
 }
 
@@ -1385,6 +1796,8 @@ struct RemoteBinding {
     endpoint: Arc<EndpointState>,
     id: u64,
     epoch: u64,
+    contract: Contract,
+    schema: Schema,
     resources: Arc<Mutex<BTreeMap<u64, (ResourceRef, bool)>>>,
     closing: Cancellation,
     done: watch::Receiver<Option<Result<()>>>,
@@ -1466,13 +1879,20 @@ impl Binder for Endpoint {
                 endpoint: self.state.clone(),
                 id: reply.binding,
                 epoch: reply.epoch,
+                contract: contract.clone(),
+                schema: Schema::new(&contract.value_types, &self.state.options.limits)?,
                 resources,
                 closing,
                 done: receiver,
                 lifecycle,
                 drops: Arc::new(Mutex::new(BTreeMap::new())),
             });
-            let routes = RouteSet::new(contract.clone(), reply.epoch, binding.clone());
+            let routes = RouteSet::new(
+                contract.clone(),
+                reply.epoch,
+                binding.clone(),
+                binding.schema.clone(),
+            );
             {
                 let granted = Duration::from_nanos(reply.lease_ttl as u64);
                 let expires = Instant::now() + granted;
@@ -1548,6 +1968,28 @@ impl Binding for RemoteBinding {
     }
     fn invoke(&self, context: CallContext, call: Call) -> BoxFuture<'_, Result<PendingResult>> {
         Box::pin(async move {
+            let arguments = self
+                .schema
+                .encode_values(&call.arguments, &self.endpoint.options.limits)?;
+            self.invoke_encoded(context, call, arguments).await
+        })
+    }
+    fn invoke_encoded(
+        &self,
+        context: CallContext,
+        call: Call,
+        arguments: EncodedValues,
+    ) -> BoxFuture<'_, Result<PendingResult>> {
+        Box::pin(async move {
+            let mut context = context;
+            if self.endpoint.options.observer.is_some() && context.observation.is_none() {
+                context.observation = Some(Arc::new(super::observation::Observation::default()));
+            }
+            let observed = context.observation.clone();
+            let started = context.stage();
+            let method = call.method.clone();
+            let request_bytes = arguments.bytes().len();
+            let outcome:Result<PendingResult>=async {
             if self.closing.is_cancelled()
                 || call.receiver.is_none() && self.lifecycle.draining.load(Ordering::Acquire)
             {
@@ -1556,23 +1998,13 @@ impl Binding for RemoteBinding {
             if let Some(reference) = &call.receiver {
                 self.validate_resource(reference)?;
             }
-            for value in &call.arguments {
-                if let Data::Resource(reference) = &value.data {
-                    self.validate_resource(reference)?;
-                }
-            }
+            for reference in arguments.resources() { self.validate_resource(reference)?; }
             {
                 let resources = self.resources.lock().unwrap();
                 for reference in call
                     .receiver
                     .iter()
-                    .chain(call.arguments.iter().filter_map(|v| {
-                        if let Data::Resource(r) = &v.data {
-                            Some(r)
-                        } else {
-                            None
-                        }
-                    }))
+                    .chain(arguments.resources())
                 {
                     if !resources
                         .get(&reference.object_id)
@@ -1585,7 +2017,10 @@ impl Binding for RemoteBinding {
                     }
                 }
             }
-            let arguments = encode_values(&call.arguments, &self.endpoint.options.limits)?;
+            let stage=context.stage();
+            let arguments = self.schema.convert(&arguments,&self.endpoint.options.limits)?.bytes().to_vec();
+            context.record("encode",stage);
+            drop(call.arguments);
             self.lifecycle.calls.fetch_add(1, Ordering::AcqRel);
             let activity = RemoteActivity(self.lifecycle.clone());
             let result_permit = self
@@ -1597,12 +2032,19 @@ impl Binding for RemoteBinding {
             let reply = self
                 .endpoint
                 .request(
-                    context,
+                    context.clone(),
                     Frame {
                         kind: CALL,
                         binding: self.id,
                         call: Some(WireCall {
-                            method: call.method,
+                            slot: self
+                                .contract
+                                .methods
+                                .iter()
+                                .position(|method| *method == call.method)
+                                .ok_or_else(|| {
+                                    Status::new("unimplemented", "RPC method is not bound")
+                                })? as u64,
                             receiver: call.receiver,
                             arguments,
                         }),
@@ -1610,8 +2052,25 @@ impl Binding for RemoteBinding {
                     },
                 )
                 .await?;
+            if reply.kind == DONE {
+                let stage=context.stage();
+                let values = self.schema.parse_owned(reply.values,&self.endpoint.options.limits)?;
+                context.record("decode",stage);
+                if values.resources().next().is_some()
+                {
+                    return Err(Status::protocol("RPC final result contains resources"));
+                }
+                return Ok(PendingResult {
+                    values: Vec::new(), encoded:Some(values),
+                    metadata: reply.metadata,
+                    trailers: reply.trailers,
+                    decision: None,
+                });
+            }
             let decoded = (|| {
-                let values = decode_values(&reply.values, &self.endpoint.options.limits)?;
+                let stage=context.stage();
+                let values = self.schema.parse_owned(reply.values,&self.endpoint.options.limits)?;
+                context.record("decode",stage);
                 let mut references = Vec::new();
                 let dropped = self
                     .drops
@@ -1622,8 +2081,7 @@ impl Binding for RemoteBinding {
                     .collect::<std::collections::BTreeSet<_>>();
                 let mut resources = self.resources.lock().unwrap();
                 let mut aliases = BTreeMap::new();
-                for value in &values {
-                    if let Data::Resource(reference) = &value.data {
+                for reference in values.resources() {
                         if reference.epoch != self.epoch {
                             return Err(Status::protocol(
                                 "RPC reply contains invalid resource identity",
@@ -1652,7 +2110,6 @@ impl Binding for RemoteBinding {
                         }
                         aliases.insert(reference.object_id, reference.clone());
                         references.push(reference.clone());
-                    }
                 }
                 if resources.len() + references.len() > self.endpoint.options.limits.max_resources {
                     return Err(Status::exhausted("RPC resource limit exceeded"));
@@ -1663,8 +2120,8 @@ impl Binding for RemoteBinding {
                 Ok((values, references))
             })();
             let (values, references, mut failure) = match decoded {
-                Ok((values, references)) => (values, references, None),
-                Err(error) => (Vec::new(), Vec::new(), Some(error)),
+                Ok((values, references)) => (Some(values), references, None),
+                Err(error) => (None, Vec::new(), Some(error)),
             };
             let result_expiration = self
                 .endpoint
@@ -1694,11 +2151,16 @@ impl Binding for RemoteBinding {
             let owned_values = values.clone();
             let registry = self.resources.clone();
             let lifecycle = self.lifecycle.clone();
+            let decision_observer=self.endpoint.options.observer.clone();let decision_method=method.clone();
             self.endpoint.runtime.spawn(async move {
                 let decision = tokio::select! { _ = closing.cancelled() => None, _ = endpoint.stopping.cancelled() => None, _ = result_expiration.cancelled() => None, decision = decisions => decision.ok() };
                 let accept = decision.as_ref().is_some_and(|(accept, _)| *accept);
-                let context = CallContext::default();
-                let result = endpoint.request(context, Frame { kind: DECISION, binding, target_id: reply.target_id, accept, ..Frame::default() }).await;
+                let mut context = CallContext::default();
+                if decision_observer.is_some(){context.observation=Some(Arc::new(super::observation::Observation::default()));}
+                let stage=context.stage();
+                let result = endpoint.request(context.clone(), Frame { kind: DECISION, binding, target_id: reply.target_id, accept, ..Frame::default() }).await;
+                context.record("decision",stage);
+                if let (Some(observer),Some(observed),Some(started))=(decision_observer,&context.observation,stage){observer(observed.event(CallEvent{phase:"decision",call_id:reply.target_id,method:decision_method,side:"client",duration:started.elapsed(),code:result.as_ref().err().map_or_else(String::new,|error|error.code.clone()),request_bytes:0,response_bytes:0,sent_bytes:0,stages:CallStages::default()}));}
                 if result.as_ref().is_err_and(|error| matches!(error.code.as_str(), "canceled" | "deadline_exceeded" | "unavailable")) { closing.cancel(); }
                 endpoint
                     .state
@@ -1736,7 +2198,7 @@ impl Binding for RemoteBinding {
                             });
                             Some(Box::new(move || { let _ = release.send(()); }) as Box<dyn FnOnce() + Send>)
                         } else { None };
-                        AcceptedResult { values: owned_values, release, forwarded: Vec::new() }
+                        AcceptedResult { values: Vec::new(), encoded:owned_values, release, forwarded: Vec::new() }
                     });
                     let _ = ack.send(result);
                 }
@@ -1748,9 +2210,38 @@ impl Binding for RemoteBinding {
                 return Err(error);
             }
             Ok(PendingResult {
-                values,
+                values:Vec::new(), encoded:values,
+                metadata: reply.metadata,
+                trailers: reply.trailers,
                 decision: Some(decision),
             })
+            }.await;
+            if let (Some(observer), Some(observed), Some(started)) =
+                (&self.endpoint.options.observer, observed, started)
+            {
+                observer(
+                    observed.event(CallEvent {
+                        phase: "call",
+                        call_id: 0,
+                        method,
+                        side: "client",
+                        duration: started.elapsed(),
+                        code: outcome
+                            .as_ref()
+                            .err()
+                            .map_or_else(String::new, |error| error.code.clone()),
+                        request_bytes,
+                        response_bytes: outcome
+                            .as_ref()
+                            .ok()
+                            .and_then(|result| result.encoded.as_ref())
+                            .map_or(0, |values| values.bytes().len()),
+                        sent_bytes: 0,
+                        stages: CallStages::default(),
+                    }),
+                );
+            }
+            outcome
         })
     }
     fn validate_resource(&self, reference: &ResourceRef) -> Result<()> {

@@ -17,7 +17,7 @@ struct Pending {
 }
 #[derive(Default)]
 struct GuestReply {
-    outcome: Option<Result<Vec<Value>>>,
+    outcome: Option<Result<EncodedValues>>,
     resources: Vec<ResourceRef>,
 }
 struct State {
@@ -50,6 +50,7 @@ pub(crate) struct GuestProvider {
     runtime: Handle,
     calls: Arc<Semaphore>,
     contract: Contract,
+    schema: Schema,
     limits: Limits,
     next_id: AtomicU64,
     state: Mutex<State>,
@@ -59,6 +60,7 @@ pub(crate) struct GuestProvider {
 impl GuestProvider {
     pub(crate) fn new(runtime: Handle, contract: Contract, limits: Limits) -> Result<Arc<Self>> {
         Ok(Arc::new(Self {
+            schema: Schema::new(&contract.value_types, &limits)?,
             runtime,
             calls: Arc::new(Semaphore::new(limits.max_pending_calls)),
             contract: contract.normalized(&limits)?,
@@ -129,18 +131,17 @@ impl GuestProvider {
                 .take()
                 .ok_or_else(|| Status::new("not_found", "RPC guest request already answered"))?;
             let result = if code.is_empty() {
-                decode_values(&payload, &self.limits)
+                self.schema.parse_owned(payload, &self.limits)
             } else {
                 Err(Status::new(code, message))
             };
             let mut reply = pending.reply.lock().unwrap();
             if let Ok(values) = &result {
                 reply.resources = values
-                    .iter()
-                    .filter_map(|value| match &value.data {
-                        Data::Resource(reference) => Some(reference.clone()),
-                        _ => None,
-                    })
+                    .resources()
+                    .cloned()
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .into_iter()
                     .collect();
             }
             reply.outcome = Some(result);
@@ -176,27 +177,42 @@ impl GuestProvider {
         context: CallContext,
         method: Method,
         receiver: Option<ResourceRef>,
-        mut arguments: Vec<Value>,
+        arguments: Vec<Value>,
     ) -> Result<ProviderResult> {
-        for value in &mut arguments {
-            if let Data::Resource(reference) = &value.data {
-                let resource: Arc<dyn std::any::Any + Send + Sync> = context.resolve(reference)?;
-                let resource = resource.downcast::<GuestResource>().map_err(|_| {
-                    Status::new(
-                        "invalid_argument",
-                        "RPC resource belongs to another provider",
-                    )
-                })?;
-                if !Arc::ptr_eq(&resource.provider, self) {
-                    return Err(Status::new(
-                        "invalid_argument",
-                        "RPC resource belongs to another guest provider",
-                    ));
-                }
-                *value = Value::resource(resource.reference.clone());
+        let arguments = self.schema.encode_values(&arguments, &self.limits)?;
+        let result = self
+            .invoke_encoded(context, method, receiver, arguments)
+            .await?;
+        Ok(ProviderResult::new(result.encoded.unwrap().values()?))
+    }
+    async fn invoke_encoded(
+        self: &Arc<Self>,
+        context: CallContext,
+        method: Method,
+        receiver: Option<ResourceRef>,
+        arguments: EncodedValues,
+    ) -> Result<ProviderResult> {
+        let arguments = arguments.map_resources(|reference| {
+            let resource: Arc<dyn std::any::Any + Send + Sync> = context.resolve(reference)?;
+            let resource = resource.downcast::<GuestResource>().map_err(|_| {
+                Status::new(
+                    "invalid_argument",
+                    "RPC resource belongs to another provider",
+                )
+            })?;
+            if !Arc::ptr_eq(&resource.provider, self) {
+                return Err(Status::new(
+                    "invalid_argument",
+                    "RPC resource belongs to another guest provider",
+                ));
             }
-        }
-        let payload = encode_values(&arguments, &self.limits)?;
+            Ok(resource.reference.clone())
+        })?;
+        let payload = self
+            .schema
+            .convert(&arguments, &self.limits)?
+            .bytes()
+            .to_vec();
         let permit = self
             .calls
             .clone()
@@ -266,33 +282,40 @@ impl GuestProvider {
         // Dropping this sender transfers cleanup to the already reserved call owner.
         let _cleanup = cleanup;
         context.run(async {tokio::select!{ _=self.closing.cancelled()=>Err(Status::new("unavailable","RPC guest provider closed")),outcome=reply=>outcome.map_err(|_|Status::new("unavailable","RPC guest call closed")) }}).await?;
-        let mut values = response
+        let values = response
             .lock()
             .unwrap()
             .outcome
             .take()
             .ok_or_else(|| Status::new("internal", "RPC guest response missing"))??;
-        for value in &mut values {
-            if let Data::Resource(reference) = &value.data {
-                let transferred = reference.clone();
-                *value = context.export(
-                    Arc::new(GuestResource {
-                        provider: self.clone(),
-                        reference: reference.clone(),
-                    }),
-                    reference.type_hash.clone(),
-                )?;
-                let mut response = response.lock().unwrap();
-                if let Some(index) = response
-                    .resources
-                    .iter()
-                    .position(|reference| reference == &transferred)
-                {
-                    response.resources.remove(index);
-                }
+        let mut aliases: BTreeMap<ResourceRef, ResourceRef> = BTreeMap::new();
+        let values = values.map_resources(|reference| {
+            if let Some(mapped) = aliases.get(reference) {
+                return Ok(mapped.clone());
             }
-        }
-        Ok(ProviderResult::new(values))
+            let transferred = reference.clone();
+            let value = context.export(
+                Arc::new(GuestResource {
+                    provider: self.clone(),
+                    reference: reference.clone(),
+                }),
+                reference.type_hash.clone(),
+            )?;
+            let Data::Resource(mapped) = value.data else {
+                unreachable!("exported resource")
+            };
+            aliases.insert(reference.clone(), mapped.clone());
+            let mut response = response.lock().unwrap();
+            if let Some(index) = response
+                .resources
+                .iter()
+                .position(|reference| reference == &transferred)
+            {
+                response.resources.remove(index);
+            }
+            Ok(mapped)
+        })?;
+        Ok(ProviderResult::encoded(values))
     }
     pub(crate) fn close(&self) {
         self.closing.cancel();
@@ -331,6 +354,21 @@ struct GuestLease {
 }
 
 impl ProviderLease for GuestLease {
+    fn invoke_encoded(
+        &self,
+        context: CallContext,
+        method: Method,
+        arguments: EncodedValues,
+    ) -> BoxFuture<'_, Result<ProviderResult>> {
+        Box::pin(async move {
+            if self.closing.is_cancelled() || !self.contract.methods.contains(&method) {
+                return Err(Status::new("unavailable", "RPC guest lease closed"));
+            }
+            self.provider
+                .invoke_encoded(context, method, None, arguments)
+                .await
+        })
+    }
     fn invoke(
         &self,
         context: CallContext,
@@ -356,6 +394,31 @@ struct GuestResource {
     reference: ResourceRef,
 }
 impl Resource for GuestResource {
+    fn invoke_encoded(
+        &self,
+        context: CallContext,
+        name: String,
+        arguments: EncodedValues,
+    ) -> BoxFuture<'_, Result<EncodedValues>> {
+        Box::pin(async move {
+            let method = self
+                .provider
+                .contract
+                .methods
+                .iter()
+                .find(|m| m.resource_type_hash == self.reference.type_hash && m.name == name)
+                .cloned()
+                .ok_or_else(|| {
+                    Status::new("unimplemented", "RPC guest resource method unavailable")
+                })?;
+            Ok(self
+                .provider
+                .invoke_encoded(context, method, Some(self.reference.clone()), arguments)
+                .await?
+                .encoded
+                .unwrap())
+        })
+    }
     fn invoke(
         &self,
         context: CallContext,
@@ -402,6 +465,7 @@ mod tests {
                 name: "Open".into(),
                 contract_hash: "a".repeat(64),
                 resource_type_hash: String::new(),
+                final_result: false,
             };
             let contract = Contract::new(vec![method.clone()]);
             let guest =

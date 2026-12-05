@@ -11,11 +11,16 @@ import (
 // canonical wire shape. It is used by generated MRPC bindings and the FFI
 // extension; Endpoint framing remains a separate concern.
 func EncodeValues(values []Value, limits Limits) ([]byte, error) {
+	return encodeValues(values, limits, nil)
+}
+
+func encodeValues(values []Value, limits Limits, types map[string]uint64) ([]byte, error) {
 	limits = normalizeLimits(limits)
-	if err := validateValues(values, limits); err != nil {
+	if err := validateValuesForSchema(values, limits, types != nil); err != nil {
 		return nil, err
 	}
 	var encoder wireEncoder
+	encoder.types = types
 	encoder.Uint(uint64(len(values)))
 	for _, value := range values {
 		if err := encodeBinaryValue(&encoder, value); err != nil {
@@ -31,11 +36,16 @@ func EncodeValues(values []Value, limits Limits) ([]byte, error) {
 
 // DecodeValues decodes one complete canonical value payload.
 func DecodeValues(payload []byte, limits Limits) ([]Value, error) {
+	return decodeValues(payload, limits, nil)
+}
+
+func decodeValues(payload []byte, limits Limits, types []string) ([]Value, error) {
 	limits = normalizeLimits(limits)
 	if len(payload) > limits.MaxMessageBytes {
 		return nil, errors.New("rpc value byte limit exceeded")
 	}
 	decoder := newWireDecoder(payload, limits.MaxMessageBytes)
+	decoder.types = types
 	count, err := decoder.Uint()
 	if err != nil || count > uint64(limits.MaxValueElements) {
 		return nil, errors.New("decode RPC values: invalid value count")
@@ -50,32 +60,43 @@ func DecodeValues(payload []byte, limits Limits) ([]Value, error) {
 	if err := decoder.Done(); err != nil {
 		return nil, err
 	}
-	if err := validateValues(values, limits); err != nil {
+	if err := validateValuesForSchema(values, limits, types != nil); err != nil {
 		return nil, err
 	}
 	return values, nil
 }
 
+// ValueKind is the schema wire representation of a value.
+type ValueKind byte
+
 const (
-	wireNil byte = iota
-	wireBool
-	wireInt
-	wireUint
-	wireFloat
-	wireComplex
-	wireString
-	wireBytes
-	wireSlice
-	wireMap
-	wireStruct
-	wireOptional
-	wireResource
+	ValueNil ValueKind = iota
+	ValueBool
+	ValueInt
+	ValueUint
+	ValueFloat
+	ValueComplex
+	ValueString
+	ValueBytes
+	ValueSlice
+	ValueMap
+	ValueStruct
+	ValueOptional
+	ValueResource
 )
 
 func encodeBinaryValue(encoder *wireEncoder, value Value) error {
-	encoder.String(value.Type)
+	if encoder.types == nil {
+		encoder.String(value.Type)
+	} else {
+		slot, ok := encoder.types[value.Type]
+		if !ok {
+			return fmt.Errorf("RPC type %q is not in the binding schema", value.Type)
+		}
+		encoder.Uint(slot)
+	}
 	if value.Resource != nil {
-		encoder.Uint(uint64(wireResource))
+		encoder.Uint(uint64(ValueResource))
 		encoder.Uint(value.Resource.Epoch)
 		encoder.Uint(value.Resource.ObjectID)
 		encoder.String(value.Resource.TypeHash)
@@ -83,30 +104,30 @@ func encodeBinaryValue(encoder *wireEncoder, value Value) error {
 	}
 	switch data := value.Data.(type) {
 	case nil:
-		encoder.Uint(uint64(wireNil))
+		encoder.Uint(uint64(ValueNil))
 	case bool:
-		encoder.Uint(uint64(wireBool))
+		encoder.Uint(uint64(ValueBool))
 		encoder.Bool(data)
 	case int64:
-		encoder.Uint(uint64(wireInt))
+		encoder.Uint(uint64(ValueInt))
 		encoder.Int(data)
 	case uint64:
-		encoder.Uint(uint64(wireUint))
+		encoder.Uint(uint64(ValueUint))
 		encoder.Uint(data)
 	case float64:
-		encoder.Uint(uint64(wireFloat))
+		encoder.Uint(uint64(ValueFloat))
 		encoder.Float64(data)
 	case complex128:
-		encoder.Uint(uint64(wireComplex))
+		encoder.Uint(uint64(ValueComplex))
 		encoder.Complex128(data)
 	case string:
-		encoder.Uint(uint64(wireString))
+		encoder.Uint(uint64(ValueString))
 		encoder.String(data)
 	case []byte:
-		encoder.Uint(uint64(wireBytes))
+		encoder.Uint(uint64(ValueBytes))
 		encoder.Raw(data)
 	case []Value:
-		encoder.Uint(uint64(wireSlice))
+		encoder.Uint(uint64(ValueSlice))
 		encoder.Uint(uint64(len(data)))
 		for _, item := range data {
 			if err := encodeBinaryValue(encoder, item); err != nil {
@@ -114,13 +135,14 @@ func encodeBinaryValue(encoder *wireEncoder, value Value) error {
 			}
 		}
 	case []MapEntry:
-		encoder.Uint(uint64(wireMap))
+		encoder.Uint(uint64(ValueMap))
 		entries := make([]struct {
 			key   []byte
 			value MapEntry
 		}, len(data))
 		for index, entry := range data {
 			var key wireEncoder
+			key.types = encoder.types
 			if err := encodeBinaryValue(&key, entry.Key); err != nil {
 				return err
 			}
@@ -135,7 +157,7 @@ func encodeBinaryValue(encoder *wireEncoder, value Value) error {
 			}
 		}
 	case []Field:
-		encoder.Uint(uint64(wireStruct))
+		encoder.Uint(uint64(ValueStruct))
 		fields := append([]Field(nil), data...)
 		sort.Slice(fields, func(i, j int) bool { return fields[i].ID < fields[j].ID })
 		encoder.Uint(uint64(len(fields)))
@@ -146,7 +168,7 @@ func encodeBinaryValue(encoder *wireEncoder, value Value) error {
 			}
 		}
 	case Value:
-		encoder.Uint(uint64(wireOptional))
+		encoder.Uint(uint64(ValueOptional))
 		return encodeBinaryValue(encoder, data)
 	default:
 		return fmt.Errorf("unsupported rpc value %T", value.Data)
@@ -158,7 +180,21 @@ func decodeBinaryValue(decoder *wireDecoder, depth int, limits Limits) (Value, e
 	if depth > limits.MaxValueDepth {
 		return Value{}, errors.New("rpc value depth limit exceeded")
 	}
-	typeName, err := decoder.String()
+	var typeName string
+	var err error
+	if decoder.types == nil {
+		typeName, err = decoder.String()
+	} else {
+		var slot uint64
+		slot, err = decoder.Uint()
+		if err == nil {
+			if slot >= uint64(len(decoder.types)) {
+				err = errors.New("RPC type slot is not in the binding schema")
+			} else {
+				typeName = decoder.types[slot]
+			}
+		}
+	}
 	if err != nil || typeName == "" {
 		return Value{}, errors.New("invalid rpc value type")
 	}
@@ -168,24 +204,24 @@ func decodeBinaryValue(decoder *wireDecoder, depth int, limits Limits) (Value, e
 	}
 	value := Value{Type: typeName}
 	switch kind {
-	case uint64(wireNil):
-	case uint64(wireBool):
+	case uint64(ValueNil):
+	case uint64(ValueBool):
 		value.Data, err = decoder.Bool()
-	case uint64(wireInt):
+	case uint64(ValueInt):
 		value.Data, err = decoder.Int()
-	case uint64(wireUint):
+	case uint64(ValueUint):
 		value.Data, err = decoder.Uint()
-	case uint64(wireFloat):
+	case uint64(ValueFloat):
 		value.Data, err = decoder.Float64()
-	case uint64(wireComplex):
+	case uint64(ValueComplex):
 		value.Data, err = decoder.Complex128()
-	case uint64(wireString):
+	case uint64(ValueString):
 		value.Data, err = decoder.String()
-	case uint64(wireBytes):
+	case uint64(ValueBytes):
 		var data []byte
 		data, err = decoder.rawView()
 		value.Data = append([]byte{}, data...)
-	case uint64(wireSlice):
+	case uint64(ValueSlice):
 		var count uint64
 		count, err = decoder.Uint()
 		if err == nil && count <= uint64(limits.MaxValueElements) {
@@ -200,7 +236,7 @@ func decodeBinaryValue(decoder *wireDecoder, depth int, limits Limits) (Value, e
 		} else if err == nil {
 			err = errors.New("rpc value element limit exceeded")
 		}
-	case uint64(wireMap):
+	case uint64(ValueMap):
 		var count uint64
 		count, err = decoder.Uint()
 		if err == nil && count <= uint64(limits.MaxValueElements) {
@@ -218,7 +254,7 @@ func decodeBinaryValue(decoder *wireDecoder, depth int, limits Limits) (Value, e
 		} else if err == nil {
 			err = errors.New("rpc value element limit exceeded")
 		}
-	case uint64(wireStruct):
+	case uint64(ValueStruct):
 		var count uint64
 		count, err = decoder.Uint()
 		if err == nil && count <= uint64(limits.MaxValueElements) {
@@ -241,9 +277,9 @@ func decodeBinaryValue(decoder *wireDecoder, depth int, limits Limits) (Value, e
 		} else if err == nil {
 			err = errors.New("rpc value element limit exceeded")
 		}
-	case uint64(wireOptional):
+	case uint64(ValueOptional):
 		value.Data, err = decodeBinaryValue(decoder, depth+1, limits)
-	case uint64(wireResource):
+	case uint64(ValueResource):
 		var ref ResourceRef
 		ref.Epoch, err = decoder.Uint()
 		if err == nil {

@@ -52,13 +52,18 @@ func (e *Endpoint) request(ctx context.Context, frame endpointFrame) (endpointFr
 		return endpointFrame{}, e.endpointError()
 	}
 	admission := time.NewTimer(e.options.AdmissionTimeout)
+	observed := observation(ctx)
+	waitStarted := observed.start()
+	defer observed.add("wait", waitStarted)
 	defer admission.Stop()
 	select {
 	case reply := <-response:
+		defer reply.receipt.release()
 		admission.Stop()
 		for reply.Kind == "accepted" {
 			select {
 			case reply = <-response:
+				defer reply.receipt.release()
 			case <-ctx.Done():
 				return e.cancelRequest(ctx.Err(), frame, response, true)
 			}
@@ -75,7 +80,7 @@ func (e *Endpoint) request(ctx context.Context, frame endpointFrame) (endpointFr
 				delete(e.outboundOperations, frame.ID)
 				e.mu.Unlock()
 			}
-			return endpointFrame{}, StatusError{Code: reply.Code, Message: reply.Message}
+			return endpointFrame{}, StatusError{Code: reply.Code, Message: reply.Message, Metadata: reply.Metadata, Trailers: reply.Trailers}
 		}
 		validKind := reply.Kind == frame.Kind
 		switch frame.Kind {
@@ -159,6 +164,7 @@ func (e *Endpoint) cancelRequest(reason error, frame endpointFrame, response <-c
 			for {
 				select {
 				case reply := <-response:
+					reply.receipt.release()
 					if reply.Kind == "accepted" {
 						continue
 					}
@@ -210,6 +216,10 @@ func (e *Endpoint) enqueueRequest(ctx context.Context, frame endpointFrame) (end
 		return endpointFrame{}, nil, StatusError{Code: CodeUnavailable, Message: err.Error()}
 	}
 	control := endpointControlFrame(frame.Kind)
+	if e.peerDraining && (frame.Kind == "call" || frame.Kind == "bind") {
+		e.mu.Unlock()
+		return endpointFrame{}, nil, StatusError{Code: CodeUnavailable, Message: "rpc peer is draining"}
+	}
 	if frame.Kind == "call" {
 		expires, valid := e.outboundLease[frame.Binding]
 		if e.outboundLease != nil && (!valid || !time.Now().Before(expires)) {
@@ -277,6 +287,7 @@ func (e *Endpoint) enqueueRequest(ctx context.Context, frame endpointFrame) (end
 		e.fail(err)
 		return endpointFrame{}, nil, e.endpointError()
 	}
+	frame.Call, frame.Contract, frame.Values = nil, nil, nil
 	return frame, response, nil
 }
 
@@ -288,6 +299,11 @@ func (e *Endpoint) writeContext(ctx context.Context, frame endpointFrame) error 
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if frame.observation == nil {
+		frame.observation = observation(ctx)
+	}
+	observed := frame.observation
+	stage := observed.start()
 	if frame.Timeout > 0 && frame.queuedAt.IsZero() {
 		frame.queuedAt = time.Now()
 	}
@@ -295,11 +311,13 @@ func (e *Endpoint) writeContext(ctx context.Context, frame endpointFrame) error 
 	limits := e.outboundLimits
 	e.mu.Unlock()
 	payload, err := encodeEndpointFrame(frame, limits.MaxMessageBytes)
-	if err != nil && frame.Reply {
+	observed.add("encode", stage)
+	if err != nil && frame.Reply && frame.Code != "" {
 		frame = endpointFrame{
 			Kind: frame.Kind, Origin: frame.Origin, Reply: true, TargetID: frame.TargetID,
 			Binding: frame.Binding, Code: CodeResourceExhausted, Message: "rpc response exceeds message limit",
-			writeDone: frame.writeDone,
+			writeDone:   frame.writeDone,
+			observation: frame.observation,
 		}
 		payload, err = encodeEndpointFrame(frame, limits.MaxMessageBytes)
 	}
@@ -320,13 +338,13 @@ func (e *Endpoint) writeContext(ctx context.Context, frame endpointFrame) error 
 		if limits.MaxFrameBytes <= budget/endpointReplyQueueCapacity {
 			budget = limits.MaxFrameBytes * endpointReplyQueueCapacity
 		}
-		if e.queuedControlBytes > budget-len(payload) {
+		if e.queuedControlBytes > budget-len(payload) || !e.options.Budget.acquireControl(len(payload)) {
 			e.mu.Unlock()
 			return StatusError{Code: CodeResourceExhausted, Message: "rpc control byte limit exceeded"}
 		}
 		e.queuedControlBytes += len(payload)
 	} else {
-		if len(payload) > limits.MaxInFlightBytes || e.queuedWriteBytes > limits.MaxInFlightBytes-len(payload) {
+		if len(payload) > limits.MaxInFlightBytes/2 || e.queuedWriteBytes+e.resultBytes > limits.MaxInFlightBytes/2-len(payload) || !e.options.Budget.acquire(len(payload), 0) {
 			e.mu.Unlock()
 			return StatusError{Code: CodeResourceExhausted, Message: "rpc endpoint in-flight byte limit exceeded"}
 		}
@@ -343,6 +361,17 @@ func (e *Endpoint) writeContext(ctx context.Context, frame endpointFrame) error 
 		queue = e.controlWrites
 	}
 	write := endpointWrite{frame: frame, payload: payload, done: frame.writeDone, control: control, queuedAt: time.Now(), ctx: context.Background()}
+	if observed != nil {
+		write.observationReady = write.queuedAt
+		observed.mu.Lock()
+		if observed.id == 0 {
+			observed.id = frame.ID
+		}
+		observed.mu.Unlock()
+	}
+	if frame.Timeout == 0 {
+		write.frame.Call, write.frame.Contract, write.frame.Values = nil, nil, nil
+	}
 	if write.done != nil {
 		write.ctx = ctx
 	}
@@ -365,10 +394,21 @@ func (e *Endpoint) writeContext(ctx context.Context, frame endpointFrame) error 
 }
 
 func (e *Endpoint) writeLoop() {
-	var current *endpointWrite
+	type sending struct {
+		write   endpointWrite
+		id      uint64
+		offset  int
+		payload []byte
+		credit  int
+	}
+	var data []*sending
+	var current *sending
 	defer func() {
 		if current != nil {
-			e.completeWrite(*current, io.ErrClosedPipe)
+			e.completeWrite(current.write, io.ErrClosedPipe)
+		}
+		for _, message := range data {
+			e.completeWrite(message.write, io.ErrClosedPipe)
 		}
 		e.enqueueWG.Wait()
 		for {
@@ -385,95 +425,152 @@ func (e *Endpoint) writeLoop() {
 			}
 		}
 	}()
-	var messageID uint64
+	var nextMessage uint64
 	var fragmentBuffer []byte
-	var dataPayload []byte
-	var offset, controlBurst int
+	var controlBurst int
+	var heldControl *endpointWrite
 	for {
 		select {
 		case <-e.stopping:
 			return
 		default:
 		}
-		// Retain one data message while giving the reserved control lane a
-		// finite burst between fragments. Both data queues remain eligible.
-		if current == nil {
-			select {
-			case write := <-e.replyWrites:
-				current = &write
-			case write := <-e.requestWrites:
-				current = &write
-			default:
-			}
+		// Admit at most one new message per quantum, then rotate existing ones.
+		select {
+		case write := <-e.replyWrites:
+			data = append(data, &sending{write: write})
+		case write := <-e.requestWrites:
+			data = append(data, &sending{write: write})
+		default:
 		}
-		var control *endpointWrite
-		if current == nil || controlBurst < 4 {
+		control := heldControl
+		heldControl = nil
+		if control == nil && (len(data) == 0 || controlBurst < 4) {
 			select {
 			case write := <-e.controlWrites:
 				control = &write
 			default:
 			}
 		}
-		if current == nil && control == nil {
+		if len(data) == 0 && control == nil {
 			select {
 			case <-e.stopping:
 				return
 			case write := <-e.controlWrites:
 				control = &write
 			case write := <-e.replyWrites:
-				current = &write
+				data = append(data, &sending{write: write})
 			case write := <-e.requestWrites:
-				current = &write
+				data = append(data, &sending{write: write})
 			}
 		}
-		write := current
 		if control != nil {
-			write = control
+			current = &sending{write: *control, payload: control.payload}
+		} else {
+			index := -1
+			blockedStart := false
+			e.mu.Lock()
+			for i, message := range data {
+				exempt := message.write.frame.Kind == "hello" || message.write.frame.Kind == "ready"
+				if message.id != 0 || exempt {
+					index = i
+					break
+				}
+				if !blockedStart && len(message.write.payload) <= e.peerCredit {
+					index = i
+					break
+				}
+				blockedStart = true
+			}
+			if index >= 0 {
+				candidate := data[index]
+				if candidate.id == 0 && candidate.write.frame.Kind != "hello" && candidate.write.frame.Kind != "ready" {
+					candidate.credit = len(candidate.write.payload)
+					e.peerCredit -= candidate.credit
+				}
+			}
+			e.mu.Unlock()
+			if index < 0 {
+				select {
+				case <-e.stopping:
+					return
+				case <-e.creditWake:
+					continue
+				case write := <-e.controlWrites:
+					heldControl = &write
+					continue
+				case <-data[0].write.ctx.Done():
+					e.completeWrite(data[0].write, data[0].write.ctx.Err())
+					data = data[1:]
+					continue
+				}
+			}
+			current = data[index]
+			data = append(data[:index], data[index+1:]...)
 		}
-		e.mu.Lock()
-		limits := e.outboundLimits
-		e.mu.Unlock()
+		write := &current.write
+		limits := e.outboundLimitSnapshot()
 		err := write.ctx.Err()
-		if err == nil && (control != nil || offset == 0) && time.Since(write.queuedAt) >= e.options.LeaseTTL {
+		if err == nil && current.offset == 0 && time.Since(write.queuedAt) >= e.options.LeaseTTL {
 			err = StatusError{Code: CodeUnavailable, Message: "rpc send queue stalled"}
 		}
 		if err != nil {
-			e.completeWrite(*write, err)
-			if control == nil {
-				current = nil
+			if current.offset == 0 && current.credit != 0 {
+				e.mu.Lock()
+				e.peerCredit += current.credit
+				e.mu.Unlock()
 			}
-			if control == nil && offset != 0 || write.done == nil {
+			e.completeWrite(*write, err)
+			partial := current.offset != 0
+			current = nil
+			if partial || write.done == nil {
 				e.fail(err)
 				return
 			}
 			continue
 		}
-		payload, id, position := write.payload, uint64(0), 0
-		if control == nil {
-			if offset == 0 {
-				dataPayload = write.payload
-				frame := write.frame
-				if frame.Timeout > 0 && !frame.queuedAt.IsZero() {
-					frame.Timeout = max(1, int64(time.Duration(frame.Timeout)-time.Since(frame.queuedAt)))
-					dataPayload, err = encodeEndpointFrame(frame, limits.MaxMessageBytes)
-				}
-				if messageID == ^uint64(0) {
-					err = StatusError{Code: CodeResourceExhausted, Message: "rpc transport message id space exhausted"}
-				}
-				messageID++
+		if current.payload == nil {
+			current.payload = write.payload
+			frame := write.frame
+			if frame.Timeout > 0 && !frame.queuedAt.IsZero() {
+				frame.Timeout = max(1, int64(time.Duration(frame.Timeout)-time.Since(frame.queuedAt)))
+				current.payload, err = encodeEndpointFrame(frame, limits.MaxMessageBytes)
 			}
-			payload, id, position = dataPayload, messageID, offset
+			if current.credit != 0 && len(current.payload) < current.credit {
+				e.mu.Lock()
+				e.peerCredit += current.credit - len(current.payload)
+				e.mu.Unlock()
+				current.credit = len(current.payload)
+			}
+			if nextMessage == ^uint64(0) {
+				err = StatusError{Code: CodeResourceExhausted, Message: "rpc transport message id space exhausted"}
+			} else {
+				nextMessage++
+				current.id = nextMessage
+			}
 		}
-		end := min(position+limits.MaxFrameBytes-maxFragmentHeaderBytes, len(payload))
+		end := min(current.offset+limits.MaxFrameBytes-maxFragmentHeaderBytes, len(current.payload))
 		var fragment []byte
 		if err == nil {
-			fragment, err = encodeEndpointFragmentTo(fragmentBuffer, id, len(payload), position, payload[position:end], limits.MaxFrameBytes)
+			fragment, err = encodeEndpointFragmentTo(fragmentBuffer, current.id, len(current.payload), current.offset, current.payload[current.offset:end], limits.MaxFrameBytes)
 		}
 		if err == nil {
 			writeCtx, cancel := context.WithTimeout(e.transportCtx, e.options.LeaseTTL)
 			stop := context.AfterFunc(write.ctx, cancel)
 			write.sentAt = time.Now()
+			if write.frame.observation != nil {
+				write.frame.observation.duration("queue", write.sentAt.Sub(write.observationReady))
+			}
 			err = e.conn.Write(writeCtx, fragment)
+			if observed := write.frame.observation; observed != nil {
+				observed.add("write", write.sentAt)
+				write.observationReady = time.Now()
+				observed.mu.Lock()
+				if err == nil {
+					observed.sent += len(fragment)
+				}
+				observed.mu.Unlock()
+			}
 			if err == nil {
 				err = writeCtx.Err()
 			}
@@ -482,30 +579,29 @@ func (e *Endpoint) writeLoop() {
 		}
 		if err != nil {
 			e.completeWrite(*write, err)
-			if control == nil {
-				current = nil
-			}
+			current = nil
 			e.fail(err)
 			return
 		}
 		fragmentBuffer = fragment[:0]
 		if control != nil {
 			controlBurst++
-			e.completeWrite(*control, nil)
 		} else {
 			controlBurst = 0
-			offset = end
-			if offset == len(payload) {
-				e.completeWrite(*current, nil)
-				current, dataPayload, offset = nil, nil, 0
-			}
 		}
+		current.offset = end
+		if end == len(current.payload) {
+			e.completeWrite(*write, nil)
+		} else {
+			data = append(data, current)
+		}
+		current = nil
 	}
 }
 
 func endpointPhysicalControl(kind string) bool {
 	switch kind {
-	case "accepted", "renew", "renew_ack", "cancel", "decision", "done":
+	case "accepted", "renew", "renew_ack", "cancel", "decision", "done", "drain", "credit":
 		return true
 	default:
 		return false
@@ -530,6 +626,7 @@ func (e *Endpoint) completeWrite(write endpointWrite, err error) {
 	} else {
 		e.releaseQueuedWrite(len(write.payload))
 	}
+	e.options.Budget.release(len(write.payload), 0)
 	if write.done != nil {
 		write.done <- err
 	}
@@ -553,6 +650,8 @@ func (e *Endpoint) controlContext() (context.Context, context.CancelFunc) {
 }
 
 func (e *Endpoint) inboundContext(frame endpointFrame) (context.Context, context.CancelFunc) {
+	base := WithMetadata(context.Background(), frame.Metadata)
+	base = context.WithValue(base, responseMetadataKey{}, &responseMetadata{})
 	var timeout time.Duration
 	if frame.Timeout > 0 {
 		remote := time.Duration(frame.Timeout)
@@ -562,9 +661,9 @@ func (e *Endpoint) inboundContext(frame endpointFrame) (context.Context, context
 		timeout = e.options.MaxCallDuration
 	}
 	if timeout > 0 {
-		return context.WithTimeout(context.Background(), timeout)
+		return context.WithTimeout(base, timeout)
 	}
-	return context.WithCancel(context.Background())
+	return context.WithCancel(base)
 }
 
 func (e *Endpoint) invalidateOutbound(binding uint64, routes *RouteSet) {
@@ -600,15 +699,17 @@ func endpointOutcomeUncertain(err error) bool {
 
 func (e *Endpoint) readLoop() {
 	defer close(e.readerDone)
-	var assembly endpointAssembly
+	assembly := endpointAssembly{limit: e.limits.MaxInFlightBytes}
 	var previousMessageID uint64
 	var dataProgress time.Time
+	receiving := make(map[uint64]*endpointReceipt)
+	var completedMessage uint64
 	for {
 		var payload []byte
 		var control bool
 		for payload == nil {
 			deadline := time.Now().Add(e.options.LeaseTTL)
-			if assembly.data != nil {
+			if assembly.bytes != 0 {
 				deadline = dataProgress.Add(e.options.LeaseTTL)
 			}
 			readCtx, cancel := context.WithDeadline(e.transportCtx, deadline)
@@ -627,10 +728,44 @@ func (e *Endpoint) readLoop() {
 				return
 			}
 			control = fragment.messageID == 0
+			if !control && fragment.offset == 0 {
+				header, _, headerErr := decodeEndpointPrefix(fragment.data, e.limits.MaxMessageBytes)
+				if headerErr != nil {
+					e.fail(headerErr)
+					return
+				}
+				if header.Kind != "hello" && header.Kind != "ready" {
+					e.mu.Lock()
+					size := int(fragment.total)
+					if size > e.limits.MaxInFlightBytes/2-e.receivedBytes || !e.options.Budget.acquire(size, 0) {
+						e.mu.Unlock()
+						e.fail(StatusError{Code: CodeResourceExhausted, Message: "rpc receive byte budget exhausted"})
+						return
+					}
+					receipt := &endpointReceipt{owner: e, bytes: size}
+					e.receipts[receipt] = struct{}{}
+					e.receivedBytes += size
+					receiving[fragment.messageID] = receipt
+					e.mu.Unlock()
+				}
+				if !header.Reply && header.Kind != "hello" && header.Kind != "ready" && header.Kind != "decision" && header.Kind != "renew" && header.Kind != "cancel" && header.Kind != "drain" {
+					e.mu.Lock()
+					valid := header.ID > e.peerID
+					if valid {
+						e.peerID = header.ID
+					}
+					e.mu.Unlock()
+					if !valid {
+						e.fail(StatusError{Code: CodeProtocol, Message: "rpc request id is not strictly increasing"})
+						return
+					}
+				}
+			}
 			if !control {
 				dataProgress = time.Now()
 			}
 			payload, err = assembly.append(fragment, &previousMessageID)
+			completedMessage = fragment.messageID
 			if err != nil {
 				e.fail(StatusError{Code: CodeProtocol, Message: err.Error()})
 				return
@@ -641,6 +776,8 @@ func (e *Endpoint) readLoop() {
 			e.fail(err)
 			return
 		}
+		frame.receipt = receiving[completedMessage]
+		delete(receiving, completedMessage)
 		if control && !endpointPhysicalControl(frame.Kind) {
 			e.fail(StatusError{Code: CodeProtocol, Message: "rpc data message used control lane"})
 			return
@@ -658,6 +795,7 @@ func (e *Endpoint) readLoop() {
 			if e.peerOrigin == "" {
 				e.peerOrigin = frame.Origin
 				e.outboundLimits = minLimits(e.limits, limitsFromWire(*frame.Limits))
+				e.peerCredit = e.outboundLimits.MaxInFlightBytes / 2
 				e.peerLeaseTTL = time.Duration(frame.LeaseTTL)
 				close(e.handshake)
 			} else {
@@ -693,6 +831,7 @@ func (e *Endpoint) readLoop() {
 			pending, ok := e.pending[frame.TargetID]
 			if !ok {
 				e.mu.Unlock()
+				frame.receipt.release()
 				continue
 			}
 			valid := !pending.terminal
@@ -702,7 +841,7 @@ func (e *Endpoint) readLoop() {
 			} else {
 				switch pending.kind {
 				case "call":
-					valid = valid && (frame.Kind == "offer" || frame.Kind == "done" && frame.Code != "")
+					valid = valid && (frame.Kind == "offer" || frame.Kind == "done")
 				case "renew":
 					valid = valid && frame.Kind == "renew_ack"
 				default:
@@ -726,7 +865,31 @@ func (e *Endpoint) readLoop() {
 			pending.response <- frame
 			continue
 		}
+		if frame.Kind == "drain" {
+			frame.receipt.release()
+			e.mu.Lock()
+			e.peerDraining = true
+			e.mu.Unlock()
+			continue
+		}
+		if frame.Kind == "credit" {
+			frame.receipt.release()
+			e.mu.Lock()
+			if frame.Binding > uint64(e.outboundLimits.MaxInFlightBytes/2-e.peerCredit) {
+				e.mu.Unlock()
+				e.fail(StatusError{Code: CodeProtocol, Message: "rpc credit exceeds receive window"})
+				return
+			}
+			e.peerCredit += int(frame.Binding)
+			e.mu.Unlock()
+			select {
+			case e.creditWake <- struct{}{}:
+			default:
+			}
+			continue
+		}
 		if frame.Kind == "ready" {
+			frame.receipt.release()
 			e.mu.Lock()
 			select {
 			case <-e.ready:
@@ -737,10 +900,17 @@ func (e *Endpoint) readLoop() {
 				close(e.ready)
 			}
 			e.mu.Unlock()
-			e.maintenanceOnce.Do(func() { go e.maintainLeases() })
+			e.maintenanceOnce.Do(func() {
+				e.maintenanceWG.Add(1)
+				go func() {
+					defer e.maintenanceWG.Done()
+					e.maintainLeases()
+				}()
+			})
 			continue
 		}
 		if frame.Kind == "cancel" {
+			frame.receipt.release()
 			e.mu.Lock()
 			if entry, ok := e.results[frame.TargetID]; ok && entry.deciding {
 				entry.retiring = true
@@ -758,6 +928,16 @@ func (e *Endpoint) readLoop() {
 		if e.state != endpointOpen {
 			e.mu.Unlock()
 			cancel()
+			continue
+		}
+		if e.draining && (frame.Kind == "call" || frame.Kind == "bind") {
+			e.mu.Unlock()
+			cancel()
+			frame.receipt.release()
+			if err := e.write(endpointFrame{Kind: "done", Origin: e.origin, Reply: true, TargetID: frame.ID, Binding: frame.Binding, Code: CodeUnavailable, Message: "rpc endpoint is draining"}); err != nil {
+				e.fail(err)
+				return
+			}
 			continue
 		}
 		if frame.Kind == "renew" {
@@ -790,27 +970,29 @@ func (e *Endpoint) readLoop() {
 				e.fail(StatusError{Code: CodeProtocol, Message: "rpc operation is already active"})
 				return
 			}
-		} else if frame.ID <= e.peerID {
-			e.mu.Unlock()
-			cancel()
-			e.fail(StatusError{Code: CodeProtocol, Message: "rpc request id is not strictly increasing"})
-			return
-		} else {
-			e.peerID = frame.ID
 		}
 		if control && e.activeControls >= e.limits.MaxPendingControls || !control && e.activeData >= e.limits.MaxPendingCalls ||
 			frame.Kind == "bind" && len(e.inbound)+e.inboundReservations >= e.limits.MaxBindings ||
 			frame.Kind == "call" && len(e.results)+e.resultReservations >= e.limits.MaxPendingResults {
 			e.mu.Unlock()
 			cancel()
+			frame.receipt.release()
 			kind := "done"
 			switch frame.Kind {
-			case "call":
-				kind = "offer"
 			case "renew":
 				kind = "renew_ack"
 			}
 			if err := e.write(endpointFrame{Kind: kind, Binding: frame.Binding, Origin: e.origin, Reply: true, TargetID: frame.ID, Code: CodeResourceExhausted, Message: "rpc endpoint request limit exceeded"}); err != nil {
+				e.fail(err)
+				return
+			}
+			continue
+		}
+		if (frame.Kind == "call" || frame.Kind == "bind") && !e.options.Budget.acquire(0, 1) {
+			e.mu.Unlock()
+			cancel()
+			frame.receipt.release()
+			if err := e.write(endpointFrame{Kind: "done", Origin: e.origin, Reply: true, TargetID: frame.ID, Binding: frame.Binding, Code: CodeResourceExhausted, Message: "rpc shared handler budget exhausted"}); err != nil {
 				e.fail(err)
 				return
 			}
@@ -839,7 +1021,7 @@ func (e *Endpoint) readLoop() {
 
 func endpointControlFrame(kind string) bool {
 	switch kind {
-	case "bind", "decision", "drop", "close", "renew", "renew_ack", "accepted", "offer", "done":
+	case "decision", "drop", "close", "renew", "renew_ack", "accepted", "offer", "done":
 		return true
 	default:
 		return false

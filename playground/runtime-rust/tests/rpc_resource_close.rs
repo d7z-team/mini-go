@@ -74,6 +74,7 @@ async fn failed_resource_close_remains_owned() {
             name: "Open".into(),
             contract_hash: "a".repeat(64),
             resource_type_hash: String::new(),
+            final_result: false,
         };
         let provider = Arc::new(
             StaticProvider::new(vec![MethodBinding {

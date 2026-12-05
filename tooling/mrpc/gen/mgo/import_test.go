@@ -109,8 +109,8 @@ func Main() string {
 	failedResource := &importedTestResource{}
 	resourceHash := dependency.ResourceTypeID("File")
 	open := rpc.Method{ID: "example.service.v1::Files.Open", Service: "example.service.v1::Files", Name: "Open", ContractHash: catalog.ContractID}
-	use := rpc.Method{ID: "example.service.v1::Files.Use", Service: "example.service.v1::Files", Name: "Use", ContractHash: catalog.ContractID}
-	state := rpc.Method{ID: "example.model.v1::File.State", Service: "example.model.v1::File", Name: "State", ContractHash: dependency.ContractID, ResourceTypeHash: resourceHash}
+	use := rpc.Method{ID: "example.service.v1::Files.Use", Service: "example.service.v1::Files", Name: "Use", ContractHash: catalog.ContractID, Final: true}
+	state := rpc.Method{ID: "example.model.v1::File.State", Service: "example.model.v1::File", Name: "State", ContractHash: dependency.ContractID, ResourceTypeHash: resourceHash, Final: true}
 	fail := rpc.Method{ID: "example.service.v1::Files.Fail", Service: "example.service.v1::Files", Name: "Fail", ContractHash: catalog.ContractID}
 	provider, err := rpc.NewProvider(
 		rpc.MethodBinding{Method: fail, Invoke: func(ctx context.Context, arguments []rpc.Value) ([]rpc.Value, error) {

@@ -142,7 +142,7 @@ func Serve() error { return ServeGreeter(greeterHandler{}, rpc.ServerOptions{Nam
 	if err != nil {
 		t.Fatal(err)
 	}
-	method := rpc.Method{ID: "example.greeter.v1::Greeter.Hello", Service: "example.greeter.v1::Greeter", Name: "Hello", ContractHash: catalog.ContractID}
+	method := rpc.Method{ID: "example.greeter.v1::Greeter.Hello", Service: "example.greeter.v1::Greeter", Name: "Hello", ContractHash: catalog.ContractID, Final: true}
 	routes, err := binder.Bind(context.Background(), rpc.BindRequest{Contract: provider.RPCContract()})
 	if err != nil {
 		t.Fatal(err)
@@ -219,7 +219,7 @@ func Serve() error { return ServeGreeter(greeterHandler{}, rpc.ServerOptions{Nam
 	if err := opened.Accept(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	nextMethod := rpc.Method{ID: "example.counter.v1::Counter.Next", Service: "example.counter.v1::Counter", Name: "Next", ContractHash: model.ContractID, ResourceTypeHash: model.ResourceTypeID("Counter")}
+	nextMethod := rpc.Method{ID: "example.counter.v1::Counter.Next", Service: "example.counter.v1::Counter", Name: "Next", ContractHash: model.ContractID, ResourceTypeHash: model.ResourceTypeID("Counter"), Final: true}
 	next, err := routes.Call(context.Background(), rpc.Call{Method: nextMethod, Receiver: &resource})
 	if err != nil {
 		t.Fatal(err)
@@ -230,7 +230,7 @@ func Serve() error { return ServeGreeter(greeterHandler{}, rpc.ServerOptions{Nam
 	if err := next.Accept(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	useMethod := rpc.Method{ID: "example.greeter.v1::Greeter.Use", Service: "example.greeter.v1::Greeter", Name: "Use", ContractHash: catalog.ContractID}
+	useMethod := rpc.Method{ID: "example.greeter.v1::Greeter.Use", Service: "example.greeter.v1::Greeter", Name: "Use", ContractHash: catalog.ContractID, Final: true}
 	used, err := routes.Call(context.Background(), rpc.Call{Method: useMethod, Arguments: []rpc.Value{opened.Values[0]}})
 	if err != nil {
 		t.Fatal(err)

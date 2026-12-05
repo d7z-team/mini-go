@@ -1,0 +1,4 @@
+[
+  {"name":"integer-slice","types":["[]int64","int64"],"values":"01075b5d696e743634080205696e743634020e05696e7436340201","schema":"0100080201020e010201"},
+  {"name":"nil-and-empty-bytes","types":["[]uint8"],"values":"02075b5d75696e743800075b5d75696e74380700","schema":"020000000700"}
+]

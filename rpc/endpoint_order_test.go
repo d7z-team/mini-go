@@ -22,9 +22,7 @@ func TestEndpointRequestQueuePreservesIDOrder(t *testing.T) {
 		go func() {
 			frame := endpointFrame{Kind: "close", Binding: 1}
 			if i%2 == 0 {
-				frame = endpointFrame{Kind: "call", Binding: 1, Call: &wireCall{Method: Method{
-					ID: "example/order::Service.Value", Service: "example/order::Service", Name: "Value", ContractHash: testContractHash,
-				}}}
+				frame = endpointFrame{Kind: "call", Binding: 1, Call: &wireCall{}}
 			}
 			_, _, err := endpoint.enqueueRequest(ctx, frame)
 			done <- err

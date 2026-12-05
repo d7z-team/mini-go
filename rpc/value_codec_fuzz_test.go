@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func FuzzEndpointValueCodecRoundTrip(f *testing.F) {
+func FuzzValueCodecRoundTrip(f *testing.F) {
 	f.Add(uint8(0), int64(-1), uint64(1), uint64(0x3ff0000000000000), uint64(0x8000000000000000), "value", []byte("bytes"))
 	f.Add(uint8(8), int64(42), uint64(7), uint64(0x7ff8000000000001), uint64(0x0000000000000001), "key", []byte{0, 1, 2})
 	f.Add(uint8(10), int64(0), uint64(0), uint64(0), uint64(0), "optional", []byte(nil))
@@ -69,6 +69,37 @@ func FuzzEndpointValueCodecRoundTrip(f *testing.F) {
 		}
 		if !reflect.DeepEqual(encoded, again) {
 			t.Fatalf("wire value changed after round trip: %#v != %#v", encoded, again)
+		}
+		schema, err := NewSchema([]string{
+			"bool", "int64", "uint64", "float64", "complex128", "string", "[]uint8", "[]int64",
+			"map[string][]uint8", "fuzz.Message", "optional[string]", testResourceHash,
+		}, limits)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wire, err := schema.Encode([]Value{value})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := schema.Parse(wire)
+		if err != nil {
+			t.Fatal(err)
+		}
+		generic, _ := NewSchema(nil, limits)
+		converted, err := generic.Convert(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(converted.Bytes(), encoded) {
+			t.Fatalf("raw conversion changed the value: %x != %x", converted.Bytes(), encoded)
+		}
+		decoded, err = schema.Decode(wire)
+		if err != nil {
+			t.Fatal(err)
+		}
+		canonical, err := EncodeValues(decoded, limits)
+		if err != nil || !reflect.DeepEqual(canonical, encoded) {
+			t.Fatalf("schema changed the value: %x != %x: %v", canonical, encoded, err)
 		}
 	})
 }

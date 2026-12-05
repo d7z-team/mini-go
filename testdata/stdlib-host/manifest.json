@@ -1,14 +1,14 @@
 {
   "version": 2,
   "protocols": {
-    "endpoint": "minigo.rpc.endpoint.v12",
-    "ffi": "minigo.mrpc.ffi/v4",
+    "endpoint": "minigo.rpc.endpoint.v13",
+    "ffi": "minigo.mrpc.ffi/v6",
     "mrpc": "minigo.mrpc.contract.v4",
-    "rpc": "minigo.rpc.contract.v2"
+    "rpc": "minigo.rpc.contract.v3"
   },
   "files": {
     "images/call.json.gz": {
-      "sha256": "ad8c635670692e37bb750fbafbd3ff0e718fe22144bc1a7b034f4326e207ae91",
+      "sha256": "b4d98e9d40df587993b040eb4ee80eeecc47b7cd2bd7c0332c09a19a1ffc3c90",
       "kind": "image",
       "source": "source/call",
       "oracle": "independent Go and Rust execution",
@@ -102,7 +102,7 @@
     "stdlib/src/errors/join.mgo": "3f27f976a961d07635eaa863c7261e175370026f8c992128f049734dcf13fef8",
     "stdlib/src/ffi/ffi.mgo": "5461c52080524ac854f56a081a3114dc0d1780a35adc4a1ee422ff32d2642b30",
     "stdlib/src/fmt/builtin.mgo": "8008e0cbd0d21c2d4e2acd0d6f69b5e7ce110caf91a8628ed1f3b9b587adbd74",
-    "stdlib/src/fmt/console_mrpc_gen.mgo": "fe57da88e331600cfc8a0d686bc87d9c7530eee76178924edc70b09f03e0b345",
+    "stdlib/src/fmt/console_mrpc_gen.mgo": "2454c61a3e67f35f0dc771d5b81a4602735893a6920da9bb928bde53c6100b2b",
     "stdlib/src/fmt/fmt_test.mgo": "0c51c71efc9688e59b9036d74d5772bcde8dcb0ff15d6d60ba60d37e4730e47f",
     "stdlib/src/fmt/format.mgo": "4f91081fb40db60b1e8bd6f2dd1d5409b88a1d118f18b9d36813b91cf2a8909d",
     "stdlib/src/fmt/print.mgo": "430a3b60ea539d19d3055e2edfc4a90696995c531d0a9a17fafab0d521586624",
@@ -243,7 +243,7 @@
     "stdlib/src/os/environment.mgo": "59ee479b18b915235f67471942b04aa34ecc900da3d5f21c6db3ef6b7fee4197",
     "stdlib/src/os/errors.mgo": "1d9425f47b2cb872e5a7027ca444866f80cb8583c269b36ce5c89750433ce5bb",
     "stdlib/src/os/os.mgo": "0fd177dddc03497199083259d18afdaa4f9e9195579fe887f436d0861cb3f9b6",
-    "stdlib/src/os/os_mrpc_gen.mgo": "95e734700c4c5207d711c5e540d7f85560852879689a60d18d36c2baa66320b2",
+    "stdlib/src/os/os_mrpc_gen.mgo": "dc799b7918fbbf82185a694efbb8c9ccf6c9e82367d9db45dc015c2c9f997da3",
     "stdlib/src/os/os_test.mgo": "5057fe450e28e20029993459e9bbc80948ef41e4270bb7ebb65c0a4cb8c45f55",
     "stdlib/src/path/filepath/filepath_test.mgo": "10e0c7e3519a6493be10cbf09fdceaf053549f8e3da6c0c350068bdefb4dad51",
     "stdlib/src/path/filepath/path.mgo": "a5e56fa16095e8ac4c0fa07217cb92ce22ad99499326f36182f0c0202afa20f5",
@@ -283,10 +283,11 @@
     "stdlib/src/regexp/syntax/regexp.mgo": "95de1bf706332db0f025ced96af630042bdc2678a10d037f8d0031d40e204262",
     "stdlib/src/regexp/syntax/simplify.mgo": "761efa6cfc8478cbdc484e29eb237c3752436f724570c164b5cc2bb354eb984f",
     "stdlib/src/regexp/syntax/syntax_test.mgo": "958468c8c65ae36dd203ad237ba368dba1c8704230632a17095ff8cd21645a47",
-    "stdlib/src/rpc/codec.mgo": "d4051a010dbab9abcd935cd94f3e0083f741a7c60585fc1e2156694d75ceb8ec",
-    "stdlib/src/rpc/result.mgo": "d74c00e37f7059c7ca837543aa58cc9244def73502785d3b0ae944335c8ab4e7",
-    "stdlib/src/rpc/rpc.mgo": "ab7cb9fa561c1161092f37da3559313a50bfdd04fea5c6c3a6b709bb4cf2b186",
-    "stdlib/src/rpc/rpc_test.mgo": "5979f957a21a18f344cd11e7a9c782ec3d6e597fd0344cd7c270b832260c63a3",
+    "stdlib/src/rpc/codec.mgo": "c59457c8b3773ae05c10a60316eaadae8f63452fb9ac3c6c0120e46e5824fa45",
+    "stdlib/src/rpc/encoded.mgo": "e210772c713301a7a8f67e6a68ca14ef47f2e288f3969040b703e70ee3a41d41",
+    "stdlib/src/rpc/result.mgo": "268b4ebc7caaadc58c0f19580657305cd7b8e2a5c8624be1105fe8619d294057",
+    "stdlib/src/rpc/rpc.mgo": "24e5636cd2288cd17728c1962b97690aa94c1335408dd9240a6c2fa23468d70f",
+    "stdlib/src/rpc/rpc_test.mgo": "50a0a05314a7d100f52d837ed30f71d61c2593044910708256124df6385efe0d",
     "stdlib/src/slices/slices.mgo": "ad3c5f3bb2be6c66ade1154b195c8b6742e5d18773d07f883d8425d316b1f8e8",
     "stdlib/src/slices/slices_test.mgo": "8904d5fc38f9a056632848e1c52550d53db8a9af9231601b151806fbd01793b9",
     "stdlib/src/sort/interface.mgo": "a31f40b02190430a354ac497fdfbd820e0dedd5aaca87eb9b4903c7841f7facc",

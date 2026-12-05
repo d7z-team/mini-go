@@ -37,6 +37,7 @@ impl Encoder {
         ] {
             self.string(value);
         }
+        self.bool(method.final_result);
     }
     pub fn resource(&mut self, value: Option<&ResourceRef>) {
         self.bool(value.is_some());
@@ -73,6 +74,9 @@ impl<'a> Decoder<'a> {
     }
     pub fn remaining(&self) -> usize {
         self.data.len() - self.offset
+    }
+    pub fn position(&self) -> usize {
+        self.offset
     }
     pub fn done(&self) -> Result<()> {
         if self.remaining() != 0 {
@@ -152,6 +156,7 @@ impl<'a> Decoder<'a> {
             name: self.string()?,
             contract_hash: self.string()?,
             resource_type_hash: self.string()?,
+            final_result: self.bool()?,
         })
     }
     pub fn resource(&mut self) -> Result<Option<ResourceRef>> {

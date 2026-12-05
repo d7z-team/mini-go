@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -27,7 +28,7 @@ func TestEndpointFrameBinaryRoundTrip(t *testing.T) {
 		{Kind: "ready", Origin: "peer"},
 		{Kind: "bind", Origin: "peer", ID: 1, Contract: &Contract{Protocol: ContractProtocol, Methods: []Method{method}}, Options: BindOptions{AffinityKey: "key", Labels: map[string]string{"b": "2", "a": "1"}}, Hops: 2},
 		{Kind: "bind", Origin: "peer", Reply: true, TargetID: 1, Binding: 2, Epoch: 3},
-		{Kind: "call", Origin: "peer", ID: 2, Binding: 2, Call: &wireCall{Method: method, Receiver: ref, Arguments: valuePayload}, Timeout: 10},
+		{Kind: "call", Origin: "peer", ID: 2, Binding: 2, Call: &wireCall{Slot: 2, Receiver: ref, Arguments: valuePayload}, Timeout: 10},
 		{Kind: "call", Origin: "peer", Reply: true, TargetID: 4, Binding: 2, Values: valuePayload},
 		{Kind: "decision", Origin: "peer", ID: 4, Binding: 2, TargetID: 4, Accept: true},
 		{Kind: "drop", Origin: "peer", ID: 4, Binding: 2, Ref: ref},
@@ -104,6 +105,31 @@ func TestEndpointLeaseTargetsRoundTrip(t *testing.T) {
 	}
 	if _, err := decodeLeaseTargets([]byte{1, 3, 0}, NormalizeLimits(Limits{})); err == nil {
 		t.Fatal("accepted invalid lease target kind")
+	}
+}
+
+func TestEndpointRenewalBatchFitsControlFrame(t *testing.T) {
+	for _, frameBytes := range []int{256, 1500, 4096, 1 << 20} {
+		limits := normalizeLimits(Limits{MaxFrameBytes: frameBytes})
+		endpoint := &Endpoint{origin: strings.Repeat("a", 32), outboundLimits: limits}
+		limit := endpoint.renewalBatchLimit()
+		if limit <= 0 {
+			t.Fatalf("no renewal fits a %d-byte frame", frameBytes)
+		}
+		for _, count := range []int{limit, limit + 1} {
+			targets := make([]leaseTarget, count)
+			for i := range targets {
+				targets[i] = leaseTarget{kind: leaseTargetOperation, id: ^uint64(0)}
+			}
+			payload, err := encodeEndpointFrame(endpointFrame{
+				Kind: "renew_ack", Origin: endpoint.origin, TargetID: ^uint64(0), Reply: true, LeaseTTL: int64(^uint64(0) >> 1),
+				Values: encodeLeaseTargetList(targets),
+			}, limits.MaxMessageBytes)
+			fits := err == nil && len(payload)+maxFragmentHeaderBytes <= frameBytes && count <= limits.MaxPendingControls
+			if fits != (count == limit) {
+				t.Fatalf("frame=%d count=%d payload=%d fits=%v: %v", frameBytes, count, len(payload), fits, err)
+			}
+		}
 	}
 }
 

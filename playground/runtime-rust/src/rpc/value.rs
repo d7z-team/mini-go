@@ -80,12 +80,17 @@ impl Value {
 }
 
 pub fn validate_values(values: &[Value], limits: &Limits) -> Result<()> {
+    validate_schema_values(values, limits, false)
+}
+fn validate_schema_values(values: &[Value], limits: &Limits, type_slots: bool) -> Result<()> {
     let mut work: Vec<_> = values.iter().rev().map(|value| (value, 0)).collect();
     let mut elements = 0usize;
     let mut bytes = 0usize;
     while let Some((value, depth)) = work.pop() {
         elements += 1;
-        bytes = bytes.saturating_add(value.typ.len());
+        if !type_slots {
+            bytes = bytes.saturating_add(value.typ.len());
+        }
         if depth > limits.max_value_depth
             || elements > limits.max_value_elements
             || bytes > limits.max_message_bytes
@@ -178,12 +183,58 @@ pub fn validate_values(values: &[Value], limits: &Limits) -> Result<()> {
     Ok(())
 }
 
+/// Immutable binding codec with a prepared canonical type vocabulary.
+#[derive(Clone, Debug)]
+pub struct Schema {
+    pub(crate) types: std::sync::Arc<[String]>,
+    pub(crate) slots: std::sync::Arc<std::collections::BTreeMap<String, u64>>,
+}
+impl Schema {
+    pub fn new(types: &[String], limits: &Limits) -> Result<Self> {
+        if types.len() > limits.max_methods {
+            return Err(Status::exhausted("RPC schema type limit exceeded"));
+        }
+        let mut slots = std::collections::BTreeMap::new();
+        for (i, typ) in types.iter().enumerate() {
+            if typ.is_empty() || slots.insert(typ.clone(), i as u64).is_some() {
+                return Err(Status::protocol("invalid RPC schema vocabulary"));
+            }
+        }
+        Ok(Self {
+            types: types.into(),
+            slots: std::sync::Arc::new(slots),
+        })
+    }
+    pub fn encode(&self, values: &[Value], limits: &Limits) -> Result<Vec<u8>> {
+        encode_schema_values(
+            values,
+            limits,
+            (!self.types.is_empty()).then_some(&self.slots),
+        )
+    }
+    pub fn decode(&self, payload: &[u8], limits: &Limits) -> Result<Vec<Value>> {
+        decode_schema_values(
+            payload,
+            limits,
+            (!self.types.is_empty()).then_some(self.types.as_ref()),
+        )
+    }
+}
+
 pub fn encode_values(values: &[Value], limits: &Limits) -> Result<Vec<u8>> {
-    validate_values(values, limits)?;
+    encode_schema_values(values, limits, None)
+}
+
+fn encode_schema_values(
+    values: &[Value],
+    limits: &Limits,
+    slots: Option<&std::collections::BTreeMap<String, u64>>,
+) -> Result<Vec<u8>> {
+    validate_schema_values(values, limits, slots.is_some())?;
     let mut encoder = Encoder::default();
     encoder.uint(values.len() as u64);
     for value in values {
-        encode_value(&mut encoder, value);
+        encode_value(&mut encoder, value, slots)?;
     }
     if encoder.0.len() > limits.max_message_bytes {
         return Err(Status::exhausted("RPC encoded bytes limit exceeded"));
@@ -191,8 +242,20 @@ pub fn encode_values(values: &[Value], limits: &Limits) -> Result<Vec<u8>> {
     Ok(encoder.0)
 }
 
-fn encode_value(encoder: &mut Encoder, value: &Value) {
-    encoder.string(&value.typ);
+fn encode_value(
+    encoder: &mut Encoder,
+    value: &Value,
+    slots: Option<&std::collections::BTreeMap<String, u64>>,
+) -> Result<()> {
+    if let Some(slots) = slots {
+        encoder.uint(
+            *slots
+                .get(&value.typ)
+                .ok_or_else(|| Status::protocol("RPC type is not in the binding schema"))?,
+        );
+    } else {
+        encoder.string(&value.typ);
+    }
     match &value.data {
         Data::Nil => encoder.uint(0),
         Data::Bool(v) => {
@@ -228,7 +291,7 @@ fn encode_value(encoder: &mut Encoder, value: &Value) {
             encoder.uint(8);
             encoder.uint(v.len() as u64);
             for v in v {
-                encode_value(encoder, v);
+                encode_value(encoder, v, slots)?;
             }
         }
         Data::Map(v) => {
@@ -238,14 +301,14 @@ fn encode_value(encoder: &mut Encoder, value: &Value) {
                 .iter()
                 .map(|entry| {
                     let mut key = Encoder::default();
-                    encode_value(&mut key, &entry.key);
-                    (key.0, &entry.value)
+                    encode_value(&mut key, &entry.key, slots)?;
+                    Ok((key.0, &entry.value))
                 })
-                .collect();
+                .collect::<Result<Vec<_>>>()?;
             entries.sort_by(|a, b| a.0.cmp(&b.0));
             for (key, value) in entries {
                 encoder.0.extend(key);
-                encode_value(encoder, value);
+                encode_value(encoder, value, slots)?;
             }
         }
         Data::Struct(v) => {
@@ -255,12 +318,12 @@ fn encode_value(encoder: &mut Encoder, value: &Value) {
             fields.sort_by_key(|field| field.id);
             for field in fields {
                 encoder.uint(field.id as u64);
-                encode_value(encoder, &field.value);
+                encode_value(encoder, &field.value, slots)?;
             }
         }
         Data::Optional(v) => {
             encoder.uint(11);
-            encode_value(encoder, v);
+            encode_value(encoder, v, slots)?;
         }
         Data::Resource(v) => {
             encoder.uint(12);
@@ -269,18 +332,33 @@ fn encode_value(encoder: &mut Encoder, value: &Value) {
             encoder.string(&v.type_hash);
         }
     }
+    Ok(())
 }
 
 pub fn decode_values(payload: &[u8], limits: &Limits) -> Result<Vec<Value>> {
+    decode_schema_values(payload, limits, None)
+}
+
+fn decode_schema_values(
+    payload: &[u8],
+    limits: &Limits,
+    types: Option<&[String]>,
+) -> Result<Vec<Value>> {
     let mut decoder = Decoder::new(payload, limits.max_message_bytes)?;
     let count = decoder.count(limits.max_value_elements)?;
     let mut remaining = limits.max_value_elements;
     let mut values = Vec::new();
     for _ in 0..count {
-        values.push(decode_value(&mut decoder, 0, limits, &mut remaining)?);
+        values.push(decode_value(
+            &mut decoder,
+            0,
+            limits,
+            &mut remaining,
+            types,
+        )?);
     }
     decoder.done()?;
-    validate_values(&values, limits)?;
+    validate_schema_values(&values, limits, types.is_some())?;
     Ok(values)
 }
 
@@ -289,12 +367,23 @@ fn decode_value(
     depth: usize,
     limits: &Limits,
     remaining: &mut usize,
+    types: Option<&[String]>,
 ) -> Result<Value> {
     if depth > limits.max_value_depth || *remaining == 0 {
         return Err(Status::protocol("RPC value limit exceeded"));
     }
     *remaining -= 1;
-    let typ = decoder.string()?;
+    let typ = if let Some(types) = types {
+        types
+            .get(
+                usize::try_from(decoder.uint()?)
+                    .map_err(|_| Status::protocol("RPC type slot overflow"))?,
+            )
+            .ok_or_else(|| Status::protocol("RPC type slot is not in the binding schema"))?
+            .clone()
+    } else {
+        decoder.string()?
+    };
     let kind = decoder.uint()?;
     let data = match kind {
         0 => Data::Nil,
@@ -309,7 +398,7 @@ fn decode_value(
             let count = decoder.count(*remaining)?;
             let mut values = Vec::new();
             for _ in 0..count {
-                values.push(decode_value(decoder, depth + 1, limits, remaining)?);
+                values.push(decode_value(decoder, depth + 1, limits, remaining, types)?);
             }
             Data::Slice(values)
         }
@@ -318,8 +407,8 @@ fn decode_value(
             let mut entries = Vec::new();
             for _ in 0..count {
                 entries.push(MapEntry {
-                    key: decode_value(decoder, depth + 1, limits, remaining)?,
-                    value: decode_value(decoder, depth + 1, limits, remaining)?,
+                    key: decode_value(decoder, depth + 1, limits, remaining, types)?,
+                    value: decode_value(decoder, depth + 1, limits, remaining, types)?,
                 });
             }
             Data::Map(entries)
@@ -332,7 +421,7 @@ fn decode_value(
                     .map_err(|_| Status::protocol("invalid RPC field ID"))?;
                 fields.push(Field {
                     id,
-                    value: decode_value(decoder, depth + 1, limits, remaining)?,
+                    value: decode_value(decoder, depth + 1, limits, remaining, types)?,
                 });
             }
             Data::Struct(fields)
@@ -342,6 +431,7 @@ fn decode_value(
             depth + 1,
             limits,
             remaining,
+            types,
         )?)),
         12 => Data::Resource(ResourceRef {
             epoch: decoder.uint()?,

@@ -74,7 +74,7 @@ func TestEndpointRejectsResponseWithDifferentKind(t *testing.T) {
 	go func() {
 		_, err := endpoint.request(context.Background(), endpointFrame{
 			Kind: "call", Binding: 1,
-			Call: &wireCall{Method: Method{ID: "example/service::Service.Value", Service: "example/service::Service", Name: "Value", ContractHash: testContractHash}},
+			Call: &wireCall{},
 		})
 		done <- err
 	}()

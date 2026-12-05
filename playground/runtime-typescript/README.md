@@ -149,6 +149,10 @@ binding 可以通过 `RPCConnection.bind` 使用远端服务，也可以通过 `
 resource 应显式关闭。操作可以通过 `timeoutMs` 或 `AbortSignal` 取消，连接关闭等待只影响调用方的等待，不会
 跳过已经开始的资源清理。
 
+独立 RPC 连接通过调用选项 `metadata` 传递请求上下文，`onMetadata` 接收响应头和 trailers；错误状态使用
+`RPCStatus.metadata` 与 `trailers`。`drain()` 等待已接纳调用和结果决策完成。
+`connectRPC` 的 `observer` 和 `createRuntime` 的 `rpcObserver` 接收分阶段调用观测，耗时单位为毫秒。
+
 契约生成与完整调用示例见 [RPC 指南](../../RPC.md#typescript--javascript)。
 
 ## 许可证

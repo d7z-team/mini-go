@@ -10,6 +10,7 @@ import (
 type staticProvider struct {
 	contract Contract
 	handlers map[Method]MethodHandler
+	encoded  map[Method]EncodedMethodHandler
 	id       string
 }
 
@@ -23,12 +24,12 @@ type IdentifiedProvider interface {
 
 // NewProvider exposes immutable Go method bindings as an RPC provider.
 func NewProvider(bindings ...MethodBinding) (Provider, error) {
-	provider := &staticProvider{handlers: make(map[Method]MethodHandler, len(bindings))}
+	provider := &staticProvider{handlers: make(map[Method]MethodHandler, len(bindings)), encoded: make(map[Method]EncodedMethodHandler, len(bindings))}
 	for _, binding := range bindings {
 		if err := validateMethod(binding.Method); err != nil {
 			return nil, err
 		}
-		if binding.Invoke == nil && binding.Method.ResourceTypeHash == "" {
+		if binding.Invoke == nil && binding.InvokeEncoded == nil && binding.Method.ResourceTypeHash == "" {
 			return nil, fmt.Errorf("rpc method %q has no handler", binding.Method.ID)
 		}
 		if _, exists := provider.handlers[binding.Method]; exists {
@@ -36,6 +37,7 @@ func NewProvider(bindings ...MethodBinding) (Provider, error) {
 		}
 		provider.contract.Methods = append(provider.contract.Methods, binding.Method)
 		provider.handlers[binding.Method] = binding.Invoke
+		provider.encoded[binding.Method] = binding.InvokeEncoded
 	}
 	if len(provider.contract.Methods) == 0 {
 		return nil, errors.New("rpc provider catalog is empty")
@@ -77,12 +79,22 @@ func (p *staticProvider) BindRPC(ctx context.Context, request BindRequest) (Prov
 	if providerID == "" {
 		providerID = p.id
 	}
-	return &staticProviderLease{handlers: handlers, peer: clonePeerInfo(request.Peer), provider: providerID}, nil
+	encoded := make(map[Method]EncodedMethodHandler, len(contract.Methods))
+	for _, method := range contract.Methods {
+		encoded[method] = p.encoded[method]
+	}
+	schema, err := NewSchema(contract.ValueTypes, Limits{})
+	if err != nil {
+		return nil, err
+	}
+	return &staticProviderLease{handlers: handlers, encoded: encoded, schema: schema, peer: clonePeerInfo(request.Peer), provider: providerID}, nil
 }
 
 type staticProviderLease struct {
 	mu       sync.RWMutex
 	handlers map[Method]MethodHandler
+	encoded  map[Method]EncodedMethodHandler
+	schema   *Schema
 	peer     PeerInfo
 	provider string
 	closed   bool
@@ -94,6 +106,21 @@ func (l *staticProviderLease) Invoke(ctx context.Context, method Method, argumen
 	closed := l.closed
 	l.mu.RUnlock()
 	if closed || handler == nil {
+		if !closed {
+			encoded, err := l.schema.EncodeValues(arguments)
+			if err != nil {
+				return nil, err
+			}
+			result, err := l.InvokeEncoded(ctx, method, encoded)
+			if err != nil {
+				return nil, err
+			}
+			if result.Encoded != nil {
+				result.Values, err = result.Encoded.Values()
+				result.Encoded = nil
+			}
+			return result, err
+		}
 		return nil, StatusError{Code: CodeUnavailable, Message: "rpc provider binding is closed"}
 	}
 	ctx = withCallInfo(ctx, method, l.peer, l.provider)
@@ -104,6 +131,26 @@ func (l *staticProviderLease) Invoke(ctx context.Context, method Method, argumen
 	return &ProviderResult{Values: values}, nil
 }
 
+func (l *staticProviderLease) InvokeEncoded(ctx context.Context, method Method, arguments *EncodedValues) (*ProviderResult, error) {
+	l.mu.RLock()
+	handler, closed := l.encoded[method], l.closed
+	dynamic := l.handlers[method]
+	l.mu.RUnlock()
+	if closed || handler == nil && dynamic == nil {
+		return nil, StatusError{Code: CodeUnavailable, Message: "rpc provider binding is closed"}
+	}
+	ctx = withCallInfo(ctx, method, l.peer, l.provider)
+	if handler != nil {
+		values, err := handler(ctx, arguments)
+		return &ProviderResult{Encoded: values}, err
+	}
+	values, err := arguments.Values()
+	if err != nil {
+		return nil, err
+	}
+	return l.Invoke(ctx, method, values)
+}
+
 func (l *staticProviderLease) Close() error {
 	if l == nil {
 		return nil
@@ -111,6 +158,7 @@ func (l *staticProviderLease) Close() error {
 	l.mu.Lock()
 	l.closed = true
 	l.handlers = nil
+	l.encoded = nil
 	l.mu.Unlock()
 	return nil
 }

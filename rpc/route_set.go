@@ -33,6 +33,7 @@ type RouteSet struct {
 	calls                  sync.WaitGroup
 	epoch                  uint64
 	limits                 Limits
+	schema                 *Schema
 	state                  routeSetState
 	nextCall               uint64
 	nextResource           uint64
@@ -87,8 +88,9 @@ func (state routeSetState) acceptsResourceCalls() bool { return state < routeSet
 
 func newRouteSet(epoch uint64, limits Limits, methods []Method, services map[string]*serviceLease) *RouteSet {
 	callContext, cancelCalls := context.WithCancel(context.Background())
+	schema, _ := NewSchema(nil, limits)
 	routes := &RouteSet{
-		epoch: epoch, limits: limits, callContext: callContext, cancelCalls: cancelCalls,
+		epoch: epoch, limits: limits, schema: schema, callContext: callContext, cancelCalls: cancelCalls,
 		methods: make(map[Method]struct{}, len(methods)), services: services,
 		resources: make(map[uint64]*providerResource), provisionalResources: make(map[uint64][]uint64),
 		pendingResultOwners: make(map[*Result]struct{}),
@@ -120,6 +122,9 @@ func (s *RouteSet) Epoch() uint64 {
 	return s.epoch
 }
 
+// Schema is the immutable vocabulary and limits fixed by this binding.
+func (s *RouteSet) Schema() *Schema { return s.schema }
+
 func (s *RouteSet) Route(method Method) (Route, error) {
 	if s == nil {
 		return Route{}, StatusError{Code: CodeUnavailable, Message: "rpc route set is nil"}
@@ -140,7 +145,7 @@ func (s *RouteSet) Route(method Method) (Route, error) {
 	return Route{set: s, method: method}, nil
 }
 
-func (s *RouteSet) Call(ctx context.Context, call Call) (*Result, error) {
+func (s *RouteSet) Call(ctx context.Context, call Call) (returned *Result, callErr error) {
 	if s == nil {
 		return nil, StatusError{Code: CodeUnavailable, Message: "rpc route set is nil"}
 	}
@@ -150,6 +155,77 @@ func (s *RouteSet) Call(ctx context.Context, call Call) (*Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, statusError(err)
 	}
+	metadata, _ := ctx.Value(responseMetadataKey{}).(*responseMetadata)
+	if metadata == nil {
+		metadata = &responseMetadata{}
+		ctx = context.WithValue(ctx, responseMetadataKey{}, metadata)
+	}
+	defer func() {
+		if returned != nil && call.Encoded != nil && returned.Encoded == nil {
+			encoded, err := s.schema.EncodeValues(returned.Values)
+			if err != nil {
+				_ = returned.Discard(context.Background())
+				returned = nil
+				callErr = err
+			} else {
+				returned.Encoded = encoded
+				returned.Values = nil
+			}
+		}
+		if returned != nil && call.Encoded == nil && returned.Encoded != nil {
+			values, err := returned.Encoded.Values()
+			if err != nil {
+				_ = returned.Discard(context.Background())
+				returned = nil
+				callErr = err
+			} else {
+				returned.Values = values
+				returned.Encoded = nil
+			}
+		}
+		if call.Method.Final && returned != nil && !returned.final {
+			for range valueReferences(returned.Values, returned.Encoded) {
+				_ = returned.Discard(context.Background())
+				returned = nil
+				callErr = StatusError{Code: CodeFailedPrecondition, Message: "rpc final delivery requires data-only results"}
+				break
+			}
+			if returned != nil {
+				observed := observation(ctx)
+				started := observed.start()
+				err := returned.Accept(ctx)
+				observed.add("decision", started)
+				if err != nil {
+					returned = nil
+					callErr = err
+				} else {
+					returned = &Result{Values: returned.Values, Encoded: returned.Encoded, Metadata: returned.Metadata, Trailers: returned.Trailers, final: true}
+				}
+			}
+		}
+		metadata.mu.Lock()
+		headers, trailers := Metadata(cloneLabels(metadata.headers)), Metadata(cloneLabels(metadata.trailers))
+		metadata.mu.Unlock()
+		if returned != nil {
+			if len(returned.Metadata) == 0 {
+				returned.Metadata = headers
+			}
+			if len(returned.Trailers) == 0 {
+				returned.Trailers = trailers
+			}
+		} else if callErr != nil && (len(headers) != 0 || len(trailers) != 0) {
+			code, message := CodeOf(callErr)
+			status, _ := asStatusError(callErr)
+			if len(status.Metadata) == 0 {
+				status.Metadata = headers
+			}
+			if len(status.Trailers) == 0 {
+				status.Trailers = trailers
+			}
+			status.Code, status.Message = code, message
+			callErr = status
+		}
+	}()
 	s.mu.Lock()
 	remote := s.remote
 	_, bound := s.methods[call.Method]
@@ -167,7 +243,7 @@ func (s *RouteSet) Call(ctx context.Context, call Call) (*Result, error) {
 		return nil, StatusError{Code: CodeInvalidArgument, Message: "rpc method receiver does not match its contract"}
 	}
 	if remote != nil {
-		if err := validateValues(call.Arguments, s.limits); err != nil {
+		if err := validateCallValues(call.Arguments, call.Encoded, s.limits); err != nil {
 			s.mu.Unlock()
 			return nil, StatusError{Code: CodeInvalidArgument, Message: err.Error()}
 		}
@@ -183,13 +259,10 @@ func (s *RouteSet) Call(ctx context.Context, call Call) (*Result, error) {
 				return nil, StatusError{Code: CodeInvalidArgument, Message: "rpc resource belongs to another route set"}
 			}
 		}
-		for _, value := range call.Arguments {
-			if value.Resource == nil {
-				continue
-			}
-			known, ok := s.remoteResources[value.Resource.ObjectID]
-			ok = ok && s.resourceCloses[value.Resource.ObjectID] == nil
-			if !ok || known != *value.Resource || value.Resource.Epoch != s.epoch {
+		for _, ref := range valueReferences(call.Arguments, call.Encoded) {
+			known, ok := s.remoteResources[ref.ObjectID]
+			ok = ok && s.resourceCloses[ref.ObjectID] == nil
+			if !ok || known != ref || ref.Epoch != s.epoch {
 				s.mu.Unlock()
 				return nil, StatusError{Code: CodeInvalidArgument, Message: "rpc resource argument belongs to another route set"}
 			}
@@ -224,7 +297,7 @@ func (s *RouteSet) Call(ctx context.Context, call Call) (*Result, error) {
 			}
 			return result, err
 		}
-		if err := validateValues(result.Values, s.limits); err != nil {
+		if err := validateCallValues(result.Values, result.Encoded, s.limits); err != nil {
 			_ = result.Discard(context.Background())
 			_ = s.finalizeIfIdle()
 			return nil, StatusError{Code: CodeProtocol, Message: "rpc endpoint returned invalid values: " + err.Error()}
@@ -236,11 +309,7 @@ func (s *RouteSet) Call(ctx context.Context, call Call) (*Result, error) {
 			invalid = "rpc route set is closed"
 		}
 		seen := make(map[uint64]ResourceRef)
-		for _, value := range result.Values {
-			if value.Resource == nil {
-				continue
-			}
-			ref := *value.Resource
+		for _, ref := range valueReferences(result.Values, result.Encoded) {
 			if ref.Epoch != s.epoch {
 				invalid = "rpc endpoint returned a resource for another route set"
 				break
@@ -328,7 +397,7 @@ func (s *RouteSet) Call(ctx context.Context, call Call) (*Result, error) {
 		return result, nil
 	}
 	s.mu.Unlock()
-	if err := validateValues(call.Arguments, s.limits); err != nil {
+	if err := validateCallValues(call.Arguments, call.Encoded, s.limits); err != nil {
 		return nil, StatusError{Code: CodeInvalidArgument, Message: err.Error()}
 	}
 	s.mu.Lock()
@@ -349,11 +418,7 @@ func (s *RouteSet) Call(ctx context.Context, call Call) (*Result, error) {
 	var borrowed []*providerResource
 	var borrowScope *resourceBorrowScope
 	var borrowIDs map[uint64]struct{}
-	for _, value := range call.Arguments {
-		if value.Resource == nil {
-			continue
-		}
-		ref := *value.Resource
+	for _, ref := range valueReferences(call.Arguments, call.Encoded) {
 		entry := s.resources[ref.ObjectID]
 		if ref.Epoch != s.epoch || entry == nil || !entry.active || entry.typeHash != ref.TypeHash || s.resourceCloses[ref.ObjectID] != nil {
 			s.mu.Unlock()
@@ -446,11 +511,24 @@ func (s *RouteSet) Call(ctx context.Context, call Call) (*Result, error) {
 			}
 		}()
 		if resource != nil {
-			var values []Value
-			values, err = resource.Invoke(callCtx, method.Name, append([]Value(nil), call.Arguments...))
-			providerResult = &ProviderResult{Values: values}
+			if raw, ok := resource.(EncodedResource); ok && call.Encoded != nil {
+				var encoded *EncodedValues
+				encoded, err = raw.InvokeEncoded(callCtx, method.Name, call.Encoded)
+				providerResult = &ProviderResult{Encoded: encoded}
+			} else {
+				arguments := call.Arguments
+				if call.Encoded != nil {
+					arguments, err = call.Encoded.Values()
+					if err != nil {
+						return
+					}
+				}
+				var values []Value
+				values, err = resource.Invoke(callCtx, method.Name, append([]Value(nil), arguments...))
+				providerResult = &ProviderResult{Values: values}
+			}
 		} else {
-			providerResult, err = lease.Invoke(callCtx, method, call.Arguments)
+			providerResult, err = lease.invoke(callCtx, method, call.Arguments, call.Encoded)
 		}
 	}()
 	if borrowScope != nil {
@@ -475,7 +553,7 @@ func (s *RouteSet) Call(ctx context.Context, call Call) (*Result, error) {
 		_ = s.finalizeIfIdle()
 		return nil, StatusError{Code: CodeInternal, Message: "rpc provider returned a nil result"}
 	}
-	if err := validateValues(providerResult.Values, s.limits); err != nil {
+	if err := validateCallValues(providerResult.Values, providerResult.Encoded, s.limits); err != nil {
 		s.mu.Lock()
 		delete(s.provisionalResources, callID)
 		s.mu.Unlock()
@@ -484,7 +562,7 @@ func (s *RouteSet) Call(ctx context.Context, call Call) (*Result, error) {
 		_ = s.finalizeIfIdle()
 		return nil, StatusError{Code: CodeInternal, Message: "rpc handler returned invalid values: " + err.Error()}
 	}
-	result := &Result{Values: cloneValues(providerResult.Values)}
+	result := &Result{Values: cloneValues(providerResult.Values), Encoded: providerResult.Encoded}
 	if len(provisional) != 0 {
 		result.release = func() error {
 			s.mu.Lock()

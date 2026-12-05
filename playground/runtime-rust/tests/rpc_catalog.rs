@@ -42,6 +42,7 @@ fn provider() -> Arc<dyn Provider> {
                 name: "echo".into(),
                 contract_hash: "a".repeat(64),
                 resource_type_hash: String::new(),
+                final_result: false,
             },
             invoke: Some(Arc::new(|_, values| Box::pin(async { Ok(values) }))),
         }])

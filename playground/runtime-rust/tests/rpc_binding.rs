@@ -13,6 +13,7 @@ fn method(name: &str) -> Method {
         name: name.into(),
         contract_hash: "a".repeat(64),
         resource_type_hash: String::new(),
+        final_result: false,
     }
 }
 struct Service {
@@ -543,6 +544,7 @@ fn resource_method(name: &str) -> Method {
         name: name.into(),
         contract_hash: "a".repeat(64),
         resource_type_hash: RESOURCE_HASH.repeat(64),
+        final_result: false,
     }
 }
 

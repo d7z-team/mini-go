@@ -63,6 +63,10 @@ func cloneValue(value Value) Value {
 }
 
 func validateValues(values []Value, limits Limits) error {
+	return validateValuesForSchema(values, limits, false)
+}
+
+func validateValuesForSchema(values []Value, limits Limits, typeSlots bool) error {
 	bytes, elements := 0, 0
 	var validate func(Value, int) error
 	validate = func(value Value, depth int) error {
@@ -75,7 +79,9 @@ func validateValues(values []Value, limits Limits) error {
 		if depth > limits.MaxValueDepth {
 			return fmt.Errorf("%w: depth", errValueLimit)
 		}
-		bytes += len(value.Type)
+		if !typeSlots {
+			bytes += len(value.Type)
+		}
 		elements++
 		if bytes > limits.MaxMessageBytes || elements > limits.MaxValueElements {
 			return fmt.Errorf("%w: size", errValueLimit)

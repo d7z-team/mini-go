@@ -3,7 +3,6 @@ package rpc
 import (
 	"context"
 	"errors"
-	"slices"
 	"sync"
 )
 
@@ -16,8 +15,9 @@ type ffiProviderEvent struct {
 }
 
 type ffiProviderOutcome struct {
-	values []Value
-	err    error
+	values  []Value
+	encoded *EncodedValues
+	err     error
 }
 
 type ffiProviderCall struct {
@@ -35,6 +35,7 @@ const ffiProviderQueueCapacity = 64
 type ffiProvider struct {
 	contract Contract
 	limits   Limits
+	schema   *Schema
 	name     string
 
 	mu       sync.Mutex
@@ -72,6 +73,10 @@ func (b *ffiSession) openProvider(ctx context.Context, name string, contract Con
 		pending: make(map[uint64]*ffiProviderCall),
 		events:  make(chan ffiProviderEvent, min(b.limits.MaxPendingCalls, ffiProviderQueueCapacity)),
 		cancel:  make(chan struct{}, 1), done: make(chan struct{}),
+	}
+	provider.schema, err = NewSchema(normalized.ValueTypes, b.limits)
+	if err != nil {
+		return 0, err
 	}
 	release, err := b.publish(ctx, provider)
 	if err != nil {
@@ -164,7 +169,23 @@ func (l *ffiProviderLease) Invoke(ctx context.Context, method Method, arguments 
 	if closed || provider == nil || !available {
 		return nil, StatusError{Code: CodeUnavailable, Message: "MRPC guest provider binding is closed"}
 	}
-	return provider.invoke(ctx, method, nil, arguments)
+	result, err := provider.invoke(ctx, method, nil, arguments, nil)
+	if err == nil && result.Encoded != nil {
+		result.Values, err = result.Encoded.Values()
+		result.Encoded = nil
+	}
+	return result, err
+}
+
+func (l *ffiProviderLease) InvokeEncoded(ctx context.Context, method Method, arguments *EncodedValues) (*ProviderResult, error) {
+	l.mu.Lock()
+	provider, closed := l.provider, l.closed
+	_, available := l.methods[method]
+	l.mu.Unlock()
+	if closed || provider == nil || !available {
+		return nil, StatusError{Code: CodeUnavailable, Message: "MRPC guest provider binding is closed"}
+	}
+	return provider.invoke(ctx, method, nil, nil, arguments)
 }
 
 func (l *ffiProviderLease) Close() error {
@@ -179,30 +200,35 @@ func (l *ffiProviderLease) Close() error {
 	return nil
 }
 
-func (p *ffiProvider) invoke(ctx context.Context, method Method, receiver *ResourceRef, arguments []Value) (*ProviderResult, error) {
+func (p *ffiProvider) invoke(ctx context.Context, method Method, receiver *ResourceRef, arguments []Value, encoded *EncodedValues) (*ProviderResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	guestArguments := append([]Value(nil), arguments...)
-	for index := range guestArguments {
-		if guestArguments[index].Resource == nil {
-			continue
-		}
-		resource, err := Resolve(ctx, *guestArguments[index].Resource)
+	var err error
+	if encoded == nil {
+		encoded, err = p.schema.EncodeValues(arguments)
 		if err != nil {
 			return nil, err
 		}
+	}
+	encoded, err = encoded.MapResources(func(ref ResourceRef) (ResourceRef, error) {
+		resource, err := Resolve(ctx, ref)
+		if err != nil {
+			return ResourceRef{}, err
+		}
 		guest, ok := resource.(*guestProviderResource)
 		if !ok || guest.provider != p {
-			return nil, StatusError{Code: CodeInvalidArgument, Message: "resource belongs to another MRPC provider"}
+			return ResourceRef{}, StatusError{Code: CodeInvalidArgument, Message: "resource belongs to another MRPC provider"}
 		}
-		ref := guest.ref
-		guestArguments[index].Resource = &ref
+		return guest.ref, nil
+	})
+	if err == nil {
+		encoded, err = p.schema.Convert(encoded)
 	}
-	payload, err := EncodeValues(guestArguments, p.limits)
 	if err != nil {
 		return nil, StatusError{Code: CodeInvalidArgument, Message: err.Error()}
 	}
+	payload := encoded.data
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
@@ -263,8 +289,9 @@ func (p *ffiProvider) providerResult(ctx context.Context, outcome ffiProviderOut
 	if outcome.err != nil {
 		return nil, outcome.err
 	}
-	if !slices.ContainsFunc(outcome.values, func(value Value) bool { return value.Resource != nil }) {
-		return &ProviderResult{Values: outcome.values}, nil
+	refs := valueReferences(outcome.values, outcome.encoded)
+	if len(refs) == 0 {
+		return &ProviderResult{Values: outcome.values, Encoded: outcome.encoded}, nil
 	}
 	transferred := make(map[ResourceRef]Value)
 	if exporter, ok := ctx.Value(callExporterKey{}).(*routeExporter); ok {
@@ -282,22 +309,13 @@ func (p *ffiProvider) providerResult(ctx context.Context, outcome ffiProviderOut
 		}
 		routes.mu.Unlock()
 	}
-	for index := range outcome.values {
-		if outcome.values[index].Resource == nil {
-			continue
-		}
-		guestRef := *outcome.values[index].Resource
-		if value, ok := transferred[guestRef]; ok {
-			outcome.values[index] = value
+	for index, guestRef := range refs {
+		if _, ok := transferred[guestRef]; ok {
 			continue
 		}
 		exported, err := Export(ctx, &guestProviderResource{provider: p, ref: guestRef}, guestRef.TypeHash)
 		if err != nil {
-			for _, value := range outcome.values[index:] {
-				if value.Resource == nil {
-					continue
-				}
-				ref := *value.Resource
+			for _, ref := range refs[index:] {
 				if _, ok := transferred[ref]; ok {
 					continue
 				}
@@ -308,7 +326,15 @@ func (p *ffiProvider) providerResult(ctx context.Context, outcome ffiProviderOut
 			return nil, err
 		}
 		transferred[guestRef] = exported
-		outcome.values[index] = exported
+	}
+	if outcome.encoded != nil {
+		encoded, err := outcome.encoded.MapResources(func(ref ResourceRef) (ResourceRef, error) { return *transferred[ref].Resource, nil })
+		return &ProviderResult{Encoded: encoded}, err
+	}
+	for index, value := range outcome.values {
+		if value.Resource != nil {
+			outcome.values[index] = transferred[*value.Resource]
+		}
 	}
 	return &ProviderResult{Values: outcome.values}, nil
 }
@@ -382,11 +408,11 @@ func (p *ffiProvider) respond(id uint64, payload []byte, code Code, message stri
 	if code != "" {
 		outcome.err = StatusError{Code: code, Message: message}
 	} else {
-		values, err := DecodeValues(payload, p.limits)
+		values, err := p.schema.parseOwned(payload)
 		if err != nil {
 			outcome.err = StatusError{Code: CodeProtocol, Message: err.Error()}
 		} else {
-			outcome.values = values
+			outcome.encoded = values
 		}
 	}
 	call.result <- outcome

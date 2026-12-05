@@ -22,10 +22,12 @@ message method {
 	Name string = 3;
 	ContractHash string = 4;
 	ResourceTypeHash string = 5;
+	Final bool = 6;
 }
 message contract {
 	Protocol string = 1;
 	Methods[] method = 2;
+	ValueTypes[] string = 3;
 }
 message routeLabel {
 	Name string = 1;

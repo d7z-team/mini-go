@@ -15,7 +15,8 @@ import type {
   RPCStats,
   RPCValue,
 } from "./types";
-import { RPCStatus } from "./types";
+import { RPCStatus, EncodedValues, Schema } from "./types";
+import { CallObservation, emptyStages, type CallMetrics } from "./observation";
 import type {
   RPCFailure,
   RPCConfiguration,
@@ -31,7 +32,13 @@ const maximumIdentity = 0xffff_ffff;
 const maximumDurationMs = 9_223_372_036_854;
 
 function failure(reason: unknown, fallback = "unknown"): RPCFailure {
-  if (reason instanceof RPCStatus) return { code: reason.code, message: reason.message };
+  if (reason instanceof RPCStatus)
+    return {
+      code: reason.code,
+      message: reason.message,
+      metadata: reason.metadata,
+      trailers: reason.trailers,
+    };
   if (reason instanceof Error) return { code: fallback, message: reason.message };
   return { code: fallback, message: String(reason) };
 }
@@ -101,7 +108,7 @@ export class RPCClient implements RPCConnection {
     validateDuration(options.admissionTimeoutMs, "admissionTimeoutMs");
     validateDuration(options.maxCallDurationMs, "maxCallDurationMs");
     if (options.signal?.aborted) throw canceled(options.signal);
-    const connection = new RPCClient(factory(options));
+    const connection = new RPCClient(factory(options), options.observer);
     const abort = () => {
       connection.ready.reject(canceled(options.signal!));
       connection.terminate(options.signal!.reason);
@@ -109,6 +116,7 @@ export class RPCClient implements RPCConnection {
     options.signal?.addEventListener("abort", abort, { once: true });
     try {
       const configuration: RPCConfiguration = {};
+      if (options.observer) configuration.observe = true;
       if (options.leaseTtlMs !== undefined) configuration.leaseTtlMs = options.leaseTtlMs;
       if (options.admissionTimeoutMs !== undefined)
         configuration.admissionTimeoutMs = options.admissionTimeoutMs;
@@ -129,7 +137,10 @@ export class RPCClient implements RPCConnection {
     }
   }
 
-  private constructor(private readonly worker: RPCWorkerConnection) {
+  private constructor(
+    private readonly worker: RPCWorkerConnection,
+    private readonly observer?: RPCConnectOptions["observer"],
+  ) {
     worker.listen(
       (message) => this.handleWorkerMessage(message),
       (reason) => this.terminate(reason),
@@ -158,13 +169,23 @@ export class RPCClient implements RPCConnection {
         if (command) {
           this.commands.delete(message.id);
           message.error
-            ? command.reject(new RPCStatus(message.error.code ?? "unknown", message.error.message))
+            ? command.reject(
+                new RPCStatus(
+                  message.error.code ?? "unknown",
+                  message.error.message,
+                  message.error.metadata,
+                  message.error.trailers,
+                ),
+              )
             : command.resolve(message.value);
         }
         break;
       }
       case "providerCall":
         void this.handleProviderCall(message).catch((reason) => this.terminate(reason));
+        break;
+      case "callObserved":
+        this.observer?.(message.event);
         break;
       case "providerCancel":
         this.providerCalls
@@ -236,11 +257,15 @@ export class RPCClient implements RPCConnection {
       options.signal,
       true,
     );
-    return new ClientBinding(this, binding);
+    return new ClientBinding(this, binding, new Schema(contract.valueTypes));
   }
 
   async publish(provider: RPCProvider, options: RPCPublishOptions = {}): Promise<RPCPublication> {
-    if (!provider || !provider.contract || typeof provider.invoke !== "function")
+    if (
+      !provider ||
+      !provider.contract ||
+      (typeof provider.invoke !== "function" && typeof provider.invokeEncoded !== "function")
+    )
       throw new RPCStatus("invalid_argument", "generated RPC provider is required");
     if (options.priority !== undefined && !Number.isSafeInteger(options.priority))
       throw new RPCStatus("invalid_argument", "priority must be an integer");
@@ -270,55 +295,106 @@ export class RPCClient implements RPCConnection {
     }
   }
 
-  async invoke<T>(
+  async invoke<T, V extends readonly RPCValue[] | EncodedValues>(
     binding: ClientBinding,
     receiver: ClientResource | undefined,
     method: RPCMethod,
-    arguments_: readonly RPCValue[],
-    decode: (values: readonly RPCValue[]) => T,
+    arguments_: V,
+    decode: (values: V) => T,
     options: RPCCallOptions = {},
   ): Promise<T> {
-    validateDuration(options.timeoutMs, "timeoutMs");
-    const id = this.allocateIdentity();
-    const request: Extract<RPCRequest, { kind: "invoke" }> = {
-      kind: "invoke",
-      id,
-      binding: binding.id,
-      method,
-      arguments: arguments_,
-    };
-    if (receiver) request.receiver = receiver.id;
-    if (options.timeoutMs !== undefined) request.timeoutMs = options.timeoutMs;
-    const pending = await this.requestWorker<{ result: number; values: readonly RPCValue[] }>(
-      request,
-      options.signal,
-      true,
-    );
-    const resourceIDs: number[] = [];
+    const started = this.observer ? performance.now() : 0;
+    let metrics: CallMetrics | undefined,
+      decodeDuration = 0;
+    let code = "",
+      requestBytes = 0,
+      responseBytes = 0;
     try {
-      if (!Array.isArray(pending.values))
-        throw new RPCStatus("protocol", "RPC result is not a value list");
-      for (const value of pending.values) {
-        if (!value || typeof value !== "object" || !value.data)
-          throw new RPCStatus("protocol", "RPC result contains an invalid value");
-        if (value.data.kind === "resource") resourceIDs.push(value.data.value);
+      validateDuration(options.timeoutMs, "timeoutMs");
+      const id = this.allocateIdentity();
+      const request: Extract<RPCRequest, { kind: "invoke" }> = {
+        kind: "invoke",
+        id,
+        binding: binding.id,
+        method,
+        arguments: arguments_ instanceof EncodedValues ? [] : arguments_,
+      };
+      if (arguments_ instanceof EncodedValues) {
+        request.encoded = arguments_.bytes();
+        request.valueTypes = arguments_.schema.types ?? [];
       }
-      if (options.signal?.aborted) throw canceled(options.signal);
-      const value = decode(pending.values);
-      await this.requestWorker<void>({
-        kind: "accept",
-        id: this.allocateIdentity(),
-        result: pending.result,
-      });
-      return value;
+      if (receiver) request.receiver = receiver.id;
+      if (options.timeoutMs !== undefined) request.timeoutMs = options.timeoutMs;
+      if (options.metadata !== undefined) request.metadata = { ...options.metadata };
+      const pending = await this.requestWorker<{
+        result: number;
+        values: readonly RPCValue[];
+        encoded?: Uint8Array;
+        valueTypes?: readonly string[];
+        metadata: Record<string, string>;
+        trailers: Record<string, string>;
+        requestBytes: number;
+        responseBytes: number;
+        metrics?: CallMetrics;
+      }>(request, options.signal, true);
+      const resourceIDs: number[] = [];
+      requestBytes = pending.requestBytes;
+      responseBytes = pending.responseBytes;
+      metrics = pending.metrics;
+      try {
+        const decoding = this.observer ? performance.now() : 0;
+        options.onMetadata?.(pending.metadata, pending.trailers);
+        const values = pending.encoded
+          ? new Schema(pending.valueTypes).parse(pending.encoded)
+          : pending.values;
+        if (!(values instanceof EncodedValues) && !Array.isArray(values))
+          throw new RPCStatus("protocol", "RPC result is not a value list");
+        if (values instanceof EncodedValues) {
+          for (const reference of values.resources()) resourceIDs.push(reference.objectId);
+        } else
+          for (const value of values) {
+            if (!value || typeof value !== "object" || !value.data)
+              throw new RPCStatus("protocol", "RPC result contains an invalid value");
+            if (value.data.kind === "resource") resourceIDs.push(value.data.value);
+          }
+        if (options.signal?.aborted) throw canceled(options.signal);
+        const value = decode(values as V);
+        if (this.observer) decodeDuration = performance.now() - decoding;
+        const accepted = await this.requestWorker<CallMetrics | undefined>({
+          kind: "accept",
+          id: this.allocateIdentity(),
+          result: pending.result,
+        });
+        metrics = accepted ?? metrics;
+        return value;
+      } catch (reason) {
+        await this.requestWorker<void>({
+          kind: "discard",
+          id: this.allocateIdentity(),
+          result: pending.result,
+        }).catch(() => {});
+        for (const resource of resourceIDs) this.invalidateResource(resource);
+        throw reason;
+      }
     } catch (reason) {
-      await this.requestWorker<void>({
-        kind: "discard",
-        id: this.allocateIdentity(),
-        result: pending.result,
-      }).catch(() => {});
-      for (const resource of resourceIDs) this.invalidateResource(resource);
+      code = failure(reason).code ?? "unknown";
       throw reason;
+    } finally {
+      this.observer?.({
+        phase: "call",
+        callId: metrics?.callId ?? 0,
+        method: method.id,
+        side: "client",
+        durationMs: performance.now() - started,
+        code,
+        requestBytes,
+        responseBytes,
+        sentBytes: metrics?.sentBytes ?? 0,
+        stages: {
+          ...(metrics?.stages ?? emptyStages()),
+          decode: (metrics?.stages.decode ?? 0) + decodeDuration,
+        },
+      });
     }
   }
 
@@ -351,6 +427,16 @@ export class RPCClient implements RPCConnection {
       id: this.allocateIdentity(),
       binding: id,
     });
+  }
+
+  async drain(options: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<void> {
+    validateDuration(options.timeoutMs, "timeoutMs");
+    const request: Extract<RPCRequest, { kind: "drain" }> = {
+      kind: "drain",
+      id: this.allocateIdentity(),
+    };
+    if (options.timeoutMs !== undefined) request.timeoutMs = options.timeoutMs;
+    await this.requestWorker(request, options.signal);
   }
 
   async closeResource(resource: ClientResource, options: RPCCallOptions): Promise<void> {
@@ -458,9 +544,12 @@ export class RPCClient implements RPCConnection {
   private async handleProviderCall(
     message: Extract<RPCResponse, { kind: "providerCall" }>,
   ): Promise<void> {
+    const observed = this.observer ? new CallObservation() : undefined;
+    let responseMetadata: Record<string, string> = {},
+      responseTrailers: Record<string, string> = {};
     const controller = new AbortController();
     this.providerCalls.set(message.id, controller);
-    let result: readonly RPCValue[] | undefined;
+    let result: readonly RPCValue[] | EncodedValues | undefined;
     let deliveredResources: number[] | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     if (message.timeoutMs !== undefined) {
@@ -479,44 +568,137 @@ export class RPCClient implements RPCConnection {
       signal: controller.signal,
       peer: message.peer,
       provider: message.providerName,
+      metadata: { ...message.metadata },
+      setResponseMetadata: (headers, trailers = {}) => {
+        responseMetadata = { ...headers };
+        responseTrailers = { ...trailers };
+      },
     };
     try {
-      const arguments_ = this.hydrateProviderArguments(message.arguments);
-      if (message.resource !== undefined) {
-        const resource = this.providerResources.get(message.resource);
-        if (!resource) throw new RPCStatus("not_found", "JavaScript provider resource is closed");
-        result = await resource.provided.descriptor.invoke(
-          resource.provided.handler,
-          context,
-          message.method,
-          arguments_,
+      const decoding = observed?.start();
+      const schema = new Schema(message.valueTypes);
+      const source = message.encoded
+        ? schema.parse(message.encoded)
+        : schema.parse(
+            schema.encode(
+              message.arguments.map((value) =>
+                value.data.kind === "localResource" && typeof value.data.value === "number"
+                  ? {
+                      type: value.type,
+                      data: {
+                        kind: "wireResource" as const,
+                        value: { epoch: 1, objectId: value.data.value, typeHash: value.type },
+                      },
+                    }
+                  : (value as import("./endpoint").RPCWireValue),
+              ),
+            ),
+          );
+      let arguments_ = source.withResources({
+        decode: (reference) =>
+          this.hydrateProviderArguments([
+            {
+              type: reference.typeHash,
+              data: { kind: "localResource", value: reference.objectId },
+            },
+          ])[0]!,
+        encode: (value) => {
+          if (
+            this.providerCalls.get(message.id) !== controller ||
+            controller.signal.aborted ||
+            this.closing ||
+            this.terminated
+          )
+            throw new RPCStatus("failed_precondition", "RPC provider call has finished");
+          const exported = this.materializeProviderResults([value]);
+          deliveredResources ??= [];
+          deliveredResources.push(...exported.resources);
+          const resource = exported.values[0]!;
+          if (resource.data.kind !== "localResource" || typeof resource.data.value !== "number")
+            throw new RPCStatus("protocol", "invalid provider resource");
+          return { epoch: 1, objectId: resource.data.value, typeHash: resource.type };
+        },
+      });
+      if (observed) arguments_ = arguments_.withObservation(observed);
+      observed?.end("decode", decoding);
+      const dynamicArguments = () =>
+        this.hydrateProviderArguments(
+          source.values().map((value) =>
+            value.data.kind === "wireResource"
+              ? {
+                  type: value.type,
+                  data: { kind: "localResource" as const, value: value.data.value.objectId },
+                }
+              : (value as RPCValue),
+          ),
         );
-      } else {
-        const provider = this.providers.get(message.provider);
-        if (!provider) throw new RPCStatus("unavailable", "JavaScript provider is closed");
-        result = await provider.invoke(context, message.method, arguments_);
+      const handlerStarted = observed?.start(),
+        codecBefore = (observed?.stages.encode ?? 0) + (observed?.stages.decode ?? 0);
+      try {
+        if (message.resource !== undefined) {
+          const resource = this.providerResources.get(message.resource);
+          if (!resource) throw new RPCStatus("not_found", "JavaScript provider resource is closed");
+          result = resource.provided.descriptor.invokeEncoded
+            ? await resource.provided.descriptor.invokeEncoded(
+                resource.provided.handler,
+                context,
+                message.method,
+                arguments_,
+              )
+            : await resource.provided.descriptor.invoke!(
+                resource.provided.handler,
+                context,
+                message.method,
+                dynamicArguments(),
+              );
+        } else {
+          const provider = this.providers.get(message.provider);
+          if (!provider) throw new RPCStatus("unavailable", "JavaScript provider is closed");
+          result = provider.invokeEncoded
+            ? await provider.invokeEncoded(context, message.method, arguments_)
+            : await provider.invoke!(context, message.method, dynamicArguments());
+        }
+      } finally {
+        if (observed && handlerStarted !== undefined)
+          observed.stages.handler += Math.max(
+            0,
+            performance.now() -
+              handlerStarted -
+              observed.stages.encode -
+              observed.stages.decode +
+              codecBefore,
+          );
       }
-      if (!Array.isArray(result))
+      if (!(result instanceof EncodedValues) && !Array.isArray(result))
         throw new RPCStatus("internal", "RPC provider returned an invalid result list");
       if (controller.signal.aborted || this.closing || this.terminated) {
         const abandoned = result;
         result = undefined;
-        await this.releaseProviderValues(abandoned);
+        if (!(abandoned instanceof EncodedValues)) await this.releaseProviderValues(abandoned);
         throw canceled(controller.signal);
       }
-      const delivered = this.materializeProviderResults(result);
+      const delivered =
+        result instanceof EncodedValues
+          ? { values: [], resources: deliveredResources ?? [] }
+          : this.materializeProviderResults(result);
       deliveredResources = delivered.resources;
-      if (delivered.resources.length) this.providerDeliveries.set(message.id, delivered.resources);
+      if (deliveredResources.length) this.providerDeliveries.set(message.id, deliveredResources);
       this.worker.send({
         kind: "providerResult",
         call: message.id,
         values: delivered.values,
+        ...(result instanceof EncodedValues
+          ? { encoded: result.bytes(), valueTypes: result.schema.types ?? [] }
+          : {}),
+        metadata: responseMetadata,
+        trailers: responseTrailers,
+        ...(observed ? { stages: { ...observed.stages } } : {}),
       });
     } catch (reason) {
       if (deliveredResources) {
         this.providerDeliveries.delete(message.id);
         await this.releaseProviderResources(deliveredResources).catch(() => {});
-      } else if (result) {
+      } else if (result && !(result instanceof EncodedValues)) {
         await this.releaseProviderValues(result).catch(() => {});
       }
       if (!this.terminated)
@@ -525,6 +707,9 @@ export class RPCClient implements RPCConnection {
           call: message.id,
           values: [],
           error: failure(reason, controller.signal.aborted ? "canceled" : "internal"),
+          metadata: responseMetadata,
+          trailers: responseTrailers,
+          ...(observed ? { stages: { ...observed.stages } } : {}),
         });
     } finally {
       clearTimeout(timer);
@@ -620,7 +805,18 @@ class ClientBinding implements RPCBinding {
   constructor(
     private readonly connection: RPCClient,
     readonly id: number,
+    readonly schema: Schema,
   ) {}
+
+  invokeEncoded<T>(
+    method: RPCMethod,
+    arguments_: EncodedValues,
+    decode: (values: EncodedValues) => T,
+    options?: RPCCallOptions,
+  ): Promise<T> {
+    if (this.closed) return Promise.reject(new RPCStatus("unavailable", "RPC binding is closed"));
+    return this.connection.invoke(this, undefined, method, arguments_, decode, options);
+  }
 
   invoke<T>(
     method: RPCMethod,
@@ -669,6 +865,19 @@ class ClientResource implements RPCResource {
     readonly id: number,
     readonly typeHash: string,
   ) {}
+
+  get schema(): Schema {
+    return this.binding.schema;
+  }
+  invokeEncoded<T>(
+    method: RPCMethod,
+    arguments_: EncodedValues,
+    decode: (values: EncodedValues) => T,
+    options?: RPCCallOptions,
+  ): Promise<T> {
+    if (this.invalid) return Promise.reject(new RPCStatus("not_found", "RPC resource is closed"));
+    return this.connection.invoke(this.binding, this, method, arguments_, decode, options);
+  }
 
   invoke<T>(
     method: RPCMethod,

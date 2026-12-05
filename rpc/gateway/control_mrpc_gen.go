@@ -9,7 +9,7 @@ import (
 	minigorpc "github.com/d7z-team/mini-go/rpc"
 )
 
-const MRPCContractID = "607f048bca4dc93432e82cb57a0f93a1c86667ffaa2e45d01fbba67fca715238"
+const MRPCContractID = "ee188d11032e684d1e6f09087cd63d7b8e9812c2c3106e00383daf59715ada29"
 
 type MiniGoGatewayControlContractReference struct {
 	ImportPath string
@@ -17,59 +17,98 @@ type MiniGoGatewayControlContractReference struct {
 }
 
 func EncodeMiniGoGatewayControlContractReference(value MiniGoGatewayControlContractReference) (out minigorpc.Value, err error) {
-	fields := make([]minigorpc.Field, 0, 2)
-	encoded0 := minigorpc.Value{Type: "string", Data: value.ImportPath}
-	fields = append(fields, minigorpc.Field{ID: 1, Value: encoded0})
-	encoded1 := minigorpc.Value{Type: "string", Data: value.Hash}
-	fields = append(fields, minigorpc.Field{ID: 2, Value: encoded1})
-	out = minigorpc.Value{Type: "minigo.gateway.control.v1.contractReference", Data: fields}
-	return
+	schema, _ := minigorpc.NewSchema(nil, minigorpc.Limits{})
+	w := schema.Encoder(1)
+	if err = WriteMiniGoGatewayControlContractReference(w, value); err != nil {
+		return
+	}
+	encoded, err := w.Finish()
+	if err != nil {
+		return
+	}
+	values, err := encoded.Values()
+	if err != nil {
+		return
+	}
+	return values[0], nil
 }
 func DecodeMiniGoGatewayControlContractReference(value minigorpc.Value) (out MiniGoGatewayControlContractReference, err error) {
-	if value.Type != "minigo.gateway.control.v1.contractReference" {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid MiniGoGatewayControlContractReference value"}
+	schema, _ := minigorpc.NewSchema(nil, minigorpc.Limits{})
+	encoded, err := schema.EncodeValues([]minigorpc.Value{value})
+	if err != nil {
+		return
 	}
-	fields, ok := value.Data.([]minigorpc.Field)
-	if !ok {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid MiniGoGatewayControlContractReference fields"}
+	d := encoded.Decoder(1)
+	out, err = ReadMiniGoGatewayControlContractReference(d)
+	if err == nil {
+		err = d.Done()
 	}
-	found0 := false
-	found1 := false
-	for _, field := range fields {
-		switch field.ID {
+	return
+}
+func WriteMiniGoGatewayControlContractReference(w *minigorpc.ValueEncoder, value MiniGoGatewayControlContractReference) (err error) {
+	if !w.Begin("minigo.gateway.control.v1.contractReference", minigorpc.ValueStruct) {
+		return w.Err()
+	}
+	if !w.Size(2, 1) {
+		return w.Err()
+	}
+	w.Uint(1)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(value.ImportPath)
+	w.End()
+	w.Uint(2)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(value.Hash)
+	w.End()
+	w.End()
+	return w.Err()
+}
+func ReadMiniGoGatewayControlContractReference(d *minigorpc.ValueDecoder) (out MiniGoGatewayControlContractReference, err error) {
+	if d.Header("minigo.gateway.control.v1.contractReference") != minigorpc.ValueStruct {
+		return out, fmt.Errorf("invalid MRPC message")
+	}
+	if d.Count() != 2 {
+		return out, fmt.Errorf("invalid MRPC field count")
+	}
+	var found0 bool
+	var found1 bool
+	for i := 0; i < 2; i++ {
+		switch d.Uint() {
 		case 1:
 			if found0 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate MiniGoGatewayControlContractReference.ImportPath"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded0, ok := field.Value.Data.(string)
-			if field.Value.Type != "string" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+			found0 = true
+			if d.Header("string") != minigorpc.ValueString {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded0 := string(rawdecoded0)
-			out.ImportPath, found0 = decoded0, true
+			rawfield0 := d.String()
+			field0 := string(rawfield0)
+			out.ImportPath = field0
 		case 2:
 			if found1 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate MiniGoGatewayControlContractReference.Hash"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded1, ok := field.Value.Data.(string)
-			if field.Value.Type != "string" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+			found1 = true
+			if d.Header("string") != minigorpc.ValueString {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded1 := string(rawdecoded1)
-			out.Hash, found1 = decoded1, true
+			rawfield1 := d.String()
+			field1 := string(rawfield1)
+			out.Hash = field1
 		default:
-			return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "unknown MRPC field ID"}
+			return out, fmt.Errorf("unknown MRPC field")
 		}
 	}
-	if !found0 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing MiniGoGatewayControlContractReference.ImportPath"}
-	}
-	if !found1 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing MiniGoGatewayControlContractReference.Hash"}
-	}
-	return out, nil
+	return out, d.Err()
 }
 
 type MiniGoGatewayControlContractFile struct {
@@ -79,76 +118,118 @@ type MiniGoGatewayControlContractFile struct {
 }
 
 func EncodeMiniGoGatewayControlContractFile(value MiniGoGatewayControlContractFile) (out minigorpc.Value, err error) {
-	fields := make([]minigorpc.Field, 0, 3)
-	encoded0 := minigorpc.Value{Type: "string", Data: value.Path}
-	fields = append(fields, minigorpc.Field{ID: 1, Value: encoded0})
-	encoded1 := minigorpc.Value{Type: "string", Data: value.Text}
-	fields = append(fields, minigorpc.Field{ID: 2, Value: encoded1})
-	encoded2 := minigorpc.Value{Type: "string", Data: value.Hash}
-	fields = append(fields, minigorpc.Field{ID: 3, Value: encoded2})
-	out = minigorpc.Value{Type: "minigo.gateway.control.v1.contractFile", Data: fields}
-	return
+	schema, _ := minigorpc.NewSchema(nil, minigorpc.Limits{})
+	w := schema.Encoder(1)
+	if err = WriteMiniGoGatewayControlContractFile(w, value); err != nil {
+		return
+	}
+	encoded, err := w.Finish()
+	if err != nil {
+		return
+	}
+	values, err := encoded.Values()
+	if err != nil {
+		return
+	}
+	return values[0], nil
 }
 func DecodeMiniGoGatewayControlContractFile(value minigorpc.Value) (out MiniGoGatewayControlContractFile, err error) {
-	if value.Type != "minigo.gateway.control.v1.contractFile" {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid MiniGoGatewayControlContractFile value"}
+	schema, _ := minigorpc.NewSchema(nil, minigorpc.Limits{})
+	encoded, err := schema.EncodeValues([]minigorpc.Value{value})
+	if err != nil {
+		return
 	}
-	fields, ok := value.Data.([]minigorpc.Field)
-	if !ok {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid MiniGoGatewayControlContractFile fields"}
+	d := encoded.Decoder(1)
+	out, err = ReadMiniGoGatewayControlContractFile(d)
+	if err == nil {
+		err = d.Done()
 	}
-	found0 := false
-	found1 := false
-	found2 := false
-	for _, field := range fields {
-		switch field.ID {
+	return
+}
+func WriteMiniGoGatewayControlContractFile(w *minigorpc.ValueEncoder, value MiniGoGatewayControlContractFile) (err error) {
+	if !w.Begin("minigo.gateway.control.v1.contractFile", minigorpc.ValueStruct) {
+		return w.Err()
+	}
+	if !w.Size(3, 1) {
+		return w.Err()
+	}
+	w.Uint(1)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(value.Path)
+	w.End()
+	w.Uint(2)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(value.Text)
+	w.End()
+	w.Uint(3)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(value.Hash)
+	w.End()
+	w.End()
+	return w.Err()
+}
+func ReadMiniGoGatewayControlContractFile(d *minigorpc.ValueDecoder) (out MiniGoGatewayControlContractFile, err error) {
+	if d.Header("minigo.gateway.control.v1.contractFile") != minigorpc.ValueStruct {
+		return out, fmt.Errorf("invalid MRPC message")
+	}
+	if d.Count() != 3 {
+		return out, fmt.Errorf("invalid MRPC field count")
+	}
+	var found0 bool
+	var found1 bool
+	var found2 bool
+	for i := 0; i < 3; i++ {
+		switch d.Uint() {
 		case 1:
 			if found0 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate MiniGoGatewayControlContractFile.Path"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded0, ok := field.Value.Data.(string)
-			if field.Value.Type != "string" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+			found0 = true
+			if d.Header("string") != minigorpc.ValueString {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded0 := string(rawdecoded0)
-			out.Path, found0 = decoded0, true
+			rawfield0 := d.String()
+			field0 := string(rawfield0)
+			out.Path = field0
 		case 2:
 			if found1 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate MiniGoGatewayControlContractFile.Text"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded1, ok := field.Value.Data.(string)
-			if field.Value.Type != "string" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+			found1 = true
+			if d.Header("string") != minigorpc.ValueString {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded1 := string(rawdecoded1)
-			out.Text, found1 = decoded1, true
+			rawfield1 := d.String()
+			field1 := string(rawfield1)
+			out.Text = field1
 		case 3:
 			if found2 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate MiniGoGatewayControlContractFile.Hash"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded2, ok := field.Value.Data.(string)
-			if field.Value.Type != "string" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+			found2 = true
+			if d.Header("string") != minigorpc.ValueString {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded2 := string(rawdecoded2)
-			out.Hash, found2 = decoded2, true
+			rawfield2 := d.String()
+			field2 := string(rawfield2)
+			out.Hash = field2
 		default:
-			return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "unknown MRPC field ID"}
+			return out, fmt.Errorf("unknown MRPC field")
 		}
 	}
-	if !found0 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing MiniGoGatewayControlContractFile.Path"}
-	}
-	if !found1 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing MiniGoGatewayControlContractFile.Text"}
-	}
-	if !found2 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing MiniGoGatewayControlContractFile.Hash"}
-	}
-	return out, nil
+	return out, d.Err()
 }
 
 type MiniGoGatewayControlContractBundle struct {
@@ -158,103 +239,146 @@ type MiniGoGatewayControlContractBundle struct {
 }
 
 func EncodeMiniGoGatewayControlContractBundle(value MiniGoGatewayControlContractBundle) (out minigorpc.Value, err error) {
-	fields := make([]minigorpc.Field, 0, 3)
-	encoded0 := minigorpc.Value{Type: "string", Data: value.ImportPath}
-	fields = append(fields, minigorpc.Field{ID: 1, Value: encoded0})
-	encoded1 := minigorpc.Value{Type: "string", Data: value.Hash}
-	fields = append(fields, minigorpc.Field{ID: 2, Value: encoded1})
-	encoded2 := minigorpc.Value{Type: "[]minigo.gateway.control.v1.contractFile"}
-	if value.Files != nil {
-		items := make([]minigorpc.Value, 0, len(value.Files))
+	schema, _ := minigorpc.NewSchema(nil, minigorpc.Limits{})
+	w := schema.Encoder(1)
+	if err = WriteMiniGoGatewayControlContractBundle(w, value); err != nil {
+		return
+	}
+	encoded, err := w.Finish()
+	if err != nil {
+		return
+	}
+	values, err := encoded.Values()
+	if err != nil {
+		return
+	}
+	return values[0], nil
+}
+func DecodeMiniGoGatewayControlContractBundle(value minigorpc.Value) (out MiniGoGatewayControlContractBundle, err error) {
+	schema, _ := minigorpc.NewSchema(nil, minigorpc.Limits{})
+	encoded, err := schema.EncodeValues([]minigorpc.Value{value})
+	if err != nil {
+		return
+	}
+	d := encoded.Decoder(1)
+	out, err = ReadMiniGoGatewayControlContractBundle(d)
+	if err == nil {
+		err = d.Done()
+	}
+	return
+}
+func WriteMiniGoGatewayControlContractBundle(w *minigorpc.ValueEncoder, value MiniGoGatewayControlContractBundle) (err error) {
+	if !w.Begin("minigo.gateway.control.v1.contractBundle", minigorpc.ValueStruct) {
+		return w.Err()
+	}
+	if !w.Size(3, 1) {
+		return w.Err()
+	}
+	w.Uint(1)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(value.ImportPath)
+	w.End()
+	w.Uint(2)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(value.Hash)
+	w.End()
+	w.Uint(3)
+	if value.Files == nil {
+		if !w.Begin("[]minigo.gateway.control.v1.contractFile", minigorpc.ValueNil) {
+			err = w.Err()
+			return
+		}
+		w.End()
+	} else {
+		if !w.Begin("[]minigo.gateway.control.v1.contractFile", minigorpc.ValueSlice) {
+			err = w.Err()
+			return
+		}
+		if !w.Size(len(value.Files), 1) {
+			err = w.Err()
+			return
+		}
 		for _, item := range value.Files {
-			var encodedItem minigorpc.Value
-			encodedItem, err = EncodeMiniGoGatewayControlContractFile(item)
+			err = WriteMiniGoGatewayControlContractFile(w, item)
 			if err != nil {
 				return
 			}
-			items = append(items, encodedItem)
 		}
-		encoded2.Data = items
+		w.End()
 	}
-	fields = append(fields, minigorpc.Field{ID: 3, Value: encoded2})
-	out = minigorpc.Value{Type: "minigo.gateway.control.v1.contractBundle", Data: fields}
-	return
+	w.End()
+	return w.Err()
 }
-func DecodeMiniGoGatewayControlContractBundle(value minigorpc.Value) (out MiniGoGatewayControlContractBundle, err error) {
-	if value.Type != "minigo.gateway.control.v1.contractBundle" {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid MiniGoGatewayControlContractBundle value"}
+func ReadMiniGoGatewayControlContractBundle(d *minigorpc.ValueDecoder) (out MiniGoGatewayControlContractBundle, err error) {
+	if d.Header("minigo.gateway.control.v1.contractBundle") != minigorpc.ValueStruct {
+		return out, fmt.Errorf("invalid MRPC message")
 	}
-	fields, ok := value.Data.([]minigorpc.Field)
-	if !ok {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid MiniGoGatewayControlContractBundle fields"}
+	if d.Count() != 3 {
+		return out, fmt.Errorf("invalid MRPC field count")
 	}
-	found0 := false
-	found1 := false
-	found2 := false
-	for _, field := range fields {
-		switch field.ID {
+	var found0 bool
+	var found1 bool
+	var found2 bool
+	for i := 0; i < 3; i++ {
+		switch d.Uint() {
 		case 1:
 			if found0 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate MiniGoGatewayControlContractBundle.ImportPath"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded0, ok := field.Value.Data.(string)
-			if field.Value.Type != "string" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+			found0 = true
+			if d.Header("string") != minigorpc.ValueString {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded0 := string(rawdecoded0)
-			out.ImportPath, found0 = decoded0, true
+			rawfield0 := d.String()
+			field0 := string(rawfield0)
+			out.ImportPath = field0
 		case 2:
 			if found1 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate MiniGoGatewayControlContractBundle.Hash"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded1, ok := field.Value.Data.(string)
-			if field.Value.Type != "string" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+			found1 = true
+			if d.Header("string") != minigorpc.ValueString {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded1 := string(rawdecoded1)
-			out.Hash, found1 = decoded1, true
+			rawfield1 := d.String()
+			field1 := string(rawfield1)
+			out.Hash = field1
 		case 3:
 			if found2 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate MiniGoGatewayControlContractBundle.Files"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			var decoded2 []MiniGoGatewayControlContractFile
-			if field.Value.Type != "[]minigo.gateway.control.v1.contractFile" {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid slice value"}
-				return
-			}
-			if field.Value.Data != nil {
-				items, ok := field.Value.Data.([]minigorpc.Value)
-				if !ok {
-					err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid slice value"}
-					return
-				}
-				decoded2 = make([]MiniGoGatewayControlContractFile, 0, len(items))
-				for _, item := range items {
-					var decodedItem MiniGoGatewayControlContractFile
-					decodedItem, err = DecodeMiniGoGatewayControlContractFile(item)
+			found2 = true
+			var field2 []MiniGoGatewayControlContractFile
+			kindfield2 := d.Header("[]minigo.gateway.control.v1.contractFile")
+			if kindfield2 == minigorpc.ValueSlice {
+				count := d.Count()
+				field2 = make([]MiniGoGatewayControlContractFile, 0, count)
+				for i := 0; i < count; i++ {
+					var item MiniGoGatewayControlContractFile
+					item, err = ReadMiniGoGatewayControlContractFile(d)
 					if err != nil {
 						return
 					}
-					decoded2 = append(decoded2, decodedItem)
+					field2 = append(field2, item)
 				}
+			} else if kindfield2 != minigorpc.ValueNil {
+				err = fmt.Errorf("invalid MRPC collection")
+				return
 			}
-			out.Files, found2 = decoded2, true
+			out.Files = field2
 		default:
-			return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "unknown MRPC field ID"}
+			return out, fmt.Errorf("unknown MRPC field")
 		}
 	}
-	if !found0 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing MiniGoGatewayControlContractBundle.ImportPath"}
-	}
-	if !found1 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing MiniGoGatewayControlContractBundle.Hash"}
-	}
-	if !found2 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing MiniGoGatewayControlContractBundle.Files"}
-	}
-	return out, nil
+	return out, d.Err()
 }
 
 type MiniGoGatewayControlMethod struct {
@@ -263,201 +387,362 @@ type MiniGoGatewayControlMethod struct {
 	Name             string
 	ContractHash     string
 	ResourceTypeHash string
+	Final            bool
 }
 
 func EncodeMiniGoGatewayControlMethod(value MiniGoGatewayControlMethod) (out minigorpc.Value, err error) {
-	fields := make([]minigorpc.Field, 0, 5)
-	encoded0 := minigorpc.Value{Type: "string", Data: value.ID}
-	fields = append(fields, minigorpc.Field{ID: 1, Value: encoded0})
-	encoded1 := minigorpc.Value{Type: "string", Data: value.Service}
-	fields = append(fields, minigorpc.Field{ID: 2, Value: encoded1})
-	encoded2 := minigorpc.Value{Type: "string", Data: value.Name}
-	fields = append(fields, minigorpc.Field{ID: 3, Value: encoded2})
-	encoded3 := minigorpc.Value{Type: "string", Data: value.ContractHash}
-	fields = append(fields, minigorpc.Field{ID: 4, Value: encoded3})
-	encoded4 := minigorpc.Value{Type: "string", Data: value.ResourceTypeHash}
-	fields = append(fields, minigorpc.Field{ID: 5, Value: encoded4})
-	out = minigorpc.Value{Type: "minigo.gateway.control.v1.method", Data: fields}
-	return
+	schema, _ := minigorpc.NewSchema(nil, minigorpc.Limits{})
+	w := schema.Encoder(1)
+	if err = WriteMiniGoGatewayControlMethod(w, value); err != nil {
+		return
+	}
+	encoded, err := w.Finish()
+	if err != nil {
+		return
+	}
+	values, err := encoded.Values()
+	if err != nil {
+		return
+	}
+	return values[0], nil
 }
 func DecodeMiniGoGatewayControlMethod(value minigorpc.Value) (out MiniGoGatewayControlMethod, err error) {
-	if value.Type != "minigo.gateway.control.v1.method" {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid MiniGoGatewayControlMethod value"}
+	schema, _ := minigorpc.NewSchema(nil, minigorpc.Limits{})
+	encoded, err := schema.EncodeValues([]minigorpc.Value{value})
+	if err != nil {
+		return
 	}
-	fields, ok := value.Data.([]minigorpc.Field)
-	if !ok {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid MiniGoGatewayControlMethod fields"}
+	d := encoded.Decoder(1)
+	out, err = ReadMiniGoGatewayControlMethod(d)
+	if err == nil {
+		err = d.Done()
 	}
-	found0 := false
-	found1 := false
-	found2 := false
-	found3 := false
-	found4 := false
-	for _, field := range fields {
-		switch field.ID {
+	return
+}
+func WriteMiniGoGatewayControlMethod(w *minigorpc.ValueEncoder, value MiniGoGatewayControlMethod) (err error) {
+	if !w.Begin("minigo.gateway.control.v1.method", minigorpc.ValueStruct) {
+		return w.Err()
+	}
+	if !w.Size(6, 1) {
+		return w.Err()
+	}
+	w.Uint(1)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(value.ID)
+	w.End()
+	w.Uint(2)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(value.Service)
+	w.End()
+	w.Uint(3)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(value.Name)
+	w.End()
+	w.Uint(4)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(value.ContractHash)
+	w.End()
+	w.Uint(5)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(value.ResourceTypeHash)
+	w.End()
+	w.Uint(6)
+	if !w.Begin("bool", minigorpc.ValueBool) {
+		err = w.Err()
+		return
+	}
+	w.Bool(value.Final)
+	w.End()
+	w.End()
+	return w.Err()
+}
+func ReadMiniGoGatewayControlMethod(d *minigorpc.ValueDecoder) (out MiniGoGatewayControlMethod, err error) {
+	if d.Header("minigo.gateway.control.v1.method") != minigorpc.ValueStruct {
+		return out, fmt.Errorf("invalid MRPC message")
+	}
+	if d.Count() != 6 {
+		return out, fmt.Errorf("invalid MRPC field count")
+	}
+	var found0 bool
+	var found1 bool
+	var found2 bool
+	var found3 bool
+	var found4 bool
+	var found5 bool
+	for i := 0; i < 6; i++ {
+		switch d.Uint() {
 		case 1:
 			if found0 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate MiniGoGatewayControlMethod.ID"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded0, ok := field.Value.Data.(string)
-			if field.Value.Type != "string" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+			found0 = true
+			if d.Header("string") != minigorpc.ValueString {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded0 := string(rawdecoded0)
-			out.ID, found0 = decoded0, true
+			rawfield0 := d.String()
+			field0 := string(rawfield0)
+			out.ID = field0
 		case 2:
 			if found1 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate MiniGoGatewayControlMethod.Service"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded1, ok := field.Value.Data.(string)
-			if field.Value.Type != "string" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+			found1 = true
+			if d.Header("string") != minigorpc.ValueString {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded1 := string(rawdecoded1)
-			out.Service, found1 = decoded1, true
+			rawfield1 := d.String()
+			field1 := string(rawfield1)
+			out.Service = field1
 		case 3:
 			if found2 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate MiniGoGatewayControlMethod.Name"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded2, ok := field.Value.Data.(string)
-			if field.Value.Type != "string" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+			found2 = true
+			if d.Header("string") != minigorpc.ValueString {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded2 := string(rawdecoded2)
-			out.Name, found2 = decoded2, true
+			rawfield2 := d.String()
+			field2 := string(rawfield2)
+			out.Name = field2
 		case 4:
 			if found3 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate MiniGoGatewayControlMethod.ContractHash"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded3, ok := field.Value.Data.(string)
-			if field.Value.Type != "string" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+			found3 = true
+			if d.Header("string") != minigorpc.ValueString {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded3 := string(rawdecoded3)
-			out.ContractHash, found3 = decoded3, true
+			rawfield3 := d.String()
+			field3 := string(rawfield3)
+			out.ContractHash = field3
 		case 5:
 			if found4 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate MiniGoGatewayControlMethod.ResourceTypeHash"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded4, ok := field.Value.Data.(string)
-			if field.Value.Type != "string" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+			found4 = true
+			if d.Header("string") != minigorpc.ValueString {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded4 := string(rawdecoded4)
-			out.ResourceTypeHash, found4 = decoded4, true
+			rawfield4 := d.String()
+			field4 := string(rawfield4)
+			out.ResourceTypeHash = field4
+		case 6:
+			if found5 {
+				return out, fmt.Errorf("duplicate MRPC field")
+			}
+			found5 = true
+			if d.Header("bool") != minigorpc.ValueBool {
+				err = fmt.Errorf("invalid MRPC typed value")
+				return
+			}
+			rawfield5 := d.Bool()
+			field5 := bool(rawfield5)
+			out.Final = field5
 		default:
-			return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "unknown MRPC field ID"}
+			return out, fmt.Errorf("unknown MRPC field")
 		}
 	}
-	if !found0 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing MiniGoGatewayControlMethod.ID"}
-	}
-	if !found1 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing MiniGoGatewayControlMethod.Service"}
-	}
-	if !found2 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing MiniGoGatewayControlMethod.Name"}
-	}
-	if !found3 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing MiniGoGatewayControlMethod.ContractHash"}
-	}
-	if !found4 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing MiniGoGatewayControlMethod.ResourceTypeHash"}
-	}
-	return out, nil
+	return out, d.Err()
 }
 
 type MiniGoGatewayControlContract struct {
-	Protocol string
-	Methods  []MiniGoGatewayControlMethod
+	Protocol   string
+	Methods    []MiniGoGatewayControlMethod
+	ValueTypes []string
 }
 
 func EncodeMiniGoGatewayControlContract(value MiniGoGatewayControlContract) (out minigorpc.Value, err error) {
-	fields := make([]minigorpc.Field, 0, 2)
-	encoded0 := minigorpc.Value{Type: "string", Data: value.Protocol}
-	fields = append(fields, minigorpc.Field{ID: 1, Value: encoded0})
-	encoded1 := minigorpc.Value{Type: "[]minigo.gateway.control.v1.method"}
-	if value.Methods != nil {
-		items := make([]minigorpc.Value, 0, len(value.Methods))
+	schema, _ := minigorpc.NewSchema(nil, minigorpc.Limits{})
+	w := schema.Encoder(1)
+	if err = WriteMiniGoGatewayControlContract(w, value); err != nil {
+		return
+	}
+	encoded, err := w.Finish()
+	if err != nil {
+		return
+	}
+	values, err := encoded.Values()
+	if err != nil {
+		return
+	}
+	return values[0], nil
+}
+func DecodeMiniGoGatewayControlContract(value minigorpc.Value) (out MiniGoGatewayControlContract, err error) {
+	schema, _ := minigorpc.NewSchema(nil, minigorpc.Limits{})
+	encoded, err := schema.EncodeValues([]minigorpc.Value{value})
+	if err != nil {
+		return
+	}
+	d := encoded.Decoder(1)
+	out, err = ReadMiniGoGatewayControlContract(d)
+	if err == nil {
+		err = d.Done()
+	}
+	return
+}
+func WriteMiniGoGatewayControlContract(w *minigorpc.ValueEncoder, value MiniGoGatewayControlContract) (err error) {
+	if !w.Begin("minigo.gateway.control.v1.contract", minigorpc.ValueStruct) {
+		return w.Err()
+	}
+	if !w.Size(3, 1) {
+		return w.Err()
+	}
+	w.Uint(1)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(value.Protocol)
+	w.End()
+	w.Uint(2)
+	if value.Methods == nil {
+		if !w.Begin("[]minigo.gateway.control.v1.method", minigorpc.ValueNil) {
+			err = w.Err()
+			return
+		}
+		w.End()
+	} else {
+		if !w.Begin("[]minigo.gateway.control.v1.method", minigorpc.ValueSlice) {
+			err = w.Err()
+			return
+		}
+		if !w.Size(len(value.Methods), 1) {
+			err = w.Err()
+			return
+		}
 		for _, item := range value.Methods {
-			var encodedItem minigorpc.Value
-			encodedItem, err = EncodeMiniGoGatewayControlMethod(item)
+			err = WriteMiniGoGatewayControlMethod(w, item)
 			if err != nil {
 				return
 			}
-			items = append(items, encodedItem)
 		}
-		encoded1.Data = items
+		w.End()
 	}
-	fields = append(fields, minigorpc.Field{ID: 2, Value: encoded1})
-	out = minigorpc.Value{Type: "minigo.gateway.control.v1.contract", Data: fields}
-	return
+	w.Uint(3)
+	if value.ValueTypes == nil {
+		if !w.Begin("[]string", minigorpc.ValueNil) {
+			err = w.Err()
+			return
+		}
+		w.End()
+	} else {
+		if !w.Begin("[]string", minigorpc.ValueSlice) {
+			err = w.Err()
+			return
+		}
+		if !w.Size(len(value.ValueTypes), 1) {
+			err = w.Err()
+			return
+		}
+		for _, item := range value.ValueTypes {
+			if !w.Begin("string", minigorpc.ValueString) {
+				err = w.Err()
+				return
+			}
+			w.String(item)
+			w.End()
+		}
+		w.End()
+	}
+	w.End()
+	return w.Err()
 }
-func DecodeMiniGoGatewayControlContract(value minigorpc.Value) (out MiniGoGatewayControlContract, err error) {
-	if value.Type != "minigo.gateway.control.v1.contract" {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid MiniGoGatewayControlContract value"}
+func ReadMiniGoGatewayControlContract(d *minigorpc.ValueDecoder) (out MiniGoGatewayControlContract, err error) {
+	if d.Header("minigo.gateway.control.v1.contract") != minigorpc.ValueStruct {
+		return out, fmt.Errorf("invalid MRPC message")
 	}
-	fields, ok := value.Data.([]minigorpc.Field)
-	if !ok {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid MiniGoGatewayControlContract fields"}
+	if d.Count() != 3 {
+		return out, fmt.Errorf("invalid MRPC field count")
 	}
-	found0 := false
-	found1 := false
-	for _, field := range fields {
-		switch field.ID {
+	var found0 bool
+	var found1 bool
+	var found2 bool
+	for i := 0; i < 3; i++ {
+		switch d.Uint() {
 		case 1:
 			if found0 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate MiniGoGatewayControlContract.Protocol"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded0, ok := field.Value.Data.(string)
-			if field.Value.Type != "string" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+			found0 = true
+			if d.Header("string") != minigorpc.ValueString {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded0 := string(rawdecoded0)
-			out.Protocol, found0 = decoded0, true
+			rawfield0 := d.String()
+			field0 := string(rawfield0)
+			out.Protocol = field0
 		case 2:
 			if found1 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate MiniGoGatewayControlContract.Methods"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			var decoded1 []MiniGoGatewayControlMethod
-			if field.Value.Type != "[]minigo.gateway.control.v1.method" {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid slice value"}
-				return
-			}
-			if field.Value.Data != nil {
-				items, ok := field.Value.Data.([]minigorpc.Value)
-				if !ok {
-					err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid slice value"}
-					return
-				}
-				decoded1 = make([]MiniGoGatewayControlMethod, 0, len(items))
-				for _, item := range items {
-					var decodedItem MiniGoGatewayControlMethod
-					decodedItem, err = DecodeMiniGoGatewayControlMethod(item)
+			found1 = true
+			var field1 []MiniGoGatewayControlMethod
+			kindfield1 := d.Header("[]minigo.gateway.control.v1.method")
+			if kindfield1 == minigorpc.ValueSlice {
+				count := d.Count()
+				field1 = make([]MiniGoGatewayControlMethod, 0, count)
+				for i := 0; i < count; i++ {
+					var item MiniGoGatewayControlMethod
+					item, err = ReadMiniGoGatewayControlMethod(d)
 					if err != nil {
 						return
 					}
-					decoded1 = append(decoded1, decodedItem)
+					field1 = append(field1, item)
 				}
+			} else if kindfield1 != minigorpc.ValueNil {
+				err = fmt.Errorf("invalid MRPC collection")
+				return
 			}
-			out.Methods, found1 = decoded1, true
+			out.Methods = field1
+		case 3:
+			if found2 {
+				return out, fmt.Errorf("duplicate MRPC field")
+			}
+			found2 = true
+			var field2 []string
+			kindfield2 := d.Header("[]string")
+			if kindfield2 == minigorpc.ValueSlice {
+				count := d.Count()
+				field2 = make([]string, 0, count)
+				for i := 0; i < count; i++ {
+					if d.Header("string") != minigorpc.ValueString {
+						err = fmt.Errorf("invalid MRPC typed value")
+						return
+					}
+					rawitem := d.String()
+					item := string(rawitem)
+					field2 = append(field2, item)
+				}
+			} else if kindfield2 != minigorpc.ValueNil {
+				err = fmt.Errorf("invalid MRPC collection")
+				return
+			}
+			out.ValueTypes = field2
 		default:
-			return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "unknown MRPC field ID"}
+			return out, fmt.Errorf("unknown MRPC field")
 		}
 	}
-	if !found0 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing MiniGoGatewayControlContract.Protocol"}
-	}
-	if !found1 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing MiniGoGatewayControlContract.Methods"}
-	}
-	return out, nil
+	return out, d.Err()
 }
 
 type MiniGoGatewayControlRouteLabel struct {
@@ -466,59 +751,98 @@ type MiniGoGatewayControlRouteLabel struct {
 }
 
 func EncodeMiniGoGatewayControlRouteLabel(value MiniGoGatewayControlRouteLabel) (out minigorpc.Value, err error) {
-	fields := make([]minigorpc.Field, 0, 2)
-	encoded0 := minigorpc.Value{Type: "string", Data: value.Name}
-	fields = append(fields, minigorpc.Field{ID: 1, Value: encoded0})
-	encoded1 := minigorpc.Value{Type: "string", Data: value.Value}
-	fields = append(fields, minigorpc.Field{ID: 2, Value: encoded1})
-	out = minigorpc.Value{Type: "minigo.gateway.control.v1.routeLabel", Data: fields}
-	return
+	schema, _ := minigorpc.NewSchema(nil, minigorpc.Limits{})
+	w := schema.Encoder(1)
+	if err = WriteMiniGoGatewayControlRouteLabel(w, value); err != nil {
+		return
+	}
+	encoded, err := w.Finish()
+	if err != nil {
+		return
+	}
+	values, err := encoded.Values()
+	if err != nil {
+		return
+	}
+	return values[0], nil
 }
 func DecodeMiniGoGatewayControlRouteLabel(value minigorpc.Value) (out MiniGoGatewayControlRouteLabel, err error) {
-	if value.Type != "minigo.gateway.control.v1.routeLabel" {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid MiniGoGatewayControlRouteLabel value"}
+	schema, _ := minigorpc.NewSchema(nil, minigorpc.Limits{})
+	encoded, err := schema.EncodeValues([]minigorpc.Value{value})
+	if err != nil {
+		return
 	}
-	fields, ok := value.Data.([]minigorpc.Field)
-	if !ok {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid MiniGoGatewayControlRouteLabel fields"}
+	d := encoded.Decoder(1)
+	out, err = ReadMiniGoGatewayControlRouteLabel(d)
+	if err == nil {
+		err = d.Done()
 	}
-	found0 := false
-	found1 := false
-	for _, field := range fields {
-		switch field.ID {
+	return
+}
+func WriteMiniGoGatewayControlRouteLabel(w *minigorpc.ValueEncoder, value MiniGoGatewayControlRouteLabel) (err error) {
+	if !w.Begin("minigo.gateway.control.v1.routeLabel", minigorpc.ValueStruct) {
+		return w.Err()
+	}
+	if !w.Size(2, 1) {
+		return w.Err()
+	}
+	w.Uint(1)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(value.Name)
+	w.End()
+	w.Uint(2)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(value.Value)
+	w.End()
+	w.End()
+	return w.Err()
+}
+func ReadMiniGoGatewayControlRouteLabel(d *minigorpc.ValueDecoder) (out MiniGoGatewayControlRouteLabel, err error) {
+	if d.Header("minigo.gateway.control.v1.routeLabel") != minigorpc.ValueStruct {
+		return out, fmt.Errorf("invalid MRPC message")
+	}
+	if d.Count() != 2 {
+		return out, fmt.Errorf("invalid MRPC field count")
+	}
+	var found0 bool
+	var found1 bool
+	for i := 0; i < 2; i++ {
+		switch d.Uint() {
 		case 1:
 			if found0 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate MiniGoGatewayControlRouteLabel.Name"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded0, ok := field.Value.Data.(string)
-			if field.Value.Type != "string" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+			found0 = true
+			if d.Header("string") != minigorpc.ValueString {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded0 := string(rawdecoded0)
-			out.Name, found0 = decoded0, true
+			rawfield0 := d.String()
+			field0 := string(rawfield0)
+			out.Name = field0
 		case 2:
 			if found1 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate MiniGoGatewayControlRouteLabel.Value"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded1, ok := field.Value.Data.(string)
-			if field.Value.Type != "string" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+			found1 = true
+			if d.Header("string") != minigorpc.ValueString {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded1 := string(rawdecoded1)
-			out.Value, found1 = decoded1, true
+			rawfield1 := d.String()
+			field1 := string(rawfield1)
+			out.Value = field1
 		default:
-			return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "unknown MRPC field ID"}
+			return out, fmt.Errorf("unknown MRPC field")
 		}
 	}
-	if !found0 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing MiniGoGatewayControlRouteLabel.Name"}
-	}
-	if !found1 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing MiniGoGatewayControlRouteLabel.Value"}
-	}
-	return out, nil
+	return out, d.Err()
 }
 
 type MiniGoGatewayControlRegistrationOptions struct {
@@ -530,149 +854,198 @@ type MiniGoGatewayControlRegistrationOptions struct {
 }
 
 func EncodeMiniGoGatewayControlRegistrationOptions(value MiniGoGatewayControlRegistrationOptions) (out minigorpc.Value, err error) {
-	fields := make([]minigorpc.Field, 0, 5)
-	encoded0 := minigorpc.Value{Type: "string", Data: value.Name}
-	fields = append(fields, minigorpc.Field{ID: 1, Value: encoded0})
-	encoded1 := minigorpc.Value{Type: "int64", Data: int64(value.Priority)}
-	fields = append(fields, minigorpc.Field{ID: 2, Value: encoded1})
-	encoded2 := minigorpc.Value{Type: "int64", Data: int64(value.Weight)}
-	fields = append(fields, minigorpc.Field{ID: 3, Value: encoded2})
-	encoded3 := minigorpc.Value{Type: "int64", Data: int64(value.MaxLeases)}
-	fields = append(fields, minigorpc.Field{ID: 4, Value: encoded3})
-	encoded4 := minigorpc.Value{Type: "[]minigo.gateway.control.v1.routeLabel"}
-	if value.Labels != nil {
-		items := make([]minigorpc.Value, 0, len(value.Labels))
+	schema, _ := minigorpc.NewSchema(nil, minigorpc.Limits{})
+	w := schema.Encoder(1)
+	if err = WriteMiniGoGatewayControlRegistrationOptions(w, value); err != nil {
+		return
+	}
+	encoded, err := w.Finish()
+	if err != nil {
+		return
+	}
+	values, err := encoded.Values()
+	if err != nil {
+		return
+	}
+	return values[0], nil
+}
+func DecodeMiniGoGatewayControlRegistrationOptions(value minigorpc.Value) (out MiniGoGatewayControlRegistrationOptions, err error) {
+	schema, _ := minigorpc.NewSchema(nil, minigorpc.Limits{})
+	encoded, err := schema.EncodeValues([]minigorpc.Value{value})
+	if err != nil {
+		return
+	}
+	d := encoded.Decoder(1)
+	out, err = ReadMiniGoGatewayControlRegistrationOptions(d)
+	if err == nil {
+		err = d.Done()
+	}
+	return
+}
+func WriteMiniGoGatewayControlRegistrationOptions(w *minigorpc.ValueEncoder, value MiniGoGatewayControlRegistrationOptions) (err error) {
+	if !w.Begin("minigo.gateway.control.v1.registrationOptions", minigorpc.ValueStruct) {
+		return w.Err()
+	}
+	if !w.Size(5, 1) {
+		return w.Err()
+	}
+	w.Uint(1)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(value.Name)
+	w.End()
+	w.Uint(2)
+	if !w.Begin("int64", minigorpc.ValueInt) {
+		err = w.Err()
+		return
+	}
+	w.Int(int64(value.Priority))
+	w.End()
+	w.Uint(3)
+	if !w.Begin("int64", minigorpc.ValueInt) {
+		err = w.Err()
+		return
+	}
+	w.Int(int64(value.Weight))
+	w.End()
+	w.Uint(4)
+	if !w.Begin("int64", minigorpc.ValueInt) {
+		err = w.Err()
+		return
+	}
+	w.Int(int64(value.MaxLeases))
+	w.End()
+	w.Uint(5)
+	if value.Labels == nil {
+		if !w.Begin("[]minigo.gateway.control.v1.routeLabel", minigorpc.ValueNil) {
+			err = w.Err()
+			return
+		}
+		w.End()
+	} else {
+		if !w.Begin("[]minigo.gateway.control.v1.routeLabel", minigorpc.ValueSlice) {
+			err = w.Err()
+			return
+		}
+		if !w.Size(len(value.Labels), 1) {
+			err = w.Err()
+			return
+		}
 		for _, item := range value.Labels {
-			var encodedItem minigorpc.Value
-			encodedItem, err = EncodeMiniGoGatewayControlRouteLabel(item)
+			err = WriteMiniGoGatewayControlRouteLabel(w, item)
 			if err != nil {
 				return
 			}
-			items = append(items, encodedItem)
 		}
-		encoded4.Data = items
+		w.End()
 	}
-	fields = append(fields, minigorpc.Field{ID: 5, Value: encoded4})
-	out = minigorpc.Value{Type: "minigo.gateway.control.v1.registrationOptions", Data: fields}
-	return
+	w.End()
+	return w.Err()
 }
-func DecodeMiniGoGatewayControlRegistrationOptions(value minigorpc.Value) (out MiniGoGatewayControlRegistrationOptions, err error) {
-	if value.Type != "minigo.gateway.control.v1.registrationOptions" {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid MiniGoGatewayControlRegistrationOptions value"}
+func ReadMiniGoGatewayControlRegistrationOptions(d *minigorpc.ValueDecoder) (out MiniGoGatewayControlRegistrationOptions, err error) {
+	if d.Header("minigo.gateway.control.v1.registrationOptions") != minigorpc.ValueStruct {
+		return out, fmt.Errorf("invalid MRPC message")
 	}
-	fields, ok := value.Data.([]minigorpc.Field)
-	if !ok {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid MiniGoGatewayControlRegistrationOptions fields"}
+	if d.Count() != 5 {
+		return out, fmt.Errorf("invalid MRPC field count")
 	}
-	found0 := false
-	found1 := false
-	found2 := false
-	found3 := false
-	found4 := false
-	for _, field := range fields {
-		switch field.ID {
+	var found0 bool
+	var found1 bool
+	var found2 bool
+	var found3 bool
+	var found4 bool
+	for i := 0; i < 5; i++ {
+		switch d.Uint() {
 		case 1:
 			if found0 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate MiniGoGatewayControlRegistrationOptions.Name"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded0, ok := field.Value.Data.(string)
-			if field.Value.Type != "string" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+			found0 = true
+			if d.Header("string") != minigorpc.ValueString {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded0 := string(rawdecoded0)
-			out.Name, found0 = decoded0, true
+			rawfield0 := d.String()
+			field0 := string(rawfield0)
+			out.Name = field0
 		case 2:
 			if found1 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate MiniGoGatewayControlRegistrationOptions.Priority"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded1, ok := field.Value.Data.(int64)
-			if field.Value.Type != "int64" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid int64 value"}
+			found1 = true
+			if d.Header("int64") != minigorpc.ValueInt {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded1 := int64(rawdecoded1)
-			if int64(decoded1) != rawdecoded1 {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			rawfield1 := d.Int()
+			field1 := int64(rawfield1)
+			if int64(field1) != rawfield1 {
+				err = fmt.Errorf("MRPC numeric overflow")
 				return
 			}
-			out.Priority, found1 = decoded1, true
+			out.Priority = field1
 		case 3:
 			if found2 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate MiniGoGatewayControlRegistrationOptions.Weight"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded2, ok := field.Value.Data.(int64)
-			if field.Value.Type != "int64" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid int64 value"}
+			found2 = true
+			if d.Header("int64") != minigorpc.ValueInt {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded2 := int64(rawdecoded2)
-			if int64(decoded2) != rawdecoded2 {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			rawfield2 := d.Int()
+			field2 := int64(rawfield2)
+			if int64(field2) != rawfield2 {
+				err = fmt.Errorf("MRPC numeric overflow")
 				return
 			}
-			out.Weight, found2 = decoded2, true
+			out.Weight = field2
 		case 4:
 			if found3 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate MiniGoGatewayControlRegistrationOptions.MaxLeases"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded3, ok := field.Value.Data.(int64)
-			if field.Value.Type != "int64" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid int64 value"}
+			found3 = true
+			if d.Header("int64") != minigorpc.ValueInt {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded3 := int64(rawdecoded3)
-			if int64(decoded3) != rawdecoded3 {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			rawfield3 := d.Int()
+			field3 := int64(rawfield3)
+			if int64(field3) != rawfield3 {
+				err = fmt.Errorf("MRPC numeric overflow")
 				return
 			}
-			out.MaxLeases, found3 = decoded3, true
+			out.MaxLeases = field3
 		case 5:
 			if found4 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate MiniGoGatewayControlRegistrationOptions.Labels"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			var decoded4 []MiniGoGatewayControlRouteLabel
-			if field.Value.Type != "[]minigo.gateway.control.v1.routeLabel" {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid slice value"}
-				return
-			}
-			if field.Value.Data != nil {
-				items, ok := field.Value.Data.([]minigorpc.Value)
-				if !ok {
-					err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid slice value"}
-					return
-				}
-				decoded4 = make([]MiniGoGatewayControlRouteLabel, 0, len(items))
-				for _, item := range items {
-					var decodedItem MiniGoGatewayControlRouteLabel
-					decodedItem, err = DecodeMiniGoGatewayControlRouteLabel(item)
+			found4 = true
+			var field4 []MiniGoGatewayControlRouteLabel
+			kindfield4 := d.Header("[]minigo.gateway.control.v1.routeLabel")
+			if kindfield4 == minigorpc.ValueSlice {
+				count := d.Count()
+				field4 = make([]MiniGoGatewayControlRouteLabel, 0, count)
+				for i := 0; i < count; i++ {
+					var item MiniGoGatewayControlRouteLabel
+					item, err = ReadMiniGoGatewayControlRouteLabel(d)
 					if err != nil {
 						return
 					}
-					decoded4 = append(decoded4, decodedItem)
+					field4 = append(field4, item)
 				}
+			} else if kindfield4 != minigorpc.ValueNil {
+				err = fmt.Errorf("invalid MRPC collection")
+				return
 			}
-			out.Labels, found4 = decoded4, true
+			out.Labels = field4
 		default:
-			return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "unknown MRPC field ID"}
+			return out, fmt.Errorf("unknown MRPC field")
 		}
 	}
-	if !found0 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing MiniGoGatewayControlRegistrationOptions.Name"}
-	}
-	if !found1 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing MiniGoGatewayControlRegistrationOptions.Priority"}
-	}
-	if !found2 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing MiniGoGatewayControlRegistrationOptions.Weight"}
-	}
-	if !found3 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing MiniGoGatewayControlRegistrationOptions.MaxLeases"}
-	}
-	if !found4 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing MiniGoGatewayControlRegistrationOptions.Labels"}
-	}
-	return out, nil
+	return out, d.Err()
 }
 
 type MiniGoGatewayControlCatalogSnapshot struct {
@@ -684,141 +1057,190 @@ type MiniGoGatewayControlCatalogSnapshot struct {
 }
 
 func EncodeMiniGoGatewayControlCatalogSnapshot(value MiniGoGatewayControlCatalogSnapshot) (out minigorpc.Value, err error) {
-	fields := make([]minigorpc.Field, 0, 5)
-	encoded0 := minigorpc.Value{Type: "string", Data: value.Protocol}
-	fields = append(fields, minigorpc.Field{ID: 1, Value: encoded0})
-	encoded1 := minigorpc.Value{Type: "string", Data: value.ID}
-	fields = append(fields, minigorpc.Field{ID: 2, Value: encoded1})
-	encoded2 := minigorpc.Value{Type: "string", Data: value.GatewayID}
-	fields = append(fields, minigorpc.Field{ID: 3, Value: encoded2})
-	encoded3 := minigorpc.Value{Type: "uint64", Data: uint64(value.RouteEpoch)}
-	fields = append(fields, minigorpc.Field{ID: 4, Value: encoded3})
-	encoded4 := minigorpc.Value{Type: "[]minigo.gateway.control.v1.contractReference"}
-	if value.References != nil {
-		items := make([]minigorpc.Value, 0, len(value.References))
+	schema, _ := minigorpc.NewSchema(nil, minigorpc.Limits{})
+	w := schema.Encoder(1)
+	if err = WriteMiniGoGatewayControlCatalogSnapshot(w, value); err != nil {
+		return
+	}
+	encoded, err := w.Finish()
+	if err != nil {
+		return
+	}
+	values, err := encoded.Values()
+	if err != nil {
+		return
+	}
+	return values[0], nil
+}
+func DecodeMiniGoGatewayControlCatalogSnapshot(value minigorpc.Value) (out MiniGoGatewayControlCatalogSnapshot, err error) {
+	schema, _ := minigorpc.NewSchema(nil, minigorpc.Limits{})
+	encoded, err := schema.EncodeValues([]minigorpc.Value{value})
+	if err != nil {
+		return
+	}
+	d := encoded.Decoder(1)
+	out, err = ReadMiniGoGatewayControlCatalogSnapshot(d)
+	if err == nil {
+		err = d.Done()
+	}
+	return
+}
+func WriteMiniGoGatewayControlCatalogSnapshot(w *minigorpc.ValueEncoder, value MiniGoGatewayControlCatalogSnapshot) (err error) {
+	if !w.Begin("minigo.gateway.control.v1.catalogSnapshot", minigorpc.ValueStruct) {
+		return w.Err()
+	}
+	if !w.Size(5, 1) {
+		return w.Err()
+	}
+	w.Uint(1)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(value.Protocol)
+	w.End()
+	w.Uint(2)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(value.ID)
+	w.End()
+	w.Uint(3)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(value.GatewayID)
+	w.End()
+	w.Uint(4)
+	if !w.Begin("uint64", minigorpc.ValueUint) {
+		err = w.Err()
+		return
+	}
+	w.Uint(uint64(value.RouteEpoch))
+	w.End()
+	w.Uint(5)
+	if value.References == nil {
+		if !w.Begin("[]minigo.gateway.control.v1.contractReference", minigorpc.ValueNil) {
+			err = w.Err()
+			return
+		}
+		w.End()
+	} else {
+		if !w.Begin("[]minigo.gateway.control.v1.contractReference", minigorpc.ValueSlice) {
+			err = w.Err()
+			return
+		}
+		if !w.Size(len(value.References), 1) {
+			err = w.Err()
+			return
+		}
 		for _, item := range value.References {
-			var encodedItem minigorpc.Value
-			encodedItem, err = EncodeMiniGoGatewayControlContractReference(item)
+			err = WriteMiniGoGatewayControlContractReference(w, item)
 			if err != nil {
 				return
 			}
-			items = append(items, encodedItem)
 		}
-		encoded4.Data = items
+		w.End()
 	}
-	fields = append(fields, minigorpc.Field{ID: 5, Value: encoded4})
-	out = minigorpc.Value{Type: "minigo.gateway.control.v1.catalogSnapshot", Data: fields}
-	return
+	w.End()
+	return w.Err()
 }
-func DecodeMiniGoGatewayControlCatalogSnapshot(value minigorpc.Value) (out MiniGoGatewayControlCatalogSnapshot, err error) {
-	if value.Type != "minigo.gateway.control.v1.catalogSnapshot" {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid MiniGoGatewayControlCatalogSnapshot value"}
+func ReadMiniGoGatewayControlCatalogSnapshot(d *minigorpc.ValueDecoder) (out MiniGoGatewayControlCatalogSnapshot, err error) {
+	if d.Header("minigo.gateway.control.v1.catalogSnapshot") != minigorpc.ValueStruct {
+		return out, fmt.Errorf("invalid MRPC message")
 	}
-	fields, ok := value.Data.([]minigorpc.Field)
-	if !ok {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid MiniGoGatewayControlCatalogSnapshot fields"}
+	if d.Count() != 5 {
+		return out, fmt.Errorf("invalid MRPC field count")
 	}
-	found0 := false
-	found1 := false
-	found2 := false
-	found3 := false
-	found4 := false
-	for _, field := range fields {
-		switch field.ID {
+	var found0 bool
+	var found1 bool
+	var found2 bool
+	var found3 bool
+	var found4 bool
+	for i := 0; i < 5; i++ {
+		switch d.Uint() {
 		case 1:
 			if found0 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate MiniGoGatewayControlCatalogSnapshot.Protocol"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded0, ok := field.Value.Data.(string)
-			if field.Value.Type != "string" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+			found0 = true
+			if d.Header("string") != minigorpc.ValueString {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded0 := string(rawdecoded0)
-			out.Protocol, found0 = decoded0, true
+			rawfield0 := d.String()
+			field0 := string(rawfield0)
+			out.Protocol = field0
 		case 2:
 			if found1 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate MiniGoGatewayControlCatalogSnapshot.ID"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded1, ok := field.Value.Data.(string)
-			if field.Value.Type != "string" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+			found1 = true
+			if d.Header("string") != minigorpc.ValueString {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded1 := string(rawdecoded1)
-			out.ID, found1 = decoded1, true
+			rawfield1 := d.String()
+			field1 := string(rawfield1)
+			out.ID = field1
 		case 3:
 			if found2 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate MiniGoGatewayControlCatalogSnapshot.GatewayID"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded2, ok := field.Value.Data.(string)
-			if field.Value.Type != "string" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+			found2 = true
+			if d.Header("string") != minigorpc.ValueString {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded2 := string(rawdecoded2)
-			out.GatewayID, found2 = decoded2, true
+			rawfield2 := d.String()
+			field2 := string(rawfield2)
+			out.GatewayID = field2
 		case 4:
 			if found3 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate MiniGoGatewayControlCatalogSnapshot.RouteEpoch"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded3, ok := field.Value.Data.(uint64)
-			if field.Value.Type != "uint64" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid uint64 value"}
+			found3 = true
+			if d.Header("uint64") != minigorpc.ValueUint {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded3 := uint64(rawdecoded3)
-			if uint64(decoded3) != rawdecoded3 {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			rawfield3 := d.Uint()
+			field3 := uint64(rawfield3)
+			if uint64(field3) != rawfield3 {
+				err = fmt.Errorf("MRPC numeric overflow")
 				return
 			}
-			out.RouteEpoch, found3 = decoded3, true
+			out.RouteEpoch = field3
 		case 5:
 			if found4 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate MiniGoGatewayControlCatalogSnapshot.References"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			var decoded4 []MiniGoGatewayControlContractReference
-			if field.Value.Type != "[]minigo.gateway.control.v1.contractReference" {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid slice value"}
-				return
-			}
-			if field.Value.Data != nil {
-				items, ok := field.Value.Data.([]minigorpc.Value)
-				if !ok {
-					err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid slice value"}
-					return
-				}
-				decoded4 = make([]MiniGoGatewayControlContractReference, 0, len(items))
-				for _, item := range items {
-					var decodedItem MiniGoGatewayControlContractReference
-					decodedItem, err = DecodeMiniGoGatewayControlContractReference(item)
+			found4 = true
+			var field4 []MiniGoGatewayControlContractReference
+			kindfield4 := d.Header("[]minigo.gateway.control.v1.contractReference")
+			if kindfield4 == minigorpc.ValueSlice {
+				count := d.Count()
+				field4 = make([]MiniGoGatewayControlContractReference, 0, count)
+				for i := 0; i < count; i++ {
+					var item MiniGoGatewayControlContractReference
+					item, err = ReadMiniGoGatewayControlContractReference(d)
 					if err != nil {
 						return
 					}
-					decoded4 = append(decoded4, decodedItem)
+					field4 = append(field4, item)
 				}
+			} else if kindfield4 != minigorpc.ValueNil {
+				err = fmt.Errorf("invalid MRPC collection")
+				return
 			}
-			out.References, found4 = decoded4, true
+			out.References = field4
 		default:
-			return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "unknown MRPC field ID"}
+			return out, fmt.Errorf("unknown MRPC field")
 		}
 	}
-	if !found0 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing MiniGoGatewayControlCatalogSnapshot.Protocol"}
-	}
-	if !found1 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing MiniGoGatewayControlCatalogSnapshot.ID"}
-	}
-	if !found2 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing MiniGoGatewayControlCatalogSnapshot.GatewayID"}
-	}
-	if !found3 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing MiniGoGatewayControlCatalogSnapshot.RouteEpoch"}
-	}
-	if !found4 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing MiniGoGatewayControlCatalogSnapshot.References"}
-	}
-	return out, nil
+	return out, d.Err()
 }
 
 type MiniGoGatewayControlPublishedProvider struct {
@@ -829,126 +1251,160 @@ type MiniGoGatewayControlPublishedProvider struct {
 }
 
 func EncodeMiniGoGatewayControlPublishedProvider(value MiniGoGatewayControlPublishedProvider) (out minigorpc.Value, err error) {
-	fields := make([]minigorpc.Field, 0, 4)
-	encoded0 := minigorpc.Value{Type: "string", Data: value.ID}
-	fields = append(fields, minigorpc.Field{ID: 1, Value: encoded0})
-	var encoded1 minigorpc.Value
-	encoded1, err = EncodeMiniGoGatewayControlContract(value.Contract)
+	schema, _ := minigorpc.NewSchema(nil, minigorpc.Limits{})
+	w := schema.Encoder(1)
+	if err = WriteMiniGoGatewayControlPublishedProvider(w, value); err != nil {
+		return
+	}
+	encoded, err := w.Finish()
 	if err != nil {
 		return
 	}
-	fields = append(fields, minigorpc.Field{ID: 2, Value: encoded1})
-	var encoded2 minigorpc.Value
-	encoded2, err = EncodeMiniGoGatewayControlRegistrationOptions(value.Options)
+	values, err := encoded.Values()
 	if err != nil {
 		return
 	}
-	fields = append(fields, minigorpc.Field{ID: 3, Value: encoded2})
-	encoded3 := minigorpc.Value{Type: "[]minigo.gateway.control.v1.contractReference"}
-	if value.References != nil {
-		items := make([]minigorpc.Value, 0, len(value.References))
-		for _, item := range value.References {
-			var encodedItem minigorpc.Value
-			encodedItem, err = EncodeMiniGoGatewayControlContractReference(item)
-			if err != nil {
-				return
-			}
-			items = append(items, encodedItem)
-		}
-		encoded3.Data = items
-	}
-	fields = append(fields, minigorpc.Field{ID: 4, Value: encoded3})
-	out = minigorpc.Value{Type: "minigo.gateway.control.v1.publishedProvider", Data: fields}
-	return
+	return values[0], nil
 }
 func DecodeMiniGoGatewayControlPublishedProvider(value minigorpc.Value) (out MiniGoGatewayControlPublishedProvider, err error) {
-	if value.Type != "minigo.gateway.control.v1.publishedProvider" {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid MiniGoGatewayControlPublishedProvider value"}
+	schema, _ := minigorpc.NewSchema(nil, minigorpc.Limits{})
+	encoded, err := schema.EncodeValues([]minigorpc.Value{value})
+	if err != nil {
+		return
 	}
-	fields, ok := value.Data.([]minigorpc.Field)
-	if !ok {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid MiniGoGatewayControlPublishedProvider fields"}
+	d := encoded.Decoder(1)
+	out, err = ReadMiniGoGatewayControlPublishedProvider(d)
+	if err == nil {
+		err = d.Done()
 	}
-	found0 := false
-	found1 := false
-	found2 := false
-	found3 := false
-	for _, field := range fields {
-		switch field.ID {
+	return
+}
+func WriteMiniGoGatewayControlPublishedProvider(w *minigorpc.ValueEncoder, value MiniGoGatewayControlPublishedProvider) (err error) {
+	if !w.Begin("minigo.gateway.control.v1.publishedProvider", minigorpc.ValueStruct) {
+		return w.Err()
+	}
+	if !w.Size(4, 1) {
+		return w.Err()
+	}
+	w.Uint(1)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(value.ID)
+	w.End()
+	w.Uint(2)
+	err = WriteMiniGoGatewayControlContract(w, value.Contract)
+	if err != nil {
+		return
+	}
+	w.Uint(3)
+	err = WriteMiniGoGatewayControlRegistrationOptions(w, value.Options)
+	if err != nil {
+		return
+	}
+	w.Uint(4)
+	if value.References == nil {
+		if !w.Begin("[]minigo.gateway.control.v1.contractReference", minigorpc.ValueNil) {
+			err = w.Err()
+			return
+		}
+		w.End()
+	} else {
+		if !w.Begin("[]minigo.gateway.control.v1.contractReference", minigorpc.ValueSlice) {
+			err = w.Err()
+			return
+		}
+		if !w.Size(len(value.References), 1) {
+			err = w.Err()
+			return
+		}
+		for _, item := range value.References {
+			err = WriteMiniGoGatewayControlContractReference(w, item)
+			if err != nil {
+				return
+			}
+		}
+		w.End()
+	}
+	w.End()
+	return w.Err()
+}
+func ReadMiniGoGatewayControlPublishedProvider(d *minigorpc.ValueDecoder) (out MiniGoGatewayControlPublishedProvider, err error) {
+	if d.Header("minigo.gateway.control.v1.publishedProvider") != minigorpc.ValueStruct {
+		return out, fmt.Errorf("invalid MRPC message")
+	}
+	if d.Count() != 4 {
+		return out, fmt.Errorf("invalid MRPC field count")
+	}
+	var found0 bool
+	var found1 bool
+	var found2 bool
+	var found3 bool
+	for i := 0; i < 4; i++ {
+		switch d.Uint() {
 		case 1:
 			if found0 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate MiniGoGatewayControlPublishedProvider.ID"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded0, ok := field.Value.Data.(string)
-			if field.Value.Type != "string" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+			found0 = true
+			if d.Header("string") != minigorpc.ValueString {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded0 := string(rawdecoded0)
-			out.ID, found0 = decoded0, true
+			rawfield0 := d.String()
+			field0 := string(rawfield0)
+			out.ID = field0
 		case 2:
 			if found1 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate MiniGoGatewayControlPublishedProvider.Contract"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			var decoded1 MiniGoGatewayControlContract
-			decoded1, err = DecodeMiniGoGatewayControlContract(field.Value)
+			found1 = true
+			var field1 MiniGoGatewayControlContract
+			field1, err = ReadMiniGoGatewayControlContract(d)
 			if err != nil {
 				return
 			}
-			out.Contract, found1 = decoded1, true
+			out.Contract = field1
 		case 3:
 			if found2 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate MiniGoGatewayControlPublishedProvider.Options"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			var decoded2 MiniGoGatewayControlRegistrationOptions
-			decoded2, err = DecodeMiniGoGatewayControlRegistrationOptions(field.Value)
+			found2 = true
+			var field2 MiniGoGatewayControlRegistrationOptions
+			field2, err = ReadMiniGoGatewayControlRegistrationOptions(d)
 			if err != nil {
 				return
 			}
-			out.Options, found2 = decoded2, true
+			out.Options = field2
 		case 4:
 			if found3 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate MiniGoGatewayControlPublishedProvider.References"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			var decoded3 []MiniGoGatewayControlContractReference
-			if field.Value.Type != "[]minigo.gateway.control.v1.contractReference" {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid slice value"}
-				return
-			}
-			if field.Value.Data != nil {
-				items, ok := field.Value.Data.([]minigorpc.Value)
-				if !ok {
-					err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid slice value"}
-					return
-				}
-				decoded3 = make([]MiniGoGatewayControlContractReference, 0, len(items))
-				for _, item := range items {
-					var decodedItem MiniGoGatewayControlContractReference
-					decodedItem, err = DecodeMiniGoGatewayControlContractReference(item)
+			found3 = true
+			var field3 []MiniGoGatewayControlContractReference
+			kindfield3 := d.Header("[]minigo.gateway.control.v1.contractReference")
+			if kindfield3 == minigorpc.ValueSlice {
+				count := d.Count()
+				field3 = make([]MiniGoGatewayControlContractReference, 0, count)
+				for i := 0; i < count; i++ {
+					var item MiniGoGatewayControlContractReference
+					item, err = ReadMiniGoGatewayControlContractReference(d)
 					if err != nil {
 						return
 					}
-					decoded3 = append(decoded3, decodedItem)
+					field3 = append(field3, item)
 				}
+			} else if kindfield3 != minigorpc.ValueNil {
+				err = fmt.Errorf("invalid MRPC collection")
+				return
 			}
-			out.References, found3 = decoded3, true
+			out.References = field3
 		default:
-			return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "unknown MRPC field ID"}
+			return out, fmt.Errorf("unknown MRPC field")
 		}
 	}
-	if !found0 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing MiniGoGatewayControlPublishedProvider.ID"}
-	}
-	if !found1 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing MiniGoGatewayControlPublishedProvider.Contract"}
-	}
-	if !found2 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing MiniGoGatewayControlPublishedProvider.Options"}
-	}
-	if !found3 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing MiniGoGatewayControlPublishedProvider.References"}
-	}
-	return out, nil
+	return out, d.Err()
 }
 
 type MiniGoGatewayControlPublicationSnapshot struct {
@@ -960,141 +1416,190 @@ type MiniGoGatewayControlPublicationSnapshot struct {
 }
 
 func EncodeMiniGoGatewayControlPublicationSnapshot(value MiniGoGatewayControlPublicationSnapshot) (out minigorpc.Value, err error) {
-	fields := make([]minigorpc.Field, 0, 5)
-	encoded0 := minigorpc.Value{Type: "string", Data: value.Protocol}
-	fields = append(fields, minigorpc.Field{ID: 1, Value: encoded0})
-	encoded1 := minigorpc.Value{Type: "string", Data: value.ProcessID}
-	fields = append(fields, minigorpc.Field{ID: 2, Value: encoded1})
-	encoded2 := minigorpc.Value{Type: "uint64", Data: uint64(value.Generation)}
-	fields = append(fields, minigorpc.Field{ID: 3, Value: encoded2})
-	encoded3 := minigorpc.Value{Type: "string", Data: value.ID}
-	fields = append(fields, minigorpc.Field{ID: 4, Value: encoded3})
-	encoded4 := minigorpc.Value{Type: "[]minigo.gateway.control.v1.publishedProvider"}
-	if value.Providers != nil {
-		items := make([]minigorpc.Value, 0, len(value.Providers))
+	schema, _ := minigorpc.NewSchema(nil, minigorpc.Limits{})
+	w := schema.Encoder(1)
+	if err = WriteMiniGoGatewayControlPublicationSnapshot(w, value); err != nil {
+		return
+	}
+	encoded, err := w.Finish()
+	if err != nil {
+		return
+	}
+	values, err := encoded.Values()
+	if err != nil {
+		return
+	}
+	return values[0], nil
+}
+func DecodeMiniGoGatewayControlPublicationSnapshot(value minigorpc.Value) (out MiniGoGatewayControlPublicationSnapshot, err error) {
+	schema, _ := minigorpc.NewSchema(nil, minigorpc.Limits{})
+	encoded, err := schema.EncodeValues([]minigorpc.Value{value})
+	if err != nil {
+		return
+	}
+	d := encoded.Decoder(1)
+	out, err = ReadMiniGoGatewayControlPublicationSnapshot(d)
+	if err == nil {
+		err = d.Done()
+	}
+	return
+}
+func WriteMiniGoGatewayControlPublicationSnapshot(w *minigorpc.ValueEncoder, value MiniGoGatewayControlPublicationSnapshot) (err error) {
+	if !w.Begin("minigo.gateway.control.v1.publicationSnapshot", minigorpc.ValueStruct) {
+		return w.Err()
+	}
+	if !w.Size(5, 1) {
+		return w.Err()
+	}
+	w.Uint(1)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(value.Protocol)
+	w.End()
+	w.Uint(2)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(value.ProcessID)
+	w.End()
+	w.Uint(3)
+	if !w.Begin("uint64", minigorpc.ValueUint) {
+		err = w.Err()
+		return
+	}
+	w.Uint(uint64(value.Generation))
+	w.End()
+	w.Uint(4)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(value.ID)
+	w.End()
+	w.Uint(5)
+	if value.Providers == nil {
+		if !w.Begin("[]minigo.gateway.control.v1.publishedProvider", minigorpc.ValueNil) {
+			err = w.Err()
+			return
+		}
+		w.End()
+	} else {
+		if !w.Begin("[]minigo.gateway.control.v1.publishedProvider", minigorpc.ValueSlice) {
+			err = w.Err()
+			return
+		}
+		if !w.Size(len(value.Providers), 1) {
+			err = w.Err()
+			return
+		}
 		for _, item := range value.Providers {
-			var encodedItem minigorpc.Value
-			encodedItem, err = EncodeMiniGoGatewayControlPublishedProvider(item)
+			err = WriteMiniGoGatewayControlPublishedProvider(w, item)
 			if err != nil {
 				return
 			}
-			items = append(items, encodedItem)
 		}
-		encoded4.Data = items
+		w.End()
 	}
-	fields = append(fields, minigorpc.Field{ID: 5, Value: encoded4})
-	out = minigorpc.Value{Type: "minigo.gateway.control.v1.publicationSnapshot", Data: fields}
-	return
+	w.End()
+	return w.Err()
 }
-func DecodeMiniGoGatewayControlPublicationSnapshot(value minigorpc.Value) (out MiniGoGatewayControlPublicationSnapshot, err error) {
-	if value.Type != "minigo.gateway.control.v1.publicationSnapshot" {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid MiniGoGatewayControlPublicationSnapshot value"}
+func ReadMiniGoGatewayControlPublicationSnapshot(d *minigorpc.ValueDecoder) (out MiniGoGatewayControlPublicationSnapshot, err error) {
+	if d.Header("minigo.gateway.control.v1.publicationSnapshot") != minigorpc.ValueStruct {
+		return out, fmt.Errorf("invalid MRPC message")
 	}
-	fields, ok := value.Data.([]minigorpc.Field)
-	if !ok {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid MiniGoGatewayControlPublicationSnapshot fields"}
+	if d.Count() != 5 {
+		return out, fmt.Errorf("invalid MRPC field count")
 	}
-	found0 := false
-	found1 := false
-	found2 := false
-	found3 := false
-	found4 := false
-	for _, field := range fields {
-		switch field.ID {
+	var found0 bool
+	var found1 bool
+	var found2 bool
+	var found3 bool
+	var found4 bool
+	for i := 0; i < 5; i++ {
+		switch d.Uint() {
 		case 1:
 			if found0 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate MiniGoGatewayControlPublicationSnapshot.Protocol"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded0, ok := field.Value.Data.(string)
-			if field.Value.Type != "string" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+			found0 = true
+			if d.Header("string") != minigorpc.ValueString {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded0 := string(rawdecoded0)
-			out.Protocol, found0 = decoded0, true
+			rawfield0 := d.String()
+			field0 := string(rawfield0)
+			out.Protocol = field0
 		case 2:
 			if found1 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate MiniGoGatewayControlPublicationSnapshot.ProcessID"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded1, ok := field.Value.Data.(string)
-			if field.Value.Type != "string" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+			found1 = true
+			if d.Header("string") != minigorpc.ValueString {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded1 := string(rawdecoded1)
-			out.ProcessID, found1 = decoded1, true
+			rawfield1 := d.String()
+			field1 := string(rawfield1)
+			out.ProcessID = field1
 		case 3:
 			if found2 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate MiniGoGatewayControlPublicationSnapshot.Generation"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded2, ok := field.Value.Data.(uint64)
-			if field.Value.Type != "uint64" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid uint64 value"}
+			found2 = true
+			if d.Header("uint64") != minigorpc.ValueUint {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded2 := uint64(rawdecoded2)
-			if uint64(decoded2) != rawdecoded2 {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			rawfield2 := d.Uint()
+			field2 := uint64(rawfield2)
+			if uint64(field2) != rawfield2 {
+				err = fmt.Errorf("MRPC numeric overflow")
 				return
 			}
-			out.Generation, found2 = decoded2, true
+			out.Generation = field2
 		case 4:
 			if found3 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate MiniGoGatewayControlPublicationSnapshot.ID"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded3, ok := field.Value.Data.(string)
-			if field.Value.Type != "string" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+			found3 = true
+			if d.Header("string") != minigorpc.ValueString {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded3 := string(rawdecoded3)
-			out.ID, found3 = decoded3, true
+			rawfield3 := d.String()
+			field3 := string(rawfield3)
+			out.ID = field3
 		case 5:
 			if found4 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate MiniGoGatewayControlPublicationSnapshot.Providers"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			var decoded4 []MiniGoGatewayControlPublishedProvider
-			if field.Value.Type != "[]minigo.gateway.control.v1.publishedProvider" {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid slice value"}
-				return
-			}
-			if field.Value.Data != nil {
-				items, ok := field.Value.Data.([]minigorpc.Value)
-				if !ok {
-					err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid slice value"}
-					return
-				}
-				decoded4 = make([]MiniGoGatewayControlPublishedProvider, 0, len(items))
-				for _, item := range items {
-					var decodedItem MiniGoGatewayControlPublishedProvider
-					decodedItem, err = DecodeMiniGoGatewayControlPublishedProvider(item)
+			found4 = true
+			var field4 []MiniGoGatewayControlPublishedProvider
+			kindfield4 := d.Header("[]minigo.gateway.control.v1.publishedProvider")
+			if kindfield4 == minigorpc.ValueSlice {
+				count := d.Count()
+				field4 = make([]MiniGoGatewayControlPublishedProvider, 0, count)
+				for i := 0; i < count; i++ {
+					var item MiniGoGatewayControlPublishedProvider
+					item, err = ReadMiniGoGatewayControlPublishedProvider(d)
 					if err != nil {
 						return
 					}
-					decoded4 = append(decoded4, decodedItem)
+					field4 = append(field4, item)
 				}
+			} else if kindfield4 != minigorpc.ValueNil {
+				err = fmt.Errorf("invalid MRPC collection")
+				return
 			}
-			out.Providers, found4 = decoded4, true
+			out.Providers = field4
 		default:
-			return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "unknown MRPC field ID"}
+			return out, fmt.Errorf("unknown MRPC field")
 		}
 	}
-	if !found0 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing MiniGoGatewayControlPublicationSnapshot.Protocol"}
-	}
-	if !found1 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing MiniGoGatewayControlPublicationSnapshot.ProcessID"}
-	}
-	if !found2 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing MiniGoGatewayControlPublicationSnapshot.Generation"}
-	}
-	if !found3 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing MiniGoGatewayControlPublicationSnapshot.ID"}
-	}
-	if !found4 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing MiniGoGatewayControlPublicationSnapshot.Providers"}
-	}
-	return out, nil
+	return out, d.Err()
 }
 
 type MiniGoGatewayControlCatalogHandler interface {
@@ -1103,8 +1608,8 @@ type MiniGoGatewayControlCatalogHandler interface {
 	Resolve(context.Context, string, string) (MiniGoGatewayControlContractBundle, error)
 }
 
-func invokeMiniGoGatewayControlCatalogSnapshot(handler MiniGoGatewayControlCatalogHandler) minigorpc.MethodHandler {
-	return func(ctx context.Context, arguments []minigorpc.Value) (values []minigorpc.Value, err error) {
+func invokeMiniGoGatewayControlCatalogSnapshot(handler MiniGoGatewayControlCatalogHandler) minigorpc.EncodedMethodHandler {
+	return func(ctx context.Context, arguments *minigorpc.EncodedValues) (values *minigorpc.EncodedValues, err error) {
 		defer func() {
 			if recover() != nil {
 				values = nil
@@ -1114,26 +1619,25 @@ func invokeMiniGoGatewayControlCatalogSnapshot(handler MiniGoGatewayControlCatal
 		if handler == nil {
 			return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: "service handler is unavailable"}
 		}
-		if len(arguments) != 0 {
-			return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: "invalid argument count"}
+		d := arguments.Decoder(0)
+		if err = d.Done(); err != nil {
+			return
 		}
 		var result0 MiniGoGatewayControlCatalogSnapshot
 		result0, err = handler.Snapshot(ctx)
 		if err != nil {
 			return nil, err
 		}
-		values = make([]minigorpc.Value, 0, 1)
-		var encoded0 minigorpc.Value
-		encoded0, err = EncodeMiniGoGatewayControlCatalogSnapshot(result0)
+		w := arguments.Schema().Encoder(1)
+		err = WriteMiniGoGatewayControlCatalogSnapshot(w, result0)
 		if err != nil {
 			return
 		}
-		values = append(values, encoded0)
-		return values, nil
+		return w.Finish()
 	}
 }
-func invokeMiniGoGatewayControlCatalogWatch(handler MiniGoGatewayControlCatalogHandler) minigorpc.MethodHandler {
-	return func(ctx context.Context, arguments []minigorpc.Value) (values []minigorpc.Value, err error) {
+func invokeMiniGoGatewayControlCatalogWatch(handler MiniGoGatewayControlCatalogHandler) minigorpc.EncodedMethodHandler {
+	return func(ctx context.Context, arguments *minigorpc.EncodedValues) (values *minigorpc.EncodedValues, err error) {
 		defer func() {
 			if recover() != nil {
 				values = nil
@@ -1143,23 +1647,24 @@ func invokeMiniGoGatewayControlCatalogWatch(handler MiniGoGatewayControlCatalogH
 		if handler == nil {
 			return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: "service handler is unavailable"}
 		}
-		if len(arguments) != 2 {
-			return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: "invalid argument count"}
-		}
-		rawargument0, ok := arguments[0].Data.(string)
-		if arguments[0].Type != "string" || !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+		d := arguments.Decoder(2)
+		if d.Header("string") != minigorpc.ValueString {
+			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
+		rawargument0 := d.String()
 		argument0 := string(rawargument0)
-		rawargument1, ok := arguments[1].Data.(uint64)
-		if arguments[1].Type != "uint64" || !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid uint64 value"}
+		if d.Header("uint64") != minigorpc.ValueUint {
+			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
+		rawargument1 := d.Uint()
 		argument1 := uint64(rawargument1)
 		if uint64(argument1) != rawargument1 {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			err = fmt.Errorf("MRPC numeric overflow")
+			return
+		}
+		if err = d.Done(); err != nil {
 			return
 		}
 		var result0 MiniGoGatewayControlCatalogSnapshot
@@ -1167,18 +1672,16 @@ func invokeMiniGoGatewayControlCatalogWatch(handler MiniGoGatewayControlCatalogH
 		if err != nil {
 			return nil, err
 		}
-		values = make([]minigorpc.Value, 0, 1)
-		var encoded0 minigorpc.Value
-		encoded0, err = EncodeMiniGoGatewayControlCatalogSnapshot(result0)
+		w := arguments.Schema().Encoder(1)
+		err = WriteMiniGoGatewayControlCatalogSnapshot(w, result0)
 		if err != nil {
 			return
 		}
-		values = append(values, encoded0)
-		return values, nil
+		return w.Finish()
 	}
 }
-func invokeMiniGoGatewayControlCatalogResolve(handler MiniGoGatewayControlCatalogHandler) minigorpc.MethodHandler {
-	return func(ctx context.Context, arguments []minigorpc.Value) (values []minigorpc.Value, err error) {
+func invokeMiniGoGatewayControlCatalogResolve(handler MiniGoGatewayControlCatalogHandler) minigorpc.EncodedMethodHandler {
+	return func(ctx context.Context, arguments *minigorpc.EncodedValues) (values *minigorpc.EncodedValues, err error) {
 		defer func() {
 			if recover() != nil {
 				values = nil
@@ -1188,41 +1691,40 @@ func invokeMiniGoGatewayControlCatalogResolve(handler MiniGoGatewayControlCatalo
 		if handler == nil {
 			return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: "service handler is unavailable"}
 		}
-		if len(arguments) != 2 {
-			return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: "invalid argument count"}
-		}
-		rawargument0, ok := arguments[0].Data.(string)
-		if arguments[0].Type != "string" || !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+		d := arguments.Decoder(2)
+		if d.Header("string") != minigorpc.ValueString {
+			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
+		rawargument0 := d.String()
 		argument0 := string(rawargument0)
-		rawargument1, ok := arguments[1].Data.(string)
-		if arguments[1].Type != "string" || !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+		if d.Header("string") != minigorpc.ValueString {
+			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
+		rawargument1 := d.String()
 		argument1 := string(rawargument1)
+		if err = d.Done(); err != nil {
+			return
+		}
 		var result0 MiniGoGatewayControlContractBundle
 		result0, err = handler.Resolve(ctx, argument0, argument1)
 		if err != nil {
 			return nil, err
 		}
-		values = make([]minigorpc.Value, 0, 1)
-		var encoded0 minigorpc.Value
-		encoded0, err = EncodeMiniGoGatewayControlContractBundle(result0)
+		w := arguments.Schema().Encoder(1)
+		err = WriteMiniGoGatewayControlContractBundle(w, result0)
 		if err != nil {
 			return
 		}
-		values = append(values, encoded0)
-		return values, nil
+		return w.Finish()
 	}
 }
 func NewMiniGoGatewayControlCatalogProvider(handler MiniGoGatewayControlCatalogHandler) (minigorpc.Provider, error) {
 	provider, err := minigorpc.NewProvider(
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "minigo.gateway.control.v1::catalog.Snapshot", Service: "minigo.gateway.control.v1::catalog", Name: "Snapshot", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Invoke: invokeMiniGoGatewayControlCatalogSnapshot(handler)},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "minigo.gateway.control.v1::catalog.Watch", Service: "minigo.gateway.control.v1::catalog", Name: "Watch", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Invoke: invokeMiniGoGatewayControlCatalogWatch(handler)},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "minigo.gateway.control.v1::catalog.Resolve", Service: "minigo.gateway.control.v1::catalog", Name: "Resolve", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Invoke: invokeMiniGoGatewayControlCatalogResolve(handler)},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "minigo.gateway.control.v1::catalog.Snapshot", Service: "minigo.gateway.control.v1::catalog", Name: "Snapshot", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeMiniGoGatewayControlCatalogSnapshot(handler)},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "minigo.gateway.control.v1::catalog.Watch", Service: "minigo.gateway.control.v1::catalog", Name: "Watch", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeMiniGoGatewayControlCatalogWatch(handler)},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "minigo.gateway.control.v1::catalog.Resolve", Service: "minigo.gateway.control.v1::catalog", Name: "Resolve", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeMiniGoGatewayControlCatalogResolve(handler)},
 	)
 	return provider, err
 }
@@ -1241,9 +1743,30 @@ func BindMiniGoGatewayControlCatalogClient(ctx context.Context, binder minigorpc
 }
 func MiniGoGatewayControlCatalogContract() minigorpc.Contract {
 	return minigorpc.Contract{Protocol: minigorpc.ContractProtocol, Methods: []minigorpc.Method{
-		minigorpc.Method{ID: "minigo.gateway.control.v1::catalog.Snapshot", Service: "minigo.gateway.control.v1::catalog", Name: "Snapshot", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "minigo.gateway.control.v1::catalog.Watch", Service: "minigo.gateway.control.v1::catalog", Name: "Watch", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "minigo.gateway.control.v1::catalog.Resolve", Service: "minigo.gateway.control.v1::catalog", Name: "Resolve", ContractHash: MRPCContractID, ResourceTypeHash: ""},
+		minigorpc.Method{ID: "minigo.gateway.control.v1::catalog.Snapshot", Service: "minigo.gateway.control.v1::catalog", Name: "Snapshot", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "minigo.gateway.control.v1::catalog.Watch", Service: "minigo.gateway.control.v1::catalog", Name: "Watch", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "minigo.gateway.control.v1::catalog.Resolve", Service: "minigo.gateway.control.v1::catalog", Name: "Resolve", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+	}, ValueTypes: []string{
+		"[]minigo.gateway.control.v1.contractFile",
+		"[]minigo.gateway.control.v1.contractReference",
+		"[]minigo.gateway.control.v1.method",
+		"[]minigo.gateway.control.v1.publishedProvider",
+		"[]minigo.gateway.control.v1.routeLabel",
+		"[]string",
+		"bool",
+		"int64",
+		"minigo.gateway.control.v1.catalogSnapshot",
+		"minigo.gateway.control.v1.contract",
+		"minigo.gateway.control.v1.contractBundle",
+		"minigo.gateway.control.v1.contractFile",
+		"minigo.gateway.control.v1.contractReference",
+		"minigo.gateway.control.v1.method",
+		"minigo.gateway.control.v1.publicationSnapshot",
+		"minigo.gateway.control.v1.publishedProvider",
+		"minigo.gateway.control.v1.registrationOptions",
+		"minigo.gateway.control.v1.routeLabel",
+		"string",
+		"uint64",
 	}}
 }
 func (c *MiniGoGatewayControlCatalogClient) Snapshot(ctx context.Context) (out0 MiniGoGatewayControlCatalogSnapshot, err error) {
@@ -1253,23 +1776,28 @@ func (c *MiniGoGatewayControlCatalogClient) Snapshot(ctx context.Context) (out0 
 			out0 = zero0
 		}
 	}()
-	arguments := make([]minigorpc.Value, 0, 0)
-	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "minigo.gateway.control.v1::catalog.Snapshot", Service: "minigo.gateway.control.v1::catalog", Name: "Snapshot", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Receiver: nil, Arguments: arguments})
+	w := c.routes.Schema().Encoder(0)
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "minigo.gateway.control.v1::catalog.Snapshot", Service: "minigo.gateway.control.v1::catalog", Name: "Snapshot", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, Receiver: nil, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
 	}
 	defer result.Discard(context.Background())
-	if len(result.Values) != 1 {
-		err = fmt.Errorf("MRPC method returned %d values, want 1", len(result.Values))
-		return
-	}
+	d := result.Encoded.Decoder(1)
 	var decoded0 MiniGoGatewayControlCatalogSnapshot
-	decoded0, err = DecodeMiniGoGatewayControlCatalogSnapshot(result.Values[0])
+	decoded0, err = ReadMiniGoGatewayControlCatalogSnapshot(d)
 	if err != nil {
 		return
 	}
 	out0 = decoded0
+	if err = d.Done(); err != nil {
+		return
+	}
 	if acceptErr := result.Accept(ctx); acceptErr != nil {
 		err = acceptErr
 	}
@@ -1282,27 +1810,40 @@ func (c *MiniGoGatewayControlCatalogClient) Watch(ctx context.Context, arg0 stri
 			out0 = zero0
 		}
 	}()
-	arguments := make([]minigorpc.Value, 0, 2)
-	encoded0 := minigorpc.Value{Type: "string", Data: arg0}
-	arguments = append(arguments, encoded0)
-	encoded1 := minigorpc.Value{Type: "uint64", Data: uint64(arg1)}
-	arguments = append(arguments, encoded1)
-	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "minigo.gateway.control.v1::catalog.Watch", Service: "minigo.gateway.control.v1::catalog", Name: "Watch", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Receiver: nil, Arguments: arguments})
+	w := c.routes.Schema().Encoder(2)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(arg0)
+	w.End()
+	if !w.Begin("uint64", minigorpc.ValueUint) {
+		err = w.Err()
+		return
+	}
+	w.Uint(uint64(arg1))
+	w.End()
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "minigo.gateway.control.v1::catalog.Watch", Service: "minigo.gateway.control.v1::catalog", Name: "Watch", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, Receiver: nil, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
 	}
 	defer result.Discard(context.Background())
-	if len(result.Values) != 1 {
-		err = fmt.Errorf("MRPC method returned %d values, want 1", len(result.Values))
-		return
-	}
+	d := result.Encoded.Decoder(1)
 	var decoded0 MiniGoGatewayControlCatalogSnapshot
-	decoded0, err = DecodeMiniGoGatewayControlCatalogSnapshot(result.Values[0])
+	decoded0, err = ReadMiniGoGatewayControlCatalogSnapshot(d)
 	if err != nil {
 		return
 	}
 	out0 = decoded0
+	if err = d.Done(); err != nil {
+		return
+	}
 	if acceptErr := result.Accept(ctx); acceptErr != nil {
 		err = acceptErr
 	}
@@ -1315,27 +1856,40 @@ func (c *MiniGoGatewayControlCatalogClient) Resolve(ctx context.Context, arg0 st
 			out0 = zero0
 		}
 	}()
-	arguments := make([]minigorpc.Value, 0, 2)
-	encoded0 := minigorpc.Value{Type: "string", Data: arg0}
-	arguments = append(arguments, encoded0)
-	encoded1 := minigorpc.Value{Type: "string", Data: arg1}
-	arguments = append(arguments, encoded1)
-	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "minigo.gateway.control.v1::catalog.Resolve", Service: "minigo.gateway.control.v1::catalog", Name: "Resolve", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Receiver: nil, Arguments: arguments})
+	w := c.routes.Schema().Encoder(2)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(arg0)
+	w.End()
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(arg1)
+	w.End()
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "minigo.gateway.control.v1::catalog.Resolve", Service: "minigo.gateway.control.v1::catalog", Name: "Resolve", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, Receiver: nil, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
 	}
 	defer result.Discard(context.Background())
-	if len(result.Values) != 1 {
-		err = fmt.Errorf("MRPC method returned %d values, want 1", len(result.Values))
-		return
-	}
+	d := result.Encoded.Decoder(1)
 	var decoded0 MiniGoGatewayControlContractBundle
-	decoded0, err = DecodeMiniGoGatewayControlContractBundle(result.Values[0])
+	decoded0, err = ReadMiniGoGatewayControlContractBundle(d)
 	if err != nil {
 		return
 	}
 	out0 = decoded0
+	if err = d.Done(); err != nil {
+		return
+	}
 	if acceptErr := result.Accept(ctx); acceptErr != nil {
 		err = acceptErr
 	}
@@ -1355,8 +1909,8 @@ type MiniGoGatewayControlPublicationHandler interface {
 	Published(context.Context, string) error
 }
 
-func invokeMiniGoGatewayControlPublicationSnapshot(handler MiniGoGatewayControlPublicationHandler) minigorpc.MethodHandler {
-	return func(ctx context.Context, arguments []minigorpc.Value) (values []minigorpc.Value, err error) {
+func invokeMiniGoGatewayControlPublicationSnapshot(handler MiniGoGatewayControlPublicationHandler) minigorpc.EncodedMethodHandler {
+	return func(ctx context.Context, arguments *minigorpc.EncodedValues) (values *minigorpc.EncodedValues, err error) {
 		defer func() {
 			if recover() != nil {
 				values = nil
@@ -1366,26 +1920,25 @@ func invokeMiniGoGatewayControlPublicationSnapshot(handler MiniGoGatewayControlP
 		if handler == nil {
 			return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: "service handler is unavailable"}
 		}
-		if len(arguments) != 0 {
-			return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: "invalid argument count"}
+		d := arguments.Decoder(0)
+		if err = d.Done(); err != nil {
+			return
 		}
 		var result0 MiniGoGatewayControlPublicationSnapshot
 		result0, err = handler.Snapshot(ctx)
 		if err != nil {
 			return nil, err
 		}
-		values = make([]minigorpc.Value, 0, 1)
-		var encoded0 minigorpc.Value
-		encoded0, err = EncodeMiniGoGatewayControlPublicationSnapshot(result0)
+		w := arguments.Schema().Encoder(1)
+		err = WriteMiniGoGatewayControlPublicationSnapshot(w, result0)
 		if err != nil {
 			return
 		}
-		values = append(values, encoded0)
-		return values, nil
+		return w.Finish()
 	}
 }
-func invokeMiniGoGatewayControlPublicationResolve(handler MiniGoGatewayControlPublicationHandler) minigorpc.MethodHandler {
-	return func(ctx context.Context, arguments []minigorpc.Value) (values []minigorpc.Value, err error) {
+func invokeMiniGoGatewayControlPublicationResolve(handler MiniGoGatewayControlPublicationHandler) minigorpc.EncodedMethodHandler {
+	return func(ctx context.Context, arguments *minigorpc.EncodedValues) (values *minigorpc.EncodedValues, err error) {
 		defer func() {
 			if recover() != nil {
 				values = nil
@@ -1395,38 +1948,37 @@ func invokeMiniGoGatewayControlPublicationResolve(handler MiniGoGatewayControlPu
 		if handler == nil {
 			return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: "service handler is unavailable"}
 		}
-		if len(arguments) != 2 {
-			return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: "invalid argument count"}
-		}
-		rawargument0, ok := arguments[0].Data.(string)
-		if arguments[0].Type != "string" || !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+		d := arguments.Decoder(2)
+		if d.Header("string") != minigorpc.ValueString {
+			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
+		rawargument0 := d.String()
 		argument0 := string(rawargument0)
-		rawargument1, ok := arguments[1].Data.(string)
-		if arguments[1].Type != "string" || !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+		if d.Header("string") != minigorpc.ValueString {
+			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
+		rawargument1 := d.String()
 		argument1 := string(rawargument1)
+		if err = d.Done(); err != nil {
+			return
+		}
 		var result0 MiniGoGatewayControlContractBundle
 		result0, err = handler.Resolve(ctx, argument0, argument1)
 		if err != nil {
 			return nil, err
 		}
-		values = make([]minigorpc.Value, 0, 1)
-		var encoded0 minigorpc.Value
-		encoded0, err = EncodeMiniGoGatewayControlContractBundle(result0)
+		w := arguments.Schema().Encoder(1)
+		err = WriteMiniGoGatewayControlContractBundle(w, result0)
 		if err != nil {
 			return
 		}
-		values = append(values, encoded0)
-		return values, nil
+		return w.Finish()
 	}
 }
-func invokeMiniGoGatewayControlPublicationReady(handler MiniGoGatewayControlPublicationHandler) minigorpc.MethodHandler {
-	return func(ctx context.Context, arguments []minigorpc.Value) (values []minigorpc.Value, err error) {
+func invokeMiniGoGatewayControlPublicationReady(handler MiniGoGatewayControlPublicationHandler) minigorpc.EncodedMethodHandler {
+	return func(ctx context.Context, arguments *minigorpc.EncodedValues) (values *minigorpc.EncodedValues, err error) {
 		defer func() {
 			if recover() != nil {
 				values = nil
@@ -1436,25 +1988,26 @@ func invokeMiniGoGatewayControlPublicationReady(handler MiniGoGatewayControlPubl
 		if handler == nil {
 			return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: "service handler is unavailable"}
 		}
-		if len(arguments) != 1 {
-			return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: "invalid argument count"}
-		}
-		rawargument0, ok := arguments[0].Data.(string)
-		if arguments[0].Type != "string" || !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+		d := arguments.Decoder(1)
+		if d.Header("string") != minigorpc.ValueString {
+			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
+		rawargument0 := d.String()
 		argument0 := string(rawargument0)
+		if err = d.Done(); err != nil {
+			return
+		}
 		err = handler.Ready(ctx, argument0)
 		if err != nil {
 			return nil, err
 		}
-		values = make([]minigorpc.Value, 0, 0)
-		return values, nil
+		w := arguments.Schema().Encoder(0)
+		return w.Finish()
 	}
 }
-func invokeMiniGoGatewayControlPublicationPublished(handler MiniGoGatewayControlPublicationHandler) minigorpc.MethodHandler {
-	return func(ctx context.Context, arguments []minigorpc.Value) (values []minigorpc.Value, err error) {
+func invokeMiniGoGatewayControlPublicationPublished(handler MiniGoGatewayControlPublicationHandler) minigorpc.EncodedMethodHandler {
+	return func(ctx context.Context, arguments *minigorpc.EncodedValues) (values *minigorpc.EncodedValues, err error) {
 		defer func() {
 			if recover() != nil {
 				values = nil
@@ -1464,29 +2017,30 @@ func invokeMiniGoGatewayControlPublicationPublished(handler MiniGoGatewayControl
 		if handler == nil {
 			return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: "service handler is unavailable"}
 		}
-		if len(arguments) != 1 {
-			return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: "invalid argument count"}
-		}
-		rawargument0, ok := arguments[0].Data.(string)
-		if arguments[0].Type != "string" || !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+		d := arguments.Decoder(1)
+		if d.Header("string") != minigorpc.ValueString {
+			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
+		rawargument0 := d.String()
 		argument0 := string(rawargument0)
+		if err = d.Done(); err != nil {
+			return
+		}
 		err = handler.Published(ctx, argument0)
 		if err != nil {
 			return nil, err
 		}
-		values = make([]minigorpc.Value, 0, 0)
-		return values, nil
+		w := arguments.Schema().Encoder(0)
+		return w.Finish()
 	}
 }
 func NewMiniGoGatewayControlPublicationProvider(handler MiniGoGatewayControlPublicationHandler) (minigorpc.Provider, error) {
 	provider, err := minigorpc.NewProvider(
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Snapshot", Service: "minigo.gateway.control.v1::publication", Name: "Snapshot", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Invoke: invokeMiniGoGatewayControlPublicationSnapshot(handler)},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Resolve", Service: "minigo.gateway.control.v1::publication", Name: "Resolve", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Invoke: invokeMiniGoGatewayControlPublicationResolve(handler)},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Ready", Service: "minigo.gateway.control.v1::publication", Name: "Ready", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Invoke: invokeMiniGoGatewayControlPublicationReady(handler)},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Published", Service: "minigo.gateway.control.v1::publication", Name: "Published", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Invoke: invokeMiniGoGatewayControlPublicationPublished(handler)},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Snapshot", Service: "minigo.gateway.control.v1::publication", Name: "Snapshot", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeMiniGoGatewayControlPublicationSnapshot(handler)},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Resolve", Service: "minigo.gateway.control.v1::publication", Name: "Resolve", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeMiniGoGatewayControlPublicationResolve(handler)},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Ready", Service: "minigo.gateway.control.v1::publication", Name: "Ready", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeMiniGoGatewayControlPublicationReady(handler)},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Published", Service: "minigo.gateway.control.v1::publication", Name: "Published", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeMiniGoGatewayControlPublicationPublished(handler)},
 	)
 	return provider, err
 }
@@ -1505,10 +2059,31 @@ func BindMiniGoGatewayControlPublicationClient(ctx context.Context, binder minig
 }
 func MiniGoGatewayControlPublicationContract() minigorpc.Contract {
 	return minigorpc.Contract{Protocol: minigorpc.ContractProtocol, Methods: []minigorpc.Method{
-		minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Snapshot", Service: "minigo.gateway.control.v1::publication", Name: "Snapshot", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Resolve", Service: "minigo.gateway.control.v1::publication", Name: "Resolve", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Ready", Service: "minigo.gateway.control.v1::publication", Name: "Ready", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Published", Service: "minigo.gateway.control.v1::publication", Name: "Published", ContractHash: MRPCContractID, ResourceTypeHash: ""},
+		minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Snapshot", Service: "minigo.gateway.control.v1::publication", Name: "Snapshot", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Resolve", Service: "minigo.gateway.control.v1::publication", Name: "Resolve", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Ready", Service: "minigo.gateway.control.v1::publication", Name: "Ready", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Published", Service: "minigo.gateway.control.v1::publication", Name: "Published", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+	}, ValueTypes: []string{
+		"[]minigo.gateway.control.v1.contractFile",
+		"[]minigo.gateway.control.v1.contractReference",
+		"[]minigo.gateway.control.v1.method",
+		"[]minigo.gateway.control.v1.publishedProvider",
+		"[]minigo.gateway.control.v1.routeLabel",
+		"[]string",
+		"bool",
+		"int64",
+		"minigo.gateway.control.v1.catalogSnapshot",
+		"minigo.gateway.control.v1.contract",
+		"minigo.gateway.control.v1.contractBundle",
+		"minigo.gateway.control.v1.contractFile",
+		"minigo.gateway.control.v1.contractReference",
+		"minigo.gateway.control.v1.method",
+		"minigo.gateway.control.v1.publicationSnapshot",
+		"minigo.gateway.control.v1.publishedProvider",
+		"minigo.gateway.control.v1.registrationOptions",
+		"minigo.gateway.control.v1.routeLabel",
+		"string",
+		"uint64",
 	}}
 }
 func (c *MiniGoGatewayControlPublicationClient) Snapshot(ctx context.Context) (out0 MiniGoGatewayControlPublicationSnapshot, err error) {
@@ -1518,23 +2093,28 @@ func (c *MiniGoGatewayControlPublicationClient) Snapshot(ctx context.Context) (o
 			out0 = zero0
 		}
 	}()
-	arguments := make([]minigorpc.Value, 0, 0)
-	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Snapshot", Service: "minigo.gateway.control.v1::publication", Name: "Snapshot", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Receiver: nil, Arguments: arguments})
+	w := c.routes.Schema().Encoder(0)
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Snapshot", Service: "minigo.gateway.control.v1::publication", Name: "Snapshot", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, Receiver: nil, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
 	}
 	defer result.Discard(context.Background())
-	if len(result.Values) != 1 {
-		err = fmt.Errorf("MRPC method returned %d values, want 1", len(result.Values))
-		return
-	}
+	d := result.Encoded.Decoder(1)
 	var decoded0 MiniGoGatewayControlPublicationSnapshot
-	decoded0, err = DecodeMiniGoGatewayControlPublicationSnapshot(result.Values[0])
+	decoded0, err = ReadMiniGoGatewayControlPublicationSnapshot(d)
 	if err != nil {
 		return
 	}
 	out0 = decoded0
+	if err = d.Done(); err != nil {
+		return
+	}
 	if acceptErr := result.Accept(ctx); acceptErr != nil {
 		err = acceptErr
 	}
@@ -1547,44 +2127,66 @@ func (c *MiniGoGatewayControlPublicationClient) Resolve(ctx context.Context, arg
 			out0 = zero0
 		}
 	}()
-	arguments := make([]minigorpc.Value, 0, 2)
-	encoded0 := minigorpc.Value{Type: "string", Data: arg0}
-	arguments = append(arguments, encoded0)
-	encoded1 := minigorpc.Value{Type: "string", Data: arg1}
-	arguments = append(arguments, encoded1)
-	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Resolve", Service: "minigo.gateway.control.v1::publication", Name: "Resolve", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Receiver: nil, Arguments: arguments})
+	w := c.routes.Schema().Encoder(2)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(arg0)
+	w.End()
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(arg1)
+	w.End()
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Resolve", Service: "minigo.gateway.control.v1::publication", Name: "Resolve", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, Receiver: nil, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
 	}
 	defer result.Discard(context.Background())
-	if len(result.Values) != 1 {
-		err = fmt.Errorf("MRPC method returned %d values, want 1", len(result.Values))
-		return
-	}
+	d := result.Encoded.Decoder(1)
 	var decoded0 MiniGoGatewayControlContractBundle
-	decoded0, err = DecodeMiniGoGatewayControlContractBundle(result.Values[0])
+	decoded0, err = ReadMiniGoGatewayControlContractBundle(d)
 	if err != nil {
 		return
 	}
 	out0 = decoded0
+	if err = d.Done(); err != nil {
+		return
+	}
 	if acceptErr := result.Accept(ctx); acceptErr != nil {
 		err = acceptErr
 	}
 	return
 }
 func (c *MiniGoGatewayControlPublicationClient) Ready(ctx context.Context, arg0 string) (err error) {
-	arguments := make([]minigorpc.Value, 0, 1)
-	encoded0 := minigorpc.Value{Type: "string", Data: arg0}
-	arguments = append(arguments, encoded0)
-	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Ready", Service: "minigo.gateway.control.v1::publication", Name: "Ready", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Receiver: nil, Arguments: arguments})
+	w := c.routes.Schema().Encoder(1)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(arg0)
+	w.End()
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Ready", Service: "minigo.gateway.control.v1::publication", Name: "Ready", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, Receiver: nil, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
 	}
 	defer result.Discard(context.Background())
-	if len(result.Values) != 0 {
-		err = fmt.Errorf("MRPC method returned %d values, want 0", len(result.Values))
+	d := result.Encoded.Decoder(0)
+	if err = d.Done(); err != nil {
 		return
 	}
 	if acceptErr := result.Accept(ctx); acceptErr != nil {
@@ -1593,17 +2195,26 @@ func (c *MiniGoGatewayControlPublicationClient) Ready(ctx context.Context, arg0 
 	return
 }
 func (c *MiniGoGatewayControlPublicationClient) Published(ctx context.Context, arg0 string) (err error) {
-	arguments := make([]minigorpc.Value, 0, 1)
-	encoded0 := minigorpc.Value{Type: "string", Data: arg0}
-	arguments = append(arguments, encoded0)
-	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Published", Service: "minigo.gateway.control.v1::publication", Name: "Published", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Receiver: nil, Arguments: arguments})
+	w := c.routes.Schema().Encoder(1)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(arg0)
+	w.End()
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Published", Service: "minigo.gateway.control.v1::publication", Name: "Published", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, Receiver: nil, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
 	}
 	defer result.Discard(context.Background())
-	if len(result.Values) != 0 {
-		err = fmt.Errorf("MRPC method returned %d values, want 0", len(result.Values))
+	d := result.Encoded.Decoder(0)
+	if err = d.Done(); err != nil {
 		return
 	}
 	if acceptErr := result.Accept(ctx); acceptErr != nil {
@@ -1619,12 +2230,33 @@ func (c *MiniGoGatewayControlPublicationClient) Close() error {
 }
 func Contract() minigorpc.Contract {
 	return minigorpc.Contract{Protocol: minigorpc.ContractProtocol, Methods: []minigorpc.Method{
-		minigorpc.Method{ID: "minigo.gateway.control.v1::catalog.Snapshot", Service: "minigo.gateway.control.v1::catalog", Name: "Snapshot", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "minigo.gateway.control.v1::catalog.Watch", Service: "minigo.gateway.control.v1::catalog", Name: "Watch", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "minigo.gateway.control.v1::catalog.Resolve", Service: "minigo.gateway.control.v1::catalog", Name: "Resolve", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Snapshot", Service: "minigo.gateway.control.v1::publication", Name: "Snapshot", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Resolve", Service: "minigo.gateway.control.v1::publication", Name: "Resolve", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Ready", Service: "minigo.gateway.control.v1::publication", Name: "Ready", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Published", Service: "minigo.gateway.control.v1::publication", Name: "Published", ContractHash: MRPCContractID, ResourceTypeHash: ""},
+		minigorpc.Method{ID: "minigo.gateway.control.v1::catalog.Snapshot", Service: "minigo.gateway.control.v1::catalog", Name: "Snapshot", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "minigo.gateway.control.v1::catalog.Watch", Service: "minigo.gateway.control.v1::catalog", Name: "Watch", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "minigo.gateway.control.v1::catalog.Resolve", Service: "minigo.gateway.control.v1::catalog", Name: "Resolve", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Snapshot", Service: "minigo.gateway.control.v1::publication", Name: "Snapshot", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Resolve", Service: "minigo.gateway.control.v1::publication", Name: "Resolve", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Ready", Service: "minigo.gateway.control.v1::publication", Name: "Ready", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Published", Service: "minigo.gateway.control.v1::publication", Name: "Published", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+	}, ValueTypes: []string{
+		"[]minigo.gateway.control.v1.contractFile",
+		"[]minigo.gateway.control.v1.contractReference",
+		"[]minigo.gateway.control.v1.method",
+		"[]minigo.gateway.control.v1.publishedProvider",
+		"[]minigo.gateway.control.v1.routeLabel",
+		"[]string",
+		"bool",
+		"int64",
+		"minigo.gateway.control.v1.catalogSnapshot",
+		"minigo.gateway.control.v1.contract",
+		"minigo.gateway.control.v1.contractBundle",
+		"minigo.gateway.control.v1.contractFile",
+		"minigo.gateway.control.v1.contractReference",
+		"minigo.gateway.control.v1.method",
+		"minigo.gateway.control.v1.publicationSnapshot",
+		"minigo.gateway.control.v1.publishedProvider",
+		"minigo.gateway.control.v1.registrationOptions",
+		"minigo.gateway.control.v1.routeLabel",
+		"string",
+		"uint64",
 	}}
 }

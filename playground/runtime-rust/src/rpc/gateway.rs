@@ -282,6 +282,7 @@ pub struct ServerOptions {
     pub authenticate: Option<PeerAuthenticator>,
     pub tls: Option<Arc<rustls::ServerConfig>>,
     pub publications: Option<Arc<PublicationRegistry>>,
+    pub drain_timeout: Duration,
 }
 impl Default for ServerOptions {
     fn default() -> Self {
@@ -293,6 +294,7 @@ impl Default for ServerOptions {
             authenticate: None,
             tls: None,
             publications: None,
+            drain_timeout: Duration::from_secs(30),
         }
     }
 }
@@ -308,7 +310,7 @@ impl Server {
     pub fn new(
         runtime: Handle,
         binder: Arc<dyn Binder>,
-        options: ServerOptions,
+        mut options: ServerOptions,
     ) -> Result<Arc<Self>> {
         if options.max_connections == 0 || options.max_connections > u32::MAX as usize {
             return Err(Status::new(
@@ -317,6 +319,9 @@ impl Server {
             ));
         }
         options.endpoint.limits.validate_endpoint()?;
+        if options.endpoint.budget.is_none() {
+            options.endpoint.budget = Some(Budget::new(512 << 20, 1024)?);
+        }
         Ok(Arc::new(Self {
             runtime,
             binder,
@@ -439,7 +444,10 @@ impl Server {
                 }
             }
         }
-        tokio::select! { _ = self.closing.cancelled() => {}, _ = closed.cancelled() => {} }
+        tokio::select! {
+            _ = self.closing.cancelled() => {let _=endpoint.drain(CallContext::with_deadline(std::time::Instant::now()+self.options.drain_timeout)).await;},
+            _ = closed.cancelled() => {}
+        }
         let result = endpoint.shutdown().await;
         if let Some((process, id)) = attached {
             self.options
@@ -461,6 +469,11 @@ impl Server {
             .filter_map(std::sync::Weak::upgrade)
             .collect::<Vec<_>>();
         for endpoint in endpoints {
+            let _ = endpoint
+                .drain(CallContext::with_deadline(
+                    std::time::Instant::now() + self.options.drain_timeout,
+                ))
+                .await;
             endpoint.shutdown().await?;
         }
         let _permits = self

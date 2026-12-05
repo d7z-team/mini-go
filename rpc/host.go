@@ -19,6 +19,7 @@ type HostOptions struct {
 	PublishProvider PublishProviderFunc
 	Limits          Limits
 	Interceptors    []UnaryInterceptor
+	Observer        CallObserver
 }
 
 // Host is a shareable MRPC FFI session factory. Each opened session owns only the route,
@@ -60,7 +61,8 @@ func NewHost(options HostOptions) (*Host, error) {
 	return &Host{
 		maxSessions: options.MaxSessions,
 		config: sessionConfig{
-			Binder: binder, Limits: options.Limits, PublishProvider: options.PublishProvider,
+			Observer: options.Observer,
+			Binder:   binder, Limits: options.Limits, PublishProvider: options.PublishProvider,
 			Interceptors: append([]UnaryInterceptor(nil), options.Interceptors...),
 		},
 		sessions:     make(map[*ffiSession]struct{}),

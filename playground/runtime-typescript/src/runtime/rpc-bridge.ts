@@ -2,20 +2,19 @@ import type { HostInvocation } from "../vm/vm";
 import type { HostReply, RPCOptions } from "./types";
 import {
   RPCEndpoint,
+  Schema,
   decodeRPCFfiRequest,
-  decodeRPCWireValues,
   encodeRPCFfiResponse,
-  encodeRPCWireValues,
   type RPCEndpointAction,
   type RPCFfiResponse,
   type RPCFfiRequest,
   type RPCResourceReference,
-  type RPCWireValue,
 } from "../rpc/endpoint";
 import { attachRPCSocket, connectRPCSocket, flushRPCSocket } from "../rpc/transport";
-import type { RPCMethod, RPCValue } from "../rpc/types";
+import type { RPCMethod } from "../rpc/types";
+import { emptyStages, type CallMetrics } from "../rpc/observation";
 
-const FFI_PROTOCOL = "minigo.mrpc.ffi/v4";
+const FFI_PROTOCOL = "minigo.mrpc.ffi/v6";
 
 interface ClientLease {
   kind: "client";
@@ -31,10 +30,11 @@ interface ProviderLease {
   kind: "provider";
   provider: number;
   publication: number;
-  contract: { methods: readonly RPCMethod[] };
+  contract: { methods: readonly RPCMethod[]; valueTypes?: readonly string[] };
   events: ProviderEvent[];
   waiters: Set<() => void>;
   resources: Map<number, RPCResourceReference>;
+  handling?: Map<number, { queued: number; started?: number; encode: number }>;
 }
 
 type Lease = ClientLease | ProviderLease;
@@ -42,6 +42,8 @@ type Lease = ClientLease | ProviderLease;
 interface OwnedResult {
   lease: number;
   endpointResult: number;
+  method: RPCMethod;
+  metrics?: CallMetrics;
 }
 
 function errorStatus(reason: unknown): { code: string; message: string } {
@@ -69,7 +71,7 @@ function hostReply(
 /** Adapts the VM's binary MRPC FFI session to the shared TypeScript endpoint. */
 export class RuntimeRPCBridge {
   private readonly endpoint: RPCEndpoint;
-  private readonly outgoing: { id: number; payload: number[] }[] = [];
+  private readonly outgoing: { id: number; payload: Uint8Array }[] = [];
   private readonly leases = new Map<number, Lease>();
   private readonly results = new Map<number, OwnedResult>();
   private nextIdentity = 1;
@@ -80,10 +82,15 @@ export class RuntimeRPCBridge {
     options: RPCOptions,
     schedule: (delay?: number) => void,
     fatal: (reason: unknown) => void,
+    observer?: (event: import("../rpc/types").RPCCallEvent) => void,
   ): Promise<RuntimeRPCBridge> {
     const socket = await connectRPCSocket(url);
-    const endpoint = new RPCEndpoint(options, schedule, fatal);
-    const rpc = new RuntimeRPCBridge(socket, endpoint, schedule);
+    const endpoint = new RPCEndpoint(
+      { ...options, observe: observer !== undefined },
+      schedule,
+      fatal,
+    );
+    const rpc = new RuntimeRPCBridge(socket, endpoint, schedule, observer);
     attachRPCSocket(socket, endpoint, schedule, fatal, () =>
       fatal(new Error("RPC WebSocket disconnected")),
     );
@@ -96,6 +103,7 @@ export class RuntimeRPCBridge {
     private readonly socket: WebSocket,
     endpoint: RPCEndpoint,
     private readonly schedule: (delay?: number) => void,
+    private readonly observer?: (event: import("../rpc/types").RPCCallEvent) => void,
   ) {
     this.endpoint = endpoint;
   }
@@ -131,7 +139,7 @@ export class RuntimeRPCBridge {
         operation: "call_" + invocation.ownership,
         target: "",
         lease: handle(invocation.lease),
-        contract: { protocol: "minigo.rpc.contract.v2", methods: [] },
+        contract: { protocol: "minigo.rpc.contract.v3", methods: [] },
         affinityKey: "",
         labels: {},
         method: {
@@ -140,6 +148,7 @@ export class RuntimeRPCBridge {
           service: invocation.name.slice(0, index),
           contractHash: invocation.contractHash,
           resourceTypeHash: invocation.receiverHash,
+          final: invocation.ownership === "data",
         },
         payload,
         requestId: 0,
@@ -233,10 +242,16 @@ export class RuntimeRPCBridge {
       case "call_owned": {
         const lease = this.clientLease(request.lease);
         const operation = this.allocateIdentity();
+        const started = this.observer ? performance.now() : 0;
+        let metrics: CallMetrics | undefined,
+          responseBytes = 0,
+          code = "";
         const receiver = request.receiver
           ? this.endpoint.resolveClientReference(lease.binding, request.receiver)
           : undefined;
-        const arguments_ = this.endpoint.decodeClientValues(lease.binding, request.payload);
+        const decoding = this.observer ? performance.now() : 0;
+        const arguments_ = this.endpoint.decodeClientEncoded(lease.binding, request.payload);
+        const decodeDuration = this.observer ? performance.now() - decoding : 0;
         const abort = () => this.endpoint.cancel(operation);
         signal.addEventListener("abort", abort, { once: true });
         try {
@@ -248,19 +263,26 @@ export class RuntimeRPCBridge {
             arguments_,
             timeoutMs,
           );
-          if (
-            request.operation === "call_data" &&
-            result.values.some((v) => v.data.kind === "resource" || v.data.kind === "localResource")
-          ) {
+          metrics = result.metrics;
+          if (metrics) metrics.stages.decode += decodeDuration;
+          if (request.operation === "call_data" && result.encoded.resources().length !== 0) {
             await this.endpoint.discard(result.result);
             throw Object.assign(new Error("data method returned a resource"), { code: "protocol" });
           }
+          const encoding = this.observer ? performance.now() : 0;
           const response: RPCFfiResponse = {
-            payload: this.endpoint.encodeClientValues(lease.binding, result.values),
+            payload: this.endpoint.encodeClientEncoded(lease.binding, result.encoded),
           };
+          responseBytes = response.payload?.byteLength ?? 0;
+          if (metrics) metrics.stages.encode += performance.now() - encoding;
           if (request.operation === "call_owned") {
             const id = this.allocateIdentity();
-            this.results.set(id, { lease: request.lease, endpointResult: result.result });
+            this.results.set(id, {
+              lease: request.lease,
+              endpointResult: result.result,
+              method: request.method,
+              ...(metrics ? { metrics } : {}),
+            });
             response.requestId = id;
             return hostReply(encodeRPCFfiResponse(response), undefined, () =>
               this.discardResult(id),
@@ -271,16 +293,31 @@ export class RuntimeRPCBridge {
             if (decided) return;
             decided = true;
             return accepted
-              ? this.endpoint.accept(result.result)
-              : this.endpoint.discard(result.result);
+              ? this.endpoint.accept(result.result).then(() => {})
+              : this.endpoint.discard(result.result).then(() => {});
           };
           return hostReply(
             encodeRPCFfiResponse(response),
             () => decide(true),
             () => decide(false),
           );
+        } catch (reason) {
+          code = errorStatus(reason).code;
+          throw reason;
         } finally {
           signal.removeEventListener("abort", abort);
+          this.observer?.({
+            phase: "call",
+            callId: metrics?.callId ?? 0,
+            method: request.method.id,
+            side: "client",
+            durationMs: performance.now() - started,
+            code,
+            requestBytes: request.payload.byteLength,
+            responseBytes,
+            sentBytes: metrics?.sentBytes ?? 0,
+            stages: metrics?.stages ?? emptyStages(),
+          });
         }
       }
       case "accept_result":
@@ -288,10 +325,7 @@ export class RuntimeRPCBridge {
         const result = this.results.get(request.requestId);
         if (!result || result.lease !== request.lease)
           throw Object.assign(new Error("RPC result is unavailable"), { code: "not_found" });
-        this.results.delete(request.requestId);
-        if (request.operation === "accept_result")
-          await this.endpoint.accept(result.endpointResult);
-        else await this.endpoint.discard(result.endpointResult);
+        await this.finishResult(request.requestId, request.operation === "accept_result");
         return hostReply(encodeRPCFfiResponse({}));
       }
       case "release": {
@@ -328,6 +362,7 @@ export class RuntimeRPCBridge {
           events: [],
           waiters: new Set(),
           resources: new Map(),
+          ...(this.observer ? { handling: new Map() } : {}),
         });
         return hostReply(encodeRPCFfiResponse({ lease }), undefined, () => this.closeLease(lease));
       }
@@ -338,6 +373,10 @@ export class RuntimeRPCBridge {
         const consume = () => {
           if (completed) return;
           completed = true;
+          if (event.response.operation === "call") {
+            const observed = lease.handling?.get(event.response.requestId ?? 0);
+            if (observed) observed.started = performance.now();
+          }
           event.consumed?.();
         };
         return hostReply(encodeRPCFfiResponse(event.response), consume, () => {
@@ -349,21 +388,43 @@ export class RuntimeRPCBridge {
       }
       case "respond": {
         const lease = this.providerLease(request.lease);
+        const decoding = this.observer ? performance.now() : 0,
+          observed = lease.handling?.get(request.requestId);
+        lease.handling?.delete(request.requestId);
+        const stages = observed
+          ? {
+              queue: (observed.started ?? decoding) - observed.queued,
+              handler: observed.started === undefined ? 0 : decoding - observed.started,
+              encode: observed.encode,
+              decode: 0,
+            }
+          : undefined;
+        const delivered: number[] = [],
+          aliases = new Map<string, RPCResourceReference>();
         const values = request.code
           ? []
-          : decodeRPCWireValues(request.payload).map((value) =>
-              this.providerResultValue(lease, value),
-            );
-        const delivered = values.flatMap((value) =>
-          value.data.kind === "localResource" && typeof value.data.value === "number"
-            ? [value.data.value]
-            : [],
-        );
+          : new Schema(lease.contract.valueTypes)
+              .parse(request.payload)
+              .mapResources((reference) => {
+                const key = `${reference.epoch}:${reference.objectId}:${reference.typeHash}`,
+                  known = aliases.get(key);
+                if (known) return known;
+                const resource = this.allocateIdentity();
+                lease.resources.set(resource, reference);
+                delivered.push(resource);
+                const mapped = { epoch: 1, objectId: resource, typeHash: reference.typeHash };
+                aliases.set(key, mapped);
+                return mapped;
+              });
+        if (stages) stages.decode = performance.now() - decoding;
         void this.endpoint
           .providerComplete(
             request.requestId,
             values,
             request.code ? { code: request.code, message: request.message } : undefined,
+            undefined,
+            undefined,
+            stages,
           )
           .then((retained) => {
             const keep = new Set(retained);
@@ -414,13 +475,50 @@ export class RuntimeRPCBridge {
   }
 
   private async discardResult(id: number): Promise<void> {
+    await this.finishResult(id, false);
+  }
+
+  private async finishResult(id: number, accept: boolean): Promise<void> {
     const result = this.results.get(id);
     if (!result) return;
     this.results.delete(id);
-    await this.endpoint.discard(result.endpointResult);
+    const started = this.observer ? performance.now() : 0;
+    let metrics: CallMetrics | undefined,
+      code = "";
+    try {
+      metrics = accept
+        ? await this.endpoint.accept(result.endpointResult)
+        : await this.endpoint.discard(result.endpointResult);
+    } catch (reason) {
+      code = errorStatus(reason).code;
+      throw reason;
+    } finally {
+      if (this.observer) {
+        const stages = emptyStages();
+        if (metrics)
+          for (const key of Object.keys(stages) as (keyof typeof stages)[])
+            stages[key] = Math.max(0, metrics.stages[key] - (result.metrics?.stages[key] ?? 0));
+        this.observer({
+          phase: "decision",
+          callId: metrics?.callId ?? result.metrics?.callId ?? id,
+          method: result.method.id,
+          side: "client",
+          durationMs: performance.now() - started,
+          code,
+          requestBytes: 0,
+          responseBytes: 0,
+          sentBytes: Math.max(0, (metrics?.sentBytes ?? 0) - (result.metrics?.sentBytes ?? 0)),
+          stages,
+        });
+      }
+    }
   }
 
   private handleEndpointAction(action: RPCEndpointAction): void {
+    if (action.kind === "callObserved") {
+      this.observer?.(action.event);
+      return;
+    }
     if (action.kind === "providerCall") {
       const lease = [...this.leases.values()].find(
         (candidate): candidate is ProviderLease =>
@@ -442,14 +540,23 @@ export class RuntimeRPCBridge {
           receiver ? candidate.name === action.method : candidate.id === action.method,
         );
         if (!method) throw new Error(`unknown RPC provider method ${action.method}`);
-        const values = action.arguments.map((value) => this.providerArgumentValue(lease, value));
+        const encoding = this.observer ? performance.now() : 0;
+        const values = new Schema(action.valueTypes)
+          .parse(action.encoded)
+          .mapResources((reference) => this.providerReference(lease, reference.objectId))
+          .convert(new Schema(lease.contract.valueTypes));
         const response: RPCFfiResponse = {
           operation: "call",
           requestId: action.id,
           method,
-          payload: encodeRPCWireValues(values),
+          payload: values.bytes(),
         };
         if (receiver) response.receiver = receiver;
+        if (lease.handling)
+          lease.handling.set(action.id, {
+            queued: performance.now(),
+            encode: performance.now() - encoding,
+          });
         this.queueProviderEvent(lease, { response });
       } catch (reason) {
         const failure = errorStatus(reason);
@@ -459,10 +566,12 @@ export class RuntimeRPCBridge {
     }
     if (action.kind === "providerCancel") {
       for (const lease of this.leases.values())
-        if (lease.kind === "provider")
+        if (lease.kind === "provider") {
+          lease.handling?.delete(action.id);
           this.queueProviderEvent(lease, {
             response: { operation: "cancel", requestId: action.id },
           });
+        }
       return;
     }
     const lease = [...this.leases.values()].find(
@@ -476,22 +585,6 @@ export class RuntimeRPCBridge {
     this.queueResourceRelease(lease, action.resource, () =>
       this.endpoint.resourceComplete(action.id),
     );
-  }
-
-  private providerArgumentValue(lease: ProviderLease, value: RPCValue): RPCWireValue {
-    if (value.data.kind !== "localResource") return value as RPCWireValue;
-    if (typeof value.data.value !== "number") throw new Error("invalid provider resource value");
-    return {
-      type: value.type,
-      data: { kind: "wireResource", value: this.providerReference(lease, value.data.value) },
-    };
-  }
-
-  private providerResultValue(lease: ProviderLease, value: RPCWireValue): RPCValue {
-    if (value.data.kind !== "wireResource") return value as RPCValue;
-    const resource = this.allocateIdentity();
-    lease.resources.set(resource, value.data.value);
-    return { type: value.type, data: { kind: "localResource", value: resource } };
   }
 
   private providerReference(lease: ProviderLease, resource: number): RPCResourceReference {

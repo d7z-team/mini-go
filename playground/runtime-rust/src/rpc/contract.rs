@@ -3,12 +3,13 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Instant;
 
-pub const CONTRACT_PROTOCOL: &str = "minigo.rpc.contract.v2";
-pub const FFI_PROTOCOL: &str = "minigo.mrpc.ffi/v4";
+pub const CONTRACT_PROTOCOL: &str = "minigo.rpc.contract.v3";
+pub const FFI_PROTOCOL: &str = "minigo.mrpc.ffi/v6";
 pub const FFI_ROUTE: &str = "minigo.mrpc/v2";
-pub const ENDPOINT_PROTOCOL: &str = "minigo.rpc.endpoint.v12";
+pub const ENDPOINT_PROTOCOL: &str = "minigo.rpc.endpoint.v13";
 
 /// Stable wire codes. Status retains a String so unknown peer codes can be forwarded.
 pub mod codes {
@@ -38,6 +39,8 @@ pub type Result<T> = std::result::Result<T, Status>;
 pub struct Status {
     pub code: String,
     pub message: String,
+    pub metadata: BTreeMap<String, String>,
+    pub trailers: BTreeMap<String, String>,
 }
 
 impl Status {
@@ -45,7 +48,18 @@ impl Status {
         Self {
             code: code.into(),
             message: message.into(),
+            metadata: BTreeMap::new(),
+            trailers: BTreeMap::new(),
         }
+    }
+    pub fn with_metadata(
+        mut self,
+        metadata: BTreeMap<String, String>,
+        trailers: BTreeMap<String, String>,
+    ) -> Self {
+        self.metadata = metadata;
+        self.trailers = trailers;
+        self
     }
     pub(crate) fn protocol(message: impl Into<String>) -> Self {
         Self::new("protocol", message)
@@ -68,6 +82,7 @@ pub struct Method {
     pub name: String,
     pub contract_hash: String,
     pub resource_type_hash: String,
+    pub final_result: bool,
 }
 impl Method {
     pub fn validate(&self) -> Result<()> {
@@ -87,13 +102,19 @@ impl Method {
 pub struct Contract {
     pub protocol: String,
     pub methods: Vec<Method>,
+    pub value_types: Vec<String>,
 }
 impl Contract {
     pub fn new(methods: Vec<Method>) -> Self {
         Self {
             protocol: CONTRACT_PROTOCOL.into(),
             methods,
+            value_types: Vec::new(),
         }
+    }
+    pub fn with_value_types(mut self, types: Vec<String>) -> Self {
+        self.value_types = types;
+        self
     }
     pub fn normalized(&self, limits: &Limits) -> Result<Self> {
         if self.protocol != CONTRACT_PROTOCOL {
@@ -113,7 +134,21 @@ impl Contract {
         if methods.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err(Status::new("invalid_argument", "duplicate RPC method"));
         }
-        Ok(Self::new(methods))
+        let types = self.value_types.clone();
+        if types.len() > limits.max_methods
+            || types.iter().any(String::is_empty)
+            || types
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                != types.len()
+        {
+            return Err(Status::new(
+                "invalid_argument",
+                "invalid RPC schema vocabulary",
+            ));
+        }
+        Ok(Self::new(methods).with_value_types(types))
     }
     pub fn check_support(&self, required: &Contract) -> Result<()> {
         let mut missing = None;
@@ -172,12 +207,57 @@ impl BindRequest {
 
 #[derive(Clone, Default)]
 pub struct CallContext {
+    pub(crate) observation: Option<Arc<super::observation::Observation>>,
+    pub metadata: BTreeMap<String, String>,
+    pub response_metadata: Arc<std::sync::Mutex<ResponseMetadata>>,
     pub cancellation: Cancellation,
     pub deadline: Option<Instant>,
     pub peer: PeerInfo,
     pub provider: String,
     pub(crate) resources: Option<std::sync::Arc<super::binding::CallResources>>,
 }
+
+#[derive(Clone, Debug, Default)]
+pub struct ResponseMetadata {
+    pub headers: BTreeMap<String, String>,
+    pub trailers: BTreeMap<String, String>,
+}
+
+pub fn validate_metadata(metadata: &BTreeMap<String, String>) -> Result<()> {
+    if metadata.len() > 64
+        || metadata
+            .iter()
+            .map(|(key, value)| key.len() + value.len())
+            .sum::<usize>()
+            > 16 * 1024
+    {
+        return Err(Status::exhausted("RPC metadata limit exceeded"));
+    }
+    if metadata.keys().any(|key| {
+        key.is_empty()
+            || !key.bytes().all(|ch| {
+                ch.is_ascii_lowercase() || ch.is_ascii_digit() || matches!(ch, b'-' | b'_' | b'.')
+            })
+    }) {
+        return Err(Status::new("invalid_argument", "invalid RPC metadata key"));
+    }
+    Ok(())
+}
+
+#[derive(Clone, Debug)]
+pub struct CallEvent {
+    pub phase: &'static str,
+    pub call_id: u64,
+    pub method: Method,
+    pub side: &'static str,
+    pub duration: std::time::Duration,
+    pub code: String,
+    pub request_bytes: usize,
+    pub response_bytes: usize,
+    pub sent_bytes: usize,
+    pub stages: super::CallStages,
+}
+pub type CallObserver = Arc<dyn Fn(CallEvent) + Send + Sync>;
 impl CallContext {
     pub fn with_cancellation(cancellation: Cancellation) -> Self {
         Self {

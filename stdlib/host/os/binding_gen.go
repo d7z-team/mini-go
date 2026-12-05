@@ -17,59 +17,98 @@ type OsOperationFault struct {
 }
 
 func EncodeOsOperationFault(value OsOperationFault) (out minigorpc.Value, err error) {
-	fields := make([]minigorpc.Field, 0, 2)
-	encoded0 := minigorpc.Value{Type: "string", Data: value.Code}
-	fields = append(fields, minigorpc.Field{ID: 1, Value: encoded0})
-	encoded1 := minigorpc.Value{Type: "string", Data: value.Message}
-	fields = append(fields, minigorpc.Field{ID: 2, Value: encoded1})
-	out = minigorpc.Value{Type: "std.os.v1.operationFault", Data: fields}
-	return
+	schema, _ := minigorpc.NewSchema(nil, minigorpc.Limits{})
+	w := schema.Encoder(1)
+	if err = WriteOsOperationFault(w, value); err != nil {
+		return
+	}
+	encoded, err := w.Finish()
+	if err != nil {
+		return
+	}
+	values, err := encoded.Values()
+	if err != nil {
+		return
+	}
+	return values[0], nil
 }
 func DecodeOsOperationFault(value minigorpc.Value) (out OsOperationFault, err error) {
-	if value.Type != "std.os.v1.operationFault" {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid OsOperationFault value"}
+	schema, _ := minigorpc.NewSchema(nil, minigorpc.Limits{})
+	encoded, err := schema.EncodeValues([]minigorpc.Value{value})
+	if err != nil {
+		return
 	}
-	fields, ok := value.Data.([]minigorpc.Field)
-	if !ok {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid OsOperationFault fields"}
+	d := encoded.Decoder(1)
+	out, err = ReadOsOperationFault(d)
+	if err == nil {
+		err = d.Done()
 	}
-	found0 := false
-	found1 := false
-	for _, field := range fields {
-		switch field.ID {
+	return
+}
+func WriteOsOperationFault(w *minigorpc.ValueEncoder, value OsOperationFault) (err error) {
+	if !w.Begin("std.os.v1.operationFault", minigorpc.ValueStruct) {
+		return w.Err()
+	}
+	if !w.Size(2, 1) {
+		return w.Err()
+	}
+	w.Uint(1)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(value.Code)
+	w.End()
+	w.Uint(2)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(value.Message)
+	w.End()
+	w.End()
+	return w.Err()
+}
+func ReadOsOperationFault(d *minigorpc.ValueDecoder) (out OsOperationFault, err error) {
+	if d.Header("std.os.v1.operationFault") != minigorpc.ValueStruct {
+		return out, fmt.Errorf("invalid MRPC message")
+	}
+	if d.Count() != 2 {
+		return out, fmt.Errorf("invalid MRPC field count")
+	}
+	var found0 bool
+	var found1 bool
+	for i := 0; i < 2; i++ {
+		switch d.Uint() {
 		case 1:
 			if found0 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate OsOperationFault.Code"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded0, ok := field.Value.Data.(string)
-			if field.Value.Type != "string" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+			found0 = true
+			if d.Header("string") != minigorpc.ValueString {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded0 := string(rawdecoded0)
-			out.Code, found0 = decoded0, true
+			rawfield0 := d.String()
+			field0 := string(rawfield0)
+			out.Code = field0
 		case 2:
 			if found1 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate OsOperationFault.Message"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded1, ok := field.Value.Data.(string)
-			if field.Value.Type != "string" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+			found1 = true
+			if d.Header("string") != minigorpc.ValueString {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded1 := string(rawdecoded1)
-			out.Message, found1 = decoded1, true
+			rawfield1 := d.String()
+			field1 := string(rawfield1)
+			out.Message = field1
 		default:
-			return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "unknown MRPC field ID"}
+			return out, fmt.Errorf("unknown MRPC field")
 		}
 	}
-	if !found0 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing OsOperationFault.Code"}
-	}
-	if !found1 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing OsOperationFault.Message"}
-	}
-	return out, nil
+	return out, d.Err()
 }
 
 type OsFileMetadata struct {
@@ -82,143 +121,194 @@ type OsFileMetadata struct {
 }
 
 func EncodeOsFileMetadata(value OsFileMetadata) (out minigorpc.Value, err error) {
-	fields := make([]minigorpc.Field, 0, 6)
-	encoded0 := minigorpc.Value{Type: "string", Data: value.Name}
-	fields = append(fields, minigorpc.Field{ID: 1, Value: encoded0})
-	encoded1 := minigorpc.Value{Type: "int64", Data: int64(value.Size)}
-	fields = append(fields, minigorpc.Field{ID: 2, Value: encoded1})
-	encoded2 := minigorpc.Value{Type: "uint32", Data: uint64(value.Mode)}
-	fields = append(fields, minigorpc.Field{ID: 3, Value: encoded2})
-	encoded3 := minigorpc.Value{Type: "int64", Data: int64(value.ModifiedSeconds)}
-	fields = append(fields, minigorpc.Field{ID: 4, Value: encoded3})
-	encoded4 := minigorpc.Value{Type: "int64", Data: int64(value.ModifiedNanoseconds)}
-	fields = append(fields, minigorpc.Field{ID: 5, Value: encoded4})
-	encoded5 := minigorpc.Value{Type: "bool", Data: value.Directory}
-	fields = append(fields, minigorpc.Field{ID: 6, Value: encoded5})
-	out = minigorpc.Value{Type: "std.os.v1.fileMetadata", Data: fields}
-	return
+	schema, _ := minigorpc.NewSchema(nil, minigorpc.Limits{})
+	w := schema.Encoder(1)
+	if err = WriteOsFileMetadata(w, value); err != nil {
+		return
+	}
+	encoded, err := w.Finish()
+	if err != nil {
+		return
+	}
+	values, err := encoded.Values()
+	if err != nil {
+		return
+	}
+	return values[0], nil
 }
 func DecodeOsFileMetadata(value minigorpc.Value) (out OsFileMetadata, err error) {
-	if value.Type != "std.os.v1.fileMetadata" {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid OsFileMetadata value"}
+	schema, _ := minigorpc.NewSchema(nil, minigorpc.Limits{})
+	encoded, err := schema.EncodeValues([]minigorpc.Value{value})
+	if err != nil {
+		return
 	}
-	fields, ok := value.Data.([]minigorpc.Field)
-	if !ok {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid OsFileMetadata fields"}
+	d := encoded.Decoder(1)
+	out, err = ReadOsFileMetadata(d)
+	if err == nil {
+		err = d.Done()
 	}
-	found0 := false
-	found1 := false
-	found2 := false
-	found3 := false
-	found4 := false
-	found5 := false
-	for _, field := range fields {
-		switch field.ID {
+	return
+}
+func WriteOsFileMetadata(w *minigorpc.ValueEncoder, value OsFileMetadata) (err error) {
+	if !w.Begin("std.os.v1.fileMetadata", minigorpc.ValueStruct) {
+		return w.Err()
+	}
+	if !w.Size(6, 1) {
+		return w.Err()
+	}
+	w.Uint(1)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(value.Name)
+	w.End()
+	w.Uint(2)
+	if !w.Begin("int64", minigorpc.ValueInt) {
+		err = w.Err()
+		return
+	}
+	w.Int(int64(value.Size))
+	w.End()
+	w.Uint(3)
+	if !w.Begin("uint32", minigorpc.ValueUint) {
+		err = w.Err()
+		return
+	}
+	w.Uint(uint64(value.Mode))
+	w.End()
+	w.Uint(4)
+	if !w.Begin("int64", minigorpc.ValueInt) {
+		err = w.Err()
+		return
+	}
+	w.Int(int64(value.ModifiedSeconds))
+	w.End()
+	w.Uint(5)
+	if !w.Begin("int64", minigorpc.ValueInt) {
+		err = w.Err()
+		return
+	}
+	w.Int(int64(value.ModifiedNanoseconds))
+	w.End()
+	w.Uint(6)
+	if !w.Begin("bool", minigorpc.ValueBool) {
+		err = w.Err()
+		return
+	}
+	w.Bool(value.Directory)
+	w.End()
+	w.End()
+	return w.Err()
+}
+func ReadOsFileMetadata(d *minigorpc.ValueDecoder) (out OsFileMetadata, err error) {
+	if d.Header("std.os.v1.fileMetadata") != minigorpc.ValueStruct {
+		return out, fmt.Errorf("invalid MRPC message")
+	}
+	if d.Count() != 6 {
+		return out, fmt.Errorf("invalid MRPC field count")
+	}
+	var found0 bool
+	var found1 bool
+	var found2 bool
+	var found3 bool
+	var found4 bool
+	var found5 bool
+	for i := 0; i < 6; i++ {
+		switch d.Uint() {
 		case 1:
 			if found0 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate OsFileMetadata.Name"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded0, ok := field.Value.Data.(string)
-			if field.Value.Type != "string" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+			found0 = true
+			if d.Header("string") != minigorpc.ValueString {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded0 := string(rawdecoded0)
-			out.Name, found0 = decoded0, true
+			rawfield0 := d.String()
+			field0 := string(rawfield0)
+			out.Name = field0
 		case 2:
 			if found1 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate OsFileMetadata.Size"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded1, ok := field.Value.Data.(int64)
-			if field.Value.Type != "int64" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid int64 value"}
+			found1 = true
+			if d.Header("int64") != minigorpc.ValueInt {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded1 := int64(rawdecoded1)
-			if int64(decoded1) != rawdecoded1 {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			rawfield1 := d.Int()
+			field1 := int64(rawfield1)
+			if int64(field1) != rawfield1 {
+				err = fmt.Errorf("MRPC numeric overflow")
 				return
 			}
-			out.Size, found1 = decoded1, true
+			out.Size = field1
 		case 3:
 			if found2 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate OsFileMetadata.Mode"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded2, ok := field.Value.Data.(uint64)
-			if field.Value.Type != "uint32" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid uint32 value"}
+			found2 = true
+			if d.Header("uint32") != minigorpc.ValueUint {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded2 := uint32(rawdecoded2)
-			if uint64(decoded2) != rawdecoded2 {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			rawfield2 := d.Uint()
+			field2 := uint32(rawfield2)
+			if uint64(field2) != rawfield2 {
+				err = fmt.Errorf("MRPC numeric overflow")
 				return
 			}
-			out.Mode, found2 = decoded2, true
+			out.Mode = field2
 		case 4:
 			if found3 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate OsFileMetadata.ModifiedSeconds"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded3, ok := field.Value.Data.(int64)
-			if field.Value.Type != "int64" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid int64 value"}
+			found3 = true
+			if d.Header("int64") != minigorpc.ValueInt {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded3 := int64(rawdecoded3)
-			if int64(decoded3) != rawdecoded3 {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			rawfield3 := d.Int()
+			field3 := int64(rawfield3)
+			if int64(field3) != rawfield3 {
+				err = fmt.Errorf("MRPC numeric overflow")
 				return
 			}
-			out.ModifiedSeconds, found3 = decoded3, true
+			out.ModifiedSeconds = field3
 		case 5:
 			if found4 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate OsFileMetadata.ModifiedNanoseconds"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded4, ok := field.Value.Data.(int64)
-			if field.Value.Type != "int64" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid int64 value"}
+			found4 = true
+			if d.Header("int64") != minigorpc.ValueInt {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded4 := int64(rawdecoded4)
-			if int64(decoded4) != rawdecoded4 {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			rawfield4 := d.Int()
+			field4 := int64(rawfield4)
+			if int64(field4) != rawfield4 {
+				err = fmt.Errorf("MRPC numeric overflow")
 				return
 			}
-			out.ModifiedNanoseconds, found4 = decoded4, true
+			out.ModifiedNanoseconds = field4
 		case 6:
 			if found5 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate OsFileMetadata.Directory"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded5, ok := field.Value.Data.(bool)
-			if field.Value.Type != "bool" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid bool value"}
+			found5 = true
+			if d.Header("bool") != minigorpc.ValueBool {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded5 := bool(rawdecoded5)
-			out.Directory, found5 = decoded5, true
+			rawfield5 := d.Bool()
+			field5 := bool(rawfield5)
+			out.Directory = field5
 		default:
-			return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "unknown MRPC field ID"}
+			return out, fmt.Errorf("unknown MRPC field")
 		}
 	}
-	if !found0 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing OsFileMetadata.Name"}
-	}
-	if !found1 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing OsFileMetadata.Size"}
-	}
-	if !found2 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing OsFileMetadata.Mode"}
-	}
-	if !found3 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing OsFileMetadata.ModifiedSeconds"}
-	}
-	if !found4 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing OsFileMetadata.ModifiedNanoseconds"}
-	}
-	if !found5 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing OsFileMetadata.Directory"}
-	}
-	return out, nil
+	return out, d.Err()
 }
 
 type OsFileHandleHandler interface {
@@ -282,6 +372,21 @@ func ResolveOsFileHandle(ctx context.Context, value minigorpc.Value) (OsFileHand
 type mrpcOsFileHandleResource struct{ handler OsFileHandleHandler }
 
 func (r *mrpcOsFileHandleResource) Invoke(ctx context.Context, method string, arguments []minigorpc.Value) (values []minigorpc.Value, err error) {
+	schema, schemaErr := minigorpc.NewSchema(nil, minigorpc.Limits{})
+	if schemaErr != nil {
+		return nil, schemaErr
+	}
+	encoded, encodeErr := schema.EncodeValues(arguments)
+	if encodeErr != nil {
+		return nil, encodeErr
+	}
+	result, callErr := r.InvokeEncoded(ctx, method, encoded)
+	if callErr != nil {
+		return nil, callErr
+	}
+	return result.Values()
+}
+func (r *mrpcOsFileHandleResource) InvokeEncoded(ctx context.Context, method string, arguments *minigorpc.EncodedValues) (values *minigorpc.EncodedValues, err error) {
 	defer func() {
 		if recover() != nil {
 			values = nil
@@ -293,17 +398,18 @@ func (r *mrpcOsFileHandleResource) Invoke(ctx context.Context, method string, ar
 	}
 	switch method {
 	case "Read":
-		if len(arguments) != 1 {
-			return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: "invalid argument count"}
-		}
-		rawargument0, ok := arguments[0].Data.(int64)
-		if arguments[0].Type != "int64" || !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid int64 value"}
+		d := arguments.Decoder(1)
+		if d.Header("int64") != minigorpc.ValueInt {
+			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
+		rawargument0 := d.Int()
 		argument0 := int64(rawargument0)
 		if int64(argument0) != rawargument0 {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			err = fmt.Errorf("MRPC numeric overflow")
+			return
+		}
+		if err = d.Done(); err != nil {
 			return
 		}
 		var result0 []uint8
@@ -312,35 +418,38 @@ func (r *mrpcOsFileHandleResource) Invoke(ctx context.Context, method string, ar
 		if err != nil {
 			return nil, err
 		}
-		values = make([]minigorpc.Value, 0, 2)
-		encoded0 := minigorpc.Value{Type: "[]uint8"}
-		if result0 != nil {
-			encoded0.Data = append([]byte{}, result0...)
+		w := arguments.Schema().Encoder(2)
+		if result0 == nil {
+			if !w.Begin("[]uint8", minigorpc.ValueNil) {
+				err = w.Err()
+				return
+			}
+			w.End()
+		} else {
+			if !w.Begin("[]uint8", minigorpc.ValueBytes) {
+				err = w.Err()
+				return
+			}
+			w.Bytes(result0)
+			w.End()
 		}
-		values = append(values, encoded0)
-		var encoded1 minigorpc.Value
-		encoded1, err = EncodeOsOperationFault(result1)
+		err = WriteOsOperationFault(w, result1)
 		if err != nil {
 			return
 		}
-		values = append(values, encoded1)
-		return values, nil
+		return w.Finish()
 	case "Write":
-		if len(arguments) != 1 {
-			return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: "invalid argument count"}
-		}
+		d := arguments.Decoder(1)
 		var argument0 []uint8
-		if arguments[0].Type != "[]uint8" {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid []uint8 value"}
+		kindargument0 := d.Header("[]uint8")
+		if kindargument0 == minigorpc.ValueBytes {
+			argument0 = d.Bytes()
+		} else if kindargument0 != minigorpc.ValueNil {
+			err = fmt.Errorf("invalid MRPC collection")
 			return
 		}
-		if arguments[0].Data != nil {
-			raw, ok := arguments[0].Data.([]byte)
-			if !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid []uint8 value"}
-				return
-			}
-			argument0 = append([]byte{}, raw...)
+		if err = d.Done(); err != nil {
+			return
 		}
 		var result0 int64
 		var result1 OsOperationFault
@@ -348,38 +457,41 @@ func (r *mrpcOsFileHandleResource) Invoke(ctx context.Context, method string, ar
 		if err != nil {
 			return nil, err
 		}
-		values = make([]minigorpc.Value, 0, 2)
-		encoded0 := minigorpc.Value{Type: "int64", Data: int64(result0)}
-		values = append(values, encoded0)
-		var encoded1 minigorpc.Value
-		encoded1, err = EncodeOsOperationFault(result1)
+		w := arguments.Schema().Encoder(2)
+		if !w.Begin("int64", minigorpc.ValueInt) {
+			err = w.Err()
+			return
+		}
+		w.Int(int64(result0))
+		w.End()
+		err = WriteOsOperationFault(w, result1)
 		if err != nil {
 			return
 		}
-		values = append(values, encoded1)
-		return values, nil
+		return w.Finish()
 	case "ReadAt":
-		if len(arguments) != 2 {
-			return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: "invalid argument count"}
-		}
-		rawargument0, ok := arguments[0].Data.(int64)
-		if arguments[0].Type != "int64" || !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid int64 value"}
+		d := arguments.Decoder(2)
+		if d.Header("int64") != minigorpc.ValueInt {
+			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
+		rawargument0 := d.Int()
 		argument0 := int64(rawargument0)
 		if int64(argument0) != rawargument0 {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			err = fmt.Errorf("MRPC numeric overflow")
 			return
 		}
-		rawargument1, ok := arguments[1].Data.(int64)
-		if arguments[1].Type != "int64" || !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid int64 value"}
+		if d.Header("int64") != minigorpc.ValueInt {
+			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
+		rawargument1 := d.Int()
 		argument1 := int64(rawargument1)
 		if int64(argument1) != rawargument1 {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			err = fmt.Errorf("MRPC numeric overflow")
+			return
+		}
+		if err = d.Done(); err != nil {
 			return
 		}
 		var result0 []uint8
@@ -388,44 +500,47 @@ func (r *mrpcOsFileHandleResource) Invoke(ctx context.Context, method string, ar
 		if err != nil {
 			return nil, err
 		}
-		values = make([]minigorpc.Value, 0, 2)
-		encoded0 := minigorpc.Value{Type: "[]uint8"}
-		if result0 != nil {
-			encoded0.Data = append([]byte{}, result0...)
+		w := arguments.Schema().Encoder(2)
+		if result0 == nil {
+			if !w.Begin("[]uint8", minigorpc.ValueNil) {
+				err = w.Err()
+				return
+			}
+			w.End()
+		} else {
+			if !w.Begin("[]uint8", minigorpc.ValueBytes) {
+				err = w.Err()
+				return
+			}
+			w.Bytes(result0)
+			w.End()
 		}
-		values = append(values, encoded0)
-		var encoded1 minigorpc.Value
-		encoded1, err = EncodeOsOperationFault(result1)
+		err = WriteOsOperationFault(w, result1)
 		if err != nil {
 			return
 		}
-		values = append(values, encoded1)
-		return values, nil
+		return w.Finish()
 	case "WriteAt":
-		if len(arguments) != 2 {
-			return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: "invalid argument count"}
-		}
+		d := arguments.Decoder(2)
 		var argument0 []uint8
-		if arguments[0].Type != "[]uint8" {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid []uint8 value"}
+		kindargument0 := d.Header("[]uint8")
+		if kindargument0 == minigorpc.ValueBytes {
+			argument0 = d.Bytes()
+		} else if kindargument0 != minigorpc.ValueNil {
+			err = fmt.Errorf("invalid MRPC collection")
 			return
 		}
-		if arguments[0].Data != nil {
-			raw, ok := arguments[0].Data.([]byte)
-			if !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid []uint8 value"}
-				return
-			}
-			argument0 = append([]byte{}, raw...)
-		}
-		rawargument1, ok := arguments[1].Data.(int64)
-		if arguments[1].Type != "int64" || !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid int64 value"}
+		if d.Header("int64") != minigorpc.ValueInt {
+			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
+		rawargument1 := d.Int()
 		argument1 := int64(rawargument1)
 		if int64(argument1) != rawargument1 {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			err = fmt.Errorf("MRPC numeric overflow")
+			return
+		}
+		if err = d.Done(); err != nil {
 			return
 		}
 		var result0 int64
@@ -434,38 +549,41 @@ func (r *mrpcOsFileHandleResource) Invoke(ctx context.Context, method string, ar
 		if err != nil {
 			return nil, err
 		}
-		values = make([]minigorpc.Value, 0, 2)
-		encoded0 := minigorpc.Value{Type: "int64", Data: int64(result0)}
-		values = append(values, encoded0)
-		var encoded1 minigorpc.Value
-		encoded1, err = EncodeOsOperationFault(result1)
+		w := arguments.Schema().Encoder(2)
+		if !w.Begin("int64", minigorpc.ValueInt) {
+			err = w.Err()
+			return
+		}
+		w.Int(int64(result0))
+		w.End()
+		err = WriteOsOperationFault(w, result1)
 		if err != nil {
 			return
 		}
-		values = append(values, encoded1)
-		return values, nil
+		return w.Finish()
 	case "Seek":
-		if len(arguments) != 2 {
-			return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: "invalid argument count"}
-		}
-		rawargument0, ok := arguments[0].Data.(int64)
-		if arguments[0].Type != "int64" || !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid int64 value"}
+		d := arguments.Decoder(2)
+		if d.Header("int64") != minigorpc.ValueInt {
+			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
+		rawargument0 := d.Int()
 		argument0 := int64(rawargument0)
 		if int64(argument0) != rawargument0 {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			err = fmt.Errorf("MRPC numeric overflow")
 			return
 		}
-		rawargument1, ok := arguments[1].Data.(int64)
-		if arguments[1].Type != "int64" || !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid int64 value"}
+		if d.Header("int64") != minigorpc.ValueInt {
+			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
+		rawargument1 := d.Int()
 		argument1 := int64(rawargument1)
 		if int64(argument1) != rawargument1 {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			err = fmt.Errorf("MRPC numeric overflow")
+			return
+		}
+		if err = d.Done(); err != nil {
 			return
 		}
 		var result0 int64
@@ -474,19 +592,22 @@ func (r *mrpcOsFileHandleResource) Invoke(ctx context.Context, method string, ar
 		if err != nil {
 			return nil, err
 		}
-		values = make([]minigorpc.Value, 0, 2)
-		encoded0 := minigorpc.Value{Type: "int64", Data: int64(result0)}
-		values = append(values, encoded0)
-		var encoded1 minigorpc.Value
-		encoded1, err = EncodeOsOperationFault(result1)
+		w := arguments.Schema().Encoder(2)
+		if !w.Begin("int64", minigorpc.ValueInt) {
+			err = w.Err()
+			return
+		}
+		w.Int(int64(result0))
+		w.End()
+		err = WriteOsOperationFault(w, result1)
 		if err != nil {
 			return
 		}
-		values = append(values, encoded1)
-		return values, nil
+		return w.Finish()
 	case "Stat":
-		if len(arguments) != 0 {
-			return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: "invalid argument count"}
+		d := arguments.Decoder(0)
+		if err = d.Done(); err != nil {
+			return
 		}
 		var result0 OsFileMetadata
 		var result1 OsOperationFault
@@ -494,32 +615,29 @@ func (r *mrpcOsFileHandleResource) Invoke(ctx context.Context, method string, ar
 		if err != nil {
 			return nil, err
 		}
-		values = make([]minigorpc.Value, 0, 2)
-		var encoded0 minigorpc.Value
-		encoded0, err = EncodeOsFileMetadata(result0)
+		w := arguments.Schema().Encoder(2)
+		err = WriteOsFileMetadata(w, result0)
 		if err != nil {
 			return
 		}
-		values = append(values, encoded0)
-		var encoded1 minigorpc.Value
-		encoded1, err = EncodeOsOperationFault(result1)
+		err = WriteOsOperationFault(w, result1)
 		if err != nil {
 			return
 		}
-		values = append(values, encoded1)
-		return values, nil
+		return w.Finish()
 	case "ReadDir":
-		if len(arguments) != 1 {
-			return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: "invalid argument count"}
-		}
-		rawargument0, ok := arguments[0].Data.(int64)
-		if arguments[0].Type != "int64" || !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid int64 value"}
+		d := arguments.Decoder(1)
+		if d.Header("int64") != minigorpc.ValueInt {
+			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
+		rawargument0 := d.Int()
 		argument0 := int64(rawargument0)
 		if int64(argument0) != rawargument0 {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			err = fmt.Errorf("MRPC numeric overflow")
+			return
+		}
+		if err = d.Done(); err != nil {
 			return
 		}
 		var result0 []OsFileMetadata
@@ -528,28 +646,35 @@ func (r *mrpcOsFileHandleResource) Invoke(ctx context.Context, method string, ar
 		if err != nil {
 			return nil, err
 		}
-		values = make([]minigorpc.Value, 0, 2)
-		encoded0 := minigorpc.Value{Type: "[]std.os.v1.fileMetadata"}
-		if result0 != nil {
-			items := make([]minigorpc.Value, 0, len(result0))
+		w := arguments.Schema().Encoder(2)
+		if result0 == nil {
+			if !w.Begin("[]std.os.v1.fileMetadata", minigorpc.ValueNil) {
+				err = w.Err()
+				return
+			}
+			w.End()
+		} else {
+			if !w.Begin("[]std.os.v1.fileMetadata", minigorpc.ValueSlice) {
+				err = w.Err()
+				return
+			}
+			if !w.Size(len(result0), 1) {
+				err = w.Err()
+				return
+			}
 			for _, item := range result0 {
-				var encodedItem minigorpc.Value
-				encodedItem, err = EncodeOsFileMetadata(item)
+				err = WriteOsFileMetadata(w, item)
 				if err != nil {
 					return
 				}
-				items = append(items, encodedItem)
 			}
-			encoded0.Data = items
+			w.End()
 		}
-		values = append(values, encoded0)
-		var encoded1 minigorpc.Value
-		encoded1, err = EncodeOsOperationFault(result1)
+		err = WriteOsOperationFault(w, result1)
 		if err != nil {
 			return
 		}
-		values = append(values, encoded1)
-		return values, nil
+		return w.Finish()
 	default:
 		return nil, fmt.Errorf("unknown resource method %q", method)
 	}
@@ -578,39 +703,43 @@ func (c *OsFileHandleClient) Read(ctx context.Context, arg0 int64) (out0 []uint8
 		err = referenceErr
 		return
 	}
-	arguments := make([]minigorpc.Value, 0, 1)
-	encoded0 := minigorpc.Value{Type: "int64", Data: int64(arg0)}
-	arguments = append(arguments, encoded0)
-	result, callErr := c.state.RouteSet().Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.Read", Service: "std.os.v1::fileHandle", Name: "Read", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"}, Receiver: receiverValue.Resource, Arguments: arguments})
+	w := c.state.RouteSet().Schema().Encoder(1)
+	if !w.Begin("int64", minigorpc.ValueInt) {
+		err = w.Err()
+		return
+	}
+	w.Int(int64(arg0))
+	w.End()
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	result, callErr := c.state.RouteSet().Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.Read", Service: "std.os.v1::fileHandle", Name: "Read", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true}, Receiver: receiverValue.Resource, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
 	}
 	defer result.Discard(context.Background())
-	if len(result.Values) != 2 {
-		err = fmt.Errorf("MRPC method returned %d values, want 2", len(result.Values))
-		return
-	}
+	d := result.Encoded.Decoder(2)
 	var decoded0 []uint8
-	if result.Values[0].Type != "[]uint8" {
-		err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid []uint8 value"}
+	kinddecoded0 := d.Header("[]uint8")
+	if kinddecoded0 == minigorpc.ValueBytes {
+		decoded0 = d.Bytes()
+	} else if kinddecoded0 != minigorpc.ValueNil {
+		err = fmt.Errorf("invalid MRPC collection")
 		return
-	}
-	if result.Values[0].Data != nil {
-		raw, ok := result.Values[0].Data.([]byte)
-		if !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid []uint8 value"}
-			return
-		}
-		decoded0 = append([]byte{}, raw...)
 	}
 	out0 = decoded0
 	var decoded1 OsOperationFault
-	decoded1, err = DecodeOsOperationFault(result.Values[1])
+	decoded1, err = ReadOsOperationFault(d)
 	if err != nil {
 		return
 	}
 	out1 = decoded1
+	if err = d.Done(); err != nil {
+		return
+	}
 	if acceptErr := result.Accept(ctx); acceptErr != nil {
 		err = acceptErr
 	}
@@ -634,39 +763,53 @@ func (c *OsFileHandleClient) Write(ctx context.Context, arg0 []uint8) (out0 int6
 		err = referenceErr
 		return
 	}
-	arguments := make([]minigorpc.Value, 0, 1)
-	encoded0 := minigorpc.Value{Type: "[]uint8"}
-	if arg0 != nil {
-		encoded0.Data = append([]byte{}, arg0...)
+	w := c.state.RouteSet().Schema().Encoder(1)
+	if arg0 == nil {
+		if !w.Begin("[]uint8", minigorpc.ValueNil) {
+			err = w.Err()
+			return
+		}
+		w.End()
+	} else {
+		if !w.Begin("[]uint8", minigorpc.ValueBytes) {
+			err = w.Err()
+			return
+		}
+		w.Bytes(arg0)
+		w.End()
 	}
-	arguments = append(arguments, encoded0)
-	result, callErr := c.state.RouteSet().Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.Write", Service: "std.os.v1::fileHandle", Name: "Write", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"}, Receiver: receiverValue.Resource, Arguments: arguments})
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	result, callErr := c.state.RouteSet().Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.Write", Service: "std.os.v1::fileHandle", Name: "Write", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true}, Receiver: receiverValue.Resource, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
 	}
 	defer result.Discard(context.Background())
-	if len(result.Values) != 2 {
-		err = fmt.Errorf("MRPC method returned %d values, want 2", len(result.Values))
+	d := result.Encoded.Decoder(2)
+	if d.Header("int64") != minigorpc.ValueInt {
+		err = fmt.Errorf("invalid MRPC typed value")
 		return
 	}
-	rawdecoded0, ok := result.Values[0].Data.(int64)
-	if result.Values[0].Type != "int64" || !ok {
-		err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid int64 value"}
-		return
-	}
+	rawdecoded0 := d.Int()
 	decoded0 := int64(rawdecoded0)
 	if int64(decoded0) != rawdecoded0 {
-		err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+		err = fmt.Errorf("MRPC numeric overflow")
 		return
 	}
 	out0 = decoded0
 	var decoded1 OsOperationFault
-	decoded1, err = DecodeOsOperationFault(result.Values[1])
+	decoded1, err = ReadOsOperationFault(d)
 	if err != nil {
 		return
 	}
 	out1 = decoded1
+	if err = d.Done(); err != nil {
+		return
+	}
 	if acceptErr := result.Accept(ctx); acceptErr != nil {
 		err = acceptErr
 	}
@@ -690,41 +833,49 @@ func (c *OsFileHandleClient) ReadAt(ctx context.Context, arg0 int64, arg1 int64)
 		err = referenceErr
 		return
 	}
-	arguments := make([]minigorpc.Value, 0, 2)
-	encoded0 := minigorpc.Value{Type: "int64", Data: int64(arg0)}
-	arguments = append(arguments, encoded0)
-	encoded1 := minigorpc.Value{Type: "int64", Data: int64(arg1)}
-	arguments = append(arguments, encoded1)
-	result, callErr := c.state.RouteSet().Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.ReadAt", Service: "std.os.v1::fileHandle", Name: "ReadAt", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"}, Receiver: receiverValue.Resource, Arguments: arguments})
+	w := c.state.RouteSet().Schema().Encoder(2)
+	if !w.Begin("int64", minigorpc.ValueInt) {
+		err = w.Err()
+		return
+	}
+	w.Int(int64(arg0))
+	w.End()
+	if !w.Begin("int64", minigorpc.ValueInt) {
+		err = w.Err()
+		return
+	}
+	w.Int(int64(arg1))
+	w.End()
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	result, callErr := c.state.RouteSet().Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.ReadAt", Service: "std.os.v1::fileHandle", Name: "ReadAt", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true}, Receiver: receiverValue.Resource, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
 	}
 	defer result.Discard(context.Background())
-	if len(result.Values) != 2 {
-		err = fmt.Errorf("MRPC method returned %d values, want 2", len(result.Values))
-		return
-	}
+	d := result.Encoded.Decoder(2)
 	var decoded0 []uint8
-	if result.Values[0].Type != "[]uint8" {
-		err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid []uint8 value"}
+	kinddecoded0 := d.Header("[]uint8")
+	if kinddecoded0 == minigorpc.ValueBytes {
+		decoded0 = d.Bytes()
+	} else if kinddecoded0 != minigorpc.ValueNil {
+		err = fmt.Errorf("invalid MRPC collection")
 		return
-	}
-	if result.Values[0].Data != nil {
-		raw, ok := result.Values[0].Data.([]byte)
-		if !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid []uint8 value"}
-			return
-		}
-		decoded0 = append([]byte{}, raw...)
 	}
 	out0 = decoded0
 	var decoded1 OsOperationFault
-	decoded1, err = DecodeOsOperationFault(result.Values[1])
+	decoded1, err = ReadOsOperationFault(d)
 	if err != nil {
 		return
 	}
 	out1 = decoded1
+	if err = d.Done(); err != nil {
+		return
+	}
 	if acceptErr := result.Accept(ctx); acceptErr != nil {
 		err = acceptErr
 	}
@@ -748,41 +899,59 @@ func (c *OsFileHandleClient) WriteAt(ctx context.Context, arg0 []uint8, arg1 int
 		err = referenceErr
 		return
 	}
-	arguments := make([]minigorpc.Value, 0, 2)
-	encoded0 := minigorpc.Value{Type: "[]uint8"}
-	if arg0 != nil {
-		encoded0.Data = append([]byte{}, arg0...)
+	w := c.state.RouteSet().Schema().Encoder(2)
+	if arg0 == nil {
+		if !w.Begin("[]uint8", minigorpc.ValueNil) {
+			err = w.Err()
+			return
+		}
+		w.End()
+	} else {
+		if !w.Begin("[]uint8", minigorpc.ValueBytes) {
+			err = w.Err()
+			return
+		}
+		w.Bytes(arg0)
+		w.End()
 	}
-	arguments = append(arguments, encoded0)
-	encoded1 := minigorpc.Value{Type: "int64", Data: int64(arg1)}
-	arguments = append(arguments, encoded1)
-	result, callErr := c.state.RouteSet().Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.WriteAt", Service: "std.os.v1::fileHandle", Name: "WriteAt", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"}, Receiver: receiverValue.Resource, Arguments: arguments})
+	if !w.Begin("int64", minigorpc.ValueInt) {
+		err = w.Err()
+		return
+	}
+	w.Int(int64(arg1))
+	w.End()
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	result, callErr := c.state.RouteSet().Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.WriteAt", Service: "std.os.v1::fileHandle", Name: "WriteAt", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true}, Receiver: receiverValue.Resource, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
 	}
 	defer result.Discard(context.Background())
-	if len(result.Values) != 2 {
-		err = fmt.Errorf("MRPC method returned %d values, want 2", len(result.Values))
+	d := result.Encoded.Decoder(2)
+	if d.Header("int64") != minigorpc.ValueInt {
+		err = fmt.Errorf("invalid MRPC typed value")
 		return
 	}
-	rawdecoded0, ok := result.Values[0].Data.(int64)
-	if result.Values[0].Type != "int64" || !ok {
-		err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid int64 value"}
-		return
-	}
+	rawdecoded0 := d.Int()
 	decoded0 := int64(rawdecoded0)
 	if int64(decoded0) != rawdecoded0 {
-		err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+		err = fmt.Errorf("MRPC numeric overflow")
 		return
 	}
 	out0 = decoded0
 	var decoded1 OsOperationFault
-	decoded1, err = DecodeOsOperationFault(result.Values[1])
+	decoded1, err = ReadOsOperationFault(d)
 	if err != nil {
 		return
 	}
 	out1 = decoded1
+	if err = d.Done(); err != nil {
+		return
+	}
 	if acceptErr := result.Accept(ctx); acceptErr != nil {
 		err = acceptErr
 	}
@@ -806,38 +975,51 @@ func (c *OsFileHandleClient) Seek(ctx context.Context, arg0 int64, arg1 int64) (
 		err = referenceErr
 		return
 	}
-	arguments := make([]minigorpc.Value, 0, 2)
-	encoded0 := minigorpc.Value{Type: "int64", Data: int64(arg0)}
-	arguments = append(arguments, encoded0)
-	encoded1 := minigorpc.Value{Type: "int64", Data: int64(arg1)}
-	arguments = append(arguments, encoded1)
-	result, callErr := c.state.RouteSet().Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.Seek", Service: "std.os.v1::fileHandle", Name: "Seek", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"}, Receiver: receiverValue.Resource, Arguments: arguments})
+	w := c.state.RouteSet().Schema().Encoder(2)
+	if !w.Begin("int64", minigorpc.ValueInt) {
+		err = w.Err()
+		return
+	}
+	w.Int(int64(arg0))
+	w.End()
+	if !w.Begin("int64", minigorpc.ValueInt) {
+		err = w.Err()
+		return
+	}
+	w.Int(int64(arg1))
+	w.End()
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	result, callErr := c.state.RouteSet().Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.Seek", Service: "std.os.v1::fileHandle", Name: "Seek", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true}, Receiver: receiverValue.Resource, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
 	}
 	defer result.Discard(context.Background())
-	if len(result.Values) != 2 {
-		err = fmt.Errorf("MRPC method returned %d values, want 2", len(result.Values))
+	d := result.Encoded.Decoder(2)
+	if d.Header("int64") != minigorpc.ValueInt {
+		err = fmt.Errorf("invalid MRPC typed value")
 		return
 	}
-	rawdecoded0, ok := result.Values[0].Data.(int64)
-	if result.Values[0].Type != "int64" || !ok {
-		err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid int64 value"}
-		return
-	}
+	rawdecoded0 := d.Int()
 	decoded0 := int64(rawdecoded0)
 	if int64(decoded0) != rawdecoded0 {
-		err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+		err = fmt.Errorf("MRPC numeric overflow")
 		return
 	}
 	out0 = decoded0
 	var decoded1 OsOperationFault
-	decoded1, err = DecodeOsOperationFault(result.Values[1])
+	decoded1, err = ReadOsOperationFault(d)
 	if err != nil {
 		return
 	}
 	out1 = decoded1
+	if err = d.Done(); err != nil {
+		return
+	}
 	if acceptErr := result.Accept(ctx); acceptErr != nil {
 		err = acceptErr
 	}
@@ -861,29 +1043,34 @@ func (c *OsFileHandleClient) Stat(ctx context.Context) (out0 OsFileMetadata, out
 		err = referenceErr
 		return
 	}
-	arguments := make([]minigorpc.Value, 0, 0)
-	result, callErr := c.state.RouteSet().Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.Stat", Service: "std.os.v1::fileHandle", Name: "Stat", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"}, Receiver: receiverValue.Resource, Arguments: arguments})
+	w := c.state.RouteSet().Schema().Encoder(0)
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	result, callErr := c.state.RouteSet().Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.Stat", Service: "std.os.v1::fileHandle", Name: "Stat", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true}, Receiver: receiverValue.Resource, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
 	}
 	defer result.Discard(context.Background())
-	if len(result.Values) != 2 {
-		err = fmt.Errorf("MRPC method returned %d values, want 2", len(result.Values))
-		return
-	}
+	d := result.Encoded.Decoder(2)
 	var decoded0 OsFileMetadata
-	decoded0, err = DecodeOsFileMetadata(result.Values[0])
+	decoded0, err = ReadOsFileMetadata(d)
 	if err != nil {
 		return
 	}
 	out0 = decoded0
 	var decoded1 OsOperationFault
-	decoded1, err = DecodeOsOperationFault(result.Values[1])
+	decoded1, err = ReadOsOperationFault(d)
 	if err != nil {
 		return
 	}
 	out1 = decoded1
+	if err = d.Done(); err != nil {
+		return
+	}
 	if acceptErr := result.Accept(ctx); acceptErr != nil {
 		err = acceptErr
 	}
@@ -907,47 +1094,52 @@ func (c *OsFileHandleClient) ReadDir(ctx context.Context, arg0 int64) (out0 []Os
 		err = referenceErr
 		return
 	}
-	arguments := make([]minigorpc.Value, 0, 1)
-	encoded0 := minigorpc.Value{Type: "int64", Data: int64(arg0)}
-	arguments = append(arguments, encoded0)
-	result, callErr := c.state.RouteSet().Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.ReadDir", Service: "std.os.v1::fileHandle", Name: "ReadDir", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"}, Receiver: receiverValue.Resource, Arguments: arguments})
+	w := c.state.RouteSet().Schema().Encoder(1)
+	if !w.Begin("int64", minigorpc.ValueInt) {
+		err = w.Err()
+		return
+	}
+	w.Int(int64(arg0))
+	w.End()
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	result, callErr := c.state.RouteSet().Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.ReadDir", Service: "std.os.v1::fileHandle", Name: "ReadDir", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true}, Receiver: receiverValue.Resource, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
 	}
 	defer result.Discard(context.Background())
-	if len(result.Values) != 2 {
-		err = fmt.Errorf("MRPC method returned %d values, want 2", len(result.Values))
-		return
-	}
+	d := result.Encoded.Decoder(2)
 	var decoded0 []OsFileMetadata
-	if result.Values[0].Type != "[]std.os.v1.fileMetadata" {
-		err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid slice value"}
-		return
-	}
-	if result.Values[0].Data != nil {
-		items, ok := result.Values[0].Data.([]minigorpc.Value)
-		if !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid slice value"}
-			return
-		}
-		decoded0 = make([]OsFileMetadata, 0, len(items))
-		for _, item := range items {
-			var decodedItem OsFileMetadata
-			decodedItem, err = DecodeOsFileMetadata(item)
+	kinddecoded0 := d.Header("[]std.os.v1.fileMetadata")
+	if kinddecoded0 == minigorpc.ValueSlice {
+		count := d.Count()
+		decoded0 = make([]OsFileMetadata, 0, count)
+		for i := 0; i < count; i++ {
+			var item OsFileMetadata
+			item, err = ReadOsFileMetadata(d)
 			if err != nil {
 				return
 			}
-			decoded0 = append(decoded0, decodedItem)
+			decoded0 = append(decoded0, item)
 		}
+	} else if kinddecoded0 != minigorpc.ValueNil {
+		err = fmt.Errorf("invalid MRPC collection")
+		return
 	}
 	out0 = decoded0
 	var decoded1 OsOperationFault
-	decoded1, err = DecodeOsOperationFault(result.Values[1])
+	decoded1, err = ReadOsOperationFault(d)
 	if err != nil {
 		return
 	}
 	out1 = decoded1
+	if err = d.Done(); err != nil {
+		return
+	}
 	if acceptErr := result.Accept(ctx); acceptErr != nil {
 		err = acceptErr
 	}
@@ -973,8 +1165,8 @@ type OsFilesystemHandler interface {
 	UserCacheDir(context.Context) (string, OsOperationFault, error)
 }
 
-func invokeOsFilesystemOpen(handler OsFilesystemHandler) minigorpc.MethodHandler {
-	return func(ctx context.Context, arguments []minigorpc.Value) (values []minigorpc.Value, err error) {
+func invokeOsFilesystemOpen(handler OsFilesystemHandler) minigorpc.EncodedMethodHandler {
+	return func(ctx context.Context, arguments *minigorpc.EncodedValues) (values *minigorpc.EncodedValues, err error) {
 		defer func() {
 			if recover() != nil {
 				values = nil
@@ -984,33 +1176,34 @@ func invokeOsFilesystemOpen(handler OsFilesystemHandler) minigorpc.MethodHandler
 		if handler == nil {
 			return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: "service handler is unavailable"}
 		}
-		if len(arguments) != 3 {
-			return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: "invalid argument count"}
-		}
-		rawargument0, ok := arguments[0].Data.(string)
-		if arguments[0].Type != "string" || !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+		d := arguments.Decoder(3)
+		if d.Header("string") != minigorpc.ValueString {
+			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
+		rawargument0 := d.String()
 		argument0 := string(rawargument0)
-		rawargument1, ok := arguments[1].Data.(int64)
-		if arguments[1].Type != "int64" || !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid int64 value"}
+		if d.Header("int64") != minigorpc.ValueInt {
+			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
+		rawargument1 := d.Int()
 		argument1 := int64(rawargument1)
 		if int64(argument1) != rawargument1 {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			err = fmt.Errorf("MRPC numeric overflow")
 			return
 		}
-		rawargument2, ok := arguments[2].Data.(uint64)
-		if arguments[2].Type != "uint32" || !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid uint32 value"}
+		if d.Header("uint32") != minigorpc.ValueUint {
+			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
+		rawargument2 := d.Uint()
 		argument2 := uint32(rawargument2)
 		if uint64(argument2) != rawargument2 {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			err = fmt.Errorf("MRPC numeric overflow")
+			return
+		}
+		if err = d.Done(); err != nil {
 			return
 		}
 		var result0 OsFileHandleHandler
@@ -1019,24 +1212,34 @@ func invokeOsFilesystemOpen(handler OsFilesystemHandler) minigorpc.MethodHandler
 		if err != nil {
 			return nil, err
 		}
-		values = make([]minigorpc.Value, 0, 2)
+		w := arguments.Schema().Encoder(2)
 		var encoded0 minigorpc.Value
 		encoded0, err = ExportOsFileHandle(ctx, result0)
 		if err != nil {
 			return nil, err
 		}
-		values = append(values, encoded0)
-		var encoded1 minigorpc.Value
-		encoded1, err = EncodeOsOperationFault(result1)
+		if encoded0.Resource == nil {
+			if !w.Begin("6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", minigorpc.ValueNil) {
+				err = w.Err()
+				return
+			}
+		} else {
+			if !w.Begin("6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", minigorpc.ValueResource) {
+				err = w.Err()
+				return
+			}
+			w.Resource(*encoded0.Resource)
+		}
+		w.End()
+		err = WriteOsOperationFault(w, result1)
 		if err != nil {
 			return
 		}
-		values = append(values, encoded1)
-		return values, nil
+		return w.Finish()
 	}
 }
-func invokeOsFilesystemStat(handler OsFilesystemHandler) minigorpc.MethodHandler {
-	return func(ctx context.Context, arguments []minigorpc.Value) (values []minigorpc.Value, err error) {
+func invokeOsFilesystemStat(handler OsFilesystemHandler) minigorpc.EncodedMethodHandler {
+	return func(ctx context.Context, arguments *minigorpc.EncodedValues) (values *minigorpc.EncodedValues, err error) {
 		defer func() {
 			if recover() != nil {
 				values = nil
@@ -1046,45 +1249,42 @@ func invokeOsFilesystemStat(handler OsFilesystemHandler) minigorpc.MethodHandler
 		if handler == nil {
 			return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: "service handler is unavailable"}
 		}
-		if len(arguments) != 2 {
-			return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: "invalid argument count"}
-		}
-		rawargument0, ok := arguments[0].Data.(string)
-		if arguments[0].Type != "string" || !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+		d := arguments.Decoder(2)
+		if d.Header("string") != minigorpc.ValueString {
+			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
+		rawargument0 := d.String()
 		argument0 := string(rawargument0)
-		rawargument1, ok := arguments[1].Data.(bool)
-		if arguments[1].Type != "bool" || !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid bool value"}
+		if d.Header("bool") != minigorpc.ValueBool {
+			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
+		rawargument1 := d.Bool()
 		argument1 := bool(rawargument1)
+		if err = d.Done(); err != nil {
+			return
+		}
 		var result0 OsFileMetadata
 		var result1 OsOperationFault
 		result0, result1, err = handler.Stat(ctx, argument0, argument1)
 		if err != nil {
 			return nil, err
 		}
-		values = make([]minigorpc.Value, 0, 2)
-		var encoded0 minigorpc.Value
-		encoded0, err = EncodeOsFileMetadata(result0)
+		w := arguments.Schema().Encoder(2)
+		err = WriteOsFileMetadata(w, result0)
 		if err != nil {
 			return
 		}
-		values = append(values, encoded0)
-		var encoded1 minigorpc.Value
-		encoded1, err = EncodeOsOperationFault(result1)
+		err = WriteOsOperationFault(w, result1)
 		if err != nil {
 			return
 		}
-		values = append(values, encoded1)
-		return values, nil
+		return w.Finish()
 	}
 }
-func invokeOsFilesystemReadDir(handler OsFilesystemHandler) minigorpc.MethodHandler {
-	return func(ctx context.Context, arguments []minigorpc.Value) (values []minigorpc.Value, err error) {
+func invokeOsFilesystemReadDir(handler OsFilesystemHandler) minigorpc.EncodedMethodHandler {
+	return func(ctx context.Context, arguments *minigorpc.EncodedValues) (values *minigorpc.EncodedValues, err error) {
 		defer func() {
 			if recover() != nil {
 				values = nil
@@ -1094,47 +1294,55 @@ func invokeOsFilesystemReadDir(handler OsFilesystemHandler) minigorpc.MethodHand
 		if handler == nil {
 			return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: "service handler is unavailable"}
 		}
-		if len(arguments) != 1 {
-			return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: "invalid argument count"}
-		}
-		rawargument0, ok := arguments[0].Data.(string)
-		if arguments[0].Type != "string" || !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+		d := arguments.Decoder(1)
+		if d.Header("string") != minigorpc.ValueString {
+			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
+		rawargument0 := d.String()
 		argument0 := string(rawargument0)
+		if err = d.Done(); err != nil {
+			return
+		}
 		var result0 []OsFileMetadata
 		var result1 OsOperationFault
 		result0, result1, err = handler.ReadDir(ctx, argument0)
 		if err != nil {
 			return nil, err
 		}
-		values = make([]minigorpc.Value, 0, 2)
-		encoded0 := minigorpc.Value{Type: "[]std.os.v1.fileMetadata"}
-		if result0 != nil {
-			items := make([]minigorpc.Value, 0, len(result0))
+		w := arguments.Schema().Encoder(2)
+		if result0 == nil {
+			if !w.Begin("[]std.os.v1.fileMetadata", minigorpc.ValueNil) {
+				err = w.Err()
+				return
+			}
+			w.End()
+		} else {
+			if !w.Begin("[]std.os.v1.fileMetadata", minigorpc.ValueSlice) {
+				err = w.Err()
+				return
+			}
+			if !w.Size(len(result0), 1) {
+				err = w.Err()
+				return
+			}
 			for _, item := range result0 {
-				var encodedItem minigorpc.Value
-				encodedItem, err = EncodeOsFileMetadata(item)
+				err = WriteOsFileMetadata(w, item)
 				if err != nil {
 					return
 				}
-				items = append(items, encodedItem)
 			}
-			encoded0.Data = items
+			w.End()
 		}
-		values = append(values, encoded0)
-		var encoded1 minigorpc.Value
-		encoded1, err = EncodeOsOperationFault(result1)
+		err = WriteOsOperationFault(w, result1)
 		if err != nil {
 			return
 		}
-		values = append(values, encoded1)
-		return values, nil
+		return w.Finish()
 	}
 }
-func invokeOsFilesystemMkdir(handler OsFilesystemHandler) minigorpc.MethodHandler {
-	return func(ctx context.Context, arguments []minigorpc.Value) (values []minigorpc.Value, err error) {
+func invokeOsFilesystemMkdir(handler OsFilesystemHandler) minigorpc.EncodedMethodHandler {
+	return func(ctx context.Context, arguments *minigorpc.EncodedValues) (values *minigorpc.EncodedValues, err error) {
 		defer func() {
 			if recover() != nil {
 				values = nil
@@ -1144,23 +1352,24 @@ func invokeOsFilesystemMkdir(handler OsFilesystemHandler) minigorpc.MethodHandle
 		if handler == nil {
 			return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: "service handler is unavailable"}
 		}
-		if len(arguments) != 2 {
-			return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: "invalid argument count"}
-		}
-		rawargument0, ok := arguments[0].Data.(string)
-		if arguments[0].Type != "string" || !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+		d := arguments.Decoder(2)
+		if d.Header("string") != minigorpc.ValueString {
+			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
+		rawargument0 := d.String()
 		argument0 := string(rawargument0)
-		rawargument1, ok := arguments[1].Data.(uint64)
-		if arguments[1].Type != "uint32" || !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid uint32 value"}
+		if d.Header("uint32") != minigorpc.ValueUint {
+			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
+		rawargument1 := d.Uint()
 		argument1 := uint32(rawargument1)
 		if uint64(argument1) != rawargument1 {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			err = fmt.Errorf("MRPC numeric overflow")
+			return
+		}
+		if err = d.Done(); err != nil {
 			return
 		}
 		var result0 OsOperationFault
@@ -1168,18 +1377,16 @@ func invokeOsFilesystemMkdir(handler OsFilesystemHandler) minigorpc.MethodHandle
 		if err != nil {
 			return nil, err
 		}
-		values = make([]minigorpc.Value, 0, 1)
-		var encoded0 minigorpc.Value
-		encoded0, err = EncodeOsOperationFault(result0)
+		w := arguments.Schema().Encoder(1)
+		err = WriteOsOperationFault(w, result0)
 		if err != nil {
 			return
 		}
-		values = append(values, encoded0)
-		return values, nil
+		return w.Finish()
 	}
 }
-func invokeOsFilesystemRemove(handler OsFilesystemHandler) minigorpc.MethodHandler {
-	return func(ctx context.Context, arguments []minigorpc.Value) (values []minigorpc.Value, err error) {
+func invokeOsFilesystemRemove(handler OsFilesystemHandler) minigorpc.EncodedMethodHandler {
+	return func(ctx context.Context, arguments *minigorpc.EncodedValues) (values *minigorpc.EncodedValues, err error) {
 		defer func() {
 			if recover() != nil {
 				values = nil
@@ -1189,32 +1396,31 @@ func invokeOsFilesystemRemove(handler OsFilesystemHandler) minigorpc.MethodHandl
 		if handler == nil {
 			return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: "service handler is unavailable"}
 		}
-		if len(arguments) != 1 {
-			return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: "invalid argument count"}
-		}
-		rawargument0, ok := arguments[0].Data.(string)
-		if arguments[0].Type != "string" || !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+		d := arguments.Decoder(1)
+		if d.Header("string") != minigorpc.ValueString {
+			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
+		rawargument0 := d.String()
 		argument0 := string(rawargument0)
+		if err = d.Done(); err != nil {
+			return
+		}
 		var result0 OsOperationFault
 		result0, err = handler.Remove(ctx, argument0)
 		if err != nil {
 			return nil, err
 		}
-		values = make([]minigorpc.Value, 0, 1)
-		var encoded0 minigorpc.Value
-		encoded0, err = EncodeOsOperationFault(result0)
+		w := arguments.Schema().Encoder(1)
+		err = WriteOsOperationFault(w, result0)
 		if err != nil {
 			return
 		}
-		values = append(values, encoded0)
-		return values, nil
+		return w.Finish()
 	}
 }
-func invokeOsFilesystemRename(handler OsFilesystemHandler) minigorpc.MethodHandler {
-	return func(ctx context.Context, arguments []minigorpc.Value) (values []minigorpc.Value, err error) {
+func invokeOsFilesystemRename(handler OsFilesystemHandler) minigorpc.EncodedMethodHandler {
+	return func(ctx context.Context, arguments *minigorpc.EncodedValues) (values *minigorpc.EncodedValues, err error) {
 		defer func() {
 			if recover() != nil {
 				values = nil
@@ -1224,38 +1430,37 @@ func invokeOsFilesystemRename(handler OsFilesystemHandler) minigorpc.MethodHandl
 		if handler == nil {
 			return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: "service handler is unavailable"}
 		}
-		if len(arguments) != 2 {
-			return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: "invalid argument count"}
-		}
-		rawargument0, ok := arguments[0].Data.(string)
-		if arguments[0].Type != "string" || !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+		d := arguments.Decoder(2)
+		if d.Header("string") != minigorpc.ValueString {
+			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
+		rawargument0 := d.String()
 		argument0 := string(rawargument0)
-		rawargument1, ok := arguments[1].Data.(string)
-		if arguments[1].Type != "string" || !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+		if d.Header("string") != minigorpc.ValueString {
+			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
+		rawargument1 := d.String()
 		argument1 := string(rawargument1)
+		if err = d.Done(); err != nil {
+			return
+		}
 		var result0 OsOperationFault
 		result0, err = handler.Rename(ctx, argument0, argument1)
 		if err != nil {
 			return nil, err
 		}
-		values = make([]minigorpc.Value, 0, 1)
-		var encoded0 minigorpc.Value
-		encoded0, err = EncodeOsOperationFault(result0)
+		w := arguments.Schema().Encoder(1)
+		err = WriteOsOperationFault(w, result0)
 		if err != nil {
 			return
 		}
-		values = append(values, encoded0)
-		return values, nil
+		return w.Finish()
 	}
 }
-func invokeOsFilesystemReadlink(handler OsFilesystemHandler) minigorpc.MethodHandler {
-	return func(ctx context.Context, arguments []minigorpc.Value) (values []minigorpc.Value, err error) {
+func invokeOsFilesystemReadlink(handler OsFilesystemHandler) minigorpc.EncodedMethodHandler {
+	return func(ctx context.Context, arguments *minigorpc.EncodedValues) (values *minigorpc.EncodedValues, err error) {
 		defer func() {
 			if recover() != nil {
 				values = nil
@@ -1265,35 +1470,38 @@ func invokeOsFilesystemReadlink(handler OsFilesystemHandler) minigorpc.MethodHan
 		if handler == nil {
 			return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: "service handler is unavailable"}
 		}
-		if len(arguments) != 1 {
-			return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: "invalid argument count"}
-		}
-		rawargument0, ok := arguments[0].Data.(string)
-		if arguments[0].Type != "string" || !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+		d := arguments.Decoder(1)
+		if d.Header("string") != minigorpc.ValueString {
+			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
+		rawargument0 := d.String()
 		argument0 := string(rawargument0)
+		if err = d.Done(); err != nil {
+			return
+		}
 		var result0 string
 		var result1 OsOperationFault
 		result0, result1, err = handler.Readlink(ctx, argument0)
 		if err != nil {
 			return nil, err
 		}
-		values = make([]minigorpc.Value, 0, 2)
-		encoded0 := minigorpc.Value{Type: "string", Data: result0}
-		values = append(values, encoded0)
-		var encoded1 minigorpc.Value
-		encoded1, err = EncodeOsOperationFault(result1)
+		w := arguments.Schema().Encoder(2)
+		if !w.Begin("string", minigorpc.ValueString) {
+			err = w.Err()
+			return
+		}
+		w.String(result0)
+		w.End()
+		err = WriteOsOperationFault(w, result1)
 		if err != nil {
 			return
 		}
-		values = append(values, encoded1)
-		return values, nil
+		return w.Finish()
 	}
 }
-func invokeOsFilesystemChtimes(handler OsFilesystemHandler) minigorpc.MethodHandler {
-	return func(ctx context.Context, arguments []minigorpc.Value) (values []minigorpc.Value, err error) {
+func invokeOsFilesystemChtimes(handler OsFilesystemHandler) minigorpc.EncodedMethodHandler {
+	return func(ctx context.Context, arguments *minigorpc.EncodedValues) (values *minigorpc.EncodedValues, err error) {
 		defer func() {
 			if recover() != nil {
 				values = nil
@@ -1303,53 +1511,54 @@ func invokeOsFilesystemChtimes(handler OsFilesystemHandler) minigorpc.MethodHand
 		if handler == nil {
 			return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: "service handler is unavailable"}
 		}
-		if len(arguments) != 5 {
-			return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: "invalid argument count"}
-		}
-		rawargument0, ok := arguments[0].Data.(string)
-		if arguments[0].Type != "string" || !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+		d := arguments.Decoder(5)
+		if d.Header("string") != minigorpc.ValueString {
+			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
+		rawargument0 := d.String()
 		argument0 := string(rawargument0)
-		rawargument1, ok := arguments[1].Data.(int64)
-		if arguments[1].Type != "int64" || !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid int64 value"}
+		if d.Header("int64") != minigorpc.ValueInt {
+			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
+		rawargument1 := d.Int()
 		argument1 := int64(rawargument1)
 		if int64(argument1) != rawargument1 {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			err = fmt.Errorf("MRPC numeric overflow")
 			return
 		}
-		rawargument2, ok := arguments[2].Data.(int64)
-		if arguments[2].Type != "int64" || !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid int64 value"}
+		if d.Header("int64") != minigorpc.ValueInt {
+			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
+		rawargument2 := d.Int()
 		argument2 := int64(rawargument2)
 		if int64(argument2) != rawargument2 {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			err = fmt.Errorf("MRPC numeric overflow")
 			return
 		}
-		rawargument3, ok := arguments[3].Data.(int64)
-		if arguments[3].Type != "int64" || !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid int64 value"}
+		if d.Header("int64") != minigorpc.ValueInt {
+			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
+		rawargument3 := d.Int()
 		argument3 := int64(rawargument3)
 		if int64(argument3) != rawargument3 {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			err = fmt.Errorf("MRPC numeric overflow")
 			return
 		}
-		rawargument4, ok := arguments[4].Data.(int64)
-		if arguments[4].Type != "int64" || !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid int64 value"}
+		if d.Header("int64") != minigorpc.ValueInt {
+			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
+		rawargument4 := d.Int()
 		argument4 := int64(rawargument4)
 		if int64(argument4) != rawargument4 {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			err = fmt.Errorf("MRPC numeric overflow")
+			return
+		}
+		if err = d.Done(); err != nil {
 			return
 		}
 		var result0 OsOperationFault
@@ -1357,18 +1566,16 @@ func invokeOsFilesystemChtimes(handler OsFilesystemHandler) minigorpc.MethodHand
 		if err != nil {
 			return nil, err
 		}
-		values = make([]minigorpc.Value, 0, 1)
-		var encoded0 minigorpc.Value
-		encoded0, err = EncodeOsOperationFault(result0)
+		w := arguments.Schema().Encoder(1)
+		err = WriteOsOperationFault(w, result0)
 		if err != nil {
 			return
 		}
-		values = append(values, encoded0)
-		return values, nil
+		return w.Finish()
 	}
 }
-func invokeOsFilesystemGetwd(handler OsFilesystemHandler) minigorpc.MethodHandler {
-	return func(ctx context.Context, arguments []minigorpc.Value) (values []minigorpc.Value, err error) {
+func invokeOsFilesystemGetwd(handler OsFilesystemHandler) minigorpc.EncodedMethodHandler {
+	return func(ctx context.Context, arguments *minigorpc.EncodedValues) (values *minigorpc.EncodedValues, err error) {
 		defer func() {
 			if recover() != nil {
 				values = nil
@@ -1378,8 +1585,9 @@ func invokeOsFilesystemGetwd(handler OsFilesystemHandler) minigorpc.MethodHandle
 		if handler == nil {
 			return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: "service handler is unavailable"}
 		}
-		if len(arguments) != 0 {
-			return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: "invalid argument count"}
+		d := arguments.Decoder(0)
+		if err = d.Done(); err != nil {
+			return
 		}
 		var result0 string
 		var result1 OsOperationFault
@@ -1387,20 +1595,22 @@ func invokeOsFilesystemGetwd(handler OsFilesystemHandler) minigorpc.MethodHandle
 		if err != nil {
 			return nil, err
 		}
-		values = make([]minigorpc.Value, 0, 2)
-		encoded0 := minigorpc.Value{Type: "string", Data: result0}
-		values = append(values, encoded0)
-		var encoded1 minigorpc.Value
-		encoded1, err = EncodeOsOperationFault(result1)
+		w := arguments.Schema().Encoder(2)
+		if !w.Begin("string", minigorpc.ValueString) {
+			err = w.Err()
+			return
+		}
+		w.String(result0)
+		w.End()
+		err = WriteOsOperationFault(w, result1)
 		if err != nil {
 			return
 		}
-		values = append(values, encoded1)
-		return values, nil
+		return w.Finish()
 	}
 }
-func invokeOsFilesystemUserCacheDir(handler OsFilesystemHandler) minigorpc.MethodHandler {
-	return func(ctx context.Context, arguments []minigorpc.Value) (values []minigorpc.Value, err error) {
+func invokeOsFilesystemUserCacheDir(handler OsFilesystemHandler) minigorpc.EncodedMethodHandler {
+	return func(ctx context.Context, arguments *minigorpc.EncodedValues) (values *minigorpc.EncodedValues, err error) {
 		defer func() {
 			if recover() != nil {
 				values = nil
@@ -1410,8 +1620,9 @@ func invokeOsFilesystemUserCacheDir(handler OsFilesystemHandler) minigorpc.Metho
 		if handler == nil {
 			return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: "service handler is unavailable"}
 		}
-		if len(arguments) != 0 {
-			return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: "invalid argument count"}
+		d := arguments.Decoder(0)
+		if err = d.Done(); err != nil {
+			return
 		}
 		var result0 string
 		var result1 OsOperationFault
@@ -1419,37 +1630,39 @@ func invokeOsFilesystemUserCacheDir(handler OsFilesystemHandler) minigorpc.Metho
 		if err != nil {
 			return nil, err
 		}
-		values = make([]minigorpc.Value, 0, 2)
-		encoded0 := minigorpc.Value{Type: "string", Data: result0}
-		values = append(values, encoded0)
-		var encoded1 minigorpc.Value
-		encoded1, err = EncodeOsOperationFault(result1)
+		w := arguments.Schema().Encoder(2)
+		if !w.Begin("string", minigorpc.ValueString) {
+			err = w.Err()
+			return
+		}
+		w.String(result0)
+		w.End()
+		err = WriteOsOperationFault(w, result1)
 		if err != nil {
 			return
 		}
-		values = append(values, encoded1)
-		return values, nil
+		return w.Finish()
 	}
 }
 func NewOsFilesystemProvider(handler OsFilesystemHandler) (minigorpc.Provider, error) {
 	provider, err := minigorpc.NewProvider(
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Open", Service: "std.os.v1::filesystem", Name: "Open", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Invoke: invokeOsFilesystemOpen(handler)},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Stat", Service: "std.os.v1::filesystem", Name: "Stat", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Invoke: invokeOsFilesystemStat(handler)},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::filesystem.ReadDir", Service: "std.os.v1::filesystem", Name: "ReadDir", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Invoke: invokeOsFilesystemReadDir(handler)},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Mkdir", Service: "std.os.v1::filesystem", Name: "Mkdir", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Invoke: invokeOsFilesystemMkdir(handler)},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Remove", Service: "std.os.v1::filesystem", Name: "Remove", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Invoke: invokeOsFilesystemRemove(handler)},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Rename", Service: "std.os.v1::filesystem", Name: "Rename", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Invoke: invokeOsFilesystemRename(handler)},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Readlink", Service: "std.os.v1::filesystem", Name: "Readlink", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Invoke: invokeOsFilesystemReadlink(handler)},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Chtimes", Service: "std.os.v1::filesystem", Name: "Chtimes", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Invoke: invokeOsFilesystemChtimes(handler)},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Getwd", Service: "std.os.v1::filesystem", Name: "Getwd", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Invoke: invokeOsFilesystemGetwd(handler)},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::filesystem.UserCacheDir", Service: "std.os.v1::filesystem", Name: "UserCacheDir", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Invoke: invokeOsFilesystemUserCacheDir(handler)},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.Read", Service: "std.os.v1::fileHandle", Name: "Read", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"}},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.Write", Service: "std.os.v1::fileHandle", Name: "Write", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"}},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.ReadAt", Service: "std.os.v1::fileHandle", Name: "ReadAt", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"}},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.WriteAt", Service: "std.os.v1::fileHandle", Name: "WriteAt", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"}},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.Seek", Service: "std.os.v1::fileHandle", Name: "Seek", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"}},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.Stat", Service: "std.os.v1::fileHandle", Name: "Stat", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"}},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.ReadDir", Service: "std.os.v1::fileHandle", Name: "ReadDir", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"}},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Open", Service: "std.os.v1::filesystem", Name: "Open", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: false}, InvokeEncoded: invokeOsFilesystemOpen(handler)},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Stat", Service: "std.os.v1::filesystem", Name: "Stat", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeOsFilesystemStat(handler)},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::filesystem.ReadDir", Service: "std.os.v1::filesystem", Name: "ReadDir", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeOsFilesystemReadDir(handler)},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Mkdir", Service: "std.os.v1::filesystem", Name: "Mkdir", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeOsFilesystemMkdir(handler)},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Remove", Service: "std.os.v1::filesystem", Name: "Remove", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeOsFilesystemRemove(handler)},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Rename", Service: "std.os.v1::filesystem", Name: "Rename", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeOsFilesystemRename(handler)},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Readlink", Service: "std.os.v1::filesystem", Name: "Readlink", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeOsFilesystemReadlink(handler)},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Chtimes", Service: "std.os.v1::filesystem", Name: "Chtimes", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeOsFilesystemChtimes(handler)},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Getwd", Service: "std.os.v1::filesystem", Name: "Getwd", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeOsFilesystemGetwd(handler)},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::filesystem.UserCacheDir", Service: "std.os.v1::filesystem", Name: "UserCacheDir", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeOsFilesystemUserCacheDir(handler)},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.Read", Service: "std.os.v1::fileHandle", Name: "Read", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true}},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.Write", Service: "std.os.v1::fileHandle", Name: "Write", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true}},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.ReadAt", Service: "std.os.v1::fileHandle", Name: "ReadAt", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true}},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.WriteAt", Service: "std.os.v1::fileHandle", Name: "WriteAt", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true}},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.Seek", Service: "std.os.v1::fileHandle", Name: "Seek", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true}},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.Stat", Service: "std.os.v1::fileHandle", Name: "Stat", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true}},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.ReadDir", Service: "std.os.v1::fileHandle", Name: "ReadDir", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true}},
 	)
 	return provider, err
 }
@@ -1468,23 +1681,34 @@ func BindOsFilesystemClient(ctx context.Context, binder minigorpc.Binder, option
 }
 func OsFilesystemContract() minigorpc.Contract {
 	return minigorpc.Contract{Protocol: minigorpc.ContractProtocol, Methods: []minigorpc.Method{
-		minigorpc.Method{ID: "std.os.v1::filesystem.Open", Service: "std.os.v1::filesystem", Name: "Open", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "std.os.v1::filesystem.Stat", Service: "std.os.v1::filesystem", Name: "Stat", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "std.os.v1::filesystem.ReadDir", Service: "std.os.v1::filesystem", Name: "ReadDir", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "std.os.v1::filesystem.Mkdir", Service: "std.os.v1::filesystem", Name: "Mkdir", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "std.os.v1::filesystem.Remove", Service: "std.os.v1::filesystem", Name: "Remove", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "std.os.v1::filesystem.Rename", Service: "std.os.v1::filesystem", Name: "Rename", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "std.os.v1::filesystem.Readlink", Service: "std.os.v1::filesystem", Name: "Readlink", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "std.os.v1::filesystem.Chtimes", Service: "std.os.v1::filesystem", Name: "Chtimes", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "std.os.v1::filesystem.Getwd", Service: "std.os.v1::filesystem", Name: "Getwd", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "std.os.v1::filesystem.UserCacheDir", Service: "std.os.v1::filesystem", Name: "UserCacheDir", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "std.os.v1::fileHandle.Read", Service: "std.os.v1::fileHandle", Name: "Read", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"},
-		minigorpc.Method{ID: "std.os.v1::fileHandle.Write", Service: "std.os.v1::fileHandle", Name: "Write", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"},
-		minigorpc.Method{ID: "std.os.v1::fileHandle.ReadAt", Service: "std.os.v1::fileHandle", Name: "ReadAt", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"},
-		minigorpc.Method{ID: "std.os.v1::fileHandle.WriteAt", Service: "std.os.v1::fileHandle", Name: "WriteAt", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"},
-		minigorpc.Method{ID: "std.os.v1::fileHandle.Seek", Service: "std.os.v1::fileHandle", Name: "Seek", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"},
-		minigorpc.Method{ID: "std.os.v1::fileHandle.Stat", Service: "std.os.v1::fileHandle", Name: "Stat", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"},
-		minigorpc.Method{ID: "std.os.v1::fileHandle.ReadDir", Service: "std.os.v1::fileHandle", Name: "ReadDir", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"},
+		minigorpc.Method{ID: "std.os.v1::filesystem.Open", Service: "std.os.v1::filesystem", Name: "Open", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: false},
+		minigorpc.Method{ID: "std.os.v1::filesystem.Stat", Service: "std.os.v1::filesystem", Name: "Stat", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "std.os.v1::filesystem.ReadDir", Service: "std.os.v1::filesystem", Name: "ReadDir", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "std.os.v1::filesystem.Mkdir", Service: "std.os.v1::filesystem", Name: "Mkdir", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "std.os.v1::filesystem.Remove", Service: "std.os.v1::filesystem", Name: "Remove", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "std.os.v1::filesystem.Rename", Service: "std.os.v1::filesystem", Name: "Rename", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "std.os.v1::filesystem.Readlink", Service: "std.os.v1::filesystem", Name: "Readlink", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "std.os.v1::filesystem.Chtimes", Service: "std.os.v1::filesystem", Name: "Chtimes", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "std.os.v1::filesystem.Getwd", Service: "std.os.v1::filesystem", Name: "Getwd", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "std.os.v1::filesystem.UserCacheDir", Service: "std.os.v1::filesystem", Name: "UserCacheDir", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "std.os.v1::fileHandle.Read", Service: "std.os.v1::fileHandle", Name: "Read", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true},
+		minigorpc.Method{ID: "std.os.v1::fileHandle.Write", Service: "std.os.v1::fileHandle", Name: "Write", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true},
+		minigorpc.Method{ID: "std.os.v1::fileHandle.ReadAt", Service: "std.os.v1::fileHandle", Name: "ReadAt", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true},
+		minigorpc.Method{ID: "std.os.v1::fileHandle.WriteAt", Service: "std.os.v1::fileHandle", Name: "WriteAt", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true},
+		minigorpc.Method{ID: "std.os.v1::fileHandle.Seek", Service: "std.os.v1::fileHandle", Name: "Seek", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true},
+		minigorpc.Method{ID: "std.os.v1::fileHandle.Stat", Service: "std.os.v1::fileHandle", Name: "Stat", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true},
+		minigorpc.Method{ID: "std.os.v1::fileHandle.ReadDir", Service: "std.os.v1::fileHandle", Name: "ReadDir", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true},
+	}, ValueTypes: []string{
+		"6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703",
+		"[]std.os.v1.fileMetadata",
+		"[]uint8",
+		"bool",
+		"int64",
+		"std.os.v1.fileMetadata",
+		"std.os.v1.operationFault",
+		"string",
+		"uint32",
+		"uint8",
 	}}
 }
 func (c *OsFilesystemClient) Open(ctx context.Context, arg0 string, arg1 int64, arg2 uint32) (out0 *OsFileHandleClient, out1 OsOperationFault, err error) {
@@ -1496,33 +1720,59 @@ func (c *OsFilesystemClient) Open(ctx context.Context, arg0 string, arg1 int64, 
 			out1 = zero1
 		}
 	}()
-	arguments := make([]minigorpc.Value, 0, 3)
-	encoded0 := minigorpc.Value{Type: "string", Data: arg0}
-	arguments = append(arguments, encoded0)
-	encoded1 := minigorpc.Value{Type: "int64", Data: int64(arg1)}
-	arguments = append(arguments, encoded1)
-	encoded2 := minigorpc.Value{Type: "uint32", Data: uint64(arg2)}
-	arguments = append(arguments, encoded2)
-	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Open", Service: "std.os.v1::filesystem", Name: "Open", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Receiver: nil, Arguments: arguments})
+	w := c.routes.Schema().Encoder(3)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(arg0)
+	w.End()
+	if !w.Begin("int64", minigorpc.ValueInt) {
+		err = w.Err()
+		return
+	}
+	w.Int(int64(arg1))
+	w.End()
+	if !w.Begin("uint32", minigorpc.ValueUint) {
+		err = w.Err()
+		return
+	}
+	w.Uint(uint64(arg2))
+	w.End()
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Open", Service: "std.os.v1::filesystem", Name: "Open", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: false}, Receiver: nil, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
 	}
 	defer result.Discard(context.Background())
-	if len(result.Values) != 2 {
-		err = fmt.Errorf("MRPC method returned %d values, want 2", len(result.Values))
+	d := result.Encoded.Decoder(2)
+	reference0 := minigorpc.Value{Type: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"}
+	kindreference0 := d.Header("6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703")
+	if kindreference0 == minigorpc.ValueResource {
+		ref := d.Resource()
+		reference0.Resource = &ref
+	} else if kindreference0 != minigorpc.ValueNil {
+		err = fmt.Errorf("invalid MRPC resource")
 		return
 	}
-	out0, err = NewOsFileHandleClient(ctx, c.routes, result.Values[0])
+	out0, err = NewOsFileHandleClient(ctx, c.routes, reference0)
 	if err != nil {
 		return
 	}
 	var decoded1 OsOperationFault
-	decoded1, err = DecodeOsOperationFault(result.Values[1])
+	decoded1, err = ReadOsOperationFault(d)
 	if err != nil {
 		return
 	}
 	out1 = decoded1
+	if err = d.Done(); err != nil {
+		return
+	}
 	if acceptErr := result.Accept(ctx); acceptErr != nil {
 		err = acceptErr
 	}
@@ -1537,33 +1787,46 @@ func (c *OsFilesystemClient) Stat(ctx context.Context, arg0 string, arg1 bool) (
 			out1 = zero1
 		}
 	}()
-	arguments := make([]minigorpc.Value, 0, 2)
-	encoded0 := minigorpc.Value{Type: "string", Data: arg0}
-	arguments = append(arguments, encoded0)
-	encoded1 := minigorpc.Value{Type: "bool", Data: arg1}
-	arguments = append(arguments, encoded1)
-	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Stat", Service: "std.os.v1::filesystem", Name: "Stat", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Receiver: nil, Arguments: arguments})
+	w := c.routes.Schema().Encoder(2)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(arg0)
+	w.End()
+	if !w.Begin("bool", minigorpc.ValueBool) {
+		err = w.Err()
+		return
+	}
+	w.Bool(arg1)
+	w.End()
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Stat", Service: "std.os.v1::filesystem", Name: "Stat", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, Receiver: nil, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
 	}
 	defer result.Discard(context.Background())
-	if len(result.Values) != 2 {
-		err = fmt.Errorf("MRPC method returned %d values, want 2", len(result.Values))
-		return
-	}
+	d := result.Encoded.Decoder(2)
 	var decoded0 OsFileMetadata
-	decoded0, err = DecodeOsFileMetadata(result.Values[0])
+	decoded0, err = ReadOsFileMetadata(d)
 	if err != nil {
 		return
 	}
 	out0 = decoded0
 	var decoded1 OsOperationFault
-	decoded1, err = DecodeOsOperationFault(result.Values[1])
+	decoded1, err = ReadOsOperationFault(d)
 	if err != nil {
 		return
 	}
 	out1 = decoded1
+	if err = d.Done(); err != nil {
+		return
+	}
 	if acceptErr := result.Accept(ctx); acceptErr != nil {
 		err = acceptErr
 	}
@@ -1578,47 +1841,52 @@ func (c *OsFilesystemClient) ReadDir(ctx context.Context, arg0 string) (out0 []O
 			out1 = zero1
 		}
 	}()
-	arguments := make([]minigorpc.Value, 0, 1)
-	encoded0 := minigorpc.Value{Type: "string", Data: arg0}
-	arguments = append(arguments, encoded0)
-	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::filesystem.ReadDir", Service: "std.os.v1::filesystem", Name: "ReadDir", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Receiver: nil, Arguments: arguments})
+	w := c.routes.Schema().Encoder(1)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(arg0)
+	w.End()
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::filesystem.ReadDir", Service: "std.os.v1::filesystem", Name: "ReadDir", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, Receiver: nil, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
 	}
 	defer result.Discard(context.Background())
-	if len(result.Values) != 2 {
-		err = fmt.Errorf("MRPC method returned %d values, want 2", len(result.Values))
-		return
-	}
+	d := result.Encoded.Decoder(2)
 	var decoded0 []OsFileMetadata
-	if result.Values[0].Type != "[]std.os.v1.fileMetadata" {
-		err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid slice value"}
-		return
-	}
-	if result.Values[0].Data != nil {
-		items, ok := result.Values[0].Data.([]minigorpc.Value)
-		if !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid slice value"}
-			return
-		}
-		decoded0 = make([]OsFileMetadata, 0, len(items))
-		for _, item := range items {
-			var decodedItem OsFileMetadata
-			decodedItem, err = DecodeOsFileMetadata(item)
+	kinddecoded0 := d.Header("[]std.os.v1.fileMetadata")
+	if kinddecoded0 == minigorpc.ValueSlice {
+		count := d.Count()
+		decoded0 = make([]OsFileMetadata, 0, count)
+		for i := 0; i < count; i++ {
+			var item OsFileMetadata
+			item, err = ReadOsFileMetadata(d)
 			if err != nil {
 				return
 			}
-			decoded0 = append(decoded0, decodedItem)
+			decoded0 = append(decoded0, item)
 		}
+	} else if kinddecoded0 != minigorpc.ValueNil {
+		err = fmt.Errorf("invalid MRPC collection")
+		return
 	}
 	out0 = decoded0
 	var decoded1 OsOperationFault
-	decoded1, err = DecodeOsOperationFault(result.Values[1])
+	decoded1, err = ReadOsOperationFault(d)
 	if err != nil {
 		return
 	}
 	out1 = decoded1
+	if err = d.Done(); err != nil {
+		return
+	}
 	if acceptErr := result.Accept(ctx); acceptErr != nil {
 		err = acceptErr
 	}
@@ -1631,27 +1899,40 @@ func (c *OsFilesystemClient) Mkdir(ctx context.Context, arg0 string, arg1 uint32
 			out0 = zero0
 		}
 	}()
-	arguments := make([]minigorpc.Value, 0, 2)
-	encoded0 := minigorpc.Value{Type: "string", Data: arg0}
-	arguments = append(arguments, encoded0)
-	encoded1 := minigorpc.Value{Type: "uint32", Data: uint64(arg1)}
-	arguments = append(arguments, encoded1)
-	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Mkdir", Service: "std.os.v1::filesystem", Name: "Mkdir", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Receiver: nil, Arguments: arguments})
+	w := c.routes.Schema().Encoder(2)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(arg0)
+	w.End()
+	if !w.Begin("uint32", minigorpc.ValueUint) {
+		err = w.Err()
+		return
+	}
+	w.Uint(uint64(arg1))
+	w.End()
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Mkdir", Service: "std.os.v1::filesystem", Name: "Mkdir", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, Receiver: nil, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
 	}
 	defer result.Discard(context.Background())
-	if len(result.Values) != 1 {
-		err = fmt.Errorf("MRPC method returned %d values, want 1", len(result.Values))
-		return
-	}
+	d := result.Encoded.Decoder(1)
 	var decoded0 OsOperationFault
-	decoded0, err = DecodeOsOperationFault(result.Values[0])
+	decoded0, err = ReadOsOperationFault(d)
 	if err != nil {
 		return
 	}
 	out0 = decoded0
+	if err = d.Done(); err != nil {
+		return
+	}
 	if acceptErr := result.Accept(ctx); acceptErr != nil {
 		err = acceptErr
 	}
@@ -1664,25 +1945,34 @@ func (c *OsFilesystemClient) Remove(ctx context.Context, arg0 string) (out0 OsOp
 			out0 = zero0
 		}
 	}()
-	arguments := make([]minigorpc.Value, 0, 1)
-	encoded0 := minigorpc.Value{Type: "string", Data: arg0}
-	arguments = append(arguments, encoded0)
-	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Remove", Service: "std.os.v1::filesystem", Name: "Remove", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Receiver: nil, Arguments: arguments})
+	w := c.routes.Schema().Encoder(1)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(arg0)
+	w.End()
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Remove", Service: "std.os.v1::filesystem", Name: "Remove", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, Receiver: nil, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
 	}
 	defer result.Discard(context.Background())
-	if len(result.Values) != 1 {
-		err = fmt.Errorf("MRPC method returned %d values, want 1", len(result.Values))
-		return
-	}
+	d := result.Encoded.Decoder(1)
 	var decoded0 OsOperationFault
-	decoded0, err = DecodeOsOperationFault(result.Values[0])
+	decoded0, err = ReadOsOperationFault(d)
 	if err != nil {
 		return
 	}
 	out0 = decoded0
+	if err = d.Done(); err != nil {
+		return
+	}
 	if acceptErr := result.Accept(ctx); acceptErr != nil {
 		err = acceptErr
 	}
@@ -1695,27 +1985,40 @@ func (c *OsFilesystemClient) Rename(ctx context.Context, arg0 string, arg1 strin
 			out0 = zero0
 		}
 	}()
-	arguments := make([]minigorpc.Value, 0, 2)
-	encoded0 := minigorpc.Value{Type: "string", Data: arg0}
-	arguments = append(arguments, encoded0)
-	encoded1 := minigorpc.Value{Type: "string", Data: arg1}
-	arguments = append(arguments, encoded1)
-	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Rename", Service: "std.os.v1::filesystem", Name: "Rename", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Receiver: nil, Arguments: arguments})
+	w := c.routes.Schema().Encoder(2)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(arg0)
+	w.End()
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(arg1)
+	w.End()
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Rename", Service: "std.os.v1::filesystem", Name: "Rename", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, Receiver: nil, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
 	}
 	defer result.Discard(context.Background())
-	if len(result.Values) != 1 {
-		err = fmt.Errorf("MRPC method returned %d values, want 1", len(result.Values))
-		return
-	}
+	d := result.Encoded.Decoder(1)
 	var decoded0 OsOperationFault
-	decoded0, err = DecodeOsOperationFault(result.Values[0])
+	decoded0, err = ReadOsOperationFault(d)
 	if err != nil {
 		return
 	}
 	out0 = decoded0
+	if err = d.Done(); err != nil {
+		return
+	}
 	if acceptErr := result.Accept(ctx); acceptErr != nil {
 		err = acceptErr
 	}
@@ -1730,32 +2033,41 @@ func (c *OsFilesystemClient) Readlink(ctx context.Context, arg0 string) (out0 st
 			out1 = zero1
 		}
 	}()
-	arguments := make([]minigorpc.Value, 0, 1)
-	encoded0 := minigorpc.Value{Type: "string", Data: arg0}
-	arguments = append(arguments, encoded0)
-	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Readlink", Service: "std.os.v1::filesystem", Name: "Readlink", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Receiver: nil, Arguments: arguments})
+	w := c.routes.Schema().Encoder(1)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(arg0)
+	w.End()
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Readlink", Service: "std.os.v1::filesystem", Name: "Readlink", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, Receiver: nil, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
 	}
 	defer result.Discard(context.Background())
-	if len(result.Values) != 2 {
-		err = fmt.Errorf("MRPC method returned %d values, want 2", len(result.Values))
+	d := result.Encoded.Decoder(2)
+	if d.Header("string") != minigorpc.ValueString {
+		err = fmt.Errorf("invalid MRPC typed value")
 		return
 	}
-	rawdecoded0, ok := result.Values[0].Data.(string)
-	if result.Values[0].Type != "string" || !ok {
-		err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
-		return
-	}
+	rawdecoded0 := d.String()
 	decoded0 := string(rawdecoded0)
 	out0 = decoded0
 	var decoded1 OsOperationFault
-	decoded1, err = DecodeOsOperationFault(result.Values[1])
+	decoded1, err = ReadOsOperationFault(d)
 	if err != nil {
 		return
 	}
 	out1 = decoded1
+	if err = d.Done(); err != nil {
+		return
+	}
 	if acceptErr := result.Accept(ctx); acceptErr != nil {
 		err = acceptErr
 	}
@@ -1768,33 +2080,58 @@ func (c *OsFilesystemClient) Chtimes(ctx context.Context, arg0 string, arg1 int6
 			out0 = zero0
 		}
 	}()
-	arguments := make([]minigorpc.Value, 0, 5)
-	encoded0 := minigorpc.Value{Type: "string", Data: arg0}
-	arguments = append(arguments, encoded0)
-	encoded1 := minigorpc.Value{Type: "int64", Data: int64(arg1)}
-	arguments = append(arguments, encoded1)
-	encoded2 := minigorpc.Value{Type: "int64", Data: int64(arg2)}
-	arguments = append(arguments, encoded2)
-	encoded3 := minigorpc.Value{Type: "int64", Data: int64(arg3)}
-	arguments = append(arguments, encoded3)
-	encoded4 := minigorpc.Value{Type: "int64", Data: int64(arg4)}
-	arguments = append(arguments, encoded4)
-	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Chtimes", Service: "std.os.v1::filesystem", Name: "Chtimes", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Receiver: nil, Arguments: arguments})
+	w := c.routes.Schema().Encoder(5)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(arg0)
+	w.End()
+	if !w.Begin("int64", minigorpc.ValueInt) {
+		err = w.Err()
+		return
+	}
+	w.Int(int64(arg1))
+	w.End()
+	if !w.Begin("int64", minigorpc.ValueInt) {
+		err = w.Err()
+		return
+	}
+	w.Int(int64(arg2))
+	w.End()
+	if !w.Begin("int64", minigorpc.ValueInt) {
+		err = w.Err()
+		return
+	}
+	w.Int(int64(arg3))
+	w.End()
+	if !w.Begin("int64", minigorpc.ValueInt) {
+		err = w.Err()
+		return
+	}
+	w.Int(int64(arg4))
+	w.End()
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Chtimes", Service: "std.os.v1::filesystem", Name: "Chtimes", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, Receiver: nil, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
 	}
 	defer result.Discard(context.Background())
-	if len(result.Values) != 1 {
-		err = fmt.Errorf("MRPC method returned %d values, want 1", len(result.Values))
-		return
-	}
+	d := result.Encoded.Decoder(1)
 	var decoded0 OsOperationFault
-	decoded0, err = DecodeOsOperationFault(result.Values[0])
+	decoded0, err = ReadOsOperationFault(d)
 	if err != nil {
 		return
 	}
 	out0 = decoded0
+	if err = d.Done(); err != nil {
+		return
+	}
 	if acceptErr := result.Accept(ctx); acceptErr != nil {
 		err = acceptErr
 	}
@@ -1809,30 +2146,35 @@ func (c *OsFilesystemClient) Getwd(ctx context.Context) (out0 string, out1 OsOpe
 			out1 = zero1
 		}
 	}()
-	arguments := make([]minigorpc.Value, 0, 0)
-	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Getwd", Service: "std.os.v1::filesystem", Name: "Getwd", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Receiver: nil, Arguments: arguments})
+	w := c.routes.Schema().Encoder(0)
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Getwd", Service: "std.os.v1::filesystem", Name: "Getwd", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, Receiver: nil, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
 	}
 	defer result.Discard(context.Background())
-	if len(result.Values) != 2 {
-		err = fmt.Errorf("MRPC method returned %d values, want 2", len(result.Values))
+	d := result.Encoded.Decoder(2)
+	if d.Header("string") != minigorpc.ValueString {
+		err = fmt.Errorf("invalid MRPC typed value")
 		return
 	}
-	rawdecoded0, ok := result.Values[0].Data.(string)
-	if result.Values[0].Type != "string" || !ok {
-		err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
-		return
-	}
+	rawdecoded0 := d.String()
 	decoded0 := string(rawdecoded0)
 	out0 = decoded0
 	var decoded1 OsOperationFault
-	decoded1, err = DecodeOsOperationFault(result.Values[1])
+	decoded1, err = ReadOsOperationFault(d)
 	if err != nil {
 		return
 	}
 	out1 = decoded1
+	if err = d.Done(); err != nil {
+		return
+	}
 	if acceptErr := result.Accept(ctx); acceptErr != nil {
 		err = acceptErr
 	}
@@ -1847,30 +2189,35 @@ func (c *OsFilesystemClient) UserCacheDir(ctx context.Context) (out0 string, out
 			out1 = zero1
 		}
 	}()
-	arguments := make([]minigorpc.Value, 0, 0)
-	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::filesystem.UserCacheDir", Service: "std.os.v1::filesystem", Name: "UserCacheDir", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Receiver: nil, Arguments: arguments})
+	w := c.routes.Schema().Encoder(0)
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::filesystem.UserCacheDir", Service: "std.os.v1::filesystem", Name: "UserCacheDir", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, Receiver: nil, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
 	}
 	defer result.Discard(context.Background())
-	if len(result.Values) != 2 {
-		err = fmt.Errorf("MRPC method returned %d values, want 2", len(result.Values))
+	d := result.Encoded.Decoder(2)
+	if d.Header("string") != minigorpc.ValueString {
+		err = fmt.Errorf("invalid MRPC typed value")
 		return
 	}
-	rawdecoded0, ok := result.Values[0].Data.(string)
-	if result.Values[0].Type != "string" || !ok {
-		err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
-		return
-	}
+	rawdecoded0 := d.String()
 	decoded0 := string(rawdecoded0)
 	out0 = decoded0
 	var decoded1 OsOperationFault
-	decoded1, err = DecodeOsOperationFault(result.Values[1])
+	decoded1, err = ReadOsOperationFault(d)
 	if err != nil {
 		return
 	}
 	out1 = decoded1
+	if err = d.Done(); err != nil {
+		return
+	}
 	if acceptErr := result.Accept(ctx); acceptErr != nil {
 		err = acceptErr
 	}
@@ -1887,8 +2234,8 @@ type OsEnvironmentHandler interface {
 	Lookup(context.Context, string) (string, bool, error)
 }
 
-func invokeOsEnvironmentLookup(handler OsEnvironmentHandler) minigorpc.MethodHandler {
-	return func(ctx context.Context, arguments []minigorpc.Value) (values []minigorpc.Value, err error) {
+func invokeOsEnvironmentLookup(handler OsEnvironmentHandler) minigorpc.EncodedMethodHandler {
+	return func(ctx context.Context, arguments *minigorpc.EncodedValues) (values *minigorpc.EncodedValues, err error) {
 		defer func() {
 			if recover() != nil {
 				values = nil
@@ -1898,32 +2245,41 @@ func invokeOsEnvironmentLookup(handler OsEnvironmentHandler) minigorpc.MethodHan
 		if handler == nil {
 			return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: "service handler is unavailable"}
 		}
-		if len(arguments) != 1 {
-			return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: "invalid argument count"}
-		}
-		rawargument0, ok := arguments[0].Data.(string)
-		if arguments[0].Type != "string" || !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+		d := arguments.Decoder(1)
+		if d.Header("string") != minigorpc.ValueString {
+			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
+		rawargument0 := d.String()
 		argument0 := string(rawargument0)
+		if err = d.Done(); err != nil {
+			return
+		}
 		var result0 string
 		var result1 bool
 		result0, result1, err = handler.Lookup(ctx, argument0)
 		if err != nil {
 			return nil, err
 		}
-		values = make([]minigorpc.Value, 0, 2)
-		encoded0 := minigorpc.Value{Type: "string", Data: result0}
-		values = append(values, encoded0)
-		encoded1 := minigorpc.Value{Type: "bool", Data: result1}
-		values = append(values, encoded1)
-		return values, nil
+		w := arguments.Schema().Encoder(2)
+		if !w.Begin("string", minigorpc.ValueString) {
+			err = w.Err()
+			return
+		}
+		w.String(result0)
+		w.End()
+		if !w.Begin("bool", minigorpc.ValueBool) {
+			err = w.Err()
+			return
+		}
+		w.Bool(result1)
+		w.End()
+		return w.Finish()
 	}
 }
 func NewOsEnvironmentProvider(handler OsEnvironmentHandler) (minigorpc.Provider, error) {
 	provider, err := minigorpc.NewProvider(
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::environment.Lookup", Service: "std.os.v1::environment", Name: "Lookup", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Invoke: invokeOsEnvironmentLookup(handler)},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::environment.Lookup", Service: "std.os.v1::environment", Name: "Lookup", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeOsEnvironmentLookup(handler)},
 	)
 	return provider, err
 }
@@ -1942,7 +2298,18 @@ func BindOsEnvironmentClient(ctx context.Context, binder minigorpc.Binder, optio
 }
 func OsEnvironmentContract() minigorpc.Contract {
 	return minigorpc.Contract{Protocol: minigorpc.ContractProtocol, Methods: []minigorpc.Method{
-		minigorpc.Method{ID: "std.os.v1::environment.Lookup", Service: "std.os.v1::environment", Name: "Lookup", ContractHash: MRPCContractID, ResourceTypeHash: ""},
+		minigorpc.Method{ID: "std.os.v1::environment.Lookup", Service: "std.os.v1::environment", Name: "Lookup", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+	}, ValueTypes: []string{
+		"6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703",
+		"[]std.os.v1.fileMetadata",
+		"[]uint8",
+		"bool",
+		"int64",
+		"std.os.v1.fileMetadata",
+		"std.os.v1.operationFault",
+		"string",
+		"uint32",
+		"uint8",
 	}}
 }
 func (c *OsEnvironmentClient) Lookup(ctx context.Context, arg0 string) (out0 string, out1 bool, err error) {
@@ -1954,33 +2321,42 @@ func (c *OsEnvironmentClient) Lookup(ctx context.Context, arg0 string) (out0 str
 			out1 = zero1
 		}
 	}()
-	arguments := make([]minigorpc.Value, 0, 1)
-	encoded0 := minigorpc.Value{Type: "string", Data: arg0}
-	arguments = append(arguments, encoded0)
-	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::environment.Lookup", Service: "std.os.v1::environment", Name: "Lookup", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Receiver: nil, Arguments: arguments})
+	w := c.routes.Schema().Encoder(1)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(arg0)
+	w.End()
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::environment.Lookup", Service: "std.os.v1::environment", Name: "Lookup", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, Receiver: nil, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
 	}
 	defer result.Discard(context.Background())
-	if len(result.Values) != 2 {
-		err = fmt.Errorf("MRPC method returned %d values, want 2", len(result.Values))
+	d := result.Encoded.Decoder(2)
+	if d.Header("string") != minigorpc.ValueString {
+		err = fmt.Errorf("invalid MRPC typed value")
 		return
 	}
-	rawdecoded0, ok := result.Values[0].Data.(string)
-	if result.Values[0].Type != "string" || !ok {
-		err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
-		return
-	}
+	rawdecoded0 := d.String()
 	decoded0 := string(rawdecoded0)
 	out0 = decoded0
-	rawdecoded1, ok := result.Values[1].Data.(bool)
-	if result.Values[1].Type != "bool" || !ok {
-		err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid bool value"}
+	if d.Header("bool") != minigorpc.ValueBool {
+		err = fmt.Errorf("invalid MRPC typed value")
 		return
 	}
+	rawdecoded1 := d.Bool()
 	decoded1 := bool(rawdecoded1)
 	out1 = decoded1
+	if err = d.Done(); err != nil {
+		return
+	}
 	if acceptErr := result.Accept(ctx); acceptErr != nil {
 		err = acceptErr
 	}
@@ -1994,23 +2370,34 @@ func (c *OsEnvironmentClient) Close() error {
 }
 func Contract() minigorpc.Contract {
 	return minigorpc.Contract{Protocol: minigorpc.ContractProtocol, Methods: []minigorpc.Method{
-		minigorpc.Method{ID: "std.os.v1::fileHandle.Read", Service: "std.os.v1::fileHandle", Name: "Read", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"},
-		minigorpc.Method{ID: "std.os.v1::fileHandle.Write", Service: "std.os.v1::fileHandle", Name: "Write", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"},
-		minigorpc.Method{ID: "std.os.v1::fileHandle.ReadAt", Service: "std.os.v1::fileHandle", Name: "ReadAt", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"},
-		minigorpc.Method{ID: "std.os.v1::fileHandle.WriteAt", Service: "std.os.v1::fileHandle", Name: "WriteAt", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"},
-		minigorpc.Method{ID: "std.os.v1::fileHandle.Seek", Service: "std.os.v1::fileHandle", Name: "Seek", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"},
-		minigorpc.Method{ID: "std.os.v1::fileHandle.Stat", Service: "std.os.v1::fileHandle", Name: "Stat", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"},
-		minigorpc.Method{ID: "std.os.v1::fileHandle.ReadDir", Service: "std.os.v1::fileHandle", Name: "ReadDir", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"},
-		minigorpc.Method{ID: "std.os.v1::filesystem.Open", Service: "std.os.v1::filesystem", Name: "Open", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "std.os.v1::filesystem.Stat", Service: "std.os.v1::filesystem", Name: "Stat", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "std.os.v1::filesystem.ReadDir", Service: "std.os.v1::filesystem", Name: "ReadDir", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "std.os.v1::filesystem.Mkdir", Service: "std.os.v1::filesystem", Name: "Mkdir", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "std.os.v1::filesystem.Remove", Service: "std.os.v1::filesystem", Name: "Remove", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "std.os.v1::filesystem.Rename", Service: "std.os.v1::filesystem", Name: "Rename", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "std.os.v1::filesystem.Readlink", Service: "std.os.v1::filesystem", Name: "Readlink", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "std.os.v1::filesystem.Chtimes", Service: "std.os.v1::filesystem", Name: "Chtimes", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "std.os.v1::filesystem.Getwd", Service: "std.os.v1::filesystem", Name: "Getwd", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "std.os.v1::filesystem.UserCacheDir", Service: "std.os.v1::filesystem", Name: "UserCacheDir", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "std.os.v1::environment.Lookup", Service: "std.os.v1::environment", Name: "Lookup", ContractHash: MRPCContractID, ResourceTypeHash: ""},
+		minigorpc.Method{ID: "std.os.v1::fileHandle.Read", Service: "std.os.v1::fileHandle", Name: "Read", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true},
+		minigorpc.Method{ID: "std.os.v1::fileHandle.Write", Service: "std.os.v1::fileHandle", Name: "Write", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true},
+		minigorpc.Method{ID: "std.os.v1::fileHandle.ReadAt", Service: "std.os.v1::fileHandle", Name: "ReadAt", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true},
+		minigorpc.Method{ID: "std.os.v1::fileHandle.WriteAt", Service: "std.os.v1::fileHandle", Name: "WriteAt", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true},
+		minigorpc.Method{ID: "std.os.v1::fileHandle.Seek", Service: "std.os.v1::fileHandle", Name: "Seek", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true},
+		minigorpc.Method{ID: "std.os.v1::fileHandle.Stat", Service: "std.os.v1::fileHandle", Name: "Stat", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true},
+		minigorpc.Method{ID: "std.os.v1::fileHandle.ReadDir", Service: "std.os.v1::fileHandle", Name: "ReadDir", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true},
+		minigorpc.Method{ID: "std.os.v1::filesystem.Open", Service: "std.os.v1::filesystem", Name: "Open", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: false},
+		minigorpc.Method{ID: "std.os.v1::filesystem.Stat", Service: "std.os.v1::filesystem", Name: "Stat", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "std.os.v1::filesystem.ReadDir", Service: "std.os.v1::filesystem", Name: "ReadDir", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "std.os.v1::filesystem.Mkdir", Service: "std.os.v1::filesystem", Name: "Mkdir", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "std.os.v1::filesystem.Remove", Service: "std.os.v1::filesystem", Name: "Remove", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "std.os.v1::filesystem.Rename", Service: "std.os.v1::filesystem", Name: "Rename", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "std.os.v1::filesystem.Readlink", Service: "std.os.v1::filesystem", Name: "Readlink", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "std.os.v1::filesystem.Chtimes", Service: "std.os.v1::filesystem", Name: "Chtimes", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "std.os.v1::filesystem.Getwd", Service: "std.os.v1::filesystem", Name: "Getwd", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "std.os.v1::filesystem.UserCacheDir", Service: "std.os.v1::filesystem", Name: "UserCacheDir", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "std.os.v1::environment.Lookup", Service: "std.os.v1::environment", Name: "Lookup", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+	}, ValueTypes: []string{
+		"6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703",
+		"[]std.os.v1.fileMetadata",
+		"[]uint8",
+		"bool",
+		"int64",
+		"std.os.v1.fileMetadata",
+		"std.os.v1.operationFault",
+		"string",
+		"uint32",
+		"uint8",
 	}}
 }

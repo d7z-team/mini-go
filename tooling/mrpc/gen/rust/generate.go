@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 	"unicode"
 
@@ -39,6 +38,7 @@ func Generate(catalog mrpc.Catalog, options Options) ([]byte, error) {
 		return nil, errors.New("generate Rust MRPC: valid rust_module and rust_runtime paths are required")
 	}
 	g := generator{catalog: canonical, options: options, imports: map[string]mrpc.Catalog{}, messages: map[string]mrpc.Message{}, resources: map[string]bool{}}
+	g.valueTypes, g.err = gen.ValueTypes(canonical)
 	for _, file := range canonical.Files {
 		for _, imported := range file.Imports {
 			dependency := canonical.Dependencies[imported.Path]
@@ -76,6 +76,7 @@ func Generate(catalog mrpc.Catalog, options Options) ([]byte, error) {
 		}
 		for _, item := range file.Messages {
 			g.message(item)
+			g.encodedMessage(item)
 		}
 		for _, item := range file.Resources {
 			g.doc(item.Doc)
@@ -121,13 +122,14 @@ func Generate(catalog mrpc.Catalog, options Options) ([]byte, error) {
 }
 
 type generator struct {
-	catalog   mrpc.Catalog
-	options   Options
-	imports   map[string]mrpc.Catalog
-	messages  map[string]mrpc.Message
-	resources map[string]bool
-	source    bytes.Buffer
-	err       error
+	valueTypes []string
+	catalog    mrpc.Catalog
+	options    Options
+	imports    map[string]mrpc.Catalog
+	messages   map[string]mrpc.Message
+	resources  map[string]bool
+	source     bytes.Buffer
+	err        error
 }
 
 func (g *generator) line(format string, args ...any) { fmt.Fprintf(&g.source, format+"\n", args...) }
@@ -370,108 +372,6 @@ func (g *generator) wire(typ mrpc.Type) string {
 	return value
 }
 
-func (g *generator) encode(typ mrpc.Type, expression string) string {
-	data := ""
-	wire := g.wire(typ)
-	owned := strings.TrimPrefix(expression, "&")
-	scalar := "*(" + expression + ")"
-	if strings.HasPrefix(expression, "&") {
-		scalar = owned
-	}
-	switch typ.Kind {
-	case mrpc.TypeOptional:
-		data = "match (" + owned + ").as_ref() { None => __rpc::Data::Nil, Some(v) => __rpc::Data::Optional(Box::new(" + g.encode(*typ.Elem, "v") + ")) }"
-	case mrpc.TypeSlice:
-		if typ.Elem.Qualifier == "" && typ.Elem.Name == "uint8" {
-			data = "match " + expression + " { None => __rpc::Data::Nil, Some(v) => __rpc::Data::Bytes(v.clone()) }"
-		} else {
-			data = "match " + expression + " { None => __rpc::Data::Nil, Some(items) => { let mut values = Vec::with_capacity(items.len()); for v in items { values.push(" + g.encode(*typ.Elem, "v") + "); } __rpc::Data::Slice(values) } }"
-		}
-	case mrpc.TypeMap:
-		data = "match " + expression + " { None => __rpc::Data::Nil, Some(items) => { let mut values = Vec::with_capacity(items.len()); for (k,v) in items { values.push(__rpc::MapEntry { key: " + g.encode(*typ.Key, "k") + ", value: " + g.encode(*typ.Elem, "v") + " }); } __rpc::Data::Map(values) } }"
-	default:
-		if typ.Qualifier == "" {
-			switch typ.Name {
-			case "bool":
-				data = "__rpc::Data::Bool(" + scalar + ")"
-			case "string":
-				data = "__rpc::Data::String((" + owned + ").clone())"
-			case "int8", "int16", "int32":
-				data = "__rpc::Data::Int(" + scalar + " as i64)"
-			case "int64":
-				data = "__rpc::Data::Int(" + scalar + ")"
-			case "uint8", "uint16", "uint32":
-				data = "__rpc::Data::Uint(" + scalar + " as u64)"
-			case "uint64":
-				data = "__rpc::Data::Uint(" + scalar + ")"
-			case "float32":
-				data = "__rpc::Data::Float(" + scalar + " as f64)"
-			case "float64":
-				data = "__rpc::Data::Float(" + scalar + ")"
-			case "complex64":
-				data = "__rpc::Data::Complex((" + owned + ").re as f64, (" + owned + ").im as f64)"
-			case "complex128":
-				data = "__rpc::Data::Complex((" + owned + ").re, (" + owned + ").im)"
-			}
-		}
-		if data == "" {
-			return "(" + owned + ").encode()?"
-		}
-	}
-	return "__rpc::Value::new(" + strconv.Quote(wire) + ", " + data + ")"
-}
-
-func (g *generator) decode(typ mrpc.Type, expression, owner string) string {
-	err := "return Err(__rpc::Status::new(\"protocol\", \"invalid typed MRPC value\"))"
-	body := ""
-	switch typ.Kind {
-	case mrpc.TypeOptional:
-		body = "match &v.data { __rpc::Data::Nil => None, __rpc::Data::Optional(item) => Some(" + g.decode(*typ.Elem, "item", owner) + "), _ => { " + err + " } }"
-	case mrpc.TypeSlice:
-		if typ.Elem.Qualifier == "" && typ.Elem.Name == "uint8" {
-			body = "match &v.data { __rpc::Data::Nil => None, __rpc::Data::Bytes(items) => Some(items.clone()), _ => { " + err + " } }"
-		} else {
-			body = "match &v.data { __rpc::Data::Nil => None, __rpc::Data::Slice(items) => { let mut values = Vec::with_capacity(items.len()); for item in items { values.push(" + g.decode(*typ.Elem, "item", "") + "); } Some(values) }, _ => { " + err + " } }"
-		}
-	case mrpc.TypeMap:
-		body = "match &v.data { __rpc::Data::Nil => None, __rpc::Data::Map(items) => { let mut values = std::collections::BTreeMap::new(); for item in items { let key = " + g.decode(*typ.Key, "&item.key", "") + "; let value = " + g.decode(*typ.Elem, "&item.value", "") + "; values.insert(key,value); } Some(values) }, _ => { " + err + " } }"
-	default:
-		kind, convert := "", ""
-		if typ.Qualifier == "" {
-			switch typ.Name {
-			case "bool":
-				kind, convert = "Bool", "*item"
-			case "string":
-				kind, convert = "String", "item.clone()"
-			case "int64":
-				kind, convert = "Int", "*item"
-			case "uint64":
-				kind, convert = "Uint", "*item"
-			case "float64":
-				kind, convert = "Float", "*item"
-			case "int8", "int16", "int32":
-				kind, convert = "Int", g.rustType(typ, false, "")+"::try_from(*item).map_err(|_| __rpc::Status::new(\"protocol\", \"integer overflow\"))?"
-			case "uint8", "uint16", "uint32":
-				kind, convert = "Uint", g.rustType(typ, false, "")+"::try_from(*item).map_err(|_| __rpc::Status::new(\"protocol\", \"integer overflow\"))?"
-			case "float32":
-				kind, convert = "Float", "*item as "+g.rustType(typ, false, "")
-			case "complex64", "complex128":
-				body = "match &v.data { __rpc::Data::Complex(re,im) => " + g.rustType(typ, false, "") + " { re: *re as _, im: *im as _ }, _ => { " + err + " } }"
-			}
-		}
-		if kind != "" {
-			body = "match &v.data { __rpc::Data::" + kind + "(item) => " + convert + ", _ => { " + err + " } }"
-		}
-		if body == "" {
-			body = g.named(typ) + "::decode(v)?"
-		}
-		if g.boxed(owner, typ) {
-			body = "Box::new(" + body + ")"
-		}
-	}
-	return "{ let v = " + expression + "; v.expect_type(" + strconv.Quote(g.wire(typ)) + ")?; " + body + " }"
-}
-
 func (g *generator) message(item mrpc.Message) {
 	g.doc(item.Doc)
 	name := g.name(item.Name)
@@ -482,22 +382,13 @@ func (g *generator) message(item mrpc.Message) {
 		g.line("pub %s: %s,", identifier(field.Name), g.rustType(field.Type, false, item.Name))
 	}
 	g.line("}")
-	g.line("impl %s { pub fn encode(&self) -> __rpc::Result<__rpc::Value> { Ok(__rpc::Value::new(%q, __rpc::Data::Struct(vec![", name, g.catalog.Namespace+"."+item.Name)
-	for _, field := range fields {
-		g.line("__rpc::Field { id: %d, value: %s },", field.ID, g.encode(field.Type, "&self."+identifier(field.Name)))
-	}
-	g.line("]))) }")
-	g.line("pub fn decode(value: &__rpc::Value) -> __rpc::Result<Self> { value.expect_type(%q)?; let __rpc::Data::Struct(items) = &value.data else { return Err(__rpc::Status::new(\"protocol\", \"invalid message\")); }; let mut fields = std::collections::BTreeMap::new(); for item in items { if fields.insert(item.id, &item.value).is_some() { return Err(__rpc::Status::new(\"protocol\", \"duplicate message field\")); } }", g.catalog.Namespace+"."+item.Name)
-	g.line("let value = Self {")
-	for _, field := range fields {
-		g.line("%s: %s,", identifier(field.Name), g.decode(field.Type, fmt.Sprintf("fields.remove(&%d).ok_or_else(|| __rpc::Status::new(\"protocol\", \"missing message field\"))?", field.ID), item.Name))
-	}
-	g.line("}; if !fields.is_empty() { return Err(__rpc::Status::new(\"protocol\", \"unknown message field\")); } Ok(value) } }")
+	g.line("impl %s { pub fn encode(&self)->__rpc::Result<__rpc::Value>{let limits=__rpc::Limits::default();let schema=__rpc::Schema::new(&[],&limits)?;let mut writer=schema.encoder(1,&limits)?;self.write(&mut writer)?;Ok(writer.finish()?.values()?.remove(0))}", name)
+	g.line("pub fn decode(value:&__rpc::Value)->__rpc::Result<Self>{let limits=__rpc::Limits::default();let schema=__rpc::Schema::new(&[],&limits)?;let values=schema.encode_values(std::slice::from_ref(value),&limits)?;let mut reader=values.decoder(1)?;let value=Self::read(&mut reader)?;reader.done()?;Ok(value)}}")
 }
 
 func methodLiteral(catalog mrpc.Catalog, owner, method, hash string) string {
 	service := catalog.Namespace + "::" + owner
-	return fmt.Sprintf("__rpc::Method { id: %q.into(), service: %q.into(), name: %q.into(), contract_hash: %q.into(), resource_type_hash: %q.into() }", service+"."+method, service, method, catalog.ContractID, hash)
+	return fmt.Sprintf("__rpc::Method { id: %q.into(), service: %q.into(), name: %q.into(), contract_hash: %q.into(), resource_type_hash: %q.into(), final_result: %t }", service+"."+method, service, method, catalog.ContractID, hash, gen.FinalMethod(catalog, owner, method))
 }
 
 func (g *generator) signature(method mrpc.Method, provider bool) (string, string) {
@@ -514,37 +405,6 @@ func (g *generator) signature(method mrpc.Method, provider bool) (string, string
 		tuple += ","
 	}
 	return strings.Join(params, ", "), "(" + tuple + ")"
-}
-
-func (g *generator) invoke(method mrpc.Method, handler string) {
-	check := fmt.Sprintf("arguments.len() != %d", len(method.Params))
-	if len(method.Params) == 0 {
-		check = "!arguments.is_empty()"
-	}
-	g.line("if %s { return Err(__rpc::Status::new(\"invalid_argument\", \"invalid argument count\")); }", check)
-	args := []string{"context.clone()"}
-	for i, field := range method.Params {
-		expression := g.decode(field.Type, fmt.Sprintf("&arguments[%d]", i), "")
-		if g.resource(field.Type) {
-			expression = g.named(field.Type) + fmt.Sprintf("Resource::resolve(&context, &arguments[%d])?", i)
-		}
-		g.line("let arg%d = %s;", i, expression)
-		args = append(args, fmt.Sprintf("arg%d", i))
-	}
-	assignment := "let result = "
-	if len(method.Results) == 0 {
-		assignment = ""
-	}
-	g.line("%s%s.%s(%s).await?;", assignment, handler, identifier(method.Name), strings.Join(args, ","))
-	g.line("Ok(vec![")
-	for i, field := range method.Results {
-		expression := g.encode(field.Type, fmt.Sprintf("&result.%d", i))
-		if g.resource(field.Type) {
-			expression = g.named(field.Type) + fmt.Sprintf("Resource::export(&context, result.%d)?", i)
-		}
-		g.line("%s,", expression)
-	}
-	g.line("])")
 }
 
 func (g *generator) service(owner string, methods []mrpc.Method, resource bool, resources []mrpc.ResolvedResource) {
@@ -568,10 +428,11 @@ func (g *generator) service(owner string, methods []mrpc.Method, resource bool, 
 		g.line("pub struct %sResource { pub handler: std::sync::Arc<dyn %sHandler> }", name, name)
 		g.line("impl %sResource { pub fn export(context: &__rpc::CallContext, handler: Option<std::sync::Arc<dyn %sHandler>>) -> __rpc::Result<__rpc::Value> { match handler { Some(handler) => context.export(std::sync::Arc::new(Self { handler }), %q), None => Ok(__rpc::Value::new(%q, __rpc::Data::Nil)) } }", name, name, hash, hash)
 		g.line("pub fn resolve(context: &__rpc::CallContext, value: &__rpc::Value) -> __rpc::Result<Option<std::sync::Arc<dyn %sHandler>>> { value.expect_type(%q)?; if matches!(value.data, __rpc::Data::Nil) { return Ok(None); } let __rpc::Data::Resource(reference) = &value.data else { return Err(__rpc::Status::new(\"invalid_argument\", \"resource required\")); }; let resource: std::sync::Arc<dyn std::any::Any + Send + Sync> = context.resolve(reference)?; Ok(Some(resource.downcast::<Self>().map_err(|_| __rpc::Status::new(\"invalid_argument\", \"resource handler mismatch\"))?.handler.clone())) } }", name, hash)
-		g.line("impl __rpc::Resource for %sResource { fn invoke(&self, context: __rpc::CallContext, method: String, arguments: Vec<__rpc::Value>) -> __rpc::BoxFuture<'_, __rpc::Result<Vec<__rpc::Value>>> { Box::pin(async move { match method.as_str() {", name)
+		g.line("impl __rpc::Resource for %sResource { fn invoke(&self, context: __rpc::CallContext, method: String, arguments: Vec<__rpc::Value>) -> __rpc::BoxFuture<'_, __rpc::Result<Vec<__rpc::Value>>> { Box::pin(async move { let limits=__rpc::Limits::default();let schema=__rpc::Schema::new(&[],&limits)?;let arguments=schema.encode_values(&arguments,&limits)?;self.invoke_encoded(context,method,arguments).await?.values() }) }", name)
+		g.line("fn invoke_encoded(&self,context:__rpc::CallContext,method:String,arguments:__rpc::EncodedValues)->__rpc::BoxFuture<'_,__rpc::Result<__rpc::EncodedValues>>{Box::pin(async move{match method.as_str(){")
 		for _, method := range methods {
 			g.line("%q => {", method.Name)
-			g.invoke(method, "self.handler")
+			g.invokeEncoded(method, "self.handler")
 			g.line("},")
 		}
 		g.line("_ => Err(__rpc::Status::new(\"unimplemented\", \"resource method unavailable\")), } }) } fn close(&self) -> __rpc::BoxFuture<'_, __rpc::Result<()>> { self.handler.close() } }")
@@ -581,16 +442,16 @@ func (g *generator) service(owner string, methods []mrpc.Method, resource bool, 
 	} else {
 		g.line("pub fn %s_provider(handler: std::sync::Arc<dyn %sHandler>) -> __rpc::Result<std::sync::Arc<dyn __rpc::Provider>> { let mut bindings = Vec::new();", snake(name), name)
 		for _, method := range methods {
-			g.line("{ let handler = handler.clone(); bindings.push(__rpc::MethodBinding { method: %s, invoke: Some(std::sync::Arc::new(move |context, arguments| { let handler = handler.clone(); Box::pin(async move {", methodLiteral(g.catalog, owner, method.Name, ""))
-			g.invoke(method, "handler")
+			g.line("{ let handler = handler.clone(); bindings.push(__rpc::EncodedMethodBinding { method: %s, invoke: Some(std::sync::Arc::new(move |context, arguments| { let handler = handler.clone(); Box::pin(async move {", methodLiteral(g.catalog, owner, method.Name, ""))
+			g.invokeEncoded(method, "handler")
 			g.line("}) })) }); }")
 		}
 		for _, r := range resources {
 			for _, m := range r.Methods {
-				g.line("bindings.push(__rpc::MethodBinding { method: %s, invoke: None });", methodLiteral(r.Owner, r.Name, m.Name, r.Owner.ResourceTypeID(r.Name)))
+				g.line("bindings.push(__rpc::EncodedMethodBinding { method: %s, invoke: None });", methodLiteral(r.Owner, r.Name, m.Name, r.Owner.ResourceTypeID(r.Name)))
 			}
 		}
-		g.line("Ok(std::sync::Arc::new(__rpc::StaticProvider::new(bindings)?)) }")
+		g.line("Ok(std::sync::Arc::new(__rpc::StaticProvider::new_encoded(bindings)?)) }")
 		g.line("#[derive(Clone)] pub struct %sClient { pub routes: std::sync::Arc<__rpc::RouteSet> } impl %sClient {", name, name)
 		g.line("pub fn contract() -> __rpc::Contract { __rpc::Contract::new(vec![")
 		for _, m := range methods {
@@ -600,6 +461,10 @@ func (g *generator) service(owner string, methods []mrpc.Method, resource bool, 
 			for _, m := range r.Methods {
 				g.line("%s,", methodLiteral(r.Owner, r.Name, m.Name, r.Owner.ResourceTypeID(r.Name)))
 			}
+		}
+		g.line("]).with_value_types(vec![")
+		for _, typ := range g.valueTypes {
+			g.line("%q.into(),", typ)
 		}
 		g.line("]) }")
 		g.line("pub async fn bind(context: __rpc::CallContext, binder: &dyn __rpc::Binder, options: __rpc::BindOptions) -> __rpc::Result<Self> { let mut request = __rpc::BindRequest::new(Self::contract()); request.options = options; Ok(Self { routes: binder.bind(context, request).await? }) } pub async fn close(&self) -> __rpc::Result<()> { self.routes.close(); Ok(()) }")
@@ -614,25 +479,25 @@ func (g *generator) service(owner string, methods []mrpc.Method, resource bool, 
 		} else {
 			g.line("let routes = &self.routes;")
 		}
-		g.line("let arguments = vec![")
+		g.line("let limits=__rpc::Limits::default();")
+		if len(method.Params) == 0 {
+			g.line("let encoder=routes.schema().encoder(0,&limits)?;")
+		} else {
+			g.line("let mut encoder=routes.schema().encoder(%d,&limits)?;let w=&mut encoder;", len(method.Params))
+		}
 		for i, field := range method.Params {
-			expression := g.encode(field.Type, fmt.Sprintf("&arg%d", i))
 			if g.resource(field.Type) {
-				expression = fmt.Sprintf("match &arg%d { Some(resource) => resource.reference(routes)?, None => __rpc::Value::new(%q, __rpc::Data::Nil) }", i, g.wire(field.Type))
+				g.line("let reference=match &arg%d {Some(resource)=>resource.reference(routes)?,None=>__rpc::Value::new(%q,__rpc::Data::Nil)};%s", i, g.resourceWire(field.Type), g.writeReference("&reference", g.resourceWire(field.Type)))
+			} else {
+				g.line("%s", g.writeEncoded(field.Type, fmt.Sprintf("&arg%d", i)))
 			}
-			g.line("%s,", expression)
 		}
-		g.line("];")
-		check := fmt.Sprintf("result.values.len() != %d", len(method.Results))
-		if len(method.Results) == 0 {
-			check = "!result.values.is_empty()"
-		}
-		g.line("let result = routes.invoke(context, __rpc::Call { method: %s, receiver: %s, arguments }).await?; if %s { return Err(__rpc::Status::new(\"protocol\", \"invalid result count\")); }", methodLiteral(g.catalog, owner, method.Name, hash), receiver, check)
+		g.line("let result=routes.invoke_encoded(context,%s,%s,encoder.finish()?).await?;let values=if let Some(values)=&result.encoded {values.clone()} else {routes.schema().encode_values(&result.values,&limits)?};let mut decoder=values.decoder(%d)?;let d=&mut decoder;", methodLiteral(g.catalog, owner, method.Name, hash), receiver, len(method.Results))
 		names := []string{}
 		for i, field := range method.Results {
-			expression := g.decode(field.Type, fmt.Sprintf("&result.values[%d]", i), "")
+			expression := g.readEncoded(field.Type, "")
 			if g.resource(field.Type) {
-				expression = g.named(field.Type) + fmt.Sprintf("Client::from_value(routes, &result.values[%d])?", i)
+				expression = g.named(field.Type) + "Client::from_value(routes, &(" + g.readReference(g.resourceWire(field.Type)) + "))?"
 			}
 			g.line("let out%d = %s;", i, expression)
 			names = append(names, fmt.Sprintf("out%d", i))
@@ -641,7 +506,7 @@ func (g *generator) service(owner string, methods []mrpc.Method, resource bool, 
 		if len(names) > 0 {
 			tuple += ","
 		}
-		g.line("result.accept().await?.consume(); Ok((%s)) }", tuple)
+		g.line("d.done()?;result.accept().await?.consume_encoded(routes.schema(),&limits)?; Ok((%s)) }", tuple)
 	}
 	g.line("}")
 }

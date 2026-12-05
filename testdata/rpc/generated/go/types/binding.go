@@ -5,6 +5,8 @@ package rpctypes
 import (
 	"context"
 	"fmt"
+	"math"
+	"sort"
 
 	minigorpc "github.com/d7z-team/mini-go/rpc"
 )
@@ -35,63 +37,102 @@ type Details struct {
 }
 
 func EncodeDetails(value Details) (out minigorpc.Value, err error) {
-	fields := make([]minigorpc.Field, 0, 2)
-	encoded0 := minigorpc.Value{Type: "string", Data: value.Label}
-	fields = append(fields, minigorpc.Field{ID: 1, Value: encoded0})
-	encoded1 := minigorpc.Value{Type: "conformance.types.v1.Mode", Data: int64(value.Mode)}
-	fields = append(fields, minigorpc.Field{ID: 2, Value: encoded1})
-	out = minigorpc.Value{Type: "conformance.types.v1.Details", Data: fields}
-	return
+	schema, _ := minigorpc.NewSchema(nil, minigorpc.Limits{})
+	w := schema.Encoder(1)
+	if err = WriteDetails(w, value); err != nil {
+		return
+	}
+	encoded, err := w.Finish()
+	if err != nil {
+		return
+	}
+	values, err := encoded.Values()
+	if err != nil {
+		return
+	}
+	return values[0], nil
 }
 func DecodeDetails(value minigorpc.Value) (out Details, err error) {
-	if value.Type != "conformance.types.v1.Details" {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid Details value"}
+	schema, _ := minigorpc.NewSchema(nil, minigorpc.Limits{})
+	encoded, err := schema.EncodeValues([]minigorpc.Value{value})
+	if err != nil {
+		return
 	}
-	fields, ok := value.Data.([]minigorpc.Field)
-	if !ok {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid Details fields"}
+	d := encoded.Decoder(1)
+	out, err = ReadDetails(d)
+	if err == nil {
+		err = d.Done()
 	}
-	found0 := false
-	found1 := false
-	for _, field := range fields {
-		switch field.ID {
+	return
+}
+func WriteDetails(w *minigorpc.ValueEncoder, value Details) (err error) {
+	if !w.Begin("conformance.types.v1.Details", minigorpc.ValueStruct) {
+		return w.Err()
+	}
+	if !w.Size(2, 1) {
+		return w.Err()
+	}
+	w.Uint(1)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(value.Label)
+	w.End()
+	w.Uint(2)
+	if !w.Begin("conformance.types.v1.Mode", minigorpc.ValueInt) {
+		err = w.Err()
+		return
+	}
+	w.Int(int64(value.Mode))
+	w.End()
+	w.End()
+	return w.Err()
+}
+func ReadDetails(d *minigorpc.ValueDecoder) (out Details, err error) {
+	if d.Header("conformance.types.v1.Details") != minigorpc.ValueStruct {
+		return out, fmt.Errorf("invalid MRPC message")
+	}
+	if d.Count() != 2 {
+		return out, fmt.Errorf("invalid MRPC field count")
+	}
+	var found0 bool
+	var found1 bool
+	for i := 0; i < 2; i++ {
+		switch d.Uint() {
 		case 1:
 			if found0 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate Details.Label"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded0, ok := field.Value.Data.(string)
-			if field.Value.Type != "string" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+			found0 = true
+			if d.Header("string") != minigorpc.ValueString {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded0 := string(rawdecoded0)
-			out.Label, found0 = decoded0, true
+			rawfield0 := d.String()
+			field0 := string(rawfield0)
+			out.Label = field0
 		case 2:
 			if found1 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate Details.Mode"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded1, ok := field.Value.Data.(int64)
-			if field.Value.Type != "conformance.types.v1.Mode" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid Mode value"}
+			found1 = true
+			if d.Header("conformance.types.v1.Mode") != minigorpc.ValueInt {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded1 := Mode(rawdecoded1)
-			if int64(decoded1) != rawdecoded1 {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			rawfield1 := d.Int()
+			field1 := Mode(rawfield1)
+			if int64(field1) != rawfield1 {
+				err = fmt.Errorf("MRPC numeric overflow")
 				return
 			}
-			out.Mode, found1 = decoded1, true
+			out.Mode = field1
 		default:
-			return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "unknown MRPC field ID"}
+			return out, fmt.Errorf("unknown MRPC field")
 		}
 	}
-	if !found0 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing Details.Label"}
-	}
-	if !found1 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing Details.Mode"}
-	}
-	return out, nil
+	return out, d.Err()
 }
 
 type Scalars struct {
@@ -114,423 +155,574 @@ type Scalars struct {
 }
 
 func EncodeScalars(value Scalars) (out minigorpc.Value, err error) {
-	fields := make([]minigorpc.Field, 0, 16)
-	encoded0 := minigorpc.Value{Type: "int8", Data: int64(value.I8)}
-	fields = append(fields, minigorpc.Field{ID: 1, Value: encoded0})
-	encoded1 := minigorpc.Value{Type: "int16", Data: int64(value.I16)}
-	fields = append(fields, minigorpc.Field{ID: 2, Value: encoded1})
-	encoded2 := minigorpc.Value{Type: "int32", Data: int64(value.I32)}
-	fields = append(fields, minigorpc.Field{ID: 3, Value: encoded2})
-	encoded3 := minigorpc.Value{Type: "int64", Data: int64(value.I64)}
-	fields = append(fields, minigorpc.Field{ID: 4, Value: encoded3})
-	encoded4 := minigorpc.Value{Type: "uint8", Data: uint64(value.U8)}
-	fields = append(fields, minigorpc.Field{ID: 5, Value: encoded4})
-	encoded5 := minigorpc.Value{Type: "uint16", Data: uint64(value.U16)}
-	fields = append(fields, minigorpc.Field{ID: 6, Value: encoded5})
-	encoded6 := minigorpc.Value{Type: "uint32", Data: uint64(value.U32)}
-	fields = append(fields, minigorpc.Field{ID: 7, Value: encoded6})
-	encoded7 := minigorpc.Value{Type: "uint64", Data: uint64(value.U64)}
-	fields = append(fields, minigorpc.Field{ID: 8, Value: encoded7})
-	encoded8 := minigorpc.Value{Type: "float32", Data: float64(value.F32)}
-	fields = append(fields, minigorpc.Field{ID: 9, Value: encoded8})
-	encoded9 := minigorpc.Value{Type: "float64", Data: float64(value.F64)}
-	fields = append(fields, minigorpc.Field{ID: 10, Value: encoded9})
-	encoded10 := minigorpc.Value{Type: "complex64", Data: complex128(value.C64)}
-	fields = append(fields, minigorpc.Field{ID: 11, Value: encoded10})
-	encoded11 := minigorpc.Value{Type: "complex128", Data: complex128(value.C128)}
-	fields = append(fields, minigorpc.Field{ID: 12, Value: encoded11})
-	encoded12 := minigorpc.Value{Type: "map[bool]string"}
-	if value.Flags != nil {
-		entries := make([]minigorpc.MapEntry, 0, len(value.Flags))
-		for key, item := range value.Flags {
-			encodedKey := minigorpc.Value{Type: "bool", Data: key}
-			encodedItem := minigorpc.Value{Type: "string", Data: item}
-			entries = append(entries, minigorpc.MapEntry{Key: encodedKey, Value: encodedItem})
-		}
-		encoded12.Data = entries
+	schema, _ := minigorpc.NewSchema(nil, minigorpc.Limits{})
+	w := schema.Encoder(1)
+	if err = WriteScalars(w, value); err != nil {
+		return
 	}
-	fields = append(fields, minigorpc.Field{ID: 13, Value: encoded12})
-	encoded13 := minigorpc.Value{Type: "map[int64]string"}
-	if value.Numbers != nil {
-		entries := make([]minigorpc.MapEntry, 0, len(value.Numbers))
-		for key, item := range value.Numbers {
-			encodedKey := minigorpc.Value{Type: "int64", Data: int64(key)}
-			encodedItem := minigorpc.Value{Type: "string", Data: item}
-			entries = append(entries, minigorpc.MapEntry{Key: encodedKey, Value: encodedItem})
-		}
-		encoded13.Data = entries
+	encoded, err := w.Finish()
+	if err != nil {
+		return
 	}
-	fields = append(fields, minigorpc.Field{ID: 14, Value: encoded13})
-	encoded14 := minigorpc.Value{Type: "string", Data: value.Type}
-	fields = append(fields, minigorpc.Field{ID: 15, Value: encoded14})
-	encoded15 := minigorpc.Value{Type: "optional[conformance.types.v1.Scalars]"}
-	if value.Next != nil {
-		var encodedItem minigorpc.Value
-		encodedItem, err = EncodeScalars(*value.Next)
+	values, err := encoded.Values()
+	if err != nil {
+		return
+	}
+	return values[0], nil
+}
+func DecodeScalars(value minigorpc.Value) (out Scalars, err error) {
+	schema, _ := minigorpc.NewSchema(nil, minigorpc.Limits{})
+	encoded, err := schema.EncodeValues([]minigorpc.Value{value})
+	if err != nil {
+		return
+	}
+	d := encoded.Decoder(1)
+	out, err = ReadScalars(d)
+	if err == nil {
+		err = d.Done()
+	}
+	return
+}
+func WriteScalars(w *minigorpc.ValueEncoder, value Scalars) (err error) {
+	if !w.Begin("conformance.types.v1.Scalars", minigorpc.ValueStruct) {
+		return w.Err()
+	}
+	if !w.Size(16, 1) {
+		return w.Err()
+	}
+	w.Uint(1)
+	if !w.Begin("int8", minigorpc.ValueInt) {
+		err = w.Err()
+		return
+	}
+	w.Int(int64(value.I8))
+	w.End()
+	w.Uint(2)
+	if !w.Begin("int16", minigorpc.ValueInt) {
+		err = w.Err()
+		return
+	}
+	w.Int(int64(value.I16))
+	w.End()
+	w.Uint(3)
+	if !w.Begin("int32", minigorpc.ValueInt) {
+		err = w.Err()
+		return
+	}
+	w.Int(int64(value.I32))
+	w.End()
+	w.Uint(4)
+	if !w.Begin("int64", minigorpc.ValueInt) {
+		err = w.Err()
+		return
+	}
+	w.Int(int64(value.I64))
+	w.End()
+	w.Uint(5)
+	if !w.Begin("uint8", minigorpc.ValueUint) {
+		err = w.Err()
+		return
+	}
+	w.Uint(uint64(value.U8))
+	w.End()
+	w.Uint(6)
+	if !w.Begin("uint16", minigorpc.ValueUint) {
+		err = w.Err()
+		return
+	}
+	w.Uint(uint64(value.U16))
+	w.End()
+	w.Uint(7)
+	if !w.Begin("uint32", minigorpc.ValueUint) {
+		err = w.Err()
+		return
+	}
+	w.Uint(uint64(value.U32))
+	w.End()
+	w.Uint(8)
+	if !w.Begin("uint64", minigorpc.ValueUint) {
+		err = w.Err()
+		return
+	}
+	w.Uint(uint64(value.U64))
+	w.End()
+	w.Uint(9)
+	if !w.Begin("float32", minigorpc.ValueFloat) {
+		err = w.Err()
+		return
+	}
+	w.Float(float64(value.F32))
+	w.End()
+	w.Uint(10)
+	if !w.Begin("float64", minigorpc.ValueFloat) {
+		err = w.Err()
+		return
+	}
+	w.Float(float64(value.F64))
+	w.End()
+	w.Uint(11)
+	if !w.Begin("complex64", minigorpc.ValueComplex) {
+		err = w.Err()
+		return
+	}
+	w.Float(float64(real(value.C64)))
+	w.Float(float64(imag(value.C64)))
+	w.End()
+	w.Uint(12)
+	if !w.Begin("complex128", minigorpc.ValueComplex) {
+		err = w.Err()
+		return
+	}
+	w.Float(float64(real(value.C128)))
+	w.Float(float64(imag(value.C128)))
+	w.End()
+	w.Uint(13)
+	if value.Flags == nil {
+		if !w.Begin("map[bool]string", minigorpc.ValueNil) {
+			err = w.Err()
+			return
+		}
+		w.End()
+	} else {
+		if !w.Begin("map[bool]string", minigorpc.ValueMap) {
+			err = w.Err()
+			return
+		}
+		if !w.Size(len(value.Flags), 2) {
+			err = w.Err()
+			return
+		}
+		entries := make([]struct {
+			key  bool
+			wire *minigorpc.EncodedValues
+		}, 0, len(value.Flags))
+		for key := range value.Flags {
+			keyWriter := w.KeyEncoder()
+			if !keyWriter.Begin("bool", minigorpc.ValueBool) {
+				err = keyWriter.Err()
+				return
+			}
+			keyWriter.Bool(key)
+			keyWriter.End()
+			wire, encodeErr := keyWriter.Finish()
+			if encodeErr != nil {
+				err = encodeErr
+				return
+			}
+			entries = append(entries, struct {
+				key  bool
+				wire *minigorpc.EncodedValues
+			}{key, wire})
+		}
+		sort.Slice(entries, func(i, j int) bool { return entries[i].wire.Compare(entries[j].wire) < 0 })
+		for _, entry := range entries {
+			w.Key(entry.wire)
+			item := value.Flags[entry.key]
+			if !w.Begin("string", minigorpc.ValueString) {
+				err = w.Err()
+				return
+			}
+			w.String(item)
+			w.End()
+		}
+		w.End()
+	}
+	w.Uint(14)
+	if value.Numbers == nil {
+		if !w.Begin("map[int64]string", minigorpc.ValueNil) {
+			err = w.Err()
+			return
+		}
+		w.End()
+	} else {
+		if !w.Begin("map[int64]string", minigorpc.ValueMap) {
+			err = w.Err()
+			return
+		}
+		if !w.Size(len(value.Numbers), 2) {
+			err = w.Err()
+			return
+		}
+		entries := make([]struct {
+			key  int64
+			wire *minigorpc.EncodedValues
+		}, 0, len(value.Numbers))
+		for key := range value.Numbers {
+			keyWriter := w.KeyEncoder()
+			if !keyWriter.Begin("int64", minigorpc.ValueInt) {
+				err = keyWriter.Err()
+				return
+			}
+			keyWriter.Int(int64(key))
+			keyWriter.End()
+			wire, encodeErr := keyWriter.Finish()
+			if encodeErr != nil {
+				err = encodeErr
+				return
+			}
+			entries = append(entries, struct {
+				key  int64
+				wire *minigorpc.EncodedValues
+			}{key, wire})
+		}
+		sort.Slice(entries, func(i, j int) bool { return entries[i].wire.Compare(entries[j].wire) < 0 })
+		for _, entry := range entries {
+			w.Key(entry.wire)
+			item := value.Numbers[entry.key]
+			if !w.Begin("string", minigorpc.ValueString) {
+				err = w.Err()
+				return
+			}
+			w.String(item)
+			w.End()
+		}
+		w.End()
+	}
+	w.Uint(15)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(value.Type)
+	w.End()
+	w.Uint(16)
+	if value.Next == nil {
+		if !w.Begin("optional[conformance.types.v1.Scalars]", minigorpc.ValueNil) {
+			err = w.Err()
+			return
+		}
+		w.End()
+	} else {
+		if !w.Begin("optional[conformance.types.v1.Scalars]", minigorpc.ValueOptional) {
+			err = w.Err()
+			return
+		}
+		err = WriteScalars(w, *(value.Next))
 		if err != nil {
 			return
 		}
-		encoded15.Data = encodedItem
+		w.End()
 	}
-	fields = append(fields, minigorpc.Field{ID: 16, Value: encoded15})
-	out = minigorpc.Value{Type: "conformance.types.v1.Scalars", Data: fields}
-	return
+	w.End()
+	return w.Err()
 }
-func DecodeScalars(value minigorpc.Value) (out Scalars, err error) {
-	if value.Type != "conformance.types.v1.Scalars" {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid Scalars value"}
+func ReadScalars(d *minigorpc.ValueDecoder) (out Scalars, err error) {
+	if d.Header("conformance.types.v1.Scalars") != minigorpc.ValueStruct {
+		return out, fmt.Errorf("invalid MRPC message")
 	}
-	fields, ok := value.Data.([]minigorpc.Field)
-	if !ok {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid Scalars fields"}
+	if d.Count() != 16 {
+		return out, fmt.Errorf("invalid MRPC field count")
 	}
-	found0 := false
-	found1 := false
-	found2 := false
-	found3 := false
-	found4 := false
-	found5 := false
-	found6 := false
-	found7 := false
-	found8 := false
-	found9 := false
-	found10 := false
-	found11 := false
-	found12 := false
-	found13 := false
-	found14 := false
-	found15 := false
-	for _, field := range fields {
-		switch field.ID {
+	var found0 bool
+	var found1 bool
+	var found2 bool
+	var found3 bool
+	var found4 bool
+	var found5 bool
+	var found6 bool
+	var found7 bool
+	var found8 bool
+	var found9 bool
+	var found10 bool
+	var found11 bool
+	var found12 bool
+	var found13 bool
+	var found14 bool
+	var found15 bool
+	for i := 0; i < 16; i++ {
+		switch d.Uint() {
 		case 1:
 			if found0 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate Scalars.I8"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded0, ok := field.Value.Data.(int64)
-			if field.Value.Type != "int8" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid int8 value"}
+			found0 = true
+			if d.Header("int8") != minigorpc.ValueInt {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded0 := int8(rawdecoded0)
-			if int64(decoded0) != rawdecoded0 {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			rawfield0 := d.Int()
+			field0 := int8(rawfield0)
+			if int64(field0) != rawfield0 {
+				err = fmt.Errorf("MRPC numeric overflow")
 				return
 			}
-			out.I8, found0 = decoded0, true
+			out.I8 = field0
 		case 2:
 			if found1 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate Scalars.I16"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded1, ok := field.Value.Data.(int64)
-			if field.Value.Type != "int16" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid int16 value"}
+			found1 = true
+			if d.Header("int16") != minigorpc.ValueInt {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded1 := int16(rawdecoded1)
-			if int64(decoded1) != rawdecoded1 {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			rawfield1 := d.Int()
+			field1 := int16(rawfield1)
+			if int64(field1) != rawfield1 {
+				err = fmt.Errorf("MRPC numeric overflow")
 				return
 			}
-			out.I16, found1 = decoded1, true
+			out.I16 = field1
 		case 3:
 			if found2 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate Scalars.I32"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded2, ok := field.Value.Data.(int64)
-			if field.Value.Type != "int32" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid int32 value"}
+			found2 = true
+			if d.Header("int32") != minigorpc.ValueInt {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded2 := int32(rawdecoded2)
-			if int64(decoded2) != rawdecoded2 {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			rawfield2 := d.Int()
+			field2 := int32(rawfield2)
+			if int64(field2) != rawfield2 {
+				err = fmt.Errorf("MRPC numeric overflow")
 				return
 			}
-			out.I32, found2 = decoded2, true
+			out.I32 = field2
 		case 4:
 			if found3 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate Scalars.I64"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded3, ok := field.Value.Data.(int64)
-			if field.Value.Type != "int64" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid int64 value"}
+			found3 = true
+			if d.Header("int64") != minigorpc.ValueInt {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded3 := int64(rawdecoded3)
-			if int64(decoded3) != rawdecoded3 {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			rawfield3 := d.Int()
+			field3 := int64(rawfield3)
+			if int64(field3) != rawfield3 {
+				err = fmt.Errorf("MRPC numeric overflow")
 				return
 			}
-			out.I64, found3 = decoded3, true
+			out.I64 = field3
 		case 5:
 			if found4 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate Scalars.U8"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded4, ok := field.Value.Data.(uint64)
-			if field.Value.Type != "uint8" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid uint8 value"}
+			found4 = true
+			if d.Header("uint8") != minigorpc.ValueUint {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded4 := uint8(rawdecoded4)
-			if uint64(decoded4) != rawdecoded4 {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			rawfield4 := d.Uint()
+			field4 := uint8(rawfield4)
+			if uint64(field4) != rawfield4 {
+				err = fmt.Errorf("MRPC numeric overflow")
 				return
 			}
-			out.U8, found4 = decoded4, true
+			out.U8 = field4
 		case 6:
 			if found5 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate Scalars.U16"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded5, ok := field.Value.Data.(uint64)
-			if field.Value.Type != "uint16" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid uint16 value"}
+			found5 = true
+			if d.Header("uint16") != minigorpc.ValueUint {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded5 := uint16(rawdecoded5)
-			if uint64(decoded5) != rawdecoded5 {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			rawfield5 := d.Uint()
+			field5 := uint16(rawfield5)
+			if uint64(field5) != rawfield5 {
+				err = fmt.Errorf("MRPC numeric overflow")
 				return
 			}
-			out.U16, found5 = decoded5, true
+			out.U16 = field5
 		case 7:
 			if found6 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate Scalars.U32"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded6, ok := field.Value.Data.(uint64)
-			if field.Value.Type != "uint32" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid uint32 value"}
+			found6 = true
+			if d.Header("uint32") != minigorpc.ValueUint {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded6 := uint32(rawdecoded6)
-			if uint64(decoded6) != rawdecoded6 {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			rawfield6 := d.Uint()
+			field6 := uint32(rawfield6)
+			if uint64(field6) != rawfield6 {
+				err = fmt.Errorf("MRPC numeric overflow")
 				return
 			}
-			out.U32, found6 = decoded6, true
+			out.U32 = field6
 		case 8:
 			if found7 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate Scalars.U64"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded7, ok := field.Value.Data.(uint64)
-			if field.Value.Type != "uint64" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid uint64 value"}
+			found7 = true
+			if d.Header("uint64") != minigorpc.ValueUint {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded7 := uint64(rawdecoded7)
-			if uint64(decoded7) != rawdecoded7 {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			rawfield7 := d.Uint()
+			field7 := uint64(rawfield7)
+			if uint64(field7) != rawfield7 {
+				err = fmt.Errorf("MRPC numeric overflow")
 				return
 			}
-			out.U64, found7 = decoded7, true
+			out.U64 = field7
 		case 9:
 			if found8 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate Scalars.F32"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded8, ok := field.Value.Data.(float64)
-			if field.Value.Type != "float32" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid float32 value"}
+			found8 = true
+			if d.Header("float32") != minigorpc.ValueFloat {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded8 := float32(rawdecoded8)
-			if float64(decoded8) != rawdecoded8 {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			rawfield8 := d.Float()
+			field8 := float32(rawfield8)
+			if !math.IsNaN(rawfield8) && float64(field8) != rawfield8 {
+				err = fmt.Errorf("MRPC numeric overflow")
 				return
 			}
-			out.F32, found8 = decoded8, true
+			out.F32 = field8
 		case 10:
 			if found9 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate Scalars.F64"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded9, ok := field.Value.Data.(float64)
-			if field.Value.Type != "float64" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid float64 value"}
+			found9 = true
+			if d.Header("float64") != minigorpc.ValueFloat {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded9 := float64(rawdecoded9)
-			out.F64, found9 = decoded9, true
+			rawfield9 := d.Float()
+			field9 := float64(rawfield9)
+			out.F64 = field9
 		case 11:
 			if found10 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate Scalars.C64"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded10, ok := field.Value.Data.(complex128)
-			if field.Value.Type != "complex64" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid complex64 value"}
+			found10 = true
+			if d.Header("complex64") != minigorpc.ValueComplex {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded10 := complex64(rawdecoded10)
-			if complex128(decoded10) != rawdecoded10 {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			rawfield10 := complex(d.Float(), d.Float())
+			field10 := complex64(rawfield10)
+			if (!math.IsNaN(real(rawfield10)) && float64(real(field10)) != real(rawfield10)) || (!math.IsNaN(imag(rawfield10)) && float64(imag(field10)) != imag(rawfield10)) {
+				err = fmt.Errorf("MRPC numeric overflow")
 				return
 			}
-			out.C64, found10 = decoded10, true
+			out.C64 = field10
 		case 12:
 			if found11 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate Scalars.C128"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded11, ok := field.Value.Data.(complex128)
-			if field.Value.Type != "complex128" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid complex128 value"}
+			found11 = true
+			if d.Header("complex128") != minigorpc.ValueComplex {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded11 := complex128(rawdecoded11)
-			out.C128, found11 = decoded11, true
+			rawfield11 := complex(d.Float(), d.Float())
+			field11 := complex128(rawfield11)
+			out.C128 = field11
 		case 13:
 			if found12 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate Scalars.Flags"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			var decoded12 map[bool]string
-			if field.Value.Type != "map[bool]string" {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid map value"}
+			found12 = true
+			var field12 map[bool]string
+			kindfield12 := d.Header("map[bool]string")
+			if kindfield12 == minigorpc.ValueMap {
+				count := d.Count()
+				field12 = make(map[bool]string, count)
+				for i := 0; i < count; i++ {
+					if d.Header("bool") != minigorpc.ValueBool {
+						err = fmt.Errorf("invalid MRPC typed value")
+						return
+					}
+					rawkey := d.Bool()
+					key := bool(rawkey)
+					if d.Header("string") != minigorpc.ValueString {
+						err = fmt.Errorf("invalid MRPC typed value")
+						return
+					}
+					rawitem := d.String()
+					item := string(rawitem)
+					if _, exists := field12[key]; exists {
+						err = fmt.Errorf("duplicate MRPC map key")
+						return
+					}
+					field12[key] = item
+				}
+			} else if kindfield12 != minigorpc.ValueNil {
+				err = fmt.Errorf("invalid MRPC collection")
 				return
 			}
-			if field.Value.Data != nil {
-				entries, ok := field.Value.Data.([]minigorpc.MapEntry)
-				if !ok {
-					err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid map value"}
-					return
-				}
-				decoded12 = make(map[bool]string, len(entries))
-				for _, entry := range entries {
-					rawdecodedKey, ok := entry.Key.Data.(bool)
-					if entry.Key.Type != "bool" || !ok {
-						err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid bool value"}
-						return
-					}
-					decodedKey := bool(rawdecodedKey)
-					rawdecodedItem, ok := entry.Value.Data.(string)
-					if entry.Value.Type != "string" || !ok {
-						err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
-						return
-					}
-					decodedItem := string(rawdecodedItem)
-					decoded12[decodedKey] = decodedItem
-				}
-			}
-			out.Flags, found12 = decoded12, true
+			out.Flags = field12
 		case 14:
 			if found13 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate Scalars.Numbers"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			var decoded13 map[int64]string
-			if field.Value.Type != "map[int64]string" {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid map value"}
+			found13 = true
+			var field13 map[int64]string
+			kindfield13 := d.Header("map[int64]string")
+			if kindfield13 == minigorpc.ValueMap {
+				count := d.Count()
+				field13 = make(map[int64]string, count)
+				for i := 0; i < count; i++ {
+					if d.Header("int64") != minigorpc.ValueInt {
+						err = fmt.Errorf("invalid MRPC typed value")
+						return
+					}
+					rawkey := d.Int()
+					key := int64(rawkey)
+					if int64(key) != rawkey {
+						err = fmt.Errorf("MRPC numeric overflow")
+						return
+					}
+					if d.Header("string") != minigorpc.ValueString {
+						err = fmt.Errorf("invalid MRPC typed value")
+						return
+					}
+					rawitem := d.String()
+					item := string(rawitem)
+					if _, exists := field13[key]; exists {
+						err = fmt.Errorf("duplicate MRPC map key")
+						return
+					}
+					field13[key] = item
+				}
+			} else if kindfield13 != minigorpc.ValueNil {
+				err = fmt.Errorf("invalid MRPC collection")
 				return
 			}
-			if field.Value.Data != nil {
-				entries, ok := field.Value.Data.([]minigorpc.MapEntry)
-				if !ok {
-					err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid map value"}
-					return
-				}
-				decoded13 = make(map[int64]string, len(entries))
-				for _, entry := range entries {
-					rawdecodedKey, ok := entry.Key.Data.(int64)
-					if entry.Key.Type != "int64" || !ok {
-						err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid int64 value"}
-						return
-					}
-					decodedKey := int64(rawdecodedKey)
-					if int64(decodedKey) != rawdecodedKey {
-						err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
-						return
-					}
-					rawdecodedItem, ok := entry.Value.Data.(string)
-					if entry.Value.Type != "string" || !ok {
-						err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
-						return
-					}
-					decodedItem := string(rawdecodedItem)
-					decoded13[decodedKey] = decodedItem
-				}
-			}
-			out.Numbers, found13 = decoded13, true
+			out.Numbers = field13
 		case 15:
 			if found14 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate Scalars.Type"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded14, ok := field.Value.Data.(string)
-			if field.Value.Type != "string" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+			found14 = true
+			if d.Header("string") != minigorpc.ValueString {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded14 := string(rawdecoded14)
-			out.Type, found14 = decoded14, true
+			rawfield14 := d.String()
+			field14 := string(rawfield14)
+			out.Type = field14
 		case 16:
 			if found15 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate Scalars.Next"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			var decoded15 *Scalars
-			if field.Value.Type != "optional[conformance.types.v1.Scalars]" {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid optional value"}
-				return
-			}
-			if field.Value.Data != nil {
-				raw, ok := field.Value.Data.(minigorpc.Value)
-				if !ok {
-					err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid optional value"}
-					return
-				}
-				var decodedItem Scalars
-				decodedItem, err = DecodeScalars(raw)
+			found15 = true
+			var field15 *Scalars
+			kindfield15 := d.Header("optional[conformance.types.v1.Scalars]")
+			if kindfield15 == minigorpc.ValueOptional {
+				var item Scalars
+				item, err = ReadScalars(d)
 				if err != nil {
 					return
 				}
-				decoded15 = &decodedItem
+				field15 = &item
+			} else if kindfield15 != minigorpc.ValueNil {
+				err = fmt.Errorf("invalid MRPC collection")
+				return
 			}
-			out.Next, found15 = decoded15, true
+			out.Next = field15
 		default:
-			return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "unknown MRPC field ID"}
+			return out, fmt.Errorf("unknown MRPC field")
 		}
 	}
-	if !found0 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing Scalars.I8"}
-	}
-	if !found1 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing Scalars.I16"}
-	}
-	if !found2 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing Scalars.I32"}
-	}
-	if !found3 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing Scalars.I64"}
-	}
-	if !found4 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing Scalars.U8"}
-	}
-	if !found5 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing Scalars.U16"}
-	}
-	if !found6 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing Scalars.U32"}
-	}
-	if !found7 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing Scalars.U64"}
-	}
-	if !found8 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing Scalars.F32"}
-	}
-	if !found9 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing Scalars.F64"}
-	}
-	if !found10 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing Scalars.C64"}
-	}
-	if !found11 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing Scalars.C128"}
-	}
-	if !found12 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing Scalars.Flags"}
-	}
-	if !found13 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing Scalars.Numbers"}
-	}
-	if !found14 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing Scalars.Type"}
-	}
-	if !found15 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing Scalars.Next"}
-	}
-	return out, nil
+	return out, d.Err()
 }
 
 type CounterHandler interface {
@@ -588,6 +780,21 @@ func ResolveCounter(ctx context.Context, value minigorpc.Value) (CounterHandler,
 type mrpcCounterResource struct{ handler CounterHandler }
 
 func (r *mrpcCounterResource) Invoke(ctx context.Context, method string, arguments []minigorpc.Value) (values []minigorpc.Value, err error) {
+	schema, schemaErr := minigorpc.NewSchema(nil, minigorpc.Limits{})
+	if schemaErr != nil {
+		return nil, schemaErr
+	}
+	encoded, encodeErr := schema.EncodeValues(arguments)
+	if encodeErr != nil {
+		return nil, encodeErr
+	}
+	result, callErr := r.InvokeEncoded(ctx, method, encoded)
+	if callErr != nil {
+		return nil, callErr
+	}
+	return result.Values()
+}
+func (r *mrpcCounterResource) InvokeEncoded(ctx context.Context, method string, arguments *minigorpc.EncodedValues) (values *minigorpc.EncodedValues, err error) {
 	defer func() {
 		if recover() != nil {
 			values = nil
@@ -599,17 +806,18 @@ func (r *mrpcCounterResource) Invoke(ctx context.Context, method string, argumen
 	}
 	switch method {
 	case "Add":
-		if len(arguments) != 1 {
-			return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: "invalid argument count"}
-		}
-		rawargument0, ok := arguments[0].Data.(int64)
-		if arguments[0].Type != "int64" || !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid int64 value"}
+		d := arguments.Decoder(1)
+		if d.Header("int64") != minigorpc.ValueInt {
+			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
+		rawargument0 := d.Int()
 		argument0 := int64(rawargument0)
 		if int64(argument0) != rawargument0 {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			err = fmt.Errorf("MRPC numeric overflow")
+			return
+		}
+		if err = d.Done(); err != nil {
 			return
 		}
 		var result0 int64
@@ -617,10 +825,14 @@ func (r *mrpcCounterResource) Invoke(ctx context.Context, method string, argumen
 		if err != nil {
 			return nil, err
 		}
-		values = make([]minigorpc.Value, 0, 1)
-		encoded0 := minigorpc.Value{Type: "int64", Data: int64(result0)}
-		values = append(values, encoded0)
-		return values, nil
+		w := arguments.Schema().Encoder(1)
+		if !w.Begin("int64", minigorpc.ValueInt) {
+			err = w.Err()
+			return
+		}
+		w.Int(int64(result0))
+		w.End()
+		return w.Finish()
 	default:
 		return nil, fmt.Errorf("unknown resource method %q", method)
 	}
@@ -647,30 +859,39 @@ func (c *CounterClient) Add(ctx context.Context, arg0 int64) (out0 int64, err er
 		err = referenceErr
 		return
 	}
-	arguments := make([]minigorpc.Value, 0, 1)
-	encoded0 := minigorpc.Value{Type: "int64", Data: int64(arg0)}
-	arguments = append(arguments, encoded0)
-	result, callErr := c.state.RouteSet().Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: MRPCContractID, ResourceTypeHash: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d"}, Receiver: receiverValue.Resource, Arguments: arguments})
+	w := c.state.RouteSet().Schema().Encoder(1)
+	if !w.Begin("int64", minigorpc.ValueInt) {
+		err = w.Err()
+		return
+	}
+	w.Int(int64(arg0))
+	w.End()
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	result, callErr := c.state.RouteSet().Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: MRPCContractID, ResourceTypeHash: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", Final: true}, Receiver: receiverValue.Resource, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
 	}
 	defer result.Discard(context.Background())
-	if len(result.Values) != 1 {
-		err = fmt.Errorf("MRPC method returned %d values, want 1", len(result.Values))
+	d := result.Encoded.Decoder(1)
+	if d.Header("int64") != minigorpc.ValueInt {
+		err = fmt.Errorf("invalid MRPC typed value")
 		return
 	}
-	rawdecoded0, ok := result.Values[0].Data.(int64)
-	if result.Values[0].Type != "int64" || !ok {
-		err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid int64 value"}
-		return
-	}
+	rawdecoded0 := d.Int()
 	decoded0 := int64(rawdecoded0)
 	if int64(decoded0) != rawdecoded0 {
-		err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+		err = fmt.Errorf("MRPC numeric overflow")
 		return
 	}
 	out0 = decoded0
+	if err = d.Done(); err != nil {
+		return
+	}
 	if acceptErr := result.Accept(ctx); acceptErr != nil {
 		err = acceptErr
 	}
@@ -684,6 +905,28 @@ func (c *CounterClient) Close(ctx context.Context) error {
 }
 func Contract() minigorpc.Contract {
 	return minigorpc.Contract{Protocol: minigorpc.ContractProtocol, Methods: []minigorpc.Method{
-		minigorpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: MRPCContractID, ResourceTypeHash: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d"},
+		minigorpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: MRPCContractID, ResourceTypeHash: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", Final: true},
+	}, ValueTypes: []string{
+		"1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d",
+		"bool",
+		"complex128",
+		"complex64",
+		"conformance.types.v1.Details",
+		"conformance.types.v1.Mode",
+		"conformance.types.v1.Scalars",
+		"float32",
+		"float64",
+		"int16",
+		"int32",
+		"int64",
+		"int8",
+		"map[bool]string",
+		"map[int64]string",
+		"optional[conformance.types.v1.Scalars]",
+		"string",
+		"uint16",
+		"uint32",
+		"uint64",
+		"uint8",
 	}}
 }

@@ -19,6 +19,7 @@ fn method() -> Method {
         name: "echo".into(),
         contract_hash: "a".repeat(64),
         resource_type_hash: String::new(),
+        final_result: false,
     }
 }
 

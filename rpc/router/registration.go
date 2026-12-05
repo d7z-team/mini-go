@@ -325,6 +325,23 @@ func (l *registrationLease) Invoke(ctx context.Context, method rpc.Method, argum
 	return provider.Invoke(ctx, method, arguments)
 }
 
+func (l *registrationLease) InvokeEncoded(ctx context.Context, method rpc.Method, arguments *rpc.EncodedValues) (*rpc.ProviderResult, error) {
+	l.mu.Lock()
+	provider := l.provider
+	l.mu.Unlock()
+	if provider == nil {
+		return nil, rpc.StatusError{Code: rpc.CodeUnavailable, Message: "RPC provider lease is closed"}
+	}
+	if encoded, ok := provider.(rpc.EncodedProviderLease); ok {
+		return encoded.InvokeEncoded(ctx, method, arguments)
+	}
+	values, err := arguments.Values()
+	if err != nil {
+		return nil, err
+	}
+	return provider.Invoke(ctx, method, values)
+}
+
 func (l *registrationLease) Close() error {
 	if l == nil {
 		return nil

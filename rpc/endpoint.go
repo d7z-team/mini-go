@@ -13,6 +13,8 @@ import (
 // MessageConn is the ordered full-duplex binary connection used by Endpoint.
 // Each Read or Write transfers one physical protocol fragment. Close must
 // unblock active operations.
+// Read transfers ownership of its returned bytes. Write borrows its input
+// until it returns, including when the connection buffers asynchronous output.
 type MessageConn interface {
 	Read(context.Context) ([]byte, error)
 	Write(context.Context, []byte) error
@@ -29,6 +31,9 @@ type EndpointOptions struct {
 	AdmissionTimeout time.Duration
 	// MaxCallDuration optionally bounds remote handler execution. Zero is unlimited.
 	MaxCallDuration time.Duration
+	Observer        CallObserver
+	// Budget optionally shares bytes and handler admission with other endpoints.
+	Budget *Budget
 }
 
 // EndpointServices contains optional inbound capabilities exposed to the peer.
@@ -61,6 +66,8 @@ type endpointActive struct {
 }
 
 type endpointResult struct {
+	method    Method
+	bytes     int
 	binding   uint64
 	result    *Result
 	expiresAt time.Time
@@ -69,14 +76,20 @@ type endpointResult struct {
 	retiring  bool
 }
 
+type endpointBindingPlan struct {
+	contract Contract
+	schema   *Schema
+}
+
 type endpointWrite struct {
-	frame    endpointFrame
-	payload  []byte
-	done     chan error
-	ctx      context.Context
-	control  bool
-	queuedAt time.Time
-	sentAt   time.Time
+	frame            endpointFrame
+	payload          []byte
+	done             chan error
+	ctx              context.Context
+	control          bool
+	queuedAt         time.Time
+	sentAt           time.Time
+	observationReady time.Time
 }
 
 const (
@@ -100,6 +113,7 @@ type Endpoint struct {
 	requestWrites        chan endpointWrite
 	writerDone           chan struct{}
 	readerDone           chan struct{}
+	maintenanceWG        sync.WaitGroup
 	stopping             chan struct{}
 	requestGate          chan struct{}
 	mu                   sync.Mutex
@@ -110,6 +124,7 @@ type Endpoint struct {
 	pending              map[uint64]endpointPending
 	active               map[uint64]endpointActive
 	inbound              map[uint64]*RouteSet
+	inboundPlans         map[uint64]endpointBindingPlan
 	outbound             map[uint64]*RouteSet
 	inboundLease         map[uint64]time.Time
 	inboundOperations    map[uint64]time.Time
@@ -123,12 +138,19 @@ type Endpoint struct {
 	activeControls       int
 	resultReservations   int
 	queuedWriteBytes     int
+	resultBytes          int
+	receivedBytes        int
+	peerCredit           int
+	creditWake           chan struct{}
+	receipts             map[*endpointReceipt]struct{}
 	queuedControlBytes   int
 	inboundReservations  int
 	outboundReservations int
 	peerOrigin           string
 	peerLeaseTTL         time.Duration
 	state                endpointState
+	draining             bool
+	peerDraining         bool
 	closeErr             error
 
 	handshake       chan struct{}
@@ -178,6 +200,8 @@ func OpenEndpoint(conn MessageConn, services EndpointServices, options EndpointO
 		conn: conn, limits: limits, outboundLimits: limits, services: services, peer: peer, options: options,
 		origin: hex.EncodeToString(nonce[:]), pending: make(map[uint64]endpointPending),
 		active: make(map[uint64]endpointActive), inbound: make(map[uint64]*RouteSet),
+		inboundPlans: make(map[uint64]endpointBindingPlan),
+		creditWake:   make(chan struct{}, 1), receipts: make(map[*endpointReceipt]struct{}),
 		outbound: make(map[uint64]*RouteSet), inboundLease: make(map[uint64]time.Time),
 		inboundOperations: make(map[uint64]time.Time),
 		outboundLease:     make(map[uint64]time.Time), outboundOperations: make(map[uint64]time.Time), results: make(map[uint64]endpointResult),
@@ -250,6 +274,10 @@ func (e *Endpoint) Bind(ctx context.Context, request BindRequest) (*RouteSet, er
 	if err != nil {
 		return nil, err
 	}
+	schema, err := NewSchema(contract.ValueTypes, limits)
+	if err != nil {
+		return nil, err
+	}
 	response, err := e.request(ctx, endpointFrame{
 		Kind:     "bind",
 		Contract: &contract,
@@ -266,40 +294,96 @@ func (e *Endpoint) Bind(ctx context.Context, request BindRequest) (*RouteSet, er
 	lease := time.Duration(response.LeaseTTL)
 	var routes *RouteSet
 	routes = newRemoteRouteSet(response.Epoch, e.limits, contract.Methods, &remoteBinding{
-		call: func(callCtx context.Context, call Call) (*Result, error) {
+		call: func(callCtx context.Context, call Call) (retResult *Result, retErr error) {
+			var observed *callObservation
+			if e.options.Observer != nil {
+				observed = &callObservation{}
+				callCtx = context.WithValue(callCtx, observationKey{}, observed)
+			}
+			started := observed.start()
+			var requestBytes, responseBytes int
+			defer func() {
+				if e.options.Observer != nil {
+					code, _ := CodeOf(retErr)
+					e.options.Observer(observed.event(CallEvent{Phase: "call", Method: call.Method, Side: "client", Duration: time.Since(started), Code: code, RequestBytes: requestBytes, ResponseBytes: responseBytes}))
+				}
+			}()
 			if err := e.Ready(callCtx); err != nil {
 				return nil, err
 			}
-			arguments, err := EncodeValues(call.Arguments, limits)
+			var arguments []byte
+			var err error
+			stage := observed.start()
+			if call.Encoded != nil {
+				var encoded *EncodedValues
+				encoded, err = schema.Convert(call.Encoded)
+				if err == nil {
+					arguments = encoded.data
+				}
+			} else {
+				arguments, err = schema.Encode(call.Arguments)
+			}
+			observed.add("encode", stage)
 			if err != nil {
 				if errors.Is(err, errValueLimit) {
 					return nil, StatusError{Code: CodeResourceExhausted, Message: err.Error()}
 				}
 				return nil, StatusError{Code: CodeInvalidArgument, Message: err.Error()}
 			}
-			wiredCall := &wireCall{Method: call.Method, Arguments: arguments}
+			wiredCall := &wireCall{Arguments: arguments}
+			requestBytes = len(arguments)
+			for slot, method := range contract.Methods {
+				if method == call.Method {
+					wiredCall.Slot = uint64(slot)
+					break
+				}
+			}
 			if call.Receiver != nil {
 				ref := *call.Receiver
 				wiredCall.Receiver = &ref
 			}
-			response, err := e.request(callCtx, endpointFrame{Kind: "call", Binding: binding, Call: wiredCall})
+			response, err := e.request(callCtx, endpointFrame{Kind: "call", Binding: binding, Call: wiredCall, Metadata: RequestMetadata(callCtx)})
+			responseBytes = len(response.Values)
 			if err != nil {
 				return nil, err
 			}
-			values, err := DecodeValues(response.Values, limits)
+			stage = observed.start()
+			values, err := schema.parseOwned(response.Values)
+			observed.add("decode", stage)
 			if err != nil {
 				return nil, StatusError{Code: CodeProtocol, Message: err.Error()}
 			}
 			operationID := response.TargetID
+			if response.Kind == "done" {
+				return &Result{Encoded: values, Metadata: response.Metadata, Trailers: response.Trailers}, nil
+			}
 			e.mu.Lock()
 			currentExpiry, tracked := e.outboundOperations[operationID]
 			now := time.Now()
 			expired := !tracked || currentExpiry.IsZero() || !now.Before(currentExpiry)
 			e.mu.Unlock()
-			result := &Result{Values: values, accept: func(accept bool) error {
+			result := &Result{Encoded: values, Metadata: response.Metadata, Trailers: response.Trailers, accept: func(accept bool) error {
+				if !accept {
+					select {
+					case <-e.stopping:
+						return nil
+					default:
+					}
+				}
 				controlCtx, cancel := e.controlContext()
 				defer cancel()
+				var decision *callObservation
+				if e.options.Observer != nil {
+					decision = &callObservation{}
+					controlCtx = context.WithValue(controlCtx, observationKey{}, decision)
+				}
+				decisionStart := decision.start()
 				_, err := e.request(controlCtx, endpointFrame{Kind: "decision", Binding: binding, TargetID: operationID, Accept: accept})
+				if decision != nil {
+					decision.add("decision", decisionStart)
+					code, _ := CodeOf(err)
+					e.options.Observer(decision.event(CallEvent{Phase: "decision", Method: call.Method, Side: "client", CallID: operationID, Duration: time.Since(decisionStart), Code: code}))
+				}
 				if err == nil {
 					e.mu.Lock()
 					delete(e.outboundOperations, operationID)
@@ -317,6 +401,11 @@ func (e *Endpoint) Bind(ctx context.Context, request BindRequest) (*RouteSet, er
 			return result, nil
 		},
 		drop: func(dropCtx context.Context, ref ResourceRef) error {
+			select {
+			case <-e.stopping:
+				return nil
+			default:
+			}
 			dropCtx, cancel := context.WithCancel(dropCtx)
 			defer cancel()
 			_, err := e.request(dropCtx, endpointFrame{Kind: "drop", Binding: binding, Ref: &ref})
@@ -326,6 +415,11 @@ func (e *Endpoint) Bind(ctx context.Context, request BindRequest) (*RouteSet, er
 			return err
 		},
 		close: func() error {
+			select {
+			case <-e.stopping:
+				return nil
+			default:
+			}
 			controlCtx, cancel := e.controlContext()
 			defer cancel()
 			_, err := e.request(controlCtx, endpointFrame{Kind: "close", Binding: binding})
@@ -340,6 +434,7 @@ func (e *Endpoint) Bind(ctx context.Context, request BindRequest) (*RouteSet, er
 			return err
 		},
 	})
+	routes.schema = schema
 	e.mu.Lock()
 	e.outboundReservations--
 	reserved = false

@@ -5,7 +5,7 @@ import (
 )
 
 // FFIProtocol identifies the binary MRPC envelope carried by FFIRoute.
-const FFIProtocol = "minigo.mrpc.ffi/v4"
+const FFIProtocol = "minigo.mrpc.ffi/v6"
 
 type ffiRequest struct {
 	Version      string
@@ -70,6 +70,22 @@ func decodeFFIRequest(data []byte, limits Limits) (ffiRequest, error) {
 			request.Contract.Methods[index], err = decodeWireMethod(decoder)
 			if err != nil {
 				break
+			}
+		}
+	}
+	if err == nil {
+		var count uint64
+		count, err = decoder.Uint()
+		if err == nil && count > uint64(limits.MaxMethods) {
+			err = errors.New("MRPC schema type limit exceeded")
+		}
+		if err == nil && count > 0 {
+			request.Contract.ValueTypes = make([]string, int(count))
+			for i := range request.Contract.ValueTypes {
+				request.Contract.ValueTypes[i], err = decoder.String()
+				if err != nil {
+					break
+				}
 			}
 		}
 	}

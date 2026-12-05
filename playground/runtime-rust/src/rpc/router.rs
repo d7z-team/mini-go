@@ -913,6 +913,20 @@ struct RegisteredLease {
     done: watch::Receiver<Option<Result<()>>>,
 }
 impl ProviderLease for RegisteredLease {
+    fn invoke_encoded(
+        &self,
+        context: CallContext,
+        method: Method,
+        arguments: EncodedValues,
+    ) -> BoxFuture<'_, Result<ProviderResult>> {
+        Box::pin(async move {
+            tokio::select! {
+                biased;
+                _=self.closing.cancelled()=>Err(Status::new("unavailable","RPC registration closed")),
+                result=self.lease.invoke_encoded(context,method,arguments)=>result,
+            }
+        })
+    }
     fn invoke(
         &self,
         context: CallContext,

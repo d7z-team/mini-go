@@ -17,59 +17,98 @@ type FmtStreamFault struct {
 }
 
 func EncodeFmtStreamFault(value FmtStreamFault) (out minigorpc.Value, err error) {
-	fields := make([]minigorpc.Field, 0, 2)
-	encoded0 := minigorpc.Value{Type: "string", Data: value.Code}
-	fields = append(fields, minigorpc.Field{ID: 1, Value: encoded0})
-	encoded1 := minigorpc.Value{Type: "string", Data: value.Message}
-	fields = append(fields, minigorpc.Field{ID: 2, Value: encoded1})
-	out = minigorpc.Value{Type: "std.fmt.v1.streamFault", Data: fields}
-	return
+	schema, _ := minigorpc.NewSchema(nil, minigorpc.Limits{})
+	w := schema.Encoder(1)
+	if err = WriteFmtStreamFault(w, value); err != nil {
+		return
+	}
+	encoded, err := w.Finish()
+	if err != nil {
+		return
+	}
+	values, err := encoded.Values()
+	if err != nil {
+		return
+	}
+	return values[0], nil
 }
 func DecodeFmtStreamFault(value minigorpc.Value) (out FmtStreamFault, err error) {
-	if value.Type != "std.fmt.v1.streamFault" {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid FmtStreamFault value"}
+	schema, _ := minigorpc.NewSchema(nil, minigorpc.Limits{})
+	encoded, err := schema.EncodeValues([]minigorpc.Value{value})
+	if err != nil {
+		return
 	}
-	fields, ok := value.Data.([]minigorpc.Field)
-	if !ok {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid FmtStreamFault fields"}
+	d := encoded.Decoder(1)
+	out, err = ReadFmtStreamFault(d)
+	if err == nil {
+		err = d.Done()
 	}
-	found0 := false
-	found1 := false
-	for _, field := range fields {
-		switch field.ID {
+	return
+}
+func WriteFmtStreamFault(w *minigorpc.ValueEncoder, value FmtStreamFault) (err error) {
+	if !w.Begin("std.fmt.v1.streamFault", minigorpc.ValueStruct) {
+		return w.Err()
+	}
+	if !w.Size(2, 1) {
+		return w.Err()
+	}
+	w.Uint(1)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(value.Code)
+	w.End()
+	w.Uint(2)
+	if !w.Begin("string", minigorpc.ValueString) {
+		err = w.Err()
+		return
+	}
+	w.String(value.Message)
+	w.End()
+	w.End()
+	return w.Err()
+}
+func ReadFmtStreamFault(d *minigorpc.ValueDecoder) (out FmtStreamFault, err error) {
+	if d.Header("std.fmt.v1.streamFault") != minigorpc.ValueStruct {
+		return out, fmt.Errorf("invalid MRPC message")
+	}
+	if d.Count() != 2 {
+		return out, fmt.Errorf("invalid MRPC field count")
+	}
+	var found0 bool
+	var found1 bool
+	for i := 0; i < 2; i++ {
+		switch d.Uint() {
 		case 1:
 			if found0 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate FmtStreamFault.Code"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded0, ok := field.Value.Data.(string)
-			if field.Value.Type != "string" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+			found0 = true
+			if d.Header("string") != minigorpc.ValueString {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded0 := string(rawdecoded0)
-			out.Code, found0 = decoded0, true
+			rawfield0 := d.String()
+			field0 := string(rawfield0)
+			out.Code = field0
 		case 2:
 			if found1 {
-				return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "duplicate FmtStreamFault.Message"}
+				return out, fmt.Errorf("duplicate MRPC field")
 			}
-			rawdecoded1, ok := field.Value.Data.(string)
-			if field.Value.Type != "string" || !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid string value"}
+			found1 = true
+			if d.Header("string") != minigorpc.ValueString {
+				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			decoded1 := string(rawdecoded1)
-			out.Message, found1 = decoded1, true
+			rawfield1 := d.String()
+			field1 := string(rawfield1)
+			out.Message = field1
 		default:
-			return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "unknown MRPC field ID"}
+			return out, fmt.Errorf("unknown MRPC field")
 		}
 	}
-	if !found0 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing FmtStreamFault.Code"}
-	}
-	if !found1 {
-		return out, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "missing FmtStreamFault.Message"}
-	}
-	return out, nil
+	return out, d.Err()
 }
 
 type FmtConsoleHandler interface {
@@ -77,8 +116,8 @@ type FmtConsoleHandler interface {
 	Read(context.Context, int64) ([]uint8, FmtStreamFault, error)
 }
 
-func invokeFmtConsoleWrite(handler FmtConsoleHandler) minigorpc.MethodHandler {
-	return func(ctx context.Context, arguments []minigorpc.Value) (values []minigorpc.Value, err error) {
+func invokeFmtConsoleWrite(handler FmtConsoleHandler) minigorpc.EncodedMethodHandler {
+	return func(ctx context.Context, arguments *minigorpc.EncodedValues) (values *minigorpc.EncodedValues, err error) {
 		defer func() {
 			if recover() != nil {
 				values = nil
@@ -88,31 +127,27 @@ func invokeFmtConsoleWrite(handler FmtConsoleHandler) minigorpc.MethodHandler {
 		if handler == nil {
 			return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: "service handler is unavailable"}
 		}
-		if len(arguments) != 2 {
-			return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: "invalid argument count"}
-		}
-		rawargument0, ok := arguments[0].Data.(int64)
-		if arguments[0].Type != "int64" || !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid int64 value"}
+		d := arguments.Decoder(2)
+		if d.Header("int64") != minigorpc.ValueInt {
+			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
+		rawargument0 := d.Int()
 		argument0 := int64(rawargument0)
 		if int64(argument0) != rawargument0 {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			err = fmt.Errorf("MRPC numeric overflow")
 			return
 		}
 		var argument1 []uint8
-		if arguments[1].Type != "[]uint8" {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid []uint8 value"}
+		kindargument1 := d.Header("[]uint8")
+		if kindargument1 == minigorpc.ValueBytes {
+			argument1 = d.Bytes()
+		} else if kindargument1 != minigorpc.ValueNil {
+			err = fmt.Errorf("invalid MRPC collection")
 			return
 		}
-		if arguments[1].Data != nil {
-			raw, ok := arguments[1].Data.([]byte)
-			if !ok {
-				err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid []uint8 value"}
-				return
-			}
-			argument1 = append([]byte{}, raw...)
+		if err = d.Done(); err != nil {
+			return
 		}
 		var result0 int64
 		var result1 FmtStreamFault
@@ -120,20 +155,22 @@ func invokeFmtConsoleWrite(handler FmtConsoleHandler) minigorpc.MethodHandler {
 		if err != nil {
 			return nil, err
 		}
-		values = make([]minigorpc.Value, 0, 2)
-		encoded0 := minigorpc.Value{Type: "int64", Data: int64(result0)}
-		values = append(values, encoded0)
-		var encoded1 minigorpc.Value
-		encoded1, err = EncodeFmtStreamFault(result1)
+		w := arguments.Schema().Encoder(2)
+		if !w.Begin("int64", minigorpc.ValueInt) {
+			err = w.Err()
+			return
+		}
+		w.Int(int64(result0))
+		w.End()
+		err = WriteFmtStreamFault(w, result1)
 		if err != nil {
 			return
 		}
-		values = append(values, encoded1)
-		return values, nil
+		return w.Finish()
 	}
 }
-func invokeFmtConsoleRead(handler FmtConsoleHandler) minigorpc.MethodHandler {
-	return func(ctx context.Context, arguments []minigorpc.Value) (values []minigorpc.Value, err error) {
+func invokeFmtConsoleRead(handler FmtConsoleHandler) minigorpc.EncodedMethodHandler {
+	return func(ctx context.Context, arguments *minigorpc.EncodedValues) (values *minigorpc.EncodedValues, err error) {
 		defer func() {
 			if recover() != nil {
 				values = nil
@@ -143,17 +180,18 @@ func invokeFmtConsoleRead(handler FmtConsoleHandler) minigorpc.MethodHandler {
 		if handler == nil {
 			return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: "service handler is unavailable"}
 		}
-		if len(arguments) != 1 {
-			return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: "invalid argument count"}
-		}
-		rawargument0, ok := arguments[0].Data.(int64)
-		if arguments[0].Type != "int64" || !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid int64 value"}
+		d := arguments.Decoder(1)
+		if d.Header("int64") != minigorpc.ValueInt {
+			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
+		rawargument0 := d.Int()
 		argument0 := int64(rawargument0)
 		if int64(argument0) != rawargument0 {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+			err = fmt.Errorf("MRPC numeric overflow")
+			return
+		}
+		if err = d.Done(); err != nil {
 			return
 		}
 		var result0 []uint8
@@ -162,25 +200,32 @@ func invokeFmtConsoleRead(handler FmtConsoleHandler) minigorpc.MethodHandler {
 		if err != nil {
 			return nil, err
 		}
-		values = make([]minigorpc.Value, 0, 2)
-		encoded0 := minigorpc.Value{Type: "[]uint8"}
-		if result0 != nil {
-			encoded0.Data = append([]byte{}, result0...)
+		w := arguments.Schema().Encoder(2)
+		if result0 == nil {
+			if !w.Begin("[]uint8", minigorpc.ValueNil) {
+				err = w.Err()
+				return
+			}
+			w.End()
+		} else {
+			if !w.Begin("[]uint8", minigorpc.ValueBytes) {
+				err = w.Err()
+				return
+			}
+			w.Bytes(result0)
+			w.End()
 		}
-		values = append(values, encoded0)
-		var encoded1 minigorpc.Value
-		encoded1, err = EncodeFmtStreamFault(result1)
+		err = WriteFmtStreamFault(w, result1)
 		if err != nil {
 			return
 		}
-		values = append(values, encoded1)
-		return values, nil
+		return w.Finish()
 	}
 }
 func NewFmtConsoleProvider(handler FmtConsoleHandler) (minigorpc.Provider, error) {
 	provider, err := minigorpc.NewProvider(
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.fmt.v1::console.Write", Service: "std.fmt.v1::console", Name: "Write", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Invoke: invokeFmtConsoleWrite(handler)},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.fmt.v1::console.Read", Service: "std.fmt.v1::console", Name: "Read", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Invoke: invokeFmtConsoleRead(handler)},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.fmt.v1::console.Write", Service: "std.fmt.v1::console", Name: "Write", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeFmtConsoleWrite(handler)},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.fmt.v1::console.Read", Service: "std.fmt.v1::console", Name: "Read", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeFmtConsoleRead(handler)},
 	)
 	return provider, err
 }
@@ -199,8 +244,14 @@ func BindFmtConsoleClient(ctx context.Context, binder minigorpc.Binder, options 
 }
 func FmtConsoleContract() minigorpc.Contract {
 	return minigorpc.Contract{Protocol: minigorpc.ContractProtocol, Methods: []minigorpc.Method{
-		minigorpc.Method{ID: "std.fmt.v1::console.Write", Service: "std.fmt.v1::console", Name: "Write", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "std.fmt.v1::console.Read", Service: "std.fmt.v1::console", Name: "Read", ContractHash: MRPCContractID, ResourceTypeHash: ""},
+		minigorpc.Method{ID: "std.fmt.v1::console.Write", Service: "std.fmt.v1::console", Name: "Write", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "std.fmt.v1::console.Read", Service: "std.fmt.v1::console", Name: "Read", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+	}, ValueTypes: []string{
+		"[]uint8",
+		"int64",
+		"std.fmt.v1.streamFault",
+		"string",
+		"uint8",
 	}}
 }
 func (c *FmtConsoleClient) Write(ctx context.Context, arg0 int64, arg1 []uint8) (out0 int64, out1 FmtStreamFault, err error) {
@@ -212,41 +263,59 @@ func (c *FmtConsoleClient) Write(ctx context.Context, arg0 int64, arg1 []uint8) 
 			out1 = zero1
 		}
 	}()
-	arguments := make([]minigorpc.Value, 0, 2)
-	encoded0 := minigorpc.Value{Type: "int64", Data: int64(arg0)}
-	arguments = append(arguments, encoded0)
-	encoded1 := minigorpc.Value{Type: "[]uint8"}
-	if arg1 != nil {
-		encoded1.Data = append([]byte{}, arg1...)
+	w := c.routes.Schema().Encoder(2)
+	if !w.Begin("int64", minigorpc.ValueInt) {
+		err = w.Err()
+		return
 	}
-	arguments = append(arguments, encoded1)
-	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.fmt.v1::console.Write", Service: "std.fmt.v1::console", Name: "Write", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Receiver: nil, Arguments: arguments})
+	w.Int(int64(arg0))
+	w.End()
+	if arg1 == nil {
+		if !w.Begin("[]uint8", minigorpc.ValueNil) {
+			err = w.Err()
+			return
+		}
+		w.End()
+	} else {
+		if !w.Begin("[]uint8", minigorpc.ValueBytes) {
+			err = w.Err()
+			return
+		}
+		w.Bytes(arg1)
+		w.End()
+	}
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.fmt.v1::console.Write", Service: "std.fmt.v1::console", Name: "Write", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, Receiver: nil, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
 	}
 	defer result.Discard(context.Background())
-	if len(result.Values) != 2 {
-		err = fmt.Errorf("MRPC method returned %d values, want 2", len(result.Values))
+	d := result.Encoded.Decoder(2)
+	if d.Header("int64") != minigorpc.ValueInt {
+		err = fmt.Errorf("invalid MRPC typed value")
 		return
 	}
-	rawdecoded0, ok := result.Values[0].Data.(int64)
-	if result.Values[0].Type != "int64" || !ok {
-		err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid int64 value"}
-		return
-	}
+	rawdecoded0 := d.Int()
 	decoded0 := int64(rawdecoded0)
 	if int64(decoded0) != rawdecoded0 {
-		err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "numeric overflow"}
+		err = fmt.Errorf("MRPC numeric overflow")
 		return
 	}
 	out0 = decoded0
 	var decoded1 FmtStreamFault
-	decoded1, err = DecodeFmtStreamFault(result.Values[1])
+	decoded1, err = ReadFmtStreamFault(d)
 	if err != nil {
 		return
 	}
 	out1 = decoded1
+	if err = d.Done(); err != nil {
+		return
+	}
 	if acceptErr := result.Accept(ctx); acceptErr != nil {
 		err = acceptErr
 	}
@@ -261,39 +330,43 @@ func (c *FmtConsoleClient) Read(ctx context.Context, arg0 int64) (out0 []uint8, 
 			out1 = zero1
 		}
 	}()
-	arguments := make([]minigorpc.Value, 0, 1)
-	encoded0 := minigorpc.Value{Type: "int64", Data: int64(arg0)}
-	arguments = append(arguments, encoded0)
-	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.fmt.v1::console.Read", Service: "std.fmt.v1::console", Name: "Read", ContractHash: MRPCContractID, ResourceTypeHash: ""}, Receiver: nil, Arguments: arguments})
+	w := c.routes.Schema().Encoder(1)
+	if !w.Begin("int64", minigorpc.ValueInt) {
+		err = w.Err()
+		return
+	}
+	w.Int(int64(arg0))
+	w.End()
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.fmt.v1::console.Read", Service: "std.fmt.v1::console", Name: "Read", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, Receiver: nil, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
 	}
 	defer result.Discard(context.Background())
-	if len(result.Values) != 2 {
-		err = fmt.Errorf("MRPC method returned %d values, want 2", len(result.Values))
-		return
-	}
+	d := result.Encoded.Decoder(2)
 	var decoded0 []uint8
-	if result.Values[0].Type != "[]uint8" {
-		err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid []uint8 value"}
+	kinddecoded0 := d.Header("[]uint8")
+	if kinddecoded0 == minigorpc.ValueBytes {
+		decoded0 = d.Bytes()
+	} else if kinddecoded0 != minigorpc.ValueNil {
+		err = fmt.Errorf("invalid MRPC collection")
 		return
-	}
-	if result.Values[0].Data != nil {
-		raw, ok := result.Values[0].Data.([]byte)
-		if !ok {
-			err = minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid []uint8 value"}
-			return
-		}
-		decoded0 = append([]byte{}, raw...)
 	}
 	out0 = decoded0
 	var decoded1 FmtStreamFault
-	decoded1, err = DecodeFmtStreamFault(result.Values[1])
+	decoded1, err = ReadFmtStreamFault(d)
 	if err != nil {
 		return
 	}
 	out1 = decoded1
+	if err = d.Done(); err != nil {
+		return
+	}
 	if acceptErr := result.Accept(ctx); acceptErr != nil {
 		err = acceptErr
 	}
@@ -307,7 +380,13 @@ func (c *FmtConsoleClient) Close() error {
 }
 func Contract() minigorpc.Contract {
 	return minigorpc.Contract{Protocol: minigorpc.ContractProtocol, Methods: []minigorpc.Method{
-		minigorpc.Method{ID: "std.fmt.v1::console.Write", Service: "std.fmt.v1::console", Name: "Write", ContractHash: MRPCContractID, ResourceTypeHash: ""},
-		minigorpc.Method{ID: "std.fmt.v1::console.Read", Service: "std.fmt.v1::console", Name: "Read", ContractHash: MRPCContractID, ResourceTypeHash: ""},
+		minigorpc.Method{ID: "std.fmt.v1::console.Write", Service: "std.fmt.v1::console", Name: "Write", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "std.fmt.v1::console.Read", Service: "std.fmt.v1::console", Name: "Read", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+	}, ValueTypes: []string{
+		"[]uint8",
+		"int64",
+		"std.fmt.v1.streamFault",
+		"string",
+		"uint8",
 	}}
 }

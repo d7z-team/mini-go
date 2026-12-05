@@ -284,6 +284,28 @@ CFG 共用局部变量的定义、使用与逃逸事实。仅用于字段投影�
 | Router / publication | 路由快照、原子替换、旧 binding 和关闭责任 |
 | TypeScript RPC | Worker、provider 清理和 Browser/Node 一致性 |
 
+错误 metadata 同时经过本地 binding、Endpoint 回包和 Worker 序列化；维护错误转换时保留 headers、trailers，
+并以 context 补齐状态中未设置的组。FFI 的参数、结果与 provider 事件沿用其二进制 envelope，
+原生调用 context 和 VM scope 各自归所属 owner 管理。
+
+Endpoint 线缆为 `minigo.rpc.endpoint.v13`：`MGRP` 版本 2 按消息种类编码，
+`MGRF` 版本 1 承载物理分片。`minigo.rpc.contract.v3` 的方法描述固定交付方式，
+Bind 固定 method slot 和生成的 `ValueTypes` 类型表；
+Call 使用方法序号，schema codec 用短序号表达值类型。生成 codec 直接读写类型化字节，
+`EncodedValues` 保留不可变载荷与资源位置；跨词汇表只流式转换类型头。动态 API 按需构造 Value。
+MRPC FFI envelope 为 `minigo.mrpc.ffi/v6`，参数、结果和 provider 事件使用所属绑定的 schema。类型表、metadata、交付模式和 credit 修改需同步三端
+及[共享 wire 语料](testdata/rpc/wire)。类型表计费和结果字节计费以编码大小为依据，
+对象数量与值深度／元素上限分别约束元数据和动态结构。
+
+Go 的[值编解码](rpc/value_codec.go)拥有动态与 typed 共用的 wire kind，
+[raw 载荷](rpc/encoded.go)负责校验、类型头转换和资源位置映射；两者独立于 Endpoint 分帧。
+共享 schema 语料同时核对动态解码、raw 解码和词汇表转换；varint fuzz 以标准库重新编码作为规范形式的独立参照。
+
+数据消息的开始顺序单调递增，完成顺序允许交错；请求 ID 在首个分片校验。
+发送按需物化一个分片，控制流最多连续推进 4 次后让可发送数据前进。
+接收额度由组装器转交给调用或待处理回复，消费后通过 credit 控制帧归还。
+临时结果持有字节计费直至决策、绑定关闭、租约到期或连接清理；测试同时核对这些路径的预算归还。
+
 ### 跨后端调试输入
 
 根生成入口使用原生 `mini-go build`，从 `testdata/debug/source/` 生成执行镜像、补丁、独立符号和源码映射。

@@ -1,7 +1,6 @@
 package rpc
 
 import (
-	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -12,7 +11,8 @@ import (
 
 // wireEncoder appends deterministic primitive values to one wire payload.
 type wireEncoder struct {
-	data []byte
+	data  []byte
+	types map[string]uint64
 }
 
 // Bytes returns a copy of the encoded payload.
@@ -75,6 +75,7 @@ type wireDecoder struct {
 	data   []byte
 	offset int
 	limit  int
+	types  []string
 }
 
 // newWireDecoder prepares immutable data for deterministic bounded decoding.
@@ -126,9 +127,9 @@ func (d *wireDecoder) Uint() (uint64, error) {
 	if size < 0 {
 		return 0, errors.New("overflowing MRPC varint")
 	}
-	var canonical [binary.MaxVarintLen64]byte
-	canonicalSize := binary.PutUvarint(canonical[:], value)
-	if canonicalSize != size || !bytes.Equal(d.data[d.offset:d.offset+size], canonical[:canonicalSize]) {
+	// Uvarint already checks width and overflow. A redundant terminal zero
+	// is the only remaining way to encode the same value with extra bytes.
+	if size > 1 && d.data[d.offset+size-1] == 0 {
 		return 0, errors.New("non-canonical MRPC varint")
 	}
 	d.offset += size
@@ -275,6 +276,7 @@ func encodeWireMethod(encoder *wireEncoder, method Method) {
 	encoder.String(method.Name)
 	encoder.String(method.ContractHash)
 	encoder.String(method.ResourceTypeHash)
+	encoder.Bool(method.Final)
 }
 
 func decodeWireMethod(decoder *wireDecoder) (Method, error) {
@@ -292,6 +294,9 @@ func decodeWireMethod(decoder *wireDecoder) (Method, error) {
 	}
 	if err == nil {
 		method.ResourceTypeHash, err = decoder.String()
+	}
+	if err == nil {
+		method.Final, err = decoder.Bool()
 	}
 	return method, err
 }

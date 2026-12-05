@@ -47,7 +47,7 @@ type mountedProvider struct {
 }
 
 func (p *mountedProvider) RPCContract() rpc.Contract {
-	return rpc.Contract{Protocol: p.contract.Protocol, Methods: append([]rpc.Method(nil), p.contract.Methods...)}
+	return rpc.Contract{Protocol: p.contract.Protocol, Methods: append([]rpc.Method(nil), p.contract.Methods...), ValueTypes: append([]string(nil), p.contract.ValueTypes...)}
 }
 
 func (p *mountedProvider) BindRPC(ctx context.Context, request rpc.BindRequest) (rpc.ProviderLease, error) {
@@ -61,7 +61,7 @@ func (p *mountedProvider) BindRPC(ctx context.Context, request rpc.BindRequest) 
 		}
 	}
 	routes, err := p.binder.Bind(ctx, rpc.BindRequest{
-		Contract: rpc.Contract{Protocol: rpc.ContractProtocol, Methods: methods},
+		Contract: rpc.Contract{Protocol: rpc.ContractProtocol, Methods: methods, ValueTypes: request.Contract.ValueTypes},
 		Options:  request.Options, Peer: clonePeer(request.Peer), Provider: request.Provider, Hops: request.Hops,
 	})
 	if err != nil {
@@ -76,8 +76,22 @@ type mountedProviderLease struct {
 }
 
 func (l *mountedProviderLease) Invoke(ctx context.Context, method rpc.Method, arguments []rpc.Value) (*rpc.ProviderResult, error) {
+	arguments = append([]rpc.Value(nil), arguments...)
+	for i, argument := range arguments {
+		if argument.Resource != nil {
+			ref, err := l.downstreamReference(ctx, *argument.Resource)
+			if err != nil {
+				return nil, err
+			}
+			arguments[i].Resource = &ref
+		}
+	}
 	result, err := l.routes.Call(ctx, rpc.Call{Method: method, Arguments: arguments})
 	if err != nil {
+		return nil, err
+	}
+	if err := rpc.SetResponseMetadata(ctx, result.Metadata, result.Trailers); err != nil {
+		_ = result.Discard(context.Background())
 		return nil, err
 	}
 	values, err := l.proxyValues(ctx, result.Values)
@@ -91,6 +105,68 @@ func (l *mountedProviderLease) Invoke(ctx context.Context, method rpc.Method, ar
 		}
 		return result.Discard(context.Background())
 	}), nil
+}
+
+func (l *mountedProviderLease) InvokeEncoded(ctx context.Context, method rpc.Method, arguments *rpc.EncodedValues) (*rpc.ProviderResult, error) {
+	arguments, err := arguments.MapResources(func(ref rpc.ResourceRef) (rpc.ResourceRef, error) { return l.downstreamReference(ctx, ref) })
+	if err != nil {
+		return nil, err
+	}
+	result, err := l.routes.Call(ctx, rpc.Call{Method: method, Encoded: arguments})
+	if err != nil {
+		return nil, err
+	}
+	if err = rpc.SetResponseMetadata(ctx, result.Metadata, result.Trailers); err != nil {
+		_ = result.Discard(context.Background())
+		return nil, err
+	}
+	encoded := result.Encoded
+	if encoded == nil {
+		values, proxyErr := l.proxyValues(ctx, result.Values)
+		if proxyErr != nil {
+			_ = result.Discard(context.Background())
+			return nil, proxyErr
+		}
+		return rpc.NewProviderResult(values, func(accept bool) error {
+			if accept {
+				return result.Accept(context.Background())
+			}
+			return result.Discard(context.Background())
+		}), nil
+	}
+	encoded, err = encoded.MapResources(func(ref rpc.ResourceRef) (rpc.ResourceRef, error) {
+		methods := l.resources[ref.TypeHash]
+		if len(methods) == 0 {
+			return rpc.ResourceRef{}, rpc.StatusError{Code: rpc.CodeProtocol, Message: "RPC proxy received an unknown resource type"}
+		}
+		value, exportErr := rpc.Export(ctx, &mountedResource{routes: l.routes, ref: ref, methods: methods, resources: l.resources}, ref.TypeHash)
+		if exportErr != nil {
+			return rpc.ResourceRef{}, exportErr
+		}
+		return *value.Resource, nil
+	})
+	if err != nil {
+		_ = result.Discard(context.Background())
+		return nil, err
+	}
+	return rpc.NewEncodedProviderResult(encoded, func(accept bool) error {
+		if accept {
+			return result.Accept(context.Background())
+		}
+		return result.Discard(context.Background())
+	}), nil
+}
+
+func (l *mountedProviderLease) downstreamReference(ctx context.Context, ref rpc.ResourceRef) (rpc.ResourceRef, error) {
+	resource, err := rpc.Resolve(ctx, ref)
+	if err != nil {
+		return rpc.ResourceRef{}, err
+	}
+	mounted, ok := resource.(*mountedResource)
+	if !ok || mounted.routes != l.routes {
+		return rpc.ResourceRef{}, rpc.StatusError{Code: rpc.CodeInvalidArgument, Message: "RPC resource belongs to another mount"}
+	}
+	return mounted.ref, nil
 }
 
 func (l *mountedProviderLease) proxyValues(ctx context.Context, values []rpc.Value) ([]rpc.Value, error) {
@@ -131,11 +207,25 @@ func (r *mountedResource) Invoke(ctx context.Context, name string, arguments []r
 	if !ok {
 		return nil, rpc.StatusError{Code: rpc.CodeNotFound, Message: "RPC proxy resource method is unavailable"}
 	}
+	lease := mountedProviderLease{routes: r.routes, resources: r.resources}
+	arguments = append([]rpc.Value(nil), arguments...)
+	for i, argument := range arguments {
+		if argument.Resource != nil {
+			ref, err := lease.downstreamReference(ctx, *argument.Resource)
+			if err != nil {
+				return nil, err
+			}
+			arguments[i].Resource = &ref
+		}
+	}
 	result, err := r.routes.Call(ctx, rpc.Call{Method: method, Receiver: &r.ref, Arguments: arguments})
 	if err != nil {
 		return nil, err
 	}
-	lease := mountedProviderLease{routes: r.routes, resources: r.resources}
+	if err := rpc.SetResponseMetadata(ctx, result.Metadata, result.Trailers); err != nil {
+		_ = result.Discard(context.Background())
+		return nil, err
+	}
 	values, err := lease.proxyValues(ctx, result.Values)
 	if err != nil {
 		_ = result.Discard(context.Background())
@@ -145,6 +235,55 @@ func (r *mountedResource) Invoke(ctx context.Context, name string, arguments []r
 		return nil, err
 	}
 	return values, nil
+}
+
+func (r *mountedResource) InvokeEncoded(ctx context.Context, name string, arguments *rpc.EncodedValues) (*rpc.EncodedValues, error) {
+	method, ok := r.methods[name]
+	if !ok {
+		return nil, rpc.StatusError{Code: rpc.CodeNotFound, Message: "RPC proxy resource method is unavailable"}
+	}
+	lease := mountedProviderLease{routes: r.routes, resources: r.resources}
+	arguments, err := arguments.MapResources(func(ref rpc.ResourceRef) (rpc.ResourceRef, error) { return lease.downstreamReference(ctx, ref) })
+	if err != nil {
+		return nil, err
+	}
+	result, err := r.routes.Call(ctx, rpc.Call{Method: method, Receiver: &r.ref, Encoded: arguments})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = result.Discard(context.Background()) }()
+	if err = rpc.SetResponseMetadata(ctx, result.Metadata, result.Trailers); err != nil {
+		return nil, err
+	}
+	encoded := result.Encoded
+	if encoded == nil {
+		schema, schemaErr := rpc.NewSchema(nil, rpc.Limits{})
+		if schemaErr != nil {
+			return nil, schemaErr
+		}
+		encoded, err = schema.EncodeValues(result.Values)
+		if err != nil {
+			return nil, err
+		}
+	}
+	encoded, err = encoded.MapResources(func(ref rpc.ResourceRef) (rpc.ResourceRef, error) {
+		methods := r.resources[ref.TypeHash]
+		if len(methods) == 0 {
+			return rpc.ResourceRef{}, rpc.StatusError{Code: rpc.CodeProtocol, Message: "RPC proxy received an unknown resource type"}
+		}
+		value, exportErr := rpc.Export(ctx, &mountedResource{routes: r.routes, ref: ref, methods: methods, resources: r.resources}, ref.TypeHash)
+		if exportErr != nil {
+			return rpc.ResourceRef{}, exportErr
+		}
+		return *value.Resource, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err = result.Accept(ctx); err != nil {
+		return nil, err
+	}
+	return encoded, nil
 }
 
 func (r *mountedResource) Close(ctx context.Context) error {

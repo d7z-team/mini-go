@@ -1,0 +1,546 @@
+package rpc
+
+import (
+	"errors"
+	"math"
+	"strings"
+	"unicode/utf8"
+)
+
+// ValueKind identifies the schema wire representation.
+type ValueKind uint64
+
+const (
+	// ValueNil identifies the nil wire body.
+	ValueNil ValueKind = iota
+	// ValueBool identifies the bool wire body.
+	ValueBool
+	// ValueInt identifies the int wire body.
+	ValueInt
+	// ValueUint identifies the uint wire body.
+	ValueUint
+	// ValueFloat identifies the float wire body.
+	ValueFloat
+	// ValueComplex identifies the complex wire body.
+	ValueComplex
+	// ValueString identifies the string wire body.
+	ValueString
+	// ValueBytes identifies the bytes wire body.
+	ValueBytes
+	// ValueSlice identifies the slice wire body.
+	ValueSlice
+	// ValueMap identifies the map wire body.
+	ValueMap
+	// ValueStruct identifies the struct wire body.
+	ValueStruct
+	// ValueOptional identifies the optional wire body.
+	ValueOptional
+	// ValueResource identifies the resource wire body.
+	ValueResource
+)
+
+// Schema owns the immutable type vocabulary for one binding.
+type Schema struct {
+	err error
+	types []string
+	slots map[string]uint64
+}
+
+// NewSchema copies the type vocabulary, preserving its wire slot order.
+func NewSchema(types []string) *Schema {
+	s := &Schema{types: append([]string(nil), types...), slots: make(map[string]uint64)}
+	if len(types) > 4096 {
+		s.err = errors.New("RPC schema type limit exceeded")
+	}
+	for i, typ := range types {
+		if _, exists := s.slots[typ]; exists || typ == "" || !utf8.ValidString(typ) {
+			s.err = errors.New("invalid RPC schema vocabulary")
+		}
+		s.slots[typ] = uint64(i)
+	}
+	return s
+}
+
+func (s *Schema) readType(data []byte, offset int) (string, int, error) {
+	if len(s.types) == 0 {
+		return readWireString(data, offset)
+	}
+	slot, next, err := readWireUint(data, offset)
+	if err != nil || slot >= uint64(len(s.types)) {
+		return "", next, errors.New("RPC type slot is not bound")
+	}
+	return s.types[slot], next, nil
+}
+
+// EncodedValues owns a validated schema payload without a dynamic value tree.
+type EncodedValues struct {
+	schema *Schema
+	data []byte
+	count int
+	resources []*Resource
+}
+
+// Bytes returns a caller-owned payload copy.
+func (v *EncodedValues) Bytes() []byte {
+	return append([]byte(nil), v.data...)
+}
+
+// Schema returns the immutable binding vocabulary.
+func (v *EncodedValues) Schema() *Schema {
+	return v.schema
+}
+
+// Count reports the number of tuple elements.
+func (v *EncodedValues) Count() int {
+	return v.count
+}
+
+// Values materializes dynamic values at a dynamic API boundary.
+func (v *EncodedValues) Values() ([]Value, error) {
+	return v.schema.Decode(v.data)
+}
+
+// Less compares canonical map keys under the same schema.
+func (v *EncodedValues) Less(other *EncodedValues) bool {
+	return wireBytesLess(v.data, other.data)
+}
+
+// Parse copies and validates a public input once at the schema boundary.
+func (s *Schema) Parse(data []byte) (*EncodedValues, error) {
+	return s.parseOwned(append([]byte(nil), data...))
+}
+
+func (s *Schema) parseOwned(data []byte) (*EncodedValues, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	if len(data) > 64 << 20 {
+		return nil, errors.New("RPC value byte limit exceeded")
+	}
+	v := &EncodedValues{schema: s, data: data}
+	d := &ValueDecoder{schema: s, data: data}
+	v.count = d.Count()
+	for i := 0; i < v.count && d.err == nil; i++ {
+		d.scan(v, 0, "")
+	}
+	if err := d.Done(); err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
+// ValueEncoder writes typed values directly into binding bytes.
+type ValueEncoder struct {
+	schema *Schema
+	data []byte
+	err error
+	depth int
+	elements int
+}
+
+// Encoder creates a bounded writer for a tuple.
+func (s *Schema) Encoder(count int) *ValueEncoder {
+	w := &ValueEncoder{schema: s, err: s.err}
+	w.Size(count, 1)
+	return w
+}
+
+// Begin writes a typed value header and enters its body.
+func (w *ValueEncoder) Begin(typ string, kind ValueKind) bool {
+	if w.err != nil {
+		return false
+	}
+	w.elements++
+	w.depth++
+	if w.elements > 1000000 || w.depth > 129 {
+		w.err = errors.New("RPC value structure limit exceeded")
+		return false
+	}
+	if len(w.schema.types) == 0 {
+		w.String(typ)
+	} else {
+		slot, ok := w.schema.slots[typ]
+		if !ok {
+			w.err = errors.New("RPC type is not bound")
+			return false
+		}
+		w.Uint(slot)
+	}
+	w.Uint(uint64(kind))
+	return w.err == nil
+}
+
+// End completes the current value body.
+func (w *ValueEncoder) End() {
+	w.depth--
+}
+
+// Err returns the first encoding error.
+func (w *ValueEncoder) Err() error {
+	return w.err
+}
+
+func (w *ValueEncoder) check(size int) bool {
+	if w.err == nil && (size < 0 || size > (64 << 20) - len(w.data)) {
+		w.err = errors.New("RPC value byte limit exceeded")
+	}
+	return w.err == nil
+}
+
+// Uint writes an unsigned scalar, field ID or count.
+func (w *ValueEncoder) Uint(v uint64) {
+	if w.check(0) {
+		w.data = appendWireUint(w.data, v)
+		w.check(0)
+	}
+}
+
+// Int writes a signed scalar using zigzag encoding.
+func (w *ValueEncoder) Int(v int64) {
+	w.Uint(uint64(v << 1) ^ uint64(v >> 63))
+}
+
+// Bool writes a boolean scalar.
+func (w *ValueEncoder) Bool(v bool) {
+	if v {
+		w.Uint(1)
+	} else {
+		w.Uint(0)
+	}
+}
+
+// Float writes a floating-point scalar.
+func (w *ValueEncoder) Float(v float64) {
+	if w.check(8) {
+		w.data = appendWireFixed64(w.data, math.Float64bits(v))
+	}
+}
+
+// String writes a UTF-8 string.
+func (w *ValueEncoder) String(v string) {
+	if !utf8.ValidString(v) {
+		w.err = errors.New("invalid RPC UTF-8 string")
+	}
+	w.Bytes([]byte(v))
+}
+
+// Bytes copies a byte span into the payload.
+func (w *ValueEncoder) Bytes(v []byte) {
+	if w.check(len(v)) {
+		w.Uint(uint64(len(v)))
+		if w.check(len(v)) {
+			w.data = append(w.data, v...)
+		}
+	}
+}
+
+// Resource writes a top-level resource identity.
+func (w *ValueEncoder) Resource(ref *Resource) {
+	w.Uint(ref.Epoch)
+	w.Uint(ref.ObjectID)
+	w.String(ref.TypeHash)
+}
+
+// Size checks a collection count and writes it.
+func (w *ValueEncoder) Size(count int, width int) bool {
+	if count < 0 || width <= 0 || count > (1000000 - w.elements) / width {
+		w.err = errors.New("RPC value element limit exceeded")
+		return false
+	}
+	w.Uint(uint64(count))
+	return w.err == nil
+}
+
+// KeyEncoder creates a writer for one canonical map key.
+func (w *ValueEncoder) KeyEncoder() *ValueEncoder {
+	return w.schema.Encoder(1)
+}
+
+// Key appends a key prepared under this writer's schema.
+func (w *ValueEncoder) Key(key *EncodedValues) {
+	if key == nil || key.count != 1 || key.schema != w.schema {
+		w.err = errors.New("invalid RPC map key")
+		return
+	}
+	if w.check(len(key.data) - 1) {
+		w.data = append(w.data, key.data[1:]...)
+	}
+}
+
+// Finish validates the tuple and seals the writer.
+func (w *ValueEncoder) Finish() (*EncodedValues, error) {
+	if w.err != nil {
+		return nil, w.err
+	}
+	if w.depth != 0 {
+		return nil, errors.New("unfinished RPC typed value")
+	}
+	data := w.data
+	w.data = nil
+	w.err = errors.New("RPC value encoder is finished")
+	return w.schema.parseOwned(data)
+}
+
+// ValueDecoder reads typed values directly from a validated payload.
+type ValueDecoder struct {
+	schema *Schema
+	data []byte
+	offset int
+	err error
+	elements int
+}
+
+// Decoder opens a reader for a tuple of the expected size.
+func (v *EncodedValues) Decoder(count int) *ValueDecoder {
+	d := &ValueDecoder{schema: v.schema, data: v.data}
+	if d.Uint() != uint64(count) {
+		d.err = errors.New("RPC tuple count mismatch")
+	}
+	return d
+}
+
+// Header validates a value type and reads its wire kind.
+func (d *ValueDecoder) Header(typ string) ValueKind {
+	got := d.typeName()
+	if d.err == nil && got != typ {
+		d.err = errors.New("RPC typed value mismatch")
+	}
+	return ValueKind(d.Uint())
+}
+
+func (d *ValueDecoder) typeName() string {
+	if d.err != nil {
+		return ""
+	}
+	var typ string
+	typ, d.offset, d.err = d.schema.readType(d.data, d.offset)
+	if d.err == nil && typ == "" {
+		d.err = errors.New("empty RPC value type")
+	}
+	return typ
+}
+
+// Uint reads an unsigned scalar, field ID or count.
+func (d *ValueDecoder) Uint() uint64 {
+	if d.err != nil {
+		return 0
+	}
+	var v uint64
+	v, d.offset, d.err = readWireUint(d.data, d.offset)
+	return v
+}
+
+// Int reads a zigzag signed scalar.
+func (d *ValueDecoder) Int() int64 {
+	v := d.Uint()
+	return int64(v >> 1) ^ -int64(v & 1)
+}
+
+// Bool reads a boolean scalar.
+func (d *ValueDecoder) Bool() bool {
+	v := d.Uint()
+	if v > 1 {
+		d.err = errors.New("invalid RPC bool")
+	}
+	return v == 1
+}
+
+// Float reads a floating-point scalar.
+func (d *ValueDecoder) Float() float64 {
+	if d.err != nil {
+		return 0
+	}
+	var v uint64
+	v, d.offset, d.err = readWireFixed64(d.data, d.offset)
+	return math.Float64frombits(v)
+}
+
+// String reads a UTF-8 string.
+func (d *ValueDecoder) String() string {
+	if d.err != nil {
+		return ""
+	}
+	var v string
+	v, d.offset, d.err = readWireString(d.data, d.offset)
+	return v
+}
+
+// Bytes returns a caller-owned byte slice.
+func (d *ValueDecoder) Bytes() []byte {
+	if d.err != nil {
+		return nil
+	}
+	var v []byte
+	v, d.offset, d.err = readWireBytes(d.data, d.offset)
+	return append([]byte{}, v...)
+}
+
+// Resource reads a top-level resource identity.
+func (d *ValueDecoder) Resource() *Resource {
+	return &Resource{Epoch: d.Uint(), ObjectID: d.Uint(), TypeHash: d.String()}
+}
+
+// Count reads a bounded collection count.
+func (d *ValueDecoder) Count() int {
+	v := d.Uint()
+	if v > uint64(len(d.data) - d.offset) || v > 1000000 {
+		d.err = errors.New("invalid RPC value count")
+		return 0
+	}
+	return int(v)
+}
+
+// Err returns the first decoding error.
+func (d *ValueDecoder) Err() error {
+	return d.err
+}
+
+// Done verifies complete tuple consumption.
+func (d *ValueDecoder) Done() error {
+	if d.err != nil {
+		return d.err
+	}
+	if d.offset != len(d.data) {
+		return errors.New("RPC payload has trailing bytes")
+	}
+	return nil
+}
+
+func (d *ValueDecoder) scan(v *EncodedValues, depth int, expected string) {
+	d.elements++
+	if d.err != nil {
+		return
+	}
+	if depth > 128 || d.elements > 1000000 {
+		d.err = errors.New("RPC value structure limit exceeded")
+		return
+	}
+	typ := d.typeName()
+	if expected != "" && expected != typ {
+		d.err = errors.New("RPC element type mismatch")
+		return
+	}
+	kind := ValueKind(d.Uint())
+	if kind == ValueNil {
+		return
+	}
+	if kind == ValueResource {
+		ref := d.Resource()
+		if depth != 0 || ref.Epoch == 0 || ref.ObjectID == 0 || ref.TypeHash != typ {
+			d.err = errors.New("invalid RPC resource")
+			return
+		}
+		v.resources = append(v.resources, ref)
+		return
+	}
+	switch kind {
+		case ValueBool:
+			if typ != "bool" {
+				d.err = errors.New("RPC type and kind mismatch")
+				return
+			}
+			d.Bool()
+		case ValueInt:
+			number := d.Int()
+			if typ != "int8" && typ != "int16" && typ != "int32" && typ != "int64" && (!strings.Contains(typ, ".") || number < -2147483648 || number > 2147483647) {
+				d.err = errors.New("RPC type and kind mismatch")
+			}
+		case ValueUint:
+			if typ != "uint8" && typ != "uint16" && typ != "uint32" && typ != "uint64" {
+				d.err = errors.New("RPC type and kind mismatch")
+				return
+			}
+			d.Uint()
+		case ValueFloat:
+			if typ != "float32" && typ != "float64" {
+				d.err = errors.New("RPC type and kind mismatch")
+				return
+			}
+			d.Float()
+		case ValueComplex:
+			if typ != "complex64" && typ != "complex128" {
+				d.err = errors.New("RPC type and kind mismatch")
+				return
+			}
+			d.Float()
+			d.Float()
+		case ValueString:
+			if typ != "string" {
+				d.err = errors.New("RPC type and kind mismatch")
+				return
+			}
+			d.String()
+		case ValueBytes:
+			if typ != "[]uint8" {
+				d.err = errors.New("RPC type and kind mismatch")
+				return
+			}
+			// Advance over a data span without allocating a byte slice.
+			size := d.Uint()
+			if size > uint64(len(d.data) - d.offset) {
+				d.err = errors.New("invalid RPC byte length")
+				return
+			}
+			d.offset += int(size)
+		case ValueSlice:
+			if !strings.HasPrefix(typ, "[]") {
+				d.err = errors.New("invalid RPC slice type")
+				return
+			}
+			count := d.Count()
+			for i := 0; i < count && d.err == nil; i++ {
+				d.scan(v, depth + 1, typ[2:])
+			}
+		case ValueOptional:
+			if !strings.HasPrefix(typ, "optional[") || !strings.HasSuffix(typ, "]") {
+				d.err = errors.New("invalid RPC optional type")
+				return
+			}
+			d.scan(v, depth + 1, typ[9:len(typ) - 1])
+		case ValueMap:
+			if !strings.HasPrefix(typ, "map[") {
+				d.err = errors.New("invalid RPC map type")
+				return
+			}
+			level, split := 1, 0
+			for i := 4; i < len(typ); i++ {
+				if typ[i] == '[' {
+					level++
+				}
+				if typ[i] == ']' {
+					level--
+					if level == 0 {
+						split = i
+						break
+					}
+				}
+			}
+			if split == 0 || split + 1 == len(typ) {
+				d.err = errors.New("invalid RPC map type")
+				return
+			}
+			count := d.Count()
+			for i := 0; i < count && d.err == nil; i++ {
+				d.scan(v, depth + 1, typ[4:split])
+				d.scan(v, depth + 1, typ[split + 1:])
+			}
+		case ValueStruct:
+			if typ == "bool" || typ == "string" || typ == "int8" || typ == "int16" || typ == "int32" || typ == "int64" || typ == "uint8" || typ == "uint16" || typ == "uint32" || typ == "uint64" || typ == "float32" || typ == "float64" || typ == "complex64" || typ == "complex128" || strings.HasPrefix(typ, "[]") || strings.HasPrefix(typ, "map[") || strings.HasPrefix(typ, "optional[") {
+				d.err = errors.New("RPC type and kind mismatch")
+				return
+			}
+			count := d.Count()
+			seen := map[uint64]bool{}
+			for i := 0; i < count && d.err == nil; i++ {
+				id := d.Uint()
+				if id == 0 || id > 4294967295 || seen[id] {
+					d.err = errors.New("invalid RPC field ID")
+					return
+				}
+				seen[id] = true
+				d.scan(v, depth + 1, "")
+			}
+		default:
+			d.err = errors.New("invalid RPC value kind")
+	}
+}

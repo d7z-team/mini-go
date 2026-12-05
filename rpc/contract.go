@@ -12,16 +12,19 @@ type Method struct {
 	Name             string
 	ContractHash     string
 	ResourceTypeHash string
+	// Final consumes the provider decision before delivering a data-only result.
+	Final bool `json:",omitempty"`
 }
 
 type Call struct {
 	Method    Method
 	Receiver  *ResourceRef
 	Arguments []Value
+	Encoded   *EncodedValues
 }
 
-// UnaryInvoker performs one complete unary call and returns its provisional
-// result. The caller remains responsible for Accept or Discard.
+// UnaryInvoker performs one unary call. The caller consumes its result through
+// Accept or Discard, including when the method has already finalized delivery.
 type UnaryInvoker func(context.Context, Call) (*Result, error)
 
 // UnaryInterceptor wraps outbound calls made through an MRPC Host session.
@@ -30,17 +33,28 @@ type UnaryInterceptor func(context.Context, Call, UnaryInvoker) (*Result, error)
 
 type MethodHandler func(context.Context, []Value) ([]Value, error)
 
-type MethodBinding struct {
-	Method Method
-	Invoke MethodHandler
+// EncodedMethodHandler reads and writes typed schema payloads directly.
+type EncodedMethodHandler func(context.Context, *EncodedValues) (*EncodedValues, error)
+
+// EncodedProviderLease is implemented by typed providers and byte-forwarding proxies.
+type EncodedProviderLease interface {
+	InvokeEncoded(context.Context, Method, *EncodedValues) (*ProviderResult, error)
 }
 
-const ContractProtocol = "minigo.rpc.contract.v2"
+type MethodBinding struct {
+	Method        Method
+	Invoke        MethodHandler
+	InvokeEncoded EncodedMethodHandler
+}
+
+const ContractProtocol = "minigo.rpc.contract.v3"
 
 // Contract is the complete immutable method set fixed for one binding.
 type Contract struct {
 	Protocol string
 	Methods  []Method
+	// ValueTypes is the canonical type vocabulary prepared for this binding.
+	ValueTypes []string `json:",omitempty"`
 }
 
 // CheckMethodSupport checks exact method support without binding a provider.
@@ -117,11 +131,23 @@ func normalizeContract(contract Contract, limit int) (Contract, error) {
 		}
 		return methods[i].ContractHash < methods[j].ContractHash
 	})
-	return Contract{Protocol: ContractProtocol, Methods: methods}, nil
+	types := append([]string(nil), contract.ValueTypes...)
+	if len(types) > limit {
+		return Contract{}, StatusError{Code: CodeResourceExhausted, Message: "RPC schema type limit exceeded"}
+	}
+	seenTypes := make(map[string]bool, len(types))
+	for _, typ := range types {
+		if typ == "" || seenTypes[typ] {
+			return Contract{}, StatusError{Code: CodeInvalidArgument, Message: "invalid RPC schema vocabulary"}
+		}
+		seenTypes[typ] = true
+	}
+	return Contract{Protocol: ContractProtocol, Methods: methods, ValueTypes: types}, nil
 }
 
 func cloneContract(contract Contract) Contract {
 	contract.Methods = append([]Method(nil), contract.Methods...)
+	contract.ValueTypes = append([]string(nil), contract.ValueTypes...)
 	return contract
 }
 

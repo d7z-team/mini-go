@@ -44,6 +44,20 @@ struct MountedLease {
     routes: Arc<RouteSet>,
 }
 impl ProviderLease for MountedLease {
+    fn invoke_encoded(
+        &self,
+        context: CallContext,
+        method: Method,
+        arguments: EncodedValues,
+    ) -> BoxFuture<'_, Result<ProviderResult>> {
+        Box::pin(forward_encoded(
+            &self.routes,
+            context,
+            method,
+            None,
+            arguments,
+        ))
+    }
     fn invoke(
         &self,
         context: CallContext,
@@ -61,6 +75,37 @@ struct MountedResource {
     reference: ResourceRef,
 }
 impl Resource for MountedResource {
+    fn invoke_encoded(
+        &self,
+        context: CallContext,
+        name: String,
+        arguments: EncodedValues,
+    ) -> BoxFuture<'_, Result<EncodedValues>> {
+        Box::pin(async move {
+            let method = self
+                .routes
+                .contract
+                .methods
+                .iter()
+                .find(|m| m.name == name && m.resource_type_hash == self.reference.type_hash)
+                .cloned()
+                .ok_or_else(|| {
+                    Status::new("unimplemented", "mounted resource method unavailable")
+                })?;
+            let mut result = forward_encoded(
+                &self.routes,
+                context,
+                method,
+                Some(self.reference.clone()),
+                arguments,
+            )
+            .await?;
+            if let Some(decision) = result.decision.take() {
+                decision.accept().await?.commit();
+            }
+            Ok(result.encoded.unwrap())
+        })
+    }
     fn invoke(
         &self,
         context: CallContext,
@@ -87,7 +132,7 @@ impl Resource for MountedResource {
             )
             .await?;
             if let Some(decision) = result.decision.take() {
-                decision.accept().await?.consume();
+                decision.accept().await?.commit();
             }
             Ok(result.values)
         })
@@ -104,50 +149,72 @@ async fn forward(
     context: CallContext,
     method: Method,
     receiver: Option<ResourceRef>,
-    mut arguments: Vec<Value>,
+    arguments: Vec<Value>,
 ) -> Result<ProviderResult> {
-    for argument in &mut arguments {
-        if let Data::Resource(reference) = &argument.data {
-            let resource: Arc<dyn std::any::Any + Send + Sync> = context.resolve(reference)?;
-            let resource = resource.downcast::<MountedResource>().map_err(|_| {
-                Status::new(
-                    "invalid_argument",
-                    "resource is not from this mounted provider",
-                )
-            })?;
-            if !Arc::ptr_eq(&resource.routes, routes) {
-                return Err(Status::new(
-                    "invalid_argument",
-                    "resource belongs to another mounted binding",
-                ));
-            }
-            *argument = Value::resource(resource.reference.clone());
-        }
+    let arguments = routes
+        .schema()
+        .encode_values(&arguments, &Limits::default())?;
+    let mut result = forward_encoded(routes, context, method, receiver, arguments).await?;
+    if let Some(encoded) = result.encoded.take() {
+        result.values = encoded.values()?;
     }
+    Ok(result)
+}
+async fn forward_encoded(
+    routes: &Arc<RouteSet>,
+    context: CallContext,
+    method: Method,
+    receiver: Option<ResourceRef>,
+    arguments: EncodedValues,
+) -> Result<ProviderResult> {
+    let arguments = arguments.map_resources(|reference| {
+        let resource: Arc<dyn std::any::Any + Send + Sync> = context.resolve(reference)?;
+        let resource = resource.downcast::<MountedResource>().map_err(|_| {
+            Status::new(
+                "invalid_argument",
+                "resource is not from this mounted provider",
+            )
+        })?;
+        if !Arc::ptr_eq(&resource.routes, routes) {
+            return Err(Status::new(
+                "invalid_argument",
+                "resource belongs to another mounted binding",
+            ));
+        }
+        Ok(resource.reference.clone())
+    })?;
     let result = routes
-        .invoke(
-            context.clone(),
-            Call {
-                method,
-                receiver,
-                arguments,
-            },
-        )
+        .invoke_encoded(context.clone(), method, receiver, arguments)
         .await?;
-    let mut values = result.values.clone();
-    for value in &mut values {
-        if let Data::Resource(reference) = &value.data {
-            *value = context.export(
-                Arc::new(MountedResource {
-                    routes: routes.clone(),
-                    reference: reference.clone(),
-                }),
-                reference.type_hash.clone(),
-            )?;
+    let values = if let Some(values) = &result.encoded {
+        values.clone()
+    } else {
+        routes
+            .schema()
+            .encode_values(&result.values, &Limits::default())?
+    };
+    let mut aliases: std::collections::BTreeMap<ResourceRef, ResourceRef> =
+        std::collections::BTreeMap::new();
+    let values = values.map_resources(|reference| {
+        if let Some(mapped) = aliases.get(reference) {
+            return Ok(mapped.clone());
         }
-    }
+        let value = context.export(
+            Arc::new(MountedResource {
+                routes: routes.clone(),
+                reference: reference.clone(),
+            }),
+            reference.type_hash.clone(),
+        )?;
+        let Data::Resource(mapped) = value.data else {
+            unreachable!("exported resource")
+        };
+        aliases.insert(reference.clone(), mapped.clone());
+        Ok(mapped)
+    })?;
     Ok(ProviderResult {
-        values,
+        values: Vec::new(),
+        encoded: Some(values),
         decision: Some(result),
     })
 }

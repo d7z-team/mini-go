@@ -23,7 +23,9 @@ type ServerOptions struct {
 	Endpoint rpc.EndpointOptions
 	// MaxConnections bounds handshakes, active endpoints, and endpoints
 	// whose asynchronous cleanup has not completed. Zero selects the default.
-	MaxConnections  int
+	MaxConnections int
+	// Budget shares wire storage and admitted handlers across every session.
+	Budget          *rpc.Budget
 	PeerInfo        PeerInfoFunc
 	Publications    *PublicationRegistry
 	Drain           func(context.Context) error
@@ -62,6 +64,14 @@ func NewServer(binder rpc.Binder, options ServerOptions) (*Server, error) {
 	if options.ShutdownTimeout <= 0 {
 		options.ShutdownTimeout = 30 * time.Second
 	}
+	if options.Budget == nil {
+		var err error
+		options.Budget, err = rpc.NewBudget(512<<20, 1024)
+		if err != nil {
+			return nil, err
+		}
+	}
+	options.Endpoint.Budget = options.Budget
 	return &Server{
 		binder: binder, options: options,
 		endpoints:    make(map[*rpc.Endpoint]struct{}),
@@ -147,7 +157,13 @@ func (server *Server) serveSession(writer http.ResponseWriter, request *http.Req
 		return
 	}
 	server.endpoints[endpoint] = struct{}{}
+	draining := server.draining
 	server.mu.Unlock()
+	if draining {
+		if err := endpoint.BeginDrain(); err != nil {
+			_ = endpoint.Close()
+		}
+	}
 	if publication {
 		if server.options.Publications == nil {
 			_ = endpoint.Close()
@@ -171,8 +187,25 @@ func (server *Server) BeginDrain() {
 		return
 	}
 	server.mu.Lock()
+	if server.draining || server.closing {
+		server.mu.Unlock()
+		return
+	}
 	server.draining = true
+	active := make([]*rpc.Endpoint, 0, len(server.endpoints))
+	for endpoint := range server.endpoints {
+		active = append(active, endpoint)
+	}
+	server.handlers.Add(len(active))
 	server.mu.Unlock()
+	for _, endpoint := range active {
+		go func() {
+			defer server.handlers.Done()
+			if err := endpoint.BeginDrain(); err != nil {
+				_ = endpoint.Close()
+			}
+		}()
+	}
 }
 
 // Shutdown rejects new sessions, closes active Endpoints, and waits for all
@@ -196,9 +229,13 @@ func (server *Server) Shutdown(ctx context.Context) error {
 		}
 		server.mu.Unlock()
 		go func() {
+			workCtx, cancel := context.WithTimeout(ctx, server.options.ShutdownTimeout)
+			defer cancel()
+			var draining sync.WaitGroup
 			for _, endpoint := range active {
-				_ = endpoint.Close()
+				draining.Go(func() { _ = endpoint.Drain(workCtx); _ = endpoint.Close() })
 			}
+			draining.Wait()
 			server.handlers.Wait()
 			close(server.shutdownDone)
 		}()

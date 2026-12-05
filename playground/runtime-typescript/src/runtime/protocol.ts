@@ -3,8 +3,8 @@ import type { Bindings, Frame, FrameRef, HostValue, Options, Snapshot, Stats } f
 
 export type RuntimeConfiguration = Omit<
   Options,
-  "signal" | "provider" | "providerModule" | "workerUrl"
-> & { providerModule?: string };
+  "signal" | "provider" | "providerModule" | "workerUrl" | "rpcObserver"
+> & { providerModule?: string; rpcObserve?: boolean };
 
 export type RuntimeControl =
   | {
@@ -47,6 +47,7 @@ export type RuntimeRequest =
   | { kind: "hostResult"; id: number; payload: Uint8Array; error?: string; unavailable?: boolean };
 
 export type RuntimeResponse =
+  | { kind: "rpcObserved"; event: import("../rpc/types").RPCCallEvent }
   | { kind: "limits"; maxInputBytes: number; maxHostResultBytes: number; maxImageBytes: number }
   | { kind: "ready" | "closed" }
   | { kind: "fatal"; error: WorkerFailure }

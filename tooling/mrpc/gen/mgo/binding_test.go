@@ -131,7 +131,7 @@ func Release() string {
 			t.Fatalf("%s = %q, want %q", entry, got, want)
 		}
 	}
-	method := rpc.Method{ID: "example.binding::Service.Value", Service: "example.binding::Service", Name: "Value", ContractHash: catalog.ContractID}
+	method := rpc.Method{ID: "example.binding::Service.Value", Service: "example.binding::Service", Name: "Value", ContractHash: catalog.ContractID, Final: true}
 	for _, test := range []struct {
 		name, entry, want string
 		first             rpc.Code

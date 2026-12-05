@@ -81,6 +81,7 @@ async fn handler_waits_for_admission_write_completion() {
         name: "value".into(),
         contract_hash: "a".repeat(64),
         resource_type_hash: String::new(),
+        final_result: false,
     };
     let provider = Arc::new(
         StaticProvider::new(vec![MethodBinding {
@@ -169,6 +170,7 @@ async fn admitted_calls_preserve_caller_deadline_and_cancellation_status() {
         name: "Call".into(),
         contract_hash: "a".repeat(64),
         resource_type_hash: String::new(),
+        final_result: false,
     };
     let (entered, mut entries) = mpsc::unbounded_channel();
     let provider = Arc::new(
@@ -330,6 +332,7 @@ async fn admission_bounds_waiting_and_renewal_keeps_adopted_operations_alive() {
         name: "open".into(),
         contract_hash: "a".repeat(64),
         resource_type_hash: String::new(),
+        final_result: false,
     };
     let provider = Arc::new(
         StaticProvider::new(vec![MethodBinding {
@@ -488,6 +491,7 @@ async fn dropped_result_releases_multiple_resources() {
         name: "Call".into(),
         contract_hash: "a".repeat(64),
         resource_type_hash: String::new(),
+        final_result: false,
     };
     let provider = Arc::new(
         StaticProvider::new(vec![MethodBinding {
@@ -684,6 +688,7 @@ async fn cancel_during_physical_write_closes_transport_and_reclaims_capacity() {
             name: "Call".into(),
             contract_hash: "a".repeat(64),
             resource_type_hash: String::new(),
+            final_result: false,
         };
         let provider = Arc::new(
             StaticProvider::new(vec![MethodBinding {
@@ -827,15 +832,42 @@ async fn symmetric_calls_fragmentation_and_shutdown() {
         name: "echo".into(),
         contract_hash: "a".repeat(64),
         resource_type_hash: String::new(),
+        final_result: false,
+    };
+    let final_method = Method {
+        id: "sample.Echo.final".into(),
+        name: "final".into(),
+        final_result: true,
+        ..method.clone()
     };
     let provider = Arc::new(
-        StaticProvider::new(vec![MethodBinding {
-            method: method.clone(),
-            invoke: Some(Arc::new(|_, values| Box::pin(async { Ok(values) }))),
-        }])
+        StaticProvider::new(
+            [method.clone(), final_method.clone()]
+                .into_iter()
+                .map(|method| MethodBinding {
+                    method,
+                    invoke: Some(Arc::new(|context, values| {
+                        {
+                            let mut response = context.response_metadata.lock().unwrap();
+                            response.headers.insert("server".into(), "test".into());
+                            response.trailers.insert("complete".into(), "yes".into());
+                        }
+                        Box::pin(async move {
+                            if values.first().is_some_and(|value| matches!(&value.data, Data::String(text) if text == "denied")) {
+                                return Err(Status::new("permission_denied", "denied").with_metadata(
+                                    std::collections::BTreeMap::from([("server".into(), "status".into())]),
+                                    Default::default(),
+                                ));
+                            }
+                            Ok(values)
+                        })
+                    })),
+                })
+                .collect(),
+        )
         .unwrap(),
     );
-    let contract = provider.contract();
+    let contract = provider.contract().with_value_types(vec!["string".into()]);
     let limits = Limits {
         max_frame_bytes: 256,
         max_pending_calls: 1,
@@ -850,6 +882,13 @@ async fn symmetric_calls_fragmentation_and_shutdown() {
         )
         .unwrap(),
     );
+    let local = binder
+        .bind(CallContext::default(), BindRequest::new(contract.clone()))
+        .await
+        .unwrap();
+    let observations = Arc::new(std::sync::Mutex::new(Vec::<CallEvent>::new()));
+    let observed = observations.clone();
+    let observer: CallObserver = Arc::new(move |event| observed.lock().unwrap().push(event));
     let (a, ar) = mpsc::channel(2);
     let (b, br) = mpsc::channel(2);
     let closed = Cancellation::default();
@@ -862,6 +901,7 @@ async fn symmetric_calls_fragmentation_and_shutdown() {
         }),
         Some(binder.clone()),
         EndpointOptions {
+            observer: Some(observer.clone()),
             limits: Limits {
                 max_pending_calls: 2,
                 max_pending_results: 2,
@@ -880,6 +920,7 @@ async fn symmetric_calls_fragmentation_and_shutdown() {
         }),
         Some(binder),
         EndpointOptions {
+            observer: Some(observer.clone()),
             limits,
             ..EndpointOptions::default()
         },
@@ -942,6 +983,66 @@ async fn symmetric_calls_fragmentation_and_shutdown() {
         assert_eq!(rejected.err().unwrap().code, "resource_exhausted");
         assert_eq!(reply.accept().await.unwrap().consume(), values);
     }
+    let values = vec![Value::new("string", Data::String("final".into()))];
+    let result = a
+        .invoke(
+            CallContext::default(),
+            Call {
+                method: final_method,
+                receiver: None,
+                arguments: values.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        result.metadata.get("server").map(String::as_str),
+        Some("test")
+    );
+    assert_eq!(result.accept().await.unwrap().consume(), values);
+    for routes in [&local, &a] {
+        let error = routes
+            .invoke(
+                CallContext::default(),
+                Call {
+                    method: method.clone(),
+                    receiver: None,
+                    arguments: vec![Value::new("string", Data::String("denied".into()))],
+                },
+            )
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(error.code, "permission_denied");
+        assert_eq!(
+            error.metadata.get("server").map(String::as_str),
+            Some("status")
+        );
+        assert_eq!(
+            error.trailers.get("complete").map(String::as_str),
+            Some("yes")
+        );
+    }
+    local.shutdown().await.unwrap();
+    right
+        .drain(CallContext::with_deadline(
+            std::time::Instant::now() + std::time::Duration::from_secs(2),
+        ))
+        .await
+        .unwrap();
+    let rejected = a
+        .invoke(
+            CallContext::default(),
+            Call {
+                method,
+                receiver: None,
+                arguments: vec![],
+            },
+        )
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(rejected.code, "unavailable");
     let (a, b) = tokio::join!(a.shutdown(), b.shutdown());
     a.unwrap();
     b.unwrap();
@@ -951,4 +1052,22 @@ async fn symmetric_calls_fragmentation_and_shutdown() {
     b.unwrap();
     assert_eq!(left.stats(), EndpointStats::default());
     assert_eq!(right.stats(), EndpointStats::default());
+    let observations = observations.lock().unwrap();
+    for side in ["client", "server"] {
+        let calls: Vec<_> = observations
+            .iter()
+            .filter(|event| event.side == side && event.phase == "call" && event.code.is_empty())
+            .collect();
+        assert!(!calls.is_empty());
+        for event in calls {
+            assert!(!event.stages.encode.is_zero());
+            assert!(!event.stages.decode.is_zero());
+            assert!(!event.stages.queue.is_zero());
+            assert!(!event.stages.write.is_zero());
+            assert!(event.sent_bytes > 0);
+        }
+        assert!(observations.iter().any(|event| event.side == side
+            && event.phase == "decision"
+            && !event.stages.decision.is_zero()));
+    }
 }

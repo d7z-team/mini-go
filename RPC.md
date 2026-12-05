@@ -160,8 +160,40 @@ resource 客户端应显式关闭。资源属于创建它的 binding 和服务�
 连接终止后应重新绑定并创建资源。直接使用低层 `RouteSet.Call` 时，调用方必须对返回结果执行一次
 `Accept` 或 `Discard`。关闭从停止新调用开始，并等待已进入 handler 的调用退出。
 
+生成客户端为纯数据结果选择 Final 交付：服务端先完成 provider 或代理的决策，再返回终态。
+resource 结果使用 Provisional 交付，由调用方解码后确认。交付方式属于绑定方法描述，
+由生成器按返回类型确定；低层 API 使用 Go `Method.Final`、Rust `Method.final_result` 和
+TypeScript `RPCMethod.final` 声明。CALL 复用已绑定的方式。
+
+逐调用 metadata 由原生 Go/Rust API 和独立 TypeScript RPC 连接提供，与可信连接身份、Bind 路由标签分别传递。Go 使用 `WithMetadata`、
+`RequestMetadata` 和 `SetResponseMetadata`，返回的 `Result`、`StatusError` 携带响应 metadata
+和 trailers；Rust 使用 `CallContext.metadata`、`response_metadata` 及结果或状态字段；
+TypeScript 使用调用选项 `metadata`、`onMetadata` 和服务端 context 的 `setResponseMetadata`。
+错误状态中非空的 metadata、trailers 分别优先于 context 中的同组数据，其余组使用 context 设置的值。
+每组最多 64 项、16 KiB，键使用小写字母、数字、`.`、`_`、`-`。Endpoint 的 `Observer`／
+`observer` 接收客户端和服务端的调用状态、值载荷与实际发送的 MRPC 字节，以及编码、排队、写出、响应等待、解码、handler 和 decision 耗时。
+写出记录 transport 写入接口的耗时，响应等待包含对端处理；物理字节不含 WebSocket/TLS 头。
+Go、Rust 的阶段耗时使用各自的 `Duration` 类型，TypeScript 的 `durationMs` 和阶段字段均以毫秒计。
+`phase` 区分调用与后续结果决策，`CallID`／`call_id`／`callId` 关联同一调用。
+Go、Rust 的 FFI Host 可配置 `Observer`／`observer`，TypeScript VM 使用 `rpcObserver`。默认关闭阶段计时，回调应快速返回。
+
+生成客户端和 provider 直接读写绑定 schema 字节，FFI 与 Endpoint 复用同一载荷格式。
+Go、Rust、TypeScript 的低层 API 可用 `Schema` 与 `EncodedValues` 调用；动态 API 在需要动态值时转换。
+资源引用独立校验与映射，遵循绑定归属和结果决策。TypeScript 的 raw 载荷转换保留资源适配器与调用观测。
+生成 codec 和 TypeScript 的 typed／动态 map 解码均拒绝重复键。
+
 大 bytes、字符串和复合值会受到 Endpoint、VM boundary、Host 和 Gateway 的容量限制；调大网络
 消息上限不会自动调大 VM 限制。持续传输使用 resource 的分块 `Read`/`Write` 方法。
+
+Endpoint 将数据预算分给接收窗口和发送／保留结果，各占 `MaxInFlightBytes` 的一半；
+因此该限额至少为 `MaxMessageBytes` 的两倍。消息消费后归还 byte credit，数据分片轮转，
+控制消息拥有独立额度。Gateway 默认共享 512 MiB 网络存储计费预算和 1024 个 handler 名额；
+Go 的 `ServerOptions.Budget`、Rust 的 `EndpointOptions.budget` 可提供应用级共享预算。
+共享预算为控制消息保留八分之一的字节额度。
+
+Go Endpoint 的 `BeginDrain`／`Drain`、Rust 的 `begin_drain`／`drain` 和 TypeScript 连接的
+`drain` 停止新 Bind、Call，并等待已接纳调用与结果决策；决策、释放和续租继续推进。
+期限到达会关闭连接，实例的关闭／等待 API 负责确认资源清理完成。Gateway 关闭复用此流程。
 
 ## 远程连接与路由
 

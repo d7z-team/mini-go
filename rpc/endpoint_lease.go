@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"math/bits"
 	"slices"
 	"time"
 )
@@ -200,23 +201,29 @@ func (e *Endpoint) renewalBatchLimit() int {
 	if limit <= 0 {
 		return 0
 	}
-	// A control message is sent as one physical fragment. Probe the actual
-	// envelope rather than relying on a guessed fixed overhead; this keeps
-	// the target count valid when the negotiated frame size changes.
-	for count := limit; count > 0; count-- {
-		targets := make([]leaseTarget, count)
-		for index := range targets {
-			targets[index] = leaseTarget{kind: leaseTargetOperation, id: ^uint64(0)}
-		}
-		payload, err := encodeEndpointFrame(endpointFrame{
-			Kind: "renew_ack", Origin: origin, TargetID: ^uint64(0), Reply: true, LeaseTTL: int64(^uint64(0) >> 1),
-			Values: encodeLeaseTargetList(targets),
-		}, limits.MaxMessageBytes)
-		if err == nil && len(payload) <= limits.MaxFrameBytes-maxFragmentHeaderBytes {
-			return count
+	// Each worst-case target is one kind byte and a ten-byte uint64. Only
+	// the count and payload-length varints vary with the batch size. Prepare
+	// the envelope once and find its exact capacity without allocating targets.
+	payload, err := encodeEndpointFrame(endpointFrame{
+		Kind: "renew_ack", Origin: origin, TargetID: ^uint64(0), Reply: true, LeaseTTL: int64(^uint64(0) >> 1),
+		Values: encodeLeaseTargetList(nil),
+	}, limits.MaxMessageBytes)
+	if err != nil {
+		return 0
+	}
+	budget := min(limits.MaxMessageBytes, limits.MaxFrameBytes-maxFragmentHeaderBytes)
+	low, high := 0, limit
+	for low < high {
+		count := low + (high-low+1)/2
+		valueBytes := max(1, (bits.Len(uint(count))+6)/7) + count*11
+		size := len(payload) - 2 + max(1, (bits.Len(uint(valueBytes))+6)/7) + valueBytes
+		if size <= budget {
+			low = count
+		} else {
+			high = count - 1
 		}
 	}
-	return 0
+	return low
 }
 
 // renewOutboundTargets advances only owners explicitly acknowledged by the
@@ -374,7 +381,7 @@ func (e *Endpoint) expireLeases() {
 			defer e.dispatchWG.Done()
 			err := result.finishForShutdown()
 			e.mu.Lock()
-			delete(e.results, id)
+			e.removeResultLocked(id)
 			delete(e.inboundOperations, id)
 			if e.shutdownErr == nil {
 				e.shutdownErr = err
@@ -389,6 +396,7 @@ func (e *Endpoint) expireLeases() {
 			err := routes.Shutdown(context.Background())
 			e.mu.Lock()
 			delete(e.inbound, id)
+			delete(e.inboundPlans, id)
 			if e.shutdownErr == nil {
 				e.shutdownErr = err
 			}

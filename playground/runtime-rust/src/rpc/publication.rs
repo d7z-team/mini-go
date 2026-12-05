@@ -20,6 +20,7 @@ impl From<&Method> for wire::Method {
             name: value.name.clone(),
             contract_hash: value.contract_hash.clone(),
             resource_type_hash: value.resource_type_hash.clone(),
+            r#final: value.final_result,
         }
     }
 }
@@ -31,6 +32,7 @@ impl From<&wire::Method> for Method {
             name: value.name.clone(),
             contract_hash: value.contract_hash.clone(),
             resource_type_hash: value.resource_type_hash.clone(),
+            final_result: value.r#final,
         }
     }
 }
@@ -38,6 +40,7 @@ impl From<&Contract> for wire::Contract {
     fn from(value: &Contract) -> Self {
         Self {
             protocol: value.protocol.clone(),
+            value_types: Some(value.value_types.clone()),
             methods: Some(value.methods.iter().map(Into::into).collect()),
         }
     }
@@ -46,6 +49,7 @@ impl From<&wire::Contract> for Contract {
     fn from(value: &wire::Contract) -> Self {
         Self {
             protocol: value.protocol.clone(),
+            value_types: value.value_types.clone().unwrap_or_default(),
             methods: value
                 .methods
                 .as_deref()
@@ -141,6 +145,8 @@ pub fn normalize_snapshot(
         contract_hash: &'a str,
         #[serde(rename = "ResourceTypeHash")]
         resource_type_hash: &'a str,
+        #[serde(rename = "Final", skip_serializing_if = "Option::is_none")]
+        final_result: Option<bool>,
     }
     #[derive(Serialize)]
     struct ContractJson<'a> {
@@ -148,6 +154,8 @@ pub fn normalize_snapshot(
         protocol: &'a str,
         #[serde(rename = "Methods")]
         methods: Vec<MethodJson<'a>>,
+        #[serde(rename = "ValueTypes", skip_serializing_if = "Vec::is_empty")]
+        value_types: Vec<&'a str>,
     }
     #[derive(Serialize)]
     #[serde(rename_all = "PascalCase")]
@@ -225,6 +233,14 @@ pub fn normalize_snapshot(
                 id: &provider.id,
                 contract: ContractJson {
                     protocol: &provider.contract.protocol,
+                    value_types: provider
+                        .contract
+                        .value_types
+                        .as_deref()
+                        .unwrap_or_default()
+                        .iter()
+                        .map(String::as_str)
+                        .collect(),
                     methods: provider
                         .contract
                         .methods
@@ -237,6 +253,7 @@ pub fn normalize_snapshot(
                             name: &method.name,
                             contract_hash: &method.contract_hash,
                             resource_type_hash: &method.resource_type_hash,
+                            final_result: method.r#final.then_some(true),
                         })
                         .collect(),
                 },

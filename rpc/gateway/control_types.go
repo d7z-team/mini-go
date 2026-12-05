@@ -59,10 +59,10 @@ func contractToWire(contract rpc.Contract) MiniGoGatewayControlContract {
 	for index, method := range contract.Methods {
 		methods[index] = MiniGoGatewayControlMethod{
 			ID: method.ID, Service: method.Service, Name: method.Name,
-			ContractHash: method.ContractHash, ResourceTypeHash: method.ResourceTypeHash,
+			ContractHash: method.ContractHash, ResourceTypeHash: method.ResourceTypeHash, Final: method.Final,
 		}
 	}
-	return MiniGoGatewayControlContract{Protocol: contract.Protocol, Methods: methods}
+	return MiniGoGatewayControlContract{Protocol: contract.Protocol, Methods: methods, ValueTypes: append([]string(nil), contract.ValueTypes...)}
 }
 
 func contractFromWire(contract MiniGoGatewayControlContract) rpc.Contract {
@@ -70,10 +70,10 @@ func contractFromWire(contract MiniGoGatewayControlContract) rpc.Contract {
 	for index, method := range contract.Methods {
 		methods[index] = rpc.Method{
 			ID: method.ID, Service: method.Service, Name: method.Name,
-			ContractHash: method.ContractHash, ResourceTypeHash: method.ResourceTypeHash,
+			ContractHash: method.ContractHash, ResourceTypeHash: method.ResourceTypeHash, Final: method.Final,
 		}
 	}
-	return rpc.Contract{Protocol: contract.Protocol, Methods: methods}
+	return rpc.Contract{Protocol: contract.Protocol, Methods: methods, ValueTypes: append([]string(nil), contract.ValueTypes...)}
 }
 
 func registrationOptionsToWire(options rpcrouter.RegistrationOptions) MiniGoGatewayControlRegistrationOptions {
