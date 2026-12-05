@@ -1383,6 +1383,7 @@ mod tests {
         let mut image: crate::contract_generated::ExecutionImage = serde_json::from_value(json!({
             "format":contract["execution_format"],"version":contract["execution_version"],
             "contract_id":contract["execution_contract"],"compiler_id":contract["compiler_id"],
+            "code_mode":1,
             "root":"test","target":{"tags":["minigo"]},
             "entries":[
                 {"name":"default","module_path":"test","function_id":"fn.Main"},

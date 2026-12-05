@@ -25,6 +25,7 @@ pub fn image(mut artifact: serde_json::Value) -> Vec<u8> {
     let mut image: wire::ExecutionImage = serde_json::from_value(json!({
         "format": contract["execution_format"], "version": contract["execution_version"],
         "contract_id": contract["execution_contract"], "compiler_id": contract["compiler_id"],
+        "code_mode":1,
         "root": module, "target": {"tags": ["minigo"]},
         "entries": [{"name": "default", "module_path": module, "function_id": "fn.Main"}],
         "packages": {(module): {"artifact": {}, "artifact_hash": format!("{:x}",Sha256::digest(&payload))}}

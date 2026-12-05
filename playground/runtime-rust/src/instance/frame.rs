@@ -105,18 +105,17 @@ impl ScalarBanks {
         }
     }
 
-    pub(super) fn prepare(&mut self, types: &[TypeIdentity]) {
-        if self.classes.len() != types.len()
-            || !self
-                .classes
-                .iter()
-                .zip(types)
-                .all(|(class, typ)| *class == Self::class_for_type(typ))
-        {
-            *self = Self::for_types(types);
-        } else {
-            self.initialized.fill(false);
-        }
+    pub(super) fn reset(&mut self) {
+        self.initialized.fill(false);
+    }
+
+    pub(super) fn prepared_word(&self, index: usize, offset: usize) -> Option<u64> {
+        self.initialized[index].then(|| self.words[offset])
+    }
+
+    pub(super) fn set_prepared_word(&mut self, index: usize, offset: usize, bits: u64) {
+        self.words[offset] = bits;
+        self.initialized[index] = true;
     }
 
     pub(super) fn is_uninitialized(&self, index: usize) -> bool {
@@ -379,17 +378,7 @@ impl AggregateBanks {
         }
     }
 
-    pub(super) fn prepare(&mut self, types: &[TypeIdentity], registry: &TypeRegistry) {
-        let same_layout = self.plans.len() == types.len()
-            && self
-                .plans
-                .iter()
-                .zip(types)
-                .all(|(plan, typ)| plan.as_ref().is_none_or(|plan| plan.typ == *typ));
-        if !same_layout {
-            *self = Self::for_types(types, registry);
-            return;
-        }
+    pub(super) fn reset(&mut self) {
         self.initialized.fill(false);
         self.bytes.fill(0);
     }
@@ -658,6 +647,34 @@ impl AggregateBanks {
             return Ok(Some(value));
         }
         heap.decode_prepared_lane(&typ, &layout, bytes).map(Some)
+    }
+
+    pub(super) fn read_bytes(&self, slot: usize, offset: usize, destination: &mut [u8]) -> bool {
+        let Some(plan) = self.plans.get(slot).and_then(Option::as_ref) else {
+            return false;
+        };
+        if !self.initialized[slot]
+            || offset
+                .checked_add(destination.len())
+                .is_none_or(|end| end > plan.layout.stride as usize)
+        {
+            return false;
+        }
+        let start = plan.offset + offset;
+        destination.copy_from_slice(&self.bytes[start..start + destination.len()]);
+        true
+    }
+
+    pub(super) fn write_bytes(&mut self, slot: usize, source: &[u8]) -> bool {
+        let Some(plan) = self.plans.get(slot).and_then(Option::as_ref) else {
+            return false;
+        };
+        if !plan.layout.dynamics.is_empty() || plan.layout.stride as usize != source.len() {
+            return false;
+        }
+        self.bytes[plan.offset..plan.offset + source.len()].copy_from_slice(source);
+        self.initialized[slot] = true;
+        true
     }
 
     pub(super) fn copy_slot_from(
@@ -1039,6 +1056,7 @@ pub(super) struct ResultBuffer {
 }
 
 pub(super) struct Frame {
+    logical_charge: u64,
     _control: crate::managed_storage::StorageControlLease,
     // Physical frame banks and root buffers are admitted through the shared
     // resident ledger for the lifetime of the active or pooled frame.
@@ -1809,6 +1827,7 @@ struct FramePoolState {
 
 #[derive(Default)]
 pub(super) struct FrameStorage {
+    logical_charge: Option<u64>,
     pub resident: Option<crate::managed_storage::StorageResidentLease>,
     pub locals: Vec<Local>,
     pub scalar_values: ScalarBanks,
@@ -2179,6 +2198,7 @@ impl Instance {
         frame.defers.clear();
         frame.map_iterators.clear();
         let storage = FrameStorage {
+            logical_charge: Some(frame.logical_charge),
             resident: frame._resident.take(),
             locals: std::mem::take(&mut frame.locals),
             scalar_values: std::mem::take(&mut frame.scalar_values),
@@ -2354,7 +2374,8 @@ impl Instance {
             // prepared these banks. Its resident lease distinguishes it from
             // cold storage; account its current capacities without constructing
             // six temporary banks merely to measure the same layout again.
-            let planned_bytes = if storage.resident.is_some() {
+            let reused = storage.resident.is_some();
+            let planned_bytes = if reused {
                 storage.bytes()
             } else {
                 storage.planned_bytes(
@@ -2396,18 +2417,24 @@ impl Instance {
             // FramePool keys storage by revision and function. Rebuild plans only
             // when a new prepared function is encountered; normal activations
             // clear initialized bits and reuse the fixed typed banks.
-            storage.scalar_values.prepare(&function.local_types);
-            storage
-                .aggregate_values
-                .prepare(&function.local_types, &self.types);
-            storage.slot_scalar_values.prepare(&function.slot_types);
-            storage
-                .slot_aggregate_values
-                .prepare(&function.slot_types, &self.types);
-            storage.result_scalar_values.prepare(&function.result_types);
-            storage
-                .result_aggregate_values
-                .prepare(&function.result_types, &self.types);
+            if reused {
+                storage.scalar_values.reset();
+                storage.aggregate_values.reset();
+                storage.slot_scalar_values.reset();
+                storage.slot_aggregate_values.reset();
+                storage.result_scalar_values.reset();
+                storage.result_aggregate_values.reset();
+            } else {
+                storage.scalar_values = ScalarBanks::for_types(&function.local_types);
+                storage.aggregate_values =
+                    AggregateBanks::for_types(&function.local_types, &self.types);
+                storage.slot_scalar_values = ScalarBanks::for_types(&function.slot_types);
+                storage.slot_aggregate_values =
+                    AggregateBanks::for_types(&function.slot_types, &self.types);
+                storage.result_scalar_values = ScalarBanks::for_types(&function.result_types);
+                storage.result_aggregate_values =
+                    AggregateBanks::for_types(&function.result_types, &self.types);
+            }
             storage
                 .result_handles
                 .resize(function.result_types.len(), None);
@@ -2770,44 +2797,51 @@ impl Instance {
             } else {
                 0
             };
-            let type_bytes = |typ: &TypeIdentity| self.types.storage_logical_bytes(typ);
-            let mut frame_charge = crate::contract_generated::STORAGE_FRAME_HEADER;
-            for (index, typ) in function.local_types.iter().enumerate() {
-                let bytes = match storage.locals.get(index) {
-                    Some(Local::Inline(_) | Local::Aggregate(_)) => type_bytes(typ)?,
-                    // Heap-backed locals and lazy locals occupy a single frame
-                    // reference. Their payload is charged by the managed heap
-                    // when materialized, so the frame itself never charges the
-                    // declared aggregate width.
-                    Some(Local::Private(_) | Local::Shared(_) | Local::Uninitialized) | None => {
-                        crate::contract_generated::STORAGE_REFERENCE
-                    }
-                };
-                frame_charge = frame_charge.saturating_add(bytes);
-            }
-            frame_charge = frame_charge.saturating_add(
-                (callee.captures.len() as u64)
-                    .saturating_mul(crate::contract_generated::STORAGE_REFERENCE),
-            );
-            for (types, banks) in [
-                (&function.slot_types[..], &storage.slot_aggregate_values),
-                (
-                    &function.result_types[..expected_results],
-                    &storage.result_aggregate_values,
-                ),
-            ] {
-                for (index, typ) in types.iter().enumerate() {
-                    let inline_aggregate = banks.plans[index]
-                        .as_ref()
-                        .is_some_and(|plan| plan.layout.stride > 0);
-                    let bytes = if inline_type(typ) || inline_aggregate {
-                        type_bytes(typ)?
-                    } else {
-                        crate::contract_generated::STORAGE_REFERENCE
+            // Pooled storage belongs to this exact revision/function. Its
+            // validated signature fixes captures and result arity, and the
+            // prepared banks fix local representation and logical charging.
+            let frame_charge = if let Some(charge) = storage.logical_charge {
+                charge
+            } else {
+                let type_bytes = |typ: &TypeIdentity| self.types.storage_logical_bytes(typ);
+                let mut frame_charge = crate::contract_generated::STORAGE_FRAME_HEADER;
+                for (index, typ) in function.local_types.iter().enumerate() {
+                    let bytes = match storage.locals.get(index) {
+                        Some(Local::Inline(_) | Local::Aggregate(_)) => type_bytes(typ)?,
+                        // Heap-backed locals and lazy locals occupy a single frame
+                        // reference. Their payload is charged by the managed heap
+                        // when materialized, so the frame itself never charges the
+                        // declared aggregate width.
+                        Some(Local::Private(_) | Local::Shared(_) | Local::Uninitialized)
+                        | None => crate::contract_generated::STORAGE_REFERENCE,
                     };
                     frame_charge = frame_charge.saturating_add(bytes);
                 }
-            }
+                frame_charge = frame_charge.saturating_add(
+                    (callee.captures.len() as u64)
+                        .saturating_mul(crate::contract_generated::STORAGE_REFERENCE),
+                );
+                for (types, banks) in [
+                    (&function.slot_types[..], &storage.slot_aggregate_values),
+                    (
+                        &function.result_types[..expected_results],
+                        &storage.result_aggregate_values,
+                    ),
+                ] {
+                    for (index, typ) in types.iter().enumerate() {
+                        let inline_aggregate = banks.plans[index]
+                            .as_ref()
+                            .is_some_and(|plan| plan.layout.stride > 0);
+                        let bytes = if inline_type(typ) || inline_aggregate {
+                            type_bytes(typ)?
+                        } else {
+                            crate::contract_generated::STORAGE_REFERENCE
+                        };
+                        frame_charge = frame_charge.saturating_add(bytes);
+                    }
+                }
+                frame_charge
+            };
             let charge = control_charge.saturating_add(frame_charge);
             self.ensure_allocated_capacity(charge)?;
             let reservation = match self.heap.reserve_control_capacity(charge) {
@@ -2864,6 +2898,7 @@ impl Instance {
             }
             let frame_control = reservation.commit();
             self.running.frames.push(Frame {
+                logical_charge: frame_charge,
                 _control: frame_control,
                 _resident: Some(resident),
                 heap: self.heap.clone(),
@@ -3390,13 +3425,13 @@ mod pool_tests {
     }
 
     #[test]
-    fn scalar_frame_bank_accepts_uninitialized_and_rebuilds_typed_layout() {
+    fn scalar_frame_bank_resets_initialized_values_without_reallocating() {
         let int = TypeIdentity::Primitive(crate::contract_generated::PrimitiveInt);
         let boolean = TypeIdentity::Primitive(crate::contract_generated::PrimitiveBool);
         let mut bank = ScalarBanks::for_types(std::slice::from_ref(&int));
         bank.set(0, &Value::int(7)).unwrap();
         let words = bank.words.as_ptr();
-        bank.prepare(std::slice::from_ref(&int));
+        bank.reset();
         assert!(bank.is_uninitialized(0));
         assert_eq!(bank.words.as_ptr(), words);
         bank.set(
@@ -3409,9 +3444,7 @@ mod pool_tests {
         .unwrap();
         assert!(bank.is_uninitialized(0));
 
-        // Frame storage is pooled across functions. A same-sized frame with a
-        // different scalar class must install a new column map before its
-        // first parameter is written.
+        // A different function owns a separately prepared layout.
         bank = ScalarBanks::for_types(std::slice::from_ref(&boolean));
         bank.set(
             0,

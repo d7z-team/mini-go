@@ -2,11 +2,13 @@ package compiler
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
 
 	"github.com/d7z-team/mini-go/compiler/cache"
 	"github.com/d7z-team/mini-go/compiler/emit"
+	"github.com/d7z-team/mini-go/compiler/hir"
 	"github.com/d7z-team/mini-go/compiler/lower"
 	"github.com/d7z-team/mini-go/compiler/optimize"
 	check "github.com/d7z-team/mini-go/compiler/semantic"
@@ -60,9 +62,12 @@ type Request struct {
 	Limits           Limits
 	HostCapabilities map[string][]string
 	Optimization     OptimizationLevel
+	CodeMode         CodeMode
+	Profile          *Profile
 	Symbols          bool
 	PreviousAnalysis *AnalysisResult
 	workspace        *workspace.Loader
+	profileHash      string
 }
 
 func loadHeaderGraph(request Request, roots []string) (workspace.HeaderGraph, error) {
@@ -107,7 +112,7 @@ func (r compiledPackage) OK() bool {
 	return !source.HasErrors(r.Diagnostics)
 }
 
-func compileParsedPackageWithLimits(ctx context.Context, parsed workspace.OwnedPackage, previous *check.CheckedProgram, options lower.Options, dependencies map[string]cache.CompiledPackage, limits Limits, optimization OptimizationLevel, report func(InlineDecision)) (compiledPackage, error) {
+func compileParsedPackageWithLimits(ctx context.Context, parsed workspace.OwnedPackage, previous *check.CheckedProgram, options lower.Options, dependencies map[string]cache.CompiledPackage, limits Limits, optimization OptimizationLevel, report func(InlineDecision), profile *Profile) (compiledPackage, error) {
 	if previous == nil {
 		parsed.Syntax.DiscardDocuments()
 	}
@@ -273,27 +278,45 @@ func compileParsedPackageWithLimits(ctx context.Context, parsed workspace.OwnedP
 	if err := ctx.Err(); err != nil {
 		return compiledPackage{}, err
 	}
-	inlineExports := optimize.ExportInlineBodies(hirProgram)
 	imports := map[string]optimize.InlineModule{}
 	inlineUses := make(map[cache.InlineReference]string)
+	var inlineErr error
 	if optimization != OptimizationNone {
 		for path, data := range packageDependencies {
-			bodies, err := data.InlineFunctions()
-			if err != nil {
-				return compiledPackage{}, err
-			}
 			hashes := make(map[string]string, len(data.InlineHashes))
 			for _, body := range data.InlineHashes {
 				hashes[body.Function] = body.Hash
 			}
-			imports[path] = optimize.InlineModule{Functions: bodies, Types: &data.TypeTable, RecordUse: func(id string) {
+			effects := data.EffectSummaries()
+			imports[path] = optimize.InlineModule{Types: &data.TypeTable, Effects: effects, Load: func(id string) (hir.Function, bool) {
+				fn, ok, err := data.InlineFunction(id)
+				if err != nil {
+					inlineErr = err
+				}
+				return fn, ok
+			}, RecordEffect: func(id string) {
+				reference := cache.InlineReference{ModulePath: path, Function: "@effects/" + id}
+				if _, recorded := inlineUses[reference]; recorded {
+					return
+				}
+				hash := ""
+				if summary, ok := effects[id]; ok {
+					hash = (cache.FunctionEffect{Function: id, Effects: summary}).Fingerprint().Hash
+				}
+				inlineUses[reference] = hash
+			}, RecordUse: func(id string) {
 				inlineUses[cache.InlineReference{ModulePath: path, Function: id}] = hashes[id]
 			}}
 		}
 	}
-	hirProgram, err = optimize.ApplyWithImports(hirProgram, optimize.Level(optimization), imports, report)
+	effects := optimize.AnalyzeEffects(hirProgram, imports)
+	inlineExports := optimize.ExportInlineBodiesWithEffects(hirProgram, effects)
+	hirProgram, err = optimize.ApplyWithProfile(hirProgram, optimize.Level(optimization), imports, report, profile)
 	if err != nil {
 		return compiledPackage{Diagnostics: []source.Diagnostic{diagnostic("compiler.optimize", "optimize module "+sourceProgram.ModulePath+": "+err.Error())}}, nil
+	}
+	if inlineErr != nil {
+		return compiledPackage{}, inlineErr
 	}
 	if err := ctx.Err(); err != nil {
 		return compiledPackage{}, err
@@ -312,7 +335,7 @@ func compileParsedPackageWithLimits(ctx context.Context, parsed workspace.OwnedP
 	if diagnostics := assemblyDiagnostics(artifact, symbols, options.Dependencies, parsed.Source.Files); len(diagnostics) > 0 {
 		return compiledPackage{Diagnostics: diagnostics}, nil
 	}
-	packageData, err := buildPackageData(sourceProgram, artifact, sealed.Hash(), symbols, sourceChecked.Info, inlineExports)
+	packageData, err := buildPackageData(sourceProgram, artifact, sealed.Hash(), symbols, sourceChecked.Info, inlineExports, effects)
 	if err != nil {
 		return compiledPackage{}, err
 	}
@@ -354,9 +377,19 @@ func compile(request Request) (Result, error) {
 	if err := request.Context.Err(); err != nil {
 		return Result{}, err
 	}
+	var profileErr error
+	if request.profileHash == "" {
+		request.Profile, request.profileHash, profileErr = request.Profile.Normalize()
+	}
+	if profileErr != nil {
+		return Result{}, profileErr
+	}
 	request.Limits = normalizeCompilerLimits(request.Limits)
 	if err := validateOptimizationLevel(request.Optimization); err != nil {
 		return Result{}, err
+	}
+	if request.CodeMode > CodeReloadable {
+		return Result{}, fmt.Errorf("unsupported code mode %d", request.CodeMode)
 	}
 	normalizedTarget, err := target.Normalize(request.Target)
 	if err != nil {

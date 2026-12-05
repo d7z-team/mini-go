@@ -35,6 +35,31 @@ const SCALAR_BYTES: Record<ManagedScalar, number> = {
   f64: 8,
 };
 
+export function readIntegerWords(
+  view: DataView,
+  offset: number,
+  width: number,
+  signed: boolean,
+  low: Uint32Array,
+  high: Uint32Array,
+  target: number,
+): void {
+  if (width === 8) {
+    low[target] = view.getUint32(offset, true);
+    high[target] = view.getUint32(offset + 4, true);
+    return;
+  }
+  let bits =
+    width === 1
+      ? view.getUint8(offset)
+      : width === 2
+        ? view.getUint16(offset, true)
+        : view.getUint32(offset, true);
+  if (signed) bits = (bits << (32 - width * 8)) >> (32 - width * 8);
+  low[target] = bits;
+  high[target] = signed && bits < 0 ? 0xffffffff : 0;
+}
+
 export interface ManagedHeapStats {
   readonly occupiedBytes: bigint;
   readonly reservedBytes: bigint;
@@ -537,6 +562,16 @@ export class ManagedHeap {
     return this.pages[segment.page[index]!]!.bytes.slice(start, start + count);
   }
 
+  readInto(handle: GuestHandle, offset: number, destination: Uint8Array): void {
+    const segment = this.validate(handle);
+    const index = handle.slot & 1023;
+    this.checkRange(segment, index, offset, destination.byteLength);
+    const start = segment.offset[index]! + offset;
+    destination.set(
+      this.pages[segment.page[index]!]!.bytes.subarray(start, start + destination.byteLength),
+    );
+  }
+
   write(handle: GuestHandle, payload: Uint8Array, offset = 0): void {
     const segment = this.validate(handle);
     const index = handle.slot & 1023;
@@ -604,6 +639,50 @@ export class ManagedHeap {
       case "f64":
         return view.getFloat64(start, true);
     }
+  }
+
+  readIntegerBits(
+    handle: GuestHandle,
+    offset: number,
+    width: number,
+    signed: boolean,
+    low: Uint32Array,
+    high: Uint32Array,
+    target: number,
+  ): void {
+    const segment = this.validate(handle);
+    const index = handle.slot & 1023;
+    this.checkRange(segment, index, offset, width);
+    readIntegerWords(
+      this.pages[segment.page[index]!]!.view,
+      segment.offset[index]! + offset,
+      width,
+      signed,
+      low,
+      high,
+      target,
+    );
+  }
+
+  writeIntegerBits(
+    handle: GuestHandle,
+    offset: number,
+    width: number,
+    low: number,
+    high: number,
+  ): void {
+    const segment = this.validate(handle);
+    const index = handle.slot & 1023;
+    this.checkRange(segment, index, offset, width);
+    const view = this.pages[segment.page[index]!]!.view;
+    const start = segment.offset[index]! + offset;
+    if (width === 1) view.setUint8(start, low);
+    else if (width === 2) view.setUint16(start, low, true);
+    else {
+      view.setUint32(start, low, true);
+      if (width === 8) view.setUint32(start + 4, high, true);
+    }
+    this.dirtyRegion(segment, index, offset, width);
   }
 
   writeScalar(

@@ -10,6 +10,7 @@ pub(crate) use microcode::{micro_code, prepare_code};
 pub(super) fn program_with_artifact(update: impl FnOnce(&mut serde_json::Value)) -> Arc<Program> {
     let mut image: wire::ExecutionImage =
         serde_json::from_slice(include_bytes!("../../examples/blocks/arithmetic.json")).unwrap();
+    image.code_mode = 1;
     let package = image
         .packages
         .as_mut()

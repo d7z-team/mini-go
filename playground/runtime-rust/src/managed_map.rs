@@ -103,6 +103,8 @@ pub(crate) struct ManagedMap {
     // The guest header is an Any storage record, so keep the map's structural
     // identity on the same owner record as its numeric storage.
     typ: Option<crate::types::TypeIdentity>,
+    pub(crate) key_type: Option<crate::types::TypeIdentity>,
+    pub(crate) value_type: Option<crate::types::TypeIdentity>,
 }
 
 /// Instance-owned managed map registry. The registry contains only map
@@ -114,12 +116,31 @@ pub(crate) struct ManagedMapOwner {
     maps: HashMap<Handle, ManagedMap>,
 }
 
-/// Hashes the guest value semantics used by map equality. Map storage keeps
-/// prepared bytes and reference lanes, but those are allocation details: a
-/// copied string, slice, or aggregate must hash exactly like the original
-/// value. All production callers therefore hash the evaluated key before
-/// encoding it into a map entry and use the decoded value for collision
-/// equality.
+/// Compare fixed scalar keys in their prepared lane; dynamic and aggregate
+/// keys keep the language equality boundary and its reference semantics.
+pub(crate) fn key_equals(
+    heap: &crate::heap::Heap,
+    types: &crate::types::TypeRegistry,
+    key: &Value,
+    candidate: &MapValueBytes,
+) -> bool {
+    if candidate.bytes.len() == 8 && candidate.references.is_empty() {
+        let bits = u64::from_le_bytes(candidate.bytes[..8].try_into().unwrap());
+        match key.data {
+            Data::Bool(value) => return (bits != 0) == value,
+            Data::Integer(value) => return bits == value as u64,
+            Data::Unsigned(value) => return bits == value,
+            Data::Float(value) => return f64::from_bits(bits) == value,
+            _ => {}
+        }
+    }
+    heap.decode_map_lane(&key.typ, &candidate.bytes, &candidate.references)
+        .ok()
+        .and_then(|other| crate::operators::equal(&other, key, types).ok())
+        .unwrap_or(false)
+}
+
+/// Hash logical key semantics, independent of the map's payload allocation.
 pub(crate) fn hash_value(value: &Value) -> Result<u32, RuntimeError> {
     fn feed(hash: &mut u32, bytes: &[u8]) {
         for byte in bytes {
@@ -303,12 +324,16 @@ impl ManagedMapOwner {
         &mut self,
         guest: Handle,
         typ: crate::types::TypeIdentity,
+        key_type: crate::types::TypeIdentity,
+        value_type: crate::types::TypeIdentity,
     ) -> Result<(), RuntimeError> {
         let map = self
             .maps
             .get_mut(&guest)
             .ok_or_else(|| map_error("managed map guest handle is not registered"))?;
         map.typ = Some(typ);
+        map.key_type = Some(key_type);
+        map.value_type = Some(value_type);
         Ok(())
     }
 
@@ -447,6 +472,8 @@ impl ManagedMap {
             entry_stride,
             closed: false,
             typ: None,
+            key_type: None,
+            value_type: None,
         })
     }
 
@@ -495,6 +522,23 @@ impl ManagedMap {
             value: value.bytes,
             value_references: value.references,
         }))
+    }
+
+    /// Read only the value of a verified entry identity.
+    pub(crate) fn value(
+        &self,
+        identity: MapEntryIdentity,
+    ) -> Result<Option<MapValueBytes>, RuntimeError> {
+        let Some((slab, offset)) = self.location(identity.index)? else {
+            return Ok(None);
+        };
+        if self.word(slab, offset + OCCUPIED)? == 0
+            || self.word(slab, offset + GENERATION)? != identity.generation
+        {
+            return Ok(None);
+        }
+        self.read_value(slab, offset + self.value_offset, &self.value)
+            .map(Some)
     }
 
     /// Locate an entry while retaining the prepared lane's child references.

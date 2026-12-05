@@ -103,7 +103,7 @@ func Run() bool {
 }
 
 func TestPrintBuiltinsUseHostConsole(t *testing.T) {
-	program := prepareStdlibProgram(t, "example/print", `package printtest
+	program := prepareStdlibProgram(t, compiler.CodeFixed, "example/print", `package printtest
 func Run() {
 	print()
 	print("a", 1)
@@ -148,7 +148,7 @@ func Run() {
 }
 
 func TestFmtScanUsesHostConsoleInput(t *testing.T) {
-	program := prepareStdlibProgram(t, "example/scan", `package scantest
+	program := prepareStdlibProgram(t, compiler.CodeFixed, "example/scan", `package scantest
 import "fmt"
 func Run() int {
 	var value int

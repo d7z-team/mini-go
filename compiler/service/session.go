@@ -32,6 +32,8 @@ type BuildOptions struct {
 	Revision     string
 	EntryPoints  []compiler.EntryPoint
 	Optimization compiler.OptimizationLevel
+	CodeMode     compiler.CodeMode
+	Profile      *compiler.Profile
 	Symbols      bool
 }
 
@@ -217,7 +219,7 @@ func (s *Session) Build(ctx context.Context, options BuildOptions) (BuildResult,
 	result, err := engine.Prepare(compiler.Request{
 		Context: ctx, Root: config.Root, Target: config.Target, Sources: sources,
 		Cache: buildCache, EntryPoints: options.EntryPoints,
-		Optimization: options.Optimization, Symbols: options.Symbols,
+		Optimization: options.Optimization, CodeMode: options.CodeMode, Profile: options.Profile, Symbols: options.Symbols,
 	})
 	mapping, sourceErr := SourceMap(sources, result.Checked.Order, config.Target, config.URI)
 	if sourceErr != nil {

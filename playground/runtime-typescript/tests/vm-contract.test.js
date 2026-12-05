@@ -13,6 +13,28 @@ import { executeVM, initializeVM } from "./support/vm.js";
 
 const opcodeOf = (instruction) => instruction[0] & 0xffff;
 
+test("fixed programs preserve globals and reject patch transitions atomically", async () => {
+  for (const name of ["typed_places", "optimization_calls"]) {
+    const vector = runtimeVector(name, 2);
+    const image = mutableImage(vector.bytes);
+    image.code_mode = 0;
+    for (const profile of [false, true]) {
+      const vm = await VirtualMachine.create(sealImage(structuredClone(image)), { profile });
+      try {
+        initializeVM(vm);
+        assert.equal(executeVM(vm, vm.start("default", [])).roots[0].data.Integer, 42n);
+        const generation = vm.stats().generation;
+        await assert.rejects(vm.patch(vector.bytes), (error) => error.code === "code_mode");
+        assert.equal(vm.stats().generation, generation);
+      } finally {
+        vm.close();
+        vm.pump(1);
+        assert.equal(vm.stats().occupiedBytes, 0n);
+      }
+    }
+  }
+});
+
 test("guarded kernels fall back when backend implementations are absent", async () => {
   const original = new Map(computeImplementations);
   const expected = [17n, 2n, 66n, 41n];
@@ -205,6 +227,74 @@ test("early returns use the same fuel for scalar runs, single steps and exact bu
     vm.release(id);
     vm.close();
     vm.pump(1);
+  }
+});
+
+test("large u32 instruction costs preserve a partial polling budget", async () => {
+  const image = mutableImage(runtimeVector("arithmetic", 0).bytes);
+  const fn = image.packages[image.root].artifact.functions.find((item) => item.id === "fn.Main");
+  const integer = fn.signature.results[0];
+  fn.locals = [];
+  fn.code = {
+    types: [integer, integer],
+    instructions: [
+      [Opcode.zero, 0, 0, 1],
+      [Opcode.zero, 0, 1, 0x80000000],
+      [Opcode.return, 0, 2, 1],
+    ],
+    descriptors: { type: [{ type: integer }], return: [{ result_count: 1 }] },
+    operands: [{ outputs: [0] }, { outputs: [1], release: [0] }, { inputs: [[0, 1]] }],
+  };
+  for (const profile of [false, true]) {
+    const vm = await VirtualMachine.create(sealImage(image), { profile });
+    try {
+      initializeVM(vm);
+      const id = vm.start("default", []);
+      const before = vm.stats().steps;
+      const state = vm.pump(64);
+      assert.equal(vm.stats().steps - before, 64n);
+      assert.equal(state.executions.find((item) => item.id === id)?.settled, false);
+      vm.cancel(id);
+      vm.release(id);
+    } finally {
+      vm.close();
+      vm.pump(1);
+      assert.equal(vm.stats().occupiedBytes, 0n);
+    }
+  }
+});
+
+test("mixed polling and relocation preserve prepared values and frame reuse", async () => {
+  const pattern = [1, 63, 2, 64, 5, 65, 17];
+  let expected;
+  for (const profile of [false, true]) {
+    const vm = await VirtualMachine.create(runtimeVector("typed_places", 2).bytes, { profile });
+    vm.guestMemory.managedHeap.poisonCollected = true;
+    try {
+      initializeVM(vm);
+      for (let round = 0; round < 2; round++) {
+        const before = vm.stats().steps;
+        const id = vm.start("default", []);
+        for (let iteration = 0; ; iteration++) {
+          const quantum = pattern[iteration % pattern.length];
+          const previous = vm.stats().steps;
+          if (iteration % 7 === 0) vm.collectHeap(iteration % 2 === 0);
+          const state = vm.pump(quantum);
+          assert.ok(vm.stats().steps - previous <= BigInt(quantum));
+          if (state.executions.find((item) => item.id === id)?.settled) break;
+          assert.ok(state.running, "execution must make progress");
+        }
+        assert.equal(vm.result(id).roots[0].data.Integer, 42n);
+        const steps = vm.stats().steps - before;
+        expected ??= steps;
+        assert.equal(steps, expected);
+        vm.release(id);
+      }
+    } finally {
+      vm.close();
+      vm.pump(1);
+      assert.equal(vm.stats().occupiedBytes, 0n);
+    }
   }
 });
 

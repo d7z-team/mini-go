@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"bytes"
 	"encoding/binary"
 	"math"
 
@@ -16,10 +17,56 @@ func (f *frame) executeScalar(inst *preparedInstruction) (bool, error) {
 		return true, nil
 	}
 	leftKind, rightKind := inst.inputKinds[0], inst.inputKinds[1]
+	if inst.op == preparedBinary && leftKind == types.PrimitiveString && rightKind == types.PrimitiveString && inst.operator >= operatorEqual && inst.operator <= operatorGreaterEqual {
+		left, ready, err := f.stringOperandBytes(inst.operands.Inputs[0])
+		if err != nil {
+			return true, err
+		}
+		if !ready {
+			return false, nil
+		}
+		right, ready, err := f.stringOperandBytes(inst.operands.Inputs[1])
+		if err != nil {
+			return true, err
+		}
+		if !ready {
+			return false, nil
+		}
+		comparison := bytes.Compare(left, right)
+		condition := false
+		switch inst.operator {
+		case operatorEqual:
+			condition = comparison == 0
+		case operatorNotEqual:
+			condition = comparison != 0
+		case operatorLess:
+			condition = comparison < 0
+		case operatorGreater:
+			condition = comparison > 0
+		case operatorLessEqual:
+			condition = comparison <= 0
+		case operatorGreaterEqual:
+			condition = comparison >= 0
+		}
+		var result uint64
+		if condition {
+			result = 1
+		}
+		if !f.writeInstructionScalar(inst, result) {
+			return false, nil
+		}
+		f.slotInput, f.slotOutput = 0, len(inst.operands.Outputs)
+		return true, nil
+	}
 	scalar := func(p types.PrimitiveKind) bool {
 		return p == types.PrimitiveBool || p >= types.PrimitiveInt && p <= types.PrimitiveFloat64
 	}
 	switch inst.op {
+	case preparedLoadGlobal:
+		if !f.module.state.ready.Load() {
+			return false, nil
+		}
+		return f.copyCellToOutput(f.module.globalCells[inst.globalIndex], false)
 	case preparedTypeAssert:
 		if !scalar(inst.outputKind) || inst.scalarOutput < 0 {
 			return false, nil

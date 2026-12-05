@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -29,6 +31,9 @@ type buildOptions struct {
 	tags            stringList
 	traceInline     bool
 	optimization    compiler.OptimizationLevel
+	codeMode        compiler.CodeMode
+	profilePath     string
+	profileOut      string
 	symbols         bool
 	imagePath       string
 	symbolsPath     string
@@ -44,8 +49,11 @@ func parseBuildOptions(command string, args []string, stderr io.Writer) (buildOp
 	flags.Var(&options.tags, "tag", "enable a Mini-Go build tag; repeatable")
 
 	optimization := int(compiler.OptimizationDefault)
+	codeMode := "fixed"
+	flags.StringVar(&codeMode, "code-mode", codeMode, "guest code lifetime: fixed or reloadable")
+	flags.StringVar(&options.profilePath, "pgo", "", "offline guest profile JSON input")
 	if command == "build" || command == "run" {
-		flags.BoolVar(&options.traceInline, "trace-inline", false, "report assembly inlining decisions on compiled packages")
+		flags.BoolVar(&options.traceInline, "trace-inline", false, "report call-site inlining decisions on compiled packages")
 		flags.IntVar(&optimization, "O", optimization, "compiler optimization level: 0, 1, or 2")
 	}
 	switch command {
@@ -55,6 +63,7 @@ func parseBuildOptions(command string, args []string, stderr io.Writer) (buildOp
 		flags.StringVar(&options.sourcesPath, "sources-out", "", "optional debugger source map output file")
 		flags.Var(&options.entries, "entry", "export name=function in the root package; repeatable")
 	case "run":
+		flags.StringVar(&options.profileOut, "profile-out", "", "write source guest profile JSON")
 		flags.BoolVar(&options.symbols, "symbols", false, "generate detached program symbols")
 		flags.Int64Var(&options.maxSteps, "max-steps", 0, "guest instruction budget: 0 default, -1 unlimited")
 		flags.DurationVar(&options.shutdownTimeout, "shutdown-timeout", defaultShutdownTimeout, "total shutdown deadline")
@@ -74,6 +83,13 @@ func parseBuildOptions(command string, args []string, stderr io.Writer) (buildOp
 		return buildOptions{}, nil, err
 	}
 	options.optimization = level
+	options.codeMode, err = compiler.ParseCodeMode(codeMode)
+	if err != nil {
+		return buildOptions{}, nil, err
+	}
+	if options.profileOut != "" {
+		options.symbols = true
+	}
 	return options, flags.Args(), nil
 }
 
@@ -103,6 +119,9 @@ type buildContext struct {
 }
 
 func loadBuildContext(environment commandEnvironment, options buildOptions, operands []string) (*buildContext, error) {
+	if options.profilePath != "" {
+		options.profilePath = environment.path(options.profilePath)
+	}
 	var sourceFiles int
 	for _, operand := range operands {
 		switch {
@@ -182,6 +201,28 @@ func loadBuildContext(environment commandEnvironment, options buildOptions, oper
 }
 
 func (build *buildContext) openCompiler() (*compiler.Compiler, error) {
+	var profile *compiler.Profile
+	if build.options.profilePath != "" {
+		file, err := os.Open(build.options.profilePath)
+		if err != nil {
+			return nil, err
+		}
+		const maxProfileBytes = 16 << 20
+		data, err := io.ReadAll(io.LimitReader(file, maxProfileBytes+1))
+		err = errors.Join(err, file.Close())
+		if err != nil {
+			return nil, err
+		}
+		if len(data) > maxProfileBytes {
+			return nil, fmt.Errorf("PGO profile exceeds %d bytes", maxProfileBytes)
+		}
+		if err := json.Unmarshal(data, &profile); err != nil {
+			return nil, fmt.Errorf("decode PGO profile: %w", err)
+		}
+		if profile == nil {
+			return nil, errors.New("PGO profile must be an object")
+		}
+	}
 	var report func(compiler.InlineDecision)
 	if build.options.traceInline {
 		report = func(d compiler.InlineDecision) {
@@ -194,6 +235,8 @@ func (build *buildContext) openCompiler() (*compiler.Compiler, error) {
 		TraceCache:   newCacheTrace(build.cacheConfig, build.options.traceOutput),
 		TraceInline:  report,
 		Optimization: build.options.optimization,
+		CodeMode:     build.options.codeMode,
+		Profile:      profile,
 		Symbols:      build.options.symbols,
 	})
 }

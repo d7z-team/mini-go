@@ -36,5 +36,5 @@ package minigo
 //go:generate go run ./cmd/mini-go -C playground/runtime-rust/examples/blocks/closure build -module examples/closure -O 2 -entry default=Main -o ../closure.json .
 //go:generate go run ./cmd/mini-go -C playground/runtime-rust/examples/blocks/stateful build -module examples/stateful -O 2 -entry default=Main -o ../stateful.json .
 
-//go:generate go run ./cmd/mini-go -C testdata/debug/source build -module sample -entry default=Answer -o ../image.json -symbols-out ../symbols.json -sources-out ../sources.json
-//go:generate go run ./cmd/mini-go -C testdata/debug/source build -module sample -entry default=Replacement -o ../replacement.json
+//go:generate go run ./cmd/mini-go -C testdata/debug/source build -code-mode reloadable -module sample -entry default=Answer -o ../image.json -symbols-out ../symbols.json -sources-out ../sources.json
+//go:generate go run ./cmd/mini-go -C testdata/debug/source build -code-mode reloadable -module sample -entry default=Replacement -o ../replacement.json

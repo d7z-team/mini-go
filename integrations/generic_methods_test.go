@@ -64,7 +64,7 @@ func Main() int {
 		}
 		var imageHash string
 		for range 2 {
-			prepared, err := compiler.Prepare(compiler.Request{Root: "example", Sources: sources, Cache: cache.New(backend), EntryPoints: []compiler.EntryPoint{{Name: "run", Function: "Main"}}})
+			prepared, err := compiler.Prepare(compiler.Request{Root: "example", Sources: sources, CodeMode: compiler.CodeReloadable, Cache: cache.New(backend), EntryPoints: []compiler.EntryPoint{{Name: "run", Function: "Main"}}})
 			if err != nil || prepared.Image == nil || !prepared.Checked.OK() {
 				t.Fatalf("prepare: %v %+v", err, prepared.Checked.Diagnostics)
 			}

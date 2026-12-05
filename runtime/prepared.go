@@ -271,6 +271,7 @@ type preparedInstructionData struct {
 	fieldOffset  uint32
 	fieldLayout  *preparedValueLayout
 	position     *positionPlan
+	mapLayout    *preparedMapLayout
 	local        *ir.LocalPayload
 	jump         *ir.JumpPayload
 	localIndex   int
@@ -282,6 +283,7 @@ type preparedInstructionData struct {
 
 // Variable-arity and dynamic descriptors are absent from ordinary scalar ops.
 type preparedInstructionAux struct {
+	construction       *preparedConstruction
 	opset              *ir.OpSetPayload
 	place              *preparedPlace
 	addressPlan        *preparedAddress
@@ -365,6 +367,8 @@ func (inst *preparedInstruction) classifyPrivate(localTypes []vmType, localEscap
 		return primitive >= types.PrimitiveBool && primitive <= types.PrimitiveComplex128 && primitive != types.PrimitiveString
 	}
 	switch inst.op {
+	case preparedHasOps:
+		return true
 	case preparedZero:
 		return scalar(outputPrimitive)
 	case preparedTypeAssert:

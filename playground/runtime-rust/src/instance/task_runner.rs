@@ -103,6 +103,7 @@ pub(super) fn can_execute_private_instruction(task: &Task) -> bool {
             | PreparedInstruction::Jump { .. }
             | PreparedInstruction::Operand
             | PreparedInstruction::MinMax { .. }
+            | PreparedInstruction::HasOps(_)
     )
 }
 
@@ -200,6 +201,19 @@ pub(super) fn execute_private_slice(
     }
     while steps < quantum {
         let remaining = task.step_grant.as_ref().map_or(0, |grant| grant.remaining);
+        let scalar_steps = task
+            .frames
+            .last_mut()
+            .unwrap()
+            .execute_scalar_region((remaining.min((quantum - steps) as u64)) as usize);
+        if scalar_steps != 0 {
+            task.step_grant.as_mut().unwrap().remaining -= scalar_steps as u64;
+            task.scheduling_phase =
+                (task.scheduling_phase + scalar_steps as u32) % TASK_POLL_INTERVAL;
+            task.transient_roots.clear();
+            steps += scalar_steps;
+            continue;
+        }
         let frame = task.frames.last().unwrap();
         let pc = frame.pc;
         let Some(cost) = frame.prepared.costs.get(pc) else {
@@ -230,6 +244,11 @@ pub(super) fn execute_private_slice(
 pub(super) fn try_execute_private_instruction(task: &mut Task, types: &TypeRegistry) -> bool {
     let frame = task.frames.last_mut().unwrap();
     let pc = frame.pc;
+    if let Some(operation) = frame.prepared.memory_operations.get(pc).copied().flatten()
+        && frame.execute_memory_operation(pc, operation)
+    {
+        return true;
+    }
     let function = &frame.prepared;
     if pc >= function.execution.len() {
         return false;

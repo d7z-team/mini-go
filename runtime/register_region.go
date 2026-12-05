@@ -30,9 +30,11 @@ const (
 	regionValueSwitch
 	regionPosition
 	regionPrecise
+	regionCapability
 )
 
 func (fn *loadedFunction) prepareOperations() {
+	fn.ScalarConstants = fn.ScalarConstants[:0]
 	fn.preparePositions()
 	fn.Operations = make([]preparedOperation, len(fn.Instructions))
 	constants := make(map[uint64]int32)
@@ -59,6 +61,8 @@ func (fn *loadedFunction) prepareOperations() {
 		op.kind = regionPrecise
 		if inst.scalarReleases {
 			switch {
+			case inst.op == preparedHasOps && inst.scalarOutput >= 0:
+				op.kind, op.output = regionCapability, inst.scalarOutput
 			case inst.kernel != kernelNone:
 				op.kind, op.kernel, op.primitive = regionScalar, inst.kernel, inst.outputKind
 				op.left, op.right, op.output = input(inst.scalarInputs[0]), input(inst.scalarInputs[1]), inst.scalarOutput
@@ -80,7 +84,7 @@ func (fn *loadedFunction) prepareOperations() {
 	}
 	for pc := 0; pc+1 < len(fn.Operations); pc++ {
 		op, branch := &fn.Operations[pc], &fn.Operations[pc+1]
-		if op.kind == regionScalar && op.primitive == types.PrimitiveBool &&
+		if (op.kind == regionScalar && op.primitive == types.PrimitiveBool || op.kind == regionCapability) &&
 			branch.kind == regionBranch && branch.left == op.output &&
 			op.scalarReleases && branch.scalarReleases {
 			op.branchCost, op.target, op.negate = branch.cost, branch.target, branch.negate
@@ -112,7 +116,7 @@ func (f *frame) executeRegion(allowance uint32, reads *privateReadLease) (charge
 		last, failurePC = pc, pc
 		pc++
 		switch op.kind {
-		case regionScalar:
+		case regionScalar, regionCapability:
 			var left, right uint64
 			if op.left >= 0 {
 				left = registers[op.left]
@@ -124,7 +128,14 @@ func (f *frame) executeRegion(allowance uint32, reads *privateReadLease) (charge
 			} else {
 				right = constants[^op.right]
 			}
-			result := evaluateScalarKernel(op.kernel, left, right)
+			var result uint64
+			if op.kind == regionCapability {
+				if f.revision.availableOps[f.function.Instructions[pc-1].queryID] {
+					result = 1
+				}
+			} else {
+				result = evaluateScalarKernel(op.kernel, left, right)
+			}
 			if op.normalize {
 				result = normalizeRegisterBits(result, op.primitive)
 			}

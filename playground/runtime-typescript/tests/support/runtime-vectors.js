@@ -106,7 +106,7 @@ export function sealImage(image) {
       .update(JSON.stringify(archive.artifact))
       .digest("hex");
   }
-  const hash = createHash("sha256").update("minigo.image.manifest.v1\0");
+  const hash = createHash("sha256").update("minigo.image.manifest.v2\0");
   const count = (value) => {
     const data = Buffer.alloc(8);
     data.writeBigUInt64LE(BigInt(value));
@@ -121,6 +121,7 @@ export function sealImage(image) {
   count(image.version);
   text(image.compiler_id);
   text(image.contract_id);
+  count(image.code_mode);
   count(image.target.tags.length);
   image.target.tags.forEach(text);
   text(image.root);

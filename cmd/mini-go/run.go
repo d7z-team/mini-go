@@ -1,8 +1,10 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
+	"os"
 
 	"github.com/d7z-team/mini-go/rpc"
 	minigoruntime "github.com/d7z-team/mini-go/runtime"
@@ -13,6 +15,9 @@ func runProgram(environment commandEnvironment, args []string, stdout, stderr io
 	options, operands, err := parseBuildOptions("run", args, stderr)
 	if err != nil {
 		return err
+	}
+	if options.profileOut != "" {
+		options.profileOut = environment.path(options.profileOut)
 	}
 	shutdown, finish, err := environment.shutdownPolicy(options.shutdownTimeout)
 	if err != nil {
@@ -34,6 +39,7 @@ func runProgram(environment commandEnvironment, args []string, stdout, stderr io
 	if err != nil {
 		return err
 	}
+	defer session.Close()
 	endpoint, err := build.openEndpoint(ctx)
 	if err != nil {
 		return err
@@ -67,11 +73,25 @@ func runProgram(environment commandEnvironment, args []string, stdout, stderr io
 	}
 	defer func() { err = errors.Join(err, cleanup(shutdown.begin())) }()
 	runtimeOptions.Limits.MaxSteps = options.maxSteps
+	if options.profileOut != "" {
+		runtimeOptions.GuestProfile = minigoruntime.GuestProfileOptions{SampleEvery: 64, MaxEntries: 65536}
+	}
 	instance, err := program.Instantiate(ctx, runtimeOptions)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, instance.Shutdown(shutdown.begin())) }()
-	_, err = instance.CallMain(ctx)
+	execution, err := instance.StartMain()
+	if err != nil {
+		return err
+	}
+	_, err = execution.Wait(ctx)
+	if options.profileOut != "" {
+		data, encodeErr := json.Marshal(execution.GuestProfile())
+		if encodeErr == nil {
+			encodeErr = os.WriteFile(options.profileOut, data, 0o600)
+		}
+		err = errors.Join(err, encodeErr)
+	}
 	return err
 }

@@ -83,6 +83,72 @@ func (vm *vm) executeInstructionBody(task *executionTask, frame *frame, inst *pr
 	if inst.preparedInstructionAux != nil && inst.place != nil {
 		return frame.executePlace(inst)
 	}
+	if inst.preparedInstructionAux != nil && inst.construction != nil {
+		if handled, err := frame.executeConstruction(inst); handled {
+			return err
+		}
+	}
+	if inst.mapLayout != nil {
+		object, err := frame.readOperand(inst.operands.Inputs[0])
+		if err != nil {
+			return err
+		}
+		var key vmMapKey
+		var text []byte
+		if inst.mapLayout.keyLayout.Primitive == types.PrimitiveString {
+			var ready bool
+			text, ready, err = frame.stringOperandBytes(inst.operands.Inputs[1])
+			if err != nil {
+				return err
+			}
+			if ready {
+				key = vmMapKey{Kind: vmMapKeyString, TypeIdentity: inst.mapLayout.keyIdentity}
+				if text == nil {
+					text = []byte{}
+				}
+			}
+		}
+		if text == nil {
+			index, err := frame.readOperand(inst.operands.Inputs[1])
+			if err != nil {
+				return err
+			}
+			key, err = frame.module.mapKeyWithLayout(object.Type, index, inst.mapLayout)
+			if err != nil {
+				return err
+			}
+		}
+		var location frameLocation
+		var found bool
+		if object.ref.valid() {
+			storage := managedMapStorage{heap: object.heap, identity: object.ref, layouts: object.layouts, owner: object.owner, preparedMapLayout: inst.mapLayout}
+			location, found, err = storage.lookup(key, text)
+			if err != nil {
+				return err
+			}
+		}
+		copied := false
+		if found {
+			copied, err = frame.copyLocationToOutput(location)
+			if err != nil {
+				return err
+			}
+		}
+		if !copied {
+			var value vmValue
+			if found {
+				value = decodeManagedInline(object.heap, location.ref, location.offset, location.typ, location.layout, object.layouts, object.owner)
+			} else {
+				value = frame.module.zeroValue(inst.mapLayout.valueType)
+			}
+			frame.slotInput = 0
+			frame.push(value)
+		}
+		if inst.op == preparedLoadIndexOK {
+			frame.push(newBoolValue(found))
+		}
+		return nil
+	}
 	if inst.preparedInstructionData != nil && inst.operands != nil && len(inst.operands.Inputs) <= 2 {
 		if handled, err := frame.executeScalar(inst); handled {
 			return err
@@ -366,7 +432,7 @@ func (vm *vm) executeInstructionBody(task *executionTask, frame *frame, inst *pr
 		if !typ.Valid() {
 			typ = frame.module.runtimeType(payload.Type)
 		}
-		out, err := makeSliceValue(frame.module, typ, values[0], capacity)
+		out, err := makeSliceValue(frame.module, typ, values[0], capacity, frame.allocationBatch)
 		if err != nil {
 			return err
 		}
@@ -587,13 +653,19 @@ func (vm *vm) executeInstructionBody(task *executionTask, frame *frame, inst *pr
 		if inst.localIndex < 0 || inst.localIndex >= len(frame.localCells) {
 			return fmt.Errorf("unknown local %q", payload.Local)
 		}
-		if copied, err := frame.copyLocalToOutput(inst.localIndex); copied {
+		if copied, err := frame.copyCellToOutput(frame.localCells[inst.localIndex], true); copied {
 			return err
 		}
 		slot := frame.localCells[inst.localIndex]
 		frame.push(slot.load())
 	case preparedStoreLocal:
 		payload := inst.local
+		if !payload.Rebind || inst.localIndex >= len(frame.function.LocalEscapes) || !frame.function.LocalEscapes[inst.localIndex] {
+			if copied, err := frame.copyOperandToCell(inst.operands.Inputs[0], frame.localCells[inst.localIndex]); copied {
+				frame.slotInput = 0
+				return err
+			}
+		}
 		value, err := frame.pop()
 		if err != nil {
 			return err
@@ -620,9 +692,16 @@ func (vm *vm) executeInstructionBody(task *executionTask, frame *frame, inst *pr
 			return fmt.Errorf("unknown upvalue %q", payload.Upvalue)
 		}
 		slot := frame.upvalueCells[inst.upvalueIndex]
+		if copied, err := frame.copyCellToOutput(slot, false); copied {
+			return err
+		}
 		frame.push(slot.load())
 	case preparedStoreUpvalue:
 		payload := inst.upvalue
+		if copied, err := frame.copyOperandToCell(inst.operands.Inputs[0], frame.upvalueCells[inst.upvalueIndex]); copied {
+			frame.slotInput = 0
+			return err
+		}
 		value, err := frame.pop()
 		if err != nil {
 			return err
@@ -640,9 +719,16 @@ func (vm *vm) executeInstructionBody(task *executionTask, frame *frame, inst *pr
 			return fmt.Errorf("unknown global %q", payload.Global)
 		}
 		slot := frame.module.globalCells[inst.globalIndex]
+		if copied, err := frame.copyCellToOutput(slot, false); copied {
+			return err
+		}
 		frame.push(slot.load())
 	case preparedStoreGlobal:
 		payload := inst.global
+		if copied, err := frame.copyOperandToCell(inst.operands.Inputs[0], frame.module.globalCells[inst.globalIndex]); copied {
+			frame.slotInput = 0
+			return err
+		}
 		value, err := frame.pop()
 		if err != nil {
 			return err

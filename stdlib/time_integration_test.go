@@ -52,7 +52,7 @@ func Main() int64 { return retained.Unix() }
 	}
 	var programs []*minigoruntime.Program
 	for _, input := range []workspace.SourceSet{sources, renamedFields, changedInitializer} {
-		prepared, err := compiler.Prepare(compiler.Request{Root: root, Sources: input, EntryPoints: []compiler.EntryPoint{{Name: "main", ModulePath: root, Function: "Main"}}})
+		prepared, err := compiler.Prepare(compiler.Request{Root: root, Sources: input, CodeMode: compiler.CodeReloadable, EntryPoints: []compiler.EntryPoint{{Name: "main", ModulePath: root, Function: "Main"}}})
 		if err != nil || prepared.Image == nil || !prepared.Checked.OK() {
 			t.Fatalf("prepare layout: %v %+v", err, prepared.Checked.Diagnostics)
 		}
@@ -109,8 +109,8 @@ func Wait() int {
 }
 `
 	entries := []compiler.EntryPoint{{Name: "wait", ModulePath: root, Function: "Wait"}}
-	oldProgram := prepareStdlibProgram(t, root, strings.ReplaceAll(sourceText, "VERSION", "1"), entries)
-	newProgram := prepareStdlibProgram(t, root, strings.ReplaceAll(sourceText, "VERSION", "2"), entries)
+	oldProgram := prepareStdlibProgram(t, compiler.CodeReloadable, root, strings.ReplaceAll(sourceText, "VERSION", "1"), entries)
+	newProgram := prepareStdlibProgram(t, compiler.CodeReloadable, root, strings.ReplaceAll(sourceText, "VERSION", "2"), entries)
 	clock := minigoruntime.NewManualClock(time.Unix(1_700_000_000, 0))
 	instance, err := oldProgram.Instantiate(context.Background(), minigoruntime.InstanceOptions{Clock: clock})
 	if err != nil {

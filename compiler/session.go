@@ -15,6 +15,7 @@ import (
 
 // Options fixes the immutable source and target context for a build session.
 type Options struct {
+	profileHash      string
 	Sources          workspace.SourceSet
 	Target           target.Target
 	Cache            cache.Cache
@@ -26,6 +27,8 @@ type Options struct {
 	Limits           Limits
 	HostCapabilities map[string][]string
 	Optimization     OptimizationLevel
+	CodeMode         CodeMode
+	Profile          *Profile
 	Symbols          bool
 	PreviousAnalysis *AnalysisResult
 }
@@ -56,6 +59,15 @@ func (s *Compiler) Close() error {
 }
 
 func New(options Options) (*Compiler, error) {
+	profile, profileHash, profileErr := options.Profile.Normalize()
+	if profileErr != nil {
+		return nil, profileErr
+	}
+	options.Profile = profile
+	options.profileHash = profileHash
+	if options.CodeMode > CodeReloadable {
+		return nil, fmt.Errorf("unsupported code mode %d", options.CodeMode)
+	}
 	if options.Sources == nil {
 		return nil, errors.New("nil build session source set")
 	}
@@ -93,6 +105,9 @@ func (s *Compiler) request(ctx context.Context, root string, entries []EntryPoin
 		TraceCache: s.options.TraceCache, TraceInline: s.options.TraceInline,
 		Limits: s.options.Limits, HostCapabilities: cloneHostCapabilities(s.options.HostCapabilities),
 		Optimization:     s.options.Optimization,
+		CodeMode:         s.options.CodeMode,
+		Profile:          s.options.Profile,
+		profileHash:      s.options.profileHash,
 		Symbols:          s.options.Symbols,
 		PreviousAnalysis: s.options.PreviousAnalysis,
 		workspace:        s.workspace,

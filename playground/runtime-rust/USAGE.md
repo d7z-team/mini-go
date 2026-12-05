@@ -115,7 +115,8 @@ FFI session；共享 host 应在所有实例关闭后再关闭。RPC 装配见�
 
 ## 热更新
 
-先加载完整候选 `Program`，再准备和提交补丁：
+初版与候选镜像均由 Go 编译器以 `-code-mode reloadable` 构建。默认 Fixed 固定 guest 代码图，
+变量和集合仍正常可变。先加载完整候选 `Program`，再准备和提交补丁：
 
 ```rust
 use mini_go::{Instance, LoadOptions, PatchResult, Program, RuntimeError};

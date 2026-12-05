@@ -80,7 +80,7 @@ func GenerateExecutionVectors(root fs.FS) ([]byte, error) {
 					return nil, err
 				}
 			}
-			session, err := compiler.New(compiler.Options{Sources: compileSources, Cache: backend, Optimization: level, Symbols: true})
+			session, err := compiler.New(compiler.Options{Sources: compileSources, Cache: backend, Optimization: level, CodeMode: compiler.CodeReloadable, Symbols: true})
 			if err != nil {
 				return nil, err
 			}

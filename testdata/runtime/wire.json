@@ -174,6 +174,7 @@
       "version": 0,
       "compiler_id": "",
       "contract_id": "",
+      "code_mode": 0,
       "target": {
         "tags": null
       },
@@ -182,8 +183,8 @@
       "packages": null,
       "hash": ""
     },
-    "canonical": "{\"format\":\"\",\"version\":0,\"compiler_id\":\"\",\"contract_id\":\"\",\"target\":{\"tags\":null},\"root\":\"\",\"entries\":null,\"packages\":null,\"hash\":\"\"}",
-    "hash": "8a4f6f09117933d5f63a1917d15a277eefa79f6161a4f770fbdad3d4b39b1d8b"
+    "canonical": "{\"format\":\"\",\"version\":0,\"compiler_id\":\"\",\"contract_id\":\"\",\"code_mode\":0,\"target\":{\"tags\":null},\"root\":\"\",\"entries\":null,\"packages\":null,\"hash\":\"\"}",
+    "hash": "8856832ea2bd42c25bb47ebabef4864a3a897fa1891928b86707e86e38ef0e83"
   },
   {
     "name": "empty_image",
@@ -193,6 +194,7 @@
       "version": 0,
       "compiler_id": "",
       "contract_id": "",
+      "code_mode": 0,
       "target": {
         "tags": null
       },
@@ -201,8 +203,8 @@
       "packages": {},
       "hash": ""
     },
-    "canonical": "{\"format\":\"\",\"version\":0,\"compiler_id\":\"\",\"contract_id\":\"\",\"target\":{\"tags\":null},\"root\":\"\",\"entries\":[],\"packages\":{},\"hash\":\"\"}",
-    "hash": "fe752b17f9b6cda18622d1f7829081c03ce467612ec2bec97204d4adee90f17d"
+    "canonical": "{\"format\":\"\",\"version\":0,\"compiler_id\":\"\",\"contract_id\":\"\",\"code_mode\":0,\"target\":{\"tags\":null},\"root\":\"\",\"entries\":[],\"packages\":{},\"hash\":\"\"}",
+    "hash": "36ce7305061ea4705d12e4c4ea68b4587d499965c0c03c4073a7c1c94fa0891d"
   },
   {
     "name": "raw_archive",
@@ -225,6 +227,7 @@
       "version": 0,
       "compiler_id": "",
       "contract_id": "",
+      "code_mode": 0,
       "target": {
         "tags": null
       },
@@ -246,8 +249,8 @@
       },
       "hash": ""
     },
-    "canonical": "{\"format\":\"\",\"version\":0,\"compiler_id\":\"\",\"contract_id\":\"\",\"target\":{\"tags\":null},\"root\":\"\",\"entries\":null,\"packages\":{\"a\":{\"artifact\":{\"x\":1e+99},\"artifact_hash\":\"\"},\"z\":{\"artifact\":{\"x\":-0.0},\"artifact_hash\":\"\"}},\"hash\":\"\"}",
-    "hash": "22fffc3b57d135551966e156bde6cfabccaad43b57469f14f93b6cbded793586"
+    "canonical": "{\"format\":\"\",\"version\":0,\"compiler_id\":\"\",\"contract_id\":\"\",\"code_mode\":0,\"target\":{\"tags\":null},\"root\":\"\",\"entries\":null,\"packages\":{\"a\":{\"artifact\":{\"x\":1e+99},\"artifact_hash\":\"\"},\"z\":{\"artifact\":{\"x\":-0.0},\"artifact_hash\":\"\"}},\"hash\":\"\"}",
+    "hash": "ec866d83a668140d5930917a1dce8088eb098b5f21c726d51405b4b31b1b3a86"
   },
   {
     "name": "zero_symbols",
@@ -372,8 +375,8 @@
     "input": {
       "packages": null
     },
-    "canonical": "{\"format\":\"\",\"version\":0,\"compiler_id\":\"\",\"contract_id\":\"\",\"target\":{\"tags\":null},\"root\":\"\",\"entries\":null,\"packages\":null,\"hash\":\"\"}",
-    "hash": "8a4f6f09117933d5f63a1917d15a277eefa79f6161a4f770fbdad3d4b39b1d8b"
+    "canonical": "{\"format\":\"\",\"version\":0,\"compiler_id\":\"\",\"contract_id\":\"\",\"code_mode\":0,\"target\":{\"tags\":null},\"root\":\"\",\"entries\":null,\"packages\":null,\"hash\":\"\"}",
+    "hash": "8856832ea2bd42c25bb47ebabef4864a3a897fa1891928b86707e86e38ef0e83"
   },
   {
     "name": "duplicate_pointer_field",

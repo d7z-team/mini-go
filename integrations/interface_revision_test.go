@@ -25,7 +25,7 @@ func TestInterfaceDispatchRetainsRunningRevision(t *testing.T) {
 			t.Fatal(err)
 		}
 		prepared, err := compiler.Prepare(compiler.Request{
-			Context: t.Context(), Root: module, Sources: sources,
+			Context: t.Context(), Root: module, Sources: sources, CodeMode: compiler.CodeReloadable,
 			Cache: cache.New(backend), Symbols: true, EntryPoints: []compiler.EntryPoint{{Name: "run", Function: "Run"}},
 		})
 		if err != nil || prepared.Image == nil || prepared.Symbols == nil {

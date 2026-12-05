@@ -1,6 +1,7 @@
 package optimize
 
 import (
+	"maps"
 	"slices"
 	"strconv"
 
@@ -11,9 +12,12 @@ import (
 
 // InlineModule carries bounded source bodies and their defining type table.
 type InlineModule struct {
-	Functions []hir.Function
-	Types     *types.TypeTable
-	RecordUse func(string)
+	Functions    []hir.Function
+	Types        *types.TypeTable
+	RecordUse    func(string)
+	RecordEffect func(string)
+	Load         func(string) (hir.Function, bool)
+	Effects      map[string]uint32
 }
 
 // InlineDecision describes one static call considered during optimization.
@@ -54,9 +58,14 @@ func visitInlineExpression(e *hir.Expression, visit func(*hir.Expression)) {
 	visit(e)
 }
 
-// ExportInlineBodies retains small source functions and assembly dispatchers,
-// including the private helpers needed to prove an acyclic inline closure.
+// ExportInlineBodies retains bounded source functions and assembly dispatchers.
 func ExportInlineBodies(program hir.Program) []hir.Function {
+	return ExportInlineBodiesWithEffects(program, AnalyzeEffects(program, nil))
+}
+
+// ExportInlineBodiesWithEffects reuses the package's pre-optimization summaries,
+// including the constraints of private residual callees.
+func ExportInlineBodiesWithEffects(program hir.Program, effects map[string]uint32) []hir.Function {
 	kernels := make(map[string]bool)
 	all := make(map[inlineTarget]hir.Function, len(program.Functions))
 	for _, f := range program.Functions {
@@ -69,6 +78,9 @@ func ExportInlineBodies(program hir.Program) []hir.Function {
 	var bodies []hir.Function
 	for _, f := range program.Functions {
 		if len(f.Body) > maxInlineStatements || len(f.Locals) > maxInlineLocals {
+			continue
+		}
+		if effects[f.ID]&(effectRecursive|effectFrame) != 0 {
 			continue
 		}
 		_, eligible := ordinary[inlineTarget{program.ModulePath, f.ID}]
@@ -97,7 +109,7 @@ func sourceInlineCandidates(bodies map[inlineTarget]hir.Function, level Level, e
 	reasons := map[inlineTarget]string{}
 	for target, fn := range bodies {
 		if len(fn.Body) > maxInlineStatements || len(fn.Locals) > maxInlineLocals || len(fn.Upvalues) != 0 || fn.Signature.Variadic || len(fn.Locals) < len(fn.Signature.Params) {
-			if explain && fn.Assembly {
+			if explain {
 				reasons[target] = "frame or body exceeds inline limits"
 			}
 			continue
@@ -108,7 +120,7 @@ func sourceInlineCandidates(bodies map[inlineTarget]hir.Function, level Level, e
 			roots = append(roots, local.Type)
 		}
 		roots = append(roots, fn.Signature.Results...)
-		relevant := fn.Assembly || level >= LevelFull && len(fn.Body) <= 8 && len(fn.Locals) <= 12
+		relevant := fn.Assembly || level >= LevelFull
 		safe := true
 		cost := 0
 		returns := 0
@@ -156,7 +168,7 @@ func sourceInlineCandidates(bodies map[inlineTarget]hir.Function, level Level, e
 						callee := bodies[key]
 						if callee.Assembly {
 							relevant = true
-						} else if level < LevelFull || callee.ID == "" {
+						} else if level < LevelFull {
 							safe = false
 						}
 					default:
@@ -165,8 +177,10 @@ func sourceInlineCandidates(bodies map[inlineTarget]hir.Function, level Level, e
 				})
 			}
 		}
-		if relevant && explain {
+		if explain {
 			switch {
+			case !relevant:
+				reasons[target] = "source inlining requires O2"
 			case !safe:
 				reasons[target] = "control flow, call or operation needs a real frame at this level"
 			case cost > maxSourceInlineCost:
@@ -179,41 +193,11 @@ func sourceInlineCandidates(bodies map[inlineTarget]hir.Function, level Level, e
 			candidates[target] = sourceInlineCandidate{fn: fn, cost: cost, directYield: returns == 1 && fn.Body[len(fn.Body)-1].Kind == hir.StmtReturn, calls: calls, roots: roots}
 		}
 	}
-	// Only closed, acyclic chains of eligible kernels can lose their frames.
-	// Peel leaves first. Cycles and callers of a suspending kernel stay real calls.
-	remaining := make(map[inlineTarget]int)
-	parents := make(map[inlineTarget][]inlineTarget)
-	var leaves []inlineTarget
-	for id, c := range candidates {
-		remaining[id] = len(c.calls)
-		if len(c.calls) == 0 {
-			leaves = append(leaves, id)
-		}
-		for _, child := range c.calls {
-			parents[child] = append(parents[child], id)
-		}
-	}
-	for len(leaves) > 0 {
-		leaf := leaves[len(leaves)-1]
-		leaves = leaves[:len(leaves)-1]
-		delete(remaining, leaf)
-		for _, parent := range parents[leaf] {
-			remaining[parent]--
-			if remaining[parent] == 0 {
-				leaves = append(leaves, parent)
-			}
-		}
-	}
-	for id := range remaining {
-		delete(candidates, id)
-		if explain {
-			reasons[id] = "recursive or non-inlineable call chain"
-		}
-	}
 	return candidates, reasons
 }
 
-func inlineSourceCalls(program *hir.Program, level Level, imports map[string]InlineModule, report func(InlineDecision)) map[string]bool {
+func inlineSourceCalls(program *hir.Program, level Level, imports map[string]InlineModule, report func(InlineDecision), profile *Profile) map[string]bool {
+	imports = maps.Clone(imports)
 	changed := make(map[string]bool)
 	bodies := map[inlineTarget]hir.Function{}
 	requireSource := func(module string) {
@@ -236,35 +220,56 @@ func inlineSourceCalls(program *hir.Program, level Level, imports map[string]Inl
 	for _, fn := range program.Functions {
 		bodies[inlineTarget{program.ModulePath, fn.ID}] = fn
 	}
-	// Candidate effects depend on the reachable call closure, including a
-	// missing body that may become available on a later dependency build.
-	observed := make(map[inlineTarget]bool)
-	var recordUse func(inlineTarget)
-	recordUse = func(target inlineTarget) {
-		if observed[target] {
+	// Effects are small package summaries. Bodies are fetched only when a call
+	// is considered, including missing candidates in the dependency receipt.
+	pendingEffects := make(map[string]bool)
+	for path, imp := range imports {
+		if imp.Effects == nil && len(imp.Functions) != 0 {
+			imp.Effects = make(map[string]uint32, len(imp.Functions))
+			for _, fn := range imp.Functions {
+				imp.Effects[fn.ID] = 0
+			}
+			imports[path] = imp
+			pendingEffects[path] = true
+		}
+	}
+	// Direct optimizer clients may provide bodies without precomputed package
+	// summaries. Resolve them together so map iteration cannot affect decisions.
+	for round := 0; round <= len(pendingEffects); round++ {
+		effectsChanged := false
+		for path := range pendingEffects {
+			imp := imports[path]
+			next := AnalyzeEffects(hir.Program{ModulePath: path, Functions: imp.Functions}, imports)
+			effectsChanged = effectsChanged || !maps.Equal(imp.Effects, next)
+			imp.Effects = next
+			imports[path] = imp
+		}
+		if !effectsChanged {
+			break
+		}
+	}
+	effects := AnalyzeEffects(*program, imports)
+	queriedBodies := make(map[inlineTarget]bool)
+	candidates, reasons := sourceInlineCandidates(bodies, level, report != nil)
+	loadCandidate := func(target inlineTarget) {
+		if queriedBodies[target] {
 			return
 		}
-		observed[target] = true
+		queriedBodies[target] = true
 		if record := imports[target.module].RecordUse; record != nil {
 			record(target.id)
 		}
-		function := bodies[target]
-		for i := range function.Body {
-			for root := range statementExpressions(&function.Body[i]) {
-				visitInlineExpression(root, func(e *hir.Expression) {
-					if e.Kind != hir.ExprCallDirect {
-						return
-					}
-					module := e.ModulePath
-					if module == "" {
-						module = target.module
-					}
-					recordUse(inlineTarget{module, e.Function})
-				})
+		if _, present := bodies[target]; !present && imports[target.module].Load != nil {
+			if fn, ok := imports[target.module].Load(target.id); ok {
+				bodies[target] = fn
+				cs, rs := sourceInlineCandidates(map[inlineTarget]hir.Function{target: fn}, level, report != nil)
+				if c, ok := cs[target]; ok {
+					candidates[target] = c
+				}
+				reasons[target] = rs[target]
 			}
 		}
 	}
-	candidates, reasons := sourceInlineCandidates(bodies, level, report != nil)
 	program.TypeTable.Nodes = slices.Clip(program.TypeTable.Nodes)
 	for i := range program.Functions {
 		owner := &program.Functions[i]
@@ -276,6 +281,13 @@ func inlineSourceCalls(program *hir.Program, level Level, imports map[string]Inl
 			owner.Body = cloneStatements(owner.Body)
 		}
 		budget := 192
+		var hot map[hir.Location]bool
+		if profile != nil {
+			hot = profile.hotSites[inlineTarget{program.ModulePath, owner.ID}]
+		}
+		if len(hot) != 0 {
+			budget = 384
+		}
 		serial := 0
 		active := map[inlineTarget]bool{{program.ModulePath, owner.ID}: true}
 		var expand func(*hir.Expression, []hir.InlineSite, hir.Location)
@@ -288,13 +300,74 @@ func inlineSourceCalls(program *hir.Program, level Level, imports map[string]Inl
 				target.module = program.ModulePath
 			}
 			module := target.module
-			recordUse(target)
+			if record := imports[module].RecordEffect; record != nil {
+				record(target.id)
+			}
+			summary, known := effects[target.id]
+			if module != program.ModulePath {
+				summary, known = imports[module].Effects[target.id]
+			}
+			// Imported assembly bodies with no summary come from direct optimizer
+			// clients; normal package caches always carry the analyzed summary.
+			if !known && bodies[target].ID != "" {
+				summary = AnalyzeEffects(hir.Program{ModulePath: module, Functions: []hir.Function{bodies[target]}}, imports)[target.id]
+				known = true
+			}
+			reason := ""
+			switch {
+			case !known:
+				reason = "unknown function effects"
+			case summary&effectRecursive != 0 || active[target]:
+				reason = "recursive call boundary"
+			case summary&effectFrame != 0:
+				reason = "real frame semantics"
+			case summary&effectUnknown != 0:
+				reason = "unknown callback or host effects"
+			case budget < 1 || len(chain) >= 8:
+				reason = "call-site growth or depth exceeds budget"
+			}
+			eligible := reason == ""
+			if eligible {
+				loadCandidate(target)
+				reason = reasons[target]
+			}
 			candidate, ok := candidates[target]
-			if !ok || active[target] || candidate.cost > budget || len(chain) >= 8 {
+			growth := 32 + 3*len(e.Args) + 4*e.ResultCount
+			for _, arg := range e.Args {
+				if arg.Kind == hir.ExprLiteral || arg.Kind == hir.ExprZero {
+					growth += 8
+				}
+			}
+			if len(candidate.calls) == 1 {
+				growth += 16
+			}
+			if hot[site] || candidate.fn.Assembly {
+				growth = maxSourceInlineCost
+			}
+			switch {
+			case !eligible:
+			case ok && (candidate.cost > budget || candidate.cost > growth || len(chain) >= 8):
+				reason = "call-site growth or depth exceeds budget"
+			case ok:
+				reason = ""
+			}
+			if !ok || reason != "" {
+				if reason == "" {
+					reason = "inline body not exported"
+				}
 				if report != nil {
-					reason := reasons[target]
-					if ok {
-						reason = "caller growth or inline depth exceeds budget"
+					if !ok {
+						candidate.cost = len(bodies[target].Body)
+						for i := range bodies[target].Body {
+							s := bodies[target].Body[i]
+							for root := range statementExpressions(&s) {
+								visitInlineExpression(root, func(e *hir.Expression) {
+									if e.Kind != "" {
+										candidate.cost++
+									}
+								})
+							}
+						}
 					}
 					if reason != "" {
 						report(InlineDecision{CallerModule: program.ModulePath, Caller: owner.ID, CalleeModule: module, Callee: target.id, Site: site, Cost: candidate.cost, Reason: reason})

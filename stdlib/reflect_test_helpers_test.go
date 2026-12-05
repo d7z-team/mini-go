@@ -15,8 +15,8 @@ func testReflectCallableRevisionLifecycle(t *testing.T, root, sourceTemplate, la
 		{Name: "install", ModulePath: root, Function: "Install"},
 		{Name: "call", ModulePath: root, Function: "CallHeld"},
 	}
-	oldProgram := prepareStdlibProgram(t, root, strings.ReplaceAll(sourceTemplate, "VERSION", "1"), entries)
-	newProgram := prepareStdlibProgram(t, root, strings.ReplaceAll(sourceTemplate, "VERSION", "2"), entries)
+	oldProgram := prepareStdlibProgram(t, compiler.CodeReloadable, root, strings.ReplaceAll(sourceTemplate, "VERSION", "1"), entries)
+	newProgram := prepareStdlibProgram(t, compiler.CodeReloadable, root, strings.ReplaceAll(sourceTemplate, "VERSION", "2"), entries)
 	instance, err := oldProgram.Instantiate(context.Background(), minigoruntime.InstanceOptions{})
 	if err != nil {
 		t.Fatal(err)

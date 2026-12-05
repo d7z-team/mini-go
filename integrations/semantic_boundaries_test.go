@@ -60,7 +60,7 @@ func TestMapIteratorPausedLifecycle(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		result, err := compiler.Prepare(compiler.Request{Root: module, Sources: sources, Symbols: true, Optimization: compiler.OptimizationFull, EntryPoints: []compiler.EntryPoint{{Name: "default", Function: "Main"}}})
+		result, err := compiler.Prepare(compiler.Request{Root: module, Sources: sources, CodeMode: compiler.CodeReloadable, Symbols: true, Optimization: compiler.OptimizationFull, EntryPoints: []compiler.EntryPoint{{Name: "default", Function: "Main"}}})
 		if err != nil || result.Image == nil {
 			t.Fatalf("prepare: %v %+v", err, result.Checked.Diagnostics)
 		}

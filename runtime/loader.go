@@ -10,6 +10,7 @@ import (
 )
 
 type executable struct {
+	StableGlobals      map[string]bool
 	SymbolLayout       ir.SymbolLayout
 	InterfaceCallSites int
 	Artifact           ir.Artifact
@@ -109,6 +110,7 @@ func (l *loader) loadPackage(pkg ir.Package) (*executable, error) {
 	// Every reference here belongs to the same artifact table. Reuse its
 	// immutable plan across functions; the lookup itself ends with loading.
 	layouts := make(map[types.TypeRef]preparedValueLayout)
+	mapPlans := make(map[types.TypeRef]*preparedMapLayout)
 	runtimeTypes := make(map[types.TypeRef]vmType)
 	typeDirectory := newRuntimeTypeDirectory(&artifact.TypeTable)
 	prepareType := func(ref types.TypeRef) vmType {
@@ -202,7 +204,23 @@ func (l *loader) loadPackage(pkg ir.Package) (*executable, error) {
 					}
 					prepared.inputKinds[index], _ = types.View(&artifact.TypeTable, typ).Primitive()
 					if index == 0 {
-						prepared.inputShape = prepareType(typ).ShapeKind()
+						inputType := prepareType(typ)
+						prepared.inputShape = inputType.ShapeKind()
+						if prepared.inputShape == types.Map && (prepared.op == preparedLoadIndex || prepared.op == preparedLoadIndexOK) {
+							plan := mapPlans[typ]
+							if plan == nil {
+								key, value, _ := inputType.MapInfo()
+								keyLayout, valueLayout := prepareTypeLayout(key), prepareTypeLayout(value)
+								valueOffset := alignManagedOffset(managedMapMetadata + keyLayout.Stride)
+								plan = &preparedMapLayout{
+									keyType: key, valueType: value, keyLayout: keyLayout, valueLayout: valueLayout,
+									keyIdentity: (*moduleInstance)(nil).runtimeTypeIdentity(key),
+									entryStride: alignManagedOffset(valueOffset + valueLayout.Stride), valueOffset: valueOffset,
+								}
+								mapPlans[typ] = plan
+							}
+							prepared.mapLayout = plan
+						}
 						length, _, _ := types.View(&artifact.TypeTable, typ).Array()
 						prepared.arrayLength = uint64(length)
 						if prepared.op == preparedLoadField || prepared.op == preparedGetPath {
@@ -243,6 +261,12 @@ func (l *loader) loadPackage(pkg ir.Package) (*executable, error) {
 					prepared.outputKind = localLayouts[dst&^ir.LocalOutput].Primitive
 				} else {
 					prepared.outputKind = temporaryLayouts[dst].Primitive
+				}
+			}
+			if prepared.op == preparedMakeStruct || prepared.op == preparedMakeSequence {
+				prepared.construction, err = prepareConstruction(&prepared, prepareTypeLayout)
+				if err != nil {
+					return nil, fmt.Errorf("function %s instruction %d: %w", fn.ID, i, err)
 				}
 			}
 			if prepared.local != nil {

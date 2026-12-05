@@ -31,7 +31,7 @@ func TestCompileCacheActionUsesStructuredPackageIdentity(t *testing.T) {
 			},
 			Package: "main",
 		}
-		action, key, err := workspaceCacheAction(header, nil, OptimizationDefault, Limits{}, nil)
+		action, key, err := workspaceCacheAction(header, nil, OptimizationDefault, CodeFixed, "", Limits{}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

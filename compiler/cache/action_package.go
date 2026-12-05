@@ -129,7 +129,7 @@ func (s Store) StoreCompile(input CompileAction, pkg CompiledPackage) (Manifest,
 		return Manifest{}, err
 	}
 	manifest := NewManifest(pkg.Code(), pkg.ExportHash())
-	manifest.InlineHashes = pkg.CopyInlineHashes()
+	manifest.InlineHashes = pkg.CopyOptimizationHashes()
 	manifest.InlineDependencies = append([]InlineDependency(nil), pkg.state.exports.InlineDependencies...)
 	if err := s.storeCompileManifest(input, manifest); err != nil {
 		return Manifest{}, err

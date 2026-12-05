@@ -134,6 +134,9 @@ func LoadExecutionImageWithOptions(image ir.ExecutionImage, options LoadOptions)
 	if image.ContractID != ir.ExecutionContract || image.CompilerID != ir.CompilerIdentity {
 		return nil, errors.New("execution image identity mismatch")
 	}
+	if image.CodeMode > ir.CodeReloadable {
+		return nil, fmt.Errorf("unsupported code mode %d", image.CodeMode)
+	}
 	if err := target.Validate(image.Target); err != nil {
 		return nil, fmt.Errorf("invalid execution target: %w", err)
 	}
@@ -221,6 +224,9 @@ func LoadExecutionImageWithOptions(image ir.ExecutionImage, options LoadOptions)
 	moduleOrder, err := prepareModuleReferences(modules)
 	if err != nil {
 		return nil, err
+	}
+	if image.CodeMode == ir.CodeFixed {
+		prepareStableGlobals(modules, image.Entries)
 	}
 	var queries []ir.Extensions
 	var implementedNames []string

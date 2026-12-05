@@ -14,7 +14,7 @@ type workspaceBuildCache struct {
 }
 
 func (c *workspaceBuildCache) Lookup(pkg workspace.PackageHeader, dependencyExportHashes map[string]string, inlineInputs map[cache.InlineReference]string) (packageCacheLookup, error) {
-	action, key, err := workspaceCacheAction(pkg, dependencyExportHashes, c.request.Optimization, c.request.Limits, inlineInputs)
+	action, key, err := workspaceCacheAction(pkg, dependencyExportHashes, c.request.Optimization, c.request.CodeMode, c.request.profileHash, c.request.Limits, inlineInputs)
 	if err != nil {
 		return packageCacheLookup{}, err
 	}
@@ -103,7 +103,7 @@ func (c *workspaceBuildCache) trace(event cache.Event) {
 	}
 }
 
-func workspaceCacheAction(pkg workspace.PackageHeader, dependencyExportHashes map[string]string, optimization OptimizationLevel, limits Limits, inlineInputs map[cache.InlineReference]string) (cache.CompileAction, string, error) {
+func workspaceCacheAction(pkg workspace.PackageHeader, dependencyExportHashes map[string]string, optimization OptimizationLevel, codeMode CodeMode, profileHash string, limits Limits, inlineInputs map[cache.InlineReference]string) (cache.CompileAction, string, error) {
 	action := cache.NewCompileAction(
 		Identity(),
 		pkg.Source.SelectionTarget,
@@ -113,6 +113,8 @@ func workspaceCacheAction(pkg workspace.PackageHeader, dependencyExportHashes ma
 		cacheDependencies(pkg.Imports, dependencyExportHashes),
 	)
 	action.Optimization = uint8(optimization)
+	action.CodeMode = uint8(codeMode)
+	action.ProfileHash = profileHash
 	action.LimitsHash = limits.cacheHash()
 	action.PackageID = pkg.Source.ID.String()
 	for _, resource := range pkg.Source.Resources {

@@ -32,8 +32,9 @@ func patchTestProgram(t *testing.T, artifact ir.Artifact, hash string) *Program 
 	const entryName = "run"
 	return &Program{code: &programCode{
 		image: ir.ExecutionImage{
-			Root: artifact.Module.Path,
-			Hash: hash,
+			CodeMode: ir.CodeReloadable,
+			Root:     artifact.Module.Path,
+			Hash:     hash,
 			Entries: []ir.Entry{{
 				Name: entryName, ModulePath: artifact.Module.Path, FunctionID: "fn.entry",
 			}},
@@ -65,7 +66,8 @@ func patchMultiModuleProgram(t *testing.T, rootArtifact, dependencyArtifact ir.A
 	}
 	return &Program{code: &programCode{
 		image: ir.ExecutionImage{
-			Root: rootArtifact.Module.Path, Hash: hash,
+			CodeMode: ir.CodeReloadable,
+			Root:     rootArtifact.Module.Path, Hash: hash,
 			Entries: []ir.Entry{{Name: "run", ModulePath: rootArtifact.Module.Path, FunctionID: "fn.entry"}},
 		},
 		root: root, modules: modules, moduleOrder: moduleOrder,

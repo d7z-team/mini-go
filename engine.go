@@ -26,6 +26,8 @@ type Config struct {
 	Target         target.Target
 	Cache          cache.Backend
 	Optimization   compiler.OptimizationLevel
+	CodeMode       compiler.CodeMode
+	Profile        *compiler.Profile
 	Limits         compiler.Limits
 	Symbols        bool
 	TransientCache cache.TransientConfig
@@ -100,6 +102,8 @@ func New(config Config) (*Engine, error) {
 	frontend, err := compiler.New(compiler.Options{
 		Sources: sources, Target: config.Target, Cache: compiledCache,
 		Optimization:     config.Optimization,
+		CodeMode:         config.CodeMode,
+		Profile:          config.Profile,
 		Limits:           config.Limits,
 		Symbols:          config.Symbols,
 		TransientCache:   config.TransientCache,

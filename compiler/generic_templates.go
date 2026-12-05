@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/d7z-team/mini-go/compiler/hir"
@@ -14,7 +15,7 @@ import (
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
-func buildPackageData(program ast.Program, artifact ir.Artifact, artifactHash string, symbols ir.PackageSymbols, info *check.ProgramInfo, inlineExports []hir.Function) (cache.PackageData, error) {
+func buildPackageData(program ast.Program, artifact ir.Artifact, artifactHash string, symbols ir.PackageSymbols, info *check.ProgramInfo, inlineExports []hir.Function, effects map[string]uint32) (cache.PackageData, error) {
 	data := cache.PackageData{
 		Format: cache.ExportFormat, Version: cache.ExportVersion,
 		ModulePath: artifact.Module.Path, Package: artifact.Module.Package,
@@ -23,6 +24,10 @@ func buildPackageData(program ast.Program, artifact ir.Artifact, artifactHash st
 		Exports:      append([]ir.Export(nil), artifact.Exports...),
 		Requirements: append([]ir.Requirement(nil), artifact.Requirements...),
 	}
+	for id, summary := range effects {
+		data.FunctionEffects = append(data.FunctionEffects, cache.FunctionEffect{Function: id, Effects: summary})
+	}
+	sort.Slice(data.FunctionEffects, func(i, j int) bool { return data.FunctionEffects[i].Function < data.FunctionEffects[j].Function })
 	if err := data.SetInlineBodies(inlineExports); err != nil {
 		return cache.PackageData{}, err
 	}

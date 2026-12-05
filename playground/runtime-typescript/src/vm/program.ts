@@ -15,6 +15,7 @@ import {
   Effect,
   DESCRIPTOR_FIELDS,
   WIRE_FIELDS,
+  STORAGE_PRIMITIVE_BYTES,
 } from "./contract.generated";
 import {
   JsonNumber,
@@ -51,6 +52,8 @@ import type { FrameReferences } from "./reference-plan";
 import { prepareFrameReferences } from "./reference-plan";
 import { operandSection, wordSection } from "./sections";
 import { decodePackageBinary } from "./package-binary";
+import { prepareStorageLayout } from "./aggregate-storage";
+import { isInlineLayout } from "./frame-storage";
 
 export interface LoadOptions {
   supportedExtensions?: readonly string[];
@@ -131,6 +134,9 @@ export interface PreparedInstruction {
   compareBranch?: PreparedInstruction;
   compute?: ComputeImplementation | undefined;
   stringAccess?: number;
+  elementAccess?: { primitive: number; width: number };
+  indirectAccess?: { primitive: number; width: number };
+  sliceAddress?: { local: number; index: number; stride: number };
   valueSwitch?: PreparedValueSwitch;
   complexAccess?: { left: number; right: number; result: number };
   effects?: number;
@@ -138,6 +144,7 @@ export interface PreparedInstruction {
   local?: number;
   upvalue?: number;
   global?: number;
+  stableGlobal?: boolean;
   type?: RuntimeType;
   /** First two operands and first two outputs are read without inputScratch. */
   input0?: readonly [number, number];
@@ -166,6 +173,7 @@ export interface PreparedInstruction {
   selectDefault?: boolean;
   /** Prepared target owned by the caller's immutable Program/revision. */
   callTarget?: PreparedFunction;
+  argumentCopies?: readonly boolean[];
   method?: string;
   importName?: string;
   hostImport?: Readonly<{
@@ -211,8 +219,152 @@ export interface PreparedFunction {
   readonly instructions: PreparedInstruction[];
   readonly blocks: readonly PreparedBlock[];
   readonly blockAtPC: readonly number[];
-  readonly privateCosts: Uint32Array;
   references?: FrameReferences;
+}
+
+export const enum ScalarField {
+  Kernel,
+  Primitive,
+  Operator,
+  Left,
+  Right,
+  Output,
+  OutputSlot,
+  Cost,
+  Target,
+  Negate,
+  BranchCost,
+  Width,
+}
+
+export const enum ScalarKernel {
+  Boundary,
+  Instruction,
+  Zero,
+  CopyInteger,
+  UnaryInteger,
+  BinaryInteger,
+  CompareInteger,
+  CopyFloat,
+  UnaryFloat,
+  BinaryFloat,
+  CompareFloat,
+  CopyBool,
+  UnaryBool,
+  BinaryBool,
+  Branch,
+  Jump,
+  Query,
+}
+
+/** Bind validated scalar instructions to dense bank offsets once per layout. */
+export function prepareScalarOperations(fn: PreparedFunction, offsets: Uint32Array): Int32Array {
+  const operations = new Int32Array(fn.instructions.length * ScalarField.Width);
+  const integer = (kind: number | undefined): boolean =>
+    kind !== undefined &&
+    kind >= PrimitiveKind.PrimitiveInt &&
+    kind <= PrimitiveKind.PrimitiveUintptr;
+  for (let pc = 0; pc < fn.instructions.length; pc++) {
+    const instruction = fn.instructions[pc]!;
+    if (!instruction.privateScalar) continue;
+    const at = pc * ScalarField.Width;
+    operations[at + ScalarField.Cost] = instruction.logicalCost;
+    if (!instruction.scalarReleases) {
+      operations[at + ScalarField.Kernel] = ScalarKernel.Instruction;
+      continue;
+    }
+    let primitive = instruction.scalarPrimitive!;
+    let kernel = ScalarKernel.Boundary;
+    const copyKernel = integer(primitive)
+      ? ScalarKernel.CopyInteger
+      : primitive === PrimitiveKind.PrimitiveBool
+        ? ScalarKernel.CopyBool
+        : ScalarKernel.CopyFloat;
+    switch (instruction.opcode) {
+      case Opcode.has_ops:
+        kernel = ScalarKernel.Query;
+        break;
+      case Opcode.zero:
+        kernel = ScalarKernel.Zero;
+        break;
+      case Opcode.load_local:
+      case Opcode.store_local:
+        kernel = copyKernel;
+        break;
+      case Opcode.convert: {
+        const target = primitiveKind(instruction.type!)!;
+        if (integer(primitive) !== integer(target)) {
+          operations[at + ScalarField.Kernel] = ScalarKernel.Instruction;
+          continue;
+        }
+        primitive = target;
+        kernel = copyKernel;
+        break;
+      }
+      case Opcode.unary:
+        kernel = integer(primitive)
+          ? ScalarKernel.UnaryInteger
+          : primitive === PrimitiveKind.PrimitiveBool
+            ? ScalarKernel.UnaryBool
+            : ScalarKernel.UnaryFloat;
+        break;
+      case Opcode.binary: {
+        const compare =
+          instruction.operatorCode! >= OperatorCode.Equal &&
+          instruction.operatorCode! <= OperatorCode.GreaterEqual;
+        kernel = integer(primitive)
+          ? compare
+            ? ScalarKernel.CompareInteger
+            : ScalarKernel.BinaryInteger
+          : primitive === PrimitiveKind.PrimitiveBool
+            ? ScalarKernel.BinaryBool
+            : compare
+              ? ScalarKernel.CompareFloat
+              : ScalarKernel.BinaryFloat;
+        break;
+      }
+      case Opcode.jump:
+        kernel = ScalarKernel.Jump;
+        break;
+      case Opcode.jump_if:
+        kernel = ScalarKernel.Branch;
+        break;
+    }
+    if (kernel === ScalarKernel.Boundary) continue;
+    const input = (operand: readonly [number, number] | undefined): number => {
+      if (!operand) return 0;
+      if (operand[0] === 1) return ~operand[1];
+      return offsets[operand[0] === 2 ? operand[1] : fn.localTypes.length + operand[1]]!;
+    };
+    operations[at + ScalarField.Kernel] = kernel;
+    operations[at + ScalarField.Primitive] = primitive;
+    operations[at + ScalarField.Operator] = instruction.operatorCode ?? 0;
+    operations[at + ScalarField.Left] =
+      instruction.opcode === Opcode.has_ops
+        ? instruction.queryID!
+        : instruction.opcode === Opcode.load_local
+          ? offsets[instruction.local!]!
+          : input(instruction.input0);
+    operations[at + ScalarField.Right] = input(instruction.input1);
+    const output =
+      instruction.opcode === Opcode.store_local
+        ? instruction.local!
+        : (instruction.output0! & LOCAL_OUTPUT) !== 0
+          ? instruction.output0! & ~LOCAL_OUTPUT
+          : fn.localTypes.length + instruction.output0!;
+    operations[at + ScalarField.Output] = offsets[output] ?? 0;
+    operations[at + ScalarField.OutputSlot] = output;
+    operations[at + ScalarField.Cost] = instruction.logicalCost;
+    operations[at + ScalarField.Target] = instruction.target ?? 0;
+    operations[at + ScalarField.Negate] = Number(Boolean(instruction.negate));
+    const branch = instruction.compareBranch;
+    if (branch?.scalarReleases) {
+      operations[at + ScalarField.BranchCost] = branch.logicalCost;
+      operations[at + ScalarField.Target] = branch.target!;
+      operations[at + ScalarField.Negate] = Number(Boolean(branch.negate));
+    }
+  }
+  return operations;
 }
 
 export interface PreparedModule {
@@ -345,6 +497,7 @@ export class Program {
     readonly hash: string,
     readonly root: string,
     readonly compilerID: string,
+    readonly codeMode: number,
     readonly targetTags: readonly string[],
     readonly capabilities: readonly string[],
     readonly operationSets: readonly bigint[],
@@ -372,6 +525,8 @@ export class Program {
     if (compilerID !== CONTRACT.compiler_id)
       fail("compiler identity mismatch", "image.compiler_id");
     const root = string(image.root, "image.root");
+    const codeMode = integer(image.code_mode, "image.code_mode");
+    if (codeMode !== 0 && codeMode !== 1) fail("unsupported code mode", "image.code_mode");
     const target = schemaObject(image.target!, "image.target", WIRE_FIELDS.Target);
     const targetTags = array(target.tags, "image.target.tags").map((tag, index) =>
       string(tag, `image.target.tags[${index}]`),
@@ -503,7 +658,6 @@ export class Program {
       }
     }
     verifyAssembly(modules);
-    sealPreparedProgram(modules);
 
     const entries = new Map<string, ProgramEntry>();
     for (const [index, item] of array(image.entries, "image.entries").entries()) {
@@ -525,6 +679,8 @@ export class Program {
       entries.set(prepared.name, Object.freeze(prepared));
     }
     if (!entries.size) fail("execution image contains no entries", "image.entries");
+    if (codeMode === 0) bindStableGlobals(modules, entries);
+    sealPreparedProgram(modules);
     const imageHash = string(image.hash, "image.hash");
     const calculatedHash = await executionImageHash(image);
     if (calculatedHash !== imageHash) fail("execution image hash mismatch", "image.hash");
@@ -532,6 +688,7 @@ export class Program {
       imageHash,
       root,
       compilerID,
+      codeMode,
       targetTags,
       capabilities,
       Object.freeze([...queryIDs.keys()]),
@@ -563,6 +720,57 @@ export class Program {
   moduleValues(): IterableIterator<PreparedModule> {
     return this.#modules.values();
   }
+}
+
+/** Prove header stability from validated writes and address escapes. */
+function bindStableGlobals(
+  modules: Map<string, PreparedModule>,
+  entries: Map<string, ProgramEntry>,
+): void {
+  const stable = new Map<PreparedModule, Set<number>>();
+  const calledInit = new Set<PreparedModule>();
+  for (const module of modules.values()) {
+    stable.set(module, new Set(module.globals.map((_, index) => index)));
+    for (const value of module.exports.values())
+      if (value.kind === "function" && value.id === "fn.init") calledInit.add(module);
+  }
+  for (const entry of entries.values())
+    if (entry.function === "fn.init") calledInit.add(modules.get(entry.module)!);
+  const escape = (module: PreparedModule, address: PreparedAddressPlan): void => {
+    if (address.kind !== "global" && address.kind !== "export") return;
+    const owner = address.kind === "export" ? address.module! : module;
+    const root = owner.globals[address.index]!.read().type;
+    if (address.path[0]?.kind === "index" && root.registry.underlying(root).ref.kind === Kind.Slice)
+      return;
+    stable.get(owner)!.delete(address.index);
+  };
+  for (const module of modules.values())
+    for (const fn of module.functions.values())
+      for (const instruction of fn.instructions) {
+        if (instruction.address) escape(module, instruction.address);
+        if (instruction.captures)
+          for (const address of instruction.captures) escape(module, address);
+        if (instruction.functionID === "fn.init")
+          calledInit.add(
+            instruction.callTarget?.module ?? modules.get(instruction.modulePath ?? module.path)!,
+          );
+      }
+  for (const module of modules.values())
+    for (const fn of module.functions.values()) {
+      if (fn.id === "fn.init" && !calledInit.has(module)) continue;
+      for (const instruction of fn.instructions)
+        if (instruction.opcode === Opcode.store_global)
+          stable.get(module)!.delete(instruction.global!);
+    }
+  for (const module of modules.values())
+    for (const fn of module.functions.values())
+      for (const instruction of fn.instructions) {
+        if (
+          instruction.opcode === Opcode.load_global &&
+          stable.get(module)!.has(instruction.global!)
+        )
+          instruction.stableGlobal = true;
+      }
 }
 
 function prepareModule(
@@ -822,7 +1030,13 @@ function prepareModule(
       if (instruction.name === "address_of") {
         if (descriptor.kind === "local") {
           const index = localIndexes.get(String(descriptor.local));
-          if (index !== undefined) cellLocals.add(index);
+          if (index !== undefined) {
+            const first = descriptorList(descriptor, "path", path)[0] as
+              | Record<string, unknown>
+              | undefined;
+            if (first?.kind !== "index" || underlyingKind(localTypes[index]!) !== Kind.Slice)
+              cellLocals.add(index);
+          }
         }
       } else if (instruction.name === "make_closure") {
         for (const capture of descriptorList(descriptor, "captures", path)) {
@@ -849,7 +1063,6 @@ function prepareModule(
       instructions,
       blocks,
       blockAtPC,
-      privateCosts: new Uint32Array(instructions.length),
     };
     (module.functions as Map<string, PreparedFunction>).set(id, fn);
   }
@@ -901,7 +1114,7 @@ type ArtifactSource = { artifact: Record<string, JsonValue>; hash: string };
 
 async function executionImageHash(image: Record<string, JsonValue>): Promise<string> {
   const encoder = new TextEncoder();
-  const parts: Uint8Array[] = [encoder.encode("minigo.image.manifest.v1\0")];
+  const parts: Uint8Array[] = [encoder.encode("minigo.image.manifest.v2\0")];
   const count = (value: number): void => {
     const bytes = new Uint8Array(8);
     new DataView(bytes.buffer).setBigUint64(0, BigInt(value), true);
@@ -916,6 +1129,7 @@ async function executionImageHash(image: Record<string, JsonValue>): Promise<str
   count(integer(image.version, "image.version"));
   text(string(image.compiler_id, "image.compiler_id"));
   text(string(image.contract_id, "image.contract_id"));
+  count(integer(image.code_mode, "image.code_mode"));
   const tags = array(object(image.target!, "image.target").tags, "image.target.tags");
   count(tags.length);
   for (const tag of tags) text(string(tag, "image.target.tags"));
@@ -1139,14 +1353,14 @@ function validateFunction(fn: PreparedFunction, modules: Map<string, PreparedMod
   for (let pc = 0; pc < fn.instructions.length; pc++) {
     const compare = fn.instructions[pc]!;
     if (!compare.privateScalar) continue;
-    fn.privateCosts[pc] = compare.logicalCost;
     const branch = fn.instructions[pc + 1];
     if (
-      compare.opcode === Opcode.binary &&
-      compare.operatorCode! >= OperatorCode.Equal &&
-      compare.operatorCode! <= OperatorCode.GreaterEqual &&
-      compare.scalarPrimitive! >= PrimitiveKind.PrimitiveInt &&
-      compare.scalarPrimitive! <= PrimitiveKind.PrimitiveUintptr &&
+      (compare.opcode === Opcode.has_ops ||
+        (compare.opcode === Opcode.binary &&
+          compare.operatorCode! >= OperatorCode.Equal &&
+          compare.operatorCode! <= OperatorCode.GreaterEqual &&
+          compare.scalarPrimitive! >= PrimitiveKind.PrimitiveInt &&
+          compare.scalarPrimitive! <= PrimitiveKind.PrimitiveUintptr)) &&
       branch?.privateScalar &&
       branch.opcode === Opcode.jump_if &&
       branch.input0![0] === 0 &&
@@ -1299,6 +1513,63 @@ function prepareInstructionMetadata(fn: PreparedFunction, instruction: PreparedI
     return fn.localTypes[operand[1]];
   };
   const scalar = inputType(0) ? primitiveKind(inputType(0)!) : undefined;
+  if (
+    (instruction.opcode === Opcode.call_direct || instruction.opcode === Opcode.tail_call_direct) &&
+    instruction.callTarget
+  ) {
+    const callee = instruction.callTarget;
+    const copies = callee.signature.params.map((_, index) => {
+      const source = inputType(index);
+      const target = callee.localTypes[index]!;
+      const layout = prepareStorageLayout(target);
+      return (
+        source !== undefined &&
+        instruction.operands.inputs[index]?.[0] !== 1 &&
+        !callee.cellLocals.has(index) &&
+        target.registry.identical(source, target) &&
+        isInlineLayout(layout)
+      );
+    });
+    if (copies.some(Boolean)) instruction.argumentCopies = Object.freeze(copies);
+  }
+  const directAccess = (
+    type: RuntimeType | undefined,
+  ): { primitive: number; width: number } | undefined => {
+    const primitive = type ? primitiveKind(type) : undefined;
+    return primitive !== undefined &&
+      primitive >= PrimitiveKind.PrimitiveBool &&
+      primitive <= PrimitiveKind.PrimitiveFloat64 &&
+      primitive !== PrimitiveKind.PrimitiveString
+      ? { primitive, width: STORAGE_PRIMITIVE_BYTES[primitive]! }
+      : undefined;
+  };
+  if (instruction.opcode === Opcode.load_index && inputType(0)) {
+    const type = inputType(0)!;
+    if (underlyingKind(type) === Kind.Slice || underlyingKind(type) === Kind.Array) {
+      const access = directAccess(elementType(type));
+      if (access) instruction.elementAccess = access;
+    }
+  }
+  if (instruction.opcode === Opcode.load_indirect || instruction.opcode === Opcode.store_indirect) {
+    const pointer = inputType(0);
+    const access = directAccess(pointer ? elementType(pointer) : undefined);
+    if (access) instruction.indirectAccess = access;
+  }
+  const address = instruction.address;
+  if (
+    address?.kind === "local" &&
+    address.path.length === 1 &&
+    address.path[0]?.kind === "index" &&
+    !fn.cellLocals.has(address.index) &&
+    !fn.cellLocals.has(address.path[0].local) &&
+    underlyingKind(fn.localTypes[address.index]!) === Kind.Slice
+  ) {
+    instruction.sliceAddress = {
+      local: address.index,
+      index: address.path[0].local,
+      stride: prepareStorageLayout(address.targetType).size,
+    };
+  }
   const target = instruction.output0;
   const resultType =
     target === undefined
@@ -1355,7 +1626,7 @@ function prepareInstructionMetadata(fn: PreparedFunction, instruction: PreparedI
         !instruction.rebind))
   )
     instruction.scalarPrimitive = scalar;
-  else if (["const", "zero"].includes(instruction.name)) {
+  else if (["const", "zero", "has_ops"].includes(instruction.name)) {
     const output = instruction.operands.outputs[0];
     const type =
       output === undefined
@@ -1385,9 +1656,16 @@ function prepareInstructionMetadata(fn: PreparedFunction, instruction: PreparedI
     (instruction.name === "jump" ||
       (instruction.scalarPrimitive !== undefined &&
         !riskyOperator &&
-        ["zero", "unary", "binary", "convert", "load_local", "store_local", "jump_if"].includes(
-          instruction.name,
-        )));
+        [
+          "zero",
+          "unary",
+          "binary",
+          "convert",
+          "load_local",
+          "store_local",
+          "jump_if",
+          "has_ops",
+        ].includes(instruction.name)));
   instruction.scalarReleases = [
     ...instruction.operands.releaseBefore,
     ...instruction.operands.release,

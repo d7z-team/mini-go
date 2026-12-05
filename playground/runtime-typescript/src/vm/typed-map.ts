@@ -1,11 +1,11 @@
-import { STORAGE_COST } from "./contract.generated";
+import { Kind, PrimitiveKind, STORAGE_COST } from "./contract.generated";
 import {
   packedRecordValue,
   type PackedStorage,
   type StorageLayout,
   type StorageOwner,
 } from "./aggregate-storage";
-import type { GuestHandle, ManagedLayout } from "./managed-heap";
+import type { GuestHandle, ManagedLayout, ManagedScalar } from "./managed-heap";
 import { VMError } from "./json";
 import { assertComparable, guestEqual, hashValue, type RuntimeType, type Value } from "./value";
 
@@ -35,6 +35,8 @@ export class TypedMap {
   private readonly bucketLayout: number;
   private readonly identityLayout: number;
   private readonly needsAllocationScope: boolean;
+  private readonly keyScalar?: ManagedScalar;
+  private readonly keyKind?: Value["kind"];
   private closed = false;
 
   constructor(
@@ -44,6 +46,32 @@ export class TypedMap {
     private readonly keyLayout: StorageLayout,
     private readonly valueLayout: StorageLayout,
   ) {
+    const underlying = keyType.registry.underlying(keyType).ref;
+    if (underlying.kind === Kind.Primitive) {
+      const primitive = underlying.primitive;
+      if (primitive === PrimitiveKind.PrimitiveBool) {
+        this.keyScalar = "u8";
+        this.keyKind = "bool";
+      } else if (
+        primitive! >= PrimitiveKind.PrimitiveInt &&
+        primitive! <= PrimitiveKind.PrimitiveInt64
+      ) {
+        this.keyScalar = `i${keyLayout.size * 8}` as ManagedScalar;
+        this.keyKind = "int";
+      } else if (
+        primitive! >= PrimitiveKind.PrimitiveUint &&
+        primitive! <= PrimitiveKind.PrimitiveUintptr
+      ) {
+        this.keyScalar = `u${keyLayout.size * 8}` as ManagedScalar;
+        this.keyKind = "uint";
+      } else if (
+        primitive === PrimitiveKind.PrimitiveFloat32 ||
+        primitive === PrimitiveKind.PrimitiveFloat64
+      ) {
+        this.keyScalar = `f${keyLayout.size * 8}` as ManagedScalar;
+        this.keyKind = "float";
+      }
+    }
     this.valueOffset = Math.ceil((ENTRY_METADATA + keyLayout.size) / 8) * 8;
     this.entryStride = Math.ceil((this.valueOffset + valueLayout.size) / 8) * 8;
     // A map containing only scalar lanes cannot create child payloads while
@@ -128,6 +156,14 @@ export class TypedMap {
     return index === 0 ? undefined : this.entry(index);
   }
 
+  getValue(key: Value): Value | undefined {
+    assertComparable(key);
+    const index = this.find(key, this.hash(key));
+    if (!index) return undefined;
+    const { slab, offset } = this.location(index);
+    return this.readValue(slab, offset);
+  }
+
   set(key: Value, value: Value): MapEntryValue {
     assertComparable(key);
     const allocation = this.needsAllocationScope ? this.owner.beginAllocation?.() : undefined;
@@ -184,7 +220,7 @@ export class TypedMap {
     while (index !== 0) {
       const { slab, offset } = this.location(index);
       const next = this.word(slab, offset + NEXT);
-      if (this.word(slab, offset + HASH) === hash && guestEqual(this.readKey(slab, offset), key)) {
+      if (this.word(slab, offset + HASH) === hash && this.keyEquals(slab, offset, key)) {
         if (previous === 0) this.owner.heap.writeScalar(buckets, bucket * 4, "u32", next);
         else {
           const before = this.location(previous);
@@ -249,13 +285,7 @@ export class TypedMap {
       index,
       generation: current,
       key: this.readKey(slab, offset),
-      value: packedRecordValue(
-        this.valueType,
-        this.valueLayout,
-        this.owner,
-        this.storage(slab),
-        offset + this.valueOffset,
-      ),
+      value: this.readValue(slab, offset),
     };
   }
 
@@ -319,6 +349,27 @@ export class TypedMap {
     };
   }
 
+  private readValue(slab: GuestHandle, offset: number): Value {
+    return packedRecordValue(
+      this.valueType,
+      this.valueLayout,
+      this.owner,
+      this.storage(slab),
+      offset + this.valueOffset,
+    );
+  }
+
+  private keyEquals(slab: GuestHandle, offset: number, key: Value): boolean {
+    if (this.keyScalar && key.type === this.keyType && key.kind === this.keyKind) {
+      const value = this.owner.heap.readScalar(slab, offset + ENTRY_METADATA, this.keyScalar);
+      if (this.keyKind === "bool") return (value !== 0) === key.value;
+      if (this.keyKind === "int" || this.keyKind === "uint")
+        return (typeof value === "bigint" ? value : BigInt(value)) === key.value;
+      return value === key.value;
+    }
+    return guestEqual(this.readKey(slab, offset), key);
+  }
+
   private find(key: Value, hash: number): number {
     const buckets = this.owner.heap.readReference(this.handle, 8);
     if (!buckets.slot) return 0;
@@ -326,7 +377,7 @@ export class TypedMap {
     let index = this.word(buckets, bucket * 4);
     while (index !== 0) {
       const { slab, offset } = this.location(index);
-      if (this.word(slab, offset + HASH) === hash && guestEqual(this.readKey(slab, offset), key))
+      if (this.word(slab, offset + HASH) === hash && this.keyEquals(slab, offset, key))
         return index;
       index = this.word(slab, offset + NEXT);
     }

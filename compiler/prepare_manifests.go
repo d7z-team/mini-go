@@ -60,7 +60,7 @@ func (r *prepareManifestResolver) load(modulePath string) error {
 	if r.miss {
 		return nil
 	}
-	action, key, err := workspaceCacheAction(pkg, r.exportHashes, r.request.Optimization, r.request.Limits, r.inlineInputs)
+	action, key, err := workspaceCacheAction(pkg, r.exportHashes, r.request.Optimization, r.request.CodeMode, r.request.profileHash, r.request.Limits, r.inlineInputs)
 	if err != nil {
 		return err
 	}

@@ -18,11 +18,11 @@ import (
 
 const (
 	Format  = "mini-go-compile-cache"
-	Version = 38
+	Version = 39
 
-	packageActionDomain   = "mini-go/package-action/binary/v3"
+	packageActionDomain   = "mini-go/package-action/binary/v4"
 	packageManifestDomain = "minigo/package-manifest/v6\x00"
-	prepareActionDomain   = "mini-go/prepare-action/binary/v2"
+	prepareActionDomain   = "mini-go/prepare-action/binary/v3"
 	symbolActionDomain    = "mini-go/symbol-action/binary/v1"
 )
 
@@ -65,6 +65,8 @@ type Action struct {
 	OpcodeSet        string                     `json:"opcode_set"`
 	IntrinsicSchema  string                     `json:"intrinsic_schema"`
 	Optimization     uint8                      `json:"optimization"`
+	CodeMode         uint8                      `json:"code_mode"`
+	ProfileHash      string                     `json:"profile_hash,omitempty"`
 	Target           target.Target              `json:"target"`
 	PackageID        string                     `json:"package_id"`
 	ModulePath       string                     `json:"module_path"`
@@ -173,6 +175,7 @@ type EntryPoint struct {
 }
 
 type PrepareAction struct {
+	CodeMode     uint8             `json:"code_mode"`
 	LimitsHash   string            `json:"limits_hash"`
 	Format       string            `json:"format"`
 	Version      int               `json:"version"`

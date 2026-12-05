@@ -5,6 +5,33 @@ type Vector struct {
 	Bias int
 }
 
+type Label string
+
+type Alias = Label
+
+var currentText = "before"
+
+var currentSlice = []int{10, 11, 12}
+
+func replaceHeaders() int {
+	currentText = "after"
+	currentSlice = []int{90}
+	return 1
+}
+
+func checkHeaders(text string, values []int, ignored int) bool {
+	return text == "before" && len(values) == 3 && values[2] == 12
+}
+
+func scalarBanks(prefix complex128, value int64, unsigned uint64, fraction float32) bool {
+	for i := 0; i < 5; i++ {
+		value += 3
+		unsigned ^= uint64(i)
+		fraction *= 2
+	}
+	return real(prefix) == 1 && imag(prefix) == 2 && value == -9223372036854775797 && unsigned == 18446744073709551611 && fraction == 40
+}
+
 func change(value Vector, n int) Vector {
 	value.Values[0] += n
 	value.Values[1], value.Values[2] = value.Values[2], value.Values[1]
@@ -27,6 +54,8 @@ func recurse(n int, value Vector) Vector {
 }
 
 func Main() int {
+	currentText = "before"
+	currentSlice = []int{10, 11, 12}
 	value := Vector{Values: [4]int{1, 2, 3, 4}, Bias: 5}
 	updated := change(value, 6)
 	if value.Values[0] != 1 || updated.Values[0] != 7 || updated.Values[1] != 3 || updated.Values[2] != 2 {
@@ -47,6 +76,50 @@ func Main() int {
 	changed := recurse(7, value)
 	if changed.Values[0] != 8 || value.Values[0] != 1 {
 		return 4
+	}
+	if !checkHeaders(currentText, currentSlice, replaceHeaders()) || currentText != "after" || len(currentSlice) != 1 {
+		return 5
+	}
+	capturedText, capturedSlice := "left", []int{20, 21}
+	replace := func() {
+		capturedText = "right"
+		capturedSlice = []int{30}
+	}
+	oldText, oldSlice := capturedText, capturedSlice
+	replace()
+	if oldText != "left" || len(oldSlice) != 2 || oldSlice[1] != 21 || capturedText != "right" || capturedSlice[0] != 30 {
+		return 6
+	}
+	oldSlice[0] = 22
+	if capturedSlice[0] != 30 {
+		return 7
+	}
+	if !scalarBanks(complex(1.0, 2.0), 9223372036854775804, 18446744073709551615, 1.25) {
+		return 8
+	}
+	zeros := make([]struct {
+		Name string
+		Values []int
+		Index map[int]int
+		Pointer *int
+		Dynamic any
+	}, 2, 4)
+	if zeros[0].Name != "" || zeros[1].Values != nil || zeros[0].Index != nil || zeros[1].Pointer != nil || zeros[0].Dynamic != nil {
+		return 9
+	}
+	zeros = zeros[:4]
+	if zeros[3].Name != "" || zeros[3].Dynamic != nil {
+		return 10
+	}
+	index := map[Alias]int{Alias("a\x00"): 12, Alias(""): 7}
+	key := Label("a\x00")
+	if index[key] != 12 || index[Alias(currentText[:0])] != 7 {
+		return 11
+	}
+	delete(index, key)
+	index[key] = 42
+	if value, found := index[key]; !found || value != 42 {
+		return 12
 	}
 	return 42
 }

@@ -20,6 +20,14 @@ func runDAPContext(ctx context.Context, environment commandEnvironment, input io
 }
 
 func launchDAPTarget(ctx context.Context, environment commandEnvironment, config dap.LaunchConfig) (dap.LaunchTarget, error) {
+	mode := config.CodeMode
+	if mode == "" {
+		mode = "fixed"
+	}
+	codeMode, err := compiler.ParseCodeMode(mode)
+	if err != nil {
+		return dap.LaunchTarget{}, err
+	}
 	directory := environment.path(config.Directory)
 	if config.Directory == "" {
 		directory = environment.workingDir
@@ -37,7 +45,7 @@ func launchDAPTarget(ctx context.Context, environment commandEnvironment, config
 	}
 	build, err := loadBuildContext(launchEnvironment, buildOptions{
 		sources: sources, tags: stringList(config.Tags), rpcTimeout: 10 * time.Second,
-		optimization: compiler.OptimizationNone, symbols: true,
+		optimization: compiler.OptimizationNone, codeMode: codeMode, symbols: true,
 	}, operands)
 	if err != nil {
 		return dap.LaunchTarget{}, err

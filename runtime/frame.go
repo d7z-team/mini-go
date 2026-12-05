@@ -116,6 +116,7 @@ func preparedFrameShape(function *loadedFunction) frameShapeIdentity {
 }
 
 type slot struct {
+	stable      *stableGlobal
 	mu          *sync.Mutex
 	typ         vmType
 	variadic    bool
@@ -1345,58 +1346,6 @@ func (f *frame) push(value vmValue) {
 		f.storeSlotValue(int(target), value)
 	}
 	f.slotOutput++
-}
-
-// copyLocalToOutput forwards a prepared local without decoding its bytes into
-// a general vmValue first. It handles the three storage pairs that can prove
-// identical at load time: scalar lanes, inline frame layouts, and managed
-// cells with the same heap layout. Returning false keeps dynamic and escaped
-// values on the ordinary slot path.
-func (f *frame) copyLocalToOutput(source int) (bool, error) {
-	if f == nil || source < 0 || source >= len(f.localCells) || f.slotOperands == nil || f.slotOutput >= len(f.slotOperands.Outputs) {
-		return false, nil
-	}
-	target := f.slotOperands.Outputs[f.slotOutput]
-	// Outputs used by mutation must keep the local view so the mutation reaches
-	// the addressable source. Direct forwarding is only safe between locals.
-	if target&ir.LocalOutput == 0 {
-		return false, nil
-	}
-	src := f.localCells[source]
-	if src == nil {
-		return false, nil
-	}
-	index := int(target &^ ir.LocalOutput)
-	if index < 0 || index >= len(f.localCells) {
-		return false, nil
-	}
-	dst := f.localCells[index]
-	if dst == nil {
-		return false, nil
-	}
-	if src.directOwner == f && dst.directOwner == f && src.directIndex >= 0 && dst.directIndex >= 0 {
-		f.directScalars[dst.directIndex] = f.directScalars[src.directIndex]
-		f.slotOutput++
-		return true, nil
-	}
-	if src.inlineOwner == f && dst.inlineOwner == f && src.inlineIndex >= 0 && dst.inlineIndex >= 0 && src.inlineIndex < len(f.inlineInitialized) {
-		destinationLayout, destinationRaw, destinationOK := f.inlineLayout(dst.inlineIndex)
-		sourceLayout, sourceRaw, sourceOK := f.inlineLayout(src.inlineIndex)
-		if sourceOK && destinationOK && f.inlineInitialized[src.inlineIndex] && sourceLayout.ID == destinationLayout.ID && len(sourceRaw) == len(destinationRaw) {
-			copy(destinationRaw, sourceRaw)
-			f.markInlineLocalWritten(dst.inlineIndex)
-			f.slotOutput++
-			return true, nil
-		}
-	}
-	if src.managedCell != nil && dst.managedCell != nil && src.managedCell.heap == dst.managedCell.heap && src.managedCell.layout.ID == dst.managedCell.layout.ID {
-		if err := src.managedCell.heap.copy(dst.managedCell.ref, 0, src.managedCell.ref, 0, src.managedCell.layout.Stride); err != nil {
-			return true, err
-		}
-		f.slotOutput++
-		return true, nil
-	}
-	return false, nil
 }
 
 // pushCopied publishes a value whose source is owned by another storage

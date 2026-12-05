@@ -17,7 +17,7 @@ func FuzzReflectRuntimeSemantics(f *testing.F) {
 	f.Add("", "Value", int64(-1))
 
 	const root = "minigo.test/reflect-fuzz"
-	program := prepareStdlibProgram(f, root, `package main
+	program := prepareStdlibProgram(f, compiler.CodeFixed, root, `package main
 
 import (
 	"reflect"

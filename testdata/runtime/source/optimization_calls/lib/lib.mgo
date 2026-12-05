@@ -1,0 +1,38 @@
+package lib
+
+var calls int
+
+var Text = "before"
+
+func ReadText() string {
+	return Text
+}
+
+func stateful(value int) int {
+	calls++
+	return value + calls
+}
+
+func Value(value int) int {
+	return stateful(value)
+}
+
+func recursive(depth int) int {
+	if depth == 0 {
+		return 0
+	}
+	return 1 + recursive(depth - 1)
+}
+
+func Depth(value int) int {
+	return recursive(value)
+}
+
+func Recovered() (value int) {
+	defer func() {
+		if recover() != nil {
+			value = 7
+		}
+	}()
+	panic(1)
+}

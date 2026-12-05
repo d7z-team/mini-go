@@ -163,6 +163,7 @@ pub struct Instance {
     /// Numeric map owners are kept beside the instance; map payloads and
     /// child edges live in `StorageHeap`, never in this registry.
     pub(crate) managed_maps: ManagedMapOwner,
+    stable_global_headers: HashMap<Handle, Vec<u8>>,
     /// Channel records are instance-owned. Serialized resource pages carry
     /// only channel metadata; this table keeps one stable managed ring owner
     /// across resource reads and lets collection retire it when its handle is
@@ -329,6 +330,7 @@ impl Instance {
             )),
             heap,
             managed_maps: ManagedMapOwner::default(),
+            stable_global_headers: HashMap::new(),
             channel_records: std::sync::Mutex::new(HashMap::new()),
             revision_anchors: BTreeMap::new(),
             globals,
@@ -1514,6 +1516,7 @@ impl Instance {
         self.ffi_calls.close();
         self.globals = Arc::default();
         self.constant_values.clear();
+        self.stable_global_headers.clear();
         self.interface_calls.clear();
         self.frame_pool.clear();
         self.retired_revisions.clear();
@@ -2011,7 +2014,40 @@ impl Instance {
                         value,
                     )?;
                 } else {
-                    result = Some(self.load_slot(root)?);
+                    let frame = self.running.frames.last().unwrap();
+                    let stable = frame
+                        .prepared
+                        .stable_globals
+                        .as_ref()
+                        .is_some_and(|mask| mask[index])
+                        && self
+                            .module_state(revision.generation)
+                            .ready
+                            .contains(frame.module.as_ref());
+                    if stable && !self.stable_global_headers.contains_key(&root) {
+                        let metadata = self.heap.meta(root)?;
+                        if metadata.initialized
+                            && metadata.kind == crate::managed_storage::StoragePayloadKind::Typed
+                            && let Some(typ) = metadata.typ
+                        {
+                            let layout = self.heap.layout_for_type(&typ)?;
+                            if layout.stride <= 48 && layout.dynamics.is_empty() {
+                                let mut bytes = vec![0; layout.stride as usize];
+                                self.heap.read_storage_into(root, 0, &mut bytes)?;
+                                self.stable_global_headers.insert(root, bytes);
+                            }
+                        }
+                    }
+                    let copied = self.stable_global_headers.get(&root).is_some_and(|bytes| {
+                        self.running
+                            .frames
+                            .last_mut()
+                            .unwrap()
+                            .commit_storage_result(pc, bytes)
+                    });
+                    if !copied {
+                        result = Some(self.load_slot(root)?);
+                    }
                 }
             }
             Prepared::Jump {
@@ -2120,6 +2156,14 @@ impl Instance {
                         data: Data::Pointer(std::sync::Arc::new(address)),
                     });
                 }
+                LoadIndirect | StoreIndirect
+                    if function.memory_operations[pc].is_some_and(|operation| {
+                        self.running
+                            .frames
+                            .last_mut()
+                            .unwrap()
+                            .execute_memory_operation(pc, operation)
+                    }) => {}
                 LoadIndirect => {
                     let value = self.running.pop()?;
                     let Data::Pointer(address) = value.data else {

@@ -9,9 +9,9 @@ import {
   type StorageLayout,
   type StorageOwner,
 } from "./aggregate-storage";
-import type { GuestHandle } from "./managed-heap";
+import { readIntegerWords, type GuestHandle } from "./managed-heap";
 import { fail } from "./json";
-import type { RuntimeType, Value } from "./value";
+import type { AddressLocation, RuntimeType, Value } from "./value";
 
 const KIND_NONE = 0;
 const KIND_BOOL = 1;
@@ -24,7 +24,7 @@ const MAX_INLINE_LOGICAL_BYTES = BigInt(MAX_INLINE_BYTES);
 
 export type ScalarLaneValue = boolean | bigint | number;
 
-function isInlineLayout(layout: StorageLayout): boolean {
+export function isInlineLayout(layout: StorageLayout): boolean {
   // Descriptors (pointer, slice, map, interface, function, and resource
   // values) have their own fixed lane representation. The aggregate threshold
   // must never route one of them through copyAggregate.
@@ -93,6 +93,19 @@ function typeKind(type: RuntimeType): number {
   }
 }
 
+export function prepareScalarStorage(types: readonly RuntimeType[]): {
+  classes: Uint8Array;
+  offsets: Uint32Array;
+  counts: number[];
+} {
+  const classes = Uint8Array.from(types, typeKind);
+  const counts = [0, 0, 0, 0, 0, 0];
+  for (const kind of classes) counts[kind] = counts[kind]! + 1;
+  const next = [0, 0, 0, counts[KIND_INT]!, 0, 0];
+  const offsets = Uint32Array.from(classes, (kind) => next[kind]!++);
+  return { classes, offsets, counts };
+}
+
 /**
  * Typed storage for frame locals and temporary slots.
  *
@@ -105,11 +118,11 @@ export class FrameStorage {
   readonly root: FrameStorage;
   private readonly classes: Uint8Array;
   private readonly offsets: Uint32Array;
-  private readonly initialized: Uint8Array;
-  private readonly bools: Uint8Array;
-  private readonly integerLow: Uint32Array;
-  private readonly integerHigh: Uint32Array;
-  private readonly numbers: Float64Array;
+  readonly initialized: Uint8Array;
+  readonly bools: Uint8Array;
+  readonly integerLow: Uint32Array;
+  readonly integerHigh: Uint32Array;
+  readonly numbers: Float64Array;
   private readonly complexReal: Float64Array;
   private readonly complexImag: Float64Array;
   private readonly layouts: (StorageLayout | undefined)[];
@@ -211,22 +224,15 @@ export class FrameStorage {
       this.dynamicReleases = new Array(types.length);
       return;
     }
-    this.classes = Uint8Array.from(types, typeKind);
-    this.offsets = new Uint32Array(types.length);
-    const counts = [0, 0, 0, 0, 0, 0];
-    for (const kind of this.classes) counts[kind] = counts[kind]! + 1;
-    const next = [0, 0, 0, 0, 0, 0];
-    for (let index = 0; index < this.classes.length; index++)
-      this.offsets[index] = next[this.classes[index]!]!++;
+    const scalar = prepareScalarStorage(types);
+    this.classes = scalar.classes;
+    this.offsets = scalar.offsets;
+    const counts = scalar.counts;
     this.initialized = new Uint8Array(types.length);
     this.bools = new Uint8Array(counts[KIND_BOOL]!);
     const integerCount = counts[KIND_INT]! + counts[KIND_UINT]!;
     this.integerLow = new Uint32Array(integerCount);
     this.integerHigh = new Uint32Array(integerCount);
-    // Signed and unsigned lanes share one dense pair-u32 bank.
-    let unsignedOffset = counts[KIND_INT]!;
-    for (let index = 0; index < this.classes.length; index++)
-      if (this.classes[index] === KIND_UINT) this.offsets[index] = unsignedOffset++;
     this.numbers = new Float64Array(counts[KIND_FLOAT]!);
     this.complexReal = new Float64Array(counts[KIND_COMPLEX]!);
     this.complexImag = new Float64Array(counts[KIND_COMPLEX]!);
@@ -337,9 +343,219 @@ export class FrameStorage {
     );
   }
 
+  loadManaged(index: number, source: AddressLocation): boolean {
+    const layout = this.layouts[index];
+    if (
+      !layout ||
+      !isInlineLayout(layout) ||
+      layout.dynamics.length ||
+      layout.size !== source.layout.size
+    )
+      return false;
+    this.owner.heap.readInto(
+      source.handle,
+      source.offset,
+      this.payload.subarray(this.offsets[index]!, this.offsets[index]! + layout.size),
+    );
+    this.initialized[index] = 1;
+    return true;
+  }
+
+  loadSnapshot(index: number, bytes: Uint8Array): boolean {
+    const layout = this.layouts[index];
+    if (
+      !layout ||
+      !isInlineLayout(layout) ||
+      layout.dynamics.length ||
+      layout.size !== bytes.length
+    )
+      return false;
+    this.payload.set(bytes, this.offsets[index]!);
+    this.initialized[index] = 1;
+    return true;
+  }
+
+  storeManaged(index: number, destination: AddressLocation): boolean {
+    const layout = this.layouts[index];
+    if (
+      !this.initialized[index] ||
+      !layout ||
+      !isInlineLayout(layout) ||
+      layout.dynamics.length ||
+      destination.layout.dynamics.length ||
+      layout.size !== destination.layout.size
+    )
+      return false;
+    this.owner.heap.write(
+      destination.handle,
+      this.payload.subarray(this.offsets[index]!, this.offsets[index]! + layout.size),
+      destination.offset,
+    );
+    return true;
+  }
+
+  writeSliceAddress(
+    index: number,
+    element: number,
+    stride: number,
+    destination: FrameStorage,
+    target: number,
+  ): boolean {
+    const layout = this.layouts[index];
+    const output = destination.layouts[target];
+    if (!this.initialized[index] || layout?.kind !== Kind.Slice || output?.kind !== Kind.Pointer)
+      return false;
+    const at = this.offsets[index]!;
+    if (element < 0 || element >= this.view.getUint32(at + 16, true))
+      fail("slice index out of range", "address", "panic");
+    const offset =
+      this.view.getUint32(at + 8, true) + (this.view.getUint32(at + 12, true) + element) * stride;
+    if (offset > 0xffffffff) fail("element address exceeds managed storage", "address", "panic");
+    const out = destination.offsets[target]!;
+    destination.payload.fill(0, out, out + output.size);
+    destination.view.setUint32(out, this.view.getUint32(at, true), true);
+    destination.view.setUint32(out + 4, this.view.getUint32(at + 4, true), true);
+    destination.view.setUint32(out + 8, offset, true);
+    destination.initialized[target] = 1;
+    return true;
+  }
+
+  readElement(
+    index: number,
+    element: number,
+    primitive: number,
+    width: number,
+    destination: FrameStorage,
+    target: number,
+  ): boolean {
+    const layout = this.layouts[index];
+    if (!this.initialized[index] || !layout || !isInlineLayout(layout)) return false;
+    const at = this.offsets[index]!;
+    const length = layout.kind === Kind.Slice ? this.view.getUint32(at + 16, true) : layout.length;
+    if (length === undefined) return false;
+    if (element < 0 || element >= length) fail("index out of range", "index", "panic");
+    if (layout.kind === Kind.Slice) {
+      const handle = {
+        slot: this.view.getUint32(at, true),
+        generation: this.view.getUint32(at + 4, true),
+      };
+      const offset =
+        this.view.getUint32(at + 8, true) + (this.view.getUint32(at + 12, true) + element) * width;
+      this.loadScalar(handle, offset, primitive, width, destination, target);
+    } else this.loadScalar(undefined, at + element * width, primitive, width, destination, target);
+    return true;
+  }
+
+  readPointer(
+    index: number,
+    primitive: number,
+    width: number,
+    destination: FrameStorage,
+    target: number,
+  ): boolean {
+    if (!this.initialized[index] || this.layouts[index]?.kind !== Kind.Pointer) return false;
+    const at = this.offsets[index]!;
+    const handle = {
+      slot: this.view.getUint32(at, true),
+      generation: this.view.getUint32(at + 4, true),
+    };
+    if (handle.slot === 0 && handle.generation === 0)
+      fail("nil pointer dereference", "pointer", "panic");
+    this.loadScalar(
+      handle,
+      this.view.getUint32(at + 8, true),
+      primitive,
+      width,
+      destination,
+      target,
+    );
+    return true;
+  }
+
+  private loadScalar(
+    handle: GuestHandle | undefined,
+    offset: number,
+    primitive: number,
+    width: number,
+    destination: FrameStorage,
+    target: number,
+  ): void {
+    const out = destination.offsets[target]!;
+    if (primitive >= PrimitiveKind.PrimitiveInt && primitive <= PrimitiveKind.PrimitiveUintptr) {
+      const signed = primitive <= PrimitiveKind.PrimitiveInt64;
+      if (handle)
+        this.owner.heap.readIntegerBits(
+          handle,
+          offset,
+          width,
+          signed,
+          destination.integerLow,
+          destination.integerHigh,
+          out,
+        );
+      else
+        readIntegerWords(
+          this.view,
+          offset,
+          width,
+          signed,
+          destination.integerLow,
+          destination.integerHigh,
+          out,
+        );
+    } else if (primitive === PrimitiveKind.PrimitiveBool)
+      destination.bools[out] = Number(
+        handle
+          ? this.owner.heap.readScalar(handle, offset, "u8") !== 0
+          : this.view.getUint8(offset) !== 0,
+      );
+    else
+      destination.numbers[out] = handle
+        ? Number(this.owner.heap.readScalar(handle, offset, width === 4 ? "f32" : "f64"))
+        : width === 4
+          ? this.view.getFloat32(offset, true)
+          : this.view.getFloat64(offset, true);
+    destination.initialized[target] = 1;
+  }
+
+  writePointer(
+    index: number,
+    primitive: number,
+    width: number,
+    low: number,
+    high: number,
+    scalar: number,
+  ): boolean {
+    if (!this.initialized[index] || this.layouts[index]?.kind !== Kind.Pointer) return false;
+    const at = this.offsets[index]!;
+    const handle = {
+      slot: this.view.getUint32(at, true),
+      generation: this.view.getUint32(at + 4, true),
+    };
+    if (handle.slot === 0 && handle.generation === 0)
+      fail("nil pointer dereference", "pointer", "panic");
+    const offset = this.view.getUint32(at + 8, true);
+    if (primitive >= PrimitiveKind.PrimitiveInt && primitive <= PrimitiveKind.PrimitiveUintptr)
+      this.owner.heap.writeIntegerBits(handle, offset, width, low, high);
+    else
+      this.owner.heap.writeScalar(
+        handle,
+        offset,
+        primitive === PrimitiveKind.PrimitiveBool ? "u8" : width === 4 ? "f32" : "f64",
+        scalar,
+      );
+    return true;
+  }
+
   /** Copy a proven same-type location without creating a language Value. */
   copyFrom(index: number, source: FrameStorage, sourceIndex: number): boolean {
     if (!this.canCopyFrom(index, source, sourceIndex)) return false;
+    this.copyPreparedFrom(index, source, sourceIndex);
+    return true;
+  }
+
+  /** The caller has already checked every source before publishing results. */
+  copyPreparedFrom(index: number, source: FrameStorage, sourceIndex: number): void {
     const target = this.offsets[index]!,
       at = source.offsets[sourceIndex]!;
     switch (this.classes[index]) {
@@ -368,7 +584,6 @@ export class FrameStorage {
       }
     }
     this.initialized[index] = 1;
-    return true;
   }
 
   /** Read a primitive lane without materializing a guest Value wrapper. */

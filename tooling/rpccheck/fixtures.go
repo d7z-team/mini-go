@@ -67,7 +67,7 @@ func GenerateFixtures(root fs.FS) (map[string][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	session, err := compiler.New(compiler.Options{Sources: merged, Cache: cache.New(cache.NewDiskBackend(cacheRoot)), Optimization: compiler.OptimizationFull})
+	session, err := compiler.New(compiler.Options{Sources: merged, Cache: cache.New(cache.NewDiskBackend(cacheRoot)), Optimization: compiler.OptimizationFull, CodeMode: compiler.CodeReloadable})
 	if err != nil {
 		return nil, err
 	}
@@ -98,7 +98,7 @@ func GenerateFixtures(root fs.FS) (map[string][]byte, error) {
 		module := "rpcfixture/source/" + fixture.source
 		compilerSession := session
 		if fixture.optimization != compiler.OptimizationFull {
-			compilerSession, err = compiler.New(compiler.Options{Sources: merged, Cache: cache.New(cache.NewDiskBackend(cacheRoot)), Optimization: fixture.optimization})
+			compilerSession, err = compiler.New(compiler.Options{Sources: merged, Cache: cache.New(cache.NewDiskBackend(cacheRoot)), Optimization: fixture.optimization, CodeMode: compiler.CodeReloadable})
 			if err != nil {
 				return nil, err
 			}

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	minigo "github.com/d7z-team/mini-go"
+	"github.com/d7z-team/mini-go/compiler"
 	"github.com/d7z-team/mini-go/compiler/cache"
 	"github.com/d7z-team/mini-go/compiler/source"
 	"github.com/d7z-team/mini-go/compiler/workspace"
@@ -109,7 +110,7 @@ func Release() string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		engine, err := minigo.New(minigo.Config{Sources: sources, Cache: cache.NewDiskBackend(cacheRoot), Symbols: symbols})
+		engine, err := minigo.New(minigo.Config{Sources: sources, Cache: cache.NewDiskBackend(cacheRoot), Symbols: symbols, CodeMode: compiler.CodeReloadable})
 		if err != nil {
 			t.Fatal(err)
 		}

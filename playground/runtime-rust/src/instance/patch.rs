@@ -86,8 +86,15 @@ impl Instance {
                 "instance execution failed",
             ));
         }
-        self.check_revision_capacity()?;
         let old = &self.revision.program;
+        if old.image().code_mode != 1 || target.image().code_mode != 1 {
+            return Err(RuntimeError::new(
+                "code_mode",
+                "patch",
+                "patch requires reloadable code for both revisions",
+            ));
+        }
+        self.check_revision_capacity()?;
         if old.image().hash == target.image().hash
             && old.symbols().map(|symbols| &symbols.hash)
                 == target.symbols().map(|symbols| &symbols.hash)

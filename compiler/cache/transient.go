@@ -124,7 +124,7 @@ func (c *TransientCache) StoreCompile(action CompileAction, pkg CompiledPackage)
 		return Manifest{}, err
 	}
 	manifest := NewManifest(pkg.Code(), pkg.ExportHash())
-	manifest.InlineHashes = pkg.CopyInlineHashes()
+	manifest.InlineHashes = pkg.CopyOptimizationHashes()
 	manifest.InlineDependencies = append([]InlineDependency(nil), pkg.state.exports.InlineDependencies...)
 	size := cacheEntryBytes(key, pkg.RetainedBytes())
 	for _, dependency := range manifest.RuntimeDependencies {
@@ -334,6 +334,7 @@ func clonePackageData(data PackageData) PackageData {
 	}
 	out.InlineBodies = append([]byte(nil), data.InlineBodies...)
 	out.InlineHashes = append([]InlineFingerprint(nil), data.InlineHashes...)
+	out.FunctionEffects = append([]FunctionEffect(nil), data.FunctionEffects...)
 	out.InlineDependencies = append([]InlineDependency(nil), data.InlineDependencies...)
 	out.AssemblyExports = append([]AssemblyExport(nil), data.AssemblyExports...)
 	for i, e := range out.AssemblyExports {
@@ -354,6 +355,9 @@ func clonePackageData(data PackageData) PackageData {
 
 func estimatePackageDataBytes(data PackageData) int64 {
 	size := cacheEntryBytes(data.ModulePath, int64(len(data.InlineBodies)), int64(len(data.Format)+len(data.Package)+len(data.ArtifactHash)+len(data.ExportHash)))
+	for _, effect := range data.FunctionEffects {
+		size = cacheEntryBytes(effect.Function, size, 4)
+	}
 	for _, body := range data.InlineHashes {
 		size = cacheEntryBytes(body.Function, size, int64(len(body.Hash)))
 	}

@@ -1,0 +1,10 @@
+package main
+
+import "app/lib"
+
+func Run() int {
+	lib.Text = "before"
+	first := len(lib.Read())
+	lib.Text = "after"
+	return first * 10 + len(lib.Read())
+}

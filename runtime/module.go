@@ -253,6 +253,9 @@ func (m *moduleInstance) clone() *moduleInstance {
 			continue
 		}
 		cell := newSlot(globalSlot.typ, cloned, globalSlot.variadic)
+		if globalSlot.stable != nil {
+			cell.stable = &stableGlobal{}
+		}
 		cell.value, cell.initialized = globalSlot.snapshot()
 		cloned.state.globals[id] = cell
 		if index, ok := m.executable.Globals[id]; ok {
@@ -277,6 +280,9 @@ func newModuleInstance(executable *executable) *moduleInstance {
 		cell := newSlot(instance.runtimeType(global.Type), instance, variadic)
 		globals[global.ID] = cell
 		instance.globalCells[i] = cell
+		if executable.StableGlobals[global.ID] {
+			cell.stable = &stableGlobal{}
+		}
 	}
 	instance.state.globals = globals
 	return instance

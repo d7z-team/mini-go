@@ -94,7 +94,8 @@ const runtime = await createRuntime(image, {
 通过 `consumed` 或 `discard` 收到一次结果交付决定。两个入口都应响应 `AbortSignal`，Worker 模块的
 `close` 负责回收尚未释放的资源。
 
-`runtime.patch(nextImage)` 会先校验候选镜像，再在安全点原子发布。已有命名结构的字段变更会返回
+需要热更新时，初版与候选镜像均使用 Go CLI 的 `-code-mode reloadable` 构建；默认 Fixed 固定 guest 代码图，
+变量和集合仍正常可变。`runtime.patch(nextImage)` 会先校验候选镜像，再在安全点原子发布。已有命名结构的字段变更会返回
 `type_shape_changed`，当前程序继续运行。每个 execution 在开始时固定其 revision，它的 frame、后续命名
 调用、closure 和 defer 都使用该 revision，
 补丁提交后新启动的 execution 使用新 revision。相同 ID 且类型相同的 global 保持状态，新增或类型变化的

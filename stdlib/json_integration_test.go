@@ -12,7 +12,7 @@ import (
 
 func TestJSONPreservesBinaryDataAndInvalidUTF8(t *testing.T) {
 	const root = "example/json"
-	program := prepareStdlibProgram(t, root, `package main
+	program := prepareStdlibProgram(t, compiler.CodeFixed, root, `package main
 
 import (
 	"crypto/sha256"

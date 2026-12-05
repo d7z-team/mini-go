@@ -187,11 +187,12 @@ pub fn execution_image_hash(image: &crate::contract_generated::ExecutionImage) -
         hash.update(value.as_bytes());
     }
     let mut hash = Sha256::new();
-    hash.update(b"minigo.image.manifest.v1\0");
+    hash.update(b"minigo.image.manifest.v2\0");
     text(&mut hash, &image.format);
     hash.update((image.version as u64).to_le_bytes());
     text(&mut hash, &image.compiler_id);
     text(&mut hash, &image.contract_id);
+    hash.update((image.code_mode as u64).to_le_bytes());
     hash.update((image.target.tags.len() as u64).to_le_bytes());
     for tag in image.target.tags.iter() {
         text(&mut hash, tag);

@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
@@ -10,6 +11,7 @@ import (
 func FuzzPrivateExecutionSafepoints(f *testing.F) {
 	decoder := openExecutionVectors(f)
 	programs := make(map[string]*Program)
+	names := []string{"stdlib_typed_views", "typed_places", "stdlib_execution_regions", "instruction_control", "optimization_calls"}
 	for decoder.More() {
 		var vector struct {
 			Name         string          `json:"name"`
@@ -19,7 +21,7 @@ func FuzzPrivateExecutionSafepoints(f *testing.F) {
 		if err := decoder.Decode(&vector); err != nil {
 			f.Fatal(err)
 		}
-		if vector.Name != "stdlib_typed_views" && vector.Name != "typed_places" && vector.Name != "stdlib_execution_regions" && vector.Name != "instruction_control" || vector.Optimization != 2 {
+		if vector.Optimization != 2 || !slices.Contains(names, vector.Name) {
 			continue
 		}
 		var image ir.ExecutionImage
@@ -31,8 +33,20 @@ func FuzzPrivateExecutionSafepoints(f *testing.F) {
 		if err != nil {
 			f.Fatal(err)
 		}
+		if vector.Name == "typed_places" || vector.Name == "optimization_calls" {
+			image.CodeMode = ir.CodeFixed
+			image.Hash, err = ir.HashExecutionImage(image)
+			if err != nil {
+				f.Fatal(err)
+			}
+			programs[vector.Name+"_fixed"], err = LoadExecutionImage(image)
+			if err != nil {
+				f.Fatal(err)
+			}
+		}
 	}
-	for _, name := range []string{"stdlib_typed_views", "typed_places", "stdlib_execution_regions", "instruction_control"} {
+	names = append(names, "typed_places_fixed", "optimization_calls_fixed")
+	for _, name := range names {
 		if programs[name] == nil {
 			f.Fatalf("execution fixture %s is missing", name)
 		}
@@ -44,7 +58,7 @@ func FuzzPrivateExecutionSafepoints(f *testing.F) {
 		if len(pattern) > 64 {
 			pattern = pattern[:64]
 		}
-		for _, name := range []string{"stdlib_typed_views", "typed_places", "stdlib_execution_regions", "instruction_control"} {
+		for _, name := range names {
 			program := programs[name]
 			var wantSteps int
 			var wantAllocated int64

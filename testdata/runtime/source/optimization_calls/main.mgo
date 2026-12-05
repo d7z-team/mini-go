@@ -1,0 +1,43 @@
+package main
+
+import "runtime/oracle/lib"
+
+func named(active bool) (value int) {
+	if active {
+		value = 3
+	}
+	return
+}
+
+func scheduled(left, right int) int {
+	a := left * left
+	b := right * right
+	c := a + a
+	d := b + b
+	return c + d
+}
+
+func Main() int {
+	lib.Text = "before"
+	if len(lib.ReadText()) != 6 {
+		panic("exported global reset")
+	}
+	lib.Text = "after"
+	if len(lib.ReadText()) != 5 {
+		panic("exported global write")
+	}
+	before := lib.Value(0)
+	sum := lib.Value(10) + lib.Value(20)
+	if sum != 33 + 2 * before || lib.Recovered() != 7 {
+		panic("call effects")
+	}
+	if scheduled(lib.Depth(2), lib.Depth(3)) != 26 {
+		panic("scalar dependencies")
+	}
+	for i := 0; i < 2; i++ {
+		if named(true) != 3 || named(false) != 0 {
+			panic("named result activation")
+		}
+	}
+	return sum - 2 * before + lib.Depth(5) + named(true) + 1
+}

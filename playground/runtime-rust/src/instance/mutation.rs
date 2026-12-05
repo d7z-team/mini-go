@@ -102,7 +102,7 @@ impl Instance {
         object: Value,
         key: Value,
     ) -> Result<Option<PendingWrite>, RuntimeError> {
-        let key = self.map_key(&object.typ, key)?;
+        let key = self.map_key(&object, key)?;
         match object.data {
             Data::Map(root) => Ok(Some(PendingWrite::Delete { root, key })),
             Data::Nil => Ok(None),
@@ -112,17 +112,12 @@ impl Instance {
 
     fn attempt_delete(&mut self, root: Handle, key: &Value) -> Result<bool, RuntimeError> {
         let hash = crate::managed_map::hash_value(key)?;
-        let key_type = key.typ.clone();
         let map = self
             .managed_maps
             .get_mut(root)
             .ok_or_else(|| RuntimeError::new("invalid_map", "delete", "map owner is missing"))?;
         map.delete_lane(hash, |candidate| {
-            self.heap
-                .decode_map_lane(&key_type, &candidate.bytes, &candidate.references)
-                .ok()
-                .and_then(|other| crate::operators::equal(&other, key, &self.types).ok())
-                .unwrap_or(false)
+            crate::managed_map::key_equals(&self.heap, &self.types, key, candidate)
         })?;
         Ok(true)
     }
@@ -186,8 +181,16 @@ impl Instance {
         };
         Ok(MapWrite {
             root,
-            key: self.map_key(&object.typ, key)?,
-            value: self.coerce(value, &self.element_type(&object.typ)?)?,
+            key: self.map_key(object, key)?,
+            value: self.coerce(
+                value,
+                self.managed_maps
+                    .get(root)
+                    .and_then(|map| map.value_type.as_ref())
+                    .ok_or_else(|| {
+                        RuntimeError::new("invalid_map", "map", "map value type is missing")
+                    })?,
+            )?,
         })
     }
 
@@ -216,13 +219,7 @@ impl Instance {
             hash,
             crate::managed_map::MapValueBytes::from_prepared(encoded_key),
             crate::managed_map::MapValueBytes::from_prepared(encoded_value),
-            |candidate| {
-                self.heap
-                    .decode_map_lane(&key_type, &candidate.bytes, &candidate.references)
-                    .ok()
-                    .and_then(|other| crate::operators::equal(&other, &key, &self.types).ok())
-                    .unwrap_or(false)
-            },
+            |candidate| crate::managed_map::key_equals(&self.heap, &self.types, &key, candidate),
         )?;
         allocation_scope.commit();
         Ok(true)

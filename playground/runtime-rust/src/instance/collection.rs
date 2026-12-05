@@ -29,7 +29,8 @@ impl Instance {
             value_layout,
         )?;
         self.managed_maps.insert(root, managed)?;
-        self.managed_maps.set_type(root, typ.clone())?;
+        self.managed_maps
+            .set_type(root, typ.clone(), key_type, element)?;
         Ok(Value {
             typ,
             data: Data::Map(root),
@@ -264,33 +265,30 @@ impl Instance {
         key: &Value,
     ) -> Result<(Value, bool), RuntimeError> {
         if let Data::Map(root) = object.data {
-            let key = self.map_key(&object.typ, key.clone())?;
+            let key = self.map_key(object, key.clone())?;
             let hash = crate::managed_map::hash_value(&key)?;
-            let key_type = key.typ.clone();
             let map = self
                 .managed_maps
                 .get(root)
                 .ok_or_else(|| RuntimeError::new("invalid_map", "map", "map owner is missing"))?;
             let identity = map.find_lane(hash, |candidate| {
-                self.heap
-                    .decode_map_lane(&key_type, &candidate.bytes, &candidate.references)
-                    .ok()
-                    .and_then(|other| crate::operators::equal(&other, &key, &self.types).ok())
-                    .unwrap_or(false)
+                crate::managed_map::key_equals(&self.heap, &self.types, &key, candidate)
             })?;
             if let Some(identity) = identity {
                 let entry = map
-                    .entry(identity)?
+                    .value(identity)?
                     .ok_or_else(|| RuntimeError::new("invalid_map", "map", "stale map entry"))?;
-                let value_type = self.element_type(&object.typ)?;
-                let decoded = self.heap.decode_map_lane(
-                    &value_type,
-                    &entry.value,
-                    &entry.value_references,
-                )?;
+                let value_type = map.value_type.as_ref().expect("VM map owns value type");
+                let decoded =
+                    self.heap
+                        .decode_map_lane(value_type, &entry.bytes, &entry.references)?;
                 return Ok((decoded, true));
             }
-            let value_type = self.element_type(&object.typ)?;
+            let value_type = map
+                .value_type
+                .as_ref()
+                .expect("VM map owns value type")
+                .clone();
             return Ok((self.zero(&value_type)?, false));
         }
         if matches!(object.data, Data::Nil)
@@ -299,7 +297,7 @@ impl Instance {
                 .node(&object.typ)?
                 .is_some_and(|(_, node)| node.kind == wire::Map)
         {
-            self.map_key(&object.typ, key.clone())?;
+            self.map_key(object, key.clone())?;
             return Ok((self.zero(&self.element_type(&object.typ)?)?, false));
         }
         let index = key.index()?;
@@ -623,15 +621,27 @@ impl Instance {
         Ok(())
     }
 
-    pub(super) fn map_key(&self, typ: &TypeIdentity, key: Value) -> Result<Value, RuntimeError> {
-        let (module, node) = self
-            .types
-            .node(typ)?
-            .filter(|(_, node)| node.kind == wire::Map)
-            .ok_or_else(|| RuntimeError::new("type_error", "map", "expected map type"))?;
-        let key_type = self.types.resolve(module, &node.key)?;
+    pub(super) fn map_key(&self, object: &Value, key: Value) -> Result<Value, RuntimeError> {
+        let key_type = if let Data::Map(root) = object.data {
+            self.managed_maps
+                .get(root)
+                .and_then(|map| map.key_type.clone())
+                .ok_or_else(|| RuntimeError::new("invalid_map", "map", "map key type is missing"))?
+        } else {
+            let (module, node) = self
+                .types
+                .node(&object.typ)?
+                .filter(|(_, node)| node.kind == wire::Map)
+                .ok_or_else(|| RuntimeError::new("type_error", "map", "expected map type"))?;
+            self.types.resolve(module, &node.key)?
+        };
         let key = self.coerce(key, &key_type)?;
-        crate::operators::equal(&key, &key, &self.types)?;
+        if !matches!(
+            key.data,
+            Data::Bool(_) | Data::Integer(_) | Data::Unsigned(_) | Data::Float(_) | Data::String(_)
+        ) {
+            crate::operators::equal(&key, &key, &self.types)?;
+        }
         Ok(key)
     }
 

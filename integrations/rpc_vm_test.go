@@ -398,7 +398,7 @@ func prepareRPCPatchProgram(t *testing.T, root, main string, backend cache.Backe
 		t.Fatal(err)
 	}
 	prepared, err := compiler.Prepare(compiler.Request{
-		Root: root, Sources: sources, Cache: cache.New(backend), EntryPoints: []compiler.EntryPoint{
+		Root: root, Sources: sources, CodeMode: compiler.CodeReloadable, Cache: cache.New(backend), EntryPoints: []compiler.EntryPoint{
 			{Name: "WaitAndOpen", ModulePath: root, Function: "WaitAndOpen"},
 			{Name: "ReadRetained", ModulePath: root, Function: "ReadRetained"},
 			{Name: "CloseRetained", ModulePath: root, Function: "CloseRetained"},

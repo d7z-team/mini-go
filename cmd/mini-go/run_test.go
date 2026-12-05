@@ -2,11 +2,54 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/d7z-team/mini-go/compiler"
 )
+
+func TestGuestProfileFeedsSourceInlining(t *testing.T) {
+	directory := t.TempDir()
+	writeCommandFile(t, directory, "main.mgo", `package main
+func mix(x int) int {
+`+strings.Repeat("x = (x*33 + 17) & 4095\n", 7)+`
+return x
+}
+func Work(n int) int {
+ sum := 0
+ for i := 0; i < n; i++ { sum += mix(i) }
+ return sum
+}
+func main() { if Work(20000) != 40948176 { panic("unexpected result") } }
+`)
+	t.Setenv(envCacheRoot, filepath.Join(directory, "cache"))
+	environment := testCommandEnvironment(t, directory)
+	var stdout, stderr bytes.Buffer
+	if err := runProgram(environment, []string{"-O", "2", "-profile-out", "profile.json", "main.mgo"}, &stdout, &stderr); err != nil {
+		t.Fatalf("sample: %v\n%s", err, &stderr)
+	}
+	data, err := os.ReadFile(filepath.Join(directory, "profile.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var profile compiler.Profile
+	if err := json.Unmarshal(data, &profile); err != nil {
+		t.Fatal(err)
+	}
+	if len(profile.Samples) == 0 || profile.Dropped != 0 {
+		t.Fatalf("profile = %+v", profile)
+	}
+	stderr.Reset()
+	if err := runProgram(environment, []string{"-O", "2", "-trace-inline", "-pgo", "profile.json", "main.mgo"}, &stdout, &stderr); err != nil {
+		t.Fatalf("feedback: %v\n%s", err, &stderr)
+	}
+	if !strings.Contains(stderr.String(), "fn.Work -> command-line-arguments.fn.mix: expanded") {
+		t.Fatalf("profile did not expand the hot call: %s", &stderr)
+	}
+}
 
 func TestRunProvidesStandardLibraryConsole(t *testing.T) {
 	directory := t.TempDir()

@@ -754,6 +754,42 @@ func TestFramePoolDropsIdleFrameAcrossRevisionPatch(t *testing.T) {
 	second.recycle()
 }
 
+func TestManagedHeaderLoadSnapshotsBackingWithoutAllocating(t *testing.T) {
+	module := newManagedValueTestModule()
+	typ := predeclaredRuntimeTypes["String"]
+	source := newSlot(typ, module, false)
+	if err := source.store(newVMValue(typ, "before")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := source.ensureManagedCell(); err != nil {
+		t.Fatal(err)
+	}
+	function := &loadedFunction{
+		Decl:       ir.Function{ID: "fn.snapshot", Code: &ir.MicroCode{}, Locals: []ir.Local{{ID: "saved", Type: typ.ref()}}},
+		LocalTypes: []vmType{typ}, LocalVariadic: []bool{false},
+	}
+	f, _, err := newTestFrame(t, module, function, nil, nil, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.recycle()
+	before := module.vm.heap.stats()
+	f.beginMicroInstruction(0, &preparedInstruction{operands: &ir.RegisterFlow{Outputs: []uint32{ir.LocalOutput}}})
+	if copied, err := f.copyCellToOutput(source, false); !copied || err != nil {
+		t.Fatalf("snapshot: copied=%v err=%v", copied, err)
+	}
+	after := module.vm.heap.stats()
+	if after.allocations != before.allocations || after.totalAllocatedBytes != before.totalAllocatedBytes {
+		t.Fatalf("header reads allocated backing: before=%+v after=%+v", before, after)
+	}
+	if err := source.store(newVMValue(typ, "after")); err != nil {
+		t.Fatal(err)
+	}
+	if saved := f.localCells[0].load().payload(); saved != "before" || source.load().payload() != "after" {
+		t.Fatalf("loaded header followed rebinding: %v", saved)
+	}
+}
+
 func TestPreparedLocalForwardCopiesInlineAggregateBytes(t *testing.T) {
 	module := newManagedValueTestModule()
 	arrayType := runtimeTypeFromText("Array<2, Int>")
@@ -776,7 +812,7 @@ func TestPreparedLocalForwardCopiesInlineAggregateBytes(t *testing.T) {
 	}
 	defer frame.recycle()
 	frame.beginMicroInstruction(0, &preparedInstruction{operands: &ir.RegisterFlow{Outputs: []uint32{ir.LocalOutput | 1}}})
-	copied, err := frame.copyLocalToOutput(0)
+	copied, err := frame.copyCellToOutput(frame.localCells[0], true)
 	if err != nil || !copied {
 		t.Fatalf("prepared local forwarding: copied=%v err=%v", copied, err)
 	}
@@ -803,7 +839,7 @@ func TestInlineStringReadsFollowLocalWritesAndFrameReuse(t *testing.T) {
 	dst := f.localCells[1]
 	snapshot := dst.load().payload()
 	f.beginMicroInstruction(0, &preparedInstruction{operands: &ir.RegisterFlow{Outputs: []uint32{ir.LocalOutput | 1}}})
-	if ok, err := f.copyLocalToOutput(0); !ok || err != nil {
+	if ok, err := f.copyCellToOutput(f.localCells[0], true); !ok || err != nil {
 		t.Fatalf("forward string: %v, %v", ok, err)
 	}
 	if got := dst.load().payload(); got != "a\x00" {

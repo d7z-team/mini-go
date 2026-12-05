@@ -37,7 +37,7 @@ func (reader *uuidEntropy) ReadContext(ctx context.Context, data []byte) (int, e
 }
 
 func TestUUIDCancelDuringEntropyLeavesInstanceReusable(t *testing.T) {
-	program := prepareStdlibProgram(t, "example/uuid-cancel", `package main
+	program := prepareStdlibProgram(t, compiler.CodeFixed, "example/uuid-cancel", `package main
 import "uuid"
 func Generate() string { return uuid.NewV7().String() }
 `, []compiler.EntryPoint{{Name: "v7", Function: "Generate"}})
@@ -86,7 +86,7 @@ type uuidClock struct {
 func (clock *uuidClock) Now() time.Time { return clock.now }
 
 func TestUUIDHostFailureClockAndInstanceState(t *testing.T) {
-	program := prepareStdlibProgram(t, "example/uuid-host", `package main
+	program := prepareStdlibProgram(t, compiler.CodeFixed, "example/uuid-host", `package main
 import "uuid"
 func Generate() (text string) {
  defer func() { if recover() != nil { text = "entropy failure" } }()
@@ -153,7 +153,7 @@ func (shortEntropy) Read(data []byte) (int, error) {
 }
 
 func TestEntropyFailureWritesOnlyReportedPrefix(t *testing.T) {
-	program := prepareStdlibProgram(t, "example/short-entropy", `package main
+	program := prepareStdlibProgram(t, compiler.CodeFixed, "example/short-entropy", `package main
 import "crypto/rand"
 func Read() int {
     b:=[]byte{7,7,7,7}

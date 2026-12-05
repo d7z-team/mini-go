@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+
+	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
 // RevisionInfo identifies the complete program graph currently bound to an Instance.
@@ -123,6 +125,10 @@ func (i *Instance) PreparePatch(ctx context.Context, next *Program) (*PatchPlan,
 	if next == nil || next.code == nil {
 		i.vm.leaveOwner()
 		return nil, PatchError{Code: "invalid_program", Message: "target program is required"}
+	}
+	if current.code.image.CodeMode != ir.CodeReloadable || next.code.image.CodeMode != ir.CodeReloadable {
+		i.vm.leaveOwner()
+		return nil, PatchError{Code: "code_mode", Message: "patch requires reloadable code for both revisions"}
 	}
 	for _, capability := range next.code.image.Capabilities {
 		if _, installed := i.hostCapabilities[capability]; !installed {

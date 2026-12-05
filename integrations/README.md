@@ -1,7 +1,8 @@
 # 集成测试
 
-本目录验证跨 compiler/runtime、宿主和进程的行为。单个包的行为测试留在所属包；多个组件共同消费的
-源码、镜像和预期由根 [testdata](../testdata/README.md) 维护。
+本目录验证跨 compiler/runtime、宿主和进程的行为。单个包的行为测试留在所属包；本目录专用的源码场景放在
+[本地 testdata](testdata/)，共享辅助函数集中在 `test_helpers_test.go`。多个组件或语言共同消费的源码、镜像和预期由根
+[testdata](../testdata/README.md) 维护。
 
 覆盖编译产物加载、源码语义、缓存和优化、宿主能力、调试，以及 RPC 服务发布、热更新和跨进程通信。
 数据目录与事实源分工见[共享测试数据](../testdata/README.md#目录-owner)。

@@ -10,6 +10,55 @@ struct Vector {
 }
 
 #[test]
+fn fixed_programs_preserve_globals_and_patch_failure_keeps_revision() {
+    let vectors: Vec<Vector> = serde_json::from_reader(flate2::read::GzDecoder::new(
+        &include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/runtime/execution.json.gz"
+        ))[..],
+    ))
+    .unwrap();
+    for vector in vectors.iter().filter(|v| {
+        v.optimization == 2 && (v.name == "typed_places" || v.name == "optimization_calls")
+    }) {
+        let mut image: wire::ExecutionImage = serde_json::from_str(vector.image.get()).unwrap();
+        image.code_mode = 0;
+        image.hash = crate::contract::execution_image_hash(&image);
+        let program = Arc::new(
+            Program::load(
+                &crate::contract::canonical_json(&image).unwrap(),
+                Default::default(),
+            )
+            .unwrap(),
+        );
+        let mut expected_steps = None;
+        for quantum in [1, 64] {
+            let mut vm = Instance::new(program.clone(), ExecutionLimits::default()).unwrap();
+            vm.start("default", &[]).unwrap();
+            while vm.poll_steps(quantum).unwrap() == PollStatus::Running {}
+            assert_eq!(
+                vm.snapshot_results(Default::default()).unwrap().roots[0]
+                    .integer()
+                    .unwrap(),
+                42
+            );
+            if let Some(steps) = expected_steps {
+                assert_eq!(vm.steps(), steps);
+            } else {
+                expected_steps = Some(vm.steps());
+            }
+            let current = vm.revision();
+            let target =
+                Arc::new(Program::load(vector.image.get().as_bytes(), Default::default()).unwrap());
+            assert_eq!(vm.prepare_patch(target).err().unwrap().code, "code_mode");
+            assert_eq!(vm.revision(), current);
+            vm.close().unwrap();
+            assert_eq!(vm.heap_stats().live_objects, 0);
+        }
+    }
+}
+
+#[test]
 fn backend_implementations_and_instance_policy_select_guarded_fallbacks() {
     let vectors: Vec<Vector> = serde_json::from_reader(flate2::read::GzDecoder::new(
         &include_bytes!(concat!(

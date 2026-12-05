@@ -67,6 +67,7 @@ mod operation_tests;
 pub(crate) use constant::PreparedConstant;
 mod construct;
 pub(crate) use construct::StructLayout;
+mod globals;
 mod slots;
 use slots::PreparedOperands;
 
@@ -155,6 +156,7 @@ impl std::ops::Index<usize> for PreparedCode {
 
 #[derive(Clone)]
 pub(crate) struct PreparedFunction {
+    pub stable_globals: Option<Arc<[bool]>>,
     pub index: usize,
     pub module: Arc<str>,
     pub name: Arc<str>,
@@ -163,6 +165,8 @@ pub(crate) struct PreparedFunction {
     pub result_types: Vec<crate::types::TypeIdentity>,
     pub result_locals: Vec<usize>,
     pub execution: Vec<PreparedInstruction>,
+    pub scalar_operations: Vec<Option<PreparedScalarOperation>>,
+    pub memory_operations: Vec<Option<PreparedMemoryOperation>>,
     pub effects: Vec<u16>,
     pub costs: Vec<u32>,
     pub conversions: Vec<Option<(u8, u8)>>,
@@ -240,6 +244,56 @@ pub(crate) enum PreparedInstruction {
         negate: bool,
     },
     Operand,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PreparedWord {
+    pub local: bool,
+    pub index: usize,
+    pub offset: usize,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum PreparedWordInput {
+    Constant(u64),
+    Bank(PreparedWord),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ScalarOperation {
+    Query(usize),
+    Copy,
+    Unary(crate::operators::PreparedOperator),
+    Binary(crate::operators::PreparedOperator),
+    Convert(u8, u8),
+    Jump(usize),
+    Branch { target: usize, negate: bool },
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PreparedScalarOperation {
+    pub operation: ScalarOperation,
+    pub left: PreparedWordInput,
+    pub right: PreparedWordInput,
+    pub output: Option<PreparedWord>,
+    pub cost: u32,
+    pub branch: Option<(usize, bool, u32)>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum MemoryAccess {
+    Constant(usize),
+    Field(u32),
+    Array { length: usize, stride: u32 },
+    Slice { stride: u32 },
+    Length { offset: u32 },
+    Indirect { store: bool },
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct PreparedMemoryOperation {
+    pub access: MemoryAccess,
+    pub primitive: u8,
 }
 
 #[derive(Clone)]
@@ -691,6 +745,9 @@ impl Program {
                     addressable_locals: vec![false; declaration.locals.len()],
                     targets: Vec::new(),
                     execution: Vec::new(),
+                    scalar_operations: Vec::new(),
+                    stable_globals: None,
+                    memory_operations: Vec::new(),
                     effects: Vec::new(),
                     costs: Vec::new(),
                     conversions: vec![None; code.instructions.len()],
@@ -1429,6 +1486,10 @@ impl Program {
                         }
                     }
                 }
+                function.scalar_operations =
+                    slots::prepare_scalar_operations(&function, &constant_data);
+                function.memory_operations =
+                    slots::prepare_memory_operations(&function, &constant_types, decoded.types())?;
                 function.declaration.code = None;
                 functions.insert((module.clone(), declaration.id.clone()), Arc::new(function));
             }
@@ -1511,6 +1572,7 @@ impl Program {
             }
         }
         assembly::verify(&program)?;
+        program.prepare_stable_globals();
         for index in 0..program.function_table.len() {
             let function = &program.function_table[index];
             let targets = function
@@ -1870,6 +1932,9 @@ mod reference_plan_tests {
             result_types: Vec::new(),
             result_locals: Vec::new(),
             execution,
+            scalar_operations: Vec::new(),
+            stable_globals: None,
+            memory_operations: Vec::new(),
             effects: vec![0; operand_count],
             costs: vec![1; operand_count],
             conversions: vec![None; operand_count],

@@ -129,7 +129,7 @@ func (c *workspaceCompiler) compilePackage(modulePath string) error {
 	c.packages[modulePath] = compiled
 	c.packageCodeHashes[modulePath] = hash
 	c.exportHash[modulePath] = compiled.ExportHash()
-	for _, body := range compiled.CopyInlineHashes() {
+	for _, body := range compiled.CopyOptimizationHashes() {
 		c.inlineInputs[cache.InlineReference{ModulePath: modulePath, Function: body.Function}] = body.Hash
 	}
 	c.dependencies.complete(modulePath)
@@ -194,7 +194,7 @@ func (c *workspaceCompiler) loadOrCompilePackage(pkg workspace.PackageHeader) (c
 	if previous == nil {
 		c.stats.PackagesAnalyzed++
 	}
-	compiled, err := compileParsedPackageWithLimits(c.request.Context, parsed, previous, lower.Options{}, c.packages, c.request.Limits, c.request.Optimization, c.request.TraceInline)
+	compiled, err := compileParsedPackageWithLimits(c.request.Context, parsed, previous, lower.Options{}, c.packages, c.request.Limits, c.request.Optimization, c.request.TraceInline, c.request.Profile)
 	if err != nil {
 		return cache.CompiledPackage{}, cached, err
 	}

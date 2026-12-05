@@ -2,6 +2,7 @@
 	"instruction_control": "42",
 	"stdlib_execution_regions": "42",
 	"typed_places": "42",
+	"optimization_calls": "42",
 	"stdlib_typed_views": "42",
 	"register_locations": "42",
 	"local_dataflow": "42",

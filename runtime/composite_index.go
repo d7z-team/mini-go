@@ -3,11 +3,13 @@ package runtime
 import (
 	"errors"
 	"fmt"
+	"math"
 
 	"github.com/d7z-team/mini-go/compiler/types"
+	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
-func makeSliceValue(module *moduleInstance, typ any, length, capacity vmValue) (vmValue, error) {
+func makeSliceValue(module *moduleInstance, typ any, length, capacity vmValue, batch *managedAllocationBatch) (vmValue, error) {
 	runtimeType := module.resolvedRuntimeType(typ)
 	typeText := runtimeType.String()
 	if _, _, ok := module.arrayType(runtimeType); ok {
@@ -34,19 +36,42 @@ func makeSliceValue(module *moduleInstance, typ any, length, capacity vmValue) (
 	if err != nil {
 		return vmValue{}, err
 	}
-	elemType := module.sequenceElementType(typeText)
-	if module.sameRuntimeType(elemType, "Uint8") {
-		return newByteSliceHeaderValue(runtimeType, make([]byte, capacityInt), lengthValue, capacityInt), nil
+	if uint64(capacityInt) > math.MaxUint32 {
+		return vmValue{}, errManagedLimit
 	}
-	backing := make([]vmValue, capacityInt)
-	for i := range backing {
-		if module != nil {
-			backing[i] = module.zeroValue(elemType)
-			continue
-		}
-		backing[i] = zeroVMValue(elemType)
+	element, ok := runtimeType.SliceElem()
+	if !ok {
+		return vmValue{}, fmt.Errorf("cannot make slice %s", typeText)
 	}
-	return newSliceHeaderValue(runtimeType, backing, 0, lengthValue, capacityInt), nil
+	layout, err := module.vm.valueLayouts.layoutFor(element)
+	if err != nil {
+		return vmValue{}, err
+	}
+	heap := module.vm.heap
+	backingLayout, err := heap.registerLayout(managedLayout{stride: layout.Stride, typeID: layout.ID, references: layout.References, dynamics: layout.Dynamics, types: layout.TypeOffsets})
+	if err != nil {
+		return vmValue{}, err
+	}
+	defer heap.releaseLayout(backingLayout)
+	logical, valid := ir.CheckedStorageBytes(ir.StorageRecordHeaderBytes, uint64(capacityInt), layout.Logical)
+	if !valid {
+		return vmValue{}, errManagedLimit
+	}
+	// Prepared scalar, descriptor and aggregate zero values are all zero bytes.
+	// Reservations initialize those bytes before publishing the traced backing.
+	reservation, err := heap.reserveWithBatch(batch, backingLayout, uint32(capacityInt), logical)
+	if err != nil {
+		return vmValue{}, err
+	}
+	ref := reservation.commit()
+	if !ref.valid() {
+		return vmValue{}, errors.New("slice backing publication failed")
+	}
+	return newVMValue(runtimeType, &vmSlice{
+		managedHeap: heap, managedRef: ref, managedType: element, managedElem: layout,
+		managedByte: element.Primitive(types.PrimitiveUint8), managedLayouts: module.vm.valueLayouts,
+		managedOwner: module.vm, Len: lengthValue, Cap: capacityInt,
+	}), nil
 }
 
 func indexValue(module *moduleInstance, object, index vmValue) (vmValue, error) {

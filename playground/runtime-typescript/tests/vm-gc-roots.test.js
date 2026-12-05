@@ -61,6 +61,7 @@ async function runWithForcedCollection(name) {
 
 test.each([
   ["nested_value_storage", 42n],
+  ["typed_places", 42n],
   ["managed_graph_churn", 42n],
   ["frame_cell_rebind", 42n],
   ["closure", 8n],

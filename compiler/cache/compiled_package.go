@@ -90,6 +90,18 @@ func (p CompiledPackage) CopyInlineHashes() []InlineFingerprint {
 	return slices.Clone(p.state.exports.InlineHashes)
 }
 
+// CopyOptimizationHashes includes the individual effect summaries consulted
+// by callers as well as their bounded inline-body inventory.
+func (p CompiledPackage) CopyOptimizationHashes() []InlineFingerprint {
+	result := p.CopyInlineHashes()
+	if p.state != nil {
+		for _, effect := range p.state.exports.FunctionEffects {
+			result = append(result, effect.Fingerprint())
+		}
+	}
+	return result
+}
+
 func (p CompiledPackage) CopyExports() PackageData {
 	if p.state == nil {
 		return PackageData{}

@@ -1434,6 +1434,12 @@ func (w *canonicalBuffer) encodeExecutionImage(v *ExecutionImage) {
 		w.data = append(w.data, ',')
 	}
 	comma = true
+	w.data = append(w.data, "\"code_mode\":"...)
+	w.data = strconv.AppendUint(w.data, uint64(v.CodeMode), 10)
+	if comma {
+		w.data = append(w.data, ',')
+	}
+	comma = true
 	w.data = append(w.data, "\"target\":"...)
 	w.encodeTarget(&v.Target)
 	if comma {
@@ -5111,7 +5117,7 @@ func decodeFixedPayload(raw []byte, output any) (bool, error) {
 				} else {
 					err = json.Unmarshal(r.value, &v.ContractID)
 				}
-			case r.name == "target":
+			case r.name == "code_mode":
 				if seen&(1<<4) != 0 {
 					return true, fmt.Errorf("json: duplicate field %q", r.name)
 				}
@@ -5119,12 +5125,28 @@ func decodeFixedPayload(raw []byte, output any) (bool, error) {
 				if bytes.Equal(bytes.TrimSpace(r.value), []byte("null")) {
 					return true, fmt.Errorf("json: null is not valid for field %q", r.name)
 				}
-				err = decodeStrictJSON(r.value, &v.Target, true)
-			case r.name == "root":
+				if text := string(bytes.TrimSpace(r.value)); text != "null" {
+					parsed, parseErr := strconv.ParseUint(text, 10, 8)
+					if parseErr == nil {
+						v.CodeMode = CodeMode(parsed)
+					} else {
+						err = json.Unmarshal(r.value, &v.CodeMode)
+					}
+				}
+			case r.name == "target":
 				if seen&(1<<5) != 0 {
 					return true, fmt.Errorf("json: duplicate field %q", r.name)
 				}
 				seen |= 1 << 5
+				if bytes.Equal(bytes.TrimSpace(r.value), []byte("null")) {
+					return true, fmt.Errorf("json: null is not valid for field %q", r.name)
+				}
+				err = decodeStrictJSON(r.value, &v.Target, true)
+			case r.name == "root":
+				if seen&(1<<6) != 0 {
+					return true, fmt.Errorf("json: duplicate field %q", r.name)
+				}
+				seen |= 1 << 6
 				if bytes.Equal(bytes.TrimSpace(r.value), []byte("null")) {
 					return true, fmt.Errorf("json: null is not valid for field %q", r.name)
 				}
@@ -5134,28 +5156,28 @@ func decodeFixedPayload(raw []byte, output any) (bool, error) {
 					err = json.Unmarshal(r.value, &v.Root)
 				}
 			case r.name == "entries":
-				if seen&(1<<6) != 0 {
-					return true, fmt.Errorf("json: duplicate field %q", r.name)
-				}
-				seen |= 1 << 6
-				err = strictUnmarshal(r.value, &v.Entries)
-			case r.name == "capabilities":
 				if seen&(1<<7) != 0 {
 					return true, fmt.Errorf("json: duplicate field %q", r.name)
 				}
 				seen |= 1 << 7
-				err = strictUnmarshal(r.value, &v.Capabilities)
-			case r.name == "packages":
+				err = strictUnmarshal(r.value, &v.Entries)
+			case r.name == "capabilities":
 				if seen&(1<<8) != 0 {
 					return true, fmt.Errorf("json: duplicate field %q", r.name)
 				}
 				seen |= 1 << 8
-				err = strictUnmarshal(r.value, &v.Packages)
-			case r.name == "hash":
+				err = strictUnmarshal(r.value, &v.Capabilities)
+			case r.name == "packages":
 				if seen&(1<<9) != 0 {
 					return true, fmt.Errorf("json: duplicate field %q", r.name)
 				}
 				seen |= 1 << 9
+				err = strictUnmarshal(r.value, &v.Packages)
+			case r.name == "hash":
+				if seen&(1<<10) != 0 {
+					return true, fmt.Errorf("json: duplicate field %q", r.name)
+				}
+				seen |= 1 << 10
 				if bytes.Equal(bytes.TrimSpace(r.value), []byte("null")) {
 					return true, fmt.Errorf("json: null is not valid for field %q", r.name)
 				}

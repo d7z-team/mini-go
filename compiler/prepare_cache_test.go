@@ -276,6 +276,34 @@ func TestPrepareCacheTracksNonInlineableDependencyImplementation(t *testing.T) {
 	}
 }
 
+func TestCompileCacheReusesCallerWhenRealCallKeepsItsBoundary(t *testing.T) {
+	backend := cache.NewMemoryBackend()
+	build := func(store string) compiler.Result {
+		sources, err := workspace.NewMemorySourceSet([]workspace.SourcePackage{
+			{ModulePath: "app", Files: []source.File{{Path: "main.mgo", Text: "package main\nimport \"app/lib\"\nfunc Answer() int { return lib.Value(9) }\n"}}},
+			{ModulePath: "app/lib", Files: []source.File{{Path: "lib.mgo", Text: `package lib
+var saved int
+func Value(n int) int {
+ if n == 0 { return 0 }
+ ` + store + `
+ return Value(n-1) + n
+}`}}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := compiler.Compile(compiler.Request{Root: "app", Sources: sources, Cache: cache.New(backend), Optimization: compiler.OptimizationFull})
+		if err != nil || !result.OK() {
+			t.Fatalf("compile: %v %+v", err, result.Diagnostics)
+		}
+		return result
+	}
+	before, after := build(""), build("saved = n")
+	if before.ArtifactHashes["app/lib"] == after.ArtifactHashes["app/lib"] || after.Stats.PackageCacheHits == 0 || before.ArtifactHashes["app"] != after.ArtifactHashes["app"] {
+		t.Fatalf("real-call implementation change rebuilt the caller or reused the old code: %+v", after.Stats)
+	}
+}
+
 func TestPrepareCacheTracksEmbeddedResourceContent(t *testing.T) {
 	backend := cache.NewMemoryBackend()
 	build := func(value string) compiler.PrepareResult {

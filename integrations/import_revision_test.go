@@ -32,7 +32,7 @@ func TestImportedCallRetainsExecutionRevision(t *testing.T) {
 			t.Fatal(err)
 		}
 		prepared, err := compiler.Prepare(compiler.Request{
-			Context: t.Context(), Root: module, Sources: sources,
+			Context: t.Context(), Root: module, Sources: sources, CodeMode: compiler.CodeReloadable,
 			Cache: cache.New(cache.NewMemoryBackend()), Symbols: true,
 			EntryPoints: []compiler.EntryPoint{{Name: "run", Function: "Run"}},
 		})

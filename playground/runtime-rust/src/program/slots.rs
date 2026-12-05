@@ -1,6 +1,304 @@
 use super::{Instruction, LOCAL_OUTPUT, PreparedFunction, RuntimeError, instruction_arity};
 use crate::{contract_generated as wire, loader::DecodedImage, types::TypeIdentity};
 
+pub(crate) fn scalar_word_offsets(types: &[TypeIdentity]) -> Vec<Option<usize>> {
+    let mut offset = 0;
+    types
+        .iter()
+        .map(|typ| {
+            let TypeIdentity::Primitive(kind) = typ else {
+                return None;
+            };
+            let width = match *kind {
+                wire::PrimitiveBool | wire::PrimitiveInt..=wire::PrimitiveFloat64 => 1,
+                wire::PrimitiveComplex64 | wire::PrimitiveComplex128 => 2,
+                _ => return None,
+            };
+            let at = offset;
+            offset += width;
+            (width == 1).then_some(at)
+        })
+        .collect()
+}
+
+pub(super) fn prepare_memory_operations(
+    function: &PreparedFunction,
+    constants: &[TypeIdentity],
+    types: &crate::types::TypeRegistry,
+) -> Result<Vec<Option<super::PreparedMemoryOperation>>, RuntimeError> {
+    use super::{Instruction, MemoryAccess, PreparedInstruction, PreparedMemoryOperation};
+    use crate::types::StorageTypeLayout;
+    (0..function.execution.len())
+        .map(|pc| {
+            let inputs = function.operands.inputs_at(pc);
+            let Some(input) = inputs.first() else {
+                return Ok(None);
+            };
+            let index = input.index as usize;
+            let typ = match input.kind {
+                0 => &function.slot_types[index],
+                2 => &function.local_types[index],
+                _ => &constants[index],
+            };
+            let store = matches!(function.code[pc], Instruction::StoreIndirect);
+            let output_type = if store {
+                let Some(input) = inputs.get(1) else {
+                    return Ok(None);
+                };
+                match input.kind {
+                    0 => &function.slot_types[input.index as usize],
+                    2 => &function.local_types[input.index as usize],
+                    _ => &constants[input.index as usize],
+                }
+            } else {
+                let Some(&output) = function.operands.outputs_at(pc).first() else {
+                    return Ok(None);
+                };
+                let index = (output & !LOCAL_OUTPUT) as usize;
+                if output & LOCAL_OUTPUT != 0 {
+                    &function.local_types[index]
+                } else {
+                    &function.slot_types[index]
+                }
+            };
+            if scalar_word_offsets(std::slice::from_ref(output_type))[0].is_none() {
+                return Ok(None);
+            }
+            let scalar = |element: &TypeIdentity| -> Result<bool, RuntimeError> {
+                Ok(types.storage_lane_layout(element)?.stride == 8
+                    && matches!(
+                        types.underlying(element)?,
+                        TypeIdentity::Primitive(wire::PrimitiveBool..=wire::PrimitiveFloat64)
+                    ))
+            };
+            let access = match function.execution[pc] {
+                PreparedInstruction::GetPath(path) => {
+                    let Some(path) = &function.field_paths[path].direct else {
+                        return Ok(None);
+                    };
+                    let mut typ = typ.clone();
+                    let mut offset = 0u32;
+                    for &index in path {
+                        match types.storage_layout(&typ)? {
+                            Some(StorageTypeLayout::Struct { fields }) => {
+                                for (_, field) in &fields[..index] {
+                                    offset += types.storage_lane_layout(field)?.stride;
+                                }
+                                typ = fields[index].1.clone();
+                            }
+                            Some(StorageTypeLayout::Array { element, length })
+                                if index < length =>
+                            {
+                                offset +=
+                                    index as u32 * types.storage_lane_layout(&element)?.stride;
+                                typ = element;
+                            }
+                            _ => return Ok(None),
+                        }
+                    }
+                    if !scalar(&typ)? {
+                        return Ok(None);
+                    }
+                    MemoryAccess::Field(offset)
+                }
+                _ => match function.code[pc] {
+                    Instruction::LoadIndex => match types.storage_layout(typ)? {
+                        Some(StorageTypeLayout::Array { element, length }) if scalar(&element)? => {
+                            MemoryAccess::Array { length, stride: 8 }
+                        }
+                        Some(StorageTypeLayout::Slice { _element: element })
+                            if scalar(&element)? =>
+                        {
+                            MemoryAccess::Slice { stride: 8 }
+                        }
+                        _ => return Ok(None),
+                    },
+                    Instruction::Len | Instruction::Cap => match types.storage_layout(typ)? {
+                        Some(StorageTypeLayout::Array { length, .. }) => {
+                            MemoryAccess::Constant(length)
+                        }
+                        Some(StorageTypeLayout::Slice { .. }) => MemoryAccess::Length {
+                            offset: if matches!(function.code[pc], Instruction::Cap) {
+                                40
+                            } else {
+                                32
+                            },
+                        },
+                        _ if types.underlying(typ)?
+                            == TypeIdentity::Primitive(wire::PrimitiveString)
+                            && matches!(function.code[pc], Instruction::Len) =>
+                        {
+                            MemoryAccess::Length { offset: 16 }
+                        }
+                        _ => return Ok(None),
+                    },
+                    Instruction::LoadIndirect | Instruction::StoreIndirect
+                        if scalar(output_type)? =>
+                    {
+                        MemoryAccess::Indirect { store }
+                    }
+                    _ => return Ok(None),
+                },
+            };
+            let TypeIdentity::Primitive(primitive) = output_type else {
+                return Ok(None);
+            };
+            Ok(Some(PreparedMemoryOperation {
+                access,
+                primitive: *primitive,
+            }))
+        })
+        .collect()
+}
+
+pub(super) fn prepare_scalar_operations(
+    function: &PreparedFunction,
+    constants: &[super::PreparedConstant],
+) -> Vec<Option<super::PreparedScalarOperation>> {
+    use super::{
+        PreparedInstruction as Instruction, PreparedScalarOperation, PreparedWord,
+        PreparedWordInput, ScalarOperation,
+    };
+    use crate::value::Data;
+    let locals = scalar_word_offsets(&function.local_types);
+    let slots = scalar_word_offsets(&function.slot_types);
+    let local = |index: usize| {
+        if function.addressable_locals[index] {
+            return None;
+        }
+        Some(PreparedWord {
+            local: true,
+            index,
+            offset: locals[index]?,
+        })
+    };
+    let input = |input: &wire::Operand| -> Option<PreparedWordInput> {
+        let index = input.index as usize;
+        Some(match input.kind {
+            0 => PreparedWordInput::Bank(PreparedWord {
+                local: false,
+                index,
+                offset: slots[index]?,
+            }),
+            2 => PreparedWordInput::Bank(local(index)?),
+            1 => {
+                let super::PreparedConstant::Scalar(value) = &constants[index] else {
+                    return None;
+                };
+                PreparedWordInput::Constant(match value.data {
+                    Data::Bool(v) => u64::from(v),
+                    Data::Integer(v) => v as u64,
+                    Data::Unsigned(v) => v,
+                    Data::Float(v) => v.to_bits(),
+                    _ => return None,
+                })
+            }
+            _ => return None,
+        })
+    };
+    let mut operations: Vec<Option<PreparedScalarOperation>> = (0..function.execution.len())
+        .map(|pc| {
+            let operands = function.operands.at(pc);
+            if function.effects[pc] & wire::EFFECT_OWNER != 0
+                || !operands
+                    .release
+                    .iter()
+                    .chain(operands.release_before)
+                    .all(|index| slots[*index as usize].is_some())
+            {
+                return None;
+            }
+            let mut operation = PreparedScalarOperation {
+                operation: ScalarOperation::Copy,
+                left: PreparedWordInput::Constant(0),
+                right: PreparedWordInput::Constant(0),
+                output: None,
+                cost: function.costs[pc].max(1),
+                branch: None,
+            };
+            match function.execution[pc] {
+                Instruction::HasOps(index) => operation.operation = ScalarOperation::Query(index),
+                Instruction::Jump {
+                    target,
+                    conditional: false,
+                    ..
+                } => operation.operation = ScalarOperation::Jump(target),
+                Instruction::Jump {
+                    target,
+                    conditional: true,
+                    negate,
+                } => {
+                    operation.operation = ScalarOperation::Branch { target, negate };
+                    operation.left = input(operands.inputs.first()?)?;
+                }
+                Instruction::Local {
+                    index, store: true, ..
+                } => {
+                    operation.left = input(operands.inputs.first()?)?;
+                    operation.output = Some(local(index)?);
+                }
+                Instruction::Local {
+                    index,
+                    store: false,
+                    ..
+                } => operation.left = PreparedWordInput::Bank(local(index)?),
+                Instruction::Unary(operator) | Instruction::Binary(operator) => {
+                    let binary = matches!(function.execution[pc], Instruction::Binary(_));
+                    operator.words(0, binary.then_some(1))?;
+                    operation.operation = if binary {
+                        ScalarOperation::Binary(operator)
+                    } else {
+                        ScalarOperation::Unary(operator)
+                    };
+                    operation.left = input(operands.inputs.first()?)?;
+                    if binary {
+                        operation.right = input(operands.inputs.get(1)?)?;
+                    }
+                }
+                _ if function.conversions[pc].is_some() => {
+                    let (source, target) = function.conversions[pc]?;
+                    operation.operation = ScalarOperation::Convert(source, target);
+                    operation.left = input(operands.inputs.first()?)?;
+                }
+                _ if matches!(function.code[pc], super::Instruction::Zero(_)) => {}
+                _ => return None,
+            }
+            if let Some(output) = operands.outputs.first() {
+                let index = (output & !LOCAL_OUTPUT) as usize;
+                operation.output = Some(if output & LOCAL_OUTPUT != 0 {
+                    local(index)?
+                } else {
+                    PreparedWord {
+                        local: false,
+                        index,
+                        offset: slots[index]?,
+                    }
+                });
+            }
+            Some(operation)
+        })
+        .collect();
+    for pc in 0..operations.len().saturating_sub(1) {
+        let (Some(operation), Some(branch)) = (operations[pc], operations[pc + 1]) else {
+            continue;
+        };
+        let ScalarOperation::Branch { target, negate } = branch.operation else {
+            continue;
+        };
+        let PreparedWordInput::Bank(input) = branch.left else {
+            continue;
+        };
+        if operation.output.is_some_and(|output| {
+            output.local == input.local
+                && output.index == input.index
+                && output.offset == input.offset
+        }) {
+            operations[pc].as_mut().unwrap().branch = Some((target, negate, branch.cost));
+        }
+    }
+    operations
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct PreparedOperands {
     offsets: Vec<[usize; 4]>,

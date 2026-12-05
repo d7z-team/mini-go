@@ -31,7 +31,7 @@ func TestAssemblyDispatch(t *testing.T) {
 	}
 	var programs []*runtime.Program
 	for level := compiler.OptimizationNone; level <= compiler.OptimizationFull; level++ {
-		result, err := compiler.Prepare(compiler.Request{Root: root, Symbols: true, Sources: sources, Optimization: level, EntryPoints: []compiler.EntryPoint{{Name: "save", Function: "Save"}, {Name: "bad", Function: "BadIndex"}, {Name: "dispatch", Function: "ImportedDispatch"}, {Name: "copies", Function: "Copies"}, {Name: "generic", Function: "Generic"}, {Name: "count", Function: "Main"}, {Name: "block", Function: "Block"}, {Name: "combo", Function: "Combo"}, {Name: "imported", Function: "Imported"}, {Name: "exits", Function: "Exits"}}})
+		result, err := compiler.Prepare(compiler.Request{Root: root, CodeMode: compiler.CodeReloadable, Symbols: true, Sources: sources, Optimization: level, EntryPoints: []compiler.EntryPoint{{Name: "save", Function: "Save"}, {Name: "bad", Function: "BadIndex"}, {Name: "dispatch", Function: "ImportedDispatch"}, {Name: "copies", Function: "Copies"}, {Name: "generic", Function: "Generic"}, {Name: "count", Function: "Main"}, {Name: "block", Function: "Block"}, {Name: "combo", Function: "Combo"}, {Name: "imported", Function: "Imported"}, {Name: "exits", Function: "Exits"}}})
 		if err != nil || result.Image == nil {
 			t.Fatalf("O%d: %v %v", level, err, result.Checked.Diagnostics)
 		}

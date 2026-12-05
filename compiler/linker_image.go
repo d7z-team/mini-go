@@ -23,6 +23,7 @@ type linkRequest struct {
 	Order            []string
 	HostCapabilities map[string][]string
 	Optimization     OptimizationLevel
+	CodeMode         CodeMode
 	IncludeSymbols   bool
 }
 
@@ -149,9 +150,10 @@ func linkProgram(request linkRequest) (ir.ExecutionImage, *ir.ProgramSymbols, er
 	image := ir.ExecutionImage{
 		Format: ir.ExecutionFormat, Version: ir.ExecutionVersion,
 		CompilerID: strings.TrimSpace(request.CompilerID), ContractID: strings.TrimSpace(request.ContractID),
-		Target:  normalizedTarget,
-		Root:    root,
-		Entries: entries, Capabilities: capabilities, Packages: archives,
+		CodeMode: request.CodeMode,
+		Target:   normalizedTarget,
+		Root:     root,
+		Entries:  entries, Capabilities: capabilities, Packages: archives,
 	}
 	if image.CompilerID == "" || image.ContractID == "" {
 		return ir.ExecutionImage{}, nil, errors.New("linker requires compiler and contract identities")

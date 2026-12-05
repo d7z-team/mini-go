@@ -1,0 +1,7 @@
+package lib
+
+var Text = "before"
+
+func Read() string {
+	return Text
+}

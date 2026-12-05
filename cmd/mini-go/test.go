@@ -32,6 +32,9 @@ func runTestsContext(environment commandEnvironment, args []string, stdout, stde
 	options.build.sources.flags(flags)
 	flags.Var(&options.build.tags, "tag", "enable a Mini-Go build tag; repeatable")
 	optimization := int(options.build.optimization)
+	codeMode := "fixed"
+	flags.StringVar(&codeMode, "code-mode", codeMode, "guest code lifetime: fixed or reloadable")
+	flags.StringVar(&options.build.profilePath, "pgo", "", "offline guest profile JSON input")
 	flags.IntVar(&optimization, "O", optimization, "compiler optimization level: 0, 1, or 2")
 	flags.BoolVar(&options.build.symbols, "symbols", false, "generate detached program symbols")
 	addRPCFlags(flags, &options.build)
@@ -50,6 +53,10 @@ func runTestsContext(environment commandEnvironment, args []string, stdout, stde
 		return err
 	}
 	options.build.optimization = level
+	options.build.codeMode, err = compiler.ParseCodeMode(codeMode)
+	if err != nil {
+		return err
+	}
 	if options.count < 1 {
 		return errors.New("-count must be at least 1")
 	}

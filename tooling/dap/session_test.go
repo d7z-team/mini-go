@@ -288,7 +288,7 @@ func compileTestProgram(t *testing.T, text string) *minigoruntime.Program {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prepared, err := compiler.Prepare(compiler.Request{Root: "example", Sources: set, Symbols: true})
+	prepared, err := compiler.Prepare(compiler.Request{Root: "example", Sources: set, Symbols: true, CodeMode: compiler.CodeReloadable})
 	if err != nil || !prepared.Checked.OK() || prepared.Image == nil || prepared.Symbols == nil {
 		t.Fatalf("prepare: result=%#v err=%v", prepared.Checked.Diagnostics, err)
 	}

@@ -1,0 +1,17 @@
+package main
+
+var text = "stable"
+
+var data = []int{1, 2, 3}
+
+var changes int
+
+var escaped int
+
+func Run() int {
+	data[0]++
+	changes++
+	p := &escaped
+	*p += 2
+	return len(text) * 100 + len(data) * 10 + data[0] + changes + escaped
+}

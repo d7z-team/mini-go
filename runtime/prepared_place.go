@@ -276,6 +276,9 @@ func (f *frame) executePlace(inst *preparedInstruction) error {
 	_, descriptor, _ := f.operandStorage(inst.operands.Inputs[0])
 	location := frameLocation{ref: guestRef{slot: binary.LittleEndian.Uint32(descriptor), generation: binary.LittleEndian.Uint32(descriptor[4:])}, offset: uint32(binary.LittleEndian.Uint64(descriptor[8:])), typ: place.typ, layout: place.layout}
 	if inst.op == preparedLoadIndirect {
+		if copied, err := f.copyLocationToOutput(location); copied {
+			return err
+		}
 		if location.ref.valid() {
 			f.push(decodeManagedInline(f.module.vm.heap, location.ref, location.offset, location.typ, location.layout, f.module.vm.valueLayouts, f.module.vm))
 		} else {
@@ -283,6 +286,26 @@ func (f *frame) executePlace(inst *preparedInstruction) error {
 			f.push(readInlineAggregateOwned(f.module, location.typ, location.layout, raw, f.allocationBatch))
 		}
 	} else {
+		layout, source, ready := f.operandStorage(inst.operands.Inputs[1])
+		var scalar [8]byte
+		if location.layout.Stride <= 8 && (location.layout.NumericKind != types.NumericInvalid || location.layout.Primitive == types.PrimitiveBool) {
+			if bits, ok := f.scalarOperand(inst.operands.Inputs[1], location.layout.Primitive); ok {
+				layout, source, ready = location.layout, scalar[:location.layout.Stride], true
+				writeRegisterBytes(source, layout.Primitive, bits)
+			}
+		}
+		if ready && layout.Fingerprint == location.layout.Fingerprint && layout.Stride == location.layout.Stride {
+			if location.ref.valid() {
+				if err := f.module.vm.heap.write(location.ref, location.offset, source); err != nil {
+					return err
+				}
+			} else {
+				copy(f.payloadStorage[location.offset:location.offset+layout.Stride], source)
+				f.markInlineLocalWritten(place.root)
+			}
+			f.slotInput = 0
+			return nil
+		}
 		value, err := f.readOperand(inst.operands.Inputs[1])
 		if err != nil {
 			return err

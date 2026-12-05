@@ -16,6 +16,7 @@ import (
 )
 
 type LaunchConfig struct {
+	CodeMode  string                      `json:"codeMode,omitempty"`
 	Module    string                      `json:"module,omitempty"`
 	Sources   []workspace.DirectorySource `json:"sources,omitempty"`
 	Directory string                      `json:"cwd"`

@@ -15,7 +15,7 @@ import (
 // The Hash field itself is excluded from the identity.
 func HashExecutionImage(image ExecutionImage) (string, error) {
 	hasher := sha256.New()
-	_, _ = hasher.Write([]byte("minigo.image.manifest.v1\x00"))
+	_, _ = hasher.Write([]byte("minigo.image.manifest.v2\x00"))
 	var word [8]byte
 	writeCount := func(count uint64) {
 		binary.LittleEndian.PutUint64(word[:], count)
@@ -29,6 +29,7 @@ func HashExecutionImage(image ExecutionImage) (string, error) {
 	writeCount(uint64(image.Version))
 	writeText(image.CompilerID)
 	writeText(image.ContractID)
+	writeCount(uint64(image.CodeMode))
 	writeCount(uint64(len(image.Target.Tags)))
 	for _, tag := range image.Target.Tags {
 		writeText(tag)
@@ -59,9 +60,17 @@ func HashExecutionImage(image ExecutionImage) (string, error) {
 
 const (
 	ExecutionFormat   = "mini-go-execution-image"
-	ExecutionVersion  = 28
-	ExecutionContract = "minigo.execution.v32"
+	ExecutionVersion  = 29
+	ExecutionContract = "minigo.execution.v33"
 	DefaultEntryName  = "default"
+)
+
+// CodeMode fixes the lifetime of the guest code graph independently of data.
+type CodeMode uint8
+
+const (
+	CodeFixed CodeMode = iota
+	CodeReloadable
 )
 
 // PackageArchive carries a binary package as a canonical base64 JSON string.
@@ -83,6 +92,7 @@ type ExecutionImage struct {
 	Version      int                       `json:"version"`
 	CompilerID   string                    `json:"compiler_id"`
 	ContractID   string                    `json:"contract_id"`
+	CodeMode     CodeMode                  `json:"code_mode"`
 	Target       target.Target             `json:"target"`
 	Root         string                    `json:"root"`
 	Entries      []Entry                   `json:"entries"`

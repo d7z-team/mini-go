@@ -24,6 +24,8 @@ func EncodeIdentityAction(w *identity.Writer, value Action) {
 	w.String(string(value.OpcodeSet))
 	w.String(string(value.IntrinsicSchema))
 	w.Uint(uint64(value.Optimization))
+	w.Uint(uint64(value.CodeMode))
+	w.String(string(value.ProfileHash))
 	compiler_target.EncodeIdentityTarget(w, value.Target)
 	w.String(string(value.PackageID))
 	w.String(string(value.ModulePath))
@@ -74,6 +76,16 @@ func EncodeIdentityEntryPoint(w *identity.Writer, value EntryPoint) {
 	w.String(string(value.Name))
 	w.String(string(value.ModulePath))
 	w.String(string(value.Function))
+	w.LeaveStructure()
+}
+
+// EncodeIdentityFunctionEffect writes the compiler identity schema fields.
+func EncodeIdentityFunctionEffect(w *identity.Writer, value FunctionEffect) {
+	if !w.EnterStructure() {
+		return
+	}
+	w.String(string(value.Function))
+	w.Uint(uint64(value.Effects))
 	w.LeaveStructure()
 }
 
@@ -173,6 +185,10 @@ func EncodeIdentityPackageData(w *identity.Writer, value PackageData) {
 	if !w.EnterStructure() {
 		return
 	}
+	w.Uint(uint64(len(value.FunctionEffects)))
+	for i0 := range value.FunctionEffects {
+		EncodeIdentityFunctionEffect(w, value.FunctionEffects[i0])
+	}
 	w.Uint(uint64(len(value.InlineHashes)))
 	for i0 := range value.InlineHashes {
 		EncodeIdentityInlineFingerprint(w, value.InlineHashes[i0])
@@ -221,6 +237,7 @@ func EncodeIdentityPrepareAction(w *identity.Writer, value PrepareAction) {
 	if !w.EnterStructure() {
 		return
 	}
+	w.Uint(uint64(value.CodeMode))
 	w.String(string(value.LimitsHash))
 	w.String(string(value.Format))
 	w.Uint(uint64(value.Version))

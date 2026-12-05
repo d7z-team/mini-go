@@ -246,6 +246,7 @@ func Value() int {
 	compile := func(level compiler.OptimizationLevel, symbols bool) *minigoruntime.Program {
 		engine, newErr := minigo.New(minigo.Config{
 			Sources: sources, Cache: cache.NewMemoryBackend(), Optimization: level, Symbols: symbols,
+			CodeMode: compiler.CodeReloadable,
 		})
 		if newErr != nil {
 			t.Fatal(newErr)

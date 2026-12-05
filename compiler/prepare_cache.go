@@ -207,6 +207,7 @@ func prepareBuiltResult(request Request, built Result, mode string, manifest []c
 		Packages: built.Packages, Order: built.Order,
 		HostCapabilities: request.HostCapabilities,
 		Optimization:     request.Optimization, IncludeSymbols: request.Symbols,
+		CodeMode: request.CodeMode,
 	})
 	if err != nil {
 		return PrepareResult{}, err
@@ -306,6 +307,7 @@ func newPrepareCacheAction(request Request, selectedTarget target.Target, mode s
 	}
 	capabilities := capabilitiesForModules(request.HostCapabilities, modulePaths)
 	action := cache.NewPrepareAction(Identity(), ir.ExecutionContract, selectedTarget, mode, request.Root, cacheEntryPoints(entries), artifacts, capabilities)
+	action.CodeMode = uint8(request.CodeMode)
 	action.LimitsHash = request.Limits.cacheHash()
 	key, err := action.Key()
 	return action, key, err

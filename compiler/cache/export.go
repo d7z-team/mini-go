@@ -22,10 +22,11 @@ import (
 
 const (
 	ExportFormat  = "mini-go-package-export"
-	ExportVersion = 20
+	ExportVersion = 22
 )
 
 type PackageData struct {
+	FunctionEffects    []FunctionEffect    `json:"function_effects,omitempty"`
 	InlineHashes       []InlineFingerprint `json:"inline_hashes,omitempty"`
 	InlineDependencies []InlineDependency  `json:"inline_dependencies,omitempty"`
 	AssemblyExports    []AssemblyExport    `json:"assembly_exports,omitempty"`
@@ -45,6 +46,10 @@ type PackageData struct {
 }
 
 type (
+	FunctionEffect struct {
+		Function string `json:"function"`
+		Effects  uint32 `json:"effects"`
+	}
 	InlineReference   struct{ ModulePath, Function string }
 	InlineFingerprint struct {
 		End      int    `json:"end"`
@@ -52,6 +57,21 @@ type (
 		Hash     string `json:"hash"`
 	}
 )
+
+func (effect FunctionEffect) Fingerprint() InlineFingerprint {
+	key := "@effects/" + effect.Function
+	var raw [4]byte
+	binary.LittleEndian.PutUint32(raw[:], effect.Effects)
+	return InlineFingerprint{Function: key, Hash: inlineRecordHash(key, raw[:])}
+}
+
+func (p PackageData) EffectSummaries() map[string]uint32 {
+	out := make(map[string]uint32, len(p.FunctionEffects))
+	for _, effect := range p.FunctionEffects {
+		out[effect.Function] = effect.Effects
+	}
+	return out
+}
 
 type InlineDependency struct {
 	ModulePath string `json:"module_path"`
@@ -272,6 +292,33 @@ func (p PackageData) InlineFunctions() ([]hir.Function, error) {
 	return functions, nil
 }
 
+// InlineFunction decodes only the requested body. Structured package admission
+// validates the inventory once; the selected record keeps its own identity.
+func (p PackageData) InlineFunction(id string) (hir.Function, bool, error) {
+	start := 0
+	for _, fingerprint := range p.InlineHashes {
+		if fingerprint.End <= start || fingerprint.End > len(p.InlineBodies) {
+			return hir.Function{}, false, errors.New("invalid inline body index")
+		}
+		if fingerprint.Function == id {
+			data := p.InlineBodies[start:fingerprint.End]
+			if inlineRecordHash(id, data) != fingerprint.Hash {
+				return hir.Function{}, false, errors.New("inline body fingerprint mismatch")
+			}
+			fn, err := decodeInlineFunction(data)
+			if err != nil {
+				return hir.Function{}, false, err
+			}
+			if fn.ID != id {
+				return hir.Function{}, false, errors.New("inline body fingerprint mismatch")
+			}
+			return fn, true, nil
+		}
+		start = fingerprint.End
+	}
+	return hir.Function{}, false, nil
+}
+
 func (p PackageData) validateInlineRecords() error {
 	start := 0
 	seen := make(map[string]bool, len(p.InlineHashes))
@@ -310,6 +357,7 @@ func (p PackageData) Hash() (string, error) {
 	data.InlineBodies = nil
 	data.InlineHashes = nil
 	data.InlineDependencies = nil
+	data.FunctionEffects = nil
 	exportedConstants := map[string]struct{}{}
 	for _, exported := range data.Exports {
 		if exported.Kind == "const" {

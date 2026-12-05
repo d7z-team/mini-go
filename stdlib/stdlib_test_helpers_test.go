@@ -95,7 +95,7 @@ func callEntryWithClock(ctx context.Context, instance *minigoruntime.Instance, c
 	}
 }
 
-func prepareStdlibProgram(t testing.TB, root, sourceText string, entries []compiler.EntryPoint) *minigoruntime.Program {
+func prepareStdlibProgram(t testing.TB, mode compiler.CodeMode, root, sourceText string, entries []compiler.EntryPoint) *minigoruntime.Program {
 	t.Helper()
 	script, err := workspace.NewMemorySourceSet([]workspace.SourcePackage{{
 		ModulePath: root,
@@ -114,6 +114,7 @@ func prepareStdlibProgram(t testing.TB, root, sourceText string, entries []compi
 	}
 	prepared, err := compiler.Prepare(compiler.Request{
 		Root: root, Sources: sources, Cache: cache.New(cache.NewDiskBackend(cacheRoot)), EntryPoints: entries,
+		CodeMode: mode,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -130,7 +131,7 @@ func prepareStdlibProgram(t testing.TB, root, sourceText string, entries []compi
 
 func prepareStdlibRunProgram(t testing.TB, root, sourceText string) *minigoruntime.Program {
 	t.Helper()
-	return prepareStdlibProgram(t, root, sourceText, []compiler.EntryPoint{{Name: "run", ModulePath: root, Function: "Run"}})
+	return prepareStdlibProgram(t, compiler.CodeFixed, root, sourceText, []compiler.EntryPoint{{Name: "run", ModulePath: root, Function: "Run"}})
 }
 
 func runFuzzString(program *minigoruntime.Program, arguments ...minigoruntime.HostValue) (string, string) {

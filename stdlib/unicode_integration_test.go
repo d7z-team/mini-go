@@ -23,8 +23,8 @@ func Write() {
 		{Name: "read", ModulePath: root, Function: "Read"},
 		{Name: "write", ModulePath: root, Function: "Write"},
 	}
-	before := prepareStdlibProgram(t, root, strings.ReplaceAll(source, "VERSION", "0"), entries)
-	after := prepareStdlibProgram(t, root, strings.ReplaceAll(source, "VERSION", "1"), entries)
+	before := prepareStdlibProgram(t, compiler.CodeReloadable, root, strings.ReplaceAll(source, "VERSION", "0"), entries)
+	after := prepareStdlibProgram(t, compiler.CodeReloadable, root, strings.ReplaceAll(source, "VERSION", "1"), entries)
 	ctx := context.Background()
 	first, err := before.Instantiate(ctx, minigoruntime.InstanceOptions{})
 	if err != nil {

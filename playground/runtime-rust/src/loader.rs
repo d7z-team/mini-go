@@ -94,6 +94,13 @@ impl DecodedImage {
                 "execution image identity mismatch",
             ));
         }
+        if image.code_mode > 1 {
+            return Err(RuntimeError::new(
+                "invalid_image",
+                "code_mode",
+                "unsupported code mode",
+            ));
+        }
         let packages = image.packages.as_ref().ok_or_else(|| {
             RuntimeError::new("invalid_image", "packages", "missing package graph")
         })?;

@@ -36,6 +36,9 @@ import {
   Program,
   byteKey,
   isNilAssignable,
+  prepareScalarOperations,
+  ScalarField,
+  ScalarKernel,
   type LoadOptions,
   type PreparedAddressPlan,
   type PreparedExport,
@@ -73,6 +76,7 @@ import {
   zero,
   detachTypeClosure,
   type Address,
+  type AddressLocation,
   type Cell,
   type Channel,
   type DynamicType,
@@ -85,7 +89,7 @@ import {
 } from "./value";
 import { GuestMemory, type GuestControlLease, type GuestControlReservation } from "./guest-memory";
 import type { GuestHandle, ManagedLayout } from "./managed-heap";
-import { FrameStorage } from "./frame-storage";
+import { FrameStorage, prepareScalarStorage } from "./frame-storage";
 import { TypedMap } from "./typed-map";
 import { TypedChannel } from "./typed-channel";
 import {
@@ -207,6 +211,7 @@ export interface VMPumpState {
 
 interface Frame {
   readonly fn: PreparedFunction;
+  readonly scalarOperations: Int32Array;
   readonly revision: Revision;
   readonly profileKey: string;
   readonly locals: (Cell | undefined)[];
@@ -268,9 +273,11 @@ interface FrameArguments {
   readonly operands: readonly (readonly [number, number])[];
   readonly start?: number;
   readonly receiver?: Value;
+  readonly copies?: readonly boolean[];
 }
 
 interface PreparedFrameLayout {
+  readonly scalarOperations: Int32Array;
   readonly locals: readonly StorageLayout[];
   readonly slots: readonly StorageLayout[];
   readonly results: readonly StorageLayout[];
@@ -421,6 +428,7 @@ interface DebugEvent {
 }
 
 export class VirtualMachine {
+  private stableGlobalHeaders = new WeakMap<Cell, Uint8Array>();
   private revision: Revision;
   private readonly revisions = new Map<number, Revision>();
   private generation = 1;
@@ -1701,6 +1709,7 @@ export class VirtualMachine {
     const types = [...fn.localTypes, ...fn.slotTypes, ...resultTypes];
     const layouts = [...locals, ...slots, ...results];
     const prepared = {
+      scalarOperations: prepareScalarOperations(fn, prepareScalarStorage(types).offsets),
       locals,
       slots,
       results,
@@ -1857,12 +1866,13 @@ export class VirtualMachine {
         const receiver = index === 0 ? source?.receiver : undefined;
         const sourceBank =
           source && operand && !receiver ? this.operandBank(source.frame, operand) : undefined;
-        if (
-          !fn.cellLocals.has(index) &&
-          sourceBank &&
-          localBank.copyFrom(index, sourceBank, operand![1])
-        )
-          continue;
+        if (!fn.cellLocals.has(index) && sourceBank) {
+          if (source?.copies?.[index]) {
+            localBank.copyPreparedFrom(index, sourceBank, operand![1]);
+            continue;
+          }
+          if (localBank.copyFrom(index, sourceBank, operand![1])) continue;
+        }
         const argument =
           receiver ??
           (source && operand
@@ -1876,6 +1886,7 @@ export class VirtualMachine {
       const memory = reservation.commit();
       const frame: Frame = {
         fn,
+        scalarOperations: prepared.scalarOperations,
         revision,
         profileKey,
         locals,
@@ -1948,7 +1959,9 @@ export class VirtualMachine {
         !this.paused
       ) {
         const fastFrame = task.frames[task.frames.length - 1];
-        const fastCost = fastFrame?.fn.privateCosts[fastFrame.pc] ?? 0;
+        const fastCost =
+          (fastFrame?.scalarOperations[fastFrame.pc * ScalarField.Width + ScalarField.Cost] ??
+            0) >>> 0;
         if (
           fastFrame &&
           !fastFrame.returning &&
@@ -1965,37 +1978,7 @@ export class VirtualMachine {
             TASK_INSTRUCTION_QUANTUM - executed,
             (this.maxStepsNumber ?? Number.MAX_SAFE_INTEGER) - this.steps,
           );
-          let fastSteps = 0;
-          let operations = 0;
-          while (
-            operations < 64 &&
-            (fastFrame.fn.privateCosts[fastFrame.pc] ?? 0) > 0 &&
-            task.state === "runnable"
-          ) {
-            const pc = fastFrame.pc;
-            const instruction = fastFrame.fn.instructions[pc]!;
-            const cost = fastFrame.fn.privateCosts[pc]!;
-            const available = grant - fastSteps;
-            if (cost > available) break;
-            const candidate = instruction.compareBranch;
-            const branch =
-              candidate && operations < 63 && cost + candidate.logicalCost <= available
-                ? candidate
-                : undefined;
-            const charged = cost + (branch?.logicalCost ?? 0);
-            fastFrame.pc = pc + (branch ? 2 : 1);
-            if (!instruction.scalarReleases)
-              for (const slot of instruction.operands.releaseBefore)
-                this.clearFrameSlot(fastFrame, slot);
-            this.executeScalar(fastFrame, instruction, branch);
-            if (!instruction.scalarReleases)
-              for (const slot of instruction.operands.release) this.clearFrameSlot(fastFrame, slot);
-            if (branch && !branch.scalarReleases)
-              for (const slot of branch.operands.release) this.clearFrameSlot(fastFrame, slot);
-            fastSteps += charged;
-            operations += branch ? 2 : 1;
-            if (task.frames[task.frames.length - 1] !== fastFrame) break;
-          }
+          const fastSteps = this.executeScalarRegion(fastFrame, grant);
           if (fastSteps) {
             this.steps += fastSteps;
             remaining -= fastSteps;
@@ -2189,11 +2172,152 @@ export class VirtualMachine {
     return true;
   }
 
-  private executeScalar(
-    frame: Frame,
-    instruction: PreparedInstruction,
-    branch?: PreparedInstruction,
-  ): void {
+  private executeScalarRegion(frame: Frame, allowance: number): number {
+    const operations = frame.scalarOperations;
+    const bank = frame.localBank.root;
+    const { integerLow: low, integerHigh: high, numbers, bools, initialized } = bank;
+    const constants = frame.fn.module.constants;
+    const bits = frame.fn.module.constantIntegerBits;
+    const scratch = frame.integerScratch;
+    let pc = frame.pc;
+    let steps = 0;
+    for (let count = 0; count < 64; count++) {
+      const at = pc * ScalarField.Width;
+      const kernel = operations[at + ScalarField.Kernel] ?? ScalarKernel.Boundary;
+      if (kernel === ScalarKernel.Boundary) break;
+      const cost = operations[at + ScalarField.Cost]! >>> 0;
+      if (cost > allowance - steps) break;
+      const primitive = operations[at + ScalarField.Primitive]!;
+      const operator = operations[at + ScalarField.Operator]!;
+      const left = operations[at + ScalarField.Left]!;
+      const right = operations[at + ScalarField.Right]!;
+      const output = operations[at + ScalarField.Output]!;
+      let next = pc + 1;
+      switch (kernel) {
+        case ScalarKernel.Query: {
+          const condition = frame.revision.queries[left]!;
+          bools[output] = Number(condition);
+          const branchCost = operations[at + ScalarField.BranchCost]! >>> 0;
+          if (branchCost > 0 && count < 63 && cost + branchCost <= allowance - steps) {
+            next =
+              condition !== Boolean(operations[at + ScalarField.Negate])
+                ? operations[at + ScalarField.Target]!
+                : pc + 2;
+            steps += branchCost;
+            count++;
+          }
+          break;
+        }
+        case ScalarKernel.Instruction: {
+          const instruction = frame.fn.instructions[pc]!;
+          for (const slot of instruction.operands.releaseBefore) this.clearFrameSlot(frame, slot);
+          frame.pc = next;
+          this.executeScalar(frame, instruction);
+          for (const slot of instruction.operands.release) this.clearFrameSlot(frame, slot);
+          next = frame.pc;
+          break;
+        }
+        case ScalarKernel.Zero:
+          if (isIntegerPrimitive(primitive)) low[output] = high[output] = 0;
+          else if (primitive === PrimitiveKind.PrimitiveBool) bools[output] = 0;
+          else numbers[output] = 0;
+          break;
+        case ScalarKernel.CopyInteger:
+        case ScalarKernel.UnaryInteger:
+        case ScalarKernel.BinaryInteger:
+        case ScalarKernel.CompareInteger: {
+          const a = left < 0 ? bits[~left * 2]! : low[left]!;
+          const ah = left < 0 ? bits[~left * 2 + 1]! : high[left]!;
+          if (kernel === ScalarKernel.CopyInteger) {
+            scratch[4] = a;
+            scratch[5] = ah;
+            normalizeIntegerBits(primitive, scratch, 4);
+          } else if (kernel === ScalarKernel.UnaryInteger)
+            unaryIntegerBits(operator, primitive, a, ah, scratch, 4);
+          else {
+            const b = right < 0 ? bits[~right * 2]! : low[right]!;
+            const bh = right < 0 ? bits[~right * 2 + 1]! : high[right]!;
+            if (kernel === ScalarKernel.CompareInteger) {
+              const condition = compareIntegerBits(operator, primitive, a, ah, b, bh);
+              bools[output] = Number(condition);
+              const branchCost = operations[at + ScalarField.BranchCost]! >>> 0;
+              if (branchCost > 0 && count < 63 && cost + branchCost <= allowance - steps) {
+                next =
+                  condition !== Boolean(operations[at + ScalarField.Negate])
+                    ? operations[at + ScalarField.Target]!
+                    : pc + 2;
+                steps += branchCost;
+                count++;
+              }
+              break;
+            }
+            binaryIntegerBits(operator, primitive, a, ah, b, bh, scratch, 4);
+          }
+          low[output] = scratch[4]!;
+          high[output] = scratch[5]!;
+          break;
+        }
+        case ScalarKernel.CopyFloat:
+        case ScalarKernel.UnaryFloat:
+        case ScalarKernel.BinaryFloat:
+        case ScalarKernel.CompareFloat: {
+          const a = left < 0 ? (constants[~left]!.value as number) : numbers[left]!;
+          let result: ScalarValue = a;
+          if (kernel === ScalarKernel.UnaryFloat) result = unaryScalar(operator, primitive, a);
+          else if (kernel !== ScalarKernel.CopyFloat) {
+            const b = right < 0 ? (constants[~right]!.value as number) : numbers[right]!;
+            result = binaryScalar(operator, primitive, a, b);
+          }
+          if (kernel === ScalarKernel.CompareFloat) bools[output] = Number(result);
+          else
+            numbers[output] =
+              primitive === PrimitiveKind.PrimitiveFloat32
+                ? Math.fround(result as number)
+                : (result as number);
+          break;
+        }
+        case ScalarKernel.CopyBool:
+        case ScalarKernel.UnaryBool:
+        case ScalarKernel.BinaryBool: {
+          const a = left < 0 ? (constants[~left]!.value as boolean) : bools[left] !== 0;
+          const result =
+            kernel === ScalarKernel.CopyBool
+              ? a
+              : kernel === ScalarKernel.UnaryBool
+                ? unaryScalar(operator, primitive, a)
+                : binaryScalar(
+                    operator,
+                    primitive,
+                    a,
+                    right < 0 ? (constants[~right]!.value as boolean) : bools[right] !== 0,
+                  );
+          bools[output] = Number(result);
+          break;
+        }
+        case ScalarKernel.Branch: {
+          const condition = left < 0 ? (constants[~left]!.value as boolean) : bools[left] !== 0;
+          if (condition !== Boolean(operations[at + ScalarField.Negate]))
+            next = operations[at + ScalarField.Target]!;
+          break;
+        }
+        case ScalarKernel.Jump:
+          next = operations[at + ScalarField.Target]!;
+          break;
+      }
+      if (
+        kernel !== ScalarKernel.Instruction &&
+        kernel !== ScalarKernel.Branch &&
+        kernel !== ScalarKernel.Jump
+      )
+        initialized[operations[at + ScalarField.OutputSlot]!] = 1;
+      pc = next;
+      steps += cost;
+    }
+    frame.pc = pc;
+    return steps;
+  }
+
+  private executeScalar(frame: Frame, instruction: PreparedInstruction): void {
     const primitive = instruction.scalarPrimitive;
     const operator = instruction.operatorCode!;
     const output = instruction.scalarOutput ?? instruction.output0!;
@@ -2271,9 +2395,7 @@ export class VirtualMachine {
               frame.integerScratch[2]!,
               frame.integerScratch[3]!,
             );
-            if (branch) {
-              if (condition !== Boolean(branch.negate)) frame.pc = branch.target!;
-            } else this.writeScalarOutput(frame, output, condition);
+            this.writeScalarOutput(frame, output, condition);
           } else {
             binaryIntegerBits(
               operator,
@@ -2441,6 +2563,161 @@ export class VirtualMachine {
     )
       fail("VM operation is unavailable", instruction.name, "unavailable_operation");
     if (instruction.complexAccess && this.executeComplex(frame, instruction)) return;
+    const address = instruction.sliceAddress;
+    if (address && !frame.locals[address.local] && !frame.locals[address.index]) {
+      const target = instruction.output0!;
+      const destination = this.outputBank(frame, target);
+      if (destination && frame.localBank.readIntegerBits(address.index, frame.integerScratch, 0)) {
+        const low = frame.integerScratch[0]!,
+          high = frame.integerScratch[1]!;
+        if (high > 0x1fffff) fail("slice index out of range", "address", "panic");
+        if (
+          frame.localBank.writeSliceAddress(
+            address.local,
+            high * 0x100000000 + low,
+            address.stride,
+            destination,
+            target & ~LOCAL_OUTPUT,
+          )
+        )
+          return;
+      }
+    }
+    if (instruction.elementAccess || instruction.indirectAccess) {
+      const source = this.operandBank(frame, instruction.input0!);
+      if (source) {
+        const access = instruction.elementAccess ?? instruction.indirectAccess!;
+        if (instruction.opcode === Opcode.store_indirect) {
+          let scalar = 0;
+          if (isIntegerPrimitive(access.primitive))
+            this.integerOperandBits(frame, instruction.input1!, 0);
+          else scalar = Number(this.scalarOperand(frame, instruction.input1!));
+          if (
+            source.writePointer(
+              instruction.input0![1],
+              access.primitive,
+              access.width,
+              frame.integerScratch[0]!,
+              frame.integerScratch[1]!,
+              scalar,
+            )
+          )
+            return;
+        } else {
+          const target = instruction.output0!;
+          const destination = this.outputBank(frame, target);
+          if (destination) {
+            if (instruction.elementAccess) {
+              this.integerOperandBits(frame, instruction.input1!, 0);
+              const low = frame.integerScratch[0]!,
+                high = frame.integerScratch[1]!;
+              if (high > 0x1fffff) fail("index out of range", "index", "panic");
+              if (
+                source.readElement(
+                  instruction.input0![1],
+                  high * 0x100000000 + low,
+                  access.primitive,
+                  access.width,
+                  destination,
+                  target & ~LOCAL_OUTPUT,
+                )
+              )
+                return;
+            } else if (
+              source.readPointer(
+                instruction.input0![1],
+                access.primitive,
+                access.width,
+                destination,
+                target & ~LOCAL_OUTPUT,
+              )
+            )
+              return;
+          }
+        }
+      }
+    }
+    if (
+      instruction.opcode === Opcode.store_local &&
+      (!instruction.rebind || !frame.fn.cellLocals.has(instruction.local!))
+    ) {
+      const source = this.operandBank(frame, instruction.input0!);
+      const cell = frame.locals[instruction.local!];
+      if (
+        source &&
+        (cell?.managedLocation
+          ? source.storeManaged(instruction.input0![1], cell.managedLocation)
+          : !frame.fn.cellLocals.has(instruction.local!) &&
+            frame.localBank.copyFrom(instruction.local!, source, instruction.input0![1]))
+      )
+        return;
+    }
+    if (
+      instruction.opcode === Opcode.load_local ||
+      instruction.opcode === Opcode.load_global ||
+      instruction.opcode === Opcode.load_upvalue
+    ) {
+      const target = instruction.output0!;
+      const local = target & ~LOCAL_OUTPUT;
+      const destination = this.outputBank(frame, target);
+      if (destination) {
+        let location: AddressLocation | undefined;
+        if (instruction.opcode === Opcode.load_local) {
+          const source = instruction.local!;
+          const kind = frame.fn.localTypes[source]!.registry.underlying(
+            frame.fn.localTypes[source]!,
+          ).ref.kind;
+          const copyValue =
+            (target & LOCAL_OUTPUT) !== 0 || (kind !== Kind.Array && kind !== Kind.Struct);
+          if (copyValue) location = frame.locals[source]?.managedLocation;
+          if (
+            !frame.locals[source] &&
+            !frame.fn.cellLocals.has(source) &&
+            copyValue &&
+            destination.copyFrom(local, frame.localBank, source)
+          )
+            return;
+        } else if (instruction.opcode === Opcode.load_global) {
+          const global = frame.fn.module.globals[instruction.global!]!;
+          location = global.managedLocation;
+          if (instruction.stableGlobal && frame.revision.initialized.has(frame.fn.module.path)) {
+            if (
+              location &&
+              location.layout.size <= 48 &&
+              location.layout.kind !== Kind.Array &&
+              location.layout.kind !== Kind.Struct &&
+              !location.layout.dynamics.length
+            ) {
+              let bytes = this.stableGlobalHeaders.get(global);
+              if (!bytes) {
+                bytes = new Uint8Array(location.layout.size);
+                this.guestMemory.managedHeap.readInto(location.handle, location.offset, bytes);
+                this.stableGlobalHeaders.set(global, bytes);
+              }
+              if (destination.loadSnapshot(local, bytes)) return;
+            }
+          }
+        } else {
+          const address = frame.upvalues[instruction.upvalue!]!;
+          location =
+            address.location ??
+            (address.path.length === 0 ? address.root.managedLocation : undefined);
+        }
+        if (location && destination.loadManaged(local, location)) return;
+      }
+    }
+    if (instruction.opcode === Opcode.store_global || instruction.opcode === Opcode.store_upvalue) {
+      const source = this.operandBank(frame, instruction.input0!);
+      const address =
+        instruction.opcode === Opcode.store_upvalue
+          ? frame.upvalues[instruction.upvalue!]
+          : undefined;
+      const location = address
+        ? (address.location ??
+          (address.path.length === 0 ? address.root.managedLocation : undefined))
+        : frame.fn.module.globals[instruction.global!]!.managedLocation;
+      if (source && location && source.storeManaged(instruction.input0![1], location)) return;
+    }
     if (instruction.stringAccess !== undefined) {
       const [kind, slot] = instruction.input0!;
       const bank =
@@ -2962,6 +3239,12 @@ export class VirtualMachine {
     return undefined;
   }
 
+  private outputBank(frame: Frame, target: number): FrameStorage | undefined {
+    if ((target & LOCAL_OUTPUT) === 0) return frame.slotBank;
+    const local = target & ~LOCAL_OUTPUT;
+    return !frame.locals[local] && !frame.fn.cellLocals.has(local) ? frame.localBank : undefined;
+  }
+
   private outputs(frame: Frame, targets: readonly number[], values: Value[]): void {
     if (targets.length !== values.length)
       invalid(
@@ -3076,8 +3359,8 @@ export class VirtualMachine {
       for (let index = 0; index < frame.returnOutputs.length; index++) {
         const target = frame.returnOutputs[index]!;
         if ((target & LOCAL_OUTPUT) !== 0)
-          directCaller.localBank.copyFrom(target & ~LOCAL_OUTPUT, returning, index);
-        else directCaller.slotBank.copyFrom(target, returning, index);
+          directCaller.localBank.copyPreparedFrom(target & ~LOCAL_OUTPUT, returning, index);
+        else directCaller.slotBank.copyPreparedFrom(target, returning, index);
       }
       task.frames.pop();
       if (frame.initializing) {
@@ -3208,6 +3491,7 @@ export class VirtualMachine {
     let arguments_: Value[] | FrameArguments = {
       frame,
       operands: instruction.operands.inputs,
+      ...(instruction.argumentCopies ? { copies: instruction.argumentCopies } : {}),
     };
     let revision: Revision;
     let fn: PreparedFunction;
@@ -3645,9 +3929,8 @@ export class VirtualMachine {
 
   private loadIndex(object: Value, key: Value): [Value, boolean] {
     if (object.kind === "map") {
-      assertComparable(key);
-      const entry = (object.value as TypedMap).get(key);
-      return [entry ? entry.value : zero(this.elementType(object.type)), Boolean(entry)];
+      const value = (object.value as TypedMap).getValue(key);
+      return [value ?? zero(this.elementType(object.type)), value !== undefined];
     }
     if (
       object.kind === "nil" &&
@@ -6675,6 +6958,8 @@ export class VirtualMachine {
   }
 
   async patch(image: Uint8Array): Promise<void> {
+    if (this.revision.program.codeMode !== 1)
+      throw new VMError("patch requires reloadable code", "code_mode", "patch");
     if ([...this.revisions.values()].some((revision) => revision.initializing.size))
       throw new VMError("module initialization is active", "initialization_active", "patch");
     this.collectHeap(true);
@@ -6686,6 +6971,8 @@ export class VirtualMachine {
       throw new VMError("retained revision limit exceeded", "resource_limit", "patch");
     const program = await Program.load(image, loadOptions(this.options));
     const current = this.revision.program;
+    if (program.codeMode !== 1)
+      throw new VMError("patch requires reloadable code for both revisions", "code_mode", "patch");
     if (program.hash === current.hash)
       throw new VMError("target is already current", "unchanged", "patch");
     if (program.root !== current.root)
@@ -7066,6 +7353,7 @@ export class VirtualMachine {
     // close through a PreparedFunction key held by the caller.
     this.frameCacheByFunction = new WeakMap();
     this.interfaceCalls = new WeakMap();
+    this.stableGlobalHeaders = new WeakMap();
     for (const execution of this.executions.values()) this.cancel(execution.id);
     for (const taskID of [...(this.scopes.get(0)?.tasks ?? [])]) {
       const task = this.tasks.get(taskID);

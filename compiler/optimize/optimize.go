@@ -25,6 +25,17 @@ func Apply(program hir.Program, level Level) (hir.Program, error) {
 }
 
 func ApplyWithImports(program hir.Program, level Level, imports map[string]InlineModule, report func(InlineDecision)) (hir.Program, error) {
+	return ApplyWithProfile(program, level, imports, report, nil)
+}
+
+func ApplyWithProfile(program hir.Program, level Level, imports map[string]InlineModule, report func(InlineDecision), profile *Profile) (hir.Program, error) {
+	if profile != nil && profile.hotSites == nil {
+		var err error
+		profile, _, err = profile.Normalize()
+		if err != nil {
+			return hir.Program{}, err
+		}
+	}
 	if level > LevelFull {
 		return hir.Program{}, fmt.Errorf("unsupported HIR optimization level %d", level)
 	}
@@ -69,7 +80,7 @@ func ApplyWithImports(program hir.Program, level Level, imports map[string]Inlin
 	if level >= LevelFull {
 		out.Functions, leaves = inlineSmallPureCalls(out.Functions)
 	}
-	inlined := inlineSourceCalls(&out, level, imports, report)
+	inlined := inlineSourceCalls(&out, level, imports, report, profile)
 	if level < LevelFull {
 		for i := range out.Functions {
 			markDirectTailCall(&out.Functions[i], logicalFunctions)
@@ -105,6 +116,10 @@ func ApplyWithImports(program hir.Program, level Level, imports map[string]Inlin
 			}
 			facts.eliminateDeadLocalStores()
 			markDirectTailCall(&out.Functions[index], logicalFunctions)
+			if facts.scheduleScalarStores(&out.TypeTable) {
+				facts.propagateLocalValues(&out.TypeTable)
+				facts.eliminateDeadLocalStores()
+			}
 		}
 	}
 	return out, nil

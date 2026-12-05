@@ -15,7 +15,7 @@ import (
 
 func TestReflectRecvNilChannelReportsBlocked(t *testing.T) {
 	const root = "minigo.test/reflect-recv"
-	program := prepareStdlibProgram(t, root, `package main
+	program := prepareStdlibProgram(t, compiler.CodeFixed, root, `package main
 
 import "reflect"
 
@@ -205,8 +205,8 @@ func TypeName() string {
 		{Name: "receive", ModulePath: root, Function: "Receive"},
 		{Name: "type", ModulePath: root, Function: "TypeName"},
 	}
-	oldProgram := prepareStdlibProgram(t, root, strings.ReplaceAll(sourceTemplate, "VERSION", "1"), entries)
-	newProgram := prepareStdlibProgram(t, root, strings.ReplaceAll(sourceTemplate, "VERSION", "2"), entries)
+	oldProgram := prepareStdlibProgram(t, compiler.CodeReloadable, root, strings.ReplaceAll(sourceTemplate, "VERSION", "1"), entries)
+	newProgram := prepareStdlibProgram(t, compiler.CodeReloadable, root, strings.ReplaceAll(sourceTemplate, "VERSION", "2"), entries)
 	instance, err := oldProgram.Instantiate(context.Background(), minigoruntime.InstanceOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -266,8 +266,8 @@ func Run() int {
  return VERSION
 }`
 	entries := []compiler.EntryPoint{{Name: "run", ModulePath: root, Function: "Run"}}
-	before := prepareStdlibProgram(t, root, strings.ReplaceAll(source, "VERSION", "1"), entries)
-	after := prepareStdlibProgram(t, root, strings.ReplaceAll(source, "VERSION", "2"), entries)
+	before := prepareStdlibProgram(t, compiler.CodeReloadable, root, strings.ReplaceAll(source, "VERSION", "1"), entries)
+	after := prepareStdlibProgram(t, compiler.CodeReloadable, root, strings.ReplaceAll(source, "VERSION", "2"), entries)
 	instance, err := before.Instantiate(context.Background(), minigoruntime.InstanceOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -313,8 +313,8 @@ func Run() int {
     return int(oldMethod.Func.Call(args)[0].Int())*10 + int(newMethod.Func.Call(args)[0].Int())
 }`
 	entries := []compiler.EntryPoint{{Name: "save", Function: "Save"}, {Name: "run", Function: "Run"}}
-	before := prepareStdlibProgram(t, root, strings.ReplaceAll(source, "VERSION", "1"), entries)
-	after := prepareStdlibProgram(t, root, strings.ReplaceAll(source, "VERSION", "2"), entries)
+	before := prepareStdlibProgram(t, compiler.CodeReloadable, root, strings.ReplaceAll(source, "VERSION", "1"), entries)
+	after := prepareStdlibProgram(t, compiler.CodeReloadable, root, strings.ReplaceAll(source, "VERSION", "2"), entries)
 	vm, err := before.Instantiate(t.Context(), minigoruntime.InstanceOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -335,7 +335,7 @@ func Run() int {
 	for _, field := range []string{"B int", "A string"} {
 		t.Run(field, func(t *testing.T) {
 			incompatible := strings.NewReplacer("VERSION", "3", "A int", field).Replace(source)
-			candidate := prepareStdlibProgram(t, root, incompatible, entries)
+			candidate := prepareStdlibProgram(t, compiler.CodeReloadable, root, incompatible, entries)
 			_, err := vm.PreparePatch(t.Context(), candidate)
 			var patchError minigoruntime.PatchError
 			if !errors.As(err, &patchError) || patchError.Code != "type_shape_changed" {

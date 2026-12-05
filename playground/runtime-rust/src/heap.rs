@@ -105,7 +105,7 @@ impl Drop for AllocationScope<'_> {
 // while the normal typed lane is eight-byte aligned. Numeric pointers into
 // this backing carry the flag so their view uses byte offsets and byte-width
 // aggregate decoding.
-const POINTER_COMPACT_BYTES: u32 = 1;
+pub(crate) const POINTER_COMPACT_BYTES: u32 = 1;
 
 #[cfg(test)]
 mod tests {

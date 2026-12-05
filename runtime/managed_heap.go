@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"math"
@@ -680,6 +681,21 @@ func (heap *managedHeap) readString(ref guestRef, offset, length uint64) (string
 	}
 	start := uint64(entry.offset) + offset
 	return string(heap.pageDirectory.Load().pages[entry.page].data[start : start+length]), nil
+}
+
+func (heap *managedHeap) equalBytes(ref guestRef, offset, length uint64, text []byte) (bool, error) {
+	stripe := &heap.stripes[ref.slot%managedStripeCount]
+	stripe.Lock()
+	defer stripe.Unlock()
+	entry, err := heap.resolveObject(ref)
+	if err != nil {
+		return false, err
+	}
+	if offset > uint64(entry.size) || length > uint64(entry.size)-offset {
+		return false, errors.New("managed string read outside payload")
+	}
+	start := uint64(entry.offset) + offset
+	return bytes.Equal(heap.pageDirectory.Load().pages[entry.page].data[start:start+length], text), nil
 }
 
 func (heap *managedHeap) write(ref guestRef, offset uint32, src []byte) error {

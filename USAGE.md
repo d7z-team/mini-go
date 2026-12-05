@@ -70,8 +70,17 @@ func main() {
 应用源码也可以通过 `workspace.DiscoverSourceTree` 加载。额外模块使用 `NewModuleLibrary` 注册
 导入前缀和 `fs.FS`。源码快照在编译期间应保持稳定，内容变化后创建新的 SourceSet。
 
-`Config.Optimization` 支持 O0、O1 和 O2；`Config.Symbols` 生成独立调试符号；`Config.Limits`
-限制源码、诊断和泛型实例化等资源。`workspace.SourcePackage.Resources` 可提供 embed 文件，
+`Config.Optimization` 支持以下等级，Go API 零值为 O0，CLI 默认 O1：
+
+| 等级 | 行为 |
+| --- | --- |
+| O0 | 保留 HIR 降低后的控制流 |
+| O1 | 常规表达式简化与短直线汇编内联 |
+| O2 | 增加 CFG 优化、跨包调用点内联与标量调度；可使用离线 PGO |
+
+`Config.CodeMode` 默认为 `compiler.CodeFixed`；接受代码补丁时使用 `compiler.CodeReloadable`，见[热更新](#热更新)。
+`Config.Symbols` 生成独立调试符号；`Config.Limits` 限制源码、诊断和泛型实例化等资源。
+`workspace.SourcePackage.Resources` 可提供 embed 文件，
 资源路径相对于 package，并参与缓存身份：
 
 ```go
@@ -143,7 +152,8 @@ Instance 只拥有自己打开的 FFI session，共享 Host 仍由创建者关�
 
 ## 热更新
 
-先编译完整的新 Program，再准备并提交补丁：
+初版与候选 Program 都使用 `Config.CodeMode: compiler.CodeReloadable`，或通过 CLI 的
+`-code-mode reloadable` 构建。先编译完整的新 Program，再准备并提交补丁：
 
 ```go
 plan, err := instance.PreparePatch(ctx, nextProgram)
@@ -236,6 +246,9 @@ mini-go -C testdata/debug/source build -module sample -entry default=Answer \
 `-sources-out` 可选，包含本次构建所选文件的源码全文，以 `mini-go://模块路径/文件路径` 为键。
 例如调试上述入口时可使用 `mini-go://sample/main.mgo`。路径相对 `-C` 解析。
 `build` 接受与 `run` 相同的模块、额外源码映射、tag 和优化级别。源码检查通过后才写入指定文件。
+`-code-mode fixed` 为默认值，代码与模块集合在实例生命周期内固定；`reloadable` 用于接受代码补丁的实例。
+代码模式与 `-O 0/1/2` 正交，Fixed 仍允许修改变量和集合。Go 的 `Config`、`compiler.Options` 和
+`compiler.Request` 共用 `CodeMode`；DAP launch 可用 `codeMode` 选择同样的模式。
 每个输出必须指向不同路径，现有输出须为普通文件。可通过符号链接目录指定输出，路径检查会解析该目录。
 部署时按版本成组切换镜像和符号。升级工具链时从源码重新构建，回滚时恢复原 SDK 与同批产物。
 
@@ -247,6 +260,21 @@ Go 嵌入方可直接调用 `(*compiler.Compiler).PrepareContext`，检查 `Chec
 
 Rust 的 `Program::load` 和 TypeScript 的 `createRuntime` 加载构建好的镜像。离线浏览器应用应随应用交付这些镜像。
 Rust stdio 调试器通过 `mini-go-tools dap` 加载镜像、可选符号与源码映射。
+
+### 离线 PGO
+
+`run -profile-out` 附加符号并采样 guest 源码位置，`build/run/test -pgo` 显式读取采样结果。
+O2 为热点调用点增加有界内联预算，profile 的规范化摘要参与编译缓存身份。
+`-pgo` 文件为单个 JSON 对象，CLI 文件上限为 16 MiB。
+
+```sh
+mini-go run -O 2 -profile-out /tmp/guest-profile.json main.mgo
+mini-go build -O 2 -pgo /tmp/guest-profile.json -o program.json main.mgo
+```
+
+Go 嵌入方可将 `Execution.GuestProfile()` 的 JSON 解码为 `compiler.Profile`，传入 `Config.Profile`、
+`compiler.Options.Profile` 或 `compiler.Request.Profile`。采样时为 Program 附加本次构建的符号。
+反馈按模块、函数与源码位置合并，跨 revision 的 PC 和采样顺序不参与身份。
 
 ## 编译缓存
 

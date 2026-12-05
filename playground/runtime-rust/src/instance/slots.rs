@@ -1,6 +1,302 @@
 use super::*;
 
 impl Frame {
+    pub(super) fn commit_storage_result(&mut self, pc: usize, bytes: &[u8]) -> bool {
+        if bytes.len() == 8
+            && self.commit_word_result(pc, u64::from_le_bytes(bytes.try_into().unwrap()))
+        {
+            return true;
+        }
+        let Some(&output) = self.prepared.operands.outputs_at(pc).first() else {
+            return false;
+        };
+        self.begin_slots(pc);
+        let copied = if output & crate::program::LOCAL_OUTPUT != 0 {
+            let index = (output & !crate::program::LOCAL_OUTPUT) as usize;
+            match self.locals.get(index) {
+                Some(frame::Local::Aggregate(slot)) => {
+                    self.aggregate_values.write_bytes(*slot, bytes)
+                }
+                _ => false,
+            }
+        } else {
+            self.slot_aggregate_values
+                .write_bytes(output as usize, bytes)
+        };
+        if copied {
+            self.pc = pc + 1;
+            self.slot_input = 0;
+            self.slot_output = 1;
+        }
+        copied
+    }
+    fn input_storage_bytes(
+        &self,
+        pc: usize,
+        position: usize,
+        offset: u32,
+        destination: &mut [u8],
+    ) -> bool {
+        let Some(input) = self.prepared.operands.inputs_at(pc).get(position) else {
+            return false;
+        };
+        let index = input.index as usize;
+        let handle = match input.kind {
+            0 => {
+                if self.slot_aggregate_values.has_plan(index) {
+                    return self.slot_aggregate_values.read_bytes(
+                        index,
+                        offset as usize,
+                        destination,
+                    );
+                }
+                self.slot_handles.get(index).copied().flatten()
+            }
+            2 => match self.locals.get(index) {
+                Some(frame::Local::Aggregate(slot)) => {
+                    return self
+                        .aggregate_values
+                        .read_bytes(*slot, offset as usize, destination);
+                }
+                Some(frame::Local::Private(handle) | frame::Local::Shared(handle)) => Some(*handle),
+                _ => None,
+            },
+            _ => None,
+        };
+        handle.is_some_and(|handle| {
+            self.heap
+                .read_storage_into(handle, offset, destination)
+                .is_ok()
+        })
+    }
+
+    pub(super) fn execute_memory_operation(
+        &mut self,
+        pc: usize,
+        operation: crate::program::PreparedMemoryOperation,
+    ) -> bool {
+        use crate::program::MemoryAccess;
+        let mut bytes = [0u8; 8];
+        match operation.access {
+            MemoryAccess::Constant(length) => bytes = (length as u64).to_le_bytes(),
+            MemoryAccess::Field(offset) | MemoryAccess::Length { offset } => {
+                if !self.input_storage_bytes(pc, 0, offset, &mut bytes) {
+                    return false;
+                }
+            }
+            MemoryAccess::Array { length, stride } => {
+                let Some(index) = self
+                    .input_word(pc, 1)
+                    .and_then(|n| usize::try_from(n).ok())
+                    .filter(|&n| n < length)
+                else {
+                    return false;
+                };
+                let Some(offset) = u32::try_from(index)
+                    .ok()
+                    .and_then(|n| n.checked_mul(stride))
+                else {
+                    return false;
+                };
+                if !self.input_storage_bytes(pc, 0, offset, &mut bytes) {
+                    return false;
+                }
+            }
+            MemoryAccess::Slice { stride } => {
+                let Some(index) = self.input_word(pc, 1) else {
+                    return false;
+                };
+                let mut header = [0u8; 48];
+                if !self.input_storage_bytes(pc, 0, 0, &mut header) {
+                    return false;
+                }
+                let length = u64::from_le_bytes(header[32..40].try_into().unwrap());
+                if index >= length {
+                    return false;
+                }
+                let handle = Handle::from_payload_identity(u64::from_le_bytes(
+                    header[..8].try_into().unwrap(),
+                ));
+                let flags = u32::from_le_bytes(header[20..24].try_into().unwrap());
+                let Ok(metadata) = self.heap.meta(handle) else {
+                    return false;
+                };
+                let compact = flags == crate::heap::POINTER_COMPACT_BYTES
+                    || metadata.kind == crate::managed_storage::StoragePayloadKind::RawBytes;
+                if compact && operation.primitive != wire::PrimitiveUint8 {
+                    return false;
+                }
+                if flags != 0 && !compact {
+                    return false;
+                }
+                let width = if compact { 1 } else { stride };
+                let base = u64::from_le_bytes(header[8..16].try_into().unwrap());
+                let start = u64::from_le_bytes(header[24..32].try_into().unwrap());
+                let Some(offset) = start
+                    .checked_add(index)
+                    .and_then(|n| n.checked_mul(u64::from(width)))
+                    .and_then(|n| n.checked_add(base))
+                    .and_then(|n| u32::try_from(n).ok())
+                else {
+                    return false;
+                };
+                if self
+                    .heap
+                    .read_storage_into(handle, offset, &mut bytes[..width as usize])
+                    .is_err()
+                {
+                    return false;
+                }
+            }
+            MemoryAccess::Indirect { store } => {
+                let mut header = [0u8; 24];
+                if !self.input_storage_bytes(pc, 0, 0, &mut header) {
+                    return false;
+                }
+                let handle = Handle::from_payload_identity(u64::from_le_bytes(
+                    header[..8].try_into().unwrap(),
+                ));
+                let Ok(offset) =
+                    u32::try_from(u64::from_le_bytes(header[8..16].try_into().unwrap()))
+                else {
+                    return false;
+                };
+                let flags = u32::from_le_bytes(header[20..24].try_into().unwrap());
+                let width = if flags == crate::heap::POINTER_COMPACT_BYTES
+                    && operation.primitive == wire::PrimitiveUint8
+                {
+                    1
+                } else if flags == 0 {
+                    8
+                } else {
+                    return false;
+                };
+                let Ok(metadata) = self.heap.meta(handle) else {
+                    return false;
+                };
+                if !metadata.initialized
+                    || metadata.kind == crate::managed_storage::StoragePayloadKind::Record
+                {
+                    return false;
+                }
+                if store {
+                    let Some(bits) = self.input_word(pc, 1) else {
+                        return false;
+                    };
+                    bytes = bits.to_le_bytes();
+                    if !matches!(
+                        self.heap.write_storage_range_if_version(
+                            handle,
+                            offset,
+                            &bytes[..width],
+                            metadata.version
+                        ),
+                        Ok(true)
+                    ) {
+                        return false;
+                    }
+                    self.begin_slots(pc);
+                    self.pc = pc + 1;
+                    self.slot_input = 0;
+                    self.slot_output = 0;
+                    return true;
+                }
+                if self
+                    .heap
+                    .read_storage_into(handle, offset, &mut bytes[..width])
+                    .is_err()
+                {
+                    return false;
+                }
+            }
+        }
+        self.commit_word_result(pc, u64::from_le_bytes(bytes))
+    }
+
+    pub(super) fn execute_scalar_region(&mut self, allowance: usize) -> usize {
+        use crate::program::{PreparedWordInput, ScalarOperation};
+        let mut pc = self.pc;
+        let mut charged = 0;
+        let mut last = None;
+        let mut count = 0;
+        while count < 64 {
+            let Some(operation) = self.prepared.scalar_operations.get(pc).copied().flatten() else {
+                break;
+            };
+            let cost = operation.cost as usize;
+            if cost > allowance - charged {
+                break;
+            }
+            let read = |input| match input {
+                PreparedWordInput::Constant(bits) => Some(bits),
+                PreparedWordInput::Bank(position) => {
+                    let bank = if position.local {
+                        &self.scalar_values
+                    } else {
+                        &self.slot_scalar_values
+                    };
+                    bank.prepared_word(position.index, position.offset)
+                }
+            };
+            let (Some(left), Some(right)) = (read(operation.left), read(operation.right)) else {
+                break;
+            };
+            let result = match operation.operation {
+                ScalarOperation::Copy => Some(left),
+                ScalarOperation::Query(index) => {
+                    Some(u64::from(self.revision.available_queries[index]))
+                }
+                ScalarOperation::Unary(operator) => operator.words(left, None),
+                ScalarOperation::Binary(operator) => operator.words(left, Some(right)),
+                ScalarOperation::Convert(source, target) => {
+                    crate::operators::convert_word(source, target, left)
+                }
+                ScalarOperation::Jump(_) | ScalarOperation::Branch { .. } => Some(0),
+            };
+            let Some(result) = result else { break };
+            if last.is_none() {
+                self.begin_slots(pc);
+            }
+            if let Some(output) = operation.output {
+                let bank = if output.local {
+                    &mut self.scalar_values
+                } else {
+                    &mut self.slot_scalar_values
+                };
+                bank.set_prepared_word(output.index, output.offset, result);
+            }
+            last = Some(pc);
+            charged += cost;
+            count += 1;
+            pc = match operation.operation {
+                ScalarOperation::Jump(target) => target,
+                ScalarOperation::Branch { target, negate } if (left != 0) != negate => target,
+                _ => pc + 1,
+            };
+            if let Some((target, negate, branch_cost)) = operation.branch
+                && count < 64
+                && branch_cost as usize <= allowance - charged
+            {
+                charged += branch_cost as usize;
+                count += 1;
+                last = Some(pc);
+                pc = if (result != 0) != negate {
+                    target
+                } else {
+                    pc + 1
+                };
+            }
+        }
+        if let Some(last) = last {
+            self.pc = pc;
+            self.slot_pc = Some(last);
+            self.slot_input = 0;
+            self.slot_output = self.prepared.operands.outputs_at(last).len();
+            self.delivery.reading = false;
+        }
+        charged
+    }
+
     pub(super) fn input_word(&self, pc: usize, position: usize) -> Option<u64> {
         let input = self.prepared.operands.inputs_at(pc).get(position)?;
         let index = input.index as usize;
