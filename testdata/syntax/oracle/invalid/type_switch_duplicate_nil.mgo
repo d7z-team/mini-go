@@ -1,0 +1,11 @@
+package main
+
+func Main(value any) int64 {
+	switch value.(type) {
+	case nil, nil: // ERROR hirgen.typeswitch.nil.duplicate
+		return 1
+	}
+	return 0
+}
+
+func main() {}

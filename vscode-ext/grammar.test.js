@@ -16,6 +16,8 @@ test('generated grammar tokenizes language facts without matching strings and co
         for (const [text, scope] of [
             ['chan', 'keyword.control.mgo'], ['select', 'keyword.control.mgo'],
             ['int64', 'storage.type.mgo'], ['complex', 'support.function.builtin.mgo'],
+            ['comparable', 'storage.type.mgo'], ['error', 'storage.type.mgo'],
+            ['nil', 'constant.language.mgo'], ['iota', 'constant.language.mgo'],
             ['0x1.fp2', 'constant.numeric.mgo'], ['"select"', 'string.quoted.double.mgo'],
             ["'界'", 'string.quoted.single.mgo'], ['// select', 'comment.line.double-slash.mgo'],
         ]) {
@@ -28,10 +30,6 @@ test('generated grammar tokenizes language facts without matching strings and co
             const { tokens } = grammar.tokenizeLine(line, textmate.INITIAL);
             const matched = tokens.find(token => token.startIndex <= start && token.endIndex > start);
             assert.equal(matched.scopes.includes('keyword.control.mgo'), keyword, line);
-        }
-        for (const text of ['Int64', 'async', 'await']) {
-            const { tokens } = grammar.tokenizeLine(text, textmate.INITIAL);
-            assert(tokens.every(token => !token.scopes.some(scope => scope.startsWith('keyword.') || scope.startsWith('storage.type'))));
         }
         const method = 'func (b Box) Echo[T ~int](x T) T { return x }';
         const { tokens } = grammar.tokenizeLine(method, textmate.INITIAL);

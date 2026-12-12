@@ -200,7 +200,7 @@ func (registry *preparedLayoutRegistry) layoutFor(typ vmType) (preparedValueLayo
 		return existing, nil
 	}
 	if registry.heap != nil && !registry.heap.admitResident(resident) {
-		return preparedValueLayout{}, errManagedLimit
+		return preparedValueLayout{}, errManagedResident
 	}
 	layout.ID = registry.nextID
 	registry.nextID++
@@ -398,7 +398,7 @@ func (registry *preparedLayoutRegistry) structLayout(typ vmType) (*preparedStruc
 		return existing, nil
 	}
 	if registry.heap != nil && !registry.heap.admitResident(resident) {
-		return nil, errManagedLimit
+		return nil, errManagedResident
 	}
 	if registry.structLayouts == nil {
 		registry.structLayouts = make(map[uint32]*preparedStructLayout)

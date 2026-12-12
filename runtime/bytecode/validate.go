@@ -49,6 +49,11 @@ func validateArtifact(a *Artifact, limits ValidationLimits, facts *packageFacts)
 		return newValidationError("type_table", err)
 	}
 	definedTypes := a.TypeTable.DefinedNamed(a.Module.Path)
+	for _, node := range a.TypeTable.MaterializedInstances(a.Module.Path) {
+		if node.Identity.ModulePath != a.Module.Path {
+			definedTypes = append(definedTypes, node)
+		}
+	}
 	if err := validateUniqueIDs("types", len(definedTypes), func(i int) string { return "type." + string(definedTypes[i].Identity.DeclID) }); err != nil {
 		return err
 	}

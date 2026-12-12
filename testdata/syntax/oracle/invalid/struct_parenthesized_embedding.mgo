@@ -1,0 +1,6 @@
+package main
+
+type T int
+type S struct { (T) } // ERROR parser.field.embedded
+
+func main() {}

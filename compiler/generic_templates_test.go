@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/d7z-team/mini-go/compiler/cache"
+	"github.com/d7z-team/mini-go/compiler/source"
+	"github.com/d7z-team/mini-go/compiler/workspace"
 )
 
 func TestCompileExportsTypedGenericTemplate(t *testing.T) {
@@ -30,6 +32,58 @@ func Identity[T any](value T) T { return value }
 	template := decoded.GenericTemplates[0]
 	if template.Name != "Identity" || template.Decl.Kind != "func" || len(template.Decl.Func.TypeParams) != 1 {
 		t.Fatalf("unexpected generic template: %#v", template)
+	}
+}
+
+func TestImportedGenericConstraintsCheckUninstantiatedBodies(t *testing.T) {
+	for _, test := range []struct {
+		expression string
+		valid      bool
+	}{
+		{expression: "lib.First([]bool{true})"},
+		{expression: "lib.First[bool]([]bool{true})"},
+		{expression: "lib.Box[bool]{}"},
+		{expression: "lib.First([]Number{42})", valid: true},
+		{expression: "lib.Box[Number]{Value: 42}", valid: true},
+	} {
+		t.Run(test.expression, func(t *testing.T) {
+			packages := []SourcePackage{
+				{ModulePath: "example/lib", Files: []source.File{{Path: "lib.mgo", Text: `package lib
+type Box[Int ~string | ~int] struct{ Value Int }
+func First[Int ~string | ~int](values []Int) Int { return values[0] }
+`}}},
+				{ModulePath: "example/main", Files: []source.File{{Path: "main.mgo", Text: "package main\nimport \"example/lib\"\ntype Number int\nfunc unchecked[T any]() { _ = " + test.expression + " }"}}},
+			}
+			sources, err := workspace.NewMemorySourceSet(packages)
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := Request{Root: "example/main", Sources: sources, Cache: cache.New(cache.NewMemoryBackend())}
+			sourceResult, err := Check(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.valid {
+				if !sourceResult.OK() {
+					t.Fatal(sourceResult.Diagnostics)
+				}
+			} else {
+				requireCompileDiagnostic(t, sourceResult.Diagnostics, "compiler.generic.constraint")
+			}
+			for range 2 {
+				compiled, err := Compile(request)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if test.valid {
+					if !compiled.OK() {
+						t.Fatal(compiled.Diagnostics)
+					}
+				} else {
+					requireCompileDiagnostic(t, compiled.Diagnostics, "compiler.generic.constraint")
+				}
+			}
+		})
 	}
 }
 

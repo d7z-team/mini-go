@@ -33,12 +33,11 @@ func (m *moduleInstance) valueMethodSet(valueType string) map[string]string {
 		return cached.methods
 	}
 	out := map[string]string{}
-	for name, signature := range m.declaredMethodSet(valueType) {
-		out[name] = signature
-	}
-	for name, signature := range m.promotedMethodSet(valueType, map[string]struct{}{}) {
-		if _, exists := out[name]; !exists {
-			out[name] = signature
+	candidates := map[string]promotedRuntimeMethodCandidate{}
+	m.collectMethodSetCandidates(m.resolvedRuntimeType(valueType), 0, map[string]struct{}{}, candidates)
+	for name, candidate := range candidates {
+		if candidate.count == 1 && candidate.signature != "" {
+			out[name] = candidate.signature
 		}
 	}
 
@@ -63,22 +62,31 @@ func (m *moduleInstance) declaredMethodSet(valueType string) map[string]string {
 		m.cacheDeclaredMethodSet(valueType, revision, out)
 		return out
 	}
-	decl, ok := module.executable.Artifact.TypeTable.Named(types.TypeKey{ModulePath: module.modulePath(), DeclID: types.DeclID(typeName)})
+	decl, ok := module.executable.Types[typeName]
 	if !ok {
 		m.cacheDeclaredMethodSet(valueType, revision, out)
 		return out
 	}
 	for _, method := range decl.Methods {
-		receiver := module.localizeType(types.FormatWithTable(&module.executable.Artifact.TypeTable, method.Receiver))
-		if isPointerType(receiver) && !pointerReceiver {
+		receiver := module.resolvedRuntimeType(method.Receiver)
+		if element, pointer := receiver.PointerElem(); pointer {
+			if !pointerReceiver {
+				continue
+			}
+			receiver = element
+		}
+		if receiver.ref().Named != decl.Identity {
 			continue
 		}
 		name := strings.TrimSpace(method.Name)
-		signature := module.qualifyLocalType(module.localizeType(types.FormatSignature(&module.executable.Artifact.TypeTable, method.Signature)))
+		signature := types.CanonicalFormatter{Table: &module.executable.Artifact.TypeTable, ExplicitVoid: true}.Signature(method.Signature)
 		if name == "" || signature == "" {
 			continue
 		}
-		owner := strings.TrimSpace(method.ModulePath)
+		owner := strings.TrimSpace(method.DefinitionModule)
+		if owner == "" {
+			owner = strings.TrimSpace(method.ModulePath)
+		}
 		if owner == "" {
 			owner = module.modulePath()
 		}
@@ -106,6 +114,7 @@ type promotedRuntimeMethodFunctionCandidate struct {
 	signature   string
 	receiverTyp string
 	count       int
+	fault       error
 }
 
 type interfaceDispatchPlan struct {
@@ -145,9 +154,9 @@ func (m *moduleInstance) resolveInterfaceCall(receiver vmValue, inst *preparedIn
 			}
 		}
 	}
-	interfaceType := strings.TrimSpace(m.formatType(inst.interfaceCall.InterfaceType))
+	interfaceType := m.resolvedRuntimeType(inst.interfaceCall.InterfaceType)
 	method := strings.TrimSpace(inst.interfaceCall.Method)
-	if interfaceType == "" {
+	if !interfaceType.Valid() {
 		return vmValue{}, nil, nil, errors.New("missing interface type")
 	}
 	if method == "" {
@@ -169,7 +178,7 @@ func (m *moduleInstance) resolveInterfaceCall(receiver vmValue, inst *preparedIn
 			return vmValue{}, nil, nil, err
 		}
 		if !present {
-			return vmValue{}, nil, nil, fmt.Errorf("nil interface method call: %s.%s", interfaceType, method)
+			return vmValue{}, nil, nil, newGuestPanic(fmt.Errorf("nil interface method call: %s.%s", interfaceType, method))
 		}
 	}
 	methodModule, functionID, actualSignature, receiverType, direct := m.methodFunction(dynamic.Type, method)
@@ -177,9 +186,9 @@ func (m *moduleInstance) resolveInterfaceCall(receiver vmValue, inst *preparedIn
 	pointerReceiver := dynamic.Type.ShapeKind() == types.Pointer
 	if !direct {
 		var promotedReceiver vmValue
-		promotedReceiver, methodModule, functionID, actualSignature, ok = m.promotedMethodFunction(dynamic, method, map[string]struct{}{})
-		if !ok {
-			return vmValue{}, nil, nil, fmt.Errorf("%s does not implement method %s", dynamic.Type, method)
+		promotedReceiver, methodModule, functionID, actualSignature, err = m.promotedMethodFunction(dynamic, method)
+		if err != nil {
+			return vmValue{}, nil, nil, err
 		}
 		dynamic = promotedReceiver
 	} else {
@@ -236,47 +245,35 @@ func (m *moduleInstance) methodFunction(valueType any, method string) (*moduleIn
 		if !ok {
 			continue
 		}
-		methodSignature := module.localizeType(types.FormatSignature(&module.executable.Artifact.TypeTable, fn.Decl.Signature))
-		signature, ok := methodInterfaceSignature(receiver, methodSignature)
-		if !ok {
+		bound := fn.Decl.Signature
+		if len(bound.Params) == 0 {
 			continue
 		}
-		signature = module.qualifyLocalType(signature)
+		formatter := types.CanonicalFormatter{Table: &module.executable.Artifact.TypeTable, ExplicitVoid: true}
+		receiverType := formatter.Type(bound.Params[0].Type)
+		// Only the method symbol uses the local receiver name. The signature
+		// keeps all package identities, including types named Error or Int.
+		if module.localizeType(receiverType) != receiver {
+			continue
+		}
+		bound.Params = bound.Params[1:]
+		signature := formatter.Signature(bound)
 
 		m.methodFunctionCache.store(cacheKey, methodFunctionResolution{
 			module: module, functionID: functionID, signature: signature,
-			receiverType: receiver, revision: revision, found: true,
+			receiverType: receiverType, revision: revision, found: true,
 		})
-		return module, functionID, signature, receiver, true
+		return module, functionID, signature, receiverType, true
 	}
 
 	m.methodFunctionCache.store(cacheKey, methodFunctionResolution{revision: revision})
 	return nil, "", "", "", false
 }
 
-func (m *moduleInstance) promotedMethodSet(valueType string, seen map[string]struct{}) map[string]string {
-	out := map[string]string{}
-	module, typeName, pointerReceiver, ok := m.methodSetOwner(valueType)
-	if !ok {
-		return out
-	}
-	if seen == nil {
-		seen = map[string]struct{}{}
-	}
-	candidates := map[string]promotedRuntimeMethodCandidate{}
-	module.collectEmbeddedPromotedMethodCandidates(typeName, pointerReceiver, 1, seen, candidates)
-	for name, candidate := range candidates {
-		if candidate.count == 1 {
-			out[name] = candidate.signature
-		}
-	}
-	return out
-}
-
 func mergePromotedRuntimeMethodCandidate(candidates map[string]promotedRuntimeMethodCandidate, name, signature string, depth int) {
 	name = strings.TrimSpace(name)
 	signature = strings.TrimSpace(signature)
-	if name == "" || signature == "" || depth <= 0 {
+	if name == "" {
 		return
 	}
 	current, ok := candidates[name]
@@ -290,59 +287,53 @@ func mergePromotedRuntimeMethodCandidate(candidates map[string]promotedRuntimeMe
 	}
 }
 
-func (m *moduleInstance) collectEmbeddedPromotedMethodCandidates(typeName string, pointerReceiver bool, depth int, seen map[string]struct{}, candidates map[string]promotedRuntimeMethodCandidate) {
-	if m == nil || m.executable == nil {
-		return
-	}
-	decl, ok := m.executable.Types[typeName]
-	if !ok {
-		return
-	}
-	for _, field := range m.executable.typeFields(decl) {
-		if !field.Embedded {
-			continue
-		}
-		embeddedType := m.qualifyLocalType(m.formatType(field.Type))
-		if pointerReceiver || isPointerType(embeddedType) {
-			if !isPointerType(embeddedType) {
-				embeddedType = "Ptr<" + strings.TrimSpace(embeddedType) + ">"
-			}
-		}
-		m.collectMethodSetCandidates(embeddedType, depth, seen, candidates)
-	}
-}
-
-func (m *moduleInstance) collectMethodSetCandidates(valueType string, depth int, seen map[string]struct{}, candidates map[string]promotedRuntimeMethodCandidate) {
-	module, typeName, pointerReceiver, ok := m.methodSetOwner(valueType)
-	if !ok {
-		return
-	}
-	key := module.executable.Artifact.Module.Path + ":" + typeName
-	if pointerReceiver {
-		key = "ptr:" + key
-	}
+func (m *moduleInstance) collectMethodSetCandidates(typ vmType, depth int, seen map[string]struct{}, candidates map[string]promotedRuntimeMethodCandidate) {
+	key := typ.String()
 	if _, recursive := seen[key]; recursive {
 		return
 	}
 	seen[key] = struct{}{}
 	defer delete(seen, key)
-	for name, signature := range module.declaredMethodSet(valueType) {
+	methods := m.declaredMethodSet(key)
+	if m.isInterfaceType(typ) {
+		methods = m.interfaceMethods(typ, map[string]struct{}{})
+	}
+	for name, signature := range methods {
 		mergePromotedRuntimeMethodCandidate(candidates, name, signature, depth)
 	}
-	module.collectEmbeddedPromotedMethodCandidates(typeName, pointerReceiver, depth+1, seen, candidates)
+	base, pointer := typ.PointerElem()
+	if !pointer {
+		base = typ
+	}
+	base = m.resolvedRuntimeType(base).Underlying()
+	fields, _ := base.StructFields()
+	for _, field := range fields {
+		identity := methodIdentity(field.PackagePath, field.Name)
+		mergePromotedRuntimeMethodCandidate(candidates, identity, "", depth)
+		if field.Embedded {
+			embedded := m.resolvedRuntimeType(runtimeTypeWithTable(field.Type, base.table()))
+			if pointer && embedded.ShapeKind() != types.Pointer && !m.isInterfaceType(embedded) {
+				embedded = m.resolvedRuntimeType("Ptr<" + embedded.String() + ">")
+			}
+			m.collectMethodSetCandidates(embedded, depth+1, seen, candidates)
+		}
+	}
 }
 
-func (m *moduleInstance) promotedMethodFunction(value vmValue, method string, seen map[string]struct{}) (vmValue, *moduleInstance, string, string, bool) {
+func (m *moduleInstance) promotedMethodFunction(value vmValue, method string) (vmValue, *moduleInstance, string, string, error) {
 	candidate := promotedRuntimeMethodFunctionCandidate{}
-	m.collectPromotedMethodFunctionCandidates(value, method, 1, seen, &candidate)
+	m.collectPromotedMethodFunctionCandidates(value, method, 1, map[string]struct{}{}, &candidate)
 	if candidate.count != 1 {
-		return vmValue{}, nil, "", "", false
+		return vmValue{}, nil, "", "", fmt.Errorf("%s does not implement method %s", value.Type, method)
+	}
+	if candidate.fault != nil {
+		return vmValue{}, nil, "", "", candidate.fault
 	}
 	projected, err := projectMethodReceiver(candidate.receiver, candidate.module, candidate.receiverTyp)
 	if err != nil {
-		return vmValue{}, nil, "", "", false
+		return vmValue{}, nil, "", "", err
 	}
-	return projected, candidate.module, candidate.functionID, candidate.signature, true
+	return projected, candidate.module, candidate.functionID, candidate.signature, nil
 }
 
 func mergePromotedRuntimeMethodFunctionCandidate(candidate *promotedRuntimeMethodFunctionCandidate, depth int, receiver vmValue, module *moduleInstance, functionID, signature, receiverType string) {
@@ -367,14 +358,7 @@ func mergePromotedRuntimeMethodFunctionCandidate(candidate *promotedRuntimeMetho
 }
 
 func (m *moduleInstance) collectPromotedMethodFunctionCandidates(value vmValue, method string, depth int, seen map[string]struct{}, candidate *promotedRuntimeMethodFunctionCandidate) {
-	module, typeName, pointerReceiver, ok := m.methodSetOwner(value.Type)
-	if !ok {
-		return
-	}
-	key := module.executable.Artifact.Module.Path + ":" + typeName
-	if pointerReceiver {
-		key = "ptr:" + key
-	}
+	key := m.resolvedRuntimeType(value.Type).String()
 	if _, recursive := seen[key]; recursive {
 		return
 	}
@@ -391,28 +375,42 @@ func (m *moduleInstance) collectPromotedMethodFunctionCandidates(value vmValue, 
 	if _, ok := container.payload().(*vmStruct); !ok {
 		return
 	}
-	decl, ok := module.executable.Types[typeName]
-	if !ok {
-		return
-	}
-	for _, field := range module.executable.typeFields(decl) {
+	base := m.resolvedRuntimeType(container.Type).Underlying()
+	fields, _ := base.StructFields()
+	for _, field := range fields {
 		if !field.Embedded {
 			continue
 		}
 		fieldName := strings.TrimSpace(field.Name)
-		embedded, err := loadFieldValue(module, container, fieldName)
+		embedded, err := loadFieldValue(m, container, fieldName)
 		if err != nil {
 			continue
 		}
-		embeddedType := module.qualifyLocalType(module.formatType(field.Type))
-		if pointerReceiver && !isPointerType(embeddedType) {
-			embedded = embeddedFieldPointer(module, value, fieldName, embeddedType)
+		embeddedType := m.resolvedRuntimeType(runtimeTypeWithTable(field.Type, base.table()))
+		if m.isInterfaceType(embeddedType) {
+			var present bool
+			embedded, present, err = m.unwrapDynamicInterfaceValue(embedded, embeddedType.String())
+			if err != nil {
+				return
+			}
+			if !present {
+				signature := m.interfaceMethods(embeddedType, map[string]struct{}{})[methodIdentity(m.modulePath(), method)]
+				if signature != "" && (candidate.count == 0 || depth < candidate.depth) {
+					*candidate = promotedRuntimeMethodFunctionCandidate{
+						depth: depth, count: 1,
+						fault: newGuestPanic(fmt.Errorf("nil interface method call: %s.%s", embeddedType, method)),
+					}
+				}
+				continue
+			}
+		} else if value.Type.ShapeKind() == types.Pointer && embeddedType.ShapeKind() != types.Pointer {
+			embedded = embeddedFieldPointer(m, value, fieldName, embeddedType.String())
 		}
-		methodModule, functionID, signature, receiverType, ok := module.methodFunction(embedded.Type, method)
+		methodModule, functionID, signature, receiverType, ok := m.methodFunction(embedded.Type, method)
 		if ok {
 			mergePromotedRuntimeMethodFunctionCandidate(candidate, depth, embedded, methodModule, functionID, signature, receiverType)
 		}
-		module.collectPromotedMethodFunctionCandidates(embedded, method, depth+1, seen, candidate)
+		m.collectPromotedMethodFunctionCandidates(embedded, method, depth+1, seen, candidate)
 	}
 }
 
@@ -461,65 +459,4 @@ func embeddedFieldPointer(module *moduleInstance, container vmValue, fieldName, 
 		identity = fmt.Sprintf("field:%v:%s", referenceComparableIdentity(container.payload()), fieldName)
 	}
 	return newTargetPointer(&vmPointer{Type: coerceRuntimeType(fieldType), Identity: identity, target: pointerField, module: module, parent: container, field: fieldName})
-}
-
-func isPointerType(typ string) bool {
-	_, ok := coerceRuntimeType(typ).PointerElem()
-	return ok
-}
-
-func methodInterfaceSignature(receiver, signature string) (string, bool) {
-	params, result, ok := parseFunctionSignatureParts(signature)
-	if !ok || len(params) == 0 {
-		return "", false
-	}
-	if strings.TrimSpace(params[0]) != strings.TrimSpace(receiver) {
-		return "", false
-	}
-	return "function(" + strings.Join(params[1:], ", ") + ") " + result, true
-}
-
-const canonicalVariadicFunctionParam = "variadic "
-
-func splitCanonicalFunctionParam(param string) string {
-	param = strings.TrimSpace(param)
-	if strings.HasPrefix(param, canonicalVariadicFunctionParam) {
-		return strings.TrimSpace(strings.TrimPrefix(param, canonicalVariadicFunctionParam))
-	}
-	return param
-}
-
-func parseFunctionSignatureParts(signature string) ([]string, string, bool) {
-	signature = strings.TrimSpace(signature)
-	if signature == "" {
-		return nil, "", false
-	}
-	table := &types.TypeTable{}
-	parser := types.NewParser("", table)
-	ref, err := parser.Parse(signature)
-	if err != nil {
-		return nil, "", false
-	}
-	node, ok := table.Node(ref)
-	if !ok || node.Kind != types.Function || node.Signature == nil {
-		return nil, "", false
-	}
-	params := make([]string, len(node.Signature.Params))
-	for i, param := range node.Signature.Params {
-		params[i] = formatRuntimeTypeRef(table, param.Type, map[types.TypeID]bool{})
-		if node.Signature.Variadic && i == len(params)-1 {
-			params[i] = canonicalVariadicFunctionParam + params[i]
-		}
-	}
-	result := "Void"
-	if len(node.Signature.Results) == 1 {
-		result = formatRuntimeTypeRef(table, node.Signature.Results[0], map[types.TypeID]bool{})
-	} else if len(node.Signature.Results) > 1 {
-		results := make([]string, len(node.Signature.Results))
-		for i, resultRef := range node.Signature.Results {
-			results[i] = formatRuntimeTypeRef(table, resultRef, map[types.TypeID]bool{})
-		}
-		result = "tuple(" + strings.Join(results, ", ") + ")"
-	}
-	return params, result, true
 }

@@ -1,0 +1,8 @@
+package main
+
+func main() {
+	var x struct{ xs []int }
+	switch x { // ERROR hirgen.switch.tag.comparable
+	default:
+	}
+}

@@ -5,38 +5,43 @@ import (
 
 	"github.com/d7z-team/mini-go/compiler/ast"
 	ir "github.com/d7z-team/mini-go/compiler/hir"
+	check "github.com/d7z-team/mini-go/compiler/semantic"
 )
 
 func (l *lowerer) lowerNewBuiltin(expr ast.Expression, scope *funcScope) (ir.Expression, bool) {
-	if isNilLiteral(expr.Args[0]) {
+	if l.semantic.IsNil(expr.Args[0]) {
 		l.add("hirgen.builtin.new.nil", "new builtin cannot allocate untyped nil", expr.Args[0].Span)
 		return ir.Expression{}, false
 	}
-	if isTypeArgumentExpression(expr.Args[0]) {
-		typ := l.resolveSourceTypePtr(expr.Args[0].Type, nil)
-		if typ == "Void" {
-			l.add("hirgen.builtin.new.type", "new builtin requires a concrete type or typed expression", expr.Args[0].Span)
+	arg := expr.Args[0]
+	var targetType string
+	if l.semantic != nil {
+		if info := l.semantic.Exprs[arg.NodeID]; info.Mode == check.ExprType {
+			targetType = l.formatSemanticType(info.Type)
+		}
+	}
+	if targetType == "" {
+		if isTypeArgumentExpression(arg) {
+			targetType = l.resolveSourceTypePtr(arg.Type, nil)
+		} else if typ, ok := l.resolveNamedTypeArgument(arg, scope); ok {
+			targetType = typ
+		}
+	}
+	typeArgument := targetType != ""
+	if targetType == "" {
+		targetType = l.defaultedExpressionType(arg, scope)
+	}
+	if strings.TrimSpace(targetType) == "" || targetType == "Void" {
+		l.add("hirgen.builtin.new.type", "new builtin requires a concrete type or typed expression", arg.Span)
+		return ir.Expression{}, false
+	}
+	value := ir.Expression{Kind: ir.ExprZero, Type: l.hirType(targetType)}
+	if !typeArgument {
+		var ok bool
+		value, ok = l.lowerExpressionInType(arg, targetType, scope)
+		if !ok {
 			return ir.Expression{}, false
 		}
-		local := l.newSyntheticLocal(scope, "new.object", typ)
-		zero := ir.Expression{Kind: ir.ExprZero, Type: l.hirType(typ)}
-		addr := ir.Expression{Kind: ir.ExprAddressOf, Local: local}
-		return ir.Expression{Kind: ir.ExprLet, Local: local, Bind: &zero, Body: &addr}, true
-	}
-	if typ, ok := l.resolveNamedTypeArgument(expr.Args[0], scope); ok {
-		local := l.newSyntheticLocal(scope, "new.object", typ)
-		zero := ir.Expression{Kind: ir.ExprZero, Type: l.hirType(typ)}
-		addr := ir.Expression{Kind: ir.ExprAddressOf, Local: local}
-		return ir.Expression{Kind: ir.ExprLet, Local: local, Bind: &zero, Body: &addr}, true
-	}
-	targetType := l.defaultedExpressionType(expr.Args[0], scope)
-	if strings.TrimSpace(targetType) == "" || targetType == "Void" {
-		l.add("hirgen.builtin.new.type", "new builtin requires a concrete type or typed expression", expr.Args[0].Span)
-		return ir.Expression{}, false
-	}
-	value, ok := l.lowerExpressionInType(expr.Args[0], targetType, scope)
-	if !ok {
-		return ir.Expression{}, false
 	}
 	local := l.newSyntheticLocal(scope, "new.object", targetType)
 	addr := ir.Expression{Kind: ir.ExprAddressOf, Local: local}

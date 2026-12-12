@@ -1,0 +1,17 @@
+package lib
+
+type Box[T any] struct {
+	data T
+}
+
+func (value Box[T]) Get() T {
+	return value.get()
+}
+
+func (value Box[T]) get() T {
+	return value.data
+}
+
+func New[T any](value T) Box[T] {
+	return Box[T]{data: value}
+}

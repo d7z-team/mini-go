@@ -1,0 +1,10 @@
+package main
+
+func Main() int64 { // ERROR ast.func.return.missing
+outer:
+	for {
+		break outer
+	}
+}
+
+func main() {}

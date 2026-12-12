@@ -1,0 +1,16 @@
+package main
+
+func apply(function func(int) int, value int) int {
+	return function(value)
+}
+
+func main() {
+	offset := 1
+	function := func(value int) int {
+		return value + offset
+	}
+	defer func(value int) { println(value) }(apply(function, 2))
+	ready := make(chan int)
+	go func() { ready <- apply(function, 41) }()
+	println(<-ready)
+}

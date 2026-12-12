@@ -1,5 +1,32 @@
 package ast
 
+import "strings"
+
+// BaseName returns the unqualified type name of a receiver or embedded field.
+func (typ *TypeExpr) BaseName() string {
+	for typ.Kind == TypePointer && typ.Elem != nil {
+		typ = typ.Elem
+	}
+	if typ.Kind == TypeInstance && typ.Base != nil {
+		typ = typ.Base
+	}
+	if typ.Kind != TypeName || strings.ContainsAny(typ.Name, "<>{}(), ") {
+		return ""
+	}
+	return typ.Name[strings.LastIndexByte(typ.Name, '.')+1:]
+}
+
+// StructName preserves the declared name of an embedded field across specialization.
+func (field *Field) StructName() string {
+	if name := strings.TrimSpace(field.Name); name != "" {
+		return name
+	}
+	if field.EmbeddedName != "" {
+		return field.EmbeddedName
+	}
+	return field.Type.BaseName()
+}
+
 type NameRole uint8
 
 const (

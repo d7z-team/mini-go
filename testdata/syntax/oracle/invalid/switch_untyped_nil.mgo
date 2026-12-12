@@ -1,0 +1,8 @@
+package main
+
+func main() {
+	switch nil { // ERROR semantic.switch.nil
+	case nil:
+		println(42)
+	}
+}

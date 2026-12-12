@@ -8,8 +8,45 @@ import (
 	"github.com/d7z-team/mini-go/compiler/token"
 )
 
+// In a type declaration [N*M] and [f(N)] are array lengths unless
+// a comma or an unambiguous type term makes them type parameter lists.
+func (p *parser) startsTypeParameters() bool {
+	if !p.at(token.Lbrack) || p.peek(1).Kind != token.Ident {
+		return false
+	}
+	switch p.peek(2).Kind {
+	case token.Mul, token.Lparen:
+		probe := *p
+		probe.pos += 2
+		probe.diagnostics = nil
+		terms := probe.parseInterfaceTerms()
+		if len(probe.diagnostics) != 0 {
+			return false
+		}
+		if probe.at(token.Comma) {
+			return true
+		}
+		if probe.at(token.Rbrack) {
+			for _, term := range terms {
+				typ := term.Type
+				for typ.Kind == ast.TypePointer && typ.Elem != nil {
+					typ = *typ.Elem
+				}
+				if term.Approx || typ.Kind != ast.TypeName && typ.Kind != ast.TypeInstance {
+					return true
+				}
+			}
+		}
+		return false
+	case token.Comma, token.Tilde:
+		return true
+	default:
+		return startsType(p.peek(2).Kind)
+	}
+}
+
 func (p *parser) parseTypeParams() []ast.TypeParam {
-	if !p.at(token.Lbrack) || p.peek(1).Kind != token.Ident || !startsTypeParamConstraint(p.peek(2).Kind) {
+	if !p.at(token.Lbrack) {
 		return nil
 	}
 	p.advance()
@@ -46,26 +83,8 @@ func (p *parser) parseTypeParams() []ast.TypeParam {
 	return params
 }
 
-func startsTypeParamConstraint(kind token.Kind) bool {
-	switch kind {
-	case token.Comma, token.Ident, token.Lparen, token.Tilde, token.Mul, token.Lbrack, token.Map,
-		token.Chan, token.Arrow, token.Func, token.Struct, token.Interface:
-		return true
-	default:
-		return false
-	}
-}
-
 func (p *parser) parseTypeConstraint() ast.TypeExpr {
-	var terms []ast.TypeTerm
-	for {
-		approx := p.match(token.Tilde)
-		typ := p.parseType()
-		terms = append(terms, ast.TypeTerm{Type: typ, Approx: approx, Span: typ.Span})
-		if !p.match(token.Or) {
-			break
-		}
-	}
+	terms := p.parseInterfaceTerms()
 	if len(terms) == 1 && !terms[0].Approx {
 		return terms[0].Type
 	}
@@ -90,123 +109,105 @@ func (p *parser) parseParameterList() []ast.Field {
 	return fields
 }
 
-func (p *parser) parseFieldGroup(end token.Kind, allowVariadic bool) []ast.Field {
+func (p *parser) parseFieldGroup(end token.Kind, parameters bool) []ast.Field {
 	var fields []ast.Field
 	for !p.at(end) && !p.at(token.EOF) {
 		before := p.pos
-		p.consumeSemicolons()
-		if p.at(end) {
-			break
+		// In (a, b T) the first identifier is a name, but in (A, B[T])
+		// it is a type. Delay that choice until the end of the group.
+		var names []scanner.Token
+		for p.at(token.Ident) && p.peek(1).Kind == token.Comma {
+			names = append(names, p.advance())
+			p.advance()
 		}
-		fields = append(fields, p.parseField(end, allowVariadic)...)
-		if !p.match(token.Comma) {
-			p.optionalSemicolon()
+		named := p.fieldStartsWithName()
+		if named {
+			names = append(names, p.advance())
+		} else if len(names) != 0 {
+			if !parameters {
+				p.errorAtCurrent("parser.field.type", "expected type for named fields")
+			}
+			for _, name := range names {
+				typ := ast.TypeExpr{Kind: ast.TypeName, Name: name.Lexeme, NameID: identifier(name), Span: name.Span}
+				fields = append(fields, ast.Field{Type: typ, Span: typ.Span})
+			}
+			names = nil
+			if p.at(end) {
+				break
+			}
+		}
+
+		start := p.current()
+		if !parameters && !named && (p.at(token.Lparen) || p.at(token.Mul) && p.peek(1).Kind == token.Lparen) {
+			p.errorAtCurrent("parser.field.embedded", "cannot parenthesize embedded type")
+		}
+		variadic := parameters && p.match(token.Ellipsis)
+		typ := p.parseType()
+		if variadic {
+			elem := typ
+			typ = ast.TypeExpr{Kind: ast.TypeSlice, Elem: &elem, Span: spanJoin(start.Span, elem.Span)}
+		}
+		field := ast.Field{Type: typ, Variadic: variadic, Span: typ.Span}
+		if !parameters && p.at(token.String) {
+			tag := p.advance()
+			field.Tag, _ = strconv.Unquote(tag.Lexeme)
+		}
+		if named {
+			// A grouped declaration shares its documentation and type.
+			// NameID retains the individual identifier's position.
+			field.Span = spanJoin(names[0].Span, typ.Span)
+			for _, name := range names {
+				field.Name, field.NameID = name.Lexeme, identifier(name)
+				fields = append(fields, field)
+			}
+		} else {
+			fields = append(fields, field)
+		}
+		if parameters {
+			if !p.match(token.Comma) {
+				break
+			}
+		} else {
+			p.expectSeparator(end)
 		}
 		p.ensureProgress(before, "parser.progress.field", exprEnd)
+	}
+	if parameters && len(fields) > 1 {
+		named := fields[0].Name != ""
+		for _, field := range fields[1:] {
+			if (field.Name != "") != named {
+				p.add("parser.params.mixed", "cannot mix named and unnamed parameters", field.Span)
+				break
+			}
+		}
 	}
 	return fields
 }
 
-func (p *parser) parseField(end token.Kind, allowVariadic bool) []ast.Field {
-	start := p.current()
-	if p.at(token.Ident) {
-		if p.looksLikeTypeOnlyField(end) {
-			typ := p.parseType()
-			tag := ""
-			if p.at(token.String) {
-				tagToken := p.advance()
-				if unquoted, err := strconv.Unquote(tagToken.Lexeme); err == nil {
-					tag = unquoted
-				} else {
-					tag = tagToken.Lexeme
-				}
-			}
-			return []ast.Field{{Type: typ, Tag: tag, Span: typ.Span}}
-		}
-		first := p.advance()
-		names := []scanner.Token{first}
-		for p.match(token.Comma) {
-			if !p.at(token.Ident) {
-				if allowVariadic && p.at(token.Ellipsis) {
-					p.pos--
+func (p *parser) fieldStartsWithName() bool {
+	if !p.at(token.Ident) {
+		return false
+	}
+	// A bracketed suffix is either type arguments or the beginning of
+	// an array/slice type. Only the latter is followed by an element type.
+	next := p.pos + 1
+	if p.peek(1).Kind == token.Lbrack {
+		depth := 0
+		for next < p.lexical.TokenCount() {
+			kind := p.lexical.TokenKind(next)
+			next++
+			if kind == token.Lbrack {
+				depth++
+			} else if kind == token.Rbrack {
+				depth--
+				if depth == 0 {
 					break
 				}
-				p.errorAtCurrent("parser.field.name", "expected field name")
-				break
-			}
-			next := p.advance()
-			names = append(names, next)
-		}
-		if p.at(end) || p.at(token.Semicolon) || p.at(token.Comma) {
-			out := make([]ast.Field, 0, len(names))
-			for _, name := range names {
-				typ := ast.TypeExpr{Kind: ast.TypeName, Name: name.Lexeme, NameID: identifier(name), Span: name.Span}
-				out = append(out, ast.Field{Type: typ, Span: typ.Span})
-			}
-			return out
-		}
-		typ, variadic := p.parseFieldType(allowVariadic)
-		tag := ""
-		if p.at(token.String) {
-			tagToken := p.advance()
-			if unquoted, err := strconv.Unquote(tagToken.Lexeme); err == nil {
-				tag = unquoted
-			} else {
-				tag = tagToken.Lexeme
 			}
 		}
-		out := make([]ast.Field, 0, len(names))
-		for _, name := range names {
-			out = append(out, ast.Field{
-				Name:     name.Lexeme,
-				NameID:   identifier(name),
-				Type:     typ,
-				Tag:      tag,
-				Variadic: variadic,
-				Span:     spanJoin(startSpan(start), typ.Span),
-			})
-		}
-		return out
 	}
-	typ, variadic := p.parseFieldType(allowVariadic)
-	tag := ""
-	if p.at(token.String) {
-		tagToken := p.advance()
-		if unquoted, err := strconv.Unquote(tagToken.Lexeme); err == nil {
-			tag = unquoted
-		}
-	}
-	return []ast.Field{{Type: typ, Tag: tag, Variadic: variadic, Span: typ.Span}}
-}
-
-func (p *parser) parseFieldType(allowVariadic bool) (ast.TypeExpr, bool) {
-	if allowVariadic && p.match(token.Ellipsis) {
-		start := p.previous()
-		elem := p.parseType()
-		return ast.TypeExpr{Kind: ast.TypeSlice, Elem: &elem, Span: spanJoin(startSpan(start), elem.Span)}, true
-	}
-	return p.parseType(), false
-}
-
-func (p *parser) looksLikeTypeOnlyField(end token.Kind) bool {
-	pos := p.pos
-	for {
-		probe := *p
-		probe.diagnostics = nil
-		probe.pos = pos
-		typ := probe.parseType()
-		if typ.Kind == ast.TypeInvalid || len(probe.diagnostics) != 0 {
-			return false
-		}
-		if probe.at(token.String) {
-			probe.advance()
-		}
-		if probe.at(token.Comma) {
-			pos = probe.pos + 1
-			continue
-		}
-		return probe.at(end) || probe.at(token.Semicolon)
-	}
+	kind := p.peek(next - p.pos).Kind
+	return kind == token.Ellipsis || startsType(kind)
 }
 
 func (p *parser) parseType() ast.TypeExpr {
@@ -238,6 +239,9 @@ func (p *parser) parseType() ast.TypeExpr {
 			return base
 		}
 		var args []ast.TypeExpr
+		if p.at(token.Rbrack) {
+			p.errorAtCurrent("parser.type_args.empty", "expected type argument")
+		}
 		for !p.at(token.Rbrack) && !p.at(token.EOF) {
 			args = append(args, p.parseType())
 			if !p.match(token.Comma) {
@@ -335,11 +339,13 @@ func (p *parser) parseInterfaceType() ast.TypeExpr {
 			parsedTerms := p.parseInterfaceTerms()
 			if len(parsedTerms) == 1 && !parsedTerms[0].Approx {
 				embeds = append(embeds, parsedTerms[0].Type)
+			} else if len(terms) != 0 {
+				embeds = append(embeds, ast.TypeExpr{Kind: ast.TypeInterface, Terms: parsedTerms, Span: spanJoin(parsedTerms[0].Span, parsedTerms[len(parsedTerms)-1].Span)})
 			} else {
 				terms = append(terms, parsedTerms...)
 			}
 		}
-		p.optionalSemicolon()
+		p.expectSeparator(token.Rbrace)
 		p.ensureProgress(before, "parser.progress.interface", exprEnd)
 	}
 	end := p.expect(token.Rbrace, "parser.type.interface", "expected } after interface")

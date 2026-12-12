@@ -1,0 +1,10 @@
+package main
+
+func duplicate[T any](value any) {
+	switch value.(type) {
+	case []T:
+	case []T: // ERROR hirgen.typeswitch.case.duplicate
+	}
+}
+
+func main() {}

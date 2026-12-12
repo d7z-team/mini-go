@@ -1,0 +1,7 @@
+package main
+
+import "unsafe"
+
+func main() {
+	_ = unsafe.Sizeof(make([]int, -1)) // ERROR hirgen.builtin.make.size.negative
+}

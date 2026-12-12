@@ -26,7 +26,7 @@ func (a *analyzer) validateConstantTarget(expr ast.Expression, target types.Type
 	if !a.info.TypeExact(target) {
 		return true
 	}
-	if expr.Name == "nil" || expr.Literal == "nil" {
+	if a.info.IsNil(expr) {
 		switch view.Shape() {
 		case types.Pointer, types.Slice, types.Map, types.Function, types.Interface, types.Any, types.Waitable:
 			return true
@@ -58,10 +58,7 @@ func (a *analyzer) validateConstantTarget(expr ast.Expression, target types.Type
 	if primitive == types.PrimitiveBool || primitive == types.PrimitiveString {
 		valid = primitive == sourcePrimitive
 		if !valid && conversion && primitive == types.PrimitiveString {
-			value, ok := a.evaluateConstantExpression(expr, a.info.NodeScopes[expr.NodeID])
-			rational, numeric := value.Rational()
-			_, integer := rational.Integer()
-			valid = ok && numeric && integer
+			valid = types.IsIntegerType(a.info.TypeTable, info.Type)
 		}
 	} else if _, ok := view.NumericInfo(); ok {
 		_, sourceNumeric := sourceView.NumericInfo()

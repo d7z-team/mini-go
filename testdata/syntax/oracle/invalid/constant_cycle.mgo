@@ -1,0 +1,5 @@
+package main
+
+const a, b = b, a // ERROR semantic.const.cycle
+
+func main() {}

@@ -5,6 +5,19 @@ import (
 	"testing"
 )
 
+func TestCanonicalTupleRoundTrip(t *testing.T) {
+	table := new(TypeTable)
+	input := "tuple(Local, Array<3, Ptr<other.Item>>, function(variadic Slice<Int>))"
+	parser := NewParser("", table)
+	ref, err := parser.Parse(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := FormatWithTable(table, ref); got != input {
+		t.Fatalf("formatted tuple = %q, want %q", got, input)
+	}
+}
+
 func TestTypeTableIncrementalIndexIsIsolatedAfterValueCopy(t *testing.T) {
 	original := &TypeTable{}
 	first := TypeNode{
@@ -139,8 +152,8 @@ func TestTypeTablePreservesDefinedAndAliasIdentity(t *testing.T) {
 	if table.Underlying(alias) != intType || table.Underlying(score) != intType {
 		t.Fatalf("unexpected underlying types: alias=%#v score=%#v", table.Underlying(alias), table.Underlying(score))
 	}
-	if !table.Assignable(score, intType) || !table.Assignable(intType, score) || table.Assignable(score, TypeRef{Kind: Named, Node: "node.level"}) {
-		t.Fatal("defined type identity must remain distinct while preserving unnamed underlying assignment")
+	if !table.Assignable(score, alias) || table.Assignable(score, intType) || table.Assignable(intType, score) || table.Assignable(score, TypeRef{Kind: Named, Node: "node.level"}) {
+		t.Fatal("aliases share assignability and defined types require conversion")
 	}
 	declared := table.DeclaredNamed("example")
 	if len(declared) != 3 || declared[0].Identity.DeclID != "Alias" || declared[1].Identity.DeclID != "Level" || declared[2].Identity.DeclID != "Score" {

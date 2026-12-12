@@ -13,12 +13,18 @@ func (m *moduleInstance) methodReceiverTypes(valueType string) (*moduleInstance,
 		inner := elem.String()
 		if target, name, ok := m.qualifiedTypeModule(inner); ok {
 			module = target
+			if module.executable.Types[name].Identity.ModulePath != module.modulePath() {
+				name = inner
+			}
 			return module, []string{"Ptr<" + name + ">", name}
 		}
 		return module, []string{valueType, inner}
 	}
 	if target, name, ok := m.qualifiedTypeModule(valueType); ok {
 		module = target
+		if module.executable.Types[name].Identity.ModulePath != module.modulePath() {
+			name = valueType
+		}
 		return module, []string{name}
 	}
 	return module, []string{valueType}
@@ -36,55 +42,28 @@ func (m *moduleInstance) qualifiedTypeModule(typ string) (*moduleInstance, strin
 	if cached, ok := m.qualifiedTypeCache.load(typ); ok && cached.revision == revision {
 		return cached.module, cached.name, cached.found
 	}
-	if m.executable != nil {
-		modulePath := strings.TrimSpace(m.executable.Artifact.Module.Path)
-		prefix := modulePath + "."
-		if modulePath != "" && strings.HasPrefix(typ, prefix) {
-			name := strings.TrimSpace(typ[len(prefix):])
-			if name != "" && !strings.Contains(name, ".") {
-				if _, ok := m.executable.Types[name]; ok {
-					m.qualifiedTypeCache.store(typ, qualifiedTypeResolution{module: m, name: name, revision: revision, found: true})
-					return m, name, true
-				}
+	resolution := qualifiedTypeResolution{revision: revision}
+	if dot := strings.LastIndexByte(typ, '.'); dot > 0 && dot < len(typ)-1 {
+		path, name := typ[:dot], strings.TrimSpace(typ[dot+1:])
+		key := types.TypeKey{ModulePath: path, DeclID: types.DeclID(name)}
+		var target *moduleInstance
+		if m.modulePath() == path {
+			target = m
+		} else if m.registry != nil {
+			target = m.registry.modules[path]
+		}
+		if target == nil || target.executable == nil || target.executable.Types[name].Identity != key {
+			target = nil
+			if m.registry != nil {
+				target = m.registry.instances[key]
 			}
 		}
-	}
-	if m.registry == nil {
-		m.cacheQualifiedTypeResolution(typ, qualifiedTypeResolution{revision: revision})
-		return nil, "", false
-	}
-	var bestModule *moduleInstance
-	var bestPath string
-	var bestName string
-	for modulePath, module := range m.registry.modules {
-		prefix := modulePath + "."
-		if !strings.HasPrefix(typ, prefix) || len(modulePath) <= len(bestPath) {
-			continue
+		if target != nil {
+			resolution.module, resolution.name, resolution.found = target, name, true
 		}
-		name := strings.TrimSpace(typ[len(prefix):])
-		if name == "" || strings.Contains(name, ".") {
-			continue
-		}
-		if module == nil || module.executable == nil {
-			continue
-		}
-		if _, ok := module.executable.Types[name]; !ok {
-			continue
-		}
-		bestModule = module
-		bestPath = modulePath
-		bestName = name
 	}
-	if bestModule == nil {
-		m.cacheQualifiedTypeResolution(typ, qualifiedTypeResolution{revision: revision})
-		return nil, "", false
-	}
-	m.cacheQualifiedTypeResolution(typ, qualifiedTypeResolution{module: bestModule, name: bestName, revision: revision, found: true})
-	return bestModule, bestName, true
-}
-
-func (m *moduleInstance) cacheQualifiedTypeResolution(typ string, resolution qualifiedTypeResolution) {
 	m.qualifiedTypeCache.store(typ, resolution)
+	return resolution.module, resolution.name, resolution.found
 }
 
 func (m *moduleInstance) localizeType(typ string) string {
@@ -101,11 +80,11 @@ func (m *moduleInstance) localizeType(typ string) string {
 	if m != nil && m.executable != nil {
 		modulePath = strings.TrimSpace(m.executable.Artifact.Module.Path)
 	}
-	localized, ok := rewriteRuntimeTypeText(typ, func(ref types.TypeRef) types.TypeRef {
-		if ref.Kind == types.Named && modulePath != "" && ref.Named.ModulePath == modulePath {
-			ref.Named.ModulePath = ""
+	localized, ok := rewriteRuntimeTypeText(typ, func(key types.TypeKey) types.TypeKey {
+		if modulePath != "" && key.ModulePath == modulePath {
+			key.ModulePath = ""
 		}
-		return ref
+		return key
 	})
 	if ok {
 		if m != nil {
@@ -133,20 +112,13 @@ func (m *moduleInstance) qualifyLocalType(typ string) string {
 	if modulePath == "" {
 		return typ
 	}
-	qualified, ok := rewriteRuntimeTypeText(typ, func(ref types.TypeRef) types.TypeRef {
-		if ref.Kind == types.Named && ref.Named.ModulePath == "" {
-			if _, ok := m.executable.Types[string(ref.Named.DeclID)]; ok {
-				ref.Named.ModulePath = modulePath
-			}
-			return ref
-		}
-		if ref.Kind == types.Primitive {
-			name := types.PrimitiveName(ref.Primitive)
-			if _, ok := m.executable.Types[name]; ok {
-				return types.TypeRef{Kind: types.Named, Named: types.TypeKey{ModulePath: modulePath, DeclID: types.DeclID(name)}}
+	qualified, ok := rewriteRuntimeTypeText(typ, func(key types.TypeKey) types.TypeKey {
+		if key.ModulePath == "" {
+			if node, ok := m.executable.Types[string(key.DeclID)]; ok {
+				return node.Identity
 			}
 		}
-		return ref
+		return key
 	})
 	if ok {
 		m.qualifyTypeCache.store(typ, qualified)

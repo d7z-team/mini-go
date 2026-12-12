@@ -1,0 +1,6 @@
+package main
+
+type Value int
+type Container struct{ Value; Value } // ERROR semantic.struct.field.duplicate
+
+func main() {}

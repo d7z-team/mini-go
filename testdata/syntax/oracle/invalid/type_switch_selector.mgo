@@ -1,0 +1,13 @@
+package main
+
+type box struct{ value any }
+
+func Main(value any) {
+	var target box
+	switch target.value := value.(type) { // ERROR parser.typeswitch.guard.binding
+	case int:
+		_ = target
+	}
+}
+
+func main() {}

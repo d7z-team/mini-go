@@ -1,0 +1,11 @@
+package main
+
+type Bad struct { // ERROR semantic.type.defined.cycle
+	Next Bad
+}
+
+func Main() int64 {
+	return 0
+}
+
+func main() {}

@@ -31,7 +31,9 @@ func runtimeMutexUnlock(state *chan bool) { panic("intrinsic") }
 }
 
 func TestAssemblySourceDiagnostics(t *testing.T) {
-	for _, test := range []compileDiagnosticCase{
+	for _, test := range []struct {
+		name, source, code string
+	}{
 		{"missing guard", "asm func leaf(s string) int { i := find_byte s,0,len(s),'b'; return i }\nfunc Main() int {return leaf(\"abc\")}", "compiler.asm.guard"},
 		{"assignment outside block", "func Main() int { x:=1; return asm{x=2; yield x} }", "semantic.asm.assignment"},
 		{"function return in block", "func Main() int {return asm { return 1; yield 2 }}", "semantic.asm.return"},

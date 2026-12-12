@@ -23,6 +23,8 @@ func TestInstantiateRejectsNegativeRuntimeLimits(t *testing.T) {
 		{MaxGuestBytes: -1},
 		{MaxResidentBytes: -1},
 		{MaxBoundaryBytes: -1},
+		{MaxResultSnapshotBytes: -1},
+		{MaxScopeDuration: -2},
 		{MaxPendingEvents: -1},
 		{MaxBoundaryDepth: -1},
 		{MaxRetainedRevisions: -1},
@@ -38,29 +40,22 @@ func TestInstantiateRejectsNegativeRuntimeLimits(t *testing.T) {
 }
 
 func TestArtifactLoadLimitsRejectOversizedShape(t *testing.T) {
-	artifact := ir.NewArtifact("test/load", "load")
-	artifact.Functions = []ir.Function{{
-		ID: "fn.main",
-		Code: testMicroCode([]string{"Bool"}, []ir.Instruction{
-			{Op: ir.OpZero, Payload: testTypePayload("Bool")},
-			{Op: ir.OpJump, Payload: ir.JumpPayload{Target: 2}},
-			{Op: ir.OpReturn, Payload: ir.ReturnPayload{}},
-		}, [][2][]uint32{{nil, {0}}, {{testReleaseOperand(0)}, nil}, {nil, nil}}),
-	}}
-	err := validateArtifactLoad(&artifact, normalizeLoadOptions(LoadOptions{MaxInstructions: 1}))
-	if err == nil || !strings.Contains(err.Error(), "instruction limit exceeded") {
-		t.Fatalf("validate artifact limit error = %v", err)
+	artifact := microcodeLoopArtifact(t, 9)
+	attachRuntimeTestTypeNodes(&artifact)
+	archive, err := ir.NewPackageArchive(&artifact)
+	if err != nil {
+		t.Fatal(err)
 	}
-	artifact = microcodeLoopArtifact(t, 9)
 	size := len(artifact.Functions[0].Code.Instructions)
-	for _, limit := range []int{1, size - 1, size} {
-		err := validateArtifactLoad(&artifact, normalizeLoadOptions(LoadOptions{MaxInstructions: limit}))
-		if limit < size {
-			if err == nil || !strings.Contains(err.Error(), "instruction limit exceeded") {
+	for _, input := range []ir.PackageArchive{archive, {Artifact: archive.Artifact, ArtifactHash: archive.ArtifactHash}} {
+		for _, limit := range []int{size - 1, size} {
+			loader := newLoader()
+			loader.Limits = normalizeLoadOptions(LoadOptions{MaxInstructions: limit}).packageLimits()
+			remaining := size
+			_, err := openPackageWithinGraphBudget(input, loader.Limits, &remaining)
+			if (err != nil) != (limit < size) {
 				t.Fatalf("micro-instruction limit %d: %v", limit, err)
 			}
-		} else if err != nil {
-			t.Fatal(err)
 		}
 	}
 }

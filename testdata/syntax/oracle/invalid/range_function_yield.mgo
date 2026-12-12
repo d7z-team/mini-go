@@ -1,0 +1,7 @@
+package main
+
+func each(yield func(int)) { yield(1) }
+
+func main() {
+	for v := range each { println(v) } // ERROR hirgen.range.func.signature
+}

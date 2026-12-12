@@ -318,8 +318,8 @@ func (machine *executionMachine) run(instructionBudget int) (outcome runOutcome)
 	attempted := 0
 	executed := 0
 	defer func() { outcome.executed = executed }()
-	if machine.cancelRequestedScopes() != nil {
-		return failedRun(context.Canceled)
+	if foreground := machine.cancelRequestedScopes(); foreground != nil {
+		return failedRun(foreground.cancellationError())
 	}
 	if machine.paused != nil {
 		machine.pushRunnableFront(machine.paused)
@@ -455,7 +455,7 @@ func (machine *executionMachine) runTask(task *executionTask, slice *taskSlice) 
 			return taskYield{kind: taskYieldComplete}, nil, errors.New("execution task has no frame")
 		}
 		if limit := machine.vm.limits.MaxCallDepth; limit > 0 && len(task.frames) > limit {
-			return taskYield{}, nil, fmt.Errorf("execution call depth limit exceeded: max %d", limit)
+			return taskYield{}, nil, ResourceLimitError{Code: "execution.call_depth_limit", Message: fmt.Sprintf("execution call depth limit exceeded: max %d", limit)}
 		}
 		current := task.frames[len(task.frames)-1]
 		if current != nil && current.frame != nil {
@@ -483,7 +483,7 @@ func (machine *executionMachine) runTask(task *executionTask, slice *taskSlice) 
 			var values []vmValue
 			var err error
 			if callFrame.hasResultLocals() {
-				values, err = callFrame.currentResultValues()
+				values, err = callFrame.currentResultValues(machine.returnsToHost(task, current))
 			} else {
 				values, err = callFrame.normalizeReturnValues(nil)
 			}
@@ -502,8 +502,10 @@ func (machine *executionMachine) runTask(task *executionTask, slice *taskSlice) 
 		pc := callFrame.pc
 		inst := &callFrame.function.Instructions[pc]
 		retrying := task.retryInstruction
-		if task.execution != nil && task.execution.cancelRequested.Load() {
-			return taskYield{}, nil, context.Canceled
+		if task.execution != nil {
+			if err := task.execution.cancellationError(); err != nil {
+				return taskYield{}, nil, err
+			}
 		}
 		if machine.vm.interruptRequested.Load() {
 			return taskYield{}, nil, context.Canceled

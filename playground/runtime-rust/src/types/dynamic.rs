@@ -373,6 +373,10 @@ impl TypeRegistry {
                             if field.embedded {
                                 text.push_str("embedded ");
                             }
+                            if !field.package_path.is_empty() {
+                                text.push_str(&field.package_path);
+                                text.push('.');
+                            }
                             text.push_str(&field.name);
                             text.push(':');
                             self.write_canonical(&self.resolve(module, &field.r#type)?, text)?;
@@ -715,6 +719,7 @@ impl TypeRegistry {
                     }
                     output.push(wire::Field {
                         name: field.name,
+                        package_path: String::new(),
                         r#type: candidate.import_type(&field.typ, max_nodes, max_depth)?,
                         tag: field.tag,
                         embedded: field.embedded,

@@ -1,0 +1,44 @@
+package lib
+
+import . "slices"
+
+type Box[T any] struct {
+	Value T
+}
+
+type Count int
+
+func Identity[T any](v T) T {
+	return v
+}
+
+func Value() int {
+	return 3
+}
+
+func Plus[T ~int](v T) int {
+	return Value() + int(v)
+}
+
+func Wrap[T any](v T) []T {
+	return []T{v}
+}
+
+func ConcreteBox() Box[int] {
+	return Box[int]{Value: 30}
+}
+
+func Sum[T ~int](values []T) T {
+	var sum T
+	for _, value := range All(values) {
+		sum += value
+	}
+	return sum
+}
+
+func Shadow[T any](value T) int {
+	{
+		type T = int
+		return T(6)
+	}
+}

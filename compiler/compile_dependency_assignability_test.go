@@ -213,14 +213,14 @@ func Empty(node nodes.Node) bool {
 func Count(node *nodes.IfNode) int { return len(node.Pipe.Decl) }
 `}}},
 		{ModulePath: "example/nodes", Files: []SourceFile{{Path: "nodes.mgo", Text: `package nodes
-type Position int
-func (Position) Position() Position { return 0 }
+type Pos int
+func (Pos) Position() Pos { return 0 }
 type NodeType int
 func (NodeType) Type() NodeType { return 0 }
-type Node interface { Position() Position; Type() NodeType; tree() int }
+type Node interface { Position() Pos; Type() NodeType; tree() int }
 type VariableNode struct{}
 type PipeNode struct { Decl []*VariableNode }
-type BranchNode struct { NodeType; Position; Pipe *PipeNode }
+type BranchNode struct { NodeType; Pos; Pipe *PipeNode }
 func (BranchNode) tree() int { return 0 }
 type IfNode struct { BranchNode }
 `}}},

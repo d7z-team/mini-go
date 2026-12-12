@@ -50,15 +50,16 @@ func (a *analyzer) compositeInfo(expr *ast.Expression) CompositeInfo {
 	case types.Map:
 		info.Key, info.Element, _ = view.Map()
 	case types.Struct:
-		fields, _ := view.StructFields()
+		fields := a.structFields(info.Type)
 		for _, field := range fields {
 			signature, isFunction := a.info.Relations.View(field.Type).Function()
 			info.Fields = append(info.Fields, CompositeField{
 				Name: field.Name, Type: field.Type, Tag: field.Tag, Embedded: field.Embedded,
-				Variadic: isFunction && signature.Variadic,
+				Variadic:    isFunction && signature.Variadic,
+				PackagePath: field.PackagePath,
 			})
 		}
-		info.ModulePath = a.typeModule(a.resolveAlias(info.Type))
+		info.External = !a.visibleMember("", a.typeModule(a.resolveAlias(info.Type)))
 	}
 	return info
 }
@@ -84,6 +85,11 @@ func (a *analyzer) analyzeCompositeElements(expr *ast.Expression, scope ScopeID)
 		target := composite.Element
 		if composite.Shape == types.Struct {
 			if entry.Key == nil && i < len(composite.Fields) {
+				field := composite.Fields[i]
+				if field.PackagePath != "" && !a.visibleMember(field.Name, field.PackagePath) ||
+					field.PackagePath == "" && composite.External && !isExported(field.Name) {
+					a.addDiagnostic("semantic.composite.unexported", "struct initializer uses an inaccessible field", entry.Value.Span)
+				}
 				target = composite.Fields[i].Type
 			} else if entry.Key != nil && entry.Key.Kind == ast.ExprIdent {
 				candidate, found := a.lookupSelector(composite.Type, entry.Key.Name, false)
@@ -91,6 +97,8 @@ func (a *analyzer) analyzeCompositeElements(expr *ast.Expression, scope ScopeID)
 					a.addDiagnostic("semantic.composite.ambiguous", "struct initializer names an ambiguous promoted field", entry.Key.Span)
 				} else if candidate.inaccessible {
 					a.addDiagnostic("semantic.composite.unexported", "struct initializer names an inaccessible field", entry.Key.Span)
+				} else if a.inLayout && (!found || candidate.selection.Kind != SelectionField) {
+					a.addDiagnostic("semantic.composite.field", "unknown struct field "+entry.Key.Name, entry.Key.Span)
 				}
 				if found && candidate.selection.Kind == SelectionField {
 					selection := candidate.selection

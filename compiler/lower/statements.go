@@ -7,6 +7,10 @@ import (
 )
 
 func (l *lowerer) lowerStatement(stmt ast.Statement, scope *funcScope) ([]ir.Statement, bool) {
+	if stmt.Kind == ast.StmtExpr && l.semantic.IsBuiltinCall(stmt.Expr, "panic") && len(stmt.Expr.Args) == 1 {
+		stmt.Kind = ast.StmtPanic
+		stmt.Expr = &stmt.Expr.Args[0]
+	}
 	switch stmt.Kind {
 	case ast.StmtYield:
 		if scope.yieldExit == "" {
@@ -26,14 +30,13 @@ func (l *lowerer) lowerStatement(stmt ast.Statement, scope *funcScope) ([]ir.Sta
 		}
 		return append(pre, ir.Statement{Kind: ir.StmtJump, Label: scope.yieldExit}), true
 	case ast.StmtDecl:
-		decls := statementDeclPtrs(&stmt)
-		if len(decls) == 0 {
+		if len(stmt.Decls) == 0 {
 			l.add("hirgen.stmt.decl.missing", "missing declaration statement", stmt.Span)
 			return nil, false
 		}
 		var out []ir.Statement
-		for _, decl := range decls {
-			lowered, ok := l.lowerLocalDecl(*decl, scope)
+		for _, decl := range stmt.Decls {
+			lowered, ok := l.lowerLocalDecl(decl, scope)
 			if !ok {
 				return nil, false
 			}
@@ -102,14 +105,8 @@ func (l *lowerer) lowerStatement(stmt ast.Statement, scope *funcScope) ([]ir.Sta
 		return out, true
 	case ast.StmtIf:
 		return l.lowerIf(stmt, scope)
-	case ast.StmtFor:
-		return l.lowerForWithLabel(stmt, scope, "")
-	case ast.StmtRange:
-		return l.lowerRangeWithLabel(stmt, scope, "")
-	case ast.StmtSwitch:
-		return l.lowerSwitchWithLabel(stmt, scope, "")
-	case ast.StmtSelect:
-		return l.lowerSelectWithLabel(stmt, scope, "")
+	case ast.StmtFor, ast.StmtRange, ast.StmtSwitch, ast.StmtSelect:
+		return l.lowerControl(stmt, scope, "")
 	case ast.StmtSend:
 		if len(stmt.Left) != 1 || len(stmt.Right) != 1 {
 			l.add("hirgen.send.shape", "send statement requires channel and value expressions", stmt.Span)
@@ -141,7 +138,7 @@ func (l *lowerer) lowerStatement(stmt ast.Statement, scope *funcScope) ([]ir.Sta
 		}
 		var expr ir.Expression
 		var ok bool
-		if isNilLiteral(*stmt.Expr) {
+		if l.semantic.IsNil(*stmt.Expr) {
 			expr = ir.Expression{Kind: ir.ExprLiteral, Type: l.hirType("Any"), Value: constant.Scalar("null")}
 			ok = true
 		} else {

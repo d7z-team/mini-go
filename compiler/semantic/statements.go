@@ -5,6 +5,25 @@ import (
 	"github.com/d7z-team/mini-go/compiler/types"
 )
 
+func (a *analyzer) trackLocal(id ObjectID, name ast.Identifier) {
+	if name.ID == 0 || name.Text == "_" {
+		return
+	}
+	a.localIndex[id] = len(a.localNames)
+	a.localNames = append(a.localNames, name)
+}
+
+// A plain assignment writes the identifier but reads the operands of an
+// index or selector. Compound assignments also read the destination.
+func (a *analyzer) analyzeWriteTarget(expr *ast.Expression, scope ScopeID) {
+	if expr == nil {
+		return
+	}
+	a.writeTarget = expr.NodeID
+	a.analyzeExpr(expr, scope)
+	a.writeTarget = 0
+}
+
 func (a *analyzer) analyzeBlock(block *ast.BlockStmt, parent ScopeID, child bool) {
 	if block == nil || block.NodeID == 0 {
 		return
@@ -35,7 +54,7 @@ func (a *analyzer) analyzeStmt(stmt *ast.Statement, scope ScopeID) {
 	}
 	if stmt.Expr != nil {
 		a.analyzeExpr(stmt.Expr, scope)
-		if stmt.Kind == ast.StmtExpr {
+		if stmt.Kind == ast.StmtExpr || stmt.Kind == ast.StmtDefer || stmt.Kind == ast.StmtGo {
 			a.validateExpressionStatement(*stmt.Expr)
 		}
 	}
@@ -43,7 +62,11 @@ func (a *analyzer) analyzeStmt(stmt *ast.Statement, scope ScopeID) {
 		if stmt.Kind == ast.StmtAssign && stmt.Op == ":=" && stmt.Left[i].Kind == ast.ExprIdent {
 			continue
 		}
-		a.analyzeExpr(&stmt.Left[i], scope)
+		if stmt.Kind == ast.StmtAssign && stmt.Op == "=" {
+			a.analyzeWriteTarget(&stmt.Left[i], scope)
+		} else {
+			a.analyzeExpr(&stmt.Left[i], scope)
+		}
 	}
 	for i := range stmt.Right {
 		a.analyzeExpr(&stmt.Right[i], scope)
@@ -71,12 +94,7 @@ func (a *analyzer) analyzeStmt(stmt *ast.Statement, scope ScopeID) {
 		}
 	}
 	if stmt.Kind == ast.StmtSend {
-		a.validateTypeParameterSend(stmt)
-		if len(stmt.Left) == 1 && len(stmt.Right) == 1 {
-			if _, elem, ok := a.info.Relations.View(a.info.Exprs[stmt.Left[0].NodeID].Type).Waitable(); ok {
-				a.validateAssignments(stmt.Right, []types.TypeRef{elem})
-			}
-		}
+		a.validateSend(stmt)
 	}
 	if stmt.Kind == ast.StmtAssign && stmt.Op == ":=" {
 		a.validateShortDeclaration(stmt.Left, scope)
@@ -95,6 +113,7 @@ func (a *analyzer) analyzeStmt(stmt *ast.Statement, scope ScopeID) {
 					}
 					a.declare(scope, ObjectVar, expr.Name, expr.NodeID, typ, true, false)
 					if object, ok := a.info.Lookup(scope, expr.Name); ok {
+						a.trackLocal(object.ID, expr.NameID)
 						a.info.Exprs[expr.NodeID] = ExprInfo{Type: typ, Mode: ExprValue, Object: object.ID, Category: ValueAddressable}
 					}
 				}
@@ -122,8 +141,17 @@ func (a *analyzer) analyzeStmt(stmt *ast.Statement, scope ScopeID) {
 	}
 	if stmt.Cond != nil {
 		a.analyzeExpr(stmt.Cond, scope)
-		if a.info.Exprs[stmt.Cond.NodeID].Mode == ExprNoValue {
+		condition := a.info.Exprs[stmt.Cond.NodeID]
+		switch {
+		case condition.Mode == ExprNoValue:
 			a.addDiagnostic("semantic.condition.no_value", "condition expression produces no value", stmt.Cond.Span)
+		case len(condition.Results) > 1:
+			a.addDiagnostic("semantic.condition.arity", "condition requires a single value", stmt.Cond.Span)
+		case condition.Mode == ExprType || a.info.TypeExact(condition.Type) && !primitiveIs(a.info.Relations.View(condition.Type), types.PrimitiveBool):
+			a.addDiagnostic("semantic.condition.type", "condition must be boolean", stmt.Cond.Span)
+		case condition.Type.Kind == types.TypeParameter && a.typeParameterInScope(condition.Type, stmt.Cond.NodeID) &&
+			!a.deferTypeParameterCheck(condition.Type) && !a.typeParameterUnaryAllowed(condition.Type, "!"):
+			a.addDiagnostic("semantic.condition.type", "condition must be boolean", stmt.Cond.Span)
 		}
 	}
 	if stmt.Post != nil {
@@ -144,13 +172,49 @@ func (a *analyzer) analyzeStmt(stmt *ast.Statement, scope ScopeID) {
 	a.analyzeCaseClauses(stmt, scope)
 	for i := range stmt.Results {
 		a.analyzeExpr(&stmt.Results[i], scope)
-		if a.info.Exprs[stmt.Results[i].NodeID].Mode == ExprNoValue {
-			a.addDiagnostic("semantic.return.no_value", "return expression produces no value", stmt.Results[i].Span)
+	}
+	if stmt.Kind == ast.StmtReturn {
+		a.validateReturn(stmt, scope)
+	}
+}
+
+func (a *analyzer) validateReturn(stmt *ast.Statement, scope ScopeID) {
+	if len(stmt.Results) == 0 {
+		for _, field := range a.resultFields {
+			if field.Name == "" {
+				a.addDiagnostic("hirgen.return.bare", "bare return requires named results", stmt.Span)
+				return
+			}
+			if object, ok := a.info.Lookup(scope, field.Name); ok && object.Node != field.NodeID {
+				a.addDiagnostic("hirgen.return.named_shadow", "named result "+field.Name+" is shadowed at bare return", stmt.Span)
+			}
+		}
+		return
+	}
+	count := len(stmt.Results)
+	for i := range stmt.Results {
+		expr := &stmt.Results[i]
+		info := a.info.Exprs[expr.NodeID]
+		switch info.Mode {
+		case ExprNoValue:
+			a.addDiagnostic("semantic.return.no_value", "return expression produces no value", expr.Span)
+		case ExprMultiValue:
+			count += len(info.Results) - 1
+			if len(stmt.Results) != 1 {
+				a.addDiagnostic("hirgen.return.results", "multi-valued call must be the only return expression", expr.Span)
+			}
+		default:
+			// A generic call may only acquire its signature during specialization.
+			if expr.Kind == ast.ExprCall && !info.Type.Valid() && len(stmt.Results) == 1 {
+				return
+			}
 		}
 	}
-	if stmt.Kind == ast.StmtReturn && len(stmt.Results) != 0 {
-		a.validateAssignments(stmt.Results, a.resultTypes)
+	if count != len(a.resultTypes) {
+		a.addDiagnostic("hirgen.return.results", "return result count does not match function results", stmt.Span)
+		return
 	}
+	a.validateAssignments(stmt.Results, a.resultTypes)
 }
 
 func compoundAssignmentOperator(operator string) (string, bool) {
@@ -170,18 +234,24 @@ func (a *analyzer) analyzeRangeStmt(stmt *ast.Statement, parent ScopeID) {
 		return
 	}
 	a.analyzeExpr(stmt.Range, scope)
-	rangeType := a.info.Exprs[stmt.Range.NodeID].Type
-	keyType, valueType := a.rangeTypes(rangeType)
-	if rangeType.Kind == types.TypeParameter && a.typeParameterInScope(rangeType, stmt.Range.NodeID) && !keyType.Valid() && !valueType.Valid() {
-		if constraint, ok := a.info.Relations.View(rangeType).Constraint(); ok {
-			if constraint.Kind == types.Any {
-				a.addDiagnostic("semantic.generic.range_constraint", "type parameter constraint has no common range type", stmt.Range.Span)
-			} else if _, complete := a.info.Relations.View(constraint).TypeSetTerms(); complete {
-				a.addDiagnostic("semantic.generic.range_constraint", "type parameter constraint has no common range type", stmt.Range.Span)
+	operand := a.info.Exprs[stmt.Range.NodeID]
+	rangeType := operand.Type
+	if stmt.Op == "=" {
+		a.analyzeWriteTarget(stmt.Key, scope)
+		a.analyzeWriteTarget(stmt.Value, scope)
+	}
+	keyType, valueType := a.rangeTypes(stmt, rangeType)
+	if types.IsIntegerType(a.info.TypeTable, rangeType) && operand.Untyped {
+		if stmt.Op == "=" && stmt.Key != nil && stmt.Key.Name != "_" {
+			keyType = a.info.Exprs[stmt.Key.NodeID].Type
+			if keyType.Valid() && !types.IsIntegerType(a.info.TypeTable, keyType) {
+				a.addDiagnostic("semantic.range.integer.target", "untyped integer range requires an integer target", stmt.Key.Span)
 			}
 		}
+		a.validateConstantTarget(*stmt.Range, keyType, false)
 	}
-	if stmt.Op == ":=" {
+	switch stmt.Op {
+	case ":=":
 		var left []ast.Expression
 		if stmt.Key != nil {
 			left = append(left, *stmt.Key)
@@ -192,9 +262,18 @@ func (a *analyzer) analyzeRangeStmt(stmt *ast.Statement, parent ScopeID) {
 		a.validateShortDeclaration(left, scope)
 		a.declareRangeTarget(stmt.Key, keyType, scope)
 		a.declareRangeTarget(stmt.Value, valueType, scope)
-	} else {
-		a.analyzeExpr(stmt.Key, scope)
-		a.analyzeExpr(stmt.Value, scope)
+	case "=":
+		iterationTypes := [2]types.TypeRef{keyType, valueType}
+		for i, target := range []*ast.Expression{stmt.Key, stmt.Value} {
+			if target != nil && target.Name != "_" {
+				info := a.info.Exprs[target.NodeID]
+				if info.Type.Valid() && !info.Category.Assignable() {
+					a.addDiagnostic("semantic.assign.target", "range target is not assignable", target.Span)
+				} else if !a.assignmentAllowed(iterationTypes[i], info.Type, target.NodeID) {
+					a.addDiagnostic("semantic.range.assign", "iteration value is not assignable to range target", target.Span)
+				}
+			}
+		}
 	}
 	a.analyzeBlock(&stmt.Body, scope, true)
 }
@@ -206,6 +285,7 @@ func (a *analyzer) declareRangeTarget(expr *ast.Expression, typ types.TypeRef, s
 	a.info.NodeScopes[expr.NodeID] = scope
 	a.declare(scope, ObjectVar, expr.Name, expr.NodeID, typ, true, false)
 	if object, ok := a.info.Lookup(scope, expr.Name); ok && object.Scope == scope {
+		a.trackLocal(object.ID, expr.NameID)
 		a.info.Exprs[expr.NodeID] = ExprInfo{
 			Type: typ, Mode: ExprValue, Object: object.ID,
 			Category: ValueAddressable,
@@ -213,60 +293,76 @@ func (a *analyzer) declareRangeTarget(expr *ast.Expression, typ types.TypeRef, s
 	}
 }
 
-func (a *analyzer) rangeTypes(ref types.TypeRef) (types.TypeRef, types.TypeRef) {
+func (a *analyzer) rangeTypes(stmt *ast.Statement, ref types.TypeRef) (types.TypeRef, types.TypeRef) {
+	core := ref
 	if ref.Kind == types.TypeParameter {
 		terms, ok := a.typeParameterTerms(ref)
 		if !ok || len(terms) == 0 {
+			if a.typeParameterInScope(ref, stmt.Range.NodeID) && !a.deferTypeParameterCheck(ref) {
+				a.addDiagnostic("semantic.generic.range_constraint", "type parameter constraint has no common range type", stmt.Range.Span)
+			}
 			return types.TypeRef{}, types.TypeRef{}
 		}
-		first := a.info.Relations.View(terms[0])
+		core = terms[0]
+		first := a.info.Relations.View(core)
 		for _, term := range terms[1:] {
 			current := a.info.Relations.View(term)
-			if first.Shape() == types.Waitable && current.Shape() == types.Waitable {
-				firstDir, firstElem, firstOK := first.Waitable()
-				currentDir, currentElem, currentOK := current.Waitable()
-				if !firstOK || !currentOK || firstDir == types.ChannelSend || currentDir == types.ChannelSend ||
-					!a.info.Relations.Identical(firstElem, currentElem).OK {
-					return types.TypeRef{}, types.TypeRef{}
+			if firstDir, firstElem, channel := first.Waitable(); channel {
+				direction, elem, ok := current.Waitable()
+				if ok && firstDir != types.ChannelSend && direction != types.ChannelSend && a.info.Relations.Identical(firstElem, elem).OK {
+					continue
 				}
+			} else if a.info.Relations.UnderlyingIdentical(core, term).OK {
 				continue
 			}
-			if !a.info.Relations.UnderlyingIdentical(terms[0], term).OK {
-				return types.TypeRef{}, types.TypeRef{}
-			}
+			a.addDiagnostic("semantic.generic.range_constraint", "type parameter constraint has no common range type", stmt.Range.Span)
+			return types.TypeRef{}, types.TypeRef{}
 		}
-		return a.rangeTypes(terms[0])
 	}
-	view := a.info.Relations.View(ref)
-	if _, elem, ok := view.Array(); ok {
-		return types.Builtin(types.PrimitiveInt), elem
-	}
-	if elem, ok := view.Elem(); ok && view.Shape() == types.Slice {
-		return types.Builtin(types.PrimitiveInt), elem
-	}
-	if key, elem, ok := view.Map(); ok {
-		return key, elem
-	}
-	if _, elem, ok := view.Waitable(); ok {
+	view := a.info.Relations.View(core)
+	if direction, elem, ok := view.Waitable(); ok {
+		if direction == types.ChannelSend {
+			a.addDiagnostic("semantic.range.channel.direction", "cannot range over a send-only channel", stmt.Range.Span)
+		}
+		if stmt.Value != nil {
+			a.addDiagnostic("hirgen.range.chan.targets", "channel range accepts at most one iteration variable", stmt.Value.Span)
+		}
 		return elem, types.TypeRef{}
 	}
-	if primitive, ok := view.Primitive(); ok {
-		if primitive == types.PrimitiveString {
-			return types.Builtin(types.PrimitiveInt), types.Builtin(types.PrimitiveInt32)
+	if types.IsIntegerType(a.info.TypeTable, core) {
+		if stmt.Value != nil {
+			a.addDiagnostic("hirgen.range.integer.targets", "integer range accepts at most one iteration variable", stmt.Value.Span)
 		}
-		if numeric, ok := view.NumericInfo(); ok && (numeric.Kind == types.NumericSigned || numeric.Kind == types.NumericUnsigned) {
-			return types.Builtin(types.PrimitiveInt), types.TypeRef{}
-		}
+		return ref, types.TypeRef{}
 	}
-	if signature, ok := view.Function(); ok && len(signature.Params) == 1 {
-		if yield, ok := a.info.Relations.View(signature.Params[0].Type).Function(); ok {
-			if len(yield.Params) == 1 {
-				return yield.Params[0].Type, types.TypeRef{}
-			}
-			if len(yield.Params) >= 2 {
-				return yield.Params[0].Type, yield.Params[1].Type
-			}
+	if primitive, ok := view.Primitive(); ok && primitive == types.PrimitiveString {
+		return types.Builtin(types.PrimitiveInt), types.Builtin(types.PrimitiveInt32)
+	}
+	if key, elem, ok := a.indexTypes(core); ok {
+		return key, elem
+	}
+	if signature, ok := view.Function(); ok {
+		if signature.Variadic || len(signature.Params) != 1 || len(signature.Results) != 0 {
+			a.addDiagnostic("hirgen.range.func.signature", "invalid range iterator signature", stmt.Range.Span)
+			return types.TypeRef{}, types.TypeRef{}
 		}
+		yield, ok := a.info.Relations.View(signature.Params[0].Type).Function()
+		if !ok || yield.Variadic || len(yield.Params) > 2 || len(yield.Results) != 1 ||
+			!a.info.Relations.Identical(yield.Results[0], types.Builtin(types.PrimitiveBool)).OK {
+			a.addDiagnostic("hirgen.range.func.signature", "invalid range yield signature", stmt.Range.Span)
+			return types.TypeRef{}, types.TypeRef{}
+		}
+		if len(yield.Params) == 0 && stmt.Key != nil || len(yield.Params) < 2 && stmt.Value != nil {
+			a.addDiagnostic("hirgen.range.func.targets", "range function target count exceeds yielded value count", stmt.Span)
+		}
+		var values [2]types.TypeRef
+		for i, param := range yield.Params {
+			values[i] = param.Type
+		}
+		return values[0], values[1]
+	}
+	if a.info.TypeExact(core) {
+		a.addDiagnostic("hirgen.range.type", "cannot range over this value", stmt.Range.Span)
 	}
 	return types.TypeRef{}, types.TypeRef{}
 }
@@ -284,6 +380,10 @@ func (a *analyzer) validateExpressionStatement(expr ast.Expression) {
 		return
 	}
 	call := a.info.Calls[expr.NodeID]
+	if call.Kind == CallLayout {
+		a.addDiagnostic("semantic.statement.builtin_value", "result of layout query must be used", expr.Span)
+		return
+	}
 	if call.Kind == CallConversion {
 		a.addDiagnostic("semantic.statement.conversion", "conversion cannot be used as an expression statement", expr.Span)
 		return

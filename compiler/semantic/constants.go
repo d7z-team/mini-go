@@ -13,6 +13,7 @@ type constantBinding struct {
 	expr  ast.Expression
 	typ   ast.TypeExpr
 	scope ScopeID
+	index int
 }
 
 const (
@@ -58,7 +59,7 @@ func (a *analyzer) bindConstantDecl(decl ast.ValueDecl, scope ScopeID) {
 		if !ok || object.Kind != ObjectConst || object.Blank || i >= len(decl.Values) {
 			continue
 		}
-		a.constantBindings[object.ID] = constantBinding{expr: decl.Values[i], typ: decl.Type, scope: scope}
+		a.constantBindings[object.ID] = constantBinding{expr: decl.Values[i], typ: decl.Type, scope: scope, index: decl.ConstIndex}
 	}
 }
 
@@ -93,7 +94,10 @@ func (a *analyzer) evaluateConstantObject(id ObjectID) (constant.Value, bool) {
 		return value, valid
 	}
 	a.constantStates[id] = constantEvaluating
+	previous := a.constIndex
+	a.constIndex = binding.index
 	value, ok := a.evaluateConstantExpression(binding.expr, binding.scope)
+	a.constIndex = previous
 	if !ok {
 		a.constantStates[id] = constantFailed
 		return constant.Value{}, false
@@ -132,10 +136,7 @@ func (a *analyzer) evaluateConstantExpression(expr ast.Expression, scope ScopeID
 		if literal == "true" || literal == "false" {
 			value, ok = constant.Value{Text: literal, Type: "Bool", Untyped: true}, true
 		} else if strings.HasSuffix(literal, "i") {
-			imaginaryPart, valid := constant.Numeric(strings.TrimSuffix(literal, "i"), "Float64", true)
-			if valid {
-				value, ok = constant.Complex(constant.Value{Text: "0"}, imaginaryPart, "Complex128", true)
-			}
+			value, ok = constant.ParseImaginaryLiteral(literal)
 		} else if len(literal) >= 2 && literal[0] == '\'' {
 			text, err := strconv.Unquote(literal)
 			if err == nil && len([]rune(text)) == 1 {
@@ -158,16 +159,23 @@ func (a *analyzer) evaluateConstantExpression(expr ast.Expression, scope ScopeID
 			}
 		}
 	case ast.ExprIdent:
-		if expr.Name == "true" || expr.Name == "false" {
-			value, ok = constant.Value{Text: expr.Name, Type: "Bool", Untyped: true}, true
-			break
-		}
 		object, found := a.info.Object(a.info.Uses[expr.NodeID])
 		if !found {
 			object, found = a.info.Lookup(scope, expr.Name)
 		}
 		if found && object.Kind == ObjectConst {
-			value, ok = a.evaluateConstantObject(object.ID)
+			if object.Scope != a.info.Universe {
+				value, ok = a.evaluateConstantObject(object.ID)
+				break
+			}
+			switch object.Name {
+			case "true", "false":
+				value, ok = constant.Value{Text: object.Name, Type: "Bool", Untyped: true}, true
+			case "iota":
+				if a.constIndex >= 0 {
+					value, ok = constant.Integer(strconv.Itoa(a.constIndex), "Int", true)
+				}
+			}
 		}
 	case ast.ExprSelector:
 		if expr.Operand != nil && expr.Operand.Kind == ast.ExprIdent {
@@ -310,10 +318,30 @@ func (a *analyzer) importedConstant(export DependencyExport) (constant.Value, bo
 }
 
 func (a *analyzer) evaluateConstantCall(expr ast.Expression, scope ScopeID) (constant.Value, bool) {
+	// An array bound can refer to a package constant before its declaration
+	// is analyzed. Layout queries need the operand's type even in this pass.
+	if expr.Callee != nil && a.info.NodeScopes[expr.NodeID] == 0 && a.layoutBuiltin(expr.Callee, scope) != "" {
+		a.analyzeExpr(&expr, scope)
+		return a.info.Constant(expr.NodeID)
+	}
 	if expr.Callee == nil || expr.Callee.Kind != ast.ExprIdent {
 		return constant.Value{}, false
 	}
 	name := strings.TrimSpace(expr.Callee.Name)
+	object, found := a.info.Object(a.info.Uses[expr.Callee.NodeID])
+	if !found {
+		object, found = a.info.Lookup(scope, name)
+	}
+	if found && (object.Kind == ObjectType || object.Kind == ObjectTypeParam) && len(expr.Args) == 1 {
+		value, valid := a.evaluateConstantExpression(expr.Args[0], scope)
+		if !valid {
+			return constant.Value{}, false
+		}
+		return a.convertConstant(value, object.Type)
+	}
+	if !found || object.Kind != ObjectBuiltin {
+		return constant.Value{}, false
+	}
 	if name == "complex" && len(expr.Args) == 2 {
 		realPart, rok := a.evaluateConstantExpression(expr.Args[0], scope)
 		imaginaryPart, iok := a.evaluateConstantExpression(expr.Args[1], scope)
@@ -342,13 +370,6 @@ func (a *analyzer) evaluateConstantCall(expr ast.Expression, scope ScopeID) (con
 		return constant.Numeric(text, typ, value.Untyped)
 	}
 	if len(expr.Args) == 1 {
-		if object, ok := a.info.Lookup(scope, name); ok && (object.Kind == ObjectType || object.Kind == ObjectTypeParam) {
-			value, valid := a.evaluateConstantExpression(expr.Args[0], scope)
-			if !valid {
-				return constant.Value{}, false
-			}
-			return a.convertConstant(value, object.Type)
-		}
 		if name == "len" {
 			if value, ok := a.evaluateConstantExpression(expr.Args[0], scope); ok {
 				if text, ok := value.StringValue(); ok {
@@ -358,7 +379,7 @@ func (a *analyzer) evaluateConstantCall(expr ast.Expression, scope ScopeID) (con
 		}
 		if name == "len" || name == "cap" {
 			arg := expr.Args[0]
-			if !ContainsNonConstantLenOperand(arg) {
+			if !ContainsNonConstantLenOperand(arg, a.info) {
 				if length, ok := a.constantArrayOperandLength(arg, scope); ok {
 					return constant.Integer(strconv.FormatInt(length, 10), "Int", true)
 				}
@@ -451,27 +472,45 @@ func (a *analyzer) constantArrayOperandLength(expr ast.Expression, scope ScopeID
 
 // ContainsNonConstantLenOperand reports calls or receives that require evaluating
 // an array operand of len/cap or an index-only range.
-func ContainsNonConstantLenOperand(expr ast.Expression) bool {
-	if expr.Kind == ast.ExprCall || expr.Kind == ast.ExprReceive {
-		return true
+func ContainsNonConstantLenOperand(expr ast.Expression, checked ...*ProgramInfo) bool {
+	var info *ProgramInfo
+	if len(checked) != 0 {
+		info = checked[0]
 	}
-	children := []*ast.Expression{expr.Left, expr.Right, expr.Operand, expr.Callee, expr.Index, expr.Start, expr.End, expr.Max}
-	for _, child := range children {
-		if child != nil && ContainsNonConstantLenOperand(*child) {
-			return true
+	var visit func(*ast.Expression) bool
+	visit = func(current *ast.Expression) bool {
+		if current == nil {
+			return false
 		}
-	}
-	for i := range expr.Args {
-		if ContainsNonConstantLenOperand(expr.Args[i]) {
+		switch current.Kind {
+		case ast.ExprReceive:
 			return true
+		case ast.ExprCall:
+			if info == nil || info.Exprs[current.NodeID].Mode != ExprConstant && info.Calls[current.NodeID].Kind != CallConversion {
+				return true
+			}
+			if info.Exprs[current.NodeID].Mode == ExprConstant {
+				return false
+			}
 		}
-	}
-	for i := range expr.Items {
-		if expr.Items[i].Key != nil && ContainsNonConstantLenOperand(*expr.Items[i].Key) || ContainsNonConstantLenOperand(expr.Items[i].Value) {
-			return true
+		for _, child := range []*ast.Expression{current.Left, current.Right, current.Operand, current.Callee, current.Index, current.Start, current.End, current.Max} {
+			if visit(child) {
+				return true
+			}
 		}
+		for i := range current.Args {
+			if visit(&current.Args[i]) {
+				return true
+			}
+		}
+		for i := range current.Items {
+			if visit(current.Items[i].Key) || visit(&current.Items[i].Value) {
+				return true
+			}
+		}
+		return false
 	}
-	return false
+	return visit(&expr)
 }
 
 func (a *analyzer) arrayLength(expr ast.Expression, scope ScopeID) (int64, bool) {

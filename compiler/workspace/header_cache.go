@@ -12,14 +12,8 @@ import (
 )
 
 type cachedPackageHeader struct {
-	source      SourcePackage
 	header      PackageHeader
 	diagnostics []source.Diagnostic
-}
-
-type packageHeaderCache struct {
-	mu     sync.RWMutex
-	values map[string]cachedPackageHeader
 }
 
 func loadSnapshotHeader(snapshot SourceSnapshot, buildTarget target.Target, limits Limits) (cachedPackageHeader, error) {
@@ -33,11 +27,11 @@ func loadSnapshotHeader(snapshot SourceSnapshot, buildTarget target.Target, limi
 	raw := snapshot.data.source
 	selected, diagnostics, err := selectPackage(raw, buildTarget)
 	if err != nil || source.HasErrors(diagnostics) {
-		return cachedPackageHeader{source: raw, diagnostics: diagnostics}, err
+		return cachedPackageHeader{diagnostics: diagnostics}, err
 	}
 	header, scannedDiagnostics := scanPackageHeader(ownSourceSnapshot(selected), limits)
 	diagnostics = append(diagnostics, scannedDiagnostics...)
-	value := cachedPackageHeader{source: raw, header: header, diagnostics: diagnostics}
+	value := cachedPackageHeader{header: header, diagnostics: diagnostics}
 	snapshot.data.mu.Lock()
 	if snapshot.data.headers == nil {
 		snapshot.data.headers = make(map[snapshotHeaderKey]cachedPackageHeader)
@@ -52,27 +46,6 @@ func loadSnapshotHeader(snapshot SourceSnapshot, buildTarget target.Target, limi
 	snapshot.data.headers[key] = value
 	snapshot.data.mu.Unlock()
 	return value, nil
-}
-
-func (l *Loader) loadPackageHeader(modulePath string) (SourcePackage, PackageHeader, []source.Diagnostic, bool, error) {
-	l.headers.mu.RLock()
-	cached, found := l.headers.values[modulePath]
-	l.headers.mu.RUnlock()
-	if found {
-		return cached.source, cached.header, cloneDiagnostics(cached.diagnostics), true, nil
-	}
-	snapshot, found, err := loadSourceSnapshot(l.sources, modulePath)
-	if err != nil || !found {
-		return SourcePackage{}, PackageHeader{}, nil, found, err
-	}
-	cached, err = loadSnapshotHeader(snapshot, l.target, l.limits)
-	if err != nil {
-		return SourcePackage{}, PackageHeader{}, nil, true, err
-	}
-	l.headers.mu.Lock()
-	l.headers.values[modulePath] = cached
-	l.headers.mu.Unlock()
-	return cached.source, cached.header, cloneDiagnostics(cached.diagnostics), true, nil
 }
 
 func clonePackageHeader(header PackageHeader) PackageHeader {
@@ -107,7 +80,6 @@ type Loader struct {
 	sources   SourceSet
 	target    target.Target
 	limits    Limits
-	headers   *packageHeaderCache
 	mu        sync.RWMutex
 	lastRoots string
 	lastGraph *HeaderGraph
@@ -119,8 +91,7 @@ func NewLoader(sources SourceSet, buildTarget target.Target, limits Limits) (*Lo
 		return nil, err
 	}
 	return &Loader{
-		sources: sources, target: normalized, limits: normalizeLimits(limits),
-		headers: &packageHeaderCache{values: make(map[string]cachedPackageHeader)},
+		sources: sources, target: normalized, limits: limits.Normalized(),
 	}, nil
 }
 

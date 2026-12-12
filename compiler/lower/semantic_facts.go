@@ -50,15 +50,6 @@ func (l *lowerer) semanticOperator(node ast.NodeID) (check.OperatorSelection, bo
 	return selection, ok && selection.Selection.Kind == check.SelectionMethod
 }
 
-func (l *lowerer) semanticMethodInfo(expr ast.Expression) (methodInfo, bool, bool) {
-	selection, ok := l.semanticSelection(expr)
-	if !ok || selection.Kind != check.SelectionMethod && selection.Kind != check.SelectionMethodExpression {
-		return methodInfo{}, false, false
-	}
-	method, found := l.methodInfoFromSelection(selection)
-	return method, selection.Interface, found
-}
-
 func (l *lowerer) methodInfoFromSelection(selection check.Selection) (methodInfo, bool) {
 	signature := selection.Signature
 	if selection.Kind == check.SelectionMethodExpression {
@@ -66,6 +57,12 @@ func (l *lowerer) methodInfoFromSelection(selection check.Selection) (methodInfo
 			return methodInfo{}, false
 		}
 		signature.Params = signature.Params[1:]
+	}
+	if selection.Interface {
+		if !selection.DeclaringReceiver.Valid() || selection.Name == "" {
+			return methodInfo{}, false
+		}
+		return methodInfo{InterfaceMethod: selection.Name, Receiver: selection.DeclaringReceiver, Signature: signature}, true
 	}
 	receiver := l.formatSemanticType(selection.DeclaringReceiver)
 	if receiver == "" {
@@ -99,26 +96,6 @@ func (l *lowerer) methodInfoFromSelection(selection check.Selection) (methodInfo
 	return methodInfo{
 		ModulePath: modulePath, FunctionID: function,
 		Receiver: selection.DeclaringReceiver, Signature: signature,
-	}, true
-}
-
-func (l *lowerer) semanticInterfaceMethodInfo(expr ast.Expression) (interfaceMethodInfo, bool) {
-	selection, ok := l.semanticSelection(expr)
-	if !ok || !selection.Interface || selection.Kind != check.SelectionMethod && selection.Kind != check.SelectionMethodExpression {
-		return interfaceMethodInfo{}, false
-	}
-	signature := selection.Signature
-	if selection.Kind == check.SelectionMethodExpression {
-		if len(signature.Params) == 0 {
-			return interfaceMethodInfo{}, false
-		}
-		signature.Params = signature.Params[1:]
-	}
-	if !selection.Receiver.Valid() {
-		return interfaceMethodInfo{}, false
-	}
-	return interfaceMethodInfo{
-		InterfaceType: selection.Receiver, Method: selection.Name, Signature: signature,
 	}, true
 }
 

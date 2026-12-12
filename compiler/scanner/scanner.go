@@ -13,7 +13,7 @@ import (
 const byteOrderMark = '\uFEFF'
 
 const (
-	DefaultMaxSourceBytes = 16 << 20
+	DefaultMaxSourceBytes = 4 << 20
 	DefaultMaxTokens      = 1_000_000
 	DefaultMaxDiagnostics = 100
 )

@@ -23,7 +23,11 @@ type IndexedSourceSet struct {
 	directories map[string]string
 	entries     []string
 
-	packages map[string]*indexedPackage
+	packages                   map[string]*indexedPackage
+	limits                     Limits
+	readMu                     sync.Mutex
+	files                      map[string]ResourceFile
+	sourceBytes, resourceBytes int
 }
 
 type indexedPackage struct {
@@ -35,20 +39,25 @@ type indexedPackage struct {
 // DiscoverIndexedPackageTree maps directories to bare import paths while
 // deferring all file reads until Package is called.
 func DiscoverIndexedPackageTree(fsys fs.FS, root string) (SourceSet, error) {
-	return discoverIndexedTree(fsys, root, "")
+	return discoverIndexedTree(fsys, root, "", Limits{})
 }
 
 // DiscoverIndexedSourceTree maps a tree below one module path while deferring
 // file reads until Package is called.
 func DiscoverIndexedSourceTree(fsys fs.FS, root, modulePath string) (SourceSet, error) {
+	return DiscoverIndexedSourceTreeWithLimits(fsys, root, modulePath, Limits{})
+}
+
+// DiscoverIndexedSourceTreeWithLimits bounds the indexed files and retained input.
+func DiscoverIndexedSourceTreeWithLimits(fsys fs.FS, root, modulePath string, limits Limits) (SourceSet, error) {
 	modulePath, err := normalizeModulePath(modulePath)
 	if err != nil {
 		return nil, err
 	}
-	return discoverIndexedTree(fsys, root, modulePath)
+	return discoverIndexedTree(fsys, root, modulePath, limits)
 }
 
-func discoverIndexedTree(fsys fs.FS, root, modulePath string) (SourceSet, error) {
+func discoverIndexedTree(fsys fs.FS, root, modulePath string, limits Limits) (SourceSet, error) {
 	if fsys == nil {
 		return nil, errors.New("nil indexed source filesystem")
 	}
@@ -61,13 +70,16 @@ func discoverIndexedTree(fsys fs.FS, root, modulePath string) (SourceSet, error)
 		return nil, fmt.Errorf("open source root %q: %w", root, err)
 	}
 	set := &IndexedSourceSet{
-		tree: tree, modulePath: modulePath, directories: make(map[string]string),
-		packages: make(map[string]*indexedPackage),
+		tree: tree, modulePath: modulePath, directories: make(map[string]string), limits: limits.Normalized(),
+		packages: make(map[string]*indexedPackage), files: make(map[string]ResourceFile),
 	}
 	err = walkSourceFiles(tree, func(name string) error {
 		classification := classifyPackageFile(name)
 		if !classification.resource {
 			return nil
+		}
+		if len(set.entries) == set.limits.MaxFiles {
+			return fmt.Errorf("source tree file limit exceeded: max %d", set.limits.MaxFiles)
 		}
 		set.entries = append(set.entries, name)
 		if !classification.discoverPackage {
@@ -82,6 +94,9 @@ func discoverIndexedTree(fsys fs.FS, root, modulePath string) (SourceSet, error)
 			packagePath = directory
 		} else if directory != "." {
 			packagePath += "/" + directory
+		}
+		if _, exists := set.directories[packagePath]; !exists && len(set.directories) == set.limits.MaxPackages {
+			return fmt.Errorf("source tree package limit exceeded: max %d", set.limits.MaxPackages)
 		}
 		set.directories[packagePath] = directory
 		return nil
@@ -131,6 +146,8 @@ func (s *IndexedSourceSet) PackageSnapshot(modulePath string) (SourceSnapshot, b
 }
 
 func (s *IndexedSourceSet) loadPackage(modulePath, directory string) (SourcePackage, error) {
+	s.readMu.Lock()
+	defer s.readMu.Unlock()
 	pkg := SourcePackage{ModulePath: modulePath, ID: PackageID{Namespace: "std", Path: modulePath}}
 	if s.modulePath != "" {
 		relative := strings.TrimPrefix(strings.TrimPrefix(modulePath, s.modulePath), "/")
@@ -148,12 +165,26 @@ func (s *IndexedSourceSet) loadPackage(modulePath, directory string) (SourcePack
 		if !directSource && !resource {
 			continue
 		}
-		data, err := fs.ReadFile(s.tree, name)
-		if err != nil {
-			return SourcePackage{}, fmt.Errorf("read package file %q: %w", name, err)
+		file, found := s.files[name]
+		if !found {
+			budget := s.limits.MaxResourceBytes - s.resourceBytes
+			if classification.source {
+				budget = min(s.limits.MaxSourceBytes, s.limits.MaxTotalSourceBytes-s.sourceBytes)
+			}
+			data, err := ReadSourceFile(s.tree, name, budget)
+			if err != nil {
+				return SourcePackage{}, fmt.Errorf("read package file %q: %w", name, err)
+			}
+			file = ResourceFile{Data: data, Hash: source.HashText(string(data))}
+			s.files[name] = file
+			if classification.source {
+				s.sourceBytes += len(data)
+			} else {
+				s.resourceBytes += len(data)
+			}
 		}
 		if directSource {
-			file := source.File{Path: name, Text: string(data)}
+			file := source.File{Path: name, Text: string(file.Data)}
 			if classification.test {
 				pkg.TestFiles = append(pkg.TestFiles, file)
 			} else {
@@ -161,8 +192,9 @@ func (s *IndexedSourceSet) loadPackage(modulePath, directory string) (SourcePack
 			}
 		}
 		if resource && classification.resource {
-			pkg.Resources = append(pkg.Resources, ResourceFile{Path: resourcePath, Data: data, Hash: source.HashText(string(data))})
+			file.Path = resourcePath
+			pkg.Resources = append(pkg.Resources, file)
 		}
 	}
-	return normalizePackage(pkg)
+	return normalizePackageResources(pkg, true)
 }

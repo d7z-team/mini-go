@@ -1,0 +1,11 @@
+package main
+
+const true = 42
+
+func make(value int) int { return value }
+func new(value int) int  { return value }
+
+func main() {
+	var nil = true
+	println(make(nil) + new(2))
+}

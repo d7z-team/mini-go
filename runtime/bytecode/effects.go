@@ -36,6 +36,8 @@ func OpcodeEffects(op Opcode) Effects {
 	case OpCallDirect, OpTailCallDirect, OpCallValue, OpCallInterface, OpDeferPush,
 		OpSpawn, OpInitModule, OpLoadExport, OpReturn, OpPanic, OpRecover:
 		return EffectTrap | EffectAllocate | EffectCall
+	case OpDeferGroup, OpDeferPushTo:
+		return EffectTrap | EffectAllocate | EffectWriteShared | EffectControl
 	case OpCallImport:
 		return EffectTrap | EffectAllocate | EffectSuspend | EffectHost
 	case OpReflect:

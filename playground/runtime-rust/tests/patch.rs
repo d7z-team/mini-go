@@ -665,7 +665,7 @@ fn deferred_closure_runs_old_code_then_releases_the_revision() {
             ),
             (
                 "defer_push",
-                json!({"owner_depth":0}),
+                json!(null),
                 json!({"inputs":[[0,0]],"release":[0]}),
             ),
             (

@@ -15,40 +15,44 @@ import (
 // DependencyExport is the compiler-only source semantics view of an imported
 // package export. Canonical text is restricted to this artifact boundary.
 type DependencyExport struct {
-	RequiredOps []string `json:"required_ops,omitempty"`
-	ModulePath  string
-	Name        string
-	ID          string
-	Kind        ObjectKind
-	Type        string
-	Underlying  string
-	Value       json.RawMessage
-	Fields      []DependencyTypeField
-	Methods     []DependencyTypeMethod
-	Variadic    bool
-	Untyped     bool
-	TypeParams  []string
+	RequiredOps    []string `json:"required_ops,omitempty"`
+	ModulePath     string
+	Name           string
+	ID             string
+	Kind           ObjectKind
+	Type           string
+	Underlying     string
+	InstanceModule string
+	DisplayName    string
+	Value          json.RawMessage
+	Fields         []DependencyTypeField
+	Methods        []DependencyTypeMethod
+	Variadic       bool
+	Untyped        bool
+	TypeParams     []DependencyTypeParameter
 
 	// Decoded facts belong to one analyzer's dependency snapshot.
 	constantValue *constant.Value
 }
 
 type DependencyTypeField struct {
-	Name     string
-	Type     string
-	Variadic bool
-	Tag      string
-	Embedded bool
+	Name        string
+	Type        string
+	Variadic    bool
+	Tag         string
+	Embedded    bool
+	PackagePath string
 }
 
 type DependencyTypeMethod struct {
-	Name       string
-	Receiver   string
-	Signature  string
-	Variadic   bool
-	FunctionID string
-	ModulePath string
-	TypeParams []DependencyTypeParameter
+	Name             string
+	Receiver         string
+	Signature        string
+	Variadic         bool
+	FunctionID       string
+	ModulePath       string
+	DefinitionModule string
+	TypeParams       []DependencyTypeParameter
 }
 
 type DependencyTypeParameter struct {
@@ -110,7 +114,7 @@ func (a *analyzer) registerDependencies(exports []DependencyExport) {
 		}
 		_ = a.info.TypeTable.Add(types.TypeNode{
 			ID:   types.TypeID("dependency." + export.ModulePath + "." + export.Name),
-			Kind: types.Named, Identity: key,
+			Kind: types.Named, Identity: key, InstanceModule: export.InstanceModule, Name: export.DisplayName,
 		})
 	}
 	modulePaths := make([]string, 0, len(a.dependencies))
@@ -118,6 +122,7 @@ func (a *analyzer) registerDependencies(exports []DependencyExport) {
 		modulePaths = append(modulePaths, modulePath)
 	}
 	sort.Strings(modulePaths)
+	var genericExports []DependencyExport
 	for _, modulePath := range modulePaths {
 		module := a.dependencies[modulePath]
 		names := make([]string, 0, len(module))
@@ -127,6 +132,9 @@ func (a *analyzer) registerDependencies(exports []DependencyExport) {
 		sort.Strings(names)
 		for _, name := range names {
 			export := module[name]
+			if len(export.TypeParams) != 0 {
+				genericExports = append(genericExports, export)
+			}
 			if export.Kind != ObjectType {
 				continue
 			}
@@ -147,7 +155,7 @@ func (a *analyzer) registerDependencies(exports []DependencyExport) {
 				fieldType := parseDependencyType(parser, field.Type)
 				if fieldType.Valid() {
 					node.Fields = append(node.Fields, types.Field{
-						Name: strings.TrimSpace(field.Name), Type: fieldType,
+						Name: strings.TrimSpace(field.Name), Type: fieldType, PackagePath: field.PackagePath,
 						Tag: field.Tag, Embedded: field.Embedded,
 					})
 				}
@@ -185,9 +193,9 @@ func (a *analyzer) registerDependencies(exports []DependencyExport) {
 				resolved := types.Method{
 					Name: strings.TrimSpace(method.Name), Receiver: parseDependencyType(methodParser, method.Receiver),
 					Signature: signature, FunctionID: strings.TrimSpace(method.FunctionID),
-					ModulePath: firstNonEmpty(method.ModulePath, modulePath),
+					ModulePath: firstNonEmpty(method.ModulePath, modulePath), DefinitionModule: method.DefinitionModule,
 				}
-				if len(method.TypeParams) != 0 {
+				if len(method.TypeParams) != 0 || len(export.TypeParams) != 0 {
 					a.info.Objects[objectID] = Object{ID: objectID, Kind: ObjectFunc, Name: method.Name, Type: methodType, ModulePath: modulePath, Exported: isExported(method.Name)}
 					a.info.GenericMethods = append(a.info.GenericMethods, GenericMethod{Method: resolved, Object: objectID})
 				} else {
@@ -195,6 +203,16 @@ func (a *analyzer) registerDependencies(exports []DependencyExport) {
 				}
 			}
 			_ = a.info.TypeTable.Replace(node)
+		}
+	}
+	for _, export := range genericExports {
+		parser := a.dependencyParser(export)
+		for _, param := range export.TypeParams {
+			node, _ := a.info.TypeTable.Node(parser.Bindings[param.Binding])
+			if constraint := parseDependencyType(parser, param.Constraint); constraint.Valid() {
+				node.Constraint = constraint
+				_ = a.info.TypeTable.Replace(node)
+			}
 		}
 	}
 }
@@ -224,16 +242,28 @@ func (a *analyzer) dependencyParser(export DependencyExport) *types.Parser {
 	parser := types.NewParser(export.ModulePath, a.info.TypeTable)
 	if len(export.TypeParams) != 0 {
 		parser.Bindings = make(map[string]types.TypeRef, len(export.TypeParams))
-		for _, name := range export.TypeParams {
-			id := types.TypeID("dependency.parameter." + export.ModulePath + "." + export.Name + "." + name)
+		for _, param := range export.TypeParams {
+			id := types.TypeID("dependency.parameter." + export.ModulePath + "." + export.Name + "." + param.Name)
 			ref := types.TypeRef{Kind: types.TypeParameter, Node: id}
 			if _, exists := a.info.TypeTable.Node(ref); !exists {
-				_ = a.info.TypeTable.Add(types.TypeNode{ID: id, Kind: types.TypeParameter, Name: name, Constraint: types.AnyType()})
+				_ = a.info.TypeTable.Add(types.TypeNode{ID: id, Kind: types.TypeParameter, Name: param.Name, Constraint: types.AnyType()})
 			}
-			parser.Bindings[name] = ref
+			parser.Bindings[param.Binding] = ref
 		}
 	}
 	return parser
+}
+
+func (a *analyzer) dependencyParameters(export DependencyExport) []types.TypeRef {
+	if len(export.TypeParams) == 0 {
+		return nil
+	}
+	parser := a.dependencyParser(export)
+	params := make([]types.TypeRef, len(export.TypeParams))
+	for i, param := range export.TypeParams {
+		params[i] = parser.Bindings[param.Binding]
+	}
+	return params
 }
 
 func (a *analyzer) dependencyType(export DependencyExport) types.TypeRef {

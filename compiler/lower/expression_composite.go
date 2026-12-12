@@ -17,9 +17,18 @@ func (l *lowerer) validateMapCompositeEntries(expr ast.Expression, keyType strin
 			l.add("hirgen.composite.map.key.missing", "map composite entry requires a key", expr.Span)
 			return false
 		}
-		key, ok := l.switchCaseConstantKey(*entry.Key, keyType, scope)
-		if !ok {
-			continue
+		key := "nil"
+		if !l.semantic.IsNil(*entry.Key) {
+			raw, typ, ok := l.constValue(*entry.Key, scope)
+			if !ok || typ == "" {
+				continue
+			}
+			if keyType != "" && keyType != "Any" {
+				if converted, target, ok := l.convertConstValue(raw, typ, keyType); ok {
+					raw, typ = converted, target
+				}
+			}
+			key = l.typeIdentity(typ) + ":" + string(raw.JSON())
 		}
 		if _, duplicate := seen[key]; duplicate {
 			l.add("hirgen.composite.map.duplicate", "map composite literal contains duplicate constant key", entry.Key.Span)
@@ -219,7 +228,6 @@ func (l *lowerer) lowerPromotedComposite(expr ast.Expression, composite check.Co
 
 func (l *lowerer) semanticStructLiteralFields(expr ast.Expression, info check.CompositeInfo) []structLiteralField {
 	out := make([]structLiteralField, 0, len(info.Fields))
-	external := strings.TrimSpace(info.ModulePath) != "" && strings.TrimSpace(info.ModulePath) != l.modulePath
 	declared := l.structDeclFields(expr.Type)
 	for i, field := range info.Fields {
 		variadic := field.Variadic
@@ -229,7 +237,7 @@ func (l *lowerer) semanticStructLiteralFields(expr ast.Expression, info check.Co
 		}
 		out = append(out, structLiteralField{
 			name: strings.TrimSpace(field.Name), typ: l.formatSemanticType(field.Type),
-			variadic: &variadic, span: span, external: external,
+			variadic: &variadic, span: span, external: info.External,
 		})
 	}
 	return out

@@ -6,13 +6,6 @@ let watcher;
 let pending = Promise.resolve();
 let disposed = false;
 
-function serverPath() {
-    const configured = vscode.workspace.getConfiguration('mini-go').get('lsp.path');
-    return configured && configured.trim() !== ''
-        ? configured
-        : 'mini-go';
-}
-
 async function stop() {
     const previous = client;
     client = undefined;
@@ -27,19 +20,21 @@ async function stop() {
 async function start() {
     watcher = vscode.workspace.createFileSystemWatcher('**/*.{mgo,mrpc}');
     try {
-    client = new LanguageClient(
-        'miniGoLSP',
-        'Mini-Go Language Server',
-        { command: serverPath(), args: ['lsp'] },
-        {
-            documentSelector: [{ scheme: 'file', language: 'mini-go' }],
-            initializationOptions: {
-                module: vscode.workspace.getConfiguration('mini-go').get('module', 'app'),
-                sources: vscode.workspace.getConfiguration('mini-go').get('sources', []),
+        const config = vscode.workspace.getConfiguration('mini-go');
+        const path = config.get('lsp.path', '');
+        client = new LanguageClient(
+            'miniGoLSP',
+            'Mini-Go Language Server',
+            { command: path.trim() ? path : 'mini-go', args: ['lsp'] },
+            {
+                documentSelector: [{ scheme: 'file', language: 'mini-go' }],
+                initializationOptions: {
+                    module: config.get('module', 'app'),
+                    sources: config.get('sources', []),
+                },
+                synchronize: { fileEvents: watcher },
             },
-            synchronize: { fileEvents: watcher },
-        },
-    );
+        );
         await client.start();
     } catch (error) {
         await stop();
@@ -48,7 +43,9 @@ async function start() {
 }
 
 function reportStartupError(error) {
-    vscode.window.showErrorMessage(`Mini-Go LSP: ${error.message}. Install mini-go on PATH or set mini-go.lsp.path to its executable path.`);
+    vscode.window.showErrorMessage(
+        `Mini-Go 语言服务器启动失败。请检查 PATH 或 mini-go.lsp.path 设置。\n${error.message}`,
+    );
 }
 
 function restart() {

@@ -5,32 +5,14 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"sort"
 	"testing"
 
 	"github.com/d7z-team/mini-go/compiler/source"
 	"github.com/d7z-team/mini-go/compiler/workspace"
+	"github.com/d7z-team/mini-go/stdlib"
 )
 
-func TestSyntaxCorpus(t *testing.T) {
-	valid, err := filepath.Glob("../testdata/syntax/valid/*.mgo")
-	if err != nil || len(valid) == 0 {
-		t.Fatalf("load valid syntax corpus: %v, files=%d", err, len(valid))
-	}
-	sort.Strings(valid)
-	for _, path := range valid {
-		t.Run(filepath.Base(path), func(t *testing.T) {
-			text, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			prepared, err := Prepare(syntaxRequest(string(text), Limits{}))
-			if err != nil || !prepared.Checked.OK() || prepared.Image == nil {
-				t.Fatalf("valid corpus failed: err=%v diagnostics=%#v", err, prepared.Checked.Diagnostics)
-			}
-		})
-	}
-
+func TestSyntaxRecoveryAndLimits(t *testing.T) {
 	recovery, err := filepath.Glob("../testdata/syntax/recovery/*.mgo")
 	if err != nil || len(recovery) == 0 {
 		t.Fatalf("load recovery syntax corpus: %v, files=%d", err, len(recovery))
@@ -40,7 +22,7 @@ func TestSyntaxCorpus(t *testing.T) {
 		if readErr != nil {
 			t.Fatal(readErr)
 		}
-		result, checkErr := Check(syntaxRequest(string(text), Limits{MaxDiagnostics: 8}))
+		result, checkErr := Check(syntaxRequest(string(text), Limits{MaxDiagnostics: 8}, nil))
 		if checkErr != nil || len(result.Diagnostics) == 0 || len(result.Diagnostics) > 9 {
 			t.Fatalf("recovery corpus %s: err=%v diagnostics=%#v", path, checkErr, result.Diagnostics)
 		}
@@ -55,7 +37,7 @@ func TestSyntaxCorpus(t *testing.T) {
 		if readErr != nil {
 			t.Fatal(readErr)
 		}
-		result, checkErr := Check(syntaxRequest(string(text), Limits{MaxTokens: 8, MaxDiagnostics: 4}))
+		result, checkErr := Check(syntaxRequest(string(text), Limits{MaxTokens: 8, MaxDiagnostics: 4}, nil))
 		if checkErr != nil {
 			t.Fatal(checkErr)
 		}
@@ -64,7 +46,7 @@ func TestSyntaxCorpus(t *testing.T) {
 }
 
 func TestSyntaxChaosMutationsAreDeterministic(t *testing.T) {
-	text, err := os.ReadFile("../testdata/syntax/valid/control.mgo")
+	text, err := os.ReadFile("../testdata/syntax/oracle/valid/control.mgo")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +67,7 @@ func TestSyntaxChaosMutationsAreDeterministic(t *testing.T) {
 		request := syntaxRequest(string(mutation), Limits{
 			MaxSourceBytes: 64 << 10, MaxTokens: 4096, MaxSyntaxDepth: 64,
 			MaxASTNodes: 4096, MaxDiagnostics: 16, MaxSpecializations: 64,
-		})
+		}, nil)
 		first, firstErr := Check(request)
 		second, secondErr := Check(request)
 		if firstErr != nil || secondErr != nil {
@@ -127,10 +109,19 @@ func TestSyntaxWorkspaceOrderIsDeterministic(t *testing.T) {
 }
 
 func FuzzCompilerPipeline(f *testing.F) {
+	standard, err := workspace.StandardLibrary(stdlib.Open())
+	if err != nil {
+		f.Fatal(err)
+	}
 	for _, path := range []string{
-		"../testdata/syntax/valid/control.mgo",
-		"../testdata/syntax/valid/functions.mgo",
-		"../testdata/syntax/valid/generic.mgo",
+		"../testdata/syntax/oracle/valid/control.mgo",
+		"../testdata/syntax/oracle/valid/functions.mgo",
+		"../testdata/syntax/oracle/valid/layout_bindings.mgo",
+		"../testdata/syntax/oracle/invalid/layout_recursive.mgo",
+		"../testdata/syntax/oracle/valid/generic.mgo",
+		"../testdata/syntax/oracle/valid/control_headers.mgo",
+		"../testdata/syntax/oracle/valid/signatures.mgo",
+		"../testdata/syntax/oracle/valid/array_and_type_parameters.mgo",
 		"../testdata/syntax/recovery/unterminated.mgo",
 	} {
 		text, err := os.ReadFile(path)
@@ -148,7 +139,7 @@ func FuzzCompilerPipeline(f *testing.F) {
 			MaxSourceBytes: 64 << 10, MaxTokens: 8192, MaxSyntaxDepth: 64,
 			MaxASTNodes: 8192, MaxDiagnostics: 16, MaxSpecializations: 128,
 		}
-		request := syntaxRequest(string(text), limits)
+		request := syntaxRequest(string(text), limits, standard)
 		first, err := Check(request)
 		if err != nil {
 			t.Fatal(err)
@@ -172,7 +163,7 @@ func FuzzCompilerPipeline(f *testing.F) {
 	})
 }
 
-func syntaxRequest(text string, limits Limits) Request {
+func syntaxRequest(text string, limits Limits, standard workspace.SourceSet) Request {
 	sources, err := workspace.NewMemorySourceSet([]workspace.SourcePackage{{
 		ModulePath: "syntax/main",
 		Files:      []source.File{{Path: "main.mgo", Text: text}},
@@ -180,5 +171,12 @@ func syntaxRequest(text string, limits Limits) Request {
 	if err != nil {
 		panic(err)
 	}
-	return Request{Root: "syntax/main", Sources: sources, Limits: limits}
+	request := Request{Root: "syntax/main", Sources: sources, Limits: limits}
+	if standard != nil {
+		request.Sources, err = workspace.MergeSourceSets(sources, standard)
+		if err != nil {
+			panic(err)
+		}
+	}
+	return request
 }

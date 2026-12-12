@@ -1,3 +1,0 @@
-package lib
-func Other[T ~int](x T) T { return T(helperB(int(x))) }
-func helperB(x int) int { return x+2 }

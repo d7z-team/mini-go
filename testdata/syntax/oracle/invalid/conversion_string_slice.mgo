@@ -1,0 +1,7 @@
+package main
+
+func Main() {
+	_ = []int64("go") // ERROR semantic.convert.type
+}
+
+func main() {}

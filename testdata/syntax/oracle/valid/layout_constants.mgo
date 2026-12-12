@@ -1,0 +1,33 @@
+package main
+
+import u "unsafe"
+
+type Buffer [width + u.Sizeof(amount())]byte
+type Index [u.Sizeof((*Index)(nil))]byte
+
+const width = u.Sizeof(record)
+
+var record Outer
+
+type Inner struct {
+	B byte
+	I uint32
+}
+
+type Outer struct {
+	Head byte
+	Inner
+	Tail [0]uint64
+}
+
+func amount() uint16 { panic("evaluated") }
+
+func main() {
+	var p *Outer
+	var c chan uint32
+	var v any = "go"
+	var off [u.Offsetof(p.I)]byte
+	println(len(Buffer{}), len(Index{}), len(off), u.Offsetof(p.Inner.I), u.Offsetof(p.Tail), u.Alignof(p.Tail))
+	println(u.Sizeof(<-c), u.Alignof(*p), u.Sizeof(v), u.Sizeof([]byte("data")), u.Sizeof(struct{}{}))
+	println(u.Sizeof(1), u.Sizeof('a'), u.Sizeof(1i), u.Sizeof([...]int16{1, 2, 3}))
+}

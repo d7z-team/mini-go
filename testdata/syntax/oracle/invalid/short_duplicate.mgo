@@ -1,0 +1,8 @@
+package main
+
+func Main() int64 {
+	x, x := int64(1), int64(2) // ERROR semantic.short.duplicate
+	return x
+}
+
+func main() {}

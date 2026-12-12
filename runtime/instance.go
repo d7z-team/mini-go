@@ -46,6 +46,8 @@ type Instance struct {
 	shutdownDone     chan struct{}
 	shutdownErr      error
 	hostCapabilities map[string]struct{}
+	releaseAdmission func()
+	serviceBudget    *ServiceBudget
 }
 
 func (p *Program) Instantiate(ctx context.Context, options InstanceOptions) (*Instance, error) {
@@ -57,6 +59,19 @@ func (p *Program) Instantiate(ctx context.Context, options InstanceOptions) (*In
 	}
 	if err := validateLimits(options.Limits); err != nil {
 		return nil, err
+	}
+	var release func()
+	if options.Budget != nil {
+		var err error
+		release, err = options.Budget.instances.reserve(ctx, 1)
+		if err != nil {
+			return nil, err
+		}
+		defer func() {
+			if release != nil {
+				release()
+			}
+		}()
 	}
 	installed := make(map[string]struct{})
 	if bridge, ok := options.FFI.(ffi.CapabilityBridge); ok {
@@ -120,6 +135,8 @@ func (p *Program) Instantiate(ctx context.Context, options InstanceOptions) (*In
 		}
 		return nil, err
 	}
+	instance.releaseAdmission, release = release, nil
+	instance.serviceBudget = options.Budget
 	instance.supervisor.Store(instance.executor.pool.job(instance.supervise))
 	if _, hasInit := vm.rootModule().executable.Functions[moduleInitFunctionID]; hasInit {
 		execution, startErr := instance.start(ctx, false, func(*instanceRevision) (int64, error) {

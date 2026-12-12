@@ -276,6 +276,7 @@ type Point struct { X int64 }
 func Main() {
 	var p Point
 	p = {X: 1}
+	_ = p
 }
 `,
 		},

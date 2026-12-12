@@ -1,0 +1,67 @@
+package main
+
+import (
+	"reflect"
+	"runtime/oracle/a"
+	"runtime/oracle/b"
+)
+
+func main() { println(Main()) }
+
+type failure int
+
+func (failure) Error() string { return "failed" }
+
+func Main() int {
+	var err error
+	var message interface{ Error() string } = err
+	err = message
+	if err != nil {
+		panic("nil error")
+	}
+	message = failure(1)
+	err = message
+	if err.Error() != "failed" || err != message {
+		panic("error method dispatch")
+	}
+	predeclared := reflect.TypeOf((*error)(nil)).Elem()
+	anonymous := reflect.TypeOf((*interface{ Error() string })(nil)).Elem()
+	if predeclared == anonymous || predeclared.Name() != "error" || predeclared.NumMethod() != 1 ||
+		!predeclared.Implements(anonymous) || !anonymous.Implements(predeclared) {
+		panic("error interface identity")
+	}
+	x, y := a.Value(), b.Value()
+	var key any = x
+	values := map[any]int{key: 1}
+	score := b.Typed(x) + b.Assert(key) + b.Dynamic(a.Getter()) + values[y]
+	if reflect.TypeOf(x) == reflect.TypeOf(y) && reflect.TypeOf(x).PkgPath() == "runtime/oracle/lib" {
+		score += 10
+	}
+	if reflect.TypeOf(a.Other()) != reflect.TypeOf(b.Other()) {
+		score += 100
+	}
+	if reflect.TypeOf(a.Nested()) == reflect.TypeOf(b.Nested()) {
+		score += 1000
+	}
+	if method, ok := reflect.TypeOf(y).MethodByName("Get"); ok {
+		score += int(method.Func.Call([]reflect.Value{reflect.ValueOf(y)})[0].Int())
+	}
+	privateA, privateB := a.Private(), b.Private()
+	keys := map[any]int{privateA: 1, privateB: 2}
+	if reflect.TypeOf(privateA) != reflect.TypeOf(privateB) && keys[privateA] == 1 && keys[privateB] == 2 {
+		score += 10000
+	}
+	privateBoxA, privateBoxB := reflect.TypeOf(a.PrivateBox()), reflect.TypeOf(b.PrivateBox())
+	if privateBoxA.Name() == "Box[struct { runtime/oracle/a.value int }]" &&
+		privateBoxB.Name() == "Box[struct { runtime/oracle/b.value int }]" && privateBoxA != privateBoxB {
+		score += 20000
+	}
+	typ := reflect.TypeOf(a.Nested())
+	if typ.Name() == "Box[runtime/oracle/lib.Box[[2]int]]" && typ.String() == "lib.Box[runtime/oracle/lib.Box[[2]int]]" {
+		score += 40000
+	}
+	if reflect.TypeOf(a.Other()).String() == "lib.Box[runtime/oracle/a.Local]" && reflect.TypeOf(x).Name() == "Box[int]" {
+		score += 80000
+	}
+	return score
+}

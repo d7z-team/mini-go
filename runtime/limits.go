@@ -3,10 +3,27 @@ package runtime
 import (
 	"errors"
 	"fmt"
+	"time"
 )
 
 func allocationLimitError(limit int64) ResourceLimitError {
 	return ResourceLimitError{Code: "execution.allocation_limit", Message: fmt.Sprintf("execution allocation byte limit exceeded: max %d", limit)}
+}
+
+func (vm *vm) classifyMemoryLimit(err error) error {
+	var limit ResourceLimitError
+	if errors.As(err, &limit) {
+		return err
+	}
+	if errors.Is(err, errManagedResident) {
+		return errors.Join(err, ResourceLimitError{
+			Code: "execution.resident_limit", Message: fmt.Sprintf("execution resident byte limit exceeded: max %d", vm.limits.MaxResidentBytes),
+		})
+	}
+	if errors.Is(err, errManagedLimit) || errors.Is(err, errManagedCollection) {
+		return errors.Join(err, allocationLimitError(vm.limits.MaxGuestBytes))
+	}
+	return err
 }
 
 func (vm *vm) recordAllocationFailure(err error) {
@@ -82,7 +99,10 @@ func (vm *vm) reserveControlBytes(logicalBytes int64, batches ...*managedAllocat
 		if err == nil {
 			return reservation, nil
 		}
-		if err != errManagedCollection || attempt != 0 || !vm.owner.Load() {
+		if err != errManagedCollection {
+			return managedControlReservation{}, vm.classifyMemoryLimit(err)
+		}
+		if attempt != 0 || !vm.owner.Load() {
 			return managedControlReservation{}, allocationLimitError(limit)
 		}
 		if err := vm.collectMajorManaged(); err != nil {
@@ -115,7 +135,7 @@ func (vm *vm) reservePendingEvent() error {
 	for {
 		count := vm.pendingEvents.Load()
 		if limit := vm.limits.MaxPendingEvents; limit > 0 && count >= int64(limit) {
-			return fmt.Errorf("pending event limit exceeded: max %d", limit)
+			return ResourceLimitError{Code: "execution.event_limit", Message: fmt.Sprintf("pending event limit exceeded: max %d", limit)}
 		}
 		if vm.pendingEvents.CompareAndSwap(count, count+1) {
 			return nil
@@ -160,23 +180,31 @@ const (
 )
 
 var defaultLimits = Limits{
-	MaxSteps:             100_000_000,
-	MaxCallDepth:         1024,
-	MaxTasks:             4096,
-	MaxGuestBytes:        8 << 30,
-	MaxResidentBytes:     0,
-	MaxPendingEvents:     65_536,
-	MaxBoundaryDepth:     128,
-	MaxBoundaryBytes:     64 << 20,
-	MaxRetainedRevisions: 128,
-	MaxDynamicTypes:      4096,
-	MaxDynamicTypeBytes:  16 << 20,
+	MaxSteps:               100_000_000,
+	MaxCallDepth:           512,
+	MaxTasks:               256,
+	MaxGuestBytes:          64 << 20,
+	MaxResidentBytes:       128 << 20,
+	MaxPendingEvents:       1024,
+	MaxBoundaryDepth:       128,
+	MaxBoundaryBytes:       8 << 20,
+	MaxResultSnapshotBytes: 32 << 20,
+	MaxScopeDuration:       30 * time.Second,
+	MaxRetainedRevisions:   8,
+	MaxDynamicTypes:        1024,
+	MaxDynamicTypeBytes:    4 << 20,
 }
 
 // UnlimitedSteps disables the cumulative instruction budget for each scope.
 const UnlimitedSteps int64 = -1
 
+// UnlimitedScopeDuration disables the wall-clock deadline for a named scope.
+const UnlimitedScopeDuration time.Duration = -1
+
 func validateLimits(limits Limits) error {
+	if limits.MaxScopeDuration < 0 && limits.MaxScopeDuration != UnlimitedScopeDuration {
+		return errors.New("runtime limit MaxScopeDuration cannot be negative")
+	}
 	values := []struct {
 		name  string
 		value int64
@@ -189,6 +217,7 @@ func validateLimits(limits Limits) error {
 		{"MaxPendingEvents", int64(limits.MaxPendingEvents)},
 		{"MaxBoundaryDepth", int64(limits.MaxBoundaryDepth)},
 		{"MaxBoundaryBytes", limits.MaxBoundaryBytes},
+		{"MaxResultSnapshotBytes", limits.MaxResultSnapshotBytes},
 		{"MaxRetainedRevisions", int64(limits.MaxRetainedRevisions)},
 		{"MaxDynamicTypes", int64(limits.MaxDynamicTypes)},
 		{"MaxDynamicTypeBytes", limits.MaxDynamicTypeBytes},
@@ -213,6 +242,15 @@ func normalizeLimits(limits Limits) Limits {
 	}
 	if limits.MaxGuestBytes == 0 {
 		limits.MaxGuestBytes = defaultLimits.MaxGuestBytes
+	}
+	if limits.MaxResidentBytes == 0 {
+		limits.MaxResidentBytes = defaultLimits.MaxResidentBytes
+	}
+	if limits.MaxResultSnapshotBytes == 0 {
+		limits.MaxResultSnapshotBytes = defaultLimits.MaxResultSnapshotBytes
+	}
+	if limits.MaxScopeDuration == 0 {
+		limits.MaxScopeDuration = defaultLimits.MaxScopeDuration
 	}
 	if limits.MaxPendingEvents == 0 {
 		limits.MaxPendingEvents = defaultLimits.MaxPendingEvents

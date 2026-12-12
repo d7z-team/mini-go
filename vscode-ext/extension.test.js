@@ -4,7 +4,7 @@ const vm = require('node:vm');
 const test = require('node:test');
 
 test('server startup, queued restart, failure and shutdown release ownership', async () => {
-    let configured = '';
+    const settings = { 'lsp.path': '   ' };
     let restart;
     let changed;
     let watchers = 0;
@@ -15,7 +15,7 @@ test('server startup, queued restart, failure and shutdown release ownership', a
     const errors = [];
     const vscode = {
         workspace: {
-            getConfiguration: () => ({ get: (key, fallback) => key === 'lsp.path' ? configured : fallback }),
+            getConfiguration: () => ({ get: (key, fallback) => settings[key] ?? fallback }),
             createFileSystemWatcher: () => {
                 watchers++;
                 let disposed = false;
@@ -59,10 +59,15 @@ test('server startup, queued restart, failure and shutdown release ownership', a
     assert.equal(options[0].initializationOptions.sources.length, 0);
     assert.equal(active, 1);
     assert.equal(watchers, 1);
-    configured = '/controlled/bin/mini-go';
-    changed({ affectsConfiguration: () => true });
+    settings['lsp.path'] = '/controlled/bin/mini-go';
+    settings.module = 'example/app';
+    settings.sources = [{ module: 'rules', directory: '../rules' }];
+    changed({ affectsConfiguration: name => name === 'mini-go' });
+    await tick();
+    assert.equal(commands.at(-1).command, settings['lsp.path']);
+    assert.equal(options.at(-1).initializationOptions.module, 'example/app');
+    assert.deepEqual(options.at(-1).initializationOptions.sources, settings.sources);
     await Promise.all([restart(), restart()]);
-    assert.equal(commands.at(-1).command, configured);
     assert.equal(active, 1);
     assert.equal(watchers, 1);
     fail = true;

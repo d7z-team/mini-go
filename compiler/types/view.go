@@ -28,7 +28,7 @@ func (v TypeView) Shape() Kind {
 		return Invalid
 	}
 	underlying := v.Underlying()
-	if v.Ref.Kind == Named && underlying.Kind == Any {
+	if v.Ref.Kind == Named && underlying.Kind == Any || underlying == Builtin(PrimitiveError) {
 		return Interface
 	}
 	return underlying.Kind
@@ -143,18 +143,8 @@ func (v TypeView) StructFields() ([]Field, bool) {
 }
 
 func (v TypeView) Interface() ([]Method, []TypeTerm, bool, bool) {
-	if v.Ref.Kind == Named && v.Underlying().Kind == Any {
-		return []Method{}, []TypeTerm{}, false, true
-	}
-	if v.Table != nil {
-		node, ok := v.Table.IsInterface(v.Ref)
-		if !ok {
-			return nil, nil, false, false
-		}
-		return append([]Method(nil), node.Methods...), append([]TypeTerm(nil), node.Terms...), node.TypeSet, true
-	}
-	node, ok := v.underlyingNode()
-	if !ok || node.Kind != Interface {
+	node, ok := v.Table.IsInterface(v.Ref)
+	if !ok {
 		return nil, nil, false, false
 	}
 	methods := append([]Method(nil), node.Methods...)
@@ -166,19 +156,10 @@ func (v TypeView) Nilable() bool {
 	if !v.Ref.Valid() {
 		return false
 	}
-	if v.Ref.Kind == Any {
-		return true
-	}
-	if primitive, ok := v.Primitive(); ok {
-		switch primitive {
-		case PrimitiveFunction:
-			return true
-		default:
-			return false
-		}
-	}
 	switch v.Shape() {
-	case Slice, Map, Pointer, Waitable, Function, Interface:
+	case Primitive:
+		return v.Underlying().Primitive == PrimitiveFunction
+	case Any, Slice, Map, Pointer, Waitable, Function, Interface:
 		return true
 	default:
 		return false
@@ -208,7 +189,7 @@ func (v TypeView) comparable(seen map[TypeID]bool, strict bool) bool {
 	if !v.Ref.Valid() {
 		return false
 	}
-	if v.Ref.Kind == Any {
+	if underlying := v.Underlying(); underlying.Kind == Any || underlying == Builtin(PrimitiveError) {
 		return !strict
 	}
 	if primitive, ok := v.Primitive(); ok {

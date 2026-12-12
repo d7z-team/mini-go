@@ -288,6 +288,12 @@ func (i *Instance) RevisionRoots(ctx context.Context, generation uint64, limits 
 					}
 					ref := root
 					ref.Path += fmt.Sprintf("/defer %d", n)
+					if group := deferred.group; group != nil {
+						for node := group.head; node != nil && !stopped; node = node.next {
+							inspect(ref, newVMValue("Function", node.call.ref))
+						}
+						continue
+					}
 					inspect(ref, newVMValue("Function", deferred.ref))
 				}
 				for index, iterator := range frame.mapIteratorSlots {

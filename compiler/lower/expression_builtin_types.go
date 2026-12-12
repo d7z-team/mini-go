@@ -16,7 +16,13 @@ func (l *lowerer) isBuiltinCallName(name string, span source.Span, scope *funcSc
 }
 
 func (l *lowerer) typeConversionCallTarget(expr ast.Expression, scope *funcScope) (string, bool) {
-	if expr.Callee == nil || expr.Callee.Kind != ast.ExprIdent {
+	if expr.Callee == nil {
+		return "", false
+	}
+	if expr.Callee.Kind == ast.ExprDeref {
+		return l.resolveNamedTypeArgument(*expr.Callee, scope)
+	}
+	if expr.Callee.Kind != ast.ExprIdent {
 		return "", false
 	}
 	if expr.Callee.Name == "type" && expr.Callee.Type != nil && expr.Callee.Type.Kind != ast.TypeInvalid {
@@ -47,7 +53,7 @@ func (l *lowerer) resolveNamedTypeArgument(expr ast.Expression, scope *funcScope
 		if export, ok := l.dotImportExport(name, expr.Span); ok && export.Kind == check.ObjectType {
 			return l.importedTypeCanonicalName(name, export), true
 		}
-		return sourcePredeclaredType(name)
+		return check.PredeclaredTypeName(name)
 	case ast.ExprSelector:
 		if _, ok := l.selectorTypeExport(expr, scope); ok {
 			if typ := l.selectorConversionType(expr, scope); typ != "" {

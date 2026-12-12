@@ -18,6 +18,9 @@ func (a *analyzer) analyzeType(typ *ast.TypeExpr, scope ScopeID) {
 	if typ.Kind == ast.TypeName {
 		name := typ.Name
 		if object, ok := a.info.Lookup(scope, name); ok && (object.Kind == ObjectType || object.Kind == ObjectTypeParam) {
+			if a.inLayout && object.Kind == ObjectType && object.Scope == a.info.PackageScope {
+				a.resolveShape(object.Node)
+			}
 			a.info.Uses[typ.NodeID] = object.ID
 			ref = object.Type
 		} else if dot := strings.IndexByte(name, '.'); dot > 0 {
@@ -60,9 +63,7 @@ func (a *analyzer) analyzeType(typ *ast.TypeExpr, scope ScopeID) {
 			_ = a.info.TypeTable.Add(types.TypeNode{ID: id, Kind: types.Instance, Base: base, TypeArgs: args})
 			ref = types.TypeRef{Kind: types.Instance, Node: id}
 			a.info.Types[typ.NodeID] = TypeInfo{Type: ref}
-			if baseObject := a.info.Uses[typ.Base.NodeID]; baseObject != "" {
-				a.info.Instances[typ.NodeID] = InstanceInfo{Generic: baseObject, TypeArgs: args}
-			}
+			a.info.Instances[typ.NodeID] = InstanceInfo{Generic: a.info.Uses[typ.Base.NodeID], Base: base, TypeArgs: args}
 		}
 	}
 	a.analyzeType(typ.Elem, scope)
@@ -80,7 +81,7 @@ func (a *analyzer) analyzeType(typ *ast.TypeExpr, scope ScopeID) {
 		a.analyzeField(&typ.Fields[i], scope, false)
 	}
 	for i := range typ.Methods {
-		a.analyzeFunc(&typ.Methods[i], scope, "")
+		a.analyzeSignature(&typ.Methods[i], scope)
 	}
 	for i := range typ.Embeds {
 		a.analyzeType(&typ.Embeds[i], scope)
@@ -131,13 +132,9 @@ func (a *analyzer) compositeType(typ ast.TypeExpr) types.TypeRef {
 		node.Kind = types.Struct
 		fieldNames := make(map[string]struct{}, len(typ.Fields))
 		for _, field := range typ.Fields {
-			name := strings.TrimSpace(field.Name)
-			embedded := name == ""
+			name := field.StructName()
+			embedded := strings.TrimSpace(field.Name) == ""
 			if embedded {
-				name = field.EmbeddedName
-				if name == "" {
-					name = embeddedFieldName(field.Type)
-				}
 				if !a.validEmbeddedFieldType(field.Type, true) {
 					a.addDiagnostic("semantic.struct.embed.invalid", "embedded field must be a named type or pointer to a named non-pointer type", field.Span)
 				}
@@ -151,14 +148,18 @@ func (a *analyzer) compositeType(typ ast.TypeExpr) types.TypeRef {
 					fieldNames[name] = struct{}{}
 				}
 			}
-			node.Fields = append(node.Fields, types.Field{Name: name, Type: a.resolvedType(field.Type), Tag: field.Tag, Embedded: embedded})
+			owner := ""
+			if !isExported(name) {
+				owner = firstNonEmpty(field.PackagePath, a.definitionModule, a.info.ModulePath)
+			}
+			node.Fields = append(node.Fields, types.Field{Name: name, Type: a.resolvedType(field.Type), Tag: field.Tag, Embedded: embedded, PackagePath: owner})
 		}
 	case ast.TypeInterface:
 		node.Kind = types.Interface
 		for _, method := range typ.Methods {
 			modulePath := ""
 			if !isExported(method.Name) {
-				modulePath = a.info.ModulePath
+				modulePath = firstNonEmpty(method.DefinitionModule, a.definitionModule, a.info.ModulePath)
 			}
 			node.Methods = append(node.Methods, types.Method{Name: method.Name, ModulePath: modulePath, Signature: a.functionTypeSignature(method.Params, method.Results)})
 		}
@@ -168,14 +169,24 @@ func (a *analyzer) compositeType(typ ast.TypeExpr) types.TypeRef {
 		node.TypeSet = len(node.Terms) != 0
 		for _, embedded := range typ.Embeds {
 			ref := a.resolvedType(embedded)
-			node.Terms = append(node.Terms, types.TypeTerm{Type: ref})
+			if ref.Valid() && ref.Kind != types.Any {
+				node.Terms = append(node.Terms, types.TypeTerm{Type: ref})
+			}
 			if embeddedNode, ok := a.info.TypeTable.IsInterface(ref); ok {
 				node.Methods = append(node.Methods, embeddedNode.Methods...)
 				node.TypeSet = node.TypeSet || embeddedNode.TypeSet
-			} else if ref.Valid() && ref.Kind != types.Any {
+			} else if ref.Valid() {
 				node.TypeSet = true
 			}
 		}
+		if len(node.Methods) == 0 && len(node.Terms) == 0 && !node.TypeSet {
+			return types.AnyType()
+		}
+		methods, valid := a.info.TypeTable.NormalizeInterfaceMethods(node.Methods)
+		if !valid {
+			a.addDiagnostic("semantic.interface.method.conflict", "embedded interface methods have different signatures", typ.Span)
+		}
+		node.Methods = methods
 	default:
 		return types.TypeRef{}
 	}
@@ -218,20 +229,6 @@ func (a *analyzer) validEmbeddedFieldType(typ ast.TypeExpr, allowUnresolved bool
 	return shape != types.Pointer
 }
 
-func embeddedFieldName(typ ast.TypeExpr) string {
-	for typ.Kind == ast.TypePointer && typ.Elem != nil {
-		typ = *typ.Elem
-	}
-	if typ.Kind == ast.TypeInstance && typ.Base != nil {
-		typ = *typ.Base
-	}
-	name := strings.TrimSpace(typ.Name)
-	if dot := strings.LastIndexByte(name, '.'); dot >= 0 {
-		name = strings.TrimSpace(name[dot+1:])
-	}
-	return name
-}
-
 func (a *analyzer) resolvedTypePtr(typ *ast.TypeExpr) types.TypeRef {
 	if typ == nil {
 		return types.TypeRef{}
@@ -267,57 +264,14 @@ func (a *analyzer) typeOf(typ ast.TypeExpr) types.TypeRef {
 	if typ.Kind != ast.TypeName {
 		return types.TypeRef{}
 	}
-	text := canonicalSourceTypeName(typ.Name)
-	ref, err := a.parser.Parse(text)
+	if object, ok := a.info.Lookup(a.info.Universe, typ.Name); ok && object.Kind == ObjectType {
+		return object.Type
+	}
+	ref, err := a.parser.Parse(typ.Name)
 	if err != nil {
 		return types.TypeRef{}
 	}
 	return ref
-}
-
-func canonicalSourceTypeName(name string) string {
-	switch strings.TrimSpace(name) {
-	case "int":
-		return "Int"
-	case "int8":
-		return "Int8"
-	case "int16":
-		return "Int16"
-	case "int32", "rune":
-		return "Int32"
-	case "int64":
-		return "Int64"
-	case "uint":
-		return "Uint"
-	case "uint8", "byte":
-		return "Uint8"
-	case "uint16":
-		return "Uint16"
-	case "uint32":
-		return "Uint32"
-	case "uint64":
-		return "Uint64"
-	case "uintptr":
-		return "Uintptr"
-	case "float32":
-		return "Float32"
-	case "float64":
-		return "Float64"
-	case "complex64":
-		return "Complex64"
-	case "complex128":
-		return "Complex128"
-	case "string":
-		return "String"
-	case "bool":
-		return "Bool"
-	case "any":
-		return "Any"
-	case "error":
-		return "interface{Error:function() String}"
-	default:
-		return strings.TrimSpace(name)
-	}
 }
 
 func (a *analyzer) resolvedType(typ ast.TypeExpr) types.TypeRef {

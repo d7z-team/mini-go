@@ -1,0 +1,14 @@
+package main
+
+func Main() int64 {
+target:
+	for {
+		break
+	}
+	for {
+		break target // ERROR ast.branch.break.label.scope
+	}
+	return 0
+}
+
+func main() {}

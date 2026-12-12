@@ -22,10 +22,6 @@ func (l *lowerer) lowerSelectWithLabel(stmt ast.Statement, scope *funcScope, use
 	hasComm := false
 	for i, clause := range stmt.Cases {
 		if clause.Default && clause.Comm == nil {
-			if defaultIndex >= 0 {
-				l.add("hirgen.select.default.duplicate", "select has multiple default clauses", clause.Span)
-				return nil, false
-			}
 			defaultIndex = i
 			continue
 		}
@@ -39,9 +35,7 @@ func (l *lowerer) lowerSelectWithLabel(stmt ast.Statement, scope *funcScope, use
 		return nil, false
 	}
 
-	l.pushBranchWithUserLabel(userLabel, endLabel, "")
-	body, ok := l.lowerBlock(stmt.Cases[defaultIndex].Body, scope)
-	l.popBranch()
+	body, ok := l.lowerBranchBody(stmt.Cases[defaultIndex].Body, scope, branchTarget{userLabel: userLabel, breakLabel: endLabel})
 	if !ok {
 		return nil, false
 	}
@@ -113,17 +107,14 @@ func (l *lowerer) lowerSelectCommunication(stmt ast.Statement, defaultIndex int,
 	}
 	for i, clause := range stmt.Cases {
 		out = append(out, ir.Statement{Kind: ir.StmtLabel, Label: caseLabels[i]})
-		l.pushBranchWithUserLabel(userLabel, endLabel, "")
 		if i != defaultIndex && clause.Comm != nil {
 			commit, ok := l.lowerSelectCommit(*clause.Comm, caseScopes[i], bindings[i])
 			if !ok {
-				l.popBranch()
 				return nil, false
 			}
 			out = append(out, commit...)
 		}
-		body, ok := l.lowerBlock(clause.Body, caseScopes[i])
-		l.popBranch()
+		body, ok := l.lowerBranchBody(clause.Body, caseScopes[i], branchTarget{userLabel: userLabel, breakLabel: endLabel})
 		if !ok {
 			return nil, false
 		}

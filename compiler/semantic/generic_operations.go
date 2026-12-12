@@ -13,16 +13,19 @@ func (a *analyzer) typeParameterIndexTypes(ref types.TypeRef) (types.TypeRef, ty
 		return types.TypeRef{}, types.TypeRef{}, false
 	}
 	var key, elem types.TypeRef
+	var mapIndex bool
 	for _, term := range terms {
 		termKey, termElem, valid := a.indexTypes(term)
+		termMap := a.info.Relations.View(term).Shape() == types.Map
 		if !valid {
 			return types.TypeRef{}, types.TypeRef{}, false
 		}
 		if !key.Valid() {
 			key, elem = termKey, termElem
+			mapIndex = termMap
 			continue
 		}
-		if !a.info.Relations.Identical(key, termKey).OK || !a.info.Relations.Identical(elem, termElem).OK {
+		if mapIndex != termMap || !a.info.Relations.Identical(key, termKey).OK || !a.info.Relations.Identical(elem, termElem).OK {
 			return types.TypeRef{}, types.TypeRef{}, false
 		}
 	}
@@ -51,24 +54,36 @@ func (a *analyzer) indexTypes(ref types.TypeRef) (types.TypeRef, types.TypeRef, 
 	return types.TypeRef{}, types.TypeRef{}, false
 }
 
-func (a *analyzer) typeParameterSliceable(ref types.TypeRef) bool {
+func (a *analyzer) typeParameterSliceable(ref types.TypeRef, full bool) bool {
 	terms, ok := a.typeParameterTerms(ref)
 	if !ok {
 		return false
 	}
-	var elem types.TypeRef
+	var common types.TypeRef
+	hasString, byteSequence := false, true
 	for _, term := range terms {
 		_, current, valid := a.indexTypes(term)
-		shape := a.info.Relations.View(term).Shape()
+		view := a.info.Relations.View(term)
+		shape := view.Shape()
 		if !valid || shape == types.Map {
 			return false
 		}
-		if elem.Valid() && !a.info.Relations.Identical(elem, current).OK {
+		if !common.Valid() {
+			common = view.Underlying()
+		}
+		stringTerm := primitiveIs(view, types.PrimitiveString)
+		hasString = hasString || stringTerm
+		byteSequence = byteSequence && (stringTerm || shape == types.Slice && a.info.Relations.Identical(current, types.Builtin(types.PrimitiveUint8)).OK)
+	}
+	if hasString {
+		return !full && byteSequence
+	}
+	for _, term := range terms {
+		if !a.info.Relations.UnderlyingIdentical(common, term).OK {
 			return false
 		}
-		elem = current
 	}
-	return elem.Valid()
+	return common.Valid()
 }
 
 func (a *analyzer) typeParameterPointerElem(ref types.TypeRef) (types.TypeRef, bool) {
@@ -104,12 +119,20 @@ func (a *analyzer) typeParameterReceiveElem(ref types.TypeRef) (types.TypeRef, b
 	return elem, elem.Valid()
 }
 
-func (a *analyzer) validateTypeParameterSend(stmt *ast.Statement) {
+func (a *analyzer) validateSend(stmt *ast.Statement) {
 	if len(stmt.Left) != 1 || len(stmt.Right) != 1 {
 		return
 	}
 	channel := a.info.Exprs[stmt.Left[0].NodeID].Type
-	if channel.Kind != types.TypeParameter || !a.typeParameterInScope(channel, stmt.Left[0].NodeID) {
+	if channel.Kind != types.TypeParameter {
+		if direction, elem, ok := a.info.Relations.View(channel).Waitable(); ok && direction != types.ChannelReceive {
+			a.validateAssignments(stmt.Right, []types.TypeRef{elem})
+		} else if a.info.TypeExact(channel) {
+			a.addDiagnostic("hirgen.send.direction", "send target must be a send-capable channel", stmt.Left[0].Span)
+		}
+		return
+	}
+	if !a.typeParameterInScope(channel, stmt.Left[0].NodeID) {
 		return
 	}
 	terms, ok := a.typeParameterTerms(channel)
@@ -131,28 +154,32 @@ func (a *analyzer) validateTypeParameterSend(stmt *ast.Statement) {
 	a.validateAssignments(stmt.Right, []types.TypeRef{elem})
 }
 
-func (a *analyzer) validateTypeParameterBuiltin(expr *ast.Expression, name string) {
+func (a *analyzer) validateBuiltinOperandTypes(expr *ast.Expression, name string) {
 	name = strings.TrimSpace(name)
 	for i := range expr.Args {
-		if !builtinTypeParameterPosition(name, i) {
+		if !builtinOperandPosition(name, i) {
 			continue
 		}
 		ref := a.builtinArgumentType(expr.Args[i])
 		if ref.Kind != types.TypeParameter || !a.typeParameterInScope(ref, expr.NodeID) {
+			if a.inLayout && name != "complex" && a.info.TypeExact(ref) && !a.builtinTypesAllowed(name, i, []types.TypeRef{ref}) {
+				a.addDiagnostic("hirgen.builtin."+name+".type", "invalid operand for "+name, expr.Args[i].Span)
+				return
+			}
 			continue
 		}
 		terms, ok := a.typeParameterTerms(ref)
 		if !ok && a.deferTypeParameterCheck(ref) {
 			continue
 		}
-		if !ok || !a.typeParameterBuiltinAllowed(name, i, terms) {
+		if !ok || !a.builtinTypesAllowed(name, i, terms) {
 			a.addDiagnostic("semantic.generic.builtin_constraint", "type parameter constraint does not permit "+name, expr.Args[i].Span)
 			return
 		}
 	}
 }
 
-func builtinTypeParameterPosition(name string, index int) bool {
+func builtinOperandPosition(name string, index int) bool {
 	switch name {
 	case "len", "cap", "append", "clear", "close", "delete", "make":
 		return index == 0
@@ -163,7 +190,7 @@ func builtinTypeParameterPosition(name string, index int) bool {
 	}
 }
 
-func (a *analyzer) typeParameterBuiltinAllowed(name string, index int, terms []types.TypeRef) bool {
+func (a *analyzer) builtinTypesAllowed(name string, index int, terms []types.TypeRef) bool {
 	for _, term := range terms {
 		view := a.info.Relations.View(term)
 		shape := view.Shape()

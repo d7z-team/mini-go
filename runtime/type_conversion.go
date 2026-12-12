@@ -150,7 +150,7 @@ func (m *moduleInstance) convertValueWithVariadic(value vmValue, target any, tar
 		return newVMValue(targetType, value), nil
 	}
 	if _, interfaceTarget := targetType.InterfaceInfo(); interfaceTarget {
-		out, ok := m.assertInterfaceValue(value, targetText)
+		out, ok := m.assertInterfaceValue(value, targetType)
 		if !ok {
 			return vmValue{}, fmt.Errorf("cannot convert %s to %s: missing interface methods", value.Type, targetText)
 		}

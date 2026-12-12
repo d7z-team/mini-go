@@ -51,7 +51,7 @@ func (l *lowerer) isInterfaceValueType(typ string) bool {
 }
 
 func (l *lowerer) validateInterfaceConversion(expr ast.Expression, target string, scope *funcScope, span source.Span) bool {
-	if isNilLiteral(expr) && l.isNilAssignableType(target) {
+	if l.semantic.IsNil(expr) && l.isNilAssignableType(target) {
 		return true
 	}
 	source := l.expressionType(expr, scope)
@@ -70,61 +70,10 @@ func (l *lowerer) validateConversion(expr ast.Expression, target string, scope *
 		_, _, ok := l.convertTypedConstValue(raw, sourceType, target, span)
 		return ok
 	}
-	if !l.validateStringSliceConversion(expr, target, scope, span) {
-		return false
-	}
 	if !l.validateSliceArrayConversion(expr, target, scope, span) {
 		return false
 	}
 	return true
-}
-
-func (l *lowerer) validateStringSliceConversion(expr ast.Expression, target string, scope *funcScope, span source.Span) bool {
-	if l.isInterfaceValueType(target) {
-		return true
-	}
-	source := l.expressionType(expr, scope)
-	if source == "" || target == "" {
-		return true
-	}
-	sourceIsString := l.isStringType(source)
-	targetIsString := l.isStringType(target)
-	sourceTextSlice, sourceTextSliceOK := l.textSliceConversionKind(source)
-	targetTextSlice, targetTextSliceOK := l.textSliceConversionKind(target)
-	if targetIsString {
-		if sourceIsString || sourceTextSliceOK || l.isIntegerType(l.resolveNamedUnderlyingType(source)) {
-			return true
-		}
-		l.add("hirgen.convert.string", fmt.Sprintf("cannot convert %s to String", source), span)
-		return false
-	}
-	if targetTextSliceOK {
-		if sourceIsString || sourceTextSliceOK && sourceTextSlice == targetTextSlice {
-			return true
-		}
-		l.add("hirgen.convert.string_slice", fmt.Sprintf("cannot convert %s to %s", source, target), span)
-		return false
-	}
-	if sourceIsString {
-		l.add("hirgen.convert.string", "cannot convert String to "+target, span)
-		return false
-	}
-	return true
-}
-
-func (l *lowerer) textSliceConversionKind(typ string) (string, bool) {
-	elem, ok := l.sliceElementType(typ)
-	if !ok {
-		return "", false
-	}
-	switch l.typeIdentity(elem) {
-	case "Uint8":
-		return "byte", true
-	case "Int32":
-		return "rune", true
-	default:
-		return "", false
-	}
 }
 
 func (l *lowerer) validateSliceArrayConversion(expr ast.Expression, target string, scope *funcScope, span source.Span) bool {

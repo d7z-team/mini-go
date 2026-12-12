@@ -1,0 +1,8 @@
+package main
+
+type Container struct{ *Value }
+type Value struct{ Name string }
+
+func main() {
+	println(Container{&Value{"go"}}.Name)
+}

@@ -1,0 +1,5 @@
+package main
+
+func main() {
+	for i, v, _ := range []int{1} { println(i, v) } // ERROR parser.for.range.targets
+}

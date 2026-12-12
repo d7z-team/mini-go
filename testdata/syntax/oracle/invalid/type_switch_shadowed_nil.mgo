@@ -1,0 +1,8 @@
+package main
+
+func main() {
+	var x any
+	nil := 42
+	println(nil)
+	switch x.(type) { case nil: } // ERROR semantic.type.not_type
+}

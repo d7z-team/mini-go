@@ -73,7 +73,7 @@ func (heap *managedHeap) acquireBatch(credit uint64, handles uint32) (*managedAl
 	if handles == 0 {
 		resident := uint64(unsafe.Sizeof(managedAllocationBatch{}))
 		if !heap.admitResident(resident) {
-			return nil, errManagedLimit
+			return nil, errManagedResident
 		}
 		batch := &managedAllocationBatch{heap: heap, credit: credit, resident: resident}
 		heap.counters.reservedBytes += credit
@@ -101,7 +101,7 @@ func (heap *managedHeap) acquireBatch(credit uint64, handles uint32) (*managedAl
 	const cardEntries = 64
 	resident := uint64(unsafe.Sizeof(managedAllocationBatch{})) + uint64(handles)*uint64(unsafe.Sizeof(managedReservation{})) + cardEntries*uint64(unsafe.Sizeof(managedCard{}))
 	if !heap.admitResident(resident) {
-		return nil, errManagedLimit
+		return nil, errManagedResident
 	}
 	batch := &managedAllocationBatch{
 		heap: heap, page: pageID, credit: credit, resident: resident,
@@ -168,7 +168,7 @@ func (batch *managedAllocationBatch) refill(credit uint64, handles uint32) error
 	const cardEntries = 64
 	resident := uint64(handles)*uint64(unsafe.Sizeof(managedReservation{})) + cardEntries*uint64(unsafe.Sizeof(managedCard{}))
 	if !heap.admitResident(resident) {
-		return errManagedLimit
+		return errManagedResident
 	}
 	reservations := make([]managedReservation, handles)
 	for index := range reservations {

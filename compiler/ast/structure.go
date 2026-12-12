@@ -48,17 +48,25 @@ func ValidateStructure(program *Program, limits Limits) []source.Diagnostic {
 // ValidateStructureWithStats validates an AST structure and returns statistics
 // gathered by the same traversal.
 func ValidateStructureWithStats(program *Program, limits Limits) ([]source.Diagnostic, StructureStats) {
-	return walkStructure(program, limits, false)
+	return walkStructure(program, limits, false, nil)
 }
 
 // FinalizeStructure verifies a bounded tree and assigns deterministic node and
 // name identities during the same traversal. The caller owns the mutable tree.
 // A failing tree is not suitable for semantic analysis.
 func FinalizeStructure(program *Program, limits Limits) ([]source.Diagnostic, StructureStats) {
-	return walkStructure(program, limits, true)
+	return walkStructure(program, limits, true, nil)
 }
 
-func walkStructure(program *Program, limits Limits, assignIDs bool) ([]source.Diagnostic, StructureStats) {
+// FinalizeMaterializedStructure retains source identities in unchanged
+// declarations. Rewritten trees may contain repeated copies of source IDs, so
+// they receive fresh identities in a disjoint range.
+func FinalizeMaterializedStructure(program *Program, limits Limits, retained map[NodeID]bool) []source.Diagnostic {
+	diagnostics, _ := walkStructure(program, limits, false, retained)
+	return diagnostics
+}
+
+func walkStructure(program *Program, limits Limits, assignIDs bool, retained map[NodeID]bool) ([]source.Diagnostic, StructureStats) {
 	limits = normalizeStructureLimits(limits)
 	collector := source.NewDiagnosticCollector(limits.MaxDiagnostics)
 	if program == nil {
@@ -82,6 +90,9 @@ func walkStructure(program *Program, limits Limits, assignIDs bool) ([]source.Di
 	var fileStarts []int
 	nextNode := NodeID(1)
 	nextName := NameID(1)
+	if retained != nil {
+		nextNode, nextName = 1<<63, 1<<63
+	}
 	stopped := false
 	stack := []structureNode{{value: program, depth: 1}}
 	activeExit := -1
@@ -201,6 +212,9 @@ func walkStructure(program *Program, limits Limits, assignIDs bool) ([]source.Di
 				push(&node.Files[i], next)
 			}
 		case *File:
+			if retained != nil {
+				assignIDs = node.NodeID == 0
+			}
 			fileStarts = append(fileStarts, nodes)
 			if !addNode(&node.NodeID, node.Span, item.depth) {
 				continue
@@ -210,6 +224,9 @@ func walkStructure(program *Program, limits Limits, assignIDs bool) ([]source.Di
 				push(&node.Decls[i], next)
 			}
 		case *Decl:
+			if retained != nil && item.depth == 3 {
+				assignIDs = !retained[node.NodeID]
+			}
 			if !addNode(&node.NodeID, node.Span, item.depth) {
 				continue
 			}

@@ -1,0 +1,5 @@
+package main
+
+func f() (x int, string) { return 1, "" } // ERROR parser.params.mixed
+
+func main() {}

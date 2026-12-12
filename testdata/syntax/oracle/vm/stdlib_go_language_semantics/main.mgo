@@ -1,0 +1,484 @@
+package main
+
+import "reflect"
+
+type Bound uint64
+
+type Box[T any] struct {
+	V T
+}
+
+type Alias[T any] = Box[T]
+
+type Counter int
+type CounterAlias = *Counter
+
+func (c CounterAlias) Count() Box[int] { return Box[int]{V: int(*c)} }
+
+func lexicalGenericBindings() bool {
+	counter := Counter(7)
+	var counted interface{ Count() Box[int] } = &counter
+	item := identity(counted.Count())
+	identity := func(v int) int { return 2 * v }
+	Box := [...]int{identity(item.V)}
+	const index = 0
+	return Box[index] == 14
+}
+
+type Inner struct {
+	N int
+}
+
+type Outer struct {
+	Inner
+}
+
+type Count uint8
+
+type Variadic interface {
+	Sum(...int) int
+}
+
+type Offset int
+
+func (base Offset) Sum(values ...int) int {
+	result := int(base)
+	for _, value := range values {
+		result += value
+	}
+	return result
+}
+
+type EmbeddedVariadic struct{ Variadic }
+
+type DerivedVariadic Variadic
+
+func sumConstrained[T Variadic](value T, addend int) int {
+	return value.Sum(addend)
+}
+
+func promotedMethods() (result int) {
+	var anonymous interface{ Sum(...int) int } = Offset(1)
+	if anonymous != Offset(1) || any(Offset(1)) != Offset(1) {
+		panic("named value compared with interface")
+	}
+	var wrapped = EmbeddedVariadic{anonymous}
+	method := wrapped.Sum
+	defer func() { result += <-sumResult(method, 5) }()
+	wrapped.Variadic = Offset(2)
+	var dynamic DerivedVariadic = struct{ EmbeddedVariadic }{wrapped}
+	result = wrapped.Sum(3) + EmbeddedVariadic.Sum(wrapped, 4) + dynamic.Sum(5) + sumConstrained(wrapped, 6)
+	return
+}
+
+func sumResult(sum func(...int) int, value int) <-chan int {
+	done := make(chan int, 1)
+	go func() { done <- sum(value) }()
+	return done
+}
+
+func nilMethodReceiver(mode int) (recovered bool) {
+	argEvaluated := false
+	defer func() { recovered = recover() != nil && (argEvaluated || mode == 0) }()
+	arg := func() int {
+		argEvaluated = true
+		return 1
+	}
+	var wrapped EmbeddedVariadic
+	switch mode {
+	case 0:
+		method := wrapped.Sum
+		_ = method
+	case 1:
+		defer wrapped.Sum(arg())
+	case 2:
+		go wrapped.Sum(arg())
+	case 3:
+		wrapped.Sum(arg())
+	case 4:
+		var dynamic Variadic = struct{ EmbeddedVariadic }{wrapped}
+		dynamic.Sum(arg())
+	}
+	return false
+}
+
+type Score int
+
+type Successor[T Successor[T]] interface {
+	Next() T
+}
+
+type Integers interface {
+	~int
+}
+
+type IntegerOrString interface {
+	Integers | ~string
+}
+
+type IntegerIntersection interface {
+	IntegerOrString
+	~int | ~bool
+}
+
+func increment[T IntegerIntersection](value T) T {
+	return value + 1
+}
+
+func (s Score) Next() Score {
+	return s + 1
+}
+
+func next[T Successor[T]](s T) T {
+	return s.Next()
+}
+
+func (b Box[T]) Value() T {
+	return b.V
+}
+
+func (b Box[T]) Pair[U any](u U) (T, U) {
+	return b.V, u
+}
+
+func passthrough(yield func(int) bool, v int) bool {
+	return yield(v)
+}
+
+func each(yield func(int) bool) {
+	for i := 1; i < 4; i++ {
+		if !passthrough(yield, i) {
+			return
+		}
+	}
+}
+
+func crossTask(yield func(int) bool) {
+	done := make(chan bool)
+	go func() {
+		done <- passthrough(yield, 2)
+	}()
+	<-done
+}
+
+func deferOrder() (result int) {
+	defer func() {
+		result = result*10 + 1
+	}()
+	for i := range crossTask {
+		for j := range each {
+			defer func() {
+				result = result*10 + j + i
+			}()
+			if j == 2 {
+				break
+			}
+		}
+	}
+	defer func() {
+		result = result*10 + 2
+	}()
+	return
+}
+
+func deferArguments() (result int) {
+	record := func(i int) {
+		result = result*10 + i
+	}
+	for i := 1; i < 4; i++ {
+		defer record(i)
+	}
+	return
+}
+
+func transfers() int {
+	var fs []func() int
+	total := 0
+Outer:
+	for i := 0; i < 3; i++ {
+		for n := range each {
+			for j := range each {
+				if j == 2 {
+					continue Outer
+				}
+				fs = append(fs, func() int {
+					return i*10 + n
+				})
+				total++
+			}
+		}
+	}
+	for range each {
+		goto Finish
+	}
+Finish:
+	return total*1000 + fs[0]()*100 + fs[1]()*10 + fs[2]()
+}
+
+func escapedYield() (caught bool) {
+	var saved func(int) bool
+	defer func() {
+		caught = recover() != nil
+	}()
+	for range func(yield func(int) bool) {
+		saved = yield
+	} {
+	}
+	saved(1)
+	return
+}
+
+func missingPanic() (caught bool) {
+	defer func() {
+		caught = recover() != nil
+	}()
+	for range func(yield func() bool) {
+		defer func() {
+			recover()
+		}()
+		yield()
+	} {
+		panic("body")
+	}
+	return
+}
+
+func nestedReturn() (result int) {
+	for range each {
+		for i := range each {
+			defer func() {
+				result++
+			}()
+			return i
+		}
+	}
+	return -1
+}
+
+func stoppedYield() (caught bool) {
+	defer func() {
+		caught = recover() != nil
+	}()
+	for range func(yield func() bool) {
+		yield()
+		yield()
+	} {
+		defer recover()
+		break
+	}
+	return
+}
+
+func selectType[T any](value any) int {
+	switch value.(type) {
+	case T:
+		return 1
+	case int:
+		return 2
+	}
+	return 0
+}
+
+func first[T ~[]byte | ~string](s T) byte {
+	return s[0]
+}
+
+func last[T ~uint8](n T) T {
+	var result T
+	for i := range n {
+		result = i
+	}
+	return result
+}
+
+func collect[C ~chan int | ~<-chan int](in C) int {
+	result := 0
+	for i := range in {
+		result = result*10 + i
+	}
+	return result
+}
+
+func rangeOperands() bool {
+	array := [3]int{1, 2, 3}
+	snapshot := 0
+	for i, value := range array {
+		array[(i+1)%3] += 3
+		snapshot = snapshot*10 + value
+	}
+	live := 0
+	for i, value := range &array {
+		array[(i+1)%3] += 3
+		live = live*10 + value
+	}
+	slice := []int{1, 2, 3}
+	alias := 0
+	for i, value := range slice {
+		slice[(i+1)%3] += 3
+		alias = alias*10 + value
+	}
+	var nilArray *[3]int
+	index := 0
+	for i := range nilArray {
+		index += i
+	}
+	runes := 0
+	for i, value := range "a\xffé" {
+		runes += i + int(value)
+	}
+	table := map[int]int{1: 1, 2: 2, 3: 3}
+	visits := 0
+	for key := range table {
+		for _, other := range []int{1, 2, 3} {
+			if other != key {
+				delete(table, other)
+			}
+		}
+		visits++
+	}
+	values := make(chan int, 2)
+	values <- 4
+	values <- 2
+	close(values)
+	return snapshot == 123 && live == 489 && alias == 156 && index == 3 && runes == 65866 &&
+		visits == 1 && last(Count(7)) == 6 && collect(values) == 42
+}
+
+func genericArgumentLists() bool {
+	type Number int
+	boxed := identity(Number(42))
+	if boxed != 42 || total(two()) != 42 || count(1, 2) != 2 {
+		return false
+	}
+	_, decimal := firstArg(1, 2.0).(float64)
+	_, character := firstArg(1, 'a').(rune)
+	_, exact := exactConstant('a').(int)
+	if !decimal || !character || !exact || exactType() != 42 {
+		return false
+	}
+	var outer any = boxed
+	{
+		type Number int
+		_, same := outer.(Number)
+		return !same && identity(Number(42)) == 42
+	}
+}
+
+func identity[T any](value T) T {
+	return value
+}
+
+func two() (int, int) {
+	return 12, 30
+}
+
+func total[T ~int](left, right T) T {
+	return left + right
+}
+
+func count[T any](values ...T) int {
+	return len(values)
+}
+
+func firstArg[T any](first, second T) any {
+	return first
+}
+
+func exactConstant[T int](value T) any {
+	return value
+}
+
+func exactType[T int32]() T {
+	return 42
+}
+
+type Number int
+
+func (Number) marker() {}
+
+func (value Number) Read() int {
+	return int(value)
+}
+
+func overlappingInterface[T any](value interface {
+	marker()
+}) bool {
+	switch item := value.(type) {
+	case interface {
+		Read() T
+	}:
+		return any(item.Read()) == 42
+	default:
+		return false
+	}
+}
+
+func main() { println(Main()) }
+
+func Main() int {
+	if promotedMethods() != 32 {
+		panic("promoted variadic method")
+	}
+	for mode := range 5 {
+		if !nilMethodReceiver(mode) {
+			panic("nil method receiver")
+		}
+	}
+	if deferOrder() != 2431 || deferArguments() != 321 || transfers() != 3231 || nestedReturn() != 2 ||
+		!escapedYield() || !missingPanic() || !stoppedYield() {
+		panic("range function control")
+	}
+	result := Bound(5)
+	for i := range Bound(1 << 63) {
+		result = i
+		break
+	}
+	var index uint8
+	for index = range 4 {
+	}
+	if result != 0 || index != 3 || !rangeOperands() {
+		panic("range operands")
+	}
+	n := 3
+	p := &n
+	q := new(*p)
+	*q = 4
+	list := new([]int{5})
+	fn := new(func() int {
+		return (*list)[0]
+	})
+	if *p != 3 || *q != 4 || (*fn)() != 5 || 1e2>>2 != 25 {
+		panic("new or shift")
+	}
+	a := Alias[int]{V: 7}
+	var pair func(string) (int, string) = a.Pair
+	var pairExpr func(Box[int], string) (int, string) = Box[int].Pair
+	valueExpr := Box[int].Value
+	left, right := pair("right")
+	exprLeft, exprRight := pairExpr(a, "expr")
+	keys := map[any]int{(*interface{})(nil): 42}
+	if !genericArgumentLists() || !lexicalGenericBindings() || !overlappingInterface[int](Number(42)) ||
+		a.Value() != 7 || valueExpr(a) != 7 || left != 7 || right != "right" ||
+		exprLeft != 7 || exprRight != "expr" || next(Score(5)) != 6 || increment(41) != 42 ||
+		selectType[int](1) != 1 || first("A") != 65 || first([]byte{66}) != 66 ||
+		reflect.TypeOf((*any)(nil)) != reflect.TypeOf((*interface{})(nil)) ||
+		reflect.TypeOf(Box[any]{}) != reflect.TypeOf(Box[interface{}]{}) ||
+		reflect.TypeOf(Box[any]{}).Name() != "Box[interface {}]" ||
+		reflect.TypeOf(Box[interface {
+			B()
+			A()
+		}]{}) != reflect.TypeOf(Box[interface {
+			A()
+			B()
+		}]{}) ||
+		keys[(*any)(nil)] != 42 ||
+		(Outer{N: 6}).N != 6 {
+		panic("generic or type identity")
+	}
+	var caseValue any = true
+	switch {
+	case caseValue:
+		return 42
+	}
+	return -1
+}

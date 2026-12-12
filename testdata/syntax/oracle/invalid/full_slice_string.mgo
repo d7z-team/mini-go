@@ -1,0 +1,5 @@
+package main
+
+func main() {
+	_ = "hello"[1:2:3] // ERROR hirgen.slice.full_string
+}

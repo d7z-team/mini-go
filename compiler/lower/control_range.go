@@ -17,11 +17,19 @@ func (l *lowerer) lowerRangeWithLabel(stmt ast.Statement, scope *funcScope, user
 		l.add("hirgen.range.expr.missing", "range statement requires an expression", stmt.Span)
 		return nil, false
 	}
-	object, ok := l.lowerExpression(*stmt.Range, scope)
+	kind := l.rangeKind(*stmt.Range, scope)
+	targetType := ""
+	if kind == "integer" && l.untypedConstExpression(*stmt.Range, scope) {
+		targetType = l.defaultedExpressionType(*stmt.Range, scope)
+		if stmt.Op == "=" && stmt.Key != nil && stmt.Key.Name != "_" {
+			targetType = l.expressionType(*stmt.Key, scope)
+		}
+	}
+	object, ok := l.lowerExpressionInType(*stmt.Range, targetType, scope)
 	if !ok {
 		return nil, false
 	}
-	switch l.rangeKind(*stmt.Range, scope) {
+	switch kind {
 	case "map":
 		return l.lowerMapRange(stmt, scope, object, userLabel)
 	case "chan":
@@ -59,7 +67,7 @@ func (l *lowerer) lowerRangeWithLabel(stmt ast.Statement, scope *funcScope, user
 	evaluateObject := true
 	if n, _, array := l.arrayTypeInfo(elementContainer); array {
 		length = ir.Expression{Kind: ir.ExprLiteral, Type: l.hirType("Int"), Value: constant.Scalar(strconv.FormatInt(n, 10))}
-		if (stmt.Value == nil || stmt.Value.Kind == ast.ExprIdent && stmt.Value.Name == "_") && !check.ContainsNonConstantLenOperand(*stmt.Range) {
+		if (stmt.Value == nil || stmt.Value.Kind == ast.ExprIdent && stmt.Value.Name == "_") && !check.ContainsNonConstantLenOperand(*stmt.Range, l.semantic) {
 			evaluateObject = false
 		}
 	}
@@ -108,9 +116,7 @@ func (l *lowerer) lowerRangeWithLabel(stmt ast.Statement, scope *funcScope, user
 		return nil, false
 	}
 	out = append(out, stores...)
-	l.pushBranchWithUserLabel(userLabel, endLabel, postLabel)
-	body, ok := l.lowerBlock(stmt.Body, rangeScope)
-	l.popBranch()
+	body, ok := l.lowerBranchBody(stmt.Body, rangeScope, branchTarget{userLabel: userLabel, breakLabel: endLabel, continueLabel: postLabel})
 	if !ok {
 		return nil, false
 	}
@@ -134,31 +140,26 @@ func (l *lowerer) lowerRangeWithLabel(stmt ast.Statement, scope *funcScope, user
 }
 
 func (l *lowerer) lowerIntegerRange(stmt ast.Statement, scope *funcScope, object ir.Expression, userLabel string) ([]ir.Statement, bool) {
-	if stmt.Value != nil {
-		l.add("hirgen.range.integer.targets", "integer range accepts at most one iteration variable", stmt.Value.Span)
-		return nil, false
+	if !object.Type.Valid() {
+		object.Type = l.hirType(l.expressionType(*stmt.Range, scope))
 	}
-	objectType := l.expressionType(*stmt.Range, scope)
+	objectType := l.typeRefString(object.Type)
 	rangeScope := l.childScope(scope)
-	if !l.declareRangeShortTargets(stmt, "Int", "", rangeScope) {
+	if !l.declareRangeShortTargets(stmt, objectType, "", rangeScope) {
 		return nil, false
 	}
-	objectLocal := l.newSyntheticLocal(rangeScope, "range.integer.limit", "Int")
-	indexLocal := l.newSyntheticLocal(rangeScope, "range.integer.index", "Int")
-	objectRef := ir.Expression{Kind: ir.ExprLocal, Local: objectLocal, Type: l.hirType("Int")}
-	indexRef := ir.Expression{Kind: ir.ExprLocal, Local: indexLocal, Type: l.hirType("Int")}
-	zero := ir.Expression{Kind: ir.ExprLiteral, Type: l.hirType("Int"), Value: constant.Scalar(`0`)}
-	one := ir.Expression{Kind: ir.ExprLiteral, Type: l.hirType("Int"), Value: constant.Scalar(`1`)}
-	limit := object
-	if strings.TrimSpace(objectType) != "Int" {
-		limit = ir.Expression{Kind: ir.ExprConvert, Type: l.hirType("Int"), Operand: &object}
-	}
+	objectLocal := l.newSyntheticLocal(rangeScope, "range.integer.limit", objectType)
+	indexLocal := l.newSyntheticLocal(rangeScope, "range.integer.index", objectType)
+	objectRef := ir.Expression{Kind: ir.ExprLocal, Local: objectLocal, Type: object.Type}
+	indexRef := ir.Expression{Kind: ir.ExprLocal, Local: indexLocal, Type: object.Type}
+	zero := ir.Expression{Kind: ir.ExprLiteral, Type: object.Type, Value: constant.Scalar(`0`)}
+	one := ir.Expression{Kind: ir.ExprLiteral, Type: object.Type, Value: constant.Scalar(`1`)}
 	condLabel := l.newLabel("range.integer.cond")
 	bodyLabel := l.newLabel("range.integer.body")
 	postLabel := l.newLabel("range.integer.post")
 	endLabel := l.newLabel("range.integer.end")
 	out := []ir.Statement{
-		{Kind: ir.StmtStoreLocal, Local: objectLocal, Expr: limit},
+		{Kind: ir.StmtStoreLocal, Local: objectLocal, Expr: object},
 		{Kind: ir.StmtStoreLocal, Local: indexLocal, Expr: zero},
 		{Kind: ir.StmtLabel, Label: condLabel},
 		{Kind: ir.StmtJumpIf, Label: bodyLabel, Expr: ir.Expression{
@@ -177,9 +178,7 @@ func (l *lowerer) lowerIntegerRange(stmt ast.Statement, scope *funcScope, object
 		}
 		out = append(out, stores...)
 	}
-	l.pushBranchWithUserLabel(userLabel, endLabel, postLabel)
-	body, ok := l.lowerBlock(stmt.Body, rangeScope)
-	l.popBranch()
+	body, ok := l.lowerBranchBody(stmt.Body, rangeScope, branchTarget{userLabel: userLabel, breakLabel: endLabel, continueLabel: postLabel})
 	if !ok {
 		return nil, false
 	}
@@ -232,9 +231,7 @@ func (l *lowerer) lowerMapRange(stmt ast.Statement, scope *funcScope, object ir.
 		return nil, false
 	}
 	out = append(out, stores...)
-	l.pushBranchWithUserLabel(userLabel, endLabel, condLabel)
-	body, ok := l.lowerBlock(stmt.Body, rangeScope)
-	l.popBranch()
+	body, ok := l.lowerBranchBody(stmt.Body, rangeScope, branchTarget{userLabel: userLabel, breakLabel: endLabel, continueLabel: condLabel})
 	if !ok {
 		return nil, false
 	}
@@ -246,10 +243,6 @@ func (l *lowerer) lowerMapRange(stmt ast.Statement, scope *funcScope, object ir.
 }
 
 func (l *lowerer) lowerChanRange(stmt ast.Statement, scope *funcScope, object ir.Expression, userLabel string) ([]ir.Statement, bool) {
-	if stmt.Value != nil {
-		l.add("hirgen.range.chan.targets", "channel range accepts at most one iteration variable", stmt.Value.Span)
-		return nil, false
-	}
 	objectType := l.expressionType(*stmt.Range, scope)
 	valueType := l.channelElementType(objectType)
 	rangeScope := l.childScope(scope)
@@ -288,9 +281,7 @@ func (l *lowerer) lowerChanRange(stmt ast.Statement, scope *funcScope, object ir
 		}
 		out = append(out, stores...)
 	}
-	l.pushBranchWithUserLabel(userLabel, endLabel, postLabel)
-	body, ok := l.lowerBlock(stmt.Body, rangeScope)
-	l.popBranch()
+	body, ok := l.lowerBranchBody(stmt.Body, rangeScope, branchTarget{userLabel: userLabel, breakLabel: endLabel, continueLabel: postLabel})
 	if !ok {
 		return nil, false
 	}

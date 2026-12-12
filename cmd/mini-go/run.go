@@ -1,12 +1,12 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"os"
 
-	"github.com/d7z-team/mini-go/rpc"
 	minigoruntime "github.com/d7z-team/mini-go/runtime"
 )
 
@@ -44,9 +44,7 @@ func runProgram(environment commandEnvironment, args []string, stdout, stderr io
 	if err != nil {
 		return err
 	}
-	var remote rpc.Binder
 	if endpoint != nil {
-		remote = endpoint
 		defer func() { err = errors.Join(err, endpoint.Shutdown(shutdown.begin())) }()
 	}
 	prepared, err := session.PrepareContext(ctx, root, nil)
@@ -57,22 +55,16 @@ func runProgram(environment commandEnvironment, args []string, stdout, stderr io
 		writeDiagnostics(stderr, prepared.Checked.Diagnostics)
 		return errors.New("compilation failed")
 	}
-	program, err := minigoruntime.LoadExecutionImage(*prepared.Image)
+	program, err := loadCommandProgram(prepared, options.loadOptions)
 	if err != nil {
 		return err
 	}
-	if prepared.Symbols != nil {
-		program, err = program.WithSymbols(*prepared.Symbols)
-		if err != nil {
-			return err
-		}
-	}
-	runtimeOptions, cleanup, err := commandRuntimeOptions(environment.workingDir, environment.stdin, stdout, stderr, program, remote)
+	runtimeOptions, cleanup, err := commandRuntimeOptions(environment.workingDir, environment.stdin, stdout, stderr, program, endpoint)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, cleanup(shutdown.begin())) }()
-	runtimeOptions.Limits.MaxSteps = options.maxSteps
+	runtimeOptions.Limits = options.limits
 	if options.profileOut != "" {
 		runtimeOptions.GuestProfile = minigoruntime.GuestProfileOptions{SampleEvery: 64, MaxEntries: 65536}
 	}
@@ -81,6 +73,11 @@ func runProgram(environment commandEnvironment, args []string, stdout, stderr io
 		return err
 	}
 	defer func() { err = errors.Join(err, instance.Shutdown(shutdown.begin())) }()
+	if options.runTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, options.runTimeout)
+		defer cancel()
+	}
 	execution, err := instance.StartMain()
 	if err != nil {
 		return err

@@ -1,0 +1,12 @@
+package main
+
+type Position int
+
+func (Position) Position() Position { return 0 }
+
+type Branch struct{ Position }
+type Node interface{ Position() Position }
+
+var _ Node = Branch{} // ERROR semantic.assign.type
+
+func main() {}

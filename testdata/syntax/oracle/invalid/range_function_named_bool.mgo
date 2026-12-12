@@ -1,0 +1,9 @@
+package main
+
+type Result bool
+
+func each(yield func(int) Result) { yield(1) }
+
+func main() {
+	for v := range each { println(v) } // ERROR hirgen.range.func.signature
+}

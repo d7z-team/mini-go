@@ -78,7 +78,7 @@ func (l *lowerer) rangeKind(expr ast.Expression, scope *funcScope) string {
 	if l.isIntegerType(l.resolveNamedUnderlyingType(typ)) {
 		return "integer"
 	}
-	if l.isFunctionSignatureType(typ) {
+	if view, ok := l.typeView(typ); ok && view.Shape() == types.Function {
 		return "function"
 	}
 	if l.isArrayType(typ) || l.isSliceType(typ) || l.isStringType(typ) || l.pointerArrayTypeOK(typ) {
@@ -139,6 +139,11 @@ func (l *lowerer) resolveTypeNameInFile(typ string, span source.Span) (string, b
 	if typ == "" {
 		return "", false
 	}
+	if l.typeParser != nil {
+		if ref, ok := l.typeParser.Bindings[typ]; ok {
+			return l.typeRefString(ref), true
+		}
+	}
 	if _, ok := l.typeDecls[typ]; ok {
 		return typ, true
 	}
@@ -160,58 +165,13 @@ func (l *lowerer) resolveTypeNameInFile(typ string, span source.Span) (string, b
 	if imported, ok := l.dotImportExport(typ, span); ok && imported.Kind == check.ObjectType {
 		return l.importedTypeCanonicalName(typ, imported), true
 	}
-	if canonical, ok := sourcePredeclaredType(typ); ok {
+	if canonical, ok := check.PredeclaredTypeName(typ); ok {
 		return canonical, true
 	}
 	if imported, ok := l.resolveImportedTypeSelectorInFile(typ, span); ok {
 		return imported, true
 	}
 	return "", false
-}
-
-func sourcePredeclaredType(name string) (string, bool) {
-	switch strings.TrimSpace(name) {
-	case "bool":
-		return "Bool", true
-	case "string":
-		return "String", true
-	case "int":
-		return "Int", true
-	case "int8":
-		return "Int8", true
-	case "int16":
-		return "Int16", true
-	case "int32", "rune":
-		return "Int32", true
-	case "int64":
-		return "Int64", true
-	case "uint":
-		return "Uint", true
-	case "uint8", "byte":
-		return "Uint8", true
-	case "uint16":
-		return "Uint16", true
-	case "uint32":
-		return "Uint32", true
-	case "uint64":
-		return "Uint64", true
-	case "uintptr":
-		return "Uintptr", true
-	case "float32":
-		return "Float32", true
-	case "float64":
-		return "Float64", true
-	case "complex64":
-		return "Complex64", true
-	case "complex128":
-		return "Complex128", true
-	case "any":
-		return "Any", true
-	case "error":
-		return "interface{Error:function() String}", true
-	default:
-		return "", false
-	}
 }
 
 func (l *lowerer) resolveImportedTypeSelectorInFile(typ string, span source.Span) (string, bool) {
@@ -316,14 +276,15 @@ func (l *lowerer) resolveSourceTypeInScope(typ ast.TypeExpr, scope *funcScope) s
 	case ast.TypeStruct:
 		fields := make([]string, 0, len(typ.Fields))
 		for _, field := range typ.Fields {
-			name := strings.TrimSpace(field.Name)
-			if name == "" {
-				name = astEmbeddedFieldName(field.Type)
-			}
+			name := field.StructName()
 			if name == "" {
 				name = "_"
 			}
-			fields = append(fields, formatCanonicalStructField(name, l.resolveSourceTypeInScope(field.Type, scope), field.Tag, strings.TrimSpace(field.Name) == ""))
+			owner := field.PackagePath
+			if owner == "" && !isExported(name) {
+				owner = l.currentModulePath()
+			}
+			fields = append(fields, types.FormatStructField(types.Field{Name: name, PackagePath: owner, Tag: field.Tag, Embedded: strings.TrimSpace(field.Name) == ""}, l.resolveSourceTypeInScope(field.Type, scope)))
 		}
 		return "struct{" + strings.Join(fields, ",") + "}"
 	case ast.TypeInterface:
@@ -346,7 +307,9 @@ func (l *lowerer) resolveSourceTypeInScope(typ ast.TypeExpr, scope *funcScope) s
 			methods = append(methods, strings.Join(terms, "|"))
 		}
 		for _, method := range typ.Methods {
-			methods = append(methods, strings.TrimSpace(method.Name)+":"+l.signatureOf(method))
+			owner := firstNonEmpty(method.DefinitionModule, l.currentModulePath())
+			name := types.FormatMethodName(types.Method{Name: method.Name, ModulePath: owner})
+			methods = append(methods, name+":"+l.sourceFunctionTypeString(method.Params, method.Results))
 		}
 		return "interface{" + strings.Join(methods, ",") + "}"
 	default:

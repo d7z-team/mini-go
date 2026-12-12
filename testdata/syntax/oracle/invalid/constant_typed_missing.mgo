@@ -1,0 +1,8 @@
+package main
+
+const (
+	first = 42
+	second int // ERROR parser.const.initializer
+)
+
+func main() {}

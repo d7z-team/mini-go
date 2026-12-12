@@ -1,0 +1,8 @@
+package main
+
+func Main() (out int64) {
+	const out = 1 // ERROR hirgen.local.duplicate
+	return
+}
+
+func main() {}

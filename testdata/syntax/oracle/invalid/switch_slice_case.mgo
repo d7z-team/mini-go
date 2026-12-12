@@ -1,0 +1,8 @@
+package main
+
+func main() {
+	var x []int
+	switch x {
+	case x: // ERROR hirgen.switch.case.comparable
+	}
+}

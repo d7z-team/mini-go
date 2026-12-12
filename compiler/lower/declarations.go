@@ -244,7 +244,7 @@ func (l *lowerer) lowerGlobalInitGroup(group globalInitGroup, scope *funcScope) 
 	}
 	if l.resolveSourceType(group.Decl.Var.Type) == "" {
 		for _, value := range group.Values {
-			if isNilLiteral(value) {
+			if l.semantic.IsNil(value) {
 				l.add("hirgen.var.nil", "variable initializer cannot use untyped nil without an explicit type", value.Span)
 				return nil, false
 			}
@@ -409,7 +409,6 @@ func (l *lowerer) collectNamedResults(results []ast.Field, fn *ir.Function, scop
 		scope.locals[name] = local.ID
 		scope.localTypes[name] = local.Type
 		scope.localVariadics[name] = l.functionTypeVariadic(resultType)
-		scope.namedResultLocals[name] = local.ID
 	}
 }
 
@@ -456,15 +455,11 @@ func (l *lowerer) childScope(parent *funcScope) *funcScope {
 	}
 	child := newFuncScope(parent.function, parent)
 	child.namedResults = append([]ir.Expression(nil), parent.namedResults...)
-	for name, local := range parent.namedResultLocals {
-		child.namedResultLocals[name] = local
-	}
 	child.resultTypes = append([]types.TypeRef(nil), parent.resultTypes...)
 	child.expectedReturns = parent.expectedReturns
 	child.labelPrefix = parent.labelPrefix
 	child.yieldExit, child.yieldTypes, child.yieldTargets = parent.yieldExit, parent.yieldTypes, parent.yieldTargets
 	child.rangeReturn = parent.rangeReturn
-	child.deferOwnerDepth = parent.deferOwnerDepth
 	return &child
 }
 
@@ -474,11 +469,6 @@ func (l *lowerer) lowerBlock(block ast.BlockStmt, scope *funcScope) ([]ir.Statem
 }
 
 func (l *lowerer) lowerBlockInScope(block ast.BlockStmt, blockScope *funcScope) ([]ir.Statement, bool) {
-	previousFutureConsts := blockScope.futureConsts
-	blockScope.futureConsts = blockLocalConstNames(block)
-	defer func() {
-		blockScope.futureConsts = previousFutureConsts
-	}()
 	var out []ir.Statement
 	for _, stmt := range block.Stmts {
 		lowered, ok := l.lowerStatement(stmt, blockScope)
@@ -496,28 +486,6 @@ func (l *lowerer) lowerBlockInScope(block ast.BlockStmt, blockScope *funcScope) 
 		out = append(out, lowered...)
 	}
 	return out, true
-}
-
-func blockLocalConstNames(block ast.BlockStmt) map[string]int {
-	out := map[string]int{}
-	for _, stmt := range block.Stmts {
-		if stmt.Kind != ast.StmtDecl {
-			continue
-		}
-		for _, decl := range statementDeclPtrs(&stmt) {
-			if decl == nil || decl.Kind != ast.DeclConst {
-				continue
-			}
-			for _, name := range decl.Const.Names {
-				name = strings.TrimSpace(name)
-				if name == "" || isBlankIdentifier(name) {
-					continue
-				}
-				out[name]++
-			}
-		}
-	}
-	return out
 }
 
 func lowerDebugFiles(files []ast.File) []ir.SourceFile {

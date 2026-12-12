@@ -1,0 +1,3 @@
+package main
+
+func main() { type X int; var X int; println(X) } // ERROR hirgen.local.duplicate

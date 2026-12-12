@@ -88,6 +88,10 @@ func (m *moduleInstance) evalUnary(operator preparedOperator, value vmValue, num
 }
 
 func (m *moduleInstance) evalBinary(operator preparedOperator, left, right vmValue, numeric [2]types.PrimitiveKind) (vmValue, error) {
+	if (operator == operatorEqual || operator == operatorNotEqual) &&
+		(m.isDynamicComparableWrapper(left) || m.isDynamicComparableWrapper(right)) {
+		return m.evalCompare(operator, left, right)
+	}
 	resultType := left.Type
 	if left.Type.ref().Kind != types.Primitive {
 		left = m.numericOperandValue(left, numeric[0])

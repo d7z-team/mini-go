@@ -1,0 +1,39 @@
+package b
+
+import provider "runtime/oracle/lib"
+
+type Local int
+
+func Value() provider.Box[int] {
+	return provider.New(7)
+}
+
+func Typed(value provider.Box[int]) int {
+	return value.Get()
+}
+
+func Assert(value any) int {
+	return value.(provider.Box[int]).Get()
+}
+
+func Dynamic(value interface {
+	Get() int
+}) int {
+	return value.Get()
+}
+
+func Other() any {
+	return provider.New(Local(7))
+}
+
+func Nested() any {
+	return provider.Box[provider.Box[[2]int]]{}
+}
+
+func Private() struct{ value int } {
+	return struct{ value int }{7}
+}
+
+func PrivateBox() any {
+	return provider.New(Private())
+}

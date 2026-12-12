@@ -1,0 +1,8 @@
+package main
+
+import "unsafe"
+
+func main() {
+	f := unsafe.Alignof // ERROR semantic.layout.value
+	_ = f
+}

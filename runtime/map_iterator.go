@@ -46,7 +46,7 @@ func (f *frame) initMapIteratorAt(localIndex int, local string, object vmValue) 
 	heap.mu.Unlock()
 	if !admitted {
 		reservation.abort()
-		return errManagedLimit
+		return errManagedResident
 	}
 	identities := data.entryIdentities()
 	reservation.commit()

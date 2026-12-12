@@ -1,0 +1,10 @@
+package main
+
+type A B // ERROR semantic.type.defined.cycle
+type B = [1]A
+
+func Main() int64 {
+	return 0
+}
+
+func main() {}

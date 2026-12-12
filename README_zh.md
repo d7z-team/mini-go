@@ -5,27 +5,27 @@
 [![CI][ci-badge]][ci]
 
 Mini-Go 是使用 Go-like 语法的嵌入式脚本引擎。Go 应用直接编译并运行脚本，Rust 应用执行同一字节码，
-TypeScript 运行时支持浏览器和 Node.js；`mini-go` CLI 可以脱离宿主应用运行 `.mgo` 文件。
+TypeScript 运行时支持浏览器和 Node.js。`mini-go` CLI 可直接运行 `.mgo` 文件。
 
 ## 主要能力
 
 - 支持泛型、闭包、channel、反射和嵌入资源的 Go-like 语言。
-- 支持取消、资源限制、观测和热更新的隔离实例。
+- 每个实例拥有独立的 VM 状态，支持取消、资源限制、观测和热更新。
 - 宿主能力，以及 Go、Mini-Go、Rust 和 TypeScript MRPC 生成代码。
 - 共用字节码契约的 Go、Rust 和 TypeScript 运行时。
 - 格式化、LSP、DAP、缓存和 VS Code 扩展。
 
-Mini-Go 的标准库支持范围以[生成参考](./docs/reference/README.md)为准。
+移植 Go 包前，请核对[支持的 Go 语法](./USAGE.md#go-源码语义)和[标准库参考](./docs/reference/README.md)。
 
 ## 快速开始
 
-Go 宿主工具链需要 Go 1.26 或更新版本：
+使用 Go 1.26 或更新版本安装 CLI。
 
 ```bash
 go install github.com/d7z-team/mini-go/cmd/mini-go@latest
 ```
 
-创建 `hello.mgo`：
+将以下程序保存为 `hello.mgo`。
 
 ```go
 package main
@@ -35,26 +35,28 @@ func main() {
 }
 ```
 
-检查并运行：
+检查并运行脚本。
 
 ```bash
 mini-go check hello.mgo
 mini-go run hello.mgo
 ```
 
-Mini-Go 源码使用 `.mgo`，测试文件使用 `_test.mgo`。项目布局、宿主能力、执行控制和热更新见
-[Go 与 CLI 使用指南](./USAGE.md)。
+源码使用 `.mgo`，测试使用 `_test.mgo`。CLI 根据程序和导入的包自动启用标准[宿主能力](./USAGE.md#宿主能力)，适合运行可信脚本。
 
 ## 嵌入应用
 
-宿主加载可复用的 `Program`，为每份运行状态创建隔离实例。用原生 Go API 编译源码，或运行
-`mini-go build -o program.json hello.mgo` 导出执行镜像。Rust、Node.js 和浏览器加载相同工具链生成的镜像。
+Go 应用可以复用 `Program` 创建多个实例。各实例拥有独立的全局变量和任务，在宿主进程内执行。
+宿主决定向脚本开放哪些服务。
+
+Rust、Node.js 和浏览器可加载 `mini-go build -o program.json hello.mgo` 导出的执行镜像。
+发布快照版本的最后七位是 Git 提交短哈希。请使用对应提交构建的编译器和运行时。
 
 | 环境 | 安装 | 接入入口 |
 | --- | --- | --- |
 | Go | `go get github.com/d7z-team/mini-go` | [完整 Go 示例](./USAGE.md#完整嵌入示例) |
 | Rust 原生 | [`mini-go` crate](https://crates.io/crates/mini-go) | [Rust 运行时](./playground/runtime-rust/README.md) |
-| 浏览器与 Node.js | `npm install @d7z-team/mini-go` | [TypeScript 运行时](./playground/runtime-typescript/README.md) |
+| 浏览器与 Node.js | `npm install --save-exact @d7z-team/mini-go@git` | [TypeScript 运行时](./playground/runtime-typescript/README.md) |
 
 ## 文档
 

@@ -197,6 +197,18 @@ func (t *TypeTable) DefinedNamed(modulePath string) []TypeNode {
 	return out
 }
 
+// MaterializedInstances lists the generic type definitions emitted by a package.
+// Copies used by other packages for signatures keep the same materializer.
+func (t *TypeTable) MaterializedInstances(modulePath string) []TypeNode {
+	var out []TypeNode
+	for _, node := range t.Nodes {
+		if node.Kind == Named && node.InstanceModule != "" && node.InstanceModule == modulePath {
+			out = append(out, node)
+		}
+	}
+	return out
+}
+
 // Ref returns the canonical reference for a table node.
 func Ref(node TypeNode) TypeRef {
 	return TypeRef{Kind: node.Kind, Named: node.Identity, Node: node.ID}

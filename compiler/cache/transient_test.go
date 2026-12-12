@@ -62,6 +62,9 @@ func TestTransientEstimatesIncludeVariablePayloads(t *testing.T) {
 		"nested type": estimatePackageDataBytes(PackageData{TypeTable: types.TypeTable{Nodes: []types.TypeNode{{
 			Kind: types.Struct, Fields: []types.Field{{Name: "Value", Type: ref, Tag: text}},
 		}}}}),
+		"generic parameter constraint": estimatePackageDataBytes(PackageData{GenericTemplates: []GenericTemplate{{
+			TypeParams: []GenericTypeParameter{{Name: "T", Binding: "T", Constraint: text}},
+		}}}),
 		"entry":      estimateExecutionImageBytes(ir.ExecutionImage{Entries: []ir.Entry{{Name: text}}}),
 		"capability": estimateExecutionImageBytes(ir.ExecutionImage{Capabilities: []string{text}}),
 		"symbol location": estimatePackageSymbolsBytes(ir.PackageSymbols{Functions: []ir.FunctionSymbols{{

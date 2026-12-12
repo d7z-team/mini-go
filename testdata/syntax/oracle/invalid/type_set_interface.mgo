@@ -1,0 +1,5 @@
+package main
+
+func f[T interface{ M() } | int](value T) {} // ERROR semantic.type_set.term.interface
+
+func main() {}

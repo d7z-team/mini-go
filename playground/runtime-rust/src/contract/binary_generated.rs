@@ -59,11 +59,7 @@ if mask & (1<<0)!=0 {v.r#count=r.signed(64)?;}
 if mask & (1<<1)!=0 {v.r#expand=r.boolean()?;}
 r.leave();Ok(v)}
 #[allow(non_snake_case)]
-fn read_DeferPayload(r:&mut Reader<'_>)->Result<DeferPayload,String>{r.enter()?;let mask=r.unsigned(64)?;if mask & !1u64 !=0 {return Err("invalid DeferPayload field mask".into())} let mut v=DeferPayload::default();
-if mask & (1<<0)!=0 {v.r#owner_depth=r.signed(64)?;}
-r.leave();Ok(v)}
-#[allow(non_snake_case)]
-fn read_DescriptorTables(r:&mut Reader<'_>)->Result<DescriptorTables,String>{r.enter()?;let mask=r.unsigned(64)?;if mask & !536870911u64 !=0 {return Err("invalid DescriptorTables field mask".into())} let mut v=DescriptorTables::default();
+fn read_DescriptorTables(r:&mut Reader<'_>)->Result<DescriptorTables,String>{r.enter()?;let mask=r.unsigned(64)?;if mask & !268435455u64 !=0 {return Err("invalid DescriptorTables field mask".into())} let mut v=DescriptorTables::default();
 if mask & (1<<0)!=0 {v.r#local=r.sequence(read_LocalPayload)?;}
 if mask & (1<<1)!=0 {v.r#upvalue=r.sequence(read_UpvaluePayload)?;}
 if mask & (1<<2)!=0 {v.r#global=r.sequence(read_GlobalPayload)?;}
@@ -86,13 +82,12 @@ if mask & (1<<18)!=0 {v.r#call=r.sequence(read_CallPayload)?;}
 if mask & (1<<19)!=0 {v.r#callinterface=r.sequence(read_CallInterfacePayload)?;}
 if mask & (1<<20)!=0 {v.r#closure=r.sequence(read_ClosurePayload)?;}
 if mask & (1<<21)!=0 {v.r#return=r.sequence(read_ReturnPayload)?;}
-if mask & (1<<22)!=0 {v.r#defer=r.sequence(read_DeferPayload)?;}
-if mask & (1<<23)!=0 {v.r#callimport=r.sequence(read_CallImportPayload)?;}
-if mask & (1<<24)!=0 {v.r#typedispatch=r.sequence(read_TypeDispatchPayload)?;}
-if mask & (1<<25)!=0 {v.r#switchvalue=r.sequence(read_SwitchValuePayload)?;}
-if mask & (1<<26)!=0 {v.r#fieldpath=r.sequence(read_FieldPathPayload)?;}
-if mask & (1<<27)!=0 {v.r#reflect=r.sequence(read_ReflectPayload)?;}
-if mask & (1<<28)!=0 {v.r#opset=r.sequence(read_OpSetPayload)?;}
+if mask & (1<<22)!=0 {v.r#callimport=r.sequence(read_CallImportPayload)?;}
+if mask & (1<<23)!=0 {v.r#typedispatch=r.sequence(read_TypeDispatchPayload)?;}
+if mask & (1<<24)!=0 {v.r#switchvalue=r.sequence(read_SwitchValuePayload)?;}
+if mask & (1<<25)!=0 {v.r#fieldpath=r.sequence(read_FieldPathPayload)?;}
+if mask & (1<<26)!=0 {v.r#reflect=r.sequence(read_ReflectPayload)?;}
+if mask & (1<<27)!=0 {v.r#opset=r.sequence(read_OpSetPayload)?;}
 r.leave();Ok(v)}
 #[allow(non_snake_case)]
 fn read_Export(r:&mut Reader<'_>)->Result<Export,String>{r.enter()?;let mask=r.unsigned(64)?;if mask & !31u64 !=0 || mask & 7 != 7 {return Err("invalid Export field mask".into())} let mut v=Export::default();
@@ -272,11 +267,12 @@ if mask & (1<<0)!=0 {v.r#constant=r.text()?.to_owned();}
 if mask & (1<<1)!=0 {v.r#target=r.unsigned(32)? as u32;}
 r.leave();Ok(v)}
 #[allow(non_snake_case)]
-fn read_Field(r:&mut Reader<'_>)->Result<Field,String>{r.enter()?;let mask=r.unsigned(64)?;if mask & !15u64 !=0 || mask & 3 != 3 {return Err("invalid Field field mask".into())} let mut v=Field::default();
+fn read_Field(r:&mut Reader<'_>)->Result<Field,String>{r.enter()?;let mask=r.unsigned(64)?;if mask & !31u64 !=0 || mask & 3 != 3 {return Err("invalid Field field mask".into())} let mut v=Field::default();
 if mask & (1<<0)!=0 {v.r#name=r.text()?.to_owned();}
 if mask & (1<<1)!=0 {v.r#type=read_TypeRef(r)?;}
 if mask & (1<<2)!=0 {v.r#tag=r.text()?.to_owned();}
 if mask & (1<<3)!=0 {v.r#embedded=r.boolean()?;}
+if mask & (1<<4)!=0 {v.r#package_path=r.text()?.to_owned();}
 r.leave();Ok(v)}
 #[allow(non_snake_case)]
 fn read_FunctionSignature(r:&mut Reader<'_>)->Result<FunctionSignature,String>{r.enter()?;let mask=r.unsigned(64)?;if mask & !7u64 !=0 {return Err("invalid FunctionSignature field mask".into())} let mut v=FunctionSignature::default();
@@ -285,12 +281,13 @@ if mask & (1<<1)!=0 {v.r#results=r.sequence(read_TypeRef)?;}
 if mask & (1<<2)!=0 {v.r#variadic=r.boolean()?;}
 r.leave();Ok(v)}
 #[allow(non_snake_case)]
-fn read_Method(r:&mut Reader<'_>)->Result<Method,String>{r.enter()?;let mask=r.unsigned(64)?;if mask & !31u64 !=0 || mask & 7 != 7 {return Err("invalid Method field mask".into())} let mut v=Method::default();
+fn read_Method(r:&mut Reader<'_>)->Result<Method,String>{r.enter()?;let mask=r.unsigned(64)?;if mask & !63u64 !=0 || mask & 7 != 7 {return Err("invalid Method field mask".into())} let mut v=Method::default();
 if mask & (1<<0)!=0 {v.r#name=r.text()?.to_owned();}
 if mask & (1<<1)!=0 {v.r#receiver=read_TypeRef(r)?;}
 if mask & (1<<2)!=0 {v.r#signature=read_FunctionSignature(r)?;}
 if mask & (1<<3)!=0 {v.r#function_id=r.text()?.to_owned();}
 if mask & (1<<4)!=0 {v.r#module_path=r.text()?.to_owned();}
+if mask & (1<<5)!=0 {v.r#definition_module=r.text()?.to_owned();}
 r.leave();Ok(v)}
 #[allow(non_snake_case)]
 fn read_TypeKey(r:&mut Reader<'_>)->Result<TypeKey,String>{r.enter()?;let mask=r.unsigned(64)?;if mask & !3u64 !=0 || mask & 3 != 3 {return Err("invalid TypeKey field mask".into())} let mut v=TypeKey::default();
@@ -298,30 +295,31 @@ if mask & (1<<0)!=0 {v.r#module_path=r.text()?.to_owned();}
 if mask & (1<<1)!=0 {v.r#decl_id=r.text()?.to_owned();}
 r.leave();Ok(v)}
 #[allow(non_snake_case)]
-fn read_TypeNode(r:&mut Reader<'_>)->Result<TypeNode,String>{r.enter()?;let mask=r.unsigned(64)?;if mask & !8388607u64 !=0 || mask & 3 != 3 {return Err("invalid TypeNode field mask".into())} let mut v=TypeNode::default();
+fn read_TypeNode(r:&mut Reader<'_>)->Result<TypeNode,String>{r.enter()?;let mask=r.unsigned(64)?;if mask & !16777215u64 !=0 || mask & 3 != 3 {return Err("invalid TypeNode field mask".into())} let mut v=TypeNode::default();
 if mask & (1<<0)!=0 {v.r#id=r.text()?.to_owned();}
 if mask & (1<<1)!=0 {v.r#kind=r.unsigned(8)? as u8;}
 if mask & (1<<2)!=0 {v.r#name=r.text()?.to_owned();}
 if mask & (1<<3)!=0 {v.r#primitive=r.unsigned(8)? as u8;}
 if mask & (1<<4)!=0 {v.r#identity=read_TypeKey(r)?;}
-if mask & (1<<5)!=0 {v.r#alias=r.boolean()?;}
-if mask & (1<<6)!=0 {v.r#alias_target=read_TypeRef(r)?;}
-if mask & (1<<7)!=0 {v.r#underlying=read_TypeRef(r)?;}
-if mask & (1<<8)!=0 {v.r#elem=read_TypeRef(r)?;}
-if mask & (1<<9)!=0 {v.r#key=read_TypeRef(r)?;}
-if mask & (1<<10)!=0 {v.r#length=r.signed(64)?;}
-if mask & (1<<11)!=0 {v.r#direction=r.unsigned(8)? as u8;}
-if mask & (1<<12)!=0 {v.r#signature=if r.boolean()? {Some(Box::new(read_FunctionSignature(r)?))} else {None};}
-if mask & (1<<13)!=0 {v.r#tuple=r.sequence(read_TypeRef)?;}
-if mask & (1<<14)!=0 {v.r#field_directory=r.text()?.to_owned();}
-if mask & (1<<15)!=0 {v.r#field_records=r.text()?.to_owned();}
-if mask & (1<<16)!=0 {v.r#fields=r.sequence(read_Field)?;}
-if mask & (1<<17)!=0 {v.r#methods=r.sequence(read_Method)?;}
-if mask & (1<<18)!=0 {v.r#terms=r.sequence(read_TypeTerm)?;}
-if mask & (1<<19)!=0 {v.r#type_set=r.boolean()?;}
-if mask & (1<<20)!=0 {v.r#constraint=read_TypeRef(r)?;}
-if mask & (1<<21)!=0 {v.r#base=read_TypeRef(r)?;}
-if mask & (1<<22)!=0 {v.r#type_args=r.sequence(read_TypeRef)?;}
+if mask & (1<<5)!=0 {v.r#instance_module=r.text()?.to_owned();}
+if mask & (1<<6)!=0 {v.r#alias=r.boolean()?;}
+if mask & (1<<7)!=0 {v.r#alias_target=read_TypeRef(r)?;}
+if mask & (1<<8)!=0 {v.r#underlying=read_TypeRef(r)?;}
+if mask & (1<<9)!=0 {v.r#elem=read_TypeRef(r)?;}
+if mask & (1<<10)!=0 {v.r#key=read_TypeRef(r)?;}
+if mask & (1<<11)!=0 {v.r#length=r.signed(64)?;}
+if mask & (1<<12)!=0 {v.r#direction=r.unsigned(8)? as u8;}
+if mask & (1<<13)!=0 {v.r#signature=if r.boolean()? {Some(Box::new(read_FunctionSignature(r)?))} else {None};}
+if mask & (1<<14)!=0 {v.r#tuple=r.sequence(read_TypeRef)?;}
+if mask & (1<<15)!=0 {v.r#field_directory=r.text()?.to_owned();}
+if mask & (1<<16)!=0 {v.r#field_records=r.text()?.to_owned();}
+if mask & (1<<17)!=0 {v.r#fields=r.sequence(read_Field)?;}
+if mask & (1<<18)!=0 {v.r#methods=r.sequence(read_Method)?;}
+if mask & (1<<19)!=0 {v.r#terms=r.sequence(read_TypeTerm)?;}
+if mask & (1<<20)!=0 {v.r#type_set=r.boolean()?;}
+if mask & (1<<21)!=0 {v.r#constraint=read_TypeRef(r)?;}
+if mask & (1<<22)!=0 {v.r#base=read_TypeRef(r)?;}
+if mask & (1<<23)!=0 {v.r#type_args=r.sequence(read_TypeRef)?;}
 r.leave();Ok(v)}
 #[allow(non_snake_case)]
 fn read_TypeParam(r:&mut Reader<'_>)->Result<TypeParam,String>{r.enter()?;let mask=r.unsigned(64)?;if mask & !1u64 !=0 || mask & 1 != 1 {return Err("invalid TypeParam field mask".into())} let mut v=TypeParam::default();
@@ -526,14 +524,6 @@ w.boolean(v.r#expand);
 }
 }
 #[allow(non_snake_case)]
-fn write_DeferPayload(w:&mut Writer,v:&DeferPayload){let mut mask=0u64;
-if v.r#owner_depth!=0 {mask|=1<<0;}
-w.word(mask);
-if mask & (1<<0)!=0 {
-w.signed(v.r#owner_depth);
-}
-}
-#[allow(non_snake_case)]
 fn write_DescriptorTables(w:&mut Writer,v:&DescriptorTables){let mut mask=0u64;
 if !v.r#local.is_empty() {mask|=1<<0;}
 if !v.r#upvalue.is_empty() {mask|=1<<1;}
@@ -557,13 +547,12 @@ if !v.r#call.is_empty() {mask|=1<<18;}
 if !v.r#callinterface.is_empty() {mask|=1<<19;}
 if !v.r#closure.is_empty() {mask|=1<<20;}
 if !v.r#return.is_empty() {mask|=1<<21;}
-if !v.r#defer.is_empty() {mask|=1<<22;}
-if !v.r#callimport.is_empty() {mask|=1<<23;}
-if !v.r#typedispatch.is_empty() {mask|=1<<24;}
-if !v.r#switchvalue.is_empty() {mask|=1<<25;}
-if !v.r#fieldpath.is_empty() {mask|=1<<26;}
-if !v.r#reflect.is_empty() {mask|=1<<27;}
-if !v.r#opset.is_empty() {mask|=1<<28;}
+if !v.r#callimport.is_empty() {mask|=1<<22;}
+if !v.r#typedispatch.is_empty() {mask|=1<<23;}
+if !v.r#switchvalue.is_empty() {mask|=1<<24;}
+if !v.r#fieldpath.is_empty() {mask|=1<<25;}
+if !v.r#reflect.is_empty() {mask|=1<<26;}
+if !v.r#opset.is_empty() {mask|=1<<27;}
 w.word(mask);
 if mask & (1<<0)!=0 {
 if let Some(values0)=&v.r#local.0 {w.word(values0.len() as u64+1);for value0 in values0 {
@@ -676,36 +665,31 @@ write_ReturnPayload(w,value0);
 }} else {w.word(0)}
 }
 if mask & (1<<22)!=0 {
-if let Some(values0)=&v.r#defer.0 {w.word(values0.len() as u64+1);for value0 in values0 {
-write_DeferPayload(w,value0);
-}} else {w.word(0)}
-}
-if mask & (1<<23)!=0 {
 if let Some(values0)=&v.r#callimport.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_CallImportPayload(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<24)!=0 {
+if mask & (1<<23)!=0 {
 if let Some(values0)=&v.r#typedispatch.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_TypeDispatchPayload(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<25)!=0 {
+if mask & (1<<24)!=0 {
 if let Some(values0)=&v.r#switchvalue.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_SwitchValuePayload(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<26)!=0 {
+if mask & (1<<25)!=0 {
 if let Some(values0)=&v.r#fieldpath.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_FieldPathPayload(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<27)!=0 {
+if mask & (1<<26)!=0 {
 if let Some(values0)=&v.r#reflect.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_ReflectPayload(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<28)!=0 {
+if mask & (1<<27)!=0 {
 if let Some(values0)=&v.r#opset.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_OpSetPayload(w,value0);
 }} else {w.word(0)}
@@ -1187,6 +1171,7 @@ if true {mask|=1<<0;}
 if true {mask|=1<<1;}
 if !v.r#tag.is_empty() {mask|=1<<2;}
 if v.r#embedded {mask|=1<<3;}
+if !v.r#package_path.is_empty() {mask|=1<<4;}
 w.word(mask);
 if mask & (1<<0)!=0 {
 w.text(&v.r#name);
@@ -1199,6 +1184,9 @@ w.text(&v.r#tag);
 }
 if mask & (1<<3)!=0 {
 w.boolean(v.r#embedded);
+}
+if mask & (1<<4)!=0 {
+w.text(&v.r#package_path);
 }
 }
 #[allow(non_snake_case)]
@@ -1228,6 +1216,7 @@ if true {mask|=1<<1;}
 if true {mask|=1<<2;}
 if !v.r#function_id.is_empty() {mask|=1<<3;}
 if !v.r#module_path.is_empty() {mask|=1<<4;}
+if !v.r#definition_module.is_empty() {mask|=1<<5;}
 w.word(mask);
 if mask & (1<<0)!=0 {
 w.text(&v.r#name);
@@ -1243,6 +1232,9 @@ w.text(&v.r#function_id);
 }
 if mask & (1<<4)!=0 {
 w.text(&v.r#module_path);
+}
+if mask & (1<<5)!=0 {
+w.text(&v.r#definition_module);
 }
 }
 #[allow(non_snake_case)]
@@ -1264,24 +1256,25 @@ if true {mask|=1<<1;}
 if !v.r#name.is_empty() {mask|=1<<2;}
 if v.r#primitive!=0 {mask|=1<<3;}
 if true {mask|=1<<4;}
-if v.r#alias {mask|=1<<5;}
-if true {mask|=1<<6;}
+if !v.r#instance_module.is_empty() {mask|=1<<5;}
+if v.r#alias {mask|=1<<6;}
 if true {mask|=1<<7;}
 if true {mask|=1<<8;}
 if true {mask|=1<<9;}
-if v.r#length!=0 {mask|=1<<10;}
-if v.r#direction!=0 {mask|=1<<11;}
-if v.r#signature.is_some() {mask|=1<<12;}
-if !v.r#tuple.is_empty() {mask|=1<<13;}
-if !v.r#field_directory.is_empty() {mask|=1<<14;}
-if !v.r#field_records.is_empty() {mask|=1<<15;}
-if !v.r#fields.is_empty() {mask|=1<<16;}
-if !v.r#methods.is_empty() {mask|=1<<17;}
-if !v.r#terms.is_empty() {mask|=1<<18;}
-if v.r#type_set {mask|=1<<19;}
-if true {mask|=1<<20;}
+if true {mask|=1<<10;}
+if v.r#length!=0 {mask|=1<<11;}
+if v.r#direction!=0 {mask|=1<<12;}
+if v.r#signature.is_some() {mask|=1<<13;}
+if !v.r#tuple.is_empty() {mask|=1<<14;}
+if !v.r#field_directory.is_empty() {mask|=1<<15;}
+if !v.r#field_records.is_empty() {mask|=1<<16;}
+if !v.r#fields.is_empty() {mask|=1<<17;}
+if !v.r#methods.is_empty() {mask|=1<<18;}
+if !v.r#terms.is_empty() {mask|=1<<19;}
+if v.r#type_set {mask|=1<<20;}
 if true {mask|=1<<21;}
-if !v.r#type_args.is_empty() {mask|=1<<22;}
+if true {mask|=1<<22;}
+if !v.r#type_args.is_empty() {mask|=1<<23;}
 w.word(mask);
 if mask & (1<<0)!=0 {
 w.text(&v.r#id);
@@ -1299,67 +1292,70 @@ if mask & (1<<4)!=0 {
 write_TypeKey(w,&v.r#identity);
 }
 if mask & (1<<5)!=0 {
-w.boolean(v.r#alias);
+w.text(&v.r#instance_module);
 }
 if mask & (1<<6)!=0 {
-write_TypeRef(w,&v.r#alias_target);
+w.boolean(v.r#alias);
 }
 if mask & (1<<7)!=0 {
-write_TypeRef(w,&v.r#underlying);
+write_TypeRef(w,&v.r#alias_target);
 }
 if mask & (1<<8)!=0 {
-write_TypeRef(w,&v.r#elem);
+write_TypeRef(w,&v.r#underlying);
 }
 if mask & (1<<9)!=0 {
-write_TypeRef(w,&v.r#key);
+write_TypeRef(w,&v.r#elem);
 }
 if mask & (1<<10)!=0 {
-w.signed(v.r#length);
+write_TypeRef(w,&v.r#key);
 }
 if mask & (1<<11)!=0 {
-w.word(v.r#direction as u64);
+w.signed(v.r#length);
 }
 if mask & (1<<12)!=0 {
+w.word(v.r#direction as u64);
+}
+if mask & (1<<13)!=0 {
 w.boolean(v.r#signature.is_some());if let Some(value0)=v.r#signature.as_ref(){
 write_FunctionSignature(w,value0);
 }
 }
-if mask & (1<<13)!=0 {
+if mask & (1<<14)!=0 {
 if let Some(values0)=&v.r#tuple.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_TypeRef(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<14)!=0 {
+if mask & (1<<15)!=0 {
 w.text(&v.r#field_directory);
 }
-if mask & (1<<15)!=0 {
+if mask & (1<<16)!=0 {
 w.text(&v.r#field_records);
 }
-if mask & (1<<16)!=0 {
+if mask & (1<<17)!=0 {
 if let Some(values0)=&v.r#fields.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_Field(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<17)!=0 {
+if mask & (1<<18)!=0 {
 if let Some(values0)=&v.r#methods.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_Method(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<18)!=0 {
+if mask & (1<<19)!=0 {
 if let Some(values0)=&v.r#terms.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_TypeTerm(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<19)!=0 {
+if mask & (1<<20)!=0 {
 w.boolean(v.r#type_set);
 }
-if mask & (1<<20)!=0 {
+if mask & (1<<21)!=0 {
 write_TypeRef(w,&v.r#constraint);
 }
-if mask & (1<<21)!=0 {
+if mask & (1<<22)!=0 {
 write_TypeRef(w,&v.r#base);
 }
-if mask & (1<<22)!=0 {
+if mask & (1<<23)!=0 {
 if let Some(values0)=&v.r#type_args.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_TypeRef(w,value0);
 }} else {w.word(0)}

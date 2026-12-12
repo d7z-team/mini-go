@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -40,6 +41,7 @@ type programCode struct {
 	image                 ir.ExecutionImage
 	root                  *executable
 	modules               map[string]*executable
+	genericTypes          map[irtypes.TypeKey]*executable
 	moduleOrder           []string
 	entries               map[string]string
 	packageHashes         map[string]string
@@ -127,7 +129,15 @@ func LoadExecutionImage(image ir.ExecutionImage) (*Program, error) {
 }
 
 func LoadExecutionImageWithOptions(image ir.ExecutionImage, options LoadOptions) (*Program, error) {
+	release, err := options.Budget.BeginBuild(context.Background())
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	options = normalizeLoadOptions(options)
+	if err := options.validate(); err != nil {
+		return nil, err
+	}
 	if image.Format != ir.ExecutionFormat || image.Version != ir.ExecutionVersion {
 		return nil, fmt.Errorf("unsupported execution image %q version %d", image.Format, image.Version)
 	}
@@ -149,8 +159,7 @@ func LoadExecutionImageWithOptions(image ir.ExecutionImage, options LoadOptions)
 	if rootPath == "" {
 		return nil, errors.New("execution image requires root module")
 	}
-	rootArchive, ok := image.Packages[rootPath]
-	if !ok {
+	if _, ok := image.Packages[rootPath]; !ok {
 		return nil, fmt.Errorf("execution image is missing root package %q", rootPath)
 	}
 	if len(image.Packages)-1 > options.MaxDependencies {
@@ -158,10 +167,10 @@ func LoadExecutionImageWithOptions(image ir.ExecutionImage, options LoadOptions)
 	}
 	totalArtifactBytes := 0
 	for _, archive := range image.Packages {
-		totalArtifactBytes += len(archive.Artifact)
-		if totalArtifactBytes > options.MaxArtifactBytes {
+		if len(archive.Artifact) > options.MaxArtifactBytes-totalArtifactBytes {
 			return nil, fmt.Errorf("program artifact byte limit exceeded: max %d", options.MaxArtifactBytes)
 		}
+		totalArtifactBytes += len(archive.Artifact)
 	}
 	imageHash, err := ir.HashExecutionImage(image)
 	if err != nil {
@@ -170,16 +179,35 @@ func LoadExecutionImageWithOptions(image ir.ExecutionImage, options LoadOptions)
 	if imageHash != image.Hash {
 		return nil, errors.New("execution image hash mismatch")
 	}
-	root, err := loadArchivedPackage(rootArchive)
-	if err != nil {
-		return nil, fmt.Errorf("load root package %s: %w", rootPath, err)
+	loader := newLoader()
+	loader.Limits = options.packageLimits()
+	remaining := options.MaxTotalInstructions
+	packages := make(map[string]ir.Package, len(image.Packages))
+	paths := make([]string, 0, len(image.Packages))
+	for path := range image.Packages {
+		paths = append(paths, path)
 	}
-	if root.Hash != rootArchive.ArtifactHash || root.Artifact.Module.Path != rootPath {
-		return nil, errors.New("root package identity mismatch")
+	slices.Sort(paths)
+	for _, path := range paths {
+		archive := image.Packages[path]
+		pkg, err := openPackageWithinGraphBudget(archive, loader.Limits, &remaining)
+		if err != nil {
+			return nil, fmt.Errorf("load package %s: %w", path, err)
+		}
+		if pkg.Hash() != archive.ArtifactHash || pkg.Module().Path != path {
+			return nil, fmt.Errorf("package %s failed identity validation", path)
+		}
+		packages[path] = pkg
 	}
-	if err := validateArtifactLoad(&root.Artifact, options); err != nil {
-		return nil, fmt.Errorf("load root package %s: %w", rootPath, err)
+	modules := make(map[string]*executable, len(packages))
+	for _, path := range paths {
+		module, err := loader.loadPackage(packages[path])
+		if err != nil {
+			return nil, fmt.Errorf("prepare package %s: %w", path, err)
+		}
+		modules[path] = module
 	}
+	root := modules[rootPath]
 	if len(image.Entries) == 0 {
 		return nil, errors.New("execution image requires at least one entry")
 	}
@@ -196,24 +224,6 @@ func LoadExecutionImageWithOptions(image ir.ExecutionImage, options LoadOptions)
 		}
 		entries[entry.Name] = entry.FunctionID
 	}
-	modules := make(map[string]*executable, len(image.Packages))
-	modules[rootPath] = root
-	for modulePath, archive := range image.Packages {
-		if modulePath == rootPath {
-			continue
-		}
-		dependency, err := loadArchivedPackage(archive)
-		if err != nil {
-			return nil, fmt.Errorf("load package %s: %w", modulePath, err)
-		}
-		if dependency.Hash != archive.ArtifactHash || dependency.Artifact.Module.Path != modulePath {
-			return nil, fmt.Errorf("package %s failed identity validation", modulePath)
-		}
-		if err := validateArtifactLoad(&dependency.Artifact, options); err != nil {
-			return nil, fmt.Errorf("load package %s: %w", modulePath, err)
-		}
-		modules[modulePath] = dependency
-	}
 	assemblyModules := make(map[string]*ir.Artifact, len(modules))
 	for path, module := range modules {
 		assemblyModules[path] = &module.Artifact
@@ -222,6 +232,10 @@ func LoadExecutionImageWithOptions(image ir.ExecutionImage, options LoadOptions)
 		return nil, err
 	}
 	moduleOrder, err := prepareModuleReferences(modules)
+	if err != nil {
+		return nil, err
+	}
+	genericTypes, err := linkGenericTypes(modules, moduleOrder)
 	if err != nil {
 		return nil, err
 	}
@@ -272,18 +286,21 @@ func LoadExecutionImageWithOptions(image ir.ExecutionImage, options LoadOptions)
 		ownedImage.Packages[path] = ir.PackageArchive{ArtifactHash: archive.ArtifactHash}
 	}
 	return &Program{code: &programCode{
-		image: ownedImage, queries: queries, disabledExtensions: options.DisabledExtensions, root: root, modules: modules, moduleOrder: moduleOrder,
+		image: ownedImage, queries: queries, disabledExtensions: options.DisabledExtensions, root: root, modules: modules, moduleOrder: moduleOrder, genericTypes: genericTypes,
 		entries: entries, packageHashes: packageHashes, implementedExtensions: implemented,
 	}}, nil
 }
 
-func loadArchivedPackage(archive ir.PackageArchive) (*executable, error) {
-	loader := newLoader()
-	pkg, err := archive.Open(loader.validationLimits())
+func openPackageWithinGraphBudget(archive ir.PackageArchive, limits ir.ValidationLimits, remaining *int) (ir.Package, error) {
+	pkg, err := archive.Open(limits)
 	if err != nil {
-		return nil, err
+		return ir.Package{}, err
 	}
-	return loader.loadPackage(pkg)
+	if pkg.InstructionCount() > *remaining {
+		return ir.Package{}, errors.New("program total instruction budget exceeded")
+	}
+	*remaining -= pkg.InstructionCount()
+	return pkg, nil
 }
 
 func prepareModuleReferences(modules map[string]*executable) ([]string, error) {
@@ -360,6 +377,55 @@ func prepareModuleReferences(modules map[string]*executable) ([]string, error) {
 		}
 	}
 	return moduleOrder, nil
+}
+
+func linkGenericTypes(modules map[string]*executable, order []string) (map[irtypes.TypeKey]*executable, error) {
+	definitions := make(map[irtypes.TypeKey]*executable)
+	for _, path := range order {
+		module := modules[path]
+		for _, node := range module.Artifact.TypeTable.MaterializedInstances(path) {
+			if definitions[node.Identity] == nil || node.Identity.ModulePath == path {
+				definitions[node.Identity] = module
+			}
+		}
+	}
+	for _, path := range order {
+		module := modules[path]
+		for _, node := range module.Artifact.TypeTable.Nodes {
+			if node.InstanceModule == "" {
+				continue
+			}
+			definition := definitions[node.Identity]
+			if definition == nil || node.Kind != irtypes.Named || node.Alias {
+				return nil, fmt.Errorf("link %s: missing generic type definition for %v", path, node.Identity)
+			}
+			if module != definition && !sameGenericType(module, definition, node.Identity) {
+				return nil, fmt.Errorf("link %s: inconsistent generic type definition for %v", path, node.Identity)
+			}
+		}
+	}
+	return definitions, nil
+}
+
+func sameGenericType(left, right *executable, key irtypes.TypeKey) bool {
+	a, aOK := left.Artifact.TypeTable.Named(key)
+	b, bOK := right.Artifact.TypeTable.Named(key)
+	if !aOK || !bOK || a.Alias || b.Alias || a.Name != b.Name || len(a.Methods) != len(b.Methods) {
+		return false
+	}
+	leftTypes := irtypes.NewRelations(&left.Artifact.TypeTable)
+	rightTypes := irtypes.NewRelations(&right.Artifact.TypeTable)
+	equal := func(a, b irtypes.TypeRef) bool {
+		return leftTypes.IdentityDigest(a) == rightTypes.IdentityDigest(b)
+	}
+	return equal(a.Underlying, b.Underlying) && slices.EqualFunc(a.Methods, b.Methods, func(a, b irtypes.Method) bool {
+		return a.Name == b.Name &&
+			(isExportedName(a.Name) || firstNonEmpty(a.DefinitionModule, a.ModulePath, left.Artifact.Module.Path) == firstNonEmpty(b.DefinitionModule, b.ModulePath, right.Artifact.Module.Path)) &&
+			equal(a.Receiver, b.Receiver) && a.Signature.Variadic == b.Signature.Variadic &&
+			slices.EqualFunc(a.Signature.Params, b.Signature.Params, func(a, b irtypes.TypeParam) bool {
+				return equal(a.Type, b.Type)
+			}) && slices.EqualFunc(a.Signature.Results, b.Signature.Results, equal)
+	})
 }
 
 func (p *Program) Run() (RunResult, error) {

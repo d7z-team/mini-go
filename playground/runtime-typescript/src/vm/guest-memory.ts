@@ -23,8 +23,7 @@ export interface GuestControlLease {
 /** The complete runtime memory ledger exposed by the managed page heap. */
 export type GuestMemoryStats = ManagedHeapStats;
 
-function normalizeLimit(value: number | bigint | undefined, name: string): bigint | undefined {
-  if (value === undefined) return undefined;
+function normalizeLimit(value: number | bigint, name: string): bigint {
   const normalized = typeof value === "bigint" ? value : BigInt(value);
   if (normalized < 0n) throw new RangeError(`${name} must be non-negative`);
   return normalized;
@@ -41,11 +40,14 @@ export class GuestMemory {
   readonly managedHeap: ManagedHeap;
 
   constructor(limits?: ExecutionLimits) {
-    const maxGuestBytes = normalizeLimit(limits?.maxGuestBytes, "maxGuestBytes");
-    const maxResidentBytes = normalizeLimit(limits?.maxResidentBytes, "maxResidentBytes");
+    const maxGuestBytes = normalizeLimit(limits?.maxGuestBytes ?? 64n << 20n, "maxGuestBytes");
+    const maxResidentBytes = normalizeLimit(
+      limits?.maxResidentBytes ?? 128n << 20n,
+      "maxResidentBytes",
+    );
     this.managedHeap = new ManagedHeap({
-      ...(maxGuestBytes === undefined ? {} : { maxGuestBytes }),
-      ...(maxResidentBytes === undefined ? {} : { maxResidentBytes }),
+      maxGuestBytes,
+      maxResidentBytes,
     });
   }
 

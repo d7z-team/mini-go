@@ -1,0 +1,18 @@
+package main
+
+type Alias = Number
+type Number = int64
+type Node struct{ Next *Node }
+type Chain []Chain
+type A [1]B
+type B []A
+
+func main() {
+	type Node struct{ Next *Node }
+	type Chain []Chain
+	type Lookup map[string]Lookup
+	type Stream chan Stream
+	type Handler func(Handler)
+	var n Alias = 42
+	println(n, Node{}.Next == nil, len(Chain{}), len(A{}))
+}

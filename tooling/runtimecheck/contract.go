@@ -299,7 +299,6 @@ func runtimeContractRoots() []any {
 		bytecode.CallInterfacePayload{},
 		bytecode.ClosurePayload{},
 		bytecode.ReturnPayload{},
-		bytecode.DeferPayload{},
 		bytecode.CallImportPayload{},
 	}
 }

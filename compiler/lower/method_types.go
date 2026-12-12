@@ -10,6 +10,13 @@ import (
 func (l *lowerer) methodReceiverType(typ ast.TypeExpr) string {
 	if l.semantic != nil {
 		if info, ok := l.semantic.Types[typ.NodeID]; ok && info.Type.Valid() {
+			// Named aliases use the defining type's method symbols. Resolve
+			// aliases below pointer receivers before formatting the key.
+			if receiver := l.semantic.Relations.ResolveAlias(info.Type); receiver.Kind == types.Pointer {
+				if element, ok := l.semantic.Relations.View(receiver).Elem(); ok {
+					return "Ptr<" + l.localMethodReceiverType(l.formatSemanticType(element)) + ">"
+				}
+			}
 			if formatted := l.formatSemanticType(info.Type); formatted != "" {
 				return l.localMethodReceiverType(formatted)
 			}

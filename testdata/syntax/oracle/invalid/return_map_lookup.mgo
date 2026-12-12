@@ -1,0 +1,4 @@
+package main
+
+func f(m map[int]int) (int, bool) { return m[0] } // ERROR hirgen.return.results
+func main()                       {}

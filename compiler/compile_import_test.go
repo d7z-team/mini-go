@@ -286,16 +286,20 @@ func TestCompileWorkspaceQualifiesDependencyLocalTypesInNestedMetadata(t *testin
 		Files: []SourceFile{{
 			Path: "lib.mgo",
 			Text: `package lib
+type Int string
 type local struct { Value int64 }
 type Callback func(local) (local, local)
 type Contract interface { Use(local) local }
 type Box struct {
 	Item local ` + "`json:\"item\"`" + `
 	Items []local
+	Count int
+	Label Int
 	ByName map[string]local
 	Callback func(local) (local, local)
 	Contract interface { Use(local) local }
 }
+func Count() int { return 42 }
 `,
 		}},
 	}})
@@ -305,27 +309,29 @@ type Box struct {
 	if !result.OK() {
 		t.Fatalf("expected no diagnostics, got %#v", result.Diagnostics)
 	}
-	libArtifact := result.Packages["example/lib"].Code().Copy()
-	exports := map[string]hirgenDependencyExport{}
+	artifacts := result.CopyArtifacts()
+	libArtifact := artifacts["example/lib"]
+	exports := map[string]check.DependencyExport{}
 	for _, export := range libArtifact.Exports {
 		if export.Kind == "type" {
-			info := dependencyExportInfo("example/lib", libArtifact, export, result.CopyArtifacts())
-			exports[export.Name] = hirgenDependencyExport{underlying: info.Underlying, fields: info.Fields}
+			exports[export.Name] = dependencyExportInfo("example/lib", libArtifact, export, artifacts)
 		}
 	}
-	if got, want := exports["Callback"].underlying, "function(example/lib.local) tuple(example/lib.local, example/lib.local)"; got != want {
+	if got, want := exports["Callback"].Underlying, "function(example/lib.local) tuple(example/lib.local, example/lib.local)"; got != want {
 		t.Fatalf("Callback underlying = %q, want %q", got, want)
 	}
-	if got, want := exports["Contract"].underlying, "interface{Use:function(example/lib.local) example/lib.local}"; got != want {
+	if got, want := exports["Contract"].Underlying, "interface{Use:function(example/lib.local) example/lib.local}"; got != want {
 		t.Fatalf("Contract underlying = %q, want %q", got, want)
 	}
 	boxFields := map[string]string{}
-	for _, field := range exports["Box"].fields {
+	for _, field := range exports["Box"].Fields {
 		boxFields[field.Name] = field.Type
 	}
 	expectedFields := map[string]string{
 		"Item":     "example/lib.local",
 		"Items":    "Slice<example/lib.local>",
+		"Count":    "Int",
+		"Label":    "example/lib.Int",
 		"ByName":   "Map<String, example/lib.local>",
 		"Callback": "function(example/lib.local) tuple(example/lib.local, example/lib.local)",
 		"Contract": "interface{Use:function(example/lib.local) example/lib.local}",
@@ -423,11 +429,6 @@ func UseRight(v lib.Box, items []lib.Value) map[lib.Key]lib.Value {
 	if got, want := functionSignatures["UseRight"], "function(example/right.Box, Slice<example/right.Value>) Map<example/right.Key, example/right.Value>"; got != want {
 		t.Fatalf("UseRight signature = %q, want %q", got, want)
 	}
-}
-
-type hirgenDependencyExport struct {
-	underlying string
-	fields     []check.DependencyTypeField
 }
 
 func TestCompileWorkspaceKeepsDotImportsFileScoped(t *testing.T) {

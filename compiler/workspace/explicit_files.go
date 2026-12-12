@@ -24,9 +24,18 @@ func NewExplicitSourceSet(filesystem fs.FS, sourceFiles []source.File, buildTarg
 	if len(sourceFiles) == 0 {
 		return nil, errors.New("explicit source file list is empty")
 	}
+	limits := Limits{}.Normalized()
+	if len(sourceFiles) > limits.MaxFiles {
+		return nil, fmt.Errorf("explicit source file limit exceeded: max %d", limits.MaxFiles)
+	}
+	remaining := limits.MaxTotalSourceBytes
 	files := append([]source.File(nil), sourceFiles...)
 	seen := make(map[string]struct{}, len(files))
 	for _, file := range files {
+		if len(file.Text) > min(remaining, limits.MaxSourceBytes) {
+			return nil, fmt.Errorf("explicit source byte limit exceeded: %q", file.Path)
+		}
+		remaining -= len(file.Text)
 		if !fs.ValidPath(file.Path) || path.Base(file.Path) != file.Path {
 			return nil, fmt.Errorf("explicit source file path %q must be a base name", file.Path)
 		}
@@ -118,6 +127,9 @@ func loadExplicitResources(tree fs.FS, patterns []string) ([]ResourceFile, error
 		if !entry.Type().IsRegular() || strings.HasSuffix(name, ".mrpc") {
 			return nil
 		}
+		if len(candidates) == DefaultMaxFiles {
+			return fmt.Errorf("embed candidate file limit exceeded: max %d", DefaultMaxFiles)
+		}
 		candidates = append(candidates, ResourceFile{Path: name})
 		return nil
 	})
@@ -141,11 +153,13 @@ func loadExplicitResources(tree fs.FS, patterns []string) ([]ResourceFile, error
 		matched = append(matched, resource)
 	}
 	sort.Slice(matched, func(i, j int) bool { return matched[i].Path < matched[j].Path })
+	remaining := DefaultMaxResourceBytes
 	for index := range matched {
-		data, readErr := fs.ReadFile(tree, matched[index].Path)
+		data, readErr := ReadSourceFile(tree, matched[index].Path, remaining)
 		if readErr != nil {
 			return nil, fmt.Errorf("read embedded resource %q: %w", matched[index].Path, readErr)
 		}
+		remaining -= len(data)
 		matched[index].Data = data
 		matched[index].Hash = source.HashText(string(data))
 	}

@@ -8,6 +8,7 @@ import {
   type SliceValue,
   type TypeNode,
   type Value,
+  isInterfaceType,
   nilValue,
   zero,
 } from "./value";
@@ -478,16 +479,6 @@ export interface StorageCodecContext {
   readonly decodeBox?: (handle: GuestHandle, type: RuntimeType) => Value;
 }
 
-function dynamicType(type: RuntimeType): boolean {
-  const underlying = type.registry.underlying(type);
-  return (
-    underlying.ref.kind === Kind.Any ||
-    underlying.ref.kind === Kind.Interface ||
-    (underlying.ref.kind === Kind.Primitive &&
-      underlying.ref.primitive === PrimitiveKind.PrimitiveError)
-  );
-}
-
 const WORD_BYTES = 8;
 
 function align(value: number, alignment: number): number {
@@ -560,7 +551,7 @@ function buildStorageLayout(type: RuntimeType, active: Set<string>): StorageLayo
   if (active.has(identity)) return descriptorLayout(kind);
   const nextActive = new Set(active).add(identity);
 
-  if (dynamicType(type))
+  if (isInterfaceType(type))
     return {
       kind,
       size: 24,
@@ -866,7 +857,7 @@ export function encodeStorage(
 ): void {
   const view = new DataView(target.buffer, target.byteOffset, target.byteLength);
   const packed = packedAggregate(value);
-  if (packed && !dynamicType(expectedType)) {
+  if (packed && !isInterfaceType(expectedType)) {
     if (packed.layout.size !== layout.size)
       throw new Error("packed aggregate layout size mismatch");
     target.set(packed.storage.read(packed.offset, layout.size), offset);
@@ -876,8 +867,8 @@ export function encodeStorage(
   // fields and shorter dynamic encodings must not retain the previous bytes.
   // Packed copies above cover the entire lane and preserve memmove semantics.
   target.fill(0, offset, offset + layout.size);
-  if (dynamicType(expectedType)) {
-    if (value.kind === "nil" && dynamicType(value.type)) {
+  if (isInterfaceType(expectedType)) {
+    if (value.kind === "nil" && isInterfaceType(value.type)) {
       return;
     }
     const concrete = value.kind === "interface" ? (value.value as Value) : value;
@@ -985,7 +976,7 @@ export function decodeStorage(
   context: StorageCodecContext,
 ): Value {
   const kind = type.registry.underlying(type).ref.kind;
-  if (dynamicType(type)) {
+  if (isInterfaceType(type)) {
     const view = new DataView(source.buffer, source.byteOffset, source.byteLength);
     const id = view.getUint32(offset, true);
     if (id === 0) return nilValue(type);

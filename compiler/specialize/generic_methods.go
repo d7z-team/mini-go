@@ -14,7 +14,7 @@ import (
 func (s *genericSpecializer) prepareGenericMethod(expr ast.Expression, substitutions map[string]ast.TypeExpr) (string, *ast.Expression, []ast.TypeExpr) {
 	var explicit []ast.TypeExpr
 	if expr.Kind == ast.ExprIndex || expr.Kind == ast.ExprIndexList {
-		_, explicit = genericInstantiation(expr, substitutions)
+		explicit = explicitTypeArgs(expr, substitutions)
 		if expr.Operand == nil {
 			return "", nil, nil
 		}
@@ -47,20 +47,21 @@ func (s *genericSpecializer) prepareGenericMethod(expr ast.Expression, substitut
 			return "", nil, nil
 		}
 		field := underlying.Fields[index]
-		if field.Name == "" {
-			field.Name = field.EmbeddedName
-			if field.Name == "" {
-				field.Name = genericReceiverName(field.Type)
-			}
-		}
 		previous := receiver
-		receiver = ast.Expression{Kind: ast.ExprSelector, Operand: &previous, Field: field.Name, Type: &field.Type, Span: expr.Span}
+		receiver = ast.Expression{Kind: ast.ExprSelector, Operand: &previous, Field: field.StructName(), Type: &field.Type, Span: expr.Span}
 		receiverType = field.Type
 	}
 	base := receiverType
 	pointer := base.Kind == ast.TypePointer && base.Elem != nil
 	if pointer {
 		base = *base.Elem
+	}
+	for depth := 0; depth < 128 && base.Kind == ast.TypeName; depth++ {
+		alias, ok := s.typeAliases[base.Name]
+		if !ok {
+			break
+		}
+		base = cloneGenericType(alias)
 	}
 	owner := base.Name
 	var receiverArgs []ast.TypeExpr
@@ -81,7 +82,7 @@ func (s *genericSpecializer) prepareGenericMethod(expr ast.Expression, substitut
 		if template.decl.Func.Name != expr.Field || len(template.decl.Func.TypeParams) == 0 {
 			continue
 		}
-		method := cloneGenericDecl(template.decl)
+		method := ast.CloneDecl(template.decl)
 		methodPointer := method.Func.Receiver.Type.Kind == ast.TypePointer
 		if methodExpression && methodPointer && !pointer && expressionReceiverType.Kind != ast.TypePointer {
 			return "", nil, nil
@@ -146,13 +147,13 @@ func (s *genericSpecializer) rewriteGenericMethodCall(expr *ast.Expression, subs
 		args = append([]ast.Expression{*receiver}, args...)
 	}
 	generic := s.functions[name]
-	typeArgs, ok := s.inferTypeArgs(generic, args, substitutions, explicit, expr.Ellipsis)
+	typeArgs, ok := s.inferTypeArgs(generic, ast.Expression{Args: args, Ellipsis: expr.Ellipsis}, substitutions, explicit)
 	if !ok {
 		s.addDiagnostic("compiler.generic.inference", "cannot infer type arguments for "+name, expr.Span)
 		return true
 	}
 	s.rewriteCallArgumentContexts(args, generic.decl.Func.Params, bindTypeArgs(generic.typeParams, typeArgs), expr.Ellipsis)
-	if generated := s.instantiateFunction(name, typeArgs, expr.Span); generated != "" {
+	if generated := s.instantiate(s.functions, name, typeArgs, expr.Span); generated != "" {
 		expr.Callee = &ast.Expression{Kind: ast.ExprIdent, Name: generated, Span: expr.Callee.Span}
 		expr.Args = args
 		s.setGeneratedCallResult(expr, generated)

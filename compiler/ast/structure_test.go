@@ -102,12 +102,12 @@ func TestSharedSubtreesRespectExpandedNodeAndDepthBudgets(t *testing.T) {
 	leaf := &Expression{Kind: ExprIdent, Name: "x"}
 	root := &Expression{Kind: ExprBinary, Operator: "+", Left: leaf, Right: leaf}
 	program := Program{Files: []File{{Decls: []Decl{{Kind: DeclVar, Var: &ValueDecl{Values: []Expression{*root}}}}}}}
-	for _, finalize := range []bool{false, true} {
-		diagnostics, stats := walkStructure(&program, Limits{MaxNodes: 6}, finalize)
+	for _, check := range []func(*Program, Limits) ([]source.Diagnostic, StructureStats){ValidateStructureWithStats, FinalizeStructure} {
+		diagnostics, stats := check(&program, Limits{MaxNodes: 6})
 		if len(diagnostics) != 0 || stats.Nodes != 6 {
-			t.Fatalf("shared leaf: finalize=%v nodes=%d diagnostics=%v", finalize, stats.Nodes, diagnostics)
+			t.Fatalf("shared leaf: nodes=%d diagnostics=%v", stats.Nodes, diagnostics)
 		}
-		diagnostics, _ = walkStructure(&program, Limits{MaxNodes: 5}, finalize)
+		diagnostics, _ = check(&program, Limits{MaxNodes: 5})
 		requireDiagnostic(t, diagnostics, "ast.limit.nodes")
 	}
 	for range 32 {

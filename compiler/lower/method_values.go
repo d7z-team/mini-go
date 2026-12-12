@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/d7z-team/mini-go/compiler/ast"
+	"github.com/d7z-team/mini-go/compiler/constant"
 	ir "github.com/d7z-team/mini-go/compiler/hir"
 	check "github.com/d7z-team/mini-go/compiler/semantic"
 	"github.com/d7z-team/mini-go/compiler/types"
@@ -15,11 +16,11 @@ func (l *lowerer) lowerMethodExpression(expr ast.Expression) (ir.Expression, boo
 	if !selected || selection.Kind != check.SelectionMethodExpression {
 		return ir.Expression{}, false
 	}
-	method, interfaceMethod, ok := l.semanticMethodInfo(expr)
-	if !ok || interfaceMethod {
+	method, ok := l.methodInfoFromSelection(selection)
+	if !ok || len(selection.Signature.Params) == 0 {
 		return ir.Expression{}, false
 	}
-	if len(selection.Index) == 0 && l.semantic.Relations.Identical(selection.Receiver, method.Receiver).OK {
+	if !selection.Interface && len(selection.Index) == 0 && l.semantic.Relations.Identical(selection.Receiver, method.Receiver).OK {
 		return ir.Expression{Kind: ir.ExprFunction, ModulePath: method.ModulePath, Function: method.FunctionID}, true
 	}
 	path, selectedType, ok := l.semanticSelectionPath(selection)
@@ -33,7 +34,7 @@ func (l *lowerer) lowerMethodExpression(expr ast.Expression) (ir.Expression, boo
 		args[i] = ir.Expression{Kind: ir.ExprLocal, Local: locals[i].ID}
 	}
 	receiver := projectSelectorPath(args[0], path)
-	if selection.Indirect {
+	if selection.Indirect && !selection.Interface {
 		segments := []ir.AddressSegment{}
 		typ := selection.Receiver
 		for _, index := range selection.Index {
@@ -48,74 +49,16 @@ func (l *lowerer) lowerMethodExpression(expr ast.Expression) (ir.Expression, boo
 		}
 		receiver = ir.Expression{Kind: ir.ExprAddressOf, Local: locals[0].ID, Path: segments}
 	}
-	args[0] = l.autoDerefMethodReceiver(receiver, selectedType, method)
-	call := ir.Expression{Kind: ir.ExprCallDirect, ModulePath: method.ModulePath, Function: method.FunctionID, Args: args, ResultCount: len(method.Signature.Results), ResultTypes: method.Signature.Results}
-	body := []ir.Statement{{Kind: ir.StmtReturn, Results: []ir.Expression{call}}}
-	if len(method.Signature.Results) == 0 {
-		body = []ir.Statement{{Kind: ir.StmtExpr, Expr: call}, {Kind: ir.StmtReturn}}
+	if !selection.Interface {
+		receiver = l.autoDerefMethodReceiver(receiver, selectedType, method)
 	}
+	call := method.call(receiver)
+	call.Args = append(call.Args, args[1:]...)
 	l.nextAnonFunc++
 	fn := ir.Function{
 		ID: fmt.Sprintf("fn.method.expr.%d", l.nextAnonFunc), Name: fmt.Sprintf("method.expr.%d", l.nextAnonFunc),
-		Generated: true, Signature: selection.Signature, Locals: locals, Body: body,
+		Generated: true, Signature: selection.Signature, Locals: locals, Body: methodWrapperBody(call),
 		Declaration: hirLocationPtr(expr.Span),
-	}
-	l.extraFunctions = append(l.extraFunctions, fn)
-	return ir.Expression{Kind: ir.ExprFunction, Function: fn.ID}, true
-}
-
-func (l *lowerer) lowerInterfaceMethodExpression(expr ast.Expression) (ir.Expression, bool) {
-	selection, selected := l.semanticSelection(expr)
-	if !selected || selection.Kind != check.SelectionMethodExpression {
-		return ir.Expression{}, false
-	}
-	method, ok := l.semanticInterfaceMethodInfo(expr)
-	if !ok {
-		return ir.Expression{}, false
-	}
-	receiverLocal := ir.Local{ID: "local.interface.method.expr.recv", Name: "recv", Type: method.InterfaceType, Generated: true}
-	args := make([]ir.Expression, 0, len(method.Signature.Params))
-	locals := []ir.Local{receiverLocal}
-	for i, param := range method.Signature.Params {
-		local := ir.Local{
-			ID:        fmt.Sprintf("local.interface.method.expr.arg.%d", i),
-			Name:      fmt.Sprintf("arg.%d", i),
-			Type:      param.Type,
-			Generated: true,
-		}
-		locals = append(locals, local)
-		args = append(args, ir.Expression{Kind: ir.ExprLocal, Local: local.ID})
-	}
-	receiverRef := ir.Expression{Kind: ir.ExprLocal, Local: receiverLocal.ID}
-	call := ir.Expression{
-		Kind:        ir.ExprCallInterface,
-		Type:        method.InterfaceType,
-		Field:       method.Method,
-		Operand:     &receiverRef,
-		Args:        args,
-		ResultCount: len(method.Signature.Results), ResultTypes: method.Signature.Results,
-	}
-	body := []ir.Statement{}
-	if len(method.Signature.Results) == 0 {
-		body = append(body,
-			ir.Statement{Kind: ir.StmtExpr, Expr: call},
-			ir.Statement{Kind: ir.StmtReturn},
-		)
-	} else {
-		body = append(body, ir.Statement{Kind: ir.StmtReturn, Results: []ir.Expression{call}})
-	}
-	l.nextAnonFunc++
-	fn := ir.Function{
-		ID:        fmt.Sprintf("fn.interface.method.expr.%d", l.nextAnonFunc),
-		Name:      fmt.Sprintf("interface.method.expr.%d", l.nextAnonFunc),
-		Generated: true,
-		Signature: types.FunctionSignature{
-			Params:   append([]types.TypeParam{{Type: method.InterfaceType}}, method.Signature.Params...),
-			Results:  append([]types.TypeRef(nil), method.Signature.Results...),
-			Variadic: method.Signature.Variadic,
-		},
-		Locals: locals,
-		Body:   body,
 	}
 	l.extraFunctions = append(l.extraFunctions, fn)
 	return ir.Expression{Kind: ir.ExprFunction, Function: fn.ID}, true
@@ -174,57 +117,18 @@ func (l *lowerer) methodExpressionReceiverType(expr ast.Expression, scope *funcS
 }
 
 func (l *lowerer) lowerMethodValue(expr ast.Expression, scope *funcScope) (ir.Expression, bool) {
-	selection, selected := l.semanticSelection(expr)
-	if !selected || selection.Kind != check.SelectionMethod || expr.Operand == nil {
+	method, receiver, ok := l.lowerSelectedMethod(expr, scope)
+	if !ok {
 		return ir.Expression{}, false
 	}
-	var receiver ir.Expression
-	var receiverType types.TypeRef
-	var signature types.FunctionSignature
-	var call ir.Expression
 	prefix := "method"
-	if selection.Interface {
-		method, ok := l.semanticInterfaceMethodInfo(expr)
-		if !ok {
-			return ir.Expression{}, false
-		}
-		receiver, ok = l.lowerExpression(*expr.Operand, scope)
-		if !ok {
-			return ir.Expression{}, false
-		}
+	if method.InterfaceMethod != "" {
 		prefix = "interface.method"
-		receiverType, signature = method.InterfaceType, method.Signature
-		call = ir.Expression{Kind: ir.ExprCallInterface, Type: method.InterfaceType, Field: method.Method}
-	} else {
-		method, ok := l.methodInfoFromSelection(selection)
-		if !ok {
-			return ir.Expression{}, false
-		}
-		path, selectedType, ok := l.semanticSelectionPath(selection)
-		if !ok {
-			return ir.Expression{}, false
-		}
-		if selection.Indirect {
-			receiver, ok = l.lowerAddressableReceiver(selectorPathExpression(*expr.Operand, path), scope)
-		} else {
-			receiver, ok = l.lowerExpression(*expr.Operand, scope)
-			receiver = projectSelectorPath(receiver, path)
-		}
-		if !ok {
-			return ir.Expression{}, false
-		}
-		receiver = l.autoDerefMethodReceiver(receiver, selectedType, method)
-		receiverType, signature = method.Receiver, method.Signature
-		call = ir.Expression{Kind: ir.ExprCallDirect, ModulePath: method.ModulePath, Function: method.FunctionID}
 	}
-	receiverLocal := l.newSyntheticLocal(scope, prefix+".recv", l.typeRefString(receiverType))
+	receiverLocal := l.newSyntheticLocal(scope, prefix+".recv", l.typeRefString(method.Receiver))
 	receiverRef := ir.Expression{Kind: ir.ExprUpvalue, Upvalue: "up." + prefix + ".recv"}
-	args := make([]ir.Expression, 0, len(signature.Params)+1)
-	if selection.Interface {
-		call.Operand = &receiverRef
-	} else {
-		args = append(args, receiverRef)
-	}
+	call := method.call(receiverRef)
+	signature := method.Signature
 	locals := make([]ir.Local, 0, len(signature.Params))
 	for i, param := range signature.Params {
 		local := ir.Local{
@@ -232,26 +136,44 @@ func (l *lowerer) lowerMethodValue(expr ast.Expression, scope *funcScope) (ir.Ex
 			Type: param.Type, Generated: true,
 		}
 		locals = append(locals, local)
-		args = append(args, ir.Expression{Kind: ir.ExprLocal, Local: local.ID})
-	}
-	call.Args, call.ResultCount = args, len(signature.Results)
-	call.ResultTypes = signature.Results
-	body := []ir.Statement{{Kind: ir.StmtReturn, Results: []ir.Expression{call}}}
-	if len(signature.Results) == 0 {
-		body = []ir.Statement{{Kind: ir.StmtExpr, Expr: call}, {Kind: ir.StmtReturn}}
+		call.Args = append(call.Args, ir.Expression{Kind: ir.ExprLocal, Local: local.ID})
 	}
 	l.nextAnonFunc++
 	fn := ir.Function{
 		ID:        fmt.Sprintf("fn.%s.value.%d", prefix, l.nextAnonFunc),
 		Name:      fmt.Sprintf("%s.value.%d", prefix, l.nextAnonFunc),
 		Generated: true, Signature: signature, Locals: locals,
-		Upvalues: []ir.Upvalue{{ID: receiverRef.Upvalue, Name: prefix + ".recv", Type: receiverType}},
-		Body:     body,
+		Upvalues: []ir.Upvalue{{ID: receiverRef.Upvalue, Name: prefix + ".recv", Type: method.Receiver}},
+		Body:     methodWrapperBody(call),
 	}
 	l.extraFunctions = append(l.extraFunctions, fn)
 	fnValue := ir.Expression{
 		Kind: ir.ExprFunction, Function: fn.ID,
 		Captures: []ir.CaptureTarget{{Kind: "local", Local: receiverLocal}},
 	}
+	if method.InterfaceMethod != "" {
+		statements := []ir.Statement{{Kind: ir.StmtStoreLocal, Local: receiverLocal, Rebind: true, Expr: receiver}}
+		statements = append(statements, l.requireInterfaceReceiver(receiverLocal, method.Receiver)...)
+		return ir.Expression{Kind: ir.ExprBlock, Statements: statements, Elements: []ir.Expression{fnValue}, ResultCount: 1}, true
+	}
 	return ir.Expression{Kind: ir.ExprLet, Local: receiverLocal, Bind: &receiver, Body: &fnValue}, true
+}
+
+func methodWrapperBody(call ir.Expression) []ir.Statement {
+	if call.ResultCount == 0 {
+		return []ir.Statement{{Kind: ir.StmtExpr, Expr: call}, {Kind: ir.StmtReturn}}
+	}
+	return []ir.Statement{{Kind: ir.StmtReturn, Results: []ir.Expression{call}}}
+}
+
+// Binding an interface method reads its dynamic receiver immediately.
+func (l *lowerer) requireInterfaceReceiver(local string, typ types.TypeRef) []ir.Statement {
+	valid := l.newLabel("interface.receiver")
+	value := ir.Expression{Kind: ir.ExprLocal, Local: local}
+	zero := ir.Expression{Kind: ir.ExprZero, Type: typ}
+	return []ir.Statement{
+		{Kind: ir.StmtJumpIf, Label: valid, Expr: ir.Expression{Kind: ir.ExprBinary, Operator: "!=", Left: &value, Right: &zero}},
+		{Kind: ir.StmtPanic, Expr: ir.Expression{Kind: ir.ExprLiteral, Type: types.Builtin(types.PrimitiveString), Value: constant.Scalar("\"nil interface method receiver\"")}},
+		{Kind: ir.StmtLabel, Label: valid},
+	}
 }

@@ -1,0 +1,11 @@
+package main
+
+func Main() int64 {
+target:
+	{
+		break target // ERROR ast.branch.break.label.target
+	}
+	return 0
+}
+
+func main() {}

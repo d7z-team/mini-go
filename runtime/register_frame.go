@@ -18,6 +18,38 @@ func (f *frame) readOperand(operand ir.Operand) (vmValue, error) {
 	}
 }
 
+// readResultStringOperand borrows string storage only when no type conversion
+// is needed. The completing frame and backing stay rooted until export.
+func (f *frame) readResultStringOperand(operand ir.Operand, typ vmType) (vmValue, error) {
+	index := int(operand.Index)
+	switch operand.Kind {
+	case ir.OperandLocal:
+		cell := f.localCells[index]
+		if typ.Equal(cell.typ) {
+			return cell.readResultString(), nil
+		}
+	case ir.OperandSlot:
+		if index < len(f.tempInitialized) && f.tempInitialized[index] && typ.Equal(f.tempTypes[index]) && f.rawSlotValue(index).inlineOwner == nil {
+			if layout, raw, ok := f.tempLayout(index); ok {
+				return readInlineAggregate(f.module, typ, layout, raw, f.allocationBatch, true), nil
+			}
+		}
+	}
+	return f.readOperand(operand)
+}
+
+func (s *slot) readResultString() vmValue {
+	if cell := s.managedCell; cell != nil {
+		return vmValue{Type: s.typ, heap: cell.heap, ref: cell.ref}
+	}
+	if owner := s.inlineOwner; owner != nil && owner.inlineInitialized[s.inlineIndex] {
+		if layout, raw, ok := owner.inlineLayout(s.inlineIndex); ok {
+			return readInlineAggregate(owner.module, s.typ, layout, raw, owner.allocationBatch, true)
+		}
+	}
+	return s.load()
+}
+
 // scalarOperand reads prepared lanes without constructing the general value
 // view. Shared/addressable cells keep the synchronized ordinary operand path.
 func (f *frame) scalarOperand(operand ir.Operand, primitive types.PrimitiveKind) (uint64, bool) {

@@ -1,0 +1,5 @@
+package main
+
+func pair() (int, string) { return 42, "go" }
+func f() int              { return pair() } // ERROR hirgen.return.results
+func main()               {}

@@ -16,7 +16,7 @@ func TestInstructionDescriptorsRoundTripAndCloneWithoutSharingTables(t *testing.
 		{Op: OpSelect, Payload: SelectPayload{Index: "i", Cases: []SelectCase{{Channel: "ch", Send: "x"}}}},
 		{Op: OpTypeDispatch, Payload: TypeDispatchPayload{Subject: "x", DefaultTarget: 2, Cases: []TypeCase{{Target: 1, Original: true}}}},
 		{Op: OpTypeDispatch, Payload: TypeDispatchPayload{Subject: "x", DefaultTarget: 2, Cases: []TypeCase{}}},
-		{Op: OpDeferPush, Payload: DeferPayload{}},
+		{Op: OpDeferPush},
 	}, make([][2][]uint32, 7))}}
 	before, err := CanonicalJSON(&artifact)
 	if err != nil {

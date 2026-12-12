@@ -1,0 +1,5 @@
+package main
+
+func f[T int | int](value T) {} // ERROR semantic.type_set.term.duplicate
+
+func main() {}

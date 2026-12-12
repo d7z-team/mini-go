@@ -1,0 +1,11 @@
+package main
+
+import "unsafe"
+
+type Inner struct{ X int }
+type Outer struct{ *Inner }
+
+func main() {
+	var x Outer
+	_ = unsafe.Offsetof(x.X) // ERROR semantic.layout.indirect
+}

@@ -5,10 +5,14 @@ import (
 
 	"github.com/d7z-team/mini-go/compiler/ast"
 	check "github.com/d7z-team/mini-go/compiler/semantic"
+	"github.com/d7z-team/mini-go/compiler/token"
 	"github.com/d7z-team/mini-go/compiler/types"
 )
 
 func (s *genericSpecializer) rewriteDecl(decl *ast.Decl, substitutions map[string]ast.TypeExpr) {
+	if s.context != nil && s.context.Err() != nil {
+		return
+	}
 	switch decl.Kind {
 	case ast.DeclConst:
 		s.rewriteValueDecl(decl.Const, decl.NodeID, substitutions)
@@ -69,13 +73,20 @@ func (s *genericSpecializer) rewriteType(typ *ast.TypeExpr, substitutions map[st
 		return
 	}
 	if typ.Kind == ast.TypeName {
-		if replacement, ok := substitutions[typ.Name]; ok {
+		object := s.info.Objects[s.info.Uses[typ.NodeID]]
+		if replacement, ok := substitutions[typ.Name]; ok && (s.activeAlias != "" || object.Kind == check.ObjectTypeParam || typ.NodeID == 0) {
 			span, nodeID := typ.Span, typ.NodeID
 			*typ = cloneGenericType(replacement)
 			typ.Span, typ.NodeID = span, nodeID
 			return
 		}
-		if s.activeAlias != "" && !strings.Contains(typ.Name, ".") {
+		if object.Kind == check.ObjectType && object.Name == typ.Name && object.Type.Kind == types.Named {
+			if name := s.liftedTypes[string(object.Type.Named.DeclID)]; name != "" {
+				typ.Name = name
+				return
+			}
+		}
+		if s.activeAlias != "" && typ.NodeID == 0 && !strings.Contains(typ.Name, ".") {
 			if _, ok := s.activeNamedTypes[typ.Name]; ok {
 				typ.Name = s.activeAlias + "." + typ.Name
 			}
@@ -89,9 +100,12 @@ func (s *genericSpecializer) rewriteType(typ *ast.TypeExpr, substitutions map[st
 	}
 	if typ.Kind == ast.TypeInstance && typ.Base != nil && typ.Base.Kind == ast.TypeName {
 		name := typ.Base.Name
-		if generated := s.instantiateType(name, typ.TypeArgs, typ.Span); generated != "" {
-			*typ = ast.TypeExpr{NodeID: typ.NodeID, Kind: ast.TypeName, Name: generated, Span: typ.Span}
-			return
+		object := s.info.Objects[s.info.Uses[typ.Base.NodeID]]
+		if s.activeAlias != "" || object.ID == "" || object.Scope == s.info.PackageScope || object.Kind == check.ObjectImport || object.ExportName != "" {
+			if generated := s.instantiate(s.types, name, typ.TypeArgs, typ.Span); generated != "" {
+				*typ = ast.TypeExpr{NodeID: typ.NodeID, Kind: ast.TypeName, Name: generated, Span: typ.Span}
+				return
+			}
 		}
 	}
 	s.rewriteType(typ.Elem, substitutions)
@@ -106,12 +120,31 @@ func (s *genericSpecializer) rewriteType(typ *ast.TypeExpr, substitutions map[st
 		s.rewriteType(&typ.Results[i].Type, substitutions)
 	}
 	for i := range typ.Fields {
-		if typ.Fields[i].Name == "" && typ.Fields[i].EmbeddedName == "" {
-			typ.Fields[i].EmbeddedName = genericReceiverName(typ.Fields[i].Type)
+		field := &typ.Fields[i]
+		embeddedName := field.Type.BaseName()
+		name := field.Name
+		if name == "" {
+			name = embeddedName
 		}
-		s.rewriteType(&typ.Fields[i].Type, substitutions)
+		if field.PackagePath == "" && s.activeAlias != "" && !token.IsExportedName(name) {
+			field.PackagePath = s.info.ModulePath
+			if owner := s.importPaths[s.activeAlias]; owner != "" {
+				field.PackagePath = owner
+			}
+		}
+		s.rewriteType(&field.Type, substitutions)
+		if field.Name == "" && field.EmbeddedName == "" && embeddedName != field.Type.BaseName() {
+			field.EmbeddedName = embeddedName
+		}
 	}
 	for i := range typ.Methods {
+		method := &typ.Methods[i]
+		if method.DefinitionModule == "" && s.activeAlias != "" && !token.IsExportedName(method.Name) {
+			method.DefinitionModule = s.info.ModulePath
+			if owner := s.importPaths[s.activeAlias]; owner != "" {
+				method.DefinitionModule = owner
+			}
+		}
 		s.rewriteFunc(&typ.Methods[i], substitutions)
 	}
 	for i := range typ.Embeds {
@@ -136,7 +169,18 @@ func (s *genericSpecializer) rewriteStmt(stmt *ast.Statement, substitutions map[
 		return
 	}
 	for i := range stmt.Decls {
-		s.rewriteDecl(&stmt.Decls[i], substitutions)
+		decl := &stmt.Decls[i]
+		s.rewriteDecl(decl, substitutions)
+		if decl.Kind != ast.DeclType || decl.Type.Alias || len(s.activeDecl) != 0 {
+			continue
+		}
+		for _, id := range s.info.Defs[decl.NodeID] {
+			object := s.info.Objects[id]
+			if object.Kind == check.ObjectType && object.Name == decl.Type.Name {
+				s.localTypes[string(object.Type.Named.DeclID)] = localTypeDeclaration{decl.Type, s.currentFile, decl.Span}
+				break
+			}
+		}
 	}
 	s.rewriteExpr(stmt.Expr, substitutions)
 	for i := range stmt.Left {
@@ -182,6 +226,9 @@ func (s *genericSpecializer) rewriteStmt(stmt *ast.Statement, substitutions map[
 	s.rewriteExpr(stmt.Key, substitutions)
 	s.rewriteExpr(stmt.Value, substitutions)
 	s.rewriteExpr(stmt.Range, substitutions)
+	if stmt.TypeSwitch && len(substitutions) != 0 {
+		stmt.TypeSwitchInstantiated = true
+	}
 	for i := range stmt.Cases {
 		clause := &stmt.Cases[i]
 		for j := range clause.Values {
@@ -217,7 +264,7 @@ func (s *genericSpecializer) rewriteExpr(expr *ast.Expression, substitutions map
 	}
 	if expr.Kind == ast.ExprIndex || expr.Kind == ast.ExprIndexList {
 		if name, receiver, args := s.prepareGenericMethod(*expr, substitutions); name != "" && len(args) == len(s.functions[name].typeParams) {
-			if generated := s.instantiateFunction(name, args, expr.Span); generated != "" {
+			if generated := s.instantiate(s.functions, name, args, expr.Span); generated != "" {
 				s.bindMethodValue(expr, generated, receiver)
 			}
 			return
@@ -254,31 +301,38 @@ func (s *genericSpecializer) rewriteExpr(expr *ast.Expression, substitutions map
 		*expr = ast.Expression{NodeID: expr.NodeID, Kind: ast.ExprConvert, Span: expr.Span, Type: &target, Operand: &operand}
 		return
 	}
-	if expr.Kind == ast.ExprCall {
-		s.rewriteSemanticCallArgumentContexts(expr, substitutions)
-	}
 	if expr.Kind == ast.ExprComposite {
 		s.rewriteCompositeFunctionValues(expr, substitutions)
 	}
-	if expr.Kind == ast.ExprCall && expr.Callee != nil && (expr.Callee.Kind == ast.ExprIndex || expr.Callee.Kind == ast.ExprIndexList) {
-		for i := range expr.Args {
-			s.rewriteExpr(&expr.Args[i], substitutions)
-		}
-		name, explicit := genericInstantiation(*expr.Callee, substitutions)
-		generic, ok := s.functions[name]
-		if ok {
-			typeArgs, inferred := s.inferTypeArgs(generic, expr.Args, substitutions, explicit, expr.Ellipsis)
+	if expr.Kind == ast.ExprCall && expr.Callee != nil {
+		name := s.genericUseName(*expr.Callee)
+		if generic, ok := s.functions[name]; ok {
+			for i := range expr.Args {
+				s.rewriteExpr(&expr.Args[i], substitutions)
+			}
+			explicit := explicitTypeArgs(*expr.Callee, substitutions)
+			if s.activeAlias == "" {
+				if instance, found := s.info.Instances[expr.Callee.NodeID]; found && len(instance.TypeArgs) == len(explicit) {
+					for i, ref := range instance.TypeArgs {
+						if s.info.TypeExact(ref) {
+							explicit[i] = s.sourceTypeExpr(s.info.Relations.ResolveAlias(ref), explicit[i].Span)
+						}
+					}
+				}
+			}
+			typeArgs, inferred := s.inferTypeArgs(generic, *expr, substitutions, explicit)
 			if !inferred {
 				s.addDiagnostic("compiler.generic.inference", "cannot infer type arguments for "+name, expr.Span)
 				return
 			}
 			s.rewriteCallArgumentContexts(expr.Args, generic.decl.Func.Params, bindTypeArgs(generic.typeParams, typeArgs), expr.Ellipsis)
-			if generated := s.instantiateFunction(name, typeArgs, expr.Span); generated != "" {
+			if generated := s.instantiate(s.functions, name, typeArgs, expr.Span); generated != "" {
 				expr.Callee = &ast.Expression{NodeID: expr.Callee.NodeID, Kind: ast.ExprIdent, Name: generated, Span: expr.Callee.Span}
 				s.setGeneratedCallResult(expr, generated)
 			}
 			return
 		}
+		s.rewriteSemanticCallArgumentContexts(expr, substitutions)
 	}
 	s.rewriteExpr(expr.Left, substitutions)
 	s.rewriteExpr(expr.Right, substitutions)
@@ -299,71 +353,39 @@ func (s *genericSpecializer) rewriteExpr(expr *ast.Expression, substitutions map
 		s.rewriteFunc(expr.Func, substitutions)
 	}
 	if (expr.Kind == ast.ExprIndex || expr.Kind == ast.ExprIndexList) && expr.Operand != nil {
-		name := genericCalleeName(*expr.Operand)
-		var typeArgs []ast.TypeExpr
-		if expr.Kind == ast.ExprIndex && expr.Index != nil {
-			if typ, ok := genericExprType(*expr.Index, substitutions); ok {
-				typeArgs = []ast.TypeExpr{typ}
-			}
-		} else {
-			for _, arg := range expr.Args {
-				typ, ok := genericExprType(arg, substitutions)
-				if !ok {
-					typeArgs = nil
-					break
-				}
-				typeArgs = append(typeArgs, typ)
-			}
-		}
+		name := s.genericUseName(*expr.Operand)
+		typeArgs := explicitTypeArgs(*expr, substitutions)
 		if len(typeArgs) != 0 {
-			if generated := s.instantiateFunction(name, typeArgs, expr.Span); generated != "" {
+			if generated := s.instantiate(s.functions, name, typeArgs, expr.Span); generated != "" {
 				*expr = ast.Expression{NodeID: expr.NodeID, Kind: ast.ExprIdent, Name: generated, Span: expr.Span}
 				return
 			}
-			if generated := s.instantiateType(name, typeArgs, expr.Span); generated != "" {
+			if generated := s.instantiate(s.types, name, typeArgs, expr.Span); generated != "" {
 				*expr = ast.Expression{NodeID: expr.NodeID, Kind: ast.ExprIdent, Name: generated, Type: &ast.TypeExpr{Kind: ast.TypeName, Name: generated, Span: expr.Span}, Span: expr.Span}
 				return
 			}
 		}
 	}
-	if expr.Kind == ast.ExprCall && expr.Callee != nil {
-		name := genericCalleeName(*expr.Callee)
-		generic, ok := s.functions[name]
-		if !ok {
-			return
-		}
-		inferred, ok := s.inferTypeArgs(generic, expr.Args, substitutions, nil, expr.Ellipsis)
-		if !ok {
-			s.addDiagnostic("compiler.generic.inference", "cannot infer type arguments for "+name, expr.Span)
-			return
-		}
-		s.rewriteCallArgumentContexts(expr.Args, generic.decl.Func.Params, bindTypeArgs(generic.typeParams, inferred), expr.Ellipsis)
-		if generated := s.instantiateFunction(name, inferred, expr.Span); generated != "" {
-			expr.Callee = &ast.Expression{NodeID: expr.Callee.NodeID, Kind: ast.ExprIdent, Name: generated, Span: expr.Callee.Span}
-			s.setGeneratedCallResult(expr, generated)
-		}
-	}
 }
 
-func genericInstantiation(expr ast.Expression, substitutions map[string]ast.TypeExpr) (string, []ast.TypeExpr) {
+func explicitTypeArgs(expr ast.Expression, substitutions map[string]ast.TypeExpr) []ast.TypeExpr {
 	if (expr.Kind != ast.ExprIndex && expr.Kind != ast.ExprIndexList) || expr.Operand == nil {
-		return "", nil
+		return nil
 	}
-	name := genericCalleeName(*expr.Operand)
 	if expr.Kind == ast.ExprIndex && expr.Index != nil {
 		typ, ok := genericExprType(*expr.Index, substitutions)
 		if !ok {
-			return name, nil
+			return nil
 		}
-		return name, []ast.TypeExpr{typ}
+		return []ast.TypeExpr{typ}
 	}
 	typeArgs := make([]ast.TypeExpr, 0, len(expr.Args))
 	for _, arg := range expr.Args {
 		typ, ok := genericExprType(arg, substitutions)
 		if !ok {
-			return name, nil
+			return nil
 		}
 		typeArgs = append(typeArgs, typ)
 	}
-	return name, typeArgs
+	return typeArgs
 }

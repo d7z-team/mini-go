@@ -189,6 +189,10 @@ func (value *vmStruct) snapshot() ([]vmValue, bool) {
 }
 
 func (value *vmStruct) fieldAt(index int) (vmValue, bool) {
+	return value.readField(index, false)
+}
+
+func (value *vmStruct) readField(index int, borrowStrings bool) (vmValue, bool) {
 	if value != nil && value.inlineRaw != nil {
 		if value.schema == nil || index < 0 || index >= len(value.schema.fields) || value.inlineModule == nil || value.inlineModule.vm == nil {
 			return vmValue{}, false
@@ -201,15 +205,15 @@ func (value *vmStruct) fieldAt(index int) (vmValue, bool) {
 		if offset+int(field.layout.Stride) > len(value.inlineRaw) {
 			return vmValue{}, false
 		}
-		return readInlineAggregateOwned(value.inlineModule, field.typ, field.layout,
-			value.inlineRaw[offset:offset+int(field.layout.Stride)], value.inlineBatch), true
+		return readInlineAggregate(value.inlineModule, field.typ, field.layout,
+			value.inlineRaw[offset:offset+int(field.layout.Stride)], value.inlineBatch, borrowStrings), true
 	}
 	if value != nil && value.managedHeap != nil && value.managedRef.valid() {
 		if index < 0 || index >= len(value.managedFields) {
 			return vmValue{}, false
 		}
 		field := value.managedFields[index]
-		return decodeManagedInline(value.managedHeap, value.managedRef, value.managedBase+field.offset, field.typ, field.layout, value.layouts, value.owner), true
+		return decodeManagedInlineValue(value.managedHeap, value.managedRef, value.managedBase+field.offset, field.typ, field.layout, value.layouts, value.owner, borrowStrings), true
 	}
 	value.mu.Lock()
 	defer value.mu.Unlock()
@@ -395,18 +399,6 @@ func parseStructFields(typ string) []structFieldType {
 			Tag:      field.Tag,
 			Embedded: field.Embedded,
 		})
-	}
-	return out
-}
-
-func formatCanonicalStructField(name, typ, tag string, embedded bool) string {
-	prefix := ""
-	if embedded {
-		prefix = "embedded "
-	}
-	out := prefix + strings.TrimSpace(name) + ":" + strings.TrimSpace(typ)
-	if tag != "" {
-		out += " `" + tag + "`"
 	}
 	return out
 }

@@ -12,9 +12,14 @@ type countingFS struct {
 	reads map[string]int
 }
 
-func (s *countingFS) ReadFile(name string) ([]byte, error) {
-	s.reads[name]++
-	return fs.ReadFile(s.FS, name)
+func (s *countingFS) Open(name string) (fs.File, error) {
+	file, err := s.FS.Open(name)
+	if err == nil {
+		if info, err := file.Stat(); err == nil && info.Mode().IsRegular() {
+			s.reads[name]++
+		}
+	}
+	return file, err
 }
 
 func TestDiscoverSourceTreeSnapshotsSourceTree(t *testing.T) {
@@ -113,5 +118,32 @@ func TestFilesystemDiscoverySharesFileBoundaries(t *testing.T) {
 				t.Fatalf("resources: %v", resources)
 			}
 		})
+	}
+}
+
+func TestIndexedTreeSharesNestedResourcesWithinReadBudget(t *testing.T) {
+	tree := &countingFS{FS: fstest.MapFS{
+		"main.mgo":      {Data: []byte("package main\n")},
+		"lib/lib.mgo":   {Data: []byte("package lib\n")},
+		"lib/data.txt":  {Data: []byte("asset")},
+		"skip/data.txt": {Data: []byte("x")},
+	}, reads: map[string]int{}}
+	sources, err := DiscoverIndexedSourceTreeWithLimits(tree, ".", "example", Limits{MaxResourceBytes: 6})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, found, err := sources.Package("example")
+	if err != nil || !found {
+		t.Fatalf("root: %t, %v", found, err)
+	}
+	for _, resource := range root.Resources {
+		clear(resource.Data)
+	}
+	child, found, err := sources.Package("example/lib")
+	if err != nil || !found || len(child.Resources) != 2 || string(child.Resources[0].Data) != "asset" {
+		t.Fatalf("child resources: %+v, %t, %v", child.Resources, found, err)
+	}
+	if tree.reads["lib/data.txt"] != 1 || tree.reads["lib/lib.mgo"] != 1 {
+		t.Fatalf("overlapping package sources were read again: %v", tree.reads)
 	}
 }

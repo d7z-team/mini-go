@@ -1,0 +1,12 @@
+package main
+
+func check[T ~int](T) {}
+
+type Item[T ~int] struct{}
+
+func unused[T any]() {
+	check[string]("invalid") // ERROR compiler.generic.constraint
+	_ = Item[string]{}
+}
+
+func main() {}

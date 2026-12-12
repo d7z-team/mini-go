@@ -1,0 +1,26 @@
+package main
+
+type T int
+
+var count int
+
+func init()       { count++ }
+func init()       { count *= 2 }
+func (t T) init() { count += int(t) }
+
+func main() {
+	T(4).init()
+	for i := 0; i < 2; i = i + 1 {
+		count++
+	}
+	ready := make(chan int)
+	send := func(n int) { ready <- n }
+	go (send)(count)
+	select {
+	case value := (<-ready):
+		println(value)
+	}
+	output := func() { println(count) }
+	defer (output)()
+	defer recover()
+}

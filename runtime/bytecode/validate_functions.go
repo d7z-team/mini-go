@@ -323,14 +323,17 @@ func validateInstructionRefs(path string, inst *Instruction, refs artifactRefs, 
 			return err
 		}
 		underlying := table.Underlying(payload.InterfaceType)
-		node, ok := table.Node(underlying)
-		if !ok || node.Kind != types.Interface {
+		node, ok := table.IsInterface(underlying)
+		if !ok || underlying.Kind == types.Any {
 			return newValidationError(path+".payload.interface_type", errors.New("interface call requires an interface type"))
 		}
 		for _, method := range node.Methods {
 			if method.Name == payload.Method {
 				return validateCallCounts(path+".payload", payload.ArgCount, payload.ResultCount, method.Signature)
 			}
+		}
+		if underlying == types.Builtin(types.PrimitiveError) {
+			return unknownValidationError(path+".payload.method", fmt.Errorf("unknown error method %q", payload.Method))
 		}
 		// Imported and promoted method sets are linked outside the package-local
 		// type table. Validate the shape when the method is present; runtime

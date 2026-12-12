@@ -1,0 +1,10 @@
+package main
+
+func main() {
+	if true {
+		goto done // ERROR ast.branch.goto.decl
+	}
+	x := 1
+done:
+	println(x)
+}

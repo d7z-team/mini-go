@@ -3,19 +3,22 @@ package main
 import (
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
 const (
-	envCacheRoot = "MINIGO_CACHE"
-	envDebug     = "MINIGO_DEBUG"
+	envCacheRoot  = "MINIGO_CACHE"
+	envCacheBytes = "MINIGO_CACHE_MAX_BYTES"
+	envDebug      = "MINIGO_DEBUG"
 )
 
 type compilerCacheSettings struct {
-	root   string
-	trace  bool
-	hash   bool
-	verify bool
+	root     string
+	maxBytes int64
+	trace    bool
+	hash     bool
+	verify   bool
 }
 
 func (environment commandEnvironment) compilerCacheSettings() (compilerCacheSettings, error) {
@@ -24,6 +27,12 @@ func (environment commandEnvironment) compilerCacheSettings() (compilerCacheSett
 		return compilerCacheSettings{}, err
 	}
 	settings := compilerCacheSettings{root: root}
+	if value := strings.TrimSpace(environment.variable(envCacheBytes)); value != "" {
+		settings.maxBytes, err = strconv.ParseInt(value, 10, 64)
+		if err != nil || settings.maxBytes < 0 {
+			return compilerCacheSettings{}, fmt.Errorf("%s must be nonnegative bytes", envCacheBytes)
+		}
+	}
 	value := strings.TrimSpace(environment.variable(envDebug))
 	if value == "" {
 		return settings, nil

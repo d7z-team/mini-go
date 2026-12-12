@@ -31,8 +31,8 @@ func (m *moduleInstance) coerceAssignableRuntimeValue(value vmValue, targetType 
 		}
 		return newVMValue(targetType, value), nil
 	}
-	if (targetType.ref().Kind == types.Interface || targetType.ref().Kind == types.Named) && m.isInterfaceType(targetType) {
-		out, ok := m.assertInterfaceValue(value, targetText)
+	if targetType.ShapeKind() == types.Interface {
+		out, ok := m.assertInterfaceValue(value, targetType)
 		if !ok {
 			candidateType := value.Type.String()
 			if candidate, present, err := m.unwrapDynamicInterfaceValue(value, targetText); err == nil && present {
@@ -55,7 +55,7 @@ func (m *moduleInstance) coerceAssignableRuntimeValue(value vmValue, targetType 
 			return vmValue{}, fmt.Errorf("type assertion failed: nil is not %s", targetText)
 		}
 		value = inner
-	} else if (value.Type.ref().Kind == types.Interface || value.Type.ref().Kind == types.Named) && m.isInterfaceType(value.Type) {
+	} else if m.isInterfaceType(value.Type) {
 		inner, present, err := value.dynamicValue()
 		if err != nil {
 			return vmValue{}, fmt.Errorf("invalid interface value: type=%s data=%T", value.Type, value.payload())
@@ -160,7 +160,7 @@ func (m *moduleInstance) matchTypeAssertion(value vmValue, target any, targetVar
 		if !ok {
 			return vmValue{Type: targetType}, true, nil
 		}
-		if m.implementsInterface(value.Type, targetText) {
+		if m.implementsInterface(value.Type, targetType) {
 			return newVMValue(targetType, value), true, nil
 		}
 		return vmValue{}, false, nil
@@ -207,7 +207,7 @@ func (m *moduleInstance) assignableType(source, target any) bool {
 		return true
 	}
 	if m.isInterfaceType(targetType) {
-		return m.implementsInterface(sourceType, targetType.String())
+		return m.implementsInterface(sourceType, targetType)
 	}
 	if m.isInterfaceType(sourceType) {
 		return false
@@ -368,7 +368,7 @@ func (m *moduleInstance) runtimeTypeIdentity(typ any) string {
 		}
 		var identity string
 		if module, name, ok := m.namedRuntimeType(typeText); ok {
-			identity = qualifiedTypeName(module.modulePath(), name)
+			identity = types.FormatWithTable(&module.executable.Artifact.TypeTable, types.Ref(module.executable.Types[name]))
 		} else {
 			identity = m.qualifyLocalType(typeText)
 		}
@@ -404,7 +404,7 @@ func (m *moduleInstance) runtimeTypeIdentity(typ any) string {
 		return identity
 	}
 	if module, name, ok := m.namedRuntimeType(typeText); ok {
-		return qualifiedTypeName(module.modulePath(), name)
+		return types.FormatWithTable(&module.executable.Artifact.TypeTable, types.Ref(module.executable.Types[name]))
 	}
 	return typeText
 }
@@ -459,7 +459,7 @@ func (m *moduleInstance) underlyingRuntimeTypeInModule(name string) string {
 
 func (m *moduleInstance) namedRuntimeType(typ string) (*moduleInstance, string, bool) {
 	typ = strings.TrimSpace(typ)
-	if typ == "" || m == nil {
+	if typ == "" || m == nil || types.IsBuiltinTypeName(typ) {
 		return nil, "", false
 	}
 	if m.executable != nil {

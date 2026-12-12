@@ -4,7 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -15,10 +15,6 @@ import (
 	"github.com/d7z-team/mini-go/compiler/token"
 	"github.com/d7z-team/mini-go/compiler/workspace"
 )
-
-type discoveredTest struct {
-	Name string
-}
 
 const TestSelectionEntry = "test.select"
 
@@ -72,20 +68,32 @@ func prepareTestWorkspace(request Request, snapshot *testSourceSnapshot) (Prepar
 	}
 	rootName := rootHeader.Package
 	var internalFiles, externalFiles []source.File
-	var internalTests, externalTests []discoveredTest
+	var internalTests, externalTests []string
+	productionPaths := make(map[string]bool, len(rootPackage.Files))
+	for _, file := range rootPackage.Files {
+		productionPaths[file.Path] = true
+	}
 	for _, file := range rootPackage.TestFiles {
 		if err := request.Context.Err(); err != nil {
 			return PrepareResult{}, err
 		}
-		compiledPath := strings.TrimSuffix(file.Path, "_test.mgo") + ".test.mgo"
-		compiled := source.File{Path: compiledPath, Text: file.Text, Hash: file.Hash}
-		packageName, tests, scanDiagnostics := scanTestFile(compiled, scanner.Limits{
+		packageName, tests, scanDiagnostics := scanTestFile(file, scanner.Limits{
 			MaxSourceBytes: request.Limits.MaxSourceBytes,
 			MaxTokens:      request.Limits.MaxTokens,
 			MaxDiagnostics: request.Limits.MaxDiagnostics,
 		})
 		if source.HasErrors(scanDiagnostics) {
 			return PrepareResult{Checked: CheckResult{Target: snapshot.target, Diagnostics: scanDiagnostics}}, nil
+		}
+		// The variant compiles tests as ordinary sources. Keep their original
+		// locations for diagnostics and symbols, even when an alias is taken.
+		compiled := file
+		if compiled.OriginPath == "" {
+			compiled.OriginPath = file.Path
+		}
+		compiled.Path += ".mgo"
+		for productionPaths[compiled.Path] {
+			compiled.Path += ".mgo"
 		}
 		switch packageName {
 		case rootName:
@@ -157,12 +165,11 @@ func prepareTestWorkspace(request Request, snapshot *testSourceSnapshot) (Prepar
 		{Name: "default", ModulePath: testMainModule, Function: "MiniGoTestMain"},
 		{Name: TestSelectionEntry, ModulePath: testMainModule, Function: "MiniGoTestSelect"},
 	}
-	tests := make([]discoveredTest, 0, len(internalTests)+len(externalTests))
-	tests = append(tests, internalTests...)
-	tests = append(tests, externalTests...)
-	manifest := make([]cache.TestEntry, 0, len(tests))
-	for _, test := range tests {
-		manifest = append(manifest, cache.TestEntry{Package: request.Root, Name: test.Name, Index: len(manifest)})
+	manifest := make([]cache.TestEntry, 0, len(internalTests)+len(externalTests))
+	for _, tests := range [][]string{internalTests, externalTests} {
+		for _, name := range tests {
+			manifest = append(manifest, cache.TestEntry{Package: request.Root, Name: name, Index: len(manifest)})
+		}
 	}
 	prepared, err := prepare(testRequest, "prepare_test", manifest)
 	if err != nil {
@@ -172,7 +179,7 @@ func prepareTestWorkspace(request Request, snapshot *testSourceSnapshot) (Prepar
 	return prepared, nil
 }
 
-func scanTestFile(file source.File, limits scanner.Limits) (string, []discoveredTest, []source.Diagnostic) {
+func scanTestFile(file source.File, limits scanner.Limits) (string, []string, []source.Diagnostic) {
 	scanned := scanner.ScanFileWithLimits(file, limits)
 	if source.HasErrors(scanned.Diagnostics) {
 		return "", nil, scanned.Diagnostics
@@ -181,7 +188,7 @@ func scanTestFile(file source.File, limits scanner.Limits) (string, []discovered
 	if len(tokens) < 3 || tokens[0].Kind != token.Package || tokens[1].Kind != token.Ident {
 		return "", nil, []source.Diagnostic{{Code: "parser.package", Severity: source.SeverityError, Message: fmt.Sprintf("file %q must start with a package declaration", file.Path)}}
 	}
-	var tests []discoveredTest
+	var tests []string
 	braceDepth := 0
 	for index := 2; index+2 < len(tokens); index++ {
 		switch tokens[index].Kind {
@@ -193,15 +200,15 @@ func scanTestFile(file source.File, limits scanner.Limits) (string, []discovered
 			}
 		case token.Func:
 			if braceDepth == 0 && tokens[index+1].Kind == token.Ident && strings.HasPrefix(tokens[index+1].Lexeme, "Test") && tokens[index+2].Kind == token.Lparen {
-				tests = append(tests, discoveredTest{Name: tokens[index+1].Lexeme})
+				tests = append(tests, tokens[index+1].Lexeme)
 			}
 		}
 	}
-	sort.Slice(tests, func(i, j int) bool { return tests[i].Name < tests[j].Name })
+	slices.Sort(tests)
 	return tokens[1].Lexeme, tests, nil
 }
 
-func testMainSource(root, internalModule, externalModule string, internalTests, externalTests []discoveredTest) string {
+func testMainSource(root, internalModule, externalModule string, internalTests, externalTests []string) string {
 	var source strings.Builder
 	source.WriteString("package main\n\nimport (\n")
 	if len(internalTests) != 0 {
@@ -216,19 +223,11 @@ func testMainSource(root, internalModule, externalModule string, internalTests, 
 	}
 	source.WriteString("\t\"testing\"\n)\n\n")
 	source.WriteString("func minigoTests() []testing.InternalTest {\n\treturn []testing.InternalTest{\n")
-	for _, test := range internalTests {
-		source.WriteString("\t\t{Name: ")
-		source.WriteString(strconv.Quote(test.Name))
-		source.WriteString(", F: ptest.")
-		source.WriteString(test.Name)
-		source.WriteString("},\n")
+	for _, name := range internalTests {
+		fmt.Fprintf(&source, "\t\t{Name: %q, F: ptest.%s},\n", name, name)
 	}
-	for _, test := range externalTests {
-		source.WriteString("\t\t{Name: ")
-		source.WriteString(strconv.Quote(test.Name))
-		source.WriteString(", F: pxtest.")
-		source.WriteString(test.Name)
-		source.WriteString("},\n")
+	for _, name := range externalTests {
+		fmt.Fprintf(&source, "\t\t{Name: %q, F: pxtest.%s},\n", name, name)
 	}
 	source.WriteString("\t}\n}\n\nfunc MiniGoTestMain() testing.Report {\n\treturn testing.Main(")
 	source.WriteString(strconv.Quote(root))

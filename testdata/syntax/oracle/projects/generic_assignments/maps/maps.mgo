@@ -1,0 +1,7 @@
+package maps
+
+func Copy[M1 ~map[K]V, M2 ~map[K]V, K comparable, V any](destination M1, source M2) {
+	for key, value := range source {
+		destination[key] = value
+	}
+}

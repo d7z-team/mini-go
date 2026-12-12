@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"bytes"
 	"fmt"
 	"path"
 	"strings"
@@ -19,22 +20,18 @@ func NewTreeSourceSet(modulePath string, files []TreeFile) (MemorySourceSet, err
 	if err != nil {
 		return MemorySourceSet{}, err
 	}
-	return newTreeSourceSet(modulePath, files)
+	return newTreeSourceSet(modulePath, files, false)
 }
 
 // NewPackageTreeSourceSet maps each source directory directly to its import path.
 // It is intended for embedded source collections such as the standard library.
 func NewPackageTreeSourceSet(files []TreeFile) (MemorySourceSet, error) {
-	return newTreeSourceSet("", files)
+	return newTreeSourceSet("", files, false)
 }
 
-func newTreeSourceSet(modulePath string, files []TreeFile) (MemorySourceSet, error) {
+func newTreeSourceSet(modulePath string, files []TreeFile, owned bool) (MemorySourceSet, error) {
 	packages := map[string]*SourcePackage{}
-	type treeEntry struct {
-		name string
-		data []byte
-	}
-	entries := make([]treeEntry, 0, len(files))
+	entries := make([]ResourceFile, 0, len(files))
 	seen := make(map[string]struct{}, len(files))
 	for _, treeFile := range files {
 		name, err := normalizeFilePath(treeFile.Path)
@@ -58,11 +55,13 @@ func newTreeSourceSet(modulePath string, files []TreeFile) (MemorySourceSet, err
 		data := treeFile.Data
 		if treeFile.Data == nil {
 			data = []byte(treeFile.Text)
+		} else if !owned {
+			data = bytes.Clone(data)
 		}
-		entries = append(entries, treeEntry{name: name, data: data})
+		entries = append(entries, ResourceFile{Path: name, Data: data, Hash: source.HashText(string(data))})
 	}
 	for _, entry := range entries {
-		name, data := entry.name, entry.data
+		name, data := entry.Path, entry.Data
 		classification := classifyPackageFile(name)
 		if !classification.discoverPackage {
 			continue
@@ -108,26 +107,24 @@ func newTreeSourceSet(modulePath string, files []TreeFile) (MemorySourceSet, err
 	}
 	for packagePath, packageDir := range packageDirs {
 		for _, entry := range entries {
-			classification := classifyPackageFile(entry.name)
+			classification := classifyPackageFile(entry.Path)
 			if !classification.resource {
 				continue
 			}
-			name := entry.name
+			name := entry.Path
 			if packageDir != "." {
 				if !strings.HasPrefix(name, packageDir+"/") {
 					continue
 				}
 				name = strings.TrimPrefix(name, packageDir+"/")
 			}
-			// NewMemorySourceSet takes the final owned copy during normalization.
-			packages[packagePath].Resources = append(packages[packagePath].Resources, ResourceFile{
-				Path: name, Data: entry.data, Hash: source.HashText(string(entry.data)),
-			})
+			entry.Path = name
+			packages[packagePath].Resources = append(packages[packagePath].Resources, entry)
 		}
 	}
 	out := make([]SourcePackage, 0, len(packages))
 	for _, pkg := range packages {
 		out = append(out, *pkg)
 	}
-	return NewMemorySourceSet(out)
+	return newMemorySourceSet(out, true)
 }

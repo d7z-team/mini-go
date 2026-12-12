@@ -1,0 +1,6 @@
+package main
+
+type Pointer *int
+type Container struct{ Pointer } // ERROR semantic.struct.embed.invalid
+
+func main() {}

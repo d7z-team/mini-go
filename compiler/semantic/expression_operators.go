@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/d7z-team/mini-go/compiler/ast"
+	"github.com/d7z-team/mini-go/compiler/constant"
 	"github.com/d7z-team/mini-go/compiler/source"
 	"github.com/d7z-team/mini-go/compiler/types"
 )
@@ -20,9 +21,6 @@ func (a *analyzer) finalizeUnary(expr *ast.Expression, info ExprInfo) ExprInfo {
 	if operand.Mode == ExprConstant {
 		info.Mode = ExprConstant
 		info.Untyped = operand.Untyped
-	}
-	if strings.TrimSpace(expr.Operator) == "!" {
-		info.Type = types.Builtin(types.PrimitiveBool)
 	}
 	if operand.Type.Kind == types.TypeParameter {
 		if !a.typeParameterUnaryAllowed(operand.Type, strings.TrimSpace(expr.Operator)) {
@@ -133,12 +131,28 @@ func (a *analyzer) finalizeBinary(expr *ast.Expression, info ExprInfo) ExprInfo 
 	if shift {
 		leftTarget, result = left.Type, left.Type
 		rightTarget = right.Type
+		if right.Untyped && right.Mode == ExprConstant && !numericInteger(rightNumeric, rightIsNumeric) {
+			if value, ok := a.evaluateConstantExpression(*expr.Right, a.info.NodeScopes[expr.NodeID]); ok {
+				rational, isReal := value.Rational()
+				if _, integral := rational.Integer(); isReal && integral {
+					rightTarget = types.Builtin(types.PrimitiveUint)
+					rightNumeric, rightIsNumeric = a.info.Relations.View(rightTarget).NumericInfo()
+				}
+			}
+		}
+		if left.Untyped && left.Mode == ExprConstant && right.Mode == ExprConstant && !numericInteger(leftNumeric, leftIsNumeric) {
+			if value, ok := a.evaluateConstantExpression(*expr.Left, a.info.NodeScopes[expr.NodeID]); ok {
+				rational, isReal := value.Rational()
+				if _, integral := rational.Integer(); isReal && integral {
+					leftTarget = types.Builtin(types.PrimitiveInt)
+					result = leftTarget
+					leftNumeric, leftIsNumeric = a.info.Relations.View(leftTarget).NumericInfo()
+				}
+			}
+		}
 	}
 	if comparison {
 		result = types.Builtin(types.PrimitiveBool)
-	}
-	if logical {
-		result = leftTarget
 	}
 	info.Type = result
 	info.LeftTarget = leftTarget
@@ -173,8 +187,31 @@ func (a *analyzer) finalizeBinary(expr *ast.Expression, info ExprInfo) ExprInfo 
 		if resolved, found := a.resolveOperator(expr.NodeID, operator, left, right, expr.Span); found {
 			return resolved
 		}
+		if logical && a.info.TypeExact(left.Type) && a.info.TypeExact(right.Type) {
+			a.addDiagnostic("semantic.logical.operand", "logical operands must have the same boolean type", expr.Span)
+		}
 	}
 
+	if a.inLayout && right.Mode == ExprConstant && (shift || operator == "/" || operator == "%") {
+		if value, ok := a.evaluateConstantExpression(*expr.Right, a.info.NodeScopes[expr.NodeID]); ok {
+			number, _ := value.Rational()
+			if shift {
+				if strings.HasPrefix(number.Numerator, "-") {
+					a.addDiagnostic("hirgen.const.shift.negative", "constant shift count must be non-negative", expr.Right.Span)
+				}
+			} else if left.Mode == ExprConstant || numericInteger(leftNumeric, leftIsNumeric) {
+				zero := number.IsZero()
+				if value.Imag != "" {
+					re, _ := constant.ParseRationalLiteral(value.Real)
+					im, _ := constant.ParseRationalLiteral(value.Imag)
+					zero = re.IsZero() && im.IsZero()
+				}
+				if zero {
+					a.addDiagnostic("hirgen.const.div_zero", "constant arithmetic has a zero divisor", expr.Span)
+				}
+			}
+		}
+	}
 	integerOnly := operator == "%" || operator == "&" || operator == "|" || operator == "^" || operator == "&^" || shift
 	if !shift {
 		if left.Untyped && !right.Untyped {
@@ -207,7 +244,7 @@ func (a *analyzer) finalizeBinary(expr *ast.Expression, info ExprInfo) ExprInfo 
 		a.addDiagnostic("hirgen.binary.numeric_types", "numeric operands must have identical types", expr.Left.Span)
 		return info
 	}
-	if isEqualityOperator(operator) && !isNilExpression(*expr.Left) && !isNilExpression(*expr.Right) {
+	if isEqualityOperator(operator) && !a.info.IsNil(*expr.Left) && !a.info.IsNil(*expr.Right) {
 		if !a.info.Relations.Comparable(left.Type).OK || !a.info.Relations.Comparable(right.Type).OK {
 			a.addDiagnostic("hirgen.binary.comparable", "equality operands must be comparable", expr.Span)
 			return info
@@ -229,12 +266,12 @@ func (a *analyzer) nativeBinaryAllowed(expr *ast.Expression, left, right ExprInf
 	compatible := left.Untyped || right.Untyped || a.info.Relations.Identical(left.Type, right.Type).OK
 	switch {
 	case isLogicalOperator(operator):
-		return primitiveIs(leftView, types.PrimitiveBool) && primitiveIs(rightView, types.PrimitiveBool)
+		return compatible && primitiveIs(leftView, types.PrimitiveBool) && primitiveIs(rightView, types.PrimitiveBool)
 	case isEqualityOperator(operator):
-		if expr != nil && expr.Left != nil && isNilExpression(*expr.Left) {
+		if expr != nil && expr.Left != nil && a.info.IsNil(*expr.Left) {
 			return rightView.Nilable()
 		}
-		if expr != nil && expr.Right != nil && isNilExpression(*expr.Right) {
+		if expr != nil && expr.Right != nil && a.info.IsNil(*expr.Right) {
 			return leftView.Nilable()
 		}
 		return leftView.StrictlyComparable() && rightView.StrictlyComparable() &&
@@ -402,12 +439,18 @@ func (a *analyzer) unresolvedDependencyTypeParameter(ref types.TypeRef) bool {
 func (a *analyzer) validateTypeParameterBinary(expr *ast.Expression, left, right ExprInfo, operator string) {
 	// Imported generic results can still contain dependency parameters before
 	// specialization. Only declaration-scoped parameters constrain this body.
-	if !a.typeParameterInScope(left.Type, expr.NodeID) && !a.typeParameterInScope(right.Type, expr.NodeID) {
+	leftScoped := a.typeParameterInScope(left.Type, expr.NodeID)
+	rightScoped := a.typeParameterInScope(right.Type, expr.NodeID)
+	if !leftScoped && !rightScoped {
 		return
 	}
 	if left.Type.Kind == types.TypeParameter && right.Type.Kind == types.TypeParameter &&
 		!a.info.Relations.Identical(left.Type, right.Type).OK {
-		a.addDiagnostic("semantic.generic.binary_types", "generic binary operands must have identical types", expr.Span)
+		if leftScoped && rightScoped {
+			a.addDiagnostic("semantic.generic.binary_types", "generic binary operands must have identical types", expr.Span)
+		}
+		// A generic call's provisional result still carries the callee's
+		// parameter. Check its actual result after inference and substitution.
 		return
 	}
 	ref := left.Type
@@ -422,7 +465,7 @@ func (a *analyzer) validateTypeParameterBinary(expr *ast.Expression, left, right
 	if isEqualityOperator(operator) && hasConstraint && a.info.Relations.View(constraint).ComparableConstraint() {
 		return
 	}
-	if isEqualityOperator(operator) && (isNilExpression(*expr.Left) || isNilExpression(*expr.Right)) && ok {
+	if isEqualityOperator(operator) && (a.info.IsNil(*expr.Left) || a.info.IsNil(*expr.Right)) && ok {
 		for _, term := range terms {
 			if !a.info.Relations.View(term).Nilable() {
 				a.addDiagnostic("semantic.generic.binary_constraint", "type parameter constraint does not permit comparison with nil", expr.Span)
@@ -504,9 +547,12 @@ func (a *analyzer) finalizeBuiltinCall(expr *ast.Expression, info ExprInfo, name
 		info.Type = types.AnyType()
 	case "complex":
 		info.Type = types.Builtin(types.PrimitiveComplex128)
-		if len(expr.Args) == 2 && primitiveIs(a.info.Relations.View(a.info.Exprs[expr.Args[0].NodeID].Type), types.PrimitiveFloat32) &&
-			primitiveIs(a.info.Relations.View(a.info.Exprs[expr.Args[1].NodeID].Type), types.PrimitiveFloat32) {
-			info.Type = types.Builtin(types.PrimitiveComplex64)
+		if len(expr.Args) == 2 {
+			for _, arg := range expr.Args {
+				if primitiveIs(a.info.Relations.View(a.info.Exprs[arg.NodeID].Type), types.PrimitiveFloat32) {
+					info.Type = types.Builtin(types.PrimitiveComplex64)
+				}
+			}
 		}
 	case "real", "imag":
 		info.Type = types.Builtin(types.PrimitiveFloat64)
@@ -523,6 +569,9 @@ func (a *analyzer) finalizeBuiltinCall(expr *ast.Expression, info ExprInfo, name
 			info.Type = a.info.Exprs[expr.Args[0].NodeID].Type
 		}
 	case "min", "max":
+		if expr.Ellipsis {
+			a.addDiagnostic("semantic.builtin.minmax.ellipsis", "min and max do not accept slice expansion", expr.Span)
+		}
 		info.Type = a.minMaxType(expr.Args)
 	case "new":
 		if len(expr.Args) == 1 {
@@ -538,9 +587,30 @@ func (a *analyzer) finalizeBuiltinCall(expr *ast.Expression, info ExprInfo, name
 	case "delete", "clear", "close", "panic", "print", "println":
 		info.Type = types.VoidType()
 		info.Mode = ExprNoValue
+		switch name {
+		case "close":
+			if len(expr.Args) != 1 || expr.Ellipsis {
+				a.addDiagnostic("hirgen.builtin.arg_count", "close requires one argument", expr.Span)
+			} else if channel := a.info.Exprs[expr.Args[0].NodeID].Type; a.info.TypeExact(channel) {
+				direction, _, ok := a.info.Relations.View(channel).Waitable()
+				if !ok {
+					a.addDiagnostic("hirgen.builtin.close.type", "close argument must be a channel", expr.Args[0].Span)
+				} else if direction == types.ChannelReceive {
+					a.addDiagnostic("hirgen.builtin.close.direction", "close argument cannot be receive-only", expr.Args[0].Span)
+				}
+			}
+		case "panic":
+			if len(expr.Args) != 1 || expr.Ellipsis {
+				a.addDiagnostic("semantic.panic.argument", "panic requires one argument", expr.Span)
+			}
+		case "print", "println":
+			if expr.Ellipsis {
+				a.addDiagnostic("semantic.builtin.print.ellipsis", name+" does not permit slice ellipsis", expr.Span)
+			}
+		}
 	}
-	if (name == "print" || name == "println") && expr.Ellipsis {
-		a.addDiagnostic("semantic.builtin.print.ellipsis", name+" does not permit slice ellipsis", expr.Span)
+	if a.inLayout {
+		a.validateUnevaluatedBuiltin(expr, name)
 	}
 	if builtinConstant(name, expr.Args, a.info) {
 		info.Mode = ExprConstant
@@ -558,6 +628,99 @@ func (a *analyzer) finalizeBuiltinCall(expr *ast.Expression, info ExprInfo, name
 		info.Results = []types.TypeRef{info.Type}
 	}
 	return info
+}
+
+// The lowerer never sees a layout operand. Validate the builtins whose
+// result type alone does not establish that their arguments are legal.
+func (a *analyzer) validateUnevaluatedBuiltin(expr *ast.Expression, name string) {
+	n := len(expr.Args)
+	switch name {
+	case "len", "cap", "new", "real", "imag":
+		if n != 1 || expr.Ellipsis {
+			a.addDiagnostic("hirgen.builtin.arg_count", name+" requires one argument", expr.Span)
+			return
+		}
+	case "copy", "complex":
+		if n != 2 || expr.Ellipsis {
+			a.addDiagnostic("hirgen.builtin.arg_count", name+" requires two arguments", expr.Span)
+			return
+		}
+	case "append", "make", "min", "max":
+		if n == 0 || expr.Ellipsis && (name != "append" || n != 2) {
+			a.addDiagnostic("hirgen.builtin.arg_count", "invalid argument list for "+name, expr.Span)
+			return
+		}
+	default:
+		return
+	}
+	view := a.info.Relations.View(a.builtinArgumentType(expr.Args[0]))
+	switch name {
+	case "real", "imag":
+		kind, numeric := view.NumericInfo()
+		if !numeric || kind.Kind != types.NumericComplex && !a.info.Exprs[expr.Args[0].NodeID].Untyped {
+			a.addDiagnostic("hirgen.builtin."+name+".type", "expected a complex operand", expr.Args[0].Span)
+		}
+	case "complex":
+		var target types.TypeRef
+		for _, arg := range expr.Args {
+			operand := a.info.Exprs[arg.NodeID]
+			if operand.Untyped {
+				continue
+			}
+			number, ok := a.info.Relations.View(operand.Type).NumericInfo()
+			if !ok || number.Kind != types.NumericFloat || target.Valid() && !a.info.Relations.Identical(target, operand.Type).OK {
+				a.addDiagnostic("hirgen.builtin.complex.type", "complex requires matching floating-point operands", arg.Span)
+				return
+			}
+			target = operand.Type
+		}
+		if !target.Valid() {
+			target = types.Builtin(types.PrimitiveFloat64)
+		}
+		for _, arg := range expr.Args {
+			a.validateConstantTarget(arg, target, false)
+		}
+	case "make":
+		if n > 3 || view.Shape() == types.Slice && n < 2 || view.Shape() != types.Slice && n > 2 && view.Shape() != types.TypeParameter {
+			a.addDiagnostic("hirgen.builtin.arg_count", "invalid size arguments for make", expr.Span)
+			return
+		}
+		var length int64
+		for i, size := range expr.Args[1:] {
+			t := a.info.Exprs[size.NodeID]
+			if value, ok := a.evaluateConstantExpression(size, a.info.NodeScopes[size.NodeID]); ok {
+				v, fits := value.Int64()
+				switch {
+				case !fits || v < 0:
+					a.addDiagnostic("hirgen.builtin.make.size.negative", "make size must be a non-negative integer", size.Span)
+				case i == 0:
+					length = v
+				case v < length:
+					a.addDiagnostic("hirgen.builtin.make.capacity", "capacity must be at least the length", size.Span)
+				}
+			} else if a.info.TypeExact(t.Type) && !types.IsIntegerType(a.info.TypeTable, t.Type) {
+				a.addDiagnostic("hirgen.builtin.make.size.type", "make size must be an integer", size.Span)
+			}
+		}
+	case "append":
+		element, ok := view.Elem()
+		if !ok {
+			return
+		}
+		for _, arg := range expr.Args[1:] {
+			if expr.Ellipsis {
+				src := a.info.Relations.View(a.info.Exprs[arg.NodeID].Type)
+				if isStringType(src) && a.info.Relations.Identical(element, types.Builtin(types.PrimitiveUint8)).OK {
+					return
+				}
+				if elem, valid := src.Elem(); src.Shape() != types.Slice || !valid || !a.info.Relations.Identical(element, elem).OK {
+					a.addDiagnostic("hirgen.builtin.append.ellipsis_type", "invalid slice expansion for append", arg.Span)
+				}
+				return
+			}
+			a.validateAssignments([]ast.Expression{arg}, []types.TypeRef{element})
+		}
+	}
 }
 
 func (a *analyzer) builtinArgumentType(expr ast.Expression) types.TypeRef {
@@ -647,8 +810,16 @@ func numericInteger(info types.NumericInfo, ok bool) bool {
 	return ok && (info.Kind == types.NumericSigned || info.Kind == types.NumericUnsigned)
 }
 
-func isNilExpression(expr ast.Expression) bool {
-	return expr.Kind == ast.ExprLiteral && strings.TrimSpace(expr.Literal) == "nil"
+// IsNil recognizes the predeclared nil and explicit nil literals in generated ASTs.
+func (p *ProgramInfo) IsNil(expr ast.Expression) bool {
+	if expr.Kind == ast.ExprLiteral {
+		return strings.TrimSpace(expr.Literal) == "nil"
+	}
+	if expr.Kind != ast.ExprIdent || expr.Name != "nil" || p == nil {
+		return false
+	}
+	object, ok := p.Object(p.Uses[expr.NodeID])
+	return ok && object.Scope == p.Universe
 }
 
 func isLogicalOperator(operator string) bool {

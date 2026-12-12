@@ -1,0 +1,27 @@
+package main
+
+import "reflect"
+
+type Box[T any] struct{ V T }
+type Int string
+type String uint16
+type Err = error
+type Named interface{ Error() string }
+type Receive <-chan int
+type Alias = <-chan int
+
+func id[T any](x T) T { return x }
+
+func main() {
+	println(id[int](1), id[Int]("foo"), id[string]("hello"), id[String](2))
+	println(reflect.TypeOf(Box[int]{}).Name(), reflect.TypeOf(Box[Int]{}).Name())
+
+	builtin := reflect.TypeOf(Box[error]{})
+	alias := reflect.TypeOf(Box[Err]{})
+	anon := reflect.TypeOf(Box[interface{ Error() string }]{})
+	println(builtin.Name(), alias.Name(), anon.Name(), reflect.TypeOf(Box[Named]{}).Name())
+	println(builtin == alias, builtin == anon)
+	println(reflect.TypeOf(Box[[]error]{}).Name(), reflect.TypeOf(Box[*error]{}).Name())
+	println(reflect.TypeOf(Box[chan Receive]{}).Name(), reflect.TypeOf(Box[chan Alias]{}).Name())
+	println(reflect.TypeOf(Box[chan (<-chan int)]{}).Name(), reflect.TypeOf(Box[chan<- chan int]{}).Name())
+}

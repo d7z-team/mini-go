@@ -1,12 +1,9 @@
 package lower
 
 import (
-	"fmt"
-
 	"github.com/d7z-team/mini-go/compiler/ast"
 	"github.com/d7z-team/mini-go/compiler/constant"
 	ir "github.com/d7z-team/mini-go/compiler/hir"
-	"github.com/d7z-team/mini-go/compiler/source"
 )
 
 func (l *lowerer) lowerReturn(stmt ast.Statement, scope *funcScope) ([]ir.Statement, bool) {
@@ -23,15 +20,7 @@ func (l *lowerer) lowerReturn(stmt ast.Statement, scope *funcScope) ([]ir.Statem
 		namedResults = scope.namedResults
 	}
 	if len(stmt.Results) == 0 {
-		if len(namedResults) != 0 {
-			if !l.validateBareReturnNamedResults(scope, stmt.Span) {
-				return nil, false
-			}
-			out.Results = append(out.Results, namedResults...)
-		} else if expectedReturns != 0 {
-			l.add("hirgen.return.bare", "bare return requires named results", stmt.Span)
-			return nil, false
-		}
+		out.Results = namedResults
 		return []ir.Statement{
 			out,
 			{Kind: ir.StmtLabel, Label: l.newLabel("return.after")},
@@ -79,16 +68,7 @@ func (l *lowerer) lowerRangeFunctionReturn(stmt ast.Statement, scope *funcScope)
 		return nil, false
 	}
 	var statements []ir.Statement
-	if len(stmt.Results) == 0 {
-		if len(ctx.namedResultLocals) != 0 {
-			if !l.validateRangeFunctionBareReturnNamedResults(scope, ctx, stmt.Span) {
-				return nil, false
-			}
-		} else if ctx.expectedReturns != 0 {
-			l.add("hirgen.return.bare", "bare return requires named results", stmt.Span)
-			return nil, false
-		}
-	} else {
+	if len(stmt.Results) != 0 {
 		if ctx.expectedReturns == 0 {
 			l.add("hirgen.return.results", "return result count does not match function results", stmt.Span)
 			return nil, false
@@ -108,28 +88,12 @@ func (l *lowerer) lowerRangeFunctionReturn(stmt ast.Statement, scope *funcScope)
 			statements = append(statements, ir.Statement{Kind: ir.StmtStoreValues, Values: values, Targets: ctx.resultTargets})
 		}
 	}
-	trueValue := ir.Expression{Kind: ir.ExprLiteral, Type: l.hirType("Bool"), Value: constant.Scalar(`true`)}
 	statements = append(statements,
-		ir.Statement{Kind: ir.StmtStoreUpvalue, Upvalue: ctx.returnFlagUpvalue, Expr: trueValue},
+		ir.Statement{Kind: ir.StmtStoreUpvalue, Upvalue: ctx.transferUpvalue, Expr: ir.Expression{Kind: ir.ExprLiteral, Type: l.hirType("Int"), Value: constant.Scalar("1")}},
 		ir.Statement{Kind: ir.StmtJump, Label: ctx.stopLabel},
 		ir.Statement{Kind: ir.StmtLabel, Label: l.newLabel("return.after")},
 	)
 	return statements, true
-}
-
-func (l *lowerer) validateRangeFunctionBareReturnNamedResults(scope *funcScope, ctx *rangeFunctionReturnContext, span source.Span) bool {
-	if scope == nil || ctx == nil {
-		return true
-	}
-	for name := range ctx.namedResultLocals {
-		for current := scope; current != nil && current.function == scope.function; current = current.outer {
-			if _, ok := current.locals[name]; ok {
-				l.add("hirgen.return.named_shadow", fmt.Sprintf("named result %s is shadowed at bare return", name), span)
-				return false
-			}
-		}
-	}
-	return true
 }
 
 func (l *lowerer) lowerReturnExpressions(results []ast.Expression, resultTypes []string, scope *funcScope) ([]ir.Expression, bool) {
@@ -177,18 +141,4 @@ func (l *lowerer) lowerReturnValueList(results []ast.Expression, resultTypes []s
 		}
 	}
 	return nil, values, true
-}
-
-func (l *lowerer) validateBareReturnNamedResults(scope *funcScope, span source.Span) bool {
-	if scope == nil {
-		return true
-	}
-	for name, resultLocal := range scope.namedResultLocals {
-		local, _, ok := l.lookupLocal(name, scope)
-		if !ok || local != resultLocal {
-			l.add("hirgen.return.named_shadow", fmt.Sprintf("named result %s is shadowed at bare return", name), span)
-			return false
-		}
-	}
-	return true
 }

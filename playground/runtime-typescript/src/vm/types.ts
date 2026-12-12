@@ -65,7 +65,8 @@ export interface ExecutionLimits {
   /** Maximum resident payload, directory, card, and scratch capacity. */
   maxResidentBytes?: number | bigint;
   maxTasks?: number;
-  maxPendingCalls?: number;
+  /** Shared by in-flight host calls and registered timers. */
+  maxPendingEvents?: number;
   maxFfiBytes?: number;
   maxFfiResultBytes?: number;
 }

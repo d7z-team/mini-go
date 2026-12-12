@@ -44,6 +44,13 @@ func buildGoSnapshot(referenceVersion string) (snapshot, error) {
 				decl.Kind, decl.Untyped, decl.Exact = "const", ok && basic.Info()&gotypes.IsUntyped != 0, value.Val().ExactString()
 			case *gotypes.Var:
 				decl.Kind = "var"
+			case *gotypes.Builtin:
+				// go/types gives these builtins no function signature. Project
+				// unsafe.ArbitraryType as any in the source API reference.
+				if path != "unsafe" || name != "Sizeof" && name != "Alignof" && name != "Offsetof" {
+					continue
+				}
+				decl.Kind, decl.Type = "func", "function(Any) Uintptr"
 			case *gotypes.Func:
 				decl.Kind = "func"
 				decl.TypeParams = goTypeParameters(value.Signature().TypeParams(), pkg)
@@ -235,7 +242,7 @@ func canonicalBasic(name string) string {
 	case "any":
 		return "Any"
 	case "error":
-		return "interface{Error:function() String}"
+		return "Error"
 	case "untyped bool":
 		return "Bool"
 	case "untyped string":

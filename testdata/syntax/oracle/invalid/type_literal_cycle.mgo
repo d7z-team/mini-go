@@ -1,0 +1,10 @@
+package main
+
+func Main() int64 {
+	_ = func() {
+		type Bad [1]Bad // ERROR semantic.type.defined.cycle
+	}
+	return 0
+}
+
+func main() {}

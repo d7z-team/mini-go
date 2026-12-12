@@ -1,0 +1,9 @@
+package main
+
+type A = []A // ERROR semantic.type.alias.cycle
+
+func Main() int64 {
+	return 0
+}
+
+func main() {}

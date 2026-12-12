@@ -80,7 +80,11 @@ func retainReachableCode(ctx context.Context, source map[string]ir.Artifact, ent
 		if hasFunction(artifact, "fn.init") {
 			enqueue(functionRef{modulePath, "fn.init"})
 		}
-		for _, typ := range index.table.DefinedNamed(artifact.Module.Path) {
+		for _, typ := range index.table.Nodes {
+			if typ.Kind != types.Named || typ.Alias ||
+				typ.Identity.ModulePath != modulePath && typ.InstanceModule != modulePath {
+				continue
+			}
 			for _, method := range typ.Methods {
 				owner := strings.TrimSpace(method.ModulePath)
 				if owner == "" {
@@ -121,11 +125,6 @@ func retainReachableCode(ctx context.Context, source map[string]ir.Artifact, ent
 				return
 			}
 			seen[current] = struct{}{}
-			if current.Kind == types.Primitive && current.Primitive == types.PrimitiveError {
-				requireInterfaceMethod("Error", types.FormatSignature(table, types.FunctionSignature{
-					Results: []types.TypeRef{types.Builtin(types.PrimitiveString)},
-				}))
-			}
 			if iface, ok := table.IsInterface(current); ok && len(iface.Methods) == 1 {
 				method := iface.Methods[0]
 				if method.Name == "Error" && len(method.Signature.Params) == 0 && len(method.Signature.Results) == 1 &&
@@ -159,32 +158,7 @@ func retainReachableCode(ctx context.Context, source map[string]ir.Artifact, ent
 			if !ok {
 				return
 			}
-			visit(node.Underlying)
-			visit(node.AliasTarget)
-			visit(node.Elem)
-			visit(node.Key)
-			visit(node.Constraint)
-			visit(node.Base)
-			if node.Signature != nil {
-				for _, param := range node.Signature.Params {
-					visit(param.Type)
-				}
-				for _, result := range node.Signature.Results {
-					visit(result)
-				}
-			}
-			for _, item := range node.Tuple {
-				visit(item)
-			}
-			for _, field := range node.Fields {
-				visit(field.Type)
-			}
-			for _, term := range node.Terms {
-				visit(term.Type)
-			}
-			for _, argument := range node.TypeArgs {
-				visit(argument)
-			}
+			visitTypeChildren(node, visit)
 		}
 		visit(ref)
 	}
@@ -225,11 +199,6 @@ func retainReachableCode(ctx context.Context, source map[string]ir.Artifact, ent
 				return
 			}
 			seen[ref] = struct{}{}
-			if ref.Kind == types.Primitive && ref.Primitive == types.PrimitiveError {
-				requireInterfaceMethod("Error", types.FormatSignature(table, types.FunctionSignature{
-					Results: []types.TypeRef{types.Builtin(types.PrimitiveString)},
-				}))
-			}
 			if iface, ok := table.IsInterface(ref); ok {
 				for _, method := range iface.Methods {
 					signature := types.FormatSignature(table, method.Signature)
@@ -247,32 +216,7 @@ func retainReachableCode(ctx context.Context, source map[string]ir.Artifact, ent
 			if !ok {
 				return
 			}
-			visit(node.Elem)
-			visit(node.Key)
-			visit(node.Underlying)
-			visit(node.AliasTarget)
-			visit(node.Constraint)
-			visit(node.Base)
-			if node.Signature != nil {
-				for _, param := range node.Signature.Params {
-					visit(param.Type)
-				}
-				for _, result := range node.Signature.Results {
-					visit(result)
-				}
-			}
-			for _, item := range node.Tuple {
-				visit(item)
-			}
-			for _, field := range node.Fields {
-				visit(field.Type)
-			}
-			for _, term := range node.Terms {
-				visit(term.Type)
-			}
-			for _, argument := range node.TypeArgs {
-				visit(argument)
-			}
+			visitTypeChildren(node, visit)
 		}
 		visit(root)
 	}
@@ -639,4 +583,34 @@ func dependencyOrder(preferred []string, artifacts map[string]ir.Artifact) []str
 		visit(modulePath)
 	}
 	return order
+}
+
+// Method reachability depends on interface requirements and is handled separately.
+func visitTypeChildren(node types.TypeNode, visit func(types.TypeRef)) {
+	visit(node.Underlying)
+	visit(node.AliasTarget)
+	visit(node.Elem)
+	visit(node.Key)
+	visit(node.Constraint)
+	visit(node.Base)
+	if node.Signature != nil {
+		for _, param := range node.Signature.Params {
+			visit(param.Type)
+		}
+		for _, result := range node.Signature.Results {
+			visit(result)
+		}
+	}
+	for _, item := range node.Tuple {
+		visit(item)
+	}
+	for _, field := range node.Fields {
+		visit(field.Type)
+	}
+	for _, term := range node.Terms {
+		visit(term.Type)
+	}
+	for _, argument := range node.TypeArgs {
+		visit(argument)
+	}
 }

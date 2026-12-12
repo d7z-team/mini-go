@@ -1,0 +1,5 @@
+package main
+
+func main() {
+	for i, _ := range 2 { println(i) } // ERROR hirgen.range.integer.targets
+}

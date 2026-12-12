@@ -1,0 +1,104 @@
+package boundary
+
+import (
+	"crypto/rand"
+	_ "embed"
+	"errors"
+	"ffi"
+	"fmt"
+	"os"
+	"time"
+)
+
+//go:embed embedded.data
+var embedded string
+
+func EnvironmentUnavailable(key string) bool {
+	value, found := os.LookupEnv(key)
+	return value == "" && !found
+}
+
+func FileUnavailable(path string) bool {
+	data, err := os.ReadFile(path)
+	return data == nil && err != nil
+}
+
+func FileWriteUnavailable(path string) bool {
+	return os.WriteFile(path, []byte("guest write"), 0600) != nil
+}
+
+func ConsoleUnavailable() bool {
+	n, err := fmt.Print("guest console")
+	return n == 0 && err != nil
+}
+
+func RouteUnavailable() bool {
+	data, err := ffi.Call("integration.unregistered", nil)
+	return data == nil && errors.Is(err, ffi.ErrRouteUnavailable)
+}
+
+func ClockUnix() int64 {
+	return time.Now().Unix()
+}
+
+func EntropyBytes() int {
+	var data [16]byte
+	n, err := rand.Read(data[:])
+	if err != nil {
+		panic(err)
+	}
+	return n
+}
+
+func Embedded() string {
+	return embedded
+}
+
+var state = []byte{1}
+
+func SetState(data []byte) {
+	data[0]++
+	state = data
+}
+
+func State() []byte {
+	return state
+}
+
+func IncrementState() {
+	state[0]++
+}
+
+type SnapshotPayload struct {
+	Text [2]string
+	Bytes []byte
+	Values map[string]any
+}
+
+func Snapshot() (result SnapshotPayload) {
+	text := string([]byte{65, 66, 67, 68})
+	buf := []byte{10, 11, 12, 13}
+	result = SnapshotPayload{
+		Text: [2]string{text, text[1:3]},
+		Bytes: buf[1:3],
+		Values: map[string]any{"z": text, "a": 7},
+	}
+	defer func() {
+		result.Bytes[0]++
+	}()
+	return
+}
+
+func Allocate(size int) []byte {
+	value := make([]byte, size)
+	value[0] = 17
+	return value
+}
+
+func NamedText(size int) (text string) {
+	value := make([]byte, size)
+	value[1] = 65
+	text = string(value)
+	defer func() { text = text[1 : len(text)-1] }()
+	return
+}

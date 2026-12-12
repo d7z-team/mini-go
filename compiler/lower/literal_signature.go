@@ -37,37 +37,29 @@ func literalValue(expr ast.Expression) (*constant.Value, string, bool) {
 			return nil, "", false
 		}
 	case "Int", "Int8", "Int16", "Int32", "Int64", "Uint", "Uint8", "Uint16", "Uint32", "Uint64", "Uintptr":
-		if text == "" {
-			return nil, "", false
-		}
-		value, ok := parseExactIntegerLiteral(text)
+		value, ok := constant.ParseIntegerLiteral(text)
 		if !ok {
 			return nil, "", false
 		}
-		raw, ok := exactIntegerConstant(value)
-		return raw, typ, ok
+		return value.Ref(), typ, true
 	case "Float32", "Float64":
-		value, ok := parseExactRationalLiteral(text)
+		value, ok := constant.Numeric(text, "Float64", true)
 		if !ok {
 			return nil, "", false
 		}
-		raw, ok := exactRationalConstant(value)
-		return raw, typ, ok
+		return value.Ref(), typ, true
 	case "Complex64", "Complex128":
-		var value exactComplex
+		var value constant.Value
 		var ok bool
 		if strings.HasPrefix(text, "{") {
-			decoded, valid := constant.FromJSON([]byte(text), typ, true)
-			value, ok = constantComplex(decoded.Ref())
-			ok = ok && valid
+			value, ok = constant.FromJSON([]byte(text), typ, true)
 		} else {
-			value, ok = parseExactImaginaryLiteral(text)
+			value, ok = constant.ParseImaginaryLiteral(text)
 		}
 		if !ok {
 			return nil, "", false
 		}
-		raw, ok := exactComplexConstant(value)
-		return raw, typ, ok
+		return value.Ref(), typ, true
 	default:
 		if text == "" {
 			return nil, "", false
@@ -78,10 +70,6 @@ func literalValue(expr ast.Expression) (*constant.Value, string, bool) {
 		return nil, "", false
 	}
 	return raw, typ, true
-}
-
-func isNilLiteral(expr ast.Expression) bool {
-	return expr.Kind == ast.ExprLiteral && strings.TrimSpace(expr.Literal) == "nil"
 }
 
 func isEqualityOperator(op string) bool {
@@ -120,27 +108,6 @@ func isShiftOperator(op string) bool {
 	}
 }
 
-func signatureOf(fn ast.FuncDecl) string {
-	params := make([]string, 0, len(fn.Params)+1)
-	if fn.Receiver != nil {
-		params = append(params, typeString(fn.Receiver.Type))
-	}
-	for _, param := range fn.Params {
-		params = append(params, fieldTypeString(param))
-	}
-	results := make([]string, 0, len(fn.Results))
-	for _, result := range fn.Results {
-		results = append(results, typeString(result.Type))
-	}
-	resultText := "Void"
-	if len(results) == 1 {
-		resultText = results[0]
-	} else if len(results) > 1 {
-		resultText = "tuple(" + strings.Join(results, ", ") + ")"
-	}
-	return fmt.Sprintf("function(%s) %s", strings.Join(params, ", "), resultText)
-}
-
 func (l *lowerer) signatureOf(fn ast.FuncDecl) string {
 	params := make([]string, 0, len(fn.Params)+1)
 	if fn.Receiver != nil {
@@ -175,14 +142,6 @@ func functionValueSignature(params, results []string, variadic bool) string {
 		resultText = "tuple(" + strings.Join(results, ", ") + ")"
 	}
 	return fmt.Sprintf("function(%s) %s", strings.Join(params, ", "), resultText)
-}
-
-func (l *lowerer) functionIdentitySignature(signature string, variadic bool) string {
-	params, results, signatureVariadic, ok := l.functionSignatureParts(signature)
-	if !ok {
-		return strings.TrimSpace(signature)
-	}
-	return functionValueSignature(params, results, variadic || signatureVariadic)
 }
 
 func fieldTypeString(field ast.Field) string {

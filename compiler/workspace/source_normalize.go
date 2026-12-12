@@ -11,6 +11,10 @@ import (
 )
 
 func normalizePackage(pkg SourcePackage) (SourcePackage, error) {
+	return normalizePackageResources(pkg, false)
+}
+
+func normalizePackageResources(pkg SourcePackage, ownedResources bool) (SourcePackage, error) {
 	modulePath, err := normalizeModulePath(pkg.ModulePath)
 	if err != nil {
 		return SourcePackage{}, err
@@ -78,8 +82,10 @@ func normalizePackage(pkg SourcePackage) (SourcePackage, error) {
 		}
 		resourceSeen[name] = struct{}{}
 		resource.Path = name
-		resource.Data = append([]byte(nil), resource.Data...)
-		resource.Hash = source.HashText(string(resource.Data))
+		if !ownedResources {
+			resource.Data = append([]byte(nil), resource.Data...)
+			resource.Hash = source.HashText(string(resource.Data))
+		}
 		out.Resources = append(out.Resources, resource)
 	}
 	sort.Slice(out.Files, func(i, j int) bool { return out.Files[i].Path < out.Files[j].Path })

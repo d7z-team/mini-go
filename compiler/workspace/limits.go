@@ -7,9 +7,10 @@ import (
 )
 
 const (
-	DefaultMaxPackages         = 4096
-	DefaultMaxFiles            = 32768
-	DefaultMaxTotalSourceBytes = 256 << 20
+	DefaultMaxPackages         = 512
+	DefaultMaxFiles            = 4096
+	DefaultMaxTotalSourceBytes = 32 << 20
+	DefaultMaxResourceBytes    = 16 << 20
 	DefaultMaxDiagnostics      = 100
 )
 
@@ -19,6 +20,7 @@ type Limits struct {
 	MaxPackages         int
 	MaxFiles            int
 	MaxTotalSourceBytes int
+	MaxResourceBytes    int
 	MaxSourceBytes      int
 	MaxTokens           int
 	MaxSyntaxDepth      int
@@ -26,7 +28,8 @@ type Limits struct {
 	MaxDiagnostics      int
 }
 
-func normalizeLimits(limits Limits) Limits {
+// Normalized applies workspace defaults and the parser nesting ceiling.
+func (limits Limits) Normalized() Limits {
 	if limits.MaxPackages <= 0 {
 		limits.MaxPackages = DefaultMaxPackages
 	}
@@ -35,6 +38,9 @@ func normalizeLimits(limits Limits) Limits {
 	}
 	if limits.MaxTotalSourceBytes <= 0 {
 		limits.MaxTotalSourceBytes = DefaultMaxTotalSourceBytes
+	}
+	if limits.MaxResourceBytes <= 0 {
+		limits.MaxResourceBytes = DefaultMaxResourceBytes
 	}
 	if limits.MaxSourceBytes <= 0 {
 		limits.MaxSourceBytes = scanner.DefaultMaxSourceBytes
@@ -54,14 +60,14 @@ func normalizeLimits(limits Limits) Limits {
 	return limits
 }
 
-func (input Limits) parserLimits() parser.Limits {
-	limits := normalizeLimits(input)
+func (limits Limits) parserLimits() parser.Limits {
+	normalized := limits.Normalized()
 	return parser.Limits{
 		Scanner: scanner.Limits{
-			MaxSourceBytes: limits.MaxSourceBytes,
-			MaxTokens:      limits.MaxTokens,
-			MaxDiagnostics: limits.MaxDiagnostics,
+			MaxSourceBytes: normalized.MaxSourceBytes,
+			MaxTokens:      normalized.MaxTokens,
+			MaxDiagnostics: normalized.MaxDiagnostics,
 		},
-		MaxNesting: limits.MaxSyntaxDepth, MaxASTNodes: limits.MaxASTNodes, MaxDiagnostics: limits.MaxDiagnostics,
+		MaxNesting: normalized.MaxSyntaxDepth, MaxASTNodes: normalized.MaxASTNodes, MaxDiagnostics: normalized.MaxDiagnostics,
 	}
 }

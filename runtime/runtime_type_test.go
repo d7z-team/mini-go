@@ -372,9 +372,8 @@ func TestRuntimeTypeLocalizeAndQualifyUseStructuredRewrite(t *testing.T) {
 	module := &moduleInstance{executable: &executable{
 		Artifact: ir.Artifact{Module: ir.Module{Path: "example/main"}},
 		Types: map[string]types.TypeNode{
-			"Function": {},
-			"Reader":   {},
-			"User":     {},
+			"Function": {Identity: types.TypeKey{ModulePath: "example/main", DeclID: "Function"}},
+			"User":     {Identity: types.TypeKey{ModulePath: "example/main", DeclID: "User"}},
 		},
 	}}
 
@@ -395,9 +394,9 @@ func TestRuntimeTypeLocalizeAndQualifyUseStructuredRewrite(t *testing.T) {
 		t.Fatalf("unknown type should stay unqualified, got %s", unknown)
 	}
 
-	shadowedPrimitive := module.qualifyLocalType("Ptr<Slice<Function>>")
-	if shadowedPrimitive != "Ptr<Slice<example/main.Function>>" {
-		t.Fatalf("local type shadowing primitive was not qualified, got %s", shadowedPrimitive)
+	signature := module.qualifyLocalType("function(Function, example/main.Function) User")
+	if signature != "function(Function, example/main.Function) example/main.User" {
+		t.Fatalf("primitive and declared types were conflated in %s", signature)
 	}
 }
 
@@ -440,26 +439,6 @@ func TestQualifiedTypeCacheInvalidatesWhenRegistryChanges(t *testing.T) {
 	}
 	if resolved, ok := mainModule.interfaceType("example/dep.Item"); !ok || resolved != "example/dep.Item" {
 		t.Fatalf("interface type did not resolve after registry update: type=%q ok=%v", resolved, ok)
-	}
-}
-
-func TestRuntimeFunctionSignaturePartsUseStructuredParser(t *testing.T) {
-	params, result, ok := parseFunctionSignatureParts("function(User, variadic Slice<User>) tuple(String, User)")
-	if !ok {
-		t.Fatal("function signature was not parsed")
-	}
-	if len(params) != 2 || params[0] != "User" || params[1] != "variadic Slice<User>" || result != "tuple(String, User)" {
-		t.Fatalf("unexpected signature parts: params=%v result=%q", params, result)
-	}
-
-	params, result, ok = parseFunctionSignatureParts("function()")
-	if !ok || len(params) != 0 || result != "Void" {
-		t.Fatalf("unexpected void signature parts: params=%v result=%q ok=%v", params, result, ok)
-	}
-
-	elem, ok := runtimeSliceElemText("Slice<User>")
-	if !ok || elem != "User" {
-		t.Fatalf("unexpected slice elem: %q ok=%v", elem, ok)
 	}
 }
 

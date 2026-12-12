@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -66,14 +67,15 @@ func (l *SourceLocations) Add(root string, sources SourceSet) error {
 	files := make(map[SourceLocation]string)
 	identities := make(map[string]SourceLocation)
 	for _, packagePath := range paths {
-		pkg, found, err := sources.Package(packagePath)
+		snapshot, found, err := loadSourceSnapshot(sources, packagePath)
 		if err != nil {
 			return err
 		}
 		if !found {
 			continue
 		}
-		for _, file := range append(pkg.Files, pkg.TestFiles...) {
+		pkg := snapshot.data.source
+		for _, file := range slices.Concat(pkg.Files, pkg.TestFiles) {
 			if !fs.ValidPath(file.Path) || strings.Contains(file.Path, "\\") {
 				return fmt.Errorf("invalid source location %q", file.Path)
 			}
@@ -134,6 +136,7 @@ func LoadSources(ctx context.Context, root, modulePath string, additional []Dire
 	var sets []SourceSet
 	var roots []string
 	prefixes := map[string]bool{}
+	budget := sourceTreeBudget{limits: Limits{}.Normalized()}
 	for _, mapping := range mappings {
 		if err := ctx.Err(); err != nil {
 			return Directory{}, err
@@ -172,7 +175,7 @@ func LoadSources(ctx context.Context, root, modulePath string, additional []Dire
 			}
 		}
 		roots = append(roots, directory)
-		set, err := DiscoverSourceTree(os.DirFS(directory), ".", prefix)
+		set, err := budget.discover(os.DirFS(directory), ".", prefix)
 		if err != nil {
 			return Directory{}, err
 		}

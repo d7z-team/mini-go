@@ -1,0 +1,3 @@
+package main
+
+var main int // ERROR hirgen.main.declaration

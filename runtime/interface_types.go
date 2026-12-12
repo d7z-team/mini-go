@@ -61,15 +61,15 @@ func (m *moduleInstance) interfaceType(typ string) (string, bool) {
 	return resolved, found
 }
 
-func (m *moduleInstance) assertInterfaceValue(value vmValue, target string) (vmValue, bool) {
+func (m *moduleInstance) assertInterfaceValue(value vmValue, target vmType) (vmValue, bool) {
 	var ok bool
 	var err error
-	value, ok, err = m.unwrapDynamicInterfaceValue(value, target)
+	value, ok, err = m.unwrapDynamicInterfaceValue(value, target.String())
 	if err != nil {
 		return vmValue{}, false
 	}
 	if !ok {
-		return vmValue{Type: coerceRuntimeType(target)}, true
+		return vmValue{Type: target}, true
 	}
 	if m.implementsInterface(value.Type, target) {
 		return newVMValue(target, value), true
@@ -89,33 +89,33 @@ func (m *moduleInstance) unwrapDynamicInterfaceValue(value vmValue, target strin
 	return inner, present, nil
 }
 
-func (m *moduleInstance) implementsInterface(valueType any, target string) bool {
+func (m *moduleInstance) implementsInterface(valueType, target vmType) bool {
 	resolvedValue := m.resolvedRuntimeType(valueType)
 	resolvedTarget := m.resolvedRuntimeType(target)
 	valueTypeText := resolvedValue.String()
-	if strings.TrimSpace(target) == "Any" {
+	if resolvedTarget.ref().Kind == types.Any {
 		return true
 	}
 	if sameNamedRuntimeType(resolvedValue, resolvedTarget) {
 		return true
 	}
-	if m.sameRuntimeType(valueType, target) {
+	if resolvedValue.Equal(resolvedTarget) {
 		return true
 	}
-	if m.isGeneralInterfaceType(target) || m.isGeneralInterfaceType(valueTypeText) {
+	if m.interfaceHasTypeSet(resolvedTarget, nil) || m.interfaceHasTypeSet(resolvedValue, nil) {
 		return false
 	}
 	revision := uint64(0)
 	if m.registry != nil {
 		revision = m.registry.revision
 	}
-	cacheKey := valueTypeText + "\x00" + resolvedTarget.String()
+	cacheKey := [2]vmType{resolvedValue, resolvedTarget}
 	if cached, ok := m.interfaceImplementationCache.load(cacheKey); ok && cached.revision == revision {
 		return cached.value
 	}
-	methods := m.interfaceMethods(target, map[string]struct{}{})
+	methods := m.interfaceMethods(resolvedTarget, map[string]struct{}{})
 	if len(methods) == 0 {
-		if _, ok := m.interfaceType(target); ok {
+		if m.isInterfaceType(resolvedTarget) {
 			m.cacheInterfaceImplementation(cacheKey, revision, true)
 			return true
 		}
@@ -123,7 +123,7 @@ func (m *moduleInstance) implementsInterface(valueType any, target string) bool 
 		return false
 	}
 	available := m.valueMethodSet(valueTypeText)
-	if sourceMethods := m.interfaceMethods(valueTypeText, map[string]struct{}{}); len(sourceMethods) != 0 || m.isInterfaceType(valueType) {
+	if sourceMethods := m.interfaceMethods(resolvedValue, map[string]struct{}{}); len(sourceMethods) != 0 || m.isInterfaceType(valueType) {
 		available = sourceMethods
 	}
 	for name, signature := range methods {
@@ -136,7 +136,7 @@ func (m *moduleInstance) implementsInterface(valueType any, target string) bool 
 	return true
 }
 
-func (m *moduleInstance) cacheInterfaceImplementation(key string, revision uint64, value bool) {
+func (m *moduleInstance) cacheInterfaceImplementation(key [2]vmType, revision uint64, value bool) {
 	m.interfaceImplementationCache.store(key, boolResolution{value: value, revision: revision})
 }
 
@@ -144,8 +144,8 @@ func sameNamedRuntimeType(left, right vmType) bool {
 	return left.ref().Kind == types.Named && right.ref().Kind == types.Named && left.ref().Named == right.ref().Named
 }
 
-func (m *moduleInstance) interfaceMethods(typ string, seen map[string]struct{}) map[string]string {
-	typ = strings.TrimSpace(typ)
+func (m *moduleInstance) interfaceMethods(runtimeType vmType, seen map[string]struct{}) map[string]string {
+	typ := runtimeType.String()
 	if typ == "" {
 		return nil
 	}
@@ -158,7 +158,7 @@ func (m *moduleInstance) interfaceMethods(typ string, seen map[string]struct{}) 
 	}
 	topLevel := len(seen) == 0
 	if topLevel {
-		if cached, ok := m.interfaceMethodsCache.load(typ); ok && cached.revision == revision {
+		if cached, ok := m.interfaceMethodsCache.load(runtimeType); ok && cached.revision == revision {
 			return cached.methods
 		}
 	}
@@ -180,28 +180,16 @@ func (m *moduleInstance) interfaceMethods(typ string, seen map[string]struct{}) 
 			out[methodIdentity(methodOwner, name)] = signature
 		}
 		if topLevel {
-			m.cacheInterfaceMethods(typ, revision, out)
+			m.cacheInterfaceMethods(runtimeType, revision, out)
 		}
 		return out
 	}
-	canonical, ok := m.interfaceType(typ)
-	if !ok {
-		if topLevel {
-			m.cacheInterfaceMethods(typ, revision, nil)
-		}
-		return nil
-	}
-	if canonical != typ {
-		if _, recursive := seen[canonical]; recursive {
-			return nil
-		}
-		seen[canonical] = struct{}{}
-		defer delete(seen, canonical)
-	}
-	runtimeType := m.resolvedRuntimeType(canonical)
 	info, ok := runtimeType.InterfaceInfo()
 	if !ok {
-		return out
+		if topLevel {
+			m.cacheInterfaceMethods(runtimeType, revision, nil)
+		}
+		return nil
 	}
 	for _, method := range info.Methods {
 		name := strings.TrimSpace(method.Name)
@@ -209,10 +197,10 @@ func (m *moduleInstance) interfaceMethods(typ string, seen map[string]struct{}) 
 			continue
 		}
 		owner := strings.TrimSpace(method.ModulePath)
-		if owner == "" {
+		if owner == "" || runtimeType.isStandalone() && owner == "runtime" {
 			owner = m.modulePath()
 		}
-		signature := types.FormatSignature(runtimeType.table(), method.Signature)
+		signature := m.qualifyLocalType(types.FormatSignature(runtimeType.table(), method.Signature))
 		if signature != "" {
 			out[methodIdentity(owner, name)] = signature
 		}
@@ -225,17 +213,17 @@ func (m *moduleInstance) interfaceMethods(typ string, seen map[string]struct{}) 
 		if _, ok := m.interfaceType(member); !ok {
 			continue
 		}
-		for identity, signature := range m.interfaceMethods(member, seen) {
+		for identity, signature := range m.interfaceMethods(m.resolvedRuntimeType(member), seen) {
 			out[identity] = signature
 		}
 	}
 	if topLevel {
-		m.cacheInterfaceMethods(typ, revision, out)
+		m.cacheInterfaceMethods(runtimeType, revision, out)
 	}
 	return out
 }
 
-func (m *moduleInstance) cacheInterfaceMethods(typ string, revision uint64, methods map[string]string) {
+func (m *moduleInstance) cacheInterfaceMethods(typ vmType, revision uint64, methods map[string]string) {
 	m.interfaceMethodsCache.store(typ, methodSetResolution{methods: methods, revision: revision})
 }
 
@@ -264,25 +252,7 @@ func (m *moduleInstance) interfaceTypeDecl(typ string) (*moduleInstance, types.T
 	return module, decl, true
 }
 
-func (m *moduleInstance) isGeneralInterfaceType(typ string) bool {
-	canonical, ok := m.interfaceType(typ)
-	if !ok {
-		return false
-	}
-	return m.interfaceHasTypeSet(canonical, map[string]struct{}{})
-}
-
-func (m *moduleInstance) interfaceHasTypeSet(canonical string, seen map[string]struct{}) bool {
-	canonical = strings.TrimSpace(canonical)
-	if canonical == "" {
-		return false
-	}
-	if _, recursive := seen[canonical]; recursive {
-		return false
-	}
-	seen[canonical] = struct{}{}
-	defer delete(seen, canonical)
-	runtimeType := m.resolvedRuntimeType(canonical)
+func (m *moduleInstance) interfaceHasTypeSet(runtimeType vmType, seen map[vmType]struct{}) bool {
 	info, ok := runtimeType.InterfaceInfo()
 	if !ok {
 		return false
@@ -290,15 +260,26 @@ func (m *moduleInstance) interfaceHasTypeSet(canonical string, seen map[string]s
 	if info.TypeSet {
 		return true
 	}
+	if len(info.Terms) == 0 {
+		return false
+	}
+	if _, recursive := seen[runtimeType]; recursive {
+		return false
+	}
+	if seen == nil {
+		seen = make(map[vmType]struct{})
+	}
+	seen[runtimeType] = struct{}{}
+	defer delete(seen, runtimeType)
 	for _, term := range info.Terms {
 		if term.Approx || term.Union {
 			return true
 		}
-		member := strings.TrimSpace(types.FormatWithTable(runtimeType.table(), term.Type))
-		if member == "Any" {
+		if term.Type.Kind == types.Any {
 			continue
 		}
-		if nested, ok := m.interfaceType(member); ok {
+		nested := m.resolvedRuntimeType(runtimeType.derived(term.Type))
+		if m.isInterfaceType(nested) {
 			if m.interfaceHasTypeSet(nested, seen) {
 				return true
 			}

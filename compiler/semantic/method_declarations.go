@@ -21,13 +21,23 @@ func (a *analyzer) validateMethodDeclarations(program ast.Program) {
 			if ref.Kind == types.Pointer {
 				ref, _ = a.info.Relations.View(ref).Elem()
 			}
+			receiverSyntax := receiver.Type
+			if receiverSyntax.Kind == ast.TypePointer && receiverSyntax.Elem != nil {
+				receiverSyntax = *receiverSyntax.Elem
+			}
 			if node, ok := a.info.TypeTable.Node(ref); ok && node.Kind == types.Instance {
+				if receiverSyntax.Kind != ast.TypeInstance {
+					a.addDiagnostic("semantic.receiver.instance_alias", "method receiver cannot be an alias to an instantiated type", receiver.Span)
+					continue
+				}
 				ref = node.Base
 			}
 			ref = a.info.Relations.ResolveAlias(ref)
 			node, ok := a.info.TypeTable.Node(ref)
 			shape := a.info.Relations.View(ref).Shape()
-			if !ok || node.Kind != types.Named || node.Identity.ModulePath != a.info.ModulePath || shape == types.Interface || shape == types.Pointer {
+			local := node.Identity.ModulePath == a.info.ModulePath ||
+				node.InstanceModule == a.info.ModulePath && node.Identity.ModulePath == decl.Func.DefinitionModule
+			if !ok || node.Kind != types.Named || !local || shape == types.Interface || shape == types.Pointer {
 				a.addDiagnostic("semantic.receiver.type", "method receiver must be a local non-interface type or pointer to one", receiver.Span)
 				continue
 			}

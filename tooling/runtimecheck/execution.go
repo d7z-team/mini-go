@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -27,7 +29,7 @@ type ExecutionVector struct {
 
 // GenerateExecutionVectors compiles and runs a small deterministic corpus at
 // every optimization level. Compiler/runtime errors abort the whole output.
-func GenerateExecutionVectors(root fs.FS) ([]byte, error) {
+func GenerateExecutionVectors(roots ...fs.FS) ([]byte, error) {
 	standard, err := workspace.StandardLibrary(stdlib.Open())
 	if err != nil {
 		return nil, err
@@ -38,19 +40,28 @@ func GenerateExecutionVectors(root fs.FS) ([]byte, error) {
 	}
 	backend := cache.New(cache.NewDiskBackend(cacheRoot))
 	var vectors []ExecutionVector
-	cases, err := fs.ReadDir(root, ".")
-	if err != nil {
-		return nil, err
-	}
-	for _, entry := range cases {
-		if !entry.IsDir() {
-			continue
-		}
-		name := entry.Name()
-		caseRoot, err := fs.Sub(root, name)
+	cases := make(map[string]fs.FS)
+	for _, root := range roots {
+		entries, err := fs.ReadDir(root, ".")
 		if err != nil {
 			return nil, err
 		}
+		for _, entry := range entries {
+			if !entry.IsDir() {
+				continue
+			}
+			name := entry.Name()
+			if _, exists := cases[name]; exists {
+				return nil, fmt.Errorf("duplicate execution case %q", name)
+			}
+			cases[name], err = fs.Sub(root, name)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(cases)) {
+		caseRoot := cases[name]
 		var files []workspace.TreeFile
 		err = fs.WalkDir(caseRoot, ".", func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
@@ -68,18 +79,15 @@ func GenerateExecutionVectors(root fs.FS) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
+		sources, err := workspace.NewTreeSourceSet("runtime/oracle", files)
+		if err != nil {
+			return nil, err
+		}
+		compileSources, err := workspace.MergeSourceSets(sources, standard)
+		if err != nil {
+			return nil, err
+		}
 		for level := compiler.OptimizationNone; level <= compiler.OptimizationFull; level++ {
-			sources, err := workspace.NewTreeSourceSet("runtime/oracle", files)
-			if err != nil {
-				return nil, err
-			}
-			var compileSources workspace.SourceSet = sources
-			if strings.HasPrefix(name, "stdlib_") {
-				compileSources, err = workspace.MergeSourceSets(sources, standard)
-				if err != nil {
-					return nil, err
-				}
-			}
 			session, err := compiler.New(compiler.Options{Sources: compileSources, Cache: backend, Optimization: level, CodeMode: compiler.CodeReloadable, Symbols: true})
 			if err != nil {
 				return nil, err

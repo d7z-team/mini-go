@@ -10,7 +10,7 @@ import (
 )
 
 // GenerateManifest records the distributed VM corpus and its standard-library inputs.
-func GenerateManifest(root fs.FS) ([]byte, error) {
+func GenerateManifest(root, language fs.FS) ([]byte, error) {
 	files, err := fixtures.ReadTree(root)
 	if err != nil {
 		return nil, err
@@ -22,7 +22,7 @@ func GenerateManifest(root fs.FS) ([]byte, error) {
 			entry.Kind = "source"
 			entry.Oracle = "independent execution expectations"
 		case name == "execution.json.gz":
-			entry = fixtures.Entry{Kind: "image-and-observation", Source: "source/", Oracle: "Go runtime and execution_expected.json", CompilerID: bytecode.CompilerIdentity}
+			entry = fixtures.Entry{Kind: "image-and-observation", Source: "source/, testdata/syntax/oracle/vm/", Oracle: "Go runtime and execution_expected.json", CompilerID: bytecode.CompilerIdentity}
 		case name == "stdlib.json.gz":
 			entry = fixtures.Entry{Kind: "image-and-observation", Source: "stdlib/src/*_test.mgo", Oracle: "standard-library test assertions", CompilerID: bytecode.CompilerIdentity}
 		case name == "state.json":
@@ -36,6 +36,9 @@ func GenerateManifest(root fs.FS) ([]byte, error) {
 		return entry
 	})
 	if err := manifest.AddInputs("stdlib/src/", stdlib.Open()); err != nil {
+		return nil, err
+	}
+	if err := manifest.AddInputs("testdata/syntax/oracle/vm/", language); err != nil {
 		return nil, err
 	}
 	return encodeJSON(manifest)

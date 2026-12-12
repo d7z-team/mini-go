@@ -10,6 +10,7 @@ const (
 )
 
 func flip(value Flag) Flag { return !value }
+func either(left, right Flag) Flag { return left || right }
 func increment(value Count) Count { return value + 1 }
 
 func captured() int {
@@ -57,7 +58,8 @@ func Main() int {
 	for i := 0; i < 10; i++ { sum += i }
 	if sum != 45 { return 4 }
 	if captured() != 42 || named() != 42 { return 5 }
-	if flip(Flag(true)) || increment(Count(41)) != 42 { return 8 }
+	if either(flip(Flag(true)), false) || false { return 8 }
+	if increment(Count(41)) != 42 { return 8 }
 	var value any = 42
 	switch n := value.(type) {
 	case int:

@@ -1,0 +1,5 @@
+package main
+
+const init = 1 // ERROR hirgen.init.declaration
+
+func main() {}

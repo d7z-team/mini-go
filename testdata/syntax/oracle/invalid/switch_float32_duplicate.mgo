@@ -1,0 +1,8 @@
+package main
+
+func main() {
+	switch float32(2) {
+	case 16777216:
+	case 16777217: // ERROR hirgen.switch.case.duplicate
+	}
+}

@@ -1,0 +1,9 @@
+package main
+
+import "unsafe"
+
+func read(n int) byte { return byte(n) }
+
+func main() {
+	_ = unsafe.Alignof(read()) // ERROR hirgen.call.arg_count
+}

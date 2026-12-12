@@ -597,7 +597,7 @@ func (f *frame) recycle() {
 	clear(f.returnValues)
 	clear(f.returnTransfers)
 	for index := range f.defers {
-		module.vm.releaseAllocationBytes(f.defers[index].admittedBytes)
+		module.vm.clearDeferredCall(f.defers[index])
 	}
 	clear(f.defers)
 	for _, iterator := range f.mapIteratorSlots {
@@ -695,7 +695,7 @@ func (f *frame) growResident(bytes uint64) error {
 		admitted := !heap.closed && heap.admitResident(admission)
 		heap.mu.Unlock()
 		if !admitted {
-			return errManagedLimit
+			return errManagedResident
 		}
 		f.residentHeap = heap
 	}
@@ -1026,6 +1026,10 @@ func (f *frame) recordStorageFailure(err error) {
 }
 
 func readInlineAggregateOwned(module *moduleInstance, typ vmType, layout preparedValueLayout, src []byte, batch *managedAllocationBatch) vmValue {
+	return readInlineAggregate(module, typ, layout, src, batch, false)
+}
+
+func readInlineAggregate(module *moduleInstance, typ vmType, layout preparedValueLayout, src []byte, batch *managedAllocationBatch, borrowStrings bool) vmValue {
 	shape := layout.Shape
 	primitive := layout.Primitive
 	numericKind, numericBits := layout.NumericKind, layout.NumericBits
@@ -1118,14 +1122,15 @@ func readInlineAggregateOwned(module *moduleInstance, typ vmType, layout prepare
 		if len(src) < 24 || module == nil || module.vm == nil {
 			return vmValue{Type: typ}
 		}
-		backing := guestRef{slot: binary.LittleEndian.Uint32(src), generation: binary.LittleEndian.Uint32(src[4:])}
-		start := binary.LittleEndian.Uint64(src[8:])
-		length := binary.LittleEndian.Uint64(src[16:])
-		if !backing.valid() {
+		backing, start, length, ok := decodeStringSpan(src)
+		if !ok {
+			return vmValue{Type: typ}
+		}
+		if length == 0 {
 			return newVMValue(typ, "")
 		}
-		if start > uint64(^uint32(0)) || length > uint64(^uint(0)>>1) {
-			return vmValue{Type: typ}
+		if borrowStrings {
+			return vmValue{Type: typ, Data: borrowedStringLength(length), heap: module.vm.heap, ref: backing, offset: uint32(start)}
 		}
 		text, err := module.vm.heap.readString(backing, start, length)
 		if err != nil {
@@ -1281,8 +1286,8 @@ func (f *frame) normalizeReturnValues(values []vmValue) ([]vmValue, error) {
 
 // validateReturnValues performs the type boundary without detaching a frame
 // owned aggregate. The scheduler publishes these values to the caller before
-// recycling this frame; only an external result or continuation needs the
-// owning clone performed by normalizeReturnValues.
+// recycling this frame. Internal continuations may need a managed clone.
+// Host results are copied while the completing frame is still live.
 func (f *frame) validateReturnValues(values []vmValue) ([]vmValue, error) {
 	if f == nil {
 		return nil, errors.New("nil frame")
@@ -1304,7 +1309,7 @@ func (f *frame) hasResultLocals() bool {
 	return f != nil && len(f.function.Decl.ResultLocals) != 0
 }
 
-func (f *frame) currentResultValues() ([]vmValue, error) {
+func (f *frame) currentResultValues(borrowStrings bool) ([]vmValue, error) {
 	if f == nil {
 		return nil, errors.New("nil frame")
 	}
@@ -1325,12 +1330,17 @@ func (f *frame) currentResultValues() ([]vmValue, error) {
 	}
 	clear(f.returnValues)
 	values := f.returnValues[:0]
-	for _, local := range f.function.Decl.ResultLocals {
+	for i, local := range f.function.Decl.ResultLocals {
 		index, ok := f.function.LocalIndexes[local]
 		if !ok || index < 0 || index >= len(f.localCells) || f.localCells[index] == nil {
 			return nil, fmt.Errorf("unknown result local %q", local)
 		}
-		values = append(values, f.localCells[index].load())
+		cell := f.localCells[index]
+		if borrowStrings && f.function.ResultTypes[i].Equal(cell.typ) && cell.typ.Primitive(types.PrimitiveString) {
+			values = append(values, cell.readResultString())
+		} else {
+			values = append(values, cell.load())
+		}
 	}
 	f.returnValues = values
 	return f.validateReturnValues(values)
@@ -1375,6 +1385,10 @@ func (f *frame) pop() (vmValue, error) {
 }
 
 func (f *frame) popN(count int) ([]vmValue, error) {
+	return f.popOperands(count, false)
+}
+
+func (f *frame) popOperands(count int, hostResult bool) ([]vmValue, error) {
 	if count < 0 {
 		return nil, fmt.Errorf("negative pop count %d", count)
 	}
@@ -1392,7 +1406,13 @@ func (f *frame) popN(count int) ([]vmValue, error) {
 		f.popValues = f.popValues[:count]
 	}
 	for index, operand := range f.slotOperands.Inputs[start:f.slotInput] {
-		value, err := f.readOperand(operand)
+		var value vmValue
+		var err error
+		if hostResult && index < len(f.function.ResultTypes) && f.function.ResultTypes[index].Primitive(types.PrimitiveString) {
+			value, err = f.readResultStringOperand(operand, f.function.ResultTypes[index])
+		} else {
+			value, err = f.readOperand(operand)
+		}
 		if err != nil {
 			return nil, err
 		}

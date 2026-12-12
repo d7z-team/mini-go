@@ -68,6 +68,7 @@ func compareSnapshots(want, got snapshot) []difference {
 }
 
 var requiredAPIs = map[string]map[string][]string{
+	"unsafe":       {"func:Sizeof": nil, "func:Alignof": nil, "func:Offsetof": nil},
 	"bytes":        {"func:CutLast": nil},
 	"strings":      {"func:CutLast": nil},
 	"net/url":      {"type:URL": {"Clone"}, "type:Values": {"Clone"}},

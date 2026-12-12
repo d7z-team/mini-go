@@ -173,20 +173,7 @@ func materializeManagedFunction(value vmValue) (any, bool) {
 	case 2:
 		return reflectUnboundMethodTarget{Method: record.method, Module: record.targetModule}, true
 	case 3:
-		info, ok := value.Type.FunctionInfo()
-		if !ok {
-			return nil, false
-		}
-		underlying := value.Type.Underlying()
-		params := make([]vmType, len(info.Signature.Params))
-		results := make([]vmType, len(info.Signature.Results))
-		for index, param := range info.Signature.Params {
-			params[index] = underlying.derived(param.Type)
-		}
-		for index, result := range info.Signature.Results {
-			results[index] = underlying.derived(result)
-		}
-		return reflectMakeFuncTarget{functionType: value.Type, params: params, results: results, variadic: info.Signature.Variadic, handler: ref, handlerModule: record.targetModule}, true
+		return newReflectMakeFuncTarget(value.Type, ref, record.targetModule)
 	}
 	return ref, true
 }

@@ -22,6 +22,9 @@
 查询取后端实现与两级策略的交集；省略策略使用本端实现，空集合选择源码回退。热补丁保留实例策略。
 参见[手写 VM 汇编](../../USAGE.md#手写-vm-汇编)。
 
+以下程序读取[快速开始](README.md#安装与快速开始)中的 `arithmetic.json`，传入整数 10，返回 55。
+示例将步数上限设为 100 万，将驻留容量设为 256 MiB。
+
 ```rust
 use mini_go::{
     HostValue, InstanceOptions, Limits, LoadOptions, Program, RuntimeError, ffi::Cancellation,
@@ -63,6 +66,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 存储、驻留内存以及宿主边界限制；零值使用默认值，`UNLIMITED_STEPS` 只取消累计步数限制。`start` 借用
 输入并复制到实例；返回的 `HostSnapshot` 独立拥有结果并保留 guest 别名，实例关闭后仍可读取。失败通过
 `RuntimeError` 返回。
+
+默认镜像和包体总长各为 64 MiB，最多 513 个包（含根包）。每实例默认 64 MiB guest 存储、
+128 MiB 驻留容量、256 个 task、1024 个待处理事件和 512 层调用。宿主与 FFI 的字节上限默认 8 MiB，
+保留 revision 默认 8 个，动态类型为 1024 个且总计 4 MiB。宿主通过取消令牌为长时间调用设置期限。
 
 ## 等待、取消与关闭
 

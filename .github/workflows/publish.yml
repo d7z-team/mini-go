@@ -56,7 +56,7 @@ jobs:
             coverage.html
           if-no-files-found: error
           retention-days: 14
-      - run: make build
+      - run: make test-language-oracle
 
   rust:
     needs: changes

@@ -288,6 +288,108 @@ func TestBackendTrimUsesAgeAndDailyMarker(t *testing.T) {
 	}
 }
 
+func TestDiskCapacityPreservesPairsAcrossConcurrentWriters(t *testing.T) {
+	root := t.TempDir()
+	const capacity = 520
+	first, err := NewDiskBackendWithLimit(root, capacity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := NewDiskBackendWithLimit(root, capacity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const threads = 4
+	var workers sync.WaitGroup
+	for worker := range threads {
+		workers.Go(func() {
+			backend := []*DiskBackend{first, second}[worker%2]
+			store := Store{backend: backend}
+			for i := range 12 {
+				data := bytes.Repeat([]byte{byte(worker + 1), byte(i + 1)}, 40)
+				id := ActionID(sha256.Sum256(data))
+				if err := store.store(id, data); err != nil {
+					t.Error(err)
+					return
+				}
+				if hit, found, _, err := store.load(id); err != nil || found && !bytes.Equal(hit, data) {
+					t.Errorf("cache lookup during eviction: found=%t err=%v", found, err)
+					return
+				}
+			}
+		})
+	}
+	workers.Wait()
+	stats, err := first.Inspect()
+	if err != nil || stats.Bytes > capacity || stats.Actions == 0 {
+		t.Fatalf("disk usage after writes: %+v, %v", stats, err)
+	}
+	if err := first.Verify(); err != nil {
+		t.Fatal(err)
+	}
+	store := Store{backend: first}
+	oversized := bytes.Repeat([]byte("a"), 1022)
+	id := actionID(t, "oversized")
+	if err := store.store(id, oversized); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, _, err := store.load(id); err != nil || found {
+		t.Fatalf("oversized result published: found=%t err=%v", found, err)
+	}
+	if err := os.Remove(filepath.Join(root, "size")); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.store(id, []byte("recomputed")); err != nil {
+		t.Fatal(err)
+	}
+	if output, found, _, err := store.load(id); err != nil || !found || string(output) != "recomputed" {
+		t.Fatalf("cache retry after recount: %q, found=%t err=%v", output, found, err)
+	}
+	if err := second.Verify(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDiskCapacityReusesActionSpaceWhenPublishing(t *testing.T) {
+	root := t.TempDir()
+	backend := NewDiskBackend(root)
+	action, output := storeEntry(t, backend, "compile", "compiled package")
+	retained, _ := storeEntry(t, backend, "retain", "retained package")
+	stats, err := backend.Inspect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	orphan := []byte("orphan")
+	orphanID := OutputIDFor(orphan)
+	if err := backend.PutOutput(orphanID, orphan); err != nil {
+		t.Fatal(err)
+	}
+	orphanPath, err := backend.cachePath(objectDirectory, orphanID.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := time.Unix(1_700_000_000, 0)
+	if err := os.Chtimes(orphanPath, old, old); err != nil {
+		t.Fatal(err)
+	}
+	bounded, err := NewDiskBackendWithLimit(root, stats.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bounded.PutAction(action, Entry{Output: output, Size: int64(len("compiled package"))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := bounded.GetAction(retained); err != nil || !found {
+		t.Fatalf("unrelated action after replacement: found=%t err=%v", found, err)
+	}
+	if got, err := bounded.Inspect(); err != nil || got != stats {
+		t.Fatalf("disk usage after replacement: got %+v, %v, want %+v", got, err, stats)
+	}
+	if err := bounded.Verify(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestBackendVerifyDetectsCorruptOutput(t *testing.T) {
 	backend := NewDiskBackend(t.TempDir())
 	_, outputID := storeEntry(t, backend, "compile", "output")

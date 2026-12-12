@@ -2,7 +2,6 @@ package compiler
 
 import (
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/d7z-team/mini-go/compiler/parser"
@@ -41,6 +40,7 @@ func DependencyExports(info *check.ProgramInfo) []check.DependencyExport {
 	}
 	sort.Strings(names)
 	out := make([]check.DependencyExport, 0, len(names))
+	table := genericExportTable(info)
 	for _, name := range names {
 		object, ok := info.Object(scope.Objects[name])
 		if !ok || (!object.Exported && object.Kind != check.ObjectType) {
@@ -48,10 +48,8 @@ func DependencyExports(info *check.ProgramInfo) []check.DependencyExport {
 		}
 		export := check.DependencyExport{
 			ModulePath: info.ModulePath, Name: name,
-			Type: types.FormatWithTable(info.TypeTable, object.Type), Untyped: object.Untyped,
-		}
-		for _, param := range info.GenericDecls[object.ID] {
-			export.TypeParams = append(export.TypeParams, info.Objects[param].Name)
+			Type: types.FormatWithTable(table, object.Type), Untyped: object.Untyped,
+			TypeParams: genericExportParameters(info, table, object.ID),
 		}
 		switch object.Kind {
 		case check.ObjectConst:
@@ -73,9 +71,13 @@ func DependencyExports(info *check.ProgramInfo) []check.DependencyExport {
 				continue
 			}
 			if node.Alias {
-				export.Type = types.FormatWithTable(info.TypeTable, node.AliasTarget)
+				if len(export.TypeParams) != 0 {
+					export.Underlying = types.FormatWithTable(table, node.AliasTarget)
+				} else {
+					export.Type = types.FormatWithTable(table, node.AliasTarget)
+				}
 			} else {
-				export.Underlying = types.FormatWithTable(info.TypeTable, node.Underlying)
+				export.Underlying = types.FormatWithTable(table, node.Underlying)
 			}
 			for _, field := range node.Fields {
 				export.Fields = append(export.Fields, check.DependencyTypeField{
@@ -102,7 +104,7 @@ func DependencyExports(info *check.ProgramInfo) []check.DependencyExport {
 				if !info.Relations.Identical(receiver, object.Type).OK {
 					continue
 				}
-				export.Methods = append(export.Methods, genericMethodDependency(info, generic))
+				export.Methods = append(export.Methods, genericMethodDependency(info, table, generic))
 			}
 		default:
 			continue
@@ -117,19 +119,36 @@ func DependencyExports(info *check.ProgramInfo) []check.DependencyExport {
 
 // Generic parameter names must not shadow canonical primitive names such as
 // Int at the dependency text boundary. The source AST retains the user's names.
-func genericMethodDependency(info *check.ProgramInfo, generic check.GenericMethod) check.DependencyTypeMethod {
-	table := types.NewTable(info.TypeTable.Nodes...)
-	params := info.GenericDecls[generic.Object]
-	for i, id := range params {
-		node, _ := table.Node(info.Objects[id].Type)
-		node.Name = "_method_parameter_" + strconv.Itoa(i)
-		_ = table.Replace(node)
+func genericExportTable(info *check.ProgramInfo) *types.TypeTable {
+	if len(info.GenericDecls) == 0 {
+		return info.TypeTable
 	}
-	method := check.DependencyTypeMethod{Name: generic.Method.Name, Receiver: types.FormatWithTable(table, generic.Method.Receiver), Signature: types.FormatSignature(table, generic.Method.Signature), Variadic: generic.Method.Signature.Variadic, ModulePath: info.ModulePath}
-	for _, id := range params {
+	nodes := append([]types.TypeNode(nil), info.TypeTable.Nodes...)
+	for i := range nodes {
+		if nodes[i].Kind == types.TypeParameter {
+			nodes[i].Name = "_generic_parameter_" + string(nodes[i].ID)
+		}
+	}
+	return types.NewTable(nodes...)
+}
+
+func genericExportParameters(info *check.ProgramInfo, table *types.TypeTable, generic check.ObjectID) []check.DependencyTypeParameter {
+	var params []check.DependencyTypeParameter
+	for _, id := range info.GenericDecls[generic] {
 		param, _ := table.Node(info.Objects[id].Type)
-		constraint := types.View(table, param.Constraint).Underlying()
-		method.TypeParams = append(method.TypeParams, check.DependencyTypeParameter{Name: info.Objects[id].Name, Binding: param.Name, Constraint: types.FormatWithTable(table, constraint)})
+		constraint := param.Constraint
+		if _, ok := table.IsInterface(constraint); ok {
+			constraint = table.Underlying(constraint)
+		}
+		params = append(params, check.DependencyTypeParameter{Name: info.Objects[id].Name, Binding: param.Name, Constraint: types.FormatWithTable(table, constraint)})
 	}
-	return method
+	return params
+}
+
+func genericMethodDependency(info *check.ProgramInfo, table *types.TypeTable, generic check.GenericMethod) check.DependencyTypeMethod {
+	return check.DependencyTypeMethod{
+		Name: generic.Method.Name, Receiver: types.FormatWithTable(table, generic.Method.Receiver),
+		Signature: types.FormatSignature(table, generic.Method.Signature), Variadic: generic.Method.Signature.Variadic,
+		ModulePath: info.ModulePath, TypeParams: genericExportParameters(info, table, generic.Object),
+	}
 }

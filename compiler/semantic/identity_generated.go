@@ -20,6 +20,8 @@ func EncodeIdentityDependencyExport(w *identity.Writer, value DependencyExport) 
 	w.Uint(uint64(value.Kind))
 	w.String(string(value.Type))
 	w.String(string(value.Underlying))
+	w.String(string(value.InstanceModule))
+	w.String(string(value.DisplayName))
 	w.JSON(value.Value)
 	w.Bool(value.Fields != nil)
 	w.Uint(uint64(len(value.Fields)))
@@ -36,7 +38,7 @@ func EncodeIdentityDependencyExport(w *identity.Writer, value DependencyExport) 
 	w.Bool(value.TypeParams != nil)
 	w.Uint(uint64(len(value.TypeParams)))
 	for i0 := range value.TypeParams {
-		w.String(string(value.TypeParams[i0]))
+		EncodeIdentityDependencyTypeParameter(w, value.TypeParams[i0])
 	}
 	w.LeaveStructure()
 }
@@ -65,6 +67,7 @@ func EncodeIdentityDependencyTypeField(w *identity.Writer, value DependencyTypeF
 	w.Bool(bool(value.Variadic))
 	w.String(string(value.Tag))
 	w.Bool(bool(value.Embedded))
+	w.String(string(value.PackagePath))
 	w.LeaveStructure()
 }
 
@@ -79,6 +82,7 @@ func EncodeIdentityDependencyTypeMethod(w *identity.Writer, value DependencyType
 	w.Bool(bool(value.Variadic))
 	w.String(string(value.FunctionID))
 	w.String(string(value.ModulePath))
+	w.String(string(value.DefinitionModule))
 	w.Bool(value.TypeParams != nil)
 	w.Uint(uint64(len(value.TypeParams)))
 	for i0 := range value.TypeParams {

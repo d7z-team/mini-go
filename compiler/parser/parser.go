@@ -187,16 +187,22 @@ func (p *parser) parseProgram() ast.Program {
 	program.Package = name
 	program.PackageID = identifier(nameToken)
 	program.Files[0].PackageID = program.PackageID
-	p.consumeSemicolons()
+	p.expectSeparator(token.EOF)
+	imports := true
 	for !p.at(token.EOF) {
 		before := p.pos
 		p.consumeSemicolons()
 		if p.at(token.EOF) {
 			break
 		}
+		if !p.at(token.Import) {
+			imports = false
+		} else if !imports {
+			p.errorAtCurrent("parser.import.order", "imports must appear before other declarations")
+		}
 		decls := p.parseDecl(true)
 		program.Files[0].Decls = append(program.Files[0].Decls, decls...)
-		p.consumeSemicolons()
+		p.expectSeparator(token.EOF)
 		p.ensureProgress(before, "parser.progress.decl", declStart)
 	}
 	return program
@@ -242,11 +248,10 @@ func (p *parser) parseImportDecl() []ast.Decl {
 				break
 			}
 			out = append(out, p.parseImportSpec(start))
-			p.optionalSemicolon()
+			p.expectSeparator(token.Rparen)
 			p.ensureProgress(before, "parser.progress.import", declStart)
 		}
-		end := p.expect(token.Rparen, "parser.import.group", "expected ) after import group")
-		_ = end
+		p.expect(token.Rparen, "parser.import.group", "expected ) after import group")
 		return out
 	}
 	return []ast.Decl{p.parseImportSpec(start)}
@@ -279,56 +284,48 @@ func (p *parser) parseImportSpec(start scanner.Token) ast.Decl {
 
 func (p *parser) parseValueDecl(kind ast.DeclKind, packageScope bool) []ast.Decl {
 	start := p.advance()
-	previous := inheritedConstSpec{}
 	if p.match(token.Lparen) {
 		var out []ast.Decl
-		constIndex := 0
+		var previous ast.Decl
 		for !p.at(token.Rparen) && !p.at(token.EOF) {
 			before := p.pos
 			p.consumeSemicolons()
 			if p.at(token.Rparen) {
 				break
 			}
-			out = append(out, p.parseValueSpec(kind, start, constIndex, &previous, false, packageScope))
-			if kind == ast.DeclConst {
-				constIndex++
-			}
-			p.optionalSemicolon()
+			previous = p.parseValueSpec(kind, start, len(out), previous, false, packageScope)
+			out = append(out, previous)
+			p.expectSeparator(token.Rparen)
 			p.ensureProgress(before, "parser.progress.value", declStart)
 		}
 		p.expect(token.Rparen, "parser.value.group", "expected ) after declaration group")
 		return out
 	}
-	return []ast.Decl{p.parseValueSpec(kind, start, 0, &previous, true, packageScope)}
+	return []ast.Decl{p.parseValueSpec(kind, start, 0, ast.Decl{}, true, packageScope)}
 }
 
-type inheritedConstSpec struct {
-	typ    ast.TypeExpr
-	values []ast.Expression
-}
-
-func (p *parser) parseValueSpec(kind ast.DeclKind, start scanner.Token, constIndex int, previous *inheritedConstSpec, declarationTarget, packageScope bool) ast.Decl {
+func (p *parser) parseValueSpec(kind ast.DeclKind, start scanner.Token, constIndex int, previous ast.Decl, declarationTarget, packageScope bool) ast.Decl {
 	specStart := p.current().Span.Start.Offset
 	names, nameIDs := p.parseIdentList()
 	var typ ast.TypeExpr
-	if !p.at(token.Assign) && !p.at(token.Semicolon) && !p.at(token.Rparen) && !p.at(token.EOF) {
+	if p.canStartType() {
 		typ = p.parseType()
 	}
 	var values []ast.Expression
 	if p.match(token.Assign) {
-		values = p.parseExpressionListUntil(token.Semicolon, token.Rparen, token.EOF)
-	}
-	if kind == ast.DeclConst {
-		if len(values) == 0 && len(previous.values) != 0 {
-			values = previous.values
-			if typ.Kind == ast.TypeInvalid {
-				typ = previous.typ
-			}
-		} else if len(values) != 0 {
-			previous.typ = typ
-			previous.values = values
+		values = p.parseExpressionListUntil(token.Semicolon, token.Rparen, token.Rbrace, token.EOF)
+		if len(values) == 0 {
+			p.errorAtCurrent("parser.value.expression", "expected expression after =")
 		}
-		values = replaceIotaExpressions(values, constIndex)
+	}
+	if kind == ast.DeclConst && len(values) == 0 {
+		if typ.Kind != ast.TypeInvalid {
+			p.add("parser.const.initializer", "typed constant requires an initializer", typ.Span)
+		} else if previous.Const != nil {
+			// Each repetition needs its own node identities and iota value.
+			inherited := ast.CloneDecl(previous).Const
+			values, typ = inherited.Values, inherited.Type
+		}
 	}
 	var patterns []string
 	if kind == ast.DeclVar && packageScope {
@@ -350,6 +347,7 @@ func (p *parser) parseValueSpec(kind ast.DeclKind, start scanner.Token, constInd
 		out.Span = spanJoin(startSpan(start), typ.Span)
 	}
 	if kind == ast.DeclConst {
+		decl.ConstIndex = constIndex
 		out.Const = &decl
 	} else {
 		out.Var = &decl
@@ -368,7 +366,7 @@ func (p *parser) parseTypeDecl() []ast.Decl {
 				break
 			}
 			out = append(out, p.parseTypeSpec(start))
-			p.optionalSemicolon()
+			p.expectSeparator(token.Rparen)
 			p.ensureProgress(before, "parser.progress.type", declStart)
 		}
 		p.expect(token.Rparen, "parser.type.group", "expected ) after type group")
@@ -379,7 +377,10 @@ func (p *parser) parseTypeDecl() []ast.Decl {
 
 func (p *parser) parseTypeSpec(start scanner.Token) ast.Decl {
 	nameToken := p.expect(token.Ident, "parser.type.name", "expected type name")
-	typeParams := p.parseTypeParams()
+	var typeParams []ast.TypeParam
+	if p.startsTypeParameters() {
+		typeParams = p.parseTypeParams()
+	}
 	alias := p.match(token.Assign)
 	typ := p.parseType()
 	return ast.Decl{

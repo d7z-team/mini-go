@@ -1,0 +1,5 @@
+package main
+
+func main() {
+	for i := range 1 { println(42) } // ERROR semantic.variable.unused
+}

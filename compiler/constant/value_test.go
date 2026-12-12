@@ -7,6 +7,24 @@ import (
 	"testing"
 )
 
+func TestIntegerBoundsAreCanonical(t *testing.T) {
+	for _, test := range []struct {
+		bits         int
+		lower, upper string
+		unsigned     string
+	}{
+		{8, "-128", "127", "255"},
+		{16, "-32768", "32767", "65535"},
+		{32, "-2147483648", "2147483647", "4294967295"},
+		{64, "-9223372036854775808", "9223372036854775807", "18446744073709551615"},
+	} {
+		lower, upper := SignedIntegerBounds(test.bits)
+		if lower != test.lower || upper != test.upper || UnsignedIntegerMax(test.bits) != test.unsigned {
+			t.Fatalf("%d-bit bounds = %s..%s unsigned %s", test.bits, lower, upper, UnsignedIntegerMax(test.bits))
+		}
+	}
+}
+
 func TestIntegerLiteralParsingPreservesBasesSignsAndArbitraryPrecision(t *testing.T) {
 	for _, input := range []string{
 		"0", "-0", "+0", "000", "-000", "42", "-42", "+42", "0_7_7",

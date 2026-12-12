@@ -3,6 +3,7 @@ package runtime
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -39,11 +40,11 @@ func TestMicrocodeLoopRespectsPollAndInstanceBudgets(t *testing.T) {
 						break
 					}
 					if state == ExecutionCompleted {
-						result, err := execution.resultValues()
+						result, err := execution.Result()
 						if err != nil {
 							t.Fatal(err)
 						}
-						requireValues(t, result.Values, newVMValue("Int", int64(iterations)))
+						requireMicrocodeResult(t, result, HostInt("Int", iterations))
 						if total != work {
 							t.Fatalf("charged work %d, want %d", total, work)
 						}
@@ -106,11 +107,11 @@ func TestComplexConstantAndLocalCopiesPreserveComponents(t *testing.T) {
 			break
 		}
 	}
-	result, err := execution.resultValues()
+	result, err := execution.Result()
 	if err != nil {
 		t.Fatal(err)
 	}
-	requireValues(t, result.Values, newVMValue("Complex128", complex(2, 3)))
+	requireMicrocodeResult(t, result, HostComplex128(complex(2, 3)))
 }
 
 func TestNumericConversionReportsBooleanOperand(t *testing.T) {
@@ -173,11 +174,11 @@ func TestDirectLocalOutputLoopCommitsWithinOneStep(t *testing.T) {
 			t.Fatal("loop failed to terminate")
 		}
 	}
-	result, err := execution.resultValues()
+	result, err := execution.Result()
 	if err != nil {
 		t.Fatal(err)
 	}
-	requireValues(t, result.Values, newVMValue("Int", int64(9)))
+	requireMicrocodeResult(t, result, HostInt("Int", 9))
 	if steps != 28 {
 		t.Fatalf("charged %d steps, want 28", steps)
 	}
@@ -212,11 +213,11 @@ func TestPrivateRunResumesAtCurrentInstructionAfterPartialPoll(t *testing.T) {
 			t.Fatal("loop failed to terminate")
 		}
 	}
-	result, err := execution.resultValues()
+	result, err := execution.Result()
 	if err != nil {
 		t.Fatal(err)
 	}
-	requireValues(t, result.Values, newVMValue("Int", int64(3)))
+	requireMicrocodeResult(t, result, HostInt("Int", 3))
 	if total != 19 {
 		t.Fatalf("charged %d logical steps, want 19", total)
 	}
@@ -285,7 +286,7 @@ func TestDirectPointerInputsPreservePointeeAndLazyNil(t *testing.T) {
 					break
 				}
 			}
-			result, err := execution.resultValues()
+			result, err := execution.Result()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -293,11 +294,11 @@ func TestDirectPointerInputsPreservePointeeAndLazyNil(t *testing.T) {
 				t.Fatalf("charged %d steps, want %d", total, len(instructions))
 			}
 			if nilResult {
-				if len(result.Values) != 1 || result.Values[0].Data != nil {
+				if len(result.Values) != 1 || result.Values[0].Kind() != HostNilKind {
 					t.Fatalf("pointer zero: %+v", result.Values)
 				}
 			} else {
-				requireValues(t, result.Values, newVMValue("Int", int64(42)))
+				requireMicrocodeResult(t, result, HostInt("Int", 42))
 			}
 		}
 	}
@@ -352,16 +353,23 @@ func TestMicrocodeExecutionRetainsCallDestinationsAcrossPollBudgets(t *testing.T
 				t.Fatal("call failed to complete")
 			}
 		}
-		result, err := execution.resultValues()
+		result, err := execution.Result()
 		if err != nil {
 			t.Fatal(err)
 		}
-		requireValues(t, result.Values, newVMValue("Int", int64(42)))
+		requireMicrocodeResult(t, result, HostInt("Int", 42))
 		if steps != 5 {
 			t.Fatalf("charged work = %d, want 5", steps)
 		}
 		if err := instance.Close(); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func requireMicrocodeResult(t *testing.T, result RunResult, want HostValue) {
+	t.Helper()
+	if !reflect.DeepEqual(result.Values, []HostValue{want}) {
+		t.Fatalf("result = %+v, want %+v", result.Values, want)
 	}
 }

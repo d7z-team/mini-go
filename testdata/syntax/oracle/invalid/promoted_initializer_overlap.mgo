@@ -1,0 +1,8 @@
+package main
+
+type Inner struct{ Value int }
+type Outer struct{ Inner }
+
+var _ = Outer{Inner: Inner{Value: 1}, Value: 2} // ERROR semantic.composite.overlap
+
+func main() {}

@@ -174,23 +174,15 @@ func OpenEndpoint(conn MessageConn, services EndpointServices, options EndpointO
 	if conn == nil {
 		return nil, errors.New("rpc endpoint message connection is required")
 	}
+	options, err := normalizeEndpointOptions(options)
+	if err != nil {
+		return nil, err
+	}
 	var nonce [16]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return nil, fmt.Errorf("create rpc endpoint identity: %w", err)
 	}
-	limits := normalizeLimits(options.Limits)
-	if err := validateWireLimits(limitsToWire(limits)); err != nil || limits.MaxPendingControls <= 0 || limits.MaxResources <= 0 {
-		return nil, errors.New("rpc endpoint limits must be positive")
-	}
-	if options.LeaseTTL == 0 {
-		options.LeaseTTL = 60 * time.Second
-	}
-	if options.AdmissionTimeout == 0 {
-		options.AdmissionTimeout = 10 * time.Second
-	}
-	if options.LeaseTTL < time.Millisecond || options.AdmissionTimeout < time.Millisecond || options.MaxCallDuration < 0 {
-		return nil, errors.New("rpc lease and admission timeouts must be at least 1ms; maximum call duration must not be negative")
-	}
+	limits := options.Limits
 	replyQueueSize := min(limits.MaxPendingControls, endpointReplyQueueCapacity)
 	requestQueueSize := min(limits.MaxPendingCalls, endpointRequestQueueCapacity)
 	transportCtx, stopTransport := context.WithCancel(context.Background())
@@ -224,6 +216,30 @@ func OpenEndpoint(conn MessageConn, services EndpointServices, options EndpointO
 	endpoint.helloOnce.Do(func() { close(endpoint.helloSent) })
 	go endpoint.readLoop()
 	return endpoint, nil
+}
+
+// ValidateEndpointOptions checks endpoint settings without opening a connection.
+func ValidateEndpointOptions(options EndpointOptions) error {
+	_, err := normalizeEndpointOptions(options)
+	return err
+}
+
+func normalizeEndpointOptions(options EndpointOptions) (EndpointOptions, error) {
+	limits := normalizeLimits(options.Limits)
+	if err := validateWireLimits(limitsToWire(limits)); err != nil || limits.MaxPendingControls <= 0 || limits.MaxResources <= 0 {
+		return EndpointOptions{}, errors.New("rpc endpoint limits must be positive")
+	}
+	options.Limits = limits
+	if options.LeaseTTL == 0 {
+		options.LeaseTTL = 60 * time.Second
+	}
+	if options.AdmissionTimeout == 0 {
+		options.AdmissionTimeout = 10 * time.Second
+	}
+	if options.LeaseTTL < time.Millisecond || options.AdmissionTimeout < time.Millisecond || options.MaxCallDuration < 0 {
+		return EndpointOptions{}, errors.New("rpc lease and admission timeouts must be at least 1ms; maximum call duration must not be negative")
+	}
+	return options, nil
 }
 
 // Ready waits until the peer has completed the protocol handshake.

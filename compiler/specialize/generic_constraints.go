@@ -9,11 +9,11 @@ import (
 	"github.com/d7z-team/mini-go/compiler/types"
 )
 
-func (s *genericSpecializer) validateTypeArgs(name string, generic genericDecl, args []ast.TypeExpr, span source.Span) bool {
+func (s *genericSpecializer) bindCheckedTypeArgs(name string, generic genericDecl, args []ast.TypeExpr, refs []types.TypeRef, span source.Span) (map[string]ast.TypeExpr, bool) {
 	params := generic.typeParams
 	if len(params) != len(args) {
 		s.addDiagnostic("compiler.generic.arity", fmt.Sprintf("%s requires %d type arguments, got %d", name, len(params), len(args)), span)
-		return false
+		return nil, false
 	}
 	valid := true
 	bindings := bindTypeArgs(params, args)
@@ -21,24 +21,30 @@ func (s *genericSpecializer) validateTypeArgs(name string, generic genericDecl, 
 		constraint := cloneGenericType(params[i].Constraint)
 		s.qualifyImportedType(&constraint, generic.importAlias)
 		substituteGenericType(&constraint, bindings)
-		if !s.satisfiesConstraint(args[i], constraint, generic.namedTypes, map[string]bool{}) {
+		if !s.satisfiesConstraint(args[i], refs[i], constraint, generic.namedTypes, map[string]bool{}) {
 			s.addDiagnostic("compiler.generic.constraint", fmt.Sprintf("type argument %s does not satisfy constraint for %s", genericTypeText(args[i]), params[i].Name), args[i].Span)
 			valid = false
 		}
 	}
-	return valid
+	return bindings, valid
 }
 
-func (s *genericSpecializer) satisfiesConstraint(arg, constraint ast.TypeExpr, namedTypes map[string]ast.TypeExpr, seen map[string]bool) bool {
+func (s *genericSpecializer) satisfiesConstraint(arg ast.TypeExpr, ref types.TypeRef, constraint ast.TypeExpr, namedTypes map[string]ast.TypeExpr, seen map[string]bool) bool {
+	if constraint.Kind != ast.TypeInstance {
+		target := s.specializationType(constraint)
+		if satisfies, complete := types.NewRelations(s.identityTypes).SatisfiesConstraint(ref, target); complete {
+			return satisfies
+		}
+	}
 	name := constraint.Name
 	if constraint.Kind == ast.TypeName {
 		if name == "any" || name == "Any" {
 			return true
 		}
 		if name == "comparable" {
-			ref := s.sourceTypeRef(arg)
-			if ref.Valid() {
-				return s.info.Relations.Comparable(ref).OK
+			relations := types.NewRelations(s.identityTypes)
+			if ref.Valid() && relations.View(ref).Shape() != types.Named {
+				return relations.Comparable(ref).OK
 			}
 			return genericTypeComparable(arg, s.typeDefs, map[string]bool{})
 		}
@@ -50,22 +56,22 @@ func (s *genericSpecializer) satisfiesConstraint(arg, constraint ast.TypeExpr, n
 			resolved, ok = s.typeDefs[name]
 		}
 		if !ok {
-			return false
+			return genericTypeText(arg) == genericTypeText(constraint)
+		}
+		if underlying := s.underlyingTypeExpr(resolved, map[string]bool{}); underlying.Kind != ast.TypeInterface {
+			return genericTypeText(arg) == genericTypeText(constraint)
 		}
 		seen[name] = true
-		ok = s.satisfiesConstraint(arg, resolved, namedTypes, seen)
+		ok = s.satisfiesConstraint(arg, ref, resolved, namedTypes, seen)
 		delete(seen, name)
 		return ok
 	}
 	if constraint.Kind == ast.TypeInstance && constraint.Base != nil {
-		name := genericTypeText(*constraint.Base)
-		generic, ok := s.types[name]
-		if !ok || len(generic.typeParams) != len(constraint.TypeArgs) {
+		resolved, generic, ok := s.expandConstraintInstance(constraint)
+		if !ok {
 			return false
 		}
-		resolved := cloneGenericType(generic.decl.Type.Type)
-		substituteGenericType(&resolved, bindTypeArgs(generic.typeParams, constraint.TypeArgs))
-		return s.satisfiesConstraint(arg, resolved, generic.namedTypes, seen)
+		return s.satisfiesConstraint(arg, ref, resolved, generic.namedTypes, seen)
 	}
 	if constraint.Kind != ast.TypeInterface {
 		return genericTypeText(arg) == genericTypeText(constraint)
@@ -80,18 +86,24 @@ func (s *genericSpecializer) satisfiesConstraint(arg, constraint ast.TypeExpr, n
 				matched = true
 				break
 			}
+			if !term.Approx && (term.Type.Kind == ast.TypeInterface ||
+				s.underlyingTypeExpr(term.Type, map[string]bool{}).Kind == ast.TypeInterface) &&
+				s.satisfiesConstraint(arg, ref, term.Type, namedTypes, seen) {
+				matched = true
+				break
+			}
 		}
 		if !matched {
 			return false
 		}
 	}
 	for _, embedded := range constraint.Embeds {
-		if !s.satisfiesConstraint(arg, embedded, namedTypes, seen) {
+		if !s.satisfiesConstraint(arg, ref, embedded, namedTypes, seen) {
 			return false
 		}
 	}
 	for _, required := range constraint.Methods {
-		if !s.hasConstraintMethod(arg, required) {
+		if !s.hasConstraintMethod(arg, ref, required) {
 			return false
 		}
 	}
@@ -111,26 +123,25 @@ func (s *genericSpecializer) registerMethod(receiver string, method ast.FuncDecl
 	}
 	for _, key := range keys {
 		if s.methodSets[key] == nil {
-			s.methodSets[key] = make(map[string]genericMethod)
+			s.methodSets[key] = make(map[string]ast.FuncDecl)
 		}
-		s.methodSets[key][method.Name] = genericMethod{decl: method, pointer: pointer}
+		s.methodSets[key][method.Name] = method
 	}
 }
 
-func (s *genericSpecializer) hasConstraintMethod(arg ast.TypeExpr, required ast.FuncDecl) bool {
-	if definition, ok := s.typeDefs[genericTypeText(arg)]; ok && definition.Kind == ast.TypeInterface {
-		for _, method := range definition.Methods {
-			if method.Name == required.Name && sameGenericSignature(method, required) {
-				return true
-			}
-		}
+func (s *genericSpecializer) hasConstraintMethod(arg ast.TypeExpr, ref types.TypeRef, required ast.FuncDecl) bool {
+	relations := types.NewRelations(s.identityTypes)
+	shape := relations.View(ref).Shape()
+	if ref.Valid() && shape != types.Named && shape != types.Instance && shape != types.TypeParameter {
+		target := ast.TypeExpr{Kind: ast.TypeInterface, Methods: []ast.FuncDecl{required}}
+		return relations.Implements(ref, s.specializationType(target)).OK
 	}
 	methods := s.methodSets[genericTypeText(arg)]
 	method, ok := methods[required.Name]
 	if !ok {
 		return false
 	}
-	return sameGenericSignature(method.decl, required)
+	return sameGenericSignature(method, required)
 }
 
 func sameGenericSignature(actual, required ast.FuncDecl) bool {
@@ -166,7 +177,7 @@ func genericTypeComparable(typ ast.TypeExpr, definitions map[string]ast.TypeExpr
 	switch typ.Kind {
 	case ast.TypeSlice, ast.TypeMap, ast.TypeFunc:
 		return false
-	case ast.TypeArray, ast.TypePointer, ast.TypeChan:
+	case ast.TypeArray:
 		return typ.Elem == nil || genericTypeComparable(*typ.Elem, definitions, seen)
 	case ast.TypeStruct:
 		for _, field := range typ.Fields {
@@ -176,11 +187,4 @@ func genericTypeComparable(typ ast.TypeExpr, definitions map[string]ast.TypeExpr
 		}
 	}
 	return true
-}
-
-func (s *genericSpecializer) sourceTypeRef(typ ast.TypeExpr) types.TypeRef {
-	if info, ok := s.info.Types[typ.NodeID]; ok {
-		return info.Type
-	}
-	return types.TypeRef{}
 }

@@ -1,0 +1,8 @@
+package main
+
+type S struct{}
+
+func (S) M[T any](v T) T { return v }
+func (S) M(v int) int { return v } // ERROR semantic.method.duplicate
+
+func main() {}

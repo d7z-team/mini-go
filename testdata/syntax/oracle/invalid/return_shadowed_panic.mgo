@@ -1,0 +1,7 @@
+package main
+
+func f(panic func(int)) int { // ERROR ast.func.return.missing
+	panic(1)
+}
+
+func main() {}

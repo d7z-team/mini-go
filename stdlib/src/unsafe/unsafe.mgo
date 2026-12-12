@@ -1,0 +1,21 @@
+// Package unsafe exposes the logical type layout used by Mini-Go reflection.
+// The compiler checks each operand without evaluating it. These calls return
+// uintptr constants when the queried layout is independent of type parameters.
+package unsafe
+
+// Sizeof returns the size of x in bytes, including struct padding.
+// For a string, slice or interface it measures the descriptor only.
+func Sizeof(x any) uintptr {
+	panic("compiler layout query")
+}
+
+// Alignof returns the required alignment of x in bytes.
+func Alignof(x any) uintptr {
+	panic("compiler layout query")
+}
+
+// Offsetof returns the byte offset of the selected field in its struct.
+// Promoted fields must be reachable through embedded values.
+func Offsetof(x any) uintptr {
+	panic("compiler layout query")
+}

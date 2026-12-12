@@ -167,6 +167,8 @@ export function reflectLayout(
           size += child.size;
           if (child.align > align) align = child.align;
         }
+        // Keep the address of a trailing empty field inside the struct.
+        if (size !== 0n && offsets.at(-1) === size) size++;
         size = ((size + align - 1n) / align) * align;
       }
       visiting.delete(parent);
@@ -224,6 +226,7 @@ export interface TypeNode {
   name: string;
   primitive: number;
   identity: TypeKey;
+  instanceModule: string;
   alias: boolean;
   alias_target?: TypeRef;
   underlying?: TypeRef;
@@ -233,13 +236,14 @@ export interface TypeNode {
   direction: number;
   signature?: FunctionSignature;
   tuple: TypeRef[];
-  fields: { name: string; type: TypeRef; tag: string; embedded: boolean }[];
+  fields: { name: string; type: TypeRef; tag: string; embedded: boolean; packagePath: string }[];
   methods: {
     name: string;
     receiver: TypeRef;
     signature: FunctionSignature;
     function_id: string;
     module_path: string;
+    definition_module: string;
   }[];
 }
 
@@ -247,6 +251,178 @@ export interface FunctionSignature {
   params: { type: TypeRef }[];
   results: TypeRef[];
   variadic: boolean;
+}
+
+export function runtimeFields(type: RuntimeType): NonNullable<DynamicType["fields"]> {
+  const shape = type.registry.underlying(type);
+  return (
+    shape.dynamic?.fields ??
+    (shape.registry.node(shape)?.fields ?? []).map((field) => ({
+      ...field,
+      type: shape.registry.runtime(field.type),
+    }))
+  );
+}
+
+export function isInterfaceType(type: RuntimeType): boolean {
+  const { ref } = type.registry.underlying(type);
+  return (
+    ref.kind === Kind.Any ||
+    ref.kind === Kind.Interface ||
+    (ref.kind === Kind.Primitive && ref.primitive === PrimitiveKind.PrimitiveError)
+  );
+}
+
+const errorMethods: TypeNode["methods"] = [
+  {
+    name: "Error",
+    receiver: primitiveRef(PrimitiveKind.PrimitiveError),
+    signature: {
+      params: [],
+      results: [primitiveRef(PrimitiveKind.PrimitiveString)],
+      variadic: false,
+    },
+    function_id: "",
+    module_path: "",
+    definition_module: "",
+  },
+];
+
+export function declaredMethods(type: RuntimeType): TypeNode["methods"] {
+  const direct = type.registry.node(type);
+  if (direct?.methods.length) return direct.methods;
+  const shape = type.registry.underlying(type);
+  if (shape.ref.primitive === PrimitiveKind.PrimitiveError) return errorMethods;
+  return shape.registry.node(shape)?.methods ?? [];
+}
+
+export function functionTypeSignature(
+  type: RuntimeType,
+): { params: RuntimeType[]; results: RuntimeType[]; variadic: boolean } | undefined {
+  const underlying = type.registry.underlying(type);
+  if (underlying.ref.kind !== Kind.Function) return undefined;
+  if (underlying.dynamic)
+    return {
+      params: [...(underlying.dynamic.params ?? [])],
+      results: [...(underlying.dynamic.results ?? [])],
+      variadic: underlying.dynamic.variadic ?? false,
+    };
+  const signature = underlying.registry.node(underlying)?.signature;
+  return signature
+    ? {
+        params: signature.params.map((item) => underlying.registry.runtime(item.type)),
+        results: signature.results.map((item) => underlying.registry.runtime(item)),
+        variadic: signature.variadic,
+      }
+    : undefined;
+}
+
+export function implementsInterface(source: RuntimeType, target: RuntimeType): boolean {
+  if (!isInterfaceType(target)) return false;
+  const targetRegistry = target.registry;
+  return declaredMethods(target).every((method) => {
+    const selected = selectMethod(source, method.name, methodIdentity(method, targetRegistry));
+    if (!selected) return false;
+    const { registry: sourceRegistry } = selected;
+    const left = selected.method.signature,
+      right = method.signature;
+    return (
+      left.variadic === right.variadic &&
+      left.params.length === right.params.length &&
+      left.results.length === right.results.length &&
+      left.params.every((p, i) =>
+        sourceRegistry.identical(
+          sourceRegistry.runtime(p.type),
+          targetRegistry.runtime(right.params[i]!.type),
+        ),
+      ) &&
+      left.results.every((r, i) =>
+        sourceRegistry.identical(
+          sourceRegistry.runtime(r),
+          targetRegistry.runtime(right.results[i]!),
+        ),
+      )
+    );
+  });
+}
+
+export function selectMethod(
+  source: RuntimeType,
+  name: string,
+  identity: string,
+  materialize: (type: RuntimeType) => RuntimeType = (type) => type,
+) {
+  type Candidate = {
+    method: TypeNode["methods"][number];
+    registry: TypeRegistry;
+    fields: string[];
+  };
+  type Entry = { type: RuntimeType; pointer: boolean; fields: string[]; multiple: boolean };
+  let level: Entry[] = [{ type: source, pointer: false, fields: [], multiple: false }];
+  const visited = new Set<string>();
+  while (level.length) {
+    let candidate: Candidate | undefined;
+    let blocked = false;
+    const next = new Map<string, Entry>();
+    for (const entry of level) {
+      let { type, pointer } = entry;
+      if (type.registry.underlying(type).ref.kind === Kind.Pointer) {
+        type = type.registry.element(type)!;
+        pointer = true;
+      }
+      type = materialize(type);
+      const key = `${Number(pointer)}:${type.registry.key(type)}`;
+      if (visited.has(key)) continue;
+      visited.add(key);
+      const registry = type.registry;
+      const iface = isInterfaceType(type);
+      if (!iface || !pointer || entry.fields.length) {
+        for (const method of declaredMethods(type)) {
+          if (methodIdentity(method, registry) !== identity) continue;
+          if (!iface) {
+            const receiver = registry.runtime(method.receiver);
+            const indirect = receiver.registry.underlying(receiver).ref.kind === Kind.Pointer;
+            if (
+              (indirect && !pointer) ||
+              !type.registry.identical(type, indirect ? registry.element(receiver)! : receiver)
+            )
+              continue;
+          }
+          if (entry.multiple || candidate) return undefined;
+          candidate = { method, registry, fields: entry.fields };
+        }
+      }
+      for (const field of runtimeFields(type)) {
+        if (
+          field.name === name &&
+          (identity === name || identity === `${field.packagePath ?? ""}\0${name}`)
+        )
+          blocked = true;
+        if (!field.embedded) continue;
+        const nextKey = `${Number(pointer)}:${field.type.registry.key(field.type)}`;
+        const existing = next.get(nextKey);
+        if (existing) existing.multiple = true;
+        else
+          next.set(nextKey, {
+            type: field.type,
+            pointer,
+            fields: [...entry.fields, field.name],
+            multiple: entry.multiple,
+          });
+      }
+    }
+    if (blocked || candidate) return blocked ? undefined : candidate;
+    level = [...next.values()];
+  }
+  return undefined;
+}
+
+export function methodIdentity(
+  method: TypeNode["methods"][number],
+  registry: TypeRegistry,
+): string {
+  if (/^\p{Lu}/u.test(method.name)) return method.name;
+  return `${method.definition_module || method.module_path || registry.module}\0${method.name}`;
 }
 
 export interface RuntimeType {
@@ -265,18 +441,13 @@ export interface DynamicType {
   params?: RuntimeType[];
   results?: RuntimeType[];
   variadic?: boolean;
-  fields?: { name: string; type: RuntimeType; tag: string; embedded: boolean }[];
-}
-
-/** Static facts used by prepared storage/accounting paths. */
-export interface TypeFacts {
-  readonly kind: number;
-  readonly primitive: number;
-  readonly containsReferences: boolean;
-  readonly flat: boolean;
-  readonly fixedSize: boolean;
-  readonly depth: number;
-  readonly fieldCount: number;
+  fields?: {
+    name: string;
+    type: RuntimeType;
+    tag: string;
+    embedded: boolean;
+    packagePath?: string;
+  }[];
 }
 
 export class TypeRegistry {
@@ -286,7 +457,6 @@ export class TypeRegistry {
   private readonly typeKeys = new WeakMap<object, string>();
   private readonly underlyingTypes = new WeakMap<RuntimeType, RuntimeType>();
   private readonly primitiveTypes: (RuntimeType | undefined)[] = [];
-  private readonly typeFacts = new WeakMap<RuntimeType, TypeFacts>();
 
   constructor(
     readonly module: string,
@@ -309,6 +479,7 @@ export class TypeRegistry {
         name: string(raw.name, `${path}.name`, true),
         primitive: integer(raw.primitive, `${path}.primitive`, true),
         identity,
+        instanceModule: string(raw.instance_module, `${path}.instance_module`, true),
         alias: boolean(raw.alias, `${path}.alias`),
         length: integer(raw.length, `${path}.length`, true),
         direction: integer(raw.direction, `${path}.direction`, true),
@@ -317,7 +488,7 @@ export class TypeRegistry {
         methods: parseMethods(raw.methods, `${path}.methods`),
       };
       if (
-        node.fields.some((f) => f.name.includes("\0")) ||
+        node.fields.some((f) => f.name.includes("\0") || f.packagePath.includes("\0")) ||
         node.methods.some((m) => m.name.includes("\0"))
       )
         fail("invalid member name", path);
@@ -339,8 +510,11 @@ export class TypeRegistry {
       if (raw.signature) node.signature = parseSignature(raw.signature, `${path}.signature`);
       if (this.nodes.has(node.id)) fail("duplicate type node", path);
       this.nodes.set(node.id, node);
-      if (identity.module_path || identity.decl_id)
-        this.named.set(`${identity.module_path}\0${identity.decl_id}`, node);
+      if (identity.module_path || identity.decl_id) {
+        const key = `${identity.module_path}\0${identity.decl_id}`;
+        if (this.named.has(key)) fail("duplicate named identity", path);
+        this.named.set(key, node);
+      }
     }
     for (const node of this.nodes.values()) {
       if (!node.fieldRecords) continue;
@@ -392,106 +566,6 @@ export class TypeRegistry {
     return value;
   }
 
-  facts(type: RuntimeType): TypeFacts {
-    const cached = this.typeFacts.get(type);
-    if (cached) return cached;
-    const facts = this.computeFacts(type, new Set<string>());
-    this.typeFacts.set(type, facts);
-    return facts;
-  }
-
-  private computeFacts(type: RuntimeType, active: Set<string>): TypeFacts {
-    const cached = this.typeFacts.get(type);
-    if (cached) return cached;
-    const underlying = this.underlying(type);
-    const node = underlying.registry.node(underlying);
-    const kind = underlying.dynamic?.kind ?? node?.kind ?? underlying.ref.kind;
-    const primitiveKind = underlying.ref.primitive;
-    if (kind === Kind.Primitive || kind === Kind.Void || kind === Kind.Any) {
-      const facts = {
-        kind,
-        primitive: primitiveKind,
-        containsReferences: kind === Kind.Any,
-        flat: kind === Kind.Primitive,
-        fixedSize:
-          kind === Kind.Primitive &&
-          primitiveKind !== PrimitiveKind.PrimitiveString &&
-          primitiveKind !== PrimitiveKind.PrimitiveFunction,
-        depth: 0,
-        fieldCount: 0,
-      } satisfies TypeFacts;
-      this.typeFacts.set(type, facts);
-      return facts;
-    }
-    const identity = `${underlying.module}\0${underlying.ref.node || this.key(underlying)}`;
-    if (active.has(identity))
-      return {
-        kind,
-        primitive: primitiveKind,
-        containsReferences: true,
-        flat: false,
-        fixedSize: false,
-        depth: 129,
-        fieldCount: 0,
-      };
-    active.add(identity);
-    const element =
-      underlying.dynamic?.elem ?? (node?.elem ? underlying.registry.runtime(node.elem) : undefined);
-    const fields =
-      underlying.dynamic?.fields ??
-      (node?.fields ?? []).map((field) => ({
-        name: field.name,
-        type: underlying.registry.runtime(field.type),
-        tag: field.tag,
-        embedded: field.embedded,
-      }));
-    let facts: TypeFacts;
-    if (kind === Kind.Struct) {
-      let containsReferences = false;
-      let fixedSize = true;
-      let depth = 0;
-      for (const field of fields) {
-        const nested = this.computeFacts(field.type, active);
-        containsReferences ||= nested.containsReferences;
-        fixedSize &&= nested.fixedSize;
-        depth = Math.max(depth, nested.depth + 1);
-      }
-      facts = {
-        kind,
-        primitive: primitiveKind,
-        containsReferences,
-        flat: !containsReferences,
-        fixedSize,
-        depth,
-        fieldCount: fields.length,
-      };
-    } else if (kind === Kind.Array && element) {
-      const nested = this.computeFacts(element, active);
-      facts = {
-        kind,
-        primitive: primitiveKind,
-        containsReferences: nested.containsReferences,
-        flat: false,
-        fixedSize: nested.fixedSize,
-        depth: nested.depth + 1,
-        fieldCount: 0,
-      };
-    } else {
-      facts = {
-        kind,
-        primitive: primitiveKind,
-        containsReferences: true,
-        flat: false,
-        fixedSize: false,
-        depth: 1,
-        fieldCount: 0,
-      };
-    }
-    active.delete(identity);
-    this.typeFacts.set(type, facts);
-    return facts;
-  }
-
   node(type: RuntimeType): TypeNode | undefined {
     if (type.ref.node) return type.registry.nodes.get(type.ref.node);
     if (type.ref.kind === Kind.Named)
@@ -522,6 +596,34 @@ export class TypeRegistry {
 
   hasNamed(modulePath: string, declaration: string): boolean {
     return this.named.has(`${modulePath}\0${declaration}`);
+  }
+
+  sameInstance(node: TypeNode, other: TypeRegistry, candidate: TypeNode): boolean {
+    const equal = (left: TypeRef, right: TypeRef) =>
+      this.identical(this.runtime(left), other.runtime(right));
+    return (
+      !node.alias &&
+      !candidate.alias &&
+      node.name === candidate.name &&
+      !!node.underlying &&
+      !!candidate.underlying &&
+      equal(node.underlying, candidate.underlying) &&
+      node.methods.length === candidate.methods.length &&
+      node.methods.every((method, index) => {
+        const next = candidate.methods[index]!;
+        const left = method.signature,
+          right = next.signature;
+        return (
+          methodIdentity(method, this) === methodIdentity(next, other) &&
+          equal(method.receiver, next.receiver) &&
+          left.variadic === right.variadic &&
+          left.params.length === right.params.length &&
+          left.results.length === right.results.length &&
+          left.params.every((param, i) => equal(param.type, right.params[i]!.type)) &&
+          left.results.every((result, i) => equal(result, right.results[i]!))
+        );
+      })
+    );
   }
 
   underlying(type: RuntimeType): RuntimeType {
@@ -621,7 +723,13 @@ export class TypeRegistry {
         }));
       return [
         kind,
-        fields.map((field) => [field.name, nested(field.type), field.tag, field.embedded]),
+        fields.map((field) => [
+          field.name,
+          field.packagePath ?? "",
+          nested(field.type),
+          field.tag,
+          field.embedded,
+        ]),
       ];
     }
     if (kind === Kind.Function) {
@@ -644,7 +752,7 @@ export class TypeRegistry {
       return [
         kind,
         (node?.methods ?? []).map((method) => [
-          method.name,
+          methodIdentity(method, underlying.registry),
           method.signature.params.map((p) => nested(underlying.registry.runtime(p.type))),
           method.signature.results.map((r) => nested(underlying.registry.runtime(r))),
           method.signature.variadic,
@@ -889,13 +997,17 @@ export function cellAccess(read: () => Value, write: (value: Value) => void): Ce
   };
 }
 
-export function primitive(registry: TypeRegistry, kind: number): RuntimeType {
-  return registry.runtime({
+function primitiveRef(kind: number): TypeRef {
+  return {
     kind: Kind.Primitive,
     primitive: kind,
     named: { module_path: "", decl_id: "" },
     node: "",
-  });
+  };
+}
+
+export function primitive(registry: TypeRegistry, kind: number): RuntimeType {
+  return registry.runtime(primitiveRef(kind));
 }
 
 export function boolValue(registry: TypeRegistry, value: boolean): Value {
@@ -1112,6 +1224,7 @@ function parseFields(value: JsonValue | undefined, path: string): TypeNode["fiel
     if (!field.type) fail("missing field type", `${fieldPath}.type`);
     return {
       name: string(field.name, `${fieldPath}.name`),
+      packagePath: string(field.package_path, `${fieldPath}.package_path`, true),
       type: parseTypeRef(field.type, `${fieldPath}.type`),
       tag: string(field.tag, `${fieldPath}.tag`, true),
       embedded: boolean(field.embedded, `${fieldPath}.embedded`),
@@ -1132,6 +1245,7 @@ function parseMethods(value: JsonValue | undefined, path: string): TypeNode["met
       signature: parseSignature(method.signature, `${methodPath}.signature`),
       function_id: string(method.function_id, `${methodPath}.function_id`, true),
       module_path: string(method.module_path, `${methodPath}.module_path`, true),
+      definition_module: string(method.definition_module, `${methodPath}.definition_module`, true),
     };
   });
 }
@@ -1618,10 +1732,7 @@ export function guestEqual(left: Value, right: Value): boolean {
     if (left.kind !== "interface" || right.kind !== "interface") {
       const boxed = left.kind === "interface" ? left : right;
       const other = left.kind === "interface" ? right : left;
-      if (other.kind === "nil") {
-        const kind = other.type.registry.underlying(other.type).ref.kind;
-        if (kind === Kind.Any || kind === Kind.Interface) return false;
-      }
+      if (other.kind === "nil" && isInterfaceType(other.type)) return false;
       return guestEqual(boxed.value as Value, other);
     }
     const leftDynamic = left.value as Value;
@@ -1805,6 +1916,33 @@ export function hashValue(value: Value, seen = new Set<object>()): string {
       return `${value.kind}:${objectHashId(value.value as object)}`;
   }
   return hashText(text);
+}
+
+export function typeComparable(type: RuntimeType, seen = new Set<RuntimeType>()): boolean {
+  const shape = type.registry.underlying(type);
+  if (seen.has(shape)) return true;
+  seen.add(shape);
+  const node = shape.registry.node(shape);
+  switch (shape.ref.kind) {
+    case Kind.Void:
+    case Kind.Slice:
+    case Kind.Map:
+    case Kind.Function:
+      return false;
+    case Kind.Primitive:
+      return shape.ref.primitive !== PrimitiveKind.PrimitiveFunction;
+    case Kind.Array: {
+      const element = shape.dynamic?.elem ?? (node?.elem && shape.registry.runtime(node.elem));
+      return element !== undefined && typeComparable(element, seen);
+    }
+    case Kind.Struct:
+      return shape.dynamic?.fields
+        ? shape.dynamic.fields.every((field) => typeComparable(field.type, seen))
+        : !!node &&
+            node.fields.every((field) => typeComparable(shape.registry.runtime(field.type), seen));
+    default:
+      return true;
+  }
 }
 
 export function assertComparable(value: Value): void {

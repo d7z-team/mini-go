@@ -1,0 +1,15 @@
+package main
+
+import "example/lib"
+import "example/state"
+
+func main() { println(Result(), GenericTypes()) }
+
+func Result() int {
+	return lib.Value() + Imported() + Local(4) + Shadowed() + state.Value
+}
+
+func GenericTypes() int {
+	var box lib.Box[int] = lib.ConcreteBox()
+	return box.Value + int(lib.Sum([]lib.Count{1, 2, 3})) + lib.Shadow("argument")
+}

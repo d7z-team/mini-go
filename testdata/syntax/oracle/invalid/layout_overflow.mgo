@@ -1,0 +1,7 @@
+package main
+
+import "unsafe"
+
+func main() {
+	_ = unsafe.Sizeof(uint8(255) + 1) // ERROR semantic.const.representable
+}

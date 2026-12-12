@@ -480,6 +480,9 @@ func (l *loader) loadPackage(pkg ir.Package) (*executable, error) {
 	for _, typ := range namedTypes {
 		typeIndex[string(typ.Identity.DeclID)] = typ
 	}
+	for _, typ := range artifact.TypeTable.MaterializedInstances(artifact.Module.Path) {
+		typeIndex[string(typ.Identity.DeclID)] = typ
+	}
 	exports := make(map[string]ir.Export, len(artifact.Exports))
 	for _, export := range artifact.Exports {
 		exports[export.Name] = export

@@ -29,6 +29,8 @@ const (
 	preparedPanic
 	preparedRecover
 	preparedDeferPush
+	preparedDeferGroup
+	preparedDeferPushTo
 	preparedCallValue
 	preparedCallDirect
 	preparedTailCallDirect
@@ -120,6 +122,8 @@ var preparedOpcodes = map[ir.Opcode]preparedOpcode{
 	ir.OpPanic:          preparedPanic,
 	ir.OpRecover:        preparedRecover,
 	ir.OpDeferPush:      preparedDeferPush,
+	ir.OpDeferGroup:     preparedDeferGroup,
+	ir.OpDeferPushTo:    preparedDeferPushTo,
 	ir.OpCallValue:      preparedCallValue,
 	ir.OpCallDirect:     preparedCallDirect,
 	ir.OpCallInterface:  preparedCallInterface,
@@ -306,7 +310,6 @@ type preparedInstructionAux struct {
 	interfaceCallIndex int
 	closure            *ir.ClosurePayload
 	returnValue        *ir.ReturnPayload
-	deferValue         *ir.DeferPayload
 	binding            *ffi.Import
 	primitive          *ir.IntrinsicDescriptor
 	reflectRead        bool
@@ -516,8 +519,6 @@ func prepareInstruction(inst ir.Instruction, cold ...*preparedInstructionData) (
 		out.closure, err = decodePreparedPayload[ir.ClosurePayload](inst)
 	case preparedReturn:
 		out.returnValue, err = decodePreparedPayload[ir.ReturnPayload](inst)
-	case preparedDeferPush:
-		out.deferValue, err = decodePreparedPayload[ir.DeferPayload](inst)
 	case preparedCallIntrinsic:
 		if !dynamic {
 			payload, err := decodePreparedPayload[ir.CallImportPayload](inst)
@@ -560,7 +561,7 @@ func preparedControlOpcode(op preparedOpcode) bool {
 	case preparedLoadExport, preparedInitModule,
 		preparedCallDirect, preparedTailCallDirect, preparedCallValue, preparedCallInterface,
 		preparedSpawn, preparedWaitableSend, preparedWaitableRecv, preparedWaitableRecvOK,
-		preparedReadEntropy, preparedCallFFI, preparedDeferPush, preparedRecover,
+		preparedReadEntropy, preparedCallFFI, preparedDeferPush, preparedDeferGroup, preparedDeferPushTo, preparedRecover,
 		preparedPanic, preparedReturn:
 		return true
 	default:

@@ -348,15 +348,12 @@ func (t vmType) FunctionInfo() (runtimeFunctionInfo, bool) {
 }
 
 func (t vmType) InterfaceInfo() (runtimeInterfaceInfo, bool) {
-	if t.ref().Kind == types.Named && t.Underlying().ref().Kind == types.Any {
-		return runtimeInterfaceInfo{}, true
-	}
-	underlying := t.Underlying()
-	if underlying.ref().Kind != types.Interface {
+	if t.ShapeKind() != types.Interface {
 		return runtimeInterfaceInfo{}, false
 	}
-	node, ok := underlying.Node()
-	if !ok || node.Kind != types.Interface {
+	underlying := t.Underlying()
+	node, ok := underlying.table().IsInterface(underlying.ref())
+	if !ok {
 		return runtimeInterfaceInfo{}, false
 	}
 	return runtimeInterfaceInfo{

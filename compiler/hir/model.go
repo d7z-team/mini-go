@@ -118,6 +118,7 @@ const (
 	StmtInitModule     StatementKind = "init_module"
 	StmtPanic          StatementKind = "panic"
 	StmtDefer          StatementKind = "defer"
+	StmtDeferGroup     StatementKind = "defer_group"
 	StmtLabel          StatementKind = "label"
 	StmtJump           StatementKind = "jump"
 	StmtJumpIf         StatementKind = "jump_if"
@@ -150,15 +151,12 @@ type Statement struct {
 	Label        string
 	// BranchNegated selects the false edge without materializing a unary value.
 	BranchNegated bool
-	// DeferOwnerDepth selects the caller frame that owns a deferred call.
-	// Zero means the current frame.
-	DeferOwnerDepth int
-	Targets         []StoreTarget
-	SelectCases     []SelectCase
-	SelectDefault   bool
-	TypeCases       []TypeCase
-	ValueCases      []ValueCase
-	DefaultLocal    string
+	Targets       []StoreTarget
+	SelectCases   []SelectCase
+	SelectDefault bool
+	TypeCases     []TypeCase
+	ValueCases    []ValueCase
+	DefaultLocal  string
 }
 
 // TypeCase selects a label in source order. A zero Type matches a nil

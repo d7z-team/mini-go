@@ -90,11 +90,11 @@ func validateDecl(decl Decl, seen map[string]struct{}, add func(string, string, 
 			name = typeText(decl.Func.Receiver.Type) + "." + name
 		}
 		if decl.Func.Receiver == nil && name == "init" {
-			validateFuncDecl(*decl.Func, decl.Span, add)
+			validateFuncDecl(*decl.Func, add)
 			return
 		}
 		validateNamedDecl("func", name, decl.Span, seen, add)
-		validateFuncDecl(*decl.Func, decl.Span, add)
+		validateFuncDecl(*decl.Func, add)
 	default:
 		add("ast.decl.kind.unknown", "unknown declaration kind", decl.Span)
 	}
@@ -215,13 +215,10 @@ func arrayLengthText(typ TypeExpr) string {
 	return ""
 }
 
-func validateFuncDecl(decl FuncDecl, span source.Span, add func(string, string, source.Span)) {
+func validateFuncDecl(decl FuncDecl, add func(string, string, source.Span)) {
 	validateFuncSignature(decl, add)
 	validateBlock(decl.Body, add)
 	validateBranchTargets(decl.Body, add)
-	if len(decl.Results) != 0 && !blockTerminates(decl.Body) {
-		add("ast.func.return.missing", "function with results must end with a return or terminating statement", span)
-	}
 }
 
 func validateFuncSignature(decl FuncDecl, add func(string, string, source.Span)) {

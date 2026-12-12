@@ -1,0 +1,32 @@
+package main
+
+func classify(value any) int {
+	switch x := value; x := x.(type) {
+	case int:
+		return x
+	case string:
+		return len(x)
+	default:
+		panic("unexpected type")
+	}
+}
+
+func main() {
+	var x any = 40
+	switch ; v := x.(type) {
+	case int:
+		println(v + classify("go"))
+	}
+	switch v := any(42); v.(type) {
+	case int:
+		println(classify(v))
+	}
+	for i := 0; i < 2; i++ {
+		switch i {
+		case 0:
+			continue
+		default:
+			println(i)
+		}
+	}
+}

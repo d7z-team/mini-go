@@ -24,6 +24,12 @@ func buildPatchPlan(current *instanceRevision, next *Program) (*PatchPlan, error
 	if !slices.Equal(current.code.image.Target.Tags, next.code.image.Target.Tags) {
 		return nil, PatchError{Code: "target_changed", Message: "build target changed"}
 	}
+	for key, old := range current.code.genericTypes {
+		candidate := next.code.genericTypes[key]
+		if candidate == nil || old.Hash != candidate.Hash && !sameGenericType(old, candidate, key) {
+			return nil, PatchError{Code: "type_shape_changed", Message: fmt.Sprintf("generic declaration %s.%s changed shape", key.ModulePath, key.DeclID)}
+		}
+	}
 	changed := make([]string, 0, len(next.code.modules))
 	for path, newModule := range next.code.modules {
 		oldModule := current.code.modules[path]

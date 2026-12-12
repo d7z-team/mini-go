@@ -72,11 +72,19 @@ func forwardLocalOperands(code *ir.MicroCode, function *hir.Function, table *typ
 			output := code.Operands[instruction.Operands].Outputs[0]
 			if private[local] && lastUse[output] <= boundary && lastUse[output] <= nextWrite[local] && lastUse[output] < observationBoundary {
 				forwarded[output], removed[pc] = ir.Operand{Kind: ir.OperandLocal, Index: uint32(local)}, true
+				if use := lastUse[output]; use > pc && use == nextWrite[local] {
+					store := code.Instructions[use]
+					if store.Op == ir.OpStoreLocal && code.Descriptors.Local[store.Descriptor].Rebind {
+						// A backedge rebind of a private loop variable is a
+						// self-copy. Only observable cells need a new identity.
+						removed[use] = true
+					}
+				}
 			}
 		case ir.OpJump, ir.OpJumpIf, ir.OpReturn, ir.OpPanic,
 			ir.OpTypeDispatch, ir.OpSelect, ir.OpMapIterInit, ir.OpMapIterNext, ir.OpMapIterClose,
 			ir.OpCallDirect, ir.OpCallValue, ir.OpCallInterface, ir.OpTailCallDirect, ir.OpCallImport,
-			ir.OpDeferPush, ir.OpSpawn, ir.OpInitModule:
+			ir.OpDeferPush, ir.OpDeferGroup, ir.OpDeferPushTo, ir.OpSpawn, ir.OpInitModule:
 			boundary = pc
 		}
 		// A pure load's own source point moves to the next retained instruction.

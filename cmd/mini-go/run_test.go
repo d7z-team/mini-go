@@ -90,6 +90,38 @@ func main() {
 	}
 }
 
+func TestRunStandardOSProvidersUseWorkingDirectoryAndProcessEnvironment(t *testing.T) {
+	const key = "MINIGO_TEST_HOST_BOUNDARY_CLI"
+	t.Setenv(key, "environment fixture")
+	parent := t.TempDir()
+	directory := filepath.Join(parent, "workspace")
+	writeCommandFile(t, parent, "outside.txt", "outside fixture")
+	writeCommandFile(t, directory, "inside.txt", "inside fixture")
+	writeCommandFile(t, directory, "main.mgo", `package main
+import "os"
+
+func main() {
+	value, found := os.LookupEnv("MINIGO_TEST_HOST_BOUNDARY_CLI")
+	if !found || value != "environment fixture" { panic("unexpected process environment") }
+	data, err := os.ReadFile("inside.txt")
+	if err != nil || string(data) != "inside fixture" { panic("working directory file unavailable") }
+	data, err = os.ReadFile("../outside.txt")
+	if err == nil || len(data) != 0 { panic("outside file was accessible") }
+	if os.WriteFile("written.txt", []byte("guest write"), 0600) != nil { panic("working directory write failed") }
+	if os.WriteFile("../outside.txt", []byte("guest write"), 0600) == nil { panic("outside file was writable") }
+}`)
+	var stdout, stderr bytes.Buffer
+	if err := runProgram(testCommandEnvironment(t, directory), []string{"main.mgo"}, &stdout, &stderr); err != nil {
+		t.Fatalf("run: %v\nstderr: %s", err, stderr.String())
+	}
+	if data, err := os.ReadFile(filepath.Join(directory, "written.txt")); err != nil || string(data) != "guest write" {
+		t.Fatalf("working directory file = %q, err=%v", data, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(parent, "outside.txt")); err != nil || string(data) != "outside fixture" {
+		t.Fatalf("outside file = %q, err=%v", data, err)
+	}
+}
+
 func TestRunExplicitFilesWithoutModule(t *testing.T) {
 	directory := t.TempDir()
 	writeCommandFile(t, directory, "main.mgo", `package main

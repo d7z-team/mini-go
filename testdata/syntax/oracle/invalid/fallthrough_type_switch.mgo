@@ -1,0 +1,12 @@
+package main
+
+func Main(value any) int64 {
+	switch value.(type) {
+	case int64:
+		fallthrough // ERROR ast.branch.fallthrough.typeswitch
+	default:
+		return 1
+	}
+}
+
+func main() {}

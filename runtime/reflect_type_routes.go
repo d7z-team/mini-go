@@ -174,7 +174,7 @@ func reflectImplements(ctx intrinsicContext, args []vmValue) ([]vmValue, error) 
 		return []vmValue{newVMValue("Bool", false)}, nil
 	}
 	module := reflectRelationModule(ctx)
-	ok := module.implementsInterface(source, target.String())
+	ok := module.implementsInterface(source, target)
 	return []vmValue{newVMValue("Bool", ok)}, nil
 }
 

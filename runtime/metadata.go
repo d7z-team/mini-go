@@ -91,8 +91,13 @@ func (m *moduleInstance) typeInfo(decl types.TypeNode) TypeInfo {
 	modulePath := ""
 	packageName := ""
 	if m != nil && m.executable != nil {
-		modulePath = m.executable.Artifact.Module.Path
+		modulePath = decl.Identity.ModulePath
 		packageName = m.executable.Artifact.Module.Package
+		if modulePath != m.modulePath() && m.registry != nil {
+			if owner, ok := m.registry.module(modulePath); ok {
+				packageName = owner.executable.Artifact.Module.Package
+			}
+		}
 	}
 	name := strings.TrimSpace(string(decl.Identity.DeclID))
 	ref := types.Ref(decl)
@@ -106,7 +111,7 @@ func (m *moduleInstance) typeInfo(decl types.TypeNode) TypeInfo {
 		Package:       packageName,
 		PkgPath:       packagePathForType(modulePath, name),
 		ID:            string(decl.ID),
-		Name:          name,
+		Name:          firstNonEmpty(decl.Name, name),
 		QualifiedName: qualifiedTypeName(modulePath, name),
 		Display:       reflectSourceType(m, m.runtimeType(ref)),
 		Kind:          canonicalTypeKind(types.FormatWithTable(&m.executable.Artifact.TypeTable, decl.Underlying)),
@@ -162,7 +167,7 @@ func (m *moduleInstance) typeFieldInfo(fields []types.Field) []TypeFieldInfo {
 		}
 		out = append(out, TypeFieldInfo{
 			Name:        strings.TrimSpace(field.Name),
-			PkgPath:     packagePathForField(m.modulePath(), field.Name),
+			PkgPath:     firstNonEmpty(field.PackagePath, packagePathForField(m.modulePath(), field.Name)),
 			RuntimeType: m.resolvedRuntimeType(m.runtimeType(field.Type)),
 			Variadic:    variadic,
 			Tag:         field.Tag,
@@ -257,7 +262,7 @@ func (m *moduleInstance) typeMethodInfo(methods []types.Method) []TypeMethodInfo
 		signature := types.FormatSignature(&m.executable.Artifact.TypeTable, method.Signature)
 		out = append(out, TypeMethodInfo{
 			ModulePath: modulePath, Name: strings.TrimSpace(method.Name),
-			PkgPath:       packagePathForField(modulePath, method.Name),
+			PkgPath:       packagePathForField(firstNonEmpty(method.DefinitionModule, modulePath), method.Name),
 			ReceiverType:  m.resolvedRuntimeType(m.qualifyLocalType(receiver)),
 			SignatureType: m.resolvedRuntimeType(m.qualifyLocalType(signature)),
 			Variadic:      method.Signature.Variadic, FunctionID: strings.TrimSpace(method.FunctionID),

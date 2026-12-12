@@ -1,0 +1,26 @@
+package main
+
+func pair() (int, string)    { return 42, "go" }
+func forward() (int, string) { return pair() }
+func named(b bool) (x int) {
+	if b {
+		x = 42
+		return
+	}
+	x = 1
+	increment := func() (x int) { x = 1; return }
+	x += increment()
+	return
+}
+func explicit() (x int) {
+	if true {
+		x := 42
+		return x
+	}
+	return
+}
+func blank() (_ int) { return }
+func main() {
+	println(forward())
+	println(named(true), named(false), explicit(), blank())
+}

@@ -33,8 +33,9 @@ func lookupPrepared(request Request, mode string) (PrepareResult, bool, error) {
 	}
 	entries, diagnostic := prepareEntries(request, graph.Packages[request.Root].Package)
 	if diagnostic != nil {
-		checked.Diagnostics = append(checked.Diagnostics, *diagnostic)
-		return PrepareResult{Checked: checked}, true, nil
+		// Defer entry selection to prepareBuiltResult so source errors take
+		// precedence with and without a cache.
+		return PrepareResult{}, false, nil
 	}
 	resolved := newResolvedSourceGraph(graph)
 	manifests := newPrepareManifestResolver(request, resolved, &stats)

@@ -1,6 +1,11 @@
 // Package token defines Mini-Go lexical token kinds.
 package token
 
+import (
+	"maps"
+	"slices"
+)
+
 type Kind string
 
 const (
@@ -123,6 +128,11 @@ var keywords = map[string]Kind{
 	"switch":      Switch,
 	"type":        Type,
 	"var":         Var,
+}
+
+// Keywords returns the reserved words in lexical order.
+func Keywords() []string {
+	return slices.Sorted(maps.Keys(keywords))
 }
 
 func Lookup(ident string) Kind {

@@ -1,0 +1,10 @@
+package main
+
+func main() {
+	x := make(chan int, 1)
+	select {
+	case i, j, k := <-x: // ERROR parser.select.targets
+		println(i, j, k)
+	default:
+	}
+}

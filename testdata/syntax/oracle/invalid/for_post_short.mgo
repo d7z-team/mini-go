@@ -1,0 +1,6 @@
+package main
+
+func main() {
+	for i := 0; i < 3; i := i + 1 { // ERROR parser.for.post.short_decl
+	}
+}

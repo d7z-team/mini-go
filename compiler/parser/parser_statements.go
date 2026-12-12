@@ -9,17 +9,7 @@ import (
 
 func (p *parser) parseBlock() ast.BlockStmt {
 	start := p.expect(token.Lbrace, "parser.block", "expected {")
-	var statements []ast.Statement
-	for !p.at(token.Rbrace) && !p.at(token.EOF) {
-		before := p.pos
-		p.consumeSemicolons()
-		if p.at(token.Rbrace) {
-			break
-		}
-		statements = append(statements, p.parseStatement())
-		p.consumeSemicolons()
-		p.ensureProgress(before, "parser.progress.block", stmtStart)
-	}
+	statements := p.parseStatements(false)
 	end := p.expect(token.Rbrace, "parser.block", "expected }")
 	return ast.BlockStmt{Span: join(start, end), Stmts: statements}
 }
@@ -73,7 +63,7 @@ func (p *parser) parseStatement() ast.Statement {
 			return stmt
 		}
 	}
-	return p.parseSimpleStmt()
+	return p.parseSimpleStmt(false, token.Semicolon, token.Rbrace, token.EOF)
 }
 
 func (p *parser) parseReturnStmt() ast.Statement {
@@ -130,7 +120,7 @@ func (p *parser) parseBranchStmt() ast.Statement {
 	start := p.advance()
 	label := ""
 	var labelID ast.Identifier
-	if p.at(token.Ident) {
+	if start.Kind != token.Fallthrough && p.at(token.Ident) {
 		labelToken := p.advance()
 		label = labelToken.Lexeme
 		labelID = identifier(labelToken)
@@ -140,7 +130,11 @@ func (p *parser) parseBranchStmt() ast.Statement {
 
 func (p *parser) parseIfStmt() ast.Statement {
 	start := p.expect(token.If, "parser.if", "expected if")
-	init, cond := p.parseOptionalInitAndCondition(token.Lbrace)
+	init, condition := p.parseControlHeader()
+	if condition.Kind != ast.StmtExpr {
+		p.add("parser.if.condition", "expected condition in if statement", condition.Span)
+	}
+	cond := condition.Expr
 	body := p.parseBlock()
 	var elseStmt *ast.Statement
 	if p.match(token.Else) {
@@ -162,8 +156,8 @@ func (p *parser) parseForStmt() ast.Statement {
 		body := p.parseBlock()
 		return ast.Statement{Kind: ast.StmtFor, Span: spanJoin(startSpan(start), body.Span), Body: body}
 	}
-	first := p.parseSimpleStmtBefore(token.Semicolon, token.Lbrace)
-	if first.Kind == ast.StmtRange && p.at(token.Lbrace) {
+	first := p.parseSimpleStmt(true, token.Semicolon, token.Lbrace)
+	if first.Kind == ast.StmtRange {
 		first.Body = p.parseBlock()
 		first.Span = spanJoin(startSpan(start), first.Body.Span)
 		return first
@@ -178,7 +172,7 @@ func (p *parser) parseForStmt() ast.Statement {
 		p.expect(token.Semicolon, "parser.for", "expected ; in for clause")
 		var post *ast.Statement
 		if !p.at(token.Lbrace) {
-			parsed := p.parseSimpleStmtBefore(token.Lbrace)
+			parsed := p.parseSimpleStmt(false, token.Lbrace)
 			if parsed.Kind == ast.StmtAssign && parsed.Op == ":=" {
 				p.add("parser.for.post.short_decl", "for post statement must not be a short variable declaration", parsed.Span)
 			}
@@ -187,37 +181,41 @@ func (p *parser) parseForStmt() ast.Statement {
 		body := p.parseBlock()
 		return ast.Statement{Kind: ast.StmtFor, Span: spanJoin(startSpan(start), body.Span), Init: init, Cond: cond, Post: post, Body: body}
 	}
-	var cond *ast.Expression
-	if first.Expr != nil && first.Kind == ast.StmtExpr {
-		cond = first.Expr
+	if first.Kind != ast.StmtExpr {
+		p.add("parser.for.condition", "expected condition in for statement", first.Span)
 	}
+	cond := first.Expr
 	body := p.parseBlock()
 	return ast.Statement{Kind: ast.StmtFor, Span: spanJoin(startSpan(start), body.Span), Cond: cond, Body: body}
 }
 
 func (p *parser) parseSwitchStmt() ast.Statement {
 	start := p.expect(token.Switch, "parser.switch", "expected switch")
-	init, expr := p.parseOptionalInitAndCondition(token.Lbrace)
-	typeSwitch := false
-	typeSwitchName := ""
+	init, guard := p.parseControlHeader()
+	var expr *ast.Expression
+	var typeSwitchName string
 	var typeSwitchID ast.Identifier
-	if expr != nil && expr.Kind == ast.ExprAssert && expr.TypeSwitch {
-		typeSwitch = true
-		expr = expr.Operand
-	} else if init != nil && init.Kind == ast.StmtAssign && len(init.Right) == 1 && init.Right[0].Kind == ast.ExprAssert && init.Right[0].TypeSwitch {
-		typeSwitch = true
-		if init.Op != ":=" {
-			p.add("parser.typeswitch.guard.assign", "type switch guard must use :=", init.Span)
-		} else if len(init.Left) != 1 || init.Left[0].Kind != ast.ExprIdent {
-			p.add("parser.typeswitch.guard.binding", "type switch guard binding must be a single identifier", init.Span)
-		} else if init.Left[0].Name == "_" {
-			p.add("parser.typeswitch.guard.blank", "type switch guard binding cannot be _", init.Left[0].Span)
+	switch {
+	case guard.Kind == ast.StmtExpr:
+		expr = guard.Expr
+	case guard.Kind == ast.StmtAssign && len(guard.Right) == 1 && guard.Right[0].TypeSwitch:
+		expr = &guard.Right[0]
+		if guard.Op != ":=" {
+			p.add("parser.typeswitch.guard.assign", "type switch guard must use :=", guard.Span)
+		} else if len(guard.Left) != 1 || guard.Left[0].Kind != ast.ExprIdent {
+			p.add("parser.typeswitch.guard.binding", "type switch guard binding must be a single identifier", guard.Span)
+		} else if guard.Left[0].Name == "_" {
+			p.add("parser.typeswitch.guard.blank", "type switch guard binding cannot be _", guard.Left[0].Span)
 		} else {
-			typeSwitchName = init.Left[0].Name
-			typeSwitchID = init.Left[0].NameID
+			typeSwitchName = guard.Left[0].Name
+			typeSwitchID = guard.Left[0].NameID
 		}
-		expr = init.Right[0].Operand
-		init = nil
+	case guard.Kind != ast.StmtEmpty:
+		p.add("parser.switch.expression", "expected expression or type switch guard", guard.Span)
+	}
+	typeSwitch := expr != nil && expr.TypeSwitch
+	if typeSwitch {
+		expr = expr.Operand
 	}
 	p.expect(token.Lbrace, "parser.switch", "expected { after switch")
 	var cases []ast.CaseClause
@@ -238,24 +236,18 @@ func (p *parser) parseCaseClause(typeSwitch bool) ast.CaseClause {
 	}
 	p.expect(token.Case, "parser.case", "expected case")
 	clause := ast.CaseClause{Span: startSpan(start)}
-	nilSeen := false
 	if typeSwitch {
 		for {
-			if p.matchIdent("nil") {
-				if nilSeen {
-					p.add("parser.typeswitch.nil.duplicate", "type switch cannot contain duplicate nil cases", p.previous().Span)
-				}
-				nilSeen = true
-				clause.Nil = true
-			} else {
-				clause.Types = append(clause.Types, p.parseType())
-			}
+			clause.Types = append(clause.Types, p.parseType())
 			if !p.match(token.Comma) {
 				break
 			}
 		}
 	} else {
 		clause.Values = p.parseExpressionListUntil(token.Colon)
+		if len(clause.Values) == 0 {
+			p.errorAtCurrent("parser.case", "expected expression after case")
+		}
 	}
 	p.expect(token.Colon, "parser.case", "expected : after case")
 	clause.Body = p.parseCaseBody()
@@ -263,18 +255,23 @@ func (p *parser) parseCaseClause(typeSwitch bool) ast.CaseClause {
 }
 
 func (p *parser) parseCaseBody() ast.BlockStmt {
+	return ast.BlockStmt{Stmts: p.parseStatements(true)}
+}
+
+func (p *parser) parseStatements(inCase bool) []ast.Statement {
 	var statements []ast.Statement
-	for !p.at(token.Case) && !p.at(token.Default) && !p.at(token.Rbrace) && !p.at(token.EOF) {
-		before := p.pos
-		p.consumeSemicolons()
-		if p.at(token.Case) || p.at(token.Default) || p.at(token.Rbrace) {
+	p.consumeSemicolons()
+	for !p.at(token.Rbrace) && !p.at(token.EOF) {
+		if inCase && (p.at(token.Case) || p.at(token.Default)) {
 			break
 		}
+		before := p.pos
 		statements = append(statements, p.parseStatement())
+		p.expectSeparator(token.Rbrace)
 		p.consumeSemicolons()
-		p.ensureProgress(before, "parser.progress.case_body", stmtStart)
+		p.ensureProgress(before, "parser.progress.block", stmtStart)
 	}
-	return ast.BlockStmt{Stmts: statements}
+	return statements
 }
 
 func (p *parser) parseSelectStmt() ast.Statement {
@@ -291,7 +288,17 @@ func (p *parser) parseSelectStmt() ast.Statement {
 			continue
 		}
 		p.expect(token.Case, "parser.select", "expected case")
-		comm := p.parseSimpleStmtBefore(token.Colon)
+		comm := p.parseSimpleStmt(false, token.Colon)
+		receive := comm.Kind == ast.StmtExpr && comm.Expr != nil && comm.Expr.Kind == ast.ExprReceive
+		if comm.Kind == ast.StmtAssign && (comm.Op == ":=" || comm.Op == "=") {
+			receive = len(comm.Right) == 1 && comm.Right[0].Kind == ast.ExprReceive
+			if receive && len(comm.Left) > 2 {
+				p.add("parser.select.targets", "receive case requires at most two targets", comm.Span)
+			}
+		}
+		if comm.Kind != ast.StmtSend && !receive {
+			p.add("parser.select.comm", "select case must be a send or receive", comm.Span)
+		}
 		p.expect(token.Colon, "parser.select", "expected : after select case")
 		cases = append(cases, ast.CaseClause{Span: startSpan(caseStart), Comm: &comm, Body: p.parseCaseBody()})
 		p.ensureProgress(before, "parser.progress.select", stmtStart)
@@ -300,34 +307,16 @@ func (p *parser) parseSelectStmt() ast.Statement {
 	return ast.Statement{Kind: ast.StmtSelect, Span: join(start, end), Cases: cases}
 }
 
-func (p *parser) parseOptionalInitAndCondition(stop token.Kind) (*ast.Statement, *ast.Expression) {
-	if p.at(stop) {
-		return nil, nil
+func (p *parser) parseControlHeader() (*ast.Statement, ast.Statement) {
+	first := p.parseSimpleStmt(false, token.Semicolon, token.Lbrace)
+	if !p.match(token.Semicolon) {
+		return nil, first
 	}
-	first := p.parseSimpleStmtBefore(token.Semicolon, stop)
-	if p.match(token.Semicolon) {
-		var cond *ast.Expression
-		if !p.at(stop) {
-			expr := p.parseExpressionBeforeBlock()
-			cond = &expr
-		}
-		return &first, cond
+	guard := p.parseSimpleStmt(false, token.Lbrace)
+	if first.Kind == ast.StmtEmpty {
+		return nil, guard
 	}
-	if first.Kind == ast.StmtExpr {
-		return nil, first.Expr
-	}
-	return &first, nil
-}
-
-func (p *parser) parseSimpleStmtBefore(stops ...token.Kind) ast.Statement {
-	if p.stopAt(stops...) {
-		return ast.Statement{Kind: ast.StmtEmpty, Span: p.current().Span}
-	}
-	if containsKind(stops, token.Lbrace) {
-		p.noComposite++
-		defer func() { p.noComposite-- }()
-	}
-	return p.parseSimpleStmtWithStops(stops...)
+	return &first, guard
 }
 
 func (p *parser) parseExpressionBeforeBlock() ast.Expression {
@@ -346,13 +335,16 @@ func (p *parser) parseNestedExpression() ast.Expression {
 	return p.parseExpression(1)
 }
 
-func (p *parser) parseSimpleStmt() ast.Statement {
-	return p.parseSimpleStmtWithStops(token.Semicolon, token.Rbrace, token.EOF)
-}
-
-func (p *parser) parseSimpleStmtWithStops(stops ...token.Kind) ast.Statement {
+func (p *parser) parseSimpleStmt(allowRange bool, stops ...token.Kind) ast.Statement {
+	if p.stopAt(stops...) {
+		return ast.Statement{Kind: ast.StmtEmpty, Span: p.current().Span}
+	}
+	if containsKind(stops, token.Lbrace) {
+		p.noComposite++
+		defer func() { p.noComposite-- }()
+	}
 	start := p.current()
-	if p.match(token.Range) {
+	if allowRange && p.match(token.Range) {
 		rangeExpr := p.parseExpression(1)
 		return ast.Statement{Kind: ast.StmtRange, Span: exprSpan(start, rangeExpr), Range: &rangeExpr}
 	}
@@ -374,8 +366,17 @@ func (p *parser) parseSimpleStmtWithStops(stops ...token.Kind) ast.Statement {
 	}
 	if p.atAssignmentOp() {
 		op := p.advance().Lexeme
-		if p.at(token.Range) {
-			p.advance()
+		if op == ":=" {
+			for _, target := range left {
+				if target.Kind == ast.ExprIdent && target.Span != target.NameID.Span {
+					p.add("parser.short.parenthesized", "short declaration requires unparenthesized names", target.Span)
+				}
+			}
+		}
+		if allowRange && (op == "=" || op == ":=") && p.match(token.Range) {
+			if len(left) > 2 {
+				p.add("parser.for.range.targets", "range clause allows at most two iteration variables", left[2].Span)
+			}
 			rangeExpr := p.parseExpression(1)
 			stmt := ast.Statement{Kind: ast.StmtRange, Span: exprSpan(start, rangeExpr), Op: op, Range: &rangeExpr}
 			if len(left) > 0 {
@@ -392,9 +393,6 @@ func (p *parser) parseSimpleStmtWithStops(stops ...token.Kind) ast.Statement {
 	if len(left) == 1 {
 		if left[0].Kind == ast.ExprInvalid {
 			return ast.Statement{Kind: ast.StmtInvalid, Span: left[0].Span}
-		}
-		if panicExpr, ok := panicCall(left[0]); ok {
-			return ast.Statement{Kind: ast.StmtPanic, Span: left[0].Span, Expr: panicExpr}
 		}
 		return ast.Statement{Kind: ast.StmtExpr, Span: left[0].Span, Expr: &left[0]}
 	}
@@ -414,6 +412,7 @@ func (p *parser) parseExpressionListUntil(stops ...token.Kind) []ast.Expression 
 			break
 		}
 		if p.stopAt(stops...) {
+			p.errorAtCurrent("parser.expr", "expected expression after comma")
 			break
 		}
 		p.ensureProgress(before, "parser.progress.expr_list", exprEnd)

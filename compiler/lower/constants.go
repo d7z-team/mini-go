@@ -177,7 +177,6 @@ func collectPackageConstDependencies(expr ast.Expression, packageConstants map[s
 }
 
 func (l *lowerer) evaluatePackageConstDecl(decl ast.Decl) ([]pendingConstDecl, bool) {
-	sameSpecNames := constSpecNameSet(decl.Const.Names)
 	pending := make([]pendingConstDecl, 0, len(decl.Const.Names))
 	for i, name := range decl.Const.Names {
 		name = strings.TrimSpace(name)
@@ -189,15 +188,12 @@ func (l *lowerer) evaluatePackageConstDecl(decl ast.Decl) ([]pendingConstDecl, b
 			return nil, false
 		}
 		expr := decl.Const.Values[i]
-		if !l.validateConstSameSpecReferences(expr, sameSpecNames) {
-			return nil, false
-		}
 		if !l.validateConstantArithmetic(expr, nil) {
 			return nil, false
 		}
 		raw, typ, ok := l.constValue(expr, nil)
 		if !ok {
-			l.add("hirgen.const.literal", "only literal or previously declared named constants are supported in AST emit", expr.Span)
+			l.add("hirgen.const.literal", "constant initializer must be a constant expression", expr.Span)
 			return nil, false
 		}
 		if declaredType := l.resolveSourceType(decl.Const.Type); strings.TrimSpace(declaredType) != "" {
@@ -253,10 +249,8 @@ func (l *lowerer) lowerLocalConstDecl(decl ast.Decl, scope *funcScope) bool {
 		l.add("hirgen.const.program", "local constant declaration requires HIR program", decl.Span)
 		return false
 	}
-	sameSpecNames := constSpecNameSet(decl.Const.Names)
 	seen := map[string]struct{}{}
 	pending := make([]pendingConstDecl, 0, len(decl.Const.Names))
-	l.consumeFutureLocalConstNames(decl.Const.Names, scope)
 	for i, name := range decl.Const.Names {
 		name = strings.TrimSpace(name)
 		if name == "" {
@@ -283,19 +277,12 @@ func (l *lowerer) lowerLocalConstDecl(decl ast.Decl, scope *funcScope) bool {
 			return false
 		}
 		expr := decl.Const.Values[i]
-		if !l.validateConstSameSpecReferences(expr, sameSpecNames) {
-			return false
-		}
 		if !l.validateConstantArithmetic(expr, scope) {
 			return false
 		}
 		raw, typ, ok := l.constValue(expr, scope)
 		if !ok {
-			if l.localConstReferencesFuture(expr, scope) {
-				l.add("hirgen.const.forward", "local constant initializer cannot reference a later local constant", expr.Span)
-				return false
-			}
-			l.add("hirgen.const.literal", "only literal or previously declared named constants are supported in AST emit", expr.Span)
+			l.add("hirgen.const.literal", "constant initializer must be a constant expression", expr.Span)
 			return false
 		}
 		if declaredType := l.resolveSourceType(decl.Const.Type); strings.TrimSpace(declaredType) != "" {
@@ -330,35 +317,6 @@ func (l *lowerer) lowerLocalConstDecl(decl ast.Decl, scope *funcScope) bool {
 		}
 	}
 	return true
-}
-
-func (l *lowerer) consumeFutureLocalConstNames(names []string, scope *funcScope) {
-	if scope == nil || len(scope.futureConsts) == 0 {
-		return
-	}
-	for _, name := range names {
-		name = strings.TrimSpace(name)
-		if name == "" || isBlankIdentifier(name) {
-			continue
-		}
-		remaining := scope.futureConsts[name] - 1
-		if remaining > 0 {
-			scope.futureConsts[name] = remaining
-			continue
-		}
-		delete(scope.futureConsts, name)
-	}
-}
-
-func (l *lowerer) localConstReferencesFuture(expr ast.Expression, scope *funcScope) bool {
-	if scope == nil || len(scope.futureConsts) == 0 {
-		return false
-	}
-	names := map[string]struct{}{}
-	for name := range scope.futureConsts {
-		names[name] = struct{}{}
-	}
-	return constExprReferencesAnyName(expr, names)
 }
 
 func (l *lowerer) convertTypedConstValue(raw *constant.Value, sourceType, targetType string, span source.Span) (*constant.Value, string, bool) {
@@ -437,57 +395,4 @@ func constSpecNameSet(names []string) map[string]struct{} {
 		out[name] = struct{}{}
 	}
 	return out
-}
-
-func (l *lowerer) validateConstSameSpecReferences(expr ast.Expression, names map[string]struct{}) bool {
-	if len(names) == 0 {
-		return true
-	}
-	if constExprReferencesAnyName(expr, names) {
-		l.add("hirgen.const.same_spec", "constant initializer cannot reference a name declared by the same ConstSpec", expr.Span)
-		return false
-	}
-	return true
-}
-
-func constExprReferencesAnyName(expr ast.Expression, names map[string]struct{}) bool {
-	switch expr.Kind {
-	case ast.ExprIdent:
-		_, ok := names[strings.TrimSpace(expr.Name)]
-		return ok
-	case ast.ExprUnary:
-		return expr.Operand != nil && constExprReferencesAnyName(*expr.Operand, names)
-	case ast.ExprBinary:
-		return (expr.Left != nil && constExprReferencesAnyName(*expr.Left, names)) ||
-			(expr.Right != nil && constExprReferencesAnyName(*expr.Right, names))
-	case ast.ExprCall:
-		if expr.Callee != nil && constExprReferencesAnyName(*expr.Callee, names) {
-			return true
-		}
-		for _, arg := range expr.Args {
-			if constExprReferencesAnyName(arg, names) {
-				return true
-			}
-		}
-	case ast.ExprSelector:
-		return expr.Operand != nil && constExprReferencesAnyName(*expr.Operand, names)
-	case ast.ExprIndex:
-		return (expr.Operand != nil && constExprReferencesAnyName(*expr.Operand, names)) ||
-			(expr.Index != nil && constExprReferencesAnyName(*expr.Index, names))
-	case ast.ExprSlice:
-		return (expr.Operand != nil && constExprReferencesAnyName(*expr.Operand, names)) ||
-			(expr.Start != nil && constExprReferencesAnyName(*expr.Start, names)) ||
-			(expr.End != nil && constExprReferencesAnyName(*expr.End, names)) ||
-			(expr.Max != nil && constExprReferencesAnyName(*expr.Max, names))
-	case ast.ExprComposite:
-		for _, item := range expr.Items {
-			if (item.Key != nil && constExprReferencesAnyName(*item.Key, names)) ||
-				constExprReferencesAnyName(item.Value, names) {
-				return true
-			}
-		}
-	case ast.ExprConvert, ast.ExprAssert, ast.ExprAddr, ast.ExprDeref, ast.ExprReceive:
-		return expr.Operand != nil && constExprReferencesAnyName(*expr.Operand, names)
-	}
-	return false
 }

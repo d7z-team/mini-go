@@ -1,7 +1,6 @@
 package runtime
 
 import (
-	"context"
 	cryptorand "crypto/rand"
 	"errors"
 	"fmt"
@@ -9,12 +8,15 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/d7z-team/mini-go/ffi"
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
 type vm struct {
+	deferGroupsMu                sync.Mutex
+	deferGroups                  map[guestRef]*deferGroup
 	leaseMu                      sync.Mutex
 	activeSlices                 int
 	owner                        atomic.Bool
@@ -92,7 +94,10 @@ const (
 )
 
 type vmResult struct {
-	Values []vmValue
+	Values        []vmValue
+	snapshot      RunResult
+	snapshotErr   error
+	snapshotReady bool
 }
 
 type Error struct {
@@ -225,6 +230,7 @@ type InstanceOptions struct {
 	// Entropy reads are serialized. Readers implementing ReadContext receive execution cancellation.
 	Entropy io.Reader
 	Limits  Limits
+	Budget  *ServiceBudget
 	// Parallelism bounds simultaneously running guest tasks in this instance.
 	// Zero selects one worker. Tasks share the process-wide bounded executor;
 	// the instance never creates a goroutine per guest task.
@@ -252,14 +258,19 @@ type Limits struct {
 	MaxTasks     int
 	// MaxGuestBytes bounds the managed heap's occupied and reserved logical
 	// payload. MaxResidentBytes bounds admitted managed pages and metadata;
-	// zero leaves resident capacity uncapped. Resident accounting covers
+	// zero selects the default. Resident accounting covers
 	// runtime-owned storage and intentionally does not claim to cap arbitrary
 	// host allocations made by providers.
-	MaxGuestBytes        int64
-	MaxResidentBytes     int64
-	MaxPendingEvents     int
-	MaxBoundaryDepth     int
-	MaxBoundaryBytes     int64
+	MaxGuestBytes    int64
+	MaxResidentBytes int64
+	MaxPendingEvents int
+	MaxBoundaryDepth int
+	MaxBoundaryBytes int64
+	// MaxResultSnapshotBytes bounds construction of one result, including scratch.
+	MaxResultSnapshotBytes int64
+	// MaxScopeDuration bounds named invocations and their derived work.
+	// Zero selects the default. UnlimitedScopeDuration disables this deadline.
+	MaxScopeDuration     time.Duration
 	MaxRetainedRevisions int
 	// Dynamic reflection metadata is retained for the Instance lifetime.
 	MaxDynamicTypes     int
@@ -492,7 +503,7 @@ func (vm *vm) finishPreparedOutcomeForProgram(outcome runOutcome, program bool) 
 		vm.machine.publishScopeRoot(vm.machine.foreground.id, outcome.state, outcome.err)
 	}
 	switch {
-	case outcome.err != nil && !errors.Is(outcome.err, context.Canceled) && (program || !isScopePolicyError(outcome.err)):
+	case outcome.err != nil && outcome.state != ExecutionCanceled && (program || !isScopePolicyError(outcome.err)):
 		vm.machine.abortTasks(outcome.err)
 		vm.finishRun()
 	case program:

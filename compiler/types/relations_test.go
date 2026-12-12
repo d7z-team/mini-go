@@ -60,8 +60,8 @@ func TestRelationsAssignablePreservesNamedAndWaitableRules(t *testing.T) {
 	relations := NewRelations(table)
 	score := TypeRef{Kind: Named, Node: "node.score"}
 	level := TypeRef{Kind: Named, Node: "node.level"}
-	if got := relations.Assignable(score, intType); !got.OK {
-		t.Fatalf("defined type should remain assignable to unnamed primitive boundary: %#v", got)
+	if got := relations.Assignable(score, intType); got.OK || got.Code != RelationBothTypesNamed {
+		t.Fatalf("distinct defined primitive types require conversion: %#v", got)
 	}
 	if got := relations.Assignable(score, level); got.OK || got.Code != RelationBothTypesNamed {
 		t.Fatalf("distinct defined types should not be assignable: %#v", got)

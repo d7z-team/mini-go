@@ -26,7 +26,10 @@ func validateDefinedType(path string, typ types.TypeNode, refs artifactRefs, tab
 		if strings.TrimSpace(method.Name) == "" {
 			return missingValidationError(methodPath+".name", errors.New("missing method name"))
 		}
-		owner := strings.TrimSpace(method.ModulePath)
+		owner := strings.TrimSpace(method.DefinitionModule)
+		if owner == "" {
+			owner = strings.TrimSpace(method.ModulePath)
+		}
 		if owner == "" {
 			owner = refs.modulePath
 		}

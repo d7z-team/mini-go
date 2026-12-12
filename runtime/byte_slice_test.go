@@ -63,22 +63,14 @@ func TestByteSliceCopyAcrossConcurrentStorageOwners(t *testing.T) {
 	}
 }
 
-func TestPackedByteSliceSharesViewAndSeparatesOwnedCopy(t *testing.T) {
-	value := newByteSliceHeaderValue("Slice<Uint8>", []byte{1, 2, 3}, 3, 3)
-	header := value.Data.(*vmSlice)
-	view := newSliceViewValue("Slice<Uint8>", header, 1, 2, 2)
-	if err := view.Data.(*vmSlice).setValueAt(0, newVMValue("Uint8", uint64(9))); err != nil {
-		t.Fatal(err)
-	}
-	if got := header.ByteBacking[1]; got != 9 {
-		t.Fatalf("shared byte = %d, want 9", got)
-	}
-	owned := newByteSliceHeaderValue("Slice<Uint8>", append([]byte(nil), header.ByteBacking...), 3, 3)
-	if err := owned.Data.(*vmSlice).setValueAt(0, newVMValue("Uint8", uint64(7))); err != nil {
-		t.Fatal(err)
-	}
-	if got := header.ByteBacking[0]; got != 1 {
-		t.Fatalf("owned copy changed source byte to %d", got)
+func TestByteSliceCopyOverInlineStorage(t *testing.T) {
+	raw := []byte("abcdef")
+	source := &vmSlice{inlineRaw: raw, Start: 1, Len: 3, Cap: 5}
+	destination := &vmSlice{inlineRaw: raw, Start: 2, Len: 3, Cap: 4}
+	before := destination.bytes()
+	destination.copyBytesFrom(source, 3)
+	if string(before) != "cde" || string(raw) != "abbcdf" {
+		t.Fatalf("snapshot = %q, backing = %q", before, raw)
 	}
 }
 
@@ -148,9 +140,8 @@ func TestAppendExpandedStringWritesDirectlyToByteSlice(t *testing.T) {
 	if text.Data != "gomini" {
 		t.Fatalf("append result = %q, want %q", text.Data, "gomini")
 	}
-	header := result.Data.(*vmSlice)
-	if &header.ByteBacking[0] != &backing[0] {
-		t.Fatal("append with spare capacity replaced the byte backing")
+	if got := string(backing[:6]); got != "gomini" {
+		t.Fatalf("append with spare capacity left the original backing at %q", got)
 	}
 	if target.Data.(*vmSlice).Len != 2 {
 		t.Fatal("append changed the source slice header")

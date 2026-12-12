@@ -116,7 +116,7 @@ func (walker *runtimeValueWalker) value(value vmValue) {
 		if data.handlerModule != nil {
 			walker.visitRevision(data.handlerModule.revision)
 		}
-		walker.value(newVMValue(data.functionType, data.handler))
+		walker.value(newVMValue(value.Type, data.handler))
 	case vmValue:
 		walker.value(data)
 	case *vmPointer:

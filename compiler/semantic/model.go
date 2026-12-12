@@ -122,16 +122,17 @@ type CompositeInfo struct {
 	Element       types.TypeRef
 	Fields        []CompositeField
 	Initializers  []Selection
-	ModulePath    string
+	External      bool
 	InferredArray bool
 }
 
 type CompositeField struct {
-	Name     string
-	Type     types.TypeRef
-	Tag      string
-	Embedded bool
-	Variadic bool
+	PackagePath string
+	Name        string
+	Type        types.TypeRef
+	Tag         string
+	Embedded    bool
+	Variadic    bool
 }
 
 // GenericMethod is a source declaration, not a runtime method-set entry.
@@ -164,13 +165,13 @@ const (
 )
 
 type SwitchCaseInfo struct {
-	Node       ast.NodeID
-	Types      []types.TypeRef
-	Binding    types.TypeRef
-	Implements []bool
-	TypeSets   []bool
-	Nil        bool
-	Default    bool
+	Node     ast.NodeID
+	Types    []types.TypeRef
+	Binding  types.TypeRef
+	Allowed  []bool
+	TypeSets []bool
+	Nil      bool
+	Default  bool
 }
 
 type SwitchInfo struct {
@@ -230,6 +231,7 @@ const (
 	CallMethod
 	CallInterfaceMethod
 	CallIntrinsic
+	CallLayout
 )
 
 type CallInfo struct {
@@ -243,6 +245,8 @@ type CallInfo struct {
 
 type InstanceInfo struct {
 	Generic  ObjectID
+	Operand  ast.NodeID
+	Base     types.TypeRef
 	TypeArgs []types.TypeRef
 }
 
@@ -307,6 +311,15 @@ func (p *ProgramInfo) Object(id ObjectID) (Object, bool) {
 // to format the type.
 func (p *ProgramInfo) TypeExact(ref types.TypeRef) bool {
 	return p != nil && p.TypeTable.TypeExact(ref)
+}
+
+// IsBuiltinCall checks the resolved callee, including lexical shadowing.
+func (p *ProgramInfo) IsBuiltinCall(expr *ast.Expression, name string) bool {
+	if p == nil || expr == nil || expr.Kind != ast.ExprCall {
+		return false
+	}
+	call := p.Calls[expr.NodeID]
+	return call.Kind == CallBuiltin && p.Objects[call.Callee].Name == name
 }
 
 func (p *ProgramInfo) Constant(node ast.NodeID) (constant.Value, bool) {

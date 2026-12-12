@@ -1,0 +1,8 @@
+package main
+
+func Main() int64 {
+	break // ERROR ast.branch.break.outside
+	return 0
+}
+
+func main() {}

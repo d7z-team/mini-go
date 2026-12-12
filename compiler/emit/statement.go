@@ -165,7 +165,8 @@ func (l *slotLowerer) statement(stmt hir.Statement) error {
 	case hir.StmtReturn:
 		if len(stmt.Results) == 1 {
 			condition := stmt.Results[0]
-			if condition.Kind == hir.ExprBinary && (condition.Operator == "&&" || condition.Operator == "||") && condition.Left != nil && condition.Right != nil {
+			if condition.Kind == hir.ExprBinary && (condition.Operator == "&&" || condition.Operator == "||") &&
+				condition.Left != nil && condition.Right != nil && condition.Type.Kind != types.Named {
 				l.labels++
 				short := "slot.return.short." + strconv.Itoa(l.labels)
 				when := condition.Operator == "||"
@@ -238,7 +239,12 @@ func (l *slotLowerer) statement(stmt hir.Statement) error {
 	case hir.StmtPanic:
 		op, children = ir.OpPanic, []hir.Expression{stmt.Expr}
 	case hir.StmtDefer:
-		op, payload, children = ir.OpDeferPush, ir.DeferPayload{OwnerDepth: stmt.DeferOwnerDepth}, []hir.Expression{stmt.Expr}
+		op, children = ir.OpDeferPush, []hir.Expression{stmt.Expr}
+		if stmt.Object.Kind != "" {
+			op, children = ir.OpDeferPushTo, []hir.Expression{stmt.Object, stmt.Expr}
+		}
+	case hir.StmtDeferGroup:
+		op, children = ir.OpDeferGroup, []hir.Expression{stmt.Expr}
 	case hir.StmtJumpIf:
 		return l.branch(stmt.Expr, stmt.Label, !stmt.BranchNegated)
 	case hir.StmtJump:

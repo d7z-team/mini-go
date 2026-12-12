@@ -1,0 +1,6 @@
+package main
+
+func main() {
+	n := 42
+	for n := n { println(n); break } // ERROR parser.for.condition
+}

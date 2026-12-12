@@ -1,0 +1,18 @@
+package main
+
+const n, m = 2, 3
+
+type Product [n * m]int
+type Maximum [max(n, m)]int
+type Size [len([n]int{})]int
+type Ref[T *int,] struct{ Value T }
+type Sequence[T *[]int] struct{ Value T }
+
+func pair(a, b [n]int) int { return a[0] + b[0] }
+
+func main() {
+	x := pair(Size{40}, [n]int{2})
+	p := Ref[*int]{&x}
+	s := Sequence[*[]int]{&[]int{1}}
+	println(len(Product{}), len(Maximum{}), len(Size{}), *p.Value, len(*s.Value))
+}

@@ -1,0 +1,7 @@
+package main
+
+type S[T any] struct{}
+
+func (S[T]) M[T any](v T) T { return v } // ERROR semantic.scope.duplicate
+
+func main() {}

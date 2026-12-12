@@ -1,0 +1,4 @@
+package main
+
+func f() int { return 1, 2 } // ERROR hirgen.return.results
+func main()  {}

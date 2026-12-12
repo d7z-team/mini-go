@@ -21,7 +21,13 @@ struct Vector {
 
 #[test]
 fn executes_go_compiler_images_at_every_optimization_level() {
-    execute_vectors(|vector| !vector.name.starts_with("stdlib_"));
+    execute_vectors(|vector| {
+        !vector.name.starts_with("stdlib_")
+            || matches!(
+                vector.name.as_str(),
+                "stdlib_go_language_semantics" | "stdlib_generic_identity" | "stdlib_layout"
+            )
+    });
 }
 
 #[test]

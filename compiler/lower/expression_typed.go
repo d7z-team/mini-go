@@ -38,7 +38,7 @@ func (l *lowerer) lowerExpressionInTypeOptions(expr ast.Expression, targetType s
 	if l.suppressConstantArithmetic == 0 && !l.validateConstantArithmetic(expr, scope) {
 		return ir.Expression{}, false
 	}
-	if targetType != "" && l.isNilAssignableType(targetType) && isNilLiteral(expr) {
+	if targetType != "" && l.isNilAssignableType(targetType) && l.semantic.IsNil(expr) {
 		return ir.Expression{Kind: ir.ExprLiteral, Type: l.hirType(l.resolveType(targetType)), Value: constant.Scalar("null")}, true
 	}
 	if expr.Kind == ast.ExprComposite && (expr.Type == nil || expr.Type.Kind == ast.TypeInvalid) {
@@ -133,7 +133,7 @@ func (l *lowerer) lowerUntypedConstInterfaceDefault(expr ast.Expression, targetT
 	if targetType == "" || !l.isInterfaceValueType(targetType) {
 		return ir.Expression{}, false, false
 	}
-	if isNilLiteral(expr) {
+	if l.semantic.IsNil(expr) {
 		return ir.Expression{Kind: ir.ExprLiteral, Type: l.hirType(targetType), Value: constant.Scalar("null")}, true, true
 	}
 	if !l.untypedConstExpression(expr, scope) {
@@ -155,7 +155,7 @@ func (l *lowerer) lowerUntypedConstInterfaceDefault(expr ast.Expression, targetT
 	if targetType == "Any" {
 		return ir.Expression{Kind: ir.ExprConvert, Type: l.hirType("Any"), Operand: &literal}, true, true
 	}
-	if !l.assignableType(typ, targetType) {
+	if !l.assignmentRelation(typ, targetType).OK {
 		l.add("hirgen.assign.type", fmt.Sprintf("cannot assign %s to %s", typ, targetType), expr.Span)
 		return ir.Expression{}, true, false
 	}
@@ -194,145 +194,6 @@ func (l *lowerer) lowerIndexExpression(expr ast.Expression, targetType string, s
 	}
 	l.add("hirgen.index.type", "index expression must be integer, got "+firstNonEmpty(sourceType, "unknown"), expr.Span)
 	return ir.Expression{}, false
-}
-
-func (l *lowerer) validateConstantIndexRange(expr ast.Expression, scope *funcScope) bool {
-	if expr.Operand == nil || expr.Index == nil {
-		return true
-	}
-	objectType := l.expressionType(*expr.Operand, scope)
-	if _, _, ok := l.mapKeyValueTypes(objectType); ok {
-		return true
-	}
-	index, ok := l.constantIndexValue(*expr.Index, scope)
-	if !ok {
-		return true
-	}
-	if index < 0 {
-		l.add("hirgen.index.negative", "constant index must be non-negative", expr.Index.Span)
-		return false
-	}
-	if length, ok := l.constantIndexBound(*expr.Operand, objectType, scope); ok && uint64(index) >= length {
-		l.add("hirgen.index.range", "constant index is out of range", expr.Index.Span)
-		return false
-	}
-	return true
-}
-
-func (l *lowerer) constantIndexValue(expr ast.Expression, scope *funcScope) (int64, bool) {
-	raw, typ, ok := l.constValue(expr, scope)
-	if !ok {
-		return 0, false
-	}
-	typ = strings.TrimSpace(typ)
-	if typ == "" || typ == "Any" {
-		typ = inferConstantDefaultType(raw)
-	}
-	if value, ok := l.constExactInteger(raw, typ); ok {
-		if constant.CompareSignedDecimal(value, minInt64Text) < 0 {
-			return minInt64Value, true
-		}
-		if constant.CompareSignedDecimal(value, maxInt64Text) > 0 {
-			return maxInt64Value, true
-		}
-		return constant.SignedDecimalInt64(value)
-	}
-	return 0, false
-}
-
-func (l *lowerer) constantIndexBound(operand ast.Expression, objectType string, scope *funcScope) (uint64, bool) {
-	if length, _, ok := l.arrayTypeInfo(objectType); ok {
-		return uint64(length), length >= 0
-	}
-	if arrayType, ok := l.pointerArrayType(objectType); ok {
-		length, _, ok := l.arrayTypeInfo(arrayType)
-		return uint64(length), ok && length >= 0
-	}
-	if !l.isStringType(objectType) {
-		return 0, false
-	}
-	raw, typ, ok := l.constValue(operand, scope)
-	if !ok {
-		return 0, false
-	}
-	text, ok := l.constString(raw, typ)
-	if !ok {
-		return 0, false
-	}
-	return uint64(len([]byte(text))), true
-}
-
-func (l *lowerer) validateFullSliceExpression(expr ast.Expression, scope *funcScope) bool {
-	if expr.Operand == nil || expr.Max == nil {
-		return true
-	}
-	objectType := l.expressionType(*expr.Operand, scope)
-	if l.isStringType(objectType) {
-		l.add("hirgen.slice.full_string", "full slice expression is not valid for strings", expr.Span)
-		return false
-	}
-	if !l.isSliceType(objectType) && !l.isArrayType(objectType) && !l.pointerArrayTypeOK(objectType) {
-		l.add("hirgen.slice.full_type", "full slice expression requires an array, pointer to array, or slice operand", expr.Span)
-		return false
-	}
-	return l.validateConstantFullSliceBounds(expr, objectType, scope)
-}
-
-func (l *lowerer) validateConstantFullSliceBounds(expr ast.Expression, objectType string, scope *funcScope) bool {
-	low, lowOK := int64(0), true
-	lowSpan := expr.Span
-	if expr.Start != nil {
-		var ok bool
-		low, ok = l.constantIndexValue(*expr.Start, scope)
-		lowOK = ok
-		lowSpan = expr.Start.Span
-	}
-	high, highOK := int64(0), false
-	highSpan := expr.Span
-	if expr.End != nil {
-		var ok bool
-		high, ok = l.constantIndexValue(*expr.End, scope)
-		highOK = ok
-		highSpan = expr.End.Span
-	}
-	maxIndex, maxOK := l.constantIndexValue(*expr.Max, scope)
-	if lowOK && low < 0 {
-		l.add("hirgen.slice.negative", "constant slice index must be non-negative", lowSpan)
-		return false
-	}
-	if highOK && high < 0 {
-		l.add("hirgen.slice.negative", "constant slice index must be non-negative", highSpan)
-		return false
-	}
-	if maxOK && maxIndex < 0 {
-		l.add("hirgen.slice.negative", "constant slice index must be non-negative", expr.Max.Span)
-		return false
-	}
-	if lowOK && highOK && low > high {
-		l.add("hirgen.slice.order", "constant full slice indexes must satisfy low <= high <= max", expr.Span)
-		return false
-	}
-	if highOK && maxOK && high > maxIndex {
-		l.add("hirgen.slice.order", "constant full slice indexes must satisfy low <= high <= max", expr.Span)
-		return false
-	}
-	bound, boundOK := l.constantIndexBound(*expr.Operand, objectType, scope)
-	if !boundOK {
-		return true
-	}
-	if lowOK && uint64(low) > bound {
-		l.add("hirgen.slice.range", "constant slice index is out of range", lowSpan)
-		return false
-	}
-	if highOK && uint64(high) > bound {
-		l.add("hirgen.slice.range", "constant slice index is out of range", highSpan)
-		return false
-	}
-	if maxOK && uint64(maxIndex) > bound {
-		l.add("hirgen.slice.range", "constant slice index is out of range", expr.Max.Span)
-		return false
-	}
-	return true
 }
 
 func (l *lowerer) lowerElidedCompositeInType(expr ast.Expression, targetType string, scope *funcScope) (ir.Expression, bool) {
@@ -375,7 +236,7 @@ func (l *lowerer) lowerModuleTypeConversionCall(expr ast.Expression, scope *func
 		return ir.Expression{}, true
 	}
 	target := l.selectorConversionType(*expr.Callee, scope)
-	if isNilLiteral(expr.Args[0]) && l.isNilAssignableType(target) {
+	if l.semantic.IsNil(expr.Args[0]) && l.isNilAssignableType(target) {
 		return ir.Expression{Kind: ir.ExprLiteral, Type: l.hirType(target), Value: constant.Scalar("null")}, true
 	}
 	operand, ok := l.lowerExpression(expr.Args[0], scope)

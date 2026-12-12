@@ -1,6 +1,7 @@
 import { CONTRACT, Kind, Opcode, PrimitiveKind, ReflectOp } from "../src/vm/contract.generated";
 import assert from "node:assert/strict";
 import { test } from "vitest";
+import { UNLIMITED_STEPS } from "../src/runtime/client";
 import { VirtualMachine } from "../src/vm/vm";
 import { computeImplementations } from "../src/vm/compute";
 import {
@@ -103,7 +104,9 @@ test("manifest module order follows UTF-8 bytes across Unicode planes", async ()
 });
 
 test.each(allRuntimeVectors)("direct VM executes $name O$optimization", async (vector) => {
-  const vm = await VirtualMachine.create(vector.bytes, {});
+  const vm = await VirtualMachine.create(vector.bytes, {}).catch((error) => {
+    throw new Error(`${error.path ?? "image"}: ${error.message}`, { cause: error });
+  });
   initializeVM(vm, `${vector.name} O${vector.optimization}`);
   const execution = vm.start("default", []);
   let state;
@@ -839,7 +842,7 @@ test("profile counts avoid clock reads unless timing is explicitly enabled", asy
 
 test("step counter promotes after the safe Number range without losing exactness", async () => {
   const vm = await VirtualMachine.create(runtimeVector("arithmetic").bytes, {
-    limits: { maxSteps: 0 },
+    limits: { maxSteps: UNLIMITED_STEPS },
   });
   initializeVM(vm, "step counter promotion");
   const before = vm.stats().steps;

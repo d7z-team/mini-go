@@ -1,0 +1,41 @@
+package main
+
+type Named []int
+type Seq2[K, V any] func(func(K, V) bool)
+type Box[T any] struct{ V T }
+
+func identity[T any](value T) T {
+	return value
+}
+
+func clone[S ~[]E, E any](value S) S { return value }
+
+func all[S ~[]E, E any](values S) Seq2[int, E] {
+	return func(yield func(int, E) bool) {
+		for i, value := range values {
+			if !yield(i, value) {
+				return
+			}
+		}
+	}
+}
+
+func collect[K comparable, V any](seq Seq2[K, V]) map[K]V {
+	result := make(map[K]V)
+	for key, value := range seq {
+		result[key] = value
+	}
+	return result
+}
+
+func main() {
+	println(identity[int](1), identity[string]("value"))
+	values := clone(Named{1, 2})
+	sequence := all(values)
+	mapping := collect(sequence)
+	println(mapping[0], mapping[1], clone[Named](nil) == nil)
+
+	number := identity(func(v int) int { return v + 1 })
+	text := identity(func(v string) string { return v + "!" })
+	println(number(41), text("go"), len(Box[[2]int]{}.V), len(Box[[3]int]{}.V))
+}

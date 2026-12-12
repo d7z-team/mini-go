@@ -29,7 +29,6 @@ var payloadSpecs = []PayloadSpec{
 	{Name: "call_interface", Fields: []FieldSpec{{Name: "interface_type", Type: "canonical-type", Required: true}, {Name: "method", Type: "method-name", Required: true}, {Name: "arg_count", Type: "int", Required: true, Rule: "non-negative"}, {Name: "result_count", Type: "int", Rule: "non-negative"}}},
 	{Name: "closure", Fields: []FieldSpec{{Name: "module_path", Type: "module-path", Rule: "optional exact target module; omitted for the current module"}, {Name: "function", Type: "function-id", Required: true}, {Name: "captures", Type: "[]address", Rule: "local, upvalue or global captures in the creating frame"}}},
 	{Name: "return", Fields: []FieldSpec{{Name: "result_count", Type: "int", Required: true, Rule: "non-negative"}}},
-	{Name: "defer", Fields: []FieldSpec{{Name: "owner_depth", Type: "int", Rule: "optional non-negative caller depth; omitted or zero registers on the current frame"}}},
 	{Name: "call_import", Fields: []FieldSpec{{Name: "name", Type: "string", Required: true, Rule: "versioned host symbol"}, {Name: "signature", Type: "string", Required: true, Rule: "canonical host signature"}, {Name: "route", Type: "string"}, {Name: "contract_hash", Type: "string"}, {Name: "receiver_hash", Type: "string"}, {Name: "ownership", Type: "string"}}},
 }
 
@@ -50,7 +49,7 @@ var opcodeSpecs = []OpcodeSpec{
 	{Op: "return", Arity: OperandArity{Kind: "payload"}, Category: "control", Payload: "return", Operands: "read count", Terminal: true},
 	{Op: "panic", Arity: OperandArity{Kind: "fixed", Inputs: 1, Outputs: 0}, Category: "control", Operands: "read panic value", Terminal: true},
 	{Op: "recover", Arity: OperandArity{Kind: "fixed", Inputs: 0, Outputs: 1}, Category: "control", Operands: "write recovered panic value"},
-	{Op: "defer_push", Arity: OperandArity{Kind: "fixed", Inputs: 1, Outputs: 0}, Category: "control", Payload: "defer", Operands: "read function", Notes: "owner_depth lets compiler-lowered helper frames register a deferred call on an enclosing source frame"},
+	{Op: "defer_push", Arity: OperandArity{Kind: "fixed", Inputs: 1, Outputs: 0}, Category: "control", Operands: "read function", Notes: "register a deferred call on the current activation"},
 	{Op: "call_value", Arity: OperandArity{Kind: "payload"}, Category: "call", Payload: "call", Operands: "read callee and args, write results"},
 	{Op: "call_direct", Arity: OperandArity{Kind: "payload"}, Category: "call", Payload: "call", Operands: "read args, write results; results may target distinct private locals"},
 	{Op: "tail_call_direct", Arity: OperandArity{Kind: "payload"}, Category: "call", Payload: "call", Operands: "read args and complete through target", Terminal: true},
@@ -108,6 +107,8 @@ var opcodeSpecs = []OpcodeSpec{
 	{Op: "sha256_compress", Category: "compute", Extension: "sha256_compress", Arity: OperandArity{Kind: "fixed", Inputs: 2, Outputs: 1}, Operands: "compress one 64-byte block", Notes: "Requires exactly 64 input bytes. Reads state and block and returns the updated state by value."},
 	{Op: "string_decode_rune", Category: "composite", Arity: OperandArity{Kind: "fixed", Inputs: 2, Outputs: 2}, Operands: "read string and byte index, write rune and next byte index"},
 	{Op: "switch_value", Category: "control", Payload: "switch_value", Arity: OperandArity{Kind: "fixed", Inputs: 1}, Operands: "read a value and branch to a constant case or default", Terminal: true},
+	{Op: "defer_group", Arity: OperandArity{Kind: "fixed", Inputs: 1}, Category: "control", Operands: "read key", Notes: "register a defer group on the current activation using a fresh local cell address"},
+	{Op: "defer_push_to", Arity: OperandArity{Kind: "fixed", Inputs: 2}, Category: "control", Operands: "read key, function", Notes: "register a deferred call on a live defer group within the instance"},
 }
 
 var knownOpcodes = func() map[string]Opcode {

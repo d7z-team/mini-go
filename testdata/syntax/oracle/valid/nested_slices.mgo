@@ -1,0 +1,13 @@
+package main
+
+type cell struct{ value int }
+
+func reset(lines [][]cell) {
+	lines[0] = lines[0][:0]
+}
+
+func main() {
+	lines := [][]cell{{{42}}}
+	reset(lines)
+	println(len(lines[0]), cap(lines[0]))
+}

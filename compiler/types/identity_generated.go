@@ -14,6 +14,7 @@ func EncodeIdentityField(w *identity.Writer, value Field) {
 	EncodeIdentityTypeRef(w, value.Type)
 	w.String(string(value.Tag))
 	w.Bool(bool(value.Embedded))
+	w.String(string(value.PackagePath))
 	w.LeaveStructure()
 }
 
@@ -44,6 +45,7 @@ func EncodeIdentityMethod(w *identity.Writer, value Method) {
 	EncodeIdentityFunctionSignature(w, value.Signature)
 	w.String(string(value.FunctionID))
 	w.String(string(value.ModulePath))
+	w.String(string(value.DefinitionModule))
 	w.LeaveStructure()
 }
 
@@ -67,6 +69,7 @@ func EncodeIdentityTypeNode(w *identity.Writer, value TypeNode) {
 	w.String(string(value.Name))
 	w.Uint(uint64(value.Primitive))
 	EncodeIdentityTypeKey(w, value.Identity)
+	w.String(string(value.InstanceModule))
 	w.Bool(bool(value.Alias))
 	EncodeIdentityTypeRef(w, value.AliasTarget)
 	EncodeIdentityTypeRef(w, value.Underlying)

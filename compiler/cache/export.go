@@ -22,7 +22,7 @@ import (
 
 const (
 	ExportFormat  = "mini-go-package-export"
-	ExportVersion = 22
+	ExportVersion = 27
 )
 
 type PackageData struct {
@@ -91,11 +91,13 @@ type GenericTemplate struct {
 	Kind        string                 `json:"kind"`
 	Name        string                 `json:"name"`
 	Type        string                 `json:"type,omitempty"`
+	Underlying  string                 `json:"underlying,omitempty"`
 	Receiver    string                 `json:"receiver,omitempty"`
 	TypeParams  []GenericTypeParameter `json:"type_params,omitempty"`
 	Decl        ast.Decl               `json:"decl"`
 	References  []GenericReference     `json:"references,omitempty"`
 	Expressions []GenericExpression    `json:"expressions,omitempty"`
+	Bindings    []GenericExpression    `json:"bindings,omitempty"`
 }
 
 type GenericExpression struct {
@@ -233,17 +235,25 @@ func (p PackageData) Validate() error {
 				return fmt.Errorf("generic template %q has an invalid package reference", template.DeclID)
 			}
 		}
+		for _, binding := range template.Bindings {
+			if binding.Node == 0 || binding.Type.Kind != types.TypeParameter {
+				return fmt.Errorf("generic template %q has an invalid type parameter binding", template.DeclID)
+			}
+			if _, found := p.TypeTable.Node(binding.Type); !found {
+				return fmt.Errorf("generic template %q refers to a missing type parameter", template.DeclID)
+			}
+		}
 		switch template.Kind {
 		case "type":
-			if template.Decl.Kind != ast.DeclType || len(template.Decl.Type.TypeParams) == 0 {
+			if template.Decl.Kind != ast.DeclType || template.Decl.Type == nil || len(template.Decl.Type.TypeParams) == 0 {
 				return fmt.Errorf("generic template %q has an invalid type declaration", template.DeclID)
 			}
 		case "function":
-			if template.Decl.Kind != ast.DeclFunc || len(template.Decl.Func.TypeParams) == 0 || template.Decl.Func.Receiver != nil {
+			if template.Decl.Kind != ast.DeclFunc || template.Decl.Func == nil || len(template.Decl.Func.TypeParams) == 0 || template.Decl.Func.Receiver != nil {
 				return fmt.Errorf("generic template %q has an invalid function declaration", template.DeclID)
 			}
 		case "method":
-			if template.Decl.Kind != ast.DeclFunc || template.Decl.Func.Receiver == nil {
+			if template.Decl.Kind != ast.DeclFunc || template.Decl.Func == nil || template.Decl.Func.Receiver == nil {
 				return fmt.Errorf("generic template %q has an invalid method declaration", template.DeclID)
 			}
 		default:
@@ -376,7 +386,7 @@ func (p PackageData) Hash() (string, error) {
 		}
 	}
 	data.Constants = constants
-	w := identity.New("mini-go/export/binary/v11")
+	w := identity.New("mini-go/export/binary/v13")
 	EncodeIdentityPackageData(w, data)
 	sum, err := w.Sum()
 	if err != nil {

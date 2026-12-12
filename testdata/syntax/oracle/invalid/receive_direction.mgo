@@ -1,0 +1,4 @@
+package main
+
+func f(ch chan<- int) { <-ch } // ERROR semantic.receive.channel
+func main()           {}

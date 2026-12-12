@@ -1230,26 +1230,23 @@ func (w *inlineWriter) writeStatement(v *hir.Statement) {
 	if v.BranchNegated {
 		mask |= 1 << 17
 	}
-	if v.DeferOwnerDepth != 0 {
+	if len(v.Targets) != 0 {
 		mask |= 1 << 18
 	}
-	if len(v.Targets) != 0 {
+	if len(v.SelectCases) != 0 {
 		mask |= 1 << 19
 	}
-	if len(v.SelectCases) != 0 {
+	if v.SelectDefault {
 		mask |= 1 << 20
 	}
-	if v.SelectDefault {
+	if len(v.TypeCases) != 0 {
 		mask |= 1 << 21
 	}
-	if len(v.TypeCases) != 0 {
+	if len(v.ValueCases) != 0 {
 		mask |= 1 << 22
 	}
-	if len(v.ValueCases) != 0 {
-		mask |= 1 << 23
-	}
 	if len(v.DefaultLocal) != 0 {
-		mask |= 1 << 24
+		mask |= 1 << 23
 	}
 	w.word(mask)
 	if mask&(1<<0) != 0 {
@@ -1342,9 +1339,6 @@ func (w *inlineWriter) writeStatement(v *hir.Statement) {
 		w.boolean(v.BranchNegated)
 	}
 	if mask&(1<<18) != 0 {
-		w.signed(int64(v.DeferOwnerDepth))
-	}
-	if mask&(1<<19) != 0 {
 		if len(v.Targets) == 0 {
 			w.word(0)
 		} else {
@@ -1354,7 +1348,7 @@ func (w *inlineWriter) writeStatement(v *hir.Statement) {
 			}
 		}
 	}
-	if mask&(1<<20) != 0 {
+	if mask&(1<<19) != 0 {
 		if len(v.SelectCases) == 0 {
 			w.word(0)
 		} else {
@@ -1364,10 +1358,10 @@ func (w *inlineWriter) writeStatement(v *hir.Statement) {
 			}
 		}
 	}
-	if mask&(1<<21) != 0 {
+	if mask&(1<<20) != 0 {
 		w.boolean(v.SelectDefault)
 	}
-	if mask&(1<<22) != 0 {
+	if mask&(1<<21) != 0 {
 		if len(v.TypeCases) == 0 {
 			w.word(0)
 		} else {
@@ -1377,7 +1371,7 @@ func (w *inlineWriter) writeStatement(v *hir.Statement) {
 			}
 		}
 	}
-	if mask&(1<<23) != 0 {
+	if mask&(1<<22) != 0 {
 		if len(v.ValueCases) == 0 {
 			w.word(0)
 		} else {
@@ -1387,7 +1381,7 @@ func (w *inlineWriter) writeStatement(v *hir.Statement) {
 			}
 		}
 	}
-	if mask&(1<<24) != 0 {
+	if mask&(1<<23) != 0 {
 		w.text(string(v.DefaultLocal))
 	}
 }
@@ -1396,7 +1390,7 @@ func (r *inlineReader) readStatement(v *hir.Statement) {
 		return
 	}
 	defer r.leave()
-	mask := r.word(25)
+	mask := r.word(24)
 	if mask&(1<<0) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.Inline = make([]hir.InlineSite, n0)
@@ -1477,9 +1471,6 @@ func (r *inlineReader) readStatement(v *hir.Statement) {
 		v.BranchNegated = r.boolean()
 	}
 	if mask&(1<<18) != 0 {
-		v.DeferOwnerDepth = int(r.signed())
-	}
-	if mask&(1<<19) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.Targets = make([]hir.StoreTarget, n0)
 			for i0 := range v.Targets {
@@ -1487,7 +1478,7 @@ func (r *inlineReader) readStatement(v *hir.Statement) {
 			}
 		}
 	}
-	if mask&(1<<20) != 0 {
+	if mask&(1<<19) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.SelectCases = make([]hir.SelectCase, n0)
 			for i0 := range v.SelectCases {
@@ -1495,10 +1486,10 @@ func (r *inlineReader) readStatement(v *hir.Statement) {
 			}
 		}
 	}
-	if mask&(1<<21) != 0 {
+	if mask&(1<<20) != 0 {
 		v.SelectDefault = r.boolean()
 	}
-	if mask&(1<<22) != 0 {
+	if mask&(1<<21) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.TypeCases = make([]hir.TypeCase, n0)
 			for i0 := range v.TypeCases {
@@ -1506,7 +1497,7 @@ func (r *inlineReader) readStatement(v *hir.Statement) {
 			}
 		}
 	}
-	if mask&(1<<23) != 0 {
+	if mask&(1<<22) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.ValueCases = make([]hir.ValueCase, n0)
 			for i0 := range v.ValueCases {
@@ -1514,7 +1505,7 @@ func (r *inlineReader) readStatement(v *hir.Statement) {
 			}
 		}
 	}
-	if mask&(1<<24) != 0 {
+	if mask&(1<<23) != 0 {
 		v.DefaultLocal = string(r.text())
 	}
 }

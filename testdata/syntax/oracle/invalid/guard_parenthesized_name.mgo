@@ -1,0 +1,9 @@
+package main
+
+func main() {
+	var x any = 42
+	switch (n) := x.(type) { // ERROR parser.short.parenthesized
+	case int:
+		println(n)
+	}
+}

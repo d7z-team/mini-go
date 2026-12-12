@@ -1,0 +1,35 @@
+package main
+
+import (
+	"reflect"
+	"runtime/oracle/lib"
+	"unsafe"
+)
+
+func main() { println(Main()) }
+
+func Main() int {
+	var buf [lib.Width]byte
+	var x lib.Box[uint32]
+	size, align, offset := lib.Layout(x)
+	if len(buf) != 12 || size != 12 || unsafe.Sizeof(x.Get()) != 4 || align != 4 || offset != 4 || unsafe.Offsetof(x.End) != 8 {
+		panic("uint32 box")
+	}
+	y := lib.Box[uint64]{}
+	size, align, offset = lib.Layout(y)
+	if size != 24 || align != 8 || offset != 8 || unsafe.Sizeof(y) != size {
+		panic("uint64 box")
+	}
+	static := reflect.TypeOf(y)
+	if static.Size() != size || uintptr(static.Align()) != align || static.Field(1).Offset != offset || static.Field(2).Offset != unsafe.Offsetof(y.End) {
+		panic("static layout")
+	}
+	dynamic := reflect.StructOf([]reflect.StructField{
+		{Name: "Data", Type: reflect.TypeOf(uint64(0))},
+		{Name: "End", Type: reflect.TypeOf(struct{}{})},
+	})
+	if dynamic.Size() != 16 || dynamic.Align() != 8 || dynamic.Field(1).Offset != 8 {
+		panic("dynamic layout")
+	}
+	return int(size + align + offset + unsafe.Sizeof(uint16(0)))
+}

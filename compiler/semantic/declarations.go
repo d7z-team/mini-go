@@ -41,6 +41,9 @@ func (a *analyzer) predeclareMethodSignature(decl *ast.FuncDecl, scope ScopeID) 
 	if decl.Receiver == nil {
 		return
 	}
+	previousModule := a.definitionModule
+	a.definitionModule = decl.DefinitionModule
+	defer func() { a.definitionModule = previousModule }()
 	scope = a.newScope(ScopeType, decl.NodeID, scope)
 	a.declareReceiverTypeParams(decl.Receiver, scope)
 	a.declareTypeParams(decl.TypeParams, scope)
@@ -56,11 +59,13 @@ func (a *analyzer) predeclareMethodSignature(decl *ast.FuncDecl, scope ScopeID) 
 	if !receiver.Valid() || !validFunctionSignature(signature) {
 		return
 	}
+	receiver = a.info.Relations.ResolveAlias(receiver)
 	owner := receiver
 	if elem, ok := a.info.Relations.View(receiver).Elem(); ok && a.info.Relations.View(receiver).Shape() == types.Pointer {
 		owner = elem
 	}
-	if len(decl.TypeParams) != 0 {
+	owner = a.info.Relations.ResolveAlias(owner)
+	if len(decl.TypeParams) != 0 || owner.Kind == types.Instance {
 		typ := a.storeFunctionType(decl.NodeID, "method", signature)
 		a.declare(scope, ObjectFunc, decl.Name, decl.NodeID, typ, false, false)
 		object, _ := a.info.Lookup(scope, decl.Name)
@@ -76,9 +81,13 @@ func (a *analyzer) predeclareMethodSignature(decl *ast.FuncDecl, scope ScopeID) 
 	if !ok || node.Kind != types.Named {
 		return
 	}
+	definitionModule := ""
+	if !isExported(decl.Name) && a.definitionModule != a.info.ModulePath {
+		definitionModule = a.definitionModule
+	}
 	node.Methods = append(node.Methods, types.Method{
 		Name: strings.TrimSpace(decl.Name), Receiver: receiver, Signature: signature,
-		ModulePath: a.info.ModulePath,
+		ModulePath: a.info.ModulePath, DefinitionModule: definitionModule,
 	})
 	_ = a.info.TypeTable.Replace(node)
 }
@@ -93,6 +102,11 @@ func (a *analyzer) analyzeDecl(decl *ast.Decl, scope ScopeID, local bool) {
 			value = decl.Var
 			kind = ObjectVar
 			mutable = true
+		}
+		if kind == ObjectConst {
+			previous := a.constIndex
+			a.constIndex = value.ConstIndex
+			defer func() { a.constIndex = previous }()
 		}
 		a.analyzeType(&value.Type, scope)
 		for i := range value.Values {
@@ -122,12 +136,23 @@ func (a *analyzer) analyzeDecl(decl *ast.Decl, scope ScopeID, local bool) {
 		}
 		if local {
 			for i, name := range value.Names {
+				if _, exists := a.info.Scopes[scope].Objects[name]; exists {
+					span := decl.Span
+					if i < len(value.NameIDs) {
+						span = value.NameIDs[i].Span
+					}
+					a.addDiagnostic("hirgen.local.duplicate", name+" redeclared in this block", span)
+					continue
+				}
 				typ := declaredType
 				if !typ.Valid() && i < len(inferredTypes) {
 					typ = inferredTypes[i]
 				}
 				a.declare(scope, kind, name, decl.NodeID, typ, mutable, false)
 				if object, ok := a.info.Lookup(scope, name); ok && object.Scope == scope && object.Kind == kind {
+					if kind == ObjectVar && i < len(value.NameIDs) {
+						a.trackLocal(object.ID, value.NameIDs[i])
+					}
 					object.Untyped = kind == ObjectConst && !declaredType.Valid() && i < len(value.Values) && a.info.Exprs[value.Values[i].NodeID].Untyped
 					a.info.Objects[object.ID] = object
 				}
@@ -152,11 +177,21 @@ func (a *analyzer) analyzeDecl(decl *ast.Decl, scope ScopeID, local bool) {
 		}
 	case ast.DeclType:
 		if local {
+			if _, exists := a.info.Scopes[scope].Objects[decl.Type.Name]; exists {
+				a.addDiagnostic("hirgen.local.duplicate", decl.Type.Name+" redeclared in this block", decl.Span)
+				return
+			}
+		}
+		previousDefinition := a.definitionModule
+		if decl.Type.DefinitionModule != "" {
+			a.definitionModule = decl.Type.DefinitionModule
+		}
+		if local {
 			name := decl.Type.Name
 			canonical := "local_type_" + strconv.FormatUint(uint64(decl.NodeID), 10) + "_" + name
 			id := types.TypeID(canonical)
 			key := types.TypeKey{ModulePath: a.info.ModulePath, DeclID: types.DeclID(canonical)}
-			_ = a.info.TypeTable.Add(types.TypeNode{ID: id, Kind: types.Named, Identity: key, Underlying: types.AnyType()})
+			_ = a.info.TypeTable.Add(types.TypeNode{ID: id, Kind: types.Named, Name: name, Identity: key})
 			a.declare(scope, ObjectType, name, decl.NodeID, types.TypeRef{Kind: types.Named, Named: key, Node: id}, false, decl.Type.Alias)
 		}
 		typeScope := scope
@@ -168,6 +203,7 @@ func (a *analyzer) analyzeDecl(decl *ast.Decl, scope ScopeID, local bool) {
 			}
 		}
 		a.analyzeType(&decl.Type.Type, typeScope)
+		a.definitionModule = previousDefinition
 		if object, ok := a.info.Lookup(scope, decl.Type.Name); ok && object.Type.Node != "" {
 			underlying := a.resolvedType(decl.Type.Type)
 			if node, exists := a.info.TypeTable.Node(object.Type); exists && underlying.Valid() {
@@ -199,6 +235,29 @@ func (a *analyzer) analyzeFunc(decl *ast.FuncDecl, parent ScopeID, objectID Obje
 	if decl.DefinitionModule != "" {
 		a.definitionModule = decl.DefinitionModule
 	}
+	scope, signature := a.analyzeSignature(decl, parent)
+	if objectID != "" {
+		object := a.info.Objects[objectID]
+		if validFunctionSignature(signature) {
+			object.Type = a.storeFunctionType(decl.NodeID, "function", signature)
+		}
+		a.info.Objects[objectID] = object
+		a.info.Functions[decl.NodeID] = objectID
+		if len(decl.TypeParams) != 0 {
+			a.info.GenericDecls[objectID] = a.typeParamObjects(decl.TypeParams)
+		}
+	}
+	previousResults, previousFields := a.resultTypes, a.resultFields
+	a.resultTypes, a.resultFields = signature.Results, decl.Results
+	a.analyzeBlock(&decl.Body, scope, false)
+	if len(decl.Results) != 0 && !a.blockTerminates(decl.Body) {
+		a.addDiagnostic("ast.func.return.missing", "function with results must end with a return or terminating statement", decl.Body.Span)
+	}
+	a.resultTypes, a.resultFields = previousResults, previousFields
+	a.definitionModule = previousModule
+}
+
+func (a *analyzer) analyzeSignature(decl *ast.FuncDecl, parent ScopeID) (ScopeID, types.FunctionSignature) {
 	scope := a.newScope(ScopeFunction, decl.NodeID, parent)
 	a.declareReceiverTypeParams(decl.Receiver, scope)
 	a.declareTypeParams(decl.TypeParams, scope)
@@ -211,23 +270,7 @@ func (a *analyzer) analyzeFunc(decl *ast.FuncDecl, parent ScopeID, objectID Obje
 	for i := range decl.Results {
 		a.analyzeField(&decl.Results[i], scope, true)
 	}
-	signature := a.functionTypeSignature(decl.Params, decl.Results)
-	if objectID != "" {
-		object := a.info.Objects[objectID]
-		if validFunctionSignature(signature) {
-			object.Type = a.storeFunctionType(decl.NodeID, "function", signature)
-		}
-		a.info.Objects[objectID] = object
-		a.info.Functions[decl.NodeID] = objectID
-		if len(decl.TypeParams) != 0 {
-			a.info.GenericDecls[objectID] = a.typeParamObjects(decl.TypeParams)
-		}
-	}
-	previousResults := a.resultTypes
-	a.resultTypes = signature.Results
-	a.analyzeBlock(&decl.Body, scope, false)
-	a.resultTypes = previousResults
-	a.definitionModule = previousModule
+	return scope, a.functionTypeSignature(decl.Params, decl.Results)
 }
 
 func (a *analyzer) storeFunctionType(nodeID ast.NodeID, role string, signature types.FunctionSignature) types.TypeRef {

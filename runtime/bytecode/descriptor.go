@@ -25,7 +25,6 @@ type DescriptorTables struct {
 	CallInterface []CallInterfacePayload `json:"callinterface,omitempty"`
 	Closure       []ClosurePayload       `json:"closure,omitempty"`
 	Return        []ReturnPayload        `json:"return,omitempty"`
-	Defer         []DeferPayload         `json:"defer,omitempty"`
 	CallImport    []CallImportPayload    `json:"callimport,omitempty"`
 	TypeDispatch  []TypeDispatchPayload  `json:"typedispatch,omitempty"`
 	SwitchValue   []SwitchValuePayload   `json:"switchvalue,omitempty"`

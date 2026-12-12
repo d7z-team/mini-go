@@ -11,10 +11,10 @@ func (s *genericSpecializer) rewriteGenericFunctionValue(expr *ast.Expression, t
 	if target.Kind != ast.TypeFunc {
 		return
 	}
-	name := genericCalleeName(*expr)
+	name := s.genericUseName(*expr)
 	var explicit []ast.TypeExpr
 	if expr.Kind == ast.ExprIndex || expr.Kind == ast.ExprIndexList {
-		name, explicit = genericInstantiation(*expr, substitutions)
+		explicit = explicitTypeArgs(*expr, substitutions)
 	}
 	methodName, receiver, methodArgs := s.prepareGenericMethod(*expr, substitutions)
 	if methodName != "" {
@@ -43,7 +43,7 @@ func (s *genericSpecializer) rewriteGenericFunctionValue(expr *ast.Expression, t
 		}
 		args = append(args, arg)
 	}
-	generated := s.instantiateFunction(name, args, expr.Span)
+	generated := s.instantiate(s.functions, name, args, expr.Span)
 	if generated == "" {
 		return
 	}
@@ -57,9 +57,6 @@ func (s *genericSpecializer) rewriteGenericFunctionValue(expr *ast.Expression, t
 
 func (s *genericSpecializer) rewriteSemanticCallArgumentContexts(expr *ast.Expression, substitutions map[string]ast.TypeExpr) {
 	if expr == nil || expr.Callee == nil || s.activeAlias != "" {
-		return
-	}
-	if _, generic := s.functions[genericCalleeName(*expr.Callee)]; generic {
 		return
 	}
 	call, ok := s.info.Calls[expr.NodeID]

@@ -1,0 +1,6 @@
+package main
+
+func main() {
+	var i int
+	for i += range 5 { println(i) } // ERROR parser.for.condition
+}

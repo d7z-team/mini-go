@@ -204,7 +204,12 @@ func (vm *vm) visitManagedRoots(visit func(guestRef)) {
 				}
 				frame := active.frame
 				pc := frame.pc
-				if task.executingFrame == frame {
+				if active.completionActive && !active.completion.resume {
+					// Completion may leave the PC at a different branch. The
+					// terminal reference map roots only named results; unwind
+					// values and deferred captures have their own owners.
+					pc = len(frame.function.Instructions)
+				} else if task.executingFrame == frame {
 					pc = frame.slotPC
 				}
 				for index, cell := range frame.localCells {
@@ -256,6 +261,14 @@ func (vm *vm) visitManagedRoots(visit func(guestRef)) {
 					visitValue(frame.typeDispatchValue)
 				}
 				for _, deferred := range frame.defers {
+					if group := deferred.group; group != nil {
+						visitValue(group.key)
+						for node := group.head; node != nil; node = node.next {
+							for _, captured := range node.call.ref.captureSlots {
+								visitCell(captured)
+							}
+						}
+					}
 					for _, captured := range deferred.ref.captureSlots {
 						visitCell(captured)
 					}

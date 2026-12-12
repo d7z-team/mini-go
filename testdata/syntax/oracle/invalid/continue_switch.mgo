@@ -1,0 +1,12 @@
+package main
+
+func Main() int64 {
+target:
+	switch int64(1) {
+	default:
+		continue target // ERROR ast.branch.continue.label.target
+	}
+	return 0
+}
+
+func main() {}

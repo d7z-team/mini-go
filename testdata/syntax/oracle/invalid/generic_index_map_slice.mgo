@@ -1,0 +1,7 @@
+package main
+
+func first[T ~map[int]int | ~[]int](values T) int {
+	return values[0] // ERROR semantic.generic.index_constraint
+}
+
+func main() {}

@@ -33,6 +33,10 @@ type mapReferenceKeyWire struct {
 }
 
 func (m *moduleInstance) mapKey(value vmValue) (vmMapKey, error) {
+	return m.formatMapKey(value, true)
+}
+
+func (m *moduleInstance) formatMapKey(value vmValue, copyAggregate bool) (vmMapKey, error) {
 	value, present, err := m.unwrapComparableDynamicValue(value)
 	if err != nil {
 		return vmMapKey{}, err
@@ -65,7 +69,9 @@ func (m *moduleInstance) mapKey(value vmValue) (vmMapKey, error) {
 		}
 		return vmMapKey{Kind: vmMapKeyGeneric, Text: "r:" + string(data)}, nil
 	}
-	value = m.cloneValueForStore(value)
+	if copyAggregate {
+		value = m.cloneValueForStore(value)
+	}
 	wire, err := m.mapKeyWire(value, map[string]struct{}{})
 	if err != nil {
 		return vmMapKey{}, err
@@ -145,10 +151,9 @@ func (m *moduleInstance) mapKeyWire(value vmValue, seen map[string]struct{}) (ma
 		if !ok {
 			return mapKeyWire{}, fmt.Errorf("invalid array map key %s", value.Type)
 		}
-		items := array.values()
-		wire.Array = make([]mapKeyWire, 0, len(items))
-		for i, item := range items {
-			itemWire, err := m.mapKeyWire(item, seen)
+		wire.Array = make([]mapKeyWire, 0, array.Len)
+		for i := 0; i < array.Len; i++ {
+			itemWire, err := m.mapKeyWire(array.valueAt(i), seen)
 			if err != nil {
 				return mapKeyWire{}, fmt.Errorf("array key element %d: %w", i, err)
 			}

@@ -1,0 +1,44 @@
+package main
+
+func main() {
+	var s []int
+	switch s {
+	default:
+		println(1)
+	}
+	switch s {
+	case nil:
+		println(2)
+	case nil:
+		println(0)
+	}
+	var m map[string]int
+	switch m {
+	case nil:
+		println(3)
+	}
+	var f func()
+	switch f {
+	case nil:
+		println(4)
+	}
+	switch {
+	case true:
+		println(5)
+	case true:
+		println(0)
+	}
+	switch 1i {
+	case 1i:
+		println(6)
+	case 1i:
+		println(0)
+	}
+	var value any = 1
+	switch value {
+	case int8(1):
+		println(0)
+	case 1:
+		println(7)
+	}
+}

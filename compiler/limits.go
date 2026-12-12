@@ -4,21 +4,18 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/d7z-team/mini-go/compiler/ast"
-	"github.com/d7z-team/mini-go/compiler/parser"
-	"github.com/d7z-team/mini-go/compiler/scanner"
 	"github.com/d7z-team/mini-go/compiler/source"
 	"github.com/d7z-team/mini-go/compiler/workspace"
 )
 
-func (input Limits) cacheHash() string {
-	limits := normalizeCompilerLimits(input)
+func (limits Limits) cacheHash() string {
+	normalized := normalizeCompilerLimits(limits)
 	var material strings.Builder
 	material.WriteString("mini-go/compiler-limits/v1\x00")
 	for _, value := range []int{
-		limits.MaxPackages, limits.MaxFiles, limits.MaxTotalSourceBytes,
-		limits.MaxSourceBytes, limits.MaxTokens, limits.MaxSyntaxDepth, limits.MaxASTNodes,
-		limits.MaxDiagnostics, limits.MaxSpecializations,
+		normalized.MaxPackages, normalized.MaxFiles, normalized.MaxTotalSourceBytes,
+		normalized.MaxSourceBytes, normalized.MaxResourceBytes, normalized.MaxTokens, normalized.MaxSyntaxDepth, normalized.MaxASTNodes,
+		normalized.MaxDiagnostics, normalized.MaxSpecializations,
 	} {
 		material.WriteString(strconv.Itoa(value))
 		material.WriteByte(0)
@@ -26,15 +23,16 @@ func (input Limits) cacheHash() string {
 	return source.HashText(material.String())
 }
 
-const DefaultMaxSpecializations = 100_000
+const DefaultMaxSpecializations = 25_000
 
-// Limits bounds source-controlled compiler work. Zero values select defaults;
-// Positive capacities override defaults; syntax depth retains its structural ceiling.
+// Limits bounds source-controlled compiler work. Positive capacities override
+// defaults. Syntax depth retains its structural ceiling.
 type Limits struct {
 	MaxPackages         int
 	MaxFiles            int
 	MaxTotalSourceBytes int
 	MaxSourceBytes      int
+	MaxResourceBytes    int
 	MaxTokens           int
 	MaxSyntaxDepth      int
 	MaxASTNodes         int
@@ -53,43 +51,26 @@ func boundedDiagnostics(diagnostics []source.Diagnostic, limit int) []source.Dia
 	})
 }
 
-func normalizeCompilerLimits(limits Limits) Limits {
-	if limits.MaxPackages <= 0 {
-		limits.MaxPackages = workspace.DefaultMaxPackages
+func normalizeCompilerLimits(input Limits) Limits {
+	w := input.workspaceLimits()
+	if input.MaxSpecializations <= 0 {
+		input.MaxSpecializations = DefaultMaxSpecializations
 	}
-	if limits.MaxFiles <= 0 {
-		limits.MaxFiles = workspace.DefaultMaxFiles
+	return Limits{
+		MaxPackages: w.MaxPackages, MaxFiles: w.MaxFiles,
+		MaxTotalSourceBytes: w.MaxTotalSourceBytes, MaxSourceBytes: w.MaxSourceBytes,
+		MaxResourceBytes: w.MaxResourceBytes, MaxTokens: w.MaxTokens,
+		MaxSyntaxDepth: w.MaxSyntaxDepth, MaxASTNodes: w.MaxASTNodes,
+		MaxDiagnostics: w.MaxDiagnostics, MaxSpecializations: input.MaxSpecializations,
 	}
-	if limits.MaxTotalSourceBytes <= 0 {
-		limits.MaxTotalSourceBytes = workspace.DefaultMaxTotalSourceBytes
-	}
-	if limits.MaxSourceBytes <= 0 {
-		limits.MaxSourceBytes = scanner.DefaultMaxSourceBytes
-	}
-	if limits.MaxTokens <= 0 {
-		limits.MaxTokens = scanner.DefaultMaxTokens
-	}
-	if limits.MaxSyntaxDepth <= 0 || limits.MaxSyntaxDepth > parser.DefaultMaxNesting {
-		limits.MaxSyntaxDepth = parser.DefaultMaxNesting
-	}
-	if limits.MaxASTNodes <= 0 {
-		limits.MaxASTNodes = ast.DefaultMaxNodes
-	}
-	if limits.MaxDiagnostics <= 0 {
-		limits.MaxDiagnostics = workspace.DefaultMaxDiagnostics
-	}
-	if limits.MaxSpecializations <= 0 {
-		limits.MaxSpecializations = DefaultMaxSpecializations
-	}
-	return limits
 }
 
-func (input Limits) workspaceLimits() workspace.Limits {
-	limits := normalizeCompilerLimits(input)
+func (limits Limits) workspaceLimits() workspace.Limits {
 	return workspace.Limits{
 		MaxPackages: limits.MaxPackages, MaxFiles: limits.MaxFiles,
 		MaxTotalSourceBytes: limits.MaxTotalSourceBytes, MaxSourceBytes: limits.MaxSourceBytes,
-		MaxTokens: limits.MaxTokens, MaxSyntaxDepth: limits.MaxSyntaxDepth,
+		MaxResourceBytes: limits.MaxResourceBytes,
+		MaxTokens:        limits.MaxTokens, MaxSyntaxDepth: limits.MaxSyntaxDepth,
 		MaxASTNodes: limits.MaxASTNodes, MaxDiagnostics: limits.MaxDiagnostics,
-	}
+	}.Normalized()
 }

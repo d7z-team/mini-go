@@ -245,7 +245,7 @@ func (i *Instance) applyRequestedCancellationsLocked() {
 	if foreground == nil {
 		return
 	}
-	outcome := failedRun(context.Canceled)
+	outcome := failedRun(foreground.cancellationError())
 	if foreground.program {
 		i.vm.finishRun()
 	} else {
@@ -288,6 +288,9 @@ func (i *Instance) beginShutdown() {
 			i.shutdownErr = i.shutdownInstance()
 			i.lifecycle.Store(uint32(instanceClosed))
 			i.finish(i.shutdownErr)
+			if i.releaseAdmission != nil {
+				i.releaseAdmission()
+			}
 			close(i.shutdownDone)
 		}()
 	})

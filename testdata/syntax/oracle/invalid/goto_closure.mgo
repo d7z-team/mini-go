@@ -1,0 +1,9 @@
+package main
+
+func main() {
+	_ = func() {
+		goto inner
+	inner:
+	}
+	goto inner // ERROR ast.branch.goto.label.unknown
+}

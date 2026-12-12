@@ -18,6 +18,9 @@
       "include": "#types"
     },
     {
+      "include": "#constants"
+    },
+    {
       "include": "#numbers"
     }
   ],
@@ -40,6 +43,14 @@
           "begin": "/\\*",
           "end": "\\*/",
           "name": "comment.block.mgo"
+        }
+      ]
+    },
+    "constants": {
+      "patterns": [
+        {
+          "match": "\\b(?:false|iota|nil|true)\\b",
+          "name": "constant.language.mgo"
         }
       ]
     },
@@ -93,7 +104,7 @@
     "types": {
       "patterns": [
         {
-          "match": "\\b(?:any|bool|byte|complex128|complex64|error|float32|float64|int|int16|int32|int64|int8|rune|string|uint|uint16|uint32|uint64|uint8|uintptr)\\b",
+          "match": "\\b(?:any|bool|byte|comparable|complex128|complex64|error|float32|float64|int|int16|int32|int64|int8|rune|string|uint|uint16|uint32|uint64|uint8|uintptr)\\b",
           "name": "storage.type.mgo"
         }
       ]

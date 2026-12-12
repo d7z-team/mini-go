@@ -1,0 +1,12 @@
+package main
+
+func Main() int64 {
+	goto inside // ERROR ast.branch.goto.scope
+	if true {
+	inside:
+		return 1
+	}
+	return 0
+}
+
+func main() {}

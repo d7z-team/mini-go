@@ -888,6 +888,51 @@ impl Program {
                                 }
                             }
                         }
+                        if matches!(
+                            instruction,
+                            Instruction::DeferGroup
+                                | Instruction::DeferPush
+                                | Instruction::DeferPushTo
+                        ) {
+                            let input_type = |position: usize| {
+                                let input = &operands.inputs[position];
+                                match input.kind {
+                                    0 => &function.slot_types[input.index as usize],
+                                    1 => &constant_types[input.index as usize],
+                                    _ => &function.local_types[input.index as usize],
+                                }
+                            };
+                            let types = decoded.types();
+                            if !matches!(instruction, Instruction::DeferPush)
+                                && types.pointer_element(input_type(0))?
+                                    != Some(crate::types::TypeIdentity::Primitive(
+                                        wire::PrimitiveInt,
+                                    ))
+                            {
+                                return Err(RuntimeError::new(
+                                    "invalid_operand",
+                                    &path,
+                                    "defer group requires a pointer to int",
+                                ));
+                            }
+                            if !matches!(instruction, Instruction::DeferGroup) {
+                                let callee =
+                                    types.underlying(input_type(operands.inputs.len() - 1))?;
+                                if !types.node(&callee)?.is_some_and(|(_, node)| {
+                                    node.kind == wire::Function
+                                        && node.signature.as_ref().is_some_and(|signature| {
+                                            signature.params.is_empty()
+                                                && signature.results.is_empty()
+                                        })
+                                }) {
+                                    return Err(RuntimeError::new(
+                                        "invalid_operand",
+                                        &path,
+                                        "defer requires a parameterless function with no results",
+                                    ));
+                                }
+                            }
+                        }
                         for &output in operands.outputs.iter() {
                             let valid = if output & LOCAL_OUTPUT != 0 {
                                 matches!(
@@ -1053,15 +1098,11 @@ impl Program {
                             .captures
                             .iter()
                             .all(|value| valid_address(value, &function, &globals)),
-                        Instruction::DeferPush(value) => value.owner_depth >= 0,
                         Instruction::CallInterface(value) => {
                             let typ = decoded.types().resolve(module, &value.interface_type)?;
                             value.arg_count >= 0
                                 && value.result_count >= 0
-                                && decoded
-                                    .types()
-                                    .node(&typ)?
-                                    .is_some_and(|(_, node)| node.kind == wire::Interface)
+                                && decoded.types().is_interface(&typ)?
                                 && decoded.types().declared_methods(&typ)?.iter().any(
                                     |(_, method)| {
                                         method.name == value.method

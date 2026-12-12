@@ -60,7 +60,7 @@ func NewTransient(config TransientConfig) *TransientCache {
 		config.MaxEntries = 128
 	}
 	if config.MaxBytes <= 0 {
-		config.MaxBytes = 256 << 20
+		config.MaxBytes = 64 << 20
 	}
 	return &TransientCache{
 		config: config, compile: make(map[string]transientCompileEntry),
@@ -347,6 +347,7 @@ func clonePackageData(data PackageData) PackageData {
 		out.GenericTemplates[index].RequiredOps = append([]string(nil), template.RequiredOps...)
 		out.GenericTemplates[index].TypeParams = append([]GenericTypeParameter(nil), template.TypeParams...)
 		out.GenericTemplates[index].Expressions = append([]GenericExpression(nil), template.Expressions...)
+		out.GenericTemplates[index].Bindings = append([]GenericExpression(nil), template.Bindings...)
 		out.GenericTemplates[index].Decl = ast.CloneDecl(template.Decl)
 		out.GenericTemplates[index].References = append([]GenericReference(nil), template.References...)
 	}
@@ -381,10 +382,10 @@ func estimatePackageDataBytes(data PackageData) int64 {
 			}
 		}
 		for _, field := range node.Fields {
-			size = cacheEntryBytes(field.Name, size, int64(len(field.Tag)), estimateTypeRefBytes(field.Type))
+			size = cacheEntryBytes(field.Name, size, int64(len(field.Tag)+len(field.PackagePath)), estimateTypeRefBytes(field.Type))
 		}
 		for _, method := range node.Methods {
-			size = cacheEntryBytes(method.Name, size, int64(len(method.FunctionID)+len(method.ModulePath)), estimateTypeRefBytes(method.Receiver), estimateSignatureBytes(method.Signature))
+			size = cacheEntryBytes(method.Name, size, int64(len(method.FunctionID)+len(method.ModulePath)+len(method.DefinitionModule)), estimateTypeRefBytes(method.Receiver), estimateSignatureBytes(method.Signature))
 		}
 		for _, term := range node.Terms {
 			size = cacheEntryBytes("", size, estimateTypeRefBytes(term.Type))
@@ -409,12 +410,22 @@ func estimatePackageDataBytes(data PackageData) int64 {
 		size = cacheEntryBytes(file.Path, size, int64(len(file.ID)+len(file.Hash)))
 	}
 	for _, template := range data.GenericTemplates {
-		size = cacheEntryBytes(template.Name, size, int64(len(template.DeclID)+len(template.Kind)+len(template.Type)), ast.EstimatedDeclBytes(template.Decl))
+		size = cacheEntryBytes(template.Name, size, ast.EstimatedDeclBytes(template.Decl),
+			int64(len(template.DeclID)+len(template.Kind)+len(template.Type)+len(template.Receiver)+len(template.Underlying)))
 		for _, name := range template.RequiredOps {
 			size = cacheEntryBytes(name, size)
 		}
 		for _, ref := range template.References {
-			size = cacheEntryBytes(ref.Name, size, int64(len(ref.Span.Start.File)+len(ref.Span.End.File)), 64)
+			size = cacheEntryBytes(ref.Name, size, 64, int64(len(ref.ModulePath)+len(ref.Type)+len(ref.Value)+len(ref.Imaginary)),
+				int64(len(ref.Span.Start.File)+len(ref.Span.End.File)))
+		}
+		for _, parameter := range template.TypeParams {
+			size = cacheEntryBytes(parameter.Name, size, int64(len(parameter.Binding)+len(parameter.Constraint)))
+		}
+		for _, facts := range [][]GenericExpression{template.Bindings, template.Expressions} {
+			for _, fact := range facts {
+				size = cacheEntryBytes("", size, 8, estimateTypeRefBytes(fact.Type))
+			}
 		}
 	}
 	return size

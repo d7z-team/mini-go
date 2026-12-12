@@ -1,0 +1,3 @@
+package main
+
+func main() { 1 + 2 } // ERROR semantic.statement.expression

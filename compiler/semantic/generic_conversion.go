@@ -5,7 +5,7 @@ import (
 	"github.com/d7z-team/mini-go/compiler/types"
 )
 
-func (a *analyzer) validateGenericConversion(expr *ast.Expression, target types.TypeRef) {
+func (a *analyzer) validateConversion(expr *ast.Expression, target types.TypeRef) {
 	var operand *ast.Expression
 	if expr.Kind == ast.ExprConvert {
 		operand = expr.Operand
@@ -15,11 +15,24 @@ func (a *analyzer) validateGenericConversion(expr *ast.Expression, target types.
 	if operand == nil {
 		return
 	}
-	a.validateConstantTarget(*operand, target, true)
+	checked := a.validateConstantTarget(*operand, target, true)
 	source := a.info.Exprs[operand.NodeID].Type
 	sourceParameter := source.Kind == types.TypeParameter && a.typeParameterInScope(source, expr.NodeID)
 	targetParameter := target.Kind == types.TypeParameter && a.typeParameterInScope(target, expr.NodeID)
 	if !sourceParameter && !targetParameter {
+		if checked || !a.info.TypeExact(source) || !a.info.TypeExact(target) {
+			return
+		}
+		from, to := a.info.Relations.View(source), a.info.Relations.View(target)
+		_, numericSource := from.NumericInfo()
+		_, numericTarget := to.NumericInfo()
+		if isStringType(from) || isStringType(to) || numericSource && numericTarget ||
+			from.Shape() == types.Slice && to.Shape() == types.Slice {
+			if !a.typesConvertible(source, target) {
+				a.addDiagnostic("semantic.convert.type", "cannot convert "+types.FormatWithTable(a.info.TypeTable, source)+
+					" to "+types.FormatWithTable(a.info.TypeTable, target), expr.Span)
+			}
+		}
 		return
 	}
 	if sourceParameter && !targetParameter {
@@ -68,9 +81,9 @@ func (a *analyzer) typesConvertible(source, target types.TypeRef) bool {
 	sourceView := a.info.Relations.View(source)
 	targetView := a.info.Relations.View(target)
 	sourceNumeric, sourceIsNumeric := sourceView.NumericInfo()
-	_, targetIsNumeric := targetView.NumericInfo()
+	targetNumeric, targetIsNumeric := targetView.NumericInfo()
 	if sourceIsNumeric && targetIsNumeric {
-		return true
+		return (sourceNumeric.Kind == types.NumericComplex) == (targetNumeric.Kind == types.NumericComplex)
 	}
 	if numericInteger(sourceNumeric, sourceIsNumeric) && isStringType(targetView) {
 		return true

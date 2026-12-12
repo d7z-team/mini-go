@@ -49,11 +49,18 @@ func Lower(checked check.CheckedProgram, options Options) (ir.Program, []source.
 		importExports:         map[string]map[string]struct{}{},
 		moduleExports:         map[string]map[string]moduleExportInfo{},
 		importedTypes:         map[string]moduleExportInfo{},
-		labeledBranches:       map[string][]branchTarget{},
 		typeTable:             typeTable,
 		typeRefs:              map[string]types.TypeRef{},
 	}
 	l.typeParser = types.NewParser(l.modulePath, l.typeTable)
+	for _, node := range typeTable.MaterializedInstances(l.modulePath) {
+		if node.Identity.ModulePath != l.modulePath {
+			if l.typeParser.Bindings == nil {
+				l.typeParser.Bindings = make(map[string]types.TypeRef)
+			}
+			l.typeParser.Bindings[string(node.Identity.DeclID)] = types.Ref(node)
+		}
+	}
 	l.relations = types.NewRelations(l.typeTable)
 	l.collectImports(program)
 	for _, dependency := range options.Dependencies {
@@ -186,7 +193,13 @@ func (l *lowerer) lowerDefinedTypeExports(program ast.Program) []ir.Export {
 			if name == "" || !isExported(name) {
 				continue
 			}
-			out = append(out, ir.Export{Name: name, Kind: "type", ID: typeID(name), Type: l.hirType(name)})
+			owner := firstNonEmpty(decl.Type.DefinitionModule, l.modulePath)
+			node, ok := l.typeTable.Named(types.TypeKey{ModulePath: owner, DeclID: types.DeclID(name)})
+			if !ok {
+				l.add("hirgen.type", "missing exported type "+name, decl.Span)
+				continue
+			}
+			out = append(out, ir.Export{Name: name, Kind: "type", ID: typeID(name), Type: types.Ref(node)})
 		}
 	}
 	return out

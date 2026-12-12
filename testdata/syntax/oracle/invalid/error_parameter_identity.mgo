@@ -1,0 +1,8 @@
+package main
+
+func main() {
+	var f func(error)
+	var g func(interface{ Error() string })
+	f = g // ERROR semantic.assign.type
+	println(f == nil)
+}

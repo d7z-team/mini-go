@@ -7,6 +7,8 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/d7z-team/mini-go/rpc"
@@ -211,5 +213,35 @@ func TestRootedFilesystemRejectsEscape(t *testing.T) {
 	defer filesystem.Close()
 	if _, err := filesystem.Open("../outside", 0, 0); err == nil {
 		t.Fatal("rooted filesystem accepted parent traversal")
+	}
+}
+
+func TestRootedFilesystemRejectsSymlinkOutsideRoot(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "root")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(parent, "outside.txt"), []byte("outside fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("..", "outside.txt"), filepath.Join(root, "outside-link")); err != nil {
+		if runtime.GOOS == "windows" || errors.Is(err, errors.ErrUnsupported) {
+			t.Skipf("symlink creation unavailable: %v", err)
+		}
+		t.Fatal(err)
+	}
+	filesystem, err := NewRootedFilesystem(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := filesystem.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if file, err := filesystem.Open("outside-link", os.O_RDONLY, 0); err == nil {
+		_ = file.Close()
+		t.Fatal("rooted filesystem opened a symlink outside its root")
 	}
 }

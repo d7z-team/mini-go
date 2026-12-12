@@ -1,0 +1,6 @@
+package main
+
+type Container struct{ *Contract } // ERROR semantic.struct.embed.invalid
+type Contract interface{ Apply() }
+
+func main() {}

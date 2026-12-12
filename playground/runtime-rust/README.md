@@ -6,24 +6,25 @@
 
 ## 安装与快速开始
 
-发布依赖使用固定版本：
+从 [crates.io](https://crates.io/crates/mini-go/versions) 选择快照版本，替换下方的 `<snapshot-version>`。
+版本中 `.g` 后的七位是 Git 提交短哈希，导出镜像时使用该提交构建的 Go CLI。
 
 ```toml
 [dependencies]
 mini-go = "=<snapshot-version>"
 ```
 
-仓库内可以直接运行预编译示例：
+在仓库根目录运行预编译示例。
 
 ```bash
-cargo run --manifest-path playground/runtime-rust/Cargo.toml --example precompiled -- \
+cargo run --locked --manifest-path playground/runtime-rust/Cargo.toml --example precompiled -- \
   playground/runtime-rust/examples/blocks/arithmetic.json 10
 ```
 
 示例返回 `55`。加载镜像、启动执行和关闭实例见[原生使用指南](USAGE.md)。镜像必须由匹配的工具链生成；
 构建命令见 [Go CLI 导出执行镜像](../../USAGE.md#导出执行镜像)。
 
-## Features
+## 功能开关
 
 | Feature | 内容 |
 | --- | --- |

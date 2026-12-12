@@ -8,7 +8,7 @@ import (
 )
 
 func TestIntegrationCapturedCalls(t *testing.T) {
-	engine := newIntegrationEngine(t, "execution/captured_calls", "example", target.Target{})
+	engine := newIntegrationEngine(t, "../testdata/syntax/oracle/projects/captured_calls", "example", target.Target{})
 	for _, tc := range []struct {
 		name, function string
 		want           int64
@@ -30,12 +30,16 @@ func TestIntegrationCapturedCalls(t *testing.T) {
 }
 
 func TestGenericImportsExecuteWithDefinitionScope(t *testing.T) {
-	engine := newIntegrationEngine(t, "execution/generic_imports", "example", target.Target{})
+	engine := newIntegrationEngine(t, "../testdata/syntax/oracle/projects/generic_imports", "example", target.Target{})
 	for i := 0; i < 2; i++ {
-		program, result, err := engine.Compile("example", minigo.EntryPoint{Name: "result", Function: "Result"})
+		program, result, err := engine.Compile("example",
+			minigo.EntryPoint{Name: "result", Function: "Result"},
+			minigo.EntryPoint{Name: "types", Function: "GenericTypes"},
+		)
 		if err != nil || !result.OK() {
 			t.Fatalf("compile: %v %+v", err, result)
 		}
 		requireIntegrationInt(t, callIntegrationEntry(t, program, "result"), 29)
+		requireIntegrationInt(t, callIntegrationEntry(t, program, "types"), 42)
 	}
 }

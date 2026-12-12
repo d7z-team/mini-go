@@ -67,7 +67,6 @@ func (s *scanner) scanNumber(start int) {
 			}
 		}
 	}
-	floating := kind == token.Float
 	if s.peekByte() == 'i' {
 		s.offset++
 		kind = token.Imag
@@ -75,15 +74,11 @@ func (s *scanner) scanNumber(start int) {
 	if hexadecimal && hexadecimalPoint && !hexadecimalExponent {
 		s.addDiagnostic("scanner.number.hex_exponent", "hexadecimal floating-point literal requires a binary exponent", start, s.offset)
 	}
-	textEnd := s.offset
-	if kind == token.Imag {
-		textEnd--
-	}
-	text := s.file.Text[start:textEnd]
-	if !hexadecimal && !floating && len(text) > 1 && text[0] == '0' && (len(text) < 2 || text[1] != 'b' && text[1] != 'B' && text[1] != 'o' && text[1] != 'O') {
+	text := s.file.Text[start:s.offset]
+	if kind == token.Int && len(text) > 1 && text[0] == '0' && !strings.ContainsRune("bBoOxX", rune(text[1])) {
 		for _, digit := range text[1:] {
 			if digit != '_' && (digit < '0' || digit > '7') {
-				s.addDiagnostic("scanner.number.octal_digit", "leading-zero octal literal contains a non-octal digit", start, textEnd)
+				s.addDiagnostic("scanner.number.octal_digit", "leading-zero octal literal contains a non-octal digit", start, s.offset)
 				break
 			}
 		}

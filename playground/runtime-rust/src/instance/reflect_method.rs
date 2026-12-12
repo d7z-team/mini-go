@@ -3,6 +3,33 @@
 use super::{reflect_value::ReflectedValue, *};
 
 impl Instance {
+    pub(super) fn project_method_fields(
+        &mut self,
+        mut receiver: Value,
+        fields: &[String],
+    ) -> Result<Value, RuntimeError> {
+        for field in fields {
+            if let Data::Pointer(pointer) = receiver.data {
+                let mut address = (*pointer).clone();
+                address.path.push(PathElement::Field(field.clone()));
+                let value = self.read_address(&address)?;
+                receiver = if self.types.is_interface(&value.typ)?
+                    || self.types.pointer_element(&value.typ)?.is_some()
+                {
+                    value
+                } else {
+                    Value {
+                        typ: TypeIdentity::Pointer(Arc::new(value.typ)),
+                        data: Data::Pointer(Arc::new(address)),
+                    }
+                };
+            } else {
+                receiver = receiver.field(field)?;
+            }
+        }
+        Ok(receiver)
+    }
+
     pub(super) fn method_receiver(
         &mut self,
         receiver: Value,

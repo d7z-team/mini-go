@@ -1,0 +1,8 @@
+package main
+
+func Main() int64 {
+unused: // ERROR ast.stmt.label.unused
+	return 42
+}
+
+func main() {}

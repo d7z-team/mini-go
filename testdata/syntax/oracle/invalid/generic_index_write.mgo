@@ -1,0 +1,7 @@
+package main
+
+func write[T ~[]byte | ~string](sequence T) {
+	sequence[0] = 1 // ERROR semantic.assign.target
+}
+
+func main() {}

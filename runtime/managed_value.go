@@ -190,7 +190,7 @@ func (module *moduleInstance) importDetachedValueWithBatch(value vmValue, seen m
 		}
 	}
 	bytes := reservation.bytes()
-	if err := module.initializeManagedValueWithBatch(bytes, layout, value, seen, batch); err != nil {
+	if err := module.initializeManagedValue(bytes, layout, value, seen, batch); err != nil {
 		reservation.abort()
 		return vmValue{}, err
 	}
@@ -203,11 +203,7 @@ func (module *moduleInstance) importDetachedValueWithBatch(value vmValue, seen m
 	return value, nil
 }
 
-func (module *moduleInstance) initializeManagedValue(dst []byte, layout preparedValueLayout, value vmValue, seen map[uintptr]guestRef) error {
-	return module.initializeManagedValueWithBatch(dst, layout, value, seen, nil)
-}
-
-func (module *moduleInstance) initializeManagedValueWithBatch(dst []byte, layout preparedValueLayout, value vmValue, seen map[uintptr]guestRef, batch *managedAllocationBatch) error {
+func (module *moduleInstance) initializeManagedValue(dst []byte, layout preparedValueLayout, value vmValue, seen map[uintptr]guestRef, batch *managedAllocationBatch) error {
 	if len(dst) < int(layout.Stride) {
 		return errors.New("managed value page is smaller than prepared layout")
 	}
@@ -253,7 +249,7 @@ func (module *moduleInstance) initializeManagedValueWithBatch(dst []byte, layout
 		// reflect.Type). Encode the inner payload with the outer prepared
 		// layout; do not route it through dynamicEncoding, which would recurse
 		// on the wrapper itself.
-		return module.initializeManagedValueWithBatch(dst, layout, data, seen, batch)
+		return module.initializeManagedValue(dst, layout, data, seen, batch)
 	case *vmArray:
 		return module.initializeSliceElementsWithBatch(dst, layout, data.values(), seen, batch)
 	case *vmSlice:
@@ -440,33 +436,25 @@ func (module *moduleInstance) writeInlineValueWithLayout(dst []byte, offset int,
 	}
 	// Primitive lanes already carry their executable type. Their write does
 	// not need the shared layout registry or any guest allocation.
-	if layout.NumericKind != types.NumericInvalid {
+	if layout.NumericKind != types.NumericInvalid || primitive == types.PrimitiveBool {
 		return writeScalarBytes(dst, offset, value)
 	}
-	if primitive == types.PrimitiveBool {
-		return writeScalarBytes(dst, offset, value)
-	}
-	childLayout := layout
-	if primitive == types.PrimitiveString {
-		if offset+int(childLayout.Stride) > len(dst) {
-			return errors.New("string exceeds prepared page")
-		}
-		if value.ref.valid() && value.Data == nil {
-			return module.vm.heap.read(value.ref, value.offset, dst[offset:offset+int(childLayout.Stride)])
-		}
-		return module.initializeManagedValueWithBatch(dst[offset:offset+int(childLayout.Stride)], childLayout, value, seen, batch)
-	}
-	switch shape {
-	case types.Array, types.Struct, types.Slice:
-		if offset+int(childLayout.Stride) > len(dst) {
+	if primitive == types.PrimitiveString || shape == types.Array || shape == types.Struct || shape == types.Slice {
+		if int(layout.Stride) > len(dst)-offset {
+			if primitive == types.PrimitiveString {
+				return errors.New("string exceeds prepared page")
+			}
 			return errors.New("aggregate exceeds prepared page")
 		}
+		field := dst[offset : offset+int(layout.Stride)]
 		if value.ref.valid() && value.Data == nil {
-			return module.vm.heap.read(value.ref, value.offset, dst[offset:offset+int(childLayout.Stride)])
+			return module.vm.heap.read(value.ref, value.offset, field)
 		}
-		return module.initializeManagedValueWithBatch(dst[offset:offset+int(childLayout.Stride)], childLayout, value, seen, batch)
+		return module.initializeManagedValue(field, layout, value, seen, batch)
+	}
+	switch shape {
 	case types.Pointer:
-		if offset+int(childLayout.Stride) > len(dst) {
+		if offset+int(layout.Stride) > len(dst) {
 			return errors.New("pointer exceeds prepared page")
 		}
 		child, err := module.importDetachedValueWithBatch(value, seen, batch)
@@ -474,7 +462,7 @@ func (module *moduleInstance) writeInlineValueWithLayout(dst []byte, offset int,
 			return err
 		}
 		if !child.ref.valid() {
-			clear(dst[offset : offset+int(childLayout.Stride)])
+			clear(dst[offset : offset+int(layout.Stride)])
 			return nil
 		}
 		targetType, _ := child.Type.PointerElem()
@@ -482,7 +470,7 @@ func (module *moduleInstance) writeInlineValueWithLayout(dst []byte, offset int,
 		if err != nil {
 			return err
 		}
-		clear(dst[offset : offset+int(childLayout.Stride)])
+		clear(dst[offset : offset+int(layout.Stride)])
 		binary.LittleEndian.PutUint32(dst[offset:], child.ref.slot)
 		binary.LittleEndian.PutUint32(dst[offset+4:], child.ref.generation)
 		binary.LittleEndian.PutUint64(dst[offset+8:], uint64(child.offset))
@@ -734,24 +722,36 @@ func materializeManagedString(value vmValue) (string, bool) {
 }
 
 func materializeManagedStringAt(heap *managedHeap, ref guestRef, offset uint32) (string, bool) {
-	if heap == nil || !ref.valid() {
-		return "", false
-	}
-	var descriptor [24]byte
-	if err := heap.read(ref, offset, descriptor[:]); err != nil {
-		return "", false
-	}
-	backing := guestRef{slot: binary.LittleEndian.Uint32(descriptor[0:4]), generation: binary.LittleEndian.Uint32(descriptor[4:8])}
-	start := binary.LittleEndian.Uint64(descriptor[8:16])
-	length := binary.LittleEndian.Uint64(descriptor[16:24])
-	if length == 0 && !backing.valid() {
-		return "", true
-	}
-	if !backing.valid() || start > uint64(^uint32(0)) || length > uint64(^uint(0)>>1) {
-		return "", false
+	backing, start, length, ok := managedStringSpan(heap, ref, offset)
+	if !ok || length == 0 && !backing.valid() {
+		return "", ok
 	}
 	text, err := heap.readString(backing, start, length)
 	return text, err == nil
+}
+
+func managedStringSpan(heap *managedHeap, ref guestRef, offset uint32) (guestRef, uint64, uint64, bool) {
+	if heap == nil || !ref.valid() {
+		return guestRef{}, 0, 0, false
+	}
+	var descriptor [24]byte
+	if err := heap.read(ref, offset, descriptor[:]); err != nil {
+		return guestRef{}, 0, 0, false
+	}
+	return decodeStringSpan(descriptor[:])
+}
+
+func decodeStringSpan(descriptor []byte) (guestRef, uint64, uint64, bool) {
+	backing := guestRef{slot: binary.LittleEndian.Uint32(descriptor[:4]), generation: binary.LittleEndian.Uint32(descriptor[4:8])}
+	start := binary.LittleEndian.Uint64(descriptor[8:16])
+	length := binary.LittleEndian.Uint64(descriptor[16:24])
+	if length == 0 && !backing.valid() {
+		return guestRef{}, 0, 0, true
+	}
+	if !backing.valid() || start > uint64(^uint32(0)) || length > uint64(^uint(0)>>1) {
+		return guestRef{}, 0, 0, false
+	}
+	return backing, start, length, true
 }
 
 func materializeManagedDynamic(value vmValue) (vmValue, bool) {
@@ -866,7 +866,7 @@ func managedStructView(typ vmType, heap *managedHeap, ref guestRef, base uint32,
 	return &vmStruct{schema: plan.schema, managedHeap: heap, managedRef: ref, managedFields: plan.fields, layouts: layouts, managedBase: base, owner: owner}, true
 }
 
-func readManagedSliceElement(slice *vmSlice, index int) vmValue {
+func readManagedSliceElement(slice *vmSlice, index int, borrowStrings bool) vmValue {
 	if slice == nil || index < 0 || index >= slice.Len || slice.managedHeap == nil {
 		return vmValue{}
 	}
@@ -878,7 +878,7 @@ func readManagedSliceElement(slice *vmSlice, index int) vmValue {
 		}
 		return newVMValue(slice.managedType, uint64(byteValue[0]))
 	}
-	return decodeManagedInline(slice.managedHeap, slice.managedRef, slice.managedBase+uint32(physical)*slice.managedElem.Stride, slice.managedType, slice.managedElem, slice.managedLayouts, slice.managedOwner)
+	return decodeManagedInlineValue(slice.managedHeap, slice.managedRef, slice.managedBase+uint32(physical)*slice.managedElem.Stride, slice.managedType, slice.managedElem, slice.managedLayouts, slice.managedOwner, borrowStrings)
 }
 
 func writeManagedSliceElement(slice *vmSlice, index int, value vmValue) error {
@@ -961,7 +961,7 @@ func writeManagedInlineAt(heap *managedHeap, ref guestRef, offset uint32, typ vm
 		if int(layout.Stride) > len(scratch) {
 			raw = make([]byte, layout.Stride)
 		}
-		if err := module.initializeManagedValue(raw, layout, value, map[uintptr]guestRef{}); err != nil {
+		if err := module.initializeManagedValue(raw, layout, value, map[uintptr]guestRef{}, nil); err != nil {
 			return err
 		}
 		return heap.write(ref, offset, raw)
@@ -1021,6 +1021,10 @@ func encodeManagedWriteValue(owner *vm, value vmValue) (managedValueEncoding, er
 }
 
 func decodeManagedInline(heap *managedHeap, ref guestRef, offset uint32, typ vmType, layout preparedValueLayout, layouts *preparedLayoutRegistry, owner *vm) vmValue {
+	return decodeManagedInlineValue(heap, ref, offset, typ, layout, layouts, owner, false)
+}
+
+func decodeManagedInlineValue(heap *managedHeap, ref guestRef, offset uint32, typ vmType, layout preparedValueLayout, layouts *preparedLayoutRegistry, owner *vm, borrowStrings bool) vmValue {
 	if heap == nil {
 		return vmValue{Type: typ}
 	}
@@ -1059,6 +1063,9 @@ func decodeManagedInline(heap *managedHeap, ref guestRef, offset uint32, typ vmT
 		}, true)
 	}
 	if primitive == types.PrimitiveString {
+		if borrowStrings {
+			return vmValue{Type: typ, ref: ref, offset: offset, heap: heap}
+		}
 		if text, ok := materializeManagedStringAt(heap, ref, offset); ok {
 			return vmValue{Type: typ, Data: text, heap: heap, owner: owner, layouts: layouts}
 		}

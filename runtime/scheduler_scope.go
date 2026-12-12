@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"time"
 )
 
 func (machine *executionMachine) newScope(id, rootID int64, program bool, revision *instanceRevision) *executionScope {
@@ -10,7 +11,7 @@ func (machine *executionMachine) newScope(id, rootID int64, program bool, revisi
 	}
 	scope := &executionScope{
 		id: id, rootID: rootID, program: program, budget: &executionBudget{wake: machine.vm.signalWake},
-		rootState: ExecutionRunning, done: make(chan struct{}),
+		rootState: ExecutionRunning, done: make(chan struct{}), admittedAt: time.Now(),
 	}
 	if revision != nil && revision.code != nil {
 		scope.started = RevisionInfo{Generation: revision.generation, Hash: revision.code.image.Hash, SymbolsHash: revision.symbolsHash()}
@@ -114,6 +115,15 @@ func (machine *executionMachine) settleScope(scope *executionScope) {
 		return
 	}
 	scope.settled = true
+	scope.elapsed = time.Since(scope.admittedAt)
+	if scope.deadline != nil {
+		scope.deadline.Stop()
+		scope.deadline = nil
+	}
+	if scope.releaseAdmission != nil {
+		scope.releaseAdmission()
+		scope.releaseAdmission = nil
+	}
 	delete(machine.scopes, scope.id)
 	stats := scope.snapshot()
 	if scope.execution != nil {
@@ -144,7 +154,7 @@ func (machine *executionMachine) cancelScope(scope *executionScope, err error) {
 	}
 	if !scope.rootPublished {
 		scope.rootPublished = true
-		if err == context.Canceled {
+		if err == context.Canceled || err == context.DeadlineExceeded {
 			scope.rootState = ExecutionCanceled
 		} else {
 			scope.rootState = ExecutionFailed
@@ -207,7 +217,7 @@ func (machine *executionMachine) cancelRequestedScopes() *Execution {
 	}
 	scopes := make([]*executionScope, 0, len(machine.scopes))
 	for _, scope := range machine.scopes {
-		if scope != nil && scope.execution != nil && scope.execution.cancelRequested.Load() {
+		if scope != nil && scope.execution != nil && scope.execution.cancellationError() != nil {
 			scopes = append(scopes, scope)
 		}
 	}
@@ -216,7 +226,7 @@ func (machine *executionMachine) cancelRequestedScopes() *Execution {
 		if machine.foreground == scope {
 			foreground = scope.execution
 		}
-		machine.cancelScope(scope, context.Canceled)
+		machine.cancelScope(scope, scope.execution.cancellationError())
 	}
 	return foreground
 }
@@ -225,9 +235,13 @@ func (scope *executionScope) snapshot() ScopeStats {
 	if scope == nil {
 		return ScopeStats{}
 	}
+	elapsed := scope.elapsed
+	if !scope.settled {
+		elapsed = time.Since(scope.admittedAt)
+	}
 	return ScopeStats{
 		ID: scope.id, Started: scope.started, RootState: scope.rootState,
 		Tasks: scope.tasks, Timers: scope.timers, FFICalls: scope.ffiCalls,
-		Steps: scope.budget.steps.Load(), Done: scope.settled, Err: scope.err,
+		Steps: scope.budget.steps.Load(), Elapsed: elapsed, Done: scope.settled, Err: scope.err,
 	}
 }

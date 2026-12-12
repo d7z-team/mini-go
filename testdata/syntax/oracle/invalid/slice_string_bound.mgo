@@ -1,0 +1,5 @@
+package main
+
+func main() {
+	_ = "go"[:3] // ERROR hirgen.slice.range
+}

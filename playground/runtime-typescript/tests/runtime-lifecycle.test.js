@@ -203,7 +203,7 @@ test("invalid byte and count budgets reject before constructing a worker", async
   for (const options of [
     { limits: { maxGuestBytes: 0 } },
     { limits: { maxGuestBytes: 1n << 64n } },
-    { limits: { maxPendingCalls: -1 } },
+    { limits: { maxPendingEvents: -1 } },
     { load: { maxImageBytes: Number.MAX_SAFE_INTEGER + 1 } },
     { load: { maxPackages: 0.5 } },
   ]) {

@@ -124,7 +124,7 @@ func (l *lowerer) lowerBuiltinCall(expr ast.Expression, scope *funcScope) (ir.Ex
 			l.add("hirgen.builtin.print.ellipsis", name+" does not permit slice ellipsis", expr.Span)
 			return ir.Expression{}, false
 		}
-		args, ok := l.lowerExpressionsInType(expr.Args, "Any", scope)
+		args, ok := l.lowerCallArguments(expr, scope, []string{"Slice<Any>"}, true, nil)
 		if !ok {
 			return ir.Expression{}, false
 		}
@@ -249,10 +249,9 @@ func (l *lowerer) lowerBuiltinCall(expr ast.Expression, scope *funcScope) (ir.Ex
 
 func (l *lowerer) lowerPrintBuiltinCall(name string, args []ir.Expression) ir.Expression {
 	l.ensureSourceRequirement("fmt")
-	packed := ir.Expression{Kind: ir.ExprSequence, Type: l.hirType("Slice<Any>"), Elements: args}
 	return ir.Expression{
 		Kind: ir.ExprCallDirect, ModulePath: "fmt", Function: "fn." + name,
-		Args: []ir.Expression{packed}, ResultCount: 0,
+		Args: args, ResultCount: 0,
 	}
 }
 

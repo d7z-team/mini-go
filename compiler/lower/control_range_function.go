@@ -2,243 +2,245 @@ package lower
 
 import (
 	"fmt"
+	"strconv"
 
 	"github.com/d7z-team/mini-go/compiler/ast"
 	"github.com/d7z-team/mini-go/compiler/constant"
 	ir "github.com/d7z-team/mini-go/compiler/hir"
-	"github.com/d7z-team/mini-go/compiler/types"
 )
 
-type rangeFunctionInfo struct {
-	IteratorType string
-	YieldType    string
-	ValueTypes   []string
-}
+const (
+	rangeYieldReady = iota
+	rangeYieldRunning
+	rangeYieldStopped
+	rangeYieldExhausted
+)
 
-type rangeFunctionReturnSlot struct {
-	Local string
-	Type  string
-}
+const rangeReturnTransfer = 1
 
 func (l *lowerer) lowerFunctionRange(stmt ast.Statement, scope *funcScope, iterator ir.Expression, userLabel string) ([]ir.Statement, bool) {
-	info, ok := l.rangeFunctionInfo(*stmt.Range, scope)
+	iteratorType := l.expressionType(*stmt.Range, scope)
+	signature, ok := l.semantic.Relations.View(l.semantic.Exprs[stmt.Range.NodeID].Type).Function()
+	if !ok || len(signature.Params) != 1 {
+		l.add("hirgen.range.func.signature", "missing checked iterator signature", stmt.Range.Span)
+		return nil, false
+	}
+	yieldType := l.formatSemanticType(signature.Params[0].Type)
+	yieldSignature, ok := l.semantic.Relations.View(signature.Params[0].Type).Function()
 	if !ok {
-		l.add("hirgen.range.func.signature", "range function must have shape func(func() bool), func(func(V) bool), or func(func(K, V) bool)", stmt.Range.Span)
+		l.add("hirgen.range.func.signature", "missing checked yield signature", stmt.Range.Span)
 		return nil, false
 	}
-	if !l.validateFunctionRangeTargets(stmt, info.ValueTypes) {
-		return nil, false
-	}
+	values := l.signatureParamTypes(yieldSignature)
 	rangeScope := l.childScope(scope)
-	returnSlots, returnRefs := l.rangeFunctionReturnSlots(rangeScope)
-	keyType, valueType := "", ""
-	if len(info.ValueTypes) >= 1 {
-		keyType = info.ValueTypes[0]
+	integer := func(value int) ir.Expression {
+		return ir.Expression{Kind: ir.ExprLiteral, Type: l.hirType("Int"), Value: constant.Scalar(strconv.Itoa(value))}
 	}
-	if len(info.ValueTypes) == 2 {
-		valueType = info.ValueTypes[1]
+	iteratorRef := ir.Expression{Kind: ir.ExprLocal, Type: l.hirType(iteratorType), Local: l.newSyntheticLocal(rangeScope, "range.iterator", iteratorType)}
+	state := ir.Expression{Kind: ir.ExprLocal, Type: l.hirType("Int"), Local: l.newSyntheticLocal(rangeScope, "range.state", "Int")}
+	transfer := ir.Expression{Kind: ir.ExprLocal, Type: l.hirType("Int"), Local: l.newSyntheticLocal(rangeScope, "range.transfer", "Int")}
+	context := &rangeFunctionReturnContext{
+		expectedReturns: rangeScope.expectedReturns,
+		resultTypes:     rangeScope.resultTypes,
+		stopLabel:       l.newLabel("range.yield.stop"),
 	}
-	if !l.declareRangeShortTargets(stmt, keyType, valueType, rangeScope) {
-		return nil, false
+	parent := scope.rangeReturn
+	if parent != nil {
+		context.expectedReturns = parent.expectedReturns
+		context.resultTypes = parent.resultTypes
+		context.deferGroup = parent.deferGroup
 	}
-	iteratorLocal := l.newSyntheticLocal(rangeScope, "range.func.iter", info.IteratorType)
-	keepLocal := l.newSyntheticLocal(rangeScope, "range.func.keep", "Bool")
-	returnFlagLocal := l.newSyntheticLocal(rangeScope, "range.func.returning", "Bool")
-	iteratorRef := ir.Expression{Kind: ir.ExprLocal, Local: iteratorLocal, Type: l.hirType(info.IteratorType)}
-	returnFlagRef := ir.Expression{Kind: ir.ExprLocal, Local: returnFlagLocal, Type: l.hirType("Bool")}
-	trueValue := ir.Expression{Kind: ir.ExprLiteral, Type: l.hirType("Bool"), Value: constant.Scalar(`true`)}
-	falseValue := ir.Expression{Kind: ir.ExprLiteral, Type: l.hirType("Bool"), Value: constant.Scalar(`false`)}
-	yield, ok := l.buildRangeYieldFunction(stmt, info, rangeScope, keepLocal, returnFlagLocal, returnSlots, userLabel)
-	if !ok {
-		return nil, false
+	var returnValues []ir.Expression
+	for i, typ := range context.resultTypes {
+		var ref ir.Expression
+		switch {
+		case parent != nil:
+			ref = ir.Expression{Kind: ir.ExprUpvalue, Upvalue: parent.resultTargets[i].Upvalue, Type: typ}
+		case len(rangeScope.namedResults) != 0:
+			ref = rangeScope.namedResults[i]
+			ref.Type = typ
+		default:
+			ref = ir.Expression{Kind: ir.ExprLocal, Local: l.newSyntheticLocal(rangeScope, "range.result", l.typeRefString(typ)), Type: typ}
+		}
+		returnValues = append(returnValues, ref)
 	}
-	returnLabel := l.newLabel("range.func.return")
-	endLabel := l.newLabel("range.func.end")
-	out := []ir.Statement{
-		{Kind: ir.StmtStoreLocal, Local: iteratorLocal, Expr: iterator},
-		{Kind: ir.StmtStoreLocal, Local: keepLocal, Expr: trueValue},
-		{Kind: ir.StmtStoreLocal, Local: returnFlagLocal, Expr: falseValue},
-		{Kind: ir.StmtExpr, Expr: ir.Expression{
-			Kind:        ir.ExprCallValue,
-			Operand:     &iteratorRef,
-			Args:        []ir.Expression{yield},
-			ResultCount: 0,
-		}},
-		{Kind: ir.StmtJumpIf, Expr: returnFlagRef, Label: returnLabel},
-		{Kind: ir.StmtJump, Label: endLabel},
-		{Kind: ir.StmtLabel, Label: returnLabel},
-		{Kind: ir.StmtReturn, Results: returnRefs},
-		{Kind: ir.StmtLabel, Label: l.newLabel("return.after")},
-		{Kind: ir.StmtLabel, Label: endLabel},
-	}
-	return out, true
-}
 
-func (l *lowerer) buildRangeYieldFunction(
-	stmt ast.Statement,
-	info rangeFunctionInfo,
-	rangeScope *funcScope,
-	keepLocal string,
-	returnFlagLocal string,
-	returnSlots []rangeFunctionReturnSlot,
-	userLabel string,
-) (ir.Expression, bool) {
+	out := []ir.Statement{
+		{Kind: ir.StmtStoreLocal, Local: iteratorRef.Local, Expr: iterator},
+		{Kind: ir.StmtStoreLocal, Local: state.Local, Rebind: true, Expr: integer(rangeYieldReady)},
+		{Kind: ir.StmtStoreLocal, Local: transfer.Local, Rebind: true, Expr: integer(0)},
+	}
+	if context.deferGroup == "" && blockHasDefer(stmt.Body) {
+		local := l.newSyntheticLocal(rangeScope, "range.defer.key", "Int")
+		group := l.newSyntheticLocal(rangeScope, "range.defer", "Ptr<Int>")
+		rangeScope.locals[group] = group
+		rangeScope.localTypes[group] = l.hirType("Ptr<Int>")
+		context.deferGroup = group
+		out = append(out,
+			ir.Statement{Kind: ir.StmtStoreLocal, Local: local, Rebind: true, Expr: integer(0)},
+			ir.Statement{Kind: ir.StmtStoreLocal, Local: group, Expr: ir.Expression{Kind: ir.ExprAddressOf, Local: local, Type: l.hirType("Ptr<Int>")}},
+			ir.Statement{Kind: ir.StmtDeferGroup, Expr: ir.Expression{Kind: ir.ExprLocal, Local: group, Type: l.hirType("Ptr<Int>")}},
+		)
+	}
+
 	l.nextAnonFunc++
-	fnIndex := l.nextAnonFunc
 	fn := ir.Function{
-		ID:        fmt.Sprintf("fn.range.yield.%d", fnIndex),
-		Name:      fmt.Sprintf("range.yield.%d", fnIndex),
+		ID:        fmt.Sprintf("fn.range.yield.%d", l.nextAnonFunc),
+		Name:      fmt.Sprintf("range.yield.%d", l.nextAnonFunc),
 		Generated: true,
-		Signature: l.hirSignature(signatureFromTypes(info.ValueTypes, []string{"Bool"}), false),
+		Signature: l.hirSignature(signatureFromTypes(values, []string{"Bool"}), false),
 	}
 	yieldScope := newFuncScope(&fn, rangeScope)
-	yieldScope.deferOwnerDepth = 2
-	paramRefs := make([]ir.Expression, len(info.ValueTypes))
-	for i, typ := range info.ValueTypes {
-		localID := fmt.Sprintf("local.range.yield.%d.arg.%d", fnIndex, i)
-		fn.Locals = append(fn.Locals, ir.Local{
-			ID:        localID,
-			Name:      fmt.Sprintf("yield.arg.%d", i),
-			Type:      l.hirType(typ),
-			Scope:     yieldScope.debugScope,
-			Generated: true,
-		})
-		paramRefs[i] = ir.Expression{Kind: ir.ExprLocal, Local: localID, Type: l.hirType(typ)}
+	yieldScope.labelPrefix = rangeScope.labelPrefix
+	yieldScope.rangeReturn = context
+	capture := func(name string, ref ir.Expression) string {
+		id := "up." + name
+		target := ir.CaptureTarget{Kind: "local", Local: ref.Local}
+		if ref.Kind == ir.ExprUpvalue {
+			target = ir.CaptureTarget{Kind: "upvalue", Upvalue: ref.Upvalue}
+		}
+		fn.Upvalues = append(fn.Upvalues, ir.Upvalue{ID: id, Name: name, Type: ref.Type})
+		yieldScope.captures[name] = target
+		return id
 	}
-	keepName := fmt.Sprintf("range.yield.keep.%d", fnIndex)
-	keepUpvalue := "up." + keepName
-	fn.Upvalues = append(fn.Upvalues, ir.Upvalue{ID: keepUpvalue, Name: keepName, Type: l.hirType("Bool")})
-	yieldScope.captures[keepName] = ir.CaptureTarget{Kind: "local", Local: keepLocal}
-	returnFlagName := fmt.Sprintf("range.yield.returning.%d", fnIndex)
-	returnFlagUpvalue := "up." + returnFlagName
-	fn.Upvalues = append(fn.Upvalues, ir.Upvalue{ID: returnFlagUpvalue, Name: returnFlagName, Type: l.hirType("Bool")})
-	yieldScope.captures[returnFlagName] = ir.CaptureTarget{Kind: "local", Local: returnFlagLocal}
-	returnTargets := make([]ir.StoreTarget, 0, len(returnSlots))
-	for i, slot := range returnSlots {
-		upvalueName := fmt.Sprintf("range.yield.result.%d.%d", fnIndex, i)
-		upvalueID := "up." + upvalueName
-		fn.Upvalues = append(fn.Upvalues, ir.Upvalue{ID: upvalueID, Name: upvalueName, Type: l.hirType(slot.Type)})
-		yieldScope.captures[upvalueName] = ir.CaptureTarget{Kind: "local", Local: slot.Local}
-		returnTargets = append(returnTargets, ir.StoreTarget{Kind: "upvalue", Upvalue: upvalueID})
+	stateUpvalue := capture("range.state", state)
+	context.transferUpvalue = capture("range.transfer", transfer)
+	for i, ref := range returnValues {
+		upvalue := capture("range.result."+strconv.Itoa(i), ref)
+		context.resultTargets = append(context.resultTargets, ir.StoreTarget{Kind: "upvalue", Upvalue: upvalue})
 	}
-	keepRef := ir.Expression{Kind: ir.ExprUpvalue, Upvalue: keepUpvalue, Type: l.hirType("Bool")}
-	trueValue := ir.Expression{Kind: ir.ExprLiteral, Type: l.hirType("Bool"), Value: constant.Scalar(`true`)}
-	falseValue := ir.Expression{Kind: ir.ExprLiteral, Type: l.hirType("Bool"), Value: constant.Scalar(`false`)}
-	activeLabel := l.newLabel("range.yield.active")
+	paramRefs := make([]ir.Expression, len(values))
+	for i, typ := range values {
+		local := l.newSyntheticLocal(&yieldScope, "yield.arg", typ)
+		paramRefs[i] = ir.Expression{Kind: ir.ExprLocal, Local: local, Type: l.hirType(typ)}
+	}
+	var iterationTypes [2]string
+	copy(iterationTypes[:], values)
+	if !l.declareRangeShortTargets(stmt, iterationTypes[0], iterationTypes[1], &yieldScope) {
+		return nil, false
+	}
+	stores, ok := l.lowerRangeTargets(stmt, paramRefs, &yieldScope)
+	if !ok {
+		return nil, false
+	}
 	continueLabel := l.newLabel("range.yield.continue")
-	stopLabel := l.newLabel("range.yield.stop")
-	yieldScope.rangeReturn = &rangeFunctionReturnContext{
-		expectedReturns:   rangeScope.expectedReturns,
-		resultTypes:       append([]types.TypeRef(nil), rangeScope.resultTypes...),
-		namedResultLocals: make(map[string]string, len(rangeScope.namedResultLocals)),
-		resultTargets:     returnTargets,
-		returnFlagUpvalue: returnFlagUpvalue,
-		stopLabel:         stopLabel,
+	body, ok := l.lowerBranchBody(stmt.Body, &yieldScope, branchTarget{userLabel: userLabel, breakLabel: context.stopLabel, continueLabel: continueLabel})
+	if !ok {
+		return nil, false
 	}
-	for name, local := range rangeScope.namedResultLocals {
-		yieldScope.rangeReturn.namedResultLocals[name] = local
+
+	// A nested yield's dispatcher can itself jump out of this callback. All
+	// local targets are already known, including forward labels.
+	localLabels := map[string]bool{continueLabel: true, context.stopLabel: true}
+	for _, step := range body {
+		if step.Kind == ir.StmtLabel {
+			localLabels[step.Label] = true
+		}
 	}
-	body := []ir.Statement{
-		{Kind: ir.StmtJumpIf, Expr: keepRef, Label: activeLabel},
-		{Kind: ir.StmtReturn, Results: []ir.Expression{falseValue}},
+	transfers := make(map[string]int)
+	var outgoing []string
+	var rewritten []ir.Statement
+	for _, step := range body {
+		if step.Kind != ir.StmtJump || localLabels[step.Label] {
+			rewritten = append(rewritten, step)
+			continue
+		}
+		code := transfers[step.Label]
+		if code == 0 {
+			outgoing = append(outgoing, step.Label)
+			code = rangeReturnTransfer + len(outgoing)
+			transfers[step.Label] = code
+		}
+		rewritten = append(rewritten, ir.Statement{Kind: ir.StmtStoreUpvalue, Upvalue: context.transferUpvalue, Expr: integer(code), SourcePoints: step.SourcePoints, Scope: step.Scope})
+		step.Label = context.stopLabel
+		step.SourcePoints = nil
+		rewritten = append(rewritten, step)
+	}
+
+	activeLabel := l.newLabel("range.yield.active")
+	stateRef := ir.Expression{Kind: ir.ExprUpvalue, Type: state.Type, Upvalue: stateUpvalue}
+	yieldPanic := l.newLabel("range.yield.invalid")
+	stoppedPanic := l.newLabel("range.yield.stopped")
+	exhaustedPanic := l.newLabel("range.yield.exhausted")
+	panicStatement := func(message string) ir.Statement {
+		return ir.Statement{Kind: ir.StmtPanic, Expr: ir.Expression{Kind: ir.ExprLiteral, Type: l.hirType("String"), Value: constant.Scalar(strconv.Quote(message))}}
+	}
+	fn.Body = []ir.Statement{
+		{Kind: ir.StmtSwitchValue, Expr: stateRef, Label: yieldPanic, ValueCases: []ir.ValueCase{
+			{Value: integer(rangeYieldReady), Label: activeLabel},
+			{Value: integer(rangeYieldStopped), Label: stoppedPanic},
+			{Value: integer(rangeYieldExhausted), Label: exhaustedPanic},
+		}},
+		{Kind: ir.StmtLabel, Label: yieldPanic},
+		panicStatement("range function continued iteration after loop body panic"),
+		{Kind: ir.StmtLabel, Label: stoppedPanic},
+		panicStatement("range function continued iteration after function for loop body returned false"),
+		{Kind: ir.StmtLabel, Label: exhaustedPanic},
+		panicStatement("range function continued iteration after whole loop exit"),
 		{Kind: ir.StmtLabel, Label: activeLabel},
+		{Kind: ir.StmtStoreUpvalue, Upvalue: stateUpvalue, Expr: integer(rangeYieldRunning)},
 	}
-	targetStores, ok := l.lowerRangeTargets(stmt, paramRefs, &yieldScope)
-	if !ok {
-		return ir.Expression{}, false
-	}
-	body = append(body, targetStores...)
-	l.pushBranchWithUserLabel(userLabel, stopLabel, continueLabel)
-	loweredBody, ok := l.lowerBlockInScope(stmt.Body, &yieldScope)
-	l.popBranch()
-	if !ok {
-		return ir.Expression{}, false
-	}
-	body = append(body, loweredBody...)
-	body = append(body,
+	fn.Body = append(fn.Body, stores...)
+	fn.Body = append(fn.Body, rewritten...)
+	fn.Body = append(fn.Body,
 		ir.Statement{Kind: ir.StmtLabel, Label: continueLabel},
-		ir.Statement{Kind: ir.StmtReturn, Results: []ir.Expression{trueValue}},
-		ir.Statement{Kind: ir.StmtLabel, Label: stopLabel},
-		ir.Statement{Kind: ir.StmtStoreUpvalue, Upvalue: keepUpvalue, Expr: falseValue},
-		ir.Statement{Kind: ir.StmtReturn, Results: []ir.Expression{falseValue}},
+		ir.Statement{Kind: ir.StmtStoreUpvalue, Upvalue: stateUpvalue, Expr: integer(rangeYieldReady)},
+		ir.Statement{Kind: ir.StmtReturn, Results: []ir.Expression{{Kind: ir.ExprLiteral, Type: l.hirType("Bool"), Value: constant.Scalar("true")}}},
+		ir.Statement{Kind: ir.StmtLabel, Label: context.stopLabel},
+		ir.Statement{Kind: ir.StmtStoreUpvalue, Upvalue: stateUpvalue, Expr: integer(rangeYieldStopped)},
+		ir.Statement{Kind: ir.StmtReturn, Results: []ir.Expression{{Kind: ir.ExprLiteral, Type: l.hirType("Bool"), Value: constant.Scalar("false")}}},
 	)
-	fn.Body = body
 	captures := make([]ir.CaptureTarget, 0, len(fn.Upvalues))
 	for _, upvalue := range fn.Upvalues {
-		capture, ok := yieldScope.captures[upvalue.Name]
-		if !ok {
-			l.add("hirgen.range.func.capture", "range yield capture was not recorded", stmt.Span)
-			return ir.Expression{}, false
-		}
-		captures = append(captures, capture)
+		captures = append(captures, yieldScope.captures[upvalue.Name])
 	}
 	l.extraFunctions = append(l.extraFunctions, fn)
-	return ir.Expression{Kind: ir.ExprFunction, Function: fn.ID, Type: l.hirType(info.YieldType), Captures: captures}, true
+	yield := ir.Expression{Kind: ir.ExprFunction, Function: fn.ID, Type: l.hirType(yieldType), Captures: captures}
+	missingPanic := l.newLabel("range.missing.panic")
+	dispatch := l.newLabel("range.dispatch")
+	end := l.newLabel("range.end")
+	running := integer(rangeYieldRunning)
+	out = append(out,
+		ir.Statement{Kind: ir.StmtExpr, Expr: ir.Expression{Kind: ir.ExprCallValue, Operand: &iteratorRef, Args: []ir.Expression{yield}}},
+		ir.Statement{Kind: ir.StmtJumpIf, Label: missingPanic, Expr: ir.Expression{Kind: ir.ExprBinary, Operator: "==", Left: &state, Right: &running}},
+		ir.Statement{Kind: ir.StmtStoreLocal, Local: state.Local, Expr: integer(rangeYieldExhausted)},
+		ir.Statement{Kind: ir.StmtJump, Label: dispatch},
+		ir.Statement{Kind: ir.StmtLabel, Label: missingPanic},
+		panicStatement("range function recovered a loop body panic and did not resume panicking"),
+		ir.Statement{Kind: ir.StmtLabel, Label: dispatch},
+	)
+	returnLabel := l.newLabel("range.return")
+	cases := []ir.ValueCase{{Value: integer(rangeReturnTransfer), Label: returnLabel}}
+	for i := range outgoing {
+		cases = append(cases, ir.ValueCase{Value: integer(rangeReturnTransfer + i + 1), Label: l.newLabel("range.branch")})
+	}
+	out = append(out, ir.Statement{Kind: ir.StmtSwitchValue, Expr: transfer, Label: end, ValueCases: cases},
+		ir.Statement{Kind: ir.StmtLabel, Label: returnLabel})
+	if parent == nil {
+		out = append(out, ir.Statement{Kind: ir.StmtReturn, Results: returnValues})
+	} else {
+		out = append(out, ir.Statement{Kind: ir.StmtStoreUpvalue, Upvalue: parent.transferUpvalue, Expr: integer(rangeReturnTransfer)},
+			ir.Statement{Kind: ir.StmtJump, Label: parent.stopLabel})
+	}
+	for i, label := range outgoing {
+		out = append(out, ir.Statement{Kind: ir.StmtLabel, Label: cases[i+1].Label}, ir.Statement{Kind: ir.StmtJump, Label: label})
+	}
+	return append(out, ir.Statement{Kind: ir.StmtLabel, Label: end}), true
 }
 
-func (l *lowerer) rangeFunctionReturnSlots(scope *funcScope) ([]rangeFunctionReturnSlot, []ir.Expression) {
-	if scope == nil || scope.expectedReturns == 0 {
-		return nil, nil
-	}
-	if len(scope.namedResults) != 0 {
-		slots := make([]rangeFunctionReturnSlot, 0, len(scope.namedResults))
-		refs := make([]ir.Expression, 0, len(scope.namedResults))
-		for i, result := range scope.namedResults {
-			typ := ""
-			if i < len(scope.resultTypes) {
-				typ = l.typeRefString(scope.resultTypes[i])
+func blockHasDefer(block ast.BlockStmt) bool {
+	for _, stmt := range block.Stmts {
+		if stmt.Kind == ast.StmtDefer || blockHasDefer(stmt.Body) {
+			return true
+		}
+		if stmt.Else != nil && blockHasDefer(ast.BlockStmt{Stmts: []ast.Statement{*stmt.Else}}) {
+			return true
+		}
+		for _, clause := range stmt.Cases {
+			if blockHasDefer(clause.Body) {
+				return true
 			}
-			slots = append(slots, rangeFunctionReturnSlot{Local: result.Local, Type: typ})
-			refs = append(refs, result)
 		}
-		return slots, refs
 	}
-	slots := make([]rangeFunctionReturnSlot, 0, scope.expectedReturns)
-	refs := make([]ir.Expression, 0, scope.expectedReturns)
-	for i := 0; i < scope.expectedReturns; i++ {
-		typ := "Any"
-		if i < len(scope.resultTypes) && scope.resultTypes[i].Valid() {
-			typ = l.typeRefString(scope.resultTypes[i])
-		}
-		local := l.newSyntheticLocal(scope, "range.func.result", typ)
-		slots = append(slots, rangeFunctionReturnSlot{Local: local, Type: typ})
-		refs = append(refs, ir.Expression{Kind: ir.ExprLocal, Local: local, Type: l.hirType(typ)})
-	}
-	return slots, refs
-}
-
-func (l *lowerer) validateFunctionRangeTargets(stmt ast.Statement, valueTypes []string) bool {
-	targetCount := 0
-	if stmt.Key != nil {
-		targetCount++
-	}
-	if stmt.Value != nil {
-		targetCount++
-	}
-	if targetCount > len(valueTypes) {
-		l.add("hirgen.range.func.targets", "range function target count exceeds yielded value count", stmt.Span)
-		return false
-	}
-	if len(valueTypes) == 0 && targetCount != 0 {
-		l.add("hirgen.range.func.targets", "zero-value range function does not accept iteration targets", stmt.Span)
-		return false
-	}
-	return true
-}
-
-func (l *lowerer) rangeFunctionInfo(expr ast.Expression, scope *funcScope) (rangeFunctionInfo, bool) {
-	typ := l.expressionType(expr, scope)
-	iteratorParams, iteratorResults, iteratorVariadic, ok := l.functionSignatureParts(typ)
-	if !ok || iteratorVariadic || len(iteratorParams) != 1 || len(iteratorResults) != 0 {
-		return rangeFunctionInfo{}, false
-	}
-	yieldParams, yieldResults, yieldVariadic, ok := l.functionSignatureParts(iteratorParams[0])
-	if !ok || yieldVariadic || len(yieldParams) > 2 || len(yieldResults) != 1 || l.resolveNamedUnderlyingType(yieldResults[0]) != "Bool" {
-		return rangeFunctionInfo{}, false
-	}
-	return rangeFunctionInfo{
-		IteratorType: typ,
-		YieldType:    iteratorParams[0],
-		ValueTypes:   yieldParams,
-	}, true
+	return false
 }

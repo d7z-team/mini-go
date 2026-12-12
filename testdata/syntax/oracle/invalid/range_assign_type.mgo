@@ -1,0 +1,6 @@
+package main
+
+func main() {
+	var i string
+	for i = range []int{1} { println(i) } // ERROR semantic.range.assign
+}

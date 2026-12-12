@@ -95,7 +95,7 @@ func TestLowerInterfaceTypeSignature(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected Use function, got %#v", program.Functions)
 	}
-	want := "function(interface{Read:function(Slice<Uint8>) Int64,Close:function()}) Int64"
+	want := "function(interface{Close:function(),Read:function(Slice<Uint8>) Int64}) Int64"
 	if got := types.FormatSignature(&program.TypeTable, fn.Signature); got != want {
 		t.Fatalf("unexpected function signature:\nwant %s\n got %s", want, got)
 	}

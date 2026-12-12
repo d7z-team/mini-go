@@ -30,8 +30,7 @@ func zeroNumericValue(typ any) (vmValue, bool) {
 	}
 }
 
-func decodeNumericConstant(typ any, raw json.RawMessage) (vmValue, bool, error) {
-	runtimeType := coerceRuntimeType(typ)
+func decodeNumericConstant(runtimeType vmType, raw json.RawMessage) (vmValue, bool, error) {
 	info, ok := runtimeType.NumericInfo()
 	if !ok {
 		return vmValue{}, false, nil
@@ -62,7 +61,7 @@ func decodeNumericConstant(typ any, raw json.RawMessage) (vmValue, bool, error) 
 		}
 		return normalizeComplexValue(runtimeType, value), true, nil
 	default:
-		return vmValue{}, true, fmt.Errorf("unsupported numeric type %s", typ)
+		return vmValue{}, true, fmt.Errorf("unsupported numeric type %s", runtimeType)
 	}
 }
 

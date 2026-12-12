@@ -8,28 +8,6 @@ import (
 	ir "github.com/d7z-team/mini-go/compiler/hir"
 )
 
-func TestLowerBareReturnRequiresNamedResults(t *testing.T) {
-	intType := ast.TypeExpr{Kind: ast.TypeName, Name: "Int64"}
-	_, diagnostics := lowerTestProgram(ast.Program{
-		ModulePath: "example/main",
-		Package:    "main",
-		Files: []ast.File{{
-			Path: "main.mgo",
-			Decls: []ast.Decl{{
-				Kind: ast.DeclFunc,
-				Func: &ast.FuncDecl{
-					Name:    "Main",
-					Results: []ast.Field{{Type: intType}},
-					Body: ast.BlockStmt{Stmts: []ast.Statement{{
-						Kind: ast.StmtReturn,
-					}}},
-				},
-			}},
-		}},
-	})
-	requireDiagnostic(t, diagnostics, "hirgen.return.bare")
-}
-
 func TestLowerLocalConstDecl(t *testing.T) {
 	intType := ast.TypeExpr{Kind: ast.TypeName, Name: "Int64"}
 	program, diagnostics := lowerTestProgram(ast.Program{

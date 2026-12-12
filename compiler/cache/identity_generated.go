@@ -130,6 +130,7 @@ func EncodeIdentityGenericTemplate(w *identity.Writer, value GenericTemplate) {
 	w.String(string(value.Kind))
 	w.String(string(value.Name))
 	w.String(string(value.Type))
+	w.String(string(value.Underlying))
 	w.String(string(value.Receiver))
 	w.Uint(uint64(len(value.TypeParams)))
 	for i0 := range value.TypeParams {
@@ -143,6 +144,10 @@ func EncodeIdentityGenericTemplate(w *identity.Writer, value GenericTemplate) {
 	w.Uint(uint64(len(value.Expressions)))
 	for i0 := range value.Expressions {
 		EncodeIdentityGenericExpression(w, value.Expressions[i0])
+	}
+	w.Uint(uint64(len(value.Bindings)))
+	for i0 := range value.Bindings {
+		EncodeIdentityGenericExpression(w, value.Bindings[i0])
 	}
 	w.LeaveStructure()
 }

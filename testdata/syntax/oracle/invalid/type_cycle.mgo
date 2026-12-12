@@ -1,0 +1,9 @@
+package main
+
+type Bad Bad // ERROR semantic.type.defined.cycle
+
+func Main() int64 {
+	return 0
+}
+
+func main() {}

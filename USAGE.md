@@ -6,7 +6,7 @@ Browser/Node.js 分别见 [RPC 指南](RPC.md)、[Rust 使用指南](playground/
 
 ## Go 嵌入
 
-`minigo.Engine` 使用 `workspace.SourceSet` 作为应用源码。常用 API 如下：
+`minigo.Engine` 从 `workspace.SourceSet` 读取应用源码。
 
 | API | 用途 |
 | --- | --- |
@@ -15,8 +15,8 @@ Browser/Node.js 分别见 [RPC 指南](RPC.md)、[Rust 使用指南](playground/
 | `Run` | 编译并运行 `main`，自动关闭实例 |
 | `Test` | 编译并运行 `_test.mgo` 测试 |
 
-Engine 和 Instance 由创建方关闭；Program 是可复用的不可变编译产物。源码集合和通过 `Config.Cache`
-注入的缓存 backend 仍由创建方管理。
+创建方负责关闭 Engine 和 Instance，并管理源码集合及通过 `Config.Cache` 注入的后端。
+每个 Engine 同时处理一次构建。并发提交时返回 `runtime.ErrServiceBusy`，可复用编译好的 Program 创建多个实例。
 
 ### 完整嵌入示例
 
@@ -70,7 +70,7 @@ func main() {
 应用源码也可以通过 `workspace.DiscoverSourceTree` 加载。额外模块使用 `NewModuleLibrary` 注册
 导入前缀和 `fs.FS`。源码快照在编译期间应保持稳定，内容变化后创建新的 SourceSet。
 
-`Config.Optimization` 支持以下等级，Go API 零值为 O0，CLI 默认 O1：
+`Config.Optimization` 的零值为 O0，CLI 默认 O1。
 
 | 等级 | 行为 |
 | --- | --- |
@@ -79,9 +79,10 @@ func main() {
 | O2 | 增加 CFG 优化、跨包调用点内联与标量调度；可使用离线 PGO |
 
 `Config.CodeMode` 默认为 `compiler.CodeFixed`；接受代码补丁时使用 `compiler.CodeReloadable`，见[热更新](#热更新)。
-`Config.Symbols` 生成独立调试符号；`Config.Limits` 限制源码、诊断和泛型实例化等资源。
-`workspace.SourcePackage.Resources` 可提供 embed 文件，
-资源路径相对于 package，并参与缓存身份：
+`Config.Symbols` 生成独立调试符号。`Config.Limits` 默认每个构建图最多 512 个包、4096 个源码文件、
+32 MiB 源码和 16 MiB 嵌入资源。单个源码文件最多 4 MiB，每个包最多 25,000 次泛型特化。
+读取外部文件时可用 `DiscoverSourceTreeWithLimits` 或 `DiscoverIndexedSourceTreeWithLimits` 设置读入预算。
+通过 `workspace.SourcePackage.Resources` 提供嵌入文件。资源路径相对于包目录，路径和内容共同参与缓存身份。
 
 ```go
 workspace.SourcePackage{
@@ -93,7 +94,7 @@ workspace.SourcePackage{
 
 ## Program 与 Instance
 
-`Program` 可以实例化多次；每个 `Instance` 独立拥有全局变量、调度状态、限额和 FFI session。
+`Program` 是可复用的不可变编译产物。每个 `Instance` 独立拥有全局变量、调度状态、限额和 FFI 会话。
 
 | 调用 | 用途 |
 | --- | --- |
@@ -105,13 +106,53 @@ workspace.SourcePackage{
 | `Cancel` | 取消当前 scope |
 | `PollSteps` | 由宿主手动推进执行 |
 
-执行由其他 owner 推进时会返回 `runtime.ErrBusy`，调用方应稍后重试。`Execution.Ready` 可用于
-观察异步唤醒；`InstanceOptions.Parallelism` 控制实例内并发 guest task。宿主提供的
+同一实例同时只能有一个前台入口。`InstanceOptions.Parallelism` 控制实例内任务的并行度。
+手动推进时，`Poll` 和 `PollSteps` 无法立即取得执行权会返回 `runtime.ErrBusy`，调用方可以稍后重试。
+`Execution.Ready` 用于观察异步唤醒。宿主提供的
 `runtime.Executor` 在所有使用它的实例关闭后再关闭。
 
-`InstanceOptions.Limits` 控制步数、任务、调用、动态类型和 guest 存储等资源；零值使用默认值。
-`minigo.UnlimitedSteps` 只解除累计步数限制，取消和其他限额仍然生效。`ScopeStats`、
-`RuntimeStats` 和 guest profile 用于诊断，指标口径见[开发指南的缓存与性能](DEVELOPMENT.md#缓存与性能)。
+`InstanceOptions.Limits` 的零值使用服务默认值。
+
+| 范围 | 默认值 |
+| --- | --- |
+| Guest 存储、VM 已计费驻留容量 | 64 MiB、128 MiB |
+| 单实例 task、待处理宿主事件、每 task 调用深度 | 256、1024、512 |
+| 单值边界字节、边界深度、整次 Go 结果快照 | 8 MiB、128、32 MiB |
+| 保留 revision、动态类型 | 8、1024 个且总计 4 MiB |
+| 每个 scope 步数、实例并行度 | 1 亿、1 |
+| 命名入口和模块初始化 scope | 30 秒，覆盖入口返回后的派生工作 |
+
+命名 scope 超时以 `execution.scope_timeout` 结束。`main` 的墙钟期限由宿主管理。使用
+`instance.CallMain(ctx)`，或先调用 `instance.StartMain()` 再用 `execution.Wait(ctx)` 驱动入口。
+入口仍在运行时取消 `Wait` 的 context 会请求取消执行。`WaitScope(ctx)` 的 context 只控制本次等待。
+长驻服务可调整 `Limits.MaxScopeDuration` 和 `Limits.MaxSteps`。`runtime.UnlimitedScopeDuration` 和
+`runtime.UnlimitedSteps` 分别解除墙钟和累计步数上限，宿主应另行管理取消与关闭。
+
+结果在入口完成时复制为宿主快照。`Call`、`Wait`、`Result` 和调试继续 API 返回快照或结果限额错误。
+成功快照可重复读取，实例关闭后仍有效。指标口径见[缓存与性能](DEVELOPMENT.md#缓存与性能)。
+
+### 共享服务预算
+
+可通过 `runtime.NewServiceBudget(runtime.ServiceBudgetOptions{})` 限制多个 Engine 和实例的总用量。
+默认允许 16 个活跃实例、2 个并发构建或镜像加载、64 个命名调用及其派生工作。
+超载立即返回 `runtime.ErrServiceBusy`。`Usage()` 提供当前和峰值用量。
+
+| 使用路径 | 传递预算 |
+| --- | --- |
+| `Engine.Check`、`Compile` | `Config.Budget` 覆盖构建到镜像加载，省略时使用 `Config.LoadOptions.Budget` |
+| `Engine.Run`、`Test` | 默认将 Engine 预算传给实例，可用 `InstanceOptions.Budget` 覆盖 |
+| `LoadExecutionImageWithOptions` | `LoadOptions.Budget` 只用于本次加载 |
+| `Program.Instantiate` | 显式传入 `InstanceOptions.Budget`，Program 本身不持有服务预算 |
+
+宿主需要长期保留结果时，调用前用 `ReserveResult(ctx, bytes)` 预留快照容量。所有结果引用释放后，
+调用返回的释放函数。该额度默认共用 128 MiB，由宿主显式管理。
+
+### 加载与关闭
+
+`Config.LoadOptions` 和 `LoadExecutionImageWithOptions` 可配置镜像加载预算。
+默认全镜像包体 64 MiB、512 个依赖，每包最多 10 万类型、10 万函数、100 万条指令，全图最多 400 万条指令。
+从流读取使用 `bytecode.ReadJSONWithInputLimit`、`ReadExecutionImage` 或 `ReadProgramSymbols`，
+原始输入默认限额为 64 MiB。压缩流应在压缩数据入口限流，并将解压流传给这些读取 API。
 
 关闭实例时先停止新调用和补丁，等待相关 scope，再调用 `Shutdown`。关闭等待的 context 只限制
 本次等待；超时后可以再次等待，已经开始的清理会继续。正常返回执行 guest defer，取消不保证执行
@@ -119,8 +160,12 @@ defer，也不表示未配合取消的宿主 I/O 已停止。
 
 ## 宿主能力
 
-纯计算可以使用空的 `InstanceOptions`。需要 console、文件系统或环境等能力时，使用标准 provider
-或自定义 `ffi.Bridge`：
+Go VM 在宿主进程内执行。实例隔离覆盖 VM 状态，资源计费覆盖受管存储。进程内存上限、系统调用
+和宿主代码的权限仍由部署环境管理。需要操作系统级隔离时，可将执行器放在受限的独立进程中。
+
+嵌入时，纯计算可以使用空的 `InstanceOptions`。按需配置标准 provider 或实现 `ffi.Bridge`。
+CLI 的 `run` 和 `test` 根据程序声明和标准库导入自动装配能力，可能包括标准输入输出、
+以工作目录（`-C`）为根的文件系统和宿主环境变量快照。请只直接运行可信脚本。
 
 | 配置 | 用途 |
 | --- | --- |
@@ -134,12 +179,12 @@ defer，也不表示未配合取消的宿主 I/O 已停止。
 
 ```go
 // import host "github.com/d7z-team/mini-go/stdlib/host"
-host, err := host.NewDefault(host.DefaultOptions{Capabilities: []string{"console"}})
+bridge, err := host.NewDefault(host.DefaultOptions{Capabilities: []string{"console"}})
 if err != nil {
 	return err
 }
-defer host.Close()
-instance, err := program.Instantiate(ctx, runtime.InstanceOptions{FFI: host})
+defer bridge.Close()
+instance, err := program.Instantiate(ctx, runtime.InstanceOptions{FFI: bridge})
 if err != nil {
 	return err
 }
@@ -176,7 +221,7 @@ revision。相同 ID 且类型相同的 global 保持状态，新增或类型变
 
 ## CLI
 
-安装后的命令可以直接使用；仓库中可运行 `go run ./cmd/mini-go -C <应用目录> <子命令>`：
+安装后直接使用 `mini-go`。在仓库中也可运行 `go run ./cmd/mini-go -C <应用目录> <子命令>`。
 
 ```bash
 mini-go check ./...
@@ -189,12 +234,19 @@ mini-go fmt file.mgo
 `-C` 在解析子命令前切换工作目录。目录模式使用该目录作为源码根，`-module` 设置逻辑前缀；`.`
 选择根包，`./...` 选择包树。显式 `.mgo` 文件必须位于同一目录，`fmt` 也接受 `.mrpc`。
 
-`run` 和 `test` 支持 `-O=0|1|2`、`-symbols`；`run -max-steps=0` 使用默认预算，`-max-steps=-1`
+`run` 和 `test` 支持 `-O=0|1|2`、`-symbols`。`run -max-steps=0` 使用默认预算，`-max-steps=-1`
 解除累计步数限制。`build`、`run`、`check` 和 `test` 可重复 `-source import/path=directory`。
+`run` 可通过 `-max-guest-bytes`、`-max-resident-bytes`、`-max-boundary-bytes`、
+`-max-artifact-bytes` 和 `-max-scope-duration` 调整预算。`-timeout` 设置 main 的墙钟期限，
+`-shutdown-timeout` 设置整个关闭过程的等待期限，默认 30 秒。
+
+`test` 接受目录包模式。`-run` 和 `-skip` 用正则表达式选择与排除测试，`-count N` 用独立实例
+重复执行 N 次。可多次传入 `-changed-file`，按工作目录相对路径筛选受影响的包，并与命令指定的包取交集。
 
 ```bash
 mini-go -C ./app run -module app -source company/rules=../rules .
 mini-go -C ./app check -source company/rules=../rules ./...
+mini-go -C ./app test -run '^TestParse' -count 2 -changed-file parser/value.mgo ./...
 ```
 
 ### 手写 VM 汇编
@@ -254,7 +306,6 @@ mini-go -C testdata/debug/source build -module sample -entry default=Answer \
 
 Go 嵌入方可直接调用 `(*compiler.Compiler).PrepareContext`，检查 `Checked.OK()`，然后分别用
 `bytecode.EncodeExecutionImage` 和 `bytecode.EncodeProgramSymbols` 编码结果。
-程序化语言分析使用 `compiler/language` 或 `compiler/service.Session`。
 底层 `compiler.Compile` 的 `Result.Packages` 返回不可变包句柄：`Code()` 取得冻结代码，
 `CopyExports()`、`CopySymbols()` 和 `Code().Copy()` 取得独立的可变副本。
 
@@ -278,11 +329,17 @@ Go 嵌入方可将 `Execution.GuestProfile()` 的 JSON 解码为 `compiler.Profi
 
 ## 编译缓存
 
-编译缓存默认使用 Mini-Go 缓存目录，`MINIGO_CACHE` 可指定绝对路径；Go 嵌入方可通过 `Config.Cache`
-注入 `compiler/cache.Backend`。直接使用 compiler API 时，`Request.Cache` 接收 `compiler/cache.Cache`，
-可使用 `cache.New(backend)` 或 `cache.NewTransient(config)`。自定义 `Cache` 实现接收 `CompileAction`：
+CLI 默认使用系统临时目录下的 `mini-go/cache`，可用 `MINIGO_CACHE` 指定绝对路径。
+磁盘默认保留至多 2 GiB 的 action 和 object 数据，可用 `MINIGO_CACHE_MAX_BYTES` 调整。
+
+Go 嵌入默认使用编译会话内的临时缓存，最多 128 项、64 MiB。用 `Config.TransientCache` 调整容量。
+需要跨会话复用时，通过 `Config.Cache` 注入后端，例如 `cache.NewDiskBackendWithLimit`。
+直接使用 compiler API 时，`Request.Cache` 接收 `compiler/cache.Cache`，可用 `cache.New(backend)`
+或 `cache.NewTransient(config)` 创建。自定义 `Cache` 实现接收 `CompileAction`。
 调用方先配置 `Action`，再用 `Prepare()` 冻结输入；同一轮查找、加锁和保存复用该快照。
-`Inputs()` 返回独立副本，`ID()` 和 `Key()` 复用已准备的身份，`MaterialJSON()` 交付同一快照的诊断材料。CLI 提供：
+`Inputs()` 返回独立副本，`ID()` 和 `Key()` 复用已准备的身份，`MaterialJSON()` 交付同一快照的诊断材料。
+
+CLI 支持查看、校验和清理磁盘缓存。
 
 ```bash
 mini-go cache inspect
@@ -298,6 +355,42 @@ mini-go cache clean
 DAP 提供启动、断点、暂停、单步、调用栈和变量。源码调试需要与 Program 匹配的独立符号。
 
 语言服务可直接使用 `compiler/language` 和 `compiler/service.Session`。
+
+## Go 源码语义
+
+Mini-Go 的循环变量沿用 Go 1.22 起的逐轮绑定，支持整数和函数 `range`。可用语法还包括
+泛型别名、`new(表达式)`、泛型方法和提升字段初始化。函数迭代器应在返回前完成
+对 `yield` 的调用，并在 `yield` 返回 false 后停止。循环体的 `defer` 归属外围源码函数。
+
+`goto` 可以跳到同一块或外层块的标签。跳转不能让新变量进入作用域。
+[标签示例](testdata/syntax/oracle/valid/branch_labels.mgo)展示了跳出内层块、带标签的 `fallthrough` 和空白标签。
+
+泛型类型的身份由定义包、声明和具体类型实参确定。多个包独立实例化同一类型时，能跨包传值、
+进行接口断言，并共享反射和接口键 map 使用的类型身份。
+匿名结构中的未导出字段保留声明包身份。可确定的类型实参在源码检查时验证约束，包括未调用的泛型函数体。
+反射名称保留类型实参的身份。例如 `type Err = error` 时，`Box[Err]` 和 `Box[error]` 是同一类型，
+而 `Box[interface{ Error() string }]` 是另一类型。可直接运行[泛型名称示例](testdata/syntax/oracle/valid/generic_names.mgo)对照结果。
+
+[`unsafe`](docs/reference/packages/unsafe.md) 提供 `Sizeof`、`Alignof` 和 `Offsetof`，返回以字节为单位的
+`uintptr`。三端与 `reflect` 共享 64 位逻辑布局，指针占 8 字节，字符串和接口占 16 字节，切片占 24 字节。
+查询只检查表达式的静态类型，不执行实参，也不访问宿主地址。固定布局的结果可用于常量和数组长度。
+布局依赖类型参数时，在实例化后确定结果。
+
+```go
+type Header struct {
+	Tag byte
+	ID  uint32
+}
+
+var h *Header
+const offset = unsafe.Offsetof(h.ID) // 4
+var buf [unsafe.Sizeof(*h)]byte      // 8
+```
+
+`Offsetof` 相对于选择器的直接接收者计算偏移。提升字段的路径可以经过嵌入值，经过嵌入指针时需显式选择指针字段。
+
+迁移时通过 `.mgo` 源码和逻辑模块映射提供包，并核对实际使用的标准库 API 与宿主能力。
+平台文件的选择由提供源码的宿主负责。使用要求见 [CLI](#cli)。
 
 ## 标准库
 

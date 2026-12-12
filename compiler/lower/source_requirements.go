@@ -2,10 +2,10 @@ package lower
 
 import (
 	"strings"
-	"unicode/utf8"
 
 	ir "github.com/d7z-team/mini-go/compiler/hir"
 	"github.com/d7z-team/mini-go/compiler/token"
+	"github.com/d7z-team/mini-go/compiler/types"
 )
 
 func (l *lowerer) markImportExport(modulePath, export string) {
@@ -29,25 +29,12 @@ func (l *lowerer) markImportExportsInType(modulePath, typ string) {
 		return
 	}
 	prefix := modulePath + "."
-	for i := 0; i < len(typ); {
-		index := strings.Index(typ[i:], prefix)
-		if index < 0 {
-			return
+	types.RewriteCanonicalText(typ, func(name string) (string, bool) {
+		if member, ok := strings.CutPrefix(name, prefix); ok && token.IsIdentifierName(member) && isExported(member) {
+			l.markImportExport(modulePath, member)
 		}
-		start := i + index + len(prefix)
-		end := start
-		for end < len(typ) {
-			ch, size := utf8.DecodeRuneInString(typ[end:])
-			if !token.IsIdentifierPart(ch) {
-				break
-			}
-			end += size
-		}
-		if end > start {
-			l.markImportExport(modulePath, typ[start:end])
-		}
-		i = end
-	}
+		return name, true
+	})
 }
 
 func (l *lowerer) sourceRequirements() []ir.Requirement {

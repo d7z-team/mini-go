@@ -1,0 +1,6 @@
+package main
+
+func main() {
+	const a, b = 1, a // ERROR semantic.identifier.unknown
+	println(b)
+}

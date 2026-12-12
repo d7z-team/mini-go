@@ -1,0 +1,3 @@
+package main
+
+func main() { close(1) } // ERROR hirgen.builtin.close.type

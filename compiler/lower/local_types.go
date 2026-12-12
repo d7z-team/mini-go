@@ -48,17 +48,6 @@ func cloneLocalTypeEnvironment(env localTypeEnvironment) localTypeEnvironment {
 	return out
 }
 
-func statementDeclPtrs(stmt *ast.Statement) []*ast.Decl {
-	if stmt == nil {
-		return nil
-	}
-	out := make([]*ast.Decl, 0, len(stmt.Decls))
-	for i := range stmt.Decls {
-		out = append(out, &stmt.Decls[i])
-	}
-	return out
-}
-
 func (l *lowerer) rewriteLocalTypeBlock(block *ast.BlockStmt, inherited localTypeEnvironment) {
 	if block == nil {
 		return
@@ -73,7 +62,8 @@ func (l *lowerer) rewriteLocalTypeStatement(stmt *ast.Statement, env localTypeEn
 	if stmt == nil {
 		return
 	}
-	for _, decl := range statementDeclPtrs(stmt) {
+	for i := range stmt.Decls {
+		decl := &stmt.Decls[i]
 		switch decl.Kind {
 		case ast.DeclType:
 			name := strings.TrimSpace(decl.Type.Name)
@@ -264,12 +254,4 @@ func (l *lowerer) registerSymbol(seen map[string]source.Span, name string, span 
 	}
 	seen[name] = span
 	return true
-}
-
-func (l *lowerer) registerPackageIdentifier(seen map[string]source.Span, name string, span source.Span) bool {
-	if name == "init" {
-		l.add("hirgen.init.declaration", "init identifier must be declared as a function", span)
-		return false
-	}
-	return l.registerSymbol(seen, name, span)
 }

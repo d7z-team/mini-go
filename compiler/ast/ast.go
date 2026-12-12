@@ -87,6 +87,7 @@ type ValueDecl struct {
 	NameIDs       []Identifier `json:"name_identifiers,omitempty"`
 	Type          TypeExpr     `json:"type,omitempty"`
 	Values        []Expression `json:"values,omitempty"`
+	ConstIndex    int          `json:"const_index,omitempty"` // Zero-based position in a const declaration.
 	EmbedPatterns []string     `json:"embed_patterns,omitempty"`
 }
 
@@ -98,11 +99,13 @@ type EmbedFile struct {
 }
 
 type TypeDecl struct {
-	Name       string      `json:"name"`
-	NameID     Identifier  `json:"name_identifier,omitempty"`
-	TypeParams []TypeParam `json:"type_params,omitempty"`
-	Type       TypeExpr    `json:"type"`
-	Alias      bool        `json:"alias,omitempty"`
+	Name             string      `json:"name"`
+	DisplayName      string      `json:"display_name,omitempty"`
+	NameID           Identifier  `json:"name_identifier,omitempty"`
+	TypeParams       []TypeParam `json:"type_params,omitempty"`
+	Type             TypeExpr    `json:"type"`
+	Alias            bool        `json:"alias,omitempty"`
+	DefinitionModule string      `json:"definition_module,omitempty"`
 }
 
 type FuncDecl struct {
@@ -133,6 +136,7 @@ type Field struct {
 	Name   string `json:"name,omitempty"`
 	// EmbeddedName retains the source field name when its generic type is specialized.
 	EmbeddedName string      `json:"embedded_name,omitempty"`
+	PackagePath  string      `json:"package_path,omitempty"`
 	NameID       Identifier  `json:"name_identifier,omitempty"`
 	Type         TypeExpr    `json:"type"`
 	Tag          string      `json:"tag,omitempty"`
@@ -240,6 +244,9 @@ type Statement struct {
 	TypeSwitch     bool       `json:"type_switch,omitempty"`
 	TypeSwitchName string     `json:"type_switch_name,omitempty"`
 	TypeSwitchID   Identifier `json:"type_switch_identifier,omitempty"`
+	// TypeSwitchInstantiated permits formerly distinct, ordered cases to
+	// coincide after substituting type arguments.
+	TypeSwitchInstantiated bool `json:"type_switch_instantiated,omitempty"`
 }
 
 type CaseClause struct {

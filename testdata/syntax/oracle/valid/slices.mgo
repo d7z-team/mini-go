@@ -1,0 +1,22 @@
+package main
+
+func window(values []byte, low uint8, high uint16, max uint32) byte {
+	value := values[low]
+	window := values[low:high:max]
+	return value + window[uint64(0)]
+}
+
+func main() {
+	array := [4]byte{21, 2, 3, 4}
+	ptr := &array
+	fromArray := array[1:3:4]
+	fromPointer := ptr[:2:3]
+	slice := []byte{1, 2, 3, 4}
+	limit := 3
+	println(len(fromArray), cap(fromArray), len(fromPointer), cap(fromPointer))
+	println(len(slice[0:limit:limit]), len(slice[4:4]), len("go"[:2]))
+	println(window(array[:], 0, 2, 3))
+	println(slice[0i], len(slice[:1+0i]))
+	min := func(x, y int) int { return 1 }
+	println(len(array[:min(5, 6)]))
+}

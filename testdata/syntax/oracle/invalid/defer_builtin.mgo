@@ -1,0 +1,3 @@
+package main
+
+func main() { defer len("go") } // ERROR semantic.statement.builtin_value

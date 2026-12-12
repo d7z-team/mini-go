@@ -29,17 +29,11 @@ func (t *TypeTable) Underlying(ref TypeRef) TypeRef {
 	for steps := 0; ref.Kind == Named && steps <= len(t.Nodes); steps++ {
 		node, ok := t.nodeForRef(ref)
 		if !ok {
-			t.cache.Lock()
-			t.cache.underlying[original] = ref
-			t.cache.Unlock()
-			return ref
+			break
 		}
 		if node.Alias {
 			if !node.AliasTarget.Valid() {
-				t.cache.Lock()
-				t.cache.underlying[original] = ref
-				t.cache.Unlock()
-				return ref
+				break
 			}
 			ref = node.AliasTarget
 			continue
@@ -90,9 +84,51 @@ func (t *TypeTable) IsNamed(ref TypeRef) bool {
 	return ref.Kind == Named
 }
 
+// ContainsReference checks the references that contribute to a type's
+// identity, stopping at defined names and following transparent aliases.
+func (t *TypeTable) ContainsReference(ref TypeRef, matches func(TypeRef) bool) bool {
+	seen := make(map[TypeRef]bool)
+	work := []TypeRef{ref}
+	for len(work) != 0 {
+		current := work[len(work)-1]
+		work = work[:len(work)-1]
+		if !current.Valid() || seen[current] {
+			continue
+		}
+		seen[current] = true
+		if matches(current) {
+			return true
+		}
+		node, ok := t.nodeForRef(current)
+		if !ok {
+			continue
+		}
+		switch node.Kind {
+		case TypeParameter:
+		case Named:
+			if node.Alias {
+				work = append(work, node.AliasTarget)
+			}
+		case Instance:
+			if matches(node.Base) {
+				return true
+			}
+			work = append(work, node.TypeArgs...)
+		default:
+			work = append(work, nodeRefs(node)...)
+		}
+	}
+	return false
+}
+
 func (t *TypeTable) IsInterface(ref TypeRef) (TypeNode, bool) {
 	underlying := t.Underlying(ref)
-	if ref.Kind == Named && underlying.Kind == Any {
+	if underlying == Builtin(PrimitiveError) {
+		return TypeNode{Kind: Interface, Methods: []Method{{
+			Name: "Error", Signature: FunctionSignature{Results: []TypeRef{Builtin(PrimitiveString)}},
+		}}}, true
+	}
+	if underlying.Kind == Any {
 		return TypeNode{Kind: Interface}, true
 	}
 	if underlying.Kind != Interface {
@@ -108,6 +144,26 @@ func (t *TypeTable) IsInterface(ref TypeRef) (TypeNode, bool) {
 		}
 	}
 	return shape, true
+}
+
+// NormalizeInterfaceMethods orders the method set by its Go member identity.
+// Identical methods contributed by multiple embeddings collapse to one.
+func (t *TypeTable) NormalizeInterfaceMethods(methods []Method) ([]Method, bool) {
+	sort.SliceStable(methods, func(i, j int) bool {
+		return methodKey(methods[i]) < methodKey(methods[j])
+	})
+	relations := NewRelations(t)
+	out := methods[:0]
+	for _, method := range methods {
+		if len(out) != 0 && methodKey(out[len(out)-1]) == methodKey(method) {
+			if !relations.SignatureIdentical(out[len(out)-1].Signature, method.Signature).OK {
+				return methods, false
+			}
+			continue
+		}
+		out = append(out, method)
+	}
+	return out, true
 }
 
 func (t *TypeTable) IsFunction(ref TypeRef) (FunctionSignature, bool) {
@@ -136,10 +192,14 @@ type waitableInfo struct {
 }
 
 func methodKey(method Method) string {
-	if method.ModulePath == "" || method.Name == "" || token.IsExportedName(method.Name) {
+	owner := method.DefinitionModule
+	if owner == "" {
+		owner = method.ModulePath
+	}
+	if owner == "" || method.Name == "" || token.IsExportedName(method.Name) {
 		return method.Name
 	}
-	return method.ModulePath + ":" + method.Name
+	return owner + ":" + method.Name
 }
 
 func SortedNodeIDs(t *TypeTable) []TypeID {

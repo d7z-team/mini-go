@@ -1,0 +1,9 @@
+package main
+
+func Main() int64 { // ERROR ast.func.return.missing
+	for i := 0; i < 1; i++ {
+		return 1
+	}
+}
+
+func main() {}

@@ -1,0 +1,9 @@
+package main
+
+func main() {
+	goto done
+done:
+	return
+done: // ERROR ast.stmt.label.duplicate
+	return
+}

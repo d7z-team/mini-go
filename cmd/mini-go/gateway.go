@@ -9,6 +9,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/d7z-team/mini-go/rpc"
 	rpcgateway "github.com/d7z-team/mini-go/rpc/gateway"
 	rpcrouter "github.com/d7z-team/mini-go/rpc/router"
 )
@@ -22,6 +23,14 @@ func runGateway(environment commandEnvironment, args []string, stdout, stderr io
 	flags.StringVar(&tlsCertificate, "tls-cert", "", "TLS certificate file required by a wss listener")
 	flags.StringVar(&tlsKey, "tls-key", "", "TLS private key file required by a wss listener")
 	shutdownTimeout := flags.Duration("shutdown-timeout", defaultShutdownTimeout, "total shutdown deadline")
+	maxConnections := flags.Int("max-connections", 0, "maximum simultaneous Gateway connections")
+	maxMessageBytes := flags.Int("max-message-bytes", 0, "maximum RPC message bytes per connection")
+	maxInFlightBytes := flags.Int("max-in-flight-bytes", 0, "maximum pending RPC bytes per connection")
+	sharedBytes := flags.Int("max-shared-bytes", rpcgateway.DefaultSharedBytes, "maximum RPC bytes across all connections")
+	sharedHandlers := flags.Int("max-shared-handlers", rpcgateway.DefaultSharedHandlers, "maximum admitted handlers across all connections")
+	handlerTimeout := flags.Duration("handler-timeout", 0, "maximum inbound application call time")
+	handshakeTimeout := flags.Duration("handshake-timeout", 0, "maximum RPC handshake time")
+	headerTimeout := flags.Duration("header-timeout", 0, "maximum HTTP header read time")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -63,9 +72,20 @@ func runGateway(environment commandEnvironment, args []string, stdout, stderr io
 	if err != nil {
 		return err
 	}
+	budget, err := rpc.NewBudget(*sharedBytes, *sharedHandlers)
+	if err != nil {
+		return err
+	}
 	server, err := rpcgateway.NewServer(gateway, rpcgateway.ServerOptions{
-		TLSConfig: tlsConfig, Publications: publications,
-		ShutdownTimeout: *shutdownTimeout,
+		TLSConfig: tlsConfig, Publications: publications, Budget: budget,
+		ShutdownTimeout:   *shutdownTimeout,
+		MaxConnections:    *maxConnections,
+		HandshakeTimeout:  *handshakeTimeout,
+		ReadHeaderTimeout: *headerTimeout,
+		Endpoint: rpc.EndpointOptions{
+			Limits:          rpc.Limits{MaxMessageBytes: *maxMessageBytes, MaxInFlightBytes: *maxInFlightBytes},
+			MaxCallDuration: *handlerTimeout,
+		},
 		Drain: func(drainCtx context.Context) error {
 			shutdown.begin()
 			gateway.BeginShutdown()

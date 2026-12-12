@@ -1,0 +1,8 @@
+package main
+
+func Main(x int64) int64 {
+	x := int64(1) // ERROR semantic.short.no_new
+	return x
+}
+
+func main() {}

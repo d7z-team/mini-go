@@ -5,8 +5,8 @@ import (
 	"strings"
 
 	"github.com/d7z-team/mini-go/compiler/ast"
+	"github.com/d7z-team/mini-go/compiler/constant"
 	ir "github.com/d7z-team/mini-go/compiler/hir"
-	check "github.com/d7z-team/mini-go/compiler/semantic"
 )
 
 func (l *lowerer) lowerDefer(stmt ast.Statement, scope *funcScope) ([]ir.Statement, bool) {
@@ -31,7 +31,16 @@ func (l *lowerer) lowerDeferredCall(expr ast.Expression, scope *funcScope) ([]ir
 	if !ok {
 		return nil, false
 	}
-	return append(out, ir.Statement{Kind: ir.StmtDefer, Expr: deferred, DeferOwnerDepth: deferOwnerDepth(scope)}), true
+	statement := ir.Statement{Kind: ir.StmtDefer, Expr: deferred}
+	if scope.rangeReturn != nil {
+		upvalue, ok := l.resolveUpvalue(scope.rangeReturn.deferGroup, scope)
+		if !ok {
+			l.add("hirgen.defer.group", "range defer group was not captured", expr.Span)
+			return nil, false
+		}
+		statement.Object = ir.Expression{Kind: ir.ExprUpvalue, Upvalue: upvalue, Type: l.hirType("Ptr<Int>")}
+	}
+	return append(out, statement), true
 }
 
 func (l *lowerer) lowerCapturedCall(expr ast.Expression, scope *funcScope, prefix string) ([]ir.Statement, ir.Expression, bool) {
@@ -44,6 +53,9 @@ func (l *lowerer) lowerCapturedCall(expr ast.Expression, scope *funcScope, prefi
 	captures := make([]ir.CaptureTarget, 0, len(expr.Args)+1)
 	upvalues := make([]ir.Upvalue, 0, len(expr.Args)+1)
 	paramTypes, variadic, haveParamTypes := l.callParamTypes(*expr.Callee, scope)
+	if l.semantic.IsBuiltinCall(&expr, "print") || l.semantic.IsBuiltinCall(&expr, "println") {
+		paramTypes, variadic, haveParamTypes = []string{"Slice<Any>"}, true, true
+	}
 	argumentValues := []ir.Expression{}
 	argumentsPacked := false
 	if haveParamTypes {
@@ -79,7 +91,7 @@ func (l *lowerer) lowerCapturedCall(expr ast.Expression, scope *funcScope, prefi
 			typ = "Any"
 		}
 		local := l.newSyntheticLocal(scope, prefix+".arg", typ)
-		out = append(out, ir.Statement{Kind: ir.StmtStoreLocal, Local: local, Expr: value})
+		out = append(out, ir.Statement{Kind: ir.StmtStoreLocal, Local: local, Rebind: true, Expr: value})
 		upvalueID := fmt.Sprintf("up.%s.arg.%d", prefix, i)
 		upvalues = append(upvalues, ir.Upvalue{ID: upvalueID, Name: fmt.Sprintf("%s.arg.%d", prefix, i), Type: l.hirType(typ)})
 		captures = append(captures, ir.CaptureTarget{Kind: "local", Local: local})
@@ -90,10 +102,15 @@ func (l *lowerer) lowerCapturedCall(expr ast.Expression, scope *funcScope, prefi
 		return nil, ir.Expression{}, false
 	}
 	out = append(extraOut, out...)
+	if bodyCall.Kind == ir.ExprCallInterface {
+		// Evaluate the receiver and arguments before checking for a nil
+		// interface. The first prelude statement stores the receiver.
+		out = append(out, l.requireInterfaceReceiver(extraOut[0].Local, bodyCall.Type)...)
+	}
 	upvalues = append(extraUpvalues, upvalues...)
 	captures = append(extraCaptures, captures...)
 	body := ir.Statement{Kind: ir.StmtExpr, Expr: bodyCall}
-	if expr.Callee.Kind == ast.ExprIdent && strings.TrimSpace(expr.Callee.Name) == "panic" && l.isBuiltinCallName(expr.Callee.Name, expr.Callee.Span, scope) {
+	if l.semantic.IsBuiltinCall(&expr, "panic") {
 		body.Kind = ir.StmtPanic
 	}
 	l.nextAnonFunc++
@@ -109,20 +126,11 @@ func (l *lowerer) lowerCapturedCall(expr ast.Expression, scope *funcScope, prefi
 	return out, ir.Expression{Kind: ir.ExprFunction, Function: fn.ID, Captures: captures}, true
 }
 
-func deferOwnerDepth(scope *funcScope) int {
-	if scope == nil || scope.deferOwnerDepth < 0 {
-		return 0
-	}
-	return scope.deferOwnerDepth
-}
-
 func (l *lowerer) capturedBuiltinArgTargetType(expr ast.Expression, index int, scope *funcScope) (string, bool) {
 	if expr.Callee == nil || expr.Callee.Kind != ast.ExprIdent || !l.isBuiltinCallName(expr.Callee.Name, expr.Callee.Span, scope) {
 		return "", false
 	}
 	switch strings.TrimSpace(expr.Callee.Name) {
-	case "print", "println":
-		return "Any", true
 	case "delete":
 		if index == 1 && len(expr.Args) >= 1 {
 			targetType := l.mapIndexKeyType(expr.Args[0], scope)
@@ -135,8 +143,21 @@ func (l *lowerer) capturedBuiltinArgTargetType(expr ast.Expression, index int, s
 func (l *lowerer) capturedWrapperCallExpression(expr ast.Expression, args []ir.Expression, scope *funcScope, argumentsPacked bool) (ir.Expression, []ir.Statement, []ir.Upvalue, []ir.CaptureTarget, bool) {
 	callee := *expr.Callee
 	if callee.Kind == ast.ExprSelector {
-		if call, out, upvalues, captures, ok := l.capturedWrapperMethodCallExpression(expr, args, scope, argumentsPacked); ok {
-			return call, out, upvalues, captures, true
+		if method, receiver, ok := l.lowerSelectedMethod(callee, scope); ok {
+			local := l.newSyntheticLocal(scope, "defer.recv", l.typeRefString(method.Receiver))
+			store := ir.Statement{Kind: ir.StmtStoreLocal, Local: local, Rebind: true, Expr: receiver}
+			upvalue := ir.Upvalue{ID: "up.defer.recv", Name: "defer.recv", Type: method.Receiver}
+			capture := ir.CaptureTarget{Kind: "local", Local: local}
+			call := method.call(ir.Expression{Kind: ir.ExprUpvalue, Upvalue: upvalue.ID})
+			if argumentsPacked {
+				call.Args = append(call.Args, args...)
+			} else {
+				call.Args, ok = l.packCallArguments(expr, args, l.signatureParamTypes(method.Signature), method.Signature.Variadic, call.Args)
+				if !ok {
+					return ir.Expression{}, nil, nil, nil, false
+				}
+			}
+			return call, []ir.Statement{store}, []ir.Upvalue{upvalue}, []ir.CaptureTarget{capture}, true
 		}
 	}
 	if callee.Kind == ast.ExprIdent && l.isBuiltinCallName(callee.Name, callee.Span, scope) {
@@ -174,7 +195,7 @@ func (l *lowerer) capturedWrapperCallExpression(expr ast.Expression, args []ir.E
 		functionType = "Function"
 	}
 	local := l.newSyntheticLocal(scope, "defer.fn", functionType)
-	store := ir.Statement{Kind: ir.StmtStoreLocal, Local: local, Expr: fnValue}
+	store := ir.Statement{Kind: ir.StmtStoreLocal, Local: local, Rebind: true, Expr: fnValue}
 	upvalue := ir.Upvalue{ID: "up.defer.fn", Name: "defer.fn", Type: l.hirType(functionType)}
 	capture := ir.CaptureTarget{Kind: "local", Local: local}
 	fnRef := ir.Expression{Kind: ir.ExprUpvalue, Upvalue: upvalue.ID}
@@ -228,97 +249,13 @@ func (l *lowerer) capturedWrapperBuiltinCallExpression(expr ast.Expression, args
 			l.add("hirgen.builtin.arg_count", "recover builtin requires no arguments", expr.Span)
 			return ir.Expression{}, false
 		}
-		return ir.Expression{Kind: ir.ExprRecover}, true
+		// The wrapper represents a call of the builtin itself. It must not
+		// supply the source-level deferred frame required by recover.
+		return ir.Expression{Kind: ir.ExprLiteral, Type: l.hirType("Any"), Value: constant.Scalar("null")}, true
 	case "print", "println":
 		return l.lowerPrintBuiltinCall(name, args), true
 	default:
 		l.add("hirgen.builtin.defer", "builtin call cannot be deferred", expr.Span)
 		return ir.Expression{}, false
 	}
-}
-
-func (l *lowerer) capturedWrapperMethodCallExpression(expr ast.Expression, args []ir.Expression, scope *funcScope, argumentsPacked bool) (ir.Expression, []ir.Statement, []ir.Upvalue, []ir.CaptureTarget, bool) {
-	if expr.Callee == nil {
-		return ir.Expression{}, nil, nil, nil, false
-	}
-	selector := *expr.Callee
-	if selector.Operand == nil || strings.TrimSpace(selector.Field) == "" {
-		return ir.Expression{}, nil, nil, nil, false
-	}
-	selection, selected := l.semanticSelection(selector)
-	if !selected || selection.Kind != check.SelectionMethod {
-		return ir.Expression{}, nil, nil, nil, false
-	}
-	if selection.Interface {
-		interfaceMethod, ok := l.semanticInterfaceMethodInfo(selector)
-		if !ok {
-			return ir.Expression{}, nil, nil, nil, false
-		}
-		receiver, ok := l.lowerExpression(*selector.Operand, scope)
-		if !ok {
-			return ir.Expression{}, nil, nil, nil, false
-		}
-		local := l.newSyntheticLocal(scope, "defer.recv", l.typeRefString(interfaceMethod.InterfaceType))
-		store := ir.Statement{Kind: ir.StmtStoreLocal, Local: local, Expr: receiver}
-		upvalue := ir.Upvalue{ID: "up.defer.recv", Name: "defer.recv", Type: interfaceMethod.InterfaceType}
-		capture := ir.CaptureTarget{Kind: "local", Local: local}
-		receiverRef := ir.Expression{Kind: ir.ExprUpvalue, Upvalue: upvalue.ID}
-		callArgs := args
-		if !argumentsPacked {
-			var ok bool
-			callArgs, ok = l.packCallArguments(expr, args, l.signatureParamTypes(interfaceMethod.Signature), interfaceMethod.Signature.Variadic, nil)
-			if !ok {
-				return ir.Expression{}, nil, nil, nil, false
-			}
-		}
-		return ir.Expression{
-			Kind:        ir.ExprCallInterface,
-			Type:        interfaceMethod.InterfaceType,
-			Field:       interfaceMethod.Method,
-			Operand:     &receiverRef,
-			Args:        callArgs,
-			ResultCount: len(interfaceMethod.Signature.Results), ResultTypes: interfaceMethod.Signature.Results,
-		}, []ir.Statement{store}, []ir.Upvalue{upvalue}, []ir.CaptureTarget{capture}, true
-	}
-	method, _, ok := l.semanticMethodInfo(selector)
-	if !ok {
-		return ir.Expression{}, nil, nil, nil, false
-	}
-	path, receiverType, ok := l.semanticSelectionPath(selection)
-	if !ok {
-		return ir.Expression{}, nil, nil, nil, false
-	}
-	var receiver ir.Expression
-	if selection.Indirect {
-		receiver, ok = l.lowerAddressableReceiver(selectorPathExpression(*selector.Operand, path), scope)
-	} else {
-		receiver, ok = l.lowerExpression(*selector.Operand, scope)
-		receiver = projectSelectorPath(receiver, path)
-	}
-	if !ok {
-		return ir.Expression{}, nil, nil, nil, false
-	}
-	receiver = l.autoDerefMethodReceiver(receiver, receiverType, method)
-	local := l.newSyntheticLocal(scope, "defer.recv", l.typeRefString(method.Receiver))
-	store := ir.Statement{Kind: ir.StmtStoreLocal, Local: local, Expr: receiver}
-	upvalue := ir.Upvalue{ID: "up.defer.recv", Name: "defer.recv", Type: method.Receiver}
-	capture := ir.CaptureTarget{Kind: "local", Local: local}
-	receiverRef := ir.Expression{Kind: ir.ExprUpvalue, Upvalue: upvalue.ID}
-	callArgs := args
-	if argumentsPacked {
-		callArgs = append([]ir.Expression{receiverRef}, callArgs...)
-	} else {
-		var ok bool
-		callArgs, ok = l.packCallArguments(expr, args, l.signatureParamTypes(method.Signature), method.Signature.Variadic, []ir.Expression{receiverRef})
-		if !ok {
-			return ir.Expression{}, nil, nil, nil, false
-		}
-	}
-	return ir.Expression{
-		Kind:        ir.ExprCallDirect,
-		ModulePath:  method.ModulePath,
-		Function:    method.FunctionID,
-		Args:        callArgs,
-		ResultCount: len(method.Signature.Results), ResultTypes: method.Signature.Results,
-	}, []ir.Statement{store}, []ir.Upvalue{upvalue}, []ir.CaptureTarget{capture}, true
 }

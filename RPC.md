@@ -8,6 +8,8 @@ Go 侧导入 `github.com/d7z-team/mini-go/rpc`，Mini-Go 侧导入标准包 `"rp
 
 ## 契约与生成
 
+在项目根目录创建 `api/greeter.mrpc`。后续示例使用逻辑模块 `example.com/app`。
+
 ```text
 syntax = "mrpc/v2";
 namespace example.greeter.v1;
@@ -24,7 +26,7 @@ service Greeter {
 }
 ```
 
-生成一个或多个目标；契约变化后重新生成所有受影响的 binding：
+在项目根目录生成 Go 和 Mini-Go 绑定。契约变化时，重新生成所有受影响语言的绑定。
 
 ```bash
 mini-go rpc generate \
@@ -42,13 +44,9 @@ slice、map、optional 和 bytes。固定宽度类型使用 `int8/16/32/64`、`u
 不使用平台相关的 `int`、`uint` 或 `uintptr`。enum 保留 int32 范围内的未知值；nil、空集合和
 optional 缺省保持可区分。
 
-生成器根据方法声明写入具名导入及契约哈希。会话可直接接收方法、租约、接收者和按契约编码的参数。
-仅有字节路由时，客户端在导入尚未建立的情况下使用同一方法的 MRPC 帧。纯数据结果一次交付，含资源的结果经类型解码后确认，
-解码失败、取消或关闭时由所属 lease 回收。边界接口见 [ffi](ffi/ffi.go)。
-
 ## Mini-Go 调用 Go
 
-生成客户端后，在脚本中导入 `rpc` 并调用服务：
+将以下脚本保存为 `api/greeter.mgo`，与生成的客户端放在同一个包。
 
 ```go
 package greeter
@@ -66,8 +64,8 @@ func Greeting() string {
 }
 ```
 
-按 [Go 嵌入示例](USAGE.md#完整嵌入示例)编译脚本，将 `Greeting` 注册为 `greeting` 命名入口。
-宿主注册生成的 provider，并把 RPC Host 注入 Instance：
+按 [Go 嵌入示例](USAGE.md#完整嵌入示例)编译 `example.com/app/api`，将 `Greeting` 注册为 `greeting` 命名入口。
+Go 宿主导入 `greeter "example.com/app/api"`，注册生成的 provider 并把 RPC Host 注入 Instance。
 
 ```go
 provider, err := greeter.NewGreeterProvider(greeterHandler{})
@@ -93,7 +91,7 @@ message, _ := result.Values[0].StringValue()
 fmt.Println(message)
 ```
 
-生成的 handler 应检查调用 context：
+宿主实现的 handler 应检查调用 context。
 
 ```go
 type greeterHandler struct{}
@@ -108,7 +106,7 @@ func (greeterHandler) Hello(ctx context.Context, request greeter.Request) (greet
 
 ## Go 客户端与 Mini-Go 服务
 
-本地 provider 不需要 VM 或网络：
+同一个 Go provider 也可通过 `NewLocalBinder` 在本地调用。
 
 ```go
 binder, err := rpc.NewLocalBinder(rpc.LocalBinderOptions{}, provider)
@@ -126,7 +124,7 @@ response, err := client.Hello(ctx, greeter.Request{Name: "Go"})
 Go 调用使用 `context.Context` 控制取消和期限。需要按 labels、affinity 或权重选择多个实例时，
 使用 Router。
 
-生成的服务端代码提供 handler 接口和 `ServeGreeter`：
+要由 Mini-Go 提供服务，在同一个 `greeter` 包中实现生成的接口并调用 `ServeGreeter`。
 
 ```go
 type greeterHandler struct{}
@@ -143,8 +141,15 @@ func Serve() error {
 }
 ```
 
-宿主通过 `rpc.HostOptions.PublishProvider` 配置发布方式，将 `Serve` 注册为命名入口并用
-`Instance.Start` 保持服务运行；取消入口或关闭 Instance 会结束服务。
+Go 宿主通过 `rpc.HostOptions.PublishProvider` 发布服务，将 `Serve` 注册为命名入口。
+用 `instance.Call(ctx, "serve")` 运行它，或用 `instance.Start("serve")` 取得执行句柄并调用
+`execution.Wait(ctx)` 推进执行。取消时用 `execution.WaitScope` 等待清理，随后关闭实例和 Host。
+
+**长驻服务**要同时考虑入口的墙钟期限和累计步数。Go 命名入口默认 30 秒、1 亿步，
+处理多个请求时共用这份额度。按服务周期配置 `InstanceOptions.Limits`。由外部管理整个服务的
+生命周期时，可分别设置 `MaxScopeDuration: runtime.UnlimitedScopeDuration` 和
+`MaxSteps: runtime.UnlimitedSteps`，同时保留逐请求期限和宿主关闭机制。
+详见[实例与执行控制](USAGE.md#program-与-instance)。
 
 ## 错误、期限与 resource
 
@@ -165,6 +170,8 @@ resource 结果使用 Provisional 交付，由调用方解码后确认。交付�
 由生成器按返回类型确定；低层 API 使用 Go `Method.Final`、Rust `Method.final_result` 和
 TypeScript `RPCMethod.final` 声明。CALL 复用已绑定的方式。
 
+### 元数据与观测
+
 逐调用 metadata 由原生 Go/Rust API 和独立 TypeScript RPC 连接提供，与可信连接身份、Bind 路由标签分别传递。Go 使用 `WithMetadata`、
 `RequestMetadata` 和 `SetResponseMetadata`，返回的 `Result`、`StatusError` 携带响应 metadata
 和 trailers；Rust 使用 `CallContext.metadata`、`response_metadata` 及结果或状态字段；
@@ -182,18 +189,23 @@ Go、Rust、TypeScript 的低层 API 可用 `Schema` 与 `EncodedValues` 调用�
 资源引用独立校验与映射，遵循绑定归属和结果决策。TypeScript 的 raw 载荷转换保留资源适配器与调用观测。
 生成 codec 和 TypeScript 的 typed／动态 map 解码均拒绝重复键。
 
-大 bytes、字符串和复合值会受到 Endpoint、VM boundary、Host 和 Gateway 的容量限制；调大网络
-消息上限不会自动调大 VM 限制。持续传输使用 resource 的分块 `Read`/`Write` 方法。
+## 容量与大文件传输
 
-Endpoint 将数据预算分给接收窗口和发送／保留结果，各占 `MaxInFlightBytes` 的一半；
-因此该限额至少为 `MaxMessageBytes` 的两倍。消息消费后归还 byte credit，数据分片轮转，
-控制消息拥有独立额度。Gateway 默认共享 512 MiB 网络存储计费预算和 1024 个 handler 名额；
-Go 的 `ServerOptions.Budget`、Rust 的 `EndpointOptions.budget` 可提供应用级共享预算。
-共享预算为控制消息保留八分之一的字节额度。
+| 范围 | 默认值 |
+| --- | --- |
+| 每个 Endpoint | 物理帧 1 MiB，单条逻辑消息 8 MiB，在途数据 16 MiB，待处理调用和结果各 1024 个 |
+| Go Gateway | 512 个连接，共享 128 MiB 缓冲和 256 个 handler 名额 |
+| Go Gateway 期限 | 读取 HTTP 头和协议握手各 5 秒，handler 和关停各 30 秒 |
+| Rust Gateway | 共享 512 MiB 缓冲和 1024 个 handler 名额 |
 
-Go Endpoint 的 `BeginDrain`／`Drain`、Rust 的 `begin_drain`／`drain` 和 TypeScript 连接的
-`drain` 停止新 Bind、Call，并等待已接纳调用与结果决策；决策、释放和续租继续推进。
-期限到达会关闭连接，实例的关闭／等待 API 负责确认资源清理完成。Gateway 关闭复用此流程。
+`MaxInFlightBytes` 一半用于接收，另一半用于发送和保留结果，因此至少要设为 `MaxMessageBytes` 的两倍。
+消息消费后归还额度。传输层分帧仍受单条逻辑消息上限约束，消息大小包含协议字段。
+例如传输 1 GiB 文件时，可用 resource 的 `Read` 或 `Write` 每次传 256 KiB，逐块处理 `buf[:n]`。
+块大小还应满足 VM 边界和 Host 的限制。
+
+Go 使用 `gateway.ServerOptions.Budget`，Rust 使用 `EndpointOptions.budget` 配置跨连接共享预算。
+共享预算为控制消息保留八分之一的字节额度。独立创建 Go Endpoint 时，`MaxCallDuration` 零值表示
+本端不额外限制 handler 时长，调用方设置的期限仍然有效。
 
 ## 远程连接与路由
 
@@ -214,6 +226,10 @@ mini-go -C ./consumer run -rpc ws://127.0.0.1:8080/rpc .
 
 Go 应用可用 `gateway.Dial` 创建 Endpoint，并将其作为客户端 Binder 或 Mini-Go Host 的 fallback。
 Endpoint 由创建方关闭；`wss://` 监听还需要 `-tls-cert` 和 `-tls-key`。
+
+Go 应用通过 `gateway.ServerOptions` 配置[会话和共享预算](#容量与大文件传输)，CLI 可用 `-max-connections`、`-max-message-bytes`、
+`-max-in-flight-bytes`、`-max-shared-bytes`、`-max-shared-handlers`、`-header-timeout`、
+`-handshake-timeout`、`-handler-timeout` 和 `-shutdown-timeout`。
 
 ## TypeScript / JavaScript
 
@@ -266,8 +282,12 @@ mini-go rpc generate \
 代码热更新不会自动替换 provider 或迁移 resource。更新服务时准备新 provider，通过 Router 原子
 替换 publication；新 binding 使用新实现，旧 binding 和 resource 继续由原 owner 清理。
 
-关闭按以下顺序处理：停止新请求，关闭 Instance，再关闭 Host、客户端、连接和 Router，最后释放
-业务 backend。等待 context 取消只停止本次等待，不撤销已经开始的清理。
+Go Endpoint 的 `BeginDrain` 和 `Drain`、Rust 的 `begin_drain` 和 `drain`、TypeScript 连接的 `drain`
+停止接纳新绑定和调用，等待在途调用与结果决策。决策、释放和续租仍可继续。期限到达后关闭连接。
+Go Gateway 在连接清理完成后归还连接名额。
+
+停止新请求后，先关闭 Instance，再关闭 Host、客户端、连接和 Router，最后释放业务后端。
+关闭等待的 context 只控制本次等待，已经开始的清理会继续。
 
 RPC wire、生成器维护和验证矩阵见[开发指南](DEVELOPMENT.md#rpc-实现维护)；包边界和状态所有权见
 [架构说明](ARCHITECTURE.md)。

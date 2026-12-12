@@ -1,5 +1,27 @@
 package constant
 
+import "strings"
+
+// ParseImaginaryLiteral parses an untyped Go imaginary constant. A sequence
+// of decimal digits stays decimal even when it starts with zero.
+func ParseImaginaryLiteral(text string) (Value, bool) {
+	part, ok := strings.CutSuffix(strings.TrimSpace(text), "i")
+	if !ok {
+		return Value{}, false
+	}
+	part = strings.ReplaceAll(part, "_", "")
+	var imaginaryPart Rational
+	if len(part) > 1 && part[0] == '0' && part[1] >= '0' && part[1] <= '9' {
+		imaginaryPart, ok = parseDecimalRational(part)
+	} else {
+		imaginaryPart, ok = ParseRationalLiteral(part)
+	}
+	if !ok {
+		return Value{}, false
+	}
+	return Value{Real: "0", Imag: imaginaryPart.String(), Type: "Complex128", Untyped: true}, true
+}
+
 // Complex constructs an exact complex value from realPart numeric components.
 func Complex(realPart, imaginaryPart Value, typ string, untyped bool) (Value, bool) {
 	r, rok := realPart.Rational()

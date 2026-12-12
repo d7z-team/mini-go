@@ -10,10 +10,6 @@ import (
 
 type vmSlice struct {
 	*vmSliceStorage
-	// ByteBacking remains the caller-owned boundary view for detached byte
-	// slices. Managed slices use the numeric page ticket below; this alias
-	// preserves zero-copy FFI and view ownership at the host boundary.
-	ByteBacking    []byte
 	Start          int
 	Len            int
 	Cap            int
@@ -98,10 +94,6 @@ func newValueSliceStorage(backing []vmValue) *vmSliceStorage {
 	return &vmSliceStorage{capacity: len(backing), elements: backing}
 }
 
-func newByteSliceStorage(backing []byte) *vmSliceStorage {
-	return &vmSliceStorage{capacity: len(backing), bytes: backing, ByteBacked: true}
-}
-
 type vmArray struct {
 	vmSlice
 }
@@ -180,26 +172,33 @@ func (s *vmSlice) values() []vmValue {
 }
 
 func (s *vmSlice) bytes() []byte {
-	if s != nil && s.managedHeap != nil && s.managedRef.valid() {
-		values := make([]byte, s.Len)
+	values := make([]byte, s.Len)
+	s.readBytes(values)
+	return values
+}
+
+func (s *vmSlice) readBytes(values []byte) {
+	if s.managedHeap != nil && s.managedRef.valid() {
 		if s.managedByte {
 			if err := s.managedHeap.read(s.managedRef, s.managedBase+uint32(s.Start), values); err != nil {
 				panic(err)
 			}
-			return values
+		} else {
+			for index := range values {
+				values[index] = s.byteAt(s.Start + index)
+			}
 		}
-		for index := range values {
-			values[index] = s.byteAt(s.Start + index)
-		}
-		return values
+		return
+	}
+	if s.inlineRaw != nil {
+		copy(values, s.inlineRaw[s.Start:])
+		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	values := make([]byte, s.Len)
-	for index := range values {
-		values[index] = s.byteAt(s.Start + index)
+	if s.ByteBacked {
+		copy(values, s.vmSliceStorage.bytes[s.Start:])
 	}
-	return values
 }
 
 func (s *vmSlice) writeBytes(offset int, values []byte) {
@@ -215,50 +214,40 @@ func (s *vmSlice) writeBytes(offset int, values []byte) {
 		}
 		return
 	}
+	start := s.Start + offset
+	if s.inlineRaw != nil {
+		copy(s.inlineRaw[start:], values)
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.byteBacked() {
-		for index, value := range values {
-			s.setByteAt(s.Start+offset+index, value)
-		}
+	if s.ByteBacked {
+		copy(s.vmSliceStorage.bytes[start:], values)
 		return
 	}
 	for index, value := range values {
-		s.vmSliceStorage.setValueAt(s.Start+offset+index, newVMValue("Uint8", uint64(value)))
+		s.vmSliceStorage.setValueAt(start+index, newVMValue("Uint8", uint64(value)))
 	}
 }
 
 // copyBytesFrom snapshots distinct storage before taking the destination lock.
 // Views of the same storage can use copy directly, including overlapping ranges.
 func (s *vmSlice) copyBytesFrom(source *vmSlice, count int) {
-	if s.managedHeap != nil || source.managedHeap != nil {
-		if s.managedHeap != nil && s.managedHeap == source.managedHeap && s.managedByte && source.managedByte {
-			if err := s.managedHeap.copy(s.managedRef, s.managedBase+uint32(s.Start), source.managedRef, source.managedBase+uint32(source.Start), uint32(count)); err != nil {
-				panic(err)
-			}
-			return
+	if s.managedHeap != nil && s.managedHeap == source.managedHeap && s.managedByte && source.managedByte {
+		if err := s.managedHeap.copy(s.managedRef, s.managedBase+uint32(s.Start), source.managedRef, source.managedBase+uint32(source.Start), uint32(count)); err != nil {
+			panic(err)
 		}
-		s.writeBytes(0, source.bytes()[:count])
 		return
 	}
-	if s.vmSliceStorage == source.vmSliceStorage {
+	if s.vmSliceStorage != nil && s.vmSliceStorage == source.vmSliceStorage && s.ByteBacked {
 		s.mu.Lock()
-		bytes := make([]byte, count)
-		for index := 0; index < count; index++ {
-			bytes[index] = source.byteAt(source.Start + index)
-		}
-		for index, value := range bytes {
-			s.setByteAt(s.Start+index, value)
-		}
+		backing := s.vmSliceStorage.bytes
+		copy(backing[s.Start:s.Start+count], backing[source.Start:source.Start+count])
 		s.mu.Unlock()
 		return
 	}
-	source.mu.Lock()
 	bytes := make([]byte, count)
-	for index := range bytes {
-		bytes[index] = source.byteAt(source.Start + index)
-	}
-	source.mu.Unlock()
+	source.readBytes(bytes)
 	s.writeBytes(0, bytes)
 }
 
@@ -295,16 +284,19 @@ func newByteSliceHeaderValue(typ any, backing []byte, length, capacity int) vmVa
 		backing = backing[:capacity]
 	}
 	return newVMValue(typ, &vmSlice{
-		vmSliceStorage: newByteSliceStorage(backing),
-		ByteBacking:    backing,
+		vmSliceStorage: &vmSliceStorage{capacity: len(backing), bytes: backing, ByteBacked: true},
 		Len:            length,
 		Cap:            capacity,
 	})
 }
 
 func (s *vmSlice) valueAt(index int) vmValue {
+	return s.readElement(index, false)
+}
+
+func (s *vmSlice) readElement(index int, borrowStrings bool) vmValue {
 	if s != nil && s.managedHeap != nil && s.managedRef.valid() {
-		return readManagedSliceElement(s, index)
+		return readManagedSliceElement(s, index, borrowStrings)
 	}
 	if s != nil && s.inlineRaw != nil {
 		if index < 0 || index >= s.Len || s.inlineModule == nil || s.inlineElem.Stride == 0 {
@@ -315,7 +307,7 @@ func (s *vmSlice) valueAt(index int) vmValue {
 		if end > uint64(len(s.inlineRaw)) {
 			return vmValue{}
 		}
-		return readInlineAggregateOwned(s.inlineModule, s.inlineElemType, s.inlineElem, s.inlineRaw[start:end], s.inlineBatch)
+		return readInlineAggregate(s.inlineModule, s.inlineElemType, s.inlineElem, s.inlineRaw[start:end], s.inlineBatch, borrowStrings)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -501,14 +493,10 @@ func newStructValue(module *moduleInstance, typ any, fields []string, values []v
 	if !ok {
 		return vmValue{}, fmt.Errorf("unknown struct type %s", runtimeType)
 	}
-	return newStructValueWithSchema(module, runtimeType, schema, fields, values)
+	return newStructValueWithSchema(module, runtimeType, schema, fields, values, nil)
 }
 
-func newStructValueWithSchema(module *moduleInstance, runtimeType vmType, schema *structSchema, fields []string, values []vmValue) (vmValue, error) {
-	return newStructValueWithSchemaBatch(module, runtimeType, schema, fields, values, nil)
-}
-
-func newStructValueWithSchemaBatch(module *moduleInstance, runtimeType vmType, schema *structSchema, fields []string, values []vmValue, batch *managedAllocationBatch) (vmValue, error) {
+func newStructValueWithSchema(module *moduleInstance, runtimeType vmType, schema *structSchema, fields []string, values []vmValue, batch *managedAllocationBatch) (vmValue, error) {
 	if len(fields) != len(values) {
 		return vmValue{}, fmt.Errorf("struct construction has %d fields and %d values", len(fields), len(values))
 	}
@@ -721,10 +709,10 @@ func (m *moduleInstance) cloneValueForResult(value vmValue) vmValue {
 		if data == nil {
 			return newVMValue(value.Type, (*vmSlice)(nil))
 		}
-		values := data.values()
 		if data.byteBacked() {
 			return newByteSliceHeaderValue(value.Type, data.bytes(), data.Len, data.Cap)
 		}
+		values := data.values()
 		for index := range values {
 			values[index] = m.cloneValueForResult(values[index])
 		}

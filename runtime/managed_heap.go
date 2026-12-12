@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"math"
 	"math/bits"
 	"slices"
@@ -29,6 +30,7 @@ const (
 var (
 	errManagedCollection = errors.New("managed allocation requires an owner collection")
 	errManagedLimit      = errors.New("managed storage exceeds memory limit")
+	errManagedResident   = fmt.Errorf("managed storage exceeds resident byte limit: %w", errManagedLimit)
 	errManagedReference  = errors.New("invalid or stale managed reference")
 )
 
@@ -207,7 +209,7 @@ func (heap *managedHeap) registerLayout(layout managedLayout) (uint32, error) {
 		bytes += uint64(unsafe.Sizeof(managedLayout{}) + unsafe.Sizeof(managedLayoutOwner{}))
 	}
 	if !heap.admitResident(bytes) {
-		return 0, errManagedLimit
+		return 0, errManagedResident
 	}
 	layout.references = slices.Clone(layout.references)
 	layout.dynamics = slices.Clone(layout.dynamics)
@@ -265,7 +267,7 @@ func (heap *managedHeap) growDirectory() error {
 		bytes += uint64(capacities[index]-cap(*vector)) * 4
 	}
 	if !heap.admitResident(bytes) {
-		return errManagedLimit
+		return errManagedResident
 	}
 	segments := heap.segments
 	if segmentCapacity != cap(segments) {
@@ -317,7 +319,7 @@ func (heap *managedHeap) newPage(size uint32, kind uint8, class uint32, preadmit
 	}
 	cardGrowth := max(0, cardCount-int(cardCapacity))
 	if !preadmitted && !heap.admitResident(bytes+header+uint64(cardGrowth)*uint64(unsafe.Sizeof(managedCard{}))) {
-		return 0, errManagedLimit
+		return 0, errManagedResident
 	}
 	var id uint32
 	if len(heap.freePages) != 0 {
@@ -394,7 +396,7 @@ func (heap *managedHeap) nurseryPage(size uint32) (uint32, error) {
 	header := uint64(unsafe.Sizeof(managedPage{})) + uint64(unsafe.Sizeof(uintptr(0))) + 4 + 14*4
 	pairBytes := 2*uint64(managedPageBytes) + uint64(max(0, 2-len(heap.freePages)))*header + 4
 	if !heap.admitResident(pairBytes) {
-		return 0, errManagedLimit
+		return 0, errManagedResident
 	}
 	pageID, _ := heap.newPage(managedPageBytes, managedYoungPage, 0, true)
 	spare, _ := heap.newPage(managedPageBytes, managedSparePage, 0, true)

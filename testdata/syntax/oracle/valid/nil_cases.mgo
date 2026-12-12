@@ -1,0 +1,21 @@
+package main
+
+func main() {
+	var x any
+	switch x.(type) {
+	case (nil):
+		println(1)
+	}
+	switch v := x.(type) {
+	case int, nil:
+		println(v == nil)
+	}
+	type nil int
+	x = nil(42)
+	switch v := x.(type) {
+	case nil:
+		println(v)
+	default:
+		println(0)
+	}
+}

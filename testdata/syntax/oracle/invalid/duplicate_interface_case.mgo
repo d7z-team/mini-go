@@ -1,0 +1,10 @@
+package main
+
+func f(value any) {
+	switch value.(type) {
+	case any:
+	case interface{}: // ERROR hirgen.typeswitch.case.duplicate
+	}
+}
+
+func main() {}

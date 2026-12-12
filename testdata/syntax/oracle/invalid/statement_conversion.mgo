@@ -1,0 +1,5 @@
+package main
+
+type Count int64
+
+func main() { Count(1) } // ERROR semantic.statement.conversion

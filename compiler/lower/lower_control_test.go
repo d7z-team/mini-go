@@ -135,7 +135,7 @@ func Main(m map[int]int, ch chan int, values []int) {
 		}
 		seen[statement.Expr.Kind] = true
 	}
-	for _, kind := range []ir.ExpressionKind{ir.ExprDelete, ir.ExprClear, ir.ExprChanClose, ir.ExprCopy, ir.ExprRecover} {
+	for _, kind := range []ir.ExpressionKind{ir.ExprDelete, ir.ExprClear, ir.ExprChanClose, ir.ExprCopy} {
 		if !seen[kind] {
 			t.Fatalf("missing wrapper expression %q in %#v", kind, program.Functions)
 		}
@@ -143,25 +143,4 @@ func Main(m map[int]int, ch chan int, values []int) {
 	if panicWrappers != 2 {
 		t.Fatalf("panic wrapper count = %d, want 2", panicWrappers)
 	}
-}
-
-func TestLowerRejectsNonCallDeferStatement(t *testing.T) {
-	_, diagnostics := lowerTestProgram(ast.Program{
-		ModulePath: "example/main",
-		Package:    "main",
-		Files: []ast.File{{
-			Path: "main.mgo",
-			Decls: []ast.Decl{{
-				Kind: ast.DeclFunc,
-				Func: &ast.FuncDecl{
-					Name: "Main",
-					Body: ast.BlockStmt{Stmts: []ast.Statement{{
-						Kind: ast.StmtDefer,
-						Expr: ptrExpr(ast.Expression{Kind: ast.ExprIdent, Name: "Main"}),
-					}}},
-				},
-			}},
-		}},
-	})
-	requireDiagnostic(t, diagnostics, "hirgen.defer.call")
 }

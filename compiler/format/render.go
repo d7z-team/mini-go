@@ -213,7 +213,7 @@ func (w *formatWriter) writeToken(element scanner.Element, next token.Kind, empt
 			w.braceStack = w.braceStack[:len(w.braceStack)-1]
 		}
 		if role == braceBlock {
-			if next == token.Else {
+			if next == token.Else || next == token.Lbrace {
 				w.pendingSpace = true
 			} else if next != token.Lparen && next != token.Lbrack && next != token.Period && next != token.Comma && next != token.Colon && next != token.Rparen && next != token.Rbrack && next != token.Rbrace && next != token.Semicolon {
 				w.requiredLines = 1

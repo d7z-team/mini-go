@@ -1,0 +1,6 @@
+package main
+
+func main() {
+	n, := 42 // ERROR parser.expr
+	println(n)
+}

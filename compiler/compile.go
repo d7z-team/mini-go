@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/d7z-team/mini-go/compiler/ast"
 	"github.com/d7z-team/mini-go/compiler/cache"
 	"github.com/d7z-team/mini-go/compiler/emit"
 	"github.com/d7z-team/mini-go/compiler/hir"
@@ -15,7 +16,6 @@ import (
 	"github.com/d7z-team/mini-go/compiler/source"
 	"github.com/d7z-team/mini-go/compiler/specialize"
 	"github.com/d7z-team/mini-go/compiler/target"
-	"github.com/d7z-team/mini-go/compiler/types"
 	"github.com/d7z-team/mini-go/compiler/workspace"
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
@@ -112,128 +112,12 @@ func (r compiledPackage) OK() bool {
 	return !source.HasErrors(r.Diagnostics)
 }
 
-func compileParsedPackageWithLimits(ctx context.Context, parsed workspace.OwnedPackage, previous *check.CheckedProgram, options lower.Options, dependencies map[string]cache.CompiledPackage, limits Limits, optimization OptimizationLevel, report func(InlineDecision), profile *Profile) (compiledPackage, error) {
+func compileParsedPackageWithLimits(ctx context.Context, parsed workspace.OwnedPackage, previous *check.CheckedProgram, dependencies map[string]cache.CompiledPackage, limits Limits, optimization OptimizationLevel, report func(InlineDecision), profile *Profile) (compiledPackage, error) {
 	if previous == nil {
 		parsed.Syntax.DiscardDocuments()
 	}
-	packageDependencies := make(map[string]cache.PackageData)
-	pending := append([]string(nil), parsed.Imports...)
-	for next := 0; next < len(pending); next++ {
-		path := pending[next]
-		if _, seen := packageDependencies[path]; seen {
-			continue
-		}
-		cached, ok := dependencies[path]
-		if !ok {
-			continue
-		}
-		data := cached.CopyExports()
-		packageDependencies[path] = data
-		for _, requirement := range data.Requirements {
-			if requirement.Kind == ir.RequirementSource {
-				pending = append(pending, requirement.ModulePath)
-			}
-		}
-	}
-	if len(options.Dependencies) == 0 {
-		options.Dependencies = dependencyPackages(parsed.Imports, packageDependencies)
-	}
-	// Runtime exports contain concrete declarations. Source analysis also needs
-	// the signatures of generic templates, including file-scoped dot imports.
-	options.Dependencies = append([]check.DependencyPackage(nil), options.Dependencies...)
-	dependencyIndexes := make(map[string]int, len(options.Dependencies))
-	for i := range options.Dependencies {
-		dependency := &options.Dependencies[i]
-		if _, found := dependencyIndexes[dependency.ModulePath]; !found {
-			dependencyIndexes[dependency.ModulePath] = i
-		}
-		dependency.Members = append([]check.DependencyExport(nil), dependency.Members...)
-	}
-	// Checked templates can refer to values in their own dependency closure.
-	// Keep that metadata available; file imports still control source visibility.
-	dependencyArtifacts := make(map[string]ir.Artifact, len(packageDependencies))
-	for path, data := range packageDependencies {
-		dependencyArtifacts[path] = ir.Artifact{TypeTable: data.TypeTable, Constants: data.Constants, Exports: data.Exports}
-	}
-	dependencyPaths := make([]string, 0, len(packageDependencies))
-	for path := range packageDependencies {
-		dependencyPaths = append(dependencyPaths, path)
-	}
-	sort.Strings(dependencyPaths)
-	for _, path := range dependencyPaths {
-		index, found := dependencyIndexes[path]
-		if !found {
-			index = len(options.Dependencies)
-			dependencyIndexes[path] = index
-			options.Dependencies = append(options.Dependencies, check.DependencyPackage{ModulePath: path})
-		}
-		dependency := &options.Dependencies[index]
-		members := make(map[string]bool, len(dependency.Members))
-		for _, member := range dependency.Members {
-			members[member.Name] = true
-		}
-		for _, export := range packageDependencies[path].Exports {
-			if !members[export.Name] {
-				members[export.Name] = true
-				dependency.Members = append(dependency.Members, dependencyExportInfo(path, dependencyArtifacts[path], export, dependencyArtifacts))
-			}
-		}
-	}
-	for i := range options.Dependencies {
-		dependency := &options.Dependencies[i]
-		path := dependency.ModulePath
-		data := packageDependencies[path]
-		ops := make(map[string][]string, len(data.AssemblyExports))
-		for _, e := range data.AssemblyExports {
-			ops[e.ID] = e.RequiredOps
-		}
-		for j := range dependency.Members {
-			m := &dependency.Members[j]
-			if required, ok := ops[m.ID]; ok {
-				m.RequiredOps = append([]string{}, required...)
-			}
-		}
-		for _, template := range data.GenericTemplates {
-			switch template.Kind {
-			case "method":
-				if len(template.TypeParams) == 0 {
-					continue
-				}
-				owner := genericReceiverName(template.Decl.Func.Receiver.Type)
-				method := check.DependencyTypeMethod{Name: template.Decl.Func.Name, Receiver: template.Receiver, Signature: template.Type, ModulePath: path}
-				for _, param := range template.TypeParams {
-					method.TypeParams = append(method.TypeParams, check.DependencyTypeParameter{Name: param.Name, Binding: param.Binding, Constraint: param.Constraint})
-				}
-				for j := range dependency.Members {
-					if dependency.Members[j].Kind == check.ObjectType && dependency.Members[j].Name == owner {
-						dependency.Members[j].Methods = append(dependency.Members[j].Methods, method)
-						break
-					}
-				}
-			case "function":
-				params := make([]string, len(template.Decl.Func.TypeParams))
-				for i, param := range template.Decl.Func.TypeParams {
-					params[i] = param.Name
-				}
-				var ops []string
-				if template.Decl.Func.Assembly {
-					ops = append([]string{}, template.RequiredOps...)
-				}
-				dependency.Members = append(dependency.Members, check.DependencyExport{
-					RequiredOps: ops, ModulePath: path, Name: template.Name, Kind: check.ObjectFunc, Type: template.Type, TypeParams: params,
-				})
-			case "type":
-				export := check.DependencyExport{ModulePath: path, Name: template.Name, Kind: check.ObjectType, Type: template.Type}
-				for _, param := range template.Decl.Type.TypeParams {
-					export.TypeParams = append(export.TypeParams, param.Name)
-				}
-				if node, ok := data.TypeTable.Named(types.TypeKey{ModulePath: path, DeclID: types.DeclID(template.Name)}); ok {
-					export.Underlying = types.FormatWithTable(&data.TypeTable, node.Underlying)
-				}
-				dependency.Members = append(dependency.Members, export)
-			}
-		}
-	}
+	packageDependencies, semanticImports := loadDependencyExports(parsed.Imports, dependencies)
+	options := lower.Options{Dependencies: semanticImports}
 	var sourceChecked check.CheckedProgram
 	var err error
 	if previous != nil {
@@ -255,7 +139,7 @@ func compileParsedPackageWithLimits(ctx context.Context, parsed workspace.OwnedP
 	checked := sourceChecked
 	if specialize.Required(sourceChecked, packageDependencies) {
 		specialized, genericDiagnostics, err := specialize.ApplyWithLimits(sourceChecked, packageDependencies, specialize.Limits{
-			MaxSpecializations: limits.MaxSpecializations, MaxDiagnostics: limits.MaxDiagnostics,
+			Context: ctx, MaxSpecializations: limits.MaxSpecializations, MaxDiagnostics: limits.MaxDiagnostics,
 		})
 		if err != nil {
 			return compiledPackage{}, err
@@ -266,9 +150,17 @@ func compileParsedPackageWithLimits(ctx context.Context, parsed workspace.OwnedP
 		if err := ctx.Err(); err != nil {
 			return compiledPackage{}, err
 		}
-		checked, err = analyzeProgram(ctx, specialized, options.Dependencies, limits)
-		if err != nil {
-			return compiledPackage{}, err
+		checked = specialized
+		if checked.Info == nil {
+			checked = check.CheckMaterialized(sourceChecked, checked.Program, check.AnalyzeOptions{
+				Dependencies: options.Dependencies,
+				Limits: ast.Limits{
+					MaxDepth: limits.MaxSyntaxDepth, MaxNodes: limits.MaxASTNodes, MaxDiagnostics: limits.MaxDiagnostics,
+				},
+			})
+			if err := ctx.Err(); err != nil {
+				return compiledPackage{}, err
+			}
 		}
 	}
 	hirProgram, diagnostics := lower.Lower(checked, options)

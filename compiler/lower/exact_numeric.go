@@ -1,19 +1,18 @@
 package lower
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/d7z-team/mini-go/compiler/constant"
 )
 
-type exactRational = constant.Rational
-
 type exactComplex struct {
-	realPart      exactRational
-	imaginaryPart exactRational
+	realPart      constant.Rational
+	imaginaryPart constant.Rational
 }
 
-func foldExactRationalBinary(operator string, left, right exactRational) (exactRational, bool) {
+func foldExactRationalBinary(operator string, left, right constant.Rational) (constant.Rational, bool) {
 	switch operator {
 	case "+":
 		return constant.AddRational(left, right)
@@ -24,11 +23,11 @@ func foldExactRationalBinary(operator string, left, right exactRational) (exactR
 	case "/":
 		return constant.DivideRational(left, right)
 	default:
-		return exactRational{}, false
+		return constant.Rational{}, false
 	}
 }
 
-func foldExactRationalCompare(operator string, left, right exactRational) (*constant.Value, bool) {
+func foldExactRationalCompare(operator string, left, right constant.Rational) (*constant.Value, bool) {
 	comparison := constant.CompareRational(left, right)
 	switch operator {
 	case "==":
@@ -55,50 +54,17 @@ func foldExactComplexBinary(operator string, left, right exactComplex) (exactCom
 	if !ok {
 		return exactComplex{}, false
 	}
-	realPart, realOK := constant.ParseRationalLiteral(value.Real)
-	imaginaryPart, imagOK := constant.ParseRationalLiteral(value.Imag)
-	return exactComplex{realPart: realPart, imaginaryPart: imaginaryPart}, realOK && imagOK
+	return decodeExactComplex(&value)
 }
 
-func parseExactIntegerLiteral(text string) (string, bool) {
-	value, ok := constant.ParseIntegerLiteral(text)
-	return value.Text, ok
-}
-
-func parseExactRationalLiteral(text string) (exactRational, bool) {
-	return constant.ParseRationalLiteral(text)
-}
-
-func parseExactImaginaryLiteral(text string) (exactComplex, bool) {
-	text = strings.TrimSpace(text)
-	if !strings.HasSuffix(text, "i") {
-		return exactComplex{}, false
-	}
-	imagPart, ok := parseExactRationalLiteral(strings.TrimSuffix(text, "i"))
-	if !ok {
-		return exactComplex{}, false
-	}
-	zero, _ := constant.NewRational("0", "1")
-	return exactComplex{realPart: zero, imaginaryPart: imagPart}, true
-}
-
-func exactRationalConstant(number exactRational) (*constant.Value, bool) {
+func exactRationalConstant(number constant.Rational) (*constant.Value, bool) {
 	value, ok := constant.Numeric(number.String(), "Float64", true)
 	return value.Ref(), ok
 }
 
-func exactIntegerConstant(text string) (*constant.Value, bool) {
-	value, ok := constant.Integer(text, "Int", true)
-	return value.Ref(), ok
-}
-
-func exactComplexConstant(value exactComplex) (*constant.Value, bool) {
-	return &constant.Value{Real: value.realPart.String(), Imag: value.imaginaryPart.String(), Type: "Complex128", Untyped: true}, value.realPart.Valid() && value.imaginaryPart.Valid()
-}
-
-func constantRational(value *constant.Value) (exactRational, bool) {
+func constantRational(value *constant.Value) (constant.Rational, bool) {
 	if value == nil {
-		return exactRational{}, false
+		return constant.Rational{}, false
 	}
 	return value.Rational()
 }
@@ -111,7 +77,7 @@ func constantNegativeZero(value *constant.Value) bool {
 	return ok && number.IsZero()
 }
 
-func constantComplex(value *constant.Value) (exactComplex, bool) {
+func decodeExactComplex(value *constant.Value) (exactComplex, bool) {
 	if value == nil || value.Kind() != constant.ComplexValue {
 		return exactComplex{}, false
 	}
@@ -120,10 +86,13 @@ func constantComplex(value *constant.Value) (exactComplex, bool) {
 	return exactComplex{realPart: realPart, imaginaryPart: imagPart}, realOK && imagOK
 }
 
-func (l *lowerer) constExactRational(raw *constant.Value, typ string) (exactRational, bool) {
+func (l *lowerer) constExactRational(raw *constant.Value, typ string) (constant.Rational, bool) {
 	kind := l.underlyingConstType(typ)
+	if raw != nil && isComplexType(kind) && raw.Imag == "0" {
+		return constant.ParseRationalLiteral(raw.Real)
+	}
 	if !isIntegerType(kind) && !isFloatType(kind) {
-		return exactRational{}, false
+		return constant.Rational{}, false
 	}
 	return constantRational(raw)
 }
@@ -131,7 +100,7 @@ func (l *lowerer) constExactRational(raw *constant.Value, typ string) (exactRati
 func (l *lowerer) constExactComplex(raw *constant.Value, typ string) (exactComplex, bool) {
 	kind := l.underlyingConstType(typ)
 	if isComplexType(kind) {
-		return constantComplex(raw)
+		return decodeExactComplex(raw)
 	}
 	if isIntegerType(kind) || isFloatType(kind) {
 		realPart, ok := constantRational(raw)
@@ -144,7 +113,7 @@ func (l *lowerer) constExactComplex(raw *constant.Value, typ string) (exactCompl
 	return exactComplex{}, false
 }
 
-func (l *lowerer) rationalConstantForType(value exactRational, typ string, untyped bool) (*constant.Value, bool) {
+func (l *lowerer) rationalConstantForType(value constant.Rational, typ string, untyped bool) (*constant.Value, bool) {
 	if untyped {
 		return exactRationalConstant(value)
 	}
@@ -162,7 +131,10 @@ func (l *lowerer) rationalConstantForType(value exactRational, typ string, untyp
 
 func (l *lowerer) complexConstantForType(value exactComplex, typ string, untyped bool) (*constant.Value, bool) {
 	if untyped {
-		return exactComplexConstant(value)
+		return &constant.Value{
+			Real: value.realPart.String(), Imag: value.imaginaryPart.String(),
+			Type: "Complex128", Untyped: true,
+		}, value.realPart.Valid() && value.imaginaryPart.Valid()
 	}
 	kind := l.underlyingConstType(typ)
 	bits := 64
@@ -175,5 +147,9 @@ func (l *lowerer) complexConstantForType(value exactComplex, typ string, untyped
 	if !realOK || !imagOK {
 		return nil, false
 	}
-	return complexConstant(complex(realPart, imagPart))
+	return &constant.Value{
+		Real: strconv.FormatFloat(realPart, 'g', -1, 64),
+		Imag: strconv.FormatFloat(imagPart, 'g', -1, 64),
+		Type: "Complex128",
+	}, true
 }

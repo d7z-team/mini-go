@@ -1,0 +1,8 @@
+package main
+
+func Main() int64 {
+	fallthrough // ERROR ast.branch.fallthrough.context
+	return 0
+}
+
+func main() {}

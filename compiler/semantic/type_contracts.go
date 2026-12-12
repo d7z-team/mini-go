@@ -11,6 +11,8 @@ import (
 func (a *analyzer) validateTypeContracts(program *ast.Program) {
 	inferredArrays := make(map[ast.NodeID]bool)
 	ast.WalkExpressions(program, func(expr *ast.Expression) {
+		a.validateConcreteInstance(expr.NodeID, expr.Span)
+		a.inferConcreteCall(expr)
 		if expr.Type == nil {
 			return
 		}
@@ -20,6 +22,7 @@ func (a *analyzer) validateTypeContracts(program *ast.Program) {
 		a.validateValueType(a.resolvedType(*expr.Type), expr.Type.Span)
 	})
 	ast.WalkTypes(program, func(typ *ast.TypeExpr) {
+		a.validateConcreteInstance(typ.NodeID, typ.Span)
 		if typ.Kind == ast.TypeArray && typ.LenInfer && !inferredArrays[typ.NodeID] {
 			a.addDiagnostic("semantic.type.array.infer", "array length ellipsis is only valid in an array composite literal type", typ.Span)
 		}

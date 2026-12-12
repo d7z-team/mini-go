@@ -43,11 +43,11 @@ export interface Limits {
 
 export const limits: Limits = {
   maxFrameBytes: 1 << 20,
-  maxMessageBytes: 64 << 20,
-  maxInFlightBytes: 128 << 20,
+  maxMessageBytes: 8 << 20,
+  maxInFlightBytes: 16 << 20,
   maxBindings: 4096,
-  maxPendingCalls: 65536,
-  maxPendingResults: 65536,
+  maxPendingCalls: 1024,
+  maxPendingResults: 1024,
   maxPendingControls: 4096,
   maxResources: 65536,
   maxMethods: 4096,

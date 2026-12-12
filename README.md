@@ -6,28 +6,28 @@
 
 Mini-Go is an embeddable scripting engine with Go-like syntax. Go applications compile and run
 scripts directly, Rust applications execute the same bytecode, and the TypeScript runtime supports
-browsers and Node.js. The `mini-go` CLI runs `.mgo` files without a host application.
+browsers and Node.js. The `mini-go` CLI runs `.mgo` files directly.
 
 ## Highlights
 
 - Go-like language with generics, closures, channels, reflection, and embedded resources.
-- Isolated instances with cancellation, resource limits, observability, and hot patching.
+- Independent VM state per instance, with cancellation, resource limits, observability, and hot patching.
 - Host capabilities and generated Go, Mini-Go, Rust, and TypeScript MRPC bindings.
 - Go, Rust, and TypeScript runtimes backed by the same bytecode contract.
 - Formatting, LSP, DAP, caching, and a VS Code extension.
 
-The standard library surface implemented by Mini-Go is listed in the
-[generated reference](./docs/reference/README.md).
+See the [supported Go language features](./USAGE.md#go-源码语义) and the
+[standard library reference](./docs/reference/README.md) when porting a Go package.
 
 ## Quick start
 
-The Go host toolchain requires Go 1.26 or later:
+Install the CLI with Go 1.26 or later.
 
 ```bash
 go install github.com/d7z-team/mini-go/cmd/mini-go@latest
 ```
 
-Create `hello.mgo`:
+Save this program as `hello.mgo`.
 
 ```go
 package main
@@ -37,28 +37,30 @@ func main() {
 }
 ```
 
-Check and run it:
+Check and run the script.
 
 ```bash
 mini-go check hello.mgo
 mini-go run hello.mgo
 ```
 
-Mini-Go source files use `.mgo`; tests use `_test.mgo`. See the [Go and CLI guide](./USAGE.md) for
-project layout, host capabilities, execution control, and hot patching.
+Use `.mgo` for sources and `_test.mgo` for tests. The CLI enables standard
+[host capabilities](./USAGE.md#宿主能力) based on the program and its imports. Run trusted scripts with it.
 
 ## Embed in an application
 
-An embedding application loads a reusable `Program` and creates an isolated instance for each runtime
-state. Build scripts with the native Go API or export an execution image for Rust, Node.js, and
-browsers with `mini-go build -o program.json hello.mgo`. The runtimes accept images produced by
-the matching toolchain.
+Go applications can reuse a `Program` across instances. Each instance has its own globals and tasks
+and runs in the host process. The host chooses which services to expose to scripts.
+
+For Rust, Node.js, and browsers, export an execution image with `mini-go build -o program.json hello.mgo`.
+Use a compiler built from the commit identified by the runtime version. The final seven characters
+of a published snapshot version are the abbreviated Git commit ID.
 
 | Environment | Install | Start here |
 | --- | --- | --- |
 | Go | `go get github.com/d7z-team/mini-go` | [Complete Go example](./USAGE.md#完整嵌入示例) |
 | Native Rust | [`mini-go` crate][crate-runtime] | [Rust runtime][rust-runtime] |
-| Browser and Node.js | `npm install @d7z-team/mini-go` | [TypeScript runtime][typescript-runtime] |
+| Browser and Node.js | `npm install --save-exact @d7z-team/mini-go@git` | [TypeScript runtime][typescript-runtime] |
 
 ## Documentation
 

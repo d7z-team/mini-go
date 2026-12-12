@@ -49,14 +49,6 @@ func (p *parser) match(kind token.Kind) bool {
 	return true
 }
 
-func (p *parser) matchIdent(name string) bool {
-	if !p.at(token.Ident) || p.current().Lexeme != name {
-		return false
-	}
-	p.advance()
-	return true
-}
-
 func (p *parser) advance() scanner.Token {
 	current := p.current()
 	if p.pos < p.lexical.TokenCount() {
@@ -90,8 +82,10 @@ func (p *parser) consumeSemicolons() {
 	}
 }
 
-func (p *parser) optionalSemicolon() {
-	p.match(token.Semicolon)
+func (p *parser) expectSeparator(end token.Kind) {
+	if !p.match(token.Semicolon) && !p.at(end) && !p.at(token.EOF) {
+		p.errorAtCurrent("parser.separator", "expected semicolon or newline")
+	}
 }
 
 func (p *parser) stopAt(kinds ...token.Kind) bool {

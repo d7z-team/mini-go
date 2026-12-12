@@ -294,7 +294,7 @@ func Use(value Reader) int64 {
 	if fact.Kind != SwitchType || !fact.Interface || fact.TypeSet || len(fact.Cases) != 2 {
 		t.Fatalf("type switch facts = %#v", fact)
 	}
-	if len(fact.Cases[0].Implements) != 1 || !fact.Cases[0].Implements[0] {
+	if len(fact.Cases[0].Allowed) != 1 || !fact.Cases[0].Allowed[0] {
 		source := fact.Cases[0].Types[0]
 		sourceNode, _ := info.TypeTable.Node(source)
 		targetNode, _ := info.TypeTable.Node(fact.Subject)

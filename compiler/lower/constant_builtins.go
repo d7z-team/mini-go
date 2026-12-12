@@ -20,7 +20,7 @@ func (l *lowerer) constBuiltinCallValue(expr ast.Expression, scope *funcScope) (
 			return nil, "", false
 		}
 		arg := expr.Args[0]
-		if check.ContainsNonConstantLenOperand(arg) {
+		if check.ContainsNonConstantLenOperand(arg, l.semantic) {
 			return nil, "", false
 		}
 		if raw, typ, ok := l.constValue(arg, scope); ok {
@@ -206,10 +206,6 @@ func normalizeConstUint(value uint64, typ string) uint64 {
 	default:
 		return value
 	}
-}
-
-func complexConstant(value complex128) (*constant.Value, bool) {
-	return &constant.Value{Real: strconv.FormatFloat(real(value), 'g', -1, 64), Imag: strconv.FormatFloat(imag(value), 'g', -1, 64), Type: "Complex128"}, true
 }
 
 func (l *lowerer) underlyingConstType(typ string) string {

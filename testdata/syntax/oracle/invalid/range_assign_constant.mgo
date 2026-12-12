@@ -1,0 +1,8 @@
+package main
+
+func main() {
+	const x = 1
+	for x = range 1 { // ERROR semantic.assign.target
+		println(1)
+	}
+}

@@ -1,0 +1,14 @@
+package main
+
+import "unsafe"
+
+type Box[T any] struct {
+	Tag  byte
+	Item T
+}
+
+func size[T any](box Box[T]) {
+	const offset = unsafe.Offsetof(box.Tag) // ERROR semantic.layout.constant
+}
+
+func main() {}

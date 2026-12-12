@@ -54,10 +54,14 @@ func (s Store) store(actionID ActionID, data []byte) error {
 		return err
 	}
 	outputID := OutputIDFor(data)
+	entry := Entry{Output: outputID, Size: int64(len(data))}
+	if disk, ok := backend.(*DiskBackend); ok {
+		return disk.publish(&actionID, entry, data, true)
+	}
 	if err := backend.PutOutput(outputID, data); err != nil {
 		return err
 	}
-	return backend.PutAction(actionID, Entry{Output: outputID, Size: int64(len(data))})
+	return backend.PutAction(actionID, entry)
 }
 
 func decodeStrict(data []byte, value any) error {

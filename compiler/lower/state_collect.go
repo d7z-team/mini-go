@@ -175,6 +175,9 @@ func (l *lowerer) registerDependencyTypeCatalog(name string, info moduleExportIn
 			Identity: key,
 		}
 	}
+	if node.InstanceModule == l.modulePath {
+		return
+	}
 	self := modulePath + "." + name
 	if target := strings.TrimSpace(info.Underlying); target != "" {
 		ref, ok := l.parseDependencyTypeRef(modulePath, target)
@@ -203,10 +206,11 @@ func (l *lowerer) registerDependencyTypeCatalog(name string, info moduleExportIn
 			return
 		}
 		node.Fields = append(node.Fields, types.Field{
-			Name:     strings.TrimSpace(field.Name),
-			Type:     ref,
-			Tag:      field.Tag,
-			Embedded: field.Embedded,
+			Name:        strings.TrimSpace(field.Name),
+			Type:        ref,
+			Tag:         field.Tag,
+			Embedded:    field.Embedded,
+			PackagePath: field.PackagePath,
 		})
 	}
 	for _, method := range info.Methods {
@@ -220,7 +224,7 @@ func (l *lowerer) registerDependencyTypeCatalog(name string, info moduleExportIn
 			Receiver:   receiver,
 			Signature:  signature,
 			FunctionID: strings.TrimSpace(method.FunctionID),
-			ModulePath: strings.TrimSpace(firstNonEmpty(method.ModulePath, info.ModulePath)),
+			ModulePath: strings.TrimSpace(firstNonEmpty(method.ModulePath, info.ModulePath)), DefinitionModule: method.DefinitionModule,
 		})
 	}
 	if exists {
@@ -267,7 +271,7 @@ func (l *lowerer) collectTopLevelSymbols(program ast.Program) {
 					if isBlankIdentifier(name) {
 						continue
 					}
-					if !l.registerPackageIdentifier(seen, name, decl.Span) {
+					if !l.registerSymbol(seen, name, decl.Span) {
 						continue
 					}
 					l.packageSymbols[name] = struct{}{}
@@ -280,7 +284,7 @@ func (l *lowerer) collectTopLevelSymbols(program ast.Program) {
 					if isBlankIdentifier(name) {
 						continue
 					}
-					if !l.registerPackageIdentifier(seen, name, decl.Span) {
+					if !l.registerSymbol(seen, name, decl.Span) {
 						continue
 					}
 					l.packageSymbols[name] = struct{}{}
@@ -294,7 +298,7 @@ func (l *lowerer) collectTopLevelSymbols(program ast.Program) {
 				if isBlankIdentifier(name) {
 					continue
 				}
-				if l.registerPackageIdentifier(seen, name, decl.Span) {
+				if l.registerSymbol(seen, name, decl.Span) {
 					l.packageSymbols[name] = struct{}{}
 					if decl.Type.Alias {
 						if target := l.resolveSourceType(decl.Type.Type); target != "" {
@@ -326,19 +330,7 @@ func (l *lowerer) collectTopLevelSymbols(program ast.Program) {
 						Receiver:   l.hirType(receiver),
 						Signature:  l.hirSignature(signatureFromTypes(paramTypes, l.resultTypes(decl.Func.Results)), variadic),
 					}
-				} else if name == "init" {
-					if len(decl.Func.Params) != 0 || len(decl.Func.Results) != 0 || variadic {
-						l.add("hirgen.init.signature", "init function must have no parameters or results", decl.Span)
-					}
-					continue
-				} else if name == "main" && strings.TrimSpace(program.Package) == "main" {
-					if len(decl.Func.Params) != 0 || len(decl.Func.Results) != 0 || variadic {
-						l.add("hirgen.main.signature", "main function must have no parameters or results", decl.Span)
-					}
-					if !l.registerSymbol(seen, name, decl.Span) {
-						continue
-					}
-				} else if isBlankIdentifier(name) {
+				} else if name == "init" || isBlankIdentifier(name) {
 					continue
 				} else if !l.registerSymbol(seen, name, decl.Span) {
 					continue

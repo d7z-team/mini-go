@@ -1,0 +1,7 @@
+package main
+
+import "unsafe"
+
+type Buffer [unsafe.Sizeof(Buffer{})]byte // ERROR semantic.layout.type
+
+func main() {}

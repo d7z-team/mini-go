@@ -3,13 +3,10 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"path/filepath"
 	"regexp"
-	"strings"
-	"time"
 
 	"github.com/d7z-team/mini-go/compiler"
 	"github.com/d7z-team/mini-go/compiler/target"
@@ -18,7 +15,6 @@ import (
 )
 
 type testCommandOptions struct {
-	build        buildOptions
 	run          string
 	skip         string
 	count        int
@@ -26,100 +22,42 @@ type testCommandOptions struct {
 }
 
 func runTestsContext(environment commandEnvironment, args []string, stdout, stderr io.Writer) error {
-	flags := flag.NewFlagSet("mini-go test", flag.ContinueOnError)
-	flags.SetOutput(stderr)
-	options := testCommandOptions{build: buildOptions{traceOutput: stderr, rpcTimeout: 10 * time.Second, optimization: compiler.OptimizationDefault}, run: ".", count: 1}
-	options.build.sources.flags(flags)
-	flags.Var(&options.build.tags, "tag", "enable a Mini-Go build tag; repeatable")
-	optimization := int(options.build.optimization)
-	codeMode := "fixed"
-	flags.StringVar(&codeMode, "code-mode", codeMode, "guest code lifetime: fixed or reloadable")
-	flags.StringVar(&options.build.profilePath, "pgo", "", "offline guest profile JSON input")
-	flags.IntVar(&optimization, "O", optimization, "compiler optimization level: 0, 1, or 2")
-	flags.BoolVar(&options.build.symbols, "symbols", false, "generate detached program symbols")
-	addRPCFlags(flags, &options.build)
-	flags.StringVar(&options.run, "run", options.run, "run tests matching the regular expression")
-	flags.StringVar(&options.skip, "skip", "", "skip tests matching the regular expression")
-	flags.IntVar(&options.count, "count", options.count, "execute each selected package test image this many times")
-	flags.Var(&options.changedFiles, "changed-file", "select tests affected by a working-directory-relative source file; repeatable")
-	if err := flags.Parse(args); err != nil {
-		return err
-	}
-	if err := normalizeRPCOptions(&options.build); err != nil {
-		return err
-	}
-	level, err := compiler.ParseOptimizationLevel(optimization)
+	ctx := environment.context()
+	options, operands, err := parseBuildOptions("test", args, stderr)
 	if err != nil {
 		return err
 	}
-	options.build.optimization = level
-	options.build.codeMode, err = compiler.ParseCodeMode(codeMode)
-	if err != nil {
-		return err
-	}
-	if options.count < 1 {
+	if options.tests.count < 1 {
 		return errors.New("-count must be at least 1")
 	}
-	runPattern, err := regexp.Compile(options.run)
+	runPattern, err := regexp.Compile(options.tests.run)
 	if err != nil {
 		return fmt.Errorf("invalid -run expression: %w", err)
 	}
 	var skipPattern *regexp.Regexp
-	if options.skip != "" {
-		skipPattern, err = regexp.Compile(options.skip)
+	if options.tests.skip != "" {
+		skipPattern, err = regexp.Compile(options.tests.skip)
 		if err != nil {
 			return fmt.Errorf("invalid -skip expression: %w", err)
 		}
 	}
-	build, err := loadBuildContext(environment, options.build, flags.Args())
+	build, err := loadBuildContext(environment, options, operands)
 	if err != nil {
 		return err
 	}
 	if build.module == nil || build.explicit {
 		return errors.New("test accepts directory package patterns")
 	}
-	packagePaths := build.roots
-	changed := append([]string(nil), options.changedFiles...)
-	if len(changed) != 0 {
-		refs := make([]workspace.ChangedFile, 0, len(changed))
-		for _, name := range changed {
-			absolute := environment.path(name)
-			name, err = filepath.Rel(build.module.Root, absolute)
-			if err != nil {
-				return err
-			}
-			name = filepath.ToSlash(filepath.Clean(name))
-			if name == "." || name == ".." || strings.HasPrefix(name, "../") {
-				return fmt.Errorf("changed file %q is outside the workspace", name)
-			}
-			dir := filepath.ToSlash(filepath.Dir(name))
-			modulePath := build.module.ModulePath
-			if dir != "." {
-				modulePath += "/" + dir
-			}
-			refs = append(refs, workspace.ChangedFile{ModulePath: modulePath, Path: name})
-		}
-		affected, err := workspace.AffectedTestPackages(build.sources, refs, target.Target{Tags: options.build.tags})
-		if err != nil {
-			return err
-		}
-		allowed := make(map[string]struct{}, len(affected))
-		for _, modulePath := range affected {
-			allowed[modulePath] = struct{}{}
-		}
-		selected := packagePaths[:0]
-		for _, modulePath := range packagePaths {
-			if _, ok := allowed[modulePath]; ok {
-				selected = append(selected, modulePath)
-			}
-		}
-		packagePaths = selected
+	packagePaths, err := build.testPackagePaths(environment)
+	if err != nil {
+		return err
 	}
 	session, err := build.openCompiler()
 	if err != nil {
 		return err
 	}
-	endpoint, err := build.openEndpoint(environment.context())
+	defer session.Close()
+	endpoint, err := build.openEndpoint(ctx)
 	if err != nil {
 		return err
 	}
@@ -127,25 +65,21 @@ func runTestsContext(environment commandEnvironment, args []string, stdout, stde
 		defer endpoint.Close()
 	}
 	testPackages := make([]string, 0, len(packagePaths))
-	noTestPackages := make([]string, 0, len(packagePaths))
+	failed := false
 	for _, modulePath := range packagePaths {
 		pkg, exists, err := build.module.Sources.Package(modulePath)
 		if err != nil || !exists {
 			return fmt.Errorf("load package %q: exists=%v err=%v", modulePath, exists, err)
 		}
-		selected, diagnostics, err := workspace.SelectPackage(pkg, target.Target{Tags: options.build.tags})
+		selected, diagnostics, err := workspace.SelectPackage(pkg, target.Target{Tags: options.tags})
 		if err != nil {
 			return err
 		}
-		if len(diagnostics) == 0 && len(selected.TestFiles) == 0 {
-			noTestPackages = append(noTestPackages, modulePath)
+		if len(diagnostics) != 0 || len(selected.TestFiles) != 0 {
+			testPackages = append(testPackages, modulePath)
 			continue
 		}
-		testPackages = append(testPackages, modulePath)
-	}
-	failed := false
-	for _, modulePath := range noTestPackages {
-		compiled, err := session.Compile(modulePath)
+		compiled, err := session.CompileContext(ctx, modulePath)
 		if err != nil {
 			return err
 		}
@@ -156,9 +90,9 @@ func runTestsContext(environment commandEnvironment, args []string, stdout, stde
 		}
 		fmt.Fprintf(stdout, "?\t%s\t[no test files]\n", modulePath)
 	}
-	preparedTests := map[string]compiler.PrepareResult{}
+	var preparedTests map[string]compiler.PrepareResult
 	if len(testPackages) != 0 {
-		preparedTests, err = session.PrepareTests(testPackages)
+		preparedTests, err = session.PrepareTestsContext(ctx, testPackages)
 		if err != nil {
 			return err
 		}
@@ -166,50 +100,37 @@ func runTestsContext(environment commandEnvironment, args []string, stdout, stde
 	for _, modulePath := range testPackages {
 		prepared := preparedTests[modulePath]
 		if !prepared.Checked.OK() || prepared.Image == nil {
-			for _, diagnostic := range prepared.Checked.Diagnostics {
-				fmt.Fprintf(stderr, "%s: %s\n", diagnostic.Code, diagnostic.Message)
-			}
+			writeDiagnostics(stderr, prepared.Checked.Diagnostics)
 			failed = true
 			continue
 		}
-		indexes := make([]int, 0, len(prepared.TestManifest))
+		indexes := make([]runtimepkg.HostValue, 0, len(prepared.TestManifest))
 		for _, test := range prepared.TestManifest {
 			if runPattern.MatchString(test.Name) && (skipPattern == nil || !skipPattern.MatchString(test.Name)) {
-				indexes = append(indexes, test.Index)
+				indexes = append(indexes, runtimepkg.HostInt("Int", int64(test.Index)))
 			}
 		}
-		program, err := runtimepkg.LoadExecutionImage(*prepared.Image)
+		selection := runtimepkg.HostSlice("Slice<Int>", indexes...)
+		program, err := loadCommandProgram(prepared, options.loadOptions)
 		if err != nil {
 			return err
 		}
-		if prepared.Symbols != nil {
-			program, err = program.WithSymbols(*prepared.Symbols)
-			if err != nil {
+		for range options.tests.count {
+			if err := ctx.Err(); err != nil {
 				return err
-			}
-		}
-		for iteration := 0; iteration < options.count; iteration++ {
-			values := make([]runtimepkg.HostValue, len(indexes))
-			for i, index := range indexes {
-				values[i] = runtimepkg.HostInt("Int", int64(index))
 			}
 			runtimeOptions, cleanup, err := commandRuntimeOptions(environment.workingDir, environment.stdin, stdout, stderr, program, endpoint)
 			if err != nil {
 				return err
 			}
-			instance, err := program.Instantiate(environment.context(), runtimeOptions)
+			instance, err := program.Instantiate(ctx, runtimeOptions)
 			if err != nil {
-				_ = cleanup(context.Background())
-				return err
+				return errors.Join(err, cleanup(context.Background()))
 			}
-			result, err := instance.Call(environment.context(), compiler.TestSelectionEntry, runtimepkg.HostSlice("Slice<Int>", values...))
-			closeErr := instance.Close()
-			cleanupErr := cleanup(context.Background())
-			if err == nil {
-				err = closeErr
-			}
-			if err == nil {
-				err = cleanupErr
+			result, err := instance.Call(ctx, compiler.TestSelectionEntry, selection)
+			err = errors.Join(err, instance.Close(), cleanup(context.Background()))
+			if cancelErr := ctx.Err(); cancelErr != nil {
+				return errors.Join(cancelErr, err)
 			}
 			if err != nil {
 				fmt.Fprintf(stderr, "FAIL\t%s\t%s\n", modulePath, err)
@@ -235,4 +156,41 @@ func runTestsContext(environment commandEnvironment, args []string, stdout, stde
 		return errors.New("tests failed")
 	}
 	return nil
+}
+
+func (build *buildContext) testPackagePaths(environment commandEnvironment) ([]string, error) {
+	changed := build.options.tests.changedFiles
+	if len(changed) == 0 {
+		return build.roots, nil
+	}
+	refs := make([]workspace.ChangedFile, 0, len(changed))
+	for _, name := range changed {
+		rel, err := filepath.Rel(build.module.Root, environment.path(name))
+		if err != nil {
+			return nil, err
+		}
+		if rel == "." || !filepath.IsLocal(rel) {
+			return nil, fmt.Errorf("changed file %q is outside the workspace", name)
+		}
+		modulePath := build.module.ModulePath
+		if dir := filepath.Dir(rel); dir != "." {
+			modulePath += "/" + filepath.ToSlash(dir)
+		}
+		refs = append(refs, workspace.ChangedFile{ModulePath: modulePath, Path: filepath.ToSlash(rel)})
+	}
+	affected, err := workspace.AffectedTestPackages(build.sources, refs, target.Target{Tags: build.options.tags})
+	if err != nil {
+		return nil, err
+	}
+	allowed := make(map[string]bool, len(affected))
+	for _, modulePath := range affected {
+		allowed[modulePath] = true
+	}
+	var selected []string
+	for _, modulePath := range build.roots {
+		if allowed[modulePath] {
+			selected = append(selected, modulePath)
+		}
+	}
+	return selected, nil
 }

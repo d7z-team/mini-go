@@ -3,7 +3,6 @@ package integrations_test
 import (
 	"context"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -16,7 +15,7 @@ import (
 
 func newIntegrationEngine(t *testing.T, directory, modulePath string, buildTarget target.Target) *minigo.Engine {
 	t.Helper()
-	sources, err := workspace.DiscoverIndexedSourceTree(os.DirFS(filepath.Join("testdata", directory)), ".", modulePath)
+	sources, err := workspace.DiscoverIndexedSourceTree(os.DirFS(directory), ".", modulePath)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -14,7 +14,7 @@ import (
 )
 
 func TestExecutionOracleProducesSealedProgramsAndObservedResults(t *testing.T) {
-	data, err := GenerateExecutionVectors(os.DirFS("../../testdata/runtime/source"))
+	data, err := GenerateExecutionVectors(os.DirFS("../../testdata/runtime/source"), os.DirFS("../../testdata/syntax/oracle/vm"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,8 @@ func TestDistributedExecutionImagesMatchIndependentResults(t *testing.T) {
 				want     string
 			}
 			runs := []run{{1, nil, want}}
-			if strings.HasPrefix(vector.Name, "parallel_") || vector.Name == "select_transaction" {
+			if strings.HasPrefix(vector.Name, "parallel_") || vector.Name == "select_transaction" ||
+				vector.Name == "stdlib_go_language_semantics" {
 				runs = append(runs, run{2, nil, want}, run{4, nil, want})
 			}
 			if vector.Name == "stdlib_asm_dispatch" {

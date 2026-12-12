@@ -8,8 +8,8 @@ import (
 
 const (
 	Format         = "mini-go-ir"
-	CurrentVersion = 42
-	OpcodeSet      = "minigo.ir.v24"
+	CurrentVersion = 45
+	OpcodeSet      = "minigo.ir.v25"
 )
 
 type Artifact struct {

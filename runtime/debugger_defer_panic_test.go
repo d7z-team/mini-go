@@ -62,12 +62,12 @@ func TestDebuggerSchemaNestedDeferredRecoverThenTail(t *testing.T) {
 			Op:      ir.OpMakeClosure,
 			Payload: ir.ClosurePayload{Function: "fn.tail"},
 		}, {
-			Op: ir.OpDeferPush, Payload: ir.DeferPayload{},
+			Op: ir.OpDeferPush,
 		}, {
 			Op:      ir.OpMakeClosure,
 			Payload: ir.ClosurePayload{Function: "fn.recover"},
 		}, {
-			Op: ir.OpDeferPush, Payload: ir.DeferPayload{},
+			Op: ir.OpDeferPush,
 		}, {Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("String")}}, {
 			Op: ir.OpPanic,
 		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, {0}}, {{0}, nil}, {[]uint32{testConstantOperand(0)}, {1}}, {{1}, nil}}),
@@ -188,12 +188,12 @@ func TestDebuggerSchemaRecoverContextClearedForLaterDefer(t *testing.T) {
 			Op:      ir.OpMakeClosure,
 			Payload: ir.ClosurePayload{Function: "fn.observe"},
 		}, {
-			Op: ir.OpDeferPush, Payload: ir.DeferPayload{},
+			Op: ir.OpDeferPush,
 		}, {
 			Op:      ir.OpMakeClosure,
 			Payload: ir.ClosurePayload{Function: "fn.recover"},
 		}, {
-			Op: ir.OpDeferPush, Payload: ir.DeferPayload{},
+			Op: ir.OpDeferPush,
 		}, {Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("String")}}, {
 			Op: ir.OpPanic,
 		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, {0}}, {{0}, nil}, {[]uint32{testConstantOperand(0)}, {1}}, {{1}, nil}}),
@@ -282,7 +282,7 @@ func TestDebuggerSchemaDeferredRepanicReplacesOwnerPanic(t *testing.T) {
 			Op:      ir.OpMakeClosure,
 			Payload: ir.ClosurePayload{Function: "fn.repanic"},
 		}, {
-			Op: ir.OpDeferPush, Payload: ir.DeferPayload{},
+			Op: ir.OpDeferPush,
 		}, {Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("String")}}, {
 			Op: ir.OpPanic,
 		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {[]uint32{testConstantOperand(0)}, {1}}, {{1}, nil}}),

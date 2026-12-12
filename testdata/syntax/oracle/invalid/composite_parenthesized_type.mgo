@@ -1,0 +1,7 @@
+package main
+
+type S struct{ A int }
+
+func main() {
+	_ = (S){1} // ERROR parser.composite.paren
+}

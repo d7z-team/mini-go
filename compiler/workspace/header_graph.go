@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -87,8 +88,8 @@ func (l *Loader) loadHeadersForRoots(roots []string) (HeaderGraph, error) {
 		graph.Root = normalizedRoots[0]
 	}
 	state := map[string]uint8{}
-	discovered := map[string]struct{}{}
-	fileCount, sourceBytes := 0, 0
+	discovered := 0
+	fileCount, sourceBytes, resourceBytes := 0, 0, 0
 	var stack []string
 	var visit func(string, source.Span) bool
 	visit = func(modulePath string, importedAt source.Span) bool {
@@ -111,15 +112,16 @@ func (l *Loader) loadHeadersForRoots(roots []string) (HeaderGraph, error) {
 			}
 			collector.Add(diagnostic)
 			return false
+		case 3:
+			return false
 		}
-		if _, exists := discovered[modulePath]; !exists {
-			discovered[modulePath] = struct{}{}
-			if len(discovered) > limits.MaxPackages {
-				collector.Add(workspaceDiagnostic("compiler.limit.packages", "source graph exceeds package limit"))
-				return false
-			}
+		if discovered == limits.MaxPackages {
+			collector.Add(workspaceDiagnostic("compiler.limit.packages", "source graph exceeds package limit"))
+			return false
 		}
-		pkg, header, diagnostics, ok, loadErr := l.loadPackageHeader(modulePath)
+		discovered++
+		state[modulePath] = 3
+		snapshot, ok, loadErr := loadSourceSnapshot(l.sources, modulePath)
 		if loadErr != nil {
 			diagnostic := workspaceDiagnostic("compiler.workspace.source.read", fmt.Sprintf("read module %q: %v", modulePath, loadErr))
 			diagnostic.Primary = importedAt
@@ -138,6 +140,8 @@ func (l *Loader) loadHeadersForRoots(roots []string) (HeaderGraph, error) {
 			collector.Add(diagnostic)
 			return false
 		}
+		pkg := snapshot.data.source
+		directSources := make(map[string]string, len(pkg.Files)+len(pkg.TestFiles))
 		for _, files := range [][]source.File{pkg.Files, pkg.TestFiles} {
 			for _, file := range files {
 				if fileCount == limits.MaxFiles {
@@ -156,8 +160,34 @@ func (l *Loader) loadHeadersForRoots(roots []string) (HeaderGraph, error) {
 					return false
 				}
 				sourceBytes += len(file.Text)
+				directSources[path.Base(file.Path)] = file.Hash
+				directSources[file.Path] = file.Hash
 			}
 		}
+		for _, resource := range pkg.Resources {
+			if directSources[resource.Path] == resource.Hash {
+				continue
+			}
+			if fileCount == limits.MaxFiles {
+				collector.Add(workspaceDiagnostic("compiler.limit.files", "source graph exceeds file limit"))
+				return false
+			}
+			fileCount++
+			if len(resource.Data) > limits.MaxResourceBytes-resourceBytes {
+				collector.Add(workspaceDiagnostic("compiler.limit.resource_bytes", "source graph exceeds resource byte limit"))
+				return false
+			}
+			resourceBytes += len(resource.Data)
+		}
+		cached, err := loadSnapshotHeader(snapshot, l.target, limits)
+		if err != nil {
+			diagnostic := workspaceDiagnostic("compiler.workspace.source.read", fmt.Sprintf("read module %q: %v", modulePath, err))
+			diagnostic.Primary = importedAt
+			diagnostic.ModulePath = modulePath
+			collector.Add(diagnostic)
+			return false
+		}
+		header, diagnostics := cached.header, cloneDiagnostics(cached.diagnostics)
 		for i := range diagnostics {
 			diagnostics[i].ModulePath = modulePath
 		}
@@ -176,10 +206,11 @@ func (l *Loader) loadHeadersForRoots(roots []string) (HeaderGraph, error) {
 			}
 		}
 		stack = stack[:len(stack)-1]
-		state[modulePath] = 2
 		if !valid {
+			state[modulePath] = 3
 			return false
 		}
+		state[modulePath] = 2
 		graph.Packages[modulePath] = header
 		graph.Order = append(graph.Order, modulePath)
 		return true

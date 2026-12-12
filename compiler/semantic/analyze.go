@@ -24,8 +24,16 @@ type analyzer struct {
 	diagnostics      map[string]struct{}
 	constantBindings map[ObjectID]constantBinding
 	constantStates   map[ObjectID]uint8
+	constIndex       int
+	localNames       []ast.Identifier
+	localIndex       map[ObjectID]int
+	writeTarget      ast.NodeID
 	variableBindings map[ObjectID]*variableBinding
+	pendingShapes    map[ast.NodeID]shapeBinding
+	pendingMethods   map[string][]ast.NodeID
+	inLayout         bool
 	resultTypes      []types.TypeRef
+	resultFields     []ast.Field
 	definitionModule string
 }
 
@@ -60,7 +68,16 @@ func WithParsed(input parser.Package, options AnalyzeOptions) (CheckedProgram, [
 }
 
 func analyzeWithOptions(program ast.Program, options AnalyzeOptions) *ProgramInfo {
-	table := &types.TypeTable{}
+	a := newAnalyzer(program, &types.TypeTable{})
+	a.loadDependencies(options.Dependencies)
+	a.info.Universe = a.newScope(ScopeUniverse, 0, 0)
+	a.declareUniverse()
+	a.info.PackageScope = a.newScope(ScopePackage, program.NodeID, a.info.Universe)
+	a.checkDeclarations(program, program)
+	return a.info
+}
+
+func newAnalyzer(program ast.Program, table *types.TypeTable) *analyzer {
 	info := &ProgramInfo{
 		ModulePath:     program.ModulePath,
 		Package:        program.Package,
@@ -89,16 +106,21 @@ func analyzeWithOptions(program ast.Program, options AnalyzeOptions) *ProgramInf
 		GenericDecls:   make(map[ObjectID][]ObjectID),
 		Functions:      make(map[ast.NodeID]ObjectID),
 	}
-	a := &analyzer{
+	return &analyzer{
 		info: info, parser: types.NewParser(program.ModulePath, table),
 		files: make(map[string]ScopeID), dependencies: make(map[string]map[string]DependencyExport),
 		diagnostics:      make(map[string]struct{}),
+		constIndex:       -1,
+		localIndex:       make(map[ObjectID]int),
 		constantBindings: make(map[ObjectID]constantBinding),
 		constantStates:   make(map[ObjectID]uint8),
 		variableBindings: make(map[ObjectID]*variableBinding),
 	}
+}
+
+func (a *analyzer) loadDependencies(dependencies []DependencyPackage) {
 	var members []DependencyExport
-	for _, dependency := range options.Dependencies {
+	for _, dependency := range dependencies {
 		a.dependencies[dependency.ModulePath] = make(map[string]DependencyExport)
 		for _, member := range dependency.Members {
 			member.ModulePath = dependency.ModulePath
@@ -106,17 +128,21 @@ func analyzeWithOptions(program ast.Program, options AnalyzeOptions) *ProgramInf
 		}
 	}
 	a.registerDependencies(members)
-	info.Universe = a.newScope(ScopeUniverse, 0, 0)
-	a.declareUniverse()
-	info.PackageScope = a.newScope(ScopePackage, program.NodeID, info.Universe)
-	a.declarePackage(program)
-	a.analyzeFiles(program)
+}
+
+func (a *analyzer) checkDeclarations(program, pending ast.Program) {
+	a.declarePackage(pending)
+	a.analyzeFiles(pending)
 	a.resolveAssembly(&program)
 	a.validateMethodDeclarations(program)
-	a.validateTypeContracts(&program)
-	a.validateResolvedIdentifiers(&program)
+	a.validateTypeContracts(&pending)
+	a.validateResolvedIdentifiers(&pending)
 	a.validateImportUsage(program)
-	return info
+	for _, name := range a.localNames {
+		if name.Text != "" && name.Text != "_" {
+			a.addDiagnostic("semantic.variable.unused", "declared and not used: "+name.Text, name.Span)
+		}
+	}
 }
 
 func (a *analyzer) newScope(kind ScopeKind, node ast.NodeID, parent ScopeID) ScopeID {
@@ -164,70 +190,89 @@ func (a *analyzer) declare(scopeID ScopeID, kind ObjectKind, name string, node a
 }
 
 func (a *analyzer) declareUniverse() {
-	primitives := []struct {
-		name string
-		typ  types.TypeRef
-	}{
-		{"any", types.AnyType()},
-		{"bool", types.Builtin(types.PrimitiveBool)},
-		{"string", types.Builtin(types.PrimitiveString)},
-		{"int", types.Builtin(types.PrimitiveInt)},
-		{"int8", types.Builtin(types.PrimitiveInt8)},
-		{"int16", types.Builtin(types.PrimitiveInt16)},
-		{"int32", types.Builtin(types.PrimitiveInt32)},
-		{"int64", types.Builtin(types.PrimitiveInt64)},
-		{"uint", types.Builtin(types.PrimitiveUint)},
-		{"uint8", types.Builtin(types.PrimitiveUint8)},
-		{"uint16", types.Builtin(types.PrimitiveUint16)},
-		{"uint32", types.Builtin(types.PrimitiveUint32)},
-		{"uint64", types.Builtin(types.PrimitiveUint64)},
-		{"uintptr", types.Builtin(types.PrimitiveUintptr)},
-		{"float32", types.Builtin(types.PrimitiveFloat32)},
-		{"float64", types.Builtin(types.PrimitiveFloat64)},
-		{"complex64", types.Builtin(types.PrimitiveComplex64)},
-		{"complex128", types.Builtin(types.PrimitiveComplex128)},
-		{"byte", types.Builtin(types.PrimitiveUint8)},
-		{"rune", types.Builtin(types.PrimitiveInt32)},
-	}
-	for _, primitive := range primitives {
+	for _, primitive := range predeclaredTypes {
 		a.declare(a.info.Universe, ObjectType, primitive.name, 0, primitive.typ, false, primitive.name == "byte" || primitive.name == "rune")
 	}
-	// Predeclared error is universe-owned; its method must not inherit the
-	// currently compiled module as the defining module.
-	errorType, _ := types.NewParser("", a.info.TypeTable).Parse("interface{Error:function() String}")
-	a.declare(a.info.Universe, ObjectType, "error", 0, errorType, false, false)
 	comparableType := types.TypeRef{Kind: types.Interface, Node: "universe.comparable"}
 	_ = a.info.TypeTable.Add(types.TypeNode{ID: comparableType.Node, Kind: types.Interface, Name: "comparable", TypeSet: true})
 	a.declare(a.info.Universe, ObjectType, "comparable", 0, comparableType, false, false)
+	for _, name := range []string{"true", "false", "iota", "nil"} {
+		typ := types.Builtin(types.PrimitiveBool)
+		switch name {
+		case "nil":
+			typ = types.AnyType()
+		case "iota":
+			typ = types.Builtin(types.PrimitiveInt)
+		}
+		a.declare(a.info.Universe, ObjectConst, name, 0, typ, false, false)
+		object, _ := a.info.Lookup(a.info.Universe, name)
+		object.Untyped = true
+		a.info.Objects[object.ID] = object
+	}
 	for _, name := range predeclaredBuiltinNames {
 		a.declare(a.info.Universe, ObjectBuiltin, name, 0, types.TypeRef{}, false, false)
 	}
 }
 
 func (a *analyzer) declarePackage(program ast.Program) {
+	checkName := func(name string, decl *ast.Decl) {
+		if name != "init" && (name != "main" || program.Package != "main") {
+			return
+		}
+		fn := decl.Func
+		if fn == nil {
+			a.addDiagnostic("hirgen."+name+".declaration", name+" must be declared as a function", decl.Span)
+		} else if len(fn.TypeParams) != 0 || len(fn.Params) != 0 || len(fn.Results) != 0 {
+			a.addDiagnostic("hirgen."+name+".signature", name+" function must have no type parameters, parameters or results", decl.Span)
+		}
+	}
 	for i := range program.Files {
 		file := &program.Files[i]
 		for j := range file.Decls {
 			decl := &file.Decls[j]
 			switch decl.Kind {
-			case ast.DeclConst:
-				for _, name := range decl.Const.Names {
-					a.declare(a.info.PackageScope, ObjectConst, name, decl.NodeID, a.typeOf(decl.Const.Type), false, false)
+			case ast.DeclConst, ast.DeclVar:
+				value, kind := decl.Const, ObjectConst
+				if decl.Kind == ast.DeclVar {
+					value, kind = decl.Var, ObjectVar
 				}
-			case ast.DeclVar:
-				for _, name := range decl.Var.Names {
-					a.declare(a.info.PackageScope, ObjectVar, name, decl.NodeID, a.typeOf(decl.Var.Type), true, false)
+				for _, name := range value.Names {
+					checkName(name, decl)
+					a.declare(a.info.PackageScope, kind, name, decl.NodeID, a.typeOf(value.Type), kind == ObjectVar, false)
 				}
 			case ast.DeclType:
 				name := decl.Type.Name
-				ref, err := a.parser.Define(name, types.AnyType(), decl.Type.Alias)
+				checkName(name, decl)
+				parser := a.parser
+				if definition := decl.Type.DefinitionModule; definition != "" {
+					parser = types.NewParser(definition, a.info.TypeTable)
+				}
+				ref, err := parser.Define(name, types.AnyType(), decl.Type.Alias)
 				if err != nil {
-					ref = types.TypeRef{}
+					existing, found := a.info.TypeTable.Named(types.TypeKey{ModulePath: parser.ModulePath, DeclID: types.DeclID(name)})
+					if decl.Type.DefinitionModule == "" || !found {
+						continue
+					}
+					ref = types.Ref(existing)
+				}
+				if decl.Type.DefinitionModule != "" || decl.Type.DisplayName != "" {
+					node, _ := a.info.TypeTable.Node(ref)
+					node.Name = decl.Type.DisplayName
+					if decl.Type.DefinitionModule != "" {
+						node.InstanceModule = a.info.ModulePath
+						node.Fields, node.Methods = nil, nil
+					}
+					_ = a.info.TypeTable.Replace(node)
 				}
 				a.declare(a.info.PackageScope, ObjectType, name, decl.NodeID, ref, false, decl.Type.Alias)
 			case ast.DeclFunc:
-				if decl.Func.Receiver == nil && decl.Func.Name != "init" {
-					a.declare(a.info.PackageScope, ObjectFunc, decl.Func.Name, decl.NodeID, types.TypeRef{}, false, false)
+				fn := decl.Func
+				if fn.Receiver != nil {
+					continue
+				}
+				checkName(fn.Name, decl)
+				if fn.Name != "init" {
+					a.declare(a.info.PackageScope, ObjectFunc, fn.Name, decl.NodeID, types.TypeRef{}, false, false)
 				}
 			}
 		}
@@ -235,13 +280,35 @@ func (a *analyzer) declarePackage(program ast.Program) {
 }
 
 func (a *analyzer) analyzeFiles(program ast.Program) {
+	// A layout query in an array bound may need a later type or signature.
+	if _, ok := a.dependencies["unsafe"]; ok {
+		a.pendingShapes = make(map[ast.NodeID]shapeBinding)
+		a.pendingMethods = make(map[string][]ast.NodeID)
+	}
 	// Build all file scopes and imported bindings before resolving package types.
 	for i := range program.Files {
 		file := &program.Files[i]
-		fileScope := a.newScope(ScopeFile, file.NodeID, a.info.PackageScope)
+		fileScope := a.info.NodeScopes[file.NodeID]
+		if fileScope == 0 {
+			fileScope = a.newScope(ScopeFile, file.NodeID, a.info.PackageScope)
+		}
 		a.files[file.Path] = fileScope
 		for j := range file.Decls {
 			decl := &file.Decls[j]
+			if a.pendingShapes != nil {
+				switch decl.Kind {
+				case ast.DeclType, ast.DeclFunc:
+					a.pendingShapes[decl.NodeID] = shapeBinding{decl, fileScope}
+					if decl.Func != nil && decl.Func.Receiver != nil {
+						name := decl.Func.Name
+						a.pendingMethods[name] = append(a.pendingMethods[name], decl.NodeID)
+					}
+				case ast.DeclVar:
+					if decl.Var.Type.Kind != ast.TypeInvalid {
+						a.pendingShapes[decl.NodeID] = shapeBinding{decl, fileScope}
+					}
+				}
+			}
 			if decl.Kind != ast.DeclImport || decl.Import.Alias == "_" {
 				continue
 			}
@@ -275,7 +342,7 @@ func (a *analyzer) analyzeFiles(program ast.Program) {
 		for j := range file.Decls {
 			decl := &file.Decls[j]
 			if decl.Kind == ast.DeclType {
-				a.analyzeDecl(decl, fileScope, false)
+				a.prepareShape(decl, fileScope)
 			}
 		}
 	}
@@ -292,11 +359,7 @@ func (a *analyzer) analyzeFiles(program ast.Program) {
 			if decl.Kind != ast.DeclFunc {
 				continue
 			}
-			if decl.Func.Receiver == nil && decl.Func.Name != "init" {
-				a.predeclareFunctionSignature(decl.Func, fileScope)
-			} else if decl.Func.Receiver != nil {
-				a.predeclareMethodSignature(decl.Func, fileScope)
-			}
+			a.prepareShape(decl, fileScope)
 		}
 	}
 	for _, kind := range []ast.DeclKind{ast.DeclConst, ast.DeclVar, ast.DeclFunc} {
@@ -305,6 +368,7 @@ func (a *analyzer) analyzeFiles(program ast.Program) {
 			fileScope := a.files[file.Path]
 			for j := range file.Decls {
 				if file.Decls[j].Kind == kind {
+					delete(a.pendingShapes, file.Decls[j].NodeID)
 					a.analyzeDecl(&file.Decls[j], fileScope, false)
 				}
 			}
@@ -326,47 +390,54 @@ func (a *analyzer) validateEmbeddedFieldTypes(program *ast.Program) {
 	})
 }
 
-// resolvePackageTypeDependencies refreshes package type shapes after every
-// declaration has an identity and an initial underlying type. This makes
-// interface embedding and other named-type dependencies independent of file
-// and declaration order.
+// Named type references are bound ahead of their shapes. Interface embedding
+// also copies method sets, so seal embedded sets before their dependents.
 func (a *analyzer) resolvePackageTypeDependencies(program ast.Program) {
-	typeCount := 0
-	for i := range program.Files {
-		for j := range program.Files[i].Decls {
-			if program.Files[i].Decls[j].Kind == ast.DeclType {
-				typeCount++
+	pending := make(map[types.TypeID]*ast.TypeExpr)
+	var interfaces []types.TypeRef
+	var declarations []ast.Decl
+	for _, file := range program.Files {
+		for _, decl := range file.Decls {
+			if decl.Kind == ast.DeclType {
+				declarations = append(declarations, decl)
 			}
 		}
 	}
-	for pass := 0; pass < typeCount; pass++ {
-		for i := range program.Files {
-			for j := range program.Files[i].Decls {
-				decl := &program.Files[i].Decls[j]
-				if decl.Kind != ast.DeclType {
-					continue
-				}
-				object, ok := a.info.Lookup(a.info.PackageScope, decl.Type.Name)
-				if !ok || object.Type.Node == "" {
-					continue
-				}
-				underlying := a.resolvedType(decl.Type.Type)
-				if decl.Type.Type.Kind != ast.TypeName && decl.Type.Type.Kind != ast.TypeInstance {
-					underlying = a.compositeType(decl.Type.Type)
-				}
-				node, exists := a.info.TypeTable.Node(object.Type)
-				if !exists || !underlying.Valid() {
-					continue
-				}
-				node.Alias = decl.Type.Alias
-				if decl.Type.Alias {
-					node.AliasTarget, node.Underlying = underlying, types.TypeRef{}
-				} else {
-					node.Underlying, node.AliasTarget = underlying, types.TypeRef{}
-				}
-				_ = a.info.TypeTable.Replace(node)
+	typeSyntax := ast.Program{Files: []ast.File{{Decls: declarations}}}
+	ast.WalkTypes(&typeSyntax, func(typ *ast.TypeExpr) {
+		if typ.Kind == ast.TypeInterface && len(typ.Embeds) != 0 {
+			if ref := a.resolvedType(*typ); ref.Node != "" {
+				pending[ref.Node] = typ
+				interfaces = append(interfaces, ref)
 			}
 		}
+	})
+	visited := make(map[types.TypeID]bool)
+	var seal func(types.TypeRef)
+	seal = func(ref types.TypeRef) {
+		node, ok := a.typeNode(ref)
+		if !ok || visited[node.ID] {
+			return
+		}
+		visited[node.ID] = true
+		if node.Kind == types.Named {
+			if node.Alias {
+				seal(node.AliasTarget)
+			} else {
+				seal(node.Underlying)
+			}
+		}
+		if typ := pending[node.ID]; typ != nil {
+			for _, embed := range typ.Embeds {
+				seal(a.resolvedType(embed))
+			}
+			// A referenced interface already has a stable node because its
+			// embedded references are retained in its term list.
+			a.compositeType(*typ)
+		}
+	}
+	for _, ref := range interfaces {
+		seal(ref)
 	}
 }
 

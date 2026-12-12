@@ -318,11 +318,11 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             max_frame_bytes: 1 << 20,
-            max_message_bytes: 64 << 20,
-            max_in_flight_bytes: 128 << 20,
+            max_message_bytes: 8 << 20,
+            max_in_flight_bytes: 16 << 20,
             max_bindings: 4096,
-            max_pending_calls: 65536,
-            max_pending_results: 65536,
+            max_pending_calls: 1024,
+            max_pending_results: 1024,
             max_pending_controls: 4096,
             max_resources: 65536,
             max_methods: 4096,

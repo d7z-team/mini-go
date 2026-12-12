@@ -82,22 +82,6 @@ func TestLowerTopLevelConstAndVar(t *testing.T) {
 }
 
 func TestLowerMultipleInitFunctionsThroughSyntheticEntry(t *testing.T) {
-	intType := ast.TypeExpr{Kind: ast.TypeName, Name: "Int64"}
-	_, diagnostics := lowerTestProgram(ast.Program{
-		ModulePath: "example/init",
-		Package:    "main",
-		Files: []ast.File{{
-			Path: "invalid.mgo",
-			Decls: []ast.Decl{{Kind: ast.DeclFunc, Func: &ast.FuncDecl{
-				Name:   "init",
-				Params: []ast.Field{{Name: "value", Type: intType}},
-			}}},
-		}},
-	})
-	if len(diagnostics) == 0 || diagnostics[0].Code != "hirgen.init.signature" {
-		t.Fatalf("expected init signature diagnostic, got %#v", diagnostics)
-	}
-
 	program, diagnostics := lowerTestProgram(ast.Program{
 		ModulePath: "example/init",
 		Package:    "main",

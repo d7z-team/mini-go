@@ -1,0 +1,7 @@
+package main
+
+func f(x int, values ...int) {}
+
+func main() {
+	f(1 ..., []int{1}) // ERROR parser.call
+}

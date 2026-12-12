@@ -1,0 +1,7 @@
+package main
+
+type T int
+
+import "fmt" // ERROR parser.import.order
+
+func main() { fmt.Println(42) }

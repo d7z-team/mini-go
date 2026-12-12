@@ -216,7 +216,7 @@ func resolveManagedMap(value vmValue) (managedMapStorage, error) {
 		if !value.heap.admitResident(resident) {
 			registry.mu.Unlock()
 			value.heap.mu.Unlock()
-			return managedMapStorage{}, errManagedLimit
+			return managedMapStorage{}, errManagedResident
 		}
 		registry.mapLayouts[typeLayout.ID] = prepared
 		registry.resident[typeLayout.ID] += resident
@@ -520,12 +520,16 @@ func (storage *managedMapStorage) liveEntryLocation(header managedMapHeader, ind
 }
 
 func (storage *managedMapStorage) readEntry(header managedMapHeader, index, generation uint32) (vmMapEntry, bool, error) {
+	return storage.readEntryValue(header, index, generation, false)
+}
+
+func (storage *managedMapStorage) readEntryValue(header managedMapHeader, index, generation uint32, borrowStrings bool) (vmMapEntry, bool, error) {
 	slab, offset, current, err := storage.liveEntryLocation(header, index, generation)
 	if err != nil || !slab.valid() {
 		return vmMapEntry{}, false, err
 	}
-	key := decodeManagedInline(storage.heap, slab, offset+managedMapMetadata, storage.keyType, storage.keyLayout, storage.layouts, storage.owner)
-	value := decodeManagedInline(storage.heap, slab, offset+storage.valueOffset, storage.valueType, storage.valueLayout, storage.layouts, storage.owner)
+	key := decodeManagedInlineValue(storage.heap, slab, offset+managedMapMetadata, storage.keyType, storage.keyLayout, storage.layouts, storage.owner, borrowStrings)
+	value := decodeManagedInlineValue(storage.heap, slab, offset+storage.valueOffset, storage.valueType, storage.valueLayout, storage.layouts, storage.owner, borrowStrings)
 	module := storage.currentModule()
 	key.module, value.module = module, module
 	identity := uint64(current)<<32 | uint64(index)

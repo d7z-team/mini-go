@@ -1,0 +1,17 @@
+package lib
+
+import "unsafe"
+
+type Box[T any] struct {
+	Tag   byte
+	Value T
+	End   struct{}
+}
+
+func (b Box[T]) Get() T { panic("evaluated method") }
+
+const Width = unsafe.Sizeof(Box[uint32]{})
+
+func Layout[T any](x Box[T]) (uintptr, uintptr, uintptr) {
+	return unsafe.Sizeof(x), unsafe.Alignof(x), unsafe.Offsetof(x.Value)
+}

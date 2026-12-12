@@ -1,0 +1,5 @@
+package main
+
+type S struct { A int, B int } // ERROR parser.separator
+
+func main() {}

@@ -176,10 +176,6 @@ type ReturnPayload struct {
 	ResultCount int `json:"result_count"`
 }
 
-type DeferPayload struct {
-	OwnerDepth int `json:"owner_depth,omitempty"`
-}
-
 // CallImportPayload is the revision-local import slot resolved during preparation.
 type CallImportPayload struct {
 	Route        string      `json:"route,omitempty"`

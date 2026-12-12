@@ -28,21 +28,38 @@ func (l *lowerer) bindRuntimeTypeMethods(program ast.Program) error {
 				continue
 			}
 			key := types.TypeKey{ModulePath: l.modulePath, DeclID: types.DeclID(name)}
+			receiverName := name
+			if declaration.Type.DefinitionModule != "" {
+				key.ModulePath = declaration.Type.DefinitionModule
+				receiverName = l.typeRefString(types.TypeRef{Kind: types.Named, Named: key})
+			}
 			node, ok := l.typeTable.Named(key)
 			if !ok {
 				return fmt.Errorf("type %s has no semantic type node", name)
 			}
+			if shape, ok := l.typeTable.IsInterface(types.Ref(node)); ok {
+				node.Methods = append([]types.Method(nil), shape.Methods...)
+				for i := range node.Methods {
+					node.Methods[i].Receiver = types.Ref(node)
+				}
+				if err := l.typeTable.Replace(node); err != nil {
+					return fmt.Errorf("type %s methods: %w", name, err)
+				}
+				continue
+			}
 			declaredMethods := append([]types.Method(nil), node.Methods...)
-			methods := l.typeMethods(name, declaration.Type.Type)
+			methods := l.typeMethods(receiverName, declaration.Type.Type)
 			node.Methods = make([]types.Method, 0, len(methods))
 			for _, method := range methods {
 				receiver, ok := l.typeRef(method.Receiver)
 				if !ok {
 					return fmt.Errorf("method %s.%s has invalid receiver %q", name, method.Name, method.Receiver)
 				}
+				definition := ""
 				for _, declared := range declaredMethods {
 					if declared.Name == method.Name && declared.Receiver.Valid() {
 						receiver = declared.Receiver
+						definition = declared.DefinitionModule
 						break
 					}
 				}
@@ -57,18 +74,11 @@ func (l *lowerer) bindRuntimeTypeMethods(program ast.Program) error {
 				signature.Variadic = signature.Variadic || method.Variadic
 				node.Methods = append(node.Methods, types.Method{
 					Name: method.Name, Receiver: receiver, Signature: signature,
-					FunctionID: method.FunctionID, ModulePath: method.ModulePath,
+					FunctionID: method.FunctionID, ModulePath: method.ModulePath, DefinitionModule: definition,
 				})
 			}
 			if err := l.typeTable.Replace(node); err != nil {
 				return fmt.Errorf("type %s methods: %w", name, err)
-			}
-			underlying := l.typeTable.Underlying(types.TypeRef{Kind: types.Named, Named: key, Node: node.ID})
-			if shape, ok := l.typeTable.Node(underlying); ok && shape.Kind == types.Interface && len(shape.Methods) > len(declaration.Type.Type.Methods) {
-				shape.Methods = append([]types.Method(nil), shape.Methods[:len(declaration.Type.Type.Methods)]...)
-				if err := l.typeTable.Replace(shape); err != nil {
-					return fmt.Errorf("type %s interface shape: %w", name, err)
-				}
 			}
 		}
 	}
@@ -81,15 +91,6 @@ func (l *lowerer) typeMethods(typeName string, typ ast.TypeExpr) []runtimeTypeMe
 		return nil
 	}
 	var out []runtimeTypeMethod
-	if typ.Kind == ast.TypeInterface {
-		methods := l.interfaceTypeMethodMetadata(typeName, typ, map[string]struct{}{})
-		for _, method := range methods {
-			method.Receiver = typeName
-			out = append(out, method)
-		}
-		sortTypeMethods(out)
-		return out
-	}
 	for key, method := range l.methods {
 		receiver := l.typeRefString(method.Receiver)
 		if receiver != typeName && receiver != "Ptr<"+typeName+">" {
@@ -118,80 +119,6 @@ func (l *lowerer) typeMethods(typeName string, typ ast.TypeExpr) []runtimeTypeMe
 		}
 		out = append(out, method)
 		existing[method.Name] = struct{}{}
-	}
-	sortTypeMethods(out)
-	return out
-}
-
-func (l *lowerer) interfaceTypeMethodMetadata(typeName string, typ ast.TypeExpr, seen map[string]struct{}) []runtimeTypeMethod {
-	typeName = strings.TrimSpace(typeName)
-	if typeName == "" || typ.Kind != ast.TypeInterface {
-		return nil
-	}
-	if _, recursive := seen[typeName]; recursive {
-		return nil
-	}
-	seen[typeName] = struct{}{}
-	defer delete(seen, typeName)
-	methods := map[string]runtimeTypeMethod{}
-	for _, embed := range typ.Embeds {
-		embedType := l.resolveSourceType(embed)
-		if decl, ok := l.typeDeclFor(embedType); ok && decl.Kind == ast.TypeInterface {
-			for _, method := range l.interfaceTypeMethodMetadata(embedType, decl, seen) {
-				owner := strings.TrimSpace(method.ModulePath)
-				if owner == "" {
-					owner = l.currentModulePath()
-				}
-				methods[methodIdentity(owner, method.Name)] = method
-			}
-			continue
-		}
-		if export, ok := l.importedTypeInfo(embedType); ok {
-			for _, method := range export.Methods {
-				name := strings.TrimSpace(method.Name)
-				signature := strings.TrimSpace(method.Signature)
-				if name == "" || signature == "" {
-					continue
-				}
-				owner := strings.TrimSpace(method.ModulePath)
-				if owner == "" {
-					owner = strings.TrimSpace(export.ModulePath)
-				}
-				methods[methodIdentity(owner, name)] = runtimeTypeMethod{
-					Name:       name,
-					Receiver:   typeName,
-					Signature:  signature,
-					Variadic:   method.Variadic,
-					ModulePath: owner,
-				}
-			}
-			continue
-		}
-		for identity, signature := range l.interfaceMethods(embedType, seen) {
-			name := methodNameFromIdentity(identity)
-			methods[identity] = runtimeTypeMethod{Name: name, Receiver: typeName, Signature: signature, ModulePath: methodOwnerFromIdentity(identity)}
-		}
-	}
-	for _, method := range typ.Methods {
-		name := strings.TrimSpace(method.Name)
-		if name == "" || isBlankIdentifier(name) {
-			continue
-		}
-		owner := ""
-		if !isExported(name) {
-			owner = l.currentModulePath()
-		}
-		methods[methodIdentity(owner, name)] = runtimeTypeMethod{
-			Name:       name,
-			Receiver:   typeName,
-			Signature:  l.signatureOf(method),
-			Variadic:   funcDeclVariadic(method),
-			ModulePath: owner,
-		}
-	}
-	out := make([]runtimeTypeMethod, 0, len(methods))
-	for _, method := range methods {
-		out = append(out, method)
 	}
 	sortTypeMethods(out)
 	return out

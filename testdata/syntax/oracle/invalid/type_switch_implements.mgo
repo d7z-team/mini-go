@@ -1,0 +1,13 @@
+package main
+
+type Reader interface{ Read() int64 }
+
+func Main(value Reader) int64 {
+	switch value.(type) {
+	case string: // ERROR hirgen.typeswitch.case.implements
+		return 1
+	}
+	return 0
+}
+
+func main() {}

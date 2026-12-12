@@ -46,17 +46,20 @@ type MemorySourceSet struct {
 }
 
 func NewMemorySourceSet(packages []SourcePackage) (MemorySourceSet, error) {
+	return newMemorySourceSet(packages, false)
+}
+
+func newMemorySourceSet(packages []SourcePackage, ownedResources bool) (MemorySourceSet, error) {
 	out := MemorySourceSet{packages: make(map[string]SourceSnapshot, len(packages))}
 	for _, source := range packages {
-		snapshot, err := FreezeSourcePackage(source)
+		pkg, err := normalizePackageResources(source, ownedResources)
 		if err != nil {
 			return MemorySourceSet{}, err
 		}
-		pkg := snapshot.data.source
 		if _, exists := out.packages[pkg.ModulePath]; exists {
 			return MemorySourceSet{}, fmt.Errorf("duplicate source package %q", pkg.ModulePath)
 		}
-		out.packages[pkg.ModulePath] = snapshot
+		out.packages[pkg.ModulePath] = ownSourceSnapshot(pkg)
 		out.paths = append(out.paths, pkg.ModulePath)
 	}
 	sort.Strings(out.paths)

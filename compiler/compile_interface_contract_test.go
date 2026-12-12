@@ -33,9 +33,11 @@ func Main() int64 { return 42 }
 		t.Fatalf("expected union type terms in canonical metadata, got %#v", ordered)
 	}
 	wrapped, ok := artifactType(compiled.Artifact, "Wrapped")
-	wrappedType := types.FormatWithTable(&compiled.Artifact.TypeTable, compiled.Artifact.TypeTable.Underlying(types.Ref(wrapped)))
-	if !ok || wrappedType != "interface{example/main.Reader}" {
-		t.Fatalf("expected embedded interface metadata, got %q from %#v", wrappedType, wrapped)
+	reader, readerOK := artifactType(compiled.Artifact, "Reader")
+	relations := types.NewRelations(&compiled.Artifact.TypeTable)
+	if !ok || !readerOK || !relations.Implements(types.Ref(wrapped), types.Ref(reader)).OK ||
+		!relations.Implements(types.Ref(reader), types.Ref(wrapped)).OK {
+		t.Fatal("embedded interface must retain Reader's method set")
 	}
 
 	for _, tc := range []struct {

@@ -120,7 +120,12 @@ func (machine *executionMachine) panicStack(task *executionTask, current *execut
 }
 
 func (machine *executionMachine) advanceCompletion(task *executionTask) ([]vmValue, bool, error) {
-	defer task.releaseCompletingFrame()
+	var publishHostResult bool
+	defer func() {
+		if !publishHostResult {
+			task.releaseCompletingFrame()
+		}
+	}()
 	for {
 		if len(task.frames) == 0 {
 			return nil, false, errors.New("completion has no frame")
@@ -128,7 +133,19 @@ func (machine *executionMachine) advanceCompletion(task *executionTask) ([]vmVal
 		current := task.frames[len(task.frames)-1]
 		if len(current.frame.defers) != 0 {
 			last := len(current.frame.defers) - 1
-			call := current.frame.defers[last]
+			record := &current.frame.defers[last]
+			call := record
+			group := record.group
+			if group != nil {
+				machine.vm.sealDeferGroup(group)
+				if group.head == nil {
+					machine.vm.clearDeferredCall(*record)
+					*record = deferredCall{}
+					current.frame.defers = current.frame.defers[:last]
+					continue
+				}
+				call = &group.head.call
+			}
 			module, err := machine.vm.moduleForFunctionRef(call.caller, call.ref)
 			if err != nil {
 				return nil, false, err
@@ -136,13 +153,18 @@ func (machine *executionMachine) advanceCompletion(task *executionTask) ([]vmVal
 			// Transfer the record's charge before admission, but keep its captures
 			// rooted in the owner until the new frame is ready.
 			machine.vm.releaseAllocationBytes(call.admittedBytes)
-			current.frame.defers[last].admittedBytes = 0
+			call.admittedBytes = 0
 			deferred, err := machine.vm.newExecutionFrame(module, call.ref.FunctionID, nil, call.ref.captureSlots, task.id, 0, 0, task.allocationBatch)
 			if err != nil {
 				return nil, false, err
 			}
-			current.frame.defers[last] = deferredCall{}
-			current.frame.defers = current.frame.defers[:last]
+			if group == nil {
+				*record = deferredCall{}
+				current.frame.defers = current.frame.defers[:last]
+			} else {
+				group.head = group.head.next
+				machine.vm.releaseDeferStorage(deferGroupCallResident)
+			}
 			deferred.deferred = true
 			task.frames = append(task.frames, deferred)
 			return nil, false, nil
@@ -151,8 +173,9 @@ func (machine *executionMachine) advanceCompletion(task *executionTask) ([]vmVal
 			current.clearCompletion()
 			return nil, false, nil
 		}
+		returnsToHost := machine.returnsToHost(task, current)
 		if current.completion.panic == nil && current.frame.hasResultLocals() {
-			values, err := current.frame.currentResultValues()
+			values, err := current.frame.currentResultValues(returnsToHost)
 			if err != nil {
 				return nil, false, err
 			}
@@ -174,7 +197,7 @@ func (machine *executionMachine) advanceCompletion(task *executionTask) ([]vmVal
 					return nil, false, fmt.Errorf("deferred function returned %d values", len(current.completion.returnValues))
 				}
 				if current.recoveredPanic != nil && current.recoveredPanic == owner.completion.panic {
-					values, err := owner.frame.currentResultValues()
+					values, err := owner.frame.currentResultValues(machine.returnsToHost(task, owner))
 					if err != nil {
 						return nil, false, err
 					}
@@ -206,6 +229,12 @@ func (machine *executionMachine) advanceCompletion(task *executionTask) ([]vmVal
 		}
 		values := current.completion.returnValues
 		if len(task.frames) == 0 {
+			if returnsToHost {
+				// The owner exports the result after all slices have returned.
+				// The completing frame and values remain rooted until then.
+				publishHostResult = true
+				return values, true, nil
+			}
 			// Explicit return values may still occupy the completed frame's
 			// stack backing. The result also crosses the VM ownership boundary,
 			// so value composites must not expose module state to the caller.

@@ -1,0 +1,6 @@
+package main
+
+func main() {
+	var x any
+	switch v := x.(type) { case int: } // ERROR semantic.variable.unused
+}

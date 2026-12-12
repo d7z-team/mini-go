@@ -1,0 +1,10 @@
+package main
+
+type S struct{ X int }
+type A struct{ S }
+type B struct{ S }
+type O struct{ A; B }
+
+var _ = O{X: 1} // ERROR semantic.composite.ambiguous
+
+func main() {}

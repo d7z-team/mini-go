@@ -1,0 +1,5 @@
+package main
+
+func f(x int "tag") {} // ERROR parser.params
+
+func main() {}

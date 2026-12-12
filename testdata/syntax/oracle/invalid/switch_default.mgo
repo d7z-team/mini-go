@@ -1,0 +1,13 @@
+package main
+
+func Main(value int64) int64 {
+	switch value {
+	default:
+		return 1
+	default: // ERROR hirgen.switch.default.duplicate
+		return 2
+	}
+	return 0
+}
+
+func main() {}

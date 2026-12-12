@@ -15,8 +15,15 @@ func (machine *executionMachine) applyTaskRunResult(run *taskRun) runOutcome {
 	if task.ownership.terminal() {
 		return runOutcome{state: ExecutionRunning}
 	}
+	if run.err == nil && run.yield.kind == taskYieldSpawn {
+		if err := machine.admitTask(); err != nil {
+			machine.abortTask(run.yield.child)
+			run.err = err
+		}
+	}
 	if run.err != nil {
-		scopeCanceled := task.scope != nil && task.execution != nil && task.execution.cancelRequested.Load()
+		run.err = machine.vm.classifyMemoryLimit(run.err)
+		scopeCanceled := task.scope != nil && task.execution != nil && task.execution.cancellationError() != nil
 		scopeLimited := task.scope != nil && !task.scope.program && isScopePolicyError(run.err)
 		if scopeCanceled || scopeLimited {
 			scope := task.scope
@@ -48,21 +55,24 @@ func (machine *executionMachine) applyTaskRunResult(run *taskRun) runOutcome {
 	case taskYieldComplete:
 		root := machine.foreground != nil && task.id == machine.foreground.rootID
 		program := root && machine.foreground.program
+		result := vmResult{Values: run.values}
+		if root && machine.vm.instance != nil && task.execution != nil {
+			result = vmResult{snapshotReady: true}
+			result.snapshot, result.snapshotErr = buildHostSnapshot(run.values, machine.vm.limits, task.execution)
+			if err := task.execution.cancellationError(); err != nil {
+				machine.cancelScope(task.scope, err)
+				return failedRun(err)
+			}
+		}
+		task.releaseCompletingFrame()
 		machine.finishTask(task, nil)
 		if root {
 			if program {
 				machine.abortTasks(nil)
 			}
-			return runOutcome{state: ExecutionCompleted, result: vmResult{Values: run.values}}
+			return runOutcome{state: ExecutionCompleted, result: result}
 		}
 	case taskYieldSpawn:
-		if err := machine.admitTask(); err != nil {
-			machine.abortTask(run.yield.child)
-			machine.abortTask(task)
-			machine.finishTask(task, err)
-			machine.abortTasks(err)
-			return failedRun(err)
-		}
 		machine.addTask(run.yield.child)
 		machine.pushRunnable(run.yield.child, task)
 	case taskYieldBlocked:

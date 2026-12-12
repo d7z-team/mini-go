@@ -1,0 +1,12 @@
+package main
+
+func Main() int64 {
+	var value int64
+	switch value.(type) { // ERROR hirgen.typeswitch.subject.interface
+	case int64:
+		return 1
+	}
+	return 0
+}
+
+func main() {}

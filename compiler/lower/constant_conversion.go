@@ -54,34 +54,20 @@ func (l *lowerer) convertConstValue(raw *constant.Value, sourceType, target stri
 		out, ok := l.complexConstantForType(value, targetKind, false)
 		return out, target, ok
 	default:
-		if isUnsignedIntegerType(targetKind) {
-			value, ok := l.constExactInteger(raw, sourceType)
+		if isIntegerType(targetKind) {
+			rational, ok := l.constExactRational(raw, sourceType)
 			if !ok {
-				rational, rationalOK := l.constExactRational(raw, sourceType)
-				if !rationalOK {
-					return nil, "", false
-				}
-				value, ok = rational.Integer()
-				if !ok {
-					return nil, "", false
-				}
-			}
-			if !l.constRepresentableAsUnsignedInteger(value, targetKind) {
 				return nil, "", false
 			}
-			return constant.Scalar(value), target, true
-		}
-		if isSignedIntegerType(targetKind) {
-			value, ok := l.constExactInteger(raw, sourceType)
+			value, ok := rational.Integer()
 			if !ok {
-				rational, rationalOK := l.constExactRational(raw, sourceType)
-				if !rationalOK {
+				return nil, "", false
+			}
+			if isUnsignedIntegerType(targetKind) {
+				if !l.constRepresentableAsUnsignedInteger(value, targetKind) {
 					return nil, "", false
 				}
-				value, ok = rational.Integer()
-				if !ok {
-					return nil, "", false
-				}
+				return constant.Scalar(value), target, true
 			}
 			if !l.constRepresentableAsSignedInteger(value, targetKind) {
 				return nil, "", false

@@ -20,14 +20,54 @@ func (a *analyzer) validateAssignments(values []ast.Expression, targets []types.
 			expr = values[i]
 		}
 		info := a.info.Exprs[expr.NodeID]
-		if a.validateConstantTarget(expr, target, false) || info.Untyped || !a.info.TypeExact(sources[i]) || !a.info.TypeExact(target) {
+		if !target.Valid() || a.validateConstantTarget(expr, target, false) || info.Untyped {
 			continue
 		}
-		if !a.info.Relations.Assignable(sources[i], target).OK {
+		if !a.assignmentAllowed(sources[i], target, expr.NodeID) {
 			a.addDiagnostic("semantic.assign.type", fmt.Sprintf("cannot assign %s to %s",
 				types.FormatWithTable(a.info.TypeTable, a.info.Relations.ResolveAlias(sources[i])), types.FormatWithTable(a.info.TypeTable, a.info.Relations.ResolveAlias(target))), expr.Span)
 		}
 	}
+}
+
+func (a *analyzer) assignmentAllowed(src, dst types.TypeRef, node ast.NodeID) bool {
+	if !src.Valid() || !dst.Valid() {
+		return true
+	}
+	src, dst = a.resolveAlias(src), a.resolveAlias(dst)
+	if a.info.TypeExact(src) && a.info.TypeExact(dst) {
+		return a.info.Relations.Assignable(src, dst).OK
+	}
+	fromParam := src.Kind == types.TypeParameter && a.typeParameterInScope(src, node)
+	toParam := dst.Kind == types.TypeParameter && a.typeParameterInScope(dst, node)
+	if fromParam && toParam {
+		return src == dst
+	}
+	if !fromParam && !toParam {
+		return true
+	}
+	param, other := src, dst
+	if toParam {
+		param, other = dst, src
+	}
+	if !a.info.TypeExact(other) || fromParam && a.isInterface(other) {
+		return true
+	}
+	if other.Kind == types.Named || other.Kind == types.Primitive {
+		return false
+	}
+	if terms, ok := a.typeParameterTerms(param); ok {
+		for _, term := range terms {
+			left, right := term, other
+			if toParam {
+				left, right = other, term
+			}
+			if a.info.TypeExact(term) && !a.info.Relations.Assignable(left, right).OK {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func (a *analyzer) validateShortDeclaration(left []ast.Expression, scope ScopeID) {

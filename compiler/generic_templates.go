@@ -5,10 +5,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/d7z-team/mini-go/compiler/hir"
-
 	"github.com/d7z-team/mini-go/compiler/ast"
 	"github.com/d7z-team/mini-go/compiler/cache"
+	"github.com/d7z-team/mini-go/compiler/hir"
 	check "github.com/d7z-team/mini-go/compiler/semantic"
 	"github.com/d7z-team/mini-go/compiler/token"
 	"github.com/d7z-team/mini-go/compiler/types"
@@ -65,8 +64,9 @@ func buildPackageData(program ast.Program, artifact ir.Artifact, artifactHash st
 				continue
 			}
 			methodName := decl.Func.Name
-			receiverName := genericReceiverName(decl.Func.Receiver.Type)
-			if (len(genericTypes[receiverName]) != 0 || len(decl.Func.TypeParams) != 0) && isExported(receiverName) && isExported(methodName) {
+			receiverName := decl.Func.Receiver.Type.BaseName()
+			if len(genericTypes[receiverName]) != 0 ||
+				len(decl.Func.TypeParams) != 0 && isExported(receiverName) && isExported(methodName) {
 				name := receiverName + "." + methodName
 				data.GenericTemplates = append(data.GenericTemplates, cache.GenericTemplate{DeclID: types.DeclID(name), Kind: "method", Name: name, Decl: decl})
 			}
@@ -87,29 +87,81 @@ func buildPackageData(program ast.Program, artifact ir.Artifact, artifactHash st
 	for _, template := range data.GenericTemplates {
 		included[template.Name] = true
 	}
+	localTypes := make(map[types.TypeKey]bool)
+	for _, object := range info.Objects {
+		if object.Kind == check.ObjectType && object.Scope != info.PackageScope && object.Type.Kind == types.Named &&
+			object.Type.Named.ModulePath == info.ModulePath {
+			localTypes[object.Type.Named] = true
+		}
+	}
+	exportTypes := info.TypeTable
+	if len(data.GenericTemplates) != 0 {
+		exportTypes = genericExportTable(info)
+	}
 	for index := 0; index < len(data.GenericTemplates); index++ {
 		template := &data.GenericTemplates[index]
 		template.References = genericTemplateReferences(template.Decl, info)
 		body := ast.Program{Files: []ast.File{{Decls: []ast.Decl{template.Decl}}}}
+		bound := make(map[types.TypeRef]bool)
+		bindings := make(map[ast.NodeID]types.TypeRef)
+		scopeNode := template.Decl.NodeID
+		if template.Decl.Func != nil {
+			scopeNode = template.Decl.Func.NodeID
+		}
+		if scope := info.Scope(info.NodeScopes[scopeNode]); scope != nil {
+			for _, id := range scope.Objects {
+				if object := info.Objects[id]; object.Kind == check.ObjectTypeParam {
+					bound[object.Type] = true
+					bindings[object.Node] = object.Type
+				}
+			}
+		}
 		ast.WalkExpressions(&body, func(expr *ast.Expression) {
 			fact := info.Exprs[expr.NodeID]
-			if expr.Type == nil && fact.Type.Valid() && fact.Mode != check.ExprPackage && !fact.Untyped {
+			if object := info.Objects[info.Uses[expr.NodeID]]; bound[object.Type] && object.Kind == check.ObjectTypeParam {
+				bindings[expr.NodeID] = object.Type
+			}
+			if expr.Type == nil && fact.Type.Valid() && fact.Mode != check.ExprType && fact.Mode != check.ExprPackage && !fact.Untyped &&
+				!info.TypeTable.ContainsReference(fact.Type, func(ref types.TypeRef) bool {
+					return ref.Kind == types.TypeParameter && !bound[ref] || ref.Kind == types.Named && localTypes[ref.Named]
+				}) {
 				template.Expressions = append(template.Expressions, cache.GenericExpression{Node: expr.NodeID, Type: fact.Type})
 			}
 		})
+		ast.WalkTypes(&body, func(typ *ast.TypeExpr) {
+			if object := info.Objects[info.Uses[typ.NodeID]]; bound[object.Type] && object.Kind == check.ObjectTypeParam {
+				bindings[typ.NodeID] = object.Type
+			}
+		})
+		for node, ref := range bindings {
+			template.Bindings = append(template.Bindings, cache.GenericExpression{Node: node, Type: ref})
+		}
+		sort.Slice(template.Bindings, func(i, j int) bool { return template.Bindings[i].Node < template.Bindings[j].Node })
+		var parameters []check.DependencyTypeParameter
 		for _, generic := range info.GenericMethods {
 			if template.Decl.Func == nil || info.Objects[generic.Object].Node != template.Decl.Func.NodeID {
 				continue
 			}
-			method := genericMethodDependency(info, generic)
+			method := genericMethodDependency(info, exportTypes, generic)
 			template.Type, template.Receiver = method.Signature, method.Receiver
-			for _, param := range method.TypeParams {
-				template.TypeParams = append(template.TypeParams, cache.GenericTypeParameter{Name: param.Name, Binding: param.Binding, Constraint: param.Constraint})
-			}
+			parameters = method.TypeParams
 		}
 		if object, ok := info.Lookup(info.PackageScope, template.Name); ok {
-			template.Type = types.FormatWithTable(info.TypeTable, object.Type)
+			template.Type = types.FormatWithTable(exportTypes, object.Type)
 			template.RequiredOps = info.AssemblyFunctions[object.ID]
+			parameters = genericExportParameters(info, exportTypes, object.ID)
+			if template.Kind == "type" {
+				if node, found := exportTypes.Node(object.Type); found {
+					underlying := node.Underlying
+					if node.Alias {
+						underlying = node.AliasTarget
+					}
+					template.Underlying = types.FormatWithTable(exportTypes, underlying)
+				}
+			}
+		}
+		for _, param := range parameters {
+			template.TypeParams = append(template.TypeParams, cache.GenericTypeParameter{Name: param.Name, Binding: param.Binding, Constraint: param.Constraint})
 		}
 		for _, reference := range template.References {
 			if !reference.Generic || included[reference.Name] {
@@ -180,6 +232,10 @@ func genericTemplateReferences(decl ast.Decl, info *check.ProgramInfo) []cache.G
 			references = append(references, cache.GenericReference{Node: expr.NodeID, Name: object.Name, Span: expr.Span, Kind: uint8(object.Kind), ModulePath: object.ImportPath})
 			return
 		}
+		if ok && object.ModulePath != "" && object.ExportName != "" {
+			references = append(references, cache.GenericReference{Node: expr.NodeID, Name: object.ExportName, Span: expr.Span, Kind: uint8(object.Kind), ModulePath: object.ModulePath})
+			return
+		}
 		if !ok || object.Scope != info.PackageScope {
 			return
 		}
@@ -198,29 +254,15 @@ func genericTemplateReferences(decl ast.Decl, info *check.ProgramInfo) []cache.G
 			references = append(references, cache.GenericReference{Node: typ.NodeID, Name: object.Name, Span: typ.Span, Kind: uint8(object.Kind), ModulePath: object.ImportPath})
 			return
 		}
-		if !ok || object.Scope != info.PackageScope || len(info.GenericDecls[object.ID]) == 0 {
+		if !ok || object.Kind != check.ObjectType || object.Scope != info.PackageScope && object.ExportName == "" {
 			return
 		}
-		references = append(references, cache.GenericReference{Node: typ.NodeID, Name: object.Name, Span: typ.Span, Kind: uint8(object.Kind), Generic: true})
+		references = append(references, cache.GenericReference{
+			Node: typ.NodeID, Name: object.Name, Span: typ.Span,
+			Kind: uint8(object.Kind), ModulePath: object.ModulePath, Generic: len(info.GenericDecls[object.ID]) != 0,
+		})
 	})
 	return references
-}
-
-func genericReceiverName(typ ast.TypeExpr) string {
-	if typ.Kind == ast.TypePointer && typ.Elem != nil {
-		typ = *typ.Elem
-	}
-	if typ.Kind == ast.TypeInstance && typ.Base != nil {
-		typ = *typ.Base
-	}
-	if typ.Kind != ast.TypeName {
-		return ""
-	}
-	name := typ.Name
-	if dot := strings.LastIndexByte(name, '.'); dot >= 0 {
-		name = name[dot+1:]
-	}
-	return name
 }
 
 func firstNonEmpty(values ...string) string {

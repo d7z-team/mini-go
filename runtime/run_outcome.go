@@ -17,7 +17,7 @@ type runOutcome struct {
 
 func failedRun(err error) runOutcome {
 	state := ExecutionFailed
-	if errors.Is(err, context.Canceled) {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		state = ExecutionCanceled
 	}
 	return runOutcome{state: state, err: err}

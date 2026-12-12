@@ -55,7 +55,7 @@ func reflectInspectElementImplements(ctx intrinsicContext, args []vmValue) ([]vm
 		}
 		elements[i] = element
 	}
-	answer := module.isInterfaceType(elements[1]) && module.implementsInterface(elements[0], elements[1].String())
+	answer := module.isInterfaceType(elements[1]) && module.implementsInterface(elements[0], elements[1])
 	return []vmValue{newVMValue("Bool", answer)}, nil
 }
 

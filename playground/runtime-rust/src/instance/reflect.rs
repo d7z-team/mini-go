@@ -333,7 +333,10 @@ impl Instance {
                         node.field_directory.clone()
                     },
                     records,
-                    module.to_owned(),
+                    node.fields
+                        .iter()
+                        .find(|field| !field.package_path.is_empty())
+                        .map_or_else(|| module.to_owned(), |field| field.package_path.clone()),
                     node.fields.len(),
                     node.length,
                 )
@@ -363,7 +366,15 @@ impl Instance {
             types.traversal_limit(self.limits.max_dynamic_types),
         )?;
         let (package, name) = match typ {
-            TypeIdentity::Named(key) => (key.module_path.clone(), key.decl_id.clone()),
+            TypeIdentity::Named(key) => (
+                key.module_path.clone(),
+                types
+                    .declaration(typ)
+                    .map(|(_, node)| node.name.as_str())
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or(&key.decl_id)
+                    .to_owned(),
+            ),
             TypeIdentity::Primitive(_) => (String::new(), display.clone()),
             _ => (String::new(), String::new()),
         };
@@ -481,7 +492,7 @@ impl Instance {
         }
         Ok(match typ {
             TypeIdentity::Void => String::new(),
-            TypeIdentity::Any => "any".to_owned(),
+            TypeIdentity::Any => "interface {}".to_owned(),
             TypeIdentity::Primitive(primitive) => match *primitive {
                 wire::PrimitiveBool => "bool",
                 wire::PrimitiveString => "string",
@@ -513,8 +524,12 @@ impl Instance {
                     .artifacts()
                     .get(&key.module_path)
                     .map(|artifact| artifact.module.package.as_str())
-                    .unwrap_or(&key.module_path),
-                key.decl_id
+                    .unwrap_or_else(|| key.module_path.rsplit('/').next().unwrap()),
+                types
+                    .declaration(typ)
+                    .map(|(_, node)| node.name.as_str())
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or(&key.decl_id)
             ),
             TypeIdentity::Pointer(element) => {
                 format!(

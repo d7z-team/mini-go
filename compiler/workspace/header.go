@@ -28,7 +28,7 @@ func ScanPackageHeader(pkg SourcePackage) (PackageHeader, []source.Diagnostic, e
 }
 
 func ScanPackageHeaderWithLimits(pkg SourcePackage, limits Limits) (PackageHeader, []source.Diagnostic, error) {
-	limits = normalizeLimits(limits)
+	limits = limits.Normalized()
 	snapshot, err := FreezeSourcePackage(pkg)
 	if err != nil {
 		return PackageHeader{}, nil, err
@@ -86,7 +86,16 @@ func (header PackageHeader) ParseSnapshotWithLimits(limits Limits) (OwnedPackage
 func scanFileHeader(scanned scanner.Result) (string, map[string]source.Span, []source.Diagnostic) {
 	tokens := scanned.Tokens
 	if len(tokens) < 3 || tokens[0].Kind != token.Package || tokens[1].Kind != token.Ident {
-		return "", nil, []source.Diagnostic{workspaceDiagnostic("parser.package", fmt.Sprintf("file %q must start with a package declaration", scanned.File.Path))}
+		diagnostic := workspaceDiagnostic("parser.package", "expected package declaration")
+		switch {
+		case len(tokens) > 1 && tokens[0].Kind == token.Package:
+			diagnostic.Primary = tokens[1].Span
+		case len(tokens) > 0:
+			diagnostic.Primary = tokens[0].Span
+		default:
+			diagnostic.Primary, _ = scanned.File.Span(0, 0)
+		}
+		return "", nil, []source.Diagnostic{diagnostic}
 	}
 	packageName := tokens[1].Lexeme
 	importSpans := map[string]source.Span{}

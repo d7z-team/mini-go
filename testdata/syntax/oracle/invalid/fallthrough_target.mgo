@@ -1,0 +1,10 @@
+package main
+
+func main() {
+	switch 1 {
+	case 1:
+		fallthrough next // ERROR parser.separator
+	case 2:
+		println(2)
+	}
+}

@@ -36,7 +36,6 @@ type lowerer struct {
 	nextSyntheticLocal         int
 	nextConst                  int
 	branches                   []branchTarget
-	labeledBranches            map[string][]branchTarget
 	modulePath                 string
 	program                    *ir.Program
 	typeTable                  *types.TypeTable
@@ -56,55 +55,47 @@ type constantValue struct {
 }
 
 type funcScope struct {
-	yieldExit         string
-	labelPrefix       string
-	yieldTypes        []string
-	yieldTargets      []ir.StoreTarget
-	locals            map[string]string
-	localTypes        map[string]types.TypeRef
-	localVariadics    map[string]bool
-	funcValueResults  map[string]int
-	funcValueTypes    map[string][]types.TypeRef
-	funcValueParams   map[string][]types.TypeRef
-	funcValueVarargs  map[string]bool
-	namedResults      []ir.Expression
-	namedResultLocals map[string]string
-	resultTypes       []types.TypeRef
-	expectedReturns   int
-	constants         map[string]string
-	constValues       map[string]constantValue
-	futureConsts      map[string]int
-	outer             *funcScope
-	function          *ir.Function
-	upvalues          map[string]string
-	upvalueTypes      map[string]types.TypeRef
-	upvalueVariadics  map[string]bool
-	captures          map[string]ir.CaptureTarget
-	rangeReturn       *rangeFunctionReturnContext
-	deferOwnerDepth   int
-	debugScope        int
+	yieldExit        string
+	labelPrefix      string
+	yieldTypes       []string
+	yieldTargets     []ir.StoreTarget
+	locals           map[string]string
+	localTypes       map[string]types.TypeRef
+	localVariadics   map[string]bool
+	funcValueResults map[string]int
+	funcValueTypes   map[string][]types.TypeRef
+	funcValueParams  map[string][]types.TypeRef
+	funcValueVarargs map[string]bool
+	namedResults     []ir.Expression
+	resultTypes      []types.TypeRef
+	expectedReturns  int
+	constants        map[string]string
+	constValues      map[string]constantValue
+	outer            *funcScope
+	function         *ir.Function
+	upvalues         map[string]string
+	upvalueTypes     map[string]types.TypeRef
+	upvalueVariadics map[string]bool
+	captures         map[string]ir.CaptureTarget
+	rangeReturn      *rangeFunctionReturnContext
+	debugScope       int
 }
 
 type rangeFunctionReturnContext struct {
-	expectedReturns   int
-	resultTypes       []types.TypeRef
-	namedResultLocals map[string]string
-	resultTargets     []ir.StoreTarget
-	returnFlagUpvalue string
-	stopLabel         string
+	expectedReturns int
+	resultTypes     []types.TypeRef
+	resultTargets   []ir.StoreTarget
+	transferUpvalue string
+	deferGroup      string
+	stopLabel       string
 }
 
 type methodInfo struct {
-	ModulePath string
-	FunctionID string
-	Receiver   types.TypeRef
-	Signature  types.FunctionSignature
-}
-
-type interfaceMethodInfo struct {
-	InterfaceType types.TypeRef
-	Method        string
-	Signature     types.FunctionSignature
+	InterfaceMethod string
+	ModulePath      string
+	FunctionID      string
+	Receiver        types.TypeRef
+	Signature       types.FunctionSignature
 }
 
 type moduleExportInfo struct {
@@ -157,25 +148,24 @@ func newFuncScope(fn *ir.Function, outer *funcScope) funcScope {
 		fn.DebugScopes = append(fn.DebugScopes, ir.DebugScope{ID: debugScope, Parent: parent})
 	}
 	return funcScope{
-		locals:            map[string]string{},
-		localTypes:        map[string]types.TypeRef{},
-		localVariadics:    map[string]bool{},
-		funcValueResults:  map[string]int{},
-		funcValueTypes:    map[string][]types.TypeRef{},
-		funcValueParams:   map[string][]types.TypeRef{},
-		funcValueVarargs:  map[string]bool{},
-		namedResults:      nil,
-		namedResultLocals: map[string]string{},
-		resultTypes:       nil,
-		expectedReturns:   0,
-		constants:         map[string]string{},
-		constValues:       map[string]constantValue{},
-		outer:             outer,
-		function:          fn,
-		upvalues:          map[string]string{},
-		upvalueTypes:      map[string]types.TypeRef{},
-		upvalueVariadics:  map[string]bool{},
-		captures:          map[string]ir.CaptureTarget{},
-		debugScope:        debugScope,
+		locals:           map[string]string{},
+		localTypes:       map[string]types.TypeRef{},
+		localVariadics:   map[string]bool{},
+		funcValueResults: map[string]int{},
+		funcValueTypes:   map[string][]types.TypeRef{},
+		funcValueParams:  map[string][]types.TypeRef{},
+		funcValueVarargs: map[string]bool{},
+		namedResults:     nil,
+		resultTypes:      nil,
+		expectedReturns:  0,
+		constants:        map[string]string{},
+		constValues:      map[string]constantValue{},
+		outer:            outer,
+		function:         fn,
+		upvalues:         map[string]string{},
+		upvalueTypes:     map[string]types.TypeRef{},
+		upvalueVariadics: map[string]bool{},
+		captures:         map[string]ir.CaptureTarget{},
+		debugScope:       debugScope,
 	}
 }

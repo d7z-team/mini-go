@@ -120,10 +120,11 @@ type FunctionSignature struct {
 }
 
 type Field struct {
-	Name     string  `json:"name"`
-	Type     TypeRef `json:"type"`
-	Tag      string  `json:"tag,omitempty"`
-	Embedded bool    `json:"embedded,omitempty"`
+	Name        string  `json:"name"`
+	Type        TypeRef `json:"type"`
+	Tag         string  `json:"tag,omitempty"`
+	Embedded    bool    `json:"embedded,omitempty"`
+	PackagePath string  `json:"package_path,omitempty"`
 }
 
 // FieldDirectory encodes each field as an embedding flag, its UTF-8 name and a NUL terminator.
@@ -142,11 +143,12 @@ func FieldDirectory(fields []Field) string {
 }
 
 type Method struct {
-	Name       string            `json:"name"`
-	Receiver   TypeRef           `json:"receiver"`
-	Signature  FunctionSignature `json:"signature"`
-	FunctionID string            `json:"function_id,omitempty"`
-	ModulePath string            `json:"module_path,omitempty"`
+	Name             string            `json:"name"`
+	Receiver         TypeRef           `json:"receiver"`
+	Signature        FunctionSignature `json:"signature"`
+	FunctionID       string            `json:"function_id,omitempty"`
+	ModulePath       string            `json:"module_path,omitempty"`
+	DefinitionModule string            `json:"definition_module,omitempty"`
 }
 
 type TypeTerm struct {
@@ -161,6 +163,7 @@ type TypeNode struct {
 	Name           string             `json:"name,omitempty"`
 	Primitive      PrimitiveKind      `json:"primitive,omitempty"`
 	Identity       TypeKey            `json:"identity,omitempty"`
+	InstanceModule string             `json:"instance_module,omitempty"`
 	Alias          bool               `json:"alias,omitempty"`
 	AliasTarget    TypeRef            `json:"alias_target,omitempty"`
 	Underlying     TypeRef            `json:"underlying,omitempty"`

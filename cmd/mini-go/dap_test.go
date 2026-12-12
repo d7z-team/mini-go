@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"strings"
 	"testing"
 
@@ -13,19 +12,19 @@ func TestDAPLaunchReportsMissingImportedMember(t *testing.T) {
 	directory := t.TempDir()
 	writeCommandFile(t, directory, "lib/lib.mgo", "package lib\n")
 	writeCommandFile(t, directory, "main.mgo", "package main\nimport \"example.com/dap/lib\"\nfunc main() { lib.Missing() }\n")
-	target, err := launchDAPTarget(context.Background(), testCommandEnvironment(t, directory), dap.LaunchConfig{Module: "example.com/dap"})
+	target, err := launchDAPTarget(t.Context(), testCommandEnvironment(t, directory), dap.LaunchConfig{Module: "example.com/dap"})
 	if target.Cleanup != nil {
 		defer target.Cleanup()
 	}
-	if err == nil || !strings.Contains(err.Error(), "semantic.import.member.missing") || target.Program != nil {
-		t.Fatalf("launch target=%#v error=%v", target, err)
+	if err == nil || !strings.Contains(err.Error(), "main.mgo:3:") || !strings.Contains(err.Error(), "semantic.import.member.missing") || target.Program != nil {
+		t.Fatalf("program loaded=%v, launch error=%v", target.Program != nil, err)
 	}
 }
 
 func TestDAPLaunchesNamedSourceFile(t *testing.T) {
 	directory := t.TempDir()
 	writeCommandFile(t, directory, "main.mgo", "package main\nfunc main() {}\n")
-	target, err := launchDAPTarget(context.Background(), testCommandEnvironment(t, directory), dap.LaunchConfig{Root: "main.mgo"})
+	target, err := launchDAPTarget(t.Context(), testCommandEnvironment(t, directory), dap.LaunchConfig{Root: "main.mgo"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +42,7 @@ func TestDAPLaunchesNamedSourceFile(t *testing.T) {
 func TestLaunchDAPTargetCapturesConsoleOutput(t *testing.T) {
 	directory := t.TempDir()
 	writeCommandFile(t, directory, "main.mgo", "package main\nfunc main() { println(\"debug\") }\n")
-	target, err := launchDAPTarget(context.Background(), testCommandEnvironment(t, directory), dap.LaunchConfig{})
+	target, err := launchDAPTarget(t.Context(), testCommandEnvironment(t, directory), dap.LaunchConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}

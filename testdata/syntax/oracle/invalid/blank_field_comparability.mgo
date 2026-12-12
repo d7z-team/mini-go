@@ -1,0 +1,7 @@
+package main
+
+type Value struct{ _ []int }
+
+func equal(left, right Value) bool { return left == right } // ERROR hirgen.binary.comparable
+
+func main() {}

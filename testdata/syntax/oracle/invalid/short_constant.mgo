@@ -1,0 +1,9 @@
+package main
+
+func Main() int64 {
+	const x = 1
+	x, y := int64(2), int64(3) // ERROR semantic.short.variable
+	return x + y
+}
+
+func main() {}

@@ -1,0 +1,1 @@
+func main() {} // ERROR parser.package

@@ -64,7 +64,7 @@ func FuzzBinaryPackageRoundTrip(f *testing.F) {
 		f.Fatal(err)
 	}
 	f.Add(seed)
-	f.Add([]byte("MGB\x01"))
+	f.Add([]byte(packageBinaryMagic))
 	f.Add([]byte{})
 	f.Fuzz(func(t *testing.T, data []byte) {
 		if len(data) > 1<<20 {

@@ -1,9 +1,29 @@
 package types
 
 import (
+	"math"
+	"slices"
 	"strings"
 	"testing"
 )
+
+func TestLogicalLayoutTrailingZeroAndOverflow(t *testing.T) {
+	var layout LogicalLayout
+	if !layout.AppendField(0, 8, true) || layout.Size != 0 || layout.Align != 8 {
+		t.Fatalf("all zero-sized fields: %+v", layout)
+	}
+	layout = LogicalLayout{}
+	if !layout.AppendField(1, 1, false) || !layout.AppendField(0, 8, true) ||
+		layout.Size != 16 || layout.Align != 8 || !slices.Equal(layout.FieldOffsets, []uint64{0, 8}) {
+		t.Fatalf("trailing zero-sized field: %+v", layout)
+	}
+	for _, size := range []uint64{math.MaxUint64, math.MaxUint64 - 7} {
+		layout = LogicalLayout{Size: size, Align: 8}
+		if layout.AppendField(0, 8, true) || layout.Size != size || len(layout.FieldOffsets) != 0 {
+			t.Fatalf("overflow at %d changed layout: %+v", size, layout)
+		}
+	}
+}
 
 func TestFieldRecordsPreserveByteOffsetsAndTags(t *testing.T) {
 	bytes := TypeNode{ID: "before", Kind: Array, Length: 65, Elem: Builtin(PrimitiveUint8)}

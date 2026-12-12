@@ -1,0 +1,4 @@
+package main
+
+func init(i int) {} // ERROR hirgen.init.signature
+func main()      {}

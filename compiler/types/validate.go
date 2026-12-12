@@ -22,6 +22,10 @@ func (t *TypeTable) validate(compiler bool) error {
 	}
 	layouts := ReflectionLayouts{Table: t}
 	for _, node := range t.Nodes {
+		if node.InstanceModule != "" && (node.Kind != Named || node.Alias ||
+			strings.TrimSpace(node.InstanceModule) != node.InstanceModule || strings.ContainsRune(node.InstanceModule, 0)) {
+			return fmt.Errorf("type node %q: invalid generic instance owner", node.ID)
+		}
 		if node.FieldRecords != "" {
 			layout, ok := layouts.Layout(Ref(node))
 			if node.Kind != Struct || !ok || FieldRecords(node.Fields, layout.FieldOffsets) != node.FieldRecords {
@@ -29,7 +33,7 @@ func (t *TypeTable) validate(compiler bool) error {
 			}
 		}
 		for _, field := range node.Fields {
-			if strings.ContainsRune(field.Name, 0) {
+			if strings.ContainsRune(field.Name, 0) || strings.ContainsRune(field.PackagePath, 0) {
 				return fmt.Errorf("type node %q: invalid field name", node.ID)
 			}
 		}

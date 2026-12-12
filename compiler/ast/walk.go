@@ -230,7 +230,7 @@ func walkNodes(program *Program, block *BlockStmt, visitExpr func(*Expression) b
 				}
 			}
 			if decl.Type != nil {
-				measure(1024, decl.Type.Name, decl.Type.NameID.Text, decl.Type.NameID.Span.Start.File, decl.Type.NameID.Span.End.File)
+				measure(1024, decl.Type.Name, decl.Type.DisplayName, decl.Type.NameID.Text, decl.Type.NameID.Span.Start.File, decl.Type.NameID.Span.End.File)
 				for i, param := range decl.Type.TypeParams {
 					measure(128, param.Name, param.NameID.Text)
 					measure(0, param.Span.Start.File, param.Span.End.File, param.NameID.Span.Start.File, param.NameID.Span.End.File)

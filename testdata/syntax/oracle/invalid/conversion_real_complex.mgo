@@ -1,0 +1,3 @@
+package main
+
+func main() { x := 1; _ = complex128(x) } // ERROR semantic.convert.type

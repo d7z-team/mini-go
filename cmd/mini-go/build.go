@@ -18,11 +18,15 @@ import (
 	"github.com/d7z-team/mini-go/compiler/workspace"
 	"github.com/d7z-team/mini-go/rpc"
 	rpcgateway "github.com/d7z-team/mini-go/rpc/gateway"
+	minigoruntime "github.com/d7z-team/mini-go/runtime"
 	"github.com/d7z-team/mini-go/stdlib"
 )
 
 type buildOptions struct {
-	maxSteps        int64
+	tests           testCommandOptions
+	limits          minigoruntime.Limits
+	loadOptions     minigoruntime.LoadOptions
+	runTimeout      time.Duration
 	shutdownTimeout time.Duration
 	sources         sourceOptions
 	traceOutput     io.Writer
@@ -54,7 +58,14 @@ func parseBuildOptions(command string, args []string, stderr io.Writer) (buildOp
 	flags.StringVar(&options.profilePath, "pgo", "", "offline guest profile JSON input")
 	if command == "build" || command == "run" {
 		flags.BoolVar(&options.traceInline, "trace-inline", false, "report call-site inlining decisions on compiled packages")
+	}
+	if command == "build" || command == "run" || command == "test" {
 		flags.IntVar(&optimization, "O", optimization, "compiler optimization level: 0, 1, or 2")
+	}
+	if command == "run" || command == "test" {
+		flags.BoolVar(&options.symbols, "symbols", false, "generate detached program symbols")
+		flags.StringVar(&options.rpcAddress, "rpc", "", "remote Gateway address for MRPC contracts and providers")
+		flags.DurationVar(&options.rpcTimeout, "rpc-timeout", options.rpcTimeout, "timeout for remote Gateway discovery")
 	}
 	switch command {
 	case "build":
@@ -64,19 +75,32 @@ func parseBuildOptions(command string, args []string, stderr io.Writer) (buildOp
 		flags.Var(&options.entries, "entry", "export name=function in the root package; repeatable")
 	case "run":
 		flags.StringVar(&options.profileOut, "profile-out", "", "write source guest profile JSON")
-		flags.BoolVar(&options.symbols, "symbols", false, "generate detached program symbols")
-		flags.Int64Var(&options.maxSteps, "max-steps", 0, "guest instruction budget: 0 default, -1 unlimited")
+		flags.Int64Var(&options.limits.MaxSteps, "max-steps", 0, "guest instruction budget: 0 default, -1 unlimited")
+		flags.Int64Var(&options.limits.MaxGuestBytes, "max-guest-bytes", 0, "maximum guest storage in bytes")
+		flags.Int64Var(&options.limits.MaxResidentBytes, "max-resident-bytes", 0, "maximum VM resident storage in bytes")
+		flags.Int64Var(&options.limits.MaxBoundaryBytes, "max-boundary-bytes", 0, "maximum boundary payload bytes")
+		flags.IntVar(&options.loadOptions.MaxArtifactBytes, "max-artifact-bytes", 0, "maximum linked package bytes")
+		flags.DurationVar(&options.limits.MaxScopeDuration, "max-scope-duration", 0, "deadline for initialization and named scopes")
+		flags.DurationVar(&options.runTimeout, "timeout", 0, "maximum main execution time, zero uses the process lifetime")
 		flags.DurationVar(&options.shutdownTimeout, "shutdown-timeout", defaultShutdownTimeout, "total shutdown deadline")
-		addRPCFlags(flags, &options)
+	case "test":
+		flags.StringVar(&options.tests.run, "run", ".", "run tests matching the regular expression")
+		flags.StringVar(&options.tests.skip, "skip", "", "skip tests matching the regular expression")
+		flags.IntVar(&options.tests.count, "count", 1, "execute each selected package test image this many times")
+		flags.Var(&options.tests.changedFiles, "changed-file", "select tests affected by a working-directory-relative source file; repeatable")
 	}
 	if err := flags.Parse(args); err != nil {
 		return buildOptions{}, nil, err
 	}
-	if options.maxSteps < -1 {
+	if options.limits.MaxSteps < -1 {
 		return buildOptions{}, nil, errors.New("-max-steps must be -1 or nonnegative")
 	}
-	if err := normalizeRPCOptions(&options); err != nil {
-		return buildOptions{}, nil, err
+	if options.runTimeout < 0 {
+		return buildOptions{}, nil, errors.New("-timeout cannot be negative")
+	}
+	options.rpcAddress = strings.TrimSpace(options.rpcAddress)
+	if options.rpcAddress != "" && options.rpcTimeout <= 0 {
+		return buildOptions{}, nil, errors.New("-rpc-timeout must be positive")
 	}
 	level, err := compiler.ParseOptimizationLevel(optimization)
 	if err != nil {
@@ -91,19 +115,6 @@ func parseBuildOptions(command string, args []string, stderr io.Writer) (buildOp
 		options.symbols = true
 	}
 	return options, flags.Args(), nil
-}
-
-func addRPCFlags(flags *flag.FlagSet, options *buildOptions) {
-	flags.StringVar(&options.rpcAddress, "rpc", "", "remote Gateway address for MRPC contracts and providers")
-	flags.DurationVar(&options.rpcTimeout, "rpc-timeout", options.rpcTimeout, "timeout for remote Gateway discovery")
-}
-
-func normalizeRPCOptions(options *buildOptions) error {
-	options.rpcAddress = strings.TrimSpace(options.rpcAddress)
-	if options.rpcAddress != "" && options.rpcTimeout <= 0 {
-		return errors.New("-rpc-timeout must be positive")
-	}
-	return nil
 }
 
 type buildContext struct {
@@ -190,7 +201,10 @@ func loadBuildContext(environment commandEnvironment, options buildOptions, oper
 	if err != nil {
 		return nil, err
 	}
-	backend := cache.NewDiskBackend(cacheConfig.root)
+	backend, err := cache.NewDiskBackendWithLimit(cacheConfig.root, cacheConfig.maxBytes)
+	if err != nil {
+		return nil, err
+	}
 	if err := backend.Trim(); err != nil {
 		return nil, err
 	}
@@ -278,13 +292,16 @@ func writeDiagnostics(writer io.Writer, diagnostics []source.Diagnostic) {
 		return
 	}
 	for _, diagnostic := range diagnostics {
-		location := diagnostic.Primary.Start
-		if location.File != "" && location.Line > 0 {
-			fmt.Fprintf(writer, "%s:%d:%d: %s: %s\n", location.File, location.Line, location.Column, diagnostic.Code, diagnostic.Message)
-		} else {
-			fmt.Fprintf(writer, "%s: %s\n", diagnostic.Code, diagnostic.Message)
-		}
+		fmt.Fprintln(writer, formatDiagnostic(diagnostic))
 	}
+}
+
+func formatDiagnostic(diagnostic source.Diagnostic) string {
+	location := diagnostic.Primary.Start
+	if location.File != "" && location.Line > 0 {
+		return fmt.Sprintf("%s:%d:%d: %s: %s", location.File, location.Line, location.Column, diagnostic.Code, diagnostic.Message)
+	}
+	return fmt.Sprintf("%s: %s", diagnostic.Code, diagnostic.Message)
 }
 
 type stringList []string

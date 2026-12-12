@@ -1,0 +1,12 @@
+package main
+
+type A B // ERROR semantic.type.defined.cycle
+type B struct {
+	Value A
+}
+
+func Main() int64 {
+	return 0
+}
+
+func main() {}

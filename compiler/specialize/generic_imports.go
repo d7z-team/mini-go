@@ -87,37 +87,43 @@ func (s *genericSpecializer) collectImportedGenerics(program ast.Program, depend
 		namedTypes := importedNamedTypes(data)
 		for name, underlying := range namedTypes {
 			s.typeDefs[alias+"."+name] = underlying
+			s.typeDefs[data.ModulePath+"."+name] = underlying
 		}
 		for _, typeDecl := range data.TypeTable.DefinedNamed(data.ModulePath) {
 			receiver := alias + "." + string(typeDecl.Identity.DeclID)
+			qualifiedReceiver := data.ModulePath + "." + string(typeDecl.Identity.DeclID)
 			for _, method := range typeDecl.Methods {
 				decl := ast.FuncDecl{Name: method.Name}
 				for _, param := range method.Signature.Params {
-					decl.Params = append(decl.Params, ast.Field{Type: importedTypeExpr(&data.TypeTable, param.Type)})
+					decl.Params = append(decl.Params, ast.Field{Type: semanticTypeExpr(&data.TypeTable, param.Type, source.Span{})})
 				}
 				for _, result := range method.Signature.Results {
-					decl.Results = append(decl.Results, ast.Field{Type: importedTypeExpr(&data.TypeTable, result)})
+					decl.Results = append(decl.Results, ast.Field{Type: semanticTypeExpr(&data.TypeTable, result, source.Span{})})
 				}
 				if method.Signature.Variadic && len(decl.Params) != 0 {
 					decl.Params[len(decl.Params)-1].Variadic = true
 				}
-				s.registerMethod(receiver, decl, types.View(&data.TypeTable, method.Receiver).Shape() == types.Pointer)
+				pointer := types.View(&data.TypeTable, method.Receiver).Shape() == types.Pointer
+				s.registerMethod(receiver, decl, pointer)
+				if qualifiedReceiver != receiver {
+					s.registerMethod(qualifiedReceiver, decl, pointer)
+				}
 			}
 		}
 		templateFiles := make(map[string]struct{}, len(data.GenericTemplates))
 		for _, template := range data.GenericTemplates {
-			decl := cloneGenericDecl(template.Decl)
+			decl := ast.CloneDecl(template.Decl)
 			var templateImports []ast.ImportDecl
 			if file == "" {
 				templateImports = append(templateImports, ast.ImportDecl{Path: data.ModulePath, Alias: alias})
 			}
 			importAliases := make(map[string]string)
 			for _, reference := range template.References {
-				if check.ObjectKind(reference.Kind) != check.ObjectImport || importAliases[reference.Name] != "" {
+				if reference.ModulePath == "" || importAliases[reference.ModulePath] != "" {
 					continue
 				}
-				_, importedAlias := specializationNames("import", reference.ModulePath, nil)
-				importAliases[reference.Name] = importedAlias
+				importedAlias := generatedImportName(reference.ModulePath)
+				importAliases[reference.ModulePath] = importedAlias
 				templateImports = append(templateImports, ast.ImportDecl{Path: reference.ModulePath, Alias: importedAlias})
 				s.importPaths[importedAlias] = reference.ModulePath
 				if imported, found := dependencies[reference.ModulePath]; found {
@@ -134,13 +140,49 @@ func (s *genericSpecializer) collectImportedGenerics(program ast.Program, depend
 				referenceByNode[reference.Node] = reference
 			}
 			bound := ast.Program{Files: []ast.File{{Decls: []ast.Decl{decl}}}}
+			bindingNames := make(map[types.TypeRef]string)
+			bindingsByNode := make(map[ast.NodeID]string, len(template.Bindings))
+			for _, binding := range template.Bindings {
+				name := "_mini_go_parameter_" + sanitizeGenericName(string(binding.Type.Node))
+				bindingNames[binding.Type] = name
+				bindingsByNode[binding.Node] = name
+			}
+			var params []ast.TypeParam
+			if decl.Func != nil {
+				params = decl.Func.TypeParams
+				if decl.Func.Receiver != nil {
+					receiver := &decl.Func.Receiver.Type
+					if receiver.Kind == ast.TypePointer {
+						receiver = receiver.Elem
+					}
+					if receiver != nil && receiver.Kind == ast.TypeInstance {
+						for i := range receiver.TypeArgs {
+							arg := &receiver.TypeArgs[i]
+							if binding := bindingsByNode[arg.NodeID]; binding != "" {
+								arg.Name = binding
+							}
+						}
+					}
+				}
+			} else if decl.Type != nil {
+				params = decl.Type.TypeParams
+			}
+			for i := range params {
+				if binding := bindingsByNode[params[i].NodeID]; binding != "" {
+					params[i].Name = binding
+				}
+			}
 			expressionTypes := make(map[ast.NodeID]types.TypeRef, len(template.Expressions))
 			for _, expression := range template.Expressions {
 				expressionTypes[expression.Node] = expression.Type
 			}
 			ast.WalkExpressions(&bound, func(expr *ast.Expression) {
+				if binding := bindingsByNode[expr.NodeID]; binding != "" && expr.Kind == ast.ExprIdent {
+					expr.Name = binding
+					return
+				}
 				if ref, found := expressionTypes[expr.NodeID]; found && expr.Type == nil {
-					typ := semanticTypeExpr(&data.TypeTable, ref, expr.Span)
+					typ := semanticTypeExpr(&data.TypeTable, ref, expr.Span, bindingNames)
 					s.normalizeSourceTypeNames(&typ)
 					expr.Type = &typ
 				}
@@ -149,11 +191,15 @@ func (s *genericSpecializer) collectImportedGenerics(program ast.Program, depend
 					return
 				}
 				if check.ObjectKind(reference.Kind) == check.ObjectImport {
-					expr.Name = importAliases[reference.Name]
+					expr.Name = importAliases[reference.ModulePath]
 					return
 				}
-				if reference.Generic || check.ObjectKind(reference.Kind) == check.ObjectType || check.ObjectKind(reference.Kind) == check.ObjectVar && token.IsExportedName(reference.Name) {
-					operand := ast.Expression{Kind: ast.ExprIdent, Name: alias, Span: expr.Span}
+				if reference.ModulePath != "" || reference.Generic || check.ObjectKind(reference.Kind) == check.ObjectType || check.ObjectKind(reference.Kind) == check.ObjectVar && token.IsExportedName(reference.Name) {
+					qualifier := alias
+					if reference.ModulePath != "" {
+						qualifier = importAliases[reference.ModulePath]
+					}
+					operand := ast.Expression{Kind: ast.ExprIdent, Name: qualifier, Span: expr.Span}
 					*expr = ast.Expression{NodeID: expr.NodeID, Kind: ast.ExprSelector, Operand: &operand, Field: reference.Name, Span: expr.Span}
 					return
 				}
@@ -168,7 +214,10 @@ func (s *genericSpecializer) collectImportedGenerics(program ast.Program, depend
 				case check.ObjectFunc:
 					expr.FunctionModule, expr.FunctionID, expr.Type = data.ModulePath, "fn."+reference.Name, &typ
 				case check.ObjectConst:
-					literalType := semanticTypeExpr(&data.TypeTable, types.View(&data.TypeTable, ref).Underlying(), expr.Span)
+					// Literal nodes carry the parser's canonical primitive kind. Only
+					// the conversion around a typed constant uses a source name.
+					underlying := types.View(&data.TypeTable, ref).Underlying()
+					literalType := ast.TypeExpr{Kind: ast.TypeName, Name: types.FormatWithTable(&data.TypeTable, underlying), Span: expr.Span}
 					value := ast.Expression{Kind: ast.ExprLiteral, Literal: reference.Value, Type: &literalType, Span: expr.Span}
 					if reference.Imaginary != "" {
 						realType := ast.TypeExpr{Kind: ast.TypeName, Name: "Float64", Span: expr.Span}
@@ -195,11 +244,24 @@ func (s *genericSpecializer) collectImportedGenerics(program ast.Program, depend
 				}
 			})
 			ast.WalkTypes(&bound, func(typ *ast.TypeExpr) {
-				reference, found := referenceByNode[typ.NodeID]
-				if !found || check.ObjectKind(reference.Kind) != check.ObjectImport || typ.Kind != ast.TypeName || typ.Span.Start != reference.Span.Start {
+				if binding := bindingsByNode[typ.NodeID]; binding != "" && typ.Kind == ast.TypeName {
+					typ.Name = binding
 					return
 				}
-				typ.Name = strings.Replace(typ.Name, reference.Name+".", importAliases[reference.Name]+".", 1)
+				reference, found := referenceByNode[typ.NodeID]
+				if !found || typ.Kind != ast.TypeName || typ.Span.Start != reference.Span.Start {
+					return
+				}
+				switch check.ObjectKind(reference.Kind) {
+				case check.ObjectImport:
+					typ.Name = strings.Replace(typ.Name, reference.Name+".", importAliases[reference.ModulePath]+".", 1)
+				case check.ObjectType:
+					qualifier := alias
+					if reference.ModulePath != "" {
+						qualifier = importAliases[reference.ModulePath]
+					}
+					typ.Name = qualifier + "." + reference.Name
+				}
 			})
 			ast.WalkExpressions(&bound, func(expr *ast.Expression) { expr.NodeID = 0 })
 			if path := strings.TrimSpace(decl.Span.Start.File); path != "" {
@@ -261,7 +323,7 @@ func (s *genericSpecializer) collectImportedGenerics(program ast.Program, depend
 	}
 	for modulePath, data := range dependencies {
 		if !collected[modulePath] {
-			_, alias := specializationNames("import", modulePath, nil)
+			alias := generatedImportName(modulePath)
 			collect(alias, data, "")
 		}
 	}
@@ -290,53 +352,9 @@ func importedNamedTypes(data cache.PackageData) map[string]ast.TypeExpr {
 	declarations := data.TypeTable.DefinedNamed(data.ModulePath)
 	out := make(map[string]ast.TypeExpr, len(declarations))
 	for _, decl := range declarations {
-		out[string(decl.Identity.DeclID)] = importedTypeExpr(&data.TypeTable, decl.Underlying)
+		out[string(decl.Identity.DeclID)] = semanticTypeExpr(&data.TypeTable, decl.Underlying, source.Span{})
 	}
 	return out
-}
-
-func importedTypeExpr(table *types.TypeTable, ref types.TypeRef) ast.TypeExpr {
-	if ref.Kind == types.Named {
-		return ast.TypeExpr{Kind: ast.TypeName, Name: types.FormatWithTable(table, ref)}
-	}
-	view := types.View(table, ref)
-	switch view.Shape() {
-	case types.Slice:
-		elemRef, _ := view.Elem()
-		elem := importedTypeExpr(table, elemRef)
-		return ast.TypeExpr{Kind: ast.TypeSlice, Elem: &elem}
-	case types.Pointer:
-		elemRef, _ := view.Elem()
-		elem := importedTypeExpr(table, elemRef)
-		return ast.TypeExpr{Kind: ast.TypePointer, Elem: &elem}
-	case types.Map:
-		keyRef, elemRef, _ := view.Map()
-		key := importedTypeExpr(table, keyRef)
-		elem := importedTypeExpr(table, elemRef)
-		return ast.TypeExpr{Kind: ast.TypeMap, Key: &key, Elem: &elem}
-	case types.Interface:
-		node, ok := table.Node(view.Underlying())
-		if !ok {
-			return ast.TypeExpr{Kind: ast.TypeName, Name: types.FormatWithTable(table, ref)}
-		}
-		result := ast.TypeExpr{Kind: ast.TypeInterface}
-		for _, term := range node.Terms {
-			result.Terms = append(result.Terms, ast.TypeTerm{Type: importedTypeExpr(table, term.Type), Approx: term.Approx})
-		}
-		for _, method := range node.Methods {
-			fn := ast.FuncDecl{Name: method.Name}
-			for _, param := range method.Signature.Params {
-				fn.Params = append(fn.Params, ast.Field{Type: importedTypeExpr(table, param.Type)})
-			}
-			for _, resultType := range method.Signature.Results {
-				fn.Results = append(fn.Results, ast.Field{Type: importedTypeExpr(table, resultType)})
-			}
-			result.Methods = append(result.Methods, fn)
-		}
-		return result
-	}
-	text := types.FormatWithTable(table, ref)
-	return ast.TypeExpr{Kind: ast.TypeName, Name: text}
 }
 
 func (s *genericSpecializer) retainImportInitializers(program *ast.Program, original ast.Program) {

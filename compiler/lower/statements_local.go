@@ -87,42 +87,22 @@ func (l *lowerer) lowerCompoundOperator(selection check.Selection, plan lvaluePl
 	if !ok {
 		return ir.Expression{}, false
 	}
-	if selection.Interface {
-		method, found := l.semanticInterfaceMethodFromSelection(selection)
-		if !found {
-			return ir.Expression{}, false
-		}
-		receiver := projectSelectorPath(current, path)
-		args, lowered := l.lowerOperatorArguments(&right, l.signatureParamTypes(method.Signature), scope, nil)
-		if !lowered {
-			return ir.Expression{}, false
-		}
-		return ir.Expression{
-			Kind: ir.ExprCallInterface, Type: method.InterfaceType, Field: method.Method,
-			Operand: &receiver, Args: args, ResultCount: len(method.Signature.Results), ResultTypes: method.Signature.Results,
-		}, true
-	}
 	method, found := l.methodInfoFromSelection(selection)
 	if !found {
 		return ir.Expression{}, false
 	}
 	receiver := projectSelectorPath(current, path)
-	if selection.Indirect {
+	if selection.Indirect && !selection.Interface {
 		receiver, ok = plan.addressForMethod(path)
 		if !ok {
 			return ir.Expression{}, false
 		}
-	} else {
+	} else if !selection.Interface {
 		receiver = l.autoDerefMethodReceiver(receiver, receiverType, method)
 	}
-	args, ok := l.lowerOperatorArguments(&right, l.signatureParamTypes(method.Signature), scope, []ir.Expression{receiver})
-	if !ok {
-		return ir.Expression{}, false
-	}
-	return ir.Expression{
-		Kind: ir.ExprCallDirect, ModulePath: method.ModulePath, Function: method.FunctionID,
-		Args: args, ResultCount: len(method.Signature.Results), ResultTypes: method.Signature.Results,
-	}, true
+	call := method.call(receiver)
+	call.Args, ok = l.lowerOperatorArguments(&right, l.signatureParamTypes(method.Signature), scope, call.Args)
+	return call, ok
 }
 
 func (plan lvaluePlan) addressForMethod(path []string) (ir.Expression, bool) {
@@ -412,7 +392,7 @@ func (l *lowerer) lowerShortVarValues(stmt ast.Statement, scope *funcScope) ([]i
 			if typ, ok := l.currentLocal(stmt.Left[i].Name, scope); ok {
 				targetType = typ
 			} else {
-				if isNilLiteral(value) {
+				if l.semantic.IsNil(value) {
 					l.add("hirgen.short.nil", "short variable declaration cannot infer a type from untyped nil", value.Span)
 					return nil, false
 				}

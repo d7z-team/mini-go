@@ -1,0 +1,5 @@
+package main
+
+type init int // ERROR hirgen.init.declaration
+
+func main() {}

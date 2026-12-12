@@ -35,7 +35,7 @@ func TestDebuggerSchemaStepOutFromDeferredCleanup(t *testing.T) {
 					Op:      ir.OpMakeClosure,
 					Payload: ir.ClosurePayload{Function: "fn.cleanup"},
 				}, {
-					Op: ir.OpDeferPush, Payload: ir.DeferPayload{},
+					Op: ir.OpDeferPush,
 				}, {Op: ir.OpConvert, Payload: ir.TypePayload{Type: testType("Int64")}}, {
 					Op:      ir.OpReturn,
 					Payload: ir.ReturnPayload{ResultCount: 1},

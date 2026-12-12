@@ -185,7 +185,7 @@ func TestReflectTypeIteratorsAndFieldMatcher(t *testing.T) {
 	for output := range functionType.Outs() {
 		outputs += output.String() + ";"
 	}
-	if inputs != "int;string;" || outputs != "bool;interface { Error() string };" {
+	if inputs != "int;string;" || outputs != "bool;error;" {
 		t.Fatalf("function iterators returned %q and %q", inputs, outputs)
 	}
 

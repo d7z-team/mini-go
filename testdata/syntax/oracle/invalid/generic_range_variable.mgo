@@ -1,0 +1,11 @@
+package main
+
+func last[T ~int](limit T) int {
+	var native int
+	for index := range limit {
+		native = index // ERROR semantic.assign.type
+	}
+	return native
+}
+
+func main() {}

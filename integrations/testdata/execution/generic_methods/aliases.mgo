@@ -1,3 +1,0 @@
-package main
-import lib "example/other"
-func AliasMethods() int { return lib.Box{}.Echo(6) }

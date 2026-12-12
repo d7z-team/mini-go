@@ -75,6 +75,8 @@ const (
 	OpSHA256Compress
 	OpStringDecodeRune
 	OpSwitchValue
+	OpDeferGroup
+	OpDeferPushTo
 	opcodeLimit
 )
 

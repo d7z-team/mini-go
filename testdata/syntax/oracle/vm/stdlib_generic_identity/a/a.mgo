@@ -1,0 +1,33 @@
+package a
+
+import "runtime/oracle/lib"
+
+type Local int
+
+type Alias = int
+
+func Value() lib.Box[Alias] {
+	return lib.New[Alias](7)
+}
+
+func Getter() interface {
+	Get() int
+} {
+	return Value()
+}
+
+func Other() any {
+	return lib.New(Local(7))
+}
+
+func Nested() any {
+	return lib.Box[lib.Box[[1 + 1]int]]{}
+}
+
+func Private() struct{ value int } {
+	return struct{ value int }{7}
+}
+
+func PrivateBox() any {
+	return lib.New(Private())
+}

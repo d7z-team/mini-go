@@ -1,0 +1,8 @@
+package main
+
+func main() {
+	var index uint8
+	for index = range 256 { // ERROR semantic.const.representable
+		println(index)
+	}
+}

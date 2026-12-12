@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/d7z-team/mini-go/compiler/cache"
-	"github.com/d7z-team/mini-go/compiler/lower"
 	check "github.com/d7z-team/mini-go/compiler/semantic"
 	"github.com/d7z-team/mini-go/compiler/source"
 	"github.com/d7z-team/mini-go/compiler/workspace"
@@ -194,7 +193,7 @@ func (c *workspaceCompiler) loadOrCompilePackage(pkg workspace.PackageHeader) (c
 	if previous == nil {
 		c.stats.PackagesAnalyzed++
 	}
-	compiled, err := compileParsedPackageWithLimits(c.request.Context, parsed, previous, lower.Options{}, c.packages, c.request.Limits, c.request.Optimization, c.request.TraceInline, c.request.Profile)
+	compiled, err := compileParsedPackageWithLimits(c.request.Context, parsed, previous, c.packages, c.request.Limits, c.request.Optimization, c.request.TraceInline, c.request.Profile)
 	if err != nil {
 		return cache.CompiledPackage{}, cached, err
 	}

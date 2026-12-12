@@ -53,6 +53,7 @@ import {
   asIndex,
   assign,
   assertComparable,
+  typeComparable,
   boolValue,
   cellAccess,
   cloneValue,
@@ -67,6 +68,13 @@ import {
   importHostValue,
   indexValue,
   intValue,
+  declaredMethods,
+  implementsInterface,
+  functionTypeSignature,
+  isInterfaceType,
+  methodIdentity,
+  runtimeFields,
+  selectMethod,
   nilValue,
   primitive,
   setIndex,
@@ -209,6 +217,15 @@ export interface VMPumpState {
   executions: { id: number; state: string; settled: boolean; scopeError?: string }[];
 }
 
+type DeferredCall = { cell: Cell; memory: GuestControlLease };
+type GroupCall = DeferredCall & { next: GroupCall | undefined; resident: { release(): void } };
+type DeferGroup = {
+  key: GuestHandle;
+  head: GroupCall | undefined;
+  memory: GuestControlLease;
+  resident: { release(): void };
+};
+
 interface Frame {
   readonly fn: PreparedFunction;
   readonly scalarOperations: Int32Array;
@@ -228,8 +245,7 @@ interface Frame {
   readonly returnOutputs: readonly number[];
   pc: number;
   rootPC?: number;
-  defers?: Cell[];
-  deferMemory?: GuestControlLease[];
+  defers?: (DeferredCall | DeferGroup)[];
   returning?: FrameStorage;
   returningCount?: number;
   panic?: Cell;
@@ -436,6 +452,7 @@ export class VirtualMachine {
   private nextScope = 1;
   private nextHostCall = 1;
   private readonly tasks = new Map<number, Task>();
+  private readonly deferGroups = new Map<string, DeferGroup>();
   private readonly runnable: number[] = [];
   private runnableHead = 0;
   private readonly scopes = new Map<number, Scope>();
@@ -645,12 +662,9 @@ export class VirtualMachine {
     const limits = options.limits;
     const configuredMaxSteps = limits?.maxSteps;
     this.maxSteps =
-      configuredMaxSteps === undefined
+      configuredMaxSteps === undefined || configuredMaxSteps === 0 || configuredMaxSteps === 0n
         ? 100_000_000n
-        : configuredMaxSteps === 0 ||
-            configuredMaxSteps === 0n ||
-            configuredMaxSteps === -1 ||
-            configuredMaxSteps === -1n
+        : configuredMaxSteps === -1 || configuredMaxSteps === -1n
           ? undefined
           : BigInt(configuredMaxSteps);
     this.maxStepsNumber =
@@ -975,7 +989,7 @@ export class VirtualMachine {
     captures: Address[],
     revision: Revision = this.revision,
   ): Task {
-    const maxTasks = this.options.limits?.maxTasks ?? 4096;
+    const maxTasks = this.options.limits?.maxTasks ?? 256;
     if (this.tasks.size >= maxTasks)
       throw new VMError("task limit exceeded", "task_limit", "scheduler");
     const taskMemory = this.reserveControl(BigInt(STORAGE_COST.control_record));
@@ -1741,8 +1755,10 @@ export class VirtualMachine {
   private recycleFrame(frame: Frame): void {
     this.releaseReturning(frame);
     this.releaseMapIterators(frame);
-    for (const memory of frame.deferMemory ?? []) memory.release();
-    frame.deferMemory?.splice(0);
+    for (const deferred of frame.defers ?? []) {
+      if ("head" in deferred) this.releaseDeferGroup(deferred);
+      else deferred.memory.release();
+    }
     frame.defers?.splice(0);
     frame.memory.release();
     frame.inputScratch.length = 0;
@@ -1919,7 +1935,7 @@ export class VirtualMachine {
   }
 
   private pushFrame(task: Task, frame: Frame): void {
-    if (task.frames.length >= (this.options.limits?.maxFrames ?? 1024)) {
+    if (task.frames.length >= (this.options.limits?.maxFrames ?? 512)) {
       this.recycleFrame(frame);
       throw new VMError("frame limit exceeded", "frame_limit", frame.fn.id);
     }
@@ -2892,18 +2908,46 @@ export class VirtualMachine {
       case Opcode.recover:
         this.outputOne(frame, instruction, this.recover(task, frame));
         return;
-      case Opcode.defer_push: {
-        const value = input0;
+      case Opcode.defer_group:
+      case Opcode.defer_push:
+      case Opcode.defer_push_to: {
+        const opcode = instruction.opcode;
+        const key = opcode === Opcode.defer_push ? undefined : this.deferGroupKey(input0!);
+        const id = key && `${key.slot}:${key.generation}`;
+        const group = id === undefined ? undefined : this.deferGroups.get(id);
+        if (opcode === Opcode.defer_group) {
+          if (group || !key || id === undefined) invalid("invalid defer group key", "defer");
+          const reservation = this.reserveControl(BigInt(STORAGE_COST.control_record));
+          try {
+            const resident = this.reserveResident(BigInt(STORAGE_COST.control_record));
+            const record: DeferGroup = {
+              key,
+              head: undefined,
+              memory: reservation.commit(),
+              resident,
+            };
+            (frame.defers ??= []).push(record);
+            this.deferGroups.set(id, record);
+          } catch (error) {
+            reservation.abort();
+            throw error;
+          }
+          return;
+        }
+        if (opcode === Opcode.defer_push_to && !group)
+          invalid("defer group is no longer active", "defer");
+        const value = opcode === Opcode.defer_push_to ? input1 : input0;
         if (value?.kind !== "function") invalid("deferred value is not callable", "defer");
-        const ownerDepth = instruction.ownerDepth ?? 0;
-        const owner = task.frames[task.frames.length - ownerDepth - 1];
-        if (!owner) invalid("defer owner depth exceeds stack", "defer");
-        const memory = this.reserveControl(BigInt(STORAGE_COST.control_record)).commit();
+        const reservation = this.reserveControl(BigInt(STORAGE_COST.control_record));
+        let resident: { release(): void } | undefined;
         try {
-          (owner.defers ??= []).push(this.managedCell(value));
-          (owner.deferMemory ??= []).push(memory);
+          if (group) resident = this.reserveResident(BigInt(STORAGE_COST.control_record));
+          const call = { cell: this.managedCell(value), memory: reservation.commit() };
+          if (group && resident) group.head = { ...call, next: group.head, resident };
+          else (frame.defers ??= []).push(call);
         } catch (error) {
-          memory.release();
+          resident?.release();
+          reservation.abort();
           throw error;
         }
         return;
@@ -3114,7 +3158,10 @@ export class VirtualMachine {
         const period = inputs![2]!.value as bigint;
         if (period < 0n || channel.capacity !== 1 || channel.closed || this.timers.has(channel))
           invalid("invalid timer registration", instruction.name);
-        if (this.timers.size >= (this.options.limits?.maxTasks ?? 4096))
+        if (
+          this.timers.size + this.pendingHost.size >=
+          (this.options.limits?.maxPendingEvents ?? 1024)
+        )
           fail("timer limit exceeded", instruction.name, "task_limit");
         const memory = this.reserveControl(BigInt(STORAGE_COST.control_record)).commit();
         this.timers.set(channel, {
@@ -3320,11 +3367,52 @@ export class VirtualMachine {
     return frame.fn.resultLocals.map((index) => localValue(this.frameLocal(frame, index)));
   }
 
+  private deferGroupKey(value: Value): GuestHandle {
+    if (value.kind !== "pointer") invalid("invalid defer group key", "defer");
+    const address = value.value as Address;
+    const key = address.location?.handle ?? address.root.managedHandle;
+    if (!key || (address.location?.offset ?? 0) !== 0 || address.path.length)
+      invalid("invalid defer group key", "defer");
+    return key;
+  }
+
+  private sealDeferGroup(group: DeferGroup): void {
+    const id = `${group.key.slot}:${group.key.generation}`;
+    if (this.deferGroups.get(id) === group) this.deferGroups.delete(id);
+  }
+
+  private releaseDeferGroup(group: DeferGroup): void {
+    this.sealDeferGroup(group);
+    for (let call = group.head; call; call = call.next) {
+      call.memory.release();
+      call.resident.release();
+    }
+    group.head = undefined;
+    group.memory.release();
+    group.resident.release();
+  }
+
   private finishFrame(task: Task, frame: Frame): void {
-    if (frame.defers?.length) {
-      const deferredCell = frame.defers.pop()!;
-      const memory = frame.deferMemory?.pop();
-      memory?.release();
+    while (frame.defers?.length) {
+      const record = frame.defers[frame.defers.length - 1]!;
+      let call: DeferredCall;
+      if ("head" in record) {
+        this.sealDeferGroup(record);
+        const last = record.head;
+        if (!last) {
+          this.releaseDeferGroup(record);
+          frame.defers.pop();
+          continue;
+        }
+        record.head = last.next;
+        last.resident.release();
+        call = last;
+      } else {
+        frame.defers.pop();
+        call = record;
+      }
+      const deferredCell = call.cell;
+      call.memory.release();
       this.allocationRoots.push(deferredCell.managedHandle!);
       const deferred = deferredCell.read().value as FunctionValue;
       const revision = this.functionRevision(deferred);
@@ -3573,7 +3661,7 @@ export class VirtualMachine {
     reflectResults = false,
   ): void {
     const dynamic = callee.value as { callback: FunctionValue };
-    const signature = this.typeSignature(callee.type);
+    const signature = functionTypeSignature(callee.type);
     if (!signature || signature.params.length !== arguments_.length)
       fail("reflect: dynamic call argument count mismatch", "adapt_function", "panic");
     const revision = this.functionRevision(dynamic.callback);
@@ -4373,24 +4461,24 @@ export class VirtualMachine {
 
   private assertType(value: Value, type: RuntimeType): Value | undefined {
     const dynamic = value.kind === "interface" ? (value.value as Value) : value;
-    if (value.kind === "nil" && this.isInterface(value.type)) return undefined;
+    if (value.kind === "nil" && isInterfaceType(value.type)) return undefined;
     if (type.registry.identical(dynamic.type, type)) return cloneValue(dynamic);
-    if (this.isInterface(type) && this.implements(dynamic.type, type))
+    if (isInterfaceType(type) && implementsInterface(dynamic.type, type))
       return { type, kind: "interface", value: cloneValue(dynamic) };
     return undefined;
   }
 
   private coerce(value: Value, type: RuntimeType): Value {
     if (type.registry.identical(value.type, type)) return { ...cloneValue(value), type };
-    if (this.isInterface(type)) {
+    if (isInterfaceType(type)) {
       let dynamic = value;
       if (value.kind === "interface") dynamic = value.value as Value;
-      if (value.kind === "nil" && this.isInterface(value.type)) return nilValue(type);
-      if (!this.implements(dynamic.type, type))
+      if (value.kind === "nil" && isInterfaceType(value.type)) return nilValue(type);
+      if (!implementsInterface(dynamic.type, type))
         invalid("dynamic type does not implement interface", "assignment");
       return { type, kind: "interface", value: cloneValue(dynamic) };
     }
-    if (value.kind === "nil" && this.isInterface(value.type)) return zero(type);
+    if (value.kind === "nil" && isInterfaceType(value.type)) return zero(type);
     const source = value.type.registry.underlying(value.type);
     const destination = type.registry.underlying(type);
     if (
@@ -4414,7 +4502,7 @@ export class VirtualMachine {
   }
 
   private convertValue(value: Value, type: RuntimeType): Value {
-    if (this.isInterface(type) || value.kind === "function") return this.coerce(value, type);
+    if (isInterfaceType(type) || value.kind === "function") return this.coerce(value, type);
     const target = type.registry.underlying(type);
     const source = value.type.registry.underlying(value.type);
     if (
@@ -4457,66 +4545,9 @@ export class VirtualMachine {
     return convert(value, type, (backing) => this.managedCell(backing));
   }
 
-  private isInterface(type: RuntimeType): boolean {
-    const underlying = type.registry.underlying(type);
-    return (
-      underlying.ref.kind === Kind.Any ||
-      underlying.ref.kind === Kind.Interface ||
-      (underlying.ref.kind === Kind.Primitive &&
-        underlying.ref.primitive === PrimitiveKind.PrimitiveError)
-    );
-  }
-
-  private implements(source: RuntimeType, target: RuntimeType): boolean {
-    const targetNode =
-      target.registry.node(target) ?? target.registry.node(target.registry.underlying(target));
-    const required = targetNode?.methods ?? [];
-    if (!this.isInterface(target)) return false;
-    const sourceNode = this.methodNode(source);
-    const sourceType = source.registry.underlying(source);
-    const available =
-      sourceNode?.methods.filter(
-        (method) => sourceType.ref.kind === Kind.Pointer || method.receiver.kind !== Kind.Pointer,
-      ) ?? [];
-    if (target.registry.underlying(target).ref.primitive === PrimitiveKind.PrimitiveError) {
-      if (sourceType.ref.primitive === PrimitiveKind.PrimitiveError) return true;
-      return available.some(
-        (method) =>
-          method.name === "Error" &&
-          method.signature.params.length === 0 &&
-          method.signature.results.length === 1 &&
-          method.signature.results[0]!.primitive === PrimitiveKind.PrimitiveString,
-      );
-    }
-    return required.every((method) =>
-      available.some((candidate) => {
-        const left = candidate.signature,
-          right = method.signature;
-        return (
-          candidate.name === method.name &&
-          left.variadic === right.variadic &&
-          left.params.length === right.params.length &&
-          left.results.length === right.results.length &&
-          left.params.every((p, i) =>
-            source.registry.identical(
-              source.registry.runtime(p.type),
-              target.registry.runtime(right.params[i]!.type),
-            ),
-          ) &&
-          left.results.every((r, i) =>
-            source.registry.identical(
-              source.registry.runtime(r),
-              target.registry.runtime(right.results[i]!),
-            ),
-          )
-        );
-      }),
-    );
-  }
-
   private assignableType(source: RuntimeType, target: RuntimeType): boolean {
     if (source.registry.identical(source, target)) return true;
-    if (this.isInterface(target)) return this.implements(source, target);
+    if (isInterfaceType(target)) return implementsInterface(source, target);
     if (source.ref.kind === Kind.Named && target.ref.kind === Kind.Named) return false;
     const a = source.registry.underlying(source),
       b = target.registry.underlying(target);
@@ -4526,15 +4557,15 @@ export class VirtualMachine {
     return direction === 1 && a.registry.identical(this.elementType(a), this.elementType(b));
   }
 
-  private methodNode(type: RuntimeType): TypeNode | undefined {
-    const direct = type.registry.node(type);
-    if (direct?.methods.length) return direct;
+  private methodOwner(type: RuntimeType, program?: Program): RuntimeType {
+    type = program?.materializedType(type) ?? type;
     const underlying = type.registry.underlying(type);
     if (underlying.ref.kind === Kind.Pointer) {
-      const element = type.registry.element(underlying);
-      if (element) return element.registry.node(element);
+      const element = underlying.registry.element(underlying);
+      if (element && !isInterfaceType(element))
+        return program?.materializedType(element) ?? element;
     }
-    return type.registry.node(underlying);
+    return type;
   }
 
   private typeDispatch(frame: Frame, plan: PreparedTypeDispatch): void {
@@ -4628,7 +4659,7 @@ export class VirtualMachine {
   }
 
   private spawn(task: Task, frame: Frame, instruction: PreparedInstruction, inputs: Value[]): void {
-    const maxTasks = this.options.limits?.maxTasks ?? 4096;
+    const maxTasks = this.options.limits?.maxTasks ?? 256;
     if (this.tasks.size >= maxTasks)
       throw new VMError("task limit exceeded", "task_limit", "scheduler");
     let fnValue: FunctionValue;
@@ -5023,7 +5054,7 @@ export class VirtualMachine {
     const payload = this.bytesFromSlice(inputs[inputs.length - 1]!);
     if (payload.length > this.maxInputBytes)
       fail("FFI payload exceeds limit", "call_import", "ffi_limit");
-    if (this.pendingHost.size >= (this.options.limits?.maxPendingCalls ?? 65_536))
+    if (this.pendingHost.size + this.timers.size >= (this.options.limits?.maxPendingEvents ?? 1024))
       fail("pending FFI call limit exceeded", "call_import", "ffi_limit");
     const id = this.nextHostCall++;
     this.ffiCalls++;
@@ -5299,7 +5330,7 @@ export class VirtualMachine {
               kind: "uint",
               value: BigInt(type ? reflectKind(type) : 0),
             },
-            boolValue(frame.fn.module.registry, !!type && this.typeComparable(type, new Set())),
+            boolValue(frame.fn.module.registry, !!type && typeComparable(type)),
             boolValue(frame.fn.module.registry, !value || value.kind === "nil"),
           );
           return;
@@ -5312,7 +5343,7 @@ export class VirtualMachine {
             target &&
             source.registry.underlying(source).ref.kind === Kind.Pointer &&
             target.registry.underlying(target).ref.kind === Kind.Pointer &&
-            this.implements(this.elementType(source), this.elementType(target));
+            implementsInterface(this.elementType(source), this.elementType(target));
           output(boolValue(frame.fn.module.registry, !!ok));
           return;
         }
@@ -5384,13 +5415,13 @@ export class VirtualMachine {
                 parent.dynamic?.key ?? (node?.key ? parent.registry.runtime(node.key) : undefined);
               break;
             case 4:
-              child = this.typeFields(parent)[index]?.type;
+              child = runtimeFields(parent)[index]?.type;
               break;
             case 2:
-              child = this.typeSignature(parent)?.params[index];
+              child = functionTypeSignature(parent)?.params[index];
               break;
             case 3:
-              child = this.typeSignature(parent)?.results[index];
+              child = functionTypeSignature(parent)?.results[index];
               break;
           }
           if (!child) fail("reflect: invalid type child", name, "reflect");
@@ -5411,7 +5442,7 @@ export class VirtualMachine {
           const target = this.reflectedType(inputs[1]!);
           const answer =
             code === ReflectOp.implements
-              ? this.implements(source, target)
+              ? implementsInterface(source, target)
               : code === ReflectOp.assignable_to
                 ? this.assignableType(source, target)
                 : this.reflectConvertible(source, target);
@@ -5517,7 +5548,7 @@ export class VirtualMachine {
               BigInt(this.measureLength(current, property === 7)),
             );
           } else if (property === 8)
-            result = boolValue(frame.fn.module.registry, this.isZeroValue(current, new Set()));
+            result = boolValue(frame.fn.module.registry, this.isZeroValue(current));
           else if (property === 9)
             result = boolValue(frame.fn.module.registry, current.kind === "nil");
           else fail("reflect: value does not support requested property", name, "reflect");
@@ -5970,11 +6001,11 @@ export class VirtualMachine {
     const existing = this.dynamicTypes.get(canonical);
     if (existing) return existing;
     const bytes = textEncoder.encode(canonical).byteLength;
-    if (this.dynamicTypes.size >= (this.options.limits?.maxDynamicTypes ?? 4096))
+    if (this.dynamicTypes.size >= (this.options.limits?.maxDynamicTypes ?? 1024))
       fail("dynamic type count exceeds limit", "type", "dynamic_type_limit");
     if (
       this.dynamicTypeBytes + bytes >
-      Number(this.options.limits?.maxDynamicTypeBytes ?? 16 * 1024 * 1024)
+      Number(this.options.limits?.maxDynamicTypeBytes ?? 4 * 1024 * 1024)
     )
       fail("dynamic type bytes exceed limit", "type", "allocation_limit");
     const metadataBytes = BigInt(STORAGE_COST.control_record + bytes);
@@ -6015,7 +6046,7 @@ export class VirtualMachine {
     type = this.ownedType(type);
     const key = type.registry.key(type);
     const reader =
-      type.ref.kind !== Kind.Primitive &&
+      (type.ref.kind !== Kind.Primitive || type.ref.primitive === PrimitiveKind.PrimitiveError) &&
       type.ref.kind !== Kind.Any &&
       revision.program.module("reflect")?.functions.has("fn.methodAt");
     const record = `${reader ? revision.generation : 0}:${key}`;
@@ -6028,8 +6059,8 @@ export class VirtualMachine {
     const fields = underlying.dynamic?.fields ?? node?.fields ?? [];
     const dir = node?.fieldDirectory ?? fieldDirectory(fields);
     const registry = frame.fn.module.registry;
-    const signature = this.typeSignature(type);
-    const display = this.typeDisplay(type);
+    const signature = functionTypeSignature(type);
+    const display = this.typeDisplay(type, revision.program);
     const methods = this.reflectMethods(type);
     const direction = underlying.dynamic?.direction ?? node?.direction;
     const layout = reflectLayout(type);
@@ -6054,7 +6085,10 @@ export class VirtualMachine {
       ),
       fieldPackage: stringValue(
         registry,
-        textEncoder.encode(type.ref.kind === Kind.Named ? type.ref.named.module_path : type.module),
+        textEncoder.encode(
+          fields.find((field) => field.packagePath)?.packagePath ??
+            (type.ref.kind === Kind.Named ? type.ref.named.module_path : type.module),
+        ),
       ),
       methodCount: intValue(registry, BigInt(methods.length)),
       methodNames: stringValue(
@@ -6069,14 +6103,14 @@ export class VirtualMachine {
         registry,
         textEncoder.encode(
           type.ref.kind === Kind.Named
-            ? type.ref.named.decl_id
+            ? type.registry.node(type)?.name || type.ref.named.decl_id
             : type.ref.kind === Kind.Primitive
               ? display
               : "",
         ),
       ),
       displayName: stringValue(registry, textEncoder.encode(display)),
-      comparable: boolValue(registry, this.typeComparable(type, new Set())),
+      comparable: boolValue(registry, typeComparable(type)),
       variadic: boolValue(registry, signature?.variadic ?? false),
       chanDir: intValue(
         registry,
@@ -6144,7 +6178,7 @@ export class VirtualMachine {
     return result;
   }
 
-  private isZeroValue(value: Value, seen: Set<number>): boolean {
+  private isZeroValue(value: Value): boolean {
     if (value.kind === "nil") return true;
     if (value.kind === "bool") return value.value === false;
     if (value.kind === "int" || value.kind === "uint") return value.value === 0n;
@@ -6154,58 +6188,28 @@ export class VirtualMachine {
       return complex.real === 0 && complex.imag === 0;
     }
     if (value.kind === "string") return (value.value as Uint8Array).length === 0;
-    if (value.kind === "interface") return false;
-    if (value.kind === "pointer") {
-      const address = value.value as Address;
-      if (seen.has(address.root.id)) return false;
-      seen.add(address.root.id);
-      return false;
+    if (value.kind === "array") {
+      for (const item of packedItems(value) ?? (value.value as Value[])) {
+        if (!this.isZeroValue(item)) return false;
+      }
+      return true;
     }
-    if (value.kind === "array")
-      return [...(packedItems(value) ?? (value.value as Value[]))].every((item) =>
-        this.isZeroValue(item, seen),
-      );
-    if (value.kind === "struct")
-      return [...(packedFields(value) ?? (value.value as Map<string, Value>))].every(
-        ([name, item]) => name === "_" || this.isZeroValue(item, seen),
-      );
+    if (value.kind === "struct") {
+      for (const [name, item] of packedFields(value) ?? (value.value as Map<string, Value>)) {
+        if (name !== "_" && !this.isZeroValue(item)) return false;
+      }
+      return true;
+    }
     return false;
   }
 
-  private typeSignature(
-    type: RuntimeType,
-  ): { params: RuntimeType[]; results: RuntimeType[]; variadic: boolean } | undefined {
-    if (type.dynamic?.kind === Kind.Function)
-      return {
-        params: type.dynamic.params ?? [],
-        results: type.dynamic.results ?? [],
-        variadic: type.dynamic.variadic ?? false,
-      };
-    const underlying = type.registry.underlying(type);
-    const node = underlying.registry.node(underlying);
-    if (!node?.signature) return undefined;
-    return {
-      params: node.signature.params.map((item) => underlying.registry.runtime(item.type)),
-      results: node.signature.results.map((item) => underlying.registry.runtime(item)),
-      variadic: node.signature.variadic,
-    };
-  }
-
-  private typeFields(
-    type: RuntimeType,
-  ): { name: string; type: RuntimeType; tag: string; embedded: boolean }[] {
-    if (type.dynamic?.fields) return type.dynamic.fields;
-    const underlying = type.registry.underlying(type);
-    const node = underlying.registry.node(underlying);
-    return (node?.fields ?? []).map((field) => ({
-      ...field,
-      type: underlying.registry.runtime(field.type),
-    }));
-  }
-
-  private typeDisplay(type: RuntimeType): string {
-    if (type.ref.kind === Kind.Named)
-      return `${type.ref.named.module_path}.${type.ref.named.decl_id}`;
+  private typeDisplay(type: RuntimeType, program: Program): string {
+    type = program.materializedType(type);
+    if (type.ref.kind === Kind.Named) {
+      const { module_path, decl_id } = type.ref.named;
+      const pkg = program.module(module_path)?.packageName ?? module_path.split("/").at(-1);
+      return `${pkg}.${type.registry.node(type)?.name || decl_id}`;
+    }
     const underlying = type.registry.underlying(type);
     if (underlying.ref.kind === Kind.Primitive) {
       return (
@@ -6235,11 +6239,11 @@ export class VirtualMachine {
     }
     const element = type.registry.element(underlying);
     if (underlying.ref.kind === Kind.Pointer)
-      return `*${element ? this.typeDisplay(element) : "invalid"}`;
+      return `*${element ? this.typeDisplay(element, program) : "invalid"}`;
     if (underlying.ref.kind === Kind.Slice)
-      return `[]${element ? this.typeDisplay(element) : "invalid"}`;
+      return `[]${element ? this.typeDisplay(element, program) : "invalid"}`;
     if (underlying.ref.kind === Kind.Array)
-      return `[${underlying.dynamic?.length ?? underlying.registry.node(underlying)?.length ?? 0}]${element ? this.typeDisplay(element) : "invalid"}`;
+      return `[${underlying.dynamic?.length ?? underlying.registry.node(underlying)?.length ?? 0}]${element ? this.typeDisplay(element, program) : "invalid"}`;
     if (underlying.ref.kind === Kind.Map) return "map";
     if (underlying.ref.kind === Kind.Struct) return "struct";
     if (underlying.ref.kind === Kind.Function) return "func";
@@ -6248,30 +6252,13 @@ export class VirtualMachine {
     return "invalid";
   }
 
-  private typeComparable(type: RuntimeType, seen: Set<string>): boolean {
-    const key = type.registry.key(type);
-    if (seen.has(key)) return true;
-    seen.add(key);
-    const kind = type.registry.underlying(type).ref.kind;
-    if (kind === Kind.Slice || kind === Kind.Map || kind === Kind.Function) return false;
-    if (kind === Kind.Array) return this.typeComparable(this.elementType(type), seen);
-    if (kind === Kind.Struct)
-      return this.typeFields(type).every(
-        (field) => field.name === "_" || this.typeComparable(field.type, seen),
-      );
-    return true;
-  }
-
   private reflectConvertible(source: RuntimeType, target: RuntimeType): boolean {
     if (source.registry.identical(source, target)) return true;
     const a = source.registry.underlying(source).ref.kind;
     const b = target.registry.underlying(target).ref.kind;
-    if (a === Kind.Primitive && b === Kind.Primitive) return true;
-    return (
-      a === b ||
-      (b === Kind.Interface && this.implements(source, target)) ||
-      (a === Kind.Slice && b === Kind.Pointer)
-    );
+    if (isInterfaceType(target)) return implementsInterface(source, target);
+    if (isInterfaceType(source)) return false;
+    return a === b || (a === Kind.Slice && b === Kind.Pointer);
   }
 
   private reflectConstructType(
@@ -6295,8 +6282,7 @@ export class VirtualMachine {
       });
     } else if (code === ReflectOp.map_of) {
       const key = this.reflectedType(inputs[0]!);
-      if (!this.typeComparable(key, new Set()))
-        fail("reflect.MapOf: invalid key type", name, "reflect");
+      if (!typeComparable(key)) fail("reflect.MapOf: invalid key type", name, "reflect");
       type = this.dynamicType(registry, {
         kind: Kind.Map,
         key,
@@ -6333,9 +6319,9 @@ export class VirtualMachine {
     return this.reflectType(frame, this.outputType(frame, instruction.operands.outputs[0]!), type);
   }
 
-  private reflectMethods(type: RuntimeType): TypeNode["methods"] {
-    const isInterface = this.isInterface(type);
-    return (this.methodNode(type)?.methods ?? [])
+  private reflectMethods(type: RuntimeType, program?: Program): TypeNode["methods"] {
+    const isInterface = isInterfaceType(type);
+    return declaredMethods(this.methodOwner(type, program))
       .filter((method) => isInterface || /^\p{Lu}/u.test(method.name))
       .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   }
@@ -6347,11 +6333,11 @@ export class VirtualMachine {
     index: number,
     revision = frame.revision,
   ): Value {
-    const method = this.reflectMethods(type)[index];
-    const isInterface = this.isInterface(type);
+    const method = this.reflectMethods(type, revision.program)[index];
+    const isInterface = isInterfaceType(type);
     if (!method || (!isInterface && !method.function_id))
       fail("reflect: Method index out of range", "load_method_record", "reflect");
-    const registry = type.registry;
+    const { registry } = this.methodOwner(type, revision.program);
     const params = [
       ...(isInterface ? [] : [registry.runtime(method.receiver)]),
       ...method.signature.params.map((parameter) => registry.runtime(parameter.type)),
@@ -6364,7 +6350,7 @@ export class VirtualMachine {
       variadic: method.signature.variadic,
     });
     const functionValue: FunctionValue = {
-      module: method.module_path || type.module,
+      module: method.module_path || registry.module,
       function: method.function_id,
       captures: [],
       revision: revision.generation,
@@ -6445,7 +6431,7 @@ export class VirtualMachine {
       let accessible = view.interfaceable || view.embeddedReadOnly;
       for (const item of this.sliceValues(inputs[1]!)) {
         const index = asIndex(item);
-        const field = this.typeFields(view.current.type)[index];
+        const field = runtimeFields(view.current.type)[index];
         if (!field || view.current.kind !== "struct")
           fail("reflect: Field index out of range", name, "reflect");
         view.current = fieldValue(view.current, field.name);
@@ -6614,7 +6600,7 @@ export class VirtualMachine {
       if (!current) fail("reflect: Call using invalid Value", "call_dynamic", "reflect");
       return current;
     });
-    const signature = this.typeSignature(callable.type);
+    const signature = functionTypeSignature(callable.type);
     if (!signature) fail("reflect: callable signature is unavailable", "call_dynamic", "reflect");
     const sliceCall = Boolean(inputs[2]!.value);
     if (signature.variadic && !sliceCall) {
@@ -6651,7 +6637,7 @@ export class VirtualMachine {
         for (const value of frame.inputScratch) yield* this.referencesInValue(value);
         const plan = frame.fn.references!;
         const pc =
-          frame.returning && frame.rootPC === undefined
+          (frame.returning || frame.panic) && frame.rootPC === undefined
             ? plan.atPC.length - 1
             : Math.min(frame.rootPC ?? frame.pc, plan.atPC.length - 1);
         const map = plan.maps[plan.atPC[pc]!]!;
@@ -6668,7 +6654,12 @@ export class VirtualMachine {
         const upvalueOffset = temporaryOffset + frame.fn.slotTypes.length;
         for (let index = 0; index < frame.upvalues.length; index++)
           if (live(upvalueOffset + index)) yield frame.upvalues[index]!.root.managedHandle!;
-        for (const deferred of frame.defers ?? []) yield deferred.managedHandle!;
+        for (const deferred of frame.defers ?? []) {
+          if ("head" in deferred) {
+            yield deferred.key;
+            for (let call = deferred.head; call; call = call.next) yield call.cell.managedHandle!;
+          } else yield deferred.cell.managedHandle!;
+        }
         if (frame.returning) yield* frame.returning.allReferences();
         if (frame.panic) yield frame.panic.managedHandle!;
         for (const iterator of frame.mapIterators ?? [])
@@ -6814,26 +6805,71 @@ export class VirtualMachine {
 
   private callInterface(task: Task, frame: Frame, instruction: PreparedInstruction): void {
     const wrapped = this.readOperand(frame, instruction.input0!);
-    const receiver = wrapped.kind === "interface" ? (wrapped.value as Value) : wrapped;
+    let receiver = wrapped.kind === "interface" ? (wrapped.value as Value) : wrapped;
     let entries = this.interfaceCalls.get(instruction);
     let target = entries?.get(receiver.type);
     if (!target || target.generation !== frame.revision.generation) {
-      const method = this.methodNode(receiver.type)?.methods.find(
-        (item) => item.name === instruction.method,
-      );
-      if (!method?.function_id)
-        fail("dynamic type has no matching method", "call_interface", "panic");
-      const module = method.module_path || receiver.type.module;
-      target = {
-        fn: frame.revision.program.function(module, method.function_id),
-        generation: frame.revision.generation,
-      };
-      if (!entries) {
-        entries = new Map();
-        this.interfaceCalls.set(instruction, entries);
+      const program = frame.revision.program;
+      const name = instruction.method!;
+      const receiverType = receiver.type;
+      const visited = new Set<string>();
+      let iface = instruction.type!;
+      for (;;) {
+        const key = receiver.type.registry.key(receiver.type);
+        if (visited.has(key)) fail("recursive embedded interface call", "call_interface", "panic");
+        visited.add(key);
+        const declaration = this.methodOwner(iface, program);
+        const expected = declaredMethods(declaration).find((item) => item.name === name);
+        const identity = expected
+          ? methodIdentity(expected, declaration.registry)
+          : /^\p{Lu}/u.test(name)
+            ? name
+            : `${frame.fn.module.path}\0${name}`;
+        const selected = selectMethod(receiver.type, name, identity, (type) =>
+          program.materializedType(type),
+        );
+        if (!selected) fail("dynamic type has no matching method", "call_interface", "panic");
+        for (const field of selected.fields) {
+          const value = fieldValue(receiver, field);
+          if (
+            receiver.kind === "pointer" &&
+            !isInterfaceType(value.type) &&
+            value.type.registry.underlying(value.type).ref.kind !== Kind.Pointer
+          ) {
+            receiver = {
+              type: this.dynamicType(value.type.registry, { kind: Kind.Pointer, elem: value.type }),
+              kind: "pointer",
+              value: advanceAddress(receiver.value as Address, { kind: "field", name: field }),
+            };
+          } else receiver = value;
+        }
+        if (receiver.kind === "interface") {
+          iface = receiver.type;
+          receiver = receiver.value as Value;
+          continue;
+        }
+        const { method, registry } = selected;
+        if (!method.function_id) fail("nil interface method call", "call_interface", "panic");
+        const module = method.module_path || registry.module;
+        target = {
+          fn: program.function(module, method.function_id),
+          generation: frame.revision.generation,
+        };
+        if (selected.fields.length || receiver.type !== receiverType) break;
+        if (!entries) {
+          entries = new Map();
+          this.interfaceCalls.set(instruction, entries);
+        }
+        if (entries.size < 4 || entries.has(receiverType)) entries.set(receiverType, target);
+        break;
       }
-      if (entries.size < 4 || entries.has(receiver.type)) entries.set(receiver.type, target);
     }
+    const expectedReceiver = target.fn.module.registry.runtime(target.fn.signature.params[0]!.type);
+    if (
+      receiver.kind === "pointer" &&
+      expectedReceiver.registry.underlying(expectedReceiver).ref.kind !== Kind.Pointer
+    )
+      receiver = dereference(receiver.value as Address);
     this.pushFrame(
       task,
       this.createFrame(
@@ -6963,7 +6999,7 @@ export class VirtualMachine {
     if ([...this.revisions.values()].some((revision) => revision.initializing.size))
       throw new VMError("module initialization is active", "initialization_active", "patch");
     this.collectHeap(true);
-    const retainedLimit = this.options.limits?.maxRetainedRevisions ?? 16;
+    const retainedLimit = this.options.limits?.maxRetainedRevisions ?? 8;
     const retained = [...this.referencedRevisions].filter(
       (generation) => generation !== this.generation && this.revisions.has(generation),
     ).length;
@@ -6999,6 +7035,7 @@ export class VirtualMachine {
     };
     // Preserve global cells whose identity and layout match. New code binds to
     // these cells while active frames keep their old revision.
+    program.validateGenericPatch(this.revision.program);
     for (const module of program.moduleValues()) {
       const old = this.revision.program.module(module.path);
       if (!old) continue;
@@ -7375,7 +7412,7 @@ function loadOptions(options: VMOptions): LoadOptions {
     ...(options.load?.supportedExtensions && {
       supportedExtensions: [...options.load.supportedExtensions],
     }),
-    maxPackages: options.load?.maxPackages ?? 1024,
+    maxPackages: options.load?.maxPackages ?? 513,
     maxTypeNodes: options.load?.maxTypeNodes ?? 100_000,
   };
 }

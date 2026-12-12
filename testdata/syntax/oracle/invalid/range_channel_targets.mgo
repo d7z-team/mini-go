@@ -1,0 +1,6 @@
+package main
+
+func main() {
+	var ch chan int
+	for i, v := range ch { println(i, v) } // ERROR hirgen.range.chan.targets
+}

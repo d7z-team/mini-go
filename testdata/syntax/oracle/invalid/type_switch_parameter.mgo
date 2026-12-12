@@ -1,0 +1,8 @@
+package main
+
+func test[T any](x T) {
+	switch x.(type) { // ERROR hirgen.typeswitch.subject.interface
+	}
+}
+
+func main() {}

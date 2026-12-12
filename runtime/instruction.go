@@ -409,7 +409,7 @@ func (vm *vm) executeInstructionBody(task *executionTask, frame *frame, inst *pr
 		if schema == nil {
 			schema, _ = frame.module.structSchema(typ)
 		}
-		out, err := newStructValueWithSchemaBatch(frame.module, typ, schema, payload.Fields, values, frame.allocationBatch)
+		out, err := newStructValueWithSchema(frame.module, typ, schema, payload.Fields, values, frame.allocationBatch)
 		if err != nil {
 			return err
 		}

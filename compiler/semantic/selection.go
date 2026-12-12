@@ -66,11 +66,18 @@ func (a *analyzer) finalizeSelector(expr *ast.Expression, info ExprInfo) ExprInf
 	if !operand.Type.Valid() {
 		return info
 	}
+	if a.inLayout {
+		for _, id := range a.pendingMethods[expr.Field] {
+			a.resolveShape(id)
+		}
+	}
 	methodExpression := operand.Mode == ExprType
 	candidate, ok := a.lookupSelector(operand.Type, expr.Field, methodExpression)
 	if !ok {
 		if methodExpression {
-			a.addDiagnostic("semantic.method_expression.method", "method expression requires a visible method in receiver type method set", expr.Span)
+			if a.info.TypeExact(operand.Type) {
+				a.addDiagnostic("semantic.method_expression.method", "method expression requires a visible method in receiver type method set", expr.Span)
+			}
 			return info
 		}
 		if operand.Type.Kind == types.TypeParameter && a.typeParameterInScope(operand.Type, expr.NodeID) {
@@ -199,14 +206,37 @@ func (a *analyzer) resolveAlias(ref types.TypeRef) types.TypeRef {
 	seen := make(map[types.TypeID]struct{})
 	for {
 		node, ok := a.typeNode(ref)
-		if !ok || node.Kind != types.Named || !node.Alias || !node.AliasTarget.Valid() {
+		if !ok || len(seen) >= 128 {
 			return ref
 		}
 		if _, exists := seen[node.ID]; exists {
 			return ref
 		}
-		seen[node.ID] = struct{}{}
-		ref = node.AliasTarget
+		switch {
+		case node.Kind == types.Named && node.Alias && node.AliasTarget.Valid():
+			seen[node.ID] = struct{}{}
+			ref = node.AliasTarget
+		case node.Kind == types.Instance:
+			base, found := a.typeNode(node.Base)
+			if !found || !base.Alias || !base.AliasTarget.Valid() {
+				return ref
+			}
+			if _, cycle := seen[base.ID]; cycle {
+				return ref
+			}
+			bindings, valid := a.instanceTypeBindings(node)
+			if !valid {
+				return ref
+			}
+			target, valid := a.substituteType(base.AliasTarget, bindings, "alias."+string(node.ID), make(map[types.TypeID]types.TypeRef))
+			if !valid {
+				return ref
+			}
+			seen[base.ID], seen[node.ID] = struct{}{}, struct{}{}
+			ref = target
+		default:
+			return ref
+		}
 	}
 }
 
@@ -219,7 +249,7 @@ func (a *analyzer) directSelectorCandidates(item selectorFrontier, name string, 
 				out = append(out, selectorCandidate{
 					selection:    Selection{Kind: SelectionField, Name: name, Receiver: item.typ, DeclaringReceiver: item.typ, Type: field.Type, Index: path},
 					fieldType:    field.Type,
-					inaccessible: !a.visibleMember(name, a.typeModule(item.typ)),
+					inaccessible: !a.visibleMember(name, firstNonEmpty(field.PackagePath, a.typeModule(item.typ))),
 				})
 			}
 		}
@@ -231,30 +261,46 @@ func (a *analyzer) directSelectorCandidates(item selectorFrontier, name string, 
 	if pointer {
 		base, _ = a.info.Relations.View(base).Elem()
 	}
-	if node, ok := a.typeNode(base); ok && node.Kind == types.Instance {
-		base = node.Base
+	instance, _ := a.typeNode(base)
+	if instance.Kind == types.Instance {
+		base = instance.Base
 	}
 	for _, generic := range a.info.GenericMethods {
+		if generic.Method.Name != name {
+			continue
+		}
 		owner := generic.Method.Receiver
 		methodPointer := a.info.Relations.View(owner).Shape() == types.Pointer
 		if methodPointer {
 			owner, _ = a.info.Relations.View(owner).Elem()
 		}
-		if node, ok := a.typeNode(owner); ok && node.Kind == types.Instance {
-			owner = node.Base
+		declared, _ := a.typeNode(owner)
+		if declared.Kind == types.Instance {
+			owner = declared.Base
 		}
 		if !a.info.Relations.Identical(a.resolveAlias(base), a.resolveAlias(owner)).OK || methodExpression && !item.indirect && methodPointer && !pointer {
 			continue
 		}
-		methods = append(methods, generic.Method)
-		genericObjects[generic.Method.Name] = generic.Object
+		method := generic.Method
+		if instance.Kind == types.Instance && len(instance.TypeArgs) == len(declared.TypeArgs) {
+			bindings := make(map[types.TypeRef]types.TypeRef, len(instance.TypeArgs))
+			for i, arg := range instance.TypeArgs {
+				bindings[declared.TypeArgs[i]] = arg
+			}
+			ref := a.info.Objects[generic.Object].Type
+			if resolved, ok := a.substituteType(ref, bindings, "method."+string(instance.ID), make(map[types.TypeID]types.TypeRef)); ok {
+				method.Signature, _ = a.info.Relations.View(resolved).Function()
+			}
+		}
+		methods = append(methods, method)
+		genericObjects[method.Name] = generic.Object
 	}
 	for _, method := range methods {
 		modulePath := strings.TrimSpace(method.ModulePath)
 		if modulePath == "" {
 			modulePath = a.typeModule(item.typ)
 		}
-		if method.Name != name || !a.visibleMember(name, modulePath) {
+		if method.Name != name || !a.visibleMember(name, firstNonEmpty(method.DefinitionModule, modulePath)) {
 			continue
 		}
 		declaringReceiver := method.Receiver

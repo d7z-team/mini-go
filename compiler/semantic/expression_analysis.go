@@ -4,11 +4,14 @@ import (
 	"strconv"
 
 	"github.com/d7z-team/mini-go/compiler/ast"
-	"github.com/d7z-team/mini-go/compiler/constant"
 	"github.com/d7z-team/mini-go/compiler/types"
 )
 
 func (a *analyzer) analyzeExpr(expr *ast.Expression, scope ScopeID) {
+	a.analyzeOperand(expr, scope, false)
+}
+
+func (a *analyzer) analyzeOperand(expr *ast.Expression, scope ScopeID, callee bool) {
 	if expr == nil || expr.Kind == ast.ExprInvalid {
 		return
 	}
@@ -16,12 +19,25 @@ func (a *analyzer) analyzeExpr(expr *ast.Expression, scope ScopeID) {
 	info := ExprInfo{Mode: ExprValue, Category: Value}
 	if expr.Type != nil {
 		info.Type = a.typeOf(*expr.Type)
+		if expr.Kind == ast.ExprIdent && expr.Name == "type" {
+			info.Mode = ExprType
+		}
 	}
 	if expr.Kind == ast.ExprIdent && expr.FunctionID == "" {
 		if expr.Name == "_" {
 			info.Category = ValueBlank
 		}
 		if object, ok := a.info.Lookup(scope, expr.Name); ok {
+			if a.inLayout && object.Scope == a.info.PackageScope {
+				a.resolveShape(object.Node)
+				object = a.info.Objects[object.ID]
+				if object.Kind == ObjectConst && !object.Type.Valid() {
+					if value, valid := a.evaluateConstantObject(object.ID); valid {
+						object.Type, _ = a.parser.Parse(value.Type)
+						object.Untyped = value.Untyped
+					}
+				}
+			}
 			if object.Kind == ObjectVar && !object.Type.Valid() {
 				a.inferVariableObject(object.ID)
 				object = a.info.Objects[object.ID]
@@ -39,14 +55,32 @@ func (a *analyzer) analyzeExpr(expr *ast.Expression, scope ScopeID) {
 				info.Mode = ExprPackage
 			case ObjectConst:
 				info.Mode = ExprConstant
+				if object.Scope == a.info.Universe {
+					if object.Name == "iota" && a.constIndex < 0 {
+						a.addDiagnostic("semantic.identifier.unknown", "iota is only defined in constant declarations", expr.Span)
+					}
+					a.evaluateConstantExpression(*expr, scope)
+				}
 			}
 			if object.Kind == ObjectVar {
+				if index, local := a.localIndex[object.ID]; local && a.writeTarget != expr.NodeID {
+					a.localNames[index] = ast.Identifier{}
+				}
 				info.Category = ValueAddressable
 			}
 		}
 	}
 	a.info.Exprs[expr.NodeID] = info
-	a.analyzeType(expr.Type, scope)
+	if expr.Kind == ast.ExprLiteral && expr.Type != nil && expr.Type.Kind == ast.TypeName {
+		// Literal annotations are canonical types written by the parser.
+		a.info.Types[expr.Type.NodeID] = TypeInfo{Type: info.Type}
+	} else {
+		a.analyzeType(expr.Type, scope)
+	}
+	if info.Mode == ExprType && expr.Type != nil {
+		info.Type = a.resolvedTypePtr(expr.Type)
+		a.info.Exprs[expr.NodeID] = info
+	}
 	if expr.FunctionID != "" {
 		info.Type = a.resolvedTypePtr(expr.Type)
 		a.info.Exprs[expr.NodeID] = info
@@ -54,9 +88,22 @@ func (a *analyzer) analyzeExpr(expr *ast.Expression, scope ScopeID) {
 	a.analyzeExpr(expr.Left, scope)
 	a.analyzeExpr(expr.Right, scope)
 	a.analyzeExpr(expr.Operand, scope)
-	a.analyzeExpr(expr.Callee, scope)
+	a.analyzeOperand(expr.Callee, scope, true)
+	var query string
+	if expr.Kind == ast.ExprCall && expr.Callee != nil {
+		query = a.layoutBuiltin(expr.Callee, scope)
+	}
+	previous := a.inLayout
+	a.inLayout = previous || query != ""
 	for i := range expr.Args {
 		a.analyzeExpr(&expr.Args[i], scope)
+	}
+	a.inLayout = previous
+	if query != "" {
+		info = a.analyzeLayoutCall(expr, query)
+		a.info.Exprs[expr.NodeID] = info
+		a.info.Calls[expr.NodeID] = CallInfo{Kind: CallLayout, Target: info.Type}
+		return
 	}
 	a.analyzeExpr(expr.Index, scope)
 	a.analyzeExpr(expr.Start, scope)
@@ -70,6 +117,9 @@ func (a *analyzer) analyzeExpr(expr *ast.Expression, scope ScopeID) {
 	}
 	if expr.Kind == ast.ExprIndex || expr.Kind == ast.ExprIndexList {
 		a.classifyBracket(expr)
+		if _, instantiated := a.info.Instances[expr.NodeID]; instantiated {
+			return
+		}
 	}
 	if expr.Kind == ast.ExprCall && expr.Callee != nil {
 		if instance, ok := a.info.Instances[expr.Callee.NodeID]; ok {
@@ -84,6 +134,11 @@ func (a *analyzer) analyzeExpr(expr *ast.Expression, scope ScopeID) {
 		return
 	}
 	a.finalizeExpr(expr)
+	if !callee && (expr.Kind == ast.ExprSelector || expr.Kind == ast.ExprIdent) {
+		if name := a.layoutBuiltin(expr, scope); name != "" {
+			a.addDiagnostic("semantic.layout.value", "unsafe."+name+" must be called directly", expr.Span)
+		}
+	}
 }
 
 func (a *analyzer) finalizeExpr(expr *ast.Expression) {
@@ -127,7 +182,7 @@ func (a *analyzer) finalizeExpr(expr *ast.Expression) {
 				}
 			}
 			if expr.Kind == ast.ExprConvert {
-				a.validateGenericConversion(expr, typ)
+				a.validateConversion(expr, typ)
 			}
 		}
 	case ast.ExprEmbed:
@@ -147,6 +202,11 @@ func (a *analyzer) finalizeExpr(expr *ast.Expression) {
 	case ast.ExprDeref:
 		if expr.Operand != nil {
 			operand := a.info.Exprs[expr.Operand.NodeID]
+			if operand.Mode == ExprType && operand.Type.Valid() {
+				info.Type = a.storeDerivedType(expr.NodeID, "pointer_type", types.Pointer, operand.Type)
+				info.Mode = ExprType
+				break
+			}
 			if operand.Type.Kind == types.TypeParameter && a.typeParameterInScope(operand.Type, expr.NodeID) {
 				if elem, ok := a.typeParameterPointerElem(operand.Type); ok {
 					info.Type = elem
@@ -155,14 +215,6 @@ func (a *analyzer) finalizeExpr(expr *ast.Expression) {
 				} else if !a.deferTypeParameterCheck(operand.Type) {
 					a.addDiagnostic("semantic.generic.deref_constraint", "type parameter constraint does not permit dereference", expr.Span)
 				}
-				break
-			}
-			if operand.Mode == ExprType && operand.Type.Valid() {
-				id := types.TypeID("pointer_type." + strconv.FormatUint(uint64(expr.NodeID), 10))
-				node := types.TypeNode{ID: id, Kind: types.Pointer, Elem: operand.Type}
-				_ = a.info.TypeTable.Add(node)
-				info.Type = types.TypeRef{Kind: types.Pointer, Node: id}
-				info.Mode = ExprType
 				break
 			}
 			if elem, ok := a.info.Relations.View(operand.Type).Elem(); ok && a.info.Relations.View(operand.Type).Shape() == types.Pointer {
@@ -208,24 +260,8 @@ func (a *analyzer) finalizeExpr(expr *ast.Expression) {
 			if expr.Index != nil {
 				if key, _, ok := view.Map(); ok {
 					a.validateAssignments([]ast.Expression{*expr.Index}, []types.TypeRef{key})
-				} else if value, ok := a.evaluateConstantExpression(*expr.Index, a.info.NodeScopes[expr.NodeID]); ok && a.info.TypeExact(operand.Type) && (view.Shape() == types.Array || view.Shape() == types.Slice || view.Shape() == types.Pointer || view.Shape() == types.Primitive) {
-					rational, valid := value.Rational()
-					integer, integral := rational.Integer()
-					index, fits := constant.SignedDecimalInt64(integer)
-					bound, _, bounded := view.Array()
-					if primitive, ok := view.Primitive(); ok && primitive == types.PrimitiveString {
-						if textValue, ok := a.evaluateConstantExpression(*expr.Operand, a.info.NodeScopes[expr.NodeID]); ok {
-							if text, ok := textValue.StringValue(); ok {
-								bound, bounded = int64(len(text)), true
-							}
-						}
-					}
-					if elem, pointer := view.Elem(); pointer && view.Shape() == types.Pointer {
-						bound, _, bounded = a.info.Relations.View(elem).Array()
-					}
-					if !valid || !integral || !fits || index < 0 || bounded && bound >= 0 && index >= bound {
-						a.addDiagnostic("semantic.index.range", "constant index is outside the indexed value", expr.Index.Span)
-					}
+				} else if a.info.TypeExact(operand.Type) {
+					a.validateIndices(expr, view)
 				}
 			}
 			if _, elem, ok := view.Array(); ok {
@@ -252,7 +288,7 @@ func (a *analyzer) finalizeExpr(expr *ast.Expression) {
 		if expr.Operand != nil {
 			operand := a.info.Exprs[expr.Operand.NodeID]
 			if operand.Type.Kind == types.TypeParameter && a.typeParameterInScope(operand.Type, expr.NodeID) {
-				if a.typeParameterSliceable(operand.Type) {
+				if a.typeParameterSliceable(operand.Type, expr.Max != nil) {
 					info.Type = operand.Type
 				} else if !a.deferTypeParameterCheck(operand.Type) {
 					a.addDiagnostic("semantic.generic.slice_constraint", "type parameter constraint does not permit slicing", expr.Span)
@@ -260,25 +296,31 @@ func (a *analyzer) finalizeExpr(expr *ast.Expression) {
 				break
 			}
 			view := a.info.Relations.View(operand.Type)
+			arrayView := view
+			if elem, ok := view.Elem(); ok && view.Shape() == types.Pointer {
+				arrayView = a.info.Relations.View(elem)
+			}
 			if view.Shape() == types.Slice {
 				info.Type = operand.Type
-			} else if _, elem, ok := view.Array(); ok {
-				if !operand.Category.Addressable() {
+			} else if _, elem, ok := arrayView.Array(); ok {
+				if view.Shape() == types.Array && !operand.Category.Addressable() {
 					a.addDiagnostic("semantic.slice.array_addressable", "cannot slice an unaddressable array value", expr.Operand.Span)
 				}
-				id := types.TypeID("slice." + strconv.FormatUint(uint64(expr.NodeID), 10))
-				node := types.TypeNode{ID: id, Kind: types.Slice, Elem: elem}
-				_ = a.info.TypeTable.Add(node)
-				info.Type = types.TypeRef{Kind: types.Slice, Node: id}
-			} else if elem, ok := view.Elem(); ok && view.Shape() == types.Pointer {
-				if _, arrayElem, arrayOK := a.info.Relations.View(elem).Array(); arrayOK {
-					id := types.TypeID("slice." + strconv.FormatUint(uint64(expr.NodeID), 10))
-					node := types.TypeNode{ID: id, Kind: types.Slice, Elem: arrayElem}
-					_ = a.info.TypeTable.Add(node)
-					info.Type = types.TypeRef{Kind: types.Slice, Node: id}
-				}
+				info.Type = a.storeDerivedType(expr.NodeID, "slice", types.Slice, elem)
 			} else if primitive, ok := view.Primitive(); ok && primitive == types.PrimitiveString {
+				if expr.Max != nil {
+					a.addDiagnostic("hirgen.slice.full_string", "full slice expression is not valid for strings", expr.Span)
+				}
 				info.Type = operand.Type
+			} else if a.info.TypeExact(operand.Type) {
+				if expr.Max != nil {
+					a.addDiagnostic("hirgen.slice.full_type", "full slice expression requires an array, pointer to array, or slice operand", expr.Span)
+				} else {
+					a.addDiagnostic("semantic.slice.type", "cannot slice this value", expr.Operand.Span)
+				}
+			}
+			if info.Type.Valid() {
+				a.validateIndices(expr, view)
 			}
 		}
 	case ast.ExprReceive:
@@ -292,8 +334,10 @@ func (a *analyzer) finalizeExpr(expr *ast.Expression) {
 				}
 				break
 			}
-			if _, elem, ok := a.info.Relations.View(operand.Type).Waitable(); ok {
+			if direction, elem, ok := a.info.Relations.View(operand.Type).Waitable(); ok && direction != types.ChannelSend {
 				info.Type = elem
+			} else if a.info.TypeExact(operand.Type) {
+				a.addDiagnostic("semantic.receive.channel", "receive requires a receive-capable channel", expr.Span)
 			}
 		}
 	case ast.ExprSelector:
@@ -312,12 +356,9 @@ func (a *analyzer) finalizeExpr(expr *ast.Expression) {
 		callee := a.info.Exprs[expr.Callee.NodeID]
 		if callee.Mode == ExprBuiltin {
 			if object, ok := a.info.Object(callee.Object); ok {
-				if (object.Name == "min" || object.Name == "max") && expr.Ellipsis {
-					a.addDiagnostic("semantic.builtin.minmax.ellipsis", "min and max do not accept slice expansion", expr.Span)
-				}
 				info = a.finalizeBuiltinCall(expr, info, object.Name)
 				a.info.Calls[expr.NodeID] = CallInfo{Kind: CallBuiltin, Callee: object.ID, Target: info.Type}
-				a.validateTypeParameterBuiltin(expr, object.Name)
+				a.validateBuiltinOperandTypes(expr, object.Name)
 			}
 			break
 		}
@@ -331,15 +372,27 @@ func (a *analyzer) finalizeExpr(expr *ast.Expression) {
 			}
 			info.Results = []types.TypeRef{callee.Type}
 			a.info.Calls[expr.NodeID] = CallInfo{Kind: CallConversion, Callee: callee.Object, Target: callee.Type}
-			a.validateGenericConversion(expr, callee.Type)
+			a.validateConversion(expr, callee.Type)
 			break
 		}
 		if callee.Mode == ExprBuiltin || callee.Mode == ExprPackage {
 			break
 		}
+		if a.inLayout {
+			if resolved := a.inferConcreteCall(expr); resolved.Valid() {
+				callee.Type = resolved
+			}
+		}
 		signature, ok := a.info.Relations.View(callee.Type).Function()
 		if !ok || !validFunctionSignature(signature) {
 			break
+		}
+		if a.inLayout {
+			n := len(a.expressionListTypes(expr.Args))
+			want := len(signature.Params)
+			if !signature.Variadic && (expr.Ellipsis || n != want) || signature.Variadic && (n < want-1 || expr.Ellipsis && n != want) {
+				a.addDiagnostic("hirgen.call.arg_count", "argument count does not match parameters", expr.Span)
+			}
 		}
 		call := a.info.Calls[expr.NodeID]
 		call.Kind = CallFunction
@@ -364,6 +417,13 @@ func (a *analyzer) finalizeExpr(expr *ast.Expression) {
 				for len(targets) < len(expr.Args) {
 					targets = append(targets, element)
 				}
+			}
+		}
+		// Uninstantiated function parameters are inference variables at this
+		// call site. A constant argument need only fit the inferred type.
+		for i, target := range targets {
+			if target.Kind == types.TypeParameter && !a.typeParameterInScope(target, expr.NodeID) {
+				targets[i] = types.TypeRef{}
 			}
 		}
 		a.validateAssignments(expr.Args, targets)
@@ -397,6 +457,58 @@ func (a *analyzer) finalizeExpr(expr *ast.Expression) {
 		}
 	}
 	a.info.Exprs[expr.NodeID] = info
+}
+
+// Indexing excludes the upper bound. Slicing includes it, and every
+// pair of constant indices must be ordered even across a dynamic index.
+func (a *analyzer) validateIndices(expr *ast.Expression, view types.TypeView) {
+	scope := a.info.NodeScopes[expr.NodeID]
+	bound, _, bounded := view.Array()
+	if elem, ok := view.Elem(); ok && view.Shape() == types.Pointer {
+		bound, _, bounded = a.info.Relations.View(elem).Array()
+	}
+	if primitive, ok := view.Primitive(); ok && primitive == types.PrimitiveString {
+		if value, ok := a.evaluateConstantExpression(*expr.Operand, scope); ok {
+			if text, ok := value.StringValue(); ok {
+				bound, bounded = int64(len(text)), true
+			}
+		}
+	}
+	indices := []*ast.Expression{expr.Start, expr.End, expr.Max}
+	if expr.Kind == ast.ExprIndex {
+		indices = []*ast.Expression{expr.Index}
+	}
+	var previous int64
+	for _, index := range indices {
+		if index == nil {
+			continue
+		}
+		info := a.info.Exprs[index.NodeID]
+		if !info.Untyped && a.info.TypeExact(info.Type) && !numericInteger(a.info.Relations.View(info.Type).NumericInfo()) {
+			a.addDiagnostic("hirgen.index.type", "index expression must be integer", index.Span)
+			continue
+		}
+		value, ok := a.evaluateConstantExpression(*index, scope)
+		if !ok {
+			continue
+		}
+		n, fits := value.Int64()
+		if expr.Kind == ast.ExprIndex {
+			if !fits || n < 0 || bounded && bound >= 0 && n >= bound {
+				a.addDiagnostic("semantic.index.range", "constant index is outside the indexed value", index.Span)
+			}
+			return
+		}
+		switch {
+		case !fits || bounded && bound >= 0 && n > bound:
+			a.addDiagnostic("hirgen.slice.range", "constant slice index is out of range", index.Span)
+		case n < 0:
+			a.addDiagnostic("hirgen.slice.negative", "constant slice index must be non-negative", index.Span)
+		case n < previous:
+			a.addDiagnostic("hirgen.slice.order", "constant slice indices must be in increasing order", index.Span)
+		}
+		previous = n
+	}
 }
 
 func (a *analyzer) expressionListTypes(expressions []ast.Expression) []types.TypeRef {
@@ -443,7 +555,12 @@ func (a *analyzer) classifyBracket(expr *ast.Expression) {
 		return
 	}
 	operand := a.info.Exprs[expr.Operand.NodeID]
-	if len(a.info.GenericDecls[operand.Object]) == 0 {
+	parameters := len(a.info.GenericDecls[operand.Object])
+	if parameters == 0 {
+		selection := a.info.Selections[expr.Operand.NodeID]
+		parameters = len(a.genericParameters(operand.Object, selection))
+	}
+	if parameters == 0 {
 		return
 	}
 	var args []ast.Expression
@@ -460,9 +577,16 @@ func (a *analyzer) classifyBracket(expr *ast.Expression) {
 		}
 		typeArgs = append(typeArgs, arg.Type)
 	}
-	a.info.Instances[expr.NodeID] = InstanceInfo{Generic: operand.Object, TypeArgs: typeArgs}
+	a.info.Instances[expr.NodeID] = InstanceInfo{Generic: operand.Object, Operand: expr.Operand.NodeID, Base: operand.Type, TypeArgs: typeArgs}
 	info := a.info.Exprs[expr.NodeID]
 	info.Mode = ExprValue
 	info.Object = operand.Object
+	if operand.Mode == ExprType && len(typeArgs) == parameters {
+		id := types.TypeID("instance." + strconv.FormatUint(uint64(expr.NodeID), 10))
+		node := types.TypeNode{ID: id, Kind: types.Instance, Base: operand.Type, TypeArgs: typeArgs}
+		_ = a.info.TypeTable.Add(node)
+		info.Type = types.Ref(node)
+		info.Mode = ExprType
+	}
 	a.info.Exprs[expr.NodeID] = info
 }

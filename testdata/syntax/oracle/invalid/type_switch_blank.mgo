@@ -1,0 +1,9 @@
+package main
+
+func Main(value any) {
+	switch _ := value.(type) { // ERROR parser.typeswitch.guard.blank
+	case int:
+	}
+}
+
+func main() {}

@@ -1,0 +1,11 @@
+package main
+
+type Value struct{}
+
+func (Value) Identity[T any](value T) T {
+	return value
+}
+
+var _ interface{ Identity(int) int } = Value{} // ERROR semantic.assign.type
+
+func main() {}

@@ -90,7 +90,7 @@ func ParseOwnedPackageWithLimits(pkg SourcePackage, limits Limits) (OwnedPackage
 }
 
 func parseSourceSnapshot(snapshot SourceSnapshot, limits Limits) (OwnedPackage, []source.Diagnostic, error) {
-	limits = normalizeLimits(limits)
+	limits = limits.Normalized()
 	pkg := snapshot.data.source
 	builder := parser.NewPackageBuilder(pkg.ModulePath, pkg.Files, limits.parserLimits())
 	embedDiagnostics := resolveEmbeds(builder, pkg.Resources)

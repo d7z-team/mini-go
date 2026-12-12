@@ -118,7 +118,7 @@ export function decodePackageBinary(text: string): Record<string, JsonValue> {
   } catch {
     return fail("invalid package base64", "package");
   }
-  if (bytes.length < 8 || bytes[0] !== 77 || bytes[1] !== 71 || bytes[2] !== 66 || bytes[3] !== 2)
+  if (bytes.length < 8 || bytes[0] !== 77 || bytes[1] !== 71 || bytes[2] !== 66 || bytes[3] !== 5)
     fail("invalid binary package version", "package");
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const count = view.getUint32(4, true);
@@ -267,7 +267,7 @@ export function encodePackageBinary(artifact: Record<string, unknown>): string {
   const bytes = new Uint8Array(
     header + sections.reduce((total, section) => total + section.length, 0),
   );
-  bytes.set([77, 71, 66, 2]);
+  bytes.set([77, 71, 66, 5]);
   const view = new DataView(bytes.buffer);
   view.setUint32(4, sections.length, true);
   let at = header;

@@ -1,0 +1,4 @@
+package main
+
+func f(ch <-chan int) { close(ch) } // ERROR hirgen.builtin.close.direction
+func main()           {}

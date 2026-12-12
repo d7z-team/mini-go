@@ -92,6 +92,20 @@ func validateSlotTypes(function Function, operations []Instruction, refs artifac
 		var expectedInputs, expectedOutputs []types.TypeRef
 		var integerInputs []int
 		switch operation.Op {
+		case OpDeferGroup, OpDeferPush, OpDeferPushTo:
+			if operation.Op != OpDeferPush {
+				view := relations.View(input(0))
+				elem, ok := view.Elem()
+				if view.Shape() != types.Pointer || !ok || !relations.Identical(elem, types.Builtin(types.PrimitiveInt)).OK {
+					return fmt.Errorf("instruction %d: defer group requires a pointer to int", pc)
+				}
+			}
+			if operation.Op != OpDeferGroup {
+				signature, ok := relations.View(input(len(operands.Inputs) - 1)).Function()
+				if !ok || len(signature.Params) != 0 || len(signature.Results) != 0 {
+					return fmt.Errorf("instruction %d: defer requires a parameterless function with no results", pc)
+				}
+			}
 		case OpSwitchValue:
 			expectedInputs = []types.TypeRef{operation.Payload.(SwitchValuePayload).Type}
 		case OpStringDecodeRune:

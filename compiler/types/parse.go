@@ -10,8 +10,7 @@ import (
 	"strings"
 )
 
-// Parser is the compiler input boundary for the current source lowerer. Runtime
-// packages never use it; they consume the validated TypeTable from an artifact.
+// Parser decodes canonical type text at compiler and runtime boundaries.
 type Parser struct {
 	ModulePath string
 	Table      *TypeTable
@@ -31,7 +30,7 @@ func NewParser(modulePath string, table *TypeTable) *Parser {
 // canonical text boundaries so its named identity is not lost.
 func IsBuiltinTypeName(name string) bool {
 	name = strings.TrimSpace(name)
-	return name == "Void" || name == "Any" || primitiveByName(name) != PrimitiveInvalid
+	return name == "Void" || name == "Any" || name == "Comparable" || primitiveByName(name) != PrimitiveInvalid
 }
 
 // PrimitiveByName resolves a canonical primitive name without allocating a
@@ -78,6 +77,8 @@ func (p *Parser) Parse(text string) (TypeRef, error) {
 		return VoidType(), nil
 	case "Any":
 		return AnyType(), nil
+	case "Comparable":
+		return p.node(TypeNode{Kind: Interface, Name: "comparable", TypeSet: true}, text)
 	}
 	if primitive := primitiveByName(text); primitive != PrimitiveInvalid {
 		return Builtin(primitive), nil
@@ -328,21 +329,27 @@ func (p *Parser) parseStruct(text string) (TypeRef, error) {
 		if err != nil {
 			return TypeRef{}, err
 		}
-		node.Fields = append(node.Fields, Field{Name: name, Type: ref, Tag: tag, Embedded: embedded})
+		owner := ""
+		if dot := strings.LastIndexByte(name, '.'); dot >= 0 {
+			owner, name = name[:dot], name[dot+1:]
+		}
+		node.Fields = append(node.Fields, Field{Name: name, Type: ref, Tag: tag, Embedded: embedded, PackagePath: owner})
 	}
 	return p.node(node, text)
 }
 
 func (p *Parser) parseInterface(text string) (TypeRef, error) {
 	inner := strings.TrimSpace(text[len("interface{") : len(text)-1])
+	if inner == "" {
+		return AnyType(), nil
+	}
 	node := TypeNode{Kind: Interface}
 	for _, part := range splitTopLevel(inner, ',') {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
 		}
-		if strings.Contains(part, ":") {
-			parts := splitTopLevel(part, ':')
+		if parts := splitTopLevel(part, ':'); len(parts) != 1 {
 			if len(parts) != 2 {
 				return TypeRef{}, fmt.Errorf("malformed interface method %q", part)
 			}
@@ -350,25 +357,34 @@ func (p *Parser) parseInterface(text string) (TypeRef, error) {
 			if err != nil {
 				return TypeRef{}, err
 			}
-			node.Methods = append(node.Methods, Method{Name: strings.TrimSpace(parts[0]), Signature: signature, ModulePath: p.ModulePath})
+			method := Method{Name: strings.TrimSpace(parts[0]), Signature: signature}
+			if dot := strings.LastIndexByte(method.Name, '.'); dot >= 0 {
+				method.ModulePath, method.Name = method.Name[:dot], method.Name[dot+1:]
+			} else if methodKey(Method{Name: method.Name, ModulePath: p.ModulePath}) != method.Name {
+				method.ModulePath = p.ModulePath
+			}
+			node.Methods = append(node.Methods, method)
 			continue
 		}
-		approx := strings.HasPrefix(part, "~")
-		if approx {
-			part = strings.TrimSpace(strings.TrimPrefix(part, "~"))
-		}
 		parts := splitTopLevel(part, '|')
-		if len(parts) > 1 {
-			node.TypeSet = true
-		}
-		for i, term := range parts {
+		for _, term := range parts {
+			term = strings.TrimSpace(term)
+			approx := strings.HasPrefix(term, "~")
 			ref, err := p.Parse(strings.TrimSpace(strings.TrimPrefix(term, "~")))
 			if err != nil {
 				return TypeRef{}, err
 			}
-			node.Terms = append(node.Terms, TypeTerm{Type: ref, Approx: approx && i == 0, Union: len(parts) > 1})
+			embedded, isInterface := p.Table.IsInterface(ref)
+			node.TypeSet = node.TypeSet || approx || len(parts) > 1 || embedded.TypeSet ||
+				!isInterface && p.Table.Underlying(ref).Kind != Named
+			node.Terms = append(node.Terms, TypeTerm{Type: ref, Approx: approx, Union: len(parts) > 1})
 		}
 	}
+	methods, valid := p.Table.NormalizeInterfaceMethods(node.Methods)
+	if !valid {
+		return TypeRef{}, fmt.Errorf("incompatible methods in %q", text)
+	}
+	node.Methods = methods
 	return p.node(node, text)
 }
 

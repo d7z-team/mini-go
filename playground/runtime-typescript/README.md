@@ -6,8 +6,13 @@ Node.js 入口要求 Node.js 24.11 或更高版本。浏览器入口使用 ESM �
 
 ## 安装与入口
 
+在应用目录安装 `git` 标签指向的快照并锁定版本。版本中 `.g` 后的七位是 Git 提交短哈希，
+可据此安装同一次提交构建的 Go CLI。
+
 ```bash
-npm install @d7z-team/mini-go
+npm install --save-exact @d7z-team/mini-go@git
+version=$(node -p "require('./package.json').dependencies['@d7z-team/mini-go']")
+go install "github.com/d7z-team/mini-go/cmd/mini-go@${version##*.g}"
 ```
 
 | 入口 | 用途 |
@@ -20,19 +25,21 @@ npm install @d7z-team/mini-go
 
 ## 运行 bytecode
 
-`createRuntime` 接收编译后的执行镜像，并为实例创建独立 Worker：
+按[导出执行镜像](../../USAGE.md#导出执行镜像)生成 `image.json`、`symbols.json` 和 `sources.json`。
+示例入口 `default` 无参数，返回整数 42。在镜像目录运行以下 Node.js ESM 脚本。
+`createRuntime` 为每个实例创建独立 Worker。
 
 ```ts
 import { readFile } from "node:fs/promises";
-import { createRuntime, values } from "@d7z-team/mini-go";
+import { createRuntime } from "@d7z-team/mini-go";
 
-const image = await readFile("program.json.gz");
+const image = await readFile("image.json");
 const runtime = await createRuntime(image, {
   limits: { maxSteps: 1_000_000 },
 });
 
 try {
-  const execution = runtime.start("default", [values.int(10n)]);
+  const execution = runtime.start("default");
   const snapshot = await execution.result;
   await execution.settled;
   console.log(snapshot.roots);
@@ -45,24 +52,25 @@ try {
 完成。`execution.cancel()` 取消整个 scope。`runtime.close()` 停止接纳新工作并等待 Worker 清理；只有调用方
 无法继续等待时才使用 `runtime.terminate()`。
 
+带参数的入口可用包导出的 `values.int(10n)` 等构造实参并传入 `runtime.start(name, args)`。
 64 位 guest 整数使用 `bigint`，字节使用 `Uint8Array`。返回的 `Snapshot` 独立拥有数据，并用 `objects` 和
 `HostAddress` 保留对象别名与循环。执行镜像、调用参数和补丁输入在 Worker 边界复制，调用方保留原始
 buffer 的所有权。调用参数中的宿主值可以共享子对象，但不能包含循环引用或已 detach 的 `ArrayBuffer`。
 
 ## 浏览器部署
 
-Vite 应用可以按 npm 包名导入公开入口，并从静态资源加载镜像。
+将上述 `image.json` 放在静态站点根目录。Vite 应用可以按 npm 包名导入公开入口。
 
 ```ts
 import { createRuntime } from "@d7z-team/mini-go";
 
-const response = await fetch("/program.json.gz");
-const runtime = await createRuntime(
-  new Uint8Array(await response.arrayBuffer()),
-);
+const response = await fetch("/image.json");
+if (!response.ok) throw new Error(`image: HTTP ${response.status}`);
+const runtime = await createRuntime(await response.arrayBuffer());
 try {
   const execution = runtime.start("default");
-  console.log(await execution.result);
+  const snapshot = await execution.result;
+  console.log(snapshot.roots);
   await execution.settled;
 } finally {
   await runtime.close();
@@ -77,19 +85,22 @@ RPC 和调试入口分别为 `/sdk/browser/rpc.js`、`/sdk/browser/tools.js`。�
 
 ## 宿主能力与热更新
 
-`provider` 在调用方线程接收路由、二进制 payload 和取消信号，并返回 `Uint8Array`：
+在上面的 `createRuntime` 选项中加入 `provider`，由调用方线程处理路由、二进制载荷和取消信号。
 
 ```ts
-const runtime = await createRuntime(image, {
+import type { Options } from "@d7z-team/mini-go";
+
+const options: Options = {
   capabilities: ["example.echo"],
   async provider({ route, payload, signal }) {
     signal.throwIfAborted();
     if (route !== "example.echo") throw new Error(`unknown route: ${route}`);
     return Uint8Array.from(payload);
   },
-});
+};
 ```
 
+用 `createRuntime(image, options)` 创建实例，并像运行示例一样在 `finally` 中关闭。
 使用 `providerModule` 时，VM Worker 加载模块的 `call` 和可选 `close`。该入口也可返回 `HostReply`，
 通过 `consumed` 或 `discard` 收到一次结果交付决定。两个入口都应响应 `AbortSignal`，Worker 模块的
 `close` 负责回收尚未释放的资源。
@@ -101,9 +112,10 @@ const runtime = await createRuntime(image, {
 补丁提交后新启动的 execution 使用新 revision。相同 ID 且类型相同的 global 保持状态，新增或类型变化的
 global 使用新存储。
 
-`limits` 中的 `maxGuestBytes`、`maxResidentBytes`、`maxTasks` 和 `maxSteps` 可限制实例资源。需要放开累计步数
-时使用导出的 `UNLIMITED_STEPS`；任务、宿主调用和内存限额仍然有效。`stats()` 返回实例状态和累计执行
-统计。
+`limits` 的默认值包括 64 MiB guest 存储、128 MiB 已计费驻留容量、256 个 task、512 层调用、
+1024 个待处理事件、8 个 revision 和 1024 个动态类型（合计至多 4 MiB）。
+`maxSteps` 默认 1 亿，使用 `UNLIMITED_STEPS` 解除步数限制。可从宿主管理调用取消和关闭期限。
+`stats()` 返回实例状态和累计执行统计。加载默认接受至多 64 MiB 镜像和包体总长，以及 513 个包（含根包）。
 
 `createRuntime(image, { load: { supportedExtensions: ["find_byte"] } })` 将实例的可选计算操作限定为字节查找。
 可用集合取本端实际实现与配置集合的交集，其他计算路径使用源码回退。空数组选择源码回退，省略选项使用本端实际实现的操作。
@@ -111,7 +123,7 @@ global 使用新存储。
 
 ## 调试预编译程序
 
-开发机使用 Go 工具导出匹配的镜像、符号和源码映射。浏览器可按需加载这三个文件。
+将同一次构建的三个文件放在静态站点根目录。下例在 `Answer` 的返回语句处暂停。
 
 ```ts
 import { createDebugSession } from "@d7z-team/mini-go/tools";

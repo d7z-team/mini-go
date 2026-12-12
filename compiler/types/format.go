@@ -1,7 +1,7 @@
 package types
 
 import (
-	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -88,16 +88,16 @@ func PrimitiveName(kind PrimitiveKind) string {
 }
 
 func Format(ref TypeRef) string {
-	return formatRef(ref, nil, map[TypeID]bool{})
+	return CanonicalFormatter{}.Type(ref)
 }
 
 func FormatWithTable(table *TypeTable, ref TypeRef) string {
 	if table == nil {
-		return formatRef(ref, nil, map[TypeID]bool{})
+		return CanonicalFormatter{}.Type(ref)
 	}
 	if table.byID == nil {
 		if err := table.rebuildIndexes(); err != nil {
-			return formatRef(ref, table, map[TypeID]bool{})
+			return CanonicalFormatter{Table: table}.Type(ref)
 		}
 	}
 	table.cache.RLock()
@@ -106,7 +106,7 @@ func FormatWithTable(table *TypeTable, ref TypeRef) string {
 	if ok {
 		return formatted
 	}
-	formatted = formatRef(ref, table, map[TypeID]bool{})
+	formatted = CanonicalFormatter{Table: table}.Type(ref)
 	table.cache.Lock()
 	table.cache.formatted[ref] = formatted
 	table.cache.Unlock()
@@ -114,26 +114,47 @@ func FormatWithTable(table *TypeTable, ref TypeRef) string {
 }
 
 func FormatSignature(table *TypeTable, signature FunctionSignature) string {
-	return formatFunctionSignature(table, signature, map[TypeID]bool{})
+	return CanonicalFormatter{Table: table}.Signature(signature)
 }
 
-func formatRef(ref TypeRef, table *TypeTable, seen map[TypeID]bool) string {
-	if ref.Kind == Void {
+// CanonicalFormatter renders type graphs for compiler and runtime boundaries.
+// MapName can qualify or localize names without modifying the shared table.
+// ExplicitVoid emits the result marker required by runtime method dispatch.
+type CanonicalFormatter struct {
+	Table        *TypeTable
+	MapName      func(TypeKey) TypeKey
+	ExplicitVoid bool
+}
+
+func (f CanonicalFormatter) Type(ref TypeRef) string {
+	return f.formatRef(ref, make(map[TypeID]bool))
+}
+
+func (f CanonicalFormatter) Signature(signature FunctionSignature) string {
+	return f.formatSignature(signature, make(map[TypeID]bool))
+}
+
+func (f CanonicalFormatter) formatRef(ref TypeRef, seen map[TypeID]bool) string {
+	switch ref.Kind {
+	case Void:
 		return "Void"
-	}
-	if ref.Kind == Any {
+	case Any:
 		return "Any"
-	}
-	if ref.Kind == Primitive {
+	case Primitive:
 		return PrimitiveName(ref.Primitive)
-	}
-	if ref.Kind == Named {
+	case Named:
+		if f.MapName != nil {
+			ref.Named = f.MapName(ref.Named)
+		}
+		if ref.Named.ModulePath == "" {
+			return string(ref.Named.DeclID)
+		}
 		return ref.Named.ModulePath + "." + string(ref.Named.DeclID)
 	}
-	if table == nil || ref.Node == "" || seen[ref.Node] {
+	if f.Table == nil || ref.Node == "" || seen[ref.Node] {
 		return KindName(ref.Kind)
 	}
-	node, ok := table.Node(ref)
+	node, ok := f.Table.Node(ref)
 	if !ok {
 		return KindName(ref.Kind)
 	}
@@ -141,13 +162,16 @@ func formatRef(ref TypeRef, table *TypeTable, seen map[TypeID]bool) string {
 	defer delete(seen, ref.Node)
 	switch node.Kind {
 	case Slice:
-		return "Slice<" + formatRef(node.Elem, table, seen) + ">"
+		return "Slice<" + f.formatRef(node.Elem, seen) + ">"
 	case Array:
-		return fmt.Sprintf("Array<%d, %s>", node.Length, formatRef(node.Elem, table, seen))
+		if node.Length == UnknownArrayLength {
+			return ""
+		}
+		return "Array<" + strconv.FormatInt(node.Length, 10) + ", " + f.formatRef(node.Elem, seen) + ">"
 	case Map:
-		return "Map<" + formatRef(node.Key, table, seen) + ", " + formatRef(node.Elem, table, seen) + ">"
+		return "Map<" + f.formatRef(node.Key, seen) + ", " + f.formatRef(node.Elem, seen) + ">"
 	case Pointer:
-		return "Ptr<" + formatRef(node.Elem, table, seen) + ">"
+		return "Ptr<" + f.formatRef(node.Elem, seen) + ">"
 	case Waitable:
 		prefix := "Waitable<"
 		switch node.Direction {
@@ -156,23 +180,22 @@ func formatRef(ref TypeRef, table *TypeTable, seen map[TypeID]bool) string {
 		case ChannelSend:
 			prefix = "SendWaitable<"
 		}
-		return prefix + formatRef(node.Elem, table, seen) + ">"
+		return prefix + f.formatRef(node.Elem, seen) + ">"
 	case Function:
 		if node.Signature == nil {
 			return "function() Void"
 		}
-		return formatFunctionSignature(table, *node.Signature, seen)
+		return f.formatSignature(*node.Signature, seen)
+	case Tuple:
+		items := make([]string, len(node.Tuple))
+		for i, item := range node.Tuple {
+			items[i] = f.formatRef(item, seen)
+		}
+		return "tuple(" + strings.Join(items, ", ") + ")"
 	case Struct:
 		fields := make([]string, len(node.Fields))
 		for i, field := range node.Fields {
-			prefix := ""
-			if field.Embedded {
-				prefix = "embedded "
-			}
-			fields[i] = prefix + field.Name + ":" + formatRef(field.Type, table, seen)
-			if field.Tag != "" {
-				fields[i] += " `" + field.Tag + "`"
-			}
+			fields[i] = FormatStructField(field, f.formatRef(field.Type, seen))
 		}
 		return "struct{" + strings.Join(fields, ",") + "}"
 	case Interface:
@@ -182,7 +205,7 @@ func formatRef(ref TypeRef, table *TypeTable, seen map[TypeID]bool) string {
 		members := make([]string, 0, len(node.Terms)+len(node.Methods))
 		union := make([]string, 0)
 		for _, term := range node.Terms {
-			member := formatRef(term.Type, table, seen)
+			member := f.formatRef(term.Type, seen)
 			if term.Approx {
 				member = "~" + member
 			}
@@ -196,7 +219,7 @@ func formatRef(ref TypeRef, table *TypeTable, seen map[TypeID]bool) string {
 			members = append([]string{strings.Join(union, "|")}, members...)
 		}
 		for _, method := range node.Methods {
-			members = append(members, method.Name+":"+formatFunctionSignature(table, method.Signature, seen))
+			members = append(members, FormatMethodName(method)+":"+f.formatSignature(method.Signature, seen))
 		}
 		return "interface{" + strings.Join(members, ",") + "}"
 	case TypeParameter:
@@ -205,33 +228,59 @@ func formatRef(ref TypeRef, table *TypeTable, seen map[TypeID]bool) string {
 		}
 		return KindName(node.Kind)
 	case Instance:
-		parts := []string{formatRef(node.Base, table, seen)}
+		parts := []string{f.formatRef(node.Base, seen)}
 		for _, argument := range node.TypeArgs {
-			parts = append(parts, formatRef(argument, table, seen))
+			parts = append(parts, f.formatRef(argument, seen))
 		}
 		return "Instance<" + strings.Join(parts, ", ") + ">"
 	default:
 		if !emptyTypeKey(node.Identity) {
-			return node.Identity.ModulePath + "." + string(node.Identity.DeclID)
+			return f.formatRef(TypeRef{Kind: Named, Named: node.Identity}, seen)
 		}
 		return KindName(node.Kind)
 	}
 }
 
-func formatFunctionSignature(table *TypeTable, signature FunctionSignature, seen map[TypeID]bool) string {
+// FormatStructField encodes field identity at the canonical type text boundary.
+func FormatStructField(field Field, typeText string) string {
+	name := field.Name
+	if field.PackagePath != "" {
+		name = field.PackagePath + "." + name
+	}
+	if field.Embedded {
+		name = "embedded " + name
+	}
+	if field.Tag != "" {
+		typeText += " `" + field.Tag + "`"
+	}
+	return name + ":" + typeText
+}
+
+// FormatMethodName preserves an unexported method's owner in canonical text.
+func FormatMethodName(method Method) string {
+	key := methodKey(method)
+	if owner, name, qualified := strings.Cut(key, ":"); qualified {
+		return owner + "." + name
+	}
+	return key
+}
+
+func (f CanonicalFormatter) formatSignature(signature FunctionSignature, seen map[TypeID]bool) string {
 	params := make([]string, len(signature.Params))
 	for i, param := range signature.Params {
-		params[i] = formatRef(param.Type, table, seen)
+		params[i] = f.formatRef(param.Type, seen)
 		if signature.Variadic && i == len(params)-1 {
 			params[i] = "variadic " + params[i]
 		}
 	}
 	results := make([]string, len(signature.Results))
 	for i, result := range signature.Results {
-		results[i] = formatRef(result, table, seen)
+		results[i] = f.formatRef(result, seen)
 	}
 	result := ""
-	if len(results) == 1 {
+	if len(results) == 0 && f.ExplicitVoid {
+		result = " Void"
+	} else if len(results) == 1 {
 		result = " " + results[0]
 	} else if len(results) > 1 {
 		result = " tuple(" + strings.Join(results, ", ") + ")"

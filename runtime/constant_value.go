@@ -6,77 +6,63 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
-	"strings"
 
+	"github.com/d7z-team/mini-go/compiler/types"
 	"github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
-func (m *moduleInstance) decodeConstant(typ any, raw json.RawMessage) (vmValue, error) {
-	return decodeConstantAs(m, m.resolvedRuntimeType(typ), raw)
-}
-
-func decodeConstantAs(module *moduleInstance, runtimeType vmType, raw json.RawMessage) (vmValue, error) {
-	typeText := runtimeType.String()
+func (m *moduleInstance) decodeConstant(typ vmType, raw json.RawMessage) (vmValue, error) {
+	// Resolve the declared reference once. Looking up its display text can
+	// bind a primitive such as String to a package declaration of that name.
+	typ = m.resolvedRuntimeType(typ)
 	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
-		if module.isSliceType(typeText) {
-			return newVMValue(runtimeType, (*vmSlice)(nil)), nil
+		if typ.Is(types.Slice) {
+			return newVMValue(typ, (*vmSlice)(nil)), nil
 		}
-		return newVMValue(runtimeType, nil), nil
+		return newVMValue(typ, nil), nil
 	}
-	kind := typeText
-	if module != nil {
-		if underlying, ok := module.underlyingType(kind); ok {
-			kind = strings.TrimSpace(underlying)
-		}
-	}
-	switch kind {
-	case "Bool":
+	switch {
+	case typ.Primitive(types.PrimitiveBool):
 		var out bool
 		if err := json.Unmarshal(raw, &out); err != nil {
 			return vmValue{}, err
 		}
-		return newVMValue(runtimeType, out), nil
-	case "String":
+		return newVMValue(typ, out), nil
+	case typ.Primitive(types.PrimitiveString):
 		out, err := bytecode.DecodeStringConstant(raw)
 		if err != nil {
 			return vmValue{}, err
 		}
-		return newVMValue(runtimeType, out), nil
-	default:
-		if module != nil && module.isByteSliceType(runtimeType) {
-			var encoded string
-			if err := json.Unmarshal(raw, &encoded); err != nil {
-				return vmValue{}, err
-			}
-			data, err := base64.StdEncoding.DecodeString(encoded)
-			if err != nil {
-				return vmValue{}, err
-			}
-			return newByteSliceHeaderValue(runtimeType, data, len(data), len(data)), nil
-		}
-		if out, ok, err := decodeNumericConstant(kind, raw); ok || err != nil {
-			if err != nil {
-				return vmValue{}, err
-			}
-			out.Type = runtimeType
-			return out, nil
-		}
-		var number json.Number
-		decoder := json.NewDecoder(bytes.NewReader(raw))
-		decoder.UseNumber()
-		if err := decoder.Decode(&number); err == nil {
-			out, err := strconv.ParseInt(number.String(), 10, 64)
-			if err != nil {
-				return vmValue{}, err
-			}
-			return newVMValue(runtimeType, out), nil
-		}
-		var out any
-		if err := json.Unmarshal(raw, &out); err != nil {
+		return newVMValue(typ, out), nil
+	case m.isByteSliceType(typ):
+		var encoded string
+		if err := json.Unmarshal(raw, &encoded); err != nil {
 			return vmValue{}, err
 		}
-		return newVMValue(runtimeType, out), nil
+		data, err := base64.StdEncoding.DecodeString(encoded)
+		if err != nil {
+			return vmValue{}, err
+		}
+		return newByteSliceHeaderValue(typ, data, len(data), len(data)), nil
 	}
+	if out, ok, err := decodeNumericConstant(typ, raw); ok || err != nil {
+		return out, err
+	}
+	var number json.Number
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&number); err == nil {
+		out, err := strconv.ParseInt(number.String(), 10, 64)
+		if err != nil {
+			return vmValue{}, err
+		}
+		return newVMValue(typ, out), nil
+	}
+	var out any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return vmValue{}, err
+	}
+	return newVMValue(typ, out), nil
 }
 
 func truthy(value vmValue) (bool, error) {

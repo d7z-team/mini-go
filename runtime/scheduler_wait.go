@@ -135,7 +135,18 @@ func (machine *executionMachine) wakeBlocked() error {
 					}
 					continue
 				}
-				return err
+				err = machine.vm.classifyMemoryLimit(err)
+				if task.scope == nil || task.scope.program || !isScopePolicyError(err) {
+					return err
+				}
+				foreground := machine.foreground == task.scope
+				machine.cancelScope(task.scope, err)
+				if foreground {
+					return err
+				}
+				i = 0
+				progress = true
+				continue
 			}
 			if !ready {
 				i++

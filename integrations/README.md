@@ -4,8 +4,10 @@
 [本地 testdata](testdata/)，共享辅助函数集中在 `test_helpers_test.go`。多个组件或语言共同消费的源码、镜像和预期由根
 [testdata](../testdata/README.md) 维护。
 
+与官方 Go 对照的跨包源码集中在[语言差分项目](../testdata/syntax/oracle/projects/)，集成测试从同一目录加载。
+
 覆盖编译产物加载、源码语义、缓存和优化、宿主能力、调试，以及 RPC 服务发布、热更新和跨进程通信。
-数据目录与事实源分工见[共享测试数据](../testdata/README.md#目录-owner)。
+数据目录与事实源分工见[共享测试数据](../testdata/README.md#目录分工)。
 
 ## 运行
 

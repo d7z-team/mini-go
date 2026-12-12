@@ -198,14 +198,6 @@ func encodeFixedJSON(value any) ([]byte, error, bool) {
 		} else {
 			w.encodeReturnPayload(v)
 		}
-	case DeferPayload:
-		w.encodeDeferPayload(&v)
-	case *DeferPayload:
-		if v == nil {
-			w.data = append(w.data, "null"...)
-		} else {
-			w.encodeDeferPayload(v)
-		}
 	case CallImportPayload:
 		w.encodeCallImportPayload(&v)
 	case *CallImportPayload:
@@ -807,20 +799,6 @@ func (w *canonicalBuffer) encodeDebugScope(v *DebugScope) {
 	}
 	w.data = append(w.data, '}')
 }
-func (w *canonicalBuffer) encodeDeferPayload(v *DeferPayload) {
-	w.data = append(w.data, '{')
-	comma := false
-	_ = comma
-	if v.OwnerDepth != 0 {
-		if comma {
-			w.data = append(w.data, ',')
-		}
-		comma = true
-		w.data = append(w.data, "\"owner_depth\":"...)
-		w.data = strconv.AppendInt(w.data, int64(v.OwnerDepth), 10)
-	}
-	w.data = append(w.data, '}')
-}
 func (w *canonicalBuffer) encodeDescriptorTables(v *DescriptorTables) {
 	w.data = append(w.data, '{')
 	comma := false
@@ -1239,25 +1217,6 @@ func (w *canonicalBuffer) encodeDescriptorTables(v *DescriptorTables) {
 					w.data = append(w.data, ',')
 				}
 				w.encodeReturnPayload(&v.Return[i0])
-			}
-			w.data = append(w.data, ']')
-		}
-	}
-	if len(v.Defer) != 0 {
-		if comma {
-			w.data = append(w.data, ',')
-		}
-		comma = true
-		w.data = append(w.data, "\"defer\":"...)
-		if v.Defer == nil {
-			w.data = append(w.data, "null"...)
-		} else {
-			w.data = append(w.data, '[')
-			for i0 := range v.Defer {
-				if i0 > 0 {
-					w.data = append(w.data, ',')
-				}
-				w.encodeDeferPayload(&v.Defer[i0])
 			}
 			w.data = append(w.data, ']')
 		}
@@ -3097,6 +3056,14 @@ func (w *canonicalBuffer) encodeField(v *types.Field) {
 		w.data = append(w.data, "\"embedded\":"...)
 		w.data = strconv.AppendBool(w.data, bool(v.Embedded))
 	}
+	if len(v.PackagePath) != 0 {
+		if comma {
+			w.data = append(w.data, ',')
+		}
+		comma = true
+		w.data = append(w.data, "\"package_path\":"...)
+		w.string(string(v.PackagePath))
+	}
 	w.data = append(w.data, '}')
 }
 func (w *canonicalBuffer) encodeFunctionSignature(v *types.FunctionSignature) {
@@ -3189,6 +3156,14 @@ func (w *canonicalBuffer) encodeMethod(v *types.Method) {
 		w.data = append(w.data, "\"module_path\":"...)
 		w.string(string(v.ModulePath))
 	}
+	if len(v.DefinitionModule) != 0 {
+		if comma {
+			w.data = append(w.data, ',')
+		}
+		comma = true
+		w.data = append(w.data, "\"definition_module\":"...)
+		w.string(string(v.DefinitionModule))
+	}
 	w.data = append(w.data, '}')
 }
 func (w *canonicalBuffer) encodeTypeKey(v *types.TypeKey) {
@@ -3247,6 +3222,14 @@ func (w *canonicalBuffer) encodeTypeNode(v *types.TypeNode) {
 	comma = true
 	w.data = append(w.data, "\"identity\":"...)
 	w.encodeTypeKey(&v.Identity)
+	if len(v.InstanceModule) != 0 {
+		if comma {
+			w.data = append(w.data, ',')
+		}
+		comma = true
+		w.data = append(w.data, "\"instance_module\":"...)
+		w.string(string(v.InstanceModule))
+	}
 	if v.Alias {
 		if comma {
 			w.data = append(w.data, ',')
@@ -4564,39 +4547,6 @@ func decodeFixedPayload(raw []byte, output any) (bool, error) {
 			}
 		}
 		return true, nil
-	case *DeferPayload:
-		if v == nil {
-			return false, nil
-		}
-		r := payloadObject{raw: raw, pos: 1}
-		var seen uint64
-		for r.next() {
-			var err error
-			switch {
-			case r.name == "owner_depth":
-				if seen&(1<<0) != 0 {
-					return true, fmt.Errorf("json: duplicate field %q", r.name)
-				}
-				seen |= 1 << 0
-				if bytes.Equal(bytes.TrimSpace(r.value), []byte("null")) {
-					return true, fmt.Errorf("json: null is not valid for field %q", r.name)
-				}
-				if text := string(bytes.TrimSpace(r.value)); text != "null" {
-					parsed, parseErr := strconv.ParseInt(text, 10, 0)
-					if parseErr == nil {
-						v.OwnerDepth = int(parsed)
-					} else {
-						err = json.Unmarshal(r.value, &v.OwnerDepth)
-					}
-				}
-			default:
-				return true, fmt.Errorf("json: unknown field %q", r.name)
-			}
-			if err != nil {
-				return true, err
-			}
-		}
-		return true, nil
 	case *CallImportPayload:
 		if v == nil {
 			return false, nil
@@ -5340,7 +5290,6 @@ func (CallPayload) instructionPayload()          {}
 func (CallInterfacePayload) instructionPayload() {}
 func (ClosurePayload) instructionPayload()       {}
 func (ReturnPayload) instructionPayload()        {}
-func (DeferPayload) instructionPayload()         {}
 func (CallImportPayload) instructionPayload()    {}
 func (TypeDispatchPayload) instructionPayload()  {}
 func (SwitchValuePayload) instructionPayload()   {}
@@ -5549,11 +5498,6 @@ func (v ReturnPayload) descriptorBytes() int {
 	n += 8
 	return n
 }
-func (v DeferPayload) descriptorBytes() int {
-	n := 0
-	n += 8
-	return n
-}
 func (v CallImportPayload) descriptorBytes() int {
 	n := 0
 	n += 16 + len(v.Route)
@@ -5700,8 +5644,6 @@ func clonePayload(value Payload) Payload {
 		return v
 	case ReturnPayload:
 		return v
-	case DeferPayload:
-		return v
 	case CallImportPayload:
 		return v
 	case TypeDispatchPayload:
@@ -5782,8 +5724,6 @@ func descriptorBytes(value Payload) int {
 		return v.descriptorBytes()
 	case ReturnPayload:
 		return v.descriptorBytes()
-	case DeferPayload:
-		return v.descriptorBytes()
 	case CallImportPayload:
 		return v.descriptorBytes()
 	case TypeDispatchPayload:
@@ -5848,8 +5788,6 @@ func (w *canonicalBuffer) payload(value Payload) {
 		w.encodeClosurePayload(&v)
 	case ReturnPayload:
 		w.encodeReturnPayload(&v)
-	case DeferPayload:
-		w.encodeDeferPayload(&v)
 	case CallImportPayload:
 		w.encodeCallImportPayload(&v)
 	case TypeDispatchPayload:
@@ -5980,11 +5918,6 @@ func ReadInstructionPayload(value Payload, output any) error {
 			*v = p
 			return nil
 		}
-	case *DeferPayload:
-		if p, ok := value.(DeferPayload); ok && v != nil {
-			*v = p
-			return nil
-		}
 	case *CallImportPayload:
 		if p, ok := value.(CallImportPayload); ok && v != nil {
 			*v = p
@@ -6103,12 +6036,6 @@ func decodePayload(op string, raw json.RawMessage) (Payload, error) {
 		return v, nil
 	case "return":
 		var v ReturnPayload
-		if err := DecodeInstructionPayload(raw, &v); err != nil {
-			return nil, err
-		}
-		return v, nil
-	case "defer_push":
-		var v DeferPayload
 		if err := DecodeInstructionPayload(raw, &v); err != nil {
 			return nil, err
 		}

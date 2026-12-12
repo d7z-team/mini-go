@@ -13,7 +13,13 @@ import (
 	"github.com/d7z-team/mini-go/rpc"
 )
 
-const defaultMaxConnections = 4096
+const (
+	defaultMaxConnections = 512
+	// DefaultSharedBytes is the wire buffer budget across Gateway sessions.
+	DefaultSharedBytes = 128 << 20
+	// DefaultSharedHandlers is the admitted handler budget across sessions.
+	DefaultSharedHandlers = 256
+)
 
 // PeerInfoFunc derives authenticated connection metadata from an upgraded HTTP request.
 type PeerInfoFunc func(*http.Request) (rpc.PeerInfo, error)
@@ -25,12 +31,14 @@ type ServerOptions struct {
 	// whose asynchronous cleanup has not completed. Zero selects the default.
 	MaxConnections int
 	// Budget shares wire storage and admitted handlers across every session.
-	Budget          *rpc.Budget
-	PeerInfo        PeerInfoFunc
-	Publications    *PublicationRegistry
-	Drain           func(context.Context) error
-	TLSConfig       *tls.Config
-	ShutdownTimeout time.Duration
+	Budget            *rpc.Budget
+	PeerInfo          PeerInfoFunc
+	Publications      *PublicationRegistry
+	Drain             func(context.Context) error
+	TLSConfig         *tls.Config
+	ShutdownTimeout   time.Duration
+	HandshakeTimeout  time.Duration
+	ReadHeaderTimeout time.Duration
 }
 
 // Server accepts WebSocket sessions and owns their Endpoint lifetimes. It does
@@ -61,12 +69,27 @@ func NewServer(binder rpc.Binder, options ServerOptions) (*Server, error) {
 	if options.MaxConnections == 0 {
 		options.MaxConnections = defaultMaxConnections
 	}
-	if options.ShutdownTimeout <= 0 {
+	if options.HandshakeTimeout < 0 || options.ReadHeaderTimeout < 0 || options.ShutdownTimeout < 0 {
+		return nil, errors.New("Gateway timeouts cannot be negative")
+	}
+	if options.ShutdownTimeout == 0 {
 		options.ShutdownTimeout = 30 * time.Second
+	}
+	if options.HandshakeTimeout == 0 {
+		options.HandshakeTimeout = 5 * time.Second
+	}
+	if options.ReadHeaderTimeout == 0 {
+		options.ReadHeaderTimeout = 5 * time.Second
+	}
+	if options.Endpoint.MaxCallDuration == 0 {
+		options.Endpoint.MaxCallDuration = 30 * time.Second
+	}
+	if err := rpc.ValidateEndpointOptions(options.Endpoint); err != nil {
+		return nil, err
 	}
 	if options.Budget == nil {
 		var err error
-		options.Budget, err = rpc.NewBudget(512<<20, 1024)
+		options.Budget, err = rpc.NewBudget(DefaultSharedBytes, DefaultSharedHandlers)
 		if err != nil {
 			return nil, err
 		}
@@ -113,14 +136,20 @@ func (server *Server) serveSession(writer http.ResponseWriter, request *http.Req
 		server.handlers.Done()
 	}()
 
+	handshake, cancel := context.WithTimeout(request.Context(), server.options.HandshakeTimeout)
+	defer cancel()
 	peer := rpc.PeerInfo{}
 	if server.options.PeerInfo != nil {
 		var err error
-		peer, err = server.options.PeerInfo(request)
+		peer, err = server.options.PeerInfo(request.WithContext(handshake))
 		if err != nil {
 			http.Error(writer, err.Error(), http.StatusUnauthorized)
 			return
 		}
+	}
+	if handshake.Err() != nil {
+		http.Error(writer, "Gateway handshake deadline exceeded", http.StatusRequestTimeout)
+		return
 	}
 	conn, err := websocket.Accept(writer, request, &websocket.AcceptOptions{
 		Subprotocols:    []string{rpc.EndpointProtocol},
@@ -130,7 +159,7 @@ func (server *Server) serveSession(writer http.ResponseWriter, request *http.Req
 		return
 	}
 	if conn.Subprotocol() != rpc.EndpointProtocol {
-		_ = conn.Close(websocket.StatusProtocolError, "WebSocket subprotocol mismatch")
+		_ = conn.CloseNow()
 		return
 	}
 	conn.SetReadLimit(int64(rpc.NormalizeLimits(server.options.Endpoint.Limits).MaxFrameBytes))
@@ -164,7 +193,11 @@ func (server *Server) serveSession(writer http.ResponseWriter, request *http.Req
 			_ = endpoint.Close()
 		}
 	}
-	if publication {
+	err = endpoint.Ready(handshake)
+	cancel()
+	if err != nil {
+		_ = endpoint.Close()
+	} else if publication {
 		if server.options.Publications == nil {
 			_ = endpoint.Close()
 		} else {
@@ -264,7 +297,7 @@ func Serve(ctx context.Context, listener *Listener, server *Server) error {
 	if server.options.Publications != nil {
 		mux.HandleFunc(publicationWebSocketPath, server.servePublicationHTTP)
 	}
-	httpServer := &http.Server{Handler: mux, TLSConfig: server.options.TLSConfig}
+	httpServer := &http.Server{Handler: mux, TLSConfig: server.options.TLSConfig, ReadHeaderTimeout: server.options.ReadHeaderTimeout}
 	stop := make(chan struct{})
 	go func() {
 		select {

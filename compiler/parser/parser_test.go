@@ -277,24 +277,6 @@ func Named(a, b int, cb func(string, string, input.Span)) {}
 	}
 }
 
-func TestParseSourcePanicStatement(t *testing.T) {
-	source := `package main
-
-func Run() {
-	panic("boom")
-}
-`
-	result := ParseSource("example/panic", "panic.mgo", source)
-	requireNoDiagnostics(t, result)
-	run := findDecl(t, result.Program.Files[0].Decls, ast.DeclFunc, "Run")
-	if len(run.Func.Body.Stmts) != 1 || run.Func.Body.Stmts[0].Kind != ast.StmtPanic {
-		t.Fatalf("expected panic statement, got %+v", run.Func.Body.Stmts)
-	}
-	if run.Func.Body.Stmts[0].Expr == nil || run.Func.Body.Stmts[0].Expr.Literal != `"boom"` {
-		t.Fatalf("unexpected panic expression: %+v", run.Func.Body.Stmts[0].Expr)
-	}
-}
-
 func TestInheritedConstantCallsKeepIndependentIotaAndTypes(t *testing.T) {
 	result := ParseSource("sample", "main.mgo", "package sample\nconst ( A = max(iota, 0); B; C )\n")
 	requireNoDiagnostics(t, result)
@@ -303,7 +285,7 @@ func TestInheritedConstantCallsKeepIndependentIotaAndTypes(t *testing.T) {
 	}
 	for index, decl := range result.Program.Files[0].Decls {
 		call := decl.Const.Values[0]
-		if call.Args[0].Literal != []string{"0", "1", "2"}[index] {
+		if call.Args[0].Name != "iota" || decl.Const.ConstIndex != index {
 			t.Fatalf("constant %d inherited rewritten arguments: %+v", index, call.Args)
 		}
 	}
@@ -318,14 +300,8 @@ func TestInheritedConstantCallsKeepIndependentIotaAndTypes(t *testing.T) {
 	}
 }
 
-func TestParseSourceConstIotaLiteralAndBuiltinTypeArgs(t *testing.T) {
+func TestParseSourceLiteralsAndBuiltinTypeArgs(t *testing.T) {
 	source := `package main
-
-const (
-	A = iota
-	B
-	C = iota + 10
-)
 
 func Run() {
 	_ = "a\x62"
@@ -343,12 +319,6 @@ func Run() {
 	result := ParseSource("example/literals", "literals.mgo", source)
 	requireNoDiagnostics(t, result)
 	decls := result.Program.Files[0].Decls
-	if decls[0].Const.Values[0].Literal != "0" || decls[1].Const.Values[0].Literal != "1" {
-		t.Fatalf("unexpected iota values: %+v %+v", decls[0].Const.Values, decls[1].Const.Values)
-	}
-	if decls[2].Const.Values[0].Right == nil || decls[2].Const.Values[0].Right.Literal != "10" {
-		t.Fatalf("unexpected explicit iota expression: %+v", decls[2].Const.Values)
-	}
 	run := findDecl(t, decls, ast.DeclFunc, "Run")
 	body := run.Func.Body.Stmts
 	if body[0].Right[0].Literal != `"ab"` || body[1].Right[0].Literal != "30028" || body[2].Right[0].Literal != "0x2a" {
@@ -411,8 +381,8 @@ func TestParseSourceParenthesizedTypeForms(t *testing.T) {
 	source := `package main
 
 func Run(value any, fn func(int) int) int {
-	values := ([]int){1, 2}
-	holder := (struct{ Values []int }){Values: values}
+	values := ([]int{1, 2})
+	holder := (struct{ Values []int }{Values: values})
 	made := make(([]int), 2)
 	_ = new((map[string]int))
 	_ = value.((interface{}))
@@ -431,10 +401,10 @@ func Run(value any, fn func(int) int) int {
 	run := findDecl(t, result.Program.Files[0].Decls, ast.DeclFunc, "Run")
 	body := run.Func.Body.Stmts
 	if got := body[0].Right[0]; got.Kind != ast.ExprComposite || got.Type.Kind != ast.TypeSlice {
-		t.Fatalf("expected parenthesized slice composite type, got %+v", got)
+		t.Fatalf("expected parenthesized slice literal, got %+v", got)
 	}
 	if got := body[1].Right[0]; got.Kind != ast.ExprComposite || got.Type.Kind != ast.TypeStruct {
-		t.Fatalf("expected parenthesized struct composite type, got %+v", got)
+		t.Fatalf("expected parenthesized struct literal, got %+v", got)
 	}
 	if got := body[2].Right[0]; got.Kind != ast.ExprCall || len(got.Args) == 0 || got.Args[0].Type.Kind != ast.TypeSlice {
 		t.Fatalf("expected parenthesized make slice type argument, got %+v", got)

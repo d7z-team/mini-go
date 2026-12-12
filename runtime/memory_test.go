@@ -117,7 +117,7 @@ func TestCollectionKeepsNamedResultAtFunctionEnd(t *testing.T) {
 	if err := engine.collectMajorManaged(); err != nil {
 		t.Fatal(err)
 	}
-	values, err := active.currentResultValues()
+	values, err := active.currentResultValues(false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -507,7 +507,7 @@ func TestDeferAdmissionFailureLeavesNoPublishedControlRecord(t *testing.T) {
 		ID: "fn.entry", Signature: testSignature("function() Void"),
 		Code: testMicroCode([]string{"function() Void"}, []ir.Instruction{
 			{Op: ir.OpMakeClosure, Payload: ir.ClosurePayload{Function: "fn.cleanup"}},
-			{Op: ir.OpDeferPush, Payload: ir.DeferPayload{}},
+			{Op: ir.OpDeferPush},
 			{Op: ir.OpReturn, Payload: ir.ReturnPayload{}},
 		}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, nil}}),
 	}, {

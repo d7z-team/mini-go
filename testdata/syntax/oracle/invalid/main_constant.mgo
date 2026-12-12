@@ -1,0 +1,3 @@
+package main
+
+const main = 1 // ERROR hirgen.main.declaration

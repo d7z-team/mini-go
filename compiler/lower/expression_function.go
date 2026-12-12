@@ -11,7 +11,7 @@ import (
 func (l *lowerer) lowerExpressionsInLocalDeclTypes(decl ast.ValueDecl, scope *funcScope) ([]ir.Expression, bool) {
 	out := make([]ir.Expression, 0, len(decl.Values))
 	for i, value := range decl.Values {
-		if l.resolveSourceType(decl.Type) == "" && isNilLiteral(value) {
+		if l.resolveSourceType(decl.Type) == "" && l.semantic.IsNil(value) {
 			l.add("hirgen.var.nil", "variable initializer cannot use untyped nil without an explicit type", value.Span)
 			return nil, false
 		}

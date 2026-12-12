@@ -1,0 +1,9 @@
+package main
+
+func main() {
+	select {
+	case x := 1: // ERROR parser.select.comm
+		println(x)
+	default:
+	}
+}

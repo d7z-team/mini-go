@@ -133,7 +133,7 @@ func TestVMAppendExpandsEveryUTF8Byte(t *testing.T) {
 		t.Fatalf("result = %#v", result.Values)
 	}
 	slice, ok := result.Values[0].Data.(*vmSlice)
-	if !ok || !slice.ByteBacked || string(slice.ByteBacking[slice.Start:slice.Start+slice.Len]) != "α" {
+	if !ok || slice == nil || string(slice.bytes()) != "α" {
 		t.Fatalf("expanded bytes = %#v", result.Values[0])
 	}
 }

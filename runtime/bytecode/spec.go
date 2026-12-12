@@ -332,6 +332,8 @@ func typeRules() []string {
 	return []string{
 		"TypeRef.kind selects either an inline void/any/primitive/named value or a TypeTable node",
 		"named identity is the pair (module_path, decl_id)",
+		"a named node's name may carry a source display spelling independent of its identity",
+		"struct field identity includes package_path for unexported fields",
 		"slice and array are distinct kinds; array length is a non-negative part of type identity",
 		"function variadic metadata is retained in FunctionSignature",
 		"type parameters and instances are compiler-only and are rejected by runtime validation",

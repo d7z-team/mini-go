@@ -1,0 +1,41 @@
+package main
+
+func count(n int) int {
+loop:
+	if n == 0 {
+		return 42
+	}
+	n--
+	goto loop
+}
+
+func choose(n int) int {
+	switch n {
+	case 0:
+		fallthrough
+	default:
+		for {
+			switch n {
+			case 1:
+				break
+			}
+			return count(n)
+		}
+	}
+}
+
+func wait() int { select {} }
+func loop() int {
+	for {
+	}
+}
+
+func result(b bool) int {
+	if b {
+		return choose(1)
+	} else {
+		panic("unexpected result")
+	}
+}
+
+func main() { println(result(true)) }

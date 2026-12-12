@@ -10,7 +10,7 @@ import (
 
 func TestIntegrationSources(t *testing.T) {
 	t.Run("diagnostic", func(t *testing.T) {
-		engine := newIntegrationEngine(t, "compiler/diagnostic", "integration/diagnostic", target.Target{})
+		engine := newIntegrationEngine(t, "testdata/compiler/diagnostic", "integration/diagnostic", target.Target{})
 		result, err := engine.Check("integration/diagnostic")
 		if err != nil || result.OK() || len(result.Diagnostics) == 0 {
 			t.Fatalf("check: result=%#v err=%v", result, err)
@@ -18,7 +18,7 @@ func TestIntegrationSources(t *testing.T) {
 	})
 
 	t.Run("build tags", func(t *testing.T) {
-		engine := newIntegrationEngine(t, "compiler/tags", "integration/tags", target.Target{Tags: []string{"feature"}})
+		engine := newIntegrationEngine(t, "testdata/compiler/tags", "integration/tags", target.Target{Tags: []string{"feature"}})
 		program, result, err := engine.Compile("integration/tags", minigo.EntryPoint{Name: "answer", Function: "Answer"})
 		if err != nil || !result.OK() {
 			t.Fatalf("compile: result=%#v err=%v", result, err)
@@ -27,7 +27,7 @@ func TestIntegrationSources(t *testing.T) {
 	})
 
 	t.Run("compiler output", func(t *testing.T) {
-		engine := newIntegrationEngine(t, "compiler/simple", "integration/simple", target.Target{})
+		engine := newIntegrationEngine(t, "testdata/compiler/simple", "integration/simple", target.Target{})
 		program, result, err := engine.Compile("integration/simple",
 			minigo.EntryPoint{Name: "answer", Function: "Answer"},
 			minigo.EntryPoint{Name: "add", Function: "Add"},
@@ -40,7 +40,7 @@ func TestIntegrationSources(t *testing.T) {
 	})
 
 	t.Run("local shadowing", func(t *testing.T) {
-		engine := newIntegrationEngine(t, "compiler/shadow", "integration/shadow", target.Target{})
+		engine := newIntegrationEngine(t, "testdata/compiler/shadow", "integration/shadow", target.Target{})
 		program, result, err := engine.Compile("integration/shadow", minigo.EntryPoint{Name: "result", Function: "Result"})
 		if err != nil || !result.OK() {
 			t.Fatalf("compile: result=%#v err=%v", result, err)
@@ -49,7 +49,7 @@ func TestIntegrationSources(t *testing.T) {
 	})
 
 	t.Run("runtime values", func(t *testing.T) {
-		engine := newIntegrationEngine(t, "execution/runtime", "integration/runtime", target.Target{})
+		engine := newIntegrationEngine(t, "testdata/execution/runtime", "integration/runtime", target.Target{})
 		program, result, err := engine.Compile("integration/runtime",
 			minigo.EntryPoint{Name: "answer", Function: "Answer"},
 			minigo.EntryPoint{Name: "array-slice", Function: "ArraySliceMutation"},
@@ -62,7 +62,7 @@ func TestIntegrationSources(t *testing.T) {
 	})
 
 	t.Run("array storage", func(t *testing.T) {
-		engine := newIntegrationEngine(t, "execution/arrays", "integration/arrays", target.Target{})
+		engine := newIntegrationEngine(t, "testdata/execution/arrays", "integration/arrays", target.Target{})
 		program, result, err := engine.Compile("integration/arrays", minigo.EntryPoint{Name: "storage", Function: "StorageMutation"})
 		if err != nil || !result.OK() {
 			t.Fatalf("compile: result=%#v err=%v", result, err)
@@ -75,7 +75,7 @@ func TestIntegrationSources(t *testing.T) {
 	})
 
 	t.Run("deferred recover", func(t *testing.T) {
-		engine := newIntegrationEngine(t, "execution/recover", "integration/recover", target.Target{})
+		engine := newIntegrationEngine(t, "testdata/execution/recover", "integration/recover", target.Target{})
 		program, result, err := engine.Compile("integration/recover", minigo.EntryPoint{Name: "result", Function: "Result"})
 		if err != nil || !result.OK() {
 			t.Fatalf("compile: result=%#v err=%v", result, err)
@@ -84,7 +84,7 @@ func TestIntegrationSources(t *testing.T) {
 	})
 
 	t.Run("overloaded compound target", func(t *testing.T) {
-		engine := newIntegrationEngine(t, "execution/operators", "integration/operators", target.Target{})
+		engine := newIntegrationEngine(t, "testdata/execution/operators", "integration/operators", target.Target{})
 		program, result, err := engine.Compile("integration/operators", minigo.EntryPoint{Name: "result", Function: "Result"})
 		if err != nil || !result.OK() {
 			t.Fatalf("compile: result=%#v err=%v", result, err)

@@ -10,8 +10,9 @@ import (
 )
 
 type moduleRegistry struct {
-	modules  map[string]*moduleInstance
-	revision uint64
+	modules   map[string]*moduleInstance
+	instances map[types.TypeKey]*moduleInstance
+	revision  uint64
 }
 
 type moduleInitState uint8
@@ -76,12 +77,12 @@ type moduleInstance struct {
 	zeroValueCache               metadataCache[types.TypeRef, vmValue]
 	structFieldsCache            metadataCache[string, structFieldsResolution]
 	structSchemaCache            metadataCache[string, *structSchema]
-	interfaceMethodsCache        metadataCache[string, methodSetResolution]
+	interfaceMethodsCache        metadataCache[vmType, methodSetResolution]
 	declaredMethodSetCache       metadataCache[string, methodSetResolution]
 	valueMethodSetCache          metadataCache[string, methodSetResolution]
 	methodFunctionCache          metadataCache[string, methodFunctionResolution]
 	interfaceCalls               []atomic.Pointer[interfaceCallCache]
-	interfaceImplementationCache metadataCache[string, boolResolution]
+	interfaceImplementationCache metadataCache[[2]vmType, boolResolution]
 	typeInfoCache                metadataCache[types.TypeID, TypeInfo]
 }
 
@@ -201,6 +202,16 @@ func (r *moduleRegistry) addModule(instance *moduleInstance) error {
 	}
 	instance.registry = r
 	r.modules[path] = instance
+	for _, node := range instance.executable.Artifact.TypeTable.MaterializedInstances(path) {
+		previous := r.instances[node.Identity]
+		if previous == nil || path == node.Identity.ModulePath ||
+			previous.modulePath() != node.Identity.ModulePath && path < previous.modulePath() {
+			if r.instances == nil {
+				r.instances = make(map[types.TypeKey]*moduleInstance)
+			}
+			r.instances[node.Identity] = instance
+		}
+	}
 	r.revision++
 	return nil
 }
@@ -218,10 +229,8 @@ func (r *moduleRegistry) clone() *moduleRegistry {
 	if r == nil {
 		return out
 	}
-	for path, module := range r.modules {
-		cloned := module.clone()
-		cloned.registry = out
-		out.modules[path] = cloned
+	for _, module := range r.modules {
+		_ = out.addModule(module.clone())
 	}
 	out.revision = r.revision
 	return out

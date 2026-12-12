@@ -372,6 +372,24 @@ func Binary(operator string, left, right Value) (Value, bool) {
 		}
 		return Value{Text: strconv.FormatBool(value), Type: "Bool", Untyped: true}, true
 	}
+	shiftOperator := operator == "<<" || operator == ">>"
+	if shiftOperator {
+		var ok bool
+		for _, operand := range []*Value{&left, &right} {
+			if !operand.Untyped || integerType(operand.Type) {
+				continue
+			}
+			rational, numeric := operand.Rational()
+			if !numeric || operand.Imag != "" {
+				return Value{}, false
+			}
+			operand.Text, ok = rational.Integer()
+			if !ok {
+				return Value{}, false
+			}
+			operand.Type = "Int"
+		}
+	}
 	if left.Imag != "" || right.Imag != "" {
 		return complexBinary(operator, left, right)
 	}
@@ -444,7 +462,7 @@ func Binary(operator string, left, right Value) (Value, bool) {
 		return Value{}, false
 	}
 	left = numericFact(Rational{Numerator: out, Denominator: "1"}, left.Type, left.Untyped)
-	if operator == "<<" || operator == ">>" {
+	if shiftOperator {
 		return left, true
 	}
 	if left.Untyped && !right.Untyped {
@@ -456,10 +474,10 @@ func Binary(operator string, left, right Value) (Value, bool) {
 
 // Int64 returns the exact integer when it is representable by int64.
 func (value Value) Int64() (int64, bool) {
-	if value.IsString {
-		return 0, false
-	}
 	rational, ok := value.Rational()
+	if value.Untyped && value.Imag == "0" {
+		rational, ok = ParseRationalLiteral(value.Real)
+	}
 	if !ok {
 		return 0, false
 	}

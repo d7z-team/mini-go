@@ -25,7 +25,7 @@ func AnalyzeEffects(program hir.Program, imports map[string]InlineModule) map[st
 		var effects uint32
 		for i := range fn.Body {
 			s := &fn.Body[i]
-			if s.Kind == hir.StmtDefer {
+			if s.Kind == hir.StmtDefer || s.Kind == hir.StmtDeferGroup {
 				effects |= effectFrame
 			}
 			for root := range statementExpressions(s) {

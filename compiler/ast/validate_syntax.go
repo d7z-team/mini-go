@@ -17,12 +17,11 @@ func validateStatement(stmt Statement, add func(string, string, source.Span)) {
 	case StmtInvalid:
 	case StmtEmpty:
 	case StmtDecl:
-		decls := statementDecls(stmt)
-		if len(decls) == 0 {
+		if len(stmt.Decls) == 0 {
 			add("ast.stmt.decl.missing", "missing declaration statement payload", stmt.Span)
 			return
 		}
-		for _, decl := range decls {
+		for _, decl := range stmt.Decls {
 			validateDecl(decl, map[string]struct{}{}, add)
 		}
 	case StmtExpr, StmtDefer, StmtGo, StmtPanic:
@@ -32,7 +31,7 @@ func validateStatement(stmt Statement, add func(string, string, source.Span)) {
 		}
 		validateExpression(*stmt.Expr, add)
 	case StmtAssign:
-		if isIncDecAssign(stmt.Op) {
+		if stmt.Op == "++" || stmt.Op == "--" {
 			if len(stmt.Left) != 1 || len(stmt.Right) != 0 {
 				add("ast.stmt.assign.incdec.shape", "increment/decrement assignment requires one target and no right expressions", stmt.Span)
 			}
@@ -82,6 +81,9 @@ func validateStatement(stmt Statement, add func(string, string, source.Span)) {
 		}
 		validateBlock(stmt.Body, add)
 	case StmtSwitch, StmtSelect:
+		if stmt.Init != nil {
+			validateStatement(*stmt.Init, add)
+		}
 		if stmt.Expr != nil {
 			validateExpression(*stmt.Expr, add)
 		}
@@ -118,14 +120,6 @@ func validateStatement(stmt Statement, add func(string, string, source.Span)) {
 	default:
 		add("ast.stmt.kind.unknown", "unknown statement kind", stmt.Span)
 	}
-}
-
-func statementDecls(stmt Statement) []Decl {
-	return stmt.Decls
-}
-
-func isIncDecAssign(operator string) bool {
-	return operator == "++" || operator == "--"
 }
 
 func validateTypeExpr(typ TypeExpr, span source.Span, add func(string, string, source.Span)) {
@@ -286,7 +280,7 @@ func validateExpression(expr Expression, add func(string, string, source.Span)) 
 		if expr.Func == nil {
 			add("ast.expr.func.missing", "function expression requires a function body", expr.Span)
 		} else {
-			validateFuncDecl(*expr.Func, expr.Span, add)
+			validateFuncDecl(*expr.Func, add)
 		}
 	case ExprEmbed:
 		if len(expr.EmbedFiles) == 0 {

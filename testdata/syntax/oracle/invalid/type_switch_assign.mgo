@@ -1,0 +1,11 @@
+package main
+
+func Main(value any) {
+	var out any
+	switch out = value.(type) { // ERROR parser.typeswitch.guard.assign
+	case int:
+		_ = out
+	}
+}
+
+func main() {}

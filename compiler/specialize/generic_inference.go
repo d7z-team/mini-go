@@ -11,7 +11,17 @@ import (
 	"github.com/d7z-team/mini-go/compiler/types"
 )
 
-func (s *genericSpecializer) inferTypeArgs(generic genericDecl, args []ast.Expression, substitutions map[string]ast.TypeExpr, explicit []ast.TypeExpr, ellipsis bool) ([]ast.TypeExpr, bool) {
+func (s *genericSpecializer) inferTypeArgs(generic genericDecl, call ast.Expression, substitutions map[string]ast.TypeExpr, explicit []ast.TypeExpr) ([]ast.TypeExpr, bool) {
+	args, ellipsis := call.Args, call.Ellipsis
+	if s.activeAlias == "" && len(substitutions) == 0 && call.NodeID != 0 {
+		if fact, ok := s.info.Calls[call.NodeID]; ok && len(fact.TypeArgs) == len(generic.typeParams) {
+			resolved := make([]ast.TypeExpr, len(fact.TypeArgs))
+			for i, argument := range fact.TypeArgs {
+				resolved[i] = s.sourceTypeExpr(argument, call.Span)
+			}
+			return resolved, true
+		}
+	}
 	if len(explicit) > len(generic.typeParams) {
 		return nil, false
 	}
@@ -22,9 +32,32 @@ func (s *genericSpecializer) inferTypeArgs(generic genericDecl, args []ast.Expre
 		bindings[generic.typeParams[i].Name] = arg
 	}
 	params := generic.decl.Func.Params
-	for i := range args {
-		if args[i].Kind == ast.ExprLiteral && strings.TrimSpace(args[i].Literal) == "nil" {
-			continue
+	actuals := s.assignmentTypes(args, len(args), substitutions)
+	order := make([]int, 0, len(actuals))
+	var untyped []int
+	for i := range actuals {
+		if len(actuals) == len(args) && (s.info.Exprs[args[i].NodeID].Untyped || args[i].Kind == ast.ExprLiteral && args[i].Type == nil) {
+			untyped = append(untyped, i)
+		} else {
+			order = append(order, i)
+		}
+	}
+	sort.SliceStable(untyped, func(i, j int) bool {
+		return untypedNumberRank(actuals[untyped[i]]) > untypedNumberRank(actuals[untyped[j]])
+	})
+	typedCount := len(order)
+	order = append(order, untyped...)
+	for index, i := range order {
+		if index == typedCount && !s.inferConstraintBindings(generic, bindings) {
+			return nil, false
+		}
+		if len(bindings) == len(generic.typeParams) {
+			break
+		}
+		if len(actuals) == len(args) {
+			if _, genericFunc := s.functions[s.genericUseName(args[i])]; genericFunc || s.info.IsNil(args[i]) {
+				continue
+			}
 		}
 		paramIndex := i
 		if len(params) != 0 && params[len(params)-1].Variadic && paramIndex >= len(params)-1 {
@@ -33,17 +66,17 @@ func (s *genericSpecializer) inferTypeArgs(generic genericDecl, args []ast.Expre
 		if paramIndex >= len(params) {
 			break
 		}
-		if s.genericFunctionValue(args[i], substitutions) {
-			continue
-		}
-		actual, ok := s.expressionType(args[i], substitutions)
-		if !ok {
+		actual := actuals[i]
+		if actual.Kind == ast.TypeInvalid {
 			continue
 		}
 		pattern := cloneGenericType(params[paramIndex].Type)
 		s.qualifyImportedType(&pattern, generic.importAlias)
-		if params[paramIndex].Variadic && !(ellipsis && i == len(args)-1) && pattern.Kind == ast.TypeSlice && pattern.Elem != nil {
+		if params[paramIndex].Variadic && !(ellipsis && i == len(actuals)-1) && pattern.Kind == ast.TypeSlice && pattern.Elem != nil {
 			pattern = *pattern.Elem
+		}
+		if !hasUnboundTypeParameters(pattern, generic.typeParams, bindings) {
+			continue
 		}
 		if !s.inferGenericType(pattern, actual, generic.typeParams, bindings) {
 			return nil, false
@@ -63,25 +96,53 @@ func (s *genericSpecializer) inferTypeArgs(generic genericDecl, args []ast.Expre
 	return out, true
 }
 
-func (s *genericSpecializer) genericFunctionValue(expr ast.Expression, substitutions map[string]ast.TypeExpr) bool {
-	name := genericCalleeName(expr)
-	if expr.Kind == ast.ExprIndex || expr.Kind == ast.ExprIndexList {
-		name, _ = genericInstantiation(expr, substitutions)
+func untypedNumberRank(typ ast.TypeExpr) int {
+	switch canonicalGenericTypeName(typ.Name) {
+	case "Complex128":
+		return 4
+	case "Float64":
+		return 3
+	case "Int32":
+		return 2
+	case "Int":
+		return 1
+	default:
+		return 0
 	}
-	_, ok := s.functions[name]
-	return ok
+}
+
+func hasUnboundTypeParameters(typ ast.TypeExpr, params []ast.TypeParam, bindings map[string]ast.TypeExpr) bool {
+	unbound := false
+	ast.WalkTypes(&ast.Program{Files: []ast.File{{Decls: []ast.Decl{{Kind: ast.DeclType, Type: &ast.TypeDecl{Type: typ}}}}}}, func(typ *ast.TypeExpr) {
+		if typ.Kind == ast.TypeName && bindings[typ.Name].Kind == ast.TypeInvalid {
+			for _, param := range params {
+				if param.Name == typ.Name {
+					unbound = true
+					break
+				}
+			}
+		}
+	})
+	return unbound
 }
 
 func (s *genericSpecializer) inferConstraintBindings(generic genericDecl, bindings map[string]ast.TypeExpr) bool {
 	for pass := 0; pass < len(generic.typeParams); pass++ {
 		before := len(bindings)
 		for i := range generic.typeParams {
-			actual, ok := bindings[generic.typeParams[i].Name]
-			if !ok {
-				continue
-			}
 			constraint := cloneGenericType(generic.typeParams[i].Constraint)
 			s.qualifyImportedType(&constraint, generic.importAlias)
+			actual, ok := bindings[generic.typeParams[i].Name]
+			if !ok {
+				substituteGenericType(&constraint, bindings)
+				exact := s.singletonConstraintType(constraint)
+				if exact.Kind != ast.TypeInvalid && !hasUnboundTypeParameters(exact, generic.typeParams, bindings) {
+					exact = cloneGenericType(exact)
+					substituteGenericType(&exact, bindings)
+					bindings[generic.typeParams[i].Name] = exact
+				}
+				continue
+			}
 			if !s.inferConstraintType(actual, constraint, generic, bindings, map[string]bool{}) {
 				return false
 			}
@@ -91,6 +152,32 @@ func (s *genericSpecializer) inferConstraintBindings(generic genericDecl, bindin
 		}
 	}
 	return true
+}
+
+func (s *genericSpecializer) singletonConstraintType(constraint ast.TypeExpr) ast.TypeExpr {
+	seen := make(map[string]bool)
+	for {
+		key := genericTypeText(constraint)
+		if seen[key] {
+			return ast.TypeExpr{}
+		}
+		seen[key] = true
+		shape := s.underlyingTypeExpr(constraint, map[string]bool{})
+		if shape.Kind != ast.TypeInterface {
+			if constraint.Kind != ast.TypeInstance && key != "Any" && key != "comparable" {
+				return constraint
+			}
+			return ast.TypeExpr{}
+		}
+		switch {
+		case len(shape.Terms) == 1 && !shape.Terms[0].Approx && len(shape.Embeds) == 0:
+			constraint = shape.Terms[0].Type
+		case len(shape.Terms) == 0 && len(shape.Embeds) == 1:
+			constraint = shape.Embeds[0]
+		default:
+			return ast.TypeExpr{}
+		}
+	}
 }
 
 func (s *genericSpecializer) qualifyImportedType(typ *ast.TypeExpr, alias string) {
@@ -126,6 +213,17 @@ func (s *genericSpecializer) qualifyImportedType(typ *ast.TypeExpr, alias string
 			s.qualifyImportedType(&fields[i].Type, alias)
 		}
 	}
+	for i := range typ.Methods {
+		method := &typ.Methods[i]
+		if method.DefinitionModule == "" {
+			method.DefinitionModule = s.importPaths[alias]
+		}
+		for _, fields := range [][]ast.Field{method.Params, method.Results} {
+			for j := range fields {
+				s.qualifyImportedType(&fields[j].Type, alias)
+			}
+		}
+	}
 	for i := range typ.Embeds {
 		s.qualifyImportedType(&typ.Embeds[i], alias)
 	}
@@ -156,20 +254,12 @@ func (s *genericSpecializer) inferConstraintType(actual, constraint ast.TypeExpr
 		return ok
 	}
 	if constraint.Kind == ast.TypeInstance && constraint.Base != nil {
-		constraintName := genericTypeText(*constraint.Base)
-		decl, ok := s.types[constraintName]
-		if !ok || len(decl.typeParams) != len(constraint.TypeArgs) {
+		constraint = cloneGenericType(constraint)
+		substituteGenericType(&constraint, bindings)
+		resolved, decl, ok := s.expandConstraintInstance(constraint)
+		if !ok {
 			return true
 		}
-		args := make([]ast.TypeExpr, len(constraint.TypeArgs))
-		for i := range constraint.TypeArgs {
-			args[i] = cloneGenericType(constraint.TypeArgs[i])
-		}
-		for i := range args {
-			substituteGenericType(&args[i], bindings)
-		}
-		resolved := cloneGenericType(decl.decl.Type.Type)
-		substituteGenericType(&resolved, bindTypeArgs(decl.typeParams, args))
 		return s.inferConstraintType(actual, resolved, decl, bindings, seen)
 	}
 	if constraint.Kind != ast.TypeInterface {
@@ -202,19 +292,19 @@ func (s *genericSpecializer) inferConstraintType(actual, constraint ast.TypeExpr
 	methods := s.methodSets[genericTypeText(actual)]
 	for _, required := range constraint.Methods {
 		method, ok := methods[required.Name]
-		if !ok || len(method.decl.Params) != len(required.Params) || len(method.decl.Results) != len(required.Results) {
+		if !ok || len(method.Params) != len(required.Params) || len(method.Results) != len(required.Results) {
 			continue
 		}
 		trial := cloneTypeBindings(bindings)
 		matched := true
 		for i := range required.Params {
-			if !s.inferGenericType(required.Params[i].Type, method.decl.Params[i].Type, generic.typeParams, trial) {
+			if !s.inferGenericType(required.Params[i].Type, method.Params[i].Type, generic.typeParams, trial) {
 				matched = false
 				break
 			}
 		}
 		for i := 0; matched && i < len(required.Results); i++ {
-			if !s.inferGenericType(required.Results[i].Type, method.decl.Results[i].Type, generic.typeParams, trial) {
+			if !s.inferGenericType(required.Results[i].Type, method.Results[i].Type, generic.typeParams, trial) {
 				matched = false
 				break
 			}
@@ -337,6 +427,11 @@ func (s *genericSpecializer) expressionType(expr ast.Expression, substitutions m
 		if generated, ok := s.generatedFunc[genericCalleeName(*expr.Callee)]; ok && len(generated.Results) == 1 {
 			return generated.Results[0].Type, true
 		}
+		if call := s.info.Calls[expr.NodeID]; s.activeAlias == "" && call.Kind == check.CallConversion && call.Target.Valid() {
+			typ := s.sourceTypeExpr(call.Target, expr.Span)
+			s.rewriteType(&typ, substitutions)
+			return typ, true
+		}
 		name := genericCalleeName(*expr.Callee)
 		if _, ok := s.typeDefs[name]; ok && len(expr.Args) == 1 {
 			return ast.TypeExpr{Kind: ast.TypeName, Name: name, Span: expr.Span}, true
@@ -397,6 +492,14 @@ func (s *genericSpecializer) assignmentTypes(values []ast.Expression, targets in
 			}
 			return results
 		}
+		if fact := s.info.Exprs[values[0].NodeID]; s.activeAlias == "" && len(fact.Results) > 1 {
+			results := make([]ast.TypeExpr, len(fact.Results))
+			for i, ref := range fact.Results {
+				results[i] = s.sourceTypeExpr(ref, values[0].Span)
+				s.rewriteType(&results[i], substitutions)
+			}
+			return results
+		}
 	}
 	results := make([]ast.TypeExpr, len(values))
 	for i, value := range values {
@@ -426,6 +529,9 @@ func (s *genericSpecializer) normalizeSourceTypeNames(typ *ast.TypeExpr) {
 		modulePrefix := strings.TrimSpace(s.info.ModulePath) + "."
 		if s.info.ModulePath != "" && strings.HasPrefix(name, modulePrefix) {
 			name = strings.TrimPrefix(name, modulePrefix)
+			if lifted := s.liftedTypes[name]; lifted != "" {
+				name = lifted
+			}
 		} else {
 			aliases := make([]string, 0, len(s.importPaths))
 			for alias := range s.importPaths {
@@ -474,17 +580,23 @@ func (s *genericSpecializer) normalizeSourceTypeNames(typ *ast.TypeExpr) {
 	}
 }
 
-func semanticTypeExpr(table *types.TypeTable, ref types.TypeRef, span source.Span) ast.TypeExpr {
+func semanticTypeExpr(table *types.TypeTable, ref types.TypeRef, span source.Span, bindings ...map[types.TypeRef]string) ast.TypeExpr {
+	if len(bindings) != 0 && bindings[0][ref] != "" {
+		return ast.TypeExpr{Kind: ast.TypeName, Name: bindings[0][ref], Span: span}
+	}
 	if ref.Kind == types.Instance {
 		node, ok := table.Node(ref)
 		if ok {
-			base := semanticTypeExpr(table, node.Base, span)
+			base := semanticTypeExpr(table, node.Base, span, bindings...)
 			args := make([]ast.TypeExpr, len(node.TypeArgs))
 			for i := range node.TypeArgs {
-				args[i] = semanticTypeExpr(table, node.TypeArgs[i], span)
+				args[i] = semanticTypeExpr(table, node.TypeArgs[i], span, bindings...)
 			}
 			return ast.TypeExpr{Kind: ast.TypeInstance, Base: &base, TypeArgs: args, Span: span}
 		}
+	}
+	if ref.Kind == types.Primitive {
+		return ast.TypeExpr{Kind: ast.TypeName, Name: types.GoTypeString(table, ref, nil, false), Span: span}
 	}
 	if ref.Kind == types.Named || ref.Kind == types.TypeParameter {
 		text := types.FormatWithTable(table, ref)
@@ -492,9 +604,11 @@ func semanticTypeExpr(table *types.TypeTable, ref types.TypeRef, span source.Spa
 	}
 	view := types.View(table, ref)
 	switch view.Shape() {
+	case types.Any:
+		return ast.TypeExpr{Kind: ast.TypeName, Name: "any", Span: span}
 	case types.Slice, types.Pointer:
 		elemRef, _ := view.Elem()
-		elem := semanticTypeExpr(table, elemRef, span)
+		elem := semanticTypeExpr(table, elemRef, span, bindings...)
 		kind := ast.TypeSlice
 		if view.Shape() == types.Pointer {
 			kind = ast.TypePointer
@@ -502,17 +616,17 @@ func semanticTypeExpr(table *types.TypeTable, ref types.TypeRef, span source.Spa
 		return ast.TypeExpr{Kind: kind, Elem: &elem, Span: span}
 	case types.Array:
 		length, elemRef, _ := view.Array()
-		elem := semanticTypeExpr(table, elemRef, span)
+		elem := semanticTypeExpr(table, elemRef, span, bindings...)
 		literal := ast.Expression{Kind: ast.ExprLiteral, Literal: strconv.FormatInt(length, 10), Span: span}
 		return ast.TypeExpr{Kind: ast.TypeArray, Elem: &elem, Len: &literal, Span: span}
 	case types.Map:
 		keyRef, elemRef, _ := view.Map()
-		key := semanticTypeExpr(table, keyRef, span)
-		elem := semanticTypeExpr(table, elemRef, span)
+		key := semanticTypeExpr(table, keyRef, span, bindings...)
+		elem := semanticTypeExpr(table, elemRef, span, bindings...)
 		return ast.TypeExpr{Kind: ast.TypeMap, Key: &key, Elem: &elem, Span: span}
 	case types.Waitable:
 		direction, elemRef, _ := view.Waitable()
-		elem := semanticTypeExpr(table, elemRef, span)
+		elem := semanticTypeExpr(table, elemRef, span, bindings...)
 		sourceDirection := ""
 		switch direction {
 		case types.ChannelReceive:
@@ -525,40 +639,55 @@ func semanticTypeExpr(table *types.TypeTable, ref types.TypeRef, span source.Spa
 		signature, _ := view.Function()
 		result := ast.TypeExpr{Kind: ast.TypeFunc, Span: span}
 		for i := range signature.Params {
-			result.Params = append(result.Params, ast.Field{Type: semanticTypeExpr(table, signature.Params[i].Type, span)})
+			result.Params = append(result.Params, ast.Field{Type: semanticTypeExpr(table, signature.Params[i].Type, span, bindings...)})
 		}
 		if signature.Variadic && len(result.Params) != 0 {
 			result.Params[len(result.Params)-1].Variadic = true
 		}
 		for _, item := range signature.Results {
-			result.Results = append(result.Results, ast.Field{Type: semanticTypeExpr(table, item, span)})
+			result.Results = append(result.Results, ast.Field{Type: semanticTypeExpr(table, item, span, bindings...)})
 		}
 		return result
 	case types.Struct:
 		fields, _ := view.StructFields()
 		result := ast.TypeExpr{Kind: ast.TypeStruct, Span: span}
 		for _, field := range fields {
-			result.Fields = append(result.Fields, ast.Field{Name: field.Name, Type: semanticTypeExpr(table, field.Type, span), Tag: field.Tag})
+			sourceField := ast.Field{Name: field.Name, Type: semanticTypeExpr(table, field.Type, span, bindings...), Tag: field.Tag, PackagePath: field.PackagePath}
+			if field.Embedded {
+				sourceField.Name, sourceField.EmbeddedName = "", field.Name
+			}
+			result.Fields = append(result.Fields, sourceField)
 		}
 		return result
 	case types.Interface:
+		if node, ok := table.Node(ref); ok && node.Name == "comparable" {
+			return ast.TypeExpr{Kind: ast.TypeName, Name: node.Name, Span: span}
+		}
 		methods, terms, _, _ := view.Interface()
 		result := ast.TypeExpr{Kind: ast.TypeInterface, Span: span}
 		for _, method := range methods {
-			decl := ast.FuncDecl{Name: method.Name}
+			decl := ast.FuncDecl{Name: method.Name, DefinitionModule: method.ModulePath}
 			for _, param := range method.Signature.Params {
-				decl.Params = append(decl.Params, ast.Field{Type: semanticTypeExpr(table, param.Type, span)})
+				decl.Params = append(decl.Params, ast.Field{Type: semanticTypeExpr(table, param.Type, span, bindings...)})
 			}
 			if method.Signature.Variadic && len(decl.Params) != 0 {
 				decl.Params[len(decl.Params)-1].Variadic = true
 			}
 			for _, item := range method.Signature.Results {
-				decl.Results = append(decl.Results, ast.Field{Type: semanticTypeExpr(table, item, span)})
+				decl.Results = append(decl.Results, ast.Field{Type: semanticTypeExpr(table, item, span, bindings...)})
 			}
 			result.Methods = append(result.Methods, decl)
 		}
 		for _, term := range terms {
-			result.Terms = append(result.Terms, ast.TypeTerm{Type: semanticTypeExpr(table, term.Type, span), Approx: term.Approx})
+			sourceType := semanticTypeExpr(table, term.Type, span, bindings...)
+			switch {
+			case term.Union:
+				result.Terms = append(result.Terms, ast.TypeTerm{Type: sourceType, Approx: term.Approx, Span: span})
+			case term.Approx:
+				result.Embeds = append(result.Embeds, ast.TypeExpr{Kind: ast.TypeInterface, Terms: []ast.TypeTerm{{Type: sourceType, Approx: true, Span: span}}, Span: span})
+			default:
+				result.Embeds = append(result.Embeds, sourceType)
+			}
 		}
 		return result
 	}

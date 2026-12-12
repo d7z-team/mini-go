@@ -14,7 +14,7 @@ import (
 )
 
 func TestGenericMethodsAndInitializerContexts(t *testing.T) {
-	engine := newIntegrationEngine(t, "execution/generic_methods", "example", target.Target{})
+	engine := newIntegrationEngine(t, "../testdata/syntax/oracle/projects/generic_methods", "example", target.Target{})
 	for _, tc := range []struct {
 		name string
 		want int64

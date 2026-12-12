@@ -47,50 +47,7 @@ func Main() int64 {
 	}
 }
 
-func TestCompileSourceValidatesProgramMainSignature(t *testing.T) {
-	cases := []struct {
-		name   string
-		source string
-		code   string
-	}{{
-		name: "parameter",
-		source: `package main
-
-func main(value int) {
-}
-`,
-		code: "hirgen.main.signature",
-	}, {
-		name: "result",
-		source: `package main
-
-func main() int {
-	return 1
-}
-`,
-		code: "hirgen.main.signature",
-	}}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			result, err := compileTestSource("example/main", "main.mgo", tc.source)
-			if err != nil {
-				t.Fatalf("compileTestSource failed: %v", err)
-			}
-			if result.OK() {
-				t.Fatalf("expected diagnostic %s", tc.code)
-			}
-			found := false
-			for _, diagnostic := range result.Diagnostics {
-				if string(diagnostic.Code) == tc.code {
-					found = true
-					break
-				}
-			}
-			if !found {
-				t.Fatalf("expected diagnostic %s, got %#v", tc.code, result.Diagnostics)
-			}
-		})
-	}
+func TestCompileLibraryMainIsOrdinaryFunction(t *testing.T) {
 	result, err := compileTestSource("example/lib", "lib.mgo", `package lib
 
 func main(value int) int {

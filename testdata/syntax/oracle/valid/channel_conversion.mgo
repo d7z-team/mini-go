@@ -1,0 +1,11 @@
+package main
+
+func main() {
+	c := make(chan int, 2)
+	c <- 41
+	c <- 42
+	println(<-chan int(c))
+	println(<-(<-chan int)(c))
+	var nested <-chan <-chan int = make(chan (<-chan int))
+	println(nested == nil)
+}

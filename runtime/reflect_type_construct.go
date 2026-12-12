@@ -90,8 +90,7 @@ func reflectStructOf(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
 	fields := make([]TypeFieldInfo, 0, len(values))
 	canonical := make([]string, 0, len(values))
 	names := make(map[string]bool, len(values))
-	offset := uint64(0)
-	maxAlign := 1
+	structure := types.LogicalLayout{Align: 1, FieldOffsets: make([]uint64, 0, len(values))}
 	for index, value := range values {
 		data, ok := materializeStructValue(value.payload())
 		if !ok {
@@ -130,28 +129,23 @@ func reflectStructOf(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
 			return reflectTypeError("reflect.StructOf: field " + name + " has invalid type"), nil
 		}
 		layout := module.reflectTypeLayout(fieldType)
-		if layout.align < 1 {
-			layout.align = 1
+		if !structure.AppendField(layout.size, layout.align, index == len(values)-1) {
+			return reflectTypeError("reflect.StructOf: struct layout overflow"), nil
 		}
-		offset = reflectAlignUp(offset, uint64(layout.align))
 		field := TypeFieldInfo{
 			Name: name, PkgPath: pkgPath,
 			RuntimeType: module.resolvedRuntimeType(fieldInfo.Key), Tag: tag, Embedded: anonymous,
-			Offset: offset, Exported: pkgPath == "",
+			Offset: structure.FieldOffsets[index], Exported: pkgPath == "",
 		}
 		fields = append(fields, field)
-		part := formatCanonicalStructField(name, fieldType, tag, anonymous)
+		part := types.FormatStructField(types.Field{Name: name, Tag: tag, Embedded: anonymous, PackagePath: pkgPath}, fieldType)
 		canonical = append(canonical, part)
-		offset += layout.size
-		if layout.align > maxAlign {
-			maxAlign = layout.align
-		}
 	}
 	typ := "struct{" + strings.Join(canonical, ",") + "}"
 	info := TypeInfo{
 		Key: typ, Kind: "struct",
 		Type: typ, QualifiedType: typ, Fields: fields,
-		Align: maxAlign, FieldAlign: maxAlign, Size: reflectAlignUp(offset, uint64(maxAlign)),
+		Align: structure.Align, FieldAlign: structure.Align, Size: structure.Size,
 	}
 	return reflectRegisterDynamicType(ctx, typ, info)
 }

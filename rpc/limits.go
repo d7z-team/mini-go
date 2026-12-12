@@ -23,19 +23,19 @@ func normalizeLimits(limits Limits) Limits {
 		limits.MaxFrameBytes = 1 << 20
 	}
 	if limits.MaxMessageBytes == 0 {
-		limits.MaxMessageBytes = 64 << 20
+		limits.MaxMessageBytes = 8 << 20
 	}
 	if limits.MaxInFlightBytes == 0 {
-		limits.MaxInFlightBytes = 128 << 20
+		limits.MaxInFlightBytes = 16 << 20
 	}
 	if limits.MaxBindings == 0 {
 		limits.MaxBindings = 4096
 	}
 	if limits.MaxPendingCalls == 0 {
-		limits.MaxPendingCalls = 65_536
+		limits.MaxPendingCalls = 1024
 	}
 	if limits.MaxPendingResults == 0 {
-		limits.MaxPendingResults = 65_536
+		limits.MaxPendingResults = 1024
 	}
 	if limits.MaxPendingControls == 0 {
 		limits.MaxPendingControls = 4096

@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
-	"os"
+	"context"
+	"errors"
+	"io"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -31,77 +33,90 @@ func TestCommandRequiresValidSubcommandInputs(t *testing.T) {
 	}
 }
 
-func TestTestCommandSelectsTestsAtExecution(t *testing.T) {
+func TestCommandsCanceledAfterSourceDiscovery(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "value.mgo"), []byte("package example\n"), 0o644); err != nil {
-		t.Fatal(err)
+	writeCommandFile(t, dir, "value.mgo", "package example\n")
+	writeCommandFile(t, dir, "value_test.mgo", "package example\nimport \"testing\"\nfunc TestValue(t *testing.T) {}\n")
+	writeCommandFile(t, dir, "child/value.mgo", "package child\n")
+	for _, args := range [][]string{{"check"}, {"test"}, {"test", "./child"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			env := testCommandEnvironment(t, dir)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			env.ctx = ctx
+			// Cache settings are read after loading the workspace, before compilation.
+			env.getenv = func(string) string {
+				cancel()
+				return ""
+			}
+			var stdout, stderr bytes.Buffer
+			var err error
+			if args[0] == "check" {
+				err = runCheck(env, args[1:], &stderr)
+			} else {
+				err = runTestsContext(env, args[1:], &stdout, &stderr)
+			}
+			if !errors.Is(err, context.Canceled) || stdout.Len() != 0 || stderr.Len() != 0 {
+				t.Fatalf("after cancellation: err=%v stdout=%q stderr=%q", err, stdout.String(), stderr.String())
+			}
+		})
 	}
-	emptyDir := filepath.Join(dir, "empty")
-	if err := os.MkdirAll(emptyDir, 0o755); err != nil {
-		t.Fatal(err)
+}
+
+func TestPackageTestDiagnosticsIncludeSourcePosition(t *testing.T) {
+	dir := t.TempDir()
+	writeCommandFile(t, dir, "value.mgo", "package example\n")
+	writeCommandFile(t, dir, "value_test.mgo", "package example\nimport \"testing\"\nfunc TestValue(t *testing.T) { missing() }\n")
+	var stderr bytes.Buffer
+	err := runCLI([]string{"-C", dir, "test", "."}, io.Discard, &stderr)
+	if err == nil || !strings.Contains(stderr.String(), "value_test.mgo:3:") {
+		t.Fatalf("test compilation: err=%v stderr=%q", err, stderr.String())
 	}
-	if err := os.WriteFile(filepath.Join(emptyDir, "value.mgo"), []byte("package empty\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	testSource := `package example
+}
+
+func TestPackageTestSelection(t *testing.T) {
+	dir := t.TempDir()
+	writeCommandFile(t, dir, "value.mgo", "package example\n")
+	writeCommandFile(t, dir, "empty/value.mgo", "package empty\n")
+	writeCommandFile(t, dir, "value_test.mgo", `package example
 import "testing"
 func TestAlpha(t *testing.T) { t.Fatal("must be filtered") }
 func TestBeta(t *testing.T) {}
-`
-	if err := os.WriteFile(filepath.Join(dir, "value_test.mgo"), []byte(testSource), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	cacheDir := filepath.Join(dir, "cache")
-	t.Setenv(envCacheRoot, cacheDir)
-	var stdout, stderr bytes.Buffer
-	if err := runCLI([]string{"-C", dir, "test", "-module", "example", "-run", "^TestBeta$", "."}, &stdout, &stderr); err != nil {
-		t.Fatalf("selected test failed: %v stderr=%s", err, stderr.String())
-	}
-	if !strings.Contains(stdout.String(), "ok\texample") {
-		t.Fatalf("selected test output = %q", stdout.String())
-	}
-	stdout.Reset()
-	stderr.Reset()
-	if err := runCLI([]string{"-C", dir, "test", "-module", "example", "-run", "^TestBeta$", "./..."}, &stdout, &stderr); err != nil {
-		t.Fatalf("recursive selected test failed: %v stderr=%s", err, stderr.String())
-	}
-	if !strings.Contains(stdout.String(), "?\texample/empty\t[no test files]") {
-		t.Fatalf("recursive test output = %q", stdout.String())
-	}
-	stdout.Reset()
-	stderr.Reset()
-	if err := runCLI([]string{"-C", dir, "test", "-module", "example", "-run", "^TestAlpha$", "-skip", "Alpha", "."}, &stdout, &stderr); err != nil {
-		t.Fatalf("empty test selection failed: %v stderr=%s", err, stderr.String())
-	}
-	if !strings.Contains(stdout.String(), "ok\texample") {
-		t.Fatalf("empty test selection output = %q", stdout.String())
-	}
-	stdout.Reset()
-	stderr.Reset()
-	if err := runCLI([]string{"-C", dir, "test", "-module", "example", "."}, &stdout, &stderr); err == nil || !strings.Contains(stderr.String(), "FAIL\texample") {
-		t.Fatalf("full test error=%v stdout=%q stderr=%q", err, stdout.String(), stderr.String())
+`)
+	t.Setenv(envCacheRoot, t.TempDir())
+	for _, tc := range []struct {
+		name     string
+		args     []string
+		output   string
+		wantFail bool
+	}{
+		{"repeat selected", []string{"-run", "^TestBeta$", "-count", "2", "."}, "ok\texample\nok\texample\n", false},
+		{"recursive", []string{"-run", "^TestBeta$", "./..."}, "?\texample/empty\t[no test files]\nok\texample\n", false},
+		{"changed test", []string{"-run", "^TestBeta$", "-changed-file", "value_test.mgo", "./..."}, "ok\texample\n", false},
+		{"skip selected", []string{"-run", "^TestAlpha$", "-skip", "Alpha", "."}, "ok\texample\n", false},
+		{"unfiltered", []string{"."}, "FAIL\texample", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			err := runCLI(append([]string{"-C", dir, "test", "-module", "example"}, tc.args...), &stdout, &stderr)
+			if tc.wantFail {
+				if err == nil || !strings.Contains(stderr.String(), tc.output) {
+					t.Fatalf("test error=%v stderr=%q", err, stderr.String())
+				}
+			} else if err != nil || stdout.String() != tc.output {
+				t.Fatalf("test error=%v stdout=%q stderr=%q", err, stdout.String(), stderr.String())
+			}
+		})
 	}
 }
 
 func TestCheckAndRunWorkspace(t *testing.T) {
 	dir := t.TempDir()
 	commandDir := filepath.Join(dir, "cmd", "hello")
-	if err := os.MkdirAll(commandDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(commandDir, "main.mgo"), []byte("package main\nfunc main() {}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	childDir := filepath.Join(commandDir, "child")
-	if err := os.MkdirAll(childDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(childDir, "value.mgo"), []byte("package child\nfunc Value() int { return 1 }\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeCommandFile(t, commandDir, "main.mgo", "package main\nfunc main() {}\n")
+	writeCommandFile(t, commandDir, "child/value.mgo", "package child\nfunc Value() int { return 1 }\n")
 	var stdout, stderr bytes.Buffer
-	cacheDir := filepath.Join(dir, "cache")
-	t.Setenv(envCacheRoot, cacheDir)
+	t.Setenv(envCacheRoot, t.TempDir())
 	if err := runCLI([]string{"-C", commandDir, "check", "./..."}, &stdout, &stderr); err != nil {
 		t.Fatalf("check failed: %v; stderr=%s", err, stderr.String())
 	}

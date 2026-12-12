@@ -1,6 +1,8 @@
 package compiler
 
 import (
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/d7z-team/mini-go/compiler/cache"
@@ -9,94 +11,165 @@ import (
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
-func dependencyPackages(imports []string, exports map[string]cache.PackageData) []check.DependencyPackage {
-	artifacts := make(map[string]ir.Artifact, len(exports))
-	for path, data := range exports {
-		artifact := data.ArtifactView()
-		for _, assembly := range data.AssemblyExports {
-			artifact.Functions = append(artifact.Functions, ir.Function{ID: assembly.ID, RequiredOps: assembly.RequiredOps})
-		}
-		artifacts[path] = artifact
+// loadDependencyExports owns the dependency metadata for one compilation.
+// Templates may refer to a value anywhere in their definition package's
+// dependency closure. File imports still control source lookup.
+func loadDependencyExports(imports []string, compiled map[string]cache.CompiledPackage) (map[string]cache.PackageData, []check.DependencyPackage) {
+	if len(imports) == 0 {
+		return nil, nil
 	}
-	return semanticDependencies(imports, func(modulePath string) ([]check.DependencyExport, []string, bool) {
-		artifact, ok := artifacts[modulePath]
+	packages := make(map[string]cache.PackageData, len(imports))
+	artifacts := make(map[string]ir.Artifact, len(imports))
+	pending := slices.Clone(imports)
+	for next := 0; next < len(pending); next++ {
+		path := pending[next]
+		if _, seen := packages[path]; seen {
+			continue
+		}
+		pkg, ok := compiled[path]
 		if !ok {
-			return nil, nil, false
+			continue
 		}
-		var out []check.DependencyExport
-		for _, export := range artifact.Exports {
-			out = append(out, dependencyExportInfo(modulePath, artifact, export, artifacts))
-		}
-		appendDependencyPrivateTypeMetadata(modulePath, artifact, &out)
-		var dependencies []string
-		for _, requirement := range artifact.Requirements {
+		data := pkg.CopyExports()
+		packages[path] = data
+		artifacts[path] = data.ArtifactView()
+		for _, requirement := range data.Requirements {
 			if requirement.Kind == ir.RequirementSource {
-				dependencies = append(dependencies, strings.TrimSpace(requirement.ModulePath))
+				pending = append(pending, requirement.ModulePath)
 			}
 		}
-		return out, dependencies, true
+	}
+
+	paths := slices.Sorted(maps.Keys(packages))
+	dependencies := make([]check.DependencyPackage, len(paths))
+	indexes := make(map[string]int, len(paths))
+	for i, path := range paths {
+		indexes[path] = i
+		data, artifact := packages[path], artifacts[path]
+		assemblyOps := make(map[string][]string, len(data.AssemblyExports))
+		for _, entry := range data.AssemblyExports {
+			assemblyOps[entry.ID] = entry.RequiredOps
+		}
+		members := make([]check.DependencyExport, 0, len(artifact.Exports)+len(data.GenericTemplates))
+		for _, export := range artifact.Exports {
+			member := dependencyExportInfo(path, artifact, export, artifacts)
+			if ops, ok := assemblyOps[member.ID]; ok {
+				member.RequiredOps = append([]string{}, ops...)
+			}
+			members = append(members, member)
+		}
+		dependencies[i] = check.DependencyPackage{ModulePath: path, Members: appendPrivateDependencyTypes(members, artifact)}
+	}
+
+	// All copies of an instance use the declaration's identity. Prefer the
+	// defining package's layout, then the first materializer in package order.
+	instances := make(map[types.TypeKey]check.DependencyExport)
+	for _, path := range paths {
+		artifact := artifacts[path]
+		for _, declaration := range artifact.TypeTable.MaterializedInstances(path) {
+			key := declaration.Identity
+			if _, found := instances[key]; found && path != key.ModulePath {
+				continue
+			}
+			member := check.DependencyExport{
+				ModulePath: key.ModulePath, Name: string(key.DeclID), Kind: check.ObjectType,
+				Type:           types.FormatWithTable(&artifact.TypeTable, types.Ref(declaration)),
+				Underlying:     types.FormatWithTable(&artifact.TypeTable, declaration.Underlying),
+				Methods:        dependencyTypeMethods(path, declaration.Methods, &artifact.TypeTable),
+				InstanceModule: path, DisplayName: declaration.Name,
+			}
+			instances[key] = member
+		}
+	}
+	keys := slices.SortedFunc(maps.Keys(instances), func(a, b types.TypeKey) int {
+		if a.ModulePath == b.ModulePath {
+			return strings.Compare(string(a.DeclID), string(b.DeclID))
+		}
+		return strings.Compare(a.ModulePath, b.ModulePath)
 	})
+	for _, key := range keys {
+		if i, ok := indexes[key.ModulePath]; ok {
+			dependencies[i].Members = append(dependencies[i].Members, instances[key])
+		}
+	}
+
+	for i, path := range paths {
+		members := dependencies[i].Members
+		for _, template := range packages[path].GenericTemplates {
+			params := make([]check.DependencyTypeParameter, len(template.TypeParams))
+			for j, param := range template.TypeParams {
+				params[j] = check.DependencyTypeParameter(param)
+			}
+			switch template.Kind {
+			case "function":
+				var ops []string
+				if template.Decl.Func.Assembly {
+					ops = append([]string{}, template.RequiredOps...)
+				}
+				members = append(members, check.DependencyExport{
+					RequiredOps: ops, ModulePath: path, Name: template.Name,
+					Kind: check.ObjectFunc, Type: template.Type, TypeParams: params,
+				})
+			case "type":
+				members = append(members, check.DependencyExport{
+					ModulePath: path, Name: template.Name, Kind: check.ObjectType,
+					Type: template.Type, Underlying: template.Underlying, TypeParams: params,
+				})
+			case "method":
+				if template.Type == "" || template.Receiver == "" {
+					continue
+				}
+				name := template.Decl.Func.Receiver.Type.BaseName()
+				// The source template supersedes any private artifact shape of
+				// the same name and carries the receiver's type parameters.
+				for j := len(members) - 1; j >= 0; j-- {
+					if members[j].Kind == check.ObjectType && members[j].Name == name {
+						members[j].Methods = append(members[j].Methods, check.DependencyTypeMethod{
+							Name: template.Decl.Func.Name, Receiver: template.Receiver,
+							Signature: template.Type, ModulePath: path, TypeParams: params,
+						})
+						break
+					}
+				}
+			}
+		}
+		dependencies[i].Members = members
+	}
+	return packages, dependencies
 }
 
 func dependencyExportInfo(modulePath string, artifact ir.Artifact, export ir.Export, artifacts map[string]ir.Artifact) check.DependencyExport {
-	kind := dependencyExportKind(export.Kind)
-	typeNames := artifactTypeNames(artifact)
-	exportType := qualifyDependencyTypeRef(modulePath, export.Type, &artifact.TypeTable, typeNames)
-	underlying := ""
-	var fields []check.DependencyTypeField
-	var methods []check.DependencyTypeMethod
-	variadic := false
-	var requiredOps []string
-	if kind == check.ObjectFunc {
-		for _, fn := range artifact.Functions {
-			if fn.ID == export.ID {
-				requiredOps = fn.RequiredOps
-				break
-			}
-		}
+	member := check.DependencyExport{
+		ModulePath: modulePath,
+		Name:       strings.TrimSpace(export.Name),
+		ID:         strings.TrimSpace(export.ID),
+		Kind:       dependencyExportKind(export.Kind),
+		Type:       types.FormatWithTable(&artifact.TypeTable, export.Type),
+		Untyped:    export.Untyped,
+	}
+	switch member.Kind {
+	case check.ObjectFunc:
 		if signature, ok := artifact.TypeTable.IsFunction(export.Type); ok {
-			variadic = signature.Variadic
+			member.Variadic = signature.Variadic
 		}
-	}
-	if kind == check.ObjectType {
+	case check.ObjectType:
 		if decl, ok := artifactTypeDecl(artifact, export.ID); ok {
-			underlying = qualifyDependencyTypeRef(modulePath, decl.Underlying, &artifact.TypeTable, typeNames)
-			fields = dependencyTypeFields(modulePath, artifactTypeFields(artifact, decl), &artifact.TypeTable, typeNames)
-			methods = dependencyTypeMethods(modulePath, decl.Methods, &artifact.TypeTable, typeNames)
-			if signature, ok := artifact.TypeTable.IsFunction(types.Ref(decl)); ok {
-				variadic = signature.Variadic
-			}
-		} else if declModulePath, decl, ok := dependencyAliasTypeDecl(types.FormatWithTable(&artifact.TypeTable, export.Type), artifacts); ok {
-			declTypeNames := artifactTypeNames(artifacts[declModulePath])
-			declArtifact := artifacts[declModulePath]
-			underlying = qualifyDependencyTypeRef(declModulePath, decl.Underlying, &declArtifact.TypeTable, declTypeNames)
-			fields = dependencyTypeFields(declModulePath, artifactTypeFields(declArtifact, decl), &declArtifact.TypeTable, declTypeNames)
-			methods = dependencyTypeMethods(declModulePath, decl.Methods, &declArtifact.TypeTable, declTypeNames)
-			if signature, ok := declArtifact.TypeTable.IsFunction(types.Ref(decl)); ok {
-				variadic = signature.Variadic
+			describeDependencyType(&member, artifact, decl)
+		} else if export.Type.Kind == types.Named {
+			// A source alias can name a type from a different package.
+			key := export.Type.Named
+			if owner, ok := artifacts[key.ModulePath]; ok {
+				if decl, ok := artifactTypeDecl(owner, "type."+string(key.DeclID)); ok {
+					describeDependencyType(&member, owner, decl)
+				}
 			}
 		}
-	}
-	var value []byte
-	if kind == check.ObjectConst {
+	case check.ObjectConst:
 		if constant, ok := artifactConstant(artifact, export.ID); ok {
-			value = append(value, constant.Value...)
+			member.Value = append(member.Value, constant.Value...)
 		}
 	}
-	return check.DependencyExport{
-		ModulePath:  modulePath,
-		Name:        strings.TrimSpace(export.Name),
-		ID:          strings.TrimSpace(export.ID),
-		Kind:        kind,
-		Type:        exportType,
-		Underlying:  underlying,
-		Value:       value,
-		Fields:      fields,
-		Methods:     methods,
-		Variadic:    variadic,
-		RequiredOps: requiredOps,
-		Untyped:     export.Untyped,
-	}
+	return member
 }
 
 func dependencyExportKind(kind string) check.ObjectKind {
@@ -124,15 +197,15 @@ func artifactConstant(artifact ir.Artifact, id string) (ir.Constant, bool) {
 	return ir.Constant{}, false
 }
 
-func appendDependencyPrivateTypeMetadata(modulePath string, artifact ir.Artifact, out *[]check.DependencyExport) {
-	typeNames := artifactTypeNames(artifact)
+func appendPrivateDependencyTypes(members []check.DependencyExport, artifact ir.Artifact) []check.DependencyExport {
+	modulePath := artifact.Module.Path
 	exportedTypes := map[string]struct{}{}
 	for _, export := range artifact.Exports {
 		if export.Kind == "type" {
 			exportedTypes[strings.TrimSpace(export.Name)] = struct{}{}
 		}
 	}
-	for _, decl := range artifact.TypeTable.DefinedNamed(artifact.Module.Path) {
+	for _, decl := range artifact.TypeTable.DefinedNamed(modulePath) {
 		name := strings.TrimSpace(string(decl.Identity.DeclID))
 		if name == "" {
 			continue
@@ -140,38 +213,35 @@ func appendDependencyPrivateTypeMetadata(modulePath string, artifact ir.Artifact
 		if _, exported := exportedTypes[name]; exported {
 			continue
 		}
-		*out = append(*out, check.DependencyExport{
-			ModulePath: modulePath,
-			Name:       name,
-			Kind:       check.ObjectType,
-			Type:       modulePath + "." + name,
-			Underlying: qualifyDependencyTypeRef(modulePath, decl.Underlying, &artifact.TypeTable, typeNames),
-			Fields:     dependencyTypeFields(modulePath, artifactTypeFields(artifact, decl), &artifact.TypeTable, typeNames),
-			Methods:    dependencyTypeMethods(modulePath, decl.Methods, &artifact.TypeTable, typeNames),
-			Variadic:   artifactTypeVariadic(artifact, decl),
-		})
+		member := check.DependencyExport{ModulePath: modulePath, Name: name, Kind: check.ObjectType, Type: modulePath + "." + name}
+		describeDependencyType(&member, artifact, decl)
+		members = append(members, member)
 	}
+	return members
 }
 
-func dependencyTypeFields(modulePath string, fields []types.Field, table *types.TypeTable, typeNames map[string]struct{}) []check.DependencyTypeField {
-	out := make([]check.DependencyTypeField, 0, len(fields))
+func describeDependencyType(member *check.DependencyExport, artifact ir.Artifact, declaration types.TypeNode) {
+	table := &artifact.TypeTable
+	member.Underlying = types.FormatWithTable(table, declaration.Underlying)
+	member.Methods = dependencyTypeMethods(artifact.Module.Path, declaration.Methods, table)
+	signature, ok := table.IsFunction(types.Ref(declaration))
+	member.Variadic = ok && signature.Variadic
+	fields := artifactTypeFields(artifact, declaration)
+	member.Fields = make([]check.DependencyTypeField, 0, len(fields))
 	for _, field := range fields {
-		variadic := false
-		if signature, ok := table.IsFunction(field.Type); ok {
-			variadic = signature.Variadic
-		}
-		out = append(out, check.DependencyTypeField{
-			Name:     strings.TrimSpace(field.Name),
-			Type:     qualifyDependencyTypeRef(modulePath, field.Type, table, typeNames),
-			Variadic: variadic,
-			Tag:      field.Tag,
-			Embedded: field.Embedded,
+		signature, ok := table.IsFunction(field.Type)
+		member.Fields = append(member.Fields, check.DependencyTypeField{
+			Name:        strings.TrimSpace(field.Name),
+			Type:        types.FormatWithTable(table, field.Type),
+			Variadic:    ok && signature.Variadic,
+			Tag:         field.Tag,
+			Embedded:    field.Embedded,
+			PackagePath: field.PackagePath,
 		})
 	}
-	return out
 }
 
-func dependencyTypeMethods(modulePath string, methods []types.Method, table *types.TypeTable, typeNames map[string]struct{}) []check.DependencyTypeMethod {
+func dependencyTypeMethods(modulePath string, methods []types.Method, table *types.TypeTable) []check.DependencyTypeMethod {
 	out := make([]check.DependencyTypeMethod, 0, len(methods))
 	for _, method := range methods {
 		methodModulePath := strings.TrimSpace(method.ModulePath)
@@ -180,57 +250,24 @@ func dependencyTypeMethods(modulePath string, methods []types.Method, table *typ
 		}
 		out = append(out, check.DependencyTypeMethod{
 			Name:       strings.TrimSpace(method.Name),
-			Receiver:   qualifyDependencyTypeRef(modulePath, method.Receiver, table, typeNames),
-			Signature:  qualifyDependencyType(modulePath, types.FormatSignature(table, method.Signature), typeNames),
+			Receiver:   types.FormatWithTable(table, method.Receiver),
+			Signature:  types.FormatSignature(table, method.Signature),
 			Variadic:   method.Signature.Variadic,
 			FunctionID: strings.TrimSpace(method.FunctionID),
-			ModulePath: methodModulePath,
+			ModulePath: methodModulePath, DefinitionModule: method.DefinitionModule,
 		})
-	}
-	return out
-}
-
-func dependencyAliasTypeDecl(exportType string, artifacts map[string]ir.Artifact) (string, types.TypeNode, bool) {
-	modulePath, typeName, ok := splitQualifiedTypeName(exportType)
-	if !ok {
-		return "", types.TypeNode{}, false
-	}
-	artifact, ok := artifacts[modulePath]
-	if !ok {
-		return "", types.TypeNode{}, false
-	}
-	decl, ok := artifactTypeDecl(artifact, "type."+typeName)
-	return modulePath, decl, ok
-}
-
-func splitQualifiedTypeName(typ string) (string, string, bool) {
-	typ = strings.TrimSpace(typ)
-	dot := strings.LastIndex(typ, ".")
-	if dot <= 0 || dot == len(typ)-1 {
-		return "", "", false
-	}
-	return strings.TrimSpace(typ[:dot]), strings.TrimSpace(typ[dot+1:]), true
-}
-
-func artifactTypeNames(artifact ir.Artifact) map[string]struct{} {
-	out := map[string]struct{}{}
-	for _, decl := range artifact.TypeTable.DefinedNamed(artifact.Module.Path) {
-		if name := strings.TrimSpace(string(decl.Identity.DeclID)); name != "" {
-			out[name] = struct{}{}
-		}
 	}
 	return out
 }
 
 func artifactTypeDecl(artifact ir.Artifact, id string) (types.TypeNode, bool) {
 	id = strings.TrimSpace(id)
-	name := strings.TrimPrefix(id, "type.")
-	for _, decl := range artifact.TypeTable.DefinedNamed(artifact.Module.Path) {
-		if string(decl.Identity.DeclID) == name || string(decl.ID) == id {
-			return decl, true
-		}
+	key := types.TypeKey{ModulePath: artifact.Module.Path, DeclID: types.DeclID(strings.TrimPrefix(id, "type."))}
+	if decl, ok := artifact.TypeTable.Named(key); ok && !decl.Alias {
+		return decl, true
 	}
-	return types.TypeNode{}, false
+	decl, ok := artifact.TypeTable.Node(types.TypeRef{Kind: types.Named, Node: types.TypeID(id)})
+	return decl, ok && decl.Kind == types.Named && !decl.Alias && decl.Identity.ModulePath == artifact.Module.Path
 }
 
 func artifactTypeFields(artifact ir.Artifact, decl types.TypeNode) []types.Field {
@@ -239,42 +276,4 @@ func artifactTypeFields(artifact ir.Artifact, decl types.TypeNode) []types.Field
 		return nil
 	}
 	return shape.Fields
-}
-
-func artifactTypeVariadic(artifact ir.Artifact, decl types.TypeNode) bool {
-	signature, ok := artifact.TypeTable.IsFunction(types.Ref(decl))
-	return ok && signature.Variadic
-}
-
-func qualifyDependencyTypeRef(modulePath string, ref types.TypeRef, table *types.TypeTable, typeNames map[string]struct{}) string {
-	if !ref.Valid() {
-		return ""
-	}
-	return qualifyDependencyType(modulePath, types.FormatWithTable(table, ref), typeNames)
-}
-
-func qualifyDependencyType(modulePath, typ string, typeNames map[string]struct{}) string {
-	typ = strings.TrimSpace(typ)
-	if typ == "" {
-		return ""
-	}
-	qualified, ok := types.RewriteCanonicalText(typ, dependencyTypeNameQualifier(modulePath, typeNames))
-	if ok {
-		return qualified
-	}
-	return typ
-}
-
-func dependencyTypeNameQualifier(modulePath string, typeNames map[string]struct{}) func(string) (string, bool) {
-	modulePath = strings.TrimSpace(modulePath)
-	return func(name string) (string, bool) {
-		name = strings.TrimSpace(name)
-		if name == "" {
-			return "", false
-		}
-		if _, ok := typeNames[name]; ok {
-			return modulePath + "." + name, true
-		}
-		return "", false
-	}
 }

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/d7z-team/mini-go/compiler/lower"
 	"github.com/d7z-team/mini-go/compiler/source"
 	"github.com/d7z-team/mini-go/compiler/types"
 	"github.com/d7z-team/mini-go/compiler/workspace"
@@ -16,12 +15,6 @@ type (
 	SourceFile    = source.File
 	SourcePackage = workspace.SourcePackage
 )
-
-type compileDiagnosticCase struct {
-	name   string
-	source string
-	code   string
-}
 
 func functionOperations(t *testing.T, function ir.Function) []ir.Instruction {
 	t.Helper()
@@ -53,7 +46,7 @@ func (r compiledPackage) Disassemble() (string, error) {
 	return ir.Disassemble(&r.Artifact)
 }
 
-func compilePackage(pkg SourcePackage) (compiledPackage, error) {
+func compileTestPackage(pkg SourcePackage) (compiledPackage, error) {
 	parsed, diagnostics, err := workspace.ParseOwnedPackageWithLimits(pkg, workspace.Limits{})
 	if err != nil {
 		return compiledPackage{}, err
@@ -61,15 +54,11 @@ func compilePackage(pkg SourcePackage) (compiledPackage, error) {
 	if len(diagnostics) != 0 {
 		return compiledPackage{Diagnostics: diagnostics}, nil
 	}
-	return compileParsedPackageWithLimits(context.Background(), parsed, nil, lower.Options{}, nil, normalizeCompilerLimits(Limits{}), OptimizationDefault, nil, nil)
+	return compileParsedPackageWithLimits(context.Background(), parsed, nil, nil, normalizeCompilerLimits(Limits{}), OptimizationDefault, nil, nil)
 }
 
 func compileTestSource(modulePath, path, source string) (compiledPackage, error) {
-	return compilePackage(SourcePackage{ModulePath: modulePath, Files: []SourceFile{{Path: path, Text: source}}})
-}
-
-func compileTestPackage(pkg SourcePackage) (compiledPackage, error) {
-	return compilePackage(pkg)
+	return compileTestPackage(SourcePackage{ModulePath: modulePath, Files: []SourceFile{{Path: path, Text: source}}})
 }
 
 func compileTestWorkspace(packages []SourcePackage) (Result, error) {
@@ -162,20 +151,4 @@ func requireCompileDiagnostic(t *testing.T, diagnostics []source.Diagnostic, cod
 		}
 	}
 	t.Fatalf("missing diagnostic %q: %#v", code, diagnostics)
-}
-
-func runCompileDiagnosticCases(t *testing.T, modulePath string, tests []compileDiagnosticCase) {
-	t.Helper()
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			result, err := compileTestSource(modulePath, "main.mgo", test.source)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if result.OK() {
-				t.Fatalf("expected diagnostic %s", test.code)
-			}
-			requireCompileDiagnostic(t, result.Diagnostics, test.code)
-		})
-	}
 }

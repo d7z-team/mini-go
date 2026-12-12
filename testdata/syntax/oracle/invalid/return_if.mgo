@@ -1,0 +1,9 @@
+package main
+
+func Main() int64 { // ERROR ast.func.return.missing
+	if true {
+		return 1
+	}
+}
+
+func main() {}

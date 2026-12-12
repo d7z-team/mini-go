@@ -1,0 +1,7 @@
+package main
+
+type S struct{}
+
+func (S) M[T ~int](v T) T { return v }
+
+func main() { S{}.M("bad") } // ERROR compiler.generic.constraint

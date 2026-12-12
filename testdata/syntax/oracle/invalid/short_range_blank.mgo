@@ -1,0 +1,10 @@
+package main
+
+func Main() int64 {
+	for _, _ := range []int64{1} { // ERROR semantic.short.no_new
+		return 1
+	}
+	return 0
+}
+
+func main() {}

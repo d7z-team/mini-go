@@ -1,0 +1,13 @@
+package main
+
+func Main() int64 {
+	switch int64(1) {
+	case 1:
+		fallthrough // ERROR ast.branch.fallthrough.position
+		return 1
+	default:
+		return 2
+	}
+}
+
+func main() {}

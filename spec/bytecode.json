@@ -1,7 +1,7 @@
 {
   "format": "mini-go-ir",
-  "version": 42,
-  "opcode_set": "minigo.ir.v24",
+  "version": 45,
+  "opcode_set": "minigo.ir.v25",
   "symbols_format": "mini-go-program-symbols",
   "symbols_version": 2,
   "symbols_contract": "minigo.symbols.v2",
@@ -22,7 +22,7 @@
       "name": "opcode_set",
       "type": "string",
       "required": true,
-      "rule": "must be \"minigo.ir.v24\""
+      "rule": "must be \"minigo.ir.v25\""
     },
     {
       "name": "module",
@@ -1214,16 +1214,6 @@
       ]
     },
     {
-      "name": "defer",
-      "fields": [
-        {
-          "name": "owner_depth",
-          "type": "int",
-          "rule": "optional non-negative caller depth; omitted or zero registers on the current frame"
-        }
-      ]
-    },
-    {
       "name": "call_import",
       "fields": [
         {
@@ -1465,14 +1455,13 @@
       "effects": 19,
       "op": "defer_push",
       "category": "control",
-      "payload": "defer",
       "operands": "read function",
       "arity": {
         "kind": "fixed",
         "inputs": 1,
         "outputs": 0
       },
-      "notes": "owner_depth lets compiler-lowered helper frames register a deferred call on an enclosing source frame"
+      "notes": "register a deferred call on the current activation"
     },
     {
       "effects": 19,
@@ -2099,6 +2088,30 @@
         "outputs": 0
       },
       "terminal": true
+    },
+    {
+      "effects": 139,
+      "op": "defer_group",
+      "category": "control",
+      "operands": "read key",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 1,
+        "outputs": 0
+      },
+      "notes": "register a defer group on the current activation using a fresh local cell address"
+    },
+    {
+      "effects": 139,
+      "op": "defer_push_to",
+      "category": "control",
+      "operands": "read key, function",
+      "arity": {
+        "kind": "fixed",
+        "inputs": 2,
+        "outputs": 0
+      },
+      "notes": "register a deferred call on a live defer group within the instance"
     }
   ],
   "reflect_operations": [
@@ -2476,6 +2489,8 @@
   "type_rules": [
     "TypeRef.kind selects either an inline void/any/primitive/named value or a TypeTable node",
     "named identity is the pair (module_path, decl_id)",
+    "a named node's name may carry a source display spelling independent of its identity",
+    "struct field identity includes package_path for unexported fields",
     "slice and array are distinct kinds; array length is a non-negative part of type identity",
     "function variadic metadata is retained in FunctionSignature",
     "type parameters and instances are compiler-only and are rejected by runtime validation"

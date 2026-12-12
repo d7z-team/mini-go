@@ -1097,7 +1097,7 @@ pub(super) struct Frame {
     pub(super) popped_roots: memory::OperandRoots,
     pub(super) expected_results: usize,
     pub(super) initializing: bool,
-    pub(super) defers: Vec<FunctionValue>,
+    pub(super) defers: Vec<super::defer::Deferred>,
     pub(super) returning: Option<usize>,
     /// Panic values live in the managed heap while unwinding. Keeping a
     /// detached `Arc<Value>` here made a deferred frame an untracked second
@@ -1214,7 +1214,7 @@ impl Frame {
             // While defers and result publication finish, only named result
             // locals remain executable storage; result banks and deferred
             // captures are enumerated by their owners below.
-            if self.returning.is_some() {
+            if self.returning.is_some() || self.panic.is_some() {
                 return self.prepared.result_locals.contains(&index);
             }
             let Some(map_id) = self.prepared.reference_at_pc.get(pc) else {
@@ -1293,13 +1293,8 @@ impl Frame {
         for handle in self.result_handles.iter().flatten() {
             visit(*handle);
         }
-        for function in &self.defers {
-            if let Some(anchor) = function.revision_anchor {
-                visit(anchor);
-            }
-            for address in &function.captures {
-                visit(address.root);
-            }
+        for deferred in &self.defers {
+            deferred.trace(visit);
         }
         if let Some(handle) = self.panic {
             visit(handle);
@@ -1326,7 +1321,7 @@ impl Frame {
             + self.slot_constants.capacity() * size_of::<(usize, Value)>()
             + self.delivery.handles.capacity() * size_of::<Handle>()
             + self.popped_roots.storage_bytes()
-            + self.defers.capacity() * size_of::<FunctionValue>()
+            + self.defers.capacity() * size_of::<super::defer::Deferred>()
             + self.memory.popped * size_of::<Value>()
             + self.memory.deferred * size_of::<Value>()
             + self.map_iterators.capacity() * size_of::<Option<MapIterator>>()
@@ -1841,7 +1836,7 @@ pub(super) struct FrameStorage {
     pub delivery: Vec<Handle>,
     pub slot_handles: Vec<Option<Handle>>,
     pub popped: memory::OperandRoots,
-    pub defers: Vec<FunctionValue>,
+    pub defers: Vec<super::defer::Deferred>,
     pub map_iterators: Vec<Option<MapIterator>>,
 }
 
@@ -1859,7 +1854,7 @@ impl FrameStorage {
             + self.delivery.capacity() * size_of::<Handle>()
             + self.slot_handles.capacity() * size_of::<Option<Handle>>()
             + self.popped.storage_bytes()
-            + self.defers.capacity() * size_of::<FunctionValue>()
+            + self.defers.capacity() * size_of::<super::defer::Deferred>()
             + self.map_iterators.capacity() * size_of::<Option<MapIterator>>()
     }
 
@@ -1901,7 +1896,7 @@ impl FrameStorage {
                     .saturating_mul(size_of::<Option<Handle>>()),
             )
             .saturating_add(self.popped.storage_bytes())
-            .saturating_add(self.defers.capacity() * size_of::<FunctionValue>())
+            .saturating_add(self.defers.capacity() * size_of::<super::defer::Deferred>())
             .saturating_add(
                 self.map_iterators.capacity().max(map_iterators) * size_of::<Option<MapIterator>>(),
             )
@@ -2952,8 +2947,22 @@ impl Instance {
     }
 
     pub(super) fn finish_frame(&mut self) -> Result<(), RuntimeError> {
-        let frame = self.running.frames.last_mut().unwrap();
-        if let Some(callee) = frame.defers.pop() {
+        use super::defer::Deferred;
+        let defers = &mut self.running.frames.last_mut().unwrap().defers;
+        while let Some(record) = defers.last() {
+            let callee = match record {
+                Deferred::Group(group) => match group.pop() {
+                    Some(call) => call,
+                    None => {
+                        defers.pop();
+                        continue;
+                    }
+                },
+                Deferred::Call(_) => match defers.pop() {
+                    Some(Deferred::Call(call)) => call,
+                    _ => unreachable!(),
+                },
+            };
             let index = self.running.frames.len();
             self.push_frame(callee, Vec::new(), 0, false, 0)?;
             self.running.frames[index].deferred = true;

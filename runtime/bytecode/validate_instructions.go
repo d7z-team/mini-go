@@ -364,14 +364,6 @@ func validateInstructionPayload(path string, inst *Instruction) error {
 		if payload.ResultCount < 0 {
 			return newValidationError(path+".payload.result_count", errors.New("return result count must be non-negative"))
 		}
-	case OpDeferPush:
-		payload, err := validationPayload[DeferPayload](path, inst)
-		if err != nil {
-			return err
-		}
-		if payload.OwnerDepth < 0 {
-			return newValidationError(path+".payload.owner_depth", errors.New("owner depth must be non-negative"))
-		}
 	case OpCallImport:
 		payload, err := validationPayload[CallImportPayload](path, inst)
 		if err != nil {

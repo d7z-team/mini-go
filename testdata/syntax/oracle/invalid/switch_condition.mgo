@@ -1,0 +1,11 @@
+package main
+
+func Main() int64 {
+	switch {
+	case 1: // ERROR semantic.assign.type
+		return 1
+	}
+	return 0
+}
+
+func main() {}

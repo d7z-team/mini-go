@@ -168,7 +168,7 @@ func analyzePackages(request AnalysisRequest, retainFacts bool) (AnalysisResult,
 				dependencyTypes = append(dependencyTypes, pkg)
 			}
 		}
-		identityWriter := identity.New("mini-go/analysis-exports/binary/v1")
+		identityWriter := identity.New("mini-go/analysis-exports/binary/v2")
 		identityWriter.Bool(exports[modulePath] != nil)
 		identityWriter.Uint(uint64(len(exports[modulePath])))
 		for _, member := range exports[modulePath] {
@@ -198,20 +198,6 @@ func analyzePackages(request AnalysisRequest, retainFacts bool) (AnalysisResult,
 	}
 	result.Diagnostics = source.NormalizeDiagnostics(result.Diagnostics)
 	return result, nil
-}
-
-func analyzeProgram(ctx context.Context, program ast.Program, dependencies []check.DependencyPackage, limits Limits) (check.CheckedProgram, error) {
-	if err := ctx.Err(); err != nil {
-		return check.CheckedProgram{}, err
-	}
-	checked := check.WithOptions(program, check.AnalyzeOptions{Dependencies: dependencies, Limits: ast.Limits{
-		MaxDepth: limits.MaxSyntaxDepth, MaxNodes: limits.MaxASTNodes, MaxDiagnostics: limits.MaxDiagnostics,
-	}})
-	if err := ctx.Err(); err != nil {
-		return check.CheckedProgram{}, err
-	}
-	checked.Info.Diagnostics = boundedDiagnostics(checked.Info.Diagnostics, limits.MaxDiagnostics)
-	return checked, nil
 }
 
 func analyzeParsedProgram(ctx context.Context, input parser.Package, dependencies []check.DependencyPackage, limits Limits) (check.CheckedProgram, []parser.Document, error) {

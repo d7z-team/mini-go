@@ -8,7 +8,7 @@ import (
 	"unicode/utf8"
 )
 
-const packageBinaryMagic = "MGB\x02"
+const packageBinaryMagic = "MGB\x05"
 
 type packageBinaryWriter struct {
 	data    []byte

@@ -1,0 +1,8 @@
+package main
+
+type Value[T any] struct{}
+type Concrete = Value[int]
+
+func (Concrete) Number() int { return 42 } // ERROR semantic.receiver.instance_alias
+
+func main() {}

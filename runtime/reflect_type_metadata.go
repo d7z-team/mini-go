@@ -50,7 +50,7 @@ func reflectTypeRecord(ctx intrinsicContext, info TypeInfo) vmValue {
 	vm, module := ctx.vm, reflectRelationModule(ctx)
 	key := strings.TrimSpace(info.Key)
 	info.Key = key
-	if module != nil && module.revision != nil && module.registry != nil && !isPrimitiveTypeName(key) {
+	if module != nil && module.revision != nil && module.registry != nil && (!isPrimitiveTypeName(key) || len(info.Methods) > 0) {
 		// Static views follow their immutable code owner. Instance-interned
 		// dynamic shapes have a separate lifetime and quota.
 		if _, _, named := module.qualifiedTypeModule(key); !named {
@@ -270,7 +270,7 @@ func reflectSourceTypeName(info TypeInfo) string {
 	if strings.TrimSpace(info.ModulePath) != "" && strings.TrimSpace(info.Name) != "" {
 		return info.Name
 	}
-	if info.Kind == "primitive" {
+	if isPrimitiveTypeName(info.Key) {
 		return reflectSourceType(nil, coerceRuntimeType(info.Key))
 	}
 	return info.Name
@@ -292,7 +292,7 @@ func reflectTypeInfoForTypeText(module *moduleInstance, typ string) TypeInfo {
 	if typ == "" {
 		return TypeInfo{}
 	}
-	if module != nil && !strings.ContainsAny(typ, "<>{}(), ") {
+	if module != nil && !types.IsBuiltinTypeName(typ) && !strings.ContainsAny(typ, "<>{}(), ") {
 		if owner, name, ok := module.qualifiedTypeModule(typ); ok {
 			if decl, found := owner.executable.Types[name]; found {
 				return owner.typeInfo(decl)
@@ -332,6 +332,10 @@ func reflectTypeInfoForTypeText(module *moduleInstance, typ string) TypeInfo {
 	if module != nil {
 		runtimeType := module.resolvedRuntimeType(qualified)
 		info.Display = reflectSourceType(module, runtimeType)
+		if iface, ok := runtimeType.InterfaceInfo(); ok && module.executable != nil {
+			info.Kind = "interface"
+			info.Methods = module.typeMethodInfo(iface.Methods)
+		}
 		if function, ok := runtimeType.FunctionInfo(); ok {
 			info.Variadic = function.Signature.Variadic
 		}

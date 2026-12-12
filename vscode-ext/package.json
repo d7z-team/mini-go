@@ -6,13 +6,17 @@
   "publisher": "go-mini",
   "license": "MIT",
   "engines": {
-    "vscode": "^1.75.0"
+    "vscode": "^1.91.0"
   },
   "categories": [
     "Programming Languages"
   ],
-  "main": "./extension.js",
+  "main": "./build/extension.js",
+  "vsce": {
+    "baseContentUrl": "https://github.com/d7z-team/mini-go/blob/main/vscode-ext/"
+  },
   "scripts": {
+    "vscode:prepublish": "esbuild extension.js --bundle --platform=node --target=node20 --external:vscode --minify --keep-names --outfile=build/extension.js",
     "test": "node --test *.test.js",
     "package": "vsce package --out /tmp/mini-go.vsix"
   },
@@ -44,20 +48,15 @@
       "type": "object",
       "title": "Mini-Go",
       "properties": {
-        "mini-go.lsp.path": {
-          "type": "string",
-          "default": "",
-          "description": "Absolute path to mini-go. If empty, runs mini-go from PATH."
-        },
         "mini-go.module": {
           "type": "string",
           "default": "app",
-          "description": "应用源码的逻辑导入前缀。"
+          "description": "工作区源码的逻辑导入前缀。",
+          "order": 1
         },
         "mini-go.sources": {
           "type": "array",
           "default": [],
-          "description": "额外本地源码；directory 相对工作区根。",
           "items": {
             "type": "object",
             "required": [
@@ -66,14 +65,24 @@
             ],
             "properties": {
               "module": {
-                "type": "string"
+                "type": "string",
+                "description": "该目录的逻辑导入前缀。"
               },
               "directory": {
-                "type": "string"
+                "type": "string",
+                "description": "相对于工作区根目录的源码路径。"
               }
             },
             "additionalProperties": false
-          }
+          },
+          "order": 2,
+          "markdownDescription": "额外的本地源码目录。每项填写导入前缀 `module` 和相对工作区根目录的路径 `directory`。"
+        },
+        "mini-go.lsp.path": {
+          "type": "string",
+          "default": "",
+          "order": 3,
+          "markdownDescription": "启动语言服务器的 `mini-go` 可执行文件绝对路径。留空时从 `PATH` 查找。"
         }
       }
     },
@@ -85,12 +94,18 @@
     ]
   },
   "dependencies": {
-    "vscode-languageclient": "^9.0.1"
+    "vscode-languageclient": "^12.0.0"
   },
   "devDependencies": {
-    "@vscode/vsce": "^3.0.0",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
     "vscode-oniguruma": "2.0.1",
-    "vscode-textmate": "9.3.2"
+    "vscode-textmate": "9.4.1"
+  },
+  "overrides": {
+    "@vscode/vsce": {
+      "minimatch@10": "^11.0.12"
+    }
   },
   "repository": {
     "type": "git",

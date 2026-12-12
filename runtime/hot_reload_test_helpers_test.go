@@ -17,7 +17,7 @@ func patchErrorCode(err error) string {
 	return ""
 }
 
-func patchTestProgram(t *testing.T, artifact ir.Artifact, hash string) *Program {
+func patchTestProgram(t testing.TB, artifact ir.Artifact, hash string) *Program {
 	t.Helper()
 	attachRuntimeTestTypeNodes(&artifact)
 	code, err := newLoader().load(artifact)

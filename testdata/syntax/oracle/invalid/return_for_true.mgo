@@ -1,0 +1,7 @@
+package main
+
+func f() int { // ERROR ast.func.return.missing
+	for true {}
+}
+
+func main() {}

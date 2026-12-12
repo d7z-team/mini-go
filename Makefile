@@ -33,7 +33,11 @@ check_image := $(minigo_dev) runtime-manifest -check-image
 help: ## 显示常用目标与说明
 	@awk 'BEGIN { print "用法：make <目标> [变量=值]\n" } /^[a-zA-Z][a-zA-Z0-9_-]*:.*## / { split($$0, parts, ":"); sub(/^.*## /, ""); printf "  %-24s %s\n", parts[1], $$0 }' $(MAKEFILE_LIST)
 
-check: _check-runtime-images lint test build lint-rust test-rust test-interop test-typescript test-vscode test-scripts ## 完整验证；先准备工具、deps 和生成产物
+check: _check-runtime-images lint test build test-language-oracle lint-rust test-rust test-interop test-typescript test-vscode test-scripts ## 完整验证；先准备工具、deps 和生成产物
+
+.PHONY: test-language-oracle
+test-language-oracle: build ## 对照 Go 源码行为、优化级别和上游语料
+	@bash scripts/language-oracle.sh "$(CURDIR)/bin/mini-go" "$(ORACLE)"
 
 # generate 更新全部事实；artifacts 按提交的 manifest 准备本地镜像。
 generate: ## 更新全部绑定、契约、镜像与 manifest

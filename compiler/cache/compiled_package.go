@@ -13,12 +13,11 @@ import (
 type CompiledPackage struct{ state *compiledPackageState }
 
 type compiledPackageState struct {
-	code                   ir.Package
-	symbols                ir.PackageSymbols
-	exports                PackageData
-	entryFunctions         map[string]string
-	symbolJSON, exportJSON []byte
-	bytes                  int64
+	code           ir.Package
+	symbols        ir.PackageSymbols
+	exports        PackageData
+	entryFunctions map[string]string
+	bytes          int64
 }
 
 func NewCompiledPackage(code ir.Package, symbols ir.PackageSymbols, exports PackageData) (CompiledPackage, error) {
@@ -36,14 +35,6 @@ func ownCompiledPackage(code ir.Package, symbols ir.PackageSymbols, exports Pack
 	module := code.Module()
 	if exports.ModulePath != module.Path || exports.Package != module.Package || exports.ArtifactHash != code.Hash() {
 		return CompiledPackage{}, errors.New("export data does not match package code")
-	}
-	symbolJSON, err := canonicalJSON(symbols)
-	if err != nil {
-		return CompiledPackage{}, err
-	}
-	exportJSON, err := encode(exports)
-	if err != nil {
-		return CompiledPackage{}, err
 	}
 	methodTargets := make(map[string]bool)
 	for _, node := range exports.TypeTable.Nodes {
@@ -65,8 +56,8 @@ func ownCompiledPackage(code ir.Package, symbols ir.PackageSymbols, exports Pack
 			entryFunctions[function.Name] = function.ID
 		}
 	}
-	size := cacheEntryBytes("", code.RetainedBytes(), estimatePackageSymbolsBytes(symbols), estimatePackageDataBytes(exports), int64(len(symbolJSON)+len(exportJSON)), int64(len(entryFunctions))*64)
-	return CompiledPackage{state: &compiledPackageState{code: code, symbols: symbols, exports: exports, entryFunctions: entryFunctions, symbolJSON: symbolJSON, exportJSON: exportJSON, bytes: size}}, nil
+	size := cacheEntryBytes("", code.RetainedBytes(), estimatePackageSymbolsBytes(symbols), estimatePackageDataBytes(exports), int64(len(entryFunctions))*64)
+	return CompiledPackage{state: &compiledPackageState{code: code, symbols: symbols, exports: exports, entryFunctions: entryFunctions, bytes: size}}, nil
 }
 
 func (p CompiledPackage) Code() ir.Package {

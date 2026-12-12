@@ -1,0 +1,9 @@
+package main
+
+func main() {
+	var x any
+	switch x.(type) {
+	case nil:
+	case nil: // ERROR hirgen.typeswitch.nil.duplicate
+	}
+}

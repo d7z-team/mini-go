@@ -443,7 +443,7 @@ func (l *lowerer) collectSelectorMethodInitReference(expr ast.Expression, refs *
 	if !selected || selection.Kind != check.SelectionMethod || selection.Interface {
 		return
 	}
-	method, _, ok := l.semanticMethodInfo(expr)
+	method, ok := l.methodInfoFromSelection(selection)
 	if !ok || strings.TrimSpace(method.ModulePath) != "" {
 		return
 	}

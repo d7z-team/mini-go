@@ -5,6 +5,7 @@ import (
 	"github.com/d7z-team/mini-go/compiler/constant"
 	ir "github.com/d7z-team/mini-go/compiler/hir"
 	check "github.com/d7z-team/mini-go/compiler/semantic"
+	"github.com/d7z-team/mini-go/compiler/types"
 )
 
 func (l *lowerer) lowerExpression(expr ast.Expression, scope *funcScope) (ir.Expression, bool) {
@@ -34,6 +35,12 @@ func (l *lowerer) lowerExpressionBody(expr ast.Expression, scope *funcScope) (ir
 	case ast.ExprEmbed:
 		return l.lowerEmbedInitializer(expr)
 	case ast.ExprIdent:
+		if l.semantic.IsNil(expr) {
+			return ir.Expression{Kind: ir.ExprLiteral, Type: l.hirType("Any"), Value: constant.Scalar("null")}, true
+		}
+		if value, ok := l.semantic.Constants[expr.NodeID]; ok && value.Untyped {
+			return l.lowerRuntimeConstant(expr, value.Ref(), value.Type, scope)
+		}
 		if resolved, _, ok := l.lookupLocalOrConst(expr.Name, scope); ok {
 			if resolved.Kind == ir.ExprConst {
 				if value, found := l.lookupConstValue(expr.Name, scope); found && value.Untyped {
@@ -99,7 +106,15 @@ func (l *lowerer) lowerExpressionBody(expr ast.Expression, scope *funcScope) (ir
 		if !ok {
 			return ir.Expression{}, false
 		}
-		return ir.Expression{Kind: ir.ExprUnary, Operator: expr.Operator, Operand: &operand}, true
+		unary := ir.Expression{Kind: ir.ExprUnary, Operator: expr.Operator, Operand: &operand}
+		if expr.Operator == "!" {
+			typ := l.hirType(l.expressionType(expr, scope))
+			if typ.Kind == types.Named {
+				unary.Type = types.Builtin(types.PrimitiveBool)
+				return ir.Expression{Kind: ir.ExprConvert, Type: typ, Operand: &unary}, true
+			}
+		}
+		return unary, true
 	case ast.ExprBinary:
 		if call, overloaded := l.lowerOperatorCall(expr, scope); overloaded {
 			return call, true
@@ -116,6 +131,15 @@ func (l *lowerer) lowerExpressionBody(expr ast.Expression, scope *funcScope) (ir
 		}
 		return ir.Expression{Kind: ir.ExprBinary, Operator: expr.Operator, Type: l.hirType(l.binaryExpressionType(expr, scope)), Left: &left, Right: &right}, true
 	case ast.ExprCall, ast.ExprInstruction:
+		if l.semantic.Calls[expr.NodeID].Kind == check.CallLayout {
+			value, ok := l.semantic.Constant(expr.NodeID)
+			if !ok {
+				l.add("hirgen.layout.unresolved", "layout query requires a concrete type", expr.Span)
+				return ir.Expression{}, false
+			}
+			l.markConstantImports(expr, scope)
+			return ir.Expression{Kind: ir.ExprLiteral, Type: types.Builtin(types.PrimitiveUintptr), Value: value.Ref()}, true
+		}
 		if descriptor, ok := l.semantic.IntrinsicCalls[expr.NodeID]; ok {
 			signature := l.semantic.Calls[expr.NodeID].Signature
 			args, lowered := l.lowerCallArguments(expr, scope, l.signatureParamTypes(signature), signature.Variadic, nil)
@@ -137,7 +161,7 @@ func (l *lowerer) lowerExpressionBody(expr ast.Expression, scope *funcScope) (ir
 				l.add("hirgen.convert.arg_count", "type conversion requires exactly one argument", expr.Span)
 				return ir.Expression{}, false
 			}
-			if isNilLiteral(expr.Args[0]) && l.isNilAssignableType(target) {
+			if l.semantic.IsNil(expr.Args[0]) && l.isNilAssignableType(target) {
 				return ir.Expression{Kind: ir.ExprLiteral, Type: l.hirType(target), Value: constant.Scalar("null")}, true
 			}
 			if !l.validateConversion(expr.Args[0], target, scope, expr.Span) {
@@ -217,8 +241,8 @@ func (l *lowerer) lowerExpressionBody(expr ast.Expression, scope *funcScope) (ir
 			}
 		}
 		if expr.Callee.Kind == ast.ExprIdent {
-			object, imported := l.semantic.Object(l.semantic.Exprs[expr.Callee.NodeID].Object)
-			if imported && expr.Callee.FunctionID == "" && object.Kind == check.ObjectFunc && object.ModulePath != "" && object.ModulePath != l.modulePath {
+			object, bound := l.semantic.Object(l.semantic.Exprs[expr.Callee.NodeID].Object)
+			if bound && expr.Callee.FunctionID == "" && object.Kind == check.ObjectFunc && object.ModulePath != "" && object.ModulePath != l.modulePath {
 				if target, ok := l.dotImportExport(expr.Callee.Name, expr.Callee.Span); ok && target.Function != "" {
 					signature, found := l.semanticCallSignature(expr)
 					if !found {
@@ -244,7 +268,7 @@ func (l *lowerer) lowerExpressionBody(expr ast.Expression, scope *funcScope) (ir
 				}
 				return ir.Expression{Kind: ir.ExprCallDirect, Function: expr.Callee.FunctionID, ModulePath: expr.Callee.FunctionModule, Args: args, ResultCount: len(signature.Results), ResultTypes: signature.Results}, true
 			}
-			if fn, ok := l.functions[expr.Callee.Name]; ok {
+			if fn, ok := l.functions[expr.Callee.Name]; ok && bound && object.Kind == check.ObjectFunc && object.Scope == l.semantic.PackageScope {
 				signature, found := l.semanticCallSignature(expr)
 				if !found {
 					l.add("hirgen.semantic.call", "direct function call is missing semantic signature", expr.Span)
@@ -298,9 +322,6 @@ func (l *lowerer) lowerExpressionBody(expr ast.Expression, scope *funcScope) (ir
 		if value, ok := l.lowerMethodExpression(expr); ok {
 			return value, true
 		}
-		if value, ok := l.lowerInterfaceMethodExpression(expr); ok {
-			return value, true
-		}
 		if value, ok := l.lowerMethodValue(expr, scope); ok {
 			return value, true
 		}
@@ -341,9 +362,6 @@ func (l *lowerer) lowerExpressionBody(expr ast.Expression, scope *funcScope) (ir
 		}
 		return ir.Expression{Kind: ir.ExprLoadField, Operand: &operand, Field: expr.Field}, true
 	case ast.ExprIndex:
-		if !l.validateConstantIndexRange(expr, scope) {
-			return ir.Expression{}, false
-		}
 		operand, ok := l.lowerOperand(expr, scope)
 		if !ok {
 			return ir.Expression{}, false
@@ -363,9 +381,6 @@ func (l *lowerer) lowerExpressionBody(expr ast.Expression, scope *funcScope) (ir
 		}
 		return ir.Expression{Kind: ir.ExprLoadIndex, Operand: &operand, Index: &index}, true
 	case ast.ExprSlice:
-		if !l.validateFullSliceExpression(expr, scope) {
-			return ir.Expression{}, false
-		}
 		objectType := l.expressionType(*expr.Operand, scope)
 		var operand ir.Expression
 		var ok bool
@@ -454,7 +469,7 @@ func (l *lowerer) lowerExpressionBody(expr ast.Expression, scope *funcScope) (ir
 		return l.lowerReceiveExpression(expr, scope, false)
 	case ast.ExprConvert:
 		target := l.resolveSourceTypePtr(expr.Type, scope)
-		if expr.Operand != nil && isNilLiteral(*expr.Operand) && l.isNilAssignableType(target) {
+		if expr.Operand != nil && l.semantic.IsNil(*expr.Operand) && l.isNilAssignableType(target) {
 			return ir.Expression{Kind: ir.ExprLiteral, Type: l.hirType(target), Value: constant.Scalar("null")}, true
 		}
 		if expr.Operand != nil && !l.validateConversion(*expr.Operand, target, scope, expr.Span) {

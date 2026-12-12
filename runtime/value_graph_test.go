@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/d7z-team/mini-go/compiler/types"
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
@@ -39,7 +40,7 @@ func TestRuntimeValueWalkerFindsNestedMethodRevision(t *testing.T) {
 	resourceModule := &moduleInstance{revision: resourceRevision}
 	target := newVMValue("function() Int", reflectMethodTarget{Module: module, Receiver: newVMValue("Int", int64(1))})
 	dynamic := newVMValue("function() Int", reflectMakeFuncTarget{
-		functionType: coerceRuntimeType("function() Int"), handlerModule: module,
+		handlerModule: module,
 		handler: functionRef{exact: module, captureSlots: []*slot{
 			{value: newVMValue("function() Int", functionRef{exact: resourceModule}), initialized: true},
 		}},
@@ -58,7 +59,13 @@ func TestReflectMethodCallUsesCapturedModule(t *testing.T) {
 	oldModule := &moduleInstance{executable: &executable{
 		Artifact: ir.Artifact{Module: ir.Module{Path: "example/method"}},
 		Functions: map[string]*loadedFunction{
-			"fn.method.old": {ResultTypes: []vmType{coerceRuntimeType("Int")}},
+			"fn.method.old": {
+				Decl: ir.Function{Signature: types.FunctionSignature{
+					Params:  []types.TypeParam{{Type: types.Builtin(types.PrimitiveInt)}},
+					Results: []types.TypeRef{types.Builtin(types.PrimitiveInt)},
+				}},
+				ResultTypes: []vmType{coerceRuntimeType("Int")},
+			},
 		},
 	}}
 	currentModule := &moduleInstance{executable: &executable{
@@ -74,9 +81,15 @@ func TestReflectMethodCallUsesCapturedModule(t *testing.T) {
 		},
 		Module: oldModule,
 	}
-	request, err := reflectCallMethodTarget(intrinsicContext{vm: &vm{}, module: currentModule}, target, nil, false)
+	request, err := reflectCallValue(intrinsicContext{vm: &vm{}, module: currentModule}, newVMValue(target.Method.SignatureType, target), nil, false)
 	if err != nil {
 		t.Fatalf("method call error = %v", err)
+	}
+	if len(request.args) != 1 {
+		t.Fatalf("bound method arguments = %v", request.args)
+	}
+	if receiver, ok := request.args[0].signedValue(); !ok || receiver != 1 {
+		t.Fatalf("bound receiver = %v", request.args[0])
 	}
 	if request.module != oldModule || request.functionID != "fn.method.old" {
 		t.Fatalf("method target = %p %q, want captured module %p", request.module, request.functionID, oldModule)

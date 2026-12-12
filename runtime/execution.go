@@ -59,8 +59,17 @@ type Execution struct {
 	scopeDone          <-chan struct{}
 	scopeFinal         ScopeStats
 	scopeFinalSet      bool
-	cancelRequested    atomic.Bool
+	cancelCause        atomic.Pointer[executionCancellation]
 }
+
+type executionCancellation struct{ err error }
+
+var (
+	cancelExecution = executionCancellation{err: context.Canceled}
+	expireScope     = executionCancellation{err: ResourceLimitError{
+		Code: "execution.scope_timeout", Message: "execution scope deadline exceeded",
+	}}
+)
 
 func newExecution(instance *Instance, options GuestProfileOptions) *Execution {
 	execution := &Execution{instance: instance, state: ExecutionRunning, profileEvery: options.SampleEvery, updates: make(chan struct{}, 1)}
@@ -167,7 +176,13 @@ func (e *Execution) waitValues(ctx context.Context) (vmResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	stopCancel := context.AfterFunc(ctx, e.requestCancel)
+	stopCancel := context.AfterFunc(ctx, func() {
+		if cause := ctx.Err(); cause == context.Canceled {
+			e.requestCancel(&cancelExecution)
+		} else {
+			e.requestCancel(&executionCancellation{err: cause})
+		}
+	})
 	defer stopCancel()
 	for {
 		state, result, executionErr := e.stateSnapshot()
@@ -179,6 +194,7 @@ func (e *Execution) waitValues(ctx context.Context) (vmResult, error) {
 		case ExecutionPending:
 			select {
 			case <-ctx.Done():
+				e.cancelCause.CompareAndSwap(nil, &executionCancellation{err: ctx.Err()})
 				e.Cancel()
 				return vmResult{}, ctx.Err()
 			case <-e.instance.vm.wake:
@@ -187,6 +203,7 @@ func (e *Execution) waitValues(ctx context.Context) (vmResult, error) {
 		case ExecutionRunning:
 			_, _, pollErr := e.pollSteps(ctx, defaultPollQuantum, true)
 			if pollErr != nil && errors.Is(pollErr, ctx.Err()) {
+				e.cancelCause.CompareAndSwap(nil, &executionCancellation{err: ctx.Err()})
 				e.Cancel()
 				return vmResult{}, ctx.Err()
 			}
@@ -211,7 +228,7 @@ func (e *Execution) Cancel() {
 	if e == nil || e.instance == nil {
 		return
 	}
-	e.cancelRequested.Store(true)
+	e.cancelCause.CompareAndSwap(nil, &cancelExecution)
 	// This caller performs the control transition itself. Waking a second
 	// driver would leave an obsolete owner request after Cancel has returned.
 	e.instance.vm.signalPollWake()
@@ -223,12 +240,20 @@ func (e *Execution) Cancel() {
 	e.instance.vm.sweepRetiredRevisions()
 }
 
-func (e *Execution) requestCancel() {
+func (e *Execution) requestCancel(cause *executionCancellation) {
 	if e == nil || e.instance == nil || e.instance.vm == nil {
 		return
 	}
-	e.cancelRequested.Store(true)
-	e.instance.vm.signalWake()
+	if e.cancelCause.CompareAndSwap(nil, cause) {
+		e.instance.vm.signalWake()
+	}
+}
+
+func (e *Execution) cancellationError() error {
+	if cause := e.cancelCause.Load(); cause != nil {
+		return cause.err
+	}
+	return nil
 }
 
 func (e *Execution) cancelOwned() {
@@ -257,7 +282,7 @@ func (h InterruptHandle) Interrupt() {
 	if h.execution == nil {
 		return
 	}
-	h.execution.requestCancel()
+	h.execution.requestCancel(&cancelExecution)
 }
 
 func (e *Execution) resultValues() (vmResult, error) {
@@ -299,9 +324,7 @@ func (e *Execution) capture(outcome runOutcome) {
 		return
 	}
 	e.result, e.err, e.pause = outcome.result, outcome.err, outcome.pause
-	if outcome.state != ExecutionCompleted || e.state != ExecutionCanceled {
-		e.state = outcome.state
-	}
+	e.state = outcome.state
 	if e.state == ExecutionPaused {
 		e.buildDebugInspectionLocked()
 	}

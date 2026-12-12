@@ -157,15 +157,41 @@ func TestServerRejectsNegativeConnectionLimit(t *testing.T) {
 	}
 }
 
-func TestServerUsesBoundedDefaultConnectionLimit(t *testing.T) {
+func TestServerReclaimsConnectionAfterProtocolHandshakeTimeout(t *testing.T) {
 	gateway, _ := catalogGateway(t)
-	server, err := NewServer(gateway, ServerOptions{})
+	server, err := NewServer(gateway, ServerOptions{MaxConnections: 1, HandshakeTimeout: 250 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := cap(server.connections); got != defaultMaxConnections {
-		t.Fatalf("default Gateway connection limit = %d, want %d", got, defaultMaxConnections)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	defer server.Shutdown(context.Background())
+	httpServer := httptest.NewServer(server)
+	defer httpServer.Close()
+	address := "ws" + strings.TrimPrefix(httpServer.URL, "http")
+	raw, _, err := websocket.Dial(ctx, address, &websocket.DialOptions{Subprotocols: []string{rpc.EndpointProtocol}})
+	if err != nil {
+		t.Fatal(err)
 	}
+	defer raw.CloseNow()
+	if _, _, err := raw.Read(ctx); err != nil {
+		t.Fatalf("Gateway hello: %v", err)
+	}
+	if _, _, err := raw.Read(ctx); err == nil || ctx.Err() != nil {
+		t.Fatalf("protocol handshake did not terminate: %v", err)
+	}
+	for len(server.connections) != 0 {
+		select {
+		case <-ctx.Done():
+			t.Fatal("timed-out session still holds its slot")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	ready, err := Dial(ctx, address, DialOptions{})
+	if err != nil {
+		t.Fatalf("next handshake: %v", err)
+	}
+	defer ready.Close()
 }
 
 type cleanupFailureProvider struct {

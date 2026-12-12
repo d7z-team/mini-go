@@ -5,6 +5,7 @@ import (
 	"math"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
@@ -13,6 +14,7 @@ type deferredCall struct {
 	caller        *moduleInstance
 	ref           functionRef
 	admittedBytes int64
+	group         *deferGroup
 }
 
 type executionMachine struct {
@@ -103,20 +105,24 @@ func (machine *executionMachine) popRunnable() *executionTask {
 }
 
 type executionScope struct {
-	id            int64
-	rootID        int64
-	program       bool
-	execution     *Execution
-	budget        *executionBudget
-	started       RevisionInfo
-	rootState     ExecutionState
-	rootPublished bool
-	tasks         int
-	timers        int
-	ffiCalls      int
-	err           error
-	done          chan struct{}
-	settled       bool
+	releaseAdmission func()
+	id               int64
+	rootID           int64
+	program          bool
+	execution        *Execution
+	budget           *executionBudget
+	started          RevisionInfo
+	admittedAt       time.Time
+	elapsed          time.Duration
+	rootState        ExecutionState
+	rootPublished    bool
+	tasks            int
+	timers           int
+	ffiCalls         int
+	err              error
+	done             chan struct{}
+	settled          bool
+	deadline         *time.Timer
 }
 
 type executionTask struct {
@@ -165,6 +171,11 @@ func (task *executionTask) retainedFrames(yield func(int, *executionFrame) bool)
 	}
 }
 
+func (machine *executionMachine) returnsToHost(task *executionTask, frame *executionFrame) bool {
+	return machine.vm.instance != nil && task.execution != nil && task.scope != nil &&
+		task.scope.rootID == task.id && len(task.frames) == 1 && frame.resume == nil
+}
+
 func (machine *executionMachine) attachExecution(scopeID int64, execution *Execution) {
 	if machine == nil || scopeID == 0 || execution == nil {
 		return
@@ -174,6 +185,11 @@ func (machine *executionMachine) attachExecution(scopeID int64, execution *Execu
 		return
 	}
 	scope.execution = execution
+	if duration := machine.vm.limits.MaxScopeDuration; !scope.program && duration > 0 {
+		scope.deadline = time.AfterFunc(duration-time.Since(scope.admittedAt), func() {
+			execution.requestCancel(&expireScope)
+		})
+	}
 	execution.mu.Lock()
 	execution.scopeDone = scope.done
 	execution.mu.Unlock()

@@ -148,120 +148,63 @@ func reflectValueCallResults(ctx intrinsicContext, results []vmValue) ([]vmValue
 }
 
 func reflectCallValue(ctx intrinsicContext, current vmValue, reflectedArgs []vmValue, callSlice bool) (*artifactCallbackRequest, error) {
-	if target, ok := current.payload().(reflectMethodTarget); ok {
-		return reflectCallMethodTarget(ctx, target, reflectedArgs, callSlice)
-	}
-	if target, ok := current.payload().(reflectUnboundMethodTarget); ok {
-		return reflectCallUnboundMethodTarget(ctx, target, reflectedArgs, callSlice)
-	}
-	module := reflectRelationModule(ctx)
 	if ctx.vm == nil {
 		return nil, errors.New("reflect: Call requires VM context")
 	}
-	if target, ok := current.payload().(reflectMakeFuncTarget); ok {
-		callArgs, err := reflectPrepareCallArguments(target.handlerModule, target.functionType.String(), target.variadic, reflectedArgs, callSlice)
+	var module *moduleInstance
+	var ref functionRef
+	var receiver *vmValue
+	switch target := current.payload().(type) {
+	case reflectMakeFuncTarget:
+		args, err := reflectPrepareCallArguments(target.handlerModule, target.params, target.variadic, reflectedArgs, callSlice)
 		if err != nil {
 			return nil, err
 		}
-		request, err := target.callbackRequest(ctx.vm, callArgs)
+		return target.callbackRequest(ctx.vm, args)
+	case reflectMethodTarget:
+		module, ref.FunctionID = target.Module, target.Method.FunctionID
+		receiver = &target.Receiver
+	case reflectUnboundMethodTarget:
+		// The caller passes the receiver as argument zero.
+		module, ref.FunctionID = target.Module, target.Method.FunctionID
+	default:
+		var err error
+		module, ref, err = ctx.vm.resolveFunctionValue(reflectRelationModule(ctx), current)
 		if err != nil {
-			return nil, err
+			return nil, errors.New("reflect: Call of non-function Value")
 		}
-		return request, nil
 	}
-	targetModule, ref, err := ctx.vm.resolveFunctionValue(module, current)
-	if err != nil {
-		return nil, errors.New("reflect: Call of non-function Value")
+	if module == nil || module.executable == nil {
+		return nil, errors.New("reflect: Call target has no defining module")
 	}
-	signature := current.Type.String()
-	variadic := false
-	if fn, ok := targetModule.executable.Functions[ref.FunctionID]; ok {
-		// FunctionRef resolves the artifact declaration, which is authoritative
-		// even when the source value has a named function type.
-		signature = types.FormatSignature(&targetModule.executable.Artifact.TypeTable, fn.Decl.Signature)
-		variadic = fn.Decl.Signature.Variadic
-	}
-	callArgs, err := reflectPrepareCallArguments(targetModule, signature, variadic, reflectedArgs, callSlice)
-	if err != nil {
-		return nil, err
-	}
-	function, ok := targetModule.executable.Functions[ref.FunctionID]
+	fn, ok := module.executable.Functions[ref.FunctionID]
 	if !ok {
 		return nil, fmt.Errorf("reflect: Call target %s is missing", ref.FunctionID)
 	}
-	request := &artifactCallbackRequest{
-		module:       targetModule,
-		functionID:   ref.FunctionID,
-		args:         callArgs,
-		captureSlots: ref.captureSlots,
-		resultCount:  len(function.ResultTypes),
+	// The captured revision owns the signature, including all structural refs.
+	signature := fn.Decl.Signature
+	if receiver != nil {
+		if len(signature.Params) == 0 {
+			return nil, errors.New("reflect: method is missing its receiver")
+		}
+		signature.Params = signature.Params[1:]
 	}
-	request.result = reflectCallResult{module: targetModule}
-	return request, nil
-}
-
-func reflectCallUnboundMethodTarget(ctx intrinsicContext, target reflectUnboundMethodTarget, reflectedArgs []vmValue, callSlice bool) (*artifactCallbackRequest, error) {
-	if len(reflectedArgs) == 0 {
-		return nil, errors.New("reflect: Call with too few input arguments")
+	params := make([]vmType, len(signature.Params))
+	for i, param := range signature.Params {
+		params[i] = module.runtimeType(param.Type)
 	}
-	if target.Module == nil || ctx.vm == nil {
-		return nil, fmt.Errorf("reflect: method %s has no defining module", target.Method.Name)
-	}
-	receiver, err := reflectArgumentRuntimeValue(reflectedArgs[0])
+	args, err := reflectPrepareCallArguments(module, params, signature.Variadic, reflectedArgs, callSlice)
 	if err != nil {
 		return nil, err
 	}
-	receiver, err = target.Module.coerceAssignableValue(receiver, target.Method.ReceiverType)
-	if err != nil {
-		return nil, fmt.Errorf("reflect: Call argument 0: %w", err)
+	if receiver != nil {
+		args = append([]vmValue{*receiver}, args...)
 	}
-	signature := target.Method.SignatureType.String()
-	callArgs, err := reflectPrepareCallArguments(target.Module, signature, target.Method.Variadic, reflectedArgs[1:], callSlice)
-	if err != nil {
-		return nil, err
-	}
-	args := append([]vmValue{receiver}, callArgs...)
-	function, ok := target.Module.executable.Functions[target.Method.FunctionID]
-	if !ok {
-		return nil, fmt.Errorf("reflect: method %s target %s is missing", target.Method.Name, target.Method.FunctionID)
-	}
-	request := &artifactCallbackRequest{
-		module: target.Module, functionID: target.Method.FunctionID,
-		args: args, resultCount: len(function.ResultTypes),
-	}
-	request.result = reflectCallResult{module: target.Module}
-	return request, nil
-}
-
-func reflectCallMethodTarget(ctx intrinsicContext, target reflectMethodTarget, reflectedArgs []vmValue, callSlice bool) (*artifactCallbackRequest, error) {
-	if strings.TrimSpace(target.Method.FunctionID) == "" {
-		return nil, fmt.Errorf("reflect: method %s has no callable function", target.Method.Name)
-	}
-	if ctx.vm == nil {
-		return nil, errors.New("reflect: Call requires VM context")
-	}
-	targetModule := target.Module
-	if targetModule == nil {
-		return nil, fmt.Errorf("reflect: method %s has no defining module", target.Method.Name)
-	}
-	signature := target.Method.SignatureType.String()
-	callArgs, err := reflectPrepareCallArguments(targetModule, signature, target.Method.Variadic, reflectedArgs, callSlice)
-	if err != nil {
-		return nil, err
-	}
-	args := append([]vmValue{target.Receiver}, callArgs...)
-	function, ok := targetModule.executable.Functions[target.Method.FunctionID]
-	if !ok {
-		return nil, fmt.Errorf("reflect: method %s target %s is missing", target.Method.Name, target.Method.FunctionID)
-	}
-	request := &artifactCallbackRequest{
-		module:      targetModule,
-		functionID:  target.Method.FunctionID,
-		args:        args,
-		resultCount: len(function.ResultTypes),
-	}
-	request.result = reflectCallResult{module: targetModule}
-	return request, nil
+	return &artifactCallbackRequest{
+		module: module, functionID: ref.FunctionID, args: args,
+		captureSlots: ref.captureSlots, resultCount: len(fn.ResultTypes),
+		result: reflectCallResult{module: module},
+	}, nil
 }
 
 func reflectMethodModule(current *moduleInstance, method TypeMethodInfo) (*moduleInstance, error) {
@@ -282,81 +225,61 @@ func reflectMethodModule(current *moduleInstance, method TypeMethodInfo) (*modul
 	return module, nil
 }
 
-func reflectPrepareCallArguments(target *moduleInstance, signature string, variadic bool, reflectedArgs []vmValue, callSlice bool) ([]vmValue, error) {
-	params, _, ok := parseFunctionSignatureParts(signature)
-	if !ok {
-		return nil, fmt.Errorf("reflect: Call of value with invalid function type %s", signature)
+func reflectPrepareCallArguments(target *moduleInstance, params []vmType, variadic bool, reflectedArgs []vmValue, callSlice bool) ([]vmValue, error) {
+	if target == nil {
+		return nil, errors.New("reflect: Call target has no defining module")
 	}
 	if callSlice && !variadic {
 		return nil, errors.New("reflect: CallSlice of non-variadic function")
 	}
-	fixedCount := len(params)
-	if variadic {
-		fixedCount--
-		if len(params) == 0 {
+	pack := variadic && !callSlice
+	fixed := len(params)
+	var element vmType
+	if pack {
+		if fixed == 0 {
 			return nil, errors.New("reflect: variadic function missing final slice parameter")
 		}
+		fixed--
+		var ok bool
+		element, ok = params[fixed].SliceElem()
+		if !ok {
+			return nil, errors.New("reflect: variadic parameter is not a slice")
+		}
 	}
-	if (!variadic || callSlice) && len(reflectedArgs) != len(params) {
+	if len(reflectedArgs) < fixed {
 		return nil, errors.New("reflect: Call with too few input arguments")
 	}
-	if variadic && !callSlice && len(reflectedArgs) < fixedCount {
-		return nil, errors.New("reflect: Call with too few input arguments")
+	if !pack && len(reflectedArgs) > fixed {
+		return nil, errors.New("reflect: Call with too many input arguments")
 	}
-	callArgs := make([]vmValue, 0, len(params))
-	for i := 0; i < fixedCount; i++ {
-		value, err := reflectArgumentRuntimeValue(reflectedArgs[i])
+	args := make([]vmValue, 0, len(params))
+	var tail []vmValue
+	if pack {
+		tail = make([]vmValue, 0, len(reflectedArgs)-fixed)
+	}
+	for i, arg := range reflectedArgs {
+		value, err := reflectArgumentRuntimeValue(arg)
 		if err != nil {
 			return nil, err
 		}
-		param := splitCanonicalFunctionParam(params[i])
-		if target != nil {
-			value, err = target.coerceAssignableValue(value, param)
-			if err != nil {
-				return nil, fmt.Errorf("reflect: Call argument %d: %w", i, err)
-			}
+		expected := element
+		if i < fixed {
+			expected = params[i]
 		}
-		callArgs = append(callArgs, value)
-	}
-	if !variadic {
-		return callArgs, nil
-	}
-	finalParam := splitCanonicalFunctionParam(params[len(params)-1])
-	if callSlice {
-		value, err := reflectArgumentRuntimeValue(reflectedArgs[len(params)-1])
+		value, err = target.coerceAssignableValue(value, expected)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("reflect: Call argument %d: %w", i, err)
 		}
-		if target != nil {
-			value, err = target.coerceAssignableValue(value, finalParam)
-			if err != nil {
-				return nil, fmt.Errorf("reflect: CallSlice argument %d: %w", len(params)-1, err)
-			}
+		if i < fixed {
+			args = append(args, value)
+		} else {
+			tail = append(tail, value)
 		}
-		callArgs = append(callArgs, value)
-		return callArgs, nil
 	}
-	elemType, ok := runtimeSliceElemText(finalParam)
-	if !ok {
-		return nil, errors.New("reflect: variadic parameter is not a slice")
+	if pack {
+		args = append(args, newSliceHeaderValue(params[fixed], tail, 0, len(tail), cap(tail)))
 	}
-	variadicItems := make([]vmValue, 0, len(reflectedArgs)-fixedCount)
-	for i := fixedCount; i < len(reflectedArgs); i++ {
-		value, err := reflectArgumentRuntimeValue(reflectedArgs[i])
-		if err != nil {
-			return nil, err
-		}
-		if target != nil {
-			converted, err := target.coerceAssignableValue(value, elemType)
-			if err != nil {
-				return nil, err
-			}
-			value = converted
-		}
-		variadicItems = append(variadicItems, value)
-	}
-	callArgs = append(callArgs, newSliceValue(finalParam, variadicItems))
-	return callArgs, nil
+	return args, nil
 }
 
 func reflectArgumentRuntimeValue(value vmValue) (vmValue, error) {

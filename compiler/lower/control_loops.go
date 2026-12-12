@@ -53,12 +53,26 @@ func (l *lowerer) lowerForWithLabel(stmt ast.Statement, scope *funcScope, userLa
 	postLabel := l.newLabel("for.post")
 	endLabel := l.newLabel("for.end")
 	var out []ir.Statement
+	var iterationBindings []ir.Statement
 	if stmt.Init != nil {
 		init, ok := l.lowerStatement(*stmt.Init, loopScope)
 		if !ok {
 			return nil, false
 		}
 		out = append(out, init...)
+		if stmt.Init.Kind == ast.StmtAssign && stmt.Init.Op == ":=" {
+			for _, target := range stmt.Init.Left {
+				if target.Name == "_" {
+					continue
+				}
+				local := loopScope.locals[target.Name]
+				typ := loopScope.localTypes[target.Name]
+				iterationBindings = append(iterationBindings, ir.Statement{
+					Kind: ir.StmtStoreLocal, Local: local, Rebind: true,
+					Expr: ir.Expression{Kind: ir.ExprLocal, Local: local, Type: typ},
+				})
+			}
+		}
 	}
 	out = append(out, ir.Statement{Kind: ir.StmtLabel, Label: condLabel})
 	if stmt.Cond != nil {
@@ -68,14 +82,13 @@ func (l *lowerer) lowerForWithLabel(stmt ast.Statement, scope *funcScope, userLa
 		}
 		out = append(out, ir.Statement{Kind: ir.StmtJumpIf, Expr: cond, Label: endLabel, BranchNegated: true})
 	}
-	l.pushBranchWithUserLabel(userLabel, endLabel, postLabel)
-	body, ok := l.lowerBlock(stmt.Body, loopScope)
-	l.popBranch()
+	body, ok := l.lowerBranchBody(stmt.Body, loopScope, branchTarget{userLabel: userLabel, breakLabel: endLabel, continueLabel: postLabel})
 	if !ok {
 		return nil, false
 	}
 	out = append(out, body...)
 	out = append(out, ir.Statement{Kind: ir.StmtLabel, Label: postLabel})
+	out = append(out, iterationBindings...)
 	if stmt.Post != nil {
 		post, ok := l.lowerStatement(*stmt.Post, loopScope)
 		if !ok {

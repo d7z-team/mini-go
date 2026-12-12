@@ -1,0 +1,14 @@
+package main
+
+const (
+	first = max(iota, 0)
+	second
+	third
+)
+
+func main() {
+	println(first, second, third)
+	println(int(imag(042i)), int(imag(0_8i)), int(imag(09i)))
+	println(int(imag(0o52i)), int(imag(0b101010i)), int(imag(0x2ai)))
+	println(042, 0o52, int(0x1.5p+5))
+}

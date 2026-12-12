@@ -1,0 +1,13 @@
+package main
+
+func Main() int64 {
+	ch := make(chan int64, 1)
+	ch <- 1
+	select {
+	case _, _ := <-ch: // ERROR semantic.short.no_new
+		return 1
+	}
+	return 0
+}
+
+func main() {}

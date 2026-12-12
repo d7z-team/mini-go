@@ -116,56 +116,6 @@ func TestValidateArtifactRejectsPayloadForNoPayloadOpcode(t *testing.T) {
 	}
 }
 
-func TestValidateArtifactAcceptsDeferOwnerDepthPayload(t *testing.T) {
-	artifact := NewArtifact("example/module", "main")
-	artifact.Functions = []Function{{
-		Code:      &MicroCode{},
-		ID:        "fn.cleanup",
-		Signature: testSignature("function() Void"),
-	}, {
-		ID:        "fn.main",
-		Signature: testSignature("function() Void"),
-		Code: testMicroCode([]string{"function() Void"}, []Instruction{{
-			Op:      OpMakeClosure,
-			Payload: ClosurePayload{Function: "fn.cleanup"},
-		}, {
-			Op:      OpDeferPush,
-			Payload: DeferPayload{OwnerDepth: 2},
-		}, {
-			Op:      OpReturn,
-			Payload: ReturnPayload{ResultCount: 0},
-		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}, {nil, nil}}),
-	}}
-
-	if err := testValidateArtifact(&artifact); err != nil {
-		t.Fatalf("ValidateArtifact failed: %v", err)
-	}
-}
-
-func TestValidateArtifactRejectsNegativeDeferOwnerDepth(t *testing.T) {
-	artifact := NewArtifact("example/module", "main")
-	artifact.Functions = []Function{{
-		Code:      &MicroCode{},
-		ID:        "fn.cleanup",
-		Signature: testSignature("function() Void"),
-	}, {
-		ID:        "fn.main",
-		Signature: testSignature("function() Void"),
-		Code: testMicroCode([]string{"function() Void"}, []Instruction{{
-			Op:      OpMakeClosure,
-			Payload: ClosurePayload{Function: "fn.cleanup"},
-		}, {
-			Op:      OpDeferPush,
-			Payload: DeferPayload{OwnerDepth: -1},
-		}}, [][2][]uint32{{nil, {0}}, {{0}, nil}}),
-	}}
-
-	err := testValidateArtifact(&artifact)
-	if err == nil || !strings.Contains(err.Error(), "owner depth must be non-negative") {
-		t.Fatalf("expected owner depth error, got %v", err)
-	}
-}
-
 func TestValidateArtifactRejectsMissingWaitableTypePayload(t *testing.T) {
 	artifact := NewArtifact("example/module", "main")
 	artifact.Functions = []Function{{

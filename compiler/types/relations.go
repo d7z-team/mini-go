@@ -1,5 +1,7 @@
 package types
 
+import "github.com/d7z-team/mini-go/compiler/token"
+
 type RelationCode string
 
 const (
@@ -67,7 +69,14 @@ func (r Relations) UnderlyingIdentical(left, right TypeRef) RelationResult {
 	if !left.Valid() || !right.Valid() {
 		return relationFail(RelationInvalid)
 	}
-	if r.identical(r.underlying(left), r.underlying(right), map[typeRefPair]bool{}) {
+	left, right = r.underlying(left), r.underlying(right)
+	if left == Builtin(PrimitiveError) || right == Builtin(PrimitiveError) {
+		lhs, lok := r.Table.IsInterface(left)
+		rhs, rok := r.Table.IsInterface(right)
+		if lok && rok && r.identicalInterface(lhs, rhs, make(map[typeRefPair]bool)) {
+			return relationOK()
+		}
+	} else if r.identical(left, right, map[typeRefPair]bool{}) {
 		return relationOK()
 	}
 	return relationFail(RelationUnderlyingMismatch)
@@ -138,8 +147,15 @@ func (r Relations) Implements(source, target TypeRef) RelationResult {
 	if sourceInterface && sourceNode.TypeSet {
 		return relationFail(RelationInterfaceTypeSet)
 	}
+	return r.implementsMethods(source, sourceNode, sourceInterface, targetNode.Methods)
+}
+
+func (r Relations) implementsMethods(source TypeRef, sourceNode TypeNode, sourceInterface bool, methods []Method) RelationResult {
+	if len(methods) == 0 {
+		return relationOK()
+	}
 	available := r.methodSet(source, sourceNode, sourceInterface)
-	for _, method := range targetNode.Methods {
+	for _, method := range methods {
 		candidate, exists := available[methodKey(method)]
 		if !exists {
 			return relationFail(RelationMissingMethod)
@@ -248,12 +264,19 @@ func (r Relations) identicalNode(left, right TypeNode, seen map[typeRefPair]bool
 			return left.Signature == nil && right.Signature == nil
 		}
 		return r.SignatureIdentical(*left.Signature, *right.Signature).OK
-	case Tuple:
-		if len(left.Tuple) != len(right.Tuple) {
+	case Tuple, Instance:
+		leftItems, rightItems := left.Tuple, right.Tuple
+		if left.Kind == Instance {
+			if !r.identical(left.Base, right.Base, seen) {
+				return false
+			}
+			leftItems, rightItems = left.TypeArgs, right.TypeArgs
+		}
+		if len(leftItems) != len(rightItems) {
 			return false
 		}
-		for i := range left.Tuple {
-			if !r.identical(left.Tuple[i], right.Tuple[i], seen) {
+		for i := range leftItems {
+			if !r.identical(leftItems[i], rightItems[i], seen) {
 				return false
 			}
 		}
@@ -272,7 +295,7 @@ func (r Relations) identicalFields(left, right []Field, seen map[typeRefPair]boo
 		return false
 	}
 	for i := range left {
-		if left[i].Name != right[i].Name || !r.ignoreTags && left[i].Tag != right[i].Tag || left[i].Embedded != right[i].Embedded {
+		if left[i].Name != right[i].Name || left[i].PackagePath != right[i].PackagePath || !r.ignoreTags && left[i].Tag != right[i].Tag || left[i].Embedded != right[i].Embedded {
 			return false
 		}
 		if !r.identical(left[i].Type, right[i].Type, seen) {
@@ -283,7 +306,7 @@ func (r Relations) identicalFields(left, right []Field, seen map[typeRefPair]boo
 }
 
 func (r Relations) identicalInterface(left, right TypeNode, seen map[typeRefPair]bool) bool {
-	if left.TypeSet != right.TypeSet || len(left.Methods) != len(right.Methods) || len(left.Terms) != len(right.Terms) {
+	if left.TypeSet != right.TypeSet || len(left.Methods) != len(right.Methods) {
 		return false
 	}
 	for i := range left.Methods {
@@ -293,6 +316,12 @@ func (r Relations) identicalInterface(left, right TypeNode, seen map[typeRefPair
 		if !r.SignatureIdentical(left.Methods[i].Signature, right.Methods[i].Signature).OK {
 			return false
 		}
+	}
+	if !left.TypeSet {
+		return true
+	}
+	if len(left.Terms) != len(right.Terms) {
+		return false
 	}
 	for i := range left.Terms {
 		if left.Terms[i].Approx != right.Terms[i].Approx || left.Terms[i].Union != right.Terms[i].Union {
@@ -329,13 +358,15 @@ func (r Relations) underlying(ref TypeRef) TypeRef {
 }
 
 func (r Relations) isNamed(ref TypeRef) bool {
-	return r.aliasTarget(ref).Kind == Named
+	switch r.aliasTarget(ref).Kind {
+	case Named, Primitive, TypeParameter, Instance:
+		return true
+	default:
+		return false
+	}
 }
 
 func (r Relations) interfaceNode(ref TypeRef) (TypeNode, bool) {
-	if r.Table == nil {
-		return TypeNode{}, false
-	}
 	return r.Table.IsInterface(ref)
 }
 
@@ -367,50 +398,73 @@ func (r Relations) methodSet(source TypeRef, sourceNode TypeNode, sourceInterfac
 		return available
 	}
 	type frontierItem struct {
-		typ     TypeRef
-		pointer bool
-		seen    map[TypeRef]struct{}
+		typ      TypeRef
+		pointer  bool
+		multiple bool
 	}
 	base, pointer := r.methodSetBase(source)
-	frontier := []frontierItem{{typ: base, pointer: pointer, seen: map[TypeRef]struct{}{base: {}}}}
+	frontier := []frontierItem{{typ: base, pointer: pointer}}
+	type lookupKey struct {
+		typ     TypeRef
+		pointer bool
+	}
+	resolved := make(map[string]bool)
+	visited := make(map[lookupKey]bool)
 	for depth := 0; len(frontier) != 0; depth++ {
 		candidates := map[string]FunctionSignature{}
 		counts := map[string]int{}
 		next := []frontierItem{}
+		nextIndex := make(map[lookupKey]int)
 		for _, item := range frontier {
-			for _, method := range r.directMethodSet(item.typ, item.pointer) {
-				key := methodKey(method)
-				if _, exists := available[key]; exists {
+			key := lookupKey{typ: item.typ, pointer: item.pointer}
+			if visited[key] {
+				continue
+			}
+			visited[key] = true
+			methods := r.directMethodSet(item.typ, item.pointer)
+			if shape, ok := r.interfaceNode(item.typ); ok && (depth != 0 || !item.pointer) {
+				methods = shape.Methods
+			}
+			for _, method := range methods {
+				name := methodKey(method)
+				if !resolved[name] {
+					candidates[name] = method.Signature
+					counts[name]++
+					if item.multiple {
+						counts[name]++
+					}
+				}
+			}
+			fields, _ := r.View(item.typ).StructFields()
+			for _, field := range fields {
+				name := field.Name
+				if field.PackagePath != "" && !token.IsExportedName(name) {
+					name = field.PackagePath + ":" + name
+				}
+				if !resolved[name] {
+					counts[name] += 2
+				}
+				if !field.Embedded {
 					continue
 				}
-				candidates[key] = method.Signature
-				counts[key]++
-			}
-			for _, field := range r.embeddedMethodSetFields(item.typ) {
 				fieldBase, fieldPointer := r.methodSetBase(field.Type)
 				fieldPointer = fieldPointer || item.pointer
-				if _, recursive := item.seen[fieldBase]; recursive {
+				key := lookupKey{typ: fieldBase, pointer: fieldPointer}
+				if visited[key] {
 					continue
 				}
-				seen := make(map[TypeRef]struct{}, len(item.seen)+1)
-				for typ := range item.seen {
-					seen[typ] = struct{}{}
+				if index, exists := nextIndex[key]; exists {
+					next[index].multiple = true
+				} else {
+					nextIndex[key] = len(next)
+					next = append(next, frontierItem{typ: fieldBase, pointer: fieldPointer, multiple: item.multiple})
 				}
-				seen[fieldBase] = struct{}{}
-				next = append(next, frontierItem{typ: fieldBase, pointer: fieldPointer, seen: seen})
 			}
 		}
-		for key, signature := range candidates {
-			if counts[key] == 1 {
-				available[key] = signature
-			}
-		}
-		if depth == 0 {
-			// Direct methods always hide promoted methods with the same identity.
-			for key := range candidates {
-				if counts[key] > 1 {
-					delete(available, key)
-				}
+		for name, count := range counts {
+			resolved[name] = true
+			if count == 1 {
+				available[name] = candidates[name]
 			}
 		}
 		frontier = next
@@ -437,25 +491,13 @@ func (r Relations) directMethodSet(ref TypeRef, pointer bool) []Method {
 	}
 	out := make([]Method, 0, len(node.Methods))
 	for _, method := range node.Methods {
-		if method.Receiver.Valid() && !pointer && r.View(method.Receiver).Shape() == Pointer {
-			continue
+		if method.Receiver.Valid() {
+			receiver, indirect := r.methodSetBase(method.Receiver)
+			if indirect && !pointer || !r.Identical(receiver, ref).OK {
+				continue
+			}
 		}
 		out = append(out, method)
-	}
-	return out
-}
-
-func (r Relations) embeddedMethodSetFields(ref TypeRef) []Field {
-	ref = r.aliasTarget(ref)
-	fields, ok := r.View(ref).StructFields()
-	if !ok {
-		return nil
-	}
-	out := make([]Field, 0, len(fields))
-	for _, field := range fields {
-		if field.Embedded {
-			out = append(out, field)
-		}
 	}
 	return out
 }

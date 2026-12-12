@@ -3,9 +3,7 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
-	"time"
 
 	"github.com/d7z-team/mini-go/compiler"
 	minigoruntime "github.com/d7z-team/mini-go/runtime"
@@ -35,7 +33,7 @@ func launchDAPTarget(ctx context.Context, environment commandEnvironment, config
 	launchEnvironment := environment
 	launchEnvironment.workingDir = directory
 	launchEnvironment.ctx = ctx
-	operands := []string(nil)
+	var operands []string
 	if config.Root != "" {
 		operands = []string{config.Root}
 	}
@@ -44,7 +42,7 @@ func launchDAPTarget(ctx context.Context, environment commandEnvironment, config
 		sources.mappings = append(sources.mappings, mapping.Module+"="+mapping.Directory)
 	}
 	build, err := loadBuildContext(launchEnvironment, buildOptions{
-		sources: sources, tags: stringList(config.Tags), rpcTimeout: 10 * time.Second,
+		sources: sources, tags: stringList(config.Tags),
 		optimization: compiler.OptimizationNone, codeMode: codeMode, symbols: true,
 	}, operands)
 	if err != nil {
@@ -57,6 +55,7 @@ func launchDAPTarget(ctx context.Context, environment commandEnvironment, config
 	if err != nil {
 		return dap.LaunchTarget{}, err
 	}
+	defer compilerSession.Close()
 	root := build.roots[0]
 	prepared, err := compilerSession.PrepareContext(ctx, root, nil)
 	if err != nil {
@@ -66,17 +65,12 @@ func launchDAPTarget(ctx context.Context, environment commandEnvironment, config
 		if len(prepared.Checked.Diagnostics) == 0 {
 			return dap.LaunchTarget{}, errors.New("compilation failed")
 		}
-		diagnostic := prepared.Checked.Diagnostics[0]
-		return dap.LaunchTarget{}, fmt.Errorf("%s: %s", diagnostic.Code, diagnostic.Message)
-	}
-	program, err := minigoruntime.LoadExecutionImage(*prepared.Image)
-	if err != nil {
-		return dap.LaunchTarget{}, err
+		return dap.LaunchTarget{}, errors.New(formatDiagnostic(prepared.Checked.Diagnostics[0]))
 	}
 	if prepared.Symbols == nil {
 		return dap.LaunchTarget{}, errors.New("compiler did not produce debug symbols")
 	}
-	program, err = program.WithSymbols(*prepared.Symbols)
+	program, err := loadCommandProgram(prepared, minigoruntime.LoadOptions{})
 	if err != nil {
 		return dap.LaunchTarget{}, err
 	}
@@ -89,5 +83,9 @@ func launchDAPTarget(ctx context.Context, environment commandEnvironment, config
 	if build.module != nil && !build.explicit {
 		modulePath = build.module.ModulePath
 	}
-	return dap.LaunchTarget{Locations: build.locations, Program: program, Options: options, Output: output, RootPath: build.sourceRoot, ModulePath: modulePath, Cleanup: func() error { return cleanup(context.Background()) }}, nil
+	return dap.LaunchTarget{
+		Locations: build.locations, Program: program, Options: options, Output: output,
+		RootPath: build.sourceRoot, ModulePath: modulePath,
+		Cleanup: func() error { return cleanup(context.Background()) },
+	}, nil
 }

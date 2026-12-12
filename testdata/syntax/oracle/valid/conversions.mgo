@@ -1,0 +1,12 @@
+package main
+
+type B byte
+type R rune
+
+func main() {
+	s := "go"
+	x, y := []B(s), []R(s)
+	println(string(x), string(y), x[0], y[1])
+	const realValue = complex128(1)
+	println(int(realValue), int(complex128(2)))
+}

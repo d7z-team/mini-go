@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
+	"sync/atomic"
 
 	"github.com/d7z-team/mini-go/compiler"
 	"github.com/d7z-team/mini-go/compiler/cache"
@@ -29,6 +31,8 @@ type Config struct {
 	CodeMode       compiler.CodeMode
 	Profile        *compiler.Profile
 	Limits         compiler.Limits
+	LoadOptions    minigoruntime.LoadOptions
+	Budget         *minigoruntime.ServiceBudget
 	Symbols        bool
 	TransientCache cache.TransientConfig
 }
@@ -55,6 +59,10 @@ func (r Result) OK() bool { return !source.HasErrors(r.Diagnostics) }
 type Engine struct {
 	compiler     *compiler.Compiler
 	capabilities []HostCapability
+	loadOptions  minigoruntime.LoadOptions
+	budget       *minigoruntime.ServiceBudget
+	buildSlot    chan struct{}
+	closed       atomic.Bool
 }
 
 func New(config Config) (*Engine, error) {
@@ -112,7 +120,17 @@ func New(config Config) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	engine := &Engine{compiler: frontend, capabilities: stdlib.HostCapabilities()}
+	loadOptions := config.LoadOptions
+	budget := config.Budget
+	if budget == nil {
+		budget = loadOptions.Budget
+	}
+	// Each engine build holds its admission through image loading.
+	loadOptions.Budget = nil
+	engine := &Engine{
+		compiler: frontend, capabilities: stdlib.HostCapabilities(), loadOptions: loadOptions,
+		budget: budget, buildSlot: make(chan struct{}, 1),
+	}
 	if config.Libraries != nil {
 		engine.capabilities = append(engine.capabilities, config.Libraries.capabilities...)
 		slices.Sort(engine.capabilities)
@@ -124,22 +142,51 @@ func New(config Config) (*Engine, error) {
 // Close releases compiler session state. Sources and persistent cache
 // backends remain owned by the embedding application.
 func (e *Engine) Close() error {
-	if e == nil || e.compiler == nil {
+	if e == nil || e.buildSlot == nil {
 		return nil
 	}
-	err := e.compiler.Close()
-	e.compiler = nil
-	e.capabilities = nil
-	return err
+	e.closed.Store(true)
+	e.buildSlot <- struct{}{}
+	defer func() { <-e.buildSlot }()
+	if e.compiler != nil {
+		err := e.compiler.Close()
+		e.compiler = nil
+		return err
+	}
+	return nil
 }
 
 // AvailableHostCapabilities returns the host services declared by the embedded
 // standard library and registered standard source libraries.
 func (e *Engine) AvailableHostCapabilities() []HostCapability {
-	if e == nil {
+	if e == nil || e.closed.Load() {
 		return nil
 	}
 	return append([]HostCapability(nil), e.capabilities...)
+}
+
+func (e *Engine) beginBuild(ctx context.Context) (func(), error) {
+	if e == nil || e.buildSlot == nil || e.closed.Load() {
+		return nil, errors.New("mini-go engine is closed")
+	}
+	select {
+	case e.buildSlot <- struct{}{}:
+	default:
+		return nil, minigoruntime.ErrServiceBusy
+	}
+	if e.closed.Load() {
+		<-e.buildSlot
+		return nil, errors.New("mini-go engine is closed")
+	}
+	release, err := e.budget.BeginBuild(ctx)
+	if err != nil {
+		<-e.buildSlot
+		return nil, err
+	}
+	return sync.OnceFunc(func() {
+		release()
+		<-e.buildSlot
+	}), nil
 }
 
 func (e *Engine) Check(root string) (Result, error) {
@@ -148,9 +195,11 @@ func (e *Engine) Check(root string) (Result, error) {
 
 // CheckContext checks root and cooperatively stops when ctx is canceled.
 func (e *Engine) CheckContext(ctx context.Context, root string) (Result, error) {
-	if e == nil || e.compiler == nil {
-		return Result{}, errors.New("nil mini-go engine")
+	release, err := e.beginBuild(ctx)
+	if err != nil {
+		return Result{}, err
 	}
+	defer release()
 	checked, err := e.compiler.CheckContext(ctx, root)
 	return Result{Diagnostics: checked.Diagnostics, Stats: checked.Stats}, err
 }
@@ -161,9 +210,11 @@ func (e *Engine) Compile(root string, entries ...EntryPoint) (*minigoruntime.Pro
 
 // CompileContext compiles root and cooperatively stops when ctx is canceled.
 func (e *Engine) CompileContext(ctx context.Context, root string, entries ...EntryPoint) (*minigoruntime.Program, Result, error) {
-	if e == nil || e.compiler == nil {
-		return nil, Result{}, errors.New("nil mini-go engine")
+	release, err := e.beginBuild(ctx)
+	if err != nil {
+		return nil, Result{}, err
 	}
+	defer release()
 	compilerEntries := make([]compiler.EntryPoint, len(entries))
 	for i, entry := range entries {
 		compilerEntries[i] = compiler.EntryPoint{Name: entry.Name, ModulePath: root, Function: entry.Function}
@@ -173,7 +224,7 @@ func (e *Engine) CompileContext(ctx context.Context, root string, entries ...Ent
 	if err != nil || prepared.Image == nil {
 		return nil, result, err
 	}
-	program, err := minigoruntime.LoadExecutionImage(*prepared.Image)
+	program, err := minigoruntime.LoadExecutionImageWithOptions(*prepared.Image, e.loadOptions)
 	if err == nil && prepared.Symbols != nil {
 		program, err = program.WithSymbols(*prepared.Symbols)
 	}
@@ -185,6 +236,9 @@ func (e *Engine) Run(ctx context.Context, root string, options minigoruntime.Ins
 	if err != nil || program == nil {
 		return minigoruntime.RunResult{}, result, err
 	}
+	if options.Budget == nil {
+		options.Budget = e.budget
+	}
 	instance, err := program.Instantiate(ctx, options)
 	if err != nil {
 		return minigoruntime.RunResult{}, result, err
@@ -195,9 +249,11 @@ func (e *Engine) Run(ctx context.Context, root string, options minigoruntime.Ins
 }
 
 func (e *Engine) Test(ctx context.Context, root string, indexes []int, options minigoruntime.InstanceOptions) (run minigoruntime.RunResult, result Result, err error) {
-	if e == nil || e.compiler == nil {
-		return minigoruntime.RunResult{}, Result{}, errors.New("nil mini-go engine")
+	release, err := e.beginBuild(ctx)
+	if err != nil {
+		return run, result, err
 	}
+	defer release()
 	preparedByRoot, err := e.compiler.PrepareTestsContext(ctx, []string{root})
 	if err != nil {
 		return minigoruntime.RunResult{}, Result{}, err
@@ -211,7 +267,7 @@ func (e *Engine) Test(ctx context.Context, root string, indexes []int, options m
 	if prepared.Image == nil {
 		return minigoruntime.RunResult{}, result, nil
 	}
-	program, err := minigoruntime.LoadExecutionImage(*prepared.Image)
+	program, err := minigoruntime.LoadExecutionImageWithOptions(*prepared.Image, e.loadOptions)
 	if err != nil {
 		return minigoruntime.RunResult{}, result, err
 	}
@@ -220,6 +276,10 @@ func (e *Engine) Test(ctx context.Context, root string, indexes []int, options m
 		if err != nil {
 			return minigoruntime.RunResult{}, result, err
 		}
+	}
+	release()
+	if options.Budget == nil {
+		options.Budget = e.budget
 	}
 	instance, err := program.Instantiate(ctx, options)
 	if err != nil {

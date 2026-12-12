@@ -1,0 +1,14 @@
+package main
+
+const a, b = b, 1
+const n = 1
+
+func main() {
+	const n = n + 1
+	const (
+		iota = iota + 42
+		x
+		y
+	)
+	println(a, b, n, iota, x, y)
+}

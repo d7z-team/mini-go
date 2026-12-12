@@ -350,6 +350,14 @@ func (p Package) CheckLimits(limits ValidationLimits) error {
 	return p.data.facts.counts.check(limits)
 }
 
+// InstructionCount returns the validated package's logical instruction count.
+func (p Package) InstructionCount() int {
+	if p.data == nil {
+		return 0
+	}
+	return p.data.facts.counts.instructions
+}
+
 // RetainedBytes conservatively accounts for the encoding, semantic tables and
 // symbol indexes retained by a package in a bounded structured cache.
 func (p Package) RetainedBytes() int64 {

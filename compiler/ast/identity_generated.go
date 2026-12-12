@@ -171,6 +171,7 @@ func EncodeIdentityField(w *identity.Writer, value Field) {
 	w.Uint(uint64(value.NodeID))
 	w.String(string(value.Name))
 	w.String(string(value.EmbeddedName))
+	w.String(string(value.PackagePath))
 	EncodeIdentityIdentifier(w, value.NameID)
 	EncodeIdentityTypeExpr(w, value.Type)
 	w.String(string(value.Tag))
@@ -314,6 +315,7 @@ func EncodeIdentityStatement(w *identity.Writer, value Statement) {
 	w.Bool(bool(value.TypeSwitch))
 	w.String(string(value.TypeSwitchName))
 	EncodeIdentityIdentifier(w, value.TypeSwitchID)
+	w.Bool(bool(value.TypeSwitchInstantiated))
 	w.LeaveStructure()
 }
 
@@ -323,6 +325,7 @@ func EncodeIdentityTypeDecl(w *identity.Writer, value TypeDecl) {
 		return
 	}
 	w.String(string(value.Name))
+	w.String(string(value.DisplayName))
 	EncodeIdentityIdentifier(w, value.NameID)
 	w.Uint(uint64(len(value.TypeParams)))
 	for i0 := range value.TypeParams {
@@ -330,6 +333,7 @@ func EncodeIdentityTypeDecl(w *identity.Writer, value TypeDecl) {
 	}
 	EncodeIdentityTypeExpr(w, value.Type)
 	w.Bool(bool(value.Alias))
+	w.String(string(value.DefinitionModule))
 	w.LeaveStructure()
 }
 
@@ -436,6 +440,7 @@ func EncodeIdentityValueDecl(w *identity.Writer, value ValueDecl) {
 	for i0 := range value.Values {
 		EncodeIdentityExpression(w, value.Values[i0])
 	}
+	w.Uint(uint64(value.ConstIndex))
 	w.Uint(uint64(len(value.EmbedPatterns)))
 	for i0 := range value.EmbedPatterns {
 		w.String(string(value.EmbedPatterns[i0]))

@@ -5,20 +5,33 @@
 
 ## 开发环境
 
-Go 版本由 [Makefile](Makefile) 的 `GOTOOLCHAIN` 固定；Rust 最低版本见
-[Cargo.toml](playground/runtime-rust/Cargo.toml)，TypeScript 工具使用 Node.js 24.11 或更高版本，具体约束见
-[package.json](playground/runtime-typescript/package.json)。Go 依赖由 `go.mod` 选择并用 `go.sum` 校验，
-Rust 与 Node.js 依赖使用各自的锁文件。
+| 用途 | 版本选择 |
+| --- | --- |
+| Go 宿主构建 | [go.mod](go.mod) 声明最低版本。[Makefile](Makefile) 默认使用 Go 1.26.6，环境变量 `GOTOOLCHAIN` 可覆盖 |
+| 语言差分 | 本地语料对照 Go 1.27.5，上游语料按[来源版本](testdata/syntax/oracle/README.md#go-发行版语料)选择工具链 |
+| 标准库参考 | API 快照使用 Go 1.27.1，JSON v1 使用 Go 1.26.6，见[外部参考](#外部参考) |
+| Rust | 最低版本见 [Cargo.toml](playground/runtime-rust/Cargo.toml)，需要 Cargo、rustfmt 和 Clippy |
+| TypeScript 和扩展 | 使用 Node.js 24.11 或更高版本及 npm，见 [SDK 配置](playground/runtime-typescript/package.json) |
 
-准备 Go、make、Cargo、rustfmt 和 Node.js 后，在仓库根安装依赖并补齐未随 Git 分发的镜像：
+首次完整验证前，在仓库根安装依赖和浏览器，按已提交的 manifest 准备本地测试镜像。
 
 ```bash
 make deps artifacts
+npm exec --prefix playground/runtime-typescript -- playwright install chromium firefox
 ```
 
 ## 日常工作流
 
-先运行行为所属包的目标测试，再按影响范围扩大验证。`make help` 列出全部入口。
+先运行行为所属包的目标测试，再按影响范围扩大验证。`make help` 列出常用入口。
+按改动范围格式化手写源码。
+
+```bash
+make fmt
+cargo fmt --all --manifest-path playground/runtime-rust/Cargo.toml
+npm --prefix playground/runtime-typescript run format
+```
+
+`make fmt` 覆盖 Go、标准库 `.mgo` 和宿主契约。语言差分语料保持原始输入。以下命令可单独验证 Go 包。
 
 ```bash
 make test TEST_PACKAGES='./compiler/semantic' TEST_FLAGS='-run TestName'
@@ -27,9 +40,10 @@ make race TEST_PACKAGES='./rpc/...'
 make lint test build
 ```
 
-`TEST_FLAGS` 替换默认 Go 测试参数；`-count=1` 只跳过 Go 测试结果缓存。`make check` 聚合下表中的
-Go、Rust、TypeScript、互操作及扩展与脚本验证，需先执行 `make runtime-images` 准备两份测试镜像。
-准备目标按提交的 manifest 补齐或重建本地镜像，消费目标校验工具链身份和压缩文件摘要。
+`TEST_FLAGS` 替换默认 Go 测试参数，`-count=1` 跳过 Go 测试结果缓存。`make check` 串行编排
+Go 检查、构建、语言差分、Rust、互操作、TypeScript、编辑器和脚本测试。
+它会校验工具链身份及镜像摘要。修改生成输入后先执行[生成流程](#生成与派生物)，
+仅缺少本地镜像时执行 `make artifacts`。race 和 fuzz 按改动范围单独运行。
 
 | 测试镜像 | 使用它的目标 |
 | --- | --- |
@@ -43,6 +57,7 @@ Rust benchmark 读取 crate 随附的示例。
 | --- | --- |
 | Go 实现或共享行为 | 目标测试；`make lint test build` |
 | 并发、取消或资源生命周期 | 目标测试、失败清理；Go 对应包 race |
+| 语言语义与共享语料 | `make test-language-oracle`，涉及跨 VM 时核对共享镜像 |
 | compiler、stdlib、schema 或 generator | `make generate` 后运行所有消费方测试 |
 | stdlib API 或源码注释 | `make doc` 和相关行为测试 |
 | Rust 原生实现 | 目标 Cargo 测试；`make lint-rust test-rust` |
@@ -56,7 +71,7 @@ Rust benchmark 读取 crate 随附的示例。
 
 ## 生成与派生物
 
-根 [generate.go](generate.go) 是统一事实入口：
+根 [generate.go](generate.go) 声明各项生成任务及执行顺序。
 
 | 事实源 | 主要派生物 |
 | --- | --- |
@@ -77,63 +92,29 @@ make doc
 仓库内三个 Rust 示例各有独立源码目录，由同一生成流程调用 [Go CLI 导出执行镜像](USAGE.md#导出执行镜像)。
 改变 schema、envelope 或缓存格式时同步更新所属版本或 identity，并核对 Git 差异。
 
-新增或调整指令时，从 [opcode_contract.go](runtime/bytecode/opcode_contract.go) 更新契约并重新生成三端
-描述。[descriptor.go](runtime/bytecode/descriptor.go) 拥有手写载荷表结构，字段模型位于
-[payload.go](runtime/bytecode/payload.go)；生成器从这些事实源派生编解码与描述符分派。
-同步检查 compiler 求值顺序、三个 loader、执行语义、资源计费和调试映射；跨端输入和预期放入
-[共享测试数据](testdata/README.md)，后端特有构造留在所属测试中。
+### 字节码与镜像
 
-反射子操作的稳定编号、签名、装箱与隐式结果类型由[原语声明](runtime/bytecode/intrinsic.go)拥有。
-子操作通过 `ReflectPayload.Op` 编码，共用输入、输出与释放表。有类型的计算操作在同一目录声明签名与助记符。
-编译器将 `asm.Has` 编码为 `has_ops`，同一函数内的相同集合复用描述符。三端加载器校验入口、控制流和可选操作，
-并在准备 Program 时合并跨函数的相同集合。每个后端从计算实现表绑定执行器与真实能力集合，
-实例结合 Program 与自身策略为各 revision 预计算查询结果。已知可选操作即使本端缺少实现，也校验签名与能力守卫，
-使同一镜像能够选择源码回退。
+| 修改位置 | 生成与校验重点 |
+| --- | --- |
+| [指令契约](runtime/bytecode/opcode_contract.go)、[描述符](runtime/bytecode/descriptor.go)、[载荷](runtime/bytecode/payload.go) | 同步三端指令编号、签名与效果。核对求值顺序、控制流、计费与调试 PC |
+| [反射原语](runtime/bytecode/intrinsic.go)、可选计算指令 | 核对子操作编号、装箱和结果类型。能力守卫与源码回退见[汇编语料](testdata/runtime/source/stdlib_asm_dispatch/main.mgo) |
+| [代码区段](runtime/bytecode/sections.go) | 指令、块和操作数按版本与规范 ULEB128 u32 编码。核对宽度、计数、截断和尾随数据 |
+| [包体生成器](cmd/mini-go-dev/bytecode_binary.go) | 从 Go 模型生成 Go/Rust 编解码和 TypeScript 读取表。核对 `MGB` 版本、区段目录、字段掩码及 nil 和空集合 |
+| [JSON 生成器](cmd/mini-go-dev/bytecode_json.go) | 检查重复键、未知字段、null 与嵌套动态数据。用通用 schema 和 `encoding/json` 对照 |
 
-分支描述符保存可执行 PC；符号、CFG 与轮询使用同一编号。`switch_value` 保留静态整数／字符串 case，
-`string_decode_rune` 同时写入 rune 与下一字节位置。调整多结果快路时，同时核对临时槽、直接局部输出与观察模式。
-Go 分派计划复用包级常量索引；各后端按选定表示保留查找数据。
-
-O1 可展开短直线汇编内核，O2 可展开带分支的内核与短分派函数。`build -trace-inline` 和 `run -trace-inline`
-显示实际编译的调用点、展开决策和 HIR 成本。缓存命中时复用已有结果。
-`bytecode.WriteDisassemblyWithSymbols` 用符号表中从 1 起算的 `inline_sites` 索引还原调用链，索引 0 对应物理帧。
-维护这些规则时使用[跨端语料](testdata/runtime/source/stdlib_asm_dispatch/main.mgo)核对四种能力组合。
-O2 按调用点收益、增长与深度预算展开跨包函数，支持字段 getter、反射 wrapper、固定引用字段及命名返回。
-内联所需的真实帧与未知回调约束通过调用图 worklist 传播，递归 SCC 保留真实调用；外层 wrapper 可以展开并保留其中无法展开的调用。
-defer/recover 和未知回调保持真实帧边界。trace 分别报告效果、递归、结构与预算限制。
-内联保持实参求值顺序，每次激活重置命名返回；实际查询的候选体与效果摘要记录为缓存使用凭据，
-缺失候选也参与核对。显式离线 PGO 按源码位置提升热点调用预算，用法见[离线 PGO](USAGE.md#离线-pgo)。
-跨包与汇编调用的资格及增长预算集中在[源码内联](compiler/optimize/source_inline.go)，导出体复用包级摘要；函数改写后的内联分析使用对应的新 HIR。
-包导出数据的 `InlineBodies` 保存可展开源码体，格式版本由 [export.go](compiler/cache/export.go) 管理。
-内联体由 [inline-binary](cmd/mini-go-dev/inline_binary.go) 按 HIR 模型生成固定 schema 编解码。
-每个函数独立编码，目录记录边界和摘要；缓存命中核对原始记录，编译使用时再解码函数体。
-优化函数按需拥有 CFG、def/use、程序点保护和支配树，传播与活跃性使用基本块 worklist；
-有界整数表达式范围用于比较折叠与无异常外提，循环外提在顺序进入的前置块初始化不变量。
-函数实际变化后失效相关事实，工作预算耗尽保留原表达式。
-JSON 的固定模型解码由 [bytecode-json](cmd/mini-go-dev/bytecode_json.go) 生成，字段分派同时检查重复键、未知字段和 null；
-嵌套动态数据继续经过严格校验；差分测试以通用 schema 校验和 `encoding/json` 解码为独立参考。
-执行代码的 `instructions`、`blocks`、`operands` 使用规范 padded base64 二进制区段：版本字节为 1，记录数量及字段使用规范 ULEB128 u32。
-各端先检查版本、整数范围、剩余载荷和尾随数据，再执行类型、CFG、根映射与能力校验。编码规则由 [sections.go](runtime/bytecode/sections.go) 拥有，三端契约同步生成。
-完整包体由 [bytecode-binary](cmd/mini-go-dev/bytecode_binary.go) 从 Go 模型生成 Go/Rust codec 与 TypeScript 读取 schema。
-`MGB` 加版本字节标识包格式，区段目录使用 little-endian u32 的编号和长度；字符串池去重文本，
-记录以字段掩码表示可选字段，整数使用规范 ULEB128，带符号数使用 ZigZag，集合以 0 和长度加一表示 nil 与内容。
-代码区段沿用上述 packed 表示。外部输入先核对区段、宽度、计数、掩码和尾随数据，再执行语义校验。
-包体在外层 JSON 中以规范 base64 字符串携带，摘要覆盖该 JSON 字符串的实际字节。
-包体字符串内直接使用未转义的 base64 字符，三端在加载边界执行相同的编码约束。
-`bytecode.CanonicalJSON` 提供结构化诊断投影；`EncodeJSON` 和 `EncodeExecutionImage` 交付执行产物。
-镜像摘要只遍历 manifest，模块路径按 UTF-8 字节排序。
+外层 JSON 以规范带填充的 base64 字符串携带包体，包摘要覆盖实际编码。镜像摘要按 UTF-8 字节顺序遍历清单中的模块。
+`bytecode.CanonicalJSON` 用于诊断展示，交付执行产物用 `EncodeJSON` 和 `EncodeExecutionImage`。
+修改格式时同时更新版本和[共享测试数据](testdata/README.md)，核对三端加载与错误处理。
 
 ### 外部参考
 
-Unicode 与标准库参考使用仓库固定的工具链和 SHA-256。只有更新参考源时才运行：
+常规生成读取已固定的 Unicode 与标准库参考。更新 API 参考或调整源码类型与签名映射时，按下列版本重建两份快照并核对解压后的差异。
 
 ```bash
 GOTOOLCHAIN=go1.27.1 go run ./cmd/mini-go-dev core-api snapshot
 GOTOOLCHAIN=go1.26.6 go run ./cmd/mini-go-dev core-api snapshot -json-v1
 GOTOOLCHAIN=go1.26.6 go run ./cmd/mini-go-dev core-api verify
 ```
-
-普通生成使用已固定的参考，不刷新外部基线。
 
 ## 测试组织
 
@@ -148,6 +129,15 @@ GOTOOLCHAIN=go1.26.6 go run ./cmd/mini-go-dev core-api verify
 测试断言可观察行为、wire shape、缓存不变量和资源终态。跨语言命令由 Makefile 编排；重型测试复用
 Mini-Go 缓存，缓存契约和故障注入使用隔离 backend。完整测试约定见 [AGENTS.md](AGENTS.md#测试规范)。
 
+与官方 Go 对照的原始 `.mgo` 统一放在[语言差分语料](testdata/syntax/oracle/README.md)。
+`make test-language-oracle` 对有效程序逐档比较运行输出，对无效程序检查双方是否给出带位置的源码诊断。
+[编译器测试](compiler/syntax_oracle_test.go)另行核对 Mini-Go 的错误码和行号。
+可用 `make test-language-oracle ORACLE=valid/control_headers.mgo` 单独复验一个文件。
+[循环与调用](testdata/syntax/oracle/vm/stdlib_go_language_semantics/main.mgo)和
+[跨包泛型](testdata/syntax/oracle/vm/stdlib_generic_identity/main.mgo)等共享用例还会按 O0/O1/O2
+生成镜像，由 Go、Rust 和 TypeScript VM 执行。
+编译器测试覆盖具体化后未受影响的绑定、受影响的跨文件声明，以及缓存导入的模板约束。
+
 ### Rust 验证
 
 `make lint-rust` 检查格式、最小/单 feature 编译和完整 Clippy；`make test-rust` 覆盖 VM、
@@ -158,16 +148,7 @@ Mini-Go 缓存，缓存契约和故障注入使用隔离 backend。完整测试�
 
 ### TypeScript runtime
 
-TypeScript VM 在实例 Worker 中执行由 Go 预编译的镜像。首次运行浏览器测试前安装
-Playwright 浏览器，此后使用根 Makefile 完成构建与验证：
-
-```bash
-make deps runtime-execution-image
-npm exec --prefix playground/runtime-typescript -- playwright install chromium firefox
-make test-typescript
-```
-
-`make build-typescript` 通过 Vite 构建 Browser/Node 入口和 Worker，同时生成类型声明。
+准备好[开发环境](#开发环境)后运行 `make test-typescript`。`make build-typescript` 通过 Vite 构建 Browser/Node 入口和 Worker，同时生成类型声明。
 `make test-typescript` 在构建时执行一次源码和工具的 strict 类型检查，再执行静态规则与 Vitest。
 测试覆盖 Node、浏览器、调试、RPC、Worker 生命周期，以及已安装包在 NodeNext 和 Bundler 下的类型解析。
 独立运行 SDK 的 `npm run build` 或 `npm run lint` 也会检查类型。
@@ -192,7 +173,10 @@ make fuzz FUZZ_PACKAGES='./compiler/... ./tooling/...' FUZZ_PATTERN='Parse'
 
 ## 缓存与性能
 
-缓存路径由 `MINIGO_CACHE` 配置，用户操作和自定义 backend 接入见[编译缓存](USAGE.md#编译缓存)。
+CLI 缓存路径由 `MINIGO_CACHE` 配置，用户操作和自定义 backend 接入见[编译缓存](USAGE.md#编译缓存)。
+磁盘后端在共享写锁内发布内容对象与 action。超出容量时优先淘汰较旧的记录，移除对象前先移除引用它的
+action。覆盖已有 action 时复用其容量。中断后下次写入会重算占用。读取期间发生淘汰时，编译器将缺失对象作为 cache miss。
+进程内编译缓存按代码、符号和编译元数据估算保留容量。符号和导出 JSON 在写入序列化后端时生成。
 
 ### 缓存诊断
 
@@ -221,6 +205,9 @@ self time。宿主分配使用 CPU/heap sampling 分析，不能用 guest alloca
 
 `go test ./runtime -run '^$' -bench '^BenchmarkManagedMapLookup$' -benchmem` 测量已有受管 map 的整数和字符串键查询，
 不含构造与插入。基准同时校验查询结果和 guest 分配不变；其宿主分配与端到端 VM 调用分别比较。
+`BenchmarkCompileCacheRequests` 分别测量临时缓存和序列化缓存的冷、热及校验路径。
+`BenchmarkByteSliceCopy` 测量独立字节存储、来源为字符串及重叠视图的复制，
+端到端的宿主结果交付使用 `BenchmarkCallHostByteSliceResult`。
 
 ### 观测口径
 
@@ -238,53 +225,32 @@ self time。宿主分配使用 CPU/heap sampling 分析，不能用 guest alloca
 
 ### 执行计划
 
-执行计划由 [控制流图](runtime/bytecode/control_flow.go)、[指令效果](runtime/bytecode/effects.go) 与各端帧布局共同准备。
-Go 分离热操作与冷描述符，类型值引用不可变描述符；局部变量和临时值共用标量区与数据区，帧借用函数的静态布局。
-加载器将标量输入固定为物理位置或常量位，准备紧凑操作；每个多基本块区间最多执行 64 条操作，区间退出时提交局部 PC。
-Rust 将标量输入绑定为常量位或 bank 偏移，私有区间批量执行算术、分支和静态数值转换，再提交费用和 PC。
-TypeScript 将相同事实编码为数值操作表，直接访问双 u32 整数区、浮点区和布尔区；精确观察模式共用原指令语义。
+三端从[控制流图](runtime/bytecode/control_flow.go)、[指令效果](runtime/bytecode/effects.go)
+与帧布局准备执行计划。修改局部融合、批量执行或存储表示时，按下表选择验证入口。
+同一镜像在正常执行、精确轮询和调试观察下须保留相同的逻辑费用、异常 PC 和合法执行前缀。
 
-Go 的 global、upvalue、local 与临时值之间直接复制已准备的存储。string/slice 等 header 在读取时按值保存，
-保留 backing 别名；后续源变量重绑不会改变已读取的 header。字符串索引只读目标字节，比较和 map 字符串键查询消费只读跨度，
-rune 解码只读所需前缀。字段和元素 header 直接写入目标位置；宿主快照拥有独立展开的数据。
-slice 构造直接分配零值 backing，聚合字面量从已准备的标量或存储位置构造。
-聚合地址路径在加载时准备为字段偏移、元素 stride、索引位置和解引用步进。
-短命间接读写位置可由 loader 证明后直接指向帧内数据；指针与 slice 在取址时固定 backing，逃逸地址使用稳定受管存储。
-调用与返回优先在帧位置间传递，保留数组／结构体复制及 slice／指针别名；
-存储复制和结果提交集中在 [register_transfer.go](runtime/register_transfer.go)。
-同 revision 的嵌套位置调用借用父帧代码 pin，尾调用转移其拥有的 pin，跨 revision 调用独立保留与释放。
-Go task 在活动调用期间保留最多 8 个、合计 1 MiB 的空闲帧，结束时归还模块池；超限或旧 revision 的存储立即释放。
-普通 guest 调用与直接结果转移由 task 私有执行；初始化、等待和共享状态操作由 owner 处理。
-帧计费使用 task 控制额度，数据页和 handle 在实际数据分配时租用。
-
-Go 的标量类型断言按 concrete 身份读取描述并写入寄存器；接口与函数目标继续核对方法和签名。
-静态 map 查询绑定键和值的布局，命中后直接传递目标存储，动态值边界按需解码；遍历读取完整键值对，占用状态与 generation 共同判定条目有效性。
-TypeScript 的 header 传递和标量元素访问直接使用帧区与受管位置，slice 元素取址固定当时的 backing。
-同 revision/function 的 Rust 帧池命中复用 bank 布局并清理运行期状态；TypeScript 返回值转移只进行一次类型准入检查。
-channel、mutex 和 timer 在创建或导入时发布数据描述，复用布局注册表的类型图；热读按资源身份查询。
-就绪的单 channel 操作直接交付，等待和多 case select 使用统一注册协议，保持相同的逻辑控制存储计费。
-
-修改寄存器或位置访问时，核对命名类型、聚合值复制、共享别名、函数结束与 defer 期间的 GC 根和帧复用；修改区间调度时，核对精确
-PollSteps、部分费用、异常 PC、分配重试与 owner 交接。跨端位置语义集中在
-[register_locations](testdata/runtime/source/register_locations/main.mgo)，聚合位置、反射视图和动态调用使用
-[stdlib_typed_views](testdata/runtime/source/stdlib_typed_views/main.mgo)。`FuzzPrivateExecutionSafepoints` 比较普通和观察模式，
-交错精确轮询与搬移回收，并核对逻辑费用与分配；[typed_places](testdata/runtime/source/typed_places/main.mgo) 覆盖赋值位置、重绑与递归。
-`FuzzScalarKernels` 对照类型化核与通用标量语义；`FuzzExecutionSections` 核对区段成功往返和失败后的目标完整性。
-动态值回归核对不同存储表示下的展示、接口零值与集合展开；`FuzzDebugVariables` 核对分页结果及非法请求后的状态完整性。
-[stdlib_execution_regions](testdata/runtime/source/stdlib_execution_regions/main.mgo) 覆盖多块循环、字段替换、接口调用和动态快照；调度故障使用 runtime 的生命周期与补丁 fuzz。
+| 改动 | 重点与验证入口 |
+| --- | --- |
+| 寄存器与帧复用 | 核对[存储转移](runtime/register_transfer.go)、值复制与别名、函数结束和 defer 期间的引用根。[register_locations](testdata/runtime/source/register_locations/main.mgo) 和 [typed_places](testdata/runtime/source/typed_places/main.mgo) 覆盖取址、重绑与递归 |
+| 执行区间与任务交接 | [stdlib_execution_regions](testdata/runtime/source/stdlib_execution_regions/main.mgo) 覆盖多块循环与调用。`FuzzPrivateExecutionSafepoints` 交错轮询与回收，核对部分费用和分配重试 |
+| 类型化读写和反射 | [stdlib_typed_views](testdata/runtime/source/stdlib_typed_views/main.mgo) 覆盖聚合位置、反射视图和动态调用。`FuzzScalarKernels` 对照通用标量语义 |
+| 外部输入和调试 | `FuzzExecutionSections` 检查区段往返和失败后的目标完整性。`FuzzDebugVariables` 检查分页结果与非法请求后的暂停状态 |
 
 ### 编译优化
 
-O2 在现有 HIR 控制流上复用有界的纯表达式，并将单入口循环中的无异常不变表达式移入前置块。
-CFG 共用局部变量的定义、使用与逃逸事实。仅用于字段投影的小型私有结构可替换为标量局部变量；单一定义支配调用时，已知 concrete 接口可直接绑定本包方法。
-有界整数范围分析供比较折叠和循环值复用共享；只有证明除数非零时，整数除法与余数才能参与循环不变量复用。范围溢出退回类型边界，保留潜在异常和有副作用的求值。
-字符串、slice 和 array 的私有长度／容量可参与不变量复用。地址、捕获、表达式内写入和变量覆写会限制优化；除零、索引和浮点求值顺序保持所属操作的规则。
-最终降低前，基本块内的有界标量调度共用 def/use 和逃逸事实，按 RAW/WAR/WAW 依赖缩短活跃区间。
-调用、内存、异常和能力查询作为边界，浮点表达式保持原求值结构；槽位、逻辑 PC 与符号随后统一冻结。
-运行时的局部融合仍保留同镜像的费用、异常 PC 和每个合法轮询前缀；预算不足时执行对应单条指令。
+`build -trace-inline` 和 `run -trace-inline` 输出实际编译的调用点、决策与 HIR 成本。
+观察决策时使用独立缓存，避免直接命中已有产物。用 `bytecode.WriteDisassemblyWithSymbols`
+还原内联链，符号表中 `inline_sites` 的索引从 1 开始，0 表示物理帧。
 
-Fixed 的 Go 证明读取 prepared 指令，Rust/TS 在压缩或冻结执行计划前建立相同事实。三端只在模块初始化完成后
-复用已证明稳定的全局值或 header。能力查询读取所属 revision 的实例策略结果，不能由 Fixed 推断可选计算能力。
+- [源码内联](compiler/optimize/source_inline.go)统一判断调用资格与增长预算。O1 可展开短直线汇编内核，
+  O2 扩展至带分支内核和跨包函数，可用[离线 PGO](USAGE.md#离线-pgo)提高热点预算。
+  修改时核对参数求值顺序、命名返回值初始化、递归、未知回调及 defer/recover 的真实帧。
+- 内联体格式由 [export.go](compiler/cache/export.go) 管理，[生成器](cmd/mini-go-dev/inline_binary.go)
+  按 HIR 模型生成编解码。对照冷、热构建，检查候选新增、删除或约束变化后的缓存失效与符号映射。
+- O2 的表达式复用、循环外提和标量调度依赖定义、使用、逃逸和支配关系。改写后重新计算受影响的事实。
+  以除零、索引、捕获、别名和浮点求值顺序检查异常与副作用边界。
+- Fixed 模式仅在初始化完成后复用已证明稳定的全局值或描述符。分别检查切片重绑和底层数据变化，
+  并核对不同实例的能力策略。
 
 ## 协议维护
 
@@ -292,7 +258,7 @@ Fixed 的 Go 证明读取 prepared 指令，Rust/TS 在压缩或冻结执行计�
 
 公共用法见 [RPC 指南](RPC.md)，共享输入见 [共享测试数据](testdata/README.md#事实源与派生物)。
 
-| 变更 owner | 必查内容 |
+| 变更位置 | 必查内容 |
 | --- | --- |
 | schema / generator | 契约 identity、类型映射、四语言 codec 和原子输出 |
 | FFI / result | 接收或丢弃、取消、迟到回复和未交付资源 |
@@ -304,7 +270,7 @@ Fixed 的 Go 证明读取 prepared 指令，Rust/TS 在压缩或冻结执行计�
 并以 context 补齐状态中未设置的组。FFI 的参数、结果与 provider 事件沿用其二进制 envelope，
 原生调用 context 和 VM scope 各自归所属 owner 管理。
 
-Endpoint 线缆为 `minigo.rpc.endpoint.v13`：`MGRP` 版本 2 按消息种类编码，
+Endpoint 使用 `minigo.rpc.endpoint.v13`。`MGRP` 版本 2 按消息种类编码，
 `MGRF` 版本 1 承载物理分片。`minigo.rpc.contract.v3` 的方法描述固定交付方式，
 Bind 固定 method slot 和生成的 `ValueTypes` 类型表；
 Call 使用方法序号，schema codec 用短序号表达值类型。生成 codec 直接读写类型化字节，
@@ -331,10 +297,11 @@ Go、Rust 和 TypeScript 的调试测试使用同一断点预期。执行镜像�
 ## CI 与发布
 
 [publish.yml](.github/workflows/publish.yml) 编排验证和发布，[changes.yml](.github/workflows/changes.yml)
-决定改动范围。修改 CI、打包或发布脚本后运行 `make test-scripts`。
+决定改动范围。Go 任务在生成校验、lint 和覆盖率测试后执行 `make test-language-oracle`，该目标包含构建。
+修改 CI、打包或发布脚本后运行 `make test-scripts`。
 
-Rust crate 与 npm 包使用同一提交快照版本。打包要求完整 Git 历史和干净工作区，生成的 metadata
-用于核对发布产物与 registry。
+Rust crate 与 npm 包使用[同一快照版本](scripts/release-version.mjs)，格式为 `0.0.<提交数>-git.g<七位提交哈希>`。
+npm 以 `git` 标签发布。打包要求完整 Git 历史和干净工作区，发布清单记录版本、提交和包校验信息。
 
 ```bash
 make test-scripts
@@ -350,4 +317,7 @@ make release-verify
 ## 编辑器扩展
 
 运行 `make test-vscode` 会在 `vscode-ext/` 执行 `npm ci`、测试和打包，生成 `/tmp/mini-go.vsix`。
-grammar 由根生成流程维护，用户配置见[扩展 README](vscode-ext/README.md)。
+打包前 esbuild 将入口与语言客户端合并到 `build/extension.js`，由编辑器提供 `vscode` 模块。
+调试本地扩展时可用 `npm --prefix vscode-ext run vscode:prepublish` 单独重建入口。
+根生成流程通过[语法生成器](cmd/mini-go-dev/vscode_grammar.go)从词法关键字和语义检查器的预声明对象生成
+TextMate 规则。测试使用实际分词结果核对高亮，并验证语言服务器的配置更新与退出。用户配置见[扩展 README](vscode-ext/README.md)。

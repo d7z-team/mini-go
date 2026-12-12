@@ -15,12 +15,12 @@ func TestPrepareReusesAnalysisWithoutChangingPublishedSyntax(t *testing.T) {
 	for name, body := range map[string]string{
 		"method":      `func Main() int { return dep.Value{N:42}.Read() }`,
 		"local types": `func Main() int { type Number int; type Alias = Number; n := Alias(42); return func() int { return int(n) }() }`,
-		"generic":     `func Main() int { return dep.Keep[int](42) }`,
+		"generic":     `func Main() int { return dep.Keep[int](41) }`,
 		"interface":   `func Main() int { var reader interface { Read() int } = dep.Value{N:42}; return reader.Read() }`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			set, err := workspace.NewMemorySourceSet([]workspace.SourcePackage{
-				{ModulePath: "dep", Files: []source.File{{Path: "dep.mgo", Text: "package dep\ntype Value struct { N int }\nfunc (v Value) Read() int { return v.N }\nfunc Keep[T any](v T) T { return v }"}}},
+				{ModulePath: "dep", Files: []source.File{{Path: "dep.mgo", Text: "package dep\ntype Value struct { N int }\nfunc (v Value) Read() int { return v.N }\nvar increment = 1\nfunc Keep[T ~int](v T) T { return v + T(increment) }"}}},
 				{ModulePath: "app", Files: []source.File{{Path: "app.mgo", Text: "package app\nimport \"dep\"\nvar _ = dep.Value{}\n" + body}}},
 			})
 			if err != nil {

@@ -1,0 +1,7 @@
+package main
+
+func each(yield func(int) bool) { yield(1) }
+
+func main() {
+	for k, v := range each { println(k, v) } // ERROR hirgen.range.func.targets
+}

@@ -1,0 +1,9 @@
+package main
+
+func Main() int64 {
+	const A = B // ERROR semantic.identifier.unknown
+	const B = 1
+	return A
+}
+
+func main() {}

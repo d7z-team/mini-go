@@ -112,18 +112,26 @@ func (s Store) StoreCompile(input CompileAction, pkg CompiledPackage) (Manifest,
 	if err != nil {
 		return Manifest{}, err
 	}
+	symbolJSON, err := canonicalJSON(pkg.state.symbols)
+	if err != nil {
+		return Manifest{}, err
+	}
+	exportJSON, err := encode(pkg.state.exports)
+	if err != nil {
+		return Manifest{}, err
+	}
 	artifactJSON := pkg.Code().Encoded()
 	// Raw code identity covers the exact payload. Preserve its bytes inside
 	// the envelope instead of passing them through JSON whitespace compaction.
-	stateJSON := make([]byte, 0, len(artifactJSON)+len(pkg.state.symbolJSON)+len(pkg.state.exportJSON)+128)
+	stateJSON := make([]byte, 0, len(artifactJSON)+len(symbolJSON)+len(exportJSON)+128)
 	stateJSON = append(stateJSON, `{"format":"`+packageStateFormat+`","version":`...)
 	stateJSON = strconv.AppendInt(stateJSON, int64(packageStateVersion), 10)
 	stateJSON = append(stateJSON, `,"artifact":`...)
 	stateJSON = append(stateJSON, artifactJSON...)
 	stateJSON = append(stateJSON, `,"symbols":`...)
-	stateJSON = append(stateJSON, pkg.state.symbolJSON...)
+	stateJSON = append(stateJSON, symbolJSON...)
 	stateJSON = append(stateJSON, `,"export_data":`...)
-	stateJSON = append(stateJSON, pkg.state.exportJSON...)
+	stateJSON = append(stateJSON, exportJSON...)
 	stateJSON = append(stateJSON, '}')
 	if err := s.store(actionID, stateJSON); err != nil {
 		return Manifest{}, err

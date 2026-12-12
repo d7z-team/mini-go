@@ -41,8 +41,8 @@ func (l *lowerer) lowerBinaryOperands(expr ast.Expression, scope *funcScope) (ir
 		return left, right, true
 	}
 	if isEqualityOperator(expr.Operator) {
-		leftNil := isNilLiteral(*expr.Left)
-		rightNil := isNilLiteral(*expr.Right)
+		leftNil := l.semantic.IsNil(*expr.Left)
+		rightNil := l.semantic.IsNil(*expr.Right)
 		if leftNil && !rightNil {
 			rightType := l.expressionType(*expr.Right, scope)
 			if l.isNilAssignableType(rightType) {

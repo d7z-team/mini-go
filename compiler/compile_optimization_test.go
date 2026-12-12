@@ -4,7 +4,6 @@ import (
 	"context"
 	"testing"
 
-	"github.com/d7z-team/mini-go/compiler/lower"
 	"github.com/d7z-team/mini-go/compiler/workspace"
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
@@ -30,7 +29,7 @@ func Wrapper() int {
 		if err != nil || len(diagnostics) != 0 {
 			t.Fatalf("parse: diagnostics=%#v err=%v", diagnostics, err)
 		}
-		results[level], err = compileParsedPackageWithLimits(context.Background(), parsed, nil, lower.Options{}, nil, normalizeCompilerLimits(Limits{}), level, nil, nil)
+		results[level], err = compileParsedPackageWithLimits(context.Background(), parsed, nil, nil, normalizeCompilerLimits(Limits{}), level, nil, nil)
 		if err != nil || !results[level].OK() {
 			t.Fatalf("compile O%d: diagnostics=%#v err=%v", level, results[level].Diagnostics, err)
 		}

@@ -57,9 +57,7 @@ func (m *moduleInstance) resolvedRuntimeType(value any) vmType {
 					m.cacheRuntimeType(text, resolved)
 					return resolved
 				}
-				resolved := runtimeTypeWithTable(types.TypeRef{Kind: types.Named, Named: types.TypeKey{
-					ModulePath: owner.modulePath(), DeclID: types.DeclID(name),
-				}}, &owner.executable.Artifact.TypeTable)
+				resolved := owner.runtimeType(types.Ref(node))
 				m.cacheRuntimeType(text, resolved)
 				return resolved
 			}
@@ -82,9 +80,7 @@ func (m *moduleInstance) resolveNamedRuntimeType(value vmType) vmType {
 				if node.Alias && node.AliasTarget.Valid() {
 					return owner.resolvedRuntimeType(owner.runtimeType(node.AliasTarget))
 				}
-				return runtimeTypeWithTable(types.TypeRef{Kind: types.Named, Named: types.TypeKey{
-					ModulePath: owner.modulePath(), DeclID: types.DeclID(name),
-				}}, &owner.executable.Artifact.TypeTable)
+				return owner.runtimeType(types.Ref(node))
 			}
 		}
 	}
@@ -94,6 +90,9 @@ func (m *moduleInstance) resolveNamedRuntimeType(value vmType) vmType {
 			owner = m
 		} else if m.registry != nil {
 			owner, _ = m.registry.module(value.ref().Named.ModulePath)
+			if candidate := m.registry.instances[value.ref().Named]; candidate != nil {
+				owner = candidate
+			}
 		}
 		if owner != nil && owner.executable != nil {
 			if node, ok := owner.executable.Types[string(value.ref().Named.DeclID)]; ok {

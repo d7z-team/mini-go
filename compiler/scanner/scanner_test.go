@@ -197,7 +197,6 @@ func TestScanRejectsHexFloatWithoutExponentAndInvalidOctalDigits(t *testing.T) {
 	}{
 		{literal: "0x1.f", code: "scanner.number.hex_exponent"},
 		{literal: "08", code: "scanner.number.octal_digit"},
-		{literal: "09i", code: "scanner.number.octal_digit"},
 		{literal: "0_8", code: "scanner.number.octal_digit"},
 		{literal: "0__7", code: "scanner.number.underscore"},
 		{literal: "0b٢", code: "scanner.number.digits"},
@@ -208,7 +207,7 @@ func TestScanRejectsHexFloatWithoutExponentAndInvalidOctalDigits(t *testing.T) {
 			t.Fatalf("%s: expected %s, got %+v", test.literal, test.code, result.Diagnostics)
 		}
 	}
-	for _, literal := range []string{"0x1.fp2", "0x.8p0", "0755", "0_755", "08.0", "08e1", "0_8e1i", "0b_101", "0o_77", "0x_Ff", ".5", ".5i"} {
+	for _, literal := range []string{"0x1.fp2", "0x.8p0", "0755", "0_755", "08.0", "08e1", "09i", "0_8e1i", "0b_101", "0o_77", "0x_Ff", ".5", ".5i"} {
 		result := Scan("valid-number.mgo", literal)
 		if len(result.Diagnostics) != 0 {
 			t.Fatalf("%s: unexpected diagnostics: %+v", literal, result.Diagnostics)

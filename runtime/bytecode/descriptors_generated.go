@@ -161,13 +161,6 @@ func (t *DescriptorTables) Append(value Payload) (uint32, error) {
 		index := uint32(len(t.Return))
 		t.Return = append(t.Return, v)
 		return index, nil
-	case DeferPayload:
-		if uint64(len(t.Defer)) >= 1<<32 {
-			return 0, fmt.Errorf("descriptor table exceeds uint32")
-		}
-		index := uint32(len(t.Defer))
-		t.Defer = append(t.Defer, v)
-		return index, nil
 	case CallImportPayload:
 		if uint64(len(t.CallImport)) >= 1<<32 {
 			return 0, fmt.Errorf("descriptor table exceeds uint32")
@@ -280,8 +273,8 @@ func (t *DescriptorTables) Payload(op Opcode, index uint32) (Payload, error) {
 			return nil, nil
 		}
 	case Opcode(17):
-		if uint64(index) < uint64(len(t.Defer)) {
-			return t.Defer[index], nil
+		if index == 0 {
+			return nil, nil
 		}
 	case Opcode(18):
 		if uint64(index) < uint64(len(t.Call)) {
@@ -495,6 +488,14 @@ func (t *DescriptorTables) Payload(op Opcode, index uint32) (Payload, error) {
 		if uint64(index) < uint64(len(t.SwitchValue)) {
 			return t.SwitchValue[index], nil
 		}
+	case Opcode(71):
+		if index == 0 {
+			return nil, nil
+		}
+	case Opcode(72):
+		if index == 0 {
+			return nil, nil
+		}
 	}
 	return nil, fmt.Errorf("invalid descriptor %d for opcode %s", index, op)
 }
@@ -632,12 +633,6 @@ func (t *DescriptorTables) Clone() DescriptorTables {
 			out.Return[i] = clonePayload(v).(ReturnPayload)
 		}
 	}
-	if t.Defer != nil {
-		out.Defer = make([]DeferPayload, len(t.Defer))
-		for i, v := range t.Defer {
-			out.Defer[i] = clonePayload(v).(DeferPayload)
-		}
-	}
 	if t.CallImport != nil {
 		out.CallImport = make([]CallImportPayload, len(t.CallImport))
 		for i, v := range t.CallImport {
@@ -742,9 +737,6 @@ func (t *DescriptorTables) Bytes() int {
 		total += v.descriptorBytes()
 	}
 	for _, v := range t.Return {
-		total += v.descriptorBytes()
-	}
-	for _, v := range t.Defer {
 		total += v.descriptorBytes()
 	}
 	for _, v := range t.CallImport {

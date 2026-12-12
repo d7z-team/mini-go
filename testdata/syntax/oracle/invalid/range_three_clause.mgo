@@ -1,0 +1,5 @@
+package main
+
+func main() {
+	for range 3; true; { break } // ERROR parser.block
+}

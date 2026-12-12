@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"unsafe"
 
 	"github.com/d7z-team/mini-go/ffi"
 
@@ -208,6 +207,9 @@ func (machine *executionMachine) executeControlBody(task *executionTask, current
 		task.frames = append(task.frames, callee)
 		return taskYield{}, true, nil
 	case preparedSpawn:
+		if err := machine.admitTask(); err != nil {
+			return taskYield{}, true, err
+		}
 		payload := inst.call
 		values, err := callFrame.popN(payload.ArgCount + 1)
 		if err != nil {
@@ -347,42 +349,26 @@ func (machine *executionMachine) executeControlBody(task *executionTask, current
 		}
 		machine.blockTask(task, current, pc, inst, &blockedOperation{kind: "ffi", ffi: pending})
 		return taskYield{kind: taskYieldBlocked}, true, nil
-	case preparedDeferPush:
+	case preparedDeferGroup, preparedDeferPush, preparedDeferPushTo:
 		value, err := callFrame.pop()
 		if err != nil {
 			return taskYield{}, true, err
 		}
-		ownerDepth := 0
-		if inst.deferValue != nil {
-			ownerDepth = inst.deferValue.OwnerDepth
-		}
-		if ownerDepth < 0 || ownerDepth >= len(task.frames) {
-			return taskYield{}, true, fmt.Errorf("defer owner depth %d exceeds frame stack", ownerDepth)
-		}
-		_, ref, err := machine.vm.resolveFunctionValue(callFrame.module, value)
-		if err != nil {
-			return taskYield{}, true, err
-		}
-		owner := task.frames[len(task.frames)-1-ownerDepth]
-		reservation, err := machine.vm.reserveControlBytes(ir.StorageControlRecordBytes, task.allocationBatch)
-		if err != nil {
-			callFrame.slotInput++
-			return taskYield{}, true, err
-		}
-		if len(owner.frame.defers) == cap(owner.frame.defers) {
-			growth := max(1, cap(owner.frame.defers))
-			if err := owner.frame.growResident(uint64(growth) * uint64(unsafe.Sizeof(deferredCall{}))); err != nil {
-				reservation.abort()
-				callFrame.slotInput++
+		var key vmValue
+		switch inst.op {
+		case preparedDeferGroup:
+			key = value
+		case preparedDeferPushTo:
+			key, err = callFrame.pop()
+			if err != nil {
 				return taskYield{}, true, err
 			}
-			defers := make([]deferredCall, len(owner.frame.defers), cap(owner.frame.defers)+growth)
-			copy(defers, owner.frame.defers)
-			owner.frame.defers = defers
 		}
-		reservation.commit()
-		owner.frame.defers = append(owner.frame.defers, deferredCall{caller: callFrame.module, ref: ref, admittedBytes: ir.StorageControlRecordBytes})
-		return taskYield{}, true, nil
+		err = machine.vm.registerDefer(callFrame, key, value, inst.op)
+		if err != nil {
+			callFrame.slotInput = len(inst.operands.Inputs)
+		}
+		return taskYield{}, true, err
 	case preparedRecover:
 		callFrame.push(machine.recoverValue(task))
 		return taskYield{}, true, nil
@@ -400,7 +386,7 @@ func (machine *executionMachine) executeControlBody(task *executionTask, current
 			current.setCompletion(frameCompletion{forwarded: true})
 			return taskYield{}, true, nil
 		}
-		values, err := callFrame.popN(payload.ResultCount)
+		values, err := callFrame.popOperands(payload.ResultCount, machine.returnsToHost(task, current))
 		if err != nil {
 			return taskYield{}, true, err
 		}

@@ -1,0 +1,6 @@
+package main
+
+func main() {
+	a := [2]int{}
+	_ = a[:3] // ERROR hirgen.slice.range
+}

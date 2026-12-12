@@ -1,0 +1,7 @@
+package main
+
+func first[T ~string](values []T) T { return values[0] }
+
+func unused[T any]() { _ = first([]int{0}) } // ERROR compiler.generic.constraint
+
+func main() {}

@@ -649,14 +649,18 @@ func (l *slotLowerer) logical(expr hir.Expression) ([]ir.Operand, error) {
 		return nil, fmt.Errorf("logical left operand: %v", err)
 	}
 	output := []ir.Operand{{Kind: ir.OperandSlot, Index: uint32(len(l.code.Types))}}
-	l.code.Types = append(l.code.Types, types.Builtin(types.PrimitiveBool))
+	result := expr.Type
+	if !result.Valid() {
+		result = types.Builtin(types.PrimitiveBool)
+	}
+	l.code.Types = append(l.code.Types, result)
 	condition := left
 	if expr.Operator == "||" {
 		condition = l.emit(ir.OpUnary, ir.OperatorPayload{Operator: "!"}, left, types.Builtin(types.PrimitiveBool))
 	}
 	l.jump(ir.OpJumpIf, rightLabel, false, condition)
 	copyInto := func(value ir.Operand) {
-		l.operation(ir.OpConvert, ir.TypePayload{Type: types.Builtin(types.PrimitiveBool)}, ir.RegisterFlow{Inputs: []ir.Operand{value}, Outputs: []uint32{output[0].Index}})
+		l.operation(ir.OpConvert, ir.TypePayload{Type: result}, ir.RegisterFlow{Inputs: []ir.Operand{value}, Outputs: []uint32{output[0].Index}})
 	}
 	copyInto(left[0])
 	l.jump(ir.OpJump, endLabel, false, nil)

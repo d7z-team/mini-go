@@ -1,0 +1,12 @@
+package main
+
+func Main() int64 {
+	{
+		type Bad struct { // ERROR semantic.type.defined.cycle
+			Next Bad
+		}
+	}
+	return 0
+}
+
+func main() {}

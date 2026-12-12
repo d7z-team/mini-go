@@ -99,6 +99,19 @@ func (i *Instance) start(ctx context.Context, program bool, prepare func(*instan
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	var release func()
+	if !program && i.serviceBudget != nil {
+		var err error
+		release, err = i.serviceBudget.requests.reserve(ctx, 1)
+		if err != nil {
+			return nil, err
+		}
+		defer func() {
+			if release != nil {
+				release()
+			}
+		}()
+	}
 	if err := i.vm.enterOwnerContext(ctx); err != nil {
 		return nil, err
 	}
@@ -118,7 +131,7 @@ func (i *Instance) start(ctx context.Context, program bool, prepare func(*instan
 	}
 	scopeID, err := prepare(revision)
 	if err != nil {
-		return nil, err
+		return nil, i.vm.classifyMemoryLimit(err)
 	}
 	if err := ctx.Err(); err != nil {
 		if i.vm.machine != nil {
@@ -131,7 +144,7 @@ func (i *Instance) start(ctx context.Context, program bool, prepare func(*instan
 	execution.scopeID = scopeID
 	execution.program = program
 	if i.vm.machine != nil && i.vm.machine.foreground != nil {
-		i.vm.machine.foreground.execution = execution
+		i.vm.machine.foreground.releaseAdmission, release = release, nil
 		i.vm.machine.attachExecution(scopeID, execution)
 	}
 	i.active.Store(execution)

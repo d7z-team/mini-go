@@ -42,6 +42,23 @@ func (p *parser) parseUnary() ast.Expression {
 		case token.Mul:
 			kind = ast.ExprDeref
 		case token.Arrow:
+			// <-chan T is a channel type, but <-chan T(c) receives from
+			// the result of the conversion. Resolve this after postfixes.
+			if operand.Kind == ast.ExprIdent && operand.Type != nil && operand.Type.Kind == ast.TypeChan {
+				typ := operand.Type
+				for typ.Kind == ast.TypeChan && typ.Direction == "send" && typ.Elem != nil {
+					typ.Direction = "recv"
+					typ = typ.Elem
+				}
+				if typ.Kind != ast.TypeChan || typ.Direction != "" {
+					p.add("parser.type.chan", "expected channel type after <-", typ.Span)
+				} else {
+					typ.Direction = "recv"
+				}
+				operand.Span = spanJoin(start.Span, operand.Span)
+				operand.Type.Span = operand.Span
+				return operand
+			}
 			kind = ast.ExprReceive
 		}
 		return ast.Expression{Kind: kind, Span: spanJoin(startSpan(start), operand.Span), Operator: start.Lexeme, Operand: &operand}
@@ -51,7 +68,9 @@ func (p *parser) parseUnary() ast.Expression {
 }
 
 func (p *parser) parsePostfix() ast.Expression {
+	parenthesized := p.at(token.Lparen)
 	expr := p.parsePrimary()
+	primaryEnd := p.pos
 	for {
 		switch p.current().Kind {
 		case token.Period:
@@ -79,6 +98,9 @@ func (p *parser) parsePostfix() ast.Expression {
 		case token.Lbrace:
 			if p.noComposite == 0 {
 				if typ, ok := exprAsType(expr); ok {
+					if parenthesized && p.pos == primaryEnd {
+						p.add("parser.composite.paren", "cannot parenthesize type in composite literal", expr.Span)
+					}
 					expr = p.finishComposite(typ, expr.Span)
 				} else {
 					return expr
@@ -138,12 +160,6 @@ func (p *parser) parsePrimary() ast.Expression {
 				return ast.Expression{Kind: ast.ExprInstruction, Name: mnemonic.String(), Args: args, Span: spanJoin(start.Span, p.previous().Span)}
 			}
 		}
-		if start.Lexeme == "true" || start.Lexeme == "false" {
-			return ast.Expression{Kind: ast.ExprLiteral, Span: start.Span, Literal: start.Lexeme, Type: &ast.TypeExpr{Kind: ast.TypeName, Name: "Bool"}}
-		}
-		if start.Lexeme == "nil" {
-			return ast.Expression{Kind: ast.ExprLiteral, Span: start.Span, Literal: "nil", Type: &ast.TypeExpr{Kind: ast.TypeName, Name: "Any"}}
-		}
 		return ast.Expression{Kind: ast.ExprIdent, Span: start.Span, Name: start.Lexeme, NameID: identifier(start)}
 	case token.Int, token.Float, token.Imag, token.Char, token.String:
 		p.advance()
@@ -151,14 +167,14 @@ func (p *parser) parsePrimary() ast.Expression {
 	case token.Lparen:
 		if p.looksLikeParenthesizedTypePrimary() {
 			typ := p.parseType()
-			if p.at(token.Lbrace) {
-				return p.finishComposite(typ, typ.Span)
-			}
 			return ast.Expression{Kind: ast.ExprIdent, Span: typ.Span, Name: "type", Type: &typ}
 		}
 		p.advance()
 		expr := p.parseNestedExpression()
 		end := p.expect(token.Rparen, "parser.group", "expected )")
+		if expr.TypeSwitch {
+			p.add("parser.typeswitch.guard.paren", "cannot parenthesize a type switch guard", expr.Span)
+		}
 		expr.Span = spanJoin(start.Span, end.Span)
 		return expr
 	case token.Func:
@@ -169,9 +185,9 @@ func (p *parser) parsePrimary() ast.Expression {
 		}
 		typ := p.parseType()
 		return ast.Expression{Kind: ast.ExprIdent, Span: typ.Span, Name: "type", Type: &typ}
-	case token.Lbrack, token.Map, token.Struct, token.Interface, token.Chan:
+	case token.Lbrack, token.Map, token.Struct, token.Interface, token.Chan, token.Arrow:
 		typ := p.parseType()
-		if p.at(token.Lbrace) {
+		if p.at(token.Lbrace) && (typ.Kind == ast.TypeStruct || typ.Kind == ast.TypeArray || typ.Kind == ast.TypeSlice || typ.Kind == ast.TypeMap) {
 			return p.finishComposite(typ, typ.Span)
 		}
 		return ast.Expression{Kind: ast.ExprIdent, Span: typ.Span, Name: "type", Type: &typ}
@@ -201,20 +217,9 @@ func (p *parser) finishCall(callee ast.Expression) ast.Expression {
 	ellipsis := false
 	for !p.at(token.Rparen) && !p.at(token.EOF) {
 		before := p.pos
-		if p.match(token.Ellipsis) {
-			ellipsis = true
-			break
-		}
-		if len(args) == 0 && p.shouldParseTypeArgBuiltin(callee) {
-			typ := p.parseType()
-			args = append(args, ast.Expression{Kind: ast.ExprIdent, Span: typ.Span, Name: "type", Type: &typ})
-		} else {
-			args = append(args, p.parseNestedExpression())
-		}
-		if p.match(token.Ellipsis) {
-			ellipsis = true
-		}
-		if !p.match(token.Comma) {
+		args = append(args, p.parseNestedExpression())
+		ellipsis = p.match(token.Ellipsis)
+		if !p.match(token.Comma) || ellipsis {
 			break
 		}
 		p.ensureProgress(before, "parser.progress.call", exprEnd)
@@ -248,9 +253,16 @@ func (p *parser) finishIndexOrSlice(receiver ast.Expression) ast.Expression {
 			expr := p.parseNestedExpression()
 			endExpr = &expr
 		}
-		if p.match(token.Colon) && !p.at(token.Rbrack) {
-			expr := p.parseNestedExpression()
-			maxExpr = &expr
+		if p.match(token.Colon) {
+			if endExpr == nil {
+				p.add("parser.slice.high", "middle index required in three-index slice", p.previous().Span)
+			}
+			if p.at(token.Rbrack) {
+				p.errorAtCurrent("parser.slice.max", "final index required in three-index slice")
+			} else {
+				expr := p.parseNestedExpression()
+				maxExpr = &expr
+			}
 		}
 		end := p.expect(token.Rbrack, "parser.slice", "expected ]")
 		return ast.Expression{Kind: ast.ExprSlice, Span: spanJoin(receiver.Span, end.Span), Operand: &receiver, Start: first, End: endExpr, Max: maxExpr}
@@ -275,8 +287,8 @@ func (p *parser) finishComposite(typ ast.TypeExpr, startSpan source.Span) ast.Ex
 	var items []ast.KeyValue
 	for !p.at(token.Rbrace) && !p.at(token.EOF) {
 		before := p.pos
-		if p.at(token.Comma) {
-			p.advance()
+		if p.match(token.Comma) {
+			p.add("parser.composite.element", "expected composite literal element", p.previous().Span)
 			continue
 		}
 		first := p.parseNestedExpression()
@@ -315,7 +327,11 @@ func (p *parser) parseIdentList() ([]string, []ast.Identifier) {
 }
 
 func (p *parser) canStartType() bool {
-	switch p.current().Kind {
+	return startsType(p.current().Kind)
+}
+
+func startsType(kind token.Kind) bool {
+	switch kind {
 	case token.Ident, token.Lparen, token.Mul, token.Lbrack, token.Map, token.Chan, token.Arrow, token.Func, token.Struct, token.Interface:
 		return true
 	default:
@@ -331,43 +347,13 @@ func (p *parser) looksLikeParenthesizedTypePrimary() bool {
 	for pos < p.lexical.TokenCount() && p.lexical.TokenKind(pos) == token.Lparen {
 		pos++
 	}
-	if pos >= p.lexical.TokenCount() || !isTypeOnlyPrimaryStart(p.lexical.TokenKind(pos)) {
+	if pos >= p.lexical.TokenCount() || p.lexical.TokenKind(pos) == token.Mul || !isTypeOnlyPrimaryStart(p.lexical.TokenKind(pos)) {
 		return false
 	}
 	probe := *p
 	probe.diagnostics = nil
 	typ := probe.parseType()
-	return typ.Kind != ast.TypeInvalid && len(probe.diagnostics) == 0 && (probe.at(token.Lparen) || probe.at(token.Lbrace))
-}
-
-func (p *parser) shouldParseTypeArgBuiltin(callee ast.Expression) bool {
-	if callee.Kind != ast.ExprIdent {
-		return false
-	}
-	switch callee.Name {
-	case "make", "new":
-		if isTypeOnlyPrimaryStart(p.current().Kind) {
-			return true
-		}
-		return p.at(token.Lparen) && p.parenthesizedNewArgumentStartsWithTypeSyntax()
-	default:
-		return false
-	}
-}
-
-func (p *parser) parenthesizedNewArgumentStartsWithTypeSyntax() bool {
-	pos := p.pos
-	for pos < p.lexical.TokenCount() && p.lexical.TokenKind(pos) == token.Lparen {
-		pos++
-	}
-	if pos >= p.lexical.TokenCount() {
-		return false
-	}
-	tok := p.lexical.TokenRecord(pos)
-	if isTypeOnlyPrimaryStart(tok.Kind) {
-		return true
-	}
-	return tok.Kind == token.Ident && isPredeclaredTypeName(tok.Lexeme)
+	return typ.Kind != ast.TypeInvalid && len(probe.diagnostics) == 0 && probe.at(token.Lparen)
 }
 
 func isTypeOnlyPrimaryStart(kind token.Kind) bool {

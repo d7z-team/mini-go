@@ -1,26 +1,29 @@
 package runtime
 
 import (
-	"fmt"
+	"errors"
 
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
 type LoadOptions struct {
-	DisabledExtensions ir.Extensions
-	MaxArtifactBytes   int
-	MaxDependencies    int
-	MaxTypes           int
-	MaxFunctions       int
-	MaxInstructions    int
+	Budget               *ServiceBudget
+	DisabledExtensions   ir.Extensions
+	MaxArtifactBytes     int
+	MaxDependencies      int
+	MaxTypes             int
+	MaxFunctions         int
+	MaxInstructions      int
+	MaxTotalInstructions int
 }
 
 var defaultLoadOptions = LoadOptions{
-	MaxArtifactBytes: 256 << 20,
-	MaxDependencies:  4096,
-	MaxTypes:         1_000_000,
-	MaxFunctions:     1_000_000,
-	MaxInstructions:  10_000_000,
+	MaxArtifactBytes:     64 << 20,
+	MaxDependencies:      512,
+	MaxTypes:             100_000,
+	MaxFunctions:         100_000,
+	MaxInstructions:      1_000_000,
+	MaxTotalInstructions: 4_000_000,
 }
 
 func normalizeLoadOptions(options LoadOptions) LoadOptions {
@@ -39,24 +42,24 @@ func normalizeLoadOptions(options LoadOptions) LoadOptions {
 	if options.MaxInstructions == 0 {
 		options.MaxInstructions = defaultLoadOptions.MaxInstructions
 	}
+	if options.MaxTotalInstructions == 0 {
+		options.MaxTotalInstructions = defaultLoadOptions.MaxTotalInstructions
+	}
 	return options
 }
 
-func validateArtifactLoad(artifact *ir.Artifact, options LoadOptions) error {
-	if len(artifact.TypeTable.Nodes) > options.MaxTypes {
-		return fmt.Errorf("artifact type limit exceeded: max %d", options.MaxTypes)
-	}
-	if len(artifact.Functions) > options.MaxFunctions {
-		return fmt.Errorf("artifact function limit exceeded: max %d", options.MaxFunctions)
-	}
-	instructions := 0
-	for _, function := range artifact.Functions {
-		if function.Code != nil {
-			instructions += len(function.Code.Instructions)
-		}
-		if instructions > options.MaxInstructions {
-			return fmt.Errorf("artifact instruction limit exceeded: max %d", options.MaxInstructions)
-		}
+func (options LoadOptions) packageLimits() ir.ValidationLimits {
+	limits := ir.DefaultValidationLimits()
+	limits.MaxTypes = min(limits.MaxTypes, options.MaxTypes)
+	limits.MaxFunctions = min(limits.MaxFunctions, options.MaxFunctions)
+	limits.MaxInstructions = min(limits.MaxInstructions, options.MaxInstructions)
+	return limits
+}
+
+func (options LoadOptions) validate() error {
+	if min(options.MaxArtifactBytes, options.MaxDependencies, options.MaxTypes, options.MaxFunctions,
+		options.MaxInstructions, options.MaxTotalInstructions) < 0 {
+		return errors.New("execution image limits cannot be negative")
 	}
 	return nil
 }

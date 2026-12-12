@@ -1,0 +1,8 @@
+package main
+
+func f() (bool, bool) { return true, true }
+func main() {
+	if f() { // ERROR semantic.condition.arity
+		println(42)
+	}
+}

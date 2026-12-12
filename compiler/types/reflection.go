@@ -17,10 +17,41 @@ type LogicalLayout struct {
 	FieldOffsets []uint64
 }
 
+// AppendField places a field at its required alignment and finishes the
+// struct on the last field. A trailing zero-sized field of a nonempty
+// struct must have an address inside the struct, before final padding.
+func (l *LogicalLayout) AppendField(size uint64, align int, last bool) bool {
+	if align < 1 || l.Size > math.MaxUint64-uint64(align-1) {
+		return false
+	}
+	offset := (l.Size + uint64(align-1)) &^ uint64(align-1)
+	if last && offset != 0 && size == 0 {
+		size = 1
+	}
+	if size > math.MaxUint64-offset {
+		return false
+	}
+	end := offset + size
+	alignment := max(l.Align, align)
+	if last {
+		mask := uint64(alignment - 1)
+		if end > math.MaxUint64-mask {
+			return false
+		}
+		end = (end + mask) &^ mask
+	}
+	l.FieldOffsets = append(l.FieldOffsets, offset)
+	l.Size, l.Align = end, alignment
+	return true
+}
+
 // ReflectionLayouts computes layouts from a single artifact type graph. A named
 // reference that is not defined in this graph is resolved by its owning module.
 type ReflectionLayouts struct {
-	Table    *TypeTable
+	Table *TypeTable
+	// Resolve handles source declarations and type arguments before
+	// specialization. Runtime tables contain only concrete types.
+	Resolve  func(TypeNode) (TypeRef, bool)
 	memo     map[TypeRef]LogicalLayout
 	visiting map[TypeRef]bool
 }
@@ -79,10 +110,23 @@ func (r *ReflectionLayouts) Layout(ref TypeRef) (LogicalLayout, bool) {
 	r.visiting[ref] = true
 	defer delete(r.visiting, ref)
 	switch n.Kind {
-	case Named:
+	case Named, Instance, TypeParameter:
 		child := n.Underlying
 		if n.Alias {
 			child = n.AliasTarget
+		}
+		if r.Resolve != nil {
+			// A recursive generic can produce a new instance ID at every step.
+			// Bound expansion as in generic inference, even for malformed input.
+			if n.Kind == Instance && len(r.visiting) > 128 {
+				return LogicalLayout{}, false
+			}
+			child, ok = r.Resolve(n)
+			if !ok {
+				return LogicalLayout{}, false
+			}
+		} else if n.Kind != Named {
+			return LogicalLayout{}, false
 		}
 		layout, ok = r.Layout(child)
 	case Waitable:
@@ -106,23 +150,12 @@ func (r *ReflectionLayouts) Layout(ref TypeRef) (LogicalLayout, bool) {
 		}
 	case Struct:
 		layout = LogicalLayout{Align: 1, FieldOffsets: make([]uint64, 0, len(n.Fields))}
-		for _, field := range n.Fields {
+		for i, field := range n.Fields {
 			child, ok := r.Layout(field.Type)
-			if !ok || layout.Size > math.MaxUint64-uint64(child.Align-1) {
+			if !ok || !layout.AppendField(child.Size, child.Align, i == len(n.Fields)-1) {
 				return LogicalLayout{}, false
 			}
-			offset := (layout.Size + uint64(child.Align-1)) &^ uint64(child.Align-1)
-			if child.Size > math.MaxUint64-offset {
-				return LogicalLayout{}, false
-			}
-			layout.FieldOffsets = append(layout.FieldOffsets, offset)
-			layout.Size = offset + child.Size
-			layout.Align = max(layout.Align, child.Align)
 		}
-		if layout.Size > math.MaxUint64-uint64(layout.Align-1) {
-			return LogicalLayout{}, false
-		}
-		layout.Size = (layout.Size + uint64(layout.Align-1)) &^ uint64(layout.Align-1)
 	default:
 		return LogicalLayout{}, false
 	}

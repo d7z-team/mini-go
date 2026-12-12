@@ -1,0 +1,7 @@
+package main
+
+func main() {
+	if 1 { // ERROR semantic.condition.type
+		println(42)
+	}
+}

@@ -1,0 +1,9 @@
+package main
+
+func main() {
+	var x any
+	switch x {
+	case 1:
+	case int(1): // ERROR hirgen.switch.case.duplicate
+	}
+}

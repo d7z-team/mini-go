@@ -1,0 +1,9 @@
+package main
+
+func f(ch <-chan int) {
+	select {
+	case ch <- 1: // ERROR hirgen.send.direction
+	default:
+	}
+}
+func main() {}

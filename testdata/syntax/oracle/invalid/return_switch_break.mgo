@@ -1,0 +1,11 @@
+package main
+
+func f(exit bool) int { // ERROR ast.func.return.missing
+	switch {
+	default:
+		if exit { break }
+		return 1
+	}
+}
+
+func main() {}

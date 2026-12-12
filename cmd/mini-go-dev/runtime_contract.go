@@ -43,7 +43,7 @@ func runRuntimeManifest(args []string, stderr io.Writer) error {
 		}
 		return manifest.ValidateFile(corpus, *image)
 	}
-	data, err := runtimecheck.GenerateManifest(corpus)
+	data, err := runtimecheck.GenerateManifest(corpus, os.DirFS(filepath.Join(*root, "../syntax/oracle/vm")))
 	if err != nil {
 		return err
 	}
@@ -132,7 +132,7 @@ func runRuntimeVectorGeneration(command string, args []string, stderr io.Writer)
 	var err error
 	switch command {
 	case "runtime-vectors":
-		data, err = runtimecheck.GenerateExecutionVectors(os.DirFS("testdata/runtime/source"))
+		data, err = runtimecheck.GenerateExecutionVectors(os.DirFS("testdata/runtime/source"), os.DirFS("testdata/syntax/oracle/vm"))
 	case "runtime-stdlib-vectors":
 		data, err = runtimecheck.GenerateStdlibVectors()
 	default:

@@ -1,0 +1,23 @@
+package main
+
+func visit[T ~func(func() bool)](each T) int {
+	count := 0
+	for range each {
+		count++
+	}
+	return count
+}
+
+type Result = bool
+
+func each(yield func(int) Result) { yield(42) }
+
+func main() {
+	println(visit(func(yield func() bool) { yield(); yield() }))
+	for value := range each {
+		println(value)
+	}
+	for true := range 2 {
+		println(true)
+	}
+}

@@ -76,7 +76,10 @@ func TestPrepareTestBuildsWorkspaceTestVariant(t *testing.T) {
 	sources, err := workspace.NewMemorySourceSet([]workspace.SourcePackage{
 		{
 			ModulePath: "example/value",
-			Files:      []source.File{{Path: "value.mgo", Text: "package value\nfunc Value() int { return 1 }\n"}},
+			Files: []source.File{
+				{Path: "value.test.mgo", Text: "package value\nfunc Value() int { return one }\n"},
+				{Path: "value_test.mgo.mgo", Text: "package value\nconst one = 1\n"},
+			},
 			TestFiles: []source.File{
 				{Path: "value_test.mgo", Text: "package value\nimport \"testing\"\nfunc TestValue(t *testing.T) { if Value() != 1 { t.Fatalf(\"bad value\") } }\n"},
 				{Path: "external_test.mgo", Text: "package value_test\nimport (\n\t\"example/value\"\n\t\"testing\"\n)\nfunc TestExternal(t *testing.T) { if value.Value() != 1 { t.Fatalf(\"bad value\") } }\n"},

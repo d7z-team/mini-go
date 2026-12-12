@@ -18,7 +18,8 @@ func runCheck(environment commandEnvironment, args []string, stderr io.Writer) e
 	if err != nil {
 		return err
 	}
-	checked, err := session.CheckPackages(build.roots)
+	defer session.Close()
+	checked, err := session.CheckPackagesContext(environment.context(), build.roots)
 	if err != nil {
 		return err
 	}

@@ -5,9 +5,15 @@ import (
 	"strings"
 
 	"github.com/d7z-team/mini-go/compiler/ast"
+	check "github.com/d7z-team/mini-go/compiler/semantic"
+	"github.com/d7z-team/mini-go/compiler/types"
 )
 
 func genericExprType(expr ast.Expression, substitutions map[string]ast.TypeExpr) (ast.TypeExpr, bool) {
+	if expr.Kind == ast.ExprDeref && expr.Operand != nil {
+		elem, ok := genericExprType(*expr.Operand, substitutions)
+		return ast.TypeExpr{Kind: ast.TypePointer, Elem: &elem, Span: expr.Span}, ok
+	}
 	if expr.Kind == ast.ExprIdent {
 		if expr.Name == "type" && expr.Type != nil && expr.Type.Kind != ast.TypeInvalid {
 			typ := cloneGenericType(*expr.Type)
@@ -17,7 +23,7 @@ func genericExprType(expr ast.Expression, substitutions map[string]ast.TypeExpr)
 		if replacement, ok := substitutions[expr.Name]; ok {
 			return replacement, true
 		}
-		return ast.TypeExpr{Kind: ast.TypeName, Name: canonicalGenericTypeName(expr.Name), Span: expr.Span}, true
+		return ast.TypeExpr{Kind: ast.TypeName, Name: expr.Name, NodeID: expr.NodeID, Span: expr.Span}, true
 	}
 	if expr.Kind == ast.ExprSelector && expr.Operand != nil && expr.Operand.Kind == ast.ExprIdent {
 		name := expr.Operand.Name + "." + expr.Field
@@ -90,6 +96,30 @@ func substituteGenericType(typ *ast.TypeExpr, substitutions map[string]ast.TypeE
 	}
 }
 
+func (s *genericSpecializer) liftLocalType(original string, local localTypeDeclaration) string {
+	if name := s.liftedTypes[original]; name != "" {
+		return name
+	}
+	// Specialized signatures can name a lexical type through an internal
+	// declaration. Keep the source binding as an alias to that declaration.
+	name := "generic_" + original
+	s.liftedTypes[original] = name
+	node, _ := s.info.TypeTable.Named(types.TypeKey{ModulePath: s.info.ModulePath, DeclID: types.DeclID(original)})
+	definition := s.sourceTypeExpr(node.Underlying, local.decl.Type.Span)
+	s.rewriteType(&definition, nil)
+	s.canonicalizeTypeImports(&definition)
+	s.typeDefs[name] = definition
+	key := types.TypeKey{ModulePath: s.info.ModulePath, DeclID: types.DeclID(name)}
+	_ = s.identityTypes.Add(types.TypeNode{ID: types.TypeID(name), Kind: types.Named, Identity: key, Name: local.decl.Name})
+	s.output = append(s.output, specializedDecl{
+		decl: ast.Decl{Kind: ast.DeclType, Span: local.span, Type: &ast.TypeDecl{Name: name, DisplayName: local.decl.Name, Type: definition}},
+		file: local.file,
+	})
+	local.decl.Alias = true
+	local.decl.Type = ast.TypeExpr{Kind: ast.TypeName, Name: name, Span: local.decl.Type.Span}
+	return name
+}
+
 func bindTypeArgs(params []ast.TypeParam, args []ast.TypeExpr) map[string]ast.TypeExpr {
 	out := make(map[string]ast.TypeExpr, len(params))
 	for i := range params {
@@ -113,12 +143,44 @@ func (s *genericSpecializer) canonicalizeTypeImports(typ *ast.TypeExpr) {
 		return
 	}
 	if typ.Kind == ast.TypeName {
+		if s.activeAlias == "" {
+			object := s.info.Objects[s.info.Uses[typ.NodeID]]
+			if object.Kind == check.ObjectType && object.Name == typ.Name && object.Scope != s.info.PackageScope && object.Type.Kind == types.Named {
+				resolved := s.sourceTypeExpr(s.info.Relations.ResolveAlias(object.Type), typ.Span)
+				if resolved.Kind != ast.TypeName {
+					*typ = resolved
+					s.canonicalizeTypeImports(typ)
+					return
+				}
+				*typ = resolved
+			}
+		}
+		if local, ok := s.localTypes[typ.Name]; ok {
+			typ.Name = s.liftLocalType(typ.Name, local)
+			return
+		}
+		for depth := 0; depth < 128; depth++ {
+			alias, ok := s.typeAliases[typ.Name]
+			if !ok {
+				break
+			}
+			*typ = cloneGenericType(alias)
+			if typ.Kind != ast.TypeName {
+				s.canonicalizeTypeImports(typ)
+				return
+			}
+		}
 		if dot := strings.IndexByte(typ.Name, '.'); dot > 0 {
 			if modulePath := strings.TrimSpace(s.importPaths[typ.Name[:dot]]); modulePath != "" {
 				typ.Name = modulePath + typ.Name[dot:]
 			}
 		}
 		return
+	}
+	if typ.Kind == ast.TypeArray && typ.Len != nil && s.activeAlias == "" {
+		if n, ok := s.info.ArrayLengths[typ.Len.NodeID]; ok {
+			typ.Len = &ast.Expression{Kind: ast.ExprLiteral, Literal: strconv.FormatInt(n, 10), Span: typ.Len.Span}
+		}
 	}
 	s.canonicalizeTypeImports(typ.Base)
 	for i := range typ.TypeArgs {
@@ -213,15 +275,25 @@ func (s *genericSpecializer) underlyingTypeExpr(typ ast.TypeExpr, seen map[strin
 		seen[name] = true
 		return s.underlyingTypeExpr(cloneGenericType(definition), seen)
 	}
-	if typ.Kind == ast.TypeInstance && typ.Base != nil {
-		generic, ok := s.types[genericTypeText(*typ.Base)]
-		if ok && len(generic.typeParams) == len(typ.TypeArgs) {
-			definition := cloneGenericType(generic.decl.Type.Type)
-			substituteGenericType(&definition, bindTypeArgs(generic.typeParams, typ.TypeArgs))
-			return s.underlyingTypeExpr(definition, seen)
-		}
+	if definition, _, ok := s.expandConstraintInstance(typ); ok {
+		seen[name] = true
+		return s.underlyingTypeExpr(definition, seen)
 	}
 	return typ
+}
+
+func (s *genericSpecializer) expandConstraintInstance(typ ast.TypeExpr) (ast.TypeExpr, genericDecl, bool) {
+	if typ.Kind != ast.TypeInstance || typ.Base == nil {
+		return ast.TypeExpr{}, genericDecl{}, false
+	}
+	generic, ok := s.types[genericTypeText(*typ.Base)]
+	if !ok || len(generic.typeParams) != len(typ.TypeArgs) {
+		return ast.TypeExpr{}, genericDecl{}, false
+	}
+	definition := cloneGenericType(generic.decl.Type.Type)
+	s.qualifyImportedType(&definition, generic.importAlias)
+	substituteGenericType(&definition, bindTypeArgs(generic.typeParams, typ.TypeArgs))
+	return definition, generic, true
 }
 
 func substituteReceiverTypeParams(receiver *ast.Field, params []ast.TypeParam, args []ast.TypeExpr, substitutions map[string]ast.TypeExpr) {

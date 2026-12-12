@@ -24,6 +24,7 @@ mod collection;
 mod conversion;
 pub mod debug;
 mod debug_variables;
+mod defer;
 mod frame;
 mod gc;
 #[cfg(test)]
@@ -88,21 +89,21 @@ pub struct ExecutionLimits {
 impl Default for ExecutionLimits {
     fn default() -> Self {
         Self {
-            max_call_depth: 1024,
+            max_call_depth: 512,
             max_frame_cache_bytes: 8 << 20,
-            max_retained_revisions: 128,
-            max_dynamic_types: 4096,
-            max_dynamic_type_bytes: 16 << 20,
-            max_guest_bytes: 8 << 30,
-            max_resident_bytes: 0,
-            max_boundary_bytes: 64 << 20,
+            max_retained_revisions: 8,
+            max_dynamic_types: 1024,
+            max_dynamic_type_bytes: 4 << 20,
+            max_guest_bytes: 64 << 20,
+            max_resident_bytes: 128 << 20,
+            max_boundary_bytes: 8 << 20,
             max_steps: 100_000_000,
             max_boundary_depth: 128,
             max_boundary_elements: 1_000_000,
-            max_tasks: 4096,
-            max_pending_events: 65_536,
-            max_ffi_bytes: 64 << 20,
-            max_ffi_result_bytes: 64 << 20,
+            max_tasks: 256,
+            max_pending_events: 1024,
+            max_ffi_bytes: 8 << 20,
+            max_ffi_result_bytes: 8 << 20,
         }
     }
 }
@@ -175,6 +176,7 @@ pub struct Instance {
     globals: Arc<BTreeMap<(String, String), Handle>>,
     constant_values: BTreeMap<(u64, usize), Value>,
     running: scheduler::Task,
+    defer_groups: defer::DeferGroups,
     frame_pool: Arc<frame::FramePool>,
     interface_calls: HashMap<InterfaceCallKey, InterfaceCallPlan>,
     preparing_task: Option<scheduler::Task>,
@@ -336,6 +338,7 @@ impl Instance {
             globals,
             constant_values: BTreeMap::new(),
             running: scheduler::Task::default(),
+            defer_groups: Default::default(),
             frame_pool: Arc::default(),
             interface_calls: HashMap::new(),
             preparing_task: None,
@@ -2567,36 +2570,78 @@ impl Instance {
                         pc,
                         receiver: receiver.typ.clone(),
                     };
+                    let mut receiver = receiver;
+                    let mut interface = self.types.resolve(module, &payload.interface_type)?;
+                    let mut visited = HashSet::new();
                     let plan = if let Some(plan) = self.interface_calls.get(&key) {
                         plan.clone()
                     } else {
-                        let (owner, method) = self
-                            .types
-                            .method(&receiver.typ, &payload.method)?
-                            .ok_or_else(|| {
-                                RuntimeError::new(
+                        loop {
+                            if !visited.insert(receiver.typ.clone()) {
+                                return Err(RuntimeError::new(
                                     "panic",
                                     "call_interface",
-                                    "dynamic type has no matching method",
-                                )
-                            })?;
-                        let expected = self.types.resolve(&owner, &method.receiver)?;
-                        let module = if method.module_path.is_empty() {
-                            Arc::<str>::from(owner)
-                        } else {
-                            Arc::<str>::from(method.module_path)
-                        };
-                        let name = Arc::<str>::from(method.function_id);
-                        let plan = InterfaceCallPlan {
-                            index: revision.program.function_index(&module, &name),
-                            module,
-                            function: name,
-                            receiver: expected,
-                        };
-                        if self.interface_calls.len() < 256 {
-                            self.interface_calls.insert(key, plan.clone());
+                                    "recursive embedded interface call",
+                                ));
+                            }
+                            let method_owner = self
+                                .types
+                                .declared_methods(&interface)?
+                                .into_iter()
+                                .find(|(_, method)| method.name == payload.method);
+                            let owner = method_owner
+                                .as_ref()
+                                .map_or(module.as_ref(), |(module, method)| {
+                                    crate::types::method_package(method, module)
+                                });
+                            let selected = self
+                                .types
+                                .select_method(&receiver.typ, &payload.method, owner)?
+                                .ok_or_else(|| {
+                                    RuntimeError::new(
+                                        "panic",
+                                        "call_interface",
+                                        "dynamic type has no matching method",
+                                    )
+                                })?;
+                            receiver = self.project_method_fields(receiver, &selected.fields)?;
+                            if self.types.is_interface(&receiver.typ)? {
+                                interface = receiver.typ.clone();
+                                receiver = match receiver.data {
+                                    Data::Interface(value) => Arc::unwrap_or_clone(value),
+                                    _ => {
+                                        return Err(RuntimeError::new(
+                                            "panic",
+                                            "call_interface",
+                                            "nil interface method call",
+                                        ));
+                                    }
+                                };
+                                continue;
+                            }
+                            let method = selected.method;
+                            let expected =
+                                self.types.resolve(&selected.module, &method.receiver)?;
+                            let module = Arc::<str>::from(if method.module_path.is_empty() {
+                                selected.module
+                            } else {
+                                method.module_path
+                            });
+                            let name = Arc::<str>::from(method.function_id);
+                            let plan = InterfaceCallPlan {
+                                index: revision.program.function_index(&module, &name),
+                                module,
+                                function: name,
+                                receiver: expected,
+                            };
+                            if selected.fields.is_empty()
+                                && receiver.typ == key.receiver
+                                && self.interface_calls.len() < 256
+                            {
+                                self.interface_calls.insert(key, plan.clone());
+                            }
+                            break plan;
                         }
-                        plan
                     };
                     let receiver = self.method_receiver(receiver, &plan.receiver)?;
                     let caller_index = self.running.frames.len() - 1;
@@ -2629,38 +2674,14 @@ impl Instance {
                 Return(payload) => {
                     self.return_slot_values(payload.result_count as usize)?;
                 }
-                DeferPush(payload) => {
+                defer @ (DeferGroup | DeferPush | DeferPushTo) => {
                     let value = self.running.pop()?;
-                    let Data::Function(callee) = value.data else {
-                        return Err(RuntimeError::new(
-                            "nil_function",
-                            "defer",
-                            "value is not callable",
-                        ));
+                    let (key, function) = match defer {
+                        DeferGroup => (Some(value), None),
+                        DeferPushTo => (Some(self.running.pop()?), Some(value)),
+                        _ => (None, Some(value)),
                     };
-                    let owner = self
-                        .running
-                        .frames
-                        .len()
-                        .checked_sub(payload.owner_depth as usize + 1)
-                        .ok_or_else(|| {
-                            RuntimeError::new(
-                                "invalid_defer",
-                                "defer",
-                                "owner depth exceeds call stack",
-                            )
-                        })?;
-                    let frame = &mut self.running.frames[owner];
-                    let old_capacity = frame.memory.deferred;
-                    let new_capacity =
-                        memory::grow_frame_buffer(old_capacity, frame.defers.len() + 1)?;
-                    frame.ensure_resident_growth(
-                        old_capacity,
-                        new_capacity,
-                        std::mem::size_of::<Value>(),
-                    )?;
-                    frame.memory.deferred = new_capacity;
-                    frame.defers.push(Arc::unwrap_or_clone(callee));
+                    self.register_defer(key, function)?;
                 }
                 Panic => {
                     let mut value = self.running.pop()?;

@@ -1,0 +1,18 @@
+package main
+
+type Key string
+
+const A Key = "go"
+const B = "go"
+
+func Main(value Key) int64 {
+	switch value {
+	case A:
+		return 1
+	case B: // ERROR hirgen.switch.case.duplicate
+		return 2
+	}
+	return 0
+}
+
+func main() {}

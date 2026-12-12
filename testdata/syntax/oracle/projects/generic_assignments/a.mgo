@@ -1,0 +1,10 @@
+package main
+
+import "example/model"
+
+func main() {
+	source := map[string]*model.Value{"answer": {Name: "go"}}
+	destination := make(map[string]*model.Value)
+	Copy(destination, source)
+	println(destination["answer"].Name, destination["answer"] == source["answer"])
+}

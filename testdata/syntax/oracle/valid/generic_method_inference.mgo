@@ -1,0 +1,17 @@
+package main
+
+type Inner[T any] struct{ X T }
+type Outer[T any] struct{ Inner[T] }
+
+func (b Outer[T]) Map[U any, V any](x U, y V) V { return y }
+
+type Number[T ~int] struct{ Value T }
+
+func (n Number[T]) Add[U ~int](value U) T { return n.Value + T(value) }
+func (n Number[T]) Echo[Echo any](value Echo) Echo { return value }
+
+func main() {
+	b := Outer[int]{X: 1}
+	var f func(int, string) string = b.Map[int]
+	println(b.Inner.X, f(2, "ok"), Number[int]{Value: 2}.Add(3), Number[int]{}.Echo("ok"))
+}

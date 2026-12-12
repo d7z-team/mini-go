@@ -26,7 +26,7 @@ impl Default for LoadLimits {
             supported_extensions: None,
             max_image_bytes: 64 << 20,
             max_artifact_bytes: 64 << 20,
-            max_packages: 1024,
+            max_packages: 513,
             max_type_nodes: 100_000,
         }
     }

@@ -8,67 +8,63 @@ import (
 	check "github.com/d7z-team/mini-go/compiler/semantic"
 )
 
-func (l *lowerer) lowerMethodCall(expr ast.Expression, scope *funcScope) (ir.Expression, bool) {
-	selector := *expr.Callee
-	if selector.Operand == nil || strings.TrimSpace(selector.Field) == "" {
-		return ir.Expression{}, false
+// A direct method takes its receiver as the first argument. An interface
+// dispatch reads it from the operand, including when a wrapper captures it.
+func (m methodInfo) call(receiver ir.Expression) ir.Expression {
+	call := ir.Expression{ResultCount: len(m.Signature.Results), ResultTypes: m.Signature.Results}
+	if m.InterfaceMethod != "" {
+		call.Kind, call.Type, call.Field = ir.ExprCallInterface, m.Receiver, m.InterfaceMethod
+		call.Operand = &receiver
+	} else {
+		call.Kind, call.ModulePath, call.Function = ir.ExprCallDirect, m.ModulePath, m.FunctionID
+		call.Args = []ir.Expression{receiver}
 	}
-	selection, selected := l.semanticSelection(selector)
-	if !selected || selection.Kind != check.SelectionMethod {
-		return ir.Expression{}, false
+	return call
+}
+
+func (l *lowerer) lowerSelectedMethod(selector ast.Expression, scope *funcScope) (methodInfo, ir.Expression, bool) {
+	selection, ok := l.semanticSelection(selector)
+	if !ok || selection.Kind != check.SelectionMethod || selector.Operand == nil {
+		return methodInfo{}, ir.Expression{}, false
 	}
-	if selection.Interface {
-		interfaceMethod, ok := l.semanticInterfaceMethodInfo(selector)
-		if !ok {
-			return ir.Expression{}, false
-		}
-		receiver, ok := l.lowerExpression(*selector.Operand, scope)
-		if !ok {
-			return ir.Expression{}, false
-		}
-		args, ok := l.lowerCallArguments(expr, scope, l.signatureParamTypes(interfaceMethod.Signature), interfaceMethod.Signature.Variadic, nil)
-		if !ok {
-			return ir.Expression{}, false
-		}
-		return ir.Expression{
-			Kind:        ir.ExprCallInterface,
-			Type:        interfaceMethod.InterfaceType,
-			Field:       interfaceMethod.Method,
-			Operand:     &receiver,
-			Args:        args,
-			ResultCount: len(interfaceMethod.Signature.Results), ResultTypes: interfaceMethod.Signature.Results,
-		}, true
-	}
-	method, _, ok := l.semanticMethodInfo(selector)
+	return l.lowerMethodReceiver(selection, *selector.Operand, scope)
+}
+
+func (l *lowerer) lowerMethodReceiver(selection check.Selection, source ast.Expression, scope *funcScope) (methodInfo, ir.Expression, bool) {
+	path, selectedType, ok := l.semanticSelectionPath(selection)
 	if !ok {
-		return ir.Expression{}, false
+		return methodInfo{}, ir.Expression{}, false
 	}
-	path, receiverType, ok := l.semanticSelectionPath(selection)
+	method, ok := l.methodInfoFromSelection(selection)
 	if !ok {
-		return ir.Expression{}, false
+		return methodInfo{}, ir.Expression{}, false
 	}
 	var receiver ir.Expression
-	if selection.Indirect {
-		receiver, ok = l.lowerAddressableReceiver(selectorPathExpression(*selector.Operand, path), scope)
+	if selection.Indirect && !selection.Interface {
+		receiver, ok = l.lowerAddressableReceiver(selectorPathExpression(source, path), scope)
 	} else {
-		receiver, ok = l.lowerExpression(*selector.Operand, scope)
-		receiver = projectSelectorPath(receiver, path)
+		receiver, ok = l.lowerExpression(source, scope)
+		if ok {
+			receiver = projectSelectorPath(receiver, path)
+		}
 	}
+	if !ok {
+		return methodInfo{}, ir.Expression{}, false
+	}
+	if !selection.Interface {
+		receiver = l.autoDerefMethodReceiver(receiver, selectedType, method)
+	}
+	return method, receiver, true
+}
+
+func (l *lowerer) lowerMethodCall(expr ast.Expression, scope *funcScope) (ir.Expression, bool) {
+	method, receiver, ok := l.lowerSelectedMethod(*expr.Callee, scope)
 	if !ok {
 		return ir.Expression{}, false
 	}
-	receiver = l.autoDerefMethodReceiver(receiver, receiverType, method)
-	args, ok := l.lowerCallArguments(expr, scope, l.signatureParamTypes(method.Signature), method.Signature.Variadic, []ir.Expression{receiver})
-	if !ok {
-		return ir.Expression{}, false
-	}
-	return ir.Expression{
-		Kind:        ir.ExprCallDirect,
-		ModulePath:  method.ModulePath,
-		Function:    method.FunctionID,
-		Args:        args,
-		ResultCount: len(method.Signature.Results), ResultTypes: method.Signature.Results,
-	}, true
+	call := method.call(receiver)
+	call.Args, ok = l.lowerCallArguments(expr, scope, l.signatureParamTypes(method.Signature), method.Signature.Variadic, call.Args)
+	return call, ok
 }
 
 func (l *lowerer) lowerOperatorCall(expr ast.Expression, scope *funcScope) (ir.Expression, bool) {
@@ -76,76 +72,23 @@ func (l *lowerer) lowerOperatorCall(expr ast.Expression, scope *funcScope) (ir.E
 	if !ok {
 		return ir.Expression{}, false
 	}
-	selection := operator.Selection
-	receiverSource := expr.Left
-	var argument *ast.Expression
+	source, argument := expr.Left, expr.Right
 	if expr.Kind == ast.ExprUnary {
-		receiverSource = expr.Operand
-	} else {
-		argument = expr.Right
+		source, argument = expr.Operand, nil
 	}
-	if receiverSource == nil {
+	if source == nil {
 		return ir.Expression{}, false
 	}
-	path, receiverType, ok := l.semanticSelectionPath(selection)
+	method, receiver, ok := l.lowerMethodReceiver(operator.Selection, *source, scope)
 	if !ok {
 		return ir.Expression{}, false
 	}
-	if selection.Interface {
-		method, found := l.semanticInterfaceMethodFromSelection(selection)
-		if !found {
-			return ir.Expression{}, false
-		}
-		receiver, lowered := l.lowerExpression(*receiverSource, scope)
-		if !lowered {
-			return ir.Expression{}, false
-		}
-		receiver = projectSelectorPath(receiver, path)
-		args, lowered := l.lowerOperatorArguments(argument, l.signatureParamTypes(method.Signature), scope, nil)
-		if !lowered {
-			return ir.Expression{}, false
-		}
-		return ir.Expression{
-			Kind: ir.ExprCallInterface, Type: method.InterfaceType, Field: method.Method,
-			Operand: &receiver, Args: args, ResultCount: len(method.Signature.Results), ResultTypes: method.Signature.Results,
-		}, true
-	}
-	method, found := l.methodInfoFromSelection(selection)
-	if !found {
-		return ir.Expression{}, false
-	}
-	var receiver ir.Expression
-	if selection.Indirect {
-		receiver, ok = l.lowerAddressableReceiver(selectorPathExpression(*receiverSource, path), scope)
-	} else {
-		receiver, ok = l.lowerExpression(*receiverSource, scope)
-		receiver = projectSelectorPath(receiver, path)
-	}
-	if !ok {
-		return ir.Expression{}, false
-	}
-	receiver = l.autoDerefMethodReceiver(receiver, receiverType, method)
-	args, ok := l.lowerOperatorArguments(argument, l.signatureParamTypes(method.Signature), scope, []ir.Expression{receiver})
-	if !ok {
-		return ir.Expression{}, false
-	}
-	return ir.Expression{
-		Kind: ir.ExprCallDirect, ModulePath: method.ModulePath, Function: method.FunctionID,
-		Args: args, ResultCount: len(method.Signature.Results), ResultTypes: method.Signature.Results,
-	}, true
+	call := method.call(receiver)
+	call.Args, ok = l.lowerOperatorArguments(argument, l.signatureParamTypes(method.Signature), scope, call.Args)
+	return call, ok
 }
 
-func (l *lowerer) semanticInterfaceMethodFromSelection(selection check.Selection) (interfaceMethodInfo, bool) {
-	if !selection.Receiver.Valid() {
-		return interfaceMethodInfo{}, false
-	}
-	return interfaceMethodInfo{
-		InterfaceType: selection.Receiver, Method: selection.Name, Signature: selection.Signature,
-	}, true
-}
-
-func (l *lowerer) lowerOperatorArguments(argument *ast.Expression, params []string, scope *funcScope, prefix []ir.Expression) ([]ir.Expression, bool) {
-	args := append([]ir.Expression(nil), prefix...)
+func (l *lowerer) lowerOperatorArguments(argument *ast.Expression, params []string, scope *funcScope, args []ir.Expression) ([]ir.Expression, bool) {
 	if argument == nil {
 		return args, len(params) == 0
 	}
@@ -176,11 +119,8 @@ func projectSelectorPath(receiver ir.Expression, path []string) ir.Expression {
 }
 
 func (l *lowerer) autoDerefMethodReceiver(receiver ir.Expression, receiverType string, method methodInfo) ir.Expression {
-	_, base := l.splitPointerType(receiverType)
-	if base == strings.TrimSpace(receiverType) {
-		return receiver
-	}
-	if l.typeRefString(method.Receiver) != base {
+	base, ok := l.pointerElementType(strings.TrimSpace(receiverType))
+	if !ok || l.typeRefString(method.Receiver) != base {
 		return receiver
 	}
 	return ir.Expression{Kind: ir.ExprLoadIndirect, Operand: &receiver}
@@ -201,12 +141,4 @@ func wrapAddressLets(expr ir.Expression, lets []addressLet) ir.Expression {
 		expr = ir.Expression{Kind: ir.ExprLet, Local: lets[i].local, Bind: &bind, Body: &body}
 	}
 	return expr
-}
-
-func (l *lowerer) splitPointerType(typ string) (bool, string) {
-	typ = strings.TrimSpace(typ)
-	if elem, ok := l.pointerElementType(typ); ok {
-		return true, elem
-	}
-	return false, typ
 }

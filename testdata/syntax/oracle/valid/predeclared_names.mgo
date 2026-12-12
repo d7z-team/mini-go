@@ -1,0 +1,19 @@
+package main
+
+func echo[T any](true T) T { return true }
+
+func main() {
+	true := true
+	{
+		false := 42
+		nil := echo(false)
+		panic := func(v int) { println(v) }
+		make := func(s []int) int { return s[0] }
+		new := func(s []int) int { return s[1] }
+		panic(make([]int{nil}) + new([]int{1, 2}))
+	}
+	println(true, false)
+	const iota = 42
+	const answer = iota
+	println(answer)
+}

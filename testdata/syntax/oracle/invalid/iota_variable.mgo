@@ -1,0 +1,5 @@
+package main
+
+var X = iota // ERROR semantic.identifier.unknown
+
+func main() {}

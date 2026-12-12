@@ -7,7 +7,7 @@ import (
 	"github.com/d7z-team/mini-go/compiler/types"
 )
 
-const PackageBinarySchema = "{\"records\":{\"AddressPathSegment\":[[\"kind\",\"string\",false],[\"field\",\"string\",true],[\"local\",\"string\",true]],\"AddressPayload\":[[\"module_path\",\"string\",true],[\"export\",\"string\",true],[\"kind\",\"string\",false],[\"local\",\"string\",true],[\"upvalue\",\"string\",true],[\"global\",\"string\",true],[\"path\",[\"slice\",\"AddressPathSegment\"],true]],\"Artifact\":[[\"format\",\"string\",false],[\"version\",\"i64\",false],[\"opcode_set\",\"string\",false],[\"module\",\"Module\",false],[\"type_table\",\"TypeTable\",false],[\"constants\",[\"slice\",\"Constant\"],true],[\"globals\",[\"slice\",\"Global\"],true],[\"functions\",[\"slice\",\"Function\"],true],[\"exports\",[\"slice\",\"Export\"],true],[\"requirements\",[\"slice\",\"Requirement\"],true]],\"BasicBlock\":[[\"first\",\"u32\",false],[\"count\",\"u32\",false],[\"fallthrough\",\"u32\",false],[\"cost\",\"u32\",false]],\"CallImportPayload\":[[\"route\",\"string\",true],[\"contract_hash\",\"string\",true],[\"receiver_hash\",\"string\",true],[\"ownership\",\"string\",true],[\"name\",\"string\",false],[\"signature\",\"string\",false]],\"CallInterfacePayload\":[[\"interface_type\",\"TypeRef\",false],[\"method\",\"string\",false],[\"arg_count\",\"i64\",false],[\"result_count\",\"i64\",true]],\"CallPayload\":[[\"module_path\",\"string\",true],[\"function\",\"string\",true],[\"arg_count\",\"i64\",false],[\"result_count\",\"i64\",true]],\"ClosurePayload\":[[\"module_path\",\"string\",true],[\"function\",\"string\",false],[\"captures\",[\"slice\",\"AddressPayload\"],true]],\"Constant\":[[\"id\",\"string\",false],[\"type\",\"TypeRef\",false],[\"value\",\"raw\",false],[\"untyped\",\"bool\",true]],\"CountPayload\":[[\"count\",\"i64\",false],[\"expand\",\"bool\",true]],\"DeferPayload\":[[\"owner_depth\",\"i64\",true]],\"DescriptorTables\":[[\"local\",[\"slice\",\"LocalPayload\"],true],[\"upvalue\",[\"slice\",\"UpvaluePayload\"],true],[\"global\",[\"slice\",\"GlobalPayload\"],true],[\"address\",[\"slice\",\"AddressPayload\"],true],[\"type\",[\"slice\",\"TypePayload\"],true],[\"operator\",[\"slice\",\"OperatorPayload\"],true],[\"minmax\",[\"slice\",\"MinMaxPayload\"],true],[\"makesequence\",[\"slice\",\"MakeSequencePayload\"],true],[\"makemap\",[\"slice\",\"MakeMapPayload\"],true],[\"makestruct\",[\"slice\",\"MakeStructPayload\"],true],[\"makeslice\",[\"slice\",\"MakeSlicePayload\"],true],[\"makewaitable\",[\"slice\",\"MakeWaitablePayload\"],true],[\"select\",[\"slice\",\"SelectPayload\"],true],[\"count\",[\"slice\",\"CountPayload\"],true],[\"field\",[\"slice\",\"FieldPayload\"],true],[\"export\",[\"slice\",\"ExportPayload\"],true],[\"initmodule\",[\"slice\",\"InitModulePayload\"],true],[\"jump\",[\"slice\",\"JumpPayload\"],true],[\"call\",[\"slice\",\"CallPayload\"],true],[\"callinterface\",[\"slice\",\"CallInterfacePayload\"],true],[\"closure\",[\"slice\",\"ClosurePayload\"],true],[\"return\",[\"slice\",\"ReturnPayload\"],true],[\"defer\",[\"slice\",\"DeferPayload\"],true],[\"callimport\",[\"slice\",\"CallImportPayload\"],true],[\"typedispatch\",[\"slice\",\"TypeDispatchPayload\"],true],[\"switchvalue\",[\"slice\",\"SwitchValuePayload\"],true],[\"fieldpath\",[\"slice\",\"FieldPathPayload\"],true],[\"reflect\",[\"slice\",\"ReflectPayload\"],true],[\"opset\",[\"slice\",\"OpSetPayload\"],true]],\"Export\":[[\"name\",\"string\",false],[\"kind\",\"string\",false],[\"id\",\"string\",false],[\"type\",\"TypeRef\",true],[\"untyped\",\"bool\",true]],\"ExportPayload\":[[\"module_path\",\"string\",false],[\"export\",\"string\",false]],\"Field\":[[\"name\",\"string\",false],[\"type\",\"TypeRef\",false],[\"tag\",\"string\",true],[\"embedded\",\"bool\",true]],\"FieldPathPayload\":[[\"type\",\"TypeRef\",false],[\"fields\",[\"slice\",\"u32\"],false]],\"FieldPayload\":[[\"field\",\"string\",false]],\"Function\":[[\"required_ops\",[\"slice\",\"string\"],true],[\"id\",\"string\",false],[\"signature\",\"FunctionSignature\",false],[\"locals\",[\"slice\",\"Local\"],true],[\"result_locals\",[\"slice\",\"string\"],true],[\"upvalues\",[\"slice\",\"Upvalue\"],true],[\"code\",[\"pointer\",\"MicroCode\"],false]],\"FunctionSignature\":[[\"params\",[\"slice\",\"TypeParam\"],true],[\"results\",[\"slice\",\"TypeRef\"],true],[\"variadic\",\"bool\",true]],\"Global\":[[\"id\",\"string\",false],[\"type\",\"TypeRef\",false]],\"GlobalPayload\":[[\"global\",\"string\",false]],\"InitModulePayload\":[[\"module_path\",\"string\",false]],\"JumpPayload\":[[\"target\",\"u32\",false],[\"negate\",\"bool\",true]],\"Local\":[[\"id\",\"string\",false],[\"type\",\"TypeRef\",false]],\"LocalPayload\":[[\"local\",\"string\",false],[\"rebind\",\"bool\",true]],\"MakeMapPayload\":[[\"type\",\"TypeRef\",false],[\"entry_count\",\"i64\",false],[\"has_capacity\",\"bool\",true]],\"MakeSequencePayload\":[[\"type\",\"TypeRef\",false],[\"element_count\",\"i64\",false]],\"MakeSlicePayload\":[[\"type\",\"TypeRef\",false],[\"has_capacity\",\"bool\",true]],\"MakeStructPayload\":[[\"type\",\"TypeRef\",false],[\"fields\",[\"slice\",\"string\"],true]],\"MakeWaitablePayload\":[[\"type\",\"TypeRef\",false]],\"Method\":[[\"name\",\"string\",false],[\"receiver\",\"TypeRef\",false],[\"signature\",\"FunctionSignature\",false],[\"function_id\",\"string\",true],[\"module_path\",\"string\",true]],\"MicroCode\":[[\"types\",[\"slice\",\"TypeRef\"],true],[\"instructions\",\"section\",true],[\"blocks\",\"section\",true],[\"operands\",\"section\",true],[\"descriptors\",\"DescriptorTables\",false]],\"MicroInstruction\":[[\"op\",\"u16\",false],[\"mode\",\"u16\",false],[\"descriptor\",\"u32\",false],[\"operands\",\"u32\",false],[\"cost\",\"u32\",false]],\"MinMaxPayload\":[[\"type\",\"TypeRef\",false],[\"operator\",\"string\",false],[\"arg_count\",\"i64\",false]],\"Module\":[[\"path\",\"string\",false],[\"package\",\"string\",false]],\"OpSetPayload\":[[\"ops\",[\"slice\",\"string\"],false]],\"Operand\":[[\"kind\",\"u8\",false],[\"index\",\"u32\",false]],\"OperatorPayload\":[[\"operator\",\"string\",false]],\"ReflectPayload\":[[\"op\",\"u16\",false]],\"RegisterFlow\":[[\"inputs\",[\"slice\",\"Operand\"],true],[\"outputs\",[\"slice\",\"u32\"],true],[\"release\",[\"slice\",\"u32\"],true],[\"release_before\",[\"slice\",\"u32\"],true]],\"Requirement\":[[\"kind\",\"string\",false],[\"module_path\",\"string\",false],[\"exports\",[\"slice\",\"string\"],true]],\"ReturnPayload\":[[\"result_count\",\"i64\",false]],\"SelectCase\":[[\"channel\",\"string\",false],[\"send\",\"string\",true],[\"value\",\"string\",true],[\"ok\",\"string\",true]],\"SelectPayload\":[[\"index\",\"string\",false],[\"default\",\"bool\",true],[\"cases\",[\"slice\",\"SelectCase\"],true]],\"SwitchValuePayload\":[[\"type\",\"TypeRef\",false],[\"default\",\"u32\",false],[\"cases\",[\"slice\",\"ValueCase\"],false]],\"TypeCase\":[[\"type\",\"TypeRef\",false],[\"target\",\"u32\",false],[\"binding\",\"string\",true],[\"original\",\"bool\",true]],\"TypeDispatchPayload\":[[\"subject\",\"string\",false],[\"default\",\"u32\",false],[\"default_local\",\"string\",true],[\"cases\",[\"slice\",\"TypeCase\"],false]],\"TypeKey\":[[\"module_path\",\"string\",false],[\"decl_id\",\"string\",false]],\"TypeNode\":[[\"id\",\"string\",false],[\"kind\",\"u8\",false],[\"name\",\"string\",true],[\"primitive\",\"u8\",true],[\"identity\",\"TypeKey\",true],[\"alias\",\"bool\",true],[\"alias_target\",\"TypeRef\",true],[\"underlying\",\"TypeRef\",true],[\"elem\",\"TypeRef\",true],[\"key\",\"TypeRef\",true],[\"length\",\"i64\",true],[\"direction\",\"u8\",true],[\"signature\",[\"pointer\",\"FunctionSignature\"],true],[\"tuple\",[\"slice\",\"TypeRef\"],true],[\"field_directory\",\"string\",true],[\"field_records\",\"string\",true],[\"fields\",[\"slice\",\"Field\"],true],[\"methods\",[\"slice\",\"Method\"],true],[\"terms\",[\"slice\",\"TypeTerm\"],true],[\"type_set\",\"bool\",true],[\"constraint\",\"TypeRef\",true],[\"base\",\"TypeRef\",true],[\"type_args\",[\"slice\",\"TypeRef\"],true]],\"TypeParam\":[[\"type\",\"TypeRef\",false]],\"TypePayload\":[[\"type\",\"TypeRef\",false]],\"TypeRef\":[[\"kind\",\"u8\",false],[\"primitive\",\"u8\",true],[\"named\",\"TypeKey\",true],[\"node\",\"string\",true]],\"TypeTable\":[[\"nodes\",[\"slice\",\"TypeNode\"],true]],\"TypeTerm\":[[\"type\",\"TypeRef\",false],[\"approx\",\"bool\",true],[\"union\",\"bool\",true]],\"Upvalue\":[[\"id\",\"string\",false],[\"type\",\"TypeRef\",false]],\"UpvaluePayload\":[[\"upvalue\",\"string\",false]],\"ValueCase\":[[\"constant\",\"string\",false],[\"target\",\"u32\",false]]},\"sections\":[[\"format\",\"string\"],[\"version\",\"i64\"],[\"opcode_set\",\"string\"],[\"module\",\"Module\"],[\"type_table\",\"TypeTable\"],[\"constants\",[\"slice\",\"Constant\"]],[\"globals\",[\"slice\",\"Global\"]],[\"functions\",[\"slice\",\"Function\"]],[\"exports\",[\"slice\",\"Export\"]],[\"requirements\",[\"slice\",\"Requirement\"]]]}"
+const PackageBinarySchema = "{\"records\":{\"AddressPathSegment\":[[\"kind\",\"string\",false],[\"field\",\"string\",true],[\"local\",\"string\",true]],\"AddressPayload\":[[\"module_path\",\"string\",true],[\"export\",\"string\",true],[\"kind\",\"string\",false],[\"local\",\"string\",true],[\"upvalue\",\"string\",true],[\"global\",\"string\",true],[\"path\",[\"slice\",\"AddressPathSegment\"],true]],\"Artifact\":[[\"format\",\"string\",false],[\"version\",\"i64\",false],[\"opcode_set\",\"string\",false],[\"module\",\"Module\",false],[\"type_table\",\"TypeTable\",false],[\"constants\",[\"slice\",\"Constant\"],true],[\"globals\",[\"slice\",\"Global\"],true],[\"functions\",[\"slice\",\"Function\"],true],[\"exports\",[\"slice\",\"Export\"],true],[\"requirements\",[\"slice\",\"Requirement\"],true]],\"BasicBlock\":[[\"first\",\"u32\",false],[\"count\",\"u32\",false],[\"fallthrough\",\"u32\",false],[\"cost\",\"u32\",false]],\"CallImportPayload\":[[\"route\",\"string\",true],[\"contract_hash\",\"string\",true],[\"receiver_hash\",\"string\",true],[\"ownership\",\"string\",true],[\"name\",\"string\",false],[\"signature\",\"string\",false]],\"CallInterfacePayload\":[[\"interface_type\",\"TypeRef\",false],[\"method\",\"string\",false],[\"arg_count\",\"i64\",false],[\"result_count\",\"i64\",true]],\"CallPayload\":[[\"module_path\",\"string\",true],[\"function\",\"string\",true],[\"arg_count\",\"i64\",false],[\"result_count\",\"i64\",true]],\"ClosurePayload\":[[\"module_path\",\"string\",true],[\"function\",\"string\",false],[\"captures\",[\"slice\",\"AddressPayload\"],true]],\"Constant\":[[\"id\",\"string\",false],[\"type\",\"TypeRef\",false],[\"value\",\"raw\",false],[\"untyped\",\"bool\",true]],\"CountPayload\":[[\"count\",\"i64\",false],[\"expand\",\"bool\",true]],\"DescriptorTables\":[[\"local\",[\"slice\",\"LocalPayload\"],true],[\"upvalue\",[\"slice\",\"UpvaluePayload\"],true],[\"global\",[\"slice\",\"GlobalPayload\"],true],[\"address\",[\"slice\",\"AddressPayload\"],true],[\"type\",[\"slice\",\"TypePayload\"],true],[\"operator\",[\"slice\",\"OperatorPayload\"],true],[\"minmax\",[\"slice\",\"MinMaxPayload\"],true],[\"makesequence\",[\"slice\",\"MakeSequencePayload\"],true],[\"makemap\",[\"slice\",\"MakeMapPayload\"],true],[\"makestruct\",[\"slice\",\"MakeStructPayload\"],true],[\"makeslice\",[\"slice\",\"MakeSlicePayload\"],true],[\"makewaitable\",[\"slice\",\"MakeWaitablePayload\"],true],[\"select\",[\"slice\",\"SelectPayload\"],true],[\"count\",[\"slice\",\"CountPayload\"],true],[\"field\",[\"slice\",\"FieldPayload\"],true],[\"export\",[\"slice\",\"ExportPayload\"],true],[\"initmodule\",[\"slice\",\"InitModulePayload\"],true],[\"jump\",[\"slice\",\"JumpPayload\"],true],[\"call\",[\"slice\",\"CallPayload\"],true],[\"callinterface\",[\"slice\",\"CallInterfacePayload\"],true],[\"closure\",[\"slice\",\"ClosurePayload\"],true],[\"return\",[\"slice\",\"ReturnPayload\"],true],[\"callimport\",[\"slice\",\"CallImportPayload\"],true],[\"typedispatch\",[\"slice\",\"TypeDispatchPayload\"],true],[\"switchvalue\",[\"slice\",\"SwitchValuePayload\"],true],[\"fieldpath\",[\"slice\",\"FieldPathPayload\"],true],[\"reflect\",[\"slice\",\"ReflectPayload\"],true],[\"opset\",[\"slice\",\"OpSetPayload\"],true]],\"Export\":[[\"name\",\"string\",false],[\"kind\",\"string\",false],[\"id\",\"string\",false],[\"type\",\"TypeRef\",true],[\"untyped\",\"bool\",true]],\"ExportPayload\":[[\"module_path\",\"string\",false],[\"export\",\"string\",false]],\"Field\":[[\"name\",\"string\",false],[\"type\",\"TypeRef\",false],[\"tag\",\"string\",true],[\"embedded\",\"bool\",true],[\"package_path\",\"string\",true]],\"FieldPathPayload\":[[\"type\",\"TypeRef\",false],[\"fields\",[\"slice\",\"u32\"],false]],\"FieldPayload\":[[\"field\",\"string\",false]],\"Function\":[[\"required_ops\",[\"slice\",\"string\"],true],[\"id\",\"string\",false],[\"signature\",\"FunctionSignature\",false],[\"locals\",[\"slice\",\"Local\"],true],[\"result_locals\",[\"slice\",\"string\"],true],[\"upvalues\",[\"slice\",\"Upvalue\"],true],[\"code\",[\"pointer\",\"MicroCode\"],false]],\"FunctionSignature\":[[\"params\",[\"slice\",\"TypeParam\"],true],[\"results\",[\"slice\",\"TypeRef\"],true],[\"variadic\",\"bool\",true]],\"Global\":[[\"id\",\"string\",false],[\"type\",\"TypeRef\",false]],\"GlobalPayload\":[[\"global\",\"string\",false]],\"InitModulePayload\":[[\"module_path\",\"string\",false]],\"JumpPayload\":[[\"target\",\"u32\",false],[\"negate\",\"bool\",true]],\"Local\":[[\"id\",\"string\",false],[\"type\",\"TypeRef\",false]],\"LocalPayload\":[[\"local\",\"string\",false],[\"rebind\",\"bool\",true]],\"MakeMapPayload\":[[\"type\",\"TypeRef\",false],[\"entry_count\",\"i64\",false],[\"has_capacity\",\"bool\",true]],\"MakeSequencePayload\":[[\"type\",\"TypeRef\",false],[\"element_count\",\"i64\",false]],\"MakeSlicePayload\":[[\"type\",\"TypeRef\",false],[\"has_capacity\",\"bool\",true]],\"MakeStructPayload\":[[\"type\",\"TypeRef\",false],[\"fields\",[\"slice\",\"string\"],true]],\"MakeWaitablePayload\":[[\"type\",\"TypeRef\",false]],\"Method\":[[\"name\",\"string\",false],[\"receiver\",\"TypeRef\",false],[\"signature\",\"FunctionSignature\",false],[\"function_id\",\"string\",true],[\"module_path\",\"string\",true],[\"definition_module\",\"string\",true]],\"MicroCode\":[[\"types\",[\"slice\",\"TypeRef\"],true],[\"instructions\",\"section\",true],[\"blocks\",\"section\",true],[\"operands\",\"section\",true],[\"descriptors\",\"DescriptorTables\",false]],\"MicroInstruction\":[[\"op\",\"u16\",false],[\"mode\",\"u16\",false],[\"descriptor\",\"u32\",false],[\"operands\",\"u32\",false],[\"cost\",\"u32\",false]],\"MinMaxPayload\":[[\"type\",\"TypeRef\",false],[\"operator\",\"string\",false],[\"arg_count\",\"i64\",false]],\"Module\":[[\"path\",\"string\",false],[\"package\",\"string\",false]],\"OpSetPayload\":[[\"ops\",[\"slice\",\"string\"],false]],\"Operand\":[[\"kind\",\"u8\",false],[\"index\",\"u32\",false]],\"OperatorPayload\":[[\"operator\",\"string\",false]],\"ReflectPayload\":[[\"op\",\"u16\",false]],\"RegisterFlow\":[[\"inputs\",[\"slice\",\"Operand\"],true],[\"outputs\",[\"slice\",\"u32\"],true],[\"release\",[\"slice\",\"u32\"],true],[\"release_before\",[\"slice\",\"u32\"],true]],\"Requirement\":[[\"kind\",\"string\",false],[\"module_path\",\"string\",false],[\"exports\",[\"slice\",\"string\"],true]],\"ReturnPayload\":[[\"result_count\",\"i64\",false]],\"SelectCase\":[[\"channel\",\"string\",false],[\"send\",\"string\",true],[\"value\",\"string\",true],[\"ok\",\"string\",true]],\"SelectPayload\":[[\"index\",\"string\",false],[\"default\",\"bool\",true],[\"cases\",[\"slice\",\"SelectCase\"],true]],\"SwitchValuePayload\":[[\"type\",\"TypeRef\",false],[\"default\",\"u32\",false],[\"cases\",[\"slice\",\"ValueCase\"],false]],\"TypeCase\":[[\"type\",\"TypeRef\",false],[\"target\",\"u32\",false],[\"binding\",\"string\",true],[\"original\",\"bool\",true]],\"TypeDispatchPayload\":[[\"subject\",\"string\",false],[\"default\",\"u32\",false],[\"default_local\",\"string\",true],[\"cases\",[\"slice\",\"TypeCase\"],false]],\"TypeKey\":[[\"module_path\",\"string\",false],[\"decl_id\",\"string\",false]],\"TypeNode\":[[\"id\",\"string\",false],[\"kind\",\"u8\",false],[\"name\",\"string\",true],[\"primitive\",\"u8\",true],[\"identity\",\"TypeKey\",true],[\"instance_module\",\"string\",true],[\"alias\",\"bool\",true],[\"alias_target\",\"TypeRef\",true],[\"underlying\",\"TypeRef\",true],[\"elem\",\"TypeRef\",true],[\"key\",\"TypeRef\",true],[\"length\",\"i64\",true],[\"direction\",\"u8\",true],[\"signature\",[\"pointer\",\"FunctionSignature\"],true],[\"tuple\",[\"slice\",\"TypeRef\"],true],[\"field_directory\",\"string\",true],[\"field_records\",\"string\",true],[\"fields\",[\"slice\",\"Field\"],true],[\"methods\",[\"slice\",\"Method\"],true],[\"terms\",[\"slice\",\"TypeTerm\"],true],[\"type_set\",\"bool\",true],[\"constraint\",\"TypeRef\",true],[\"base\",\"TypeRef\",true],[\"type_args\",[\"slice\",\"TypeRef\"],true]],\"TypeParam\":[[\"type\",\"TypeRef\",false]],\"TypePayload\":[[\"type\",\"TypeRef\",false]],\"TypeRef\":[[\"kind\",\"u8\",false],[\"primitive\",\"u8\",true],[\"named\",\"TypeKey\",true],[\"node\",\"string\",true]],\"TypeTable\":[[\"nodes\",[\"slice\",\"TypeNode\"],true]],\"TypeTerm\":[[\"type\",\"TypeRef\",false],[\"approx\",\"bool\",true],[\"union\",\"bool\",true]],\"Upvalue\":[[\"id\",\"string\",false],[\"type\",\"TypeRef\",false]],\"UpvaluePayload\":[[\"upvalue\",\"string\",false]],\"ValueCase\":[[\"constant\",\"string\",false],[\"target\",\"u32\",false]]},\"sections\":[[\"format\",\"string\"],[\"version\",\"i64\"],[\"opcode_set\",\"string\"],[\"module\",\"Module\"],[\"type_table\",\"TypeTable\"],[\"constants\",[\"slice\",\"Constant\"]],[\"globals\",[\"slice\",\"Global\"]],[\"functions\",[\"slice\",\"Function\"]],[\"exports\",[\"slice\",\"Export\"]],[\"requirements\",[\"slice\",\"Requirement\"]]]}"
 
 func (w *packageBinaryWriter) encodeAddressPathSegment(v *AddressPathSegment) {
 	var mask uint64
@@ -666,30 +666,6 @@ func (r *packageBinaryReader) decodeCountPayload(v *CountPayload) {
 		v.Expand = r.boolean()
 	}
 }
-func (w *packageBinaryWriter) encodeDeferPayload(v *DeferPayload) {
-	var mask uint64
-	if v.OwnerDepth != 0 {
-		mask |= 1 << 0
-	}
-	w.word(mask)
-	if mask&(1<<0) != 0 {
-		w.signed(int64(v.OwnerDepth))
-	}
-}
-func (r *packageBinaryReader) decodeDeferPayload(v *DeferPayload) {
-	if !r.enter() {
-		return
-	}
-	defer r.leave()
-	mask := r.unsigned(64)
-	if mask & ^uint64(1) != 0 || mask&0 != 0 {
-		r.err = fmt.Errorf("invalid DeferPayload field mask")
-		return
-	}
-	if mask&(1<<0) != 0 {
-		v.OwnerDepth = int(r.signed())
-	}
-}
 func (w *packageBinaryWriter) encodeDescriptorTables(v *DescriptorTables) {
 	var mask uint64
 	if len(v.Local) != 0 {
@@ -758,26 +734,23 @@ func (w *packageBinaryWriter) encodeDescriptorTables(v *DescriptorTables) {
 	if len(v.Return) != 0 {
 		mask |= 1 << 21
 	}
-	if len(v.Defer) != 0 {
+	if len(v.CallImport) != 0 {
 		mask |= 1 << 22
 	}
-	if len(v.CallImport) != 0 {
+	if len(v.TypeDispatch) != 0 {
 		mask |= 1 << 23
 	}
-	if len(v.TypeDispatch) != 0 {
+	if len(v.SwitchValue) != 0 {
 		mask |= 1 << 24
 	}
-	if len(v.SwitchValue) != 0 {
+	if len(v.FieldPath) != 0 {
 		mask |= 1 << 25
 	}
-	if len(v.FieldPath) != 0 {
+	if len(v.Reflect) != 0 {
 		mask |= 1 << 26
 	}
-	if len(v.Reflect) != 0 {
-		mask |= 1 << 27
-	}
 	if len(v.OpSet) != 0 {
-		mask |= 1 << 28
+		mask |= 1 << 27
 	}
 	w.word(mask)
 	if mask&(1<<0) != 0 {
@@ -1001,16 +974,6 @@ func (w *packageBinaryWriter) encodeDescriptorTables(v *DescriptorTables) {
 		}
 	}
 	if mask&(1<<22) != 0 {
-		if v.Defer == nil {
-			w.word(0)
-		} else {
-			w.word(uint64(len(v.Defer)) + 1)
-			for i0 := range v.Defer {
-				w.encodeDeferPayload(&v.Defer[i0])
-			}
-		}
-	}
-	if mask&(1<<23) != 0 {
 		if v.CallImport == nil {
 			w.word(0)
 		} else {
@@ -1020,7 +983,7 @@ func (w *packageBinaryWriter) encodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<24) != 0 {
+	if mask&(1<<23) != 0 {
 		if v.TypeDispatch == nil {
 			w.word(0)
 		} else {
@@ -1030,7 +993,7 @@ func (w *packageBinaryWriter) encodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<25) != 0 {
+	if mask&(1<<24) != 0 {
 		if v.SwitchValue == nil {
 			w.word(0)
 		} else {
@@ -1040,7 +1003,7 @@ func (w *packageBinaryWriter) encodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<26) != 0 {
+	if mask&(1<<25) != 0 {
 		if v.FieldPath == nil {
 			w.word(0)
 		} else {
@@ -1050,7 +1013,7 @@ func (w *packageBinaryWriter) encodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<27) != 0 {
+	if mask&(1<<26) != 0 {
 		if v.Reflect == nil {
 			w.word(0)
 		} else {
@@ -1060,7 +1023,7 @@ func (w *packageBinaryWriter) encodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<28) != 0 {
+	if mask&(1<<27) != 0 {
 		if v.OpSet == nil {
 			w.word(0)
 		} else {
@@ -1077,7 +1040,7 @@ func (r *packageBinaryReader) decodeDescriptorTables(v *DescriptorTables) {
 	}
 	defer r.leave()
 	mask := r.unsigned(64)
-	if mask & ^uint64(536870911) != 0 || mask&0 != 0 {
+	if mask & ^uint64(268435455) != 0 || mask&0 != 0 {
 		r.err = fmt.Errorf("invalid DescriptorTables field mask")
 		return
 	}
@@ -1259,21 +1222,13 @@ func (r *packageBinaryReader) decodeDescriptorTables(v *DescriptorTables) {
 	}
 	if mask&(1<<22) != 0 {
 		if n0 := r.count(); n0 >= 0 {
-			v.Defer = make([]DeferPayload, n0)
-			for i0 := range v.Defer {
-				r.decodeDeferPayload(&v.Defer[i0])
-			}
-		}
-	}
-	if mask&(1<<23) != 0 {
-		if n0 := r.count(); n0 >= 0 {
 			v.CallImport = make([]CallImportPayload, n0)
 			for i0 := range v.CallImport {
 				r.decodeCallImportPayload(&v.CallImport[i0])
 			}
 		}
 	}
-	if mask&(1<<24) != 0 {
+	if mask&(1<<23) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.TypeDispatch = make([]TypeDispatchPayload, n0)
 			for i0 := range v.TypeDispatch {
@@ -1281,7 +1236,7 @@ func (r *packageBinaryReader) decodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<25) != 0 {
+	if mask&(1<<24) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.SwitchValue = make([]SwitchValuePayload, n0)
 			for i0 := range v.SwitchValue {
@@ -1289,7 +1244,7 @@ func (r *packageBinaryReader) decodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<26) != 0 {
+	if mask&(1<<25) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.FieldPath = make([]FieldPathPayload, n0)
 			for i0 := range v.FieldPath {
@@ -1297,7 +1252,7 @@ func (r *packageBinaryReader) decodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<27) != 0 {
+	if mask&(1<<26) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.Reflect = make([]ReflectPayload, n0)
 			for i0 := range v.Reflect {
@@ -1305,7 +1260,7 @@ func (r *packageBinaryReader) decodeDescriptorTables(v *DescriptorTables) {
 			}
 		}
 	}
-	if mask&(1<<28) != 0 {
+	if mask&(1<<27) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.OpSet = make([]OpSetPayload, n0)
 			for i0 := range v.OpSet {
@@ -2867,6 +2822,9 @@ func (w *packageBinaryWriter) encodeField(v *types.Field) {
 	if v.Embedded {
 		mask |= 1 << 3
 	}
+	if len(v.PackagePath) != 0 {
+		mask |= 1 << 4
+	}
 	w.word(mask)
 	if mask&(1<<0) != 0 {
 		w.text(string(v.Name))
@@ -2880,6 +2838,9 @@ func (w *packageBinaryWriter) encodeField(v *types.Field) {
 	if mask&(1<<3) != 0 {
 		w.boolean(v.Embedded)
 	}
+	if mask&(1<<4) != 0 {
+		w.text(string(v.PackagePath))
+	}
 }
 func (r *packageBinaryReader) decodeField(v *types.Field) {
 	if !r.enter() {
@@ -2887,7 +2848,7 @@ func (r *packageBinaryReader) decodeField(v *types.Field) {
 	}
 	defer r.leave()
 	mask := r.unsigned(64)
-	if mask & ^uint64(15) != 0 || mask&3 != 3 {
+	if mask & ^uint64(31) != 0 || mask&3 != 3 {
 		r.err = fmt.Errorf("invalid Field field mask")
 		return
 	}
@@ -2902,6 +2863,9 @@ func (r *packageBinaryReader) decodeField(v *types.Field) {
 	}
 	if mask&(1<<3) != 0 {
 		v.Embedded = r.boolean()
+	}
+	if mask&(1<<4) != 0 {
+		v.PackagePath = string(r.text())
 	}
 }
 func (w *packageBinaryWriter) encodeFunctionSignature(v *types.FunctionSignature) {
@@ -2987,6 +2951,9 @@ func (w *packageBinaryWriter) encodeMethod(v *types.Method) {
 	if len(v.ModulePath) != 0 {
 		mask |= 1 << 4
 	}
+	if len(v.DefinitionModule) != 0 {
+		mask |= 1 << 5
+	}
 	w.word(mask)
 	if mask&(1<<0) != 0 {
 		w.text(string(v.Name))
@@ -3003,6 +2970,9 @@ func (w *packageBinaryWriter) encodeMethod(v *types.Method) {
 	if mask&(1<<4) != 0 {
 		w.text(string(v.ModulePath))
 	}
+	if mask&(1<<5) != 0 {
+		w.text(string(v.DefinitionModule))
+	}
 }
 func (r *packageBinaryReader) decodeMethod(v *types.Method) {
 	if !r.enter() {
@@ -3010,7 +2980,7 @@ func (r *packageBinaryReader) decodeMethod(v *types.Method) {
 	}
 	defer r.leave()
 	mask := r.unsigned(64)
-	if mask & ^uint64(31) != 0 || mask&7 != 7 {
+	if mask & ^uint64(63) != 0 || mask&7 != 7 {
 		r.err = fmt.Errorf("invalid Method field mask")
 		return
 	}
@@ -3028,6 +2998,9 @@ func (r *packageBinaryReader) decodeMethod(v *types.Method) {
 	}
 	if mask&(1<<4) != 0 {
 		v.ModulePath = string(r.text())
+	}
+	if mask&(1<<5) != 0 {
+		v.DefinitionModule = string(r.text())
 	}
 }
 func (w *packageBinaryWriter) encodeTypeKey(v *types.TypeKey) {
@@ -3080,10 +3053,10 @@ func (w *packageBinaryWriter) encodeTypeNode(v *types.TypeNode) {
 	if true {
 		mask |= 1 << 4
 	}
-	if v.Alias {
+	if len(v.InstanceModule) != 0 {
 		mask |= 1 << 5
 	}
-	if true {
+	if v.Alias {
 		mask |= 1 << 6
 	}
 	if true {
@@ -3095,44 +3068,47 @@ func (w *packageBinaryWriter) encodeTypeNode(v *types.TypeNode) {
 	if true {
 		mask |= 1 << 9
 	}
-	if v.Length != 0 {
+	if true {
 		mask |= 1 << 10
 	}
-	if v.Direction != 0 {
+	if v.Length != 0 {
 		mask |= 1 << 11
 	}
-	if v.Signature != nil {
+	if v.Direction != 0 {
 		mask |= 1 << 12
 	}
-	if len(v.Tuple) != 0 {
+	if v.Signature != nil {
 		mask |= 1 << 13
 	}
-	if len(v.FieldDirectory) != 0 {
+	if len(v.Tuple) != 0 {
 		mask |= 1 << 14
 	}
-	if len(v.FieldRecords) != 0 {
+	if len(v.FieldDirectory) != 0 {
 		mask |= 1 << 15
 	}
-	if len(v.Fields) != 0 {
+	if len(v.FieldRecords) != 0 {
 		mask |= 1 << 16
 	}
-	if len(v.Methods) != 0 {
+	if len(v.Fields) != 0 {
 		mask |= 1 << 17
 	}
-	if len(v.Terms) != 0 {
+	if len(v.Methods) != 0 {
 		mask |= 1 << 18
 	}
-	if v.TypeSet {
+	if len(v.Terms) != 0 {
 		mask |= 1 << 19
 	}
-	if true {
+	if v.TypeSet {
 		mask |= 1 << 20
 	}
 	if true {
 		mask |= 1 << 21
 	}
-	if len(v.TypeArgs) != 0 {
+	if true {
 		mask |= 1 << 22
+	}
+	if len(v.TypeArgs) != 0 {
+		mask |= 1 << 23
 	}
 	w.word(mask)
 	if mask&(1<<0) != 0 {
@@ -3151,33 +3127,36 @@ func (w *packageBinaryWriter) encodeTypeNode(v *types.TypeNode) {
 		w.encodeTypeKey(&v.Identity)
 	}
 	if mask&(1<<5) != 0 {
-		w.boolean(v.Alias)
+		w.text(string(v.InstanceModule))
 	}
 	if mask&(1<<6) != 0 {
-		w.encodeTypeRef(&v.AliasTarget)
+		w.boolean(v.Alias)
 	}
 	if mask&(1<<7) != 0 {
-		w.encodeTypeRef(&v.Underlying)
+		w.encodeTypeRef(&v.AliasTarget)
 	}
 	if mask&(1<<8) != 0 {
-		w.encodeTypeRef(&v.Elem)
+		w.encodeTypeRef(&v.Underlying)
 	}
 	if mask&(1<<9) != 0 {
-		w.encodeTypeRef(&v.Key)
+		w.encodeTypeRef(&v.Elem)
 	}
 	if mask&(1<<10) != 0 {
-		w.signed(int64(v.Length))
+		w.encodeTypeRef(&v.Key)
 	}
 	if mask&(1<<11) != 0 {
-		w.word(uint64(v.Direction))
+		w.signed(int64(v.Length))
 	}
 	if mask&(1<<12) != 0 {
+		w.word(uint64(v.Direction))
+	}
+	if mask&(1<<13) != 0 {
 		w.boolean(v.Signature != nil)
 		if v.Signature != nil {
 			w.encodeFunctionSignature(&(*v.Signature))
 		}
 	}
-	if mask&(1<<13) != 0 {
+	if mask&(1<<14) != 0 {
 		if v.Tuple == nil {
 			w.word(0)
 		} else {
@@ -3187,13 +3166,13 @@ func (w *packageBinaryWriter) encodeTypeNode(v *types.TypeNode) {
 			}
 		}
 	}
-	if mask&(1<<14) != 0 {
+	if mask&(1<<15) != 0 {
 		w.text(string(v.FieldDirectory))
 	}
-	if mask&(1<<15) != 0 {
+	if mask&(1<<16) != 0 {
 		w.text(string(v.FieldRecords))
 	}
-	if mask&(1<<16) != 0 {
+	if mask&(1<<17) != 0 {
 		if v.Fields == nil {
 			w.word(0)
 		} else {
@@ -3203,7 +3182,7 @@ func (w *packageBinaryWriter) encodeTypeNode(v *types.TypeNode) {
 			}
 		}
 	}
-	if mask&(1<<17) != 0 {
+	if mask&(1<<18) != 0 {
 		if v.Methods == nil {
 			w.word(0)
 		} else {
@@ -3213,7 +3192,7 @@ func (w *packageBinaryWriter) encodeTypeNode(v *types.TypeNode) {
 			}
 		}
 	}
-	if mask&(1<<18) != 0 {
+	if mask&(1<<19) != 0 {
 		if v.Terms == nil {
 			w.word(0)
 		} else {
@@ -3223,16 +3202,16 @@ func (w *packageBinaryWriter) encodeTypeNode(v *types.TypeNode) {
 			}
 		}
 	}
-	if mask&(1<<19) != 0 {
+	if mask&(1<<20) != 0 {
 		w.boolean(v.TypeSet)
 	}
-	if mask&(1<<20) != 0 {
+	if mask&(1<<21) != 0 {
 		w.encodeTypeRef(&v.Constraint)
 	}
-	if mask&(1<<21) != 0 {
+	if mask&(1<<22) != 0 {
 		w.encodeTypeRef(&v.Base)
 	}
-	if mask&(1<<22) != 0 {
+	if mask&(1<<23) != 0 {
 		if v.TypeArgs == nil {
 			w.word(0)
 		} else {
@@ -3249,7 +3228,7 @@ func (r *packageBinaryReader) decodeTypeNode(v *types.TypeNode) {
 	}
 	defer r.leave()
 	mask := r.unsigned(64)
-	if mask & ^uint64(8388607) != 0 || mask&3 != 3 {
+	if mask & ^uint64(16777215) != 0 || mask&3 != 3 {
 		r.err = fmt.Errorf("invalid TypeNode field mask")
 		return
 	}
@@ -3269,33 +3248,36 @@ func (r *packageBinaryReader) decodeTypeNode(v *types.TypeNode) {
 		r.decodeTypeKey(&v.Identity)
 	}
 	if mask&(1<<5) != 0 {
-		v.Alias = r.boolean()
+		v.InstanceModule = string(r.text())
 	}
 	if mask&(1<<6) != 0 {
-		r.decodeTypeRef(&v.AliasTarget)
+		v.Alias = r.boolean()
 	}
 	if mask&(1<<7) != 0 {
-		r.decodeTypeRef(&v.Underlying)
+		r.decodeTypeRef(&v.AliasTarget)
 	}
 	if mask&(1<<8) != 0 {
-		r.decodeTypeRef(&v.Elem)
+		r.decodeTypeRef(&v.Underlying)
 	}
 	if mask&(1<<9) != 0 {
-		r.decodeTypeRef(&v.Key)
+		r.decodeTypeRef(&v.Elem)
 	}
 	if mask&(1<<10) != 0 {
-		v.Length = int64(r.signed())
+		r.decodeTypeRef(&v.Key)
 	}
 	if mask&(1<<11) != 0 {
-		v.Direction = types.ChannelDir(r.unsigned(8))
+		v.Length = int64(r.signed())
 	}
 	if mask&(1<<12) != 0 {
+		v.Direction = types.ChannelDir(r.unsigned(8))
+	}
+	if mask&(1<<13) != 0 {
 		if r.boolean() {
 			v.Signature = new(types.FunctionSignature)
 			r.decodeFunctionSignature(&(*v.Signature))
 		}
 	}
-	if mask&(1<<13) != 0 {
+	if mask&(1<<14) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.Tuple = make([]types.TypeRef, n0)
 			for i0 := range v.Tuple {
@@ -3303,13 +3285,13 @@ func (r *packageBinaryReader) decodeTypeNode(v *types.TypeNode) {
 			}
 		}
 	}
-	if mask&(1<<14) != 0 {
+	if mask&(1<<15) != 0 {
 		v.FieldDirectory = string(r.text())
 	}
-	if mask&(1<<15) != 0 {
+	if mask&(1<<16) != 0 {
 		v.FieldRecords = string(r.text())
 	}
-	if mask&(1<<16) != 0 {
+	if mask&(1<<17) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.Fields = make([]types.Field, n0)
 			for i0 := range v.Fields {
@@ -3317,7 +3299,7 @@ func (r *packageBinaryReader) decodeTypeNode(v *types.TypeNode) {
 			}
 		}
 	}
-	if mask&(1<<17) != 0 {
+	if mask&(1<<18) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.Methods = make([]types.Method, n0)
 			for i0 := range v.Methods {
@@ -3325,7 +3307,7 @@ func (r *packageBinaryReader) decodeTypeNode(v *types.TypeNode) {
 			}
 		}
 	}
-	if mask&(1<<18) != 0 {
+	if mask&(1<<19) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.Terms = make([]types.TypeTerm, n0)
 			for i0 := range v.Terms {
@@ -3333,16 +3315,16 @@ func (r *packageBinaryReader) decodeTypeNode(v *types.TypeNode) {
 			}
 		}
 	}
-	if mask&(1<<19) != 0 {
+	if mask&(1<<20) != 0 {
 		v.TypeSet = r.boolean()
 	}
-	if mask&(1<<20) != 0 {
+	if mask&(1<<21) != 0 {
 		r.decodeTypeRef(&v.Constraint)
 	}
-	if mask&(1<<21) != 0 {
+	if mask&(1<<22) != 0 {
 		r.decodeTypeRef(&v.Base)
 	}
-	if mask&(1<<22) != 0 {
+	if mask&(1<<23) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.TypeArgs = make([]types.TypeRef, n0)
 			for i0 := range v.TypeArgs {

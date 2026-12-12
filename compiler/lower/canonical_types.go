@@ -179,18 +179,6 @@ func (l *lowerer) importedTypeInfo(typ string) (moduleExportInfo, bool) {
 	return info, ok
 }
 
-func formatCanonicalStructField(name, typ, tag string, embedded bool) string {
-	prefix := ""
-	if embedded {
-		prefix = "embedded "
-	}
-	out := prefix + strings.TrimSpace(name) + ":" + strings.TrimSpace(typ)
-	if tag != "" {
-		out += " `" + tag + "`"
-	}
-	return out
-}
-
 func typeString(typ ast.TypeExpr) string {
 	switch typ.Kind {
 	case ast.TypeName:
@@ -239,14 +227,11 @@ func typeString(typ ast.TypeExpr) string {
 	case ast.TypeStruct:
 		fields := make([]string, 0, len(typ.Fields))
 		for _, field := range typ.Fields {
-			name := strings.TrimSpace(field.Name)
-			if name == "" {
-				name = astEmbeddedFieldName(field.Type)
-			}
+			name := field.StructName()
 			if name == "" {
 				name = "_"
 			}
-			fields = append(fields, formatCanonicalStructField(name, typeString(field.Type), field.Tag, strings.TrimSpace(field.Name) == ""))
+			fields = append(fields, types.FormatStructField(types.Field{Name: name, PackagePath: field.PackagePath, Tag: field.Tag, Embedded: strings.TrimSpace(field.Name) == ""}, typeString(field.Type)))
 		}
 		return "struct{" + strings.Join(fields, ",") + "}"
 	case ast.TypeInterface:
@@ -269,7 +254,8 @@ func typeString(typ ast.TypeExpr) string {
 			methods = append(methods, strings.Join(terms, "|"))
 		}
 		for _, method := range typ.Methods {
-			methods = append(methods, strings.TrimSpace(method.Name)+":"+signatureOf(method))
+			name := types.FormatMethodName(types.Method{Name: method.Name, ModulePath: method.DefinitionModule})
+			methods = append(methods, name+":"+canonicalFunctionTypeString(method.Params, method.Results))
 		}
 		return "interface{" + strings.Join(methods, ",") + "}"
 	default:
@@ -335,49 +321,16 @@ func (l *lowerer) inferredCompositeTypeExpr(canonical string, span source.Span) 
 	return ast.TypeExpr{Kind: ast.TypeName, Name: canonical, Span: span}
 }
 
-func astEmbeddedFieldName(typ ast.TypeExpr) string {
-	if typ.Kind == ast.TypePointer && typ.Elem != nil {
-		return astEmbeddedFieldName(*typ.Elem)
-	}
-	name := strings.TrimSpace(typ.Name)
-	if i := strings.LastIndex(name, "."); i >= 0 {
-		name = name[i+1:]
-	}
-	if strings.ContainsAny(name, "<>{}(), ") {
-		return ""
-	}
-	return name
-}
-
 func (l *lowerer) structFieldName(field ast.Field) string {
-	name := strings.TrimSpace(field.Name)
-	if name != "" {
+	if name := field.StructName(); name != "" {
 		return name
 	}
-	if field.EmbeddedName != "" {
-		return field.EmbeddedName
+	// Inferred composite literals can carry a canonical pointer name.
+	if elem, ok := l.pointerElementType(field.Type.Name); ok {
+		field.Type = ast.TypeExpr{Kind: ast.TypeName, Name: elem}
+		return field.Type.BaseName()
 	}
-	return l.embeddedFieldName(field.Type)
-}
-
-func (l *lowerer) embeddedFieldName(typ ast.TypeExpr) string {
-	if typ.Kind == ast.TypePointer && typ.Elem != nil {
-		return l.embeddedFieldName(*typ.Elem)
-	}
-	name := strings.TrimSpace(typ.Name)
-	if name == "" {
-		return ""
-	}
-	if elem, ok := l.pointerElementType(name); ok {
-		return l.embeddedFieldName(ast.TypeExpr{Kind: ast.TypeName, Name: elem})
-	}
-	if i := strings.LastIndex(name, "."); i >= 0 {
-		name = name[i+1:]
-	}
-	if strings.ContainsAny(name, "<>{}(), ") {
-		return ""
-	}
-	return name
+	return ""
 }
 
 func firstNonEmpty(left, right string) string {

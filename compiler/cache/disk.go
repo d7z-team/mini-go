@@ -10,19 +10,23 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/gofrs/flock"
 )
 
 const (
-	actionDirectory = "actions"
-	objectDirectory = "objects"
-	mtimeInterval   = time.Hour
-	trimInterval    = 24 * time.Hour
-	trimLimit       = 5 * 24 * time.Hour
+	actionDirectory        = "actions"
+	objectDirectory        = "objects"
+	mtimeInterval          = time.Hour
+	trimInterval           = 24 * time.Hour
+	trimLimit              = 5 * 24 * time.Hour
+	defaultDiskBytes int64 = 2 << 30
 )
 
 type DiskBackend struct {
-	root string
-	now  func() time.Time
+	root     string
+	now      func() time.Time
+	maxBytes int64
 }
 
 type DiskStats struct {
@@ -36,10 +40,24 @@ type diskRecord struct {
 	key     string
 	size    int64
 	modTime time.Time
+	object  bool
 }
 
 func NewDiskBackend(root string) *DiskBackend {
-	return &DiskBackend{root: strings.TrimSpace(root), now: time.Now}
+	return &DiskBackend{root: strings.TrimSpace(root), now: time.Now, maxBytes: defaultDiskBytes}
+}
+
+// NewDiskBackendWithLimit bounds the combined on-disk action and object bytes.
+// Zero uses the 2 GiB default.
+func NewDiskBackendWithLimit(root string, maxBytes int64) (*DiskBackend, error) {
+	if maxBytes < 0 {
+		return nil, errors.New("cache disk byte limit cannot be negative")
+	}
+	backend := NewDiskBackend(root)
+	if maxBytes != 0 {
+		backend.maxBytes = maxBytes
+	}
+	return backend, nil
 }
 
 func ResolveDiskRoot(explicit string) (string, error) {
@@ -96,34 +114,14 @@ func (b *DiskBackend) PutOutput(id OutputID, data []byte) error {
 	if OutputIDFor(data) != id {
 		return errors.New("cache output does not match its content identifier")
 	}
-	name, err := b.cachePath(objectDirectory, id.String())
-	if err != nil {
-		return err
-	}
-	if current, readErr := os.ReadFile(name); readErr == nil {
-		decoded, decodeErr := decodeDiskOutput(current)
-		if decodeErr == nil && OutputIDFor(decoded) == id {
-			b.markUsed(name)
-			return nil
-		}
-	}
-	encoded, err := encodeDiskOutput(data)
-	if err != nil {
-		return err
-	}
-	return atomicWrite(name, encoded)
+	return b.publish(nil, Entry{Output: id, Size: int64(len(data))}, data, true)
 }
 
 func (b *DiskBackend) PutAction(id ActionID, entry Entry) error {
 	if entry.Size < 0 {
 		return errors.New("negative cache output size")
 	}
-	name, err := b.cachePath(actionDirectory, id.String())
-	if err != nil {
-		return err
-	}
-	data := []byte(fmt.Sprintf("%s %s %s %020d\n", entryVersion, id.String(), entry.Output.String(), entry.Size))
-	return atomicWrite(name, data)
+	return b.publish(&id, entry, nil, false)
 }
 
 func (b *DiskBackend) Inspect() (DiskStats, error) {
@@ -135,10 +133,10 @@ func (b *DiskBackend) Inspect() (DiskStats, error) {
 		}
 		for _, item := range records {
 			stats.Bytes += item.size
-			if directory == actionDirectory {
-				stats.Actions++
-			} else {
+			if item.object {
 				stats.Objects++
+			} else {
+				stats.Actions++
 			}
 		}
 	}
@@ -186,50 +184,52 @@ func (b *DiskBackend) Verify() error {
 }
 
 func (b *DiskBackend) Clean() error {
-	if strings.TrimSpace(b.root) == "" {
-		return errors.New("missing cache root")
-	}
-	for _, name := range []string{actionDirectory, objectDirectory, "trim"} {
-		if err := os.RemoveAll(filepath.Join(b.root, name)); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (b *DiskBackend) Trim() error {
-	if strings.TrimSpace(b.root) == "" {
-		return errors.New("missing cache root")
-	}
-	now := b.now()
-	marker := filepath.Join(b.root, "trim")
-	if data, err := os.ReadFile(marker); err == nil {
-		if unix, parseErr := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64); parseErr == nil {
-			elapsed := now.Sub(time.Unix(unix, 0))
-			if elapsed < trimInterval && elapsed > -mtimeInterval {
-				return nil
-			}
-		}
-	}
-	if err := atomicWrite(marker, []byte(strconv.FormatInt(now.Unix(), 10)+"\n")); err != nil {
-		return err
-	}
-	cutoff := now.Add(-trimLimit)
-	for _, directory := range []string{actionDirectory, objectDirectory} {
-		records, err := b.records(directory)
-		if err != nil {
-			return err
-		}
-		for _, item := range records {
-			if !item.modTime.Before(cutoff) {
-				continue
-			}
-			if err := os.Remove(item.name); err != nil && !os.IsNotExist(err) {
+	return b.withWriteLock(func() error {
+		for _, name := range []string{"size", actionDirectory, objectDirectory, "trim"} {
+			if err := os.RemoveAll(filepath.Join(b.root, name)); err != nil {
 				return err
 			}
 		}
+		return nil
+	})
+}
+
+func (b *DiskBackend) Trim() error {
+	return b.withWriteLock(func() error {
+		now := b.now()
+		marker := filepath.Join(b.root, "trim")
+		if data, err := os.ReadFile(marker); err == nil {
+			if unix, parseErr := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64); parseErr == nil {
+				elapsed := now.Sub(time.Unix(unix, 0))
+				if elapsed < trimInterval && elapsed > -mtimeInterval {
+					size, err := b.diskSize()
+					if err != nil || size <= b.maxBytes {
+						return err
+					}
+					_, err = b.evict(b.maxBytes, time.Time{}, "", "")
+					return err
+				}
+			}
+		}
+		if _, err := b.evict(b.maxBytes, now.Add(-trimLimit), "", ""); err != nil {
+			return err
+		}
+		return atomicWrite(marker, []byte(strconv.FormatInt(now.Unix(), 10)+"\n"))
+	})
+}
+
+func (b *DiskBackend) withWriteLock(write func() error) error {
+	if b.root == "" {
+		return errors.New("missing cache root")
 	}
-	return nil
+	if err := os.MkdirAll(b.root, 0o755); err != nil {
+		return err
+	}
+	lock := flock.New(filepath.Join(b.root, "write.lock"))
+	if err := lock.Lock(); err != nil {
+		return err
+	}
+	return errors.Join(write(), lock.Unlock())
 }
 
 func (b *DiskBackend) records(directory string) ([]diskRecord, error) {
@@ -252,7 +252,7 @@ func (b *DiskBackend) records(directory string) ([]diskRecord, error) {
 		if err != nil {
 			return err
 		}
-		records = append(records, diskRecord{name: name, key: entry.Name(), size: info.Size(), modTime: info.ModTime()})
+		records = append(records, diskRecord{name: name, key: entry.Name(), size: info.Size(), modTime: info.ModTime(), object: directory == objectDirectory})
 		return nil
 	})
 	if err != nil && !os.IsNotExist(err) {

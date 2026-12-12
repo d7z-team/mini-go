@@ -1,0 +1,5 @@
+package main
+
+type B byte
+
+func main() { x := []byte{1}; _ = []B(x) } // ERROR semantic.convert.type

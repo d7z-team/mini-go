@@ -1,0 +1,26 @@
+package main
+
+import . "unsafe"
+
+type Link[T any] struct {
+	Flag byte
+	Next *T
+}
+
+func identity[T any](value T) T { return value }
+
+func sizes[T any](value T) {
+	const n = Sizeof(Link[T]{}) + Offsetof(Link[T]{}.Next)
+	var buf [n]byte
+	println(len(buf), Sizeof(value), Alignof(value), Sizeof([2]T{}))
+}
+
+func main() {
+	sizes(byte(0))
+	sizes(uint64(0))
+	println(Sizeof(identity(1)), Sizeof(identity[uint16](0)), Sizeof(identity[uint64]))
+	var f float32
+	println(Sizeof(complex(f, 0)))
+	Sizeof := func(x int) int { return x }
+	println(Sizeof(42))
+}

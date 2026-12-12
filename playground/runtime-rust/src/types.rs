@@ -30,6 +30,12 @@ pub enum TypeIdentity {
     Structural { module: Arc<str>, node: Arc<str> },
 }
 
+pub(crate) struct SelectedMethod {
+    pub module: String,
+    pub method: wire::Method,
+    pub fields: Vec<String>,
+}
+
 /// Compiler-owned aggregate storage shape. Runtime payload writers consume
 /// this descriptor instead of rediscovering field names or sequence bounds
 /// from a guest value. Offsets are logical word offsets in a prepared record;
@@ -132,6 +138,13 @@ struct ZeroTemplate {
 }
 
 const TYPE_CACHE_LIMIT: usize = 16_384;
+
+pub(crate) fn method_package<'a>(method: &'a wire::Method, module: &'a str) -> &'a str {
+    [&method.definition_module, &method.module_path]
+        .into_iter()
+        .find(|path| !path.is_empty())
+        .map_or(module, String::as_str)
+}
 
 impl TypeRegistry {
     /// Traversal includes loaded types as well as the candidate dynamic graph.
@@ -699,62 +712,66 @@ impl TypeRegistry {
         merged.use_context(next);
         for (identity, old) in self.named.iter() {
             let new = &next.named[identity];
-            let old = &self.nodes[old];
-            let new = &next.nodes[new];
-            let module = &identity.module_path;
-            if old.alias != new.alias
-                || old.methods.len() != new.methods.len()
-                || !merged.identical(
-                    &self.resolve(
-                        module,
-                        if old.alias {
-                            &old.alias_target
-                        } else {
-                            &old.underlying
-                        },
-                    )?,
-                    &next.resolve(
-                        module,
-                        if new.alias {
-                            &new.alias_target
-                        } else {
-                            &new.underlying
-                        },
-                    )?,
-                )?
-            {
+            if !merged.same_declaration(self, old, next, new)? {
                 return Err(RuntimeError::new(
                     "type_shape_changed",
-                    module,
+                    &identity.module_path,
                     "named declaration changed shape",
                 ));
             }
-            for (old_method, new_method) in old.methods.iter().zip(new.methods.iter()) {
-                if old_method.name != new_method.name
-                    || old_method.function_id != new_method.function_id
-                    || old_method.module_path != new_method.module_path
-                    || !merged.identical(
-                        &self.resolve(module, &old_method.receiver)?,
-                        &next.resolve(module, &new_method.receiver)?,
-                    )?
-                    || !merged.signature_identical_from(
-                        self,
-                        module,
-                        &old_method.signature,
-                        next,
-                        module,
-                        &new_method.signature,
-                    )?
-                {
-                    return Err(RuntimeError::new(
-                        "type_shape_changed",
-                        module,
-                        "named declaration method changed shape",
-                    ));
-                }
-            }
         }
         Ok(merged)
+    }
+
+    fn same_declaration(
+        &self,
+        left_registry: &Self,
+        left_key: &NodeIdentity,
+        right_registry: &Self,
+        right_key: &NodeIdentity,
+    ) -> Result<bool, RuntimeError> {
+        let left = &left_registry.nodes[left_key];
+        let right = &right_registry.nodes[right_key];
+        let shape = |node: &wire::TypeNode| {
+            if node.alias {
+                node.alias_target.clone()
+            } else {
+                node.underlying.clone()
+            }
+        };
+        if left.alias != right.alias
+            || left.name != right.name
+            || left.methods.len() != right.methods.len()
+            || !self.identical(
+                &left_registry.resolve(&left_key.0, &shape(left))?,
+                &right_registry.resolve(&right_key.0, &shape(right))?,
+            )?
+        {
+            return Ok(false);
+        }
+        for (a, b) in left.methods.iter().zip(right.methods.iter()) {
+            if a.name != b.name
+                || !crate::types::names::is_exported(&a.name)
+                    && method_package(a, &left_key.0) != method_package(b, &right_key.0)
+                || left_key.0 == right_key.0
+                    && (a.function_id != b.function_id || a.module_path != b.module_path)
+                || !self.identical(
+                    &left_registry.resolve(&left_key.0, &a.receiver)?,
+                    &right_registry.resolve(&right_key.0, &b.receiver)?,
+                )?
+                || !self.signature_identical_from(
+                    left_registry,
+                    &left_key.0,
+                    &a.signature,
+                    right_registry,
+                    &right_key.0,
+                    &b.signature,
+                )?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
     pub fn signature_identical(
         &self,
@@ -812,45 +829,29 @@ impl TypeRegistry {
         if self.underlying(target)? == TypeIdentity::Any {
             return Ok(true);
         }
-        let error_method = || wire::Method {
-            name: "Error".to_owned(),
-            signature: wire::FunctionSignature {
-                results: crate::contract::GoSlice(Some(vec![wire::TypeRef {
-                    kind: wire::Primitive,
-                    primitive: wire::PrimitiveString,
-                    ..Default::default()
-                }])),
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let required = if *target == TypeIdentity::Primitive(wire::PrimitiveError) {
-            vec![(String::new(), error_method())]
-        } else if let Some((_, node)) = self.node(target)?
-            && node.kind == wire::Interface
-        {
-            self.declared_methods(target)?
-        } else {
+        if !self.is_interface(target)? {
             return Ok(false);
-        };
-        for (target_module, expected) in required {
-            let actual = if *source == TypeIdentity::Primitive(wire::PrimitiveError)
-                && expected.name == "Error"
-            {
-                Some((String::new(), error_method()))
-            } else if let Some((_, node)) = self.node(source)?
-                && node.kind == wire::Interface
-            {
+        }
+        for (target_module, expected) in self.declared_methods(target)? {
+            let actual = if self.is_interface(source)? {
                 self.declared_methods(source)?
                     .into_iter()
                     .find(|(_, method)| method.name == expected.name)
             } else {
-                self.method(source, &expected.name)?
+                self.select_method(
+                    source,
+                    &expected.name,
+                    method_package(&expected, &target_module),
+                )?
+                .map(|selected| (selected.module, selected.method))
             };
             let Some((source_module, actual)) = actual else {
                 return Ok(false);
             };
-            if !crate::types::names::is_exported(&expected.name) && source_module != target_module {
+            if !crate::types::names::is_exported(&expected.name)
+                && method_package(&actual, &source_module)
+                    != method_package(&expected, &target_module)
+            {
                 return Ok(false);
             }
             if !self.signature_identical(
@@ -955,33 +956,81 @@ impl TypeRegistry {
         }
         Ok(true)
     }
-    pub fn method(
+    pub(crate) fn select_method(
         &self,
         typ: &TypeIdentity,
         name: &str,
-    ) -> Result<Option<(String, wire::Method)>, RuntimeError> {
-        let mut typ = typ.clone();
-        let mut pointer = false;
+        owner: &str,
+    ) -> Result<Option<SelectedMethod>, RuntimeError> {
+        let public = names::is_exported(name);
+        let mut level = vec![(typ.clone(), false, Vec::new(), false)];
         let mut visited = HashSet::new();
-        while visited.insert(typ.clone()) {
-            if let Some((module, node)) = self.declaration(&typ) {
-                if let Some(method) = node.methods.iter().find(|method| method.name == name) {
-                    if method.receiver.kind == wire::Pointer && !pointer {
-                        return Ok(None);
-                    }
-                    return Ok(Some((module.to_owned(), method.clone())));
+        while !level.is_empty() {
+            let mut selected = None;
+            let mut blocked = false;
+            let mut next = Vec::new();
+            let mut pending = HashMap::new();
+            for (typ, mut pointer, path, multiple) in level {
+                let mut typ = typ;
+                if let Some(element) = self.pointer_element(&typ)? {
+                    typ = element;
+                    pointer = true;
                 }
-                if node.kind == wire::Named && node.alias {
-                    typ = self.resolve(module, &node.alias_target)?;
+                if !visited.insert((typ.clone(), pointer)) {
                     continue;
                 }
+                if !path.is_empty() || !pointer || !self.is_interface(&typ)? {
+                    for (module, method) in self.declared_methods(&typ)? {
+                        if method.name != name
+                            || (!public && method_package(&method, &module) != owner)
+                        {
+                            continue;
+                        }
+                        if !self.is_interface(&typ)? {
+                            let receiver = self.resolve(&module, &method.receiver)?;
+                            let element = self.pointer_element(&receiver)?;
+                            if !self.identical(element.as_ref().unwrap_or(&receiver), &typ)?
+                                || (element.is_some() && !pointer)
+                            {
+                                continue;
+                            }
+                        }
+                        if multiple || selected.is_some() {
+                            return Ok(None);
+                        }
+                        selected = Some(SelectedMethod {
+                            module,
+                            method,
+                            fields: path.clone(),
+                        });
+                    }
+                }
+                if let Some((module, node)) = self.node(&typ)? {
+                    for field in node.fields.iter() {
+                        if field.name == name && (public || field.package_path == owner) {
+                            blocked = true;
+                        }
+                        if field.embedded {
+                            let field_type = self.resolve(module, &field.r#type)?;
+                            let key = (field_type.clone(), pointer);
+                            if let Some(&index) = pending.get(&key) {
+                                let entry: &mut (TypeIdentity, bool, Vec<String>, bool) =
+                                    &mut next[index];
+                                entry.3 = true;
+                            } else {
+                                pending.insert(key, next.len());
+                                let mut path = path.clone();
+                                path.push(field.name.clone());
+                                next.push((field_type, pointer, path, multiple));
+                            }
+                        }
+                    }
+                }
             }
-            if let Some(element) = self.pointer_element(&typ)? {
-                typ = element;
-                pointer = true;
-            } else {
-                break;
+            if blocked || selected.is_some() {
+                return Ok(if blocked { None } else { selected });
             }
+            level = next;
         }
         Ok(None)
     }
@@ -990,10 +1039,15 @@ impl TypeRegistry {
         &self,
         typ: &TypeIdentity,
     ) -> Result<Vec<(String, wire::Method)>, RuntimeError> {
-        if let Some((module, node)) = self.declaration(typ)
-            && node.kind == wire::Named
-            && !node.methods.is_empty()
-        {
+        let declaration = match self.declaration(typ) {
+            Some((module, node)) if node.kind == wire::Named && !node.methods.is_empty() => {
+                Some((module, node))
+            }
+            _ => self
+                .node(typ)?
+                .filter(|(_, node)| node.kind == wire::Interface),
+        };
+        if let Some((module, node)) = declaration {
             let mut methods: Vec<_> = node
                 .methods
                 .iter()
@@ -1002,16 +1056,20 @@ impl TypeRegistry {
             methods.sort_by(|left, right| left.1.name.cmp(&right.1.name));
             return Ok(methods);
         }
-        if let Some((module, node)) = self.node(typ)?
-            && node.kind == wire::Interface
-        {
-            let mut methods: Vec<_> = node
-                .methods
-                .iter()
-                .map(|method| (module.to_owned(), method.clone()))
-                .collect();
-            methods.sort_by(|left, right| left.1.name.cmp(&right.1.name));
-            return Ok(methods);
+        if self.underlying(typ)? == TypeIdentity::Primitive(wire::PrimitiveError) {
+            let method = wire::Method {
+                name: "Error".to_owned(),
+                signature: wire::FunctionSignature {
+                    results: crate::contract::GoSlice(Some(vec![wire::TypeRef {
+                        kind: wire::Primitive,
+                        primitive: wire::PrimitiveString,
+                        ..Default::default()
+                    }])),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            return Ok(vec![(String::new(), method)]);
         }
         let mut current = typ.clone();
         let mut methods = Vec::new();
@@ -1203,7 +1261,10 @@ impl TypeRegistry {
                 ));
             }
             for (a, b) in a.fields.iter().zip(b.fields.iter()) {
-                if a.name != b.name || (!ignore_tags && a.tag != b.tag) || a.embedded != b.embedded
+                if a.name != b.name
+                    || a.package_path != b.package_path
+                    || (!ignore_tags && a.tag != b.tag)
+                    || a.embedded != b.embedded
                 {
                     return Ok(false);
                 }
@@ -1251,11 +1312,11 @@ impl TypeRegistry {
                     ));
                 }
             }
-            if a.methods
-                .iter()
-                .zip(b.methods.iter())
-                .any(|(a, b)| a.name != b.name)
-            {
+            if a.methods.iter().zip(b.methods.iter()).any(|(a, b)| {
+                a.name != b.name
+                    || !crate::types::names::is_exported(&a.name)
+                        && method_package(a, left_module) != method_package(b, right_module)
+            }) {
                 return Ok(false);
             }
         }
@@ -1337,11 +1398,17 @@ impl TypeRegistry {
                     wire::Struct => {
                         let mut size = 0u64;
                         let mut alignment = 1;
-                        for field in node.fields.iter() {
+                        for (index, field) in node.fields.iter().enumerate() {
                             let field_type = self.resolve(module, &field.r#type)?;
                             let (align, field_size, _) =
                                 self.reflect_layout(&field_type, depth + 1)?;
                             alignment = alignment.max(align);
+                            // Keep the address of a trailing empty field inside the struct.
+                            let field_size = if index + 1 == node.fields.len() && size != 0 {
+                                field_size.max(1)
+                            } else {
+                                field_size
+                            };
                             size = size
                                 .checked_next_multiple_of(align)
                                 .and_then(|size| size.checked_add(field_size))
@@ -1449,7 +1516,10 @@ impl TypeRegistry {
             let module = &artifact.module.path;
             let namespace = crate::contract::canonical_hash(&artifact.type_table)?;
             for original in artifact.type_table.nodes.iter() {
-                if original.fields.iter().any(|f| f.name.contains('\0'))
+                if original
+                    .fields
+                    .iter()
+                    .any(|f| f.name.contains('\0') || f.package_path.contains('\0'))
                     || original.methods.iter().any(|m| m.name.contains('\0'))
                 {
                     return Err(RuntimeError::new(
@@ -1540,18 +1610,23 @@ impl TypeRegistry {
                             "named definition has invalid owner",
                         ));
                     }
-                    // Importers carry local metadata copies. The defining
-                    // module alone owns the global named identity.
-                    if node.identity.module_path == *module
-                        && Arc::make_mut(&mut registry.named)
-                            .insert(node.identity.clone(), key)
-                            .is_some()
-                    {
-                        return Err(RuntimeError::new(
-                            "invalid_type",
-                            &node.id,
-                            "duplicate named identity",
-                        ));
+                    if node.identity.module_path == *module || node.instance_module == *module {
+                        let rank =
+                            |path: &str| (path != node.identity.module_path, path.to_owned());
+                        let named = Arc::make_mut(&mut registry.named);
+                        if let Some(previous) = named.get(&node.identity) {
+                            if previous.0 == key.0 {
+                                return Err(RuntimeError::new(
+                                    "invalid_type",
+                                    &node.id,
+                                    "duplicate named identity",
+                                ));
+                            }
+                            if rank(&previous.0) <= rank(&key.0) {
+                                continue;
+                            }
+                        }
+                        named.insert(node.identity.clone(), key);
                     }
                 }
             }
@@ -1567,6 +1642,22 @@ impl TypeRegistry {
                     module,
                     "inconsistent field records",
                 ));
+            }
+        }
+        for (key, node) in registry.nodes.iter() {
+            if !node.instance_module.is_empty() {
+                let selected = registry.named.get(&node.identity).ok_or_else(|| {
+                    RuntimeError::new("invalid_type", &node.id, "missing generic type definition")
+                })?;
+                if key != selected
+                    && !registry.same_declaration(&registry, selected, &registry, key)?
+                {
+                    return Err(RuntimeError::new(
+                        "invalid_type",
+                        &node.id,
+                        "inconsistent generic type definition",
+                    ));
+                }
             }
         }
         Ok(registry)

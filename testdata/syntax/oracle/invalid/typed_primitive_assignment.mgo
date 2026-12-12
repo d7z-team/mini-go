@@ -1,0 +1,9 @@
+package main
+
+type Count int
+
+func convert(count Count) int {
+	return count // ERROR semantic.assign.type
+}
+
+func main() {}

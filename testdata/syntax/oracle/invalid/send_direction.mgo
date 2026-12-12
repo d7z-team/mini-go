@@ -1,0 +1,4 @@
+package main
+
+func f(ch <-chan int) { ch <- 1 } // ERROR hirgen.send.direction
+func main()           {}

@@ -1,0 +1,9 @@
+package main
+
+func main() {
+	x := 0
+	select {
+	case x <- 1: // ERROR hirgen.send.direction
+	default:
+	}
+}

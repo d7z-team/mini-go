@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 // InstanceState is the externally observable lifecycle of an Instance.
@@ -24,6 +25,7 @@ type ScopeStats struct {
 	Timers    int
 	FFICalls  int
 	Steps     int64
+	Elapsed   time.Duration
 	Done      bool
 	Err       error
 }
@@ -38,6 +40,7 @@ type Stats struct {
 	BlockedContexts          []BlockedContext
 	PausedTasks              int
 	PendingFFICalls          int
+	PendingEvents            int64
 	Timers                   int
 	RetainedRevisions        int
 	ExecutedSteps            int64
@@ -88,6 +91,7 @@ func (i *Instance) RuntimeStats(ctx context.Context) (Stats, error) {
 	defer i.vm.leaveOwner()
 	stats := Stats{
 		State: i.State(), PendingFFICalls: len(i.vm.ffiCalls), Timers: len(i.vm.timers),
+		PendingEvents:     i.vm.pendingEvents.Load(),
 		RetainedRevisions: i.vm.liveRevisionCount(), ExecutedSteps: i.vm.executedSteps,
 		PendingBoundaryBytes: i.vm.pendingBoundaryBytes.Load(),
 		DynamicTypes:         i.vm.dynamicTypeCount, DynamicTypeBytes: i.vm.dynamicTypeBytes,

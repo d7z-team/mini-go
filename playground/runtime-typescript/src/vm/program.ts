@@ -35,9 +35,15 @@ import {
   TypeRegistry,
   cell,
   decodeConstant,
+  declaredMethods,
+  functionTypeSignature,
+  implementsInterface,
+  isInterfaceType,
+  runtimeFields,
   parseSignature,
   parseTypeRef,
   primitive,
+  typeComparable,
   zero,
   type Cell,
   type FunctionSignature,
@@ -160,7 +166,6 @@ export interface PreparedInstruction {
   scalarOutput?: number;
   rebind?: boolean;
   negate?: boolean;
-  ownerDepth?: number;
   expand?: boolean;
   hasCapacity?: boolean;
   elementCount?: number;
@@ -390,7 +395,13 @@ function hasManagedReference(type: RuntimeType, active = new Set<string>()): boo
   if (active.has(key)) return true;
   const node = underlying.registry.node(underlying);
   const kind = underlying.dynamic?.kind ?? node?.kind ?? underlying.ref.kind;
-  if (kind === Kind.Primitive) return underlying.ref.primitive === PrimitiveKind.PrimitiveString;
+  if (kind === Kind.Primitive) {
+    return (
+      underlying.ref.primitive === PrimitiveKind.PrimitiveString ||
+      underlying.ref.primitive === PrimitiveKind.PrimitiveError ||
+      underlying.ref.primitive === PrimitiveKind.PrimitiveFunction
+    );
+  }
   if (
     kind === Kind.Pointer ||
     kind === Kind.Slice ||
@@ -406,17 +417,8 @@ function hasManagedReference(type: RuntimeType, active = new Set<string>()): boo
     const element = underlying.registry.element(underlying);
     return element ? hasManagedReference(element, next) : false;
   }
-  if (kind === Kind.Struct) {
-    const fields =
-      underlying.dynamic?.fields ??
-      (node?.fields ?? []).map((field) => ({
-        name: field.name,
-        type: underlying.registry.runtime(field.type),
-        tag: field.tag,
-        embedded: field.embedded,
-      }));
-    return fields.some((field) => hasManagedReference(field.type, next));
-  }
+  if (kind === Kind.Struct)
+    return runtimeFields(underlying).some((field) => hasManagedReference(field.type, next));
   return false;
 }
 
@@ -492,6 +494,7 @@ class ReadonlySetSnapshot<T> implements ReadonlySet<T> {
 export class Program {
   readonly #entries: Map<string, ProgramEntry>;
   readonly #modules: Map<string, PreparedModule>;
+  readonly #instances = new Map<string, RuntimeType>();
 
   private constructor(
     readonly hash: string,
@@ -507,6 +510,60 @@ export class Program {
   ) {
     this.#entries = new Map(entries);
     this.#modules = new Map(modules);
+    const instances: RuntimeType[] = [];
+    for (const [path, module] of modules) {
+      for (const node of module.registry.typeNodes()) {
+        if (!node.instanceModule) continue;
+        const type = module.registry.runtime({
+          kind: Kind.Named,
+          primitive: 0,
+          named: node.identity,
+          node: node.id,
+        });
+        if (node.kind !== Kind.Named || node.alias)
+          fail("invalid generic type definition", node.id);
+        instances.push(type);
+        if (node.instanceModule !== path) continue;
+        const key = module.registry.key(type);
+        const previous = this.#instances.get(key);
+        const owner = node.identity.module_path;
+        if (!previous || path === owner || (previous.module !== owner && path < previous.module))
+          this.#instances.set(key, type);
+      }
+    }
+    for (const type of instances) {
+      const selected = this.#instances.get(type.registry.key(type));
+      if (
+        !selected ||
+        (selected !== type &&
+          !type.registry.sameInstance(
+            type.registry.node(type)!,
+            selected.registry,
+            selected.registry.node(selected)!,
+          ))
+      )
+        fail("inconsistent generic type definition", type.ref.node);
+    }
+  }
+
+  materializedType(type: RuntimeType): RuntimeType {
+    if (type.ref.kind !== Kind.Named || this.#instances.size === 0) return type;
+    return this.#instances.get(type.registry.key(type)) ?? type;
+  }
+
+  validateGenericPatch(previous: Program): void {
+    for (const [key, type] of previous.#instances) {
+      const next = this.#instances.get(key);
+      if (
+        !next ||
+        !type.registry.sameInstance(
+          type.registry.node(type)!,
+          next.registry,
+          next.registry.node(next)!,
+        )
+      )
+        fail("generic type definition changed shape", type.ref.node, "type_shape_changed");
+    }
   }
 
   static async load(bytes: Uint8Array, limits: LoadOptions): Promise<Program> {
@@ -1268,40 +1325,13 @@ function elementType(type: RuntimeType): RuntimeType | undefined {
   return type.registry.element(type);
 }
 
-function fieldsOfType(
-  type: RuntimeType,
-): readonly { name: string; type: RuntimeType; embedded: boolean }[] {
-  const underlying = type.registry.underlying(type);
-  const node = underlying.registry.node(underlying);
+function isScalarPrimitive(kind: number | undefined): kind is number {
   return (
-    underlying.dynamic?.fields ??
-    (node?.fields ?? []).map((field) => ({
-      name: field.name,
-      type: underlying.registry.runtime(field.type),
-      embedded: field.embedded,
-    }))
+    kind === PrimitiveKind.PrimitiveBool ||
+    (kind !== undefined &&
+      kind >= PrimitiveKind.PrimitiveInt &&
+      kind <= PrimitiveKind.PrimitiveFloat64)
   );
-}
-
-function functionTypeSignature(
-  type: RuntimeType,
-): { params: RuntimeType[]; results: RuntimeType[]; variadic: boolean } | undefined {
-  const underlying = type.registry.underlying(type);
-  if (underlying.ref.kind !== Kind.Function) return undefined;
-  if (underlying.dynamic)
-    return {
-      params: [...(underlying.dynamic.params ?? [])],
-      results: [...(underlying.dynamic.results ?? [])],
-      variadic: underlying.dynamic.variadic ?? false,
-    };
-  const signature = underlying.registry.node(underlying)?.signature;
-  return signature
-    ? {
-        params: signature.params.map((item) => underlying.registry.runtime(item.type)),
-        results: signature.results.map((item) => underlying.registry.runtime(item)),
-        variadic: signature.variadic,
-      }
-    : undefined;
 }
 
 export function isNilAssignable(type: RuntimeType): boolean {
@@ -1330,10 +1360,12 @@ function validatePreparedProgram(modules: Map<string, PreparedModule>): void {
         (exported.kind === "function" && !module.functions.has(exported.id)) ||
         (exported.kind === "type" &&
           !module.registry.hasNamed(module.path, name) &&
-          (!exported.type || !module.registry.node(exported.type))) ||
+          !exported.type) ||
         !["const", "global", "function", "type"].includes(exported.kind)
       )
         fail("export target is invalid", path, "link_error");
+      if (exported.kind === "type" && exported.type)
+        validateTypeDescriptor(module, exported.type.ref, `${path}.type`);
       if (exported.untyped && exported.kind !== "const")
         fail("only constant exports may be untyped", path);
     }
@@ -1437,7 +1469,6 @@ function prepareInstructionMetadata(fn: PreparedFunction, instruction: PreparedI
   if (typeof descriptor.export === "string") instruction.exportName = descriptor.export;
   if (descriptor.rebind === true) instruction.rebind = true;
   if (descriptor.negate === true) instruction.negate = true;
-  if (typeof descriptor.owner_depth === "number") instruction.ownerDepth = descriptor.owner_depth;
   if (descriptor.expand === true) instruction.expand = true;
   if (descriptor.has_capacity === true) instruction.hasCapacity = true;
   if (typeof descriptor.element_count === "number")
@@ -1597,18 +1628,11 @@ function prepareInstructionMetadata(fn: PreparedFunction, instruction: PreparedI
     (instruction.opcode === Opcode.load_index || instruction.opcode === Opcode.string_decode_rune)
   )
     instruction.stringAccess = instruction.opcode;
-  const directPrimitive =
-    scalar !== undefined &&
-    scalar !== PrimitiveKind.PrimitiveString &&
-    scalar !== PrimitiveKind.PrimitiveComplex64 &&
-    scalar !== PrimitiveKind.PrimitiveComplex128;
+  const directPrimitive = isScalarPrimitive(scalar);
   const scalarConversion =
     instruction.name === "convert" &&
     directPrimitive &&
-    resultPrimitive !== undefined &&
-    resultPrimitive !== PrimitiveKind.PrimitiveString &&
-    resultPrimitive !== PrimitiveKind.PrimitiveComplex64 &&
-    resultPrimitive !== PrimitiveKind.PrimitiveComplex128 &&
+    isScalarPrimitive(resultPrimitive) &&
     (scalar === PrimitiveKind.PrimitiveBool) ===
       (resultPrimitive === PrimitiveKind.PrimitiveBool) &&
     !(
@@ -1626,23 +1650,11 @@ function prepareInstructionMetadata(fn: PreparedFunction, instruction: PreparedI
         !instruction.rebind))
   )
     instruction.scalarPrimitive = scalar;
-  else if (["const", "zero", "has_ops"].includes(instruction.name)) {
-    const output = instruction.operands.outputs[0];
-    const type =
-      output === undefined
-        ? undefined
-        : output >= LOCAL_OUTPUT
-          ? fn.localTypes[output - LOCAL_OUTPUT]
-          : fn.slotTypes[output];
-    const outputPrimitive = type ? primitiveKind(type) : undefined;
-    if (
-      outputPrimitive !== undefined &&
-      outputPrimitive !== PrimitiveKind.PrimitiveString &&
-      outputPrimitive !== PrimitiveKind.PrimitiveComplex64 &&
-      outputPrimitive !== PrimitiveKind.PrimitiveComplex128
-    )
-      instruction.scalarPrimitive = outputPrimitive;
-  }
+  else if (
+    ["const", "zero", "has_ops"].includes(instruction.name) &&
+    isScalarPrimitive(resultPrimitive)
+  )
+    instruction.scalarPrimitive = resultPrimitive;
   const riskyOperator =
     instruction.operatorCode === OperatorCode.Divide ||
     instruction.operatorCode === OperatorCode.Remainder ||
@@ -1669,15 +1681,7 @@ function prepareInstructionMetadata(fn: PreparedFunction, instruction: PreparedI
   instruction.scalarReleases = [
     ...instruction.operands.releaseBefore,
     ...instruction.operands.release,
-  ].every((slot) => {
-    const primitive = primitiveKind(fn.slotTypes[slot]!);
-    return (
-      primitive !== undefined &&
-      primitive >= PrimitiveKind.PrimitiveBool &&
-      primitive <= PrimitiveKind.PrimitiveFloat64 &&
-      primitive !== PrimitiveKind.PrimitiveString
-    );
-  });
+  ].every((slot) => isScalarPrimitive(primitiveKind(fn.slotTypes[slot]!)));
   if (instruction.scalarPrimitive !== undefined) {
     const position = (input: readonly [number, number]): readonly [number, number] => {
       if (input[0] === 1) return input;
@@ -1950,7 +1954,7 @@ function validateDescriptor(
           const key = `${type.module}\0${type.registry.key(type)}`;
           if (active.has(key)) return undefined;
           active.add(key);
-          const fields = fieldsOfType(type);
+          const fields = runtimeFields(type);
           const direct = fields.find((candidate) => candidate.name === name);
           if (direct) return direct.type;
           for (const candidate of fields) {
@@ -2108,10 +2112,6 @@ function validateDescriptor(
     case "return":
       if (descriptorInteger(descriptor, "result_count", path) !== fn.signature.results.length)
         fail("return result count does not match function signature", path, "invalid_return");
-      break;
-    case "defer_push":
-      if (descriptorInteger(descriptor, "owner_depth", path, true) < 0)
-        fail("defer owner depth is negative", path, "invalid_operand");
       break;
     case "call_direct":
     case "tail_call_direct": {
@@ -2311,50 +2311,11 @@ function validateInstructionTypes(
   }
   const identical = (left: RuntimeType, right: RuntimeType): boolean =>
     left.registry.identical(left, right);
-  const methodsOf = (type: RuntimeType) => {
-    const direct = type.registry.node(type);
-    if (direct?.methods.length) return direct.methods;
-    const underlying = type.registry.underlying(type);
-    if (underlying.ref.kind === Kind.Pointer) {
-      const element = elementType(underlying);
-      const node = element && element.registry.node(element);
-      if (node?.methods.length) return node.methods;
-    }
-    return underlying.registry.node(underlying)?.methods ?? [];
-  };
-  const implementsInterface = (source: RuntimeType, target: RuntimeType): boolean => {
-    const required = methodsOf(target);
-    if (!required.length) return true;
-    const available = methodsOf(source);
-    return required.every((method) => {
-      const candidate = available.find((item) => item.name === method.name);
-      if (!candidate) return false;
-      const left = candidate.signature;
-      const right = method.signature;
-      if (
-        left.variadic !== right.variadic ||
-        left.params.length !== right.params.length ||
-        left.results.length !== right.results.length
-      )
-        return false;
-      return (
-        left.params.every((item, index) =>
-          identical(
-            source.registry.runtime(item.type),
-            target.registry.runtime(right.params[index]!.type),
-          ),
-        ) &&
-        left.results.every((item, index) =>
-          identical(source.registry.runtime(item), target.registry.runtime(right.results[index]!)),
-        )
-      );
-    });
-  };
   const assignable = (source: RuntimeType, target: RuntimeType, index: number): boolean => {
     if (identical(source, target)) return true;
     if (underlyingKind(source) === Kind.Void) return isNilAssignable(target);
     if (underlyingKind(target) === Kind.Any) return true;
-    if (underlyingKind(target) === Kind.Interface) return implementsInterface(source, target);
+    if (isInterfaceType(target)) return implementsInterface(source, target);
     const sourceUnderlying = source.registry.underlying(source);
     const targetUnderlying = target.registry.underlying(target);
     if (sourceUnderlying.registry.identical(sourceUnderlying, targetUnderlying)) return true;
@@ -2441,7 +2402,7 @@ function validateInstructionTypes(
       if (!element) return undefined;
       current = element.registry.underlying(element);
     }
-    return fieldsOfType(current).find((candidate) => candidate.name === name)?.type;
+    return runtimeFields(current).find((candidate) => candidate.name === name)?.type;
   };
   const sequenceElement = (type: RuntimeType): RuntimeType | undefined => {
     let current = type.registry.underlying(type);
@@ -2486,13 +2447,29 @@ function validateInstructionTypes(
       expectInputs([boolType]);
       return;
     case "recover":
-      if (underlyingKind(output(0)) !== Kind.Any && underlyingKind(output(0)) !== Kind.Interface)
+      if (!isInterfaceType(output(0)))
         fail("recover result must be an interface", path, "invalid_operand");
       return;
+    case "defer_group":
     case "defer_push":
-      if (!functionTypeSignature(input(0)))
-        fail("deferred operand is not a function", path, "invalid_operand");
+    case "defer_push_to": {
+      if (instruction.name !== "defer_push") {
+        const key = input(0);
+        const element = elementType(key);
+        if (
+          underlyingKind(key) !== Kind.Pointer ||
+          !element ||
+          primitiveKind(element) !== PrimitiveKind.PrimitiveInt
+        )
+          fail("defer group requires a pointer to int", path, "invalid_operand");
+      }
+      if (instruction.name !== "defer_group") {
+        const signature = functionTypeSignature(input(instruction.name === "defer_push" ? 0 : 1));
+        if (!signature || signature.params.length || signature.results.length)
+          fail("defer requires a parameterless function with no results", path, "invalid_operand");
+      }
       return;
+    }
     case "return":
       expectInputs(fn.signature.results.map((type) => fn.module.registry.runtime(type)));
       return;
@@ -2547,9 +2524,12 @@ function validateInstructionTypes(
       let valid = false;
       if (operator === "==" || operator === "!=") {
         valid =
-          matching ||
+          (matching && isNilAssignable(left)) ||
           (underlyingKind(left) === Kind.Void && isNilAssignable(right)) ||
-          (underlyingKind(right) === Kind.Void && isNilAssignable(left));
+          (underlyingKind(right) === Kind.Void && isNilAssignable(left)) ||
+          (typeComparable(left) &&
+            typeComparable(right) &&
+            (assignable(left, right, 0) || assignable(right, left, 1)));
         result = boolType;
       } else if (["<", "<=", ">", ">="].includes(operator)) {
         valid =
@@ -2614,14 +2594,11 @@ function validateInstructionTypes(
     }
     case "call_interface": {
       const interfaceType = declaredType!;
-      if (
-        underlyingKind(interfaceType) !== Kind.Interface &&
-        underlyingKind(interfaceType) !== Kind.Any
-      )
+      if (!isInterfaceType(interfaceType))
         fail("interface call descriptor is not an interface", path, "invalid_call");
       if (!assignable(input(0), interfaceType, 0))
         fail("interface call receiver type mismatch", path, "invalid_call");
-      const interfaceMethods = methodsOf(interfaceType);
+      const interfaceMethods = declaredMethods(interfaceType);
       const method = interfaceMethods.find((candidate) => candidate.name === instruction.method);
       // Compiler intrinsics may deliberately dispatch a method that is only
       // present on the dynamic receiver.  Validate the complete signature
@@ -2792,7 +2769,7 @@ function validateInstructionTypes(
     }
     case "make_struct": {
       const names = descriptorList(descriptor, "fields", path).map(String);
-      const fields = fieldsOfType(declaredType!);
+      const fields = runtimeFields(declaredType!);
       expectInputs(
         names.map((name) => {
           const candidate = fields.find((field) => field.name === name)?.type;
@@ -2950,7 +2927,7 @@ function validateInstructionTypes(
         fail("field path input differs from descriptor", path, "invalid_operand");
       for (const rawIndex of descriptorList(descriptor, "fields", path)) {
         if (underlyingKind(current) === Kind.Pointer) current = elementType(current)!;
-        const next = fieldsOfType(current)[Number(rawIndex)];
+        const next = runtimeFields(current)[Number(rawIndex)];
         if (!next || next.name === "_")
           fail("field path index is invalid", path, "invalid_operand");
         current = next.type;

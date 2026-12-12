@@ -1,0 +1,11 @@
+package main
+
+func f() (value int) {
+	if true {
+		var value int = 1
+		_ = value
+		return // ERROR hirgen.return.named_shadow
+	}
+	return
+}
+func main() {}

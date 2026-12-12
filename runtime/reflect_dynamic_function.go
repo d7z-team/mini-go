@@ -6,12 +6,31 @@ import (
 )
 
 type reflectMakeFuncTarget struct {
-	functionType  vmType
 	params        []vmType
 	results       []vmType
 	variadic      bool
 	handler       functionRef
 	handlerModule *moduleInstance
+}
+
+func newReflectMakeFuncTarget(typ vmType, handler functionRef, module *moduleInstance) (reflectMakeFuncTarget, bool) {
+	function, ok := typ.FunctionInfo()
+	if !ok {
+		return reflectMakeFuncTarget{}, false
+	}
+	underlying := typ.Underlying()
+	target := reflectMakeFuncTarget{
+		params:   make([]vmType, len(function.Signature.Params)),
+		results:  make([]vmType, len(function.Signature.Results)),
+		variadic: function.Signature.Variadic, handler: handler, handlerModule: module,
+	}
+	for i, param := range function.Signature.Params {
+		target.params[i] = underlying.derived(param.Type)
+	}
+	for i, result := range function.Signature.Results {
+		target.results[i] = underlying.derived(result)
+	}
+	return target, true
 }
 
 func reflectMakeFunc(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
@@ -27,22 +46,6 @@ func reflectMakeFunc(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
 		return reflectValueError("reflect: MakeFunc requires module context"), nil
 	}
 	functionType := module.resolvedRuntimeType(info.Key)
-	function, ok := functionType.FunctionInfo()
-	if !ok {
-		return reflectValueError("reflect: call of MakeFunc with non-Func type"), nil
-	}
-	underlying := functionType.Underlying()
-	if !underlying.Valid() {
-		return reflectValueError("reflect: MakeFunc requires a valid function type"), nil
-	}
-	params := make([]vmType, len(function.Signature.Params))
-	for index, param := range function.Signature.Params {
-		params[index] = runtimeTypeWithTable(param.Type, underlying.table())
-	}
-	results := make([]vmType, len(function.Signature.Results))
-	for index, result := range function.Signature.Results {
-		results[index] = runtimeTypeWithTable(result, underlying.table())
-	}
 	if ctx.vm == nil {
 		return reflectValueError("reflect: MakeFunc requires VM context"), nil
 	}
@@ -55,9 +58,9 @@ func reflectMakeFunc(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
 		return reflectValueError("reflect: MakeFunc handler must have type func([]reflect.Value) []reflect.Value"), nil
 	}
 	handler.exact = handlerModule
-	target := reflectMakeFuncTarget{
-		functionType: functionType, params: params, results: results, variadic: function.Signature.Variadic,
-		handler: handler, handlerModule: handlerModule,
+	target, ok := newReflectMakeFuncTarget(functionType, handler, handlerModule)
+	if !ok {
+		return reflectValueError("reflect: call of MakeFunc with non-Func type"), nil
 	}
 	value := newVMValue(functionType, target)
 	out, err := reflectValueSnapshot(intrinsicContext{vm: ctx.vm, module: handlerModule}, value)

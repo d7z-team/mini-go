@@ -1,0 +1,3 @@
+package main
+
+func main() { var x = x; println(x) } // ERROR semantic.identifier.unknown

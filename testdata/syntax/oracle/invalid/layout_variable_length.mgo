@@ -1,0 +1,10 @@
+package main
+
+import "unsafe"
+
+func buffer[T any](x T) {
+	var b [unsafe.Sizeof(x)]byte // ERROR semantic.array.length.constant
+	_ = b
+}
+
+func main() { buffer(1) }
