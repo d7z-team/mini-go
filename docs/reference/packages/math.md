@@ -10,10 +10,6 @@ Package math provides basic constants and mathematical functions.
 
 This package does not guarantee bit-identical results across architectures.
 
-Package math provides basic constants and mathematical functions.
-
-This package does not guarantee bit-identical results across architectures.
-
 ## Index
 
 - [func Abs](#func-abs)
@@ -29,6 +25,7 @@ This package does not guarantee bit-identical results across architectures.
 - [func Copysign](#func-copysign)
 - [func Cos](#func-cos)
 - [func Cosh](#func-cosh)
+- [func Dim](#func-dim)
 - [const E](#const-e)
 - [func Erf](#func-erf)
 - [func Erfc](#func-erfc)
@@ -94,6 +91,7 @@ This package does not guarantee bit-identical results across architectures.
 - [func Pow10](#func-pow10)
 - [func Remainder](#func-remainder)
 - [func Round](#func-round)
+- [func RoundToEven](#func-roundtoeven)
 - [func Signbit](#func-signbit)
 - [func Sin](#func-sin)
 - [func Sincos](#func-sincos)
@@ -117,22 +115,26 @@ This package does not guarantee bit-identical results across architectures.
 ### const E
 
 ```go
-const E = 2.71828182845904523536028747135266249775724709369995957496696763
+const E   = 2.71828182845904523536028747135266249775724709369995957496696763
 ```
 
-Mathematical constants.
+[https://oeis.org/A001113](https://oeis.org/A001113)
 
 ### const Ln10
 
 ```go
-const Ln10 = 2.30258509299404568401799145468436420760110148862877297603332790
+const Ln10   = 2.30258509299404568401799145468436420760110148862877297603332790
 ```
+
+[https://oeis.org/A002392](https://oeis.org/A002392)
 
 ### const Ln2
 
 ```go
-const Ln2 = 0.693147180559945309417232121458176568075500134360255254120680009
+const Ln2    = 0.693147180559945309417232121458176568075500134360255254120680009
 ```
+
+[https://oeis.org/A002162](https://oeis.org/A002162)
 
 ### const Log10E
 
@@ -140,149 +142,149 @@ const Ln2 = 0.693147180559945309417232121458176568075500134360255254120680009
 const Log10E = 1 / Ln10
 ```
 
-[https://oeis.org/A002392](https://oeis.org/A002392)
+Mathematical constants.
 
 ### const Log2E
 
 ```go
-const Log2E = 1 / Ln2
+const Log2E  = 1 / Ln2
 ```
-
-[https://oeis.org/A002162](https://oeis.org/A002162)
 
 ### const MaxFloat32
 
 ```go
-const MaxFloat32 = 0x1p127 * (1 + (1 - 0x1p-23))
+const MaxFloat32             = 0x1p127 * (1 + (1 - 0x1p-23))
 ```
 
-Floating-point limit values. Max is the largest finite value representable by the type. SmallestNonzero is the smallest positive, non-zero value representable by the type.
+3\.40282346638528859811704183484516925440e+38
 
 ### const MaxFloat64
 
 ```go
-const MaxFloat64 = 0x1p1023 * (1 + (1 - 0x1p-52))
+const MaxFloat64             = 0x1p1023 * (1 + (1 - 0x1p-52))
 ```
+
+1\.79769313486231570814527423731704356798070e+308
 
 ### const MaxInt
 
 ```go
-const MaxInt = 1 << 63 - 1
+const MaxInt    = 1<<(intSize-1) - 1
 ```
 
-Integer limit values.
+MaxInt32 or MaxInt64 depending on intSize.
 
 ### const MaxInt16
 
 ```go
-const MaxInt16 = 1 << 15 - 1
-```
-
-\-128
-
-### const MaxInt32
-
-```go
-const MaxInt32 = 1 << 31 - 1
-```
-
-\-32768
-
-### const MaxInt64
-
-```go
-const MaxInt64 = 1 << 63 - 1
-```
-
-\-2147483648
-
-### const MaxInt8
-
-```go
-const MaxInt8 = 1 << 7 - 1
-```
-
-MinInt64 because Mini-Go uses a fixed 64-bit int.
-
-### const MaxUint
-
-```go
-const MaxUint = 1 << 64 - 1
-```
-
-\-9223372036854775808
-
-### const MaxUint16
-
-```go
-const MaxUint16 = 1 << 16 - 1
-```
-
-255
-
-### const MaxUint32
-
-```go
-const MaxUint32 = 1 << 32 - 1
-```
-
-65535
-
-### const MaxUint64
-
-```go
-const MaxUint64 = 1 << 64 - 1
-```
-
-4294967295
-
-### const MaxUint8
-
-```go
-const MaxUint8 = 1 << 8 - 1
-```
-
-MaxUint64 because Mini-Go uses a fixed 64-bit uint.
-
-### const MinInt
-
-```go
-const MinInt = -1 << 63
-```
-
-MaxInt64 because Mini-Go uses a fixed 64-bit int.
-
-### const MinInt16
-
-```go
-const MinInt16 = -1 << 15
+const MaxInt16  = 1<<15 - 1
 ```
 
 32767
 
-### const MinInt32
+### const MaxInt32
 
 ```go
-const MinInt32 = -1 << 31
+const MaxInt32  = 1<<31 - 1
 ```
 
 2147483647
 
-### const MinInt64
+### const MaxInt64
 
 ```go
-const MinInt64 = -1 << 63
+const MaxInt64  = 1<<63 - 1
 ```
 
 9223372036854775807
 
-### const MinInt8
+### const MaxInt8
 
 ```go
-const MinInt8 = -1 << 7
+const MaxInt8   = 1<<7 - 1
 ```
 
 127
+
+### const MaxUint
+
+```go
+const MaxUint   = 1<<intSize - 1
+```
+
+MaxUint32 or MaxUint64 depending on intSize.
+
+### const MaxUint16
+
+```go
+const MaxUint16 = 1<<16 - 1
+```
+
+65535
+
+### const MaxUint32
+
+```go
+const MaxUint32 = 1<<32 - 1
+```
+
+4294967295
+
+### const MaxUint64
+
+```go
+const MaxUint64 = 1<<64 - 1
+```
+
+18446744073709551615
+
+### const MaxUint8
+
+```go
+const MaxUint8  = 1<<8 - 1
+```
+
+255
+
+### const MinInt
+
+```go
+const MinInt    = -1 << (intSize - 1)
+```
+
+MinInt32 or MinInt64 depending on intSize.
+
+### const MinInt16
+
+```go
+const MinInt16  = -1 << 15
+```
+
+\-32768
+
+### const MinInt32
+
+```go
+const MinInt32  = -1 << 31
+```
+
+\-2147483648
+
+### const MinInt64
+
+```go
+const MinInt64  = -1 << 63
+```
+
+\-9223372036854775808
+
+### const MinInt8
+
+```go
+const MinInt8   = -1 << 7
+```
+
+\-128
 
 ### const Phi
 
@@ -290,15 +292,15 @@ const MinInt8 = -1 << 7
 const Phi = 1.61803398874989484820458683436563811772030917980576286213544862
 ```
 
-[https://oeis.org/A000796](https://oeis.org/A000796)
+[https://oeis.org/A001622](https://oeis.org/A001622)
 
 ### const Pi
 
 ```go
-const Pi = 3.14159265358979323846264338327950288419716939937510582097494459
+const Pi  = 3.14159265358979323846264338327950288419716939937510582097494459
 ```
 
-[https://oeis.org/A001113](https://oeis.org/A001113)
+[https://oeis.org/A000796](https://oeis.org/A000796)
 
 ### const SmallestNonzeroFloat32
 
@@ -306,7 +308,7 @@ const Pi = 3.14159265358979323846264338327950288419716939937510582097494459
 const SmallestNonzeroFloat32 = 0x1p-126 * 0x1p-23
 ```
 
-3\.40282346638528859811704183484516925440e+38
+1\.401298464324817070923729583289916131280e-45
 
 ### const SmallestNonzeroFloat64
 
@@ -314,21 +316,23 @@ const SmallestNonzeroFloat32 = 0x1p-126 * 0x1p-23
 const SmallestNonzeroFloat64 = 0x1p-1022 * 0x1p-52
 ```
 
-1\.79769313486231570814527423731704356798070e+308
+4\.9406564584124654417656879286822137236505980e-324
 
 ### const Sqrt2
 
 ```go
-const Sqrt2 = 1.41421356237309504880168872420969807856967187537694807317667974
+const Sqrt2   = 1.41421356237309504880168872420969807856967187537694807317667974
 ```
+
+[https://oeis.org/A002193](https://oeis.org/A002193)
 
 ### const SqrtE
 
 ```go
-const SqrtE = 1.64872127070012814684865078781416357165377610071014801157507931
+const SqrtE   = 1.64872127070012814684865078781416357165377610071014801157507931
 ```
 
-[https://oeis.org/A002193](https://oeis.org/A002193)
+[https://oeis.org/A019774](https://oeis.org/A019774)
 
 ### const SqrtPhi
 
@@ -336,22 +340,22 @@ const SqrtE = 1.64872127070012814684865078781416357165377610071014801157507931
 const SqrtPhi = 1.27201964951406896425242246173749149171560804184009624861664038
 ```
 
-[https://oeis.org/A002161](https://oeis.org/A002161)
+[https://oeis.org/A139339](https://oeis.org/A139339)
 
 ### const SqrtPi
 
 ```go
-const SqrtPi = 1.77245385090551602729816748334114518279754945612238712821380779
+const SqrtPi  = 1.77245385090551602729816748334114518279754945612238712821380779
 ```
 
-[https://oeis.org/A019774](https://oeis.org/A019774)
+[https://oeis.org/A002161](https://oeis.org/A002161)
 
 ## Functions
 
 ### func Abs
 
 ```go
-func Abs(f float64) float64
+func Abs(x float64) float64
 ```
 
 Abs returns the absolute value of x.
@@ -488,7 +492,7 @@ Special cases are:
 ### func Ceil
 
 ```go
-func Ceil(f float64) float64
+func Ceil(x float64) float64
 ```
 
 Ceil returns the least integer value greater than or equal to x.
@@ -502,7 +506,7 @@ Special cases are:
 ### func Copysign
 
 ```go
-func Copysign(x float64, y float64) float64
+func Copysign(f, sign float64) float64
 ```
 
 Copysign returns a value with the magnitude of f and the sign of sign.
@@ -533,6 +537,20 @@ Special cases are:
 	Cosh(±0) = 1
 	Cosh(±Inf) = +Inf
 	Cosh(NaN) = NaN
+
+### func Dim
+
+```go
+func Dim(x, y float64) float64
+```
+
+Dim returns the maximum of x-y or 0.
+
+Special cases are:
+
+	Dim(+Inf, +Inf) = NaN
+	Dim(-Inf, -Inf) = NaN
+	Dim(x, NaN) = Dim(NaN, x) = NaN
 
 ### func Erf
 
@@ -676,7 +694,7 @@ Float64frombits returns the floating-point number corresponding to b, with the s
 ### func Floor
 
 ```go
-func Floor(f float64) float64
+func Floor(x float64) float64
 ```
 
 Floor returns the greatest integer value less than or equal to x.
@@ -753,7 +771,7 @@ Special cases are:
 func Inf(sign int) float64
 ```
 
-Inf returns positive infinity if sign is non-negative and negative infinity otherwise.
+Inf returns positive infinity if sign >= 0, negative infinity if sign \< 0.
 
 ### func IsInf
 
@@ -766,7 +784,7 @@ IsInf reports whether f is an infinity, according to sign. If sign > 0, IsInf re
 ### func IsNaN
 
 ```go
-func IsNaN(f float64) bool
+func IsNaN(f float64) (is bool)
 ```
 
 IsNaN reports whether f is an IEEE 754 “not-a-number” value.
@@ -905,7 +923,7 @@ Special cases are:
 ### func Max
 
 ```go
-func Max(x float64, y float64) float64
+func Max(x, y float64) float64
 ```
 
 Max returns the larger of x or y.
@@ -922,7 +940,7 @@ Note that this differs from the built-in function max when called with NaN and +
 ### func Min
 
 ```go
-func Min(x float64, y float64) float64
+func Min(x, y float64) float64
 ```
 
 Min returns the smaller of x or y.
@@ -970,7 +988,7 @@ Special cases are:
 func NaN() float64
 ```
 
-NaN returns an IEEE 754 not-a-number value.
+NaN returns an IEEE 754 “not-a-number” value.
 
 ### func Nextafter
 
@@ -1065,7 +1083,7 @@ Special cases are:
 ### func Round
 
 ```go
-func Round(f float64) float64
+func Round(x float64) float64
 ```
 
 Round returns the nearest integer, rounding half away from zero.
@@ -1076,10 +1094,24 @@ Special cases are:
 	Round(±Inf) = ±Inf
 	Round(NaN) = NaN
 
+### func RoundToEven
+
+```go
+func RoundToEven(x float64) float64
+```
+
+RoundToEven returns the nearest integer, rounding ties to even.
+
+Special cases are:
+
+	RoundToEven(±0) = ±0
+	RoundToEven(±Inf) = ±Inf
+	RoundToEven(NaN) = NaN
+
 ### func Signbit
 
 ```go
-func Signbit(f float64) bool
+func Signbit(x float64) bool
 ```
 
 Signbit reports whether x is negative or negative zero.
@@ -1172,7 +1204,7 @@ Special cases are:
 ### func Trunc
 
 ```go
-func Trunc(f float64) float64
+func Trunc(x float64) float64
 ```
 
 Trunc returns the integer value of x.
@@ -1228,7 +1260,3 @@ Special cases are:
 	Yn(n < 0, 0) = +Inf if n is odd, -Inf if n is even
 	Yn(n, x < 0) = NaN
 	Yn(n, NaN) = NaN
-
-## Notes
-
-- **TODO(rsc):** make sure Ldexp can handle boundary k

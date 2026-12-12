@@ -1,44 +1,70 @@
 // Package floatbits provides IEEE representation and scaling operations.
 package floatbits
 
+import "math"
+
 // Float64bits returns the IEEE 754 binary representation of f, with the sign
 // bit of f and the result in the same bit position.
 func Float64bits(f float64) uint64 {
-	return runtimeFloat64bits(f)
+	return math.Float64bits(f)
 }
 
 // Float64frombits returns the floating-point number corresponding to b, with
 // the sign bit of b and the result in the same bit position.
 func Float64frombits(b uint64) float64 {
-	return runtimeFloat64frombits(b)
+	return math.Float64frombits(b)
 }
 
 // Float32bits returns the IEEE 754 binary representation of f, with the sign
 // bit of f and the result in the same bit position.
 func Float32bits(f float32) uint32 {
-	return runtimeFloat32bits(f)
+	return math.Float32bits(f)
 }
 
 // Float32frombits returns the floating-point number corresponding to b, with
 // the sign bit of b and the result in the same bit position.
 func Float32frombits(b uint32) float32 {
-	return runtimeFloat32frombits(b)
+	return math.Float32frombits(b)
 }
 
-// These declarations are matched by exact package and function identity and
-// lowered to bit reinterpretation instructions that preserve the IEEE payload.
-func runtimeFloat64bits(float64) uint64 {
-	panic("floatbits intrinsic")
+// Abs returns the magnitude of f, clearing its sign bit, including for zero.
+func Abs(f float64) float64 {
+	return math.Abs(f)
 }
 
-func runtimeFloat64frombits(uint64) float64 {
-	panic("floatbits intrinsic")
+// Signbit reports the sign bit, including for zero and NaN.
+func Signbit(f float64) bool {
+	return math.Signbit(f)
 }
 
-func runtimeFloat32bits(float32) uint32 {
-	panic("floatbits intrinsic")
+// Copysign returns the magnitude of x with the sign bit of y.
+func Copysign(x float64, y float64) float64 {
+	return math.Copysign(x, y)
 }
 
-func runtimeFloat32frombits(uint32) float32 {
-	panic("floatbits intrinsic")
+// Inf returns positive infinity for sign >= 0 and negative infinity otherwise.
+func Inf(sign int) float64 {
+	return math.Inf(sign)
+}
+
+// NaN returns an IEEE not-a-number value.
+func NaN() float64 {
+	return math.NaN()
+}
+
+// IsNaN reports whether f is a not-a-number value.
+func IsNaN(f float64) bool {
+	return math.IsNaN(f)
+}
+
+// IsInf reports whether f is infinite with the requested sign; zero accepts either sign.
+func IsInf(f float64, sign int) bool {
+	return math.IsInf(f, sign)
+}
+
+// Ldexp returns frac multiplied by 2**exp, preserving signed zero and non-finite values.
+func Ldexp(frac float64, exp int) float64 {
+	// Beyond this range every finite nonzero float overflows or underflows.
+	// Clamp before math.Ldexp adds the exponent of frac.
+	return math.Ldexp(frac, max(-2100, min(exp, 2100)))
 }

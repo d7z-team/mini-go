@@ -14,15 +14,15 @@ import (
 // typeInfo holds details for the xml representation of a type.
 type typeInfo struct {
 	xmlname *fieldInfo
-	fields []fieldInfo
+	fields  []fieldInfo
 }
 
 // fieldInfo holds details for the xml representation of a single field.
 type fieldInfo struct {
-	idx []int
-	name string
-	xmlns string
-	flags fieldFlags
+	idx     []int
+	name    string
+	xmlns   string
+	flags   fieldFlags
 	parents []string
 }
 
@@ -46,7 +46,7 @@ const (
 
 var tinfoMap sync.Map // map[reflect.Type]*typeInfo
 
-var nameType = reflect.TypeOf(Name{})
+var nameType = reflect.TypeFor[Name]()
 
 // getTypeInfo returns the typeInfo structure with details necessary
 // for marshaling and unmarshaling typ.
@@ -127,52 +127,52 @@ func structFieldInfo(typ reflect.Type, f *reflect.StructField) (*fieldInfo, erro
 		tag = tokens[0]
 		for _, flag := range tokens[1:] {
 			switch flag {
-				case "attr":
-					finfo.flags |= fAttr
-				case "cdata":
-					finfo.flags |= fCDATA
-				case "chardata":
-					finfo.flags |= fCharData
-				case "innerxml":
-					finfo.flags |= fInnerXML
-				case "comment":
-					finfo.flags |= fComment
-				case "any":
-					finfo.flags |= fAny
-				case "omitempty":
-					finfo.flags |= fOmitEmpty
+			case "attr":
+				finfo.flags |= fAttr
+			case "cdata":
+				finfo.flags |= fCDATA
+			case "chardata":
+				finfo.flags |= fCharData
+			case "innerxml":
+				finfo.flags |= fInnerXML
+			case "comment":
+				finfo.flags |= fComment
+			case "any":
+				finfo.flags |= fAny
+			case "omitempty":
+				finfo.flags |= fOmitEmpty
 			}
 		}
 
 		// Validate the flags used.
 		valid := true
 		switch mode := finfo.flags & fMode; mode {
-			case 0:
-				finfo.flags |= fElement
-			case fAttr, fCDATA, fCharData, fInnerXML, fComment, fAny, fAny | fAttr:
-				if f.Name == xmlName || tag != "" && mode != fAttr {
-					valid = false
-				}
-			default:
-				// This will also catch multiple modes in a single field.
+		case 0:
+			finfo.flags |= fElement
+		case fAttr, fCDATA, fCharData, fInnerXML, fComment, fAny, fAny | fAttr:
+			if f.Name == xmlName || tag != "" && mode != fAttr {
 				valid = false
+			}
+		default:
+			// This will also catch multiple modes in a single field.
+			valid = false
 		}
-		if finfo.flags & fMode == fAny {
+		if finfo.flags&fMode == fAny {
 			finfo.flags |= fElement
 		}
-		if finfo.flags & fOmitEmpty != 0 && finfo.flags & (fElement | fAttr) == 0 {
+		if finfo.flags&fOmitEmpty != 0 && finfo.flags&(fElement|fAttr) == 0 {
 			valid = false
 		}
 		if !valid {
 			return nil, fmt.Errorf("xml: invalid tag in field %s of type %s: %q",
-			f.Name, typ, f.Tag.Get("xml"))
+				f.Name, typ, f.Tag.Get("xml"))
 		}
 	}
 
 	// Use of xmlns without a name is not allowed.
 	if finfo.xmlns != "" && tag == "" {
 		return nil, fmt.Errorf("xml: namespace without name in field %s of type %s: %q",
-		f.Name, typ, f.Tag.Get("xml"))
+			f.Name, typ, f.Tag.Get("xml"))
 	}
 
 	if f.Name == xmlName {
@@ -200,26 +200,26 @@ func structFieldInfo(typ reflect.Type, f *reflect.StructField) (*fieldInfo, erro
 	if parents[0] == "" {
 		parents[0] = f.Name
 	}
-	if parents[len(parents) - 1] == "" {
+	if parents[len(parents)-1] == "" {
 		return nil, fmt.Errorf("xml: trailing '>' in field %s of type %s", f.Name, typ)
 	}
-	finfo.name = parents[len(parents) - 1]
+	finfo.name = parents[len(parents)-1]
 	if len(parents) > 1 {
 		if (finfo.flags & fElement) == 0 {
 			return nil, fmt.Errorf("xml: %s chain not valid with %s flag", tag, strings.Join(tokens[1:], ","))
 		}
-		finfo.parents = parents[:len(parents) - 1]
+		finfo.parents = parents[:len(parents)-1]
 	}
 
 	// If the field type has an XMLName field, the names must match
 	// so that the behavior of both marshaling and unmarshaling
 	// is straightforward and unambiguous.
-	if finfo.flags & fElement != 0 {
+	if finfo.flags&fElement != 0 {
 		ftyp := f.Type
 		xmlname := lookupXMLName(ftyp)
 		if xmlname != nil && xmlname.name != finfo.name {
 			return nil, fmt.Errorf("xml: name %q in tag of %s.%s conflicts with name %q in %s.XMLName",
-			finfo.name, typ, f.Name, xmlname.name, ftyp)
+				finfo.name, typ, f.Name, xmlname.name, ftyp)
 		}
 	}
 	return finfo, nil
@@ -260,11 +260,11 @@ func lookupXMLName(typ reflect.Type) (xmlname *fieldInfo) {
 // It is okay for field paths to share a common, shorter prefix.
 func addFieldInfo(typ reflect.Type, tinfo *typeInfo, newf *fieldInfo) error {
 	var conflicts []int
-	Loop:
+Loop:
 	// First, figure all conflicts. Most working code will have none.
 	for i := range tinfo.fields {
 		oldf := &tinfo.fields[i]
-		if oldf.flags & fMode != newf.flags & fMode {
+		if oldf.flags&fMode != newf.flags&fMode {
 			continue
 		}
 		if oldf.xmlns != "" && newf.xmlns != "" && oldf.xmlns != newf.xmlns {
@@ -318,8 +318,8 @@ func addFieldInfo(typ reflect.Type, tinfo *typeInfo, newf *fieldInfo) error {
 	// so drop the conflicting fields from tinfo and append the new one.
 	for c := len(conflicts) - 1; c >= 0; c-- {
 		i := conflicts[c]
-		copy(tinfo.fields[i:], tinfo.fields[i + 1:])
-		tinfo.fields = tinfo.fields[:len(tinfo.fields) - 1]
+		copy(tinfo.fields[i:], tinfo.fields[i+1:])
+		tinfo.fields = tinfo.fields[:len(tinfo.fields)-1]
 	}
 	tinfo.fields = append(tinfo.fields, *newf)
 	return nil
@@ -328,25 +328,17 @@ func addFieldInfo(typ reflect.Type, tinfo *typeInfo, newf *fieldInfo) error {
 // A TagPathError represents an error in the unmarshaling process
 // caused by the use of field tags with conflicting paths.
 type TagPathError struct {
-	// Struct is the struct type containing the conflicting fields.
-	Struct reflect.Type
-	// Field1 is the first conflicting field name.
-	Field1 string
-	// Tag1 is the first conflicting field tag.
-	Tag1 string
-	// Field2 is the second conflicting field name.
-	Field2 string
-	// Tag2 is the second conflicting field tag.
-	Tag2 string
+	Struct       reflect.Type
+	Field1, Tag1 string
+	Field2, Tag2 string
 }
 
-// Error returns a description of the conflicting XML field paths.
 func (e *TagPathError) Error() string {
 	return fmt.Sprintf("%s field %q with tag %q conflicts with field %q with tag %q", e.Struct, e.Field1, e.Tag1, e.Field2, e.Tag2)
 }
 
 const (
-	initNilPointers = true
+	initNilPointers     = true
 	dontInitNilPointers = false
 )
 

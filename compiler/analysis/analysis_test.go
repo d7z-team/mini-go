@@ -37,6 +37,37 @@ func TestCheckProgramIndexesExactDefinitionsAndUses(t *testing.T) {
 	}
 }
 
+func TestCheckWorkspaceRebindsRenamedImport(t *testing.T) {
+	checkImport := func(name string, previous *WorkspaceResult) WorkspaceResult {
+		sources, err := workspace.NewMemorySourceSet([]workspace.SourcePackage{
+			{ModulePath: "example/v2", Files: []source.File{{Path: "values.mgo", Text: "package " + name + "\nconst Value = 1\n"}}},
+			{ModulePath: "example", Files: []source.File{{Path: "use.mgo", Text: `package example
+import "example/v2"
+var Answer = values.Value
+`}}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := CheckWorkspace(WorkspaceRequest{Root: "example", Sources: sources, Previous: previous})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	initial := checkImport("values", nil)
+	if source.HasErrors(initial.Diagnostics) {
+		t.Fatal(initial.Diagnostics)
+	}
+	renamed := checkImport("renamed", &initial)
+	for _, d := range renamed.Diagnostics {
+		if d.Code == "semantic.identifier.unknown" && d.ModulePath == "example" {
+			return
+		}
+	}
+	t.Fatalf("expected unresolved values after package rename, got %v", renamed.Diagnostics)
+}
+
 func TestProjectPublicAPIUsesSemanticTypes(t *testing.T) {
 	parsed := parser.ParseSource("example/api", "api.mgo", `package api
 const Answer int = 42

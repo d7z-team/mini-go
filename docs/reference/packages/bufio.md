@@ -83,7 +83,7 @@ MaxScanTokenSize is the maximum size used to buffer a token unless the user prov
 ### var ErrAdvanceTooFar
 
 ```go
-var ErrAdvanceTooFar = errors.New("bufio.Scanner: SplitFunc returns advance count beyond input")
+var ErrAdvanceTooFar   = errors.New("bufio.Scanner: SplitFunc returns advance count beyond input")
 ```
 
 Errors returned by Scanner.
@@ -91,16 +91,14 @@ Errors returned by Scanner.
 ### var ErrBadReadCount
 
 ```go
-var ErrBadReadCount = errors.New("bufio.Scanner: Read returned impossible count")
+var ErrBadReadCount    = errors.New("bufio.Scanner: Read returned impossible count")
 ```
 
 ### var ErrBufferFull
 
 ```go
-var ErrBufferFull = errors.New("bufio: buffer full")
+var ErrBufferFull        = errors.New("bufio: buffer full")
 ```
-
-ErrBufferFull is returned when a requested operation needs more data than the configured buffer can hold.
 
 ### var ErrFinalToken
 
@@ -118,15 +116,11 @@ The value is useful to stop processing early or when it is necessary to deliver 
 var ErrInvalidUnreadByte = errors.New("bufio: invalid use of UnreadByte")
 ```
 
-ErrInvalidUnreadByte is returned when UnreadByte cannot undo the preceding operation.
-
 ### var ErrInvalidUnreadRune
 
 ```go
 var ErrInvalidUnreadRune = errors.New("bufio: invalid use of UnreadRune")
 ```
-
-ErrInvalidUnreadRune is returned when UnreadRune cannot undo the preceding operation.
 
 ### var ErrNegativeAdvance
 
@@ -137,15 +131,13 @@ var ErrNegativeAdvance = errors.New("bufio.Scanner: SplitFunc returns negative a
 ### var ErrNegativeCount
 
 ```go
-var ErrNegativeCount = errors.New("bufio: negative count")
+var ErrNegativeCount     = errors.New("bufio: negative count")
 ```
-
-ErrNegativeCount is returned when an operation receives a negative count.
 
 ### var ErrTooLong
 
 ```go
-var ErrTooLong = errors.New("bufio.Scanner: token too long")
+var ErrTooLong         = errors.New("bufio.Scanner: token too long")
 ```
 
 ## Functions
@@ -153,7 +145,7 @@ var ErrTooLong = errors.New("bufio.Scanner: token too long")
 ### func NewReadWriter
 
 ```go
-func NewReadWriter(reader *Reader, writer *Writer) *ReadWriter
+func NewReadWriter(r *Reader, w *Writer) *ReadWriter
 ```
 
 NewReadWriter allocates a new [ReadWriter](bufio.md#type-readwriter) that dispatches to r and w.
@@ -161,7 +153,7 @@ NewReadWriter allocates a new [ReadWriter](bufio.md#type-readwriter) that dispat
 ### func NewReader
 
 ```go
-func NewReader(reader io.Reader) *Reader
+func NewReader(rd io.Reader) *Reader
 ```
 
 NewReader returns a new [Reader](bufio.md#type-reader) whose buffer has the default size.
@@ -169,7 +161,7 @@ NewReader returns a new [Reader](bufio.md#type-reader) whose buffer has the defa
 ### func NewReaderSize
 
 ```go
-func NewReaderSize(reader io.Reader, size int) *Reader
+func NewReaderSize(rd io.Reader, size int) *Reader
 ```
 
 NewReaderSize returns a new [Reader](bufio.md#type-reader) whose buffer has at least the specified size. If the argument io.Reader is already a [Reader](bufio.md#type-reader) with large enough size, it returns the underlying [Reader](bufio.md#type-reader).
@@ -177,7 +169,7 @@ NewReaderSize returns a new [Reader](bufio.md#type-reader) whose buffer has at l
 ### func NewScanner
 
 ```go
-func NewScanner(reader io.Reader) *Scanner
+func NewScanner(r io.Reader) *Scanner
 ```
 
 NewScanner returns a new [Scanner](bufio.md#type-scanner) to read from r. The split function defaults to [ScanLines](bufio.md#func-scanlines).
@@ -185,7 +177,7 @@ NewScanner returns a new [Scanner](bufio.md#type-scanner) to read from r. The sp
 ### func NewWriter
 
 ```go
-func NewWriter(writer io.Writer) *Writer
+func NewWriter(w io.Writer) *Writer
 ```
 
 NewWriter returns a new [Writer](bufio.md#type-writer) whose buffer has the default size. If the argument io.Writer is already a [Writer](bufio.md#type-writer) with large enough buffer size, it returns the underlying [Writer](bufio.md#type-writer).
@@ -193,7 +185,7 @@ NewWriter returns a new [Writer](bufio.md#type-writer) whose buffer has the defa
 ### func NewWriterSize
 
 ```go
-func NewWriterSize(writer io.Writer, size int) *Writer
+func NewWriterSize(w io.Writer, size int) *Writer
 ```
 
 NewWriterSize returns a new [Writer](bufio.md#type-writer) whose buffer has at least the specified size. If the argument io.Writer is already a [Writer](bufio.md#type-writer) with large enough size, it returns the underlying [Writer](bufio.md#type-writer).
@@ -201,7 +193,7 @@ NewWriterSize returns a new [Writer](bufio.md#type-writer) whose buffer has at l
 ### func ScanBytes
 
 ```go
-func ScanBytes(data []byte, atEOF bool) (int, []byte, error)
+func ScanBytes(data []byte, atEOF bool) (advance int, token []byte, err error)
 ```
 
 ScanBytes is a split function for a [Scanner](bufio.md#type-scanner) that returns each byte as a token.
@@ -209,7 +201,7 @@ ScanBytes is a split function for a [Scanner](bufio.md#type-scanner) that return
 ### func ScanLines
 
 ```go
-func ScanLines(data []byte, atEOF bool) (int, []byte, error)
+func ScanLines(data []byte, atEOF bool) (advance int, token []byte, err error)
 ```
 
 ScanLines is a split function for a [Scanner](bufio.md#type-scanner) that returns each line of text, stripped of any trailing end-of-line marker. The returned line may be empty. The end-of-line marker is one optional carriage return followed by one mandatory newline. In regular expression notation, it is \`\\r?\\n\`. The last non-empty line of input will be returned even if it has no newline.
@@ -217,7 +209,7 @@ ScanLines is a split function for a [Scanner](bufio.md#type-scanner) that return
 ### func ScanRunes
 
 ```go
-func ScanRunes(data []byte, atEOF bool) (int, []byte, error)
+func ScanRunes(data []byte, atEOF bool) (advance int, token []byte, err error)
 ```
 
 ScanRunes is a split function for a [Scanner](bufio.md#type-scanner) that returns each UTF-8-encoded rune as a token. The sequence of runes returned is equivalent to that from a range loop over the input as a string, which means that erroneous UTF-8 encodings translate to U+FFFD = "\\xef\\xbf\\xbd". Because of the Scan interface, this makes it impossible for the client to distinguish correctly encoded replacement runes from encoding errors.
@@ -225,7 +217,7 @@ ScanRunes is a split function for a [Scanner](bufio.md#type-scanner) that return
 ### func ScanWords
 
 ```go
-func ScanWords(data []byte, atEOF bool) (int, []byte, error)
+func ScanWords(data []byte, atEOF bool) (advance int, token []byte, err error)
 ```
 
 ScanWords is a split function for a [Scanner](bufio.md#type-scanner) that returns each space-separated word of text, with surrounding spaces deleted. It will never return an empty string. The definition of space is set by unicode.IsSpace.
@@ -246,15 +238,11 @@ ReadWriter stores pointers to a [Reader](bufio.md#type-reader) and a [Writer](bu
 *Reader
 ```
 
-Reader provides the buffered input side of a ReadWriter.
-
 #### field ReadWriter.Writer
 
 ```go
 *Writer
 ```
-
-Writer provides the buffered output side of a ReadWriter.
 
 ### type Reader
 
@@ -262,12 +250,12 @@ Writer provides the buffered output side of a ReadWriter.
 type Reader struct { ... }
 ```
 
-Reader implements buffering for an io.Reader object. A new Reader is created by calling [NewReader](bufio.md#func-newreader) or [NewReaderSize](bufio.md#func-newreadersize); alternatively the zero value of a Reader may be used after calling \[Reset] on it.
+Reader implements buffering for an io.Reader object. A new Reader is created by calling [NewReader](bufio.md#func-newreader) or [NewReaderSize](bufio.md#func-newreadersize); alternatively the zero value of a Reader may be used after calling [Reader.Reset](bufio.md#func-readerreset) on it.
 
 #### func Reader.Buffered
 
 ```go
-func (reader *Reader) Buffered() int
+func (b *Reader) Buffered() int
 ```
 
 Buffered returns the number of bytes that can be read from the current buffer.
@@ -275,7 +263,7 @@ Buffered returns the number of bytes that can be read from the current buffer.
 #### func Reader.Discard
 
 ```go
-func (reader *Reader) Discard(count int) (int, error)
+func (b *Reader) Discard(n int) (discarded int, err error)
 ```
 
 Discard skips the next n bytes, returning the number of bytes discarded.
@@ -285,7 +273,7 @@ If Discard skips fewer than n bytes, it also returns an error. If 0 \<= n \<= b.
 #### func Reader.Peek
 
 ```go
-func (reader *Reader) Peek(count int) ([]byte, error)
+func (b *Reader) Peek(n int) ([]byte, error)
 ```
 
 Peek returns the next n bytes without advancing the reader. The bytes stop being valid at the next read call. If necessary, Peek will read more bytes into the buffer in order to make n bytes available. If Peek returns fewer than n bytes, it also returns an error explaining why the read is short. The error is [ErrBufferFull](bufio.md#var-errbufferfull) if n is larger than b's buffer size.
@@ -295,7 +283,7 @@ Calling Peek prevents a [Reader.UnreadByte](bufio.md#func-readerunreadbyte) or [
 #### func Reader.Read
 
 ```go
-func (reader *Reader) Read(target []byte) (int, error)
+func (b *Reader) Read(p []byte) (n int, err error)
 ```
 
 Read reads data into p. It returns the number of bytes read into p. The bytes are taken from at most one Read on the underlying [Reader](bufio.md#type-reader), hence n may be less than len(p). To read exactly len(p) bytes, use io.ReadFull(b, p). If the underlying [Reader](bufio.md#type-reader) can return a non-zero count with io.EOF, then this Read method can do so as well; see the [io.Reader](io.md#type-reader) docs.
@@ -303,7 +291,7 @@ Read reads data into p. It returns the number of bytes read into p. The bytes ar
 #### func Reader.ReadByte
 
 ```go
-func (reader *Reader) ReadByte() (byte, error)
+func (b *Reader) ReadByte() (byte, error)
 ```
 
 ReadByte reads and returns a single byte. If no byte is available, returns an error.
@@ -311,7 +299,7 @@ ReadByte reads and returns a single byte. If no byte is available, returns an er
 #### func Reader.ReadBytes
 
 ```go
-func (reader *Reader) ReadBytes(delimiter byte) ([]byte, error)
+func (b *Reader) ReadBytes(delim byte) ([]byte, error)
 ```
 
 ReadBytes reads until the first occurrence of delim in the input, returning a slice containing the data up to and including the delimiter. If ReadBytes encounters an error before finding a delimiter, it returns the data read before the error and the error itself (often io.EOF). ReadBytes returns err != nil if and only if the returned data does not end in delim. For simple uses, a Scanner may be more convenient.
@@ -319,7 +307,7 @@ ReadBytes reads until the first occurrence of delim in the input, returning a sl
 #### func Reader.ReadLine
 
 ```go
-func (reader *Reader) ReadLine() ([]byte, bool, error)
+func (b *Reader) ReadLine() (line []byte, isPrefix bool, err error)
 ```
 
 ReadLine is a low-level line-reading primitive. Most callers should use [Reader.ReadBytes](bufio.md#func-readerreadbytes)('\\n') or [Reader.ReadString](bufio.md#func-readerreadstring)('\\n') instead or use a [Scanner](bufio.md#type-scanner).
@@ -331,7 +319,7 @@ The text returned from ReadLine does not include the line end ("\\r\\n" or "\\n"
 #### func Reader.ReadRune
 
 ```go
-func (reader *Reader) ReadRune() (rune, int, error)
+func (b *Reader) ReadRune() (r rune, size int, err error)
 ```
 
 ReadRune reads a single UTF-8 encoded Unicode character and returns the rune and its size in bytes. If the encoded rune is invalid, it consumes one byte and returns unicode.ReplacementChar (U+FFFD) with a size of 1.
@@ -339,7 +327,7 @@ ReadRune reads a single UTF-8 encoded Unicode character and returns the rune and
 #### func Reader.ReadSlice
 
 ```go
-func (reader *Reader) ReadSlice(delimiter byte) ([]byte, error)
+func (b *Reader) ReadSlice(delim byte) (line []byte, err error)
 ```
 
 ReadSlice reads until the first occurrence of delim in the input, returning a slice pointing at the bytes in the buffer. The bytes stop being valid at the next read. If ReadSlice encounters an error before finding a delimiter, it returns all the data in the buffer and the error itself (often io.EOF). ReadSlice fails with error [ErrBufferFull](bufio.md#var-errbufferfull) if the buffer fills without a delim. Because the data returned from ReadSlice will be overwritten by the next I/O operation, most clients should use [Reader.ReadBytes](bufio.md#func-readerreadbytes) or ReadString instead. ReadSlice returns err != nil if and only if line does not end in delim.
@@ -347,7 +335,7 @@ ReadSlice reads until the first occurrence of delim in the input, returning a sl
 #### func Reader.ReadString
 
 ```go
-func (reader *Reader) ReadString(delimiter byte) (string, error)
+func (b *Reader) ReadString(delim byte) (string, error)
 ```
 
 ReadString reads until the first occurrence of delim in the input, returning a string containing the data up to and including the delimiter. If ReadString encounters an error before finding a delimiter, it returns the data read before the error and the error itself (often io.EOF). ReadString returns err != nil if and only if the returned data does not end in delim. For simple uses, a Scanner may be more convenient.
@@ -355,7 +343,7 @@ ReadString reads until the first occurrence of delim in the input, returning a s
 #### func Reader.Reset
 
 ```go
-func (reader *Reader) Reset(source io.Reader)
+func (b *Reader) Reset(r io.Reader)
 ```
 
 Reset discards any buffered data, resets all state, and switches the buffered reader to read from r. Calling Reset on the zero value of [Reader](bufio.md#type-reader) initializes the internal buffer to the default size. Calling b.Reset(b) (that is, resetting a [Reader](bufio.md#type-reader) to itself) does nothing.
@@ -363,7 +351,7 @@ Reset discards any buffered data, resets all state, and switches the buffered re
 #### func Reader.Size
 
 ```go
-func (reader *Reader) Size() int
+func (b *Reader) Size() int
 ```
 
 Size returns the size of the underlying buffer in bytes.
@@ -371,7 +359,7 @@ Size returns the size of the underlying buffer in bytes.
 #### func Reader.UnreadByte
 
 ```go
-func (reader *Reader) UnreadByte() error
+func (b *Reader) UnreadByte() error
 ```
 
 UnreadByte unreads the last byte. Only the most recently read byte can be unread.
@@ -381,7 +369,7 @@ UnreadByte returns an error if the most recent method called on the [Reader](buf
 #### func Reader.UnreadRune
 
 ```go
-func (reader *Reader) UnreadRune() error
+func (b *Reader) UnreadRune() error
 ```
 
 UnreadRune unreads the last rune. If the most recent method called on the [Reader](bufio.md#type-reader) was not a [Reader.ReadRune](bufio.md#func-readerreadrune), [Reader.UnreadRune](bufio.md#func-readerunreadrune) returns an error. (In this regard it is stricter than [Reader.UnreadByte](bufio.md#func-readerunreadbyte), which will unread the last byte from any read operation.)
@@ -389,7 +377,7 @@ UnreadRune unreads the last rune. If the most recent method called on the [Reade
 #### func Reader.WriteTo
 
 ```go
-func (reader *Reader) WriteTo(writer io.Writer) (int64, error)
+func (b *Reader) WriteTo(w io.Writer) (n int64, err error)
 ```
 
 WriteTo implements io.WriterTo. This may make multiple calls to the [Reader.Read](bufio.md#func-readerread) method of the underlying [Reader](bufio.md#type-reader). If the underlying reader supports the [Reader.WriteTo](bufio.md#func-readerwriteto) method, this calls the underlying [Reader.WriteTo](bufio.md#func-readerwriteto) without buffering.
@@ -407,7 +395,7 @@ Scanning stops unrecoverably at EOF, the first I/O error, or a token too large t
 #### func Scanner.Buffer
 
 ```go
-func (scanner *Scanner) Buffer(buffer []byte, max int)
+func (s *Scanner) Buffer(buf []byte, max int)
 ```
 
 Buffer controls memory allocation by the Scanner. It sets the initial buffer to use when scanning and the maximum size of buffer that may be allocated during scanning. The contents of the buffer are ignored.
@@ -421,7 +409,7 @@ Buffer panics if it is called after scanning has started.
 #### func Scanner.Bytes
 
 ```go
-func (scanner *Scanner) Bytes() []byte
+func (s *Scanner) Bytes() []byte
 ```
 
 Bytes returns the most recent token generated by a call to [Scanner.Scan](bufio.md#func-scannerscan). The underlying array may point to data that will be overwritten by a subsequent call to Scan. It does no allocation.
@@ -429,7 +417,7 @@ Bytes returns the most recent token generated by a call to [Scanner.Scan](bufio.
 #### func Scanner.Err
 
 ```go
-func (scanner *Scanner) Err() error
+func (s *Scanner) Err() error
 ```
 
 Err returns the first non-EOF error that was encountered by the [Scanner](bufio.md#type-scanner).
@@ -437,7 +425,7 @@ Err returns the first non-EOF error that was encountered by the [Scanner](bufio.
 #### func Scanner.Scan
 
 ```go
-func (scanner *Scanner) Scan() bool
+func (s *Scanner) Scan() bool
 ```
 
 Scan advances the [Scanner](bufio.md#type-scanner) to the next token, which will then be available through the [Scanner.Bytes](bufio.md#func-scannerbytes) or [Scanner.Text](bufio.md#func-scannertext) method. It returns false when there are no more tokens, either by reaching the end of the input or an error. After Scan returns false, the [Scanner.Err](bufio.md#func-scannererr) method will return any error that occurred during scanning, except that if it was [io.EOF](io.md#var-eof), [Scanner.Err](bufio.md#func-scannererr) will return nil. Scan panics if the split function returns too many empty tokens without advancing the input. This is a common error mode for scanners.
@@ -445,7 +433,7 @@ Scan advances the [Scanner](bufio.md#type-scanner) to the next token, which will
 #### func Scanner.Split
 
 ```go
-func (scanner *Scanner) Split(split SplitFunc)
+func (s *Scanner) Split(split SplitFunc)
 ```
 
 Split sets the split function for the [Scanner](bufio.md#type-scanner). The default split function is [ScanLines](bufio.md#func-scanlines).
@@ -455,7 +443,7 @@ Split panics if it is called after scanning has started.
 #### func Scanner.Text
 
 ```go
-func (scanner *Scanner) Text() string
+func (s *Scanner) Text() string
 ```
 
 Text returns the most recent token generated by a call to [Scanner.Scan](bufio.md#func-scannerscan) as a newly allocated string holding its bytes.
@@ -463,7 +451,7 @@ Text returns the most recent token generated by a call to [Scanner.Scan](bufio.m
 ### type SplitFunc
 
 ```go
-type SplitFunc func(data []byte, atEOF bool) (advance int, token []byte, err error
+type SplitFunc func(data []byte, atEOF bool) (advance int, token []byte, err error)
 ```
 
 SplitFunc is the signature of the split function used to tokenize the input. The arguments are an initial substring of the remaining unprocessed data and a flag, atEOF, that reports whether the [Reader](bufio.md#type-reader) has no more data to give. The return values are the number of bytes to advance the input and the next token to return to the user, if any, plus an error, if any.
@@ -485,7 +473,7 @@ Writer implements buffering for an [io.Writer](io.md#type-writer) object. If an 
 #### func Writer.Available
 
 ```go
-func (writer *Writer) Available() int
+func (b *Writer) Available() int
 ```
 
 Available returns how many bytes are unused in the buffer.
@@ -493,7 +481,7 @@ Available returns how many bytes are unused in the buffer.
 #### func Writer.AvailableBuffer
 
 ```go
-func (writer *Writer) AvailableBuffer() []byte
+func (b *Writer) AvailableBuffer() []byte
 ```
 
 AvailableBuffer returns an empty buffer with b.Available() capacity. This buffer is intended to be appended to and passed to an immediately succeeding [Writer.Write](bufio.md#func-writerwrite) call. The buffer is only valid until the next write operation on b.
@@ -501,7 +489,7 @@ AvailableBuffer returns an empty buffer with b.Available() capacity. This buffer
 #### func Writer.Buffered
 
 ```go
-func (writer *Writer) Buffered() int
+func (b *Writer) Buffered() int
 ```
 
 Buffered returns the number of bytes that have been written into the current buffer.
@@ -509,7 +497,7 @@ Buffered returns the number of bytes that have been written into the current buf
 #### func Writer.Flush
 
 ```go
-func (writer *Writer) Flush() error
+func (b *Writer) Flush() error
 ```
 
 Flush writes any buffered data to the underlying [io.Writer](io.md#type-writer).
@@ -517,7 +505,7 @@ Flush writes any buffered data to the underlying [io.Writer](io.md#type-writer).
 #### func Writer.ReadFrom
 
 ```go
-func (writer *Writer) ReadFrom(reader io.Reader) (int64, error)
+func (b *Writer) ReadFrom(r io.Reader) (n int64, err error)
 ```
 
 ReadFrom implements [io.ReaderFrom](io.md#type-readerfrom). If the underlying writer supports the ReadFrom method, this calls the underlying ReadFrom. If there is buffered data and an underlying ReadFrom, this fills the buffer and writes it before calling ReadFrom.
@@ -525,7 +513,7 @@ ReadFrom implements [io.ReaderFrom](io.md#type-readerfrom). If the underlying wr
 #### func Writer.Reset
 
 ```go
-func (writer *Writer) Reset(target io.Writer)
+func (b *Writer) Reset(w io.Writer)
 ```
 
 Reset discards any unflushed buffered data, clears any error, and resets b to write its output to w. Calling Reset on the zero value of [Writer](bufio.md#type-writer) initializes the internal buffer to the default size. Calling w.Reset(w) (that is, resetting a [Writer](bufio.md#type-writer) to itself) does nothing.
@@ -533,7 +521,7 @@ Reset discards any unflushed buffered data, clears any error, and resets b to wr
 #### func Writer.Size
 
 ```go
-func (writer *Writer) Size() int
+func (b *Writer) Size() int
 ```
 
 Size returns the size of the underlying buffer in bytes.
@@ -541,7 +529,7 @@ Size returns the size of the underlying buffer in bytes.
 #### func Writer.Write
 
 ```go
-func (writer *Writer) Write(data []byte) (int, error)
+func (b *Writer) Write(p []byte) (nn int, err error)
 ```
 
 Write writes the contents of p into the buffer. It returns the number of bytes written. If nn \< len(p), it also returns an error explaining why the write is short.
@@ -549,7 +537,7 @@ Write writes the contents of p into the buffer. It returns the number of bytes w
 #### func Writer.WriteByte
 
 ```go
-func (writer *Writer) WriteByte(value byte) error
+func (b *Writer) WriteByte(c byte) error
 ```
 
 WriteByte writes a single byte.
@@ -557,7 +545,7 @@ WriteByte writes a single byte.
 #### func Writer.WriteRune
 
 ```go
-func (writer *Writer) WriteRune(value rune) (int, error)
+func (b *Writer) WriteRune(r rune) (size int, err error)
 ```
 
 WriteRune writes a single Unicode code point, returning the number of bytes written and any error.
@@ -565,7 +553,7 @@ WriteRune writes a single Unicode code point, returning the number of bytes writ
 #### func Writer.WriteString
 
 ```go
-func (writer *Writer) WriteString(value string) (int, error)
+func (b *Writer) WriteString(s string) (int, error)
 ```
 
 WriteString writes a string. It returns the number of bytes written. If the count is less than len(s), it also returns an error explaining why the write is short.

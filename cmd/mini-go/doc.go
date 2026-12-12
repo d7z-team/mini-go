@@ -9,7 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/d7z-team/mini-go/compiler/analysis"
@@ -37,72 +37,50 @@ func runDoc(environment commandEnvironment, args []string, stdout, stderr io.Wri
 		selectors = []string{"./..."}
 	}
 
-	stdlibSources := stdlib.Open()
-	standardSourceSet, err := workspace.StandardLibrary(stdlibSources)
+	sources, err := workspace.StandardLibrary(stdlib.Open())
 	if err != nil {
 		return err
 	}
-	stdlibPaths, err := standardSourceSet.PackagePaths()
+	stdlibPaths, err := sources.PackagePaths()
 	if err != nil {
 		return err
 	}
-	stdlibSet := make(map[string]bool, len(stdlibPaths))
-	for _, modulePath := range stdlibPaths {
-		stdlibSet[modulePath] = true
-	}
-	needsModule := false
-	for _, selector := range selectors {
-		if selector == "./..." || selector != "std" && !stdlibSet[strings.TrimSpace(selector)] {
-			needsModule = true
-		}
-	}
-	var modulePaths []string
-	var sources workspace.SourceSet
-	sources = standardSourceSet
-	if needsModule {
-		module, err := sourceConfig.load(environment, false)
-		if err != nil {
-			return err
-		}
-		moduleSelectors := make([]string, 0, len(selectors))
-		for _, selector := range selectors {
-			if selector != "std" && !stdlibSet[strings.TrimSpace(selector)] {
-				moduleSelectors = append(moduleSelectors, selector)
-			}
-		}
-		modulePaths, err = workspace.SelectPackages(module.Root, module.Root, module.ModulePath, module.Documents, moduleSelectors)
-		if err != nil {
-			return err
-		}
-		sources, err = workspace.MergeSourceSets(module.Sources, standardSourceSet)
-		if err != nil {
-			return err
-		}
-	}
-	selected := map[string]bool{}
-	for _, modulePath := range modulePaths {
-		selected[modulePath] = true
-	}
+	stdlibPaths = slices.DeleteFunc(stdlibPaths, workspace.IsPrivateStandardPath)
+	var roots, moduleSelectors []string
 	for _, selector := range selectors {
 		selector = strings.TrimSpace(selector)
 		switch {
 		case selector == "std":
-			for _, modulePath := range stdlibPaths {
-				selected[modulePath] = true
-			}
-		case stdlibSet[selector]:
-			selected[selector] = true
+			roots = append(roots, stdlibPaths...)
+		case workspace.IsPrivateStandardPath(selector):
+			return fmt.Errorf("private standard package %q cannot be documented", selector)
+		case slices.Contains(stdlibPaths, selector):
+			roots = append(roots, selector)
+		default:
+			moduleSelectors = append(moduleSelectors, selector)
 		}
 	}
-	roots := make([]string, 0, len(selected))
-	for modulePath := range selected {
-		roots = append(roots, modulePath)
+	if len(moduleSelectors) > 0 {
+		module, err := sourceConfig.load(environment, false)
+		if err != nil {
+			return err
+		}
+		modulePaths, err := workspace.SelectPackages(module.Root, module.Root, module.ModulePath, module.Documents, moduleSelectors)
+		if err != nil {
+			return err
+		}
+		roots = append(roots, modulePaths...)
+		sources, err = workspace.MergeSourceSets(module.Sources, sources)
+		if err != nil {
+			return err
+		}
 	}
-	sort.Strings(roots)
+	slices.Sort(roots)
+	roots = slices.Compact(roots)
 	if len(roots) == 0 {
 		return errors.New("documentation selection contains no packages")
 	}
-	buildTarget, err := target.Normalize(target.Target{Tags: append([]string(nil), tags...)})
+	buildTarget, err := target.Normalize(target.Target{Tags: tags})
 	if err != nil {
 		return err
 	}
@@ -129,80 +107,96 @@ func runDoc(environment commandEnvironment, args []string, stdout, stderr io.Wri
 	if !filepath.IsAbs(output) {
 		output = environment.path(output)
 	}
+	output = filepath.Clean(output)
+	change, err := compareMarkdownTree(output, generated.Files)
+	if err != nil {
+		return err
+	}
 	if *check {
-		if err := compareMarkdownTree(output, generated.Files); err != nil {
-			return fmt.Errorf("generated documentation is stale: %w", err)
+		if change != "" {
+			return fmt.Errorf("generated documentation is stale: %s", change)
 		}
 		_, err = fmt.Fprintln(stdout, "documentation is current")
 		return err
 	}
-	if err := replaceMarkdownTree(output, generated.Files); err != nil {
-		return err
+	if change != "" {
+		if err := replaceMarkdownTree(output, generated.Files); err != nil {
+			return err
+		}
 	}
 	_, err = fmt.Fprintln(stdout, output)
 	return err
 }
 
-func compareMarkdownTree(root string, generated []docgen.File) error {
+// Return the first difference, but check ownership of the entire tree before
+// allowing replacement. An unrelated file is an error even in a stale tree.
+func compareMarkdownTree(root string, generated []docgen.File) (string, error) {
 	want := make(map[string][]byte, len(generated))
 	for _, file := range generated {
-		want[filepath.FromSlash(file.Path)] = file.Text
+		want[file.Path] = file.Text
 	}
-	actual := map[string]string{}
+	var change string
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
+			if path == root && errors.Is(walkErr, os.ErrNotExist) {
+				return nil
+			}
 			return walkErr
 		}
 		if entry.IsDir() {
 			return nil
 		}
-		relative, err := filepath.Rel(root, path)
+		if path == root || !entry.Type().IsRegular() || filepath.Ext(path) != ".md" {
+			return fmt.Errorf("unexpected documentation entry: %s", path)
+		}
+		name, err := filepath.Rel(root, path)
 		if err != nil {
 			return err
 		}
-		actual[relative] = path
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	for name, expected := range want {
-		path, ok := actual[name]
-		if !ok {
-			return fmt.Errorf("missing %s", filepath.ToSlash(name))
-		}
+		name = filepath.ToSlash(name)
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return err
 		}
-		if !bytes.Equal(data, expected) {
-			return fmt.Errorf("content differs for %s", filepath.ToSlash(name))
+		if !bytes.HasPrefix(data, []byte(docgen.GeneratedPrefix)) {
+			return fmt.Errorf("file not generated by mini-go doc: %s", path)
 		}
-		delete(actual, name)
-	}
-	if len(actual) != 0 {
-		names := make([]string, 0, len(actual))
-		for name := range actual {
-			names = append(names, filepath.ToSlash(name))
+		expected, ok := want[name]
+		if change == "" {
+			switch {
+			case !ok:
+				change = "unexpected " + name
+			case !bytes.Equal(data, expected):
+				change = "content differs for " + name
+			}
 		}
-		sort.Strings(names)
-		return fmt.Errorf("unexpected %s", names[0])
+		delete(want, name)
+		return nil
+	})
+	if err != nil || change != "" {
+		return change, err
 	}
-	return nil
+	for _, file := range generated {
+		if _, ok := want[file.Path]; ok {
+			return "missing " + file.Path, nil
+		}
+	}
+	return "", nil
 }
 
 func replaceMarkdownTree(root string, generated []docgen.File) error {
-	if err := compareMarkdownTree(root, generated); err == nil {
-		return nil
-	}
 	parent := filepath.Dir(root)
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return err
 	}
-	staging, err := os.MkdirTemp(parent, ".mini-go-doc-*")
+	temp, err := os.MkdirTemp(parent, ".mini-go-doc-*")
 	if err != nil {
 		return err
 	}
+	staging := filepath.Join(temp, "new")
+	backup := filepath.Join(temp, "old")
+	// Leave the old tree in place if restoring it fails.
+	defer os.Remove(temp)
 	defer os.RemoveAll(staging)
 	for _, file := range generated {
 		name := filepath.Join(staging, filepath.FromSlash(file.Path))
@@ -213,31 +207,17 @@ func replaceMarkdownTree(root string, generated []docgen.File) error {
 			return err
 		}
 	}
-	backup, err := os.MkdirTemp(parent, ".mini-go-doc-backup-*")
-	if err != nil {
-		return err
-	}
-	if err := os.Remove(backup); err != nil {
-		return err
-	}
-	defer os.RemoveAll(backup)
-	hadOutput := false
-	if _, err := os.Stat(root); err == nil {
-		if err := os.Rename(root, backup); err != nil {
-			return err
+	if err := os.Rename(root, backup); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return os.Rename(staging, root)
 		}
-		hadOutput = true
-	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	if err := os.Rename(staging, root); err != nil {
-		if hadOutput {
-			_ = os.Rename(backup, root)
+		if restoreErr := os.Rename(backup, root); restoreErr != nil {
+			return errors.Join(err, fmt.Errorf("restore documentation from %s: %w", backup, restoreErr))
 		}
 		return err
 	}
-	if hadOutput {
-		return os.RemoveAll(backup)
-	}
-	return nil
+	return os.RemoveAll(backup)
 }

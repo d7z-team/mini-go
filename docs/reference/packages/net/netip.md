@@ -8,7 +8,7 @@ package netip
 
 Package netip defines an IP address type that's a small value type. Building on that [Addr](netip.md#type-addr) type, the package also defines [AddrPort](netip.md#type-addrport) (an IP address and a port) and [Prefix](netip.md#type-prefix) (an IP address and a bit length prefix).
 
-[Addr](netip.md#type-addr) values are immutable and can be compared or used as map keys.
+Compared to the net.IP type, [Addr](netip.md#type-addr) type takes less memory, is immutable, and is comparable (supports == and being a map key).
 
 ## Index
 
@@ -98,15 +98,15 @@ Package netip defines an IP address type that's a small value type. Building on 
 ### func AddrFrom16
 
 ```go
-func AddrFrom16(value [16]byte) Addr
+func AddrFrom16(addr [16]byte) Addr
 ```
 
-AddrFrom16 returns the IPv6 address given by the bytes in addr. An IPv4-mapped IPv6 address is left as an IPv6 address. (Use Unmap to convert them if needed.)
+AddrFrom16 returns the IPv6 address given by the bytes in addr. An IPv4-mapped IPv6 address is left as an IPv6 address. (Use [Addr.Unmap](netip.md#func-addrunmap) to convert them if needed.)
 
 ### func AddrFrom4
 
 ```go
-func AddrFrom4(value [4]byte) Addr
+func AddrFrom4(addr [4]byte) Addr
 ```
 
 AddrFrom4 returns the address of the IPv4 address given by the bytes in addr.
@@ -114,15 +114,15 @@ AddrFrom4 returns the address of the IPv4 address given by the bytes in addr.
 ### func AddrFromSlice
 
 ```go
-func AddrFromSlice(value []byte) (Addr, bool)
+func AddrFromSlice(slice []byte) (ip Addr, ok bool)
 ```
 
-AddrFromSlice parses the 4- or 16-byte byte slice as an IPv4 or IPv6 address. If slice's length is not 4 or 16, AddrFromSlice returns [Addr](netip.md#type-addr){}, false.
+AddrFromSlice parses the 4- or 16-byte byte slice as an IPv4 or IPv6 address. Note that a net.IP can be passed directly as the \[]byte argument. If slice's length is not 4 or 16, AddrFromSlice returns [Addr](netip.md#type-addr){}, false.
 
 ### func AddrPortFrom
 
 ```go
-func AddrPortFrom(address Addr, port uint16) AddrPort
+func AddrPortFrom(ip Addr, port uint16) AddrPort
 ```
 
 AddrPortFrom returns an [AddrPort](netip.md#type-addrport) with the provided IP and port. It does not allocate.
@@ -170,7 +170,7 @@ IPv6Unspecified returns the IPv6 unspecified address "::".
 ### func MustParseAddr
 
 ```go
-func MustParseAddr(value string) Addr
+func MustParseAddr(s string) Addr
 ```
 
 MustParseAddr calls [ParseAddr](netip.md#func-parseaddr)(s) and panics on error. It is intended for use in tests with hard-coded strings.
@@ -178,7 +178,7 @@ MustParseAddr calls [ParseAddr](netip.md#func-parseaddr)(s) and panics on error.
 ### func MustParseAddrPort
 
 ```go
-func MustParseAddrPort(value string) AddrPort
+func MustParseAddrPort(s string) AddrPort
 ```
 
 MustParseAddrPort calls [ParseAddrPort](netip.md#func-parseaddrport)(s) and panics on error. It is intended for use in tests with hard-coded strings.
@@ -186,7 +186,7 @@ MustParseAddrPort calls [ParseAddrPort](netip.md#func-parseaddrport)(s) and pani
 ### func MustParsePrefix
 
 ```go
-func MustParsePrefix(value string) Prefix
+func MustParsePrefix(s string) Prefix
 ```
 
 MustParsePrefix calls [ParsePrefix](netip.md#func-parseprefix)(s) and panics on error. It is intended for use in tests with hard-coded strings.
@@ -194,7 +194,7 @@ MustParsePrefix calls [ParsePrefix](netip.md#func-parseprefix)(s) and panics on 
 ### func ParseAddr
 
 ```go
-func ParseAddr(value string) (Addr, error)
+func ParseAddr(s string) (Addr, error)
 ```
 
 ParseAddr parses s as an IP address, returning the result. The string s can be in dotted decimal ("192.0.2.1"), IPv6 ("2001:db8::68"), or IPv6 with a scoped addressing zone ("fe80::1cc0:3e8c:119f:c2e1%ens18").
@@ -202,7 +202,7 @@ ParseAddr parses s as an IP address, returning the result. The string s can be i
 ### func ParseAddrPort
 
 ```go
-func ParseAddrPort(value string) (AddrPort, error)
+func ParseAddrPort(s string) (AddrPort, error)
 ```
 
 ParseAddrPort parses s as an [AddrPort](netip.md#type-addrport).
@@ -212,7 +212,7 @@ It doesn't do any name resolution: both the address and the port must be numeric
 ### func ParsePrefix
 
 ```go
-func ParsePrefix(value string) (Prefix, error)
+func ParsePrefix(s string) (Prefix, error)
 ```
 
 ParsePrefix parses s as an IP address prefix. The string can be in the form "192.168.1.0/24" or "2001:db8::/32", the CIDR notation defined in RFC 4632 and RFC 4291. IPv6 zones are not permitted in prefixes, and an error will be returned if a zone is present.
@@ -222,7 +222,7 @@ Note that masked address bits are not zeroed. Use Masked for that.
 ### func PrefixFrom
 
 ```go
-func PrefixFrom(address Addr, bits int) Prefix
+func PrefixFrom(ip Addr, bits int) Prefix
 ```
 
 PrefixFrom returns a [Prefix](netip.md#type-prefix) with the provided IP address and bit prefix length.
@@ -239,16 +239,16 @@ If bits is less than zero or greater than ip.BitLen, [Prefix.Bits](netip.md#func
 type Addr struct { ... }
 ```
 
-Addr represents an IPv4 or IPv6 address (with or without a scoped addressing zone).
+Addr represents an IPv4 or IPv6 address (with or without a scoped addressing zone), similar to net.IP or net.IPAddr.
 
-Addr is immutable and comparable.
+Unlike net.IP or net.IPAddr, Addr is a comparable value type (it supports == and can be a map key) and is immutable.
 
 The zero Addr is not a valid IP address. Addr{} is distinct from both 0.0.0.0 and ::.
 
 #### func Addr.AppendBinary
 
 ```go
-func (address Addr) AppendBinary(dst []byte) ([]byte, error)
+func (ip Addr) AppendBinary(b []byte) ([]byte, error)
 ```
 
 AppendBinary implements the [encoding.BinaryAppender](../encoding.md#type-binaryappender) interface.
@@ -256,15 +256,15 @@ AppendBinary implements the [encoding.BinaryAppender](../encoding.md#type-binary
 #### func Addr.AppendText
 
 ```go
-func (address Addr) AppendText(dst []byte) ([]byte, error)
+func (ip Addr) AppendText(b []byte) ([]byte, error)
 ```
 
-AppendText implements the [encoding.TextAppender](../encoding.md#type-textappender) interface, It is the same as [Addr.AppendTo](netip.md#func-addrappendto).
+AppendText implements the [encoding.TextAppender](../encoding.md#type-textappender) interface. The encoding is the same as returned by [Addr.AppendTo](netip.md#func-addrappendto).
 
 #### func Addr.AppendTo
 
 ```go
-func (address Addr) AppendTo(dst []byte) []byte
+func (ip Addr) AppendTo(b []byte) []byte
 ```
 
 AppendTo appends a text encoding of ip, as generated by [Addr.MarshalText](netip.md#func-addrmarshaltext), to b and returns the extended buffer.
@@ -272,7 +272,7 @@ AppendTo appends a text encoding of ip, as generated by [Addr.MarshalText](netip
 #### func Addr.As16
 
 ```go
-func (address Addr) As16() [16]byte
+func (ip Addr) As16() (a16 [16]byte)
 ```
 
 As16 returns the IP address in its 16-byte representation. IPv4 addresses are returned as IPv4-mapped IPv6 addresses. IPv6 addresses with zones are returned without their zone (use the [Addr.Zone](netip.md#func-addrzone) method to get it). The ip zero value returns all zeroes.
@@ -280,7 +280,7 @@ As16 returns the IP address in its 16-byte representation. IPv4 addresses are re
 #### func Addr.As4
 
 ```go
-func (address Addr) As4() [4]byte
+func (ip Addr) As4() (a4 [4]byte)
 ```
 
 As4 returns an IPv4 or IPv4-in-IPv6 address in its 4-byte representation. If ip is the zero [Addr](netip.md#type-addr) or an IPv6 address, As4 panics. Note that 0.0.0.0 is not the zero Addr.
@@ -288,7 +288,7 @@ As4 returns an IPv4 or IPv4-in-IPv6 address in its 4-byte representation. If ip 
 #### func Addr.AsSlice
 
 ```go
-func (address Addr) AsSlice() []byte
+func (ip Addr) AsSlice() []byte
 ```
 
 AsSlice returns an IPv4 or IPv6 address in its respective 4-byte or 16-byte representation.
@@ -296,7 +296,7 @@ AsSlice returns an IPv4 or IPv6 address in its respective 4-byte or 16-byte repr
 #### func Addr.BitLen
 
 ```go
-func (address Addr) BitLen() int
+func (ip Addr) BitLen() int
 ```
 
 BitLen returns the number of bits in the IP address: 128 for IPv6, 32 for IPv4, and 0 for the zero [Addr](netip.md#type-addr).
@@ -306,7 +306,7 @@ Note that IPv4-mapped IPv6 addresses are considered IPv6 addresses and therefore
 #### func Addr.Compare
 
 ```go
-func (address Addr) Compare(other Addr) int
+func (ip Addr) Compare(ip2 Addr) int
 ```
 
 Compare returns an integer comparing two IPs. The result will be 0 if ip == ip2, -1 if ip \< ip2, and +1 if ip > ip2. The definition of "less than" is the same as the [Addr.Less](netip.md#func-addrless) method.
@@ -314,7 +314,7 @@ Compare returns an integer comparing two IPs. The result will be 0 if ip == ip2,
 #### func Addr.Is4
 
 ```go
-func (address Addr) Is4() bool
+func (ip Addr) Is4() bool
 ```
 
 Is4 reports whether ip is an IPv4 address.
@@ -324,7 +324,7 @@ It returns false for IPv4-mapped IPv6 addresses. See [Addr.Unmap](netip.md#func-
 #### func Addr.Is4In6
 
 ```go
-func (address Addr) Is4In6() bool
+func (ip Addr) Is4In6() bool
 ```
 
 Is4In6 reports whether ip is an "IPv4-mapped IPv6 address" as defined by RFC 4291. That is, it reports whether ip is in ::ffff:0:0/96.
@@ -332,7 +332,7 @@ Is4In6 reports whether ip is an "IPv4-mapped IPv6 address" as defined by RFC 429
 #### func Addr.Is6
 
 ```go
-func (address Addr) Is6() bool
+func (ip Addr) Is6() bool
 ```
 
 Is6 reports whether ip is an IPv6 address, including IPv4-mapped IPv6 addresses.
@@ -340,7 +340,7 @@ Is6 reports whether ip is an IPv6 address, including IPv4-mapped IPv6 addresses.
 #### func Addr.IsGlobalUnicast
 
 ```go
-func (address Addr) IsGlobalUnicast() bool
+func (ip Addr) IsGlobalUnicast() bool
 ```
 
 IsGlobalUnicast reports whether ip is a global unicast address.
@@ -352,7 +352,7 @@ For reference, see RFC 1122, RFC 4291, and RFC 4632.
 #### func Addr.IsInterfaceLocalMulticast
 
 ```go
-func (address Addr) IsInterfaceLocalMulticast() bool
+func (ip Addr) IsInterfaceLocalMulticast() bool
 ```
 
 IsInterfaceLocalMulticast reports whether ip is an IPv6 interface-local multicast address.
@@ -360,7 +360,7 @@ IsInterfaceLocalMulticast reports whether ip is an IPv6 interface-local multicas
 #### func Addr.IsLinkLocalMulticast
 
 ```go
-func (address Addr) IsLinkLocalMulticast() bool
+func (ip Addr) IsLinkLocalMulticast() bool
 ```
 
 IsLinkLocalMulticast reports whether ip is a link-local multicast address.
@@ -368,7 +368,7 @@ IsLinkLocalMulticast reports whether ip is a link-local multicast address.
 #### func Addr.IsLinkLocalUnicast
 
 ```go
-func (address Addr) IsLinkLocalUnicast() bool
+func (ip Addr) IsLinkLocalUnicast() bool
 ```
 
 IsLinkLocalUnicast reports whether ip is a link-local unicast address.
@@ -376,7 +376,7 @@ IsLinkLocalUnicast reports whether ip is a link-local unicast address.
 #### func Addr.IsLoopback
 
 ```go
-func (address Addr) IsLoopback() bool
+func (ip Addr) IsLoopback() bool
 ```
 
 IsLoopback reports whether ip is a loopback address.
@@ -384,7 +384,7 @@ IsLoopback reports whether ip is a loopback address.
 #### func Addr.IsMulticast
 
 ```go
-func (address Addr) IsMulticast() bool
+func (ip Addr) IsMulticast() bool
 ```
 
 IsMulticast reports whether ip is a multicast address.
@@ -392,15 +392,17 @@ IsMulticast reports whether ip is a multicast address.
 #### func Addr.IsPrivate
 
 ```go
-func (address Addr) IsPrivate() bool
+func (ip Addr) IsPrivate() bool
 ```
 
-IsPrivate reports whether ip is a private address, according to RFC 1918 (IPv4 addresses) and RFC 4193 (IPv6 addresses). That is, it reports whether ip is in 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, or fc00::/7.
+IsPrivate reports whether ip is a private address, according to RFC 1918 (IPv4 addresses) and RFC 4193 (IPv6 addresses). That is, it reports whether ip is in 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, or fc00::/7. This is the same as net.IP.IsPrivate.
+
+IsPrivate does not describe a security property of addresses, and should not be used for access control.
 
 #### func Addr.IsUnspecified
 
 ```go
-func (address Addr) IsUnspecified() bool
+func (ip Addr) IsUnspecified() bool
 ```
 
 IsUnspecified reports whether ip is an unspecified address, either the IPv4 address "0.0.0.0" or the IPv6 address "::".
@@ -410,7 +412,7 @@ Note that the zero [Addr](netip.md#type-addr) is not an unspecified address.
 #### func Addr.IsValid
 
 ```go
-func (address Addr) IsValid() bool
+func (ip Addr) IsValid() bool
 ```
 
 IsValid reports whether the [Addr](netip.md#type-addr) is an initialized address (not the zero Addr).
@@ -420,7 +422,7 @@ Note that "0.0.0.0" and "::" are both valid values.
 #### func Addr.Less
 
 ```go
-func (address Addr) Less(other Addr) bool
+func (ip Addr) Less(ip2 Addr) bool
 ```
 
 Less reports whether ip sorts before ip2. IP addresses sort first by length, then their address. IPv6 addresses with zones sort just after the same address without a zone.
@@ -428,7 +430,7 @@ Less reports whether ip sorts before ip2. IP addresses sort first by length, the
 #### func Addr.MarshalBinary
 
 ```go
-func (address Addr) MarshalBinary() ([]byte, error)
+func (ip Addr) MarshalBinary() ([]byte, error)
 ```
 
 MarshalBinary implements the [encoding.BinaryMarshaler](../encoding.md#type-binarymarshaler) interface. It returns a zero-length slice for the zero [Addr](netip.md#type-addr), the 4-byte form for an IPv4 address, and the 16-byte form with zone appended for an IPv6 address.
@@ -436,15 +438,15 @@ MarshalBinary implements the [encoding.BinaryMarshaler](../encoding.md#type-bina
 #### func Addr.MarshalText
 
 ```go
-func (address Addr) MarshalText() ([]byte, error)
+func (ip Addr) MarshalText() ([]byte, error)
 ```
 
-MarshalText implements the [encoding.TextMarshaler](../encoding.md#type-textmarshaler) interface, The encoding is the same as returned by [Addr.String](netip.md#func-addrstring), with one exception: If ip is the zero [Addr](netip.md#type-addr), the encoding is the empty string.
+MarshalText implements the [encoding.TextMarshaler](../encoding.md#type-textmarshaler) interface. The encoding is the same as returned by [Addr.String](netip.md#func-addrstring), with one exception: If ip is the zero [Addr](netip.md#type-addr), the encoding is the empty string.
 
 #### func Addr.Next
 
 ```go
-func (address Addr) Next() Addr
+func (ip Addr) Next() Addr
 ```
 
 Next returns the address following ip. If there is none, it returns the zero [Addr](netip.md#type-addr).
@@ -452,7 +454,7 @@ Next returns the address following ip. If there is none, it returns the zero [Ad
 #### func Addr.Prefix
 
 ```go
-func (address Addr) Prefix(bits int) (Prefix, error)
+func (ip Addr) Prefix(b int) (Prefix, error)
 ```
 
 Prefix keeps only the top b bits of IP, producing a Prefix of the specified length. If ip is a zero [Addr](netip.md#type-addr), Prefix always returns a zero Prefix and a nil error. Otherwise, if bits is less than zero or greater than ip.BitLen(), Prefix returns an error.
@@ -460,7 +462,7 @@ Prefix keeps only the top b bits of IP, producing a Prefix of the specified leng
 #### func Addr.Prev
 
 ```go
-func (address Addr) Prev() Addr
+func (ip Addr) Prev() Addr
 ```
 
 Prev returns the IP before ip. If there is none, it returns the IP zero value.
@@ -468,7 +470,7 @@ Prev returns the IP before ip. If there is none, it returns the IP zero value.
 #### func Addr.String
 
 ```go
-func (address Addr) String() string
+func (ip Addr) String() string
 ```
 
 String returns the string form of the IP address ip. It returns one of 5 forms:
@@ -484,7 +486,7 @@ Note that unlike package net's IP.String method, IPv4-mapped IPv6 addresses form
 #### func Addr.StringExpanded
 
 ```go
-func (address Addr) StringExpanded() string
+func (ip Addr) StringExpanded() string
 ```
 
 StringExpanded is like [Addr.String](netip.md#func-addrstring) but IPv6 addresses are expanded with leading zeroes and no "::" compression. For example, "2001:db8::1" becomes "2001:0db8:0000:0000:0000:0000:0000:0001".
@@ -492,7 +494,7 @@ StringExpanded is like [Addr.String](netip.md#func-addrstring) but IPv6 addresse
 #### func Addr.Unmap
 
 ```go
-func (address Addr) Unmap() Addr
+func (ip Addr) Unmap() Addr
 ```
 
 Unmap returns ip with any IPv4-mapped IPv6 address prefix removed.
@@ -502,25 +504,25 @@ That is, if ip is an IPv6 address wrapping an IPv4 address, it returns the wrapp
 #### func Addr.UnmarshalBinary
 
 ```go
-func (address *Addr) UnmarshalBinary(data []byte) error
+func (ip *Addr) UnmarshalBinary(b []byte) error
 ```
 
-UnmarshalBinary implements the [encoding.BinaryUnmarshaler](../encoding.md#type-binaryunmarshaler) interface. It expects data in the form generated by MarshalBinary.
+UnmarshalBinary implements the [encoding.BinaryUnmarshaler](../encoding.md#type-binaryunmarshaler) interface. It expects data in the form generated by [Addr.MarshalBinary](netip.md#func-addrmarshalbinary).
 
 #### func Addr.UnmarshalText
 
 ```go
-func (address *Addr) UnmarshalText(data []byte) error
+func (ip *Addr) UnmarshalText(text []byte) error
 ```
 
-UnmarshalText implements the encoding.TextUnmarshaler interface. The IP address is expected in a form accepted by [ParseAddr](netip.md#func-parseaddr).
+UnmarshalText implements the [encoding.TextUnmarshaler](../encoding.md#type-textunmarshaler) interface. The IP address is expected in a form accepted by [ParseAddr](netip.md#func-parseaddr).
 
 If text is empty, UnmarshalText sets \*ip to the zero [Addr](netip.md#type-addr) and returns no error.
 
 #### func Addr.WithZone
 
 ```go
-func (address Addr) WithZone(zone string) Addr
+func (ip Addr) WithZone(zone string) Addr
 ```
 
 WithZone returns an IP that's the same as ip but with the provided zone. If zone is empty, the zone is removed. If ip is an IPv4 address, WithZone is a no-op and returns ip unchanged.
@@ -528,7 +530,7 @@ WithZone returns an IP that's the same as ip but with the provided zone. If zone
 #### func Addr.Zone
 
 ```go
-func (address Addr) Zone() string
+func (ip Addr) Zone() string
 ```
 
 Zone returns ip's IPv6 scoped addressing zone, if any.
@@ -544,7 +546,7 @@ AddrPort is an IP and a port number.
 #### func AddrPort.Addr
 
 ```go
-func (value AddrPort) Addr() Addr
+func (p AddrPort) Addr() Addr
 ```
 
 Addr returns p's IP address.
@@ -552,7 +554,7 @@ Addr returns p's IP address.
 #### func AddrPort.AppendBinary
 
 ```go
-func (value AddrPort) AppendBinary(dst []byte) ([]byte, error)
+func (p AddrPort) AppendBinary(b []byte) ([]byte, error)
 ```
 
 AppendBinary implements the [encoding.BinaryAppender](../encoding.md#type-binaryappender) interface. It returns [Addr.AppendBinary](netip.md#func-addrappendbinary) with an additional two bytes appended containing the port in little-endian.
@@ -560,7 +562,7 @@ AppendBinary implements the [encoding.BinaryAppender](../encoding.md#type-binary
 #### func AddrPort.AppendText
 
 ```go
-func (value AddrPort) AppendText(dst []byte) ([]byte, error)
+func (p AddrPort) AppendText(b []byte) ([]byte, error)
 ```
 
 AppendText implements the [encoding.TextAppender](../encoding.md#type-textappender) interface. The encoding is the same as returned by [AddrPort.AppendTo](netip.md#func-addrportappendto).
@@ -568,7 +570,7 @@ AppendText implements the [encoding.TextAppender](../encoding.md#type-textappend
 #### func AddrPort.AppendTo
 
 ```go
-func (value AddrPort) AppendTo(dst []byte) []byte
+func (p AddrPort) AppendTo(b []byte) []byte
 ```
 
 AppendTo appends a text encoding of p, as generated by [AddrPort.MarshalText](netip.md#func-addrportmarshaltext), to b and returns the extended buffer.
@@ -576,7 +578,7 @@ AppendTo appends a text encoding of p, as generated by [AddrPort.MarshalText](ne
 #### func AddrPort.Compare
 
 ```go
-func (value AddrPort) Compare(other AddrPort) int
+func (p AddrPort) Compare(p2 AddrPort) int
 ```
 
 Compare returns an integer comparing two AddrPorts. The result will be 0 if p == p2, -1 if p \< p2, and +1 if p > p2. AddrPorts sort first by IP address, then port.
@@ -584,7 +586,7 @@ Compare returns an integer comparing two AddrPorts. The result will be 0 if p ==
 #### func AddrPort.IsValid
 
 ```go
-func (value AddrPort) IsValid() bool
+func (p AddrPort) IsValid() bool
 ```
 
 IsValid reports whether p.Addr() is valid. All ports are valid, including zero.
@@ -592,7 +594,7 @@ IsValid reports whether p.Addr() is valid. All ports are valid, including zero.
 #### func AddrPort.MarshalBinary
 
 ```go
-func (value AddrPort) MarshalBinary() ([]byte, error)
+func (p AddrPort) MarshalBinary() ([]byte, error)
 ```
 
 MarshalBinary implements the [encoding.BinaryMarshaler](../encoding.md#type-binarymarshaler) interface. It returns [Addr.MarshalBinary](netip.md#func-addrmarshalbinary) with an additional two bytes appended containing the port in little-endian.
@@ -600,15 +602,15 @@ MarshalBinary implements the [encoding.BinaryMarshaler](../encoding.md#type-bina
 #### func AddrPort.MarshalText
 
 ```go
-func (value AddrPort) MarshalText() ([]byte, error)
+func (p AddrPort) MarshalText() ([]byte, error)
 ```
 
-MarshalText implements the [encoding.TextMarshaler](../encoding.md#type-textmarshaler) interface. The encoding is the same as returned by [AddrPort.String](netip.md#func-addrportstring), with one exception: if p.Addr() is the zero [Addr](netip.md#type-addr), the encoding is the empty string.
+MarshalText implements the [encoding.TextMarshaler](../encoding.md#type-textmarshaler) interface. The encoding is the same as returned by [AddrPort.String](netip.md#func-addrportstring), with one exception: If p.Addr() is the zero [Addr](netip.md#type-addr), the encoding is the empty string.
 
 #### func AddrPort.Port
 
 ```go
-func (value AddrPort) Port() uint16
+func (p AddrPort) Port() uint16
 ```
 
 Port returns p's port.
@@ -616,15 +618,13 @@ Port returns p's port.
 #### func AddrPort.String
 
 ```go
-func (value AddrPort) String() string
+func (p AddrPort) String() string
 ```
-
-String returns the address and port in host:port form.
 
 #### func AddrPort.UnmarshalBinary
 
 ```go
-func (value *AddrPort) UnmarshalBinary(data []byte) error
+func (p *AddrPort) UnmarshalBinary(b []byte) error
 ```
 
 UnmarshalBinary implements the [encoding.BinaryUnmarshaler](../encoding.md#type-binaryunmarshaler) interface. It expects data in the form generated by [AddrPort.MarshalBinary](netip.md#func-addrportmarshalbinary).
@@ -632,10 +632,10 @@ UnmarshalBinary implements the [encoding.BinaryUnmarshaler](../encoding.md#type-
 #### func AddrPort.UnmarshalText
 
 ```go
-func (value *AddrPort) UnmarshalText(data []byte) error
+func (p *AddrPort) UnmarshalText(text []byte) error
 ```
 
-UnmarshalText implements the encoding.TextUnmarshaler interface. The [AddrPort](netip.md#type-addrport) is expected in a form generated by [AddrPort.MarshalText](netip.md#func-addrportmarshaltext) or accepted by [ParseAddrPort](netip.md#func-parseaddrport).
+UnmarshalText implements the [encoding.TextUnmarshaler](../encoding.md#type-textunmarshaler) interface. The [AddrPort](netip.md#type-addrport) is expected in a form generated by [AddrPort.MarshalText](netip.md#func-addrportmarshaltext) or accepted by [ParseAddrPort](netip.md#func-parseaddrport).
 
 ### type Prefix
 
@@ -650,7 +650,7 @@ The first [Prefix.Bits](netip.md#func-prefixbits)() of [Addr](netip.md#type-addr
 #### func Prefix.Addr
 
 ```go
-func (prefix Prefix) Addr() Addr
+func (p Prefix) Addr() Addr
 ```
 
 Addr returns p's IP address.
@@ -658,7 +658,7 @@ Addr returns p's IP address.
 #### func Prefix.AppendBinary
 
 ```go
-func (prefix Prefix) AppendBinary(dst []byte) ([]byte, error)
+func (p Prefix) AppendBinary(b []byte) ([]byte, error)
 ```
 
 AppendBinary implements the [encoding.BinaryAppender](../encoding.md#type-binaryappender) interface. It returns [Addr.AppendBinary](netip.md#func-addrappendbinary) with an additional byte appended containing the prefix bits.
@@ -666,7 +666,7 @@ AppendBinary implements the [encoding.BinaryAppender](../encoding.md#type-binary
 #### func Prefix.AppendText
 
 ```go
-func (prefix Prefix) AppendText(dst []byte) ([]byte, error)
+func (p Prefix) AppendText(b []byte) ([]byte, error)
 ```
 
 AppendText implements the [encoding.TextAppender](../encoding.md#type-textappender) interface. It is the same as [Prefix.AppendTo](netip.md#func-prefixappendto).
@@ -674,7 +674,7 @@ AppendText implements the [encoding.TextAppender](../encoding.md#type-textappend
 #### func Prefix.AppendTo
 
 ```go
-func (prefix Prefix) AppendTo(dst []byte) []byte
+func (p Prefix) AppendTo(b []byte) []byte
 ```
 
 AppendTo appends a text encoding of p, as generated by [Prefix.MarshalText](netip.md#func-prefixmarshaltext), to b and returns the extended buffer.
@@ -682,7 +682,7 @@ AppendTo appends a text encoding of p, as generated by [Prefix.MarshalText](neti
 #### func Prefix.Bits
 
 ```go
-func (prefix Prefix) Bits() int
+func (p Prefix) Bits() int
 ```
 
 Bits returns p's prefix length.
@@ -692,7 +692,7 @@ It reports -1 if invalid.
 #### func Prefix.Compare
 
 ```go
-func (prefix Prefix) Compare(other Prefix) int
+func (p Prefix) Compare(p2 Prefix) int
 ```
 
 Compare returns an integer comparing two prefixes. The result will be 0 if p == p2, -1 if p \< p2, and +1 if p > p2. Prefixes sort first by validity (invalid before valid), then address family (IPv4 before IPv6), then masked prefix address, then prefix length, then unmasked address.
@@ -700,7 +700,7 @@ Compare returns an integer comparing two prefixes. The result will be 0 if p == 
 #### func Prefix.Contains
 
 ```go
-func (prefix Prefix) Contains(address Addr) bool
+func (p Prefix) Contains(ip Addr) bool
 ```
 
 Contains reports whether the network p includes ip.
@@ -710,7 +710,7 @@ An IPv4 address will not match an IPv6 prefix. An IPv4-mapped IPv6 address will 
 #### func Prefix.IsSingleIP
 
 ```go
-func (prefix Prefix) IsSingleIP() bool
+func (p Prefix) IsSingleIP() bool
 ```
 
 IsSingleIP reports whether p contains exactly one IP.
@@ -718,7 +718,7 @@ IsSingleIP reports whether p contains exactly one IP.
 #### func Prefix.IsValid
 
 ```go
-func (prefix Prefix) IsValid() bool
+func (p Prefix) IsValid() bool
 ```
 
 IsValid reports whether p.Bits() has a valid range for p.Addr(). If p.Addr() is the zero [Addr](netip.md#type-addr), IsValid returns false. Note that if p is the zero [Prefix](netip.md#type-prefix), then p.IsValid() == false.
@@ -726,7 +726,7 @@ IsValid reports whether p.Bits() has a valid range for p.Addr(). If p.Addr() is 
 #### func Prefix.MarshalBinary
 
 ```go
-func (prefix Prefix) MarshalBinary() ([]byte, error)
+func (p Prefix) MarshalBinary() ([]byte, error)
 ```
 
 MarshalBinary implements the [encoding.BinaryMarshaler](../encoding.md#type-binarymarshaler) interface. It returns [Addr.MarshalBinary](netip.md#func-addrmarshalbinary) with an additional byte appended containing the prefix bits.
@@ -734,15 +734,15 @@ MarshalBinary implements the [encoding.BinaryMarshaler](../encoding.md#type-bina
 #### func Prefix.MarshalText
 
 ```go
-func (prefix Prefix) MarshalText() ([]byte, error)
+func (p Prefix) MarshalText() ([]byte, error)
 ```
 
-MarshalText implements the [encoding.TextMarshaler](../encoding.md#type-textmarshaler) interface, The encoding is the same as returned by [Prefix.String](netip.md#func-prefixstring), with one exception: If p is the zero value, the encoding is the empty string.
+MarshalText implements the [encoding.TextMarshaler](../encoding.md#type-textmarshaler) interface. The encoding is the same as returned by [Prefix.String](netip.md#func-prefixstring), with one exception: If p is the zero [Prefix](netip.md#type-prefix), the encoding is the empty string.
 
 #### func Prefix.Masked
 
 ```go
-func (prefix Prefix) Masked() Prefix
+func (p Prefix) Masked() Prefix
 ```
 
 Masked returns p in its canonical form, with all but the high p.Bits() bits of p.Addr() masked off.
@@ -752,7 +752,7 @@ If p is zero or otherwise invalid, Masked returns the zero [Prefix](netip.md#typ
 #### func Prefix.Overlaps
 
 ```go
-func (prefix Prefix) Overlaps(other Prefix) bool
+func (p Prefix) Overlaps(o Prefix) bool
 ```
 
 Overlaps reports whether p and o contain any IP addresses in common.
@@ -762,7 +762,7 @@ If p and o are of different address families or either have a zero IP, it report
 #### func Prefix.String
 
 ```go
-func (prefix Prefix) String() string
+func (p Prefix) String() string
 ```
 
 String returns the CIDR notation of p: "\<ip>/\<bits>".
@@ -770,7 +770,7 @@ String returns the CIDR notation of p: "\<ip>/\<bits>".
 #### func Prefix.UnmarshalBinary
 
 ```go
-func (prefix *Prefix) UnmarshalBinary(data []byte) error
+func (p *Prefix) UnmarshalBinary(b []byte) error
 ```
 
 UnmarshalBinary implements the [encoding.BinaryUnmarshaler](../encoding.md#type-binaryunmarshaler) interface. It expects data in the form generated by [Prefix.MarshalBinary](netip.md#func-prefixmarshalbinary).
@@ -778,7 +778,7 @@ UnmarshalBinary implements the [encoding.BinaryUnmarshaler](../encoding.md#type-
 #### func Prefix.UnmarshalText
 
 ```go
-func (prefix *Prefix) UnmarshalText(data []byte) error
+func (p *Prefix) UnmarshalText(text []byte) error
 ```
 
-UnmarshalText implements the encoding.TextUnmarshaler interface. The IP address is expected in a form accepted by [ParsePrefix](netip.md#func-parseprefix) or generated by [Prefix.MarshalText](netip.md#func-prefixmarshaltext).
+UnmarshalText implements the [encoding.TextUnmarshaler](../encoding.md#type-textunmarshaler) interface. The IP address is expected in a form accepted by [ParsePrefix](netip.md#func-parseprefix) or generated by [Prefix.MarshalText](netip.md#func-prefixmarshaltext).

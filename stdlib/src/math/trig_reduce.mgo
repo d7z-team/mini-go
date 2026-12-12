@@ -36,16 +36,16 @@ func trigReduce(x float64) (j uint64, z float64) {
 	// Extract out the integer and exponent such that,
 	// x = ix * 2 ** exp.
 	ix := Float64bits(x)
-	exp := int(ix >> shift & mask) - bias - shift
+	exp := int(ix>>shift&mask) - bias - shift
 	ix &^= mask << shift
 	ix |= 1 << shift
 	// Use the exponent to extract the 3 appropriate uint64 digits from mPi4,
 	// B ~ (z0, z1, z2), such that the product leading digit has the exponent -61.
 	// Note, exp >= -53 since x >= PI4 and exp < 971 for maximum float64.
-	digit, bitshift := uint(exp + 61) / 64, uint(exp + 61) % 64
-	z0 := (mPi4[digit] << bitshift) | (mPi4[digit + 1] >> (64 - bitshift))
-	z1 := (mPi4[digit + 1] << bitshift) | (mPi4[digit + 2] >> (64 - bitshift))
-	z2 := (mPi4[digit + 2] << bitshift) | (mPi4[digit + 3] >> (64 - bitshift))
+	digit, bitshift := uint(exp+61)/64, uint(exp+61)%64
+	z0 := (mPi4[digit] << bitshift) | (mPi4[digit+1] >> (64 - bitshift))
+	z1 := (mPi4[digit+1] << bitshift) | (mPi4[digit+2] >> (64 - bitshift))
+	z2 := (mPi4[digit+2] << bitshift) | (mPi4[digit+3] >> (64 - bitshift))
 	// Multiply mantissa by the digits and extract the upper two digits (hi, lo).
 	z2hi, _ := bits.Mul64(z2, ix)
 	z1hi, z1lo := bits.Mul64(z1, ix)
@@ -55,7 +55,7 @@ func trigReduce(x float64) (j uint64, z float64) {
 	// The top 3 bits are j.
 	j = hi >> 61
 	// Extract the fraction and find its magnitude.
-	hi = hi << 3 | lo >> 61
+	hi = hi<<3 | lo>>61
 	lz := uint(bits.LeadingZeros64(hi))
 	e := uint64(bias - (lz + 1))
 	// Clear implicit mantissa bit and shift into place.
@@ -65,7 +65,7 @@ func trigReduce(x float64) (j uint64, z float64) {
 	hi |= e << shift
 	z = Float64frombits(hi)
 	// Map zeros to origin.
-	if j & 1 == 1 {
+	if j&1 == 1 {
 		j++
 		j &= 7
 		z--

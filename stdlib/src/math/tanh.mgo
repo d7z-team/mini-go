@@ -59,7 +59,6 @@ var tanhP = [...]float64{
 	-9.92877231001918586564e1,
 	-1.61468768441708447952e3,
 }
-
 var tanhQ = [...]float64{
 	1.12811678491632931402e2,
 	2.23548839060100448583e3,
@@ -74,6 +73,9 @@ var tanhQ = [...]float64{
 //	Tanh(±Inf) = ±1
 //	Tanh(NaN) = NaN
 func Tanh(x float64) float64 {
+	if haveArchTanh {
+		return archTanh(x)
+	}
 	return tanh(x)
 }
 
@@ -81,23 +83,23 @@ func tanh(x float64) float64 {
 	const MAXLOG = 8.8029691931113054295988e+01 // log(2**127)
 	z := Abs(x)
 	switch {
-		case z > 0.5 * MAXLOG:
-			if x < 0 {
-				return -1
-			}
-			return 1
-		case z >= 0.625:
-			s := Exp(2 * z)
-			z = 1 - 2 / (s + 1)
-			if x < 0 {
-				z = -z
-			}
-		default:
-			if x == 0 {
-				return x
-			}
-			s := x * x
-			z = x + x * s * ((tanhP[0] * s + tanhP[1]) * s + tanhP[2]) / (((s + tanhQ[0]) * s + tanhQ[1]) * s + tanhQ[2])
+	case z > 0.5*MAXLOG:
+		if x < 0 {
+			return -1
+		}
+		return 1
+	case z >= 0.625:
+		s := Exp(2 * z)
+		z = 1 - 2/(s+1)
+		if x < 0 {
+			z = -z
+		}
+	default:
+		if x == 0 {
+			return x
+		}
+		s := x * x
+		z = x + x*s*((tanhP[0]*s+tanhP[1])*s+tanhP[2])/(((s+tanhQ[0])*s+tanhQ[1])*s+tanhQ[2])
 	}
 	return z
 }

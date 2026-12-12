@@ -1,0 +1,57 @@
+package fmt
+
+import (
+	"io"
+	"errors"
+	"rpc"
+	"sync"
+)
+
+var console *consoleClient
+
+var consoleMu sync.Mutex
+
+func hostConsole() *consoleClient {
+	consoleMu.Lock()
+	defer consoleMu.Unlock()
+	if console == nil {
+		console = newConsoleClient(rpc.ClientOptions{})
+	}
+	return console
+}
+
+type consoleReader struct{}
+
+func (consoleReader) Read(buffer []byte) (int, error) {
+	if len(buffer) == 0 {
+		return 0, nil
+	}
+	data, fault, err := hostConsole().Read(int64(len(buffer)))
+	return copy(buffer, data), consoleError(fault, err)
+}
+
+type consoleWriter struct{}
+
+func (consoleWriter) Write(data []byte) (int, error) {
+	n, fault, err := hostConsole().Write(1, data)
+	return int(n), consoleError(fault, err)
+}
+
+func consoleError(fault streamFault, err error) error {
+	if err != nil {
+		return err
+	}
+	switch fault.Code {
+		case "":
+			return nil
+		case "eof":
+			return io.EOF
+		case "short_write":
+			return io.ErrShortWrite
+	}
+	message := fault.Message
+	if message == "" {
+		message = fault.Code
+	}
+	return errors.New(message)
+}

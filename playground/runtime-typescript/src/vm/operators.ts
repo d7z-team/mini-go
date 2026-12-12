@@ -349,7 +349,7 @@ export function binaryIntegerBits(
     case OperatorCode.Divide:
     case OperatorCode.Remainder: {
       if (rightLow === 0 && rightHigh === 0)
-        fail("integer divide by zero", operatorName(code), "panic");
+        fail("runtime error: integer divide by zero", operatorName(code), "integer_divide");
       const signed = signedInteger(kind);
       const left = pairBigInt(leftLow, leftHigh, signed);
       const right = pairBigInt(rightLow, rightHigh, signed);
@@ -493,7 +493,7 @@ export function binaryScalar(
     return normalizeScalar(kind, result);
   }
   if ((code === OperatorCode.Divide || code === OperatorCode.Remainder) && right === 0n)
-    fail("integer divide by zero", operatorName(code), "panic");
+    fail("runtime error: integer divide by zero", operatorName(code), "integer_divide");
   let result: bigint;
   switch (code) {
     case OperatorCode.Add:
@@ -622,7 +622,7 @@ export function binaryCode(code: number, left: Value, right: Value): Value {
     if (code >= OperatorCode.Less && code <= OperatorCode.GreaterEqual)
       return boolValue(registry, compareCode(code, left, right));
     if ((code === OperatorCode.Divide || code === OperatorCode.Remainder) && b === 0n)
-      fail("integer divide by zero", operatorName(code), "panic");
+      fail("runtime error: integer divide by zero", operatorName(code), "integer_divide");
     let result: bigint;
     switch (code) {
       case OperatorCode.Add:

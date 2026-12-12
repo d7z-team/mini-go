@@ -9,7 +9,7 @@
 | --- | --- |
 | Go 宿主构建 | [go.mod](go.mod) 声明最低版本。[Makefile](Makefile) 默认使用 Go 1.26.6，环境变量 `GOTOOLCHAIN` 可覆盖 |
 | 语言差分 | 本地语料对照 Go 1.27.5，上游语料按[来源版本](testdata/syntax/oracle/README.md#go-发行版语料)选择工具链 |
-| 标准库参考 | API 快照使用 Go 1.27.1，JSON v1 使用 Go 1.26.6，见[外部参考](#外部参考) |
+| 标准库参考 | 源码和 API 快照使用 Go 1.27.5，JSON 选 v1，见[外部参考](#外部参考) |
 | Rust | 最低版本见 [Cargo.toml](playground/runtime-rust/Cargo.toml)，需要 Cargo、rustfmt 和 Clippy |
 | TypeScript 和扩展 | 使用 Node.js 24.11 或更高版本及 npm，见 [SDK 配置](playground/runtime-typescript/package.json) |
 
@@ -31,7 +31,8 @@ cargo fmt --all --manifest-path playground/runtime-rust/Cargo.toml
 npm --prefix playground/runtime-typescript run format
 ```
 
-`make fmt` 覆盖 Go、标准库 `.mgo` 和宿主契约。语言差分语料保持原始输入。以下命令可单独验证 Go 包。
+`make fmt` 覆盖 Go、本地维护的标准库 `.mgo` 和宿主契约。语言差分语料保持原始输入。
+`make lint` 同时检查依赖边界、标准库文件摘要、API 快照和生成文档。以下命令可单独验证 Go 包。
 
 ```bash
 make test TEST_PACKAGES='./compiler/semantic' TEST_FLAGS='-run TestName'
@@ -88,7 +89,8 @@ make doc
 ```
 
 `make generate` 更新绑定、契约、镜像和 manifest；`make doc` 单独从标准库注释生成
-`docs/reference/`。仅准备未随 Git 分发的本地镜像时使用 `make artifacts`。
+[标准库参考](docs/reference/README.md)。生成目录的使用与检查见 [doc 命令](USAGE.md#生成-api-文档)。
+仅准备未随 Git 分发的本地镜像时使用 `make artifacts`。
 仓库内三个 Rust 示例各有独立源码目录，由同一生成流程调用 [Go CLI 导出执行镜像](USAGE.md#导出执行镜像)。
 改变 schema、envelope 或缓存格式时同步更新所属版本或 identity，并核对 Git 差异。
 
@@ -108,20 +110,34 @@ make doc
 
 ### 外部参考
 
-常规生成读取已固定的 Unicode 与标准库参考。更新 API 参考或调整源码类型与签名映射时，按下列版本重建两份快照并核对解压后的差异。
+普通构建读取 [stdlib/src](stdlib/src/) 中的源码。API 校验使用仓库内的 [API 快照](cmd/mini-go-dev/testdata/go1.27.5.json.gz)。
+使用 `go run ./cmd/mini-go-dev core-api verify -json` 查看 API 差异，空数组表示一致。
+[包策略](cmd/mini-go-dev/core_api.go)区分完整 API、部分实现和 Mini-Go 扩展。
+部分实现按已提供的声明、字段和方法核对，类型参数与约束必须匹配。`unsafe` 的三个布局内建函数必须齐备。
+
+更新上游版本或适配时，先审阅[来源清单](stdlib/upstream/go1.27.5.sha256)和[适配补丁](stdlib/upstream/mini-go.patch)。
+在仓库根执行同步。仅在更新参考版本或包范围时重建 API 快照。
 
 ```bash
-GOTOOLCHAIN=go1.27.1 go run ./cmd/mini-go-dev core-api snapshot
-GOTOOLCHAIN=go1.26.6 go run ./cmd/mini-go-dev core-api snapshot -json-v1
-GOTOOLCHAIN=go1.26.6 go run ./cmd/mini-go-dev core-api verify
+GOTOOLCHAIN=go1.27.5 go run ./cmd/mini-go-dev stdlib-sync
+GOTOOLCHAIN=go1.27.5 GOEXPERIMENT=nojsonv2 go run ./cmd/mini-go-dev core-api snapshot
 ```
+
+[同步命令](cmd/mini-go-dev/stdlib_sync.go)校验 Go 工具链源码的 SHA-256，按清单选择通用、小端、
+无汇编和 JSON v1 等变体。它在临时目录处理构建条件和私有导入路径，再用 `git apply` 应用补丁。
+发布前按[输出清单](stdlib/upstream/files.sha256)检查新增、替换和待清理的文件。遇到本地冲突时，
+先把适配整理到同包的本地文件或补丁，再重试。同步会一并更新 [Go 许可证](stdlib/LICENSE_GO)。
+
+更新完成后运行 `make fmt generate doc check`，审阅源码、快照和生成物差异。
+生成器从 [Unicode 表](stdlib/src/unicode/tables.mgo)读取版本与分类范围，编译器和 Rust 共用这份数据。
+上游算法由 Go 负责验证，项目测试聚焦编译器、运行时、宿主和本地适配。
 
 ## 测试组织
 
 | 行为 | 所属位置 |
 | --- | --- |
 | 单个 Go 包或 Rust/TypeScript 模块 | 对应包或模块 |
-| 标准库行为 | 源码同目录的 `*_test.mgo` |
+| 标准库本地适配与扩展 | 源码同目录的 `*_test.mgo` |
 | 根 facade API | 根目录 |
 | 跨 compiler/runtime 行为 | [integrations](integrations/README.md) |
 | 多后端共享输入和预期 | [testdata](testdata/README.md) |

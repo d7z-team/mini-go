@@ -37,9 +37,12 @@ func FreezeSourcePackage(pkg SourcePackage) (SourceSnapshot, error) {
 
 func ownSourceSnapshot(pkg SourcePackage) SourceSnapshot {
 	contentHash := packageContentHash(pkg)
-	hash := identity.New("minigo.source-snapshot.v2")
+	hash := identity.New("minigo.source-snapshot.v3")
 	for _, text := range []string{pkg.ID.String(), pkg.ModulePath, contentHash, source.HashFiles(pkg.TestFiles)} {
 		hash.String(text)
+	}
+	for _, file := range pkg.Files {
+		hash.Bool(pkg.isBuiltinFile(file))
 	}
 	hash.Uint(uint64(len(pkg.SelectionTarget.Tags)))
 	for _, tag := range pkg.SelectionTarget.Tags {

@@ -11,7 +11,8 @@ import (
 )
 
 type commentGroup struct {
-	comment Comment
+	comment  Comment
+	trailing bool
 }
 
 type commentIndex struct {
@@ -27,7 +28,9 @@ func indexComments(document parser.Syntax) commentIndex {
 			continue
 		}
 		elements := []scanner.Element{element}
-		if element.Kind == scanner.ElementLineComment {
+		before := document.File.Text[:element.Span.Start.Offset]
+		trailing := strings.TrimSpace(before[strings.LastIndexByte(before, '\n')+1:]) != ""
+		if !trailing && element.Kind == scanner.ElementLineComment {
 			for j := i + 1; j < len(document.Elements); j++ {
 				next := document.Elements[j]
 				if next.Kind == scanner.ElementWhitespace || next.Kind == scanner.ElementNewline {
@@ -42,11 +45,10 @@ func indexComments(document parser.Syntax) commentIndex {
 		}
 		text := cleanComments(elements)
 		span := source.Span{Start: elements[0].Span.Start, End: elements[len(elements)-1].Span.End}
-		groups = append(groups, commentGroup{comment: Comment{
+		groups = append(groups, commentGroup{trailing: trailing, comment: Comment{
 			Key: span.Start.File + ":" + strconv.Itoa(span.Start.Offset), Text: text, Span: span,
 		}})
 	}
-	sort.Slice(groups, func(i, j int) bool { return groups[i].comment.Span.Start.Offset < groups[j].comment.Span.Start.Offset })
 	return commentIndex{document: document, groups: groups}
 }
 
@@ -67,11 +69,6 @@ func cleanComments(elements []scanner.Element) string {
 			lines = append(lines, strings.TrimRight(line, " \t\r"))
 		}
 	}
-	start := 0
-	for start < len(lines) && lines[start] == "" {
-		start++
-	}
-	lines = lines[start:]
 	out := lines[:0]
 	for _, line := range lines {
 		if line == "" && (len(out) == 0 || out[len(out)-1] == "") {
@@ -106,17 +103,23 @@ func isDirective(text string) bool {
 }
 
 func (index commentIndex) leading(offset int) Comment {
-	for i := len(index.groups) - 1; i >= 0; i-- {
+	end := sort.Search(len(index.groups), func(i int) bool {
+		return index.groups[i].comment.Span.End.Offset > offset
+	})
+	for i := end - 1; i >= 0; i-- {
 		group := index.groups[i]
-		if group.comment.Span.End.Offset > offset || group.comment.Text == "" {
+		if group.comment.Text == "" {
 			continue
+		}
+		if group.trailing {
+			return Comment{}
 		}
 		between := index.document.File.Text[group.comment.Span.End.Offset:offset]
 		if strings.TrimSpace(between) != "" || strings.Count(between, "\n") > 1 {
 			return Comment{}
 		}
 		first := i
-		for first > 0 {
+		for first > 0 && !index.groups[first-1].trailing {
 			previous := index.groups[first-1].comment
 			gap := index.document.File.Text[previous.Span.End.Offset:index.groups[first].comment.Span.Start.Offset]
 			if strings.TrimSpace(gap) != "" || strings.Count(gap, "\n") > 1 {
@@ -143,14 +146,14 @@ func (index commentIndex) leading(offset int) Comment {
 }
 
 func (index commentIndex) trailing(span source.Span) Comment {
-	for _, group := range index.groups {
-		if group.comment.Text == "" || group.comment.Span.Start.Offset < span.End.Offset || group.comment.Span.Start.Line != span.End.Line {
-			continue
+	i := sort.Search(len(index.groups), func(i int) bool {
+		return index.groups[i].comment.Span.Start.Offset >= span.End.Offset
+	})
+	if i < len(index.groups) {
+		comment := index.groups[i].comment
+		if comment.Span.Start.Line == span.End.Line && strings.TrimSpace(index.document.File.Text[span.End.Offset:comment.Span.Start.Offset]) == "" {
+			return comment
 		}
-		if strings.TrimSpace(index.document.File.Text[span.End.Offset:group.comment.Span.Start.Offset]) == "" {
-			return group.comment
-		}
-		return Comment{}
 	}
 	return Comment{}
 }

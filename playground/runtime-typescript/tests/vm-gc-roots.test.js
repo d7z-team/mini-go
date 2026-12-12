@@ -84,7 +84,7 @@ test.each([
 test("forced collection preserves an active closure across a hot patch", async () => {
   const original = runtimeVector("closure").bytes;
   const replacementImage = mutableImage(original);
-  const constant = Object.values(replacementImage.packages)[0].artifact.constants.find(
+  const constant = replacementImage.packages[replacementImage.root].artifact.constants.find(
     (item) => typeof item.value === "number",
   );
   assert.ok(constant);

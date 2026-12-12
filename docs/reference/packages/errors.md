@@ -67,7 +67,7 @@ because the former will succeed if err wraps an [\*io/fs.PathError](io/fs.md#typ
 var ErrUnsupported = New("unsupported operation")
 ```
 
-ErrUnsupported indicates that the requested operation is unsupported.
+ErrUnsupported indicates that a requested operation cannot be performed, because it is unsupported. For example, a call to os.Link when using a file system that does not support hard links.
 
 Functions and methods should not return this error but should instead return an error including appropriate context that satisfies
 
@@ -112,7 +112,7 @@ An error err matches the type E if the type assertion err.(E) holds, or if the e
 ### func Is
 
 ```go
-func Is(err error, target error) bool
+func Is(err, target error) bool
 ```
 
 Is reports whether any error in err's tree matches target. The target must be comparable.

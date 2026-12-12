@@ -140,7 +140,7 @@ Len returns the number of elements of list l. The complexity is O(1).
 #### func List.MoveAfter
 
 ```go
-func (l *List) MoveAfter(e *Element, mark *Element)
+func (l *List) MoveAfter(e, mark *Element)
 ```
 
 MoveAfter moves element e to its new position after mark. If e or mark is not an element of l, or e == mark, the list is not modified. The element and mark must not be nil.
@@ -148,7 +148,7 @@ MoveAfter moves element e to its new position after mark. If e or mark is not an
 #### func List.MoveBefore
 
 ```go
-func (l *List) MoveBefore(e *Element, mark *Element)
+func (l *List) MoveBefore(e, mark *Element)
 ```
 
 MoveBefore moves element e to its new position before mark. If e or mark is not an element of l, or e == mark, the list is not modified. The element and mark must not be nil.

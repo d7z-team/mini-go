@@ -72,11 +72,8 @@ func (s *genericSpecializer) prepareGenericMethod(expr ast.Expression, substitut
 		owner, receiverArgs = base.Base.Name, base.TypeArgs
 	}
 	owner = strings.TrimPrefix(owner, s.info.ModulePath+".")
-	for alias, path := range s.importPaths {
-		if strings.HasPrefix(owner, path+".") {
-			owner = alias + strings.TrimPrefix(owner, path)
-			break
-		}
+	if alias, member, ok := strings.Cut(owner, "."); ok && s.importPaths[alias] != "" {
+		owner = s.importPaths[alias] + "." + member
 	}
 	for _, template := range s.methods[owner] {
 		if template.decl.Func.Name != expr.Field || len(template.decl.Func.TypeParams) == 0 {

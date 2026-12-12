@@ -1,0 +1,26 @@
+package slices_test
+
+import (
+	"slices"
+	"testing"
+)
+
+func TestInsertOverlappingViews(t *testing.T) {
+	for start := 0; start < 5; start++ {
+		for at := 0; at <= 5; at++ {
+			buf := [8]int{0, 1, 2, 3, 4, 5, 6, 7}
+			got := slices.Insert(buf[:5], at, buf[start:start + 3]...)
+			for i, value := range got {
+				want := i
+				if i >= at + 3 {
+					want -= 3
+				} else if i >= at {
+					want = start + i - at
+				}
+				if value != want {
+					t.Fatalf("start=%d at=%d index=%d got=%d want=%d", start, at, i, value, want)
+				}
+			}
+		}
+	}
+}

@@ -339,19 +339,3 @@ func firstNonEmpty(left, right string) string {
 	}
 	return right
 }
-
-func importAlias(decl ast.ImportDecl) string {
-	alias := strings.TrimSpace(decl.Alias)
-	if alias != "" {
-		return alias
-	}
-	path := strings.Trim(strings.TrimSpace(decl.Path), "/")
-	if path == "" {
-		return ""
-	}
-	i := strings.LastIndex(path, "/")
-	if i >= 0 {
-		return path[i+1:]
-	}
-	return path
-}

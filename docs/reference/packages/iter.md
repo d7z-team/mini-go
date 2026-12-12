@@ -38,7 +38,7 @@ Pull2 converts the push-style iterator sequence seq into a pair of functions: ne
 ### type Seq
 
 ```go
-type Seq[V any] func(yield func
+type Seq[V any] func(yield func(V) bool)
 ```
 
 Seq is an iterator over sequences of individual values.
@@ -46,7 +46,7 @@ Seq is an iterator over sequences of individual values.
 ### type Seq2
 
 ```go
-type Seq2[K, V any] func(yield func
+type Seq2[K, V any] func(yield func(K, V) bool)
 ```
 
 Seq2 is an iterator over sequences of pairs of values.

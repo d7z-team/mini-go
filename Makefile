@@ -21,7 +21,8 @@ RELEASE_FLAGS ?=
 golangci_lint := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.13.2
 minigo := go run ./cmd/mini-go
 minigo_dev := go run ./cmd/mini-go-dev
-minigo_sources = $(shell find stdlib/src stdlib/host -type f \( -name '*.mgo' -o -name '*.mrpc' \) -print | sort) rpc/gateway/control.mrpc
+upstream_sources := $(addprefix stdlib/src/,$(shell awk '{print $2}' stdlib/upstream/files.sha256))
+minigo_sources = $(filter-out $(upstream_sources),$(shell find stdlib/src stdlib/host -type f \( -name '*.mgo' -o -name '*.mrpc' \) -print | sort)) rpc/gateway/control.mrpc
 rust_dir := playground/runtime-rust
 cargo_flags := --locked --manifest-path $(rust_dir)/Cargo.toml
 rust_test_profile := test-release
@@ -97,8 +98,10 @@ fmt: ## 格式化 Go 与 Mini-Go 源码
 	@$(golangci_lint) fmt --config .golangci.yml
 	@$(minigo) fmt -w $(minigo_sources)
 
-lint: _check-identity ## Go lint、依赖边界、源码格式与生成文档检查
+lint: _check-identity ## Go lint、依赖边界、标准库 API、源码格式与生成文档检查
 	@bash scripts/check-boundaries.sh
+	@cd stdlib/src && sha256sum --quiet -c ../upstream/files.sha256
+	@$(minigo_dev) core-api verify
 	@$(minigo) fmt -check $(minigo_sources)
 	@$(minigo) doc -out docs/reference -check std
 	@$(golangci_lint) run --config .golangci.yml ./...

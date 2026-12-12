@@ -13,7 +13,7 @@ func TestExtractMethodDocumentationFromSourceFacts(t *testing.T) {
 	sources, err := workspace.NewMemorySourceSet([]workspace.SourcePackage{{ModulePath: "sample", Files: []source.File{{Path: "sample.mgo", Text: `// Package sample describes a counter.
 package sample
 // Counter stores a value.
-type Counter struct { Value int }
+type Counter struct { Value int } // counter storage
 // Read returns the current value.
 func (c *Counter) Read() int {return c.Value}
 `}}}})

@@ -1,9 +1,23 @@
+// Copyright 2020 The Go Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
 package fs
 
 import (
 	"errors"
 	"path"
 )
+
+// SkipDir is used as a return value from [WalkDirFunc] to indicate that
+// the directory named in the call is to be skipped. It is not returned
+// as an error by any function.
+var SkipDir = errors.New("skip this directory")
+
+// SkipAll is used as a return value from [WalkDirFunc] to indicate that
+// all remaining files and directories are to be skipped. It is not returned
+// as an error by any function.
+var SkipAll = errors.New("skip everything and stop the walk")
 
 // WalkDirFunc is the type of the function called by [WalkDir] to visit
 // each file or directory.
@@ -52,7 +66,41 @@ import (
 //     files and directories respectively.
 //   - If a directory read fails, the function is called a second time
 //     for that directory to report the error.
-type WalkDirFunc func(path string, entry DirEntry, err error) error
+type WalkDirFunc func(path string, d DirEntry, err error) error
+
+// walkDir recursively descends path, calling walkDirFn.
+func walkDir(fsys FS, name string, d DirEntry, walkDirFn WalkDirFunc) error {
+	if err := walkDirFn(name, d, nil); err != nil || !d.IsDir() {
+		if err == SkipDir && d.IsDir() {
+			// Successfully skipped directory.
+			err = nil
+		}
+		return err
+	}
+
+	dirs, err := ReadDir(fsys, name)
+	if err != nil {
+		// Second call, to report ReadDir error.
+		err = walkDirFn(name, d, err)
+		if err != nil {
+			if err == SkipDir && d.IsDir() {
+				err = nil
+			}
+			return err
+		}
+	}
+
+	for _, d1 := range dirs {
+		name1 := path.Join(name, d1.Name())
+		if err := walkDir(fsys, name1, d1, walkDirFn); err != nil {
+			if err == SkipDir {
+				break
+			}
+			return err
+		}
+	}
+	return nil
+}
 
 // WalkDir walks the file tree rooted at root, calling fn for each file or
 // directory in the tree, including root.
@@ -66,45 +114,15 @@ type WalkDirFunc func(path string, entry DirEntry, err error) error
 //
 // WalkDir does not follow symbolic links found in directories,
 // but if root itself is a symbolic link, its target will be walked.
-func WalkDir(filesystem FS, root string, callback WalkDirFunc) error {
-	info, err := Stat(filesystem, root)
+func WalkDir(fsys FS, root string, fn WalkDirFunc) error {
+	info, err := Stat(fsys, root)
 	if err != nil {
-		err = callback(root, nil, err)
+		err = fn(root, nil, err)
 	} else {
-		err = walkDir(filesystem, root, FileInfoToDirEntry(info), callback)
+		err = walkDir(fsys, root, FileInfoToDirEntry(info), fn)
 	}
-	if errors.Is(err, SkipDir) || errors.Is(err, SkipAll) {
+	if err == SkipDir || err == SkipAll {
 		return nil
 	}
 	return err
-}
-
-func walkDir(filesystem FS, name string, entry DirEntry, callback WalkDirFunc) error {
-	err := callback(name, entry, nil)
-	if err != nil || !entry.IsDir() {
-		if errors.Is(err, SkipDir) && entry.IsDir() {
-			return nil
-		}
-		return err
-	}
-	children, readErr := ReadDir(filesystem, name)
-	if readErr != nil {
-		callbackErr := callback(name, entry, readErr)
-		if callbackErr != nil {
-			if errors.Is(callbackErr, SkipDir) && entry.IsDir() {
-				return nil
-			}
-			return callbackErr
-		}
-	}
-	for _, child := range children {
-		childErr := walkDir(filesystem, path.Join(name, child.Name()), child, callback)
-		if childErr != nil {
-			if errors.Is(childErr, SkipDir) {
-				break
-			}
-			return childErr
-		}
-	}
-	return nil
 }

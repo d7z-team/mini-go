@@ -41,14 +41,14 @@ func isCSSNmchar(r rune) bool {
 	// sequences.
 	// https://www.w3.org/TR/css3-syntax/#SUBTOK-nmchar
 	return 'a' <= r && r <= 'z' ||
-	'A' <= r && r <= 'Z' ||
-	'0' <= r && r <= '9' ||
-	r == '-' ||
-	r == '_' ||
-	// Non-ASCII cases below.
-	0x80 <= r && r <= 0xd7ff ||
-	0xe000 <= r && r <= 0xfffd ||
-	0x10000 <= r && r <= 0x10ffff
+		'A' <= r && r <= 'Z' ||
+		'0' <= r && r <= '9' ||
+		r == '-' ||
+		r == '_' ||
+		// Non-ASCII cases below.
+		0x80 <= r && r <= 0xd7ff ||
+		0xe000 <= r && r <= 0xfffd ||
+		0x10000 <= r && r <= 0x10ffff
 }
 
 // decodeCSS decodes CSS3 escapes given a sequence of stringchars.
@@ -84,17 +84,17 @@ func decodeCSS(s []byte) []byte {
 			}
 			r := hexDecode(s[1:j])
 			if r > unicode.MaxRune {
-				r, j = r / 16, j - 1
+				r, j = r/16, j-1
 			}
 			n := utf8.EncodeRune(b[len(b):cap(b)], r)
 			// The optional space at the end allows a hex
 			// sequence to be followed by a literal hex.
 			// string(decodeCSS([]byte(`\A B`))) == "\nB"
-			b, s = b[:len(b) + n], skipCSSSpace(s[j:])
+			b, s = b[:len(b)+n], skipCSSSpace(s[j:])
 		} else {
 			// `\\` decodes to `\` and `\"` to `"`.
 			_, n := utf8.DecodeRune(s[1:])
-			b, s = append(b, s[1:1 + n]...), s[1 + n:]
+			b, s = append(b, s[1:1+n]...), s[1+n:]
 		}
 	}
 	return b
@@ -111,14 +111,14 @@ func hexDecode(s []byte) rune {
 	for _, c := range s {
 		n <<= 4
 		switch {
-			case '0' <= c && c <= '9':
-				n |= rune(c - '0')
-			case 'a' <= c && c <= 'f':
-				n |= rune(c - 'a') + 10
-			case 'A' <= c && c <= 'F':
-				n |= rune(c - 'A') + 10
-			default:
-				panic(fmt.Sprintf("Bad hex digit in %q", s))
+		case '0' <= c && c <= '9':
+			n |= rune(c - '0')
+		case 'a' <= c && c <= 'f':
+			n |= rune(c-'a') + 10
+		case 'A' <= c && c <= 'F':
+			n |= rune(c-'A') + 10
+		default:
+			panic(fmt.Sprintf("Bad hex digit in %q", s))
 		}
 	}
 	return n
@@ -131,16 +131,16 @@ func skipCSSSpace(c []byte) []byte {
 	}
 	// wc ::= #x9 | #xA | #xC | #xD | #x20
 	switch c[0] {
-		case '\t', '\n', '\f', ' ':
-			return c[1:]
-		case '\r':
-			// This differs from CSS3's wc production because it contains a
-			// probable spec error whereby wc contains all the single byte
-			// sequences in nl (newline) but not CRLF.
-			if len(c) >= 2 && c[1] == '\n' {
-				return c[2:]
-			}
-			return c[1:]
+	case '\t', '\n', '\f', ' ':
+		return c[1:]
+	case '\r':
+		// This differs from CSS3's wc production because it contains a
+		// probable spec error whereby wc contains all the single byte
+		// sequences in nl (newline) but not CRLF.
+		if len(c) >= 2 && c[1] == '\n' {
+			return c[2:]
+		}
+		return c[1:]
 	}
 	return c
 }
@@ -148,8 +148,8 @@ func skipCSSSpace(c []byte) []byte {
 // isCSSSpace reports whether b is a CSS space char as defined in wc.
 func isCSSSpace(b byte) bool {
 	switch b {
-		case '\t', '\n', '\f', '\r', ' ':
-			return true
+	case '\t', '\n', '\f', '\r', ' ':
+		return true
 	}
 	return false
 }
@@ -164,10 +164,10 @@ func cssEscaper(args ...any) string {
 		r, w = utf8.DecodeRuneInString(s[i:])
 		var repl string
 		switch {
-			case int(r) < len(cssReplacementTable) && cssReplacementTable[r] != "":
-				repl = cssReplacementTable[r]
-			default:
-				continue
+		case int(r) < len(cssReplacementTable) && cssReplacementTable[r] != "":
+			repl = cssReplacementTable[r]
+		default:
+			continue
 		}
 		if written == 0 {
 			b.Grow(len(s))
@@ -187,31 +187,30 @@ func cssEscaper(args ...any) string {
 }
 
 var cssReplacementTable = []string{
-	0: `\0`,
+	0:    `\0`,
 	'\t': `\9`,
 	'\n': `\a`,
 	'\f': `\c`,
 	'\r': `\d`,
 	// Encode HTML specials as hex so the output can be embedded
 	// in HTML attributes without further encoding.
-	'"': `\22`,
-	'&': `\26`,
+	'"':  `\22`,
+	'&':  `\26`,
 	'\'': `\27`,
-	'(': `\28`,
-	')': `\29`,
-	'+': `\2b`,
-	'/': `\2f`,
-	':': `\3a`,
-	';': `\3b`,
-	'<': `\3c`,
-	'>': `\3e`,
+	'(':  `\28`,
+	')':  `\29`,
+	'+':  `\2b`,
+	'/':  `\2f`,
+	':':  `\3a`,
+	';':  `\3b`,
+	'<':  `\3c`,
+	'>':  `\3e`,
 	'\\': `\\`,
-	'{': `\7b`,
-	'}': `\7d`,
+	'{':  `\7b`,
+	'}':  `\7d`,
 }
 
 var expressionBytes = []byte("expression")
-
 var mozBindingBytes = []byte("mozbinding")
 
 // cssValueFilter allows innocuous CSS values in the output including CSS
@@ -239,18 +238,18 @@ func cssValueFilter(args ...any) string {
 	// inside a string that might embed JavaScript source.
 	for i, c := range b {
 		switch c {
-			case 0, '"', '\'', '(', ')', '/', ';', '@', '[', '\\', ']', '`', '{', '}', '<', '>':
+		case 0, '"', '\'', '(', ')', '/', ';', '@', '[', '\\', ']', '`', '{', '}', '<', '>':
+			return filterFailsafe
+		case '-':
+			// Disallow <!-- or -->.
+			// -- should not appear in valid identifiers.
+			if i != 0 && b[i-1] == '-' {
 				return filterFailsafe
-			case '-':
-				// Disallow <!-- or -->.
-				// -- should not appear in valid identifiers.
-				if i != 0 && b[i - 1] == '-' {
-					return filterFailsafe
-				}
-			default:
-				if c < utf8.RuneSelf && isCSSNmchar(rune(c)) {
-					id = append(id, c)
-				}
+			}
+		default:
+			if c < utf8.RuneSelf && isCSSNmchar(rune(c)) {
+				id = append(id, c)
+			}
 		}
 	}
 	id = bytes.ToLower(id)

@@ -58,7 +58,7 @@ func loadDependencyExports(imports []string, compiled map[string]cache.CompiledP
 			}
 			members = append(members, member)
 		}
-		dependencies[i] = check.DependencyPackage{ModulePath: path, Members: appendPrivateDependencyTypes(members, artifact)}
+		dependencies[i] = check.DependencyPackage{ModulePath: path, Package: data.Package, Members: appendPrivateDependencyTypes(members, artifact)}
 	}
 
 	// All copies of an instance use the declaration's identity. Prefer the

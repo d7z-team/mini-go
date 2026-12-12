@@ -96,7 +96,7 @@ Join joins any number of path elements into a single path, separating them with 
 ### func Match
 
 ```go
-func Match(pattern, name string) (bool, error)
+func Match(pattern, name string) (matched bool, err error)
 ```
 
 Match reports whether name matches the shell pattern. The pattern syntax is:
@@ -121,7 +121,7 @@ Match requires pattern to match all of name, not just a substring. The only poss
 ### func Split
 
 ```go
-func Split(path string) (dir string, file string)
+func Split(path string) (dir, file string)
 ```
 
 Split splits path immediately following the final slash, separating it into a directory and file name component. If there is no slash in path, Split returns an empty dir and file set to path. The returned values have the property that path = dir+file.

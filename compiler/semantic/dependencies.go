@@ -66,6 +66,7 @@ type DependencyTypeParameter struct {
 // source lookup independently enforces exported-name visibility.
 type DependencyPackage struct {
 	ModulePath string
+	Package    string
 	Members    []DependencyExport
 }
 

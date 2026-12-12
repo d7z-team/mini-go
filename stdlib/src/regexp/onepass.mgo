@@ -21,8 +21,8 @@ import (
 // A onePassProg is a compiled one-pass regular expression program.
 // It is the same as syntax.Prog except for the use of onePassInst.
 type onePassProg struct {
-	Inst []onePassInst
-	Start int // index of start instruction
+	Inst   []onePassInst
+	Start  int // index of start instruction
 	NumCap int // number of InstCapture insts in re
 }
 
@@ -40,7 +40,7 @@ type onePassInst struct {
 // EmptyBeginText.
 func onePassPrefix(p *syntax.Prog) (prefix string, complete bool, pc uint32) {
 	i := &p.Inst[p.Start]
-	if i.Op != syntax.InstEmptyWidth || (syntax.EmptyOp(i.Arg)) & syntax.EmptyBeginText == 0 {
+	if i.Op != syntax.InstEmptyWidth || (syntax.EmptyOp(i.Arg))&syntax.EmptyBeginText == 0 {
 		return "", i.Op == syntax.InstMatch, uint32(p.Start)
 	}
 	pc = i.Out
@@ -56,13 +56,13 @@ func onePassPrefix(p *syntax.Prog) (prefix string, complete bool, pc uint32) {
 
 	// Have prefix; gather characters.
 	var buf strings.Builder
-	for iop(i) == syntax.InstRune && len(i.Rune) == 1 && syntax.Flags(i.Arg) & syntax.FoldCase == 0 && i.Rune[0] != utf8.RuneError {
+	for iop(i) == syntax.InstRune && len(i.Rune) == 1 && syntax.Flags(i.Arg)&syntax.FoldCase == 0 && i.Rune[0] != utf8.RuneError {
 		buf.WriteRune(i.Rune[0])
 		pc, i = i.Out, &p.Inst[i.Out]
 	}
 	if i.Op == syntax.InstEmptyWidth &&
-	syntax.EmptyOp(i.Arg) & syntax.EmptyEndText != 0 &&
-	p.Inst[i.Out].Op == syntax.InstMatch {
+		syntax.EmptyOp(i.Arg)&syntax.EmptyEndText != 0 &&
+		p.Inst[i.Out].Op == syntax.InstMatch {
 		complete = true
 	}
 	return buf.String(), complete, pc
@@ -86,16 +86,16 @@ func onePassNext(i *onePassInst, r rune) uint32 {
 func iop(i *syntax.Inst) syntax.InstOp {
 	op := i.Op
 	switch op {
-		case syntax.InstRune1, syntax.InstRuneAny, syntax.InstRuneAnyNotNL:
-			op = syntax.InstRune
+	case syntax.InstRune1, syntax.InstRuneAny, syntax.InstRuneAnyNotNL:
+		op = syntax.InstRune
 	}
 	return op
 }
 
 // Sparse Array implementation is used as a queueOnePass.
 type queueOnePass struct {
-	sparse []uint32
-	dense []uint32
+	sparse          []uint32
+	dense           []uint32
 	size, nextIndex uint32
 }
 
@@ -139,7 +139,7 @@ func (q *queueOnePass) insertNew(u uint32) {
 func newQueue(size int) (q *queueOnePass) {
 	return &queueOnePass{
 		sparse: make([]uint32, size),
-		dense: make([]uint32, size),
+		dense:  make([]uint32, size),
 	}
 }
 
@@ -158,7 +158,7 @@ var (
 func mergeRuneSets(leftRunes, rightRunes *[]rune, leftPC, rightPC uint32) ([]rune, []uint32) {
 	leftLen := len(*leftRunes)
 	rightLen := len(*rightRunes)
-	if leftLen & 0x1 != 0 || rightLen & 0x1 != 0 {
+	if leftLen&0x1 != 0 || rightLen&0x1 != 0 {
 		panic("mergeRuneSets odd length []rune")
 	}
 	var (
@@ -179,7 +179,7 @@ func mergeRuneSets(leftRunes, rightRunes *[]rune, leftPC, rightPC uint32) ([]run
 		if ix > 0 && (*newArray)[*newLow] <= merged[ix] {
 			return false
 		}
-		merged = append(merged, (*newArray)[*newLow], (*newArray)[*newLow + 1])
+		merged = append(merged, (*newArray)[*newLow], (*newArray)[*newLow+1])
 		*newLow += 2
 		ix += 2
 		next = append(next, pc)
@@ -188,14 +188,14 @@ func mergeRuneSets(leftRunes, rightRunes *[]rune, leftPC, rightPC uint32) ([]run
 
 	for lx < leftLen || rx < rightLen {
 		switch {
-			case rx >= rightLen:
-				ok = extend(&lx, leftRunes, leftPC)
-			case lx >= leftLen:
-				ok = extend(&rx, rightRunes, rightPC)
-			case (*rightRunes)[rx] < (*leftRunes)[lx]:
-				ok = extend(&rx, rightRunes, rightPC)
-			default:
-				ok = extend(&lx, leftRunes, leftPC)
+		case rx >= rightLen:
+			ok = extend(&lx, leftRunes, leftPC)
+		case lx >= leftLen:
+			ok = extend(&rx, rightRunes, rightPC)
+		case (*rightRunes)[rx] < (*leftRunes)[lx]:
+			ok = extend(&rx, rightRunes, rightPC)
+		default:
+			ok = extend(&lx, leftRunes, leftPC)
 		}
 		if !ok {
 			return noRune, noNext
@@ -208,12 +208,12 @@ func mergeRuneSets(leftRunes, rightRunes *[]rune, leftPC, rightPC uint32) ([]run
 func cleanupOnePass(prog *onePassProg, original *syntax.Prog) {
 	for ix, instOriginal := range original.Inst {
 		switch instOriginal.Op {
-			case syntax.InstAlt, syntax.InstAltMatch, syntax.InstRune:
-			case syntax.InstCapture, syntax.InstEmptyWidth, syntax.InstNop, syntax.InstMatch, syntax.InstFail:
-				prog.Inst[ix].Next = nil
-			case syntax.InstRune1, syntax.InstRuneAny, syntax.InstRuneAnyNotNL:
-				prog.Inst[ix].Next = nil
-				prog.Inst[ix] = onePassInst{Inst: instOriginal}
+		case syntax.InstAlt, syntax.InstAltMatch, syntax.InstRune:
+		case syntax.InstCapture, syntax.InstEmptyWidth, syntax.InstNop, syntax.InstMatch, syntax.InstFail:
+			prog.Inst[ix].Next = nil
+		case syntax.InstRune1, syntax.InstRuneAny, syntax.InstRuneAnyNotNL:
+			prog.Inst[ix].Next = nil
+			prog.Inst[ix] = onePassInst{Inst: instOriginal}
 		}
 	}
 }
@@ -221,9 +221,9 @@ func cleanupOnePass(prog *onePassProg, original *syntax.Prog) {
 // onePassCopy creates a copy of the original Prog, as we'll be modifying it.
 func onePassCopy(prog *syntax.Prog) *onePassProg {
 	p := &onePassProg{
-		Start: prog.Start,
+		Start:  prog.Start,
 		NumCap: prog.NumCap,
-		Inst: make([]onePassInst, len(prog.Inst)),
+		Inst:   make([]onePassInst, len(prog.Inst)),
 	}
 	for i, inst := range prog.Inst {
 		p.Inst[i] = onePassInst{Inst: inst}
@@ -236,54 +236,53 @@ func onePassCopy(prog *syntax.Prog) *onePassProg {
 	// A:BC + B:DC => A:DC + B:DC
 	for pc := range p.Inst {
 		switch p.Inst[pc].Op {
-			default:
-				continue
-			case syntax.InstAlt, syntax.InstAltMatch:
-				// A:Bx + B:Ay
-				p_A_Other := &p.Inst[pc].Out
-				p_A_Alt := &p.Inst[pc].Arg
-				// make sure a target is another Alt
-				instAlt := p.Inst[*p_A_Alt]
+		default:
+			continue
+		case syntax.InstAlt, syntax.InstAltMatch:
+			// A:Bx + B:Ay
+			p_A_Other := &p.Inst[pc].Out
+			p_A_Alt := &p.Inst[pc].Arg
+			// make sure a target is another Alt
+			instAlt := p.Inst[*p_A_Alt]
+			if !(instAlt.Op == syntax.InstAlt || instAlt.Op == syntax.InstAltMatch) {
+				p_A_Alt, p_A_Other = p_A_Other, p_A_Alt
+				instAlt = p.Inst[*p_A_Alt]
 				if !(instAlt.Op == syntax.InstAlt || instAlt.Op == syntax.InstAltMatch) {
-					p_A_Alt, p_A_Other = p_A_Other, p_A_Alt
-					instAlt = p.Inst[*p_A_Alt]
-					if !(instAlt.Op == syntax.InstAlt || instAlt.Op == syntax.InstAltMatch) {
-						continue
-					}
-				}
-				instOther := p.Inst[*p_A_Other]
-				// Analyzing both legs pointing to Alts is for another day
-				if instOther.Op == syntax.InstAlt || instOther.Op == syntax.InstAltMatch {
-					// too complicated
 					continue
 				}
-				// simple empty transition loop
-				// A:BC + B:DA => A:BC + B:DC
-				p_B_Alt := &p.Inst[*p_A_Alt].Out
-				p_B_Other := &p.Inst[*p_A_Alt].Arg
-				patch := false
-				if instAlt.Out == uint32(pc) {
-					patch = true
-				} else if instAlt.Arg == uint32(pc) {
-					patch = true
-					p_B_Alt, p_B_Other = p_B_Other, p_B_Alt
-				}
-				if patch {
-					*p_B_Alt = *p_A_Other
-				}
+			}
+			instOther := p.Inst[*p_A_Other]
+			// Analyzing both legs pointing to Alts is for another day
+			if instOther.Op == syntax.InstAlt || instOther.Op == syntax.InstAltMatch {
+				// too complicated
+				continue
+			}
+			// simple empty transition loop
+			// A:BC + B:DA => A:BC + B:DC
+			p_B_Alt := &p.Inst[*p_A_Alt].Out
+			p_B_Other := &p.Inst[*p_A_Alt].Arg
+			patch := false
+			if instAlt.Out == uint32(pc) {
+				patch = true
+			} else if instAlt.Arg == uint32(pc) {
+				patch = true
+				p_B_Alt, p_B_Other = p_B_Other, p_B_Alt
+			}
+			if patch {
+				*p_B_Alt = *p_A_Other
+			}
 
-				// empty transition to common target
-				// A:BC + B:DC => A:DC + B:DC
-				if *p_A_Other == *p_B_Alt {
-					*p_A_Alt = *p_B_Other
-				}
+			// empty transition to common target
+			// A:BC + B:DC => A:DC + B:DC
+			if *p_A_Other == *p_B_Alt {
+				*p_A_Alt = *p_B_Other
+			}
 		}
 	}
 	return p
 }
 
 var anyRuneNotNL = []rune{0, '\n' - 1, '\n' + 1, unicode.MaxRune}
-
 var anyRune = []rune{0, unicode.MaxRune}
 
 // makeOnePass creates a onepass Prog, if possible. It is possible if at any alt,
@@ -298,9 +297,9 @@ func makeOnePass(p *onePassProg) *onePassProg {
 	}
 
 	var (
-		instQueue = newQueue(len(p.Inst))
-		visitQueue = newQueue(len(p.Inst))
-		check func(uint32, []bool) bool
+		instQueue    = newQueue(len(p.Inst))
+		visitQueue   = newQueue(len(p.Inst))
+		check        func(uint32, []bool) bool
 		onePassRunes = make([][]rune, len(p.Inst))
 	)
 
@@ -314,122 +313,122 @@ func makeOnePass(p *onePassProg) *onePassProg {
 		}
 		visitQueue.insert(pc)
 		switch inst.Op {
-			case syntax.InstAlt, syntax.InstAltMatch:
-				ok = check(inst.Out, m) && check(inst.Arg, m)
-				// check no-input paths to InstMatch
-				matchOut := m[inst.Out]
-				matchArg := m[inst.Arg]
-				if matchOut && matchArg {
-					ok = false
-					break
-				}
-				// Match on empty goes in inst.Out
-				if matchArg {
-					inst.Out, inst.Arg = inst.Arg, inst.Out
-					matchOut, matchArg = matchArg, matchOut
-				}
-				if matchOut {
-					m[pc] = true
-					inst.Op = syntax.InstAltMatch
-				}
+		case syntax.InstAlt, syntax.InstAltMatch:
+			ok = check(inst.Out, m) && check(inst.Arg, m)
+			// check no-input paths to InstMatch
+			matchOut := m[inst.Out]
+			matchArg := m[inst.Arg]
+			if matchOut && matchArg {
+				ok = false
+				break
+			}
+			// Match on empty goes in inst.Out
+			if matchArg {
+				inst.Out, inst.Arg = inst.Arg, inst.Out
+				matchOut, matchArg = matchArg, matchOut
+			}
+			if matchOut {
+				m[pc] = true
+				inst.Op = syntax.InstAltMatch
+			}
 
-				// build a dispatch operator from the two legs of the alt.
-				onePassRunes[pc], inst.Next = mergeRuneSets(
+			// build a dispatch operator from the two legs of the alt.
+			onePassRunes[pc], inst.Next = mergeRuneSets(
 				&onePassRunes[inst.Out], &onePassRunes[inst.Arg], inst.Out, inst.Arg)
-				if len(inst.Next) > 0 && inst.Next[0] == mergeFailed {
-					ok = false
-					break
-				}
-			case syntax.InstCapture, syntax.InstNop:
-				ok = check(inst.Out, m)
-				m[pc] = m[inst.Out]
-				// pass matching runes back through these no-ops.
-				onePassRunes[pc] = append([]rune{}, onePassRunes[inst.Out]...)
-				inst.Next = make([]uint32, len(onePassRunes[pc]) / 2 + 1)
-				for i := range inst.Next {
-					inst.Next[i] = inst.Out
-				}
-			case syntax.InstEmptyWidth:
-				ok = check(inst.Out, m)
-				m[pc] = m[inst.Out]
-				onePassRunes[pc] = append([]rune{}, onePassRunes[inst.Out]...)
-				inst.Next = make([]uint32, len(onePassRunes[pc]) / 2 + 1)
-				for i := range inst.Next {
-					inst.Next[i] = inst.Out
-				}
-			case syntax.InstMatch, syntax.InstFail:
-				m[pc] = inst.Op == syntax.InstMatch
-			case syntax.InstRune:
-				m[pc] = false
-				if len(inst.Next) > 0 {
-					break
-				}
-				instQueue.insert(inst.Out)
-				if len(inst.Rune) == 0 {
-					onePassRunes[pc] = []rune{}
-					inst.Next = []uint32{inst.Out}
-					break
-				}
-				runes := make([]rune, 0)
-				if len(inst.Rune) == 1 && syntax.Flags(inst.Arg) & syntax.FoldCase != 0 {
-					r0 := inst.Rune[0]
-					runes = append(runes, r0, r0)
-					for r1 := unicode.SimpleFold(r0); r1 != r0; r1 = unicode.SimpleFold(r1) {
-						runes = append(runes, r1, r1)
-					}
-					slices.Sort(runes)
-				} else {
-					runes = append(runes, inst.Rune...)
-				}
-				onePassRunes[pc] = runes
-				inst.Next = make([]uint32, len(onePassRunes[pc]) / 2 + 1)
-				for i := range inst.Next {
-					inst.Next[i] = inst.Out
-				}
-				inst.Op = syntax.InstRune
-			case syntax.InstRune1:
-				m[pc] = false
-				if len(inst.Next) > 0 {
-					break
-				}
-				instQueue.insert(inst.Out)
-				runes := []rune{}
-				// expand case-folded runes
-				if syntax.Flags(inst.Arg) & syntax.FoldCase != 0 {
-					r0 := inst.Rune[0]
-					runes = append(runes, r0, r0)
-					for r1 := unicode.SimpleFold(r0); r1 != r0; r1 = unicode.SimpleFold(r1) {
-						runes = append(runes, r1, r1)
-					}
-					slices.Sort(runes)
-				} else {
-					runes = append(runes, inst.Rune[0], inst.Rune[0])
-				}
-				onePassRunes[pc] = runes
-				inst.Next = make([]uint32, len(onePassRunes[pc]) / 2 + 1)
-				for i := range inst.Next {
-					inst.Next[i] = inst.Out
-				}
-				inst.Op = syntax.InstRune
-			case syntax.InstRuneAny:
-				m[pc] = false
-				if len(inst.Next) > 0 {
-					break
-				}
-				instQueue.insert(inst.Out)
-				onePassRunes[pc] = append([]rune{}, anyRune...)
+			if len(inst.Next) > 0 && inst.Next[0] == mergeFailed {
+				ok = false
+				break
+			}
+		case syntax.InstCapture, syntax.InstNop:
+			ok = check(inst.Out, m)
+			m[pc] = m[inst.Out]
+			// pass matching runes back through these no-ops.
+			onePassRunes[pc] = append([]rune{}, onePassRunes[inst.Out]...)
+			inst.Next = make([]uint32, len(onePassRunes[pc])/2+1)
+			for i := range inst.Next {
+				inst.Next[i] = inst.Out
+			}
+		case syntax.InstEmptyWidth:
+			ok = check(inst.Out, m)
+			m[pc] = m[inst.Out]
+			onePassRunes[pc] = append([]rune{}, onePassRunes[inst.Out]...)
+			inst.Next = make([]uint32, len(onePassRunes[pc])/2+1)
+			for i := range inst.Next {
+				inst.Next[i] = inst.Out
+			}
+		case syntax.InstMatch, syntax.InstFail:
+			m[pc] = inst.Op == syntax.InstMatch
+		case syntax.InstRune:
+			m[pc] = false
+			if len(inst.Next) > 0 {
+				break
+			}
+			instQueue.insert(inst.Out)
+			if len(inst.Rune) == 0 {
+				onePassRunes[pc] = []rune{}
 				inst.Next = []uint32{inst.Out}
-			case syntax.InstRuneAnyNotNL:
-				m[pc] = false
-				if len(inst.Next) > 0 {
-					break
+				break
+			}
+			runes := make([]rune, 0)
+			if len(inst.Rune) == 1 && syntax.Flags(inst.Arg)&syntax.FoldCase != 0 {
+				r0 := inst.Rune[0]
+				runes = append(runes, r0, r0)
+				for r1 := unicode.SimpleFold(r0); r1 != r0; r1 = unicode.SimpleFold(r1) {
+					runes = append(runes, r1, r1)
 				}
-				instQueue.insert(inst.Out)
-				onePassRunes[pc] = append([]rune{}, anyRuneNotNL...)
-				inst.Next = make([]uint32, len(onePassRunes[pc]) / 2 + 1)
-				for i := range inst.Next {
-					inst.Next[i] = inst.Out
+				slices.Sort(runes)
+			} else {
+				runes = append(runes, inst.Rune...)
+			}
+			onePassRunes[pc] = runes
+			inst.Next = make([]uint32, len(onePassRunes[pc])/2+1)
+			for i := range inst.Next {
+				inst.Next[i] = inst.Out
+			}
+			inst.Op = syntax.InstRune
+		case syntax.InstRune1:
+			m[pc] = false
+			if len(inst.Next) > 0 {
+				break
+			}
+			instQueue.insert(inst.Out)
+			runes := []rune{}
+			// expand case-folded runes
+			if syntax.Flags(inst.Arg)&syntax.FoldCase != 0 {
+				r0 := inst.Rune[0]
+				runes = append(runes, r0, r0)
+				for r1 := unicode.SimpleFold(r0); r1 != r0; r1 = unicode.SimpleFold(r1) {
+					runes = append(runes, r1, r1)
 				}
+				slices.Sort(runes)
+			} else {
+				runes = append(runes, inst.Rune[0], inst.Rune[0])
+			}
+			onePassRunes[pc] = runes
+			inst.Next = make([]uint32, len(onePassRunes[pc])/2+1)
+			for i := range inst.Next {
+				inst.Next[i] = inst.Out
+			}
+			inst.Op = syntax.InstRune
+		case syntax.InstRuneAny:
+			m[pc] = false
+			if len(inst.Next) > 0 {
+				break
+			}
+			instQueue.insert(inst.Out)
+			onePassRunes[pc] = append([]rune{}, anyRune...)
+			inst.Next = []uint32{inst.Out}
+		case syntax.InstRuneAnyNotNL:
+			m[pc] = false
+			if len(inst.Next) > 0 {
+				break
+			}
+			instQueue.insert(inst.Out)
+			onePassRunes[pc] = append([]rune{}, anyRuneNotNL...)
+			inst.Next = make([]uint32, len(onePassRunes[pc])/2+1)
+			for i := range inst.Next {
+				inst.Next[i] = inst.Out
+			}
 		}
 		return
 	}
@@ -463,7 +462,7 @@ func compileOnePass(prog *syntax.Prog) (p *onePassProg) {
 	}
 	// onepass regexp is anchored
 	if prog.Inst[prog.Start].Op != syntax.InstEmptyWidth ||
-	syntax.EmptyOp(prog.Inst[prog.Start].Arg) & syntax.EmptyBeginText != syntax.EmptyBeginText {
+		syntax.EmptyOp(prog.Inst[prog.Start].Arg)&syntax.EmptyBeginText != syntax.EmptyBeginText {
 		return nil
 	}
 	hasAlt := false
@@ -478,21 +477,21 @@ func compileOnePass(prog *syntax.Prog) (p *onePassProg) {
 	for _, inst := range prog.Inst {
 		opOut := prog.Inst[inst.Out].Op
 		switch inst.Op {
-			default:
-				if opOut == syntax.InstMatch && hasAlt {
-					return nil
+		default:
+			if opOut == syntax.InstMatch && hasAlt {
+				return nil
+			}
+		case syntax.InstAlt, syntax.InstAltMatch:
+			if opOut == syntax.InstMatch || prog.Inst[inst.Arg].Op == syntax.InstMatch {
+				return nil
+			}
+		case syntax.InstEmptyWidth:
+			if opOut == syntax.InstMatch {
+				if syntax.EmptyOp(inst.Arg)&syntax.EmptyEndText == syntax.EmptyEndText {
+					continue
 				}
-			case syntax.InstAlt, syntax.InstAltMatch:
-				if opOut == syntax.InstMatch || prog.Inst[inst.Arg].Op == syntax.InstMatch {
-					return nil
-				}
-			case syntax.InstEmptyWidth:
-				if opOut == syntax.InstMatch {
-					if syntax.EmptyOp(inst.Arg) & syntax.EmptyEndText == syntax.EmptyEndText {
-						continue
-					}
-					return nil
-				}
+				return nil
+			}
 		}
 	}
 	// Creates a slightly optimized copy of the original Prog

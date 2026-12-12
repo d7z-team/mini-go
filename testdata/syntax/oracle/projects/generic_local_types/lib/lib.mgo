@@ -1,0 +1,40 @@
+package seq
+
+type Seq[E any] func(func(E) bool)
+
+func Rows() Seq[[]int] {
+	return func(yield func([]int) bool) { yield([]int{1, 2}) }
+}
+
+func Collect[E any](seq Seq[E]) []E {
+	var out []E
+	for v := range seq {
+		out = append(out, v)
+	}
+	return out
+}
+
+func Copy[E any](x []E) []E { return x }
+
+func Length[S ~[]E, E any](s S) int { return len(s) }
+
+func Nested[E any](s []E) int {
+	v := Copy(s)
+	if v := Copy([]string{"inner"}); Length(v) != 1 {
+		return -1
+	}
+	return func() int { return Length(v) }()
+}
+
+func Shadow[E any](rows [][]E) int {
+	row := "outer"
+	total := 0
+	for _, row := range rows {
+		total += Length(row)
+	}
+	switch row := any(rows[0]).(type) {
+	case []E:
+		total += Length(row)
+	}
+	return total + len(row)
+}

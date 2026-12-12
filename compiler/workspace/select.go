@@ -28,7 +28,7 @@ func selectPackage(pkg SourcePackage, normalizedTarget target.Target) (SourcePac
 		return pkg, nil, nil
 	}
 
-	out := SourcePackage{ID: pkg.ID, ModulePath: pkg.ModulePath, SelectionTarget: normalizedTarget, Resources: append([]ResourceFile(nil), pkg.Resources...)}
+	out := SourcePackage{builtinFiles: pkg.builtinFiles, ID: pkg.ID, ModulePath: pkg.ModulePath, SelectionTarget: normalizedTarget, Resources: append([]ResourceFile(nil), pkg.Resources...)}
 	var diagnostics []source.Diagnostic
 	selectFiles := func(files []source.File, tests bool) {
 		for _, file := range files {

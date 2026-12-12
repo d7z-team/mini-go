@@ -12,9 +12,9 @@ import "strings"
 type missingKeyAction int
 
 const (
-	mapInvalid missingKeyAction = iota // Return an invalid reflect.Value.
-	mapZeroValue // Return the zero value for the map element.
-	mapError // Error out
+	mapInvalid   missingKeyAction = iota // Return an invalid reflect.Value.
+	mapZeroValue                         // Return the zero value for the map element.
+	mapError                             // Error out
 )
 
 type option struct {
@@ -54,18 +54,18 @@ func (t *Template) setOption(opt string) {
 	// key=value
 	if key, value, ok := strings.Cut(opt, "="); ok {
 		switch key {
-			case "missingkey":
-				switch value {
-					case "invalid", "default":
-						t.option.missingKey = mapInvalid
-						return
-					case "zero":
-						t.option.missingKey = mapZeroValue
-						return
-					case "error":
-						t.option.missingKey = mapError
-						return
-				}
+		case "missingkey":
+			switch value {
+			case "invalid", "default":
+				t.option.missingKey = mapInvalid
+				return
+			case "zero":
+				t.option.missingKey = mapZeroValue
+				return
+			case "error":
+				t.option.missingKey = mapError
+				return
+			}
 		}
 	}
 	panic("unrecognized option: " + opt)

@@ -6,29 +6,204 @@
 package textproto
 ```
 
-Package textproto implements generic support for text-based request/response protocols.
+Package textproto implements generic support for text-based request/response protocols in the style of HTTP, NNTP, and SMTP.
+
+This package enforces the HTTP/1.1 character set defined by RFC 9112 for header keys and values.
+
+The package provides:
+
+[Error](textproto.md#type-error), which represents a numeric error response from a server.
+
+[Pipeline](textproto.md#type-pipeline), to manage pipelined requests and responses in a client.
+
+[Reader](textproto.md#type-reader), to read numeric response code lines, key: value headers, lines wrapped with leading spaces on continuation lines, and whole text blocks ending with a dot on a line by itself.
+
+[Writer](textproto.md#type-writer), to write dot-encoded text blocks.
+
+[Conn](textproto.md#type-conn), a convenient packaging of [Reader](textproto.md#type-reader), [Writer](textproto.md#type-writer), and [Pipeline](textproto.md#type-pipeline) for use with a single network connection.
 
 ## Index
 
 - [func CanonicalMIMEHeaderKey](#func-canonicalmimeheaderkey)
+- [type Conn](#type-conn)
+  - [Conn.Close](#func-connclose)
+  - [Conn.Cmd](#func-conncmd)
+- [type Error](#type-error)
+  - [Error.Error](#func-errorerror)
 - [type MIMEHeader](#type-mimeheader)
   - [MIMEHeader.Add](#func-mimeheaderadd)
   - [MIMEHeader.Del](#func-mimeheaderdel)
   - [MIMEHeader.Get](#func-mimeheaderget)
   - [MIMEHeader.Set](#func-mimeheaderset)
   - [MIMEHeader.Values](#func-mimeheadervalues)
+- [func NewConn](#func-newconn)
+- [func NewReader](#func-newreader)
+- [func NewWriter](#func-newwriter)
+- [type Pipeline](#type-pipeline)
+  - [Pipeline.EndRequest](#func-pipelineendrequest)
+  - [Pipeline.EndResponse](#func-pipelineendresponse)
+  - [Pipeline.Next](#func-pipelinenext)
+  - [Pipeline.StartRequest](#func-pipelinestartrequest)
+  - [Pipeline.StartResponse](#func-pipelinestartresponse)
+- [type ProtocolError](#type-protocolerror)
+  - [ProtocolError.Error](#func-protocolerrorerror)
+- [type Reader](#type-reader)
+  - [Reader.DotReader](#func-readerdotreader)
+  - [Reader.ReadCodeLine](#func-readerreadcodeline)
+  - [Reader.ReadContinuedLine](#func-readerreadcontinuedline)
+  - [Reader.ReadContinuedLineBytes](#func-readerreadcontinuedlinebytes)
+  - [Reader.ReadDotBytes](#func-readerreaddotbytes)
+  - [Reader.ReadDotLines](#func-readerreaddotlines)
+  - [Reader.ReadLine](#func-readerreadline)
+  - [Reader.ReadLineBytes](#func-readerreadlinebytes)
+  - [Reader.ReadMIMEHeader](#func-readerreadmimeheader)
+  - [Reader.ReadResponse](#func-readerreadresponse)
+- [func TrimBytes](#func-trimbytes)
+- [func TrimString](#func-trimstring)
+- [type Writer](#type-writer)
+  - [Writer.DotWriter](#func-writerdotwriter)
+  - [Writer.PrintfLine](#func-writerprintfline)
 
 ## Functions
 
 ### func CanonicalMIMEHeaderKey
 
 ```go
-func CanonicalMIMEHeaderKey(value string) string
+func CanonicalMIMEHeaderKey(s string) string
 ```
 
-CanonicalMIMEHeaderKey returns the canonical format of a MIME header key. Invalid header names are returned unchanged.
+CanonicalMIMEHeaderKey returns the canonical format of the MIME header key s. The canonicalization converts the first letter and any letter following a hyphen to upper case; the rest are converted to lowercase. For example, the canonical key for "accept-encoding" is "Accept-Encoding". MIME header keys are assumed to be ASCII only. If s contains a space or invalid header field bytes as defined by RFC 9112, it is returned without modifications.
+
+### func NewConn
+
+```go
+func NewConn(conn io.ReadWriteCloser) *Conn
+```
+
+NewConn returns a new [Conn](textproto.md#type-conn) using conn for I/O.
+
+### func NewReader
+
+```go
+func NewReader(r *bufio.Reader) *Reader
+```
+
+NewReader returns a new [Reader](textproto.md#type-reader) reading from r.
+
+To avoid denial of service attacks, the provided [bufio.Reader](../bufio.md#type-reader) should be reading from an [io.LimitReader](../io.md#func-limitreader) or similar Reader to bound the size of responses.
+
+### func NewWriter
+
+```go
+func NewWriter(w *bufio.Writer) *Writer
+```
+
+NewWriter returns a new [Writer](textproto.md#type-writer) writing to w.
+
+### func TrimBytes
+
+```go
+func TrimBytes(b []byte) []byte
+```
+
+TrimBytes returns b without leading and trailing ASCII space.
+
+### func TrimString
+
+```go
+func TrimString(s string) string
+```
+
+TrimString returns s without leading and trailing ASCII space.
 
 ## Types
+
+### type Conn
+
+```go
+type Conn struct { ... }
+```
+
+A Conn represents a textual network protocol connection. It consists of a [Reader](textproto.md#type-reader) and [Writer](textproto.md#type-writer) to manage I/O and a [Pipeline](textproto.md#type-pipeline) to sequence concurrent requests on the connection. These embedded types carry methods with them; see the documentation of those types for details.
+
+#### field Conn.Reader
+
+```go
+Reader
+```
+
+#### field Conn.Writer
+
+```go
+Writer
+```
+
+#### field Conn.Pipeline
+
+```go
+Pipeline
+```
+
+#### func Conn.Close
+
+```go
+func (c *Conn) Close() error
+```
+
+Close closes the connection.
+
+#### func Conn.Cmd
+
+```go
+func (c *Conn) Cmd(format string, args ...any) (id uint, err error)
+```
+
+Cmd is a convenience method that sends a command after waiting its turn in the pipeline. The command text is the result of formatting format with args and appending \\r\\n. Cmd returns the id of the command, for use with StartResponse and EndResponse.
+
+For example, a client might run a HELP command that returns a dot-body by using:
+
+	id, err := c.Cmd("HELP")
+	if err != nil {
+		return nil, err
+	}
+
+	c.StartResponse(id)
+	defer c.EndResponse(id)
+
+	if _, _, err = c.ReadCodeLine(110); err != nil {
+		return nil, err
+	}
+	text, err := c.ReadDotBytes()
+	if err != nil {
+		return nil, err
+	}
+	return c.ReadCodeLine(250)
+
+### type Error
+
+```go
+type Error struct { ... }
+```
+
+An Error represents a numeric error response from a server.
+
+#### field Error.Code
+
+```go
+Code int
+```
+
+#### field Error.Msg
+
+```go
+Msg string
+```
+
+#### func Error.Error
+
+```go
+func (e *Error) Error() string
+```
 
 ### type MIMEHeader
 
@@ -44,7 +219,7 @@ A MIMEHeader represents a MIME-style header mapping keys to sets of values.
 func (h MIMEHeader) Add(key, value string)
 ```
 
-Add adds the key, value pair to the header.
+Add adds the key, value pair to the header. It appends to any existing values associated with key.
 
 #### func MIMEHeader.Del
 
@@ -60,7 +235,7 @@ Del deletes the values associated with key.
 func (h MIMEHeader) Get(key string) string
 ```
 
-Get returns the first value associated with key.
+Get gets the first value associated with the given key. It is case insensitive; [CanonicalMIMEHeaderKey](textproto.md#func-canonicalmimeheaderkey) is used to canonicalize the provided key. If there are no values associated with the key, Get returns "". To use non-canonical keys, access the map directly.
 
 #### func MIMEHeader.Set
 
@@ -68,7 +243,7 @@ Get returns the first value associated with key.
 func (h MIMEHeader) Set(key, value string)
 ```
 
-Set replaces the values associated with key with value.
+Set sets the header entries associated with key to the single element value. It replaces any existing values associated with key.
 
 #### func MIMEHeader.Values
 
@@ -76,4 +251,268 @@ Set replaces the values associated with key with value.
 func (h MIMEHeader) Values(key string) []string
 ```
 
-Values returns all values associated with key.
+Values returns all values associated with the given key. It is case insensitive; [CanonicalMIMEHeaderKey](textproto.md#func-canonicalmimeheaderkey) is used to canonicalize the provided key. To use non-canonical keys, access the map directly. The returned slice is not a copy.
+
+### type Pipeline
+
+```go
+type Pipeline struct { ... }
+```
+
+A Pipeline manages a pipelined in-order request/response sequence.
+
+To use a Pipeline p to manage multiple clients on a connection, each client should run:
+
+	id := p.Next()	// take a number
+
+	p.StartRequest(id)	// wait for turn to send request
+	«send request»
+	p.EndRequest(id)	// notify Pipeline that request is sent
+
+	p.StartResponse(id)	// wait for turn to read response
+	«read response»
+	p.EndResponse(id)	// notify Pipeline that response is read
+
+A pipelined server can use the same calls to ensure that responses computed in parallel are written in the correct order.
+
+#### func Pipeline.EndRequest
+
+```go
+func (p *Pipeline) EndRequest(id uint)
+```
+
+EndRequest notifies p that the request with the given id has been sent (or, if this is a server, received).
+
+#### func Pipeline.EndResponse
+
+```go
+func (p *Pipeline) EndResponse(id uint)
+```
+
+EndResponse notifies p that the response with the given id has been received (or, if this is a server, sent).
+
+#### func Pipeline.Next
+
+```go
+func (p *Pipeline) Next() uint
+```
+
+Next returns the next id for a request/response pair.
+
+#### func Pipeline.StartRequest
+
+```go
+func (p *Pipeline) StartRequest(id uint)
+```
+
+StartRequest blocks until it is time to send (or, if this is a server, receive) the request with the given id.
+
+#### func Pipeline.StartResponse
+
+```go
+func (p *Pipeline) StartResponse(id uint)
+```
+
+StartResponse blocks until it is time to receive (or, if this is a server, send) the request with the given id.
+
+### type ProtocolError
+
+```go
+type ProtocolError string
+```
+
+A ProtocolError describes a protocol violation such as an invalid response or a hung-up connection.
+
+#### func ProtocolError.Error
+
+```go
+func (p ProtocolError) Error() string
+```
+
+### type Reader
+
+```go
+type Reader struct { ... }
+```
+
+A Reader implements convenience methods for reading requests or responses from a text protocol network connection.
+
+#### field Reader.R
+
+```go
+R *bufio.Reader
+```
+
+#### func Reader.DotReader
+
+```go
+func (r *Reader) DotReader() io.Reader
+```
+
+DotReader returns a new [Reader](textproto.md#type-reader) that satisfies Reads using the decoded text of a dot-encoded block read from r. The returned Reader is only valid until the next call to a method on r.
+
+Dot encoding is a common framing used for data blocks in text protocols such as SMTP.  The data consists of a sequence of lines, each of which ends in "\\r\\n".  The sequence itself ends at a line containing just a dot: ".\\r\\n".  Lines beginning with a dot are escaped with an additional dot to avoid looking like the end of the sequence.
+
+The decoded form returned by the Reader's Read method rewrites the "\\r\\n" line endings into the simpler "\\n", removes leading dot escapes if present, and stops with error [io.EOF](../io.md#var-eof) after consuming (and discarding) the end-of-sequence line.
+
+#### func Reader.ReadCodeLine
+
+```go
+func (r *Reader) ReadCodeLine(expectCode int) (code int, message string, err error)
+```
+
+ReadCodeLine reads a response code line of the form
+
+	code message
+
+where code is a three-digit status code and the message extends to the rest of the line. An example of such a line is:
+
+	220 plan9.bell-labs.com ESMTP
+
+If the prefix of the status does not match the digits in expectCode, ReadCodeLine returns with err set to &Error{code, message}. For example, if expectCode is 31, an error will be returned if the status is not in the range \[310,319].
+
+If the response is multi-line, ReadCodeLine returns an error.
+
+An expectCode \<= 0 disables the check of the status code.
+
+#### func Reader.ReadContinuedLine
+
+```go
+func (r *Reader) ReadContinuedLine() (string, error)
+```
+
+ReadContinuedLine reads a possibly continued line from r, eliding the final trailing ASCII white space. Lines after the first are considered continuations if they begin with a space or tab character. In the returned data, continuation lines are separated from the previous line only by a single space: the newline and leading white space are removed.
+
+For example, consider this input:
+
+	Line 1
+	  continued...
+	Line 2
+
+The first call to ReadContinuedLine will return "Line 1 continued..." and the second will return "Line 2".
+
+Empty lines are never continued.
+
+#### func Reader.ReadContinuedLineBytes
+
+```go
+func (r *Reader) ReadContinuedLineBytes() ([]byte, error)
+```
+
+ReadContinuedLineBytes is like [Reader.ReadContinuedLine](textproto.md#func-readerreadcontinuedline) but returns a \[]byte instead of a string.
+
+#### func Reader.ReadDotBytes
+
+```go
+func (r *Reader) ReadDotBytes() ([]byte, error)
+```
+
+ReadDotBytes reads a dot-encoding and returns the decoded data.
+
+See the documentation for the [Reader.DotReader](textproto.md#func-readerdotreader) method for details about dot-encoding.
+
+#### func Reader.ReadDotLines
+
+```go
+func (r *Reader) ReadDotLines() ([]string, error)
+```
+
+ReadDotLines reads a dot-encoding and returns a slice containing the decoded lines, with the final \\r\\n or \\n elided from each.
+
+See the documentation for the [Reader.DotReader](textproto.md#func-readerdotreader) method for details about dot-encoding.
+
+#### func Reader.ReadLine
+
+```go
+func (r *Reader) ReadLine() (string, error)
+```
+
+ReadLine reads a single line from r, eliding the final \\n or \\r\\n from the returned string.
+
+#### func Reader.ReadLineBytes
+
+```go
+func (r *Reader) ReadLineBytes() ([]byte, error)
+```
+
+ReadLineBytes is like [Reader.ReadLine](textproto.md#func-readerreadline) but returns a \[]byte instead of a string.
+
+#### func Reader.ReadMIMEHeader
+
+```go
+func (r *Reader) ReadMIMEHeader() (MIMEHeader, error)
+```
+
+ReadMIMEHeader reads a MIME-style header from r. The header is a sequence of possibly continued Key: Value lines ending in a blank line. The returned map m maps [CanonicalMIMEHeaderKey](textproto.md#func-canonicalmimeheaderkey)(key) to a sequence of values in the same order encountered in the input.
+
+For example, consider this input:
+
+	My-Key: Value 1
+	Long-Key: Even
+	       Longer Value
+	My-Key: Value 2
+
+Given that input, ReadMIMEHeader returns the map:
+
+	map[string][]string{
+		"My-Key": {"Value 1", "Value 2"},
+		"Long-Key": {"Even Longer Value"},
+	}
+
+#### func Reader.ReadResponse
+
+```go
+func (r *Reader) ReadResponse(expectCode int) (code int, message string, err error)
+```
+
+ReadResponse reads a multi-line response of the form:
+
+	code-message line 1
+	code-message line 2
+	...
+	code message line n
+
+where code is a three-digit status code. The first line starts with the code and a hyphen. The response is terminated by a line that starts with the same code followed by a space. Each line in message is separated by a newline (\\n).
+
+See page 36 of RFC 959 ([https://www.ietf.org/rfc/rfc959.txt](https://www.ietf.org/rfc/rfc959.txt)) for details of another form of response accepted:
+
+	code-message line 1
+	message line 2
+	...
+	code message line n
+
+If the prefix of the status does not match the digits in expectCode, ReadResponse returns with err set to &Error{code, message}. For example, if expectCode is 31, an error will be returned if the status is not in the range \[310,319].
+
+An expectCode \<= 0 disables the check of the status code.
+
+### type Writer
+
+```go
+type Writer struct { ... }
+```
+
+A Writer implements convenience methods for writing requests or responses to a text protocol network connection.
+
+#### field Writer.W
+
+```go
+W *bufio.Writer
+```
+
+#### func Writer.DotWriter
+
+```go
+func (w *Writer) DotWriter() io.WriteCloser
+```
+
+DotWriter returns a writer that can be used to write a dot-encoding to w. It takes care of inserting leading dots when necessary, translating line-ending \\n into \\r\\n, and adding the final .\\r\\n line when the DotWriter is closed. The caller should close the DotWriter before the next call to a method on w.
+
+See the documentation for the [Reader.DotReader](textproto.md#func-readerdotreader) method for details about dot-encoding.
+
+#### func Writer.PrintfLine
+
+```go
+func (w *Writer) PrintfLine(format string, args ...any) error
+```
+
+PrintfLine writes the formatted output followed by \\r\\n.

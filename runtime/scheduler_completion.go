@@ -34,6 +34,18 @@ func newGuestPanic(err error) error {
 	return &guestPanic{value: newVMValue("String", err.Error()), err: err}
 }
 
+func (p *guestPanic) guestValue(module *moduleInstance) vmValue {
+	if p.err == errIntegerDivide {
+		key := types.TypeKey{ModulePath: "goimpl/runtime", DeclID: "errorString"}
+		if support := module.registry.modules[key.ModulePath]; support != nil {
+			if node, ok := support.executable.Artifact.TypeTable.Named(key); ok {
+				return newVMValue(support.runtimeType(types.Ref(node)), p.err.Error())
+			}
+		}
+	}
+	return p.value
+}
+
 func (machine *executionMachine) startPanic(task *executionTask, current *executionFrame, pc int, value vmValue) {
 	value = normalizePanicValue(value)
 	// Unwinding can recycle the originating frame before a caller recovers.

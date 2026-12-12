@@ -66,16 +66,20 @@ func equalLogicalTokens(left, right []scanner.Token) bool {
 
 func significantTokens(tokens []scanner.Token) []scanner.Token {
 	out := make([]scanner.Token, 0, len(tokens))
+	collector := factCollector{document: parser.Syntax{Tokens: tokens}, facts: syntaxFacts{groupParens: map[int]bool{}}}
+	collector.groupedDeclarations()
 	for index, item := range tokens {
 		if item.Kind == token.Semicolon {
 			next := token.EOF
+			groupEnd := false
 			for lookahead := index + 1; lookahead < len(tokens); lookahead++ {
 				if tokens[lookahead].Kind != token.Semicolon {
 					next = tokens[lookahead].Kind
+					_, groupEnd = collector.facts.groupParens[tokens[lookahead].Span.Start.Offset]
 					break
 				}
 			}
-			if next == token.Rbrace || next == token.EOF {
+			if next == token.Rbrace || next == token.EOF || (next == token.Rparen && groupEnd) {
 				continue
 			}
 		}

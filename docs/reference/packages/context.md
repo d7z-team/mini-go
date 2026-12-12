@@ -178,7 +178,7 @@ WithoutCancel returns a derived context that points to the parent context and is
 ### type CancelCauseFunc
 
 ```go
-type CancelCauseFunc func(cause error
+type CancelCauseFunc func(cause error)
 ```
 
 A CancelCauseFunc behaves like a [CancelFunc](context.md#type-cancelfunc) but additionally sets the cancellation cause. This cause can be retrieved by calling [Cause](context.md#func-cause) on the canceled Context or on any of its derived Contexts.
@@ -191,7 +191,7 @@ If the context has already been canceled, CancelCauseFunc does not set the cause
 ### type CancelFunc
 
 ```go
-type CancelFunc func
+type CancelFunc func()
 ```
 
 A CancelFunc tells an operation to abandon its work. A CancelFunc does not wait for the work to stop. A CancelFunc may be called by multiple goroutines simultaneously. After the first call, subsequent calls to a CancelFunc do nothing.

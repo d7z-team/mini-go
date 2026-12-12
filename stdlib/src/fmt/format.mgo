@@ -1,757 +1,595 @@
-// Package fmt implements Mini-Go string formatting and wrapped-error construction.
+// Copyright 2009 The Go Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
 package fmt
 
 import (
-	"reflect"
 	"strconv"
-	"strings"
 	"unicode/utf8"
 )
 
-// State represents the printer state passed to a custom Formatter.
-type State interface {
-	// Write appends formatted output.
-	Write([]byte) (int, error)
-	// Width returns the requested field width and whether it was specified.
-	Width() (int, bool)
-	// Precision returns the requested precision and whether it was specified.
-	Precision() (int, bool)
-	// Flag reports whether the specified formatting flag was provided.
-	Flag(int) bool
+const (
+	ldigits = "0123456789abcdefx"
+	udigits = "0123456789ABCDEFX"
+)
+
+const (
+	signed   = true
+	unsigned = false
+)
+
+// flags placed in a separate struct for easy clearing.
+type fmtFlags struct {
+	widPresent  bool
+	precPresent bool
+	minus       bool
+	plus        bool
+	sharp       bool
+	space       bool
+	zero        bool
+
+	// For the formats %+v %#v, we set the plusV/sharpV flags
+	// and clear the plus/sharp flags since %+v and %#v are in effect
+	// different, flagless formats set at the top level.
+	plusV  bool
+	sharpV bool
 }
 
-// Formatter is implemented by values with a custom format operation.
-type Formatter interface {
-	// Format writes the custom representation of the receiver.
-	Format(State, rune)
+// A fmt is the raw formatter used by Printf etc.
+// It prints into a buffer that must be set up separately.
+type fmt struct {
+	buf *buffer
+
+	fmtFlags
+
+	wid  int // width
+	prec int // precision
+
+	// intbuf is large enough to store %b of an int64 with a sign and
+	// avoids padding at the end of the struct on 32 bit architectures.
+	intbuf [68]byte
 }
 
-type printerState struct {
-	output strings.Builder
-	width int
-	precision int
-	flags string
+func (f *fmt) clearflags() {
+	f.fmtFlags = fmtFlags{}
+	f.wid = 0
+	f.prec = 0
 }
 
-func (p *printerState) Write(data []byte) (int, error) {
-	return p.output.Write(data)
+func (f *fmt) init(buf *buffer) {
+	f.buf = buf
+	f.clearflags()
 }
 
-func (p *printerState) Width() (int, bool) {
-	if p.width < 0 {
-		return 0, false
+// writePadding generates n bytes of padding.
+func (f *fmt) writePadding(n int) {
+	if n <= 0 { // No padding bytes needed.
+		return
 	}
-	return p.width, true
-}
-
-func (p *printerState) Precision() (int, bool) {
-	if p.precision < 0 {
-		return 0, false
+	buf := *f.buf
+	oldLen := len(buf)
+	newLen := oldLen + n
+	// Make enough room for padding.
+	if newLen > cap(buf) {
+		buf = make(buffer, cap(buf)*2+n)
+		copy(buf, *f.buf)
 	}
-	return p.precision, true
+	// Decide which byte the padding should be filled with.
+	padByte := byte(' ')
+	// Zero padding is allowed only to the left.
+	if f.zero && !f.minus {
+		padByte = byte('0')
+	}
+	// Fill padding with padByte.
+	padding := buf[oldLen:newLen]
+	for i := range padding {
+		padding[i] = padByte
+	}
+	*f.buf = buf[:newLen]
 }
 
-func (p *printerState) Flag(flag int) bool {
-	return strings.ContainsRune(p.flags, rune(flag))
+// pad appends b to f.buf, padded on left (!f.minus) or right (f.minus).
+func (f *fmt) pad(b []byte) {
+	if !f.widPresent || f.wid == 0 {
+		f.buf.write(b)
+		return
+	}
+	width := f.wid - utf8.RuneCount(b)
+	if !f.minus {
+		// left padding
+		f.writePadding(width)
+		f.buf.write(b)
+	} else {
+		// right padding
+		f.buf.write(b)
+		f.writePadding(width)
+	}
 }
 
-// Stringer is implemented by values with a String method.
-type Stringer interface {
-	// String returns the string representation of the receiver.
-	String() string
+// padString appends s to f.buf, padded on left (!f.minus) or right (f.minus).
+func (f *fmt) padString(s string) {
+	if !f.widPresent || f.wid == 0 {
+		f.buf.writeString(s)
+		return
+	}
+	width := f.wid - utf8.RuneCountInString(s)
+	if !f.minus {
+		// left padding
+		f.writePadding(width)
+		f.buf.writeString(s)
+	} else {
+		// right padding
+		f.buf.writeString(s)
+		f.writePadding(width)
+	}
 }
 
-// GoStringer is implemented by values with a GoString method.
-type GoStringer interface {
-	// GoString returns the Go-syntax representation of the receiver.
-	GoString() string
+// fmtBoolean formats a boolean.
+func (f *fmt) fmtBoolean(v bool) {
+	if v {
+		f.padString("true")
+	} else {
+		f.padString("false")
+	}
 }
 
-type errorString struct {
-	text string
-}
+// fmtUnicode formats a uint64 as "U+0078" or with f.sharp set as "U+0078 'x'".
+func (f *fmt) fmtUnicode(u uint64) {
+	buf := f.intbuf[0:]
 
-func (e *errorString) Error() string {
-	return e.text
-}
-
-type wrapError struct {
-	text string
-	err error
-}
-
-type wrapErrors struct {
-	text string
-	errs []error
-}
-
-func (e *wrapErrors) Error() string {
-	return e.text
-}
-
-func (e *wrapErrors) Unwrap() []error {
-	return e.errs
-}
-
-func (e *wrapError) Error() string {
-	return e.text
-}
-
-func (e *wrapError) Unwrap() error {
-	return e.err
-}
-
-// Sprint formats using the default formats for its operands and returns the resulting string.
-// Spaces are added between operands when neither is a string.
-func Sprint(args ...any) string {
-	out := ""
-	for i := 0; i < len(args); i++ {
-		if i > 0 && sprintNeedsSpace(args[i - 1], args[i]) {
-			out += " "
+	// With default precision set the maximum needed buf length is 18
+	// for formatting -1 with %#U ("U+FFFFFFFFFFFFFFFF") which fits
+	// into the already allocated intbuf with a capacity of 68 bytes.
+	prec := 4
+	if f.precPresent && f.prec > 4 {
+		prec = f.prec
+		// Compute space needed for "U+" , number, " '", character, "'".
+		width := 2 + prec + 2 + utf8.UTFMax + 1
+		if width > len(buf) {
+			buf = make([]byte, width)
 		}
-		out += formatValue(args[i])
 	}
-	return out
+
+	// Format into buf, ending at buf[i]. Formatting numbers is easier right-to-left.
+	i := len(buf)
+
+	// For %#U we want to add a space and a quoted character at the end of the buffer.
+	if f.sharp && u <= utf8.MaxRune && strconv.IsPrint(rune(u)) {
+		i--
+		buf[i] = '\''
+		i -= utf8.RuneLen(rune(u))
+		utf8.EncodeRune(buf[i:], rune(u))
+		i--
+		buf[i] = '\''
+		i--
+		buf[i] = ' '
+	}
+	// Format the Unicode code point u as a hexadecimal number.
+	for u >= 16 {
+		i--
+		buf[i] = udigits[u&0xF]
+		prec--
+		u >>= 4
+	}
+	i--
+	buf[i] = udigits[u]
+	prec--
+	// Add zeros in front of the number until requested precision is reached.
+	for prec > 0 {
+		i--
+		buf[i] = '0'
+		prec--
+	}
+	// Add a leading "U+".
+	i--
+	buf[i] = '+'
+	i--
+	buf[i] = 'U'
+
+	oldZero := f.zero
+	f.zero = false
+	f.pad(buf[i:])
+	f.zero = oldZero
 }
 
-// Sprintf formats according to a format specifier and returns the resulting string.
-func Sprintf(format string, args ...any) string {
-	out, _ := formatf(format, args, false)
-	return out
+// fmtInteger formats signed and unsigned integers.
+func (f *fmt) fmtInteger(u uint64, base int, isSigned bool, verb rune, digits string) {
+	negative := isSigned && int64(u) < 0
+	if negative {
+		u = -u
+	}
+
+	buf := f.intbuf[0:]
+	// The already allocated f.intbuf with a capacity of 68 bytes
+	// is large enough for integer formatting when no precision or width is set.
+	if f.widPresent || f.precPresent {
+		// Account 3 extra bytes for possible addition of a sign and "0x".
+		width := 3 + f.wid + f.prec // wid and prec are always positive.
+		if width > len(buf) {
+			// We're going to need a bigger boat.
+			buf = make([]byte, width)
+		}
+	}
+
+	// Two ways to ask for extra leading zero digits: %.3d or %03d.
+	// If both are specified the f.zero flag is ignored and
+	// padding with spaces is used instead.
+	prec := 0
+	if f.precPresent {
+		prec = f.prec
+		// Precision of 0 and value of 0 means "print nothing" but padding.
+		if prec == 0 && u == 0 {
+			oldZero := f.zero
+			f.zero = false
+			f.writePadding(f.wid)
+			f.zero = oldZero
+			return
+		}
+	} else if f.zero && !f.minus && f.widPresent { // Zero padding is allowed only to the left.
+		prec = f.wid
+		if negative || f.plus || f.space {
+			prec-- // leave room for sign
+		}
+	}
+
+	// Because printing is easier right-to-left: format u into buf, ending at buf[i].
+	// We could make things marginally faster by splitting the 32-bit case out
+	// into a separate block but it's not worth the duplication, so u has 64 bits.
+	i := len(buf)
+	// Use constants for the division and modulo for more efficient code.
+	// Switch cases ordered by popularity.
+	switch base {
+	case 10:
+		for u >= 10 {
+			i--
+			next := u / 10
+			buf[i] = byte('0' + u - next*10)
+			u = next
+		}
+	case 16:
+		for u >= 16 {
+			i--
+			buf[i] = digits[u&0xF]
+			u >>= 4
+		}
+	case 8:
+		for u >= 8 {
+			i--
+			buf[i] = byte('0' + u&7)
+			u >>= 3
+		}
+	case 2:
+		for u >= 2 {
+			i--
+			buf[i] = byte('0' + u&1)
+			u >>= 1
+		}
+	default:
+		panic("fmt: unknown base; can't happen")
+	}
+	i--
+	buf[i] = digits[u]
+	for i > 0 && prec > len(buf)-i {
+		i--
+		buf[i] = '0'
+	}
+
+	// Various prefixes: 0x, -, etc.
+	if f.sharp {
+		switch base {
+		case 2:
+			// Add a leading 0b.
+			i--
+			buf[i] = 'b'
+			i--
+			buf[i] = '0'
+		case 8:
+			if buf[i] != '0' {
+				i--
+				buf[i] = '0'
+			}
+		case 16:
+			// Add a leading 0x or 0X.
+			i--
+			buf[i] = digits[16]
+			i--
+			buf[i] = '0'
+		}
+	}
+	if verb == 'O' {
+		i--
+		buf[i] = 'o'
+		i--
+		buf[i] = '0'
+	}
+
+	if negative {
+		i--
+		buf[i] = '-'
+	} else if f.plus {
+		i--
+		buf[i] = '+'
+	} else if f.space {
+		i--
+		buf[i] = ' '
+	}
+
+	// Left padding with zeros has already been handled like precision earlier
+	// or the f.zero flag is ignored due to an explicitly set precision.
+	oldZero := f.zero
+	f.zero = false
+	f.pad(buf[i:])
+	f.zero = oldZero
 }
 
-// Errorf formats according to a format specifier and returns the string as a
-// value that satisfies error.
-//
-// If the format specifier includes one or more %w verbs with error operands,
-// the returned error unwraps to those operands in argument order.
-// It is invalid to supply the %w verb with an operand that does not implement
-// the error interface. The %w verb is otherwise a synonym for %v.
-func Errorf(format string, args ...any) error {
-	text, wrapped := formatf(format, args, true)
-	if len(wrapped) == 1 {
-		e := new(wrapError)
-		e.text = text
-		e.err = wrapped[0]
-		return e
-	}
-	if len(wrapped) > 1 {
-		e := new(wrapErrors)
-		e.text = text
-		e.errs = wrapped
-		return e
-	}
-	e := new(errorString)
-	e.text = text
-	return e
-}
-
-func formatf(format string, args []any, wrap bool) (string, []error) {
-	out := ""
-	argIndex := 0
-	reordered := false
-	wrapped := []error{}
-	wrappedArguments := map[int]error{}
-	for i := 0; i < len(format); i++ {
-		ch := format[i:i + 1]
-		if ch != "%" {
-			out += ch
-			continue
-		}
-		if i + 1 >= len(format) {
-			out += "%!(NOVERB)"
-			continue
-		}
-		i++
-		badIndex := false
-		flags := ""
-		for i < len(format) && strings.Contains("#+- 0", format[i:i + 1]) {
-			flags += format[i:i + 1]
-			i++
-		}
-		if i < len(format) && format[i:i + 1] == "[" {
-			index, next, ok := parseArgumentIndex(format, i)
-			reordered = true
-			i = next
-			if ok && index < len(args) {
-				argIndex = index
-			} else {
-				badIndex = true
+// truncateString truncates the string s to the specified precision, if present.
+func (f *fmt) truncateString(s string) string {
+	if f.precPresent {
+		n := f.prec
+		for i := range s {
+			n--
+			if n < 0 {
+				return s[:i]
 			}
 		}
-		width := -1
-		if i < len(format) && format[i:i + 1] == "*" {
-			if argIndex < len(args) && validIntegerArgument(args[argIndex]) {
-				width = integerArgument(args[argIndex])
-				if width < 0 {
-					width = -width
-					flags += "-"
-				}
-				argIndex++
-			} else {
-				out += "%!(BADWIDTH)"
-				if argIndex < len(args) {
-					argIndex++
-				}
+	}
+	return s
+}
+
+// truncate truncates the byte slice b as a string of the specified precision, if present.
+func (f *fmt) truncate(b []byte) []byte {
+	if f.precPresent {
+		n := f.prec
+		for i := 0; i < len(b); {
+			n--
+			if n < 0 {
+				return b[:i]
 			}
-			i++
+			_, wid := utf8.DecodeRune(b[i:])
+			i += wid
+		}
+	}
+	return b
+}
+
+// fmtS formats a string.
+func (f *fmt) fmtS(s string) {
+	s = f.truncateString(s)
+	f.padString(s)
+}
+
+// fmtBs formats the byte slice b as if it was formatted as string with fmtS.
+func (f *fmt) fmtBs(b []byte) {
+	b = f.truncate(b)
+	f.pad(b)
+}
+
+// fmtSbx formats a string or byte slice as a hexadecimal encoding of its bytes.
+func (f *fmt) fmtSbx(s string, b []byte, digits string) {
+	length := len(b)
+	if b == nil {
+		// No byte slice present. Assume string s should be encoded.
+		length = len(s)
+	}
+	// Set length to not process more bytes than the precision demands.
+	if f.precPresent && f.prec < length {
+		length = f.prec
+	}
+	// Compute width of the encoding taking into account the f.sharp and f.space flag.
+	width := 2 * length
+	if width > 0 {
+		if f.space {
+			// Each element encoded by two hexadecimals will get a leading 0x or 0X.
+			if f.sharp {
+				width *= 2
+			}
+			// Elements will be separated by a space.
+			width += length - 1
+		} else if f.sharp {
+			// Only a leading 0x or 0X will be added for the whole string.
+			width += 2
+		}
+	} else { // The byte slice or string that should be encoded is empty.
+		if f.widPresent {
+			f.writePadding(f.wid)
+		}
+		return
+	}
+	// Handle padding to the left.
+	if f.widPresent && f.wid > width && !f.minus {
+		f.writePadding(f.wid - width)
+	}
+	// Write the encoding directly into the output buffer.
+	buf := *f.buf
+	if f.sharp {
+		// Add leading 0x or 0X.
+		buf = append(buf, '0', digits[16])
+	}
+	var c byte
+	for i := 0; i < length; i++ {
+		if f.space && i > 0 {
+			// Separate elements with a space.
+			buf = append(buf, ' ')
+			if f.sharp {
+				// Add leading 0x or 0X for each element.
+				buf = append(buf, '0', digits[16])
+			}
+		}
+		if b != nil {
+			c = b[i] // Take a byte from the input byte slice.
 		} else {
-			width, i = parseDecimal(format, i)
+			c = s[i] // Take a byte from the input string.
 		}
-		precision := -1
-		if i < len(format) && format[i:i + 1] == "." {
-			i++
-			precision = 0
-			if i < len(format) && format[i] == '[' {
-				index, next, ok := parseArgumentIndex(format, i)
-				reordered = true
-				i = next
-				if ok && index < len(args) {
-					argIndex = index
-				} else {
-					badIndex = true
+		// Encode each byte as two hexadecimal digits.
+		buf = append(buf, digits[c>>4], digits[c&0xF])
+	}
+	*f.buf = buf
+	// Handle padding to the right.
+	if f.widPresent && f.wid > width && f.minus {
+		f.writePadding(f.wid - width)
+	}
+}
+
+// fmtSx formats a string as a hexadecimal encoding of its bytes.
+func (f *fmt) fmtSx(s, digits string) {
+	f.fmtSbx(s, nil, digits)
+}
+
+// fmtBx formats a byte slice as a hexadecimal encoding of its bytes.
+func (f *fmt) fmtBx(b []byte, digits string) {
+	f.fmtSbx("", b, digits)
+}
+
+// fmtQ formats a string as a double-quoted, escaped Go string constant.
+// If f.sharp is set a raw (backquoted) string may be returned instead
+// if the string does not contain any control characters other than tab.
+func (f *fmt) fmtQ(s string) {
+	s = f.truncateString(s)
+	if f.sharp && strconv.CanBackquote(s) {
+		f.padString("`" + s + "`")
+		return
+	}
+	buf := f.intbuf[:0]
+	if f.plus {
+		f.pad(strconv.AppendQuoteToASCII(buf, s))
+	} else {
+		f.pad(strconv.AppendQuote(buf, s))
+	}
+}
+
+// fmtC formats an integer as a Unicode character.
+// If the character is not valid Unicode, it will print '\ufffd'.
+func (f *fmt) fmtC(c uint64) {
+	// Explicitly check whether c exceeds utf8.MaxRune since the conversion
+	// of a uint64 to a rune may lose precision that indicates an overflow.
+	r := rune(c)
+	if c > utf8.MaxRune {
+		r = utf8.RuneError
+	}
+	buf := f.intbuf[:0]
+	f.pad(utf8.AppendRune(buf, r))
+}
+
+// fmtQc formats an integer as a single-quoted, escaped Go character constant.
+// If the character is not valid Unicode, it will print '\ufffd'.
+func (f *fmt) fmtQc(c uint64) {
+	r := rune(c)
+	if c > utf8.MaxRune {
+		r = utf8.RuneError
+	}
+	buf := f.intbuf[:0]
+	if f.plus {
+		f.pad(strconv.AppendQuoteRuneToASCII(buf, r))
+	} else {
+		f.pad(strconv.AppendQuoteRune(buf, r))
+	}
+}
+
+// fmtFloat formats a float64. It assumes that verb is a valid format specifier
+// for strconv.AppendFloat and therefore fits into a byte.
+func (f *fmt) fmtFloat(v float64, size int, verb rune, prec int) {
+	// Explicit precision in format specifier overrules default precision.
+	if f.precPresent {
+		prec = f.prec
+	}
+	// Format number, reserving space for leading + sign if needed.
+	num := strconv.AppendFloat(f.intbuf[:1], v, byte(verb), prec, size)
+	if num[1] == '-' || num[1] == '+' {
+		num = num[1:]
+	} else {
+		num[0] = '+'
+	}
+	// f.space means to add a leading space instead of a "+" sign unless
+	// the sign is explicitly asked for by f.plus.
+	if f.space && num[0] == '+' && !f.plus {
+		num[0] = ' '
+	}
+	// Special handling for infinities and NaN,
+	// which don't look like a number so shouldn't be padded with zeros.
+	if num[1] == 'I' || num[1] == 'N' {
+		oldZero := f.zero
+		f.zero = false
+		// Remove sign before NaN if not asked for.
+		if num[1] == 'N' && !f.space && !f.plus {
+			num = num[1:]
+		}
+		f.pad(num)
+		f.zero = oldZero
+		return
+	}
+	// The sharp flag forces printing a decimal point for non-binary formats
+	// and retains trailing zeros, which we may need to restore.
+	if f.sharp && verb != 'b' {
+		digits := 0
+		switch verb {
+		case 'v', 'g', 'G', 'x':
+			digits = prec
+			// If no precision is set explicitly use a precision of 6.
+			if digits == -1 {
+				digits = 6
+			}
+		}
+
+		// Buffer pre-allocated with enough room for
+		// exponent notations of the form "e+123" or "p-1023".
+		var tailBuf [6]byte
+		tail := tailBuf[:0]
+
+		hasDecimalPoint := false
+		sawNonzeroDigit := false
+		// Starting from i = 1 to skip sign at num[0].
+		for i := 1; i < len(num); i++ {
+			switch num[i] {
+			case '.':
+				hasDecimalPoint = true
+			case 'p', 'P':
+				tail = append(tail, num[i:]...)
+				num = num[:i]
+			case 'e', 'E':
+				if verb != 'x' && verb != 'X' {
+					tail = append(tail, num[i:]...)
+					num = num[:i]
+					break
+				}
+				fallthrough
+			default:
+				if num[i] != '0' {
+					sawNonzeroDigit = true
+				}
+				// Count significant digits after the first non-zero digit.
+				if sawNonzeroDigit {
+					digits--
 				}
 			}
-			if i < len(format) && format[i:i + 1] == "*" {
-				if argIndex < len(args) && validIntegerArgument(args[argIndex]) {
-					precision = integerArgument(args[argIndex])
-					argIndex++
-					if precision < 0 {
-						precision = -1
-						out += "%!(BADPREC)"
-					}
-				} else {
-					precision = -1
-					out += "%!(BADPREC)"
-					if argIndex < len(args) {
-						argIndex++
-					}
-				}
-				i++
-			} else {
-				precision, i = parseDecimal(format, i)
-				if precision < 0 {
-					precision = 0
-				}
+		}
+		if !hasDecimalPoint {
+			// Leading digit 0 should contribute once to digits.
+			if len(num) == 2 && num[1] == '0' {
+				digits--
 			}
+			num = append(num, '.')
 		}
-		if i < len(format) && format[i] == '[' {
-			index, next, ok := parseArgumentIndex(format, i)
-			reordered = true
-			i = next
-			if ok && index < len(args) {
-				argIndex = index
-			} else {
-				badIndex = true
-			}
+		for digits > 0 {
+			num = append(num, '0')
+			digits--
 		}
-		if i >= len(format) {
-			out += "%!(NOVERB)"
-			break
+		num = append(num, tail...)
+	}
+	// We want a sign if asked for and if the sign is not positive.
+	if f.plus || num[0] != '+' {
+		// If we're zero padding to the left we want the sign before the leading zeros.
+		// Achieve this by writing the sign out and then padding the unsigned number.
+		// Zero padding is allowed only to the left.
+		if f.zero && !f.minus && f.widPresent && f.wid > len(num) {
+			f.buf.writeByte(num[0])
+			f.writePadding(f.wid - len(num))
+			f.buf.write(num[1:])
+			return
 		}
-		verb := format[i:i + 1]
-		if verb == "%" {
-			out += "%"
-			continue
-		}
-		if badIndex {
-			out += "%!" + verb + "(BADINDEX)"
-			continue
-		}
-		if argIndex >= len(args) {
-			out += "%!" + verb + "(MISSING)"
-			continue
-		}
-		value := args[argIndex]
-		if verb == "w" {
-			if err, ok := value.(error); wrap && value != nil && ok {
-				wrappedArguments[argIndex] = err
-				verb = "v"
-			} else {
-				out += "%!w(" + formatOperand(value, "T", "", -1) + "=" + formatValue(value) + ")"
-				argIndex++
-				continue
-			}
-		}
-		argIndex++
-		if width < -1 {
-			width = -width
-			flags += "-"
-		}
-		out += printOperand(value, verb, flags, width, precision)
+		f.pad(num)
+		return
 	}
-	if !reordered && argIndex < len(args) {
-		out += "%!(EXTRA "
-		for i := argIndex; i < len(args); i++ {
-			if i > argIndex {
-				out += ", "
-			}
-			if args[i] == nil {
-				out += "<nil>"
-			} else {
-				out += reflect.TypeOf(args[i]).String() + "=" + formatValue(args[i])
-			}
-		}
-		out += ")"
-	}
-	for i := range args {
-		if err, ok := wrappedArguments[i]; ok {
-			wrapped = append(wrapped, err)
-		}
-	}
-	return out, wrapped
-}
-
-func parseArgumentIndex(format string, start int) (int, int, bool) {
-	value := 0
-	i := start + 1
-	for i < len(format) && format[i] >= '0' && format[i] <= '9' {
-		if value <= 1000000 {
-			value = value * 10 + int(format[i] - '0')
-		}
-		i++
-	}
-	if i >= len(format) || format[i:i + 1] != "]" || value <= 0 {
-		if i < len(format) && format[i] == ']' {
-			i++
-		}
-		return 0, i, false
-	}
-	return value - 1, i + 1, true
-}
-
-func parseDecimal(format string, start int) (int, int) {
-	if start >= len(format) || format[start] < '0' || format[start] > '9' {
-		return -1, start
-	}
-	value := 0
-	for start < len(format) && format[start] >= '0' && format[start] <= '9' {
-		if value <= 1000000 {
-			value = value * 10 + int(format[start] - '0')
-		}
-		start++
-	}
-	if value > 1000000 {
-		return -1, start
-	}
-	return value, start
-}
-
-func validIntegerArgument(value any) bool {
-	v := reflect.ValueOf(value)
-	if v.Kind() < reflect.Int || v.Kind() > reflect.Uintptr {
-		return false
-	}
-	if v.Kind() <= reflect.Int64 {
-		return v.Int() >= -1000000 && v.Int() <= 1000000
-	}
-	return v.Uint() <= 1000000
-}
-
-func printOperand(value any, verb string, flags string, width int, precision int) (text string) {
-	method := "String"
-	defer func() {
-		if failure := recover(); failure != nil {
-			v := reflect.ValueOf(value)
-			if v.Kind() == reflect.Pointer && v.IsNil() {
-				text = "<nil>"
-				return
-			}
-			text = "%!" + verb + "(PANIC=" + method + " method: " + formatReflect(reflect.ValueOf(failure), false) + ")"
-		}
-	}()
-	if value != nil && verb != "T" && verb != "p" {
-		if formatter, ok := value.(Formatter); ok {
-			method = "Format"
-			state := &printerState{width: width, precision: precision, flags: flags}
-			formatter.Format(state, rune(verb[0]))
-			return state.output.String()
-		}
-	}
-	if verb == "v" && strings.Contains(flags, "#") {
-		method = "GoString"
-		if goStringer, ok := value.(GoStringer); ok {
-			value = goStringer.GoString()
-		}
-	} else if strings.Contains("vsqxX", verb) {
-		if err, ok := value.(error); ok {
-			method = "Error"
-			value = err.Error()
-		} else if stringer, ok := value.(Stringer); ok {
-			value = stringer.String()
-		}
-	}
-	kind := reflect.ValueOf(value).Kind()
-	if kind >= reflect.Int && kind <= reflect.Uintptr && precision < 0 && width >= 0 && strings.Contains(flags, "0") && !strings.Contains(flags, "-") && strings.Contains("dboxXO", verb) {
-		precision = width
-		if strings.HasPrefix(formatInteger(value, 10), "-") || strings.ContainsAny(flags, "+ ") {
-			precision--
-		}
-	}
-	text = formatOperand(value, verb, flags, precision)
-	if precision >= 0 && kind >= reflect.Int && kind <= reflect.Uintptr {
-		flags = strings.ReplaceAll(flags, "0", "")
-	}
-	return applyWidth(text, width, flags)
-}
-
-func integerArgument(value any) int {
-	v := reflect.ValueOf(value)
-	if v.Kind() >= reflect.Int && v.Kind() <= reflect.Int64 {
-		return int(v.Int())
-	}
-	if v.Kind() >= reflect.Uint && v.Kind() <= reflect.Uintptr {
-		return int(v.Uint())
-	}
-	return -1
-}
-
-func formatOperand(value any, verb string, flags string, precision int) string {
-	if verb == "T" {
-		if value == nil {
-			return "<nil>"
-		}
-		return reflect.TypeOf(value).String()
-	}
-	reflected := reflect.ValueOf(value)
-	kind := reflected.Kind()
-	if (kind == reflect.Float32 || kind == reflect.Float64 || kind == reflect.Complex64 || kind == reflect.Complex128) && strings.Contains("beEfFgGxX", verb) {
-		if verb == "F" {
-			verb = "f"
-		}
-		if precision < 0 && strings.Contains("eEf", verb) {
-			precision = 6
-		}
-		bits := reflected.Type().Bits()
-		if kind == reflect.Complex64 || kind == reflect.Complex128 {
-			return "(" + formatFloatPart(real(reflected.Complex()), verb[0], flags, precision, bits / 2) + formatFloatPart(imag(reflected.Complex()), verb[0], flags + "+", precision, bits / 2) + "i)"
-		}
-		return formatFloatPart(reflected.Float(), verb[0], flags, precision, bits)
-	}
-	if kind == reflect.String {
-		value = reflected.String()
-	}
-	if (kind == reflect.Slice || kind == reflect.Array) && reflected.Type().Elem().Kind() == reflect.Uint8 && strings.Contains("sqxX", verb) {
-		data := make([]byte, reflected.Len())
-		for i := range data {
-			data[i] = byte(reflected.Index(i).Uint())
-		}
-		value = string(data)
-		kind = reflect.String
-	}
-	integer := kind >= reflect.Int && kind <= reflect.Uintptr
-	validVerb := verb == "v"
-	switch kind {
-		case reflect.String:
-			validVerb = validVerb || strings.Contains("sqxX", verb)
-		case reflect.Bool:
-			validVerb = validVerb || verb == "t"
-		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64, reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-			validVerb = validVerb || strings.Contains("dboxXOqcU", verb)
-	}
-	if !validVerb {
-		return "%!" + verb + "(" + formatOperand(value, "T", "", -1) + "=" + formatReflect(reflect.ValueOf(value), false) + ")"
-	}
-	switch verb {
-		case "v":
-			if kind == reflect.String {
-				return formatOperand(value, "s", flags, precision)
-			}
-			return formatReflect(reflect.ValueOf(value), strings.Contains(flags, "+"))
-		case "s":
-			text := reflect.ValueOf(value).String()
-			if precision >= 0 && precision < utf8.RuneCountInString(text) {
-				return string([]rune(text)[:precision])
-			}
-			return text
-		case "q":
-			if integer {
-				character := rune(integerArgument(value))
-				if strings.Contains(flags, "+") {
-					return strconv.QuoteRuneToASCII(character)
-				}
-				return strconv.QuoteRune(character)
-			}
-			text := value.(string)
-			if precision >= 0 && precision < utf8.RuneCountInString(text) {
-				text = string([]rune(text)[:precision])
-			}
-			if strings.Contains(flags, "+") {
-				return strconv.QuoteToASCII(text)
-			}
-			if strings.Contains(flags, "#") && strconv.CanBackquote(text) {
-				return "`" + text + "`"
-			}
-			return strconv.Quote(text)
-		case "d", "b", "o", "O", "x", "X":
-			if verb == "x" || verb == "X" {
-				if text, ok := value.(string); ok {
-					if precision >= 0 && precision < len(text) {
-						text = text[:precision]
-					}
-					out := ""
-					for i := 0; i < len(text); i++ {
-						if i > 0 && strings.Contains(flags, " ") {
-							out += " "
-						}
-						if strings.Contains(flags, "#") && (i == 0 || strings.Contains(flags, " ")) {
-							out += "0x"
-						}
-						out += leftPad(strconv.FormatUint(uint64(text[i]), 16), 2, "0")
-					}
-					if verb == "X" {
-						out = strings.ToUpper(out)
-					}
-					return out
-				}
-			}
-			base := 10
-			if verb == "b" {
-				base = 2
-			}
-			if verb == "o" || verb == "O" {
-				base = 8
-			}
-			if verb == "x" || verb == "X" {
-				base = 16
-			}
-			text := formatInteger(value, base)
-			sign := ""
-			if strings.HasPrefix(text, "-") {
-				sign = "-"
-				text = text[1:]
-			} else if strings.Contains(flags, "+") {
-				sign = "+"
-			} else if strings.Contains(flags, " ") {
-				sign = " "
-			}
-			if precision == 0 && text == "0" {
-				return ""
-			}
-			if precision > 0 {
-				text = leftPad(text, precision, "0")
-			}
-			if strings.Contains(flags, "#") {
-				if base == 16 {
-					text = "0x" + text
-				}
-				if base == 2 {
-					text = "0b" + text
-				}
-				if base == 8 && !strings.HasPrefix(text, "0") {
-					text = "0" + text
-				}
-			}
-			if verb == "X" {
-				text = strings.ToUpper(text)
-			}
-			if verb == "O" {
-				text = "0o" + text
-			}
-			return sign + text
-		case "c":
-			return string(rune(integerArgument(value)))
-		case "U":
-			if precision < 4 {
-				precision = 4
-			}
-			text := "U+" + strings.ToUpper(leftPad(formatInteger(value, 16), precision, "0"))
-			character := rune(integerArgument(value))
-			if strings.Contains(flags, "#") && strconv.IsPrint(character) {
-				text += " " + strconv.QuoteRune(character)
-			}
-			return text
-		case "t":
-			return strconv.FormatBool(reflect.ValueOf(value).Bool())
-	}
-	return "%!" + verb + "(" + formatValue(value) + ")"
-}
-
-func applyWidth(text string, width int, flags string) string {
-	length := utf8.RuneCountInString(text)
-	if width < 0 || length >= width {
-		return text
-	}
-	padding := strings.Repeat(" ", width - length)
-	if strings.Contains(flags, "-") {
-		return text + padding
-	}
-	if strings.Contains(flags, "0") {
-		padding = strings.Repeat("0", width - length)
-		if len(text) > 0 && strings.Contains("+- ", text[:1]) {
-			return text[:1] + padding + text[1:]
-		}
-	}
-	return padding + text
-}
-
-func formatFloatPart(value float64, verb byte, flags string, precision int, bits int) string {
-	text := strconv.FormatFloat(value, verb, precision, bits)
-	if strings.Contains(flags, "#") && verb != 'b' && !strings.Contains(text, "Inf") && text != "NaN" {
-		exponent := ""
-		if at := strings.IndexAny(text, "eEpP"); at >= 0 {
-			exponent = text[at:]
-			text = text[:at]
-		}
-		if !strings.Contains(text, ".") {
-			text += "."
-		}
-		if verb == 'g' || verb == 'G' {
-			if precision < 0 {
-				precision = 6
-			}
-			if precision == 0 {
-				precision = 1
-			}
-			digits := 0
-			started := false
-			for _, ch := range text {
-				if ch >= '1' && ch <= '9' {
-					started = true
-				}
-				if ch >= '0' && ch <= '9' && started {
-					digits++
-				}
-			}
-			if !started {
-				digits = 1
-			}
-			if digits < precision {
-				text += strings.Repeat("0", precision - digits)
-			}
-		}
-		text += exponent
-	}
-	if !strings.HasPrefix(text, "-") {
-		if strings.Contains(flags, "+") && !strings.HasPrefix(text, "+") {
-			text = "+" + text
-		} else if strings.Contains(flags, " ") {
-			text = " " + strings.TrimPrefix(text, "+")
-		}
-	}
-	return text
-}
-
-func leftPad(text string, width int, padding string) string {
-	for len(text) < width {
-		text = padding + text
-	}
-	return text
-}
-
-func formatValue(v any) string {
-	return printOperand(v, "v", "", -1, -1)
-}
-
-func formatInteger(value any, base int) string {
-	v := reflect.ValueOf(value)
-	if v.Kind() >= reflect.Int && v.Kind() <= reflect.Int64 {
-		return strconv.FormatInt(v.Int(), base)
-	}
-	if v.Kind() >= reflect.Uint && v.Kind() <= reflect.Uintptr {
-		return strconv.FormatUint(v.Uint(), base)
-	}
-	return formatValue(value)
-}
-
-func formatReflect(value reflect.Value, fieldNames bool) string {
-	if !value.IsValid() {
-		return "<nil>"
-	}
-	kind := value.Kind()
-	if kind == reflect.Interface || kind == reflect.Pointer {
-		if value.IsNil() {
-			return "<nil>"
-		}
-		prefix := ""
-		if kind == reflect.Pointer {
-			prefix = "&"
-		}
-		return prefix + formatChild(value.Elem(), fieldNames)
-	}
-	if kind == reflect.Slice || kind == reflect.Array {
-		out := "["
-		for i := 0; i < value.Len(); i++ {
-			if i > 0 {
-				out += " "
-			}
-			out += formatChild(value.Index(i), fieldNames)
-		}
-		return out + "]"
-	}
-	if kind == reflect.Struct {
-		out := "{"
-		for i := 0; i < value.NumField(); i++ {
-			if i > 0 {
-				out += " "
-			}
-			if fieldNames {
-				out += value.Type().Field(i).Name + ":"
-			}
-			out += formatChild(value.Field(i), fieldNames)
-		}
-		return out + "}"
-	}
-	if kind == reflect.Map {
-		out := "map["
-		iter := value.MapRange()
-		first := true
-		for iter.Next() {
-			if !first {
-				out += " "
-			}
-			out += formatChild(iter.Key(), fieldNames) + ":" + formatChild(iter.Value(), fieldNames)
-			first = false
-		}
-		return out + "]"
-	}
-	if kind == reflect.String {
-		return value.String()
-	}
-	if kind == reflect.Bool {
-		return strconv.FormatBool(value.Bool())
-	}
-	if kind == reflect.Int || kind == reflect.Int8 || kind == reflect.Int16 || kind == reflect.Int32 || kind == reflect.Int64 {
-		return strconv.FormatInt(value.Int(), 10)
-	}
-	if kind == reflect.Uint || kind == reflect.Uint8 || kind == reflect.Uint16 || kind == reflect.Uint32 || kind == reflect.Uint64 || kind == reflect.Uintptr {
-		return strconv.FormatUint(value.Uint(), 10)
-	}
-	if kind == reflect.Float32 || kind == reflect.Float64 {
-		return strconv.FormatFloat(value.Float(), byte('g'), -1, value.Type().Bits())
-	}
-	if kind == reflect.Complex64 || kind == reflect.Complex128 {
-		return strconv.FormatComplex(value.Complex(), byte('g'), -1, value.Type().Bits())
-	}
-	return "<" + value.Type().String() + " Value>"
-}
-
-func formatChild(value reflect.Value, fieldNames bool) string {
-	if value.CanInterface() {
-		flags := ""
-		if fieldNames {
-			flags = "+"
-		}
-		return printOperand(value.Interface(), "v", flags, -1, -1)
-	}
-	return formatReflect(value, fieldNames)
-}
-
-func sprintNeedsSpace(left any, right any) bool {
-	if isString(left) {
-		return false
-	}
-	if isString(right) {
-		return false
-	}
-	return true
-}
-
-func isString(v any) bool {
-	switch v.(type) {
-		case string:
-			return true
-		default:
-			return false
-	}
+	// No sign to show and the number is positive; just print the unsigned number.
+	f.pad(num[1:])
 }

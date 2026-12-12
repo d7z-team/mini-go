@@ -237,18 +237,18 @@ Unicode character classes are those in [unicode.Categories](../unicode.md#var-ca
 ### const ClassNL
 
 ```go
-
+const ClassNL Flags = 4
 ```
 
-treat pattern as literal string
+allow character classes like \[^a-z] and \[\[:space:]] to match newline
 
 ### const DotNL
 
 ```go
-
+const DotNL Flags = 8
 ```
 
-allow character classes like \[^a-z] and \[\[:space:]] to match newline
+allow . to match newline
 
 ### const EmptyBeginLine
 
@@ -256,47 +256,35 @@ allow character classes like \[^a-z] and \[\[:space:]] to match newline
 const EmptyBeginLine EmptyOp = 1 << iota
 ```
 
-EmptyBeginLine matches the beginning of a line.
-
 ### const EmptyBeginText
 
 ```go
-
+const EmptyBeginText EmptyOp = 4
 ```
-
-EmptyBeginText matches the beginning of text.
 
 ### const EmptyEndLine
 
 ```go
-
+const EmptyEndLine EmptyOp = 2
 ```
-
-EmptyEndLine matches the end of a line.
 
 ### const EmptyEndText
 
 ```go
-
+const EmptyEndText EmptyOp = 8
 ```
-
-EmptyEndText matches the end of text.
 
 ### const EmptyNoWordBoundary
 
 ```go
-
+const EmptyNoWordBoundary EmptyOp = 32
 ```
-
-EmptyNoWordBoundary matches a position that is not a word boundary.
 
 ### const EmptyWordBoundary
 
 ```go
-
+const EmptyWordBoundary EmptyOp = 16
 ```
-
-EmptyWordBoundary matches a word boundary.
 
 ### const ErrInternalError
 
@@ -309,7 +297,7 @@ Unexpected error
 ### const ErrInvalidCharClass
 
 ```go
-const ErrInvalidCharClass ErrorCode = "invalid character class"
+const ErrInvalidCharClass      ErrorCode = "invalid character class"
 ```
 
 Parse errors
@@ -317,82 +305,62 @@ Parse errors
 ### const ErrInvalidCharRange
 
 ```go
-const ErrInvalidCharRange ErrorCode = "invalid character class range"
+const ErrInvalidCharRange      ErrorCode = "invalid character class range"
 ```
-
-ErrInvalidCharRange indicates an invalid character class range.
 
 ### const ErrInvalidEscape
 
 ```go
-const ErrInvalidEscape ErrorCode = "invalid escape sequence"
+const ErrInvalidEscape         ErrorCode = "invalid escape sequence"
 ```
-
-ErrInvalidEscape indicates an invalid escape sequence.
 
 ### const ErrInvalidNamedCapture
 
 ```go
-const ErrInvalidNamedCapture ErrorCode = "invalid named capture"
+const ErrInvalidNamedCapture   ErrorCode = "invalid named capture"
 ```
-
-ErrInvalidNamedCapture indicates an invalid named capture.
 
 ### const ErrInvalidPerlOp
 
 ```go
-const ErrInvalidPerlOp ErrorCode = "invalid or unsupported Perl syntax"
+const ErrInvalidPerlOp         ErrorCode = "invalid or unsupported Perl syntax"
 ```
-
-ErrInvalidPerlOp indicates invalid or unsupported Perl syntax.
 
 ### const ErrInvalidRepeatOp
 
 ```go
-const ErrInvalidRepeatOp ErrorCode = "invalid nested repetition operator"
+const ErrInvalidRepeatOp       ErrorCode = "invalid nested repetition operator"
 ```
-
-ErrInvalidRepeatOp indicates a nested repetition operator.
 
 ### const ErrInvalidRepeatSize
 
 ```go
-const ErrInvalidRepeatSize ErrorCode = "invalid repeat count"
+const ErrInvalidRepeatSize     ErrorCode = "invalid repeat count"
 ```
-
-ErrInvalidRepeatSize indicates an invalid repeat count.
 
 ### const ErrInvalidUTF8
 
 ```go
-const ErrInvalidUTF8 ErrorCode = "invalid UTF-8"
+const ErrInvalidUTF8           ErrorCode = "invalid UTF-8"
 ```
-
-ErrInvalidUTF8 indicates invalid UTF-8 text.
 
 ### const ErrLarge
 
 ```go
-const ErrLarge ErrorCode = "expression too large"
+const ErrLarge                 ErrorCode = "expression too large"
 ```
-
-ErrLarge indicates that an expression is too large.
 
 ### const ErrMissingBracket
 
 ```go
-const ErrMissingBracket ErrorCode = "missing closing ]"
+const ErrMissingBracket        ErrorCode = "missing closing ]"
 ```
-
-ErrMissingBracket indicates a missing closing bracket.
 
 ### const ErrMissingParen
 
 ```go
-const ErrMissingParen ErrorCode = "missing closing )"
+const ErrMissingParen          ErrorCode = "missing closing )"
 ```
-
-ErrMissingParen indicates a missing closing parenthesis.
 
 ### const ErrMissingRepeatArgument
 
@@ -400,39 +368,31 @@ ErrMissingParen indicates a missing closing parenthesis.
 const ErrMissingRepeatArgument ErrorCode = "missing argument to repetition operator"
 ```
 
-ErrMissingRepeatArgument indicates a repetition operator without an argument.
-
 ### const ErrNestingDepth
 
 ```go
-const ErrNestingDepth ErrorCode = "expression nests too deeply"
+const ErrNestingDepth          ErrorCode = "expression nests too deeply"
 ```
-
-ErrNestingDepth indicates excessive expression nesting.
 
 ### const ErrTrailingBackslash
 
 ```go
-const ErrTrailingBackslash ErrorCode = "trailing backslash at end of expression"
+const ErrTrailingBackslash     ErrorCode = "trailing backslash at end of expression"
 ```
-
-ErrTrailingBackslash indicates a trailing backslash.
 
 ### const ErrUnexpectedParen
 
 ```go
-const ErrUnexpectedParen ErrorCode = "unexpected )"
+const ErrUnexpectedParen       ErrorCode = "unexpected )"
 ```
-
-ErrUnexpectedParen indicates an unexpected closing parenthesis.
 
 ### const FoldCase
 
 ```go
-const FoldCase Flags = 1 << iota
+const FoldCase      Flags = 1 << iota
 ```
 
-FoldCase enables case-insensitive matching.
+case-insensitive match
 
 ### const InstAlt
 
@@ -440,95 +400,73 @@ FoldCase enables case-insensitive matching.
 const InstAlt InstOp = iota
 ```
 
-InstAlt chooses between Out and Arg.
-
 ### const InstAltMatch
 
 ```go
-
+const InstAltMatch InstOp = 1
 ```
-
-InstAltMatch is an alternate instruction that prefers a match.
 
 ### const InstCapture
 
 ```go
-
+const InstCapture InstOp = 2
 ```
-
-InstCapture records a capture boundary.
 
 ### const InstEmptyWidth
 
 ```go
-
+const InstEmptyWidth InstOp = 3
 ```
-
-InstEmptyWidth matches an empty-width condition.
 
 ### const InstFail
 
 ```go
-
+const InstFail InstOp = 5
 ```
-
-InstFail always fails.
 
 ### const InstMatch
 
 ```go
-
+const InstMatch InstOp = 4
 ```
-
-InstMatch marks a successful match.
 
 ### const InstNop
 
 ```go
-
+const InstNop InstOp = 6
 ```
-
-InstNop proceeds to the next instruction.
 
 ### const InstRune
 
 ```go
-
+const InstRune InstOp = 7
 ```
-
-InstRune matches a rune range.
 
 ### const InstRune1
 
 ```go
-
+const InstRune1 InstOp = 8
 ```
-
-InstRune1 matches one rune.
 
 ### const InstRuneAny
 
 ```go
-
+const InstRuneAny InstOp = 9
 ```
-
-InstRuneAny matches any rune.
 
 ### const InstRuneAnyNotNL
 
 ```go
-
+const InstRuneAnyNotNL InstOp = 10
 ```
-
-InstRuneAnyNotNL matches any rune except newline.
 
 ### const Literal
 
 ```go
-
+const Literal Flags = 2
 ```
 
-case-insensitive match
+treat pattern as literal string
 
 ### const MatchNL
 
@@ -536,175 +474,173 @@ case-insensitive match
 const MatchNL = ClassNL | DotNL
 ```
 
-MatchNL enables matching newlines in character classes and dot expressions.
-
 ### const NonGreedy
 
 ```go
-
+const NonGreedy Flags = 32
 ```
 
-treat ^ and $ as only matching at beginning and end of text
+make repetition operators default to non-greedy
 
 ### const OneLine
 
 ```go
-
+const OneLine Flags = 16
 ```
 
-allow . to match newline
+treat ^ and $ as only matching at beginning and end of text
 
 ### const OpAlternate
 
 ```go
-
+const OpAlternate Op = 19
 ```
 
-matches concatenation of Subs
+matches alternation of Subs
 
 ### const OpAnyChar
 
 ```go
-
-```
-
-matches any character except newline
-
-### const OpAnyCharNotNL
-
-```go
-
-```
-
-matches Runes interpreted as range pair list
-
-### const OpBeginLine
-
-```go
-
+const OpAnyChar Op = 6
 ```
 
 matches any character
 
-### const OpBeginText
+### const OpAnyCharNotNL
 
 ```go
-
+const OpAnyCharNotNL Op = 5
 ```
 
-matches empty string at end of line
+matches any character except newline
 
-### const OpCapture
-
-```go
-
-```
-
-matches word non-boundary \`\\B\`
-
-### const OpCharClass
+### const OpBeginLine
 
 ```go
-
-```
-
-matches Runes sequence
-
-### const OpConcat
-
-```go
-
-```
-
-matches Sub\[0] at least Min times, at most Max (Max == -1 is no limit)
-
-### const OpEmptyMatch
-
-```go
-
-```
-
-matches no strings
-
-### const OpEndLine
-
-```go
-
+const OpBeginLine Op = 7
 ```
 
 matches empty string at beginning of line
 
-### const OpEndText
+### const OpBeginText
 
 ```go
-
+const OpBeginText Op = 9
 ```
 
 matches empty string at beginning of text
 
-### const OpLiteral
+### const OpCapture
 
 ```go
-
-```
-
-matches empty string
-
-### const OpNoMatch
-
-```go
-const OpNoMatch Op = 1 + iota
-```
-
-OpNoMatch matches no strings.
-
-### const OpNoWordBoundary
-
-```go
-
-```
-
-matches word boundary \`\\b\`
-
-### const OpPlus
-
-```go
-
-```
-
-matches Sub\[0] zero or more times
-
-### const OpQuest
-
-```go
-
-```
-
-matches Sub\[0] one or more times
-
-### const OpRepeat
-
-```go
-
-```
-
-matches Sub\[0] zero or one times
-
-### const OpStar
-
-```go
-
+const OpCapture Op = 13
 ```
 
 capturing subexpression with index Cap, optional name Name
 
-### const OpWordBoundary
+### const OpCharClass
 
 ```go
+const OpCharClass Op = 4
+```
 
+matches Runes interpreted as range pair list
+
+### const OpConcat
+
+```go
+const OpConcat Op = 18
+```
+
+matches concatenation of Subs
+
+### const OpEmptyMatch
+
+```go
+const OpEmptyMatch Op = 2
+```
+
+matches empty string
+
+### const OpEndLine
+
+```go
+const OpEndLine Op = 8
+```
+
+matches empty string at end of line
+
+### const OpEndText
+
+```go
+const OpEndText Op = 10
 ```
 
 matches empty string at end of text
+
+### const OpLiteral
+
+```go
+const OpLiteral Op = 3
+```
+
+matches Runes sequence
+
+### const OpNoMatch
+
+```go
+const OpNoMatch        Op = 1 + iota
+```
+
+matches no strings
+
+### const OpNoWordBoundary
+
+```go
+const OpNoWordBoundary Op = 12
+```
+
+matches word non-boundary \`\\B\`
+
+### const OpPlus
+
+```go
+const OpPlus Op = 15
+```
+
+matches Sub\[0] one or more times
+
+### const OpQuest
+
+```go
+const OpQuest Op = 16
+```
+
+matches Sub\[0] zero or one times
+
+### const OpRepeat
+
+```go
+const OpRepeat Op = 17
+```
+
+matches Sub\[0] at least Min times, at most Max (Max == -1 is no limit)
+
+### const OpStar
+
+```go
+const OpStar Op = 14
+```
+
+matches Sub\[0] zero or more times
+
+### const OpWordBoundary
+
+```go
+const OpWordBoundary Op = 11
+```
+
+matches word boundary \`\\b\`
 
 ### const POSIX
 
@@ -712,47 +648,47 @@ matches empty string at end of text
 const POSIX Flags = 0
 ```
 
-as close to Perl as possible
+POSIX syntax
 
 ### const Perl
 
 ```go
-const Perl = ClassNL | OneLine | PerlX | UnicodeGroups
+const Perl        = ClassNL | OneLine | PerlX | UnicodeGroups
 ```
 
-Perl enables the parser features closest to Perl syntax.
+as close to Perl as possible
 
 ### const PerlX
 
 ```go
-
-```
-
-make repetition operators default to non-greedy
-
-### const Simple
-
-```go
-
-```
-
-regexp OpEndText was $, not \\z
-
-### const UnicodeGroups
-
-```go
-
+const PerlX Flags = 64
 ```
 
 allow Perl extensions
 
-### const WasDollar
+### const Simple
 
 ```go
+const Simple Flags = 512
+```
 
+regexp contains no counted repetition
+
+### const UnicodeGroups
+
+```go
+const UnicodeGroups Flags = 128
 ```
 
 allow \\p{Han}, \\P{Han} for Unicode group and negation
+
+### const WasDollar
+
+```go
+const WasDollar Flags = 256
+```
+
+regexp OpEndText was $, not \\z
 
 ## Functions
 
@@ -812,23 +748,17 @@ An Error describes a failure to parse a regular expression and gives the offendi
 Code ErrorCode
 ```
 
-error code
-
 #### field Error.Expr
 
 ```go
 Expr string
 ```
 
-offending expression
-
 #### func Error.Error
 
 ```go
 func (e *Error) Error() string
 ```
-
-Error returns a formatted parse error.
 
 ### type ErrorCode
 
@@ -843,8 +773,6 @@ An ErrorCode describes a failure to parse a regular expression.
 ```go
 func (e ErrorCode) String() string
 ```
-
-String returns the error code text.
 
 ### type Flags
 
@@ -868,8 +796,6 @@ An Inst is a single instruction in a regular expression program.
 Op InstOp
 ```
 
-instruction opcode
-
 #### field Inst.Out
 
 ```go
@@ -891,8 +817,6 @@ InstAlt, InstAltMatch, InstCapture, InstEmptyWidth
 ```go
 Rune []rune
 ```
-
-InstAlt, InstAltMatch, InstCapture, InstEmptyWidth
 
 #### func Inst.MatchEmptyWidth
 
@@ -924,8 +848,6 @@ MatchRunePos checks whether the instruction matches (and consumes) r. If so, Mat
 func (i *Inst) String() string
 ```
 
-String returns a textual representation of the instruction.
-
 ### type InstOp
 
 ```go
@@ -939,8 +861,6 @@ An InstOp is an instruction opcode.
 ```go
 func (i InstOp) String() string
 ```
-
-String returns the instruction opcode name.
 
 ### type Op
 
@@ -956,8 +876,6 @@ An Op is a single regular expression operator.
 func (i Op) String() string
 ```
 
-String returns the operator name.
-
 ### type Prog
 
 ```go
@@ -971,8 +889,6 @@ A Prog is a compiled regular expression program.
 ```go
 Inst []Inst
 ```
-
-program instructions
 
 #### field Prog.Start
 
@@ -1012,8 +928,6 @@ StartCond returns the leading empty-width conditions that must be true in any ma
 func (p *Prog) String() string
 ```
 
-String returns a textual representation of the program.
-
 ### type Regexp
 
 ```go
@@ -1035,8 +949,6 @@ operator
 ```go
 Flags Flags
 ```
-
-operator
 
 #### field Regexp.Sub
 
@@ -1073,7 +985,7 @@ storage for short Rune
 #### field Regexp.Min
 
 ```go
-Min, Max int
+Min int
 ```
 
 min, max for OpRepeat
@@ -1081,7 +993,7 @@ min, max for OpRepeat
 #### field Regexp.Max
 
 ```go
-Min, Max int
+Max int
 ```
 
 min, max for OpRepeat
@@ -1139,5 +1051,3 @@ Simplify returns a regexp equivalent to re but without counted repetitions and w
 ```go
 func (re *Regexp) String() string
 ```
-
-String returns the regular expression in parseable form.

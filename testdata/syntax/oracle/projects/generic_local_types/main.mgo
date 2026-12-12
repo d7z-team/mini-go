@@ -1,0 +1,40 @@
+package main
+
+import (
+	rows "example/lib"
+	"unsafe"
+)
+
+type Encoder interface {
+	Encode() ([]byte, error)
+}
+
+type Data string
+
+func (x Data) Encode() ([]byte, error) { return []byte(x), nil }
+
+func cast[T any](v any) (T, bool) {
+	t, ok := v.(T)
+	return t, ok
+}
+
+func size[S ~string | ~[]byte](s S) int { return len(s) }
+
+func width[F float32 | float64]() uintptr { return unsafe.Sizeof(F(0)) }
+
+func main() {
+	type Word = float32
+	println(width[Word](), width[float64]())
+	for row := range rows.Rows() {
+		println(len(rows.Copy(row)), rows.Nested(row))
+	}
+	collected := collect()
+	println(len(collected), rows.Shadow(collected))
+	e, ok := cast[Encoder](Data("abc"))
+	if ok {
+		b, err := e.Encode()
+		if err == nil {
+			println(size(b))
+		}
+	}
+}

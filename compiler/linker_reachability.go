@@ -281,6 +281,11 @@ func retainReachableCode(ctx context.Context, source map[string]ir.Artifact, ent
 				enqueueReachableType(dependency.table, dependency.reachableTypes, types.TypeRef{Kind: types.Named, Named: node.Identity, Node: node.ID})
 			}
 			switch instruction.Op {
+			case ir.OpRecover:
+				// The VM constructs this dynamic value when integer division fails.
+				for _, method := range methodsByReceiver[types.TypeKey{ModulePath: "goimpl/runtime", DeclID: "errorString"}] {
+					enqueue(method)
+				}
 			case ir.OpSwitchValue:
 				payload := instruction.Payload.(ir.SwitchValuePayload)
 				enqueueReachableType(index.table, index.reachableTypes, payload.Type)

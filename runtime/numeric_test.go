@@ -52,6 +52,28 @@ func TestPreparedNumericOperandsPreserveNamedTypesAndArithmeticBoundaries(t *tes
 	}
 }
 
+func TestMixedIntegerOrdering(t *testing.T) {
+	negative := newVMValue("Int", int64(-1))
+	large := newVMValue("Uint", ^uint64(0))
+	for _, test := range []struct {
+		left, right vmValue
+		op          preparedOperator
+		want        bool
+	}{
+		{negative, large, operatorLess, true},
+		{large, negative, operatorGreater, true},
+		{large, negative, operatorEqual, false},
+		{newVMValue("Int", int64(1)), large, operatorLess, true},
+		{newVMValue("Uint", uint64(1)), newVMValue("Int", int64(1)), operatorEqual, true},
+	} {
+		got, err := (&moduleInstance{}).evalBinary(test.op, test.left, test.right, [2]types.PrimitiveKind{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireValues(t, []vmValue{got}, newBoolValue(test.want))
+	}
+}
+
 func TestPreparedNumericFailuresRemainGuestPanics(t *testing.T) {
 	for _, test := range []struct {
 		op    preparedOperator

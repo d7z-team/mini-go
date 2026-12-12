@@ -1,6 +1,8 @@
 package doc_test
 
 import (
+	"os"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -23,6 +25,7 @@ func TestStandardLibraryBuildsOneDocumentationCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	paths = slices.DeleteFunc(paths, workspace.IsPrivateStandardPath)
 	checked, err := analysis.CheckWorkspace(analysis.WorkspaceRequest{Roots: paths, Sources: sources})
 	if err != nil || len(checked.Diagnostics) != 0 {
 		t.Fatalf("check stdlib: diagnostics=%#v err=%v", checked.Diagnostics, err)
@@ -34,6 +37,17 @@ func TestStandardLibraryBuildsOneDocumentationCatalog(t *testing.T) {
 	output, err := docgen.Render(catalog)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Preserve upstream comments verbatim. Check documentation coverage on
+	// declarations maintained here, and catalog coverage for all public APIs.
+	manifest, err := os.ReadFile("../../stdlib/upstream/files.sha256")
+	if err != nil {
+		t.Fatal(err)
+	}
+	upstream := make(map[string]bool)
+	for line := range strings.Lines(string(manifest)) {
+		_, path, _ := strings.Cut(strings.TrimSpace(line), "  ")
+		upstream[path] = true
 	}
 	seen := map[string]bool{}
 	var missingDocs []string
@@ -59,16 +73,16 @@ func TestStandardLibraryBuildsOneDocumentationCatalog(t *testing.T) {
 			if !symbol.Exported {
 				continue
 			}
-			if symbol.Doc.Text == "" {
+			if symbol.Doc.Text == "" && !upstream[symbol.Span.Start.File] {
 				missingDocs = append(missingDocs, symbol.Kind+" "+pkg.ModulePath+"."+symbol.Name)
 			}
 			for _, member := range symbol.Members {
-				if member.Exported && !member.Embedded && member.Doc.Text == "" {
+				if member.Exported && !member.Embedded && member.Doc.Text == "" && !upstream[member.Span.Start.File] {
 					missingDocs = append(missingDocs, member.Kind+" "+pkg.ModulePath+"."+symbol.Name+"."+member.Name)
 				}
 			}
 			for _, method := range symbol.Methods {
-				if method.Exported && method.Doc.Text == "" {
+				if method.Exported && method.Doc.Text == "" && !upstream[method.Span.Start.File] {
 					missingDocs = append(missingDocs, "method "+pkg.ModulePath+"."+symbol.Name+"."+method.Name)
 				}
 			}

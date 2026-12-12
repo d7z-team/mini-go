@@ -78,9 +78,13 @@ For information about UTF-8 strings in Go, see [https://blog.golang.org/strings]
 - [func SplitAfterSeq](#func-splitafterseq)
 - [func SplitN](#func-splitn)
 - [func SplitSeq](#func-splitseq)
+- [func Title](#func-title)
 - [func ToLower](#func-tolower)
+- [func ToLowerSpecial](#func-tolowerspecial)
 - [func ToTitle](#func-totitle)
+- [func ToTitleSpecial](#func-totitlespecial)
 - [func ToUpper](#func-toupper)
+- [func ToUpperSpecial](#func-toupperspecial)
 - [func ToValidUTF8](#func-tovalidutf8)
 - [func Trim](#func-trim)
 - [func TrimFunc](#func-trimfunc)
@@ -100,12 +104,12 @@ For information about UTF-8 strings in Go, see [https://blog.golang.org/strings]
 func Clone(s string) string
 ```
 
-Clone returns a fresh copy of s.
+Clone returns a fresh copy of s. It guarantees to make a copy of s into a new allocation, which can be important when retaining only a small substring of a much larger string. Using Clone can help such programs use less memory. Of course, since using Clone makes a copy, overuse of Clone can make programs use more memory. Clone should typically be used only rarely, and only when profiling indicates that it is needed. For strings of length zero the string "" will be returned and no allocation is made.
 
 ### func Compare
 
 ```go
-func Compare(a string, b string) int
+func Compare(a, b string) int
 ```
 
 Compare returns an integer comparing two strings lexicographically. The result will be 0 if a == b, -1 if a \< b, and +1 if a > b.
@@ -115,7 +119,7 @@ Use Compare when you need to perform a three-way comparison (with [slices.SortFu
 ### func Contains
 
 ```go
-func Contains(s string, substr string) bool
+func Contains(s, substr string) bool
 ```
 
 Contains reports whether substr is within s.
@@ -123,7 +127,7 @@ Contains reports whether substr is within s.
 ### func ContainsAny
 
 ```go
-func ContainsAny(s string, chars string) bool
+func ContainsAny(s, chars string) bool
 ```
 
 ContainsAny reports whether any Unicode code points in chars are within s.
@@ -134,7 +138,7 @@ ContainsAny reports whether any Unicode code points in chars are within s.
 func ContainsFunc(s string, f func(rune) bool) bool
 ```
 
-ContainsFunc reports whether any Unicode code point r within s satisfies f(r).
+ContainsFunc reports whether any Unicode code points r within s satisfy f(r). It stops as soon as a call to f returns true.
 
 ### func ContainsRune
 
@@ -147,7 +151,7 @@ ContainsRune reports whether the Unicode code point r is within s.
 ### func Count
 
 ```go
-func Count(s string, substr string) int
+func Count(s, substr string) int
 ```
 
 Count counts the number of non-overlapping instances of substr in s. If substr is an empty string, Count returns 1 + the number of Unicode code points in s.
@@ -155,7 +159,7 @@ Count counts the number of non-overlapping instances of substr in s. If substr i
 ### func Cut
 
 ```go
-func Cut(s string, sep string) (string, string, bool)
+func Cut(s, sep string) (before, after string, found bool)
 ```
 
 Cut slices s around the first instance of sep, returning the text before and after sep. The found result reports whether sep appears in s. If sep does not appear in s, cut returns s, "", false.
@@ -166,12 +170,12 @@ Cut slices s around the first instance of sep, returning the text before and aft
 func CutLast(s, sep string) (before, after string, found bool)
 ```
 
-CutLast slices s around the last instance of sep. If sep is absent, it returns s, "", false.
+CutLast slices s around the last instance of sep, returning the text before and after sep. The found result reports whether sep appears in s. If sep does not appear in s, CutLast returns s, "", false.
 
 ### func CutPrefix
 
 ```go
-func CutPrefix(s string, prefix string) (string, bool)
+func CutPrefix(s, prefix string) (after string, found bool)
 ```
 
 CutPrefix returns s without the provided leading prefix string and reports whether it found the prefix. If s doesn't start with prefix, CutPrefix returns s, false. If prefix is the empty string, CutPrefix returns s, true.
@@ -179,7 +183,7 @@ CutPrefix returns s without the provided leading prefix string and reports wheth
 ### func CutSuffix
 
 ```go
-func CutSuffix(s string, suffix string) (string, bool)
+func CutSuffix(s, suffix string) (before string, found bool)
 ```
 
 CutSuffix returns s without the provided ending suffix string and reports whether it found the suffix. If s doesn't end with suffix, CutSuffix returns s, false. If suffix is the empty string, CutSuffix returns s, true.
@@ -187,7 +191,7 @@ CutSuffix returns s without the provided ending suffix string and reports whethe
 ### func EqualFold
 
 ```go
-func EqualFold(s string, t string) bool
+func EqualFold(s, t string) bool
 ```
 
 EqualFold reports whether s and t, interpreted as UTF-8 strings, are equal under simple Unicode case-folding, which is a more general form of case-insensitivity.
@@ -216,7 +220,7 @@ FieldsFunc makes no guarantees about the order in which it calls f(c) and assume
 func FieldsFuncSeq(s string, f func(rune) bool) iter.Seq[string]
 ```
 
-FieldsFuncSeq returns an iterator over fields separated by runs of code points satisfying f.
+FieldsFuncSeq returns an iterator over substrings of s split around runs of Unicode code points satisfying f(c). The iterator yields the same strings that would be returned by [FieldsFunc](strings.md#func-fieldsfunc)(s), but without constructing the slice.
 
 ### func FieldsSeq
 
@@ -224,12 +228,12 @@ FieldsFuncSeq returns an iterator over fields separated by runs of code points s
 func FieldsSeq(s string) iter.Seq[string]
 ```
 
-FieldsSeq returns an iterator over the fields of s separated by Unicode white space.
+FieldsSeq returns an iterator over substrings of s split around runs of whitespace characters, as defined by [unicode.IsSpace](unicode.md#func-isspace). The iterator yields the same strings that would be returned by [Fields](strings.md#func-fields)(s), but without constructing the slice.
 
 ### func HasPrefix
 
 ```go
-func HasPrefix(s string, prefix string) bool
+func HasPrefix(s, prefix string) bool
 ```
 
 HasPrefix reports whether the string s begins with prefix.
@@ -237,7 +241,7 @@ HasPrefix reports whether the string s begins with prefix.
 ### func HasSuffix
 
 ```go
-func HasSuffix(s string, suffix string) bool
+func HasSuffix(s, suffix string) bool
 ```
 
 HasSuffix reports whether the string s ends with suffix.
@@ -245,7 +249,7 @@ HasSuffix reports whether the string s ends with suffix.
 ### func Index
 
 ```go
-func Index(s string, substr string) int
+func Index(s, substr string) int
 ```
 
 Index returns the index of the first instance of substr in s, or -1 if substr is not present in s.
@@ -253,7 +257,7 @@ Index returns the index of the first instance of substr in s, or -1 if substr is
 ### func IndexAny
 
 ```go
-func IndexAny(s string, chars string) int
+func IndexAny(s, chars string) int
 ```
 
 IndexAny returns the index of the first instance of any Unicode code point from chars in s, or -1 if no Unicode code point from chars is present in s.
@@ -293,7 +297,7 @@ Join concatenates the elements of its first argument to create a single string. 
 ### func LastIndex
 
 ```go
-func LastIndex(s string, substr string) int
+func LastIndex(s, substr string) int
 ```
 
 LastIndex returns the index of the last instance of substr in s, or -1 if substr is not present in s.
@@ -301,10 +305,10 @@ LastIndex returns the index of the last instance of substr in s, or -1 if substr
 ### func LastIndexAny
 
 ```go
-func LastIndexAny(s string, chars string) int
+func LastIndexAny(s, chars string) int
 ```
 
-LastIndexAny returns the index of the last instance of any Unicode code point from chars in s, or -1 if no code point is present.
+LastIndexAny returns the index of the last instance of any Unicode code point from chars in s, or -1 if no Unicode code point from chars is present in s.
 
 ### func LastIndexByte
 
@@ -328,7 +332,7 @@ LastIndexFunc returns the index into s of the last Unicode code point satisfying
 func Lines(s string) iter.Seq[string]
 ```
 
-Lines returns an iterator over the newline-terminated lines in s. The final
+Lines returns an iterator over the newline-terminated lines in the string s. The lines yielded by the iterator include their terminating newlines. If s is empty, the iterator yields no lines at all. If s does not end in a newline, the final yielded line will not end in a newline. It returns a single-use iterator.
 
 ### func Map
 
@@ -352,7 +356,9 @@ NewReader returns a new [Reader](strings.md#type-reader) reading from s. It is s
 func NewReplacer(oldnew ...string) *Replacer
 ```
 
-NewReplacer returns a new Replacer from alternating old, new string pairs. NewReplacer panics when oldnew has odd length.
+NewReplacer returns a new [Replacer](strings.md#type-replacer) from a list of old, new string pairs. Replacements are performed in the order they appear in the target string, without overlapping matches. The old string comparisons are done in argument order.
+
+NewReplacer panics if given an odd number of arguments.
 
 ### func Repeat
 
@@ -367,7 +373,7 @@ It panics if count is negative or if the result of (len(s) \* count) overflows.
 ### func Replace
 
 ```go
-func Replace(s string, old string, new string, n int) string
+func Replace(s, old, new string, n int) string
 ```
 
 Replace returns a copy of the string s with the first n non-overlapping instances of old replaced by new. If old is empty, it matches at the beginning of the string and after each UTF-8 sequence, yielding up to k+1 replacements for a k-rune string. If n \< 0, there is no limit on the number of replacements.
@@ -375,7 +381,7 @@ Replace returns a copy of the string s with the first n non-overlapping instance
 ### func ReplaceAll
 
 ```go
-func ReplaceAll(s string, old string, new string) string
+func ReplaceAll(s, old, new string) string
 ```
 
 ReplaceAll returns a copy of the string s with all non-overlapping instances of old replaced by new. If old is empty, it matches at the beginning of the string and after each UTF-8 sequence, yielding up to k+1 replacements for a k-rune string.
@@ -383,7 +389,7 @@ ReplaceAll returns a copy of the string s with all non-overlapping instances of 
 ### func Split
 
 ```go
-func Split(s string, sep string) []string
+func Split(s, sep string) []string
 ```
 
 Split slices s into all substrings separated by sep and returns a slice of the substrings between those separators.
@@ -399,7 +405,7 @@ To split around the first instance of a separator, see [Cut](strings.md#func-cut
 ### func SplitAfter
 
 ```go
-func SplitAfter(s string, sep string) []string
+func SplitAfter(s, sep string) []string
 ```
 
 SplitAfter slices s into all substrings after each instance of sep and returns a slice of those substrings.
@@ -413,7 +419,7 @@ It is equivalent to [SplitAfterN](strings.md#func-splitaftern) with a count of -
 ### func SplitAfterN
 
 ```go
-func SplitAfterN(s string, sep string, n int) []string
+func SplitAfterN(s, sep string, n int) []string
 ```
 
 SplitAfterN slices s into substrings after each instance of sep and returns a slice of those substrings.
@@ -429,15 +435,15 @@ Edge cases for s and sep (for example, empty strings) are handled as described i
 ### func SplitAfterSeq
 
 ```go
-func SplitAfterSeq(s string, sep string) iter.Seq[string]
+func SplitAfterSeq(s, sep string) iter.Seq[string]
 ```
 
-SplitAfterSeq returns an iterator over substrings of s split after sep.
+SplitAfterSeq returns an iterator over substrings of s split after each instance of sep. The iterator yields the same strings that would be returned by [SplitAfter](strings.md#func-splitafter)(s, sep), but without constructing the slice. It returns a single-use iterator.
 
 ### func SplitN
 
 ```go
-func SplitN(s string, sep string, n int) []string
+func SplitN(s, sep string, n int) []string
 ```
 
 SplitN slices s into substrings separated by sep and returns a slice of the substrings between those separators.
@@ -455,10 +461,20 @@ To split around the first instance of a separator, see [Cut](strings.md#func-cut
 ### func SplitSeq
 
 ```go
-func SplitSeq(s string, sep string) iter.Seq[string]
+func SplitSeq(s, sep string) iter.Seq[string]
 ```
 
-SplitSeq returns an iterator over all substrings of s separated by sep.
+SplitSeq returns an iterator over all substrings of s separated by sep. The iterator yields the same strings that would be returned by [Split](strings.md#func-split)(s, sep), but without constructing the slice. It returns a single-use iterator.
+
+### func Title
+
+```go
+func Title(s string) string
+```
+
+Title returns a copy of the string s with all Unicode letters that begin words mapped to their Unicode title case.
+
+Deprecated: The rule Title uses for word boundaries does not handle Unicode punctuation properly. Use golang.org/x/text/cases instead.
 
 ### func ToLower
 
@@ -468,6 +484,14 @@ func ToLower(s string) string
 
 ToLower returns s with all Unicode letters mapped to their lower case.
 
+### func ToLowerSpecial
+
+```go
+func ToLowerSpecial(c unicode.SpecialCase, s string) string
+```
+
+ToLowerSpecial returns a copy of the string s with all Unicode letters mapped to their lower case using the case mapping specified by c.
+
 ### func ToTitle
 
 ```go
@@ -475,6 +499,14 @@ func ToTitle(s string) string
 ```
 
 ToTitle returns a copy of the string s with all Unicode letters mapped to their Unicode title case.
+
+### func ToTitleSpecial
+
+```go
+func ToTitleSpecial(c unicode.SpecialCase, s string) string
+```
+
+ToTitleSpecial returns a copy of the string s with all Unicode letters mapped to their Unicode title case, giving priority to the special casing rules.
 
 ### func ToUpper
 
@@ -484,18 +516,26 @@ func ToUpper(s string) string
 
 ToUpper returns s with all Unicode letters mapped to their upper case.
 
+### func ToUpperSpecial
+
+```go
+func ToUpperSpecial(c unicode.SpecialCase, s string) string
+```
+
+ToUpperSpecial returns a copy of the string s with all Unicode letters mapped to their upper case using the case mapping specified by c.
+
 ### func ToValidUTF8
 
 ```go
-func ToValidUTF8(s string, replacement string) string
+func ToValidUTF8(s, replacement string) string
 ```
 
-ToValidUTF8 returns a copy of s with each run of invalid UTF-8 byte sequences replaced by replacement, which may be empty.
+ToValidUTF8 returns a copy of the string s with each run of invalid UTF-8 byte sequences replaced by the replacement string, which may be empty.
 
 ### func Trim
 
 ```go
-func Trim(s string, cutset string) string
+func Trim(s, cutset string) string
 ```
 
 Trim returns a slice of the string s with all leading and trailing Unicode code points contained in cutset removed.
@@ -511,7 +551,7 @@ TrimFunc returns a slice of the string s with all leading and trailing Unicode c
 ### func TrimLeft
 
 ```go
-func TrimLeft(s string, cutset string) string
+func TrimLeft(s, cutset string) string
 ```
 
 TrimLeft returns a slice of the string s with all leading Unicode code points contained in cutset removed.
@@ -529,7 +569,7 @@ TrimLeftFunc returns a slice of the string s with all leading Unicode code point
 ### func TrimPrefix
 
 ```go
-func TrimPrefix(s string, prefix string) string
+func TrimPrefix(s, prefix string) string
 ```
 
 TrimPrefix returns s without the provided leading prefix string. If s doesn't start with prefix, s is returned unchanged.
@@ -537,7 +577,7 @@ TrimPrefix returns s without the provided leading prefix string. If s doesn't st
 ### func TrimRight
 
 ```go
-func TrimRight(s string, cutset string) string
+func TrimRight(s, cutset string) string
 ```
 
 TrimRight returns a slice of the string s, with all trailing Unicode code points contained in cutset removed.
@@ -563,7 +603,7 @@ TrimSpace returns a slice (substring) of the string s, with all leading and trai
 ### func TrimSuffix
 
 ```go
-func TrimSuffix(s string, suffix string) string
+func TrimSuffix(s, suffix string) string
 ```
 
 TrimSuffix returns s without the provided trailing suffix string. If s doesn't end with suffix, s is returned unchanged.
@@ -640,7 +680,7 @@ WriteByte appends the byte c to b's buffer. The returned error is always nil.
 func (b *Builder) WriteRune(r rune) (int, error)
 ```
 
-WriteRune appends the UTF-8 encoding of Unicode code point r to b's buffer. It returns the length of r and a nil error.
+WriteRune appends the UTF-8 encoding of Unicode code point r to b's buffer. It returns the number of bytes written and a nil error.
 
 #### func Builder.WriteString
 
@@ -669,7 +709,7 @@ Len returns the number of bytes of the unread portion of the string.
 #### func Reader.Read
 
 ```go
-func (r *Reader) Read(p []byte) (int, error)
+func (r *Reader) Read(b []byte) (n int, err error)
 ```
 
 Read implements the [io.Reader](io.md#type-reader) interface.
@@ -677,7 +717,7 @@ Read implements the [io.Reader](io.md#type-reader) interface.
 #### func Reader.ReadAt
 
 ```go
-func (r *Reader) ReadAt(p []byte, offset int64) (int, error)
+func (r *Reader) ReadAt(b []byte, off int64) (n int, err error)
 ```
 
 ReadAt implements the [io.ReaderAt](io.md#type-readerat) interface.
@@ -693,7 +733,7 @@ ReadByte implements the [io.ByteReader](io.md#type-bytereader) interface.
 #### func Reader.ReadRune
 
 ```go
-func (r *Reader) ReadRune() (rune, int, error)
+func (r *Reader) ReadRune() (ch rune, size int, err error)
 ```
 
 ReadRune implements the [io.RuneReader](io.md#type-runereader) interface.
@@ -741,7 +781,7 @@ UnreadRune implements the [io.RuneScanner](io.md#type-runescanner) interface.
 #### func Reader.WriteTo
 
 ```go
-func (r *Reader) WriteTo(w io.Writer) (int64, error)
+func (r *Reader) WriteTo(w io.Writer) (n int64, err error)
 ```
 
 WriteTo implements the [io.WriterTo](io.md#type-writerto) interface.
@@ -752,7 +792,7 @@ WriteTo implements the [io.WriterTo](io.md#type-writerto) interface.
 type Replacer struct { ... }
 ```
 
-Replacer replaces a list of strings with replacements. It is safe for concurrent use after construction.
+Replacer replaces a list of strings with replacements. It is safe for concurrent use by multiple goroutines.
 
 #### func Replacer.Replace
 
@@ -760,12 +800,12 @@ Replacer replaces a list of strings with replacements. It is safe for concurrent
 func (r *Replacer) Replace(s string) string
 ```
 
-Replace returns a copy of s with all replacements performed. Matches at the same position use the first pair passed to NewReplacer.
+Replace returns a copy of s with all replacements performed.
 
 #### func Replacer.WriteString
 
 ```go
-func (r *Replacer) WriteString(w io.Writer, s string) (int, error)
+func (r *Replacer) WriteString(w io.Writer, s string) (n int, err error)
 ```
 
-WriteString writes the replaced form of s to w.
+WriteString writes s to w with all replacements performed.

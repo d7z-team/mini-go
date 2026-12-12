@@ -137,6 +137,7 @@ Package reflect provides runtime type inspection and writable value access for M
   - [Value.OverflowFloat](#func-valueoverflowfloat)
   - [Value.OverflowInt](#func-valueoverflowint)
   - [Value.OverflowUint](#func-valueoverflowuint)
+  - [Value.Pointer](#func-valuepointer)
   - [Value.Recv](#func-valuerecv)
   - [Value.Send](#func-valuesend)
   - [Value.Seq](#func-valueseq)
@@ -1692,6 +1693,14 @@ func (value Value) OverflowUint(x uint64) bool
 ```
 
 OverflowUint reports whether x cannot be represented by v's type.
+
+#### func Value.Pointer
+
+```go
+func (value Value) Pointer() uintptr
+```
+
+Pointer returns an opaque identifier for a pointer, map, channel, function or slice start in this VM. Nil returns zero. The result cannot be dereferenced.
 
 #### func Value.Recv
 

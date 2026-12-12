@@ -38,10 +38,10 @@ Package base64 implements base64 encoding as specified by RFC 4648.
 ### const NoPadding
 
 ```go
-const NoPadding rune = -1
+const NoPadding  rune = -1
 ```
 
-NoPadding disables padding in an Encoding.
+No padding
 
 ### const StdPadding
 
@@ -49,14 +49,14 @@ NoPadding disables padding in an Encoding.
 const StdPadding rune = '='
 ```
 
-StdPadding is the standard base64 padding character.
+Standard padding character
 
 ## Variables
 
 ### var RawStdEncoding
 
 ```go
-var RawStdEncoding *Encoding = newEncoding("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", NoPadding)
+var RawStdEncoding = StdEncoding.WithPadding(NoPadding)
 ```
 
 RawStdEncoding is the standard raw, unpadded base64 encoding, as defined in RFC 4648 section 3.2. This is the same as [StdEncoding](base64.md#var-stdencoding) but omits padding characters.
@@ -64,7 +64,7 @@ RawStdEncoding is the standard raw, unpadded base64 encoding, as defined in RFC 
 ### var RawURLEncoding
 
 ```go
-var RawURLEncoding *Encoding = newEncoding("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_", NoPadding)
+var RawURLEncoding = URLEncoding.WithPadding(NoPadding)
 ```
 
 RawURLEncoding is the unpadded alternate base64 encoding defined in RFC 4648. It is typically used in URLs and file names. This is the same as [URLEncoding](base64.md#var-urlencoding) but omits padding characters.
@@ -72,7 +72,7 @@ RawURLEncoding is the unpadded alternate base64 encoding defined in RFC 4648. It
 ### var StdEncoding
 
 ```go
-var StdEncoding *Encoding = newEncoding("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", StdPadding)
+var StdEncoding = NewEncoding("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
 ```
 
 StdEncoding is the standard base64 encoding, as defined in RFC 4648.
@@ -80,7 +80,7 @@ StdEncoding is the standard base64 encoding, as defined in RFC 4648.
 ### var URLEncoding
 
 ```go
-var URLEncoding *Encoding = newEncoding("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_", StdPadding)
+var URLEncoding = NewEncoding("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
 ```
 
 URLEncoding is the alternate base64 encoding defined in RFC 4648. It is typically used in URLs and file names.
@@ -93,7 +93,7 @@ URLEncoding is the alternate base64 encoding defined in RFC 4648. It is typicall
 func NewDecoder(enc *Encoding, r io.Reader) io.Reader
 ```
 
-NewDecoder returns a new base64 stream decoder that reads from r.
+NewDecoder constructs a new base64 stream decoder.
 
 ### func NewEncoder
 
@@ -101,7 +101,7 @@ NewDecoder returns a new base64 stream decoder that reads from r.
 func NewEncoder(enc *Encoding, w io.Writer) io.WriteCloser
 ```
 
-NewEncoder returns a new base64 stream encoder. Data written to the returned writer is encoded using enc and written to w. The caller must close the encoder to flush a final partial block.
+NewEncoder returns a new base64 stream encoder. Data written to the returned writer will be encoded using enc and then written to w. Base64 encodings operate in 4-byte blocks; when finished writing, the caller must Close the returned encoder to flush any partially written blocks.
 
 ### func NewEncoding
 
@@ -116,18 +116,14 @@ NewEncoding returns a new padded Encoding defined by the given alphabet, which m
 ### type CorruptInputError
 
 ```go
-type CorruptInputError int
+type CorruptInputError int64
 ```
-
-CorruptInputError reports the byte offset of invalid base64 input.
 
 #### func CorruptInputError.Error
 
 ```go
 func (e CorruptInputError) Error() string
 ```
-
-Error returns a description of the corrupt base64 input.
 
 ### type Encoding
 
@@ -140,7 +136,7 @@ An Encoding is a radix 64 encoding/decoding scheme, defined by a 64-character al
 #### func Encoding.AppendDecode
 
 ```go
-func (e *Encoding) AppendDecode(dst, src []byte) ([]byte, error)
+func (enc *Encoding) AppendDecode(dst, src []byte) ([]byte, error)
 ```
 
 AppendDecode appends the base64 decoded src to dst and returns the extended buffer. If the input is malformed, it returns the partially decoded src and an error. New line characters (\\r and \\n) are ignored.
@@ -148,7 +144,7 @@ AppendDecode appends the base64 decoded src to dst and returns the extended buff
 #### func Encoding.AppendEncode
 
 ```go
-func (e *Encoding) AppendEncode(dst, src []byte) []byte
+func (enc *Encoding) AppendEncode(dst, src []byte) []byte
 ```
 
 AppendEncode appends the base64 encoded src to dst and returns the extended buffer.
@@ -156,7 +152,7 @@ AppendEncode appends the base64 encoded src to dst and returns the extended buff
 #### func Encoding.Decode
 
 ```go
-func (e *Encoding) Decode(dst, src []byte) (int, error)
+func (enc *Encoding) Decode(dst, src []byte) (n int, err error)
 ```
 
 Decode decodes src using the encoding enc. It writes at most [Encoding.DecodedLen](base64.md#func-encodingdecodedlen)(len(src)) bytes to dst and returns the number of bytes written. The caller must ensure that dst is large enough to hold all the decoded data. If src contains invalid base64 data, it will return the number of bytes successfully written and [CorruptInputError](base64.md#type-corruptinputerror). New line characters (\\r and \\n) are ignored.
@@ -164,7 +160,7 @@ Decode decodes src using the encoding enc. It writes at most [Encoding.DecodedLe
 #### func Encoding.DecodeString
 
 ```go
-func (e *Encoding) DecodeString(text string) ([]byte, error)
+func (enc *Encoding) DecodeString(s string) ([]byte, error)
 ```
 
 DecodeString returns the bytes represented by the base64 string s. If the input is malformed, it returns the partially decoded data and [CorruptInputError](base64.md#type-corruptinputerror). New line characters (\\r and \\n) are ignored.
@@ -172,7 +168,7 @@ DecodeString returns the bytes represented by the base64 string s. If the input 
 #### func Encoding.DecodedLen
 
 ```go
-func (e *Encoding) DecodedLen(n int) int
+func (enc *Encoding) DecodedLen(n int) int
 ```
 
 DecodedLen returns the maximum length in bytes of the decoded data corresponding to n bytes of base64-encoded data.
@@ -180,7 +176,7 @@ DecodedLen returns the maximum length in bytes of the decoded data corresponding
 #### func Encoding.Encode
 
 ```go
-func (e *Encoding) Encode(dst, src []byte)
+func (enc *Encoding) Encode(dst, src []byte)
 ```
 
 Encode encodes src using the encoding enc, writing [Encoding.EncodedLen](base64.md#func-encodingencodedlen)(len(src)) bytes to dst.
@@ -190,7 +186,7 @@ The encoding pads the output to a multiple of 4 bytes, so Encode is not appropri
 #### func Encoding.EncodeToString
 
 ```go
-func (e *Encoding) EncodeToString(src []byte) string
+func (enc *Encoding) EncodeToString(src []byte) string
 ```
 
 EncodeToString returns the base64 encoding of src.
@@ -198,7 +194,7 @@ EncodeToString returns the base64 encoding of src.
 #### func Encoding.EncodedLen
 
 ```go
-func (e *Encoding) EncodedLen(n int) int
+func (enc *Encoding) EncodedLen(n int) int
 ```
 
 EncodedLen returns the length in bytes of the base64 encoding of an input buffer of length n.
@@ -206,7 +202,7 @@ EncodedLen returns the length in bytes of the base64 encoding of an input buffer
 #### func Encoding.Strict
 
 ```go
-func (e *Encoding) Strict() *Encoding
+func (enc Encoding) Strict() *Encoding
 ```
 
 Strict creates a new encoding identical to enc except with strict decoding enabled. In this mode, the decoder requires that trailing padding bits are zero, as described in RFC 4648 section 3.5.
@@ -216,7 +212,7 @@ Note that the input is still malleable, as new line characters (CR and LF) are s
 #### func Encoding.WithPadding
 
 ```go
-func (e *Encoding) WithPadding(padding rune) *Encoding
+func (enc Encoding) WithPadding(padding rune) *Encoding
 ```
 
 WithPadding creates a new encoding identical to enc except with a specified padding character, or [NoPadding](base64.md#const-nopadding) to disable padding. The padding character must not be '\\r' or '\\n', must not be contained in the encoding's alphabet, must not be negative, and must be a rune equal or below '\\xff'. Padding characters above '\\x7f' are encoded as their exact byte value rather than using the UTF-8 representation of the codepoint.

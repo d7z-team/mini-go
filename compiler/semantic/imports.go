@@ -1,10 +1,34 @@
 package semantic
 
 import (
-	"strings"
+	"path"
 
 	"github.com/d7z-team/mini-go/compiler/ast"
 )
+
+func (a *analyzer) importName(decl *ast.ImportDecl) string {
+	if decl.Alias != "" {
+		return decl.Alias
+	}
+	if name := a.packageNames[decl.Path]; name != "" {
+		return name
+	}
+	// Incomplete dependency metadata may only identify the import path.
+	if decl.Path == "" {
+		return ""
+	}
+	return path.Base(decl.Path)
+}
+
+// ImportBinding returns the file-local object for a named package import.
+func (p *ProgramInfo) ImportBinding(node ast.NodeID) (Object, bool) {
+	for _, id := range p.Defs[node] {
+		if obj := p.Objects[id]; obj.Kind == ObjectImport {
+			return obj, true
+		}
+	}
+	return Object{}, false
+}
 
 func (a *analyzer) validateImportUsage(program ast.Program) {
 	used := make(map[ast.NodeID]bool)
@@ -32,15 +56,9 @@ func (a *analyzer) validateImportUsage(program ast.Program) {
 					a.addDiagnostic("semantic.dependency.unavailable", "dependency metadata unavailable for "+decl.Import.Path, decl.Span)
 				}
 			}
-			name := decl.Import.Alias
+			name := a.importName(decl.Import)
 			if name == "_" || decl.Import.IsEmbedMarker() {
 				continue
-			}
-			if name == "" {
-				name = decl.Import.Path
-				if slash := strings.LastIndexByte(name, '/'); slash >= 0 {
-					name = name[slash+1:]
-				}
 			}
 			if name == "" {
 				a.addDiagnostic("semantic.import.alias", "import requires a usable alias", decl.Span)

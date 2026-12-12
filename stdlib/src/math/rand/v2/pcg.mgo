@@ -6,6 +6,7 @@ package rand
 
 import (
 	"errors"
+	"goimpl/byteorder"
 	"math/bits"
 )
 
@@ -33,8 +34,8 @@ func (p *PCG) Seed(seed1, seed2 uint64) {
 // AppendBinary implements the [encoding.BinaryAppender] interface.
 func (p *PCG) AppendBinary(b []byte) ([]byte, error) {
 	b = append(b, "pcg:"...)
-	b = appendUint64(b, p.hi)
-	b = appendUint64(b, p.lo)
+	b = byteorder.BEAppendUint64(b, p.hi)
+	b = byteorder.BEAppendUint64(b, p.lo)
 	return b, nil
 }
 
@@ -50,18 +51,9 @@ func (p *PCG) UnmarshalBinary(data []byte) error {
 	if len(data) != 20 || string(data[:4]) != "pcg:" {
 		return errUnmarshalPCG
 	}
-	p.hi = readUint64(data[4:])
-	p.lo = readUint64(data[4 + 8:])
+	p.hi = byteorder.BEUint64(data[4:])
+	p.lo = byteorder.BEUint64(data[4+8:])
 	return nil
-}
-
-func appendUint64(out []byte, value uint64) []byte {
-	return append(out, byte(value >> 56), byte(value >> 48), byte(value >> 40), byte(value >> 32), byte(value >> 24), byte(value >> 16), byte(value >> 8), byte(value))
-}
-
-func readUint64(data []byte) uint64 {
-	return uint64(data[0]) << 56 | uint64(data[1]) << 48 | uint64(data[2]) << 40 | uint64(data[3]) << 32 |
-	uint64(data[4]) << 24 | uint64(data[5]) << 16 | uint64(data[6]) << 8 | uint64(data[7])
 }
 
 func (p *PCG) next() (hi, lo uint64) {
@@ -82,7 +74,7 @@ func (p *PCG) next() (hi, lo uint64) {
 
 	// state = state * mul + inc
 	hi, lo = bits.Mul64(p.lo, mulLo)
-	hi += p.hi * mulLo + p.lo * mulHi
+	hi += p.hi*mulLo + p.lo*mulHi
 	lo, c := bits.Add64(lo, incLo, 0)
 	hi, _ = bits.Add64(hi, incHi, c)
 	p.lo = lo

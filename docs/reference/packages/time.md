@@ -157,30 +157,6 @@ Package time provides durations, Gregorian calendar values, formatting, parsing,
 const ANSIC = "Mon Jan _2 15:04:05 2006"
 ```
 
-The reference time, in numerical order.
-
-### const April
-
-```go
-
-```
-
-April is the fourth month of the year.
-
-### const August
-
-```go
-
-```
-
-August is the eighth month of the year.
-
-### const DateOnly
-
-```go
-const DateOnly = "2006-01-02"
-```
-
 These are predefined layouts for use in [Time.Format](time.md#func-timeformat) and [time.Parse](time.md#func-parse). The reference time used in these layouts is the specific time stamp:
 
 	01/02 03:04:05PM '06 -0700
@@ -235,6 +211,28 @@ A comma or decimal point followed by one or more zeros represents a fractional s
 
 Some valid layouts are invalid time values for time.Parse, due to formats such as \_ for space padding and Z for zone information.
 
+### const April
+
+```go
+const April Month = 4
+```
+
+April is the fourth month of the year.
+
+### const August
+
+```go
+const August Month = 8
+```
+
+August is the eighth month of the year.
+
+### const DateOnly
+
+```go
+const DateOnly = "2006-01-02"
+```
+
 ### const DateTime
 
 ```go
@@ -244,7 +242,7 @@ const DateTime = "2006-01-02 15:04:05"
 ### const December
 
 ```go
-
+const December Month = 12
 ```
 
 December is the twelfth month of the year.
@@ -252,7 +250,7 @@ December is the twelfth month of the year.
 ### const February
 
 ```go
-
+const February Month = 2
 ```
 
 February is the second month of the year.
@@ -260,7 +258,7 @@ February is the second month of the year.
 ### const Friday
 
 ```go
-
+const Friday Weekday = 5
 ```
 
 Friday is the weekday after Thursday.
@@ -294,7 +292,7 @@ January is the first month of the year.
 ### const July
 
 ```go
-
+const July Month = 7
 ```
 
 July is the seventh month of the year.
@@ -302,7 +300,7 @@ July is the seventh month of the year.
 ### const June
 
 ```go
-
+const June Month = 6
 ```
 
 June is the sixth month of the year.
@@ -319,10 +317,12 @@ const Kitchen = "3:04PM"
 const Layout = "01/02 03:04:05PM '06 -0700"
 ```
 
+The reference time, in numerical order.
+
 ### const March
 
 ```go
-
+const March Month = 3
 ```
 
 March is the third month of the year.
@@ -330,7 +330,7 @@ March is the third month of the year.
 ### const May
 
 ```go
-
+const May Month = 5
 ```
 
 May is the fifth month of the year.
@@ -356,7 +356,7 @@ const Minute = 60 * Second
 ### const Monday
 
 ```go
-
+const Monday Weekday = 1
 ```
 
 Monday is the weekday after Sunday.
@@ -370,7 +370,7 @@ const Nanosecond Duration = 1
 ### const November
 
 ```go
-
+const November Month = 11
 ```
 
 November is the eleventh month of the year.
@@ -378,7 +378,7 @@ November is the eleventh month of the year.
 ### const October
 
 ```go
-
+const October Month = 10
 ```
 
 October is the tenth month of the year.
@@ -395,13 +395,13 @@ const RFC1123 = "Mon, 02 Jan 2006 15:04:05 MST"
 const RFC1123Z = "Mon, 02 Jan 2006 15:04:05 -0700"
 ```
 
+RFC1123 with numeric zone
+
 ### const RFC3339
 
 ```go
 const RFC3339 = "2006-01-02T15:04:05Z07:00"
 ```
-
-RFC1123 with numeric zone
 
 ### const RFC3339Nano
 
@@ -421,13 +421,13 @@ const RFC822 = "02 Jan 06 15:04 MST"
 const RFC822Z = "02 Jan 06 15:04 -0700"
 ```
 
+RFC822 with numeric zone
+
 ### const RFC850
 
 ```go
 const RFC850 = "Monday, 02-Jan-06 15:04:05 MST"
 ```
-
-RFC822 with numeric zone
 
 ### const RubyDate
 
@@ -438,7 +438,7 @@ const RubyDate = "Mon Jan 02 15:04:05 -0700 2006"
 ### const Saturday
 
 ```go
-
+const Saturday Weekday = 6
 ```
 
 Saturday is the weekday after Friday.
@@ -452,7 +452,7 @@ const Second = 1000 * Millisecond
 ### const September
 
 ```go
-
+const September Month = 9
 ```
 
 September is the ninth month of the year.
@@ -494,7 +494,7 @@ Sunday is the first Weekday value.
 ### const Thursday
 
 ```go
-
+const Thursday Weekday = 4
 ```
 
 Thursday is the weekday after Wednesday.
@@ -508,7 +508,7 @@ const TimeOnly = "15:04:05"
 ### const Tuesday
 
 ```go
-
+const Tuesday Weekday = 2
 ```
 
 Tuesday is the weekday after Monday.
@@ -522,7 +522,7 @@ const UnixDate = "Mon Jan _2 15:04:05 MST 2006"
 ### const Wednesday
 
 ```go
-
+const Wednesday Weekday = 3
 ```
 
 Wednesday is the weekday after Tuesday.

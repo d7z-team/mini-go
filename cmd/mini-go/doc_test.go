@@ -28,13 +28,26 @@ func TestDocCommandRegeneratesAndChecksMarkdownTree(t *testing.T) {
 	if err := runCLI([]string{"-C", directory, "doc", "-module", "example", "-out", "reference", "-check"}, &stdout, &stderr); err != nil {
 		t.Fatalf("check docs: %v stderr=%s", err, stderr.String())
 	}
-	if err := os.WriteFile(page, []byte("stale\n"), 0o644); err != nil {
+	if err := os.WriteFile(page, append(data, "stale\n"...), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := runCLI([]string{"-C", directory, "doc", "-module", "example", "-out", "reference", "-check", "./..."}, &stdout, &stderr); err == nil || !strings.Contains(err.Error(), "stale") {
 		t.Fatalf("stale check error = %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(directory, "reference", "extra.md"), []byte("extra\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(directory, "reference", "extra.md"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	manual := filepath.Join(directory, "reference", "review.md")
+	if err := os.WriteFile(manual, []byte("review notes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := runCLI(args, &stdout, &stderr); err == nil || !strings.Contains(err.Error(), manual) {
+		t.Fatalf("handwritten file conflict: %v", err)
+	}
+	if got, err := os.ReadFile(manual); err != nil || string(got) != "review notes" {
+		t.Fatalf("handwritten file = %q, %v", got, err)
+	}
+	if err := os.Remove(manual); err != nil {
 		t.Fatal(err)
 	}
 	if err := runCLI(args, &stdout, &stderr); err != nil {
@@ -79,10 +92,13 @@ func TestDocCommandSelectsExactPackageAndDependencies(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stdout, stderr bytes.Buffer
-	if err := runCLI([]string{"-C", directory, "doc", "-module", "example", "-out", "reference", "./selected"}, &stdout, &stderr); err != nil {
+	if err := runCLI([]string{"-C", directory, "doc", "-module", "example", "-out", "reference", "./selected", "cmp", "cmp"}, &stdout, &stderr); err != nil {
 		t.Fatalf("generate selected package: %v stderr=%s", err, stderr.String())
 	}
 	if _, err := os.Stat(filepath.Join(directory, "reference", "packages", "example", "selected.md")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(directory, "reference", "packages", "cmp.md")); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"example.md", filepath.Join("example", "dependency.md")} {

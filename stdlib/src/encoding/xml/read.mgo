@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"goimpl/runtime"
 	"strconv"
 	"strings"
 )
@@ -158,10 +159,7 @@ func (d *Decoder) DecodeElement(v any, start *StartElement) error {
 // An UnmarshalError represents an error in the unmarshaling process.
 type UnmarshalError string
 
-// Error returns the unmarshaling error description.
-func (e UnmarshalError) Error() string {
-	return string(e)
-}
+func (e UnmarshalError) Error() string { return string(e) }
 
 // Unmarshaler is the interface implemented by objects that can unmarshal
 // an XML element description of themselves.
@@ -179,7 +177,6 @@ func (e UnmarshalError) Error() string {
 // XML object one token at a time.
 // UnmarshalXML may not use d.RawToken.
 type Unmarshaler interface {
-	// UnmarshalXML decodes one XML element into the receiver.
 	UnmarshalXML(d *Decoder, start StartElement) error
 }
 
@@ -192,7 +189,6 @@ type Unmarshaler interface {
 // UnmarshalXMLAttr is used only for struct fields with the
 // "attr" option in the field tag.
 type UnmarshalerAttr interface {
-	// UnmarshalXMLAttr decodes one XML attribute into the receiver.
 	UnmarshalXMLAttr(attr Attr) error
 }
 
@@ -213,9 +209,7 @@ func (d *Decoder) unmarshalInterface(val Unmarshaler, start *StartElement) error
 
 	savedInUnmarshalXML := d.inUnmarshalXML
 	d.inUnmarshalXML = true
-	defer func() {
-		d.inUnmarshalXML = savedInUnmarshalXML
-	}()
+	defer func() { d.inUnmarshalXML = savedInUnmarshalXML }()
 
 	err := val.UnmarshalXML(d, *start)
 	if err != nil {
@@ -242,14 +236,14 @@ func (d *Decoder) unmarshalTextInterface(val encoding.TextUnmarshaler) error {
 			return err
 		}
 		switch t := t.(type) {
-			case CharData:
-				if depth == 1 {
-					buf = append(buf, t...)
-				}
-			case StartElement:
-				depth++
-			case EndElement:
-				depth--
+		case CharData:
+			if depth == 1 {
+				buf = append(buf, t...)
+			}
+		case StartElement:
+			depth++
+		case EndElement:
+			depth--
 		}
 	}
 	return val.UnmarshalText(buf)
@@ -319,15 +313,18 @@ func (d *Decoder) unmarshalAttr(val reflect.Value, attr Attr) error {
 	return copyValue(val, []byte(attr.Value))
 }
 
-var attrType = reflect.TypeOf(Attr{})
+var attrType = reflect.TypeFor[Attr]()
 
-const maxUnmarshalDepth = 10000
+const (
+	maxUnmarshalDepth     = 10000
+	maxUnmarshalDepthWasm = 5000 // go.dev/issue/56498
+)
 
 var errUnmarshalDepth = errors.New("exceeded max depth")
 
 // Unmarshal a single XML element into val.
 func (d *Decoder) unmarshal(val reflect.Value, start *StartElement) error {
-	if d.stkDepth > maxUnmarshalDepth {
+	if d.stkDepth > maxUnmarshalDepth || runtime.GOARCH == "wasm" && d.stkDepth > maxUnmarshalDepthWasm {
 		return errUnmarshalDepth
 	}
 	// Find start element if we need it.
@@ -393,154 +390,154 @@ func (d *Decoder) unmarshal(val reflect.Value, start *StartElement) error {
 	}
 
 	var (
-		data []byte
-		saveData reflect.Value
-		comment []byte
-		saveComment reflect.Value
-		saveXML reflect.Value
+		data         []byte
+		saveData     reflect.Value
+		comment      []byte
+		saveComment  reflect.Value
+		saveXML      reflect.Value
 		saveXMLIndex int
-		saveXMLData []byte
-		saveAny reflect.Value
-		sv reflect.Value
-		tinfo *typeInfo
-		err error
+		saveXMLData  []byte
+		saveAny      reflect.Value
+		sv           reflect.Value
+		tinfo        *typeInfo
+		err          error
 	)
 
 	switch v := val; v.Kind() {
-		default:
-			return errors.New("unknown type " + v.Type().String())
+	default:
+		return errors.New("unknown type " + v.Type().String())
 
-		case reflect.Interface:
-			// TODO: For now, simply ignore the field. In the near
-			//       future we may choose to unmarshal the start
-			//       element on it, if not nil.
-			return d.Skip()
+	case reflect.Interface:
+		// TODO: For now, simply ignore the field. In the near
+		//       future we may choose to unmarshal the start
+		//       element on it, if not nil.
+		return d.Skip()
 
-		case reflect.Slice:
-			typ := v.Type()
-			if typ.Elem().Kind() == reflect.Uint8 {
-				// []byte
-				saveData = v
-				break
-			}
-
-			// Slice of element values.
-			// Grow slice.
-			n := v.Len()
-			v.Grow(1)
-			v.SetLen(n + 1)
-
-			// Recur to read element into slice.
-			if err := d.unmarshal(v.Index(n), start); err != nil {
-				v.SetLen(n)
-				return err
-			}
-			return nil
-
-		case reflect.Bool, reflect.Float32, reflect.Float64, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64, reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr, reflect.String:
+	case reflect.Slice:
+		typ := v.Type()
+		if typ.Elem().Kind() == reflect.Uint8 {
+			// []byte
 			saveData = v
+			break
+		}
 
-		case reflect.Struct:
-			typ := v.Type()
-			if typ == nameType {
-				v.Set(reflect.ValueOf(start.Name))
-				break
+		// Slice of element values.
+		// Grow slice.
+		n := v.Len()
+		v.Grow(1)
+		v.SetLen(n + 1)
+
+		// Recur to read element into slice.
+		if err := d.unmarshal(v.Index(n), start); err != nil {
+			v.SetLen(n)
+			return err
+		}
+		return nil
+
+	case reflect.Bool, reflect.Float32, reflect.Float64, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64, reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr, reflect.String:
+		saveData = v
+
+	case reflect.Struct:
+		typ := v.Type()
+		if typ == nameType {
+			v.Set(reflect.ValueOf(start.Name))
+			break
+		}
+
+		sv = v
+		tinfo, err = getTypeInfo(typ)
+		if err != nil {
+			return err
+		}
+
+		// Validate and assign element name.
+		if tinfo.xmlname != nil {
+			finfo := tinfo.xmlname
+			if finfo.name != "" && finfo.name != start.Name.Local {
+				return UnmarshalError("expected element type <" + finfo.name + "> but have <" + start.Name.Local + ">")
 			}
-
-			sv = v
-			tinfo, err = getTypeInfo(typ)
-			if err != nil {
-				return err
+			if finfo.xmlns != "" && finfo.xmlns != start.Name.Space {
+				e := "expected element <" + finfo.name + "> in name space " + finfo.xmlns + " but have "
+				if start.Name.Space == "" {
+					e += "no name space"
+				} else {
+					e += start.Name.Space
+				}
+				return UnmarshalError(e)
 			}
-
-			// Validate and assign element name.
-			if tinfo.xmlname != nil {
-				finfo := tinfo.xmlname
-				if finfo.name != "" && finfo.name != start.Name.Local {
-					return UnmarshalError("expected element type <" + finfo.name + "> but have <" + start.Name.Local + ">")
-				}
-				if finfo.xmlns != "" && finfo.xmlns != start.Name.Space {
-					e := "expected element <" + finfo.name + "> in name space " + finfo.xmlns + " but have "
-					if start.Name.Space == "" {
-						e += "no name space"
-					} else {
-						e += start.Name.Space
-					}
-					return UnmarshalError(e)
-				}
-				fv := finfo.value(sv, initNilPointers)
-				if _, ok := reflect.TypeAssert[Name](fv); ok {
-					fv.Set(reflect.ValueOf(start.Name))
-				}
+			fv := finfo.value(sv, initNilPointers)
+			if _, ok := reflect.TypeAssert[Name](fv); ok {
+				fv.Set(reflect.ValueOf(start.Name))
 			}
+		}
 
-			// Assign attributes.
-			for _, a := range start.Attr {
-				handled := false
-				any := -1
-				for i := range tinfo.fields {
-					finfo := &tinfo.fields[i]
-					switch finfo.flags & fMode {
-						case fAttr:
-							strv := finfo.value(sv, initNilPointers)
-							if a.Name.Local == finfo.name && (finfo.xmlns == "" || finfo.xmlns == a.Name.Space) {
-								if err := d.unmarshalAttr(strv, a); err != nil {
-									return err
-								}
-								handled = true
-							}
-
-						case fAny | fAttr:
-							if any == -1 {
-								any = i
-							}
-					}
-				}
-				if !handled && any >= 0 {
-					finfo := &tinfo.fields[any]
-					strv := finfo.value(sv, initNilPointers)
-					if err := d.unmarshalAttr(strv, a); err != nil {
-						return err
-					}
-				}
-			}
-
-			// Determine whether we need to save character data or comments.
+		// Assign attributes.
+		for _, a := range start.Attr {
+			handled := false
+			any := -1
 			for i := range tinfo.fields {
 				finfo := &tinfo.fields[i]
 				switch finfo.flags & fMode {
-					case fCDATA, fCharData:
-						if !saveData.IsValid() {
-							saveData = finfo.value(sv, initNilPointers)
+				case fAttr:
+					strv := finfo.value(sv, initNilPointers)
+					if a.Name.Local == finfo.name && (finfo.xmlns == "" || finfo.xmlns == a.Name.Space) {
+						if err := d.unmarshalAttr(strv, a); err != nil {
+							return err
 						}
+						handled = true
+					}
 
-					case fComment:
-						if !saveComment.IsValid() {
-							saveComment = finfo.value(sv, initNilPointers)
-						}
-
-					case fAny, fAny | fElement:
-						if !saveAny.IsValid() {
-							saveAny = finfo.value(sv, initNilPointers)
-						}
-
-					case fInnerXML:
-						if !saveXML.IsValid() {
-							saveXML = finfo.value(sv, initNilPointers)
-							if d.saved == nil {
-								saveXMLIndex = 0
-								d.saved = new(bytes.Buffer)
-							} else {
-								saveXMLIndex = d.savedOffset()
-							}
-						}
+				case fAny | fAttr:
+					if any == -1 {
+						any = i
+					}
 				}
 			}
+			if !handled && any >= 0 {
+				finfo := &tinfo.fields[any]
+				strv := finfo.value(sv, initNilPointers)
+				if err := d.unmarshalAttr(strv, a); err != nil {
+					return err
+				}
+			}
+		}
+
+		// Determine whether we need to save character data or comments.
+		for i := range tinfo.fields {
+			finfo := &tinfo.fields[i]
+			switch finfo.flags & fMode {
+			case fCDATA, fCharData:
+				if !saveData.IsValid() {
+					saveData = finfo.value(sv, initNilPointers)
+				}
+
+			case fComment:
+				if !saveComment.IsValid() {
+					saveComment = finfo.value(sv, initNilPointers)
+				}
+
+			case fAny, fAny | fElement:
+				if !saveAny.IsValid() {
+					saveAny = finfo.value(sv, initNilPointers)
+				}
+
+			case fInnerXML:
+				if !saveXML.IsValid() {
+					saveXML = finfo.value(sv, initNilPointers)
+					if d.saved == nil {
+						saveXMLIndex = 0
+						d.saved = new(bytes.Buffer)
+					} else {
+						saveXMLIndex = d.savedOffset()
+					}
+				}
+			}
+		}
 	}
 
 	// Find end element.
 	// Process sub-elements along the way.
-	Loop:
+Loop:
 	for {
 		var savedOffset int
 		if saveXML.IsValid() {
@@ -551,44 +548,44 @@ func (d *Decoder) unmarshal(val reflect.Value, start *StartElement) error {
 			return err
 		}
 		switch t := tok.(type) {
-			case StartElement:
-				consumed := false
-				if sv.IsValid() {
-					consumed, err = d.unmarshalPath(tinfo, sv, nil, &t)
-					if err != nil {
-						return err
-					}
-					if !consumed && saveAny.IsValid() {
-						consumed = true
-						if err := d.unmarshal(saveAny, &t); err != nil {
-							return err
-						}
-					}
+		case StartElement:
+			consumed := false
+			if sv.IsValid() {
+				consumed, err = d.unmarshalPath(tinfo, sv, nil, &t)
+				if err != nil {
+					return err
 				}
-				if !consumed {
-					if err := d.Skip(); err != nil {
+				if !consumed && saveAny.IsValid() {
+					consumed = true
+					if err := d.unmarshal(saveAny, &t); err != nil {
 						return err
 					}
 				}
-
-			case EndElement:
-				if saveXML.IsValid() {
-					saveXMLData = d.saved.Bytes()[saveXMLIndex:savedOffset]
-					if saveXMLIndex == 0 {
-						d.saved = nil
-					}
+			}
+			if !consumed {
+				if err := d.Skip(); err != nil {
+					return err
 				}
-				break Loop
+			}
 
-			case CharData:
-				if saveData.IsValid() {
-					data = append(data, t...)
+		case EndElement:
+			if saveXML.IsValid() {
+				saveXMLData = d.saved.Bytes()[saveXMLIndex:savedOffset]
+				if saveXMLIndex == 0 {
+					d.saved = nil
 				}
+			}
+			break Loop
 
-			case Comment:
-				if saveComment.IsValid() {
-					comment = append(comment, t...)
-				}
+		case CharData:
+			if saveData.IsValid() {
+				data = append(data, t...)
+			}
+
+		case Comment:
+			if saveComment.IsValid() {
+				comment = append(comment, t...)
+			}
 		}
 	}
 
@@ -618,19 +615,19 @@ func (d *Decoder) unmarshal(val reflect.Value, start *StartElement) error {
 	}
 
 	switch t := saveComment; t.Kind() {
-		case reflect.String:
-			t.SetString(string(comment))
-		case reflect.Slice:
-			t.Set(reflect.ValueOf(comment))
+	case reflect.String:
+		t.SetString(string(comment))
+	case reflect.Slice:
+		t.Set(reflect.ValueOf(comment))
 	}
 
 	switch t := saveXML; t.Kind() {
-		case reflect.String:
-			t.SetString(string(saveXMLData))
-		case reflect.Slice:
-			if t.Type().Elem().Kind() == reflect.Uint8 {
-				t.Set(reflect.ValueOf(saveXMLData))
-			}
+	case reflect.String:
+		t.SetString(string(saveXMLData))
+	case reflect.Slice:
+		if t.Type().Elem().Kind() == reflect.Uint8 {
+			t.Set(reflect.ValueOf(saveXMLData))
+		}
 	}
 
 	return nil
@@ -648,58 +645,58 @@ func copyValue(dst reflect.Value, src []byte) (err error) {
 
 	// Save accumulated data.
 	switch dst.Kind() {
-		case reflect.Invalid:
-			// Probably a comment.
-		default:
-			return errors.New("cannot unmarshal into " + dst0.Type().String())
-		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-			if len(src) == 0 {
-				dst.SetInt(0)
-				return nil
-			}
-			itmp, err := strconv.ParseInt(strings.TrimSpace(string(src)), 10, dst.Type().Bits())
-			if err != nil {
-				return err
-			}
-			dst.SetInt(itmp)
-		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-			if len(src) == 0 {
-				dst.SetUint(0)
-				return nil
-			}
-			utmp, err := strconv.ParseUint(strings.TrimSpace(string(src)), 10, dst.Type().Bits())
-			if err != nil {
-				return err
-			}
-			dst.SetUint(utmp)
-		case reflect.Float32, reflect.Float64:
-			if len(src) == 0 {
-				dst.SetFloat(0)
-				return nil
-			}
-			ftmp, err := strconv.ParseFloat(strings.TrimSpace(string(src)), dst.Type().Bits())
-			if err != nil {
-				return err
-			}
-			dst.SetFloat(ftmp)
-		case reflect.Bool:
-			if len(src) == 0 {
-				dst.SetBool(false)
-				return nil
-			}
-			value, err := strconv.ParseBool(strings.TrimSpace(string(src)))
-			if err != nil {
-				return err
-			}
-			dst.SetBool(value)
-		case reflect.String:
-			dst.SetString(string(src))
-		case reflect.Slice:
-			if len(src) == 0 {
-				// non-nil to flag presence
-				src = []byte{}
-			}
-			dst.SetBytes(src)
+	case reflect.Invalid:
+		// Probably a comment.
+	default:
+		return errors.New("cannot unmarshal into " + dst0.Type().String())
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		if len(src) == 0 {
+			dst.SetInt(0)
+			return nil
+		}
+		itmp, err := strconv.ParseInt(strings.TrimSpace(string(src)), 10, dst.Type().Bits())
+		if err != nil {
+			return err
+		}
+		dst.SetInt(itmp)
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		if len(src) == 0 {
+			dst.SetUint(0)
+			return nil
+		}
+		utmp, err := strconv.ParseUint(strings.TrimSpace(string(src)), 10, dst.Type().Bits())
+		if err != nil {
+			return err
+		}
+		dst.SetUint(utmp)
+	case reflect.Float32, reflect.Float64:
+		if len(src) == 0 {
+			dst.SetFloat(0)
+			return nil
+		}
+		ftmp, err := strconv.ParseFloat(strings.TrimSpace(string(src)), dst.Type().Bits())
+		if err != nil {
+			return err
+		}
+		dst.SetFloat(ftmp)
+	case reflect.Bool:
+		if len(src) == 0 {
+			dst.SetBool(false)
+			return nil
+		}
+		value, err := strconv.ParseBool(strings.TrimSpace(string(src)))
+		if err != nil {
+			return err
+		}
+		dst.SetBool(value)
+	case reflect.String:
+		dst.SetString(string(src))
+	case reflect.Slice:
+		if len(src) == 0 {
+			// non-nil to flag presence
+			src = []byte{}
+		}
+		dst.SetBytes(src)
 	}
 	return nil
 }
@@ -711,10 +708,10 @@ func copyValue(dst reflect.Value, src []byte) (err error) {
 // still untouched because start is uninteresting for sv's fields.
 func (d *Decoder) unmarshalPath(tinfo *typeInfo, sv reflect.Value, parents []string, start *StartElement) (consumed bool, err error) {
 	recurse := false
-	Loop:
+Loop:
 	for i := range tinfo.fields {
 		finfo := &tinfo.fields[i]
-		if finfo.flags & fElement == 0 || len(finfo.parents) < len(parents) || finfo.xmlns != "" && finfo.xmlns != start.Name.Space {
+		if finfo.flags&fElement == 0 || len(finfo.parents) < len(parents) || finfo.xmlns != "" && finfo.xmlns != start.Name.Space {
 			continue
 		}
 		for j := range parents {
@@ -734,7 +731,7 @@ func (d *Decoder) unmarshalPath(tinfo *typeInfo, sv reflect.Value, parents []str
 
 			// We can reuse the same slice as long as we
 			// don't try to append to it.
-			parents = finfo.parents[:len(parents) + 1]
+			parents = finfo.parents[:len(parents)+1]
 			break
 		}
 	}
@@ -752,18 +749,18 @@ func (d *Decoder) unmarshalPath(tinfo *typeInfo, sv reflect.Value, parents []str
 			return true, err
 		}
 		switch t := tok.(type) {
-			case StartElement:
-				consumed2, err := d.unmarshalPath(tinfo, sv, parents, &t)
-				if err != nil {
+		case StartElement:
+			consumed2, err := d.unmarshalPath(tinfo, sv, parents, &t)
+			if err != nil {
+				return true, err
+			}
+			if !consumed2 {
+				if err := d.Skip(); err != nil {
 					return true, err
 				}
-				if !consumed2 {
-					if err := d.Skip(); err != nil {
-						return true, err
-					}
-				}
-			case EndElement:
-				return true, nil
+			}
+		case EndElement:
+			return true, nil
 		}
 	}
 }
@@ -781,13 +778,13 @@ func (d *Decoder) Skip() error {
 			return err
 		}
 		switch tok.(type) {
-			case StartElement:
-				depth++
-			case EndElement:
-				if depth == 0 {
-					return nil
-				}
-				depth--
+		case StartElement:
+			depth++
+		case EndElement:
+			if depth == 0 {
+				return nil
+			}
+			depth--
 		}
 	}
 }

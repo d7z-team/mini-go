@@ -1,3 +1,7 @@
+// Copyright 2020 The Go Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
 // Package fs defines basic interfaces to a file system.
 // A file system can be provided by the host operating system
 // but also by other packages.
@@ -20,34 +24,9 @@
 package fs
 
 import (
-	"errors"
-	"strconv"
+	"goimpl/oserror"
 	"time"
-)
-
-// Generic file system errors.
-// Errors returned by file systems can be tested against these errors
-// using [errors.Is].
-var (
-
-	ErrInvalid = errors.New("invalid argument")
-
-	ErrPermission = errors.New("permission denied")
-
-	ErrExist = errors.New("file already exists")
-
-	ErrNotExist = errors.New("file does not exist")
-
-	ErrClosed = errors.New("file already closed")
-
-	// SkipDir is used as a return value from [WalkDirFunc] to indicate that
-	// the directory named in the call is to be skipped. It is not returned
-	// as an error by any function.
-	SkipDir = errors.New("skip this directory")
-	// SkipAll is used as a return value from [WalkDirFunc] to indicate that
-	// all remaining files and directories are to be skipped. It is not returned
-	// as an error by any function.
-	SkipAll = errors.New("skip everything and stop the walk")
+	"unicode/utf8"
 )
 
 // An FS provides access to a hierarchical file system.
@@ -72,33 +51,51 @@ type FS interface {
 	Open(name string) (File, error)
 }
 
+// ValidPath reports whether the given path name
+// is valid for use in a call to Open.
+//
+// Note that paths are slash-separated on all systems, even Windows.
+// Paths containing other characters such as backslash and colon
+// are accepted as valid, but those characters must never be
+// interpreted by an [FS] implementation as path element separators.
+// See the [Path Names] section for more details.
+//
+// [Path Names]: https://pkg.go.dev/io/fs#hdr-Path_Names
+func ValidPath(name string) bool {
+	if !utf8.ValidString(name) {
+		return false
+	}
+
+	if name == "." {
+		// special case
+		return true
+	}
+
+	// Iterate over elements in name, checking each.
+	for {
+		i := 0
+		for i < len(name) && name[i] != '/' {
+			i++
+		}
+		elem := name[:i]
+		if elem == "" || elem == "." || elem == ".." {
+			return false
+		}
+		if i == len(name) {
+			return true // reached clean ending
+		}
+		name = name[i+1:]
+	}
+}
+
 // A File provides access to a single file.
 // The File interface is the minimum implementation required of the file.
 // Directory files should also implement [ReadDirFile].
 // A file may implement [io.ReaderAt] or [io.Seeker] as optimizations.
 type File interface {
-	// Stat returns information describing the file.
 	Stat() (FileInfo, error)
-	// Read reads up to len(p) bytes from the file.
 	Read([]byte) (int, error)
-	// Close closes the file and releases its associated state.
 	Close() error
-}
-
-// A FileInfo describes a file and is returned by [Stat].
-type FileInfo interface {
-	// base name of the file
-	Name() string
-	// length in bytes for regular files; system-dependent for others
-	Size() int64
-	// file mode bits
-	Mode() FileMode
-	// modification time
-	ModTime() time.Time
-	// abbreviation for Mode().IsDir()
-	IsDir() bool
-	// underlying data source (can return nil)
-	Sys() any
 }
 
 // A DirEntry is an entry read from a directory
@@ -108,11 +105,14 @@ type DirEntry interface {
 	// This name is only the final element of the path (the base name), not the entire path.
 	// For example, Name would return "hello.go" not "home/gopher/hello.go".
 	Name() string
+
 	// IsDir reports whether the entry describes a directory.
 	IsDir() bool
+
 	// Type returns the type bits for the entry.
 	// The type bits are a subset of the usual FileMode bits, those returned by the FileMode.Type method.
 	Type() FileMode
+
 	// Info returns the FileInfo for the file or subdirectory described by the entry.
 	// The returned FileInfo may be from the time of the original directory read
 	// or from the time of the call to Info. If the file has been removed or renamed
@@ -128,6 +128,7 @@ type DirEntry interface {
 // but if so ReadDir should return an error for non-directories.)
 type ReadDirFile interface {
 	File
+
 	// ReadDir reads the contents of the directory and returns
 	// a slice of up to n DirEntry values in directory order.
 	// Subsequent calls on the same file will yield further DirEntry values.
@@ -146,65 +147,34 @@ type ReadDirFile interface {
 	ReadDir(n int) ([]DirEntry, error)
 }
 
-// ReadDirFS is the interface implemented by a file system
-// that provides an optimized implementation of [ReadDir].
-type ReadDirFS interface {
-	FS
-	// ReadDir reads the named directory
-	// and returns a list of directory entries sorted by filename.
-	ReadDir(name string) ([]DirEntry, error)
-}
+// Generic file system errors.
+// Errors returned by file systems can be tested against these errors
+// using [errors.Is].
+var (
+	ErrInvalid    = errInvalid()    // "invalid argument"
+	ErrPermission = errPermission() // "permission denied"
+	ErrExist      = errExist()      // "file already exists"
+	ErrNotExist   = errNotExist()   // "file does not exist"
+)
 
-// ReadFileFS is the interface implemented by a file system
-// that provides an optimized implementation of [ReadFile].
-type ReadFileFS interface {
-	FS
-	// ReadFile reads the named file and returns its contents.
-	// A successful call returns a nil error, not io.EOF.
-	// (Because ReadFile reads the whole file, the expected EOF
-	// from the final Read is not treated as an error to be reported.)
-	//
-	// The caller is permitted to modify the returned byte slice.
-	// This method should return a copy of the underlying data.
-	ReadFile(name string) ([]byte, error)
-}
+// ErrClosed is returned when operations are attempted on a file that
+// has already been closed, including when Close is called more than once.
+var ErrClosed = errClosed()
 
-// A StatFS is a file system with a Stat method.
-type StatFS interface {
-	FS
-	// Stat returns a FileInfo describing the file.
-	// If there is an error, it should be of type *PathError.
-	Stat(name string) (FileInfo, error)
-}
+func errInvalid() error    { return oserror.ErrInvalid }
+func errPermission() error { return oserror.ErrPermission }
+func errExist() error      { return oserror.ErrExist }
+func errNotExist() error   { return oserror.ErrNotExist }
+func errClosed() error     { return oserror.ErrClosed }
 
-// ReadLinkFS is the interface implemented by a file system
-// that supports reading symbolic links.
-type ReadLinkFS interface {
-	FS
-	// ReadLink returns the destination of the named symbolic link.
-	// If there is an error, it should be of type [*PathError].
-	ReadLink(name string) (string, error)
-	// Lstat returns a [FileInfo] describing the named file.
-	// If the file is a symbolic link, the returned [FileInfo] describes the symbolic link.
-	// Lstat makes no attempt to follow the link.
-	// If there is an error, it should be of type [*PathError].
-	Lstat(name string) (FileInfo, error)
-}
-
-// A GlobFS is a file system with a Glob method.
-type GlobFS interface {
-	FS
-	// Glob returns the names of all files matching pattern,
-	// providing an implementation of the top-level
-	// Glob function.
-	Glob(pattern string) ([]string, error)
-}
-
-// A SubFS is a file system with a Sub method.
-type SubFS interface {
-	FS
-	// Sub returns an FS corresponding to the subtree rooted at dir.
-	Sub(dir string) (FS, error)
+// A FileInfo describes a file and is returned by [Stat].
+type FileInfo interface {
+	Name() string       // base name of the file
+	Size() int64        // length in bytes for regular files; system-dependent for others
+	Mode() FileMode     // file mode bits
+	ModTime() time.Time // modification time
+	IsDir() bool        // abbreviation for Mode().IsDir()
+	Sys() any           // underlying data source (can return nil)
 }
 
 // A FileMode represents a file's mode and permission bits.
@@ -222,48 +192,62 @@ type FileMode uint32
 const (
 	// The single letters are the abbreviations
 	// used by the String method's formatting.
-	ModeDir FileMode = 1 << (32 - 1 - iota)
-
-	ModeAppend
-
-	ModeExclusive
-
-	ModeTemporary
-
-	ModeSymlink
-
-	ModeDevice
-
-	ModeNamedPipe
-
-	ModeSocket
-
-	ModeSetuid
-
-	ModeSetgid
-
-	ModeCharDevice
-
-	ModeSticky
-
-	ModeIrregular
+	ModeDir        FileMode = 1 << (32 - 1 - iota) // d: is a directory
+	ModeAppend                                     // a: append-only
+	ModeExclusive                                  // l: exclusive use
+	ModeTemporary                                  // T: temporary file; Plan 9 only
+	ModeSymlink                                    // L: symbolic link
+	ModeDevice                                     // D: device file
+	ModeNamedPipe                                  // p: named pipe (FIFO)
+	ModeSocket                                     // S: Unix domain socket
+	ModeSetuid                                     // u: setuid
+	ModeSetgid                                     // g: setgid
+	ModeCharDevice                                 // c: Unix character device, when ModeDevice is set
+	ModeSticky                                     // t: sticky
+	ModeIrregular                                  // ?: non-regular file; nothing else is known about this file
 
 	// Mask for the type bits. For regular files, none will be set.
 	ModeType = ModeDir | ModeSymlink | ModeNamedPipe | ModeSocket | ModeDevice | ModeCharDevice | ModeIrregular
 
-	ModePerm FileMode = 0777
+	ModePerm FileMode = 0777 // Unix permission bits
 )
+
+func (m FileMode) String() string {
+	const str = "dalTLDpSugct?"
+	var buf [32]byte // Mode is uint32.
+	w := 0
+	for i, c := range str {
+		if m&(1<<uint(32-1-i)) != 0 {
+			buf[w] = byte(c)
+			w++
+		}
+	}
+	if w == 0 {
+		buf[w] = '-'
+		w++
+	}
+	const rwx = "rwxrwxrwx"
+	for i, c := range rwx {
+		if m&(1<<uint(9-1-i)) != 0 {
+			buf[w] = byte(c)
+		} else {
+			buf[w] = '-'
+		}
+		w++
+	}
+	return string(buf[:w])
+}
 
 // IsDir reports whether m describes a directory.
 // That is, it tests for the [ModeDir] bit being set in m.
 func (m FileMode) IsDir() bool {
-	return m & ModeDir != 0
+	return m&ModeDir != 0
 }
 
 // IsRegular reports whether m describes a regular file.
 // That is, it tests that no mode type bits are set.
 func (m FileMode) IsRegular() bool {
-	return m & ModeType == 0
+	return m&ModeType == 0
 }
 
 // Perm returns the Unix permission bits in m (m & [ModePerm]).
@@ -276,123 +260,19 @@ func (m FileMode) Type() FileMode {
 	return m & ModeType
 }
 
-// String returns the textual representation of the file mode.
-func (m FileMode) String() string {
-	prefix := "-"
-	if m.IsDir() {
-		prefix = "d"
-	} else if m & ModeSymlink != 0 {
-		prefix = "L"
-	} else if m & ModeNamedPipe != 0 {
-		prefix = "p"
-	} else if m & ModeSocket != 0 {
-		prefix = "S"
-	}
-	for shift := 8; shift >= 0; shift-- {
-		bit := FileMode(1 << uint(shift))
-		letter := "-"
-		switch shift % 3 {
-			case 2:
-				letter = "r"
-			case 1:
-				letter = "w"
-			case 0:
-				letter = "x"
-		}
-		if m & bit == 0 {
-			letter = "-"
-		}
-		prefix += letter
-	}
-	return prefix
-}
-
 // PathError records an error and the operation and file path that caused it.
 type PathError struct {
-	// Op is the operation that failed.
-	Op string
-	// Path is the path used by the failed operation.
+	Op   string
 	Path string
-	// Err is the underlying error.
-	Err error
+	Err  error
 }
 
-// Error returns a description of the failed path operation.
-func (e *PathError) Error() string {
-	if e == nil {
-		return "<nil>"
-	}
-	return e.Op + " " + strconv.Quote(e.Path) + ": " + e.Err.Error()
-}
+func (e *PathError) Error() string { return e.Op + " " + e.Path + ": " + e.Err.Error() }
 
-// Unwrap returns the underlying error.
-func (e *PathError) Unwrap() error {
-	if e == nil {
-		return nil
-	}
-	return e.Err
-}
+func (e *PathError) Unwrap() error { return e.Err }
 
 // Timeout reports whether this error represents a timeout.
 func (e *PathError) Timeout() bool {
-	if e == nil || e.Err == nil {
-		return false
-	}
-	timeout, ok := e.Err.(interface {
-		Timeout() bool
-	})
-	return ok && timeout.Timeout()
-}
-
-type fileInfoDirEntry struct {
-	info FileInfo
-}
-
-func (e fileInfoDirEntry) Name() string {
-	return e.info.Name()
-}
-
-func (e fileInfoDirEntry) IsDir() bool {
-	return e.info.IsDir()
-}
-
-func (e fileInfoDirEntry) Type() FileMode {
-	return e.info.Mode().Type()
-}
-
-func (e fileInfoDirEntry) Info() (FileInfo, error) {
-	return e.info, nil
-}
-
-// FileInfoToDirEntry returns a [DirEntry] that returns information from info.
-// If info is nil, FileInfoToDirEntry returns nil.
-func FileInfoToDirEntry(info FileInfo) DirEntry {
-	if info == nil {
-		return nil
-	}
-	return fileInfoDirEntry{info: info}
-}
-
-// FormatFileInfo returns a formatted version of info for human readability.
-// Implementations of [FileInfo] can call this from a String method.
-// The output for a file named "hello.go", 100 bytes, mode 0o644, created
-// January 1, 1970 at noon is
-//
-// 	-rw-r--r-- 100 1970-01-01 12:00:00 hello.go
-func FormatFileInfo(info FileInfo) string {
-	return info.Mode().String() + " " + strconv.FormatInt(info.Size(), 10) + " " + info.ModTime().Format("2006-01-02 15:04:05") + " " + info.Name()
-}
-
-// FormatDirEntry returns a formatted version of dir for human readability.
-// Implementations of [DirEntry] can call this from a String method.
-// The outputs for a directory named subdir and a file named hello.go are:
-//
-// 	d subdir/
-// 	- hello.go
-func FormatDirEntry(entry DirEntry) string {
-	suffix := ""
-	if entry.IsDir() {
-		suffix = "/"
-	}
-	return entry.Type().String() + " " + entry.Name() + suffix
+	t, ok := e.Err.(interface{ Timeout() bool })
+	return ok && t.Timeout()
 }

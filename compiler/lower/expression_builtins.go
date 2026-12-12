@@ -134,6 +134,7 @@ func (l *lowerer) lowerBuiltinCall(expr ast.Expression, scope *funcScope) (ir.Ex
 			l.add("hirgen.builtin.arg_count", "recover builtin requires no arguments", expr.Span)
 			return ir.Expression{}, false
 		}
+		l.ensureSourceRequirement("goimpl/runtime")
 		return ir.Expression{Kind: ir.ExprRecover}, true
 	case "complex":
 		if len(expr.Args) != 2 {

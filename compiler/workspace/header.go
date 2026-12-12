@@ -57,7 +57,17 @@ func scanPackageHeader(snapshot SourceSnapshot, limits Limits) (PackageHeader, [
 		} else if name != "" && name != packageName {
 			collector.Add(workspaceDiagnostic("compiler.package.name.mismatch", fmt.Sprintf("file %q has package %q, want %q", scanned.File.Path, name, packageName)))
 		}
+		builtin := pkg.isBuiltinFile(pkg.Files[fileIndex])
+		if IsPrivateStandardPath(pkg.ModulePath) && !builtin {
+			collector.Add(workspaceDiagnostic("compiler.workspace.module.private", fmt.Sprintf("package %q is reserved for the embedded standard library", pkg.ModulePath)))
+		}
 		for modulePath, span := range spans {
+			if IsPrivateStandardPath(modulePath) && !builtin {
+				d := workspaceDiagnostic("compiler.workspace.import.private", fmt.Sprintf("package %q is private to the embedded standard library", modulePath))
+				d.Primary = span
+				collector.Add(d)
+				continue
+			}
 			if _, exists := importSpans[modulePath]; !exists {
 				importSpans[modulePath] = span
 			}

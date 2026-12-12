@@ -1,2 +1,36 @@
 package main
-func Main() (n int) { defer func() { if recover() != nil { n = 42 } }(); z := 0; return 1 / z }
+
+type runtimeFault interface {
+	error
+	RuntimeError()
+}
+
+func divide(which int, zero int) (ok bool) {
+	defer func() {
+		fault, matched := recover().(runtimeFault)
+		if matched {
+			fault.RuntimeError()
+			ok = fault.Error() == "runtime error: integer divide by zero"
+		}
+	}()
+	switch which {
+	case 0:
+		_ = 1 / zero
+	case 1:
+		_ = 1 % zero
+	case 2:
+		_ = 1 / uint64(zero)
+	default:
+		_ = 1 % uint64(zero)
+	}
+	return false
+}
+
+func Main() int {
+	for i := 0; i < 4; i++ {
+		if !divide(i, 0) {
+			return -1 - i
+		}
+	}
+	return 42
+}

@@ -17,7 +17,7 @@ func (s *genericSpecializer) inferTypeArgs(generic genericDecl, call ast.Express
 		if fact, ok := s.info.Calls[call.NodeID]; ok && len(fact.TypeArgs) == len(generic.typeParams) {
 			resolved := make([]ast.TypeExpr, len(fact.TypeArgs))
 			for i, argument := range fact.TypeArgs {
-				resolved[i] = s.sourceTypeExpr(argument, call.Span)
+				resolved[i] = s.sourceTypeExpr(s.info.Relations.ResolveAlias(argument), call.Span)
 			}
 			return resolved, true
 		}
@@ -334,13 +334,27 @@ func (s *genericSpecializer) inferGenericType(pattern, actual ast.TypeExpr, para
 	}
 	if pattern.Kind == ast.TypeInstance && pattern.Base != nil && actual.Kind == ast.TypeName {
 		instance, ok := s.typeInstances[genericTypeText(actual)]
-		if ok && instance.base == genericTypeText(*pattern.Base) && len(pattern.TypeArgs) == len(instance.args) {
+		base := genericTypeText(*pattern.Base)
+		if alias, member, qualified := strings.Cut(base, "."); qualified && s.importPaths[alias] != "" {
+			base = s.importPaths[alias] + "." + member
+		} else if !qualified {
+			base = s.info.ModulePath + "." + base
+		}
+		if ok && instance.base == base && len(pattern.TypeArgs) == len(instance.args) {
 			for i := range pattern.TypeArgs {
 				if !s.inferGenericType(pattern.TypeArgs[i], instance.args[i], params, bindings) {
 					return false
 				}
 			}
 			return true
+		}
+		// A dependency may already have materialized the named instance.
+		// Its exported shape still carries the type arguments in its fields
+		// or function signature even when no local specialization exists.
+		if !ok {
+			if _, found := s.typeDefs[actual.Name]; found {
+				pattern = s.underlyingTypeExpr(pattern, map[string]bool{})
+			}
 		}
 	}
 	if pattern.Kind != actual.Kind {
@@ -401,9 +415,24 @@ func (s *genericSpecializer) inferGenericType(pattern, actual ast.TypeExpr, para
 	return true
 }
 
+func (s *genericSpecializer) rewrittenLocal(expr ast.Expression) (ast.TypeExpr, bool) {
+	if s.activeAlias == "" {
+		typ, ok := s.valueTypes[s.info.Uses[expr.NodeID]]
+		return typ, ok
+	}
+	for i := len(s.templateScopes) - 1; i >= 0; i-- {
+		if typ, ok := s.templateScopes[i][expr.Name]; ok {
+			// A declaration can shadow an outer local even when only the
+			// checked expression carries its precise type.
+			return typ, typ.Kind != ast.TypeInvalid
+		}
+	}
+	return ast.TypeExpr{}, false
+}
+
 func (s *genericSpecializer) expressionType(expr ast.Expression, substitutions map[string]ast.TypeExpr) (ast.TypeExpr, bool) {
 	if expr.Kind == ast.ExprIdent {
-		if typ, ok := s.valueTypes[s.info.Uses[expr.NodeID]]; ok {
+		if typ, ok := s.rewrittenLocal(expr); ok {
 			return cloneGenericType(typ), true
 		}
 	}
@@ -485,7 +514,19 @@ func (s *genericSpecializer) expressionType(expr ast.Expression, substitutions m
 
 func (s *genericSpecializer) assignmentTypes(values []ast.Expression, targets int, substitutions map[string]ast.TypeExpr) []ast.TypeExpr {
 	if len(values) == 1 && values[0].Kind == ast.ExprCall && values[0].Callee != nil {
-		if generated, ok := s.generatedFunc[genericCalleeName(*values[0].Callee)]; ok {
+		callee := values[0].Callee
+		generated, known := s.generatedFunc[genericCalleeName(*callee)]
+		if !known && callee.Kind == ast.ExprSelector && callee.Operand != nil && callee.Operand.Kind == ast.ExprIdent {
+			if receiver, ok := s.rewrittenLocal(*callee.Operand); ok {
+				for _, method := range s.underlyingTypeExpr(receiver, map[string]bool{}).Methods {
+					if method.Name == callee.Field {
+						generated, known = method, true
+						break
+					}
+				}
+			}
+		}
+		if known {
 			results := make([]ast.TypeExpr, len(generated.Results))
 			for i, field := range generated.Results {
 				results[i] = cloneGenericType(field.Type)

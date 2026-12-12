@@ -27,9 +27,9 @@ import (
 //
 // where [Block.Headers] is a possibly empty sequence of Key: Value lines.
 type Block struct {
-	Type string // The type, taken from the preamble (i.e. "RSA PRIVATE KEY").
+	Type    string            // The type, taken from the preamble (i.e. "RSA PRIVATE KEY").
 	Headers map[string]string // Optional headers.
-	Bytes []byte // The decoded bytes of the contents. Typically a DER encoded ASN.1 structure.
+	Bytes   []byte            // The decoded bytes of the contents. Typically a DER encoded ASN.1 structure.
 }
 
 // getLine results the first \r\n or \n delineated line from the given byte
@@ -45,7 +45,7 @@ func getLine(data []byte) (line, rest []byte, consumed int) {
 		j = i
 	} else {
 		j = i + 1
-		if i > 0 && data[i - 1] == '\r' {
+		if i > 0 && data[i-1] == '\r' {
 			i--
 		}
 	}
@@ -78,11 +78,8 @@ func removeSpacesAndTabs(data []byte) []byte {
 }
 
 var pemStart = []byte("\n-----BEGIN ")
-
 var pemEnd = []byte("\n-----END ")
-
 var pemEndOfLine = []byte("-----")
-
 var colon = []byte(":")
 
 // Decode will find the next PEM formatted block (certificate, private key
@@ -112,10 +109,10 @@ func Decode(data []byte) (p *Block, rest []byte) {
 		}
 		endTrailerIndex = endIndex + len(pemEnd)
 		beginIndex := bytes.LastIndex(rest[:endIndex], pemStart[1:])
-		if beginIndex < 0 || (beginIndex > 0 && rest[beginIndex - 1] != '\n') {
+		if beginIndex < 0 || (beginIndex > 0 && rest[beginIndex-1] != '\n') {
 			continue
 		}
-		rest = rest[beginIndex + len(pemStart) - 1:]
+		rest = rest[beginIndex+len(pemStart)-1:]
 		endIndex -= beginIndex + len(pemStart) - 1
 		endTrailerIndex -= beginIndex + len(pemStart) - 1
 
@@ -127,11 +124,11 @@ func Decode(data []byte) (p *Block, rest []byte) {
 		if !bytes.HasSuffix(typeLine, pemEndOfLine) {
 			continue
 		}
-		typeLine = typeLine[0:len(typeLine) - len(pemEndOfLine)]
+		typeLine = typeLine[0 : len(typeLine)-len(pemEndOfLine)]
 
 		p = &Block{
 			Headers: make(map[string]string),
-			Type: string(typeLine),
+			Type:    string(typeLine),
 		}
 
 		for {
@@ -173,7 +170,7 @@ func Decode(data []byte) (p *Block, rest []byte) {
 		restOfEndLine := endTrailer[endTrailerLen:]
 		endTrailer = endTrailer[:endTrailerLen]
 		if !bytes.HasPrefix(endTrailer, typeLine) ||
-		!bytes.HasSuffix(endTrailer, pemEndOfLine) {
+			!bytes.HasSuffix(endTrailer, pemEndOfLine) {
 			continue
 		}
 
@@ -195,7 +192,7 @@ func Decode(data []byte) (p *Block, rest []byte) {
 
 		// the -1 is because we might have only matched pemEnd without the
 		// leading newline if the PEM block was empty.
-		_, rest, _ = getLine(rest[endIndex + len(pemEnd) - 1:])
+		_, rest, _ = getLine(rest[endIndex+len(pemEnd)-1:])
 		return p, rest
 	}
 }
@@ -205,13 +202,13 @@ const pemLineLength = 64
 type lineBreaker struct {
 	line [pemLineLength]byte
 	used int
-	out io.Writer
+	out  io.Writer
 }
 
 var nl = []byte{'\n'}
 
 func (l *lineBreaker) Write(b []byte) (n int, err error) {
-	if l.used + len(b) < pemLineLength {
+	if l.used+len(b) < pemLineLength {
 		copy(l.line[l.used:], b)
 		l.used += len(b)
 		return len(b), nil

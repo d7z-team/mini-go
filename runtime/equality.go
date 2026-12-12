@@ -45,10 +45,10 @@ func (m *moduleInstance) evalCompare(operator preparedOperator, left, right vmVa
 		if !lok || !rok {
 			return vmValue{}, errors.New("invalid String operands")
 		}
-		return newBoolValue(compareString(operator, l, r)), nil
+		return newBoolValue(compareOrdered(operator, l, r)), nil
 	default:
 		if isStringValue(left) && isStringValue(right) {
-			return newBoolValue(compareString(operator, left.payload().(string), right.payload().(string))), nil
+			return newBoolValue(compareOrdered(operator, left.payload().(string), right.payload().(string))), nil
 		}
 		return vmValue{}, fmt.Errorf("operator %s is not valid for %s", operator, left.Type)
 	}
@@ -366,17 +366,19 @@ func isNilRuntimeValue(value vmValue) bool {
 	}
 }
 
+type pointerIdentity struct {
+	owner   *vm
+	storage guestRef
+	offset  uint32
+}
+
 func referenceComparableIdentity(data any) any {
 	switch value := data.(type) {
 	case nil:
 		return "nil"
 	case *vmPointer:
 		if value != nil && value.storage.valid() {
-			return struct {
-				owner   *vm
-				storage guestRef
-				offset  uint32
-			}{value.owner, value.storage, value.offset}
+			return pointerIdentity{value.owner, value.storage, value.offset}
 		}
 		if value == nil {
 			return "nil"

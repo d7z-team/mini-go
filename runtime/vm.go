@@ -4,6 +4,7 @@ import (
 	cryptorand "crypto/rand"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"io"
 	"strings"
 	"sync"
@@ -57,6 +58,7 @@ type vm struct {
 	ffiCalls                     map[*pendingFFICall]struct{}
 	retiredMu                    sync.Mutex
 	retiredRevisions             []*instanceRevision
+	referenceSeed                maphash.Seed
 	reflectTypes                 metadataCache[string, TypeInfo]
 	reflectTypeValues            metadataCache[string, vmValue]
 	reflectMetadataMu            sync.Mutex
@@ -319,6 +321,7 @@ func newVMWithOptions(executable *executable, options InstanceOptions) (*vm, err
 		entropy = cryptorand.Reader
 	}
 	machine := &vm{
+		referenceSeed:  maphash.MakeSeed(),
 		limits:         limits,
 		profileOptions: options.GuestProfile,
 		taskObserver:   options.taskObserver,

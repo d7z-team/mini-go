@@ -24,6 +24,13 @@ func TestSourceIsIdempotentAndPreservesCommentsAndLiterals(t *testing.T) {
 	}
 }
 
+func TestGroupedDeclarationClosingSemicolon(t *testing.T) {
+	result := format.Source("p", "p.mgo", "package p\nconst (A = 1; B = 2)\nvar (f = func() int {return B})\n")
+	if len(result.Diagnostics) != 0 || !strings.Contains(result.Text, "B = 2") {
+		t.Fatalf("grouped declarations: %v\n%s", result.Diagnostics, result.Text)
+	}
+}
+
 func TestAssemblyBlocksRoundTrip(t *testing.T) {
 	text := "package p\nasm func search(s string,b byte)int{n:=find_byte s,0,len(s),b;return n}\nfunc choose()int{return asm {i:=search(\"abc\",'b');yield i}else{yield -1}}\n"
 	first := format.Source("p", "search.mgo", text)

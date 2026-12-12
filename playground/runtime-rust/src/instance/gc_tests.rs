@@ -21,7 +21,19 @@ fn reflected_type_construction_roots_prepared_payload_until_owner_release() {
     let program =
         Arc::new(Program::load(vector.image.get().as_bytes(), Default::default()).unwrap());
     let mut vm = Instance::new(program, ExecutionLimits::default()).unwrap();
-    let expected = TypeIdentity::Primitive(wire::PrimitiveInt);
+    let mut types = vm.types.clone();
+    let expected = types
+        .construct(
+            crate::types::ConstructedType::Function {
+                params: Vec::new(),
+                results: vec![TypeIdentity::Primitive(wire::PrimitiveInt)],
+                variadic: false,
+            },
+            32,
+            16,
+        )
+        .unwrap();
+    vm.publish_dynamic_type(types, &expected).unwrap();
     let reflected = vm.reflect_type(&expected).unwrap();
     let mut references = Vec::new();
     reflected.trace(&mut |handle| references.push(handle));
@@ -32,6 +44,8 @@ fn reflected_type_construction_roots_prepared_payload_until_owner_release() {
     vm.running.transient_roots.clear();
     vm.collect_rooted().unwrap();
     assert!(references.iter().all(|handle| !vm.heap.is_live(*handle)));
+    assert_eq!(vm.types.dynamic_stats(), (0, 0));
+    assert!(vm.dynamic_type_leases.is_empty());
     vm.close().unwrap();
 }
 

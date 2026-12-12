@@ -14,40 +14,39 @@ import (
 // the updated context and the number of bytes consumed from the front of the
 // input.
 var transitionFunc = [...]func(context, []byte) (context, int){
-	stateText: tText,
-	stateTag: tTag,
-	stateAttrName: tAttrName,
-	stateAfterName: tAfterName,
-	stateBeforeValue: tBeforeValue,
-	stateHTMLCmt: tHTMLCmt,
-	stateRCDATA: tSpecialTagEnd,
-	stateAttr: tAttr,
-	stateURL: tURL,
-	stateMetaContent: tMetaContent,
+	stateText:           tText,
+	stateTag:            tTag,
+	stateAttrName:       tAttrName,
+	stateAfterName:      tAfterName,
+	stateBeforeValue:    tBeforeValue,
+	stateHTMLCmt:        tHTMLCmt,
+	stateRCDATA:         tSpecialTagEnd,
+	stateAttr:           tAttr,
+	stateURL:            tURL,
+	stateMetaContent:    tMetaContent,
 	stateMetaContentURL: tMetaContentURL,
-	stateSrcset: tURL,
-	stateJS: tJS,
-	stateJSDqStr: tJSDelimited,
-	stateJSSqStr: tJSDelimited,
-	stateJSRegexp: tJSDelimited,
-	stateJSTmplLit: tJSTmpl,
-	stateJSBlockCmt: tBlockCmt,
-	stateJSLineCmt: tLineCmt,
-	stateJSHTMLOpenCmt: tLineCmt,
+	stateSrcset:         tURL,
+	stateJS:             tJS,
+	stateJSDqStr:        tJSDelimited,
+	stateJSSqStr:        tJSDelimited,
+	stateJSRegexp:       tJSDelimited,
+	stateJSTmplLit:      tJSTmpl,
+	stateJSBlockCmt:     tBlockCmt,
+	stateJSLineCmt:      tLineCmt,
+	stateJSHTMLOpenCmt:  tLineCmt,
 	stateJSHTMLCloseCmt: tLineCmt,
-	stateCSS: tCSS,
-	stateCSSDqStr: tCSSStr,
-	stateCSSSqStr: tCSSStr,
-	stateCSSDqURL: tCSSStr,
-	stateCSSSqURL: tCSSStr,
-	stateCSSURL: tCSSStr,
-	stateCSSBlockCmt: tBlockCmt,
-	stateCSSLineCmt: tLineCmt,
-	stateError: tError,
+	stateCSS:            tCSS,
+	stateCSSDqStr:       tCSSStr,
+	stateCSSSqStr:       tCSSStr,
+	stateCSSDqURL:       tCSSStr,
+	stateCSSSqURL:       tCSSStr,
+	stateCSSURL:         tCSSStr,
+	stateCSSBlockCmt:    tBlockCmt,
+	stateCSSLineCmt:     tLineCmt,
+	stateError:          tError,
 }
 
 var commentStart = []byte("<!--")
-
 var commentEnd = []byte("-->")
 
 // tText is the context transition function for the text state.
@@ -55,18 +54,18 @@ func tText(c context, s []byte) (context, int) {
 	k := 0
 	for {
 		i := k + bytes.IndexByte(s[k:], '<')
-		if i < k || i + 1 == len(s) {
+		if i < k || i+1 == len(s) {
 			return c, len(s)
-		} else if i + 4 <= len(s) && bytes.Equal(commentStart, s[i:i + 4]) {
+		} else if i+4 <= len(s) && bytes.Equal(commentStart, s[i:i+4]) {
 			return context{state: stateHTMLCmt}, i + 4
 		}
 		i++
 		end := false
 		if s[i] == '/' {
-			if i + 1 == len(s) {
+			if i+1 == len(s) {
 				return c, len(s)
 			}
-			end, i = true, i + 1
+			end, i = true, i+1
 		}
 		j, e := eatTagName(s, i)
 		if j != i {
@@ -81,12 +80,12 @@ func tText(c context, s []byte) (context, int) {
 }
 
 var elementContentType = [...]state{
-	elementNone: stateText,
-	elementScript: stateJS,
-	elementStyle: stateCSS,
+	elementNone:     stateText,
+	elementScript:   stateJS,
+	elementStyle:    stateCSS,
 	elementTextarea: stateRCDATA,
-	elementTitle: stateRCDATA,
-	elementMeta: stateText,
+	elementTitle:    stateRCDATA,
+	elementMeta:     stateText,
 }
 
 // tTag is the context transition function for the tag state.
@@ -103,7 +102,7 @@ func tTag(c context, s []byte) (context, int) {
 			return context{state: stateText, element: elementNone}, i + 1
 		}
 		return context{
-			state: elementContentType[c.element],
+			state:   elementContentType[c.element],
 			element: c.element,
 		}, i + 1
 	}
@@ -115,7 +114,7 @@ func tTag(c context, s []byte) (context, int) {
 	if i == j {
 		return context{
 			state: stateError,
-			err: errorf(ErrBadHTML, nil, 0, "expected space, attr name, or end of tag, but got %q", s[i:]),
+			err:   errorf(ErrBadHTML, nil, 0, "expected space, attr name, or end of tag, but got %q", s[i:]),
 		}, len(s)
 	}
 
@@ -126,14 +125,14 @@ func tTag(c context, s []byte) (context, int) {
 		attr = attrMetaContent
 	} else {
 		switch attrType(attrName) {
-			case contentTypeURL:
-				attr = attrURL
-			case contentTypeCSS:
-				attr = attrStyle
-			case contentTypeJS:
-				attr = attrScript
-			case contentTypeSrcset:
-				attr = attrSrcset
+		case contentTypeURL:
+			attr = attrURL
+		case contentTypeCSS:
+			attr = attrStyle
+		case contentTypeJS:
+			attr = attrScript
+		case contentTypeSrcset:
+			attr = attrSrcset
 		}
 	}
 
@@ -173,12 +172,12 @@ func tAfterName(c context, s []byte) (context, int) {
 }
 
 var attrStartStates = [...]state{
-	attrNone: stateAttr,
-	attrScript: stateJS,
-	attrScriptType: stateAttr,
-	attrStyle: stateCSS,
-	attrURL: stateURL,
-	attrSrcset: stateSrcset,
+	attrNone:        stateAttr,
+	attrScript:      stateJS,
+	attrScriptType:  stateAttr,
+	attrStyle:       stateCSS,
+	attrURL:         stateURL,
+	attrSrcset:      stateSrcset,
 	attrMetaContent: stateMetaContent,
 }
 
@@ -191,10 +190,10 @@ func tBeforeValue(c context, s []byte) (context, int) {
 	// Find the attribute delimiter.
 	delim := delimSpaceOrTagEnd
 	switch s[i] {
-		case '\'':
-			delim, i = delimSingleQuote, i + 1
-		case '"':
-			delim, i = delimDoubleQuote, i + 1
+	case '\'':
+		delim, i = delimSingleQuote, i+1
+	case '"':
+		delim, i = delimDoubleQuote, i+1
 	}
 	c.state, c.delim = attrStartStates[c.attr], delim
 	return c, i
@@ -211,16 +210,16 @@ func tHTMLCmt(c context, s []byte) (context, int) {
 // specialTagEndMarkers maps element types to the character sequence that
 // case-insensitively signals the end of the special tag body.
 var specialTagEndMarkers = [...][]byte{
-	elementScript: []byte("script"),
-	elementStyle: []byte("style"),
+	elementScript:   []byte("script"),
+	elementStyle:    []byte("style"),
 	elementTextarea: []byte("textarea"),
-	elementTitle: []byte("title"),
-	elementMeta: []byte(""),
+	elementTitle:    []byte("title"),
+	elementMeta:     []byte(""),
 }
 
 var (
 	specialTagEndPrefix = []byte("</")
-	tagEndSeparators = []byte("> \t\n\f/")
+	tagEndSeparators    = []byte("> \t\n\f/")
 )
 
 // tSpecialTagEnd is the context transition function for raw text and RCDATA
@@ -249,7 +248,7 @@ func indexTagEnd(s []byte, tag []byte) int {
 		if i == -1 {
 			return i
 		}
-		s = s[i + plen:]
+		s = s[i+plen:]
 		// Try to match the actual tag if there is still space for it
 		if len(tag) <= len(s) && bytes.EqualFold(tag, s[:len(tag)]) {
 			s = s[len(tag):]
@@ -291,75 +290,82 @@ func tJS(c context, s []byte) (context, int) {
 	}
 	c.jsCtx = nextJSCtx(s[:i], c.jsCtx)
 	switch s[i] {
-		case '"':
-			c.state, c.jsCtx = stateJSDqStr, jsCtxRegexp
-		case '\'':
-			c.state, c.jsCtx = stateJSSqStr, jsCtxRegexp
-		case '`':
-			c.state, c.jsCtx = stateJSTmplLit, jsCtxRegexp
-		case '/':
-			switch {
-				case i + 1 < len(s) && s[i + 1] == '/':
-					c.state, i = stateJSLineCmt, i + 1
-				case i + 1 < len(s) && s[i + 1] == '*':
-					c.state, i = stateJSBlockCmt, i + 1
-				case c.jsCtx == jsCtxRegexp:
-					c.state = stateJSRegexp
-				case c.jsCtx == jsCtxDivOp:
-					c.jsCtx = jsCtxRegexp
-				default:
-					return context{
-						state: stateError,
-						err: errorf(ErrSlashAmbig, nil, 0, "'/' could start a division or regexp: %.32q", s[i:]),
-					}, len(s)
-			}
-			// ECMAScript supports HTML style comments for legacy reasons, see Appendix
-			// B.1.1 "HTML-like Comments". The handling of these comments is somewhat
-			// confusing. Multi-line comments are not supported, i.e. anything on lines
-			// between the opening and closing tokens is not considered a comment, but
-			// anything following the opening or closing token, on the same line, is
-			// ignored. As such we simply treat any line prefixed with "<!--" or "-->"
-			// as if it were actually prefixed with "//" and move on.
-		case '<':
-			if i + 3 < len(s) && bytes.Equal(commentStart, s[i:i + 4]) {
-				c.state, i = stateJSHTMLOpenCmt, i + 3
-			}
-		case '-':
-			if i + 2 < len(s) && bytes.Equal(commentEnd, s[i:i + 3]) {
-				c.state, i = stateJSHTMLCloseCmt, i + 2
-			}
-			// ECMAScript also supports "hashbang" comment lines, see Section 12.5.
-		case '#':
-			if i + 1 < len(s) && s[i + 1] == '!' {
-				c.state, i = stateJSLineCmt, i + 1
-			}
-		case '{':
-			// We only care about tracking brace depth if we are inside of a
-			// template literal.
-			if len(c.jsBraceDepth) == 0 {
-				c.jsCtx = nextJSCtx(s[i:i + 1], c.jsCtx)
-				return c, i + 1
-			}
-			c.jsBraceDepth[len(c.jsBraceDepth) - 1]++
-			c.jsCtx = nextJSCtx(s[i:i + 1], c.jsCtx)
-		case '}':
-			if len(c.jsBraceDepth) == 0 {
-				c.jsCtx = nextJSCtx(s[i:i + 1], c.jsCtx)
-				return c, i + 1
-			}
-			// There are no cases where a brace can be escaped in the JS context
-			// that are not syntax errors, it seems. Because of this we can just
-			// count "\}" as "}" and move on, the script is already broken as
-			// fully fledged parsers will just fail anyway.
-			c.jsBraceDepth[len(c.jsBraceDepth) - 1]--
-			if c.jsBraceDepth[len(c.jsBraceDepth) - 1] >= 0 {
-				c.jsCtx = nextJSCtx(s[i:i + 1], c.jsCtx)
-				return c, i + 1
-			}
-			c.jsBraceDepth = c.jsBraceDepth[:len(c.jsBraceDepth) - 1]
-			c.state = stateJSTmplLit
+	case '"':
+		c.state, c.jsCtx = stateJSDqStr, jsCtxRegexp
+	case '\'':
+		c.state, c.jsCtx = stateJSSqStr, jsCtxRegexp
+	case '`':
+		c.state, c.jsCtx = stateJSTmplLit, jsCtxRegexp
+	case '/':
+		switch {
+		case i+1 < len(s) && s[i+1] == '/':
+			c.state, i = stateJSLineCmt, i+1
+		case i+1 < len(s) && s[i+1] == '*':
+			c.state, i = stateJSBlockCmt, i+1
+		case c.jsCtx == jsCtxRegexp:
+			c.state = stateJSRegexp
+		case c.jsCtx == jsCtxDivOp:
+			c.jsCtx = jsCtxRegexp
 		default:
-			panic("unreachable")
+			return context{
+				state: stateError,
+				err:   errorf(ErrSlashAmbig, nil, 0, "'/' could start a division or regexp: %.32q", s[i:]),
+			}, len(s)
+		}
+	// ECMAScript supports HTML style comments for legacy reasons, see Appendix
+	// B.1.1 "HTML-like Comments". The handling of these comments is somewhat
+	// confusing. Multi-line comments are not supported, i.e. anything on lines
+	// between the opening and closing tokens is not considered a comment, but
+	// anything following the opening or closing token, on the same line, is
+	// ignored. As such we simply treat any line prefixed with "<!--" or "-->"
+	// as if it were actually prefixed with "//" and move on.
+	case '<':
+		if i+3 < len(s) && bytes.Equal(commentStart, s[i:i+4]) {
+			c.state, i = stateJSHTMLOpenCmt, i+3
+		}
+	case '-':
+		if i+2 < len(s) && bytes.Equal(commentEnd, s[i:i+3]) {
+			c.state, i = stateJSHTMLCloseCmt, i+2
+		}
+	// ECMAScript also supports "hashbang" comment lines, see Section 12.5.
+	case '#':
+		if i+1 < len(s) && s[i+1] == '!' {
+			c.state, i = stateJSLineCmt, i+1
+			break
+		}
+		// A private identifier such as #yield is never a keyword, and
+		// precedes a div op.
+		for i+1 < len(s) && isJSIdentPart(rune(s[i+1])) {
+			i++
+		}
+		c.jsCtx = jsCtxDivOp
+	case '{':
+		// We only care about tracking brace depth if we are inside of a
+		// template literal.
+		if len(c.jsBraceDepth) == 0 {
+			c.jsCtx = nextJSCtx(s[i:i+1], c.jsCtx)
+			return c, i + 1
+		}
+		c.jsBraceDepth[len(c.jsBraceDepth)-1]++
+		c.jsCtx = nextJSCtx(s[i:i+1], c.jsCtx)
+	case '}':
+		if len(c.jsBraceDepth) == 0 {
+			c.jsCtx = nextJSCtx(s[i:i+1], c.jsCtx)
+			return c, i + 1
+		}
+		// There are no cases where a brace can be escaped in the JS context
+		// that are not syntax errors, it seems. Because of this we can just
+		// count "\}" as "}" and move on, the script is already broken as
+		// fully fledged parsers will just fail anyway.
+		c.jsBraceDepth[len(c.jsBraceDepth)-1]--
+		if c.jsBraceDepth[len(c.jsBraceDepth)-1] >= 0 {
+			c.jsCtx = nextJSCtx(s[i:i+1], c.jsCtx)
+			return c, i + 1
+		}
+		c.jsBraceDepth = c.jsBraceDepth[:len(c.jsBraceDepth)-1]
+		c.state = stateJSTmplLit
+	default:
+		panic("unreachable")
 	}
 	return c, i + 1
 }
@@ -372,24 +378,24 @@ func tJSTmpl(c context, s []byte) (context, int) {
 			break
 		}
 		switch s[i] {
-			case '\\':
-				i++
-				if i == len(s) {
-					return context{
-						state: stateError,
-						err: errorf(ErrPartialEscape, nil, 0, "unfinished escape sequence in JS string: %q", s),
-					}, len(s)
-				}
-			case '$':
-				if len(s) >= i + 2 && s[i + 1] == '{' {
-					c.jsBraceDepth = append(c.jsBraceDepth, 0)
-					c.state = stateJS
-					return c, i + 2
-				}
-			case '`':
-				// end
-				c.state = stateJS
-				return c, i + 1
+		case '\\':
+			i++
+			if i == len(s) {
+				return context{
+					state: stateError,
+					err:   errorf(ErrPartialEscape, nil, 0, "unfinished escape sequence in JS string: %q", s),
+				}, len(s)
+			}
+		case '$':
+			if len(s) >= i+2 && s[i+1] == '{' {
+				c.jsBraceDepth = append(c.jsBraceDepth, 0)
+				c.state, c.jsCtx = stateJS, jsCtxRegexp
+				return c, i + 2
+			}
+		case '`':
+			// end
+			c.state = stateJS
+			return c, i + 1
 		}
 		k = i + 1
 	}
@@ -402,10 +408,10 @@ func tJSTmpl(c context, s []byte) (context, int) {
 func tJSDelimited(c context, s []byte) (context, int) {
 	specials := `\"`
 	switch c.state {
-		case stateJSSqStr:
-			specials = `\'`
-		case stateJSRegexp:
-			specials = `\/[]`
+	case stateJSSqStr:
+		specials = `\'`
+	case stateJSRegexp:
+		specials = `\/[]`
 	}
 
 	k, inCharset := 0, false
@@ -415,34 +421,34 @@ func tJSDelimited(c context, s []byte) (context, int) {
 			break
 		}
 		switch s[i] {
-			case '\\':
+		case '\\':
+			i++
+			if i == len(s) {
+				return context{
+					state: stateError,
+					err:   errorf(ErrPartialEscape, nil, 0, "unfinished escape sequence in JS string: %q", s),
+				}, len(s)
+			}
+		case '[':
+			inCharset = true
+		case ']':
+			inCharset = false
+		case '/':
+			// If "</script" appears in a regex literal, the '/' should not
+			// close the regex literal, and it will later be escaped to
+			// "\x3C/script" in escapeText.
+			if i > 0 && i+7 <= len(s) && bytes.EqualFold(s[i-1:i+7], []byte("</script")) {
 				i++
-				if i == len(s) {
-					return context{
-						state: stateError,
-						err: errorf(ErrPartialEscape, nil, 0, "unfinished escape sequence in JS string: %q", s),
-					}, len(s)
-				}
-			case '[':
-				inCharset = true
-			case ']':
-				inCharset = false
-			case '/':
-				// If "</script" appears in a regex literal, the '/' should not
-				// close the regex literal, and it will later be escaped to
-				// "\x3C/script" in escapeText.
-				if i > 0 && i + 7 <= len(s) && bytes.Equal(bytes.ToLower(s[i - 1:i + 7]), []byte("</script")) {
-					i++
-				} else if !inCharset {
-					c.state, c.jsCtx = stateJS, jsCtxDivOp
-					return c, i + 1
-				}
-			default:
-				// end delimiter
-				if !inCharset {
-					c.state, c.jsCtx = stateJS, jsCtxDivOp
-					return c, i + 1
-				}
+			} else if !inCharset {
+				c.state, c.jsCtx = stateJS, jsCtxDivOp
+				return c, i + 1
+			}
+		default:
+			// end delimiter
+			if !inCharset {
+				c.state, c.jsCtx = stateJS, jsCtxDivOp
+				return c, i + 1
+			}
 		}
 		k = i + 1
 	}
@@ -452,7 +458,7 @@ func tJSDelimited(c context, s []byte) (context, int) {
 		// into charsets is desired.
 		return context{
 			state: stateError,
-			err: errorf(ErrPartialCharset, nil, 0, "unfinished JS regexp charset: %q", s),
+			err:   errorf(ErrPartialCharset, nil, 0, "unfinished JS regexp charset: %q", s),
 		}, len(s)
 	}
 
@@ -468,12 +474,12 @@ func tBlockCmt(c context, s []byte) (context, int) {
 		return c, len(s)
 	}
 	switch c.state {
-		case stateJSBlockCmt:
-			c.state = stateJS
-		case stateCSSBlockCmt:
-			c.state = stateCSS
-		default:
-			panic(c.state.String())
+	case stateJSBlockCmt:
+		c.state = stateJS
+	case stateCSSBlockCmt:
+		c.state = stateCSS
+	default:
+		panic(c.state.String())
 	}
 	return c, i + 2
 }
@@ -483,19 +489,19 @@ func tLineCmt(c context, s []byte) (context, int) {
 	var lineTerminators string
 	var endState state
 	switch c.state {
-		case stateJSLineCmt, stateJSHTMLOpenCmt, stateJSHTMLCloseCmt:
-			lineTerminators, endState = "\n\r\u2028\u2029", stateJS
-		case stateCSSLineCmt:
-			lineTerminators, endState = "\n\f\r", stateCSS
-			// Line comments are not part of any published CSS standard but
-			// are supported by the 4 major browsers.
-			// This defines line comments as
-			//     LINECOMMENT ::= "//" [^\n\f\d]*
-			// since https://www.w3.org/TR/css3-syntax/#SUBTOK-nl defines
-			// newlines:
-			//     nl ::= #xA | #xD #xA | #xD | #xC
-		default:
-			panic(c.state.String())
+	case stateJSLineCmt, stateJSHTMLOpenCmt, stateJSHTMLCloseCmt:
+		lineTerminators, endState = "\n\r\u2028\u2029", stateJS
+	case stateCSSLineCmt:
+		lineTerminators, endState = "\n\f\r", stateCSS
+		// Line comments are not part of any published CSS standard but
+		// are supported by the 4 major browsers.
+		// This defines line comments as
+		//     LINECOMMENT ::= "//" [^\n\f\d]*
+		// since https://www.w3.org/TR/css3-syntax/#SUBTOK-nl defines
+		// newlines:
+		//     nl ::= #xA | #xD #xA | #xD | #xC
+	default:
+		panic(c.state.String())
 	}
 
 	i := bytes.IndexAny(s, lineTerminators)
@@ -547,38 +553,38 @@ func tCSS(c context, s []byte) (context, int) {
 			return c, len(s)
 		}
 		switch s[i] {
-			case '(':
-				// Look for url to the left.
-				p := bytes.TrimRight(s[:i], "\t\n\f\r ")
-				if endsWithCSSKeyword(p, "url") {
-					j := len(s) - len(bytes.TrimLeft(s[i + 1:], "\t\n\f\r "))
-					switch {
-						case j != len(s) && s[j] == '"':
-							c.state, j = stateCSSDqURL, j + 1
-						case j != len(s) && s[j] == '\'':
-							c.state, j = stateCSSSqURL, j + 1
-						default:
-							c.state = stateCSSURL
-					}
-					return c, j
+		case '(':
+			// Look for url to the left.
+			p := bytes.TrimRight(s[:i], "\t\n\f\r ")
+			if endsWithCSSKeyword(p, "url") {
+				j := len(s) - len(bytes.TrimLeft(s[i+1:], "\t\n\f\r "))
+				switch {
+				case j != len(s) && s[j] == '"':
+					c.state, j = stateCSSDqURL, j+1
+				case j != len(s) && s[j] == '\'':
+					c.state, j = stateCSSSqURL, j+1
+				default:
+					c.state = stateCSSURL
 				}
-			case '/':
-				if i + 1 < len(s) {
-					switch s[i + 1] {
-						case '/':
-							c.state = stateCSSLineCmt
-							return c, i + 2
-						case '*':
-							c.state = stateCSSBlockCmt
-							return c, i + 2
-					}
+				return c, j
+			}
+		case '/':
+			if i+1 < len(s) {
+				switch s[i+1] {
+				case '/':
+					c.state = stateCSSLineCmt
+					return c, i + 2
+				case '*':
+					c.state = stateCSSBlockCmt
+					return c, i + 2
 				}
-			case '"':
-				c.state = stateCSSDqStr
-				return c, i + 1
-			case '\'':
-				c.state = stateCSSSqStr
-				return c, i + 1
+			}
+		case '"':
+			c.state = stateCSSDqStr
+			return c, i + 1
+		case '\'':
+			c.state = stateCSSSqStr
+			return c, i + 1
 		}
 		k = i + 1
 	}
@@ -588,16 +594,16 @@ func tCSS(c context, s []byte) (context, int) {
 func tCSSStr(c context, s []byte) (context, int) {
 	var endAndEsc string
 	switch c.state {
-		case stateCSSDqStr, stateCSSDqURL:
-			endAndEsc = `\"`
-		case stateCSSSqStr, stateCSSSqURL:
-			endAndEsc = `\'`
-		case stateCSSURL:
-			// Unquoted URLs end with a newline or close parenthesis.
-			// The below includes the wc (whitespace character) and nl.
-			endAndEsc = "\\\t\n\f\r )"
-		default:
-			panic(c.state.String())
+	case stateCSSDqStr, stateCSSDqURL:
+		endAndEsc = `\"`
+	case stateCSSSqStr, stateCSSSqURL:
+		endAndEsc = `\'`
+	case stateCSSURL:
+		// Unquoted URLs end with a newline or close parenthesis.
+		// The below includes the wc (whitespace character) and nl.
+		endAndEsc = "\\\t\n\f\r )"
+	default:
+		panic(c.state.String())
 	}
 
 	k := 0
@@ -612,14 +618,14 @@ func tCSSStr(c context, s []byte) (context, int) {
 			if i == len(s) {
 				return context{
 					state: stateError,
-					err: errorf(ErrPartialEscape, nil, 0, "unfinished escape sequence in CSS string: %q", s),
+					err:   errorf(ErrPartialEscape, nil, 0, "unfinished escape sequence in CSS string: %q", s),
 				}, len(s)
 			}
 		} else {
 			c.state = stateCSS
 			return c, i + 1
 		}
-		c, _ = tURL(c, decodeCSS(s[:i + 1]))
+		c, _ = tURL(c, decodeCSS(s[:i+1]))
 		k = i + 1
 	}
 }
@@ -632,8 +638,8 @@ func tError(c context, s []byte) (context, int) {
 // tMetaContent is the context transition function for the meta content attribute state.
 func tMetaContent(c context, s []byte) (context, int) {
 	for i := range len(s) {
-		if i + 3 <= len(s) - 1 && bytes.EqualFold(s[i:i + 3], []byte("url")) {
-			if j := eatWhiteSpace(s, i + 3); j < len(s) && s[j] == '=' {
+		if i+3 <= len(s)-1 && bytes.EqualFold(s[i:i+3], []byte("url")) {
+			if j := eatWhiteSpace(s, i+3); j < len(s) && s[j] == '=' {
 				c.state = stateMetaContentURL
 				return c, j + 1
 			}
@@ -660,26 +666,26 @@ func tMetaContentURL(c context, s []byte) (context, int) {
 func eatAttrName(s []byte, i int) (int, *Error) {
 	for j := i; j < len(s); j++ {
 		switch s[j] {
-			case ' ', '\t', '\n', '\f', '\r', '=', '>':
-				return j, nil
-			case '\'', '"', '<':
-				// These result in a parse warning in HTML5 and are
-				// indicative of serious problems if seen in an attr
-				// name in a template.
-				return -1, errorf(ErrBadHTML, nil, 0, "%q in attribute name: %.32q", s[j:j + 1], s)
-			default:
-				// No-op.
+		case ' ', '\t', '\n', '\f', '\r', '=', '>':
+			return j, nil
+		case '\'', '"', '<':
+			// These result in a parse warning in HTML5 and are
+			// indicative of serious problems if seen in an attr
+			// name in a template.
+			return -1, errorf(ErrBadHTML, nil, 0, "%q in attribute name: %.32q", s[j:j+1], s)
+		default:
+			// No-op.
 		}
 	}
 	return len(s), nil
 }
 
 var elementNameMap = map[string]element{
-	"script": elementScript,
-	"style": elementStyle,
+	"script":   elementScript,
+	"style":    elementStyle,
 	"textarea": elementTextarea,
-	"title": elementTitle,
-	"meta": elementMeta,
+	"title":    elementTitle,
+	"meta":     elementMeta,
 }
 
 // asciiAlpha reports whether c is an ASCII letter.
@@ -705,7 +711,7 @@ func eatTagName(s []byte, i int) (int, element) {
 			continue
 		}
 		// Allow "x-y" or "x:y" but not "x-", "-y", or "x--y".
-		if (x == ':' || x == '-') && j + 1 < len(s) && asciiAlphaNum(s[j + 1]) {
+		if (x == ':' || x == '-') && j+1 < len(s) && asciiAlphaNum(s[j+1]) {
 			j += 2
 			continue
 		}
@@ -718,10 +724,10 @@ func eatTagName(s []byte, i int) (int, element) {
 func eatWhiteSpace(s []byte, i int) int {
 	for j := i; j < len(s); j++ {
 		switch s[j] {
-			case ' ', '\t', '\n', '\f', '\r':
-				// No-op.
-			default:
-				return j
+		case ' ', '\t', '\n', '\f', '\r':
+			// No-op.
+		default:
+			return j
 		}
 	}
 	return len(s)

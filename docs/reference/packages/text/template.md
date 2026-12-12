@@ -27,7 +27,8 @@ Here is a trivial example that prints "17 items are made of wool".
 	sweaters := Inventory{"wool", 17}
 	tmpl, err := template.New("test").Parse("{{.Count}} items are made of {{.Material}}")
 	if err != nil { panic(err) }
-	err = tmpl.Execute(os.Stdout, sweaters)
+	var output strings.Builder
+	err = tmpl.Execute(&output, sweaters)
 	if err != nil { panic(err) }
 
 More intricate examples appear below.
@@ -393,16 +394,18 @@ Parse may be called multiple times to assemble the various associated templates;
 
 A template may be executed directly or through [Template.ExecuteTemplate](template.md#func-templateexecutetemplate), which executes an associated template identified by name. To invoke our example above, we might write,
 
-	err := tmpl.Execute(os.Stdout, "no data needed")
+	var output strings.Builder
+	err := tmpl.Execute(&output, "no data needed")
 	if err != nil {
-		log.Fatalf("execution failed: %s", err)
+		panic(err)
 	}
 
 or to invoke a particular template explicitly by name,
 
-	err := tmpl.ExecuteTemplate(os.Stdout, "T2", "no data needed")
+	var output strings.Builder
+	err := tmpl.ExecuteTemplate(&output, "T2", "no data needed")
 	if err != nil {
-		log.Fatalf("execution failed: %s", err)
+		panic(err)
 	}
 
 ## Index
@@ -506,7 +509,9 @@ JSEscaper returns the escaped JavaScript equivalent of the textual representatio
 func Must(t *Template, err error) *Template
 ```
 
-Must returns t if err is nil and panics otherwise.
+Must is a helper that wraps a call to a function returning ([\*Template](template.md#type-template), error) and panics if the error is non-nil. It is intended for use in variable initializations such as
+
+	var t = template.Must(template.New("name").Parse("text"))
 
 ### func New
 
@@ -522,7 +527,7 @@ New allocates a new, undefined template with the given name.
 func ParseFS(fsys fs.FS, patterns ...string) (*Template, error)
 ```
 
-ParseFS parses templates from fsys using the supplied glob patterns.
+ParseFS is like [Template.ParseFiles](template.md#func-templateparsefiles) or [Template.ParseGlob](template.md#func-templateparseglob) but reads from the file system fsys instead of the host operating system's file system. It accepts a list of glob patterns (see [path.Match](../path.md#func-match)). (Note that most file names serve as glob patterns matching only themselves.)
 
 ### func ParseFiles
 
@@ -530,7 +535,9 @@ ParseFS parses templates from fsys using the supplied glob patterns.
 func ParseFiles(filenames ...string) (*Template, error)
 ```
 
-ParseFiles parses templates from the named files.
+ParseFiles creates a new [Template](template.md#type-template) and parses the template definitions from the named files. The returned template's name will have the base name and parsed contents of the first file. There must be at least one file. If an error occurs, parsing stops and the returned \*Template is nil.
+
+When parsing multiple files with the same name in different directories, the last one mentioned will be the one that results. For instance, ParseFiles("a/foo", "b/foo") stores "b/foo" as the template named "foo", while "a/foo" is unavailable.
 
 ### func ParseGlob
 
@@ -538,7 +545,9 @@ ParseFiles parses templates from the named files.
 func ParseGlob(pattern string) (*Template, error)
 ```
 
-ParseGlob parses templates from files matching pattern.
+ParseGlob creates a new [Template](template.md#type-template) and parses the template definitions from the files identified by the pattern. The files are matched according to the semantics of [filepath.Match](../path/filepath.md#func-match), and the pattern must match at least one file. The returned template will have the [filepath.Base](../path/filepath.md#func-base) name and (parsed) contents of the first file matched by the pattern. ParseGlob is equivalent to calling [ParseFiles](template.md#func-parsefiles) with the list of files matched by the pattern.
+
+When parsing multiple files with the same name in different directories, the last one mentioned will be the one that results.
 
 ### func URLQueryEscaper
 
@@ -580,15 +589,11 @@ Pre-formatted error.
 func (e ExecError) Error() string
 ```
 
-Error returns the formatted template execution error.
-
 #### func ExecError.Unwrap
 
 ```go
 func (e ExecError) Unwrap() error
 ```
-
-Unwrap returns the underlying execution error.
 
 ### type FuncMap
 
@@ -672,7 +677,7 @@ ExecuteTemplate applies the template associated with t that has the given name t
 func (t *Template) Funcs(funcMap FuncMap) *Template
 ```
 
-Funcs adds the elements of the argument map to the template's function map. It must be called before the template is parsed. It panics if a value in the map is not a function with appropriate return type or if the name cannot be used syntactically as a function in a template. It is legal to overwrite elements of the map. The return value is the template, so calls can be chained.
+Funcs adds the elements of the argument map to the template's function map. Any function used in the template must be added before the template is parsed. Funcs may be called more than once, including after parsing (for example, after [Template.Clone](template.md#func-templateclone)), to replace a function of the same name; the replacement is used when the template is executed. It panics if a value in the map is not a function with appropriate return type or if the name cannot be used syntactically as a function in a template. The return value is the template, so calls can be chained.
 
 #### func Template.Lookup
 
@@ -737,7 +742,7 @@ Templates can be redefined in successive calls to Parse. A template definition w
 func (t *Template) ParseFS(fsys fs.FS, patterns ...string) (*Template, error)
 ```
 
-ParseFS parses templates from fsys and associates them with t.
+ParseFS is like [Template.ParseFiles](template.md#func-templateparsefiles) or [Template.ParseGlob](template.md#func-templateparseglob) but reads from the file system fsys instead of the host operating system's file system. It accepts a list of glob patterns (see [path.Match](../path.md#func-match)). (Note that most file names serve as glob patterns matching only themselves.)
 
 #### func Template.ParseFiles
 
@@ -745,7 +750,9 @@ ParseFS parses templates from fsys and associates them with t.
 func (t *Template) ParseFiles(filenames ...string) (*Template, error)
 ```
 
-ParseFiles parses templates from the named files and associates them with t.
+ParseFiles parses the named files and associates the resulting templates with t. If an error occurs, parsing stops and the returned template is nil; otherwise it is t. There must be at least one file. Since the templates created by ParseFiles are named by the base (see [filepath.Base](../path/filepath.md#func-base)) names of the argument files, t should usually have the name of one of the (base) names of the files. If it does not, depending on t's contents before calling ParseFiles, t.Execute may fail. In that case use t.ExecuteTemplate to execute a valid template.
+
+When parsing multiple files with the same name in different directories, the last one mentioned will be the one that results.
 
 #### func Template.ParseGlob
 
@@ -753,12 +760,14 @@ ParseFiles parses templates from the named files and associates them with t.
 func (t *Template) ParseGlob(pattern string) (*Template, error)
 ```
 
-ParseGlob parses matching files and associates them with t.
+ParseGlob parses the template definitions in the files identified by the pattern and associates the resulting templates with t. The files are matched according to the semantics of [filepath.Match](../path/filepath.md#func-match), and the pattern must match at least one file. ParseGlob is equivalent to calling [Template.ParseFiles](template.md#func-templateparsefiles) with the list of files matched by the pattern.
+
+When parsing multiple files with the same name in different directories, the last one mentioned will be the one that results.
 
 #### func Template.Templates
 
 ```go
-func (t *Template) Templates() [] *Template
+func (t *Template) Templates() []*Template
 ```
 
 Templates returns a slice of defined templates associated with t.

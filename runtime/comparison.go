@@ -1,6 +1,9 @@
 package runtime
 
-import "fmt"
+import (
+	"cmp"
+	"fmt"
+)
 
 func evalLogic(operator preparedOperator, left, right vmValue) (vmValue, error) {
 	l, err := truthy(left)
@@ -21,26 +24,7 @@ func evalLogic(operator preparedOperator, left, right vmValue) (vmValue, error) 
 	}
 }
 
-func compareFloat(operator preparedOperator, left, right float64) bool {
-	switch operator {
-	case operatorEqual:
-		return left == right
-	case operatorNotEqual:
-		return left != right
-	case operatorLess:
-		return left < right
-	case operatorGreater:
-		return left > right
-	case operatorLessEqual:
-		return left <= right
-	case operatorGreaterEqual:
-		return left >= right
-	default:
-		return false
-	}
-}
-
-func compareString(operator preparedOperator, left, right string) bool {
+func compareOrdered[T cmp.Ordered](operator preparedOperator, left, right T) bool {
 	switch operator {
 	case operatorEqual:
 		return left == right
@@ -83,104 +67,28 @@ func equalNumericValues(left, right vmValue) (bool, error) {
 		}
 		return l == r, nil
 	}
-	if isFloatValue(left) || isFloatValue(right) {
-		l, err := numericAsFloat64(left)
-		if err != nil {
-			return false, err
-		}
-		r, err := numericAsFloat64(right)
-		if err != nil {
-			return false, err
-		}
-		return l == r, nil
-	}
-	comparison, ok, err := compareIntegerValues(left, right)
-	if err != nil {
-		return false, err
-	}
-	if !ok {
-		return false, fmt.Errorf("invalid integer operands %s and %s", left.Type, right.Type)
-	}
-	return comparison == 0, nil
-}
-
-const (
-	signedIntegerKind   = 1
-	unsignedIntegerKind = 2
-)
-
-func integerKind(value vmValue) int {
-	if isSignedIntegerValue(value) {
-		return signedIntegerKind
-	}
-	if isUnsignedIntegerValue(value) {
-		return unsignedIntegerKind
-	}
-	return 0
-}
-
-func compareIntegerValues(left, right vmValue) (int, bool, error) {
-	leftKind := integerKind(left)
-	rightKind := integerKind(right)
-	if leftKind == 0 || rightKind == 0 {
-		return 0, false, nil
-	}
-	if leftKind == signedIntegerKind && rightKind == signedIntegerKind {
-		l, err := numericAsInt64(left)
-		if err != nil {
-			return 0, true, err
-		}
-		r, err := numericAsInt64(right)
-		if err != nil {
-			return 0, true, err
-		}
-		return compareInt64(l, r), true, nil
-	}
-	if leftKind == unsignedIntegerKind && rightKind == unsignedIntegerKind {
-		l, err := numericAsUint64(left)
-		if err != nil {
-			return 0, true, err
-		}
-		r, err := numericAsUint64(right)
-		if err != nil {
-			return 0, true, err
-		}
-		return compareUint64(l, r), true, nil
-	}
-	if leftKind == signedIntegerKind {
-		l, err := numericAsInt64(left)
-		if err != nil {
-			return 0, true, err
-		}
-		r, err := numericAsUint64(right)
-		if err != nil {
-			return 0, true, err
-		}
-		if l < 0 {
-			return -1, true, nil
-		}
-		return compareUint64(uint64(l), r), true, nil
-	}
-	l, err := numericAsUint64(left)
-	if err != nil {
-		return 0, true, err
-	}
-	r, err := numericAsInt64(right)
-	if err != nil {
-		return 0, true, err
-	}
-	if r < 0 {
-		return 1, true, nil
-	}
-	return compareUint64(l, uint64(r)), true, nil
+	return compareNumericValues(operatorEqual, left, right)
 }
 
 func compareNumericValues(operator preparedOperator, left, right vmValue) (bool, error) {
-	if comparison, ok, err := compareIntegerValues(left, right); ok {
-		if err != nil {
-			return false, err
+	if isIntegerValue(left) && isIntegerValue(right) {
+		if left.scalarKind == right.scalarKind {
+			if left.scalarKind == vmScalarSigned {
+				return compareOrdered(operator, int64(left.scalar), int64(right.scalar)), nil
+			}
+		} else {
+			// A negative signed value always sorts below an unsigned value.
+			if left.scalarKind == vmScalarSigned && int64(left.scalar) < 0 {
+				return compareOrdered(operator, -1, 0), nil
+			}
+			if right.scalarKind == vmScalarSigned && int64(right.scalar) < 0 {
+				return compareOrdered(operator, 0, -1), nil
+			}
 		}
-		return compareOrdering(operator, comparison), nil
+		return compareOrdered(operator, left.scalar, right.scalar), nil
+	}
+	if !isFloatValue(left) && !isFloatValue(right) {
+		return false, fmt.Errorf("invalid integer operands %s and %s", left.Type, right.Type)
 	}
 	l, err := numericAsFloat64(left)
 	if err != nil {
@@ -190,44 +98,5 @@ func compareNumericValues(operator preparedOperator, left, right vmValue) (bool,
 	if err != nil {
 		return false, err
 	}
-	return compareFloat(operator, l, r), nil
-}
-
-func compareOrdering(operator preparedOperator, comparison int) bool {
-	switch operator {
-	case operatorLess:
-		return comparison < 0
-	case operatorGreater:
-		return comparison > 0
-	case operatorLessEqual:
-		return comparison <= 0
-	case operatorGreaterEqual:
-		return comparison >= 0
-	case operatorEqual:
-		return comparison == 0
-	case operatorNotEqual:
-		return comparison != 0
-	default:
-		return false
-	}
-}
-
-func compareInt64(left, right int64) int {
-	if left < right {
-		return -1
-	}
-	if left > right {
-		return 1
-	}
-	return 0
-}
-
-func compareUint64(left, right uint64) int {
-	if left < right {
-		return -1
-	}
-	if left > right {
-		return 1
-	}
-	return 0
+	return compareOrdered(operator, l, r), nil
 }

@@ -35,10 +35,10 @@ Package utf8 implements functions and constants to support text encoded in UTF-8
 ### const MaxRune
 
 ```go
-const MaxRune = '\U0010ffff'
+const MaxRune   = '\U0010FFFF'
 ```
 
-Numbers fundamental to the encoding.
+Maximum valid Unicode code point.
 
 ### const RuneError
 
@@ -46,23 +46,23 @@ Numbers fundamental to the encoding.
 const RuneError = '\uFFFD'
 ```
 
-Numbers fundamental to the encoding.
+the "error" Rune or "Unicode replacement character"
 
 ### const RuneSelf
 
 ```go
-const RuneSelf = 128
+const RuneSelf  = 0x80
 ```
 
-Numbers fundamental to the encoding.
+characters below RuneSelf are represented as themselves in a single byte.
 
 ### const UTFMax
 
 ```go
-const UTFMax = 4
+const UTFMax    = 4
 ```
 
-Numbers fundamental to the encoding.
+maximum number of bytes of a UTF-8 encoded Unicode character.
 
 ## Functions
 
@@ -77,23 +77,27 @@ AppendRune appends the UTF-8 encoding of r to the end of p and returns the exten
 ### func DecodeLastRune
 
 ```go
-func DecodeLastRune(p []byte) (rune, int)
+func DecodeLastRune(p []byte) (r rune, size int)
 ```
 
-DecodeLastRune unpacks the last UTF-8 encoding in p and returns the rune and its width in bytes. If p is empty it returns (RuneError, 0). Otherwise, if the encoding is invalid, it returns (RuneError, 1).
+DecodeLastRune unpacks the last UTF-8 encoding in p and returns the rune and its width in bytes. If p is empty it returns ([RuneError](utf8.md#const-runeerror), 0). Otherwise, if the encoding is invalid, it returns (RuneError, 1). Both are impossible results for correct, non-empty UTF-8.
+
+An encoding is invalid if it is incorrect UTF-8, encodes a rune that is out of range, or is not the shortest possible UTF-8 encoding for the value. No other validation is performed.
 
 ### func DecodeLastRuneInString
 
 ```go
-func DecodeLastRuneInString(s string) (rune, int)
+func DecodeLastRuneInString(s string) (r rune, size int)
 ```
 
-DecodeLastRuneInString is like DecodeLastRune but its input is a string.
+DecodeLastRuneInString is like [DecodeLastRune](utf8.md#func-decodelastrune) but its input is a string. If s is empty it returns ([RuneError](utf8.md#const-runeerror), 0). Otherwise, if the encoding is invalid, it returns (RuneError, 1). Both are impossible results for correct, non-empty UTF-8.
+
+An encoding is invalid if it is incorrect UTF-8, encodes a rune that is out of range, or is not the shortest possible UTF-8 encoding for the value. No other validation is performed.
 
 ### func DecodeRune
 
 ```go
-func DecodeRune(p []byte) (rune, int)
+func DecodeRune(p []byte) (r rune, size int)
 ```
 
 DecodeRune unpacks the first UTF-8 encoding in p and returns the rune and its width in bytes. If p is empty it returns ([RuneError](utf8.md#const-runeerror), 0). Otherwise, if the encoding is invalid, it returns (RuneError, 1). Both are impossible results for correct, non-empty UTF-8.
@@ -103,7 +107,7 @@ An encoding is invalid if it is incorrect UTF-8, encodes a rune that is out of r
 ### func DecodeRuneInString
 
 ```go
-func DecodeRuneInString(s string) (rune, int)
+func DecodeRuneInString(s string) (r rune, size int)
 ```
 
 DecodeRuneInString is like [DecodeRune](utf8.md#func-decoderune) but its input is a string. If s is empty it returns ([RuneError](utf8.md#const-runeerror), 0). Otherwise, if the encoding is invalid, it returns (RuneError, 1). Both are impossible results for correct, non-empty UTF-8.
@@ -145,7 +149,7 @@ RuneCount returns the number of runes in p. Erroneous and short encodings are tr
 ### func RuneCountInString
 
 ```go
-func RuneCountInString(s string) int
+func RuneCountInString(s string) (n int)
 ```
 
 RuneCountInString is like [RuneCount](utf8.md#func-runecount) but its input is a string.

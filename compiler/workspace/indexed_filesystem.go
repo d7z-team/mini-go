@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/d7z-team/mini-go/compiler/source"
+	"github.com/d7z-team/mini-go/stdlib"
 )
 
 // IndexedSourceSet indexes package ownership without reading file contents.
@@ -18,6 +19,7 @@ import (
 // that package and are released with the source set.
 type IndexedSourceSet struct {
 	tree        fs.FS
+	builtin     bool
 	modulePath  string
 	paths       []string
 	directories map[string]string
@@ -70,7 +72,8 @@ func discoverIndexedTree(fsys fs.FS, root, modulePath string, limits Limits) (So
 		return nil, fmt.Errorf("open source root %q: %w", root, err)
 	}
 	set := &IndexedSourceSet{
-		tree: tree, modulePath: modulePath, directories: make(map[string]string), limits: limits.Normalized(),
+		builtin: stdlib.IsSource(fsys) && modulePath == "" && root == ".",
+		tree:    tree, modulePath: modulePath, directories: make(map[string]string), limits: limits.Normalized(),
 		packages: make(map[string]*indexedPackage), files: make(map[string]ResourceFile),
 	}
 	err = walkSourceFiles(tree, func(name string) error {
@@ -196,5 +199,12 @@ func (s *IndexedSourceSet) loadPackage(modulePath, directory string) (SourcePack
 			pkg.Resources = append(pkg.Resources, file)
 		}
 	}
-	return normalizePackageResources(pkg, true)
+	out, err := normalizePackageResources(pkg, true)
+	if err == nil && s.builtin {
+		out.builtinFiles = make(map[string]string, len(out.Files))
+		for _, file := range out.Files {
+			out.builtinFiles[file.Path] = file.Hash
+		}
+	}
+	return out, err
 }

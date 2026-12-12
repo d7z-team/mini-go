@@ -32,7 +32,7 @@ The text/tabwriter package is frozen and is not accepting new features.
 ### const AlignRight
 
 ```go
-
+const AlignRight uint = 4
 ```
 
 Force right-alignment of cell content. Default is left-alignment.
@@ -40,7 +40,7 @@ Force right-alignment of cell content. Default is left-alignment.
 ### const Debug
 
 ```go
-
+const Debug uint = 32
 ```
 
 Print a vertical bar ('|') between columns (after formatting). Discarded columns appear as zero-width columns ("||").
@@ -48,7 +48,7 @@ Print a vertical bar ('|') between columns (after formatting). Discarded columns
 ### const DiscardEmptyColumns
 
 ```go
-
+const DiscardEmptyColumns uint = 8
 ```
 
 Handle empty columns as if they were not present in the input in the first place.
@@ -74,7 +74,7 @@ Ignore html tags and treat entities (starting with '&' and ending in ';') as sin
 ### const StripEscape
 
 ```go
-
+const StripEscape uint = 2
 ```
 
 Strip Escape characters bracketing escaped text segments instead of passing them through unchanged with the text.
@@ -82,7 +82,7 @@ Strip Escape characters bracketing escaped text segments instead of passing them
 ### const TabIndent
 
 ```go
-
+const TabIndent uint = 16
 ```
 
 Always use tabs for indentation columns (i.e., padding of leading empty cells on the left) independent of padchar.

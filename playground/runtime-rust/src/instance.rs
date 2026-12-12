@@ -157,6 +157,7 @@ struct ModuleInitialization {
 }
 
 pub struct Instance {
+    reference_seed: std::hash::RandomState,
     revision: Arc<crate::program::Revision>,
     types: crate::types::TypeRegistry,
     type_registry_revision: usize,
@@ -321,6 +322,7 @@ impl Instance {
         let wake = Arc::new(Wake::default());
         let globals = Arc::new(BTreeMap::new());
         let mut instance = Self {
+            reference_seed: std::hash::RandomState::new(),
             supported_extensions: None,
             types,
             type_registry_revision,
@@ -1291,7 +1293,17 @@ impl Instance {
                     self.running.transient_roots.clear();
                 }
                 if error.code == "panic" && !self.running.frames.is_empty() {
-                    let panic = self.allocate_private(Value::string(error.message))?;
+                    let mut value = Value::string(error.message);
+                    if matches!(error.path.as_str(), "/" | "%") {
+                        let typ = TypeIdentity::Named(Arc::new(wire::TypeKey {
+                            module_path: "goimpl/runtime".into(),
+                            decl_id: "errorString".into(),
+                        }));
+                        if self.types.contains_static(&typ) {
+                            value.typ = typ;
+                        }
+                    }
+                    let panic = self.allocate_private(value)?;
                     let frame = self.running.frames.last_mut().unwrap();
                     frame.panic = Some(panic);
                     frame.returning = Some(0);

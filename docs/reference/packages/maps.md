@@ -8,6 +8,8 @@ package maps
 
 Package maps defines various functions useful with maps of any type.
 
+This package does not have any special handling for non-reflexive keys (keys k where k != k), such as floating-point NaNs.
+
 ## Index
 
 - [func All](#func-all)
@@ -26,18 +28,18 @@ Package maps defines various functions useful with maps of any type.
 ### func All
 
 ```go
-func All[Map ~ map[K]V, K comparable, V any](mapping Map) iter.Seq2[K, V]
+func All[Map ~map[K]V, K comparable, V any](m Map) iter.Seq2[K, V]
 ```
 
-All returns an iterator over key-value pairs from mapping.
+All returns an iterator over key-value pairs from m. The iteration order is not specified and is not guaranteed to be the same from one call to the next.
 
 ### func Clone
 
 ```go
-func Clone[M ~ map[K]V, K comparable, V any](source M) M
+func Clone[M ~map[K]V, K comparable, V any](m M) M
 ```
 
-Clone returns a shallow copy of source, preserving nil.
+Clone returns a copy of m.  This is a shallow clone: the new keys and values are set using ordinary assignment.
 
 ### func Collect
 
@@ -45,60 +47,60 @@ Clone returns a shallow copy of source, preserving nil.
 func Collect[K comparable, V any](seq iter.Seq2[K, V]) map[K]V
 ```
 
-Collect collects key-value pairs from seq into a new map.
+Collect collects key-value pairs from seq into a new map and returns it.
 
 ### func Copy
 
 ```go
-func Copy[M1 ~ map[K]V, M2 ~ map[K]V, K comparable, V any](destination M1, source M2)
+func Copy[M1 ~map[K]V, M2 ~map[K]V, K comparable, V any](dst M1, src M2)
 ```
 
-Copy copies all key-value pairs from source into destination.
+Copy copies all key/value pairs in src adding them to dst. When a key in src is already present in dst, the value in dst will be overwritten by the value associated with the key in src.
 
 ### func DeleteFunc
 
 ```go
-func DeleteFunc[M ~ map[K]V, K comparable, V any](mapping M, remove func(K, V) bool)
+func DeleteFunc[M ~map[K]V, K comparable, V any](m M, del func(K, V) bool)
 ```
 
-DeleteFunc deletes entries for which remove returns true.
+DeleteFunc deletes any key/value pairs from m for which del returns true.
 
 ### func Equal
 
 ```go
-func Equal[M1, M2 ~ map[K]V, K, V comparable](left M1, right M2) bool
+func Equal[M1, M2 ~map[K]V, K, V comparable](m1 M1, m2 M2) bool
 ```
 
-Equal reports whether two maps contain the same key-value pairs.
+Equal reports whether two maps contain the same key/value pairs. Values are compared using ==.
 
 ### func EqualFunc
 
 ```go
-func EqualFunc[M1 ~ map[K]V1, M2 ~ map[K]V2, K comparable, V1, V2 any](left M1, right M2, equal func(V1, V2) bool) bool
+func EqualFunc[M1 ~map[K]V1, M2 ~map[K]V2, K comparable, V1, V2 any](m1 M1, m2 M2, eq func(V1, V2) bool) bool
 ```
 
-EqualFunc reports whether two maps contain matching keys and equal values.
+EqualFunc is like Equal, but compares values using eq. Keys are still compared with ==.
 
 ### func Insert
 
 ```go
-func Insert[Map ~ map[K]V, K comparable, V any](mapping Map, seq iter.Seq2[K, V])
+func Insert[Map ~map[K]V, K comparable, V any](m Map, seq iter.Seq2[K, V])
 ```
 
-Insert adds key-value pairs from seq to mapping.
+Insert adds the key-value pairs from seq to m. If a key in seq already exists in m, its value will be overwritten.
 
 ### func Keys
 
 ```go
-func Keys[Map ~ map[K]V, K comparable, V any](mapping Map) iter.Seq[K]
+func Keys[Map ~map[K]V, K comparable, V any](m Map) iter.Seq[K]
 ```
 
-Keys returns an iterator over keys from mapping.
+Keys returns an iterator over keys in m. The iteration order is not specified and is not guaranteed to be the same from one call to the next.
 
 ### func Values
 
 ```go
-func Values[Map ~ map[K]V, K comparable, V any](mapping Map) iter.Seq[V]
+func Values[Map ~map[K]V, K comparable, V any](m Map) iter.Seq[V]
 ```
 
-Values returns an iterator over values from mapping.
+Values returns an iterator over values in m. The iteration order is not specified and is not guaranteed to be the same from one call to the next.

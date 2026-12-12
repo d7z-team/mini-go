@@ -14,21 +14,19 @@ The regexp implementation provided by this package is guaranteed to run in time 
 
 All characters are UTF-8-encoded code points. Following [utf8.DecodeRune](unicode/utf8.md#func-decoderune), each byte of an invalid UTF-8 sequence is treated as if it encoded utf8.RuneError (U+FFFD).
 
-There are 16 methods of [Regexp](regexp.md#type-regexp) that match a regular expression and identify the matched text. Their names are matched by this regular expression:
+There are 24 methods of [Regexp](regexp.md#type-regexp) that match a regular expression and identify the matched text. Their names are matched by this regular expression:
 
-	Find(All)?(String)?(Submatch)?(Index)?
+	(All|Find|FindAll)(String)?(Submatch)?(Index)?
 
-If 'All' is present, the routine matches successive non-overlapping matches of the entire expression. Empty matches abutting a preceding match are ignored. The return value is a slice containing the successive return values of the corresponding non-'All' routine. These routines take an extra integer argument, n. If n >= 0, the function returns at most n matches/submatches; otherwise, it returns all of them.
+The ‘All’ variants return an iterator over successive non-overlapping matches of the entire expression. The ‘FindAll’ variants return a slice of those matches instead. Empty matches abutting a preceding match are ignored. The ‘FindAll’ variants take an extra integer argument, n. If n >= 0, the function returns at most n matches/submatches; otherwise, it returns all of them.
 
-If 'String' is present, the argument is a string; otherwise it is a slice of bytes; return values are adjusted as appropriate.
+The ‘Find’ variants return only the first match that All or FindAll would return.
 
-If 'Submatch' is present, the return value is a slice identifying the successive submatches of the expression. Submatches are matches of parenthesized subexpressions (also known as capturing groups) within the regular expression, numbered from left to right in order of opening parenthesis. Submatch 0 is the match of the entire expression, submatch 1 is the match of the first parenthesized subexpression, and so on.
+If ‘String’ is present, the argument is a string; otherwise it is a \[]byte.
 
-If 'Index' is present, matches and submatches are identified by byte index pairs within the input string: result\[2\*n:2\*n+2] identifies the indexes of the nth submatch. The pair for n==0 identifies the match of the entire expression. If 'Index' is not present, the match is identified by the text of the match/submatch. If an index is negative or text is nil, it means that subexpression did not match any string in the input. For 'String' versions an empty string means either no match or an empty match.
+By default, each returned match is denoted by the substring matching the regular expression, of type string or \[]byte according to the type of the argument. If ‘Submatch’ is present, each match is represented instead by a slice of the substrings matching the regular expression's parenthesized subexpressions (also known as capturing groups), numbered from left to right in order of opening parenthesis. Submatch 0 is the match of the entire expression, submatch 1 is the match of the first parenthesized subexpression, and so on. If ‘Index’ is present, each substring is instead denoted by a pair of byte indexes within the input string. If an index is negative or substring is nil, it means that the subexpression did not match any string in the input. For ‘String’ versions, an empty string means either no match or an empty match.
 
-There is also a subset of the methods that can be applied to text read from an [io.RuneReader](io.md#type-runereader): [Regexp.MatchReader](regexp.md#func-regexpmatchreader), [Regexp.FindReaderIndex](regexp.md#func-regexpfindreaderindex), [Regexp.FindReaderSubmatchIndex](regexp.md#func-regexpfindreadersubmatchindex).
-
-This set may grow. Note that regular expression matches may need to examine text beyond the text returned by a match, so the methods that match text from an [io.RuneReader](io.md#type-runereader) may read arbitrarily far into the input before returning.
+There is also a subset of the methods that can be applied to text read from an [io.RuneReader](io.md#type-runereader): [Regexp.MatchReader](regexp.md#func-regexpmatchreader), [Regexp.FindReaderIndex](regexp.md#func-regexpfindreaderindex), [Regexp.FindReaderSubmatchIndex](regexp.md#func-regexpfindreadersubmatchindex). Note that regular expression matches may need to examine text beyond the text returned by a match, so the methods that match text from an [io.RuneReader](io.md#type-runereader) may read arbitrarily far into the input before returning.
 
 (There are a few other methods that do not match this pattern.)
 
@@ -214,7 +212,7 @@ ExpandString is like [Regexp.Expand](regexp.md#func-regexpexpand) but the templa
 func (re *Regexp) Find(b []byte) []byte
 ```
 
-Find returns a slice holding the text of the leftmost match in b of the regular expression. A return value of nil indicates no match.
+Find returns the text of the leftmost match for re in b. The return value is nil for no match.
 
 #### func Regexp.FindAll
 
@@ -222,7 +220,7 @@ Find returns a slice holding the text of the leftmost match in b of the regular 
 func (re *Regexp) FindAll(b []byte, n int) [][]byte
 ```
 
-FindAll is the 'All' version of [Regexp.Find](regexp.md#func-regexpfind); it returns a slice of all successive matches of the expression, as defined by the 'All' description in the package comment. A return value of nil indicates no match.
+FindAll returns all the matches for re in b. If n >= 0, FindAll returns no more than n matches. See \[Regexp.All] for the equivalent iterator form.
 
 #### func Regexp.FindAllIndex
 
@@ -230,7 +228,7 @@ FindAll is the 'All' version of [Regexp.Find](regexp.md#func-regexpfind); it ret
 func (re *Regexp) FindAllIndex(b []byte, n int) [][]int
 ```
 
-FindAllIndex is the 'All' version of [Regexp.FindIndex](regexp.md#func-regexpfindindex); it returns a slice of all successive matches of the expression, as defined by the 'All' description in the package comment. A return value of nil indicates no match.
+FindAllIndex returns the locations of all matches for re in b. If n >= 0, FindAllIndex returns no more than n matches. See \[Regexp.AllIndex] for the equivalent iterator form.
 
 #### func Regexp.FindAllString
 
@@ -238,7 +236,7 @@ FindAllIndex is the 'All' version of [Regexp.FindIndex](regexp.md#func-regexpfin
 func (re *Regexp) FindAllString(s string, n int) []string
 ```
 
-FindAllString is the 'All' version of [Regexp.FindString](regexp.md#func-regexpfindstring); it returns a slice of all successive matches of the expression, as defined by the 'All' description in the package comment. A return value of nil indicates no match.
+FindAllString returns all the matches for re in s. If n >= 0, FindAllString returns no more than n matches. See \[Regexp.AllString] for the equivalent iterator form.
 
 #### func Regexp.FindAllStringIndex
 
@@ -246,7 +244,7 @@ FindAllString is the 'All' version of [Regexp.FindString](regexp.md#func-regexpf
 func (re *Regexp) FindAllStringIndex(s string, n int) [][]int
 ```
 
-FindAllStringIndex is the 'All' version of [Regexp.FindStringIndex](regexp.md#func-regexpfindstringindex); it returns a slice of all successive matches of the expression, as defined by the 'All' description in the package comment. A return value of nil indicates no match.
+FindAllStringIndex returns the locations of all matches for re in s. If n >= 0, FindAllStringIndex returns no more than n matches. See \[Regexp.AllStringIndex] for the equivalent iterator form.
 
 #### func Regexp.FindAllStringSubmatch
 
@@ -254,7 +252,7 @@ FindAllStringIndex is the 'All' version of [Regexp.FindStringIndex](regexp.md#fu
 func (re *Regexp) FindAllStringSubmatch(s string, n int) [][]string
 ```
 
-FindAllStringSubmatch is the 'All' version of [Regexp.FindStringSubmatch](regexp.md#func-regexpfindstringsubmatch); it returns a slice of all successive matches of the expression, as defined by the 'All' description in the package comment. A return value of nil indicates no match.
+FindAllStringSubmatch returns the locations of all matches for re in s, including submatch locations. In each returned match m, m\[0] is the overall match, m\[1] is the first submatch, and so on. If n >= 0, FindAllStringSubmatch returns no more than n matches. See \[Regexp.AllStringSubmatch] for the equivalent iterator form.
 
 #### func Regexp.FindAllStringSubmatchIndex
 
@@ -262,7 +260,7 @@ FindAllStringSubmatch is the 'All' version of [Regexp.FindStringSubmatch](regexp
 func (re *Regexp) FindAllStringSubmatchIndex(s string, n int) [][]int
 ```
 
-FindAllStringSubmatchIndex is the 'All' version of [Regexp.FindStringSubmatchIndex](regexp.md#func-regexpfindstringsubmatchindex); it returns a slice of all successive matches of the expression, as defined by the 'All' description in the package comment. A return value of nil indicates no match.
+FindAllStringSubmatchIndex returns the locations of all matches for re in s, including submatch locations. In each returned match m, the overall match is s\[m\[0]:m\[1]], the first submatch is s\[m\[2]:m\[3]], and so on. If n >= 0, FindAllStringSubmatchIndex returns no more than n matches. See \[Regexp.AllStringSubmatchIndex] for the equivalent iterator form.
 
 #### func Regexp.FindAllSubmatch
 
@@ -270,7 +268,7 @@ FindAllStringSubmatchIndex is the 'All' version of [Regexp.FindStringSubmatchInd
 func (re *Regexp) FindAllSubmatch(b []byte, n int) [][][]byte
 ```
 
-FindAllSubmatch is the 'All' version of [Regexp.FindSubmatch](regexp.md#func-regexpfindsubmatch); it returns a slice of all successive matches of the expression, as defined by the 'All' description in the package comment. A return value of nil indicates no match.
+FindAllSubmatch returns the locations of all matches for re in b, including submatch locations. In each returned match m, the overall match is m\[0], the first submatch is m\[1], and so on. If n >= 0, FindAllSubmatch returns no more than n matches. See \[Regexp.AllSubmatch] for the equivalent iterator form.
 
 #### func Regexp.FindAllSubmatchIndex
 
@@ -278,23 +276,25 @@ FindAllSubmatch is the 'All' version of [Regexp.FindSubmatch](regexp.md#func-reg
 func (re *Regexp) FindAllSubmatchIndex(b []byte, n int) [][]int
 ```
 
-FindAllSubmatchIndex is the 'All' version of [Regexp.FindSubmatchIndex](regexp.md#func-regexpfindsubmatchindex); it returns a slice of all successive matches of the expression, as defined by the 'All' description in the package comment. A return value of nil indicates no match.
+FindAllSubmatchIndex returns the locations of all matches for re in b, including submatch locations. In each returned match m, the overall match is b\[m\[0]:m\[1]], the first submatch is b\[m\[2]:m\[3]], and so on. If n >= 0, FindAllSubmatchIndex returns no more than n matches. See \[Regexp.AllSubmatchIndex] for the equivalent iterator form.
 
 #### func Regexp.FindIndex
 
 ```go
-func (re *Regexp) FindIndex(b []byte) (loc []int)
+func (re *Regexp) FindIndex(b []byte) (m []int)
 ```
 
-FindIndex returns a two-element slice of integers defining the location of the leftmost match in b of the regular expression. The match itself is at b\[loc\[0]:loc\[1]]. A return value of nil indicates no match.
+FindIndex returns the location of the leftmost match for re in b. The match itself is at b\[m\[0]:m\[1]]. The return value is nil for no match.
 
 #### func Regexp.FindReaderIndex
 
 ```go
-func (re *Regexp) FindReaderIndex(r io.RuneReader) (loc []int)
+func (re *Regexp) FindReaderIndex(r io.RuneReader) (m []int)
 ```
 
-FindReaderIndex returns a two-element slice of integers defining the location of the leftmost match of the regular expression in text read from the [io.RuneReader](io.md#type-runereader). The match text was found in the input stream at byte offset loc\[0] through loc\[1]-1. A return value of nil indicates no match.
+FindReaderIndex returns the location of the leftmost match for re in r. The match starts at byte index m\[0] and ends just before byte index m\[1]. The return value is nil for no match.
+
+FindReaderIndex may read arbitrarily far from r, including reading beyond the returned match.
 
 #### func Regexp.FindReaderSubmatchIndex
 
@@ -302,7 +302,9 @@ FindReaderIndex returns a two-element slice of integers defining the location of
 func (re *Regexp) FindReaderSubmatchIndex(r io.RuneReader) []int
 ```
 
-FindReaderSubmatchIndex returns a slice holding the index pairs identifying the leftmost match of the regular expression of text read by the [io.RuneReader](io.md#type-runereader), and the matches, if any, of its subexpressions, as defined by the 'Submatch' and 'Index' descriptions in the package comment. A return value of nil indicates no match.
+FindReaderSubmatchIndex returns the first match for re in r, including submatches. The overall match is at byte index m\[0] up to m\[1], the first submatch is at byte index m\[2] up to m\[3], and so on. The return value is nil for no match.
+
+FindReaderSubmatchIndex may read arbitrarily far from r, including reading beyond the returned match.
 
 #### func Regexp.FindString
 
@@ -310,15 +312,15 @@ FindReaderSubmatchIndex returns a slice holding the index pairs identifying the 
 func (re *Regexp) FindString(s string) string
 ```
 
-FindString returns a string holding the text of the leftmost match in s of the regular expression. If there is no match, the return value is an empty string, but it will also be empty if the regular expression successfully matches an empty string. Use [Regexp.FindStringIndex](regexp.md#func-regexpfindstringindex) or [Regexp.FindStringSubmatch](regexp.md#func-regexpfindstringsubmatch) if it is necessary to distinguish these cases.
+FindString returns the text of the leftmost match for re in s. The return value is the empty string both for an empty match and for no match. To distinguish those two cases, use [Regexp.FindStringIndex](regexp.md#func-regexpfindstringindex) or [Regexp.FindStringSubmatch](regexp.md#func-regexpfindstringsubmatch).
 
 #### func Regexp.FindStringIndex
 
 ```go
-func (re *Regexp) FindStringIndex(s string) (loc []int)
+func (re *Regexp) FindStringIndex(s string) (m []int)
 ```
 
-FindStringIndex returns a two-element slice of integers defining the location of the leftmost match in s of the regular expression. The match itself is at s\[loc\[0]:loc\[1]]. A return value of nil indicates no match.
+FindStringIndex returns the location of the leftmost match for re in s. The match itself is at s\[m\[0]:m\[1]]. The return value is nil for no match.
 
 #### func Regexp.FindStringSubmatch
 
@@ -326,7 +328,7 @@ FindStringIndex returns a two-element slice of integers defining the location of
 func (re *Regexp) FindStringSubmatch(s string) []string
 ```
 
-FindStringSubmatch returns a slice of strings holding the text of the leftmost match of the regular expression in s and the matches, if any, of its subexpressions, as defined by the 'Submatch' description in the package comment. A return value of nil indicates no match.
+FindStringSubmatch returns the first match for re in s, including submatches. The overall match is s\[0], the first submatch is s\[1], and so on. The return value is nil for no match.
 
 #### func Regexp.FindStringSubmatchIndex
 
@@ -334,7 +336,7 @@ FindStringSubmatch returns a slice of strings holding the text of the leftmost m
 func (re *Regexp) FindStringSubmatchIndex(s string) []int
 ```
 
-FindStringSubmatchIndex returns a slice holding the index pairs identifying the leftmost match of the regular expression in s and the matches, if any, of its subexpressions, as defined by the 'Submatch' and 'Index' descriptions in the package comment. A return value of nil indicates no match.
+FindStringSubmatchIndex returns the first match for re in s, including submatches. The overall match is s\[m\[0]:m\[1]], the first submatch is s\[m\[2]:m\[3]], and so on. The return value is nil for no match.
 
 #### func Regexp.FindSubmatch
 
@@ -342,7 +344,7 @@ FindStringSubmatchIndex returns a slice holding the index pairs identifying the 
 func (re *Regexp) FindSubmatch(b []byte) [][]byte
 ```
 
-FindSubmatch returns a slice of slices holding the text of the leftmost match of the regular expression in b and the matches, if any, of its subexpressions, as defined by the 'Submatch' descriptions in the package comment. A return value of nil indicates no match.
+FindSubmatch returns the first match for re in b, including submatches. The overall match is m\[0], the first submatch is m\[1], and so on. The return value is nil for no match.
 
 #### func Regexp.FindSubmatchIndex
 
@@ -350,7 +352,7 @@ FindSubmatch returns a slice of slices holding the text of the leftmost match of
 func (re *Regexp) FindSubmatchIndex(b []byte) []int
 ```
 
-FindSubmatchIndex returns a slice holding the index pairs identifying the leftmost match of the regular expression in b and the matches, if any, of its subexpressions, as defined by the 'Submatch' and 'Index' descriptions in the package comment. A return value of nil indicates no match.
+FindSubmatchIndex returns the first match for re in b, including submatches. The overall match is b\[m\[0]:m\[1]], the first submatch is b\[m\[2]:m\[3]], and so on. The return value is nil for no match.
 
 #### func Regexp.LiteralPrefix
 
@@ -512,7 +514,3 @@ func (re *Regexp) UnmarshalText(text []byte) error
 ```
 
 UnmarshalText implements [encoding.TextUnmarshaler](encoding.md#type-textunmarshaler) by calling [Compile](regexp.md#func-compile) on the encoded value.
-
-## Notes
-
-- **TODO(rsc):** Remove this allocation by adding IndexString to package bytes.

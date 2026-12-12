@@ -41,7 +41,7 @@ ErrLength reports an attempt to decode an odd-length input using [Decode](hex.md
 ### func AppendDecode
 
 ```go
-func AppendDecode(dst []byte, src []byte) ([]byte, error)
+func AppendDecode(dst, src []byte) ([]byte, error)
 ```
 
 AppendDecode appends the hexadecimally decoded src to dst and returns the extended buffer. If the input is malformed, it returns the partially decoded src and an error.
@@ -49,7 +49,7 @@ AppendDecode appends the hexadecimally decoded src to dst and returns the extend
 ### func AppendEncode
 
 ```go
-func AppendEncode(dst []byte, src []byte) []byte
+func AppendEncode(dst, src []byte) []byte
 ```
 
 AppendEncode appends the hexadecimally encoded src to dst and returns the extended buffer.
@@ -57,7 +57,7 @@ AppendEncode appends the hexadecimally encoded src to dst and returns the extend
 ### func Decode
 
 ```go
-func Decode(dst []byte, src []byte) (int, error)
+func Decode(dst, src []byte) (int, error)
 ```
 
 Decode decodes src into [DecodedLen](hex.md#func-decodedlen)(len(src)) bytes, returning the actual number of bytes written to dst.
@@ -67,7 +67,7 @@ Decode expects that src contains only hexadecimal characters and that src has ev
 ### func DecodeString
 
 ```go
-func DecodeString(text string) ([]byte, error)
+func DecodeString(s string) ([]byte, error)
 ```
 
 DecodeString returns the bytes represented by the hexadecimal string s.
@@ -77,7 +77,7 @@ DecodeString expects that src contains only hexadecimal characters and that src 
 ### func DecodedLen
 
 ```go
-func DecodedLen(n int) int
+func DecodedLen(x int) int
 ```
 
 DecodedLen returns the length of a decoding of x source bytes. Specifically, it returns x / 2.
@@ -88,7 +88,7 @@ DecodedLen returns the length of a decoding of x source bytes. Specifically, it 
 func Dump(data []byte) string
 ```
 
-Dump returns a string containing a canonical hexadecimal and ASCII dump.
+Dump returns a string that contains a hex dump of the given data. The format of the hex dump matches the output of \`hexdump -C\` on the command line.
 
 ### func Dumper
 
@@ -96,12 +96,12 @@ Dump returns a string containing a canonical hexadecimal and ASCII dump.
 func Dumper(w io.Writer) io.WriteCloser
 ```
 
-Dumper returns a writer that writes a canonical hexadecimal and ASCII dump.
+Dumper returns a [io.WriteCloser](../io.md#type-writecloser) that writes a hex dump of all written data to w. The format of the dump matches the output of \`hexdump -C\` on the command line.
 
 ### func Encode
 
 ```go
-func Encode(dst []byte, src []byte) int
+func Encode(dst, src []byte) int
 ```
 
 Encode encodes src into [EncodedLen](hex.md#func-encodedlen)(len(src)) bytes of dst. As a convenience, it returns the number of bytes written to dst, but this value is always [EncodedLen](hex.md#func-encodedlen)(len(src)). Encode implements hexadecimal encoding.
@@ -153,5 +153,3 @@ InvalidByteError values describe errors resulting from an invalid byte in a hex 
 ```go
 func (e InvalidByteError) Error() string
 ```
-
-Error returns a description of the invalid hexadecimal byte.

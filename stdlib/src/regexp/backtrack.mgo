@@ -22,24 +22,24 @@ import (
 // A job is an entry on the backtracker's job stack. It holds
 // the instruction pc and the position in the input.
 type job struct {
-	pc uint32
+	pc  uint32
 	arg bool
 	pos int
 }
 
 const (
-	visitedBits = 32
-	maxBacktrackProg = 500 // len(prog.Inst) <= max
+	visitedBits        = 32
+	maxBacktrackProg   = 500        // len(prog.Inst) <= max
 	maxBacktrackVector = 256 * 1024 // bit vector size <= max (bits)
 )
 
 // bitState holds state for the backtracker.
 type bitState struct {
-	end int
-	cap []int
+	end      int
+	cap      []int
 	matchcap []int
-	jobs []job
-	visited []uint32
+	jobs     []job
+	visited  []uint32
 
 	inputs inputs
 }
@@ -86,9 +86,9 @@ func (b *bitState) reset(prog *syntax.Prog, end int, ncap int) {
 		b.jobs = b.jobs[:0]
 	}
 
-	visitedSize := (len(prog.Inst) * (end + 1) + visitedBits - 1) / visitedBits
+	visitedSize := (len(prog.Inst)*(end+1) + visitedBits - 1) / visitedBits
 	if cap(b.visited) < visitedSize {
-		b.visited = make([]uint32, visitedSize, maxBacktrackVector / visitedBits)
+		b.visited = make([]uint32, visitedSize, maxBacktrackVector/visitedBits)
 	} else {
 		b.visited = b.visited[:visitedSize]
 		clear(b.visited) // set to 0
@@ -116,11 +116,11 @@ func (b *bitState) reset(prog *syntax.Prog, end int, ncap int) {
 // shouldVisit reports whether the combination of (pc, pos) has not
 // been visited yet.
 func (b *bitState) shouldVisit(pc uint32, pos int) bool {
-	n := uint(int(pc) * (b.end + 1) + pos)
-	if b.visited[n / visitedBits] & (1 << (n & (visitedBits - 1))) != 0 {
+	n := uint(int(pc)*(b.end+1) + pos)
+	if b.visited[n/visitedBits]&(1<<(n&(visitedBits-1))) != 0 {
 		return false
 	}
-	b.visited[n / visitedBits] |= 1 << (n & (visitedBits - 1))
+	b.visited[n/visitedBits] |= 1 << (n & (visitedBits - 1))
 	return true
 }
 
@@ -155,146 +155,146 @@ func (re *Regexp) tryBacktrack(b *bitState, i input, pc uint32, pos int) bool {
 		// would have, but we avoid the stack
 		// manipulation.
 		goto Skip
-		CheckAndLoop:
+	CheckAndLoop:
 		if !b.shouldVisit(pc, pos) {
 			continue
 		}
-		Skip:
+	Skip:
 
 		inst := &re.prog.Inst[pc]
 
 		switch inst.Op {
-			default:
-				panic("bad inst")
-			case syntax.InstFail:
-				panic("unexpected InstFail")
-			case syntax.InstAlt:
-				// Cannot just
-				//   b.push(inst.Out, pos, false)
-				//   b.push(inst.Arg, pos, false)
-				// If during the processing of inst.Out, we encounter
-				// inst.Arg via another path, we want to process it then.
-				// Pushing it here will inhibit that. Instead, re-push
-				// inst with arg==true as a reminder to push inst.Arg out
-				// later.
-				if arg {
-					// Finished inst.Out; try inst.Arg.
-					arg = false
-					pc = inst.Arg
-					goto CheckAndLoop
-				} else {
-					b.push(re, pc, pos, true)
-					pc = inst.Out
-					goto CheckAndLoop
-				}
-
-			case syntax.InstAltMatch:
-				// One opcode consumes runes; the other leads to match.
-				switch re.prog.Inst[inst.Out].Op {
-					case syntax.InstRune, syntax.InstRune1, syntax.InstRuneAny, syntax.InstRuneAnyNotNL:
-						// inst.Arg is the match.
-						b.push(re, inst.Arg, pos, false)
-						pc = inst.Arg
-						pos = b.end
-						goto CheckAndLoop
-				}
-				// inst.Out is the match - non-greedy
-				b.push(re, inst.Out, b.end, false)
+		default:
+			panic("bad inst")
+		case syntax.InstFail:
+			panic("unexpected InstFail")
+		case syntax.InstAlt:
+			// Cannot just
+			//   b.push(inst.Out, pos, false)
+			//   b.push(inst.Arg, pos, false)
+			// If during the processing of inst.Out, we encounter
+			// inst.Arg via another path, we want to process it then.
+			// Pushing it here will inhibit that. Instead, re-push
+			// inst with arg==true as a reminder to push inst.Arg out
+			// later.
+			if arg {
+				// Finished inst.Out; try inst.Arg.
+				arg = false
+				pc = inst.Arg
+				goto CheckAndLoop
+			} else {
+				b.push(re, pc, pos, true)
 				pc = inst.Out
 				goto CheckAndLoop
+			}
 
-			case syntax.InstRune:
-				r, width := i.step(pos)
-				if !inst.MatchRune(r) {
-					continue
-				}
-				pos += width
-				pc = inst.Out
+		case syntax.InstAltMatch:
+			// One opcode consumes runes; the other leads to match.
+			switch re.prog.Inst[inst.Out].Op {
+			case syntax.InstRune, syntax.InstRune1, syntax.InstRuneAny, syntax.InstRuneAnyNotNL:
+				// inst.Arg is the match.
+				b.push(re, inst.Arg, pos, false)
+				pc = inst.Arg
+				pos = b.end
 				goto CheckAndLoop
+			}
+			// inst.Out is the match - non-greedy
+			b.push(re, inst.Out, b.end, false)
+			pc = inst.Out
+			goto CheckAndLoop
 
-			case syntax.InstRune1:
-				r, width := i.step(pos)
-				if r != inst.Rune[0] {
-					continue
-				}
-				pos += width
-				pc = inst.Out
-				goto CheckAndLoop
-
-			case syntax.InstRuneAnyNotNL:
-				r, width := i.step(pos)
-				if r == '\n' || r == endOfText {
-					continue
-				}
-				pos += width
-				pc = inst.Out
-				goto CheckAndLoop
-
-			case syntax.InstRuneAny:
-				r, width := i.step(pos)
-				if r == endOfText {
-					continue
-				}
-				pos += width
-				pc = inst.Out
-				goto CheckAndLoop
-
-			case syntax.InstCapture:
-				if arg {
-					// Finished inst.Out; restore the old value.
-					b.cap[inst.Arg] = pos
-					continue
-				} else {
-					if inst.Arg < uint32(len(b.cap)) {
-						// Capture pos to register, but save old value.
-						b.push(re, pc, b.cap[inst.Arg], true) // come back when we're done.
-						b.cap[inst.Arg] = pos
-					}
-					pc = inst.Out
-					goto CheckAndLoop
-				}
-
-			case syntax.InstEmptyWidth:
-				flag := i.context(pos)
-				if !flag.match(syntax.EmptyOp(inst.Arg)) {
-					continue
-				}
-				pc = inst.Out
-				goto CheckAndLoop
-
-			case syntax.InstNop:
-				pc = inst.Out
-				goto CheckAndLoop
-
-			case syntax.InstMatch:
-				// We found a match. If the caller doesn't care
-				// where the match is, no point going further.
-				if len(b.cap) == 0 {
-					return true
-				}
-
-				// Record best match so far.
-				// Only need to check end point, because this entire
-				// call is only considering one start position.
-				if len(b.cap) > 1 {
-					b.cap[1] = pos
-				}
-				if old := b.matchcap[1]; old == -1 || (longest && pos > 0 && pos > old) {
-					copy(b.matchcap, b.cap)
-				}
-
-				// If going for first match, we're done.
-				if !longest {
-					return true
-				}
-
-				// If we used the entire text, no longer match is possible.
-				if pos == b.end {
-					return true
-				}
-
-				// Otherwise, continue on in hope of a longer match.
+		case syntax.InstRune:
+			r, width := i.step(pos)
+			if !inst.MatchRune(r) {
 				continue
+			}
+			pos += width
+			pc = inst.Out
+			goto CheckAndLoop
+
+		case syntax.InstRune1:
+			r, width := i.step(pos)
+			if r != inst.Rune[0] {
+				continue
+			}
+			pos += width
+			pc = inst.Out
+			goto CheckAndLoop
+
+		case syntax.InstRuneAnyNotNL:
+			r, width := i.step(pos)
+			if r == '\n' || r == endOfText {
+				continue
+			}
+			pos += width
+			pc = inst.Out
+			goto CheckAndLoop
+
+		case syntax.InstRuneAny:
+			r, width := i.step(pos)
+			if r == endOfText {
+				continue
+			}
+			pos += width
+			pc = inst.Out
+			goto CheckAndLoop
+
+		case syntax.InstCapture:
+			if arg {
+				// Finished inst.Out; restore the old value.
+				b.cap[inst.Arg] = pos
+				continue
+			} else {
+				if inst.Arg < uint32(len(b.cap)) {
+					// Capture pos to register, but save old value.
+					b.push(re, pc, b.cap[inst.Arg], true) // come back when we're done.
+					b.cap[inst.Arg] = pos
+				}
+				pc = inst.Out
+				goto CheckAndLoop
+			}
+
+		case syntax.InstEmptyWidth:
+			flag := i.context(pos)
+			if !flag.match(syntax.EmptyOp(inst.Arg)) {
+				continue
+			}
+			pc = inst.Out
+			goto CheckAndLoop
+
+		case syntax.InstNop:
+			pc = inst.Out
+			goto CheckAndLoop
+
+		case syntax.InstMatch:
+			// We found a match. If the caller doesn't care
+			// where the match is, no point going further.
+			if len(b.cap) == 0 {
+				return true
+			}
+
+			// Record best match so far.
+			// Only need to check end point, because this entire
+			// call is only considering one start position.
+			if len(b.cap) > 1 {
+				b.cap[1] = pos
+			}
+			if old := b.matchcap[1]; old == -1 || (longest && pos > 0 && pos > old) {
+				copy(b.matchcap, b.cap)
+			}
+
+			// If going for first match, we're done.
+			if !longest {
+				return true
+			}
+
+			// If we used the entire text, no longer match is possible.
+			if pos == b.end {
+				return true
+			}
+
+			// Otherwise, continue on in hope of a longer match.
+			continue
 		}
 	}
 
@@ -307,7 +307,7 @@ func (re *Regexp) backtrack(ib []byte, is string, pos int, ncap int, dstCap []in
 	if startCond == ^syntax.EmptyOp(0) { // impossible
 		return nil
 	}
-	if startCond & syntax.EmptyBeginText != 0 && pos != 0 {
+	if startCond&syntax.EmptyBeginText != 0 && pos != 0 {
 		// Anchored match, past beginning of text.
 		return nil
 	}
@@ -317,7 +317,7 @@ func (re *Regexp) backtrack(ib []byte, is string, pos int, ncap int, dstCap []in
 	b.reset(re.prog, end, ncap)
 
 	// Anchored search must start at the beginning of the input
-	if startCond & syntax.EmptyBeginText != 0 {
+	if startCond&syntax.EmptyBeginText != 0 {
 		if len(b.cap) > 0 {
 			b.cap[0] = pos
 		}
@@ -358,7 +358,7 @@ func (re *Regexp) backtrack(ib []byte, is string, pos int, ncap int, dstCap []in
 		return nil
 	}
 
-	Match:
+Match:
 	dstCap = append(dstCap, b.matchcap...)
 	freeBitState(b)
 	return dstCap

@@ -1,0 +1,7 @@
+package main
+
+import "example/lib"
+
+func collect() [][]int {
+	return seq.Collect(seq.Rows())
+}

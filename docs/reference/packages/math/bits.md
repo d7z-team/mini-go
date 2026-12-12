@@ -6,7 +6,9 @@
 package bits
 ```
 
-Package bits implements bit counting and manipulation functions for unsigned integer types.
+Package bits implements bit counting and manipulation functions for the predeclared unsigned integer types.
+
+Functions in this package may be implemented directly by the compiler, for better performance. For those functions the code in this package will not be used. Which functions are implemented by the compiler depends on the architecture and the Go release.
 
 ## Index
 
@@ -66,28 +68,32 @@ Package bits implements bit counting and manipulation functions for unsigned int
 ### const UintSize
 
 ```go
-const UintSize = 64
+const UintSize = uintSize
 ```
 
-UintSize is the size of a uint in bits in Mini-Go.
+UintSize is the size of a uint in bits.
 
 ## Functions
 
 ### func Add
 
 ```go
-func Add(x, y, carry uint) (uint, uint)
+func Add(x, y, carry uint) (sum, carryOut uint)
 ```
 
-Add returns x plus y plus carry and the resulting carry bit.
+Add returns the sum with carry of x, y and carry: sum = x + y + carry. The carry input must be 0 or 1; otherwise the behavior is undefined. The carryOut output is guaranteed to be 0 or 1.
+
+This function's execution time does not depend on the inputs.
 
 ### func Add32
 
 ```go
-func Add32(x, y, carry uint32) (uint32, uint32)
+func Add32(x, y, carry uint32) (sum, carryOut uint32)
 ```
 
-Add32 returns x plus y plus carry and the resulting carry bit.
+Add32 returns the sum with carry of x, y and carry: sum = x + y + carry. The carry input must be 0 or 1; otherwise the behavior is undefined. The carryOut output is guaranteed to be 0 or 1.
+
+This function's execution time does not depend on the inputs.
 
 ### func Add64
 
@@ -95,23 +101,25 @@ Add32 returns x plus y plus carry and the resulting carry bit.
 func Add64(x, y, carry uint64) (sum, carryOut uint64)
 ```
 
-Add64 returns x plus y plus carry and the resulting carry bit.
+Add64 returns the sum with carry of x, y and carry: sum = x + y + carry. The carry input must be 0 or 1; otherwise the behavior is undefined. The carryOut output is guaranteed to be 0 or 1.
+
+This function's execution time does not depend on the inputs.
 
 ### func Div
 
 ```go
-func Div(hi, lo, y uint) (uint, uint)
+func Div(hi, lo, y uint) (quo, rem uint)
 ```
 
-Div divides the double-width value formed by hi and lo by y.
+Div returns the quotient and remainder of (hi, lo) divided by y: quo = (hi, lo)/y, rem = (hi, lo)%y with the dividend bits' upper half in parameter hi and the lower half in parameter lo. Div panics for y == 0 (division by zero) or y \<= hi (quotient overflow).
 
 ### func Div32
 
 ```go
-func Div32(hi, lo, y uint32) (uint32, uint32)
+func Div32(hi, lo, y uint32) (quo, rem uint32)
 ```
 
-Div32 divides the 64-bit value formed by hi and lo by y.
+Div32 returns the quotient and remainder of (hi, lo) divided by y: quo = (hi, lo)/y, rem = (hi, lo)%y with the dividend bits' upper half in parameter hi and the lower half in parameter lo. Div32 panics for y == 0 (division by zero) or y \<= hi (quotient overflow).
 
 ### func Div64
 
@@ -119,7 +127,7 @@ Div32 divides the 64-bit value formed by hi and lo by y.
 func Div64(hi, lo, y uint64) (quo, rem uint64)
 ```
 
-Div64 divides the 128-bit value formed by hi and lo by y.
+Div64 returns the quotient and remainder of (hi, lo) divided by y: quo = (hi, lo)/y, rem = (hi, lo)%y with the dividend bits' upper half in parameter hi and the lower half in parameter lo. Div64 panics for y == 0 (division by zero) or y \<= hi (quotient overflow).
 
 ### func LeadingZeros
 
@@ -127,7 +135,7 @@ Div64 divides the 128-bit value formed by hi and lo by y.
 func LeadingZeros(x uint) int
 ```
 
-LeadingZeros returns the number of leading zero bits in x.
+LeadingZeros returns the number of leading zero bits in x; the result is [UintSize](bits.md#const-uintsize) for x == 0.
 
 ### func LeadingZeros16
 
@@ -135,7 +143,7 @@ LeadingZeros returns the number of leading zero bits in x.
 func LeadingZeros16(x uint16) int
 ```
 
-LeadingZeros16 returns the number of leading zero bits in x.
+LeadingZeros16 returns the number of leading zero bits in x; the result is 16 for x == 0.
 
 ### func LeadingZeros32
 
@@ -143,7 +151,7 @@ LeadingZeros16 returns the number of leading zero bits in x.
 func LeadingZeros32(x uint32) int
 ```
 
-LeadingZeros32 returns the number of leading zero bits in x.
+LeadingZeros32 returns the number of leading zero bits in x; the result is 32 for x == 0.
 
 ### func LeadingZeros64
 
@@ -151,7 +159,7 @@ LeadingZeros32 returns the number of leading zero bits in x.
 func LeadingZeros64(x uint64) int
 ```
 
-LeadingZeros64 returns the number of leading zero bits in x.
+LeadingZeros64 returns the number of leading zero bits in x; the result is 64 for x == 0.
 
 ### func LeadingZeros8
 
@@ -159,7 +167,7 @@ LeadingZeros64 returns the number of leading zero bits in x.
 func LeadingZeros8(x uint8) int
 ```
 
-LeadingZeros8 returns the number of leading zero bits in x.
+LeadingZeros8 returns the number of leading zero bits in x; the result is 8 for x == 0.
 
 ### func Len
 
@@ -167,31 +175,31 @@ LeadingZeros8 returns the number of leading zero bits in x.
 func Len(x uint) int
 ```
 
-Len returns the minimum number of bits required to represent x.
+Len returns the minimum number of bits required to represent x; the result is 0 for x == 0.
 
 ### func Len16
 
 ```go
-func Len16(x uint16) int
+func Len16(x uint16) (n int)
 ```
 
-Len16 returns the minimum number of bits required to represent x.
+Len16 returns the minimum number of bits required to represent x; the result is 0 for x == 0.
 
 ### func Len32
 
 ```go
-func Len32(x uint32) int
+func Len32(x uint32) (n int)
 ```
 
-Len32 returns the minimum number of bits required to represent x.
+Len32 returns the minimum number of bits required to represent x; the result is 0 for x == 0.
 
 ### func Len64
 
 ```go
-func Len64(x uint64) int
+func Len64(x uint64) (n int)
 ```
 
-Len64 returns the minimum number of bits required to represent x.
+Len64 returns the minimum number of bits required to represent x; the result is 0 for x == 0.
 
 ### func Len8
 
@@ -199,23 +207,27 @@ Len64 returns the minimum number of bits required to represent x.
 func Len8(x uint8) int
 ```
 
-Len8 returns the minimum number of bits required to represent x.
+Len8 returns the minimum number of bits required to represent x; the result is 0 for x == 0.
 
 ### func Mul
 
 ```go
-func Mul(x, y uint) (uint, uint)
+func Mul(x, y uint) (hi, lo uint)
 ```
 
-Mul returns the double-width product of x and y as high and low words.
+Mul returns the full-width product of x and y: (hi, lo) = x \* y with the product bits' upper half returned in hi and the lower half returned in lo.
+
+This function's execution time does not depend on the inputs.
 
 ### func Mul32
 
 ```go
-func Mul32(x, y uint32) (uint32, uint32)
+func Mul32(x, y uint32) (hi, lo uint32)
 ```
 
-Mul32 returns the 64-bit product of x and y as high and low words.
+Mul32 returns the 64-bit product of x and y: (hi, lo) = x \* y with the product bits' upper half returned in hi and the lower half returned in lo.
+
+This function's execution time does not depend on the inputs.
 
 ### func Mul64
 
@@ -223,7 +235,9 @@ Mul32 returns the 64-bit product of x and y as high and low words.
 func Mul64(x, y uint64) (hi, lo uint64)
 ```
 
-Mul64 returns the 128-bit product of x and y as high and low words.
+Mul64 returns the 128-bit product of x and y: (hi, lo) = x \* y with the product bits' upper half returned in hi and the lower half returned in lo.
+
+This function's execution time does not depend on the inputs.
 
 ### func OnesCount
 
@@ -231,7 +245,7 @@ Mul64 returns the 128-bit product of x and y as high and low words.
 func OnesCount(x uint) int
 ```
 
-OnesCount returns the number of one bits in x.
+OnesCount returns the number of one bits ("population count") in x.
 
 ### func OnesCount16
 
@@ -239,7 +253,7 @@ OnesCount returns the number of one bits in x.
 func OnesCount16(x uint16) int
 ```
 
-OnesCount16 returns the number of one bits in x.
+OnesCount16 returns the number of one bits ("population count") in x.
 
 ### func OnesCount32
 
@@ -247,7 +261,7 @@ OnesCount16 returns the number of one bits in x.
 func OnesCount32(x uint32) int
 ```
 
-OnesCount32 returns the number of one bits in x.
+OnesCount32 returns the number of one bits ("population count") in x.
 
 ### func OnesCount64
 
@@ -255,7 +269,7 @@ OnesCount32 returns the number of one bits in x.
 func OnesCount64(x uint64) int
 ```
 
-OnesCount64 returns the number of one bits in x.
+OnesCount64 returns the number of one bits ("population count") in x.
 
 ### func OnesCount8
 
@@ -263,7 +277,7 @@ OnesCount64 returns the number of one bits in x.
 func OnesCount8(x uint8) int
 ```
 
-OnesCount8 returns the number of one bits in x.
+OnesCount8 returns the number of one bits ("population count") in x.
 
 ### func Rem
 
@@ -271,7 +285,7 @@ OnesCount8 returns the number of one bits in x.
 func Rem(hi, lo, y uint) uint
 ```
 
-Rem returns the remainder of the double-width value formed by hi and lo divided by y.
+Rem returns the remainder of (hi, lo) divided by y. Rem panics for y == 0 (division by zero) but, unlike Div, it doesn't panic on a quotient overflow.
 
 ### func Rem32
 
@@ -279,7 +293,7 @@ Rem returns the remainder of the double-width value formed by hi and lo divided 
 func Rem32(hi, lo, y uint32) uint32
 ```
 
-Rem32 returns the remainder of the 64-bit value formed by hi and lo divided by y.
+Rem32 returns the remainder of (hi, lo) divided by y. Rem32 panics for y == 0 (division by zero) but, unlike [Div32](bits.md#func-div32), it doesn't panic on a quotient overflow.
 
 ### func Rem64
 
@@ -287,7 +301,7 @@ Rem32 returns the remainder of the 64-bit value formed by hi and lo divided by y
 func Rem64(hi, lo, y uint64) uint64
 ```
 
-Rem64 returns the remainder of the 128-bit value formed by hi and lo divided by y.
+Rem64 returns the remainder of (hi, lo) divided by y. Rem64 panics for y == 0 (division by zero) but, unlike [Div64](bits.md#func-div64), it doesn't panic on a quotient overflow.
 
 ### func Reverse
 
@@ -295,7 +309,7 @@ Rem64 returns the remainder of the 128-bit value formed by hi and lo divided by 
 func Reverse(x uint) uint
 ```
 
-Reverse returns x with its bits in reversed order.
+Reverse returns the value of x with its bits in reversed order.
 
 ### func Reverse16
 
@@ -303,7 +317,7 @@ Reverse returns x with its bits in reversed order.
 func Reverse16(x uint16) uint16
 ```
 
-Reverse16 returns x with its bits in reversed order.
+Reverse16 returns the value of x with its bits in reversed order.
 
 ### func Reverse32
 
@@ -311,7 +325,7 @@ Reverse16 returns x with its bits in reversed order.
 func Reverse32(x uint32) uint32
 ```
 
-Reverse32 returns x with its bits in reversed order.
+Reverse32 returns the value of x with its bits in reversed order.
 
 ### func Reverse64
 
@@ -319,7 +333,7 @@ Reverse32 returns x with its bits in reversed order.
 func Reverse64(x uint64) uint64
 ```
 
-Reverse64 returns x with its bits in reversed order.
+Reverse64 returns the value of x with its bits in reversed order.
 
 ### func Reverse8
 
@@ -327,7 +341,7 @@ Reverse64 returns x with its bits in reversed order.
 func Reverse8(x uint8) uint8
 ```
 
-Reverse8 returns x with its bits in reversed order.
+Reverse8 returns the value of x with its bits in reversed order.
 
 ### func ReverseBytes
 
@@ -335,7 +349,9 @@ Reverse8 returns x with its bits in reversed order.
 func ReverseBytes(x uint) uint
 ```
 
-ReverseBytes returns x with its bytes in reversed order.
+ReverseBytes returns the value of x with its bytes in reversed order.
+
+This function's execution time does not depend on the inputs.
 
 ### func ReverseBytes16
 
@@ -343,7 +359,9 @@ ReverseBytes returns x with its bytes in reversed order.
 func ReverseBytes16(x uint16) uint16
 ```
 
-ReverseBytes16 returns x with its bytes in reversed order.
+ReverseBytes16 returns the value of x with its bytes in reversed order.
+
+This function's execution time does not depend on the inputs.
 
 ### func ReverseBytes32
 
@@ -351,7 +369,9 @@ ReverseBytes16 returns x with its bytes in reversed order.
 func ReverseBytes32(x uint32) uint32
 ```
 
-ReverseBytes32 returns x with its bytes in reversed order.
+ReverseBytes32 returns the value of x with its bytes in reversed order.
+
+This function's execution time does not depend on the inputs.
 
 ### func ReverseBytes64
 
@@ -359,7 +379,9 @@ ReverseBytes32 returns x with its bytes in reversed order.
 func ReverseBytes64(x uint64) uint64
 ```
 
-ReverseBytes64 returns x with its bytes in reversed order.
+ReverseBytes64 returns the value of x with its bytes in reversed order.
+
+This function's execution time does not depend on the inputs.
 
 ### func RotateLeft
 
@@ -367,7 +389,9 @@ ReverseBytes64 returns x with its bytes in reversed order.
 func RotateLeft(x uint, k int) uint
 ```
 
-RotateLeft returns x rotated left by k bits.
+RotateLeft returns the value of x rotated left by (k mod [UintSize](bits.md#const-uintsize)) bits. To rotate x right by k bits, call RotateLeft(x, -k).
+
+This function's execution time does not depend on the inputs.
 
 ### func RotateLeft16
 
@@ -375,7 +399,9 @@ RotateLeft returns x rotated left by k bits.
 func RotateLeft16(x uint16, k int) uint16
 ```
 
-RotateLeft16 returns x rotated left by k bits.
+RotateLeft16 returns the value of x rotated left by (k mod 16) bits. To rotate x right by k bits, call RotateLeft16(x, -k).
+
+This function's execution time does not depend on the inputs.
 
 ### func RotateLeft32
 
@@ -383,7 +409,9 @@ RotateLeft16 returns x rotated left by k bits.
 func RotateLeft32(x uint32, k int) uint32
 ```
 
-RotateLeft32 returns x rotated left by k bits.
+RotateLeft32 returns the value of x rotated left by (k mod 32) bits. To rotate x right by k bits, call RotateLeft32(x, -k).
+
+This function's execution time does not depend on the inputs.
 
 ### func RotateLeft64
 
@@ -391,7 +419,9 @@ RotateLeft32 returns x rotated left by k bits.
 func RotateLeft64(x uint64, k int) uint64
 ```
 
-RotateLeft64 returns x rotated left by k bits.
+RotateLeft64 returns the value of x rotated left by (k mod 64) bits. To rotate x right by k bits, call RotateLeft64(x, -k).
+
+This function's execution time does not depend on the inputs.
 
 ### func RotateLeft8
 
@@ -399,23 +429,29 @@ RotateLeft64 returns x rotated left by k bits.
 func RotateLeft8(x uint8, k int) uint8
 ```
 
-RotateLeft8 returns x rotated left by k bits.
+RotateLeft8 returns the value of x rotated left by (k mod 8) bits. To rotate x right by k bits, call RotateLeft8(x, -k).
+
+This function's execution time does not depend on the inputs.
 
 ### func Sub
 
 ```go
-func Sub(x, y, borrow uint) (uint, uint)
+func Sub(x, y, borrow uint) (diff, borrowOut uint)
 ```
 
-Sub returns x minus y minus borrow and the resulting borrow bit.
+Sub returns the difference of x, y and borrow: diff = x - y - borrow. The borrow input must be 0 or 1; otherwise the behavior is undefined. The borrowOut output is guaranteed to be 0 or 1.
+
+This function's execution time does not depend on the inputs.
 
 ### func Sub32
 
 ```go
-func Sub32(x, y, borrow uint32) (uint32, uint32)
+func Sub32(x, y, borrow uint32) (diff, borrowOut uint32)
 ```
 
-Sub32 returns x minus y minus borrow and the resulting borrow bit.
+Sub32 returns the difference of x, y and borrow, diff = x - y - borrow. The borrow input must be 0 or 1; otherwise the behavior is undefined. The borrowOut output is guaranteed to be 0 or 1.
+
+This function's execution time does not depend on the inputs.
 
 ### func Sub64
 
@@ -423,7 +459,9 @@ Sub32 returns x minus y minus borrow and the resulting borrow bit.
 func Sub64(x, y, borrow uint64) (diff, borrowOut uint64)
 ```
 
-Sub64 returns x minus y minus borrow and the resulting borrow bit.
+Sub64 returns the difference of x, y and borrow: diff = x - y - borrow. The borrow input must be 0 or 1; otherwise the behavior is undefined. The borrowOut output is guaranteed to be 0 or 1.
+
+This function's execution time does not depend on the inputs.
 
 ### func TrailingZeros
 
@@ -431,7 +469,7 @@ Sub64 returns x minus y minus borrow and the resulting borrow bit.
 func TrailingZeros(x uint) int
 ```
 
-TrailingZeros returns the number of trailing zero bits in x.
+TrailingZeros returns the number of trailing zero bits in x; the result is [UintSize](bits.md#const-uintsize) for x == 0.
 
 ### func TrailingZeros16
 
@@ -439,7 +477,7 @@ TrailingZeros returns the number of trailing zero bits in x.
 func TrailingZeros16(x uint16) int
 ```
 
-TrailingZeros16 returns the number of trailing zero bits in x.
+TrailingZeros16 returns the number of trailing zero bits in x; the result is 16 for x == 0.
 
 ### func TrailingZeros32
 
@@ -447,7 +485,7 @@ TrailingZeros16 returns the number of trailing zero bits in x.
 func TrailingZeros32(x uint32) int
 ```
 
-TrailingZeros32 returns the number of trailing zero bits in x.
+TrailingZeros32 returns the number of trailing zero bits in x; the result is 32 for x == 0.
 
 ### func TrailingZeros64
 
@@ -455,7 +493,7 @@ TrailingZeros32 returns the number of trailing zero bits in x.
 func TrailingZeros64(x uint64) int
 ```
 
-TrailingZeros64 returns the number of trailing zero bits in x.
+TrailingZeros64 returns the number of trailing zero bits in x; the result is 64 for x == 0.
 
 ### func TrailingZeros8
 
@@ -463,4 +501,4 @@ TrailingZeros64 returns the number of trailing zero bits in x.
 func TrailingZeros8(x uint8) int
 ```
 
-TrailingZeros8 returns the number of trailing zero bits in x.
+TrailingZeros8 returns the number of trailing zero bits in x; the result is 8 for x == 0.

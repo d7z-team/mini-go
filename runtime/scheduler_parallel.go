@@ -214,7 +214,7 @@ func (machine *executionMachine) runControlInstruction(task *executionTask, curr
 		}
 		var guestFault *guestPanic
 		if errors.As(err, &guestFault) {
-			machine.startPanic(task, current, pc, guestFault.value)
+			machine.startPanic(task, current, pc, guestFault.guestValue(current.frame.module))
 			return taskYield{}, true, nil
 		}
 		return taskYield{}, handled, machine.vm.runtimeInstructionError(current.frame, current.frame.function.Decl.ID, pc, inst, err)
@@ -332,7 +332,7 @@ func (machine *executionMachine) dataInstructionFailure(task *executionTask, cur
 		// Private blocks publish their active frame only at an allocating exit.
 		task.executingFrame = current.frame
 		defer func() { task.executingFrame = nil }()
-		machine.startPanic(task, current, pc, guestFault.value)
+		machine.startPanic(task, current, pc, guestFault.guestValue(current.frame.module))
 		return taskYield{}, nil
 	}
 	return taskYield{}, machine.vm.runtimeInstructionError(current.frame, current.frame.function.Decl.ID, pc, inst, err)

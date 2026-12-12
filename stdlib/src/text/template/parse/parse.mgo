@@ -11,49 +11,51 @@ package parse
 import (
 	"bytes"
 	"fmt"
+	"goimpl/runtime"
 	"strconv"
 	"strings"
 )
 
 // Tree is the representation of a single parsed template.
 type Tree struct {
-	Name string // name of the template represented by the tree.
-	ParseName string // name of the top-level template during parsing, for error messages.
-	Root *ListNode // top-level root of the tree.
-	Mode Mode // parsing mode.
-	text string // text parsed to create the template (or its parent)
+	Name      string    // name of the template represented by the tree.
+	ParseName string    // name of the top-level template during parsing, for error messages.
+	Root      *ListNode // top-level root of the tree.
+	Mode      Mode      // parsing mode.
+	text      string    // text parsed to create the template (or its parent)
 	// Parsing only; cleared after parse.
-	funcs []map[string]any
-	lex *lexer
-	token [3]item // three-token lookahead for parser.
-	peekCount int
-	vars []string // variables defined at the moment.
-	treeSet map[string] *Tree
+	funcs      []map[string]any
+	lex        *lexer
+	token      [3]item // three-token lookahead for parser.
+	peekCount  int
+	vars       []string // variables defined at the moment.
+	treeSet    map[string]*Tree
 	actionLine int // line of left delim starting action
 	rangeDepth int
 	stackDepth int // depth of nested parenthesized expressions
-}
 
-type parseError struct {
-	message string
-}
-
-func (err parseError) Error() string {
-	return err.message
+	leftDelim  string
+	rightDelim string
 }
 
 // A Mode value is a set of flags (or 0). Modes control parser behavior.
 type Mode uint
 
 const (
-	// ParseComments causes comments to be retained as CommentNode values.
 	ParseComments Mode = 1 << iota // parse comments and add them to AST
-	SkipFuncCheck // do not check that functions are defined
+	SkipFuncCheck                  // do not check that functions are defined
 )
 
 // maxStackDepth is the maximum depth permitted for nested
 // parenthesized expressions.
 var maxStackDepth = 10000
+
+// init reduces maxStackDepth for WebAssembly due to its smaller stack size.
+func init() {
+	if runtime.GOARCH == "wasm" {
+		maxStackDepth = 1000
+	}
+}
 
 // Copy returns a copy of the [Tree]. Any parsing state is discarded.
 func (t *Tree) Copy() *Tree {
@@ -61,10 +63,12 @@ func (t *Tree) Copy() *Tree {
 		return nil
 	}
 	return &Tree{
-		Name: t.Name,
-		ParseName: t.ParseName,
-		Root: t.Root.CopyList(),
-		text: t.text,
+		Name:       t.Name,
+		ParseName:  t.ParseName,
+		Root:       t.Root.CopyList(),
+		text:       t.text,
+		leftDelim:  t.leftDelim,
+		rightDelim: t.rightDelim,
 	}
 }
 
@@ -72,8 +76,8 @@ func (t *Tree) Copy() *Tree {
 // templates described in the argument string. The top-level template will be
 // given the specified name. If an error is encountered, parsing stops and an
 // empty map is returned with the error.
-func Parse(name, text, leftDelim, rightDelim string, funcs ...map[string]any) (map[string] *Tree, error) {
-	treeSet := make(map[string] *Tree)
+func Parse(name, text, leftDelim, rightDelim string, funcs ...map[string]any) (map[string]*Tree, error) {
+	treeSet := make(map[string]*Tree)
 	t := New(name)
 	t.text = text
 	_, err := t.Parse(text, leftDelim, rightDelim, treeSet, funcs...)
@@ -113,7 +117,7 @@ func (t *Tree) backup3(t2, t1 item) { // Reverse order: we're pushing back.
 // peek returns but does not consume the next token.
 func (t *Tree) peek() item {
 	if t.peekCount > 0 {
-		return t.token[t.peekCount - 1]
+		return t.token[t.peekCount-1]
 	}
 	t.peekCount = 1
 	t.token[0] = t.lex.nextItem()
@@ -143,7 +147,7 @@ func (t *Tree) peekNonSpace() item {
 // New allocates a new parse tree with the given name.
 func New(name string, funcs ...map[string]any) *Tree {
 	return &Tree{
-		Name: name,
+		Name:  name,
 		funcs: funcs,
 	}
 }
@@ -174,7 +178,7 @@ func (t *Tree) ErrorContext(n Node) (location, context string) {
 func (t *Tree) errorf(format string, args ...any) {
 	t.Root = nil
 	format = fmt.Sprintf("template: %s:%d: %s", t.ParseName, t.token[0].line, format)
-	panic(parseError{message: fmt.Sprintf(format, args...)})
+	panic(fmt.Errorf(format, args...))
 }
 
 // error terminates processing.
@@ -219,19 +223,18 @@ func (t *Tree) unexpected(token item, context string) {
 func (t *Tree) recover(errp *error) {
 	e := recover()
 	if e != nil {
-		failure, ok := e.(parseError)
-		if !ok {
+		if _, ok := e.(runtime.Error); ok {
 			panic(e)
 		}
 		if t != nil {
 			t.stopParse()
 		}
-		*errp = failure
+		*errp = e.(error)
 	}
 }
 
 // startParse initializes the parser, using the lexer.
-func (t *Tree) startParse(funcs []map[string]any, lex *lexer, treeSet map[string] *Tree) {
+func (t *Tree) startParse(funcs []map[string]any, lex *lexer, treeSet map[string]*Tree) {
 	t.Root = nil
 	t.lex = lex
 	t.vars = []string{"$"}
@@ -239,9 +242,9 @@ func (t *Tree) startParse(funcs []map[string]any, lex *lexer, treeSet map[string
 	t.treeSet = treeSet
 	t.stackDepth = 0
 	lex.options = lexOptions{
-		emitComment: t.Mode & ParseComments != 0,
-		breakOK: !t.hasFunction("break"),
-		continueOK: !t.hasFunction("continue"),
+		emitComment: t.Mode&ParseComments != 0,
+		breakOK:     !t.hasFunction("break"),
+		continueOK:  !t.hasFunction("continue"),
 	}
 }
 
@@ -257,10 +260,18 @@ func (t *Tree) stopParse() {
 // the template for execution. If either action delimiter string is empty, the
 // default ("{{" or "}}") is used. Embedded template definitions are added to
 // the treeSet map.
-func (t *Tree) Parse(text, leftDelim, rightDelim string, treeSet map[string] *Tree, funcs ...map[string]any) (tree *Tree, err error) {
+func (t *Tree) Parse(text, leftDelim, rightDelim string, treeSet map[string]*Tree, funcs ...map[string]any) (tree *Tree, err error) {
 	defer t.recover(&err)
 	t.ParseName = t.Name
-	lexer := lex(t.Name, text, leftDelim, rightDelim)
+	t.leftDelim = leftDelim
+	if t.leftDelim == "" {
+		t.leftDelim = defaultLeftDelim
+	}
+	t.rightDelim = rightDelim
+	if t.rightDelim == "" {
+		t.rightDelim = defaultRightDelim
+	}
+	lexer := lex(t.Name, text, t.leftDelim, t.rightDelim)
 	t.startParse(funcs, lexer, treeSet)
 	t.text = text
 	t.parse()
@@ -284,26 +295,26 @@ func (t *Tree) add() {
 // IsEmptyTree reports whether this tree (node) is empty of everything but space or comments.
 func IsEmptyTree(n Node) bool {
 	switch n := n.(type) {
-		case nil:
-			return true
-		case *ActionNode:
-		case *CommentNode:
-			return true
-		case *IfNode:
-		case *ListNode:
-			for _, node := range n.Nodes {
-				if !IsEmptyTree(node) {
-					return false
-				}
+	case nil:
+		return true
+	case *ActionNode:
+	case *CommentNode:
+		return true
+	case *IfNode:
+	case *ListNode:
+		for _, node := range n.Nodes {
+			if !IsEmptyTree(node) {
+				return false
 			}
-			return true
-		case *RangeNode:
-		case *TemplateNode:
-		case *TextNode:
-			return len(bytes.TrimSpace(n.Text)) == 0
-		case *WithNode:
-		default:
-			panic("unknown node: " + n.String())
+		}
+		return true
+	case *RangeNode:
+	case *TemplateNode:
+	case *TextNode:
+		return len(bytes.TrimSpace(n.Text)) == 0
+	case *WithNode:
+	default:
+		panic("unknown node: " + n.String())
 	}
 	return false
 }
@@ -320,6 +331,8 @@ func (t *Tree) parse() {
 				newT := New("definition") // name will be updated once we know it.
 				newT.text = t.text
 				newT.Mode = t.Mode
+				newT.leftDelim = t.leftDelim
+				newT.rightDelim = t.rightDelim
 				newT.ParseName = t.ParseName
 				newT.startParse(t.funcs, t.lex, t.treeSet)
 				newT.parseDefinition()
@@ -328,10 +341,10 @@ func (t *Tree) parse() {
 			t.backup2(delim)
 		}
 		switch n := t.textOrAction(); n.Type() {
-			case nodeEnd, nodeElse:
-				t.errorf("unexpected %s", n)
-			default:
-				t.Root.append(n)
+		case nodeEnd, nodeElse:
+			t.errorf("unexpected %s", n)
+		default:
+			t.Root.append(n)
 		}
 	}
 }
@@ -367,8 +380,8 @@ func (t *Tree) itemList() (list *ListNode, next Node) {
 	for t.peekNonSpace().typ != itemEOF {
 		n := t.textOrAction()
 		switch n.Type() {
-			case nodeEnd, nodeElse:
-				return list, n
+		case nodeEnd, nodeElse:
+			return list, n
 		}
 		list.append(n)
 	}
@@ -381,16 +394,16 @@ func (t *Tree) itemList() (list *ListNode, next Node) {
 //	text | comment | action
 func (t *Tree) textOrAction() Node {
 	switch token := t.nextNonSpace(); token.typ {
-		case itemText:
-			return t.newText(token.pos, token.val)
-		case itemLeftDelim:
-			t.actionLine = token.line
-			defer t.clearActionLine()
-			return t.action()
-		case itemComment:
-			return t.newComment(token.pos, token.val)
-		default:
-			t.unexpected(token, "input")
+	case itemText:
+		return t.newText(token.pos, token.val)
+	case itemLeftDelim:
+		t.actionLine = token.line
+		defer t.clearActionLine()
+		return t.action()
+	case itemComment:
+		return t.newComment(token.pos, token.val)
+	default:
+		t.unexpected(token, "input")
 	}
 	return nil
 }
@@ -408,24 +421,24 @@ func (t *Tree) clearActionLine() {
 // First word could be a keyword such as range.
 func (t *Tree) action() (n Node) {
 	switch token := t.nextNonSpace(); token.typ {
-		case itemBlock:
-			return t.blockControl()
-		case itemBreak:
-			return t.breakControl(token.pos, token.line)
-		case itemContinue:
-			return t.continueControl(token.pos, token.line)
-		case itemElse:
-			return t.elseControl()
-		case itemEnd:
-			return t.endControl()
-		case itemIf:
-			return t.ifControl()
-		case itemRange:
-			return t.rangeControl()
-		case itemTemplate:
-			return t.templateControl()
-		case itemWith:
-			return t.withControl()
+	case itemBlock:
+		return t.blockControl()
+	case itemBreak:
+		return t.breakControl(token.pos, token.line)
+	case itemContinue:
+		return t.continueControl(token.pos, token.line)
+	case itemElse:
+		return t.elseControl()
+	case itemEnd:
+		return t.endControl()
+	case itemIf:
+		return t.ifControl()
+	case itemRange:
+		return t.rangeControl()
+	case itemTemplate:
+		return t.templateControl()
+	case itemWith:
+		return t.withControl()
 	}
 	t.backup()
 	token := t.peek()
@@ -470,7 +483,7 @@ func (t *Tree) pipeline(context string, end itemType) (pipe *PipeNode) {
 	token := t.peekNonSpace()
 	pipe = t.newPipeline(token.pos, token.line, nil)
 	// Are there declarations or assignments?
-	decls:
+decls:
 	if v := t.peekNonSpace(); v.typ == itemVariable {
 		t.next()
 		// Since space is a token, we need 3-token look-ahead here in the worst case:
@@ -480,43 +493,43 @@ func (t *Tree) pipeline(context string, end itemType) (pipe *PipeNode) {
 		tokenAfterVariable := t.peek()
 		next := t.peekNonSpace()
 		switch {
-			case next.typ == itemAssign, next.typ == itemDeclare:
-				pipe.IsAssign = next.typ == itemAssign
-				t.nextNonSpace()
-				pipe.Decl = append(pipe.Decl, t.newVariable(v.pos, v.val))
-				t.vars = append(t.vars, v.val)
-			case next.typ == itemChar && next.val == ",":
-				t.nextNonSpace()
-				pipe.Decl = append(pipe.Decl, t.newVariable(v.pos, v.val))
-				t.vars = append(t.vars, v.val)
-				if context == "range" && len(pipe.Decl) < 2 {
-					switch t.peekNonSpace().typ {
-						case itemVariable, itemRightDelim, itemRightParen:
-							// second initialized variable in a range pipeline
-							goto decls
-						default:
-							t.errorf("range can only initialize variables")
-					}
+		case next.typ == itemAssign, next.typ == itemDeclare:
+			pipe.IsAssign = next.typ == itemAssign
+			t.nextNonSpace()
+			pipe.Decl = append(pipe.Decl, t.newVariable(v.pos, v.val))
+			t.vars = append(t.vars, v.val)
+		case next.typ == itemChar && next.val == ",":
+			t.nextNonSpace()
+			pipe.Decl = append(pipe.Decl, t.newVariable(v.pos, v.val))
+			t.vars = append(t.vars, v.val)
+			if context == "range" && len(pipe.Decl) < 2 {
+				switch t.peekNonSpace().typ {
+				case itemVariable, itemRightDelim, itemRightParen:
+					// second initialized variable in a range pipeline
+					goto decls
+				default:
+					t.errorf("range can only initialize variables")
 				}
-				t.errorf("too many declarations in %s", context)
-			case tokenAfterVariable.typ == itemSpace:
-				t.backup3(v, tokenAfterVariable)
-			default:
-				t.backup2(v)
+			}
+			t.errorf("too many declarations in %s", context)
+		case tokenAfterVariable.typ == itemSpace:
+			t.backup3(v, tokenAfterVariable)
+		default:
+			t.backup2(v)
 		}
 	}
 	for {
 		switch token := t.nextNonSpace(); token.typ {
-			case end:
-				// At this point, the pipeline is complete
-				t.checkPipeline(pipe, context)
-				return
-			case itemBool, itemCharConstant, itemComplex, itemDot, itemField, itemIdentifier,
+		case end:
+			// At this point, the pipeline is complete
+			t.checkPipeline(pipe, context)
+			return
+		case itemBool, itemCharConstant, itemComplex, itemDot, itemField, itemIdentifier,
 			itemNumber, itemNil, itemRawString, itemString, itemVariable, itemLeftParen:
-				t.backup()
-				pipe.append(t.command())
-			default:
-				t.unexpected(token, context)
+			t.backup()
+			pipe.append(t.command())
+		default:
+			t.unexpected(token, context)
 		}
 	}
 }
@@ -529,9 +542,9 @@ func (t *Tree) checkPipeline(pipe *PipeNode, context string) {
 	// Only the first command of a pipeline can start with a non executable operand
 	for i, c := range pipe.Cmds[1:] {
 		switch c.Args[0].Type() {
-			case NodeBool, NodeDot, NodeNil, NodeNumber, NodeString:
-				// With A|B|C, pipeline stage 2 is B
-				t.errorf("non executable command in pipeline stage %d", i + 2)
+		case NodeBool, NodeDot, NodeNil, NodeNumber, NodeString:
+			// With A|B|C, pipeline stage 2 is B
+			t.errorf("non executable command in pipeline stage %d", i+2)
 		}
 	}
 }
@@ -548,32 +561,32 @@ func (t *Tree) parseControl(context string) (pos Pos, line int, pipe *PipeNode, 
 		t.rangeDepth--
 	}
 	switch next.Type() {
-		case nodeEnd: //done
-		case nodeElse:
-			// Special case for "else if" and "else with".
-			// If the "else" is followed immediately by an "if" or "with",
-			// the elseControl will have left the "if" or "with" token pending. Treat
-			//	{{if a}}_{{else if b}}_{{end}}
-			//  {{with a}}_{{else with b}}_{{end}}
-			// as
-			//	{{if a}}_{{else}}{{if b}}_{{end}}{{end}}
-			//  {{with a}}_{{else}}{{with b}}_{{end}}{{end}}.
-			// To do this, parse the "if" or "with" as usual and stop at it {{end}};
-			// the subsequent{{end}} is assumed. This technique works even for long if-else-if chains.
-			if context == "if" && t.peek().typ == itemIf {
-				t.next() // Consume the "if" token.
-				elseList = t.newList(next.Position())
-				elseList.append(t.ifControl())
-			} else if context == "with" && t.peek().typ == itemWith {
-				t.next()
-				elseList = t.newList(next.Position())
-				elseList.append(t.withControl())
-			} else {
-				elseList, next = t.itemList()
-				if next.Type() != nodeEnd {
-					t.errorf("expected end; found %s", next)
-				}
+	case nodeEnd: // done
+	case nodeElse:
+		// Special case for "else if" and "else with".
+		// If the "else" is followed immediately by an "if" or "with",
+		// the elseControl will have left the "if" or "with" token pending. Treat
+		//	{{if a}}_{{else if b}}_{{end}}
+		//  {{with a}}_{{else with b}}_{{end}}
+		// as
+		//	{{if a}}_{{else}}{{if b}}_{{end}}{{end}}
+		//  {{with a}}_{{else}}{{with b}}_{{end}}{{end}}.
+		// To do this, parse the "if" or "with" as usual and stop at it {{end}};
+		// the subsequent{{end}} is assumed. This technique works even for long if-else-if chains.
+		if context == "if" && t.peek().typ == itemIf {
+			t.next() // Consume the "if" token.
+			elseList = t.newList(next.Position())
+			elseList.append(t.ifControl())
+		} else if context == "with" && t.peek().typ == itemWith {
+			t.next()
+			elseList = t.newList(next.Position())
+			elseList.append(t.withControl())
+		} else {
+			elseList, next = t.itemList()
+			if next.Type() != nodeEnd {
+				t.errorf("expected end; found %s", next)
 			}
+		}
 	}
 	return pipe.Position(), pipe.Line, pipe, list, elseList
 }
@@ -652,6 +665,8 @@ func (t *Tree) blockControl() Node {
 	block := New(name) // name will be updated once we know it.
 	block.text = t.text
 	block.Mode = t.Mode
+	block.leftDelim = t.leftDelim
+	block.rightDelim = t.rightDelim
 	block.ParseName = t.ParseName
 	block.startParse(t.funcs, t.lex, t.treeSet)
 	var end Node
@@ -686,14 +701,14 @@ func (t *Tree) templateControl() Node {
 
 func (t *Tree) parseTemplateName(token item, context string) (name string) {
 	switch token.typ {
-		case itemString, itemRawString:
-			s, err := strconv.Unquote(token.val)
-			if err != nil {
-				t.error(err)
-			}
-			name = s
-		default:
-			t.unexpected(token, context)
+	case itemString, itemRawString:
+		s, err := strconv.Unquote(token.val)
+		if err != nil {
+			t.error(err)
+		}
+		name = s
+	default:
+		t.unexpected(token, context)
 	}
 	return
 }
@@ -713,14 +728,14 @@ func (t *Tree) command() *CommandNode {
 			cmd.append(operand)
 		}
 		switch token := t.next(); token.typ {
-			case itemSpace:
-				continue
-			case itemRightDelim, itemRightParen:
-				t.backup()
-			case itemPipe:
-				// nothing here; break loop below
-			default:
-				t.unexpected(token, "operand")
+		case itemSpace:
+			continue
+		case itemRightDelim, itemRightParen:
+			t.backup()
+		case itemPipe:
+			// nothing here; break loop below
+		default:
+			t.unexpected(token, "operand")
 		}
 		break
 	}
@@ -753,14 +768,14 @@ func (t *Tree) operand() Node {
 		// Obvious parsing errors involving literal values are detected here.
 		// More complex error cases will have to be handled at execution time.
 		switch node.Type() {
-			case NodeField:
-				node = t.newField(chain.Position(), chain.String())
-			case NodeVariable:
-				node = t.newVariable(chain.Position(), chain.String())
-			case NodeBool, NodeString, NodeNumber, NodeNil, NodeDot:
-				t.errorf("unexpected . after term %q", node.String())
-			default:
-				node = chain
+		case NodeField:
+			node = t.newField(chain.Position(), chain.String())
+		case NodeVariable:
+			node = t.newVariable(chain.Position(), chain.String())
+		case NodeBool, NodeString, NodeNumber, NodeNil, NodeDot:
+			t.errorf("unexpected . after term %q", node.String())
+		default:
+			node = chain
 		}
 	}
 	return node
@@ -779,43 +794,41 @@ func (t *Tree) operand() Node {
 // A nil return means the next item is not a term.
 func (t *Tree) term() Node {
 	switch token := t.nextNonSpace(); token.typ {
-		case itemIdentifier:
-			checkFunc := t.Mode & SkipFuncCheck == 0
-			if checkFunc && !t.hasFunction(token.val) {
-				t.errorf("function %q not defined", token.val)
-			}
-			return NewIdentifier(token.val).SetTree(t).SetPos(token.pos)
-		case itemDot:
-			return t.newDot(token.pos)
-		case itemNil:
-			return t.newNil(token.pos)
-		case itemVariable:
-			return t.useVar(token.pos, token.val)
-		case itemField:
-			return t.newField(token.pos, token.val)
-		case itemBool:
-			return t.newBool(token.pos, token.val == "true")
-		case itemCharConstant, itemComplex, itemNumber:
-			number, err := t.newNumber(token.pos, token.val, token.typ)
-			if err != nil {
-				t.error(err)
-			}
-			return number
-		case itemLeftParen:
-			if t.stackDepth >= maxStackDepth {
-				t.errorf("max expression depth exceeded")
-			}
-			t.stackDepth++
-			defer func() {
-				t.stackDepth--
-			}()
-			return t.pipeline("parenthesized pipeline", itemRightParen)
-		case itemString, itemRawString:
-			s, err := strconv.Unquote(token.val)
-			if err != nil {
-				t.error(err)
-			}
-			return t.newString(token.pos, token.val, s)
+	case itemIdentifier:
+		checkFunc := t.Mode&SkipFuncCheck == 0
+		if checkFunc && !t.hasFunction(token.val) {
+			t.errorf("function %q not defined", token.val)
+		}
+		return NewIdentifier(token.val).SetTree(t).SetPos(token.pos)
+	case itemDot:
+		return t.newDot(token.pos)
+	case itemNil:
+		return t.newNil(token.pos)
+	case itemVariable:
+		return t.useVar(token.pos, token.val)
+	case itemField:
+		return t.newField(token.pos, token.val)
+	case itemBool:
+		return t.newBool(token.pos, token.val == "true")
+	case itemCharConstant, itemComplex, itemNumber:
+		number, err := t.newNumber(token.pos, token.val, token.typ)
+		if err != nil {
+			t.error(err)
+		}
+		return number
+	case itemLeftParen:
+		if t.stackDepth >= maxStackDepth {
+			t.errorf("max expression depth exceeded")
+		}
+		t.stackDepth++
+		defer func() { t.stackDepth-- }()
+		return t.pipeline("parenthesized pipeline", itemRightParen)
+	case itemString, itemRawString:
+		s, err := strconv.Unquote(token.val)
+		if err != nil {
+			t.error(err)
+		}
+		return t.newString(token.pos, token.val, s)
 	}
 	t.backup()
 	return nil

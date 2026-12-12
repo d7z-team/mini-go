@@ -1,6 +1,45 @@
 package runtime
 
-import "fmt"
+import (
+	"fmt"
+	"hash/maphash"
+)
+
+// Hash live storage identities without retaining objects or exposing a host
+// address. A function identifies code, independent of captured values.
+func (vm *vm) reflectReferenceID(value vmValue) uint64 {
+	if isNilRuntimeValue(value) {
+		return 0
+	}
+	var key any
+	switch ref := value.payload().(type) {
+	case *vmMap:
+		if ref.managed != nil {
+			key = ref.managed.identity
+		} else {
+			key = ref
+		}
+	case *vmSlice:
+		if ref.managedRef.valid() {
+			key = pointerIdentity{ref.managedOwner, ref.managedRef, ref.managedStartOffset()}
+		} else {
+			key = ref.elementIdentity(0)
+		}
+	case functionRef:
+		key = [2]string{ref.ModulePath, ref.FunctionID}
+	case reflectMethodTarget:
+		key = [2]string{ref.Method.ModulePath, ref.Method.FunctionID}
+	case reflectUnboundMethodTarget:
+		key = [2]string{ref.Method.ModulePath, ref.Method.FunctionID}
+	case reflectMakeFuncTarget:
+		key = [2]string{ref.handler.ModulePath, ref.handler.FunctionID}
+	case *vmPointer, *waitableResource:
+		key = referenceComparableIdentity(ref)
+	default:
+		return 0
+	}
+	return max(uint64(1), maphash.Comparable(vm.referenceSeed, key))
+}
 
 func reflectSameReference(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
 	if len(args) != 2 {
@@ -38,28 +77,27 @@ func reflectSameReference(ctx intrinsicContext, args []vmValue) ([]vmValue, erro
 		}
 	case *vmSlice:
 		right, ok := values[1].payload().(*vmSlice)
-		equal = ok && (left == right || left != nil && right != nil && left.Len == right.Len && reflectSameSliceStart(left, right))
+		equal = ok && sameSliceReference(left, right)
 	}
 	return []vmValue{newVMValue("Bool", equal)}, nil
 }
 
-func reflectSameSliceStart(left, right *vmSlice) bool {
+func (s *vmSlice) managedStartOffset() uint32 {
+	return s.managedBase + uint32(s.Start)*s.managedElem.Stride
+}
+
+func sameSliceReference(left, right *vmSlice) bool {
 	if left == right {
 		return true
 	}
-	if left != nil && right != nil && left.managedHeap != nil && right.managedHeap != nil {
-		return left.managedHeap == right.managedHeap && left.managedRef == right.managedRef &&
-			left.managedBase+uint32(left.Start)*left.managedElem.Stride == right.managedBase+uint32(right.Start)*right.managedElem.Stride
-	}
-	if left == nil || right == nil || left.byteBacked() != right.byteBacked() || left.Start != right.Start {
+	if left == nil || right == nil || left.Len != right.Len {
 		return false
 	}
-	if left.byteBacked() {
-		return left.vmSliceStorage != nil && right.vmSliceStorage != nil &&
-			left.Start < left.vmSliceStorage.capacity && right.Start < right.vmSliceStorage.capacity &&
-			left.vmSliceStorage == right.vmSliceStorage
+	if left.managedHeap != nil && right.managedHeap != nil {
+		return left.managedHeap == right.managedHeap && left.managedRef == right.managedRef &&
+			left.managedStartOffset() == right.managedStartOffset()
 	}
-	return left.vmSliceStorage != nil && right.vmSliceStorage != nil &&
-		left.Start < left.vmSliceStorage.capacity && right.Start < right.vmSliceStorage.capacity &&
-		left.vmSliceStorage == right.vmSliceStorage
+	return left.Start == right.Start && left.vmSliceStorage != nil && left.vmSliceStorage == right.vmSliceStorage &&
+		left.byteBacked() == right.byteBacked() &&
+		left.Start < left.vmSliceStorage.capacity
 }

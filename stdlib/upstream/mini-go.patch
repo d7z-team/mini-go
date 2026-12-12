@@ -1,0 +1,1659 @@
+--- a/bytes/bytes.mgo
++++ b/bytes/bytes.mgo
+@@ -11,7 +11,6 @@
+ 	"math/bits"
+ 	"unicode"
+ 	"unicode/utf8"
+-	_ "unsafe" // for linkname
+ )
+
+ // Equal reports whether a and b
+@@ -620,7 +619,6 @@
+ //
+ // Note that this comment is not part of the doc comment.
+ //
+-//go:linkname Repeat
+
+ // Repeat returns a new byte slice consisting of count copies of b.
+ //
+--- a/crypto/hmac/hmac.mgo
++++ b/crypto/hmac/hmac.mgo
+@@ -22,11 +22,8 @@
+ package hmac
+
+ import (
+-	"goimpl/crypto/boring"
+ 	"goimpl/crypto/fips140/hmac"
+-	"goimpl/crypto/fips140hash"
+-	"goimpl/crypto/fips140only"
+-	"crypto/subtle"
++	"goimpl/crypto/fips140/subtle"
+ 	"hash"
+ )
+
+@@ -37,26 +34,10 @@
+ // the returned Hash does not implement [encoding.BinaryMarshaler]
+ // or [encoding.BinaryUnmarshaler].
+ func New(h func() hash.Hash, key []byte) hash.Hash {
+-	if boring.Enabled {
+-		hm := boring.NewHMAC(h, key)
+-		if hm != nil {
+-			return hm
+-		}
+-		// BoringCrypto did not recognize h, so fall through to standard Go code.
+-	}
+-	h = fips140hash.UnwrapNew(h)
+-	if fips140only.Enforced() {
+-		if len(key) < 112/8 {
+-			panic("crypto/hmac: use of keys shorter than 112 bits is not allowed in FIPS 140-only mode")
+-		}
+-		if !fips140only.ApprovedHash(h()) {
+-			panic("crypto/hmac: use of hash functions other than SHA-2 or SHA-3 is not allowed in FIPS 140-only mode")
+-		}
+-	}
+ 	return hmac.New(h, key)
+ }
+
+-// Equal compares two MACs for equality without leaking timing information.
++// Equal compares two MACs for equality without an early exit on differing bytes.
+ func Equal(mac1, mac2 []byte) bool {
+ 	// We don't have to be constant time if the lengths of the MACs are
+ 	// different as that suggests that a completely different hash function
+--- a/goimpl/crypto/constanttime/constant_time.mgo
++++ b/goimpl/crypto/constanttime/constant_time.mgo
+@@ -35,8 +35,10 @@
+ 	return int(boolToUint8(x <= y))
+ }
+
+-// boolToUint8 is a compiler intrinsic.
+ // It returns 1 for true and 0 for false.
+ func boolToUint8(b bool) uint8 {
+-	panic("unreachable; must be intrinsicified")
++	if b {
++		return 1
++	}
++	return 0
+ }
+--- a/goimpl/crypto/fips140/hmac/hmac.mgo
++++ b/goimpl/crypto/fips140/hmac/hmac.mgo
+@@ -8,10 +8,6 @@
+ package hmac
+
+ import (
+-	"goimpl/crypto/fips140"
+-	"goimpl/crypto/fips140/sha256"
+-	"goimpl/crypto/fips140/sha3"
+-	"goimpl/crypto/fips140/sha512"
+ 	"errors"
+ 	"hash"
+ )
+@@ -38,25 +34,9 @@
+ 	// copy of the key, but rather the marshaled state of outer/inner after
+ 	// opad/ipad has been fed into it.
+ 	marshaled bool
+-
+-	// forHKDF and keyLen are stored to inform the service indicator decision.
+-	forHKDF bool
+-	keyLen  int
+ }
+
+ func (h *HMAC) Sum(in []byte) []byte {
+-	// Per FIPS 140-3 IG C.M, key lengths below 112 bits are only allowed for
+-	// legacy use (i.e. verification only) and we don't support that. However,
+-	// HKDF-Extract uses the HMAC key for the salt, which is allowed to be shorter.
+-	if h.keyLen < 112/8 && !h.forHKDF {
+-		fips140.RecordNonApproved()
+-	}
+-	switch h.inner.(type) {
+-	case *sha256.Digest, *sha512.Digest, *sha3.Digest:
+-	default:
+-		fips140.RecordNonApproved()
+-	}
+-
+ 	origLen := len(in)
+ 	in = h.inner.Sum(in)
+
+@@ -166,7 +146,7 @@
+
+ // New returns a new HMAC hash using the given [hash.Hash] type and key.
+ func New[H hash.Hash](h func() H, key []byte) *HMAC {
+-	hm := &HMAC{keyLen: len(key)}
++	hm := &HMAC{}
+ 	hm.outer = h()
+ 	hm.inner = h()
+ 	unique := true
+@@ -202,8 +182,3 @@
+
+ 	return hm
+ }
+-
+-// MarkAsUsedInKDF records that this HMAC instance is used as part of a KDF.
+-func MarkAsUsedInKDF(h *HMAC) {
+-	h.forHKDF = true
+-}
+--- a/goimpl/crypto/fips140/sha256/sha256.mgo
++++ b/goimpl/crypto/fips140/sha256/sha256.mgo
+@@ -7,7 +7,6 @@
+ package sha256
+
+ import (
+-	"goimpl/crypto/fips140"
+ 	"goimpl/byteorder"
+ 	"errors"
+ 	"hash"
+@@ -198,7 +197,6 @@
+ }
+
+ func (d *Digest) Sum(in []byte) []byte {
+-	fips140.RecordApproved()
+ 	// Make a copy of d so that caller can keep writing and summing.
+ 	d0 := *d
+ 	hash := d0.checkSum()
+--- a/crypto/sha256/sha256.mgo
++++ b/crypto/sha256/sha256.mgo
+@@ -7,16 +7,9 @@
+ package sha256
+
+ import (
+-	"crypto"
+-	"goimpl/crypto/boring"
+ 	"goimpl/crypto/fips140/sha256"
+ 	"hash"
+ )
+-
+-func init() {
+-	crypto.RegisterHash(crypto.SHA224, New224)
+-	crypto.RegisterHash(crypto.SHA256, New)
+-}
+
+ // The size of a SHA256 checksum in bytes.
+ const Size = 32
+@@ -32,9 +25,6 @@
+ // [encoding.BinaryUnmarshaler] to marshal and unmarshal the internal
+ // state of the hash.
+ func New() hash.Hash {
+-	if boring.Enabled {
+-		return boring.NewSHA256()
+-	}
+ 	return sha256.New()
+ }
+
+@@ -43,17 +33,11 @@
+ // [encoding.BinaryUnmarshaler] to marshal and unmarshal the internal
+ // state of the hash.
+ func New224() hash.Hash {
+-	if boring.Enabled {
+-		return boring.NewSHA224()
+-	}
+ 	return sha256.New224()
+ }
+
+ // Sum256 returns the SHA256 checksum of the data.
+ func Sum256(data []byte) [Size]byte {
+-	if boring.Enabled {
+-		return boring.SHA256(data)
+-	}
+ 	h := New()
+ 	h.Write(data)
+ 	var sum [Size]byte
+@@ -63,9 +47,6 @@
+
+ // Sum224 returns the SHA224 checksum of the data.
+ func Sum224(data []byte) [Size224]byte {
+-	if boring.Enabled {
+-		return boring.SHA224(data)
+-	}
+ 	h := New224()
+ 	h.Write(data)
+ 	var sum [Size224]byte
+--- a/encoding/json/decode.mgo
++++ b/encoding/json/decode.mgo
+@@ -210,6 +210,7 @@
+
+ // decodeState represents the state while decoding a JSON value.
+ type decodeState struct {
++	fields                map[reflect.Type]structFields
+ 	data                  []byte
+ 	off                   int // next read offset in data
+ 	opcode                int // last read result
+@@ -596,7 +597,6 @@
+ }
+
+ var nullLiteral = []byte("null")
+-var textUnmarshalerType = reflect.TypeFor[encoding.TextUnmarshaler]()
+
+ // object consumes an object from d.data[d.off-1:], decoding into v.
+ // The first byte ('{') of the object has been read already.
+@@ -638,7 +638,7 @@
+ 			reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+ 			reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+ 		default:
+-			if !reflect.PointerTo(t.Key()).Implements(textUnmarshalerType) {
++			if !reflect.PointerTo(t.Key()).Implements(reflect.TypeFor[encoding.TextUnmarshaler]()) {
+ 				d.saveError(&UnmarshalTypeError{Value: "object", Type: t, Offset: int64(d.off)})
+ 				d.skip()
+ 				return nil
+@@ -648,7 +648,14 @@
+ 			v.Set(reflect.MakeMap(t))
+ 		}
+ 	case reflect.Struct:
+-		fields = cachedTypeFields(t)
++		if d.fields == nil {
++			d.fields = make(map[reflect.Type]structFields)
++		}
++		var ok bool
++		if fields, ok = d.fields[t]; !ok {
++			fields = encoderCache(nil).typeFields(t)
++			d.fields[t] = fields
++		}
+ 		// ok
+ 	default:
+ 		d.saveError(&UnmarshalTypeError{Value: "object", Type: t, Offset: int64(d.off)})
+@@ -773,7 +780,7 @@
+ 		if v.Kind() == reflect.Map {
+ 			kt := t.Key()
+ 			var kv reflect.Value
+-			if reflect.PointerTo(kt).Implements(textUnmarshalerType) {
++			if reflect.PointerTo(kt).Implements(reflect.TypeFor[encoding.TextUnmarshaler]()) {
+ 				kv = reflect.New(kt)
+ 				if err := d.literalStore(item, kv, true); err != nil {
+ 					return err
+@@ -845,8 +852,6 @@
+ 	return f, nil
+ }
+
+-var numberType = reflect.TypeFor[Number]()
+-
+ // literalStore decodes a literal stored in item into v.
+ //
+ // fromQuoted indicates whether this literal came from unwrapping a
+@@ -955,7 +960,7 @@
+ 			v.SetBytes(b[:n])
+ 		case reflect.String:
+ 			t := string(s)
+-			if v.Type() == numberType && !isValidNumber(t) {
++			if v.Type() == reflect.TypeFor[Number]() && !isValidNumber(t) {
+ 				return fmt.Errorf("json: invalid number literal, trying to unmarshal %q into Number", item)
+ 			}
+ 			v.SetString(t)
+@@ -976,7 +981,7 @@
+ 		}
+ 		switch v.Kind() {
+ 		default:
+-			if v.Kind() == reflect.String && v.Type() == numberType {
++			if v.Kind() == reflect.String && v.Type() == reflect.TypeFor[Number]() {
+ 				// s must be a valid number, because it's
+ 				// already been tokenized.
+ 				v.SetString(string(item))
+--- a/encoding/json/encode.mgo
++++ b/encoding/json/encode.mgo
+@@ -305,7 +305,7 @@
+ 	ptrSeen  map[any]struct{}
+ }
+
+-const startDetectingCyclesAfter = 1000
++const startDetectingCyclesAfter = 16 // Check before nested calls exhaust the VM frame budget.
+
+ var encodeStatePool sync.Pool
+
+@@ -337,6 +337,7 @@
+ 			}
+ 		}
+ 	}()
++	opts.cache = make(encoderCache)
+ 	e.reflectValue(reflect.ValueOf(v), opts)
+ 	return nil
+ }
+@@ -361,10 +362,15 @@
+ }
+
+ func (e *encodeState) reflectValue(v reflect.Value, opts encOpts) {
+-	valueEncoder(v)(e, v, opts)
++	if !v.IsValid() {
++		invalidValueEncoder(e, v, opts)
++		return
++	}
++	opts.cache.typeEncoder(v.Type())(e, v, opts)
+ }
+
+ type encOpts struct {
++	cache encoderCache
+ 	// quoted causes primitive fields to be encoded inside JSON strings.
+ 	quoted bool
+ 	// escapeHTML causes '<', '>', and '&' to be escaped in JSON strings.
+@@ -373,63 +379,39 @@
+
+ type encoderFunc func(e *encodeState, v reflect.Value, opts encOpts)
+
+-var encoderCache sync.Map // map[reflect.Type]encoderFunc
+-
+-func valueEncoder(v reflect.Value) encoderFunc {
+-	if !v.IsValid() {
+-		return invalidValueEncoder
+-	}
+-	return typeEncoder(v.Type())
+-}
+-
+-func typeEncoder(t reflect.Type) encoderFunc {
+-	if fi, ok := encoderCache.Load(t); ok {
+-		return fi.(encoderFunc)
+-	}
+-
+-	// To deal with recursive types, populate the map with an
+-	// indirect func before we build it. If the type is recursive,
+-	// the second lookup for the type will return the indirect func.
+-	//
+-	// This indirect func is only used for recursive types,
+-	// and briefly during racing calls to typeEncoder.
+-	indirect := sync.OnceValue(func() encoderFunc {
+-		return newTypeEncoder(t, true)
+-	})
+-	fi, loaded := encoderCache.LoadOrStore(t, encoderFunc(func(e *encodeState, v reflect.Value, opts encOpts) {
+-		indirect()(e, v, opts)
+-	}))
+-	if loaded {
+-		return fi.(encoderFunc)
+-	}
+-
+-	f := indirect()
+-	encoderCache.Store(t, f)
++// Type metadata and encoder functions belong to the calling code revision.
++// Share them only for the duration of a single Marshal or Encode.
++type encoderCache map[reflect.Type]encoderFunc
++
++func (cache encoderCache) typeEncoder(t reflect.Type) encoderFunc {
++	if f := cache[t]; f != nil {
++		return f
++	}
++	// A recursive field can refer back to the encoder under construction.
++	var f encoderFunc
++	cache[t] = func(e *encodeState, v reflect.Value, opts encOpts) { f(e, v, opts) }
++	f = cache.newTypeEncoder(t, true)
++	cache[t] = f
+ 	return f
+ }
+-
+-var (
+-	marshalerType     = reflect.TypeFor[Marshaler]()
+-	textMarshalerType = reflect.TypeFor[encoding.TextMarshaler]()
+-)
+
+ // newTypeEncoder constructs an encoderFunc for a type.
+ // The returned encoder only checks CanAddr when allowAddr is true.
+-func newTypeEncoder(t reflect.Type, allowAddr bool) encoderFunc {
++func (cache encoderCache) newTypeEncoder(t reflect.Type, allowAddr bool) encoderFunc {
+ 	// If we have a non-pointer value whose type implements
+ 	// Marshaler with a value receiver, then we're better off taking
+ 	// the address of the value - otherwise we end up with an
+ 	// allocation as we cast the value to an interface.
+-	if t.Kind() != reflect.Pointer && allowAddr && reflect.PointerTo(t).Implements(marshalerType) {
+-		return newCondAddrEncoder(addrMarshalerEncoder, newTypeEncoder(t, false))
+-	}
+-	if t.Implements(marshalerType) {
++	if t.Kind() != reflect.Pointer && allowAddr && reflect.PointerTo(t).Implements(reflect.TypeFor[Marshaler]()) {
++		return newCondAddrEncoder(addrMarshalerEncoder, cache.newTypeEncoder(t, false))
++	}
++	if t.Implements(reflect.TypeFor[Marshaler]()) {
+ 		return marshalerEncoder
+ 	}
+-	if t.Kind() != reflect.Pointer && allowAddr && reflect.PointerTo(t).Implements(textMarshalerType) {
+-		return newCondAddrEncoder(addrTextMarshalerEncoder, newTypeEncoder(t, false))
+-	}
+-	if t.Implements(textMarshalerType) {
++	if t.Kind() != reflect.Pointer && allowAddr && reflect.PointerTo(t).Implements(reflect.TypeFor[encoding.TextMarshaler]()) {
++		return newCondAddrEncoder(addrTextMarshalerEncoder, cache.newTypeEncoder(t, false))
++	}
++	if t.Implements(reflect.TypeFor[encoding.TextMarshaler]()) {
+ 		return textMarshalerEncoder
+ 	}
+
+@@ -441,23 +423,23 @@
+ 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+ 		return uintEncoder
+ 	case reflect.Float32:
+-		return float32Encoder
++		return floatEncoder(32).encode
+ 	case reflect.Float64:
+-		return float64Encoder
++		return floatEncoder(64).encode
+ 	case reflect.String:
+ 		return stringEncoder
+ 	case reflect.Interface:
+ 		return interfaceEncoder
+ 	case reflect.Struct:
+-		return newStructEncoder(t)
++		return cache.newStructEncoder(t)
+ 	case reflect.Map:
+-		return newMapEncoder(t)
++		return cache.newMapEncoder(t)
+ 	case reflect.Slice:
+-		return newSliceEncoder(t)
++		return cache.newSliceEncoder(t)
+ 	case reflect.Array:
+-		return newArrayEncoder(t)
++		return cache.newArrayEncoder(t)
+ 	case reflect.Pointer:
+-		return newPtrEncoder(t)
++		return cache.newPtrEncoder(t)
+ 	default:
+ 		return unsupportedTypeEncoder
+ 	}
+@@ -599,13 +581,8 @@
+ 	e.Write(b)
+ }
+
+-var (
+-	float32Encoder = (floatEncoder(32)).encode
+-	float64Encoder = (floatEncoder(64)).encode
+-)
+-
+ func stringEncoder(e *encodeState, v reflect.Value, opts encOpts) {
+-	if v.Type() == numberType {
++	if v.Type() == reflect.TypeFor[Number]() {
+ 		numStr := v.String()
+ 		// In Go1.5 the empty string encodes to "0", while this is not a valid number literal
+ 		// we keep compatibility so check validity after this.
+@@ -750,8 +727,8 @@
+ 	}
+ }
+
+-func newStructEncoder(t reflect.Type) encoderFunc {
+-	se := structEncoder{fields: cachedTypeFields(t)}
++func (cache encoderCache) newStructEncoder(t reflect.Type) encoderFunc {
++	se := structEncoder{fields: cache.typeFields(t)}
+ 	return se.encode
+ }
+
+@@ -767,7 +744,7 @@
+ 	if e.ptrLevel++; e.ptrLevel > startDetectingCyclesAfter {
+ 		// We're a large number of nested ptrEncoder.encode calls deep;
+ 		// start checking if we've run into a pointer cycle.
+-		ptr := v.UnsafePointer()
++		ptr := v.Pointer()
+ 		if _, ok := e.ptrSeen[ptr]; ok {
+ 			e.error(&UnsupportedValueError{v, fmt.Sprintf("encountered a cycle via %s", v.Type())})
+ 		}
+@@ -804,17 +781,17 @@
+ 	e.ptrLevel--
+ }
+
+-func newMapEncoder(t reflect.Type) encoderFunc {
++func (cache encoderCache) newMapEncoder(t reflect.Type) encoderFunc {
+ 	switch t.Key().Kind() {
+ 	case reflect.String,
+ 		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+ 		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+ 	default:
+-		if !t.Key().Implements(textMarshalerType) {
++		if !t.Key().Implements(reflect.TypeFor[encoding.TextMarshaler]()) {
+ 			return unsupportedTypeEncoder
+ 		}
+ 	}
+-	me := mapEncoder{typeEncoder(t.Elem())}
++	me := mapEncoder{cache.typeEncoder(t.Elem())}
+ 	return me.encode
+ }
+
+@@ -848,9 +825,9 @@
+ 		// Here we use a struct to memorize the pointer to the first element of the slice
+ 		// and its length.
+ 		ptr := struct {
+-			ptr any // always an unsafe.Pointer, but avoids a dependency on package unsafe
++			ptr uintptr
+ 			len int
+-		}{v.UnsafePointer(), v.Len()}
++		}{v.Pointer(), v.Len()}
+ 		if _, ok := e.ptrSeen[ptr]; ok {
+ 			e.error(&UnsupportedValueError{v, fmt.Sprintf("encountered a cycle via %s", v.Type())})
+ 		}
+@@ -861,15 +838,15 @@
+ 	e.ptrLevel--
+ }
+
+-func newSliceEncoder(t reflect.Type) encoderFunc {
++func (cache encoderCache) newSliceEncoder(t reflect.Type) encoderFunc {
+ 	// Byte slices get special treatment; arrays don't.
+ 	if t.Elem().Kind() == reflect.Uint8 {
+ 		p := reflect.PointerTo(t.Elem())
+-		if !p.Implements(marshalerType) && !p.Implements(textMarshalerType) {
++		if !p.Implements(reflect.TypeFor[Marshaler]()) && !p.Implements(reflect.TypeFor[encoding.TextMarshaler]()) {
+ 			return encodeByteSlice
+ 		}
+ 	}
+-	enc := sliceEncoder{newArrayEncoder(t)}
++	enc := sliceEncoder{cache.newArrayEncoder(t)}
+ 	return enc.encode
+ }
+
+@@ -889,8 +866,8 @@
+ 	e.WriteByte(']')
+ }
+
+-func newArrayEncoder(t reflect.Type) encoderFunc {
+-	enc := arrayEncoder{typeEncoder(t.Elem())}
++func (cache encoderCache) newArrayEncoder(t reflect.Type) encoderFunc {
++	enc := arrayEncoder{cache.typeEncoder(t.Elem())}
+ 	return enc.encode
+ }
+
+@@ -917,8 +894,8 @@
+ 	e.ptrLevel--
+ }
+
+-func newPtrEncoder(t reflect.Type) encoderFunc {
+-	enc := ptrEncoder{typeEncoder(t.Elem())}
++func (cache encoderCache) newPtrEncoder(t reflect.Type) encoderFunc {
++	enc := ptrEncoder{cache.typeEncoder(t.Elem())}
+ 	return enc.encode
+ }
+
+@@ -1085,9 +1062,8 @@
+ 	IsZero() bool
+ }
+
+-var isZeroerType = reflect.TypeFor[isZeroer]()
+-
+-func typeFields(t reflect.Type) structFields {
++func (cache encoderCache) typeFields(t reflect.Type) structFields {
++	isZeroerType := reflect.TypeFor[isZeroer]()
+ 	// Anonymous fields to explore at the current level and the next.
+ 	current := []field{}
+ 	next := []field{{typ: t}}
+@@ -1291,9 +1267,11 @@
+ 		return slices.Compare(i.index, j.index)
+ 	})
+
+-	for i := range fields {
+-		f := &fields[i]
+-		f.encoder = typeEncoder(typeByIndex(t, f.index))
++	if cache != nil {
++		for i := range fields {
++			f := &fields[i]
++			f.encoder = cache.typeEncoder(typeByIndex(t, f.index))
++		}
+ 	}
+ 	exactNameIndex := make(map[string]*field, len(fields))
+ 	foldedNameIndex := make(map[string]*field, len(fields))
+@@ -1323,17 +1301,6 @@
+ 	return fields[0], true
+ }
+
+-var fieldCache sync.Map // map[reflect.Type]structFields
+-
+-// cachedTypeFields is like typeFields but uses a cache to avoid repeated work.
+-func cachedTypeFields(t reflect.Type) structFields {
+-	if f, ok := fieldCache.Load(t); ok {
+-		return f.(structFields)
+-	}
+-	f, _ := fieldCache.LoadOrStore(t, typeFields(t))
+-	return f.(structFields)
+-}
+-
+ func mayAppendQuote(b []byte, quoted bool) []byte {
+ 	if quoted {
+ 		b = append(b, '"')
+--- a/encoding/json/scanner.mgo
++++ b/encoding/json/scanner.mgo
+@@ -84,14 +84,13 @@
+ 	bytes int64
+ }
+
+-var scannerPool = sync.Pool{
+-	New: func() any {
+-		return &scanner{}
+-	},
+-}
++var scannerPool sync.Pool
+
+ func newScanner() *scanner {
+-	scan := scannerPool.Get().(*scanner)
++	scan, _ := scannerPool.Get().(*scanner)
++	if scan == nil {
++		scan = new(scanner)
++	}
+ 	// scan.reset by design doesn't set bytes to zero
+ 	scan.bytes = 0
+ 	scan.reset()
+@@ -103,6 +102,8 @@
+ 	if len(scan.parseState) > 1024 {
+ 		scan.parseState = nil
+ 	}
++	scan.step = nil
++	scan.err = nil
+ 	scannerPool.Put(scan)
+ }
+
+--- a/errors/join.mgo
++++ b/errors/join.mgo
+@@ -3,10 +3,6 @@
+ // license that can be found in the LICENSE file.
+
+ package errors
+-
+-import (
+-	"unsafe"
+-)
+
+ // Join returns an error that wraps the given errors.
+ // Any nil error values are discarded.
+@@ -55,7 +51,7 @@
+ 		b = append(b, err.Error()...)
+ 	}
+ 	// At this point, b has at least one byte '\n'.
+-	return unsafe.String(&b[0], len(b))
++	return string(b)
+ }
+
+ func (e *joinError) Unwrap() []error {
+--- a/fmt/doc.mgo
++++ b/fmt/doc.mgo
+@@ -10,7 +10,7 @@
+ # Printing
+
+ There are four families of printing functions defined by their output destination.
+-[Print], [Println] and [Printf] write to [os.Stdout];
++[Print], [Println] and [Printf] write to the host console's standard output;
+ [Sprint], [Sprintln] and [Sprintf] return a string;
+ [Fprint], [Fprintln] and [Fprintf] write to an [io.Writer]; and
+ [Append], [Appendln] and [Appendf] append the output to a byte slice.
+@@ -74,11 +74,11 @@
+
+ Slice:
+
+-	%p	address of 0th element in base 16 notation, with leading 0x
++	%p	VM identifier of the slice start in base 16, with leading 0x
+
+ Pointer:
+
+-	%p	base 16 notation, with leading 0x
++	%p	VM identifier in base 16, with leading 0x
+ 	The %b, %d, %o, %x and %X verbs also work with pointers,
+ 	formatting the value exactly as if it were an integer.
+
+@@ -301,8 +301,6 @@
+
+ Many packages whose APIs involve string formatting expose a trio of
+ functions similar to [Print], [Printf], and [Println].
+-For example, the [log.Print], [log.Printf] and [log.Println] functions
+-forward their arguments to the corresponding functions in this package.
+ To avoid confusion, other wrapper functions should follow the naming
+ and behavioral conventions established by this package.
+ In particular, a single function should not choose between literal
+@@ -312,7 +310,7 @@
+ # Scanning
+
+ An analogous set of functions scans formatted text to yield
+-values.  [Scan], [Scanf] and [Scanln] read from [os.Stdin]; [Fscan],
++values.  [Scan], [Scanf] and [Scanln] read from the host console's standard input; [Fscan],
+ [Fscanf] and [Fscanln] read from a specified [io.Reader]; [Sscan],
+ [Sscanf] and [Sscanln] read from an argument string.
+
+--- a/fmt/print.mgo
++++ b/fmt/print.mgo
+@@ -7,7 +7,6 @@
+ import (
+ 	"goimpl/fmtsort"
+ 	"io"
+-	"os"
+ 	"reflect"
+ 	"strconv"
+ 	"sync"
+@@ -137,13 +136,14 @@
+ 	wrappedErrs []int
+ }
+
+-var ppFree = sync.Pool{
+-	New: func() any { return new(pp) },
+-}
++var ppFree sync.Pool
+
+ // newPrinter allocates a new pp struct or grabs a cached one.
+ func newPrinter() *pp {
+-	p := ppFree.Get().(*pp)
++	p, _ := ppFree.Get().(*pp)
++	if p == nil {
++		p = new(pp)
++	}
+ 	p.panicking = false
+ 	p.erroring = false
+ 	p.wrapErrs = false
+@@ -222,7 +222,7 @@
+ // Printf formats according to a format specifier and writes to standard output.
+ // It returns the number of bytes written and any write error encountered.
+ func Printf(format string, a ...any) (n int, err error) {
+-	return Fprintf(os.Stdout, format, a...)
++	return Fprintf(consoleWriter{}, format, a...)
+ }
+
+ // Sprintf formats according to a format specifier and returns the resulting string.
+@@ -261,7 +261,7 @@
+ // Spaces are added between operands when neither is a string.
+ // It returns the number of bytes written and any write error encountered.
+ func Print(a ...any) (n int, err error) {
+-	return Fprint(os.Stdout, a...)
++	return Fprint(consoleWriter{}, a...)
+ }
+
+ // Sprint formats using the default formats for its operands and returns the resulting string.
+@@ -304,7 +304,7 @@
+ // Spaces are always added between operands and a newline is appended.
+ // It returns the number of bytes written and any write error encountered.
+ func Println(a ...any) (n int, err error) {
+-	return Fprintln(os.Stdout, a...)
++	return Fprintln(consoleWriter{}, a...)
+ }
+
+ // Sprintln formats using the default formats for its operands and returns the resulting string.
+@@ -543,7 +543,7 @@
+ 	var u uintptr
+ 	switch value.Kind() {
+ 	case reflect.Chan, reflect.Func, reflect.Map, reflect.Pointer, reflect.Slice, reflect.UnsafePointer:
+-		u = uintptr(value.UnsafePointer())
++		u = value.Pointer()
+ 	default:
+ 		p.badVerb(arg, value, verb)
+ 		return
+@@ -902,7 +902,7 @@
+ 	case reflect.Pointer:
+ 		// pointer to array or slice or struct? ok at top level
+ 		// but not embedded (avoid loops)
+-		if depth == 0 && f.UnsafePointer() != nil {
++		if depth == 0 && !f.IsNil() {
+ 			switch a := f.Elem(); a.Kind() {
+ 			case reflect.Array, reflect.Slice, reflect.Struct, reflect.Map:
+ 				p.buf.writeByte('&')
+--- a/fmt/scan.mgo
++++ b/fmt/scan.mgo
+@@ -8,7 +8,6 @@
+ 	"errors"
+ 	"io"
+ 	"math"
+-	"os"
+ 	"reflect"
+ 	"strconv"
+ 	"sync"
+@@ -61,13 +60,13 @@
+ // as space. It returns the number of items successfully scanned.
+ // If that is less than the number of arguments, err will report why.
+ func Scan(a ...any) (n int, err error) {
+-	return Fscan(os.Stdin, a...)
++	return Fscan(consoleReader{}, a...)
+ }
+
+ // Scanln is similar to [Scan], but stops scanning at a newline and
+ // after the final item there must be a newline or EOF.
+ func Scanln(a ...any) (n int, err error) {
+-	return Fscanln(os.Stdin, a...)
++	return Fscanln(consoleReader{}, a...)
+ }
+
+ // Scanf scans text read from standard input, storing successive
+@@ -78,7 +77,7 @@
+ // The one exception: the verb %c always scans the next rune in the
+ // input, even if it is a space (or tab etc.) or newline.
+ func Scanf(format string, a ...any) (n int, err error) {
+-	return Fscanf(os.Stdin, format, a...)
++	return Fscanf(consoleReader{}, format, a...)
+ }
+
+ type stringReader string
+@@ -375,13 +374,14 @@
+ 	return nil
+ }
+
+-var ssFree = sync.Pool{
+-	New: func() any { return new(ss) },
+-}
++var ssFree sync.Pool
+
+ // newScanState allocates a new ss struct or grab a cached one.
+ func newScanState(r io.Reader, nlIsSpace, nlIsEnd bool) (s *ss, old ssave) {
+-	s = ssFree.Get().(*ss)
++	s, _ = ssFree.Get().(*ss)
++	if s == nil {
++		s = new(ss)
++	}
+ 	if rs, ok := r.(io.RuneScanner); ok {
+ 		s.rs = rs
+ 	} else {
+--- a/hash/crc32/crc32.mgo
++++ b/hash/crc32/crc32.mgo
+@@ -17,7 +17,6 @@
+ 	"hash"
+ 	"goimpl/byteorder"
+ 	"sync"
+-	"sync/atomic"
+ )
+
+ // The size of a CRC-32 checksum in bytes.
+@@ -43,89 +42,23 @@
+ // Table is a 256-word table representing the polynomial for efficient processing.
+ type Table [256]uint32
+
+-// This file makes use of functions implemented in architecture-specific files.
+-// The interface that they implement is as follows:
+-//
+-//    // archAvailableIEEE reports whether an architecture-specific CRC32-IEEE
+-//    // algorithm is available.
+-//    archAvailableIEEE() bool
+-//
+-//    // archInitIEEE initializes the architecture-specific CRC3-IEEE algorithm.
+-//    // It can only be called if archAvailableIEEE() returns true.
+-//    archInitIEEE()
+-//
+-//    // archUpdateIEEE updates the given CRC32-IEEE. It can only be called if
+-//    // archInitIEEE() was previously called.
+-//    archUpdateIEEE(crc uint32, p []byte) uint32
+-//
+-//    // archAvailableCastagnoli reports whether an architecture-specific
+-//    // CRC32-C algorithm is available.
+-//    archAvailableCastagnoli() bool
+-//
+-//    // archInitCastagnoli initializes the architecture-specific CRC32-C
+-//    // algorithm. It can only be called if archAvailableCastagnoli() returns
+-//    // true.
+-//    archInitCastagnoli()
+-//
+-//    // archUpdateCastagnoli updates the given CRC32-C. It can only be called
+-//    // if archInitCastagnoli() was previously called.
+-//    archUpdateCastagnoli(crc uint32, p []byte) uint32
+-
+-// castagnoliTable points to a lazily initialized Table for the Castagnoli
+-// polynomial. MakeTable will always return this value when asked to make a
+-// Castagnoli table so we can compare against it to find when the caller is
+-// using this polynomial.
+-var castagnoliTable *Table
+-var castagnoliTable8 *slicing8Table
+-var updateCastagnoli func(crc uint32, p []byte) uint32
+-var haveCastagnoli atomic.Bool
+-
+-var castagnoliInitOnce = sync.OnceFunc(func() {
+-	castagnoliTable = simpleMakeTable(Castagnoli)
+-
+-	if archAvailableCastagnoli() {
+-		archInitCastagnoli()
+-		updateCastagnoli = archUpdateCastagnoli
+-	} else {
+-		// Initialize the slicing-by-8 table.
+-		castagnoliTable8 = slicingMakeTable(Castagnoli)
+-		updateCastagnoli = func(crc uint32, p []byte) uint32 {
+-			return slicingUpdate(crc, castagnoliTable8, p)
+-		}
+-	}
+-
+-	haveCastagnoli.Store(true)
+-})
++// The VM uses generic slicing tables. Keep only the tables in global
++// storage so warm instances do not retain callbacks into retired code.
++var castagnoliTable = simpleMakeTable(Castagnoli)
+
+ // IEEETable is the table for the [IEEE] polynomial.
+ var IEEETable = simpleMakeTable(IEEE)
+
+-// ieeeTable8 is the slicing8Table for IEEE
+-var ieeeTable8 *slicing8Table
+-var updateIEEE func(crc uint32, p []byte) uint32
+-
+-var ieeeInitOnce = sync.OnceFunc(func() {
+-	if archAvailableIEEE() {
+-		archInitIEEE()
+-		updateIEEE = archUpdateIEEE
+-	} else {
+-		// Initialize the slicing-by-8 table.
+-		ieeeTable8 = slicingMakeTable(IEEE)
+-		updateIEEE = func(crc uint32, p []byte) uint32 {
+-			return slicingUpdate(crc, ieeeTable8, p)
+-		}
+-	}
+-})
++var ieeeOnce, castagnoliOnce sync.Once
++var ieeeTable8, castagnoliTable8 *slicing8Table
+
+ // MakeTable returns a [Table] constructed from the specified polynomial.
+ // The contents of this [Table] must not be modified.
+ func MakeTable(poly uint32) *Table {
+ 	switch poly {
+ 	case IEEE:
+-		ieeeInitOnce()
+ 		return IEEETable
+ 	case Castagnoli:
+-		castagnoliInitOnce()
+ 		return castagnoliTable
+ 	default:
+ 		return simpleMakeTable(poly)
+@@ -144,9 +77,6 @@
+ // implements [encoding.BinaryMarshaler] and [encoding.BinaryUnmarshaler] to
+ // marshal and unmarshal the internal state of the hash.
+ func New(tab *Table) hash.Hash32 {
+-	if tab == IEEETable {
+-		ieeeInitOnce()
+-	}
+ 	return &digest{0, tab}
+ }
+
+@@ -199,31 +129,22 @@
+ 	return &r, nil
+ }
+
+-func update(crc uint32, tab *Table, p []byte, checkInitIEEE bool) uint32 {
+-	switch {
+-	case haveCastagnoli.Load() && tab == castagnoliTable:
+-		return updateCastagnoli(crc, p)
+-	case tab == IEEETable:
+-		if checkInitIEEE {
+-			ieeeInitOnce()
+-		}
+-		return updateIEEE(crc, p)
++// Update returns the result of adding the bytes in p to the crc.
++func Update(crc uint32, tab *Table, p []byte) uint32 {
++	switch tab {
++	case castagnoliTable:
++		castagnoliOnce.Do(func() { castagnoliTable8 = slicingMakeTable(Castagnoli) })
++		return slicingUpdate(crc, castagnoliTable8, p)
++	case IEEETable:
++		ieeeOnce.Do(func() { ieeeTable8 = slicingMakeTable(IEEE) })
++		return slicingUpdate(crc, ieeeTable8, p)
+ 	default:
+ 		return simpleUpdate(crc, tab, p)
+ 	}
+ }
+
+-// Update returns the result of adding the bytes in p to the crc.
+-func Update(crc uint32, tab *Table, p []byte) uint32 {
+-	// Unfortunately, because IEEETable is exported, IEEE may be used without a
+-	// call to MakeTable. We have to make sure it gets initialized in that case.
+-	return update(crc, tab, p, true)
+-}
+-
+ func (d *digest) Write(p []byte) (n int, err error) {
+-	// We only create digest objects through New() which takes care of
+-	// initialization in this case.
+-	d.crc = update(d.crc, d.tab, p, false)
++	d.crc = Update(d.crc, d.tab, p)
+ 	return len(p), nil
+ }
+
+@@ -241,8 +162,7 @@
+ // ChecksumIEEE returns the CRC-32 checksum of data
+ // using the [IEEE] polynomial.
+ func ChecksumIEEE(data []byte) uint32 {
+-	ieeeInitOnce()
+-	return updateIEEE(0, data)
++	return Update(0, IEEETable, data)
+ }
+
+ // tableSum returns the IEEE checksum of table t.
+--- a/goimpl/bytealg/bytealg.mgo
++++ b/goimpl/bytealg/bytealg.mgo
+@@ -3,27 +3,6 @@
+ // license that can be found in the LICENSE file.
+
+ package bytealg
+-
+-import (
+-	"goimpl/cpu"
+-	"unsafe"
+-)
+-
+-// Offsets into internal/cpu records for use in assembly.
+-const (
+-	offsetPPC64HasPOWER9 = unsafe.Offsetof(cpu.PPC64.IsPOWER9)
+-
+-	offsetRISCV64HasV = unsafe.Offsetof(cpu.RISCV64.HasV)
+-
+-	offsetLOONG64HasLSX  = unsafe.Offsetof(cpu.Loong64.HasLSX)
+-	offsetLOONG64HasLASX = unsafe.Offsetof(cpu.Loong64.HasLASX)
+-
+-	offsetS390xHasVX = unsafe.Offsetof(cpu.S390X.HasVX)
+-
+-	offsetX86HasSSE42  = unsafe.Offsetof(cpu.X86.HasSSE42)
+-	offsetX86HasAVX2   = unsafe.Offsetof(cpu.X86.HasAVX2)
+-	offsetX86HasPOPCNT = unsafe.Offsetof(cpu.X86.HasPOPCNT)
+-)
+
+ // MaxLen is the maximum length of the string to be searched for (argument b) in Index.
+ // If MaxLen is not 0, make sure MaxLen >= 4.
+@@ -116,8 +95,5 @@
+ 	return -1
+ }
+
+-// MakeNoZero makes a slice of length n and capacity of at least n Bytes
+-// without zeroing the bytes (including the bytes between len and cap).
+-// It is the caller's responsibility to ensure uninitialized bytes
+-// do not leak to the end user.
+-func MakeNoZero(n int) []byte
++// MakeNoZero allocates zeroed storage in the VM.
++func MakeNoZero(n int) []byte { return make([]byte, n) }
+--- a/goimpl/bytealg/compare_generic.mgo
++++ b/goimpl/bytealg/compare_generic.mgo
+@@ -3,8 +3,6 @@
+ // license that can be found in the LICENSE file.
+
+ package bytealg
+-
+-import _ "unsafe" // for go:linkname
+
+ func Compare(a, b []byte) int {
+ 	l := len(a)
+@@ -49,7 +47,7 @@
+ // Do not remove or change the type signature.
+ // See go.dev/issue/67401.
+ //
+-//go:linkname runtime_cmpstring runtime.cmpstring
++
+ func runtime_cmpstring(a, b string) int {
+ 	l := len(a)
+ 	if len(b) < l {
+--- a/goimpl/bytealg/indexbyte_generic.mgo
++++ b/goimpl/bytealg/indexbyte_generic.mgo
+@@ -2,11 +2,9 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+
+-// Avoid IndexByte and IndexByteString on Plan 9 because it uses
+-// SSE instructions on x86 machines, and those are classified as
+-// floating point instructions, which are illegal in a note handler.
++package bytealg
+
+-package bytealg
++import "vm/asm"
+
+ func IndexByte(b []byte, c byte) int {
+ 	for i, x := range b {
+@@ -18,6 +16,21 @@
+ }
+
+ func IndexByteString(s string, c byte) int {
++	// Each VM search instruction handles at most 4096 bytes.
++	if asm.Has("find_byte") {
++		for start := 0; start < len(s); {
++			end := start + min(4096, len(s)-start)
++			found := asm {
++				index := find_byte s, start, end, c
++				yield index
++			}
++			if found >= 0 {
++				return found
++			}
++			start = end
++		}
++		return -1
++	}
+ 	for i := 0; i < len(s); i++ {
+ 		if s[i] == c {
+ 			return i
+--- a/goimpl/chacha8rand/chacha8.mgo
++++ b/goimpl/chacha8rand/chacha8.mgo
+@@ -7,17 +7,7 @@
+ // and must have minimal dependencies.
+ package chacha8rand
+
+-import (
+-	"goimpl/byteorder"
+-	"goimpl/cpu"
+-	"unsafe"
+-)
+-
+-// Offsets into internal/cpu records for use in assembly.
+-const (
+-	offsetLOONG64HasLSX = unsafe.Offsetof(cpu.Loong64.HasLSX)
+-	offsetRISCV64HasV   = unsafe.Offsetof(cpu.RISCV64.HasV)
+-)
++import "goimpl/byteorder"
+
+ const (
+ 	ctrInc = 4  // increment counter by 4 between block calls
+@@ -25,9 +15,6 @@
+ 	chunk  = 32 // each chunk produced by block is 32 uint64s
+ 	reseed = 4  // reseed with 4 words
+ )
+-
+-// block is the chacha8rand block function.
+-func block(seed *[4]uint64, blocks *[32]uint64, counter uint32)
+
+ // A State holds the state for a single random generator.
+ // It must be used from one goroutine at a time.
+--- a/goimpl/chacha8rand/chacha8_generic.mgo
++++ b/goimpl/chacha8rand/chacha8_generic.mgo
+@@ -48,109 +48,17 @@
+ // in any future optimizations.
+ package chacha8rand
+
+-import (
+-	"goimpl/goarch"
+-	"unsafe"
+-)
+-
+-// setup sets up 4 ChaCha8 blocks in b32 with the counter and seed.
+-// Note that b32 is [16][4]uint32 not [4][16]uint32: the blocks are interlaced
+-// the same way they would be in a 4-way SIMD implementations.
+-func setup(seed *[4]uint64, b32 *[16][4]uint32, counter uint32) {
+-	// Convert to uint64 to do half as many stores to memory.
+-	b := (*[16][2]uint64)(unsafe.Pointer(b32))
+-
+-	// Constants; same as in ChaCha20: "expand 32-byte k"
+-	b[0][0] = 0x61707865_61707865
+-	b[0][1] = 0x61707865_61707865
+-
+-	b[1][0] = 0x3320646e_3320646e
+-	b[1][1] = 0x3320646e_3320646e
+-
+-	b[2][0] = 0x79622d32_79622d32
+-	b[2][1] = 0x79622d32_79622d32
+-
+-	b[3][0] = 0x6b206574_6b206574
+-	b[3][1] = 0x6b206574_6b206574
+-
+-	// Seed values.
+-	var x64 uint64
+-	var x uint32
+-
+-	x = uint32(seed[0])
+-	x64 = uint64(x)<<32 | uint64(x)
+-	b[4][0] = x64
+-	b[4][1] = x64
+-
+-	x = uint32(seed[0] >> 32)
+-	x64 = uint64(x)<<32 | uint64(x)
+-	b[5][0] = x64
+-	b[5][1] = x64
+-
+-	x = uint32(seed[1])
+-	x64 = uint64(x)<<32 | uint64(x)
+-	b[6][0] = x64
+-	b[6][1] = x64
+-
+-	x = uint32(seed[1] >> 32)
+-	x64 = uint64(x)<<32 | uint64(x)
+-	b[7][0] = x64
+-	b[7][1] = x64
+-
+-	x = uint32(seed[2])
+-	x64 = uint64(x)<<32 | uint64(x)
+-	b[8][0] = x64
+-	b[8][1] = x64
+-
+-	x = uint32(seed[2] >> 32)
+-	x64 = uint64(x)<<32 | uint64(x)
+-	b[9][0] = x64
+-	b[9][1] = x64
+-
+-	x = uint32(seed[3])
+-	x64 = uint64(x)<<32 | uint64(x)
+-	b[10][0] = x64
+-	b[10][1] = x64
+-
+-	x = uint32(seed[3] >> 32)
+-	x64 = uint64(x)<<32 | uint64(x)
+-	b[11][0] = x64
+-	b[11][1] = x64
+-
+-	// Counters.
+-	if goarch.BigEndian {
+-		b[12][0] = uint64(counter+0)<<32 | uint64(counter+1)
+-		b[12][1] = uint64(counter+2)<<32 | uint64(counter+3)
+-	} else {
+-		b[12][0] = uint64(counter+0) | uint64(counter+1)<<32
+-		b[12][1] = uint64(counter+2) | uint64(counter+3)<<32
++// Keep the interleaved lanes in typed storage until the final little-endian pack.
++func block(seed *[4]uint64, buf *[32]uint64, counter uint32) {
++	var b [16][4]uint32
++	for i := range b[0] {
++		b[0][i], b[1][i], b[2][i], b[3][i] = 0x61707865, 0x3320646e, 0x79622d32, 0x6b206574
++		for j, word := range seed {
++			b[4+2*j][i] = uint32(word)
++			b[5+2*j][i] = uint32(word >> 32)
++		}
++		b[12][i] = counter + uint32(i)
+ 	}
+-
+-	// Zeros.
+-	b[13][0] = 0
+-	b[13][1] = 0
+-	b[14][0] = 0
+-	b[14][1] = 0
+-
+-	b[15][0] = 0
+-	b[15][1] = 0
+-}
+-
+-func _() {
+-	// block and block_generic must have same type
+-	x := block
+-	x = block_generic
+-	_ = x
+-}
+-
+-// block_generic is the non-assembly block implementation,
+-// for use on systems without special assembly.
+-// Even on such systems, it is quite fast: on GOOS=386,
+-// ChaCha8 using this code generates random values faster than PCG-DXSM.
+-func block_generic(seed *[4]uint64, buf *[32]uint64, counter uint32) {
+-	b := (*[16][4]uint32)(unsafe.Pointer(buf))
+-
+-	setup(seed, b, counter)
+
+ 	for i := range b[0] {
+ 		// Load block i from b[*][i] into local variables.
+@@ -207,13 +115,9 @@
+ 		b[15][i] = b15
+ 	}
+
+-	if goarch.BigEndian {
+-		// On a big-endian system, reading the uint32 pairs as uint64s
+-		// will word-swap them compared to little-endian, so we word-swap
+-		// them here first to make the next swap get the right answer.
+-		for i, x := range buf {
+-			buf[i] = x>>32 | x<<32
+-		}
++	for i, row := range b {
++		buf[2*i] = uint64(row[0]) | uint64(row[1])<<32
++		buf[2*i+1] = uint64(row[2]) | uint64(row[3])<<32
+ 	}
+ }
+
+--- a/goimpl/strconv/deps.mgo
++++ b/goimpl/strconv/deps.mgo
+@@ -4,16 +4,16 @@
+
+ package strconv
+
+-import "unsafe"
++import "math"
+
+ // Implementations to avoid importing other dependencies.
+
+ // package math
+
+-func float64frombits(b uint64) float64 { return *(*float64)(unsafe.Pointer(&b)) }
+-func float32frombits(b uint32) float32 { return *(*float32)(unsafe.Pointer(&b)) }
+-func float64bits(f float64) uint64     { return *(*uint64)(unsafe.Pointer(&f)) }
+-func float32bits(f float32) uint32     { return *(*uint32)(unsafe.Pointer(&f)) }
++func float64frombits(b uint64) float64 { return math.Float64frombits(b) }
++func float32frombits(b uint32) float32 { return math.Float32frombits(b) }
++func float64bits(f float64) uint64     { return math.Float64bits(f) }
++func float32bits(f float32) uint32     { return math.Float32bits(f) }
+
+ func inf(sign int) float64 {
+ 	var v uint64
+--- a/goimpl/stringslite/strings.mgo
++++ b/goimpl/stringslite/strings.mgo
+@@ -10,7 +10,6 @@
+
+ import (
+ 	"goimpl/bytealg"
+-	"unsafe"
+ )
+
+ func HasPrefix(s, prefix string) bool {
+@@ -118,5 +117,5 @@
+ 	}
+ 	b := make([]byte, len(s))
+ 	copy(b, s)
+-	return unsafe.String(&b[0], len(b))
++	return string(b)
+ }
+--- a/io/io.mgo
++++ b/io/io.mgo
+@@ -652,15 +652,14 @@
+ 	return len(s), nil
+ }
+
+-var blackHolePool = sync.Pool{
+-	New: func() any {
++var blackHolePool sync.Pool
++
++func (discard) ReadFrom(r Reader) (n int64, err error) {
++	bufp, _ := blackHolePool.Get().(*[]byte)
++	if bufp == nil {
+ 		b := make([]byte, 8192)
+-		return &b
+-	},
+-}
+-
+-func (discard) ReadFrom(r Reader) (n int64, err error) {
+-	bufp := blackHolePool.Get().(*[]byte)
++		bufp = &b
++	}
+ 	readSize := 0
+ 	for {
+ 		readSize, err = r.Read(*bufp)
+--- a/maps/maps.mgo
++++ b/maps/maps.mgo
+@@ -7,10 +7,6 @@
+ // This package does not have any special handling for non-reflexive keys
+ // (keys k where k != k), such as floating-point NaNs.
+ package maps
+-
+-import (
+-	_ "unsafe"
+-)
+
+ // Equal reports whether two maps contain the same key/value pairs.
+ // Values are compared using ==.
+@@ -40,11 +36,6 @@
+ 	return true
+ }
+
+-// clone is implemented in the runtime package.
+-//
+-//go:linkname clone maps.clone
+-func clone(m any) any
+-
+ // Clone returns a copy of m.  This is a shallow clone:
+ // the new keys and values are set using ordinary assignment.
+ func Clone[M ~map[K]V, K comparable, V any](m M) M {
+@@ -52,7 +43,11 @@
+ 	if m == nil {
+ 		return nil
+ 	}
+-	return clone(m).(M)
++	out := make(M, len(m))
++	for k, v := range m {
++		out[k] = v
++	}
++	return out
+ }
+
+ // Copy copies all key/value pairs in src adding them to dst.
+--- a/math/rand/v2/rand.mgo
++++ b/math/rand/v2/rand.mgo
+@@ -21,8 +21,10 @@
+ package rand
+
+ import (
++	cryptorand "crypto/rand"
++	"goimpl/byteorder"
+ 	"math/bits"
+-	_ "unsafe" // for go:linkname
++	"sync"
+ )
+
+ // A Source is a source of uniformly-distributed
+@@ -266,16 +268,24 @@
+
+ // globalRand is the source of random numbers for the top-level
+ // convenience functions.
+-var globalRand = &Rand{src: runtimeSource{}}
+-
+-//go:linkname runtime_rand runtime.rand
+-func runtime_rand() uint64
+-
+-// runtimeSource is a Source that uses the runtime fastrand functions.
+-type runtimeSource struct{}
+-
+-func (runtimeSource) Uint64() uint64 {
+-	return runtime_rand()
++var globalRand = &Rand{src: &defaultSource{}}
++
++type defaultSource struct {
++	mu  sync.Mutex
++	pcg *PCG
++}
++
++func (s *defaultSource) Uint64() uint64 {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if s.pcg == nil {
++		var seed [16]byte
++		if _, err := cryptorand.Read(seed[:]); err != nil {
++			panic(err)
++		}
++		s.pcg = NewPCG(byteorder.BEUint64(seed[:8]), byteorder.BEUint64(seed[8:]))
++	}
++	return s.pcg.Uint64()
+ }
+
+ // Int64 returns a non-negative pseudo-random 63-bit integer as an int64
+--- a/net/netip/netip.mgo
++++ b/net/netip/netip.mgo
+@@ -18,13 +18,7 @@
+ 	"goimpl/byteorder"
+ 	"math"
+ 	"strconv"
+-	"unique"
+ )
+-
+-// Sizes: (64-bit)
+-//   net.IP:     24 byte slice header + {4, 16} = 28 to 40 bytes
+-//   net.IPAddr: 40 byte slice header + {4, 16} = 44 to 56 bytes + zone length
+-//   netip.Addr: 24 bytes (zone is per-name singleton, shared across all users)
+
+ // Addr represents an IPv4 or IPv6 address (with or without a scoped
+ // addressing zone), similar to [net.IP] or [net.IPAddr].
+@@ -52,22 +46,22 @@
+ 	// bytewise processing.
+ 	addr uint128
+
+-	// Details about the address, wrapped up together and canonicalized.
+-	z unique.Handle[addrDetail]
++	// Keep the comparable family and zone directly in the value.
++	z addrDetail
+ }
+
+ // addrDetail represents the details of an Addr, like address family and IPv6 zone.
+ type addrDetail struct {
+-	isV6   bool   // IPv4 is false, IPv6 is true.
+-	zoneV6 string // != "" only if IsV6 is true.
++	family uint8 // 0, 4, or 6.
++	zoneV6 string // Non-empty only for IPv6.
+ }
+
+ // z0, z4, and z6noz are sentinel Addr.z values.
+ // See the Addr type's field docs.
+ var (
+-	z0    unique.Handle[addrDetail]
+-	z4    = unique.Make(addrDetail{})
+-	z6noz = unique.Make(addrDetail{isV6: true})
++	z0    addrDetail
++	z4    = addrDetail{family: 4}
++	z6noz = addrDetail{family: 6}
+ )
+
+ // IPv6LinkLocalAllNodes returns the IPv6 link-local all nodes multicast
+@@ -409,7 +403,7 @@
+ 	if ip.z == z0 {
+ 		return ""
+ 	}
+-	return ip.z.Value().zoneV6
++	return ip.z.zoneV6
+ }
+
+ // Compare returns an integer comparing two IPs.
+@@ -496,7 +490,7 @@
+ 		ip.z = z6noz
+ 		return ip
+ 	}
+-	ip.z = unique.Make(addrDetail{isV6: true, zoneV6: zone})
++	ip.z = addrDetail{family: 6, zoneV6: zone}
+ 	return ip
+ }
+
+--- a/net/textproto/reader.mgo
++++ b/net/textproto/reader.mgo
+@@ -14,7 +14,6 @@
+ 	"strconv"
+ 	"strings"
+ 	"sync"
+-	_ "unsafe" // for linkname
+ )
+
+ // TODO: This should be a distinguishable error (ErrMessageTooLarge)
+@@ -507,16 +506,6 @@
+ func (r *Reader) ReadMIMEHeader() (MIMEHeader, error) {
+ 	return readMIMEHeader(r, math.MaxInt64, math.MaxInt64)
+ }
+-
+-// readMIMEHeader should be an internal detail,
+-// but widely used packages access it using linkname.
+-// Notable members of the hall of shame include:
+-//   - github.com/qtgolang/SunnyNet
+-//
+-// Do not remove or change the type signature.
+-// See go.dev/issue/67401.
+-//
+-//go:linkname readMIMEHeader
+
+ // readMIMEHeader is a version of ReadMIMEHeader which takes a limit on the header size.
+ // It is called by the mime/multipart and net/http package.
+--- a/net/textproto/textproto.mgo
++++ b/net/textproto/textproto.mgo
+@@ -31,7 +31,6 @@
+ 	"bufio"
+ 	"fmt"
+ 	"io"
+-	"net"
+ )
+
+ // An Error represents a numeric error response from a server.
+@@ -76,16 +75,6 @@
+ // Close closes the connection.
+ func (c *Conn) Close() error {
+ 	return c.conn.Close()
+-}
+-
+-// Dial connects to the given address on the given network using [net.Dial]
+-// and then returns a new [Conn] for the connection.
+-func Dial(network, addr string) (*Conn, error) {
+-	c, err := net.Dial(network, addr)
+-	if err != nil {
+-		return nil, err
+-	}
+-	return NewConn(c), nil
+ }
+
+ // Cmd is a convenience method that sends a command after
+--- a/net/url/url.mgo
++++ b/net/url/url.mgo
+@@ -24,7 +24,6 @@
+ 	"slices"
+ 	"strconv"
+ 	"strings"
+-	_ "unsafe" // for linkname
+ )
+
+ var urlstrictcolons = godebug.New("urlstrictcolons")
+@@ -655,8 +654,6 @@
+ //
+ // Do not remove or change the type signature.
+ // See go.dev/issue/67401.
+-//
+-//go:linkname badSetPath net/url.(*URL).setPath
+ func (u *URL) setPath(p string) error {
+ 	path, err := unescape(p, encodePath)
+ 	if err != nil {
+@@ -671,9 +668,6 @@
+ 	}
+ 	return nil
+ }
+-
+-// for linkname because we cannot linkname methods directly
+-func badSetPath(*URL, string) error
+
+ // EscapedPath returns the escaped form of u.Path.
+ // In general there are multiple possible escaped forms of any path.
+--- a/slices/slices.mgo
++++ b/slices/slices.mgo
+@@ -460,10 +460,17 @@
+ 	if elemSize == 0 {
+ 		return false
+ 	}
+-	// TODO: use a runtime/unsafe facility once one becomes available. See issue 12445.
+-	// Also see crypto/internal/fips140/alias/alias.go:AnyOverlap
+-	return uintptr(unsafe.Pointer(&a[0])) <= uintptr(unsafe.Pointer(&b[len(b)-1]))+(elemSize-1) &&
+-		uintptr(unsafe.Pointer(&b[0])) <= uintptr(unsafe.Pointer(&a[len(a)-1]))+(elemSize-1)
++	for i := range a {
++		if &a[i] == &b[0] {
++			return true
++		}
++	}
++	for i := range b {
++		if &b[i] == &a[0] {
++			return true
++		}
++	}
++	return false
+ }
+
+ // startIdx returns the index in haystack where the needle starts.
+--- a/strings/builder.mgo
++++ b/strings/builder.mgo
+@@ -5,10 +5,8 @@
+ package strings
+
+ import (
+-	"goimpl/abi"
+ 	"goimpl/bytealg"
+ 	"unicode/utf8"
+-	"unsafe"
+ )
+
+ // A Builder is used to efficiently build a string using [Builder.Write] methods.
+@@ -17,9 +15,6 @@
+ type Builder struct {
+ 	addr *Builder // of receiver, to detect copies by value
+
+-	// External users should never get direct access to this buffer, since
+-	// the slice at some point will be converted to a string using unsafe, also
+-	// data between len(buf) and cap(buf) might be uninitialized.
+ 	buf []byte
+ }
+
+@@ -31,12 +26,7 @@
+ // discriminate the zero and nonzero cases.
+ func (b *Builder) copyCheck() {
+ 	if b.addr == nil {
+-		// This hack works around a failing of Go's escape analysis
+-		// that was causing b to escape and be heap allocated.
+-		// See issue 23382.
+-		// TODO: once issue 7921 is fixed, this should be reverted to
+-		// just "b.addr = b".
+-		b.addr = (*Builder)(abi.NoEscape(unsafe.Pointer(b)))
++		b.addr = b
+ 	} else if b.addr != b {
+ 		panic("strings: illegal use of non-zero Builder copied by value")
+ 	}
+@@ -44,7 +34,7 @@
+
+ // String returns the accumulated string.
+ func (b *Builder) String() string {
+-	return unsafe.String(unsafe.SliceData(b.buf), len(b.buf))
++	return string(b.buf)
+ }
+
+ // Len returns the number of accumulated bytes; b.Len() == len(b.String()).
+--- a/text/template/doc.mgo
++++ b/text/template/doc.mgo
+@@ -36,7 +36,8 @@
+ 	sweaters := Inventory{"wool", 17}
+ 	tmpl, err := template.New("test").Parse("{{.Count}} items are made of {{.Material}}")
+ 	if err != nil { panic(err) }
+-	err = tmpl.Execute(os.Stdout, sweaters)
++	var output strings.Builder
++	err = tmpl.Execute(&output, sweaters)
+ 	if err != nil { panic(err) }
+
+ More intricate examples appear below.
+@@ -486,16 +487,18 @@
+ an associated template identified by name. To invoke our example above, we
+ might write,
+
+-	err := tmpl.Execute(os.Stdout, "no data needed")
++	var output strings.Builder
++	err := tmpl.Execute(&output, "no data needed")
+ 	if err != nil {
+-		log.Fatalf("execution failed: %s", err)
++		panic(err)
+ 	}
+
+ or to invoke a particular template explicitly by name,
+
+-	err := tmpl.ExecuteTemplate(os.Stdout, "T2", "no data needed")
++	var output strings.Builder
++	err := tmpl.ExecuteTemplate(&output, "T2", "no data needed")
+ 	if err != nil {
+-		log.Fatalf("execution failed: %s", err)
++		panic(err)
+ 	}
+
+ */

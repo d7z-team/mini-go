@@ -48,6 +48,7 @@ Package bytes implements functions for the manipulation of byte slices. It is an
 - [func CutSuffix](#func-cutsuffix)
 - [func Equal](#func-equal)
 - [func EqualFold](#func-equalfold)
+- [var ErrTooLarge](#var-errtoolarge)
 - [func Fields](#func-fields)
 - [func FieldsFunc](#func-fieldsfunc)
 - [func FieldsFuncSeq](#func-fieldsfuncseq)
@@ -66,6 +67,7 @@ Package bytes implements functions for the manipulation of byte slices. It is an
 - [func LastIndexFunc](#func-lastindexfunc)
 - [func Lines](#func-lines)
 - [func Map](#func-map)
+- [const MinRead](#const-minread)
 - [func NewBuffer](#func-newbuffer)
 - [func NewBufferString](#func-newbufferstring)
 - [func NewReader](#func-newreader)
@@ -91,9 +93,13 @@ Package bytes implements functions for the manipulation of byte slices. It is an
 - [func SplitAfterSeq](#func-splitafterseq)
 - [func SplitN](#func-splitn)
 - [func SplitSeq](#func-splitseq)
+- [func Title](#func-title)
 - [func ToLower](#func-tolower)
+- [func ToLowerSpecial](#func-tolowerspecial)
 - [func ToTitle](#func-totitle)
+- [func ToTitleSpecial](#func-totitlespecial)
 - [func ToUpper](#func-toupper)
+- [func ToUpperSpecial](#func-toupperspecial)
 - [func ToValidUTF8](#func-tovalidutf8)
 - [func Trim](#func-trim)
 - [func TrimFunc](#func-trimfunc)
@@ -105,6 +111,26 @@ Package bytes implements functions for the manipulation of byte slices. It is an
 - [func TrimSpace](#func-trimspace)
 - [func TrimSuffix](#func-trimsuffix)
 
+## Constants
+
+### const MinRead
+
+```go
+const MinRead = 512
+```
+
+MinRead is the minimum slice size passed to a [Buffer.Read](bytes.md#func-bufferread) call by [Buffer.ReadFrom](bytes.md#func-bufferreadfrom). As long as the [Buffer](bytes.md#type-buffer) has at least MinRead bytes beyond what is required to hold the contents of r, [Buffer.ReadFrom](bytes.md#func-bufferreadfrom) will not grow the underlying buffer.
+
+## Variables
+
+### var ErrTooLarge
+
+```go
+var ErrTooLarge = errors.New("bytes.Buffer: too large")
+```
+
+ErrTooLarge is passed to panic if memory cannot be allocated to store data in a buffer.
+
 ## Functions
 
 ### func Clone
@@ -113,12 +139,12 @@ Package bytes implements functions for the manipulation of byte slices. It is an
 func Clone(b []byte) []byte
 ```
 
-Clone returns a copy of b. A nil slice remains nil.
+Clone returns a copy of b\[:len(b)]. The result may have additional unused capacity. Clone(nil) returns nil.
 
 ### func Compare
 
 ```go
-func Compare(a []byte, b []byte) int
+func Compare(a, b []byte) int
 ```
 
 Compare returns an integer comparing two byte slices lexicographically. The result will be 0 if a == b, -1 if a \< b, and +1 if a > b. A nil argument is equivalent to an empty slice.
@@ -126,7 +152,7 @@ Compare returns an integer comparing two byte slices lexicographically. The resu
 ### func Contains
 
 ```go
-func Contains(b []byte, subslice []byte) bool
+func Contains(b, subslice []byte) bool
 ```
 
 Contains reports whether subslice is within b.
@@ -145,7 +171,7 @@ ContainsAny reports whether any of the UTF-8-encoded code points in chars are wi
 func ContainsFunc(b []byte, f func(rune) bool) bool
 ```
 
-ContainsFunc reports whether any UTF-8-encoded code point r within b satisfies f(r).
+ContainsFunc reports whether any of the UTF-8-encoded code points r within b satisfy f(r). It stops as soon as a call to f returns true.
 
 ### func ContainsRune
 
@@ -158,7 +184,7 @@ ContainsRune reports whether the rune is contained in the UTF-8-encoded byte sli
 ### func Count
 
 ```go
-func Count(s []byte, sep []byte) int
+func Count(s, sep []byte) int
 ```
 
 Count counts the number of non-overlapping instances of sep in s. If sep is an empty slice, Count returns 1 + the number of UTF-8-encoded code points in s.
@@ -166,7 +192,7 @@ Count counts the number of non-overlapping instances of sep in s. If sep is an e
 ### func Cut
 
 ```go
-func Cut(s []byte, sep []byte) ([]byte, []byte, bool)
+func Cut(s, sep []byte) (before, after []byte, found bool)
 ```
 
 Cut slices s around the first instance of sep, returning the text before and after sep. The found result reports whether sep appears in s. If sep does not appear in s, cut returns s, nil, false.
@@ -179,12 +205,14 @@ Cut returns slices of the original slice s, not copies.
 func CutLast(s, sep []byte) (before, after []byte, found bool)
 ```
 
-CutLast slices s around the last instance of sep. The returned slices share s's storage. If sep is absent, it returns s, nil, false.
+CutLast slices s around the last instance of sep, returning the text before and after sep. The found result reports whether sep appears in s. If sep does not appear in s, CutLast returns s, nil, false.
+
+CutLast returns slices of the original slice s, not copies.
 
 ### func CutPrefix
 
 ```go
-func CutPrefix(s []byte, prefix []byte) ([]byte, bool)
+func CutPrefix(s, prefix []byte) (after []byte, found bool)
 ```
 
 CutPrefix returns s without the provided leading prefix byte slice and reports whether it found the prefix. If s doesn't start with prefix, CutPrefix returns s, false. If prefix is the empty byte slice, CutPrefix returns s, true.
@@ -194,7 +222,7 @@ CutPrefix returns slices of the original slice s, not copies.
 ### func CutSuffix
 
 ```go
-func CutSuffix(s []byte, suffix []byte) ([]byte, bool)
+func CutSuffix(s, suffix []byte) (before []byte, found bool)
 ```
 
 CutSuffix returns s without the provided ending suffix byte slice and reports whether it found the suffix. If s doesn't end with suffix, CutSuffix returns s, false. If suffix is the empty byte slice, CutSuffix returns s, true.
@@ -204,7 +232,7 @@ CutSuffix returns slices of the original slice s, not copies.
 ### func Equal
 
 ```go
-func Equal(a []byte, b []byte) bool
+func Equal(a, b []byte) bool
 ```
 
 Equal reports whether a and b are the same length and contain the same bytes. A nil argument is equivalent to an empty slice.
@@ -212,7 +240,7 @@ Equal reports whether a and b are the same length and contain the same bytes. A 
 ### func EqualFold
 
 ```go
-func EqualFold(s []byte, t []byte) bool
+func EqualFold(s, t []byte) bool
 ```
 
 EqualFold reports whether s and t, interpreted as UTF-8 strings, are equal under simple Unicode case-folding, which is a more general form of case-insensitivity.
@@ -241,7 +269,7 @@ FieldsFunc makes no guarantees about the order in which it calls f(c) and assume
 func FieldsFuncSeq(s []byte, f func(rune) bool) iter.Seq[[]byte]
 ```
 
-FieldsFuncSeq returns an iterator over fields separated by code points satisfying f.
+FieldsFuncSeq returns an iterator over subslices of s split around runs of Unicode code points satisfying f(c). The iterator yields the same subslices that would be returned by [FieldsFunc](bytes.md#func-fieldsfunc)(s), but without constructing a new slice containing the subslices.
 
 ### func FieldsSeq
 
@@ -249,12 +277,12 @@ FieldsFuncSeq returns an iterator over fields separated by code points satisfyin
 func FieldsSeq(s []byte) iter.Seq[[]byte]
 ```
 
-FieldsSeq returns an iterator over fields separated by Unicode white space.
+FieldsSeq returns an iterator over subslices of s split around runs of whitespace characters, as defined by [unicode.IsSpace](unicode.md#func-isspace). The iterator yields the same subslices that would be returned by [Fields](bytes.md#func-fields)(s), but without constructing a new slice containing the subslices.
 
 ### func HasPrefix
 
 ```go
-func HasPrefix(s []byte, prefix []byte) bool
+func HasPrefix(s, prefix []byte) bool
 ```
 
 HasPrefix reports whether the byte slice s begins with prefix.
@@ -262,7 +290,7 @@ HasPrefix reports whether the byte slice s begins with prefix.
 ### func HasSuffix
 
 ```go
-func HasSuffix(s []byte, suffix []byte) bool
+func HasSuffix(s, suffix []byte) bool
 ```
 
 HasSuffix reports whether the byte slice s ends with suffix.
@@ -270,7 +298,7 @@ HasSuffix reports whether the byte slice s ends with suffix.
 ### func Index
 
 ```go
-func Index(s []byte, sep []byte) int
+func Index(s, sep []byte) int
 ```
 
 Index returns the index of the first instance of sep in s, or -1 if sep is not present in s.
@@ -286,7 +314,7 @@ IndexAny interprets s as a sequence of UTF-8-encoded Unicode code points. It ret
 ### func IndexByte
 
 ```go
-func IndexByte(s []byte, c byte) int
+func IndexByte(b []byte, c byte) int
 ```
 
 IndexByte returns the index of the first instance of c in b, or -1 if c is not present in b.
@@ -294,7 +322,7 @@ IndexByte returns the index of the first instance of c in b, or -1 if c is not p
 ### func IndexFunc
 
 ```go
-func IndexFunc(s []byte, f func(rune) bool) int
+func IndexFunc(s []byte, f func(r rune) bool) int
 ```
 
 IndexFunc interprets s as a sequence of UTF-8-encoded code points. It returns the byte index in s of the first Unicode code point satisfying f(c), or -1 if none do.
@@ -318,7 +346,7 @@ Join concatenates the elements of s to create a new byte slice. The separator se
 ### func LastIndex
 
 ```go
-func LastIndex(s []byte, sep []byte) int
+func LastIndex(s, sep []byte) int
 ```
 
 LastIndex returns the index of the last instance of sep in s, or -1 if sep is not present in s.
@@ -329,7 +357,7 @@ LastIndex returns the index of the last instance of sep in s, or -1 if sep is no
 func LastIndexAny(s []byte, chars string) int
 ```
 
-LastIndexAny returns the byte index of the last occurrence in s of any Unicode code point from chars.
+LastIndexAny interprets s as a sequence of UTF-8-encoded Unicode code points. It returns the byte index of the last occurrence in s of any of the Unicode code points in chars. It returns -1 if chars is empty or if there is no code point in common.
 
 ### func LastIndexByte
 
@@ -342,7 +370,7 @@ LastIndexByte returns the index of the last instance of c in s, or -1 if c is no
 ### func LastIndexFunc
 
 ```go
-func LastIndexFunc(s []byte, f func(rune) bool) int
+func LastIndexFunc(s []byte, f func(r rune) bool) int
 ```
 
 LastIndexFunc interprets s as a sequence of UTF-8-encoded code points. It returns the byte index in s of the last Unicode code point satisfying f(c), or -1 if none do.
@@ -353,12 +381,12 @@ LastIndexFunc interprets s as a sequence of UTF-8-encoded code points. It return
 func Lines(s []byte) iter.Seq[[]byte]
 ```
 
-Lines returns an iterator over the newline-terminated lines in s.
+Lines returns an iterator over the newline-terminated lines in the byte slice s. The lines yielded by the iterator include their terminating newlines. If s is empty, the iterator yields no lines at all. If s does not end in a newline, the final yielded line will not end in a newline. It returns a single-use iterator.
 
 ### func Map
 
 ```go
-func Map(mapping func(rune) rune, s []byte) []byte
+func Map(mapping func(r rune) rune, s []byte) []byte
 ```
 
 Map returns a copy of the byte slice s with all its characters modified according to the mapping function. If mapping returns a negative value, the character is dropped from the byte slice with no replacement. The characters in s and the output are interpreted as UTF-8-encoded code points.
@@ -366,7 +394,7 @@ Map returns a copy of the byte slice s with all its characters modified accordin
 ### func NewBuffer
 
 ```go
-func NewBuffer(data []byte) *Buffer
+func NewBuffer(buf []byte) *Buffer
 ```
 
 NewBuffer creates and initializes a new [Buffer](bytes.md#type-buffer) using buf as its initial contents. The new [Buffer](bytes.md#type-buffer) takes ownership of buf, and the caller should not use buf after this call. NewBuffer is intended to prepare a [Buffer](bytes.md#type-buffer) to read existing data. It can also be used to set the initial size of the internal buffer for writing. To do that, buf should have the desired capacity but a length of zero.
@@ -386,7 +414,7 @@ In most cases, new([Buffer](bytes.md#type-buffer)) (or just declaring a [Buffer]
 ### func NewReader
 
 ```go
-func NewReader(data []byte) *Reader
+func NewReader(b []byte) *Reader
 ```
 
 NewReader returns a new [Reader](bytes.md#type-reader) reading from b.
@@ -404,7 +432,7 @@ It panics if count is negative or if the result of (len(b) \* count) overflows.
 ### func Replace
 
 ```go
-func Replace(s []byte, old []byte, new []byte, n int) []byte
+func Replace(s, old, new []byte, n int) []byte
 ```
 
 Replace returns a copy of the slice s with the first n non-overlapping instances of old replaced by new. If old is empty, it matches at the beginning of the slice and after each UTF-8 sequence, yielding up to k+1 replacements for a k-rune slice. If n \< 0, there is no limit on the number of replacements.
@@ -412,7 +440,7 @@ Replace returns a copy of the slice s with the first n non-overlapping instances
 ### func ReplaceAll
 
 ```go
-func ReplaceAll(s []byte, old []byte, new []byte) []byte
+func ReplaceAll(s, old, new []byte) []byte
 ```
 
 ReplaceAll returns a copy of the slice s with all non-overlapping instances of old replaced by new. If old is empty, it matches at the beginning of the slice and after each UTF-8 sequence, yielding up to k+1 replacements for a k-rune slice.
@@ -423,55 +451,77 @@ ReplaceAll returns a copy of the slice s with all non-overlapping instances of o
 func Runes(s []byte) []rune
 ```
 
-Runes interprets s as UTF-8 and returns the equivalent rune slice.
+Runes interprets s as a sequence of UTF-8-encoded code points. It returns a slice of runes (Unicode code points) equivalent to s.
 
 ### func Split
 
 ```go
-func Split(s []byte, sep []byte) [][]byte
+func Split(s, sep []byte) [][]byte
 ```
 
-Split slices s into all subslices separated by sep.
+Split slices s into all subslices separated by sep and returns a slice of the subslices between those separators. If sep is empty, Split splits after each UTF-8 sequence. It is equivalent to SplitN with a count of -1.
+
+To split around the first instance of a separator, see [Cut](bytes.md#func-cut).
 
 ### func SplitAfter
 
 ```go
-func SplitAfter(s []byte, sep []byte) [][]byte
+func SplitAfter(s, sep []byte) [][]byte
 ```
 
-SplitAfter slices s into all subslices after each instance of sep.
+SplitAfter slices s into all subslices after each instance of sep and returns a slice of those subslices. If sep is empty, SplitAfter splits after each UTF-8 sequence. It is equivalent to SplitAfterN with a count of -1.
 
 ### func SplitAfterN
 
 ```go
-func SplitAfterN(s []byte, sep []byte, n int) [][]byte
+func SplitAfterN(s, sep []byte, n int) [][]byte
 ```
 
-SplitAfterN slices s into at most n subslices after sep.
+SplitAfterN slices s into subslices after each instance of sep and returns a slice of those subslices. If sep is empty, SplitAfterN splits after each UTF-8 sequence. The count determines the number of subslices to return:
+
+  - n > 0: at most n subslices; the last subslice will be the unsplit remainder;
+  - n == 0: the result is nil (zero subslices);
+  - n \< 0: all subslices.
 
 ### func SplitAfterSeq
 
 ```go
-func SplitAfterSeq(s []byte, sep []byte) iter.Seq[[]byte]
+func SplitAfterSeq(s, sep []byte) iter.Seq[[]byte]
 ```
 
-SplitAfterSeq returns an iterator over subslices split after sep.
+SplitAfterSeq returns an iterator over subslices of s split after each instance of sep. The iterator yields the same subslices that would be returned by [SplitAfter](bytes.md#func-splitafter)(s, sep), but without constructing a new slice containing the subslices. It returns a single-use iterator.
 
 ### func SplitN
 
 ```go
-func SplitN(s []byte, sep []byte, n int) [][]byte
+func SplitN(s, sep []byte, n int) [][]byte
 ```
 
-SplitN slices s into at most n subslices separated by sep.
+SplitN slices s into subslices separated by sep and returns a slice of the subslices between those separators. If sep is empty, SplitN splits after each UTF-8 sequence. The count determines the number of subslices to return:
+
+  - n > 0: at most n subslices; the last subslice will be the unsplit remainder;
+  - n == 0: the result is nil (zero subslices);
+  - n \< 0: all subslices.
+
+To split around the first instance of a separator, see [Cut](bytes.md#func-cut).
 
 ### func SplitSeq
 
 ```go
-func SplitSeq(s []byte, sep []byte) iter.Seq[[]byte]
+func SplitSeq(s, sep []byte) iter.Seq[[]byte]
 ```
 
-SplitSeq returns an iterator over subslices separated by sep.
+SplitSeq returns an iterator over all subslices of s separated by sep. The iterator yields the same subslices that would be returned by [Split](bytes.md#func-split)(s, sep), but without constructing a new slice containing the subslices. It returns a single-use iterator.
+
+### func Title
+
+```go
+func Title(s []byte) []byte
+```
+
+Title treats s as UTF-8-encoded bytes and returns a copy with all Unicode letters that begin words mapped to their title case.
+
+Deprecated: The rule Title uses for word boundaries does not handle Unicode punctuation properly. Use golang.org/x/text/cases instead.
 
 ### func ToLower
 
@@ -481,6 +531,14 @@ func ToLower(s []byte) []byte
 
 ToLower returns a copy of the byte slice s with all Unicode letters mapped to their lower case.
 
+### func ToLowerSpecial
+
+```go
+func ToLowerSpecial(c unicode.SpecialCase, s []byte) []byte
+```
+
+ToLowerSpecial treats s as UTF-8-encoded bytes and returns a copy with all the Unicode letters mapped to their lower case, giving priority to the special casing rules.
+
 ### func ToTitle
 
 ```go
@@ -488,6 +546,14 @@ func ToTitle(s []byte) []byte
 ```
 
 ToTitle treats s as UTF-8-encoded bytes and returns a copy with all the Unicode letters mapped to their title case.
+
+### func ToTitleSpecial
+
+```go
+func ToTitleSpecial(c unicode.SpecialCase, s []byte) []byte
+```
+
+ToTitleSpecial treats s as UTF-8-encoded bytes and returns a copy with all the Unicode letters mapped to their title case, giving priority to the special casing rules.
 
 ### func ToUpper
 
@@ -497,13 +563,21 @@ func ToUpper(s []byte) []byte
 
 ToUpper returns a copy of the byte slice s with all Unicode letters mapped to their upper case.
 
+### func ToUpperSpecial
+
+```go
+func ToUpperSpecial(c unicode.SpecialCase, s []byte) []byte
+```
+
+ToUpperSpecial treats s as UTF-8-encoded bytes and returns a copy with all the Unicode letters mapped to their upper case, giving priority to the special casing rules.
+
 ### func ToValidUTF8
 
 ```go
-func ToValidUTF8(s []byte, replacement []byte) []byte
+func ToValidUTF8(s, replacement []byte) []byte
 ```
 
-ToValidUTF8 returns a copy of s with each run of invalid UTF-8 replaced by replacement, which may be empty.
+ToValidUTF8 treats s as UTF-8-encoded bytes and returns a copy with each run of bytes representing invalid UTF-8 replaced with the bytes in replacement, which may be empty.
 
 ### func Trim
 
@@ -516,7 +590,7 @@ Trim returns a subslice of s by slicing off all leading and trailing UTF-8-encod
 ### func TrimFunc
 
 ```go
-func TrimFunc(s []byte, f func(rune) bool) []byte
+func TrimFunc(s []byte, f func(r rune) bool) []byte
 ```
 
 TrimFunc returns a subslice of s by slicing off all leading and trailing UTF-8-encoded code points c that satisfy f(c).
@@ -532,7 +606,7 @@ TrimLeft returns a subslice of s by slicing off all leading UTF-8-encoded code p
 ### func TrimLeftFunc
 
 ```go
-func TrimLeftFunc(s []byte, f func(rune) bool) []byte
+func TrimLeftFunc(s []byte, f func(r rune) bool) []byte
 ```
 
 TrimLeftFunc treats s as UTF-8-encoded bytes and returns a subslice of s by slicing off all leading UTF-8-encoded code points c that satisfy f(c).
@@ -540,7 +614,7 @@ TrimLeftFunc treats s as UTF-8-encoded bytes and returns a subslice of s by slic
 ### func TrimPrefix
 
 ```go
-func TrimPrefix(s []byte, prefix []byte) []byte
+func TrimPrefix(s, prefix []byte) []byte
 ```
 
 TrimPrefix returns s without the provided leading prefix string. If s doesn't start with prefix, s is returned unchanged.
@@ -556,7 +630,7 @@ TrimRight returns a subslice of s by slicing off all trailing UTF-8-encoded code
 ### func TrimRightFunc
 
 ```go
-func TrimRightFunc(s []byte, f func(rune) bool) []byte
+func TrimRightFunc(s []byte, f func(r rune) bool) []byte
 ```
 
 TrimRightFunc returns a subslice of s by slicing off all trailing UTF-8-encoded code points c that satisfy f(c).
@@ -572,7 +646,7 @@ TrimSpace returns a subslice of s by slicing off all leading and trailing white 
 ### func TrimSuffix
 
 ```go
-func TrimSuffix(s []byte, suffix []byte) []byte
+func TrimSuffix(s, suffix []byte) []byte
 ```
 
 TrimSuffix returns s without the provided trailing suffix string. If s doesn't end with suffix, s is returned unchanged.
@@ -625,7 +699,7 @@ Cap returns the capacity of the buffer's underlying byte slice, that is, the tot
 func (b *Buffer) Grow(n int)
 ```
 
-Grow grows the buffer's capacity, if necessary, to guarantee space for another n bytes. After Grow(n), at least n bytes can be written to the buffer without another allocation. If n is negative, Grow will panic. If the buffer can't grow it will panic with \[ErrTooLarge].
+Grow grows the buffer's capacity, if necessary, to guarantee space for another n bytes. After Grow(n), at least n bytes can be written to the buffer without another allocation. If n is negative, Grow will panic. If the buffer can't grow it will panic with [ErrTooLarge](bytes.md#var-errtoolarge).
 
 #### func Buffer.Len
 
@@ -654,7 +728,7 @@ Peek returns the next n bytes without advancing the buffer. If Peek returns fewe
 #### func Buffer.Read
 
 ```go
-func (b *Buffer) Read(p []byte) (int, error)
+func (b *Buffer) Read(p []byte) (n int, err error)
 ```
 
 Read reads the next len(p) bytes from the buffer or until the buffer is drained. The return value n is the number of bytes read. If the buffer has no data to return, err is [io.EOF](io.md#var-eof) (unless len(p) is zero); otherwise it is nil.
@@ -670,7 +744,7 @@ ReadByte reads and returns the next byte from the buffer. If no byte is availabl
 #### func Buffer.ReadBytes
 
 ```go
-func (b *Buffer) ReadBytes(delim byte) ([]byte, error)
+func (b *Buffer) ReadBytes(delim byte) (line []byte, err error)
 ```
 
 ReadBytes reads until the first occurrence of delim in the input, returning a slice containing the data up to and including the delimiter. If ReadBytes encounters an error before finding a delimiter, it returns the data read before the error and the error itself (often [io.EOF](io.md#var-eof)). ReadBytes returns err != nil if and only if the returned data does not end in delim.
@@ -678,15 +752,15 @@ ReadBytes reads until the first occurrence of delim in the input, returning a sl
 #### func Buffer.ReadFrom
 
 ```go
-func (b *Buffer) ReadFrom(r io.Reader) (int64, error)
+func (b *Buffer) ReadFrom(r io.Reader) (n int64, err error)
 ```
 
-ReadFrom reads data from r until EOF and appends it to the buffer, growing the buffer as needed. The return value n is the number of bytes read. Any error except io.EOF encountered during the read is also returned. If the buffer becomes too large, ReadFrom will panic with \[ErrTooLarge].
+ReadFrom reads data from r until EOF and appends it to the buffer, growing the buffer as needed. The return value n is the number of bytes read. Any error except io.EOF encountered during the read is also returned. If the buffer becomes too large, ReadFrom will panic with [ErrTooLarge](bytes.md#var-errtoolarge).
 
 #### func Buffer.ReadRune
 
 ```go
-func (b *Buffer) ReadRune() (rune, int, error)
+func (b *Buffer) ReadRune() (r rune, size int, err error)
 ```
 
 ReadRune reads and returns the next UTF-8-encoded Unicode code point from the buffer. If no bytes are available, the error returned is io.EOF. If the bytes are an erroneous UTF-8 encoding, it consumes one byte and returns U+FFFD, 1.
@@ -694,7 +768,7 @@ ReadRune reads and returns the next UTF-8-encoded Unicode code point from the bu
 #### func Buffer.ReadString
 
 ```go
-func (b *Buffer) ReadString(delim byte) (string, error)
+func (b *Buffer) ReadString(delim byte) (line string, err error)
 ```
 
 ReadString reads until the first occurrence of delim in the input, returning a string containing the data up to and including the delimiter. If ReadString encounters an error before finding a delimiter, it returns the data read before the error and the error itself (often [io.EOF](io.md#var-eof)). ReadString returns err != nil if and only if the returned data does not end in delim.
@@ -744,10 +818,10 @@ UnreadRune unreads the last rune returned by [Buffer.ReadRune](bytes.md#func-buf
 #### func Buffer.Write
 
 ```go
-func (b *Buffer) Write(p []byte) (int, error)
+func (b *Buffer) Write(p []byte) (n int, err error)
 ```
 
-Write appends the contents of p to the buffer, growing the buffer as needed. The return value n is the length of p; err is always nil. If the buffer becomes too large, Write will panic with \[ErrTooLarge].
+Write appends the contents of p to the buffer, growing the buffer as needed. The return value n is the length of p; err is always nil. If the buffer becomes too large, Write will panic with [ErrTooLarge](bytes.md#var-errtoolarge).
 
 #### func Buffer.WriteByte
 
@@ -755,28 +829,28 @@ Write appends the contents of p to the buffer, growing the buffer as needed. The
 func (b *Buffer) WriteByte(c byte) error
 ```
 
-WriteByte appends the byte c to the buffer, growing the buffer as needed. The returned error is always nil, but is included to match [bufio.Writer](bufio.md#type-writer)'s WriteByte. If the buffer becomes too large, WriteByte will panic with \[ErrTooLarge].
+WriteByte appends the byte c to the buffer, growing the buffer as needed. The returned error is always nil, but is included to match [bufio.Writer](bufio.md#type-writer)'s WriteByte. If the buffer becomes too large, WriteByte will panic with [ErrTooLarge](bytes.md#var-errtoolarge).
 
 #### func Buffer.WriteRune
 
 ```go
-func (b *Buffer) WriteRune(r rune) (int, error)
+func (b *Buffer) WriteRune(r rune) (n int, err error)
 ```
 
-WriteRune appends the UTF-8 encoding of Unicode code point r to the buffer, returning its length and an error, which is always nil but is included to match [bufio.Writer](bufio.md#type-writer)'s WriteRune. The buffer is grown as needed; if it becomes too large, WriteRune will panic with \[ErrTooLarge].
+WriteRune appends the UTF-8 encoding of Unicode code point r to the buffer, returning the number of bytes written and a nil error. The nil error is included to match [bufio.Writer](bufio.md#type-writer)'s WriteRune. The buffer is grown as needed; if it becomes too large, WriteRune will panic with [ErrTooLarge](bytes.md#var-errtoolarge).
 
 #### func Buffer.WriteString
 
 ```go
-func (b *Buffer) WriteString(s string) (int, error)
+func (b *Buffer) WriteString(s string) (n int, err error)
 ```
 
-WriteString appends the contents of s to the buffer, growing the buffer as needed. The return value n is the length of s; err is always nil. If the buffer becomes too large, WriteString will panic with \[ErrTooLarge].
+WriteString appends the contents of s to the buffer, growing the buffer as needed. The return value n is the length of s; err is always nil. If the buffer becomes too large, WriteString will panic with [ErrTooLarge](bytes.md#var-errtoolarge).
 
 #### func Buffer.WriteTo
 
 ```go
-func (b *Buffer) WriteTo(w io.Writer) (int64, error)
+func (b *Buffer) WriteTo(w io.Writer) (n int64, err error)
 ```
 
 WriteTo writes data to w until the buffer is drained or an error occurs. The return value n is the number of bytes written; it always fits into an int, but it is int64 to match the [io.WriterTo](io.md#type-writerto) interface. Any error encountered during the write is also returned.
@@ -800,7 +874,7 @@ Len returns the number of bytes of the unread portion of the slice.
 #### func Reader.Read
 
 ```go
-func (r *Reader) Read(p []byte) (int, error)
+func (r *Reader) Read(b []byte) (n int, err error)
 ```
 
 Read implements the [io.Reader](io.md#type-reader) interface.
@@ -808,7 +882,7 @@ Read implements the [io.Reader](io.md#type-reader) interface.
 #### func Reader.ReadAt
 
 ```go
-func (r *Reader) ReadAt(p []byte, offset int64) (int, error)
+func (r *Reader) ReadAt(b []byte, off int64) (n int, err error)
 ```
 
 ReadAt implements the [io.ReaderAt](io.md#type-readerat) interface.
@@ -824,7 +898,7 @@ ReadByte implements the [io.ByteReader](io.md#type-bytereader) interface.
 #### func Reader.ReadRune
 
 ```go
-func (r *Reader) ReadRune() (rune, int, error)
+func (r *Reader) ReadRune() (ch rune, size int, err error)
 ```
 
 ReadRune implements the [io.RuneReader](io.md#type-runereader) interface.
@@ -832,7 +906,7 @@ ReadRune implements the [io.RuneReader](io.md#type-runereader) interface.
 #### func Reader.Reset
 
 ```go
-func (r *Reader) Reset(data []byte)
+func (r *Reader) Reset(b []byte)
 ```
 
 Reset resets the [Reader](bytes.md#type-reader) to be reading from b.
@@ -872,7 +946,7 @@ UnreadRune complements [Reader.ReadRune](bytes.md#func-readerreadrune) in implem
 #### func Reader.WriteTo
 
 ```go
-func (r *Reader) WriteTo(w io.Writer) (int64, error)
+func (r *Reader) WriteTo(w io.Writer) (n int64, err error)
 ```
 
 WriteTo implements the [io.WriterTo](io.md#type-writerto) interface.

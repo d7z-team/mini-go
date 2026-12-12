@@ -27,7 +27,7 @@ func normalizePackageResources(pkg SourcePackage, ownedResources bool) (SourcePa
 		return SourcePackage{}, err
 	}
 	out := SourcePackage{
-		ID: packageID, ModulePath: modulePath, SelectionTarget: pkg.SelectionTarget,
+		builtinFiles: pkg.builtinFiles, ID: packageID, ModulePath: modulePath, SelectionTarget: pkg.SelectionTarget,
 		SourceCandidates: append([]SourceCandidate(nil), pkg.SourceCandidates...),
 	}
 	out.SelectionTarget.Tags = append([]string(nil), pkg.SelectionTarget.Tags...)

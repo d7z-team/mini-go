@@ -74,6 +74,8 @@ func readReflectProperty(ctx intrinsicContext, reflected, propertyValue vmValue)
 		return newBoolValue(reflectValueIsZero(ctx.module, current)), nil
 	case 9:
 		return newBoolValue(reflectValueIsNil(current, reflectTypeInfoForValue(ctx.module, current))), nil
+	case 10:
+		return newVMValue("Uint64", ctx.vm.reflectReferenceID(current)), nil
 	}
 	return vmValue{}, errors.New("reflect: value does not support requested property")
 }

@@ -53,7 +53,7 @@ Package sort provides primitives for sorting slices and user-defined collections
 ### func Find
 
 ```go
-func Find(n int, cmp func(int) int) (int, bool)
+func Find(n int, cmp func(int) int) (i int, found bool)
 ```
 
 Find uses binary search to find and return the smallest index i in \[0, n) at which cmp(i) \<= 0. If there is no such index i, Find returns i = n. The found result is true if i \< n and cmp(i) == 0. Find calls cmp(i) only for i in the range \[0, n).
@@ -79,6 +79,8 @@ func Float64s(x []float64)
 
 Float64s sorts a slice of float64s in increasing order. Not-a-number (NaN) values are ordered before other values.
 
+Note: as of Go 1.22, this function simply calls [slices.Sort](slices.md#func-sort).
+
 ### func Float64sAreSorted
 
 ```go
@@ -86,6 +88,8 @@ func Float64sAreSorted(x []float64) bool
 ```
 
 Float64sAreSorted reports whether the slice x is sorted in increasing order, with not-a-number (NaN) values before any other values.
+
+Note: as of Go 1.22, this function simply calls [slices.IsSorted](slices.md#func-issorted).
 
 ### func Ints
 
@@ -95,6 +99,8 @@ func Ints(x []int)
 
 Ints sorts a slice of ints in increasing order.
 
+Note: as of Go 1.22, this function simply calls [slices.Sort](slices.md#func-sort).
+
 ### func IntsAreSorted
 
 ```go
@@ -103,13 +109,17 @@ func IntsAreSorted(x []int) bool
 
 IntsAreSorted reports whether the slice x is sorted in increasing order.
 
+Note: as of Go 1.22, this function simply calls [slices.IsSorted](slices.md#func-issorted).
+
 ### func IsSorted
 
 ```go
 func IsSorted(data Interface) bool
 ```
 
-IsSorted reports whether data is sorted in ascending order.
+IsSorted reports whether data is sorted.
+
+Note: in many situations, the newer [slices.IsSortedFunc](slices.md#func-issortedfunc) function is more ergonomic and runs faster.
 
 ### func Reverse
 
@@ -184,7 +194,7 @@ SearchStrings searches for x in a sorted slice of strings and returns the index 
 ### func Slice
 
 ```go
-func Slice(x any, less func(i int, j int) bool)
+func Slice(x any, less func(i, j int) bool)
 ```
 
 Slice sorts the slice x given the provided less function. It panics if x is not a slice.
@@ -198,7 +208,7 @@ Note: in many situations, the newer [slices.SortFunc](slices.md#func-sortfunc) f
 ### func SliceIsSorted
 
 ```go
-func SliceIsSorted(x any, less func(i int, j int) bool) bool
+func SliceIsSorted(x any, less func(i, j int) bool) bool
 ```
 
 SliceIsSorted reports whether the slice x is sorted according to the provided less function. It panics if x is not a slice.
@@ -208,7 +218,7 @@ Note: in many situations, the newer [slices.IsSortedFunc](slices.md#func-issorte
 ### func SliceStable
 
 ```go
-func SliceStable(x any, less func(i int, j int) bool)
+func SliceStable(x any, less func(i, j int) bool)
 ```
 
 SliceStable sorts the slice x using the provided less function, keeping equal elements in their original order. It panics if x is not a slice.
@@ -223,7 +233,9 @@ Note: in many situations, the newer [slices.SortStableFunc](slices.md#func-sorts
 func Sort(data Interface)
 ```
 
-Sort sorts data in ascending order as determined by Less.
+Sort sorts data in ascending order as determined by the Less method. It makes one call to data.Len to determine n and O(n\*log(n)) calls to data.Less and data.Swap. The sort is not guaranteed to be stable.
+
+Note: in many situations, the newer [slices.SortFunc](slices.md#func-sortfunc) function is more ergonomic and runs faster.
 
 ### func Stable
 
@@ -231,7 +243,11 @@ Sort sorts data in ascending order as determined by Less.
 func Stable(data Interface)
 ```
 
-Stable sorts data while preserving the original order of equal elements.
+Stable sorts data in ascending order as determined by the Less method, while keeping the original order of equal elements.
+
+It makes one call to data.Len to determine n, O(n\*log(n)) calls to data.Less and O(n\*log(n)\*log(n)) calls to data.Swap.
+
+Note: in many situations, the newer slices.SortStableFunc function is more ergonomic and runs faster.
 
 ### func Strings
 
@@ -241,6 +257,8 @@ func Strings(x []string)
 
 Strings sorts a slice of strings in increasing order.
 
+Note: as of Go 1.22, this function simply calls [slices.Sort](slices.md#func-sort).
+
 ### func StringsAreSorted
 
 ```go
@@ -248,6 +266,8 @@ func StringsAreSorted(x []string) bool
 ```
 
 StringsAreSorted reports whether the slice x is sorted in increasing order.
+
+Note: as of Go 1.22, this function simply calls [slices.IsSorted](slices.md#func-issorted).
 
 ## Types
 
@@ -257,7 +277,7 @@ StringsAreSorted reports whether the slice x is sorted in increasing order.
 type Float64Slice []float64
 ```
 
-Float64Slice attaches Interface methods to \[]float64. NaN values sort before all other values.
+Float64Slice implements Interface for a \[]float64, sorting in increasing order, with not-a-number (NaN) values ordered before other values.
 
 #### func Float64Slice.Len
 
@@ -265,23 +285,23 @@ Float64Slice attaches Interface methods to \[]float64. NaN values sort before al
 func (x Float64Slice) Len() int
 ```
 
-Len returns the number of elements in x.
-
 #### func Float64Slice.Less
 
 ```go
 func (x Float64Slice) Less(i, j int) bool
 ```
 
-Less reports whether x\[i] should sort before x\[j], with NaN values first.
+Less reports whether x\[i] should be ordered before x\[j], as required by the sort Interface. Note that floating-point comparison by itself is not a transitive relation: it does not report a consistent ordering for not-a-number (NaN) values. This implementation of Less places NaN values before any others, by using:
+
+	x[i] < x[j] || (math.IsNaN(x[i]) && !math.IsNaN(x[j]))
 
 #### func Float64Slice.Search
 
 ```go
-func (x Float64Slice) Search(target float64) int
+func (p Float64Slice) Search(x float64) int
 ```
 
-Search returns the result of SearchFloat64s(x, target).
+Search returns the result of applying [SearchFloat64s](sort.md#func-searchfloat64s) to the receiver and x.
 
 #### func Float64Slice.Sort
 
@@ -289,7 +309,7 @@ Search returns the result of SearchFloat64s(x, target).
 func (x Float64Slice) Sort()
 ```
 
-Sort sorts x in increasing order with NaN values first.
+Sort is a convenience method: x.Sort() calls Sort(x).
 
 #### func Float64Slice.Swap
 
@@ -297,15 +317,13 @@ Sort sorts x in increasing order with NaN values first.
 func (x Float64Slice) Swap(i, j int)
 ```
 
-Swap exchanges x\[i] and x\[j].
-
 ### type IntSlice
 
 ```go
 type IntSlice []int
 ```
 
-IntSlice attaches Interface methods to \[]int.
+IntSlice attaches the methods of Interface to \[]int, sorting in increasing order.
 
 #### func IntSlice.Len
 
@@ -313,23 +331,19 @@ IntSlice attaches Interface methods to \[]int.
 func (x IntSlice) Len() int
 ```
 
-Len returns the number of elements in x.
-
 #### func IntSlice.Less
 
 ```go
 func (x IntSlice) Less(i, j int) bool
 ```
 
-Less reports whether x\[i] should sort before x\[j].
-
 #### func IntSlice.Search
 
 ```go
-func (x IntSlice) Search(target int) int
+func (p IntSlice) Search(x int) int
 ```
 
-Search returns the result of SearchInts(x, target).
+Search returns the result of applying [SearchInts](sort.md#func-searchints) to the receiver and x.
 
 #### func IntSlice.Sort
 
@@ -337,15 +351,13 @@ Search returns the result of SearchInts(x, target).
 func (x IntSlice) Sort()
 ```
 
-Sort sorts x in increasing order.
+Sort is a convenience method: x.Sort() calls Sort(x).
 
 #### func IntSlice.Swap
 
 ```go
 func (x IntSlice) Swap(i, j int)
 ```
-
-Swap exchanges x\[i] and x\[j].
 
 ### type Interface
 
@@ -366,7 +378,7 @@ Len is the number of elements in the collection.
 #### method Interface.Less
 
 ```go
-Less(i int, j int) bool
+Less(i, j int) bool
 ```
 
 Less reports whether the element with index i must sort before the element with index j.
@@ -383,7 +395,7 @@ Note that floating-point comparison (the \< operator on float32 or float64 value
 #### method Interface.Swap
 
 ```go
-Swap(i int, j int)
+Swap(i, j int)
 ```
 
 Swap swaps the elements with indexes i and j.
@@ -394,7 +406,7 @@ Swap swaps the elements with indexes i and j.
 type StringSlice []string
 ```
 
-StringSlice attaches Interface methods to \[]string.
+StringSlice attaches the methods of Interface to \[]string, sorting in increasing order.
 
 #### func StringSlice.Len
 
@@ -402,23 +414,19 @@ StringSlice attaches Interface methods to \[]string.
 func (x StringSlice) Len() int
 ```
 
-Len returns the number of elements in x.
-
 #### func StringSlice.Less
 
 ```go
 func (x StringSlice) Less(i, j int) bool
 ```
 
-Less reports whether x\[i] should sort before x\[j].
-
 #### func StringSlice.Search
 
 ```go
-func (x StringSlice) Search(target string) int
+func (p StringSlice) Search(x string) int
 ```
 
-Search returns the result of SearchStrings(x, target).
+Search returns the result of applying [SearchStrings](sort.md#func-searchstrings) to the receiver and x.
 
 #### func StringSlice.Sort
 
@@ -426,12 +434,10 @@ Search returns the result of SearchStrings(x, target).
 func (x StringSlice) Sort()
 ```
 
-Sort sorts x in increasing order.
+Sort is a convenience method: x.Sort() calls Sort(x).
 
 #### func StringSlice.Swap
 
 ```go
 func (x StringSlice) Swap(i, j int)
 ```
-
-Swap exchanges x\[i] and x\[j].

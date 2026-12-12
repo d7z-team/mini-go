@@ -1,81 +1,46 @@
-// Copyright 2011 The Go Authors. All rights reserved.
-// Use of this source code is governed by a BSD-style license.
+// Copyright 2009 The Go Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
 
-// Package hmac implements the Keyed-Hash Message Authentication Code (HMAC)
-// as defined in U.S. Federal Information Processing Standards Publication 198.
+/*
+Package hmac implements the Keyed-Hash Message Authentication Code (HMAC) as
+defined in U.S. Federal Information Processing Standards Publication 198.
+An HMAC is a cryptographic hash that uses a key to sign a message.
+The receiver verifies the hash by recomputing it using the same key.
+
+Receivers should be careful to use Equal to compare MACs in order to avoid
+timing side-channels:
+
+	// ValidMAC reports whether messageMAC is a valid HMAC tag for message.
+	func ValidMAC(message, messageMAC, key []byte) bool {
+		mac := hmac.New(sha256.New, key)
+		mac.Write(message)
+		expectedMAC := mac.Sum(nil)
+		return hmac.Equal(messageMAC, expectedMAC)
+	}
+*/
 package hmac
 
-import "hash"
+import (
+	"goimpl/crypto/fips140/hmac"
+	"goimpl/crypto/fips140/subtle"
+	"hash"
+)
 
-type hmac struct {
-	newHash func() hash.Hash
-	inner hash.Hash
-	ipad []byte
-	opad []byte
-}
-
-// New returns a new HMAC hash using the given hash constructor and key.
-// New panics when the constructor returns hashes with inconsistent sizes.
+// New returns a new HMAC hash using the given [hash.Hash] type and key.
+// New functions like [crypto/sha256.New] can be used as h.
+// h must return a new Hash every time it is called.
+// Note that unlike other hash implementations in the standard library,
+// the returned Hash does not implement [encoding.BinaryMarshaler]
+// or [encoding.BinaryUnmarshaler].
 func New(h func() hash.Hash, key []byte) hash.Hash {
-	inner := h()
-	outer := h()
-	if inner.Size() != outer.Size() || inner.BlockSize() != outer.BlockSize() {
-		panic("crypto/hmac: hash generation function does not produce unique values")
-	}
-	blockSize := inner.BlockSize()
-	if blockSize <= 0 {
-		panic("crypto/hmac: invalid hash block size")
-	}
-	if len(key) > blockSize {
-		inner.Write(key)
-		key = inner.Sum(nil)
-		inner.Reset()
-	}
-	ipad := make([]byte, blockSize)
-	opad := make([]byte, blockSize)
-	copy(ipad, key)
-	copy(opad, key)
-	for i := range ipad {
-		ipad[i] ^= 0x36
-		opad[i] ^= 0x5c
-	}
-	inner.Write(ipad)
-	return &hmac{newHash: h, inner: inner, ipad: ipad, opad: opad}
+	return hmac.New(h, key)
 }
 
-func (h *hmac) Write(p []byte) (int, error) {
-	return h.inner.Write(p)
-}
-
-func (h *hmac) Sum(in []byte) []byte {
-	outer := h.newHash()
-	outer.Write(h.opad)
-	outer.Write(h.inner.Sum(nil))
-	return outer.Sum(in)
-}
-
-func (h *hmac) Reset() {
-	h.inner.Reset()
-	h.inner.Write(h.ipad)
-}
-
-func (h *hmac) Size() int {
-	return h.inner.Size()
-}
-
-func (h *hmac) BlockSize() int {
-	return h.inner.BlockSize()
-}
-
-// Equal compares two message authentication codes without leaking the index
-// of the first different byte through an early return.
+// Equal compares two MACs for equality without an early exit on differing bytes.
 func Equal(mac1, mac2 []byte) bool {
-	if len(mac1) != len(mac2) {
-		return false
-	}
-	var diff byte
-	for i := range mac1 {
-		diff |= mac1[i] ^ mac2[i]
-	}
-	return diff == 0
+	// We don't have to be constant time if the lengths of the MACs are
+	// different as that suggests that a completely different hash function
+	// was used.
+	return subtle.ConstantTimeCompare(mac1, mac2) == 1
 }

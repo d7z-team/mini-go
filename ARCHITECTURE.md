@@ -10,6 +10,7 @@
 | 根包 `minigo` | Go 嵌入入口，负责源码配置、编译和便捷执行 |
 | `compiler/` | 解析、语义、类型、HIR、优化、链接和缓存 |
 | `compiler/workspace` | 源码集合、包发现、目标选择与资源归属 |
+| `compiler/format`、`compiler/doc` | 源码格式化、从语法和语义分析结果提取声明与注释 |
 | `compiler/language`、`compiler/service` | 增量分析、语言查询和构建会话 |
 | `runtime/bytecode/` | 字节码模型、执行镜像、调试符号和加载校验 |
 | `runtime/` | Go VM、调度、资源限制、调试和热更新 |
@@ -17,14 +18,16 @@
 | `playground/runtime-typescript/` | Browser/Node VM、Worker API、调试和 RPC |
 | `ffi/` | VM 与宿主之间的调用、会话和异步完成事件 |
 | `rpc/`、`rpc/router/`、`rpc/gateway/` | binding 与 resource、路由、服务发布和传输 |
-| `stdlib/`、`stdlib/host/` | 标准库源码与能力声明、可选 Go 宿主实现 |
-| `tooling/` | 格式化、文档、LSP、DAP、MRPC 和一致性工具 |
+| `stdlib/` | 嵌入标准库源码、声明可选宿主能力 |
+| `stdlib/host/` | Go 端的 provider、后端和装配入口 |
+| `tooling/` | Mini-Go 与 MRPC 的格式化入口、文档渲染、LSP、DAP、MRPC 生成和一致性工具 |
 | `cmd/` | CLI 与维护命令入口 |
 
 ```text
 minigo ──> compiler ──> runtime/bytecode <── runtime ──> ffi
    └──────────────────────────────────────> runtime
 
+compiler/workspace ──> stdlib
 stdlib/host ──> stdlib、rpc、ffi
 rpc/gateway ──> rpc/router ──> rpc ──> ffi
 tooling ──> compiler facts、runtime debug API
@@ -35,6 +38,10 @@ compiler 拥有源码级语义，runtime 只消费低级执行镜像。宿主调
 FFI 和生成源码扩展；compiler 与 runtime 不依赖 RPC 实现。命令入口只处理参数和进程生命周期，
 可复用逻辑留在所属 library 包。这些依赖方向由
 [check-boundaries.sh](scripts/check-boundaries.sh) 检查。
+
+内置标准库以 `stdlib.Open()` 的只读源码树参与编译。`compiler/workspace` 保留内置文件的来源，
+`goimpl/` 由标准库内部使用。文档命令从 `compiler/doc` 读取所选包的公开声明，
+由 `tooling/doc` 解析链接并渲染 Markdown，输出目录由 CLI 管理。
 
 Go 和 Rust VM 在宿主进程内执行，实例各自拥有可变状态和限额。宿主负责选择 provider，
 管理进程权限和系统资源。命令行与嵌入的授权方式见[宿主能力](USAGE.md#宿主能力)。
@@ -61,7 +68,9 @@ TypeScript 的浏览器和 Node.js 入口负责平台适配。共用的运行时
 
 `compiler/types` 以结构化模型表达类型语义。源码、字节码、RPC 和展示边界使用
 [规范文本](compiler/types/format.go)。泛型实例由定义包、声明和具体类型实参确定。
-导出数据保留模板约束和定义包绑定。消费包可独立生成布局与方法，加载器核对同一类型的布局和方法签名。
+导出数据保留包名、模板约束和定义包绑定。默认导入名取自依赖的包声明，包名参与增量分析的导出摘要。
+消费包特化导入模板时，按词法作用域解析局部变量，闭包可引用外层绑定。
+消费包独立生成布局与方法，加载器核对同一类型的布局和方法签名。
 `unsafe` 的布局查询在语义检查或泛型特化时求值，与反射共用 64 位逻辑布局。
 
 `compiler.Result.Packages` 的不可变包句柄共享代码、导出数据与符号。链接器解析跨包绑定，
@@ -140,6 +149,9 @@ FFI 会话和 RPC 资源可跨版本存续，服务发布与代码补丁分别�
 ## 标准库与 RPC
 
 标准库的纯逻辑位于 [stdlib/src](stdlib/src/)，能力声明随标准库源码提供。
+工作区按内置文件的来源、路径和内容摘要识别 `goimpl/` 的导入权限。附加源码与内置包合并后仍按文件判断。
+`recover` 需要的运行时错误类型由编译器隐式引入，应用单独提供源码时也可用。
+`fmt`、`io` 和 JSON 的池复用临时存储，JSON 编码器和反射元数据按调用或解码器保存，避免全局缓存持有旧版本。
 [stdlib/host](stdlib/host/) 装配控制台、文件系统和环境等 provider。实例配置提供时钟与熵源。
 编译器将外部能力调用降为 `call_import`，实例创建和热更新都校验准入条件。
 反射原语绑定到字节码子操作，反射调用和通道操作沿用普通调用帧与调度器。

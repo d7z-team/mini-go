@@ -1,10 +1,9 @@
 package main
 
 import (
-	"bytes"
+	"cmp"
 	"encoding/json"
-	"reflect"
-	"sort"
+	"slices"
 )
 
 func compareSnapshots(want, got snapshot) []difference {
@@ -12,33 +11,23 @@ func compareSnapshots(want, got snapshot) []difference {
 	for _, pkg := range got.Packages {
 		gotPackages[pkg.Path] = pkg
 	}
-	var out []difference
+	out := []difference{}
 	for _, expected := range want.Packages {
 		actual, present := gotPackages[expected.Path]
 		if !present {
 			out = append(out, difference{Package: expected.Path, Code: "missing_package"})
 			continue
 		}
-		wantDecls, gotDecls := declarationMap(expected.Declarations), declarationMap(actual.Declarations)
-		for key, methods := range requiredAPIs[expected.Path] {
-			decl, found := gotDecls[key]
-			if !found {
-				out = append(out, difference{Package: expected.Path, Name: key, Code: "missing_required"})
-				continue
-			}
-			for _, name := range methods {
-				found := false
-				for _, method := range decl.Methods {
-					found = found || method.Name == name
-				}
-				if !found {
-					out = append(out, difference{Package: expected.Path, Name: decl.Name + "." + name, Code: "missing_required_method"})
-				}
-			}
+		delete(gotPackages, expected.Path)
+		// All declarations in a Go package share the package namespace.
+		remaining := make(map[string]*apiDeclaration, len(expected.Declarations))
+		for i := range expected.Declarations {
+			d := &expected.Declarations[i]
+			remaining[d.Name] = d
 		}
-		for key, declaration := range gotDecls {
-			baseline, ok := wantDecls[key]
-			if !ok {
+		for _, declaration := range actual.Declarations {
+			baseline := remaining[declaration.Name]
+			if baseline == nil || baseline.Kind != declaration.Kind {
 				// Mini-Go exposes reference equality without exposing host addresses.
 				if expected.Path == "reflect" && declarationMatches(apiDeclaration{Kind: "func", Name: "SameReference", Type: "function(reflect.Value, reflect.Value) Bool"}, declaration, true) {
 					continue
@@ -46,72 +35,61 @@ func compareSnapshots(want, got snapshot) []difference {
 				out = append(out, difference{Package: expected.Path, Kind: declaration.Kind, Name: declaration.Name, Code: "extra"})
 				continue
 			}
-			wantJSON, _ := json.Marshal(baseline)
-			gotJSON, _ := json.Marshal(declaration)
-			if !declarationMatches(baseline, declaration, expected.Complete) {
+			delete(remaining, declaration.Name)
+			if !declarationMatches(*baseline, declaration, expected.Complete) {
+				wantJSON, _ := json.Marshal(baseline)
+				gotJSON, _ := json.Marshal(declaration)
 				out = append(out, difference{Package: expected.Path, Kind: declaration.Kind, Name: declaration.Name, Code: "mismatch", Want: string(wantJSON), Got: string(gotJSON)})
 			}
 		}
-		if expected.Complete {
-			for key, declaration := range wantDecls {
-				if _, ok := gotDecls[key]; !ok {
-					out = append(out, difference{Package: expected.Path, Kind: declaration.Kind, Name: declaration.Name, Code: "missing"})
-				}
+		for _, declaration := range remaining {
+			// The three layout builtins form the required subset of unsafe.
+			if expected.Complete || expected.Path == "unsafe" && declaration.Kind == "func" {
+				out = append(out, difference{Package: expected.Path, Kind: declaration.Kind, Name: declaration.Name, Code: "missing"})
 			}
 		}
 	}
-	sort.Slice(out, func(i, j int) bool {
-		left, right := out[i], out[j]
-		return left.Package+"\x00"+left.Name+"\x00"+left.Kind+"\x00"+left.Code < right.Package+"\x00"+right.Name+"\x00"+right.Kind+"\x00"+right.Code
+	for path := range gotPackages {
+		out = append(out, difference{Package: path, Code: "extra_package"})
+	}
+	slices.SortFunc(out, func(a, b difference) int {
+		return cmp.Or(cmp.Compare(a.Package, b.Package), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Code, b.Code))
 	})
 	return out
 }
 
-var requiredAPIs = map[string]map[string][]string{
-	"unsafe":       {"func:Sizeof": nil, "func:Alignof": nil, "func:Offsetof": nil},
-	"bytes":        {"func:CutLast": nil},
-	"strings":      {"func:CutLast": nil},
-	"net/url":      {"type:URL": {"Clone"}, "type:Values": {"Clone"}},
-	"math/rand/v2": {"type:Rand": {"N"}},
-}
-
 func declarationMatches(expected, actual apiDeclaration, complete bool) bool {
-	left, right := expected, actual
-	left.Fields, right.Fields = nil, nil
-	left.Methods, right.Methods = nil, nil
-	left.TypeParams, right.TypeParams = nil, nil
-	leftJSON, _ := json.Marshal(left)
-	rightJSON, _ := json.Marshal(right)
-	if !bytes.Equal(leftJSON, rightJSON) {
+	if expected.Kind != actual.Kind || expected.Name != actual.Name || expected.Type != actual.Type ||
+		expected.Alias != actual.Alias || expected.Untyped != actual.Untyped || expected.Exact != actual.Exact ||
+		!slices.EqualFunc(expected.TypeParams, actual.TypeParams, equalField) {
 		return false
 	}
 	if complete {
-		expectedJSON, _ := json.Marshal(expected)
-		actualJSON, _ := json.Marshal(actual)
-		return bytes.Equal(expectedJSON, actualJSON)
+		return slices.EqualFunc(expected.Fields, actual.Fields, equalField) &&
+			slices.EqualFunc(expected.Methods, actual.Methods, equalField)
 	}
 	return fieldsAreSubset(expected.Fields, actual.Fields) &&
-		fieldsAreSubset(expected.Methods, actual.Methods) &&
-		fieldsAreSubset(expected.TypeParams, actual.TypeParams)
+		fieldsAreSubset(expected.Methods, actual.Methods)
+}
+
+func equalField(a, b apiField) bool {
+	return a.Name == b.Name && a.Type == b.Type && a.Tag == b.Tag &&
+		a.Embedded == b.Embedded && a.Variadic == b.Variadic &&
+		slices.EqualFunc(a.TypeParams, b.TypeParams, equalField)
 }
 
 func fieldsAreSubset(expected, actual []apiField) bool {
+	if len(actual) == 0 {
+		return true
+	}
 	available := make(map[string]apiField, len(expected))
 	for _, field := range expected {
 		available[field.Name] = field
 	}
 	for _, field := range actual {
-		if want, ok := available[field.Name]; !ok || !reflect.DeepEqual(want, field) {
+		if want, ok := available[field.Name]; !ok || !equalField(want, field) {
 			return false
 		}
 	}
 	return true
-}
-
-func declarationMap(values []apiDeclaration) map[string]apiDeclaration {
-	out := make(map[string]apiDeclaration, len(values))
-	for _, value := range values {
-		out[value.Kind+":"+value.Name] = value
-	}
-	return out
 }

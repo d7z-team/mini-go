@@ -49,6 +49,7 @@ func EncodeIdentityDependencyPackage(w *identity.Writer, value DependencyPackage
 		return
 	}
 	w.String(string(value.ModulePath))
+	w.String(string(value.Package))
 	w.Bool(value.Members != nil)
 	w.Uint(uint64(len(value.Members)))
 	for i0 := range value.Members {

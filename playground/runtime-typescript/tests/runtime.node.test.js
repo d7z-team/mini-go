@@ -35,7 +35,7 @@ test("Node runtime enforces budgets and publishes hot patches atomically", async
   tampered[hashOffset] = tampered[hashOffset] === 0x30 ? 0x31 : 0x30;
   await assert.rejects(createRuntime(tampered), /hash mismatch/);
   const malformed = mutableImage(initial.bytes);
-  const artifact = Object.values(malformed.packages)[0].artifact;
+  const artifact = malformed.packages[malformed.root].artifact;
   artifact.functions[0].code.operands[0].outputs = [0xffffffff];
   await assert.rejects(createRuntime(sealImage(malformed)), { code: "invalid_operand" });
   await assert.rejects(createRuntime(initial.bytes, { load: { maxArtifactBytes: 1 } }), {

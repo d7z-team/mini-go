@@ -1,0 +1,40 @@
+// Copyright 2018 The Go Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package bytealg
+
+import "vm/asm"
+
+func IndexByte(b []byte, c byte) int {
+	for i, x := range b {
+		if x == c {
+			return i
+		}
+	}
+	return -1
+}
+
+func IndexByteString(s string, c byte) int {
+	// Each VM search instruction handles at most 4096 bytes.
+	if asm.Has("find_byte") {
+		for start := 0; start < len(s); {
+			end := start + min(4096, len(s)-start)
+			found := asm {
+				index := find_byte s, start, end, c
+				yield index
+			}
+			if found >= 0 {
+				return found
+			}
+			start = end
+		}
+		return -1
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] == c {
+			return i
+		}
+	}
+	return -1
+}

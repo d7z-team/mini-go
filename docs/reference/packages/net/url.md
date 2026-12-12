@@ -66,7 +66,7 @@ See RFC 3986. This package generally follows RFC 3986, except where it deviates 
 ### func JoinPath
 
 ```go
-func JoinPath(base string, elements ...string) (string, error)
+func JoinPath(base string, elem ...string) (result string, err error)
 ```
 
 JoinPath returns a [URL](url.md#type-url) string with the provided path elements joined to the existing path of base and the resulting path cleaned of any ./ or ../ elements. Path elements must already be in escaped form, as produced by [PathEscape](url.md#func-pathescape).
@@ -102,7 +102,7 @@ ParseRequestURI parses a raw url into a [URL](url.md#type-url) structure. It ass
 ### func PathEscape
 
 ```go
-func PathEscape(value string) string
+func PathEscape(s string) string
 ```
 
 PathEscape escapes the string so it can be safely placed inside a [URL](url.md#type-url) path segment, replacing special characters (including /) with %XX sequences as needed.
@@ -110,7 +110,7 @@ PathEscape escapes the string so it can be safely placed inside a [URL](url.md#t
 ### func PathUnescape
 
 ```go
-func PathUnescape(value string) (string, error)
+func PathUnescape(s string) (string, error)
 ```
 
 PathUnescape does the inverse transformation of [PathEscape](url.md#func-pathescape), converting each 3-byte encoded substring of the form "%AB" into the hex-decoded byte 0xAB. It returns an error if any % is not followed by two hexadecimal digits.
@@ -120,7 +120,7 @@ PathUnescape is identical to [QueryUnescape](url.md#func-queryunescape) except t
 ### func QueryEscape
 
 ```go
-func QueryEscape(value string) string
+func QueryEscape(s string) string
 ```
 
 QueryEscape escapes the string so it can be safely placed inside a [URL](url.md#type-url) query.
@@ -128,7 +128,7 @@ QueryEscape escapes the string so it can be safely placed inside a [URL](url.md#
 ### func QueryUnescape
 
 ```go
-func QueryUnescape(value string) (string, error)
+func QueryUnescape(s string) (string, error)
 ```
 
 QueryUnescape does the inverse transformation of [QueryEscape](url.md#func-queryescape), converting each 3-byte encoded substring of the form "%AB" into the hex-decoded byte 0xAB. It returns an error if any % is not followed by two hexadecimal digits.
@@ -167,15 +167,11 @@ Error reports an error and the operation and URL that caused it.
 Op string
 ```
 
-Op is the operation that failed.
-
 #### field Error.URL
 
 ```go
 URL string
 ```
-
-URL is the URL used by the failed operation.
 
 #### field Error.Err
 
@@ -183,15 +179,11 @@ URL is the URL used by the failed operation.
 Err error
 ```
 
-Err is the underlying error.
-
 #### func Error.Error
 
 ```go
 func (e *Error) Error() string
 ```
-
-Error returns a description of the failed URL operation.
 
 #### func Error.Temporary
 
@@ -199,15 +191,11 @@ Error returns a description of the failed URL operation.
 func (e *Error) Temporary() bool
 ```
 
-Temporary reports whether the underlying error represents a temporary condition.
-
 #### func Error.Timeout
 
 ```go
 func (e *Error) Timeout() bool
 ```
-
-Timeout reports whether the underlying error represents a timeout.
 
 #### func Error.Unwrap
 
@@ -215,15 +203,11 @@ Timeout reports whether the underlying error represents a timeout.
 func (e *Error) Unwrap() error
 ```
 
-Unwrap returns the underlying error.
-
 ### type EscapeError
 
 ```go
 type EscapeError string
 ```
-
-EscapeError reports an invalid URL escape sequence.
 
 #### func EscapeError.Error
 
@@ -231,23 +215,17 @@ EscapeError reports an invalid URL escape sequence.
 func (e EscapeError) Error() string
 ```
 
-Error returns a description of the invalid URL escape sequence.
-
 ### type InvalidHostError
 
 ```go
 type InvalidHostError string
 ```
 
-InvalidHostError reports an invalid character in a URL host name.
-
 #### func InvalidHostError.Error
 
 ```go
 func (e InvalidHostError) Error() string
 ```
-
-Error returns a description of the invalid host name.
 
 ### type URL
 
@@ -265,7 +243,7 @@ URLs that do not start with a slash after the scheme are interpreted as:
 
 	scheme:opaque[?query][#fragment]
 
-The Host field contains the host and port subcomponents of the URL. When the port is present, it is separated from the host with a colon. When the host is an IPv6 address, it must be enclosed in square brackets: "\[fe80::1]:80".
+The Host field contains the host and port subcomponents of the URL. When the port is present, it is separated from the host with a colon. When the host is an IPv6 address, it must be enclosed in square brackets: "\[fe80::1]:80". The net.JoinHostPort function combines a host and port into a string suitable for the Host field, adding square brackets to the host when necessary.
 
 Note that the Path field is stored in decoded form: /%47%6f%2f becomes /Go/. A consequence is that it is impossible to tell which slashes in the Path were slashes in the raw URL and which were %2f. This distinction is rarely important, but when it is, the code should use the [URL.EscapedPath](url.md#func-urlescapedpath) method, which preserves the original encoding of Path. The Fragment field is also stored in decoded form, use [URL.EscapedFragment](url.md#func-urlescapedfragment) to retrieve the original encoding.
 
@@ -276,8 +254,6 @@ The [URL.String](url.md#func-urlstring) method uses the [URL.EscapedPath](url.md
 ```go
 Scheme string
 ```
-
-Scheme identifies the URL scheme without the trailing colon.
 
 #### field URL.Opaque
 
@@ -366,10 +342,8 @@ OmitHost indicates the URL has an empty host (authority). When set, the String m
 #### func URL.AppendBinary
 
 ```go
-func (u *URL) AppendBinary(dst []byte) ([]byte, error)
+func (u *URL) AppendBinary(b []byte) ([]byte, error)
 ```
-
-AppendBinary appends the binary representation of the URL to dst.
 
 #### func URL.Clone
 
@@ -377,7 +351,7 @@ AppendBinary appends the binary representation of the URL to dst.
 func (u *URL) Clone() *URL
 ```
 
-Clone creates a deep copy of the fields of u.
+Clone creates a deep copy of the fields of the subject [URL](url.md#type-url).
 
 #### func URL.EscapedFragment
 
@@ -416,7 +390,7 @@ IsAbs reports whether the [URL](url.md#type-url) is absolute. Absolute means tha
 #### func URL.JoinPath
 
 ```go
-func (u *URL) JoinPath(elements ...string) *URL
+func (u *URL) JoinPath(elem ...string) *URL
 ```
 
 JoinPath returns a new [URL](url.md#type-url) with the provided path elements joined to any existing path and the resulting path cleaned of any ./ or ../ elements. Any sequences of multiple / characters will be reduced to a single /. Path elements must already be in escaped form, as produced by [PathEscape](url.md#func-pathescape).
@@ -424,15 +398,13 @@ JoinPath returns a new [URL](url.md#type-url) with the provided path elements jo
 #### func URL.MarshalBinary
 
 ```go
-func (u *URL) MarshalBinary() ([]byte, error)
+func (u *URL) MarshalBinary() (text []byte, err error)
 ```
-
-MarshalBinary returns the binary representation of the URL.
 
 #### func URL.Parse
 
 ```go
-func (u *URL) Parse(reference string) (*URL, error)
+func (u *URL) Parse(ref string) (*URL, error)
 ```
 
 Parse parses a [URL](url.md#type-url) in the context of the receiver. The provided URL may be relative or absolute. Parse returns nil, err on parse failure, otherwise its return value is the same as [URL.ResolveReference](url.md#func-urlresolvereference).
@@ -474,7 +446,7 @@ RequestURI returns the encoded path?query or opaque?query string that would be u
 #### func URL.ResolveReference
 
 ```go
-func (u *URL) ResolveReference(reference *URL) *URL
+func (u *URL) ResolveReference(ref *URL) *URL
 ```
 
 ResolveReference resolves a URI reference to an absolute URI from an absolute base URI u, per RFC 3986 Section 5.2. The URI reference may be relative or absolute. ResolveReference always returns a new [URL](url.md#type-url) instance, even if the returned URL is identical to either the base or reference. If ref is an absolute URL, then ResolveReference ignores base and returns a copy of ref.
@@ -505,10 +477,8 @@ In the second form, the following rules apply:
 #### func URL.UnmarshalBinary
 
 ```go
-func (u *URL) UnmarshalBinary(data []byte) error
+func (u *URL) UnmarshalBinary(text []byte) error
 ```
-
-UnmarshalBinary parses a binary URL representation into the receiver.
 
 ### type Userinfo
 
@@ -561,10 +531,10 @@ Add adds the value to key. It appends to any existing values associated with key
 #### func Values.Clone
 
 ```go
-func (v Values) Clone() Values
+func (vs Values) Clone() Values
 ```
 
-Clone creates a deep copy of the values, preserving nil maps and slices.
+Clone creates a deep copy of the subject [Values](url.md#type-values).
 
 #### func Values.Del
 

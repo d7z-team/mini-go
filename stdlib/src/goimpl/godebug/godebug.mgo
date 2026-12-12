@@ -1,0 +1,13 @@
+package godebug
+
+type Setting struct{}
+
+func New(name string) *Setting {
+	return &Setting{}
+}
+
+func (*Setting) Value() string {
+	return ""
+}
+
+func (*Setting) IncNonDefault() {}

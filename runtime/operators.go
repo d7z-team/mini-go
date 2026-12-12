@@ -7,6 +7,8 @@ import (
 	"github.com/d7z-team/mini-go/compiler/types"
 )
 
+var errIntegerDivide = errors.New("runtime error: integer divide by zero")
+
 func (m *moduleInstance) evalUnary(operator preparedOperator, value vmValue, numeric types.PrimitiveKind) (vmValue, error) {
 	resultType := value.Type
 	if value.Type.ref().Kind != types.Primitive {
@@ -42,28 +44,28 @@ func (m *moduleInstance) evalUnary(operator preparedOperator, value vmValue, num
 			if err != nil {
 				return vmValue{}, err
 			}
-			return normalizeUnaryNumericResult(resultType, normalizeComplexValue(value.Type, -out)), nil
+			return restoreNumericType(resultType, normalizeComplexValue(value.Type, -out)), nil
 		}
 		if isFloatValue(value) {
 			out, err := numericAsFloat64(value)
 			if err != nil {
 				return vmValue{}, err
 			}
-			return normalizeUnaryNumericResult(resultType, normalizeFloatValue(value.Type, -out)), nil
+			return restoreNumericType(resultType, normalizeFloatValue(value.Type, -out)), nil
 		}
 		if isUnsignedIntegerValue(value) {
 			out, err := numericAsUint64(value)
 			if err != nil {
 				return vmValue{}, err
 			}
-			return normalizeUnaryNumericResult(resultType, normalizeUnsignedValue(value.Type, -out)), nil
+			return restoreNumericType(resultType, normalizeUnsignedValue(value.Type, -out)), nil
 		}
 		if isSignedIntegerValue(value) {
 			out, err := numericAsInt64(value)
 			if err != nil {
 				return vmValue{}, err
 			}
-			return normalizeUnaryNumericResult(resultType, normalizeSignedValue(value.Type, -out)), nil
+			return restoreNumericType(resultType, normalizeSignedValue(value.Type, -out)), nil
 		}
 		return vmValue{}, fmt.Errorf("operator %s expects numeric value, got %s", operator, value.Type)
 	case operatorBitXor:
@@ -72,14 +74,14 @@ func (m *moduleInstance) evalUnary(operator preparedOperator, value vmValue, num
 			if err != nil {
 				return vmValue{}, err
 			}
-			return normalizeUnaryNumericResult(resultType, normalizeUnsignedValue(value.Type, ^out)), nil
+			return restoreNumericType(resultType, normalizeUnsignedValue(value.Type, ^out)), nil
 		}
 		if isSignedIntegerValue(value) {
 			out, err := numericAsInt64(value)
 			if err != nil {
 				return vmValue{}, err
 			}
-			return normalizeUnaryNumericResult(resultType, normalizeSignedValue(value.Type, ^out)), nil
+			return restoreNumericType(resultType, normalizeSignedValue(value.Type, ^out)), nil
 		}
 		return vmValue{}, fmt.Errorf("operator %s expects integer value, got %s", operator, value.Type)
 	default:
@@ -99,29 +101,44 @@ func (m *moduleInstance) evalBinary(operator preparedOperator, left, right vmVal
 	if right.Type.ref().Kind != types.Primitive {
 		right = m.numericOperandValue(right, numeric[1])
 	}
-	if out, handled, err := evalIntegerBinary(operator, left.Type, left.scalarKind, left.scalar, right.scalarKind, right.scalar); handled {
-		if err == nil && out.scalarKind != 0 {
-			out.Type = resultType
+	if isIntegerValue(left) && isIntegerValue(right) {
+		lk, rk := left.scalarKind, right.scalarKind
+		if lk != rk {
+			// A shift retains the count's signedness. Mixed comparisons need
+			// the original signs to order negative values before unsigned ones.
+			switch operator {
+			case operatorAdd, operatorSub, operatorMul, operatorDiv, operatorMod:
+				lk, rk = vmScalarUnsigned, vmScalarUnsigned
+			case operatorBitAnd, operatorBitOr, operatorBitXor, operatorBitClear:
+				rk = lk
+			}
 		}
-		return out, err
+		bits, kind, err := evalIntegerBits(operator, lk, left.scalar, rk, right.scalar)
+		if err != nil {
+			return vmValue{}, err
+		}
+		switch kind {
+		case vmScalarSigned:
+			return restoreNumericType(resultType, normalizeSignedValue(left.Type, int64(bits))), nil
+		case vmScalarUnsigned:
+			return restoreNumericType(resultType, normalizeUnsignedValue(left.Type, bits)), nil
+		case vmScalarBool:
+			return newBoolValue(bits != 0), nil
+		}
 	}
 	switch operator {
-	case operatorAdd:
-		if isStringValue(left) || isStringValue(right) {
+	case operatorAdd, operatorSub, operatorMul, operatorDiv, operatorMod:
+		if operator == operatorAdd && (isStringValue(left) || isStringValue(right)) {
 			if !isStringValue(left) || !isStringValue(right) || !left.Type.Equal(right.Type) {
 				return vmValue{}, fmt.Errorf("operator %s requires matching String operands, got %s and %s", operator, left.Type, right.Type)
 			}
 			text := left.payload().(string) + right.payload().(string)
 			return newVMValue(left.Type, text), nil
 		}
-		out, err := evalNumeric(operator, left, right)
-		return normalizeUnaryNumericResult(resultType, out), err
-	case operatorSub, operatorMul, operatorDiv, operatorMod:
-		out, err := evalNumeric(operator, left, right)
-		return normalizeUnaryNumericResult(resultType, out), err
+		out, err := evalFloatOrComplex(operator, left, right)
+		return restoreNumericType(resultType, out), err
 	case operatorBitAnd, operatorBitOr, operatorBitXor, operatorBitClear, operatorShiftLeft, operatorShiftRight:
-		out, err := evalBitwise(operator, left, right)
-		return normalizeUnaryNumericResult(resultType, out), err
+		return vmValue{}, fmt.Errorf("operator %s expects integer operands", operator)
 	case operatorComplex:
 		l, err := numericAsFloat64(left)
 		if err != nil {
@@ -145,21 +162,6 @@ func (m *moduleInstance) evalBinary(operator preparedOperator, left, right vmVal
 	}
 }
 
-func evalIntegerBinary(operator preparedOperator, resultType vmType, leftKind vmScalarKind, leftBits uint64, rightKind vmScalarKind, rightBits uint64) (vmValue, bool, error) {
-	bits, kind, err := evalIntegerBits(operator, leftKind, leftBits, rightKind, rightBits)
-	if kind == 0 || err != nil {
-		return vmValue{}, kind != 0, err
-	}
-	switch kind {
-	case vmScalarSigned:
-		return normalizeSignedValue(resultType, int64(bits)), true, nil
-	case vmScalarUnsigned:
-		return normalizeUnsignedValue(resultType, bits), true, nil
-	default:
-		return newBoolValue(bits != 0), true, nil
-	}
-}
-
 func evalIntegerBits(operator preparedOperator, leftKind vmScalarKind, leftBits uint64, rightKind vmScalarKind, rightBits uint64) (uint64, vmScalarKind, error) {
 	if leftKind == vmScalarSigned {
 		l := int64(leftBits)
@@ -174,12 +176,12 @@ func evalIntegerBits(operator preparedOperator, leftKind vmScalarKind, leftBits 
 				return uint64(l * r), vmScalarSigned, nil
 			case operatorDiv:
 				if r == 0 {
-					return 0, leftKind, newGuestPanic(errors.New("division by zero"))
+					return 0, leftKind, newGuestPanic(errIntegerDivide)
 				}
 				return uint64(l / r), vmScalarSigned, nil
 			case operatorMod:
 				if r == 0 {
-					return 0, leftKind, newGuestPanic(errors.New("division by zero"))
+					return 0, leftKind, newGuestPanic(errIntegerDivide)
 				}
 				return uint64(l % r), vmScalarSigned, nil
 			case operatorBitAnd:
@@ -195,9 +197,9 @@ func evalIntegerBits(operator preparedOperator, leftKind vmScalarKind, leftBits 
 					return 0, leftKind, newGuestPanic(errors.New("negative shift amount"))
 				}
 				if operator == operatorShiftLeft {
-					return uint64(l << uint(r)), vmScalarSigned, nil
+					return uint64(l << r), vmScalarSigned, nil
 				}
-				return uint64(l >> uint(r)), vmScalarSigned, nil
+				return uint64(l >> r), vmScalarSigned, nil
 			case operatorEqual, operatorNotEqual, operatorLess, operatorGreater, operatorLessEqual, operatorGreaterEqual:
 				result := l == r
 				switch operator {
@@ -222,9 +224,9 @@ func evalIntegerBits(operator preparedOperator, leftKind vmScalarKind, leftBits 
 		if rightKind == vmScalarUnsigned && (operator == operatorShiftLeft || operator == operatorShiftRight) {
 			r := rightBits
 			if operator == operatorShiftLeft {
-				return uint64(l << uint(r)), vmScalarSigned, nil
+				return uint64(l << r), vmScalarSigned, nil
 			}
-			return uint64(l >> uint(r)), vmScalarSigned, nil
+			return uint64(l >> r), vmScalarSigned, nil
 		}
 	}
 	if leftKind == vmScalarUnsigned {
@@ -254,12 +256,12 @@ func evalIntegerBits(operator preparedOperator, leftKind vmScalarKind, leftBits 
 			return l * r, vmScalarUnsigned, nil
 		case operatorDiv:
 			if r == 0 {
-				return 0, leftKind, newGuestPanic(errors.New("division by zero"))
+				return 0, leftKind, newGuestPanic(errIntegerDivide)
 			}
 			return l / r, vmScalarUnsigned, nil
 		case operatorMod:
 			if r == 0 {
-				return 0, leftKind, newGuestPanic(errors.New("division by zero"))
+				return 0, leftKind, newGuestPanic(errIntegerDivide)
 			}
 			return l % r, vmScalarUnsigned, nil
 		case operatorBitAnd:
@@ -271,9 +273,9 @@ func evalIntegerBits(operator preparedOperator, leftKind vmScalarKind, leftBits 
 		case operatorBitClear:
 			return l &^ r, vmScalarUnsigned, nil
 		case operatorShiftLeft:
-			return l << uint(r), vmScalarUnsigned, nil
+			return l << r, vmScalarUnsigned, nil
 		case operatorShiftRight:
-			return l >> uint(r), vmScalarUnsigned, nil
+			return l >> r, vmScalarUnsigned, nil
 		case operatorEqual, operatorNotEqual, operatorLess, operatorGreater, operatorLessEqual, operatorGreaterEqual:
 			result := l == r
 			switch operator {
@@ -317,14 +319,14 @@ func (m *moduleInstance) numericOperandValue(value vmValue, primitive types.Prim
 	return value
 }
 
-func normalizeUnaryNumericResult(resultType vmType, value vmValue) vmValue {
+func restoreNumericType(resultType vmType, value vmValue) vmValue {
 	if resultType.Valid() && !resultType.Equal(value.Type) && !value.Type.Primitive(types.PrimitiveBool) {
 		value.Type = resultType
 	}
 	return value
 }
 
-func evalNumeric(operator preparedOperator, left, right vmValue) (vmValue, error) {
+func evalFloatOrComplex(operator preparedOperator, left, right vmValue) (vmValue, error) {
 	if isComplexValue(left) || isComplexValue(right) {
 		l, err := numericAsComplex128(left)
 		if err != nil {
@@ -381,131 +383,8 @@ func evalNumeric(operator preparedOperator, left, right vmValue) (vmValue, error
 			return vmValue{}, fmt.Errorf("operator %s requires integer operands", operator)
 		}
 	}
-	if isUnsignedIntegerValue(left) || isUnsignedIntegerValue(right) {
-		l, err := numericAsUint64(left)
-		if err != nil {
-			return vmValue{}, err
-		}
-		r, err := numericAsUint64(right)
-		if err != nil {
-			return vmValue{}, err
-		}
-		switch operator {
-		case operatorAdd:
-			return normalizeUnsignedValue(left.Type, l+r), nil
-		case operatorSub:
-			return normalizeUnsignedValue(left.Type, l-r), nil
-		case operatorMul:
-			return normalizeUnsignedValue(left.Type, l*r), nil
-		case operatorDiv:
-			if r == 0 {
-				return vmValue{}, newGuestPanic(errors.New("division by zero"))
-			}
-			return normalizeUnsignedValue(left.Type, l/r), nil
-		case operatorMod:
-			if r == 0 {
-				return vmValue{}, newGuestPanic(errors.New("division by zero"))
-			}
-			return normalizeUnsignedValue(left.Type, l%r), nil
-		default:
-			return vmValue{}, fmt.Errorf("unsupported numeric operator %q", operator)
-		}
+	if !isIntegerValue(left) {
+		return vmValue{}, fmt.Errorf("invalid %s numeric value", left.Type)
 	}
-	l, err := numericAsInt64(left)
-	if err != nil {
-		return vmValue{}, err
-	}
-	r, err := numericAsInt64(right)
-	if err != nil {
-		return vmValue{}, err
-	}
-	switch operator {
-	case operatorAdd:
-		return normalizeSignedValue(left.Type, l+r), nil
-	case operatorSub:
-		return normalizeSignedValue(left.Type, l-r), nil
-	case operatorMul:
-		return normalizeSignedValue(left.Type, l*r), nil
-	case operatorDiv:
-		if r == 0 {
-			return vmValue{}, newGuestPanic(errors.New("division by zero"))
-		}
-		return normalizeSignedValue(left.Type, l/r), nil
-	case operatorMod:
-		if r == 0 {
-			return vmValue{}, newGuestPanic(errors.New("division by zero"))
-		}
-		return normalizeSignedValue(left.Type, l%r), nil
-	default:
-		return vmValue{}, fmt.Errorf("unsupported numeric operator %q", operator)
-	}
-}
-
-func evalBitwise(operator preparedOperator, left, right vmValue) (vmValue, error) {
-	if !isIntegerValue(left) || !isIntegerValue(right) {
-		return vmValue{}, fmt.Errorf("operator %s expects integer operands", operator)
-	}
-	if isUnsignedIntegerValue(left) {
-		l, err := numericAsUint64(left)
-		if err != nil {
-			return vmValue{}, err
-		}
-		r, err := numericAsUint64(right)
-		if operator == operatorShiftLeft || operator == operatorShiftRight {
-			r, err = numericShiftCount(right)
-		}
-		if err != nil {
-			return vmValue{}, err
-		}
-		switch operator {
-		case operatorBitAnd:
-			return normalizeUnsignedValue(left.Type, l&r), nil
-		case operatorBitOr:
-			return normalizeUnsignedValue(left.Type, l|r), nil
-		case operatorBitXor:
-			return normalizeUnsignedValue(left.Type, l^r), nil
-		case operatorBitClear:
-			return normalizeUnsignedValue(left.Type, l&^r), nil
-		case operatorShiftLeft:
-			return normalizeUnsignedValue(left.Type, l<<uint(r)), nil
-		case operatorShiftRight:
-			return normalizeUnsignedValue(left.Type, l>>uint(r)), nil
-		default:
-			return vmValue{}, fmt.Errorf("unsupported bitwise operator %q", operator)
-		}
-	}
-	l, err := numericAsInt64(left)
-	if err != nil {
-		return vmValue{}, err
-	}
-	r, err := numericAsUint64(right)
-	if operator == operatorShiftLeft || operator == operatorShiftRight {
-		r, err = numericShiftCount(right)
-	}
-	if err != nil {
-		return vmValue{}, err
-	}
-	switch operator {
-	case operatorBitAnd:
-		return normalizeSignedValue(left.Type, l&int64(r)), nil
-	case operatorBitOr:
-		return normalizeSignedValue(left.Type, l|int64(r)), nil
-	case operatorBitXor:
-		return normalizeSignedValue(left.Type, l^int64(r)), nil
-	case operatorBitClear:
-		return normalizeSignedValue(left.Type, l&^int64(r)), nil
-	case operatorShiftLeft:
-		return normalizeSignedValue(left.Type, l<<uint(r)), nil
-	case operatorShiftRight:
-		return normalizeSignedValue(left.Type, l>>uint(r)), nil
-	default:
-		return vmValue{}, fmt.Errorf("unsupported bitwise operator %q", operator)
-	}
-}
-
-func numericShiftCount(value vmValue) (uint64, error) {
-	if count, ok := value.signedValue(); ok && count < 0 {
-		return 0, newGuestPanic(errors.New("negative shift amount"))
-	}
-	return numericAsUint64(value)
+	return vmValue{}, fmt.Errorf("invalid %s numeric value", right.Type)
 }

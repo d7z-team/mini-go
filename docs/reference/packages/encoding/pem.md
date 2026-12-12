@@ -85,7 +85,3 @@ Bytes []byte
 ```
 
 The decoded bytes of the contents. Typically a DER encoded ASN.1 structure.
-
-## Notes
-
-- **TODO(agl):** need to cope with values that spread across lines.

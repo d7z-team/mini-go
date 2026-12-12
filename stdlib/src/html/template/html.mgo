@@ -59,24 +59,24 @@ var htmlReplacementTable = []string{
 	// "
 	// and similarly
 	// https://www.w3.org/TR/html5/syntax.html#before-attribute-value-state
-	0: "\uFFFD",
-	'"': "&#34;",
-	'&': "&amp;",
+	0:    "\uFFFD",
+	'"':  "&#34;",
+	'&':  "&amp;",
 	'\'': "&#39;",
-	'+': "&#43;",
-	'<': "&lt;",
-	'>': "&gt;",
+	'+':  "&#43;",
+	'<':  "&lt;",
+	'>':  "&gt;",
 }
 
 // htmlNormReplacementTable is like htmlReplacementTable but without '&' to
 // avoid over-encoding existing entities.
 var htmlNormReplacementTable = []string{
-	0: "\uFFFD",
-	'"': "&#34;",
+	0:    "\uFFFD",
+	'"':  "&#34;",
 	'\'': "&#39;",
-	'+': "&#43;",
-	'<': "&lt;",
-	'>': "&gt;",
+	'+':  "&#43;",
+	'<':  "&lt;",
+	'>':  "&gt;",
 }
 
 // htmlNospaceReplacementTable contains the runes that need to be escaped
@@ -97,20 +97,20 @@ var htmlNormReplacementTable = []string{
 // document.write(a.join(", "));
 // })()</script>
 var htmlNospaceReplacementTable = []string{
-	0: "&#xfffd;",
+	0:    "&#xfffd;",
 	'\t': "&#9;",
 	'\n': "&#10;",
 	'\v': "&#11;",
 	'\f': "&#12;",
 	'\r': "&#13;",
-	' ': "&#32;",
-	'"': "&#34;",
-	'&': "&amp;",
+	' ':  "&#32;",
+	'"':  "&#34;",
+	'&':  "&amp;",
 	'\'': "&#39;",
-	'+': "&#43;",
-	'<': "&lt;",
-	'=': "&#61;",
-	'>': "&gt;",
+	'+':  "&#43;",
+	'<':  "&lt;",
+	'=':  "&#61;",
+	'>':  "&gt;",
 	// A parse error in the attribute value (unquoted) and
 	// before attribute value states.
 	// Treated as a quoting character by IE.
@@ -120,19 +120,19 @@ var htmlNospaceReplacementTable = []string{
 // htmlNospaceNormReplacementTable is like htmlNospaceReplacementTable but
 // without '&' to avoid over-encoding existing entities.
 var htmlNospaceNormReplacementTable = []string{
-	0: "&#xfffd;",
+	0:    "&#xfffd;",
 	'\t': "&#9;",
 	'\n': "&#10;",
 	'\v': "&#11;",
 	'\f': "&#12;",
 	'\r': "&#13;",
-	' ': "&#32;",
-	'"': "&#34;",
+	' ':  "&#32;",
+	'"':  "&#34;",
 	'\'': "&#39;",
-	'+': "&#43;",
-	'<': "&lt;",
-	'=': "&#61;",
-	'>': "&gt;",
+	'+':  "&#43;",
+	'<':  "&lt;",
+	'=':  "&#61;",
+	'>':  "&gt;",
 	// A parse error in the attribute value (unquoted) and
 	// before attribute value states.
 	// Treated as a quoting character by IE.
@@ -250,10 +250,10 @@ func htmlNameFilter(args ...any) string {
 	}
 	for _, r := range s {
 		switch {
-			case '0' <= r && r <= '9':
-			case 'a' <= r && r <= 'z':
-			default:
-				return filterFailsafe
+		case '0' <= r && r <= '9':
+		case 'a' <= r && r <= 'z':
+		default:
+			return filterFailsafe
 		}
 	}
 	return s

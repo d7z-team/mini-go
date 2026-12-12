@@ -2024,11 +2024,28 @@ export class VirtualMachine {
         } catch (error) {
           counted = this.steps !== beforeSteps || this.stepsOverflow !== beforeOverflow;
           const runtimeError = toVMError(error);
-          if (runtimeError.code === "panic" && task.frames.length) {
+          if (
+            (runtimeError.code === "panic" || runtimeError.code === "integer_divide") &&
+            task.frames.length
+          ) {
             const frame = task.frames[task.frames.length - 1]!;
-            frame.panic = this.managedCell(
-              stringValue(frame.fn.module.registry, textEncoder.encode(runtimeError.message)),
+            const value = stringValue(
+              frame.fn.module.registry,
+              textEncoder.encode(runtimeError.message),
             );
+            const registry = frame.revision.program.module("goimpl/runtime")?.registry;
+            if (
+              runtimeError.code === "integer_divide" &&
+              registry?.hasNamed("goimpl/runtime", "errorString")
+            ) {
+              value.type = registry.runtime({
+                kind: Kind.Named,
+                primitive: 0,
+                named: { module_path: "goimpl/runtime", decl_id: "errorString" },
+                node: "",
+              });
+            }
+            frame.panic = this.managedCell(value);
             this.setReturning(frame, []);
           } else {
             this.failTask(task, runtimeError);
@@ -5551,6 +5568,12 @@ export class VirtualMachine {
             result = boolValue(frame.fn.module.registry, this.isZeroValue(current));
           else if (property === 9)
             result = boolValue(frame.fn.module.registry, current.kind === "nil");
+          else if (property === 10)
+            result = {
+              type: primitive(frame.fn.module.registry, PrimitiveKind.PrimitiveUint64),
+              kind: "uint",
+              value: this.referenceID(current),
+            };
           else fail("reflect: value does not support requested property", name, "reflect");
           const outputType = this.outputType(frame, instruction.operands.outputs[0]!);
           if (!outputType.registry.identical(outputType, result.type))
@@ -6561,6 +6584,50 @@ export class VirtualMachine {
         capacity: values.length,
       } satisfies SliceValue,
     };
+  }
+
+  private readonly referenceIDs = new WeakMap<object, bigint>();
+  private nextReferenceID = 1n;
+
+  private referenceID(value: Value): bigint {
+    if (value.kind === "nil") return 0n;
+    let key: string;
+    switch (value.kind) {
+      case "pointer":
+        key = addressKey(value.value as Address);
+        break;
+      case "slice": {
+        const slice = value.value as SliceValue;
+        key = addressKey(advanceAddress(slice.storage, { kind: "index", index: slice.start }));
+        break;
+      }
+      case "dynamicFunction":
+      case "method":
+      case "function": {
+        const fn =
+          value.kind === "dynamicFunction"
+            ? (value.value as { callback: FunctionValue }).callback
+            : (value.value as FunctionValue);
+        key = fn.module + "\0" + fn.function;
+        break;
+      }
+      case "channel":
+      case "map": {
+        const object = value.value as object;
+        let id = this.referenceIDs.get(object);
+        if (id === undefined) {
+          id = this.nextReferenceID++;
+          this.referenceIDs.set(object, id);
+        }
+        return id << 1n;
+      }
+      default:
+        fail("reflect: unsupported reference kind", "value_read", "reflect");
+    }
+    let hash = 0xcbf29ce484222325n;
+    for (let i = 0; i < key.length; i++)
+      hash = BigInt.asUintN(64, (hash ^ BigInt(key.charCodeAt(i))) * 0x100000001b3n);
+    return hash | 1n;
   }
 
   private sameReference(left?: Value, right?: Value): boolean {

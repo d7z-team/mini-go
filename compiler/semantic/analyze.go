@@ -21,6 +21,7 @@ type analyzer struct {
 	parser           *types.Parser
 	files            map[string]ScopeID
 	dependencies     map[string]map[string]DependencyExport
+	packageNames     map[string]string
 	diagnostics      map[string]struct{}
 	constantBindings map[ObjectID]constantBinding
 	constantStates   map[ObjectID]uint8
@@ -119,8 +120,10 @@ func newAnalyzer(program ast.Program, table *types.TypeTable) *analyzer {
 }
 
 func (a *analyzer) loadDependencies(dependencies []DependencyPackage) {
+	a.packageNames = make(map[string]string, len(dependencies))
 	var members []DependencyExport
 	for _, dependency := range dependencies {
+		a.packageNames[dependency.ModulePath] = dependency.Package
 		a.dependencies[dependency.ModulePath] = make(map[string]DependencyExport)
 		for _, member := range dependency.Members {
 			member.ModulePath = dependency.ModulePath
@@ -316,14 +319,7 @@ func (a *analyzer) analyzeFiles(program ast.Program) {
 				a.declareDotImport(fileScope, decl.Import.Path, decl.NodeID)
 				continue
 			}
-			name := decl.Import.Alias
-			if name == "" {
-				path := strings.TrimSuffix(decl.Import.Path, "/")
-				if index := strings.LastIndex(path, "/"); index >= 0 {
-					path = path[index+1:]
-				}
-				name = path
-			}
+			name := a.importName(decl.Import)
 			a.declare(fileScope, ObjectImport, name, decl.NodeID, types.TypeRef{}, false, false)
 			if id, ok := a.info.Scopes[fileScope].Objects[name]; ok {
 				object := a.info.Objects[id]

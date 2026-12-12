@@ -82,27 +82,31 @@ See the [testing/fstest](../testing/fstest.md) package for support with testing 
 ### const ModeAppend
 
 ```go
-
+const ModeAppend FileMode = 1073741824
 ```
 
-The defined file mode bits are the most significant bits of the [FileMode](fs.md#type-filemode). The nine least-significant bits are the standard Unix rwxrwxrwx permissions. The values of these bits should be considered part of the public API and may be used in wire protocols or disk representations: they must not be changed, although new bits might be added.
+a: append-only
 
 ### const ModeCharDevice
 
 ```go
-
+const ModeCharDevice FileMode = 2097152
 ```
+
+c: Unix character device, when ModeDevice is set
 
 ### const ModeDevice
 
 ```go
-
+const ModeDevice FileMode = 67108864
 ```
+
+D: device file
 
 ### const ModeDir
 
 ```go
-const ModeDir FileMode = 1 << (32 - 1 - iota)
+const ModeDir        FileMode = 1 << (32 - 1 - iota)
 ```
 
 The single letters are the abbreviations used by the String method's formatting.
@@ -110,20 +114,26 @@ The single letters are the abbreviations used by the String method's formatting.
 ### const ModeExclusive
 
 ```go
-
+const ModeExclusive FileMode = 536870912
 ```
+
+l: exclusive use
 
 ### const ModeIrregular
 
 ```go
-
+const ModeIrregular FileMode = 524288
 ```
+
+?: non-regular file; nothing else is known about this file
 
 ### const ModeNamedPipe
 
 ```go
-
+const ModeNamedPipe FileMode = 33554432
 ```
+
+p: named pipe (FIFO)
 
 ### const ModePerm
 
@@ -131,41 +141,55 @@ The single letters are the abbreviations used by the String method's formatting.
 const ModePerm FileMode = 0777
 ```
 
+Unix permission bits
+
 ### const ModeSetgid
 
 ```go
-
+const ModeSetgid FileMode = 4194304
 ```
+
+g: setgid
 
 ### const ModeSetuid
 
 ```go
-
+const ModeSetuid FileMode = 8388608
 ```
+
+u: setuid
 
 ### const ModeSocket
 
 ```go
-
+const ModeSocket FileMode = 16777216
 ```
+
+S: Unix domain socket
 
 ### const ModeSticky
 
 ```go
-
+const ModeSticky FileMode = 1048576
 ```
+
+t: sticky
 
 ### const ModeSymlink
 
 ```go
-
+const ModeSymlink FileMode = 134217728
 ```
+
+L: symbolic link
 
 ### const ModeTemporary
 
 ```go
-
+const ModeTemporary FileMode = 268435456
 ```
+
+T: temporary file; Plan 9 only
 
 ### const ModeType
 
@@ -180,34 +204,42 @@ Mask for the type bits. For regular files, none will be set.
 ### var ErrClosed
 
 ```go
-var ErrClosed = errors.New("file already closed")
+var ErrClosed = errClosed()
 ```
 
-Generic file system errors. Errors returned by file systems can be tested against these errors using [errors.Is](../errors.md#func-is).
+ErrClosed is returned when operations are attempted on a file that has already been closed, including when Close is called more than once.
 
 ### var ErrExist
 
 ```go
-var ErrExist = errors.New("file already exists")
+var ErrExist      = errExist()
 ```
+
+"file already exists"
 
 ### var ErrInvalid
 
 ```go
-var ErrInvalid = errors.New("invalid argument")
+var ErrInvalid    = errInvalid()
 ```
+
+"invalid argument"
 
 ### var ErrNotExist
 
 ```go
-var ErrNotExist = errors.New("file does not exist")
+var ErrNotExist   = errNotExist()
 ```
+
+"file does not exist"
 
 ### var ErrPermission
 
 ```go
-var ErrPermission = errors.New("permission denied")
+var ErrPermission = errPermission()
 ```
+
+"permission denied"
 
 ### var SkipAll
 
@@ -238,7 +270,7 @@ FileInfoToDirEntry returns a [DirEntry](fs.md#type-direntry) that returns inform
 ### func FormatDirEntry
 
 ```go
-func FormatDirEntry(entry DirEntry) string
+func FormatDirEntry(dir DirEntry) string
 ```
 
 FormatDirEntry returns a formatted version of dir for human readability. Implementations of [DirEntry](fs.md#type-direntry) can call this from a String method. The outputs for a directory named subdir and a file named hello.go are:
@@ -259,19 +291,19 @@ FormatFileInfo returns a formatted version of info for human readability. Implem
 ### func Glob
 
 ```go
-func Glob(filesystem FS, pattern string) ([]string, error)
+func Glob(fsys FS, pattern string) (matches []string, err error)
 ```
 
 Glob returns the names of all files matching pattern or nil if there is no matching file. The syntax of patterns is the same as in [path.Match](../path.md#func-match). The pattern may describe hierarchical names such as usr/\*/bin/ed.
 
 Glob ignores file system errors such as I/O errors reading directories. The only possible returned error is [path.ErrBadPattern](../path.md#var-errbadpattern), reporting that the pattern is malformed.
 
-If fs implements [GlobFS](fs.md#type-globfs), Glob calls fs.Glob. Otherwise, Glob uses [ReadDir](fs.md#func-readdir) to traverse the directory tree and look for matches for the pattern.
+If fsys implements [GlobFS](fs.md#type-globfs), Glob calls fsys.Glob. Otherwise, Glob uses [ReadDir](fs.md#func-readdir) to traverse the directory tree and look for matches for the pattern.
 
 ### func Lstat
 
 ```go
-func Lstat(filesystem FS, name string) (FileInfo, error)
+func Lstat(fsys FS, name string) (FileInfo, error)
 ```
 
 Lstat returns a [FileInfo](fs.md#type-fileinfo) describing the named file. If the file is a symbolic link, the returned [FileInfo](fs.md#type-fileinfo) describes the symbolic link. Lstat makes no attempt to follow the link.
@@ -281,27 +313,27 @@ If fsys does not implement [ReadLinkFS](fs.md#type-readlinkfs), then Lstat is id
 ### func ReadDir
 
 ```go
-func ReadDir(filesystem FS, name string) ([]DirEntry, error)
+func ReadDir(fsys FS, name string) ([]DirEntry, error)
 ```
 
 ReadDir reads the named directory and returns a list of directory entries sorted by filename.
 
-If fs implements [ReadDirFS](fs.md#type-readdirfs), ReadDir calls fs.ReadDir. Otherwise ReadDir calls fs.Open and uses ReadDir and Close on the returned file.
+If fsys implements [ReadDirFS](fs.md#type-readdirfs), ReadDir calls fsys.ReadDir. Otherwise ReadDir calls fsys.Open and uses ReadDir and Close on the returned [ReadDirFile](fs.md#type-readdirfile).
 
 ### func ReadFile
 
 ```go
-func ReadFile(filesystem FS, name string) ([]byte, error)
+func ReadFile(fsys FS, name string) ([]byte, error)
 ```
 
-ReadFile reads the named file from the file system fs and returns its contents. A successful call returns a nil error, not [io.EOF](../io.md#var-eof). (Because ReadFile reads the whole file, the expected EOF from the final Read is not treated as an error to be reported.)
+ReadFile reads the named file from the file system fsys and returns its contents. A successful call returns a nil error, not [io.EOF](../io.md#var-eof). (Because ReadFile reads the whole file, the expected EOF from the final Read is not treated as an error to be reported.)
 
-If fs implements [ReadFileFS](fs.md#type-readfilefs), ReadFile calls fs.ReadFile. Otherwise ReadFile calls fs.Open and uses Read and Close on the returned [File](fs.md#type-file).
+If fsys implements [ReadFileFS](fs.md#type-readfilefs), ReadFile calls fsys.ReadFile. Otherwise ReadFile calls fsys.Open and uses Read and Close on the returned [File](fs.md#type-file).
 
 ### func ReadLink
 
 ```go
-func ReadLink(filesystem FS, name string) (string, error)
+func ReadLink(fsys FS, name string) (string, error)
 ```
 
 ReadLink returns the destination of the named symbolic link.
@@ -311,24 +343,24 @@ If fsys does not implement [ReadLinkFS](fs.md#type-readlinkfs), then ReadLink re
 ### func Stat
 
 ```go
-func Stat(filesystem FS, name string) (FileInfo, error)
+func Stat(fsys FS, name string) (FileInfo, error)
 ```
 
 Stat returns a [FileInfo](fs.md#type-fileinfo) describing the named file from the file system.
 
-If fs implements [StatFS](fs.md#type-statfs), Stat calls fs.Stat. Otherwise, Stat opens the [File](fs.md#type-file) to stat it.
+If fsys implements [StatFS](fs.md#type-statfs), Stat calls fsys.Stat. Otherwise, Stat opens the [File](fs.md#type-file) to stat it.
 
 ### func Sub
 
 ```go
-func Sub(filesystem FS, dir string) (FS, error)
+func Sub(fsys FS, dir string) (FS, error)
 ```
 
 Sub returns an [FS](fs.md#type-fs) corresponding to the subtree rooted at fsys's dir.
 
-If dir is ".", Sub returns fsys unchanged. Otherwise, if fs implements [SubFS](fs.md#type-subfs), Sub returns fsys.Sub(dir). Otherwise, Sub returns a new [FS](fs.md#type-fs) implementation sub that, in effect, implements sub.Open(name) as fsys.Open(path.Join(dir, name)). The implementation also translates calls to ReadDir, ReadFile, ReadLink, Lstat, and Glob appropriately.
+If dir is ".", Sub returns fsys unchanged. Otherwise, if fsys implements [SubFS](fs.md#type-subfs), Sub returns fsys.Sub(dir). Otherwise, Sub returns a new [FS](fs.md#type-fs) implementation sub that, in effect, implements sub.Open(name) as fsys.Open(path.Join(dir, name)). The implementation also translates calls to ReadDir, ReadFile, ReadLink, Lstat, and Glob appropriately. Sub does not check if the directory currently exists.
 
-Symbolic link resolution follows the underlying file system's rules.
+Note that Sub(os.DirFS("/"), "prefix") is equivalent to os.DirFS("/prefix") and that neither of them guarantees to avoid operating system accesses outside "/prefix", because the implementation of os.DirFS does not check for symbolic links inside "/prefix" that point to other directories. That is, os.DirFS is not a general substitute for a chroot-style security mechanism, and Sub does not change that fact. Use os.Root to constrain access to particular directory trees.
 
 ### func ValidPath
 
@@ -343,7 +375,7 @@ Note that paths are slash-separated on all systems, even Windows. Paths containi
 ### func WalkDir
 
 ```go
-func WalkDir(filesystem FS, root string, callback WalkDirFunc) error
+func WalkDir(fsys FS, root string, fn WalkDirFunc) error
 ```
 
 WalkDir walks the file tree rooted at root, calling fn for each file or directory in the tree, including root.
@@ -434,23 +466,17 @@ A File provides access to a single file. The File interface is the minimum imple
 Stat() (FileInfo, error)
 ```
 
-Stat returns information describing the file.
-
 #### method File.Read
 
 ```go
 Read([]byte) (int, error)
 ```
 
-Read reads up to len(p) bytes from the file.
-
 #### method File.Close
 
 ```go
 Close() error
 ```
-
-Close closes the file and releases its associated state.
 
 ### type FileInfo
 
@@ -466,15 +492,11 @@ A FileInfo describes a file and is returned by [Stat](fs.md#func-stat).
 Name() string
 ```
 
-base name of the file
-
 #### method FileInfo.Size
 
 ```go
 Size() int64
 ```
-
-length in bytes for regular files; system-dependent for others
 
 #### method FileInfo.Mode
 
@@ -482,15 +504,11 @@ length in bytes for regular files; system-dependent for others
 Mode() FileMode
 ```
 
-file mode bits
-
 #### method FileInfo.ModTime
 
 ```go
 ModTime() time.Time
 ```
-
-modification time
 
 #### method FileInfo.IsDir
 
@@ -498,15 +516,11 @@ modification time
 IsDir() bool
 ```
 
-abbreviation for Mode().IsDir()
-
 #### method FileInfo.Sys
 
 ```go
 Sys() any
 ```
-
-underlying data source (can return nil)
 
 ### type FileMode
 
@@ -546,8 +560,6 @@ Perm returns the Unix permission bits in m (m & [ModePerm](fs.md#const-modeperm)
 func (m FileMode) String() string
 ```
 
-String returns the textual representation of the file mode.
-
 #### func FileMode.Type
 
 ```go
@@ -559,7 +571,7 @@ Type returns type bits in m (m & [ModeType](fs.md#const-modetype)).
 ### type GlobFS
 
 ```go
-type GlobFS interface { ... }
+type GlobFS interface { FS; ... }
 ```
 
 A GlobFS is a file system with a Glob method.
@@ -586,15 +598,11 @@ PathError records an error and the operation and file path that caused it.
 Op string
 ```
 
-Op is the operation that failed.
-
 #### field PathError.Path
 
 ```go
 Path string
 ```
-
-Path is the path used by the failed operation.
 
 #### field PathError.Err
 
@@ -602,15 +610,11 @@ Path is the path used by the failed operation.
 Err error
 ```
 
-Err is the underlying error.
-
 #### func PathError.Error
 
 ```go
 func (e *PathError) Error() string
 ```
-
-Error returns a description of the failed path operation.
 
 #### func PathError.Timeout
 
@@ -626,12 +630,10 @@ Timeout reports whether this error represents a timeout.
 func (e *PathError) Unwrap() error
 ```
 
-Unwrap returns the underlying error.
-
 ### type ReadDirFS
 
 ```go
-type ReadDirFS interface { ... }
+type ReadDirFS interface { FS; ... }
 ```
 
 ReadDirFS is the interface implemented by a file system that provides an optimized implementation of [ReadDir](fs.md#func-readdir).
@@ -647,7 +649,7 @@ ReadDir reads the named directory and returns a list of directory entries sorted
 ### type ReadDirFile
 
 ```go
-type ReadDirFile interface { ... }
+type ReadDirFile interface { File; ... }
 ```
 
 A ReadDirFile is a directory file whose entries can be read with the ReadDir method. Every directory file should implement this interface. (It is permissible for any file to implement this interface, but if so ReadDir should return an error for non-directories.)
@@ -667,7 +669,7 @@ If n \<= 0, ReadDir returns all remaining DirEntry values from the directory in 
 ### type ReadFileFS
 
 ```go
-type ReadFileFS interface { ... }
+type ReadFileFS interface { FS; ... }
 ```
 
 ReadFileFS is the interface implemented by a file system that provides an optimized implementation of [ReadFile](fs.md#func-readfile).
@@ -685,7 +687,7 @@ The caller is permitted to modify the returned byte slice. This method should re
 ### type ReadLinkFS
 
 ```go
-type ReadLinkFS interface { ... }
+type ReadLinkFS interface { FS; ... }
 ```
 
 ReadLinkFS is the interface implemented by a file system that supports reading symbolic links.
@@ -709,7 +711,7 @@ Lstat returns a [FileInfo](fs.md#type-fileinfo) describing the named file. If th
 ### type StatFS
 
 ```go
-type StatFS interface { ... }
+type StatFS interface { FS; ... }
 ```
 
 A StatFS is a file system with a Stat method.
@@ -725,7 +727,7 @@ Stat returns a FileInfo describing the file. If there is an error, it should be 
 ### type SubFS
 
 ```go
-type SubFS interface { ... }
+type SubFS interface { FS; ... }
 ```
 
 A SubFS is a file system with a Sub method.
@@ -741,7 +743,7 @@ Sub returns an FS corresponding to the subtree rooted at dir.
 ### type WalkDirFunc
 
 ```go
-type WalkDirFunc func
+type WalkDirFunc func(path string, d DirEntry, err error) error
 ```
 
 WalkDirFunc is the type of the function called by [WalkDir](fs.md#func-walkdir) to visit each file or directory.

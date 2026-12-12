@@ -22,6 +22,7 @@ package rand
 
 import (
 	cryptorand "crypto/rand"
+	"goimpl/byteorder"
 	"math/bits"
 	"sync"
 )
@@ -31,7 +32,6 @@ import (
 //
 // A Source is not safe for concurrent use by multiple goroutines.
 type Source interface {
-	// Uint64 returns a uniformly distributed pseudo-random uint64 value.
 	Uint64() uint64
 }
 
@@ -46,44 +46,23 @@ func New(src Source) *Rand {
 	return &Rand{src: src}
 }
 
-// N returns a pseudo-random integer in [0,n) using r's Source.
-// The type parameter Int can be any integer type. It panics if n <= 0.
-func (r *Rand) N[Int intType](n Int) Int {
-	if n <= 0 {
-		panic("invalid argument to N")
-	}
-	return Int(r.uint64n(uint64(n)))
-}
-
 // Int64 returns a non-negative pseudo-random 63-bit integer as an int64.
-func (r *Rand) Int64() int64 {
-	return int64(r.src.Uint64() &^ (1 << 63))
-}
+func (r *Rand) Int64() int64 { return int64(r.src.Uint64() &^ (1 << 63)) }
 
 // Uint32 returns a pseudo-random 32-bit value as a uint32.
-func (r *Rand) Uint32() uint32 {
-	return uint32(r.src.Uint64() >> 32)
-}
+func (r *Rand) Uint32() uint32 { return uint32(r.src.Uint64() >> 32) }
 
 // Uint64 returns a pseudo-random 64-bit value as a uint64.
-func (r *Rand) Uint64() uint64 {
-	return r.src.Uint64()
-}
+func (r *Rand) Uint64() uint64 { return r.src.Uint64() }
 
 // Int32 returns a non-negative pseudo-random 31-bit integer as an int32.
-func (r *Rand) Int32() int32 {
-	return int32(r.src.Uint64() >> 33)
-}
+func (r *Rand) Int32() int32 { return int32(r.src.Uint64() >> 33) }
 
 // Int returns a non-negative pseudo-random int.
-func (r *Rand) Int() int {
-	return int(uint(r.src.Uint64()) << 1 >> 1)
-}
+func (r *Rand) Int() int { return int(uint(r.src.Uint64()) << 1 >> 1) }
 
 // Uint returns a pseudo-random uint.
-func (r *Rand) Uint() uint {
-	return uint(r.src.Uint64())
-}
+func (r *Rand) Uint() uint { return uint(r.src.Uint64()) }
 
 // Int64N returns, as an int64, a non-negative pseudo-random number in the half-open interval [0,n).
 // It panics if n <= 0.
@@ -108,7 +87,7 @@ func (r *Rand) uint64n(n uint64) uint64 {
 	if is32bit && uint64(uint32(n)) == n {
 		return uint64(r.uint32n(uint32(n)))
 	}
-	if n & (n - 1) == 0 { // n is power of two, can mask
+	if n&(n-1) == 0 { // n is power of two, can mask
 		return r.Uint64() & (n - 1)
 	}
 
@@ -155,7 +134,7 @@ func (r *Rand) uint64n(n uint64) uint64 {
 // uint32n is an identical computation to uint64n
 // but optimized for 32-bit systems.
 func (r *Rand) uint32n(n uint32) uint32 {
-	if n & (n - 1) == 0 { // n is power of two, can mask
+	if n&(n-1) == 0 { // n is power of two, can mask
 		return uint32(r.Uint64()) & (n - 1)
 	}
 	// On 64-bit systems we still use the uint64 code below because
@@ -175,7 +154,7 @@ func (r *Rand) uint32n(n uint32) uint32 {
 	// the computations involving these zeros.
 	x := r.Uint64()
 	lo1a, lo0 := bits.Mul32(uint32(x), n)
-	hi, lo1b := bits.Mul32(uint32(x >> 32), n)
+	hi, lo1b := bits.Mul32(uint32(x>>32), n)
 	lo1, c := bits.Add32(lo1a, lo1b, 0)
 	hi += c
 	if lo1 == 0 && lo0 < uint32(n) {
@@ -184,7 +163,7 @@ func (r *Rand) uint32n(n uint32) uint32 {
 		for lo1 == 0 && lo0 < thresh {
 			x := r.Uint64()
 			lo1a, lo0 = bits.Mul32(uint32(x), n)
-			hi, lo1b = bits.Mul32(uint32(x >> 32), n)
+			hi, lo1b = bits.Mul32(uint32(x>>32), n)
 			lo1, c = bits.Add32(lo1a, lo1b, 0)
 			hi += c
 		}
@@ -210,7 +189,7 @@ func (r *Rand) Uint32N(n uint32) uint32 {
 	return uint32(r.uint64n(uint64(n)))
 }
 
-const is32bit = ^uint(0) >> 32 == 0
+const is32bit = ^uint(0)>>32 == 0
 
 // IntN returns, as an int, a non-negative pseudo-random number in the half-open interval [0,n).
 // It panics if n <= 0.
@@ -230,16 +209,26 @@ func (r *Rand) UintN(n uint) uint {
 	return uint(r.uint64n(uint64(n)))
 }
 
+// N returns a pseudo-random number in the half-open interval [0,n).
+// The type parameter Int can be any integer type.
+// It panics if n <= 0.
+func (r *Rand) N[Int intType](n Int) Int {
+	if n <= 0 {
+		panic("invalid argument to N")
+	}
+	return Int(r.uint64n(uint64(n)))
+}
+
 // Float64 returns, as a float64, a pseudo-random number in the half-open interval [0.0,1.0).
 func (r *Rand) Float64() float64 {
 	// There are exactly 1<<53 float64s in [0,1). Use Intn(1<<53) / (1<<53).
-	return float64(r.Uint64() << 11 >> 11) / (1 << 53)
+	return float64(r.Uint64()<<11>>11) / (1 << 53)
 }
 
 // Float32 returns, as a float32, a pseudo-random number in the half-open interval [0.0,1.0).
 func (r *Rand) Float32() float32 {
 	// There are exactly 1<<24 float32s in [0,1). Use Intn(1<<24) / (1<<24).
-	return float32(r.Uint32() << 8 >> 8) / (1 << 24)
+	return float32(r.Uint32()<<8>>8) / (1 << 24)
 }
 
 // Perm returns, as a slice of n ints, a pseudo-random permutation of the integers
@@ -249,9 +238,7 @@ func (r *Rand) Perm(n int) []int {
 	for i := range p {
 		p[i] = i
 	}
-	r.Shuffle(len(p), func(i, j int) {
-		p[i], p[j] = p[j], p[i]
-	})
+	r.Shuffle(len(p), func(i, j int) { p[i], p[j] = p[j], p[i] })
 	return p
 }
 
@@ -284,7 +271,7 @@ func (r *Rand) Shuffle(n int, swap func(i, j int)) {
 var globalRand = &Rand{src: &defaultSource{}}
 
 type defaultSource struct {
-	mu sync.Mutex
+	mu  sync.Mutex
 	pcg *PCG
 }
 
@@ -296,126 +283,91 @@ func (s *defaultSource) Uint64() uint64 {
 		if _, err := cryptorand.Read(seed[:]); err != nil {
 			panic(err)
 		}
-		s.pcg = NewPCG(readUint64(seed[:8]), readUint64(seed[8:]))
+		s.pcg = NewPCG(byteorder.BEUint64(seed[:8]), byteorder.BEUint64(seed[8:]))
 	}
 	return s.pcg.Uint64()
 }
 
 // Int64 returns a non-negative pseudo-random 63-bit integer as an int64
 // from the default Source.
-func Int64() int64 {
-	return globalRand.Int64()
-}
+func Int64() int64 { return globalRand.Int64() }
 
 // Uint32 returns a pseudo-random 32-bit value as a uint32
 // from the default Source.
-func Uint32() uint32 {
-	return globalRand.Uint32()
-}
+func Uint32() uint32 { return globalRand.Uint32() }
 
 // Uint64N returns, as a uint64, a pseudo-random number in the half-open interval [0,n)
 // from the default Source.
 // It panics if n == 0.
-func Uint64N(n uint64) uint64 {
-	return globalRand.Uint64N(n)
-}
+func Uint64N(n uint64) uint64 { return globalRand.Uint64N(n) }
 
 // Uint32N returns, as a uint32, a pseudo-random number in the half-open interval [0,n)
 // from the default Source.
 // It panics if n == 0.
-func Uint32N(n uint32) uint32 {
-	return globalRand.Uint32N(n)
-}
+func Uint32N(n uint32) uint32 { return globalRand.Uint32N(n) }
 
 // Uint64 returns a pseudo-random 64-bit value as a uint64
 // from the default Source.
-func Uint64() uint64 {
-	return globalRand.Uint64()
-}
+func Uint64() uint64 { return globalRand.Uint64() }
 
 // Int32 returns a non-negative pseudo-random 31-bit integer as an int32
 // from the default Source.
-func Int32() int32 {
-	return globalRand.Int32()
-}
+func Int32() int32 { return globalRand.Int32() }
 
 // Int returns a non-negative pseudo-random int from the default Source.
-func Int() int {
-	return globalRand.Int()
-}
+func Int() int { return globalRand.Int() }
 
 // Uint returns a pseudo-random uint from the default Source.
-func Uint() uint {
-	return globalRand.Uint()
-}
+func Uint() uint { return globalRand.Uint() }
 
 // Int64N returns, as an int64, a pseudo-random number in the half-open interval [0,n)
 // from the default Source.
 // It panics if n <= 0.
-func Int64N(n int64) int64 {
-	return globalRand.Int64N(n)
-}
+func Int64N(n int64) int64 { return globalRand.Int64N(n) }
 
 // Int32N returns, as an int32, a pseudo-random number in the half-open interval [0,n)
 // from the default Source.
 // It panics if n <= 0.
-func Int32N(n int32) int32 {
-	return globalRand.Int32N(n)
-}
+func Int32N(n int32) int32 { return globalRand.Int32N(n) }
 
 // IntN returns, as an int, a pseudo-random number in the half-open interval [0,n)
 // from the default Source.
 // It panics if n <= 0.
-func IntN(n int) int {
-	return globalRand.IntN(n)
-}
+func IntN(n int) int { return globalRand.IntN(n) }
 
 // UintN returns, as a uint, a pseudo-random number in the half-open interval [0,n)
 // from the default Source.
 // It panics if n == 0.
-func UintN(n uint) uint {
-	return globalRand.UintN(n)
-}
+func UintN(n uint) uint { return globalRand.UintN(n) }
 
 // N returns a pseudo-random number in the half-open interval [0,n) from the default Source.
 // The type parameter Int can be any integer type.
 // It panics if n <= 0.
 func N[Int intType](n Int) Int {
-	if n <= 0 {
-		panic("invalid argument to N")
-	}
-	return Int(globalRand.uint64n(uint64(n)))
+	return globalRand.N(n)
 }
 
 type intType interface {
-	~ int | ~ int8 | ~ int16 | ~ int32 | ~ int64 |
-	~ uint | ~ uint8 | ~ uint16 | ~ uint32 | ~ uint64 | ~ uintptr
+	~int | ~int8 | ~int16 | ~int32 | ~int64 |
+		~uint | ~uint8 | ~uint16 | ~uint32 | ~uint64 | ~uintptr
 }
 
 // Float64 returns, as a float64, a pseudo-random number in the half-open interval [0.0,1.0)
 // from the default Source.
-func Float64() float64 {
-	return globalRand.Float64()
-}
+func Float64() float64 { return globalRand.Float64() }
 
 // Float32 returns, as a float32, a pseudo-random number in the half-open interval [0.0,1.0)
 // from the default Source.
-func Float32() float32 {
-	return globalRand.Float32()
-}
+func Float32() float32 { return globalRand.Float32() }
 
 // Perm returns, as a slice of n ints, a pseudo-random permutation of the integers
 // in the half-open interval [0,n) from the default Source.
-func Perm(n int) []int {
-	return globalRand.Perm(n)
-}
+func Perm(n int) []int { return globalRand.Perm(n) }
 
 // Shuffle pseudo-randomizes the order of elements using the default Source.
 // n is the number of elements. Shuffle panics if n < 0.
 // swap swaps the elements with indexes i and j.
-func Shuffle(n int, swap func(i, j int)) {
-	globalRand.Shuffle(n, swap)
-}
+func Shuffle(n int, swap func(i, j int)) { globalRand.Shuffle(n, swap) }
 
 // NormFloat64 returns a normally distributed float64 in the range
 // [-math.MaxFloat64, +math.MaxFloat64] with
@@ -425,9 +377,7 @@ func Shuffle(n int, swap func(i, j int)) {
 // adjust the output using:
 //
 //	sample = NormFloat64() * desiredStdDev + desiredMean
-func NormFloat64() float64 {
-	return globalRand.NormFloat64()
-}
+func NormFloat64() float64 { return globalRand.NormFloat64() }
 
 // ExpFloat64 returns an exponentially distributed float64 in the range
 // (0, +math.MaxFloat64] with an exponential distribution whose rate parameter
@@ -436,6 +386,4 @@ func NormFloat64() float64 {
 // callers can adjust the output using:
 //
 //	sample = ExpFloat64() / desiredRateParameter
-func ExpFloat64() float64 {
-	return globalRand.ExpFloat64()
-}
+func ExpFloat64() float64 { return globalRand.ExpFloat64() }

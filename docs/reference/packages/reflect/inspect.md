@@ -46,7 +46,7 @@ Package inspect provides small dynamic type queries and assignment without mater
 ### const Array
 
 ```go
-
+const Array uint = 17
 ```
 
 Kind constants match reflect.Kind.
@@ -54,79 +54,79 @@ Kind constants match reflect.Kind.
 ### const Bool
 
 ```go
-
+const Bool uint = 1
 ```
 
 ### const Chan
 
 ```go
-
+const Chan uint = 18
 ```
 
 ### const Complex128
 
 ```go
-
+const Complex128 uint = 16
 ```
 
 ### const Complex64
 
 ```go
-
+const Complex64 uint = 15
 ```
 
 ### const Float32
 
 ```go
-
+const Float32 uint = 13
 ```
 
 ### const Float64
 
 ```go
-
+const Float64 uint = 14
 ```
 
 ### const Func
 
 ```go
-
+const Func uint = 19
 ```
 
 ### const Int
 
 ```go
-
+const Int uint = 2
 ```
 
 ### const Int16
 
 ```go
-
+const Int16 uint = 4
 ```
 
 ### const Int32
 
 ```go
-
+const Int32 uint = 5
 ```
 
 ### const Int64
 
 ```go
-
+const Int64 uint = 6
 ```
 
 ### const Int8
 
 ```go
-
+const Int8 uint = 3
 ```
 
 ### const Interface
 
 ```go
-
+const Interface uint = 20
 ```
 
 ### const Invalid
@@ -138,73 +138,73 @@ const Invalid uint = iota
 ### const Map
 
 ```go
-
+const Map uint = 21
 ```
 
 ### const Pointer
 
 ```go
-
+const Pointer uint = 22
 ```
 
 ### const Slice
 
 ```go
-
+const Slice uint = 23
 ```
 
 ### const String
 
 ```go
-
+const String uint = 24
 ```
 
 ### const Struct
 
 ```go
-
+const Struct uint = 25
 ```
 
 ### const Uint
 
 ```go
-
+const Uint uint = 7
 ```
 
 ### const Uint16
 
 ```go
-
+const Uint16 uint = 9
 ```
 
 ### const Uint32
 
 ```go
-
+const Uint32 uint = 10
 ```
 
 ### const Uint64
 
 ```go
-
+const Uint64 uint = 11
 ```
 
 ### const Uint8
 
 ```go
-
+const Uint8 uint = 8
 ```
 
 ### const Uintptr
 
 ```go
-
+const Uintptr uint = 12
 ```
 
 ### const UnsafePointer
 
 ```go
-
+const UnsafePointer uint = 26
 ```
 
 ## Functions

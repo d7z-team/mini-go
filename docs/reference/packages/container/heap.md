@@ -26,7 +26,7 @@ A heap is a common way to implement a priority queue. To build a priority queue,
 ### func Fix
 
 ```go
-func Fix(h Interface, index int)
+func Fix(h Interface, i int)
 ```
 
 Fix re-establishes the heap ordering after the element at index i has changed its value. Changing the value of the element at index i and then calling Fix is equivalent to, but less expensive than, calling [Remove](heap.md#func-remove)(h, i) followed by a Push of the new value. The complexity is O(log n) where n = h.Len().
@@ -58,7 +58,7 @@ Push pushes the element x onto the heap. The complexity is O(log n) where n = h.
 ### func Remove
 
 ```go
-func Remove(h Interface, index int) any
+func Remove(h Interface, i int) any
 ```
 
 Remove removes and returns the element at index i from the heap. The complexity is O(log n) where n = h.Len().
@@ -68,7 +68,7 @@ Remove removes and returns the element at index i from the heap. The complexity 
 ### type Interface
 
 ```go
-type Interface interface { ... }
+type Interface interface { sort.Interface; ... }
 ```
 
 The Interface type describes the requirements for a type using the routines in this package. Any type that implements it may be used as a min-heap with the following invariants (established after [Init](heap.md#func-init) has been called or if the data is empty or sorted):
@@ -83,12 +83,8 @@ Note that [Push](heap.md#func-push) and [Pop](heap.md#func-pop) in this interfac
 Push(x any)
 ```
 
-add x as element Len()
-
 #### method Interface.Pop
 
 ```go
 Pop() any
 ```
-
-remove and return element Len() - 1.

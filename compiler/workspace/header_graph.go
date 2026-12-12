@@ -122,6 +122,10 @@ func (l *Loader) loadHeadersForRoots(roots []string) (HeaderGraph, error) {
 		discovered++
 		state[modulePath] = 3
 		snapshot, ok, loadErr := loadSourceSnapshot(l.sources, modulePath)
+		if !ok && loadErr == nil && modulePath == "goimpl/runtime" {
+			snapshot, loadErr = runtimeDeclarations()
+			ok = snapshot.data != nil
+		}
 		if loadErr != nil {
 			diagnostic := workspaceDiagnostic("compiler.workspace.source.read", fmt.Sprintf("read module %q: %v", modulePath, loadErr))
 			diagnostic.Primary = importedAt

@@ -208,20 +208,6 @@ impl Instance {
                     _ => {}
                 }
             }
-            if value
-                .data
-                .aggregate_shape()
-                .is_some_and(|(array, _)| !array)
-                && let Ok(Value {
-                    data: Data::String(key),
-                    ..
-                }) = value.field("key")
-                && let Ok(key) = std::str::from_utf8(&key)
-                && self.dynamic_type_costs.contains_key(key)
-                && !keys.iter().any(|existing| existing == key)
-            {
-                keys.push(key.to_owned());
-            }
             match &value.data {
                 Data::Interface(inner) | Data::DynamicFunction(inner) => {
                     pending.push((**inner).clone())
@@ -441,7 +427,32 @@ impl Instance {
                 },
             ));
         }
-        let value = self.reflect_struct("runtimeType", entries)?;
+        // A packed reflect.Type may be the only reference to a dynamic
+        // signature. Its storage type is always reflect.runtimeType, so the
+        // registry needs the lifetime of the managed key, even in a frame.
+        let value = if self.dynamic_type_costs.contains_key(&key) {
+            self.acquire_dynamic_type_owners(std::slice::from_ref(&key))?;
+            let result = self
+                .reflect_struct("runtimeType", entries)
+                .and_then(|value| {
+                    let key_bytes = Self::reflected_type_key(&value)?;
+                    let (_, handle, _) = key_bytes.managed_backing().ok_or_else(|| {
+                        RuntimeError::new(
+                            "invalid_reflect_schema",
+                            "key",
+                            "missing type key storage",
+                        )
+                    })?;
+                    self.dynamic_type_owners.insert(handle, vec![key.clone()]);
+                    Ok(value)
+                });
+            if result.is_err() {
+                self.release_dynamic_type_owner(&key);
+            }
+            result?
+        } else {
+            self.reflect_struct("runtimeType", entries)?
+        };
         let value = self.coerce(value, &interface)?;
         if existing.is_none() {
             self.reflected_type_keys
@@ -453,7 +464,7 @@ impl Instance {
         Ok(value)
     }
 
-    pub(super) fn reflected_type(&self, value: &Value) -> Result<TypeIdentity, RuntimeError> {
+    fn reflected_type_key(value: &Value) -> Result<crate::value::ByteString, RuntimeError> {
         let value = match &value.data {
             Data::Interface(value) => &**value,
             _ => value,
@@ -469,7 +480,11 @@ impl Instance {
                 "reflect: invalid type key",
             ));
         };
-        std::str::from_utf8(&key)
+        Ok(key)
+    }
+
+    pub(super) fn reflected_type(&self, value: &Value) -> Result<TypeIdentity, RuntimeError> {
+        std::str::from_utf8(&Self::reflected_type_key(value)?)
             .ok()
             .and_then(|key| self.reflected_type_keys.get(key))
             .and_then(|index| self.reflected_types.get(*index))

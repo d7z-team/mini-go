@@ -100,10 +100,7 @@ func analyzePackages(request AnalysisRequest, retainFacts bool) (AnalysisResult,
 		}
 		result.SourceHashes[modulePath] = source.HashText(sourceIdentity.String())
 		dependencies := make([]string, 0, len(header.Imports))
-		dependencyFacts := semanticDependencies(header.Imports, func(path string) ([]check.DependencyExport, []string, bool) {
-			members, ok := exports[path]
-			return members, graph.Packages[path].Imports, ok
-		})
+		dependencyFacts := semanticDependencies(header.Imports, graph.Packages, exports)
 		for _, dependency := range header.Imports {
 			dependencies = append(dependencies, dependency+"="+result.ExportHashes[dependency])
 		}
@@ -158,7 +155,7 @@ func analyzePackages(request AnalysisRequest, retainFacts bool) (AnalysisResult,
 		// referenced through imports, even when our own signatures are unchanged.
 		var dependencyTypes []check.DependencyPackage
 		for _, dependency := range dependencyFacts {
-			pkg := check.DependencyPackage{ModulePath: dependency.ModulePath}
+			pkg := check.DependencyPackage{ModulePath: dependency.ModulePath, Package: dependency.Package}
 			for _, member := range dependency.Members {
 				if member.Kind == check.ObjectType {
 					pkg.Members = append(pkg.Members, member)
@@ -168,7 +165,8 @@ func analyzePackages(request AnalysisRequest, retainFacts bool) (AnalysisResult,
 				dependencyTypes = append(dependencyTypes, pkg)
 			}
 		}
-		identityWriter := identity.New("mini-go/analysis-exports/binary/v2")
+		identityWriter := identity.New("mini-go/analysis-exports/binary/v3")
+		identityWriter.String(header.Package)
 		identityWriter.Bool(exports[modulePath] != nil)
 		identityWriter.Uint(uint64(len(exports[modulePath])))
 		for _, member := range exports[modulePath] {

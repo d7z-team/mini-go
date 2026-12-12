@@ -1,1 +1,4 @@
 *.mgo linguist-language=Go
+
+# Unified diffs prefix unchanged Go lines with a context space.
+stdlib/upstream/mini-go.patch whitespace=-space-before-tab

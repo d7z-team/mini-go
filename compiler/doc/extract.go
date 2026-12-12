@@ -9,10 +9,12 @@ import (
 	"github.com/d7z-team/mini-go/compiler/analysis"
 	"github.com/d7z-team/mini-go/compiler/ast"
 	"github.com/d7z-team/mini-go/compiler/parser"
+	"github.com/d7z-team/mini-go/compiler/scanner"
 	check "github.com/d7z-team/mini-go/compiler/semantic"
 	"github.com/d7z-team/mini-go/compiler/source"
 	tokenpkg "github.com/d7z-team/mini-go/compiler/token"
 	"github.com/d7z-team/mini-go/compiler/types"
+	"github.com/d7z-team/mini-go/compiler/workspace"
 )
 
 func Build(request BuildRequest) (Catalog, error) {
@@ -30,7 +32,9 @@ func Build(request BuildRequest) (Catalog, error) {
 	catalog := Catalog{Target: request.Workspace.Target, Diagnostics: append([]source.Diagnostic(nil), request.Workspace.Diagnostics...)}
 	paths := make([]string, 0, len(request.Workspace.Packages))
 	for modulePath := range request.Workspace.Packages {
-		paths = append(paths, modulePath)
+		if !workspace.IsPrivateStandardPath(modulePath) {
+			paths = append(paths, modulePath)
+		}
 	}
 	sort.Strings(paths)
 	for _, modulePath := range paths {
@@ -81,12 +85,8 @@ func extractPackage(modulePath string, input analysis.Package, generate bool) (P
 		index := comments[file.Path]
 		for _, decl := range file.Decls {
 			if decl.Kind == ast.DeclImport {
-				alias := decl.Import.Alias
-				if alias == "" {
-					alias = defaultImportName(decl.Import.Path)
-				}
-				if alias != "_" && alias != "." {
-					pkg.Imports[alias] = decl.Import.Path
+				if binding, ok := info.ImportBinding(decl.NodeID); ok {
+					pkg.Imports[binding.Name] = binding.ImportPath
 				}
 				continue
 			}
@@ -139,6 +139,9 @@ func extractDeclaration(modulePath string, decl ast.Decl, document parser.Syntax
 			identifier := value.NameIDs[i]
 			doc := comments.leading(identifier.Span.Start.Offset)
 			if doc.Text == "" {
+				doc = comments.trailing(decl.Span)
+			}
+			if doc.Text == "" {
 				doc = groupDoc
 			}
 			symbol := Symbol{Key: analysis.SymbolKey{ModulePath: modulePath, Kind: objectKind, Name: name}, Kind: kind, Name: name, Exported: exported(name), Doc: doc, Span: identifier.Span}
@@ -146,19 +149,22 @@ func extractDeclaration(modulePath string, decl ast.Decl, document parser.Syntax
 				symbol.CanonicalType = types.FormatWithTable(info.TypeTable, object.Type)
 				if kind == "const" {
 					if exact, found := info.ConstObjects[object.ID]; found {
-						symbol.Exact = exact.Text
+						symbol.Exact = exact.ExactText()
 					}
 				}
 			}
-			start := identifier.Span.Start.Offset
-			if len(value.NameIDs) != 0 {
-				start = value.NameIDs[0].Span.Start.Offset
-			}
-			if start >= 0 && decl.Span.End.Offset >= start && decl.Span.End.Offset <= len(document.File.Text) {
-				symbol.DisplaySignature = kind + " " + strings.TrimSpace(document.File.Text[start:decl.Span.End.Offset])
-			}
-			if symbol.DisplaySignature == kind+" "+name && kind == "const" && symbol.Exact != "" {
-				symbol.DisplaySignature += " = " + symbol.Exact
+			if len(value.Names) == 1 && decl.Span.End.Offset > identifier.Span.End.Offset {
+				symbol.DisplaySignature = kind + " " + sourceSlice(document, source.Span{Start: identifier.Span.Start, End: decl.Span.End})
+			} else {
+				symbol.DisplaySignature = kind + " " + name
+				if value.Type.Kind != ast.TypeInvalid {
+					symbol.DisplaySignature += " " + sourceSlice(document, value.Type.Span)
+				}
+				if symbol.Exact != "" {
+					symbol.DisplaySignature += " = " + symbol.Exact
+				} else if len(value.Values) == len(value.Names) {
+					symbol.DisplaySignature += " = " + sourceSlice(document, value.Values[i].Span)
+				}
 			}
 			symbol.Deprecated = deprecatedText(doc.Text)
 			out = append(out, symbol)
@@ -173,24 +179,19 @@ func extractDeclaration(modulePath string, decl ast.Decl, document parser.Syntax
 		if object, ok := info.Lookup(info.PackageScope, decl.Type.Name); ok {
 			symbol.CanonicalType = types.FormatWithTable(info.TypeTable, object.Type)
 		}
-		end := decl.Type.Type.Span.End.Offset
-		if end >= decl.Type.NameID.Span.Start.Offset && end <= len(document.File.Text) {
-			symbol.DisplaySignature = "type " + strings.TrimSpace(document.File.Text[decl.Type.NameID.Span.Start.Offset:end])
-			if decl.Type.Type.Kind == ast.TypeStruct || decl.Type.Type.Kind == ast.TypeInterface {
-				if brace := strings.IndexByte(symbol.DisplaySignature, '{'); brace >= 0 {
-					symbol.DisplaySignature = strings.TrimSpace(symbol.DisplaySignature[:brace]) + " { ... }"
-				}
-			}
-		}
+		symbol.DisplaySignature = typeSignature(decl.Type, document)
 		symbol.Deprecated = deprecatedText(doc.Text)
 		symbol.TypeParameters = extractTypeParameters(decl.Type.TypeParams, document)
 		symbol.Members = extractMembers(decl.Type.Type, document, comments)
 		return []Symbol{symbol}
 	case ast.DeclFunc:
 		doc := groupDoc
-		receiver := receiverName(decl.Func.Receiver, document)
-		kind := "func"
-		if receiver != "" {
+		kind, receiver := "func", ""
+		if field := decl.Func.Receiver; field != nil {
+			receiver = field.Type.BaseName()
+			if field.Type.Kind == ast.TypePointer {
+				receiver = "*" + receiver
+			}
 			kind = "method"
 		}
 		end := decl.Func.Body.Span.Start.Offset
@@ -212,22 +213,44 @@ func extractDeclaration(modulePath string, decl ast.Decl, document parser.Syntax
 	return nil
 }
 
+// Keep type parameters, aliases and interface constraints in the signature.
+// Fields and methods have their own entries below the type.
+func typeSignature(decl *ast.TypeDecl, document parser.Syntax) string {
+	typ := decl.Type
+	span := source.Span{Start: decl.NameID.Span.Start, End: typ.Span.End}
+	if len(typ.Fields) == 0 && len(typ.Methods) == 0 {
+		return "type " + sourceSlice(document, span)
+	}
+	var parts []string
+	for _, embed := range typ.Embeds {
+		parts = append(parts, sourceSlice(document, embed.Span))
+	}
+	if terms := typ.Terms; len(terms) > 0 {
+		parts = append(parts, sourceSlice(document, source.Span{Start: terms[0].Span.Start, End: terms[len(terms)-1].Span.End}))
+	}
+	parts = append(parts, "...")
+	prefix := document.File.Text[span.Start.Offset:typ.Span.Start.Offset]
+	return "type " + prefix + string(typ.Kind) + " { " + strings.Join(parts, "; ") + " }"
+}
+
 func extractMembers(typ ast.TypeExpr, document parser.Syntax, comments commentIndex) []Member {
 	var out []Member
 	for _, field := range typ.Fields {
-		name := field.Name
-		if name == "" {
-			name = embeddedName(field.Type, document)
+		name := field.StructName()
+		memberSpan := field.Span
+		signature := sourceSlice(document, field.Type.Span)
+		if field.Name != "" {
+			signature = field.Name + " " + signature
 		}
-		memberSpan := sourceDeclarationSpan(document, field.Span.Start.Offset)
+		var tag string
+		if rest := tokensFrom(document, memberSpan.End.Offset); len(rest) > 0 && rest[0].Kind == tokenpkg.String {
+			tag = rest[0].Lexeme
+			memberSpan.End = rest[0].Span.End
+			signature += " " + tag
+		}
 		doc := comments.leading(field.Span.Start.Offset)
 		if trailing := comments.trailing(memberSpan); trailing.Text != "" {
 			doc = trailing
-		}
-		signature := sourceSlice(document, memberSpan)
-		tag := sourceTag(document, field.Span)
-		if tag != "" && !strings.HasSuffix(signature, tag) {
-			signature += " " + tag
 		}
 		out = append(out, Member{Kind: "field", Name: name, Signature: signature, Exported: exported(name), Embedded: field.Name == "", RawTag: tag, Tag: field.Tag, Doc: doc, Span: memberSpan})
 	}
@@ -236,7 +259,7 @@ func extractMembers(typ ast.TypeExpr, document parser.Syntax, comments commentIn
 		out = append(out, Member{
 			Kind:      "method",
 			Name:      method.Name,
-			Signature: sourceSlice(document, sourceDeclarationSpan(document, method.NameID.Span.Start.Offset)),
+			Signature: methodSignature(document, method.NameID.Span),
 			Exported:  exported(method.Name),
 			Doc:       doc,
 			Span:      method.NameID.Span,
@@ -278,103 +301,28 @@ func sourceSlice(document parser.Syntax, span source.Span) string {
 	return strings.TrimSpace(document.File.Text[span.Start.Offset:span.End.Offset])
 }
 
-func sourceTag(document parser.Syntax, span source.Span) string {
-	for _, token := range document.Tokens {
-		if token.Span.Start.Offset < span.End.Offset {
-			continue
-		}
-		if token.Kind == tokenpkg.String {
-			return token.Lexeme
-		}
-		if token.Kind == tokenpkg.Semicolon || token.Kind == tokenpkg.Rbrace {
-			return ""
-		}
-	}
-	return ""
+func tokensFrom(document parser.Syntax, start int) []scanner.Token {
+	i := sort.Search(len(document.Tokens), func(i int) bool {
+		return document.Tokens[i].Span.Start.Offset >= start
+	})
+	return document.Tokens[i:]
 }
 
-func sourceDeclarationSpan(document parser.Syntax, start int) source.Span {
-	end := start
-	paren, bracket, brace := 0, 0, 0
-	started := false
-	for _, token := range document.Tokens {
-		if token.Span.Start.Offset < start {
-			continue
+func methodSignature(document parser.Syntax, span source.Span) string {
+	depth := 0
+	for _, tok := range tokensFrom(document, span.End.Offset) {
+		if depth == 0 && (tok.Kind == tokenpkg.Semicolon || tok.Kind == tokenpkg.Rbrace) {
+			break
 		}
-		started = true
-		switch token.Kind {
-		case tokenpkg.Lparen:
-			paren++
-		case tokenpkg.Rparen:
-			if paren > 0 {
-				paren--
-			}
-		case tokenpkg.Lbrack:
-			bracket++
-		case tokenpkg.Rbrack:
-			if bracket > 0 {
-				bracket--
-			}
-		case tokenpkg.Lbrace:
-			brace++
-		case tokenpkg.Rbrace:
-			if brace == 0 && paren == 0 && bracket == 0 {
-				span, _ := document.File.Span(start, end)
-				return span
-			}
-			if brace > 0 {
-				brace--
-			}
-		case tokenpkg.Semicolon:
-			if paren == 0 && bracket == 0 && brace == 0 {
-				span, _ := document.File.Span(start, end)
-				return span
-			}
+		switch tok.Kind {
+		case tokenpkg.Lparen, tokenpkg.Lbrack, tokenpkg.Lbrace:
+			depth++
+		case tokenpkg.Rparen, tokenpkg.Rbrack, tokenpkg.Rbrace:
+			depth--
 		}
-		end = token.Span.End.Offset
+		span.End = tok.Span.End
 	}
-	if started && end >= start && end <= len(document.File.Text) {
-		span, _ := document.File.Span(start, end)
-		return span
-	}
-	return source.Span{}
-}
-
-func receiverName(field *ast.Field, document parser.Syntax) string {
-	if field == nil {
-		return ""
-	}
-	text := sourceSlice(document, field.Type.Span)
-	text = strings.TrimSpace(strings.TrimPrefix(text, "*"))
-	if bracket := strings.IndexByte(text, '['); bracket >= 0 {
-		text = text[:bracket]
-	}
-	if dot := strings.LastIndexByte(text, '.'); dot >= 0 {
-		text = text[dot+1:]
-	}
-	if strings.HasPrefix(sourceSlice(document, field.Type.Span), "*") {
-		return "*" + text
-	}
-	return text
-}
-
-func embeddedName(typ ast.TypeExpr, document parser.Syntax) string {
-	text := strings.TrimPrefix(sourceSlice(document, typ.Span), "*")
-	if bracket := strings.IndexByte(text, '['); bracket >= 0 {
-		text = text[:bracket]
-	}
-	if dot := strings.LastIndexByte(text, '.'); dot >= 0 {
-		text = text[dot+1:]
-	}
-	return strings.TrimSpace(text)
-}
-
-func defaultImportName(modulePath string) string {
-	modulePath = strings.TrimSuffix(modulePath, "/")
-	if slash := strings.LastIndexByte(modulePath, '/'); slash >= 0 {
-		return modulePath[slash+1:]
-	}
-	return modulePath
+	return sourceSlice(document, span)
 }
 
 func exported(name string) bool {

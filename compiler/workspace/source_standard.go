@@ -92,6 +92,9 @@ func (s *standardSourceSet) PackageSnapshot(modulePath string) (SourceSnapshot, 
 				entry.err = fmt.Errorf("standard package %q has inconsistent source targets", modulePath)
 				return
 			}
+			if pkg.builtinFiles != nil {
+				merged.builtinFiles = pkg.builtinFiles
+			}
 			merged.Files = append(merged.Files, pkg.Files...)
 			merged.TestFiles = append(merged.TestFiles, pkg.TestFiles...)
 			merged.Resources = append(merged.Resources, pkg.Resources...)

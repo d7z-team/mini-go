@@ -88,30 +88,30 @@ Because these interfaces and primitives wrap lower-level operations with various
 const SeekCurrent = 1
 ```
 
-Seek whence values.
+seek relative to the current offset
 
 ### const SeekEnd
 
 ```go
-const SeekEnd = 2
+const SeekEnd     = 2
 ```
 
-Seek whence values.
+seek relative to the end
 
 ### const SeekStart
 
 ```go
-const SeekStart = 0
+const SeekStart   = 0
 ```
 
-Seek whence values.
+seek relative to the origin of the file
 
 ## Variables
 
 ### var Discard
 
 ```go
-var Discard Writer = discardWriter{}
+var Discard Writer = discard{}
 ```
 
 Discard is a [Writer](io.md#type-writer) on which all Write calls succeed without doing anything.
@@ -119,7 +119,7 @@ Discard is a [Writer](io.md#type-writer) on which all Write calls succeed withou
 ### var EOF
 
 ```go
-var EOF error = errorString{text: "EOF"}
+var EOF = errors.New("EOF")
 ```
 
 EOF is the error returned by Read when no more input is available. (Read must return EOF itself, not an error wrapping EOF, because callers will test for EOF using ==.) Functions should return EOF only to signal a graceful end of input. If the EOF occurs unexpectedly in a structured data stream, the appropriate error is either [ErrUnexpectedEOF](io.md#var-errunexpectedeof) or some other error giving more detail.
@@ -127,7 +127,7 @@ EOF is the error returned by Read when no more input is available. (Read must re
 ### var ErrClosedPipe
 
 ```go
-var ErrClosedPipe error = errorString{text: "io: read/write on closed pipe"}
+var ErrClosedPipe = errors.New("io: read/write on closed pipe")
 ```
 
 ErrClosedPipe is the error used for read or write operations on a closed pipe.
@@ -135,7 +135,7 @@ ErrClosedPipe is the error used for read or write operations on a closed pipe.
 ### var ErrNoProgress
 
 ```go
-var ErrNoProgress error = errorString{text: "multiple Read calls return no data or error"}
+var ErrNoProgress = errors.New("multiple Read calls return no data or error")
 ```
 
 ErrNoProgress is returned by some clients of a [Reader](io.md#type-reader) when many calls to Read have failed to return any data or error, usually the sign of a broken [Reader](io.md#type-reader) implementation.
@@ -143,7 +143,7 @@ ErrNoProgress is returned by some clients of a [Reader](io.md#type-reader) when 
 ### var ErrShortBuffer
 
 ```go
-var ErrShortBuffer error = errorString{text: "short buffer"}
+var ErrShortBuffer = errors.New("short buffer")
 ```
 
 ErrShortBuffer means that a read required a longer buffer than was provided.
@@ -151,7 +151,7 @@ ErrShortBuffer means that a read required a longer buffer than was provided.
 ### var ErrShortWrite
 
 ```go
-var ErrShortWrite error = errorString{text: "short write"}
+var ErrShortWrite = errors.New("short write")
 ```
 
 ErrShortWrite means that a write accepted fewer bytes than requested but failed to return an explicit error.
@@ -159,7 +159,7 @@ ErrShortWrite means that a write accepted fewer bytes than requested but failed 
 ### var ErrUnexpectedEOF
 
 ```go
-var ErrUnexpectedEOF error = errorString{text: "unexpected EOF"}
+var ErrUnexpectedEOF = errors.New("unexpected EOF")
 ```
 
 ErrUnexpectedEOF means that EOF was encountered in the middle of reading a fixed-size block or data structure.
@@ -181,7 +181,7 @@ If src implements [WriterTo](io.md#type-writerto), the copy is implemented by ca
 ### func CopyBuffer
 
 ```go
-func CopyBuffer(dst Writer, src Reader, buffer []byte) (written int64, err error)
+func CopyBuffer(dst Writer, src Reader, buf []byte) (written int64, err error)
 ```
 
 CopyBuffer is identical to Copy except that it stages through the provided buffer (if one is required) rather than allocating a temporary one. If buf is nil, one is allocated; otherwise if it has zero length, CopyBuffer panics.
@@ -271,7 +271,7 @@ ReadAll reads from r until an error or EOF and returns the data it read. A succe
 ### func ReadAtLeast
 
 ```go
-func ReadAtLeast(r Reader, p []byte, min int) (n int, err error)
+func ReadAtLeast(r Reader, buf []byte, min int) (n int, err error)
 ```
 
 ReadAtLeast reads from r into buf until it has read at least min bytes. It returns the number of bytes copied and an error if fewer bytes were read. The error is EOF only if no bytes were read. If an EOF happens after reading fewer than min bytes, ReadAtLeast returns [ErrUnexpectedEOF](io.md#var-errunexpectedeof). If min is greater than the length of buf, ReadAtLeast returns [ErrShortBuffer](io.md#var-errshortbuffer). On return, n >= min if and only if err == nil. If r returns an error having read at least min bytes, the error is dropped.
@@ -279,7 +279,7 @@ ReadAtLeast reads from r into buf until it has read at least min bytes. It retur
 ### func ReadFull
 
 ```go
-func ReadFull(r Reader, p []byte) (n int, err error)
+func ReadFull(r Reader, buf []byte) (n int, err error)
 ```
 
 ReadFull reads exactly len(buf) bytes from r into buf. It returns the number of bytes copied and an error if fewer bytes were read. The error is EOF only if no bytes were read. If an EOF happens after reading some but not all the bytes, ReadFull returns [ErrUnexpectedEOF](io.md#var-errunexpectedeof). On return, n == len(buf) if and only if err == nil. If r returns an error having read at least len(buf) bytes, the error is dropped.
@@ -295,7 +295,7 @@ TeeReader returns a [Reader](io.md#type-reader) that writes to w what it reads f
 ### func WriteString
 
 ```go
-func WriteString(w Writer, text string) (n int, err error)
+func WriteString(w Writer, s string) (n int, err error)
 ```
 
 WriteString writes the contents of the string s to w, which accepts a slice of bytes. If w implements [StringWriter](io.md#type-stringwriter), [StringWriter.WriteString](io.md#method-stringwriterwritestring) is invoked directly. Otherwise, [Writer.Write](io.md#method-writerwrite) is called exactly once.
@@ -320,12 +320,10 @@ ReadByte provides an efficient interface for byte-at-time processing. A [Reader]
 ReadByte() (byte, error)
 ```
 
-ReadByte reads and returns the next byte.
-
 ### type ByteScanner
 
 ```go
-type ByteScanner interface { ... }
+type ByteScanner interface { ByteReader; ... }
 ```
 
 ByteScanner is the interface that adds the UnreadByte method to the basic ReadByte method.
@@ -337,8 +335,6 @@ UnreadByte causes the next call to ReadByte to return the last byte read. If the
 ```go
 UnreadByte() error
 ```
-
-UnreadByte causes the next ReadByte call to return the previously read byte.
 
 ### type ByteWriter
 
@@ -353,8 +349,6 @@ ByteWriter is the interface that wraps the WriteByte method.
 ```go
 WriteByte(c byte) error
 ```
-
-WriteByte writes a single byte.
 
 ### type Closer
 
@@ -371,8 +365,6 @@ The behavior of Close after the first call is undefined. Specific implementation
 ```go
 Close() error
 ```
-
-Close closes the resource and releases its associated state.
 
 ### type LimitedReader
 
@@ -401,10 +393,8 @@ max bytes remaining
 #### func LimitedReader.Read
 
 ```go
-func (r *LimitedReader) Read(p []byte) (n int, err error)
+func (l *LimitedReader) Read(p []byte) (n int, err error)
 ```
-
-Read reads from the underlying reader while limiting the total bytes returned to N.
 
 ### type OffsetWriter
 
@@ -417,26 +407,20 @@ An OffsetWriter maps writes at offset base to offset base+off in the underlying 
 #### func OffsetWriter.Seek
 
 ```go
-func (w *OffsetWriter) Seek(offset int64, whence int) (int64, error)
+func (o *OffsetWriter) Seek(offset int64, whence int) (int64, error)
 ```
-
-Seek sets the offset for the next write and returns the new offset.
 
 #### func OffsetWriter.Write
 
 ```go
-func (w *OffsetWriter) Write(p []byte) (int, error)
+func (o *OffsetWriter) Write(p []byte) (n int, err error)
 ```
-
-Write writes p at the current offset and advances the offset by the number of bytes written.
 
 #### func OffsetWriter.WriteAt
 
 ```go
-func (w *OffsetWriter) WriteAt(p []byte, off int64) (int, error)
+func (o *OffsetWriter) WriteAt(p []byte, off int64) (n int, err error)
 ```
-
-WriteAt writes p at an offset relative to the OffsetWriter base.
 
 ### type PipeReader
 
@@ -467,7 +451,7 @@ CloseWithError never overwrites the previous error if it exists and always retur
 #### func PipeReader.Read
 
 ```go
-func (r *PipeReader) Read(dst []byte) (int, error)
+func (r *PipeReader) Read(data []byte) (n int, err error)
 ```
 
 Read implements the standard Read interface: it reads data from the pipe, blocking until a writer arrives or the write end is closed. If the write end is closed with an error, that error is returned as err; otherwise err is EOF.
@@ -501,7 +485,7 @@ CloseWithError never overwrites the previous error if it exists and always retur
 #### func PipeWriter.Write
 
 ```go
-func (w *PipeWriter) Write(data []byte) (int, error)
+func (w *PipeWriter) Write(data []byte) (n int, err error)
 ```
 
 Write implements the standard Write interface: it writes data to the pipe, blocking until one or more readers have consumed all the data or the read end is closed. If the read end is closed with an error, that err is returned as err; otherwise err is [ErrClosedPipe](io.md#var-errclosedpipe).
@@ -509,7 +493,10 @@ Write implements the standard Write interface: it writes data to the pipe, block
 ### type ReadCloser
 
 ```go
-type ReadCloser interface { ... }
+type ReadCloser interface {
+	Reader
+	Closer
+}
 ```
 
 ReadCloser is the interface that groups the basic Read and Close methods.
@@ -517,7 +504,11 @@ ReadCloser is the interface that groups the basic Read and Close methods.
 ### type ReadSeekCloser
 
 ```go
-type ReadSeekCloser interface { ... }
+type ReadSeekCloser interface {
+	Reader
+	Seeker
+	Closer
+}
 ```
 
 ReadSeekCloser is the interface that groups the basic Read, Seek and Close methods.
@@ -525,7 +516,10 @@ ReadSeekCloser is the interface that groups the basic Read, Seek and Close metho
 ### type ReadSeeker
 
 ```go
-type ReadSeeker interface { ... }
+type ReadSeeker interface {
+	Reader
+	Seeker
+}
 ```
 
 ReadSeeker is the interface that groups the basic Read and Seek methods.
@@ -533,7 +527,11 @@ ReadSeeker is the interface that groups the basic Read and Seek methods.
 ### type ReadWriteCloser
 
 ```go
-type ReadWriteCloser interface { ... }
+type ReadWriteCloser interface {
+	Reader
+	Writer
+	Closer
+}
 ```
 
 ReadWriteCloser is the interface that groups the basic Read, Write and Close methods.
@@ -541,7 +539,11 @@ ReadWriteCloser is the interface that groups the basic Read, Write and Close met
 ### type ReadWriteSeeker
 
 ```go
-type ReadWriteSeeker interface { ... }
+type ReadWriteSeeker interface {
+	Reader
+	Writer
+	Seeker
+}
 ```
 
 ReadWriteSeeker is the interface that groups the basic Read, Write and Seek methods.
@@ -549,7 +551,10 @@ ReadWriteSeeker is the interface that groups the basic Read, Write and Seek meth
 ### type ReadWriter
 
 ```go
-type ReadWriter interface { ... }
+type ReadWriter interface {
+	Reader
+	Writer
+}
 ```
 
 ReadWriter is the interface that groups the basic Read and Write methods.
@@ -580,8 +585,6 @@ Implementations must not retain p.
 Read(p []byte) (n int, err error)
 ```
 
-Read reads up to len(p) bytes into p and returns the number of bytes read and any error.
-
 ### type ReaderAt
 
 ```go
@@ -607,10 +610,8 @@ Implementations must not retain p.
 #### method ReaderAt.ReadAt
 
 ```go
-ReadAt(p []byte, offset int64) (n int, err error)
+ReadAt(p []byte, off int64) (n int, err error)
 ```
-
-ReadAt reads len(p) bytes into p starting at offset off.
 
 ### type ReaderFrom
 
@@ -630,8 +631,6 @@ The [Copy](io.md#func-copy) function uses [ReaderFrom](io.md#type-readerfrom) if
 ReadFrom(r Reader) (n int64, err error)
 ```
 
-ReadFrom reads data from r until EOF or an error and returns the number of bytes read.
-
 ### type RuneReader
 
 ```go
@@ -645,15 +644,13 @@ ReadRune reads a single encoded Unicode character and returns the rune and its s
 #### method RuneReader.ReadRune
 
 ```go
-ReadRune() (rune, int, error)
+ReadRune() (r rune, size int, err error)
 ```
-
-ReadRune reads one encoded Unicode character and returns the rune and its byte size.
 
 ### type RuneScanner
 
 ```go
-type RuneScanner interface { ... }
+type RuneScanner interface { RuneReader; ... }
 ```
 
 RuneScanner is the interface that adds the UnreadRune method to the basic ReadRune method.
@@ -666,8 +663,6 @@ UnreadRune causes the next call to ReadRune to return the last rune read. If the
 UnreadRune() error
 ```
 
-UnreadRune causes the next ReadRune call to return the previously read rune.
-
 ### type SectionReader
 
 ```go
@@ -679,7 +674,7 @@ SectionReader implements Read, Seek, and ReadAt on a section of an underlying [R
 #### func SectionReader.Outer
 
 ```go
-func (r *SectionReader) Outer() (ReaderAt, int64, int64)
+func (s *SectionReader) Outer() (r ReaderAt, off int64, n int64)
 ```
 
 Outer returns the underlying [ReaderAt](io.md#type-readerat) and offsets for the section.
@@ -689,31 +684,25 @@ The returned values are the same that were passed to [NewSectionReader](io.md#fu
 #### func SectionReader.Read
 
 ```go
-func (r *SectionReader) Read(p []byte) (n int, err error)
+func (s *SectionReader) Read(p []byte) (n int, err error)
 ```
-
-Read reads from the current position within the section.
 
 #### func SectionReader.ReadAt
 
 ```go
-func (r *SectionReader) ReadAt(p []byte, off int64) (n int, err error)
+func (s *SectionReader) ReadAt(p []byte, off int64) (n int, err error)
 ```
-
-ReadAt reads from an offset relative to the start of the section.
 
 #### func SectionReader.Seek
 
 ```go
-func (r *SectionReader) Seek(offset int64, whence int) (int64, error)
+func (s *SectionReader) Seek(offset int64, whence int) (int64, error)
 ```
-
-Seek sets the offset for the next read within the section.
 
 #### func SectionReader.Size
 
 ```go
-func (r *SectionReader) Size() int64
+func (s *SectionReader) Size() int64
 ```
 
 Size returns the size of the section in bytes.
@@ -736,8 +725,6 @@ Seeking to an offset before the start of the file is an error. Seeking to any po
 Seek(offset int64, whence int) (int64, error)
 ```
 
-Seek sets the offset for the next read or write and returns the new offset.
-
 ### type StringWriter
 
 ```go
@@ -749,15 +736,16 @@ StringWriter is the interface that wraps the WriteString method.
 #### method StringWriter.WriteString
 
 ```go
-WriteString(text string) (n int, err error)
+WriteString(s string) (n int, err error)
 ```
-
-WriteString writes a string and returns the number of bytes written and any error.
 
 ### type WriteCloser
 
 ```go
-type WriteCloser interface { ... }
+type WriteCloser interface {
+	Writer
+	Closer
+}
 ```
 
 WriteCloser is the interface that groups the basic Write and Close methods.
@@ -765,7 +753,10 @@ WriteCloser is the interface that groups the basic Write and Close methods.
 ### type WriteSeeker
 
 ```go
-type WriteSeeker interface { ... }
+type WriteSeeker interface {
+	Writer
+	Seeker
+}
 ```
 
 WriteSeeker is the interface that groups the basic Write and Seek methods.
@@ -788,8 +779,6 @@ Implementations must not retain p.
 Write(p []byte) (n int, err error)
 ```
 
-Write writes len(p) bytes from p and returns the number written and any error.
-
 ### type WriterAt
 
 ```go
@@ -809,10 +798,8 @@ Implementations must not retain p.
 #### method WriterAt.WriteAt
 
 ```go
-WriteAt(p []byte, offset int64) (n int, err error)
+WriteAt(p []byte, off int64) (n int, err error)
 ```
-
-WriteAt writes len(p) bytes from p starting at offset off.
 
 ### type WriterTo
 
@@ -831,5 +818,3 @@ The Copy function uses WriterTo if available.
 ```go
 WriteTo(w Writer) (n int64, err error)
 ```
-
-WriteTo writes data to w until completion or an error and returns the number of bytes written.

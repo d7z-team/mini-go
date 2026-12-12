@@ -1,28 +1,8 @@
+// Copyright 2022 The Go Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
 package errors
-
-type joinError struct {
-	errors []error
-}
-
-func (e *joinError) Error() string {
-	out := ""
-	first := true
-	for _, err := range e.errors {
-		if err == nil {
-			continue
-		}
-		if !first {
-			out += "\n"
-		}
-		out += err.Error()
-		first = false
-	}
-	return out
-}
-
-func (e *joinError) Unwrap() []error {
-	return e.errors
-}
 
 // Join returns an error that wraps the given errors.
 // Any nil error values are discarded.
@@ -34,16 +14,46 @@ func (e *joinError) Unwrap() []error {
 // A non-nil error returned by Join implements the Unwrap() []error method.
 // The errors may be inspected with [Is] and [As].
 func Join(errs ...error) error {
-	nonNil := []error{}
+	n := 0
 	for _, err := range errs {
 		if err != nil {
-			nonNil = append(nonNil, err)
+			n++
 		}
 	}
-	if len(nonNil) == 0 {
+	if n == 0 {
 		return nil
 	}
-	e := new(joinError)
-	e.errors = nonNil
+	e := &joinError{
+		errs: make([]error, 0, n),
+	}
+	for _, err := range errs {
+		if err != nil {
+			e.errs = append(e.errs, err)
+		}
+	}
 	return e
+}
+
+type joinError struct {
+	errs []error
+}
+
+func (e *joinError) Error() string {
+	// Since Join returns nil if every value in errs is nil,
+	// e.errs cannot be empty.
+	if len(e.errs) == 1 {
+		return e.errs[0].Error()
+	}
+
+	b := []byte(e.errs[0].Error())
+	for _, err := range e.errs[1:] {
+		b = append(b, '\n')
+		b = append(b, err.Error()...)
+	}
+	// At this point, b has at least one byte '\n'.
+	return string(b)
+}
+
+func (e *joinError) Unwrap() []error {
+	return e.errs
 }

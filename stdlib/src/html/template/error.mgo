@@ -231,16 +231,15 @@ const (
 	ErrJSTemplate
 )
 
-// Error returns the template name, source position, and error description.
 func (e *Error) Error() string {
 	switch {
-		case e.Node != nil:
-			loc, _ := (*parse.Tree)(nil).ErrorContext(e.Node)
-			return fmt.Sprintf("html/template:%s: %s", loc, e.Description)
-		case e.Line != 0:
-			return fmt.Sprintf("html/template:%s:%d: %s", e.Name, e.Line, e.Description)
-		case e.Name != "":
-			return fmt.Sprintf("html/template:%s: %s", e.Name, e.Description)
+	case e.Node != nil:
+		loc, _ := (*parse.Tree)(nil).ErrorContext(e.Node)
+		return fmt.Sprintf("html/template:%s: %s", loc, e.Description)
+	case e.Line != 0:
+		return fmt.Sprintf("html/template:%s:%d: %s", e.Name, e.Line, e.Description)
+	case e.Name != "":
+		return fmt.Sprintf("html/template:%s: %s", e.Name, e.Description)
 	}
 	return "html/template: " + e.Description
 }

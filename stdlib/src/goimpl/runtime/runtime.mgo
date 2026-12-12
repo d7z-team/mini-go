@@ -1,0 +1,16 @@
+package runtime
+
+const GOARCH = "minigo"
+
+type Error interface {
+	error
+	RuntimeError()
+}
+
+type errorString string
+
+func (e errorString) Error() string {
+	return string(e)
+}
+
+func (errorString) RuntimeError() {}

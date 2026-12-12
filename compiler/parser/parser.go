@@ -340,12 +340,8 @@ func (p *parser) parseValueSpec(kind ast.DeclKind, start scanner.Token, constInd
 		}
 	}
 	decl := ast.ValueDecl{Names: names, NameIDs: nameIDs, Type: typ, Values: values, EmbedPatterns: patterns}
-	out := ast.Decl{Kind: kind, Span: startSpan(start)}
-	if len(values) != 0 {
-		out.Span = exprSpan(start, values[len(values)-1])
-	} else if typ.Kind != ast.TypeInvalid {
-		out.Span = spanJoin(startSpan(start), typ.Span)
-	}
+	// Keep the source extent of this declaration even when the initializer is inherited.
+	out := ast.Decl{Kind: kind, Span: join(start, p.previous())}
 	if kind == ast.DeclConst {
 		decl.ConstIndex = constIndex
 		out.Const = &decl

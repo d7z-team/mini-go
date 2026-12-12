@@ -6,7 +6,23 @@
 package json
 ```
 
-Package json implements JSON encoding, decoding, and incremental streaming.
+Package json implements encoding and decoding of JSON as defined in RFC 7159. The mapping between JSON and Go values is described in the documentation for the Marshal and Unmarshal functions.
+
+See "JSON and Go" for an introduction to this package: [https://golang.org/doc/articles/json\_and\_go.html](https://golang.org/doc/articles/json_and_go.html)
+
+#### Security Considerations
+
+The JSON standard (RFC 7159) is lax in its definition of a number of parser behaviors. As such, many JSON parsers behave differently in various scenarios. These differences in parsers mean that systems that use multiple independent JSON parser implementations may parse the same JSON object in differing ways.
+
+Systems that rely on a JSON object being parsed consistently for security purposes should be careful to understand the behaviors of this parser, as well as how these behaviors may cause interoperability issues with other parser implementations.
+
+Due to the Go Backwards Compatibility promise ([https://go.dev/doc/go1compat](https://go.dev/doc/go1compat)) there are a number of behaviors this package exhibits that may cause interoperability issues, but cannot be changed. In particular the following parsing behaviors may cause issues:
+
+  - If a JSON object contains duplicate keys, keys are processed in the order they are observed, meaning later values will replace or be merged into prior values, depending on the field type (in particular maps and structs will have values merged, while other types have values replaced).
+  - When parsing a JSON object into a Go struct, keys are considered in a case-insensitive fashion.
+  - When parsing a JSON object into a Go struct, unknown keys in the JSON object are ignored (unless a [Decoder](json.md#type-decoder) is used and [Decoder.DisallowUnknownFields](json.md#func-decoderdisallowunknownfields) has been called).
+  - Invalid UTF-8 bytes in JSON strings are replaced by the Unicode replacement character.
+  - Large JSON number integers will lose precision when unmarshaled into floating-point types.
 
 ## Index
 
@@ -77,20 +93,20 @@ Compact appends to dst the JSON-encoded src with insignificant space characters 
 func HTMLEscape(dst *bytes.Buffer, src []byte)
 ```
 
-HTMLEscape appends to dst the JSON-encoded src with HTML-sensitive characters escaped.
+HTMLEscape appends to dst the JSON-encoded src with \<, >, &, U+2028 and U+2029 characters inside string literals changed to \\u003c, \\u003e, \\u0026, \\u2028, \\u2029 so that the JSON will be safe to embed inside HTML \<script> tags. For historical reasons, web browsers don't honor standard HTML escaping within \<script> tags, so an alternative JSON encoding must be used.
 
 ### func Indent
 
 ```go
-func Indent(dst *bytes.Buffer, src []byte, prefix string, indent string) error
+func Indent(dst *bytes.Buffer, src []byte, prefix, indent string) error
 ```
 
-Indent appends to dst an indented form of the JSON-encoded src.
+Indent appends to dst an indented form of the JSON-encoded src. Each element in a JSON object or array begins on a new, indented line beginning with prefix followed by one or more copies of indent according to the indentation nesting. The data appended to dst does not begin with the prefix nor any indentation, to make it easier to embed inside other formatted JSON data. Although leading space characters (space, tab, carriage return, newline) at the beginning of src are dropped, trailing space characters at the end of src are preserved and copied to dst. For example, if src has no trailing spaces, neither will dst; if src ends in a trailing newline, so will dst.
 
 ### func Marshal
 
 ```go
-func Marshal(value any) ([]byte, error)
+func Marshal(v any) ([]byte, error)
 ```
 
 Marshal returns the JSON encoding of v.
@@ -160,7 +176,7 @@ The Go visibility rules for struct fields are amended for JSON when deciding whi
 
 3\) Otherwise there are multiple fields, and all are ignored; no error occurs.
 
-To ignore an anonymous struct field, give the field a JSON tag of "-".
+Handling of anonymous struct fields is new in Go 1.1. Prior to Go 1.1, anonymous struct fields were ignored. To force ignoring of an anonymous struct field in both current and earlier versions, give the field a JSON tag of "-".
 
 Map values encode as JSON objects. The map's key type must either be a string, an integer type, or implement [encoding.TextMarshaler](../encoding.md#type-textmarshaler). The map keys are sorted and used as JSON object keys by applying the following rules, subject to the UTF-8 coercion described for string values above:
 
@@ -179,7 +195,7 @@ JSON cannot represent cyclic data structures and Marshal does not handle them. P
 ### func MarshalIndent
 
 ```go
-func MarshalIndent(value any, prefix string, indent string) ([]byte, error)
+func MarshalIndent(v any, prefix, indent string) ([]byte, error)
 ```
 
 MarshalIndent is like [Marshal](json.md#func-marshal) but applies [Indent](json.md#func-indent) to format the output. Each JSON element in the output will begin on a new line beginning with prefix followed by one or more copies of indent according to the indentation nesting.
@@ -205,7 +221,7 @@ NewEncoder returns a new encoder that writes to w.
 ### func Unmarshal
 
 ```go
-func Unmarshal(data []byte, value any) error
+func Unmarshal(data []byte, v any) error
 ```
 
 Unmarshal parses the JSON-encoded data and stores the result in the value pointed to by v. If v is nil or not a pointer, Unmarshal returns an [InvalidUnmarshalError](json.md#type-invalidunmarshalerror).
@@ -229,7 +245,7 @@ To unmarshal JSON into an interface value, Unmarshal stores one of these in the 
   - map\[string]any, for JSON objects
   - nil for JSON null
 
-To unmarshal a JSON array into a slice, Unmarshal resets the slice length to zero and then appends each element to the slice. As a special case, to unmarshal an empty JSON array into a slice, Unmarshal replaces the slice with a new empty slice.
+To unmarshal a JSON array into a slice, Unmarshal decodes each JSON array element into the corresponding slice element, reusing existing slice elements in-place. The slice grows to accommodate additional elements, or is truncated if the JSON array is shorter. As a special case, to unmarshal an empty JSON array into a slice, Unmarshal replaces the slice with a new empty slice.
 
 To unmarshal a JSON array into a Go array, Unmarshal decodes JSON array elements into corresponding Go array elements. If the Go array is smaller than the JSON array, the additional JSON array elements are discarded. If the JSON array is smaller than the Go array, the additional Go array elements are set to zero values.
 
@@ -267,7 +283,11 @@ A Decoder reads and decodes JSON values from an input stream.
 func (dec *Decoder) Buffered() io.Reader
 ```
 
-Buffered returns a reader of the data remaining in the Decoder's buffer. The reader is valid until the next call to [Decoder.Decode](json.md#func-decoderdecode).
+Buffered returns a reader of the data remaining in the unread buffer, which may contain zero or more bytes. This is the data already consumed from the input [io.Reader](../io.md#type-reader), but not yet read by a [Decoder.Decode](json.md#func-decoderdecode) or [Decoder.Token](json.md#func-decodertoken) call. It may contain bytes that do not form valid JSON as it has not yet been validated according to the JSON grammar. The exact amount of buffered data is an implementation detail of the Decoder and may change over time.
+
+It is the caller's responsibility to concatenate this buffer with the remainder of the input Reader to obtain the full sequence of bytes after the last decoded JSON value.
+
+The reader is valid until the next call to [Decoder.Decode](json.md#func-decoderdecode) or [Decoder.Token](json.md#func-decodertoken).
 
 #### func Decoder.Decode
 
@@ -337,8 +357,6 @@ A Delim is a JSON array or object delimiter, one of \[ ] { or }.
 func (d Delim) String() string
 ```
 
-String returns the delimiter as a one-character string.
-
 ### type Encoder
 
 ```go
@@ -350,7 +368,7 @@ An Encoder writes JSON values to an output stream.
 #### func Encoder.Encode
 
 ```go
-func (e *Encoder) Encode(v any) error
+func (enc *Encoder) Encode(v any) error
 ```
 
 Encode writes the JSON encoding of v to the stream, with insignificant space characters elided, followed by a newline character.
@@ -360,7 +378,7 @@ See the documentation for [Marshal](json.md#func-marshal) for details about the 
 #### func Encoder.SetEscapeHTML
 
 ```go
-func (e *Encoder) SetEscapeHTML(on bool)
+func (enc *Encoder) SetEscapeHTML(on bool)
 ```
 
 SetEscapeHTML specifies whether problematic HTML characters should be escaped inside JSON quoted strings. The default behavior is to escape &, \<, and > to \\u0026, \\u003c, and \\u003e to avoid certain safety problems that can arise when embedding JSON in HTML.
@@ -370,7 +388,7 @@ In non-HTML settings where the escaping interferes with the readability of the o
 #### func Encoder.SetIndent
 
 ```go
-func (e *Encoder) SetIndent(prefix string, indent string)
+func (enc *Encoder) SetIndent(prefix, indent string)
 ```
 
 SetIndent instructs the encoder to format each subsequent encoded value as if indented by the package-level function Indent(dst, src, prefix, indent). Calling SetIndent("", "") disables indentation.
@@ -381,9 +399,9 @@ SetIndent instructs the encoder to format each subsequent encoded value as if in
 type InvalidUTF8Error struct { ... }
 ```
 
-InvalidUTF8Error is retained for compatibility with the Go API.
+Before Go 1.2, an InvalidUTF8Error was returned by [Marshal](json.md#func-marshal) when attempting to encode a string value with invalid UTF-8 sequences. As of Go 1.2, [Marshal](json.md#func-marshal) instead coerces the string to valid UTF-8 by replacing invalid bytes with the Unicode replacement rune U+FFFD.
 
-Deprecated: Marshal replaces invalid UTF-8 with the Unicode replacement rune.
+Deprecated: No longer used; kept for compatibility.
 
 #### field InvalidUTF8Error.S
 
@@ -391,7 +409,7 @@ Deprecated: Marshal replaces invalid UTF-8 with the Unicode replacement rune.
 S string
 ```
 
-S is the string containing invalid UTF-8.
+the whole string value that caused the error
 
 #### func InvalidUTF8Error.Error
 
@@ -399,15 +417,13 @@ S is the string containing invalid UTF-8.
 func (e *InvalidUTF8Error) Error() string
 ```
 
-Error describes the invalid UTF-8 string.
-
 ### type InvalidUnmarshalError
 
 ```go
 type InvalidUnmarshalError struct { ... }
 ```
 
-An InvalidUnmarshalError describes an invalid argument passed to Unmarshal.
+An InvalidUnmarshalError describes an invalid argument passed to [Unmarshal](json.md#func-unmarshal). (The argument to [Unmarshal](json.md#func-unmarshal) must be a non-nil pointer.)
 
 #### field InvalidUnmarshalError.Type
 
@@ -415,15 +431,11 @@ An InvalidUnmarshalError describes an invalid argument passed to Unmarshal.
 Type reflect.Type
 ```
 
-Type is the invalid destination type, or nil for an untyped nil argument.
-
 #### func InvalidUnmarshalError.Error
 
 ```go
 func (e *InvalidUnmarshalError) Error() string
 ```
-
-Error describes the invalid Unmarshal target.
 
 ### type Marshaler
 
@@ -439,15 +451,13 @@ Marshaler is the interface implemented by types that can marshal themselves into
 MarshalJSON() ([]byte, error)
 ```
 
-MarshalJSON returns the JSON encoding of the receiver.
-
 ### type MarshalerError
 
 ```go
 type MarshalerError struct { ... }
 ```
 
-A MarshalerError wraps an error returned by a custom marshaler.
+A MarshalerError represents an error from calling a [Marshaler.MarshalJSON](json.md#method-marshalermarshaljson) or [encoding.TextMarshaler.MarshalText](../encoding.md#method-textmarshalermarshaltext) method.
 
 #### field MarshalerError.Type
 
@@ -455,15 +465,11 @@ A MarshalerError wraps an error returned by a custom marshaler.
 Type reflect.Type
 ```
 
-Type is the type whose marshaler failed.
-
 #### field MarshalerError.Err
 
 ```go
 Err error
 ```
-
-Err is the error returned by the custom marshaler.
 
 #### func MarshalerError.Error
 
@@ -471,15 +477,13 @@ Err is the error returned by the custom marshaler.
 func (e *MarshalerError) Error() string
 ```
 
-Error describes the custom marshaler failure.
-
 #### func MarshalerError.Unwrap
 
 ```go
 func (e *MarshalerError) Unwrap() error
 ```
 
-Unwrap returns the underlying marshaler error.
+Unwrap returns the underlying error.
 
 ### type Number
 
@@ -543,7 +547,7 @@ UnmarshalJSON sets \*m to a copy of data.
 type SyntaxError struct { ... }
 ```
 
-A SyntaxError is a description of a JSON syntax error.
+A SyntaxError is a description of a JSON syntax error. [Unmarshal](json.md#func-unmarshal) will return a SyntaxError if the JSON can't be parsed.
 
 #### field SyntaxError.Offset
 
@@ -551,15 +555,13 @@ A SyntaxError is a description of a JSON syntax error.
 Offset int64
 ```
 
-Offset is the byte offset after the last read byte involved in the error.
+error occurred after reading Offset bytes
 
 #### func SyntaxError.Error
 
 ```go
 func (e *SyntaxError) Error() string
 ```
-
-Error returns the syntax error description.
 
 ### type Token
 
@@ -582,9 +584,9 @@ A Token holds a value of one of these types:
 type UnmarshalFieldError struct { ... }
 ```
 
-An UnmarshalFieldError describes a JSON object key targeting an unexported field.
+An UnmarshalFieldError describes a JSON object key that led to an unexported (and therefore unwritable) struct field.
 
-Deprecated: No longer used.
+Deprecated: No longer used; kept for compatibility.
 
 #### field UnmarshalFieldError.Key
 
@@ -592,15 +594,11 @@ Deprecated: No longer used.
 Key string
 ```
 
-Key is the JSON object key that selected the field.
-
 #### field UnmarshalFieldError.Type
 
 ```go
 Type reflect.Type
 ```
-
-Type is the containing struct type.
 
 #### field UnmarshalFieldError.Field
 
@@ -608,15 +606,11 @@ Type is the containing struct type.
 Field reflect.StructField
 ```
 
-Field describes the selected unexported field.
-
 #### func UnmarshalFieldError.Error
 
 ```go
 func (e *UnmarshalFieldError) Error() string
 ```
-
-Error describes the unexported field.
 
 ### type UnmarshalTypeError
 
@@ -624,7 +618,7 @@ Error describes the unexported field.
 type UnmarshalTypeError struct { ... }
 ```
 
-An UnmarshalTypeError describes a JSON value that was not appropriate for a Go value.
+An UnmarshalTypeError describes a JSON value that was not appropriate for a value of a specific Go type.
 
 #### field UnmarshalTypeError.Value
 
@@ -632,7 +626,7 @@ An UnmarshalTypeError describes a JSON value that was not appropriate for a Go v
 Value string
 ```
 
-Value describes the JSON value that could not be assigned.
+description of JSON value - "bool", "array", "number -5"
 
 #### field UnmarshalTypeError.Type
 
@@ -640,7 +634,7 @@ Value describes the JSON value that could not be assigned.
 Type reflect.Type
 ```
 
-Type is the Go type of the destination value.
+type of Go value it could not be assigned to
 
 #### field UnmarshalTypeError.Offset
 
@@ -648,7 +642,7 @@ Type is the Go type of the destination value.
 Offset int64
 ```
 
-Offset is the byte offset after the last read byte involved in the error.
+error occurred after reading Offset bytes
 
 #### field UnmarshalTypeError.Struct
 
@@ -656,7 +650,7 @@ Offset is the byte offset after the last read byte involved in the error.
 Struct string
 ```
 
-Struct is the containing struct type name, when applicable.
+name of the struct type containing the field
 
 #### field UnmarshalTypeError.Field
 
@@ -664,7 +658,7 @@ Struct is the containing struct type name, when applicable.
 Field string
 ```
 
-Field is the full path from the containing struct to the field.
+the full path from root node to the field, include embedded struct
 
 #### func UnmarshalTypeError.Error
 
@@ -672,15 +666,13 @@ Field is the full path from the containing struct to the field.
 func (e *UnmarshalTypeError) Error() string
 ```
 
-Error describes the incompatible JSON and Go types.
-
 ### type Unmarshaler
 
 ```go
 type Unmarshaler interface { ... }
 ```
 
-Unmarshaler is implemented by types that can unmarshal a JSON description of themselves.
+Unmarshaler is the interface implemented by types that can unmarshal a JSON description of themselves. The input can be assumed to be a valid encoding of a JSON value. UnmarshalJSON must copy the JSON data if it wishes to retain the data after returning.
 
 #### method Unmarshaler.UnmarshalJSON
 
@@ -688,15 +680,13 @@ Unmarshaler is implemented by types that can unmarshal a JSON description of the
 UnmarshalJSON([]byte) error
 ```
 
-UnmarshalJSON decodes one complete JSON value into the receiver.
-
 ### type UnsupportedTypeError
 
 ```go
 type UnsupportedTypeError struct { ... }
 ```
 
-An UnsupportedTypeError is returned when Marshal encounters an unsupported type.
+An UnsupportedTypeError is returned by [Marshal](json.md#func-marshal) when attempting to encode an unsupported value type.
 
 #### field UnsupportedTypeError.Type
 
@@ -704,15 +694,11 @@ An UnsupportedTypeError is returned when Marshal encounters an unsupported type.
 Type reflect.Type
 ```
 
-Type is the unsupported value type.
-
 #### func UnsupportedTypeError.Error
 
 ```go
 func (e *UnsupportedTypeError) Error() string
 ```
-
-Error describes the unsupported type.
 
 ### type UnsupportedValueError
 
@@ -720,7 +706,7 @@ Error describes the unsupported type.
 type UnsupportedValueError struct { ... }
 ```
 
-An UnsupportedValueError is returned when Marshal encounters an unsupported value.
+An UnsupportedValueError is returned by [Marshal](json.md#func-marshal) when attempting to encode an unsupported value.
 
 #### field UnsupportedValueError.Value
 
@@ -728,20 +714,14 @@ An UnsupportedValueError is returned when Marshal encounters an unsupported valu
 Value reflect.Value
 ```
 
-Value is the unsupported value.
-
 #### field UnsupportedValueError.Str
 
 ```go
 Str string
 ```
 
-Str describes why Value is unsupported.
-
 #### func UnsupportedValueError.Error
 
 ```go
 func (e *UnsupportedValueError) Error() string
 ```
-
-Error describes the unsupported value.

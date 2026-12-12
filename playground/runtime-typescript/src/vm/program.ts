@@ -389,37 +389,18 @@ export interface PreparedModule {
   readonly artifactHash: string;
 }
 
-function hasManagedReference(type: RuntimeType, active = new Set<string>()): boolean {
+function frameMayReferenceHeap(type: RuntimeType): boolean {
   const underlying = type.registry.underlying(type);
-  const key = `${underlying.module}\0${underlying.registry.key(underlying)}`;
-  if (active.has(key)) return true;
-  const node = underlying.registry.node(underlying);
-  const kind = underlying.dynamic?.kind ?? node?.kind ?? underlying.ref.kind;
-  if (kind === Kind.Primitive) {
-    return (
-      underlying.ref.primitive === PrimitiveKind.PrimitiveString ||
-      underlying.ref.primitive === PrimitiveKind.PrimitiveError ||
-      underlying.ref.primitive === PrimitiveKind.PrimitiveFunction
-    );
-  }
-  if (
-    kind === Kind.Pointer ||
-    kind === Kind.Slice ||
-    kind === Kind.Map ||
-    kind === Kind.Interface ||
-    kind === Kind.Any ||
-    kind === Kind.Function ||
-    kind === Kind.Waitable
-  )
-    return true;
-  const next = new Set(active).add(key);
-  if (kind === Kind.Array) {
-    const element = underlying.registry.element(underlying);
-    return element ? hasManagedReference(element, next) : false;
-  }
-  if (kind === Kind.Struct)
-    return runtimeFields(underlying).some((field) => hasManagedReference(field.type, next));
-  return false;
+  const kind =
+    underlying.dynamic?.kind ?? underlying.registry.node(underlying)?.kind ?? underlying.ref.kind;
+  // Even an array of scalars can occupy a managed record. FrameStorage
+  // decides which aggregates are inline and traces their precise layout.
+  if (kind !== Kind.Primitive) return true;
+  return (
+    underlying.ref.primitive === PrimitiveKind.PrimitiveString ||
+    underlying.ref.primitive === PrimitiveKind.PrimitiveError ||
+    underlying.ref.primitive === PrimitiveKind.PrimitiveFunction
+  );
 }
 
 export interface ProgramEntry {
@@ -698,8 +679,8 @@ export class Program {
       for (const fn of module.functions.values())
         fn.references = prepareFrameReferences(
           fn,
-          fn.localTypes.map((type) => hasManagedReference(type)),
-          fn.slotTypes.map((type) => hasManagedReference(type)),
+          fn.localTypes.map(frameMayReferenceHeap),
+          fn.slotTypes.map(frameMayReferenceHeap),
         );
     const queryIDs = new Map<bigint, number>();
     for (const module of modules.values()) {

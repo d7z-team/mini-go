@@ -10,10 +10,10 @@ import "math"
 // and neither is an infinity.
 func IsNaN(x complex128) bool {
 	switch {
-		case math.IsInf(real(x), 0) || math.IsInf(imag(x), 0):
-			return false
-		case math.IsNaN(real(x)) || math.IsNaN(imag(x)):
-			return true
+	case math.IsInf(real(x), 0) || math.IsInf(imag(x), 0):
+		return false
+	case math.IsNaN(real(x)) || math.IsNaN(imag(x)):
+		return true
 	}
 	return false
 }

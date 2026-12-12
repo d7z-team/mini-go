@@ -7,11 +7,15 @@
 
 | 路径 | 职责 |
 | --- | --- |
-| `src/<import-path>/` | Mini-Go 标准库源码、注释和同目录 `*_test.mgo` 行为测试 |
-| `host/` | console、环境和文件系统的 schema、生成绑定、provider、backend 与宿主装配 |
-| `stdlib.go`、`capability.go` | 嵌入的标准库源码与能力声明 |
+| `src/<import-path>/` | Go 1.27.5 通用源码、VM 适配和 Mini-Go 扩展 |
+| [src/goimpl](src/goimpl/) | 内置标准库专用的辅助包和平台声明 |
+| [upstream](upstream/) | 上游文件选择、SHA-256 摘要和本地补丁 |
+| [host/](host/) | 控制台、环境和文件系统的契约、绑定、provider、后端与宿主装配 |
+| [stdlib.go](stdlib.go)、[capability.go](capability.go) | `stdlib.Open()` 只读源码树与可选能力声明 |
 
-同目录的 Mini-Go 测试验证标准库行为。Go 测试验证宿主实现和跨层结果。修改源码、能力声明或生成输入后，按
-[开发指南](../DEVELOPMENT.md#生成与派生物)的流程更新派生物，再运行受影响的 `./stdlib/...` 测试。
+[输出清单](upstream/files.sha256)中的源码由[同步命令](../DEVELOPMENT.md#外部参考)生成。
+VM 适配与扩展放在同包的本地文件中，例如 [math 的浮点位转换](src/math/floatbits.mgo)。
+同目录 `*_test.mgo` 覆盖本地适配和扩展，Go 测试负责宿主与跨层行为。
+运行时的实际行为见[标准库使用说明](../USAGE.md#标准库)。
 
 移植源码保留原版权头，适用 [Go 许可证](LICENSE_GO)。

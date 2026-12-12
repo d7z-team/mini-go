@@ -13,6 +13,6 @@ package math
 //	Modf(NaN) = NaN, NaN
 func Modf(f float64) (integer float64, fractional float64) {
 	integer = Trunc(f)
-	fractional = Copysign(f - integer, f)
+	fractional = Copysign(f-integer, f)
 	return
 }

@@ -7,6 +7,7 @@ import (
 
 	"github.com/d7z-team/mini-go/compiler/source"
 	"github.com/d7z-team/mini-go/compiler/target"
+	"github.com/d7z-team/mini-go/stdlib"
 )
 
 func standardSources(t *testing.T, files ...source.File) SourceSet {
@@ -159,5 +160,42 @@ func TestComposeStandardSourceSetsRejectsResourceConflict(t *testing.T) {
 	}
 	if _, _, err := combined.Package("example"); err == nil || !strings.Contains(err.Error(), "duplicate resource file") {
 		t.Fatalf("resource conflict error = %v", err)
+	}
+}
+
+func TestPrivateImportsRequireEmbeddedSource(t *testing.T) {
+	standard, err := StandardLibrary(stdlib.Open())
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := source.NewFile("addon", "addon.mgo", "package fmt\nimport _ \"goimpl/bytealg\"\n")
+	combined, err := ComposeStandardSourceSets(standard, standardSources(t, file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	addon, ok, err := combined.Package("fmt")
+	if err != nil || !ok {
+		t.Fatalf("composed package: %v", err)
+	}
+	original, ok, err := standard.Package("fmt")
+	if err != nil || !ok {
+		t.Fatalf("embedded package: %v", err)
+	}
+	if _, diagnostics, err := ScanPackageHeader(original); err != nil || len(diagnostics) != 0 {
+		t.Fatalf("embedded imports: %v %v", diagnostics, err)
+	}
+	for name, pkg := range map[string]SourcePackage{
+		"extension": addon,
+		"module":    {ModulePath: "example", Files: []source.File{file}},
+		"reserved":  {ModulePath: "goimpl/bytealg", Files: []source.File{source.NewFile("app", "main.mgo", "package bytealg\n")}},
+	} {
+		_, diagnostics, err := ScanPackageHeader(pkg)
+		want := source.DiagnosticCode("compiler.workspace.import.private")
+		if name == "reserved" {
+			want = "compiler.workspace.module.private"
+		}
+		if err != nil || len(diagnostics) != 1 || diagnostics[0].Code != want {
+			t.Errorf("%s: %v %v", name, diagnostics, err)
+		}
 	}
 }

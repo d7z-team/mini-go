@@ -163,8 +163,16 @@ defer，也不表示未配合取消的宿主 I/O 已停止。
 Go VM 在宿主进程内执行。实例隔离覆盖 VM 状态，资源计费覆盖受管存储。进程内存上限、系统调用
 和宿主代码的权限仍由部署环境管理。需要操作系统级隔离时，可将执行器放在受限的独立进程中。
 
-嵌入时，纯计算可以使用空的 `InstanceOptions`。按需配置标准 provider 或实现 `ffi.Bridge`。
-CLI 的 `run` 和 `test` 根据程序声明和标准库导入自动装配能力，可能包括标准输入输出、
+嵌入时，纯计算可以使用空的 `InstanceOptions`。`Engine.AvailableHostCapabilities()` 列出源码库声明的
+宿主服务。配置标准 provider 或自定义 `ffi.Bridge` 时，按以下两类信息决定授权范围。
+
+- `Program.RequiredHostCapabilities()` 列出程序的必需能力。`Instantiate` 在打开会话前核对
+  `ffi.CapabilityBridge` 声明的能力，缺少任意一项就返回错误。
+- `stdlib.PackageCapabilities()` 提供可选的装配提示。按 `Program.PackagePaths()` 查询时，
+  `fmt` 对应 `console`，`os` 对应 `environment` 和 `filesystem`。未提供这些服务时，
+  实例仍可创建，具体调用结果见[标准库](#标准库)。
+
+CLI 的 `run` 和 `test` 合并必需能力和装配提示，包含传递依赖。启用的服务可能包括标准输入输出、
 以工作目录（`-C`）为根的文件系统和宿主环境变量快照。请只直接运行可信脚本。
 
 | 配置 | 用途 |
@@ -174,8 +182,7 @@ CLI 的 `run` 和 `test` 根据程序声明和标准库导入自动装配能力�
 | `InstanceOptions.FFI` | 注入 Host 或自定义 bridge |
 | `InstanceOptions.Clock` / `Entropy` | 注入时钟与熵源。熵源在实例内串行读取，读取期间其他任务可以运行。实现 `ReadContext(context.Context, []byte) (int, error)` 的熵源可响应取消，普通 `io.Reader` 需自行结束读取，实例关闭会等待它返回 |
 
-`Engine.AvailableHostCapabilities` 列出可装配能力，`Program.RequiredHostCapabilities` 列出程序
-要求。缺少能力会返回 unsupported；可能阻塞的 provider 应响应调用取消。
+例如，只给实例提供控制台时，可按以下方式创建 Host。
 
 ```go
 // import host "github.com/d7z-team/mini-go/stdlib/host"
@@ -193,7 +200,7 @@ _, err = instance.CallMain(ctx)
 return err
 ```
 
-Instance 只拥有自己打开的 FFI session，共享 Host 仍由创建者关闭。
+Instance 只拥有自己打开的 FFI session，共享 Host 由创建者关闭。可能阻塞的 provider 应响应调用取消。
 
 ## 热更新
 
@@ -231,8 +238,8 @@ mini-go test ./...
 mini-go fmt file.mgo
 ```
 
-`-C` 在解析子命令前切换工作目录。目录模式使用该目录作为源码根，`-module` 设置逻辑前缀；`.`
-选择根包，`./...` 选择包树。显式 `.mgo` 文件必须位于同一目录，`fmt` 也接受 `.mrpc`。
+`-C` 在解析子命令前切换工作目录。目录模式使用该目录作为源码根，`-module` 设置逻辑前缀。
+`.` 选择根包，`./...` 选择包树。显式 `.mgo` 文件必须位于同一目录，`fmt` 也接受 `.mrpc`。
 
 `run` 和 `test` 支持 `-O=0|1|2`、`-symbols`。`run -max-steps=0` 使用默认预算，`-max-steps=-1`
 解除累计步数限制。`build`、`run`、`check` 和 `test` 可重复 `-source import/path=directory`。
@@ -248,6 +255,20 @@ mini-go -C ./app run -module app -source company/rules=../rules .
 mini-go -C ./app check -source company/rules=../rules ./...
 mini-go -C ./app test -run '^TestParse' -count 2 -changed-file parser/value.mgo ./...
 ```
+
+### 生成 API 文档
+
+`doc` 默认选择 `./...`，支持目录选择器、标准库包名和代表完整公开标准库的 `std`。
+`-tag` 可重复传入。依赖包参与类型检查，只有选中的包生成页面。
+
+```bash
+mini-go doc -module example -out docs/api ./...
+mini-go doc -module example -out docs/api -check ./...
+mini-go doc -out docs/std fmt io
+```
+
+`-out` 默认为 `docs/reference`。请使用专用目录，重新生成时目录内的旧生成页会一起更新或清理。
+遇到手写文件或符号链接时命令会报错并保留原目录。`-check` 只检查差异，内容过期时返回非零状态。
 
 ### 手写 VM 汇编
 
@@ -390,10 +411,21 @@ var buf [unsafe.Sizeof(*h)]byte      // 8
 `Offsetof` 相对于选择器的直接接收者计算偏移。提升字段的路径可以经过嵌入值，经过嵌入指针时需显式选择指针字段。
 
 迁移时通过 `.mgo` 源码和逻辑模块映射提供包，并核对实际使用的标准库 API 与宿主能力。
+默认导入名来自依赖的 `package` 声明，例如 `import "math/rand/v2"` 后使用 `rand.Int()`。
 平台文件的选择由提供源码的宿主负责。使用要求见 [CLI](#cli)。
 
 ## 标准库
 
-Mini-Go 的语言版本、Unicode 和标准库支持范围独立于宿主 Go；标准库 API 与行为以
-[生成参考](docs/reference/README.md)为准，
-需要宿主资源的包通过 capability 注入，默认 Local 时区为 UTC。
+Mini-Go 的语言、Unicode 数据与标准库版本独立于宿主 Go。标准库选用 Go 1.27.5 源码，
+针对 VM 和宿主服务提供适配。可导入的包、声明和扩展见[标准库参考](docs/reference/README.md)。
+
+| 使用场景 | 实例内的行为 |
+| --- | --- |
+| 格式化与控制台 | `fmt.Sprintf` 和显式传入的 Reader、Writer 可独立使用。`fmt.Print` 和 `fmt.Scan` 使用 `console`。内建 `print`、`println` 忽略写入错误，需要处理错误时用 `fmt` |
+| 文件与环境 | `os` 使用实例的文件系统和环境。缺少环境服务时，`os.LookupEnv` 返回空字符串和 `false` |
+| 网络 | `net` 提供 `Addr`、`Conn` 接口与内存连接 `net.Pipe` |
+| 时间与编码 | `time.Local` 默认采用 UTC。`encoding/json` 使用 Go 1.27.5 的 v1 语义 |
+| 反射 | `reflect.Value.Pointer` 和 `fmt` 的 `%p` 使用实例内的标识。nil 对应零，切片按起点标识。该值不能用于访问宿主内存 |
+
+缺少控制台或文件系统服务时，`fmt.Print` 或 `os.Open` 返回的错误可用
+`errors.Is(err, errors.ErrUnsupported)` 判断。

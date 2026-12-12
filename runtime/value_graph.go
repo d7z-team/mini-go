@@ -133,6 +133,20 @@ func (walker *runtimeValueWalker) value(value vmValue) {
 	case *vmSlice:
 		if data != nil && !walker.seenSlices[data] {
 			walker.seenSlices[data] = true
+			if data.byteBacked() {
+				return
+			}
+			if data.vmSliceStorage == nil {
+				if data.inlineRaw == nil && !data.managedRef.valid() {
+					return
+				}
+				view := *data
+				view.Len = view.Cap
+				for i := 0; i < view.Len && !walker.stopped; i++ {
+					walker.value(view.valueAt(i))
+				}
+				return
+			}
 			for _, item := range data.valuesSnapshot() {
 				if walker.stopped {
 					return

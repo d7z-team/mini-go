@@ -292,13 +292,7 @@ func (p *parser) parseType() ast.TypeExpr {
 	case token.Func:
 		p.advance()
 		params, results := p.parseSignature()
-		out := ast.TypeExpr{Kind: ast.TypeFunc, Params: params, Results: results, Span: startSpan(start)}
-		if len(results) != 0 {
-			out.Span = spanJoin(out.Span, results[len(results)-1].Span)
-		} else if len(params) != 0 {
-			out.Span = spanJoin(out.Span, params[len(params)-1].Span)
-		}
-		return out
+		return ast.TypeExpr{Kind: ast.TypeFunc, Params: params, Results: results, Span: spanJoin(start.Span, p.previous().Span)}
 	case token.Struct:
 		return p.parseStructType()
 	case token.Interface:
@@ -355,9 +349,10 @@ func (p *parser) parseInterfaceType() ast.TypeExpr {
 func (p *parser) parseInterfaceTerms() []ast.TypeTerm {
 	var terms []ast.TypeTerm
 	for {
+		start := p.current().Span
 		approx := p.match(token.Tilde)
 		typ := p.parseType()
-		terms = append(terms, ast.TypeTerm{Type: typ, Approx: approx, Span: typ.Span})
+		terms = append(terms, ast.TypeTerm{Type: typ, Approx: approx, Span: spanJoin(start, typ.Span)})
 		if !p.match(token.Or) {
 			break
 		}

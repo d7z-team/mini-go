@@ -1,33 +1,48 @@
-// Package textproto implements generic support for text-based request/response protocols.
+// Copyright 2010 The Go Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
 package textproto
 
-// A MIMEHeader represents a MIME-style header mapping keys to sets of values.
+// A MIMEHeader represents a MIME-style header mapping
+// keys to sets of values.
 type MIMEHeader map[string][]string
 
 // Add adds the key, value pair to the header.
+// It appends to any existing values associated with key.
 func (h MIMEHeader) Add(key, value string) {
 	key = CanonicalMIMEHeaderKey(key)
 	h[key] = append(h[key], value)
 }
 
-// Set replaces the values associated with key with value.
+// Set sets the header entries associated with key to
+// the single element value. It replaces any existing
+// values associated with key.
 func (h MIMEHeader) Set(key, value string) {
 	h[CanonicalMIMEHeaderKey(key)] = []string{value}
 }
 
-// Get returns the first value associated with key.
+// Get gets the first value associated with the given key.
+// It is case insensitive; [CanonicalMIMEHeaderKey] is used
+// to canonicalize the provided key.
+// If there are no values associated with the key, Get returns "".
+// To use non-canonical keys, access the map directly.
 func (h MIMEHeader) Get(key string) string {
 	if h == nil {
 		return ""
 	}
-	values := h[CanonicalMIMEHeaderKey(key)]
-	if len(values) == 0 {
+	v := h[CanonicalMIMEHeaderKey(key)]
+	if len(v) == 0 {
 		return ""
 	}
-	return values[0]
+	return v[0]
 }
 
-// Values returns all values associated with key.
+// Values returns all values associated with the given key.
+// It is case insensitive; [CanonicalMIMEHeaderKey] is
+// used to canonicalize the provided key. To use non-canonical
+// keys, access the map directly.
+// The returned slice is not a copy.
 func (h MIMEHeader) Values(key string) []string {
 	if h == nil {
 		return nil
@@ -38,47 +53,4 @@ func (h MIMEHeader) Values(key string) []string {
 // Del deletes the values associated with key.
 func (h MIMEHeader) Del(key string) {
 	delete(h, CanonicalMIMEHeaderKey(key))
-}
-
-// CanonicalMIMEHeaderKey returns the canonical format of a MIME header key.
-// Invalid header names are returned unchanged.
-func CanonicalMIMEHeaderKey(value string) string {
-	upper := true
-	changed := false
-	for i := 0; i < len(value); i++ {
-		current := value[i]
-		if !validHeaderFieldByte(current) {
-			return value
-		}
-		if upper && current >= 'a' && current <= 'z' || !upper && current >= 'A' && current <= 'Z' {
-			changed = true
-		}
-		upper = current == '-'
-	}
-	if !changed {
-		return value
-	}
-	data := []byte(value)
-	upper = true
-	for i := range data {
-		current := data[i]
-		if upper && current >= 'a' && current <= 'z' {
-			data[i] = current - ('a' - 'A')
-		} else if !upper && current >= 'A' && current <= 'Z' {
-			data[i] = current + ('a' - 'A')
-		}
-		upper = current == '-'
-	}
-	return string(data)
-}
-
-func validHeaderFieldByte(value byte) bool {
-	if value >= 'a' && value <= 'z' || value >= 'A' && value <= 'Z' || value >= '0' && value <= '9' {
-		return true
-	}
-	switch value {
-		case '!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~':
-			return true
-	}
-	return false
 }

@@ -33,19 +33,19 @@ func (s *genericSpecializer) rewriteValueDecl(decl *ast.ValueDecl, node ast.Node
 		}
 		s.rewriteExpr(&decl.Values[i], substitutions)
 	}
-	if decl.Type.Kind != ast.TypeInvalid {
+	if decl.Type.Kind != ast.TypeInvalid && s.activeAlias == "" {
 		return
 	}
-	valueTypes := s.assignmentTypes(decl.Values, len(decl.Names), substitutions)
+	var inferred []ast.TypeExpr
+	if decl.Type.Kind == ast.TypeInvalid {
+		inferred = s.assignmentTypes(decl.Values, len(decl.Names), substitutions)
+	}
 	for i, name := range decl.Names {
-		if i >= len(valueTypes) || valueTypes[i].Kind == ast.TypeInvalid {
-			continue
+		typ := decl.Type
+		if i < len(inferred) {
+			typ = inferred[i]
 		}
-		for _, id := range s.info.Defs[node] {
-			if s.info.Objects[id].Name == name {
-				s.valueTypes[id] = valueTypes[i]
-			}
-		}
+		s.bindLocal(name, node, typ)
 	}
 }
 
@@ -59,13 +59,23 @@ func (s *genericSpecializer) rewriteFunc(decl *ast.FuncDecl, substitutions map[s
 	for i := range decl.Results {
 		s.rewriteType(&decl.Results[i].Type, substitutions)
 	}
-	previousResults := s.resultTypes
-	s.resultTypes = make([]ast.TypeExpr, 0, len(decl.Results))
-	for i := range decl.Results {
-		s.resultTypes = append(s.resultTypes, decl.Results[i].Type)
+	outer := s.templateScopes
+	if s.activeAlias != "" {
+		s.templateScopes = append(s.templateScopes, nil)
+		if decl.Receiver != nil {
+			s.bindTemplateLocal(decl.Receiver.Name, decl.Receiver.Type)
+		}
+		for _, fields := range [][]ast.Field{decl.Params, decl.Results} {
+			for _, field := range fields {
+				s.bindTemplateLocal(field.Name, field.Type)
+			}
+		}
 	}
+	previousResults := s.resultFields
+	s.resultFields = decl.Results
 	s.rewriteBlock(&decl.Body, substitutions)
-	s.resultTypes = previousResults
+	s.resultFields = previousResults
+	s.templateScopes = outer
 }
 
 func (s *genericSpecializer) rewriteType(typ *ast.TypeExpr, substitutions map[string]ast.TypeExpr) {
@@ -156,17 +166,54 @@ func (s *genericSpecializer) rewriteType(typ *ast.TypeExpr, substitutions map[st
 }
 
 func (s *genericSpecializer) rewriteBlock(block *ast.BlockStmt, substitutions map[string]ast.TypeExpr) {
-	if block == nil {
+	if len(block.Stmts) == 0 {
 		return
+	}
+	// Imported node IDs belong to the defining package. Track rewritten
+	// locals in lexical scope without indexing the caller's object table.
+	outer := s.templateScopes
+	if s.activeAlias != "" {
+		s.templateScopes = append(s.templateScopes, nil)
 	}
 	for i := range block.Stmts {
 		s.rewriteStmt(&block.Stmts[i], substitutions)
+	}
+	s.templateScopes = outer
+}
+
+func (s *genericSpecializer) bindTemplateLocal(name string, typ ast.TypeExpr) {
+	if name == "" || name == "_" {
+		return
+	}
+	i := len(s.templateScopes) - 1
+	if s.templateScopes[i] == nil {
+		s.templateScopes[i] = make(map[string]ast.TypeExpr)
+	}
+	s.templateScopes[i][name] = typ
+}
+
+func (s *genericSpecializer) bindLocal(name string, node ast.NodeID, typ ast.TypeExpr) {
+	if s.activeAlias != "" {
+		s.bindTemplateLocal(name, typ)
+		return
+	}
+	if typ.Kind == ast.TypeInvalid {
+		return
+	}
+	for _, id := range s.info.Defs[node] {
+		if s.info.Objects[id].Name == name {
+			s.valueTypes[id] = typ
+		}
 	}
 }
 
 func (s *genericSpecializer) rewriteStmt(stmt *ast.Statement, substitutions map[string]ast.TypeExpr) {
 	if stmt == nil {
 		return
+	}
+	outer := s.templateScopes
+	if s.activeAlias != "" && (stmt.Init != nil || stmt.Range != nil) {
+		s.templateScopes = append(s.templateScopes, nil)
 	}
 	for i := range stmt.Decls {
 		decl := &stmt.Decls[i]
@@ -182,6 +229,7 @@ func (s *genericSpecializer) rewriteStmt(stmt *ast.Statement, substitutions map[
 			}
 		}
 	}
+	s.rewriteStmt(stmt.Init, substitutions)
 	s.rewriteExpr(stmt.Expr, substitutions)
 	for i := range stmt.Left {
 		s.rewriteExpr(&stmt.Left[i], substitutions)
@@ -210,22 +258,44 @@ func (s *genericSpecializer) rewriteStmt(stmt *ast.Statement, substitutions map[
 	if stmt.Kind == ast.StmtAssign && stmt.Op == ":=" {
 		valueTypes := s.assignmentTypes(stmt.Right, len(stmt.Left), substitutions)
 		for i := range stmt.Left {
-			if stmt.Left[i].Kind != ast.ExprIdent || i >= len(valueTypes) || valueTypes[i].Kind == ast.TypeInvalid {
+			target := &stmt.Left[i]
+			if target.Kind != ast.ExprIdent {
 				continue
 			}
-			for _, objectID := range s.info.Defs[stmt.Left[i].NodeID] {
-				s.valueTypes[objectID] = valueTypes[i]
+			var typ ast.TypeExpr
+			if i < len(valueTypes) {
+				typ = valueTypes[i]
 			}
+			s.bindLocal(target.Name, target.NodeID, typ)
 		}
 	}
-	s.rewriteBlock(&stmt.Body, substitutions)
-	s.rewriteStmt(stmt.Init, substitutions)
+
 	s.rewriteExpr(stmt.Cond, substitutions)
 	s.rewriteStmt(stmt.Post, substitutions)
 	s.rewriteStmt(stmt.Else, substitutions)
 	s.rewriteExpr(stmt.Key, substitutions)
 	s.rewriteExpr(stmt.Value, substitutions)
 	s.rewriteExpr(stmt.Range, substitutions)
+	if stmt.Range != nil && stmt.Op == ":=" {
+		var yielded []ast.Field
+		if seq, ok := s.expressionType(*stmt.Range, substitutions); ok {
+			fn := s.underlyingTypeExpr(seq, map[string]bool{})
+			if fn.Kind == ast.TypeFunc && len(fn.Params) == 1 {
+				yielded = s.underlyingTypeExpr(fn.Params[0].Type, map[string]bool{}).Params
+			}
+		}
+		for i, target := range []*ast.Expression{stmt.Key, stmt.Value} {
+			if target == nil {
+				continue
+			}
+			var typ ast.TypeExpr
+			if i < len(yielded) {
+				typ = yielded[i].Type
+			}
+			s.bindLocal(target.Name, target.NodeID, typ)
+		}
+	}
+	s.rewriteBlock(&stmt.Body, substitutions)
 	if stmt.TypeSwitch && len(substitutions) != 0 {
 		stmt.TypeSwitchInstantiated = true
 	}
@@ -237,15 +307,28 @@ func (s *genericSpecializer) rewriteStmt(stmt *ast.Statement, substitutions map[
 		for j := range clause.Types {
 			s.rewriteType(&clause.Types[j], substitutions)
 		}
+		enclosing := s.templateScopes
+		if s.activeAlias != "" && (clause.Comm != nil || stmt.TypeSwitchName != "") {
+			s.templateScopes = append(s.templateScopes, nil)
+			if stmt.TypeSwitchName != "" {
+				var typ ast.TypeExpr
+				if len(clause.Types) == 1 && !clause.Nil {
+					typ = clause.Types[0]
+				}
+				s.bindTemplateLocal(stmt.TypeSwitchName, typ)
+			}
+		}
 		s.rewriteStmt(clause.Comm, substitutions)
 		s.rewriteBlock(&clause.Body, substitutions)
+		s.templateScopes = enclosing
 	}
 	for i := range stmt.Results {
-		if i < len(s.resultTypes) {
-			s.rewriteGenericFunctionValue(&stmt.Results[i], s.resultTypes[i], substitutions)
+		if i < len(s.resultFields) {
+			s.rewriteGenericFunctionValue(&stmt.Results[i], s.resultFields[i].Type, substitutions)
 		}
 		s.rewriteExpr(&stmt.Results[i], substitutions)
 	}
+	s.templateScopes = outer
 }
 
 func (s *genericSpecializer) rewriteExpr(expr *ast.Expression, substitutions map[string]ast.TypeExpr) {
@@ -290,16 +373,18 @@ func (s *genericSpecializer) rewriteExpr(expr *ast.Expression, substitutions map
 		}
 	}
 	s.rewriteType(expr.Type, substitutions)
-	if call, ok := s.info.Calls[expr.NodeID]; ok && call.Kind == check.CallConversion && len(expr.Args) == 1 {
-		s.rewriteGenericFunctionValue(&expr.Args[0], s.sourceTypeExpr(call.Target, expr.Span), substitutions)
-	}
-	if call, ok := s.info.Calls[expr.NodeID]; ok && call.Kind == check.CallConversion && call.Target.Kind == types.TypeParameter && len(expr.Args) == 1 {
-		s.rewriteExpr(&expr.Args[0], substitutions)
-		target := s.sourceTypeExpr(call.Target, expr.Span)
-		s.rewriteType(&target, substitutions)
-		operand := expr.Args[0]
-		*expr = ast.Expression{NodeID: expr.NodeID, Kind: ast.ExprConvert, Span: expr.Span, Type: &target, Operand: &operand}
-		return
+	if s.activeAlias == "" && len(expr.Args) == 1 {
+		if call := s.info.Calls[expr.NodeID]; call.Kind == check.CallConversion {
+			target := s.sourceTypeExpr(call.Target, expr.Span)
+			s.rewriteGenericFunctionValue(&expr.Args[0], target, substitutions)
+			if call.Target.Kind == types.TypeParameter {
+				s.rewriteExpr(&expr.Args[0], substitutions)
+				s.rewriteType(&target, substitutions)
+				operand := expr.Args[0]
+				*expr = ast.Expression{NodeID: expr.NodeID, Kind: ast.ExprConvert, Span: expr.Span, Type: &target, Operand: &operand}
+				return
+			}
+		}
 	}
 	if expr.Kind == ast.ExprComposite {
 		s.rewriteCompositeFunctionValues(expr, substitutions)

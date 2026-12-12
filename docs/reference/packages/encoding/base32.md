@@ -35,10 +35,10 @@ Package base32 implements base32 encoding as specified by RFC 4648.
 ### const NoPadding
 
 ```go
-const NoPadding rune = -1
+const NoPadding  rune = -1
 ```
 
-NoPadding disables padding.
+No padding
 
 ### const StdPadding
 
@@ -46,7 +46,7 @@ NoPadding disables padding.
 const StdPadding rune = '='
 ```
 
-StdPadding is the standard padding character.
+Standard padding character
 
 ## Variables
 
@@ -100,15 +100,11 @@ NewEncoding returns a new padded Encoding defined by the given alphabet, which m
 type CorruptInputError int64
 ```
 
-CorruptInputError reports the byte offset of malformed base32 input.
-
 #### func CorruptInputError.Error
 
 ```go
 func (e CorruptInputError) Error() string
 ```
-
-Error returns a description of the malformed input offset.
 
 ### type Encoding
 

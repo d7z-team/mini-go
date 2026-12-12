@@ -16,8 +16,8 @@ import (
 
 // A Prog is a compiled regular expression program.
 type Prog struct {
-	Inst []Inst // program instructions
-	Start int // index of start instruction
+	Inst   []Inst
+	Start  int // index of start instruction
 	NumCap int // number of InstCapture insts in re
 }
 
@@ -25,27 +25,16 @@ type Prog struct {
 type InstOp uint8
 
 const (
-	// InstAlt chooses between Out and Arg.
 	InstAlt InstOp = iota
-	// InstAltMatch is an alternate instruction that prefers a match.
 	InstAltMatch
-	// InstCapture records a capture boundary.
 	InstCapture
-	// InstEmptyWidth matches an empty-width condition.
 	InstEmptyWidth
-	// InstMatch marks a successful match.
 	InstMatch
-	// InstFail always fails.
 	InstFail
-	// InstNop proceeds to the next instruction.
 	InstNop
-	// InstRune matches a rune range.
 	InstRune
-	// InstRune1 matches one rune.
 	InstRune1
-	// InstRuneAny matches any rune.
 	InstRuneAny
-	// InstRuneAnyNotNL matches any rune except newline.
 	InstRuneAnyNotNL
 )
 
@@ -63,7 +52,6 @@ var instOpNames = []string{
 	"InstRuneAnyNotNL",
 }
 
-// String returns the instruction opcode name.
 func (i InstOp) String() string {
 	if uint(i) >= uint(len(instOpNames)) {
 		return ""
@@ -75,17 +63,11 @@ func (i InstOp) String() string {
 type EmptyOp uint8
 
 const (
-	// EmptyBeginLine matches the beginning of a line.
 	EmptyBeginLine EmptyOp = 1 << iota
-	// EmptyEndLine matches the end of a line.
 	EmptyEndLine
-	// EmptyBeginText matches the beginning of text.
 	EmptyBeginText
-	// EmptyEndText matches the end of text.
 	EmptyEndText
-	// EmptyWordBoundary matches a word boundary.
 	EmptyWordBoundary
-	// EmptyNoWordBoundary matches a position that is not a word boundary.
 	EmptyNoWordBoundary
 )
 
@@ -99,20 +81,20 @@ func EmptyOpContext(r1, r2 rune) EmptyOp {
 	var op EmptyOp = EmptyNoWordBoundary
 	var boundary byte
 	switch {
-		case IsWordChar(r1):
-			boundary = 1
-		case r1 == '\n':
-			op |= EmptyBeginLine
-		case r1 < 0:
-			op |= EmptyBeginText | EmptyBeginLine
+	case IsWordChar(r1):
+		boundary = 1
+	case r1 == '\n':
+		op |= EmptyBeginLine
+	case r1 < 0:
+		op |= EmptyBeginText | EmptyBeginLine
 	}
 	switch {
-		case IsWordChar(r2):
-			boundary ^= 1
-		case r2 == '\n':
-			op |= EmptyEndLine
-		case r2 < 0:
-			op |= EmptyEndText | EmptyEndLine
+	case IsWordChar(r2):
+		boundary ^= 1
+	case r2 == '\n':
+		op |= EmptyEndLine
+	case r2 < 0:
+		op |= EmptyEndText | EmptyEndLine
 	}
 	if boundary != 0 { // IsWordChar(r1) != IsWordChar(r2)
 		op ^= (EmptyWordBoundary | EmptyNoWordBoundary)
@@ -131,13 +113,12 @@ func IsWordChar(r rune) bool {
 
 // An Inst is a single instruction in a regular expression program.
 type Inst struct {
-	Op InstOp // instruction opcode
-	Out uint32 // all but InstMatch, InstFail
-	Arg uint32 // InstAlt, InstAltMatch, InstCapture, InstEmptyWidth
+	Op   InstOp
+	Out  uint32 // all but InstMatch, InstFail
+	Arg  uint32 // InstAlt, InstAltMatch, InstCapture, InstEmptyWidth
 	Rune []rune
 }
 
-// String returns a textual representation of the program.
 func (p *Prog) String() string {
 	var b strings.Builder
 	dumpProg(&b, p)
@@ -157,8 +138,8 @@ func (p *Prog) skipNop(pc uint32) *Inst {
 func (i *Inst) op() InstOp {
 	op := i.Op
 	switch op {
-		case InstRune1, InstRuneAny, InstRuneAnyNotNL:
-			op = InstRune
+	case InstRune1, InstRuneAny, InstRuneAnyNotNL:
+		op = InstRune
 	}
 	return op
 }
@@ -176,7 +157,7 @@ func (p *Prog) Prefix() (prefix string, complete bool) {
 
 	// Have prefix; gather characters.
 	var buf strings.Builder
-	for i.op() == InstRune && len(i.Rune) == 1 && Flags(i.Arg) & FoldCase == 0 && i.Rune[0] != utf8.RuneError {
+	for i.op() == InstRune && len(i.Rune) == 1 && Flags(i.Arg)&FoldCase == 0 && i.Rune[0] != utf8.RuneError {
 		buf.WriteRune(i.Rune[0])
 		i = p.skipNop(i.Out)
 	}
@@ -189,17 +170,17 @@ func (p *Prog) StartCond() EmptyOp {
 	var flag EmptyOp
 	pc := uint32(p.Start)
 	i := &p.Inst[pc]
-	Loop:
+Loop:
 	for {
 		switch i.Op {
-			case InstEmptyWidth:
-				flag |= EmptyOp(i.Arg)
-			case InstFail:
-				return ^EmptyOp(0)
-			case InstCapture, InstNop:
-				// skip
-			default:
-				break Loop
+		case InstEmptyWidth:
+			flag |= EmptyOp(i.Arg)
+		case InstFail:
+			return ^EmptyOp(0)
+		case InstCapture, InstNop:
+			// skip
+		default:
+			break Loop
 		}
 		pc = i.Out
 		i = &p.Inst[pc]
@@ -224,51 +205,51 @@ func (i *Inst) MatchRunePos(r rune) int {
 	rune := i.Rune
 
 	switch len(rune) {
-		case 0:
-			return noMatch
+	case 0:
+		return noMatch
 
-		case 1:
-			// Special case: single-rune slice is from literal string, not char class.
-			r0 := rune[0]
-			if r == r0 {
-				return 0
-			}
-			if Flags(i.Arg) & FoldCase != 0 {
-				for r1 := unicode.SimpleFold(r0); r1 != r0; r1 = unicode.SimpleFold(r1) {
-					if r == r1 {
-						return 0
-					}
+	case 1:
+		// Special case: single-rune slice is from literal string, not char class.
+		r0 := rune[0]
+		if r == r0 {
+			return 0
+		}
+		if Flags(i.Arg)&FoldCase != 0 {
+			for r1 := unicode.SimpleFold(r0); r1 != r0; r1 = unicode.SimpleFold(r1) {
+				if r == r1 {
+					return 0
 				}
 			}
-			return noMatch
+		}
+		return noMatch
 
-		case 2:
-			if r >= rune[0] && r <= rune[1] {
-				return 0
-			}
-			return noMatch
+	case 2:
+		if r >= rune[0] && r <= rune[1] {
+			return 0
+		}
+		return noMatch
 
-		case 4, 6, 8:
-			// Linear search for a few pairs.
-			// Should handle ASCII well.
-			for j := 0; j < len(rune); j += 2 {
-				if r < rune[j] {
-					return noMatch
-				}
-				if r <= rune[j + 1] {
-					return j / 2
-				}
+	case 4, 6, 8:
+		// Linear search for a few pairs.
+		// Should handle ASCII well.
+		for j := 0; j < len(rune); j += 2 {
+			if r < rune[j] {
+				return noMatch
 			}
-			return noMatch
+			if r <= rune[j+1] {
+				return j / 2
+			}
+		}
+		return noMatch
 	}
 
 	// Otherwise binary search.
 	lo := 0
 	hi := len(rune) / 2
 	for lo < hi {
-		m := int(uint(lo + hi) >> 1)
-		if c := rune[2 * m]; c <= r {
-			if r <= rune[2 * m + 1] {
+		m := int(uint(lo+hi) >> 1)
+		if c := rune[2*m]; c <= r {
+			if r <= rune[2*m+1] {
 				return m
 			}
 			lo = m + 1
@@ -284,23 +265,22 @@ func (i *Inst) MatchRunePos(r rune) int {
 // It should only be called when i.Op == [InstEmptyWidth].
 func (i *Inst) MatchEmptyWidth(before rune, after rune) bool {
 	switch EmptyOp(i.Arg) {
-		case EmptyBeginLine:
-			return before == '\n' || before == -1
-		case EmptyEndLine:
-			return after == '\n' || after == -1
-		case EmptyBeginText:
-			return before == -1
-		case EmptyEndText:
-			return after == -1
-		case EmptyWordBoundary:
-			return IsWordChar(before) != IsWordChar(after)
-		case EmptyNoWordBoundary:
-			return IsWordChar(before) == IsWordChar(after)
+	case EmptyBeginLine:
+		return before == '\n' || before == -1
+	case EmptyEndLine:
+		return after == '\n' || after == -1
+	case EmptyBeginText:
+		return before == -1
+	case EmptyEndText:
+		return after == -1
+	case EmptyWordBoundary:
+		return IsWordChar(before) != IsWordChar(after)
+	case EmptyNoWordBoundary:
+		return IsWordChar(before) == IsWordChar(after)
 	}
 	panic("unknown empty width arg")
 }
 
-// String returns a textual representation of the instruction.
 func (i *Inst) String() string {
 	var b strings.Builder
 	dumpInst(&b, i)
@@ -335,35 +315,35 @@ func u32(i uint32) string {
 
 func dumpInst(b *strings.Builder, i *Inst) {
 	switch i.Op {
-		case InstAlt:
-			bw(b, "alt -> ", u32(i.Out), ", ", u32(i.Arg))
-		case InstAltMatch:
-			bw(b, "altmatch -> ", u32(i.Out), ", ", u32(i.Arg))
-		case InstCapture:
-			bw(b, "cap ", u32(i.Arg), " -> ", u32(i.Out))
-		case InstEmptyWidth:
-			bw(b, "empty ", u32(i.Arg), " -> ", u32(i.Out))
-		case InstMatch:
-			bw(b, "match")
-		case InstFail:
-			bw(b, "fail")
-		case InstNop:
-			bw(b, "nop -> ", u32(i.Out))
-		case InstRune:
-			if i.Rune == nil {
-				// shouldn't happen
-				bw(b, "rune <nil>")
-			}
-			bw(b, "rune ", strconv.QuoteToASCII(string(i.Rune)))
-			if Flags(i.Arg) & FoldCase != 0 {
-				bw(b, "/i")
-			}
-			bw(b, " -> ", u32(i.Out))
-		case InstRune1:
-			bw(b, "rune1 ", strconv.QuoteToASCII(string(i.Rune)), " -> ", u32(i.Out))
-		case InstRuneAny:
-			bw(b, "any -> ", u32(i.Out))
-		case InstRuneAnyNotNL:
-			bw(b, "anynotnl -> ", u32(i.Out))
+	case InstAlt:
+		bw(b, "alt -> ", u32(i.Out), ", ", u32(i.Arg))
+	case InstAltMatch:
+		bw(b, "altmatch -> ", u32(i.Out), ", ", u32(i.Arg))
+	case InstCapture:
+		bw(b, "cap ", u32(i.Arg), " -> ", u32(i.Out))
+	case InstEmptyWidth:
+		bw(b, "empty ", u32(i.Arg), " -> ", u32(i.Out))
+	case InstMatch:
+		bw(b, "match")
+	case InstFail:
+		bw(b, "fail")
+	case InstNop:
+		bw(b, "nop -> ", u32(i.Out))
+	case InstRune:
+		if i.Rune == nil {
+			// shouldn't happen
+			bw(b, "rune <nil>")
+		}
+		bw(b, "rune ", strconv.QuoteToASCII(string(i.Rune)))
+		if Flags(i.Arg)&FoldCase != 0 {
+			bw(b, "/i")
+		}
+		bw(b, " -> ", u32(i.Out))
+	case InstRune1:
+		bw(b, "rune1 ", strconv.QuoteToASCII(string(i.Rune)), " -> ", u32(i.Out))
+	case InstRuneAny:
+		bw(b, "any -> ", u32(i.Out))
+	case InstRuneAnyNotNL:
+		bw(b, "anynotnl -> ", u32(i.Out))
 	}
 }

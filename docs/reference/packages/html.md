@@ -30,7 +30,3 @@ func UnescapeString(s string) string
 ```
 
 UnescapeString unescapes entities like "&lt;" to become "\<". It unescapes a larger range of entities than [EscapeString](html.md#func-escapestring) escapes. For example, "&aacute;" unescapes to "á", as does "&#225;" and "&#xE1;". UnescapeString([EscapeString](html.md#func-escapestring)(s)) == s always holds, but the converse isn't always true.
-
-## Notes
-
-- **TODO(nigeltao):** Handle replacements that are wider than their names. "nLt;": {'\u226A', '\u20D2'}, "nGt;": {'\u226B', '\u20D2'},

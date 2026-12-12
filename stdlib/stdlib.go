@@ -10,11 +10,19 @@ import (
 //go:embed src
 var embedded embed.FS
 
+type sourceTree struct{ fs.FS }
+
+// IsSource reports whether fsys is the unmodified tree returned by Open.
+func IsSource(fsys fs.FS) bool {
+	_, ok := fsys.(sourceTree)
+	return ok
+}
+
 // Open returns the immutable standard-library source tree.
 func Open() fs.FS {
 	sources, err := fs.Sub(embedded, "src")
 	if err != nil {
 		panic(err)
 	}
-	return sources
+	return sourceTree{sources}
 }

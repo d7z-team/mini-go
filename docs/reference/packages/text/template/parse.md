@@ -123,170 +123,170 @@ Package parse builds parse trees for templates as defined by text/template and h
 ### const NodeAction
 
 ```go
-
-```
-
-Plain text.
-
-### const NodeBool
-
-```go
-
+const NodeAction NodeType = 1
 ```
 
 A non-control action such as a field evaluation.
 
-### const NodeBreak
+### const NodeBool
 
 ```go
-
-```
-
-A comment.
-
-### const NodeChain
-
-```go
-
+const NodeBool NodeType = 2
 ```
 
 A boolean constant.
 
-### const NodeCommand
+### const NodeBreak
 
 ```go
-
-```
-
-A sequence of field accesses.
-
-### const NodeComment
-
-```go
-
-```
-
-A with action.
-
-### const NodeContinue
-
-```go
-
+const NodeBreak NodeType = 21
 ```
 
 A break action.
 
-### const NodeDot
+### const NodeChain
 
 ```go
+const NodeChain NodeType = 3
+```
 
+A sequence of field accesses.
+
+### const NodeCommand
+
+```go
+const NodeCommand NodeType = 4
 ```
 
 An element of a pipeline.
 
+### const NodeComment
+
+```go
+const NodeComment NodeType = 20
+```
+
+A comment.
+
+### const NodeContinue
+
+```go
+const NodeContinue NodeType = 22
+```
+
+A continue action.
+
+### const NodeDot
+
+```go
+const NodeDot NodeType = 5
+```
+
+The cursor, dot.
+
 ### const NodeField
 
 ```go
-
-```
-
-An end action. Not added to tree.
-
-### const NodeIdentifier
-
-```go
-
+const NodeField NodeType = 8
 ```
 
 A field or method name.
 
-### const NodeIf
+### const NodeIdentifier
 
 ```go
-
+const NodeIdentifier NodeType = 9
 ```
 
 An identifier; always a function name.
 
-### const NodeList
+### const NodeIf
 
 ```go
-
+const NodeIf NodeType = 10
 ```
 
 An if action.
 
-### const NodeNil
+### const NodeList
 
 ```go
-
+const NodeList NodeType = 11
 ```
 
 A list of Nodes.
 
-### const NodeNumber
+### const NodeNil
 
 ```go
-
+const NodeNil NodeType = 12
 ```
 
 An untyped nil constant.
 
-### const NodePipe
+### const NodeNumber
 
 ```go
-
+const NodeNumber NodeType = 13
 ```
 
 A numerical constant.
 
-### const NodeRange
+### const NodePipe
 
 ```go
-
+const NodePipe NodeType = 14
 ```
 
 A pipeline of commands.
 
-### const NodeString
+### const NodeRange
 
 ```go
-
+const NodeRange NodeType = 15
 ```
 
 A range action.
 
-### const NodeTemplate
+### const NodeString
 
 ```go
-
+const NodeString NodeType = 16
 ```
 
 A string constant.
 
-### const NodeText
+### const NodeTemplate
 
 ```go
-const NodeText NodeType = iota
-```
-
-NodeText identifies a plain-text node.
-
-### const NodeVariable
-
-```go
-
+const NodeTemplate NodeType = 17
 ```
 
 A template invocation action.
 
-### const NodeWith
+### const NodeText
 
 ```go
+const NodeText       NodeType = iota
+```
 
+Plain text.
+
+### const NodeVariable
+
+```go
+const NodeVariable NodeType = 18
 ```
 
 A $ variable.
+
+### const NodeWith
+
+```go
+const NodeWith NodeType = 19
+```
+
+A with action.
 
 ### const ParseComments
 
@@ -294,15 +294,15 @@ A $ variable.
 const ParseComments Mode = 1 << iota
 ```
 
-ParseComments causes comments to be retained as CommentNode values.
+parse comments and add them to AST
 
 ### const SkipFuncCheck
 
 ```go
-
+const SkipFuncCheck Mode = 2
 ```
 
-parse comments and add them to AST
+do not check that functions are defined
 
 ## Functions
 
@@ -333,7 +333,7 @@ NewIdentifier returns a new [IdentifierNode](parse.md#type-identifiernode) with 
 ### func Parse
 
 ```go
-func Parse(name, text, leftDelim, rightDelim string, funcs ...map[string]any) (map[string] *Tree, error)
+func Parse(name, text, leftDelim, rightDelim string, funcs ...map[string]any) (map[string]*Tree, error)
 ```
 
 Parse returns a map from template name to [Tree](parse.md#type-tree), created by parsing the templates described in the argument string. The top-level template will be given the specified name. If an error is encountered, parsing stops and an empty map is returned with the error.
@@ -382,15 +382,11 @@ The pipeline in the action.
 func (a *ActionNode) Copy() Node
 ```
 
-Copy returns a deep copy of the node.
-
 #### func ActionNode.String
 
 ```go
 func (a *ActionNode) String() string
 ```
-
-String returns the canonical template representation of the node.
 
 ### type BoolNode
 
@@ -426,15 +422,11 @@ The value of the boolean constant.
 func (b *BoolNode) Copy() Node
 ```
 
-Copy returns a deep copy of the node.
-
 #### func BoolNode.String
 
 ```go
 func (b *BoolNode) String() string
 ```
-
-String returns the boolean literal.
 
 ### type BranchNode
 
@@ -494,15 +486,11 @@ What to execute if the value is empty (nil if absent).
 func (b *BranchNode) Copy() Node
 ```
 
-Copy returns a deep copy of the branch.
-
 #### func BranchNode.String
 
 ```go
 func (b *BranchNode) String() string
 ```
-
-String returns the canonical template representation of the branch.
 
 ### type BreakNode
 
@@ -530,23 +518,17 @@ Pos
 Line int
 ```
 
-Line is the source line containing the action.
-
 #### func BreakNode.Copy
 
 ```go
 func (b *BreakNode) Copy() Node
 ```
 
-Copy returns a deep copy of the node.
-
 #### func BreakNode.String
 
 ```go
 func (b *BreakNode) String() string
 ```
-
-String returns the break action.
 
 ### type ChainNode
 
@@ -574,8 +556,6 @@ Pos
 Node Node
 ```
 
-Node is the term at the start of the chain.
-
 #### field ChainNode.Field
 
 ```go
@@ -598,15 +578,11 @@ Add adds the named field (which should start with a period) to the end of the ch
 func (c *ChainNode) Copy() Node
 ```
 
-Copy returns a deep copy of the node.
-
 #### func ChainNode.String
 
 ```go
 func (c *ChainNode) String() string
 ```
-
-String returns the canonical template representation of the node.
 
 ### type CommandNode
 
@@ -642,15 +618,11 @@ Arguments in lexical order: Identifier, field, or constant.
 func (c *CommandNode) Copy() Node
 ```
 
-Copy returns a deep copy of the node.
-
 #### func CommandNode.String
 
 ```go
 func (c *CommandNode) String() string
 ```
-
-String returns the canonical template representation of the node.
 
 ### type CommentNode
 
@@ -686,15 +658,11 @@ Comment text.
 func (c *CommentNode) Copy() Node
 ```
 
-Copy returns a deep copy of the node.
-
 #### func CommentNode.String
 
 ```go
 func (c *CommentNode) String() string
 ```
-
-String returns the canonical template representation of the node.
 
 ### type ContinueNode
 
@@ -722,23 +690,17 @@ Pos
 Line int
 ```
 
-Line is the source line containing the action.
-
 #### func ContinueNode.Copy
 
 ```go
 func (c *ContinueNode) Copy() Node
 ```
 
-Copy returns a deep copy of the node.
-
 #### func ContinueNode.String
 
 ```go
 func (c *ContinueNode) String() string
 ```
-
-String returns the continue action.
 
 ### type DotNode
 
@@ -766,23 +728,17 @@ Pos
 func (d *DotNode) Copy() Node
 ```
 
-Copy returns a deep copy of the node.
-
 #### func DotNode.String
 
 ```go
 func (d *DotNode) String() string
 ```
 
-String returns a dot.
-
 #### func DotNode.Type
 
 ```go
 func (d *DotNode) Type() NodeType
 ```
-
-Type returns [NodeDot](parse.md#const-nodedot).
 
 ### type FieldNode
 
@@ -818,15 +774,11 @@ The identifiers in lexical order.
 func (f *FieldNode) Copy() Node
 ```
 
-Copy returns a deep copy of the node.
-
 #### func FieldNode.String
 
 ```go
 func (f *FieldNode) String() string
 ```
-
-String returns the canonical field chain.
 
 ### type IdentifierNode
 
@@ -862,15 +814,13 @@ The identifier's name.
 func (i *IdentifierNode) Copy() Node
 ```
 
-Copy returns a deep copy of the node.
-
 #### func IdentifierNode.SetPos
 
 ```go
 func (i *IdentifierNode) SetPos(pos Pos) *IdentifierNode
 ```
 
-SetPos sets the position and returns i for chained construction.
+SetPos sets the position. [NewIdentifier](parse.md#func-newidentifier) is a public method so we can't modify its signature. Chained for convenience.
 
 #### func IdentifierNode.SetTree
 
@@ -878,15 +828,13 @@ SetPos sets the position and returns i for chained construction.
 func (i *IdentifierNode) SetTree(t *Tree) *IdentifierNode
 ```
 
-SetTree sets the parent tree and returns i for chained construction.
+SetTree sets the parent tree for the node. [NewIdentifier](parse.md#func-newidentifier) is a public method so we can't modify its signature. Chained for convenience.
 
 #### func IdentifierNode.String
 
 ```go
 func (i *IdentifierNode) String() string
 ```
-
-String returns the identifier text.
 
 ### type IfNode
 
@@ -907,8 +855,6 @@ BranchNode
 ```go
 func (i *IfNode) Copy() Node
 ```
-
-Copy returns a deep copy of the node.
 
 ### type ListNode
 
@@ -944,23 +890,17 @@ The element nodes in lexical order.
 func (l *ListNode) Copy() Node
 ```
 
-Copy returns a deep copy of the node.
-
 #### func ListNode.CopyList
 
 ```go
 func (l *ListNode) CopyList() *ListNode
 ```
 
-CopyList returns a deep copy of the list.
-
 #### func ListNode.String
 
 ```go
 func (l *ListNode) String() string
 ```
-
-String returns the canonical template representation of the node.
 
 ### type Mode
 
@@ -996,23 +936,17 @@ Pos
 func (n *NilNode) Copy() Node
 ```
 
-Copy returns a deep copy of the node.
-
 #### func NilNode.String
 
 ```go
 func (n *NilNode) String() string
 ```
 
-String returns the nil literal.
-
 #### func NilNode.Type
 
 ```go
 func (n *NilNode) Type() NodeType
 ```
-
-Type returns [NodeNil](parse.md#const-nodenil).
 
 ### type Node
 
@@ -1028,15 +962,11 @@ A Node is an element in the parse tree. The interface is trivial. The interface 
 Type() NodeType
 ```
 
-Type returns the node's type.
-
 #### method Node.String
 
 ```go
 String() string
 ```
-
-String returns the canonical template representation of the node.
 
 #### method Node.Copy
 
@@ -1051,8 +981,6 @@ Copy does a deep copy of the Node and all its components. To avoid type assertio
 ```go
 Position() Pos
 ```
-
-Position returns the byte position of the node in the original input.
 
 ### type NodeType
 
@@ -1168,15 +1096,11 @@ The original textual representation from the input.
 func (n *NumberNode) Copy() Node
 ```
 
-Copy returns a deep copy of the node.
-
 #### func NumberNode.String
 
 ```go
 func (n *NumberNode) String() string
 ```
-
-String returns the original number literal.
 
 ### type PipeNode
 
@@ -1217,7 +1141,7 @@ The variables are being assigned, not declared.
 #### field PipeNode.Decl
 
 ```go
-Decl [] *VariableNode
+Decl []*VariableNode
 ```
 
 Variables in lexical order.
@@ -1225,7 +1149,7 @@ Variables in lexical order.
 #### field PipeNode.Cmds
 
 ```go
-Cmds [] *CommandNode
+Cmds []*CommandNode
 ```
 
 The commands in lexical order.
@@ -1236,23 +1160,17 @@ The commands in lexical order.
 func (p *PipeNode) Copy() Node
 ```
 
-Copy returns a deep copy of the node.
-
 #### func PipeNode.CopyPipe
 
 ```go
 func (p *PipeNode) CopyPipe() *PipeNode
 ```
 
-CopyPipe returns a deep copy of the pipeline.
-
 #### func PipeNode.String
 
 ```go
 func (p *PipeNode) String() string
 ```
-
-String returns the canonical template representation of the node.
 
 ### type Pos
 
@@ -1267,8 +1185,6 @@ Pos represents a byte position in the original input text from which this templa
 ```go
 func (p Pos) Position() Pos
 ```
-
-Position returns p.
 
 ### type RangeNode
 
@@ -1289,8 +1205,6 @@ BranchNode
 ```go
 func (r *RangeNode) Copy() Node
 ```
-
-Copy returns a deep copy of the node.
 
 ### type StringNode
 
@@ -1334,15 +1248,11 @@ The string, after quote processing.
 func (s *StringNode) Copy() Node
 ```
 
-Copy returns a deep copy of the node.
-
 #### func StringNode.String
 
 ```go
 func (s *StringNode) String() string
 ```
-
-String returns the quoted string literal.
 
 ### type TemplateNode
 
@@ -1394,15 +1304,11 @@ The command to evaluate as dot for the template.
 func (t *TemplateNode) Copy() Node
 ```
 
-Copy returns a deep copy of the node.
-
 #### func TemplateNode.String
 
 ```go
 func (t *TemplateNode) String() string
 ```
-
-String returns the canonical template invocation.
 
 ### type TextNode
 
@@ -1438,15 +1344,11 @@ The text; may span newlines.
 func (t *TextNode) Copy() Node
 ```
 
-Copy returns a deep copy of the node.
-
 #### func TextNode.String
 
 ```go
 func (t *TextNode) String() string
 ```
-
-String returns the canonical template representation of the node.
 
 ### type Tree
 
@@ -1507,7 +1409,7 @@ ErrorContext returns a textual representation of the location of the node in the
 #### func Tree.Parse
 
 ```go
-func (t *Tree) Parse(text, leftDelim, rightDelim string, treeSet map[string] *Tree, funcs ...map[string]any) (tree *Tree, err error)
+func (t *Tree) Parse(text, leftDelim, rightDelim string, treeSet map[string]*Tree, funcs ...map[string]any) (tree *Tree, err error)
 ```
 
 Parse parses the template definition string to construct a representation of the template for execution. If either action delimiter string is empty, the default ("{{" or "}}") is used. Embedded template definitions are added to the treeSet map.
@@ -1546,15 +1448,11 @@ Variable name and fields in lexical order.
 func (v *VariableNode) Copy() Node
 ```
 
-Copy returns a deep copy of the node.
-
 #### func VariableNode.String
 
 ```go
 func (v *VariableNode) String() string
 ```
-
-String returns the canonical template representation of the node.
 
 ### type WithNode
 
@@ -1575,5 +1473,3 @@ BranchNode
 ```go
 func (w *WithNode) Copy() Node
 ```
-
-Copy returns a deep copy of the node.

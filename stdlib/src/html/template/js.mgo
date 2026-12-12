@@ -39,66 +39,69 @@ func nextJSCtx(s []byte, preceding jsCtx) jsCtx {
 	}
 
 	// All cases below are in the single-byte UTF-8 group.
-	switch c, n := s[len(s) - 1], len(s); c {
-		case '+', '-':
-			// ++ and -- are not regexp preceders, but + and - are whether
-			// they are used as infix or prefix operators.
-			start := n - 1
-			// Count the number of adjacent dashes or pluses.
-			for start > 0 && s[start - 1] == c {
-				start--
-			}
-			if (n - start) & 1 == 1 {
-				// Reached for trailing minus signs since "---" is the
-				// same as "-- -".
-				return jsCtxRegexp
-			}
+	switch c, n := s[len(s)-1], len(s); c {
+	case '+', '-':
+		// ++ and -- are not regexp preceders, but + and - are whether
+		// they are used as infix or prefix operators.
+		start := n - 1
+		// Count the number of adjacent dashes or pluses.
+		for start > 0 && s[start-1] == c {
+			start--
+		}
+		if (n-start)&1 == 1 {
+			// Reached for trailing minus signs since "---" is the
+			// same as "-- -".
+			return jsCtxRegexp
+		}
+		return jsCtxDivOp
+	case '.':
+		// Handle "42."
+		if n != 1 && '0' <= s[n-2] && s[n-2] <= '9' {
 			return jsCtxDivOp
-		case '.':
-			// Handle "42."
-			if n != 1 && '0' <= s[n - 2] && s[n - 2] <= '9' {
-				return jsCtxDivOp
-			}
+		}
+		return jsCtxRegexp
+	// Suffixes for all punctuators from section 7.7 of the language spec
+	// that only end binary operators not handled above.
+	case ',', '<', '>', '=', '*', '%', '&', '|', '^', '?':
+		return jsCtxRegexp
+	// Suffixes for all punctuators from section 7.7 of the language spec
+	// that are prefix operators not handled above.
+	case '!', '~':
+		return jsCtxRegexp
+	// Matches all the punctuators from section 7.7 of the language spec
+	// that are open brackets not handled above.
+	case '(', '[':
+		return jsCtxRegexp
+	// Matches all the punctuators from section 7.7 of the language spec
+	// that precede expression starts.
+	case ':', ';', '{':
+		return jsCtxRegexp
+	// CAVEAT: the close punctuators ('}', ']', ')') precede div ops and
+	// are handled in the default except for '}' which can precede a
+	// division op as in
+	//    ({ valueOf: function () { return 42 } } / 2
+	// which is valid, but, in practice, developers don't divide object
+	// literals, so our heuristic works well for code like
+	//    function () { ... }  /foo/.test(x) && sideEffect();
+	// The ')' punctuator can precede a regular expression as in
+	//     if (b) /foo/.test(x) && ...
+	// but this is much less likely than
+	//     (a + b) / c
+	case '}':
+		return jsCtxRegexp
+	default:
+		// Look for an IdentifierName and see if it is a keyword that
+		// can precede a regular expression.
+		j := n
+		for j > 0 && isJSIdentPart(rune(s[j-1])) {
+			j--
+		}
+		// An IdentifierName after a property-access dot is a property name,
+		// which precedes a div op.
+		if regexpPrecederKeywords[string(s[j:])] &&
+			!bytes.HasSuffix(bytes.TrimRight(s[:j], jsWhitespace), []byte(".")) {
 			return jsCtxRegexp
-			// Suffixes for all punctuators from section 7.7 of the language spec
-			// that only end binary operators not handled above.
-		case ',', '<', '>', '=', '*', '%', '&', '|', '^', '?':
-			return jsCtxRegexp
-			// Suffixes for all punctuators from section 7.7 of the language spec
-			// that are prefix operators not handled above.
-		case '!', '~':
-			return jsCtxRegexp
-			// Matches all the punctuators from section 7.7 of the language spec
-			// that are open brackets not handled above.
-		case '(', '[':
-			return jsCtxRegexp
-			// Matches all the punctuators from section 7.7 of the language spec
-			// that precede expression starts.
-		case ':', ';', '{':
-			return jsCtxRegexp
-			// CAVEAT: the close punctuators ('}', ']', ')') precede div ops and
-			// are handled in the default except for '}' which can precede a
-			// division op as in
-			//    ({ valueOf: function () { return 42 } } / 2
-			// which is valid, but, in practice, developers don't divide object
-			// literals, so our heuristic works well for code like
-			//    function () { ... }  /foo/.test(x) && sideEffect();
-			// The ')' punctuator can precede a regular expression as in
-			//     if (b) /foo/.test(x) && ...
-			// but this is much less likely than
-			//     (a + b) / c
-		case '}':
-			return jsCtxRegexp
-		default:
-			// Look for an IdentifierName and see if it is a keyword that
-			// can precede a regular expression.
-			j := n
-			for j > 0 && isJSIdentPart(rune(s[j - 1])) {
-				j--
-			}
-			if regexpPrecederKeywords[string(s[j:])] {
-				return jsCtxRegexp
-			}
+		}
 	}
 	// Otherwise is a punctuator not listed above, or
 	// a string which precedes a div op, or an identifier
@@ -106,26 +109,28 @@ func nextJSCtx(s []byte, preceding jsCtx) jsCtx {
 	return jsCtxDivOp
 }
 
-// regexpPrecederKeywords is a set of reserved JS keywords that can precede a
-// regular expression in JS source.
+// regexpPrecederKeywords is a set of JS keywords that can precede a regular
+// expression in JS source. It deliberately treats the context-sensitive
+// keyword yield as a keyword.
 var regexpPrecederKeywords = map[string]bool{
-	"break": true,
-	"case": true,
-	"continue": true,
-	"delete": true,
-	"do": true,
-	"else": true,
-	"finally": true,
-	"in": true,
+	"break":      true,
+	"case":       true,
+	"continue":   true,
+	"delete":     true,
+	"do":         true,
+	"else":       true,
+	"finally":    true,
+	"in":         true,
 	"instanceof": true,
-	"return": true,
-	"throw": true,
-	"try": true,
-	"typeof": true,
-	"void": true,
+	"return":     true,
+	"throw":      true,
+	"try":        true,
+	"typeof":     true,
+	"void":       true,
+	"yield":      true,
 }
 
-var jsonMarshalType = reflect.TypeOf((*json.Marshaler)(nil)).Elem()
+var jsonMarshalType = reflect.TypeFor[json.Marshaler]()
 
 // indirectToJSONMarshaler returns the value, after dereferencing as many times
 // as necessary to reach the base type (or nil) or an implementation of json.Marshal.
@@ -154,15 +159,15 @@ func jsValEscaper(args ...any) string {
 	if len(args) == 1 {
 		a = indirectToJSONMarshaler(args[0])
 		switch t := a.(type) {
-			case JS:
-				return string(t)
-			case JSStr:
-				// TODO: normalize quotes.
-				return `"` + string(t) + `"`
-			case json.Marshaler:
-				// Do not treat as a Stringer.
-			case fmt.Stringer:
-				a = t.String()
+		case JS:
+			return string(t)
+		case JSStr:
+			// TODO: normalize quotes.
+			return `"` + string(t) + `"`
+		case json.Marshaler:
+			// Do not treat as a Stringer.
+		case fmt.Stringer:
+			a = t.String()
 		}
 	} else {
 		for i, arg := range args {
@@ -291,16 +296,16 @@ func replace(s string, replacementTable []string) string {
 		r, w = utf8.DecodeRuneInString(s[i:])
 		var repl string
 		switch {
-			case int(r) < len(lowUnicodeReplacementTable):
-				repl = lowUnicodeReplacementTable[r]
-			case int(r) < len(replacementTable) && replacementTable[r] != "":
-				repl = replacementTable[r]
-			case r == '\u2028':
-				repl = `\u2028`
-			case r == '\u2029':
-				repl = `\u2029`
-			default:
-				continue
+		case int(r) < len(lowUnicodeReplacementTable):
+			repl = lowUnicodeReplacementTable[r]
+		case int(r) < len(replacementTable) && replacementTable[r] != "":
+			repl = replacementTable[r]
+		case r == '\u2028':
+			repl = `\u2028`
+		case r == '\u2029':
+			repl = `\u2029`
+		default:
+			continue
 		}
 		if written == 0 {
 			b.Grow(len(s))
@@ -325,13 +330,13 @@ var lowUnicodeReplacementTable = []string{
 	'\v': `\u000b`, // "\v" == "v" on IE 6.
 	'\f': `\f`,
 	'\r': `\r`,
-	0xe: `\u000e`, 0xf: `\u000f`, 0x10: `\u0010`, 0x11: `\u0011`, 0x12: `\u0012`, 0x13: `\u0013`,
+	0xe:  `\u000e`, 0xf: `\u000f`, 0x10: `\u0010`, 0x11: `\u0011`, 0x12: `\u0012`, 0x13: `\u0013`,
 	0x14: `\u0014`, 0x15: `\u0015`, 0x16: `\u0016`, 0x17: `\u0017`, 0x18: `\u0018`, 0x19: `\u0019`,
 	0x1a: `\u001a`, 0x1b: `\u001b`, 0x1c: `\u001c`, 0x1d: `\u001d`, 0x1e: `\u001e`, 0x1f: `\u001f`,
 }
 
 var jsStrReplacementTable = []string{
-	0: `\u0000`,
+	0:    `\u0000`,
 	'\t': `\t`,
 	'\n': `\n`,
 	'\v': `\u000b`, // "\v" == "v" on IE 6.
@@ -339,21 +344,21 @@ var jsStrReplacementTable = []string{
 	'\r': `\r`,
 	// Encode HTML specials as hex so the output can be embedded
 	// in HTML attributes without further encoding.
-	'"': `\u0022`,
-	'`': `\u0060`,
-	'&': `\u0026`,
+	'"':  `\u0022`,
+	'`':  `\u0060`,
+	'&':  `\u0026`,
 	'\'': `\u0027`,
-	'+': `\u002b`,
-	'/': `\/`,
-	'<': `\u003c`,
-	'>': `\u003e`,
+	'+':  `\u002b`,
+	'/':  `\/`,
+	'<':  `\u003c`,
+	'>':  `\u003e`,
 	'\\': `\\`,
 }
 
 // jsBqStrReplacementTable is like jsStrReplacementTable except it also contains
 // the special characters for JS template literals: $, {, and }.
 var jsBqStrReplacementTable = []string{
-	0: `\u0000`,
+	0:    `\u0000`,
 	'\t': `\t`,
 	'\n': `\n`,
 	'\v': `\u000b`, // "\v" == "v" on IE 6.
@@ -361,24 +366,24 @@ var jsBqStrReplacementTable = []string{
 	'\r': `\r`,
 	// Encode HTML specials as hex so the output can be embedded
 	// in HTML attributes without further encoding.
-	'"': `\u0022`,
-	'`': `\u0060`,
-	'&': `\u0026`,
+	'"':  `\u0022`,
+	'`':  `\u0060`,
+	'&':  `\u0026`,
 	'\'': `\u0027`,
-	'+': `\u002b`,
-	'/': `\/`,
-	'<': `\u003c`,
-	'>': `\u003e`,
+	'+':  `\u002b`,
+	'/':  `\/`,
+	'<':  `\u003c`,
+	'>':  `\u003e`,
 	'\\': `\\`,
-	'$': `\u0024`,
-	'{': `\u007b`,
-	'}': `\u007d`,
+	'$':  `\u0024`,
+	'{':  `\u007b`,
+	'}':  `\u007d`,
 }
 
 // jsStrNormReplacementTable is like jsStrReplacementTable but does not
 // overencode existing escapes since this table has no entry for `\`.
 var jsStrNormReplacementTable = []string{
-	0: `\u0000`,
+	0:    `\u0000`,
 	'\t': `\t`,
 	'\n': `\n`,
 	'\v': `\u000b`, // "\v" == "v" on IE 6.
@@ -386,18 +391,17 @@ var jsStrNormReplacementTable = []string{
 	'\r': `\r`,
 	// Encode HTML specials as hex so the output can be embedded
 	// in HTML attributes without further encoding.
-	'"': `\u0022`,
-	'&': `\u0026`,
+	'"':  `\u0022`,
+	'&':  `\u0026`,
 	'\'': `\u0027`,
-	'`': `\u0060`,
-	'+': `\u002b`,
-	'/': `\/`,
-	'<': `\u003c`,
-	'>': `\u003e`,
+	'`':  `\u0060`,
+	'+':  `\u002b`,
+	'/':  `\/`,
+	'<':  `\u003c`,
+	'>':  `\u003e`,
 }
-
 var jsRegexpReplacementTable = []string{
-	0: `\u0000`,
+	0:    `\u0000`,
 	'\t': `\t`,
 	'\n': `\n`,
 	'\v': `\u000b`, // "\v" == "v" on IE 6.
@@ -405,27 +409,27 @@ var jsRegexpReplacementTable = []string{
 	'\r': `\r`,
 	// Encode HTML specials as hex so the output can be embedded
 	// in HTML attributes without further encoding.
-	'"': `\u0022`,
-	'$': `\$`,
-	'&': `\u0026`,
+	'"':  `\u0022`,
+	'$':  `\$`,
+	'&':  `\u0026`,
 	'\'': `\u0027`,
-	'(': `\(`,
-	')': `\)`,
-	'*': `\*`,
-	'+': `\u002b`,
-	'-': `\-`,
-	'.': `\.`,
-	'/': `\/`,
-	'<': `\u003c`,
-	'>': `\u003e`,
-	'?': `\?`,
-	'[': `\[`,
+	'(':  `\(`,
+	')':  `\)`,
+	'*':  `\*`,
+	'+':  `\u002b`,
+	'-':  `\-`,
+	'.':  `\.`,
+	'/':  `\/`,
+	'<':  `\u003c`,
+	'>':  `\u003e`,
+	'?':  `\?`,
+	'[':  `\[`,
 	'\\': `\\`,
-	']': `\]`,
-	'^': `\^`,
-	'{': `\{`,
-	'|': `\|`,
-	'}': `\}`,
+	']':  `\]`,
+	'^':  `\^`,
+	'{':  `\{`,
+	'|':  `\|`,
+	'}':  `\}`,
 }
 
 // isJSIdentPart reports whether the given rune is a JS identifier part.
@@ -434,16 +438,16 @@ var jsRegexpReplacementTable = []string{
 // a keyword.
 func isJSIdentPart(r rune) bool {
 	switch {
-		case r == '$':
-			return true
-		case '0' <= r && r <= '9':
-			return true
-		case 'A' <= r && r <= 'Z':
-			return true
-		case r == '_':
-			return true
-		case 'a' <= r && r <= 'z':
-			return true
+	case r == '$':
+		return true
+	case '0' <= r && r <= '9':
+		return true
+	case 'A' <= r && r <= 'Z':
+		return true
+	case r == '_':
+		return true
+	case 'a' <= r && r <= 'z':
+		return true
 	}
 	return false
 }
@@ -462,7 +466,7 @@ func isJSType(mimeType string) bool {
 	mimeType = strings.ToLower(mimeType)
 	mimeType = strings.TrimSpace(mimeType)
 	switch mimeType {
-		case
+	case
 		"",
 		"application/ecmascript",
 		"application/javascript",
@@ -483,8 +487,8 @@ func isJSType(mimeType string) bool {
 		"text/livescript",
 		"text/x-ecmascript",
 		"text/x-javascript":
-			return true
-		default:
-			return false
+		return true
+	default:
+		return false
 	}
 }

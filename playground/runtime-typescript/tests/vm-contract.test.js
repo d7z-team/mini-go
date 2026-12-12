@@ -371,7 +371,7 @@ test("typed min/max validates direction, arity and homogeneous ordered operands"
     ["output type", 3, 3, 15, "min", 2, false],
   ]) {
     const image = structuredClone(source);
-    const artifact = Object.values(image.packages)[0].artifact;
+    const artifact = image.packages[image.root].artifact;
     const fn = artifact.functions.find((item) => item.id === "fn.Main");
     const type = (primitive) => ({ kind: 3, primitive, named: { module_path: "", decl_id: "" } });
     fn.code = {
@@ -418,7 +418,7 @@ test("typed min/max validates direction, arity and homogeneous ordered operands"
 
 test("program loading rejects statically invalid scalar operators", async () => {
   const image = mutableImage(runtimeVector("arithmetic").bytes);
-  const artifact = Object.values(image.packages)[0].artifact;
+  const artifact = image.packages[image.root].artifact;
   const fn = artifact.functions.find((item) => item.id === "fn.Main");
   const bool = { kind: 3, primitive: 1, named: { module_path: "", decl_id: "" } };
   fn.signature = { results: [bool] };
@@ -460,7 +460,7 @@ test("program loading rejects statically invalid scalar operators", async () => 
 test("map iteration publishes direct key/value locals with an ordinary ok slot", async () => {
   const vector = runtimeVector("map_range");
   const image = mutableImage(vector.bytes);
-  const artifact = Object.values(image.packages)[0].artifact;
+  const artifact = image.packages[image.root].artifact;
   const main = artifact.functions.find((candidate) => candidate.id === "fn.Main");
   const next = main.code.instructions.find(
     (instruction) => opcodeOf(instruction) === Opcode.map_iter_next,
@@ -480,7 +480,7 @@ test("map iteration publishes direct key/value locals with an ordinary ok slot",
 
 test("reused local storage clears a slice before len observes it", async () => {
   const image = mutableImage(runtimeVector("slice_copy").bytes);
-  const artifact = Object.values(image.packages)[0].artifact;
+  const artifact = image.packages[image.root].artifact;
   const main = artifact.functions.find((candidate) => candidate.id === "fn.Main");
   const slice = main.locals.find((local) => local.type.kind === 5).type;
   const integer = { kind: 3, primitive: 3, named: { module_path: "", decl_id: "" } };
@@ -535,7 +535,7 @@ test("direct outputs require private locals while ordinary declarations can be r
     ["slot_locals", 2, "fn.pointers", "local.x", Opcode.binary],
   ]) {
     const image = mutableImage(runtimeVector(name, optimization).bytes);
-    const artifact = Object.values(image.packages)[0].artifact;
+    const artifact = image.packages[image.root].artifact;
     const fn = artifact.functions.find((candidate) => candidate.id === functionID);
     const local = fn.locals.findIndex((candidate) => candidate.id === localID);
     assert.ok(local >= 0);
@@ -550,7 +550,7 @@ test("direct outputs require private locals while ordinary declarations can be r
   }
 
   const inputImage = mutableImage(runtimeVector("direct_call_results", 0).bytes);
-  const inputArtifact = Object.values(inputImage.packages)[0].artifact;
+  const inputArtifact = inputImage.packages[inputImage.root].artifact;
   const inputFunction = inputArtifact.functions.find((candidate) => candidate.id === "fn.deferred");
   const resultIndex = inputFunction.locals.findIndex(
     (candidate) => candidate.id === "local.result",
@@ -575,7 +575,7 @@ test("direct outputs require private locals while ordinary declarations can be r
 test("direct calls in a running call tree use its captured revision", async () => {
   const vector = runtimeVector("direct_call_results", 0);
   const image = mutableImage(vector.bytes);
-  const artifact = Object.values(image.packages)[0].artifact;
+  const artifact = image.packages[image.root].artifact;
   const add = artifact.functions.find((fn) => fn.id === "fn.add");
   const original = sealImage(image);
   const binary = add.code.instructions.find(
@@ -616,7 +616,7 @@ test("direct calls in a running call tree use its captured revision", async () =
 test("cached interface calls retain the active revision across a patch", async (t) => {
   const vector = runtimeVector("interface_value", 0);
   const image = mutableImage(vector.bytes);
-  const artifact = Object.values(image.packages)[0].artifact;
+  const artifact = image.packages[image.root].artifact;
   const method = artifact.functions.find((fn) => fn.id === "method.Counter.Read");
   const integer = method.signature.results[0];
   artifact.constants.push({ id: "patch.answer", type: integer, value: 84 });
@@ -746,7 +746,7 @@ test("exported function values bind the caller's revision", async (t) => {
 test("hot patch keeps active frames on their revision and routes new calls to the new revision", async () => {
   const vector = runtimeVector("closure");
   const replacement = mutableImage(vector.bytes);
-  const artifact = Object.values(replacement.packages)[0].artifact;
+  const artifact = replacement.packages[replacement.root].artifact;
   const constant = artifact.constants.find((item) => typeof item.value === "number");
   assert.ok(constant);
   constant.value += 2;
@@ -774,7 +774,7 @@ test("hot patch keeps active frames on their revision and routes new calls to th
   vm.release(newExecution);
 
   const extended = mutableImage(replacementBytes);
-  const extendedArtifact = Object.values(extended.packages)[0].artifact;
+  const extendedArtifact = extended.packages[extended.root].artifact;
   extendedArtifact.globals ??= [];
   extendedArtifact.globals.push({
     id: "global.breaking",

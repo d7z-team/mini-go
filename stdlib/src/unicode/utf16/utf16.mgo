@@ -10,8 +10,8 @@ package utf16
 // Defining them locally avoids this package depending on package unicode.
 
 const (
-	replacementChar = '\uFFFD' // Unicode replacement character
-	maxRune = '\U0010FFFF' // Maximum valid Unicode code point.
+	replacementChar = '\uFFFD'     // Unicode replacement character
+	maxRune         = '\U0010FFFF' // Maximum valid Unicode code point.
 )
 
 const (
@@ -36,7 +36,7 @@ func IsSurrogate(r rune) bool {
 // the Unicode replacement code point U+FFFD.
 func DecodeRune(r1, r2 rune) rune {
 	if surr1 <= r1 && r1 < surr2 && surr2 <= r2 && r2 < surr3 {
-		return (r1 - surr1) << 10 | (r2 - surr2) + surrSelf
+		return (r1-surr1)<<10 | (r2 - surr2) + surrSelf
 	}
 	return replacementChar
 }
@@ -49,19 +49,19 @@ func EncodeRune(r rune) (r1, r2 rune) {
 		return replacementChar, replacementChar
 	}
 	r -= surrSelf
-	return surr1 + (r >> 10) & 0x3ff, surr2 + r & 0x3ff
+	return surr1 + (r>>10)&0x3ff, surr2 + r&0x3ff
 }
 
 // RuneLen returns the number of 16-bit words in the UTF-16 encoding of the rune.
 // It returns -1 if the rune is not a valid value to encode in UTF-16.
 func RuneLen(r rune) int {
 	switch {
-		case 0 <= r && r < surr1, surr3 <= r && r < surrSelf:
-			return 1
-		case surrSelf <= r && r <= maxRune:
-			return 2
-		default:
-			return -1
+	case 0 <= r && r < surr1, surr3 <= r && r < surrSelf:
+		return 1
+	case surrSelf <= r && r <= maxRune:
+		return 2
+	default:
+		return -1
 	}
 }
 
@@ -78,17 +78,17 @@ func Encode(s []rune) []uint16 {
 	n = 0
 	for _, v := range s {
 		switch RuneLen(v) {
-			case 1: // normal rune
-				a[n] = uint16(v)
-				n++
-			case 2: // needs surrogate sequence
-				r1, r2 := EncodeRune(v)
-				a[n] = uint16(r1)
-				a[n + 1] = uint16(r2)
-				n += 2
-			default:
-				a[n] = uint16(replacementChar)
-				n++
+		case 1: // normal rune
+			a[n] = uint16(v)
+			n++
+		case 2: // needs surrogate sequence
+			r1, r2 := EncodeRune(v)
+			a[n] = uint16(r1)
+			a[n+1] = uint16(r2)
+			n += 2
+		default:
+			a[n] = uint16(replacementChar)
+			n++
 		}
 	}
 	return a[:n]
@@ -100,13 +100,13 @@ func Encode(s []rune) []uint16 {
 func AppendRune(a []uint16, r rune) []uint16 {
 	// This function is inlineable for fast handling of ASCII.
 	switch {
-		case 0 <= r && r < surr1, surr3 <= r && r < surrSelf:
-			// normal rune
-			return append(a, uint16(r))
-		case surrSelf <= r && r <= maxRune:
-			// needs surrogate sequence
-			r1, r2 := EncodeRune(r)
-			return append(a, uint16(r1), uint16(r2))
+	case 0 <= r && r < surr1, surr3 <= r && r < surrSelf:
+		// normal rune
+		return append(a, uint16(r))
+	case surrSelf <= r && r <= maxRune:
+		// needs surrogate sequence
+		r1, r2 := EncodeRune(r)
+		return append(a, uint16(r1), uint16(r2))
 	}
 	return append(a, replacementChar)
 }
@@ -126,17 +126,17 @@ func decode(s []uint16, buf []rune) []rune {
 	for i := 0; i < len(s); i++ {
 		var ar rune
 		switch r := s[i]; {
-			case r < surr1, surr3 <= r:
-				// normal rune
-				ar = rune(r)
-			case surr1 <= r && r < surr2 && i + 1 < len(s) &&
-			surr2 <= s[i + 1] && s[i + 1] < surr3:
-				// valid surrogate sequence
-				ar = DecodeRune(rune(r), rune(s[i + 1]))
-				i++
-			default:
-				// invalid surrogate sequence
-				ar = replacementChar
+		case r < surr1, surr3 <= r:
+			// normal rune
+			ar = rune(r)
+		case surr1 <= r && r < surr2 && i+1 < len(s) &&
+			surr2 <= s[i+1] && s[i+1] < surr3:
+			// valid surrogate sequence
+			ar = DecodeRune(rune(r), rune(s[i+1]))
+			i++
+		default:
+			// invalid surrogate sequence
+			ar = replacementChar
 		}
 		buf = append(buf, ar)
 	}

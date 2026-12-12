@@ -6,7 +6,45 @@
 package csv
 ```
 
-Package csv reads and writes comma-separated value files.
+Package csv reads and writes comma-separated values (CSV) files. There are many kinds of CSV files; this package supports the format described in RFC 4180, except that [Writer](csv.md#type-writer) uses LF instead of CRLF as newline character by default.
+
+A csv file contains zero or more records of one or more fields per record. Each record is separated by the newline character. The final record may optionally be followed by a newline character.
+
+	field1,field2,field3
+
+White space is considered part of a field.
+
+Carriage returns before newline characters are silently removed.
+
+Blank lines are ignored. A line with only whitespace characters (excluding the ending newline character) is not considered a blank line.
+
+Fields which start and stop with the quote character " are called quoted-fields. The beginning and ending quote are not part of the field.
+
+The source:
+
+	normal string,"quoted-field"
+
+results in the fields
+
+	{`normal string`, `quoted-field`}
+
+Within a quoted-field a quote character followed by a second quote character is considered a single quote.
+
+	"the ""word"" is true","a ""quoted-field"""
+
+results in
+
+	{`the "word" is true`, `a "quoted-field"`}
+
+Newlines and commas may be included in a quoted-field
+
+	"Multi-line
+	field","comma is ,"
+
+results in
+
+	{`Multi-line
+	field`, `comma is ,`}
 
 ## Index
 
@@ -35,10 +73,10 @@ Package csv reads and writes comma-separated value files.
 ### var ErrBareQuote
 
 ```go
-var ErrBareQuote = errors.New("bare \" in non-quoted-field")
+var ErrBareQuote  = errors.New("bare \" in non-quoted-field")
 ```
 
-ErrBareQuote is returned when a bare quote appears in an unquoted field.
+These are the errors that can be returned in [ParseError.Err](csv.md#field-parseerrorerr).
 
 ### var ErrFieldCount
 
@@ -46,15 +84,11 @@ ErrBareQuote is returned when a bare quote appears in an unquoted field.
 var ErrFieldCount = errors.New("wrong number of fields")
 ```
 
-ErrFieldCount is returned when a record has an unexpected number of fields.
-
 ### var ErrQuote
 
 ```go
-var ErrQuote = errors.New("extraneous or missing \" in quoted-field")
+var ErrQuote      = errors.New("extraneous or missing \" in quoted-field")
 ```
-
-ErrQuote is returned for an invalid quoted field.
 
 ### var ErrTrailingComma
 
@@ -62,7 +96,7 @@ ErrQuote is returned for an invalid quoted field.
 var ErrTrailingComma = errors.New("extra delimiter at end of line")
 ```
 
-ErrTrailingComma is retained for source compatibility. Deprecated: ErrTrailingComma is no longer used.
+Deprecated: ErrTrailingComma is no longer used.
 
 ## Functions
 
@@ -72,7 +106,7 @@ ErrTrailingComma is retained for source compatibility. Deprecated: ErrTrailingCo
 func NewReader(r io.Reader) *Reader
 ```
 
-NewReader returns a Reader that reads from r.
+NewReader returns a new Reader that reads from r.
 
 ### func NewWriter
 
@@ -90,7 +124,7 @@ NewWriter returns a new Writer that writes to w.
 type ParseError struct { ... }
 ```
 
-ParseError describes an error while parsing CSV input.
+A ParseError is returned for parsing errors. Line and column numbers are 1-indexed.
 
 #### field ParseError.StartLine
 
@@ -98,7 +132,7 @@ ParseError describes an error while parsing CSV input.
 StartLine int
 ```
 
-StartLine is the line where the record began.
+Line where the record starts
 
 #### field ParseError.Line
 
@@ -106,7 +140,7 @@ StartLine is the line where the record began.
 Line int
 ```
 
-Line is the line where the error occurred.
+Line where the error occurred
 
 #### field ParseError.Column
 
@@ -114,7 +148,7 @@ Line is the line where the error occurred.
 Column int
 ```
 
-Column is the byte column where the error occurred.
+Column (1-based byte index) where the error occurred
 
 #### field ParseError.Err
 
@@ -122,7 +156,7 @@ Column is the byte column where the error occurred.
 Err error
 ```
 
-Err is the underlying parsing error.
+The actual error
 
 #### func ParseError.Error
 
@@ -130,15 +164,11 @@ Err is the underlying parsing error.
 func (e *ParseError) Error() string
 ```
 
-Error returns a description of the CSV parsing error.
-
 #### func ParseError.Unwrap
 
 ```go
 func (e *ParseError) Unwrap() error
 ```
-
-Unwrap returns the underlying parsing error.
 
 ### type Reader
 
@@ -146,7 +176,11 @@ Unwrap returns the underlying parsing error.
 type Reader struct { ... }
 ```
 
-Reader reads records from CSV-encoded input.
+A Reader reads records from a CSV-encoded file.
+
+As returned by [NewReader](csv.md#func-newreader), a Reader expects input conforming to RFC 4180. The exported fields can be changed to customize the details before the first call to [Reader.Read](csv.md#func-readerread) or [Reader.ReadAll](csv.md#func-readerreadall).
+
+The Reader converts all \\r\\n sequences in its input to plain \\n, including in multiline field values, so that the returned data does not depend on which line-ending convention an input file uses.
 
 #### field Reader.Comma
 
@@ -154,7 +188,7 @@ Reader reads records from CSV-encoded input.
 Comma rune
 ```
 
-Comma is the field delimiter. It defaults to a comma.
+Comma is the field delimiter. It is set to comma (',') by NewReader. Comma must be a valid rune and must not be \\r, \\n, or the Unicode replacement character (0xFFFD).
 
 #### field Reader.Comment
 
@@ -162,7 +196,7 @@ Comma is the field delimiter. It defaults to a comma.
 Comment rune
 ```
 
-Comment, when nonzero, identifies lines to ignore.
+Comment, if not 0, is the comment character. Lines beginning with the Comment character without preceding whitespace are ignored. With leading whitespace the Comment character becomes part of the field, even if TrimLeadingSpace is true. Comment must be a valid rune and must not be \\r, \\n, or the Unicode replacement character (0xFFFD). It must also not be equal to Comma.
 
 #### field Reader.FieldsPerRecord
 
@@ -170,7 +204,7 @@ Comment, when nonzero, identifies lines to ignore.
 FieldsPerRecord int
 ```
 
-FieldsPerRecord controls the expected number of fields in each record.
+FieldsPerRecord is the number of expected fields per record. If FieldsPerRecord is positive, Read requires each record to have the given number of fields. If FieldsPerRecord is 0, Read sets it to the number of fields in the first record, so that future records must have the same field count. If FieldsPerRecord is negative, no check is made and records may have a variable number of fields.
 
 #### field Reader.LazyQuotes
 
@@ -178,7 +212,7 @@ FieldsPerRecord controls the expected number of fields in each record.
 LazyQuotes bool
 ```
 
-LazyQuotes permits quotes in unquoted fields and malformed quoted fields.
+If LazyQuotes is true, a quote may appear in an unquoted field and a non-doubled quote may appear in a quoted field.
 
 #### field Reader.TrimLeadingSpace
 
@@ -186,7 +220,7 @@ LazyQuotes permits quotes in unquoted fields and malformed quoted fields.
 TrimLeadingSpace bool
 ```
 
-TrimLeadingSpace ignores leading Unicode space in each field.
+If TrimLeadingSpace is true, leading white space in a field is ignored. This is done even if the field delimiter, Comma, is white space.
 
 #### field Reader.ReuseRecord
 
@@ -194,7 +228,7 @@ TrimLeadingSpace ignores leading Unicode space in each field.
 ReuseRecord bool
 ```
 
-ReuseRecord permits Read to reuse the backing array of its previous result.
+ReuseRecord controls whether calls to Read may return a slice sharing the backing array of the previous call's returned slice for performance. By default, each call to Read returns newly allocated memory owned by the caller.
 
 #### field Reader.TrailingComma
 
@@ -202,15 +236,17 @@ ReuseRecord permits Read to reuse the backing array of its previous result.
 TrailingComma bool
 ```
 
-TrailingComma is retained for source compatibility and is not used. Deprecated: trailing commas are handled without this field.
+Deprecated: TrailingComma is no longer used.
 
 #### func Reader.FieldPos
 
 ```go
-func (r *Reader) FieldPos(field int) (int, int)
+func (r *Reader) FieldPos(field int) (line, column int)
 ```
 
-FieldPos returns the line and column corresponding to field in the most recently returned record.
+FieldPos returns the line and column corresponding to the start of the field with the given index in the slice most recently returned by [Reader.Read](csv.md#func-readerread). Numbering of lines and columns starts at 1; columns are counted in bytes, not runes.
+
+If this is called with an out-of-bounds index, it panics.
 
 #### func Reader.InputOffset
 
@@ -218,23 +254,23 @@ FieldPos returns the line and column corresponding to field in the most recently
 func (r *Reader) InputOffset() int64
 ```
 
-InputOffset returns the byte offset of the end of the most recently read record.
+InputOffset returns the input stream byte offset of the current reader position. The offset gives the location of the end of the most recently read row and the beginning of the next row.
 
 #### func Reader.Read
 
 ```go
-func (r *Reader) Read() ([]string, error)
+func (r *Reader) Read() (record []string, err error)
 ```
 
-Read reads one record from r.
+Read reads one record (a slice of fields) from r. If the record has an unexpected number of fields, Read returns the record along with the error [ErrFieldCount](csv.md#var-errfieldcount). If the record contains a field that cannot be parsed, Read returns a partial record along with the parse error. The partial record contains all fields read before the error. If there is no data left to be read, Read returns nil, [io.EOF](../io.md#var-eof). If [Reader.ReuseRecord](csv.md#field-readerreuserecord) is true, the returned slice may be shared between multiple calls to Read.
 
 #### func Reader.ReadAll
 
 ```go
-func (r *Reader) ReadAll() ([][]string, error)
+func (r *Reader) ReadAll() (records [][]string, err error)
 ```
 
-ReadAll reads all remaining records.
+ReadAll reads all the remaining records from r. Each record is a slice of fields. A successful call returns err == nil, not err == [io.EOF](../io.md#var-eof). Because ReadAll is defined to read until EOF, it does not treat end of file as an error to be reported.
 
 ### type Writer
 
@@ -242,7 +278,15 @@ ReadAll reads all remaining records.
 type Writer struct { ... }
 ```
 
-Writer writes records using CSV encoding.
+A Writer writes records using CSV encoding.
+
+As returned by [NewWriter](csv.md#func-newwriter), a Writer writes records terminated by a newline and uses ',' as the field delimiter. The exported fields can be changed to customize the details before the first call to [Writer.Write](csv.md#func-writerwrite) or [Writer.WriteAll](csv.md#func-writerwriteall).
+
+[Writer.Comma](csv.md#field-writercomma) is the field delimiter.
+
+If [Writer.UseCRLF](csv.md#field-writerusecrlf) is true, the Writer ends each output line with \\r\\n instead of \\n.
+
+The writes of individual records are buffered. After all data has been written, the client should call the [Writer.Flush](csv.md#func-writerflush) method to guarantee all data has been forwarded to the underlying [io.Writer](../io.md#type-writer).  Any errors that occurred should be checked by calling the [Writer.Error](csv.md#func-writererror) method.
 
 #### field Writer.Comma
 
@@ -250,7 +294,7 @@ Writer writes records using CSV encoding.
 Comma rune
 ```
 
-Comma is the field delimiter. It defaults to a comma.
+Field delimiter (set to ',' by NewWriter)
 
 #### field Writer.UseCRLF
 
@@ -258,7 +302,7 @@ Comma is the field delimiter. It defaults to a comma.
 UseCRLF bool
 ```
 
-UseCRLF selects CRLF line endings instead of LF.
+True to use \\r\\n as the line terminator
 
 #### func Writer.Error
 
@@ -266,7 +310,7 @@ UseCRLF selects CRLF line endings instead of LF.
 func (w *Writer) Error() error
 ```
 
-Error reports the first error encountered by Writer.
+Error reports any error that has occurred during a previous [Writer.Write](csv.md#func-writerwrite) or [Writer.Flush](csv.md#func-writerflush).
 
 #### func Writer.Flush
 
@@ -274,7 +318,7 @@ Error reports the first error encountered by Writer.
 func (w *Writer) Flush()
 ```
 
-Flush writes buffered data to the underlying writer. This implementation writes each record eagerly.
+Flush writes any buffered data to the underlying [io.Writer](../io.md#type-writer). To check if an error occurred during Flush, call [Writer.Error](csv.md#func-writererror).
 
 #### func Writer.Write
 
@@ -282,7 +326,7 @@ Flush writes buffered data to the underlying writer. This implementation writes 
 func (w *Writer) Write(record []string) error
 ```
 
-Write writes one CSV record.
+Write writes a single CSV record to w along with any necessary quoting. A record is a slice of strings with each string being one field. Writes are buffered, so [Writer.Flush](csv.md#func-writerflush) must eventually be called to ensure that the record is written to the underlying [io.Writer](../io.md#type-writer).
 
 #### func Writer.WriteAll
 
@@ -290,4 +334,4 @@ Write writes one CSV record.
 func (w *Writer) WriteAll(records [][]string) error
 ```
 
-WriteAll writes multiple records and reports the first error.
+WriteAll writes multiple CSV records to w using [Writer.Write](csv.md#func-writerwrite) and then calls [Writer.Flush](csv.md#func-writerflush), returning any error from the Flush.

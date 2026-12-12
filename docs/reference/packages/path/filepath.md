@@ -308,7 +308,7 @@ WalkDir calls fn with slash-separated portable paths.
 ### type WalkFunc
 
 ```go
-type WalkFunc func
+type WalkFunc func(path string, info fs.FileInfo, err error) error
 ```
 
 WalkFunc is the type of the function called by [Walk](filepath.md#func-walk) to visit each file or directory.

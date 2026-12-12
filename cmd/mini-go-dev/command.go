@@ -12,41 +12,29 @@ import (
 
 func runDevCLI(args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: mini-go-dev unicode|compiler-binary|bytecode-json|compiler-identity|contract-spec|runtime-contract|runtime-vectors|runtime-state-vectors|runtime-stdlib-vectors|runtime-manifest|runtime-host-broker|rpc-fixtures|core-api|vscode-grammar")
+		return errors.New("usage: mini-go-dev stdlib-sync|unicode|compiler-binary|bytecode-json|bytecode-binary|inline-binary|compiler-identity|contract-spec|runtime-contract|runtime-vectors|runtime-state-vectors|runtime-stdlib-vectors|runtime-manifest|runtime-host-broker|rpc-fixtures|core-api|vscode-grammar")
 	}
+	var generate func() error
 	switch args[0] {
+	case "stdlib-sync":
+		generate = syncStandardLibrary
 	case "unicode":
-		if len(args) != 1 {
-			return errors.New("unicode accepts no arguments")
-		}
-		return generateUnicode()
+		generate = generateUnicode
 	case "rpc-fixtures":
 		return runRPCFixtures(args[1:], stderr)
 	case "runtime-host-broker":
 		if len(args) != 1 {
-			return errors.New("runtime-host-broker takes no arguments")
+			return errors.New("runtime-host-broker accepts no arguments")
 		}
 		return runtimecheck.RunHostBroker(context.Background(), os.Stdin, stdout)
 	case "compiler-binary":
-		if len(args) != 1 {
-			return errors.New("compiler-binary accepts no arguments")
-		}
-		return generateCompilerBinary()
+		generate = generateCompilerBinary
 	case "bytecode-json":
-		if len(args) != 1 {
-			return errors.New("bytecode-json accepts no arguments")
-		}
-		return generateBytecodeJSON()
+		generate = generateBytecodeJSON
 	case "bytecode-binary":
-		if len(args) != 1 {
-			return errors.New("bytecode-binary accepts no arguments")
-		}
-		return generateBytecodeBinary()
+		generate = generateBytecodeBinary
 	case "inline-binary":
-		if len(args) != 1 {
-			return errors.New("inline-binary accepts no arguments")
-		}
-		return generateInlineBinary()
+		generate = generateInlineBinary
 	case "runtime-contract":
 		return runRuntimeContract(args[1:], stderr)
 	case "runtime-vectors", "runtime-stdlib-vectors":
@@ -62,8 +50,12 @@ func runDevCLI(args []string, stdout, stderr io.Writer) error {
 	case "contract-spec":
 		return runContractSpec(args[1:], stderr)
 	case "core-api":
-		return runCoreAPI(args[1:], stdout)
+		return runCoreAPI(args[1:], stdout, stderr)
 	default:
 		return fmt.Errorf("unknown development command %q", args[0])
 	}
+	if len(args) != 1 {
+		return fmt.Errorf("%s accepts no arguments", args[0])
+	}
+	return generate()
 }

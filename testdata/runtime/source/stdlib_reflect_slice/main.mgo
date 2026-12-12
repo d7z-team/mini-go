@@ -33,6 +33,19 @@ func Main() int {
 
 	x := []int{20, 2}
 	old := x
+	start := reflect.ValueOf(x[1:]).Pointer()
+	if start == 0 || start != reflect.ValueOf(&x[1]).Pointer() || start == reflect.ValueOf(x).Pointer() {
+		return -9
+	}
+	if reflect.ValueOf(x[:0]).Pointer() != reflect.ValueOf(x).Pointer() || reflect.ValueOf([]int(nil)).Pointer() != 0 {
+		return -10
+	}
+	m := make(map[int]int)
+	c := make(chan int)
+	for _, ref := range []any{m, c, Main} {
+		key := reflect.ValueOf(ref).Pointer()
+		if key == 0 || key != reflect.ValueOf(ref).Pointer() { return -11 }
+	}
 	v := reflect.ValueOf(&x).Elem()
 	v.Grow(3)
 	if cap(x) < 5 { return -1 }

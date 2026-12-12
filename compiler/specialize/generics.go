@@ -66,9 +66,10 @@ type genericSpecializer struct {
 	currentFile      string
 	dependencyTypes  map[string]*types.TypeTable
 	valueTypes       map[check.ObjectID]ast.TypeExpr
+	templateScopes   []map[string]ast.TypeExpr
 	activeAlias      string
 	activeNamedTypes map[string]ast.TypeExpr
-	resultTypes      []ast.TypeExpr
+	resultFields     []ast.Field
 }
 
 // Apply removes generic declarations by validating and materializing every
@@ -363,10 +364,11 @@ func (s *genericSpecializer) instantiate(templates map[string]genericDecl, name 
 	generatedName := specializationName(identityName, key)
 	s.generated[key] = generatedName
 	s.activeDecl[active] = key
-	previousAlias, previousTypes := s.activeAlias, s.activeNamedTypes
+	previousAlias, previousTypes, previousLocals := s.activeAlias, s.activeNamedTypes, s.templateScopes
+	s.templateScopes = nil
 	s.activeAlias, s.activeNamedTypes = generic.importAlias, generic.namedTypes
 	defer func() {
-		s.activeAlias, s.activeNamedTypes = previousAlias, previousTypes
+		s.activeAlias, s.activeNamedTypes, s.templateScopes = previousAlias, previousTypes, previousLocals
 		delete(s.activeDecl, active)
 	}()
 
@@ -385,7 +387,7 @@ func (s *genericSpecializer) instantiate(templates map[string]genericDecl, name 
 		return generatedName
 	}
 
-	instance := genericTypeInstance{base: name, args: args}
+	instance := genericTypeInstance{base: identityName, args: args}
 	localName := decl.Type.Name
 	decl.Type.Name = generatedName
 	decl.Type.TypeParams = nil

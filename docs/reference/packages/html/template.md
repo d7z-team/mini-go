@@ -119,7 +119,6 @@ Assuming {{.}} is \`O'Reilly: How are \<i>you\</i>?\`, the table below shows how
 	<a href="?q={{.}}">              O&#39;Reilly%3a%20How%20are%3ci%3e...%3f
 	<a onx='f("{{.}}")'>             O\x27Reilly: How are \x3ci\x3eyou...?
 	<a onx='f({{.}})'>               "O\x27Reilly: How are \x3ci\x3eyou...?"
-	<a onx='pattern = /{{.}}/;'>     O\x27Reilly: How are \x3ci\x3eyou...\x3f
 
 If used in an unsafe context, then the value might be filtered out:
 
@@ -182,6 +181,69 @@ instead of the
 
 that would have been produced if {{.}} was a regular string.
 
+#### JavaScript
+
+This package escapes template actions in JavaScript contexts depending on where the action appears. For example, in the template
+
+	<script>
+	let x = {{.}};
+	let y = "{{.}}, world.";
+	let z = `{{.}}, world.`;
+	</script>
+
+if {{.}} is "hello" then the template output is
+
+	<script>
+	let x = "hello";
+	let y = "hello, world.";
+	let z = `hello, world.`;
+	</script>
+
+with double quotes added to the first substitution but not the second or third.
+
+Template actions in JavaScript may appear in a \<script> element (either with no type attribute, or one of the types shown below) or an HTML on\* handler. Actions appearing in any other location may not be detected.
+
+	<script>let x = {{.}};</script>                               // script
+	<script type="module">let x = {{.}};</script>                 // script
+	<script type="text/javascript">let x = {{.}};</script>        // script
+	<script type="application/javascript">let x = {{.}};</script> // script
+	<script type="application/json">{{.}}</script>                // JSON
+	<script type="application/ld+json">{{.}}</script>             // JSON
+	<button onclick="f({{.}})">                                   // event handler
+
+This package interprets a subset of JavaScript syntax. Template actions in JavaScript are safe when all of the following hold:
+
+  - The script the action appears in consists of only declarations, assignments, literals, and calls.
+
+  - The action is a standalone value, or is inside a quoted string or template literal (without ${...}).
+
+  - The interpolated value is used as data, not as an object property key, and is not passed to APIs that interpret strings as code, HTML, or URLs. This package does not sanitize HTML or URLs inside JavaScript.
+
+The following are safe uses of actions in JavaScript:
+
+	let a = {{.}};                 // entire initializer
+	window.b = {{.}};              // entire right-hand side
+	const c = [{{.X}}, {{.Y}}];    // entire array element
+	const d = {key: {{.}}};        // entire property value
+	f({{.}});                      // entire call argument
+	let e = "Hello, {{.}}.";       // double-quoted string
+	let g = 'Hello, {{.}}.';       // single-quoted string
+	let h = `Hello, {{.}}.`;       // template literal, no ${...}
+
+Outside of the cases described above, escaping is best-effort and safety cannot be assured.
+
+The following is a non-exhaustive list of unsafe uses of actions in JavaScript:
+
+	let a = x + {{.}};             // UNSAFE: operator
+	let b = /{{.}}/;               // UNSAFE: regular expression
+	let c = `${x}{{.}}`;           // UNSAFE: template literal with ${...}
+	let d = { {{.}}: 1 };          // UNSAFE: property key
+	let e = obj[{{.}}];            // UNSAFE: property lookup
+	if ({{.}}) { ... }             // UNSAFE: control flow
+	el.innerHTML = {{.}};          // UNSAFE: value interpreted as HTML
+
+To pass template data to a complex JavaScript program, use a dedicated \<script> element to initialize variables and keep complex program logic in separate elements or external files.
+
 #### Security Model
 
 [https://web.archive.org/web/20160501113828/http://js-quasis-libraries-and-repl.googlecode.com/svn/trunk/safetemplate.html#problem\_definition](https://web.archive.org/web/20160501113828/http://js-quasis-libraries-and-repl.googlecode.com/svn/trunk/safetemplate.html#problem_definition) defines "safe" as used by this package.
@@ -194,7 +256,7 @@ Code Effect Property: "... only code specified by the template author should run
 
 Least Surprise Property: "A developer (or code reviewer) familiar with HTML, CSS, and JavaScript, who knows that contextual autoescaping happens should be able to look at a {{.}} and correctly infer what sanitization happens."
 
-Previously, ECMAScript 6 template literal were disabled by default, and could be enabled with the GODEBUG=jstmpllitinterp=1 environment variable. Template literals are now supported by default, and setting jstmpllitinterp has no effect.
+Interpolation of template actions into JavaScript contexts outside of the safe subset documented in the JavaScript section above is outside the scope of this package's security model. Incorrect escaping outside of the safe subset may be a bug but is not considered a security issue.
 
 ## Index
 
@@ -258,7 +320,7 @@ Previously, ECMAScript 6 template literal were disabled by default, and could be
 ### const ErrAmbigContext
 
 ```go
-
+const ErrAmbigContext ErrorCode = 1
 ```
 
 ErrAmbigContext: "... appears in an ambiguous context within a URL" Example:
@@ -282,7 +344,7 @@ Discussion:
 ### const ErrBadHTML
 
 ```go
-
+const ErrBadHTML ErrorCode = 2
 ```
 
 ErrBadHTML: "expected space, attr name, or end of tag, but got ...",
@@ -306,7 +368,7 @@ Discussion:
 ### const ErrBranchEnd
 
 ```go
-
+const ErrBranchEnd ErrorCode = 3
 ```
 
 ErrBranchEnd: "{{if}} branches end in different contexts" Examples:
@@ -334,7 +396,7 @@ Discussion:
 ### const ErrEndContext
 
 ```go
-
+const ErrEndContext ErrorCode = 4
 ```
 
 ErrEndContext: "... ends in a non-text context: ..." Examples:
@@ -359,7 +421,7 @@ Discussion:
 ### const ErrJSTemplate
 
 ```go
-
+const ErrJSTemplate ErrorCode = 12
 ```
 
 ErrJSTemplate: "... appears in a JS template literal" Example:
@@ -376,7 +438,7 @@ Deprecated: ErrJSTemplate is no longer returned when an action is present in a J
 ### const ErrNoSuchTemplate
 
 ```go
-
+const ErrNoSuchTemplate ErrorCode = 5
 ```
 
 ErrNoSuchTemplate: "no such template ..." Examples:
@@ -395,7 +457,7 @@ Discussion:
 ### const ErrOutputContext
 
 ```go
-
+const ErrOutputContext ErrorCode = 6
 ```
 
 ErrOutputContext: "cannot compute output context for template ..." Examples:
@@ -414,7 +476,7 @@ Discussion:
 ### const ErrPartialCharset
 
 ```go
-
+const ErrPartialCharset ErrorCode = 7
 ```
 
 ErrPartialCharset: "unfinished JS regexp charset in ..." Example:
@@ -429,7 +491,7 @@ Discussion:
 ### const ErrPartialEscape
 
 ```go
-
+const ErrPartialEscape ErrorCode = 8
 ```
 
 ErrPartialEscape: "unfinished escape sequence in ..." Example:
@@ -449,7 +511,7 @@ Discussion:
 ### const ErrPredefinedEscaper
 
 ```go
-
+const ErrPredefinedEscaper ErrorCode = 11
 ```
 
 ErrPredefinedEscaper: "predefined escaper ... disallowed in template" Example:
@@ -484,7 +546,7 @@ Discussion:
 ### const ErrRangeLoopReentry
 
 ```go
-
+const ErrRangeLoopReentry ErrorCode = 9
 ```
 
 ErrRangeLoopReentry: "on range loop re-entry: ..." Example:
@@ -504,7 +566,7 @@ Discussion:
 ### const ErrSlashAmbig
 
 ```go
-
+const ErrSlashAmbig ErrorCode = 10
 ```
 
 ErrSlashAmbig: '/' could start a division or regexp. Example:
@@ -716,8 +778,6 @@ Description is a human-readable description of the problem.
 func (e *Error) Error() string
 ```
 
-Error returns the template name, source position, and error description.
-
 ### type ErrorCode
 
 ```go
@@ -729,10 +789,8 @@ ErrorCode is a code for a kind of error.
 ### type FuncMap
 
 ```go
-type FuncMap = texttemplate.FuncMap
+type FuncMap = template.FuncMap
 ```
-
-FuncMap maps template function names to implementations.
 
 ### type HTML
 
@@ -805,7 +863,7 @@ Template is a specialized Template from "text/template" that produces a safe HTM
 Tree *parse.Tree
 ```
 
-The underlying template's parse tree, updated to be HTML-safe.
+The underlying template's parse tree, updated to be HTML-safe after the first execution.
 
 #### func Template.AddParseTree
 
@@ -865,7 +923,7 @@ ExecuteTemplate applies the template associated with t that has the given name t
 func (t *Template) Funcs(funcMap FuncMap) *Template
 ```
 
-Funcs adds the elements of the argument map to the template's function map. It must be called before the template is parsed. It panics if a value in the map is not a function with appropriate return type. However, it is legal to overwrite elements of the map. The return value is the template, so calls can be chained.
+Funcs adds the elements of the argument map to the template's function map. Any function used in the template must be added before the template is parsed. Funcs may be called more than once, including after parsing (for example, after [Template.Clone](template.md#func-templateclone)), to replace a function of the same name; the replacement is used when the template is executed. It panics if a value in the map is not a function with appropriate return type. The return value is the template, so calls can be chained.
 
 #### func Template.Lookup
 

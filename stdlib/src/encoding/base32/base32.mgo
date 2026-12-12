@@ -20,19 +20,36 @@ import (
 // introduced for SASL GSSAPI and standardized in RFC 4648.
 // The alternate "base32hex" encoding is used in DNSSEC.
 type Encoding struct {
-	encode [32]byte // mapping of symbol index to symbol byte value
+	encode    [32]byte   // mapping of symbol index to symbol byte value
 	decodeMap [256]uint8 // mapping of symbol byte value to symbol index
-	padChar rune
+	padChar   rune
 }
 
 const (
-	// StdPadding is the standard padding character.
-	StdPadding rune = '='
-	// NoPadding disables padding.
-	NoPadding rune = -1
+	StdPadding rune = '=' // Standard padding character
+	NoPadding  rune = -1  // No padding
 )
 
-const invalidIndex = 0xff
+const (
+	decodeMapInitialize = "" +
+		"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" +
+		"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" +
+		"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" +
+		"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" +
+		"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" +
+		"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" +
+		"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" +
+		"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" +
+		"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" +
+		"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" +
+		"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" +
+		"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" +
+		"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" +
+		"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" +
+		"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" +
+		"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff"
+	invalidIndex = '\xff'
+)
 
 // NewEncoding returns a new padded Encoding defined by the given alphabet,
 // which must be a 32-byte string that contains unique byte values and
@@ -49,19 +66,17 @@ func NewEncoding(encoder string) *Encoding {
 	e := new(Encoding)
 	e.padChar = StdPadding
 	copy(e.encode[:], encoder)
-	for i := range e.decodeMap {
-		e.decodeMap[i] = invalidIndex
-	}
+	copy(e.decodeMap[:], decodeMapInitialize)
 
 	for i := 0; i < len(encoder); i++ {
 		// Note: While we document that the alphabet cannot contain
 		// the padding character, we do not enforce it since we do not know
 		// if the caller intends to switch the padding from StdPadding later.
 		switch {
-			case encoder[i] == '\n' || encoder[i] == '\r':
-				panic("encoding alphabet contains newline character")
-			case e.decodeMap[encoder[i]] != invalidIndex:
-				panic("encoding alphabet includes duplicate symbols")
+		case encoder[i] == '\n' || encoder[i] == '\r':
+			panic("encoding alphabet contains newline character")
+		case e.decodeMap[encoder[i]] != invalidIndex:
+			panic("encoding alphabet includes duplicate symbols")
 		}
 		e.decodeMap[encoder[i]] = uint8(i)
 	}
@@ -84,10 +99,10 @@ var HexEncoding = NewEncoding("0123456789ABCDEFGHIJKLMNOPQRSTUV")
 // rather than using the UTF-8 representation of the codepoint.
 func (enc Encoding) WithPadding(padding rune) *Encoding {
 	switch {
-		case padding < NoPadding || padding == '\r' || padding == '\n' || padding > 0xff:
-			panic("invalid padding")
-		case padding != NoPadding && enc.decodeMap[byte(padding)] != invalidIndex:
-			panic("padding contained in alphabet")
+	case padding < NoPadding || padding == '\r' || padding == '\n' || padding > 0xff:
+		panic("invalid padding")
+	case padding != NoPadding && enc.decodeMap[byte(padding)] != invalidIndex:
+		panic("padding contained in alphabet")
 	}
 	enc.padChar = padding
 	return &enc
@@ -115,18 +130,18 @@ func (enc *Encoding) Encode(dst, src []byte) {
 	for len(src) >= 5 {
 		// Combining two 32 bit loads allows the same code to be used
 		// for 32 and 64 bit platforms.
-		hi := uint32(src[0]) << 24 | uint32(src[1]) << 16 | uint32(src[2]) << 8 | uint32(src[3])
-		lo := hi << 8 | uint32(src[4])
+		hi := uint32(src[0])<<24 | uint32(src[1])<<16 | uint32(src[2])<<8 | uint32(src[3])
+		lo := hi<<8 | uint32(src[4])
 
 		_ = dst[7] // Eliminate bounds checks below.
-		dst[0] = enc.encode[(hi >> 27) & 0x1F]
-		dst[1] = enc.encode[(hi >> 22) & 0x1F]
-		dst[2] = enc.encode[(hi >> 17) & 0x1F]
-		dst[3] = enc.encode[(hi >> 12) & 0x1F]
-		dst[4] = enc.encode[(hi >> 7) & 0x1F]
-		dst[5] = enc.encode[(hi >> 2) & 0x1F]
-		dst[6] = enc.encode[(lo >> 5) & 0x1F]
-		dst[7] = enc.encode[(lo) & 0x1F]
+		dst[0] = enc.encode[(hi>>27)&0x1F]
+		dst[1] = enc.encode[(hi>>22)&0x1F]
+		dst[2] = enc.encode[(hi>>17)&0x1F]
+		dst[3] = enc.encode[(hi>>12)&0x1F]
+		dst[4] = enc.encode[(hi>>7)&0x1F]
+		dst[5] = enc.encode[(hi>>2)&0x1F]
+		dst[6] = enc.encode[(lo>>5)&0x1F]
+		dst[7] = enc.encode[(lo)&0x1F]
 
 		src = src[5:]
 		dst = dst[8:]
@@ -140,24 +155,24 @@ func (enc *Encoding) Encode(dst, src []byte) {
 	// Encode the remaining bytes in reverse order.
 	val := uint32(0)
 	switch len(src) {
-		case 4:
-			val |= uint32(src[3])
-			dst[6] = enc.encode[val << 3 & 0x1F]
-			dst[5] = enc.encode[val >> 2 & 0x1F]
-			fallthrough
-		case 3:
-			val |= uint32(src[2]) << 8
-			dst[4] = enc.encode[val >> 7 & 0x1F]
-			fallthrough
-		case 2:
-			val |= uint32(src[1]) << 16
-			dst[3] = enc.encode[val >> 12 & 0x1F]
-			dst[2] = enc.encode[val >> 17 & 0x1F]
-			fallthrough
-		case 1:
-			val |= uint32(src[0]) << 24
-			dst[1] = enc.encode[val >> 22 & 0x1F]
-			dst[0] = enc.encode[val >> 27 & 0x1F]
+	case 4:
+		val |= uint32(src[3])
+		dst[6] = enc.encode[val<<3&0x1F]
+		dst[5] = enc.encode[val>>2&0x1F]
+		fallthrough
+	case 3:
+		val |= uint32(src[2]) << 8
+		dst[4] = enc.encode[val>>7&0x1F]
+		fallthrough
+	case 2:
+		val |= uint32(src[1]) << 16
+		dst[3] = enc.encode[val>>12&0x1F]
+		dst[2] = enc.encode[val>>17&0x1F]
+		fallthrough
+	case 1:
+		val |= uint32(src[0]) << 24
+		dst[1] = enc.encode[val>>22&0x1F]
+		dst[0] = enc.encode[val>>27&0x1F]
 	}
 
 	// Pad the final quantum
@@ -175,7 +190,7 @@ func (enc *Encoding) AppendEncode(dst, src []byte) []byte {
 	n := enc.EncodedLen(len(src))
 	dst = slices.Grow(dst, n)
 	enc.Encode(dst[len(dst):][:n], src)
-	return dst[:len(dst) + n]
+	return dst[:len(dst)+n]
 }
 
 // EncodeToString returns the base32 encoding of src.
@@ -186,12 +201,12 @@ func (enc *Encoding) EncodeToString(src []byte) string {
 }
 
 type encoder struct {
-	err error
-	enc *Encoding
-	w io.Writer
-	buf [5]byte // buffered data waiting to be encoded
-	nbuf int // number of bytes in buf
-	out [1024]byte // output buffer
+	err  error
+	enc  *Encoding
+	w    io.Writer
+	buf  [5]byte    // buffered data waiting to be encoded
+	nbuf int        // number of bytes in buf
+	out  [1024]byte // output buffer
 }
 
 func (e *encoder) Write(p []byte) (n int, err error) {
@@ -226,7 +241,7 @@ func (e *encoder) Write(p []byte) (n int, err error) {
 			nn -= nn % 5
 		}
 		e.enc.Encode(e.out[0:], p[0:nn])
-		if _, e.err = e.w.Write(e.out[0:nn / 5 * 8]); e.err != nil {
+		if _, e.err = e.w.Write(e.out[0 : nn/5*8]); e.err != nil {
 			return n, e.err
 		}
 		n += nn
@@ -266,7 +281,7 @@ func NewEncoder(enc *Encoding, w io.Writer) io.WriteCloser {
 // of an input buffer of length n.
 func (enc *Encoding) EncodedLen(n int) int {
 	if enc.padChar == NoPadding {
-		return n / 5 * 8 + (n % 5 * 8 + 4) / 5
+		return n/5*8 + (n%5*8+4)/5
 	}
 	return (n + 4) / 5 * 8
 }
@@ -275,10 +290,8 @@ func (enc *Encoding) EncodedLen(n int) int {
  * Decoder
  */
 
-// CorruptInputError reports the byte offset of malformed base32 input.
 type CorruptInputError int64
 
-// Error returns a description of the malformed input offset.
 func (e CorruptInputError) Error() string {
 	return "illegal base32 data at input byte " + strconv.FormatInt(int64(e), 10)
 }
@@ -314,11 +327,11 @@ func (enc *Encoding) decode(dst, src []byte) (n int, end bool, err error) {
 			src = src[1:]
 			if in == byte(enc.padChar) && j >= 2 && len(src) < 8 {
 				// We've reached the end and there's padding
-				if len(src) + j < 8 - 1 {
+				if len(src)+j < 8-1 {
 					// not enough padding
 					return n, false, CorruptInputError(olen)
 				}
-				for k := 0; k < 8 - 1 - j; k++ {
+				for k := 0; k < 8-1-j; k++ {
 					if len(src) > k && src[k] != byte(enc.padChar) {
 						// incorrect padding
 						return n, false, CorruptInputError(olen - len(src) + k - 1)
@@ -345,25 +358,25 @@ func (enc *Encoding) decode(dst, src []byte) (n int, end bool, err error) {
 		// Pack 8x 5-bit source blocks into 5 byte destination
 		// quantum
 		switch dlen {
-			case 8:
-				dst[dsti + 4] = dbuf[6] << 5 | dbuf[7]
-				n++
-				fallthrough
-			case 7:
-				dst[dsti + 3] = dbuf[4] << 7 | dbuf[5] << 2 | dbuf[6] >> 3
-				n++
-				fallthrough
-			case 5:
-				dst[dsti + 2] = dbuf[3] << 4 | dbuf[4] >> 1
-				n++
-				fallthrough
-			case 4:
-				dst[dsti + 1] = dbuf[1] << 6 | dbuf[2] << 1 | dbuf[3] >> 4
-				n++
-				fallthrough
-			case 2:
-				dst[dsti + 0] = dbuf[0] << 3 | dbuf[1] >> 2
-				n++
+		case 8:
+			dst[dsti+4] = dbuf[6]<<5 | dbuf[7]
+			n++
+			fallthrough
+		case 7:
+			dst[dsti+3] = dbuf[4]<<7 | dbuf[5]<<2 | dbuf[6]>>3
+			n++
+			fallthrough
+		case 5:
+			dst[dsti+2] = dbuf[3]<<4 | dbuf[4]>>1
+			n++
+			fallthrough
+		case 4:
+			dst[dsti+1] = dbuf[1]<<6 | dbuf[2]<<1 | dbuf[3]>>4
+			n++
+			fallthrough
+		case 2:
+			dst[dsti+0] = dbuf[0]<<3 | dbuf[1]>>2
+			n++
 		}
 		dsti += 5
 	}
@@ -390,14 +403,14 @@ func (enc *Encoding) Decode(dst, src []byte) (n int, err error) {
 func (enc *Encoding) AppendDecode(dst, src []byte) ([]byte, error) {
 	// Compute the output size without padding to avoid over allocating.
 	n := len(src)
-	for n > 0 && rune(src[n - 1]) == enc.padChar {
+	for n > 0 && rune(src[n-1]) == enc.padChar {
 		n--
 	}
 	n = decodedLen(n, NoPadding)
 
 	dst = slices.Grow(dst, n)
 	n, err := enc.Decode(dst[len(dst):][:n], src)
-	return dst[:len(dst) + n], err
+	return dst[:len(dst)+n], err
 }
 
 // DecodeString returns the bytes represented by the base32 string s.
@@ -411,13 +424,13 @@ func (enc *Encoding) DecodeString(s string) ([]byte, error) {
 }
 
 type decoder struct {
-	err error
-	enc *Encoding
-	r io.Reader
-	end bool // saw end of message
-	buf [1024]byte // leftover input
-	nbuf int
-	out []byte // leftover decoded output
+	err    error
+	enc    *Encoding
+	r      io.Reader
+	end    bool       // saw end of message
+	buf    [1024]byte // leftover input
+	nbuf   int
+	out    []byte // leftover decoded output
 	outbuf [1024 / 8 * 5]byte
 }
 
@@ -503,7 +516,7 @@ func (d *decoder) Read(p []byte) (n int, err error) {
 	}
 	d.nbuf -= nr
 	for i := 0; i < d.nbuf; i++ {
-		d.buf[i] = d.buf[i + nr]
+		d.buf[i] = d.buf[i+nr]
 	}
 
 	if err != nil && (d.err == nil || d.err == io.EOF) {
@@ -566,7 +579,7 @@ func (enc *Encoding) DecodedLen(n int) int {
 
 func decodedLen(n int, padChar rune) int {
 	if padChar == NoPadding {
-		return n / 8 * 5 + n % 8 * 5 / 8
+		return n/8*5 + n%8*5/8
 	}
 	return n / 8 * 5
 }

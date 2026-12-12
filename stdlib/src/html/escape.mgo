@@ -85,17 +85,17 @@ func unescapeEntity(b []byte, dst, src int, entity map[string]rune, entity2 map[
 			i++
 			if hex {
 				if '0' <= c && c <= '9' {
-					x = 16 * x + rune(c) - '0'
+					x = 16*x + rune(c) - '0'
 					continue
 				} else if 'a' <= c && c <= 'f' {
-					x = 16 * x + rune(c) - 'a' + 10
+					x = 16*x + rune(c) - 'a' + 10
 					continue
 				} else if 'A' <= c && c <= 'F' {
-					x = 16 * x + rune(c) - 'A' + 10
+					x = 16*x + rune(c) - 'A' + 10
 					continue
 				}
 			} else if '0' <= c && c <= '9' {
-				x = 10 * x + rune(c) - '0'
+				x = 10*x + rune(c) - '0'
 				continue
 			}
 			if c != ';' {
@@ -111,7 +111,7 @@ func unescapeEntity(b []byte, dst, src int, entity map[string]rune, entity2 map[
 
 		if 0x80 <= x && x <= 0x9F {
 			// Replace characters from Windows-1252 with UTF-8 equivalents.
-			x = replacementTable[x - 0x80]
+			x = replacementTable[x-0x80]
 		} else if x == 0 || (0xD800 <= x && x <= 0xDFFF) || x > 0x10FFFF {
 			// Replace invalid characters with the replacement character.
 			x = '\uFFFD'
@@ -139,7 +139,7 @@ func unescapeEntity(b []byte, dst, src int, entity map[string]rune, entity2 map[
 	entityName := s[1:i]
 	if len(entityName) == 0 {
 		// No-op.
-	} else if attribute && entityName[len(entityName) - 1] != ';' && len(s) > i && s[i] == '=' {
+	} else if attribute && entityName[len(entityName)-1] != ';' && len(s) > i && s[i] == '=' {
 		// No-op.
 	} else if x := entity[string(entityName)]; x != 0 {
 		return dst + utf8.EncodeRune(b[dst:], x), src + i
@@ -158,17 +158,17 @@ func unescapeEntity(b []byte, dst, src int, entity map[string]rune, entity2 map[
 		}
 	}
 
-	dst1, src1 = dst + i, src + i
+	dst1, src1 = dst+i, src+i
 	copy(b[dst:dst1], b[src:src1])
 	return dst1, src1
 }
 
 var htmlEscaper = strings.NewReplacer(
-`&`, "&amp;",
-`'`, "&#39;", // "&#39;" is shorter than "&apos;" and apos was not in HTML until HTML5.
-`<`, "&lt;",
-`>`, "&gt;",
-`"`, "&#34;", // "&#34;" is shorter than "&quot;".
+	`&`, "&amp;",
+	`'`, "&#39;", // "&#39;" is shorter than "&apos;" and apos was not in HTML until HTML5.
+	`<`, "&lt;",
+	`>`, "&gt;",
+	`"`, "&#34;", // "&#34;" is shorter than "&quot;".
 )
 
 // EscapeString escapes special characters like "<" to become "&lt;". It
@@ -206,9 +206,9 @@ func UnescapeString(s string) string {
 		}
 
 		if i > 0 {
-			copy(b[dst:], s[src:src + i])
+			copy(b[dst:], s[src:src+i])
 		}
-		dst, src = unescapeEntity(b, dst + i, src + i, entity, entity2)
+		dst, src = unescapeEntity(b, dst+i, src+i, entity, entity2)
 	}
 	return string(b[:dst])
 }

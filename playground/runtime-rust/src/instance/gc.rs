@@ -7,36 +7,38 @@ impl Instance {
         self.heap.logical_allocation_bytes(value)
     }
 
-    fn acquire_dynamic_type_owners(&mut self, value: &Value) -> Result<Vec<String>, RuntimeError> {
-        let keys = self.dynamic_type_owner_keys(value)?;
-        let mut acquired: Vec<String> = Vec::with_capacity(keys.len());
-        for key in &keys {
-            let owner_count = self
+    pub(super) fn acquire_dynamic_type_owners(
+        &mut self,
+        keys: &[String],
+    ) -> Result<(), RuntimeError> {
+        // A lease can itself trigger collection. Publish all of the pending
+        // owners first so the registry cannot drop a key mid-transaction.
+        for key in keys {
+            *self
                 .dynamic_type_owner_counts
-                .get(key)
-                .copied()
-                .unwrap_or_default();
-            if owner_count == 0 {
-                let bytes = self.dynamic_type_costs[key];
-                let lease = match self.acquire_owner_lease(bytes) {
-                    Ok(lease) => lease,
-                    Err(error) => {
-                        for acquired_key in acquired.drain(..) {
-                            self.release_dynamic_type_owner(&acquired_key);
-                        }
-                        return Err(error);
-                    }
-                };
-                self.dynamic_type_leases.insert(key.clone(), lease);
-            }
-            self.dynamic_type_owner_counts
-                .insert(key.clone(), owner_count + 1);
-            acquired.push(key.clone());
+                .entry(key.clone())
+                .or_default() += 1;
         }
-        Ok(acquired)
+        for key in keys {
+            if self.dynamic_type_leases.contains_key(key) {
+                continue;
+            }
+            match self.acquire_owner_lease(self.dynamic_type_costs[key]) {
+                Ok(lease) => {
+                    self.dynamic_type_leases.insert(key.clone(), lease);
+                }
+                Err(error) => {
+                    for key in keys {
+                        self.release_dynamic_type_owner(key);
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        Ok(())
     }
 
-    fn release_dynamic_type_owner(&mut self, key: &str) {
+    pub(super) fn release_dynamic_type_owner(&mut self, key: &str) {
         let Some(owners) = self.dynamic_type_owner_counts.get_mut(key) else {
             return;
         };
@@ -233,7 +235,8 @@ impl Instance {
         } else if stats.young_bytes >= self.collect_after_bytes {
             self.collect_minor_rooted()?;
         }
-        let dynamic_owner = self.acquire_dynamic_type_owners(&value)?;
+        let dynamic_owner = self.dynamic_type_owner_keys(&value)?;
+        self.acquire_dynamic_type_owners(&dynamic_owner)?;
         let mut candidate = value;
         let mut minor_attempted = false;
         let mut major_attempted = false;

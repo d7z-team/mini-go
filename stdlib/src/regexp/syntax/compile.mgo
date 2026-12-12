@@ -27,8 +27,8 @@ func makePatchList(n uint32) patchList {
 func (l patchList) patch(p *Prog, val uint32) {
 	head := l.head
 	for head != 0 {
-		i := &p.Inst[head >> 1]
-		if head & 1 == 0 {
+		i := &p.Inst[head>>1]
+		if head&1 == 0 {
 			head = i.Out
 			i.Out = val
 		} else {
@@ -46,8 +46,8 @@ func (l1 patchList) append(p *Prog, l2 patchList) patchList {
 		return l1
 	}
 
-	i := &p.Inst[l1.tail >> 1]
-	if l1.tail & 1 == 0 {
+	i := &p.Inst[l1.tail>>1]
+	if l1.tail&1 == 0 {
 		i.Out = l2.head
 	} else {
 		i.Arg = l2.head
@@ -57,9 +57,9 @@ func (l1 patchList) append(p *Prog, l2 patchList) patchList {
 
 // A frag represents a compiled program fragment.
 type frag struct {
-	i uint32 // index of first instruction
-	out patchList // where to record end instruction
-	nullable bool // whether fragment can match empty string
+	i        uint32    // index of first instruction
+	out      patchList // where to record end instruction
+	nullable bool      // whether fragment can match empty string
 }
 
 type compiler struct {
@@ -84,77 +84,76 @@ func (c *compiler) init() {
 }
 
 var anyRuneNotNL = []rune{0, '\n' - 1, '\n' + 1, unicode.MaxRune}
-
 var anyRune = []rune{0, unicode.MaxRune}
 
 func (c *compiler) compile(re *Regexp) frag {
 	switch re.Op {
-		case OpNoMatch:
-			return c.fail()
-		case OpEmptyMatch:
+	case OpNoMatch:
+		return c.fail()
+	case OpEmptyMatch:
+		return c.nop()
+	case OpLiteral:
+		if len(re.Rune) == 0 {
 			return c.nop()
-		case OpLiteral:
-			if len(re.Rune) == 0 {
-				return c.nop()
+		}
+		var f frag
+		for j := range re.Rune {
+			f1 := c.rune(re.Rune[j:j+1], re.Flags)
+			if j == 0 {
+				f = f1
+			} else {
+				f = c.cat(f, f1)
 			}
-			var f frag
-			for j := range re.Rune {
-				f1 := c.rune(re.Rune[j:j + 1], re.Flags)
-				if j == 0 {
-					f = f1
-				} else {
-					f = c.cat(f, f1)
-				}
+		}
+		return f
+	case OpCharClass:
+		return c.rune(re.Rune, re.Flags)
+	case OpAnyCharNotNL:
+		return c.rune(anyRuneNotNL, 0)
+	case OpAnyChar:
+		return c.rune(anyRune, 0)
+	case OpBeginLine:
+		return c.empty(EmptyBeginLine)
+	case OpEndLine:
+		return c.empty(EmptyEndLine)
+	case OpBeginText:
+		return c.empty(EmptyBeginText)
+	case OpEndText:
+		return c.empty(EmptyEndText)
+	case OpWordBoundary:
+		return c.empty(EmptyWordBoundary)
+	case OpNoWordBoundary:
+		return c.empty(EmptyNoWordBoundary)
+	case OpCapture:
+		bra := c.cap(uint32(re.Cap << 1))
+		sub := c.compile(re.Sub[0])
+		ket := c.cap(uint32(re.Cap<<1 | 1))
+		return c.cat(c.cat(bra, sub), ket)
+	case OpStar:
+		return c.star(c.compile(re.Sub[0]), re.Flags&NonGreedy != 0)
+	case OpPlus:
+		return c.plus(c.compile(re.Sub[0]), re.Flags&NonGreedy != 0)
+	case OpQuest:
+		return c.quest(c.compile(re.Sub[0]), re.Flags&NonGreedy != 0)
+	case OpConcat:
+		if len(re.Sub) == 0 {
+			return c.nop()
+		}
+		var f frag
+		for i, sub := range re.Sub {
+			if i == 0 {
+				f = c.compile(sub)
+			} else {
+				f = c.cat(f, c.compile(sub))
 			}
-			return f
-		case OpCharClass:
-			return c.rune(re.Rune, re.Flags)
-		case OpAnyCharNotNL:
-			return c.rune(anyRuneNotNL, 0)
-		case OpAnyChar:
-			return c.rune(anyRune, 0)
-		case OpBeginLine:
-			return c.empty(EmptyBeginLine)
-		case OpEndLine:
-			return c.empty(EmptyEndLine)
-		case OpBeginText:
-			return c.empty(EmptyBeginText)
-		case OpEndText:
-			return c.empty(EmptyEndText)
-		case OpWordBoundary:
-			return c.empty(EmptyWordBoundary)
-		case OpNoWordBoundary:
-			return c.empty(EmptyNoWordBoundary)
-		case OpCapture:
-			bra := c.cap(uint32(re.Cap << 1))
-			sub := c.compile(re.Sub[0])
-			ket := c.cap(uint32(re.Cap << 1 | 1))
-			return c.cat(c.cat(bra, sub), ket)
-		case OpStar:
-			return c.star(c.compile(re.Sub[0]), re.Flags & NonGreedy != 0)
-		case OpPlus:
-			return c.plus(c.compile(re.Sub[0]), re.Flags & NonGreedy != 0)
-		case OpQuest:
-			return c.quest(c.compile(re.Sub[0]), re.Flags & NonGreedy != 0)
-		case OpConcat:
-			if len(re.Sub) == 0 {
-				return c.nop()
-			}
-			var f frag
-			for i, sub := range re.Sub {
-				if i == 0 {
-					f = c.compile(sub)
-				} else {
-					f = c.cat(f, c.compile(sub))
-				}
-			}
-			return f
-		case OpAlternate:
-			var f frag
-			for _, sub := range re.Sub {
-				f = c.alt(f, c.compile(sub))
-			}
-			return f
+		}
+		return f
+	case OpAlternate:
+		var f frag
+		for _, sub := range re.Sub {
+			f = c.alt(f, c.compile(sub))
+		}
+		return f
 	}
 	panic("regexp: unhandled case in compile")
 }
@@ -181,7 +180,7 @@ func (c *compiler) cap(arg uint32) frag {
 	f.out = makePatchList(f.i << 1)
 	c.p.Inst[f.i].Arg = arg
 
-	if c.p.NumCap < int(arg) + 1 {
+	if c.p.NumCap < int(arg)+1 {
 		c.p.NumCap = int(arg) + 1
 	}
 	return f
@@ -225,7 +224,7 @@ func (c *compiler) quest(f1 frag, nongreedy bool) frag {
 		f.out = makePatchList(f.i << 1)
 	} else {
 		i.Out = f1.i
-		f.out = makePatchList(f.i << 1 | 1)
+		f.out = makePatchList(f.i<<1 | 1)
 	}
 	f.out = f.out.append(c.p, f1.out)
 	return f
@@ -244,7 +243,7 @@ func (c *compiler) loop(f1 frag, nongreedy bool) frag {
 		f.out = makePatchList(f.i << 1)
 	} else {
 		i.Out = f1.i
-		f.out = makePatchList(f.i << 1 | 1)
+		f.out = makePatchList(f.i<<1 | 1)
 	}
 	f1.out.patch(c.p, f.i)
 	return f
@@ -285,12 +284,12 @@ func (c *compiler) rune(r []rune, flags Flags) frag {
 
 	// Special cases for exec machine.
 	switch {
-		case flags & FoldCase == 0 && (len(r) == 1 || len(r) == 2 && r[0] == r[1]):
-			i.Op = InstRune1
-		case len(r) == 2 && r[0] == 0 && r[1] == unicode.MaxRune:
-			i.Op = InstRuneAny
-		case len(r) == 4 && r[0] == 0 && r[1] == '\n' - 1 && r[2] == '\n' + 1 && r[3] == unicode.MaxRune:
-			i.Op = InstRuneAnyNotNL
+	case flags&FoldCase == 0 && (len(r) == 1 || len(r) == 2 && r[0] == r[1]):
+		i.Op = InstRune1
+	case len(r) == 2 && r[0] == 0 && r[1] == unicode.MaxRune:
+		i.Op = InstRuneAny
+	case len(r) == 4 && r[0] == 0 && r[1] == '\n'-1 && r[2] == '\n'+1 && r[3] == unicode.MaxRune:
+		i.Op = InstRuneAnyNotNL
 	}
 
 	return f

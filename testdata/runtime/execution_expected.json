@@ -75,7 +75,6 @@
   "stdlib_asm_dispatch": "41",
   "stdlib_byte_search": "4096",
   "stdlib_sha256": "359",
-  "stdlib_strconv": "42",
   "string_conversion": "42",
   "typed_pointer_view": "42",
   "direct_call_results": "19",

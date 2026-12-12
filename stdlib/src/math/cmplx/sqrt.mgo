@@ -92,12 +92,12 @@ func Sqrt(x complex128) complex128 {
 	r := math.Hypot(a, b)
 	var t float64
 	if a > 0 {
-		t = math.Sqrt(0.5 * r + 0.5 * a)
-		r = scale * math.Abs((0.5 * b) / t)
+		t = math.Sqrt(0.5*r + 0.5*a)
+		r = scale * math.Abs((0.5*b)/t)
 		t *= scale
 	} else {
-		r = math.Sqrt(0.5 * r - 0.5 * a)
-		t = scale * math.Abs((0.5 * b) / r)
+		r = math.Sqrt(0.5*r - 0.5*a)
+		t = scale * math.Abs((0.5*b)/r)
 		r *= scale
 	}
 	if b < 0 {

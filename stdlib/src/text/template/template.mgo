@@ -13,15 +13,15 @@ import (
 
 // common holds the information shared by related templates.
 type common struct {
-	tmpl map[string] *Template // Map from name to defined templates.
-	muTmpl sync.RWMutex // protects tmpl
+	tmpl   map[string]*Template // Map from name to defined templates.
+	muTmpl sync.RWMutex         // protects tmpl
 	option option
 	// We use two maps, one for parsing and one for execution.
 	// This separation makes the API cleaner since it doesn't
 	// expose reflection to the client.
-	muFuncs sync.RWMutex // protects parseFuncs and execFuncs
+	muFuncs    sync.RWMutex // protects parseFuncs and execFuncs
 	parseFuncs FuncMap
-	execFuncs map[string]reflect.Value
+	execFuncs  map[string]reflect.Value
 }
 
 // Template is the representation of a parsed template. The *parse.Tree
@@ -31,7 +31,7 @@ type Template struct {
 	name string
 	*parse.Tree
 	*common
-	leftDelim string
+	leftDelim  string
 	rightDelim string
 }
 
@@ -59,9 +59,9 @@ func (t *Template) Name() string {
 func (t *Template) New(name string) *Template {
 	t.init()
 	nt := &Template{
-		name: name,
-		common: t.common,
-		leftDelim: t.leftDelim,
+		name:       name,
+		common:     t.common,
+		leftDelim:  t.leftDelim,
 		rightDelim: t.rightDelim,
 	}
 	return nt
@@ -71,7 +71,7 @@ func (t *Template) New(name string) *Template {
 func (t *Template) init() {
 	if t.common == nil {
 		c := new(common)
-		c.tmpl = make(map[string] *Template)
+		c.tmpl = make(map[string]*Template)
 		c.parseFuncs = make(FuncMap)
 		c.execFuncs = make(map[string]reflect.Value)
 		t.common = c
@@ -112,10 +112,10 @@ func (t *Template) Clone() (*Template, error) {
 // copy returns a shallow copy of t, with common set to the argument.
 func (t *Template) copy(c *common) *Template {
 	return &Template{
-		name: t.name,
-		Tree: t.Tree,
-		common: c,
-		leftDelim: t.leftDelim,
+		name:       t.name,
+		Tree:       t.Tree,
+		common:     c,
+		leftDelim:  t.leftDelim,
 		rightDelim: t.rightDelim,
 	}
 }
@@ -140,14 +140,14 @@ func (t *Template) AddParseTree(name string, tree *parse.Tree) (*Template, error
 }
 
 // Templates returns a slice of defined templates associated with t.
-func (t *Template) Templates() [] *Template {
+func (t *Template) Templates() []*Template {
 	if t.common == nil {
 		return nil
 	}
 	// Return a slice so we don't expose the map.
 	t.muTmpl.RLock()
 	defer t.muTmpl.RUnlock()
-	m := make([] *Template, 0, len(t.tmpl))
+	m := make([]*Template, 0, len(t.tmpl))
 	for _, v := range t.tmpl {
 		m = append(m, v)
 	}
@@ -167,11 +167,13 @@ func (t *Template) Delims(left, right string) *Template {
 }
 
 // Funcs adds the elements of the argument map to the template's function map.
-// It must be called before the template is parsed.
+// Any function used in the template must be added before the template is
+// parsed. Funcs may be called more than once, including after parsing (for
+// example, after [Template.Clone]), to replace a function of the same name;
+// the replacement is used when the template is executed.
 // It panics if a value in the map is not a function with appropriate return
 // type or if the name cannot be used syntactically as a function in a template.
-// It is legal to overwrite elements of the map. The return value is the template,
-// so calls can be chained.
+// The return value is the template, so calls can be chained.
 func (t *Template) Funcs(funcMap FuncMap) *Template {
 	t.init()
 	t.muFuncs.Lock()

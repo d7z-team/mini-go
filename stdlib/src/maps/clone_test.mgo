@@ -1,0 +1,21 @@
+package maps_test
+
+import (
+	"maps"
+	"testing"
+)
+
+type table map[string][]int
+
+func TestCloneOwnsMapAndSharesValues(t *testing.T) {
+	if maps.Clone(table(nil)) != nil {
+		t.Fatal("nil map was allocated")
+	}
+	source := table{"a": {1}}
+	var clone table = maps.Clone(source)
+	clone["a"][0] = 2
+	delete(clone, "a")
+	if source["a"][0] != 2 {
+		t.Fatal("cloned value lost its backing storage")
+	}
+}

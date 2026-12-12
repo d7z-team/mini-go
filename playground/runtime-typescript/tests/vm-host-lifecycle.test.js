@@ -11,7 +11,7 @@ const bytes = { kind: 5, node: "bytes" };
 
 function ffiImage() {
   const image = mutableImage(runtimeVector("arithmetic").bytes);
-  const artifact = Object.values(image.packages)[0].artifact;
+  const artifact = image.packages[image.root].artifact;
   const fn = artifact.functions.find((candidate) => candidate.id === "fn.Main");
   artifact.type_table = { nodes: [{ id: "bytes", kind: 5, elem: { kind: 3, primitive: 9 } }] };
   artifact.constants = [
@@ -94,7 +94,7 @@ function settle(vm, execution) {
 
 test("entropy failure reports only completed Web Crypto chunks", async () => {
   const image = mutableImage(runtimeVector("arithmetic").bytes);
-  const artifact = Object.values(image.packages)[0].artifact;
+  const artifact = image.packages[image.root].artifact;
   const fn = artifact.functions.find((candidate) => candidate.id === "fn.Main");
   const byte = { kind: 3, primitive: 9 };
   const bool = { kind: 3, primitive: 1 };
@@ -216,7 +216,7 @@ test("FFI result is consumed once and survives forced collection", async () => {
 
 test("contended mutex retries retain input storage through wakeup and collection", async () => {
   const image = mutableImage(ffiImage());
-  const artifact = Object.values(image.packages)[0].artifact;
+  const artifact = image.packages[image.root].artifact;
   const fn = artifact.functions.find((item) => item.id === "fn.Main");
   const signal = { kind: Kind.Waitable, node: "signal" };
   const pointer = { kind: Kind.Pointer, node: "mutex" };
@@ -395,7 +395,7 @@ test("FFI reply quota failures settle the execution and reject the reply once", 
 
 test("a periodic scope timer uses nanoseconds, skips missed ticks and releases on stop or cancel", async () => {
   const image = mutableImage(runtimeVector("arithmetic").bytes);
-  const artifact = Object.values(image.packages)[0].artifact;
+  const artifact = image.packages[image.root].artifact;
   const fn = artifact.functions.find((item) => item.id === "fn.Main");
   const boolean = { kind: 3, primitive: 1 };
   const int64 = { kind: 3, primitive: 7 };

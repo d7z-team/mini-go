@@ -1,592 +1,538 @@
+// Copyright 2021 The Go Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
 // Package slices defines various functions useful with slices of any type.
 package slices
 
 import (
 	"cmp"
-	"iter"
+	"math/bits"
+	"unsafe"
 )
 
-// Equal reports whether two slices are equal: the same length and all elements
-// equal. A nil slice and a non-nil empty slice are considered equal.
-func Equal[S ~ []E, E comparable](left, right S) bool {
-	if len(left) != len(right) {
+// Equal reports whether two slices are equal: the same length and all
+// elements equal. If the lengths are different, Equal returns false.
+// Otherwise, the elements are compared in increasing index order, and the
+// comparison stops at the first unequal pair.
+// Empty and nil slices are considered equal.
+// Floating point NaNs are not considered equal.
+func Equal[S ~[]E, E comparable](s1, s2 S) bool {
+	if len(s1) != len(s2) {
 		return false
 	}
-	for i := range left {
-		if left[i] != right[i] {
+	for i := range s1 {
+		if s1[i] != s2[i] {
 			return false
 		}
 	}
 	return true
 }
 
-// EqualFunc reports whether two slices are equal using eq to compare elements.
-func EqualFunc[S1 ~ []E1, S2 ~ []E2, E1, E2 any](left S1, right S2, eq func(E1, E2) bool) bool {
-	if len(left) != len(right) {
+// EqualFunc reports whether two slices are equal using an equality
+// function on each pair of elements. If the lengths are different,
+// EqualFunc returns false. Otherwise, the elements are compared in
+// increasing index order, and the comparison stops at the first index
+// for which eq returns false.
+func EqualFunc[S1 ~[]E1, S2 ~[]E2, E1, E2 any](s1 S1, s2 S2, eq func(E1, E2) bool) bool {
+	if len(s1) != len(s2) {
 		return false
 	}
-	for i := range left {
-		if !eq(left[i], right[i]) {
+	for i, v1 := range s1 {
+		v2 := s2[i]
+		if !eq(v1, v2) {
 			return false
 		}
 	}
 	return true
 }
 
-// Compare compares the elements of two slices lexicographically.
-func Compare[S ~ []E, E cmp.Ordered](left, right S) int {
-	limit := min(len(left), len(right))
-	for i := 0; i < limit; i++ {
-		if order := cmp.Compare(left[i], right[i]); order != 0 {
-			return order
+// Compare compares the elements of s1 and s2, using [cmp.Compare] on each pair
+// of elements. The elements are compared sequentially, starting at index 0,
+// until one element is not equal to the other.
+// The result of comparing the first non-matching elements is returned.
+// If both slices are equal until one of them ends, the shorter slice is
+// considered less than the longer one.
+// The result is 0 if s1 == s2, -1 if s1 < s2, and +1 if s1 > s2.
+func Compare[S ~[]E, E cmp.Ordered](s1, s2 S) int {
+	for i, v1 := range s1 {
+		if i >= len(s2) {
+			return +1
+		}
+		v2 := s2[i]
+		if c := cmp.Compare(v1, v2); c != 0 {
+			return c
 		}
 	}
-	return cmp.Compare[int](len(left), len(right))
+	if len(s1) < len(s2) {
+		return -1
+	}
+	return 0
 }
 
-// CompareFunc compares two slices lexicographically using compare.
-func CompareFunc[S1 ~ []E1, S2 ~ []E2, E1, E2 any](left S1, right S2, compare func(E1, E2) int) int {
-	limit := min(len(left), len(right))
-	for i := 0; i < limit; i++ {
-		if order := compare(left[i], right[i]); order != 0 {
-			return order
+// CompareFunc is like [Compare] but uses a custom comparison function on each
+// pair of elements.
+// The result is the first non-zero result of cmp; if cmp always
+// returns 0 the result is 0 if len(s1) == len(s2), -1 if len(s1) < len(s2),
+// and +1 if len(s1) > len(s2).
+func CompareFunc[S1 ~[]E1, S2 ~[]E2, E1, E2 any](s1 S1, s2 S2, cmp func(E1, E2) int) int {
+	for i, v1 := range s1 {
+		if i >= len(s2) {
+			return +1
+		}
+		v2 := s2[i]
+		if c := cmp(v1, v2); c != 0 {
+			return c
 		}
 	}
-	return cmp.Compare[int](len(left), len(right))
+	if len(s1) < len(s2) {
+		return -1
+	}
+	return 0
 }
 
-// Index returns the index of the first occurrence of value in values, or -1.
-func Index[S ~ []E, E comparable](values S, value E) int {
-	for i := range values {
-		if values[i] == value {
+// Index returns the index of the first occurrence of v in s,
+// or -1 if not present.
+func Index[S ~[]E, E comparable](s S, v E) int {
+	for i := range s {
+		if v == s[i] {
 			return i
 		}
 	}
 	return -1
 }
 
-// IndexFunc returns the first index satisfying predicate, or -1.
-func IndexFunc[S ~ []E, E any](values S, predicate func(E) bool) int {
-	for i := range values {
-		if predicate(values[i]) {
+// IndexFunc returns the first index i satisfying f(s[i]),
+// or -1 if none do.
+func IndexFunc[S ~[]E, E any](s S, f func(E) bool) int {
+	for i := range s {
+		if f(s[i]) {
 			return i
 		}
 	}
 	return -1
 }
 
-// Contains reports whether value is present in values.
-func Contains[S ~ []E, E comparable](values S, value E) bool {
-	for i := range values {
-		if values[i] == value {
-			return true
+// Contains reports whether v is present in s.
+func Contains[S ~[]E, E comparable](s S, v E) bool {
+	return Index(s, v) >= 0
+}
+
+// ContainsFunc reports whether at least one
+// element e of s satisfies f(e).
+// It stops as soon as a call to f returns true.
+func ContainsFunc[S ~[]E, E any](s S, f func(E) bool) bool {
+	return IndexFunc(s, f) >= 0
+}
+
+// Insert modifies s in place by inserting the values v... at index i,
+// and returns the modified slice.
+// The elements at s[i:] are shifted up to make room.
+// In the returned slice r, r[i] == v[0],
+// and, if i < len(s), r[i+len(v)] == value originally at s[i].
+// Insert panics if i > len(s).
+// This function is O(len(s) + len(v)).
+// If the result is empty, it has the same nilness as s.
+func Insert[S ~[]E, E any](s S, i int, v ...E) S {
+	_ = s[i:] // bounds check
+
+	m := len(v)
+	if m == 0 {
+		return s
+	}
+	n := len(s)
+	if i == n {
+		return append(s, v...)
+	}
+	if n+m > cap(s) {
+		// Use append rather than make so that we bump the size of
+		// the slice up to the next storage class.
+		// This is what Grow does but we don't call Grow because
+		// that might copy the values twice.
+		s2 := append(s[:i], make(S, n+m-i)...)
+		copy(s2[i:], v)
+		copy(s2[i+m:], s[i:])
+		return s2
+	}
+	s = s[:n+m]
+
+	// before:
+	// s: aaaaaaaabbbbccccccccdddd
+	//            ^   ^       ^   ^
+	//            i  i+m      n  n+m
+	// after:
+	// s: aaaaaaaavvvvbbbbcccccccc
+	//            ^   ^       ^   ^
+	//            i  i+m      n  n+m
+	//
+	// a are the values that don't move in s.
+	// v are the values copied in from v.
+	// b and c are the values from s that are shifted up in index.
+	// d are the values that get overwritten, never to be seen again.
+
+	if !overlaps(v, s[i+m:]) {
+		// Easy case - v does not overlap either the c or d regions.
+		// (It might be in some of a or b, or elsewhere entirely.)
+		// The data we copy up doesn't write to v at all, so just do it.
+
+		copy(s[i+m:], s[i:])
+
+		// Now we have
+		// s: aaaaaaaabbbbbbbbcccccccc
+		//            ^   ^       ^   ^
+		//            i  i+m      n  n+m
+		// Note the b values are duplicated.
+
+		copy(s[i:], v)
+
+		// Now we have
+		// s: aaaaaaaavvvvbbbbcccccccc
+		//            ^   ^       ^   ^
+		//            i  i+m      n  n+m
+		// That's the result we want.
+		return s
+	}
+
+	// The hard case - v overlaps c or d. We can't just shift up
+	// the data because we'd move or clobber the values we're trying
+	// to insert.
+	// So instead, write v on top of d, then rotate.
+	copy(s[n:], v)
+
+	// Now we have
+	// s: aaaaaaaabbbbccccccccvvvv
+	//            ^   ^       ^   ^
+	//            i  i+m      n  n+m
+
+	rotateRight(s[i:], m)
+
+	// Now we have
+	// s: aaaaaaaavvvvbbbbcccccccc
+	//            ^   ^       ^   ^
+	//            i  i+m      n  n+m
+	// That's the result we want.
+	return s
+}
+
+// Delete modifies s in place by removing the elements s[i:j],
+// and returns the modified slice.
+// Delete panics if j > len(s) or s[i:j] is not a valid slice of s.
+// Delete is O(len(s)-i), so if many items must be deleted, it is better to
+// make a single call deleting them all together than to delete one at a time.
+// Delete zeroes the elements s[len(s)-(j-i):len(s)].
+// If the result is empty, it has the same nilness as s.
+func Delete[S ~[]E, E any](s S, i, j int) S {
+	_ = s[i:j:len(s)] // bounds check
+
+	if i == j {
+		return s
+	}
+
+	oldlen := len(s)
+	s = append(s[:i], s[j:]...)
+	clear(s[len(s):oldlen]) // zero/nil out the obsolete elements, for GC
+	return s
+}
+
+// DeleteFunc modifies s in place by removing any elements for which del returns true,
+// and returns the modified slice.
+// DeleteFunc zeroes the elements between the new length and the original length.
+// If the result is empty, it has the same nilness as s.
+func DeleteFunc[S ~[]E, E any](s S, del func(E) bool) S {
+	i := IndexFunc(s, del)
+	if i == -1 {
+		return s
+	}
+	// Don't start copying elements until we find one to delete.
+	for j := i + 1; j < len(s); j++ {
+		if v := s[j]; !del(v) {
+			s[i] = v
+			i++
 		}
 	}
-	return false
+	clear(s[i:]) // zero/nil out the obsolete elements, for GC
+	return s[:i]
 }
 
-// ContainsFunc reports whether at least one element satisfies predicate.
-func ContainsFunc[S ~ []E, E any](values S, predicate func(E) bool) bool {
-	for i := range values {
-		if predicate(values[i]) {
-			return true
+// Replace modifies s in place by replacing the elements s[i:j] with the given v,
+// and returns the modified slice.
+// Replace panics if j > len(s) or s[i:j] is not a valid slice of s.
+// When len(v) < (j-i), Replace zeroes the elements between the new length and the original length.
+// If the result is empty, it has the same nilness as s.
+func Replace[S ~[]E, E any](s S, i, j int, v ...E) S {
+	_ = s[i:j] // bounds check
+
+	if i == j {
+		return Insert(s, i, v...)
+	}
+	if j == len(s) {
+		s2 := append(s[:i], v...)
+		if len(s2) < len(s) {
+			clear(s[len(s2):]) // zero/nil out the obsolete elements, for GC
 		}
+		return s2
 	}
-	return false
+
+	tot := len(s[:i]) + len(v) + len(s[j:])
+	if tot > cap(s) {
+		// Too big to fit, allocate and copy over.
+		s2 := append(s[:i], make(S, tot-i)...) // See Insert
+		copy(s2[i:], v)
+		copy(s2[i+len(v):], s[j:])
+		return s2
+	}
+
+	r := s[:tot]
+
+	if i+len(v) <= j {
+		// Easy, as v fits in the deleted portion.
+		copy(r[i:], v)
+		copy(r[i+len(v):], s[j:])
+		clear(s[tot:]) // zero/nil out the obsolete elements, for GC
+		return r
+	}
+
+	// We are expanding (v is bigger than j-i).
+	// The situation is something like this:
+	// (example has i=4,j=8,len(s)=16,len(v)=6)
+	// s: aaaaxxxxbbbbbbbbyy
+	//        ^   ^       ^ ^
+	//        i   j  len(s) tot
+	// a: prefix of s
+	// x: deleted range
+	// b: more of s
+	// y: area to expand into
+
+	if !overlaps(r[i+len(v):], v) {
+		// Easy, as v is not clobbered by the first copy.
+		copy(r[i+len(v):], s[j:])
+		copy(r[i:], v)
+		return r
+	}
+
+	// This is a situation where we don't have a single place to which
+	// we can copy v. Parts of it need to go to two different places.
+	// We want to copy the prefix of v into y and the suffix into x, then
+	// rotate |y| spots to the right.
+	//
+	//        v[2:]      v[:2]
+	//         |           |
+	// s: aaaavvvvbbbbbbbbvv
+	//        ^   ^       ^ ^
+	//        i   j  len(s) tot
+	//
+	// If either of those two destinations don't alias v, then we're good.
+	y := len(v) - (j - i) // length of y portion
+
+	if !overlaps(r[i:j], v) {
+		copy(r[i:j], v[y:])
+		copy(r[len(s):], v[:y])
+		rotateRight(r[i:], y)
+		return r
+	}
+	if !overlaps(r[len(s):], v) {
+		copy(r[len(s):], v[:y])
+		copy(r[i:j], v[y:])
+		rotateRight(r[i:], y)
+		return r
+	}
+
+	// Now we know that v overlaps both x and y.
+	// That means that the entirety of b is *inside* v.
+	// So we don't need to preserve b at all; instead we
+	// can copy v first, then copy the b part of v out of
+	// v to the right destination.
+	k := startIdx(v, s[j:])
+	copy(r[i:], v)
+	copy(r[i+len(v):], r[i+k:])
+	return r
 }
 
-// Insert inserts values at index i, returning the updated slice.
-func Insert[S ~ []E, E any](slice S, i int, values ...E) S {
-	if i < 0 || i > len(slice) {
-		panic("runtime error: slice bounds out of range")
+// Clone returns a copy of the slice.
+// The elements are copied using assignment, so this is a shallow clone.
+// The result may have additional unused capacity.
+// The result preserves the nilness of s.
+func Clone[S ~[]E, E any](s S) S {
+	// Preserve nilness in case it matters.
+	if s == nil {
+		return nil
 	}
-	if len(values) == 0 {
-		return slice
-	}
-	inserted := append([]E(nil), values...)
-	original := len(slice)
-	if len(inserted) > cap(slice) - original {
-		out := make(S, original + len(inserted))
-		copy(out, slice[:i])
-		copy(out[i:], inserted)
-		copy(out[i + len(inserted):], slice[i:])
-		return out
-	}
-	slice = slice[:original + len(inserted)]
-	copy(slice[i + len(inserted):], slice[i:original])
-	copy(slice[i:], inserted)
-	return slice
-}
-
-// Delete removes the elements slice[i:j] and returns the modified slice.
-func Delete[S ~ []E, E any](slice S, i, j int) S {
-	if i < 0 || j < i || j > len(slice) {
-		panic("runtime error: slice bounds out of range")
-	}
-	original := len(slice)
-	slice = append(slice[:i], slice[j:]...)
-	clear(slice[len(slice):original])
-	return slice
-}
-
-// DeleteFunc removes all elements for which remove returns true.
-func DeleteFunc[S ~ []E, E any](slice S, remove func(E) bool) S {
-	index := -1
-	for i := range slice {
-		if remove(slice[i]) {
-			index = i
-			break
-		}
-	}
-	if index < 0 {
-		return slice
-	}
-	end := index
-	for _, value := range slice[index + 1:] {
-		if !remove(value) {
-			slice[end] = value
-			end++
-		}
-	}
-	clear(slice[end:])
-	return slice[:end]
-}
-
-// Replace replaces slice[i:j] by the supplied values.
-func Replace[S ~ []E, E any](slice S, i, j int, values ...E) S {
-	if i < 0 || j < i || j > len(slice) {
-		panic("runtime error: slice bounds out of range")
-	}
-	replacement := append([]E(nil), values...)
-	removed := j - i
-	delta := len(replacement) - removed
-	original := len(slice)
-	if delta > cap(slice) - original {
-		out := make(S, original + delta)
-		copy(out, slice[:i])
-		copy(out[i:], replacement)
-		copy(out[i + len(replacement):], slice[j:])
-		return out
-	}
-	if delta > 0 {
-		slice = slice[:original + delta]
-		copy(slice[j + delta:], slice[j:original])
-	} else if delta < 0 {
-		copy(slice[i + len(replacement):], slice[j:])
-		clear(slice[original + delta:])
-		slice = slice[:original + delta]
-	}
-	copy(slice[i:], replacement)
-	return slice
-}
-
-// Clone returns a shallow clone of slice, preserving nil.
-func Clone[S ~ []E, E any](slice S) S {
-	return append(slice[:0:0], slice...)
+	// Avoid s[:0:0] as it leads to unwanted liveness when cloning a
+	// zero-length slice of a large array; see https://go.dev/issue/68488.
+	return append(S{}, s...)
 }
 
 // Compact replaces consecutive runs of equal elements with a single copy.
-func Compact[S ~ []E, E comparable](slice S) S {
-	if len(slice) < 2 {
-		return slice
+// This is like the uniq command found on Unix.
+// Compact modifies the contents of the slice s and returns the modified slice,
+// which may have a smaller length.
+// Compact zeroes the elements between the new length and the original length.
+// The result preserves the nilness of s.
+func Compact[S ~[]E, E comparable](s S) S {
+	if len(s) < 2 {
+		return s
 	}
-	end := 1
-	for i := 1; i < len(slice); i++ {
-		if slice[i] != slice[end - 1] {
-			slice[end] = slice[i]
-			end++
+	for k := 1; k < len(s); k++ {
+		if s[k] == s[k-1] {
+			s2 := s[k:]
+			for k2 := 1; k2 < len(s2); k2++ {
+				if s2[k2] != s2[k2-1] {
+					s[k] = s2[k2]
+					k++
+				}
+			}
+
+			clear(s[k:]) // zero/nil out the obsolete elements, for GC
+			return s[:k]
 		}
 	}
-	clear(slice[end:])
-	return slice[:end]
+	return s
 }
 
-// CompactFunc is like Compact but uses equal to compare elements.
-func CompactFunc[S ~ []E, E any](slice S, equal func(E, E) bool) S {
-	if len(slice) < 2 {
-		return slice
+// CompactFunc is like [Compact] but uses an equality function to compare elements.
+// For runs of elements that compare equal, CompactFunc keeps the first one.
+// CompactFunc zeroes the elements between the new length and the original length.
+// The result preserves the nilness of s.
+func CompactFunc[S ~[]E, E any](s S, eq func(E, E) bool) S {
+	if len(s) < 2 {
+		return s
 	}
-	end := 1
-	for i := 1; i < len(slice); i++ {
-		if !equal(slice[i], slice[end - 1]) {
-			slice[end] = slice[i]
-			end++
+	for k := 1; k < len(s); k++ {
+		if eq(s[k], s[k-1]) {
+			s2 := s[k:]
+			for k2 := 1; k2 < len(s2); k2++ {
+				if !eq(s2[k2], s2[k2-1]) {
+					s[k] = s2[k2]
+					k++
+				}
+			}
+
+			clear(s[k:]) // zero/nil out the obsolete elements, for GC
+			return s[:k]
 		}
 	}
-	clear(slice[end:])
-	return slice[:end]
+	return s
 }
 
-// Grow increases the slice capacity, if necessary, to guarantee space for n
-// additional elements.
-func Grow[S ~ []E, E any](slice S, n int) S {
+// Grow increases the slice's capacity, if necessary, to guarantee space for
+// another n elements. After Grow(n), at least n elements can be appended
+// to the slice without another allocation. If n is negative or too large to
+// allocate the memory, Grow panics.
+// The result preserves the nilness of s.
+func Grow[S ~[]E, E any](s S, n int) S {
 	if n < 0 {
 		panic("cannot be negative")
 	}
-	if n > cap(slice) - len(slice) {
-		slice = append(slice, make([]E, n)...)
-		slice = slice[:len(slice) - n]
+	if n -= cap(s) - len(s); n > 0 {
+		// This expression allocates only once (see test).
+		s = append(s[:cap(s)], make([]E, n)...)[:len(s)]
 	}
-	return slice
+	return s
 }
 
-// Clip removes unused capacity from the slice.
-func Clip[S ~ []E, E any](slice S) S {
-	return slice[:len(slice):len(slice)]
+// Clip removes unused capacity from the slice, returning s[:len(s):len(s)].
+// The result preserves the nilness of s.
+func Clip[S ~[]E, E any](s S) S {
+	return s[:len(s):len(s)]
 }
 
-// Concat concatenates the supplied slices.
-func Concat[S ~ []E, E any](values ...S) S {
-	total := 0
-	for _, value := range values {
-		if len(value) > int(^uint(0) >> 1) - total {
+// TODO: There are other rotate algorithms.
+// This algorithm has the desirable property that it moves each element at most twice.
+// The follow-cycles algorithm can be 1-write but it is not very cache friendly.
+
+// rotateLeft rotates s left by r spaces.
+// s_final[i] = s_orig[i+r], wrapping around.
+func rotateLeft[E any](s []E, r int) {
+	Reverse(s[:r])
+	Reverse(s[r:])
+	Reverse(s)
+}
+func rotateRight[E any](s []E, r int) {
+	rotateLeft(s, len(s)-r)
+}
+
+// overlaps reports whether the memory ranges a[:len(a)] and b[:len(b)] overlap.
+func overlaps[E any](a, b []E) bool {
+	if len(a) == 0 || len(b) == 0 {
+		return false
+	}
+	elemSize := unsafe.Sizeof(a[0])
+	if elemSize == 0 {
+		return false
+	}
+	for i := range a {
+		if &a[i] == &b[0] {
+			return true
+		}
+	}
+	for i := range b {
+		if &b[i] == &a[0] {
+			return true
+		}
+	}
+	return false
+}
+
+// startIdx returns the index in haystack where the needle starts.
+// prerequisite: the needle must be aliased entirely inside the haystack.
+func startIdx[E any](haystack, needle []E) int {
+	p := &needle[0]
+	for i := range haystack {
+		if p == &haystack[i] {
+			return i
+		}
+	}
+	// TODO: what if the overlap is by a non-integral number of Es?
+	panic("needle not found")
+}
+
+// Reverse reverses the elements of the slice in place.
+func Reverse[S ~[]E, E any](s S) {
+	for i, j := 0, len(s)-1; i < j; i, j = i+1, j-1 {
+		s[i], s[j] = s[j], s[i]
+	}
+}
+
+// Concat returns a new slice concatenating the passed in slices.
+// If the concatenation is empty, the result is nil.
+func Concat[S ~[]E, E any](slices ...S) S {
+	size := 0
+	for _, s := range slices {
+		size += len(s)
+		if size < 0 {
 			panic("len out of range")
 		}
-		total += len(value)
 	}
-	if total == 0 {
-		return nil
+	// Use Grow, not make, to round up to the size class:
+	// the extra space is otherwise unused and helps
+	// callers that append a few elements to the result.
+	newslice := Grow[S](nil, size)
+	for _, s := range slices {
+		newslice = append(newslice, s...)
 	}
-	out := make(S, 0, total)
-	for _, value := range values {
-		out = append(out, value...)
-	}
-	return out
+	return newslice
 }
 
-// Repeat returns a new slice consisting of count copies of slice.
-func Repeat[S ~ []E, E any](slice S, count int) S {
+// Repeat returns a new slice that repeats the provided slice the given number of times.
+// The result has length and capacity (len(x) * count).
+// The result is never nil.
+// Repeat panics if count is negative or if the result of (len(x) * count)
+// overflows.
+func Repeat[S ~[]E, E any](x S, count int) S {
 	if count < 0 {
 		panic("cannot be negative")
 	}
-	if len(slice) != 0 && count > int(^uint(0) >> 1) / len(slice) {
-		panic("len out of range")
-	}
-	out := make(S, 0, len(slice) * count)
-	for i := 0; i < count; i++ {
-		out = append(out, slice...)
-	}
-	return out
-}
 
-// Reverse reverses the elements in place.
-func Reverse[S ~ []E, E any](slice S) {
-	for left, right := 0, len(slice) - 1; left < right; left, right = left + 1, right - 1 {
-		slice[left], slice[right] = slice[right], slice[left]
+	const maxInt = ^uint(0) >> 1
+	hi, lo := bits.Mul(uint(len(x)), uint(count))
+	if hi > 0 || lo > maxInt {
+		panic("the result of (len(x) * count) overflows")
 	}
-}
 
-// Sort sorts a slice of ordered values in ascending order.
-func Sort[S ~ []E, E cmp.Ordered](slice S) {
-	if len(slice) < 2 {
-		return
+	newslice := make(S, int(lo)) // lo = len(x) * count
+	n := copy(newslice, x)
+	for n < len(newslice) {
+		n += copy(newslice[n:], newslice[:n])
 	}
-	var quick func(int, int)
-	quick = func(low, high int) {
-		for low < high {
-			left, right := low, high
-			pivot := slice[low + (high - low) / 2]
-			for left <= right {
-				for slice[left] < pivot {
-					left++
-				}
-				for pivot < slice[right] {
-					right--
-				}
-				if left <= right {
-					slice[left], slice[right] = slice[right], slice[left]
-					left++
-					right--
-				}
-			}
-			if right - low < high - left {
-				if low < right {
-					quick(low, right)
-				}
-				low = left
-			} else {
-				if left < high {
-					quick(left, high)
-				}
-				high = right
-			}
-		}
-	}
-	quick(0, len(slice) - 1)
-}
-
-// SortFunc sorts a slice in ascending order as determined by compare.
-func SortFunc[S ~ []E, E any](slice S, compare func(E, E) int) {
-	if len(slice) < 2 {
-		return
-	}
-	var quick func(int, int)
-	quick = func(low, high int) {
-		for low < high {
-			left, right := low, high
-			pivot := slice[low + (high - low) / 2]
-			for left <= right {
-				for compare(slice[left], pivot) < 0 {
-					left++
-				}
-				for compare(slice[right], pivot) > 0 {
-					right--
-				}
-				if left <= right {
-					slice[left], slice[right] = slice[right], slice[left]
-					left++
-					right--
-				}
-			}
-			if right - low < high - left {
-				if low < right {
-					quick(low, right)
-				}
-				low = left
-			} else {
-				if left < high {
-					quick(left, high)
-				}
-				high = right
-			}
-		}
-	}
-	quick(0, len(slice) - 1)
-}
-
-// SortStableFunc sorts a slice while preserving the order of equal elements.
-func SortStableFunc[S ~ []E, E any](slice S, compare func(E, E) int) {
-	for i := 1; i < len(slice); i++ {
-		value := slice[i]
-		j := i
-		for j > 0 && compare(value, slice[j - 1]) < 0 {
-			slice[j] = slice[j - 1]
-			j--
-		}
-		slice[j] = value
-	}
-}
-
-// IsSorted reports whether slice is sorted in ascending order.
-func IsSorted[S ~ []E, E cmp.Ordered](slice S) bool {
-	for i := len(slice) - 1; i > 0; i-- {
-		if cmp.Less[E](slice[i], slice[i - 1]) {
-			return false
-		}
-	}
-	return true
-}
-
-// IsSortedFunc reports whether slice is sorted according to compare.
-func IsSortedFunc[S ~ []E, E any](slice S, compare func(E, E) int) bool {
-	for i := len(slice) - 1; i > 0; i-- {
-		if compare(slice[i], slice[i - 1]) < 0 {
-			return false
-		}
-	}
-	return true
-}
-
-// Min returns the minimal value in slice and panics if slice is empty.
-func Min[S ~ []E, E cmp.Ordered](slice S) E {
-	if len(slice) == 0 {
-		panic("slices.Min: empty list")
-	}
-	value := slice[0]
-	for _, candidate := range slice[1:] {
-		if cmp.Less(candidate, value) || candidate != candidate {
-			value = candidate
-		}
-	}
-	return value
-}
-
-// MinFunc returns the minimal value according to compare.
-func MinFunc[S ~ []E, E any](slice S, compare func(E, E) int) E {
-	if len(slice) == 0 {
-		panic("slices.MinFunc: empty list")
-	}
-	value := slice[0]
-	for _, candidate := range slice[1:] {
-		if compare(candidate, value) < 0 {
-			value = candidate
-		}
-	}
-	return value
-}
-
-// Max returns the maximal value in slice and panics if slice is empty.
-func Max[S ~ []E, E cmp.Ordered](slice S) E {
-	if len(slice) == 0 {
-		panic("slices.Max: empty list")
-	}
-	value := slice[0]
-	for _, candidate := range slice[1:] {
-		if cmp.Less(value, candidate) || candidate != candidate {
-			value = candidate
-		}
-	}
-	return value
-}
-
-// MaxFunc returns the maximal value according to compare.
-func MaxFunc[S ~ []E, E any](slice S, compare func(E, E) int) E {
-	if len(slice) == 0 {
-		panic("slices.MaxFunc: empty list")
-	}
-	value := slice[0]
-	for _, candidate := range slice[1:] {
-		if compare(candidate, value) > 0 {
-			value = candidate
-		}
-	}
-	return value
-}
-
-// BinarySearch searches for target in a sorted slice.
-func BinarySearch[S ~ []E, E cmp.Ordered](slice S, target E) (int, bool) {
-	low, high := 0, len(slice)
-	for low < high {
-		middle := int(uint(low + high) >> 1)
-		if cmp.Compare[E](slice[middle], target) < 0 {
-			low = middle + 1
-		} else {
-			high = middle
-		}
-	}
-	return low, low < len(slice) && cmp.Compare[E](slice[low], target) == 0
-}
-
-// BinarySearchFunc searches for target in a sorted slice using compare.
-func BinarySearchFunc[S ~ []E, E, T any](slice S, target T, compare func(E, T) int) (int, bool) {
-	low, high := 0, len(slice)
-	for low < high {
-		middle := int(uint(low + high) >> 1)
-		if compare(slice[middle], target) < 0 {
-			low = middle + 1
-		} else {
-			high = middle
-		}
-	}
-	return low, low < len(slice) && compare(slice[low], target) == 0
-}
-
-// All returns an iterator over index-value pairs in slice.
-func All[Slice ~ []E, E any](slice Slice) iter.Seq2[int, E] {
-	return func(yield func(int, E) bool) {
-		for index, value := range slice {
-			if !yield(index, value) {
-				return
-			}
-		}
-	}
-}
-
-// Values returns an iterator over the elements of slice.
-func Values[Slice ~ []E, E any](slice Slice) iter.Seq[E] {
-	return func(yield func(E) bool) {
-		for _, value := range slice {
-			if !yield(value) {
-				return
-			}
-		}
-	}
-}
-
-// Backward returns an iterator over index-value pairs from the end of slice.
-func Backward[Slice ~ []E, E any](slice Slice) iter.Seq2[int, E] {
-	return func(yield func(int, E) bool) {
-		for index := len(slice) - 1; index >= 0; index-- {
-			if !yield(index, slice[index]) {
-				return
-			}
-		}
-	}
-}
-
-// Collect collects values from seq into a new slice.
-func Collect[E any](seq iter.Seq[E]) []E {
-	var values []E
-	for value := range seq {
-		values = append(values, value)
-	}
-	return values
-}
-
-// AppendSeq appends values from seq to slice.
-func AppendSeq[Slice ~ []E, E any](slice Slice, seq iter.Seq[E]) Slice {
-	for value := range seq {
-		slice = append(slice, value)
-	}
-	return slice
-}
-
-// Chunk returns an iterator over consecutive slices of at most n elements.
-func Chunk[Slice ~ []E, E any](slice Slice, n int) iter.Seq[Slice] {
-	if n < 1 {
-		panic("cannot be less than 1")
-	}
-	return func(yield func(Slice) bool) {
-		for len(slice) > 0 {
-			end := min(n, len(slice))
-			if !yield(slice[:end:end]) {
-				return
-			}
-			slice = slice[end:]
-		}
-	}
-}
-
-// Sorted collects and sorts values from seq.
-func Sorted[E cmp.Ordered](seq iter.Seq[E]) []E {
-	var values []E
-	for value := range seq {
-		values = append(values, value)
-	}
-	for i := 1; i < len(values); i++ {
-		value := values[i]
-		j := i
-		for j > 0 && cmp.Less[E](value, values[j - 1]) {
-			values[j] = values[j - 1]
-			j--
-		}
-		values[j] = value
-	}
-	return values
-}
-
-// SortedFunc collects and sorts values from seq using compare.
-func SortedFunc[E any](seq iter.Seq[E], compare func(E, E) int) []E {
-	var values []E
-	for value := range seq {
-		values = append(values, value)
-	}
-	for i := 1; i < len(values); i++ {
-		value := values[i]
-		j := i
-		for j > 0 && compare(value, values[j - 1]) < 0 {
-			values[j] = values[j - 1]
-			j--
-		}
-		values[j] = value
-	}
-	return values
-}
-
-// SortedStableFunc collects and stably sorts values from seq using compare.
-func SortedStableFunc[E any](seq iter.Seq[E], compare func(E, E) int) []E {
-	var values []E
-	for value := range seq {
-		values = append(values, value)
-	}
-	for i := 1; i < len(values); i++ {
-		value := values[i]
-		j := i
-		for j > 0 && compare(value, values[j - 1]) < 0 {
-			values[j] = values[j - 1]
-			j--
-		}
-		values[j] = value
-	}
-	return values
+	return newslice
 }

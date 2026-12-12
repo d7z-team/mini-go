@@ -14,7 +14,7 @@ import (
 func TestBuildAndRenderMarkdownFromSelectedSourceFacts(t *testing.T) {
 	const sourceText = `//go:build docs
 
-// Package sample demonstrates generated documentation.
+// Package sample demonstrates U.S. conventions. See the examples.
 package sample
 
 // Values contains the public constants.
@@ -25,18 +25,34 @@ const (
 	hidden = 1
 )
 
+type Flag int
+const (
+	First Flag = 1 << iota
+	Second // Second is the next flag.
+)
+const Label, privateLabel = "shown", "hidden"
+const (
+	Original = "quoted"
+	Copy
+)
+
 // Pair stores a value.
 //
 // Deprecated: use Value instead.
-type Pair[T any] struct {
+type Pair[T interface{ ~int | ~string }] struct {
 	// Left is the public value.
-	Left T ` + "`json:\"left\"`" + `
+	Left, hiddenLeft T ` + "`json:\"left\"`" + `
 	Right T // Right is trailing documentation.
 	hidden int
 }
 
+type ReadFunc func([]byte) (int, error)
+type Closer interface { Close() error }
+type Number interface { ~int | ~float64 }
+
 // Reader reads values.
 type Reader interface {
+	Closer
 	/* Read consumes bytes. */
 	Read([]byte) (int, error)
 }
@@ -55,8 +71,12 @@ func Value() int { return Answer }
 func Éclair() {}
 
 // Get returns the pair value.
+// TODO: revisit the implementation.
+//
+// Get leaves the pair unchanged.
 func (p *Pair[T]) Get() T { return p.Left }
 
+// TODO(dev): reconsider the implementation.
 // BUG(parser): notes remain visible.
 // across continued lines.
 `
@@ -85,6 +105,9 @@ func (p *Pair[T]) Get() T { return p.Left }
 	}
 	var markdown string
 	for _, file := range output.Files {
+		if file.Path == "README.md" && !strings.Contains(string(file.Text), "Package sample demonstrates U.S. conventions.\n") {
+			t.Fatalf("package synopsis:\n%s", file.Text)
+		}
 		if file.Path == "packages/example/sample.md" {
 			markdown = string(file.Text)
 		}
@@ -92,9 +115,11 @@ func (p *Pair[T]) Get() T { return p.Left }
 	for _, text := range []string{
 		"# Package `example/sample`", "Package sample demonstrates", "const Answer", "Answer is linked",
 		"const Other", "Values contains the public constants.",
-		"type Pair[T any] struct { ... }", "Left T `json:\"left\"`", "Deprecated: use Value instead.",
+		"const Second Flag = 2", "Second is the next flag.", "const Label = \"shown\"", "const Copy = \"quoted\"",
+		"type Number interface { ~int | ~float64 }", "type Reader interface { Closer; ... }",
+		"type ReadFunc func([]byte) (int, error)", "type Pair[T interface{ ~int | ~string }] struct { ... }", "Left T `json:\"left\"`", "Deprecated: use Value instead.",
 		"Right is trailing documentation.", "Read consumes bytes.", "method Reader.Read", "Read([]byte) (int, error)",
-		"func Value() int", "func (p *Pair[T]) Get() T", "BUG(parser)", "sample.md#const-answer",
+		"func Value() int", "func (p *Pair[T]) Get() T", "Get returns the pair value.", "Get leaves the pair unchanged.", "BUG(parser)", "sample.md#const-answer",
 		"notes remain visible. across continued lines.", "func Éclair()", "extern is ordinary documentation.",
 		"export is ordinary documentation too.", "sample.md#method-readerread", "sample.md#field-pairleft",
 	} {
@@ -102,7 +127,7 @@ func (p *Pair[T]) Get() T { return p.Left }
 			t.Fatalf("generated Markdown does not contain %q:\n%s", text, markdown)
 		}
 	}
-	for _, text := range []string{"go:build", "go:generate", "generated.mgo", "hidden int", "func Broken"} {
+	for _, text := range []string{"go:build", "go:generate", "generated.mgo", "hidden int", "hiddenLeft", "privateLabel", "func Broken", "TODO(dev)", "revisit the implementation"} {
 		if strings.Contains(markdown, text) {
 			t.Fatalf("generated Markdown contains %q:\n%s", text, markdown)
 		}
@@ -122,7 +147,7 @@ func (p *Pair[T]) Get() T { return p.Left }
 			}
 		}
 	}
-	if len(pair.TypeParameters) != 1 || pair.TypeParameters[0].Name != "T" || pair.TypeParameters[0].Constraint != "any" {
+	if len(pair.TypeParameters) != 1 || pair.TypeParameters[0].Name != "T" || pair.TypeParameters[0].Constraint != "interface{ ~int | ~string }" {
 		t.Fatalf("pair type parameters: %#v", pair.TypeParameters)
 	}
 	if len(pair.Members) < 1 || pair.Members[0].RawTag != "`json:\"left\"`" || pair.Members[0].Tag != `json:"left"` {
@@ -196,8 +221,8 @@ func TestRenderRejectsCaseFoldedPathCollisions(t *testing.T) {
 
 func TestRenderIsDeterministicAcrossPackageSelectionOrder(t *testing.T) {
 	sources, err := workspace.NewMemorySourceSet([]workspace.SourcePackage{
-		{ModulePath: "example/a", Files: []source.File{{Path: "a.mgo", Text: "// Package a is A.\npackage a\nfunc A() {}\n"}}},
-		{ModulePath: "example/b", Files: []source.File{{Path: "b.mgo", Text: "// Package b is B.\npackage b\nfunc B() {}\n"}}},
+		{ModulePath: "example/a", Files: []source.File{{Path: "a.mgo", Text: "// 包 a 提供入口。调用 B。\npackage a\nimport \"example/b\"\n// A calls [other.B].\nfunc A() { other.B() }\n"}}},
+		{ModulePath: "example/b", Files: []source.File{{Path: "b.mgo", Text: "// Package other is B.\npackage other\nfunc B() {}\n"}}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -214,12 +239,24 @@ func TestRenderIsDeterministicAcrossPackageSelectionOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	left, _ := docgen.Render(first)
-	right, _ := docgen.Render(second)
+	left, err := docgen.Render(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	right, err := docgen.Render(second)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(left.Files) != len(right.Files) {
 		t.Fatalf("file count differs: %d != %d", len(left.Files), len(right.Files))
 	}
 	for i := range left.Files {
+		if left.Files[i].Path == "packages/example/a.md" && !strings.Contains(string(left.Files[i].Text), "[other.B](b.md#func-b)") {
+			t.Fatalf("link using dependency package name:\n%s", left.Files[i].Text)
+		}
+		if left.Files[i].Path == "README.md" && !strings.Contains(string(left.Files[i].Text), "包 a 提供入口。\n") {
+			t.Fatalf("package synopsis:\n%s", left.Files[i].Text)
+		}
 		if left.Files[i].Path != right.Files[i].Path || string(left.Files[i].Text) != string(right.Files[i].Text) {
 			t.Fatalf("output differs at %d", i)
 		}

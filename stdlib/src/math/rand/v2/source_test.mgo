@@ -1,0 +1,44 @@
+package rand_test
+
+import (
+	"crypto/rand"
+	"errors"
+	random "math/rand/v2"
+	"testing"
+)
+
+type seedReader struct {
+	failed bool
+	bytes int
+}
+
+func (r *seedReader) Read(b []byte) (int, error) {
+	if !r.failed {
+		r.failed = true
+		return 0, errors.New("seed unavailable")
+	}
+	r.bytes += len(b)
+	return len(b), nil
+}
+
+func TestDefaultSourceRetriesFailedSeed(t *testing.T) {
+	saved := rand.Reader
+	defer func() {
+		rand.Reader = saved
+	}()
+	r := new(seedReader)
+	rand.Reader = r
+	func() {
+		defer func() {
+			if err, ok := recover().(error); !ok || err.Error() != "seed unavailable" {
+				t.Fatal("seed failure did not reach caller")
+			}
+		}()
+		random.Uint64()
+	}()
+	random.Uint64()
+	random.Uint64()
+	if r.bytes != 16 {
+		t.Fatalf("consumed %d seed bytes", r.bytes)
+	}
+}

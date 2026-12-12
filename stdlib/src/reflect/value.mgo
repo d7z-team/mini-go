@@ -121,6 +121,21 @@ func deepEqual(left Value, right Value, seen *[]referencePair) bool {
 	return true
 }
 
+// Pointer returns an opaque identifier for a pointer, map, channel, function
+// or slice start in this VM. Nil returns zero. The result cannot be dereferenced.
+func (value Value) Pointer() uintptr {
+	switch value.Kind() {
+		case Pointer, Chan, Map, Slice, Func, UnsafePointer:
+			result, message, ok := runtimeValueReadUint64(value, 10)
+			if !ok {
+				panic(message)
+			}
+			return uintptr(result)
+	}
+	panicValueError("Pointer", value)
+	return 0
+}
+
 // SameReference reports whether two pointer, map, or slice Values refer to the
 // same storage. Their types must match. Slices must also have the same start
 // and length. Unsupported kinds and invalid Values return false.

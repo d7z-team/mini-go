@@ -36,7 +36,8 @@ Here is a trivial example that prints "17 items are made of wool".
 	sweaters := Inventory{"wool", 17}
 	tmpl, err := template.New("test").Parse("{{.Count}} items are made of {{.Material}}")
 	if err != nil { panic(err) }
-	err = tmpl.Execute(os.Stdout, sweaters)
+	var output strings.Builder
+	err = tmpl.Execute(&output, sweaters)
 	if err != nil { panic(err) }
 
 More intricate examples appear below.
@@ -486,16 +487,18 @@ A template may be executed directly or through [Template.ExecuteTemplate], which
 an associated template identified by name. To invoke our example above, we
 might write,
 
-	err := tmpl.Execute(os.Stdout, "no data needed")
+	var output strings.Builder
+	err := tmpl.Execute(&output, "no data needed")
 	if err != nil {
-		log.Fatalf("execution failed: %s", err)
+		panic(err)
 	}
 
 or to invoke a particular template explicitly by name,
 
-	err := tmpl.ExecuteTemplate(os.Stdout, "T2", "no data needed")
+	var output strings.Builder
+	err := tmpl.ExecuteTemplate(&output, "T2", "no data needed")
 	if err != nil {
-		log.Fatalf("execution failed: %s", err)
+		panic(err)
 	}
 
 */

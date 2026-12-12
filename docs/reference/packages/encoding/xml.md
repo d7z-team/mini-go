@@ -272,15 +272,11 @@ An Attr represents an attribute in an XML element (Name=Value).
 Name Name
 ```
 
-Name is the attribute name.
-
 #### field Attr.Value
 
 ```go
 Value string
 ```
-
-Value is the attribute value.
 
 ### type CharData
 
@@ -545,8 +541,6 @@ An EndElement represents an XML end element.
 Name Name
 ```
 
-Name is the element name.
-
 ### type Marshaler
 
 ```go
@@ -562,8 +556,6 @@ MarshalXML encodes the receiver as zero or more XML elements. By convention, arr
 ```go
 MarshalXML(e *Encoder, start StartElement) error
 ```
-
-MarshalXML emits one XML element representing the receiver.
 
 ### type MarshalerAttr
 
@@ -581,8 +573,6 @@ MarshalXMLAttr returns an XML attribute with the encoded value of the receiver. 
 MarshalXMLAttr(name Name) (Attr, error)
 ```
 
-MarshalXMLAttr returns one XML attribute representing the receiver.
-
 ### type Name
 
 ```go
@@ -597,15 +587,11 @@ A Name represents an XML name (Local) annotated with a name space identifier (Sp
 Space string
 ```
 
-Space is the namespace identifier or canonical URL.
-
 #### field Name.Local
 
 ```go
 Local string
 ```
-
-Local is the local name within Space.
 
 ### type ProcInst
 
@@ -621,15 +607,11 @@ A ProcInst represents an XML processing instruction of the form \<?target inst?>
 Target string
 ```
 
-Target is the processing instruction target.
-
 #### field ProcInst.Inst
 
 ```go
 Inst []byte
 ```
-
-Inst contains the instruction bytes after Target.
 
 #### func ProcInst.Copy
 
@@ -653,15 +635,11 @@ A StartElement represents an XML start element.
 Name Name
 ```
 
-Name is the element name.
-
 #### field StartElement.Attr
 
 ```go
 Attr []Attr
 ```
-
-Attr contains the element attributes.
 
 #### func StartElement.Copy
 
@@ -693,23 +671,17 @@ A SyntaxError represents a syntax error in the XML input stream.
 Msg string
 ```
 
-Msg describes the syntax error.
-
 #### field SyntaxError.Line
 
 ```go
 Line int
 ```
 
-Line is the one-based input line containing the error.
-
 #### func SyntaxError.Error
 
 ```go
 func (e *SyntaxError) Error() string
 ```
-
-Error returns the syntax error and its input line.
 
 ### type TagPathError
 
@@ -725,15 +697,11 @@ A TagPathError represents an error in the unmarshaling process caused by the use
 Struct reflect.Type
 ```
 
-Struct is the struct type containing the conflicting fields.
-
 #### field TagPathError.Field1
 
 ```go
 Field1 string
 ```
-
-Field1 is the first conflicting field name.
 
 #### field TagPathError.Tag1
 
@@ -741,15 +709,11 @@ Field1 is the first conflicting field name.
 Tag1 string
 ```
 
-Tag1 is the first conflicting field tag.
-
 #### field TagPathError.Field2
 
 ```go
 Field2 string
 ```
-
-Field2 is the second conflicting field name.
 
 #### field TagPathError.Tag2
 
@@ -757,15 +721,11 @@ Field2 is the second conflicting field name.
 Tag2 string
 ```
 
-Tag2 is the second conflicting field tag.
-
 #### func TagPathError.Error
 
 ```go
 func (e *TagPathError) Error() string
 ```
-
-Error returns a description of the conflicting XML field paths.
 
 ### type Token
 
@@ -793,8 +753,6 @@ Implementations of Token are discouraged from returning a nil token with a nil e
 Token() (Token, error)
 ```
 
-Token returns the next token in the XML stream.
-
 ### type UnmarshalError
 
 ```go
@@ -808,8 +766,6 @@ An UnmarshalError represents an error in the unmarshaling process.
 ```go
 func (e UnmarshalError) Error() string
 ```
-
-Error returns the unmarshaling error description.
 
 ### type Unmarshaler
 
@@ -827,8 +783,6 @@ UnmarshalXML decodes a single XML element beginning with the given start element
 UnmarshalXML(d *Decoder, start StartElement) error
 ```
 
-UnmarshalXML decodes one XML element into the receiver.
-
 ### type UnmarshalerAttr
 
 ```go
@@ -845,8 +799,6 @@ UnmarshalXMLAttr decodes a single XML attribute. If it returns an error, the out
 UnmarshalXMLAttr(attr Attr) error
 ```
 
-UnmarshalXMLAttr decodes one XML attribute into the receiver.
-
 ### type UnsupportedTypeError
 
 ```go
@@ -861,15 +813,11 @@ UnsupportedTypeError is returned when [Marshal](xml.md#func-marshal) encounters 
 Type reflect.Type
 ```
 
-Type is the type that cannot be converted into XML.
-
 #### func UnsupportedTypeError.Error
 
 ```go
 func (e *UnsupportedTypeError) Error() string
 ```
-
-Error returns a description of the unsupported XML type.
 
 ## Notes
 

@@ -128,8 +128,8 @@ func indirect(a any) any {
 }
 
 var (
-	errorType = reflect.TypeOf((*error)(nil)).Elem()
-	fmtStringerType = reflect.TypeOf((*fmt.Stringer)(nil)).Elem()
+	errorType       = reflect.TypeFor[error]()
+	fmtStringerType = reflect.TypeFor[fmt.Stringer]()
 )
 
 // indirectToStringerOrError returns the value, after dereferencing as many times
@@ -151,22 +151,22 @@ func indirectToStringerOrError(a any) any {
 func stringify(args ...any) (string, contentType) {
 	if len(args) == 1 {
 		switch s := indirect(args[0]).(type) {
-			case string:
-				return s, contentTypePlain
-			case CSS:
-				return string(s), contentTypeCSS
-			case HTML:
-				return string(s), contentTypeHTML
-			case HTMLAttr:
-				return string(s), contentTypeHTMLAttr
-			case JS:
-				return string(s), contentTypeJS
-			case JSStr:
-				return string(s), contentTypeJSStr
-			case URL:
-				return string(s), contentTypeURL
-			case Srcset:
-				return string(s), contentTypeSrcset
+		case string:
+			return s, contentTypePlain
+		case CSS:
+			return string(s), contentTypeCSS
+		case HTML:
+			return string(s), contentTypeHTML
+		case HTMLAttr:
+			return string(s), contentTypeHTMLAttr
+		case JS:
+			return string(s), contentTypeJS
+		case JSStr:
+			return string(s), contentTypeJSStr
+		case URL:
+			return string(s), contentTypeURL
+		case Srcset:
+			return string(s), contentTypeSrcset
 		}
 	}
 	i := 0

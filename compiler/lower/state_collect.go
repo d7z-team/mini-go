@@ -34,10 +34,11 @@ func (l *lowerer) collectImports(program ast.Program) {
 				seenPath[path] = struct{}{}
 				l.importPaths = append(l.importPaths, path)
 			}
-			alias := importAlias(*decl.Import)
-			if alias == "_" || alias == "." || alias == "" {
+			binding, ok := l.semantic.ImportBinding(decl.NodeID)
+			if !ok {
 				continue
 			}
+			alias := binding.Name
 			fileImports[alias] = path
 			if existingPath, exists := l.imports[alias]; !exists {
 				l.imports[alias] = path
@@ -64,7 +65,7 @@ func (l *lowerer) collectDotImports(program ast.Program) {
 			l.dotImportsByFile[fileKey] = fileDotImports
 		}
 		for _, decl := range file.Decls {
-			if decl.Kind != ast.DeclImport || importAlias(*decl.Import) != "." {
+			if decl.Kind != ast.DeclImport || decl.Import.Alias != "." {
 				continue
 			}
 			modulePath := strings.TrimSpace(decl.Import.Path)

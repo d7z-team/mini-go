@@ -36,20 +36,23 @@ package math
 //	Remainder(x, ±Inf) = x
 //	Remainder(x, NaN) = NaN
 func Remainder(x, y float64) float64 {
+	if haveArchRemainder {
+		return archRemainder(x, y)
+	}
 	return remainder(x, y)
 }
 
 func remainder(x, y float64) float64 {
 	const (
-		Tiny = 4.45014771701440276618e-308 // 0x0020000000000000
+		Tiny    = 4.45014771701440276618e-308 // 0x0020000000000000
 		HalfMax = MaxFloat64 / 2
 	)
 	// special cases
 	switch {
-		case IsNaN(x) || IsNaN(y) || IsInf(x, 0) || y == 0:
-			return NaN()
-		case IsInf(y, 0):
-			return x
+	case IsNaN(x) || IsNaN(y) || IsInf(x, 0) || y == 0:
+		return NaN()
+	case IsInf(y, 0):
+		return x
 	}
 	sign := false
 	if x < 0 {
@@ -67,12 +70,12 @@ func remainder(x, y float64) float64 {
 		return 0
 	}
 	if y <= HalfMax {
-		x = Mod(x, y + y) // now x < 2y
+		x = Mod(x, y+y) // now x < 2y
 	}
 	if y < Tiny {
-		if x + x > y {
+		if x+x > y {
 			x -= y
-			if x + x >= y {
+			if x+x >= y {
 				x -= y
 			}
 		}

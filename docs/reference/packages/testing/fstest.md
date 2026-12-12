@@ -27,7 +27,7 @@ Package fstest implements support for testing implementations and users of file 
 ### func TestFS
 
 ```go
-func TestFS(filesystem fs.FS, expected ...string) error
+func TestFS(fsys fs.FS, expected ...string) error
 ```
 
 TestFS tests a file system implementation. It walks the entire tree of files in fsys, opening and checking that each file behaves correctly. Symbolic links are not followed, but their Lstat values are checked if the file system implements [fs.ReadLinkFS](../io/fs.md#type-readlinkfs). It also checks that the file system contains at least the expected files. As a special case, if no expected files are listed, fsys must be empty. Otherwise, fsys must contain at least the listed files; it can also contain others. The contents of fsys must not change concurrently with TestFS.
@@ -45,7 +45,7 @@ Typical usage inside a test is:
 ### type MapFS
 
 ```go
-type MapFS map[string] *MapFile
+type MapFS map[string]*MapFile
 ```
 
 A MapFS is a simple in-memory file system for use in tests, represented as a map from path names (arguments to Open) to information about the files, directories, or symbolic links they represent.
@@ -57,15 +57,13 @@ File system operations read directly from the map, so that the file system can b
 #### func MapFS.Glob
 
 ```go
-func (m MapFS) Glob(pattern string) ([]string, error)
+func (fsys MapFS) Glob(pattern string) ([]string, error)
 ```
-
-Glob returns the sorted paths in the MapFS that match pattern.
 
 #### func MapFS.Lstat
 
 ```go
-func (m MapFS) Lstat(name string) (fs.FileInfo, error)
+func (fsys MapFS) Lstat(name string) (fs.FileInfo, error)
 ```
 
 Lstat returns a FileInfo describing the named file. If the file is a symbolic link, the returned FileInfo describes the symbolic link. Lstat makes no attempt to follow the link.
@@ -73,7 +71,7 @@ Lstat returns a FileInfo describing the named file. If the file is a symbolic li
 #### func MapFS.Open
 
 ```go
-func (m MapFS) Open(name string) (fs.File, error)
+func (fsys MapFS) Open(name string) (fs.File, error)
 ```
 
 Open opens the named file after following any symbolic links.
@@ -81,23 +79,19 @@ Open opens the named file after following any symbolic links.
 #### func MapFS.ReadDir
 
 ```go
-func (m MapFS) ReadDir(name string) ([]fs.DirEntry, error)
+func (fsys MapFS) ReadDir(name string) ([]fs.DirEntry, error)
 ```
-
-ReadDir reads and sorts the directory entries for name.
 
 #### func MapFS.ReadFile
 
 ```go
-func (m MapFS) ReadFile(name string) ([]byte, error)
+func (fsys MapFS) ReadFile(name string) ([]byte, error)
 ```
-
-ReadFile returns a copy of the named file's data.
 
 #### func MapFS.ReadLink
 
 ```go
-func (m MapFS) ReadLink(name string) (string, error)
+func (fsys MapFS) ReadLink(name string) (string, error)
 ```
 
 ReadLink returns the destination of the named symbolic link.
@@ -105,18 +99,14 @@ ReadLink returns the destination of the named symbolic link.
 #### func MapFS.Stat
 
 ```go
-func (m MapFS) Stat(name string) (fs.FileInfo, error)
+func (fsys MapFS) Stat(name string) (fs.FileInfo, error)
 ```
-
-Stat returns information describing the named file or synthesized directory.
 
 #### func MapFS.Sub
 
 ```go
-func (m MapFS) Sub(dir string) (fs.FS, error)
+func (fsys MapFS) Sub(dir string) (fs.FS, error)
 ```
-
-Sub returns a file system rooted at dir.
 
 ### type MapFile
 

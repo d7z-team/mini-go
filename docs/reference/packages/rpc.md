@@ -130,7 +130,7 @@ ContractProtocol identifies generated MRPC method contracts.
 ### const ValueBool
 
 ```go
-
+const ValueBool ValueKind = 1
 ```
 
 ValueBool identifies the bool wire body.
@@ -138,7 +138,7 @@ ValueBool identifies the bool wire body.
 ### const ValueBytes
 
 ```go
-
+const ValueBytes ValueKind = 7
 ```
 
 ValueBytes identifies the bytes wire body.
@@ -146,7 +146,7 @@ ValueBytes identifies the bytes wire body.
 ### const ValueComplex
 
 ```go
-
+const ValueComplex ValueKind = 5
 ```
 
 ValueComplex identifies the complex wire body.
@@ -154,7 +154,7 @@ ValueComplex identifies the complex wire body.
 ### const ValueFloat
 
 ```go
-
+const ValueFloat ValueKind = 4
 ```
 
 ValueFloat identifies the float wire body.
@@ -162,7 +162,7 @@ ValueFloat identifies the float wire body.
 ### const ValueInt
 
 ```go
-
+const ValueInt ValueKind = 2
 ```
 
 ValueInt identifies the int wire body.
@@ -170,7 +170,7 @@ ValueInt identifies the int wire body.
 ### const ValueMap
 
 ```go
-
+const ValueMap ValueKind = 9
 ```
 
 ValueMap identifies the map wire body.
@@ -186,7 +186,7 @@ ValueNil identifies the nil wire body.
 ### const ValueOptional
 
 ```go
-
+const ValueOptional ValueKind = 11
 ```
 
 ValueOptional identifies the optional wire body.
@@ -194,7 +194,7 @@ ValueOptional identifies the optional wire body.
 ### const ValueResource
 
 ```go
-
+const ValueResource ValueKind = 12
 ```
 
 ValueResource identifies the resource wire body.
@@ -202,7 +202,7 @@ ValueResource identifies the resource wire body.
 ### const ValueSlice
 
 ```go
-
+const ValueSlice ValueKind = 8
 ```
 
 ValueSlice identifies the slice wire body.
@@ -210,7 +210,7 @@ ValueSlice identifies the slice wire body.
 ### const ValueString
 
 ```go
-
+const ValueString ValueKind = 6
 ```
 
 ValueString identifies the string wire body.
@@ -218,7 +218,7 @@ ValueString identifies the string wire body.
 ### const ValueStruct
 
 ```go
-
+const ValueStruct ValueKind = 10
 ```
 
 ValueStruct identifies the struct wire body.
@@ -226,7 +226,7 @@ ValueStruct identifies the struct wire body.
 ### const ValueUint
 
 ```go
-
+const ValueUint ValueKind = 3
 ```
 
 ValueUint identifies the uint wire body.
@@ -518,7 +518,7 @@ ValueTypes is the canonical vocabulary used by the bound Endpoint codec.
 ### type EncodedResourceHandler
 
 ```go
-type EncodedResourceHandler func(*Context, Method, *EncodedValues) (*EncodedValues, error
+type EncodedResourceHandler func(*Context, Method, *EncodedValues) (*EncodedValues, error)
 ```
 
 EncodedResourceHandler serves resource calls without dynamic value trees.
@@ -702,7 +702,7 @@ Value is the encoded field value.
 ### type ImportFunc
 
 ```go
-type ImportFunc func(uint64, uint64, uint64, int64, []byte) ([]byte, string, int
+type ImportFunc func(uint64, uint64, uint64, int64, []byte) ([]byte, string, int)
 ```
 
 ImportFunc is the generated method adapter for a bound service or resource.
@@ -822,7 +822,7 @@ TypeHash fixes the resource method contract.
 ### type ResourceHandler
 
 ```go
-type ResourceHandler func(*Context, Method, []Value) ([]Value, error
+type ResourceHandler func(*Context, Method, []Value) ([]Value, error)
 ```
 
 ResourceHandler dispatches methods for one generated resource implementation.

@@ -18,16 +18,13 @@ var textFormat = "%s" // Changed to "%q" in tests for better error messages.
 // The interface contains an unexported method so that only
 // types local to this package can satisfy it.
 type Node interface {
-	// Type returns the node's type.
 	Type() NodeType
-	// String returns the canonical template representation of the node.
 	String() string
 	// Copy does a deep copy of the Node and all its components.
 	// To avoid type assertions, some XxxNodes also have specialized
 	// CopyXxx methods that return *XxxNode.
 	Copy() Node
-	// Position returns the byte position of the node in the original input.
-	Position() Pos
+	Position() Pos // byte position of start of node in full original input string
 	// tree returns the containing *Tree.
 	// It is unexported so all implementations of Node are in this package.
 	tree() *Tree
@@ -42,7 +39,6 @@ type NodeType int
 // this template was parsed.
 type Pos int
 
-// Position returns p.
 func (p Pos) Position() Pos {
 	return p
 }
@@ -54,30 +50,29 @@ func (t NodeType) Type() NodeType {
 }
 
 const (
-	// NodeText identifies a plain-text node.
-	NodeText NodeType = iota // Plain text.
-	NodeAction // A non-control action such as a field evaluation.
-	NodeBool // A boolean constant.
-	NodeChain // A sequence of field accesses.
-	NodeCommand // An element of a pipeline.
-	NodeDot // The cursor, dot.
-	nodeElse // An else action. Not added to tree.
-	nodeEnd // An end action. Not added to tree.
-	NodeField // A field or method name.
-	NodeIdentifier // An identifier; always a function name.
-	NodeIf // An if action.
-	NodeList // A list of Nodes.
-	NodeNil // An untyped nil constant.
-	NodeNumber // A numerical constant.
-	NodePipe // A pipeline of commands.
-	NodeRange // A range action.
-	NodeString // A string constant.
-	NodeTemplate // A template invocation action.
-	NodeVariable // A $ variable.
-	NodeWith // A with action.
-	NodeComment // A comment.
-	NodeBreak // A break action.
-	NodeContinue // A continue action.
+	NodeText       NodeType = iota // Plain text.
+	NodeAction                     // A non-control action such as a field evaluation.
+	NodeBool                       // A boolean constant.
+	NodeChain                      // A sequence of field accesses.
+	NodeCommand                    // An element of a pipeline.
+	NodeDot                        // The cursor, dot.
+	nodeElse                       // An else action. Not added to tree.
+	nodeEnd                        // An end action. Not added to tree.
+	NodeField                      // A field or method name.
+	NodeIdentifier                 // An identifier; always a function name.
+	NodeIf                         // An if action.
+	NodeList                       // A list of Nodes.
+	NodeNil                        // An untyped nil constant.
+	NodeNumber                     // A numerical constant.
+	NodePipe                       // A pipeline of commands.
+	NodeRange                      // A range action.
+	NodeString                     // A string constant.
+	NodeTemplate                   // A template invocation action.
+	NodeVariable                   // A $ variable.
+	NodeWith                       // A with action.
+	NodeComment                    // A comment.
+	NodeBreak                      // A break action.
+	NodeContinue                   // A continue action.
 )
 
 // Nodes.
@@ -86,7 +81,7 @@ const (
 type ListNode struct {
 	NodeType
 	Pos
-	tr *Tree
+	tr    *Tree
 	Nodes []Node // The element nodes in lexical order.
 }
 
@@ -102,7 +97,6 @@ func (l *ListNode) tree() *Tree {
 	return l.tr
 }
 
-// String returns the canonical template representation of the node.
 func (l *ListNode) String() string {
 	var sb strings.Builder
 	l.writeTo(&sb)
@@ -115,7 +109,6 @@ func (l *ListNode) writeTo(sb *strings.Builder) {
 	}
 }
 
-// CopyList returns a deep copy of the list.
 func (l *ListNode) CopyList() *ListNode {
 	if l == nil {
 		return l
@@ -127,7 +120,6 @@ func (l *ListNode) CopyList() *ListNode {
 	return n
 }
 
-// Copy returns a deep copy of the node.
 func (l *ListNode) Copy() Node {
 	return l.CopyList()
 }
@@ -136,7 +128,7 @@ func (l *ListNode) Copy() Node {
 type TextNode struct {
 	NodeType
 	Pos
-	tr *Tree
+	tr   *Tree
 	Text []byte // The text; may span newlines.
 }
 
@@ -144,7 +136,6 @@ func (t *Tree) newText(pos Pos, text string) *TextNode {
 	return &TextNode{tr: t, NodeType: NodeText, Pos: pos, Text: []byte(text)}
 }
 
-// String returns the canonical template representation of the node.
 func (t *TextNode) String() string {
 	return fmt.Sprintf(textFormat, t.Text)
 }
@@ -157,7 +148,6 @@ func (t *TextNode) tree() *Tree {
 	return t.tr
 }
 
-// Copy returns a deep copy of the node.
 func (t *TextNode) Copy() Node {
 	return &TextNode{tr: t.tr, NodeType: NodeText, Pos: t.Pos, Text: append([]byte{}, t.Text...)}
 }
@@ -166,7 +156,7 @@ func (t *TextNode) Copy() Node {
 type CommentNode struct {
 	NodeType
 	Pos
-	tr *Tree
+	tr   *Tree
 	Text string // Comment text.
 }
 
@@ -174,7 +164,6 @@ func (t *Tree) newComment(pos Pos, text string) *CommentNode {
 	return &CommentNode{tr: t, NodeType: NodeComment, Pos: pos, Text: text}
 }
 
-// String returns the canonical template representation of the node.
 func (c *CommentNode) String() string {
 	var sb strings.Builder
 	c.writeTo(&sb)
@@ -182,16 +171,15 @@ func (c *CommentNode) String() string {
 }
 
 func (c *CommentNode) writeTo(sb *strings.Builder) {
-	sb.WriteString("{{")
+	sb.WriteString(c.tr.leftDelim)
 	sb.WriteString(c.Text)
-	sb.WriteString("}}")
+	sb.WriteString(c.tr.rightDelim)
 }
 
 func (c *CommentNode) tree() *Tree {
 	return c.tr
 }
 
-// Copy returns a deep copy of the node.
 func (c *CommentNode) Copy() Node {
 	return &CommentNode{tr: c.tr, NodeType: NodeComment, Pos: c.Pos, Text: c.Text}
 }
@@ -200,14 +188,14 @@ func (c *CommentNode) Copy() Node {
 type PipeNode struct {
 	NodeType
 	Pos
-	tr *Tree
-	Line int // The line number in the input. Deprecated: Kept for compatibility.
-	IsAssign bool // The variables are being assigned, not declared.
-	Decl [] *VariableNode // Variables in lexical order.
-	Cmds [] *CommandNode // The commands in lexical order.
+	tr       *Tree
+	Line     int             // The line number in the input. Deprecated: Kept for compatibility.
+	IsAssign bool            // The variables are being assigned, not declared.
+	Decl     []*VariableNode // Variables in lexical order.
+	Cmds     []*CommandNode  // The commands in lexical order.
 }
 
-func (t *Tree) newPipeline(pos Pos, line int, vars [] *VariableNode) *PipeNode {
+func (t *Tree) newPipeline(pos Pos, line int, vars []*VariableNode) *PipeNode {
 	return &PipeNode{tr: t, NodeType: NodePipe, Pos: pos, Line: line, Decl: vars}
 }
 
@@ -215,7 +203,6 @@ func (p *PipeNode) append(command *CommandNode) {
 	p.Cmds = append(p.Cmds, command)
 }
 
-// String returns the canonical template representation of the node.
 func (p *PipeNode) String() string {
 	var sb strings.Builder
 	p.writeTo(&sb)
@@ -248,12 +235,11 @@ func (p *PipeNode) tree() *Tree {
 	return p.tr
 }
 
-// CopyPipe returns a deep copy of the pipeline.
 func (p *PipeNode) CopyPipe() *PipeNode {
 	if p == nil {
 		return p
 	}
-	vars := make([] *VariableNode, len(p.Decl))
+	vars := make([]*VariableNode, len(p.Decl))
 	for i, d := range p.Decl {
 		vars[i] = d.Copy().(*VariableNode)
 	}
@@ -265,7 +251,6 @@ func (p *PipeNode) CopyPipe() *PipeNode {
 	return n
 }
 
-// Copy returns a deep copy of the node.
 func (p *PipeNode) Copy() Node {
 	return p.CopyPipe()
 }
@@ -276,8 +261,8 @@ func (p *PipeNode) Copy() Node {
 type ActionNode struct {
 	NodeType
 	Pos
-	tr *Tree
-	Line int // The line number in the input. Deprecated: Kept for compatibility.
+	tr   *Tree
+	Line int       // The line number in the input. Deprecated: Kept for compatibility.
 	Pipe *PipeNode // The pipeline in the action.
 }
 
@@ -285,7 +270,6 @@ func (t *Tree) newAction(pos Pos, line int, pipe *PipeNode) *ActionNode {
 	return &ActionNode{tr: t, NodeType: NodeAction, Pos: pos, Line: line, Pipe: pipe}
 }
 
-// String returns the canonical template representation of the node.
 func (a *ActionNode) String() string {
 	var sb strings.Builder
 	a.writeTo(&sb)
@@ -293,16 +277,15 @@ func (a *ActionNode) String() string {
 }
 
 func (a *ActionNode) writeTo(sb *strings.Builder) {
-	sb.WriteString("{{")
+	sb.WriteString(a.tr.leftDelim)
 	a.Pipe.writeTo(sb)
-	sb.WriteString("}}")
+	sb.WriteString(a.tr.rightDelim)
 }
 
 func (a *ActionNode) tree() *Tree {
 	return a.tr
 }
 
-// Copy returns a deep copy of the node.
 func (a *ActionNode) Copy() Node {
 	return a.tr.newAction(a.Pos, a.Line, a.Pipe.CopyPipe())
 }
@@ -311,7 +294,7 @@ func (a *ActionNode) Copy() Node {
 type CommandNode struct {
 	NodeType
 	Pos
-	tr *Tree
+	tr   *Tree
 	Args []Node // Arguments in lexical order: Identifier, field, or constant.
 }
 
@@ -323,7 +306,6 @@ func (c *CommandNode) append(arg Node) {
 	c.Args = append(c.Args, arg)
 }
 
-// String returns the canonical template representation of the node.
 func (c *CommandNode) String() string {
 	var sb strings.Builder
 	c.writeTo(&sb)
@@ -349,7 +331,6 @@ func (c *CommandNode) tree() *Tree {
 	return c.tr
 }
 
-// Copy returns a deep copy of the node.
 func (c *CommandNode) Copy() Node {
 	if c == nil {
 		return c
@@ -365,7 +346,7 @@ func (c *CommandNode) Copy() Node {
 type IdentifierNode struct {
 	NodeType
 	Pos
-	tr *Tree
+	tr    *Tree
 	Ident string // The identifier's name.
 }
 
@@ -374,19 +355,22 @@ func NewIdentifier(ident string) *IdentifierNode {
 	return &IdentifierNode{NodeType: NodeIdentifier, Ident: ident}
 }
 
-// SetPos sets the position and returns i for chained construction.
+// SetPos sets the position. [NewIdentifier] is a public method so we can't modify its signature.
+// Chained for convenience.
+// TODO: fix one day?
 func (i *IdentifierNode) SetPos(pos Pos) *IdentifierNode {
 	i.Pos = pos
 	return i
 }
 
-// SetTree sets the parent tree and returns i for chained construction.
+// SetTree sets the parent tree for the node. [NewIdentifier] is a public method so we can't modify its signature.
+// Chained for convenience.
+// TODO: fix one day?
 func (i *IdentifierNode) SetTree(t *Tree) *IdentifierNode {
 	i.tr = t
 	return i
 }
 
-// String returns the identifier text.
 func (i *IdentifierNode) String() string {
 	return i.Ident
 }
@@ -399,7 +383,6 @@ func (i *IdentifierNode) tree() *Tree {
 	return i.tr
 }
 
-// Copy returns a deep copy of the node.
 func (i *IdentifierNode) Copy() Node {
 	return NewIdentifier(i.Ident).SetTree(i.tr).SetPos(i.Pos)
 }
@@ -409,7 +392,7 @@ func (i *IdentifierNode) Copy() Node {
 type VariableNode struct {
 	NodeType
 	Pos
-	tr *Tree
+	tr    *Tree
 	Ident []string // Variable name and fields in lexical order.
 }
 
@@ -417,7 +400,6 @@ func (t *Tree) newVariable(pos Pos, ident string) *VariableNode {
 	return &VariableNode{tr: t, NodeType: NodeVariable, Pos: pos, Ident: strings.Split(ident, ".")}
 }
 
-// String returns the canonical template representation of the node.
 func (v *VariableNode) String() string {
 	var sb strings.Builder
 	v.writeTo(&sb)
@@ -437,7 +419,6 @@ func (v *VariableNode) tree() *Tree {
 	return v.tr
 }
 
-// Copy returns a deep copy of the node.
 func (v *VariableNode) Copy() Node {
 	return &VariableNode{tr: v.tr, NodeType: NodeVariable, Pos: v.Pos, Ident: append([]string{}, v.Ident...)}
 }
@@ -453,13 +434,13 @@ func (t *Tree) newDot(pos Pos) *DotNode {
 	return &DotNode{tr: t, NodeType: NodeDot, Pos: pos}
 }
 
-// Type returns [NodeDot].
 func (d *DotNode) Type() NodeType {
-	// Return the fixed kind instead of the embedded field value.
+	// Override method on embedded NodeType for API compatibility.
+	// TODO: Not really a problem; could change API without effect but
+	// api tool complains.
 	return NodeDot
 }
 
-// String returns a dot.
 func (d *DotNode) String() string {
 	return "."
 }
@@ -472,7 +453,6 @@ func (d *DotNode) tree() *Tree {
 	return d.tr
 }
 
-// Copy returns a deep copy of the node.
 func (d *DotNode) Copy() Node {
 	return d.tr.newDot(d.Pos)
 }
@@ -488,13 +468,13 @@ func (t *Tree) newNil(pos Pos) *NilNode {
 	return &NilNode{tr: t, NodeType: NodeNil, Pos: pos}
 }
 
-// Type returns [NodeNil].
 func (n *NilNode) Type() NodeType {
-	// Return the fixed kind instead of the embedded field value.
+	// Override method on embedded NodeType for API compatibility.
+	// TODO: Not really a problem; could change API without effect but
+	// api tool complains.
 	return NodeNil
 }
 
-// String returns the nil literal.
 func (n *NilNode) String() string {
 	return "nil"
 }
@@ -507,7 +487,6 @@ func (n *NilNode) tree() *Tree {
 	return n.tr
 }
 
-// Copy returns a deep copy of the node.
 func (n *NilNode) Copy() Node {
 	return n.tr.newNil(n.Pos)
 }
@@ -518,7 +497,7 @@ func (n *NilNode) Copy() Node {
 type FieldNode struct {
 	NodeType
 	Pos
-	tr *Tree
+	tr    *Tree
 	Ident []string // The identifiers in lexical order.
 }
 
@@ -526,7 +505,6 @@ func (t *Tree) newField(pos Pos, ident string) *FieldNode {
 	return &FieldNode{tr: t, NodeType: NodeField, Pos: pos, Ident: strings.Split(ident[1:], ".")} // [1:] to drop leading period
 }
 
-// String returns the canonical field chain.
 func (f *FieldNode) String() string {
 	var sb strings.Builder
 	f.writeTo(&sb)
@@ -544,7 +522,6 @@ func (f *FieldNode) tree() *Tree {
 	return f.tr
 }
 
-// Copy returns a deep copy of the node.
 func (f *FieldNode) Copy() Node {
 	return &FieldNode{tr: f.tr, NodeType: NodeField, Pos: f.Pos, Ident: append([]string{}, f.Ident...)}
 }
@@ -555,9 +532,8 @@ func (f *FieldNode) Copy() Node {
 type ChainNode struct {
 	NodeType
 	Pos
-	tr *Tree
-	// Node is the term at the start of the chain.
-	Node Node
+	tr    *Tree
+	Node  Node
 	Field []string // The identifiers in lexical order.
 }
 
@@ -577,7 +553,6 @@ func (c *ChainNode) Add(field string) {
 	c.Field = append(c.Field, field)
 }
 
-// String returns the canonical template representation of the node.
 func (c *ChainNode) String() string {
 	var sb strings.Builder
 	c.writeTo(&sb)
@@ -602,7 +577,6 @@ func (c *ChainNode) tree() *Tree {
 	return c.tr
 }
 
-// Copy returns a deep copy of the node.
 func (c *ChainNode) Copy() Node {
 	return &ChainNode{tr: c.tr, NodeType: NodeChain, Pos: c.Pos, Node: c.Node, Field: append([]string{}, c.Field...)}
 }
@@ -611,7 +585,7 @@ func (c *ChainNode) Copy() Node {
 type BoolNode struct {
 	NodeType
 	Pos
-	tr *Tree
+	tr   *Tree
 	True bool // The value of the boolean constant.
 }
 
@@ -619,7 +593,6 @@ func (t *Tree) newBool(pos Pos, true bool) *BoolNode {
 	return &BoolNode{tr: t, NodeType: NodeBool, Pos: pos, True: true}
 }
 
-// String returns the boolean literal.
 func (b *BoolNode) String() string {
 	if b.True {
 		return "true"
@@ -635,7 +608,6 @@ func (b *BoolNode) tree() *Tree {
 	return b.tr
 }
 
-// Copy returns a deep copy of the node.
 func (b *BoolNode) Copy() Node {
 	return b.tr.newBool(b.Pos, b.True)
 }
@@ -646,49 +618,48 @@ func (b *BoolNode) Copy() Node {
 type NumberNode struct {
 	NodeType
 	Pos
-	tr *Tree
-	IsInt bool // Number has an integral value.
-	IsUint bool // Number has an unsigned integral value.
-	IsFloat bool // Number has a floating-point value.
-	IsComplex bool // Number is complex.
-	Int64 int64 // The signed integer value.
-	Uint64 uint64 // The unsigned integer value.
-	Float64 float64 // The floating-point value.
+	tr         *Tree
+	IsInt      bool       // Number has an integral value.
+	IsUint     bool       // Number has an unsigned integral value.
+	IsFloat    bool       // Number has a floating-point value.
+	IsComplex  bool       // Number is complex.
+	Int64      int64      // The signed integer value.
+	Uint64     uint64     // The unsigned integer value.
+	Float64    float64    // The floating-point value.
 	Complex128 complex128 // The complex value.
-	Text string // The original textual representation from the input.
+	Text       string     // The original textual representation from the input.
 }
 
 func (t *Tree) newNumber(pos Pos, text string, typ itemType) (*NumberNode, error) {
 	n := &NumberNode{tr: t, NodeType: NodeNumber, Pos: pos, Text: text}
 	switch typ {
-		case itemCharConstant:
-			rune, _, tail, err := strconv.UnquoteChar(text[1:], text[0])
-			if err != nil {
-				return nil, err
-			}
-			if tail != "'" {
-				return nil, fmt.Errorf("malformed character constant: %s", text)
-			}
-			n.Int64 = int64(rune)
-			n.IsInt = true
-			n.Uint64 = uint64(rune)
-			n.IsUint = true
-			n.Float64 = float64(rune) // odd but those are the rules.
-			n.IsFloat = true
-			return n, nil
-		case itemComplex:
-			value, err := strconv.ParseComplex(text, 128)
-			if err != nil {
-				return nil, err
-			}
-			n.Complex128 = value
-			n.IsComplex = true
-			n.simplifyComplex()
-			return n, nil
+	case itemCharConstant:
+		rune, _, tail, err := strconv.UnquoteChar(text[1:], text[0])
+		if err != nil {
+			return nil, err
+		}
+		if tail != "'" {
+			return nil, fmt.Errorf("malformed character constant: %s", text)
+		}
+		n.Int64 = int64(rune)
+		n.IsInt = true
+		n.Uint64 = uint64(rune)
+		n.IsUint = true
+		n.Float64 = float64(rune) // odd but those are the rules.
+		n.IsFloat = true
+		return n, nil
+	case itemComplex:
+		// fmt.Sscan can parse the pair, so let it do the work.
+		if _, err := fmt.Sscan(text, &n.Complex128); err != nil {
+			return nil, err
+		}
+		n.IsComplex = true
+		n.simplifyComplex()
+		return n, nil
 	}
 	// Imaginary constants can only be complex unless they are zero.
-	if len(text) > 0 && text[len(text) - 1] == 'i' {
-		f, err := strconv.ParseFloat(text[:len(text) - 1], 64)
+	if len(text) > 0 && text[len(text)-1] == 'i' {
+		f, err := strconv.ParseFloat(text[:len(text)-1], 64)
 		if err == nil {
 			n.IsComplex = true
 			n.Complex128 = complex(0, f)
@@ -762,7 +733,6 @@ func (n *NumberNode) simplifyComplex() {
 	}
 }
 
-// String returns the original number literal.
 func (n *NumberNode) String() string {
 	return n.Text
 }
@@ -775,7 +745,6 @@ func (n *NumberNode) tree() *Tree {
 	return n.tr
 }
 
-// Copy returns a deep copy of the node.
 func (n *NumberNode) Copy() Node {
 	nn := new(NumberNode)
 	*nn = *n // Easy, fast, correct.
@@ -786,16 +755,15 @@ func (n *NumberNode) Copy() Node {
 type StringNode struct {
 	NodeType
 	Pos
-	tr *Tree
+	tr     *Tree
 	Quoted string // The original text of the string, with quotes.
-	Text string // The string, after quote processing.
+	Text   string // The string, after quote processing.
 }
 
 func (t *Tree) newString(pos Pos, orig, text string) *StringNode {
 	return &StringNode{tr: t, NodeType: NodeString, Pos: pos, Quoted: orig, Text: text}
 }
 
-// String returns the quoted string literal.
 func (s *StringNode) String() string {
 	return s.Quoted
 }
@@ -808,7 +776,6 @@ func (s *StringNode) tree() *Tree {
 	return s.tr
 }
 
-// Copy returns a deep copy of the node.
 func (s *StringNode) Copy() Node {
 	return s.tr.newString(s.Pos, s.Quoted, s.Text)
 }
@@ -826,7 +793,7 @@ func (t *Tree) newEnd(pos Pos) *endNode {
 }
 
 func (e *endNode) String() string {
-	return "{{end}}"
+	return e.tr.leftDelim + "end" + e.tr.rightDelim
 }
 
 func (e *endNode) writeTo(sb *strings.Builder) {
@@ -845,7 +812,7 @@ func (e *endNode) Copy() Node {
 type elseNode struct {
 	NodeType
 	Pos
-	tr *Tree
+	tr   *Tree
 	Line int // The line number in the input. Deprecated: Kept for compatibility.
 }
 
@@ -858,7 +825,7 @@ func (e *elseNode) Type() NodeType {
 }
 
 func (e *elseNode) String() string {
-	return "{{else}}"
+	return e.tr.leftDelim + "else" + e.tr.rightDelim
 }
 
 func (e *elseNode) writeTo(sb *strings.Builder) {
@@ -877,14 +844,13 @@ func (e *elseNode) Copy() Node {
 type BranchNode struct {
 	NodeType
 	Pos
-	tr *Tree
-	Line int // The line number in the input. Deprecated: Kept for compatibility.
-	Pipe *PipeNode // The pipeline to be evaluated.
-	List *ListNode // What to execute if the value is non-empty.
+	tr       *Tree
+	Line     int       // The line number in the input. Deprecated: Kept for compatibility.
+	Pipe     *PipeNode // The pipeline to be evaluated.
+	List     *ListNode // What to execute if the value is non-empty.
 	ElseList *ListNode // What to execute if the value is empty (nil if absent).
 }
 
-// String returns the canonical template representation of the branch.
 func (b *BranchNode) String() string {
 	var sb strings.Builder
 	b.writeTo(&sb)
@@ -894,43 +860,46 @@ func (b *BranchNode) String() string {
 func (b *BranchNode) writeTo(sb *strings.Builder) {
 	name := ""
 	switch b.NodeType {
-		case NodeIf:
-			name = "if"
-		case NodeRange:
-			name = "range"
-		case NodeWith:
-			name = "with"
-		default:
-			panic("unknown branch type")
+	case NodeIf:
+		name = "if"
+	case NodeRange:
+		name = "range"
+	case NodeWith:
+		name = "with"
+	default:
+		panic("unknown branch type")
 	}
-	sb.WriteString("{{")
+	sb.WriteString(b.tr.leftDelim)
 	sb.WriteString(name)
 	sb.WriteByte(' ')
 	b.Pipe.writeTo(sb)
-	sb.WriteString("}}")
+	sb.WriteString(b.tr.rightDelim)
 	b.List.writeTo(sb)
 	if b.ElseList != nil {
-		sb.WriteString("{{else}}")
+		sb.WriteString(b.tr.leftDelim)
+		sb.WriteString("else")
+		sb.WriteString(b.tr.rightDelim)
 		b.ElseList.writeTo(sb)
 	}
-	sb.WriteString("{{end}}")
+	sb.WriteString(b.tr.leftDelim)
+	sb.WriteString("end")
+	sb.WriteString(b.tr.rightDelim)
 }
 
 func (b *BranchNode) tree() *Tree {
 	return b.tr
 }
 
-// Copy returns a deep copy of the branch.
 func (b *BranchNode) Copy() Node {
 	switch b.NodeType {
-		case NodeIf:
-			return b.tr.newIf(b.Pos, b.Line, b.Pipe, b.List, b.ElseList)
-		case NodeRange:
-			return b.tr.newRange(b.Pos, b.Line, b.Pipe, b.List, b.ElseList)
-		case NodeWith:
-			return b.tr.newWith(b.Pos, b.Line, b.Pipe, b.List, b.ElseList)
-		default:
-			panic("unknown branch type")
+	case NodeIf:
+		return b.tr.newIf(b.Pos, b.Line, b.Pipe, b.List, b.ElseList)
+	case NodeRange:
+		return b.tr.newRange(b.Pos, b.Line, b.Pipe, b.List, b.ElseList)
+	case NodeWith:
+		return b.tr.newWith(b.Pos, b.Line, b.Pipe, b.List, b.ElseList)
+	default:
+		panic("unknown branch type")
 	}
 }
 
@@ -943,7 +912,6 @@ func (t *Tree) newIf(pos Pos, line int, pipe *PipeNode, list, elseList *ListNode
 	return &IfNode{BranchNode{tr: t, NodeType: NodeIf, Pos: pos, Line: line, Pipe: pipe, List: list, ElseList: elseList}}
 }
 
-// Copy returns a deep copy of the node.
 func (i *IfNode) Copy() Node {
 	return i.tr.newIf(i.Pos, i.Line, i.Pipe.CopyPipe(), i.List.CopyList(), i.ElseList.CopyList())
 }
@@ -953,7 +921,6 @@ type BreakNode struct {
 	tr *Tree
 	NodeType
 	Pos
-	// Line is the source line containing the action.
 	Line int
 }
 
@@ -961,30 +928,16 @@ func (t *Tree) newBreak(pos Pos, line int) *BreakNode {
 	return &BreakNode{tr: t, NodeType: NodeBreak, Pos: pos, Line: line}
 }
 
-// Copy returns a deep copy of the node.
-func (b *BreakNode) Copy() Node {
-	return b.tr.newBreak(b.Pos, b.Line)
-}
-
-// String returns the break action.
-func (b *BreakNode) String() string {
-	return "{{break}}"
-}
-
-func (b *BreakNode) tree() *Tree {
-	return b.tr
-}
-
-func (b *BreakNode) writeTo(sb *strings.Builder) {
-	sb.WriteString("{{break}}")
-}
+func (b *BreakNode) Copy() Node                  { return b.tr.newBreak(b.Pos, b.Line) }
+func (b *BreakNode) String() string              { return b.tr.leftDelim + "break" + b.tr.rightDelim }
+func (b *BreakNode) tree() *Tree                 { return b.tr }
+func (b *BreakNode) writeTo(sb *strings.Builder) { sb.WriteString(b.String()) }
 
 // ContinueNode represents a {{continue}} action.
 type ContinueNode struct {
 	tr *Tree
 	NodeType
 	Pos
-	// Line is the source line containing the action.
 	Line int
 }
 
@@ -992,23 +945,10 @@ func (t *Tree) newContinue(pos Pos, line int) *ContinueNode {
 	return &ContinueNode{tr: t, NodeType: NodeContinue, Pos: pos, Line: line}
 }
 
-// Copy returns a deep copy of the node.
-func (c *ContinueNode) Copy() Node {
-	return c.tr.newContinue(c.Pos, c.Line)
-}
-
-// String returns the continue action.
-func (c *ContinueNode) String() string {
-	return "{{continue}}"
-}
-
-func (c *ContinueNode) tree() *Tree {
-	return c.tr
-}
-
-func (c *ContinueNode) writeTo(sb *strings.Builder) {
-	sb.WriteString("{{continue}}")
-}
+func (c *ContinueNode) Copy() Node                  { return c.tr.newContinue(c.Pos, c.Line) }
+func (c *ContinueNode) String() string              { return c.tr.leftDelim + "continue" + c.tr.rightDelim }
+func (c *ContinueNode) tree() *Tree                 { return c.tr }
+func (c *ContinueNode) writeTo(sb *strings.Builder) { sb.WriteString(c.String()) }
 
 // RangeNode represents a {{range}} action and its commands.
 type RangeNode struct {
@@ -1019,7 +959,6 @@ func (t *Tree) newRange(pos Pos, line int, pipe *PipeNode, list, elseList *ListN
 	return &RangeNode{BranchNode{tr: t, NodeType: NodeRange, Pos: pos, Line: line, Pipe: pipe, List: list, ElseList: elseList}}
 }
 
-// Copy returns a deep copy of the node.
 func (r *RangeNode) Copy() Node {
 	return r.tr.newRange(r.Pos, r.Line, r.Pipe.CopyPipe(), r.List.CopyList(), r.ElseList.CopyList())
 }
@@ -1033,7 +972,6 @@ func (t *Tree) newWith(pos Pos, line int, pipe *PipeNode, list, elseList *ListNo
 	return &WithNode{BranchNode{tr: t, NodeType: NodeWith, Pos: pos, Line: line, Pipe: pipe, List: list, ElseList: elseList}}
 }
 
-// Copy returns a deep copy of the node.
 func (w *WithNode) Copy() Node {
 	return w.tr.newWith(w.Pos, w.Line, w.Pipe.CopyPipe(), w.List.CopyList(), w.ElseList.CopyList())
 }
@@ -1042,9 +980,9 @@ func (w *WithNode) Copy() Node {
 type TemplateNode struct {
 	NodeType
 	Pos
-	tr *Tree
-	Line int // The line number in the input. Deprecated: Kept for compatibility.
-	Name string // The name of the template (unquoted).
+	tr   *Tree
+	Line int       // The line number in the input. Deprecated: Kept for compatibility.
+	Name string    // The name of the template (unquoted).
 	Pipe *PipeNode // The command to evaluate as dot for the template.
 }
 
@@ -1052,7 +990,6 @@ func (t *Tree) newTemplate(pos Pos, line int, name string, pipe *PipeNode) *Temp
 	return &TemplateNode{tr: t, NodeType: NodeTemplate, Pos: pos, Line: line, Name: name, Pipe: pipe}
 }
 
-// String returns the canonical template invocation.
 func (t *TemplateNode) String() string {
 	var sb strings.Builder
 	t.writeTo(&sb)
@@ -1060,20 +997,20 @@ func (t *TemplateNode) String() string {
 }
 
 func (t *TemplateNode) writeTo(sb *strings.Builder) {
-	sb.WriteString("{{template ")
+	sb.WriteString(t.tr.leftDelim)
+	sb.WriteString("template ")
 	sb.WriteString(strconv.Quote(t.Name))
 	if t.Pipe != nil {
 		sb.WriteByte(' ')
 		t.Pipe.writeTo(sb)
 	}
-	sb.WriteString("}}")
+	sb.WriteString(t.tr.rightDelim)
 }
 
 func (t *TemplateNode) tree() *Tree {
 	return t.tr
 }
 
-// Copy returns a deep copy of the node.
 func (t *TemplateNode) Copy() Node {
 	return t.tr.newTemplate(t.Pos, t.Line, t.Name, t.Pipe.CopyPipe())
 }

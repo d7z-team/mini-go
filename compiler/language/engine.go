@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 
@@ -114,6 +115,7 @@ func newEngine(ctx context.Context, config Config, analyze bool) (*Engine, error
 	if err != nil {
 		discoveryDiagnostics = append(discoveryDiagnostics, source.Diagnostic{Code: "workspace.source.read", Severity: source.SeverityError, Message: err.Error()})
 	}
+	paths = slices.DeleteFunc(slices.Clone(paths), workspace.IsPrivateStandardPath)
 	for _, modulePath := range paths {
 		if err := ctx.Err(); err != nil {
 			return nil, err

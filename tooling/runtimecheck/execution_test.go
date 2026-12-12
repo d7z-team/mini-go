@@ -93,7 +93,10 @@ func TestDistributedExecutionImagesMatchIndependentResults(t *testing.T) {
 				vector.Name == "stdlib_go_language_semantics" {
 				runs = append(runs, run{2, nil, want}, run{4, nil, want})
 			}
-			if vector.Name == "stdlib_asm_dispatch" {
+			switch vector.Name {
+			case "stdlib_byte_search", "stdlib_sha256":
+				runs = append(runs, run{1, []string{"find_byte", "sha256_compress"}, want})
+			case "stdlib_asm_dispatch":
 				runs = append(runs, run{1, []string{"find_byte"}, "66"}, run{1, []string{"sha256_compress"}, "2"}, run{1, []string{"find_byte", "sha256_compress"}, "17"})
 			}
 			for _, test := range runs {

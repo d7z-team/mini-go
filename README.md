@@ -16,8 +16,9 @@ browsers and Node.js. The `mini-go` CLI runs `.mgo` files directly.
 - Go, Rust, and TypeScript runtimes backed by the same bytecode contract.
 - Formatting, LSP, DAP, caching, and a VS Code extension.
 
-See the [supported Go language features](./USAGE.md#go-源码语义) and the
-[standard library reference](./docs/reference/README.md) when porting a Go package.
+Mini-Go ships selected Go 1.27.5 standard library sources and its own extensions.
+When porting a package, check the [supported language features](./USAGE.md#go-源码语义),
+[available APIs](./docs/reference/README.md), and [host requirements](./USAGE.md#标准库).
 
 ## Quick start
 

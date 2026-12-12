@@ -256,6 +256,48 @@ impl Instance {
         if property == 6 || property == 7 {
             return Ok(Value::int(self.container_length(value, property == 7)?));
         }
+        if property == 10 {
+            use std::hash::BuildHasher;
+            let address_id = |address: &Address| -> Result<u64, RuntimeError> {
+                // Stored pointers may be compact root/offset pairs while the
+                // same slice element is still expressed as an index path.
+                let id = match self.numeric_location(address)? {
+                    Some((offset, _, _)) => self.reference_seed.hash_one((address.root, offset)),
+                    None => self.reference_seed.hash_one(address),
+                };
+                Ok(id.max(1))
+            };
+            let id = match &value.data {
+                Data::Nil => 0,
+                Data::Pointer(address) => address_id(address)?,
+                Data::Slice(slice) => {
+                    let mut address = slice.storage.clone();
+                    address.path.push(PathElement::Index(slice.start));
+                    address_id(&address)?
+                }
+                Data::Map(handle) | Data::ResourceRef(handle) => {
+                    self.reference_seed.hash_one(handle).max(1)
+                }
+                Data::Function(function) | Data::Method { function, .. } => self
+                    .reference_seed
+                    .hash_one((&function.module, &function.function))
+                    .max(1),
+                Data::DynamicFunction(handler) => {
+                    return self.reflect_read_property(handler.as_ref().clone(), property);
+                }
+                _ => {
+                    return Err(RuntimeError::new(
+                        "reflect",
+                        "value_read",
+                        "unsupported reference kind",
+                    ));
+                }
+            };
+            return Ok(Value {
+                typ: TypeIdentity::Primitive(wire::PrimitiveUint64),
+                data: Data::Unsigned(id),
+            });
+        }
         if property == 9 {
             return Ok(Value::boolean(matches!(value.data, Data::Nil)));
         }

@@ -15,11 +15,13 @@ package json
 
 import (
 	"strconv"
+	"sync"
 )
 
 // Valid reports whether data is a valid JSON encoding.
 func Valid(data []byte) bool {
 	scan := newScanner()
+	defer freeScanner(scan)
 	return checkValid(data, scan) == nil
 }
 
@@ -39,6 +41,15 @@ func checkValid(data []byte, scan *scanner) error {
 	}
 	return nil
 }
+
+// A SyntaxError is a description of a JSON syntax error.
+// [Unmarshal] will return a SyntaxError if the JSON can't be parsed.
+type SyntaxError struct {
+	msg    string // description of error
+	Offset int64  // error occurred after reading Offset bytes
+}
+
+func (e *SyntaxError) Error() string { return e.msg }
 
 // A scanner is a JSON scanning state machine.
 // Callers call scan.reset and then pass bytes in one at a time
@@ -73,10 +84,27 @@ type scanner struct {
 	bytes int64
 }
 
+var scannerPool sync.Pool
+
 func newScanner() *scanner {
-	scan := new(scanner)
+	scan, _ := scannerPool.Get().(*scanner)
+	if scan == nil {
+		scan = new(scanner)
+	}
+	// scan.reset by design doesn't set bytes to zero
+	scan.bytes = 0
 	scan.reset()
 	return scan
+}
+
+func freeScanner(scan *scanner) {
+	// Avoid hanging on to too much memory in extreme cases.
+	if len(scan.parseState) > 1024 {
+		scan.parseState = nil
+	}
+	scan.step = nil
+	scan.err = nil
+	scannerPool.Put(scan)
 }
 
 // These values are returned by the state transition functions
@@ -88,19 +116,19 @@ func newScanner() *scanner {
 // every subsequent call will return scanError too.
 const (
 	// Continue.
-	scanContinue = iota // uninteresting byte
-	scanBeginLiteral // end implied by next result != scanContinue
-	scanBeginObject // begin object
-	scanObjectKey // just finished object key (string)
-	scanObjectValue // just finished non-last object value
-	scanEndObject // end object (implies scanObjectValue if possible)
-	scanBeginArray // begin array
-	scanArrayValue // just finished array value
-	scanEndArray // end array (implies scanArrayValue if possible)
-	scanSkipSpace // space byte; can skip; known to be last "continue" result
+	scanContinue     = iota // uninteresting byte
+	scanBeginLiteral        // end implied by next result != scanContinue
+	scanBeginObject         // begin object
+	scanObjectKey           // just finished object key (string)
+	scanObjectValue         // just finished non-last object value
+	scanEndObject           // end object (implies scanObjectValue if possible)
+	scanBeginArray          // begin array
+	scanArrayValue          // just finished array value
+	scanEndArray            // end array (implies scanArrayValue if possible)
+	scanSkipSpace           // space byte; can skip; known to be last "continue" result
 
 	// Stop.
-	scanEnd // top-level value ended *before* this byte; known to be first "stop" result
+	scanEnd   // top-level value ended *before* this byte; known to be first "stop" result
 	scanError // hit an error, scanner.err.
 )
 
@@ -109,9 +137,9 @@ const (
 // being scanned. If the parser is inside a nested value
 // the parseState describes the nested state, outermost at entry 0.
 const (
-	parseObjectKey = iota // parsing object key (before colon)
-	parseObjectValue // parsing object value (after colon)
-	parseArrayValue // parsing array value
+	parseObjectKey   = iota // parsing object key (before colon)
+	parseObjectValue        // parsing object value (after colon)
+	parseArrayValue         // parsing array value
 )
 
 // This limits the max nesting depth to prevent stack overflow.
@@ -190,30 +218,30 @@ func stateBeginValue(s *scanner, c byte) int {
 		return scanSkipSpace
 	}
 	switch c {
-		case '{':
-			s.step = stateBeginStringOrEmpty
-			return s.pushParseState(c, parseObjectKey, scanBeginObject)
-		case '[':
-			s.step = stateBeginValueOrEmpty
-			return s.pushParseState(c, parseArrayValue, scanBeginArray)
-		case '"':
-			s.step = stateInString
-			return scanBeginLiteral
-		case '-':
-			s.step = stateNeg
-			return scanBeginLiteral
-		case '0': // beginning of 0.123
-			s.step = state0
-			return scanBeginLiteral
-		case 't': // beginning of true
-			s.step = stateT
-			return scanBeginLiteral
-		case 'f': // beginning of false
-			s.step = stateF
-			return scanBeginLiteral
-		case 'n': // beginning of null
-			s.step = stateN
-			return scanBeginLiteral
+	case '{':
+		s.step = stateBeginStringOrEmpty
+		return s.pushParseState(c, parseObjectKey, scanBeginObject)
+	case '[':
+		s.step = stateBeginValueOrEmpty
+		return s.pushParseState(c, parseArrayValue, scanBeginArray)
+	case '"':
+		s.step = stateInString
+		return scanBeginLiteral
+	case '-':
+		s.step = stateNeg
+		return scanBeginLiteral
+	case '0': // beginning of 0.123
+		s.step = state0
+		return scanBeginLiteral
+	case 't': // beginning of true
+		s.step = stateT
+		return scanBeginLiteral
+	case 'f': // beginning of false
+		s.step = stateF
+		return scanBeginLiteral
+	case 'n': // beginning of null
+		s.step = stateN
+		return scanBeginLiteral
 	}
 	if '1' <= c && c <= '9' { // beginning of 1234.5
 		s.step = state1
@@ -229,7 +257,7 @@ func stateBeginStringOrEmpty(s *scanner, c byte) int {
 	}
 	if c == '}' {
 		n := len(s.parseState)
-		s.parseState[n - 1] = parseObjectValue
+		s.parseState[n-1] = parseObjectValue
 		return stateEndValue(s, c)
 	}
 	return stateBeginString(s, c)
@@ -261,36 +289,36 @@ func stateEndValue(s *scanner, c byte) int {
 		s.step = stateEndValue
 		return scanSkipSpace
 	}
-	ps := s.parseState[n - 1]
+	ps := s.parseState[n-1]
 	switch ps {
-		case parseObjectKey:
-			if c == ':' {
-				s.parseState[n - 1] = parseObjectValue
-				s.step = stateBeginValue
-				return scanObjectKey
-			}
-			return s.error(c, "after object key")
-		case parseObjectValue:
-			if c == ',' {
-				s.parseState[n - 1] = parseObjectKey
-				s.step = stateBeginString
-				return scanObjectValue
-			}
-			if c == '}' {
-				s.popParseState()
-				return scanEndObject
-			}
-			return s.error(c, "after object key:value pair")
-		case parseArrayValue:
-			if c == ',' {
-				s.step = stateBeginValue
-				return scanArrayValue
-			}
-			if c == ']' {
-				s.popParseState()
-				return scanEndArray
-			}
-			return s.error(c, "after array element")
+	case parseObjectKey:
+		if c == ':' {
+			s.parseState[n-1] = parseObjectValue
+			s.step = stateBeginValue
+			return scanObjectKey
+		}
+		return s.error(c, "after object key")
+	case parseObjectValue:
+		if c == ',' {
+			s.parseState[n-1] = parseObjectKey
+			s.step = stateBeginString
+			return scanObjectValue
+		}
+		if c == '}' {
+			s.popParseState()
+			return scanEndObject
+		}
+		return s.error(c, "after object key:value pair")
+	case parseArrayValue:
+		if c == ',' {
+			s.step = stateBeginValue
+			return scanArrayValue
+		}
+		if c == ']' {
+			s.popParseState()
+			return scanEndArray
+		}
+		return s.error(c, "after array element")
 	}
 	return s.error(c, "")
 }
@@ -325,12 +353,12 @@ func stateInString(s *scanner, c byte) int {
 // stateInStringEsc is the state after reading `"\` during a quoted string.
 func stateInStringEsc(s *scanner, c byte) int {
 	switch c {
-		case 'b', 'f', 'n', 'r', 't', '\\', '/', '"':
-			s.step = stateInString
-			return scanContinue
-		case 'u':
-			s.step = stateInStringEscU
-			return scanContinue
+	case 'b', 'f', 'n', 'r', 't', '\\', '/', '"':
+		s.step = stateInString
+		return scanContinue
+	case 'u':
+		s.step = stateInStringEscU
+		return scanContinue
 	}
 	return s.error(c, "in string escape code")
 }
@@ -579,5 +607,5 @@ func quoteChar(c byte) string {
 
 	// use quoted string with different quotation marks
 	s := strconv.Quote(string(c))
-	return "'" + s[1:len(s) - 1] + "'"
+	return "'" + s[1:len(s)-1] + "'"
 }

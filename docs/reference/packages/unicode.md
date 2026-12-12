@@ -328,7 +328,7 @@ Package unicode provides data and functions to test some properties of Unicode c
 ### const LowerCase
 
 ```go
-
+const LowerCase = 1
 ```
 
 Indices into the Delta arrays inside CaseRanges for case mapping.
@@ -336,32 +336,32 @@ Indices into the Delta arrays inside CaseRanges for case mapping.
 ### const MaxASCII
 
 ```go
-const MaxASCII = '\u007F'
+const MaxASCII        = '\u007F'
 ```
 
-Represents invalid code points.
+maximum ASCII value.
 
 ### const MaxCase
 
 ```go
-
+const MaxCase = 3
 ```
 
 ### const MaxLatin1
 
 ```go
-const MaxLatin1 = '\u00FF'
+const MaxLatin1       = '\u00FF'
 ```
 
-maximum ASCII value.
+maximum Latin-1 value.
 
 ### const MaxRune
 
 ```go
-const MaxRune = '\U0010FFFF'
+const MaxRune         = '\U0010FFFF'
 ```
 
-MaxRune is the maximum valid Unicode code point.
+Maximum valid Unicode code point.
 
 ### const ReplacementChar
 
@@ -369,12 +369,12 @@ MaxRune is the maximum valid Unicode code point.
 const ReplacementChar = '\uFFFD'
 ```
 
-Maximum valid Unicode code point.
+Represents invalid code points.
 
 ### const TitleCase
 
 ```go
-
+const TitleCase = 2
 ```
 
 ### const UpperCase
@@ -389,7 +389,7 @@ const UpperCase = iota
 const UpperLower = MaxRune + 1
 ```
 
-If the Delta field of a [CaseRange](unicode.md#type-caserange) is UpperLower, it means this CaseRange represents a sequence of the form (say) [Upper](unicode.md#var-upper) [Lower](unicode.md#var-lower) [Upper](unicode.md#var-upper) [Lower](unicode.md#var-lower).
+(Cannot be a valid delta.)
 
 ### const Version
 
@@ -404,58 +404,58 @@ Version is the Unicode edition from which the tables are derived.
 ### var ASCII_Hex_Digit
 
 ```go
-var ASCII_Hex_Digit = _ASCII_Hex_Digit
+var ASCII_Hex_Digit                    = _ASCII_Hex_Digit
 ```
 
-These variables have type \*RangeTable.
+ASCII\_Hex\_Digit is the set of Unicode characters with property ASCII\_Hex\_Digit.
 
 ### var Adlam
 
 ```go
-var Adlam = _Adlam
-```
-
-These variables have type \*RangeTable.
-
-### var Ahom
-
-```go
-var Ahom = _Ahom
+var Adlam                  = _Adlam
 ```
 
 Adlam is the set of Unicode characters in script Adlam.
 
-### var Anatolian_Hieroglyphs
+### var Ahom
 
 ```go
-var Anatolian_Hieroglyphs = _Anatolian_Hieroglyphs
+var Ahom                   = _Ahom
 ```
 
 Ahom is the set of Unicode characters in script Ahom.
 
-### var Arabic
+### var Anatolian_Hieroglyphs
 
 ```go
-var Arabic = _Arabic
+var Anatolian_Hieroglyphs  = _Anatolian_Hieroglyphs
 ```
 
 Anatolian\_Hieroglyphs is the set of Unicode characters in script Anatolian\_Hieroglyphs.
 
-### var Armenian
+### var Arabic
 
 ```go
-var Armenian = _Armenian
+var Arabic                 = _Arabic
 ```
 
 Arabic is the set of Unicode characters in script Arabic.
 
-### var Avestan
+### var Armenian
 
 ```go
-var Avestan = _Avestan
+var Armenian               = _Armenian
 ```
 
 Armenian is the set of Unicode characters in script Armenian.
+
+### var Avestan
+
+```go
+var Avestan                = _Avestan
+```
+
+Avestan is the set of Unicode characters in script Avestan.
 
 ### var AzeriCase
 
@@ -463,135 +463,133 @@ Armenian is the set of Unicode characters in script Armenian.
 var AzeriCase SpecialCase = _TurkishCase
 ```
 
-AzeriCase provides Azeri-specific case mappings.
-
 ### var Balinese
 
 ```go
-var Balinese = _Balinese
-```
-
-Avestan is the set of Unicode characters in script Avestan.
-
-### var Bamum
-
-```go
-var Bamum = _Bamum
+var Balinese               = _Balinese
 ```
 
 Balinese is the set of Unicode characters in script Balinese.
 
-### var Bassa_Vah
+### var Bamum
 
 ```go
-var Bassa_Vah = _Bassa_Vah
+var Bamum                  = _Bamum
 ```
 
 Bamum is the set of Unicode characters in script Bamum.
 
-### var Batak
+### var Bassa_Vah
 
 ```go
-var Batak = _Batak
+var Bassa_Vah              = _Bassa_Vah
 ```
 
 Bassa\_Vah is the set of Unicode characters in script Bassa\_Vah.
 
-### var Bengali
+### var Batak
 
 ```go
-var Bengali = _Bengali
+var Batak                  = _Batak
 ```
 
 Batak is the set of Unicode characters in script Batak.
 
-### var Beria_Erfe
+### var Bengali
 
 ```go
-var Beria_Erfe = _Beria_Erfe
+var Bengali                = _Bengali
 ```
 
 Bengali is the set of Unicode characters in script Bengali.
 
-### var Bhaiksuki
+### var Beria_Erfe
 
 ```go
-var Bhaiksuki = _Bhaiksuki
+var Beria_Erfe             = _Beria_Erfe
 ```
 
 Beria\_Erfe is the set of Unicode characters in script Beria\_Erfe.
 
-### var Bidi_Control
+### var Bhaiksuki
 
 ```go
-var Bidi_Control = _Bidi_Control
-```
-
-ASCII\_Hex\_Digit is the set of Unicode characters with property ASCII\_Hex\_Digit.
-
-### var Bopomofo
-
-```go
-var Bopomofo = _Bopomofo
+var Bhaiksuki              = _Bhaiksuki
 ```
 
 Bhaiksuki is the set of Unicode characters in script Bhaiksuki.
 
-### var Brahmi
+### var Bidi_Control
 
 ```go
-var Brahmi = _Brahmi
+var Bidi_Control                       = _Bidi_Control
+```
+
+Bidi\_Control is the set of Unicode characters with property Bidi\_Control.
+
+### var Bopomofo
+
+```go
+var Bopomofo               = _Bopomofo
 ```
 
 Bopomofo is the set of Unicode characters in script Bopomofo.
 
-### var Braille
+### var Brahmi
 
 ```go
-var Braille = _Braille
+var Brahmi                 = _Brahmi
 ```
 
 Brahmi is the set of Unicode characters in script Brahmi.
 
-### var Buginese
+### var Braille
 
 ```go
-var Buginese = _Buginese
+var Braille                = _Braille
 ```
 
 Braille is the set of Unicode characters in script Braille.
 
-### var Buhid
+### var Buginese
 
 ```go
-var Buhid = _Buhid
+var Buginese               = _Buginese
 ```
 
 Buginese is the set of Unicode characters in script Buginese.
 
-### var C
+### var Buhid
 
 ```go
-var C = _C
-```
-
-Other/C is the set of Unicode control, special, and unassigned code points, category C.
-
-### var Canadian_Aboriginal
-
-```go
-var Canadian_Aboriginal = _Canadian_Aboriginal
+var Buhid                  = _Buhid
 ```
 
 Buhid is the set of Unicode characters in script Buhid.
 
-### var Carian
+### var C
 
 ```go
-var Carian = _Carian
+var C      = _C
+```
+
+These variables have type \*RangeTable.
+
+### var Canadian_Aboriginal
+
+```go
+var Canadian_Aboriginal    = _Canadian_Aboriginal
 ```
 
 Canadian\_Aboriginal is the set of Unicode characters in script Canadian\_Aboriginal.
+
+### var Carian
+
+```go
+var Carian                 = _Carian
+```
+
+Carian is the set of Unicode characters in script Carian.
 
 ### var CaseRanges
 
@@ -605,28 +603,28 @@ CaseRanges is the table describing case mappings for all letters with non-self m
 
 ```go
 var Categories = map[string]*RangeTable{
-	"C": C,
+	"C":  C,
 	"Cc": Cc,
 	"Cf": Cf,
 	"Cn": Cn,
 	"Co": Co,
 	"Cs": Cs,
-	"L": L,
+	"L":  L,
 	"LC": LC,
 	"Ll": Ll,
 	"Lm": Lm,
 	"Lo": Lo,
 	"Lt": Lt,
 	"Lu": Lu,
-	"M": M,
+	"M":  M,
 	"Mc": Mc,
 	"Me": Me,
 	"Mn": Mn,
-	"N": N,
+	"N":  N,
 	"Nd": Nd,
 	"Nl": Nl,
 	"No": No,
-	"P": P,
+	"P":  P,
 	"Pc": Pc,
 	"Pd": Pd,
 	"Pe": Pe,
@@ -634,12 +632,12 @@ var Categories = map[string]*RangeTable{
 	"Pi": Pi,
 	"Po": Po,
 	"Ps": Ps,
-	"S": S,
+	"S":  S,
 	"Sc": Sc,
 	"Sk": Sk,
 	"Sm": Sm,
 	"So": So,
-	"Z": Z,
+	"Z":  Z,
 	"Zl": Zl,
 	"Zp": Zp,
 	"Zs": Zs,
@@ -652,48 +650,48 @@ Categories is the set of Unicode category tables.
 
 ```go
 var CategoryAliases = map[string]string{
-	"Cased_Letter": "LC",
-	"Close_Punctuation": "Pe",
-	"Combining_Mark": "M",
+	"Cased_Letter":          "LC",
+	"Close_Punctuation":     "Pe",
+	"Combining_Mark":        "M",
 	"Connector_Punctuation": "Pc",
-	"Control": "Cc",
-	"Currency_Symbol": "Sc",
-	"Dash_Punctuation": "Pd",
-	"Decimal_Number": "Nd",
-	"Enclosing_Mark": "Me",
-	"Final_Punctuation": "Pf",
-	"Format": "Cf",
-	"Initial_Punctuation": "Pi",
-	"Letter": "L",
-	"Letter_Number": "Nl",
-	"Line_Separator": "Zl",
-	"Lowercase_Letter": "Ll",
-	"Mark": "M",
-	"Math_Symbol": "Sm",
-	"Modifier_Letter": "Lm",
-	"Modifier_Symbol": "Sk",
-	"Nonspacing_Mark": "Mn",
-	"Number": "N",
-	"Open_Punctuation": "Ps",
-	"Other": "C",
-	"Other_Letter": "Lo",
-	"Other_Number": "No",
-	"Other_Punctuation": "Po",
-	"Other_Symbol": "So",
-	"Paragraph_Separator": "Zp",
-	"Private_Use": "Co",
-	"Punctuation": "P",
-	"Separator": "Z",
-	"Space_Separator": "Zs",
-	"Spacing_Mark": "Mc",
-	"Surrogate": "Cs",
-	"Symbol": "S",
-	"Titlecase_Letter": "Lt",
-	"Unassigned": "Cn",
-	"Uppercase_Letter": "Lu",
-	"cntrl": "Cc",
-	"digit": "Nd",
-	"punct": "P",
+	"Control":               "Cc",
+	"Currency_Symbol":       "Sc",
+	"Dash_Punctuation":      "Pd",
+	"Decimal_Number":        "Nd",
+	"Enclosing_Mark":        "Me",
+	"Final_Punctuation":     "Pf",
+	"Format":                "Cf",
+	"Initial_Punctuation":   "Pi",
+	"Letter":                "L",
+	"Letter_Number":         "Nl",
+	"Line_Separator":        "Zl",
+	"Lowercase_Letter":      "Ll",
+	"Mark":                  "M",
+	"Math_Symbol":           "Sm",
+	"Modifier_Letter":       "Lm",
+	"Modifier_Symbol":       "Sk",
+	"Nonspacing_Mark":       "Mn",
+	"Number":                "N",
+	"Open_Punctuation":      "Ps",
+	"Other":                 "C",
+	"Other_Letter":          "Lo",
+	"Other_Number":          "No",
+	"Other_Punctuation":     "Po",
+	"Other_Symbol":          "So",
+	"Paragraph_Separator":   "Zp",
+	"Private_Use":           "Co",
+	"Punctuation":           "P",
+	"Separator":             "Z",
+	"Space_Separator":       "Zs",
+	"Spacing_Mark":          "Mc",
+	"Surrogate":             "Cs",
+	"Symbol":                "S",
+	"Titlecase_Letter":      "Lt",
+	"Unassigned":            "Cn",
+	"Uppercase_Letter":      "Lu",
+	"cntrl":                 "Cc",
+	"digit":                 "Nd",
+	"punct":                 "P",
 }
 ```
 
@@ -702,252 +700,252 @@ CategoryAliases maps category aliases to standard category names.
 ### var Caucasian_Albanian
 
 ```go
-var Caucasian_Albanian = _Caucasian_Albanian
-```
-
-Carian is the set of Unicode characters in script Carian.
-
-### var Cc
-
-```go
-var Cc = _Cc
-```
-
-These variables have type \*RangeTable.
-
-### var Cf
-
-```go
-var Cf = _Cf
-```
-
-Cc is the set of Unicode characters in category Cc (Other, control).
-
-### var Chakma
-
-```go
-var Chakma = _Chakma
+var Caucasian_Albanian     = _Caucasian_Albanian
 ```
 
 Caucasian\_Albanian is the set of Unicode characters in script Caucasian\_Albanian.
 
-### var Cham
+### var Cc
 
 ```go
-var Cham = _Cham
+var Cc     = _Cc
 ```
 
-Chakma is the set of Unicode characters in script Chakma.
+Cc is the set of Unicode characters in category Cc (Other, control).
 
-### var Cherokee
-
-```go
-var Cherokee = _Cherokee
-```
-
-Cham is the set of Unicode characters in script Cham.
-
-### var Chorasmian
+### var Cf
 
 ```go
-var Chorasmian = _Chorasmian
-```
-
-Cherokee is the set of Unicode characters in script Cherokee.
-
-### var Cn
-
-```go
-var Cn = _Cn
+var Cf     = _Cf
 ```
 
 Cf is the set of Unicode characters in category Cf (Other, format).
 
-### var Co
+### var Chakma
 
 ```go
-var Co = _Co
+var Chakma                 = _Chakma
 ```
 
-Cn is the set of Unicode characters in category Cn (Other, not assigned).
+Chakma is the set of Unicode characters in script Chakma.
 
-### var Common
+### var Cham
 
 ```go
-var Common = _Common
+var Cham                   = _Cham
+```
+
+Cham is the set of Unicode characters in script Cham.
+
+### var Cherokee
+
+```go
+var Cherokee               = _Cherokee
+```
+
+Cherokee is the set of Unicode characters in script Cherokee.
+
+### var Chorasmian
+
+```go
+var Chorasmian             = _Chorasmian
 ```
 
 Chorasmian is the set of Unicode characters in script Chorasmian.
 
-### var Coptic
+### var Cn
 
 ```go
-var Coptic = _Coptic
+var Cn     = _Cn
 ```
 
-Common is the set of Unicode characters in script Common.
+Cn is the set of Unicode characters in category Cn (Other, not assigned).
 
-### var Cs
+### var Co
 
 ```go
-var Cs = _Cs
+var Co     = _Co
 ```
 
 Co is the set of Unicode characters in category Co (Other, private use).
 
-### var Cuneiform
+### var Common
 
 ```go
-var Cuneiform = _Cuneiform
+var Common                 = _Common
+```
+
+Common is the set of Unicode characters in script Common.
+
+### var Coptic
+
+```go
+var Coptic                 = _Coptic
 ```
 
 Coptic is the set of Unicode characters in script Coptic.
 
-### var Cypriot
+### var Cs
 
 ```go
-var Cypriot = _Cypriot
-```
-
-Cuneiform is the set of Unicode characters in script Cuneiform.
-
-### var Cypro_Minoan
-
-```go
-var Cypro_Minoan = _Cypro_Minoan
-```
-
-Cypriot is the set of Unicode characters in script Cypriot.
-
-### var Cyrillic
-
-```go
-var Cyrillic = _Cyrillic
-```
-
-Cypro\_Minoan is the set of Unicode characters in script Cypro\_Minoan.
-
-### var Dash
-
-```go
-var Dash = _Dash
-```
-
-Bidi\_Control is the set of Unicode characters with property Bidi\_Control.
-
-### var Deprecated
-
-```go
-var Deprecated = _Deprecated
-```
-
-Dash is the set of Unicode characters with property Dash.
-
-### var Deseret
-
-```go
-var Deseret = _Deseret
-```
-
-Cyrillic is the set of Unicode characters in script Cyrillic.
-
-### var Devanagari
-
-```go
-var Devanagari = _Devanagari
-```
-
-Deseret is the set of Unicode characters in script Deseret.
-
-### var Diacritic
-
-```go
-var Diacritic = _Diacritic
-```
-
-Deprecated is the set of Unicode characters with property Deprecated.
-
-### var Digit
-
-```go
-var Digit = _Nd
+var Cs     = _Cs
 ```
 
 Cs is the set of Unicode characters in category Cs (Other, surrogate).
 
-### var Dives_Akuru
+### var Cuneiform
 
 ```go
-var Dives_Akuru = _Dives_Akuru
+var Cuneiform              = _Cuneiform
+```
+
+Cuneiform is the set of Unicode characters in script Cuneiform.
+
+### var Cypriot
+
+```go
+var Cypriot                = _Cypriot
+```
+
+Cypriot is the set of Unicode characters in script Cypriot.
+
+### var Cypro_Minoan
+
+```go
+var Cypro_Minoan           = _Cypro_Minoan
+```
+
+Cypro\_Minoan is the set of Unicode characters in script Cypro\_Minoan.
+
+### var Cyrillic
+
+```go
+var Cyrillic               = _Cyrillic
+```
+
+Cyrillic is the set of Unicode characters in script Cyrillic.
+
+### var Dash
+
+```go
+var Dash                               = _Dash
+```
+
+Dash is the set of Unicode characters with property Dash.
+
+### var Deprecated
+
+```go
+var Deprecated                         = _Deprecated
+```
+
+Deprecated is the set of Unicode characters with property Deprecated.
+
+### var Deseret
+
+```go
+var Deseret                = _Deseret
+```
+
+Deseret is the set of Unicode characters in script Deseret.
+
+### var Devanagari
+
+```go
+var Devanagari             = _Devanagari
 ```
 
 Devanagari is the set of Unicode characters in script Devanagari.
 
-### var Dogra
+### var Diacritic
 
 ```go
-var Dogra = _Dogra
+var Diacritic                          = _Diacritic
+```
+
+Diacritic is the set of Unicode characters with property Diacritic.
+
+### var Digit
+
+```go
+var Digit  = _Nd
+```
+
+Digit is the set of Unicode characters with the "decimal digit" property.
+
+### var Dives_Akuru
+
+```go
+var Dives_Akuru            = _Dives_Akuru
 ```
 
 Dives\_Akuru is the set of Unicode characters in script Dives\_Akuru.
 
-### var Duployan
+### var Dogra
 
 ```go
-var Duployan = _Duployan
+var Dogra                  = _Dogra
 ```
 
 Dogra is the set of Unicode characters in script Dogra.
 
-### var Egyptian_Hieroglyphs
+### var Duployan
 
 ```go
-var Egyptian_Hieroglyphs = _Egyptian_Hieroglyphs
+var Duployan               = _Duployan
 ```
 
 Duployan is the set of Unicode characters in script Duployan.
 
-### var Elbasan
+### var Egyptian_Hieroglyphs
 
 ```go
-var Elbasan = _Elbasan
+var Egyptian_Hieroglyphs   = _Egyptian_Hieroglyphs
 ```
 
 Egyptian\_Hieroglyphs is the set of Unicode characters in script Egyptian\_Hieroglyphs.
 
-### var Elymaic
+### var Elbasan
 
 ```go
-var Elymaic = _Elymaic
+var Elbasan                = _Elbasan
 ```
 
 Elbasan is the set of Unicode characters in script Elbasan.
 
-### var Ethiopic
+### var Elymaic
 
 ```go
-var Ethiopic = _Ethiopic
+var Elymaic                = _Elymaic
 ```
 
 Elymaic is the set of Unicode characters in script Elymaic.
 
+### var Ethiopic
+
+```go
+var Ethiopic               = _Ethiopic
+```
+
+Ethiopic is the set of Unicode characters in script Ethiopic.
+
 ### var Extender
 
 ```go
-var Extender = _Extender
+var Extender                           = _Extender
 ```
 
-Diacritic is the set of Unicode characters with property Diacritic.
+Extender is the set of Unicode characters with property Extender.
 
 ### var FoldCategory
 
 ```go
 var FoldCategory = map[string]*RangeTable{
-	"L": foldL,
+	"L":  foldL,
 	"Ll": foldLl,
 	"Lt": foldLt,
 	"Lu": foldLu,
-	"M": foldM,
+	"M":  foldM,
 	"Mn": foldMn,
 }
 ```
@@ -958,8 +956,8 @@ FoldCategory maps a category name to a table of code points outside the category
 
 ```go
 var FoldScript = map[string]*RangeTable{
-	"Common": foldCommon,
-	"Greek": foldGreek,
+	"Common":    foldCommon,
+	"Greek":     foldGreek,
 	"Inherited": foldInherited,
 }
 ```
@@ -969,42 +967,42 @@ FoldScript maps a script name to a table of code points outside the script that 
 ### var Garay
 
 ```go
-var Garay = _Garay
-```
-
-Ethiopic is the set of Unicode characters in script Ethiopic.
-
-### var Georgian
-
-```go
-var Georgian = _Georgian
+var Garay                  = _Garay
 ```
 
 Garay is the set of Unicode characters in script Garay.
 
-### var Glagolitic
+### var Georgian
 
 ```go
-var Glagolitic = _Glagolitic
+var Georgian               = _Georgian
 ```
 
 Georgian is the set of Unicode characters in script Georgian.
 
-### var Gothic
+### var Glagolitic
 
 ```go
-var Gothic = _Gothic
+var Glagolitic             = _Glagolitic
 ```
 
 Glagolitic is the set of Unicode characters in script Glagolitic.
 
-### var Grantha
+### var Gothic
 
 ```go
-var Grantha = _Grantha
+var Gothic                 = _Gothic
 ```
 
 Gothic is the set of Unicode characters in script Gothic.
+
+### var Grantha
+
+```go
+var Grantha                = _Grantha
+```
+
+Grantha is the set of Unicode characters in script Grantha.
 
 ### var GraphicRanges
 
@@ -1019,186 +1017,186 @@ GraphicRanges defines the set of graphic characters according to Unicode.
 ### var Greek
 
 ```go
-var Greek = _Greek
-```
-
-Grantha is the set of Unicode characters in script Grantha.
-
-### var Gujarati
-
-```go
-var Gujarati = _Gujarati
+var Greek                  = _Greek
 ```
 
 Greek is the set of Unicode characters in script Greek.
 
-### var Gunjala_Gondi
+### var Gujarati
 
 ```go
-var Gunjala_Gondi = _Gunjala_Gondi
+var Gujarati               = _Gujarati
 ```
 
 Gujarati is the set of Unicode characters in script Gujarati.
 
-### var Gurmukhi
+### var Gunjala_Gondi
 
 ```go
-var Gurmukhi = _Gurmukhi
+var Gunjala_Gondi          = _Gunjala_Gondi
 ```
 
 Gunjala\_Gondi is the set of Unicode characters in script Gunjala\_Gondi.
 
-### var Gurung_Khema
+### var Gurmukhi
 
 ```go
-var Gurung_Khema = _Gurung_Khema
+var Gurmukhi               = _Gurmukhi
 ```
 
 Gurmukhi is the set of Unicode characters in script Gurmukhi.
 
-### var Han
+### var Gurung_Khema
 
 ```go
-var Han = _Han
+var Gurung_Khema           = _Gurung_Khema
 ```
 
 Gurung\_Khema is the set of Unicode characters in script Gurung\_Khema.
 
-### var Hangul
+### var Han
 
 ```go
-var Hangul = _Hangul
+var Han                    = _Han
 ```
 
 Han is the set of Unicode characters in script Han.
 
-### var Hanifi_Rohingya
+### var Hangul
 
 ```go
-var Hanifi_Rohingya = _Hanifi_Rohingya
+var Hangul                 = _Hangul
 ```
 
 Hangul is the set of Unicode characters in script Hangul.
 
-### var Hanunoo
+### var Hanifi_Rohingya
 
 ```go
-var Hanunoo = _Hanunoo
+var Hanifi_Rohingya        = _Hanifi_Rohingya
 ```
 
 Hanifi\_Rohingya is the set of Unicode characters in script Hanifi\_Rohingya.
 
-### var Hatran
+### var Hanunoo
 
 ```go
-var Hatran = _Hatran
+var Hanunoo                = _Hanunoo
 ```
 
 Hanunoo is the set of Unicode characters in script Hanunoo.
 
-### var Hebrew
+### var Hatran
 
 ```go
-var Hebrew = _Hebrew
+var Hatran                 = _Hatran
 ```
 
 Hatran is the set of Unicode characters in script Hatran.
 
-### var Hex_Digit
+### var Hebrew
 
 ```go
-var Hex_Digit = _Hex_Digit
-```
-
-Extender is the set of Unicode characters with property Extender.
-
-### var Hiragana
-
-```go
-var Hiragana = _Hiragana
+var Hebrew                 = _Hebrew
 ```
 
 Hebrew is the set of Unicode characters in script Hebrew.
 
-### var Hyphen
+### var Hex_Digit
 
 ```go
-var Hyphen = _Hyphen
+var Hex_Digit                          = _Hex_Digit
 ```
 
 Hex\_Digit is the set of Unicode characters with property Hex\_Digit.
 
-### var IDS_Binary_Operator
+### var Hiragana
 
 ```go
-var IDS_Binary_Operator = _IDS_Binary_Operator
-```
-
-Hyphen is the set of Unicode characters with property Hyphen.
-
-### var IDS_Trinary_Operator
-
-```go
-var IDS_Trinary_Operator = _IDS_Trinary_Operator
-```
-
-IDS\_Binary\_Operator is the set of Unicode characters with property IDS\_Binary\_Operator.
-
-### var IDS_Unary_Operator
-
-```go
-var IDS_Unary_Operator = _IDS_Unary_Operator
-```
-
-IDS\_Trinary\_Operator is the set of Unicode characters with property IDS\_Trinary\_Operator.
-
-### var ID_Compat_Math_Continue
-
-```go
-var ID_Compat_Math_Continue = _ID_Compat_Math_Continue
-```
-
-IDS\_Unary\_Operator is the set of Unicode characters with property IDS\_Unary\_Operator.
-
-### var ID_Compat_Math_Start
-
-```go
-var ID_Compat_Math_Start = _ID_Compat_Math_Start
-```
-
-ID\_Compat\_Math\_Continue is the set of Unicode characters with property ID\_Compat\_Math\_Continue.
-
-### var Ideographic
-
-```go
-var Ideographic = _Ideographic
-```
-
-ID\_Compat\_Math\_Start is the set of Unicode characters with property ID\_Compat\_Math\_Start.
-
-### var Imperial_Aramaic
-
-```go
-var Imperial_Aramaic = _Imperial_Aramaic
+var Hiragana               = _Hiragana
 ```
 
 Hiragana is the set of Unicode characters in script Hiragana.
 
-### var Inherited
+### var Hyphen
 
 ```go
-var Inherited = _Inherited
+var Hyphen                             = _Hyphen
+```
+
+Hyphen is the set of Unicode characters with property Hyphen.
+
+### var IDS_Binary_Operator
+
+```go
+var IDS_Binary_Operator                = _IDS_Binary_Operator
+```
+
+IDS\_Binary\_Operator is the set of Unicode characters with property IDS\_Binary\_Operator.
+
+### var IDS_Trinary_Operator
+
+```go
+var IDS_Trinary_Operator               = _IDS_Trinary_Operator
+```
+
+IDS\_Trinary\_Operator is the set of Unicode characters with property IDS\_Trinary\_Operator.
+
+### var IDS_Unary_Operator
+
+```go
+var IDS_Unary_Operator                 = _IDS_Unary_Operator
+```
+
+IDS\_Unary\_Operator is the set of Unicode characters with property IDS\_Unary\_Operator.
+
+### var ID_Compat_Math_Continue
+
+```go
+var ID_Compat_Math_Continue            = _ID_Compat_Math_Continue
+```
+
+ID\_Compat\_Math\_Continue is the set of Unicode characters with property ID\_Compat\_Math\_Continue.
+
+### var ID_Compat_Math_Start
+
+```go
+var ID_Compat_Math_Start               = _ID_Compat_Math_Start
+```
+
+ID\_Compat\_Math\_Start is the set of Unicode characters with property ID\_Compat\_Math\_Start.
+
+### var Ideographic
+
+```go
+var Ideographic                        = _Ideographic
+```
+
+Ideographic is the set of Unicode characters with property Ideographic.
+
+### var Imperial_Aramaic
+
+```go
+var Imperial_Aramaic       = _Imperial_Aramaic
 ```
 
 Imperial\_Aramaic is the set of Unicode characters in script Imperial\_Aramaic.
 
-### var Inscriptional_Pahlavi
+### var Inherited
 
 ```go
-var Inscriptional_Pahlavi = _Inscriptional_Pahlavi
+var Inherited              = _Inherited
 ```
 
 Inherited is the set of Unicode characters in script Inherited.
+
+### var Inscriptional_Pahlavi
+
+```go
+var Inscriptional_Pahlavi  = _Inscriptional_Pahlavi
+```
+
+Inscriptional\_Pahlavi is the set of Unicode characters in script Inscriptional\_Pahlavi.
 
 ### var Inscriptional_Parthian
 
@@ -1206,151 +1204,149 @@ Inherited is the set of Unicode characters in script Inherited.
 var Inscriptional_Parthian = _Inscriptional_Parthian
 ```
 
-Inscriptional\_Pahlavi is the set of Unicode characters in script Inscriptional\_Pahlavi.
+Inscriptional\_Parthian is the set of Unicode characters in script Inscriptional\_Parthian.
 
 ### var Javanese
 
 ```go
-var Javanese = _Javanese
-```
-
-Inscriptional\_Parthian is the set of Unicode characters in script Inscriptional\_Parthian.
-
-### var Join_Control
-
-```go
-var Join_Control = _Join_Control
-```
-
-Ideographic is the set of Unicode characters with property Ideographic.
-
-### var Kaithi
-
-```go
-var Kaithi = _Kaithi
+var Javanese               = _Javanese
 ```
 
 Javanese is the set of Unicode characters in script Javanese.
 
-### var Kannada
+### var Join_Control
 
 ```go
-var Kannada = _Kannada
+var Join_Control                       = _Join_Control
+```
+
+Join\_Control is the set of Unicode characters with property Join\_Control.
+
+### var Kaithi
+
+```go
+var Kaithi                 = _Kaithi
 ```
 
 Kaithi is the set of Unicode characters in script Kaithi.
 
-### var Katakana
+### var Kannada
 
 ```go
-var Katakana = _Katakana
+var Kannada                = _Kannada
 ```
 
 Kannada is the set of Unicode characters in script Kannada.
 
-### var Kawi
+### var Katakana
 
 ```go
-var Kawi = _Kawi
+var Katakana               = _Katakana
 ```
 
 Katakana is the set of Unicode characters in script Katakana.
 
-### var Kayah_Li
+### var Kawi
 
 ```go
-var Kayah_Li = _Kayah_Li
+var Kawi                   = _Kawi
 ```
 
 Kawi is the set of Unicode characters in script Kawi.
 
-### var Kharoshthi
+### var Kayah_Li
 
 ```go
-var Kharoshthi = _Kharoshthi
+var Kayah_Li               = _Kayah_Li
 ```
 
 Kayah\_Li is the set of Unicode characters in script Kayah\_Li.
 
-### var Khitan_Small_Script
+### var Kharoshthi
 
 ```go
-var Khitan_Small_Script = _Khitan_Small_Script
+var Kharoshthi             = _Kharoshthi
 ```
 
 Kharoshthi is the set of Unicode characters in script Kharoshthi.
 
-### var Khmer
+### var Khitan_Small_Script
 
 ```go
-var Khmer = _Khmer
+var Khitan_Small_Script    = _Khitan_Small_Script
 ```
 
 Khitan\_Small\_Script is the set of Unicode characters in script Khitan\_Small\_Script.
 
-### var Khojki
+### var Khmer
 
 ```go
-var Khojki = _Khojki
+var Khmer                  = _Khmer
 ```
 
 Khmer is the set of Unicode characters in script Khmer.
 
-### var Khudawadi
+### var Khojki
 
 ```go
-var Khudawadi = _Khudawadi
+var Khojki                 = _Khojki
 ```
 
 Khojki is the set of Unicode characters in script Khojki.
 
-### var Kirat_Rai
+### var Khudawadi
 
 ```go
-var Kirat_Rai = _Kirat_Rai
+var Khudawadi              = _Khudawadi
 ```
 
 Khudawadi is the set of Unicode characters in script Khudawadi.
 
-### var L
+### var Kirat_Rai
 
 ```go
-var L = _L
-```
-
-Letter/L is the set of Unicode letters, category L.
-
-### var LC
-
-```go
-var LC = _LC
-```
-
-Nd is the set of Unicode characters in category Nd (Number, decimal digit).
-
-### var Lao
-
-```go
-var Lao = _Lao
+var Kirat_Rai              = _Kirat_Rai
 ```
 
 Kirat\_Rai is the set of Unicode characters in script Kirat\_Rai.
 
-### var Latin
+### var L
 
 ```go
-var Latin = _Latin
+var L      = _L
+```
+
+### var LC
+
+```go
+var LC     = _LC
+```
+
+LC is the set of Unicode characters in category LC (Letter, cased: Ll | Lt | Lu).
+
+### var Lao
+
+```go
+var Lao                    = _Lao
 ```
 
 Lao is the set of Unicode characters in script Lao.
 
-### var Lepcha
+### var Latin
 
 ```go
-var Lepcha = _Lepcha
+var Latin                  = _Latin
 ```
 
 Latin is the set of Unicode characters in script Latin.
+
+### var Lepcha
+
+```go
+var Lepcha                 = _Lepcha
+```
+
+Lepcha is the set of Unicode characters in script Lepcha.
 
 ### var Letter
 
@@ -1358,387 +1354,387 @@ Latin is the set of Unicode characters in script Latin.
 var Letter = _L
 ```
 
-LC is the set of Unicode characters in category LC (Letter, cased: Ll | Lt | Lu).
+Letter/L is the set of Unicode letters, category L.
 
 ### var Limbu
 
 ```go
-var Limbu = _Limbu
-```
-
-Lepcha is the set of Unicode characters in script Lepcha.
-
-### var Linear_A
-
-```go
-var Linear_A = _Linear_A
+var Limbu                  = _Limbu
 ```
 
 Limbu is the set of Unicode characters in script Limbu.
 
-### var Linear_B
+### var Linear_A
 
 ```go
-var Linear_B = _Linear_B
+var Linear_A               = _Linear_A
 ```
 
 Linear\_A is the set of Unicode characters in script Linear\_A.
 
-### var Lisu
+### var Linear_B
 
 ```go
-var Lisu = _Lisu
+var Linear_B               = _Linear_B
 ```
 
 Linear\_B is the set of Unicode characters in script Linear\_B.
 
-### var Ll
+### var Lisu
 
 ```go
-var Ll = _Ll
-```
-
-Lower is the set of Unicode lower case letters.
-
-### var Lm
-
-```go
-var Lm = _Lm
-```
-
-### var Lo
-
-```go
-var Lo = _Lo
-```
-
-Lm is the set of Unicode characters in category Lm (Letter, modifier).
-
-### var Logical_Order_Exception
-
-```go
-var Logical_Order_Exception = _Logical_Order_Exception
-```
-
-Join\_Control is the set of Unicode characters with property Join\_Control.
-
-### var Lower
-
-```go
-var Lower = _Ll
-```
-
-Lo is the set of Unicode characters in category Lo (Letter, other).
-
-### var Lt
-
-```go
-var Lt = _Lt
-```
-
-Title is the set of Unicode title case letters.
-
-### var Lu
-
-```go
-var Lu = _Lu
-```
-
-Upper is the set of Unicode upper case letters.
-
-### var Lycian
-
-```go
-var Lycian = _Lycian
+var Lisu                   = _Lisu
 ```
 
 Lisu is the set of Unicode characters in script Lisu.
 
-### var Lydian
+### var Ll
 
 ```go
-var Lydian = _Lydian
-```
-
-Lycian is the set of Unicode characters in script Lycian.
-
-### var M
-
-```go
-var M = _M
-```
-
-Mark/M is the set of Unicode mark characters, category M.
-
-### var Mahajani
-
-```go
-var Mahajani = _Mahajani
-```
-
-Lydian is the set of Unicode characters in script Lydian.
-
-### var Makasar
-
-```go
-var Makasar = _Makasar
-```
-
-Mahajani is the set of Unicode characters in script Mahajani.
-
-### var Malayalam
-
-```go
-var Malayalam = _Malayalam
-```
-
-Makasar is the set of Unicode characters in script Makasar.
-
-### var Mandaic
-
-```go
-var Mandaic = _Mandaic
-```
-
-Malayalam is the set of Unicode characters in script Malayalam.
-
-### var Manichaean
-
-```go
-var Manichaean = _Manichaean
-```
-
-Mandaic is the set of Unicode characters in script Mandaic.
-
-### var Marchen
-
-```go
-var Marchen = _Marchen
-```
-
-Manichaean is the set of Unicode characters in script Manichaean.
-
-### var Mark
-
-```go
-var Mark = _M
+var Ll     = _Ll
 ```
 
 Ll is the set of Unicode characters in category Ll (Letter, lowercase).
 
-### var Masaram_Gondi
+### var Lm
 
 ```go
-var Masaram_Gondi = _Masaram_Gondi
+var Lm     = _Lm
 ```
 
-Marchen is the set of Unicode characters in script Marchen.
+Lm is the set of Unicode characters in category Lm (Letter, modifier).
 
-### var Mc
+### var Lo
 
 ```go
-var Mc = _Mc
+var Lo     = _Lo
 ```
 
-### var Me
+Lo is the set of Unicode characters in category Lo (Letter, other).
+
+### var Logical_Order_Exception
 
 ```go
-var Me = _Me
-```
-
-Mc is the set of Unicode characters in category Mc (Mark, spacing combining).
-
-### var Medefaidrin
-
-```go
-var Medefaidrin = _Medefaidrin
-```
-
-Masaram\_Gondi is the set of Unicode characters in script Masaram\_Gondi.
-
-### var Meetei_Mayek
-
-```go
-var Meetei_Mayek = _Meetei_Mayek
-```
-
-Medefaidrin is the set of Unicode characters in script Medefaidrin.
-
-### var Mende_Kikakui
-
-```go
-var Mende_Kikakui = _Mende_Kikakui
-```
-
-Meetei\_Mayek is the set of Unicode characters in script Meetei\_Mayek.
-
-### var Meroitic_Cursive
-
-```go
-var Meroitic_Cursive = _Meroitic_Cursive
-```
-
-Mende\_Kikakui is the set of Unicode characters in script Mende\_Kikakui.
-
-### var Meroitic_Hieroglyphs
-
-```go
-var Meroitic_Hieroglyphs = _Meroitic_Hieroglyphs
-```
-
-Meroitic\_Cursive is the set of Unicode characters in script Meroitic\_Cursive.
-
-### var Miao
-
-```go
-var Miao = _Miao
-```
-
-Meroitic\_Hieroglyphs is the set of Unicode characters in script Meroitic\_Hieroglyphs.
-
-### var Mn
-
-```go
-var Mn = _Mn
-```
-
-Me is the set of Unicode characters in category Me (Mark, enclosing).
-
-### var Modi
-
-```go
-var Modi = _Modi
-```
-
-Miao is the set of Unicode characters in script Miao.
-
-### var Modifier_Combining_Mark
-
-```go
-var Modifier_Combining_Mark = _Modifier_Combining_Mark
+var Logical_Order_Exception            = _Logical_Order_Exception
 ```
 
 Logical\_Order\_Exception is the set of Unicode characters with property Logical\_Order\_Exception.
 
-### var Mongolian
+### var Lower
 
 ```go
-var Mongolian = _Mongolian
+var Lower  = _Ll
 ```
 
-Modi is the set of Unicode characters in script Modi.
+Lower is the set of Unicode lower case letters.
 
-### var Mro
+### var Lt
 
 ```go
-var Mro = _Mro
+var Lt     = _Lt
 ```
 
-Mongolian is the set of Unicode characters in script Mongolian.
+Lt is the set of Unicode characters in category Lt (Letter, titlecase).
 
-### var Multani
+### var Lu
 
 ```go
-var Multani = _Multani
+var Lu     = _Lu
 ```
 
-Mro is the set of Unicode characters in script Mro.
+Lu is the set of Unicode characters in category Lu (Letter, uppercase).
 
-### var Myanmar
+### var Lycian
 
 ```go
-var Myanmar = _Myanmar
+var Lycian                 = _Lycian
 ```
 
-Multani is the set of Unicode characters in script Multani.
+Lycian is the set of Unicode characters in script Lycian.
 
-### var N
+### var Lydian
 
 ```go
-var N = _N
+var Lydian                 = _Lydian
 ```
 
-Number/N is the set of Unicode number characters, category N.
+Lydian is the set of Unicode characters in script Lydian.
 
-### var Nabataean
+### var M
 
 ```go
-var Nabataean = _Nabataean
+var M      = _M
 ```
 
-Myanmar is the set of Unicode characters in script Myanmar.
-
-### var Nag_Mundari
+### var Mahajani
 
 ```go
-var Nag_Mundari = _Nag_Mundari
+var Mahajani               = _Mahajani
 ```
 
-Nabataean is the set of Unicode characters in script Nabataean.
+Mahajani is the set of Unicode characters in script Mahajani.
 
-### var Nandinagari
+### var Makasar
 
 ```go
-var Nandinagari = _Nandinagari
+var Makasar                = _Makasar
 ```
 
-Nag\_Mundari is the set of Unicode characters in script Nag\_Mundari.
+Makasar is the set of Unicode characters in script Makasar.
 
-### var Nd
+### var Malayalam
 
 ```go
-var Nd = _Nd
+var Malayalam              = _Malayalam
 ```
 
-Digit is the set of Unicode characters with the "decimal digit" property.
+Malayalam is the set of Unicode characters in script Malayalam.
 
-### var New_Tai_Lue
+### var Mandaic
 
 ```go
-var New_Tai_Lue = _New_Tai_Lue
+var Mandaic                = _Mandaic
 ```
 
-Nandinagari is the set of Unicode characters in script Nandinagari.
+Mandaic is the set of Unicode characters in script Mandaic.
 
-### var Newa
+### var Manichaean
 
 ```go
-var Newa = _Newa
+var Manichaean             = _Manichaean
 ```
 
-New\_Tai\_Lue is the set of Unicode characters in script New\_Tai\_Lue.
+Manichaean is the set of Unicode characters in script Manichaean.
 
-### var Nko
+### var Marchen
 
 ```go
-var Nko = _Nko
+var Marchen                = _Marchen
 ```
 
-Newa is the set of Unicode characters in script Newa.
+Marchen is the set of Unicode characters in script Marchen.
 
-### var Nl
+### var Mark
 
 ```go
-var Nl = _Nl
+var Mark   = _M
+```
+
+Mark/M is the set of Unicode mark characters, category M.
+
+### var Masaram_Gondi
+
+```go
+var Masaram_Gondi          = _Masaram_Gondi
+```
+
+Masaram\_Gondi is the set of Unicode characters in script Masaram\_Gondi.
+
+### var Mc
+
+```go
+var Mc     = _Mc
+```
+
+Mc is the set of Unicode characters in category Mc (Mark, spacing combining).
+
+### var Me
+
+```go
+var Me     = _Me
+```
+
+Me is the set of Unicode characters in category Me (Mark, enclosing).
+
+### var Medefaidrin
+
+```go
+var Medefaidrin            = _Medefaidrin
+```
+
+Medefaidrin is the set of Unicode characters in script Medefaidrin.
+
+### var Meetei_Mayek
+
+```go
+var Meetei_Mayek           = _Meetei_Mayek
+```
+
+Meetei\_Mayek is the set of Unicode characters in script Meetei\_Mayek.
+
+### var Mende_Kikakui
+
+```go
+var Mende_Kikakui          = _Mende_Kikakui
+```
+
+Mende\_Kikakui is the set of Unicode characters in script Mende\_Kikakui.
+
+### var Meroitic_Cursive
+
+```go
+var Meroitic_Cursive       = _Meroitic_Cursive
+```
+
+Meroitic\_Cursive is the set of Unicode characters in script Meroitic\_Cursive.
+
+### var Meroitic_Hieroglyphs
+
+```go
+var Meroitic_Hieroglyphs   = _Meroitic_Hieroglyphs
+```
+
+Meroitic\_Hieroglyphs is the set of Unicode characters in script Meroitic\_Hieroglyphs.
+
+### var Miao
+
+```go
+var Miao                   = _Miao
+```
+
+Miao is the set of Unicode characters in script Miao.
+
+### var Mn
+
+```go
+var Mn     = _Mn
 ```
 
 Mn is the set of Unicode characters in category Mn (Mark, nonspacing).
 
-### var No
+### var Modi
 
 ```go
-var No = _No
+var Modi                   = _Modi
+```
+
+Modi is the set of Unicode characters in script Modi.
+
+### var Modifier_Combining_Mark
+
+```go
+var Modifier_Combining_Mark            = _Modifier_Combining_Mark
+```
+
+Modifier\_Combining\_Mark is the set of Unicode characters with property Modifier\_Combining\_Mark.
+
+### var Mongolian
+
+```go
+var Mongolian              = _Mongolian
+```
+
+Mongolian is the set of Unicode characters in script Mongolian.
+
+### var Mro
+
+```go
+var Mro                    = _Mro
+```
+
+Mro is the set of Unicode characters in script Mro.
+
+### var Multani
+
+```go
+var Multani                = _Multani
+```
+
+Multani is the set of Unicode characters in script Multani.
+
+### var Myanmar
+
+```go
+var Myanmar                = _Myanmar
+```
+
+Myanmar is the set of Unicode characters in script Myanmar.
+
+### var N
+
+```go
+var N      = _N
+```
+
+### var Nabataean
+
+```go
+var Nabataean              = _Nabataean
+```
+
+Nabataean is the set of Unicode characters in script Nabataean.
+
+### var Nag_Mundari
+
+```go
+var Nag_Mundari            = _Nag_Mundari
+```
+
+Nag\_Mundari is the set of Unicode characters in script Nag\_Mundari.
+
+### var Nandinagari
+
+```go
+var Nandinagari            = _Nandinagari
+```
+
+Nandinagari is the set of Unicode characters in script Nandinagari.
+
+### var Nd
+
+```go
+var Nd     = _Nd
+```
+
+Nd is the set of Unicode characters in category Nd (Number, decimal digit).
+
+### var New_Tai_Lue
+
+```go
+var New_Tai_Lue            = _New_Tai_Lue
+```
+
+New\_Tai\_Lue is the set of Unicode characters in script New\_Tai\_Lue.
+
+### var Newa
+
+```go
+var Newa                   = _Newa
+```
+
+Newa is the set of Unicode characters in script Newa.
+
+### var Nko
+
+```go
+var Nko                    = _Nko
+```
+
+Nko is the set of Unicode characters in script Nko.
+
+### var Nl
+
+```go
+var Nl     = _Nl
 ```
 
 Nl is the set of Unicode characters in category Nl (Number, letter).
 
+### var No
+
+```go
+var No     = _No
+```
+
+No is the set of Unicode characters in category No (Number, other).
+
 ### var Noncharacter_Code_Point
 
 ```go
-var Noncharacter_Code_Point = _Noncharacter_Code_Point
+var Noncharacter_Code_Point            = _Noncharacter_Code_Point
 ```
 
-Modifier\_Combining\_Mark is the set of Unicode characters with property Modifier\_Combining\_Mark.
+Noncharacter\_Code\_Point is the set of Unicode characters with property Noncharacter\_Code\_Point.
 
 ### var Number
 
@@ -1746,15 +1742,15 @@ Modifier\_Combining\_Mark is the set of Unicode characters with property Modifie
 var Number = _N
 ```
 
-No is the set of Unicode characters in category No (Number, other).
+Number/N is the set of Unicode number characters, category N.
 
 ### var Nushu
 
 ```go
-var Nushu = _Nushu
+var Nushu                  = _Nushu
 ```
 
-Nko is the set of Unicode characters in script Nko.
+Nushu is the set of Unicode characters in script Nushu.
 
 ### var Nyiakeng_Puachue_Hmong
 
@@ -1762,141 +1758,143 @@ Nko is the set of Unicode characters in script Nko.
 var Nyiakeng_Puachue_Hmong = _Nyiakeng_Puachue_Hmong
 ```
 
-Nushu is the set of Unicode characters in script Nushu.
+Nyiakeng\_Puachue\_Hmong is the set of Unicode characters in script Nyiakeng\_Puachue\_Hmong.
 
 ### var Ogham
 
 ```go
-var Ogham = _Ogham
-```
-
-Nyiakeng\_Puachue\_Hmong is the set of Unicode characters in script Nyiakeng\_Puachue\_Hmong.
-
-### var Ol_Chiki
-
-```go
-var Ol_Chiki = _Ol_Chiki
+var Ogham                  = _Ogham
 ```
 
 Ogham is the set of Unicode characters in script Ogham.
 
-### var Ol_Onal
+### var Ol_Chiki
 
 ```go
-var Ol_Onal = _Ol_Onal
+var Ol_Chiki               = _Ol_Chiki
 ```
 
 Ol\_Chiki is the set of Unicode characters in script Ol\_Chiki.
 
-### var Old_Hungarian
+### var Ol_Onal
 
 ```go
-var Old_Hungarian = _Old_Hungarian
+var Ol_Onal                = _Ol_Onal
 ```
 
 Ol\_Onal is the set of Unicode characters in script Ol\_Onal.
 
-### var Old_Italic
+### var Old_Hungarian
 
 ```go
-var Old_Italic = _Old_Italic
+var Old_Hungarian          = _Old_Hungarian
 ```
 
 Old\_Hungarian is the set of Unicode characters in script Old\_Hungarian.
 
-### var Old_North_Arabian
+### var Old_Italic
 
 ```go
-var Old_North_Arabian = _Old_North_Arabian
+var Old_Italic             = _Old_Italic
 ```
 
 Old\_Italic is the set of Unicode characters in script Old\_Italic.
 
-### var Old_Permic
+### var Old_North_Arabian
 
 ```go
-var Old_Permic = _Old_Permic
+var Old_North_Arabian      = _Old_North_Arabian
 ```
 
 Old\_North\_Arabian is the set of Unicode characters in script Old\_North\_Arabian.
 
-### var Old_Persian
+### var Old_Permic
 
 ```go
-var Old_Persian = _Old_Persian
+var Old_Permic             = _Old_Permic
 ```
 
 Old\_Permic is the set of Unicode characters in script Old\_Permic.
 
-### var Old_Sogdian
+### var Old_Persian
 
 ```go
-var Old_Sogdian = _Old_Sogdian
+var Old_Persian            = _Old_Persian
 ```
 
 Old\_Persian is the set of Unicode characters in script Old\_Persian.
 
-### var Old_South_Arabian
+### var Old_Sogdian
 
 ```go
-var Old_South_Arabian = _Old_South_Arabian
+var Old_Sogdian            = _Old_Sogdian
 ```
 
 Old\_Sogdian is the set of Unicode characters in script Old\_Sogdian.
 
-### var Old_Turkic
+### var Old_South_Arabian
 
 ```go
-var Old_Turkic = _Old_Turkic
+var Old_South_Arabian      = _Old_South_Arabian
 ```
 
 Old\_South\_Arabian is the set of Unicode characters in script Old\_South\_Arabian.
 
-### var Old_Uyghur
+### var Old_Turkic
 
 ```go
-var Old_Uyghur = _Old_Uyghur
+var Old_Turkic             = _Old_Turkic
 ```
 
 Old\_Turkic is the set of Unicode characters in script Old\_Turkic.
 
-### var Oriya
+### var Old_Uyghur
 
 ```go
-var Oriya = _Oriya
+var Old_Uyghur             = _Old_Uyghur
 ```
 
 Old\_Uyghur is the set of Unicode characters in script Old\_Uyghur.
 
-### var Osage
+### var Oriya
 
 ```go
-var Osage = _Osage
+var Oriya                  = _Oriya
 ```
 
 Oriya is the set of Unicode characters in script Oriya.
 
-### var Osmanya
+### var Osage
 
 ```go
-var Osmanya = _Osmanya
+var Osage                  = _Osage
 ```
 
 Osage is the set of Unicode characters in script Osage.
 
+### var Osmanya
+
+```go
+var Osmanya                = _Osmanya
+```
+
+Osmanya is the set of Unicode characters in script Osmanya.
+
 ### var Other
 
 ```go
-var Other = _C
+var Other  = _C
 ```
+
+Other/C is the set of Unicode control, special, and unassigned code points, category C.
 
 ### var Other_Alphabetic
 
 ```go
-var Other_Alphabetic = _Other_Alphabetic
+var Other_Alphabetic                   = _Other_Alphabetic
 ```
 
-Noncharacter\_Code\_Point is the set of Unicode characters with property Noncharacter\_Code\_Point.
+Other\_Alphabetic is the set of Unicode characters with property Other\_Alphabetic.
 
 ### var Other_Default_Ignorable_Code_Point
 
@@ -1904,173 +1902,173 @@ Noncharacter\_Code\_Point is the set of Unicode characters with property Nonchar
 var Other_Default_Ignorable_Code_Point = _Other_Default_Ignorable_Code_Point
 ```
 
-Other\_Alphabetic is the set of Unicode characters with property Other\_Alphabetic.
+Other\_Default\_Ignorable\_Code\_Point is the set of Unicode characters with property Other\_Default\_Ignorable\_Code\_Point.
 
 ### var Other_Grapheme_Extend
 
 ```go
-var Other_Grapheme_Extend = _Other_Grapheme_Extend
-```
-
-Other\_Default\_Ignorable\_Code\_Point is the set of Unicode characters with property Other\_Default\_Ignorable\_Code\_Point.
-
-### var Other_ID_Continue
-
-```go
-var Other_ID_Continue = _Other_ID_Continue
+var Other_Grapheme_Extend              = _Other_Grapheme_Extend
 ```
 
 Other\_Grapheme\_Extend is the set of Unicode characters with property Other\_Grapheme\_Extend.
 
-### var Other_ID_Start
+### var Other_ID_Continue
 
 ```go
-var Other_ID_Start = _Other_ID_Start
+var Other_ID_Continue                  = _Other_ID_Continue
 ```
 
 Other\_ID\_Continue is the set of Unicode characters with property Other\_ID\_Continue.
 
-### var Other_Lowercase
+### var Other_ID_Start
 
 ```go
-var Other_Lowercase = _Other_Lowercase
+var Other_ID_Start                     = _Other_ID_Start
 ```
 
 Other\_ID\_Start is the set of Unicode characters with property Other\_ID\_Start.
 
-### var Other_Math
+### var Other_Lowercase
 
 ```go
-var Other_Math = _Other_Math
+var Other_Lowercase                    = _Other_Lowercase
 ```
 
 Other\_Lowercase is the set of Unicode characters with property Other\_Lowercase.
 
-### var Other_Uppercase
+### var Other_Math
 
 ```go
-var Other_Uppercase = _Other_Uppercase
+var Other_Math                         = _Other_Math
 ```
 
 Other\_Math is the set of Unicode characters with property Other\_Math.
 
-### var P
+### var Other_Uppercase
 
 ```go
-var P = _P
-```
-
-Punct/P is the set of Unicode punctuation characters, category P.
-
-### var Pahawh_Hmong
-
-```go
-var Pahawh_Hmong = _Pahawh_Hmong
-```
-
-Osmanya is the set of Unicode characters in script Osmanya.
-
-### var Palmyrene
-
-```go
-var Palmyrene = _Palmyrene
-```
-
-Pahawh\_Hmong is the set of Unicode characters in script Pahawh\_Hmong.
-
-### var Pattern_Syntax
-
-```go
-var Pattern_Syntax = _Pattern_Syntax
+var Other_Uppercase                    = _Other_Uppercase
 ```
 
 Other\_Uppercase is the set of Unicode characters with property Other\_Uppercase.
 
-### var Pattern_White_Space
+### var P
 
 ```go
-var Pattern_White_Space = _Pattern_White_Space
+var P      = _P
 ```
 
-Pattern\_Syntax is the set of Unicode characters with property Pattern\_Syntax.
-
-### var Pau_Cin_Hau
+### var Pahawh_Hmong
 
 ```go
-var Pau_Cin_Hau = _Pau_Cin_Hau
+var Pahawh_Hmong           = _Pahawh_Hmong
+```
+
+Pahawh\_Hmong is the set of Unicode characters in script Pahawh\_Hmong.
+
+### var Palmyrene
+
+```go
+var Palmyrene              = _Palmyrene
 ```
 
 Palmyrene is the set of Unicode characters in script Palmyrene.
 
-### var Pc
+### var Pattern_Syntax
 
 ```go
-var Pc = _Pc
+var Pattern_Syntax                     = _Pattern_Syntax
 ```
 
-### var Pd
+Pattern\_Syntax is the set of Unicode characters with property Pattern\_Syntax.
+
+### var Pattern_White_Space
 
 ```go
-var Pd = _Pd
+var Pattern_White_Space                = _Pattern_White_Space
 ```
 
-Pc is the set of Unicode characters in category Pc (Punctuation, connector).
+Pattern\_White\_Space is the set of Unicode characters with property Pattern\_White\_Space.
 
-### var Pe
-
-```go
-var Pe = _Pe
-```
-
-Pd is the set of Unicode characters in category Pd (Punctuation, dash).
-
-### var Pf
+### var Pau_Cin_Hau
 
 ```go
-var Pf = _Pf
-```
-
-Pe is the set of Unicode characters in category Pe (Punctuation, close).
-
-### var Phags_Pa
-
-```go
-var Phags_Pa = _Phags_Pa
+var Pau_Cin_Hau            = _Pau_Cin_Hau
 ```
 
 Pau\_Cin\_Hau is the set of Unicode characters in script Pau\_Cin\_Hau.
 
-### var Phoenician
+### var Pc
 
 ```go
-var Phoenician = _Phoenician
+var Pc     = _Pc
 ```
 
-Phags\_Pa is the set of Unicode characters in script Phags\_Pa.
+Pc is the set of Unicode characters in category Pc (Punctuation, connector).
 
-### var Pi
+### var Pd
 
 ```go
-var Pi = _Pi
+var Pd     = _Pd
+```
+
+Pd is the set of Unicode characters in category Pd (Punctuation, dash).
+
+### var Pe
+
+```go
+var Pe     = _Pe
+```
+
+Pe is the set of Unicode characters in category Pe (Punctuation, close).
+
+### var Pf
+
+```go
+var Pf     = _Pf
 ```
 
 Pf is the set of Unicode characters in category Pf (Punctuation, final quote).
 
-### var Po
+### var Phags_Pa
 
 ```go
-var Po = _Po
+var Phags_Pa               = _Phags_Pa
+```
+
+Phags\_Pa is the set of Unicode characters in script Phags\_Pa.
+
+### var Phoenician
+
+```go
+var Phoenician             = _Phoenician
+```
+
+Phoenician is the set of Unicode characters in script Phoenician.
+
+### var Pi
+
+```go
+var Pi     = _Pi
 ```
 
 Pi is the set of Unicode characters in category Pi (Punctuation, initial quote).
 
+### var Po
+
+```go
+var Po     = _Po
+```
+
+Po is the set of Unicode characters in category Po (Punctuation, other).
+
 ### var Prepended_Concatenation_Mark
 
 ```go
-var Prepended_Concatenation_Mark = _Prepended_Concatenation_Mark
+var Prepended_Concatenation_Mark       = _Prepended_Concatenation_Mark
 ```
 
-Pattern\_White\_Space is the set of Unicode characters with property Pattern\_White\_Space.
+Prepended\_Concatenation\_Mark is the set of Unicode characters with property Prepended\_Concatenation\_Mark.
 
 ### var PrintRanges
 
@@ -2086,45 +2084,45 @@ PrintRanges defines the set of printable characters according to Go. ASCII space
 
 ```go
 var Properties = map[string]*RangeTable{
-	"ASCII_Hex_Digit": ASCII_Hex_Digit,
-	"Bidi_Control": Bidi_Control,
-	"Dash": Dash,
-	"Deprecated": Deprecated,
-	"Diacritic": Diacritic,
-	"Extender": Extender,
-	"Hex_Digit": Hex_Digit,
-	"Hyphen": Hyphen,
-	"IDS_Binary_Operator": IDS_Binary_Operator,
-	"IDS_Trinary_Operator": IDS_Trinary_Operator,
-	"IDS_Unary_Operator": IDS_Unary_Operator,
-	"ID_Compat_Math_Continue": ID_Compat_Math_Continue,
-	"ID_Compat_Math_Start": ID_Compat_Math_Start,
-	"Ideographic": Ideographic,
-	"Join_Control": Join_Control,
-	"Logical_Order_Exception": Logical_Order_Exception,
-	"Modifier_Combining_Mark": Modifier_Combining_Mark,
-	"Noncharacter_Code_Point": Noncharacter_Code_Point,
-	"Other_Alphabetic": Other_Alphabetic,
+	"ASCII_Hex_Digit":                    ASCII_Hex_Digit,
+	"Bidi_Control":                       Bidi_Control,
+	"Dash":                               Dash,
+	"Deprecated":                         Deprecated,
+	"Diacritic":                          Diacritic,
+	"Extender":                           Extender,
+	"Hex_Digit":                          Hex_Digit,
+	"Hyphen":                             Hyphen,
+	"IDS_Binary_Operator":                IDS_Binary_Operator,
+	"IDS_Trinary_Operator":               IDS_Trinary_Operator,
+	"IDS_Unary_Operator":                 IDS_Unary_Operator,
+	"ID_Compat_Math_Continue":            ID_Compat_Math_Continue,
+	"ID_Compat_Math_Start":               ID_Compat_Math_Start,
+	"Ideographic":                        Ideographic,
+	"Join_Control":                       Join_Control,
+	"Logical_Order_Exception":            Logical_Order_Exception,
+	"Modifier_Combining_Mark":            Modifier_Combining_Mark,
+	"Noncharacter_Code_Point":            Noncharacter_Code_Point,
+	"Other_Alphabetic":                   Other_Alphabetic,
 	"Other_Default_Ignorable_Code_Point": Other_Default_Ignorable_Code_Point,
-	"Other_Grapheme_Extend": Other_Grapheme_Extend,
-	"Other_ID_Continue": Other_ID_Continue,
-	"Other_ID_Start": Other_ID_Start,
-	"Other_Lowercase": Other_Lowercase,
-	"Other_Math": Other_Math,
-	"Other_Uppercase": Other_Uppercase,
-	"Pattern_Syntax": Pattern_Syntax,
-	"Pattern_White_Space": Pattern_White_Space,
-	"Prepended_Concatenation_Mark": Prepended_Concatenation_Mark,
-	"Quotation_Mark": Quotation_Mark,
-	"Radical": Radical,
-	"Regional_Indicator": Regional_Indicator,
-	"Sentence_Terminal": Sentence_Terminal,
-	"STerm": Sentence_Terminal,
-	"Soft_Dotted": Soft_Dotted,
-	"Terminal_Punctuation": Terminal_Punctuation,
-	"Unified_Ideograph": Unified_Ideograph,
-	"Variation_Selector": Variation_Selector,
-	"White_Space": White_Space,
+	"Other_Grapheme_Extend":              Other_Grapheme_Extend,
+	"Other_ID_Continue":                  Other_ID_Continue,
+	"Other_ID_Start":                     Other_ID_Start,
+	"Other_Lowercase":                    Other_Lowercase,
+	"Other_Math":                         Other_Math,
+	"Other_Uppercase":                    Other_Uppercase,
+	"Pattern_Syntax":                     Pattern_Syntax,
+	"Pattern_White_Space":                Pattern_White_Space,
+	"Prepended_Concatenation_Mark":       Prepended_Concatenation_Mark,
+	"Quotation_Mark":                     Quotation_Mark,
+	"Radical":                            Radical,
+	"Regional_Indicator":                 Regional_Indicator,
+	"Sentence_Terminal":                  Sentence_Terminal,
+	"STerm":                              Sentence_Terminal,
+	"Soft_Dotted":                        Soft_Dotted,
+	"Terminal_Punctuation":               Terminal_Punctuation,
+	"Unified_Ideograph":                  Unified_Ideograph,
+	"Variation_Selector":                 Variation_Selector,
+	"White_Space":                        White_Space,
 }
 ```
 
@@ -2133,283 +2131,283 @@ Properties is the set of Unicode property tables.
 ### var Ps
 
 ```go
-var Ps = _Ps
-```
-
-Po is the set of Unicode characters in category Po (Punctuation, other).
-
-### var Psalter_Pahlavi
-
-```go
-var Psalter_Pahlavi = _Psalter_Pahlavi
-```
-
-Phoenician is the set of Unicode characters in script Phoenician.
-
-### var Punct
-
-```go
-var Punct = _P
+var Ps     = _Ps
 ```
 
 Ps is the set of Unicode characters in category Ps (Punctuation, open).
 
-### var Quotation_Mark
+### var Psalter_Pahlavi
 
 ```go
-var Quotation_Mark = _Quotation_Mark
-```
-
-Prepended\_Concatenation\_Mark is the set of Unicode characters with property Prepended\_Concatenation\_Mark.
-
-### var Radical
-
-```go
-var Radical = _Radical
-```
-
-Quotation\_Mark is the set of Unicode characters with property Quotation\_Mark.
-
-### var Regional_Indicator
-
-```go
-var Regional_Indicator = _Regional_Indicator
-```
-
-Radical is the set of Unicode characters with property Radical.
-
-### var Rejang
-
-```go
-var Rejang = _Rejang
+var Psalter_Pahlavi        = _Psalter_Pahlavi
 ```
 
 Psalter\_Pahlavi is the set of Unicode characters in script Psalter\_Pahlavi.
 
-### var Runic
+### var Punct
 
 ```go
-var Runic = _Runic
+var Punct  = _P
 ```
 
-Rejang is the set of Unicode characters in script Rejang.
+Punct/P is the set of Unicode punctuation characters, category P.
 
-### var S
+### var Quotation_Mark
 
 ```go
-var S = _S
+var Quotation_Mark                     = _Quotation_Mark
 ```
 
-Symbol/S is the set of Unicode symbol characters, category S.
+Quotation\_Mark is the set of Unicode characters with property Quotation\_Mark.
 
-### var STerm
+### var Radical
 
 ```go
-var STerm = _Sentence_Terminal
+var Radical                            = _Radical
+```
+
+Radical is the set of Unicode characters with property Radical.
+
+### var Regional_Indicator
+
+```go
+var Regional_Indicator                 = _Regional_Indicator
 ```
 
 Regional\_Indicator is the set of Unicode characters with property Regional\_Indicator.
 
-### var Samaritan
+### var Rejang
 
 ```go
-var Samaritan = _Samaritan
+var Rejang                 = _Rejang
+```
+
+Rejang is the set of Unicode characters in script Rejang.
+
+### var Runic
+
+```go
+var Runic                  = _Runic
 ```
 
 Runic is the set of Unicode characters in script Runic.
 
-### var Saurashtra
+### var S
 
 ```go
-var Saurashtra = _Saurashtra
+var S      = _S
+```
+
+### var STerm
+
+```go
+var STerm                              = _Sentence_Terminal
+```
+
+STerm is an alias for Sentence\_Terminal.
+
+### var Samaritan
+
+```go
+var Samaritan              = _Samaritan
 ```
 
 Samaritan is the set of Unicode characters in script Samaritan.
 
+### var Saurashtra
+
+```go
+var Saurashtra             = _Saurashtra
+```
+
+Saurashtra is the set of Unicode characters in script Saurashtra.
+
 ### var Sc
 
 ```go
-var Sc = _Sc
+var Sc     = _Sc
 ```
+
+Sc is the set of Unicode characters in category Sc (Symbol, currency).
 
 ### var Scripts
 
 ```go
 var Scripts = map[string]*RangeTable{
-	"Adlam": Adlam,
-	"Ahom": Ahom,
-	"Anatolian_Hieroglyphs": Anatolian_Hieroglyphs,
-	"Arabic": Arabic,
-	"Armenian": Armenian,
-	"Avestan": Avestan,
-	"Balinese": Balinese,
-	"Bamum": Bamum,
-	"Bassa_Vah": Bassa_Vah,
-	"Batak": Batak,
-	"Bengali": Bengali,
-	"Beria_Erfe": Beria_Erfe,
-	"Bhaiksuki": Bhaiksuki,
-	"Bopomofo": Bopomofo,
-	"Brahmi": Brahmi,
-	"Braille": Braille,
-	"Buginese": Buginese,
-	"Buhid": Buhid,
-	"Canadian_Aboriginal": Canadian_Aboriginal,
-	"Carian": Carian,
-	"Caucasian_Albanian": Caucasian_Albanian,
-	"Chakma": Chakma,
-	"Cham": Cham,
-	"Cherokee": Cherokee,
-	"Chorasmian": Chorasmian,
-	"Common": Common,
-	"Coptic": Coptic,
-	"Cuneiform": Cuneiform,
-	"Cypriot": Cypriot,
-	"Cypro_Minoan": Cypro_Minoan,
-	"Cyrillic": Cyrillic,
-	"Deseret": Deseret,
-	"Devanagari": Devanagari,
-	"Dives_Akuru": Dives_Akuru,
-	"Dogra": Dogra,
-	"Duployan": Duployan,
-	"Egyptian_Hieroglyphs": Egyptian_Hieroglyphs,
-	"Elbasan": Elbasan,
-	"Elymaic": Elymaic,
-	"Ethiopic": Ethiopic,
-	"Garay": Garay,
-	"Georgian": Georgian,
-	"Glagolitic": Glagolitic,
-	"Gothic": Gothic,
-	"Grantha": Grantha,
-	"Greek": Greek,
-	"Gujarati": Gujarati,
-	"Gunjala_Gondi": Gunjala_Gondi,
-	"Gurmukhi": Gurmukhi,
-	"Gurung_Khema": Gurung_Khema,
-	"Han": Han,
-	"Hangul": Hangul,
-	"Hanifi_Rohingya": Hanifi_Rohingya,
-	"Hanunoo": Hanunoo,
-	"Hatran": Hatran,
-	"Hebrew": Hebrew,
-	"Hiragana": Hiragana,
-	"Imperial_Aramaic": Imperial_Aramaic,
-	"Inherited": Inherited,
-	"Inscriptional_Pahlavi": Inscriptional_Pahlavi,
+	"Adlam":                  Adlam,
+	"Ahom":                   Ahom,
+	"Anatolian_Hieroglyphs":  Anatolian_Hieroglyphs,
+	"Arabic":                 Arabic,
+	"Armenian":               Armenian,
+	"Avestan":                Avestan,
+	"Balinese":               Balinese,
+	"Bamum":                  Bamum,
+	"Bassa_Vah":              Bassa_Vah,
+	"Batak":                  Batak,
+	"Bengali":                Bengali,
+	"Beria_Erfe":             Beria_Erfe,
+	"Bhaiksuki":              Bhaiksuki,
+	"Bopomofo":               Bopomofo,
+	"Brahmi":                 Brahmi,
+	"Braille":                Braille,
+	"Buginese":               Buginese,
+	"Buhid":                  Buhid,
+	"Canadian_Aboriginal":    Canadian_Aboriginal,
+	"Carian":                 Carian,
+	"Caucasian_Albanian":     Caucasian_Albanian,
+	"Chakma":                 Chakma,
+	"Cham":                   Cham,
+	"Cherokee":               Cherokee,
+	"Chorasmian":             Chorasmian,
+	"Common":                 Common,
+	"Coptic":                 Coptic,
+	"Cuneiform":              Cuneiform,
+	"Cypriot":                Cypriot,
+	"Cypro_Minoan":           Cypro_Minoan,
+	"Cyrillic":               Cyrillic,
+	"Deseret":                Deseret,
+	"Devanagari":             Devanagari,
+	"Dives_Akuru":            Dives_Akuru,
+	"Dogra":                  Dogra,
+	"Duployan":               Duployan,
+	"Egyptian_Hieroglyphs":   Egyptian_Hieroglyphs,
+	"Elbasan":                Elbasan,
+	"Elymaic":                Elymaic,
+	"Ethiopic":               Ethiopic,
+	"Garay":                  Garay,
+	"Georgian":               Georgian,
+	"Glagolitic":             Glagolitic,
+	"Gothic":                 Gothic,
+	"Grantha":                Grantha,
+	"Greek":                  Greek,
+	"Gujarati":               Gujarati,
+	"Gunjala_Gondi":          Gunjala_Gondi,
+	"Gurmukhi":               Gurmukhi,
+	"Gurung_Khema":           Gurung_Khema,
+	"Han":                    Han,
+	"Hangul":                 Hangul,
+	"Hanifi_Rohingya":        Hanifi_Rohingya,
+	"Hanunoo":                Hanunoo,
+	"Hatran":                 Hatran,
+	"Hebrew":                 Hebrew,
+	"Hiragana":               Hiragana,
+	"Imperial_Aramaic":       Imperial_Aramaic,
+	"Inherited":              Inherited,
+	"Inscriptional_Pahlavi":  Inscriptional_Pahlavi,
 	"Inscriptional_Parthian": Inscriptional_Parthian,
-	"Javanese": Javanese,
-	"Kaithi": Kaithi,
-	"Kannada": Kannada,
-	"Katakana": Katakana,
-	"Kawi": Kawi,
-	"Kayah_Li": Kayah_Li,
-	"Kharoshthi": Kharoshthi,
-	"Khitan_Small_Script": Khitan_Small_Script,
-	"Khmer": Khmer,
-	"Khojki": Khojki,
-	"Khudawadi": Khudawadi,
-	"Kirat_Rai": Kirat_Rai,
-	"Lao": Lao,
-	"Latin": Latin,
-	"Lepcha": Lepcha,
-	"Limbu": Limbu,
-	"Linear_A": Linear_A,
-	"Linear_B": Linear_B,
-	"Lisu": Lisu,
-	"Lycian": Lycian,
-	"Lydian": Lydian,
-	"Mahajani": Mahajani,
-	"Makasar": Makasar,
-	"Malayalam": Malayalam,
-	"Mandaic": Mandaic,
-	"Manichaean": Manichaean,
-	"Marchen": Marchen,
-	"Masaram_Gondi": Masaram_Gondi,
-	"Medefaidrin": Medefaidrin,
-	"Meetei_Mayek": Meetei_Mayek,
-	"Mende_Kikakui": Mende_Kikakui,
-	"Meroitic_Cursive": Meroitic_Cursive,
-	"Meroitic_Hieroglyphs": Meroitic_Hieroglyphs,
-	"Miao": Miao,
-	"Modi": Modi,
-	"Mongolian": Mongolian,
-	"Mro": Mro,
-	"Multani": Multani,
-	"Myanmar": Myanmar,
-	"Nabataean": Nabataean,
-	"Nag_Mundari": Nag_Mundari,
-	"Nandinagari": Nandinagari,
-	"New_Tai_Lue": New_Tai_Lue,
-	"Newa": Newa,
-	"Nko": Nko,
-	"Nushu": Nushu,
+	"Javanese":               Javanese,
+	"Kaithi":                 Kaithi,
+	"Kannada":                Kannada,
+	"Katakana":               Katakana,
+	"Kawi":                   Kawi,
+	"Kayah_Li":               Kayah_Li,
+	"Kharoshthi":             Kharoshthi,
+	"Khitan_Small_Script":    Khitan_Small_Script,
+	"Khmer":                  Khmer,
+	"Khojki":                 Khojki,
+	"Khudawadi":              Khudawadi,
+	"Kirat_Rai":              Kirat_Rai,
+	"Lao":                    Lao,
+	"Latin":                  Latin,
+	"Lepcha":                 Lepcha,
+	"Limbu":                  Limbu,
+	"Linear_A":               Linear_A,
+	"Linear_B":               Linear_B,
+	"Lisu":                   Lisu,
+	"Lycian":                 Lycian,
+	"Lydian":                 Lydian,
+	"Mahajani":               Mahajani,
+	"Makasar":                Makasar,
+	"Malayalam":              Malayalam,
+	"Mandaic":                Mandaic,
+	"Manichaean":             Manichaean,
+	"Marchen":                Marchen,
+	"Masaram_Gondi":          Masaram_Gondi,
+	"Medefaidrin":            Medefaidrin,
+	"Meetei_Mayek":           Meetei_Mayek,
+	"Mende_Kikakui":          Mende_Kikakui,
+	"Meroitic_Cursive":       Meroitic_Cursive,
+	"Meroitic_Hieroglyphs":   Meroitic_Hieroglyphs,
+	"Miao":                   Miao,
+	"Modi":                   Modi,
+	"Mongolian":              Mongolian,
+	"Mro":                    Mro,
+	"Multani":                Multani,
+	"Myanmar":                Myanmar,
+	"Nabataean":              Nabataean,
+	"Nag_Mundari":            Nag_Mundari,
+	"Nandinagari":            Nandinagari,
+	"New_Tai_Lue":            New_Tai_Lue,
+	"Newa":                   Newa,
+	"Nko":                    Nko,
+	"Nushu":                  Nushu,
 	"Nyiakeng_Puachue_Hmong": Nyiakeng_Puachue_Hmong,
-	"Ogham": Ogham,
-	"Ol_Chiki": Ol_Chiki,
-	"Ol_Onal": Ol_Onal,
-	"Old_Hungarian": Old_Hungarian,
-	"Old_Italic": Old_Italic,
-	"Old_North_Arabian": Old_North_Arabian,
-	"Old_Permic": Old_Permic,
-	"Old_Persian": Old_Persian,
-	"Old_Sogdian": Old_Sogdian,
-	"Old_South_Arabian": Old_South_Arabian,
-	"Old_Turkic": Old_Turkic,
-	"Old_Uyghur": Old_Uyghur,
-	"Oriya": Oriya,
-	"Osage": Osage,
-	"Osmanya": Osmanya,
-	"Pahawh_Hmong": Pahawh_Hmong,
-	"Palmyrene": Palmyrene,
-	"Pau_Cin_Hau": Pau_Cin_Hau,
-	"Phags_Pa": Phags_Pa,
-	"Phoenician": Phoenician,
-	"Psalter_Pahlavi": Psalter_Pahlavi,
-	"Rejang": Rejang,
-	"Runic": Runic,
-	"Samaritan": Samaritan,
-	"Saurashtra": Saurashtra,
-	"Sharada": Sharada,
-	"Shavian": Shavian,
-	"Siddham": Siddham,
-	"Sidetic": Sidetic,
-	"SignWriting": SignWriting,
-	"Sinhala": Sinhala,
-	"Sogdian": Sogdian,
-	"Sora_Sompeng": Sora_Sompeng,
-	"Soyombo": Soyombo,
-	"Sundanese": Sundanese,
-	"Sunuwar": Sunuwar,
-	"Syloti_Nagri": Syloti_Nagri,
-	"Syriac": Syriac,
-	"Tagalog": Tagalog,
-	"Tagbanwa": Tagbanwa,
-	"Tai_Le": Tai_Le,
-	"Tai_Tham": Tai_Tham,
-	"Tai_Viet": Tai_Viet,
-	"Tai_Yo": Tai_Yo,
-	"Takri": Takri,
-	"Tamil": Tamil,
-	"Tangsa": Tangsa,
-	"Tangut": Tangut,
-	"Telugu": Telugu,
-	"Thaana": Thaana,
-	"Thai": Thai,
-	"Tibetan": Tibetan,
-	"Tifinagh": Tifinagh,
-	"Tirhuta": Tirhuta,
-	"Todhri": Todhri,
-	"Tolong_Siki": Tolong_Siki,
-	"Toto": Toto,
-	"Tulu_Tigalari": Tulu_Tigalari,
-	"Ugaritic": Ugaritic,
-	"Vai": Vai,
-	"Vithkuqi": Vithkuqi,
-	"Wancho": Wancho,
-	"Warang_Citi": Warang_Citi,
-	"Yezidi": Yezidi,
-	"Yi": Yi,
-	"Zanabazar_Square": Zanabazar_Square,
+	"Ogham":                  Ogham,
+	"Ol_Chiki":               Ol_Chiki,
+	"Ol_Onal":                Ol_Onal,
+	"Old_Hungarian":          Old_Hungarian,
+	"Old_Italic":             Old_Italic,
+	"Old_North_Arabian":      Old_North_Arabian,
+	"Old_Permic":             Old_Permic,
+	"Old_Persian":            Old_Persian,
+	"Old_Sogdian":            Old_Sogdian,
+	"Old_South_Arabian":      Old_South_Arabian,
+	"Old_Turkic":             Old_Turkic,
+	"Old_Uyghur":             Old_Uyghur,
+	"Oriya":                  Oriya,
+	"Osage":                  Osage,
+	"Osmanya":                Osmanya,
+	"Pahawh_Hmong":           Pahawh_Hmong,
+	"Palmyrene":              Palmyrene,
+	"Pau_Cin_Hau":            Pau_Cin_Hau,
+	"Phags_Pa":               Phags_Pa,
+	"Phoenician":             Phoenician,
+	"Psalter_Pahlavi":        Psalter_Pahlavi,
+	"Rejang":                 Rejang,
+	"Runic":                  Runic,
+	"Samaritan":              Samaritan,
+	"Saurashtra":             Saurashtra,
+	"Sharada":                Sharada,
+	"Shavian":                Shavian,
+	"Siddham":                Siddham,
+	"Sidetic":                Sidetic,
+	"SignWriting":            SignWriting,
+	"Sinhala":                Sinhala,
+	"Sogdian":                Sogdian,
+	"Sora_Sompeng":           Sora_Sompeng,
+	"Soyombo":                Soyombo,
+	"Sundanese":              Sundanese,
+	"Sunuwar":                Sunuwar,
+	"Syloti_Nagri":           Syloti_Nagri,
+	"Syriac":                 Syriac,
+	"Tagalog":                Tagalog,
+	"Tagbanwa":               Tagbanwa,
+	"Tai_Le":                 Tai_Le,
+	"Tai_Tham":               Tai_Tham,
+	"Tai_Viet":               Tai_Viet,
+	"Tai_Yo":                 Tai_Yo,
+	"Takri":                  Takri,
+	"Tamil":                  Tamil,
+	"Tangsa":                 Tangsa,
+	"Tangut":                 Tangut,
+	"Telugu":                 Telugu,
+	"Thaana":                 Thaana,
+	"Thai":                   Thai,
+	"Tibetan":                Tibetan,
+	"Tifinagh":               Tifinagh,
+	"Tirhuta":                Tirhuta,
+	"Todhri":                 Todhri,
+	"Tolong_Siki":            Tolong_Siki,
+	"Toto":                   Toto,
+	"Tulu_Tigalari":          Tulu_Tigalari,
+	"Ugaritic":               Ugaritic,
+	"Vai":                    Vai,
+	"Vithkuqi":               Vithkuqi,
+	"Wancho":                 Wancho,
+	"Warang_Citi":            Warang_Citi,
+	"Yezidi":                 Yezidi,
+	"Yi":                     Yi,
+	"Zanabazar_Square":       Zanabazar_Square,
 }
 ```
 
@@ -2418,146 +2416,146 @@ Scripts is the set of Unicode script tables.
 ### var Sentence_Terminal
 
 ```go
-var Sentence_Terminal = _Sentence_Terminal
-```
-
-STerm is an alias for Sentence\_Terminal.
-
-### var Sharada
-
-```go
-var Sharada = _Sharada
-```
-
-Saurashtra is the set of Unicode characters in script Saurashtra.
-
-### var Shavian
-
-```go
-var Shavian = _Shavian
-```
-
-Sharada is the set of Unicode characters in script Sharada.
-
-### var Siddham
-
-```go
-var Siddham = _Siddham
-```
-
-Shavian is the set of Unicode characters in script Shavian.
-
-### var Sidetic
-
-```go
-var Sidetic = _Sidetic
-```
-
-Siddham is the set of Unicode characters in script Siddham.
-
-### var SignWriting
-
-```go
-var SignWriting = _SignWriting
-```
-
-Sidetic is the set of Unicode characters in script Sidetic.
-
-### var Sinhala
-
-```go
-var Sinhala = _Sinhala
-```
-
-SignWriting is the set of Unicode characters in script SignWriting.
-
-### var Sk
-
-```go
-var Sk = _Sk
-```
-
-Sc is the set of Unicode characters in category Sc (Symbol, currency).
-
-### var Sm
-
-```go
-var Sm = _Sm
-```
-
-Sk is the set of Unicode characters in category Sk (Symbol, modifier).
-
-### var So
-
-```go
-var So = _So
-```
-
-Sm is the set of Unicode characters in category Sm (Symbol, math).
-
-### var Soft_Dotted
-
-```go
-var Soft_Dotted = _Soft_Dotted
+var Sentence_Terminal                  = _Sentence_Terminal
 ```
 
 Sentence\_Terminal is the set of Unicode characters with property Sentence\_Terminal.
 
-### var Sogdian
+### var Sharada
 
 ```go
-var Sogdian = _Sogdian
+var Sharada                = _Sharada
+```
+
+Sharada is the set of Unicode characters in script Sharada.
+
+### var Shavian
+
+```go
+var Shavian                = _Shavian
+```
+
+Shavian is the set of Unicode characters in script Shavian.
+
+### var Siddham
+
+```go
+var Siddham                = _Siddham
+```
+
+Siddham is the set of Unicode characters in script Siddham.
+
+### var Sidetic
+
+```go
+var Sidetic                = _Sidetic
+```
+
+Sidetic is the set of Unicode characters in script Sidetic.
+
+### var SignWriting
+
+```go
+var SignWriting            = _SignWriting
+```
+
+SignWriting is the set of Unicode characters in script SignWriting.
+
+### var Sinhala
+
+```go
+var Sinhala                = _Sinhala
 ```
 
 Sinhala is the set of Unicode characters in script Sinhala.
 
-### var Sora_Sompeng
+### var Sk
 
 ```go
-var Sora_Sompeng = _Sora_Sompeng
+var Sk     = _Sk
 ```
 
-Sogdian is the set of Unicode characters in script Sogdian.
+Sk is the set of Unicode characters in category Sk (Symbol, modifier).
 
-### var Soyombo
+### var Sm
 
 ```go
-var Soyombo = _Soyombo
+var Sm     = _Sm
 ```
 
-Sora\_Sompeng is the set of Unicode characters in script Sora\_Sompeng.
+Sm is the set of Unicode characters in category Sm (Symbol, math).
 
-### var Space
+### var So
 
 ```go
-var Space = _Z
+var So     = _So
 ```
 
 So is the set of Unicode characters in category So (Symbol, other).
 
-### var Sundanese
+### var Soft_Dotted
 
 ```go
-var Sundanese = _Sundanese
+var Soft_Dotted                        = _Soft_Dotted
+```
+
+Soft\_Dotted is the set of Unicode characters with property Soft\_Dotted.
+
+### var Sogdian
+
+```go
+var Sogdian                = _Sogdian
+```
+
+Sogdian is the set of Unicode characters in script Sogdian.
+
+### var Sora_Sompeng
+
+```go
+var Sora_Sompeng           = _Sora_Sompeng
+```
+
+Sora\_Sompeng is the set of Unicode characters in script Sora\_Sompeng.
+
+### var Soyombo
+
+```go
+var Soyombo                = _Soyombo
 ```
 
 Soyombo is the set of Unicode characters in script Soyombo.
 
-### var Sunuwar
+### var Space
 
 ```go
-var Sunuwar = _Sunuwar
+var Space  = _Z
+```
+
+Space/Z is the set of Unicode space characters, category Z.
+
+### var Sundanese
+
+```go
+var Sundanese              = _Sundanese
 ```
 
 Sundanese is the set of Unicode characters in script Sundanese.
 
-### var Syloti_Nagri
+### var Sunuwar
 
 ```go
-var Syloti_Nagri = _Syloti_Nagri
+var Sunuwar                = _Sunuwar
 ```
 
 Sunuwar is the set of Unicode characters in script Sunuwar.
+
+### var Syloti_Nagri
+
+```go
+var Syloti_Nagri           = _Syloti_Nagri
+```
+
+Syloti\_Nagri is the set of Unicode characters in script Syloti\_Nagri.
 
 ### var Symbol
 
@@ -2565,187 +2563,191 @@ Sunuwar is the set of Unicode characters in script Sunuwar.
 var Symbol = _S
 ```
 
+Symbol/S is the set of Unicode symbol characters, category S.
+
 ### var Syriac
 
 ```go
-var Syriac = _Syriac
-```
-
-Syloti\_Nagri is the set of Unicode characters in script Syloti\_Nagri.
-
-### var Tagalog
-
-```go
-var Tagalog = _Tagalog
+var Syriac                 = _Syriac
 ```
 
 Syriac is the set of Unicode characters in script Syriac.
 
-### var Tagbanwa
+### var Tagalog
 
 ```go
-var Tagbanwa = _Tagbanwa
+var Tagalog                = _Tagalog
 ```
 
 Tagalog is the set of Unicode characters in script Tagalog.
 
-### var Tai_Le
+### var Tagbanwa
 
 ```go
-var Tai_Le = _Tai_Le
+var Tagbanwa               = _Tagbanwa
 ```
 
 Tagbanwa is the set of Unicode characters in script Tagbanwa.
 
-### var Tai_Tham
+### var Tai_Le
 
 ```go
-var Tai_Tham = _Tai_Tham
+var Tai_Le                 = _Tai_Le
 ```
 
 Tai\_Le is the set of Unicode characters in script Tai\_Le.
 
-### var Tai_Viet
+### var Tai_Tham
 
 ```go
-var Tai_Viet = _Tai_Viet
+var Tai_Tham               = _Tai_Tham
 ```
 
 Tai\_Tham is the set of Unicode characters in script Tai\_Tham.
 
-### var Tai_Yo
+### var Tai_Viet
 
 ```go
-var Tai_Yo = _Tai_Yo
+var Tai_Viet               = _Tai_Viet
 ```
 
 Tai\_Viet is the set of Unicode characters in script Tai\_Viet.
 
-### var Takri
+### var Tai_Yo
 
 ```go
-var Takri = _Takri
+var Tai_Yo                 = _Tai_Yo
 ```
 
 Tai\_Yo is the set of Unicode characters in script Tai\_Yo.
 
-### var Tamil
+### var Takri
 
 ```go
-var Tamil = _Tamil
+var Takri                  = _Takri
 ```
 
 Takri is the set of Unicode characters in script Takri.
 
-### var Tangsa
+### var Tamil
 
 ```go
-var Tangsa = _Tangsa
+var Tamil                  = _Tamil
 ```
 
 Tamil is the set of Unicode characters in script Tamil.
 
-### var Tangut
+### var Tangsa
 
 ```go
-var Tangut = _Tangut
+var Tangsa                 = _Tangsa
 ```
 
 Tangsa is the set of Unicode characters in script Tangsa.
 
-### var Telugu
+### var Tangut
 
 ```go
-var Telugu = _Telugu
+var Tangut                 = _Tangut
 ```
 
 Tangut is the set of Unicode characters in script Tangut.
 
-### var Terminal_Punctuation
+### var Telugu
 
 ```go
-var Terminal_Punctuation = _Terminal_Punctuation
-```
-
-Soft\_Dotted is the set of Unicode characters with property Soft\_Dotted.
-
-### var Thaana
-
-```go
-var Thaana = _Thaana
+var Telugu                 = _Telugu
 ```
 
 Telugu is the set of Unicode characters in script Telugu.
 
-### var Thai
+### var Terminal_Punctuation
 
 ```go
-var Thai = _Thai
+var Terminal_Punctuation               = _Terminal_Punctuation
+```
+
+Terminal\_Punctuation is the set of Unicode characters with property Terminal\_Punctuation.
+
+### var Thaana
+
+```go
+var Thaana                 = _Thaana
 ```
 
 Thaana is the set of Unicode characters in script Thaana.
 
-### var Tibetan
+### var Thai
 
 ```go
-var Tibetan = _Tibetan
+var Thai                   = _Thai
 ```
 
 Thai is the set of Unicode characters in script Thai.
 
-### var Tifinagh
+### var Tibetan
 
 ```go
-var Tifinagh = _Tifinagh
+var Tibetan                = _Tibetan
 ```
 
 Tibetan is the set of Unicode characters in script Tibetan.
 
-### var Tirhuta
+### var Tifinagh
 
 ```go
-var Tirhuta = _Tirhuta
+var Tifinagh               = _Tifinagh
 ```
 
 Tifinagh is the set of Unicode characters in script Tifinagh.
 
-### var Title
+### var Tirhuta
 
 ```go
-var Title = _Lt
-```
-
-### var Todhri
-
-```go
-var Todhri = _Todhri
+var Tirhuta                = _Tirhuta
 ```
 
 Tirhuta is the set of Unicode characters in script Tirhuta.
 
-### var Tolong_Siki
+### var Title
 
 ```go
-var Tolong_Siki = _Tolong_Siki
+var Title  = _Lt
+```
+
+Title is the set of Unicode title case letters.
+
+### var Todhri
+
+```go
+var Todhri                 = _Todhri
 ```
 
 Todhri is the set of Unicode characters in script Todhri.
 
-### var Toto
+### var Tolong_Siki
 
 ```go
-var Toto = _Toto
+var Tolong_Siki            = _Tolong_Siki
 ```
 
 Tolong\_Siki is the set of Unicode characters in script Tolong\_Siki.
 
-### var Tulu_Tigalari
+### var Toto
 
 ```go
-var Tulu_Tigalari = _Tulu_Tigalari
+var Toto                   = _Toto
 ```
 
 Toto is the set of Unicode characters in script Toto.
+
+### var Tulu_Tigalari
+
+```go
+var Tulu_Tigalari          = _Tulu_Tigalari
+```
+
+Tulu\_Tigalari is the set of Unicode characters in script Tulu\_Tigalari.
 
 ### var TurkishCase
 
@@ -2753,135 +2755,131 @@ Toto is the set of Unicode characters in script Toto.
 var TurkishCase SpecialCase = _TurkishCase
 ```
 
-TurkishCase provides Turkish-specific case mappings.
-
 ### var Ugaritic
 
 ```go
-var Ugaritic = _Ugaritic
-```
-
-Tulu\_Tigalari is the set of Unicode characters in script Tulu\_Tigalari.
-
-### var Unified_Ideograph
-
-```go
-var Unified_Ideograph = _Unified_Ideograph
-```
-
-Terminal\_Punctuation is the set of Unicode characters with property Terminal\_Punctuation.
-
-### var Upper
-
-```go
-var Upper = _Lu
-```
-
-Lt is the set of Unicode characters in category Lt (Letter, titlecase).
-
-### var Vai
-
-```go
-var Vai = _Vai
+var Ugaritic               = _Ugaritic
 ```
 
 Ugaritic is the set of Unicode characters in script Ugaritic.
 
-### var Variation_Selector
+### var Unified_Ideograph
 
 ```go
-var Variation_Selector = _Variation_Selector
+var Unified_Ideograph                  = _Unified_Ideograph
 ```
 
 Unified\_Ideograph is the set of Unicode characters with property Unified\_Ideograph.
 
-### var Vithkuqi
+### var Upper
 
 ```go
-var Vithkuqi = _Vithkuqi
+var Upper  = _Lu
+```
+
+Upper is the set of Unicode upper case letters.
+
+### var Vai
+
+```go
+var Vai                    = _Vai
 ```
 
 Vai is the set of Unicode characters in script Vai.
 
-### var Wancho
+### var Variation_Selector
 
 ```go
-var Wancho = _Wancho
-```
-
-Vithkuqi is the set of Unicode characters in script Vithkuqi.
-
-### var Warang_Citi
-
-```go
-var Warang_Citi = _Warang_Citi
-```
-
-Wancho is the set of Unicode characters in script Wancho.
-
-### var White_Space
-
-```go
-var White_Space = _White_Space
+var Variation_Selector                 = _Variation_Selector
 ```
 
 Variation\_Selector is the set of Unicode characters with property Variation\_Selector.
 
-### var Yezidi
+### var Vithkuqi
 
 ```go
-var Yezidi = _Yezidi
+var Vithkuqi               = _Vithkuqi
+```
+
+Vithkuqi is the set of Unicode characters in script Vithkuqi.
+
+### var Wancho
+
+```go
+var Wancho                 = _Wancho
+```
+
+Wancho is the set of Unicode characters in script Wancho.
+
+### var Warang_Citi
+
+```go
+var Warang_Citi            = _Warang_Citi
 ```
 
 Warang\_Citi is the set of Unicode characters in script Warang\_Citi.
 
-### var Yi
+### var White_Space
 
 ```go
-var Yi = _Yi
+var White_Space                        = _White_Space
+```
+
+White\_Space is the set of Unicode characters with property White\_Space.
+
+### var Yezidi
+
+```go
+var Yezidi                 = _Yezidi
 ```
 
 Yezidi is the set of Unicode characters in script Yezidi.
 
-### var Z
+### var Yi
 
 ```go
-var Z = _Z
-```
-
-Space/Z is the set of Unicode space characters, category Z.
-
-### var Zanabazar_Square
-
-```go
-var Zanabazar_Square = _Zanabazar_Square
+var Yi                     = _Yi
 ```
 
 Yi is the set of Unicode characters in script Yi.
 
+### var Z
+
+```go
+var Z      = _Z
+```
+
+### var Zanabazar_Square
+
+```go
+var Zanabazar_Square       = _Zanabazar_Square
+```
+
+Zanabazar\_Square is the set of Unicode characters in script Zanabazar\_Square.
+
 ### var Zl
 
 ```go
-var Zl = _Zl
-```
-
-Lu is the set of Unicode characters in category Lu (Letter, uppercase).
-
-### var Zp
-
-```go
-var Zp = _Zp
+var Zl     = _Zl
 ```
 
 Zl is the set of Unicode characters in category Zl (Separator, line).
 
-### var Zs
+### var Zp
 
 ```go
-var Zs = _Zs
+var Zp     = _Zp
 ```
 
 Zp is the set of Unicode characters in category Zp (Separator, paragraph).
+
+### var Zs
+
+```go
+var Zs     = _Zs
+```
+
+Zs is the set of Unicode characters in category Zs (Separator, space).
 
 ## Functions
 
@@ -3090,23 +3088,17 @@ The constant UpperLower has an otherwise impossible delta value.
 Lo uint32
 ```
 
-lowest code point in the range
-
 #### field CaseRange.Hi
 
 ```go
 Hi uint32
 ```
 
-highest code point in the range
-
 #### field CaseRange.Delta
 
 ```go
 Delta d
 ```
-
-case mapping deltas
 
 ### type Range16
 
@@ -3122,23 +3114,17 @@ Range16 represents of a range of 16-bit Unicode code points. The range runs from
 Lo uint16
 ```
 
-lowest code point in the range
-
 #### field Range16.Hi
 
 ```go
 Hi uint16
 ```
 
-highest code point in the range
-
 #### field Range16.Stride
 
 ```go
 Stride uint16
 ```
-
-range stride
 
 ### type Range32
 
@@ -3154,23 +3140,17 @@ Range32 represents of a range of Unicode code points and is used when one or mor
 Lo uint32
 ```
 
-lowest code point in the range
-
 #### field Range32.Hi
 
 ```go
 Hi uint32
 ```
 
-highest code point in the range
-
 #### field Range32.Stride
 
 ```go
 Stride uint32
 ```
-
-range stride
 
 ### type RangeTable
 
@@ -3186,15 +3166,11 @@ RangeTable defines a set of Unicode code points by listing the ranges of code po
 R16 []Range16
 ```
 
-16-bit ranges
-
 #### field RangeTable.R32
 
 ```go
 R32 []Range32
 ```
-
-32-bit ranges
 
 #### field RangeTable.LatinOffset
 

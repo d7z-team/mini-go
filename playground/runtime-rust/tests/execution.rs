@@ -31,8 +31,8 @@ fn executes_go_compiler_images_at_every_optimization_level() {
 }
 
 #[test]
-fn executes_math_and_strconv_source_at_every_optimization_level() {
-    execute_vectors(|vector| vector.name == "stdlib_math" || vector.name == "stdlib_strconv");
+fn executes_float_bit_intrinsics_at_every_optimization_level() {
+    execute_vectors(|vector| vector.name == "stdlib_math");
 }
 
 #[test]

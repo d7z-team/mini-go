@@ -7,11 +7,10 @@
 package unicode
 
 const (
-	// MaxRune is the maximum valid Unicode code point.
-	MaxRune = '\U0010FFFF' // Maximum valid Unicode code point.
-	ReplacementChar = '\uFFFD' // Represents invalid code points.
-	MaxASCII = '\u007F' // maximum ASCII value.
-	MaxLatin1 = '\u00FF' // maximum Latin-1 value.
+	MaxRune         = '\U0010FFFF' // Maximum valid Unicode code point.
+	ReplacementChar = '\uFFFD'     // Represents invalid code points.
+	MaxASCII        = '\u007F'     // maximum ASCII value.
+	MaxLatin1       = '\u00FF'     // maximum Latin-1 value.
 )
 
 // RangeTable defines a set of Unicode code points by listing the ranges of
@@ -20,26 +19,26 @@ const (
 // The two slices must be in sorted order and non-overlapping.
 // Also, R32 should contain only values >= 0x10000 (1<<16).
 type RangeTable struct {
-	R16 []Range16 // 16-bit ranges
-	R32 []Range32 // 32-bit ranges
+	R16         []Range16
+	R32         []Range32
 	LatinOffset int // number of entries in R16 with Hi <= MaxLatin1
 }
 
 // Range16 represents of a range of 16-bit Unicode code points. The range runs from Lo to Hi
 // inclusive and has the specified stride.
 type Range16 struct {
-	Lo uint16 // lowest code point in the range
-	Hi uint16 // highest code point in the range
-	Stride uint16 // range stride
+	Lo     uint16
+	Hi     uint16
+	Stride uint16
 }
 
 // Range32 represents of a range of Unicode code points and is used when one or
 // more of the values will not fit in 16 bits. The range runs from Lo to Hi
 // inclusive and has the specified stride. Lo and Hi must always be >= 1<<16.
 type Range32 struct {
-	Lo uint32 // lowest code point in the range
-	Hi uint32 // highest code point in the range
-	Stride uint32 // range stride
+	Lo     uint32
+	Hi     uint32
+	Stride uint32
 }
 
 // CaseRange represents a range of Unicode code points for simple (one
@@ -55,9 +54,9 @@ type Range32 struct {
 //
 // The constant UpperLower has an otherwise impossible delta value.
 type CaseRange struct {
-	Lo uint32 // lowest code point in the range
-	Hi uint32 // highest code point in the range
-	Delta d // case mapping deltas
+	Lo    uint32
+	Hi    uint32
+	Delta d
 }
 
 // SpecialCase represents language-specific case mappings such as Turkish.
@@ -97,7 +96,7 @@ func is16(ranges []Range16, r uint16) bool {
 				return false
 			}
 			if r <= range_.Hi {
-				return range_.Stride == 1 || (r - range_.Lo) % range_.Stride == 0
+				return range_.Stride == 1 || (r-range_.Lo)%range_.Stride == 0
 			}
 		}
 		return false
@@ -107,10 +106,10 @@ func is16(ranges []Range16, r uint16) bool {
 	lo := 0
 	hi := len(ranges)
 	for lo < hi {
-		m := int(uint(lo + hi) >> 1)
+		m := int(uint(lo+hi) >> 1)
 		range_ := &ranges[m]
 		if range_.Lo <= r && r <= range_.Hi {
-			return range_.Stride == 1 || (r - range_.Lo) % range_.Stride == 0
+			return range_.Stride == 1 || (r-range_.Lo)%range_.Stride == 0
 		}
 		if r < range_.Lo {
 			hi = m
@@ -130,7 +129,7 @@ func is32(ranges []Range32, r uint32) bool {
 				return false
 			}
 			if r <= range_.Hi {
-				return range_.Stride == 1 || (r - range_.Lo) % range_.Stride == 0
+				return range_.Stride == 1 || (r-range_.Lo)%range_.Stride == 0
 			}
 		}
 		return false
@@ -140,10 +139,10 @@ func is32(ranges []Range32, r uint32) bool {
 	lo := 0
 	hi := len(ranges)
 	for lo < hi {
-		m := int(uint(lo + hi) >> 1)
+		m := int(uint(lo+hi) >> 1)
 		range_ := ranges[m]
 		if range_.Lo <= r && r <= range_.Hi {
-			return range_.Stride == 1 || (r - range_.Lo) % range_.Stride == 0
+			return range_.Stride == 1 || (r-range_.Lo)%range_.Stride == 0
 		}
 		if r < range_.Lo {
 			hi = m
@@ -158,7 +157,7 @@ func is32(ranges []Range32, r uint32) bool {
 func Is(rangeTab *RangeTable, r rune) bool {
 	r16 := rangeTab.R16
 	// Compare as uint32 to correctly handle negative runes.
-	if len(r16) > 0 && uint32(r) <= uint32(r16[len(r16) - 1].Hi) {
+	if len(r16) > 0 && uint32(r) <= uint32(r16[len(r16)-1].Hi) {
 		return is16(r16, uint16(r))
 	}
 	r32 := rangeTab.R32
@@ -171,7 +170,7 @@ func Is(rangeTab *RangeTable, r rune) bool {
 func isExcludingLatin(rangeTab *RangeTable, r rune) bool {
 	r16 := rangeTab.R16
 	// Compare as uint32 to correctly handle negative runes.
-	if off := rangeTab.LatinOffset; len(r16) > off && uint32(r) <= uint32(r16[len(r16) - 1].Hi) {
+	if off := rangeTab.LatinOffset; len(r16) > off && uint32(r) <= uint32(r16[len(r16)-1].Hi) {
 		return is16(r16[off:], uint16(r))
 	}
 	r32 := rangeTab.R32
@@ -185,7 +184,7 @@ func isExcludingLatin(rangeTab *RangeTable, r rune) bool {
 func IsUpper(r rune) bool {
 	// See comment in IsGraphic.
 	if uint32(r) <= MaxLatin1 {
-		return properties[uint8(r)] & pLmask == pLu
+		return properties[uint8(r)]&pLmask == pLu
 	}
 	return isExcludingLatin(Upper, r)
 }
@@ -194,7 +193,7 @@ func IsUpper(r rune) bool {
 func IsLower(r rune) bool {
 	// See comment in IsGraphic.
 	if uint32(r) <= MaxLatin1 {
-		return properties[uint8(r)] & pLmask == pLl
+		return properties[uint8(r)]&pLmask == pLl
 	}
 	return isExcludingLatin(Lower, r)
 }
@@ -214,7 +213,7 @@ func lookupCaseRange(r rune, caseRange []CaseRange) *CaseRange {
 	lo := 0
 	hi := len(caseRange)
 	for lo < hi {
-		m := int(uint(lo + hi) >> 1)
+		m := int(uint(lo+hi) >> 1)
 		cr := &caseRange[m]
 		if rune(cr.Lo) <= r && r <= rune(cr.Hi) {
 			return cr
@@ -242,7 +241,7 @@ func convertCase(_case int, r rune, cr *CaseRange) rune {
 		// bit in the sequence offset.
 		// The constants UpperCase and TitleCase are even while LowerCase
 		// is odd so we take the low bit from _case.
-		return rune(cr.Lo) + ((r - rune(cr.Lo)) &^ 1 | rune(_case & 1))
+		return rune(cr.Lo) + ((r-rune(cr.Lo))&^1 | rune(_case&1))
 	}
 	return r + delta
 }
@@ -331,7 +330,7 @@ func (special SpecialCase) ToLower(r rune) rune {
 // and the types here can change to uint32.
 type foldPair struct {
 	From uint16
-	To uint16
+	To   uint16
 }
 
 // SimpleFold iterates over Unicode code points equivalent under
@@ -365,7 +364,7 @@ func SimpleFold(r rune) rune {
 	lo := 0
 	hi := len(caseOrbit)
 	for lo < hi {
-		m := int(uint(lo + hi) >> 1)
+		m := int(uint(lo+hi) >> 1)
 		if rune(caseOrbit[m].From) < r {
 			lo = m + 1
 		} else {

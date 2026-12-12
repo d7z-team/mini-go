@@ -596,7 +596,7 @@ pub(crate) fn binary(
                 return Err(RuntimeError::new(
                     "panic",
                     operator.as_str(),
-                    "integer divide by zero",
+                    "runtime error: integer divide by zero",
                 ));
             }
             Operator::Divide => Data::Integer(a.wrapping_div(b)),
@@ -619,7 +619,7 @@ pub(crate) fn binary(
                 return Err(RuntimeError::new(
                     "panic",
                     operator.as_str(),
-                    "integer divide by zero",
+                    "runtime error: integer divide by zero",
                 ));
             }
             Operator::Divide => Data::Unsigned(a / b),

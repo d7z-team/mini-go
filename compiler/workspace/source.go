@@ -15,6 +15,8 @@ type SourceSet interface {
 }
 
 type SourcePackage struct {
+	// Immutable file hashes retain provenance through standard library composition.
+	builtinFiles     map[string]string
 	ID               PackageID
 	ModulePath       string
 	Files            []source.File
@@ -22,6 +24,11 @@ type SourcePackage struct {
 	Resources        []ResourceFile
 	SelectionTarget  target.Target
 	SourceCandidates []SourceCandidate
+}
+
+func (pkg SourcePackage) isBuiltinFile(file source.File) bool {
+	return pkg.ID.Namespace == "std" && pkg.ID.Path == pkg.ModulePath &&
+		file.Hash != "" && pkg.builtinFiles[file.Path] == file.Hash
 }
 
 // ResourceFile is immutable package-relative data available to //go:embed.

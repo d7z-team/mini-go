@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"go/build"
 	"go/importer"
 	"go/token"
 	gotypes "go/types"
@@ -11,33 +10,25 @@ import (
 	"strings"
 )
 
-func buildGoSnapshot(referenceVersion string) (snapshot, error) {
-	paths, err := packagePaths()
+func buildGoSnapshot() (snapshot, error) {
+	_, paths, err := referenceSources()
 	if err != nil {
 		return snapshot{}, err
 	}
-	out := snapshot{Schema: schema, Version: version, GoVersion: referenceVersion}
+	out := snapshot{Schema: schema, Version: version, GoVersion: goVersion}
+	imports := importer.Default()
 	for _, path := range paths {
-		if (path == "encoding/json") != (referenceVersion == jsonGoVersion) {
-			continue
-		}
-		buildPackage, err := build.Default.Import(path, "", build.FindOnly)
-		if err != nil || !buildPackage.Goroot {
-			continue
-		}
-		pkg, err := importer.Default().Import(path)
+		pkg, err := imports.Import(path)
 		if err != nil {
 			return snapshot{}, fmt.Errorf("import Go package %s: %w", path, err)
 		}
-		entry := apiPackage{Path: path, Complete: completePackages[path]}
-		names := pkg.Scope().Names()
-		sort.Strings(names)
-		for _, name := range names {
+		entry := apiPackage{Path: path, Complete: !partialPackages[path]}
+		for _, name := range pkg.Scope().Names() {
 			if !token.IsExported(name) {
 				continue
 			}
 			object := pkg.Scope().Lookup(name)
-			decl := apiDeclaration{Name: name, Type: goType(object.Type(), pkg)}
+			decl := apiDeclaration{Name: name, Type: goType(object.Type())}
 			switch value := object.(type) {
 			case *gotypes.Const:
 				basic, ok := value.Type().(*gotypes.Basic)
@@ -53,15 +44,15 @@ func buildGoSnapshot(referenceVersion string) (snapshot, error) {
 				decl.Kind, decl.Type = "func", "function(Any) Uintptr"
 			case *gotypes.Func:
 				decl.Kind = "func"
-				decl.TypeParams = goTypeParameters(value.Signature().TypeParams(), pkg)
+				decl.TypeParams = goTypeParameters(value.Signature().TypeParams())
 			case *gotypes.TypeName:
 				decl.Kind, decl.Alias = "type", value.IsAlias()
-				decl.Fields, decl.Methods = goTypeMembers(value.Type(), pkg)
+				decl.Fields, decl.Methods = goTypeMembers(value.Type())
 				switch typ := value.Type().(type) {
 				case *gotypes.Named:
-					decl.TypeParams = goTypeParameters(typ.TypeParams(), pkg)
+					decl.TypeParams = goTypeParameters(typ.TypeParams())
 				case *gotypes.Alias:
-					decl.TypeParams = goTypeParameters(typ.TypeParams(), pkg)
+					decl.TypeParams = goTypeParameters(typ.TypeParams())
 				}
 			default:
 				continue
@@ -76,19 +67,19 @@ func buildGoSnapshot(referenceVersion string) (snapshot, error) {
 	return out, nil
 }
 
-func goTypeParameters(params *gotypes.TypeParamList, owner *gotypes.Package) []apiField {
+func goTypeParameters(params *gotypes.TypeParamList) []apiField {
 	if params == nil {
 		return nil
 	}
 	out := make([]apiField, 0, params.Len())
 	for index := 0; index < params.Len(); index++ {
 		param := params.At(index)
-		out = append(out, apiField{Name: param.Obj().Name(), Type: goType(param.Constraint(), owner)})
+		out = append(out, apiField{Name: param.Obj().Name(), Type: goType(param.Constraint())})
 	}
 	return out
 }
 
-func goTypeMembers(typ gotypes.Type, owner *gotypes.Package) ([]apiField, []apiField) {
+func goTypeMembers(typ gotypes.Type) ([]apiField, []apiField) {
 	named, ok := gotypes.Unalias(typ).(*gotypes.Named)
 	if !ok {
 		return nil, nil
@@ -98,7 +89,7 @@ func goTypeMembers(typ gotypes.Type, owner *gotypes.Package) ([]apiField, []apiF
 		for index := 0; index < structure.NumFields(); index++ {
 			field := structure.Field(index)
 			if field.Exported() {
-				fields = append(fields, apiField{Name: field.Name(), Type: goType(field.Type(), owner), Tag: structure.Tag(index), Embedded: field.Embedded()})
+				fields = append(fields, apiField{Name: field.Name(), Type: goType(field.Type()), Tag: structure.Tag(index), Embedded: field.Embedded()})
 			}
 		}
 	}
@@ -115,13 +106,13 @@ func goTypeMembers(typ gotypes.Type, owner *gotypes.Package) ([]apiField, []apiF
 			continue
 		}
 		signature := method.Type().(*gotypes.Signature)
-		methods = append(methods, apiField{Name: method.Name(), Type: goSignature(signature, owner, false), Variadic: signature.Variadic(), TypeParams: goTypeParameters(signature.TypeParams(), owner)})
+		methods = append(methods, apiField{Name: method.Name(), Type: goSignature(signature, false), Variadic: signature.Variadic(), TypeParams: goTypeParameters(signature.TypeParams())})
 	}
 	sort.Slice(methods, func(i, j int) bool { return methods[i].Name < methods[j].Name })
 	return fields, methods
 }
 
-func goType(typ gotypes.Type, owner *gotypes.Package) string {
+func goType(typ gotypes.Type) string {
 	switch value := typ.(type) {
 	case *gotypes.Basic:
 		return canonicalBasic(value.Name())
@@ -139,17 +130,17 @@ func goType(typ gotypes.Type, owner *gotypes.Package) string {
 		}
 		parts := []string{name}
 		for index := 0; index < value.TypeArgs().Len(); index++ {
-			parts = append(parts, goType(value.TypeArgs().At(index), owner))
+			parts = append(parts, goType(value.TypeArgs().At(index)))
 		}
 		return "Instance<" + strings.Join(parts, ", ") + ">"
 	case *gotypes.Pointer:
-		return "Ptr<" + goType(value.Elem(), owner) + ">"
+		return "Ptr<" + goType(value.Elem()) + ">"
 	case *gotypes.Slice:
-		return "Slice<" + goType(value.Elem(), owner) + ">"
+		return "Slice<" + goType(value.Elem()) + ">"
 	case *gotypes.Array:
-		return "Array<" + strconv.FormatInt(value.Len(), 10) + ", " + goType(value.Elem(), owner) + ">"
+		return "Array<" + strconv.FormatInt(value.Len(), 10) + ", " + goType(value.Elem()) + ">"
 	case *gotypes.Map:
-		return "Map<" + goType(value.Key(), owner) + ", " + goType(value.Elem(), owner) + ">"
+		return "Map<" + goType(value.Key()) + ", " + goType(value.Elem()) + ">"
 	case *gotypes.Chan:
 		name := "Waitable"
 		if value.Dir() == gotypes.SendOnly {
@@ -157,9 +148,9 @@ func goType(typ gotypes.Type, owner *gotypes.Package) string {
 		} else if value.Dir() == gotypes.RecvOnly {
 			name = "ReceiveWaitable"
 		}
-		return name + "<" + goType(value.Elem(), owner) + ">"
+		return name + "<" + goType(value.Elem()) + ">"
 	case *gotypes.Signature:
-		return goSignature(value, owner, true)
+		return goSignature(value, true)
 	case *gotypes.Interface:
 		value.Complete()
 		if value.NumEmbeddeds() == 0 && value.NumMethods() == 0 && value.IsComparable() {
@@ -167,18 +158,18 @@ func goType(typ gotypes.Type, owner *gotypes.Package) string {
 		}
 		parts := make([]string, 0, value.NumEmbeddeds()+value.NumMethods())
 		for index := 0; index < value.NumEmbeddeds(); index++ {
-			parts = append(parts, goType(value.EmbeddedType(index), owner))
+			parts = append(parts, goType(value.EmbeddedType(index)))
 		}
 		for index := 0; index < value.NumMethods(); index++ {
 			method := value.Method(index)
-			parts = append(parts, method.Name()+":"+goSignature(method.Type().(*gotypes.Signature), owner, false))
+			parts = append(parts, method.Name()+":"+goSignature(method.Type().(*gotypes.Signature), false))
 		}
 		return "interface{" + strings.Join(parts, ",") + "}"
 	case *gotypes.Union:
 		parts := make([]string, value.Len())
 		for index := range parts {
 			term := value.Term(index)
-			parts[index] = goType(term.Type(), owner)
+			parts[index] = goType(term.Type())
 			if term.Tilde() {
 				parts[index] = "~" + parts[index]
 			}
@@ -187,13 +178,13 @@ func goType(typ gotypes.Type, owner *gotypes.Package) string {
 	case *gotypes.Struct:
 		parts := make([]string, value.NumFields())
 		for index := 0; index < value.NumFields(); index++ {
-			parts[index] = value.Field(index).Name() + ":" + goType(value.Field(index).Type(), owner)
+			parts[index] = value.Field(index).Name() + ":" + goType(value.Field(index).Type())
 		}
 		return "struct{" + strings.Join(parts, ",") + "}"
 	case *gotypes.Tuple:
 		parts := make([]string, value.Len())
 		for index := range parts {
-			parts[index] = goType(value.At(index).Type(), owner)
+			parts[index] = goType(value.At(index).Type())
 		}
 		return "Tuple<" + strings.Join(parts, ", ") + ">"
 	case *gotypes.TypeParam:
@@ -203,13 +194,13 @@ func goType(typ gotypes.Type, owner *gotypes.Package) string {
 	}
 }
 
-func goSignature(signature *gotypes.Signature, owner *gotypes.Package, includeReceiver bool) string {
+func goSignature(signature *gotypes.Signature, includeReceiver bool) string {
 	params := make([]string, 0, signature.Params().Len()+1)
 	if includeReceiver && signature.Recv() != nil {
-		params = append(params, goType(signature.Recv().Type(), owner))
+		params = append(params, goType(signature.Recv().Type()))
 	}
 	for index := 0; index < signature.Params().Len(); index++ {
-		text := goType(signature.Params().At(index).Type(), owner)
+		text := goType(signature.Params().At(index).Type())
 		if signature.Variadic() && index == signature.Params().Len()-1 {
 			text = "variadic " + text
 		}
@@ -217,7 +208,7 @@ func goSignature(signature *gotypes.Signature, owner *gotypes.Package, includeRe
 	}
 	results := make([]string, signature.Results().Len())
 	for index := range results {
-		results[index] = goType(signature.Results().At(index).Type(), owner)
+		results[index] = goType(signature.Results().At(index).Type())
 	}
 	out := "function(" + strings.Join(params, ", ") + ")"
 	if len(results) == 1 {
@@ -231,34 +222,16 @@ func goSignature(signature *gotypes.Signature, owner *gotypes.Package, includeRe
 
 func canonicalBasic(name string) string {
 	switch name {
-	case "bool":
-		return "Bool"
-	case "string":
-		return "String"
-	case "byte", "uint8":
+	case "byte":
 		return "Uint8"
-	case "rune", "int32":
+	case "rune", "untyped rune":
 		return "Int32"
-	case "any":
-		return "Any"
-	case "error":
-		return "Error"
-	case "untyped bool":
-		return "Bool"
-	case "untyped string":
-		return "String"
-	case "untyped rune":
-		return "Int32"
-	case "untyped int":
-		return "Int"
 	case "untyped float":
 		return "Float64"
 	case "untyped complex":
 		return "Complex128"
 	}
-	if name == "uintptr" {
-		return "Uintptr"
-	}
+	name = strings.TrimPrefix(name, "untyped ")
 	if len(name) != 0 {
 		return strings.ToUpper(name[:1]) + name[1:]
 	}

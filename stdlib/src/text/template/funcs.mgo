@@ -35,20 +35,21 @@ type FuncMap map[string]any
 // builtins returns the FuncMap.
 // It is not a global variable so the linker can dead code eliminate
 // more when this isn't called. See golang.org/issue/36021.
+// TODO: revert this back to a global map once golang.org/issue/2559 is fixed.
 func builtins() FuncMap {
 	return FuncMap{
-		"and": and,
-		"call": emptyCall,
-		"html": HTMLEscaper,
-		"index": index,
-		"slice": slice,
-		"js": JSEscaper,
-		"len": length,
-		"not": not,
-		"or": or,
-		"print": fmt.Sprint,
-		"printf": fmt.Sprintf,
-		"println": fmt.Sprintln,
+		"and":      and,
+		"call":     emptyCall,
+		"html":     HTMLEscaper,
+		"index":    index,
+		"slice":    slice,
+		"js":       JSEscaper,
+		"len":      length,
+		"not":      not,
+		"or":       or,
+		"print":    fmt.Sprint,
+		"printf":   fmt.Sprintf,
+		"println":  fmt.Sprintln,
 		"urlquery": URLQueryEscaper,
 
 		// Comparisons
@@ -98,14 +99,14 @@ func addFuncs(out, in FuncMap) {
 func goodFunc(name string, typ reflect.Type) error {
 	// We allow functions with 1 result or 2 results where the second is an error.
 	switch numOut := typ.NumOut(); {
-		case numOut == 1:
-			return nil
-		case numOut == 2 && typ.Out(1) == errorType:
-			return nil
-		case numOut == 2:
-			return fmt.Errorf("invalid function signature for %s: second return value should be error; is %s", name, typ.Out(1))
-		default:
-			return fmt.Errorf("function %s has %d return values; should be 1 or 2", name, typ.NumOut())
+	case numOut == 1:
+		return nil
+	case numOut == 2 && typ.Out(1) == errorType:
+		return nil
+	case numOut == 2:
+		return fmt.Errorf("invalid function signature for %s: second return value should be error; is %s", name, typ.Out(1))
+	default:
+		return fmt.Errorf("function %s has %d return values; should be 1 or 2", name, typ.NumOut())
 	}
 }
 
@@ -116,11 +117,11 @@ func goodName(name string) bool {
 	}
 	for i, r := range name {
 		switch {
-			case r == '_':
-			case i == 0 && !unicode.IsLetter(r):
-				return false
-			case !unicode.IsLetter(r) && !unicode.IsDigit(r):
-				return false
+		case r == '_':
+		case i == 0 && !unicode.IsLetter(r):
+			return false
+		case !unicode.IsLetter(r) && !unicode.IsDigit(r):
+			return false
 		}
 	}
 	return true
@@ -162,10 +163,10 @@ func prepareArg(value reflect.Value, argType reflect.Type) (reflect.Value, error
 
 func intLike(typ reflect.Kind) bool {
 	switch typ {
-		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-			return true
-		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-			return true
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return true
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return true
 	}
 	return false
 }
@@ -174,14 +175,14 @@ func intLike(typ reflect.Kind) bool {
 func indexArg(index reflect.Value, cap int) (int, error) {
 	var x int64
 	switch index.Kind() {
-		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-			x = index.Int()
-		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-			x = int64(index.Uint())
-		case reflect.Invalid:
-			return 0, fmt.Errorf("cannot index slice/array with nil")
-		default:
-			return 0, fmt.Errorf("cannot index slice/array with type %s", index.Type())
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		x = index.Int()
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		x = int64(index.Uint())
+	case reflect.Invalid:
+		return 0, fmt.Errorf("cannot index slice/array with nil")
+	default:
+		return 0, fmt.Errorf("cannot index slice/array with type %s", index.Type())
 	}
 	if x < 0 || int(x) < 0 || int(x) > cap {
 		return 0, fmt.Errorf("index out of range: %d", x)
@@ -206,27 +207,27 @@ func index(item reflect.Value, indexes ...reflect.Value) (reflect.Value, error) 
 			return reflect.Value{}, fmt.Errorf("index of nil pointer")
 		}
 		switch item.Kind() {
-			case reflect.Array, reflect.Slice, reflect.String:
-				x, err := indexArg(index, item.Len())
-				if err != nil {
-					return reflect.Value{}, err
-				}
-				item = item.Index(x)
-			case reflect.Map:
-				index, err := prepareArg(index, item.Type().Key())
-				if err != nil {
-					return reflect.Value{}, err
-				}
-				if x := item.MapIndex(index); x.IsValid() {
-					item = x
-				} else {
-					item = reflect.Zero(item.Type().Elem())
-				}
-			case reflect.Invalid:
-				// the loop holds invariant: item.IsValid()
-				panic("unreachable")
-			default:
-				return reflect.Value{}, fmt.Errorf("can't index item of type %s", item.Type())
+		case reflect.Array, reflect.Slice, reflect.String:
+			x, err := indexArg(index, item.Len())
+			if err != nil {
+				return reflect.Value{}, err
+			}
+			item = item.Index(x)
+		case reflect.Map:
+			index, err := prepareArg(index, item.Type().Key())
+			if err != nil {
+				return reflect.Value{}, err
+			}
+			if x := item.MapIndex(index); x.IsValid() {
+				item = x
+			} else {
+				item = reflect.Zero(item.Type().Elem())
+			}
+		case reflect.Invalid:
+			// the loop holds invariant: item.IsValid()
+			panic("unreachable")
+		default:
+			return reflect.Value{}, fmt.Errorf("can't index item of type %s", item.Type())
 		}
 	}
 	return item, nil
@@ -252,15 +253,15 @@ func slice(item reflect.Value, indexes ...reflect.Value) (reflect.Value, error) 
 	}
 	var cap int
 	switch item.Kind() {
-		case reflect.String:
-			if len(indexes) == 3 {
-				return reflect.Value{}, fmt.Errorf("cannot 3-index slice a string")
-			}
-			cap = item.Len()
-		case reflect.Array, reflect.Slice:
-			cap = item.Cap()
-		default:
-			return reflect.Value{}, fmt.Errorf("can't slice item of type %s", item.Type())
+	case reflect.String:
+		if len(indexes) == 3 {
+			return reflect.Value{}, fmt.Errorf("cannot 3-index slice a string")
+		}
+		cap = item.Len()
+	case reflect.Array, reflect.Slice:
+		cap = item.Cap()
+	default:
+		return reflect.Value{}, fmt.Errorf("can't slice item of type %s", item.Type())
 	}
 	// set default values for cases item[:], item[i:].
 	idx := [3]int{0, item.Len()}
@@ -294,8 +295,8 @@ func length(item reflect.Value) (int, error) {
 		return 0, fmt.Errorf("len of nil pointer")
 	}
 	switch item.Kind() {
-		case reflect.Array, reflect.Chan, reflect.Map, reflect.Slice, reflect.String:
-			return item.Len(), nil
+	case reflect.Array, reflect.Chan, reflect.Map, reflect.Slice, reflect.String:
+		return item.Len(), nil
 	}
 	return 0, fmt.Errorf("len of type %s", item.Type())
 }
@@ -324,8 +325,8 @@ func call(name string, fn reflect.Value, args ...reflect.Value) (reflect.Value, 
 	numIn := typ.NumIn()
 	var dddType reflect.Type
 	if typ.IsVariadic() {
-		if len(args) < numIn - 1 {
-			return reflect.Value{}, fmt.Errorf("wrong number of args for %s: got %d want at least %d", name, len(args), numIn - 1)
+		if len(args) < numIn-1 {
+			return reflect.Value{}, fmt.Errorf("wrong number of args for %s: got %d want at least %d", name, len(args), numIn-1)
 		}
 		dddType = typ.In(numIn - 1).Elem()
 	} else {
@@ -338,7 +339,7 @@ func call(name string, fn reflect.Value, args ...reflect.Value) (reflect.Value, 
 		arg = indirectInterface(arg)
 		// Compute the expected type. Clumsy because of variadics.
 		argType := dddType
-		if !typ.IsVariadic() || i < numIn - 1 {
+		if !typ.IsVariadic() || i < numIn-1 {
 			argType = typ.In(i)
 		}
 
@@ -395,9 +396,11 @@ func not(arg reflect.Value) bool {
 
 // Comparison.
 
+// TODO: Perhaps allow comparison between signed and unsigned integers.
+
 var (
 	errBadComparisonType = errors.New("invalid type for comparison")
-	errNoComparison = errors.New("missing argument for comparison")
+	errNoComparison      = errors.New("missing argument for comparison")
 )
 
 type kind int
@@ -414,18 +417,18 @@ const (
 
 func basicKind(v reflect.Value) (kind, error) {
 	switch v.Kind() {
-		case reflect.Bool:
-			return boolKind, nil
-		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-			return intKind, nil
-		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-			return uintKind, nil
-		case reflect.Float32, reflect.Float64:
-			return floatKind, nil
-		case reflect.Complex64, reflect.Complex128:
-			return complexKind, nil
-		case reflect.String:
-			return stringKind, nil
+	case reflect.Bool:
+		return boolKind, nil
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return intKind, nil
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return uintKind, nil
+	case reflect.Float32, reflect.Float64:
+		return floatKind, nil
+	case reflect.Complex64, reflect.Complex128:
+		return complexKind, nil
+	case reflect.String:
+		return stringKind, nil
 	}
 	return invalidKind, errBadComparisonType
 }
@@ -436,8 +439,8 @@ func isNil(v reflect.Value) bool {
 		return true
 	}
 	switch v.Kind() {
-		case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
-			return v.IsNil()
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return v.IsNil()
 	}
 	return false
 }
@@ -468,41 +471,41 @@ func eq(arg1 reflect.Value, arg2 ...reflect.Value) (bool, error) {
 		if k1 != k2 {
 			// Special case: Can compare integer values regardless of type's sign.
 			switch {
-				case k1 == intKind && k2 == uintKind:
-					truth = arg1.Int() >= 0 && uint64(arg1.Int()) == arg.Uint()
-				case k1 == uintKind && k2 == intKind:
-					truth = arg.Int() >= 0 && arg1.Uint() == uint64(arg.Int())
-				default:
-					if arg1.IsValid() && arg.IsValid() {
-						return false, fmt.Errorf("incompatible types for comparison: %v and %v", arg1.Type(), arg.Type())
-					}
+			case k1 == intKind && k2 == uintKind:
+				truth = arg1.Int() >= 0 && uint64(arg1.Int()) == arg.Uint()
+			case k1 == uintKind && k2 == intKind:
+				truth = arg.Int() >= 0 && arg1.Uint() == uint64(arg.Int())
+			default:
+				if arg1.IsValid() && arg.IsValid() {
+					return false, fmt.Errorf("incompatible types for comparison: %v and %v", arg1.Type(), arg.Type())
+				}
 			}
 		} else {
 			switch k1 {
-				case boolKind:
-					truth = arg1.Bool() == arg.Bool()
-				case complexKind:
-					truth = arg1.Complex() == arg.Complex()
-				case floatKind:
-					truth = arg1.Float() == arg.Float()
-				case intKind:
-					truth = arg1.Int() == arg.Int()
-				case stringKind:
-					truth = arg1.String() == arg.String()
-				case uintKind:
-					truth = arg1.Uint() == arg.Uint()
-				default:
-					if !canCompare(arg1, arg) {
-						return false, fmt.Errorf("non-comparable types %s: %v, %s: %v", arg1, arg1.Type(), arg.Type(), arg)
+			case boolKind:
+				truth = arg1.Bool() == arg.Bool()
+			case complexKind:
+				truth = arg1.Complex() == arg.Complex()
+			case floatKind:
+				truth = arg1.Float() == arg.Float()
+			case intKind:
+				truth = arg1.Int() == arg.Int()
+			case stringKind:
+				truth = arg1.String() == arg.String()
+			case uintKind:
+				truth = arg1.Uint() == arg.Uint()
+			default:
+				if !canCompare(arg1, arg) {
+					return false, fmt.Errorf("non-comparable types %s: %v, %s: %v", arg1, arg1.Type(), arg.Type(), arg)
+				}
+				if isNil(arg1) || isNil(arg) {
+					truth = isNil(arg) == isNil(arg1)
+				} else {
+					if !arg.Type().Comparable() {
+						return false, fmt.Errorf("non-comparable type %s: %v", arg, arg.Type())
 					}
-					if isNil(arg1) || isNil(arg) {
-						truth = isNil(arg) == isNil(arg1)
-					} else {
-						if !arg.Type().Comparable() {
-							return false, fmt.Errorf("non-comparable type %s: %v", arg, arg.Type())
-						}
-						truth = arg1.Interface() == arg.Interface()
-					}
+					truth = arg1.Interface() == arg.Interface()
+				}
 			}
 		}
 		if truth {
@@ -535,27 +538,27 @@ func lt(arg1, arg2 reflect.Value) (bool, error) {
 	if k1 != k2 {
 		// Special case: Can compare integer values regardless of type's sign.
 		switch {
-			case k1 == intKind && k2 == uintKind:
-				truth = arg1.Int() < 0 || uint64(arg1.Int()) < arg2.Uint()
-			case k1 == uintKind && k2 == intKind:
-				truth = arg2.Int() >= 0 && arg1.Uint() < uint64(arg2.Int())
-			default:
-				return false, fmt.Errorf("incompatible types for comparison: %v and %v", arg1.Type(), arg2.Type())
+		case k1 == intKind && k2 == uintKind:
+			truth = arg1.Int() < 0 || uint64(arg1.Int()) < arg2.Uint()
+		case k1 == uintKind && k2 == intKind:
+			truth = arg2.Int() >= 0 && arg1.Uint() < uint64(arg2.Int())
+		default:
+			return false, fmt.Errorf("incompatible types for comparison: %v and %v", arg1.Type(), arg2.Type())
 		}
 	} else {
 		switch k1 {
-			case boolKind, complexKind:
-				return false, errBadComparisonType
-			case floatKind:
-				truth = arg1.Float() < arg2.Float()
-			case intKind:
-				truth = arg1.Int() < arg2.Int()
-			case stringKind:
-				truth = arg1.String() < arg2.String()
-			case uintKind:
-				truth = arg1.Uint() < arg2.Uint()
-			default:
-				panic("invalid kind")
+		case boolKind, complexKind:
+			return false, errBadComparisonType
+		case floatKind:
+			truth = arg1.Float() < arg2.Float()
+		case intKind:
+			truth = arg1.Int() < arg2.Int()
+		case stringKind:
+			truth = arg1.String() < arg2.String()
+		case uintKind:
+			truth = arg1.Uint() < arg2.Uint()
+		default:
+			panic("invalid kind")
 		}
 	}
 	return truth, nil
@@ -596,9 +599,9 @@ func ge(arg1, arg2 reflect.Value) (bool, error) {
 var (
 	htmlQuot = []byte("&#34;") // shorter than "&quot;"
 	htmlApos = []byte("&#39;") // shorter than "&apos;" and apos was not in HTML until HTML5
-	htmlAmp = []byte("&amp;")
-	htmlLt = []byte("&lt;")
-	htmlGt = []byte("&gt;")
+	htmlAmp  = []byte("&amp;")
+	htmlLt   = []byte("&lt;")
+	htmlGt   = []byte("&gt;")
 	htmlNull = []byte("\uFFFD")
 )
 
@@ -608,20 +611,20 @@ func HTMLEscape(w io.Writer, b []byte) {
 	for i, c := range b {
 		var html []byte
 		switch c {
-			case '\000':
-				html = htmlNull
-			case '"':
-				html = htmlQuot
-			case '\'':
-				html = htmlApos
-			case '&':
-				html = htmlAmp
-			case '<':
-				html = htmlLt
-			case '>':
-				html = htmlGt
-			default:
-				continue
+		case '\000':
+			html = htmlNull
+		case '"':
+			html = htmlQuot
+		case '\'':
+			html = htmlApos
+		case '&':
+			html = htmlAmp
+		case '<':
+			html = htmlLt
+		case '>':
+			html = htmlGt
+		default:
+			continue
 		}
 		w.Write(b[last:i])
 		w.Write(html)
@@ -651,15 +654,15 @@ func HTMLEscaper(args ...any) string {
 
 var (
 	jsLowUni = []byte(`\u00`)
-	hex = []byte("0123456789ABCDEF")
+	hex      = []byte("0123456789ABCDEF")
 
 	jsBackslash = []byte(`\\`)
-	jsApos = []byte(`\'`)
-	jsQuot = []byte(`\"`)
-	jsLt = []byte(`\u003C`)
-	jsGt = []byte(`\u003E`)
-	jsAmp = []byte(`\u0026`)
-	jsEq = []byte(`\u003D`)
+	jsApos      = []byte(`\'`)
+	jsQuot      = []byte(`\"`)
+	jsLt        = []byte(`\u003C`)
+	jsGt        = []byte(`\u003E`)
+	jsAmp       = []byte(`\u0026`)
+	jsEq        = []byte(`\u003D`)
 )
 
 // JSEscape writes to w the escaped JavaScript equivalent of the plain text data b.
@@ -678,31 +681,31 @@ func JSEscape(w io.Writer, b []byte) {
 			// Quotes, slashes and angle brackets get quoted.
 			// Control characters get written as \u00XX.
 			switch c {
-				case '\\':
-					w.Write(jsBackslash)
-				case '\'':
-					w.Write(jsApos)
-				case '"':
-					w.Write(jsQuot)
-				case '<':
-					w.Write(jsLt)
-				case '>':
-					w.Write(jsGt)
-				case '&':
-					w.Write(jsAmp)
-				case '=':
-					w.Write(jsEq)
-				default:
-					w.Write(jsLowUni)
-					t, b := c >> 4, c & 0x0f
-					w.Write(hex[t:t + 1])
-					w.Write(hex[b:b + 1])
+			case '\\':
+				w.Write(jsBackslash)
+			case '\'':
+				w.Write(jsApos)
+			case '"':
+				w.Write(jsQuot)
+			case '<':
+				w.Write(jsLt)
+			case '>':
+				w.Write(jsGt)
+			case '&':
+				w.Write(jsAmp)
+			case '=':
+				w.Write(jsEq)
+			default:
+				w.Write(jsLowUni)
+				t, b := c>>4, c&0x0f
+				w.Write(hex[t : t+1])
+				w.Write(hex[b : b+1])
 			}
 		} else {
 			// Unicode rune.
 			r, size := utf8.DecodeRune(b[i:])
 			if unicode.IsPrint(r) {
-				w.Write(b[i:i + size])
+				w.Write(b[i : i+size])
 			} else {
 				fmt.Fprintf(w, "\\u%04X", r)
 			}
@@ -726,8 +729,8 @@ func JSEscapeString(s string) string {
 
 func jsIsSpecial(r rune) bool {
 	switch r {
-		case '\\', '\'', '"', '<', '>', '&', '=':
-			return true
+	case '\\', '\'', '"', '<', '>', '&', '=':
+		return true
 	}
 	return r < ' ' || utf8.RuneSelf <= r
 }
