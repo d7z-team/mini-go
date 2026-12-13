@@ -36,13 +36,24 @@ mini-go rpc generate \
 ```
 
 可选输出包括 `-rust-out`、`-rust-module`、`-ts-out`、`-ts-runtime`，以及各语言的 package、
-module 和 prefix 选项。`namespace` 标识契约，package/module 选项决定生成文件的归属；binding
-会校验契约 identity，不一致时拒绝绑定。
+module 和 prefix 选项。`namespace` 标识契约，package/module 选项决定生成文件的归属。
+Go 和 Mini-Go 绑定为导入的契约分配独立别名。绑定时双方校验契约标识。
 
 契约支持 message、enum、service 和 resource，值支持固定宽度整数、浮点、复数、bool、string、
-slice、map、optional 和 bytes。固定宽度类型使用 `int8/16/32/64`、`uint8/16/32/64` 等名称，
+bytestring、slice、map 和 optional。固定宽度类型使用 `int8/16/32/64`、`uint8/16/32/64` 等名称，
 不使用平台相关的 `int`、`uint` 或 `uintptr`。enum 保留 int32 范围内的未知值；nil、空集合和
 optional 缺省保持可区分。
+
+| 声明 | Go / Mini-Go | Rust / TypeScript | 传输语义 |
+| --- | --- | --- | --- |
+| `string` | `string` | `String` / `string` | 严格 UTF-8，保留开头的 U+FEFF |
+| `bytestring` | `string` | `Vec<u8>` / `Uint8Array` | 任意字节，空串长度为零 |
+| `[]uint8` | `[]uint8` | `Option<Vec<u8>>` / `Uint8Array \| null` | 区分 nil 和空切片 |
+
+例如 `Echo(s bytestring = 1) returns(out bytestring = 1)` 可原样传递 `"\xff\x00\x80a"`。
+动态 API 使用类型名 `bytestring` 和 bytes 数据。缺省值用 `optional[bytestring]` 表示。
+在 Go 和 Mini-Go 中，`map[string][]bytestring` 对应 `map[string][]string`，`optional[map[string]bytestring]` 对应 `*map[string]string`。
+map 键可用 `string`、`bool` 或固定宽度整数。需要二进制键时，可约定使用含 `bytestring` 键的消息列表，接收方按字节内容检查重复。
 
 ## Mini-Go 调用 Go
 
@@ -87,8 +98,12 @@ result, err := instance.Call(ctx, "greeting")
 if err != nil {
 	return err
 }
-message, _ := result.Values[0].StringValue()
+message, ok := result.Values[0].StringValue()
+if !ok {
+	return fmt.Errorf("unexpected greeting type %s", result.Values[0].Type())
+}
 fmt.Println(message)
+return nil
 ```
 
 宿主实现的 handler 应检查调用 context。
@@ -106,7 +121,7 @@ func (greeterHandler) Hello(ctx context.Context, request greeter.Request) (greet
 
 ## Go 客户端与 Mini-Go 服务
 
-同一个 Go provider 也可通过 `NewLocalBinder` 在本地调用。
+同一个 Go provider 也可通过 `NewLocalBinder` 在本地调用，以下片段使用上例的 `ctx` 和 `provider`。
 
 ```go
 binder, err := rpc.NewLocalBinder(rpc.LocalBinderOptions{}, provider)
@@ -119,6 +134,11 @@ if err != nil {
 }
 defer client.Close()
 response, err := client.Hello(ctx, greeter.Request{Name: "Go"})
+if err != nil {
+	return err
+}
+fmt.Println(response.Message)
+return nil
 ```
 
 Go 调用使用 `context.Context` 控制取消和期限。需要按 labels、affinity 或权重选择多个实例时，
@@ -141,9 +161,10 @@ func Serve() error {
 }
 ```
 
-Go 宿主通过 `rpc.HostOptions.PublishProvider` 发布服务，将 `Serve` 注册为命名入口。
-用 `instance.Call(ctx, "serve")` 运行它，或用 `instance.Start("serve")` 取得执行句柄并调用
-`execution.Wait(ctx)` 推进执行。取消时用 `execution.WaitScope` 等待清理，随后关闭实例和 Host。
+Go 宿主在 `rpc.HostOptions.PublishProvider` 回调中向应用的注册表发布服务，返回撤销发布的清理函数。
+将 `Serve` 注册为 `serve` 命名入口。
+用 `instance.Call(ctx, "serve")` 运行它。需要显式管理执行时，用 `instance.Start("serve")` 取得句柄，
+调用 `execution.Wait(ctx)` 推进执行。取消后用独立的清理 context 调用 `execution.WaitScope`，再关闭实例和 Host。
 
 **长驻服务**要同时考虑入口的墙钟期限和累计步数。Go 命名入口默认 30 秒、1 亿步，
 处理多个请求时共用这份额度。按服务周期配置 `InstanceOptions.Limits`。由外部管理整个服务的
@@ -170,6 +191,13 @@ resource 结果使用 Provisional 交付，由调用方解码后确认。交付�
 由生成器按返回类型确定；低层 API 使用 Go `Method.Final`、Rust `Method.final_result` 和
 TypeScript `RPCMethod.final` 声明。CALL 复用已绑定的方式。
 
+### 二进制载荷
+
+生成客户端和 provider 直接使用绑定的类型表读写字节。低层接口可用 `Schema` 校验载荷并取得
+`EncodedValues`，需要逐项处理时再构造动态值。解析成功后调用方可以复用原输入缓冲区。
+Go 和 Mini-Go 的 `Bytes()`、TypeScript 的 `bytes()` 返回独立副本，Rust 的 `bytes()` 返回只读借用。
+资源引用仍由所属绑定管理。生成的 map 解码器会拒绝重复键。
+
 ### 元数据与观测
 
 逐调用 metadata 由原生 Go/Rust API 和独立 TypeScript RPC 连接提供，与可信连接身份、Bind 路由标签分别传递。Go 使用 `WithMetadata`、
@@ -184,11 +212,6 @@ Go、Rust 的阶段耗时使用各自的 `Duration` 类型，TypeScript 的 `dur
 `phase` 区分调用与后续结果决策，`CallID`／`call_id`／`callId` 关联同一调用。
 Go、Rust 的 FFI Host 可配置 `Observer`／`observer`，TypeScript VM 使用 `rpcObserver`。默认关闭阶段计时，回调应快速返回。
 
-生成客户端和 provider 直接读写绑定 schema 字节，FFI 与 Endpoint 复用同一载荷格式。
-Go、Rust、TypeScript 的低层 API 可用 `Schema` 与 `EncodedValues` 调用；动态 API 在需要动态值时转换。
-资源引用独立校验与映射，遵循绑定归属和结果决策。TypeScript 的 raw 载荷转换保留资源适配器与调用观测。
-生成 codec 和 TypeScript 的 typed／动态 map 解码均拒绝重复键。
-
 ## 容量与大文件传输
 
 | 范围 | 默认值 |
@@ -199,9 +222,10 @@ Go、Rust、TypeScript 的低层 API 可用 `Schema` 与 `EncodedValues` 调用�
 | Rust Gateway | 共享 512 MiB 缓冲和 1024 个 handler 名额 |
 
 `MaxInFlightBytes` 一半用于接收，另一半用于发送和保留结果，因此至少要设为 `MaxMessageBytes` 的两倍。
-消息消费后归还额度。传输层分帧仍受单条逻辑消息上限约束，消息大小包含协议字段。
+接收方消费消息后归还额度，待确认结果占用额度直到决策或清理。传输层分帧仍受单条逻辑消息上限约束，
+消息大小包含协议字段。
 例如传输 1 GiB 文件时，可用 resource 的 `Read` 或 `Write` 每次传 256 KiB，逐块处理 `buf[:n]`。
-块大小还应满足 VM 边界和 Host 的限制。
+每块的编码结果还要满足 Host 和 [VM 边界限制](USAGE.md#program-与-instance)。
 
 Go 使用 `gateway.ServerOptions.Budget`，Rust 使用 `EndpointOptions.budget` 配置跨连接共享预算。
 共享预算为控制消息保留八分之一的字节额度。独立创建 Go Endpoint 时，`MaxCallDuration` 零值表示
@@ -233,7 +257,7 @@ Go 应用通过 `gateway.ServerOptions` 配置[会话和共享预算](#容量与
 
 ## TypeScript / JavaScript
 
-生成 TypeScript ESM：
+生成 TypeScript 绑定，将下例保存为 `src/client.ts`。使用 NodeNext 构建 ESM 时，相对导入写编译后的 `.js` 扩展名。
 
 ```bash
 mini-go rpc generate -ts-out src/greeter.ts api/greeter.mrpc
@@ -241,7 +265,7 @@ mini-go rpc generate -ts-out src/greeter.ts api/greeter.mrpc
 
 ```ts
 import { connectRPC } from "@d7z-team/mini-go/rpc";
-import { GreeterClient } from "./greeter";
+import { GreeterClient } from "./greeter.js";
 
 const connection = await connectRPC("wss://example.test/rpc");
 try {
@@ -261,7 +285,8 @@ try {
 ```
 
 生成的 `createGreeterProvider` 可通过 `connection.publish` 发布 handler。64 位整数映射为 `bigint`，
-bytes 为 `Uint8Array | null`，optional 为 `undefined`，map 为 `Map`。浏览器部署见
+`bytestring` 映射为 `Uint8Array`，`[]uint8` 映射为 `Uint8Array | null`。map 使用 `Map` 或 `null`，
+缺省的 optional 值使用 `undefined`。浏览器部署见
 [TypeScript README](playground/runtime-typescript/README.md#浏览器部署)。
 
 ## Rust

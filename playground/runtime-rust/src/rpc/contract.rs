@@ -6,7 +6,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
 
-pub const CONTRACT_PROTOCOL: &str = "minigo.rpc.contract.v3";
+pub const CONTRACT_PROTOCOL: &str = "minigo.rpc.contract.v4";
 pub const FFI_PROTOCOL: &str = "minigo.mrpc.ffi/v6";
 pub const FFI_ROUTE: &str = "minigo.mrpc/v2";
 pub const ENDPOINT_PROTOCOL: &str = "minigo.rpc.endpoint.v13";

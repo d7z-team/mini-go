@@ -294,7 +294,7 @@ func TestManagedHeapMinorCopiesCyclesAndPoisonsFromSpace(t *testing.T) {
 	if heap.object(first.slot).page == fromPage || heap.object(second.slot).page == fromPage {
 		t.Fatal("survivor remained in from-space")
 	}
-	if heap.pages[fromPage].kind != managedSparePage || heap.pages[fromPage].data[0] != managedCopyPoison {
+	if page := heap.pages[fromPage]; page.kind != managedSparePage || bytes.Count(page.data, []byte{managedCopyPoison}) != int(managedPageBytes) {
 		t.Fatal("from-space was not poisoned after copying")
 	}
 	if got, err := heap.readReference(first, 0); err != nil || got != second {

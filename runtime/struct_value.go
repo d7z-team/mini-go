@@ -377,7 +377,7 @@ func (m *moduleInstance) structSchema(typ any) (*structSchema, bool) {
 type structFieldType struct {
 	Name     string
 	Type     string
-	Tag      string
+	Tag      types.ByteString
 	Embedded bool
 }
 

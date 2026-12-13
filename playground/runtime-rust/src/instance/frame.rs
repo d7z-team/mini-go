@@ -3725,13 +3725,13 @@ mod pool_tests {
                     ConstructedField {
                         name: "Count".into(),
                         typ: TypeIdentity::Primitive(crate::contract_generated::PrimitiveInt),
-                        tag: String::new(),
+                        tag: Vec::new(),
                         embedded: false,
                     },
                     ConstructedField {
                         name: "Enabled".into(),
                         typ: TypeIdentity::Primitive(crate::contract_generated::PrimitiveBool),
-                        tag: String::new(),
+                        tag: Vec::new(),
                         embedded: false,
                     },
                 ]),
@@ -3825,7 +3825,7 @@ mod pool_tests {
                 ConstructedType::Struct(vec![ConstructedField {
                     name: "Text".into(),
                     typ: TypeIdentity::Primitive(crate::contract_generated::PrimitiveString),
-                    tag: String::new(),
+                    tag: Vec::new(),
                     embedded: false,
                 }]),
                 128,
@@ -3877,13 +3877,13 @@ mod pool_tests {
                     ConstructedField {
                         name: "Text".into(),
                         typ: TypeIdentity::Primitive(crate::contract_generated::PrimitiveString),
-                        tag: String::new(),
+                        tag: Vec::new(),
                         embedded: false,
                     },
                     ConstructedField {
                         name: "Nested".into(),
                         typ: nested_type.clone(),
-                        tag: String::new(),
+                        tag: Vec::new(),
                         embedded: false,
                     },
                 ]),

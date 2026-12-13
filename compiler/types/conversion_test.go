@@ -5,7 +5,7 @@ import "testing"
 func TestUnderlyingConversionIgnoresTagsOnly(t *testing.T) {
 	table := NewTable()
 	p := NewParser("example", table)
-	left, err := p.Parse("struct{X:struct{Y:Int `json:\"a\"`}}")
+	left, err := p.Parse("struct{X:struct{Y:Int `anNvbjoiYSI=`}}")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -21,9 +21,9 @@ func TestUnderlyingConversionIgnoresTagsOnly(t *testing.T) {
 		typ         string
 		convertible bool
 	}{
-		{"struct{X:struct{Y:Int `json:\"b\"`}}", true},
-		{"struct{X:struct{Z:Int `json:\"a\"`}}", false},
-		{"struct{X:struct{Y:String `json:\"a\"`}}", false},
+		{"struct{X:struct{Y:Int `anNvbjoiYiI=`}}", true},
+		{"struct{X:struct{Z:Int `anNvbjoiYSI=`}}", false},
+		{"struct{X:struct{Y:String `anNvbjoiYSI=`}}", false},
 	} {
 		right, err := p.Parse(test.typ)
 		if err != nil {

@@ -10,6 +10,10 @@ type endpointReceipt struct {
 }
 
 func (receipt *endpointReceipt) release() {
+	receipt.returnCredit(false)
+}
+
+func (receipt *endpointReceipt) returnCredit(wait bool) {
 	if receipt == nil {
 		return
 	}
@@ -22,7 +26,11 @@ func (receipt *endpointReceipt) release() {
 		e.mu.Unlock()
 		e.options.Budget.release(receipt.bytes, 0)
 		if open {
-			if err := e.write(endpointFrame{Kind: "credit", Origin: e.origin, Binding: uint64(receipt.bytes)}); err != nil {
+			write := e.write
+			if wait {
+				write = e.writeAndWait
+			}
+			if err := write(endpointFrame{Kind: "credit", Origin: e.origin, Binding: uint64(receipt.bytes)}); err != nil {
 				e.fail(err)
 			}
 		}

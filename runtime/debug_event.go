@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
 type EventKind string
@@ -37,6 +39,21 @@ type Location struct {
 	Column int    `json:"column,omitempty"`
 }
 
+// DebugString uses the same lossless JSON representation as guest constants.
+type DebugString string
+
+func (s DebugString) MarshalJSON() ([]byte, error) {
+	return bytecode.EncodeStringConstant(string(s)), nil
+}
+
+func (s *DebugString) UnmarshalJSON(data []byte) error {
+	text, err := bytecode.DecodeStringConstant(data)
+	if err == nil {
+		*s = DebugString(text)
+	}
+	return err
+}
+
 type Value struct {
 	Type       string           `json:"type,omitempty"`
 	Kind       ValueKind        `json:"kind"`
@@ -47,7 +64,7 @@ type Value struct {
 	Uint64     *uint64          `json:"uint64,omitempty"`
 	Float64    *float64         `json:"float64,omitempty"`
 	Complex128 *Complex128Value `json:"complex128,omitempty"`
-	String     *string          `json:"string,omitempty"`
+	String     *DebugString     `json:"string,omitempty"`
 	Items      []Value          `json:"items,omitempty"`
 	Entries    []MapEntry       `json:"entries,omitempty"`
 	Fields     []Binding        `json:"fields,omitempty"`

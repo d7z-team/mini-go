@@ -44,15 +44,19 @@ func decodeValues(payload []byte, limits Limits, types []string) ([]Value, error
 	if len(payload) > limits.MaxMessageBytes {
 		return nil, errors.New("rpc value byte limit exceeded")
 	}
-	decoder := newWireDecoder(payload, limits.MaxMessageBytes)
-	decoder.types = types
-	count, err := decoder.Uint()
-	if err != nil || count > uint64(limits.MaxValueElements) {
-		return nil, errors.New("decode RPC values: invalid value count")
+	decoder := valueTreeDecoder{
+		wireDecoder: newWireDecoder(payload, limits.MaxMessageBytes),
+		remaining:   limits.MaxValueElements,
+		maxDepth:    limits.MaxValueDepth,
 	}
-	values := make([]Value, int(count))
+	decoder.types = types
+	count, err := decoder.count(1)
+	if err != nil {
+		return nil, fmt.Errorf("decode RPC values: %w", err)
+	}
+	values := make([]Value, count)
 	for index := range values {
-		values[index], err = decodeBinaryValue(decoder, 0, limits)
+		values[index], err = decoder.value(0)
 		if err != nil {
 			return nil, fmt.Errorf("decode RPC value %d: %w", index, err)
 		}
@@ -176,29 +180,49 @@ func encodeBinaryValue(encoder *wireEncoder, value Value) error {
 	return nil
 }
 
-func decodeBinaryValue(decoder *wireDecoder, depth int, limits Limits) (Value, error) {
-	if depth > limits.MaxValueDepth {
-		return Value{}, errors.New("rpc value depth limit exceeded")
+func (d *wireDecoder) valueType() (string, error) {
+	if d.types == nil {
+		return d.String()
 	}
-	var typeName string
-	var err error
-	if decoder.types == nil {
-		typeName, err = decoder.String()
-	} else {
-		var slot uint64
-		slot, err = decoder.Uint()
-		if err == nil {
-			if slot >= uint64(len(decoder.types)) {
-				err = errors.New("RPC type slot is not in the binding schema")
-			} else {
-				typeName = decoder.types[slot]
-			}
-		}
+	slot, err := d.Uint()
+	if err != nil || slot >= uint64(len(d.types)) {
+		return "", errors.New("RPC type slot is not bound")
 	}
+	return d.types[slot], nil
+}
+
+type valueTreeDecoder struct {
+	*wireDecoder
+	remaining int
+	maxDepth  int
+}
+
+// Reserve every child before allocating its container, including both sides
+// of a map entry. Each child needs at least a type slot and a kind byte.
+func (d *valueTreeDecoder) count(width int) (int, error) {
+	count, err := d.Uint()
+	if err != nil {
+		return 0, err
+	}
+	if d.remaining < 0 || count > uint64(d.remaining/width) {
+		return 0, fmt.Errorf("%w: elements", errValueLimit)
+	}
+	if count > uint64(d.Remaining()/(2*width)) {
+		return 0, errors.New("truncated RPC value collection")
+	}
+	d.remaining -= int(count) * width
+	return int(count), nil
+}
+
+func (d *valueTreeDecoder) value(depth int) (Value, error) {
+	if depth > d.maxDepth {
+		return Value{}, fmt.Errorf("%w: depth", errValueLimit)
+	}
+	typeName, err := d.valueType()
 	if err != nil || typeName == "" {
 		return Value{}, errors.New("invalid rpc value type")
 	}
-	kind, err := decoder.Uint()
+	kind, err := d.Uint()
 	if err != nil {
 		return Value{}, err
 	}
@@ -206,87 +230,82 @@ func decodeBinaryValue(decoder *wireDecoder, depth int, limits Limits) (Value, e
 	switch kind {
 	case uint64(ValueNil):
 	case uint64(ValueBool):
-		value.Data, err = decoder.Bool()
+		value.Data, err = d.Bool()
 	case uint64(ValueInt):
-		value.Data, err = decoder.Int()
+		value.Data, err = d.Int()
 	case uint64(ValueUint):
-		value.Data, err = decoder.Uint()
+		value.Data, err = d.Uint()
 	case uint64(ValueFloat):
-		value.Data, err = decoder.Float64()
+		value.Data, err = d.Float64()
 	case uint64(ValueComplex):
-		value.Data, err = decoder.Complex128()
+		value.Data, err = d.Complex128()
 	case uint64(ValueString):
-		value.Data, err = decoder.String()
+		value.Data, err = d.String()
 	case uint64(ValueBytes):
 		var data []byte
-		data, err = decoder.rawView()
+		data, err = d.rawView()
 		value.Data = append([]byte{}, data...)
 	case uint64(ValueSlice):
-		var count uint64
-		count, err = decoder.Uint()
-		if err == nil && count <= uint64(limits.MaxValueElements) {
-			items := make([]Value, int(count))
-			for index := range items {
-				items[index], err = decodeBinaryValue(decoder, depth+1, limits)
-				if err != nil {
-					break
-				}
-			}
-			value.Data = items
-		} else if err == nil {
-			err = errors.New("rpc value element limit exceeded")
+		count, countErr := d.count(1)
+		if countErr != nil {
+			return Value{}, countErr
 		}
+		items := make([]Value, count)
+		for index := range items {
+			items[index], err = d.value(depth + 1)
+			if err != nil {
+				return Value{}, err
+			}
+		}
+		value.Data = items
 	case uint64(ValueMap):
-		var count uint64
-		count, err = decoder.Uint()
-		if err == nil && count <= uint64(limits.MaxValueElements) {
-			entries := make([]MapEntry, int(count))
-			for index := range entries {
-				entries[index].Key, err = decodeBinaryValue(decoder, depth+1, limits)
-				if err == nil {
-					entries[index].Value, err = decodeBinaryValue(decoder, depth+1, limits)
-				}
-				if err != nil {
-					break
-				}
-			}
-			value.Data = entries
-		} else if err == nil {
-			err = errors.New("rpc value element limit exceeded")
+		count, countErr := d.count(2)
+		if countErr != nil {
+			return Value{}, countErr
 		}
+		entries := make([]MapEntry, count)
+		for index := range entries {
+			entries[index].Key, err = d.value(depth + 1)
+			if err == nil {
+				entries[index].Value, err = d.value(depth + 1)
+			}
+			if err != nil {
+				return Value{}, err
+			}
+		}
+		value.Data = entries
 	case uint64(ValueStruct):
-		var count uint64
-		count, err = decoder.Uint()
-		if err == nil && count <= uint64(limits.MaxValueElements) {
-			fields := make([]Field, int(count))
-			for index := range fields {
-				var id uint64
-				id, err = decoder.Uint()
-				if err == nil && (id == 0 || id > uint64(^uint32(0))) {
-					err = errors.New("invalid rpc field ID")
-				}
-				fields[index].ID = uint32(id)
-				if err == nil {
-					fields[index].Value, err = decodeBinaryValue(decoder, depth+1, limits)
-				}
-				if err != nil {
-					break
-				}
-			}
-			value.Data = fields
-		} else if err == nil {
-			err = errors.New("rpc value element limit exceeded")
+		count, countErr := d.count(1)
+		if countErr != nil {
+			return Value{}, countErr
 		}
+		fields := make([]Field, count)
+		for index := range fields {
+			id, readErr := d.Uint()
+			if readErr != nil || id == 0 || id > uint64(^uint32(0)) {
+				return Value{}, errors.New("invalid rpc field ID")
+			}
+			fields[index].ID = uint32(id)
+			fields[index].Value, err = d.value(depth + 1)
+			if err != nil {
+				return Value{}, err
+			}
+		}
+		value.Data = fields
 	case uint64(ValueOptional):
-		value.Data, err = decodeBinaryValue(decoder, depth+1, limits)
+		if d.remaining == 0 {
+			return Value{}, fmt.Errorf("%w: optional element", errValueLimit)
+		}
+		d.remaining--
+		value.Data, err = d.value(depth + 1)
 	case uint64(ValueResource):
 		var ref ResourceRef
-		ref.Epoch, err = decoder.Uint()
+		ref.Epoch, err = d.Uint()
 		if err == nil {
-			ref.ObjectID, err = decoder.Uint()
+			ref.ObjectID, err = d.Uint()
 		}
 		if err == nil {
-			ref.TypeHash, err = decoder.String()
+			ref.TypeHash, err = d.String()
 		}
 		value.Resource = &ref
 	default:

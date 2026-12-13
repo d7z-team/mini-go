@@ -14,7 +14,7 @@ type IntrinsicID string
 
 // IntrinsicSchema identifies the descriptor and execution semantics used by
 // source primitives, fixed dynamic instructions and typed host imports.
-const IntrinsicSchema = "minigo.intrinsic.v15"
+const IntrinsicSchema = "minigo.intrinsic.v16"
 
 // IntrinsicEffect describes how an intrinsic interacts with VM state.
 type IntrinsicEffect uint8
@@ -114,6 +114,8 @@ var intrinsicDescriptors = []IntrinsicDescriptor{
 	{ID: "reflect.value_read_float64", Reflect: 59, SourceModule: "reflect", SourceFunction: "runtimeValueReadFloat64", Signature: "function(reflect.Value, Uint) tuple(Float64, String, Bool)", ArgCount: 2, ResultCount: 3},
 	{ID: "reflect.value_read_complex128", Reflect: 60, SourceModule: "reflect", SourceFunction: "runtimeValueReadComplex128", Signature: "function(reflect.Value, Uint) tuple(Complex128, String, Bool)", ArgCount: 2, ResultCount: 3},
 	{ID: "reflect.value_read_string", Reflect: 61, SourceModule: "reflect", SourceFunction: "runtimeValueReadString", Signature: "function(reflect.Value, Uint) tuple(String, String, Bool)", ArgCount: 2, ResultCount: 3},
+	{ID: "reflect.value_byte_view", Reflect: 62, SourceModule: "reflect", SourceFunction: "runtimeValueByteView", Signature: "function(reflect.Value, reflect.Type) tuple(reflect.Value, String, Bool)", DynamicResult: reflectRuntimeType, ArgCount: 2, ResultCount: 3},
+	{ID: "reflect.value_clear", Reflect: 63, SourceModule: "reflect", SourceFunction: "runtimeValueClear", Signature: "function(reflect.Value) tuple(String, Bool)", ArgCount: 1, ResultCount: 2, Effect: IntrinsicMutatesVM},
 	{ID: "host.clock_wall_v1", SourceModule: "time", SourceFunction: "runtimeNow", Signature: "function() tuple(Int64, Int64)", ResultCount: 2, Effect: IntrinsicReadsRuntime},
 }
 

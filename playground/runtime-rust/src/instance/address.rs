@@ -715,6 +715,22 @@ impl Instance {
         Ok(Some((offset, type_id, flags)))
     }
 
+    pub(super) fn slice_element_address(
+        &self,
+        typ: &TypeIdentity,
+        slice: &SliceValue,
+        index: usize,
+    ) -> Result<Address, RuntimeError> {
+        let mut address = slice.storage.clone();
+        address.path.push(PathElement::Index(slice.start + index));
+        let element = self.element_type(typ)?;
+        if self.types.underlying(&element)? == TypeIdentity::Primitive(wire::PrimitiveUint8)
+            && self.snapshot_address(&address)?.typ != element
+        {
+            address.path.push(PathElement::TypeView(element));
+        }
+        Ok(address)
+    }
     pub(super) fn resolve_address(
         &mut self,
         payload: &wire::AddressPayload,
@@ -801,7 +817,8 @@ impl Instance {
                 "field" => address.path.push(PathElement::Field(segment.field.clone())),
                 "index" => {
                     let index = self.load_local(function.locals[&segment.local])?.index()?;
-                    if let Data::Slice(slice) = self.read_address(&address)?.data {
+                    let container = self.read_address(&address)?;
+                    if let Data::Slice(slice) = container.data {
                         if index >= slice.length {
                             return Err(RuntimeError::new(
                                 "panic",
@@ -809,8 +826,7 @@ impl Instance {
                                 "index outside slice",
                             ));
                         }
-                        address = slice.storage.clone();
-                        address.path.push(PathElement::Index(slice.start + index));
+                        address = self.slice_element_address(&container.typ, &slice, index)?;
                     } else {
                         address.path.push(PathElement::Index(index));
                     }

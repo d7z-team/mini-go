@@ -8,6 +8,7 @@ use crate::{
 };
 mod string;
 pub use string::ByteString;
+pub(crate) use string::quote_bytes;
 mod structure;
 pub use structure::StructStorage;
 mod aggregate;
@@ -284,7 +285,10 @@ impl std::fmt::Display for Value {
             Data::Unsigned(value) => value.fmt(formatter),
             Data::Float(value) => value.fmt(formatter),
             Data::Complex { real, imag } => write!(formatter, "({real}{imag:+}i)"),
-            Data::String(value) => formatter.write_str(&String::from_utf8_lossy(value)),
+            Data::String(value) => match std::str::from_utf8(value) {
+                Ok(text) => formatter.write_str(text),
+                Err(_) => formatter.write_str(&quote_bytes(value)),
+            },
             Data::Interface(value) => value.fmt(formatter),
             data => write!(formatter, "{data:?}"),
         }

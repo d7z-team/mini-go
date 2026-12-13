@@ -12,7 +12,7 @@ func TestDisassembleProducesStableSnapshot(t *testing.T) {
 	artifact := NewArtifact("example/module", "main")
 	setTestNamedTypes(&artifact, []testNamedType{{
 		Name: "User",
-		Type: testType("struct{ID:Int64 `json:\"id\"`}"),
+		Type: testType("struct{ID:Int64 `anNvbjoiaWQi`}"),
 		Fields: []testTypeField{{
 			Name: "ID",
 			Type: testType("Int64"),
@@ -50,7 +50,7 @@ func TestDisassembleProducesStableSnapshot(t *testing.T) {
 		fmt.Sprintf("format mini-go-ir version %d opcode_set %s", CurrentVersion, OpcodeSet),
 		"module example/module package main",
 		"require source test/dependency exports [Add]",
-		"type type.User User = struct{ID:Int64 `json:\"id\"`}",
+		"type type.User User = struct{ID:Int64 `anNvbjoiaWQi`}",
 		`  field ID Int64 tag "json:\"id\""`,
 		"const c.answer Int64 = 42",
 		"global global.answer Int64",

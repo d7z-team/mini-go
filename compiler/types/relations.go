@@ -129,6 +129,57 @@ func (r Relations) Assignable(source, target TypeRef) RelationResult {
 	return relationFail(RelationNotAssignable)
 }
 
+// Convertible reports whether an explicit conversion is legal for concrete
+// non-constant types. Value-dependent bounds are checked at execution time.
+func (r Relations) Convertible(source, target TypeRef) bool {
+	source, target = r.ResolveAlias(source), r.ResolveAlias(target)
+	if r.Assignable(source, target).OK {
+		return true
+	}
+	if source.Kind == TypeParameter || target.Kind == TypeParameter {
+		return false
+	}
+	if r.UnderlyingIdenticalIgnoringTags(source, target).OK {
+		return true
+	}
+	from, to := r.View(source), r.View(target)
+	if source.Kind == Pointer && target.Kind == Pointer {
+		left, lok := from.Elem()
+		right, rok := to.Elem()
+		return lok && rok && left.Kind != TypeParameter && right.Kind != TypeParameter &&
+			r.UnderlyingIdenticalIgnoringTags(left, right).OK
+	}
+	a, aNumber := from.NumericInfo()
+	b, bNumber := to.NumericInfo()
+	if aNumber && bNumber {
+		return (a.Kind == NumericComplex) == (b.Kind == NumericComplex)
+	}
+	fromPrimitive, _ := from.Primitive()
+	toPrimitive, _ := to.Primitive()
+	if toPrimitive == PrimitiveString && (a.Kind == NumericSigned || a.Kind == NumericUnsigned) {
+		return true
+	}
+	if fromPrimitive == PrimitiveString && to.Shape() == Slice || toPrimitive == PrimitiveString && from.Shape() == Slice {
+		slice := from
+		if to.Shape() == Slice {
+			slice = to
+		}
+		elem, _ := slice.Elem()
+		kind, _ := r.View(elem).Primitive()
+		return kind == PrimitiveUint8 || kind == PrimitiveInt32
+	}
+	if from.Shape() == Slice {
+		if to.Shape() == Pointer {
+			elem, _ := to.Elem()
+			to = r.View(elem)
+		}
+		left, ok := from.Elem()
+		_, right, array := to.Array()
+		return ok && array && r.Identical(left, right).OK
+	}
+	return false
+}
+
 func (r Relations) Implements(source, target TypeRef) RelationResult {
 	if !source.Valid() || !target.Valid() {
 		return relationFail(RelationInvalid)
@@ -142,6 +193,13 @@ func (r Relations) Implements(source, target TypeRef) RelationResult {
 	}
 	if targetNode.TypeSet {
 		return relationFail(RelationInterfaceTypeSet)
+	}
+	if constraint, ok := r.View(source).Constraint(); ok {
+		// An explicit method remains available even when a constraint
+		// also contains type terms.
+		if shape, ok := r.interfaceNode(constraint); ok {
+			return r.implementsMethods(constraint, shape, true, targetNode.Methods)
+		}
 	}
 	sourceNode, sourceInterface := r.interfaceNode(source)
 	if sourceInterface && sourceNode.TypeSet {

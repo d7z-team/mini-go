@@ -163,6 +163,9 @@ type panicError struct {
 }
 
 func (e panicError) Error() string {
+	if text, ok := e.Value.Data.(string); ok {
+		return fmt.Sprintf("panic: %s(%q)", e.Value.Type, text)
+	}
 	return fmt.Sprintf("panic: %s(%v)", e.Value.Type, e.Value.payload())
 }
 

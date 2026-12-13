@@ -31,5 +31,7 @@ pub fn scalar_boundaries() -> Scalars {
         ])),
         r#type: "keyword".into(),
         next: None,
+        raw: vec![255, 0, 128, 97],
+        extra: Some(Vec::new()),
     }
 }

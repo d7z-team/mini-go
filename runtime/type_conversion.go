@@ -5,23 +5,10 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/d7z-team/mini-go/compiler/types"
 )
-
-func convertToString(value vmValue) (vmValue, error) {
-	if out, ok := value.payload().(string); ok {
-		return newVMValue("String", out), nil
-	}
-	if !isIntegerValue(value) {
-		return vmValue{}, fmt.Errorf("cannot convert %s to String", value.Type)
-	}
-	n, err := numericAsInt64(value)
-	if err != nil {
-		return vmValue{}, err
-	}
-	return newVMValue("String", string(rune(n))), nil
-}
 
 // conversionMetadata is prepared with a convert instruction's target type.
 // Primitive conversions only need this small amount of type information; in
@@ -64,7 +51,7 @@ func convertPrimitiveValue(value vmValue, target vmType, metadata conversionMeta
 		return vmValue{}, false, nil
 	}
 	if metadata.numericOK {
-		if !isNumericValue(value) {
+		if !isNumericValue(value) || isComplexValue(value) != (metadata.numeric.Kind == types.NumericComplex) {
 			return vmValue{}, true, fmt.Errorf("cannot convert %s to %s", value.Type, target)
 		}
 		switch metadata.numeric.Kind {
@@ -122,12 +109,14 @@ func convertPrimitiveValue(value vmValue, target vmType, metadata conversionMeta
 			}
 			return vmValue{}, false, nil
 		}
-		converted, conversionErr := convertToString(value)
+		n, conversionErr := numericAsInt64(value)
 		if conversionErr != nil {
 			return vmValue{}, true, conversionErr
 		}
-		converted.Type = target
-		return converted, true, nil
+		if n < 0 || n > utf8.MaxRune {
+			n = utf8.RuneError
+		}
+		return newVMValue(target, string(rune(n))), true, nil
 	default:
 		return vmValue{}, false, nil
 	}
@@ -197,12 +186,15 @@ func (m *moduleInstance) convertValueWithVariadic(value vmValue, target any, tar
 			if !m.sameRuntimeType(sourceWaitable.Elem, targetWaitable.Elem) {
 				return vmValue{}, fmt.Errorf("cannot convert %s to %s: channel element types differ", value.Type, targetText)
 			}
-			if sourceWaitable.Direction != types.ChannelBoth && sourceWaitable.Direction != targetWaitable.Direction {
+			if sourceWaitable.Direction != targetWaitable.Direction && (sourceWaitable.Direction != types.ChannelBoth || value.Type.ref().Kind == types.Named && targetType.ref().Kind == types.Named) {
 				return vmValue{}, fmt.Errorf("cannot convert %s to %s: channel directions are incompatible", value.Type, targetText)
 			}
 			value.Type = targetType
 			return value, nil
 		}
+	}
+	if out, ok := m.convertSameUnderlyingComposite(value, targetType); ok {
+		return out, nil
 	}
 	if _, ok := value.payload().(functionRef); ok && m.isFunctionType(targetText) {
 		if !m.functionValueAssignable(value, targetText, &targetVariadic) {
@@ -211,135 +203,102 @@ func (m *moduleInstance) convertValueWithVariadic(value vmValue, target any, tar
 		value.Type = targetType
 		return value, nil
 	}
-	if out, ok, err := m.convertSliceToArrayPointer(value, targetType); ok || err != nil {
-		return out, err
-	}
-	if out, ok, err := m.convertSliceToArray(value, targetType); ok || err != nil {
-		return out, err
-	}
-	if out, ok := m.convertSameUnderlyingComposite(value, targetType); ok {
-		out.Type = targetType
-		return out, nil
-	}
-	if m.isByteSliceType(targetType) {
-		return convertStringToByteSlice(value, targetType)
-	}
-	if m.isRuneSliceType(targetType) {
-		return convertStringToRuneSlice(value, targetType)
-	}
-	if targetType.Primitive(types.PrimitiveString) {
-		if out, ok, err := m.convertByteSliceToString(value); ok || err != nil {
-			return out, err
+	if value.Type.Primitive(types.PrimitiveString) {
+		if elem := m.textSliceElement(targetType); elem.Valid() {
+			return stringToSlice(value, targetType, elem)
 		}
-		if out, ok, err := m.convertRuneSliceToString(value); ok || err != nil {
-			return out, err
+	} else if targetType.Primitive(types.PrimitiveString) {
+		if elem := m.textSliceElement(value.Type); elem.Valid() {
+			return sliceToString(value, targetType, elem)
 		}
+	} else if elem, ok := m.resolvedRuntimeType(value.Type).SliceElem(); ok {
+		return m.convertSliceToArray(value, elem, targetType)
 	}
 	return vmValue{}, fmt.Errorf("unsupported conversion from %s to %s", value.Type, targetText)
 }
 
-func (m *moduleInstance) convertSliceToArrayPointer(value vmValue, target vmType) (vmValue, bool, error) {
-	pointee, ok := target.PointerElem()
-	if !ok {
-		return vmValue{}, false, nil
+func (m *moduleInstance) convertSliceToArray(value vmValue, sourceElem, target vmType) (vmValue, error) {
+	arrayType := target
+	pointee, pointer := target.PointerElem()
+	if pointer {
+		arrayType = m.resolvedRuntimeType(pointee)
 	}
-	arrayRuntimeType := m.resolvedRuntimeType(pointee)
-	length, elem, ok := arrayRuntimeType.ArrayInfo()
+	length, elem, ok := arrayType.ArrayInfo()
 	if !ok || length > uint64(1<<strconv.IntSize-1) {
-		return vmValue{}, false, nil
+		return vmValue{}, fmt.Errorf("unsupported conversion from %s to %s", value.Type, target)
 	}
-	if !m.isSliceType(value.Type) {
-		return vmValue{}, false, nil
+	elem = m.resolvedRuntimeType(elem)
+	if !m.sameRuntimeType(sourceElem, elem) {
+		return vmValue{}, fmt.Errorf("cannot convert %s to %s: element types differ", value.Type, target)
 	}
-	sourceElem := m.sequenceElementType(value.Type)
-	elemType := elem.String()
-	if !m.sameRuntimeType(sourceElem, elemType) {
-		return vmValue{}, true, fmt.Errorf("cannot convert %s to %s: element types differ", value.Type, target)
+	data := value.payload()
+	slice, ok := data.(*vmSlice)
+	if !ok && data != nil {
+		return vmValue{}, fmt.Errorf("cannot convert %s to %s: invalid slice backing", value.Type, target)
 	}
-	slice, ok := value.payload().(*vmSlice)
-	if !ok {
-		return vmValue{}, true, fmt.Errorf("cannot convert %s to %s: invalid slice backing", value.Type, target)
+	size := 0
+	if slice != nil {
+		size = slice.Len
 	}
 	n := int(length)
-	if slice == nil && n == 0 {
-		return newVMValue(target, (*vmPointer)(nil)), true, nil
+	if size < n {
+		return vmValue{}, newGuestPanic(fmt.Errorf("cannot convert slice with length %d to array or pointer to array with length %d", size, n))
 	}
-	if slice == nil || slice.Len < n {
-		currentLen := 0
-		if slice != nil {
-			currentLen = slice.Len
+	if slice == nil {
+		if pointer {
+			return newVMValue(target, (*vmPointer)(nil)), nil
 		}
-		return vmValue{}, true, fmt.Errorf("cannot convert %s to %s: slice length %d is smaller than array length %d", value.Type, target, currentLen, n)
+		return newVMValue(target, []vmValue{}), nil
 	}
-	backingLen := 0
-	if slice.vmSliceStorage != nil {
-		backingLen = slice.vmSliceStorage.capacity
+	capacity := 0
+	switch {
+	case slice.managedHeap != nil && slice.managedRef.valid():
+		capacity = slice.Cap
+	case slice.inlineRaw != nil && slice.inlineElem.Stride != 0:
+		capacity = len(slice.inlineRaw)/int(slice.inlineElem.Stride) - slice.Start
+	case slice.vmSliceStorage != nil:
+		capacity = slice.capacity - slice.Start
 	}
-	if slice.managedHeap != nil && slice.managedRef.valid() {
-		backingLen = slice.Start + slice.Cap
+	if slice.Start < 0 || n > capacity {
+		return vmValue{}, fmt.Errorf("cannot convert %s to %s: invalid slice backing", value.Type, target)
 	}
-	if slice.Start < 0 || slice.Start+n > backingLen {
-		return vmValue{}, true, fmt.Errorf("cannot convert %s to %s: invalid slice backing", value.Type, target)
+	if pointer {
+		view := newTargetPointer(&vmPointer{
+			Type: arrayType, Identity: "slice-array:" + slice.elementIdentity(0),
+			target: pointerArray, module: m, array: slice, arrayLen: n,
+		})
+		view.Type = target
+		return view, nil
 	}
-	identity := "slice-array:" + slice.elementIdentity(0)
-	pointer := newTargetPointer(&vmPointer{Type: arrayRuntimeType, Identity: identity, target: pointerArray, module: m, array: slice, arrayLen: n})
-	pointer.Type = target
-	return pointer, true, nil
-}
-
-func (m *moduleInstance) convertSliceToArray(value vmValue, target vmType) (vmValue, bool, error) {
-	length, elem, ok := target.ArrayInfo()
-	if !ok || length > uint64(1<<strconv.IntSize-1) {
-		return vmValue{}, false, nil
-	}
-	if !m.isSliceType(value.Type) {
-		return vmValue{}, false, nil
-	}
-	sourceElem := m.sequenceElementType(value.Type)
-	elemType := elem.String()
-	if !m.sameRuntimeType(sourceElem, elemType) {
-		return vmValue{}, true, fmt.Errorf("cannot convert %s to %s: element types differ", value.Type, target)
-	}
-	values, ok := sliceValues(value)
-	if !ok {
-		return vmValue{}, true, fmt.Errorf("cannot convert %s to %s: invalid slice backing", value.Type, target)
-	}
-	n := int(length)
-	if len(values) < n {
-		return vmValue{}, true, fmt.Errorf("cannot convert %s to %s: slice length %d is smaller than array length %d", value.Type, target, len(values), n)
-	}
-	out := make([]vmValue, n)
-	for i := range out {
-		normalized, err := m.coerceAssignableValue(values[i], elemType)
+	// Snapshot just the prefix before cloning nested value types for the array.
+	prefix := *slice
+	prefix.Len = n
+	out := prefix.values()
+	for i, item := range out {
+		normalized, err := m.coerceAssignableRuntimeValue(item, elem, false)
 		if err != nil {
-			return vmValue{}, true, fmt.Errorf("array element %d: %w", i, err)
+			return vmValue{}, fmt.Errorf("array element %d: %w", i, err)
 		}
 		out[i] = m.cloneValueForStore(normalized)
 	}
-	return newVMValue(target, out), true, nil
+	return newVMValue(target, out), nil
 }
 
 func (m *moduleInstance) convertSameUnderlyingComposite(value vmValue, target vmType) (vmValue, bool) {
 	if !isCompositeConversionShape(value.Type.ShapeKind()) || !isCompositeConversionShape(target.ShapeKind()) {
 		return vmValue{}, false
 	}
-	targetUnderlying := m.underlyingRuntimeType(target)
 	if !m.conversionUnderlyingIdentical(value.Type, target) {
 		return vmValue{}, false
 	}
-	switch m.resolvedRuntimeType(targetUnderlying).ShapeKind() {
-	case types.Slice, types.Array, types.Map, types.Waitable, types.Struct:
-		out := m.cloneValueForStore(value)
-		out.Type = coerceRuntimeType(target)
-		return out, true
-	default:
-		return vmValue{}, false
-	}
+	out := m.cloneValueForStore(value)
+	out.Type = target
+	return out, true
 }
 
 func isCompositeConversionShape(shape types.Kind) bool {
 	switch shape {
-	case types.Slice, types.Array, types.Map, types.Waitable, types.Struct:
+	case types.Slice, types.Array, types.Map, types.Waitable, types.Struct, types.Pointer, types.Function:
 		return true
 	default:
 		return false

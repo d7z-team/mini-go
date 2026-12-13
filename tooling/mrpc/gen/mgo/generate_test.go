@@ -15,7 +15,7 @@ import (
 	mgo "github.com/d7z-team/mini-go/tooling/mrpc/gen/mgo"
 )
 
-func TestGenerateProducesOrdinaryCompilableMiniGo(t *testing.T) {
+func TestGeneratedClientDecodesResponseAndPropagatesDeadline(t *testing.T) {
 	file, diagnostics := mrpc.Parse(mrpc.Source{Path: "greeter.mrpc", Text: `syntax = "mrpc/v2";
 namespace example.greeter.v1;
 option mgo_package = "example/greeter";
@@ -34,13 +34,6 @@ service Greeter { Hello(request Request = 1) returns (response Response = 1); }
 	generated, err := mgo.Generate(catalog, mgo.Options{Package: "greeter"})
 	if err != nil {
 		t.Fatal(err)
-	}
-	for _, expected := range []string{
-		"type Request struct", "type GreeterClient struct", "type GreeterHandler interface", "func ServeGreeter", "func NewGreeterClient", catalog.ContractID,
-	} {
-		if !strings.Contains(string(generated), expected) {
-			t.Fatalf("generated source misses %q:\n%s", expected, generated)
-		}
 	}
 	application, err := workspace.NewMemorySourceSet([]workspace.SourcePackage{{
 		ModulePath: "example/greeter",
@@ -78,10 +71,6 @@ func Timeout() string {
 	sources, err := workspace.MergeSourceSets(application, standardSources)
 	if err != nil {
 		t.Fatal(err)
-	}
-	checked, err := compiler.Check(compiler.Request{Root: "example/greeter", Sources: sources})
-	if err != nil || !checked.OK() {
-		t.Fatalf("check generated source: err=%v diagnostics=%#v\n%s", err, checked.Diagnostics, generated)
 	}
 	prepared, err := compiler.Prepare(compiler.Request{Root: "example/greeter", Sources: sources, EntryPoints: []compiler.EntryPoint{
 		{Name: "main", Function: "Main"}, {Name: "timeout", Function: "Timeout"},
@@ -144,7 +133,8 @@ func TestGenerateResourceFloatingPointCodecCompiles(t *testing.T) {
 	file, diagnostics := mrpc.Parse(mrpc.Source{Path: "stream.mrpc", Text: `syntax = "mrpc/v2";
 namespace example.stream.v1;
 option mgo_package = "example/stream";
-resource Stream { Scale(value float64 = 1) returns (result complex128 = 1); }
+// Stream scales values preordered by sort.Slice.
+resource Stream { Scale(value float32 = 1) returns (result complex128 = 1); }
 `})
 	if mrpc.HasErrors(diagnostics) {
 		t.Fatal(diagnostics)

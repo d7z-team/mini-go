@@ -4,6 +4,42 @@ use std::{
     sync::Arc,
 };
 
+pub(crate) fn quote_bytes(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    let mut text = String::from("\"");
+    for chunk in bytes.utf8_chunks() {
+        for c in chunk.valid().chars() {
+            match c {
+                '\x07' => text.push_str("\\a"),
+                '\x08' => text.push_str("\\b"),
+                '\x0c' => text.push_str("\\f"),
+                '\n' => text.push_str("\\n"),
+                '\r' => text.push_str("\\r"),
+                '\t' => text.push_str("\\t"),
+                '\x0b' => text.push_str("\\v"),
+                '"' | '\\' => {
+                    text.push('\\');
+                    text.push(c)
+                }
+                c if c.is_ascii_control() => write!(text, "\\x{:02x}", c as u32).unwrap(),
+                c if !crate::types::names::is_print(c) => {
+                    if (c as u32) <= 0xffff {
+                        write!(text, "\\u{:04x}", c as u32).unwrap()
+                    } else {
+                        write!(text, "\\U{:08x}", c as u32).unwrap()
+                    }
+                }
+                c => text.push(c),
+            }
+        }
+        for b in chunk.invalid() {
+            write!(text, "\\x{b:02x}").unwrap()
+        }
+    }
+    text.push('"');
+    text
+}
+
 /// Immutable guest bytes. Substrings share their backing allocation.
 #[derive(Clone, Debug)]
 pub struct ByteString {

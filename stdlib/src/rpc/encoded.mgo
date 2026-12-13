@@ -3,8 +3,15 @@ package rpc
 import (
 	"errors"
 	"math"
+	"slices"
 	"strings"
 	"unicode/utf8"
+)
+
+const (
+	maxValueBytes = 64 << 20
+	maxValueElements = 1000000
+	maxValueDepth = 128
 )
 
 // ValueKind identifies the schema wire representation.
@@ -48,13 +55,13 @@ type Schema struct {
 
 // NewSchema copies the type vocabulary, preserving its wire slot order.
 func NewSchema(types []string) *Schema {
-	s := &Schema{types: append([]string(nil), types...), slots: make(map[string]uint64)}
 	if len(types) > 4096 {
-		s.err = errors.New("RPC schema type limit exceeded")
+		return &Schema{err: errors.New("RPC schema type limit exceeded")}
 	}
-	for i, typ := range types {
+	s := &Schema{types: append([]string(nil), types...), slots: make(map[string]uint64, len(types))}
+	for i, typ := range s.types {
 		if _, exists := s.slots[typ]; exists || typ == "" || !utf8.ValidString(typ) {
-			s.err = errors.New("invalid RPC schema vocabulary")
+			return &Schema{err: errors.New("invalid RPC schema vocabulary")}
 		}
 		s.slots[typ] = uint64(i)
 	}
@@ -95,27 +102,32 @@ func (v *EncodedValues) Count() int {
 	return v.count
 }
 
-// Values materializes dynamic values at a dynamic API boundary.
-func (v *EncodedValues) Values() ([]Value, error) {
-	return v.schema.Decode(v.data)
-}
-
 // Less compares canonical map keys under the same schema.
 func (v *EncodedValues) Less(other *EncodedValues) bool {
-	return wireBytesLess(v.data, other.data)
+	return slices.Compare(v.data, other.data) < 0
 }
 
 // Parse copies and validates a public input once at the schema boundary.
 func (s *Schema) Parse(data []byte) (*EncodedValues, error) {
+	if err := s.checkPayload(data); err != nil {
+		return nil, err
+	}
 	return s.parseOwned(append([]byte(nil), data...))
 }
 
-func (s *Schema) parseOwned(data []byte) (*EncodedValues, error) {
+func (s *Schema) checkPayload(data []byte) error {
 	if s.err != nil {
-		return nil, s.err
+		return s.err
 	}
-	if len(data) > 64 << 20 {
-		return nil, errors.New("RPC value byte limit exceeded")
+	if len(data) > maxValueBytes {
+		return errors.New("RPC value byte limit exceeded")
+	}
+	return nil
+}
+
+func (s *Schema) parseOwned(data []byte) (*EncodedValues, error) {
+	if err := s.checkPayload(data); err != nil {
+		return nil, err
 	}
 	v := &EncodedValues{schema: s, data: data}
 	d := &ValueDecoder{schema: s, data: data}
@@ -152,7 +164,7 @@ func (w *ValueEncoder) Begin(typ string, kind ValueKind) bool {
 	}
 	w.elements++
 	w.depth++
-	if w.elements > 1000000 || w.depth > 129 {
+	if w.elements > maxValueElements || w.depth - 1 > maxValueDepth {
 		w.err = errors.New("RPC value structure limit exceeded")
 		return false
 	}
@@ -181,7 +193,7 @@ func (w *ValueEncoder) Err() error {
 }
 
 func (w *ValueEncoder) check(size int) bool {
-	if w.err == nil && (size < 0 || size > (64 << 20) - len(w.data)) {
+	if w.err == nil && (size < 0 || size > maxValueBytes - len(w.data)) {
 		w.err = errors.New("RPC value byte limit exceeded")
 	}
 	return w.err == nil
@@ -211,8 +223,12 @@ func (w *ValueEncoder) Bool(v bool) {
 
 // Float writes a floating-point scalar.
 func (w *ValueEncoder) Float(v float64) {
+	w.floatBits(math.Float64bits(v))
+}
+
+func (w *ValueEncoder) floatBits(v uint64) {
 	if w.check(8) {
-		w.data = appendWireFixed64(w.data, math.Float64bits(v))
+		w.data = appendWireFixed64(w.data, v)
 	}
 }
 
@@ -221,7 +237,17 @@ func (w *ValueEncoder) String(v string) {
 	if !utf8.ValidString(v) {
 		w.err = errors.New("invalid RPC UTF-8 string")
 	}
-	w.Bytes([]byte(v))
+	w.ByteString(v)
+}
+
+// ByteString writes an arbitrary byte string.
+func (w *ValueEncoder) ByteString(v string) {
+	if w.check(len(v)) {
+		w.Uint(uint64(len(v)))
+		if w.check(len(v)) {
+			w.data = append(w.data, v...)
+		}
+	}
 }
 
 // Bytes copies a byte span into the payload.
@@ -243,7 +269,7 @@ func (w *ValueEncoder) Resource(ref *Resource) {
 
 // Size checks a collection count and writes it.
 func (w *ValueEncoder) Size(count int, width int) bool {
-	if count < 0 || width <= 0 || count > (1000000 - w.elements) / width {
+	if count < 0 || width <= 0 || count > (maxValueElements - w.elements) / width {
 		w.err = errors.New("RPC value element limit exceeded")
 		return false
 	}
@@ -260,6 +286,11 @@ func (w *ValueEncoder) KeyEncoder() *ValueEncoder {
 func (w *ValueEncoder) Key(key *EncodedValues) {
 	if key == nil || key.count != 1 || key.schema != w.schema {
 		w.err = errors.New("invalid RPC map key")
+		return
+	}
+	w.elements++
+	if w.elements > maxValueElements {
+		w.err = errors.New("RPC value element limit exceeded")
 		return
 	}
 	if w.check(len(key.data) - 1) {
@@ -347,12 +378,16 @@ func (d *ValueDecoder) Bool() bool {
 
 // Float reads a floating-point scalar.
 func (d *ValueDecoder) Float() float64 {
+	return math.Float64frombits(d.floatBits())
+}
+
+func (d *ValueDecoder) floatBits() uint64 {
 	if d.err != nil {
 		return 0
 	}
 	var v uint64
 	v, d.offset, d.err = readWireFixed64(d.data, d.offset)
-	return math.Float64frombits(v)
+	return v
 }
 
 // String reads a UTF-8 string.
@@ -365,13 +400,23 @@ func (d *ValueDecoder) String() string {
 	return v
 }
 
+// ByteString reads an arbitrary byte string.
+func (d *ValueDecoder) ByteString() string {
+	if d.err != nil {
+		return ""
+	}
+	var v []byte
+	v, d.offset, d.err = readWireSpan(d.data, d.offset)
+	return string(v)
+}
+
 // Bytes returns a caller-owned byte slice.
 func (d *ValueDecoder) Bytes() []byte {
 	if d.err != nil {
 		return nil
 	}
 	var v []byte
-	v, d.offset, d.err = readWireBytes(d.data, d.offset)
+	v, d.offset, d.err = readWireSpan(d.data, d.offset)
 	return append([]byte{}, v...)
 }
 
@@ -383,7 +428,7 @@ func (d *ValueDecoder) Resource() *Resource {
 // Count reads a bounded collection count.
 func (d *ValueDecoder) Count() int {
 	v := d.Uint()
-	if v > uint64(len(d.data) - d.offset) || v > 1000000 {
+	if v > uint64(len(d.data) - d.offset) || v > maxValueElements {
 		d.err = errors.New("invalid RPC value count")
 		return 0
 	}
@@ -411,7 +456,7 @@ func (d *ValueDecoder) scan(v *EncodedValues, depth int, expected string) {
 	if d.err != nil {
 		return
 	}
-	if depth > 128 || d.elements > 1000000 {
+	if depth > maxValueDepth || d.elements > maxValueElements {
 		d.err = errors.New("RPC value structure limit exceeded")
 		return
 	}
@@ -421,6 +466,13 @@ func (d *ValueDecoder) scan(v *EncodedValues, depth int, expected string) {
 		return
 	}
 	kind := ValueKind(d.Uint())
+	if d.err != nil {
+		return
+	}
+	if (typ == "string") != (kind == ValueString) || typ == "bytestring" && kind != ValueBytes {
+		d.err = errors.New("invalid RPC string kind")
+		return
+	}
 	if kind == ValueNil {
 		return
 	}
@@ -465,14 +517,14 @@ func (d *ValueDecoder) scan(v *EncodedValues, depth int, expected string) {
 			d.Float()
 			d.Float()
 		case ValueString:
-			if typ != "string" {
-				d.err = errors.New("RPC type and kind mismatch")
-				return
+			var text []byte
+			text, d.offset, d.err = readWireSpan(d.data, d.offset)
+			if d.err == nil && !utf8.Valid(text) {
+				d.err = errors.New("invalid RPC UTF-8 string")
 			}
-			d.String()
 		case ValueBytes:
-			if typ != "[]uint8" {
-				d.err = errors.New("RPC type and kind mismatch")
+			if typ != "bytestring" && typ != "[]uint8" {
+				d.err = errors.New("invalid RPC byte type")
 				return
 			}
 			// Advance over a data span without allocating a byte slice.
@@ -483,7 +535,7 @@ func (d *ValueDecoder) scan(v *EncodedValues, depth int, expected string) {
 			}
 			d.offset += int(size)
 		case ValueSlice:
-			if !strings.HasPrefix(typ, "[]") {
+			if !strings.HasPrefix(typ, "[]") || typ == "[]uint8" {
 				d.err = errors.New("invalid RPC slice type")
 				return
 			}

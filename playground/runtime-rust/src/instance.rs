@@ -248,6 +248,33 @@ impl Drop for Instance {
 }
 
 impl Instance {
+    fn clear_value(&mut self, object: Value) -> Result<(), RuntimeError> {
+        match &object.data {
+            Data::Map(root) => {
+                self.managed_maps
+                    .get_mut(*root)
+                    .ok_or_else(|| {
+                        RuntimeError::new("invalid_map", "clear", "map owner is missing")
+                    })?
+                    .clear()?;
+            }
+            Data::Slice(slice) => {
+                let zero = self.zero(&self.element_type(&object.typ)?)?;
+                for index in 0..slice.length {
+                    self.store_index(object.clone(), Value::int(index as i64), zero.clone())?;
+                }
+            }
+            Data::Nil => {}
+            _ => {
+                return Err(RuntimeError::new(
+                    "type_error",
+                    "clear",
+                    "expected map or slice",
+                ));
+            }
+        }
+        Ok(())
+    }
     /// Adopt a heap-created structural catalog only after its revision changes.
     /// Ordinary allocations never clone the dynamic registry; Any aggregate
     /// materialization bumps the heap revision and the owner observes it at a
@@ -2827,38 +2854,7 @@ impl Instance {
                 }
                 Clear => {
                     let object = self.running.pop()?;
-                    match &object.data {
-                        Data::Map(root) => {
-                            self.managed_maps
-                                .get_mut(*root)
-                                .ok_or_else(|| {
-                                    RuntimeError::new(
-                                        "invalid_map",
-                                        "clear",
-                                        "map owner is missing",
-                                    )
-                                })?
-                                .clear()?;
-                        }
-                        Data::Slice(slice) => {
-                            let zero = self.zero(&self.element_type(&object.typ)?)?;
-                            for index in 0..slice.length {
-                                self.store_index(
-                                    object.clone(),
-                                    Value::int(index as i64),
-                                    zero.clone(),
-                                )?;
-                            }
-                        }
-                        Data::Nil => {}
-                        _ => {
-                            return Err(RuntimeError::new(
-                                "type_error",
-                                "clear",
-                                "expected map or slice",
-                            ));
-                        }
-                    }
+                    self.clear_value(object)?;
                 }
                 MapIterInit(payload) => {
                     let local = self

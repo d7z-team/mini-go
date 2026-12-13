@@ -157,7 +157,7 @@ func validateValuesForSchema(values []Value, limits Limits, typeSlots bool) erro
 
 func validateValueShape(typ string, data any) error {
 	typ = strings.TrimSpace(typ)
-	if data == nil {
+	if data == nil && typ != "bytestring" && typ != "string" {
 		return nil
 	}
 	if strings.HasPrefix(typ, "optional[") && strings.HasSuffix(typ, "]") {
@@ -202,6 +202,8 @@ func validateValueShape(typ string, data any) error {
 		_, valid = data.(bool)
 	case "string":
 		_, valid = data.(string)
+	case "bytestring":
+		_, valid = data.([]byte)
 	case "uint8", "uint16", "uint32", "uint64":
 		_, valid = data.(uint64)
 	case "int8", "int16", "int32", "int64":

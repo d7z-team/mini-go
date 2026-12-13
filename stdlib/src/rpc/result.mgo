@@ -22,14 +22,6 @@ type CallResult struct {
 // ImportFunc is the generated method adapter for a bound service or resource.
 type ImportFunc func(uint64, uint64, uint64, int64, []byte) ([]byte, string, int)
 
-func (c *Client) invoke(operation string, method Method, receiver *Resource, arguments []Value, binding ImportFunc) (ffiResponse, uint64, error) {
-	payload, err := c.schema.Encode(arguments)
-	if err != nil {
-		return ffiResponse{}, 0, err
-	}
-	return c.invokeEncoded(operation, method, receiver, payload, binding)
-}
-
 func (c *Client) invokeEncoded(operation string, method Method, receiver *Resource, payload []byte, binding ImportFunc) (ffiResponse, uint64, error) {
 	lease, err := c.ensureLease()
 	if err != nil {
@@ -55,20 +47,24 @@ func (c *Client) invokeEncoded(operation string, method Method, receiver *Resour
 
 // CallData invokes a method whose declared results contain only data.
 func (c *Client) CallData(method Method, receiver *Resource, arguments []Value, binding ImportFunc) ([]Value, error) {
-	response, _, err := c.invoke("call_data", method, receiver, arguments, binding)
+	payload, err := c.schema.Encode(arguments)
 	if err != nil {
 		return nil, err
 	}
-	return c.schema.Decode(response.Payload)
+	response, _, err := c.invokeEncoded("call_data", method, receiver, payload, binding)
+	if err != nil {
+		return nil, err
+	}
+	encoded, err := c.schema.parseOwned(response.Payload)
+	if err != nil {
+		return nil, err
+	}
+	return encoded.Values()
 }
 
 // CallOwned leaves returned resources pending until typed decoding succeeds.
 func (c *Client) CallOwned(method Method, receiver *Resource, arguments []Value, binding ImportFunc) (*CallResult, error) {
-	data, err := c.schema.Encode(arguments)
-	if err != nil {
-		return nil, err
-	}
-	encoded, err := c.schema.parseOwned(data)
+	encoded, err := c.schema.encodeValues(arguments)
 	if err != nil {
 		return nil, err
 	}

@@ -35,39 +35,52 @@ import (
 )
 
 func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
 	sources, err := workspace.NewMemorySourceSet([]workspace.SourcePackage{{
 		ModulePath: "example/calc",
 		Files:      []source.File{{Path: "calc.mgo", Text: "package calc\nfunc Answer() int { return 42 }\n"}},
 	}})
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	engine, err := minigo.New(minigo.Config{Sources: sources})
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	defer engine.Close()
 
 	program, checked, err := engine.Compile("example/calc",
 		minigo.EntryPoint{Name: "answer", Function: "Answer"})
-	if err != nil || !checked.OK() {
-		log.Fatalf("compile: %v; diagnostics: %v", err, checked.Diagnostics)
+	if err != nil {
+		return err
+	}
+	if !checked.OK() {
+		return fmt.Errorf("compile diagnostics %v", checked.Diagnostics)
 	}
 	instance, err := program.Instantiate(context.Background(), runtime.InstanceOptions{})
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	defer instance.Close()
 	result, err := instance.Call(context.Background(), "answer")
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
-	answer, _ := result.Values[0].Int64()
+	answer, ok := result.Values[0].Int64()
+	if !ok {
+		return fmt.Errorf("expected an integer, got %s", result.Values[0].Type())
+	}
 	fmt.Println(answer)
+	return nil
 }
 ```
 
-应用源码也可以通过 `workspace.DiscoverSourceTree` 加载。额外模块使用 `NewModuleLibrary` 注册
+应用源码也可以通过 `workspace.DiscoverSourceTree` 加载。额外模块使用 `minigo.NewModuleLibrary` 注册
 导入前缀和 `fs.FS`。源码快照在编译期间应保持稳定，内容变化后创建新的 SourceSet。
 
 `Config.Optimization` 的零值为 O0，CLI 默认 O1。
@@ -108,8 +121,8 @@ workspace.SourcePackage{
 
 同一实例同时只能有一个前台入口。`InstanceOptions.Parallelism` 控制实例内任务的并行度。
 手动推进时，`Poll` 和 `PollSteps` 无法立即取得执行权会返回 `runtime.ErrBusy`，调用方可以稍后重试。
-`Execution.Ready` 用于观察异步唤醒。宿主提供的
-`runtime.Executor` 在所有使用它的实例关闭后再关闭。
+运行中的 `Execution.Ready()` 立即可读。执行挂起时，等待该通道收到通知再轮询。执行结束后它返回 nil。
+宿主提供的 `runtime.Executor` 在所有使用它的实例关闭后再关闭。
 
 `InstanceOptions.Limits` 的零值使用服务默认值。
 
@@ -182,11 +195,16 @@ CLI 的 `run` 和 `test` 合并必需能力和装配提示，包含传递依赖�
 | `InstanceOptions.FFI` | 注入 Host 或自定义 bridge |
 | `InstanceOptions.Clock` / `Entropy` | 注入时钟与熵源。熵源在实例内串行读取，读取期间其他任务可以运行。实现 `ReadContext(context.Context, []byte) (int, error)` 的熵源可响应取消，普通 `io.Reader` 需自行结束读取，实例关闭会等待它返回 |
 
-例如，只给实例提供控制台时，可按以下方式创建 Host。
+例如，给带有 `main` 入口的程序接入宿主进程的标准流。
 
 ```go
-// import host "github.com/d7z-team/mini-go/stdlib/host"
-bridge, err := host.NewDefault(host.DefaultOptions{Capabilities: []string{"console"}})
+// 另需导入 "os" 和 "github.com/d7z-team/mini-go/stdlib/host"。
+bridge, err := host.NewDefault(host.DefaultOptions{
+	Capabilities: []string{"console"},
+	Stdin:        os.Stdin,
+	Stdout:       os.Stdout,
+	Stderr:       os.Stderr,
+})
 if err != nil {
 	return err
 }
@@ -200,7 +218,17 @@ _, err = instance.CallMain(ctx)
 return err
 ```
 
-Instance 只拥有自己打开的 FFI session，共享 Host 由创建者关闭。可能阻塞的 provider 应响应调用取消。
+按启用的能力配置 `host.DefaultOptions`。
+
+| 能力 | 配置与默认行为 |
+| --- | --- |
+| `console` | `Stdin` 为 nil 时读到 EOF，`Stdout` 或 `Stderr` 为 nil 时丢弃对应输出。调用方管理这些流 |
+| `filesystem` | `Directory` 指向可由 `os.OpenRoot` 打开的目录 |
+| `environment` | `Environ` 为 nil 时复制宿主环境，传 `[]string{}` 提供空环境 |
+
+Instance 只拥有自己打开的 FFI 会话。创建方先关闭各实例，再关闭共享 Host。
+`host.New` 接管每个非空的 `Provider.Close`，构造失败或 Host 关闭时按注册的逆序调用。
+可能阻塞的 provider 应响应调用取消。
 
 ## 热更新
 
@@ -219,12 +247,10 @@ if _, err := instance.ApplyPatch(plan); err != nil {
 program = nextProgram
 ```
 
-准备阶段会以 `type_shape_changed` 拒绝已有命名结构的字段变更，当前程序可继续运行。提交要求安全点和
-未变化的基准 revision。每个 execution 在开始时固定其
-revision；已有帧、后续命名调用、defer 和闭包都使用该 revision，补丁提交后新 execution 使用新
-revision。相同 ID 且类型相同的 global 保持状态，新增或类型变化的 global 使用新存储。`ComparePrograms`
-和 `plan.Inspect` 可用于查看候选差异；旧 revision 的引用可用 `RevisionRetention` 和
-`RevisionRoots` 诊断。RPC provider 替换见 [RPC 服务替换与关闭](RPC.md#服务替换与关闭)。
+准备阶段会以 `type_shape_changed` 拒绝已有命名结构的字段变更，当前程序可继续运行。提交须在安全点进行，且基准版本保持不变。
+执行版本在启动时确定，同一次执行中的调用帧、后续命名调用、defer 和闭包都沿用该版本。
+新执行使用新版本。标识和类型均相同的全局变量保留原值，新增或类型变化的变量使用新存储。
+`ComparePrograms` 和 `plan.Inspect` 可查看候选差异，`RevisionRetention` 和 `RevisionRoots` 可诊断旧版本的引用。RPC provider 替换见 [RPC 服务替换与关闭](RPC.md#服务替换与关闭)。
 
 ## CLI
 
@@ -270,7 +296,7 @@ mini-go doc -out docs/std fmt io
 `-out` 默认为 `docs/reference`。请使用专用目录，重新生成时目录内的旧生成页会一起更新或清理。
 遇到手写文件或符号链接时命令会报错并保留原目录。`-check` 只检查差异，内容过期时返回非零状态。
 
-### 手写 VM 汇编
+## 手写 VM 汇编
 
 同一份镜像包含计算指令和源码回退。可复用的内核写成 `asm func`，一次性计算使用带 `yield` 的表达式。以下函数返回首个匹配字节的位置。
 
@@ -300,7 +326,7 @@ func Index(s string, key byte) int {
 Go 嵌入方用 `bytecode.ParseExtensions` 将助记符转为集合，通过 `runtime.LoadOptions.DisabledExtensions` 设置 Program 策略，
 通过 `runtime.InstanceOptions.DisabledExtensions` 设置实例策略。查询结果取后端实际实现与两级策略的交集，热补丁保留实例策略。
 
-### 导出执行镜像
+## 导出执行镜像
 
 在开发机或 CI 上使用匹配 SDK 版本的原生 Go CLI。要向 Rust、Node.js 或浏览器交付命令行程序，可运行
 `mini-go build -o program.json main.mgo`。对带有 `main` 的根包，省略 `-entry` 时生成名为
@@ -327,13 +353,11 @@ mini-go -C testdata/debug/source build -module sample -entry default=Answer \
 
 Go 嵌入方可直接调用 `(*compiler.Compiler).PrepareContext`，检查 `Checked.OK()`，然后分别用
 `bytecode.EncodeExecutionImage` 和 `bytecode.EncodeProgramSymbols` 编码结果。
-底层 `compiler.Compile` 的 `Result.Packages` 返回不可变包句柄：`Code()` 取得冻结代码，
-`CopyExports()`、`CopySymbols()` 和 `Code().Copy()` 取得独立的可变副本。
 
 Rust 的 `Program::load` 和 TypeScript 的 `createRuntime` 加载构建好的镜像。离线浏览器应用应随应用交付这些镜像。
 Rust stdio 调试器通过 `mini-go-tools dap` 加载镜像、可选符号与源码映射。
 
-### 离线 PGO
+## 离线 PGO
 
 `run -profile-out` 附加符号并采样 guest 源码位置，`build/run/test -pgo` 显式读取采样结果。
 O2 为热点调用点增加有界内联预算，profile 的规范化摘要参与编译缓存身份。
@@ -356,9 +380,7 @@ CLI 默认使用系统临时目录下的 `mini-go/cache`，可用 `MINIGO_CACHE`
 Go 嵌入默认使用编译会话内的临时缓存，最多 128 项、64 MiB。用 `Config.TransientCache` 调整容量。
 需要跨会话复用时，通过 `Config.Cache` 注入后端，例如 `cache.NewDiskBackendWithLimit`。
 直接使用 compiler API 时，`Request.Cache` 接收 `compiler/cache.Cache`，可用 `cache.New(backend)`
-或 `cache.NewTransient(config)` 创建。自定义 `Cache` 实现接收 `CompileAction`。
-调用方先配置 `Action`，再用 `Prepare()` 冻结输入；同一轮查找、加锁和保存复用该快照。
-`Inputs()` 返回独立副本，`ID()` 和 `Key()` 复用已准备的身份，`MaterialJSON()` 交付同一快照的诊断材料。
+或 `cache.NewTransient(config)` 创建。
 
 CLI 支持查看、校验和清理磁盘缓存。
 
@@ -375,11 +397,21 @@ mini-go cache clean
 [VS Code 扩展](vscode-ext/README.md)通过 `mini-go lsp` 提供诊断、补全、导航、重命名和格式化；
 DAP 提供启动、断点、暂停、单步、调用栈和变量。源码调试需要与 Program 匹配的独立符号。
 
+调试器按 Go 转义规则显示字符串。Go 的调试事件与 `ProjectExecutionError` 使用 `runtime.DebugString`
+保留原始字节。JSON 对有效 UTF-8 使用字符串，对其余内容使用 `{"bytes":"..."}`，其中为标准 Base64。
+
 语言服务可直接使用 `compiler/language` 和 `compiler/service.Session`。
 
 ## Go 源码语义
 
-Mini-Go 的循环变量沿用 Go 1.22 起的逐轮绑定，支持整数和函数 `range`。可用语法还包括
+源码文件使用 UTF-8。字符串和结构体标签按字节保存，`"\xff"` 的长度为 1。
+对非法 UTF-8 字节做 `range` 时，每个坏字节产生一个 U+FFFD。
+Go 宿主用 `runtime.HostString` 和 `HostValue.StringValue()` 传递原始字符串字节。
+将切片 `s` 转成 `[N]T` 会复制前 N 个元素，`(*[N]T)(s)` 与切片共享存储。
+两种转换都要求 `len(s) >= N`。长度不足时，即使容量足够也会引发可由 `recover` 捕获的 panic。
+
+`for` 和 `range` 用 `:=` 声明的循环变量按 Go 1.22 的规则逐轮绑定，使用 `=` 时沿用已有变量。
+Mini-Go 支持整数和函数 `range`。可用语法还包括
 泛型别名、`new(表达式)`、泛型方法和提升字段初始化。函数迭代器应在返回前完成
 对 `yield` 的调用，并在 `yield` 返回 false 后停止。循环体的 `defer` 归属外围源码函数。
 
@@ -426,6 +458,14 @@ Mini-Go 的语言、Unicode 数据与标准库版本独立于宿主 Go。标准�
 | 网络 | `net` 提供 `Addr`、`Conn` 接口与内存连接 `net.Pipe` |
 | 时间与编码 | `time.Local` 默认采用 UTC。`encoding/json` 使用 Go 1.27.5 的 v1 语义 |
 | 反射 | `reflect.Value.Pointer` 和 `fmt` 的 `%p` 使用实例内的标识。nil 对应零，切片按起点标识。该值不能用于访问宿主内存 |
+
+[`reflect.Value.Bytes`](docs/reference/packages/reflect.md) 返回共享存储的视图，适用于元素种类为 `Uint8` 的切片和可寻址数组。
+
+文件路径和环境值通过 [MRPC 字节串](RPC.md#契约与生成) 传递。内存文件系统逐段解析相对路径，
+Unix 上的受限根由 `os.Root` 解析。改名或删除后，打开的句柄仍指向原文件。
+内存目录按名称的字节序读取。`File.ReadDir` 从上次返回的最后一个名称之后继续，已读项被删除也不会跳过下一项。
+自定义 `Filesystem` 负责 `MkdirAll` 和 `RemoveAll` 的递归授权与工作量限制。
+`RemoveAll("")` 直接成功，删除根或末段为 `.`、`..` 的路径会返回路径错误。
 
 缺少控制台或文件系统服务时，`fmt.Print` 或 `os.Open` 返回的错误可用
 `errors.Is(err, errors.ErrUnsupported)` 判断。

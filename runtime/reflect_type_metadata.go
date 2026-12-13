@@ -151,7 +151,7 @@ func reflectTypeValue(module *moduleInstance, info TypeInfo) vmValue {
 	value := newRuntimeStructValue(module, "reflect.runtimeType", map[string]vmValue{
 		"key":            newVMValue("String", key),
 		"kind":           newVMValue("Uint", uint64(reflectKindCode(typ))),
-		"fieldRecords":   newVMValue("String", records),
+		"fieldRecords":   newVMValue("String", string(records)),
 		"fieldPackage":   newVMValue("String", fieldPackage),
 		"fieldDirectory": newVMValue("String", directory),
 		"methodNames":    newVMValue("String", methodNames.String()),

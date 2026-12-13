@@ -135,7 +135,24 @@ function isIntegerPrimitive(kind: number | undefined): kind is number {
 }
 const EMPTY_CAPTURES: Address[] = [];
 const textEncoder = new TextEncoder();
-const textDecoder = new TextDecoder();
+const textDecoder = new TextDecoder("utf-8", { ignoreBOM: true });
+const strictDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+function quoteBytes(bytes: Uint8Array): string {
+  let text = '"';
+  for (let i = 0; i < bytes.length; ) {
+    const [r, width] = decodeRune(bytes, i);
+    const c = String.fromCodePoint(r);
+    if (r === 0xfffd && width === 1) text += "\\x" + bytes[i]!.toString(16);
+    else if (c === '"' || c === "\\") text += "\\" + c;
+    else if (r >= 7 && r <= 13) text += "\\" + "abtnvfr"[r - 7];
+    else if (r < 32 || r === 127) text += "\\x" + r.toString(16).padStart(2, "0");
+    else if (c === " " || /[\p{L}\p{N}\p{P}\p{S}\p{M}]/u.test(c)) text += c;
+    else text += (r > 65535 ? "\\U" : "\\u") + r.toString(16).padStart(r > 65535 ? 8 : 4, "0");
+    i += width;
+  }
+  return text + '"';
+}
 const strictTextDecoder = new TextDecoder("utf-8", { fatal: true });
 function isFreshScalar(value: Value): boolean {
   return (
@@ -4528,36 +4545,37 @@ export class VirtualMachine {
       (value.kind === "pointer" || value.kind === "nil")
     )
       return { ...cloneValue(value), type };
-    if (target.ref.kind === Kind.Pointer && value.kind === "slice") {
-      const targetElement = type.registry.element(target);
-      const targetNode =
-        targetElement &&
-        targetElement.registry.node(targetElement.registry.underlying(targetElement));
-      const slice = value.value as SliceValue;
-      if (targetElement && targetNode?.kind === Kind.Array && slice.length >= targetNode.length) {
+    if (target.ref.kind === Kind.Array && source.ref.kind === Kind.Slice) {
+      const n = target.dynamic?.length ?? target.registry.node(target)?.length ?? 0;
+      if ((value.kind === "nil" ? 0 : (value.value as SliceValue).length) < n)
+        fail("slice is too short for array conversion", "convert", "panic");
+      return {
+        type,
+        kind: "array",
+        value: Array.from({ length: n }, (_, i) => cloneValue(indexValue(value, i))),
+      };
+    }
+    if (target.ref.kind === Kind.Pointer && source.ref.kind === Kind.Slice) {
+      const element = type.registry.element(target);
+      const array = element?.registry.underlying(element);
+      const node = array?.dynamic ?? (array && array.registry.node(array));
+      if (element && node?.kind === Kind.Array) {
+        const length = node.length ?? 0;
+        const slice = value.kind === "nil" ? undefined : (value.value as SliceValue);
+        if ((slice?.length ?? 0) < length)
+          fail("slice is too short for array pointer conversion", "convert", "panic");
+        if (!slice) return nilValue(type);
         return {
           type,
           kind: "pointer",
           value: advanceAddress(slice.storage, {
             kind: "arrayView",
             start: slice.start,
-            length: targetNode.length,
-            type: targetElement,
+            length,
+            type: element,
           }),
         };
       }
-    }
-    if (
-      target.ref.kind === Kind.Pointer &&
-      source.ref.kind === Kind.Slice &&
-      value.kind === "nil"
-    ) {
-      const targetElement = type.registry.element(target);
-      const targetNode =
-        targetElement &&
-        targetElement.registry.node(targetElement.registry.underlying(targetElement));
-      if (targetNode?.kind === Kind.Array && targetNode.length === 0) return nilValue(type);
-      fail("slice is too short for array pointer conversion", "convert", "panic");
     }
     return convert(value, type, (backing) => this.managedCell(backing));
   }
@@ -5635,14 +5653,33 @@ export class VirtualMachine {
           );
           return;
         }
+        case ReflectOp.value_clear: {
+          const value = this.reflectedView(inputs[0]!).current;
+          if (!value) fail("reflect: Clear of invalid Value", name, "reflect");
+          this.clear(value);
+          success();
+          return;
+        }
+        case ReflectOp.value_byte_view:
         case ReflectOp.value_convert: {
           const view = this.reflectedView(inputs[0]!);
           if (!view.current) fail("reflect: Convert of invalid Value", name, "reflect");
+          const type = this.reflectedType(inputs[1]!);
+          if (code === ReflectOp.value_byte_view) {
+            for (const t of [type, view.current.type]) {
+              if (reflectKind(t) !== 23 || reflectKind(this.elementType(t)) !== 8)
+                fail("reflect: invalid byte view", name, "reflect");
+            }
+          }
           success(
             this.reflectValue(
               frame,
               this.outputType(frame, instruction.operands.outputs[0]!),
-              this.ownedView(this.convertValue(view.current, this.reflectedType(inputs[1]!))),
+              this.ownedView(
+                code === ReflectOp.value_byte_view
+                  ? { ...view.current, type }
+                  : this.convertValue(view.current, type),
+              ),
             ),
           );
           return;
@@ -5706,12 +5743,13 @@ export class VirtualMachine {
           const source = this.reflectedView(inputs[1]!).current;
           if (!destination || !source) fail("reflect: Copy of invalid Value", name, "reflect");
           const element = this.elementType(destination.type);
+          const underlying = element.registry.underlying(element);
           const sourceType = source.type.registry.underlying(source.type);
           const validSource =
             sourceType.ref.kind === Kind.Primitive &&
             sourceType.ref.primitive === PrimitiveKind.PrimitiveString
-              ? element.ref.kind === Kind.Primitive &&
-                element.ref.primitive === PrimitiveKind.PrimitiveUint8
+              ? underlying.ref.kind === Kind.Primitive &&
+                underlying.ref.primitive === PrimitiveKind.PrimitiveUint8
               : sourceType.ref.kind === Kind.Slice &&
                 element.registry.identical(element, this.elementType(source.type));
           if (!validSource) fail("reflect: Copy requires matching element types", name, "reflect");
@@ -6104,7 +6142,7 @@ export class VirtualMachine {
         : {}),
       fieldRecords: stringValue(
         registry,
-        textEncoder.encode(node?.fieldRecords ?? fieldRecords(fields, layout.offsets)),
+        node?.fieldRecords ?? fieldRecords(fields, layout.offsets),
       ),
       fieldPackage: stringValue(
         registry,
@@ -6268,7 +6306,27 @@ export class VirtualMachine {
     if (underlying.ref.kind === Kind.Array)
       return `[${underlying.dynamic?.length ?? underlying.registry.node(underlying)?.length ?? 0}]${element ? this.typeDisplay(element, program) : "invalid"}`;
     if (underlying.ref.kind === Kind.Map) return "map";
-    if (underlying.ref.kind === Kind.Struct) return "struct";
+    if (underlying.ref.kind === Kind.Struct) {
+      const fields =
+        underlying.dynamic?.fields ??
+        underlying.registry
+          .node(underlying)
+          ?.fields.map((f) => ({ ...f, type: underlying.registry.runtime(f.type) })) ??
+        [];
+      if (!fields.length) return "struct {}";
+      return (
+        "struct { " +
+        fields
+          .map(
+            (f) =>
+              (f.embedded ? "" : f.name + " ") +
+              this.typeDisplay(f.type, program) +
+              (f.tag.length ? " " + quoteBytes(f.tag) : ""),
+          )
+          .join("; ") +
+        " }"
+      );
+    }
     if (underlying.ref.kind === Kind.Function) return "func";
     if (underlying.ref.kind === Kind.Interface || underlying.ref.kind === Kind.Any)
       return "interface {}";
@@ -6276,12 +6334,30 @@ export class VirtualMachine {
   }
 
   private reflectConvertible(source: RuntimeType, target: RuntimeType): boolean {
-    if (source.registry.identical(source, target)) return true;
-    const a = source.registry.underlying(source).ref.kind;
-    const b = target.registry.underlying(target).ref.kind;
-    if (isInterfaceType(target)) return implementsInterface(source, target);
-    if (isInterfaceType(source)) return false;
-    return a === b || (a === Kind.Slice && b === Kind.Pointer);
+    if (this.assignableType(source, target)) return true;
+    if (isInterfaceType(target) || isInterfaceType(source)) return false;
+    if (source.registry.conversionIdentical(source, target)) return true;
+    const a = reflectKind(source),
+      b = reflectKind(target);
+    if (a >= 2 && a <= 14) return (b >= 2 && b <= 14) || (a <= 12 && b === 24);
+    if (a === 15 || a === 16) return b === 15 || b === 16;
+    if ((a === 24 && b === 23) || (a === 23 && b === 24)) {
+      const elem = reflectKind(this.elementType(a === 23 ? source : target));
+      return elem === 8 || elem === 5;
+    }
+    if (a === 22 && b === 22 && source.ref.kind !== Kind.Named && target.ref.kind !== Kind.Named)
+      return source.registry.conversionIdentical(
+        this.elementType(source),
+        this.elementType(target),
+      );
+    if (a === 23 && (b === 17 || b === 22)) {
+      const array = b === 22 ? this.elementType(target) : target;
+      return (
+        reflectKind(array) === 17 &&
+        source.registry.identical(this.elementType(source), this.elementType(array))
+      );
+    }
+    return false;
   }
 
   private reflectConstructType(
@@ -6330,10 +6406,17 @@ export class VirtualMachine {
     } else {
       const fields = this.sliceValues(inputs[0]!).map((field) => {
         if (field.kind !== "struct") fail("reflect.StructOf: invalid field", name, "reflect");
+        const rawName = expectBytes(fieldValue(field, "Name"), name);
+        let fieldName: string;
+        try {
+          fieldName = strictDecoder.decode(rawName);
+        } catch {
+          fail("reflect.StructOf: invalid field name", name, "reflect");
+        }
         return {
-          name: textDecoder.decode(expectBytes(fieldValue(field, "Name"), name)),
+          name: fieldName,
           type: this.reflectedType(fieldValue(field, "Type")),
-          tag: textDecoder.decode(expectBytes(fieldValue(field, "Tag"), name)),
+          tag: Uint8Array.from(expectBytes(fieldValue(field, "Tag"), name)),
           embedded: Boolean(fieldValue(field, "Anonymous").value),
         };
       });
@@ -7498,7 +7581,7 @@ function debugValueSummary(value: HostValue): string {
   if ("Unsigned" in data) return data.Unsigned.toString();
   if ("FloatBits" in data) return `float(${data.FloatBits})`;
   if ("ComplexBits" in data) return `complex(${data.ComplexBits.real}, ${data.ComplexBits.imag})`;
-  if ("String" in data) return JSON.stringify(textDecoder.decode(data.String));
+  if ("String" in data) return quoteBytes(data.String);
   if ("Array" in data) return `[${data.Array.length}]`;
   if ("Struct" in data) return `{${Object.keys(data.Struct).join(", ")}}`;
   if ("Map" in data) return `map(${data.Map})`;
@@ -7541,7 +7624,15 @@ function expectBytes(value: Value, path: string): Uint8Array {
 }
 
 function formatPanic(value: Value): string {
-  if (value.kind === "string") return textDecoder.decode(value.value as Uint8Array);
+  value = valueFromInterface(value);
+  if (value.kind === "string") {
+    const bytes = value.value as Uint8Array;
+    try {
+      return strictDecoder.decode(bytes);
+    } catch {
+      return quoteBytes(bytes);
+    }
+  }
   return String(value.value ?? "panic");
 }
 

@@ -97,7 +97,7 @@ func Exercise(ctx context.Context, binder rpc.Binder) (Report, error) {
 	defer client.Close()
 	for _, data := range [][]byte{nil, {}, {0, 255}} {
 		packet := service.Packet{Data: data, Values: []int64{-1, 9223372036854775807}, Labels: map[string]string{"b": "2", "a": "1"}, Optional_data: &data, Details: types.Details{Label: strings.Repeat("中", 512), Mode: 99}}
-		packet.Scalars = &types.Scalars{I8: math.MinInt8, I16: math.MinInt16, I32: math.MinInt32, I64: math.MinInt64, U8: math.MaxUint8, U16: math.MaxUint16, U32: math.MaxUint32, U64: math.MaxUint64, F32: math.Float32frombits(0x80000000), F64: math.Float64frombits(1), C64: complex(float32(math.Inf(1)), float32(math.Inf(-1))), C128: complex(math.Float64frombits(1), math.Copysign(0, -1)), Flags: map[bool]string{false: "no", true: "yes"}, Numbers: map[int64]string{math.MinInt64: "low", math.MaxInt64: "high"}, Type: "keyword"}
+		packet.Scalars = &types.Scalars{I8: math.MinInt8, I16: math.MinInt16, I32: math.MinInt32, I64: math.MinInt64, U8: math.MaxUint8, U16: math.MaxUint16, U32: math.MaxUint32, U64: math.MaxUint64, F32: math.Float32frombits(0x80000000), F64: math.Float64frombits(1), C64: complex(float32(math.Inf(1)), float32(math.Inf(-1))), C128: complex(math.Float64frombits(1), math.Copysign(0, -1)), Flags: map[bool]string{false: "no", true: "yes"}, Numbers: map[int64]string{math.MinInt64: "low", math.MaxInt64: "high"}, Type: "keyword", Raw: "\xff\x00\x80a", Extra: new(string)}
 		got, err := client.Echo(ctx, packet)
 		if err != nil {
 			return report, fmt.Errorf("Echo: %w", err)

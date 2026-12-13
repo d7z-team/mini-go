@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,7 +23,9 @@ type Filesystem interface {
 	Lstat(name string) (fs.FileInfo, error)
 	ReadDir(name string) ([]fs.DirEntry, error)
 	Mkdir(name string, perm fs.FileMode) error
+	MkdirAll(name string, perm fs.FileMode) error
 	Remove(name string) error
+	RemoveAll(name string) error
 	Rename(oldName, newName string) error
 	Readlink(name string) (string, error)
 	Chtimes(name string, atime, mtime time.Time) error
@@ -77,16 +82,41 @@ func (binding *filesystemProviderBinding) Stat(_ context.Context, name string, f
 
 func (binding *filesystemProviderBinding) ReadDir(_ context.Context, name string) ([]OsFileMetadata, OsOperationFault, error) {
 	entries, err := binding.filesystemBackend.ReadDir(name)
-	if err != nil {
+	if err != nil && entries == nil {
 		return nil, operationFault(err), nil
 	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
-	metadata, err := directoryEntries(entries)
+	metadata := directoryEntries(entries)
+	sort.Slice(metadata, func(i, j int) bool { return metadata[i].Name < metadata[j].Name })
 	return metadata, operationFault(err), nil
 }
 
 func (binding *filesystemProviderBinding) Mkdir(_ context.Context, name string, perm uint32) (OsOperationFault, error) {
 	return operationFault(binding.filesystemBackend.Mkdir(name, fs.FileMode(perm))), nil
+}
+
+func removablePath(name string) bool {
+	base := filepath.Base(name)
+	return base != "." && base != ".." && !filepath.IsAbs(name) && strings.IndexByte(name, 0) < 0
+}
+
+func (binding *filesystemProviderBinding) MkdirAll(ctx context.Context, name string, perm uint32) (OsOperationFault, error) {
+	if err := ctx.Err(); err != nil {
+		return OsOperationFault{}, err
+	}
+	return operationFault(binding.filesystemBackend.MkdirAll(name, fs.FileMode(perm))), nil
+}
+
+func (binding *filesystemProviderBinding) RemoveAll(ctx context.Context, name string) (OsOperationFault, error) {
+	if err := ctx.Err(); err != nil {
+		return OsOperationFault{}, err
+	}
+	if name == "" {
+		return OsOperationFault{}, nil
+	}
+	if !removablePath(name) {
+		return operationFault(fs.ErrInvalid), nil
+	}
+	return operationFault(binding.filesystemBackend.RemoveAll(name)), nil
 }
 
 func (binding *filesystemProviderBinding) Remove(_ context.Context, name string) (OsOperationFault, error) {
@@ -122,56 +152,65 @@ type fileBinding struct {
 	file File
 }
 
-func (binding *fileBinding) Read(_ context.Context, size int64) ([]uint8, OsOperationFault, error) {
+func (binding *fileBinding) Read(_ context.Context, size int64) ([]byte, OsOperationFault, error) {
+	return binding.read(size, nil)
+}
+
+func (binding *fileBinding) ReadAt(_ context.Context, size, offset int64) ([]byte, OsOperationFault, error) {
+	return binding.read(size, &offset)
+}
+
+func (binding *fileBinding) read(size int64, offset *int64) ([]byte, OsOperationFault, error) {
 	binding.mu.Lock()
 	defer binding.mu.Unlock()
 	if binding.file == nil {
 		return nil, operationFault(fs.ErrClosed), nil
 	}
-	if size < 0 || size > 64<<20 {
+	if size < 0 || size > 64<<20 || offset != nil && *offset < 0 {
 		return nil, operationFault(fs.ErrInvalid), nil
 	}
 	data := make([]byte, int(size))
-	count, err := binding.file.Read(data)
-	data = data[:count]
-	if errors.Is(err, io.EOF) {
-		err = nil
+	var n int
+	var err error
+	if offset == nil {
+		n, err = binding.file.Read(data)
+	} else {
+		n, err = binding.file.ReadAt(data, *offset)
+		if n < len(data) && err == nil {
+			err = io.ErrUnexpectedEOF
+		}
 	}
-	return data, operationFault(err), nil
+	if n < 0 || n > len(data) {
+		return nil, operationFault(fs.ErrInvalid), nil
+	}
+	return data[:n], operationFault(err), nil
 }
 
-func (binding *fileBinding) Write(_ context.Context, data []uint8) (int64, OsOperationFault, error) {
+func (binding *fileBinding) Write(_ context.Context, data []byte) (int64, OsOperationFault, error) {
+	return binding.write(data, nil)
+}
+
+func (binding *fileBinding) WriteAt(_ context.Context, data []byte, offset int64) (int64, OsOperationFault, error) {
+	return binding.write(data, &offset)
+}
+
+func (binding *fileBinding) write(data []byte, offset *int64) (int64, OsOperationFault, error) {
 	binding.mu.Lock()
 	defer binding.mu.Unlock()
 	if binding.file == nil {
 		return 0, operationFault(fs.ErrClosed), nil
 	}
-	count, err := binding.file.Write(data)
-	return int64(count), operationFault(err), nil
-}
-
-func (binding *fileBinding) ReadAt(_ context.Context, size, offset int64) ([]uint8, OsOperationFault, error) {
-	binding.mu.Lock()
-	defer binding.mu.Unlock()
-	if binding.file == nil {
-		return nil, operationFault(fs.ErrClosed), nil
+	var n int
+	var err error
+	if offset == nil {
+		n, err = binding.file.Write(data)
+	} else {
+		n, err = binding.file.WriteAt(data, *offset)
 	}
-	if size < 0 || size > 64<<20 || offset < 0 {
-		return nil, operationFault(fs.ErrInvalid), nil
+	if n < 0 || n > len(data) {
+		return 0, operationFault(fs.ErrInvalid), nil
 	}
-	data := make([]byte, int(size))
-	count, err := binding.file.ReadAt(data, offset)
-	return data[:count], operationFault(err), nil
-}
-
-func (binding *fileBinding) WriteAt(_ context.Context, data []uint8, offset int64) (int64, OsOperationFault, error) {
-	binding.mu.Lock()
-	defer binding.mu.Unlock()
-	if binding.file == nil {
-		return 0, operationFault(fs.ErrClosed), nil
-	}
-	count, err := binding.file.WriteAt(data, offset)
-	return int64(count), operationFault(err), nil
+	return int64(n), operationFault(err), nil
 }
 
 func (binding *fileBinding) Seek(_ context.Context, offset, whence int64) (int64, OsOperationFault, error) {
@@ -213,11 +252,13 @@ func (binding *fileBinding) ReadDir(_ context.Context, count int64) ([]OsFileMet
 		return nil, operationFault(fs.ErrInvalid), nil
 	}
 	entries, readErr := binding.file.ReadDir(nativeCount)
-	metadata, metadataErr := directoryEntries(entries)
-	if readErr == nil {
-		readErr = metadataErr
+	if count <= 0 && errors.Is(readErr, io.EOF) {
+		readErr = nil
 	}
-	return metadata, operationFault(readErr), nil
+	if count > 0 && len(entries) == 0 && readErr == nil {
+		readErr = io.EOF
+	}
+	return directoryEntries(entries), operationFault(readErr), nil
 }
 
 func (binding *fileBinding) Close(context.Context) error {
@@ -244,16 +285,20 @@ func fileInfoResult(info fs.FileInfo, err error) (OsFileMetadata, OsOperationFau
 	return fileInfoValue(info), OsOperationFault{}
 }
 
-func directoryEntries(entries []fs.DirEntry) ([]OsFileMetadata, error) {
+func directoryEntries(entries []fs.DirEntry) []OsFileMetadata {
 	values := make([]OsFileMetadata, 0, len(entries))
 	for _, entry := range entries {
-		info, err := entry.Info()
-		if err != nil {
-			return values, err
+		if entry == nil {
+			continue
 		}
-		values = append(values, fileInfoValue(info))
+		info, err := entry.Info()
+		metadata, fault := fileInfoResult(info, err)
+		if fault.Code != "" {
+			metadata = OsFileMetadata{Name: entry.Name(), Directory: entry.IsDir(), Mode: uint32(entry.Type()), InfoFault: &fault}
+		}
+		values = append(values, metadata)
 	}
-	return values, nil
+	return values
 }
 
 func fileInfoValue(info fs.FileInfo) OsFileMetadata {
@@ -271,8 +316,29 @@ func operationFault(err error) OsOperationFault {
 	if err == nil {
 		return OsOperationFault{}
 	}
-	code, message := operationError(err)
-	return OsOperationFault{Code: code, Message: message}
+	var fault OsOperationFault
+	var pathErr *fs.PathError
+	var linkErr *os.LinkError
+	for {
+		switch {
+		case errors.As(err, &pathErr):
+			if fault.Op == "" {
+				switch pathErr.Op {
+				case "open", "read", "write", "readat", "writeat", "stat", "lstat", "mkdir", "remove", "RemoveAll", "readdir", "readdirent", "readlink", "seek", "chtimes":
+					fault.Op = pathErr.Op
+				}
+			}
+			if fault.Path == "" && !filepath.IsAbs(pathErr.Path) {
+				fault.Path = pathErr.Path
+			}
+			err = pathErr.Err
+		case errors.As(err, &linkErr):
+			err = linkErr.Err
+		default:
+			fault.Code, fault.Message = operationError(err)
+			return fault
+		}
+	}
 }
 
 func operationError(err error) (string, string) {

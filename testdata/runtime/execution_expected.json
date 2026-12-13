@@ -21,6 +21,7 @@
 	"stdlib_go_language_semantics": "42",
 	"stdlib_generic_identity": "151139",
 	"stdlib_layout": "42",
+	"stdlib_byte_views": "42",
   "any_reassign": "42",
   "arithmetic": "45",
   "array_copy": "62",

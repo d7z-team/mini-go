@@ -9,9 +9,6 @@ import (
 func (e *Endpoint) dispatch(ctx context.Context, frame endpointFrame, cancel context.CancelFunc) {
 	defer e.dispatchWG.Done()
 	defer frame.receipt.release()
-	if frame.Kind == "call" || frame.Kind == "bind" {
-		defer e.options.Budget.release(0, 1)
-	}
 	var observed *callObservation
 	if e.options.Observer != nil && (frame.Kind == "call" || frame.Kind == "decision") {
 		observed = &callObservation{id: frame.ID}
@@ -19,19 +16,6 @@ func (e *Endpoint) dispatch(ctx context.Context, frame endpointFrame, cancel con
 	}
 	started := observed.start()
 	reserved := frame.Kind == "bind" || frame.Kind == "call"
-	releaseReservation := func() {
-		if reserved {
-			e.mu.Lock()
-			if frame.Kind == "bind" {
-				e.inboundReservations--
-			} else {
-				e.resultReservations--
-			}
-			e.mu.Unlock()
-			reserved = false
-		}
-	}
-	defer releaseReservation()
 	finished := false
 	finish := func() {
 		if finished {
@@ -40,6 +24,16 @@ func (e *Endpoint) dispatch(ctx context.Context, frame endpointFrame, cancel con
 		finished = true
 		cancel()
 		e.mu.Lock()
+		if reserved {
+			if frame.Kind == "bind" {
+				e.inboundReservations--
+			} else {
+				e.resultReservations--
+			}
+		}
+		if frame.Kind == "call" || frame.Kind == "bind" {
+			e.options.Budget.release(0, 1)
+		}
 		if active, ok := e.active[frame.ID]; ok {
 			delete(e.active, frame.ID)
 			if active.control {
@@ -87,8 +81,9 @@ func (e *Endpoint) dispatch(ctx context.Context, frame endpointFrame, cancel con
 		}
 	}
 	fail := func(err error) {
-		frame.receipt.release()
 		setMetadata()
+		frame.receipt.returnCredit(true)
+		finish()
 		reply.Values = nil
 		if frame.Kind == "call" {
 			reply.Kind = "done"
@@ -102,34 +97,14 @@ func (e *Endpoint) dispatch(ctx context.Context, frame endpointFrame, cancel con
 				reply.Trailers = Metadata(cloneLabels(status.Trailers))
 			}
 		}
-		reply.writeDone = make(chan error, 1)
-		if writeErr := e.write(reply); writeErr != nil {
+		if writeErr := e.writeAndWait(reply); writeErr != nil {
 			e.fail(writeErr)
-		} else {
-			select {
-			case writeErr := <-reply.writeDone:
-				if writeErr != nil {
-					e.fail(writeErr)
-				}
-			case <-e.stopping:
-			}
 		}
 	}
-	// Admission is owned by this operation. Wait for the physical write so
-	// an OFFER in the data lane cannot overtake ACCEPTED in the control lane.
 	if frame.Kind != "renew" {
-		accepted := endpointFrame{Kind: "accepted", Origin: e.origin, Reply: true, TargetID: frame.ID, Binding: frame.Binding, writeDone: make(chan error, 1)}
-		if err := e.write(accepted); err != nil {
+		accepted := endpointFrame{Kind: "accepted", Origin: e.origin, Reply: true, TargetID: frame.ID, Binding: frame.Binding}
+		if err := e.writeAndWait(accepted); err != nil {
 			e.fail(err)
-			return
-		}
-		select {
-		case err := <-accepted.writeDone:
-			if err != nil {
-				e.fail(err)
-				return
-			}
-		case <-e.stopping:
 			return
 		}
 	}
@@ -154,12 +129,10 @@ func (e *Endpoint) dispatch(ctx context.Context, frame endpointFrame, cancel con
 			Hops: frame.Hops,
 		})
 		if err != nil {
-			releaseReservation()
 			fail(err)
 			return
 		}
 		if err := ctx.Err(); err != nil {
-			releaseReservation()
 			_ = routes.Abort()
 			fail(err)
 			return
@@ -212,7 +185,6 @@ func (e *Endpoint) dispatch(ctx context.Context, frame endpointFrame, cancel con
 		arguments, err := plan.schema.parseOwned(frame.Call.Arguments)
 		observed.add("decode", stage)
 		if err != nil {
-			releaseReservation()
 			fail(StatusError{Code: CodeInvalidArgument, Message: err.Error()})
 			return
 		}
@@ -226,7 +198,6 @@ func (e *Endpoint) dispatch(ctx context.Context, frame endpointFrame, cancel con
 		result, err := routes.Call(ctx, call)
 		observed.add("handler", stage)
 		if err != nil {
-			releaseReservation()
 			fail(err)
 			return
 		}
@@ -243,7 +214,6 @@ func (e *Endpoint) dispatch(ctx context.Context, frame endpointFrame, cancel con
 		}
 		observed.add("encode", stage)
 		if err != nil {
-			releaseReservation()
 			_ = result.Discard(context.Background())
 			if errors.Is(err, errValueLimit) {
 				fail(StatusError{Code: CodeResourceExhausted, Message: err.Error()})
@@ -286,8 +256,6 @@ func (e *Endpoint) dispatch(ctx context.Context, frame endpointFrame, cancel con
 			return
 		}
 		reply.Values = values
-		// Execution has ended; the provisional result now owns this operation.
-		finish()
 	case "decision":
 		e.mu.Lock()
 		entry, ok := e.results[frame.TargetID]
@@ -323,25 +291,12 @@ func (e *Endpoint) dispatch(ctx context.Context, frame endpointFrame, cancel con
 		if err != nil {
 			reply.Code, reply.Message = CodeOf(err)
 		}
-		written := make(chan error, 1)
-		reply.writeDone = written
-		frame.receipt.release()
-		if err := e.write(reply); err != nil {
-			e.fail(err)
-		} else {
-			select {
-			case err := <-written:
-				if err != nil {
-					e.fail(err)
-				}
-			case <-e.stopping:
-			}
-		}
+		// A completed decision must free its slot before the peer can
+		// observe DONE and issue another call against the same limit.
 		e.mu.Lock()
 		e.removeResultLocked(frame.TargetID)
 		delete(e.inboundOperations, frame.TargetID)
 		e.mu.Unlock()
-		return
 	case "drop":
 		e.mu.Lock()
 		routes := e.inbound[frame.Binding]
@@ -410,13 +365,15 @@ func (e *Endpoint) dispatch(ctx context.Context, frame endpointFrame, cancel con
 		return
 	}
 	setMetadata()
-	frame.receipt.release()
-	reply.writeDone = make(chan error, 1)
-	if err := e.write(reply); err != nil {
+	// A data reply must not overtake the receive credit in the control queue.
+	frame.receipt.returnCredit(true)
+	finish()
+	if err := e.writeAndWait(reply); err != nil {
 		if code, _ := CodeOf(err); frame.Kind == "call" && reply.Code == "" && code == CodeResourceExhausted {
 			e.mu.Lock()
 			entry, exists := e.results[frame.ID]
 			e.removeResultLocked(frame.ID)
+			delete(e.inboundOperations, frame.ID)
 			e.mu.Unlock()
 			if exists {
 				_ = entry.result.Discard(context.Background())
@@ -424,14 +381,6 @@ func (e *Endpoint) dispatch(ctx context.Context, frame endpointFrame, cancel con
 			fail(err)
 		} else {
 			e.fail(err)
-		}
-	} else {
-		select {
-		case err := <-reply.writeDone:
-			if err != nil {
-				e.fail(err)
-			}
-		case <-e.stopping:
 		}
 	}
 }

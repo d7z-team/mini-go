@@ -5,7 +5,7 @@ const (
 	// Syntax is the accepted MRPC source language version.
 	Syntax = "mrpc/v2"
 	// ProtocolDomain separates contract hashes from other content hashes.
-	ProtocolDomain = "minigo.mrpc.contract.v4"
+	ProtocolDomain = "minigo.mrpc.contract.v5"
 )
 
 // File is the parsed form of one MRPC source file.

@@ -243,7 +243,7 @@ func (l *lowerer) lowerModuleTypeConversionCall(expr ast.Expression, scope *func
 	if !ok {
 		return ir.Expression{}, true
 	}
-	if !l.validateConversion(expr.Args[0], target, scope, expr.Span) {
+	if !l.validateConstantConversion(expr.Args[0], target, scope, expr.Span) {
 		return ir.Expression{}, false
 	}
 	return ir.Expression{Kind: ir.ExprConvert, Type: l.hirType(target), Operand: &operand}, true

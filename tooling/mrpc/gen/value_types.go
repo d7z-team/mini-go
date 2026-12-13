@@ -38,6 +38,19 @@ func FinalMethod(catalog mrpc.Catalog, owner, name string) bool {
 	return false
 }
 
+func wireType(owner mrpc.Catalog, typ mrpc.Type) (string, error) {
+	if typ.Kind == mrpc.TypeName {
+		resolved, err := owner.ResolveType(typ)
+		if err != nil {
+			return "", err
+		}
+		if resolved.Kind == "resource" {
+			return resolved.Owner.ResourceTypeID(resolved.Name), nil
+		}
+	}
+	return owner.CanonicalType(typ)
+}
+
 // ValueTypes prepares the transitive vocabulary used by a generated binding.
 func ValueTypes(catalog mrpc.Catalog) ([]string, error) {
 	types := make(map[string]bool)
@@ -48,39 +61,20 @@ func ValueTypes(catalog mrpc.Catalog) ([]string, error) {
 			return nil
 		}
 		visited[owner.ContractID] = true
-		var add func(mrpc.Type) error
-		add = func(typ mrpc.Type) error {
-			text, err := owner.CanonicalType(typ)
-			if err != nil {
-				return err
+		var typeErr error
+		visitTypes(owner, func(typ mrpc.Type) {
+			if typeErr != nil {
+				return
 			}
-			if typ.Kind == mrpc.TypeName {
-				if resolved, resolveErr := owner.ResolveType(typ); resolveErr == nil && resolved.Kind == "resource" {
-					text = resolved.Owner.ResourceTypeID(resolved.Name)
-				}
+			text, err := wireType(owner, typ)
+			if err != nil {
+				typeErr = err
+				return
 			}
 			types[text] = true
-			if typ.Key != nil {
-				if err := add(*typ.Key); err != nil {
-					return err
-				}
-			}
-			if typ.Elem != nil {
-				if err := add(*typ.Elem); err != nil {
-					return err
-				}
-			}
-			return nil
-		}
-		methods := func(methods []mrpc.Method) error {
-			for _, method := range methods {
-				for _, field := range append(append([]mrpc.Field(nil), method.Params...), method.Results...) {
-					if err := add(field.Type); err != nil {
-						return err
-					}
-				}
-			}
-			return nil
+		})
+		if typeErr != nil {
+			return typeErr
 		}
 		for _, file := range owner.Files {
 			for _, item := range file.Enums {
@@ -88,22 +82,9 @@ func ValueTypes(catalog mrpc.Catalog) ([]string, error) {
 			}
 			for _, item := range file.Messages {
 				types[owner.Namespace+"."+item.Name] = true
-				for _, field := range item.Fields {
-					if err := add(field.Type); err != nil {
-						return err
-					}
-				}
 			}
 			for _, item := range file.Resources {
 				types[owner.ResourceTypeID(item.Name)] = true
-				if err := methods(item.Methods); err != nil {
-					return err
-				}
-			}
-			for _, item := range file.Services {
-				if err := methods(item.Methods); err != nil {
-					return err
-				}
 			}
 		}
 		for _, dependency := range owner.Dependencies {

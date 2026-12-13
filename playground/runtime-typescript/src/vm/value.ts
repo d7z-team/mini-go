@@ -182,12 +182,12 @@ export function reflectLayout(
 }
 
 export function fieldRecords(
-  fields: readonly { name: string; tag: string; embedded: boolean }[],
+  fields: readonly { name: string; tag: Uint8Array; embedded: boolean }[],
   offsets: readonly bigint[],
-): string {
-  if (!fields.length) return "";
+): Uint8Array {
+  if (!fields.length) return new Uint8Array();
   const positions: number[] = [];
-  const chunks: string[] = [];
+  const chunks: Uint8Array[] = [];
   let size = 0;
   for (const [index, f] of fields.entries()) {
     positions.push(size);
@@ -200,10 +200,10 @@ export function fieldRecords(
     record +=
       String.fromCharCode(Number(n), Number(f.embedded) | (Number(!/^\p{Lu}/u.test(f.name)) * 2)) +
       f.name +
-      "\0" +
-      f.tag;
-    size += textEncoder.encode(record).length;
-    chunks.push(record);
+      "\0";
+    const prefix = textEncoder.encode(record);
+    size += prefix.length + f.tag.length;
+    chunks.push(prefix, f.tag);
   }
   positions.push(size);
   let width = 1;
@@ -215,12 +215,19 @@ export function fieldRecords(
       pos = Math.floor(pos / 128);
     }
   }
-  return header + chunks.join("");
+  const out = new Uint8Array(header.length + size);
+  out.set(textEncoder.encode(header));
+  let start = header.length;
+  for (const chunk of chunks) {
+    out.set(chunk, start);
+    start += chunk.length;
+  }
+  return out;
 }
 
 export interface TypeNode {
   fieldDirectory?: string;
-  fieldRecords?: string;
+  fieldRecords?: Uint8Array;
   id: string;
   kind: number;
   name: string;
@@ -236,7 +243,13 @@ export interface TypeNode {
   direction: number;
   signature?: FunctionSignature;
   tuple: TypeRef[];
-  fields: { name: string; type: TypeRef; tag: string; embedded: boolean; packagePath: string }[];
+  fields: {
+    name: string;
+    type: TypeRef;
+    tag: Uint8Array;
+    embedded: boolean;
+    packagePath: string;
+  }[];
   methods: {
     name: string;
     receiver: TypeRef;
@@ -444,7 +457,7 @@ export interface DynamicType {
   fields?: {
     name: string;
     type: RuntimeType;
-    tag: string;
+    tag: Uint8Array;
     embedded: boolean;
     packagePath?: string;
   }[];
@@ -498,7 +511,7 @@ export class TypeRegistry {
         node.fieldDirectory = raw.field_directory;
       }
       if (raw.field_records !== undefined)
-        node.fieldRecords = string(raw.field_records, path + ".field_records");
+        node.fieldRecords = decodeBase64(string(raw.field_records, path + ".field_records"));
       const aliasTarget = optionalTypeRef(raw.alias_target, `${path}.alias_target`);
       const underlying = optionalTypeRef(raw.underlying, `${path}.underlying`);
       const element = optionalTypeRef(raw.elem, `${path}.elem`);
@@ -526,7 +539,7 @@ export class TypeRegistry {
       });
       if (
         node.kind !== Kind.Struct ||
-        node.fieldRecords !== fieldRecords(node.fields, reflectLayout(type).offsets)
+        !sameBytes(node.fieldRecords, fieldRecords(node.fields, reflectLayout(type).offsets))
       )
         fail("inconsistent field records", node.id);
     }
@@ -684,7 +697,15 @@ export class TypeRegistry {
     return key;
   }
 
-  private canonical(type: RuntimeType, seen: Set<string>): unknown {
+  conversionIdentical(left: RuntimeType, right: RuntimeType): boolean {
+    const a = left.registry.underlying(left),
+      b = right.registry.underlying(right);
+    return (
+      JSON.stringify(a.registry.canonical(a, new Set(), true)) ===
+      JSON.stringify(b.registry.canonical(b, new Set(), true))
+    );
+  }
+  private canonical(type: RuntimeType, seen: Set<string>, ignoreTags = false): unknown {
     if (type.ref.kind === Kind.Named)
       return [Kind.Named, type.ref.named.module_path, type.ref.named.decl_id];
     if (type.ref.kind === Kind.Primitive) return [Kind.Primitive, type.ref.primitive];
@@ -697,7 +718,7 @@ export class TypeRegistry {
     const shape = underlying.dynamic;
     const kind = shape?.kind ?? node?.kind ?? underlying.ref.kind;
     const nested = (value: RuntimeType | undefined): unknown =>
-      value && value.registry.canonical(value, new Set(seen));
+      value && value.registry.canonical(value, new Set(seen), ignoreTags);
     const element =
       shape?.elem ?? (node?.elem ? underlying.registry.runtime(node.elem) : undefined);
     const key = shape?.key ?? (node?.key ? underlying.registry.runtime(node.key) : undefined);
@@ -727,7 +748,7 @@ export class TypeRegistry {
           field.name,
           field.packagePath ?? "",
           nested(field.type),
-          field.tag,
+          ignoreTags ? null : encodeTag(field.tag),
           field.embedded,
         ]),
       ];
@@ -1226,7 +1247,10 @@ function parseFields(value: JsonValue | undefined, path: string): TypeNode["fiel
       name: string(field.name, `${fieldPath}.name`),
       packagePath: string(field.package_path, `${fieldPath}.package_path`, true),
       type: parseTypeRef(field.type, `${fieldPath}.type`),
-      tag: string(field.tag, `${fieldPath}.tag`, true),
+      tag:
+        field.tag === undefined
+          ? new Uint8Array()
+          : decodeBase64(string(field.tag, `${fieldPath}.tag`)),
       embedded: boolean(field.embedded, `${fieldPath}.embedded`),
     };
   });
@@ -1335,8 +1359,23 @@ function exactFloat(value: JsonValue): number {
   fail("invalid floating-point constant", "constant");
 }
 
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, i) => byte === b[i]);
+}
+function encodeTag(bytes: Uint8Array): string {
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 8192)
+    s += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return btoa(s);
+}
 function decodeBase64(value: string): Uint8Array {
-  const binary = atob(value);
+  let binary: string;
+  try {
+    binary = atob(value);
+  } catch {
+    fail("invalid base64", "package");
+  }
+  if (btoa(binary) !== value) fail("non-canonical base64", "package");
   const bytes = new Uint8Array(binary.length);
   for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
   return bytes;

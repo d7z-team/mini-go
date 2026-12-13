@@ -3046,7 +3046,7 @@ func (w *canonicalBuffer) encodeField(v *types.Field) {
 		}
 		comma = true
 		w.data = append(w.data, "\"tag\":"...)
-		w.string(string(v.Tag))
+		w.string(v.Tag.Base64())
 	}
 	if v.Embedded {
 		if comma {
@@ -3323,7 +3323,7 @@ func (w *canonicalBuffer) encodeTypeNode(v *types.TypeNode) {
 		}
 		comma = true
 		w.data = append(w.data, "\"field_records\":"...)
-		w.string(string(v.FieldRecords))
+		w.string(v.FieldRecords.Base64())
 	}
 	if len(v.Fields) != 0 {
 		if comma {

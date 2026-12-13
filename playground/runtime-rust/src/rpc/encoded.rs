@@ -138,10 +138,7 @@ impl EncodedValues {
 
 impl Schema {
     pub fn parse(&self, data: &[u8], limits: &Limits) -> Result<EncodedValues> {
-        self.parse_owned(data.to_vec(), limits)
-    }
-    pub(crate) fn parse_owned(&self, data: Vec<u8>, limits: &Limits) -> Result<EncodedValues> {
-        let (count, elements, depth, resources, _) = scan(self, &data, None, limits)?;
+        let (count, elements, depth, resources, _) = scan(self, data, None, limits)?;
         Ok(EncodedValues {
             schema: self.clone(),
             data: data.into(),
@@ -151,6 +148,10 @@ impl Schema {
             resources: resources.into(),
             limits: limits.clone(),
         })
+    }
+    // Drop the transport buffer before the caller awaits the handler or reply.
+    pub(crate) fn parse_owned(&self, data: Vec<u8>, limits: &Limits) -> Result<EncodedValues> {
+        self.parse(&data, limits)
     }
     pub fn encode_values(&self, values: &[Value], limits: &Limits) -> Result<EncodedValues> {
         self.parse_owned(self.encode(values, limits)?, limits)
@@ -317,6 +318,11 @@ impl Scanner<'_> {
         }
         let start = self.wire.position();
         let kind = ValueKind::try_from(self.wire.uint()?)?;
+        if typ == "bytestring" && !matches!(kind, ValueKind::Bytes)
+            || typ == "string" && !matches!(kind, ValueKind::String)
+        {
+            return Err(Status::protocol("invalid RPC string kind"));
+        }
         let mut valid = true;
         match kind {
             ValueKind::Nil => {}
@@ -369,7 +375,7 @@ impl Scanner<'_> {
                     .map_err(|_| Status::protocol("invalid RPC UTF-8"))?;
             }
             ValueKind::Bytes => {
-                valid = typ == "[]uint8";
+                valid = typ == "[]uint8" || typ == "bytestring";
                 self.wire.raw()?;
             }
             ValueKind::Slice | ValueKind::Map | ValueKind::Struct | ValueKind::Optional => {

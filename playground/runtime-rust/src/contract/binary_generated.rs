@@ -270,7 +270,7 @@ r.leave();Ok(v)}
 fn read_Field(r:&mut Reader<'_>)->Result<Field,String>{r.enter()?;let mask=r.unsigned(64)?;if mask & !31u64 !=0 || mask & 3 != 3 {return Err("invalid Field field mask".into())} let mut v=Field::default();
 if mask & (1<<0)!=0 {v.r#name=r.text()?.to_owned();}
 if mask & (1<<1)!=0 {v.r#type=read_TypeRef(r)?;}
-if mask & (1<<2)!=0 {v.r#tag=r.text()?.to_owned();}
+if mask & (1<<2)!=0 {v.r#tag=r.raw()?.filter(|data| !data.is_empty()).ok_or("empty byte string")?.to_vec();}
 if mask & (1<<3)!=0 {v.r#embedded=r.boolean()?;}
 if mask & (1<<4)!=0 {v.r#package_path=r.text()?.to_owned();}
 r.leave();Ok(v)}
@@ -312,7 +312,7 @@ if mask & (1<<12)!=0 {v.r#direction=r.unsigned(8)? as u8;}
 if mask & (1<<13)!=0 {v.r#signature=if r.boolean()? {Some(Box::new(read_FunctionSignature(r)?))} else {None};}
 if mask & (1<<14)!=0 {v.r#tuple=r.sequence(read_TypeRef)?;}
 if mask & (1<<15)!=0 {v.r#field_directory=r.text()?.to_owned();}
-if mask & (1<<16)!=0 {v.r#field_records=r.text()?.to_owned();}
+if mask & (1<<16)!=0 {v.r#field_records=r.raw()?.filter(|data| !data.is_empty()).ok_or("empty byte string")?.to_vec();}
 if mask & (1<<17)!=0 {v.r#fields=r.sequence(read_Field)?;}
 if mask & (1<<18)!=0 {v.r#methods=r.sequence(read_Method)?;}
 if mask & (1<<19)!=0 {v.r#terms=r.sequence(read_TypeTerm)?;}
@@ -1180,7 +1180,7 @@ if mask & (1<<1)!=0 {
 write_TypeRef(w,&v.r#type);
 }
 if mask & (1<<2)!=0 {
-w.text(&v.r#tag);
+w.raw(Some(&v.r#tag));
 }
 if mask & (1<<3)!=0 {
 w.boolean(v.r#embedded);
@@ -1329,7 +1329,7 @@ if mask & (1<<15)!=0 {
 w.text(&v.r#field_directory);
 }
 if mask & (1<<16)!=0 {
-w.text(&v.r#field_records);
+w.raw(Some(&v.r#field_records));
 }
 if mask & (1<<17)!=0 {
 if let Some(values0)=&v.r#fields.0 {w.word(values0.len() as u64+1);for value0 in values0 {

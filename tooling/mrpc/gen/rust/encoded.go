@@ -38,6 +38,8 @@ func (g *generator) writeEncoded(typ mrpc.Type, expression string) string {
 				kind, body = "Bool", "w.bool(*value)?;"
 			case "string":
 				kind, body = "String", "w.string(value)?;"
+			case "bytestring":
+				kind, body = "Bytes", "w.bytes(value)?;"
 			case "int64":
 				kind, body = "Int", "w.int(*value)?;"
 			case "int8", "int16", "int32":
@@ -100,6 +102,8 @@ func (g *generator) readEncoded(typ mrpc.Type, owner string) string {
 				kind, body = "Bool", "d.bool()?"
 			case "string":
 				kind, body = "String", "d.string()?"
+			case "bytestring":
+				kind, body = "Bytes", "d.bytes()?"
 			case "int64":
 				kind, body = "Int", "d.int()?"
 			case "uint64":

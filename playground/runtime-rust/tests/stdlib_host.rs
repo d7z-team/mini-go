@@ -73,9 +73,15 @@ async fn shared_host_scenarios_and_precompiled_vm() {
             }
             .provider()
             .unwrap(),
-            host::environment::Environment::snapshot(scenario.environment.entries)
-                .provider()
-                .unwrap(),
+            host::environment::Environment::snapshot(
+                scenario
+                    .environment
+                    .entries
+                    .into_iter()
+                    .map(String::into_bytes),
+            )
+            .provider()
+            .unwrap(),
         ],
     )
     .unwrap();
@@ -135,10 +141,10 @@ async fn shared_host_scenarios_and_precompiled_vm() {
     for lookup in scenario.environment.lookups {
         assert_eq!(
             environment
-                .lookup(CallContext::default(), lookup.key)
+                .lookup(CallContext::default(), lookup.key.into_bytes())
                 .await
                 .unwrap(),
-            (lookup.value, lookup.found)
+            (lookup.value.into_bytes(), lookup.found)
         );
     }
     environment.close().await.unwrap();
@@ -148,7 +154,12 @@ async fn shared_host_scenarios_and_precompiled_vm() {
     let host = host::HostBuilder::memory(
         tokio::runtime::Handle::current(),
         host::MemoryHostOptions {
-            environment: scenario.vm.environment,
+            environment: scenario
+                .vm
+                .environment
+                .into_iter()
+                .map(String::into_bytes)
+                .collect(),
             stdout: Some(output.clone()),
             ..Default::default()
         },
@@ -287,7 +298,7 @@ async fn typed_filesystem_preserves_faults_cursors_and_nil_resources() {
     );
     let (data, error) = file.read(CallContext::default(), 1).await.unwrap();
     assert_eq!(data, Some(vec![]));
-    assert!(error.code.is_empty());
+    assert_eq!(error.code, "eof");
     assert_eq!(
         file.write_at(CallContext::default(), Some(b"z".to_vec()), 1)
             .await
@@ -299,7 +310,7 @@ async fn typed_filesystem_preserves_faults_cursors_and_nil_resources() {
     assert_eq!(file.stat(CallContext::default()).await.unwrap().0.size, 3);
     file.close(CallContext::default()).await.unwrap();
     pool.shutdown().await.unwrap();
-    assert_eq!(filesystem.stat("input", true).unwrap().size, 3);
+    assert_eq!(filesystem.stat(b"input", true).unwrap().size, 3);
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -320,6 +331,7 @@ async fn console_and_environment_use_caller_owned_inputs() {
         "A=old".into(),
         "A=new=tail".into(),
         "EMPTY=".into(),
+        b"RAW=X\xffZ".to_vec(),
         "ignored".into(),
     ])
     .provider()
@@ -369,6 +381,13 @@ async fn console_and_environment_use_caller_owned_inputs() {
             .await
             .unwrap(),
         ("new=tail".into(), true)
+    );
+    assert_eq!(
+        environment
+            .lookup(CallContext::default(), "RAW".into())
+            .await
+            .unwrap(),
+        (b"X\xffZ".to_vec(), true)
     );
     assert_eq!(
         environment

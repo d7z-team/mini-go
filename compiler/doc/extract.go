@@ -252,7 +252,7 @@ func extractMembers(typ ast.TypeExpr, document parser.Syntax, comments commentIn
 		if trailing := comments.trailing(memberSpan); trailing.Text != "" {
 			doc = trailing
 		}
-		out = append(out, Member{Kind: "field", Name: name, Signature: signature, Exported: exported(name), Embedded: field.Name == "", RawTag: tag, Tag: field.Tag, Doc: doc, Span: memberSpan})
+		out = append(out, Member{Kind: "field", Name: name, Signature: signature, Exported: exported(name), Embedded: field.Name == "", RawTag: tag, Tag: string(field.Tag), Doc: doc, Span: memberSpan})
 	}
 	for _, method := range typ.Methods {
 		doc := comments.leading(method.NameID.Span.Start.Offset)

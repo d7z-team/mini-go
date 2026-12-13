@@ -303,7 +303,7 @@ func (e *Execution) DebugVariables(reference, start, count int) ([]DebugVariable
 	}
 	result := make([]DebugVariable, 0, end-start)
 	for _, binding := range values[start:end] {
-		variable := DebugVariable{Name: binding.Name, Type: binding.Type, Value: debugValueText(binding.Value)}
+		variable := DebugVariable{Name: binding.Name, Type: types.DisplayTypeText(binding.Type), Value: debugValueText(binding.Value)}
 		children := debugValueChildren(binding.Value)
 		if len(children) != 0 {
 			childReference := 0

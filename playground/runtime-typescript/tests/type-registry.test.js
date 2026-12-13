@@ -22,7 +22,7 @@ test("detached storage type closure does not retain its source registry", () => 
   });
   aggregate.dynamic = {
     kind: Kind.Struct,
-    fields: [{ name: "value", type: int, tag: "", embedded: false }],
+    fields: [{ name: "value", type: int, tag: new Uint8Array(), embedded: false }],
   };
   const closure = detachTypeClosure(aggregate);
   assert.notEqual(closure.root.registry, registry);

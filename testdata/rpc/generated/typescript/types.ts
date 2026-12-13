@@ -18,7 +18,7 @@ import {
   type RPCValue,
 } from "@d7z-team/mini-go/rpc";
 
-export const MRPC_CONTRACT_ID = "248320ddb22a94bbc9c5fb1bdb3bdc2c51b79d7c328fccaf2ee66fdef8ae6174";
+export const MRPC_CONTRACT_ID = "1f0767f90bc39fbcb6c278ade7351bc104dd95675dd56a671fe51a0a1614ebe0";
 
 export type Mode = number;
 export const Mode = {
@@ -53,6 +53,8 @@ export interface Scalars {
   numbers: Map<bigint, string> | null;
   type: string;
   next: Scalars | undefined;
+  raw: Uint8Array;
+  extra: Uint8Array | undefined;
 }
 export const ScalarsCodec: RPCCodec<Scalars> = messageCodec<Scalars>("conformance.types.v1.Scalars", [
   { id: 1, name: "i8", codec: rpcCodecs.int8 as RPCCodec<unknown> },
@@ -71,16 +73,18 @@ export const ScalarsCodec: RPCCodec<Scalars> = messageCodec<Scalars>("conformanc
   { id: 14, name: "numbers", codec: mapCodec("map[int64]string", rpcCodecs.int64, rpcCodecs.string) as RPCCodec<unknown> },
   { id: 15, name: "type", codec: rpcCodecs.string as RPCCodec<unknown> },
   { id: 16, name: "next", codec: optionalCodec("optional[conformance.types.v1.Scalars]", lazyCodec(() => ScalarsCodec)) as RPCCodec<unknown> },
+  { id: 17, name: "raw", codec: rpcCodecs.bytestring as RPCCodec<unknown> },
+  { id: 18, name: "extra", codec: optionalCodec("optional[bytestring]", rpcCodecs.bytestring) as RPCCodec<unknown> },
 ]);
 
-const counterAddMethod: RPCMethod = { id: "conformance.types.v1::Counter.Add", service: "conformance.types.v1::Counter", name: "Add", contractHash: "248320ddb22a94bbc9c5fb1bdb3bdc2c51b79d7c328fccaf2ee66fdef8ae6174", resourceTypeHash: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", final: true };
+const counterAddMethod: RPCMethod = { id: "conformance.types.v1::Counter.Add", service: "conformance.types.v1::Counter", name: "Add", contractHash: "1f0767f90bc39fbcb6c278ade7351bc104dd95675dd56a671fe51a0a1614ebe0", resourceTypeHash: "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", final: true };
 export interface CounterHandler {
   add(context: RPCServerContext, delta: bigint): bigint | Promise<bigint>;
   close(): void | Promise<void>;
 }
 
 export const CounterResourceDescriptor: RPCResourceDescriptor<CounterHandler> = {
-  typeHash: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d",
+  typeHash: "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313",
   async invokeEncoded(handler, context, method, arguments_) {
     switch (method) {
     case "Add": {
@@ -104,7 +108,7 @@ rpcCodecs.int64.write(w,result);
 export class CounterClient {
   private constructor(private readonly resource: RPCResource) {}
   static from(binding: RPCBinding, value: RPCValue): CounterClient | null {
-    const resource = binding.resource(value, "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d");
+    const resource = binding.resource(value, "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313");
     return resource === null ? null : new CounterClient(resource);
   }
   toValue(): RPCValue {

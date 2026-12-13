@@ -2,13 +2,22 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "vitest";
-import { createRuntime } from "@d7z-team/mini-go";
+import { createRuntime, values } from "@d7z-team/mini-go";
 import * as nativeRPC from "@d7z-team/mini-go/rpc";
 import { exerciseNativeRPC } from "./support/native-rpc.js";
 import { exerciseRPC } from "./support/rpc.js";
 import { mutableImage, runtimeVector, sealImage } from "./support/runtime-vectors.js";
 import { root, startPeer } from "./support/peer.js";
 import * as nativeBindings from "../../../testdata/rpc/generated/typescript/service";
+
+test("string inputs retain only the supplied byte range", () => {
+  const data = Uint8Array.of(1, 255, 0, 128, 97, 2);
+  const value = values.string(data.subarray(1, 5));
+  data.fill(0);
+  assert.deepEqual(value.data.String, Uint8Array.of(255, 0, 128, 97));
+  assert.throws(() => values.string("\ud800"), TypeError);
+  assert.deepEqual(values.string("\ufffd").data.String, Uint8Array.of(239, 191, 189));
+});
 
 test("Node runtime executes an optimized image without taking caller buffers", async (t) => {
   const vector = runtimeVector("parallel_cpu");
@@ -106,7 +115,7 @@ test("Node rejects a named struct tag change before publishing a patch", async (
   const nodes = changed.packages[changed.root].artifact.type_table.nodes;
   const declaration = nodes.find((node) => node.identity.decl_id === "Record");
   const record = nodes.find((node) => node.id === declaration.underlying.node);
-  record.fields.find((field) => field.name === "Values").tag = 'json:"replacement"';
+  record.fields.find((field) => field.name === "Values").tag = btoa("\xff\x00");
 
   const vm = await createRuntime(initial.bytes);
   t.onTestFinished(() => vm.terminate());

@@ -190,7 +190,7 @@ func (a *analyzer) analyzeCaseClauses(stmt *ast.Statement, scope ScopeID) {
 				a.addDiagnostic("hirgen.typeswitch.case.constraint", "type switch case cannot use a type-set interface", syntax.Span)
 			} else if !allowed && control.Interface && a.info.TypeExact(typ) && a.info.TypeExact(control.Subject) {
 				a.addDiagnostic("hirgen.typeswitch.case.implements", fmt.Sprintf("type switch case %s does not implement %s",
-					types.FormatWithTable(a.info.TypeTable, typ), types.FormatWithTable(a.info.TypeTable, control.Subject)), syntax.Span)
+					types.DisplayType(a.info.TypeTable, typ), types.DisplayType(a.info.TypeTable, control.Subject)), syntax.Span)
 			}
 		}
 		seenNil = seenNil || caseInfo.Nil

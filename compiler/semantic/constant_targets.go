@@ -15,15 +15,20 @@ func (a *analyzer) validateConstantTarget(expr ast.Expression, target types.Type
 	}
 	view := a.info.Relations.View(target)
 	if target.Kind == types.TypeParameter {
+		if !conversion && !info.Untyped {
+			return false
+		}
 		terms, ok := a.typeParameterTerms(target)
 		if ok {
 			for _, term := range terms {
 				a.validateConstantTarget(expr, term, conversion)
 			}
+		} else if a.typeParameterInScope(target, expr.NodeID) && !a.deferTypeParameterCheck(target) {
+			a.addDiagnostic("semantic.generic.conversion", "type parameter constraint does not permit this constant", expr.Span)
 		}
 		return true
 	}
-	if !a.info.TypeExact(target) {
+	if !a.relationTypeKnown(target, expr.NodeID) {
 		return true
 	}
 	if a.info.IsNil(expr) {
@@ -31,12 +36,16 @@ func (a *analyzer) validateConstantTarget(expr ast.Expression, target types.Type
 		case types.Pointer, types.Slice, types.Map, types.Function, types.Interface, types.Any, types.Waitable:
 			return true
 		}
-		a.addDiagnostic("semantic.assign.type", "nil is not assignable to "+types.FormatWithTable(a.info.TypeTable, target), expr.Span)
+		a.addDiagnostic("semantic.assign.type", "nil is not assignable to "+types.DisplayType(a.info.TypeTable, target), expr.Span)
 		return true
 	}
 	if target.Kind == types.Any || view.Shape() == types.Interface {
 		if info.Untyped {
-			return a.validateConstantTarget(expr, info.Type, false)
+			a.validateConstantTarget(expr, info.Type, false)
+			if !a.info.Relations.Assignable(info.Type, target).OK {
+				a.addDiagnostic("semantic.assign.type", "constant does not implement "+types.DisplayType(a.info.TypeTable, target), expr.Span)
+			}
+			return true
 		}
 		return false
 	}
@@ -49,8 +58,8 @@ func (a *analyzer) validateConstantTarget(expr ast.Expression, target types.Type
 	primitive, _ := view.Primitive()
 	sourcePrimitive, _ := sourceView.Primitive()
 	if conversion && sourcePrimitive == types.PrimitiveString && view.Shape() == types.Slice {
-		if !a.typesConvertible(info.Type, target) {
-			a.addDiagnostic("semantic.convert.type", "cannot convert string to "+types.FormatWithTable(a.info.TypeTable, target), expr.Span)
+		if !a.info.Relations.Convertible(info.Type, target) {
+			a.addDiagnostic("semantic.convert.type", "cannot convert string to "+types.DisplayType(a.info.TypeTable, target), expr.Span)
 		}
 		return true
 	}
@@ -80,7 +89,7 @@ func (a *analyzer) validateConstantTarget(expr ast.Expression, target types.Type
 				code = "semantic.convert.type"
 			}
 		}
-		a.addDiagnostic(code, "constant is not representable by "+types.FormatWithTable(a.info.TypeTable, target), expr.Span)
+		a.addDiagnostic(code, "constant is not representable by "+types.DisplayType(a.info.TypeTable, target), expr.Span)
 	}
 	return true
 }

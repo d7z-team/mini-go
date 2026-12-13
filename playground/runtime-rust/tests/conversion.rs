@@ -310,7 +310,7 @@ fn repeated_pointer_type_views_write_original_storage_and_survive_in_snapshots()
 }
 
 #[test]
-fn array_pointer_conversion_preserves_snapshot_view_and_faults_on_short_input() {
+fn slice_conversion_preserves_snapshot_and_panics_on_short_input() {
     for target_kind in [wire::Array, wire::Pointer] {
         let slice = json!({"kind":wire::Slice,"node":"slice"});
         let array = json!({"kind":wire::Array,"node":"array"});
@@ -384,7 +384,9 @@ fn array_pointer_conversion_preserves_snapshot_view_and_faults_on_short_input() 
         input.data = HostData::Array(vec![HostValue::int(1)]);
         instance.start("default", &[input]).unwrap();
         assert_eq!(instance.poll_steps(1).unwrap(), PollStatus::Running);
-        assert_eq!(instance.poll_steps(1).unwrap_err().code, "type_error");
+        // Conversion raises a guest panic. The next step unwinds the entry frame.
+        assert_eq!(instance.poll_steps(1).unwrap(), PollStatus::Running);
+        assert_eq!(instance.poll_steps(1).unwrap_err().code, "panic");
         assert_eq!(instance.start("default", &[]).unwrap_err().code, "faulted");
         instance.close().unwrap();
         assert_eq!(instance.heap_stats().live_objects, 0);

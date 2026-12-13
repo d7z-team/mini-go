@@ -5,7 +5,7 @@ import { RPCEndpoint } from "../src/rpc/endpoint";
 import { RPCStatus, providedResource, rpcCodecs, ValueKind } from "../src/rpc/types";
 
 const contract = {
-  protocol: "minigo.rpc.contract.v3",
+  protocol: "minigo.rpc.contract.v4",
   methods: [],
 };
 const method = {

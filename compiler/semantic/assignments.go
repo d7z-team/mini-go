@@ -25,9 +25,31 @@ func (a *analyzer) validateAssignments(values []ast.Expression, targets []types.
 		}
 		if !a.assignmentAllowed(sources[i], target, expr.NodeID) {
 			a.addDiagnostic("semantic.assign.type", fmt.Sprintf("cannot assign %s to %s",
-				types.FormatWithTable(a.info.TypeTable, a.info.Relations.ResolveAlias(sources[i])), types.FormatWithTable(a.info.TypeTable, a.info.Relations.ResolveAlias(target))), expr.Span)
+				types.DisplayType(a.info.TypeTable, a.info.Relations.ResolveAlias(sources[i])), types.DisplayType(a.info.TypeTable, a.info.Relations.ResolveAlias(target))), expr.Span)
 		}
 	}
+}
+
+// A type parameter declared in this scope has a stable identity within a
+// composite type. Inference variables from other declarations do not.
+func (a *analyzer) relationTypeKnown(ref types.TypeRef, node ast.NodeID) bool {
+	if a.info.TypeExact(ref) {
+		return true
+	}
+	local := false
+	pending := a.info.TypeTable.ContainsReference(ref, func(part types.TypeRef) bool {
+		switch part.Kind {
+		case types.TypeParameter:
+			if !a.typeParameterInScope(part, node) {
+				return true
+			}
+			local = true
+		case types.Instance:
+			return true
+		}
+		return false
+	})
+	return local && !pending
 }
 
 func (a *analyzer) assignmentAllowed(src, dst types.TypeRef, node ast.NodeID) bool {
@@ -35,36 +57,35 @@ func (a *analyzer) assignmentAllowed(src, dst types.TypeRef, node ast.NodeID) bo
 		return true
 	}
 	src, dst = a.resolveAlias(src), a.resolveAlias(dst)
-	if a.info.TypeExact(src) && a.info.TypeExact(dst) {
-		return a.info.Relations.Assignable(src, dst).OK
+	if !a.relationTypeKnown(src, node) || !a.relationTypeKnown(dst, node) {
+		return true
 	}
-	fromParam := src.Kind == types.TypeParameter && a.typeParameterInScope(src, node)
-	toParam := dst.Kind == types.TypeParameter && a.typeParameterInScope(dst, node)
+	fromParam := src.Kind == types.TypeParameter
+	toParam := dst.Kind == types.TypeParameter
 	if fromParam && toParam {
 		return src == dst
 	}
-	if !fromParam && !toParam {
-		return true
+	if !fromParam && !toParam || fromParam && a.isInterface(dst) {
+		return a.info.Relations.Assignable(src, dst).OK
 	}
 	param, other := src, dst
 	if toParam {
 		param, other = dst, src
 	}
-	if !a.info.TypeExact(other) || fromParam && a.isInterface(other) {
-		return true
-	}
 	if other.Kind == types.Named || other.Kind == types.Primitive {
 		return false
 	}
-	if terms, ok := a.typeParameterTerms(param); ok {
-		for _, term := range terms {
-			left, right := term, other
-			if toParam {
-				left, right = other, term
-			}
-			if a.info.TypeExact(term) && !a.info.Relations.Assignable(left, right).OK {
-				return false
-			}
+	terms, ok := a.typeParameterTerms(param)
+	if !ok {
+		return a.deferTypeParameterCheck(param)
+	}
+	for _, term := range terms {
+		left, right := term, other
+		if toParam {
+			left, right = other, term
+		}
+		if !a.info.Relations.Assignable(left, right).OK {
+			return false
 		}
 	}
 	return true

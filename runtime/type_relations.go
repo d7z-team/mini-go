@@ -232,8 +232,40 @@ func (m *moduleInstance) convertibleType(source, target any) bool {
 	if m.assignableType(sourceType, targetType) {
 		return true
 	}
-	_, err := m.convertValue(m.zeroValue(sourceType), targetType.String())
-	return err == nil
+	if m.isInterfaceType(targetType) || m.isInterfaceType(sourceType) {
+		return false
+	}
+	if table := sourceType.table(); table != nil && table == targetType.table() && types.NewRelations(table).Convertible(sourceType.ref(), targetType.ref()) {
+		return true
+	}
+	// Dynamic types can belong to distinct tables. Resolve named components
+	// through their owners before comparing structural types.
+	if m.conversionUnderlyingIdentical(sourceType, targetType) {
+		return true
+	}
+	if sourceType.ref().Kind == types.Pointer && targetType.ref().Kind == types.Pointer {
+		left, _ := sourceType.PointerElem()
+		right, _ := targetType.PointerElem()
+		return m.conversionUnderlyingIdentical(left, right)
+	}
+	if sourceType.ShapeKind() == types.Waitable || targetType.ShapeKind() == types.Waitable {
+		return false
+	}
+	if sourceType.Primitive(types.PrimitiveString) && m.textSliceElement(targetType).Valid() ||
+		targetType.Primitive(types.PrimitiveString) && m.textSliceElement(sourceType).Valid() {
+		return true
+	}
+	if elem, ok := sourceType.SliceElem(); ok {
+		if ptr, ok := targetType.PointerElem(); ok {
+			targetType = m.resolvedRuntimeType(ptr)
+		}
+		_, other, array := targetType.ArrayInfo()
+		return array && m.sameRuntimeType(elem, other)
+	}
+	a, an := sourceType.NumericInfo()
+	b, bn := targetType.NumericInfo()
+	return an && (bn && (a.Kind == types.NumericComplex) == (b.Kind == types.NumericComplex) ||
+		targetType.Primitive(types.PrimitiveString) && (a.Kind == types.NumericUnsigned || a.Kind == types.NumericSigned))
 }
 
 func (m *moduleInstance) isFunctionType(typ any) bool {

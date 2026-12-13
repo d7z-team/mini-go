@@ -234,6 +234,22 @@ func (machine *executionMachine) advanceCompletion(task *executionTask) ([]vmVal
 			if panicState.debugEvent != nil {
 				machine.vm.appendDebugEvent(*panicState.debugEvent)
 			}
+			// An unrecovered string can outlive the VM (e.g. RunEntry closes
+			// its instance before the caller projects the execution error).
+			value := panicState.err.Value
+			if shape := value.Type.ShapeKind(); shape == types.Any || shape == types.Interface {
+				if inner, ok, _ := value.dynamicValue(); ok {
+					value = inner
+				}
+			}
+			if value.Type.Primitive(types.PrimitiveString) {
+				snapshot, err := buildHostSnapshot([]vmValue{value}, machine.vm.limits, nil)
+				if err != nil {
+					return nil, false, err
+				}
+				panicState.err.Value = newVMValue(value.Type, snapshot.Values[0].text)
+				panicState.runtimeErr.Err = panicState.err
+			}
 			return nil, false, panicState.runtimeErr
 		}
 		if current.completion.forwarded {

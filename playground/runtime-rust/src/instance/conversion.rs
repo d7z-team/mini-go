@@ -340,24 +340,26 @@ impl Instance {
                 return self.retype_value(value, &typ, 0);
             }
         }
-        if value.data.aggregate_shape().is_some()
+        if (value.data.aggregate_shape().is_some()
+            || matches!(
+                value.data,
+                Data::Function(_) | Data::Nil | Data::Pointer(_) | Data::Slice(_) | Data::Map(_)
+            ))
             && self
                 .types
                 .conversion_underlying_identical(&value.typ, &typ)?
         {
             return self.retype_value(value, &typ, 0);
         }
-        if let Some(element) = pointee
-            && let Some((_, node)) = self
-                .types
-                .node(&element)?
-                .filter(|(_, node)| node.kind == wire::Array)
-            && (matches!(value.data, Data::Slice(_)) || matches!(value.data, Data::Nil))
+        let array_type = pointee.as_ref().unwrap_or(&typ);
+        if matches!(value.data, Data::Slice(_) | Data::Nil)
+            && let Some((_, node)) = self.types.node(array_type)?
+            && node.kind == wire::Array
         {
             let length = node.length as usize;
             if !self.types.identical(
                 &self.element_type(&value.typ)?,
-                &self.element_type(&element)?,
+                &self.element_type(array_type)?,
             )? {
                 return Err(RuntimeError::new(
                     "type_error",
@@ -366,6 +368,11 @@ impl Instance {
                 ));
             }
             let data = match value.data {
+                Data::Nil if length == 0 && pointee.is_some() => Data::Nil,
+                Data::Nil if length == 0 => Data::Array(Vec::new().into()),
+                Data::Slice(slice) if slice.length >= length && pointee.is_none() => {
+                    Data::Array(self.slice_prefix(&value.typ, &slice, length)?.into())
+                }
                 Data::Slice(slice) if slice.length >= length => {
                     let capacity = match &self.snapshot_address(&slice.storage)?.data {
                         Data::Bytes(_) => length,
@@ -381,14 +388,13 @@ impl Instance {
                     address.path.push(PathElement::ArrayView {
                         start: slice.start,
                         length,
-                        typ: element,
+                        typ: array_type.clone(),
                     });
-                    Data::Pointer(std::sync::Arc::new(address))
+                    Data::Pointer(Arc::new(address))
                 }
-                Data::Nil if length == 0 => Data::Nil,
                 _ => {
                     return Err(RuntimeError::new(
-                        "type_error",
+                        "panic",
                         "convert",
                         "slice is shorter than target array",
                     ));
@@ -399,37 +405,6 @@ impl Instance {
         Ok(
             if self.types.is_interface(&typ)? || matches!(value.data, Data::Function(_)) {
                 self.coerce(value, &typ)?
-            } else if self
-                .types
-                .node(&typ)?
-                .is_some_and(|(_, node)| node.kind == wire::Array)
-                && (matches!(value.data, Data::Slice(_)) || matches!(value.data, Data::Nil))
-            {
-                let (_, node) = self.types.node(&typ)?.unwrap();
-                let length = node.length as usize;
-                if !self
-                    .types
-                    .identical(&self.element_type(&value.typ)?, &self.element_type(&typ)?)?
-                {
-                    return Err(RuntimeError::new(
-                        "type_error",
-                        "convert",
-                        "slice and array element types differ",
-                    ));
-                }
-                let mut elements = self.slice_values(&value)?;
-                if elements.len() < length {
-                    return Err(RuntimeError::new(
-                        "type_error",
-                        "convert",
-                        "slice is shorter than target array",
-                    ));
-                }
-                elements.truncate(length);
-                Value {
-                    typ,
-                    data: Data::Array(elements.into()),
-                }
             } else if matches!(value.data, Data::String(_))
                 && (matches!(self.types.underlying(&typ)?, TypeIdentity::Slice(_))
                     || self
@@ -442,9 +417,12 @@ impl Instance {
                     unreachable!()
                 };
                 let mut elements = Vec::new();
-                if element == TypeIdentity::Primitive(wire::PrimitiveUint8) {
+                if self.types.underlying(&element)? == TypeIdentity::Primitive(wire::PrimitiveUint8)
+                {
                     return self.make_bytes(typ, bytes.len(), bytes.len(), &bytes);
-                } else if element == TypeIdentity::Primitive(wire::PrimitiveInt32) {
+                } else if self.types.underlying(&element)?
+                    == TypeIdentity::Primitive(wire::PrimitiveInt32)
+                {
                     let mut index = 0;
                     while index < bytes.len() {
                         let (rune, width) = crate::value::decode_rune(&bytes[index..]);

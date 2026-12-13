@@ -14,5 +14,6 @@ message Scalars {
   c64 complex64 = 11; c128 complex128 = 12;
   flags map[bool]string = 13; numbers map[int64]string = 14;
   type string = 15; next optional[Scalars] = 16;
+  raw bytestring = 17; extra optional[bytestring] = 18;
 }
 resource Counter { Add(delta int64 = 1) returns (value int64 = 1); }

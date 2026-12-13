@@ -9,7 +9,7 @@ import (
 	__mffi "ffi"
 )
 
-const mrpcContractID = "248320ddb22a94bbc9c5fb1bdb3bdc2c51b79d7c328fccaf2ee66fdef8ae6174"
+const mrpcContractID = "1f0767f90bc39fbcb6c278ade7351bc104dd95675dd56a671fe51a0a1614ebe0"
 
 type Mode int32
 
@@ -51,6 +51,8 @@ type Scalars struct {
 	Numbers map[int64]string
 	Type string
 	Next *Scalars
+	Raw string
+	Extra *string
 }
 
 // EncodeDetails encodes a message as a dynamic wire value.
@@ -205,7 +207,7 @@ func WriteScalars(w *__mrpc.ValueEncoder, value Scalars) (err error) {
 	if !w.Begin("conformance.types.v1.Scalars", __mrpc.ValueStruct) {
 		return w.Err()
 	}
-	if !w.Size(16, 1) {
+	if !w.Size(18, 1) {
 		return w.Err()
 	}
 	w.Uint(1)
@@ -425,6 +427,33 @@ func WriteScalars(w *__mrpc.ValueEncoder, value Scalars) (err error) {
 		}
 		w.End()
 	}
+	w.Uint(17)
+	if !w.Begin("bytestring", __mrpc.ValueBytes) {
+		err = w.Err()
+		return
+	}
+	w.ByteString(value.Raw)
+	w.End()
+	w.Uint(18)
+	if value.Extra == nil {
+		if !w.Begin("optional[bytestring]", __mrpc.ValueNil) {
+			err = w.Err()
+			return
+		}
+		w.End()
+	} else {
+		if !w.Begin("optional[bytestring]", __mrpc.ValueOptional) {
+			err = w.Err()
+			return
+		}
+		if !w.Begin("bytestring", __mrpc.ValueBytes) {
+			err = w.Err()
+			return
+		}
+		w.ByteString(*(value.Extra))
+		w.End()
+		w.End()
+	}
 	w.End()
 	return w.Err()
 }
@@ -434,7 +463,7 @@ func ReadScalars(d *__mrpc.ValueDecoder) (out Scalars, err error) {
 	if d.Header("conformance.types.v1.Scalars") != __mrpc.ValueStruct {
 		return out, __mrpc.NewError("protocol", "invalid MRPC message")
 	}
-	if d.Count() != 16 {
+	if d.Count() != 18 {
 		return out, __mrpc.NewError("protocol", "invalid MRPC field count")
 	}
 	var found0 bool
@@ -453,7 +482,9 @@ func ReadScalars(d *__mrpc.ValueDecoder) (out Scalars, err error) {
 	var found13 bool
 	var found14 bool
 	var found15 bool
-	for i := 0; i < 16; i++ {
+	var found16 bool
+	var found17 bool
+	for i := 0; i < 18; i++ {
 		switch d.Uint() {
 			case 1:
 				if found0 {
@@ -742,6 +773,38 @@ func ReadScalars(d *__mrpc.ValueDecoder) (out Scalars, err error) {
 					return
 				}
 				out.Next = field15
+			case 17:
+				if found16 {
+					return out, __mrpc.NewError("protocol", "duplicate MRPC field")
+				}
+				found16 = true
+				if d.Header("bytestring") != __mrpc.ValueBytes {
+					err = __mrpc.NewError("protocol", "invalid MRPC typed value")
+					return
+				}
+				rawfield16 := d.ByteString()
+				field16 := string(rawfield16)
+				out.Raw = field16
+			case 18:
+				if found17 {
+					return out, __mrpc.NewError("protocol", "duplicate MRPC field")
+				}
+				found17 = true
+				var field17 *string
+				kindfield17 := d.Header("optional[bytestring]")
+				if kindfield17 == __mrpc.ValueOptional {
+					if d.Header("bytestring") != __mrpc.ValueBytes {
+						err = __mrpc.NewError("protocol", "invalid MRPC typed value")
+						return
+					}
+					rawitem := d.ByteString()
+					item := string(rawitem)
+					field17 = &item
+				} else if kindfield17 != __mrpc.ValueNil {
+					err = __mrpc.NewError("protocol", "invalid MRPC collection")
+					return
+				}
+				out.Extra = field17
 			default:
 				return out, __mrpc.NewError("protocol", "unknown MRPC field")
 		}
@@ -760,10 +823,10 @@ type Counter struct {
 }
 
 func NewCounter(client *__mrpc.Client, value __mrpc.Value) (Counter, error) {
-	if value.Type == "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d" && value.Kind == "nil" {
+	if value.Type == "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313" && value.Kind == "nil" {
 		return Counter{}, nil
 	}
-	resource, err := client.DecodeResource(value, "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d")
+	resource, err := client.DecodeResource(value, "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313")
 	if err != nil {
 		return Counter{}, err
 	}
@@ -772,30 +835,30 @@ func NewCounter(client *__mrpc.Client, value __mrpc.Value) (Counter, error) {
 
 func ReferenceCounter(client *__mrpc.Client, value Counter) (__mrpc.Value, error) {
 	if value.resource == nil {
-		return __mrpc.Value{Type: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", Kind: "nil"}, nil
+		return __mrpc.Value{Type: "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", Kind: "nil"}, nil
 	}
-	return client.Reference(value.resource, "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d")
+	return client.Reference(value.resource, "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313")
 }
 
 func ExportCounter(context *__mrpc.Context, server *__mrpc.Server, handler CounterHandler) (__mrpc.Value, error) {
 	if handler == nil {
-		return __mrpc.Value{Type: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", Kind: "nil"}, nil
+		return __mrpc.Value{Type: "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", Kind: "nil"}, nil
 	}
-	resource, err := server.ExportEncoded(context, handler, "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", __mrpcWrapCounter(server, handler))
+	resource, err := server.ExportEncoded(context, handler, "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", __mrpcWrapCounter(server, handler))
 	if err != nil {
 		return __mrpc.Value{}, err
 	}
-	return __mrpc.Value{Type: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", Kind: "resource", Resource: resource}, nil
+	return __mrpc.Value{Type: "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", Kind: "resource", Resource: resource}, nil
 }
 
 func ResolveCounter(context *__mrpc.Context, server *__mrpc.Server, value __mrpc.Value) (CounterHandler, error) {
 	if err := context.Err(); err != nil {
 		return nil, err
 	}
-	if value.Type == "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d" && value.Kind == "nil" {
+	if value.Type == "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313" && value.Kind == "nil" {
 		return nil, nil
 	}
-	if value.Type != "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d" || value.Kind != "resource" || value.Resource == nil || value.Resource.TypeHash != "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d" {
+	if value.Type != "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313" || value.Kind != "resource" || value.Resource == nil || value.Resource.TypeHash != "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313" {
 		return nil, __mrpc.NewError("invalid_argument", "invalid resource type")
 	}
 	raw, ok := server.ResourceValue(value.Resource)
@@ -832,8 +895,8 @@ func (r *Counter) Add(arg0 int64) (out0 int64, err error) {
 		err = encodeErr
 		return
 	}
-	__mrpcResult, callErr := r.client.CallEncoded(__mrpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: mrpcContractID, ResourceTypeHash: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", Final: true}, r.resource, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
-		return __mffi.Invoke("minigo.mrpc/v2", "conformance.types.v1::Counter.Add", mrpcContractID, "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", "data", lease, epoch, object, timeout, payload)
+	__mrpcResult, callErr := r.client.CallEncoded(__mrpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: mrpcContractID, ResourceTypeHash: "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", Final: true}, r.resource, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+		return __mffi.Invoke("minigo.mrpc/v2", "conformance.types.v1::Counter.Add", mrpcContractID, "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", "data", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {
 		err = callErr

@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/d7z-team/mini-go/compiler/types"
 	"github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
@@ -61,6 +62,9 @@ func generateBytecodeBinary() error {
 		}
 		if t == reflect.TypeFor[json.RawMessage]() {
 			return "raw"
+		}
+		if t == reflect.TypeFor[types.ByteString]() {
+			return "bytes"
 		}
 		switch t.Kind() {
 		case reflect.Struct:
@@ -147,6 +151,14 @@ func generateBytecodeBinary() error {
 			}
 			out.WriteString("}}\n")
 		case reflect.String:
+			if t == reflect.TypeFor[types.ByteString]() {
+				if decode {
+					fmt.Fprintf(&out, "%s=r.byteString()\n", v)
+				} else {
+					fmt.Fprintf(&out, "w.raw([]byte(%s))\n", v)
+				}
+				return nil
+			}
 			if decode {
 				fmt.Fprintf(&out, "%s=%s(r.text())\n", v, name(t))
 			} else {
@@ -278,6 +290,9 @@ func generateBytecodeBinary() error {
 			}
 			return "r.sequence(|r| Ok(" + rustRead(t.Elem()) + "))?"
 		case reflect.String:
+			if t == reflect.TypeFor[types.ByteString]() {
+				return "r.raw()?.filter(|data| !data.is_empty()).ok_or(\"empty byte string\")?.to_vec()"
+			}
 			return "r.text()?.to_owned()"
 		case reflect.Bool:
 			return "r.boolean()?"
@@ -340,7 +355,11 @@ func generateBytecodeBinary() error {
 			rustWrite(t.Elem(), fmt.Sprintf("(*value%d)", depth), depth+1)
 			rust.WriteString("}} else {w.word(0)}\n")
 		case reflect.String:
-			fmt.Fprintf(&rust, "w.text(%s);\n", reference)
+			if t == reflect.TypeFor[types.ByteString]() {
+				fmt.Fprintf(&rust, "w.raw(Some(%s));\n", reference)
+			} else {
+				fmt.Fprintf(&rust, "w.text(%s);\n", reference)
+			}
 		case reflect.Bool:
 			fmt.Fprintf(&rust, "w.boolean(%s);\n", v)
 		case reflect.Int, reflect.Int64:

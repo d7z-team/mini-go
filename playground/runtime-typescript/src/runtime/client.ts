@@ -71,8 +71,15 @@ export const values = {
   bool(value: boolean): HostValue {
     return { typ: { Primitive: 1 }, data: { Bool: value } };
   },
-  string(value: string): HostValue {
-    return { typ: { Primitive: 2 }, data: { String: textEncoder.encode(value) } };
+  string(value: string | Uint8Array): HostValue {
+    if (typeof value === "string" && /[\uD800-\uDFFF]/u.test(value))
+      throw new TypeError("invalid UTF-16 string");
+    return {
+      typ: { Primitive: 2 },
+      data: {
+        String: typeof value === "string" ? textEncoder.encode(value) : Uint8Array.from(value),
+      },
+    };
   },
   bytes(value: Uint8Array): HostValue {
     return { typ: { Slice: { Primitive: 9 } }, data: { String: Uint8Array.from(value) } };

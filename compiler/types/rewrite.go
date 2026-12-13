@@ -161,8 +161,8 @@ func rewriteStructText(text string, resolveName func(string) (string, bool), dep
 		return "struct{}", true
 	}
 	fields := splitTopLevel(inner, ',')
-	for i, field := range fields {
-		name, fieldType, tag, embedded, ok := splitStructFieldText(field)
+	for i, part := range fields {
+		field, fieldType, ok := splitStructFieldText(part)
 		if !ok {
 			return "", false
 		}
@@ -170,38 +170,9 @@ func rewriteStructText(text string, resolveName func(string) (string, bool), dep
 		if !ok {
 			return "", false
 		}
-		prefix := ""
-		if embedded {
-			prefix = "embedded "
-		}
-		fields[i] = prefix + name + ":" + rewritten
-		if tag != "" {
-			fields[i] += " `" + tag + "`"
-		}
+		fields[i] = FormatStructField(field, rewritten)
 	}
 	return "struct{" + strings.Join(fields, ",") + "}", true
-}
-
-func splitStructFieldText(text string) (string, string, string, bool, bool) {
-	parts := splitTopLevel(text, ':')
-	if len(parts) != 2 {
-		return "", "", "", false, false
-	}
-	name := strings.TrimSpace(parts[0])
-	embedded := strings.HasPrefix(name, "embedded ")
-	if embedded {
-		name = strings.TrimSpace(strings.TrimPrefix(name, "embedded "))
-	}
-	fieldType := strings.TrimSpace(parts[1])
-	tag := ""
-	if strings.HasSuffix(fieldType, "`") {
-		open := strings.LastIndex(fieldType[:len(fieldType)-1], "`")
-		if open >= 0 {
-			tag = fieldType[open+1 : len(fieldType)-1]
-			fieldType = strings.TrimSpace(fieldType[:open])
-		}
-	}
-	return name, fieldType, tag, embedded, name != "" && fieldType != ""
 }
 
 func rewriteInterfaceText(text string, resolveName func(string) (string, bool), depth int) (string, bool) {

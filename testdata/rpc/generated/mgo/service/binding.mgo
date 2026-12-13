@@ -5,19 +5,19 @@ package service
 import (
 	"sort"
 	__mrpc "rpc"
-	types "rpcfixture/generated/mgo/types"
+	mrpc_types "rpcfixture/generated/mgo/types"
 	__mffi "ffi"
 )
 
-const mrpcContractID = "14d44d37912f9a304a57fcd63a09a4203cdb72ccbc278ed718de937510883312"
+const mrpcContractID = "6a39647e87cef3b44d8b83e79e9ebac727ef9ee6122195800a2377aa64f90342"
 
 type Packet struct {
 	Data []uint8
 	Values []int64
 	Labels map[string]string
 	Optional_data *[]uint8
-	Details types.Details
-	Scalars *types.Scalars
+	Details mrpc_types.Details
+	Scalars *mrpc_types.Scalars
 }
 
 type Node struct {
@@ -193,7 +193,7 @@ func WritePacket(w *__mrpc.ValueEncoder, value Packet) (err error) {
 		w.End()
 	}
 	w.Uint(5)
-	err = types.WriteDetails(w, value.Details)
+	err = mrpc_types.WriteDetails(w, value.Details)
 	if err != nil {
 		return
 	}
@@ -209,7 +209,7 @@ func WritePacket(w *__mrpc.ValueEncoder, value Packet) (err error) {
 			err = w.Err()
 			return
 		}
-		err = types.WriteScalars(w, *(value.Scalars))
+		err = mrpc_types.WriteScalars(w, *(value.Scalars))
 		if err != nil {
 			return
 		}
@@ -338,8 +338,8 @@ func ReadPacket(d *__mrpc.ValueDecoder) (out Packet, err error) {
 					return out, __mrpc.NewError("protocol", "duplicate MRPC field")
 				}
 				found4 = true
-				var field4 types.Details
-				field4, err = types.ReadDetails(d)
+				var field4 mrpc_types.Details
+				field4, err = mrpc_types.ReadDetails(d)
 				if err != nil {
 					return
 				}
@@ -349,11 +349,11 @@ func ReadPacket(d *__mrpc.ValueDecoder) (out Packet, err error) {
 					return out, __mrpc.NewError("protocol", "duplicate MRPC field")
 				}
 				found5 = true
-				var field5 *types.Scalars
+				var field5 *mrpc_types.Scalars
 				kindfield5 := d.Header("optional[conformance.types.v1.Scalars]")
 				if kindfield5 == __mrpc.ValueOptional {
-					var item types.Scalars
-					item, err = types.ReadScalars(d)
+					var item mrpc_types.Scalars
+					item, err = mrpc_types.ReadScalars(d)
 					if err != nil {
 						return
 					}
@@ -501,8 +501,8 @@ func ReadNode(d *__mrpc.ValueDecoder) (out Node, err error) {
 type LaboratoryHandler interface {
 	Echo(context *__mrpc.Context, packet Packet) (packet Packet, err error)
 	Tree(context *__mrpc.Context, node Node) (node Node, err error)
-	Open(context *__mrpc.Context, initial int64) (counter types.CounterHandler, details types.Details, err error)
-	Read(context *__mrpc.Context, counter types.CounterHandler) (value int64, err error)
+	Open(context *__mrpc.Context, initial int64) (counter mrpc_types.CounterHandler, details mrpc_types.Details, err error)
+	Read(context *__mrpc.Context, counter mrpc_types.CounterHandler) (value int64, err error)
 	Wait(context *__mrpc.Context) (value int64, err error)
 }
 
@@ -534,12 +534,13 @@ func LaboratoryContract() __mrpc.Contract {
 			__mrpc.Method{ID: "conformance.service.v1::Laboratory.Open", Service: "conformance.service.v1::Laboratory", Name: "Open", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: false},
 			__mrpc.Method{ID: "conformance.service.v1::Laboratory.Read", Service: "conformance.service.v1::Laboratory", Name: "Read", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: true},
 			__mrpc.Method{ID: "conformance.service.v1::Laboratory.Wait", Service: "conformance.service.v1::Laboratory", Name: "Wait", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: true},
-			__mrpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: "248320ddb22a94bbc9c5fb1bdb3bdc2c51b79d7c328fccaf2ee66fdef8ae6174", ResourceTypeHash: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", Final: true},
+			__mrpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: "1f0767f90bc39fbcb6c278ade7351bc104dd95675dd56a671fe51a0a1614ebe0", ResourceTypeHash: "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", Final: true},
 		}, ValueTypes: []string{
-			"1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d",
+			"837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313",
 			"[]int64",
 			"[]uint8",
 			"bool",
+			"bytestring",
 			"complex128",
 			"complex64",
 			"conformance.service.v1.Node",
@@ -557,6 +558,7 @@ func LaboratoryContract() __mrpc.Contract {
 			"map[int64]string",
 			"map[string]string",
 			"optional[[]uint8]",
+			"optional[bytestring]",
 			"optional[conformance.service.v1.Node]",
 			"optional[conformance.types.v1.Scalars]",
 			"string",
@@ -641,12 +643,12 @@ func (c *LaboratoryClient) Tree(arg0 Node) (out0 Node, err error) {
 	return
 }
 
-func (c *LaboratoryClient) Open(arg0 int64) (out0 types.Counter, out1 types.Details, err error) {
+func (c *LaboratoryClient) Open(arg0 int64) (out0 mrpc_types.Counter, out1 mrpc_types.Details, err error) {
 	defer func() {
 		if err != nil {
-			var zero0 types.Counter
+			var zero0 mrpc_types.Counter
 			out0 = zero0
-			var zero1 types.Details
+			var zero1 mrpc_types.Details
 			out1 = zero1
 		}
 	}()
@@ -671,8 +673,8 @@ func (c *LaboratoryClient) Open(arg0 int64) (out0 types.Counter, out1 types.Deta
 	}
 	defer __mrpcResult.Discard()
 	d := __mrpcResult.Encoded.Decoder(2)
-	reference0 := __mrpc.Value{Type: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", Kind: "nil"}
-	kindreference0 := d.Header("1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d")
+	reference0 := __mrpc.Value{Type: "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", Kind: "nil"}
+	kindreference0 := d.Header("837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313")
 	if kindreference0 == __mrpc.ValueResource {
 		reference0.Resource = d.Resource()
 		reference0.Kind = "resource"
@@ -680,12 +682,12 @@ func (c *LaboratoryClient) Open(arg0 int64) (out0 types.Counter, out1 types.Deta
 		err = __mrpc.NewError("protocol", "invalid MRPC resource")
 		return
 	}
-	out0, err = types.NewCounter(c.client, reference0)
+	out0, err = mrpc_types.NewCounter(c.client, reference0)
 	if err != nil {
 		return
 	}
-	var decoded1 types.Details
-	decoded1, err = types.ReadDetails(d)
+	var decoded1 mrpc_types.Details
+	decoded1, err = mrpc_types.ReadDetails(d)
 	if err != nil {
 		return
 	}
@@ -697,7 +699,7 @@ func (c *LaboratoryClient) Open(arg0 int64) (out0 types.Counter, out1 types.Deta
 	return
 }
 
-func (c *LaboratoryClient) Read(arg0 types.Counter) (out0 int64, err error) {
+func (c *LaboratoryClient) Read(arg0 mrpc_types.Counter) (out0 int64, err error) {
 	defer func() {
 		if err != nil {
 			var zero0 int64
@@ -705,18 +707,18 @@ func (c *LaboratoryClient) Read(arg0 types.Counter) (out0 int64, err error) {
 		}
 	}()
 	w := c.client.Schema().Encoder(1)
-	argument0, referenceErr := types.ReferenceCounter(c.client, arg0)
+	argument0, referenceErr := mrpc_types.ReferenceCounter(c.client, arg0)
 	if referenceErr != nil {
 		err = referenceErr
 		return
 	}
 	if argument0.Resource == nil {
-		if !w.Begin("1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", __mrpc.ValueNil) {
+		if !w.Begin("837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", __mrpc.ValueNil) {
 			err = w.Err()
 			return
 		}
 	} else {
-		if !w.Begin("1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", __mrpc.ValueResource) {
+		if !w.Begin("837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", __mrpc.ValueResource) {
 			err = w.Err()
 			return
 		}
@@ -881,24 +883,24 @@ func __mrpcInvokeLaboratoryOpen(context *__mrpc.Context, server *__mrpc.Server, 
 		return nil, callErr
 	}
 	w := server.Schema().Encoder(2)
-	encoded0, exportErr := types.ExportCounter(context, server, result0)
+	encoded0, exportErr := mrpc_types.ExportCounter(context, server, result0)
 	if exportErr != nil {
 		return nil, exportErr
 	}
 	if encoded0.Resource == nil {
-		if !w.Begin("1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", __mrpc.ValueNil) {
+		if !w.Begin("837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", __mrpc.ValueNil) {
 			err = w.Err()
 			return
 		}
 	} else {
-		if !w.Begin("1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", __mrpc.ValueResource) {
+		if !w.Begin("837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", __mrpc.ValueResource) {
 			err = w.Err()
 			return
 		}
 		w.Resource(encoded0.Resource)
 	}
 	w.End()
-	err = types.WriteDetails(w, result1)
+	err = mrpc_types.WriteDetails(w, result1)
 	if err != nil {
 		return
 	}
@@ -913,8 +915,8 @@ func __mrpcInvokeLaboratoryRead(context *__mrpc.Context, server *__mrpc.Server, 
 		}
 	}()
 	d := arguments.Decoder(1)
-	reference0 := __mrpc.Value{Type: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", Kind: "nil"}
-	kindreference0 := d.Header("1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d")
+	reference0 := __mrpc.Value{Type: "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", Kind: "nil"}
+	kindreference0 := d.Header("837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313")
 	if kindreference0 == __mrpc.ValueResource {
 		reference0.Resource = d.Resource()
 		reference0.Kind = "resource"
@@ -922,7 +924,7 @@ func __mrpcInvokeLaboratoryRead(context *__mrpc.Context, server *__mrpc.Server, 
 		err = __mrpc.NewError("protocol", "invalid MRPC resource")
 		return
 	}
-	argument0, resolveErr := types.ResolveCounter(context, server, reference0)
+	argument0, resolveErr := mrpc_types.ResolveCounter(context, server, reference0)
 	if resolveErr != nil {
 		return nil, resolveErr
 	}

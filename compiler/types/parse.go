@@ -314,6 +314,32 @@ func (p *Parser) parseFunction(text string) (FunctionSignature, error) {
 	return sig, nil
 }
 
+func splitStructFieldText(text string) (Field, string, bool) {
+	parts := splitTopLevel(text, ':')
+	if len(parts) != 2 {
+		return Field{}, "", false
+	}
+	name, embedded := strings.CutPrefix(strings.TrimSpace(parts[0]), "embedded ")
+	field := Field{Name: strings.TrimSpace(name), Embedded: embedded}
+	if dot := strings.LastIndexByte(field.Name, '.'); dot >= 0 {
+		field.PackagePath, field.Name = field.Name[:dot], field.Name[dot+1:]
+	}
+	fieldType := strings.TrimSpace(parts[1])
+	if strings.HasSuffix(fieldType, "`") {
+		open := strings.LastIndex(fieldType[:len(fieldType)-1], "`")
+		if open < 0 {
+			return Field{}, "", false
+		}
+		tag, err := decodeByteString(fieldType[open+1 : len(fieldType)-1])
+		if err != nil {
+			return Field{}, "", false
+		}
+		field.Tag = tag
+		fieldType = strings.TrimSpace(fieldType[:open])
+	}
+	return field, fieldType, field.Name != "" && fieldType != ""
+}
+
 func (p *Parser) parseStruct(text string) (TypeRef, error) {
 	inner := strings.TrimSpace(text[len("struct{") : len(text)-1])
 	node := TypeNode{Kind: Struct}
@@ -321,7 +347,7 @@ func (p *Parser) parseStruct(text string) (TypeRef, error) {
 		if strings.TrimSpace(part) == "" {
 			continue
 		}
-		name, fieldType, tag, embedded, valid := splitStructFieldText(part)
+		field, fieldType, valid := splitStructFieldText(part)
 		if !valid {
 			return TypeRef{}, fmt.Errorf("malformed struct field %q", part)
 		}
@@ -329,11 +355,8 @@ func (p *Parser) parseStruct(text string) (TypeRef, error) {
 		if err != nil {
 			return TypeRef{}, err
 		}
-		owner := ""
-		if dot := strings.LastIndexByte(name, '.'); dot >= 0 {
-			owner, name = name[:dot], name[dot+1:]
-		}
-		node.Fields = append(node.Fields, Field{Name: name, Type: ref, Tag: tag, Embedded: embedded, PackagePath: owner})
+		field.Type = ref
+		node.Fields = append(node.Fields, field)
 	}
 	return p.node(node, text)
 }

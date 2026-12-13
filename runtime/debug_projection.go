@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/d7z-team/mini-go/compiler/types"
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
@@ -299,7 +300,7 @@ func projectDebugValue(value vmValue) Value {
 		out.Complex128 = &Complex128Value{Real: real(data), Imag: imag(data)}
 	case string:
 		out.Kind = ValueString
-		v := data
+		v := DebugString(data)
 		out.String = &v
 	case *vmSlice:
 		out.Kind = ValueArray
@@ -352,6 +353,7 @@ func projectDebugValue(value vmValue) Value {
 }
 
 func debugValueText(value vmValue) string {
+	var suffix string
 	switch data := value.materializedData().(type) {
 	case nil:
 		return "nil"
@@ -369,28 +371,31 @@ func debugValueText(value vmValue) string {
 	case complex128:
 		return fmt.Sprintf("(%g+%gi)", real(data), imag(data))
 	case string:
-		return data
+		return strconv.Quote(data)
 	case *vmSlice:
 		if data == nil {
-			return fmt.Sprintf("%s(len=0)", value.Type)
+			suffix = "(len=0)"
+		} else {
+			suffix = fmt.Sprintf("(len=%d)", data.Len)
 		}
-		return fmt.Sprintf("%s(len=%d)", value.Type, data.Len)
 	case *vmArray:
-		return fmt.Sprintf("%s(len=%d)", value.Type, data.Len)
+		suffix = fmt.Sprintf("(len=%d)", data.Len)
 	case *vmStruct:
 		if data == nil || data.schema == nil {
-			return fmt.Sprintf("%s(fields=0)", value.Type)
+			suffix = "(fields=0)"
+		} else {
+			suffix = fmt.Sprintf("(fields=%d)", len(data.schema.fields))
 		}
-		return fmt.Sprintf("%s(fields=%d)", value.Type, len(data.schema.fields))
 	case *vmMap:
 		if data == nil {
-			return fmt.Sprintf("%s(len=0)", value.Type)
+			suffix = "(len=0)"
+		} else {
+			suffix = fmt.Sprintf("(len=%d)", data.length())
 		}
-		return fmt.Sprintf("%s(len=%d)", value.Type, data.length())
 	default:
 		if !value.Type.Valid() {
 			return fmt.Sprintf("%T", data)
 		}
-		return value.Type.String()
 	}
+	return types.DisplayTypeText(value.Type.String()) + suffix
 }

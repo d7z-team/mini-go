@@ -35,7 +35,7 @@ npm --prefix playground/runtime-typescript run format
 `make lint` 同时检查依赖边界、标准库文件摘要、API 快照和生成文档。以下命令可单独验证 Go 包。
 
 ```bash
-make test TEST_PACKAGES='./compiler/semantic' TEST_FLAGS='-run TestName'
+make test TEST_PACKAGES='./compiler/semantic' TEST_FLAGS='-run TestAnalyzeBuildsOrdinaryExpressionTypeFacts'
 make test TEST_PACKAGES='./rpc/... ./integrations'
 make race TEST_PACKAGES='./rpc/...'
 make lint test build
@@ -101,12 +101,13 @@ make doc
 | [指令契约](runtime/bytecode/opcode_contract.go)、[描述符](runtime/bytecode/descriptor.go)、[载荷](runtime/bytecode/payload.go) | 同步三端指令编号、签名与效果。核对求值顺序、控制流、计费与调试 PC |
 | [反射原语](runtime/bytecode/intrinsic.go)、可选计算指令 | 核对子操作编号、装箱和结果类型。能力守卫与源码回退见[汇编语料](testdata/runtime/source/stdlib_asm_dispatch/main.mgo) |
 | [代码区段](runtime/bytecode/sections.go) | 指令、块和操作数按版本与规范 ULEB128 u32 编码。核对宽度、计数、截断和尾随数据 |
-| [包体生成器](cmd/mini-go-dev/bytecode_binary.go) | 从 Go 模型生成 Go/Rust 编解码和 TypeScript 读取表。核对 `MGB` 版本、区段目录、字段掩码及 nil 和空集合 |
+| [包体生成器](cmd/mini-go-dev/bytecode_binary.go) | 从 Go 模型生成 Go/Rust 编解码和 TypeScript 读取表。核对 `MGB` v6 版本、区段目录、字段掩码及 nil 和空集合 |
 | [JSON 生成器](cmd/mini-go-dev/bytecode_json.go) | 检查重复键、未知字段、null 与嵌套动态数据。用通用 schema 和 `encoding/json` 对照 |
 
 外层 JSON 以规范带填充的 base64 字符串携带包体，包摘要覆盖实际编码。镜像摘要按 UTF-8 字节顺序遍历清单中的模块。
 `bytecode.CanonicalJSON` 用于诊断展示，交付执行产物用 `EncodeJSON` 和 `EncodeExecutionImage`。
-修改格式时同时更新版本和[共享测试数据](testdata/README.md)，核对三端加载与错误处理。
+标签与反射字段记录在 MGB 包内按长度存储原始字节，JSON 和规范类型文本使用带填充的标准 Base64。
+显示类型使用 Go 引号转义。修改格式时同时更新版本和[共享测试数据](testdata/README.md)，核对三端加载与错误处理。
 
 ### 外部参考
 
@@ -193,6 +194,12 @@ CLI 缓存路径由 `MINIGO_CACHE` 配置，用户操作和自定义 backend 接
 磁盘后端在共享写锁内发布内容对象与 action。超出容量时优先淘汰较旧的记录，移除对象前先移除引用它的
 action。覆盖已有 action 时复用其容量。中断后下次写入会重算占用。读取期间发生淘汰时，编译器将缺失对象作为 cache miss。
 进程内编译缓存按代码、符号和编译元数据估算保留容量。符号和导出 JSON 在写入序列化后端时生成。
+
+自定义 [Cache](compiler/cache/action.go) 的包编译操作接收 `CompileAction`。用 `Action.Prepare()`
+冻结输入，查找、加锁和保存复用同一快照。`Inputs()` 返回独立副本，`ID()`、`Key()` 和
+`MaterialJSON()` 从快照取得身份和诊断材料。`compiler.Result.Packages` 中的
+[包句柄](compiler/cache/compiled_package.go)通过 `Code()` 共享冻结代码。需要修改副本时用
+`Code().Copy()`、`CopyExports()` 或 `CopySymbols()`。
 
 ### 缓存诊断
 
@@ -286,22 +293,26 @@ self time。宿主分配使用 CPU/heap sampling 分析，不能用 guest alloca
 并以 context 补齐状态中未设置的组。FFI 的参数、结果与 provider 事件沿用其二进制 envelope，
 原生调用 context 和 VM scope 各自归所属 owner 管理。
 
-Endpoint 使用 `minigo.rpc.endpoint.v13`。`MGRP` 版本 2 按消息种类编码，
-`MGRF` 版本 1 承载物理分片。`minigo.rpc.contract.v3` 的方法描述固定交付方式，
-Bind 固定 method slot 和生成的 `ValueTypes` 类型表；
-Call 使用方法序号，schema codec 用短序号表达值类型。生成 codec 直接读写类型化字节，
-`EncodedValues` 保留不可变载荷与资源位置；跨词汇表只流式转换类型头。动态 API 按需构造 Value。
+Endpoint 使用 `minigo.rpc.endpoint.v13`。`MGRP` v2 按消息种类编码，`MGRF` v1 承载物理分片。
+`minigo.rpc.contract.v4` 的方法描述固定交付方式。Bind 确定方法槽位和生成的 `ValueTypes` 类型表，
+Call 使用方法序号，schema codec 用短序号表达值类型。
+
+MRPC 身份域为 `minigo.mrpc.contract.v5`。标量 `bytestring` 有独立类型槽，线格式复用 `ValueBytes`。
+[Go 和 Mini-Go 共用编解码生成逻辑](tooling/mrpc/gen/go_codec.go)，按字段编号读写类型化字节。
+`EncodedValues` 保存不可变载荷与资源位置。跨类型表时只转换类型头，动态 API 按需构造 Value。
 MRPC FFI envelope 为 `minigo.mrpc.ffi/v6`，参数、结果和 provider 事件使用所属绑定的 schema。类型表、metadata、交付模式和 credit 修改需同步三端
 及[共享 wire 语料](testdata/rpc/wire)。类型表计费和结果字节计费以编码大小为依据，
 对象数量与值深度／元素上限分别约束元数据和动态结构。
 
 Go 的[值编解码](rpc/value_codec.go)拥有动态与 typed 共用的 wire kind，
 [raw 载荷](rpc/encoded.go)负责校验、类型头转换和资源位置映射；两者独立于 Endpoint 分帧。
-共享 schema 语料同时核对动态解码、raw 解码和词汇表转换；varint fuzz 以标准库重新编码作为规范形式的独立参照。
+公开解析入口在复制前检查消息大小，成功后持有独立字节。Go 动态解码在分配集合前预留子元素额度，
+每个 map 项计入键和值。[Mini-Go 动态接口](stdlib/src/rpc/codec.mgo)复用[类型化编解码器](stdlib/src/rpc/encoded.mgo)，
+在校验完整载荷后构造值树。共享语料覆盖动态解码、类型化解析与词汇表转换。
 
 数据消息的开始顺序单调递增，完成顺序允许交错；请求 ID 在首个分片校验。
 发送按需物化一个分片，控制流最多连续推进 4 次后让可发送数据前进。
-接收额度由组装器转交给调用或待处理回复，消费后通过 credit 控制帧归还。
+接收额度由组装器转交给调用或待处理回复。Go Endpoint 在写出成功或失败回复前先发送对应的 credit 控制帧。
 临时结果持有字节计费直至决策、绑定关闭、租约到期或连接清理；测试同时核对这些路径的预算归还。
 
 ### 跨后端调试输入

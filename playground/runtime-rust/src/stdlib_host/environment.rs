@@ -3,17 +3,17 @@ use crate::rpc::*;
 use std::{collections::BTreeMap, sync::Arc};
 
 pub struct Environment {
-    values: BTreeMap<String, String>,
+    values: BTreeMap<Vec<u8>, Vec<u8>>,
 }
 impl Environment {
-    pub fn snapshot(entries: impl IntoIterator<Item = String>) -> Self {
+    pub fn snapshot(entries: impl IntoIterator<Item = Vec<u8>>) -> Self {
         Self {
             values: entries
                 .into_iter()
                 .filter_map(|entry| {
-                    entry
-                        .split_once('=')
-                        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+                    let bytes = entry.as_slice();
+                    let i = bytes.iter().position(|&b| b == b'=')?;
+                    Some((bytes[..i].to_vec(), bytes[i + 1..].to_vec()))
                 })
                 .collect(),
         }
@@ -23,7 +23,7 @@ impl Environment {
     }
 }
 impl OsEnvironmentHandler for Environment {
-    fn lookup(&self, context: CallContext, key: String) -> BoxFuture<'_, Result<(String, bool)>> {
+    fn lookup(&self, context: CallContext, key: Vec<u8>) -> BoxFuture<'_, Result<(Vec<u8>, bool)>> {
         Box::pin(async move {
             context.check()?;
             Ok(self

@@ -166,9 +166,9 @@ func (r *ReflectionLayouts) Layout(ref TypeRef) (LogicalLayout, bool) {
 }
 
 // FieldRecords encodes a relative index and variable-length field records in
-// a UTF-8 string. Index digits use seven bits, offset digits use six bits and
+// a byte string. Index digits use seven bits, offset digits use six bits and
 // a continuation flag. The name terminator leaves the full remaining tag intact.
-func FieldRecords(fields []Field, offsets []uint64) string {
+func FieldRecords(fields []Field, offsets []uint64) ByteString {
 	if len(fields) == 0 {
 		return ""
 	}
@@ -205,7 +205,7 @@ func FieldRecords(fields []Field, offsets []uint64) string {
 		out.WriteByte(flags)
 		out.WriteString(f.Name)
 		out.WriteByte(0)
-		out.WriteString(f.Tag)
+		out.WriteString(string(f.Tag))
 	}
-	return out.String()
+	return ByteString(out.String())
 }

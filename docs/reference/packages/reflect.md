@@ -1301,7 +1301,7 @@ Bool returns v's underlying value. It panics if v's kind is not [Bool](reflect.m
 func (value Value) Bytes() []byte
 ```
 
-Bytes returns v's underlying value as a byte slice.
+Bytes returns the underlying bytes of a slice or addressable array.
 
 #### func Value.Call
 

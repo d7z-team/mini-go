@@ -369,9 +369,12 @@ func TestReflectConvertibleToAndValueConvert(t *testing.T) {
 		t.Fatalf("Value.Convert should convert []byte to string")
 	}
 	invalid := reflect.Value{}
-	if invalid.CanConvert(intType) {
-		t.Fatalf("invalid Value should not CanConvert")
-	}
+	expectPanic(t, func() {
+		invalid.CanConvert(intType)
+	})
+	expectPanic(t, func() {
+		invalid.CanInterface()
+	})
 	expectPanic(t, func() {
 		_ = invalid.Convert(intType)
 	})

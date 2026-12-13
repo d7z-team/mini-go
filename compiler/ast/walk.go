@@ -122,7 +122,7 @@ func walkNodes(program *Program, block *BlockStmt, visitExpr func(*Expression) b
 		for _, fields := range [][]Field{typ.Params, typ.Results, typ.Fields} {
 			for i := range fields {
 				if measure != nil {
-					measure(128, fields[i].Name, fields[i].NameID.Text, fields[i].Tag, fields[i].Span.Start.File, fields[i].Span.End.File)
+					measure(128, fields[i].Name, fields[i].NameID.Text, string(fields[i].Tag), fields[i].Span.Start.File, fields[i].Span.End.File)
 					measure(0, fields[i].NameID.Span.Start.File, fields[i].NameID.Span.End.File)
 				}
 				walkType(&fields[i].Type)
@@ -167,7 +167,7 @@ func walkNodes(program *Program, block *BlockStmt, visitExpr func(*Expression) b
 		}
 		if function.Receiver != nil {
 			if measure != nil {
-				measure(128, function.Receiver.Name, function.Receiver.NameID.Text, function.Receiver.Tag)
+				measure(128, function.Receiver.Name, function.Receiver.NameID.Text, string(function.Receiver.Tag))
 				measure(0, function.Receiver.Span.Start.File, function.Receiver.Span.End.File, function.Receiver.NameID.Span.Start.File, function.Receiver.NameID.Span.End.File)
 			}
 			walkType(&function.Receiver.Type)
@@ -182,7 +182,7 @@ func walkNodes(program *Program, block *BlockStmt, visitExpr func(*Expression) b
 		for _, fields := range [][]Field{function.Params, function.Results} {
 			for i := range fields {
 				if measure != nil {
-					measure(128, fields[i].Name, fields[i].NameID.Text, fields[i].Tag, fields[i].Span.Start.File, fields[i].Span.End.File)
+					measure(128, fields[i].Name, fields[i].NameID.Text, string(fields[i].Tag), fields[i].Span.Start.File, fields[i].Span.End.File)
 					measure(0, fields[i].NameID.Span.Start.File, fields[i].NameID.Span.End.File)
 				}
 				walkType(&fields[i].Type)

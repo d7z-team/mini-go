@@ -251,7 +251,7 @@ func FormatStructField(field Field, typeText string) string {
 		name = "embedded " + name
 	}
 	if field.Tag != "" {
-		typeText += " `" + field.Tag + "`"
+		typeText += " `" + field.Tag.Base64() + "`"
 	}
 	return name + ":" + typeText
 }

@@ -549,8 +549,11 @@ func (heap *managedHeap) copyNursery(epoch uint64, collection *managedCollection
 		to.partner, from.partner = fromID, toID
 		from.kind, from.used = managedSparePage, 0
 		if heap.poisonCollected {
-			for offset := range from.data {
-				from.data[offset] = managedCopyPoison
+			// Fill the whole page without a separate race check per byte.
+			data := from.data
+			data[0] = managedCopyPoison
+			for filled := 1; filled < len(data); filled *= 2 {
+				copy(data[filled:], data[:filled])
 			}
 		}
 	}

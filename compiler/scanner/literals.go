@@ -93,12 +93,20 @@ func (s *scanner) scanEscape(literalStart int) bool {
 	}
 	r, size := s.peekRune()
 	switch r {
-	case 'a', 'b', 'f', 'n', 'r', 't', 'v', '\\', '\'', '"':
+	case '\'', '"':
+		if byte(r) != s.file.Text[literalStart] {
+			s.offset += size
+			s.addDiagnostic("scanner.escape.invalid", "invalid escape sequence", start, s.offset)
+			return false
+		}
+		fallthrough
+	case 'a', 'b', 'f', 'n', 'r', 't', 'v', '\\':
 		s.offset += size
 		return true
 	case 'x':
 		s.offset += size
-		return s.scanFixedHexEscape(start, 2)
+		_, ok := s.scanHexEscape(start, 2)
+		return ok
 	case 'u':
 		s.offset += size
 		return s.scanUnicodeEscape(start, 4)
@@ -113,11 +121,6 @@ func (s *scanner) scanEscape(literalStart int) bool {
 		s.addDiagnostic("scanner.escape.invalid", "invalid escape sequence", start, s.offset)
 		return false
 	}
-}
-
-func (s *scanner) scanFixedHexEscape(start, digits int) bool {
-	_, ok := s.scanFixedHexEscapeValue(start, digits)
-	return ok
 }
 
 func (s *scanner) scanOctalEscape(start int) bool {
@@ -144,7 +147,7 @@ func (s *scanner) scanOctalEscape(start int) bool {
 }
 
 func (s *scanner) scanUnicodeEscape(start, digits int) bool {
-	value, ok := s.scanFixedHexEscapeValue(start, digits)
+	value, ok := s.scanHexEscape(start, digits)
 	if !ok {
 		return false
 	}
@@ -155,7 +158,7 @@ func (s *scanner) scanUnicodeEscape(start, digits int) bool {
 	return true
 }
 
-func (s *scanner) scanFixedHexEscapeValue(start, digits int) (int, bool) {
+func (s *scanner) scanHexEscape(start, digits int) (int, bool) {
 	value := 0
 	for i := 0; i < digits; i++ {
 		if s.offset >= len(s.file.Text) {

@@ -53,6 +53,10 @@ try {
 无法继续等待时才使用 `runtime.terminate()`。
 
 带参数的入口可用包导出的 `values.int(10n)` 等构造实参并传入 `runtime.start(name, args)`。
+`values.string("中文")` 编码 UTF-8 文本，遇到未配对的代理项会报错。
+`values.string(Uint8Array.of(255, 0, 128, 97))` 将视图中的字节复制为 Mini-Go 字符串。
+`values.bytes` 构造 `[]byte`。
+
 64 位 guest 整数使用 `bigint`，字节使用 `Uint8Array`。返回的 `Snapshot` 独立拥有数据，并用 `objects` 和
 `HostAddress` 保留对象别名与循环。执行镜像、调用参数和补丁输入在 Worker 边界复制，调用方保留原始
 buffer 的所有权。调用参数中的宿主值可以共享子对象，但不能包含循环引用或已 detach 的 `ArrayBuffer`。
@@ -83,7 +87,7 @@ RPC 和调试入口分别为 `/sdk/browser/rpc.js`、`/sdk/browser/tools.js`。�
 入口会按相对路径加载代码块和 Worker。`createRuntime` 的 `workerUrl` 可指定自托管的 VM Worker 地址。
 业务镜像和调试文件可独立部署。
 
-## 宿主能力与热更新
+## 宿主能力
 
 在上面的 `createRuntime` 选项中加入 `provider`，由调用方线程处理路由、二进制载荷和取消信号。
 
@@ -105,12 +109,14 @@ const options: Options = {
 通过 `consumed` 或 `discard` 收到一次结果交付决定。两个入口都应响应 `AbortSignal`，Worker 模块的
 `close` 负责回收尚未释放的资源。
 
-需要热更新时，初版与候选镜像均使用 Go CLI 的 `-code-mode reloadable` 构建；默认 Fixed 固定 guest 代码图，
-变量和集合仍正常可变。`runtime.patch(nextImage)` 会先校验候选镜像，再在安全点原子发布。已有命名结构的字段变更会返回
-`type_shape_changed`，当前程序继续运行。每个 execution 在开始时固定其 revision，它的 frame、后续命名
-调用、closure 和 defer 都使用该 revision，
-补丁提交后新启动的 execution 使用新 revision。相同 ID 且类型相同的 global 保持状态，新增或类型变化的
-global 使用新存储。
+## 热更新
+
+初版与候选镜像均使用 Go CLI 的 `-code-mode reloadable` 构建。
+`runtime.patch(nextImage)` 会先校验候选镜像，再在安全点原子发布。已有命名结构的字段变更会返回
+`type_shape_changed`，当前程序继续运行。执行版本在启动时确定，运行中的调用帧、闭包和 defer 继续使用原版本。
+新启动的执行使用新版本。标识和类型均相同的全局变量保留原值。
+
+## 资源限制与计算指令
 
 `limits` 的默认值包括 64 MiB guest 存储、128 MiB 已计费驻留容量、256 个 task、512 层调用、
 1024 个待处理事件、8 个 revision 和 1024 个动态类型（合计至多 4 MiB）。
@@ -158,7 +164,11 @@ try {
 独立使用 `@d7z-team/mini-go/rpc` 时，`connectRPC(url, options)` 在单独的 RPC Worker 中建立连接。生成的 TypeScript
 binding 可以通过 `RPCConnection.bind` 使用远端服务，也可以通过 `publish` 提供服务。
 
-64 位 MRPC 整数使用 `bigint`。`close()` 等待本地 binding、publication 和 resource 清理；使用过程中创建的
+64 位 MRPC 整数使用 `bigint`。MRPC 的 `bytestring` 对应 `Uint8Array`。
+`Schema.parse` 复制输入视图范围内的字节，支持 Node 的 `Buffer` 子视图。
+`EncodedValues.bytes()` 与 `ValueDecoder.bytes()` 返回独立副本。
+
+`close()` 等待本地 binding、publication 和 resource 清理；使用过程中创建的
 resource 应显式关闭。操作可以通过 `timeoutMs` 或 `AbortSignal` 取消，连接关闭等待只影响调用方的等待，不会
 跳过已经开始的资源清理。
 
@@ -168,8 +178,8 @@ resource 应显式关闭。操作可以通过 `timeoutMs` 或 `AbortSignal` 取�
 
 契约生成与完整调用示例见 [RPC 指南](../../RPC.md#typescript--javascript)。
 
+构建和测试流程见[开发指南](../../DEVELOPMENT.md#typescript-runtime)。
+
 ## 许可证
 
 项目使用 [MIT License](LICENSE)。分发包附带的版权声明见 [Go License](LICENSE-Go)。
-
-构建、测试和发布流程见[开发指南](../../DEVELOPMENT.md#typescript-runtime)。

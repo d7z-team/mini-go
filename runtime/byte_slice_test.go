@@ -36,7 +36,7 @@ func TestByteSliceCopyPreservesOverlappingViews(t *testing.T) {
 			if err != nil || copied.scalar != 4 {
 				t.Fatalf("compact=%t %s: copy=%v, %v", compact, direction, copied, err)
 			}
-			text, _, err := module.convertByteSliceToString(parent)
+			text, err := module.convertValue(parent, "String")
 			if err != nil || text.Data != want {
 				t.Fatalf("compact=%t %s: got %v, want %q (%v)", compact, direction, text.Data, want, err)
 			}
@@ -74,38 +74,16 @@ func TestByteSliceCopyOverInlineStorage(t *testing.T) {
 	}
 }
 
-func TestCompactByteSliceConversionPreservesValueSemantics(t *testing.T) {
+func TestByteSliceConversionOwnsBackingSharedByViews(t *testing.T) {
 	module := &moduleInstance{}
-	first, err := convertStringToByteSlice(newVMValue("String", "go"), "Slice<Uint8>")
+	source := newVMValue("String", "mini")
+	value, err := module.convertValue(source, "Slice<Uint8>")
 	if err != nil {
-		t.Fatalf("convert first byte slice: %v", err)
+		t.Fatal(err)
 	}
-	second, err := convertStringToByteSlice(newVMValue("String", "go"), "Slice<Uint8>")
+	other, err := module.convertValue(source, "Slice<Uint8>")
 	if err != nil {
-		t.Fatalf("convert second byte slice: %v", err)
-	}
-	if _, err := setIndexValue(module, first, newVMValue("Int", int64(0)), newVMValue("Uint8", uint64('n'))); err != nil {
-		t.Fatalf("write first byte slice: %v", err)
-	}
-
-	firstText, _, err := module.convertByteSliceToString(first)
-	if err != nil {
-		t.Fatalf("convert first slice to string: %v", err)
-	}
-	secondText, _, err := module.convertByteSliceToString(second)
-	if err != nil {
-		t.Fatalf("convert second slice to string: %v", err)
-	}
-	if firstText.Data != "no" || secondText.Data != "go" {
-		t.Fatalf("independent conversions changed together: first=%q second=%q", firstText.Data, secondText.Data)
-	}
-}
-
-func TestCompactByteSliceHeadersShareBacking(t *testing.T) {
-	module := &moduleInstance{}
-	value, err := convertStringToByteSlice(newVMValue("String", "mini"), "Slice<Uint8>")
-	if err != nil {
-		t.Fatalf("convert byte slice: %v", err)
+		t.Fatal(err)
 	}
 	view, err := sliceValue(module, value, newVMValue("Int", int64(1)), newVMValue("Int", int64(3)), vmValue{})
 	if err != nil {
@@ -114,12 +92,16 @@ func TestCompactByteSliceHeadersShareBacking(t *testing.T) {
 	if _, err := setIndexValue(module, view, newVMValue("Int", int64(0)), newVMValue("Uint8", uint64('a'))); err != nil {
 		t.Fatalf("write byte view: %v", err)
 	}
-	text, _, err := module.convertByteSliceToString(value)
+	text, err := module.convertValue(value, "String")
 	if err != nil {
 		t.Fatalf("convert updated slice to string: %v", err)
 	}
 	if text.Data != "mani" {
 		t.Fatalf("slice view did not share backing: got %q", text.Data)
+	}
+	unchanged, err := module.convertValue(other, "String")
+	if err != nil || unchanged.Data != source.Data {
+		t.Fatalf("independent conversion: %q, %v", unchanged.Data, err)
 	}
 }
 
@@ -133,7 +115,7 @@ func TestAppendExpandedStringWritesDirectlyToByteSlice(t *testing.T) {
 	if err != nil {
 		t.Fatalf("append expanded string: %v", err)
 	}
-	text, _, err := module.convertByteSliceToString(result)
+	text, err := module.convertValue(result, "String")
 	if err != nil {
 		t.Fatalf("convert appended slice: %v", err)
 	}

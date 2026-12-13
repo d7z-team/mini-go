@@ -9,88 +9,63 @@ import (
 
 func (m *moduleInstance) isByteSliceType(typ any) bool {
 	elem, ok := m.resolvedRuntimeType(typ).SliceElem()
-	return ok && elem.Primitive(types.PrimitiveUint8)
+	return ok && m.resolvedRuntimeType(elem).Primitive(types.PrimitiveUint8)
 }
 
-func (m *moduleInstance) isRuneSliceType(typ any) bool {
+// textSliceElement preserves the declared element type of []byte and []rune views.
+func (m *moduleInstance) textSliceElement(typ vmType) vmType {
 	elem, ok := m.resolvedRuntimeType(typ).SliceElem()
-	return ok && elem.Primitive(types.PrimitiveInt32)
+	if ok {
+		elem = m.resolvedRuntimeType(elem)
+		if elem.Primitive(types.PrimitiveUint8) || elem.Primitive(types.PrimitiveInt32) {
+			return elem
+		}
+	}
+	return vmType{}
 }
 
-func convertStringToByteSlice(value vmValue, target any) (vmValue, error) {
-	if !value.Type.Primitive(types.PrimitiveString) {
-		return vmValue{}, fmt.Errorf("cannot convert %s to %s", value.Type, target)
-	}
+func stringToSlice(value vmValue, target, elem vmType) (vmValue, error) {
 	text, ok := value.payload().(string)
 	if !ok {
 		return vmValue{}, errors.New("invalid String value")
 	}
-	return newByteSliceValue(target, text), nil
-}
-
-func convertStringToRuneSlice(value vmValue, target any) (vmValue, error) {
-	if !value.Type.Primitive(types.PrimitiveString) {
-		return vmValue{}, fmt.Errorf("cannot convert %s to %s", value.Type, target)
-	}
-	text, ok := value.payload().(string)
-	if !ok {
-		return vmValue{}, errors.New("invalid String value")
+	if elem.Primitive(types.PrimitiveUint8) {
+		return newByteSliceValue(target, text), nil
 	}
 	out := make([]vmValue, 0, len(text))
 	for _, r := range text {
-		out = append(out, newVMValue("Int32", int64(r)))
+		out = append(out, newVMValue(elem, int64(r)))
 	}
 	return newOwnedSliceValue(target, out), nil
 }
 
-func (m *moduleInstance) convertByteSliceToString(value vmValue) (vmValue, bool, error) {
-	if !m.isByteSliceType(value.Type) {
-		return vmValue{}, false, nil
-	}
-	slice, ok := value.payload().(*vmSlice)
-	if !ok {
-		return vmValue{}, true, fmt.Errorf("invalid %s value", value.Type)
-	}
-	if slice != nil && slice.byteBacked() {
-		text := string(slice.bytes())
-		return newVMValue("String", text), true, nil
-	}
-	items, _ := sliceValues(value)
-	out := make([]byte, len(items))
-	for i, item := range items {
-		item, err := m.coerceAssignableValue(item, "Uint8")
-		if err != nil {
-			return vmValue{}, true, fmt.Errorf("byte slice element %d: %w", i, err)
-		}
-		n, err := numericAsUint64(item)
-		if err != nil {
-			return vmValue{}, true, fmt.Errorf("byte slice element %d: %w", i, err)
-		}
-		out[i] = byte(n)
-	}
-	return newVMValue("String", string(out)), true, nil
-}
-
-func (m *moduleInstance) convertRuneSliceToString(value vmValue) (vmValue, bool, error) {
-	if !m.isRuneSliceType(value.Type) {
-		return vmValue{}, false, nil
+func sliceToString(value vmValue, target, elem vmType) (vmValue, error) {
+	bytes := elem.Primitive(types.PrimitiveUint8)
+	if slice, ok := value.payload().(*vmSlice); bytes && ok && slice.byteBacked() {
+		return newVMValue(target, string(slice.bytes())), nil
 	}
 	items, ok := sliceValues(value)
 	if !ok {
-		return vmValue{}, true, fmt.Errorf("invalid %s value", value.Type)
+		return vmValue{}, fmt.Errorf("invalid %s value", value.Type)
+	}
+	if bytes {
+		out := make([]byte, len(items))
+		for i, item := range items {
+			n, err := numericAsUint64(item)
+			if err != nil {
+				return vmValue{}, fmt.Errorf("byte slice element %d: %w", i, err)
+			}
+			out[i] = byte(n)
+		}
+		return newVMValue(target, string(out)), nil
 	}
 	out := make([]rune, len(items))
 	for i, item := range items {
-		item, err := m.coerceAssignableValue(item, "Int32")
-		if err != nil {
-			return vmValue{}, true, fmt.Errorf("rune slice element %d: %w", i, err)
-		}
 		n, err := numericAsInt64(item)
 		if err != nil {
-			return vmValue{}, true, fmt.Errorf("rune slice element %d: %w", i, err)
+			return vmValue{}, fmt.Errorf("rune slice element %d: %w", i, err)
 		}
 		out[i] = rune(n)
 	}
-	text := string(out)
-	return newVMValue("String", text), true, nil
+	return newVMValue(target, string(out)), nil
 }

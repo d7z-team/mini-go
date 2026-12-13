@@ -111,7 +111,7 @@ func (a *analyzer) evaluateConstantObject(id ObjectID) (constant.Value, bool) {
 	}
 	if declared := a.resolvedType(binding.typ); declared.Valid() {
 		if !a.constantValueFits(value, declared, false) {
-			a.addDiagnostic("semantic.const.representable", "constant is not representable by "+types.FormatWithTable(a.info.TypeTable, declared), binding.expr.Span)
+			a.addDiagnostic("semantic.const.representable", "constant is not representable by "+types.DisplayType(a.info.TypeTable, declared), binding.expr.Span)
 			a.constantStates[id] = constantFailed
 			return constant.Value{}, false
 		}

@@ -70,7 +70,12 @@ func (filesystem *RootedFilesystem) ReadDir(name string) ([]fs.DirEntry, error) 
 		return nil, err
 	}
 	defer unlock()
-	return fs.ReadDir(root.FS(), name)
+	file, err := root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return file.ReadDir(-1)
 }
 
 func (filesystem *RootedFilesystem) Mkdir(name string, perm fs.FileMode) error {
@@ -80,6 +85,30 @@ func (filesystem *RootedFilesystem) Mkdir(name string, perm fs.FileMode) error {
 	}
 	defer unlock()
 	return root.Mkdir(name, perm)
+}
+
+func (filesystem *RootedFilesystem) MkdirAll(name string, perm fs.FileMode) error {
+	root, unlock, err := filesystem.lockedRoot()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return root.MkdirAll(name, perm)
+}
+
+func (filesystem *RootedFilesystem) RemoveAll(name string) error {
+	if name == "" {
+		return nil
+	}
+	if !removablePath(name) {
+		return &fs.PathError{Op: "RemoveAll", Path: name, Err: fs.ErrInvalid}
+	}
+	root, unlock, err := filesystem.lockedRoot()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return root.RemoveAll(name)
 }
 
 func (filesystem *RootedFilesystem) Remove(name string) error {

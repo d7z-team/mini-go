@@ -1,0 +1,168 @@
+package main
+
+import (
+	"math"
+	"reflect"
+)
+
+type Octet byte
+type Letter rune
+type Text string
+type A int
+type B int
+type P *A
+type Q *A
+type F func(int) int
+type G func(int) int
+type Arr [2]int
+type C chan int
+type Send chan<- int
+type hidden struct{ data []Octet }
+
+type runner interface{ Run() }
+
+func (A) Run() {}
+func runAs[T interface {
+	~int
+	Run()
+}](v T) runner { return runner(v) }
+
+func pointer[T *A](p T) *B { return (*B)(p) }
+func retag[T struct {
+	X int "a"
+}](s T) struct {
+	X int "b"
+} {
+	return struct {
+		X int "b"
+	}(s)
+}
+
+func panics(f func()) (yes bool) {
+	defer func() { yes = recover() != nil }()
+	f()
+	return
+}
+
+func Main() int {
+	var wide int64 = 0x100000041
+	var high uint64 = 0x8000000000000041
+	if string(wide) != "\ufffd" || string(high) != "\ufffd" || string(rune(wide)) != "A" {
+		panic("integer width")
+	}
+	if reflect.ValueOf(wide).Convert(reflect.TypeOf("")).String() != "\ufffd" {
+		panic("integer reflection")
+	}
+	a := A(1)
+	if runAs(a) != a {
+		panic("constraint methods")
+	}
+	*pointer(&a) = 40
+	q := Q(P(&a))
+	var f F = func(i int) int { return i + int(*q) }
+	var nilF F
+	if G(f)(2) != 42 || G(nilF) != nil || retag(struct {
+		X int "a"
+	}{42}).X != 42 {
+		panic("defined conversions")
+	}
+	data := [3]byte{0, 1, 2}
+	view := reflect.ValueOf(&data).Elem().Bytes()
+	view[1] = 42
+	if data[1] != 42 {
+		panic("array view")
+	}
+	octets := []Octet("ab\xff")
+	v := reflect.ValueOf(&octets).Elem()
+	v.Bytes()[1] = 'c'
+	text := reflect.TypeOf(Text(""))
+	if string(octets) != "ac\xff" || v.Convert(text).Type() != text || v.Convert(text).String() != "ac\xff" || v.CanConvert(reflect.TypeOf([]byte{})) {
+		panic("byte identity")
+	}
+	v.SetBytes(view[1:2])
+	view[1] = 43
+	if octets[0] != 43 || cap(octets) != 2 || string([]Letter("\xffa")) != "\ufffda" {
+		panic("slice header")
+	}
+	var letters [2]Octet
+	if reflect.Copy(reflect.ValueOf(&letters).Elem(), reflect.ValueOf("hi")) != 2 || string(letters[:]) != "hi" {
+		panic("string copy")
+	}
+	src := reflect.ValueOf([2]int{1, 2})
+	dst := [2]int{}
+	if reflect.Copy(reflect.ValueOf(&dst).Elem(), src) != 2 || dst[1] != 2 {
+		panic("array copy")
+	}
+	empty := reflect.ValueOf([]int(nil))
+	if reflect.Copy(empty, src) != 0 || reflect.AppendSlice(reflect.ValueOf(dst[:]), empty).Len() != 2 {
+		panic("nil slice")
+	}
+	if !empty.Convert(reflect.TypeOf((*[0]int)(nil))).IsNil() || empty.CanConvert(reflect.TypeOf(Arr{})) || !empty.Type().ConvertibleTo(reflect.TypeOf(Arr{})) {
+		panic("array bounds")
+	}
+	zeroPtr := reflect.PointerTo(reflect.ArrayOf(0, reflect.TypeOf(0)))
+	if !empty.Convert(zeroPtr).IsNil() || reflect.ValueOf([]int{}).Convert(zeroPtr).IsNil() || !reflect.TypeOf((*int)(nil)).ConvertibleTo(reflect.PointerTo(reflect.TypeOf(a))) {
+		panic("dynamic pointer")
+	}
+	b := []byte{0, 1, 2, 3}
+	tail := b[1:]
+	prefix := [2]byte(tail)
+	alias := (*[2]byte)(tail)
+	alias[1] = 9
+	if prefix != [2]byte{1, 2} || len(tail) != 3 || b[2] != 9 || tail[2] != 3 {
+		panic("slice prefix")
+	}
+	short := tail[:1]
+	if !panics(func() { _ = [2]byte(short) }) || !panics(func() { _ = (*[2]byte)(short) }) {
+		panic("slice conversion length")
+	}
+	x := reflect.ValueOf(dst[:])
+	copyOf := x.Convert(reflect.TypeOf(Arr{}))
+	x.Convert(reflect.TypeOf((*Arr)(nil))).Elem().Index(0).SetInt(42)
+	if dst[0] != 42 || copyOf.Index(0).Int() != 1 {
+		panic("array sharing")
+	}
+	if reflect.ValueOf(1).CanConvert(reflect.TypeOf(complex64(0))) || reflect.ValueOf(C(nil)).CanConvert(reflect.TypeOf(Send(nil))) || reflect.ValueOf([0][]int{}).Comparable() {
+		panic("type relation")
+	}
+	m := map[float64]int{math.NaN(): 4, 1: 3}
+	reflect.ValueOf(m).Clear()
+	if len(m) != 0 {
+		panic("non-reflexive key")
+	}
+	private := reflect.ValueOf(hidden{octets}).Field(0)
+	if private.Convert(text).CanInterface() || !panics(func() { reflect.Copy(private, v) }) || !panics(func() { reflect.Copy(v, private) }) {
+		panic("visibility")
+	}
+	private.Bytes()[0] = 8
+	if octets[0] != 8 {
+		panic("private bytes")
+	}
+	private.Clear()
+	if octets[0] != 0 {
+		panic("private clear")
+	}
+	const tag = "\xff\x00`,\x80"
+	static := reflect.TypeOf(struct {
+		X int "\xff\x00`,\x80"
+	}{})
+	dynamic := reflect.StructOf([]reflect.StructField{{Name: "X", Type: reflect.TypeOf(0), Tag: tag}})
+	other := reflect.StructOf([]reflect.StructField{{Name: "X", Type: reflect.TypeOf(0), Tag: "\xfe\x00`,\x80"}})
+	if static != dynamic || string(dynamic.Field(0).Tag) != tag || dynamic == other || !dynamic.ConvertibleTo(other) || static.String() != "struct { X int \"\\xff\\x00`,\\x80\" }" {
+		panic("tag identity")
+	}
+	combined := reflect.TypeOf(struct {
+		X int "e\u0301\u00a0"
+	}{})
+	if combined.String() != "struct { X int \"e\u0301\\u00a0\" }" {
+		panic("printable tag")
+	}
+	for _, raw := range []string{"\xff", "\xfe", "\ufffd", "\ufeff", "\x00"} {
+		typ := reflect.StructOf([]reflect.StructField{{Name: "X", Type: reflect.TypeOf(0), Tag: reflect.StructTag(raw)}})
+		if string(typ.Field(0).Tag) != raw {
+			panic("dynamic tag bytes")
+		}
+	}
+	return dst[0]
+}
+func main() { println(Main()) }

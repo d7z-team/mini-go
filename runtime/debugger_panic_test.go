@@ -10,7 +10,8 @@ import (
 
 func TestDebuggerSchemaPanic(t *testing.T) {
 	artifact := ir.NewArtifact("example/module", "main")
-	artifact.Constants = []ir.Constant{{ID: "c.message", Type: testType("String"), Value: json.RawMessage(`"failed"`)}}
+	const message = "failed\xff\x00"
+	artifact.Constants = []ir.Constant{{ID: "c.message", Type: testType("String"), Value: ir.EncodeStringConstant(message)}}
 	artifact.Functions = []ir.Function{{
 		ID:        "fn.main",
 		Signature: testSignature("function() Void"),
@@ -50,8 +51,35 @@ func TestDebuggerSchemaPanic(t *testing.T) {
 	if event.Panic == nil {
 		t.Fatal("expected panic value")
 	}
-	requireDebugString(t, *event.Panic, "failed")
-	requireDebugString(t, event.Frame.Locals[0].Value, "failed")
+	requireDebugString(t, *event.Panic, message)
+	requireDebugString(t, event.Frame.Locals[0].Value, message)
+
+	vm.heap.close()
+	projected, projectErr := ProjectExecutionError(err)
+	if projectErr != nil || projected.Panic == nil {
+		t.Fatalf("panic after close: %+v, %v", projected, projectErr)
+	}
+	requireDebugString(t, *projected.Panic, message)
+	raw, err := json.Marshal(projected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded ExecutionError
+	if err := json.Unmarshal(raw, &decoded); err != nil || decoded.Panic == nil {
+		t.Fatalf("decode panic: %s %v", raw, err)
+	}
+	requireDebugString(t, *decoded.Panic, message)
+
+	limited, err := loadTestEngineWithOptions(artifact, InstanceOptions{Limits: Limits{MaxBoundaryBytes: 4}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer limited.heap.close()
+	_, err = runTestModuleExport(limited, "Main")
+	var limit ResourceLimitError
+	if !errors.As(err, &limit) || limit.Code != "execution.boundary_limit" {
+		t.Fatalf("panic over boundary limit: %v", err)
+	}
 }
 
 func TestDebuggerSchemaDeferredReturn(t *testing.T) {

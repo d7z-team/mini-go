@@ -1,7 +1,6 @@
 package lower
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/d7z-team/mini-go/compiler/ast"
@@ -50,69 +49,12 @@ func (l *lowerer) isInterfaceValueType(typ string) bool {
 	return ok && !l.isGeneralInterfaceType(typ)
 }
 
-func (l *lowerer) validateInterfaceConversion(expr ast.Expression, target string, scope *funcScope, span source.Span) bool {
-	if l.semantic.IsNil(expr) && l.isNilAssignableType(target) {
-		return true
-	}
-	source := l.expressionType(expr, scope)
-	if source == "" || target == "" || !l.isInterfaceValueType(source) || l.isInterfaceValueType(target) {
-		return true
-	}
-	l.add("hirgen.convert.interface", fmt.Sprintf("cannot convert %s to %s; use a type assertion", source, target), span)
-	return false
-}
-
-func (l *lowerer) validateConversion(expr ast.Expression, target string, scope *funcScope, span source.Span) bool {
-	if !l.validateInterfaceConversion(expr, target, scope, span) {
-		return false
-	}
+func (l *lowerer) validateConstantConversion(expr ast.Expression, target string, scope *funcScope, span source.Span) bool {
 	if raw, sourceType, ok := l.constValue(expr, scope); ok && l.constRepresentabilityTarget(target) {
 		_, _, ok := l.convertTypedConstValue(raw, sourceType, target, span)
 		return ok
 	}
-	if !l.validateSliceArrayConversion(expr, target, scope, span) {
-		return false
-	}
 	return true
-}
-
-func (l *lowerer) validateSliceArrayConversion(expr ast.Expression, target string, scope *funcScope, span source.Span) bool {
-	sourceElem, sourceIsSlice := l.sliceElementType(l.expressionType(expr, scope))
-	if !sourceIsSlice {
-		return true
-	}
-	targetElem, targetIsArray := l.conversionArrayElementType(target)
-	if !targetIsArray {
-		return true
-	}
-	if l.sameTypeIdentity(sourceElem, targetElem) {
-		return true
-	}
-	l.add("hirgen.convert.slice_array_element", fmt.Sprintf("cannot convert slice element %s to array element %s", sourceElem, targetElem), span)
-	return false
-}
-
-func (l *lowerer) sliceElementType(typ string) (string, bool) {
-	view, ok := l.typeView(typ)
-	if !ok || view.Shape() != types.Slice {
-		return "", false
-	}
-	elem, ok := view.Elem()
-	if !ok {
-		return "", false
-	}
-	return l.typeRefString(elem), true
-}
-
-func (l *lowerer) conversionArrayElementType(typ string) (string, bool) {
-	if _, elem, ok := l.arrayTypeInfo(typ); ok {
-		return elem, true
-	}
-	if arrayType, ok := l.pointerArrayType(typ); ok {
-		_, elem, ok := l.arrayTypeInfo(arrayType)
-		return elem, ok
-	}
-	return "", false
 }
 
 func (l *lowerer) isNameBound(name string, span source.Span, scope *funcScope) bool {

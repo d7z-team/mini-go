@@ -12,7 +12,7 @@ const DYNAMIC_SHAPE_CACHE_LIMIT: usize = 4096;
 pub struct ConstructedField {
     pub name: String,
     pub typ: TypeIdentity,
-    pub tag: String,
+    pub tag: Vec<u8>,
     pub embedded: bool,
 }
 
@@ -382,7 +382,9 @@ impl TypeRegistry {
                             self.write_canonical(&self.resolve(module, &field.r#type)?, text)?;
                             if !field.tag.is_empty() {
                                 text.push_str(" `");
-                                text.push_str(&field.tag);
+                                use base64::Engine;
+                                base64::engine::general_purpose::STANDARD
+                                    .encode_string(&field.tag, text);
                                 text.push('`');
                             }
                         }
@@ -529,7 +531,7 @@ impl TypeRegistry {
                                 .saturating_add(if field.tag.is_empty() {
                                     0
                                 } else {
-                                    field.tag.len() as u64 + 3
+                                    (field.tag.len() as u64).div_ceil(3) * 4 + 3
                                 })
                                 .saturating_add(reference_size(&field.r#type)?);
                         }
@@ -708,7 +710,6 @@ impl TypeRegistry {
                     let valid_name = super::names::is_identifier(&field.name);
                     if !valid_name
                         || !crate::types::names::is_exported(&field.name)
-                        || field.tag.contains('`')
                         || !names.insert(field.name.clone())
                     {
                         return Err(RuntimeError::new(
@@ -1052,7 +1053,7 @@ mod tests {
         let shape = ConstructedType::Struct(vec![ConstructedField {
             name: "Value".into(),
             typ: TypeIdentity::Primitive(wire::PrimitiveInt),
-            tag: String::new(),
+            tag: Vec::new(),
             embedded: false,
         }]);
         let first = types.construct(shape.clone(), 32, 16).unwrap();
@@ -1180,7 +1181,7 @@ mod tests {
                     tag: "json:\"字段\"".into(),
                     embedded: false,
                 }]),
-                "struct{Field:Int `json:\"字段\"`}",
+                "struct{Field:Int `anNvbjoi5a2X5q61Ig==`}",
                 1,
             ),
         ];

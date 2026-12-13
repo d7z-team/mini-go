@@ -380,32 +380,47 @@ func reflectValueCurrent(ctx intrinsicContext, args []vmValue) ([]vmValue, error
 	return reflectValueOK(reflectCopyEmbeddedReadOnly(out, fields)), nil
 }
 
-func reflectValueConvert(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
-	if len(args) != 2 {
-		return nil, fmt.Errorf("reflect.value_convert expects 2 arguments, got %d", len(args))
+func reflectValueClear(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
+	current, ok, message := reflectCurrentValueArg(args[0], "Clear")
+	if ok {
+		if err := clearValueWithBatch(reflectRelationModule(ctx), current, ctx.batch); err != nil {
+			ok = false
+			message = err.Error()
+		}
 	}
-	fields, err := reflectValuePayload(args[0])
-	if err != nil {
-		return reflectValueError(err.Error()), nil
+	return []vmValue{newVMValue("String", message), newVMValue("Bool", ok)}, nil
+}
+
+func reflectValueConvert(byteView bool) intrinsicFunc {
+	return func(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
+		if len(args) != 2 {
+			return nil, fmt.Errorf("reflect.value_convert expects 2 arguments, got %d", len(args))
+		}
+		current, ok, message := reflectCurrentValueArg(args[0], "Convert")
+		if !ok {
+			return reflectValueError(message), nil
+		}
+		target, err := reflectRuntimeTypeFromTypeValue(ctx, args[1])
+		if err != nil {
+			return reflectValueError(err.Error()), nil
+		}
+		module := reflectRelationModule(ctx)
+		converted := current
+		if byteView {
+			if !module.isByteSliceType(current.Type) || !module.isByteSliceType(target) {
+				return reflectValueError("reflect: invalid byte view"), nil
+			}
+			converted.Type = module.resolvedRuntimeType(target)
+		} else {
+			converted, err = module.convertValue(current, target)
+		}
+		if err != nil {
+			return reflectValueError(err.Error()), nil
+		}
+		out, err := reflectValueSnapshot(ctx, converted)
+		if err != nil {
+			return reflectValueError(err.Error()), nil
+		}
+		return reflectValueOK(out), nil
 	}
-	current, ok, err := reflectCurrentValue(fields)
-	if err != nil {
-		return reflectValueError(err.Error()), nil
-	}
-	if !ok {
-		return reflectValueError("reflect: Convert of invalid Value"), nil
-	}
-	target, err := reflectRuntimeTypeFromTypeValue(ctx, args[1])
-	if err != nil {
-		return reflectValueError(err.Error()), nil
-	}
-	converted, err := reflectRelationModule(ctx).convertValue(current, target)
-	if err != nil {
-		return reflectValueError(err.Error()), nil
-	}
-	out, err := reflectValueSnapshot(ctx, converted)
-	if err != nil {
-		return reflectValueError(err.Error()), nil
-	}
-	return reflectValueOK(out), nil
 }

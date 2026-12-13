@@ -216,10 +216,7 @@ impl Instance {
             Data::Pointer(_) => ("pointer".to_owned(), 1),
             Data::Interface(_) => ("interface".to_owned(), 1),
             Data::String(bytes) => {
-                let mut text = format!(
-                    "{:?}",
-                    String::from_utf8_lossy(&bytes[..bytes.len().min(128)])
-                );
+                let mut text = crate::value::quote_bytes(&bytes[..bytes.len().min(128)]);
                 if bytes.len() > 128 {
                     text.push('…');
                 }

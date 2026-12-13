@@ -475,13 +475,13 @@ mod tests {
                     ConstructedField {
                         name: "Numbers".into(),
                         typ: numbers.clone(),
-                        tag: String::new(),
+                        tag: Vec::new(),
                         embedded: false,
                     },
                     ConstructedField {
                         name: "Text".into(),
                         typ: TypeIdentity::Primitive(wire::PrimitiveString),
-                        tag: String::new(),
+                        tag: Vec::new(),
                         embedded: false,
                     },
                 ]),

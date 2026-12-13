@@ -9,11 +9,13 @@ import (
 	minigorpc "github.com/d7z-team/mini-go/rpc"
 )
 
-const MRPCContractID = "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd"
+const MRPCContractID = "9732c99d6c5460c902a0c0b58ab792824c69bfad8ed9a3307038f17bc28f6d4b"
 
 type OsOperationFault struct {
 	Code    string
 	Message string
+	Op      string
+	Path    string
 }
 
 func EncodeOsOperationFault(value OsOperationFault) (out minigorpc.Value, err error) {
@@ -49,7 +51,7 @@ func WriteOsOperationFault(w *minigorpc.ValueEncoder, value OsOperationFault) (e
 	if !w.Begin("std.os.v1.operationFault", minigorpc.ValueStruct) {
 		return w.Err()
 	}
-	if !w.Size(2, 1) {
+	if !w.Size(4, 1) {
 		return w.Err()
 	}
 	w.Uint(1)
@@ -60,11 +62,25 @@ func WriteOsOperationFault(w *minigorpc.ValueEncoder, value OsOperationFault) (e
 	w.String(value.Code)
 	w.End()
 	w.Uint(2)
+	if !w.Begin("bytestring", minigorpc.ValueBytes) {
+		err = w.Err()
+		return
+	}
+	w.ByteString(value.Message)
+	w.End()
+	w.Uint(3)
 	if !w.Begin("string", minigorpc.ValueString) {
 		err = w.Err()
 		return
 	}
-	w.String(value.Message)
+	w.String(value.Op)
+	w.End()
+	w.Uint(4)
+	if !w.Begin("bytestring", minigorpc.ValueBytes) {
+		err = w.Err()
+		return
+	}
+	w.ByteString(value.Path)
 	w.End()
 	w.End()
 	return w.Err()
@@ -73,12 +89,14 @@ func ReadOsOperationFault(d *minigorpc.ValueDecoder) (out OsOperationFault, err 
 	if d.Header("std.os.v1.operationFault") != minigorpc.ValueStruct {
 		return out, fmt.Errorf("invalid MRPC message")
 	}
-	if d.Count() != 2 {
+	if d.Count() != 4 {
 		return out, fmt.Errorf("invalid MRPC field count")
 	}
 	var found0 bool
 	var found1 bool
-	for i := 0; i < 2; i++ {
+	var found2 bool
+	var found3 bool
+	for i := 0; i < 4; i++ {
 		switch d.Uint() {
 		case 1:
 			if found0 {
@@ -97,13 +115,37 @@ func ReadOsOperationFault(d *minigorpc.ValueDecoder) (out OsOperationFault, err 
 				return out, fmt.Errorf("duplicate MRPC field")
 			}
 			found1 = true
+			if d.Header("bytestring") != minigorpc.ValueBytes {
+				err = fmt.Errorf("invalid MRPC typed value")
+				return
+			}
+			rawfield1 := d.ByteString()
+			field1 := string(rawfield1)
+			out.Message = field1
+		case 3:
+			if found2 {
+				return out, fmt.Errorf("duplicate MRPC field")
+			}
+			found2 = true
 			if d.Header("string") != minigorpc.ValueString {
 				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			rawfield1 := d.String()
-			field1 := string(rawfield1)
-			out.Message = field1
+			rawfield2 := d.String()
+			field2 := string(rawfield2)
+			out.Op = field2
+		case 4:
+			if found3 {
+				return out, fmt.Errorf("duplicate MRPC field")
+			}
+			found3 = true
+			if d.Header("bytestring") != minigorpc.ValueBytes {
+				err = fmt.Errorf("invalid MRPC typed value")
+				return
+			}
+			rawfield3 := d.ByteString()
+			field3 := string(rawfield3)
+			out.Path = field3
 		default:
 			return out, fmt.Errorf("unknown MRPC field")
 		}
@@ -118,6 +160,7 @@ type OsFileMetadata struct {
 	ModifiedSeconds     int64
 	ModifiedNanoseconds int64
 	Directory           bool
+	InfoFault           *OsOperationFault
 }
 
 func EncodeOsFileMetadata(value OsFileMetadata) (out minigorpc.Value, err error) {
@@ -153,15 +196,15 @@ func WriteOsFileMetadata(w *minigorpc.ValueEncoder, value OsFileMetadata) (err e
 	if !w.Begin("std.os.v1.fileMetadata", minigorpc.ValueStruct) {
 		return w.Err()
 	}
-	if !w.Size(6, 1) {
+	if !w.Size(7, 1) {
 		return w.Err()
 	}
 	w.Uint(1)
-	if !w.Begin("string", minigorpc.ValueString) {
+	if !w.Begin("bytestring", minigorpc.ValueBytes) {
 		err = w.Err()
 		return
 	}
-	w.String(value.Name)
+	w.ByteString(value.Name)
 	w.End()
 	w.Uint(2)
 	if !w.Begin("int64", minigorpc.ValueInt) {
@@ -198,6 +241,24 @@ func WriteOsFileMetadata(w *minigorpc.ValueEncoder, value OsFileMetadata) (err e
 	}
 	w.Bool(value.Directory)
 	w.End()
+	w.Uint(7)
+	if value.InfoFault == nil {
+		if !w.Begin("optional[std.os.v1.operationFault]", minigorpc.ValueNil) {
+			err = w.Err()
+			return
+		}
+		w.End()
+	} else {
+		if !w.Begin("optional[std.os.v1.operationFault]", minigorpc.ValueOptional) {
+			err = w.Err()
+			return
+		}
+		err = WriteOsOperationFault(w, *(value.InfoFault))
+		if err != nil {
+			return
+		}
+		w.End()
+	}
 	w.End()
 	return w.Err()
 }
@@ -205,7 +266,7 @@ func ReadOsFileMetadata(d *minigorpc.ValueDecoder) (out OsFileMetadata, err erro
 	if d.Header("std.os.v1.fileMetadata") != minigorpc.ValueStruct {
 		return out, fmt.Errorf("invalid MRPC message")
 	}
-	if d.Count() != 6 {
+	if d.Count() != 7 {
 		return out, fmt.Errorf("invalid MRPC field count")
 	}
 	var found0 bool
@@ -214,18 +275,19 @@ func ReadOsFileMetadata(d *minigorpc.ValueDecoder) (out OsFileMetadata, err erro
 	var found3 bool
 	var found4 bool
 	var found5 bool
-	for i := 0; i < 6; i++ {
+	var found6 bool
+	for i := 0; i < 7; i++ {
 		switch d.Uint() {
 		case 1:
 			if found0 {
 				return out, fmt.Errorf("duplicate MRPC field")
 			}
 			found0 = true
-			if d.Header("string") != minigorpc.ValueString {
+			if d.Header("bytestring") != minigorpc.ValueBytes {
 				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			rawfield0 := d.String()
+			rawfield0 := d.ByteString()
 			field0 := string(rawfield0)
 			out.Name = field0
 		case 2:
@@ -304,6 +366,25 @@ func ReadOsFileMetadata(d *minigorpc.ValueDecoder) (out OsFileMetadata, err erro
 			rawfield5 := d.Bool()
 			field5 := bool(rawfield5)
 			out.Directory = field5
+		case 7:
+			if found6 {
+				return out, fmt.Errorf("duplicate MRPC field")
+			}
+			found6 = true
+			var field6 *OsOperationFault
+			kindfield6 := d.Header("optional[std.os.v1.operationFault]")
+			if kindfield6 == minigorpc.ValueOptional {
+				var item OsOperationFault
+				item, err = ReadOsOperationFault(d)
+				if err != nil {
+					return
+				}
+				field6 = &item
+			} else if kindfield6 != minigorpc.ValueNil {
+				err = fmt.Errorf("invalid MRPC collection")
+				return
+			}
+			out.InfoFault = field6
 		default:
 			return out, fmt.Errorf("unknown MRPC field")
 		}
@@ -327,10 +408,10 @@ func NewOsFileHandleClient(ctx context.Context, routes *minigorpc.RouteSet, valu
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if value.Type == "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703" && value.Resource == nil && value.Data == nil {
+	if value.Type == "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b" && value.Resource == nil && value.Data == nil {
 		return nil, nil
 	}
-	if value.Type != "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703" || value.Resource == nil || value.Resource.TypeHash != "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703" {
+	if value.Type != "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b" || value.Resource == nil || value.Resource.TypeHash != "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b" {
 		return nil, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid resource value"}
 	}
 	handle, err := routes.BindResource(*value.Resource)
@@ -341,21 +422,21 @@ func NewOsFileHandleClient(ctx context.Context, routes *minigorpc.RouteSet, valu
 }
 func ReferenceOsFileHandle(ctx context.Context, routes *minigorpc.RouteSet, value *OsFileHandleClient) (minigorpc.Value, error) {
 	if value == nil {
-		return minigorpc.Value{Type: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"}, nil
+		return minigorpc.Value{Type: "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b"}, nil
 	}
 	return value.state.Reference(ctx, routes)
 }
 func ExportOsFileHandle(ctx context.Context, handler OsFileHandleHandler) (minigorpc.Value, error) {
 	if handler == nil {
-		return minigorpc.Value{Type: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"}, nil
+		return minigorpc.Value{Type: "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b"}, nil
 	}
-	return minigorpc.Export(ctx, &mrpcOsFileHandleResource{handler: handler}, "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703")
+	return minigorpc.Export(ctx, &mrpcOsFileHandleResource{handler: handler}, "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b")
 }
 func ResolveOsFileHandle(ctx context.Context, value minigorpc.Value) (OsFileHandleHandler, error) {
-	if value.Type == "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703" && value.Resource == nil && value.Data == nil {
+	if value.Type == "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b" && value.Resource == nil && value.Data == nil {
 		return nil, nil
 	}
-	if value.Type != "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703" || value.Resource == nil || value.Resource.TypeHash != "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703" {
+	if value.Type != "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b" || value.Resource == nil || value.Resource.TypeHash != "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b" {
 		return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: "resource type mismatch"}
 	}
 	resource, err := minigorpc.Resolve(ctx, *value.Resource)
@@ -715,7 +796,7 @@ func (c *OsFileHandleClient) Read(ctx context.Context, arg0 int64) (out0 []uint8
 		err = encodeErr
 		return
 	}
-	result, callErr := c.state.RouteSet().Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.Read", Service: "std.os.v1::fileHandle", Name: "Read", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true}, Receiver: receiverValue.Resource, Encoded: arguments})
+	result, callErr := c.state.RouteSet().Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.Read", Service: "std.os.v1::fileHandle", Name: "Read", ContractHash: MRPCContractID, ResourceTypeHash: "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b", Final: true}, Receiver: receiverValue.Resource, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
@@ -783,7 +864,7 @@ func (c *OsFileHandleClient) Write(ctx context.Context, arg0 []uint8) (out0 int6
 		err = encodeErr
 		return
 	}
-	result, callErr := c.state.RouteSet().Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.Write", Service: "std.os.v1::fileHandle", Name: "Write", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true}, Receiver: receiverValue.Resource, Encoded: arguments})
+	result, callErr := c.state.RouteSet().Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.Write", Service: "std.os.v1::fileHandle", Name: "Write", ContractHash: MRPCContractID, ResourceTypeHash: "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b", Final: true}, Receiver: receiverValue.Resource, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
@@ -851,7 +932,7 @@ func (c *OsFileHandleClient) ReadAt(ctx context.Context, arg0 int64, arg1 int64)
 		err = encodeErr
 		return
 	}
-	result, callErr := c.state.RouteSet().Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.ReadAt", Service: "std.os.v1::fileHandle", Name: "ReadAt", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true}, Receiver: receiverValue.Resource, Encoded: arguments})
+	result, callErr := c.state.RouteSet().Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.ReadAt", Service: "std.os.v1::fileHandle", Name: "ReadAt", ContractHash: MRPCContractID, ResourceTypeHash: "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b", Final: true}, Receiver: receiverValue.Resource, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
@@ -925,7 +1006,7 @@ func (c *OsFileHandleClient) WriteAt(ctx context.Context, arg0 []uint8, arg1 int
 		err = encodeErr
 		return
 	}
-	result, callErr := c.state.RouteSet().Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.WriteAt", Service: "std.os.v1::fileHandle", Name: "WriteAt", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true}, Receiver: receiverValue.Resource, Encoded: arguments})
+	result, callErr := c.state.RouteSet().Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.WriteAt", Service: "std.os.v1::fileHandle", Name: "WriteAt", ContractHash: MRPCContractID, ResourceTypeHash: "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b", Final: true}, Receiver: receiverValue.Resource, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
@@ -993,7 +1074,7 @@ func (c *OsFileHandleClient) Seek(ctx context.Context, arg0 int64, arg1 int64) (
 		err = encodeErr
 		return
 	}
-	result, callErr := c.state.RouteSet().Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.Seek", Service: "std.os.v1::fileHandle", Name: "Seek", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true}, Receiver: receiverValue.Resource, Encoded: arguments})
+	result, callErr := c.state.RouteSet().Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.Seek", Service: "std.os.v1::fileHandle", Name: "Seek", ContractHash: MRPCContractID, ResourceTypeHash: "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b", Final: true}, Receiver: receiverValue.Resource, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
@@ -1049,7 +1130,7 @@ func (c *OsFileHandleClient) Stat(ctx context.Context) (out0 OsFileMetadata, out
 		err = encodeErr
 		return
 	}
-	result, callErr := c.state.RouteSet().Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.Stat", Service: "std.os.v1::fileHandle", Name: "Stat", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true}, Receiver: receiverValue.Resource, Encoded: arguments})
+	result, callErr := c.state.RouteSet().Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.Stat", Service: "std.os.v1::fileHandle", Name: "Stat", ContractHash: MRPCContractID, ResourceTypeHash: "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b", Final: true}, Receiver: receiverValue.Resource, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
@@ -1106,7 +1187,7 @@ func (c *OsFileHandleClient) ReadDir(ctx context.Context, arg0 int64) (out0 []Os
 		err = encodeErr
 		return
 	}
-	result, callErr := c.state.RouteSet().Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.ReadDir", Service: "std.os.v1::fileHandle", Name: "ReadDir", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true}, Receiver: receiverValue.Resource, Encoded: arguments})
+	result, callErr := c.state.RouteSet().Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.ReadDir", Service: "std.os.v1::fileHandle", Name: "ReadDir", ContractHash: MRPCContractID, ResourceTypeHash: "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b", Final: true}, Receiver: receiverValue.Resource, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
@@ -1157,7 +1238,9 @@ type OsFilesystemHandler interface {
 	Stat(context.Context, string, bool) (OsFileMetadata, OsOperationFault, error)
 	ReadDir(context.Context, string) ([]OsFileMetadata, OsOperationFault, error)
 	Mkdir(context.Context, string, uint32) (OsOperationFault, error)
+	MkdirAll(context.Context, string, uint32) (OsOperationFault, error)
 	Remove(context.Context, string) (OsOperationFault, error)
+	RemoveAll(context.Context, string) (OsOperationFault, error)
 	Rename(context.Context, string, string) (OsOperationFault, error)
 	Readlink(context.Context, string) (string, OsOperationFault, error)
 	Chtimes(context.Context, string, int64, int64, int64, int64) (OsOperationFault, error)
@@ -1177,11 +1260,11 @@ func invokeOsFilesystemOpen(handler OsFilesystemHandler) minigorpc.EncodedMethod
 			return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: "service handler is unavailable"}
 		}
 		d := arguments.Decoder(3)
-		if d.Header("string") != minigorpc.ValueString {
+		if d.Header("bytestring") != minigorpc.ValueBytes {
 			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
-		rawargument0 := d.String()
+		rawargument0 := d.ByteString()
 		argument0 := string(rawargument0)
 		if d.Header("int64") != minigorpc.ValueInt {
 			err = fmt.Errorf("invalid MRPC typed value")
@@ -1219,12 +1302,12 @@ func invokeOsFilesystemOpen(handler OsFilesystemHandler) minigorpc.EncodedMethod
 			return nil, err
 		}
 		if encoded0.Resource == nil {
-			if !w.Begin("6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", minigorpc.ValueNil) {
+			if !w.Begin("741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b", minigorpc.ValueNil) {
 				err = w.Err()
 				return
 			}
 		} else {
-			if !w.Begin("6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", minigorpc.ValueResource) {
+			if !w.Begin("741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b", minigorpc.ValueResource) {
 				err = w.Err()
 				return
 			}
@@ -1250,11 +1333,11 @@ func invokeOsFilesystemStat(handler OsFilesystemHandler) minigorpc.EncodedMethod
 			return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: "service handler is unavailable"}
 		}
 		d := arguments.Decoder(2)
-		if d.Header("string") != minigorpc.ValueString {
+		if d.Header("bytestring") != minigorpc.ValueBytes {
 			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
-		rawargument0 := d.String()
+		rawargument0 := d.ByteString()
 		argument0 := string(rawargument0)
 		if d.Header("bool") != minigorpc.ValueBool {
 			err = fmt.Errorf("invalid MRPC typed value")
@@ -1295,11 +1378,11 @@ func invokeOsFilesystemReadDir(handler OsFilesystemHandler) minigorpc.EncodedMet
 			return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: "service handler is unavailable"}
 		}
 		d := arguments.Decoder(1)
-		if d.Header("string") != minigorpc.ValueString {
+		if d.Header("bytestring") != minigorpc.ValueBytes {
 			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
-		rawargument0 := d.String()
+		rawargument0 := d.ByteString()
 		argument0 := string(rawargument0)
 		if err = d.Done(); err != nil {
 			return
@@ -1353,11 +1436,11 @@ func invokeOsFilesystemMkdir(handler OsFilesystemHandler) minigorpc.EncodedMetho
 			return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: "service handler is unavailable"}
 		}
 		d := arguments.Decoder(2)
-		if d.Header("string") != minigorpc.ValueString {
+		if d.Header("bytestring") != minigorpc.ValueBytes {
 			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
-		rawargument0 := d.String()
+		rawargument0 := d.ByteString()
 		argument0 := string(rawargument0)
 		if d.Header("uint32") != minigorpc.ValueUint {
 			err = fmt.Errorf("invalid MRPC typed value")
@@ -1385,6 +1468,50 @@ func invokeOsFilesystemMkdir(handler OsFilesystemHandler) minigorpc.EncodedMetho
 		return w.Finish()
 	}
 }
+func invokeOsFilesystemMkdirAll(handler OsFilesystemHandler) minigorpc.EncodedMethodHandler {
+	return func(ctx context.Context, arguments *minigorpc.EncodedValues) (values *minigorpc.EncodedValues, err error) {
+		defer func() {
+			if recover() != nil {
+				values = nil
+				err = minigorpc.StatusError{Code: minigorpc.CodeInternal, Message: "MRPC handler panicked"}
+			}
+		}()
+		if handler == nil {
+			return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: "service handler is unavailable"}
+		}
+		d := arguments.Decoder(2)
+		if d.Header("bytestring") != minigorpc.ValueBytes {
+			err = fmt.Errorf("invalid MRPC typed value")
+			return
+		}
+		rawargument0 := d.ByteString()
+		argument0 := string(rawargument0)
+		if d.Header("uint32") != minigorpc.ValueUint {
+			err = fmt.Errorf("invalid MRPC typed value")
+			return
+		}
+		rawargument1 := d.Uint()
+		argument1 := uint32(rawargument1)
+		if uint64(argument1) != rawargument1 {
+			err = fmt.Errorf("MRPC numeric overflow")
+			return
+		}
+		if err = d.Done(); err != nil {
+			return
+		}
+		var result0 OsOperationFault
+		result0, err = handler.MkdirAll(ctx, argument0, argument1)
+		if err != nil {
+			return nil, err
+		}
+		w := arguments.Schema().Encoder(1)
+		err = WriteOsOperationFault(w, result0)
+		if err != nil {
+			return
+		}
+		return w.Finish()
+	}
+}
 func invokeOsFilesystemRemove(handler OsFilesystemHandler) minigorpc.EncodedMethodHandler {
 	return func(ctx context.Context, arguments *minigorpc.EncodedValues) (values *minigorpc.EncodedValues, err error) {
 		defer func() {
@@ -1397,17 +1524,51 @@ func invokeOsFilesystemRemove(handler OsFilesystemHandler) minigorpc.EncodedMeth
 			return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: "service handler is unavailable"}
 		}
 		d := arguments.Decoder(1)
-		if d.Header("string") != minigorpc.ValueString {
+		if d.Header("bytestring") != minigorpc.ValueBytes {
 			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
-		rawargument0 := d.String()
+		rawargument0 := d.ByteString()
 		argument0 := string(rawargument0)
 		if err = d.Done(); err != nil {
 			return
 		}
 		var result0 OsOperationFault
 		result0, err = handler.Remove(ctx, argument0)
+		if err != nil {
+			return nil, err
+		}
+		w := arguments.Schema().Encoder(1)
+		err = WriteOsOperationFault(w, result0)
+		if err != nil {
+			return
+		}
+		return w.Finish()
+	}
+}
+func invokeOsFilesystemRemoveAll(handler OsFilesystemHandler) minigorpc.EncodedMethodHandler {
+	return func(ctx context.Context, arguments *minigorpc.EncodedValues) (values *minigorpc.EncodedValues, err error) {
+		defer func() {
+			if recover() != nil {
+				values = nil
+				err = minigorpc.StatusError{Code: minigorpc.CodeInternal, Message: "MRPC handler panicked"}
+			}
+		}()
+		if handler == nil {
+			return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: "service handler is unavailable"}
+		}
+		d := arguments.Decoder(1)
+		if d.Header("bytestring") != minigorpc.ValueBytes {
+			err = fmt.Errorf("invalid MRPC typed value")
+			return
+		}
+		rawargument0 := d.ByteString()
+		argument0 := string(rawargument0)
+		if err = d.Done(); err != nil {
+			return
+		}
+		var result0 OsOperationFault
+		result0, err = handler.RemoveAll(ctx, argument0)
 		if err != nil {
 			return nil, err
 		}
@@ -1431,17 +1592,17 @@ func invokeOsFilesystemRename(handler OsFilesystemHandler) minigorpc.EncodedMeth
 			return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: "service handler is unavailable"}
 		}
 		d := arguments.Decoder(2)
-		if d.Header("string") != minigorpc.ValueString {
+		if d.Header("bytestring") != minigorpc.ValueBytes {
 			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
-		rawargument0 := d.String()
+		rawargument0 := d.ByteString()
 		argument0 := string(rawargument0)
-		if d.Header("string") != minigorpc.ValueString {
+		if d.Header("bytestring") != minigorpc.ValueBytes {
 			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
-		rawargument1 := d.String()
+		rawargument1 := d.ByteString()
 		argument1 := string(rawargument1)
 		if err = d.Done(); err != nil {
 			return
@@ -1471,11 +1632,11 @@ func invokeOsFilesystemReadlink(handler OsFilesystemHandler) minigorpc.EncodedMe
 			return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: "service handler is unavailable"}
 		}
 		d := arguments.Decoder(1)
-		if d.Header("string") != minigorpc.ValueString {
+		if d.Header("bytestring") != minigorpc.ValueBytes {
 			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
-		rawargument0 := d.String()
+		rawargument0 := d.ByteString()
 		argument0 := string(rawargument0)
 		if err = d.Done(); err != nil {
 			return
@@ -1487,11 +1648,11 @@ func invokeOsFilesystemReadlink(handler OsFilesystemHandler) minigorpc.EncodedMe
 			return nil, err
 		}
 		w := arguments.Schema().Encoder(2)
-		if !w.Begin("string", minigorpc.ValueString) {
+		if !w.Begin("bytestring", minigorpc.ValueBytes) {
 			err = w.Err()
 			return
 		}
-		w.String(result0)
+		w.ByteString(result0)
 		w.End()
 		err = WriteOsOperationFault(w, result1)
 		if err != nil {
@@ -1512,11 +1673,11 @@ func invokeOsFilesystemChtimes(handler OsFilesystemHandler) minigorpc.EncodedMet
 			return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: "service handler is unavailable"}
 		}
 		d := arguments.Decoder(5)
-		if d.Header("string") != minigorpc.ValueString {
+		if d.Header("bytestring") != minigorpc.ValueBytes {
 			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
-		rawargument0 := d.String()
+		rawargument0 := d.ByteString()
 		argument0 := string(rawargument0)
 		if d.Header("int64") != minigorpc.ValueInt {
 			err = fmt.Errorf("invalid MRPC typed value")
@@ -1596,11 +1757,11 @@ func invokeOsFilesystemGetwd(handler OsFilesystemHandler) minigorpc.EncodedMetho
 			return nil, err
 		}
 		w := arguments.Schema().Encoder(2)
-		if !w.Begin("string", minigorpc.ValueString) {
+		if !w.Begin("bytestring", minigorpc.ValueBytes) {
 			err = w.Err()
 			return
 		}
-		w.String(result0)
+		w.ByteString(result0)
 		w.End()
 		err = WriteOsOperationFault(w, result1)
 		if err != nil {
@@ -1631,11 +1792,11 @@ func invokeOsFilesystemUserCacheDir(handler OsFilesystemHandler) minigorpc.Encod
 			return nil, err
 		}
 		w := arguments.Schema().Encoder(2)
-		if !w.Begin("string", minigorpc.ValueString) {
+		if !w.Begin("bytestring", minigorpc.ValueBytes) {
 			err = w.Err()
 			return
 		}
-		w.String(result0)
+		w.ByteString(result0)
 		w.End()
 		err = WriteOsOperationFault(w, result1)
 		if err != nil {
@@ -1650,19 +1811,21 @@ func NewOsFilesystemProvider(handler OsFilesystemHandler) (minigorpc.Provider, e
 		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Stat", Service: "std.os.v1::filesystem", Name: "Stat", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeOsFilesystemStat(handler)},
 		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::filesystem.ReadDir", Service: "std.os.v1::filesystem", Name: "ReadDir", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeOsFilesystemReadDir(handler)},
 		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Mkdir", Service: "std.os.v1::filesystem", Name: "Mkdir", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeOsFilesystemMkdir(handler)},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::filesystem.MkdirAll", Service: "std.os.v1::filesystem", Name: "MkdirAll", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeOsFilesystemMkdirAll(handler)},
 		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Remove", Service: "std.os.v1::filesystem", Name: "Remove", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeOsFilesystemRemove(handler)},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::filesystem.RemoveAll", Service: "std.os.v1::filesystem", Name: "RemoveAll", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeOsFilesystemRemoveAll(handler)},
 		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Rename", Service: "std.os.v1::filesystem", Name: "Rename", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeOsFilesystemRename(handler)},
 		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Readlink", Service: "std.os.v1::filesystem", Name: "Readlink", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeOsFilesystemReadlink(handler)},
 		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Chtimes", Service: "std.os.v1::filesystem", Name: "Chtimes", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeOsFilesystemChtimes(handler)},
 		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Getwd", Service: "std.os.v1::filesystem", Name: "Getwd", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeOsFilesystemGetwd(handler)},
 		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::filesystem.UserCacheDir", Service: "std.os.v1::filesystem", Name: "UserCacheDir", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeOsFilesystemUserCacheDir(handler)},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.Read", Service: "std.os.v1::fileHandle", Name: "Read", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true}},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.Write", Service: "std.os.v1::fileHandle", Name: "Write", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true}},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.ReadAt", Service: "std.os.v1::fileHandle", Name: "ReadAt", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true}},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.WriteAt", Service: "std.os.v1::fileHandle", Name: "WriteAt", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true}},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.Seek", Service: "std.os.v1::fileHandle", Name: "Seek", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true}},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.Stat", Service: "std.os.v1::fileHandle", Name: "Stat", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true}},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.ReadDir", Service: "std.os.v1::fileHandle", Name: "ReadDir", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true}},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.Read", Service: "std.os.v1::fileHandle", Name: "Read", ContractHash: "9732c99d6c5460c902a0c0b58ab792824c69bfad8ed9a3307038f17bc28f6d4b", ResourceTypeHash: "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b", Final: true}},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.Write", Service: "std.os.v1::fileHandle", Name: "Write", ContractHash: "9732c99d6c5460c902a0c0b58ab792824c69bfad8ed9a3307038f17bc28f6d4b", ResourceTypeHash: "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b", Final: true}},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.ReadAt", Service: "std.os.v1::fileHandle", Name: "ReadAt", ContractHash: "9732c99d6c5460c902a0c0b58ab792824c69bfad8ed9a3307038f17bc28f6d4b", ResourceTypeHash: "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b", Final: true}},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.WriteAt", Service: "std.os.v1::fileHandle", Name: "WriteAt", ContractHash: "9732c99d6c5460c902a0c0b58ab792824c69bfad8ed9a3307038f17bc28f6d4b", ResourceTypeHash: "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b", Final: true}},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.Seek", Service: "std.os.v1::fileHandle", Name: "Seek", ContractHash: "9732c99d6c5460c902a0c0b58ab792824c69bfad8ed9a3307038f17bc28f6d4b", ResourceTypeHash: "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b", Final: true}},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.Stat", Service: "std.os.v1::fileHandle", Name: "Stat", ContractHash: "9732c99d6c5460c902a0c0b58ab792824c69bfad8ed9a3307038f17bc28f6d4b", ResourceTypeHash: "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b", Final: true}},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.os.v1::fileHandle.ReadDir", Service: "std.os.v1::fileHandle", Name: "ReadDir", ContractHash: "9732c99d6c5460c902a0c0b58ab792824c69bfad8ed9a3307038f17bc28f6d4b", ResourceTypeHash: "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b", Final: true}},
 	)
 	return provider, err
 }
@@ -1685,25 +1848,29 @@ func OsFilesystemContract() minigorpc.Contract {
 		minigorpc.Method{ID: "std.os.v1::filesystem.Stat", Service: "std.os.v1::filesystem", Name: "Stat", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
 		minigorpc.Method{ID: "std.os.v1::filesystem.ReadDir", Service: "std.os.v1::filesystem", Name: "ReadDir", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
 		minigorpc.Method{ID: "std.os.v1::filesystem.Mkdir", Service: "std.os.v1::filesystem", Name: "Mkdir", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "std.os.v1::filesystem.MkdirAll", Service: "std.os.v1::filesystem", Name: "MkdirAll", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
 		minigorpc.Method{ID: "std.os.v1::filesystem.Remove", Service: "std.os.v1::filesystem", Name: "Remove", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "std.os.v1::filesystem.RemoveAll", Service: "std.os.v1::filesystem", Name: "RemoveAll", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
 		minigorpc.Method{ID: "std.os.v1::filesystem.Rename", Service: "std.os.v1::filesystem", Name: "Rename", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
 		minigorpc.Method{ID: "std.os.v1::filesystem.Readlink", Service: "std.os.v1::filesystem", Name: "Readlink", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
 		minigorpc.Method{ID: "std.os.v1::filesystem.Chtimes", Service: "std.os.v1::filesystem", Name: "Chtimes", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
 		minigorpc.Method{ID: "std.os.v1::filesystem.Getwd", Service: "std.os.v1::filesystem", Name: "Getwd", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
 		minigorpc.Method{ID: "std.os.v1::filesystem.UserCacheDir", Service: "std.os.v1::filesystem", Name: "UserCacheDir", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
-		minigorpc.Method{ID: "std.os.v1::fileHandle.Read", Service: "std.os.v1::fileHandle", Name: "Read", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true},
-		minigorpc.Method{ID: "std.os.v1::fileHandle.Write", Service: "std.os.v1::fileHandle", Name: "Write", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true},
-		minigorpc.Method{ID: "std.os.v1::fileHandle.ReadAt", Service: "std.os.v1::fileHandle", Name: "ReadAt", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true},
-		minigorpc.Method{ID: "std.os.v1::fileHandle.WriteAt", Service: "std.os.v1::fileHandle", Name: "WriteAt", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true},
-		minigorpc.Method{ID: "std.os.v1::fileHandle.Seek", Service: "std.os.v1::fileHandle", Name: "Seek", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true},
-		minigorpc.Method{ID: "std.os.v1::fileHandle.Stat", Service: "std.os.v1::fileHandle", Name: "Stat", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true},
-		minigorpc.Method{ID: "std.os.v1::fileHandle.ReadDir", Service: "std.os.v1::fileHandle", Name: "ReadDir", ContractHash: "8eb44dae065a5fb01d6473fd8a78b3c45dbe9f07afcc54d1a159671bda8964cd", ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true},
+		minigorpc.Method{ID: "std.os.v1::fileHandle.Read", Service: "std.os.v1::fileHandle", Name: "Read", ContractHash: "9732c99d6c5460c902a0c0b58ab792824c69bfad8ed9a3307038f17bc28f6d4b", ResourceTypeHash: "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b", Final: true},
+		minigorpc.Method{ID: "std.os.v1::fileHandle.Write", Service: "std.os.v1::fileHandle", Name: "Write", ContractHash: "9732c99d6c5460c902a0c0b58ab792824c69bfad8ed9a3307038f17bc28f6d4b", ResourceTypeHash: "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b", Final: true},
+		minigorpc.Method{ID: "std.os.v1::fileHandle.ReadAt", Service: "std.os.v1::fileHandle", Name: "ReadAt", ContractHash: "9732c99d6c5460c902a0c0b58ab792824c69bfad8ed9a3307038f17bc28f6d4b", ResourceTypeHash: "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b", Final: true},
+		minigorpc.Method{ID: "std.os.v1::fileHandle.WriteAt", Service: "std.os.v1::fileHandle", Name: "WriteAt", ContractHash: "9732c99d6c5460c902a0c0b58ab792824c69bfad8ed9a3307038f17bc28f6d4b", ResourceTypeHash: "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b", Final: true},
+		minigorpc.Method{ID: "std.os.v1::fileHandle.Seek", Service: "std.os.v1::fileHandle", Name: "Seek", ContractHash: "9732c99d6c5460c902a0c0b58ab792824c69bfad8ed9a3307038f17bc28f6d4b", ResourceTypeHash: "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b", Final: true},
+		minigorpc.Method{ID: "std.os.v1::fileHandle.Stat", Service: "std.os.v1::fileHandle", Name: "Stat", ContractHash: "9732c99d6c5460c902a0c0b58ab792824c69bfad8ed9a3307038f17bc28f6d4b", ResourceTypeHash: "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b", Final: true},
+		minigorpc.Method{ID: "std.os.v1::fileHandle.ReadDir", Service: "std.os.v1::fileHandle", Name: "ReadDir", ContractHash: "9732c99d6c5460c902a0c0b58ab792824c69bfad8ed9a3307038f17bc28f6d4b", ResourceTypeHash: "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b", Final: true},
 	}, ValueTypes: []string{
-		"6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703",
+		"741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b",
 		"[]std.os.v1.fileMetadata",
 		"[]uint8",
 		"bool",
+		"bytestring",
 		"int64",
+		"optional[std.os.v1.operationFault]",
 		"std.os.v1.fileMetadata",
 		"std.os.v1.operationFault",
 		"string",
@@ -1721,11 +1888,11 @@ func (c *OsFilesystemClient) Open(ctx context.Context, arg0 string, arg1 int64, 
 		}
 	}()
 	w := c.routes.Schema().Encoder(3)
-	if !w.Begin("string", minigorpc.ValueString) {
+	if !w.Begin("bytestring", minigorpc.ValueBytes) {
 		err = w.Err()
 		return
 	}
-	w.String(arg0)
+	w.ByteString(arg0)
 	w.End()
 	if !w.Begin("int64", minigorpc.ValueInt) {
 		err = w.Err()
@@ -1751,8 +1918,8 @@ func (c *OsFilesystemClient) Open(ctx context.Context, arg0 string, arg1 int64, 
 	}
 	defer result.Discard(context.Background())
 	d := result.Encoded.Decoder(2)
-	reference0 := minigorpc.Value{Type: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703"}
-	kindreference0 := d.Header("6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703")
+	reference0 := minigorpc.Value{Type: "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b"}
+	kindreference0 := d.Header("741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b")
 	if kindreference0 == minigorpc.ValueResource {
 		ref := d.Resource()
 		reference0.Resource = &ref
@@ -1788,11 +1955,11 @@ func (c *OsFilesystemClient) Stat(ctx context.Context, arg0 string, arg1 bool) (
 		}
 	}()
 	w := c.routes.Schema().Encoder(2)
-	if !w.Begin("string", minigorpc.ValueString) {
+	if !w.Begin("bytestring", minigorpc.ValueBytes) {
 		err = w.Err()
 		return
 	}
-	w.String(arg0)
+	w.ByteString(arg0)
 	w.End()
 	if !w.Begin("bool", minigorpc.ValueBool) {
 		err = w.Err()
@@ -1842,11 +2009,11 @@ func (c *OsFilesystemClient) ReadDir(ctx context.Context, arg0 string) (out0 []O
 		}
 	}()
 	w := c.routes.Schema().Encoder(1)
-	if !w.Begin("string", minigorpc.ValueString) {
+	if !w.Begin("bytestring", minigorpc.ValueBytes) {
 		err = w.Err()
 		return
 	}
-	w.String(arg0)
+	w.ByteString(arg0)
 	w.End()
 	arguments, encodeErr := w.Finish()
 	if encodeErr != nil {
@@ -1900,11 +2067,11 @@ func (c *OsFilesystemClient) Mkdir(ctx context.Context, arg0 string, arg1 uint32
 		}
 	}()
 	w := c.routes.Schema().Encoder(2)
-	if !w.Begin("string", minigorpc.ValueString) {
+	if !w.Begin("bytestring", minigorpc.ValueBytes) {
 		err = w.Err()
 		return
 	}
-	w.String(arg0)
+	w.ByteString(arg0)
 	w.End()
 	if !w.Begin("uint32", minigorpc.ValueUint) {
 		err = w.Err()
@@ -1938,6 +2105,52 @@ func (c *OsFilesystemClient) Mkdir(ctx context.Context, arg0 string, arg1 uint32
 	}
 	return
 }
+func (c *OsFilesystemClient) MkdirAll(ctx context.Context, arg0 string, arg1 uint32) (out0 OsOperationFault, err error) {
+	defer func() {
+		if err != nil {
+			var zero0 OsOperationFault
+			out0 = zero0
+		}
+	}()
+	w := c.routes.Schema().Encoder(2)
+	if !w.Begin("bytestring", minigorpc.ValueBytes) {
+		err = w.Err()
+		return
+	}
+	w.ByteString(arg0)
+	w.End()
+	if !w.Begin("uint32", minigorpc.ValueUint) {
+		err = w.Err()
+		return
+	}
+	w.Uint(uint64(arg1))
+	w.End()
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::filesystem.MkdirAll", Service: "std.os.v1::filesystem", Name: "MkdirAll", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, Receiver: nil, Encoded: arguments})
+	if callErr != nil {
+		err = callErr
+		return
+	}
+	defer result.Discard(context.Background())
+	d := result.Encoded.Decoder(1)
+	var decoded0 OsOperationFault
+	decoded0, err = ReadOsOperationFault(d)
+	if err != nil {
+		return
+	}
+	out0 = decoded0
+	if err = d.Done(); err != nil {
+		return
+	}
+	if acceptErr := result.Accept(ctx); acceptErr != nil {
+		err = acceptErr
+	}
+	return
+}
 func (c *OsFilesystemClient) Remove(ctx context.Context, arg0 string) (out0 OsOperationFault, err error) {
 	defer func() {
 		if err != nil {
@@ -1946,11 +2159,11 @@ func (c *OsFilesystemClient) Remove(ctx context.Context, arg0 string) (out0 OsOp
 		}
 	}()
 	w := c.routes.Schema().Encoder(1)
-	if !w.Begin("string", minigorpc.ValueString) {
+	if !w.Begin("bytestring", minigorpc.ValueBytes) {
 		err = w.Err()
 		return
 	}
-	w.String(arg0)
+	w.ByteString(arg0)
 	w.End()
 	arguments, encodeErr := w.Finish()
 	if encodeErr != nil {
@@ -1958,6 +2171,46 @@ func (c *OsFilesystemClient) Remove(ctx context.Context, arg0 string) (out0 OsOp
 		return
 	}
 	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::filesystem.Remove", Service: "std.os.v1::filesystem", Name: "Remove", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, Receiver: nil, Encoded: arguments})
+	if callErr != nil {
+		err = callErr
+		return
+	}
+	defer result.Discard(context.Background())
+	d := result.Encoded.Decoder(1)
+	var decoded0 OsOperationFault
+	decoded0, err = ReadOsOperationFault(d)
+	if err != nil {
+		return
+	}
+	out0 = decoded0
+	if err = d.Done(); err != nil {
+		return
+	}
+	if acceptErr := result.Accept(ctx); acceptErr != nil {
+		err = acceptErr
+	}
+	return
+}
+func (c *OsFilesystemClient) RemoveAll(ctx context.Context, arg0 string) (out0 OsOperationFault, err error) {
+	defer func() {
+		if err != nil {
+			var zero0 OsOperationFault
+			out0 = zero0
+		}
+	}()
+	w := c.routes.Schema().Encoder(1)
+	if !w.Begin("bytestring", minigorpc.ValueBytes) {
+		err = w.Err()
+		return
+	}
+	w.ByteString(arg0)
+	w.End()
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	result, callErr := c.routes.Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "std.os.v1::filesystem.RemoveAll", Service: "std.os.v1::filesystem", Name: "RemoveAll", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, Receiver: nil, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
@@ -1986,17 +2239,17 @@ func (c *OsFilesystemClient) Rename(ctx context.Context, arg0 string, arg1 strin
 		}
 	}()
 	w := c.routes.Schema().Encoder(2)
-	if !w.Begin("string", minigorpc.ValueString) {
+	if !w.Begin("bytestring", minigorpc.ValueBytes) {
 		err = w.Err()
 		return
 	}
-	w.String(arg0)
+	w.ByteString(arg0)
 	w.End()
-	if !w.Begin("string", minigorpc.ValueString) {
+	if !w.Begin("bytestring", minigorpc.ValueBytes) {
 		err = w.Err()
 		return
 	}
-	w.String(arg1)
+	w.ByteString(arg1)
 	w.End()
 	arguments, encodeErr := w.Finish()
 	if encodeErr != nil {
@@ -2034,11 +2287,11 @@ func (c *OsFilesystemClient) Readlink(ctx context.Context, arg0 string) (out0 st
 		}
 	}()
 	w := c.routes.Schema().Encoder(1)
-	if !w.Begin("string", minigorpc.ValueString) {
+	if !w.Begin("bytestring", minigorpc.ValueBytes) {
 		err = w.Err()
 		return
 	}
-	w.String(arg0)
+	w.ByteString(arg0)
 	w.End()
 	arguments, encodeErr := w.Finish()
 	if encodeErr != nil {
@@ -2052,11 +2305,11 @@ func (c *OsFilesystemClient) Readlink(ctx context.Context, arg0 string) (out0 st
 	}
 	defer result.Discard(context.Background())
 	d := result.Encoded.Decoder(2)
-	if d.Header("string") != minigorpc.ValueString {
+	if d.Header("bytestring") != minigorpc.ValueBytes {
 		err = fmt.Errorf("invalid MRPC typed value")
 		return
 	}
-	rawdecoded0 := d.String()
+	rawdecoded0 := d.ByteString()
 	decoded0 := string(rawdecoded0)
 	out0 = decoded0
 	var decoded1 OsOperationFault
@@ -2081,11 +2334,11 @@ func (c *OsFilesystemClient) Chtimes(ctx context.Context, arg0 string, arg1 int6
 		}
 	}()
 	w := c.routes.Schema().Encoder(5)
-	if !w.Begin("string", minigorpc.ValueString) {
+	if !w.Begin("bytestring", minigorpc.ValueBytes) {
 		err = w.Err()
 		return
 	}
-	w.String(arg0)
+	w.ByteString(arg0)
 	w.End()
 	if !w.Begin("int64", minigorpc.ValueInt) {
 		err = w.Err()
@@ -2159,11 +2412,11 @@ func (c *OsFilesystemClient) Getwd(ctx context.Context) (out0 string, out1 OsOpe
 	}
 	defer result.Discard(context.Background())
 	d := result.Encoded.Decoder(2)
-	if d.Header("string") != minigorpc.ValueString {
+	if d.Header("bytestring") != minigorpc.ValueBytes {
 		err = fmt.Errorf("invalid MRPC typed value")
 		return
 	}
-	rawdecoded0 := d.String()
+	rawdecoded0 := d.ByteString()
 	decoded0 := string(rawdecoded0)
 	out0 = decoded0
 	var decoded1 OsOperationFault
@@ -2202,11 +2455,11 @@ func (c *OsFilesystemClient) UserCacheDir(ctx context.Context) (out0 string, out
 	}
 	defer result.Discard(context.Background())
 	d := result.Encoded.Decoder(2)
-	if d.Header("string") != minigorpc.ValueString {
+	if d.Header("bytestring") != minigorpc.ValueBytes {
 		err = fmt.Errorf("invalid MRPC typed value")
 		return
 	}
-	rawdecoded0 := d.String()
+	rawdecoded0 := d.ByteString()
 	decoded0 := string(rawdecoded0)
 	out0 = decoded0
 	var decoded1 OsOperationFault
@@ -2246,11 +2499,11 @@ func invokeOsEnvironmentLookup(handler OsEnvironmentHandler) minigorpc.EncodedMe
 			return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: "service handler is unavailable"}
 		}
 		d := arguments.Decoder(1)
-		if d.Header("string") != minigorpc.ValueString {
+		if d.Header("bytestring") != minigorpc.ValueBytes {
 			err = fmt.Errorf("invalid MRPC typed value")
 			return
 		}
-		rawargument0 := d.String()
+		rawargument0 := d.ByteString()
 		argument0 := string(rawargument0)
 		if err = d.Done(); err != nil {
 			return
@@ -2262,11 +2515,11 @@ func invokeOsEnvironmentLookup(handler OsEnvironmentHandler) minigorpc.EncodedMe
 			return nil, err
 		}
 		w := arguments.Schema().Encoder(2)
-		if !w.Begin("string", minigorpc.ValueString) {
+		if !w.Begin("bytestring", minigorpc.ValueBytes) {
 			err = w.Err()
 			return
 		}
-		w.String(result0)
+		w.ByteString(result0)
 		w.End()
 		if !w.Begin("bool", minigorpc.ValueBool) {
 			err = w.Err()
@@ -2300,11 +2553,13 @@ func OsEnvironmentContract() minigorpc.Contract {
 	return minigorpc.Contract{Protocol: minigorpc.ContractProtocol, Methods: []minigorpc.Method{
 		minigorpc.Method{ID: "std.os.v1::environment.Lookup", Service: "std.os.v1::environment", Name: "Lookup", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
 	}, ValueTypes: []string{
-		"6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703",
+		"741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b",
 		"[]std.os.v1.fileMetadata",
 		"[]uint8",
 		"bool",
+		"bytestring",
 		"int64",
+		"optional[std.os.v1.operationFault]",
 		"std.os.v1.fileMetadata",
 		"std.os.v1.operationFault",
 		"string",
@@ -2322,11 +2577,11 @@ func (c *OsEnvironmentClient) Lookup(ctx context.Context, arg0 string) (out0 str
 		}
 	}()
 	w := c.routes.Schema().Encoder(1)
-	if !w.Begin("string", minigorpc.ValueString) {
+	if !w.Begin("bytestring", minigorpc.ValueBytes) {
 		err = w.Err()
 		return
 	}
-	w.String(arg0)
+	w.ByteString(arg0)
 	w.End()
 	arguments, encodeErr := w.Finish()
 	if encodeErr != nil {
@@ -2340,11 +2595,11 @@ func (c *OsEnvironmentClient) Lookup(ctx context.Context, arg0 string) (out0 str
 	}
 	defer result.Discard(context.Background())
 	d := result.Encoded.Decoder(2)
-	if d.Header("string") != minigorpc.ValueString {
+	if d.Header("bytestring") != minigorpc.ValueBytes {
 		err = fmt.Errorf("invalid MRPC typed value")
 		return
 	}
-	rawdecoded0 := d.String()
+	rawdecoded0 := d.ByteString()
 	decoded0 := string(rawdecoded0)
 	out0 = decoded0
 	if d.Header("bool") != minigorpc.ValueBool {
@@ -2370,18 +2625,20 @@ func (c *OsEnvironmentClient) Close() error {
 }
 func Contract() minigorpc.Contract {
 	return minigorpc.Contract{Protocol: minigorpc.ContractProtocol, Methods: []minigorpc.Method{
-		minigorpc.Method{ID: "std.os.v1::fileHandle.Read", Service: "std.os.v1::fileHandle", Name: "Read", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true},
-		minigorpc.Method{ID: "std.os.v1::fileHandle.Write", Service: "std.os.v1::fileHandle", Name: "Write", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true},
-		minigorpc.Method{ID: "std.os.v1::fileHandle.ReadAt", Service: "std.os.v1::fileHandle", Name: "ReadAt", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true},
-		minigorpc.Method{ID: "std.os.v1::fileHandle.WriteAt", Service: "std.os.v1::fileHandle", Name: "WriteAt", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true},
-		minigorpc.Method{ID: "std.os.v1::fileHandle.Seek", Service: "std.os.v1::fileHandle", Name: "Seek", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true},
-		minigorpc.Method{ID: "std.os.v1::fileHandle.Stat", Service: "std.os.v1::fileHandle", Name: "Stat", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true},
-		minigorpc.Method{ID: "std.os.v1::fileHandle.ReadDir", Service: "std.os.v1::fileHandle", Name: "ReadDir", ContractHash: MRPCContractID, ResourceTypeHash: "6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703", Final: true},
+		minigorpc.Method{ID: "std.os.v1::fileHandle.Read", Service: "std.os.v1::fileHandle", Name: "Read", ContractHash: MRPCContractID, ResourceTypeHash: "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b", Final: true},
+		minigorpc.Method{ID: "std.os.v1::fileHandle.Write", Service: "std.os.v1::fileHandle", Name: "Write", ContractHash: MRPCContractID, ResourceTypeHash: "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b", Final: true},
+		minigorpc.Method{ID: "std.os.v1::fileHandle.ReadAt", Service: "std.os.v1::fileHandle", Name: "ReadAt", ContractHash: MRPCContractID, ResourceTypeHash: "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b", Final: true},
+		minigorpc.Method{ID: "std.os.v1::fileHandle.WriteAt", Service: "std.os.v1::fileHandle", Name: "WriteAt", ContractHash: MRPCContractID, ResourceTypeHash: "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b", Final: true},
+		minigorpc.Method{ID: "std.os.v1::fileHandle.Seek", Service: "std.os.v1::fileHandle", Name: "Seek", ContractHash: MRPCContractID, ResourceTypeHash: "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b", Final: true},
+		minigorpc.Method{ID: "std.os.v1::fileHandle.Stat", Service: "std.os.v1::fileHandle", Name: "Stat", ContractHash: MRPCContractID, ResourceTypeHash: "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b", Final: true},
+		minigorpc.Method{ID: "std.os.v1::fileHandle.ReadDir", Service: "std.os.v1::fileHandle", Name: "ReadDir", ContractHash: MRPCContractID, ResourceTypeHash: "741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b", Final: true},
 		minigorpc.Method{ID: "std.os.v1::filesystem.Open", Service: "std.os.v1::filesystem", Name: "Open", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: false},
 		minigorpc.Method{ID: "std.os.v1::filesystem.Stat", Service: "std.os.v1::filesystem", Name: "Stat", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
 		minigorpc.Method{ID: "std.os.v1::filesystem.ReadDir", Service: "std.os.v1::filesystem", Name: "ReadDir", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
 		minigorpc.Method{ID: "std.os.v1::filesystem.Mkdir", Service: "std.os.v1::filesystem", Name: "Mkdir", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "std.os.v1::filesystem.MkdirAll", Service: "std.os.v1::filesystem", Name: "MkdirAll", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
 		minigorpc.Method{ID: "std.os.v1::filesystem.Remove", Service: "std.os.v1::filesystem", Name: "Remove", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
+		minigorpc.Method{ID: "std.os.v1::filesystem.RemoveAll", Service: "std.os.v1::filesystem", Name: "RemoveAll", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
 		minigorpc.Method{ID: "std.os.v1::filesystem.Rename", Service: "std.os.v1::filesystem", Name: "Rename", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
 		minigorpc.Method{ID: "std.os.v1::filesystem.Readlink", Service: "std.os.v1::filesystem", Name: "Readlink", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
 		minigorpc.Method{ID: "std.os.v1::filesystem.Chtimes", Service: "std.os.v1::filesystem", Name: "Chtimes", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
@@ -2389,11 +2646,13 @@ func Contract() minigorpc.Contract {
 		minigorpc.Method{ID: "std.os.v1::filesystem.UserCacheDir", Service: "std.os.v1::filesystem", Name: "UserCacheDir", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
 		minigorpc.Method{ID: "std.os.v1::environment.Lookup", Service: "std.os.v1::environment", Name: "Lookup", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
 	}, ValueTypes: []string{
-		"6faa75eb019facaf2488dfecddaad5025d4c28c69334fd6482b0f69570e9e703",
+		"741571b6c8699b48a3db18b28c06d553959e9b0fbb40d32535de945985a35e6b",
 		"[]std.os.v1.fileMetadata",
 		"[]uint8",
 		"bool",
+		"bytestring",
 		"int64",
+		"optional[std.os.v1.operationFault]",
 		"std.os.v1.fileMetadata",
 		"std.os.v1.operationFault",
 		"string",

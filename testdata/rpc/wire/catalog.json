@@ -14,12 +14,12 @@
     "protocol": "minigo.rpc.gateway.publication.v3",
     "processID": "worker\u003c\u0026\u003e",
     "generation": 2,
-    "id": "e3d05a9bc66c223c88b439bb17f4a6043c6a7c4786bf7ec40107e9d27bc558cb",
+    "id": "ed306139fa9dcb6bbbc19cdc57c500bb4ff0f3c16639d150e2cc09f12ef4a7ff",
     "providers": [
       {
         "id": "echo",
         "contract": {
-          "Protocol": "minigo.rpc.contract.v3",
+          "Protocol": "minigo.rpc.contract.v4",
           "Methods": [
             {
               "ID": "example.Echo.echo",

@@ -239,6 +239,14 @@ func Indirect(value Value) Value {
 // Append appends the values x to a slice s and returns the resulting slice.
 // As in Go, each x's value must be assignable to the slice's element type.
 func Append(value Value, values ...Value) Value {
+	if value.Kind() != Slice || !value.CanInterface() {
+		panicValueError("Append", value)
+	}
+	for _, item := range values {
+		if !item.CanInterface() {
+			panic("reflect: Append using unexported value")
+		}
+	}
 	out, message, ok := runtimeValueAppend(value, values)
 	if ok {
 		return out
@@ -249,6 +257,9 @@ func Append(value Value, values ...Value) Value {
 // AppendSlice appends a slice t to a slice s and returns the resulting slice.
 // The slices s and t must have the same element type.
 func AppendSlice(value Value, other Value) Value {
+	if value.Kind() != Slice || other.Kind() != Slice || !value.CanInterface() || !other.CanInterface() || value.Type().Elem() != other.Type().Elem() {
+		panic("reflect: invalid AppendSlice operands")
+	}
 	out, message, ok := runtimeValueAppendSlice(value, other)
 	if ok {
 		return out
@@ -265,6 +276,31 @@ func AppendSlice(value Value, other Value) Value {
 //
 // As a special case, src can have kind [String] if the element type of dst is kind [Uint8].
 func Copy(dst Value, src Value) int {
+	if !dst.CanInterface() || !src.CanInterface() || (dst.Kind() != Slice && (dst.Kind() != Array || !dst.CanSet())) {
+		panic("reflect: invalid Copy operands")
+	}
+	elem := dst.Type().Elem()
+	if src.Kind() == String {
+		if elem.Kind() != Uint8 {
+			panic("reflect: Copy from string requires byte elements")
+		}
+	} else if (src.Kind() != Slice && src.Kind() != Array) || src.Type().Elem() != elem {
+		panic("reflect: Copy of incompatible elements")
+	}
+	if dst.Len() == 0 || src.Len() == 0 {
+		return 0
+	}
+	if dst.Kind() == Array {
+		dst = dst.Slice(0, dst.Len())
+	}
+	if src.Kind() == Array {
+		if !src.CanAddr() {
+			tmp := New(src.Type()).Elem()
+			tmp.Set(src)
+			src = tmp
+		}
+		src = src.Slice(0, src.Len())
+	}
 	count, message, ok := runtimeValueCopy(dst, src)
 	if ok {
 		return count
@@ -406,7 +442,8 @@ func (value Value) IsNil() bool {
 
 // CanInterface reports whether [Value.Interface] can be used without panicking.
 func (value Value) CanInterface() bool {
-	return (value.flags & flagValid) != 0 && (value.flags & flagInterfaceable) != 0
+	requireValue(value, "CanInterface")
+	return (value.flags & flagInterfaceable) != 0
 }
 
 // CanAddr reports whether the value's address can be obtained with [Value.Addr].
@@ -430,9 +467,6 @@ func (value Value) CanSet() bool {
 // CanConvert reports whether the value v can be converted to type t.
 // If v.CanConvert(t) returns true then v.Convert(t) will not panic.
 func (value Value) CanConvert(target Type) bool {
-	if (value.flags & flagValid) == 0 {
-		return false
-	}
 	source := value.Type()
 	if !source.ConvertibleTo(target) {
 		return false
@@ -481,6 +515,11 @@ func (value Value) Comparable() bool {
 	}
 	switch value.Kind() {
 		case Array:
+			switch value.Type().Elem().Kind() {
+				case Array, Struct, Interface:
+				default:
+					return value.Type().Comparable()
+			}
 			for index := 0; index < value.Len(); index++ {
 				if !value.Index(index).Comparable() {
 					return false
@@ -524,8 +563,14 @@ func (value Value) OverflowComplex(x complex128) bool {
 // If the usual Go conversion rules do not allow conversion
 // of the value v to type t, or if converting v to type t panics, Convert panics.
 func (value Value) Convert(target Type) Value {
+	if !value.CanConvert(target) {
+		panic("reflect: value cannot be converted to " + target.String())
+	}
 	converted, message, ok := runtimeValueConvert(value, target)
 	if ok {
+		if !value.CanInterface() {
+			converted.flags &^= flagInterfaceable | flagEmbeddedReadOnly
+		}
 		return converted
 	}
 	panic(message)
@@ -1157,42 +1202,42 @@ func (value Value) Grow(n int) {
 
 // Clear clears the contents of a map or zeroes the contents of a slice.
 func (value Value) Clear() {
-	switch value.Kind() {
-		case Map:
-			for _, key := range value.MapKeys() {
-				value.SetMapIndex(key, Value{})
-			}
-		case Slice:
-			for i := 0; i < value.Len(); i++ {
-				value.Index(i).SetZero()
-			}
-		default:
-			panicValueError("Clear", value)
+	if value.Kind() != Map && value.Kind() != Slice {
+		panicValueError("Clear", value)
+	}
+	if !value.IsNil() {
+		message, ok := runtimeValueClear(value)
+		if !ok {
+			panic(message)
+		}
 	}
 }
 
-// Bytes returns v's underlying value as a byte slice.
+// Bytes returns the underlying bytes of a slice or addressable array.
 func (value Value) Bytes() []byte {
+	if value.Kind() == Array && value.CanAddr() {
+		value = value.Slice(0, value.Len())
+	}
 	if value.Kind() != Slice || value.Type().Elem().Kind() != Uint8 {
 		panicValueError("Bytes", value)
 	}
-	byteSlice := TypeOf([]byte{})
-	if value.Type() != byteSlice {
-		value = value.Convert(byteSlice)
+	view, message, ok := runtimeValueByteView(value, TypeOf([]byte(nil)))
+	if !ok {
+		panic(message)
 	}
-	return value.Interface().([]byte)
+	return view.Interface().([]byte)
 }
 
 // SetBytes sets v's underlying value to x.
 func (value Value) SetBytes(x []byte) {
-	if value.Kind() != Slice || value.Type().Elem().Kind() != Uint8 {
+	if !value.CanSet() || value.Kind() != Slice || value.Type().Elem().Kind() != Uint8 {
 		panicValueError("SetBytes", value)
 	}
-	other := ValueOf(x)
-	if other.Type() != value.Type() {
-		other = other.Convert(value.Type())
+	view, message, ok := runtimeValueByteView(ValueOf(x), value.Type())
+	if !ok {
+		panic(message)
 	}
-	value.Set(other)
+	value.Set(view)
 }
 
 // SetBool sets v's underlying value.

@@ -9,19 +9,30 @@ pub fn fault(code: &str) -> Fault {
     Fault {
         code: code.into(),
         message: code.into(),
+        op: String::new(),
+        path: Vec::new(),
     }
 }
 pub fn empty_metadata() -> Metadata {
     Metadata {
-        name: String::new(),
+        name: Vec::new(),
         size: 0,
         mode: 0,
         modified_seconds: 0,
         modified_nanoseconds: 0,
         directory: false,
+        info_fault: None,
     }
 }
 
+pub(super) fn removable(name: &[u8]) -> bool {
+    !name.starts_with(b"/")
+        && !name.contains(&0)
+        && !matches!(
+            name.rsplit(|&b| b == b'/').find(|c| !c.is_empty()),
+            None | Some(b"." | b"..")
+        )
+}
 pub trait File: Send + Sync {
     fn read(&self, size: i64, offset: Option<i64>) -> (Option<Vec<u8>>, Fault);
     fn write(&self, data: &[u8], offset: Option<i64>) -> (i64, Fault);
@@ -31,16 +42,18 @@ pub trait File: Send + Sync {
     fn close(&self) -> FsResult<()>;
 }
 pub trait Filesystem: Send + Sync {
-    fn open(&self, name: &str, flags: i64, mode: u32) -> FsResult<Arc<dyn File>>;
-    fn stat(&self, name: &str, follow: bool) -> FsResult<Metadata>;
-    fn read_dir(&self, name: &str) -> FsResult<Vec<Metadata>>;
-    fn mkdir(&self, name: &str, mode: u32) -> FsResult<()>;
-    fn remove(&self, name: &str) -> FsResult<()>;
-    fn rename(&self, old: &str, new: &str) -> FsResult<()>;
-    fn read_link(&self, name: &str) -> FsResult<String>;
-    fn chtimes(&self, name: &str, atime: (i64, i64), mtime: (i64, i64)) -> FsResult<()>;
-    fn working_directory(&self) -> FsResult<String>;
-    fn cache_directory(&self) -> FsResult<String>;
+    fn open(&self, name: &[u8], flags: i64, mode: u32) -> FsResult<Arc<dyn File>>;
+    fn stat(&self, name: &[u8], follow: bool) -> FsResult<Metadata>;
+    fn read_dir(&self, name: &[u8]) -> (Option<Vec<Metadata>>, Fault);
+    fn mkdir_all(&self, name: &[u8], mode: u32) -> FsResult<()>;
+    fn remove_all(&self, name: &[u8]) -> FsResult<()>;
+    fn mkdir(&self, name: &[u8], mode: u32) -> FsResult<()>;
+    fn remove(&self, name: &[u8]) -> FsResult<()>;
+    fn rename(&self, old: &[u8], new: &[u8]) -> FsResult<()>;
+    fn read_link(&self, name: &[u8]) -> FsResult<Vec<u8>>;
+    fn chtimes(&self, name: &[u8], atime: (i64, i64), mtime: (i64, i64)) -> FsResult<()>;
+    fn working_directory(&self) -> FsResult<Vec<u8>>;
+    fn cache_directory(&self) -> FsResult<Vec<u8>>;
 }
 pub struct FilesystemProvider {
     pub backend: Arc<dyn Filesystem>,
@@ -55,7 +68,7 @@ impl OsFilesystemHandler for FilesystemProvider {
     fn open(
         &self,
         context: CallContext,
-        name: String,
+        name: Vec<u8>,
         flags: i64,
         mode: u32,
     ) -> BoxFuture<'_, Result<(Option<Arc<dyn OsFileHandleHandler>>, Fault)>> {
@@ -72,7 +85,7 @@ impl OsFilesystemHandler for FilesystemProvider {
     fn stat(
         &self,
         context: CallContext,
-        name: String,
+        name: Vec<u8>,
         follow: bool,
     ) -> BoxFuture<'_, Result<(Metadata, Fault)>> {
         Box::pin(async move {
@@ -89,15 +102,18 @@ impl OsFilesystemHandler for FilesystemProvider {
     fn read_dir(
         &self,
         context: CallContext,
-        name: String,
+        name: Vec<u8>,
     ) -> BoxFuture<'_, Result<(Option<Vec<Metadata>>, Fault)>> {
         Box::pin(async move {
             context.check()?;
             let backend = self.backend.clone();
             self.pool
-                .run(move || match backend.read_dir(&name) {
-                    Ok(value) => (Some(value), fault("")),
-                    Err(error) => (None, error),
+                .run(move || {
+                    let (mut entries, err) = backend.read_dir(&name);
+                    if let Some(items) = &mut entries {
+                        items.sort_by(|a, b| a.name.cmp(&b.name))
+                    }
+                    (entries, err)
                 })
                 .await
         })
@@ -105,7 +121,7 @@ impl OsFilesystemHandler for FilesystemProvider {
     fn mkdir(
         &self,
         context: CallContext,
-        name: String,
+        name: Vec<u8>,
         mode: u32,
     ) -> BoxFuture<'_, Result<(Fault,)>> {
         Box::pin(async move {
@@ -121,7 +137,45 @@ impl OsFilesystemHandler for FilesystemProvider {
                 .await
         })
     }
-    fn remove(&self, context: CallContext, name: String) -> BoxFuture<'_, Result<(Fault,)>> {
+    fn mkdir_all(
+        &self,
+        context: CallContext,
+        name: Vec<u8>,
+        mode: u32,
+    ) -> BoxFuture<'_, Result<(Fault,)>> {
+        Box::pin(async move {
+            context.check()?;
+            let backend = self.backend.clone();
+            self.pool
+                .run(move || {
+                    context.check()?;
+                    Ok((backend
+                        .mkdir_all(&name, mode)
+                        .err()
+                        .unwrap_or_else(|| fault("")),))
+                })
+                .await?
+        })
+    }
+    fn remove_all(&self, context: CallContext, name: Vec<u8>) -> BoxFuture<'_, Result<(Fault,)>> {
+        Box::pin(async move {
+            context.check()?;
+            if name.is_empty() {
+                return Ok((fault(""),));
+            }
+            if !removable(&name) {
+                return Ok((fault("invalid"),));
+            }
+            let backend = self.backend.clone();
+            self.pool
+                .run(move || {
+                    context.check()?;
+                    Ok((backend.remove_all(&name).err().unwrap_or_else(|| fault("")),))
+                })
+                .await?
+        })
+    }
+    fn remove(&self, context: CallContext, name: Vec<u8>) -> BoxFuture<'_, Result<(Fault,)>> {
         Box::pin(async move {
             context.check()?;
             let backend = self.backend.clone();
@@ -133,8 +187,8 @@ impl OsFilesystemHandler for FilesystemProvider {
     fn rename(
         &self,
         context: CallContext,
-        old: String,
-        new: String,
+        old: Vec<u8>,
+        new: Vec<u8>,
     ) -> BoxFuture<'_, Result<(Fault,)>> {
         Box::pin(async move {
             context.check()?;
@@ -152,15 +206,15 @@ impl OsFilesystemHandler for FilesystemProvider {
     fn readlink(
         &self,
         context: CallContext,
-        name: String,
-    ) -> BoxFuture<'_, Result<(String, Fault)>> {
+        name: Vec<u8>,
+    ) -> BoxFuture<'_, Result<(Vec<u8>, Fault)>> {
         Box::pin(async move {
             context.check()?;
             let backend = self.backend.clone();
             self.pool
                 .run(move || match backend.read_link(&name) {
                     Ok(value) => (value, fault("")),
-                    Err(error) => (String::new(), error),
+                    Err(error) => (Vec::new(), error),
                 })
                 .await
         })
@@ -168,7 +222,7 @@ impl OsFilesystemHandler for FilesystemProvider {
     fn chtimes(
         &self,
         context: CallContext,
-        name: String,
+        name: Vec<u8>,
         a: i64,
         an: i64,
         m: i64,
@@ -187,30 +241,51 @@ impl OsFilesystemHandler for FilesystemProvider {
                 .await
         })
     }
-    fn getwd(&self, context: CallContext) -> BoxFuture<'_, Result<(String, Fault)>> {
+    fn getwd(&self, context: CallContext) -> BoxFuture<'_, Result<(Vec<u8>, Fault)>> {
         Box::pin(async move {
             context.check()?;
             let backend = self.backend.clone();
             self.pool
                 .run(move || match backend.working_directory() {
                     Ok(value) => (value, fault("")),
-                    Err(error) => (String::new(), error),
+                    Err(error) => (Vec::new(), error),
                 })
                 .await
         })
     }
-    fn user_cache_dir(&self, context: CallContext) -> BoxFuture<'_, Result<(String, Fault)>> {
+    fn user_cache_dir(&self, context: CallContext) -> BoxFuture<'_, Result<(Vec<u8>, Fault)>> {
         Box::pin(async move {
             context.check()?;
             let backend = self.backend.clone();
             self.pool
                 .run(move || match backend.cache_directory() {
                     Ok(value) => (value, fault("")),
-                    Err(error) => (String::new(), error),
+                    Err(error) => (Vec::new(), error),
                 })
                 .await
         })
     }
+}
+fn checked_read(file: &dyn File, size: i64, offset: Option<i64>) -> (Option<Vec<u8>>, Fault) {
+    if !(0..=64 << 20).contains(&size) || offset.is_some_and(|x| x < 0) {
+        return (None, fault("invalid"));
+    }
+    let (bytes, mut result) = file.read(size, offset);
+    let n = bytes.as_ref().map_or(0, Vec::len);
+    if n > size as usize {
+        return (None, fault("invalid"));
+    }
+    if offset.is_some() && n < size as usize && result.code.is_empty() {
+        result = fault("io")
+    }
+    (bytes, result)
+}
+fn checked_write(file: &dyn File, data: &[u8], offset: Option<i64>) -> (i64, Fault) {
+    let (n, result) = file.write(data, offset);
+    if n < 0 || n as usize > data.len() {
+        return (0, fault("invalid"));
+    }
+    (n, result)
 }
 struct FileBinding {
     file: Arc<dyn File>,
@@ -225,7 +300,7 @@ impl FileBinding {
         let done = pool.spawn_cleanup(closing.clone(), move || {
             backend
                 .close()
-                .map_err(|error| Status::new(error.code, error.message))
+                .map_err(|error| Status::new(error.code, String::from_utf8_lossy(&error.message)))
         });
         Self {
             file,
@@ -250,13 +325,7 @@ impl OsFileHandleHandler for FileBinding {
             context.check()?;
             let file = self.file.clone();
             self.pool
-                .run(move || {
-                    let (data, mut error) = file.read(size, None);
-                    if error.code == "eof" {
-                        error = fault("");
-                    }
-                    (data, error)
-                })
+                .run(move || checked_read(&*file, size, None))
                 .await
         })
     }
@@ -269,7 +338,9 @@ impl OsFileHandleHandler for FileBinding {
         Box::pin(async move {
             context.check()?;
             let file = self.file.clone();
-            self.pool.run(move || file.read(size, Some(offset))).await
+            self.pool
+                .run(move || checked_read(&*file, size, Some(offset)))
+                .await
         })
     }
     fn write(
@@ -281,7 +352,7 @@ impl OsFileHandleHandler for FileBinding {
             context.check()?;
             let file = self.file.clone();
             self.pool
-                .run(move || file.write(&data.unwrap_or_default(), None))
+                .run(move || checked_write(&*file, &data.unwrap_or_default(), None))
                 .await
         })
     }
@@ -295,7 +366,7 @@ impl OsFileHandleHandler for FileBinding {
             context.check()?;
             let file = self.file.clone();
             self.pool
-                .run(move || file.write(&data.unwrap_or_default(), Some(offset)))
+                .run(move || checked_write(&*file, &data.unwrap_or_default(), Some(offset)))
                 .await
         })
     }
@@ -336,7 +407,20 @@ impl OsFileHandleHandler for FileBinding {
         Box::pin(async move {
             context.check()?;
             let file = self.file.clone();
-            self.pool.run(move || file.read_dir(count)).await
+            self.pool
+                .run(move || {
+                    let (entries, mut result) = file.read_dir(count.max(0));
+                    if count <= 0 && result.code == "eof" {
+                        result = fault("");
+                    } else if count > 0
+                        && entries.as_ref().is_none_or(Vec::is_empty)
+                        && result.code.is_empty()
+                    {
+                        result = fault("eof");
+                    }
+                    (entries, result)
+                })
+                .await
         })
     }
     fn close(&self) -> BoxFuture<'_, Result<()>> {

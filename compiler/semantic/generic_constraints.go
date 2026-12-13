@@ -76,7 +76,7 @@ func (a *analyzer) validateTypeArguments(node ast.NodeID, params, args []types.T
 		}
 		if satisfies, complete := relations.SatisfiesConstraint(arg, constraint); complete && !satisfies {
 			parameter, _ := a.info.TypeTable.Node(param)
-			a.addDiagnostic("compiler.generic.constraint", fmt.Sprintf("type argument %s does not satisfy constraint for %s", types.FormatWithTable(a.info.TypeTable, arg), parameter.Name), span)
+			a.addDiagnostic("compiler.generic.constraint", fmt.Sprintf("type argument %s does not satisfy constraint for %s", types.DisplayType(a.info.TypeTable, arg), parameter.Name), span)
 		}
 	}
 }

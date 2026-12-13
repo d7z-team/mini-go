@@ -7,7 +7,7 @@ interface Schema {
   readonly records: Readonly<Record<string, readonly (readonly [string, Shape, boolean])[]>>;
 }
 const schema = PACKAGE_BINARY_SCHEMA as unknown as Schema;
-const utf8 = new TextDecoder("utf-8", { fatal: true });
+const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 class Reader {
   private at = 0;
@@ -60,8 +60,9 @@ class Reader {
       return value;
     }
     if (shape === "bool") return this.word(1) !== 0n;
-    if (shape === "raw" || shape === "section") {
+    if (shape === "raw" || shape === "section" || shape === "bytes") {
       const bytes = this.raw();
+      if (shape === "bytes" && !bytes?.length) fail("empty byte string", "package");
       if (bytes === null) return null;
       if (shape === "raw") return parseJsonValue(bytes);
       let text = "";
@@ -118,7 +119,7 @@ export function decodePackageBinary(text: string): Record<string, JsonValue> {
   } catch {
     return fail("invalid package base64", "package");
   }
-  if (bytes.length < 8 || bytes[0] !== 77 || bytes[1] !== 71 || bytes[2] !== 66 || bytes[3] !== 5)
+  if (bytes.length < 8 || bytes[0] !== 77 || bytes[1] !== 71 || bytes[2] !== 66 || bytes[3] !== 6)
     fail("invalid binary package version", "package");
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const count = view.getUint32(4, true);
@@ -221,7 +222,7 @@ export function encodePackageBinary(artifact: Record<string, unknown>): string {
       word(input ? 1n : 0n);
       return;
     }
-    if (shape === "section") {
+    if (shape === "section" || shape === "bytes") {
       const text = atob(String(input));
       raw(Uint8Array.from(text, (c) => c.charCodeAt(0)));
       return;
@@ -267,7 +268,7 @@ export function encodePackageBinary(artifact: Record<string, unknown>): string {
   const bytes = new Uint8Array(
     header + sections.reduce((total, section) => total + section.length, 0),
   );
-  bytes.set([77, 71, 66, 5]);
+  bytes.set([77, 71, 66, 6]);
   const view = new DataView(bytes.buffer);
   view.setUint32(4, sections.length, true);
   let at = header;

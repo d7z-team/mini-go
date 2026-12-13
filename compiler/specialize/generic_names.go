@@ -278,7 +278,7 @@ func genericTypeText(typ ast.TypeExpr) string {
 			if name == "" {
 				name = "embedded " + field.StructName()
 			}
-			fields[i] = name + ":" + genericTypeText(field.Type) + ":" + strconv.Quote(field.Tag)
+			fields[i] = name + ":" + genericTypeText(field.Type) + ":" + strconv.Quote(string(field.Tag))
 		}
 		return "struct{" + strings.Join(fields, ",") + "}"
 	case ast.TypeInterface:

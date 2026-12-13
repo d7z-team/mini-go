@@ -52,11 +52,11 @@ func TestRewriteCanonicalTextPreservesFunctionStructAndInterfaceShape(t *testing
 		t.Fatalf("rewrite = %q, want %q", got, want)
 	}
 
-	got, ok = RewriteCanonicalText("struct{Name:Alias `json:\"name\"`, Count:int}", resolve)
+	got, ok = RewriteCanonicalText("struct{Name:Alias `anNvbjoibmFtZSI=`, Count:int}", resolve)
 	if !ok {
 		t.Fatalf("rewrite struct failed")
 	}
-	want = "struct{Name:Slice<Int> `json:\"name\"`,Count:Int}"
+	want = "struct{Name:Slice<Int> `anNvbjoibmFtZSI=`,Count:Int}"
 	if got != want {
 		t.Fatalf("rewrite struct = %q, want %q", got, want)
 	}

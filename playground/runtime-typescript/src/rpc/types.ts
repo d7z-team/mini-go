@@ -14,7 +14,7 @@ export interface RPCMethod {
 }
 
 export interface RPCContract {
-  readonly protocol: "minigo.rpc.contract.v3";
+  readonly protocol: "minigo.rpc.contract.v4";
   readonly methods: readonly RPCMethod[];
   readonly valueTypes?: readonly string[];
 }
@@ -413,9 +413,11 @@ export const rpcCodecs = {
       return decoded;
     },
   } satisfies RPCCodec<boolean>,
+  bytestring: bytesCodec("bytestring"),
   string: {
     write(w: ValueEncoder, value: string) {
-      if (typeof value !== "string") invalid("string requires a string");
+      if (typeof value !== "string" || /[\uD800-\uDFFF]/u.test(value))
+        invalid("string requires valid text");
       w.begin("string", ValueKind.String);
       w.string(value);
       w.end();
@@ -425,7 +427,8 @@ export const rpcCodecs = {
       return d.string();
     },
     encode(value: string): RPCValue {
-      if (typeof value !== "string") invalid("string requires a string");
+      if (typeof value !== "string" || /[\uD800-\uDFFF]/u.test(value))
+        invalid("string requires valid text");
       return { type: "string", data: { kind: "string", value } };
     },
     decode(value: RPCValue): string {
@@ -494,33 +497,38 @@ export function lazyCodec<T>(resolve: () => RPCCodec<T>): RPCCodec<T> {
   };
 }
 
+export function bytesCodec(type: "bytestring"): RPCCodec<Uint8Array>;
+export function bytesCodec(type?: string): RPCCodec<Uint8Array | null>;
 export function bytesCodec(type = "[]uint8"): RPCCodec<Uint8Array | null> {
+  const nullable = type !== "bytestring";
   return {
     write(w, value) {
-      if (value === null) {
+      if (value === null && nullable) {
         w.begin(type, ValueKind.Nil);
         w.end();
         return;
       }
-      if (!(value instanceof Uint8Array)) invalid(`${type} requires Uint8Array or null`);
+      if (!(value instanceof Uint8Array))
+        invalid(`${type} requires Uint8Array${nullable ? " or null" : ""}`);
       w.begin(type, ValueKind.Bytes);
       w.bytes(value);
       w.end();
     },
     read(d) {
       const kind = d.kind(type);
-      if (kind === ValueKind.Nil) return null;
+      if (kind === ValueKind.Nil && nullable) return null;
       if (kind !== ValueKind.Bytes) protocol(`invalid ${type}`);
       return d.bytes();
     },
     encode(value) {
-      if (value === null) return { type, data: { kind: "nil" } };
-      if (!(value instanceof Uint8Array)) invalid(`${type} requires Uint8Array or null`);
+      if (value === null && nullable) return { type, data: { kind: "nil" } };
+      if (!(value instanceof Uint8Array))
+        invalid(`${type} requires Uint8Array${nullable ? " or null" : ""}`);
       return { type, data: { kind: "bytes", value: Uint8Array.from(value) } };
     },
     decode(value) {
       if (value.type !== type) protocol(`invalid MRPC ${type} value`);
-      if (value.data.kind === "nil") return null;
+      if (value.data.kind === "nil" && nullable) return null;
       if (value.data.kind !== "bytes" || !(value.data.value instanceof Uint8Array))
         protocol(`invalid MRPC ${type} value`);
       return Uint8Array.from(value.data.value);

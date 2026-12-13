@@ -29,8 +29,8 @@ pub struct HostBuilder {
     pub providers: Vec<Provider>,
 }
 pub struct MemoryHostOptions {
-    pub files: std::collections::BTreeMap<String, Vec<u8>>,
-    pub environment: Vec<String>,
+    pub files: std::collections::BTreeMap<Vec<u8>, Vec<u8>>,
+    pub environment: Vec<Vec<u8>>,
     pub input: Option<Arc<dyn console::Input>>,
     pub stdout: Option<console::Output>,
     pub stderr: Option<console::Output>,
@@ -58,8 +58,9 @@ impl HostBuilder {
     }
     pub fn memory(runtime: Handle, options: MemoryHostOptions) -> rpc::Result<Self> {
         let pool = BlockingPool::new(runtime.clone(), options.blocking_capacity)?;
-        let backend = memory::MemoryFilesystem::new(options.files)
-            .map_err(|error| rpc::Status::new(error.code, error.message))?;
+        let backend = memory::MemoryFilesystem::new(options.files).map_err(|error| {
+            rpc::Status::new(error.code, String::from_utf8_lossy(&error.message))
+        })?;
         let mut builder = Self::new(runtime);
         builder.providers = vec![
             Provider {

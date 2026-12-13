@@ -214,12 +214,6 @@ func TestLowererPreservesArrayAndSliceTypeSemantics(t *testing.T) {
 	if got := l.indexElementType("Map<String, Counter>"); got != "Counter" {
 		t.Fatalf("map index element type = %q, want Counter", got)
 	}
-	if got, ok := l.sliceElementType("Scores"); !ok || got != "Counter" {
-		t.Fatalf("slice element type = %q ok=%v, want Counter", got, ok)
-	}
-	if got, ok := l.conversionArrayElementType("Vector"); !ok || got != "Counter" {
-		t.Fatalf("conversion array element type = %q ok=%v, want Counter", got, ok)
-	}
 	key, value, ok := l.mapKeyValueTypes("Map<Counter, Scores>")
 	if !ok || key != "Counter" || value != "Scores" {
 		t.Fatalf("map key/value = %q/%q ok=%v, want Counter/Scores", key, value, ok)

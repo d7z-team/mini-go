@@ -1,6 +1,6 @@
 {
   "format": "mini-go-ir",
-  "version": 45,
+  "version": 46,
   "opcode_set": "minigo.ir.v25",
   "symbols_format": "mini-go-program-symbols",
   "symbols_version": 2,
@@ -2484,6 +2484,18 @@
       "op": 61,
       "name": "reflect value.read_string",
       "signature": "function(reflect.Value, Uint) tuple(String, String, Bool)"
+    },
+    {
+      "effects": 3,
+      "op": 62,
+      "name": "reflect value.byte_view",
+      "signature": "function(reflect.Value, reflect.Type) tuple(reflect.Value, String, Bool)"
+    },
+    {
+      "effects": 139,
+      "op": 63,
+      "name": "reflect value.clear",
+      "signature": "function(reflect.Value) tuple(String, Bool)"
     }
   ],
   "type_rules": [

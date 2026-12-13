@@ -22,6 +22,10 @@
 查询取后端实现与两级策略的交集；省略策略使用本端实现，空集合选择源码回退。热补丁保留实例策略。
 参见[手写 VM 汇编](../../USAGE.md#手写-vm-汇编)。
 
+通过 `HostValue::string("中文")` 传入 UTF-8 文本，也可用 `HostValue::string(vec![0xff, 0])`
+保留任意字节。`HostValue::bytes` 构造 `[]byte`。读取字符串或字节切片结果时，
+`snapshot.bytes(&snapshot.roots[0])?` 复制该值可见范围内的字节。
+
 以下程序读取[快速开始](README.md#安装与快速开始)中的 `arithmetic.json`，传入整数 10，返回 55。
 示例将步数上限设为 100 万，将驻留容量设为 256 MiB。
 
@@ -120,10 +124,16 @@ executor.shutdown(&Cancellation::default())?;
 FFI session；共享 host 应在所有实例关闭后再关闭。RPC 装配见根
 [RPC 指南](../../RPC.md#rust)。
 
+`MemoryHostOptions.files` 是以字节路径为键、文件内容为值的 `BTreeMap<Vec<u8>, Vec<u8>>`。
+`environment` 接受 `Vec<Vec<u8>>` 格式的 `key=value` 快照，例如 `vec!["KEY=value".into()]`。
+内存文件系统默认上限为 64 MiB 和 4096 个节点，
+已删除但仍打开的文件继续占用额度。目录分批读取按名称的字节序从上次返回的最后一项之后继续。
+自定义 `Filesystem` 实现递归操作，`read_dir` 同时返回目录项和错误。
+
 ## 热更新
 
-初版与候选镜像均由 Go 编译器以 `-code-mode reloadable` 构建。默认 Fixed 固定 guest 代码图，
-变量和集合仍正常可变。先加载完整候选 `Program`，再准备和提交补丁：
+初版与候选镜像均由 Go 编译器以 `-code-mode reloadable` 构建。
+先加载完整候选 `Program`，再准备和提交补丁：
 
 ```rust
 use mini_go::{Instance, LoadOptions, PatchResult, Program, RuntimeError};
@@ -137,9 +147,8 @@ fn replace_program(instance: &Instance, image: &[u8]) -> Result<PatchResult, Run
 ```
 
 已有命名结构的字段变更会在准备阶段返回 `type_shape_changed`，原程序继续运行。提交遇到
-`busy` 或 stale plan 时重新准备。每个 execution 在开始时固定其
-revision；它的 frame、后续命名调用、defer 和 closure 都使用该 revision，补丁提交后新 execution 使用
-新 revision。相同 ID 且类型相同的 global 保持状态，新增或类型变化的 global 使用新存储。
+`busy` 或 stale plan 时重新准备。运行中的调用帧、闭包和 defer 继续使用原版本。
+新启动的执行使用新版本。标识和类型均相同的全局变量保留原值。
 `retained_revisions` 查看仍保留的版本，`collect_garbage` 回收无引用版本。
 
 ## 调试预编译程序

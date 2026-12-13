@@ -47,7 +47,7 @@ type MethodBinding struct {
 	InvokeEncoded EncodedMethodHandler
 }
 
-const ContractProtocol = "minigo.rpc.contract.v3"
+const ContractProtocol = "minigo.rpc.contract.v4"
 
 // Contract is the complete immutable method set fixed for one binding.
 type Contract struct {

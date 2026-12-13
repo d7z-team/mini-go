@@ -16,7 +16,9 @@
 
 ## 事实源与派生物
 
-下表说明 `runtime/` 下各组数据的来源和使用者。
+### 执行与字节码
+
+下表的相对路径以 [runtime](runtime/) 为基准。
 
 | 数据 | 生成与验证 |
 | --- | --- |
@@ -26,9 +28,12 @@
 | `state.json` | Go 运行时执行最小字节码后记录的状态和内存观察值，供 Rust 与 TypeScript 对照 |
 | `wire.json` | 由 Go 字节码模型生成，Rust 和 TypeScript 独立验证 |
 
-RPC 目录中的 `schema/`、`source/`、`wire/` 和 `scenarios/` 是协议事实源；`generated/` 与 `images/` 是由
-schema、源码和场景生成或编译的消费数据。`tls/` 仅提供本地测试凭据。各领域的 `manifest.json` 记录版本、
-输入、所属组件和派生文件身份。
+### RPC 与宿主
+
+[契约](rpc/schema/)、[服务源码](rpc/source/)、[协议预期](rpc/wire/)和[交互场景](rpc/scenarios/)由人工维护。
+生成器从契约生成[绑定](rpc/generated/)，再将绑定与服务源码编译为[镜像](rpc/images/)。
+[RPC 清单](rpc/manifest.json)和[标准库宿主清单](stdlib-host/manifest.json)记录各文件的来源、用途和摘要。
+[tls](rpc/tls/) 仅提供本地测试凭据。
 
 ## 更新
 

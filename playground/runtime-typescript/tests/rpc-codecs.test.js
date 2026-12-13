@@ -7,10 +7,31 @@ import {
   rpcCodecs,
   Schema,
   mapCodec,
+  ValueDecoder,
   ValueKind,
 } from "@d7z-team/mini-go/rpc";
 import { decodeRPCWireValues, encodeRPCWireValues } from "../src/rpc/endpoint";
 import { CallObservation } from "../src/rpc/observation";
+
+test("binary strings preserve empty values and text preserves a leading BOM", () => {
+  const bytes = rpcCodecs.bytestring;
+  for (const v of [new Uint8Array(), Uint8Array.of(255, 0, 128, 97)]) {
+    const wire = encodeRPCWireValues([bytes.encode(v), rpcCodecs.string.encode("\ufeff\0")]);
+    const result = decodeRPCWireValues(wire);
+    assert.deepEqual(bytes.decode(result[0]), v);
+    assert.equal(rpcCodecs.string.decode(result[1]), "\ufeff\0");
+    const input = Buffer.from(wire);
+    const decoder = new ValueDecoder(new Schema(), input, 2);
+    const decoded = bytes.read(decoder);
+    assert.deepEqual(decoded, v);
+    assert.equal(rpcCodecs.string.read(decoder), "\ufeff\0");
+    decoder.done();
+    decoded.fill(0);
+    assert.ok(input.equals(wire));
+  }
+  assert.throws(() => bytes.encode(null));
+  assert.throws(() => rpcCodecs.string.encode("\ud800"));
+});
 
 test("typed codecs share wire bytes and preserve caller ownership", () => {
   const codec = messageCodec("Pair", [
@@ -34,9 +55,12 @@ test("typed codecs share wire bytes and preserve caller ownership", () => {
   const encoded = writer.finish();
   assert.deepEqual(encoded.bytes(), schema.encode([codec.encode(value)]));
   assert.throws(() => writer.finish(), /finished/);
-  const input = encoded.bytes(),
-    parsed = schema.parse(input);
+  const input = Buffer.alloc(encoded.bytes().length + 2).subarray(1, -1);
+  input.set(encoded.bytes());
+  const parsed = schema.parse(input);
   input.fill(0);
+  parsed.bytes().fill(42);
+  assert.deepEqual(parsed.bytes(), encoded.bytes());
   const decoder = parsed.decoder(1);
   assert.deepEqual(codec.read(decoder), value);
   decoder.done();

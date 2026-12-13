@@ -99,6 +99,14 @@ func TestEndpointDispatchOrdersAdmissionCreditAndOutcome(t *testing.T) {
 				if frame.Kind != kind || frame.Binding != 1 || frame.Reply {
 					t.Fatalf("receive credit = %#v", frame)
 				}
+				if request.Kind == "decision" {
+					endpoint.mu.Lock()
+					_, retained := endpoint.results[request.TargetID]
+					endpoint.mu.Unlock()
+					if retained {
+						t.Fatal("decision returned receive credit before releasing result capacity")
+					}
+				}
 				continue
 			}
 			if frame.Kind != kind || frame.TargetID != request.ID || frame.Code != "" {

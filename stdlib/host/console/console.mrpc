@@ -5,7 +5,7 @@ option go_package = "github.com/d7z-team/mini-go/stdlib/host/console;console";
 option go_prefix = "Fmt";
 message streamFault {
 	Code string = 1;
-	Message string = 2;
+	Message bytestring = 2;
 }
 service console {
 	Write(stream int64 = 1, data[] uint8 = 2) returns(count int64 = 1, fault streamFault = 2);

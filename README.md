@@ -18,7 +18,7 @@ browsers and Node.js. The `mini-go` CLI runs `.mgo` files directly.
 
 Mini-Go ships selected Go 1.27.5 standard library sources and its own extensions.
 When porting a package, check the [supported language features](./USAGE.md#go-源码语义),
-[available APIs](./docs/reference/README.md), and [host requirements](./USAGE.md#标准库).
+[available APIs](./docs/reference/README.md), and [host requirements](./USAGE.md#宿主能力).
 
 ## Quick start
 

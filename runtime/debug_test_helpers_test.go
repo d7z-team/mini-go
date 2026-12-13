@@ -158,7 +158,7 @@ func requireDebugString(t *testing.T, value Value, want string) {
 	if err := value.Validate(); err != nil {
 		t.Fatalf("debug value validation failed: %v", err)
 	}
-	if value.Kind != ValueString || value.String == nil || *value.String != want {
+	if value.Kind != ValueString || value.String == nil || string(*value.String) != want {
 		t.Fatalf("expected string debug value %q, got %#v", want, value)
 	}
 }

@@ -421,6 +421,7 @@ impl Instance {
             operation,
             ReflectValueSet
                 | ReflectValueWrite
+                | ReflectValueClear
                 | ReflectValueSetLen
                 | ReflectValueSetCap
                 | ReflectValueSetMapIndex
@@ -806,12 +807,36 @@ impl Instance {
                     view.settable = view.addressable && view.interfaceable;
                     view.current = Some(item);
                 }
-                ReflectValueConvert => {
+                ReflectValueClear => {
+                    let value = view
+                        .current
+                        .take()
+                        .ok_or_else(|| RuntimeError::new("reflect", id, "invalid Value"))?;
+                    self.clear_value(value)?;
+                    return Ok(None);
+                }
+                ReflectValueConvert | ReflectValueByteView => {
                     let typ = self.reflected_type(&arguments[1])?;
                     let value = view.current.take().ok_or_else(|| {
                         RuntimeError::new("reflect", id, "reflect: Convert of invalid Value")
                     })?;
-                    let converted = self.convert_value(value, typ)?;
+                    let converted = if operation == ReflectValueByteView {
+                        for slice in [&value.typ, &typ] {
+                            if Self::reflect_kind(&self.types, slice)? != 23
+                                || self.types.underlying(&self.element_type(slice)?)?
+                                    != TypeIdentity::Primitive(wire::PrimitiveUint8)
+                            {
+                                return Err(RuntimeError::new("reflect", id, "invalid byte view"));
+                            }
+                        }
+                        view.interfaceable = true;
+                        Value {
+                            typ,
+                            data: value.data,
+                        }
+                    } else {
+                        self.convert_value(value, typ)?
+                    };
                     view.current = Some(converted);
                     view.target = None;
                     view.addressable = false;

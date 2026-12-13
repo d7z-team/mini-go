@@ -155,9 +155,7 @@ impl Instance {
                         "index outside slice",
                     ));
                 }
-                let mut address = slice.storage.clone();
-                address.path.push(PathElement::Index(slice.start + index));
-                address
+                self.slice_element_address(&object.typ, &slice, index)?
             }
             _ => {
                 return Err(RuntimeError::new(
@@ -823,13 +821,13 @@ mod tests {
                     ConstructedField {
                         name: "Name".into(),
                         typ: TypeIdentity::Primitive(wire::PrimitiveString),
-                        tag: String::new(),
+                        tag: Vec::new(),
                         embedded: false,
                     },
                     ConstructedField {
                         name: "Item".into(),
                         typ: TypeIdentity::Any,
-                        tag: String::new(),
+                        tag: Vec::new(),
                         embedded: false,
                     },
                 ]),

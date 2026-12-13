@@ -78,7 +78,7 @@ func (r Relations) IdentityDigest(ref TypeRef) [sha256.Size]byte {
 						addText(field.Name)
 						addText(field.PackagePath)
 						if !r.ignoreTags {
-							addText(field.Tag)
+							addText(string(field.Tag))
 						}
 						if field.Embedded {
 							data = append(data, 1)

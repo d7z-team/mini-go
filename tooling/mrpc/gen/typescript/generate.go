@@ -153,13 +153,10 @@ func (g *generator) doc(text, indent string) {
 
 func (g *generator) name(name string) string { return pascal(g.options.Prefix) + pascal(name) }
 
-func (g *generator) importedName(alias, name string) string {
-	return pascal(g.imports[alias].Options["ts_prefix"]) + pascal(name)
-}
-
 func (g *generator) named(typ mrpc.Type) string {
 	if typ.Qualifier != "" {
-		return typ.Qualifier + "." + g.importedName(typ.Qualifier, typ.Name)
+		prefix := g.imports[typ.Qualifier].Options["ts_prefix"]
+		return typ.Qualifier + "." + pascal(prefix) + pascal(typ.Name)
 	}
 	return g.name(typ.Name)
 }
@@ -226,6 +223,8 @@ func (g *generator) tsType(typ mrpc.Type, provider bool) string {
 		return "boolean"
 	case "string":
 		return "string"
+	case "bytestring":
+		return "Uint8Array"
 	case "int64", "uint64":
 		return "bigint"
 	case "complex64", "complex128":
@@ -523,7 +522,7 @@ func (g *generator) service(item mrpc.Service) {
 	g.line("}")
 	g.line("")
 	g.line("export const %sContract: RPCContract = {", name)
-	g.line("  protocol: \"minigo.rpc.contract.v3\",")
+	g.line("  protocol: \"minigo.rpc.contract.v4\",")
 	g.line("  methods: [")
 	seen := make(map[string]bool)
 	for _, method := range item.Methods {

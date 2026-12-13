@@ -353,7 +353,7 @@ func (g *generator) rustType(typ mrpc.Type, provider bool, owner string) string 
 		return "Option<" + g.named(typ) + "Client>"
 	}
 	if typ.Qualifier == "" {
-		result = map[string]string{"bool": "bool", "string": "String", "int8": "i8", "int16": "i16", "int32": "i32", "int64": "i64", "uint8": "u8", "uint16": "u16", "uint32": "u32", "uint64": "u64", "float32": "f32", "float64": "f64", "complex64": "__rpc::Complex32", "complex128": "__rpc::Complex64"}[typ.Name]
+		result = map[string]string{"bool": "bool", "string": "String", "bytestring": "Vec<u8>", "int8": "i8", "int16": "i16", "int32": "i32", "int64": "i64", "uint8": "u8", "uint16": "u16", "uint32": "u32", "uint64": "u64", "float32": "f32", "float64": "f64", "complex64": "__rpc::Complex32", "complex128": "__rpc::Complex64"}[typ.Name]
 	}
 	if result == "" {
 		result = g.named(typ)

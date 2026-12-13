@@ -119,7 +119,7 @@ func setRuntimeTestNamedTypes(artifact *ir.Artifact, namedTypes []testNamedType)
 				shape.Fields = make([]types.Field, 0, len(namedType.Fields))
 				for _, field := range namedType.Fields {
 					rebindTestTypeRef(&field.Type, artifact.Module.Path)
-					shape.Fields = append(shape.Fields, types.Field{Name: field.Name, Type: field.Type, Tag: field.Tag, Embedded: field.Embedded})
+					shape.Fields = append(shape.Fields, types.Field{Name: field.Name, Type: field.Type, Tag: types.ByteString(field.Tag), Embedded: field.Embedded})
 				}
 				shape = rebindTestTypeNode(shape, artifact.Module.Path)
 				if existing, found := artifact.TypeTable.Node(types.TypeRef{Kind: shape.Kind, Node: shape.ID}); found {

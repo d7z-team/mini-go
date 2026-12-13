@@ -2,6 +2,23 @@ package runtime
 
 import "testing"
 
+func TestDebugVariablesQuoteBytes(t *testing.T) {
+	const raw = "\xff\x00\ufffd"
+	const tagged = "struct{X:Int `/w==`}"
+	obj := newVMValue(tagged, &vmStruct{})
+	execution := &Execution{state: ExecutionPaused, debugInspection: &debugInspection{
+		references: map[int]debugReference{1: {bindings: []debugLocal{
+			{Name: "s", Type: "String", Value: newVMValue("String", raw)},
+			{Name: "obj", Type: tagged, Value: obj},
+		}}},
+	}}
+	values, err := execution.DebugVariables(1, 0, 0)
+	if err != nil || len(values) != 2 || values[0].Value != `"\xff\x00�"` ||
+		values[1].Type != `struct{X:Int "\xff"}` || values[1].Value != values[1].Type+"(fields=0)" {
+		t.Fatalf("variables = %+v, %v", values, err)
+	}
+}
+
 func TestDebugInterfaceSlicePreservesElements(t *testing.T) {
 	value := newVMValue("Any", newSliceValue("Slice<Int>", []vmValue{newVMValue("Int", int64(7)), newVMValue("Int", int64(11))}))
 	projected := projectDebugValue(value)

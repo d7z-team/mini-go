@@ -61,7 +61,7 @@ func HashExecutionImage(image ExecutionImage) (string, error) {
 const (
 	ExecutionFormat   = "mini-go-execution-image"
 	ExecutionVersion  = 31
-	ExecutionContract = "minigo.execution.v35"
+	ExecutionContract = "minigo.execution.v36"
 	DefaultEntryName  = "default"
 )
 

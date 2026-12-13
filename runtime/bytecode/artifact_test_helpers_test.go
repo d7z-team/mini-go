@@ -24,7 +24,7 @@ type testNamedType struct {
 type testTypeField struct {
 	Name     string
 	Type     types.TypeRef
-	Tag      string
+	Tag      types.ByteString
 	Embedded bool
 }
 

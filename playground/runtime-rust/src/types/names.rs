@@ -9,6 +9,21 @@ fn contains_scalar(ranges: &[[u32; 3]], ch: char) -> bool {
         .is_some_and(|row| value >= row[0] && (value - row[0]) % row[2] == 0)
 }
 
+pub(crate) fn is_print(ch: char) -> bool {
+    if ch.is_ascii() {
+        return !ch.is_ascii_control();
+    }
+    [
+        tables::LETTER,
+        tables::MARK,
+        tables::NUMBER,
+        tables::PUNCT,
+        tables::SYMBOL,
+    ]
+    .iter()
+    .any(|ranges| contains_scalar(ranges, ch))
+}
+
 pub(crate) fn is_exported(name: &str) -> bool {
     name.chars().next().is_some_and(|ch| {
         ch.is_ascii_uppercase() || !ch.is_ascii() && contains_scalar(tables::UPPER, ch)

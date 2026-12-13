@@ -13,7 +13,7 @@ const ffiRoute = "minigo.mrpc/v2"
 const ffiVersion = "minigo.mrpc.ffi/v6"
 
 // ContractProtocol identifies generated MRPC method contracts.
-const ContractProtocol = "minigo.rpc.contract.v3"
+const ContractProtocol = "minigo.rpc.contract.v4"
 
 // Method is the stable identity of one generated MRPC method.
 type Method struct {
@@ -536,13 +536,7 @@ func (s *Server) Cancel(requestID uint64) {
 func (s *Server) Respond(requestID uint64, values []Value, callErr error) (resultErr error) {
 	var encoded *EncodedValues
 	if callErr == nil {
-		data, err := s.schema.Encode(values)
-		if err == nil {
-			encoded, err = s.schema.parseOwned(data)
-		}
-		if err != nil {
-			callErr = err
-		}
+		encoded, callErr = s.schema.encodeValues(values)
 	}
 	return s.RespondEncoded(requestID, encoded, callErr)
 }
@@ -691,12 +685,8 @@ func (s *Server) DispatchResource(context *Context, event Event) bool {
 		if entry.encoded != nil {
 			arguments := event.Encoded
 			if arguments == nil {
-				data, err := s.schema.Encode(event.Arguments)
-				if err != nil {
-					_ = s.RespondEncoded(event.RequestID, nil, err)
-					return
-				}
-				arguments, err = s.schema.parseOwned(data)
+				var err error
+				arguments, err = s.schema.encodeValues(event.Arguments)
 				if err != nil {
 					_ = s.RespondEncoded(event.RequestID, nil, err)
 					return

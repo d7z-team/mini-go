@@ -1,6 +1,9 @@
 package ast
 
-import "github.com/d7z-team/mini-go/compiler/source"
+import (
+	"github.com/d7z-team/mini-go/compiler/source"
+	"github.com/d7z-team/mini-go/compiler/types"
+)
 
 type (
 	NodeID uint64
@@ -135,13 +138,13 @@ type Field struct {
 	NodeID NodeID `json:"node_id,omitempty"`
 	Name   string `json:"name,omitempty"`
 	// EmbeddedName retains the source field name when its generic type is specialized.
-	EmbeddedName string      `json:"embedded_name,omitempty"`
-	PackagePath  string      `json:"package_path,omitempty"`
-	NameID       Identifier  `json:"name_identifier,omitempty"`
-	Type         TypeExpr    `json:"type"`
-	Tag          string      `json:"tag,omitempty"`
-	Variadic     bool        `json:"variadic,omitempty"`
-	Span         source.Span `json:"span,omitempty"`
+	EmbeddedName string           `json:"embedded_name,omitempty"`
+	PackagePath  string           `json:"package_path,omitempty"`
+	NameID       Identifier       `json:"name_identifier,omitempty"`
+	Type         TypeExpr         `json:"type"`
+	Tag          types.ByteString `json:"tag,omitempty"`
+	Variadic     bool             `json:"variadic,omitempty"`
+	Span         source.Span      `json:"span,omitempty"`
 }
 
 type TypeKind string

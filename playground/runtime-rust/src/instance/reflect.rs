@@ -4,6 +4,62 @@
 use super::*;
 
 impl Instance {
+    fn reflect_assignable(
+        &self,
+        source: &TypeIdentity,
+        target: &TypeIdentity,
+        explicit: bool,
+    ) -> Result<bool, RuntimeError> {
+        let types = &self.types;
+        if types.is_interface(target)? {
+            return types.implements(source, target);
+        }
+        let unnamed =
+            !matches!(source, TypeIdentity::Named(_)) || !matches!(target, TypeIdentity::Named(_));
+        if types.identical(source, target)?
+            || types.channel_assignable(source, target)?
+            || unnamed && types.identical(&types.underlying(source)?, &types.underlying(target)?)?
+        {
+            return Ok(true);
+        }
+        if !explicit || types.is_interface(source)? {
+            return Ok(false);
+        }
+        if types.conversion_underlying_identical(source, target)? {
+            return Ok(true);
+        }
+        let from = Self::reflect_kind(types, source)?;
+        let to = Self::reflect_kind(types, target)?;
+        Ok(match (from, to) {
+            (2..=14, 2..=14) | (15..=16, 15..=16) | (2..=12, 24) => true,
+            (24, 23) | (23, 24) => matches!(
+                types.underlying(&self.element_type(if from == 23 {
+                    source
+                } else {
+                    target
+                })?)?,
+                TypeIdentity::Primitive(wire::PrimitiveUint8 | wire::PrimitiveInt32)
+            ),
+            (22, 22)
+                if !matches!(source, TypeIdentity::Named(_))
+                    && !matches!(target, TypeIdentity::Named(_)) =>
+            {
+                types.conversion_underlying_identical(
+                    &self.element_type(source)?,
+                    &self.element_type(target)?,
+                )?
+            }
+            (23, 17 | 22) => {
+                let array = types
+                    .pointer_element(target)?
+                    .unwrap_or_else(|| target.clone());
+                Self::reflect_kind(types, &array)? == 17
+                    && types.identical(&self.element_type(source)?, &self.element_type(&array)?)?
+            }
+            _ => false,
+        })
+    }
+
     pub(super) fn reflect_dynamic_value<'a>(
         &self,
         mut value: &'a Value,
@@ -18,7 +74,10 @@ impl Instance {
         }
     }
 
-    fn reflect_kind(types: &TypeRegistry, typ: &TypeIdentity) -> Result<u64, RuntimeError> {
+    pub(super) fn reflect_kind(
+        types: &TypeRegistry,
+        typ: &TypeIdentity,
+    ) -> Result<u64, RuntimeError> {
         let typ = types.underlying(typ)?;
         Ok(match typ {
             TypeIdentity::Void => 0,
@@ -327,7 +386,7 @@ impl Instance {
                     node.length,
                 )
             } else {
-                (String::new(), String::new(), String::new(), 0, 0)
+                (String::new(), Vec::new(), String::new(), 0, 0)
             };
         let kind = Self::reflect_kind(types, typ)?;
         let (align, size, bits) = types.reflect_layout(typ, 0)?;
@@ -620,7 +679,7 @@ impl Instance {
                             };
                             if !field.tag.is_empty() {
                                 text.push(' ');
-                                text.push_str(&serde_json::to_string(&field.tag)?);
+                                text.push_str(&crate::value::quote_bytes(&field.tag));
                             }
                             fields.push(text);
                         }
@@ -884,7 +943,7 @@ impl Instance {
                         _ => {
                             let mut fields = Vec::new();
                             for value in self.slice_values(&arguments[0])? {
-                                let text = |name: &str| -> Result<String, RuntimeError> {
+                                let bytes = |name: &str| -> Result<Vec<u8>, RuntimeError> {
                                     let Value {
                                         data: Data::String(bytes),
                                         ..
@@ -896,15 +955,9 @@ impl Instance {
                                             "reflect.StructOf: invalid field metadata",
                                         ));
                                     };
-                                    String::from_utf8(bytes.to_vec()).map_err(|_| {
-                                        RuntimeError::new(
-                                            "reflect",
-                                            id,
-                                            "reflect.StructOf: invalid field encoding",
-                                        )
-                                    })
+                                    Ok(bytes.to_vec())
                                 };
-                                if !text("PkgPath")?.is_empty() {
+                                if !bytes("PkgPath")?.is_empty() {
                                     return Err(RuntimeError::new(
                                         "reflect",
                                         id,
@@ -924,9 +977,11 @@ impl Instance {
                                     ));
                                 };
                                 fields.push(ConstructedField {
-                                    name: text("Name")?,
+                                    name: String::from_utf8(bytes("Name")?).map_err(|_| {
+                                        RuntimeError::new("reflect", id, "invalid field name")
+                                    })?,
                                     typ,
-                                    tag: text("Tag")?,
+                                    tag: bytes("Tag")?,
                                     embedded,
                                 });
                             }
@@ -962,10 +1017,7 @@ impl Instance {
                 let answer = if operation == ReflectImplements {
                     self.types.implements(&source, &target)?
                 } else {
-                    let value = self.zero(&source)?;
-                    self.coerce(value.clone(), &target).is_ok()
-                        || operation == ReflectConvertibleTo
-                            && self.convert_value(value, target).is_ok()
+                    self.reflect_assignable(&source, &target, operation == ReflectConvertibleTo)?
                 };
                 Ok(vec![Value::boolean(answer)])
             }

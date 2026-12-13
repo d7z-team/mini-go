@@ -164,7 +164,7 @@ func (l *lowerer) lowerExpressionBody(expr ast.Expression, scope *funcScope) (ir
 			if l.semantic.IsNil(expr.Args[0]) && l.isNilAssignableType(target) {
 				return ir.Expression{Kind: ir.ExprLiteral, Type: l.hirType(target), Value: constant.Scalar("null")}, true
 			}
-			if !l.validateConversion(expr.Args[0], target, scope, expr.Span) {
+			if !l.validateConstantConversion(expr.Args[0], target, scope, expr.Span) {
 				return ir.Expression{}, false
 			}
 			if raw, sourceType, ok := l.constValue(expr.Args[0], scope); ok && l.constRepresentabilityTarget(target) {
@@ -472,7 +472,7 @@ func (l *lowerer) lowerExpressionBody(expr ast.Expression, scope *funcScope) (ir
 		if expr.Operand != nil && l.semantic.IsNil(*expr.Operand) && l.isNilAssignableType(target) {
 			return ir.Expression{Kind: ir.ExprLiteral, Type: l.hirType(target), Value: constant.Scalar("null")}, true
 		}
-		if expr.Operand != nil && !l.validateConversion(*expr.Operand, target, scope, expr.Span) {
+		if expr.Operand != nil && !l.validateConstantConversion(*expr.Operand, target, scope, expr.Span) {
 			return ir.Expression{}, false
 		}
 		if expr.Operand != nil {

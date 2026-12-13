@@ -11,9 +11,11 @@ func Main() int {
     if err != nil { panic(err) }
     defer client.Close()
     for _, data := range [][]uint8{nil, {}, {0, 255}} {
-        packet := service.Packet{Data: data, Optional_data: &data, Details: types.Details{Label: "round trip", Mode: 99}}
+        empty := ""
+        packet := service.Packet{Scalars: &types.Scalars{Raw: "\xff\x00\x80a", Extra: &empty, Type: "\ufeffa"},Data: data, Optional_data: &data, Details: types.Details{Label: "round trip", Mode: 99}}
         result, err := client.Echo(packet)
         if err != nil { panic(err) }
+        if result.Scalars==nil || result.Scalars.Raw!=packet.Scalars.Raw || result.Scalars.Type!="\ufeffa" || result.Scalars.Extra==nil || *result.Scalars.Extra!="" {return -4}
         if (result.Data == nil) != (data == nil) || result.Optional_data == nil { return -2 }
         if (*result.Optional_data == nil) != (data == nil) || len(result.Data) != len(data) { return -3 }
     }

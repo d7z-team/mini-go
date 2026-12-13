@@ -35,7 +35,7 @@ type TypeFieldInfo struct {
 	PkgPath     string
 	RuntimeType vmType
 	Variadic    bool
-	Tag         string
+	Tag         types.ByteString
 	Embedded    bool
 	Offset      uint64
 	Exported    bool

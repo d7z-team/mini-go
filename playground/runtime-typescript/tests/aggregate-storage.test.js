@@ -31,8 +31,13 @@ test("zero-sized direct locations retain their target layout", () => {
     dynamic: {
       kind: Kind.Struct,
       fields: [
-        { name: "Count", type: primitive(registry, PrimitiveKind.PrimitiveInt) },
-        { name: "Tail", type: empty },
+        {
+          name: "Count",
+          type: primitive(registry, PrimitiveKind.PrimitiveInt),
+          tag: new Uint8Array(),
+          embedded: false,
+        },
+        { name: "Tail", type: empty, tag: new Uint8Array(), embedded: false },
       ],
     },
   };
@@ -184,7 +189,7 @@ test("direct codec clears reused slice and omitted struct fields", () => {
   });
   row.dynamic = {
     kind: Kind.Struct,
-    fields: [{ name: "data", type: slice, tag: "", embedded: false }],
+    fields: [{ name: "data", type: slice, tag: new Uint8Array(), embedded: false }],
   };
   const rowLayout = prepareStorageLayout(row);
   const rowBytes = new Uint8Array(rowLayout.size).fill(0xa5);
@@ -279,8 +284,8 @@ test("typed aggregate layout encodes nested arrays without a Value graph", () =>
   pair.dynamic = {
     kind: Kind.Struct,
     fields: [
-      { name: "left", type: int, tag: "", embedded: false },
-      { name: "right", type: int, tag: "", embedded: false },
+      { name: "left", type: int, tag: new Uint8Array(), embedded: false },
+      { name: "right", type: int, tag: new Uint8Array(), embedded: false },
     ],
   };
   const array = registry.runtime({
@@ -339,8 +344,8 @@ test("dynamic typed zero keeps an aggregate inline without a boxed heap edge", (
   pair.dynamic = {
     kind: Kind.Struct,
     fields: [
-      { name: "left", type: int, tag: "", embedded: false },
-      { name: "right", type: int, tag: "", embedded: false },
+      { name: "left", type: int, tag: new Uint8Array(), embedded: false },
+      { name: "right", type: int, tag: new Uint8Array(), embedded: false },
     ],
   };
   const any = registry.runtime({
@@ -394,8 +399,8 @@ test("physical aggregate locations round-trip through an address path", () => {
   pair.dynamic = {
     kind: Kind.Struct,
     fields: [
-      { name: "left", type: int, tag: "", embedded: false },
-      { name: "right", type: int, tag: "", embedded: false },
+      { name: "left", type: int, tag: new Uint8Array(), embedded: false },
+      { name: "right", type: int, tag: new Uint8Array(), embedded: false },
     ],
   };
   const array = registry.runtime({
@@ -431,8 +436,8 @@ test("frame aggregates expose direct packed field and index views", () => {
   pair.dynamic = {
     kind: Kind.Struct,
     fields: [
-      { name: "left", type: int, tag: "", embedded: false },
-      { name: "right", type: int, tag: "", embedded: false },
+      { name: "left", type: int, tag: new Uint8Array(), embedded: false },
+      { name: "right", type: int, tag: new Uint8Array(), embedded: false },
     ],
   };
   const array = registry.runtime({
@@ -494,8 +499,8 @@ test("frame classification uses logical width while preserving padded physical l
   row.dynamic = {
     kind: Kind.Struct,
     fields: [
-      { name: "flag", type: bool, tag: "", embedded: false },
-      { name: "text", type: string, tag: "", embedded: false },
+      { name: "flag", type: bool, tag: new Uint8Array(), embedded: false },
+      { name: "text", type: string, tag: new Uint8Array(), embedded: false },
     ],
   };
   const array = registry.runtime({
@@ -580,7 +585,7 @@ test("frame writes use the prepared payload as the encode destination", () => {
   });
   row.dynamic = {
     kind: Kind.Struct,
-    fields: [{ name: "text", type: text, tag: "", embedded: false }],
+    fields: [{ name: "text", type: text, tag: new Uint8Array(), embedded: false }],
   };
   const aggregate = new FrameStorage([row], owner, [prepareStorageLayout(row)]);
   aggregate.write(0, {
@@ -658,7 +663,7 @@ test("location copies preserve scalar bits and aggregate value semantics", () =>
     ref: { ...integer.ref, kind: Kind.Struct },
     dynamic: {
       kind: Kind.Struct,
-      fields: [{ name: "Value", type: integer, tag: "", embedded: false }],
+      fields: [{ name: "Value", type: integer, tag: new Uint8Array(), embedded: false }],
     },
   };
   const source = new FrameStorage([integer, record], owner);

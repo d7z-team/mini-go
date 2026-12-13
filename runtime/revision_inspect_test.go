@@ -32,9 +32,9 @@ func TestRevisionRootsByteArrayPointerRespectsBudget(t *testing.T) {
 			defer instance.vm.leaveOwner()
 			module := instance.vm.rootModule()
 			source := newByteSliceHeaderValue("Slice<Uint8>", make([]byte, length), length, length)
-			pointer, ok, err := module.convertSliceToArrayPointer(source, runtimeTypeFromText(typ))
-			if err != nil || !ok {
-				t.Fatalf("conversion: %v %v", ok, err)
+			pointer, err := module.convertValue(source, typ)
+			if err != nil {
+				t.Fatalf("conversion: %v", err)
 			}
 			cell := module.state.globals["global.total"]
 			if err := cell.store(pointer); err != nil {

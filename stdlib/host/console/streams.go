@@ -42,6 +42,9 @@ func (s *Streams) Write(_ context.Context, stream int64, data []uint8) (int64, F
 		return int64(len(data)), FmtStreamFault{}, nil
 	}
 	n, err := writer.Write(data)
+	if n < 0 || n > len(data) {
+		return 0, FmtStreamFault{Code: "invalid", Message: "invalid write count"}, nil
+	}
 	if err != nil {
 		return int64(n), FmtStreamFault{Code: "io", Message: err.Error()}, nil
 	}
@@ -80,6 +83,9 @@ func (s *Streams) Read(ctx context.Context, size int64) ([]uint8, FmtStreamFault
 	}
 	if err != nil && ctx.Err() != nil {
 		return nil, FmtStreamFault{}, ctx.Err()
+	}
+	if n < 0 || n > len(buffer) {
+		return nil, FmtStreamFault{Code: "invalid", Message: "invalid read count"}, nil
 	}
 	if err != nil && err != io.EOF {
 		return buffer[:n], FmtStreamFault{Code: "io", Message: err.Error()}, nil

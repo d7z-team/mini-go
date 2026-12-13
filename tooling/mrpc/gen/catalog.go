@@ -1,4 +1,4 @@
-// Package gen contains language-independent preparation shared by MRPC generators.
+// Package gen prepares MRPC schemas and emits syntax shared by binding generators.
 package gen
 
 import (
@@ -123,47 +123,51 @@ func CanonicalCatalog(catalog mrpc.Catalog) (mrpc.Catalog, error) {
 	return canonical, nil
 }
 
-// UsesFloatingPoint reports whether generated codecs need float or complex bit conversion.
+// UsesFloatingPoint reports whether the catalog contains float or complex values.
 func UsesFloatingPoint(catalog mrpc.Catalog) bool {
-	var usesType func(mrpc.Type) bool
-	usesType = func(typ mrpc.Type) bool {
-		switch typ.Kind {
-		case mrpc.TypeSlice, mrpc.TypeOptional:
-			return typ.Elem != nil && usesType(*typ.Elem)
-		case mrpc.TypeMap:
-			return typ.Key != nil && usesType(*typ.Key) || typ.Elem != nil && usesType(*typ.Elem)
-		default:
-			return typ.Qualifier == "" && (typ.Name == "float32" || typ.Name == "float64" || typ.Name == "complex64" || typ.Name == "complex128")
-		}
-	}
-	usesFields := func(fields []mrpc.Field) bool {
-		for _, field := range fields {
-			if usesType(field.Type) {
-				return true
+	found := false
+	visitTypes(catalog, func(t mrpc.Type) {
+		if t.Qualifier == "" {
+			switch t.Name {
+			case "float32", "float64", "complex64", "complex128":
+				found = true
 			}
 		}
-		return false
+	})
+	return found
+}
+
+func visitTypes(catalog mrpc.Catalog, visit func(mrpc.Type)) {
+	var walk func(mrpc.Type)
+	walk = func(t mrpc.Type) {
+		visit(t)
+		if t.Key != nil {
+			walk(*t.Key)
+		}
+		if t.Elem != nil {
+			walk(*t.Elem)
+		}
+	}
+	fields := func(fields []mrpc.Field) {
+		for _, field := range fields {
+			walk(field.Type)
+		}
+	}
+	methods := func(methods []mrpc.Method) {
+		for _, method := range methods {
+			fields(method.Params)
+			fields(method.Results)
+		}
 	}
 	for _, file := range catalog.Files {
 		for _, message := range file.Messages {
-			if usesFields(message.Fields) {
-				return true
-			}
+			fields(message.Fields)
 		}
 		for _, service := range file.Services {
-			for _, method := range service.Methods {
-				if usesFields(method.Params) || usesFields(method.Results) {
-					return true
-				}
-			}
+			methods(service.Methods)
 		}
 		for _, resource := range file.Resources {
-			for _, method := range resource.Methods {
-				if usesFields(method.Params) || usesFields(method.Results) {
-					return true
-				}
-			}
+			methods(resource.Methods)
 		}
 	}
-	return false
 }

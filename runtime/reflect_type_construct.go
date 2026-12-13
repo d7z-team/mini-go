@@ -118,9 +118,6 @@ func reflectStructOf(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
 		if err != nil {
 			return reflectTypeError("reflect.StructOf: field " + name + " has no type"), nil
 		}
-		if strings.Contains(tag, "`") {
-			return reflectTypeError("reflect.StructOf: field tag contains backquote"), nil
-		}
 		if pkgPath != "" || !isExportedName(name) {
 			return reflectTypeError("reflect.StructOf: unexported fields are not supported"), nil
 		}
@@ -134,11 +131,11 @@ func reflectStructOf(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
 		}
 		field := TypeFieldInfo{
 			Name: name, PkgPath: pkgPath,
-			RuntimeType: module.resolvedRuntimeType(fieldInfo.Key), Tag: tag, Embedded: anonymous,
+			RuntimeType: module.resolvedRuntimeType(fieldInfo.Key), Tag: types.ByteString(tag), Embedded: anonymous,
 			Offset: structure.FieldOffsets[index], Exported: pkgPath == "",
 		}
 		fields = append(fields, field)
-		part := types.FormatStructField(types.Field{Name: name, Tag: tag, Embedded: anonymous, PackagePath: pkgPath}, fieldType)
+		part := types.FormatStructField(types.Field{Name: name, Tag: types.ByteString(tag), Embedded: anonymous, PackagePath: pkgPath}, fieldType)
 		canonical = append(canonical, part)
 	}
 	typ := "struct{" + strings.Join(canonical, ",") + "}"

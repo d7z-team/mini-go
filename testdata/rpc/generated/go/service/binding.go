@@ -8,18 +8,18 @@ import (
 	"sort"
 
 	minigorpc "github.com/d7z-team/mini-go/rpc"
-	types "github.com/d7z-team/mini-go/testdata/rpc/generated/go/types"
+	mrpc_types "github.com/d7z-team/mini-go/testdata/rpc/generated/go/types"
 )
 
-const MRPCContractID = "14d44d37912f9a304a57fcd63a09a4203cdb72ccbc278ed718de937510883312"
+const MRPCContractID = "6a39647e87cef3b44d8b83e79e9ebac727ef9ee6122195800a2377aa64f90342"
 
 type Packet struct {
 	Data          []uint8
 	Values        []int64
 	Labels        map[string]string
 	Optional_data *[]uint8
-	Details       types.Details
-	Scalars       *types.Scalars
+	Details       mrpc_types.Details
+	Scalars       *mrpc_types.Scalars
 }
 
 func EncodePacket(value Packet) (out minigorpc.Value, err error) {
@@ -179,7 +179,7 @@ func WritePacket(w *minigorpc.ValueEncoder, value Packet) (err error) {
 		w.End()
 	}
 	w.Uint(5)
-	err = types.WriteDetails(w, value.Details)
+	err = mrpc_types.WriteDetails(w, value.Details)
 	if err != nil {
 		return
 	}
@@ -195,7 +195,7 @@ func WritePacket(w *minigorpc.ValueEncoder, value Packet) (err error) {
 			err = w.Err()
 			return
 		}
-		err = types.WriteScalars(w, *(value.Scalars))
+		err = mrpc_types.WriteScalars(w, *(value.Scalars))
 		if err != nil {
 			return
 		}
@@ -322,8 +322,8 @@ func ReadPacket(d *minigorpc.ValueDecoder) (out Packet, err error) {
 				return out, fmt.Errorf("duplicate MRPC field")
 			}
 			found4 = true
-			var field4 types.Details
-			field4, err = types.ReadDetails(d)
+			var field4 mrpc_types.Details
+			field4, err = mrpc_types.ReadDetails(d)
 			if err != nil {
 				return
 			}
@@ -333,11 +333,11 @@ func ReadPacket(d *minigorpc.ValueDecoder) (out Packet, err error) {
 				return out, fmt.Errorf("duplicate MRPC field")
 			}
 			found5 = true
-			var field5 *types.Scalars
+			var field5 *mrpc_types.Scalars
 			kindfield5 := d.Header("optional[conformance.types.v1.Scalars]")
 			if kindfield5 == minigorpc.ValueOptional {
-				var item types.Scalars
-				item, err = types.ReadScalars(d)
+				var item mrpc_types.Scalars
+				item, err = mrpc_types.ReadScalars(d)
 				if err != nil {
 					return
 				}
@@ -479,8 +479,8 @@ func ReadNode(d *minigorpc.ValueDecoder) (out Node, err error) {
 type LaboratoryHandler interface {
 	Echo(context.Context, Packet) (Packet, error)
 	Tree(context.Context, Node) (Node, error)
-	Open(context.Context, int64) (types.CounterHandler, types.Details, error)
-	Read(context.Context, types.CounterHandler) (int64, error)
+	Open(context.Context, int64) (mrpc_types.CounterHandler, mrpc_types.Details, error)
+	Read(context.Context, mrpc_types.CounterHandler) (int64, error)
 	Wait(context.Context) (int64, error)
 }
 
@@ -575,32 +575,32 @@ func invokeLaboratoryOpen(handler LaboratoryHandler) minigorpc.EncodedMethodHand
 		if err = d.Done(); err != nil {
 			return
 		}
-		var result0 types.CounterHandler
-		var result1 types.Details
+		var result0 mrpc_types.CounterHandler
+		var result1 mrpc_types.Details
 		result0, result1, err = handler.Open(ctx, argument0)
 		if err != nil {
 			return nil, err
 		}
 		w := arguments.Schema().Encoder(2)
 		var encoded0 minigorpc.Value
-		encoded0, err = types.ExportCounter(ctx, result0)
+		encoded0, err = mrpc_types.ExportCounter(ctx, result0)
 		if err != nil {
 			return nil, err
 		}
 		if encoded0.Resource == nil {
-			if !w.Begin("1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", minigorpc.ValueNil) {
+			if !w.Begin("837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", minigorpc.ValueNil) {
 				err = w.Err()
 				return
 			}
 		} else {
-			if !w.Begin("1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", minigorpc.ValueResource) {
+			if !w.Begin("837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", minigorpc.ValueResource) {
 				err = w.Err()
 				return
 			}
 			w.Resource(*encoded0.Resource)
 		}
 		w.End()
-		err = types.WriteDetails(w, result1)
+		err = mrpc_types.WriteDetails(w, result1)
 		if err != nil {
 			return
 		}
@@ -619,8 +619,8 @@ func invokeLaboratoryRead(handler LaboratoryHandler) minigorpc.EncodedMethodHand
 			return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: "service handler is unavailable"}
 		}
 		d := arguments.Decoder(1)
-		reference0 := minigorpc.Value{Type: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d"}
-		kindreference0 := d.Header("1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d")
+		reference0 := minigorpc.Value{Type: "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313"}
+		kindreference0 := d.Header("837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313")
 		if kindreference0 == minigorpc.ValueResource {
 			ref := d.Resource()
 			reference0.Resource = &ref
@@ -628,7 +628,7 @@ func invokeLaboratoryRead(handler LaboratoryHandler) minigorpc.EncodedMethodHand
 			err = fmt.Errorf("invalid MRPC resource")
 			return
 		}
-		argument0, resolveErr := types.ResolveCounter(ctx, reference0)
+		argument0, resolveErr := mrpc_types.ResolveCounter(ctx, reference0)
 		if resolveErr != nil {
 			return nil, resolveErr
 		}
@@ -687,7 +687,7 @@ func NewLaboratoryProvider(handler LaboratoryHandler) (minigorpc.Provider, error
 		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "conformance.service.v1::Laboratory.Open", Service: "conformance.service.v1::Laboratory", Name: "Open", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: false}, InvokeEncoded: invokeLaboratoryOpen(handler)},
 		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "conformance.service.v1::Laboratory.Read", Service: "conformance.service.v1::Laboratory", Name: "Read", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeLaboratoryRead(handler)},
 		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "conformance.service.v1::Laboratory.Wait", Service: "conformance.service.v1::Laboratory", Name: "Wait", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeLaboratoryWait(handler)},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: "248320ddb22a94bbc9c5fb1bdb3bdc2c51b79d7c328fccaf2ee66fdef8ae6174", ResourceTypeHash: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", Final: true}},
+		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: "1f0767f90bc39fbcb6c278ade7351bc104dd95675dd56a671fe51a0a1614ebe0", ResourceTypeHash: "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", Final: true}},
 	)
 	return provider, err
 }
@@ -711,12 +711,13 @@ func LaboratoryContract() minigorpc.Contract {
 		minigorpc.Method{ID: "conformance.service.v1::Laboratory.Open", Service: "conformance.service.v1::Laboratory", Name: "Open", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: false},
 		minigorpc.Method{ID: "conformance.service.v1::Laboratory.Read", Service: "conformance.service.v1::Laboratory", Name: "Read", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
 		minigorpc.Method{ID: "conformance.service.v1::Laboratory.Wait", Service: "conformance.service.v1::Laboratory", Name: "Wait", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
-		minigorpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: "248320ddb22a94bbc9c5fb1bdb3bdc2c51b79d7c328fccaf2ee66fdef8ae6174", ResourceTypeHash: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", Final: true},
+		minigorpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: "1f0767f90bc39fbcb6c278ade7351bc104dd95675dd56a671fe51a0a1614ebe0", ResourceTypeHash: "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", Final: true},
 	}, ValueTypes: []string{
-		"1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d",
+		"837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313",
 		"[]int64",
 		"[]uint8",
 		"bool",
+		"bytestring",
 		"complex128",
 		"complex64",
 		"conformance.service.v1.Node",
@@ -734,6 +735,7 @@ func LaboratoryContract() minigorpc.Contract {
 		"map[int64]string",
 		"map[string]string",
 		"optional[[]uint8]",
+		"optional[bytestring]",
 		"optional[conformance.service.v1.Node]",
 		"optional[conformance.types.v1.Scalars]",
 		"string",
@@ -819,12 +821,12 @@ func (c *LaboratoryClient) Tree(ctx context.Context, arg0 Node) (out0 Node, err 
 	}
 	return
 }
-func (c *LaboratoryClient) Open(ctx context.Context, arg0 int64) (out0 *types.CounterClient, out1 types.Details, err error) {
+func (c *LaboratoryClient) Open(ctx context.Context, arg0 int64) (out0 *mrpc_types.CounterClient, out1 mrpc_types.Details, err error) {
 	defer func() {
 		if err != nil {
-			var zero0 *types.CounterClient
+			var zero0 *mrpc_types.CounterClient
 			out0 = zero0
-			var zero1 types.Details
+			var zero1 mrpc_types.Details
 			out1 = zero1
 		}
 	}()
@@ -847,8 +849,8 @@ func (c *LaboratoryClient) Open(ctx context.Context, arg0 int64) (out0 *types.Co
 	}
 	defer result.Discard(context.Background())
 	d := result.Encoded.Decoder(2)
-	reference0 := minigorpc.Value{Type: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d"}
-	kindreference0 := d.Header("1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d")
+	reference0 := minigorpc.Value{Type: "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313"}
+	kindreference0 := d.Header("837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313")
 	if kindreference0 == minigorpc.ValueResource {
 		ref := d.Resource()
 		reference0.Resource = &ref
@@ -856,12 +858,12 @@ func (c *LaboratoryClient) Open(ctx context.Context, arg0 int64) (out0 *types.Co
 		err = fmt.Errorf("invalid MRPC resource")
 		return
 	}
-	out0, err = types.NewCounterClient(ctx, c.routes, reference0)
+	out0, err = mrpc_types.NewCounterClient(ctx, c.routes, reference0)
 	if err != nil {
 		return
 	}
-	var decoded1 types.Details
-	decoded1, err = types.ReadDetails(d)
+	var decoded1 mrpc_types.Details
+	decoded1, err = mrpc_types.ReadDetails(d)
 	if err != nil {
 		return
 	}
@@ -874,7 +876,7 @@ func (c *LaboratoryClient) Open(ctx context.Context, arg0 int64) (out0 *types.Co
 	}
 	return
 }
-func (c *LaboratoryClient) Read(ctx context.Context, arg0 *types.CounterClient) (out0 int64, err error) {
+func (c *LaboratoryClient) Read(ctx context.Context, arg0 *mrpc_types.CounterClient) (out0 int64, err error) {
 	defer func() {
 		if err != nil {
 			var zero0 int64
@@ -882,18 +884,18 @@ func (c *LaboratoryClient) Read(ctx context.Context, arg0 *types.CounterClient) 
 		}
 	}()
 	w := c.routes.Schema().Encoder(1)
-	encoded0, referenceErr := types.ReferenceCounter(ctx, c.routes, arg0)
+	encoded0, referenceErr := mrpc_types.ReferenceCounter(ctx, c.routes, arg0)
 	if referenceErr != nil {
 		err = referenceErr
 		return
 	}
 	if encoded0.Resource == nil {
-		if !w.Begin("1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", minigorpc.ValueNil) {
+		if !w.Begin("837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", minigorpc.ValueNil) {
 			err = w.Err()
 			return
 		}
 	} else {
-		if !w.Begin("1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", minigorpc.ValueResource) {
+		if !w.Begin("837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", minigorpc.ValueResource) {
 			err = w.Err()
 			return
 		}
@@ -983,12 +985,13 @@ func Contract() minigorpc.Contract {
 		minigorpc.Method{ID: "conformance.service.v1::Laboratory.Open", Service: "conformance.service.v1::Laboratory", Name: "Open", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: false},
 		minigorpc.Method{ID: "conformance.service.v1::Laboratory.Read", Service: "conformance.service.v1::Laboratory", Name: "Read", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
 		minigorpc.Method{ID: "conformance.service.v1::Laboratory.Wait", Service: "conformance.service.v1::Laboratory", Name: "Wait", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
-		minigorpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: "248320ddb22a94bbc9c5fb1bdb3bdc2c51b79d7c328fccaf2ee66fdef8ae6174", ResourceTypeHash: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", Final: true},
+		minigorpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: "1f0767f90bc39fbcb6c278ade7351bc104dd95675dd56a671fe51a0a1614ebe0", ResourceTypeHash: "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", Final: true},
 	}, ValueTypes: []string{
-		"1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d",
+		"837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313",
 		"[]int64",
 		"[]uint8",
 		"bool",
+		"bytestring",
 		"complex128",
 		"complex64",
 		"conformance.service.v1.Node",
@@ -1006,6 +1009,7 @@ func Contract() minigorpc.Contract {
 		"map[int64]string",
 		"map[string]string",
 		"optional[[]uint8]",
+		"optional[bytestring]",
 		"optional[conformance.service.v1.Node]",
 		"optional[conformance.types.v1.Scalars]",
 		"string",

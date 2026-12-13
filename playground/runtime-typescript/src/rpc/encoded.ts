@@ -27,7 +27,14 @@ export interface ResourceCodec {
   encode(value: RPCValue): RPCResourceReference;
   decode(reference: RPCResourceReference): RPCValue;
 }
-const textDecoder = new TextDecoder("utf-8", { fatal: true });
+export function checkStringKind(type: string, kind: ValueKind | string): void {
+  if (kind === ValueKind.String || kind === "string") {
+    if (type === "string") return;
+  } else if (kind === ValueKind.Bytes || kind === "bytes") {
+    if (type === "bytestring" || type === "[]uint8") return;
+  } else if (type !== "string" && type !== "bytestring") return;
+  throw new RPCError("protocol", "RPC type and kind mismatch");
+}
 
 /** Immutable validated schema bytes. Public binary input and output are copied. */
 export class EncodedValues {
@@ -78,7 +85,8 @@ export class EncodedValues {
     return new ValueDecoder(this.schema, this.data, count, this.resourceCodec, this.observation);
   }
   static parse(schema: Schema, input: Uint8Array): EncodedValues {
-    return this.scan(schema, input.slice());
+    Decoder.checkSize(input, limits.maxMessageBytes);
+    return this.scan(schema, new Uint8Array(input));
   }
   private static scan(
     schema: Schema,
@@ -103,6 +111,7 @@ export class EncodedValues {
       out?.type(type);
       const start = d.position,
         kind = d.number();
+      checkStringKind(type, kind);
       if (kind === ValueKind.Nil) {
         copy(start);
         return;
@@ -149,12 +158,10 @@ export class EncodedValues {
           d.fixed(16);
           break;
         case ValueKind.String:
-          valid = type === "string";
-          textDecoder.decode(d.raw());
+          d.string();
           break;
         case ValueKind.Bytes:
-          valid = type === "[]uint8";
-          d.raw();
+          d.rawView();
           break;
         case ValueKind.Slice:
         case ValueKind.Map:
@@ -407,7 +414,7 @@ export class ValueDecoder {
     return this.wire.string();
   }
   bytes(): Uint8Array {
-    return this.wire.raw().slice();
+    return this.wire.bytes();
   }
   count(): number {
     return this.wire.count(limits.maxValueElements);

@@ -148,6 +148,14 @@ func runtimeValueConvert(value Value, target Type) (Value, string, bool) {
 	panic("reflect intrinsic")
 }
 
+func runtimeValueByteView(value Value, target Type) (Value, string, bool) {
+	panic("reflect intrinsic")
+}
+
+func runtimeValueClear(value Value) (string, bool) {
+	panic("reflect intrinsic")
+}
+
 func runtimeValueAppend(value Value, values []Value) (Value, string, bool) {
 	panic("reflect intrinsic")
 }

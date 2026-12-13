@@ -34,7 +34,7 @@ type Record struct {
 	wantTypes := []string{"Int64", "String", "Int64"}
 	wantTags := []string{`kind:"number"`, `kind:"text"`, `json:"value"`}
 	for i, field := range fields {
-		if field.Name != wantNames[i] || types.FormatWithTable(&result.Artifact.TypeTable, field.Type) != wantTypes[i] || field.Tag != wantTags[i] {
+		if field.Name != wantNames[i] || types.FormatWithTable(&result.Artifact.TypeTable, field.Type) != wantTypes[i] || string(field.Tag) != wantTags[i] {
 			t.Fatalf("unexpected Record field %d: %#v", i, field)
 		}
 	}

@@ -72,7 +72,7 @@ func writeTypes(w io.Writer, declarations []types.TypeNode, table *types.TypeTab
 				fmt.Fprint(w, " [variadic]")
 			}
 			if field.Tag != "" {
-				fmt.Fprintf(w, " tag %s", quoteString(field.Tag))
+				fmt.Fprintf(w, " tag %s", quoteString(string(field.Tag)))
 			}
 			fmt.Fprintln(w)
 		}

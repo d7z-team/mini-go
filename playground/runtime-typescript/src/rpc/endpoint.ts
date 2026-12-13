@@ -1,6 +1,6 @@
 import type { RPCFailure, RPCWorkerStats } from "./protocol";
 import { deferred, type Deferred } from "../deferred";
-import { EncodedValues, ValueEncoder } from "./encoded";
+import { EncodedValues, ValueEncoder, checkStringKind } from "./encoded";
 import { CallObservation, type CallMetrics } from "./observation";
 import type { RPCBindOptions, RPCContract, RPCMethod, RPCPublishOptions, RPCValue } from "./types";
 
@@ -25,7 +25,7 @@ const LEASE_OPERATION = 2;
 const HEADER = new Uint8Array([0x4d, 0x47, 0x52, 0x50, 2]);
 const FRAGMENT_HEADER = new Uint8Array([0x4d, 0x47, 0x52, 0x46, 1]);
 const textEncoder = new TextEncoder();
-const textDecoder = new TextDecoder("utf-8", { fatal: true });
+const textDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 export interface Limits {
   maxFrameBytes: number;
@@ -280,6 +280,7 @@ export class Encoder {
   }
 
   string(value: string): void {
+    if (/[\uD800-\uDFFF]/u.test(value)) throw new TypeError("invalid UTF-16 string");
     this.raw(textEncoder.encode(value));
   }
   type(value: string): void {
@@ -312,6 +313,10 @@ export class Decoder {
     limit: number,
     private readonly types?: readonly string[],
   ) {
+    Decoder.checkSize(data, limit);
+  }
+
+  static checkSize(data: Uint8Array, limit: number): void {
     if (data.byteLength > limit) throw new RPCError("protocol", "RPC payload byte limit exceeded");
   }
 
@@ -377,14 +382,17 @@ export class Decoder {
     return value === 1;
   }
 
-  raw(): Uint8Array {
-    const size = this.number();
-    return this.fixed(size);
+  rawView(): Uint8Array {
+    return this.fixed(this.number());
+  }
+
+  bytes(): Uint8Array {
+    return new Uint8Array(this.rawView());
   }
 
   string(): string {
     try {
-      return textDecoder.decode(this.raw());
+      return textDecoder.decode(this.rawView());
     } catch {
       throw new RPCError("protocol", "invalid RPC UTF-8");
     }
@@ -474,7 +482,7 @@ export function decodeRPCFfiRequest(payload: Uint8Array): RPCFfiRequest {
   }
   const method = decodeMethod(decoder);
   const receiver = decodeReference(decoder);
-  const payloadBytes = Uint8Array.from(decoder.raw());
+  const payloadBytes = decoder.bytes();
   const resource = decodeReference(decoder);
   const requestId = decoder.number();
   const code = decoder.string();
@@ -621,7 +629,7 @@ function decodeFrame(payload: Uint8Array): Frame {
     value.message = decoder.string();
     value.epoch = decoder.number();
     value.leaseTtl = decoder.int();
-    value.values = decoder.raw().slice();
+    value.values = decoder.bytes();
     value.metadata = decodeMetadata(decoder);
     value.trailers = decodeMetadata(decoder);
   } else {
@@ -677,7 +685,7 @@ function decodeFrame(payload: Uint8Array): Frame {
           };
           const receiver = decodeReference(decoder);
           if (receiver) call.receiver = receiver;
-          call.arguments = decoder.raw().slice();
+          call.arguments = decoder.bytes();
           value.call = call;
         }
         break;
@@ -690,7 +698,7 @@ function decodeFrame(payload: Uint8Array): Frame {
         break;
       }
       case RENEW:
-        value.values = decoder.raw().slice();
+        value.values = decoder.bytes();
         break;
       case READY:
       case CANCEL:
@@ -757,6 +765,7 @@ function encodeValue(
   if (depth > limits.maxValueDepth || --budget.value < 0)
     throw new RPCError("resource_exhausted", "RPC value limit exceeded");
   encoder.type(value.type);
+  checkStringKind(value.type, value.data.kind);
   switch (value.data.kind) {
     case "nil":
       encoder.uint(0);
@@ -863,7 +872,9 @@ function decodeValue(decoder: Decoder, depth: number, budget: { value: number })
     throw new RPCError("protocol", "RPC value limit exceeded");
   const type = decoder.type();
   if (!type) throw new RPCError("protocol", "RPC value has no type");
-  switch (decoder.number()) {
+  const kind = decoder.number();
+  checkStringKind(type, kind);
+  switch (kind) {
     case 0:
       return { type, data: { kind: "nil" } };
     case 1:
@@ -879,7 +890,7 @@ function decodeValue(decoder: Decoder, depth: number, budget: { value: number })
     case 6:
       return { type, data: { kind: "string", value: decoder.string() } };
     case 7:
-      return { type, data: { kind: "bytes", value: Uint8Array.from(decoder.raw()) } };
+      return { type, data: { kind: "bytes", value: decoder.bytes() } };
     case 8: {
       const count = decoder.count(budget.value);
       const value: WireValue[] = [];
@@ -2561,7 +2572,7 @@ export class RPCEndpoint {
 }
 
 function validateContract(contract: RPCContract): void {
-  if (contract?.protocol !== "minigo.rpc.contract.v3" || !Array.isArray(contract.methods))
+  if (contract?.protocol !== "minigo.rpc.contract.v4" || !Array.isArray(contract.methods))
     throw new RPCError("invalid_argument", "invalid RPC contract");
   const ids = new Set<string>();
   for (const method of contract.methods) {

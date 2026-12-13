@@ -86,6 +86,26 @@ func TestGenericMethodDefinitionAndHover(t *testing.T) {
 	}
 }
 
+func TestHoverAndCompletionQuoteStructTags(t *testing.T) {
+	engine, uri := testEngine(t, `package main
+func main() {
+	var obj struct { X int "\xff\x00" }
+	_ = obj
+}
+`)
+	use := Position{Line: 3, Character: 5}
+	const want = `"\xff\x00"`
+	if hover := engine.Hover(uri, use); hover == nil || !strings.Contains(hover.Contents.Value, want) {
+		t.Fatalf("hover = %+v", hover)
+	}
+	for _, item := range engine.Completion(uri, use).Items {
+		if item.Label == "obj" && strings.Contains(engine.ResolveCompletion(item).Detail, want) {
+			return
+		}
+	}
+	t.Fatal("completion did not preserve tag bytes")
+}
+
 func TestPromotedFieldDefinitionUsesDeclaringType(t *testing.T) {
 	text := "package main\ntype Inner[T any] struct{ X T }\ntype Outer struct{ Inner[int] }\nfunc Main() { _ = Outer{X:1}; value := Outer{}; _ = value.X }\n"
 	engine, uri := testEngine(t, text)

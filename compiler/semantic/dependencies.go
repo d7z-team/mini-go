@@ -39,7 +39,7 @@ type DependencyTypeField struct {
 	Name        string
 	Type        string
 	Variadic    bool
-	Tag         string
+	Tag         types.ByteString
 	Embedded    bool
 	PackagePath string
 }

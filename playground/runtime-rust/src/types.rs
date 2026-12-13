@@ -1449,11 +1449,11 @@ impl TypeRegistry {
         &self,
         module: &str,
         fields: &[wire::Field],
-    ) -> Result<String, RuntimeError> {
+    ) -> Result<Vec<u8>, RuntimeError> {
         if fields.is_empty() {
-            return Ok(String::new());
+            return Ok(Vec::new());
         }
-        let mut body = String::new();
+        let mut body = Vec::new();
         let mut positions = Vec::with_capacity(fields.len() + 1);
         let mut size = 0u64;
         for field in fields {
@@ -1467,28 +1467,26 @@ impl TypeRegistry {
                 .checked_add(field_size)
                 .ok_or_else(|| RuntimeError::new("type_limit", "reflect", "field size overflow"))?;
             while offset >= 64 {
-                body.push(char::from((offset as u8 & 63) | 64));
+                body.push((offset as u8 & 63) | 64);
                 offset >>= 6
             }
-            body.push(char::from(offset as u8));
-            body.push(char::from(
-                u8::from(field.embedded) | u8::from(!names::is_exported(&field.name)) << 1,
-            ));
-            body.push_str(&field.name);
-            body.push('\0');
-            body.push_str(&field.tag);
+            body.push(offset as u8);
+            body.push(u8::from(field.embedded) | u8::from(!names::is_exported(&field.name)) << 1);
+            body.extend_from_slice(field.name.as_bytes());
+            body.push(0);
+            body.extend_from_slice(&field.tag);
         }
         positions.push(body.len());
         let width = (usize::BITS - body.len().leading_zeros()).div_ceil(7) as usize;
-        let mut records = String::with_capacity(1 + positions.len() * width + body.len());
-        records.push(char::from(width as u8));
+        let mut records = Vec::with_capacity(1 + positions.len() * width + body.len());
+        records.push(width as u8);
         for mut pos in positions {
             for _ in 0..width {
-                records.push(char::from((pos & 127) as u8));
+                records.push((pos & 127) as u8);
                 pos >>= 7;
             }
         }
-        records.push_str(&body);
+        records.extend_from_slice(&body);
         Ok(records)
     }
     /// Copies only type metadata, then validates references against the complete
@@ -2041,13 +2039,13 @@ mod storage_layout_tests {
                     ConstructedField {
                         name: "Flag".into(),
                         typ: TypeIdentity::Primitive(wire::PrimitiveBool),
-                        tag: String::new(),
+                        tag: Vec::new(),
                         embedded: false,
                     },
                     ConstructedField {
                         name: "Text".into(),
                         typ: TypeIdentity::Primitive(wire::PrimitiveString),
-                        tag: String::new(),
+                        tag: Vec::new(),
                         embedded: false,
                     },
                 ]),
@@ -2073,19 +2071,19 @@ mod storage_layout_tests {
                         typ: TypeIdentity::Pointer(Arc::new(TypeIdentity::Primitive(
                             wire::PrimitiveInt,
                         ))),
-                        tag: String::new(),
+                        tag: Vec::new(),
                         embedded: false,
                     },
                     ConstructedField {
                         name: "Rows".into(),
                         typ: rows,
-                        tag: String::new(),
+                        tag: Vec::new(),
                         embedded: false,
                     },
                     ConstructedField {
                         name: "Value".into(),
                         typ: TypeIdentity::Any,
-                        tag: String::new(),
+                        tag: Vec::new(),
                         embedded: false,
                     },
                 ]),

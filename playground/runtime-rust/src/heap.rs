@@ -4008,7 +4008,7 @@ impl Heap {
                         .map(|(name, value)| crate::types::ConstructedField {
                             name: name.clone(),
                             typ: value.typ.clone(),
-                            tag: String::new(),
+                            tag: Vec::new(),
                             embedded: false,
                         })
                         .collect();

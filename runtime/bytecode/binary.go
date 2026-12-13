@@ -6,9 +6,11 @@ import (
 	"errors"
 	"math"
 	"unicode/utf8"
+
+	"github.com/d7z-team/mini-go/compiler/types"
 )
 
-const packageBinaryMagic = "MGB\x05"
+const packageBinaryMagic = "MGB\x06"
 
 type packageBinaryWriter struct {
 	data    []byte
@@ -120,6 +122,14 @@ func (r *packageBinaryReader) count() int {
 		return -1
 	}
 	return int(n)
+}
+
+func (r *packageBinaryReader) byteString() types.ByteString {
+	data := r.raw()
+	if len(data) == 0 && r.err == nil {
+		r.err = errors.New("empty byte string in package metadata")
+	}
+	return types.ByteString(data)
 }
 
 func (r *packageBinaryReader) raw() []byte {

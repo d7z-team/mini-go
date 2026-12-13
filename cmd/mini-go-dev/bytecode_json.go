@@ -69,6 +69,10 @@ func generateBytecodeJSON() error {
 			out.WriteString("w.payload(v.Payload)\n")
 			return nil
 		}
+		if t == reflect.TypeFor[types.ByteString]() {
+			fmt.Fprintf(&out, "w.string(%s.Base64())\n", value)
+			return nil
+		}
 		if t == rawType {
 			fmt.Fprintf(&out, "w.raw(%s)\n", value)
 			return nil
@@ -233,6 +237,10 @@ func generateBytecodeJSON() error {
 			bits := 0
 			if f.Type.Kind() >= reflect.Int8 && f.Type.Kind() <= reflect.Int64 || f.Type.Kind() >= reflect.Uint8 && f.Type.Kind() <= reflect.Uint64 {
 				bits = f.Type.Bits()
+			}
+			if f.Type == reflect.TypeFor[types.ByteString]() {
+				fmt.Fprintf(&out, "err=json.Unmarshal(r.value,&v.%s)\n", f.Name)
+				continue
 			}
 			switch f.Type.Kind() {
 			case reflect.String:

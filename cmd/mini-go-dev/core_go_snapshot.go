@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/d7z-team/mini-go/compiler/types"
 )
 
 func buildGoSnapshot() (snapshot, error) {
@@ -89,7 +91,7 @@ func goTypeMembers(typ gotypes.Type) ([]apiField, []apiField) {
 		for index := 0; index < structure.NumFields(); index++ {
 			field := structure.Field(index)
 			if field.Exported() {
-				fields = append(fields, apiField{Name: field.Name(), Type: goType(field.Type()), Tag: structure.Tag(index), Embedded: field.Embedded()})
+				fields = append(fields, apiField{Name: field.Name(), Type: goType(field.Type()), Tag: types.ByteString(structure.Tag(index)), Embedded: field.Embedded()})
 			}
 		}
 	}

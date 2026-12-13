@@ -549,7 +549,7 @@ fn unrecovered_guest_panic_faults_the_instance_and_releases_frames() {
         ],
     );
     let image = support::image(json!({
-        "constants": [{"id": "message", "type": {"kind": 3, "primitive": 2}, "value": "failure"}],
+        "constants": [{"id": "message", "type": {"kind": 3, "primitive": 2}, "value": {"bytes": "ZmFpbHVyZf8A"}}],
         "functions": [{"id": "fn.Main", "code":code}]
     }));
     let program = Arc::new(Program::load(&image, LoadLimits::default()).unwrap());
@@ -560,7 +560,7 @@ fn unrecovered_guest_panic_faults_the_instance_and_releases_frames() {
     assert_eq!(instance.poll_steps(1).unwrap(), PollStatus::Running);
     let error = instance.poll_steps(2).unwrap_err();
     assert_eq!(error.code, "panic");
-    assert!(error.message.contains("failure"));
+    assert_eq!(error.message, r#""failure\xff\x00""#);
     assert_eq!(instance.heap_stats().live_bytes, idle_bytes);
     assert_eq!(instance.start(&entry, &[]).unwrap_err().code, "faulted");
     instance.close().unwrap();

@@ -22,7 +22,7 @@ import (
 
 const (
 	ExportFormat  = "mini-go-package-export"
-	ExportVersion = 27
+	ExportVersion = 28
 )
 
 type PackageData struct {

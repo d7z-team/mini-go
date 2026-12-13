@@ -131,7 +131,7 @@ test("65-fragment calls retain buffer ownership and share the data lane fairly",
     final: true,
   };
   const contract = {
-    protocol: "minigo.rpc.contract.v3",
+    protocol: "minigo.rpc.contract.v4",
     methods: [method],
     valueTypes: ["[]uint8"],
   };

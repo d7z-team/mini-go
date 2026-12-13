@@ -38,14 +38,15 @@ func TestCodeOf(t *testing.T) {
 }
 
 func TestValueCodecCanonicalizesFieldOrder(t *testing.T) {
-	left, err := encodeValues([]Value{{Type: "example.Message", Kind: "struct", Fields: []Field{
+	schema := NewSchema(nil)
+	left, err := schema.Encode([]Value{{Type: "example.Message", Kind: "struct", Fields: []Field{
 				{ID: 2, Value: Value{Type: "int64", Kind: "int", Signed: 2}},
 				{ID: 1, Value: Value{Type: "string", Kind: "string", Text: "one"}},
 			}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	right, err := encodeValues([]Value{{Type: "example.Message", Kind: "struct", Fields: []Field{
+	right, err := schema.Encode([]Value{{Type: "example.Message", Kind: "struct", Fields: []Field{
 				{ID: 1, Value: Value{Type: "string", Kind: "string", Text: "one"}},
 				{ID: 2, Value: Value{Type: "int64", Kind: "int", Signed: 2}},
 			}}})
@@ -58,14 +59,15 @@ func TestValueCodecCanonicalizesFieldOrder(t *testing.T) {
 }
 
 func TestValueCodecPreservesByteSlicePresence(t *testing.T) {
-	encoded, err := encodeValues([]Value{
+	schema := NewSchema(nil)
+	encoded, err := schema.Encode([]Value{
 		{Type: "[]uint8", Kind: "nil"},
 		{Type: "[]uint8", Kind: "bytes", Bytes: []byte{}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	values, err := decodeValues(encoded)
+	values, err := schema.Decode(encoded)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,6 +76,66 @@ func TestValueCodecPreservesByteSlicePresence(t *testing.T) {
 	}
 	if _, _, err := readWireUint([]byte{128, 0}, 0); err == nil {
 		t.Fatal("non-canonical varint was accepted")
+	}
+}
+
+func TestRPCStringKinds(t *testing.T) {
+	schema := NewSchema([]string{"string", "bytestring"})
+	for _, value := range []Value{
+		{Type: "string", Kind: "string", Text: "\xff"},
+		{Type: "string", Kind: "bytes", Bytes: []byte{1}},
+		{Type: "bytestring", Kind: "string", Text: "a"},
+		{Type: "bytestring", Kind: "nil"},
+	} {
+		if _, err := schema.Encode([]Value{value}); err == nil {
+			t.Fatalf("accepted %v", value)
+		}
+	}
+	w := schema.Encoder(1)
+	w.Begin("string", ValueString)
+	w.String("\xff")
+	w.End()
+	if _, err := w.Finish(); err == nil {
+		t.Fatal("invalid text encoded")
+	}
+	const raw = "\xff\x00\x80a"
+	wire, err := schema.Encode([]Value{{Type: "bytestring", Kind: "bytes", Bytes: []byte(raw)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	values, err := schema.Parse(wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := values.Decoder(1)
+	if d.Header("bytestring") != ValueBytes || d.ByteString() != raw || d.Done() != nil {
+		t.Fatal("byte string changed")
+	}
+}
+
+func TestDynamicMapValues(t *testing.T) {
+	schema := NewSchema([]string{"map[string]optional[bytestring]", "string", "optional[bytestring]", "bytestring"})
+	const raw = "\xff\x00"
+	entries := []MapEntry{
+		{Key: Value{Type: "string", Kind: "string", Text: "z"}, Value: Value{Type: "optional[bytestring]", Kind: "nil"}},
+		{Key: Value{Type: "string", Kind: "string", Text: "a"}, Value: Value{Type: "optional[bytestring]", Kind: "optional", Optional: &Value{Type: "bytestring", Kind: "bytes", Bytes: []byte(raw)}}},
+	}
+	value := Value{Type: "map[string]optional[bytestring]", Kind: "map", Entries: entries}
+	wire, err := schema.Encode([]Value{value})
+	if err != nil {
+		t.Fatal(err)
+	}
+	values, err := schema.Decode(wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := values[0].Entries
+	if got[0].Key.Text != "a" || string(got[0].Value.Optional.Bytes) != raw || got[1].Key.Text != "z" || got[1].Value.Kind != "nil" {
+		t.Fatalf("map order or value changed: %v", got)
+	}
+	got[0].Value.Optional.Bytes[0] = 0
+	if entries[0].Key.Text != "z" || string(entries[1].Value.Optional.Bytes) != raw {
+		t.Fatal("map encoding changed caller storage")
 	}
 }
 
@@ -123,7 +185,15 @@ func TestTypedSchemaCodec(t *testing.T) {
 	if w.Begin("int32", ValueInt) {
 		t.Fatal("finished writer accepted another value")
 	}
-	if _, err := schema.Parse([]byte{1, 1, 1, 1}); err == nil {
-		t.Fatal("type/kind mismatch accepted")
+	for _, data := range [][]byte{
+		{1, 2, 1, 1}, // bool body for int32
+		{1, 0, 10, 2, 1, 2, 2, 0, 1, 2, 2, 0}, // repeated field ID
+	} {
+		if _, err := schema.Parse(data); err == nil {
+			t.Fatalf("typed parser accepted %v", data)
+		}
+		if _, err := schema.Decode(data); err == nil {
+			t.Fatalf("dynamic decoder accepted %v", data)
+		}
 	}
 }

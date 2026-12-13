@@ -80,6 +80,7 @@ Package rpc provides the transport-neutral support used by generated MRPC client
 - [const ValueComplex](#const-valuecomplex)
 - [type ValueDecoder](#type-valuedecoder)
   - [ValueDecoder.Bool](#func-valuedecoderbool)
+  - [ValueDecoder.ByteString](#func-valuedecoderbytestring)
   - [ValueDecoder.Bytes](#func-valuedecoderbytes)
   - [ValueDecoder.Count](#func-valuedecodercount)
   - [ValueDecoder.Done](#func-valuedecoderdone)
@@ -93,6 +94,7 @@ Package rpc provides the transport-neutral support used by generated MRPC client
 - [type ValueEncoder](#type-valueencoder)
   - [ValueEncoder.Begin](#func-valueencoderbegin)
   - [ValueEncoder.Bool](#func-valueencoderbool)
+  - [ValueEncoder.ByteString](#func-valueencoderbytestring)
   - [ValueEncoder.Bytes](#func-valueencoderbytes)
   - [ValueEncoder.End](#func-valueencoderend)
   - [ValueEncoder.Err](#func-valueencodererr)
@@ -122,7 +124,7 @@ Package rpc provides the transport-neutral support used by generated MRPC client
 ### const ContractProtocol
 
 ```go
-const ContractProtocol = "minigo.rpc.contract.v3"
+const ContractProtocol = "minigo.rpc.contract.v4"
 ```
 
 ContractProtocol identifies generated MRPC method contracts.
@@ -577,7 +579,7 @@ Schema returns the immutable binding vocabulary.
 func (v *EncodedValues) Values() ([]Value, error)
 ```
 
-Values materializes dynamic values at a dynamic API boundary.
+Values materializes a caller-owned tree from the validated tuple.
 
 ### type Error
 
@@ -841,7 +843,7 @@ Schema owns the immutable type vocabulary for one binding.
 func (s *Schema) Decode(data []byte) ([]Value, error)
 ```
 
-Decode materializes dynamic values using the binding vocabulary.
+Decode validates the tuple before allocating its dynamic representation.
 
 #### func Schema.Encode
 
@@ -1123,6 +1125,14 @@ func (d *ValueDecoder) Bool() bool
 
 Bool reads a boolean scalar.
 
+#### func ValueDecoder.ByteString
+
+```go
+func (d *ValueDecoder) ByteString() string
+```
+
+ByteString reads an arbitrary byte string.
+
 #### func ValueDecoder.Bytes
 
 ```go
@@ -1226,6 +1236,14 @@ func (w *ValueEncoder) Bool(v bool)
 ```
 
 Bool writes a boolean scalar.
+
+#### func ValueEncoder.ByteString
+
+```go
+func (w *ValueEncoder) ByteString(v string)
+```
+
+ByteString writes an arbitrary byte string.
 
 #### func ValueEncoder.Bytes
 

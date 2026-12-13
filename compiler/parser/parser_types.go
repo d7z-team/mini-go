@@ -6,6 +6,7 @@ import (
 	"github.com/d7z-team/mini-go/compiler/ast"
 	"github.com/d7z-team/mini-go/compiler/scanner"
 	"github.com/d7z-team/mini-go/compiler/token"
+	"github.com/d7z-team/mini-go/compiler/types"
 )
 
 // In a type declaration [N*M] and [f(N)] are array lengths unless
@@ -150,7 +151,11 @@ func (p *parser) parseFieldGroup(end token.Kind, parameters bool) []ast.Field {
 		field := ast.Field{Type: typ, Variadic: variadic, Span: typ.Span}
 		if !parameters && p.at(token.String) {
 			tag := p.advance()
-			field.Tag, _ = strconv.Unquote(tag.Lexeme)
+			decoded, err := strconv.Unquote(tag.Lexeme)
+			field.Tag = types.ByteString(decoded)
+			if err != nil {
+				p.add("parser.literal.string", "invalid field tag", tag.Span)
+			}
 		}
 		if named {
 			// A grouped declaration shares its documentation and type.

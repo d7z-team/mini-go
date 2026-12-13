@@ -52,8 +52,8 @@ test("managed addresses use handle and byte offset for equality, hashing, and sn
   pair.dynamic = {
     kind: Kind.Struct,
     fields: [
-      { name: "Count", type: int, tag: "", embedded: false },
-      { name: "Tail", type: empty, tag: "", embedded: false },
+      { name: "Count", type: int, tag: new Uint8Array(), embedded: false },
+      { name: "Tail", type: empty, tag: new Uint8Array(), embedded: false },
     ],
   };
   const layout = prepareStorageLayout(pair);
@@ -135,8 +135,8 @@ test("nested pointer and slice writes reach their owning cells", () => {
   structType.dynamic = {
     kind: Kind.Struct,
     fields: [
-      { name: "value", type: int, tag: "", embedded: false },
-      { name: "next", type: int, tag: "", embedded: false },
+      { name: "value", type: int, tag: new Uint8Array(), embedded: false },
+      { name: "next", type: int, tag: new Uint8Array(), embedded: false },
     ],
   };
   const pointerType = registry.runtime({

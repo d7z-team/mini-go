@@ -58,12 +58,12 @@ type PublicDeclaration struct {
 }
 
 type PublicField struct {
-	Name       string        `json:"name,omitempty"`
-	Type       string        `json:"type"`
-	Tag        string        `json:"tag,omitempty"`
-	Embedded   bool          `json:"embedded,omitempty"`
-	Variadic   bool          `json:"variadic,omitempty"`
-	TypeParams []PublicField `json:"type_params,omitempty"`
+	Name       string           `json:"name,omitempty"`
+	Type       string           `json:"type"`
+	Tag        types.ByteString `json:"tag,omitempty"`
+	Embedded   bool             `json:"embedded,omitempty"`
+	Variadic   bool             `json:"variadic,omitempty"`
+	TypeParams []PublicField    `json:"type_params,omitempty"`
 }
 
 // ProjectPublicAPI returns the deterministic exported declaration surface of
@@ -265,14 +265,14 @@ func Index(source Package) Package {
 			}
 		}
 		if occurrence.Type.Valid() {
-			occurrence.TypeText = types.FormatWithTable(checked.Info.TypeTable, occurrence.Type)
+			occurrence.TypeText = types.DisplayType(checked.Info.TypeTable, occurrence.Type)
 		}
 		if parameters := checked.Info.GenericDecls[occurrence.Object]; len(parameters) != 0 {
 			var params []string
 			for _, id := range parameters {
 				param := checked.Info.Objects[id]
 				constraint, _ := checked.Info.Relations.View(param.Type).Constraint()
-				params = append(params, param.Name+" "+types.FormatWithTable(checked.Info.TypeTable, constraint))
+				params = append(params, param.Name+" "+types.DisplayType(checked.Info.TypeTable, constraint))
 			}
 			occurrence.TypeText = "[" + strings.Join(params, ", ") + "] " + occurrence.TypeText
 		}

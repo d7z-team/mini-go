@@ -9,7 +9,7 @@ import (
 	minigorpc "github.com/d7z-team/mini-go/rpc"
 )
 
-const MRPCContractID = "bceb3b8b374d6693cea2ae0a3241caab6187eb5de24c19d209952dafa7c236ff"
+const MRPCContractID = "f582d0d792f423db3bd5eaaade3bb5f269f1139dd7ca8722d558f88b3d10508b"
 
 type FmtStreamFault struct {
 	Code    string
@@ -60,11 +60,11 @@ func WriteFmtStreamFault(w *minigorpc.ValueEncoder, value FmtStreamFault) (err e
 	w.String(value.Code)
 	w.End()
 	w.Uint(2)
-	if !w.Begin("string", minigorpc.ValueString) {
+	if !w.Begin("bytestring", minigorpc.ValueBytes) {
 		err = w.Err()
 		return
 	}
-	w.String(value.Message)
+	w.ByteString(value.Message)
 	w.End()
 	w.End()
 	return w.Err()
@@ -97,11 +97,11 @@ func ReadFmtStreamFault(d *minigorpc.ValueDecoder) (out FmtStreamFault, err erro
 				return out, fmt.Errorf("duplicate MRPC field")
 			}
 			found1 = true
-			if d.Header("string") != minigorpc.ValueString {
+			if d.Header("bytestring") != minigorpc.ValueBytes {
 				err = fmt.Errorf("invalid MRPC typed value")
 				return
 			}
-			rawfield1 := d.String()
+			rawfield1 := d.ByteString()
 			field1 := string(rawfield1)
 			out.Message = field1
 		default:
@@ -248,6 +248,7 @@ func FmtConsoleContract() minigorpc.Contract {
 		minigorpc.Method{ID: "std.fmt.v1::console.Read", Service: "std.fmt.v1::console", Name: "Read", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
 	}, ValueTypes: []string{
 		"[]uint8",
+		"bytestring",
 		"int64",
 		"std.fmt.v1.streamFault",
 		"string",
@@ -384,6 +385,7 @@ func Contract() minigorpc.Contract {
 		minigorpc.Method{ID: "std.fmt.v1::console.Read", Service: "std.fmt.v1::console", Name: "Read", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true},
 	}, ValueTypes: []string{
 		"[]uint8",
+		"bytestring",
 		"int64",
 		"std.fmt.v1.streamFault",
 		"string",

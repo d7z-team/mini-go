@@ -240,6 +240,25 @@ func TestScanSourceTextBOMAndNUL(t *testing.T) {
 	}
 }
 
+func TestScanInvalidEncodingInTokenBodies(t *testing.T) {
+	for _, src := range []string{"//\xff", "/*\xff*/", "\"\xff\"", "\x60\xff\x60", "'\xff'"} {
+		result := Scan("source.mgo", src)
+		offset := strings.IndexByte(src, 0xff)
+		found := 0
+		for _, diag := range result.Diagnostics {
+			if diag.Code == "scanner.utf8.invalid" && diag.Primary.Start.Offset == offset && diag.Primary.End.Offset == offset+1 {
+				found++
+			}
+		}
+		if found != 1 {
+			t.Errorf("%q: %v", src, result.Diagnostics)
+		}
+	}
+	if result := Scan("source.mgo", "//\ufffd\n\"\\xff\""); len(result.Diagnostics) != 0 {
+		t.Fatal(result.Diagnostics)
+	}
+}
+
 func TestScanCommentsAndSemicolonInsertion(t *testing.T) {
 	source := "package main // package comment\nvar x = 1 /* block\ncomment */\nvar y = 2"
 	result := Scan("comments.mgo", source)

@@ -76,7 +76,7 @@ impl FmtConsoleHandler for ConsoleBinding {
                     data.len() as i64,
                     FmtStreamFault {
                         code: String::new(),
-                        message: String::new(),
+                        message: Vec::new(),
                     },
                 ));
             };
@@ -86,7 +86,7 @@ impl FmtConsoleHandler for ConsoleBinding {
                         count as i64,
                         FmtStreamFault {
                             code: String::new(),
-                            message: String::new(),
+                            message: Vec::new(),
                         },
                     ),
                     Ok(count) => (
@@ -100,7 +100,7 @@ impl FmtConsoleHandler for ConsoleBinding {
                         0,
                         FmtStreamFault {
                             code: "io".into(),
-                            message: error.to_string(),
+                            message: error.to_string().into_bytes(),
                         },
                     ),
                 })
@@ -128,7 +128,7 @@ impl FmtConsoleHandler for ConsoleBinding {
                     Some(Vec::new()),
                     FmtStreamFault {
                         code: String::new(),
-                        message: String::new(),
+                        message: Vec::new(),
                     },
                 ));
             }
@@ -163,14 +163,14 @@ impl FmtConsoleHandler for ConsoleBinding {
                             Some(buffer),
                             FmtStreamFault {
                                 code: "io".into(),
-                                message: error.to_string(),
+                                message: error.to_string().into_bytes(),
                             },
                         ),
                         _ => (
                             Some(buffer),
                             FmtStreamFault {
                                 code: String::new(),
-                                message: String::new(),
+                                message: Vec::new(),
                             },
                         ),
                     })

@@ -71,7 +71,7 @@ func (e *Engine) Completion(uri DocumentURI, position Position) CompletionList {
 		seen[object.Name] = true
 		detail := ""
 		if object.Type.Valid() {
-			detail = types.FormatWithTable(info.TypeTable, object.Type)
+			detail = types.DisplayType(info.TypeTable, object.Type)
 		}
 		item := CompletionItem{
 			Label: object.Name, Kind: objectSymbolKind(object.Kind), Detail: detail, SortText: object.Name,
@@ -98,7 +98,7 @@ func (e *Engine) ResolveCompletion(item CompletionItem) CompletionItem {
 			if !found {
 				return item
 			}
-			item.Detail = types.FormatWithTable(pkg.Checked.Info.TypeTable, object.Type)
+			item.Detail = types.DisplayType(pkg.Checked.Info.TypeTable, object.Type)
 			if sourceDoc, ok := e.snapshot.documentation.LookupComment(parts[1], "", object.Name); ok {
 				item.Documentation = MarkupContent{Kind: "markdown", Value: e.snapshot.renderComment(parts[1], sourceDoc)}
 			}
@@ -141,7 +141,7 @@ func (e *Engine) selectorCompletion(document Document, pkg analysis.Package, off
 				continue
 			}
 			seen[field.Name] = true
-			items = append(items, CompletionItem{Label: field.Name, Kind: 5, Detail: types.FormatWithTable(info.TypeTable, field.Type), SortText: field.Name})
+			items = append(items, CompletionItem{Label: field.Name, Kind: 5, Detail: types.DisplayType(info.TypeTable, field.Type), SortText: field.Name})
 		}
 	}
 	if node, ok := info.TypeTable.Node(ref); ok {
@@ -150,7 +150,7 @@ func (e *Engine) selectorCompletion(document Document, pkg analysis.Package, off
 				continue
 			}
 			seen[method.Name] = true
-			items = append(items, CompletionItem{Label: method.Name, Kind: 2, Detail: types.FormatSignature(info.TypeTable, method.Signature), SortText: method.Name})
+			items = append(items, CompletionItem{Label: method.Name, Kind: 2, Detail: types.DisplayTypeText(types.FormatSignature(info.TypeTable, method.Signature)), SortText: method.Name})
 		}
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Label < items[j].Label })
@@ -224,7 +224,7 @@ func (e *Engine) SignatureHelp(uri DocumentURI, position Position) *SignatureHel
 		active = len(signature.Params) - 1
 	}
 	label := strings.TrimSpace(document.Text[call.Callee.Span.Start.Offset:call.Callee.Span.End.Offset])
-	signatureInfo := SignatureInformation{Label: label + " " + types.FormatSignature(info.TypeTable, signature)}
+	signatureInfo := SignatureInformation{Label: label + " " + types.DisplayTypeText(types.FormatSignature(info.TypeTable, signature))}
 	var candidate indexedOccurrence
 	for _, occurrence := range e.snapshot.occurrences[uri] {
 		if occurrence.Name.Span.Start.Offset >= call.Callee.Span.Start.Offset && occurrence.Name.Span.End.Offset <= call.Callee.Span.End.Offset {

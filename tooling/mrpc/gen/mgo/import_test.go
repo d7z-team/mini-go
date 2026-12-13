@@ -20,7 +20,7 @@ func TestGenerateImportsLanguagePackageAndUsesContractNamespace(t *testing.T) {
 	dependencyFile, diagnostics := mrpc.Parse(mrpc.Source{Path: "model.mrpc", Text: `syntax = "mrpc/v2";
 namespace example.model.v1;
 option mgo_package = "example/model";
-message Model { Name string = 1; }
+message Model { Name string = 1; Groups map[string][]bytestring = 2; Labels optional[map[string]bytestring] = 3; }
 enum State { Unknown = 0; Ready = 1; }
 resource File { State() returns (state State = 1); }
 `})
@@ -34,9 +34,9 @@ resource File { State() returns (state State = 1); }
 	rootFile, diagnostics := mrpc.Parse(mrpc.Source{Path: "service.mrpc", Text: `syntax = "mrpc/v2";
 namespace example.service.v1;
 option mgo_package = "example/service";
-import __mffi "example/model.mrpc";
-service Service { Get(request __mffi.Model = 1) returns (); }
-service Files { Open(state __mffi.State = 1) returns (file __mffi.File = 1); Use(file __mffi.File = 1) returns (state __mffi.State = 1); Fail(file __mffi.File = 1) returns (existing __mffi.File = 1, fresh __mffi.File = 2, state __mffi.State = 3); }
+import __mrpc "example/model.mrpc";
+service Service { Get(request __mrpc.Model = 1) returns (); }
+service Files { Open(state __mrpc.State = 1) returns (file __mrpc.File = 1); Use(file __mrpc.File = 1) returns (state __mrpc.State = 1); Fail(file __mrpc.File = 1) returns (existing __mrpc.File = 1, fresh __mrpc.File = 2, state __mrpc.State = 3); }
 `})
 	if mrpc.HasErrors(diagnostics) {
 		t.Fatal(diagnostics)
@@ -58,6 +58,14 @@ service Files { Open(state __mffi.State = 1) returns (file __mffi.File = 1); Use
 		{ModulePath: "example/service", Files: []source.File{{Path: "service.mgo", Text: string(generated)}, {Path: "main.mgo", Text: `package service
 import ("rpc"; "example/model")
 func Main() string {
+	labels := map[string]string{"raw": "\x00\x80"}
+	wire, err := model.EncodeModel(model.Model{Groups: map[string][]string{"k": []string{"\xff", ""}}, Labels: &labels})
+	if err != nil { return err.Error() }
+	record, err := model.DecodeModel(wire)
+	if err != nil || record.Labels == nil || (*record.Labels)["raw"] != "\x00\x80" ||
+		len(record.Groups["k"]) != 2 || record.Groups["k"][0] != "\xff" || record.Groups["k"][1] != "" {
+		return "nested bytestring roundtrip failed"
+	}
 	for _, number := range []int32{-2147483648,37,2147483647} {
 		decoded, err := model.DecodeState(model.EncodeState(model.State(number)))
 		if err != nil || int32(decoded) != number { return "enum roundtrip failed" }
@@ -96,10 +104,6 @@ func Main() string {
 	sources, err := workspace.MergeSourceSets(application, standard)
 	if err != nil {
 		t.Fatal(err)
-	}
-	checked, err := compiler.Check(compiler.Request{Root: "example/service", Sources: sources})
-	if err != nil || !checked.OK() {
-		t.Fatalf("imported bindings: %v\n%#v", err, checked.Diagnostics)
 	}
 	prepared, err := compiler.Prepare(compiler.Request{Root: "example/service", Sources: sources, EntryPoints: []compiler.EntryPoint{{Name: "main", Function: "Main"}}})
 	if err != nil || !prepared.Checked.OK() || prepared.Image == nil {

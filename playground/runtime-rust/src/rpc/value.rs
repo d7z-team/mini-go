@@ -109,7 +109,7 @@ fn validate_schema_values(values: &[Value], limits: &Limits, type_slots: bool) -
             continue;
         }
         let valid = if matches!(value.data, Data::Nil) {
-            true
+            !matches!(typ, "bytestring" | "string")
         } else if let Some(elem) = typ
             .strip_prefix("optional[")
             .and_then(|t| t.strip_suffix(']'))
@@ -139,6 +139,7 @@ fn validate_schema_values(values: &[Value], limits: &Limits, type_slots: bool) -
             match typ {
                 "bool" => matches!(value.data, Data::Bool(_)),
                 "string" => matches!(value.data, Data::String(_)),
+                "bytestring" => matches!(value.data, Data::Bytes(_)),
                 "int8" | "int16" | "int32" | "int64" => matches!(value.data, Data::Int(_)),
                 "uint8" | "uint16" | "uint32" | "uint64" => matches!(value.data, Data::Uint(_)),
                 "float32" | "float64" => matches!(value.data, Data::Float(_)),

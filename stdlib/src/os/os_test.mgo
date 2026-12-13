@@ -45,7 +45,8 @@ func TestFilePositionalIO(t *testing.T) {
 	if n, err := file.ReadAt(nil, 100); n != 0 || err != nil {
 		t.Fatalf("empty readat: %d %v", n, err)
 	}
-	if _, err := file.ReadAt(data, -1); !errors.Is(err, ErrInvalid) {
+	var pathErr *PathError
+	if _, err := file.ReadAt(data, -1); !errors.As(err, &pathErr) || pathErr.Op != "readat" || pathErr.Path != file.Name() {
 		t.Fatalf("negative offset: %v", err)
 	}
 	appendFile, err := OpenFile("positional.txt", O_WRONLY | O_APPEND, 0)
@@ -58,8 +59,22 @@ func TestFilePositionalIO(t *testing.T) {
 	}
 }
 
-func TestConstants(t *testing.T) {
-	if O_RDONLY != 0 || O_CREATE == 0 || O_TRUNC == 0 {
-		t.Fatal("open constants are invalid")
+func TestFileErrorIdentity(t *testing.T) {
+	var file *File
+	if _, err := file.Read(nil); err != ErrInvalid {
+		t.Fatalf("nil file: %v", err)
+	}
+	file, err := Create("closed.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer Remove(file.Name())
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_, err = file.Read(nil)
+	var pathErr *PathError
+	if !errors.Is(err, ErrClosed) || !errors.As(err, &pathErr) || pathErr.Op != "read" || pathErr.Path != file.Name() {
+		t.Fatalf("closed file: %v", err)
 	}
 }

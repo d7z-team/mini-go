@@ -135,14 +135,7 @@ func (s *vmSlice) setByteAt(index int, value byte) {
 }
 
 func (s *vmSlice) values() []vmValue {
-	if s != nil && s.managedHeap != nil && s.managedRef.valid() {
-		values := make([]vmValue, s.Len)
-		for index := range values {
-			values[index] = s.valueAt(index)
-		}
-		return values
-	}
-	if s != nil && s.inlineRaw != nil {
+	if s != nil && (s.inlineRaw != nil || s.managedHeap != nil && s.managedRef.valid()) {
 		values := make([]vmValue, s.Len)
 		for index := range values {
 			values[index] = s.valueAt(index)
@@ -373,6 +366,8 @@ func newSliceViewValue(typ any, source *vmSlice, start, length, capacity int) vm
 
 func sliceValues(value vmValue) ([]vmValue, bool) {
 	switch data := value.payload().(type) {
+	case nil:
+		return nil, value.Type.ShapeKind() == types.Slice
 	case *vmSlice:
 		if data == nil {
 			return nil, true

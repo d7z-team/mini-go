@@ -5,6 +5,38 @@ import (
 	"strings"
 )
 
+// DisplayType formats a type for diagnostics and editor queries.
+func DisplayType(table *TypeTable, ref TypeRef) string {
+	return DisplayTypeText(FormatWithTable(table, ref))
+}
+
+// DisplayTypeText replaces encoded struct tags in canonical type text with
+// quoted Go literals. Only use the result for presentation, never as a key.
+func DisplayTypeText(text string) string {
+	if !strings.Contains(text, "`") {
+		return text
+	}
+	var out strings.Builder
+	rest := text
+	for {
+		prefix, suffix, found := strings.Cut(rest, "`")
+		out.WriteString(prefix)
+		if !found {
+			return out.String()
+		}
+		encoded, after, closed := strings.Cut(suffix, "`")
+		if !closed {
+			return text
+		}
+		tag, err := decodeByteString(encoded)
+		if err != nil {
+			return text
+		}
+		out.WriteString(strconv.Quote(string(tag)))
+		rest = after
+	}
+}
+
 // GoTypeString renders the source-facing spelling of a type.
 func GoTypeString(table *TypeTable, ref TypeRef, qualifier func(string) string, qualifyMembers bool) string {
 	return goTypeString(table, ref, qualifier, qualifyMembers, make(map[TypeID]bool))
@@ -88,7 +120,7 @@ func goTypeString(table *TypeTable, ref TypeRef, qualifier func(string) string, 
 				text = name + " " + fieldType
 			}
 			if field.Tag != "" {
-				text += " " + strconv.Quote(field.Tag)
+				text += " " + strconv.Quote(string(field.Tag))
 			}
 			fields = append(fields, text)
 		}

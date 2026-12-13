@@ -3,7 +3,7 @@ package os
 import (
 	"errors"
 	"io"
-	"path"
+	"strings"
 	"rpc"
 	"sync"
 	"time"
@@ -96,12 +96,22 @@ func (file *File) Name() string {
 	return file.name
 }
 
+func (file *File) check(op string) error {
+	if file == nil {
+		return ErrInvalid
+	}
+	if file.closed {
+		return &PathError{Op: op, Path: file.name, Err: ErrClosed}
+	}
+	return nil
+}
+
 // Read reads up to len(b) bytes from the File and stores them in b.
 // It returns the number of bytes read and any error encountered.
 // At end of file, Read returns 0, io.EOF.
 func (file *File) Read(buffer []byte) (int, error) {
-	if file == nil || file.closed {
-		return 0, ErrClosed
+	if err := file.check("read"); err != nil {
+		return 0, err
 	}
 	if len(buffer) == 0 {
 		return 0, nil
@@ -109,10 +119,10 @@ func (file *File) Read(buffer []byte) (int, error) {
 	data, fault, err := file.handle.Read(int64(len(buffer)))
 	count := copy(buffer, data)
 	if err != nil || fault.Code != "" {
+		if err == nil && fault.Code == "eof" {
+			return count, io.EOF
+		}
 		return count, operationPathError("read", file.name, fault, err)
-	}
-	if count == 0 {
-		return 0, io.EOF
 	}
 	return count, nil
 }
@@ -122,8 +132,14 @@ func (file *File) Read(buffer []byte) (int, error) {
 // ReadAt always returns a non-nil error when n < len(b).
 // At end of file, that error is io.EOF.
 func (file *File) ReadAt(buffer []byte, offset int64) (int, error) {
-	if file == nil || file.closed {
-		return 0, ErrClosed
+	if err := file.check("readat"); err != nil {
+		return 0, err
+	}
+	if offset < 0 {
+		return 0, &PathError{Op: "readat", Path: file.name, Err: errors.New("negative offset")}
+	}
+	if len(buffer) == 0 {
+		return 0, nil
 	}
 	data, fault, err := file.handle.ReadAt(int64(len(buffer)), offset)
 	count := copy(buffer, data)
@@ -143,8 +159,8 @@ func (file *File) ReadAt(buffer []byte, offset int64) (int, error) {
 // It returns the number of bytes written and an error, if any.
 // Write returns a non-nil error when n != len(b).
 func (file *File) Write(data []byte) (int, error) {
-	if file == nil || file.closed {
-		return 0, ErrClosed
+	if err := file.check("write"); err != nil {
+		return 0, err
 	}
 	count, fault, err := file.handle.Write(data)
 	if err != nil || fault.Code != "" {
@@ -168,8 +184,11 @@ func (file *File) WriteString(value string) (int, error) {
 //
 // If file was opened with the [O_APPEND] flag, WriteAt returns an error.
 func (file *File) WriteAt(data []byte, offset int64) (int, error) {
-	if file == nil || file.closed {
-		return 0, ErrClosed
+	if err := file.check("writeat"); err != nil {
+		return 0, err
+	}
+	if offset < 0 {
+		return 0, &PathError{Op: "writeat", Path: file.name, Err: errors.New("negative offset")}
 	}
 	count, fault, err := file.handle.WriteAt(data, offset)
 	if err != nil || fault.Code != "" {
@@ -187,8 +206,8 @@ func (file *File) WriteAt(data []byte, offset int64) (int, error) {
 // It returns the new offset and an error, if any.
 // The behavior of Seek on a file opened with [O_APPEND] is not specified.
 func (file *File) Seek(offset int64, whence int) (int64, error) {
-	if file == nil || file.closed {
-		return 0, ErrClosed
+	if err := file.check("seek"); err != nil {
+		return 0, err
 	}
 	position, fault, err := file.handle.Seek(offset, int64(whence))
 	if err != nil || fault.Code != "" {
@@ -200,8 +219,8 @@ func (file *File) Seek(offset int64, whence int) (int64, error) {
 // Close closes the [File], rendering it unusable for I/O.
 // Close will return an error if it has already been called.
 func (file *File) Close() error {
-	if file == nil || file.closed {
-		return ErrClosed
+	if err := file.check("close"); err != nil {
+		return err
 	}
 	file.closed = true
 	if err := file.handle.Close(); err != nil {
@@ -213,8 +232,8 @@ func (file *File) Close() error {
 // Stat returns the [FileInfo] structure describing file.
 // If there is an error, it will be of type [*PathError].
 func (file *File) Stat() (FileInfo, error) {
-	if file == nil || file.closed {
-		return nil, ErrClosed
+	if err := file.check("stat"); err != nil {
+		return nil, err
 	}
 	info, fault, err := file.handle.Stat()
 	if err != nil || fault.Code != "" {
@@ -234,13 +253,16 @@ func (file *File) Stat() (FileInfo, error) {
 // If n <= 0, ReadDir returns all the DirEntry records remaining in the directory.
 // When it succeeds, it returns a nil error (not io.EOF).
 func (file *File) ReadDir(count int) ([]DirEntry, error) {
-	if file == nil || file.closed {
-		return nil, ErrClosed
+	if err := file.check("readdir"); err != nil {
+		return nil, err
 	}
 	metadata, fault, err := file.handle.ReadDir(int64(count))
 	entries := metadataDirEntries(metadata)
 	if err != nil || fault.Code != "" {
-		return entries, operationHostError(fault, err)
+		if err == nil && fault.Code == "eof" {
+			return entries, io.EOF
+		}
+		return entries, operationPathError("readdir", file.name, fault, err)
 	}
 	return entries, nil
 }
@@ -279,6 +301,7 @@ func (info fileInfo) Sys() any {
 
 type dirEntry struct {
 	info fileInfo
+	fault *operationFault
 }
 
 func (entry dirEntry) Name() string {
@@ -294,6 +317,9 @@ func (entry dirEntry) Type() FileMode {
 }
 
 func (entry dirEntry) Info() (FileInfo, error) {
+	if entry.fault != nil {
+		return nil, operationPathError("lstat", entry.Name(), *entry.fault, nil)
+	}
 	return entry.info, nil
 }
 
@@ -314,7 +340,11 @@ func Lstat(name string) (FileInfo, error) {
 func stat(name string, follow bool) (FileInfo, error) {
 	info, fault, err := hostFilesystem().Stat(name, follow)
 	if err != nil || fault.Code != "" {
-		return nil, operationPathError("stat", name, fault, err)
+		op := "stat"
+		if !follow {
+			op = "lstat"
+		}
+		return nil, operationPathError(op, name, fault, err)
 	}
 	return metadataFileInfo(info), nil
 }
@@ -373,9 +403,12 @@ func metadataFileInfo(info fileMetadata) fileInfo {
 }
 
 func metadataDirEntries(metadata []fileMetadata) []DirEntry {
+	if metadata == nil {
+		return nil
+	}
 	entries := make([]DirEntry, len(metadata))
 	for index, info := range metadata {
-		entries[index] = dirEntry{info: metadataFileInfo(info)}
+		entries[index] = dirEntry{info: metadataFileInfo(info), fault: info.InfoFault}
 	}
 	return entries
 }
@@ -399,24 +432,9 @@ func Mkdir(name string, perm FileMode) error {
 // If path is already a directory, MkdirAll does nothing
 // and returns nil.
 func MkdirAll(name string, perm FileMode) error {
-	name = path.Clean(name)
-	if name == "." || name == "" {
-		return nil
-	}
-	if info, err := Stat(name); err == nil {
-		if info.IsDir() {
-			return nil
-		}
-		return pathError("mkdir", name, "exist", "path exists and is not a directory")
-	}
-	parent := path.Dir(name)
-	if parent != name {
-		if err := MkdirAll(parent, perm); err != nil {
-			return err
-		}
-	}
-	if err := Mkdir(name, perm); err != nil && !errors.Is(err, ErrExist) {
-		return err
+	fault, err := hostFilesystem().MkdirAll(name, uint32(perm))
+	if err != nil || fault.Code != "" {
+		return operationPathError("mkdir", name, fault, err)
 	}
 	return nil
 }
@@ -437,25 +455,19 @@ func Remove(name string) error {
 // returns nil (no error).
 // If there is an error, it will be of type [*PathError].
 func RemoveAll(name string) error {
-	info, err := Lstat(name)
-	if errors.Is(err, ErrNotExist) {
+	if name == "" {
 		return nil
 	}
-	if err != nil {
-		return err
+	path := strings.TrimRight(name, "/")
+	base := path[strings.LastIndexByte(path, '/') + 1:]
+	if base == "." || base == ".." || base == "" {
+		return &PathError{Op: "RemoveAll", Path: name, Err: ErrInvalid}
 	}
-	if info.IsDir() {
-		entries, readErr := ReadDir(name)
-		if readErr != nil {
-			return readErr
-		}
-		for _, entry := range entries {
-			if err := RemoveAll(path.Join(name, entry.Name())); err != nil {
-				return err
-			}
-		}
+	fault, err := hostFilesystem().RemoveAll(name)
+	if err != nil || fault.Code != "" {
+		return operationPathError("RemoveAll", name, fault, err)
 	}
-	return Remove(name)
+	return nil
 }
 
 // Rename renames (moves) oldpath to newpath.
@@ -553,6 +565,12 @@ func UserCacheDir() (string, error) {
 }
 
 func operationPathError(op string, name string, fault operationFault, err error) error {
+	if fault.Op != "" {
+		op = fault.Op
+	}
+	if fault.Path != "" {
+		name = fault.Path
+	}
 	return &PathError{Op: op, Path: name, Err: operationHostError(fault, err)}
 }
 
@@ -561,10 +579,6 @@ func operationHostError(fault operationFault, err error) error {
 		return err
 	}
 	return hostError(fault.Code, fault.Message)
-}
-
-func pathError(op string, name string, code string, message string) error {
-	return &PathError{Op: op, Path: name, Err: hostError(code, message)}
 }
 
 func hostError(code string, message string) error {

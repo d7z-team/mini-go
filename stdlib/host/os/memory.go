@@ -6,237 +6,309 @@ import (
 	"io/fs"
 	"os"
 	"path"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 )
 
-// MemoryFilesystem is a deterministic writable filesystem for tests and
-// sandboxed embeddings. Paths use io/fs slash-separated relative syntax.
+// MemoryFilesystem stores byte-named entries under a single logical root.
+// Names belong to directory entries. Open files retain the node itself.
 type MemoryFilesystem struct {
-	mu    sync.RWMutex
-	nodes map[string]*memoryNode
+	mu   sync.RWMutex
+	root *memoryNode
 }
 
 type memoryNode struct {
+	children map[string]*memoryNode
+	names    []string // Sorted on demand, shared by all open directory handles.
 	data     []byte
 	mode     fs.FileMode
 	modified time.Time
 }
 
+func memoryDirectory(perm fs.FileMode) *memoryNode {
+	return &memoryNode{mode: fs.ModeDir | perm.Perm(), children: make(map[string]*memoryNode)}
+}
+
 func NewMemoryFilesystem(files map[string][]byte) (*MemoryFilesystem, error) {
-	filesystem := &MemoryFilesystem{nodes: map[string]*memoryNode{}}
+	m := &MemoryFilesystem{root: memoryDirectory(0o777)}
 	for name, data := range files {
-		if err := filesystem.addFile(name, data, 0o666); err != nil {
+		i := strings.LastIndexByte(name, '/')
+		if i >= 0 {
+			if err := m.MkdirAll(name[:i+1], 0o777); err != nil {
+				return nil, err
+			}
+		}
+		f, err := m.Open(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o666)
+		if err != nil {
+			return nil, err
+		}
+		if _, err = f.Write(data); err != nil {
+			return nil, err
+		}
+		if err = f.Close(); err != nil {
 			return nil, err
 		}
 	}
-	return filesystem, nil
+	return m, nil
 }
 
-func (filesystem *MemoryFilesystem) addFile(name string, data []byte, mode fs.FileMode) error {
-	name, err := memoryPath(name)
-	if err != nil || name == "." {
-		return fs.ErrInvalid
-	}
-	for parent := path.Dir(name); parent != "."; parent = path.Dir(parent) {
-		if node := filesystem.nodes[parent]; node != nil && !node.mode.IsDir() {
-			return fs.ErrInvalid
-		}
-		if filesystem.nodes[parent] == nil {
-			filesystem.nodes[parent] = &memoryNode{mode: fs.ModeDir | 0o777}
-		}
-	}
-	filesystem.nodes[name] = &memoryNode{data: append([]byte(nil), data...), mode: mode.Perm(), modified: time.Unix(0, 0)}
-	return nil
+type memoryEntryPath struct {
+	parent, node *memoryNode
+	name         string
 }
 
-func (filesystem *MemoryFilesystem) Open(name string, flag int, perm fs.FileMode) (File, error) {
-	name, err := memoryPath(name)
+// walk resolves each component before processing the next one, including "..".
+// A missing final component is returned with its parent for creation.
+func (m *MemoryFilesystem) walk(name string, mkdir *fs.FileMode, exclude *memoryNode) (memoryEntryPath, error) {
+	if name == "" {
+		return memoryEntryPath{}, fs.ErrNotExist
+	}
+	if name[0] == '/' || strings.IndexByte(name, 0) >= 0 {
+		return memoryEntryPath{}, fs.ErrInvalid
+	}
+	stack := []memoryEntryPath{{node: m.root, name: "."}}
+	for start := 0; start < len(name); {
+		end := start
+		for end < len(name) && name[end] != '/' {
+			end++
+		}
+		part := name[start:end]
+		start = end + 1
+		parent := stack[len(stack)-1].node
+		if parent == nil {
+			return memoryEntryPath{}, fs.ErrNotExist
+		}
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			if len(stack) == 1 {
+				return memoryEntryPath{}, fs.ErrPermission
+			}
+			stack = stack[:len(stack)-1]
+		default:
+			node := parent.children[part]
+			if node == nil && mkdir != nil {
+				node = memoryDirectory(*mkdir)
+				parent.setChild(part, node)
+			}
+			if node != nil && !node.mode.IsDir() && (mkdir != nil || end < len(name)) {
+				if mkdir != nil {
+					return memoryEntryPath{}, &fs.PathError{Op: "mkdir", Path: name[:end], Err: errNotDirectory}
+				}
+				return memoryEntryPath{}, errNotDirectory
+			}
+			stack = append(stack, memoryEntryPath{parent: parent, name: part, node: node})
+		}
+	}
+	entry := stack[len(stack)-1]
+	if exclude != nil {
+		for _, ancestor := range stack[:len(stack)-1] {
+			if ancestor.node == exclude {
+				return memoryEntryPath{}, fs.ErrInvalid
+			}
+		}
+	}
+	return entry, nil
+}
+
+var errNotDirectory = errors.New("not a directory")
+
+func (m *MemoryFilesystem) Open(name string, flag int, perm fs.FileMode) (File, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	entry, err := m.walk(name, nil, nil)
 	if err != nil {
 		return nil, &fs.PathError{Op: "open", Path: name, Err: err}
 	}
-	filesystem.mu.Lock()
-	defer filesystem.mu.Unlock()
-	node := filesystem.node(name)
-	if node == nil {
-		if flag&os.O_CREATE == 0 || name == "." {
-			return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
-		}
-		parent := filesystem.node(path.Dir(name))
-		if parent == nil || !parent.mode.IsDir() {
+	node := entry.node
+	switch {
+	case node == nil:
+		if flag&os.O_CREATE == 0 || strings.HasSuffix(name, "/") {
 			return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
 		}
 		node = &memoryNode{mode: perm.Perm(), modified: time.Unix(0, 0)}
-		filesystem.nodes[name] = node
-	} else if flag&os.O_CREATE != 0 && flag&os.O_EXCL != 0 {
+		entry.parent.setChild(entry.name, node)
+	case flag&os.O_CREATE != 0 && flag&os.O_EXCL != 0:
 		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrExist}
-	}
-	if node.mode.IsDir() && flag&3 != os.O_RDONLY {
+	case node.mode.IsDir() && flag&3 != os.O_RDONLY:
 		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrPermission}
-	}
-	if flag&os.O_TRUNC != 0 && flag&3 != os.O_RDONLY && !node.mode.IsDir() {
+	case flag&os.O_TRUNC != 0 && flag&3 != os.O_RDONLY:
 		node.data = nil
 	}
-	offset := int64(0)
-	if flag&os.O_APPEND != 0 {
-		offset = int64(len(node.data))
-	}
-	return &memoryFile{filesystem: filesystem, name: name, flag: flag, offset: offset}, nil
+	return &memoryFile{filesystem: m, node: node, name: name, flag: flag}, nil
 }
 
-func (filesystem *MemoryFilesystem) Stat(name string) (fs.FileInfo, error) {
-	return filesystem.Lstat(name)
-}
-
-func (filesystem *MemoryFilesystem) Lstat(name string) (fs.FileInfo, error) {
-	name, err := memoryPath(name)
+func (m *MemoryFilesystem) Stat(name string) (fs.FileInfo, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	entry, err := m.walk(name, nil, nil)
 	if err != nil {
-		return nil, &fs.PathError{Op: "stat", Path: name, Err: err}
+		return nil, err
 	}
-	filesystem.mu.RLock()
-	defer filesystem.mu.RUnlock()
-	node := filesystem.node(name)
-	if node == nil {
-		return nil, &fs.PathError{Op: "stat", Path: name, Err: fs.ErrNotExist}
+	if entry.node == nil {
+		return nil, fs.ErrNotExist
 	}
-	return memoryInfoFor(name, node), nil
+	return memoryInfoFor(name, entry.node), nil
 }
 
-func (filesystem *MemoryFilesystem) ReadDir(name string) ([]fs.DirEntry, error) {
-	name, err := memoryPath(name)
+func (m *MemoryFilesystem) Lstat(name string) (fs.FileInfo, error) { return m.Stat(name) }
+
+func (n *memoryNode) setChild(name string, child *memoryNode) {
+	n.names = nil
+	if child == nil {
+		delete(n.children, name)
+	} else {
+		n.children[name] = child
+	}
+}
+
+func (m *MemoryFilesystem) ReadDir(name string) ([]fs.DirEntry, error) {
+	f, err := m.Open(name, os.O_RDONLY, 0)
 	if err != nil {
-		return nil, &fs.PathError{Op: "readdir", Path: name, Err: err}
+		return nil, err
 	}
-	filesystem.mu.RLock()
-	defer filesystem.mu.RUnlock()
-	node := filesystem.node(name)
-	if node == nil || !node.mode.IsDir() {
-		return nil, &fs.PathError{Op: "readdir", Path: name, Err: fs.ErrNotExist}
-	}
-	prefix := ""
-	if name != "." {
-		prefix = name + "/"
-	}
-	var entries []fs.DirEntry
-	for candidate, child := range filesystem.nodes {
-		if !strings.HasPrefix(candidate, prefix) {
-			continue
-		}
-		remainder := strings.TrimPrefix(candidate, prefix)
-		if remainder == "" || strings.Contains(remainder, "/") {
-			continue
-		}
-		entries = append(entries, memoryEntry{info: memoryInfoFor(candidate, child)})
-	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
-	return entries, nil
+	defer f.Close()
+	return f.ReadDir(-1)
 }
 
-func (filesystem *MemoryFilesystem) Mkdir(name string, perm fs.FileMode) error {
-	name, err := memoryPath(name)
-	if err != nil || name == "." {
-		return &fs.PathError{Op: "mkdir", Path: name, Err: fs.ErrInvalid}
-	}
-	filesystem.mu.Lock()
-	defer filesystem.mu.Unlock()
-	if filesystem.nodes[name] != nil {
-		return &fs.PathError{Op: "mkdir", Path: name, Err: fs.ErrExist}
-	}
-	parent := filesystem.node(path.Dir(name))
-	if parent == nil || !parent.mode.IsDir() {
-		return &fs.PathError{Op: "mkdir", Path: name, Err: fs.ErrNotExist}
-	}
-	filesystem.nodes[name] = &memoryNode{mode: fs.ModeDir | perm.Perm(), modified: time.Unix(0, 0)}
-	return nil
-}
-
-func (filesystem *MemoryFilesystem) Remove(name string) error {
-	name, err := memoryPath(name)
-	if err != nil || name == "." {
-		return &fs.PathError{Op: "remove", Path: name, Err: fs.ErrInvalid}
-	}
-	filesystem.mu.Lock()
-	defer filesystem.mu.Unlock()
-	if filesystem.nodes[name] == nil {
-		return &fs.PathError{Op: "remove", Path: name, Err: fs.ErrNotExist}
-	}
-	prefix := name + "/"
-	for candidate := range filesystem.nodes {
-		if strings.HasPrefix(candidate, prefix) {
-			return &fs.PathError{Op: "remove", Path: name, Err: errors.New("directory not empty")}
-		}
-	}
-	delete(filesystem.nodes, name)
-	return nil
-}
-
-func (filesystem *MemoryFilesystem) Rename(oldName, newName string) error {
-	oldName, oldErr := memoryPath(oldName)
-	newName, newErr := memoryPath(newName)
-	if oldErr != nil || newErr != nil || oldName == "." || newName == "." || strings.HasPrefix(newName, oldName+"/") {
-		return fs.ErrInvalid
-	}
-	filesystem.mu.Lock()
-	defer filesystem.mu.Unlock()
-	if filesystem.nodes[oldName] == nil {
-		return fs.ErrNotExist
-	}
-	parent := filesystem.node(path.Dir(newName))
-	if parent == nil || !parent.mode.IsDir() {
-		return fs.ErrNotExist
-	}
-	if filesystem.nodes[newName] != nil {
-		return fs.ErrExist
-	}
-	moved := map[string]*memoryNode{}
-	for candidate, node := range filesystem.nodes {
-		if candidate == oldName || strings.HasPrefix(candidate, oldName+"/") {
-			moved[newName+strings.TrimPrefix(candidate, oldName)] = node
-			delete(filesystem.nodes, candidate)
-		}
-	}
-	for candidate, node := range moved {
-		filesystem.nodes[candidate] = node
-	}
-	return nil
-}
-
-func (*MemoryFilesystem) Readlink(string) (string, error) { return "", fs.ErrInvalid }
-
-func (filesystem *MemoryFilesystem) Chtimes(name string, _, mtime time.Time) error {
-	name, err := memoryPath(name)
+func (m *MemoryFilesystem) Mkdir(name string, perm fs.FileMode) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	entry, err := m.walk(name, nil, nil)
 	if err != nil {
 		return err
 	}
-	filesystem.mu.Lock()
-	defer filesystem.mu.Unlock()
-	node := filesystem.node(name)
-	if node == nil {
-		return fs.ErrNotExist
+	if entry.node != nil {
+		return fs.ErrExist
 	}
-	node.modified = mtime
+	entry.parent.setChild(entry.name, memoryDirectory(perm))
 	return nil
 }
 
-func (*MemoryFilesystem) Getwd() (string, error)        { return ".", nil }
-func (*MemoryFilesystem) UserCacheDir() (string, error) { return ".cache", nil }
-
-func (filesystem *MemoryFilesystem) node(name string) *memoryNode {
-	if name == "." {
-		return &memoryNode{mode: fs.ModeDir | 0o777, modified: time.Unix(0, 0)}
-	}
-	return filesystem.nodes[name]
+func (m *MemoryFilesystem) MkdirAll(name string, perm fs.FileMode) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, err := m.walk(name, &perm, nil)
+	return err
 }
 
+func (m *MemoryFilesystem) Remove(name string) error { return m.remove(name, false) }
+
+func (m *MemoryFilesystem) RemoveAll(name string) error { return m.remove(name, true) }
+
+func (m *MemoryFilesystem) remove(name string, all bool) error {
+	if all && name == "" {
+		return nil
+	}
+	if !removablePath(name) {
+		return fs.ErrInvalid
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	entry, err := m.walk(name, nil, nil)
+	if err == nil && entry.node == nil {
+		err = fs.ErrNotExist
+	}
+	if all && errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if entry.parent == nil {
+		return fs.ErrInvalid
+	}
+	if !all && len(entry.node.children) > 0 {
+		return errors.New("directory not empty")
+	}
+	entry.parent.setChild(entry.name, nil)
+	if all {
+		// Unlink descendants too, including those held by open directories.
+		pending := []*memoryNode{entry.node}
+		for len(pending) > 0 {
+			node := pending[len(pending)-1]
+			pending = pending[:len(pending)-1]
+			for _, child := range node.children {
+				if len(child.children) > 0 {
+					pending = append(pending, child)
+				}
+			}
+			clear(node.children)
+			node.names = nil
+		}
+	}
+	return nil
+}
+
+func (m *MemoryFilesystem) Rename(oldName, newName string) error {
+	if !removablePath(oldName) || !removablePath(newName) {
+		return fs.ErrInvalid
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	from, err := m.walk(oldName, nil, nil)
+	if err != nil {
+		return err
+	}
+	if from.node == nil {
+		return fs.ErrNotExist
+	}
+	to, err := m.walk(newName, nil, from.node)
+	if err != nil {
+		return err
+	}
+	if from.parent == nil || to.parent == nil || to.node == nil && strings.HasSuffix(newName, "/") {
+		return fs.ErrInvalid
+	}
+	if to.node == from.node {
+		return nil
+	}
+	if to.node != nil && (to.node.mode.IsDir() || from.node.mode.IsDir()) {
+		return fs.ErrExist
+	}
+	to.parent.setChild(to.name, from.node)
+	from.parent.setChild(from.name, nil)
+	return nil
+}
+
+func (m *MemoryFilesystem) Readlink(name string) (string, error) {
+	if _, err := m.Stat(name); err != nil {
+		return "", err
+	}
+	return "", fs.ErrInvalid
+}
+
+func (m *MemoryFilesystem) Chtimes(name string, _, mtime time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	entry, err := m.walk(name, nil, nil)
+	if err != nil {
+		return err
+	}
+	if entry.node == nil {
+		return fs.ErrNotExist
+	}
+	if !mtime.IsZero() {
+		entry.node.modified = mtime
+	}
+	return nil
+}
+
+func (*MemoryFilesystem) Getwd() (string, error) { return ".", nil }
+
+func (*MemoryFilesystem) UserCacheDir() (string, error) { return ".cache", nil }
+
 type memoryFile struct {
+	node       *memoryNode
 	filesystem *MemoryFilesystem
 	name       string
 	flag       int
 	offset     int64
 	closed     bool
-	dirOffset  int
+	lastName   string
 }
 
 func (file *memoryFile) Read(buffer []byte) (int, error) {
@@ -264,10 +336,7 @@ func (file *memoryFile) readAt(buffer []byte, offset int64) (int, error) {
 	if offset < 0 {
 		return 0, fs.ErrInvalid
 	}
-	node := file.filesystem.node(file.name)
-	if node == nil {
-		return 0, fs.ErrNotExist
-	}
+	node := file.node
 	if node.mode.IsDir() || file.flag&3 == os.O_WRONLY {
 		return 0, fs.ErrPermission
 	}
@@ -288,7 +357,7 @@ func (file *memoryFile) Write(data []byte) (int, error) {
 	file.filesystem.mu.Lock()
 	defer file.filesystem.mu.Unlock()
 	offset := file.offset
-	if node := file.filesystem.node(file.name); node != nil && file.flag&os.O_APPEND != 0 {
+	if node := file.node; node != nil && file.flag&os.O_APPEND != 0 {
 		offset = int64(len(node.data))
 	}
 	count, err := file.writeAt(data, offset)
@@ -314,10 +383,7 @@ func (file *memoryFile) writeAt(data []byte, offset int64) (int, error) {
 	if offset < 0 || offset > int64(int(^uint(0)>>1))-int64(len(data)) {
 		return 0, fs.ErrInvalid
 	}
-	node := file.filesystem.node(file.name)
-	if node == nil {
-		return 0, fs.ErrNotExist
-	}
+	node := file.node
 	if node.mode.IsDir() || file.flag&3 == os.O_RDONLY {
 		return 0, fs.ErrPermission
 	}
@@ -338,8 +404,8 @@ func (file *memoryFile) Seek(offset int64, whence int) (int64, error) {
 	if file.closed {
 		return 0, fs.ErrClosed
 	}
-	node := file.filesystem.node(file.name)
-	if node == nil || node.mode.IsDir() {
+	node := file.node
+	if node.mode.IsDir() {
 		return 0, fs.ErrInvalid
 	}
 	position := offset
@@ -366,6 +432,8 @@ func (file *memoryFile) Close() error {
 		return fs.ErrClosed
 	}
 	file.closed = true
+	file.node = nil
+	file.lastName = ""
 	return nil
 }
 
@@ -375,43 +443,48 @@ func (file *memoryFile) Stat() (fs.FileInfo, error) {
 	if file.closed {
 		return nil, fs.ErrClosed
 	}
-	node := file.filesystem.node(file.name)
-	if node == nil {
-		return nil, fs.ErrNotExist
-	}
+	node := file.node
 	return memoryInfoFor(file.name, node), nil
 }
 
 func (file *memoryFile) ReadDir(count int) ([]fs.DirEntry, error) {
-	file.filesystem.mu.RLock()
-	if file.closed {
-		file.filesystem.mu.RUnlock()
-		return nil, fs.ErrClosed
-	}
-	node := file.filesystem.node(file.name)
-	file.filesystem.mu.RUnlock()
-	if node == nil || !node.mode.IsDir() {
-		return nil, fs.ErrInvalid
-	}
-	entries, err := file.filesystem.ReadDir(file.name)
-	if err != nil {
-		return nil, err
-	}
 	file.filesystem.mu.Lock()
 	defer file.filesystem.mu.Unlock()
-	if file.dirOffset >= len(entries) {
-		if count > 0 {
+	if file.closed {
+		return nil, fs.ErrClosed
+	}
+	node := file.node
+	if !node.mode.IsDir() {
+		return nil, errNotDirectory
+	}
+	if node.names == nil {
+		node.names = make([]string, 0, len(node.children))
+		for name := range node.children {
+			node.names = append(node.names, name)
+		}
+		slices.Sort(node.names)
+	}
+	names := node.names
+	// Resume strictly after the last name, even if it has been unlinked.
+	if file.lastName != "" {
+		start, found := slices.BinarySearch(names, file.lastName)
+		if found {
+			start++
+		}
+		names = names[start:]
+	}
+	if count > 0 {
+		if len(names) == 0 {
 			return []fs.DirEntry{}, io.EOF
 		}
-		return []fs.DirEntry{}, nil
+		names = names[:min(count, len(names))]
 	}
-	end := len(entries)
-	if count > 0 && file.dirOffset+count < end {
-		end = file.dirOffset + count
+	entries := make([]fs.DirEntry, len(names))
+	for i, name := range names {
+		entries[i] = memoryEntry{memoryInfoFor(name, node.children[name])}
+		file.lastName = name
 	}
-	out := append([]fs.DirEntry(nil), entries[file.dirOffset:end]...)
-	file.dirOffset = end
-	return out, nil
+	return entries, nil
 }
 
 type memoryInfo struct {
@@ -429,24 +502,24 @@ func memoryInfoFor(name string, node *memoryNode) memoryInfo {
 	return memoryInfo{name: path.Base(name), size: size, mode: node.mode, modified: node.modified}
 }
 
-func (info memoryInfo) Name() string       { return info.name }
-func (info memoryInfo) Size() int64        { return info.size }
-func (info memoryInfo) Mode() fs.FileMode  { return info.mode }
+func (info memoryInfo) Name() string { return info.name }
+
+func (info memoryInfo) Size() int64 { return info.size }
+
+func (info memoryInfo) Mode() fs.FileMode { return info.mode }
+
 func (info memoryInfo) ModTime() time.Time { return info.modified }
-func (info memoryInfo) IsDir() bool        { return info.mode.IsDir() }
-func (info memoryInfo) Sys() any           { return nil }
+
+func (info memoryInfo) IsDir() bool { return info.mode.IsDir() }
+
+func (info memoryInfo) Sys() any { return nil }
 
 type memoryEntry struct{ info memoryInfo }
 
-func (entry memoryEntry) Name() string               { return entry.info.Name() }
-func (entry memoryEntry) IsDir() bool                { return entry.info.IsDir() }
-func (entry memoryEntry) Type() fs.FileMode          { return entry.info.Mode().Type() }
-func (entry memoryEntry) Info() (fs.FileInfo, error) { return entry.info, nil }
+func (entry memoryEntry) Name() string { return entry.info.Name() }
 
-func memoryPath(name string) (string, error) {
-	name = path.Clean(name)
-	if name != "." && !fs.ValidPath(name) {
-		return name, fs.ErrInvalid
-	}
-	return name, nil
-}
+func (entry memoryEntry) IsDir() bool { return entry.info.IsDir() }
+
+func (entry memoryEntry) Type() fs.FileMode { return entry.info.Mode().Type() }
+
+func (entry memoryEntry) Info() (fs.FileInfo, error) { return entry.info, nil }

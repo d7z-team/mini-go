@@ -11,7 +11,7 @@ import (
 	minigorpc "github.com/d7z-team/mini-go/rpc"
 )
 
-const MRPCContractID = "248320ddb22a94bbc9c5fb1bdb3bdc2c51b79d7c328fccaf2ee66fdef8ae6174"
+const MRPCContractID = "1f0767f90bc39fbcb6c278ade7351bc104dd95675dd56a671fe51a0a1614ebe0"
 
 type Mode int32
 
@@ -152,6 +152,8 @@ type Scalars struct {
 	Numbers map[int64]string
 	Type    string
 	Next    *Scalars
+	Raw     string
+	Extra   *string
 }
 
 func EncodeScalars(value Scalars) (out minigorpc.Value, err error) {
@@ -187,7 +189,7 @@ func WriteScalars(w *minigorpc.ValueEncoder, value Scalars) (err error) {
 	if !w.Begin("conformance.types.v1.Scalars", minigorpc.ValueStruct) {
 		return w.Err()
 	}
-	if !w.Size(16, 1) {
+	if !w.Size(18, 1) {
 		return w.Err()
 	}
 	w.Uint(1)
@@ -403,6 +405,33 @@ func WriteScalars(w *minigorpc.ValueEncoder, value Scalars) (err error) {
 		}
 		w.End()
 	}
+	w.Uint(17)
+	if !w.Begin("bytestring", minigorpc.ValueBytes) {
+		err = w.Err()
+		return
+	}
+	w.ByteString(value.Raw)
+	w.End()
+	w.Uint(18)
+	if value.Extra == nil {
+		if !w.Begin("optional[bytestring]", minigorpc.ValueNil) {
+			err = w.Err()
+			return
+		}
+		w.End()
+	} else {
+		if !w.Begin("optional[bytestring]", minigorpc.ValueOptional) {
+			err = w.Err()
+			return
+		}
+		if !w.Begin("bytestring", minigorpc.ValueBytes) {
+			err = w.Err()
+			return
+		}
+		w.ByteString(*(value.Extra))
+		w.End()
+		w.End()
+	}
 	w.End()
 	return w.Err()
 }
@@ -410,7 +439,7 @@ func ReadScalars(d *minigorpc.ValueDecoder) (out Scalars, err error) {
 	if d.Header("conformance.types.v1.Scalars") != minigorpc.ValueStruct {
 		return out, fmt.Errorf("invalid MRPC message")
 	}
-	if d.Count() != 16 {
+	if d.Count() != 18 {
 		return out, fmt.Errorf("invalid MRPC field count")
 	}
 	var found0 bool
@@ -429,7 +458,9 @@ func ReadScalars(d *minigorpc.ValueDecoder) (out Scalars, err error) {
 	var found13 bool
 	var found14 bool
 	var found15 bool
-	for i := 0; i < 16; i++ {
+	var found16 bool
+	var found17 bool
+	for i := 0; i < 18; i++ {
 		switch d.Uint() {
 		case 1:
 			if found0 {
@@ -718,6 +749,38 @@ func ReadScalars(d *minigorpc.ValueDecoder) (out Scalars, err error) {
 				return
 			}
 			out.Next = field15
+		case 17:
+			if found16 {
+				return out, fmt.Errorf("duplicate MRPC field")
+			}
+			found16 = true
+			if d.Header("bytestring") != minigorpc.ValueBytes {
+				err = fmt.Errorf("invalid MRPC typed value")
+				return
+			}
+			rawfield16 := d.ByteString()
+			field16 := string(rawfield16)
+			out.Raw = field16
+		case 18:
+			if found17 {
+				return out, fmt.Errorf("duplicate MRPC field")
+			}
+			found17 = true
+			var field17 *string
+			kindfield17 := d.Header("optional[bytestring]")
+			if kindfield17 == minigorpc.ValueOptional {
+				if d.Header("bytestring") != minigorpc.ValueBytes {
+					err = fmt.Errorf("invalid MRPC typed value")
+					return
+				}
+				rawitem := d.ByteString()
+				item := string(rawitem)
+				field17 = &item
+			} else if kindfield17 != minigorpc.ValueNil {
+				err = fmt.Errorf("invalid MRPC collection")
+				return
+			}
+			out.Extra = field17
 		default:
 			return out, fmt.Errorf("unknown MRPC field")
 		}
@@ -735,10 +798,10 @@ func NewCounterClient(ctx context.Context, routes *minigorpc.RouteSet, value min
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if value.Type == "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d" && value.Resource == nil && value.Data == nil {
+	if value.Type == "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313" && value.Resource == nil && value.Data == nil {
 		return nil, nil
 	}
-	if value.Type != "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d" || value.Resource == nil || value.Resource.TypeHash != "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d" {
+	if value.Type != "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313" || value.Resource == nil || value.Resource.TypeHash != "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313" {
 		return nil, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid resource value"}
 	}
 	handle, err := routes.BindResource(*value.Resource)
@@ -749,21 +812,21 @@ func NewCounterClient(ctx context.Context, routes *minigorpc.RouteSet, value min
 }
 func ReferenceCounter(ctx context.Context, routes *minigorpc.RouteSet, value *CounterClient) (minigorpc.Value, error) {
 	if value == nil {
-		return minigorpc.Value{Type: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d"}, nil
+		return minigorpc.Value{Type: "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313"}, nil
 	}
 	return value.state.Reference(ctx, routes)
 }
 func ExportCounter(ctx context.Context, handler CounterHandler) (minigorpc.Value, error) {
 	if handler == nil {
-		return minigorpc.Value{Type: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d"}, nil
+		return minigorpc.Value{Type: "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313"}, nil
 	}
-	return minigorpc.Export(ctx, &mrpcCounterResource{handler: handler}, "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d")
+	return minigorpc.Export(ctx, &mrpcCounterResource{handler: handler}, "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313")
 }
 func ResolveCounter(ctx context.Context, value minigorpc.Value) (CounterHandler, error) {
-	if value.Type == "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d" && value.Resource == nil && value.Data == nil {
+	if value.Type == "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313" && value.Resource == nil && value.Data == nil {
 		return nil, nil
 	}
-	if value.Type != "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d" || value.Resource == nil || value.Resource.TypeHash != "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d" {
+	if value.Type != "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313" || value.Resource == nil || value.Resource.TypeHash != "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313" {
 		return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: "resource type mismatch"}
 	}
 	resource, err := minigorpc.Resolve(ctx, *value.Resource)
@@ -871,7 +934,7 @@ func (c *CounterClient) Add(ctx context.Context, arg0 int64) (out0 int64, err er
 		err = encodeErr
 		return
 	}
-	result, callErr := c.state.RouteSet().Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: MRPCContractID, ResourceTypeHash: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", Final: true}, Receiver: receiverValue.Resource, Encoded: arguments})
+	result, callErr := c.state.RouteSet().Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: MRPCContractID, ResourceTypeHash: "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", Final: true}, Receiver: receiverValue.Resource, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
@@ -905,10 +968,11 @@ func (c *CounterClient) Close(ctx context.Context) error {
 }
 func Contract() minigorpc.Contract {
 	return minigorpc.Contract{Protocol: minigorpc.ContractProtocol, Methods: []minigorpc.Method{
-		minigorpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: MRPCContractID, ResourceTypeHash: "1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d", Final: true},
+		minigorpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: MRPCContractID, ResourceTypeHash: "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", Final: true},
 	}, ValueTypes: []string{
-		"1d6e2eea7b022010108295ecb2d1a8f6881b84e976fb096cfdba5de535718e3d",
+		"837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313",
 		"bool",
+		"bytestring",
 		"complex128",
 		"complex64",
 		"conformance.types.v1.Details",
@@ -922,6 +986,7 @@ func Contract() minigorpc.Contract {
 		"int8",
 		"map[bool]string",
 		"map[int64]string",
+		"optional[bytestring]",
 		"optional[conformance.types.v1.Scalars]",
 		"string",
 		"uint16",

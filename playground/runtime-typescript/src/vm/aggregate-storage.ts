@@ -594,7 +594,7 @@ function buildStorageLayout(type: RuntimeType, active: Set<string>): StorageLayo
     const fields = (node?.tuple ?? []).map((item, index) => ({
       name: String(index),
       type: underlying.registry.runtime(item),
-      tag: "",
+      tag: new Uint8Array(),
       embedded: false,
     }));
     let offset = 0;

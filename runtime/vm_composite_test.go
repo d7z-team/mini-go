@@ -128,7 +128,7 @@ func TestVMZeroNamedStructUsesTypeFieldMetadata(t *testing.T) {
 	artifact := ir.NewArtifact("example/module", "main")
 	setRuntimeTestNamedTypes(&artifact, []testNamedType{{
 		Name: "User",
-		Type: testType("struct{ID:Int64 `json:\"id\"`,Name:String `json:\"name\"`}"),
+		Type: testType("struct{ID:Int64 `anNvbjoiaWQi`,Name:String `anNvbjoibmFtZSI=`}"),
 		Fields: []testTypeField{{
 			Name: "ID",
 			Type: testType("Int64"),

@@ -117,9 +117,14 @@ func (v *EncodedValues) MapResources(mapRef func(ResourceRef) (ResourceRef, erro
 	return &EncodedValues{schema: v.schema, data: out.data, count: v.count, elements: v.elements, depth: v.depth, resources: refs}, nil
 }
 
-// Parse copies and validates a public binary input once at the schema boundary.
+// Parse validates a public input and retains a private copy on success.
 func (s *Schema) Parse(data []byte) (*EncodedValues, error) {
-	return s.parseOwned(append([]byte(nil), data...))
+	values, err := s.parseOwned(data)
+	if err != nil {
+		return nil, err
+	}
+	values.data = bytes.Clone(data)
+	return values, nil
 }
 
 func (s *Schema) parseOwned(data []byte) (*EncodedValues, error) {
@@ -184,19 +189,7 @@ func (s *Schema) scanEncoded(data []byte, target *Schema) (*EncodedValues, error
 		if depth > owner.limits.MaxValueDepth || values.elements > owner.limits.MaxValueElements {
 			return fmt.Errorf("%w: encoded structure", errValueLimit)
 		}
-		var typ string
-		var err error
-		if d.types == nil {
-			typ, err = d.String()
-		} else {
-			var slot uint64
-			slot, err = d.Uint()
-			if err == nil && slot < uint64(len(d.types)) {
-				typ = d.types[slot]
-			} else if err == nil {
-				err = errors.New("RPC type slot is not bound")
-			}
-		}
+		typ, err := d.valueType()
 		if err != nil || typ == "" {
 			return errors.New("invalid RPC encoded type")
 		}
@@ -224,6 +217,9 @@ func (s *Schema) scanEncoded(data []byte, target *Schema) (*EncodedValues, error
 			if len(out.data) > owner.limits.MaxMessageBytes {
 				return fmt.Errorf("%w: encoded type bytes", errValueLimit)
 			}
+		}
+		if typ == "bytestring" && kind != uint64(ValueBytes) || typ == "string" && kind != uint64(ValueString) {
+			return errors.New("invalid RPC string kind")
 		}
 		if kind == uint64(ValueNil) {
 			return copyThrough(kindStart)
@@ -284,7 +280,7 @@ func (s *Schema) scanEncoded(data []byte, target *Schema) (*EncodedValues, error
 				err = errors.New("invalid RPC UTF-8 string")
 			}
 		case ValueBytes:
-			valid = typ == "[]uint8"
+			valid = typ == "[]uint8" || typ == "bytestring"
 			_, err = d.rawView()
 		case ValueSlice, ValueMap, ValueStruct, ValueOptional:
 			keyType, elemType := "", ""
@@ -473,7 +469,13 @@ func (w *ValueEncoder) Float(v float64) {
 func (w *ValueEncoder) String(v string) {
 	if !utf8.ValidString(v) {
 		w.err = errors.New("invalid RPC UTF-8 string")
+		return
 	}
+	w.ByteString(v)
+}
+
+// ByteString writes the original bytes without UTF-8 conversion.
+func (w *ValueEncoder) ByteString(v string) {
 	if w.check(len(v) + max(1, (bits.Len(uint(len(v)))+6)/7)) {
 		w.wire.String(v)
 	}
@@ -524,14 +526,7 @@ func (d *ValueDecoder) Header(typ string) ValueKind {
 		return ValueKind(255)
 	}
 	var got string
-	if d.wire.types == nil {
-		got, d.err = d.wire.String()
-	} else {
-		slot := d.Uint()
-		if slot < uint64(len(d.wire.types)) {
-			got = d.wire.types[slot]
-		}
-	}
+	got, d.err = d.wire.valueType()
 	if d.err == nil && got != typ {
 		d.err = fmt.Errorf("RPC type %q does not match %q", got, typ)
 	}
@@ -572,6 +567,16 @@ func (d *ValueDecoder) String() string {
 	v, err := d.wire.String()
 	d.err = err
 	return v
+}
+
+// ByteString reads a length-prefixed byte string.
+func (d *ValueDecoder) ByteString() string {
+	if d.err != nil {
+		return ""
+	}
+	raw, err := d.wire.rawView()
+	d.err = err
+	return string(raw)
 }
 
 func (d *ValueDecoder) Bytes() []byte {

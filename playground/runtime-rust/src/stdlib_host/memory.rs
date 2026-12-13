@@ -2,321 +2,382 @@
 use super::filesystem::*;
 use std::{
     collections::BTreeMap,
+    ops::Bound::{Excluded, Unbounded},
     sync::{Arc, Mutex},
 };
 
 const DIRECTORY: u32 = 1 << 31;
+type NodeId = u64;
+
+#[derive(Default)]
 struct Node {
+    children: BTreeMap<Vec<u8>, NodeId>,
     data: Vec<u8>,
     mode: u32,
     modified: (i64, i64),
+    opens: usize,
+    detached: bool,
 }
 impl Node {
-    fn metadata(&self, name: &str) -> Metadata {
+    fn metadata(&self, name: &[u8]) -> Metadata {
         Metadata {
-            name: name.rsplit('/').next().unwrap_or(name).into(),
+            name: name
+                .rsplit(|&b| b == b'/')
+                .find(|c| !c.is_empty())
+                .unwrap_or(name)
+                .into(),
             size: self.data.len() as i64,
             mode: self.mode,
             modified_seconds: self.modified.0,
             modified_nanoseconds: self.modified.1,
             directory: self.mode & DIRECTORY != 0,
+            info_fault: None,
         }
     }
 }
+
 struct State {
-    nodes: BTreeMap<String, Node>,
+    nodes: BTreeMap<NodeId, Node>,
+    next: NodeId,
     bytes: usize,
+    max_entries: usize,
 }
+struct Entry<'a> {
+    parent: NodeId,
+    key: &'a [u8],
+    id: Option<NodeId>,
+}
+impl Entry<'_> {
+    fn existing(&self) -> FsResult<NodeId> {
+        self.id.ok_or_else(|| fault("not_exist"))
+    }
+}
+
+impl State {
+    fn create(&mut self, parent: NodeId, key: &[u8], mode: u32) -> FsResult<NodeId> {
+        if self.nodes.len() >= self.max_entries {
+            return Err(fault("io"));
+        }
+        let id = self.next;
+        self.next = id.checked_add(1).ok_or_else(|| fault("io"))?;
+        self.nodes.insert(
+            id,
+            Node {
+                mode,
+                ..Default::default()
+            },
+        );
+        self.nodes
+            .get_mut(&parent)
+            .unwrap()
+            .children
+            .insert(key.to_vec(), id);
+        Ok(id)
+    }
+
+    // Resolve segments before "..". A missing leaf is available for creation.
+    fn walk<'a>(
+        &mut self,
+        name: &'a [u8],
+        mkdir: Option<u32>,
+        exclude: Option<NodeId>,
+    ) -> FsResult<Entry<'a>> {
+        if name.is_empty() {
+            return Err(fault("not_exist"));
+        }
+        if name.starts_with(b"/") || name.contains(&0) {
+            return Err(fault("invalid"));
+        }
+        let mut stack = vec![Entry {
+            parent: 0,
+            key: b".",
+            id: Some(0),
+        }];
+        let mut start = 0;
+        for segment in name.split_inclusive(|&b| b == b'/') {
+            let offset = start;
+            start += segment.len();
+            let part = segment.strip_suffix(b"/").unwrap_or(segment);
+            if part.is_empty() {
+                continue;
+            }
+            let parent = stack.last().unwrap().existing()?;
+            match part {
+                b"." => continue,
+                b".." => {
+                    if stack.len() == 1 {
+                        return Err(fault("permission"));
+                    }
+                    stack.pop();
+                }
+                key => {
+                    let mut id = self.nodes[&parent].children.get(key).copied();
+                    if id.is_none()
+                        && let Some(mode) = mkdir
+                    {
+                        id = Some(self.create(parent, key, DIRECTORY | (mode & 0o777))?)
+                    }
+                    if let Some(id) = id
+                        && (mkdir.is_some() || segment.ends_with(b"/"))
+                        && self.nodes[&id].mode & DIRECTORY == 0
+                    {
+                        let mut error = fault("io");
+                        error.message = b"not a directory".to_vec();
+                        if mkdir.is_some() {
+                            error.op = "mkdir".into();
+                            error.path = name[..offset + key.len()].to_vec()
+                        }
+                        return Err(error);
+                    }
+                    stack.push(Entry { parent, key, id })
+                }
+            }
+        }
+        let leaf = stack.pop().unwrap();
+        if exclude.is_some() && stack.iter().any(|entry| entry.id == exclude) {
+            return Err(fault("invalid"));
+        }
+        Ok(leaf)
+    }
+    fn entries(&self, id: NodeId, after: &[u8], limit: usize) -> FsResult<Vec<Metadata>> {
+        let node = &self.nodes[&id];
+        if node.mode & DIRECTORY == 0 {
+            return Err(fault("io"));
+        }
+        Ok(node
+            .children
+            .range::<[u8], _>((Excluded(after), Unbounded))
+            .take(limit)
+            .map(|(key, id)| self.nodes[id].metadata(key))
+            .collect())
+    }
+    // Detached files stay charged until their last handle closes.
+    fn detach(&mut self, id: NodeId) {
+        let mut pending = vec![id];
+        while let Some(id) = pending.pop() {
+            let node = self.nodes.get_mut(&id).unwrap();
+            pending.extend(std::mem::take(&mut node.children).into_values());
+            node.detached = true;
+            if node.opens == 0 {
+                self.bytes -= self.nodes.remove(&id).unwrap().data.len()
+            }
+        }
+    }
+}
+
 pub struct MemoryFilesystem {
     state: Arc<Mutex<State>>,
     max_bytes: usize,
-    max_entries: usize,
-}
-fn clean_path(name: &str) -> FsResult<String> {
-    if name.starts_with('/') {
-        return Err(fault("invalid"));
-    }
-    let mut parts = Vec::new();
-    for part in name.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                if parts.pop().is_none() {
-                    return Err(fault("invalid"));
-                }
-            }
-            value => parts.push(value),
-        }
-    }
-    Ok(if parts.is_empty() {
-        ".".into()
-    } else {
-        parts.join("/")
-    })
-}
-fn parent(name: &str) -> &str {
-    name.rsplit_once('/').map_or(".", |(parent, _)| parent)
 }
 impl MemoryFilesystem {
-    pub fn new(files: BTreeMap<String, Vec<u8>>) -> FsResult<Arc<Self>> {
+    pub fn new(files: BTreeMap<Vec<u8>, Vec<u8>>) -> FsResult<Arc<Self>> {
         Self::with_limits(files, 64 << 20, 4096)
     }
     pub fn with_limits(
-        files: BTreeMap<String, Vec<u8>>,
+        files: BTreeMap<Vec<u8>, Vec<u8>>,
         max_bytes: usize,
         max_entries: usize,
     ) -> FsResult<Arc<Self>> {
-        let mut nodes = BTreeMap::from([(
-            ".".into(),
-            Node {
-                data: Vec::new(),
-                mode: DIRECTORY | 0o777,
-                modified: (0, 0),
-            },
-        )]);
-        let mut bytes = 0usize;
-        for (name, data) in files {
-            let name = clean_path(&name)?;
-            if name == "." {
-                return Err(fault("invalid"));
-            }
-            let mut directory = parent(&name);
-            while directory != "." {
-                if nodes
-                    .get(directory)
-                    .is_some_and(|node| node.mode & DIRECTORY == 0)
-                {
-                    return Err(fault("invalid"));
-                }
-                nodes.entry(directory.into()).or_insert(Node {
-                    data: Vec::new(),
-                    mode: DIRECTORY | 0o777,
-                    modified: (0, 0),
-                });
-                directory = parent(directory);
-            }
-            if nodes.contains_key(&name) {
-                return Err(fault("exist"));
-            }
-            bytes = bytes
-                .checked_add(data.len())
-                .ok_or_else(|| fault("invalid"))?;
-            nodes.insert(
-                name,
-                Node {
-                    data,
-                    mode: 0o666,
-                    modified: (0, 0),
-                },
-            );
-        }
-        if bytes > max_bytes || nodes.len() > max_entries {
+        if max_entries == 0 {
             return Err(fault("io"));
         }
-        Ok(Arc::new(Self {
-            state: Arc::new(Mutex::new(State { nodes, bytes })),
-            max_bytes,
+        let mut state = State {
+            nodes: BTreeMap::from([(
+                0,
+                Node {
+                    mode: DIRECTORY | 0o777,
+                    ..Default::default()
+                },
+            )]),
+            next: 1,
+            bytes: 0,
             max_entries,
+        };
+        for (name, data) in files {
+            if let Some(i) = name.iter().rposition(|&b| b == b'/') {
+                state.walk(&name[..=i], Some(0o777), None)?;
+            }
+            let entry = state.walk(&name, None, None)?;
+            if entry.id.is_some() || name.ends_with(b"/") {
+                return Err(fault("exist"));
+            }
+            state.bytes = state
+                .bytes
+                .checked_add(data.len())
+                .filter(|n| *n <= max_bytes)
+                .ok_or_else(|| fault("io"))?;
+            let id = state.create(entry.parent, entry.key, 0o666)?;
+            state.nodes.get_mut(&id).unwrap().data = data;
+        }
+        Ok(Arc::new(Self {
+            state: Arc::new(Mutex::new(state)),
+            max_bytes,
         }))
+    }
+
+    fn unlink(&self, name: &[u8], all: bool) -> FsResult<()> {
+        if all && name.is_empty() {
+            return Ok(());
+        }
+        if !removable(name) {
+            return Err(fault("invalid"));
+        }
+        let mut state = self.state.lock().unwrap();
+        let entry = match state.walk(name, None, None) {
+            Err(e) if all && e.code == "not_exist" => return Ok(()),
+            other => other?,
+        };
+        if all && entry.id.is_none() {
+            return Ok(());
+        }
+        let id = entry.existing()?;
+        if id == 0 || !all && !state.nodes[&id].children.is_empty() {
+            return Err(fault("invalid"));
+        }
+        state
+            .nodes
+            .get_mut(&entry.parent)
+            .unwrap()
+            .children
+            .remove(entry.key);
+        state.detach(id);
+        Ok(())
     }
 }
 impl Filesystem for MemoryFilesystem {
-    fn open(&self, name: &str, flags: i64, mode: u32) -> FsResult<Arc<dyn File>> {
-        let name = clean_path(name)?;
+    fn open(&self, name: &[u8], flags: i64, mode: u32) -> FsResult<Arc<dyn File>> {
         let mut state = self.state.lock().unwrap();
-        if !state.nodes.contains_key(&name) {
-            if flags & 64 == 0
-                || !state
-                    .nodes
-                    .get(parent(&name))
-                    .is_some_and(|node| node.mode & DIRECTORY != 0)
-            {
-                return Err(fault("not_exist"));
+        let entry = state.walk(name, None, None)?;
+        let id = match entry.id {
+            None if flags & 64 != 0 && !name.ends_with(b"/") => {
+                state.create(entry.parent, entry.key, mode & 0o777)?
             }
-            if state.nodes.len() >= self.max_entries {
-                return Err(fault("io"));
-            }
-            state.nodes.insert(
-                name.clone(),
-                Node {
-                    data: Vec::new(),
-                    mode: mode & 0o777,
-                    modified: (0, 0),
-                },
-            );
-        } else if flags & 64 != 0 && flags & 128 != 0 {
-            return Err(fault("exist"));
-        }
-        let node = state.nodes.get_mut(&name).unwrap();
+            None => return Err(fault("not_exist")),
+            Some(_) if flags & 64 != 0 && flags & 128 != 0 => return Err(fault("exist")),
+            Some(id) => id,
+        };
+        let node = state.nodes.get_mut(&id).unwrap();
         if node.mode & DIRECTORY != 0 && flags & 3 != 0 {
             return Err(fault("permission"));
         }
-        let removed = if flags & 512 != 0 && flags & 3 != 0 && node.mode & DIRECTORY == 0 {
-            let count = node.data.len();
-            node.data.clear();
-            count
-        } else {
-            0
-        };
-        let offset = if flags & 1024 != 0 {
-            node.data.len() as i64
-        } else {
-            0
-        };
-        state.bytes -= removed;
+        node.opens += 1;
+        if flags & 512 != 0 && flags & 3 != 0 {
+            let size = std::mem::take(&mut node.data).len();
+            state.bytes -= size;
+        }
         Ok(Arc::new(MemoryFile {
             filesystem: self.state.clone(),
-            name,
+            name: name.to_vec(),
+            id,
             flags,
             max_bytes: self.max_bytes,
-            cursor: Mutex::new(Cursor {
-                offset,
-                directory: 0,
-                closed: false,
-            }),
+            cursor: Mutex::new(Cursor::default()),
         }))
     }
-    fn stat(&self, name: &str, _: bool) -> FsResult<Metadata> {
-        let name = clean_path(name)?;
-        self.state
-            .lock()
-            .unwrap()
-            .nodes
-            .get(&name)
-            .map(|node| node.metadata(&name))
-            .ok_or_else(|| fault("not_exist"))
-    }
-    fn read_dir(&self, name: &str) -> FsResult<Vec<Metadata>> {
-        let name = clean_path(name)?;
-        directory_entries(&self.state.lock().unwrap(), &name)
-    }
-    fn mkdir(&self, name: &str, mode: u32) -> FsResult<()> {
-        let name = clean_path(name)?;
-        if name == "." {
-            return Err(fault("invalid"));
-        }
+    fn stat(&self, name: &[u8], _: bool) -> FsResult<Metadata> {
         let mut state = self.state.lock().unwrap();
-        if state.nodes.contains_key(&name) {
-            return Err(fault("exist"));
-        }
-        if !state
-            .nodes
-            .get(parent(&name))
-            .is_some_and(|node| node.mode & DIRECTORY != 0)
+        let id = state.walk(name, None, None)?.existing()?;
+        Ok(state.nodes[&id].metadata(name))
+    }
+    fn read_dir(&self, name: &[u8]) -> (Option<Vec<Metadata>>, Fault) {
+        let mut state = self.state.lock().unwrap();
+        match state
+            .walk(name, None, None)
+            .and_then(|entry| entry.existing())
         {
-            return Err(fault("not_exist"));
-        }
-        if state.nodes.len() >= self.max_entries {
-            return Err(fault("io"));
-        }
-        state.nodes.insert(
-            name,
-            Node {
-                data: Vec::new(),
-                mode: DIRECTORY | (mode & 0o777),
-                modified: (0, 0),
+            Err(mut error) => {
+                error.op = "open".into();
+                (None, error)
+            }
+            Ok(id) => match state.entries(id, &[], usize::MAX) {
+                Ok(values) => (Some(values), fault("")),
+                Err(error) => (Some(Vec::new()), error),
             },
-        );
-        Ok(())
+        }
     }
-    fn remove(&self, name: &str) -> FsResult<()> {
-        let name = clean_path(name)?;
-        if name == "." {
-            return Err(fault("invalid"));
-        }
+    fn mkdir(&self, name: &[u8], mode: u32) -> FsResult<()> {
         let mut state = self.state.lock().unwrap();
-        if !state.nodes.contains_key(&name) {
-            return Err(fault("not_exist"));
-        }
-        let prefix = format!("{name}/");
-        if state.nodes.keys().any(|key| key.starts_with(&prefix)) {
-            return Err(fault("io"));
-        }
-        state.bytes -= state.nodes.remove(&name).unwrap().data.len();
-        Ok(())
-    }
-    fn rename(&self, old: &str, new: &str) -> FsResult<()> {
-        let old = clean_path(old)?;
-        let new = clean_path(new)?;
-        if old == "." || new == "." || new.starts_with(&format!("{old}/")) {
-            return Err(fault("invalid"));
-        }
-        let mut state = self.state.lock().unwrap();
-        if !state.nodes.contains_key(&old)
-            || !state
-                .nodes
-                .get(parent(&new))
-                .is_some_and(|node| node.mode & DIRECTORY != 0)
-        {
-            return Err(fault("not_exist"));
-        }
-        if state.nodes.contains_key(&new) {
+        let entry = state.walk(name, None, None)?;
+        if entry.id.is_some() {
             return Err(fault("exist"));
         }
-        let prefix = format!("{old}/");
-        let keys = state
-            .nodes
-            .keys()
-            .filter(|key| **key == old || key.starts_with(&prefix))
-            .cloned()
-            .collect::<Vec<_>>();
-        for key in keys {
-            let node = state.nodes.remove(&key).unwrap();
-            state
-                .nodes
-                .insert(format!("{new}{}", &key[old.len()..]), node);
-        }
+        state.create(entry.parent, entry.key, DIRECTORY | (mode & 0o777))?;
         Ok(())
     }
-    fn read_link(&self, _: &str) -> FsResult<String> {
+    fn mkdir_all(&self, name: &[u8], mode: u32) -> FsResult<()> {
+        self.state.lock().unwrap().walk(name, Some(mode), None)?;
+        Ok(())
+    }
+    fn remove(&self, name: &[u8]) -> FsResult<()> {
+        self.unlink(name, false)
+    }
+    fn remove_all(&self, name: &[u8]) -> FsResult<()> {
+        self.unlink(name, true)
+    }
+    fn rename(&self, old: &[u8], new: &[u8]) -> FsResult<()> {
+        if !removable(old) || !removable(new) {
+            return Err(fault("invalid"));
+        }
+        let mut state = self.state.lock().unwrap();
+        let source = state.walk(old, None, None)?;
+        let id = source.existing()?;
+        let target = state.walk(new, None, Some(id))?;
+        if target.id == Some(id) {
+            return Ok(());
+        }
+        if target.id.is_none() && new.ends_with(b"/") {
+            return Err(fault("invalid"));
+        }
+        if let Some(previous) = target.id {
+            if (state.nodes[&id].mode | state.nodes[&previous].mode) & DIRECTORY != 0 {
+                return Err(fault("exist"));
+            }
+            state.detach(previous);
+        }
+        state
+            .nodes
+            .get_mut(&source.parent)
+            .unwrap()
+            .children
+            .remove(source.key);
+        state
+            .nodes
+            .get_mut(&target.parent)
+            .unwrap()
+            .children
+            .insert(target.key.to_vec(), id);
+        Ok(())
+    }
+    fn read_link(&self, name: &[u8]) -> FsResult<Vec<u8>> {
+        self.stat(name, false)?;
         Err(fault("invalid"))
     }
-    fn chtimes(&self, name: &str, _: (i64, i64), mtime: (i64, i64)) -> FsResult<()> {
-        let name = clean_path(name)?;
+    fn chtimes(&self, name: &[u8], _: (i64, i64), mtime: (i64, i64)) -> FsResult<()> {
         let mut state = self.state.lock().unwrap();
-        let node = state
-            .nodes
-            .get_mut(&name)
-            .ok_or_else(|| fault("not_exist"))?;
-        node.modified = (
-            mtime
-                .0
-                .checked_add(mtime.1.div_euclid(1_000_000_000))
-                .ok_or_else(|| fault("invalid"))?,
-            mtime.1.rem_euclid(1_000_000_000),
-        );
+        let id = state.walk(name, None, None)?.existing()?;
+        if mtime != (-62135596800, 0) {
+            state.nodes.get_mut(&id).unwrap().modified = mtime
+        }
         Ok(())
     }
-    fn working_directory(&self) -> FsResult<String> {
-        Ok(".".into())
+    fn working_directory(&self) -> FsResult<Vec<u8>> {
+        Ok(b".".to_vec())
     }
-    fn cache_directory(&self) -> FsResult<String> {
-        Ok(".cache".into())
+    fn cache_directory(&self) -> FsResult<Vec<u8>> {
+        Ok(b".cache".to_vec())
     }
 }
-fn directory_entries(state: &State, name: &str) -> FsResult<Vec<Metadata>> {
-    if !state
-        .nodes
-        .get(name)
-        .is_some_and(|node| node.mode & DIRECTORY != 0)
-    {
-        return Err(fault("not_exist"));
-    }
-    Ok(state
-        .nodes
-        .iter()
-        .filter(|(key, _)| key.as_str() != "." && parent(key) == name)
-        .map(|(key, node)| node.metadata(key))
-        .collect())
-}
+
+#[derive(Default)]
 struct Cursor {
     offset: i64,
-    directory: usize,
+    last_name: Vec<u8>,
     closed: bool,
 }
 struct MemoryFile {
     filesystem: Arc<Mutex<State>>,
-    name: String,
+    name: Vec<u8>,
+    id: NodeId,
     flags: i64,
     max_bytes: usize,
     cursor: Mutex<Cursor>,
@@ -332,7 +393,7 @@ impl File for MemoryFile {
             return (None, fault("invalid"));
         }
         let state = self.filesystem.lock().unwrap();
-        let Some(node) = state.nodes.get(&self.name) else {
+        let Some(node) = state.nodes.get(&self.id) else {
             return (Some(Vec::new()), fault("not_exist"));
         };
         if node.mode & DIRECTORY != 0 || self.flags & 3 == 1 {
@@ -363,7 +424,7 @@ impl File for MemoryFile {
             return (0, fault("closed"));
         }
         let mut state = self.filesystem.lock().unwrap();
-        let Some(node) = state.nodes.get(&self.name) else {
+        let Some(node) = state.nodes.get(&self.id) else {
             return (0, fault("not_exist"));
         };
         if node.mode & DIRECTORY != 0 || self.flags & 3 == 0 {
@@ -387,11 +448,11 @@ impl File for MemoryFile {
             return (0, fault(""));
         }
         let extra = end.saturating_sub(node.data.len());
-        if state.bytes.saturating_add(extra) > self.max_bytes {
+        if extra > self.max_bytes - state.bytes {
             return (0, fault("io"));
         }
         state.bytes += extra;
-        let node = state.nodes.get_mut(&self.name).unwrap();
+        let node = state.nodes.get_mut(&self.id).unwrap();
         if end > node.data.len() {
             node.data.resize(end, 0);
         }
@@ -407,10 +468,7 @@ impl File for MemoryFile {
             return Err(fault("closed"));
         }
         let state = self.filesystem.lock().unwrap();
-        let node = state
-            .nodes
-            .get(&self.name)
-            .ok_or_else(|| fault("invalid"))?;
+        let node = state.nodes.get(&self.id).ok_or_else(|| fault("invalid"))?;
         if node.mode & DIRECTORY != 0 {
             return Err(fault("invalid"));
         }
@@ -436,7 +494,7 @@ impl File for MemoryFile {
             .lock()
             .unwrap()
             .nodes
-            .get(&self.name)
+            .get(&self.id)
             .map(|node| node.metadata(&self.name))
             .ok_or_else(|| fault("not_exist"))
     }
@@ -446,27 +504,19 @@ impl File for MemoryFile {
             return (None, fault("closed"));
         }
         let state = self.filesystem.lock().unwrap();
-        if !state
-            .nodes
-            .get(&self.name)
-            .is_some_and(|node| node.mode & DIRECTORY != 0)
-        {
-            return (None, fault("invalid"));
-        }
-        let entries = directory_entries(&state, &self.name).unwrap();
-        if cursor.directory >= entries.len() {
-            return (Some(Vec::new()), fault(if count > 0 { "eof" } else { "" }));
-        }
-        let end = if count <= 0 {
-            entries.len()
+        let limit = if count > 0 {
+            count as usize
         } else {
-            cursor
-                .directory
-                .saturating_add(count as usize)
-                .min(entries.len())
+            usize::MAX
         };
-        let values = entries[cursor.directory..end].to_vec();
-        cursor.directory = end;
+        let Ok(values) = state.entries(self.id, &cursor.last_name, limit) else {
+            return (None, fault("invalid"));
+        };
+        if let Some(last) = values.last() {
+            cursor.last_name.clone_from(&last.name);
+        } else if count > 0 {
+            return (Some(values), fault("eof"));
+        }
         (Some(values), fault(""))
     }
     fn close(&self) -> FsResult<()> {
@@ -475,6 +525,60 @@ impl File for MemoryFile {
             return Err(fault("closed"));
         }
         cursor.closed = true;
+        cursor.last_name = Vec::new();
+        let mut state = self.filesystem.lock().unwrap();
+        let node = state.nodes.get_mut(&self.id).unwrap();
+        node.opens -= 1;
+        if node.opens == 0 && node.detached {
+            state.detach(self.id);
+        }
         Ok(())
+    }
+}
+impl Drop for MemoryFile {
+    fn drop(&mut self) {
+        let _ = self.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn detached_nodes_retain_quota_until_last_close() {
+        let fs = MemoryFilesystem::with_limits(
+            BTreeMap::from([(b"d/x\xff".to_vec(), b"old".to_vec())]),
+            6,
+            4,
+        )
+        .unwrap();
+        let dir = fs.open(b"d", 0, 0).unwrap();
+        let old = fs.open(b"d/x\xff", 2, 0).unwrap();
+        let second = fs.open(b"d/x\xff", 2, 0).unwrap();
+        for name in [b".".as_slice(), b"./", b"d/.//", b"d/.."] {
+            assert!(fs.remove_all(name).is_err());
+        }
+        fs.remove_all(b"").unwrap();
+        assert!(fs.mkdir_all(b"d/x\xff/../bad", 0).is_err());
+        fs.rename(b"d", b"moved").unwrap();
+        assert_eq!(dir.read_dir(1).0.unwrap()[0].name, b"x\xff");
+        assert_eq!(dir.read_dir(1).1.code, "eof");
+        fs.remove_all(b"moved").unwrap();
+        let replacement = fs.open(b"new", 66, 0o600).unwrap();
+        assert_eq!(replacement.write(b"new", None).0, 3);
+        assert_eq!(old.write(b"X", Some(0)).0, 1);
+        assert_eq!(second.read(3, None).0.unwrap(), b"Xld");
+        assert_eq!(replacement.read(3, Some(0)).0.unwrap(), b"new");
+        old.close().unwrap();
+        assert!(old.close().is_err());
+        drop(old);
+        assert_eq!(replacement.write(b"!", None).1.code, "io");
+        assert!(fs.open(b"more", 66, 0).is_err());
+        drop(second);
+        assert_eq!(replacement.write(b"!", None).0, 1);
+        let extra = fs.open(b"more", 66, 0).unwrap();
+        fs.rename(b"new", b"more").unwrap();
+        assert_eq!(extra.read(1, None).1.code, "eof");
+        assert_eq!(fs.stat(b"more", true).unwrap().size, 4);
     }
 }

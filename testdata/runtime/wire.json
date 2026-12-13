@@ -144,7 +144,7 @@
               "decl_id": ""
             }
           },
-          "tag": "json:\"<name>&\"\u2028\u2029",
+          "tag": "anNvbjoiPG5hbWU+JiLigKjigKk=",
           "embedded": true
         }
       ],
@@ -163,8 +163,8 @@
         }
       }
     },
-    "canonical": "{\"id\":\"n1\",\"kind\":12,\"identity\":{\"module_path\":\"\",\"decl_id\":\"\"},\"alias_target\":{\"kind\":0,\"named\":{\"module_path\":\"\",\"decl_id\":\"\"}},\"underlying\":{\"kind\":0,\"named\":{\"module_path\":\"\",\"decl_id\":\"\"}},\"elem\":{\"kind\":0,\"named\":{\"module_path\":\"\",\"decl_id\":\"\"}},\"key\":{\"kind\":0,\"named\":{\"module_path\":\"\",\"decl_id\":\"\"}},\"fields\":[{\"name\":\"世界\",\"type\":{\"kind\":3,\"primitive\":2,\"named\":{\"module_path\":\"\",\"decl_id\":\"\"}},\"tag\":\"json:\\\"<name>&\\\"\\u2028\\u2029\",\"embedded\":true}],\"constraint\":{\"kind\":0,\"named\":{\"module_path\":\"\",\"decl_id\":\"\"}},\"base\":{\"kind\":0,\"named\":{\"module_path\":\"\",\"decl_id\":\"\"}}}",
-    "hash": "d5e7499b16dd70c0a959f8090d84e562d04766e01544c3b0a0012cd16f43ee72"
+    "canonical": "{\"id\":\"n1\",\"kind\":12,\"identity\":{\"module_path\":\"\",\"decl_id\":\"\"},\"alias_target\":{\"kind\":0,\"named\":{\"module_path\":\"\",\"decl_id\":\"\"}},\"underlying\":{\"kind\":0,\"named\":{\"module_path\":\"\",\"decl_id\":\"\"}},\"elem\":{\"kind\":0,\"named\":{\"module_path\":\"\",\"decl_id\":\"\"}},\"key\":{\"kind\":0,\"named\":{\"module_path\":\"\",\"decl_id\":\"\"}},\"fields\":[{\"name\":\"世界\",\"type\":{\"kind\":3,\"primitive\":2,\"named\":{\"module_path\":\"\",\"decl_id\":\"\"}},\"tag\":\"anNvbjoiPG5hbWU+JiLigKjigKk=\",\"embedded\":true}],\"constraint\":{\"kind\":0,\"named\":{\"module_path\":\"\",\"decl_id\":\"\"}},\"base\":{\"kind\":0,\"named\":{\"module_path\":\"\",\"decl_id\":\"\"}}}",
+    "hash": "16235e86e3d37ee52ab37f16c0e1249425a6c6f76c1052527dca2645d7754f96"
   },
   {
     "name": "nil_image",

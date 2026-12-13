@@ -38,7 +38,7 @@ impl Instance {
     }
 
     pub(super) fn element_type(&self, typ: &TypeIdentity) -> Result<TypeIdentity, RuntimeError> {
-        if let TypeIdentity::Slice(element) = typ {
+        if let TypeIdentity::Slice(element) | TypeIdentity::Pointer(element) = typ {
             return Ok((**element).clone());
         }
         let (module, node) = self
@@ -106,32 +106,39 @@ impl Instance {
         Ok(length as i64)
     }
 
+    pub(super) fn slice_prefix(
+        &self,
+        typ: &TypeIdentity,
+        slice: &SliceValue,
+        length: usize,
+    ) -> Result<Vec<Value>, RuntimeError> {
+        debug_assert!(length <= slice.length);
+        if slice.storage.path.is_empty()
+            && let Some(bytes) =
+                self.heap
+                    .read_byte_storage_range(slice.storage.root, slice.start, length)?
+        {
+            let element = self.element_type(typ)?;
+            return Ok(bytes
+                .into_iter()
+                .map(|byte| Value {
+                    typ: element.clone(),
+                    data: Data::Unsigned(u64::from(byte)),
+                })
+                .collect());
+        }
+        (0..length)
+            .map(|index| {
+                let mut address = slice.storage.clone();
+                address.path.push(PathElement::Index(slice.start + index));
+                self.snapshot_address(&address)
+            })
+            .collect()
+    }
+
     pub(super) fn slice_values(&self, value: &Value) -> Result<Vec<Value>, RuntimeError> {
         match &value.data {
-            Data::Slice(slice) => {
-                if slice.storage.path.is_empty()
-                    && let Some(bytes) = self.heap.read_byte_storage_range(
-                        slice.storage.root,
-                        slice.start,
-                        slice.length,
-                    )?
-                {
-                    return Ok(bytes
-                        .into_iter()
-                        .map(|byte| Value {
-                            typ: TypeIdentity::Primitive(wire::PrimitiveUint8),
-                            data: Data::Unsigned(u64::from(byte)),
-                        })
-                        .collect());
-                }
-                (0..slice.length)
-                    .map(|index| {
-                        let mut address = slice.storage.clone();
-                        address.path.push(PathElement::Index(slice.start + index));
-                        self.snapshot_address(&address)
-                    })
-                    .collect()
-            }
+            Data::Slice(slice) => self.slice_prefix(&value.typ, slice, slice.length),
             Data::Nil => Ok(Vec::new()),
             Data::String(bytes) => Ok(bytes
                 .iter()
@@ -320,14 +327,13 @@ impl Instance {
                 {
                     return Ok((
                         Value {
-                            typ: TypeIdentity::Primitive(wire::PrimitiveUint8),
+                            typ: self.element_type(&object.typ)?,
                             data: Data::Unsigned(u64::from(bytes[0])),
                         },
                         true,
                     ));
                 }
-                let mut address = slice.storage.clone();
-                address.path.push(PathElement::Index(slice.start + index));
+                let address = self.slice_element_address(&object.typ, slice, index)?;
                 Some(self.read_address(&address)?)
             }
             Data::Pointer(address) => {

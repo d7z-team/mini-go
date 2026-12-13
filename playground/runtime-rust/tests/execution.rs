@@ -20,31 +20,8 @@ struct Vector {
 }
 
 #[test]
-fn executes_go_compiler_images_at_every_optimization_level() {
-    execute_vectors(|vector| {
-        !vector.name.starts_with("stdlib_")
-            || matches!(
-                vector.name.as_str(),
-                "stdlib_go_language_semantics" | "stdlib_generic_identity" | "stdlib_layout"
-            )
-    });
-}
-
-#[test]
-fn executes_float_bit_intrinsics_at_every_optimization_level() {
-    execute_vectors(|vector| vector.name == "stdlib_math");
-}
-
-#[test]
-fn bounded_compute_kernels_match_the_source_results() {
-    execute_vectors(|vector| {
-        matches!(vector.name.as_str(), "stdlib_sha256" | "stdlib_byte_search")
-    });
-}
-
-#[test]
 fn core_instance_preserves_its_extension_policy_across_patches() {
-    let vectors: Vec<Vector> = execution_vectors::load();
+    let vectors = vectors();
     let load = |level, allowed| {
         let v = vectors
             .iter()
@@ -94,43 +71,8 @@ fn core_instance_preserves_its_extension_policy_across_patches() {
 }
 
 #[test]
-fn json_roundtrip_and_invalid_input_match_go_observations() {
-    execute_vectors(|vector| vector.name == "stdlib_json");
-}
-
-#[test]
-fn executes_reflect_source_at_every_optimization_level() {
-    execute_vectors(|vector| {
-        vector.name == "stdlib_reflect_value" || vector.name == "stdlib_reflect_construct"
-    });
-}
-
-#[test]
-fn reflection_field_paths_preserve_mutation_and_visibility() {
-    execute_vectors(|vector| vector.name == "stdlib_reflect_fields");
-}
-
-#[test]
-fn reflection_collections_and_cycles_match_go_observations() {
-    execute_vectors(|vector| {
-        vector.name == "stdlib_reflect_collections" || vector.name == "stdlib_reflect_cycles"
-    });
-}
-
-#[test]
-fn dynamic_reflection_types_and_storage_match_go_observations() {
-    execute_vectors(|vector| {
-        matches!(
-            vector.name.as_str(),
-            "stdlib_reflect_dynamic" | "stdlib_reflect_map" | "stdlib_reflect_slice"
-        )
-    });
-}
-
-#[test]
 fn reflection_budget_failure_preserves_registered_metadata_until_close() {
-    let vectors: Vec<Vector> = execution_vectors::load();
-    let vector = vectors
+    let vector = vectors()
         .iter()
         .find(|vector| vector.name == "stdlib_reflect_dynamic" && vector.optimization == 2)
         .unwrap();
@@ -176,34 +118,8 @@ fn reflection_budget_failure_preserves_registered_metadata_until_close() {
 }
 
 #[test]
-fn reflection_channel_operations_resume_through_the_owner() {
-    execute_vectors(|vector| {
-        matches!(
-            vector.name.as_str(),
-            "stdlib_reflect_channel" | "stdlib_reflect_select"
-        )
-    });
-}
-
-#[test]
-fn reflection_calls_and_callbacks_resume_without_reentering_the_vm() {
-    execute_vectors(|vector| {
-        matches!(
-            vector.name.as_str(),
-            "stdlib_reflect_call" | "stdlib_reflect_make_func" | "stdlib_reflect_callback_recover"
-        )
-    });
-}
-
-#[test]
-fn reflection_methods_preserve_receiver_and_call_signature() {
-    execute_vectors(|vector| vector.name == "stdlib_reflect_method");
-}
-
-#[test]
 fn reflection_callbacks_run_through_the_public_parallel_runtime() {
-    let vectors: Vec<Vector> = execution_vectors::load();
-    for vector in vectors.iter().filter(|vector| {
+    for vector in vectors().iter().filter(|vector| {
         vector.optimization == 2
             && matches!(
                 vector.name.as_str(),
@@ -237,9 +153,9 @@ fn reflection_callbacks_run_through_the_public_parallel_runtime() {
     }
 }
 
-fn execute_vectors(select: impl Fn(&Vector) -> bool) {
+fn vectors() -> &'static [Vector] {
     static VECTORS: OnceLock<Vec<Vector>> = OnceLock::new();
-    let vectors = VECTORS.get_or_init(|| {
+    VECTORS.get_or_init(|| {
         let vectors: Vec<Vector> = execution_vectors::load();
         let expected: std::collections::BTreeMap<String, String> = serde_json::from_slice(
             include_bytes!("../../../testdata/runtime/execution_expected.json"),
@@ -254,8 +170,12 @@ fn execute_vectors(select: impl Fn(&Vector) -> bool) {
             );
         }
         vectors
-    });
-    for vector in vectors.iter().filter(|vector| select(vector)) {
+    })
+}
+
+#[test]
+fn executes_go_compiler_images_at_every_optimization_level() {
+    for vector in vectors() {
         eprintln!("{} O{}", vector.name, vector.optimization);
         let program = Arc::new(
             Program::load(vector.image.get().as_bytes(), LoadLimits::default()).unwrap_or_else(
@@ -312,8 +232,7 @@ fn execute_vectors(select: impl Fn(&Vector) -> bool) {
 
 #[test]
 fn polling_budget_and_cancellation_preserve_instance_lifecycle() {
-    let vectors: Vec<Vector> = execution_vectors::load();
-    let vector = vectors
+    let vector = vectors()
         .iter()
         .find(|vector| vector.name == "arithmetic")
         .unwrap();

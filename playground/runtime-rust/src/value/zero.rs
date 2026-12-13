@@ -253,7 +253,7 @@ mod tests {
                 ConstructedType::Struct(vec![ConstructedField {
                     name: "Items".into(),
                     typ: array,
-                    tag: String::new(),
+                    tag: Vec::new(),
                     embedded: false,
                 }]),
                 32,

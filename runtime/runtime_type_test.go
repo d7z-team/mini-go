@@ -377,8 +377,8 @@ func TestRuntimeTypeLocalizeAndQualifyUseStructuredRewrite(t *testing.T) {
 		},
 	}}
 
-	qualified := module.qualifyLocalType("Map<String, function(Ptr<User>, variadic Slice<User>) struct{Owner:User `json:\"owner\"`,Peer:example/lib.User}>")
-	wantQualified := "Map<String, function(Ptr<example/main.User>, variadic Slice<example/main.User>) struct{Owner:example/main.User `json:\"owner\"`,Peer:example/lib.User}>"
+	qualified := module.qualifyLocalType("Map<String, function(Ptr<User>, variadic Slice<User>) struct{Owner:User `anNvbjoib3duZXIi`,Peer:example/lib.User}>")
+	wantQualified := "Map<String, function(Ptr<example/main.User>, variadic Slice<example/main.User>) struct{Owner:example/main.User `anNvbjoib3duZXIi`,Peer:example/lib.User}>"
 	if qualified != wantQualified {
 		t.Fatalf("qualified type mismatch:\n got: %s\nwant: %s", qualified, wantQualified)
 	}

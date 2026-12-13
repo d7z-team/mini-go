@@ -567,6 +567,9 @@ func (g *rustModelGenerator) rustType(t reflect.Type) string {
 		}
 		return "Option<BTreeMap<String, " + g.rustType(t.Elem()) + ">>"
 	case reflect.String:
+		if t == reflect.TypeFor[types.ByteString]() {
+			return "Vec<u8>"
+		}
 		return "String"
 	case reflect.Bool:
 		return "bool"
@@ -659,6 +662,8 @@ value.cost,
 		}
 		attribute := fmt.Sprintf("rename = %q", name)
 		switch field.Type {
+		case reflect.TypeFor[types.ByteString]():
+			attribute += ", with = \"crate::contract::byte_string\""
 		case reflect.TypeFor[bytecode.InstructionSection]():
 			attribute += ", with = \"crate::contract::sections::instructions\""
 		case reflect.TypeFor[bytecode.BlockSection]():
@@ -677,6 +682,9 @@ value.cost,
 				skip = "crate::contract::map_is_empty"
 			case reflect.String:
 				skip = "String::is_empty"
+				if field.Type == reflect.TypeFor[types.ByteString]() {
+					skip = "Vec::is_empty"
+				}
 			case reflect.Bool, reflect.Int, reflect.Int64, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 				skip = "crate::contract::is_default"
 			}

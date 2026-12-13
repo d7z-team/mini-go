@@ -130,7 +130,7 @@ type CompositeField struct {
 	PackagePath string
 	Name        string
 	Type        types.TypeRef
-	Tag         string
+	Tag         types.ByteString
 	Embedded    bool
 	Variadic    bool
 }

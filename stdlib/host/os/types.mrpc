@@ -3,15 +3,18 @@ namespace std.os.v1;
 option mgo_package = "os";
 message operationFault {
 	Code string = 1;
-	Message string = 2;
+	Message bytestring = 2;
+	Op string = 3;
+	Path bytestring = 4;
 }
 message fileMetadata {
-	Name string = 1;
+	Name bytestring = 1;
 	Size int64 = 2;
 	Mode uint32 = 3;
 	ModifiedSeconds int64 = 4;
 	ModifiedNanoseconds int64 = 5;
 	Directory bool = 6;
+	InfoFault optional[operationFault] = 7;
 }
 resource fileHandle {
 	Read(size int64 = 1) returns(data[] uint8 = 1, fault operationFault = 2);

@@ -11,6 +11,21 @@ pub mod sections;
 #[rustfmt::skip]
 mod binary_generated;
 
+pub(crate) mod byte_string {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+    pub fn serialize<S: Serializer>(bytes: &[u8], s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&STANDARD.encode(bytes))
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
+        let text = String::deserialize(d)?;
+        if text.is_empty() {
+            return Err(D::Error::custom("empty byte field in type metadata"));
+        }
+        STANDARD.decode(text).map_err(D::Error::custom)
+    }
+}
+
 struct UniqueJson;
 
 impl<'de> Deserialize<'de> for UniqueJson {

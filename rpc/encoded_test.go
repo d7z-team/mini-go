@@ -2,6 +2,7 @@ package rpc
 
 import (
 	"bytes"
+	"errors"
 	"reflect"
 	"testing"
 )
@@ -60,6 +61,53 @@ func TestTypedValuesOwnershipAndLimits(t *testing.T) {
 	}
 }
 
+func TestByteStringVocabularyAndLimits(t *testing.T) {
+	schema, err := NewSchema([]string{"string", "bytestring", "[]uint8"}, Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := NewSchema([]string{"bytestring", "string"}, Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const raw = "\xff\x00\x80a"
+	w := schema.Encoder(2)
+	for _, s := range []string{"", raw} {
+		w.Begin("bytestring", ValueBytes)
+		w.ByteString(s)
+		w.End()
+	}
+	encoded, err := w.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mapped, err := other.Convert(encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := mapped.Decoder(2)
+	for _, want := range []string{"", raw} {
+		if d.Header("bytestring") != ValueBytes || d.ByteString() != want {
+			t.Fatal("byte string changed across type slots")
+		}
+	}
+	if err := d.Done(); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []Value{{Type: "bytestring"}, {Type: "bytestring", Data: "text"}, {Type: "string", Data: raw}, {Type: "string", Data: []byte(raw)}} {
+		if _, err := schema.EncodeValues([]Value{invalid}); err == nil {
+			t.Fatalf("accepted %+v", invalid)
+		}
+	}
+	limited, err := NewSchema([]string{"bytestring"}, Limits{MaxMessageBytes: 16})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := limited.EncodeValues([]Value{{Type: "bytestring", Data: make([]byte, 16)}}); err == nil {
+		t.Fatal("accepted oversized byte string")
+	}
+}
+
 func TestEncodedVocabularyLimits(t *testing.T) {
 	t.Run("slot byte accounting", func(t *testing.T) {
 		schema, _ := NewSchema([]string{"string"}, Limits{MaxMessageBytes: 4096, MaxValueElements: 128})
@@ -91,6 +139,12 @@ func TestEncodedVocabularyLimits(t *testing.T) {
 	}
 	if !bytes.Equal(converted.Bytes(), []byte{1, 0, 6, 1, 'x'}) {
 		t.Fatalf("compact = %x", converted.Bytes())
+	}
+	if _, err := compact.Parse(converted.Bytes()); err != nil {
+		t.Fatalf("payload at byte limit: %v", err)
+	}
+	if _, err := compact.Parse(source.Bytes()); !errors.Is(err, errValueLimit) {
+		t.Fatalf("payload above byte limit: %v", err)
 	}
 	small, _ := NewSchema(nil, Limits{MaxMessageBytes: 5})
 	if _, err := small.Convert(converted); err == nil {
@@ -152,7 +206,7 @@ func TestEncodedResourceMapping(t *testing.T) {
 
 func FuzzEncodedValues(f *testing.F) {
 	schema, err := NewSchema([]string{
-		"string", "[]string", "Pair", "int64", "uint64", "map[string]int64", "optional[int64]", "fuzz.Enum",
+		"string", "[]string", "Pair", "int64", "uint64", "map[string]int64", "optional[int64]", "fuzz.Enum", "bytestring",
 	}, Limits{MaxMessageBytes: 4096, MaxValueElements: 128, MaxValueDepth: 8})
 	if err != nil {
 		f.Fatal(err)
@@ -163,6 +217,7 @@ func FuzzEncodedValues(f *testing.F) {
 		{Type: "map[string]int64", Data: []MapEntry{{Key: Value{Type: "string", Data: "key"}, Value: Value{Type: "int64", Data: int64(-1)}}}},
 		{Type: "optional[int64]", Data: Value{Type: "int64", Data: int64(42)}},
 		{Type: "fuzz.Enum", Data: int64(1<<31 - 1)},
+		{Type: "bytestring", Data: []byte{0xff, 0, 0x80}},
 	} {
 		data, err := schema.Encode([]Value{value})
 		if err != nil {

@@ -1,0 +1,42 @@
+package main
+
+type One struct{ A int }
+type Two struct{ B int }
+type P *One
+type Q *Two
+type Byte byte
+type C chan int
+type S chan<- int
+type I interface{ Run() }
+
+func narrow[T C](v T) S { return S(v) } // ERROR semantic.generic.conversion
+
+func fromConstant[T any]() T { return T(1) }   // ERROR semantic.generic.conversion
+func fromNil[T any]() T      { return T(nil) } // ERROR semantic.generic.conversion
+
+func pointer[T, U any](v *T) *U   { return (*U)(v) } // ERROR semantic.convert.type
+func bytes[T ~byte](s string) []T { return []T(s) }  // ERROR semantic.convert.type
+func constant[T any]() T          { return 1 }       // ERROR semantic.generic.conversion
+func missing[T any](v T) I        { return v }       // ERROR semantic.assign.type
+
+func main() {
+	var p P
+	var f func(int)
+	var b bool
+	var c C
+	var receive <-chan int
+	var n int
+	_ = Q(p)                          // ERROR semantic.convert.type
+	_ = Two(One{})                    // ERROR semantic.convert.type
+	_ = [3]int([2]int{})              // ERROR semantic.convert.type
+	_ = map[int]string(map[int]int{}) // ERROR semantic.convert.type
+	_ = (func(string))(f)             // ERROR semantic.convert.type
+	_ = (*string)(&n)                 // ERROR semantic.convert.type
+	_ = I(1)                          // ERROR semantic.assign.type
+	_ = I(n)                          // ERROR semantic.convert.type
+	_ = int(b)                        // ERROR semantic.convert.type
+	_ = []byte([]Byte{})              // ERROR semantic.convert.type
+	_ = S(c)                          // ERROR semantic.convert.type
+	_ = (chan int)(receive)           // ERROR semantic.convert.type
+	_ = (chan string)(c)              // ERROR semantic.convert.type
+}

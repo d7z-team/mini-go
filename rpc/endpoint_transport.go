@@ -295,6 +295,24 @@ func (e *Endpoint) write(frame endpointFrame) error {
 	return e.writeContext(context.Background(), frame)
 }
 
+// writeAndWait sequences dispatch frames across the control and data queues.
+// Only enqueue failures can be retried. A transport failure ends the session.
+func (e *Endpoint) writeAndWait(frame endpointFrame) error {
+	frame.writeDone = make(chan error, 1)
+	if err := e.write(frame); err != nil {
+		return err
+	}
+	select {
+	case err := <-frame.writeDone:
+		if err == nil {
+			return nil
+		}
+		e.fail(err)
+	case <-e.stopping:
+	}
+	return e.endpointError()
+}
+
 func (e *Endpoint) writeContext(ctx context.Context, frame endpointFrame) error {
 	if ctx == nil {
 		ctx = context.Background()

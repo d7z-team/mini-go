@@ -120,11 +120,11 @@ type FunctionSignature struct {
 }
 
 type Field struct {
-	Name        string  `json:"name"`
-	Type        TypeRef `json:"type"`
-	Tag         string  `json:"tag,omitempty"`
-	Embedded    bool    `json:"embedded,omitempty"`
-	PackagePath string  `json:"package_path,omitempty"`
+	Name        string     `json:"name"`
+	Type        TypeRef    `json:"type"`
+	Tag         ByteString `json:"tag,omitempty"`
+	Embedded    bool       `json:"embedded,omitempty"`
+	PackagePath string     `json:"package_path,omitempty"`
 }
 
 // FieldDirectory encodes each field as an embedding flag, its UTF-8 name and a NUL terminator.
@@ -174,7 +174,7 @@ type TypeNode struct {
 	Signature      *FunctionSignature `json:"signature,omitempty"`
 	Tuple          []TypeRef          `json:"tuple,omitempty"`
 	FieldDirectory string             `json:"field_directory,omitempty"`
-	FieldRecords   string             `json:"field_records,omitempty"`
+	FieldRecords   ByteString         `json:"field_records,omitempty"`
 	Fields         []Field            `json:"fields,omitempty"`
 	Methods        []Method           `json:"methods,omitempty"`
 	Terms          []TypeTerm         `json:"terms,omitempty"`

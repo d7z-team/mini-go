@@ -139,7 +139,7 @@ export class RuntimeRPCBridge {
         operation: "call_" + invocation.ownership,
         target: "",
         lease: handle(invocation.lease),
-        contract: { protocol: "minigo.rpc.contract.v3", methods: [] },
+        contract: { protocol: "minigo.rpc.contract.v4", methods: [] },
         affinityKey: "",
         labels: {},
         method: {

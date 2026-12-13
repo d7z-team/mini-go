@@ -134,7 +134,6 @@ func (s *scanner) scan() {
 		r, size := s.peekRune()
 		if r == utf8.RuneError && size == 1 {
 			s.offset++
-			s.addDiagnostic("scanner.utf8.invalid", "invalid UTF-8 encoding", start, s.offset)
 			s.emitToken(token.Illegal, start, s.offset)
 			continue
 		}
@@ -170,24 +169,24 @@ func (s *scanner) scan() {
 }
 
 func (s *scanner) scanSourceTextDiagnostics() {
-	for start := 0; start < len(s.file.Text); {
-		offset := strings.IndexByte(s.file.Text[start:], 0)
-		if offset < 0 {
-			break
+	// Comments and quoted literals skip the main token dispatch.
+	for i := 0; i < len(s.file.Text) && !s.stopped; {
+		b := s.file.Text[i]
+		if b < utf8.RuneSelf {
+			if b == 0 {
+				s.addDiagnostic("scanner.nul.invalid", "NUL character is not allowed in source text", i, i+1)
+			}
+			i++
+			continue
 		}
-		offset += start
-		s.addDiagnostic("scanner.nul.invalid", "NUL character is not allowed in source text", offset, offset+1)
-		start = offset + 1
-	}
-	bom := string(byteOrderMark)
-	for start := 1; start < len(s.file.Text); {
-		offset := strings.Index(s.file.Text[start:], bom)
-		if offset < 0 {
-			break
+		r, n := utf8.DecodeRuneInString(s.file.Text[i:])
+		switch {
+		case r == utf8.RuneError && n == 1:
+			s.addDiagnostic("scanner.utf8.invalid", "invalid UTF-8 encoding", i, i+1)
+		case r == byteOrderMark && i > 0:
+			s.addDiagnostic("scanner.bom.invalid", "byte order mark is only allowed at the start of source text", i, i+n)
 		}
-		offset += start
-		s.addDiagnostic("scanner.bom.invalid", "byte order mark is only allowed at the start of source text", offset, offset+len(bom))
-		start = offset + len(bom)
+		i += n
 	}
 }
 

@@ -232,6 +232,8 @@ fn vocabulary_conversion_bounds_destination_bytes() {
     let compact = Schema::new(&["string".into()], &small).unwrap();
     let converted = compact.convert(&source, &small).unwrap();
     assert_eq!(converted.bytes(), &[1, 0, 6, 1, b'x']);
+    assert!(compact.parse(converted.bytes(), &small).is_ok());
+    assert!(compact.parse(source.bytes(), &small).is_err());
     assert!(generic.convert(&converted, &small).is_err());
     assert!(converted.values().is_ok());
 }

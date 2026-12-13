@@ -9,7 +9,7 @@ import (
 	minigorpc "github.com/d7z-team/mini-go/rpc"
 )
 
-const MRPCContractID = "ee188d11032e684d1e6f09087cd63d7b8e9812c2c3106e00383daf59715ada29"
+const MRPCContractID = "b608da3b515b743ec78bc2975036384473e258f0c5b94ef90edfa6cf306fc7cf"
 
 type MiniGoGatewayControlContractReference struct {
 	ImportPath string

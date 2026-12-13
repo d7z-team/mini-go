@@ -48,6 +48,8 @@ export async function exerciseNativeRPC(api, address, bindings) {
             [9223372036854775807n, "high"],
           ]),
           type: "keyword",
+          raw: Uint8Array.of(255, 0, 128, 97),
+          extra: new Uint8Array(),
           next: undefined,
         },
       };

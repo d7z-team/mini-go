@@ -223,7 +223,7 @@ func (v ExpectedValue) Match(value Value) error {
 	if v.Int64 != nil && (value.Int64 == nil || *value.Int64 != *v.Int64) {
 		return fmt.Errorf("expected int64 value %d, got %#v", *v.Int64, value.Int64)
 	}
-	if v.String != nil && (value.String == nil || *value.String != *v.String) {
+	if v.String != nil && (value.String == nil || string(*value.String) != *v.String) {
 		return fmt.Errorf("expected string value %q, got %#v", *v.String, value.String)
 	}
 	return nil

@@ -681,18 +681,18 @@ func TestManagedSliceArrayPointerUsesPhysicalElementIdentity(t *testing.T) {
 		t.Fatalf("managed slice payload = %#v", source.payload())
 	}
 	target := runtimeTypeFromText("Ptr<Array<2, Int>>")
-	first, handled, err := module.convertSliceToArrayPointer(source, target)
-	if err != nil || !handled {
-		t.Fatalf("first conversion: handled=%v err=%v", handled, err)
+	first, err := module.convertValue(source, target)
+	if err != nil {
+		t.Fatalf("first conversion: %v", err)
 	}
-	second, handled, err := module.convertSliceToArrayPointer(newSliceViewValue(source.Type, view, 1, 2, 2), target)
-	if err != nil || !handled {
-		t.Fatalf("second conversion: handled=%v err=%v", handled, err)
+	second, err := module.convertValue(newSliceViewValue(source.Type, view, 1, 2, 2), target)
+	if err != nil {
+		t.Fatalf("second conversion: %v", err)
 	}
 	if equal, err := module.equalValues(first, second); err != nil || equal {
 		t.Fatalf("different managed slices compare equal: %v, %v", equal, err)
 	}
-	third, _, err := module.convertSliceToArrayPointer(newSliceViewValue(source.Type, view, 1, 2, 2), target)
+	third, err := module.convertValue(newSliceViewValue(source.Type, view, 1, 2, 2), target)
 	if err != nil {
 		t.Fatal(err)
 	}
