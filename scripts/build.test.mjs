@@ -140,6 +140,46 @@ if (args[0] === 'list') {
   }
 });
 
+test("language oracle separates Go toolchain logs from program stderr", async (t) => {
+  const context = await fixture(t);
+  const corpus = path.join(context.directory, "testdata/syntax/oracle/valid");
+  await mkdir(corpus, { recursive: true });
+  await writeFile(
+    path.join(corpus, "print.mgo"),
+    "package main\nfunc main() { println(42) }\n",
+  );
+  await tool(
+    context,
+    "go",
+    `
+console.error("go: downloading " + process.env.GOTOOLCHAIN);
+if (args.includes("run")) {
+  console.error("42");
+} else {
+  fs.writeFileSync(args[args.indexOf("-o") + 1], "#!/bin/sh\\necho 42 >&2\\n", { mode: 0o755 });
+}
+`,
+  );
+  await tool(
+    context,
+    "mini-go",
+    'if (args[0] === "run") console.error(process.env.PROGRAM_OUTPUT);',
+  );
+  const script = path.join(repository, "scripts/language-oracle.sh");
+  const compare = (output) =>
+    spawnSync("bash", [script, "mini-go", "valid/print.mgo"], {
+      cwd: context.directory,
+      env: { ...context.env, PROGRAM_OUTPUT: output },
+      encoding: "utf8",
+    });
+  const match = compare("42");
+  assert.equal(match.status, 0, match.stderr + match.stdout);
+  assert.match(match.stderr, /go: downloading/);
+  const mismatch = compare("43");
+  assert.equal(mismatch.status, 1);
+  assert.match(mismatch.stdout, /^-42\n\+43$/m);
+});
+
 test("Make consumes prepared artifacts and uses Cargo's target directory for peers", async (t) => {
   const context = await fixture(t);
   await copyFile(

@@ -13,6 +13,7 @@ make test-language-oracle ORACLE=upstream-go1.27.5/issue
 [对照脚本](../../../scripts/language-oracle.sh)按相对路径前缀或用例名片段筛选。Mini-Go 直接读取
 `.mgo`，官方 Go 读取临时目录中仅改为 `.go` 后缀的副本。多文件项目保留目录结构，脚本按表中的
 模块路径写入临时 `go.mod`。本地用例使用 Go 1.27.5，上游语料使用目录名指定的工具链。
+脚本先用 `go build` 编译对照程序，再运行它。比较时合并程序的标准输出和标准错误，工具链下载和构建日志单独显示。
 若本机设置了 `GOSUMDB=off` 且需由 Go 下载工具链，可用 `GOSUMDB=sum.golang.org make test-language-oracle` 临时启用校验。
 
 | 目录 | 输入与验证 |

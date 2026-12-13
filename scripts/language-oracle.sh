@@ -48,9 +48,9 @@ compare() {
         reference=${file%.mgo}.go
         cp "$source" "$project/$reference"
     fi
-    local -a official=(env GOWORK=off GOTOOLCHAIN="$version" go -C "$project")
+    local -a build=(env GOWORK=off GOTOOLCHAIN="$version" go -C "$project" build -o "$scratch/oracle" "$reference")
     if [[ "$source" == "$corpus"/invalid/* ]]; then
-        expect_diagnostic "$reference" "${official[@]}" build -o "$scratch/oracle" "$reference"
+        expect_diagnostic "$reference" "${build[@]}"
         expect_diagnostic "$file" "$mini" check "$source"
         for level in 0 1 2; do
             expect_diagnostic "$file" "$mini" build -O "$level" -o "$scratch/image" "$source"
@@ -58,7 +58,12 @@ compare() {
         return
     fi
     "$mini" "${options[@]}" check "${input[@]}"
-    if ! "${official[@]}" run "$reference" > "$scratch/expected" 2>&1; then
+    # Keep toolchain diagnostics separate from the program's stdout and stderr.
+    if ! "${build[@]}"; then
+        printf '%s failed to build %s\n' "$version" "$source" >&2
+        return 1
+    fi
+    if ! (cd "$project" && "$scratch/oracle") > "$scratch/expected" 2>&1; then
         printf '%s failed to run %s\n' "$version" "$source" >&2
         cat "$scratch/expected" >&2
         return 1
