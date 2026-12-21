@@ -5,10 +5,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
-	"runtime"
 	"strings"
-	"sync"
 	"testing"
+	"testing/synctest"
 )
 
 func TestEndpointSharedFragmentAssembly(t *testing.T) {
@@ -59,12 +58,12 @@ func TestEndpointSharedFragmentAssembly(t *testing.T) {
 
 type controlInterleaveConn struct {
 	MessageConn
-	limits    Limits
-	started   chan struct{}
-	resume    chan struct{}
-	once      sync.Once
-	mu        sync.Mutex
-	fragments []endpointFragment
+	limits Limits
+	resume chan struct{}
+
+	// The single writer records IDs, never the borrowed fragment buffer.
+	calls     []uint64
+	fragments []uint64
 }
 
 func (c *controlInterleaveConn) Write(ctx context.Context, data []byte) error {
@@ -72,129 +71,125 @@ func (c *controlInterleaveConn) Write(ctx context.Context, data []byte) error {
 	if err != nil {
 		return err
 	}
-	c.mu.Lock()
-	c.fragments = append(c.fragments, endpointFragment{messageID: fragment.messageID, total: fragment.total, offset: fragment.offset})
-	c.mu.Unlock()
 	if err := c.MessageConn.Write(ctx, data); err != nil {
 		return err
 	}
-	if fragment.messageID != 0 && fragment.total > 4096 && fragment.offset == 0 {
-		c.once.Do(func() {
-			close(c.started)
-			select {
-			case <-c.resume:
-			case <-ctx.Done():
-			}
-		})
+	if fragment.messageID != 0 && fragment.offset == 0 {
+		header, _, err := decodeEndpointPrefix(fragment.data, c.limits.MaxMessageBytes)
+		if err != nil {
+			return err
+		}
+		if header.Kind == "call" {
+			c.calls = append(c.calls, fragment.messageID)
+		}
 	}
-	return ctx.Err()
+	if len(c.calls) == 0 {
+		return nil
+	}
+	c.fragments = append(c.fragments, fragment.messageID)
+	if len(c.fragments) == 1 {
+		select {
+		case <-c.resume:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
 }
 
 func TestEndpointControlInterleavesLargeRequestFragments(t *testing.T) {
-	method := Method{ID: "example::Service.Echo", Service: "example::Service", Name: "Echo", ContractHash: testContractHash}
-	invocations := make(chan int, 2)
-	provider := newTestProvider(t, method, func(_ context.Context, arguments []Value) ([]Value, error) {
-		invocations <- len(arguments[0].Data.(string))
-		return arguments, nil
-	})
-	binder, err := NewLocalBinder(LocalBinderOptions{}, provider)
-	if err != nil {
-		t.Fatal(err)
-	}
-	limits := normalizeLimits(Limits{MaxFrameBytes: 256})
-	a, b := newTestMessagePipe()
-	conn := &controlInterleaveConn{MessageConn: a, limits: limits, started: make(chan struct{}), resume: make(chan struct{})}
-	resume := sync.OnceFunc(func() { close(conn.resume) })
-	client, err := OpenEndpoint(conn, EndpointServices{}, EndpointOptions{Limits: limits})
-	if err != nil {
-		t.Fatal(err)
-	}
-	server, err := OpenEndpoint(b, EndpointServices{Binder: binder}, EndpointOptions{Limits: limits})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		resume()
-		_ = client.Close()
-		_ = server.Close()
-		_ = client.Shutdown(context.Background())
-		_ = server.Shutdown(context.Background())
-	})
-	routes, err := client.Bind(t.Context(), testBindRequest(method))
-	if err != nil {
-		t.Fatal(err)
-	}
-	value := strings.Repeat("fragment", 4096)
-	called := make(chan error, 1)
-	go func() {
-		result, err := routes.Call(t.Context(), Call{Method: method, Arguments: []Value{{Type: "string", Data: value}}})
-		if err == nil {
-			if len(result.Values) != 1 || result.Values[0].Data != value {
-				t.Error("fragmented call changed payload")
-			}
-			err = result.Accept(t.Context())
-		}
-		called <- err
-	}()
-	<-conn.started
-	smallCalled := make(chan error, 1)
-	go func() {
-		result, err := routes.Call(t.Context(), Call{Method: method, Arguments: []Value{{Type: "string", Data: "small"}}})
-		if err == nil {
-			err = result.Accept(t.Context())
-		}
-		smallCalled <- err
-	}()
-	for {
-		client.mu.Lock()
-		pending := client.pendingData
-		client.mu.Unlock()
-		if pending == 2 {
-			break
-		}
-		if t.Context().Err() != nil {
-			t.Fatal(t.Context().Err())
-		}
-		runtime.Gosched()
-	}
-	// The completed BIND operation is a valid historical cancellation target.
-	// Its control frame must not disturb the in-progress CALL assembly.
-	for range 8 {
-		if err := client.writeContext(t.Context(), endpointFrame{Kind: "cancel", Origin: client.origin, TargetID: 1}); err != nil {
+	synctest.Test(t, func(t *testing.T) {
+		method := Method{ID: "example::Service.Echo", Service: "example::Service", Name: "Echo", ContractHash: testContractHash}
+		provider := newTestProvider(t, method, func(_ context.Context, arguments []Value) ([]Value, error) {
+			return arguments, nil
+		})
+		binder, err := NewLocalBinder(LocalBinderOptions{}, provider)
+		if err != nil {
 			t.Fatal(err)
 		}
-	}
-	resume()
-	if size := <-invocations; size != len("small") {
-		t.Fatalf("large message monopolized the data lane: first invocation size=%d", size)
-	}
-	if err := <-smallCalled; err != nil {
-		t.Fatal(err)
-	}
-	if err := <-called; err != nil {
-		t.Fatal(err)
-	}
-	conn.mu.Lock()
-	defer conn.mu.Unlock()
-	var dataID uint64
-	interleaved := false
-	burst := 0
-	for _, fragment := range conn.fragments {
-		if dataID == 0 && fragment.total > 4096 {
-			dataID = fragment.messageID
-			continue
+		limits := normalizeLimits(Limits{MaxFrameBytes: 256})
+		a, b := newTestMessagePipe()
+		conn := &controlInterleaveConn{MessageConn: a, limits: limits, resume: make(chan struct{})}
+		client, err := OpenEndpoint(conn, EndpointServices{}, EndpointOptions{Limits: limits})
+		if err != nil {
+			t.Fatal(err)
 		}
-		if dataID != 0 && fragment.messageID == 0 {
-			interleaved = true
-			burst++
-			continue
+		server, err := OpenEndpoint(b, EndpointServices{Binder: binder}, EndpointOptions{Limits: limits})
+		if err != nil {
+			_ = client.Close()
+			t.Fatal(err)
 		}
-		if interleaved && fragment.messageID == dataID {
-			if burst > 4 {
-				t.Fatalf("control burst starved data: %d", burst)
+		t.Cleanup(func() {
+			_ = client.Close()
+			_ = server.Close()
+			_ = client.Shutdown(context.Background())
+			_ = server.Shutdown(context.Background())
+		})
+		routes, err := client.Bind(t.Context(), testBindRequest(method))
+		if err != nil {
+			t.Fatal(err)
+		}
+		called := make(chan error, 2)
+		echo := func(value string) {
+			result, err := routes.Call(t.Context(), Call{Method: method, Arguments: []Value{{Type: "string", Data: value}}})
+			if err == nil {
+				if len(result.Values) != 1 || result.Values[0].Data != value {
+					t.Errorf("echo changed the %d-byte payload", len(value))
+				}
+				err = result.Accept(t.Context())
 			}
-			return
+			called <- err
 		}
-	}
-	t.Fatal("control did not pass between data fragments")
+		go echo(strings.Repeat("fragment", 4096))
+		synctest.Wait()
+		if len(conn.calls) == 0 {
+			t.Fatal("large call did not reach the transport")
+		}
+		// Hold the writer after the first fragment until the small CALL is queued.
+		go echo("small")
+		synctest.Wait()
+		if len(client.requestWrites) == 0 {
+			t.Fatal("small call did not reach the write queue")
+		}
+		// The completed BIND operation is a valid historical cancellation target.
+		// Its control frame must not disturb the in-progress CALL assembly.
+		for range 8 {
+			if err := client.writeContext(t.Context(), endpointFrame{Kind: "cancel", Origin: client.origin, TargetID: 1}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		close(conn.resume)
+		for range 2 {
+			if err := <-called; err != nil {
+				t.Fatal(err)
+			}
+		}
+		synctest.Wait()
+
+		// The peer dispatches calls concurrently. Compare the final writes on the wire.
+		if len(conn.calls) != 2 {
+			t.Fatalf("unexpected CALL message IDs: %v", conn.calls)
+		}
+		var lastLarge, lastSmall, burst, maxBurst int
+		for i, id := range conn.fragments {
+			if id == 0 {
+				burst++
+				continue
+			}
+			maxBurst = max(maxBurst, burst)
+			burst = 0
+			switch id {
+			case conn.calls[0]:
+				lastLarge = i
+			case conn.calls[1]:
+				lastSmall = i
+			}
+		}
+		if lastSmall >= lastLarge {
+			t.Fatalf("last fragment positions: small=%d, large=%d", lastSmall, lastLarge)
+		}
+		if maxBurst == 0 || maxBurst > 4 {
+			t.Fatalf("longest control burst between data fragments = %d, want 1..4", maxBurst)
+		}
+	})
 }
