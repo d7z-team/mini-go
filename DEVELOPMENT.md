@@ -7,7 +7,7 @@
 
 | 用途 | 版本选择 |
 | --- | --- |
-| Go 宿主构建 | [go.mod](go.mod) 声明最低版本。[Makefile](Makefile) 默认使用 Go 1.26.6，环境变量 `GOTOOLCHAIN` 可覆盖 |
+| Go 宿主构建 | [go.mod](go.mod) 声明最低版本。[Makefile](Makefile) 和 CI 使用 Go 1.26.12，本地可用环境变量 `GOTOOLCHAIN` 覆盖 |
 | 语言差分 | 本地语料对照 Go 1.27.5，上游语料按[来源版本](testdata/syntax/oracle/README.md#go-发行版语料)选择工具链 |
 | 标准库参考 | 源码和 API 快照使用 Go 1.27.5，JSON 选 v1，见[外部参考](#外部参考) |
 | Rust | 最低版本见 [Cargo.toml](playground/runtime-rust/Cargo.toml)，需要 Cargo、rustfmt 和 Clippy |
@@ -48,11 +48,10 @@ Go 检查、构建、语言差分、Rust、互操作、TypeScript、编辑器和
 
 | 测试镜像 | 使用它的目标 |
 | --- | --- |
-| `make runtime-execution-image` | Go 全包 test、coverage、race，Rust lint 与测试，TypeScript 测试与 benchmark |
+| `make runtime-execution-image` | Go 全包 test、coverage、race 和 fuzz，Rust lint 与测试，TypeScript 测试与 benchmark |
 | `make runtime-stdlib-image` | Rust 标准库测试（`test-rust`、`test-interop`） |
 
-指定 `TEST_PACKAGES` 时，Go 由实际读取镜像的测试提示准备所需文件。Go fuzz 使用各目标的种子，
-Rust benchmark 读取 crate 随附的示例。
+指定 `TEST_PACKAGES` 时，Go 由实际读取镜像的测试提示准备所需文件。Rust benchmark 读取 crate 随附的示例。
 
 | 改动范围 | 最低验证 |
 | --- | --- |
@@ -181,7 +180,10 @@ FUZZTIME=30s make fuzz
 make fuzz FUZZ_PACKAGES='./compiler/... ./tooling/...' FUZZ_PATTERN='Parse'
 ```
 
-`fuzz-list` 用于确认目标和总运行量；`FUZZTIME` 按目标计费，`FUZZ_PARALLEL` 控制 worker 数。
+`make fuzz-list` 可直接列出目标。`FUZZ_PACKAGES` 包含 `./...`、`./runtime` 或 `./runtime/...` 时，
+`make fuzz` 会先校验执行镜像。首次运行或镜像过期时用 `make runtime-execution-image` 准备。
+[定时工作流](.github/workflows/fuzz.yml)在 fuzz 和 race 作业中分别准备镜像。
+`FUZZTIME` 按目标计费，`FUZZ_PARALLEL` 控制 worker 数。
 默认全包 `make race` 分别运行常规测试和 Go fuzz 种子，每组使用原有的包测试超时。
 自定义 `TEST_PACKAGES` 或 `RACE_FLAGS` 时按所选参数运行一次。
 语法终止性依赖 compiler 的确定性 limits。

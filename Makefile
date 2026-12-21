@@ -2,7 +2,7 @@
 # 避免共享产物构建与严格期限测试相互争用；语言工具内部仍可并行。
 .NOTPARALLEL:
 
-export GOTOOLCHAIN ?= go1.26.6
+export GOTOOLCHAIN ?= go1.26.12
 
 TEST_PACKAGES ?= ./...
 TEST_FLAGS ?= -timeout=20m
@@ -29,6 +29,7 @@ rust_test_profile := test-release
 typescript_dir := playground/runtime-typescript
 npm := npm --prefix $(typescript_dir)
 go_test_inputs := $(if $(filter ./...,$(TEST_PACKAGES)),_check-execution-image,_check-identity)
+go_fuzz_inputs := $(if $(filter ./... ./runtime ./runtime/...,$(FUZZ_PACKAGES)),_check-execution-image,_check-identity)
 check_image := $(minigo_dev) runtime-manifest -check-image
 .PHONY: help check generate doc artifacts runtime-images runtime-execution-image runtime-stdlib-image _check-identity _check-runtime-images _check-execution-image _check-stdlib-image
 help: ## 显示常用目标与说明
@@ -106,7 +107,7 @@ lint: _check-identity ## Go lint、依赖边界、标准库 API、源码格式�
 	@$(minigo) doc -out docs/reference -check std
 	@$(golangci_lint) run --config .golangci.yml ./...
 
-fuzz: _check-identity ## 持续变异；支持 FUZZ_PACKAGES、FUZZ_PATTERN、FUZZTIME、FUZZ_PARALLEL
+fuzz: $(go_fuzz_inputs) ## 持续变异；支持 FUZZ_PACKAGES、FUZZ_PATTERN、FUZZTIME、FUZZ_PARALLEL
 	@bash scripts/fuzz.sh $(FUZZ_PACKAGES)
 
 fuzz-list: _check-identity ## 列出所选包中匹配的 fuzz 函数

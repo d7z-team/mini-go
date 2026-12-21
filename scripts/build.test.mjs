@@ -140,6 +140,45 @@ if (args[0] === 'list') {
   }
 });
 
+test("Make checks the execution image before full fuzzing", async (t) => {
+  const context = await fixture(t);
+  await mkdir(path.join(context.directory, "scripts"));
+  for (const file of ["Makefile", "scripts/fuzz.sh"]) {
+    await copyFile(path.join(repository, file), path.join(context.directory, file));
+  }
+  await tool(context, "go", `
+if (args[0] === "list") console.log("example/parser");
+if (args.includes("-list")) console.log("FuzzParse");
+if (args.includes("-check-image") && fs.readFileSync("testdata/runtime/" + args.at(-1), "utf8") !== "current") process.exit(1);
+`);
+  const make = (...args) =>
+    spawnSync("make", args, {
+      cwd: context.directory,
+      env: context.env,
+      encoding: "utf8",
+    });
+  const missing = make("fuzz");
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /run make runtime-execution-image/);
+  const image = path.join(context.directory, "testdata/runtime/execution.json.gz");
+  await mkdir(path.dirname(image), { recursive: true });
+  await writeFile(image, "stale");
+  const stale = make("fuzz");
+  assert.notEqual(stale.status, 0);
+  assert.match(stale.stderr, /runtime-execution-image/);
+  assert.ok(!(await context.commands()).some(({ args }) => args.includes("-fuzz")));
+  await writeFile(image, "current");
+  const full = make("fuzz");
+  assert.equal(full.status, 0, full.stderr);
+  assert.match(full.stdout, /example\/parser FuzzParse/);
+  await rm(image);
+  for (const args of [["fuzz-list"], ["fuzz", "FUZZ_PACKAGES=./parser"]]) {
+    const result = make(...args);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /example\/parser FuzzParse/);
+  }
+});
+
 test("language oracle separates Go toolchain logs from program stderr", async (t) => {
   const context = await fixture(t);
   const corpus = path.join(context.directory, "testdata/syntax/oracle/valid");
