@@ -13,7 +13,7 @@ func TestRemoteRouteSetPublishesResourcesOnAccept(t *testing.T) {
 		{Epoch: 7, ObjectID: 1, TypeHash: testResourceHash},
 		{Epoch: 7, ObjectID: 2, TypeHash: testResourceHash},
 	}
-	routes := newRemoteRouteSet(7, normalizeLimits(Limits{}), []Method{method}, &remoteBinding{
+	routes := newRemoteRouteSet(7, testRouteSchema(t), []Method{method}, &remoteBinding{
 		call: func(context.Context, Call) (*Result, error) {
 			return &Result{Values: []Value{{Type: testResourceHash, Resource: &refs[0]}, {Type: testResourceHash, Resource: &refs[1]}}}, nil
 		},
@@ -32,8 +32,8 @@ func TestRemoteRouteSetPublishesResourcesOnAccept(t *testing.T) {
 	}
 	routes.mu.Lock()
 	defer routes.mu.Unlock()
-	if len(routes.remoteResources) != 2 || len(routes.pendingRemoteResources) != 0 || routes.pendingResults != 0 {
-		t.Fatalf("accepted resource state: active=%d pending=%d results=%d", len(routes.remoteResources), len(routes.pendingRemoteResources), routes.pendingResults)
+	if len(routes.remoteResources) != 2 || len(routes.pendingRemoteResources) != 0 || len(routes.pendingResults) != 0 {
+		t.Fatalf("accepted resource state: active=%d pending=%d results=%d", len(routes.remoteResources), len(routes.pendingRemoteResources), len(routes.pendingResults))
 	}
 }
 
@@ -42,7 +42,7 @@ func TestRemoteResultAliasesReleaseOnlyNewResources(t *testing.T) {
 	old := ResourceRef{Epoch: 7, ObjectID: 1, TypeHash: testResourceHash}
 	fresh := ResourceRef{Epoch: 7, ObjectID: 2, TypeHash: testResourceHash}
 	var dropped []uint64
-	routes := newRemoteRouteSet(7, normalizeLimits(Limits{}), []Method{method}, &remoteBinding{
+	routes := newRemoteRouteSet(7, testRouteSchema(t), []Method{method}, &remoteBinding{
 		call: func(context.Context, Call) (*Result, error) {
 			return &Result{Values: []Value{
 				{Type: old.TypeHash, Resource: &old},
@@ -104,7 +104,7 @@ func TestRemoteRouteSetRejectsInvalidResourceResults(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			var discarded atomic.Int32
 			var values []Value
-			routes := newRemoteRouteSet(7, normalizeLimits(Limits{}), []Method{method}, &remoteBinding{
+			routes := newRemoteRouteSet(7, testRouteSchema(t), []Method{method}, &remoteBinding{
 				call: func(context.Context, Call) (*Result, error) {
 					return &Result{Values: values, accept: func(accept bool) error {
 						if !accept {
@@ -122,8 +122,8 @@ func TestRemoteRouteSetRejectsInvalidResourceResults(t *testing.T) {
 				t.Fatalf("discard decisions = %d", discarded.Load())
 			}
 			routes.mu.Lock()
-			if len(routes.pendingRemoteResources) != 0 || routes.pendingResults != 0 {
-				t.Fatalf("invalid result changed pending state: resources=%d results=%d", len(routes.pendingRemoteResources), routes.pendingResults)
+			if len(routes.pendingRemoteResources) != 0 || len(routes.pendingResults) != 0 {
+				t.Fatalf("invalid result changed pending state: resources=%d results=%d", len(routes.pendingRemoteResources), len(routes.pendingResults))
 			}
 			routes.mu.Unlock()
 		})
@@ -134,7 +134,7 @@ func TestRemoteRouteSetValidatesArgumentsAndDropsOnce(t *testing.T) {
 	method := Method{ID: "example/files::Files.Use", Service: "example/files::Files", Name: "Use", ContractHash: testContractHash}
 	var calls atomic.Int32
 	var drops atomic.Int32
-	routes := newRemoteRouteSet(7, normalizeLimits(Limits{}), []Method{method}, &remoteBinding{
+	routes := newRemoteRouteSet(7, testRouteSchema(t), []Method{method}, &remoteBinding{
 		call: func(context.Context, Call) (*Result, error) {
 			calls.Add(1)
 			return &Result{}, nil

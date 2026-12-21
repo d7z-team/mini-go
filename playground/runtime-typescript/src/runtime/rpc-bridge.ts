@@ -1,7 +1,12 @@
 import type { HostInvocation } from "../vm/vm";
 import type { HostReply, RPCOptions } from "./types";
 import {
+  Decoder,
   RPCEndpoint,
+  limits,
+  rawCapacity,
+  rawSize,
+  RPCError,
   Schema,
   decodeRPCFfiRequest,
   encodeRPCFfiResponse,
@@ -11,10 +16,12 @@ import {
   type RPCResourceReference,
 } from "../rpc/endpoint";
 import { attachRPCSocket, connectRPCSocket, flushRPCSocket } from "../rpc/transport";
+import { CONTRACT_PROTOCOL, FFI_PROTOCOL } from "../rpc/protocol";
 import type { RPCMethod } from "../rpc/types";
 import { emptyStages, type CallMetrics } from "../rpc/observation";
 
-const FFI_PROTOCOL = "minigo.mrpc.ffi/v6";
+export const FFI_ROUTE = "minigo.mrpc/v2";
+const routeBytes = new TextEncoder().encode(FFI_ROUTE).byteLength;
 
 interface ClientLease {
   kind: "client";
@@ -40,6 +47,8 @@ interface ProviderLease {
 type Lease = ClientLease | ProviderLease;
 
 interface OwnedResult {
+  callId: number;
+  bytes: number;
   lease: number;
   endpointResult: number;
   method: RPCMethod;
@@ -75,6 +84,13 @@ export class RuntimeRPCBridge {
   private readonly leases = new Map<number, Lease>();
   private readonly results = new Map<number, OwnedResult>();
   private nextIdentity = 1;
+  private readonly sessionId = crypto.getRandomValues(new Uint32Array(1))[0] || 1;
+  private active = 0;
+  private controls = 0;
+  private accepts = 0;
+  private workBytes = 0;
+  private controlBytes = 0;
+  private deciding = 0;
   private closed = false;
 
   static async connect(
@@ -118,7 +134,43 @@ export class RuntimeRPCBridge {
     payload: Uint8Array,
     signal: AbortSignal,
     invocation?: HostInvocation,
+    reserveReply?: (want: number) => number,
   ): Promise<HostReply> {
+    let operation = "call";
+    if (!invocation && payload.byteLength <= limits.maxMessageBytes) {
+      const prefix = new Decoder(payload, limits.maxMessageBytes);
+      prefix.rawView();
+      const raw = prefix.rawView();
+      if (raw.length <= 64) operation = new TextDecoder().decode(raw);
+    }
+    const control = [
+      "close",
+      "close_provider",
+      "release",
+      "accept_result",
+      "discard_result",
+      "respond",
+    ].includes(operation);
+    const pool = control ? "controls" : operation === "accept" ? "accepts" : "active";
+    const bytes = control ? "controlBytes" : "workBytes";
+    const max = control
+      ? limits.maxPendingControls
+      : pool === "accepts"
+        ? limits.maxBindings
+        : Math.min(256, limits.maxPendingCalls);
+    let size = payload.byteLength + routeBytes;
+    if (
+      payload.byteLength > limits.maxMessageBytes ||
+      this[pool] >= max ||
+      size > limits.maxInFlightBytes - this[bytes]
+    )
+      return hostReply(
+        encodeRPCFfiResponse({
+          code: "resource_exhausted",
+          message: "RPC admission limit exceeded",
+        }),
+      );
+
     let request: RPCFfiRequest;
     if (invocation) {
       const index = invocation.name.lastIndexOf(".");
@@ -139,7 +191,7 @@ export class RuntimeRPCBridge {
         operation: "call_" + invocation.ownership,
         target: "",
         lease: handle(invocation.lease),
-        contract: { protocol: "minigo.rpc.contract.v4", methods: [] },
+        contract: { protocol: CONTRACT_PROTOCOL, methods: [] },
         affinityKey: "",
         labels: {},
         method: {
@@ -168,12 +220,28 @@ export class RuntimeRPCBridge {
 
     if (request.version !== FFI_PROTOCOL || request.timeoutNanos < 0n)
       throw new Error("invalid MRPC FFI version or timeout");
+    this[pool]++;
+    this[bytes] += size;
     try {
-      return await this.handle(request, signal);
+      if (signal.aborted) throw new RPCError("canceled", "RPC call canceled");
+      return await this.handle(request, signal, (want) => {
+        const header = encodeRPCFfiResponse({}).byteLength - 1;
+        const n = Math.min(
+          header + rawSize(want),
+          limits.maxMessageBytes,
+          limits.maxInFlightBytes - this.workBytes,
+        );
+        const grant = reserveReply ? reserveReply(n) : n;
+        this.workBytes += grant;
+        size += grant;
+        return rawCapacity(grant - header);
+      });
     } catch (reason) {
       const failure = errorStatus(reason);
       return hostReply(encodeRPCFfiResponse({ code: failure.code, message: failure.message }));
     } finally {
+      this[pool]--;
+      this[bytes] -= size;
       this.schedule();
     }
   }
@@ -214,6 +282,7 @@ export class RuntimeRPCBridge {
   private async handle(
     request: ReturnType<typeof decodeRPCFfiRequest>,
     signal: AbortSignal,
+    reserve: (want: number) => number,
   ): Promise<HostReply> {
     const timeoutMs = this.timeoutMilliseconds(request.timeoutNanos);
     switch (request.operation) {
@@ -230,8 +299,10 @@ export class RuntimeRPCBridge {
           const binding = await this.endpoint.bind(operation, request.contract, options);
           const lease = this.allocateIdentity();
           this.leases.set(lease, { kind: "client", binding });
-          return hostReply(encodeRPCFfiResponse({ lease }), undefined, () =>
-            this.closeLease(lease),
+          return hostReply(
+            encodeRPCFfiResponse({ lease, payload: this.endpoint.argumentCapacity(binding) }),
+            undefined,
+            () => this.closeLease(lease),
           );
         } finally {
           signal.removeEventListener("abort", abort);
@@ -240,21 +311,23 @@ export class RuntimeRPCBridge {
       case "call":
       case "call_data":
       case "call_owned": {
-        const lease = this.clientLease(request.lease);
         const operation = this.allocateIdentity();
         const started = this.observer ? performance.now() : 0;
         let metrics: CallMetrics | undefined,
           responseBytes = 0,
           code = "";
-        const receiver = request.receiver
-          ? this.endpoint.resolveClientReference(lease.binding, request.receiver)
-          : undefined;
-        const decoding = this.observer ? performance.now() : 0;
-        const arguments_ = this.endpoint.decodeClientEncoded(lease.binding, request.payload);
-        const decodeDuration = this.observer ? performance.now() - decoding : 0;
         const abort = () => this.endpoint.cancel(operation);
         signal.addEventListener("abort", abort, { once: true });
+        let resultId: number | undefined;
+        let pending: number | undefined;
         try {
+          const lease = this.clientLease(request.lease);
+          const receiver = request.receiver
+            ? this.endpoint.resolveClientReference(lease.binding, request.receiver)
+            : undefined;
+          const decoding = this.observer ? performance.now() : 0;
+          const arguments_ = this.endpoint.decodeClientEncoded(lease.binding, request.payload);
+          const decodeDuration = this.observer ? performance.now() - decoding : 0;
           const result = await this.endpoint.invoke(
             operation,
             lease.binding,
@@ -262,11 +335,13 @@ export class RuntimeRPCBridge {
             receiver,
             arguments_,
             timeoutMs,
+            {},
+            reserve,
           );
+          pending = result.result;
           metrics = result.metrics;
           if (metrics) metrics.stages.decode += decodeDuration;
           if (request.operation === "call_data" && result.encoded.resources().length !== 0) {
-            await this.endpoint.discard(result.result);
             throw Object.assign(new Error("data method returned a resource"), { code: "protocol" });
           }
           const encoding = this.observer ? performance.now() : 0;
@@ -277,16 +352,24 @@ export class RuntimeRPCBridge {
           if (metrics) metrics.stages.encode += performance.now() - encoding;
           if (request.operation === "call_owned") {
             const id = this.allocateIdentity();
+            if (
+              this.results.size + this.deciding >= limits.maxPendingResults ||
+              responseBytes > limits.maxInFlightBytes - this.workBytes
+            ) {
+              throw new RPCError("resource_exhausted", "RPC pending result limit exceeded");
+            }
+            const payload = encodeRPCFfiResponse({ ...response, requestId: id });
+            this.workBytes += responseBytes;
             this.results.set(id, {
+              callId: operation,
+              bytes: responseBytes,
               lease: request.lease,
               endpointResult: result.result,
               method: request.method,
               ...(metrics ? { metrics } : {}),
             });
-            response.requestId = id;
-            return hostReply(encodeRPCFfiResponse(response), undefined, () =>
-              this.discardResult(id),
-            );
+            resultId = id;
+            return hostReply(payload, undefined, () => this.discardResult(id));
           }
           let decided = false;
           const decide = (accepted: boolean) => {
@@ -303,12 +386,15 @@ export class RuntimeRPCBridge {
           );
         } catch (reason) {
           code = errorStatus(reason).code;
+          if (pending !== undefined) await this.endpoint.discard(pending);
           throw reason;
         } finally {
           signal.removeEventListener("abort", abort);
           this.observer?.({
             phase: "call",
-            callId: metrics?.callId ?? 0,
+            callId: operation,
+            sessionId: this.sessionId,
+            ...(resultId !== undefined ? { resultId } : {}),
             method: request.method.id,
             side: "client",
             durationMs: performance.now() - started,
@@ -466,8 +552,7 @@ export class RuntimeRPCBridge {
     this.leases.delete(id);
     for (const [result, entry] of [...this.results]) {
       if (entry.lease !== id) continue;
-      this.results.delete(result);
-      await this.endpoint.discard(entry.endpointResult).catch(() => {});
+      await this.finishResult(result, false).catch(() => {});
     }
     if (lease.kind === "client") {
       await this.endpoint.closeBinding(lease.binding);
@@ -482,6 +567,7 @@ export class RuntimeRPCBridge {
     const result = this.results.get(id);
     if (!result) return;
     this.results.delete(id);
+    this.deciding++;
     const started = this.observer ? performance.now() : 0;
     let metrics: CallMetrics | undefined,
       code = "";
@@ -493,6 +579,8 @@ export class RuntimeRPCBridge {
       code = errorStatus(reason).code;
       throw reason;
     } finally {
+      this.workBytes -= result.bytes;
+      this.deciding--;
       if (this.observer) {
         const stages = emptyStages();
         if (metrics)
@@ -500,7 +588,9 @@ export class RuntimeRPCBridge {
             stages[key] = Math.max(0, metrics.stages[key] - (result.metrics?.stages[key] ?? 0));
         this.observer({
           phase: "decision",
-          callId: metrics?.callId ?? result.metrics?.callId ?? id,
+          callId: result.callId,
+          sessionId: this.sessionId,
+          resultId: id,
           method: result.method.id,
           side: "client",
           durationMs: performance.now() - started,
@@ -630,6 +720,8 @@ export class RuntimeRPCBridge {
   ): Promise<ProviderEvent> {
     while (!lease.events.length) {
       if (signal.aborted) throw signal.reason;
+      if (lease.waiters.size >= limits.maxPendingCalls)
+        throw new RPCError("resource_exhausted", "RPC provider accept limit exceeded");
       await new Promise<void>((resolve, reject) => {
         const ready = () => {
           signal.removeEventListener("abort", abort);

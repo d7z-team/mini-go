@@ -442,13 +442,13 @@ func (g *generator) service(owner string, methods []mrpc.Method, resource bool, 
 	} else {
 		g.line("pub fn %s_provider(handler: std::sync::Arc<dyn %sHandler>) -> __rpc::Result<std::sync::Arc<dyn __rpc::Provider>> { let mut bindings = Vec::new();", snake(name), name)
 		for _, method := range methods {
-			g.line("{ let handler = handler.clone(); bindings.push(__rpc::EncodedMethodBinding { method: %s, invoke: Some(std::sync::Arc::new(move |context, arguments| { let handler = handler.clone(); Box::pin(async move {", methodLiteral(g.catalog, owner, method.Name, ""))
+			g.line("{ let handler = handler.clone(); bindings.push(__rpc::EncodedMethodBinding { reply_bytes:%d, method: %s, invoke: Some(std::sync::Arc::new(move |context, arguments| { let handler = handler.clone(); Box::pin(async move {", gen.ReplyBytes(g.catalog, owner, method.Name), methodLiteral(g.catalog, owner, method.Name, ""))
 			g.invokeEncoded(method, "handler")
 			g.line("}) })) }); }")
 		}
 		for _, r := range resources {
 			for _, m := range r.Methods {
-				g.line("bindings.push(__rpc::EncodedMethodBinding { method: %s, invoke: None });", methodLiteral(r.Owner, r.Name, m.Name, r.Owner.ResourceTypeID(r.Name)))
+				g.line("bindings.push(__rpc::EncodedMethodBinding { reply_bytes:%d, method: %s, invoke: None });", gen.ReplyBytes(r.Owner, r.Name, m.Name), methodLiteral(r.Owner, r.Name, m.Name, r.Owner.ResourceTypeID(r.Name)))
 			}
 		}
 		g.line("Ok(std::sync::Arc::new(__rpc::StaticProvider::new_encoded(bindings)?)) }")

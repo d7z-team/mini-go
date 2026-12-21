@@ -11,7 +11,7 @@ import (
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
-func ffiPayloadBytes(module *moduleInstance, value vmValue) ([]byte, error) {
+func ffiPayloadSlice(value vmValue) (*vmSlice, error) {
 	elem, ok := value.Type.SliceElem()
 	if !ok || !elem.Primitive(types.PrimitiveUint8) {
 		return nil, fmt.Errorf("FFI payload must be []byte, got %s", value.Type)
@@ -24,16 +24,17 @@ func ffiPayloadBytes(module *moduleInstance, value vmValue) ([]byte, error) {
 	if !ok {
 		return nil, fmt.Errorf("invalid FFI byte slice %T", payload)
 	}
+	return slice, nil
+}
+
+func copyFFIPayload(module *moduleInstance, slice *vmSlice) ([]byte, error) {
 	if slice == nil {
 		return nil, nil
 	}
 	if slice.byteBacked() {
 		return slice.bytes(), nil
 	}
-	items, ok := sliceValues(value)
-	if !ok {
-		return nil, fmt.Errorf("invalid FFI byte slice %T", payload)
-	}
+	items := slice.values()
 	out := make([]byte, len(items))
 	for i, item := range items {
 		item, err := module.coerceAssignableValue(item, "Uint8")
@@ -62,6 +63,7 @@ type pendingFFICall struct {
 	scope            *executionScope
 	relay            *ffiCompletionRelay
 	boundaryBytes    int64
+	reservedReply    int64
 	waitOwner        *taskOwnership
 	waitTicket       *taskWaitTicket
 }
@@ -110,6 +112,27 @@ func (relay *ffiCompletionRelay) detach() {
 	relay.mu.Unlock()
 }
 
+func (call *pendingFFICall) reserveReply(size int) int {
+	call.mu.Lock()
+	defer call.mu.Unlock()
+	if call.state != pendingFFIWaiting || call.vm == nil || call.reservedReply != 0 {
+		return 0
+	}
+	vm := call.vm
+	for {
+		used := vm.pendingBoundaryBytes.Load()
+		grant := min(int64(size), (vm.limits.MaxBoundaryBytes-used)/ir.StorageByteBytes)
+		if grant <= 0 {
+			return 0
+		}
+		if vm.pendingBoundaryBytes.CompareAndSwap(used, used+grant*ir.StorageByteBytes) {
+			call.reservedReply = grant * ir.StorageByteBytes
+			call.boundaryBytes += call.reservedReply
+			return int(grant)
+		}
+	}
+}
+
 func (call *pendingFFICall) complete(result ffi.Result) {
 	call.mu.Lock()
 	if call.state != pendingFFIWaiting {
@@ -133,13 +156,23 @@ func (call *pendingFFICall) complete(result ffi.Result) {
 				Code:    "execution.boundary_limit",
 				Message: fmt.Sprintf("FFI response byte limit exceeded: max %d", machine.limits.MaxBoundaryBytes),
 			}}
-		} else if err := machine.reserveBoundaryBytes(int64(len(result.Payload)) * ir.StorageByteBytes); err != nil {
+		} else if extra := int64(len(result.Payload))*ir.StorageByteBytes - call.reservedReply; extra <= 0 {
+			machine.pendingBoundaryBytes.Add(extra)
+			call.boundaryBytes += extra
+			call.reservedReply = 0
+		} else if err := machine.reserveBoundaryBytes(extra); err != nil {
 			result = ffi.Result{Err: err}
 		} else {
-			call.boundaryBytes += int64(len(result.Payload)) * ir.StorageByteBytes
+			call.boundaryBytes += extra
+			call.reservedReply = 0
 		}
 	}
 	if result.Err != nil {
+		if call.reservedReply != 0 {
+			call.vm.pendingBoundaryBytes.Add(-call.reservedReply)
+			call.boundaryBytes -= call.reservedReply
+			call.reservedReply = 0
+		}
 		result.Discard = nil
 	}
 	call.result = result
@@ -174,7 +207,8 @@ func (call *pendingFFICall) finishStart(hostCall ffi.Call, startErr error) {
 	var discard func()
 	if startErr != nil {
 		discard = call.result.Discard
-		responseBytes := int64(len(call.result.Payload)) * ir.StorageByteBytes
+		responseBytes := int64(len(call.result.Payload))*ir.StorageByteBytes + call.reservedReply
+		call.reservedReply = 0
 		call.boundaryBytes -= responseBytes
 		if call.vm != nil {
 			call.vm.pendingBoundaryBytes.Add(-responseBytes)
@@ -204,19 +238,32 @@ func (call *pendingFFICall) finishStart(hostCall ffi.Call, startErr error) {
 	}
 }
 
-func (vm *vm) startFFICall(scope *executionScope, route string, payload []byte, invocation *ffi.Invocation) (*pendingFFICall, error) {
-	return vm.startHostOperation(scope, len(payload), vmValue{}, func(ctx context.Context, done ffi.Completion) (ffi.Call, error) {
+func (vm *vm) startFFICall(scope *executionScope, route string, module *moduleInstance, value vmValue, invocation *ffi.Invocation) (*pendingFFICall, error) {
+	slice, err := ffiPayloadSlice(value)
+	if err != nil {
+		return nil, err
+	}
+	size := len(route)
+	if slice != nil {
+		size += slice.Len
+	}
+	return vm.startHostOperation(scope, size, vmValue{}, func(ctx context.Context, done ffi.Completion) (ffi.Call, error) {
 		if vm.ffiSession == nil {
 			return nil, ffi.ErrRouteUnavailable
+		}
+		session, ok := vm.ffiSession.(ffi.ImportSession)
+		if invocation != nil && !ok {
+			return nil, ffi.ErrRouteUnavailable
+		}
+		payload, err := copyFFIPayload(module, slice)
+		if err != nil {
+			return nil, err
 		}
 		if invocation == nil {
 			return vm.ffiSession.Start(ctx, ffi.Request{Route: route, Payload: payload}, done)
 		}
-		if session, ok := vm.ffiSession.(ffi.ImportSession); ok {
-			invocation.Payload = payload
-			return session.StartImport(ctx, *invocation, done)
-		}
-		return nil, ffi.ErrRouteUnavailable
+		invocation.Payload = payload
+		return session.StartImport(ctx, *invocation, done)
 	})
 }
 
@@ -241,7 +288,13 @@ func (vm *vm) startHostOperation(scope *executionScope, size int, entropyTarget 
 		vm.pendingEvents.Add(-1)
 		return nil, err
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	var ctx context.Context
+	var cancel context.CancelFunc
+	if scope.deadline != nil {
+		ctx, cancel = context.WithDeadline(context.Background(), scope.admittedAt.Add(vm.limits.MaxScopeDuration))
+	} else {
+		ctx, cancel = context.WithCancel(context.Background())
+	}
 	pending := &pendingFFICall{
 		vm: vm, cancel: cancel, scope: scope, entropyTarget: entropyTarget,
 		boundaryBytes: requestBytes, starting: true,
@@ -253,6 +306,9 @@ func (vm *vm) startHostOperation(scope *executionScope, size int, entropyTarget 
 	}
 	vm.ffiCalls[pending] = struct{}{}
 	vm.machine.addScopeFFI(scope)
+	if !entropyTarget.Type.Valid() {
+		ctx = ffi.WithReplyReservation(ctx, pending.reserveReply)
+	}
 	call, err := start(ctx, relay.complete)
 	pending.finishStart(call, err)
 	return pending, nil

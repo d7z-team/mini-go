@@ -49,7 +49,7 @@ async fn selected(router: &Router, contract: &Contract, options: BindOptions) ->
 
 #[tokio::test(flavor = "current_thread")]
 async fn selection_observes_weights_labels_affinity_health_priority_and_capacity() {
-    let router = Router::new(tokio::runtime::Handle::current(), Limits::default(), None);
+    let router = Router::new(tokio::runtime::Handle::current(), Limits::default(), None).unwrap();
     let first = provider("first");
     let contract = first.contract();
     let first = router
@@ -139,7 +139,7 @@ async fn selection_observes_weights_labels_affinity_health_priority_and_capacity
 
 #[tokio::test(flavor = "current_thread")]
 async fn publication_replacement_pins_leases_and_shutdown_owns_retired_generation() {
-    let router = Router::new(tokio::runtime::Handle::current(), Limits::default(), None);
+    let router = Router::new(tokio::runtime::Handle::current(), Limits::default(), None).unwrap();
     let initial = router.revision();
     let original = provider("original");
     let contract = original.contract();
@@ -219,11 +219,8 @@ async fn publication_replacement_pins_leases_and_shutdown_owns_retired_generatio
 
 #[tokio::test(flavor = "current_thread")]
 async fn failed_publication_preparation_preserves_routes_and_mount_hops_are_bounded() {
-    let router = Arc::new(Router::new(
-        tokio::runtime::Handle::current(),
-        Limits::default(),
-        None,
-    ));
+    let router =
+        Arc::new(Router::new(tokio::runtime::Handle::current(), Limits::default(), None).unwrap());
     let implementation = provider("live");
     let contract = implementation.contract();
     router

@@ -41,6 +41,7 @@ type ffiProvider struct {
 	mu       sync.Mutex
 	closed   bool
 	nextCall uint64
+	waiters  int
 	pending  map[uint64]*ffiProviderCall
 	events   chan ffiProviderEvent
 	canceled []uint64
@@ -94,7 +95,7 @@ func (b *ffiSession) openProvider(ctx context.Context, name string, contract Con
 		return 0, err
 	}
 	if err := ctx.Err(); err != nil {
-		_ = b.closeProvider(lease)
+		_ = b.closeBinding(context.Background(), lease, true)
 		return 0, statusError(err)
 	}
 	return lease, nil
@@ -122,10 +123,6 @@ func (b *ffiSession) respondProvider(lease, requestID uint64, payload []byte, co
 	return provider.respond(requestID, payload, code, message)
 }
 
-func (b *ffiSession) closeProvider(lease uint64) error {
-	return b.closeBinding(context.Background(), lease, true)
-}
-
 func (p *ffiProvider) RPCContract() Contract { return cloneContract(p.contract) }
 
 func (p *ffiProvider) RPCProviderID() string { return p.name }
@@ -137,10 +134,6 @@ func (p *ffiProvider) BindRPC(ctx context.Context, request BindRequest) (Provide
 	}
 	p.mu.Lock()
 	closed := p.closed
-	available := make(map[Method]struct{}, len(p.contract.Methods))
-	for _, method := range p.contract.Methods {
-		available[method] = struct{}{}
-	}
 	p.mu.Unlock()
 	if closed {
 		return nil, StatusError{Code: CodeUnavailable, Message: "MRPC guest provider is closed"}
@@ -151,6 +144,10 @@ func (p *ffiProvider) BindRPC(ctx context.Context, request BindRequest) (Provide
 	if err := ctx.Err(); err != nil {
 		return nil, statusError(err)
 	}
+	available := make(map[Method]struct{}, len(contract.Methods))
+	for _, method := range contract.Methods {
+		available[method] = struct{}{}
+	}
 	return &ffiProviderLease{provider: p, methods: available}, nil
 }
 
@@ -158,18 +155,10 @@ type ffiProviderLease struct {
 	mu       sync.Mutex
 	provider *ffiProvider
 	methods  map[Method]struct{}
-	closed   bool
 }
 
 func (l *ffiProviderLease) Invoke(ctx context.Context, method Method, arguments []Value) (*ProviderResult, error) {
-	l.mu.Lock()
-	provider, closed := l.provider, l.closed
-	_, available := l.methods[method]
-	l.mu.Unlock()
-	if closed || provider == nil || !available {
-		return nil, StatusError{Code: CodeUnavailable, Message: "MRPC guest provider binding is closed"}
-	}
-	result, err := provider.invoke(ctx, method, nil, arguments, nil)
+	result, err := l.invoke(ctx, method, arguments, nil)
 	if err == nil && result.Encoded != nil {
 		result.Values, err = result.Encoded.Values()
 		result.Encoded = nil
@@ -178,14 +167,18 @@ func (l *ffiProviderLease) Invoke(ctx context.Context, method Method, arguments 
 }
 
 func (l *ffiProviderLease) InvokeEncoded(ctx context.Context, method Method, arguments *EncodedValues) (*ProviderResult, error) {
+	return l.invoke(ctx, method, nil, arguments)
+}
+
+func (l *ffiProviderLease) invoke(ctx context.Context, method Method, values []Value, encoded *EncodedValues) (*ProviderResult, error) {
 	l.mu.Lock()
-	provider, closed := l.provider, l.closed
+	provider := l.provider
 	_, available := l.methods[method]
 	l.mu.Unlock()
-	if closed || provider == nil || !available {
-		return nil, StatusError{Code: CodeUnavailable, Message: "MRPC guest provider binding is closed"}
+	if provider == nil || !available {
+		return nil, StatusError{Code: CodeUnavailable, Message: "MRPC guest provider method is unavailable"}
 	}
-	return provider.invoke(ctx, method, nil, nil, arguments)
+	return provider.invoke(ctx, method, nil, values, encoded)
 }
 
 func (l *ffiProviderLease) Close() error {
@@ -193,7 +186,6 @@ func (l *ffiProviderLease) Close() error {
 		return nil
 	}
 	l.mu.Lock()
-	l.closed = true
 	l.provider = nil
 	l.methods = nil
 	l.mu.Unlock()
@@ -340,6 +332,18 @@ func (p *ffiProvider) providerResult(ctx context.Context, outcome ffiProviderOut
 }
 
 func (p *ffiProvider) accept(ctx context.Context) (ffiProviderEvent, error) {
+	p.mu.Lock()
+	if p.waiters >= p.limits.MaxPendingCalls {
+		p.mu.Unlock()
+		return ffiProviderEvent{}, StatusError{Code: CodeResourceExhausted, Message: "MRPC provider accept limit exceeded"}
+	}
+	p.waiters++
+	p.mu.Unlock()
+	defer func() {
+		p.mu.Lock()
+		p.waiters--
+		p.mu.Unlock()
+	}()
 	for {
 		p.mu.Lock()
 		closed := p.closed

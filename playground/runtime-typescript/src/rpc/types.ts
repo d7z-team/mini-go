@@ -1,8 +1,9 @@
-/** Stable MRPC method identity generated from one contract catalog. */
+import type { CONTRACT_PROTOCOL } from "./protocol";
 import { EncodedValues, ValueDecoder, ValueEncoder, ValueKind } from "./encoded";
 import { Schema } from "./endpoint";
 export { EncodedValues, ValueDecoder, ValueEncoder, ValueKind, Schema };
 
+/** Stable MRPC method identity generated from one contract catalog. */
 export interface RPCMethod {
   readonly id: string;
   readonly service: string;
@@ -14,7 +15,7 @@ export interface RPCMethod {
 }
 
 export interface RPCContract {
-  readonly protocol: "minigo.rpc.contract.v4";
+  readonly protocol: typeof CONTRACT_PROTOCOL;
   readonly methods: readonly RPCMethod[];
   readonly valueTypes?: readonly string[];
 }
@@ -123,6 +124,8 @@ export interface RPCServerContext {
 export interface RPCCallEvent {
   readonly phase: "call" | "decision";
   readonly callId: number;
+  readonly sessionId?: number;
+  readonly resultId?: number;
   readonly method: string;
   readonly side: "client" | "server";
   readonly durationMs: number;

@@ -44,6 +44,9 @@ func SetResponseMetadata(ctx context.Context, headers, trailers Metadata) error 
 	if err := validateMetadata(trailers); err != nil {
 		return err
 	}
+	if _, reserved := ctx.Value(deliveryKey{}).(delivery); reserved && (len(headers) > 0 || len(trailers) > 0) {
+		return errReplyCapacity
+	}
 	state, _ := ctx.Value(responseMetadataKey{}).(*responseMetadata)
 	if state == nil {
 		if len(headers) == 0 && len(trailers) == 0 {
@@ -54,6 +57,28 @@ func SetResponseMetadata(ctx context.Context, headers, trailers Metadata) error 
 	state.mu.Lock()
 	state.headers, state.trailers = Metadata(cloneLabels(headers)), Metadata(cloneLabels(trailers))
 	state.mu.Unlock()
+	return nil
+}
+
+// Explicit result or status fields take precedence independently. Context
+// metadata was validated and copied when the handler set it.
+func (m *responseMetadata) apply(headers, trailers *Metadata) error {
+	if err := validateMetadata(*headers); err != nil {
+		return err
+	}
+	if err := validateMetadata(*trailers); err != nil {
+		return err
+	}
+	if m != nil {
+		m.mu.Lock()
+		if len(*headers) == 0 {
+			*headers = cloneLabels(m.headers)
+		}
+		if len(*trailers) == 0 {
+			*trailers = cloneLabels(m.trailers)
+		}
+		m.mu.Unlock()
+	}
 	return nil
 }
 
@@ -83,7 +108,7 @@ func validateMetadata(metadata Metadata) error {
 type CallEvent struct {
 	// Phase is call or decision. A provisional result emits its decision separately.
 	Phase                       string
-	CallID                      uint64
+	SessionID, CallID, ResultID uint64
 	Method                      Method
 	Side                        string
 	Duration                    time.Duration

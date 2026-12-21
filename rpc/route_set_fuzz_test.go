@@ -158,7 +158,7 @@ func FuzzRouteSetResourceLifecycle(f *testing.F) {
 			}
 		}
 		routes.mu.Lock()
-		pendingCalls, pendingResults := routes.pendingCalls, routes.pendingResults
+		pendingCalls, pendingResults := routes.pendingCalls, len(routes.pendingResults)
 		resourceCount := len(routes.resources) + len(routes.provisionalResources) + len(routes.remoteResources) + len(routes.pendingRemoteResources)
 		closed := routes.state == routeSetClosed
 		routes.mu.Unlock()

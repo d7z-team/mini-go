@@ -123,6 +123,7 @@ struct EndpointState {
     result_slots: Arc<Semaphore>,
     outbound_results: Arc<Semaphore>,
     bytes: Arc<Semaphore>,
+    storage: ResourceStorage,
     receive_bytes: Arc<Semaphore>,
     peer_credit: Arc<Semaphore>,
     credit_changed: tokio::sync::Notify,
@@ -284,6 +285,7 @@ impl Endpoint {
             result_slots: Arc::new(Semaphore::new(limits.max_pending_results)),
             outbound_results: Arc::new(Semaphore::new(limits.max_pending_results)),
             bytes: Arc::new(Semaphore::new(limits.max_in_flight_bytes / 2)),
+            storage: ResourceStorage::new(limits, options.budget.clone()),
             receive_bytes: Arc::new(Semaphore::new(limits.max_in_flight_bytes / 2)),
             peer_credit: Arc::new(Semaphore::new(0)),
             credit_changed: tokio::sync::Notify::new(),
@@ -303,9 +305,11 @@ impl Endpoint {
         let owner = state.clone();
         runtime.spawn(async move {
             let writer_state = owner.clone();
-            let writer = owner
-                .runtime
-                .spawn(async move { writer_state.write_loop(reply_rx, request_rx).await });
+            let writer = owner.runtime.spawn(async move {
+                if let Err(error) = writer_state.write_loop(reply_rx, request_rx).await {
+                    writer_state.fail(error);
+                }
+            });
             let hello = Frame {
                 kind: HELLO,
                 protocol: ENDPOINT_PROTOCOL.into(),
@@ -554,15 +558,16 @@ impl EndpointState {
         }).await
     }
     async fn enqueue(&self, frame: Frame) -> Result<()> {
-        self.queue_frame(frame, None, None).await.map(|_| ())
+        self.queue_frame(frame, None, None, None).await.map(|_| ())
     }
     async fn enqueue_written(
         &self,
         frame: Frame,
         context: Option<CallContext>,
         gate: Option<tokio::sync::OwnedMutexGuard<()>>,
+        grant: Option<WriteGrant>,
     ) -> Result<Instant> {
-        self.queue_frame(frame, context, gate)
+        self.queue_frame(frame, context, gate, grant)
             .await?
             .await
             .map_err(|_| self.error())?
@@ -572,6 +577,7 @@ impl EndpointState {
         mut frame: Frame,
         context: Option<CallContext>,
         gate: Option<tokio::sync::OwnedMutexGuard<()>>,
+        grant: Option<WriteGrant>,
     ) -> Result<oneshot::Receiver<Result<Instant>>> {
         frame.origin = self.origin.clone();
         let limits = self.state.lock().unwrap().outbound_limits.clone();
@@ -581,8 +587,11 @@ impl EndpointState {
             context.record("encode", stage);
         }
         let size = payload.len();
+        let data_reply = frame.kind == DONE && !frame.values.is_empty();
+        let control =
+            frame.can_use_control_lane() && size <= limits.max_frame_bytes.saturating_sub(35);
         if frame.timeout == 0 {
-            frame.values.clear();
+            frame.values = Vec::new();
             frame.call = None;
             frame.contract = None;
         }
@@ -591,154 +600,239 @@ impl EndpointState {
         {
             return Err(Status::exhausted("RPC renewal exceeds control frame limit"));
         }
-        let control =
-            is_zero_control(frame.kind) && size <= limits.max_frame_bytes.saturating_sub(35);
         let budget = if control {
             &self.control_bytes
         } else {
             &self.bytes
         };
-        let bytes = budget
-            .clone()
-            .try_acquire_many_owned(size as u32)
-            .map_err(|_| Status::exhausted("RPC queued bytes limit exceeded"))?;
-        let shared_bytes = self
-            .options
-            .budget
-            .as_ref()
-            .map(|budget| {
-                if control {
-                    budget.reserve_control_bytes(size)
-                } else {
-                    budget.reserve_bytes(size)
-                }
-            })
-            .transpose()?;
+        let (bytes, shared_bytes) = if let Some(grant) = grant.filter(|_| data_reply) {
+            let grant = grant.settle(size)?;
+            (grant.bytes, grant.shared)
+        } else {
+            let bytes = budget
+                .clone()
+                .try_acquire_many_owned(size as u32)
+                .map_err(|_| Status::exhausted("RPC queued bytes limit exceeded"))?;
+            let shared_bytes = self
+                .options
+                .budget
+                .as_ref()
+                .map(|budget| {
+                    if control {
+                        budget.reserve_control_bytes(size)
+                    } else {
+                        budget.reserve_bytes(size)
+                    }
+                })
+                .transpose()?;
+            (bytes, shared_bytes)
+        };
         let queue = if control {
             &self.replies
         } else {
             &self.requests
         };
         let (written, receipt) = oneshot::channel();
+        let queued = Queued {
+            frame,
+            payload,
+            context,
+            written,
+            queued: Instant::now(),
+            _bytes: bytes,
+            _shared_bytes: shared_bytes,
+        };
         tokio::select! {
-            _ = self.stopping.cancelled() => Err(self.error()),
-            result = super::platform::timeout(self.options.lease_ttl, queue.send(Queued { frame, payload, context, written, queued: Instant::now(), _bytes: bytes, _shared_bytes:shared_bytes })) => result.map_err(|_| Status::new("deadline_exceeded", "RPC write queue stalled"))?.map_err(|_| self.error()),
-        }?;
+            _ = self.stopping.cancelled() => return Err(self.error()),
+            result = super::platform::timeout(self.options.lease_ttl, queue.send(queued)) => {
+                result.map_err(|_| Status::new("deadline_exceeded", "RPC write queue stalled"))?
+                    .map_err(|_| self.error())?;
+            }
+        }
         drop(gate);
         Ok(receipt)
     }
     async fn write_loop(
-        self: Arc<Self>,
+        &self,
         mut replies: mpsc::Receiver<Queued>,
         mut requests: mpsc::Receiver<Queued>,
-    ) {
+    ) -> Result<()> {
         struct Sending {
             queued: Queued,
-            payload: Vec<u8>,
             offset: usize,
             id: u64,
         }
-        let result: Result<()> = async {
-            let mut messages = std::collections::VecDeque::<Sending>::new();
-            let mut id = 0u64;
-            let mut control_burst = 0;
-            loop {
-                if self.stopping.is_cancelled() { return Ok(()); }
-                if let Ok(mut queued) = requests.try_recv() {
-                    let limits = self.state.lock().unwrap().outbound_limits.clone();
-                    let payload = self.prepare_payload(&mut queued, &limits)?;
-                    messages.push_back(Sending { queued, payload, offset:0, id:0 });
+        let mut messages = std::collections::VecDeque::<Sending>::new();
+        let mut id = 0u64;
+        let mut control_burst = 0;
+        loop {
+            if self.stopping.is_cancelled() {
+                return Ok(());
+            }
+            if let Ok(queued) = requests.try_recv() {
+                messages.push_back(Sending {
+                    queued,
+                    offset: 0,
+                    id: 0,
+                });
+            }
+            let mut control = if messages.is_empty() || control_burst < 4 {
+                replies.try_recv().ok()
+            } else {
+                None
+            };
+            if control.is_none() && messages.is_empty() {
+                let queued = tokio::select! {
+                    _ = self.stopping.cancelled() => return Ok(()),
+                    value = replies.recv() => { control = value; None },
+                    value = requests.recv() => value,
+                };
+                if let Some(queued) = queued {
+                    messages.push_back(Sending {
+                        queued,
+                        offset: 0,
+                        id: 0,
+                    });
                 }
-                let mut control = if messages.is_empty() || control_burst < 4 { replies.try_recv().ok() } else { None };
                 if control.is_none() && messages.is_empty() {
-                    let queued = tokio::select! {
-                        _ = self.stopping.cancelled() => return Ok(()),
-                        value = replies.recv() => { control = value; None },
-                        value = requests.recv() => value,
-                    };
-                    if let Some(mut queued) = queued {
-                        let limits = self.state.lock().unwrap().outbound_limits.clone();
-                        let payload = self.prepare_payload(&mut queued, &limits)?;
-                        messages.push_back(Sending { queued, payload, offset:0, id:0 });
+                    return Ok(());
+                }
+            }
+            let limits = self.state.lock().unwrap().outbound_limits.clone();
+            if let Some(queued) = control {
+                self.write_control(queued, &limits).await?;
+                control_burst += 1;
+                continue;
+            }
+            let mut message = messages.pop_front().unwrap();
+            if message.offset == 0 && message.queued.queued.elapsed() >= self.options.lease_ttl {
+                let _ = message.queued.written.send(Err(Status::new(
+                    "deadline_exceeded",
+                    "RPC write queue stalled",
+                )));
+                continue;
+            }
+            if let Some(context) = &message.queued.context
+                && let Err(error) = context.check()
+            {
+                let _ = message.queued.written.send(Err(error.clone()));
+                if message.offset != 0 {
+                    return Err(error);
+                }
+                continue;
+            }
+            if message.id == 0 && !matches!(message.queued.frame.kind, HELLO | READY) {
+                match self
+                    .peer_credit
+                    .clone()
+                    .try_acquire_many_owned(message.queued.payload.len() as u32)
+                {
+                    Ok(mut permit) => {
+                        if message.queued.frame.timeout > 0 {
+                            match self.prepare_payload(&mut message.queued, &limits) {
+                                Ok(payload) => message.queued.payload = payload,
+                                Err(error) => {
+                                    let _ = message.queued.written.send(Err(error));
+                                    continue;
+                                }
+                            }
+                            let unused = permit.num_permits() - message.queued.payload.len();
+                            drop(permit.split(unused));
+                        }
+                        permit.forget();
                     }
-                    if control.is_none() && messages.is_empty() { return Ok(()); }
-                }
-                let limits = self.state.lock().unwrap().outbound_limits.clone();
-                if let Some(mut queued) = control {
-                    if let Some(context) = &queued.context && let Err(error) = context.check() { let _ = queued.written.send(Err(error)); continue; }
-                    let payload = self.prepare_payload(&mut queued, &limits)?;
-                    if let Some(observation)=queued.context.as_ref().and_then(|context|context.observation.as_ref()){observation.record("queue",queued.queued.elapsed());}
-                    self.write_payload(&payload, &limits, 0, queued.context.as_ref()).await?;
-                    self.complete_write(queued, Instant::now());
-                    control_burst += 1;
-                    continue;
-                }
-                let mut message = messages.pop_front().unwrap();
-                if message.offset==0 && message.queued.queued.elapsed()>=self.options.lease_ttl {
-                    let _=message.queued.written.send(Err(Status::new("deadline_exceeded","RPC write queue stalled")));continue;
-                }
-                if let Some(context) = &message.queued.context && let Err(error) = context.check() {
-                    let _ = message.queued.written.send(Err(error.clone()));
-                    if message.offset != 0 { return Err(error); }
-                    continue;
-                }
-                if message.id==0 && !matches!(message.queued.frame.kind,HELLO|READY) {
-                    match self.peer_credit.clone().try_acquire_many_owned(message.payload.len() as u32) {
-                        Ok(permit)=>permit.forget(),
-                        Err(_)=> {
-                            if let Some(index)=messages.iter().position(|message|message.id!=0) {
-                                messages.push_front(message);
-                                message=messages.remove(index+1).unwrap();
-                            } else {
-                                messages.push_front(message);
-                                let waiting=messages.front().unwrap().queued.context.clone().unwrap_or_default();
-                                tokio::select! {
-                                    _=self.stopping.cancelled()=>return Ok(()),
-                                    _=waiting.cancellation.cancelled()=>{},
-                                    _=super::platform::sleep_until(waiting.deadline.unwrap_or_else(||Instant::now()+self.options.lease_ttl))=>{},
-                                    _=self.credit_changed.notified()=>{},
-                                    control=replies.recv()=>{
-                                        if let Some(mut control)=control {
-                                            let payload=self.prepare_payload(&mut control,&limits)?;
-                                            if let Some(observation)=control.context.as_ref().and_then(|context|context.observation.as_ref()){observation.record("queue",control.queued.elapsed());}
-                                            self.write_payload(&payload,&limits,0,control.context.as_ref()).await?;
-                                            self.complete_write(control,Instant::now());
-                                        }
+                    Err(_) => {
+                        if let Some(index) = messages.iter().position(|message| message.id != 0) {
+                            messages.push_front(message);
+                            message = messages.remove(index + 1).unwrap();
+                        } else {
+                            messages.push_front(message);
+                            let waiting = messages
+                                .front()
+                                .unwrap()
+                                .queued
+                                .context
+                                .clone()
+                                .unwrap_or_default();
+                            let deadline = waiting
+                                .deadline
+                                .unwrap_or_else(|| Instant::now() + self.options.lease_ttl);
+                            tokio::select! {
+                                _ = self.stopping.cancelled() => return Ok(()),
+                                _ = waiting.cancellation.cancelled() => {},
+                                _ = super::platform::sleep_until(deadline) => {},
+                                _ = self.credit_changed.notified() => {},
+                                control = replies.recv() => {
+                                    if let Some(queued) = control {
+                                        self.write_control(queued, &limits).await?;
                                     }
                                 }
-                                continue;
                             }
+                            continue;
                         }
                     }
                 }
-                if message.id == 0 {
-                    id = id.checked_add(1).ok_or_else(|| Status::exhausted("RPC fragment ID exhausted"))?;
-                    message.id = id;
-                }
-                let end = (message.offset + limits.max_frame_bytes - 35).min(message.payload.len());
-                let fragment = encode_fragment(message.id, message.payload.len(), message.offset, &message.payload[message.offset..end], limits.max_frame_bytes)?;
-                let sent_at = Instant::now();
-                let wire_bytes=fragment.len();
-                if let Some(observation)=message.queued.context.as_ref().and_then(|context|context.observation.as_ref()){observation.record("queue",sent_at.saturating_duration_since(message.queued.queued));}
-                if end == message.payload.len() { self.record_operation(&message.queued, sent_at); }
-                let write = async { super::platform::timeout(self.options.lease_ttl, self.conn.write(fragment)).await.map_err(|_| Status::new("deadline_exceeded", "RPC physical write timed out"))? };
-                tokio::select! {
-                    _ = self.stopping.cancelled() => return Ok(()),
-                    result = async { if let Some(context) = &message.queued.context { context.run(write).await } else { write.await } } => result?,
-                }
-                if let Some(observation)=message.queued.context.as_ref().and_then(|context|context.observation.as_ref()){observation.record("write",sent_at.elapsed());observation.sent(wire_bytes);message.queued.queued=Instant::now();}
-                message.offset = end;
-                control_burst = 0;
-                if end == message.payload.len() { self.complete_write(message.queued, sent_at); } else { messages.push_back(message); }
             }
-        }.await;
-        if let Err(error) = result {
-            self.fail(error);
+            if message.id == 0 {
+                id = id
+                    .checked_add(1)
+                    .ok_or_else(|| Status::exhausted("RPC fragment ID exhausted"))?;
+                message.id = id;
+            }
+            let end =
+                (message.offset + limits.max_frame_bytes - 35).min(message.queued.payload.len());
+            let fragment = encode_fragment(
+                message.id,
+                message.queued.payload.len(),
+                message.offset,
+                &message.queued.payload[message.offset..end],
+                limits.max_frame_bytes,
+            )?;
+            let sent_at = Instant::now();
+            let wire_bytes = fragment.len();
+            if let Some(observation) = message
+                .queued
+                .context
+                .as_ref()
+                .and_then(|context| context.observation.as_ref())
+            {
+                observation.record(
+                    "queue",
+                    sent_at.saturating_duration_since(message.queued.queued),
+                );
+            }
+            if end == message.queued.payload.len() {
+                self.record_operation(&message.queued, sent_at);
+            }
+            let write = async {
+                super::platform::timeout(self.options.lease_ttl, self.conn.write(fragment))
+                    .await
+                    .map_err(|_| Status::new("deadline_exceeded", "RPC physical write timed out"))?
+            };
+            tokio::select! {
+                _ = self.stopping.cancelled() => return Ok(()),
+                result = async { if let Some(context) = &message.queued.context { context.run(write).await } else { write.await } } => result?,
+            }
+            if let Some(observation) = message
+                .queued
+                .context
+                .as_ref()
+                .and_then(|context| context.observation.as_ref())
+            {
+                observation.record("write", sent_at.elapsed());
+                observation.sent(wire_bytes);
+                message.queued.queued = Instant::now();
+            }
+            message.offset = end;
+            control_burst = 0;
+            if end == message.queued.payload.len() {
+                let _ = message.queued.written.send(Ok(sent_at));
+            } else {
+                messages.push_back(message);
+            }
         }
     }
-    fn complete_write(&self, queued: Queued, sent_at: Instant) {
-        let _ = queued.written.send(Ok(sent_at));
-    }
+
     fn record_operation(&self, queued: &Queued, sent_at: Instant) {
         if matches!(queued.frame.kind, BIND | CALL | DROP | CLOSE) && !queued.frame.reply {
             let mut state = self.state.lock().unwrap();
@@ -751,15 +845,18 @@ impl EndpointState {
         }
     }
     fn prepare_payload(&self, queued: &mut Queued, limits: &Limits) -> Result<Vec<u8>> {
+        if let Some(context) = &queued.context {
+            context.check()?;
+        }
         if queued.frame.timeout == 0 {
             return Ok(std::mem::take(&mut queued.payload));
         }
-        if queued.frame.timeout > 0 {
-            queued.frame.timeout = queued
-                .frame
-                .timeout
-                .saturating_sub(queued.queued.elapsed().as_nanos().min(i64::MAX as u128) as i64)
-                .max(1);
+        queued.frame.timeout = queued
+            .frame
+            .timeout
+            .saturating_sub(queued.queued.elapsed().as_nanos().min(i64::MAX as u128) as i64);
+        if queued.frame.timeout <= 0 {
+            return Err(Status::new("deadline_exceeded", "RPC deadline exceeded"));
         }
         let payload = queued.frame.encode(limits.max_message_bytes)?;
         queued.payload = Vec::new();
@@ -768,40 +865,38 @@ impl EndpointState {
         queued.frame.values = Vec::new();
         Ok(payload)
     }
-    async fn write_payload(
-        &self,
-        payload: &[u8],
-        limits: &Limits,
-        id: u64,
-        context: Option<&CallContext>,
-    ) -> Result<()> {
-        let chunk_size = limits.max_frame_bytes - 35;
-        for (index, chunk) in payload.chunks(chunk_size).enumerate() {
-            let fragment = encode_fragment(
-                id,
-                payload.len(),
-                index * chunk_size,
-                chunk,
-                limits.max_frame_bytes,
-            )?;
-            let stage = context.and_then(CallContext::stage);
-            let wire_bytes = fragment.len();
-            tokio::select! {
-                _ = self.stopping.cancelled() => return Ok(()),
-                result = super::platform::timeout(self.options.lease_ttl, self.conn.write(fragment)) => {
-                    result
-                        .map_err(|_| Status::new("deadline_exceeded", "RPC physical write timed out"))??;
-                },
+    async fn write_control(&self, mut queued: Queued, limits: &Limits) -> Result<()> {
+        let payload = match self.prepare_payload(&mut queued, limits) {
+            Ok(payload) => payload,
+            Err(error) => {
+                let _ = queued.written.send(Err(error));
+                return Ok(());
             }
-            if let Some(context) = context {
-                context.record("write", stage);
-                if let Some(observation) = &context.observation {
-                    observation.sent(wire_bytes);
-                }
-            }
+        };
+        let fragment = encode_control_fragment(&payload, limits.max_frame_bytes)?;
+        let wire_bytes = fragment.len();
+        let sent_at = Instant::now();
+        let observation = queued
+            .context
+            .as_ref()
+            .and_then(|ctx| ctx.observation.as_ref());
+        if let Some(observation) = observation {
+            observation.record("queue", sent_at.saturating_duration_since(queued.queued));
         }
+        tokio::select! {
+            _ = self.stopping.cancelled() => return Ok(()),
+            result = super::platform::timeout(self.options.lease_ttl, self.conn.write(fragment)) => {
+                result.map_err(|_| Status::new("deadline_exceeded", "RPC physical write timed out"))??;
+            },
+        }
+        if let Some(observation) = observation {
+            observation.record("write", sent_at.elapsed());
+            observation.sent(wire_bytes);
+        }
+        let _ = queued.written.send(Ok(sent_at));
         Ok(())
     }
+
     fn request(
         self: &Arc<Self>,
         context: CallContext,
@@ -849,9 +944,14 @@ impl EndpointState {
                     .saturating_duration_since(Instant::now())
                     .as_nanos()
                     .min(i64::MAX as u128) as i64;
+                if frame.timeout == 0 {
+                    return Err(Status::new("deadline_exceeded", "RPC deadline exceeded"));
+                }
             }
             let id = frame.id;
-            if let Some(observation)=&context.observation{observation.identify(id);}
+            if let Some(observation) = &context.observation {
+                observation.identify(id);
+            }
             let (reply, response) = oneshot::channel();
             let (accepted, mut accepted_rx) = watch::channel(false);
             let (mut deliver, delivered) = oneshot::channel();
@@ -892,7 +992,7 @@ impl EndpointState {
                 let queued_cancellation = Cancellation::default();
                 let mut send_context = context.clone();
                 send_context.cancellation = queued_cancellation.clone();
-                let enqueued = state.enqueue_written(frame, Some(send_context), Some(gate));
+                let enqueued = state.enqueue_written(frame, Some(send_context), Some(gate), None);
                 tokio::pin!(enqueued);
                 let enqueued = tokio::select! {
                     result = &mut enqueued => result,
@@ -900,7 +1000,7 @@ impl EndpointState {
                     _ = context.cancellation.cancelled() => { queued_cancellation.cancel(); (&mut enqueued).await },
                 };
                 let sent = enqueued.is_ok();
-                let wait_started=context.stage();
+                let wait_started = context.stage();
                 let expiration = state
                     .state
                     .lock()
@@ -909,34 +1009,46 @@ impl EndpointState {
                     .get(&id)
                     .map(|(_, cancel)| cancel.clone())
                     .unwrap_or_default();
-                let reply = async { enqueued?; response.await.map_err(|_| state.error())? };
+                let reply = async {
+                    enqueued?;
+                    response.await.map_err(|_| state.error())?
+                };
                 tokio::pin!(reply);
                 let admission_deadline = Instant::now() + state.options.admission_timeout;
-                let wait_outcome = tokio::select! {
-                    biased;
-                    _ = deliver.closed() => Err(CallStopped::CallerDropped),
-                    _ = context.cancellation.cancelled() => Err(CallStopped::Report(Status::new("canceled", "RPC call canceled"))),
-                    _ = expiration.cancelled() => Err(CallStopped::Report(Status::new("unavailable", "RPC operation lease expired"))),
-                    value = &mut reply => Ok(value),
-                    changed = accepted_rx.changed() => {
-                        if changed.is_ok() && *accepted_rx.borrow() {
-                            tokio::select! {
-                                biased;
-                                _ = deliver.closed() => Err(CallStopped::CallerDropped),
-                                _ = context.cancellation.cancelled() => Err(CallStopped::Report(Status::new("canceled", "RPC call canceled"))),
-                                _ = expiration.cancelled() => Err(CallStopped::Report(Status::new("unavailable", "RPC operation lease expired"))),
-                                value = &mut reply => Ok(value),
-                                _ = async { if let Some(deadline) = context.deadline { super::platform::sleep_until(deadline).await } else { std::future::pending().await } } => Err(CallStopped::Report(Status::new("deadline_exceeded", "RPC deadline exceeded"))),
+                let mut admitted = false;
+                let wait_outcome = loop {
+                    tokio::select! {
+                        biased;
+                        _ = deliver.closed() => break Err(CallStopped::CallerDropped),
+                        _ = context.cancellation.cancelled() => {
+                            break Err(CallStopped::Report(Status::new("canceled", "RPC call canceled")));
+                        }
+                        _ = expiration.cancelled() => {
+                            break Err(CallStopped::Report(Status::new("unavailable", "RPC operation lease expired")));
+                        }
+                        value = &mut reply => break Ok(value),
+                        changed = accepted_rx.changed(), if !admitted => {
+                            if changed.is_ok() && *accepted_rx.borrow() {
+                                admitted = true;
+                                continue;
                             }
-                        } else {
-                            Err(CallStopped::Report(Status::new("unavailable", "RPC operation admission was not confirmed")))
+                        }
+                        _ = super::platform::sleep_until(admission_deadline), if !admitted => {}
+                        _ = async {
+                            if let Some(deadline) = context.deadline {
+                                super::platform::sleep_until(deadline).await;
+                            }
+                        }, if context.deadline.is_some() => {
+                            break Err(CallStopped::Report(Status::new("deadline_exceeded", "RPC deadline exceeded")));
                         }
                     }
-                    _ = super::platform::sleep_until(admission_deadline) => Err(CallStopped::Report(Status::new("unavailable", "RPC operation admission was not confirmed"))),
-                    _ = async { if let Some(deadline) = context.deadline { super::platform::sleep_until(deadline).await } else { std::future::pending().await } } => Err(CallStopped::Report(Status::new("deadline_exceeded", "RPC deadline exceeded"))),
+                    break Err(CallStopped::Report(Status::new(
+                        "unavailable",
+                        "RPC operation admission was not confirmed",
+                    )));
                 };
                 let mut delivery = Some(deliver);
-                context.record("wait",wait_started);
+                context.record("wait", wait_started);
                 let response_before_cancel = match wait_outcome {
                     Ok(value) => Some(value),
                     Err(CallStopped::CallerDropped) => {
@@ -1110,7 +1222,7 @@ impl EndpointState {
             let physical_control = assembly.last_was_control();
             let mut frame = Frame::decode(&payload, &self.options.limits)?;
             frame.receipt = receiving.remove(&message_id);
-            if physical_control && !is_zero_control(frame.kind) {
+            if physical_control && !frame.can_use_control_lane() {
                 return Err(Status::protocol("RPC data message used control lane"));
             }
             if frame.kind == HELLO {
@@ -1414,7 +1526,11 @@ impl EndpointState {
                         .get(&frame.target_id)
                         .map(|result| result.method.clone())
                 });
+                // The upstream write belongs to this dispatch, including while
+                // its handler forwards the call through another endpoint.
+                let mut grant = None;
                 let mut reply = Frame {
+                    origin: state.origin.clone(),
                     kind: match frame.kind {
                         CALL => OFFER,
                         RENEW => RENEW_ACK,
@@ -1425,13 +1541,18 @@ impl EndpointState {
                     reply: true,
                     ..Frame::default()
                 };
-                if let Err(error) =
-                    super::binding::invoke_user(state.dispatch(context.clone(), frame, &mut reply))
-                        .await
+                if let Err(error) = super::binding::invoke_user(state.dispatch(
+                    context.clone(),
+                    frame,
+                    &mut reply,
+                    &mut grant,
+                ))
+                .await
                 {
                     if kind == CALL {
                         reply.kind = DONE;
                     }
+                    reply.values.clear();
                     reply.code = error.code;
                     reply.message = error.message;
                     reply.metadata = error.metadata;
@@ -1467,11 +1588,64 @@ impl EndpointState {
                     observation: context.observation.clone(),
                     ..CallContext::default()
                 };
-                if let Err(error) = state
-                    .enqueue_written(reply.clone(), Some(send_context), None)
-                    .await
-                {
-                    state.fail(error);
+                let validation = validate_metadata(&reply.metadata)
+                    .and_then(|_| validate_metadata(&reply.trailers));
+                let queued = match validation {
+                    Ok(()) => {
+                        state
+                            .queue_frame(reply.clone(), Some(send_context), None, grant)
+                            .await
+                    }
+                    Err(error) => Err(error),
+                };
+                match queued {
+                    Ok(receipt) => {
+                        if let Err(error) = receipt.await.unwrap_or_else(|_| Err(state.error())) {
+                            state.fail(error);
+                        }
+                    }
+                    Err(error)
+                        if matches!(kind, BIND | CALL)
+                            && matches!(
+                                error.code.as_str(),
+                                "invalid_argument" | "resource_exhausted"
+                            ) =>
+                    {
+                        // Nothing was written. Revoke any provisional state and
+                        // use control capacity for the compact error.
+                        if kind == BIND && reply.epoch != 0 {
+                            let binding = {
+                                let mut protocol = state.state.lock().unwrap();
+                                protocol.binding_leases.remove(&reply.binding);
+                                protocol.bindings.remove(&reply.binding)
+                            };
+                            if let Some(binding) = binding {
+                                state.record_cleanup(binding.routes.shutdown().await);
+                            }
+                            reply.binding = 0;
+                            reply.epoch = 0;
+                        } else if kind == CALL {
+                            let result =
+                                state.state.lock().unwrap().results.remove(&reply.target_id);
+                            if let Some(entry) = result {
+                                entry.expiration.cancel();
+                                state.record_cleanup(entry.result.discard().await);
+                            }
+                        }
+                        reply.kind = DONE;
+                        reply.lease_ttl = 0;
+                        reply.values.clear();
+                        reply.metadata.clear();
+                        reply.trailers.clear();
+                        reply.code = error.code;
+                        reply.message = "RPC response could not be queued".into();
+                        if let Err(error) =
+                            state.enqueue_written(reply.clone(), None, None, None).await
+                        {
+                            state.fail(error);
+                        }
+                    }
+                    Err(error) => state.fail(error),
                 }
                 if let (Some(observer), Some(method), Some(started), Some(observed)) = (
                     &state.options.observer,
@@ -1480,6 +1654,8 @@ impl EndpointState {
                     &context.observation,
                 ) {
                     observer(observed.event(CallEvent {
+                        session_id: 0,
+                        result_id: 0,
                         phase: if kind == DECISION { "decision" } else { "call" },
                         call_id: reply.target_id,
                         method,
@@ -1512,9 +1688,10 @@ impl EndpointState {
     }
     async fn dispatch(
         self: &Arc<Self>,
-        context: CallContext,
+        mut context: CallContext,
         frame: Frame,
         reply: &mut Frame,
+        grant: &mut Option<WriteGrant>,
     ) -> Result<()> {
         // Keep admission and its outcome in one operation task. The reader
         // remains available for cancellation while the physical write waits.
@@ -1528,6 +1705,7 @@ impl EndpointState {
                         reply: true,
                         ..Frame::default()
                     },
+                    None,
                     None,
                     None,
                 )
@@ -1568,6 +1746,16 @@ impl EndpointState {
                     .map_err(|_| Status::exhausted("RPC binding IDs exhausted"))?;
                 reply.binding = id;
                 reply.epoch = routes.epoch;
+                let mut w = super::wire::Encoder::default();
+                w.uint(routes.delivery.args as u64);
+                w.uint(routes.delivery.replies.len() as u64);
+                for (slot, method) in methods.iter().enumerate() {
+                    if let Some(n) = routes.delivery.replies.get(method) {
+                        w.uint(slot as u64);
+                        w.uint(*n as u64);
+                    }
+                }
+                reply.values = w.0;
                 let binding_expires = Instant::now() + self.options.lease_ttl;
                 reply.lease_ttl = self.options.lease_ttl.as_nanos().min(i64::MAX as u128) as i64;
                 let mut state = self.state.lock().unwrap();
@@ -1609,6 +1797,31 @@ impl EndpointState {
                     .ok_or_else(|| Status::exhausted("RPC result admission expired"))?;
                 let call = frame.call.unwrap();
                 let final_result = method.final_result;
+                let want = routes.delivery.replies.get(&method).copied().unwrap_or(0);
+                if (want == 0) != (call.reply_bytes == 0)
+                    || want > 0 && (call.reply_depth == 0 || call.reply_elements == 0)
+                {
+                    return Err(Status::new("invalid_argument", "invalid RPC reply grant"));
+                }
+                if want > 0 {
+                    reply.kind = DONE;
+                    let mut limits = self.state.lock().unwrap().outbound_limits.clone();
+                    let max = limits.max_message_bytes;
+                    let header = reply.encode(max)?.len() - 1;
+                    let permit = WriteGrant::reserve(
+                        &self.bytes,
+                        self.options.budget.as_ref(),
+                        max.min(header.saturating_add(raw_size(want.min(call.reply_bytes)))),
+                    )?;
+                    context.reply_bytes = Some(raw_capacity(
+                        permit.bytes.num_permits().saturating_sub(header),
+                    ));
+                    limits.max_value_depth = limits.max_value_depth.min(call.reply_depth);
+                    limits.max_value_elements = limits.max_value_elements.min(call.reply_elements);
+                    context.storage = Some(self.storage.clone());
+                    context.reply_schema = Some((schema.as_ref().clone(), limits));
+                    *grant = Some(permit);
+                }
                 let method_identity = method.clone();
                 let stage = context.stage();
                 let arguments = schema.parse_owned(call.arguments, &self.options.limits)?;
@@ -1785,18 +1998,10 @@ impl EndpointState {
     }
 }
 
-fn is_zero_control(kind: u64) -> bool {
-    matches!(
-        kind,
-        ACCEPTED | RENEW | RENEW_ACK | CANCEL | DECISION | DONE | DRAIN | CREDIT
-    )
-}
-
 struct RemoteBinding {
     endpoint: Arc<EndpointState>,
     id: u64,
     epoch: u64,
-    contract: Contract,
     schema: Schema,
     resources: Arc<Mutex<BTreeMap<u64, (ResourceRef, bool)>>>,
     closing: Cancellation,
@@ -1845,8 +2050,10 @@ impl Binder for Endpoint {
         request: BindRequest,
     ) -> BoxFuture<'_, Result<Arc<RouteSet>>> {
         Box::pin(async move {
-            let contract = request.contract.normalized(&self.state.options.limits)?;
             self.state.ready(context.clone()).await?;
+            let limits = self.state.state.lock().unwrap().outbound_limits.clone();
+            request.options.validate(&limits)?;
+            let contract = request.contract.normalized(&limits)?;
             let permit = self
                 .state
                 .outbound_bindings
@@ -1879,7 +2086,6 @@ impl Binder for Endpoint {
                 endpoint: self.state.clone(),
                 id: reply.binding,
                 epoch: reply.epoch,
-                contract: contract.clone(),
                 schema: Schema::new(&contract.value_types, &self.state.options.limits)?,
                 resources,
                 closing,
@@ -1887,11 +2093,101 @@ impl Binder for Endpoint {
                 lifecycle,
                 drops: Arc::new(Mutex::new(BTreeMap::new())),
             });
+            let owner = binding.clone();
+            self.state.runtime.spawn(async move {
+                tokio::select! {
+                    _ = owner.closing.cancelled() => {}
+                    _ = owner.endpoint.stopping.cancelled() => {}
+                }
+                let mut result = Ok(());
+                if !owner.endpoint.stopping.is_cancelled() {
+                    let close = Frame {
+                        kind: CLOSE,
+                        binding: owner.id,
+                        ..Frame::default()
+                    };
+                    result = owner
+                        .endpoint
+                        .request(CallContext::default(), close)
+                        .await
+                        .map(|_| ());
+                    // Once the transport has closed, only local revocation remains.
+                    if owner.endpoint.stopping.is_cancelled() {
+                        result = Ok(());
+                    }
+                }
+                owner.endpoint.record_cleanup(result.clone());
+                owner.resources.lock().unwrap().clear();
+                drop(permit);
+                done.send_replace(Some(result));
+                let mut state = owner.endpoint.state.lock().unwrap();
+                state.outbound_bindings.remove(&owner.id);
+                state.outbound_binding_leases.remove(&owner.id);
+            });
+            let mut delivery = BindingDelivery(Some(binding.clone()));
+            let mut decoder = super::wire::Decoder::new(&reply.values, limits.max_message_bytes)?;
+            let args = usize::try_from(decoder.uint()?)
+                .map_err(|_| Status::protocol("invalid RPC argument capacity"))?;
+            if args == 0 {
+                return Err(Status::protocol("invalid RPC argument capacity"));
+            }
+            let mut replies = BTreeMap::new();
+            for _ in 0..decoder.count(contract.methods.len())? {
+                let slot = usize::try_from(decoder.uint()?)
+                    .map_err(|_| Status::protocol("invalid RPC slot"))?;
+                let m = contract
+                    .methods
+                    .get(slot)
+                    .ok_or_else(|| Status::protocol("unknown RPC slot"))?;
+                let n = usize::try_from(decoder.uint()?)
+                    .map_err(|_| Status::protocol("invalid RPC reply limit"))?;
+                if !m.final_result
+                    || n == 0
+                    || replies
+                        .insert(m.clone(), n.min(limits.max_message_bytes))
+                        .is_some()
+                {
+                    return Err(Status::protocol("invalid RPC reply declaration"));
+                }
+            }
+            decoder.done()?;
+            let receiver = contract
+                .methods
+                .iter()
+                .find(|m| !m.resource_type_hash.is_empty())
+                .map(|m| ResourceRef {
+                    epoch: reply.epoch,
+                    object_id: u64::MAX,
+                    type_hash: m.resource_type_hash.clone(),
+                });
+            let probe = Frame {
+                kind: CALL,
+                origin: self.state.origin.clone(),
+                binding: reply.binding,
+                id: u64::MAX,
+                timeout: i64::MAX,
+                call: Some(WireCall {
+                    slot: (contract.methods.len() - 1) as u64,
+                    receiver,
+                    arguments: Vec::new(),
+                    reply_bytes: limits.max_message_bytes,
+                    reply_depth: limits.max_value_depth,
+                    reply_elements: limits.max_value_elements,
+                }),
+                ..Frame::default()
+            };
+            let header = probe.encode(limits.max_message_bytes)?.len() - 1;
+            let args = args.min(raw_capacity(limits.max_message_bytes - header));
             let routes = RouteSet::new(
                 contract.clone(),
                 reply.epoch,
                 binding.clone(),
                 binding.schema.clone(),
+                Delivery {
+                    args,
+                    replies,
+                    limits,
+                },
             );
             {
                 let granted = Duration::from_nanos(reply.lease_ttl as u64);
@@ -1908,20 +2204,6 @@ impl Binder for Endpoint {
                     .insert(reply.binding, routes.clone());
                 state.outbound_binding_leases.insert(reply.binding, expires);
             }
-            let owner = binding.clone();
-            self.state.runtime.spawn(async move {
-                tokio::select! { _ = owner.closing.cancelled() => {}, _ = owner.endpoint.stopping.cancelled() => {} }
-                let context = CallContext::default();
-                let result = if owner.endpoint.stopping.is_cancelled() { Ok(()) } else { owner.endpoint.request(context, Frame { kind: CLOSE, binding: owner.id, ..Frame::default() }).await.map(|_| ()) };
-                // Once the transport has closed, only local revocation remains.
-                let result = if owner.endpoint.stopping.is_cancelled() { Ok(()) } else { result };
-                owner.endpoint.record_cleanup(result.clone());
-                owner.resources.lock().unwrap().clear(); done.send_replace(Some(result)); drop(permit);
-                let mut state = owner.endpoint.state.lock().unwrap();
-                state.outbound_bindings.remove(&owner.id);
-                state.outbound_binding_leases.remove(&owner.id);
-            });
-            let mut delivery = BindingDelivery(Some(binding));
             let sent_at = Instant::now();
             let confirmation = self
                 .state
@@ -1958,6 +2240,330 @@ impl Binder for Endpoint {
         })
     }
 }
+impl RemoteBinding {
+    async fn call_remote(
+        &self,
+        context: CallContext,
+        call: Call,
+        arguments: EncodedValues,
+    ) -> Result<PendingResult> {
+        if self.closing.is_cancelled()
+            || call.receiver.is_none() && self.lifecycle.draining.load(Ordering::Acquire)
+        {
+            return Err(Status::new("unavailable", "RPC binding closed"));
+        }
+        if let Some(reference) = &call.receiver {
+            self.validate_resource(reference)?;
+        }
+        for reference in arguments.resources() {
+            self.validate_resource(reference)?;
+        }
+        {
+            let resources = self.resources.lock().unwrap();
+            for reference in call.receiver.iter().chain(arguments.resources()) {
+                if !resources
+                    .get(&reference.object_id)
+                    .is_some_and(|(_, active)| *active)
+                {
+                    return Err(Status::new(
+                        "invalid_argument",
+                        "RPC resource is provisional",
+                    ));
+                }
+            }
+        }
+        let stage = context.stage();
+        let arguments = self
+            .schema
+            .convert(&arguments, &self.endpoint.options.limits)?
+            .bytes()
+            .to_vec();
+        context.record("encode", stage);
+        drop(call.arguments);
+        self.lifecycle.calls.fetch_add(1, Ordering::AcqRel);
+        let activity = RemoteActivity(self.lifecycle.clone());
+        let result_permit = self
+            .endpoint
+            .outbound_results
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| Status::exhausted("RPC pending result limit exceeded"))?;
+        let reply = self
+            .endpoint
+            .request(
+                context.clone(),
+                Frame {
+                    kind: CALL,
+                    binding: self.id,
+                    call: Some(WireCall {
+                        slot: context.slot,
+                        reply_bytes: context.reply_bytes.unwrap_or(0),
+                        reply_depth: context
+                            .reply_schema
+                            .as_ref()
+                            .map_or(0, |(_, l)| l.max_value_depth),
+                        reply_elements: context
+                            .reply_schema
+                            .as_ref()
+                            .map_or(0, |(_, l)| l.max_value_elements),
+                        receiver: call.receiver,
+                        arguments,
+                    }),
+                    ..Frame::default()
+                },
+            )
+            .await?;
+        if context
+            .reply_bytes
+            .is_some_and(|max| reply.values.len() > max)
+        {
+            return Err(Status::protocol("RPC reply exceeds grant"));
+        }
+        let stage = context.stage();
+        let decoded = self
+            .schema
+            .parse_owned(reply.values, &self.endpoint.options.limits);
+        context.record("decode", stage);
+        if reply.kind == DONE {
+            let values = decoded?;
+            if values.resources().next().is_some() {
+                return Err(Status::protocol("RPC final result contains resources"));
+            }
+            return Ok(PendingResult {
+                values: Vec::new(),
+                encoded: Some(values),
+                metadata: reply.metadata,
+                trailers: reply.trailers,
+                decision: None,
+            });
+        }
+        let decoded = decoded.and_then(|values| {
+            let mut references = Vec::new();
+            let dropped = self
+                .drops
+                .lock()
+                .unwrap()
+                .keys()
+                .copied()
+                .collect::<std::collections::BTreeSet<_>>();
+            let mut resources = self.resources.lock().unwrap();
+            let mut aliases = BTreeMap::new();
+            for reference in values.resources() {
+                if reference.epoch != self.epoch {
+                    return Err(Status::protocol(
+                        "RPC reply contains invalid resource identity",
+                    ));
+                }
+                if dropped.contains(&reference.object_id) {
+                    return Err(Status::protocol(
+                        "RPC reply contains a resource being dropped",
+                    ));
+                }
+                if let Some((stored, active)) = resources.get(&reference.object_id) {
+                    if stored != reference || !*active {
+                        return Err(Status::protocol(
+                            "RPC reply contains an unconfirmed resource identity",
+                        ));
+                    }
+                    continue;
+                }
+                if let Some(stored) = aliases.get(&reference.object_id) {
+                    if stored != reference {
+                        return Err(Status::protocol(
+                            "RPC reply contains conflicting resource identity",
+                        ));
+                    }
+                    continue;
+                }
+                aliases.insert(reference.object_id, reference.clone());
+                references.push(reference.clone());
+            }
+            if resources.len() + references.len() > self.endpoint.options.limits.max_resources {
+                return Err(Status::exhausted("RPC resource limit exceeded"));
+            }
+            for reference in &references {
+                resources.insert(reference.object_id, (reference.clone(), false));
+            }
+            Ok((values, references))
+        });
+        let (values, references, mut failure) = match decoded {
+            Ok((values, references)) => (Some(values), references, None),
+            Err(error) => (None, Vec::new(), Some(error)),
+        };
+        let result_expiration = self
+            .endpoint
+            .state
+            .lock()
+            .unwrap()
+            .outbound_operations
+            .get(&reply.target_id)
+            .filter(|(expires, _)| *expires > Instant::now())
+            .map(|(_, cancellation)| cancellation.clone())
+            .unwrap_or_else(|| {
+                let cancellation = Cancellation::default();
+                cancellation.cancel();
+                cancellation
+            });
+        if result_expiration.is_cancelled() && failure.is_none() {
+            failure = Some(Status::new(
+                "unavailable",
+                "RPC operation lease expired before offer",
+            ));
+        }
+        let (decision, decisions) =
+            oneshot::channel::<(bool, oneshot::Sender<Result<AcceptedResult>>)>();
+        let endpoint = self.endpoint.clone();
+        let closing = self.closing.clone();
+        let binding = self.id;
+        let owned_values = values.clone();
+        let registry = self.resources.clone();
+        let lifecycle = self.lifecycle.clone();
+        let decision_observer = self.endpoint.options.observer.clone();
+        let decision_method = call.method;
+        self.endpoint.runtime.spawn(async move {
+            let decision = tokio::select! {
+                _ = closing.cancelled() => None,
+                _ = endpoint.stopping.cancelled() => None,
+                _ = result_expiration.cancelled() => None,
+                decision = decisions => decision.ok(),
+            };
+            let accept = decision.as_ref().is_some_and(|(accept, _)| *accept);
+            let mut context = CallContext::default();
+            if decision_observer.is_some() {
+                context.observation = Some(Arc::new(super::observation::Observation::default()));
+            }
+            let stage = context.stage();
+            let result = endpoint
+                .request(
+                    context.clone(),
+                    Frame {
+                        kind: DECISION,
+                        binding,
+                        target_id: reply.target_id,
+                        accept,
+                        ..Frame::default()
+                    },
+                )
+                .await;
+            context.record("decision", stage);
+            if let (Some(observer), Some(observed), Some(started)) =
+                (decision_observer, &context.observation, stage)
+            {
+                observer(
+                    observed.event(CallEvent {
+                        session_id: 0,
+                        result_id: reply.target_id,
+                        phase: "decision",
+                        call_id: reply.target_id,
+                        method: decision_method,
+                        side: "client",
+                        duration: started.elapsed(),
+                        code: result
+                            .as_ref()
+                            .err()
+                            .map_or_else(String::new, |error| error.code.clone()),
+                        request_bytes: 0,
+                        response_bytes: 0,
+                        sent_bytes: 0,
+                        stages: CallStages::default(),
+                    }),
+                );
+            }
+            if result.as_ref().is_err_and(|error| {
+                matches!(
+                    error.code.as_str(),
+                    "canceled" | "deadline_exceeded" | "unavailable"
+                )
+            }) {
+                closing.cancel();
+            }
+            endpoint
+                .state
+                .lock()
+                .unwrap()
+                .outbound_operations
+                .remove(&reply.target_id);
+            {
+                let mut registry = registry.lock().unwrap();
+                for reference in &references {
+                    if accept && result.is_ok() {
+                        if let Some((_, active)) = registry.get_mut(&reference.object_id) {
+                            *active = true;
+                        }
+                    } else {
+                        registry.remove(&reference.object_id);
+                    }
+                }
+            }
+            if let Some((_, ack)) = decision {
+                let result = result.map(|_| {
+                    let release = if accept && !references.is_empty() {
+                        let (release, released) = oneshot::channel::<()>();
+                        let cleanup = endpoint.clone();
+                        let closing = closing.clone();
+                        endpoint.runtime.spawn(async move {
+                            let release = tokio::select! {
+                                _ = cleanup.stopping.cancelled() => false,
+                                result = released => result.is_ok(),
+                            };
+                            if release {
+                                for reference in references {
+                                    let context = CallContext::default();
+                                    let id = reference.object_id;
+                                    if let Err(error) = cleanup
+                                        .request(
+                                            context,
+                                            Frame {
+                                                kind: DROP,
+                                                binding,
+                                                reference: Some(reference),
+                                                ..Frame::default()
+                                            },
+                                        )
+                                        .await
+                                    {
+                                        if !cleanup.stopping.is_cancelled() {
+                                            cleanup.record_cleanup(Err(error));
+                                        }
+                                        closing.cancel();
+                                    }
+                                    registry.lock().unwrap().remove(&id);
+                                }
+                                lifecycle.finalize_if_idle();
+                            }
+                        });
+                        Some(Box::new(move || {
+                            let _ = release.send(());
+                        }) as Box<dyn FnOnce() + Send>)
+                    } else {
+                        None
+                    };
+                    AcceptedResult {
+                        values: Vec::new(),
+                        encoded: owned_values,
+                        release,
+                        forwarded: Vec::new(),
+                    }
+                });
+                let _ = ack.send(result);
+            }
+            drop(result_permit);
+            drop(activity);
+        });
+        if let Some(error) = failure {
+            drop(decision);
+            return Err(error);
+        }
+        Ok(PendingResult {
+            values: Vec::new(),
+            encoded: values,
+            metadata: reply.metadata,
+            trailers: reply.trailers,
+            decision: Some(decision),
+        })
+    }
+}
+
 impl Binding for RemoteBinding {
     fn resource_count(&self) -> usize {
         self.resources.lock().unwrap().len()
@@ -1989,238 +2595,14 @@ impl Binding for RemoteBinding {
             let started = context.stage();
             let method = call.method.clone();
             let request_bytes = arguments.bytes().len();
-            let outcome:Result<PendingResult>=async {
-            if self.closing.is_cancelled()
-                || call.receiver.is_none() && self.lifecycle.draining.load(Ordering::Acquire)
-            {
-                return Err(Status::new("unavailable", "RPC binding closed"));
-            }
-            if let Some(reference) = &call.receiver {
-                self.validate_resource(reference)?;
-            }
-            for reference in arguments.resources() { self.validate_resource(reference)?; }
-            {
-                let resources = self.resources.lock().unwrap();
-                for reference in call
-                    .receiver
-                    .iter()
-                    .chain(arguments.resources())
-                {
-                    if !resources
-                        .get(&reference.object_id)
-                        .is_some_and(|(_, active)| *active)
-                    {
-                        return Err(Status::new(
-                            "invalid_argument",
-                            "RPC resource is provisional",
-                        ));
-                    }
-                }
-            }
-            let stage=context.stage();
-            let arguments = self.schema.convert(&arguments,&self.endpoint.options.limits)?.bytes().to_vec();
-            context.record("encode",stage);
-            drop(call.arguments);
-            self.lifecycle.calls.fetch_add(1, Ordering::AcqRel);
-            let activity = RemoteActivity(self.lifecycle.clone());
-            let result_permit = self
-                .endpoint
-                .outbound_results
-                .clone()
-                .try_acquire_owned()
-                .map_err(|_| Status::exhausted("RPC pending result limit exceeded"))?;
-            let reply = self
-                .endpoint
-                .request(
-                    context.clone(),
-                    Frame {
-                        kind: CALL,
-                        binding: self.id,
-                        call: Some(WireCall {
-                            slot: self
-                                .contract
-                                .methods
-                                .iter()
-                                .position(|method| *method == call.method)
-                                .ok_or_else(|| {
-                                    Status::new("unimplemented", "RPC method is not bound")
-                                })? as u64,
-                            receiver: call.receiver,
-                            arguments,
-                        }),
-                        ..Frame::default()
-                    },
-                )
-                .await?;
-            if reply.kind == DONE {
-                let stage=context.stage();
-                let values = self.schema.parse_owned(reply.values,&self.endpoint.options.limits)?;
-                context.record("decode",stage);
-                if values.resources().next().is_some()
-                {
-                    return Err(Status::protocol("RPC final result contains resources"));
-                }
-                return Ok(PendingResult {
-                    values: Vec::new(), encoded:Some(values),
-                    metadata: reply.metadata,
-                    trailers: reply.trailers,
-                    decision: None,
-                });
-            }
-            let decoded = (|| {
-                let stage=context.stage();
-                let values = self.schema.parse_owned(reply.values,&self.endpoint.options.limits)?;
-                context.record("decode",stage);
-                let mut references = Vec::new();
-                let dropped = self
-                    .drops
-                    .lock()
-                    .unwrap()
-                    .keys()
-                    .copied()
-                    .collect::<std::collections::BTreeSet<_>>();
-                let mut resources = self.resources.lock().unwrap();
-                let mut aliases = BTreeMap::new();
-                for reference in values.resources() {
-                        if reference.epoch != self.epoch {
-                            return Err(Status::protocol(
-                                "RPC reply contains invalid resource identity",
-                            ));
-                        }
-                        if dropped.contains(&reference.object_id) {
-                            return Err(Status::protocol(
-                                "RPC reply contains a resource being dropped",
-                            ));
-                        }
-                        if let Some((stored, active)) = resources.get(&reference.object_id) {
-                            if stored != reference || !*active {
-                                return Err(Status::protocol(
-                                    "RPC reply contains an unconfirmed resource identity",
-                                ));
-                            }
-                            continue;
-                        }
-                        if let Some(stored) = aliases.get(&reference.object_id) {
-                            if stored != reference {
-                                return Err(Status::protocol(
-                                    "RPC reply contains conflicting resource identity",
-                                ));
-                            }
-                            continue;
-                        }
-                        aliases.insert(reference.object_id, reference.clone());
-                        references.push(reference.clone());
-                }
-                if resources.len() + references.len() > self.endpoint.options.limits.max_resources {
-                    return Err(Status::exhausted("RPC resource limit exceeded"));
-                }
-                for reference in &references {
-                    resources.insert(reference.object_id, (reference.clone(), false));
-                }
-                Ok((values, references))
-            })();
-            let (values, references, mut failure) = match decoded {
-                Ok((values, references)) => (Some(values), references, None),
-                Err(error) => (None, Vec::new(), Some(error)),
-            };
-            let result_expiration = self
-                .endpoint
-                .state
-                .lock()
-                .unwrap()
-                .outbound_operations
-                .get(&reply.target_id)
-                .filter(|(expires, _)| *expires > Instant::now())
-                .map(|(_, cancellation)| cancellation.clone())
-                .unwrap_or_else(|| {
-                    let cancellation = Cancellation::default();
-                    cancellation.cancel();
-                    cancellation
-                });
-            if result_expiration.is_cancelled() && failure.is_none() {
-                failure = Some(Status::new(
-                    "unavailable",
-                    "RPC operation lease expired before offer",
-                ));
-            }
-            let (decision, decisions) =
-                oneshot::channel::<(bool, oneshot::Sender<Result<AcceptedResult>>)>();
-            let endpoint = self.endpoint.clone();
-            let closing = self.closing.clone();
-            let binding = self.id;
-            let owned_values = values.clone();
-            let registry = self.resources.clone();
-            let lifecycle = self.lifecycle.clone();
-            let decision_observer=self.endpoint.options.observer.clone();let decision_method=method.clone();
-            self.endpoint.runtime.spawn(async move {
-                let decision = tokio::select! { _ = closing.cancelled() => None, _ = endpoint.stopping.cancelled() => None, _ = result_expiration.cancelled() => None, decision = decisions => decision.ok() };
-                let accept = decision.as_ref().is_some_and(|(accept, _)| *accept);
-                let mut context = CallContext::default();
-                if decision_observer.is_some(){context.observation=Some(Arc::new(super::observation::Observation::default()));}
-                let stage=context.stage();
-                let result = endpoint.request(context.clone(), Frame { kind: DECISION, binding, target_id: reply.target_id, accept, ..Frame::default() }).await;
-                context.record("decision",stage);
-                if let (Some(observer),Some(observed),Some(started))=(decision_observer,&context.observation,stage){observer(observed.event(CallEvent{phase:"decision",call_id:reply.target_id,method:decision_method,side:"client",duration:started.elapsed(),code:result.as_ref().err().map_or_else(String::new,|error|error.code.clone()),request_bytes:0,response_bytes:0,sent_bytes:0,stages:CallStages::default()}));}
-                if result.as_ref().is_err_and(|error| matches!(error.code.as_str(), "canceled" | "deadline_exceeded" | "unavailable")) { closing.cancel(); }
-                endpoint
-                    .state
-                    .lock()
-                    .unwrap()
-                    .outbound_operations
-                    .remove(&reply.target_id);
-                {
-                    let mut registry = registry.lock().unwrap();
-                    for reference in &references {
-                        if accept && result.is_ok() { if let Some((_, active)) = registry.get_mut(&reference.object_id) { *active = true; } }
-                        else { registry.remove(&reference.object_id); }
-                    }
-                }
-                if let Some((_, ack)) = decision {
-                    let result = result.map(|_| {
-                        let release = if accept && !references.is_empty() {
-                            let (release, released) = oneshot::channel::<()>();
-                            let cleanup = endpoint.clone();
-                            let closing = closing.clone();
-                            endpoint.runtime.spawn(async move {
-                                let release = tokio::select! { _ = cleanup.stopping.cancelled() => false, result = released => result.is_ok() };
-                                if release {
-                                    for reference in references {
-                                        let context = CallContext::default();
-                                        let id = reference.object_id;
-                                        if let Err(error) = cleanup.request(context, Frame { kind: DROP, binding, reference: Some(reference), ..Frame::default() }).await {
-                                            if !cleanup.stopping.is_cancelled() { cleanup.record_cleanup(Err(error)); }
-                                            closing.cancel();
-                                        }
-                                        registry.lock().unwrap().remove(&id);
-                                    }
-                                    lifecycle.finalize_if_idle();
-                                }
-                            });
-                            Some(Box::new(move || { let _ = release.send(()); }) as Box<dyn FnOnce() + Send>)
-                        } else { None };
-                        AcceptedResult { values: Vec::new(), encoded:owned_values, release, forwarded: Vec::new() }
-                    });
-                    let _ = ack.send(result);
-                }
-                drop(result_permit);
-                drop(activity);
-            });
-            if let Some(error) = failure {
-                drop(decision);
-                return Err(error);
-            }
-            Ok(PendingResult {
-                values:Vec::new(), encoded:values,
-                metadata: reply.metadata,
-                trailers: reply.trailers,
-                decision: Some(decision),
-            })
-            }.await;
+            let outcome = self.call_remote(context, call, arguments).await;
             if let (Some(observer), Some(observed), Some(started)) =
                 (&self.endpoint.options.observer, observed, started)
             {
                 observer(
                     observed.event(CallEvent {
+                        session_id: 0,
+                        result_id: 0,
                         phase: "call",
                         call_id: 0,
                         method,

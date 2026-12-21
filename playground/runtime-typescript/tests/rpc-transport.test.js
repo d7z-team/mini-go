@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "vitest";
-import { RPCEndpoint, Schema, decodeRPCWireValues } from "../src/rpc/endpoint";
+import { RPCEndpoint, Schema, decodeRPCWireValues, limits } from "../src/rpc/endpoint";
 import { flushRPCSocket } from "../src/rpc/transport";
 import { deferred } from "../src/deferred";
 
@@ -9,6 +9,13 @@ test("binding schema preserves the shared wire corpus", async () => {
   const cases = JSON.parse(
     await readFile(new URL("../../../testdata/rpc/wire/schemas.json", import.meta.url), "utf8"),
   );
+  assert.throws(
+    () => new Schema(Array.from({ length: limits.maxMethods + 1 }, (_, i) => String(i))),
+    {
+      code: "resource_exhausted",
+    },
+  );
+  assert.throws(() => new Schema(["\ud800"]), { code: "invalid_argument" });
   for (const item of cases) {
     const schema = new Schema(item.types),
       values = decodeRPCWireValues(Buffer.from(item.values, "hex"));
@@ -207,6 +214,17 @@ test("65-fragment calls retain buffer ownership and share the data lane fairly",
   };
   try {
     await settle(Promise.all([left.ready, right.ready]));
+    left.outboundLimits.maxMethods = 1;
+    const second = { ...method, contractHash: "b".repeat(64) };
+    for (const oversized of [
+      { ...contract, methods: [method, second] },
+      { ...contract, valueTypes: ["int64", "string"] },
+    ]) {
+      await assert.rejects(settle(left.bind(1, oversized, {})), { code: "resource_exhausted" });
+    }
+    await assert.rejects(settle(left.bind(1, contract, { labels: { a: "1", b: "2" } })), {
+      code: "resource_exhausted",
+    });
     const binding = await settle(left.bind(1, contract, {}));
     left.outboundLimits.maxFrameBytes = 256;
     const source = new Uint8Array(221 * 64).fill(7),
@@ -254,4 +272,63 @@ test("65-fragment calls retain buffer ownership and share the data lane fairly",
     clearInterval(left.maintenance);
     clearInterval(right.maintenance);
   }
+});
+
+test("binding grants follow full method identity and invalid metadata stays local", async () => {
+  const endpoint = new RPCEndpoint(
+    {},
+    () => {},
+    (reason) => assert.fail(reason),
+  );
+  endpoint.readyState.resolve();
+  const methods = ["a", "b"].map((hash) => ({
+    id: "test::Service.Read",
+    service: "test::Service",
+    name: "Read",
+    contractHash: hash.repeat(64),
+    resourceTypeHash: "",
+    final: true,
+  }));
+  const contract = { protocol: "minigo.rpc.contract.v4", methods };
+  const calls = [],
+    closed = [];
+  let delivery = Uint8Array.of(64, 2, 0, 20, 0, 42);
+  endpoint.renew = async () => {};
+  endpoint.request = async (frame) => {
+    if (frame.contract) return { id: 1, reply: { binding: 7, epoch: 1, values: delivery } };
+    if (frame.call) {
+      calls.push([
+        frame.call.slot,
+        frame.call.replyBytes,
+        frame.call.replyDepth,
+        frame.call.replyElements,
+      ]);
+      return { id: 2, reply: { kind: 14, values: Uint8Array.of(0), metadata: {}, trailers: {} } };
+    }
+    closed.push(frame.binding);
+    return { id: 3, reply: {} };
+  };
+  await assert.rejects(endpoint.bind(1, contract, {}), { code: "protocol" });
+  assert.deepEqual(closed, [7]);
+  delivery = Uint8Array.of(64, 2, 1, 20, 0, 42);
+  const binding = await endpoint.bind(2, contract, {});
+  const read = async (method, metadata) => {
+    const call = await endpoint.invoke(3, binding, method, undefined, [], undefined, metadata);
+    await endpoint.accept(call.result);
+  };
+  await read(methods[0], { "trace-id": "ok" });
+  for (const [metadata, code] of [
+    [{ Trace: "x" }, "invalid_argument"],
+    [{ trace: "\ud800" }, "invalid_argument"],
+    [{ trace: "无".repeat(5500) }, "resource_exhausted"],
+  ]) {
+    await assert.rejects(read(methods[1], metadata), { code });
+  }
+  await read(methods[1], {});
+  assert.deepEqual(calls, [
+    [0, 42, 128, 1_000_000],
+    [1, 20, 128, 1_000_000],
+  ]);
+  await endpoint.closeBinding(binding);
+  await endpoint.shutdown();
 });

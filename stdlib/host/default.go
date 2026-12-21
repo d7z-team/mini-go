@@ -20,6 +20,11 @@ type DefaultOptions struct {
 	Stderr       io.Writer
 	Environ      []string
 	Fallback     rpc.Binder
+	Limits       rpc.Limits
+	MaxSessions  int
+	Budget       *rpc.Budget
+	Interceptors []rpc.UnaryInterceptor
+	Observer     rpc.CallObserver
 }
 
 // NewDefault creates the official Go host providers selected by Capabilities.
@@ -68,7 +73,11 @@ func NewDefault(options DefaultOptions) (host *Host, err error) {
 			return nil, fmt.Errorf("standard-library capability %q has no default provider", capability)
 		}
 	}
-	host, err = New(Options{Providers: providers, Fallback: options.Fallback})
+	host, err = New(Options{
+		Providers: providers, Fallback: options.Fallback, Limits: options.Limits,
+		MaxSessions: options.MaxSessions, Budget: options.Budget,
+		Interceptors: options.Interceptors, Observer: options.Observer,
+	})
 	if err != nil {
 		providers = nil // New already rolled back transferred cleanup functions.
 	}

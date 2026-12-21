@@ -140,11 +140,12 @@ pub struct RouterStatus {
 }
 
 impl Router {
-    pub fn new(runtime: Handle, limits: Limits, authorizer: Option<Authorizer>) -> Self {
+    pub fn new(runtime: Handle, limits: Limits, authorizer: Option<Authorizer>) -> Result<Self> {
+        limits.validate()?;
         let (changed, _) = watch::channel(0);
         let mut identity = [0u8; 16];
         getrandom::fill(&mut identity).expect("RPC Router requires OS randomness");
-        Self {
+        Ok(Self {
             owner: Arc::new(Owner {
                 id: identity.iter().map(|byte| format!("{byte:02x}")).collect(),
                 runtime,
@@ -162,7 +163,7 @@ impl Router {
                     round_robin: BTreeMap::new(),
                 }),
             }),
-        }
+        })
     }
     pub fn register(
         &self,
@@ -687,6 +688,7 @@ impl Binder for Router {
             if request.hops < 0 {
                 return Err(Status::exhausted("RPC Router hop limit exceeded"));
             }
+            request.options.validate(&self.owner.limits)?;
             request.contract = request.contract.normalized(&self.owner.limits)?;
             if let Some(authorizer) = &self.owner.authorizer {
                 authorizer(
@@ -913,6 +915,9 @@ struct RegisteredLease {
     done: watch::Receiver<Option<Result<()>>>,
 }
 impl ProviderLease for RegisteredLease {
+    fn delivery_limits(&self, m: &Method) -> (usize, usize) {
+        self.lease.delivery_limits(m)
+    }
     fn invoke_encoded(
         &self,
         context: CallContext,

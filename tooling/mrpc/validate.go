@@ -163,19 +163,23 @@ func Validate(files []File) []Diagnostic {
 	return NormalizeDiagnostics(diagnostics)
 }
 
-// ValidateDependencies verifies imported type references against already
-// parsed catalogs keyed by the import strings used by the source files.
+// ValidateDependencies checks imported types and options that depend on resolved results.
 func ValidateDependencies(catalog Catalog, dependencies map[string]Catalog) []Diagnostic {
 	var diagnostics []Diagnostic
+	catalog.Dependencies = dependencies
+	reservations := strings.Fields(catalog.Options["reserve_reply"])
+	var optionSpan Span
+	dataOnly := make(map[string]bool)
 	for _, file := range catalog.Files {
-		imports := make(map[string]Catalog)
-		for _, imported := range file.Imports {
-			dependency, ok := dependencies[imported.Path]
-			if !ok {
-				diagnostics = append(diagnostics, Diagnostic{Code: "mrpc.import.missing", Severity: SeverityError, Message: fmt.Sprintf("missing imported contract %q", imported.Path), Primary: imported.PathSpan})
-				continue
+		for _, option := range file.Options {
+			if option.Name == "reserve_reply" {
+				optionSpan = option.ValueSpan
 			}
-			imports[imported.Alias] = dependency
+		}
+		for _, imported := range file.Imports {
+			if _, ok := dependencies[imported.Path]; !ok {
+				diagnostics = append(diagnostics, Diagnostic{Code: "mrpc.import.missing", Severity: SeverityError, Message: fmt.Sprintf("missing imported contract %q", imported.Path), Primary: imported.PathSpan})
+			}
 		}
 		var checkType func(string, Type, bool)
 		checkType = func(owner string, typ Type, allowDirectResource bool) {
@@ -191,10 +195,10 @@ func ValidateDependencies(catalog Catalog, dependencies map[string]Catalog) []Di
 			if typ.Qualifier == "" {
 				return
 			}
-			dependency, ok := imports[typ.Qualifier]
-			if !ok || !catalogHasType(dependency, typ.Name) {
+			resolved, err := catalog.resolveInFile(file, typ)
+			if err != nil {
 				diagnostics = append(diagnostics, Diagnostic{Code: "mrpc.type.unknown", Severity: SeverityError, Message: fmt.Sprintf("%s uses unknown type %s", owner, typ.String()), Primary: typ.Span})
-			} else if catalogHasResource(dependency, typ.Name) && !allowDirectResource {
+			} else if resolved.Resource != nil && !allowDirectResource {
 				diagnostics = append(diagnostics, Diagnostic{Code: "mrpc.resource.nested", Severity: SeverityError, Message: owner + " uses a resource outside a direct method field", Primary: typ.Span})
 			}
 		}
@@ -203,71 +207,45 @@ func ValidateDependencies(catalog Catalog, dependencies map[string]Catalog) []Di
 				checkType("message "+message.Name, field.Type, false)
 			}
 		}
-		for _, resource := range file.Resources {
-			for _, method := range resource.Methods {
-				for _, field := range append(append([]Field(nil), method.Params...), method.Results...) {
-					checkType("resource "+resource.Name+"."+method.Name, field.Type, true)
+		checkMethods := func(kind, owner string, methods []Method) {
+			for _, method := range methods {
+				name := owner + "." + method.Name
+				for _, field := range method.Params {
+					checkType(kind+name, field.Type, true)
+				}
+				for _, field := range method.Results {
+					checkType(kind+name, field.Type, true)
+				}
+				if len(reservations) > 0 && catalog.DataOnlyResults(file, method) {
+					dataOnly[name] = true
 				}
 			}
+		}
+		for _, resource := range file.Resources {
+			checkMethods("resource ", resource.Name, resource.Methods)
 		}
 		for _, service := range file.Services {
-			for _, method := range service.Methods {
-				for _, field := range append(append([]Field(nil), method.Params...), method.Results...) {
-					checkType("service "+service.Name+"."+method.Name, field.Type, true)
-				}
-			}
+			checkMethods("service ", service.Name, service.Methods)
 		}
+	}
+	for _, name := range reservations {
+		if !dataOnly[name] {
+			diagnostics = append(diagnostics, Diagnostic{
+				Code: "mrpc.option.reserve_reply", Severity: SeverityError, Primary: optionSpan,
+				Message: fmt.Sprintf("reserve_reply requires unique data-only methods, got %q", name),
+			})
+		}
+		delete(dataOnly, name)
 	}
 	return NormalizeDiagnostics(diagnostics)
 }
 
-func catalogHasType(catalog Catalog, name string) bool {
-	for _, file := range catalog.Files {
-		for _, enum := range file.Enums {
-			if enum.Name == name {
-				return true
-			}
-		}
-		for _, message := range file.Messages {
-			if message.Name == name {
-				return true
-			}
-		}
-		for _, resource := range file.Resources {
-			if resource.Name == name {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func catalogHasResource(catalog Catalog, name string) bool {
-	for _, file := range catalog.Files {
-		for _, resource := range file.Resources {
-			if resource.Name == name {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 func invalidResourcePosition(typ Type, local map[string]string, allowDirect bool) bool {
 	if typ.Kind == TypeName {
-		return typ.Qualifier == "" && local[typ.Name] == "resource" && !allowDirect
+		return !allowDirect && typ.Qualifier == "" && local[typ.Name] == "resource"
 	}
-	var nested func(Type) bool
-	nested = func(value Type) bool {
-		if value.Kind == TypeName {
-			return value.Qualifier == "" && local[value.Name] == "resource"
-		}
-		if value.Key != nil && nested(*value.Key) {
-			return true
-		}
-		return value.Elem != nil && nested(*value.Elem)
-	}
-	return nested(typ)
+	return typ.Key != nil && invalidResourcePosition(*typ.Key, local, false) ||
+		typ.Elem != nil && invalidResourcePosition(*typ.Elem, local, false)
 }
 
 func validateTypeReference(typ Type, local, imports map[string]string) bool {

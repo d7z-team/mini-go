@@ -79,7 +79,9 @@ impl UnaryInvoker for Intercepted {
     }
 }
 
+static SESSION_IDS: AtomicU64 = AtomicU64::new(1);
 pub struct HostOptions {
+    pub budget: Arc<Budget>,
     pub observer: Option<CallObserver>,
     pub runtime: Handle,
     pub providers: Vec<Arc<dyn Provider>>,
@@ -95,6 +97,7 @@ impl HostOptions {
         let limits = Limits::default();
         Self {
             observer: None,
+            budget: Budget::new(128 << 20, 256).expect("valid host budget"),
             runtime,
             providers: Vec::new(),
             fallback: None,
@@ -265,6 +268,12 @@ impl ffi::Bridge for Host {
         }
         let (done, receiver) = watch::channel(None);
         let state = Arc::new(SessionState {
+            storage: ResourceStorage::new(&self.options.limits, Some(self.options.budget.clone())),
+            session_id: SESSION_IDS.fetch_add(1, Ordering::Relaxed),
+            next_call: AtomicU64::new(1),
+            controls: Arc::new(Semaphore::new(self.options.limits.max_pending_controls)),
+            control_bytes: Arc::new(Semaphore::new(self.options.limits.max_in_flight_bytes)),
+            accepts: Arc::new(Semaphore::new(self.options.limits.max_bindings)),
             options: self.options.clone(),
             binder: self.binder.clone(),
             closing: ffi::Cancellation::default(),
@@ -286,6 +295,14 @@ impl ffi::Bridge for Host {
             let _calls = owner
                 .calls
                 .acquire_many(owner.options.limits.max_pending_calls as u32)
+                .await;
+            let _controls = owner
+                .controls
+                .acquire_many(owner.options.limits.max_pending_controls as u32)
+                .await;
+            let _accepts = owner
+                .accepts
+                .acquire_many(owner.options.limits.max_bindings as u32)
                 .await;
             let results = std::mem::take(&mut *owner.results.lock().unwrap());
             for result in results.into_values() {
@@ -332,6 +349,8 @@ impl Lease {
     }
 }
 struct HeldResult {
+    call_id: u64,
+    _shared: super::budget::BudgetBytes,
     method: Method,
     lease: u64,
     result: PendingResult,
@@ -339,6 +358,12 @@ struct HeldResult {
     _bytes: OwnedSemaphorePermit,
 }
 struct SessionState {
+    storage: ResourceStorage,
+    session_id: u64,
+    next_call: AtomicU64,
+    controls: Arc<Semaphore>,
+    control_bytes: Arc<Semaphore>,
+    accepts: Arc<Semaphore>,
     options: Arc<HostOptions>,
     binder: Arc<dyn Binder>,
     closing: ffi::Cancellation,
@@ -366,8 +391,10 @@ impl SessionState {
         self: &Arc<Self>,
         context: CallContext,
         request: FfiRequest,
+        completion: &ffi::Completion,
     ) -> Result<ffi::Reply> {
         let mut response = FfiResponse::default();
+        let mut _grant = None;
         let mut accepted = None;
         let mut event = None;
         let mut discard: Option<Box<dyn FnOnce() + Send>> = None;
@@ -413,6 +440,15 @@ impl SessionState {
                             },
                         )
                         .await?;
+                    let mut w = super::wire::Encoder::default();
+                    w.uint(
+                        routes
+                            .delivery
+                            .args
+                            .min(self.options.limits.max_message_bytes)
+                            as u64,
+                    );
+                    response.payload = w.0;
                     LeaseValue::Routes(routes)
                 };
                 let (done, receiver) = watch::channel(None);
@@ -448,7 +484,9 @@ impl SessionState {
             }
             "call" | "call_data" | "call_owned" => {
                 let mut context = context;
+                let mut call_id = 0;
                 if self.options.observer.is_some() {
+                    call_id = self.next_call.fetch_add(1, Ordering::Relaxed);
                     context.observation =
                         Some(Arc::new(super::observation::Observation::default()));
                 }
@@ -470,6 +508,27 @@ impl SessionState {
                     let LeaseValue::Routes(routes) = &lease.value else {
                         return Err(Status::new("invalid_argument", "RPC lease is a provider"));
                     };
+                    if let Some(&want) = routes.delivery.replies.get(&method) {
+                        let header = FfiResponse::default().encode().len() - 1;
+                        let grant = WriteGrant::reserve(
+                            &self.result_bytes,
+                            Some(&self.options.budget),
+                            self.options
+                                .limits
+                                .max_message_bytes
+                                .min(header.saturating_add(raw_size(want))),
+                        )?;
+                        let bytes = completion.reserve_reply(grant.bytes.num_permits());
+                        let max = raw_capacity(bytes.saturating_sub(header));
+                        if max == 0 {
+                            return Err(Status::exhausted("RPC reply does not fit"));
+                        }
+                        context.storage = Some(self.storage.clone());
+                        context.reply_bytes = Some(max);
+                        context.reply_schema =
+                            Some((routes.schema().clone(), self.options.limits.clone()));
+                        _grant = Some(grant.settle(bytes)?);
+                    }
                     let mut invoke: Arc<dyn UnaryInvoker> = Arc::new(BoundInvoker(routes.clone()));
                     for interceptor in self.options.interceptors.iter().rev() {
                         invoke = Arc::new(Intercepted {
@@ -544,6 +603,11 @@ impl SessionState {
                         results.insert(
                             id,
                             HeldResult {
+                                call_id,
+                                _shared: self
+                                    .options
+                                    .budget
+                                    .reserve_bytes(response.payload.len())?,
                                 method: method.clone(),
                                 lease: request.lease,
                                 result,
@@ -559,6 +623,16 @@ impl SessionState {
                         }));
                         response.request_id = id;
                     } else {
+                        if _grant.is_none() {
+                            let size = FfiResponse::default().encode().len() - 1
+                                + raw_size(response.payload.len());
+                            let grant = WriteGrant::reserve(
+                                &self.result_bytes,
+                                Some(&self.options.budget),
+                                size,
+                            )?;
+                            _grant = Some(grant.settle(size)?);
+                        }
                         accepted = Some(result.accept().await?);
                     }
                     Ok(())
@@ -570,7 +644,9 @@ impl SessionState {
                     observer(
                         observed.event(CallEvent {
                             phase: "call",
-                            call_id: response.request_id,
+                            call_id,
+                            session_id: self.session_id,
+                            result_id: response.request_id,
                             method,
                             side: "client",
                             duration: started.elapsed(),
@@ -612,7 +688,9 @@ impl SessionState {
                         let duration = started.elapsed();
                         observer(CallEvent {
                             phase: "decision",
-                            call_id: request.request_id,
+                            call_id: result.call_id,
+                            session_id: self.session_id,
+                            result_id: request.request_id,
                             method: result.method,
                             side: "client",
                             duration,
@@ -753,8 +831,10 @@ impl Drop for Session {
 impl Session {
     fn start_request(
         &self,
+        payload_size: usize,
         cancellation: ffi::Cancellation,
-        request: FfiRequest,
+        operation: &str,
+        decode: impl FnOnce() -> Result<FfiRequest>,
         completion: ffi::Completion,
     ) -> std::result::Result<Box<dyn ffi::Call>, RuntimeError> {
         if self.0.closing.is_cancelled() {
@@ -764,12 +844,61 @@ impl Session {
                 "RPC session closed",
             ));
         }
-        let call = self
-            .0
-            .calls
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| RuntimeError::new("ffi_limit", "$rpc", "RPC call limit exceeded"))?;
+        let control = matches!(
+            operation,
+            "respond" | "close" | "close_provider" | "accept_result" | "discard_result" | "release"
+        );
+        let accept = operation == "accept";
+        let pool = if control {
+            &self.0.controls
+        } else if accept {
+            &self.0.accepts
+        } else {
+            &self.0.calls
+        };
+        let bytes = if control {
+            &self.0.control_bytes
+        } else {
+            &self.0.result_bytes
+        };
+        let admission = (|| {
+            let n = payload_size
+                .checked_add(FFI_ROUTE.len())
+                .and_then(|v| u32::try_from(v).ok())?;
+            if payload_size > self.0.options.limits.max_message_bytes {
+                return None;
+            }
+            let local = pool.clone().try_acquire_owned().ok()?;
+            let bytes = bytes.clone().try_acquire_many_owned(n).ok()?;
+            let budget = &self.0.options.budget;
+            let shared = if control {
+                budget.reserve_control_bytes(n as usize)
+            } else {
+                budget.reserve_bytes(n as usize)
+            }
+            .ok()?;
+            let active = if control || accept {
+                None
+            } else {
+                Some(budget.calls.clone().try_acquire_owned().ok()?)
+            };
+            Some((local, bytes, shared, active))
+        })();
+        let Some(call) = admission else {
+            completion.complete(ffi::Reply::new(
+                FfiResponse {
+                    code: "resource_exhausted".into(),
+                    message: "RPC host admission limit exceeded".into(),
+                    ..FfiResponse::default()
+                }
+                .encode(),
+                None,
+                None,
+            ));
+            return Ok(Box::new(HostCall(cancellation)));
+        };
+        let request = decode()
+            .map_err(|error| RuntimeError::new("ffi_protocol", "$rpc", error.to_string()))?;
         if request.version != FFI_PROTOCOL || request.timeout_nanos < 0 {
             return Err(RuntimeError::new(
                 "ffi_protocol",
@@ -779,14 +908,23 @@ impl Session {
         }
         let owner = self.0.clone();
         let canceled = cancellation.clone();
+        let deadline = if request.timeout_nanos > 0 {
+            Some(
+                Instant::now()
+                    .checked_add(Duration::from_nanos(request.timeout_nanos as u64))
+                    .ok_or_else(|| RuntimeError::new("ffi_protocol", "$rpc", "timeout overflow"))?,
+            )
+        } else {
+            None
+        };
         self.0.options.runtime.spawn(async move {
-            let context = CallContext { cancellation, deadline: (request.timeout_nanos > 0).then(|| Instant::now()+Duration::from_nanos(request.timeout_nanos as u64)), ..CallContext::default() };
+            let context = CallContext { cancellation, deadline, ..CallContext::default() };
             let reply = tokio::select! {
                 _ = owner.closing.cancelled() => Err(Status::new("unavailable", "RPC session closed")),
-                result = context.run(super::binding::invoke_user(owner.handle(context.clone(), request))) => result,
+                result = context.run(super::binding::invoke_user(owner.handle(context.clone(), request,&completion))) => result,
             };
             let reply = reply.unwrap_or_else(|error| ffi::Reply::new(FfiResponse { code: error.code, message: error.message, ..FfiResponse::default() }.encode(), None, None));
-            completion.complete(reply); drop(call);
+            drop(call); completion.complete(reply);
         });
         Ok(Box::new(HostCall(canceled)))
     }
@@ -805,9 +943,23 @@ impl ffi::Session for Session {
                 "RPC route unavailable",
             ));
         }
-        let request = FfiRequest::decode(&request.payload, &self.0.options.limits)
-            .map_err(|error| RuntimeError::new("ffi_protocol", "$rpc", error.to_string()))?;
-        self.start_request(cancellation, request, completion)
+        let size = request.payload.len();
+        // Borrow only the operation prefix until work and byte permits are held.
+        let operation = super::wire::Decoder::new(&request.payload, usize::MAX)
+            .and_then(|mut d| {
+                d.raw()?;
+                d.raw()
+            })
+            .ok()
+            .and_then(|raw| std::str::from_utf8(raw).ok())
+            .unwrap_or("");
+        self.start_request(
+            size,
+            cancellation,
+            operation,
+            || FfiRequest::decode(&request.payload, &self.0.options.limits),
+            completion,
+        )
     }
     fn start_import(
         &self,
@@ -851,15 +1003,19 @@ impl ffi::Session for Session {
             type_hash: d.receiver_hash,
         });
         self.start_request(
+            input.payload.len(),
             cancellation,
-            FfiRequest {
-                operation: format!("call_{}", d.ownership),
-                method,
-                receiver,
-                lease: input.lease,
-                timeout_nanos: input.timeout_nanos,
-                payload: input.payload,
-                ..Default::default()
+            "call",
+            || {
+                Ok(FfiRequest {
+                    operation: format!("call_{}", d.ownership),
+                    method,
+                    receiver,
+                    lease: input.lease,
+                    timeout_nanos: input.timeout_nanos,
+                    payload: input.payload,
+                    ..Default::default()
+                })
             },
             completion,
         )

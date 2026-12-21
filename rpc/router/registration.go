@@ -315,6 +315,13 @@ func (l *registrationLease) attach(routes *rpc.RouteSet) bool {
 	return true
 }
 
+func (l *registrationLease) DeliveryLimits(method rpc.Method) (int, int) {
+	if policy, ok := l.provider.(rpc.DeliveryPolicy); ok {
+		return policy.DeliveryLimits(method)
+	}
+	return 0, 0
+}
+
 func (l *registrationLease) Invoke(ctx context.Context, method rpc.Method, arguments []rpc.Value) (*rpc.ProviderResult, error) {
 	l.mu.Lock()
 	provider := l.provider

@@ -7,9 +7,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 pub const CONTRACT_PROTOCOL: &str = "minigo.rpc.contract.v4";
-pub const FFI_PROTOCOL: &str = "minigo.mrpc.ffi/v6";
+pub const FFI_PROTOCOL: &str = "minigo.mrpc.ffi/v7";
 pub const FFI_ROUTE: &str = "minigo.mrpc/v2";
-pub const ENDPOINT_PROTOCOL: &str = "minigo.rpc.endpoint.v13";
+pub const ENDPOINT_PROTOCOL: &str = "minigo.rpc.endpoint.v14";
 
 /// Stable wire codes. Status retains a String so unknown peer codes can be forwarded.
 pub mod codes {
@@ -123,7 +123,7 @@ impl Contract {
         if self.methods.is_empty() {
             return Err(Status::new("invalid_argument", "RPC contract is empty"));
         }
-        if self.methods.len() > limits.max_methods {
+        if self.methods.len() > limits.max_methods || self.value_types.len() > limits.max_methods {
             return Err(Status::exhausted("RPC contract limit exceeded"));
         }
         let mut methods = self.methods.clone();
@@ -135,8 +135,7 @@ impl Contract {
             return Err(Status::new("invalid_argument", "duplicate RPC method"));
         }
         let types = self.value_types.clone();
-        if types.len() > limits.max_methods
-            || types.iter().any(String::is_empty)
+        if types.iter().any(String::is_empty)
             || types
                 .iter()
                 .collect::<std::collections::BTreeSet<_>>()
@@ -180,6 +179,17 @@ pub struct BindOptions {
     pub affinity_key: String,
     pub labels: BTreeMap<String, String>,
 }
+impl BindOptions {
+    pub fn validate(&self, limits: &Limits) -> Result<()> {
+        if self.labels.len() > limits.max_methods {
+            return Err(Status::exhausted("RPC label limit exceeded"));
+        }
+        if self.labels.keys().any(String::is_empty) {
+            return Err(Status::new("invalid_argument", "invalid RPC label"));
+        }
+        Ok(())
+    }
+}
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PeerInfo {
     pub identity: String,
@@ -207,6 +217,10 @@ impl BindRequest {
 
 #[derive(Clone, Default)]
 pub struct CallContext {
+    pub(crate) storage: Option<super::ResourceStorage>,
+    pub(crate) reply_bytes: Option<usize>,
+    pub(crate) reply_schema: Option<(super::Schema, Limits)>,
+    pub(crate) slot: u64,
     pub(crate) observation: Option<Arc<super::observation::Observation>>,
     pub metadata: BTreeMap<String, String>,
     pub response_metadata: Arc<std::sync::Mutex<ResponseMetadata>>,
@@ -248,6 +262,8 @@ pub fn validate_metadata(metadata: &BTreeMap<String, String>) -> Result<()> {
 pub struct CallEvent {
     pub phase: &'static str,
     pub call_id: u64,
+    pub session_id: u64,
+    pub result_id: u64,
     pub method: Method,
     pub side: &'static str,
     pub duration: std::time::Duration,

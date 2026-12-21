@@ -16,30 +16,43 @@ type Schema struct {
 
 // NewSchema prepares the immutable vocabulary used by a binding codec.
 func NewSchema(types []string, limits Limits) (*Schema, error) {
-	limits = normalizeLimits(limits)
-	if len(types) > limits.MaxMethods {
-		return nil, StatusError{Code: CodeResourceExhausted, Message: "RPC schema type limit exceeded"}
+	if err := ValidateLimits(limits); err != nil {
+		return nil, err
 	}
-	schema := &Schema{types: append([]string(nil), types...), limits: limits}
+	limits = normalizeLimits(limits)
+	slots, err := indexSchemaTypes(types, limits.MaxMethods)
+	if err != nil {
+		return nil, err
+	}
 	var identity wireEncoder
 	for _, typ := range types {
 		identity.String(typ)
 	}
-	schema.identity = sha256.Sum256(identity.data)
+	return &Schema{
+		// A nil type table selects inline type names in the decoder.
+		types: append([]string(nil), types...), slots: slots, limits: limits,
+		identity: sha256.Sum256(identity.data),
+	}, nil
+}
+
+func indexSchemaTypes(types []string, limit int) (map[string]uint64, error) {
 	if len(types) == 0 {
-		return schema, nil
+		return nil, nil
 	}
-	schema.slots = make(map[string]uint64, len(types))
+	if len(types) > limit {
+		return nil, StatusError{Code: CodeResourceExhausted, Message: "RPC schema type limit exceeded"}
+	}
+	slots := make(map[string]uint64, len(types))
 	for i, typ := range types {
 		if typ == "" || !utf8.ValidString(typ) {
-			return nil, StatusError{Code: CodeInvalidArgument, Message: "RPC schema type is empty"}
+			return nil, StatusError{Code: CodeInvalidArgument, Message: "invalid RPC schema type"}
 		}
-		if _, ok := schema.slots[typ]; ok {
+		if _, ok := slots[typ]; ok {
 			return nil, StatusError{Code: CodeInvalidArgument, Message: "duplicate RPC schema type"}
 		}
-		schema.slots[typ] = uint64(i)
+		slots[typ] = uint64(i)
 	}
-	return schema, nil
+	return slots, nil
 }
 
 // Encode writes one complete canonical payload using the bound type slots.

@@ -903,7 +903,17 @@ impl Instance {
             Select(payload) => return self.execute_select(payload),
             CallImport(import) => {
                 let payload = self.running.pop()?;
-                let payload = self.slice_bytes(&payload)?;
+                let length = match &payload.data {
+                    Data::Slice(s) => s.length,
+                    Data::Nil => 0,
+                    _ => {
+                        return Err(RuntimeError::new(
+                            "type_error",
+                            "ffi",
+                            "expected byte slice",
+                        ));
+                    }
+                };
                 let (route, handles) = if import.route.is_empty() {
                     let route = self.running.pop()?;
                     let Data::String(route) = route.data else {
@@ -935,13 +945,19 @@ impl Instance {
                     (import.route.clone(), Some((handles, timeout)))
                 };
                 let error = if let Some(session) = &self.ffi_session {
-                    let request_bytes =
-                        route.len().checked_add(payload.len()).ok_or_else(|| {
-                            RuntimeError::new("boundary_limit", "ffi", "request size overflow")
-                        })?;
+                    let request_bytes = route.len().checked_add(length).ok_or_else(|| {
+                        RuntimeError::new("boundary_limit", "ffi", "request size overflow")
+                    })?;
                     let (id, cancellation, completion) = self
                         .ffi_calls
                         .reserve(request_bytes, self.limits.max_ffi_result_bytes)?;
+                    let payload = match self.slice_bytes(&payload) {
+                        Ok(bytes) => bytes,
+                        Err(err) => {
+                            self.ffi_calls.cancel(id);
+                            return Err(err);
+                        }
+                    };
                     let started = if let Some(([lease, epoch, object], timeout_nanos)) = handles {
                         session.start_import(
                             cancellation,

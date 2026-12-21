@@ -314,6 +314,68 @@ async fn typed_filesystem_preserves_faults_cursors_and_nil_resources() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn short_pages_preserve_directory_order_and_file_cursor() {
+    let runtime = tokio::runtime::Handle::current();
+    let pool = host::BlockingPool::new(runtime.clone(), 2).unwrap();
+    let mut files: BTreeMap<Vec<u8>, Vec<u8>> = (0..160)
+        .map(|i| (format!("dir/{i:03}").into_bytes(), Vec::new()))
+        .collect();
+    files.insert(b"input".to_vec(), vec![7; 16384]);
+    let provider = FilesystemProvider {
+        backend: MemoryFilesystem::new(files).unwrap(),
+        pool: pool.clone(),
+    }
+    .provider()
+    .unwrap();
+    let limits = Limits {
+        max_message_bytes: 4096,
+        max_value_elements: 256,
+        ..Limits::default()
+    };
+    let binder = LocalBinder::new(runtime, limits, vec![provider]).unwrap();
+    let client = OsFilesystemClient::bind(CallContext::default(), &binder, BindOptions::default())
+        .await
+        .unwrap();
+    let file = client
+        .open(CallContext::default(), "input".into(), 0, 0)
+        .await
+        .unwrap()
+        .0
+        .unwrap();
+    let (data, error) = file.read(CallContext::default(), 1 << 30).await.unwrap();
+    let data = data.unwrap();
+    assert!(error.code.is_empty() && !data.is_empty() && data.len() < 4096);
+    assert_eq!(
+        file.seek(CallContext::default(), 0, 1).await.unwrap().0,
+        data.len() as i64
+    );
+    file.close(CallContext::default()).await.unwrap();
+    let dir = client
+        .open(CallContext::default(), "dir".into(), 0, 0)
+        .await
+        .unwrap()
+        .0
+        .unwrap();
+    let mut seen = 0;
+    loop {
+        let (page, fault) = dir.read_dir(CallContext::default(), 256).await.unwrap();
+        if fault.code == "eof" {
+            break;
+        }
+        let page = page.unwrap();
+        assert!(fault.code.is_empty() && !page.is_empty());
+        for item in page {
+            assert_eq!(item.name, format!("{seen:03}").as_bytes());
+            seen += 1;
+        }
+    }
+    assert_eq!(seen, 160);
+    dir.close(CallContext::default()).await.unwrap();
+    client.close().await.unwrap();
+    pool.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn console_and_environment_use_caller_owned_inputs() {
     let pool = host::BlockingPool::new(tokio::runtime::Handle::current(), 4).unwrap();
     let output = Arc::new(Mutex::new(Vec::<u8>::new()));
@@ -563,7 +625,7 @@ async fn console_preserves_partial_data_with_eof_and_io_fault() {
                 .unwrap();
         let (data, fault) = client.read(CallContext::default(), 2).await.unwrap();
         assert_eq!(data, Some(b"x".to_vec()));
-        assert_eq!(fault.code, if eof { "" } else { "io" });
+        assert_eq!(fault.code, if eof { "eof" } else { "io" });
         client.close().await.unwrap();
         pool.shutdown().await.unwrap();
     }

@@ -266,9 +266,34 @@ impl OsFilesystemHandler for FilesystemProvider {
         })
     }
 }
+fn budget_fault(w: &mut ValueEncoder) -> Result<()> {
+    Fault {
+        code: "unsupported".into(),
+        message: vec![0; 64],
+        op: "readdirent".into(),
+        path: vec![0; 128],
+    }
+    .write(w)
+}
+fn stream_fault(mut f: Fault) -> Fault {
+    f.message.truncate(64);
+    if f.path.len() > 128 {
+        f.path.clear()
+    }
+    if f.code.len() > 11 {
+        f.code = "io".into()
+    }
+    if f.op.len() > 10 {
+        f.op.clear()
+    }
+    f
+}
 fn checked_read(file: &dyn File, size: i64, offset: Option<i64>) -> (Option<Vec<u8>>, Fault) {
-    if !(0..=64 << 20).contains(&size) || offset.is_some_and(|x| x < 0) {
+    if size < 0 || offset.is_some_and(|x| x < 0) {
         return (None, fault("invalid"));
+    }
+    if size == 0 {
+        return (Some(Vec::new()), fault(""));
     }
     let (bytes, mut result) = file.read(size, offset);
     let n = bytes.as_ref().map_or(0, Vec::len);
@@ -278,16 +303,24 @@ fn checked_read(file: &dyn File, size: i64, offset: Option<i64>) -> (Option<Vec<
     if offset.is_some() && n < size as usize && result.code.is_empty() {
         result = fault("io")
     }
-    (bytes, result)
+    (bytes, stream_fault(result))
 }
 fn checked_write(file: &dyn File, data: &[u8], offset: Option<i64>) -> (i64, Fault) {
     let (n, result) = file.write(data, offset);
     if n < 0 || n as usize > data.len() {
         return (0, fault("invalid"));
     }
-    (n, result)
+    (n, stream_fault(result))
+}
+#[derive(Default)]
+struct DirectoryPage {
+    charge: Option<RetainedBytes>,
+    too_large: bool,
+    pending: Option<Metadata>,
+    error: Option<Fault>,
 }
 struct FileBinding {
+    directory: Arc<std::sync::Mutex<DirectoryPage>>,
     file: Arc<dyn File>,
     pool: Arc<BlockingPool>,
     closing: crate::ffi::Cancellation,
@@ -303,6 +336,7 @@ impl FileBinding {
                 .map_err(|error| Status::new(error.code, String::from_utf8_lossy(&error.message)))
         });
         Self {
+            directory: Default::default(),
             file,
             pool,
             closing,
@@ -323,6 +357,7 @@ impl OsFileHandleHandler for FileBinding {
     ) -> BoxFuture<'_, Result<(Option<Vec<u8>>, Fault)>> {
         Box::pin(async move {
             context.check()?;
+            let size = size.min(super::stream_capacity(&context, true, budget_fault)?);
             let file = self.file.clone();
             self.pool
                 .run(move || checked_read(&*file, size, None))
@@ -337,6 +372,7 @@ impl OsFileHandleHandler for FileBinding {
     ) -> BoxFuture<'_, Result<(Option<Vec<u8>>, Fault)>> {
         Box::pin(async move {
             context.check()?;
+            let size = size.min(super::stream_capacity(&context, true, budget_fault)?);
             let file = self.file.clone();
             self.pool
                 .run(move || checked_read(&*file, size, Some(offset)))
@@ -350,6 +386,7 @@ impl OsFileHandleHandler for FileBinding {
     ) -> BoxFuture<'_, Result<(i64, Fault)>> {
         Box::pin(async move {
             context.check()?;
+            super::stream_capacity(&context, false, budget_fault)?;
             let file = self.file.clone();
             self.pool
                 .run(move || checked_write(&*file, &data.unwrap_or_default(), None))
@@ -364,6 +401,7 @@ impl OsFileHandleHandler for FileBinding {
     ) -> BoxFuture<'_, Result<(i64, Fault)>> {
         Box::pin(async move {
             context.check()?;
+            super::stream_capacity(&context, false, budget_fault)?;
             let file = self.file.clone();
             self.pool
                 .run(move || checked_write(&*file, &data.unwrap_or_default(), Some(offset)))
@@ -379,10 +417,17 @@ impl OsFileHandleHandler for FileBinding {
         Box::pin(async move {
             context.check()?;
             let file = self.file.clone();
+            let directory = self.directory.clone();
             self.pool
-                .run(move || match file.seek(offset, whence) {
-                    Ok(value) => (value, fault("")),
-                    Err(error) => (0, error),
+                .run(move || {
+                    let mut d = directory.lock().unwrap();
+                    match file.seek(offset, whence) {
+                        Ok(value) => {
+                            *d = DirectoryPage::default();
+                            (value, fault(""))
+                        }
+                        Err(error) => (0, error),
+                    }
                 })
                 .await
         })
@@ -407,20 +452,81 @@ impl OsFileHandleHandler for FileBinding {
         Box::pin(async move {
             context.check()?;
             let file = self.file.clone();
+            if count <= 0 {
+                return Err(Status::exhausted("RPC directory page must be bounded"));
+            }
+            let directory = self.directory.clone();
+            let count = count.min(256) as usize;
+            let mut w = super::reply_writer(&context)?;
+            budget_fault(&mut w)?;
+            w.begin("[]std.os.v1.fileMetadata", ValueKind::Slice)?;
+            w.uint(count as u64)?;
             self.pool
                 .run(move || {
-                    let (entries, mut result) = file.read_dir(count.max(0));
-                    if count <= 0 && result.code == "eof" {
-                        result = fault("");
-                    } else if count > 0
-                        && entries.as_ref().is_none_or(Vec::is_empty)
-                        && result.code.is_empty()
-                    {
-                        result = fault("eof");
+                    let mut page = directory.lock().unwrap();
+                    if page.too_large {
+                        return Err(Status::exhausted("RPC directory entry exceeds page"));
                     }
-                    (entries, result)
+                    let mut entries = Vec::new();
+                    while entries.len() < count {
+                        context.check()?;
+                        if page.pending.is_none() && page.error.is_none() {
+                            let (values, f) = file.read_dir(1);
+                            page.pending =
+                                values.and_then(|mut items| items.pop()).map(|mut item| {
+                                    item.info_fault = item.info_fault.map(stream_fault);
+                                    item
+                                });
+                            if !f.code.is_empty() {
+                                page.error = Some(stream_fault(f))
+                            } else if page.pending.is_none() {
+                                page.error = Some(fault("eof"))
+                            }
+                        }
+                        if let Some(item) = &page.pending {
+                            if item.write(&mut w).is_err() {
+                                if page.charge.is_none() {
+                                    let charge = (|| {
+                                        let (schema, limits) = context.reply_schema.as_ref()?;
+                                        let mut pending = schema.encoder(2, limits).ok()?;
+                                        item.write(&mut pending).ok()?;
+                                        if let Some(error) = &page.error {
+                                            error.write(&mut pending).ok()?;
+                                        }
+                                        if pending.encoded_size() > 256 << 10 {
+                                            return None;
+                                        }
+                                        context.retain_bytes(pending.encoded_size()).ok()
+                                    })();
+                                    if charge.is_none() {
+                                        *page = DirectoryPage {
+                                            too_large: true,
+                                            ..Default::default()
+                                        };
+                                    }
+                                    page.charge = charge;
+                                }
+                                if entries.is_empty() {
+                                    return Err(Status::exhausted(
+                                        "RPC directory entry exceeds page",
+                                    ));
+                                }
+                                break;
+                            }
+                            page.charge = None;
+                            entries.push(page.pending.take().unwrap());
+                        }
+                        if let Some(f) = &page.error {
+                            if f.code == "eof" && !entries.is_empty() {
+                                page.error = Some(fault("eof"));
+                                break;
+                            }
+                            return Ok((Some(entries), page.error.take().unwrap()));
+                        }
+                    }
+                    Ok((Some(entries), fault("")))
                 })
-                .await
+                .await?
         })
     }
     fn close(&self) -> BoxFuture<'_, Result<()>> {

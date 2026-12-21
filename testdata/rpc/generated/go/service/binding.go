@@ -682,12 +682,12 @@ func invokeLaboratoryWait(handler LaboratoryHandler) minigorpc.EncodedMethodHand
 }
 func NewLaboratoryProvider(handler LaboratoryHandler) (minigorpc.Provider, error) {
 	provider, err := minigorpc.NewProvider(
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "conformance.service.v1::Laboratory.Echo", Service: "conformance.service.v1::Laboratory", Name: "Echo", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeLaboratoryEcho(handler)},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "conformance.service.v1::Laboratory.Tree", Service: "conformance.service.v1::Laboratory", Name: "Tree", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeLaboratoryTree(handler)},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "conformance.service.v1::Laboratory.Open", Service: "conformance.service.v1::Laboratory", Name: "Open", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: false}, InvokeEncoded: invokeLaboratoryOpen(handler)},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "conformance.service.v1::Laboratory.Read", Service: "conformance.service.v1::Laboratory", Name: "Read", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeLaboratoryRead(handler)},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "conformance.service.v1::Laboratory.Wait", Service: "conformance.service.v1::Laboratory", Name: "Wait", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeLaboratoryWait(handler)},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: "1f0767f90bc39fbcb6c278ade7351bc104dd95675dd56a671fe51a0a1614ebe0", ResourceTypeHash: "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", Final: true}},
+		minigorpc.MethodBinding{ReplyBytes: 0, Method: minigorpc.Method{ID: "conformance.service.v1::Laboratory.Echo", Service: "conformance.service.v1::Laboratory", Name: "Echo", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeLaboratoryEcho(handler)},
+		minigorpc.MethodBinding{ReplyBytes: 0, Method: minigorpc.Method{ID: "conformance.service.v1::Laboratory.Tree", Service: "conformance.service.v1::Laboratory", Name: "Tree", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeLaboratoryTree(handler)},
+		minigorpc.MethodBinding{ReplyBytes: 0, Method: minigorpc.Method{ID: "conformance.service.v1::Laboratory.Open", Service: "conformance.service.v1::Laboratory", Name: "Open", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: false}, InvokeEncoded: invokeLaboratoryOpen(handler)},
+		minigorpc.MethodBinding{ReplyBytes: 0, Method: minigorpc.Method{ID: "conformance.service.v1::Laboratory.Read", Service: "conformance.service.v1::Laboratory", Name: "Read", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeLaboratoryRead(handler)},
+		minigorpc.MethodBinding{ReplyBytes: 0, Method: minigorpc.Method{ID: "conformance.service.v1::Laboratory.Wait", Service: "conformance.service.v1::Laboratory", Name: "Wait", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeLaboratoryWait(handler)},
+		minigorpc.MethodBinding{ReplyBytes: 0, Method: minigorpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: "1f0767f90bc39fbcb6c278ade7351bc104dd95675dd56a671fe51a0a1614ebe0", ResourceTypeHash: "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", Final: true}},
 	)
 	return provider, err
 }

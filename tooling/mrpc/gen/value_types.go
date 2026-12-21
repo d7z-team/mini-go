@@ -8,8 +8,8 @@ import (
 
 // FinalMethod fixes data-only delivery from the declaring method's result schema.
 func FinalMethod(catalog mrpc.Catalog, owner, name string) bool {
-	var methods []mrpc.Method
 	for _, file := range catalog.Files {
+		var methods []mrpc.Method
 		for _, service := range file.Services {
 			if service.Name == owner {
 				methods = service.Methods
@@ -20,20 +20,11 @@ func FinalMethod(catalog mrpc.Catalog, owner, name string) bool {
 				methods = resource.Methods
 			}
 		}
-	}
-	for _, method := range methods {
-		if method.Name != name {
-			continue
-		}
-		for _, result := range method.Results {
-			if result.Type.Kind == mrpc.TypeName {
-				resolved, err := catalog.ResolveType(result.Type)
-				if err != nil || resolved.Kind == "resource" {
-					return false
-				}
+		for _, method := range methods {
+			if method.Name == name {
+				return catalog.DataOnlyResults(file, method)
 			}
 		}
-		return true
 	}
 	return false
 }

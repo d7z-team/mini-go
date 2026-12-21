@@ -34,7 +34,9 @@ func (r *abortOrderingResource) Close(context.Context) error {
 func TestRouteSetOwnsResourceTransaction(t *testing.T) {
 	open := Method{ID: "example/files::Files.Open", Service: "example/files::Files", Name: "Open", ContractHash: testContractHash}
 	read := Method{ID: "example/files::File.Read", Service: "example/files::File", Name: "Read", ContractHash: testContractHash, ResourceTypeHash: testResourceHash}
+	var handlerCtx context.Context
 	provider, err := NewProvider(MethodBinding{Method: open, Invoke: func(ctx context.Context, _ []Value) ([]Value, error) {
+		handlerCtx = ctx
 		value, err := Export(ctx, &testResource{}, testResourceHash)
 		return []Value{value}, err
 	}}, MethodBinding{Method: read})
@@ -55,6 +57,9 @@ func TestRouteSetOwnsResourceTransaction(t *testing.T) {
 	}
 	if err := opened.Accept(context.Background()); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := Export(handlerCtx, &testResource{}, testResourceHash); err == nil {
+		t.Error("completed handler exported another resource")
 	}
 	ref := opened.Values[0].Resource
 	if err := routes.Close(); err != nil {
@@ -79,8 +84,8 @@ func TestRouteSetsRejectUnboundResourceMethodWithoutMutation(t *testing.T) {
 	ref := ResourceRef{Epoch: 1, ObjectID: 1, TypeHash: testResourceHash}
 	remoteCalled := false
 	sets := []*RouteSet{
-		newRouteSet(1, normalizeLimits(Limits{}), []Method{open}, nil),
-		newRemoteRouteSet(1, normalizeLimits(Limits{}), []Method{open}, &remoteBinding{call: func(context.Context, Call) (*Result, error) {
+		newRouteSet(1, testRouteSchema(t), []Method{open}, nil),
+		newRemoteRouteSet(1, testRouteSchema(t), []Method{open}, &remoteBinding{call: func(context.Context, Call) (*Result, error) {
 			remoteCalled = true
 			return nil, nil
 		}}),
@@ -89,11 +94,11 @@ func TestRouteSetsRejectUnboundResourceMethodWithoutMutation(t *testing.T) {
 	sets[1].remoteResources[ref.ObjectID] = ref
 	for _, routes := range sets {
 		beforeResources := len(routes.resources) + len(routes.remoteResources)
-		beforeCalls, beforeResults, beforeNextCall := routes.pendingCalls, routes.pendingResults, routes.nextCall
+		beforeCalls, beforeResults, beforeNextCall := routes.pendingCalls, len(routes.pendingResults), routes.nextCall
 		if _, err := routes.Call(context.Background(), Call{Method: read, Receiver: &ref}); err == nil {
 			t.Fatal("RouteSet accepted an unbound resource method")
 		}
-		if len(routes.resources)+len(routes.remoteResources) != beforeResources || routes.pendingCalls != beforeCalls || routes.pendingResults != beforeResults || routes.nextCall != beforeNextCall {
+		if len(routes.resources)+len(routes.remoteResources) != beforeResources || routes.pendingCalls != beforeCalls || len(routes.pendingResults) != beforeResults || routes.nextCall != beforeNextCall {
 			t.Fatal("rejected resource call changed RouteSet state")
 		}
 	}
@@ -238,7 +243,7 @@ func TestRouteSetPendingResultConsumesCallCapacity(t *testing.T) {
 
 func TestRouteSetRejectsExhaustedObjectIDs(t *testing.T) {
 	method := Method{ID: "example/ids::Service.Value", Service: "example/ids::Service", Name: "Value", ContractHash: testContractHash}
-	routes := newRouteSet(1, normalizeLimits(Limits{}), []Method{method}, nil)
+	routes := newRouteSet(1, testRouteSchema(t), []Method{method}, nil)
 	routes.nextCall = ^uint64(0)
 	if _, err := routes.Call(context.Background(), Call{Method: method}); codeOf(err) != CodeResourceExhausted {
 		t.Fatalf("exhausted call id error = %v", err)

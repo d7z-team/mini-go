@@ -192,6 +192,7 @@ pub struct Schema {
 }
 impl Schema {
     pub fn new(types: &[String], limits: &Limits) -> Result<Self> {
+        limits.validate()?;
         if types.len() > limits.max_methods {
             return Err(Status::exhausted("RPC schema type limit exceeded"));
         }

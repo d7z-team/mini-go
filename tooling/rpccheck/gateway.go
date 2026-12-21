@@ -26,7 +26,7 @@ type GatewayReport struct {
 // RunGatewayPeer serves a Gateway or exercises its publication and discovery contracts.
 func RunGatewayPeer(ctx context.Context, mode, address string, input io.Reader, output io.Writer) error {
 	if mode == "gateway-server" {
-		routes := router.New(router.Options{})
+		routes := router.NewDefault()
 		defer func() { _ = routes.ForceShutdown(context.Background()) }()
 		registry, err := gateway.NewPublicationRegistry(routes, gateway.PublicationRegistryOptions{DrainTimeout: time.Second})
 		if err != nil {

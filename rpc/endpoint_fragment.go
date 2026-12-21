@@ -111,13 +111,17 @@ func (assembly *endpointAssembly) append(fragment endpointFragment, previousID *
 		if fragment.total > uint64(limit-assembly.bytes) {
 			return nil, errors.New("rpc assembly byte limit exceeded")
 		}
+		*previousID = fragment.messageID
+		// MessageConn.Read transfers the buffer. A complete message needs no assembly copy.
+		if uint64(len(fragment.data)) == fragment.total {
+			return fragment.data, nil
+		}
 		if assembly.messages == nil {
 			assembly.messages = make(map[uint64]*endpointMessage)
 		}
 		message = &endpointMessage{data: make([]byte, int(fragment.total))}
 		assembly.messages[fragment.messageID] = message
 		assembly.bytes += int(fragment.total)
-		*previousID = fragment.messageID
 	} else if fragment.total != uint64(len(message.data)) {
 		return nil, errors.New("rpc fragment changed an incomplete message")
 	}

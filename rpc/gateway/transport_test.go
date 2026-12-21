@@ -221,7 +221,7 @@ func TestWebSocketPreservesNilAndEmptyCollections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	router := rpcrouter.New(rpcrouter.Options{})
+	router := rpcrouter.NewDefault()
 	if _, err := router.Register(provider, rpcrouter.RegistrationOptions{Name: "collections"}); err != nil {
 		t.Fatal(err)
 	}

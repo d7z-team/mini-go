@@ -2,6 +2,8 @@ syntax = "mrpc/v2";
 namespace minigo.gateway.control.v1;
 option go_package = "gateway";
 option go_prefix = "MiniGoGatewayControl";
+option rust_module = "crate::rpc::control";
+option rust_runtime = "crate";
 message contractReference {
 	ImportPath string = 1;
 	Hash string = 2;
@@ -14,7 +16,7 @@ message contractFile {
 message contractBundle {
 	ImportPath string = 1;
 	Hash string = 2;
-	Files[] contractFile = 3;
+	Files []contractFile = 3;
 }
 message method {
 	ID string = 1;
@@ -26,8 +28,8 @@ message method {
 }
 message contract {
 	Protocol string = 1;
-	Methods[] method = 2;
-	ValueTypes[] string = 3;
+	Methods []method = 2;
+	ValueTypes []string = 3;
 }
 message routeLabel {
 	Name string = 1;
@@ -38,36 +40,36 @@ message registrationOptions {
 	Priority int64 = 2;
 	Weight int64 = 3;
 	MaxLeases int64 = 4;
-	Labels[] routeLabel = 5;
+	Labels []routeLabel = 5;
 }
 message catalogSnapshot {
 	Protocol string = 1;
 	ID string = 2;
 	GatewayID string = 3;
 	RouteEpoch uint64 = 4;
-	References[] contractReference = 5;
+	References []contractReference = 5;
 }
 message publishedProvider {
 	ID string = 1;
 	Contract contract = 2;
 	Options registrationOptions = 3;
-	References[] contractReference = 4;
+	References []contractReference = 4;
 }
 message publicationSnapshot {
 	Protocol string = 1;
 	ProcessID string = 2;
 	Generation uint64 = 3;
 	ID string = 4;
-	Providers[] publishedProvider = 5;
+	Providers []publishedProvider = 5;
 }
 service catalog {
-	Snapshot() returns(snapshot catalogSnapshot = 1);
-	Watch(gatewayID string = 1, routeEpoch uint64 = 2) returns(snapshot catalogSnapshot = 1);
-	Resolve(importPath string = 1, hash string = 2) returns(bundle contractBundle = 1);
+	Snapshot() returns (snapshot catalogSnapshot = 1);
+	Watch(gatewayID string = 1, routeEpoch uint64 = 2) returns (snapshot catalogSnapshot = 1);
+	Resolve(importPath string = 1, hash string = 2) returns (bundle contractBundle = 1);
 }
 service publication {
-	Snapshot() returns(snapshot publicationSnapshot = 1);
-	Resolve(importPath string = 1, hash string = 2) returns(bundle contractBundle = 1);
-	Ready(snapshotID string = 1) returns();
-	Published(snapshotID string = 1) returns();
+	Snapshot() returns (snapshot publicationSnapshot = 1);
+	Resolve(importPath string = 1, hash string = 2) returns (bundle contractBundle = 1);
+	Ready(snapshotID string = 1) returns ();
+	Published(snapshotID string = 1) returns ();
 }

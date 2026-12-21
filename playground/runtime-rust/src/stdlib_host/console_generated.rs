@@ -107,6 +107,7 @@ pub fn fmt_console_provider(
     {
         let handler = handler.clone();
         bindings.push(__rpc::EncodedMethodBinding {
+            reply_bytes: 263168,
             method: __rpc::Method {
                 id: "std.fmt.v1::console.Write".into(),
                 service: "std.fmt.v1::console".into(),
@@ -154,6 +155,7 @@ pub fn fmt_console_provider(
     {
         let handler = handler.clone();
         bindings.push(__rpc::EncodedMethodBinding {
+            reply_bytes: 263168,
             method: __rpc::Method {
                 id: "std.fmt.v1::console.Read".into(),
                 service: "std.fmt.v1::console".into(),

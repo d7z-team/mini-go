@@ -81,7 +81,7 @@ func TestRemotePublicationIsInvisibleUntilProviderReady(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	local := rpcrouter.New(rpcrouter.Options{})
+	local := rpcrouter.NewDefault()
 	publication, err := local.Publish([]rpcrouter.ProviderEntry{{Provider: provider, Options: rpcrouter.RegistrationOptions{Name: "service"}}})
 	if err != nil {
 		t.Fatal(err)
@@ -90,7 +90,7 @@ func TestRemotePublicationIsInvisibleUntilProviderReady(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	routed := rpcrouter.New(rpcrouter.Options{})
+	routed := rpcrouter.NewDefault()
 	registry, err := NewPublicationRegistry(routed, PublicationRegistryOptions{ControlTimeout: time.Second})
 	if err != nil {
 		t.Fatal(err)
@@ -176,7 +176,7 @@ func TestRemotePublicationUpdatesCatalogAndRoutesUntilDisconnect(t *testing.T) {
 	}
 	provider := base
 
-	routed := rpcrouter.New(rpcrouter.Options{})
+	routed := rpcrouter.NewDefault()
 	catalog, err := NewCatalogProvider(routed)
 	if err != nil {
 		t.Fatal(err)
@@ -222,7 +222,7 @@ func TestRemotePublicationUpdatesCatalogAndRoutesUntilDisconnect(t *testing.T) {
 		stopServer()
 		t.Fatal(err)
 	}
-	local := rpcrouter.New(rpcrouter.Options{})
+	local := rpcrouter.NewDefault()
 	publication, err := local.Publish([]rpcrouter.ProviderEntry{{Provider: provider, Options: rpcrouter.RegistrationOptions{Name: "provider"}}})
 	if err != nil {
 		stopServer()
@@ -330,7 +330,7 @@ func TestPublisherUsesStableProviderIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	local := rpcrouter.New(rpcrouter.Options{})
+	local := rpcrouter.NewDefault()
 	if _, err := local.Register(publisher.Provider(), rpcrouter.RegistrationOptions{Name: "publication"}); err != nil {
 		t.Fatal(err)
 	}

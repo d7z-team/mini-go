@@ -156,7 +156,7 @@ fn candidate(
 #[tokio::test(flavor = "current_thread")]
 async fn slow_preparation_does_not_block_other_process_and_failed_ready_is_atomic() {
     let runtime = tokio::runtime::Handle::current();
-    let router = Arc::new(Router::new(runtime.clone(), Limits::default(), None));
+    let router = Arc::new(Router::new(runtime.clone(), Limits::default(), None).unwrap());
     let registry = PublicationRegistry::new(runtime, router.clone());
     let (slow, left, right, _) = candidate("slow", 1, true, true, false);
     let owner = registry.clone();
@@ -179,7 +179,7 @@ async fn slow_preparation_does_not_block_other_process_and_failed_ready_is_atomi
 #[tokio::test(flavor = "current_thread")]
 async fn reconnect_identity_old_detach_and_forced_retirement_preserve_current_publication() {
     let runtime = tokio::runtime::Handle::current();
-    let router = Arc::new(Router::new(runtime.clone(), Limits::default(), None));
+    let router = Arc::new(Router::new(runtime.clone(), Limits::default(), None).unwrap());
     let registry = PublicationRegistry::with_options(
         runtime,
         router.clone(),
@@ -258,7 +258,7 @@ async fn reconnect_identity_old_detach_and_forced_retirement_preserve_current_pu
 #[tokio::test(flavor = "current_thread")]
 async fn failed_published_confirmation_revokes_committed_candidate() {
     let runtime = tokio::runtime::Handle::current();
-    let router = Arc::new(Router::new(runtime.clone(), Limits::default(), None));
+    let router = Arc::new(Router::new(runtime.clone(), Limits::default(), None).unwrap());
     let registry = PublicationRegistry::with_options(
         runtime,
         router.clone(),
@@ -278,7 +278,7 @@ async fn failed_published_confirmation_revokes_committed_candidate() {
 #[tokio::test(flavor = "current_thread")]
 async fn superseded_preparation_cannot_replace_the_winning_commit() {
     let runtime = tokio::runtime::Handle::current();
-    let router = Arc::new(Router::new(runtime.clone(), Limits::default(), None));
+    let router = Arc::new(Router::new(runtime.clone(), Limits::default(), None).unwrap());
     let registry = PublicationRegistry::new(runtime, router.clone());
     let (slow, left, right, _) = candidate("worker", 1, true, false, false);
     let owner = registry.clone();
@@ -302,7 +302,7 @@ async fn superseded_preparation_cannot_replace_the_winning_commit() {
 #[tokio::test(flavor = "current_thread")]
 async fn canceled_attach_does_not_commit_and_releases_preparation_capacity() {
     let runtime = tokio::runtime::Handle::current();
-    let router = Arc::new(Router::new(runtime.clone(), Limits::default(), None));
+    let router = Arc::new(Router::new(runtime.clone(), Limits::default(), None).unwrap());
     let registry = PublicationRegistry::with_options(
         runtime,
         router.clone(),

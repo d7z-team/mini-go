@@ -265,6 +265,7 @@ pub trait Bridge: Send + Sync {
 }
 
 struct Delivery {
+    reserved: Option<BoundaryReservation>,
     active: bool,
     reply: Option<Reply>,
 }
@@ -343,6 +344,25 @@ impl Drop for BoundaryReservation {
 pub struct Completion(Arc<ResultSlot>);
 
 impl Completion {
+    pub fn reserve_reply(&self, maximum: usize) -> usize {
+        let mut state = self.0.delivery.lock().unwrap();
+        if !state.active || state.reserved.is_some() {
+            return 0;
+        }
+        let budget = &self.0.budget;
+        let n = maximum.min(self.0.max_result_bytes).min(
+            budget
+                .limit
+                .saturating_sub(budget.used.load(Ordering::Acquire)),
+        );
+        match budget.reserve(n) {
+            Ok(reservation) => {
+                state.reserved = Some(reservation);
+                n
+            }
+            Err(_) => 0,
+        }
+    }
     pub fn complete(self, mut reply: Reply) {
         if reply.error.is_some() {
             reply.payload = None;
@@ -351,7 +371,15 @@ impl Completion {
             }
         } else {
             let bytes = reply.payload().len();
-            let reservation = if bytes > self.0.max_result_bytes {
+            let held = self.0.delivery.lock().unwrap().reserved.take();
+            let reservation = if let Some(mut grant) = held.filter(|r| r.bytes >= bytes) {
+                grant
+                    .budget
+                    .used
+                    .fetch_sub(grant.bytes - bytes, Ordering::AcqRel);
+                grant.bytes = bytes;
+                Ok(grant)
+            } else if bytes > self.0.max_result_bytes {
                 Err(RuntimeError::new(
                     "boundary_limit",
                     "ffi",
@@ -518,6 +546,7 @@ impl PendingCalls {
             id,
             ready: self.ready.clone(),
             delivery: Mutex::new(Delivery {
+                reserved: None,
                 active: true,
                 reply: None,
             }),
@@ -594,6 +623,7 @@ impl PendingCalls {
         let mut delivery = pending.slot.delivery.lock().unwrap();
         let mut reply = delivery.reply.take()?;
         delivery.active = false;
+        delivery.reserved = None;
         self.ready.remove(id);
         drop(delivery);
         let pending = self.calls.remove(&id).unwrap();
@@ -620,6 +650,7 @@ impl PendingCalls {
         pending.cancellation.cancel();
         let mut delivery = pending.slot.delivery.lock().unwrap();
         delivery.active = false;
+        delivery.reserved = None;
         self.ready.remove(id);
         let reply = delivery.reply.take();
         drop(delivery);
@@ -678,6 +709,26 @@ mod event_tests {
         assert_eq!(pending.take(id).unwrap().consume().unwrap(), [1, 2]);
         assert_eq!(pending.reserved_bytes(), 0);
         assert!(pending.take_ready_ids().is_empty());
+    }
+
+    #[test]
+    fn reply_grant_is_settled_once_on_completion_or_cancellation() {
+        let mut pending = PendingCalls::new(1, 12, Arc::new(Wake::default()));
+        for cancel_first in [true, false] {
+            let (id, _, complete) = pending.reserve(9, 8).unwrap();
+            assert_eq!(complete.reserve_reply(8), 3);
+            assert_eq!(complete.reserve_reply(1), 0);
+            assert_eq!(pending.reserved_bytes(), 12);
+            if cancel_first {
+                pending.cancel(id);
+                assert_eq!(pending.reserved_bytes(), 0);
+            }
+            complete.complete(Reply::new(vec![1, 2], None, None));
+            assert_eq!(pending.reserved_bytes(), if cancel_first { 0 } else { 11 });
+            pending.cancel(id);
+            assert_eq!(pending.reserved_bytes(), 0);
+            assert!(pending.take_ready_ids().is_empty());
+        }
     }
 
     #[test]

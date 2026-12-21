@@ -56,3 +56,87 @@ impl Budget {
         })
     }
 }
+
+/// Resource lookahead is bounded independently of the active send window.
+#[derive(Clone)]
+pub(crate) struct ResourceStorage {
+    local: Arc<Semaphore>,
+    shared: Option<Arc<Budget>>,
+}
+
+impl ResourceStorage {
+    pub fn new(limits: &Limits, shared: Option<Arc<Budget>>) -> Self {
+        Self {
+            local: Arc::new(Semaphore::new(limits.max_message_bytes)),
+            shared,
+        }
+    }
+}
+/// Drop this guard when the resource consumes or abandons its buffered data.
+pub struct RetainedBytes {
+    _grant: WriteGrant,
+}
+impl CallContext {
+    /// Charge data retained across calls against binding and shared capacity.
+    pub fn retain_bytes(&self, n: usize) -> Result<RetainedBytes> {
+        let storage = self.storage.as_ref().ok_or_else(|| {
+            Status::new("failed_precondition", "RPC resource storage unavailable")
+        })?;
+        let grant = WriteGrant::reserve(&storage.local, storage.shared.as_ref(), n)?;
+        Ok(RetainedBytes {
+            _grant: grant.settle(n)?,
+        })
+    }
+}
+
+pub(crate) struct WriteGrant {
+    pub bytes: OwnedSemaphorePermit,
+    pub shared: Option<BudgetBytes>,
+}
+
+impl WriteGrant {
+    pub fn reserve(
+        pool: &Arc<Semaphore>,
+        shared: Option<&Arc<Budget>>,
+        size: usize,
+    ) -> Result<Self> {
+        let mut n = size.min(pool.available_permits());
+        if let Some(b) = shared {
+            n = n
+                .min(b.bytes.available_permits())
+                .min(b.data.available_permits());
+        }
+        let bytes = pool
+            .clone()
+            .try_acquire_many_owned(n as u32)
+            .map_err(|_| Status::exhausted("RPC reply budget exhausted"))?;
+        let shared = shared.map(|b| b.reserve_bytes(n)).transpose()?;
+        Ok(Self { bytes, shared })
+    }
+    pub fn settle(mut self, n: usize) -> Result<Self> {
+        let extra = self
+            .bytes
+            .num_permits()
+            .checked_sub(n)
+            .ok_or_else(|| Status::exhausted("RPC reply exceeds grant"))?;
+        drop(self.bytes.split(extra));
+        if let Some(s) = &mut self.shared {
+            drop(s._total.split(extra));
+            if let Some(data) = &mut s._data {
+                drop(data.split(extra));
+            }
+        }
+        Ok(self)
+    }
+}
+
+pub(crate) fn raw_size(n: usize) -> usize {
+    n.saturating_add((usize::BITS - n.leading_zeros()).div_ceil(7).max(1) as usize)
+}
+pub(crate) fn raw_capacity(space: usize) -> usize {
+    let mut n = space.saturating_sub(1);
+    while n > 0 && raw_size(n) > space {
+        n -= 1
+    }
+    n
+}

@@ -220,7 +220,7 @@ export interface HostInvocation {
   timeoutNanos: bigint;
 }
 export type VMAction =
-  | { kind: "call"; id: number; route: string; payload: number[]; invocation?: HostInvocation }
+  | { kind: "call"; id: number; route: string; payload: Uint8Array; invocation?: HostInvocation }
   | { kind: "cancel"; id: number }
   | { kind: "decision"; id: number; accepted: boolean }
   | { kind: "close" };
@@ -389,6 +389,8 @@ interface Revision {
 }
 
 interface PendingHostCall {
+  requestBytes: number;
+  reserved: number;
   task: number;
   outputs: readonly number[];
   resultType: RuntimeType;
@@ -493,6 +495,7 @@ export class VirtualMachine {
   private stepsOverflow?: bigint;
   private ffiCalls = 0n;
   private ffiBytes = 0n;
+  private pendingFfiBytes = 0;
   private epoch = 1n;
   private readonly guestMemory: GuestMemory;
   private readonly storageOwner: StorageOwner;
@@ -698,6 +701,13 @@ export class VirtualMachine {
     this.revisions.set(this.generation, this.revision);
     this.maxInputBytes = options.limits?.maxFfiBytes ?? 8 * 1024 * 1024;
     this.maxHostResultBytes = options.limits?.maxFfiResultBytes ?? 8 * 1024 * 1024;
+    for (const n of [
+      this.maxInputBytes,
+      this.maxHostResultBytes,
+      options.limits?.maxPendingEvents ?? 1024,
+    ])
+      if (!Number.isSafeInteger(n) || n <= 0)
+        throw new RangeError("FFI limits must be positive integers");
     this.maxImageBytes = options.load?.maxImageBytes ?? DEFAULT_MAX_IMAGE_BYTES;
     this.attachManagedGlobals();
     this.initializeRoot();
@@ -4905,6 +4915,8 @@ export class VirtualMachine {
       const pending = this.pendingHost.get(blocked.id);
       if (pending && !pending.cancelSent) {
         pending.cancelSent = true;
+        this.pendingFfiBytes -= pending.requestBytes + pending.reserved;
+        pending.requestBytes = pending.reserved = 0;
         this.pendingActions.push({ kind: "cancel", id: blocked.id });
       }
     }
@@ -5086,16 +5098,34 @@ export class VirtualMachine {
           timeoutNanos: inputs[3]!.value as bigint,
         }
       : undefined;
-    const payload = this.bytesFromSlice(inputs[inputs.length - 1]!);
-    if (payload.length > this.maxInputBytes)
+    const input = inputs[inputs.length - 1]!;
+    const length =
+      input.kind === "nil"
+        ? 0
+        : input.kind === "slice"
+          ? (input.value as SliceValue).length
+          : invalid("expected byte slice", "ffi");
+    const requestBytes = textEncoder.encode(route).length + length;
+    if (requestBytes > this.maxInputBytes - this.pendingFfiBytes)
       fail("FFI payload exceeds limit", "call_import", "ffi_limit");
     if (this.pendingHost.size + this.timers.size >= (this.options.limits?.maxPendingEvents ?? 1024))
       fail("pending FFI call limit exceeded", "call_import", "ffi_limit");
+    const memory = this.reserveControl(BigInt(STORAGE_COST.control_record)).commit();
+    this.pendingFfiBytes += requestBytes;
+    let payload: Uint8Array;
+    try {
+      payload = this.bytesFromSlice(input);
+    } catch (error) {
+      this.pendingFfiBytes -= requestBytes;
+      memory.release();
+      throw error;
+    }
     const id = this.nextHostCall++;
     this.ffiCalls++;
     this.ffiBytes += BigInt(payload.length);
-    const memory = this.reserveControl(BigInt(STORAGE_COST.control_record)).commit();
     this.pendingHost.set(id, {
+      requestBytes,
+      reserved: 0,
       task: task.id,
       outputs: instruction.operands.outputs,
       resultType: this.outputType(frame, instruction.operands.outputs[0]!),
@@ -5106,15 +5136,43 @@ export class VirtualMachine {
       id,
       route,
       ...(invocation ? { invocation } : {}),
-      payload: [...payload],
+      payload,
     });
     this.block(task, { kind: "ffi", id });
   }
 
+  reserveReply(id: number, want: number): number {
+    const pending = this.pendingHost.get(id);
+    if (
+      !pending ||
+      pending.reply ||
+      pending.cancelSent ||
+      pending.reserved ||
+      !Number.isSafeInteger(want) ||
+      want <= 0
+    )
+      return 0;
+    pending.reserved = Math.min(
+      want,
+      this.maxHostResultBytes,
+      this.maxInputBytes - this.pendingFfiBytes,
+    );
+    this.pendingFfiBytes += pending.reserved;
+    return pending.reserved;
+  }
   complete(id: number, payload: Uint8Array, error?: string, unavailable = false): void {
     const pending = this.pendingHost.get(id);
     if (!pending) return;
     if (pending.reply) return;
+    this.pendingFfiBytes -= pending.reserved;
+    if (
+      payload.byteLength >
+      Math.min(this.maxHostResultBytes, this.maxInputBytes - this.pendingFfiBytes)
+    )
+      error = "FFI response byte limit exceeded";
+    if (error !== undefined || pending.cancelSent) payload = new Uint8Array();
+    pending.reserved = payload.byteLength;
+    this.pendingFfiBytes += pending.reserved;
     pending.reply =
       error === undefined
         ? { payload: Uint8Array.from(payload) }
@@ -5128,6 +5186,7 @@ export class VirtualMachine {
     const task = this.tasks.get(pending.task);
     if (!task || task.state !== "blocked") {
       this.pendingHost.delete(id);
+      this.pendingFfiBytes -= pending.requestBytes + pending.reserved;
       pending.replyMemory?.release();
       delete pending.replyMemory;
       pending.memory.release();
@@ -5154,6 +5213,7 @@ export class VirtualMachine {
       materializationError = toVMError(error);
     }
     this.pendingHost.delete(id);
+    this.pendingFfiBytes -= pending.requestBytes + pending.reserved;
     pending.replyMemory?.release();
     delete pending.replyMemory;
     pending.memory.release();
@@ -7549,6 +7609,8 @@ export class VirtualMachine {
     for (const [id, pending] of this.pendingHost) {
       if (pending.cancelSent) continue;
       pending.cancelSent = true;
+      this.pendingFfiBytes -= pending.requestBytes + pending.reserved;
+      pending.requestBytes = pending.reserved = 0;
       this.pendingActions.push({ kind: "cancel", id });
     }
     if (!this.tasks.size && !this.pendingHost.size) this.finishClose();

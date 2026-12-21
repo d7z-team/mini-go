@@ -138,7 +138,7 @@ func TestImportedResourceLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	routes := router.New(router.Options{})
+	routes := router.NewDefault()
 	defer routes.Shutdown(ctx)
 	if _, err := routes.Register(malformedProvider{provider, fresh}, router.RegistrationOptions{}); err != nil {
 		t.Fatal(err)

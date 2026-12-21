@@ -1,214 +1,79 @@
 package mrpc
 
 import (
+	"slices"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 )
 
-type formatLexemeKind uint8
-
-const (
-	formatWord formatLexemeKind = iota + 1
-	formatPunctuation
-	formatLineComment
-	formatBlockComment
-)
-
-type formatLexeme struct {
-	kind formatLexemeKind
-	text string
-}
-
-// Format returns a canonical MRPC layout while preserving every logical token
-// and comment byte-for-byte. Invalid input is returned unchanged.
+// Format preserves tokens and comments. Invalid input is returned unchanged.
 func Format(file Source) (string, []Diagnostic) {
 	_, diagnostics := Parse(file)
 	if HasErrors(diagnostics) {
 		return file.Text, diagnostics
 	}
-	lexemes := scanFormatLexemes(file.Text)
+	tokens, _ := lex(file, true)
 	var out strings.Builder
+	out.Grow(len(file.Text))
 	indent := 0
-	lineStart := true
-	previous := formatLexeme{}
-	writeIndent := func() {
-		if lineStart {
-			out.WriteString(strings.Repeat("\t", indent))
-			lineStart = false
+	var previous token
+	for i, item := range tokens[:len(tokens)-1] {
+		if item.kind == tokenRBrace {
+			indent--
 		}
-	}
-	space := func() {
-		if !lineStart && out.Len() != 0 {
-			text := out.String()
-			if text[len(text)-1] != ' ' && text[len(text)-1] != '\n' && text[len(text)-1] != '\t' {
+		if i > 0 {
+			var breaks int
+			switch {
+			case previous.isComment() || item.isComment():
+				// Line breaks determine which declaration owns a doc comment.
+				breaks = min(2, strings.Count(file.Text[previous.end:item.start], "\n"))
+			case previous.kind == tokenSemicolon, previous.kind == tokenLBrace, item.kind == tokenRBrace,
+				previous.kind == tokenRBrace && item.kind != tokenSemicolon:
+				breaks = 1
+			}
+			if breaks > 0 {
+				out.WriteString(strings.Repeat("\n", breaks))
+				out.WriteString(strings.Repeat("\t", indent))
+			} else if spaceBetween(previous, item, tokens[i+1]) {
 				out.WriteByte(' ')
 			}
 		}
-	}
-	newline := func() {
-		text := out.String()
-		for len(text) != 0 && (text[len(text)-1] == ' ' || text[len(text)-1] == '\t') {
-			text = text[:len(text)-1]
-		}
-		out.Reset()
-		out.WriteString(text)
-		if len(text) == 0 || text[len(text)-1] != '\n' {
-			out.WriteByte('\n')
-		}
-		lineStart = true
-	}
-	for index, item := range lexemes {
-		next := formatLexeme{}
-		if index+1 < len(lexemes) {
-			next = lexemes[index+1]
-		}
-		switch item.kind {
-		case formatLineComment:
-			writeIndent()
-			if previous.kind != 0 && !lineStart {
-				space()
-			}
-			out.WriteString(item.text)
-			newline()
-			if strings.HasPrefix(item.text, "//go:build ") {
-				out.WriteByte('\n')
-			}
-		case formatBlockComment:
-			writeIndent()
-			if previous.kind != 0 {
-				space()
-			}
-			out.WriteString(item.text)
-			if strings.Contains(item.text, "\n") || next.kind == formatLineComment {
-				newline()
-			} else {
-				out.WriteByte(' ')
-			}
-		case formatPunctuation:
-			switch item.text {
-			case "{":
-				writeIndent()
-				space()
-				out.WriteByte('{')
-				indent++
-				newline()
-			case "}":
-				if !lineStart {
-					newline()
-				}
-				if indent > 0 {
-					indent--
-				}
-				writeIndent()
-				out.WriteByte('}')
-				if next.text != ";" {
-					newline()
-				}
-			case ";":
-				writeIndent()
-				out.WriteByte(';')
-				newline()
-			case ",":
-				writeIndent()
-				out.WriteString(", ")
-			case "=":
-				space()
-				out.WriteString("= ")
-			default:
-				writeIndent()
-				out.WriteString(item.text)
-			}
-		default:
-			writeIndent()
-			if previous.kind == formatWord || previous.kind == formatBlockComment || previous.text == "]" || previous.text == ")" {
-				space()
-			}
-			out.WriteString(item.text)
+		out.WriteString(item.text)
+		if item.kind == tokenLBrace {
+			indent++
 		}
 		previous = item
 	}
-	formatted := strings.TrimRight(out.String(), " \t\n") + "\n"
-	if !sameFormatLexemes(lexemes, scanFormatLexemes(formatted)) {
+	out.WriteByte('\n')
+	formatted := Source{Path: file.Path, Text: out.String()}
+	relexed, _ := lex(formatted, true)
+	if !slices.EqualFunc(tokens, relexed, func(a, b token) bool {
+		return a.kind == b.kind && a.text == b.text
+	}) {
 		span, _ := file.Span(0, 0)
 		return file.Text, []Diagnostic{{Code: "mrpc.format.tokens", Severity: SeverityError, Message: "formatter changed the logical token stream", Primary: span}}
 	}
-	formattedFile := Source{Path: file.Path, Text: formatted}
-	if _, reparsed := Parse(formattedFile); HasErrors(reparsed) {
+	if _, reparsed := Parse(formatted); HasErrors(reparsed) {
 		span, _ := file.Span(0, 0)
 		return file.Text, []Diagnostic{{Code: "mrpc.format.syntax", Severity: SeverityError, Message: "formatter produced invalid MRPC syntax", Primary: span}}
 	}
-	return formatted, nil
+	return formatted.Text, nil
 }
 
-func scanFormatLexemes(text string) []formatLexeme {
-	var out []formatLexeme
-	for offset := 0; offset < len(text); {
-		r, size := utf8.DecodeRuneInString(text[offset:])
-		if unicode.IsSpace(r) {
-			offset += size
-			continue
-		}
-		start := offset
-		if strings.HasPrefix(text[offset:], "//") {
-			offset = len(text)
-			if end := strings.IndexByte(text[start:], '\n'); end >= 0 {
-				offset = start + end
-			}
-			out = append(out, formatLexeme{kind: formatLineComment, text: text[start:offset]})
-			continue
-		}
-		if strings.HasPrefix(text[offset:], "/*") {
-			offset = len(text)
-			if end := strings.Index(text[start+2:], "*/"); end >= 0 {
-				offset = start + end + 4
-			}
-			out = append(out, formatLexeme{kind: formatBlockComment, text: text[start:offset]})
-			continue
-		}
-		if r == '"' {
-			offset += size
-			for offset < len(text) {
-				r, size = utf8.DecodeRuneInString(text[offset:])
-				offset += size
-				if r == '\\' && offset < len(text) {
-					_, escaped := utf8.DecodeRuneInString(text[offset:])
-					offset += escaped
-					continue
-				}
-				if r == '"' {
-					break
-				}
-			}
-			out = append(out, formatLexeme{kind: formatWord, text: text[start:offset]})
-			continue
-		}
-		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' {
-			offset += size
-			for offset < len(text) {
-				r, size = utf8.DecodeRuneInString(text[offset:])
-				if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' {
-					break
-				}
-				offset += size
-			}
-			out = append(out, formatLexeme{kind: formatWord, text: text[start:offset]})
-			continue
-		}
-		offset += size
-		out = append(out, formatLexeme{kind: formatPunctuation, text: text[start:offset]})
+func spaceBetween(previous, item, next token) bool {
+	switch previous.kind {
+	case tokenAssign, tokenComma, tokenBlockComment:
+		return true
 	}
-	return out
-}
-
-func sameFormatLexemes(left, right []formatLexeme) bool {
-	if len(left) != len(right) {
-		return false
+	switch item.kind {
+	case tokenLineComment, tokenBlockComment, tokenAssign, tokenLBrace:
+		return true
+	case tokenLParen:
+		return previous.text == "returns"
+	case tokenLBracket:
+		// A slice starts a type after a field name. Nested brackets stay together.
+		return previous.kind == tokenIdent && next.kind == tokenRBracket
+	case tokenIdent, tokenNumber, tokenString:
+		return previous.kind == tokenIdent || previous.kind == tokenRParen
 	}
-	for index := range left {
-		if left[index] != right[index] {
-			return false
-		}
-	}
-	return true
+	return false
 }

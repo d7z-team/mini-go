@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 )
@@ -76,9 +77,10 @@ type endpointResult struct {
 	retiring  bool
 }
 
-type endpointBindingPlan struct {
-	contract Contract
-	schema   *Schema
+type inboundBinding struct {
+	routes  *RouteSet
+	methods []Method
+	schema  *Schema
 }
 
 type endpointWrite struct {
@@ -123,8 +125,7 @@ type Endpoint struct {
 	peerRenewID          uint64
 	pending              map[uint64]endpointPending
 	active               map[uint64]endpointActive
-	inbound              map[uint64]*RouteSet
-	inboundPlans         map[uint64]endpointBindingPlan
+	inbound              map[uint64]inboundBinding
 	outbound             map[uint64]*RouteSet
 	inboundLease         map[uint64]time.Time
 	inboundOperations    map[uint64]time.Time
@@ -137,6 +138,7 @@ type Endpoint struct {
 	activeData           int
 	activeControls       int
 	resultReservations   int
+	storage              resourceStorage
 	queuedWriteBytes     int
 	resultBytes          int
 	receivedBytes        int
@@ -189,11 +191,10 @@ func OpenEndpoint(conn MessageConn, services EndpointServices, options EndpointO
 	peer := clonePeerInfo(options.Peer)
 	options.Peer = PeerInfo{}
 	endpoint := &Endpoint{
-		conn: conn, limits: limits, outboundLimits: limits, services: services, peer: peer, options: options,
+		storage: resourceStorage{shared: options.Budget}, conn: conn, limits: limits, outboundLimits: limits, services: services, peer: peer, options: options,
 		origin: hex.EncodeToString(nonce[:]), pending: make(map[uint64]endpointPending),
-		active: make(map[uint64]endpointActive), inbound: make(map[uint64]*RouteSet),
-		inboundPlans: make(map[uint64]endpointBindingPlan),
-		creditWake:   make(chan struct{}, 1), receipts: make(map[*endpointReceipt]struct{}),
+		active: make(map[uint64]endpointActive), inbound: make(map[uint64]inboundBinding),
+		creditWake: make(chan struct{}, 1), receipts: make(map[*endpointReceipt]struct{}),
 		outbound: make(map[uint64]*RouteSet), inboundLease: make(map[uint64]time.Time),
 		inboundOperations: make(map[uint64]time.Time),
 		outboundLease:     make(map[uint64]time.Time), outboundOperations: make(map[uint64]time.Time), results: make(map[uint64]endpointResult),
@@ -226,6 +227,9 @@ func ValidateEndpointOptions(options EndpointOptions) error {
 
 func normalizeEndpointOptions(options EndpointOptions) (EndpointOptions, error) {
 	limits := normalizeLimits(options.Limits)
+	if err := ValidateLimits(limits); err != nil {
+		return EndpointOptions{}, err
+	}
 	if err := validateWireLimits(limitsToWire(limits)); err != nil || limits.MaxPendingControls <= 0 || limits.MaxResources <= 0 {
 		return EndpointOptions{}, errors.New("rpc endpoint limits must be positive")
 	}
@@ -271,7 +275,8 @@ func (e *Endpoint) Bind(ctx context.Context, request BindRequest) (*RouteSet, er
 		return nil, err
 	}
 	e.mu.Lock()
-	if len(e.outbound)+e.outboundReservations >= e.outboundLimits.MaxBindings {
+	limits := e.outboundLimits
+	if len(e.outbound)+e.outboundReservations >= limits.MaxBindings {
 		e.mu.Unlock()
 		return nil, StatusError{Code: CodeResourceExhausted, Message: "rpc endpoint binding limit exceeded"}
 	}
@@ -285,7 +290,9 @@ func (e *Endpoint) Bind(ctx context.Context, request BindRequest) (*RouteSet, er
 			e.mu.Unlock()
 		}
 	}()
-	limits := e.outboundLimitSnapshot()
+	if err := ValidateBindOptions(request.Options, limits); err != nil {
+		return nil, err
+	}
 	contract, err := normalizeContract(request.Contract, limits.MaxMethods)
 	if err != nil {
 		return nil, err
@@ -309,112 +316,9 @@ func (e *Endpoint) Bind(ctx context.Context, request BindRequest) (*RouteSet, er
 	binding := response.Binding
 	lease := time.Duration(response.LeaseTTL)
 	var routes *RouteSet
-	routes = newRemoteRouteSet(response.Epoch, e.limits, contract.Methods, &remoteBinding{
-		call: func(callCtx context.Context, call Call) (retResult *Result, retErr error) {
-			var observed *callObservation
-			if e.options.Observer != nil {
-				observed = &callObservation{}
-				callCtx = context.WithValue(callCtx, observationKey{}, observed)
-			}
-			started := observed.start()
-			var requestBytes, responseBytes int
-			defer func() {
-				if e.options.Observer != nil {
-					code, _ := CodeOf(retErr)
-					e.options.Observer(observed.event(CallEvent{Phase: "call", Method: call.Method, Side: "client", Duration: time.Since(started), Code: code, RequestBytes: requestBytes, ResponseBytes: responseBytes}))
-				}
-			}()
-			if err := e.Ready(callCtx); err != nil {
-				return nil, err
-			}
-			var arguments []byte
-			var err error
-			stage := observed.start()
-			if call.Encoded != nil {
-				var encoded *EncodedValues
-				encoded, err = schema.Convert(call.Encoded)
-				if err == nil {
-					arguments = encoded.data
-				}
-			} else {
-				arguments, err = schema.Encode(call.Arguments)
-			}
-			observed.add("encode", stage)
-			if err != nil {
-				if errors.Is(err, errValueLimit) {
-					return nil, StatusError{Code: CodeResourceExhausted, Message: err.Error()}
-				}
-				return nil, StatusError{Code: CodeInvalidArgument, Message: err.Error()}
-			}
-			wiredCall := &wireCall{Arguments: arguments}
-			requestBytes = len(arguments)
-			for slot, method := range contract.Methods {
-				if method == call.Method {
-					wiredCall.Slot = uint64(slot)
-					break
-				}
-			}
-			if call.Receiver != nil {
-				ref := *call.Receiver
-				wiredCall.Receiver = &ref
-			}
-			response, err := e.request(callCtx, endpointFrame{Kind: "call", Binding: binding, Call: wiredCall, Metadata: RequestMetadata(callCtx)})
-			responseBytes = len(response.Values)
-			if err != nil {
-				return nil, err
-			}
-			stage = observed.start()
-			values, err := schema.parseOwned(response.Values)
-			observed.add("decode", stage)
-			if err != nil {
-				return nil, StatusError{Code: CodeProtocol, Message: err.Error()}
-			}
-			operationID := response.TargetID
-			if response.Kind == "done" {
-				return &Result{Encoded: values, Metadata: response.Metadata, Trailers: response.Trailers}, nil
-			}
-			e.mu.Lock()
-			currentExpiry, tracked := e.outboundOperations[operationID]
-			now := time.Now()
-			expired := !tracked || currentExpiry.IsZero() || !now.Before(currentExpiry)
-			e.mu.Unlock()
-			result := &Result{Encoded: values, Metadata: response.Metadata, Trailers: response.Trailers, accept: func(accept bool) error {
-				if !accept {
-					select {
-					case <-e.stopping:
-						return nil
-					default:
-					}
-				}
-				controlCtx, cancel := e.controlContext()
-				defer cancel()
-				var decision *callObservation
-				if e.options.Observer != nil {
-					decision = &callObservation{}
-					controlCtx = context.WithValue(controlCtx, observationKey{}, decision)
-				}
-				decisionStart := decision.start()
-				_, err := e.request(controlCtx, endpointFrame{Kind: "decision", Binding: binding, TargetID: operationID, Accept: accept})
-				if decision != nil {
-					decision.add("decision", decisionStart)
-					code, _ := CodeOf(err)
-					e.options.Observer(decision.event(CallEvent{Phase: "decision", Method: call.Method, Side: "client", CallID: operationID, Duration: time.Since(decisionStart), Code: code}))
-				}
-				if err == nil {
-					e.mu.Lock()
-					delete(e.outboundOperations, operationID)
-					e.mu.Unlock()
-				}
-				if endpointOutcomeUncertain(err) {
-					e.invalidateOutbound(binding, routes)
-				}
-				return err
-			}}
-			if expired {
-				_ = result.Discard(context.Background())
-				return nil, StatusError{Code: CodeUnavailable, Message: "rpc call operation lease expired before offer"}
-			}
-			return result, nil
+	routes = newRemoteRouteSet(response.Epoch, schema, contract.Methods, &remoteBinding{
+		call: func(ctx context.Context, call Call) (*Result, error) {
+			return e.call(ctx, routes, binding, call)
 		},
 		drop: func(dropCtx context.Context, ref ResourceRef) error {
 			select {
@@ -436,7 +340,7 @@ func (e *Endpoint) Bind(ctx context.Context, request BindRequest) (*RouteSet, er
 				return nil
 			default:
 			}
-			controlCtx, cancel := e.controlContext()
+			controlCtx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			_, err := e.request(controlCtx, endpointFrame{Kind: "close", Binding: binding})
 			if endpointOutcomeUncertain(err) {
@@ -450,18 +354,39 @@ func (e *Endpoint) Bind(ctx context.Context, request BindRequest) (*RouteSet, er
 			return err
 		},
 	})
-	routes.schema = schema
+	// The transport limits concurrent requests. Pending decisions belong to
+	// the local RouteSet and use its own capacity across requests.
+	routes.limits = e.limits
+	if err := routes.decodeDelivery(response.Values, contract.Methods); err != nil {
+		e.discardReply(response)
+		return nil, err
+	}
+	// Budget for the largest ID, remaining timeout and receiver on this binding.
+	probe := wireCall{Slot: uint64(len(contract.Methods) - 1)}
+	probe.setReplyLimits(limits)
+	for _, m := range contract.Methods {
+		if m.ResourceTypeHash != "" {
+			probe.Receiver = &ResourceRef{Epoch: response.Epoch, ObjectID: ^uint64(0), TypeHash: m.ResourceTypeHash}
+			break
+		}
+	}
+	raw, encodeErr := encodeEndpointFrame(endpointFrame{Kind: "call", Origin: e.origin, ID: ^uint64(0), Binding: binding, Call: &probe, Timeout: 1<<63 - 1}, limits.MaxMessageBytes)
+	if encodeErr != nil {
+		e.discardReply(response)
+		return nil, encodeErr
+	}
+	routes.argumentBytes = min(routes.argumentBytes, RawCapacity(limits.MaxMessageBytes-len(raw)+1))
 	e.mu.Lock()
 	e.outboundReservations--
 	reserved = false
 	if e.state != endpointOpen {
 		e.mu.Unlock()
-		routes.disconnect()
+		routes.startShutdown(true)
 		return nil, e.endpointError()
 	}
 	if e.outbound[binding] != nil {
 		e.mu.Unlock()
-		routes.disconnect()
+		routes.startShutdown(true)
 		err := StatusError{Code: CodeProtocol, Message: "rpc binding identity is already active"}
 		e.fail(err)
 		return nil, err
@@ -470,16 +395,9 @@ func (e *Endpoint) Bind(ctx context.Context, request BindRequest) (*RouteSet, er
 	e.outboundLease[binding] = time.Now().Add(lease)
 	e.mu.Unlock()
 
-	// A BIND response may have spent most of its granted lease in transit or
-	// in the remote binder. Confirm the newly published owner once before
-	// returning it to the caller; this gives the receiver a fresh, explicit
-	// lease anchor instead of extending from response arrival time.
+	// Confirm the owner's lease from a fresh send time before exposing the binding.
 	targets := encodeLeaseTargetList([]leaseTarget{{kind: leaseTargetBinding, id: binding}})
-	expected, decodeErr := decodeLeaseTargets(targets, e.limits)
-	if decodeErr != nil {
-		e.invalidateOutbound(binding, routes)
-		return nil, StatusError{Code: CodeProtocol, Message: decodeErr.Error()}
-	}
+	expected := leaseTargets{bindings: []uint64{binding}}
 	ctx, cancel := context.WithTimeout(ctx, e.options.AdmissionTimeout)
 	sentAt := time.Now()
 	ack, renewErr := e.request(ctx, endpointFrame{Kind: "renew", Values: targets})
@@ -488,14 +406,7 @@ func (e *Endpoint) Bind(ctx context.Context, request BindRequest) (*RouteSet, er
 		var acknowledged leaseTargets
 		acknowledged, renewErr = decodeLeaseTargets(ack.Values, e.limits)
 		if renewErr == nil {
-			found := false
-			for _, id := range acknowledged.bindings {
-				if id == binding {
-					found = true
-					break
-				}
-			}
-			if !found {
+			if !slices.Contains(acknowledged.bindings, binding) {
 				renewErr = StatusError{Code: CodeUnavailable, Message: "rpc binding lease expired before confirmation"}
 			} else {
 				renewErr = e.renewOutboundTargets(expected, acknowledged, sentAt, time.Duration(ack.LeaseTTL))
@@ -514,4 +425,110 @@ func (e *Endpoint) Bind(ctx context.Context, request BindRequest) (*RouteSet, er
 		return nil, StatusError{Code: CodeUnavailable, Message: "rpc binding confirmation arrived after its lease"}
 	}
 	return routes, nil
+}
+
+func (e *Endpoint) call(callCtx context.Context, routes *RouteSet, binding uint64, call Call) (_ *Result, retErr error) {
+	var observed *callObservation
+	if e.options.Observer != nil {
+		observed = &callObservation{}
+		callCtx = context.WithValue(callCtx, observationKey{}, observed)
+	}
+	started := observed.start()
+	var requestBytes, responseBytes int
+	defer func() {
+		if e.options.Observer != nil {
+			code, _ := CodeOf(retErr)
+			e.options.Observer(observed.event(CallEvent{
+				Phase: "call", Method: call.Method, Side: "client", Duration: time.Since(started),
+				Code: code, RequestBytes: requestBytes, ResponseBytes: responseBytes,
+			}))
+		}
+	}()
+	stage := observed.start()
+	arguments, err := routes.schema.payload(call.Arguments, call.Encoded)
+	observed.add("encode", stage)
+	if err != nil {
+		if errors.Is(err, errValueLimit) {
+			return nil, StatusError{Code: CodeResourceExhausted, Message: err.Error()}
+		}
+		return nil, StatusError{Code: CodeInvalidArgument, Message: err.Error()}
+	}
+	wiredCall := &wireCall{Arguments: arguments, Slot: call.slot}
+	requestBytes = len(arguments)
+	if routes.replies[call.Method] > 0 {
+		wiredCall.setReplyLimits(ReplyLimits(callCtx))
+	}
+	if call.Receiver != nil {
+		ref := *call.Receiver
+		wiredCall.Receiver = &ref
+	}
+	response, err := e.request(callCtx, endpointFrame{Kind: "call", Binding: binding, Call: wiredCall, Metadata: RequestMetadata(callCtx)})
+	responseBytes = len(response.Values)
+	if err != nil {
+		return nil, err
+	}
+	stage = observed.start()
+	var values *EncodedValues
+	if wiredCall.ReplyBytes > 0 && uint64(len(response.Values)) > wiredCall.ReplyBytes {
+		err = errors.New("RPC reply exceeds grant")
+	} else {
+		values, err = routes.schema.parseOwned(response.Values)
+	}
+	observed.add("decode", stage)
+	if err != nil {
+		if response.Kind == "offer" {
+			e.discardReply(response)
+		}
+		return nil, StatusError{Code: CodeProtocol, Message: err.Error()}
+	}
+	result := &Result{Encoded: values, Metadata: response.Metadata, Trailers: response.Trailers}
+	if response.Kind == "done" {
+		return result, nil
+	}
+	operationID := response.TargetID
+	e.mu.Lock()
+	currentExpiry, tracked := e.outboundOperations[operationID]
+	now := time.Now()
+	expired := !tracked || currentExpiry.IsZero() || !now.Before(currentExpiry)
+	e.mu.Unlock()
+	result.accept = func(accept bool) error {
+		if !accept {
+			select {
+			case <-e.stopping:
+				return nil
+			default:
+			}
+		}
+		controlCtx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		var decision *callObservation
+		if e.options.Observer != nil {
+			decision = &callObservation{}
+			controlCtx = context.WithValue(controlCtx, observationKey{}, decision)
+		}
+		decisionStart := decision.start()
+		_, err := e.request(controlCtx, endpointFrame{Kind: "decision", Binding: binding, TargetID: operationID, Accept: accept})
+		if decision != nil {
+			decision.add("decision", decisionStart)
+			code, _ := CodeOf(err)
+			e.options.Observer(decision.event(CallEvent{
+				Phase: "decision", Method: call.Method, Side: "client", CallID: operationID,
+				Duration: time.Since(decisionStart), Code: code,
+			}))
+		}
+		if err == nil {
+			e.mu.Lock()
+			delete(e.outboundOperations, operationID)
+			e.mu.Unlock()
+		}
+		if endpointOutcomeUncertain(err) {
+			e.invalidateOutbound(binding, routes)
+		}
+		return err
+	}
+	if expired {
+		_ = result.Discard(context.Background())
+		return nil, StatusError{Code: CodeUnavailable, Message: "rpc call operation lease expired before offer"}
+	}
+	return result, nil
 }

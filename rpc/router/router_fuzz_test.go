@@ -15,7 +15,7 @@ func FuzzRouterLifecycle(f *testing.F) {
 			t.Skip()
 		}
 		method := testMethod()
-		router := New(Options{})
+		router := NewDefault()
 		var registrations []*Registration
 		var routes []*rpc.RouteSet
 		for _, operation := range operations {

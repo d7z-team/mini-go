@@ -329,7 +329,7 @@ func (e *Endpoint) expireLeases() {
 	}
 	for id, expires := range e.inboundLease {
 		if !expires.IsZero() && !now.Before(expires) {
-			if routes := e.inbound[id]; routes != nil {
+			if routes := e.inbound[id].routes; routes != nil {
 				inbound[id] = routes
 			}
 			delete(e.inboundLease, id)
@@ -389,31 +389,27 @@ func (e *Endpoint) expireLeases() {
 			e.mu.Unlock()
 		}()
 	}
-	for id, routes := range inbound {
-		routes.disconnect()
+	retire := func(id uint64, routes *RouteSet, outbound bool) {
+		routes.startShutdown(outbound)
 		go func() {
 			defer e.dispatchWG.Done()
 			err := routes.Shutdown(context.Background())
 			e.mu.Lock()
-			delete(e.inbound, id)
-			delete(e.inboundPlans, id)
+			if outbound {
+				delete(e.outbound, id)
+			} else {
+				delete(e.inbound, id)
+			}
 			if e.shutdownErr == nil {
 				e.shutdownErr = err
 			}
 			e.mu.Unlock()
 		}()
 	}
+	for id, routes := range inbound {
+		retire(id, routes, false)
+	}
 	for id, routes := range outbound {
-		routes.disconnect()
-		go func() {
-			defer e.dispatchWG.Done()
-			err := routes.Shutdown(context.Background())
-			e.mu.Lock()
-			delete(e.outbound, id)
-			if e.shutdownErr == nil {
-				e.shutdownErr = err
-			}
-			e.mu.Unlock()
-		}()
+		retire(id, routes, true)
 	}
 }

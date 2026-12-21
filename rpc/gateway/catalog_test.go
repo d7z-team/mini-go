@@ -24,7 +24,7 @@ func catalogGateway(t *testing.T) (*rpcrouter.Router, rpcrouter.MRPCBundle) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gateway := rpcrouter.New(rpcrouter.Options{})
+	gateway := rpcrouter.NewDefault()
 	if _, err := gateway.Publish([]rpcrouter.ProviderEntry{{Provider: provider, Bundles: []rpcrouter.MRPCBundle{bundle}}}); err != nil {
 		t.Fatal(err)
 	}

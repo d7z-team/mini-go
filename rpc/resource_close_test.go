@@ -33,7 +33,7 @@ func (r *gatedCloseResource) Close(ctx context.Context) error {
 
 func TestResourceCloseWaitCancellationKeepsSingleOwner(t *testing.T) {
 	resource := &gatedCloseResource{started: make(chan struct{}), finish: make(chan struct{})}
-	routes := newRouteSet(1, normalizeLimits(Limits{}), nil, nil)
+	routes := newRouteSet(1, testRouteSchema(t), nil, nil)
 	t.Cleanup(func() {
 		select {
 		case <-resource.finish:

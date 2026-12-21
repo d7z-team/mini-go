@@ -201,7 +201,7 @@ func (g *generator) resourceAdapter(item mrpc.Resource) {
 	name := g.Prefix + gen.Exported(item.Name)
 	g.Line("type mrpc%sResource struct { handler %sHandler }", name, name)
 	g.Line("func (r *mrpc%sResource) Invoke(ctx context.Context, method string, arguments []minigorpc.Value) (values []minigorpc.Value, err error) {", name)
-	g.Line("schema,schemaErr:=minigorpc.NewSchema(nil,minigorpc.Limits{});if schemaErr!=nil{return nil,schemaErr};encoded,encodeErr:=schema.EncodeValues(arguments);if encodeErr!=nil{return nil,encodeErr};result,callErr:=r.InvokeEncoded(ctx,method,encoded);if callErr!=nil{return nil,callErr};return result.Values() }")
+	g.Line("schema,schemaErr:=minigorpc.CallSchema(ctx);if schemaErr!=nil{return nil,schemaErr};encoded,encodeErr:=schema.EncodeValues(arguments);if encodeErr!=nil{return nil,encodeErr};result,callErr:=r.InvokeEncoded(ctx,method,encoded);if callErr!=nil{return nil,callErr};return result.Values() }")
 	g.Line("func (r *mrpc%sResource) InvokeEncoded(ctx context.Context, method string, arguments *minigorpc.EncodedValues) (values *minigorpc.EncodedValues, err error) {", name)
 	g.Line("\tdefer func() { if recover() != nil { values = nil; err = minigorpc.StatusError{Code: minigorpc.CodeInternal, Message: \"MRPC handler panicked\"} } }()")
 	g.Line("\tif r == nil || r.handler == nil { return nil, minigorpc.StatusError{Code: minigorpc.CodeUnavailable, Message: \"resource handler is unavailable\"} }")
@@ -244,11 +244,11 @@ func (g *generator) service(item mrpc.Service) {
 	g.Line("func New%sProvider(handler %sHandler) (minigorpc.Provider, error) {", name, name)
 	g.Line("\tprovider, err := minigorpc.NewProvider(")
 	for _, method := range item.Methods {
-		g.Line("\t\tminigorpc.MethodBinding{Method: %s, InvokeEncoded: invoke%s%s(handler)},", g.methodLiteral(item.Name, method.Name, ""), name, method.Name)
+		g.Line("\t\tminigorpc.MethodBinding{ReplyBytes:%d, Method: %s, InvokeEncoded: invoke%s%s(handler)},", gen.ReplyBytes(g.Catalog, item.Name, method.Name), g.methodLiteral(item.Name, method.Name, ""), name, method.Name)
 	}
 	for _, resource := range resources {
 		for _, method := range resource.Methods {
-			g.Line("\t\tminigorpc.MethodBinding{Method: %s},", resourceMethodLiteral(resource, method.Name))
+			g.Line("\t\tminigorpc.MethodBinding{ReplyBytes:%d, Method: %s},", gen.ReplyBytes(resource.Owner, resource.Name, method.Name), resourceMethodLiteral(resource, method.Name))
 		}
 	}
 	g.Line("\t); return provider, err")

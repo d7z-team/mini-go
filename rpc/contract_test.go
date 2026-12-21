@@ -32,3 +32,25 @@ func TestCheckMethodSupport(t *testing.T) {
 		})
 	}
 }
+
+func TestContractAndSchemaValidateTypeTable(t *testing.T) {
+	contract := testContract(Method{ID: "test::Service.Get", Service: "test::Service", Name: "Get", ContractHash: testContractHash})
+	for _, tt := range []struct {
+		types []string
+		want  Code
+	}{
+		{[]string{"int64", "string"}, ""},
+		{[]string{""}, CodeInvalidArgument},
+		{[]string{"int64", "int64"}, CodeInvalidArgument},
+		{[]string{"\xff"}, CodeInvalidArgument},
+		{[]string{"int64", "string", "bool"}, CodeResourceExhausted},
+	} {
+		limits := Limits{MaxMethods: 2}
+		contract.ValueTypes = tt.types
+		_, normalizeErr := NormalizeContract(contract, limits)
+		_, schemaErr := NewSchema(tt.types, limits)
+		if codeOf(normalizeErr) != tt.want || codeOf(schemaErr) != tt.want {
+			t.Fatalf("type table %q: contract %v, schema %v", tt.types, normalizeErr, schemaErr)
+		}
+	}
+}

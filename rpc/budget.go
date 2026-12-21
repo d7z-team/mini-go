@@ -2,7 +2,7 @@ package rpc
 
 import "sync"
 
-// Budget bounds bytes and handler concurrency shared by a group of Endpoints.
+// Budget bounds bytes and handler concurrency shared by Endpoints or Host sessions.
 // A nil budget imposes no additional process-wide limit.
 type Budget struct {
 	mu              sync.Mutex
@@ -30,6 +30,20 @@ func (b *Budget) acquire(bytes, calls int) bool {
 	b.bytes += bytes
 	b.calls += calls
 	return true
+}
+
+func (b *Budget) reserveUpTo(n int) int {
+	if n <= 0 {
+		return 0
+	}
+	if b == nil {
+		return n
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	grant := max(0, min(n, b.maxBytes-b.maxBytes/8-b.bytes))
+	b.bytes += grant
+	return grant
 }
 
 func (b *Budget) acquireControl(bytes int) bool {

@@ -22,7 +22,7 @@ func TestRouterRevisionWatchAndPublicationReplace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	router := New(Options{})
+	router := NewDefault()
 	initial := router.Revision()
 	if initial.RouterID == "" || initial.RouteEpoch != 0 {
 		t.Fatalf("initial revision = %#v", initial)
@@ -69,7 +69,7 @@ func TestRouterRevisionWatchAndPublicationReplace(t *testing.T) {
 
 func TestRouterPublicationPlanChangesVisibilityOnlyOnCommit(t *testing.T) {
 	method := testMethod()
-	router := New(Options{})
+	router := NewDefault()
 	initial := router.Revision()
 	plan, err := router.PreparePublish([]ProviderEntry{{Provider: testProvider(t, method, "prepared")}})
 	if err != nil {
@@ -96,7 +96,7 @@ func TestRouterPublicationPlanChangesVisibilityOnlyOnCommit(t *testing.T) {
 
 func TestRouterPublicationPlanCanBeAbandoned(t *testing.T) {
 	method := testMethod()
-	router := New(Options{})
+	router := NewDefault()
 	plan, err := router.PreparePublish([]ProviderEntry{{Provider: testProvider(t, method, "abandoned")}})
 	if err != nil {
 		t.Fatal(err)
@@ -166,7 +166,7 @@ func callValue(t *testing.T, binder rpc.Binder, method rpc.Method) string {
 
 func TestRouterUsesNewProviderOnlyForNewBindings(t *testing.T) {
 	method := testMethod()
-	router := New(Options{})
+	router := NewDefault()
 	first, err := router.Register(testProvider(t, method, "first"), RegistrationOptions{Priority: 1})
 	if err != nil {
 		t.Fatal(err)
@@ -204,7 +204,7 @@ func TestRouterPublicationOwnsProviderAndManifestLifecycle(t *testing.T) {
 	invalid := bundle
 	invalid.Files = append([]MRPCFile(nil), bundle.Files...)
 	invalid.Files[0].Text += " broken"
-	router := New(Options{})
+	router := NewDefault()
 	if _, err := router.Publish([]ProviderEntry{{Provider: testProvider(t, method, "value"), Bundles: []MRPCBundle{invalid}}}); err == nil {
 		t.Fatal("invalid publication succeeded")
 	}
@@ -244,7 +244,7 @@ func TestRouterPublicationRejectsConflictingActiveContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	router := New(Options{})
+	router := NewDefault()
 	publication, err := router.Publish([]ProviderEntry{{Provider: testProvider(t, method, "first"), Bundles: []MRPCBundle{first}}})
 	if err != nil {
 		t.Fatal(err)
@@ -267,7 +267,7 @@ func TestRouterPublicationReplacementFailureKeepsCurrentState(t *testing.T) {
 	invalid := bundle
 	invalid.Files = append([]MRPCFile(nil), bundle.Files...)
 	invalid.Files[0].Text += " broken"
-	router := New(Options{})
+	router := NewDefault()
 	current, err := router.Publish([]ProviderEntry{{Provider: testProvider(t, method, "current"), Bundles: []MRPCBundle{bundle}}})
 	if err != nil {
 		t.Fatal(err)
@@ -288,7 +288,7 @@ func TestRouterPublicationReplacementFailureKeepsCurrentState(t *testing.T) {
 
 func TestRouterForceCloseReleasesOwnedProviderOnce(t *testing.T) {
 	method := testMethod()
-	router := New(Options{})
+	router := NewDefault()
 	var closes atomic.Int32
 	registration, err := router.RegisterOwned(testProvider(t, method, "value"), RegistrationOptions{}, func() error {
 		closes.Add(1)
@@ -315,7 +315,7 @@ func TestRouterForceCloseReleasesOwnedProviderOnce(t *testing.T) {
 
 func TestRouterForceShutdownClosesRetiredPublicationBindings(t *testing.T) {
 	method := testMethod()
-	router := New(Options{})
+	router := NewDefault()
 	first, err := router.Publish([]ProviderEntry{{Provider: testProvider(t, method, "old")}})
 	if err != nil {
 		t.Fatal(err)
@@ -338,7 +338,7 @@ func TestRouterForceShutdownClosesRetiredPublicationBindings(t *testing.T) {
 
 func TestRouterShutdownWaitTimeoutRetainsRetiredRegistration(t *testing.T) {
 	method := testMethod()
-	router := New(Options{})
+	router := NewDefault()
 	first, err := router.Publish([]ProviderEntry{{Provider: testProvider(t, method, "old")}})
 	if err != nil {
 		t.Fatal(err)
@@ -367,7 +367,7 @@ func TestRouterShutdownReportsRetiredCleanupFailure(t *testing.T) {
 	method := testMethod()
 	closeErr := errors.New("retired provider close failed")
 	base := testProvider(t, method, "old")
-	router := New(Options{})
+	router := NewDefault()
 	first, err := router.Publish([]ProviderEntry{{Provider: failingCloseProvider{Provider: base, err: closeErr}}})
 	if err != nil {
 		t.Fatal(err)
@@ -401,7 +401,7 @@ func TestRouterSelectionMatchesLabelPresenceAndValue(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			method := testMethod()
-			router := New(Options{})
+			router := NewDefault()
 			registration, err := router.Register(testProvider(t, method, "selected"), RegistrationOptions{Labels: test.provider})
 			if err != nil {
 				t.Fatal(err)
@@ -442,7 +442,7 @@ func TestRouterSelectionMatchesLabelPresenceAndValue(t *testing.T) {
 
 func TestRouterSelectionHonorsPriorityCapacityLabelsAndHealth(t *testing.T) {
 	method := testMethod()
-	router := New(Options{})
+	router := NewDefault()
 	low, err := router.Register(testProvider(t, method, "low"), RegistrationOptions{Priority: 1, Labels: map[string]string{"zone": "local"}})
 	if err != nil {
 		t.Fatal(err)
@@ -508,7 +508,7 @@ func TestRouterMountRehomesRemoteResourcesAndBoundsLoops(t *testing.T) {
 	provider, err := rpc.NewProvider(
 		rpc.MethodBinding{Method: open, Invoke: func(ctx context.Context, _ []rpc.Value) ([]rpc.Value, error) {
 			value, err := rpc.Export(ctx, resource, contractHash)
-			return []rpc.Value{value}, err
+			return []rpc.Value{value, value}, err
 		}},
 		rpc.MethodBinding{Method: read},
 	)
@@ -516,11 +516,11 @@ func TestRouterMountRehomesRemoteResourcesAndBoundsLoops(t *testing.T) {
 		t.Fatal(err)
 	}
 	contract := rpc.Contract{Protocol: rpc.ContractProtocol, Methods: []rpc.Method{open, read}}
-	remote := New(Options{})
+	remote := NewDefault()
 	if _, err := remote.Register(provider, RegistrationOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	local := New(Options{})
+	local := NewDefault()
 	if _, err := local.Mount(remote, contract, RegistrationOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -536,8 +536,8 @@ func TestRouterMountRehomesRemoteResourcesAndBoundsLoops(t *testing.T) {
 		t.Fatal(err)
 	}
 	ref := opened.Values[0].Resource
-	if ref == nil || ref.Epoch != routes.Epoch() {
-		t.Fatalf("mounted resource = %#v", ref)
+	if ref == nil || ref.Epoch != routes.Epoch() || len(opened.Values) != 2 || opened.Values[1].Resource == nil || *opened.Values[1].Resource != *ref {
+		t.Fatalf("mounted resource aliases = %#v", opened.Values)
 	}
 	result, err := routes.Call(context.Background(), rpc.Call{Method: read, Receiver: ref})
 	if err != nil || result.Values[0].Data != "contents" {
@@ -552,7 +552,7 @@ func TestRouterMountRehomesRemoteResourcesAndBoundsLoops(t *testing.T) {
 	}
 	_ = routes.Close()
 
-	loop := New(Options{})
+	loop := NewDefault()
 	if _, err := loop.Mount(loop, rpc.Contract{Protocol: rpc.ContractProtocol, Methods: []rpc.Method{open}}, RegistrationOptions{}); err != nil {
 		t.Fatal(err)
 	}

@@ -849,7 +849,12 @@ async fn symmetric_calls_fragmentation_and_shutdown() {
                     invoke: Some(Arc::new(|context, values| {
                         {
                             let mut response = context.response_metadata.lock().unwrap();
-                            response.headers.insert("server".into(), "test".into());
+                            let key = if values.first().is_some_and(|v| matches!(&v.data, Data::String(text) if text == "invalid-header")) {
+                                "Server"
+                            } else {
+                                "server"
+                            };
+                            response.headers.insert(key.into(), "test".into());
                             response.trailers.insert("complete".into(), "yes".into());
                         }
                         Box::pin(async move {
@@ -1001,6 +1006,39 @@ async fn symmetric_calls_fragmentation_and_shutdown() {
     );
     assert_eq!(result.accept().await.unwrap().consume(), values);
     for routes in [&local, &a] {
+        for (key, value, code) in [
+            ("Trace", "x".to_owned(), "invalid_argument"),
+            ("trace", "无".repeat(5500), "resource_exhausted"),
+        ] {
+            let mut context = CallContext::default();
+            context.metadata.insert(key.into(), value);
+            let error = routes
+                .invoke(
+                    context,
+                    Call {
+                        method: method.clone(),
+                        receiver: None,
+                        arguments: Vec::new(),
+                    },
+                )
+                .await
+                .err()
+                .unwrap();
+            assert_eq!(error.code, code);
+        }
+        let error = routes
+            .invoke(
+                CallContext::default(),
+                Call {
+                    method: method.clone(),
+                    receiver: None,
+                    arguments: vec![Value::new("string", Data::String("invalid-header".into()))],
+                },
+            )
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(error.code, "invalid_argument");
         let error = routes
             .invoke(
                 CallContext::default(),

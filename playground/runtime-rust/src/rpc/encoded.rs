@@ -483,6 +483,9 @@ pub struct ValueEncoder {
     elements: usize,
 }
 impl ValueEncoder {
+    pub fn encoded_size(&self) -> usize {
+        self.wire.0.len()
+    }
     fn check(&self, size: usize) -> Result<()> {
         if size
             > self

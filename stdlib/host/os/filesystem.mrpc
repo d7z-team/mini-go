@@ -1,17 +1,16 @@
 syntax = "mrpc/v2";
 namespace std.os.v1;
-option mgo_package = "os";
 service filesystem {
-	Open(name bytestring = 1, flag int64 = 2, perm uint32 = 3) returns(file fileHandle = 1, fault operationFault = 2);
-	Stat(name bytestring = 1, follow bool = 2) returns(info fileMetadata = 1, fault operationFault = 2);
-	ReadDir(name bytestring = 1) returns(entries[] fileMetadata = 1, fault operationFault = 2);
-	Mkdir(name bytestring = 1, perm uint32 = 2) returns(fault operationFault = 1);
-	MkdirAll(name bytestring = 1, perm uint32 = 2) returns(fault operationFault = 1);
-	Remove(name bytestring = 1) returns(fault operationFault = 1);
-	RemoveAll(name bytestring = 1) returns(fault operationFault = 1);
-	Rename(oldName bytestring = 1, newName bytestring = 2) returns(fault operationFault = 1);
-	Readlink(name bytestring = 1) returns(target bytestring = 1, fault operationFault = 2);
-	Chtimes(name bytestring = 1, atimeSeconds int64 = 2, atimeNanoseconds int64 = 3, mtimeSeconds int64 = 4, mtimeNanoseconds int64 = 5) returns(fault operationFault = 1);
-	Getwd() returns(path bytestring = 1, fault operationFault = 2);
-	UserCacheDir() returns(path bytestring = 1, fault operationFault = 2);
+	Open(name bytestring = 1, flag int64 = 2, perm uint32 = 3) returns (file fileHandle = 1, fault operationFault = 2);
+	Stat(name bytestring = 1, follow bool = 2) returns (info fileMetadata = 1, fault operationFault = 2);
+	ReadDir(name bytestring = 1) returns (entries []fileMetadata = 1, fault operationFault = 2);
+	Mkdir(name bytestring = 1, perm uint32 = 2) returns (fault operationFault = 1);
+	MkdirAll(name bytestring = 1, perm uint32 = 2) returns (fault operationFault = 1);
+	Remove(name bytestring = 1) returns (fault operationFault = 1);
+	RemoveAll(name bytestring = 1) returns (fault operationFault = 1);
+	Rename(oldName bytestring = 1, newName bytestring = 2) returns (fault operationFault = 1);
+	Readlink(name bytestring = 1) returns (target bytestring = 1, fault operationFault = 2);
+	Chtimes(name bytestring = 1, atimeSeconds int64 = 2, atimeNanoseconds int64 = 3, mtimeSeconds int64 = 4, mtimeNanoseconds int64 = 5) returns (fault operationFault = 1);
+	Getwd() returns (path bytestring = 1, fault operationFault = 2);
+	UserCacheDir() returns (path bytestring = 1, fault operationFault = 2);
 }

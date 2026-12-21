@@ -333,17 +333,13 @@ func (machine *executionMachine) executeControlBody(task *executionTask, current
 				return taskYield{}, true, fmt.Errorf("FFI route must be a string, got %s", args[0].Type)
 			}
 		}
-		bytes, err := ffiPayloadBytes(callFrame.module, args[arity-1])
-		if err != nil {
-			return taskYield{}, true, err
-		}
 		if machine.vm.ffiSession == nil {
 			callFrame.push(newByteSliceValue("Slice<Uint8>", ""))
 			callFrame.push(newVMValue("String", "FFI route unavailable"))
 			callFrame.push(newVMValue("Int", int64(1)))
 			return taskYield{}, true, nil
 		}
-		pending, err := machine.vm.startFFICall(task.scope, route, bytes, invocation)
+		pending, err := machine.vm.startFFICall(task.scope, route, callFrame.module, args[arity-1], invocation)
 		if err != nil {
 			return taskYield{}, true, err
 		}

@@ -115,7 +115,7 @@ func TestFFIResourceReplyOwnership(t *testing.T) {
 }
 
 func TestFFIPendingResultsHaveBoundedLeaseOwnership(t *testing.T) {
-	for name, limits := range map[string]Limits{"count": {MaxPendingResults: 1}, "bytes": {MaxInFlightBytes: 1}} {
+	for name, limits := range map[string]Limits{"count": {MaxPendingResults: 1}, "bytes": {}} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			method := Method{ID: "example::Service.Call", Service: "example::Service", Name: "Call", ContractHash: testContractHash}
@@ -142,6 +142,10 @@ func TestFFIPendingResultsHaveBoundedLeaseOwnership(t *testing.T) {
 				t.Fatal(err)
 			}
 			request := ffiRequest{Operation: "call_owned", Lease: first, Method: method, Payload: payload}
+			if name == "bytes" {
+				request.Version = FFIProtocol
+				session.limits.MaxInFlightBytes = len(FFIRoute) + len(encodeFFIRequest(request)) + len(payload)
+			}
 			result := invokeFFI(ctx, t, session, request)
 			if result.Code != "" || result.RequestID == 0 {
 				t.Fatalf("call: %+v", result)

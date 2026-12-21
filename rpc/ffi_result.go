@@ -13,6 +13,14 @@ type ffiPendingResult struct {
 	bytes  int
 }
 
+func (b *ffiSession) releaseResult(bytes int) {
+	b.mu.Lock()
+	b.decidingResults--
+	b.resultBytes -= bytes
+	b.budget.release(bytes, 0)
+	b.mu.Unlock()
+}
+
 func (b *ffiSession) decideResult(ctx context.Context, lease, id uint64, accept bool) (func() error, error) {
 	b.mu.Lock()
 	if b.closed {
@@ -46,12 +54,7 @@ func (b *ffiSession) decideResult(ctx context.Context, lease, id uint64, accept 
 	delivered := make(chan decision)
 	go func() {
 		defer b.workers.Done()
-		defer func() {
-			b.mu.Lock()
-			b.decidingResults--
-			b.resultBytes -= pending.bytes
-			b.mu.Unlock()
-		}()
+		defer b.releaseResult(pending.bytes)
 		outcome := decision{}
 		canceled := ctx.Err()
 		if !accept || canceled != nil {

@@ -19,9 +19,12 @@ import (
 	typescriptgen "github.com/d7z-team/mini-go/tooling/mrpc/gen/typescript"
 )
 
-func runRPC(environment commandEnvironment, args []string, stderr io.Writer) error {
+func runRPC(environment commandEnvironment, args []string, stdout, stderr io.Writer) error {
+	if len(args) > 0 && args[0] == "diff" {
+		return runRPCDiff(environment, args[1:], stdout)
+	}
 	if len(args) == 0 || args[0] != "generate" {
-		return errors.New("usage: mini-go [-C directory] rpc generate [flags] file.mrpc [...]")
+		return errors.New("usage: mini-go [-C directory] rpc generate [flags] file.mrpc [...]\n       mini-go [-C directory] rpc diff OLD NEW")
 	}
 	flags := flag.NewFlagSet("mini-go rpc generate", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -40,26 +43,13 @@ func runRPC(environment commandEnvironment, args []string, stderr io.Writer) err
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
-	if flags.NArg() == 0 || strings.TrimSpace(*mgoOutput) == "" && strings.TrimSpace(*goOutput) == "" && strings.TrimSpace(*rustOutput) == "" && strings.TrimSpace(*typescriptOutput) == "" {
+	if flags.NArg() == 0 || (strings.TrimSpace(*mgoOutput) == "" && strings.TrimSpace(*goOutput) == "" &&
+		strings.TrimSpace(*rustOutput) == "" && strings.TrimSpace(*typescriptOutput) == "") {
 		return errors.New("rpc generate requires contract files and at least one output")
 	}
-	sources := make([]mrpc.Source, 0, flags.NArg())
-	for _, name := range flags.Args() {
-		data, err := os.ReadFile(environment.path(name))
-		if err != nil {
-			return err
-		}
-		sources = append(sources, mrpc.Source{Path: filepath.ToSlash(name), Text: string(data)})
-	}
-	catalog, diagnostics, err := mrpc.LoadCatalog(sources, func(path string) (mrpc.Source, error) {
-		data, readErr := os.ReadFile(environment.path(filepath.FromSlash(path)))
-		return mrpc.Source{Path: path, Text: string(data)}, readErr
-	})
+	catalog, err := loadRPCCatalog(environment, flags.Args(), "")
 	if err != nil {
 		return err
-	}
-	if mrpc.HasErrors(diagnostics) {
-		return fmt.Errorf("validate MRPC: %s", diagnostics[0].Message)
 	}
 	var outputs []atomicFile
 	if output := strings.TrimSpace(*mgoOutput); output != "" {
@@ -104,4 +94,68 @@ func runRPC(environment commandEnvironment, args []string, stderr io.Writer) err
 		outputs = append(outputs, atomicFile{path: environment.path(output), data: generated, mode: 0o644})
 	}
 	return writeFilesAtomically(outputs)
+}
+
+func loadRPCCatalog(environment commandEnvironment, names []string, root string) (mrpc.Catalog, error) {
+	sources := make([]mrpc.Source, 0, len(names))
+	for _, name := range names {
+		data, err := os.ReadFile(environment.path(name))
+		if err != nil {
+			return mrpc.Catalog{}, err
+		}
+		sources = append(sources, mrpc.Source{Path: filepath.ToSlash(name), Text: string(data)})
+	}
+	catalog, diagnostics, err := mrpc.LoadCatalog(sources, func(path string) (mrpc.Source, error) {
+		name := filepath.FromSlash(path)
+		data, readErr := os.ReadFile(environment.path(filepath.Join(root, name)))
+		if root != "" && os.IsNotExist(readErr) {
+			data, readErr = os.ReadFile(environment.path(name))
+		}
+		return mrpc.Source{Path: path, Text: string(data)}, readErr
+	})
+	if err != nil {
+		return mrpc.Catalog{}, err
+	}
+	if mrpc.HasErrors(diagnostics) {
+		return mrpc.Catalog{}, fmt.Errorf("validate MRPC: %s", diagnostics[0].Message)
+	}
+	return catalog, nil
+}
+
+func runRPCDiff(environment commandEnvironment, args []string, out io.Writer) error {
+	if len(args) != 2 {
+		return errors.New("usage: mini-go rpc diff OLD NEW (file, comma-separated files or directory)")
+	}
+	var catalogs [2]mrpc.Catalog
+	for i, arg := range args {
+		names := strings.Split(arg, ",")
+		if len(names) == 1 {
+			info, err := os.Stat(environment.path(arg))
+			if err != nil {
+				return err
+			}
+			if info.IsDir() {
+				entries, err := os.ReadDir(environment.path(arg))
+				if err != nil {
+					return err
+				}
+				names = nil
+				for _, entry := range entries {
+					if !entry.IsDir() && filepath.Ext(entry.Name()) == ".mrpc" {
+						names = append(names, filepath.Join(arg, entry.Name()))
+					}
+				}
+			}
+		}
+		if len(names) == 0 {
+			return fmt.Errorf("no MRPC files in %q", arg)
+		}
+		catalog, err := loadRPCCatalog(environment, names, filepath.Dir(names[0]))
+		if err != nil {
+			return err
+		}
+		catalogs[i] = catalog
+	}
+	_, err := io.WriteString(out, mrpc.Diff(catalogs[0], catalogs[1]))
+	return err
 }

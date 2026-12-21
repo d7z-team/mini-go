@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/bits"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/d7z-team/mini-go/ffi"
@@ -22,6 +24,7 @@ type PublishProviderFunc func(context.Context, Provider) (func() error, error)
 // Binder enables outbound calls and PublishProvider enables guest providers;
 // at least one must be set.
 type sessionConfig struct {
+	Budget          *Budget
 	Observer        CallObserver
 	Binder          Binder
 	Limits          Limits
@@ -32,10 +35,16 @@ type sessionConfig struct {
 // ffiSession exposes one Binder through the opaque VM FFI boundary. The session
 // owns RouteSets that it creates, but it does not own the Binder or Providers.
 type ffiSession struct {
-	observer CallObserver
-	binder   Binder
-	limits   Limits
+	budget                         *Budget
+	sessionID                      uint64
+	nextCall                       atomic.Uint64
+	activeCalls, controls, accepts int
+	workBytes, controlBytes        int
+	observer                       CallObserver
+	binder                         Binder
+	limits                         Limits
 
+	storage         resourceStorage
 	mu              sync.Mutex
 	closed          bool
 	nextLease       uint64
@@ -60,14 +69,21 @@ type ffiSession struct {
 	onShutdown      func(*ffiSession)
 }
 
+var sessionIDs atomic.Uint64
+
+// The empty payload contributes one length byte. Result IDs above 127 need
+// additional bytes in a provisional response.
+var ffiResponseHeader = len(encodeFFIResponse(ffiResponse{Version: FFIProtocol})) - 1
+
 func newFFISession(config sessionConfig) (*ffiSession, error) {
 	if config.Binder == nil && config.PublishProvider == nil {
 		return nil, errors.New("MRPC FFI session requires a binder or provider publisher")
 	}
 	callContext, cancelCalls := context.WithCancel(context.Background())
 	return &ffiSession{
-		observer: config.Observer,
-		binder:   config.Binder, limits: normalizeLimits(config.Limits), publish: config.PublishProvider,
+		storage:  resourceStorage{shared: config.Budget},
+		observer: config.Observer, budget: config.Budget, sessionID: sessionIDs.Add(1),
+		binder: config.Binder, limits: normalizeLimits(config.Limits), publish: config.PublishProvider,
 		interceptors: append([]UnaryInterceptor(nil), config.Interceptors...),
 		leases:       make(map[uint64]*RouteSet), providers: make(map[uint64]*ffiProvider),
 		shutdownDone: make(chan struct{}),
@@ -81,7 +97,10 @@ func (b *ffiSession) Start(ctx context.Context, request ffi.Request, complete ff
 	if request.Route != FFIRoute {
 		return nil, fmt.Errorf("%w: %s", ffi.ErrRouteUnavailable, request.Route)
 	}
-	return b.startCall(ctx, complete, func(ctx context.Context) ffi.Result {
+	prefix := newWireDecoder(request.Payload, 64)
+	_, _ = prefix.rawView()
+	op, _ := prefix.rawView()
+	return b.startCall(ctx, string(op), len(request.Route)+len(request.Payload), len(request.Payload), complete, func(ctx context.Context) ffi.Result {
 		decoded, err := decodeFFIRequest(request.Payload, b.limits)
 		if err != nil {
 			return ffi.Result{Err: fmt.Errorf("decode MRPC FFI request: %w", err)}
@@ -121,12 +140,12 @@ func (b *ffiSession) StartImport(ctx context.Context, in ffi.Invocation, complet
 		Lease: in.Lease, TimeoutNanos: in.TimeoutNanos, Payload: in.Payload,
 		Method: method, Receiver: receiver,
 	}
-	return b.startCall(ctx, complete, func(ctx context.Context) ffi.Result {
+	return b.startCall(ctx, request.Operation, len(in.Route)+len(in.Payload), len(in.Payload), complete, func(ctx context.Context) ffi.Result {
 		return b.handleRequest(ctx, request)
 	})
 }
 
-func (b *ffiSession) startCall(ctx context.Context, complete ffi.Completion, run func(context.Context) ffi.Result) (ffi.Call, error) {
+func (b *ffiSession) startCall(ctx context.Context, op string, size, payload int, complete ffi.Completion, run func(context.Context) ffi.Result) (ffi.Call, error) {
 	if complete == nil {
 		return nil, errors.New("MRPC FFI completion is nil")
 	}
@@ -134,6 +153,13 @@ func (b *ffiSession) startCall(ctx context.Context, complete ffi.Completion, run
 	if b.closed {
 		b.mu.Unlock()
 		return nil, errors.New("MRPC FFI session is closed")
+	}
+	work := &ffiWork{size: size}
+	ok := payload <= b.limits.MaxMessageBytes && work.admit(b, op)
+	if !ok {
+		b.mu.Unlock()
+		complete(ffi.Result{Payload: encodeFFIResponse(ffiResponse{Version: FFIProtocol, Code: CodeResourceExhausted, Message: "MRPC host admission limit exceeded"})})
+		return nil, nil
 	}
 	b.workers.Add(1)
 	b.mu.Unlock()
@@ -143,7 +169,11 @@ func (b *ffiSession) startCall(ctx context.Context, complete ffi.Completion, run
 		defer b.workers.Done()
 		defer stop()
 		defer cancel()
-		complete(run(callCtx))
+		out := run(context.WithValue(callCtx, ffiWorkKey{}, work))
+		b.mu.Lock()
+		work.release(b)
+		b.mu.Unlock()
+		complete(out)
 	}()
 	return ffi.CancelFunc(cancel), nil
 }
@@ -166,6 +196,15 @@ func (b *ffiSession) handleRequest(ctx context.Context, request ffiRequest) ffi.
 	switch request.Operation {
 	case "open":
 		response.Lease, err = b.open(ctx, request.Contract, request.Options)
+		if err == nil {
+			var routes *RouteSet
+			routes, err = b.lookupLease(response.Lease)
+			if err == nil {
+				var w wireEncoder
+				w.Uint(uint64(min(b.limits.MaxMessageBytes, routes.argumentBytes)))
+				response.Payload = w.data
+			}
+		}
 	case "call", "call_data", "call_owned":
 		response.Payload, response.RequestID, release, err = b.call(ctx, request)
 	case "accept_result", "discard_result":
@@ -174,7 +213,11 @@ func (b *ffiSession) handleRequest(ctx context.Context, request ffiRequest) ffi.
 		if request.Resource == nil {
 			err = StatusError{Code: CodeInvalidArgument, Message: "release requires a resource"}
 		} else {
-			err = b.withLease(request.Lease, func(routes *RouteSet) error { return routes.Drop(ctx, *request.Resource) })
+			var routes *RouteSet
+			routes, err = b.lookupLease(request.Lease)
+			if err == nil {
+				err = routes.Drop(ctx, *request.Resource)
+			}
 		}
 	case "close":
 		err = b.closeLease(ctx, request.Lease)
@@ -211,11 +254,25 @@ func (b *ffiSession) handleRequest(ctx context.Context, request ffiRequest) ffi.
 		provider := request.Operation == "open_provider"
 		result.Discard = sync.OnceFunc(func() {
 			b.scheduleCleanup(func() error {
-				if provider {
-					return b.closeProvider(lease)
-				}
-				return b.closeLease(context.Background(), lease)
+				return b.closeBinding(context.Background(), lease, provider)
 			})
+		})
+	}
+	if len(result.Payload) > b.limits.MaxMessageBytes {
+		if result.Discard != nil {
+			result.Discard()
+		}
+		if request.Operation == "accept" && response.Operation == "call" {
+			_ = b.respondProvider(request.Lease, response.RequestID, nil, CodeResourceExhausted, "MRPC guest request exceeds message limit")
+		}
+		return ffi.Result{Payload: encodeFFIResponse(ffiResponse{Version: FFIProtocol, Code: CodeResourceExhausted, Message: "MRPC response exceeds message limit"})}
+	}
+	if request.Operation == "accept" && response.Operation == "call" {
+		// No guest can respond when the VM drops this handoff. The buffered
+		// reply completes the caller unless it already canceled or closed.
+		lease, id := request.Lease, response.RequestID
+		result.Discard = sync.OnceFunc(func() {
+			_ = b.respondProvider(lease, id, nil, CodeCanceled, "MRPC guest request was not delivered")
 		})
 	}
 	return result
@@ -261,22 +318,35 @@ func (b *ffiSession) open(ctx context.Context, contract Contract, options BindOp
 }
 
 func (b *ffiSession) call(ctx context.Context, request ffiRequest) (retPayload []byte, retID uint64, retRelease func() error, retErr error) {
+	var callID uint64
 	observed := observation(ctx)
 	if b.observer != nil {
-		observed = &callObservation{}
+		callID = b.nextCall.Add(1)
+		observed = &callObservation{id: callID}
 		ctx = context.WithValue(ctx, observationKey{}, observed)
 	}
 	started := observed.start()
 	defer func() {
 		if b.observer != nil {
 			code, _ := CodeOf(retErr)
-			b.observer(observed.event(CallEvent{Phase: "call", CallID: retID, Method: request.Method, Side: "client", Duration: time.Since(started), Code: code, RequestBytes: len(request.Payload), ResponseBytes: len(retPayload)}))
+			b.observer(observed.event(CallEvent{
+				Phase: "call", Side: "client", SessionID: b.sessionID, CallID: callID, ResultID: retID,
+				Method: request.Method, Duration: time.Since(started), Code: code,
+				RequestBytes: len(request.Payload), ResponseBytes: len(retPayload),
+			}))
 		}
 	}()
-	var routes *RouteSet
-	err := b.withLease(request.Lease, func(bound *RouteSet) error { routes = bound; return nil })
+	routes, err := b.lookupLease(request.Lease)
 	if err != nil {
 		return nil, 0, nil, err
+	}
+	work, _ := ctx.Value(ffiWorkKey{}).(*ffiWork)
+	want := routes.replies[request.Method]
+	if want > 0 {
+		ctx, err = b.reserveReply(ctx, routes, work, want)
+		if err != nil {
+			return nil, 0, nil, err
+		}
 	}
 	stage := observed.start()
 	arguments, err := routes.schema.parseOwned(request.Payload)
@@ -285,15 +355,17 @@ func (b *ffiSession) call(ctx context.Context, request ffiRequest) (retPayload [
 		return nil, 0, nil, StatusError{Code: CodeInvalidArgument, Message: err.Error()}
 	}
 	call := Call{Method: request.Method, Receiver: request.Receiver, Encoded: arguments}
-	invoke := UnaryInvoker(func(ctx context.Context, call Call) (*Result, error) {
-		var result *Result
-		err := b.withLease(request.Lease, func(routes *RouteSet) error {
-			var callErr error
-			result, callErr = routes.Call(ctx, call)
-			return callErr
-		})
-		return result, err
-	})
+	invoke := UnaryInvoker(routes.Call)
+	if len(b.interceptors) != 0 {
+		// An interceptor can outlive its lease while waiting to dispatch.
+		invoke = func(ctx context.Context, call Call) (*Result, error) {
+			current, err := b.lookupLease(request.Lease)
+			if err != nil {
+				return nil, err
+			}
+			return current.Call(ctx, call)
+		}
+	}
 	for index := len(b.interceptors) - 1; index >= 0; index-- {
 		interceptor := b.interceptors[index]
 		if interceptor == nil {
@@ -324,20 +396,14 @@ func (b *ffiSession) call(ctx context.Context, request ffiRequest) (retPayload [
 			return nil, 0, nil, StatusError{Code: CodeProtocol, Message: "data method returned a resource"}
 		}
 	}
-	var encoded []byte
 	stage = observed.start()
-	if result.Encoded != nil {
-		var payload *EncodedValues
-		payload, err = routes.schema.Convert(result.Encoded)
-		if err == nil {
-			encoded = payload.data
-		}
-	} else {
-		encoded, err = routes.schema.Encode(result.Values)
-	}
+	encoded, err := routes.schema.payload(result.Values, result.Encoded)
 	observed.add("encode", stage)
 	if err != nil {
 		return nil, 0, nil, StatusError{Code: CodeInternal, Message: err.Error()}
+	}
+	if len(encoded) > RawCapacity(b.limits.MaxMessageBytes-ffiResponseHeader) {
+		return nil, 0, nil, errReplyCapacity
 	}
 	if request.Operation == "call_owned" {
 		b.mu.Lock()
@@ -345,7 +411,10 @@ func (b *ffiSession) call(ctx context.Context, request ffiRequest) (retPayload [
 		if b.closed || b.leases[request.Lease] == nil {
 			return nil, 0, nil, StatusError{Code: CodeUnavailable, Message: "MRPC FFI lease is closed"}
 		}
-		if len(b.results)+b.decidingResults >= b.limits.MaxPendingResults || b.nextResult == ^uint64(0) || len(encoded) > b.limits.MaxInFlightBytes || b.resultBytes > b.limits.MaxInFlightBytes-len(encoded) {
+		idBytes := (bits.Len64(b.nextResult+1) + 6) / 7
+		if b.nextResult == ^uint64(0) || len(b.results)+b.decidingResults >= b.limits.MaxPendingResults ||
+			len(encoded) > RawCapacity(b.limits.MaxMessageBytes-ffiResponseHeader-idBytes+1) ||
+			len(encoded) > b.limits.MaxInFlightBytes-b.resultBytes-b.workBytes || !b.budget.acquire(len(encoded), 0) {
 			return nil, 0, nil, StatusError{Code: CodeResourceExhausted, Message: "MRPC FFI pending result limit exceeded"}
 		}
 		b.nextResult++
@@ -353,12 +422,15 @@ func (b *ffiSession) call(ctx context.Context, request ffiRequest) (retPayload [
 		if b.observer != nil {
 			decide := result.accept
 			result.accept = func(accept bool) (err error) {
-				observed := &callObservation{id: id}
+				observed := &callObservation{id: callID}
 				started := observed.start()
 				defer func() {
 					observed.add("decision", started)
 					code, _ := CodeOf(err)
-					b.observer(observed.event(CallEvent{Phase: "decision", Method: request.Method, Side: "client", Duration: time.Since(started), Code: code}))
+					b.observer(observed.event(CallEvent{
+						Phase: "decision", Side: "client", SessionID: b.sessionID, ResultID: id,
+						Method: request.Method, Duration: time.Since(started), Code: code,
+					}))
 				}()
 				if decide != nil {
 					return decide(accept)
@@ -371,19 +443,32 @@ func (b *ffiSession) call(ctx context.Context, request ffiRequest) (retPayload [
 		transferred = true
 		return encoded, id, func() error { _, err := b.decideResult(context.Background(), request.Lease, id, false); return err }, nil
 	}
+	if work != nil && want == 0 {
+		size := ffiResponseHeader + rawPrefix(len(encoded)) + len(encoded)
+		b.mu.Lock()
+		ok := size <= b.limits.MaxInFlightBytes-b.workBytes-b.resultBytes && b.budget.acquire(size, 0)
+		if ok {
+			b.workBytes += size
+			work.size += size
+		}
+		b.mu.Unlock()
+		if !ok {
+			return nil, 0, nil, errReplyCapacity
+		}
+	}
 	if err := result.Accept(context.Background()); err != nil {
 		return nil, 0, nil, err
 	}
 	return encoded, 0, result.release, nil
 }
 
-func (b *ffiSession) withLease(id uint64, use func(*RouteSet) error) error {
+func (b *ffiSession) lookupLease(id uint64) (*RouteSet, error) {
 	b.mu.Lock()
 	routes := b.leases[id]
 	closed := b.closed
 	b.mu.Unlock()
 	if closed || routes == nil {
-		return StatusError{Code: CodeUnavailable, Message: "MRPC FFI lease is closed"}
+		return nil, StatusError{Code: CodeUnavailable, Message: "MRPC FFI lease is closed"}
 	}
-	return use(routes)
+	return routes, nil
 }

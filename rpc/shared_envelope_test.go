@@ -125,41 +125,44 @@ func TestSharedFragmentSequences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var fixtures []struct {
-		ID      string
-		Frames  []string
-		Results []*string
-		ErrorAt int `json:"error_at"`
+	var cases []struct {
+		Name      string
+		Fragments []string
+		Messages  []string
+		ErrorAt   *int `json:"error_at"`
 	}
-	if err := json.Unmarshal(data, &fixtures); err != nil {
+	if err := json.Unmarshal(data, &cases); err != nil {
 		t.Fatal(err)
 	}
-	for _, fixture := range fixtures {
-		t.Run(fixture.ID, func(t *testing.T) {
+	limits := normalizeLimits(Limits{MaxFrameBytes: 256})
+	for _, scenario := range cases {
+		t.Run(scenario.Name, func(t *testing.T) {
+			if len(scenario.Fragments) == 0 || scenario.ErrorAt != nil && (*scenario.ErrorAt < 0 || *scenario.ErrorAt >= len(scenario.Fragments)) {
+				t.Fatal("invalid fragment fixture")
+			}
 			var assembly endpointAssembly
 			var previous uint64
-			for index, encoded := range fixture.Frames {
-				data, err := hex.DecodeString(encoded)
+			for index, encoded := range scenario.Fragments {
+				payload, err := hex.DecodeString(encoded)
 				if err != nil {
 					t.Fatal(err)
 				}
-				fragment, err := decodeEndpointFragment(data, Limits{})
-				var result []byte
+				fragment, err := decodeEndpointFragment(payload, limits)
+				var message []byte
 				if err == nil {
-					result, err = assembly.append(fragment, &previous)
+					message, err = assembly.append(fragment, &previous)
 				}
-				if index+1 == fixture.ErrorAt {
+				if scenario.ErrorAt != nil && index == *scenario.ErrorAt {
 					if err == nil {
-						t.Fatal("invalid sequence accepted")
+						t.Fatal("invalid fragment sequence accepted")
 					}
-					break
+					return
 				}
 				if err != nil {
 					t.Fatal(err)
 				}
-				expected := fixture.Results[index]
-				if (result == nil) != (expected == nil) || expected != nil && string(result) != *expected {
-					t.Fatalf("fragment %d: %q", index, result)
+				if hex.EncodeToString(message) != scenario.Messages[index] {
+					t.Fatalf("fragment %d output = %x", index, message)
 				}
 			}
 		})

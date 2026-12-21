@@ -22,20 +22,7 @@ const (
 )
 
 func (r *guestProviderResource) Invoke(ctx context.Context, method string, arguments []Value) ([]Value, error) {
-	if r == nil {
-		return nil, StatusError{Code: CodeNotFound, Message: "MRPC guest resource is closed"}
-	}
-	r.mu.Lock()
-	provider, ref, open := r.provider, r.ref, r.state == providerResourceOpen
-	r.mu.Unlock()
-	if provider == nil || !open {
-		return nil, StatusError{Code: CodeNotFound, Message: "MRPC guest resource is closed"}
-	}
-	contractMethod, ok := provider.resourceMethod(ref.TypeHash, method)
-	if !ok {
-		return nil, StatusError{Code: CodeNotFound, Message: "MRPC guest resource method is unavailable"}
-	}
-	result, err := provider.invoke(ctx, contractMethod, &ref, arguments, nil)
+	result, err := r.invoke(ctx, method, arguments, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -46,6 +33,14 @@ func (r *guestProviderResource) Invoke(ctx context.Context, method string, argum
 }
 
 func (r *guestProviderResource) InvokeEncoded(ctx context.Context, method string, arguments *EncodedValues) (*EncodedValues, error) {
+	result, err := r.invoke(ctx, method, nil, arguments)
+	if err != nil {
+		return nil, err
+	}
+	return result.Encoded, nil
+}
+
+func (r *guestProviderResource) invoke(ctx context.Context, method string, values []Value, encoded *EncodedValues) (*ProviderResult, error) {
 	if r == nil {
 		return nil, StatusError{Code: CodeNotFound, Message: "MRPC guest resource is closed"}
 	}
@@ -59,14 +54,11 @@ func (r *guestProviderResource) InvokeEncoded(ctx context.Context, method string
 	if !ok {
 		return nil, StatusError{Code: CodeNotFound, Message: "MRPC guest resource method is unavailable"}
 	}
-	result, err := provider.invoke(ctx, contractMethod, &ref, nil, arguments)
-	if err != nil {
-		return nil, err
+	result, err := provider.invoke(ctx, contractMethod, &ref, values, encoded)
+	if err == nil && encoded != nil && result.Encoded == nil {
+		result.Encoded, err = provider.schema.EncodeValues(result.Values)
 	}
-	if result.Encoded != nil {
-		return result.Encoded, nil
-	}
-	return provider.schema.EncodeValues(result.Values)
+	return result, err
 }
 
 func (r *guestProviderResource) Close(ctx context.Context) error {

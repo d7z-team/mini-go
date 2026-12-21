@@ -449,6 +449,7 @@ pub fn laboratory_provider(
     {
         let handler = handler.clone();
         bindings.push(__rpc::EncodedMethodBinding {
+            reply_bytes: 0,
             method: __rpc::Method {
                 id: "conformance.service.v1::Laboratory.Echo".into(),
                 service: "conformance.service.v1::Laboratory".into(),
@@ -480,6 +481,7 @@ pub fn laboratory_provider(
     {
         let handler = handler.clone();
         bindings.push(__rpc::EncodedMethodBinding {
+            reply_bytes: 0,
             method: __rpc::Method {
                 id: "conformance.service.v1::Laboratory.Tree".into(),
                 service: "conformance.service.v1::Laboratory".into(),
@@ -510,7 +512,7 @@ pub fn laboratory_provider(
     }
     {
         let handler = handler.clone();
-        bindings.push(__rpc::EncodedMethodBinding { method: __rpc::Method { id: "conformance.service.v1::Laboratory.Open".into(), service: "conformance.service.v1::Laboratory".into(), name: "Open".into(), contract_hash: "6a39647e87cef3b44d8b83e79e9ebac727ef9ee6122195800a2377aa64f90342".into(), resource_type_hash: "".into(), final_result: false }, invoke: Some(std::sync::Arc::new(move |context, arguments| { let handler = handler.clone(); Box::pin(async move {
+        bindings.push(__rpc::EncodedMethodBinding { reply_bytes:0, method: __rpc::Method { id: "conformance.service.v1::Laboratory.Open".into(), service: "conformance.service.v1::Laboratory".into(), name: "Open".into(), contract_hash: "6a39647e87cef3b44d8b83e79e9ebac727ef9ee6122195800a2377aa64f90342".into(), resource_type_hash: "".into(), final_result: false }, invoke: Some(std::sync::Arc::new(move |context, arguments| { let handler = handler.clone(); Box::pin(async move {
 let mut decoder=arguments.decoder(1)?;let d=&mut decoder;
 let arg0={d.header("int64",__rpc::ValueKind::Int)?;d.int()?};
 d.done()?;
@@ -524,6 +526,7 @@ encoder.finish()
     {
         let handler = handler.clone();
         bindings.push(__rpc::EncodedMethodBinding {
+            reply_bytes: 0,
             method: __rpc::Method {
                 id: "conformance.service.v1::Laboratory.Read".into(),
                 service: "conformance.service.v1::Laboratory".into(),
@@ -569,6 +572,7 @@ encoder.finish()
     {
         let handler = handler.clone();
         bindings.push(__rpc::EncodedMethodBinding {
+            reply_bytes: 0,
             method: __rpc::Method {
                 id: "conformance.service.v1::Laboratory.Wait".into(),
                 service: "conformance.service.v1::Laboratory".into(),
@@ -599,6 +603,7 @@ encoder.finish()
         });
     }
     bindings.push(__rpc::EncodedMethodBinding {
+        reply_bytes: 0,
         method: __rpc::Method {
             id: "conformance.types.v1::Counter.Add".into(),
             service: "conformance.types.v1::Counter".into(),

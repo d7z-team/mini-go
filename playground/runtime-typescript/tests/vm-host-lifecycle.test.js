@@ -185,8 +185,8 @@ test("entropy failure reports only completed Web Crypto chunks", async () => {
   }
 });
 
-test("FFI result is consumed once and survives forced collection", async () => {
-  const vm = await VirtualMachine.create(ffiImage(), {});
+test("FFI result fits the remaining byte budget and survives forced collection", async () => {
+  const vm = await VirtualMachine.create(ffiImage(), { limits: { maxFfiBytes: 12 } });
   vm.guestMemory.managedHeap.poisonCollected = true;
   try {
     initialize(vm);
@@ -196,10 +196,13 @@ test("FFI result is consumed once and survives forced collection", async () => {
       kind: "call",
       id: call.id,
       route: "echo",
-      payload: [104, 101, 108, 108, 111],
+      payload: Uint8Array.of(104, 101, 108, 108, 111),
     });
 
+    assert.equal(vm.reserveReply(call.id, 100), 3);
+    assert.equal(vm.reserveReply(call.id, 1), 0);
     vm.complete(call.id, Uint8Array.of(1, 2, 3));
+    assert.equal(vm.pendingFfiBytes, 0);
     vm.collectHeap(true);
     settle(vm, execution);
     assert.deepEqual(vm.actions(), [{ kind: "decision", id: call.id, accepted: true }]);

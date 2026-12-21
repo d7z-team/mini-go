@@ -245,3 +245,45 @@ func TestMuxRejectsDuplicatesAndRollsBackOpen(t *testing.T) {
 		t.Fatalf("rollback lifecycle = (%d,%d)", first.opened, first.shutdown)
 	}
 }
+
+type namedBridge struct{ muxTestSession }
+
+func (b *namedBridge) Open(context.Context) (Session, error) { return b, nil }
+func (b *namedBridge) StartImport(_ context.Context, in Invocation, done Completion) (Call, error) {
+	done(Result{Payload: []byte(in.Name)})
+	return nil, nil
+}
+
+func TestMuxImportRoutesAndClosedState(t *testing.T) {
+	ctx := t.Context()
+	named := &namedBridge{muxTestSession{owner: &muxTestBridge{}}}
+	mux, err := NewMux(MuxRoute{Route: "named", Bridge: named}, MuxRoute{Route: "bytes", Bridge: &muxTestBridge{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := mux.Open(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	imports := session.(ImportSession)
+	call := func(route string) error {
+		var result Result
+		_, err := imports.StartImport(ctx, Invocation{Import: Import{Route: route, Name: "test.Read"}}, func(r Result) { result = r })
+		if err == nil && string(result.Payload) != "test.Read" {
+			t.Fatal(result)
+		}
+		return err
+	}
+	if err := call("named"); err != nil {
+		t.Fatal(err)
+	}
+	if err := call("bytes"); !errors.Is(err, ErrRouteUnavailable) {
+		t.Fatal(err)
+	}
+	if err := session.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := call("named"); err == nil || errors.Is(err, ErrRouteUnavailable) {
+		t.Fatalf("closed mux allows fallback: %v", err)
+	}
+}

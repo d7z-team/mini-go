@@ -59,7 +59,7 @@ func runGateway(environment commandEnvironment, args []string, stdout, stderr io
 		return err
 	}
 
-	gateway := rpcrouter.New(rpcrouter.Options{})
+	gateway := rpcrouter.NewDefault()
 	defer func() { err = errors.Join(err, gateway.Shutdown(shutdown.begin())) }()
 	catalog, err := rpcgateway.NewCatalogProvider(gateway)
 	if err != nil {

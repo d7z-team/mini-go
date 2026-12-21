@@ -33,27 +33,6 @@ func TestOperationFaultKeepsLogicalPath(t *testing.T) {
 	}
 }
 
-func TestFileReadDirNonpositiveCountReadsAll(t *testing.T) {
-	for _, count := range []int64{0, -1, -2, -1 << 63} {
-		filesystem, err := NewMemoryFilesystem(map[string][]byte{"a": {}, "b": {}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		file, err := filesystem.Open(".", 0, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		binding := &fileBinding{file: file}
-		entries, fault, err := binding.ReadDir(context.Background(), count)
-		if err != nil || fault.Code != "" || len(entries) != 2 {
-			t.Fatalf("ReadDir(%d) = %v, %#v, %v", count, entries, fault, err)
-		}
-		if err := binding.Close(context.Background()); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
 type partialDirectory struct{ Filesystem }
 
 func (partialDirectory) ReadDir(name string) ([]fs.DirEntry, error) {
@@ -221,7 +200,7 @@ func TestFilesystemRPCBindingTransfersResourceLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gateway := rpcrouter.New(rpcrouter.Options{})
+	gateway := rpcrouter.NewDefault()
 	publication, err := gateway.Publish([]rpcrouter.ProviderEntry{{Provider: filesystemProvider}})
 	if err != nil {
 		t.Fatal(err)

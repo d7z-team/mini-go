@@ -10,6 +10,10 @@ import type {
   RPCCallStages,
 } from "./types";
 
+export const CONTRACT_PROTOCOL = "minigo.rpc.contract.v4";
+export const ENDPOINT_PROTOCOL = "minigo.rpc.endpoint.v14";
+export const FFI_PROTOCOL = "minigo.mrpc.ffi/v7";
+
 export interface RPCFailure {
   message: string;
   code?: string;

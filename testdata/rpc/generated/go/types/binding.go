@@ -843,7 +843,7 @@ func ResolveCounter(ctx context.Context, value minigorpc.Value) (CounterHandler,
 type mrpcCounterResource struct{ handler CounterHandler }
 
 func (r *mrpcCounterResource) Invoke(ctx context.Context, method string, arguments []minigorpc.Value) (values []minigorpc.Value, err error) {
-	schema, schemaErr := minigorpc.NewSchema(nil, minigorpc.Limits{})
+	schema, schemaErr := minigorpc.CallSchema(ctx)
 	if schemaErr != nil {
 		return nil, schemaErr
 	}

@@ -253,18 +253,14 @@ func TestEndpointEnforcesNegotiatedBindingLimit(t *testing.T) {
 	if err := gateway.Register(newTestProvider(t, method, func(context.Context, []Value) ([]Value, error) { return nil, nil })); err != nil {
 		t.Fatal(err)
 	}
-	clientConn, serverConn := newTestMessagePipe()
-	client, err := OpenEndpoint(clientConn, EndpointServices{}, EndpointOptions{Limits: Limits{MaxBindings: 1}})
-	if err != nil {
-		t.Fatal(err)
+	client, _ := openEndpointPair(t, nil, gateway, EndpointOptions{Limits: Limits{MaxBindings: 1, MaxMethods: 1}})
+	req := testBindRequest(method)
+	req.Options.Labels = map[string]string{"a": "x", "b": "y"}
+	if _, err := client.Bind(t.Context(), req); codeOf(err) != CodeResourceExhausted {
+		t.Errorf("excess labels: %v", err)
 	}
-	server, err := OpenEndpoint(serverConn, EndpointServices{Binder: gateway}, EndpointOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer client.Close()
-	defer server.Close()
-	first, err := client.Bind(context.Background(), testBindRequest(method))
+	delete(req.Options.Labels, "b")
+	first, err := client.Bind(t.Context(), req)
 	if err != nil {
 		t.Fatal(err)
 	}

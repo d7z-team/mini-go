@@ -1722,9 +1722,9 @@ func invokeMiniGoGatewayControlCatalogResolve(handler MiniGoGatewayControlCatalo
 }
 func NewMiniGoGatewayControlCatalogProvider(handler MiniGoGatewayControlCatalogHandler) (minigorpc.Provider, error) {
 	provider, err := minigorpc.NewProvider(
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "minigo.gateway.control.v1::catalog.Snapshot", Service: "minigo.gateway.control.v1::catalog", Name: "Snapshot", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeMiniGoGatewayControlCatalogSnapshot(handler)},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "minigo.gateway.control.v1::catalog.Watch", Service: "minigo.gateway.control.v1::catalog", Name: "Watch", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeMiniGoGatewayControlCatalogWatch(handler)},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "minigo.gateway.control.v1::catalog.Resolve", Service: "minigo.gateway.control.v1::catalog", Name: "Resolve", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeMiniGoGatewayControlCatalogResolve(handler)},
+		minigorpc.MethodBinding{ReplyBytes: 0, Method: minigorpc.Method{ID: "minigo.gateway.control.v1::catalog.Snapshot", Service: "minigo.gateway.control.v1::catalog", Name: "Snapshot", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeMiniGoGatewayControlCatalogSnapshot(handler)},
+		minigorpc.MethodBinding{ReplyBytes: 0, Method: minigorpc.Method{ID: "minigo.gateway.control.v1::catalog.Watch", Service: "minigo.gateway.control.v1::catalog", Name: "Watch", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeMiniGoGatewayControlCatalogWatch(handler)},
+		minigorpc.MethodBinding{ReplyBytes: 0, Method: minigorpc.Method{ID: "minigo.gateway.control.v1::catalog.Resolve", Service: "minigo.gateway.control.v1::catalog", Name: "Resolve", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeMiniGoGatewayControlCatalogResolve(handler)},
 	)
 	return provider, err
 }
@@ -2037,10 +2037,10 @@ func invokeMiniGoGatewayControlPublicationPublished(handler MiniGoGatewayControl
 }
 func NewMiniGoGatewayControlPublicationProvider(handler MiniGoGatewayControlPublicationHandler) (minigorpc.Provider, error) {
 	provider, err := minigorpc.NewProvider(
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Snapshot", Service: "minigo.gateway.control.v1::publication", Name: "Snapshot", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeMiniGoGatewayControlPublicationSnapshot(handler)},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Resolve", Service: "minigo.gateway.control.v1::publication", Name: "Resolve", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeMiniGoGatewayControlPublicationResolve(handler)},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Ready", Service: "minigo.gateway.control.v1::publication", Name: "Ready", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeMiniGoGatewayControlPublicationReady(handler)},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Published", Service: "minigo.gateway.control.v1::publication", Name: "Published", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeMiniGoGatewayControlPublicationPublished(handler)},
+		minigorpc.MethodBinding{ReplyBytes: 0, Method: minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Snapshot", Service: "minigo.gateway.control.v1::publication", Name: "Snapshot", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeMiniGoGatewayControlPublicationSnapshot(handler)},
+		minigorpc.MethodBinding{ReplyBytes: 0, Method: minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Resolve", Service: "minigo.gateway.control.v1::publication", Name: "Resolve", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeMiniGoGatewayControlPublicationResolve(handler)},
+		minigorpc.MethodBinding{ReplyBytes: 0, Method: minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Ready", Service: "minigo.gateway.control.v1::publication", Name: "Ready", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeMiniGoGatewayControlPublicationReady(handler)},
+		minigorpc.MethodBinding{ReplyBytes: 0, Method: minigorpc.Method{ID: "minigo.gateway.control.v1::publication.Published", Service: "minigo.gateway.control.v1::publication", Name: "Published", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeMiniGoGatewayControlPublicationPublished(handler)},
 	)
 	return provider, err
 }

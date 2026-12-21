@@ -84,13 +84,22 @@ type Router struct {
 }
 
 // New constructs an empty Router.
-func New(options Options) *Router {
+func New(options Options) (*Router, error) {
+	if err := rpc.ValidateLimits(options.Limits); err != nil {
+		return nil, err
+	}
 	var identity [16]byte
 	if _, err := rand.Read(identity[:]); err != nil {
 		fallback := routerIdentityFallback.Add(1)
-		return newRouter(options, fmt.Sprintf("%x-%x", time.Now().UnixNano(), fallback))
+		return newRouter(options, fmt.Sprintf("%x-%x", time.Now().UnixNano(), fallback)), nil
 	}
-	return newRouter(options, hex.EncodeToString(identity[:]))
+	return newRouter(options, hex.EncodeToString(identity[:])), nil
+}
+
+// NewDefault constructs an empty Router with protocol defaults.
+func NewDefault() *Router {
+	r, _ := New(Options{})
+	return r
 }
 
 var routerIdentityFallback atomic.Uint64
@@ -181,6 +190,9 @@ func (g *Router) Bind(ctx context.Context, request rpc.BindRequest) (*rpc.RouteS
 	if err := ctx.Err(); err != nil {
 		return nil, asStatus(err)
 	}
+	if err := rpc.ValidateBindOptions(request.Options, g.limits); err != nil {
+		return nil, err
+	}
 	contract, err := rpc.NormalizeContract(request.Contract, g.limits)
 	if err != nil {
 		return nil, err
@@ -236,8 +248,8 @@ func (g *Router) Bind(ctx context.Context, request rpc.BindRequest) (*rpc.RouteS
 				continue
 			}
 			lease, providerErr := candidate.provider.BindRPC(reservation.ctx, rpc.BindRequest{
-				Contract: rpc.Contract{Protocol: rpc.ContractProtocol, Methods: groups[service]},
-				Options:  request.Options, Peer: clonePeer(request.Peer), Provider: candidate.options.Name, Hops: request.Hops - 1,
+				Limits: g.limits, Contract: rpc.Contract{Protocol: rpc.ContractProtocol, Methods: groups[service], ValueTypes: contract.ValueTypes},
+				Options: request.Options, Peer: clonePeer(request.Peer), Provider: candidate.options.Name, Hops: request.Hops - 1,
 			})
 			if providerErr != nil {
 				if lease != nil {

@@ -5,12 +5,26 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/d7z-team/mini-go/rpc"
 )
 
-func TestStreamsWriteReportsFailure(t *testing.T) {
-	streams := &Streams{Stdout: failingWriter{}}
-	count, fault, err := streams.Write(context.Background(), StreamStdout, []byte("data"))
-	if err != nil || count != 0 || fault.Code != "io" || !strings.Contains(fault.Message, "write failed") {
+func TestStreamsDeliverPartialWriteWithLongDiagnostic(t *testing.T) {
+	provider, err := NewFmtConsoleProvider(&Streams{Stdout: failingWriter{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	binder, err := rpc.NewLocalBinder(rpc.LocalBinderOptions{Limits: rpc.Limits{MaxMessageBytes: 512}}, provider)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := BindFmtConsoleClient(t.Context(), binder, rpc.BindOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	count, fault, err := client.Write(t.Context(), StreamStdout, []byte("data"))
+	if err != nil || count != 2 || fault.Code != "io" || !strings.HasPrefix(fault.Message, "write failed") {
 		t.Fatalf("write = (%d, %#v, %v)", count, fault, err)
 	}
 }
@@ -63,7 +77,7 @@ func FuzzStreamsReadBoundaries(f *testing.F) {
 			}
 			return
 		}
-		if size < 0 || size > 1<<20 {
+		if size < 0 {
 			if err != nil || fault.Code != "invalid" || len(data) != 0 {
 				t.Fatalf("invalid read = (%d, %#v, %v)", len(data), fault, err)
 			}
@@ -75,7 +89,7 @@ func FuzzStreamsReadBoundaries(f *testing.F) {
 			}
 			return
 		}
-		if err != nil || fault.Code != "" || int64(len(data)) > size || len(data) > len(input) {
+		if err != nil || fault.Code != "" || int64(len(data)) > min(size, 256<<10) || len(data) > len(input) {
 			t.Fatalf("read = (%d, %#v, %v), size=%d input=%d", len(data), fault, err, size, len(input))
 		}
 	})
@@ -83,7 +97,9 @@ func FuzzStreamsReadBoundaries(f *testing.F) {
 
 type failingWriter struct{}
 
-func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("write failed") }
+func (failingWriter) Write(p []byte) (int, error) {
+	return len(p) / 2, errors.New("write failed " + strings.Repeat("x", 4096))
+}
 
 type contextReader struct {
 	cancel context.CancelFunc

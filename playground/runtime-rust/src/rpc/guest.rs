@@ -49,6 +49,7 @@ impl Drop for GuestEvent {
 pub(crate) struct GuestProvider {
     runtime: Handle,
     calls: Arc<Semaphore>,
+    waiters: Semaphore,
     contract: Contract,
     schema: Schema,
     limits: Limits,
@@ -63,6 +64,7 @@ impl GuestProvider {
             schema: Schema::new(&contract.value_types, &limits)?,
             runtime,
             calls: Arc::new(Semaphore::new(limits.max_pending_calls)),
+            waiters: Semaphore::new(limits.max_pending_calls),
             contract: contract.normalized(&limits)?,
             limits,
             next_id: AtomicU64::new(1),
@@ -77,6 +79,10 @@ impl GuestProvider {
         }))
     }
     pub(crate) async fn accept(self: &Arc<Self>, context: CallContext) -> Result<GuestEvent> {
+        let _waiter = self
+            .waiters
+            .try_acquire()
+            .map_err(|_| Status::exhausted("RPC provider accept limit exceeded"))?;
         context.run(async {
             loop {
                 let notified = self.changed.notified();

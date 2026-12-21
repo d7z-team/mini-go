@@ -13,7 +13,7 @@ use std::{
 pub async fn run(mode: &str, address: &str) -> std::result::Result<(), Box<dyn std::error::Error>> {
     let runtime = tokio::runtime::Handle::current();
     if mode == "gateway-server" {
-        let router = Arc::new(Router::new(runtime.clone(), Limits::default(), None));
+        let router = Arc::new(Router::new(runtime.clone(), Limits::default(), None).unwrap());
         let registry = PublicationRegistry::with_options(
             runtime.clone(),
             router.clone(),

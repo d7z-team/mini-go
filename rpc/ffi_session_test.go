@@ -125,6 +125,53 @@ func TestFFISessionRunsUnaryInterceptorsInDeclarationOrder(t *testing.T) {
 	}
 }
 
+func TestFFIReplyGrantAcrossHostAndVM(t *testing.T) {
+	ctx := t.Context()
+	m := Method{ID: "lab::Stream.Read", Service: "lab::Stream", Name: "Read", ContractHash: testContractHash, Final: true}
+	var calls, capacity int
+	p, err := NewProvider(MethodBinding{Method: m, ReplyBytes: 4096, Invoke: func(ctx context.Context, args []Value) ([]Value, error) {
+		calls++
+		capacity = ReplyLimits(ctx).MaxMessageBytes
+		return args, nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	local, err := NewLocalBinder(LocalBinderOptions{}, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	budget, err := NewBudget(1024, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := newFFISession(sessionConfig{Binder: local, Budget: budget})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	id, err := session.open(ctx, testContract(m), BindOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, _ := EncodeValues(nil, Limits{})
+	request := ffiRequest{Operation: "call_data", Lease: id, Method: m, Payload: payload}
+	for _, room := range []int{0, ffiResponseHeader, ffiResponseHeader + 129, ffiResponseHeader + 130} {
+		calls, capacity = 0, 0
+		response := invokeFFI(ffi.WithReplyReservation(ctx, func(size int) int { return min(size, room) }), t, session, request)
+		if room <= ffiResponseHeader {
+			if response.Code != CodeResourceExhausted || calls != 0 {
+				t.Fatalf("room %d: calls %d, status %v", room, calls, response.Code)
+			}
+		} else if response.Code != "" || calls != 1 || capacity != RawCapacity(room-ffiResponseHeader) {
+			t.Fatalf("room %d: grant %d, calls %d, status %v", room, capacity, calls, response.Code)
+		}
+		if n, active := budget.Usage(); n != 0 || active != 0 {
+			t.Fatalf("retained %d bytes and %d calls", n, active)
+		}
+	}
+}
+
 func TestFFISessionCloseLeaseReleasesAcceptedResources(t *testing.T) {
 	open := Method{ID: "example/files::Files.Open", Service: "example/files::Files", Name: "Open", ContractHash: testContractHash}
 	resource := &countedResource{}
@@ -317,5 +364,125 @@ func TestFFIShutdownWaitsForCompletionDelivery(t *testing.T) {
 	}
 	if _, err := session.Start(ctx, ffi.Request{Route: FFIRoute}, func(ffi.Result) {}); err == nil || errors.Is(err, ffi.ErrRouteUnavailable) {
 		t.Fatalf("start on closing session = %v", err)
+	}
+}
+
+func TestHostSessionAdmissionAndControlReserve(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	m := Method{ID: "test::Service.Hold", Service: "test::Service", Name: "Hold", ContractHash: testContractHash, Final: true}
+	entered := make(chan struct{}, 2)
+	resume := make(chan struct{})
+	p := newTestProvider(t, m, func(ctx context.Context, _ []Value) ([]Value, error) {
+		entered <- struct{}{}
+		select {
+		case <-resume:
+			return nil, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	})
+	budget, err := NewBudget(16384, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := NewHost(HostOptions{Limits: Limits{MaxPendingCalls: 1}, Budget: budget, Providers: []Provider{p}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	a, err := h.Open(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := h.Open(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := func(s ffi.Session) uint64 {
+		reply := invokeFFI(ctx, t, s.(*ffiSession), ffiRequest{Operation: "open", Contract: testContract(m)})
+		if reply.Lease == 0 {
+			t.Fatal(reply)
+		}
+		return reply.Lease
+	}
+	first, second, other := open(a), open(a), open(b)
+	done := make(chan ffi.Result, 1)
+	_, err = a.(ffi.ImportSession).StartImport(ctx, ffi.Invocation{Import: ffi.Import{Route: FFIRoute, Name: m.ID, ContractHash: m.ContractHash, Ownership: "data"}, Lease: first, Payload: []byte{0}}, func(r ffi.Result) { done <- r })
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	for _, tc := range []struct {
+		s     ffi.Session
+		lease uint64
+	}{{a, second}, {b, other}} {
+		reply := invokeFFI(ctx, t, tc.s.(*ffiSession), ffiRequest{Operation: "call_data", Method: m, Lease: tc.lease, Payload: []byte{0}})
+		if reply.Code != CodeResourceExhausted {
+			t.Fatalf("saturated host: %v", reply)
+		}
+	}
+	if reply := invokeFFI(ctx, t, a.(*ffiSession), ffiRequest{Operation: "close", Lease: second}); reply.Code != "" {
+		t.Fatal(reply)
+	}
+	close(resume)
+	select {
+	case r := <-done:
+		reply, err := decodeFFIResponse(r.Payload)
+		if err != nil || reply.Code != "" {
+			t.Fatal(reply, err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if bytes, calls := budget.Usage(); bytes != 0 || calls != 0 {
+		t.Fatalf("budget still holds %d bytes, %d calls", bytes, calls)
+	}
+}
+
+func TestHostCallObservationAcrossSessions(t *testing.T) {
+	ctx := t.Context()
+	m := Method{ID: "test::Service.Get", Service: "test::Service", Name: "Get", ContractHash: testContractHash}
+	p := newTestProvider(t, m, func(context.Context, []Value) ([]Value, error) { return nil, nil })
+	events := make(chan CallEvent, 8)
+	h, err := NewHost(HostOptions{Providers: []Provider{p}, Observer: func(e CallEvent) { events <- e }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	sessions := map[uint64]bool{}
+	for range 2 {
+		session, err := h.Open(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := session.(*ffiSession)
+		lease := invokeFFI(ctx, t, s, ffiRequest{Operation: "open", Contract: testContract(m)}).Lease
+		request := ffiRequest{Operation: "call", Lease: lease, Method: m, Payload: []byte{0}}
+		if reply := invokeFFI(ctx, t, s, request); reply.Code != "" {
+			t.Fatal(reply)
+		}
+		data := <-events
+		if data.CallID == 0 || data.SessionID == 0 || sessions[data.SessionID] {
+			t.Fatal(data)
+		}
+		sessions[data.SessionID] = true
+		request.Operation = "call_owned"
+		owned := invokeFFI(ctx, t, s, request)
+		if owned.Code != "" || owned.RequestID == 0 {
+			t.Fatal(owned)
+		}
+		call := <-events
+		if reply := invokeFFI(ctx, t, s, ffiRequest{Operation: "discard_result", Lease: lease, RequestID: owned.RequestID}); reply.Code != "" {
+			t.Fatal(reply)
+		}
+		decision := <-events
+		if call.SessionID != data.SessionID || decision.SessionID != data.SessionID || call.CallID == 0 || call.CallID == data.CallID || decision.CallID != call.CallID || decision.ResultID != owned.RequestID || decision.Phase != "decision" {
+			t.Fatalf("missing correlation: %+v %+v", call, decision)
+		}
 	}
 }

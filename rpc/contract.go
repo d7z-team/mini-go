@@ -1,9 +1,12 @@
 package rpc
 
 import (
+	"cmp"
 	"context"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
+	"unicode/utf8"
 )
 
 type Method struct {
@@ -17,6 +20,7 @@ type Method struct {
 }
 
 type Call struct {
+	slot      uint64
 	Method    Method
 	Receiver  *ResourceRef
 	Arguments []Value
@@ -42,6 +46,8 @@ type EncodedProviderLease interface {
 }
 
 type MethodBinding struct {
+	// ReplyBytes requests a preallocated encoded reply for a Final method.
+	ReplyBytes    int
 	Method        Method
 	Invoke        MethodHandler
 	InvokeEncoded EncodedMethodHandler
@@ -100,6 +106,9 @@ type ProviderLease interface {
 
 // NormalizeContract validates, clones, and orders an exact RPC contract.
 func NormalizeContract(contract Contract, limits Limits) (Contract, error) {
+	if err := ValidateLimits(limits); err != nil {
+		return Contract{}, err
+	}
 	return normalizeContract(contract, normalizeLimits(limits).MaxMethods)
 }
 
@@ -125,29 +134,21 @@ func normalizeContract(contract Contract, limit int) (Contract, error) {
 		seen[method] = struct{}{}
 		methods = append(methods, method)
 	}
-	sort.Slice(methods, func(i, j int) bool {
-		if methods[i].ID != methods[j].ID {
-			return methods[i].ID < methods[j].ID
+	slices.SortFunc(methods, func(a, b Method) int {
+		if order := cmp.Compare(a.ID, b.ID); order != 0 {
+			return order
 		}
-		return methods[i].ContractHash < methods[j].ContractHash
+		return cmp.Compare(a.ContractHash, b.ContractHash)
 	})
-	types := append([]string(nil), contract.ValueTypes...)
-	if len(types) > limit {
-		return Contract{}, StatusError{Code: CodeResourceExhausted, Message: "RPC schema type limit exceeded"}
+	if _, err := indexSchemaTypes(contract.ValueTypes, limit); err != nil {
+		return Contract{}, err
 	}
-	seenTypes := make(map[string]bool, len(types))
-	for _, typ := range types {
-		if typ == "" || seenTypes[typ] {
-			return Contract{}, StatusError{Code: CodeInvalidArgument, Message: "invalid RPC schema vocabulary"}
-		}
-		seenTypes[typ] = true
-	}
-	return Contract{Protocol: ContractProtocol, Methods: methods, ValueTypes: types}, nil
+	return Contract{Protocol: ContractProtocol, Methods: methods, ValueTypes: append([]string(nil), contract.ValueTypes...)}, nil
 }
 
 func cloneContract(contract Contract) Contract {
-	contract.Methods = append([]Method(nil), contract.Methods...)
-	contract.ValueTypes = append([]string(nil), contract.ValueTypes...)
+	contract.Methods = slices.Clone(contract.Methods)
+	contract.ValueTypes = slices.Clone(contract.ValueTypes)
 	return contract
 }
 
@@ -155,11 +156,7 @@ func cloneLabels(labels map[string]string) map[string]string {
 	if len(labels) == 0 {
 		return nil
 	}
-	cloned := make(map[string]string, len(labels))
-	for key, value := range labels {
-		cloned[key] = value
-	}
-	return cloned
+	return maps.Clone(labels)
 }
 
 func clonePeerInfo(peer PeerInfo) PeerInfo {
@@ -205,6 +202,7 @@ func withCallInfo(ctx context.Context, method Method, peer PeerInfo, provider st
 }
 
 type BindRequest struct {
+	Limits   Limits
 	Contract Contract
 	Options  BindOptions
 	Peer     PeerInfo
@@ -217,8 +215,24 @@ type Binder interface {
 	Bind(context.Context, BindRequest) (*RouteSet, error)
 }
 
+// ValidateBindOptions checks caller-owned fields before starting a bind.
+func ValidateBindOptions(o BindOptions, limits Limits) error {
+	if !utf8.ValidString(o.AffinityKey) {
+		return StatusError{Code: CodeInvalidArgument, Message: "invalid RPC affinity key"}
+	}
+	if len(o.Labels) > normalizeLimits(limits).MaxMethods {
+		return StatusError{Code: CodeResourceExhausted, Message: "RPC label limit exceeded"}
+	}
+	for k, v := range o.Labels {
+		if k == "" || !utf8.ValidString(k) || !utf8.ValidString(v) {
+			return StatusError{Code: CodeInvalidArgument, Message: "invalid RPC label"}
+		}
+	}
+	return nil
+}
+
 func validateMethod(method Method) error {
-	if method.ID == "" || method.Service == "" || method.Name == "" || len(method.ContractHash) != 64 || method.ID != method.Service+"."+method.Name {
+	if !validWireMethodText(method) || method.ID == "" || method.Service == "" || method.Name == "" || len(method.ContractHash) != 64 || method.ID != method.Service+"."+method.Name {
 		return fmt.Errorf("invalid rpc method %q", method.ID)
 	}
 	if method.ResourceTypeHash != "" && len(method.ResourceTypeHash) != 64 {

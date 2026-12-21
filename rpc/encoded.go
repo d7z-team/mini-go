@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"math/bits"
 	"strings"
 	"unicode/utf8"
 )
@@ -37,6 +36,19 @@ func valueReferences(values []Value, encoded *EncodedValues) []ResourceRef {
 		}
 	}
 	return refs
+}
+
+// payload returns the canonical wire bytes for either caller representation.
+// Encoded input remains immutable and can be shared until the frame is built.
+func (s *Schema) payload(values []Value, encoded *EncodedValues) ([]byte, error) {
+	if encoded == nil {
+		return s.Encode(values)
+	}
+	converted, err := s.Convert(encoded)
+	if err != nil {
+		return nil, err
+	}
+	return converted.data, nil
 }
 
 // EncodeValues prepares immutable values for typed invocation through a schema.
@@ -203,7 +215,7 @@ func (s *Schema) scanEncoded(data []byte, target *Schema) (*EncodedValues, error
 		}
 		if out != nil {
 			if out.types == nil {
-				if len(typ)+max(1, (bits.Len(uint(len(typ)))+6)/7) > owner.limits.MaxMessageBytes-len(out.data) {
+				if len(typ)+rawPrefix(len(typ)) > owner.limits.MaxMessageBytes-len(out.data) {
 					return fmt.Errorf("%w: encoded type bytes", errValueLimit)
 				}
 				out.String(typ)
@@ -414,6 +426,10 @@ func (w *ValueEncoder) Begin(typ string, kind ValueKind) bool {
 	w.Uint(uint64(kind))
 	return w.err == nil
 }
+
+// EncodedSize reports bytes written including type slots and length prefixes.
+func (w *ValueEncoder) EncodedSize() int { return len(w.wire.data) }
+
 func (w *ValueEncoder) End()                      { w.depth-- }
 func (w *ValueEncoder) Err() error                { return w.err }
 func (w *ValueEncoder) KeyEncoder() *ValueEncoder { return w.schema.Encoder(1) }
@@ -476,13 +492,13 @@ func (w *ValueEncoder) String(v string) {
 
 // ByteString writes the original bytes without UTF-8 conversion.
 func (w *ValueEncoder) ByteString(v string) {
-	if w.check(len(v) + max(1, (bits.Len(uint(len(v)))+6)/7)) {
+	if w.check(len(v) + rawPrefix(len(v))) {
 		w.wire.String(v)
 	}
 }
 
 func (w *ValueEncoder) Bytes(v []byte) {
-	if w.check(len(v) + max(1, (bits.Len(uint(len(v)))+6)/7)) {
+	if w.check(len(v) + rawPrefix(len(v))) {
 		w.wire.Raw(v)
 	}
 }

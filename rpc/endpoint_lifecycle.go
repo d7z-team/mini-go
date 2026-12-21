@@ -69,7 +69,6 @@ func (e *Endpoint) fail(err error) {
 		e.activeData = 0
 		e.activeControls = 0
 		e.inbound = nil
-		e.inboundPlans = nil
 		e.inboundOperations = nil
 		e.outbound = nil
 		e.inboundLease = nil
@@ -91,21 +90,19 @@ func (e *Endpoint) fail(err error) {
 		}
 		go func() {
 			var cleanupErr error
-			for _, routes := range inbound {
-				routes.disconnect()
+			for _, binding := range inbound {
+				binding.routes.startShutdown(false)
 			}
 			for _, routes := range outbound {
-				routes.disconnect()
+				routes.startShutdown(true)
 			}
 			for _, result := range results {
 				cleanupErr = errors.Join(cleanupErr, result.result.finishForShutdown())
 			}
 			e.dispatchWG.Wait()
-			// disconnect starts cleanup asynchronously so every binding is
-			// revoked before the endpoint coordinator waits for its actual
-			// shutdown. This keeps Done from racing a still-live RouteSet.
-			for _, routes := range inbound {
-				cleanupErr = errors.Join(cleanupErr, routes.Abort())
+			// Start all cancellations before waiting for dependent bindings.
+			for _, binding := range inbound {
+				cleanupErr = errors.Join(cleanupErr, binding.routes.Abort())
 			}
 			for _, routes := range outbound {
 				cleanupErr = errors.Join(cleanupErr, routes.Abort())

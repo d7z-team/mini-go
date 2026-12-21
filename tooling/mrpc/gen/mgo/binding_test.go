@@ -188,7 +188,7 @@ func Release() string {
 		})
 	}
 
-	routes := router.New(router.Options{})
+	routes := router.NewDefault()
 	defer routes.ForceShutdown(context.Background())
 	register := func(value string) *router.Registration {
 		t.Helper()

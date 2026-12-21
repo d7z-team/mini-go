@@ -389,7 +389,7 @@ impl File for MemoryFile {
             return (None, fault("closed"));
         }
         let position = offset.unwrap_or(cursor.offset);
-        if !(0..=64 << 20).contains(&size) || position < 0 {
+        if size < 0 || position < 0 {
             return (None, fault("invalid"));
         }
         let state = self.filesystem.lock().unwrap();

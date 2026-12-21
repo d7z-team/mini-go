@@ -44,6 +44,12 @@ struct MountedLease {
     routes: Arc<RouteSet>,
 }
 impl ProviderLease for MountedLease {
+    fn delivery_limits(&self, m: &Method) -> (usize, usize) {
+        (
+            self.routes.delivery.args,
+            self.routes.delivery.replies.get(m).copied().unwrap_or(0),
+        )
+    }
     fn invoke_encoded(
         &self,
         context: CallContext,

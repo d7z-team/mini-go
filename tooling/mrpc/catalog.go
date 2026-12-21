@@ -60,11 +60,18 @@ func buildCatalog(files []File, dependencies map[string]Catalog) Catalog {
 			out.Options[option.Name] = option.Value
 		}
 	}
-	material := catalogMaterial{Version: Syntax, Namespace: out.Namespace}
+	encoded, _ := json.Marshal(out.material())
+	sum := sha256.Sum256(append([]byte(ProtocolDomain+"\x00"), encoded...))
+	out.ContractID = hex.EncodeToString(sum[:])
+	return out
+}
+
+func (c Catalog) material() catalogMaterial {
+	material := catalogMaterial{Version: Syntax, Namespace: c.Namespace}
 	imports := make(map[string]string)
-	for _, file := range files {
+	for _, file := range c.Files {
 		for _, imported := range file.Imports {
-			if dependency, ok := dependencies[imported.Path]; ok {
+			if dependency, ok := c.Dependencies[imported.Path]; ok {
 				imports[imported.Path] = dependency.ContractID
 			}
 		}
@@ -72,13 +79,13 @@ func buildCatalog(files []File, dependencies map[string]Catalog) Catalog {
 			material.Enums = append(material.Enums, canonicalEnum(item))
 		}
 		for _, item := range file.Messages {
-			material.Messages = append(material.Messages, canonicalMessage(item, file.Imports, out.Namespace))
+			material.Messages = append(material.Messages, canonicalMessage(item, file.Imports, c.Namespace))
 		}
 		for _, item := range file.Resources {
-			material.Resources = append(material.Resources, canonicalResource(item, file.Imports, out.Namespace))
+			material.Resources = append(material.Resources, canonicalResource(item, file.Imports, c.Namespace))
 		}
 		for _, item := range file.Services {
-			material.Services = append(material.Services, canonicalResource(Resource{Name: item.Name, Methods: item.Methods}, file.Imports, out.Namespace))
+			material.Services = append(material.Services, canonicalResource(Resource{Name: item.Name, Methods: item.Methods}, file.Imports, c.Namespace))
 		}
 	}
 	for path, contractID := range imports {
@@ -89,10 +96,8 @@ func buildCatalog(files []File, dependencies map[string]Catalog) Catalog {
 	sort.Slice(material.Messages, func(i, j int) bool { return material.Messages[i].Name < material.Messages[j].Name })
 	sort.Slice(material.Resources, func(i, j int) bool { return material.Resources[i].Name < material.Resources[j].Name })
 	sort.Slice(material.Services, func(i, j int) bool { return material.Services[i].Name < material.Services[j].Name })
-	encoded, _ := json.Marshal(material)
-	sum := sha256.Sum256(append([]byte(ProtocolDomain+"\x00"), encoded...))
-	out.ContractID = hex.EncodeToString(sum[:])
-	return out
+
+	return material
 }
 
 func validateCatalog(catalog Catalog, visiting map[string]bool) error {

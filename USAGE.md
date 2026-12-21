@@ -142,7 +142,7 @@ workspace.SourcePackage{
 `runtime.UnlimitedSteps` 分别解除墙钟和累计步数上限，宿主应另行管理取消与关闭。
 
 结果在入口完成时复制为宿主快照。`Call`、`Wait`、`Result` 和调试继续 API 返回快照或结果限额错误。
-成功快照可重复读取，实例关闭后仍有效。指标口径见[缓存与性能](DEVELOPMENT.md#缓存与性能)。
+成功快照可重复读取，实例关闭后仍有效。
 
 ### 共享服务预算
 
@@ -225,6 +225,11 @@ return err
 | `console` | `Stdin` 为 nil 时读到 EOF，`Stdout` 或 `Stderr` 为 nil 时丢弃对应输出。调用方管理这些流 |
 | `filesystem` | `Directory` 指向可由 `os.OpenRoot` 打开的目录 |
 | `environment` | `Environ` 为 nil 时复制宿主环境，传 `[]string{}` 提供空环境 |
+
+两种 Host 都接受 `Limits`、`MaxSessions`、`Budget`、`Observer` 和 `Interceptors`，详见 [RPC 容量](RPC.md#容量与大文件传输)。
+Go 的零值限制使用默认值，负数会使构造失败。每个实例默认允许 8 MiB 在途 FFI 字节。
+请求按路由的 UTF-8 字节数和载荷长度计费，回复也占用同一额度，直到实例接收或丢弃回复。
+用 `ffi.NewMux` 组合能力时按精确路由转发具名调用。
 
 Instance 只拥有自己打开的 FFI 会话。创建方先关闭各实例，再关闭共享 Host。
 `host.New` 接管每个非空的 `Provider.Close`，构造失败或 Host 关闭时按注册的逆序调用。
@@ -382,6 +387,7 @@ Go 嵌入默认使用编译会话内的临时缓存，最多 128 项、64 MiB。
 直接使用 compiler API 时，`Request.Cache` 接收 `compiler/cache.Cache`，可用 `cache.New(backend)`
 或 `cache.NewTransient(config)` 创建。
 
+用 `MINIGO_DEBUG=cachetrace=1` 追踪缓存命中，用 `MINIGO_DEBUG=cachehash=1,cacheverify=1` 核对身份与内容。
 CLI 支持查看、校验和清理磁盘缓存。
 
 ```bash

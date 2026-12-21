@@ -121,8 +121,8 @@ executor.shutdown(&Cancellation::default())?;
 `InstanceOptions::entropy` 由实例的有界工作队列串行读取。实现 `Entropy::read_cancelable` 可中断阻塞读取；关闭实例会等待该工作线程退出。短读伴随错误时，调用方仍收到已读取的前缀。
 
 启用 `stdlib-host` 后，`HostBuilder` 可以装配 console、environment 和内存文件系统。实例只拥有自己的
-FFI session；共享 host 应在所有实例关闭后再关闭。RPC 装配见根
-[RPC 指南](../../RPC.md#rust)。
+FFI session，共享 Host 应在所有实例关闭后再关闭。`HostOptions.budget` 在会话间共享。
+RPC 装配见 [RPC 指南](../../RPC.md#rust)。
 
 `MemoryHostOptions.files` 是以字节路径为键、文件内容为值的 `BTreeMap<Vec<u8>, Vec<u8>>`。
 `environment` 接受 `Vec<Vec<u8>>` 格式的 `key=value` 快照，例如 `vec!["KEY=value".into()]`。

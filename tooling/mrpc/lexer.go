@@ -24,6 +24,8 @@ const (
 	tokenSemicolon
 	tokenPeriod
 	tokenAssign
+	tokenLineComment
+	tokenBlockComment
 )
 
 type token struct {
@@ -32,7 +34,11 @@ type token struct {
 	start, end int
 }
 
-func lex(file Source) ([]token, []Diagnostic) {
+func (t token) isComment() bool {
+	return t.kind == tokenLineComment || t.kind == tokenBlockComment
+}
+
+func lex(file Source, keepComments bool) ([]token, []Diagnostic) {
 	text := file.Text
 	var tokens []token
 	var diagnostics []Diagnostic
@@ -42,11 +48,15 @@ func lex(file Source) ([]token, []Diagnostic) {
 			offset += size
 			continue
 		}
+		start := offset
 		if strings.HasPrefix(text[offset:], "//") {
 			if end := strings.IndexByte(text[offset:], '\n'); end >= 0 {
-				offset += end + 1
+				offset += end
 			} else {
 				offset = len(text)
+			}
+			if keepComments {
+				tokens = append(tokens, token{kind: tokenLineComment, text: text[start:offset], start: start, end: offset})
 			}
 			continue
 		}
@@ -58,9 +68,11 @@ func lex(file Source) ([]token, []Diagnostic) {
 				break
 			}
 			offset += end + 4
+			if keepComments {
+				tokens = append(tokens, token{kind: tokenBlockComment, text: text[start:offset], start: start, end: offset})
+			}
 			continue
 		}
-		start := offset
 		if unicode.IsLetter(r) || r == '_' {
 			offset += size
 			for offset < len(text) {

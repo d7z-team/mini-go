@@ -18,6 +18,16 @@ type Limits struct {
 // NormalizeLimits fills zero-valued limits with bounded protocol defaults.
 func NormalizeLimits(limits Limits) Limits { return normalizeLimits(limits) }
 
+// ValidateLimits checks common limits. Endpoint transport adds frame and window constraints.
+func ValidateLimits(l Limits) error {
+	if l.MaxFrameBytes < 0 || l.MaxMessageBytes < 0 || l.MaxInFlightBytes < 0 ||
+		l.MaxBindings < 0 || l.MaxPendingCalls < 0 || l.MaxPendingResults < 0 || l.MaxPendingControls < 0 ||
+		l.MaxResources < 0 || l.MaxMethods < 0 || l.MaxValueDepth < 0 || l.MaxValueElements < 0 {
+		return StatusError{Code: CodeInvalidArgument, Message: "RPC limits must not be negative"}
+	}
+	return nil
+}
+
 func normalizeLimits(limits Limits) Limits {
 	if limits.MaxFrameBytes == 0 {
 		limits.MaxFrameBytes = 1 << 20

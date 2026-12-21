@@ -5,7 +5,11 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"strings"
 	"sync"
+
+	"github.com/d7z-team/mini-go/rpc"
+	"github.com/d7z-team/mini-go/stdlib/host/streamio"
 )
 
 const (
@@ -25,10 +29,19 @@ type Streams struct {
 	writeMu sync.Mutex
 }
 
+var maxStreamFault = FmtStreamFault{Code: "short_write", Message: strings.Repeat("x", streamio.DiagnosticBytes)}
+
+func consoleFaultBudget(w *rpc.ValueEncoder) error {
+	return WriteFmtStreamFault(w, maxStreamFault)
+}
+
 // Write writes one complete payload to stdout or stderr.
-func (s *Streams) Write(_ context.Context, stream int64, data []uint8) (int64, FmtStreamFault, error) {
+func (s *Streams) Write(ctx context.Context, stream int64, data []uint8) (int64, FmtStreamFault, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	if _, err := streamio.Capacity(ctx, false, consoleFaultBudget); err != nil {
+		return 0, FmtStreamFault{}, err
+	}
 	var writer io.Writer
 	switch stream {
 	case StreamStdout:
@@ -46,7 +59,7 @@ func (s *Streams) Write(_ context.Context, stream int64, data []uint8) (int64, F
 		return 0, FmtStreamFault{Code: "invalid", Message: "invalid write count"}, nil
 	}
 	if err != nil {
-		return int64(n), FmtStreamFault{Code: "io", Message: err.Error()}, nil
+		return int64(n), FmtStreamFault{Code: "io", Message: streamio.Diagnostic(err.Error())}, nil
 	}
 	if n != len(data) {
 		return int64(n), FmtStreamFault{Code: "short_write", Message: io.ErrShortWrite.Error()}, nil
@@ -60,7 +73,7 @@ func (s *Streams) Read(ctx context.Context, size int64) ([]uint8, FmtStreamFault
 	if err := ctx.Err(); err != nil {
 		return nil, FmtStreamFault{}, err
 	}
-	if size < 0 || size > 1<<20 {
+	if size < 0 {
 		return nil, FmtStreamFault{Code: "invalid", Message: "read size is out of range"}, nil
 	}
 	if size == 0 {
@@ -68,12 +81,15 @@ func (s *Streams) Read(ctx context.Context, size int64) ([]uint8, FmtStreamFault
 	}
 	s.readMu.Lock()
 	defer s.readMu.Unlock()
+	limit, err := streamio.Capacity(ctx, true, consoleFaultBudget)
+	if err != nil {
+		return nil, FmtStreamFault{}, err
+	}
 	if s.Stdin == nil {
 		return nil, FmtStreamFault{Code: "eof", Message: io.EOF.Error()}, nil
 	}
-	buffer := make([]byte, int(size))
+	buffer := make([]byte, min(size, int64(limit)))
 	var n int
-	var err error
 	if reader, ok := s.Stdin.(interface {
 		ReadContext(context.Context, []byte) (int, error)
 	}); ok {
@@ -88,10 +104,10 @@ func (s *Streams) Read(ctx context.Context, size int64) ([]uint8, FmtStreamFault
 		return nil, FmtStreamFault{Code: "invalid", Message: "invalid read count"}, nil
 	}
 	if err != nil && err != io.EOF {
-		return buffer[:n], FmtStreamFault{Code: "io", Message: err.Error()}, nil
+		return buffer[:n], FmtStreamFault{Code: "io", Message: streamio.Diagnostic(err.Error())}, nil
 	}
-	if n == 0 && err == io.EOF {
-		return nil, FmtStreamFault{Code: "eof", Message: io.EOF.Error()}, nil
+	if err == io.EOF {
+		return buffer[:n], FmtStreamFault{Code: "eof", Message: io.EOF.Error()}, nil
 	}
 	return buffer[:n], FmtStreamFault{}, nil
 }

@@ -90,11 +90,9 @@ async fn precompiled_client_calls_rust_host_and_releases_resource() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn precompiled_provider_serves_rust_client_and_cancels_wait() {
-    let router = Arc::new(router::Router::new(
-        tokio::runtime::Handle::current(),
-        Limits::default(),
-        None,
-    ));
+    let router = Arc::new(
+        router::Router::new(tokio::runtime::Handle::current(), Limits::default(), None).unwrap(),
+    );
     let mut options = HostOptions::new(tokio::runtime::Handle::current());
     options.publish_provider = Some(router.clone());
     let host = Arc::new(Host::new(options).unwrap());

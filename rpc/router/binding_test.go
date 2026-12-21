@@ -28,7 +28,7 @@ func TestRouterBindingFailureReasons(t *testing.T) {
 		{"canceled", rpc.CodeCanceled},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			router := New(Options{})
+			router := NewDefault()
 			defer router.ForceShutdown(context.Background())
 			method := testMethod()
 			request := rpc.BindRequest{Contract: rpc.Contract{Protocol: rpc.ContractProtocol, Methods: []rpc.Method{method}}}
@@ -174,7 +174,7 @@ func TestRouterForceShutdownRetainsBlockedBindOwner(t *testing.T) {
 	base := testProvider(t, method, "blocked")
 	provider := &blockingBindProvider{Provider: base, started: make(chan struct{}), release: make(chan struct{})}
 	var closes atomic.Int32
-	router := New(Options{})
+	router := NewDefault()
 	registration, err := router.RegisterOwned(provider, RegistrationOptions{}, func() error {
 		closes.Add(1)
 		return nil
@@ -235,7 +235,10 @@ func TestRouterLateBindCloseRetainsOwnerUntilLeaseClose(t *testing.T) {
 		Provider: base, bound: make(chan struct{}), bindRelease: make(chan struct{}),
 		closeStarted: make(chan struct{}), closeRelease: make(chan struct{}),
 	}
-	router := New(Options{Limits: rpc.Limits{MaxBindings: 1}})
+	router, initErr := New(Options{Limits: rpc.Limits{MaxBindings: 1}})
+	if initErr != nil {
+		t.Fatal(initErr)
+	}
 	registration, err := router.RegisterOwned(provider, RegistrationOptions{}, func() error { return nil })
 	if err != nil {
 		t.Fatal(err)
@@ -296,7 +299,7 @@ func TestRouterProviderErrorLeaseCloseIsReported(t *testing.T) {
 	method := testMethod()
 	closeErr := errors.New("provider-error lease close failed")
 	providerErr := errors.New("provider bind failed")
-	router := New(Options{})
+	router := NewDefault()
 	registration, err := router.Register(bindErrorWithLeaseProvider{
 		Provider: testProvider(t, method, "unused"), bindErr: providerErr, closeErr: closeErr,
 	}, RegistrationOptions{})
@@ -320,7 +323,7 @@ func TestRouterCanceledBindLeaseCloseIsReported(t *testing.T) {
 		Provider: testProvider(t, method, "unused"), bound: make(chan struct{}), bindRelease: make(chan struct{}),
 		closeStarted: make(chan struct{}), closeRelease: make(chan struct{}), closeErr: closeErr,
 	}
-	router := New(Options{})
+	router := NewDefault()
 	registration, err := router.Register(provider, RegistrationOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -356,7 +359,7 @@ func TestRouterRejectedCommitLeaseCloseIsReported(t *testing.T) {
 		Provider: testProvider(t, method, "unused"), bound: make(chan struct{}), bindRelease: make(chan struct{}),
 		closeStarted: make(chan struct{}), closeRelease: make(chan struct{}), closeErr: closeErr,
 	}
-	router := New(Options{})
+	router := NewDefault()
 	registration, err := router.Register(provider, RegistrationOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -389,7 +392,7 @@ func TestRouterRejectedCommitLeaseCloseIsReported(t *testing.T) {
 }
 
 func TestRouterSelectsCompleteResourceContract(t *testing.T) {
-	router := New(Options{})
+	router := NewDefault()
 	defer router.ForceShutdown(context.Background())
 	method := testMethod()
 	resource := rpc.Method{ID: "example/service::Reader.Read", Service: "example/service::Reader", Name: "Read", ContractHash: contractHash, ResourceTypeHash: contractHash}
@@ -440,7 +443,7 @@ func FuzzRouterBindingErrors(f *testing.F) {
 		codes := []rpc.Code{rpc.CodePermissionDenied, rpc.CodeUnavailable, rpc.CodeDeadlineExceeded, rpc.CodeResourceExhausted, rpc.CodeFailedPrecondition, rpc.CodeUnavailable}
 		want := codes[int(failure)%len(codes)]
 		unhealthy := int(failure)%len(codes) == len(codes)-1
-		router := New(Options{})
+		router := NewDefault()
 		defer router.ForceShutdown(context.Background())
 		method := testMethod()
 		base := testProvider(t, method, "unused")

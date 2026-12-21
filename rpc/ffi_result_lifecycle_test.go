@@ -99,7 +99,7 @@ func TestFFIDecisionTimeout(t *testing.T) {
 
 func TestFFIBindingCloseRetainsUndecidedResultUntilCleanupEnds(t *testing.T) {
 	started, release := make(chan struct{}), make(chan struct{})
-	routes := newRemoteRouteSet(1, normalizeLimits(Limits{}), nil, &remoteBinding{close: func() error { return nil }})
+	routes := newRemoteRouteSet(1, testRouteSchema(t), nil, &remoteBinding{close: func() error { return nil }})
 	session := &ffiSession{
 		limits: normalizeLimits(Limits{}), leases: map[uint64]*RouteSet{1: routes},
 		retiring: make(map[uint64]*ffiLeaseCleanup), shutdownDone: make(chan struct{}), cancelCalls: func() {},

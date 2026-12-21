@@ -40,7 +40,7 @@ func Parse(source Source) (File, []Diagnostic) {
 	if source.Hash == "" {
 		source.Hash = HashText(source.Text)
 	}
-	tokens, diagnostics := lex(source)
+	tokens, diagnostics := lex(source, false)
 	p := parser{file: source, tokens: tokens, diagnostics: diagnostics}
 	syntax, namespace, namespaceSpan := p.parsePreamble()
 	out := File{Path: source.Path, Text: source.Text, Hash: source.Hash, Syntax: syntax, Namespace: namespace, NamespaceSpan: namespaceSpan}

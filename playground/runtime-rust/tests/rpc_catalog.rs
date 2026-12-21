@@ -8,11 +8,8 @@ use std::{sync::Arc, time::Duration};
 
 #[tokio::test(flavor = "current_thread")]
 async fn empty_router_shutdown_wakes_revision_waiters() {
-    let router = Arc::new(Router::new(
-        tokio::runtime::Handle::current(),
-        Limits::default(),
-        None,
-    ));
+    let router =
+        Arc::new(Router::new(tokio::runtime::Handle::current(), Limits::default(), None).unwrap());
     let revision = router.revision();
     let owner = router.clone();
     let waiting = tokio::spawn(async move {
@@ -63,11 +60,8 @@ fn bundle(text: &str) -> MrpcBundle {
 
 #[tokio::test(flavor = "current_thread")]
 async fn publication_commits_manifest_and_revision_atomically() {
-    let router = Arc::new(Router::new(
-        tokio::runtime::Handle::current(),
-        Limits::default(),
-        None,
-    ));
+    let router =
+        Arc::new(Router::new(tokio::runtime::Handle::current(), Limits::default(), None).unwrap());
     let first = bundle("first");
     let second = bundle("second");
     let original = router
@@ -126,7 +120,7 @@ async fn publication_commits_manifest_and_revision_atomically() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn graceful_shutdown_preserves_existing_lease_until_closed() {
-    let router = Router::new(tokio::runtime::Handle::current(), Limits::default(), None);
+    let router = Router::new(tokio::runtime::Handle::current(), Limits::default(), None).unwrap();
     let provider = provider();
     let contract = provider.contract();
     router

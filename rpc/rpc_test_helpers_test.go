@@ -128,6 +128,15 @@ func testContract(methods ...Method) Contract {
 	return Contract{Protocol: ContractProtocol, Methods: methods}
 }
 
+func testRouteSchema(t *testing.T) *Schema {
+	t.Helper()
+	schema, err := NewSchema(nil, Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return schema
+}
+
 func testBindRequest(methods ...Method) BindRequest {
 	return BindRequest{Contract: testContract(methods...)}
 }
@@ -290,3 +299,6 @@ func (l *notifyingProviderLease) Close() error {
 	}
 	return nil
 }
+
+// OpenTestEndpointPair also serves the external-package binding tests.
+var OpenTestEndpointPair = openEndpointPair

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/d7z-team/mini-go/rpc"
+	"github.com/d7z-team/mini-go/stdlib/host/streamio"
 )
 
 // Filesystem is the host-neutral storage contract used by the os package.
@@ -148,28 +149,69 @@ func (binding *filesystemProviderBinding) UserCacheDir(context.Context) (string,
 }
 
 type fileBinding struct {
-	mu   sync.Mutex
-	file File
+	mu           sync.Mutex
+	file         File
+	pending      *OsFileMetadata
+	pendingErr   OsOperationFault
+	releasePage  func()
+	pageTooLarge bool
 }
 
-func (binding *fileBinding) Read(_ context.Context, size int64) ([]byte, OsOperationFault, error) {
-	return binding.read(size, nil)
+func (binding *fileBinding) clearPage() {
+	if binding.releasePage != nil {
+		binding.releasePage()
+		binding.releasePage = nil
+	}
+	binding.pending = nil
+	binding.pendingErr = OsOperationFault{}
+	binding.pageTooLarge = false
 }
 
-func (binding *fileBinding) ReadAt(_ context.Context, size, offset int64) ([]byte, OsOperationFault, error) {
-	return binding.read(size, &offset)
+const streamPathBytes = 128
+
+var maxFileFault = OsOperationFault{
+	Code: "unsupported", Op: "readdirent",
+	Message: strings.Repeat("x", streamio.DiagnosticBytes), Path: strings.Repeat("x", streamPathBytes),
 }
 
-func (binding *fileBinding) read(size int64, offset *int64) ([]byte, OsOperationFault, error) {
+func fileFaultBudget(w *rpc.ValueEncoder) error {
+	return WriteOsOperationFault(w, maxFileFault)
+}
+
+func streamFault(err error) OsOperationFault {
+	fault := operationFault(err)
+	fault.Message = streamio.Diagnostic(fault.Message)
+	if len(fault.Path) > streamPathBytes {
+		fault.Path = ""
+	}
+	return fault
+}
+
+func (binding *fileBinding) Read(ctx context.Context, size int64) ([]byte, OsOperationFault, error) {
+	return binding.read(ctx, size, nil)
+}
+
+func (binding *fileBinding) ReadAt(ctx context.Context, size, offset int64) ([]byte, OsOperationFault, error) {
+	return binding.read(ctx, size, &offset)
+}
+
+func (binding *fileBinding) read(ctx context.Context, size int64, offset *int64) ([]byte, OsOperationFault, error) {
 	binding.mu.Lock()
 	defer binding.mu.Unlock()
 	if binding.file == nil {
 		return nil, operationFault(fs.ErrClosed), nil
 	}
-	if size < 0 || size > 64<<20 || offset != nil && *offset < 0 {
+	if size < 0 || offset != nil && *offset < 0 {
 		return nil, operationFault(fs.ErrInvalid), nil
 	}
-	data := make([]byte, int(size))
+	if size == 0 {
+		return []byte{}, OsOperationFault{}, nil
+	}
+	limit, limitErr := streamio.Capacity(ctx, true, fileFaultBudget)
+	if limitErr != nil {
+		return nil, OsOperationFault{}, limitErr
+	}
+	data := make([]byte, min(size, int64(limit)))
 	var n int
 	var err error
 	if offset == nil {
@@ -183,18 +225,18 @@ func (binding *fileBinding) read(size int64, offset *int64) ([]byte, OsOperation
 	if n < 0 || n > len(data) {
 		return nil, operationFault(fs.ErrInvalid), nil
 	}
-	return data[:n], operationFault(err), nil
+	return data[:n], streamFault(err), nil
 }
 
-func (binding *fileBinding) Write(_ context.Context, data []byte) (int64, OsOperationFault, error) {
-	return binding.write(data, nil)
+func (binding *fileBinding) Write(ctx context.Context, data []byte) (int64, OsOperationFault, error) {
+	return binding.write(ctx, data, nil)
 }
 
-func (binding *fileBinding) WriteAt(_ context.Context, data []byte, offset int64) (int64, OsOperationFault, error) {
-	return binding.write(data, &offset)
+func (binding *fileBinding) WriteAt(ctx context.Context, data []byte, offset int64) (int64, OsOperationFault, error) {
+	return binding.write(ctx, data, &offset)
 }
 
-func (binding *fileBinding) write(data []byte, offset *int64) (int64, OsOperationFault, error) {
+func (binding *fileBinding) write(ctx context.Context, data []byte, offset *int64) (int64, OsOperationFault, error) {
 	binding.mu.Lock()
 	defer binding.mu.Unlock()
 	if binding.file == nil {
@@ -202,6 +244,9 @@ func (binding *fileBinding) write(data []byte, offset *int64) (int64, OsOperatio
 	}
 	var n int
 	var err error
+	if _, err = streamio.Capacity(ctx, false, fileFaultBudget); err != nil {
+		return 0, OsOperationFault{}, err
+	}
 	if offset == nil {
 		n, err = binding.file.Write(data)
 	} else {
@@ -210,7 +255,7 @@ func (binding *fileBinding) write(data []byte, offset *int64) (int64, OsOperatio
 	if n < 0 || n > len(data) {
 		return 0, operationFault(fs.ErrInvalid), nil
 	}
-	return int64(n), operationFault(err), nil
+	return int64(n), streamFault(err), nil
 }
 
 func (binding *fileBinding) Seek(_ context.Context, offset, whence int64) (int64, OsOperationFault, error) {
@@ -224,6 +269,9 @@ func (binding *fileBinding) Seek(_ context.Context, offset, whence int64) (int64
 		return 0, operationFault(fs.ErrInvalid), nil
 	}
 	position, err := binding.file.Seek(offset, nativeWhence)
+	if err == nil {
+		binding.clearPage()
+	}
 	return position, operationFault(err), nil
 }
 
@@ -238,27 +286,88 @@ func (binding *fileBinding) Stat(context.Context) (OsFileMetadata, OsOperationFa
 	return metadata, fault, nil
 }
 
-func (binding *fileBinding) ReadDir(_ context.Context, count int64) ([]OsFileMetadata, OsOperationFault, error) {
+// retainPage keeps the first unreported entry and its deferred error together.
+// A backend item that cannot be retained stops this cursor until a seek.
+func (binding *fileBinding) retainPage(ctx context.Context, schema *rpc.Schema) {
+	if binding.releasePage != nil {
+		return
+	}
+	held := schema.Encoder(2)
+	if WriteOsFileMetadata(held, *binding.pending) == nil &&
+		WriteOsOperationFault(held, binding.pendingErr) == nil &&
+		held.Err() == nil && held.EncodedSize() <= streamio.Chunk {
+		binding.releasePage, _ = rpc.RetainBytes(ctx, held.EncodedSize())
+	}
+	if binding.releasePage == nil {
+		binding.clearPage()
+		binding.pageTooLarge = true
+	}
+}
+
+func (binding *fileBinding) ReadDir(ctx context.Context, count int64) ([]OsFileMetadata, OsOperationFault, error) {
 	binding.mu.Lock()
 	defer binding.mu.Unlock()
 	if binding.file == nil {
 		return nil, operationFault(fs.ErrClosed), nil
 	}
-	if count <= 0 {
-		count = 0
+	if count <= 0 || binding.pageTooLarge {
+		return nil, OsOperationFault{}, streamio.ErrCapacity
 	}
-	nativeCount := int(count)
-	if int64(nativeCount) != count {
-		return nil, operationFault(fs.ErrInvalid), nil
+	schema, err := rpc.CallSchema(ctx)
+	if err != nil {
+		return nil, OsOperationFault{}, err
 	}
-	entries, readErr := binding.file.ReadDir(nativeCount)
-	if count <= 0 && errors.Is(readErr, io.EOF) {
-		readErr = nil
+	limits := rpc.ReplyLimits(ctx)
+	w := schema.Encoder(2)
+	if fileFaultBudget(w) != nil || !w.Begin("[]std.os.v1.fileMetadata", rpc.ValueSlice) {
+		return nil, OsOperationFault{}, streamio.ErrCapacity
 	}
-	if count > 0 && len(entries) == 0 && readErr == nil {
-		readErr = io.EOF
+	count = min(count, 256)
+	w.Uint(uint64(count))
+	if w.EncodedSize() >= limits.MaxMessageBytes {
+		return nil, OsOperationFault{}, streamio.ErrCapacity
 	}
-	return directoryEntries(entries), operationFault(readErr), nil
+	entries := make([]OsFileMetadata, 0, count)
+	for int64(len(entries)) < count {
+		if err := ctx.Err(); err != nil {
+			return nil, OsOperationFault{}, err
+		}
+		if binding.pending == nil && binding.pendingErr.Code == "" {
+			page, readErr := binding.file.ReadDir(1)
+			binding.pendingErr = streamFault(readErr)
+			values := directoryEntries(page)
+			if len(values) > 0 {
+				binding.pending = &values[0]
+			} else if readErr == nil {
+				binding.pendingErr = OsOperationFault{Code: "eof"}
+			}
+		}
+		if item := binding.pending; item != nil {
+			if WriteOsFileMetadata(w, *item) != nil || w.Err() != nil || w.EncodedSize() > limits.MaxMessageBytes {
+				binding.retainPage(ctx, schema)
+				if len(entries) == 0 {
+					return nil, OsOperationFault{}, streamio.ErrCapacity
+				}
+				break
+			}
+			entries = append(entries, *item)
+			binding.pending = nil
+			if binding.releasePage != nil {
+				binding.releasePage()
+				binding.releasePage = nil
+			}
+		}
+		if binding.pendingErr.Code != "" {
+			if len(entries) > 0 && binding.pendingErr.Code == "eof" {
+				binding.pendingErr = OsOperationFault{Code: "eof"}
+				break
+			}
+			fault := binding.pendingErr
+			binding.pendingErr = OsOperationFault{}
+			return entries, fault, nil
+		}
+	}
+	return entries, OsOperationFault{}, nil
 }
 
 func (binding *fileBinding) Close(context.Context) error {
@@ -272,6 +381,7 @@ func (binding *fileBinding) Close(context.Context) error {
 	}
 	file := binding.file
 	binding.file = nil
+	binding.clearPage()
 	return file.Close()
 }
 
@@ -294,6 +404,7 @@ func directoryEntries(entries []fs.DirEntry) []OsFileMetadata {
 		info, err := entry.Info()
 		metadata, fault := fileInfoResult(info, err)
 		if fault.Code != "" {
+			fault.Message = streamio.Diagnostic(fault.Message)
 			metadata = OsFileMetadata{Name: entry.Name(), Directory: entry.IsDir(), Mode: uint32(entry.Type()), InfoFault: &fault}
 		}
 		values = append(values, metadata)

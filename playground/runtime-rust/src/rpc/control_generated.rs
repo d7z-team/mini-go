@@ -1491,6 +1491,7 @@ pub fn catalog_provider(
     {
         let handler = handler.clone();
         bindings.push(__rpc::EncodedMethodBinding {
+            reply_bytes: 0,
             method: __rpc::Method {
                 id: "minigo.gateway.control.v1::catalog.Snapshot".into(),
                 service: "minigo.gateway.control.v1::catalog".into(),
@@ -1521,6 +1522,7 @@ pub fn catalog_provider(
     {
         let handler = handler.clone();
         bindings.push(__rpc::EncodedMethodBinding {
+            reply_bytes: 0,
             method: __rpc::Method {
                 id: "minigo.gateway.control.v1::catalog.Watch".into(),
                 service: "minigo.gateway.control.v1::catalog".into(),
@@ -1559,6 +1561,7 @@ pub fn catalog_provider(
     {
         let handler = handler.clone();
         bindings.push(__rpc::EncodedMethodBinding {
+            reply_bytes: 0,
             method: __rpc::Method {
                 id: "minigo.gateway.control.v1::catalog.Resolve".into(),
                 service: "minigo.gateway.control.v1::catalog".into(),
@@ -1843,6 +1846,7 @@ pub fn publication_provider(
     {
         let handler = handler.clone();
         bindings.push(__rpc::EncodedMethodBinding {
+            reply_bytes: 0,
             method: __rpc::Method {
                 id: "minigo.gateway.control.v1::publication.Snapshot".into(),
                 service: "minigo.gateway.control.v1::publication".into(),
@@ -1873,6 +1877,7 @@ pub fn publication_provider(
     {
         let handler = handler.clone();
         bindings.push(__rpc::EncodedMethodBinding {
+            reply_bytes: 0,
             method: __rpc::Method {
                 id: "minigo.gateway.control.v1::publication.Resolve".into(),
                 service: "minigo.gateway.control.v1::publication".into(),
@@ -1911,6 +1916,7 @@ pub fn publication_provider(
     {
         let handler = handler.clone();
         bindings.push(__rpc::EncodedMethodBinding {
+            reply_bytes: 0,
             method: __rpc::Method {
                 id: "minigo.gateway.control.v1::publication.Ready".into(),
                 service: "minigo.gateway.control.v1::publication".into(),
@@ -1940,6 +1946,7 @@ pub fn publication_provider(
     {
         let handler = handler.clone();
         bindings.push(__rpc::EncodedMethodBinding {
+            reply_bytes: 0,
             method: __rpc::Method {
                 id: "minigo.gateway.control.v1::publication.Published".into(),
                 service: "minigo.gateway.control.v1::publication".into(),

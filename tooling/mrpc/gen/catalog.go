@@ -3,11 +3,21 @@ package gen
 
 import (
 	"errors"
-	"sort"
+	"maps"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/d7z-team/mini-go/tooling/mrpc"
 )
+
+// ReplyBytes is a deployment hint, independent of the method's contract hash.
+func ReplyBytes(c mrpc.Catalog, owner, method string) int {
+	if slices.Contains(strings.Fields(c.Options["reserve_reply"]), owner+"."+method) {
+		return (256 << 10) + 1024
+	}
+	return 0
+}
 
 // LocalName chooses a generated local that cannot shadow a method field.
 func LocalName(method mrpc.Method, base string) string {
@@ -49,12 +59,7 @@ func CanonicalCatalog(catalog mrpc.Catalog) (mrpc.Catalog, error) {
 			}
 		}
 	}
-	var ordered []string
-	for path := range paths {
-		ordered = append(ordered, path)
-	}
-	sort.Strings(ordered)
-	for i, path := range ordered {
+	for i, path := range slices.Sorted(maps.Keys(paths)) {
 		alias := paths[path]
 		if _, used := aliases[alias]; used {
 			alias += "_" + strconv.Itoa(i)

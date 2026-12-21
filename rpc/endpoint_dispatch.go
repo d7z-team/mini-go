@@ -59,6 +59,16 @@ func (e *Endpoint) dispatch(ctx context.Context, frame endpointFrame, cancel con
 	}
 	reply := endpointFrame{Kind: replyKind, Origin: e.origin, Reply: true, TargetID: frame.ID, Binding: frame.Binding}
 	reply.observation = observed
+	releaseGrant := func() {
+		if grant := reply.reservedWrite; grant != nil {
+			if *grant > 0 {
+				e.releaseQueuedWrite(*grant)
+				e.options.Budget.release(*grant, 0)
+			}
+			reply.reservedWrite = nil
+		}
+	}
+	defer releaseGrant()
 	var method Method
 	defer func() {
 		if observed != nil {
@@ -73,29 +83,20 @@ func (e *Endpoint) dispatch(ctx context.Context, frame endpointFrame, cancel con
 		}
 	}()
 	responseState, _ := ctx.Value(responseMetadataKey{}).(*responseMetadata)
-	setMetadata := func() {
-		if responseState != nil {
-			responseState.mu.Lock()
-			reply.Metadata, reply.Trailers = Metadata(cloneLabels(responseState.headers)), Metadata(cloneLabels(responseState.trailers))
-			responseState.mu.Unlock()
-		}
-	}
 	fail := func(err error) {
-		setMetadata()
 		frame.receipt.returnCredit(true)
 		finish()
 		reply.Values = nil
+		releaseGrant()
 		if frame.Kind == "call" {
 			reply.Kind = "done"
 		}
 		reply.Code, reply.Message = CodeOf(err)
-		if status, ok := asStatusError(err); ok {
-			if len(status.Metadata) != 0 {
-				reply.Metadata = Metadata(cloneLabels(status.Metadata))
-			}
-			if len(status.Trailers) != 0 {
-				reply.Trailers = Metadata(cloneLabels(status.Trailers))
-			}
+		status, _ := asStatusError(err)
+		reply.Metadata, reply.Trailers = status.Metadata, status.Trailers
+		if metaErr := responseState.apply(&reply.Metadata, &reply.Trailers); metaErr != nil {
+			reply.Metadata, reply.Trailers = nil, nil
+			reply.Code, reply.Message = CodeOf(metaErr)
 		}
 		if writeErr := e.writeAndWait(reply); writeErr != nil {
 			e.fail(writeErr)
@@ -110,7 +111,7 @@ func (e *Endpoint) dispatch(ctx context.Context, frame endpointFrame, cancel con
 	}
 	switch frame.Kind {
 	case "bind":
-		schema, err := NewSchema(frame.Contract.ValueTypes, e.limits)
+		schema, err := NewSchema(frame.Contract.ValueTypes, e.outboundLimitSnapshot())
 		if err != nil {
 			fail(err)
 			return
@@ -137,6 +138,7 @@ func (e *Endpoint) dispatch(ctx context.Context, frame endpointFrame, cancel con
 			fail(err)
 			return
 		}
+		reply.Values = routes.encodeDelivery(frame.Contract.Methods)
 		e.mu.Lock()
 		_, active := e.active[frame.ID]
 		idExhausted := e.nextBind == ^uint64(0)
@@ -144,8 +146,7 @@ func (e *Endpoint) dispatch(ctx context.Context, frame endpointFrame, cancel con
 			e.nextBind++
 			reply.Binding = e.nextBind
 			reply.Epoch = routes.Epoch()
-			e.inbound[reply.Binding] = routes
-			e.inboundPlans[reply.Binding] = endpointBindingPlan{contract: cloneContract(*frame.Contract), schema: schema}
+			e.inbound[reply.Binding] = inboundBinding{routes: routes, methods: frame.Contract.Methods, schema: schema}
 			lease := e.options.LeaseTTL
 			e.inboundLease[reply.Binding] = time.Now().Add(lease)
 			reply.LeaseTTL = lease.Nanoseconds()
@@ -165,97 +166,14 @@ func (e *Endpoint) dispatch(ctx context.Context, frame endpointFrame, cancel con
 			return
 		}
 	case "call":
-		e.mu.Lock()
-		routes := e.inbound[frame.Binding]
-		plan := e.inboundPlans[frame.Binding]
-		contract := plan.contract
-		if expires, valid := e.inboundLease[frame.Binding]; !valid || !time.Now().Before(expires) {
-			routes = nil
-		}
-		e.mu.Unlock()
-		if routes == nil || frame.Call == nil {
-			fail(StatusError{Code: CodeNotFound, Message: "rpc binding is closed"})
-			return
-		}
-		if frame.Call.Slot >= uint64(len(contract.Methods)) {
-			fail(StatusError{Code: CodeUnimplemented, Message: "rpc method slot is not bound"})
-			return
-		}
-		stage := observed.start()
-		arguments, err := plan.schema.parseOwned(frame.Call.Arguments)
-		observed.add("decode", stage)
-		if err != nil {
-			fail(StatusError{Code: CodeInvalidArgument, Message: err.Error()})
-			return
-		}
-		call := Call{Method: contract.Methods[frame.Call.Slot], Encoded: arguments}
-		method = call.Method
-		if frame.Call.Receiver != nil {
-			ref := *frame.Call.Receiver
-			call.Receiver = &ref
-		}
-		stage = observed.start()
-		result, err := routes.Call(ctx, call)
-		observed.add("handler", stage)
+		var err error
+		method, err = e.dispatchCall(ctx, &frame, &reply)
 		if err != nil {
 			fail(err)
 			return
 		}
-		var values []byte
-		stage = observed.start()
-		if result.Encoded != nil {
-			var encoded *EncodedValues
-			encoded, err = plan.schema.Convert(result.Encoded)
-			if err == nil {
-				values = encoded.data
-			}
-		} else {
-			values, err = plan.schema.Encode(result.Values)
-		}
-		observed.add("encode", stage)
-		if err != nil {
-			_ = result.Discard(context.Background())
-			if errors.Is(err, errValueLimit) {
-				fail(StatusError{Code: CodeResourceExhausted, Message: err.Error()})
-				return
-			}
-			fail(StatusError{Code: CodeInternal, Message: err.Error()})
-			return
-		}
-		if method.Final {
-			reply.Kind, reply.Values = "done", values
-			break
-		}
-		e.mu.Lock()
-		_, active := e.active[frame.ID]
-		expires, live := e.inboundOperations[frame.ID]
-		offered := e.state == endpointOpen && active && ctx.Err() == nil && e.inbound[frame.Binding] == routes && live && time.Now().Before(expires)
-		if offered {
-			// The CALL operation ID owns the whole provisional-result
-			// lifecycle. There is no independently allocated result identity.
-			reply.TargetID = frame.ID
-			lease := e.options.LeaseTTL
-			if len(values) > e.outboundLimits.MaxInFlightBytes/2-e.queuedWriteBytes-e.resultBytes || !e.options.Budget.acquire(len(values), 0) {
-				offered = false
-			} else {
-				e.resultBytes += len(values)
-				e.results[frame.ID] = endpointResult{method: method, binding: frame.Binding, result: result, expiresAt: expires, bytes: len(values)}
-			}
-			reply.LeaseTTL = lease.Nanoseconds()
-		}
-		e.resultReservations--
-		reserved = false
-		e.mu.Unlock()
-		if !offered {
-			_ = result.Discard(context.Background())
-			err := ctx.Err()
-			if err == nil {
-				err = StatusError{Code: CodeResourceExhausted, Message: "rpc result cannot be retained within its budget"}
-			}
-			fail(err)
-			return
-		}
-		reply.Values = values
+		// A successful OFFER replaced its reservation with a retained result.
+		reserved = method.Final
 	case "decision":
 		e.mu.Lock()
 		entry, ok := e.results[frame.TargetID]
@@ -266,7 +184,7 @@ func (e *Endpoint) dispatch(ctx context.Context, frame endpointFrame, cancel con
 			ok = false
 		}
 		e.mu.Unlock()
-		if !ok || entry.binding != frame.Binding {
+		if !ok {
 			fail(StatusError{Code: CodeNotFound, Message: "rpc result decision is stale"})
 			return
 		}
@@ -298,12 +216,7 @@ func (e *Endpoint) dispatch(ctx context.Context, frame endpointFrame, cancel con
 		delete(e.inboundOperations, frame.TargetID)
 		e.mu.Unlock()
 	case "drop":
-		e.mu.Lock()
-		routes := e.inbound[frame.Binding]
-		if expires, valid := e.inboundLease[frame.Binding]; !valid || !time.Now().Before(expires) {
-			routes = nil
-		}
-		e.mu.Unlock()
+		routes := e.activeBinding(frame.Binding).routes
 		if routes == nil || frame.Ref == nil {
 			fail(StatusError{Code: CodeNotFound, Message: "rpc binding is closed"})
 			return
@@ -314,7 +227,7 @@ func (e *Endpoint) dispatch(ctx context.Context, frame endpointFrame, cancel con
 		}
 	case "close":
 		e.mu.Lock()
-		routes := e.inbound[frame.Binding]
+		routes := e.inbound[frame.Binding].routes
 		delete(e.inboundLease, frame.Binding)
 		var results []*Result
 		for resultID, entry := range e.results {
@@ -335,7 +248,6 @@ func (e *Endpoint) dispatch(ctx context.Context, frame endpointFrame, cancel con
 		}
 		e.mu.Lock()
 		delete(e.inbound, frame.Binding)
-		delete(e.inboundPlans, frame.Binding)
 		for id, entry := range e.results {
 			if entry.binding == frame.Binding && !entry.deciding {
 				e.removeResultLocked(id)
@@ -347,9 +259,6 @@ func (e *Endpoint) dispatch(ctx context.Context, frame endpointFrame, cancel con
 			return
 		}
 	case "renew":
-		// A renewal is deliberately handled by the endpoint owner. The empty
-		// round proves transport health; object-specific renewals are added
-		// to Values by the maintenance owner once they are registered.
 		reply.Kind = "renew_ack"
 		e.mu.Lock()
 		reply.LeaseTTL = e.options.LeaseTTL.Nanoseconds()
@@ -364,12 +273,34 @@ func (e *Endpoint) dispatch(ctx context.Context, frame endpointFrame, cancel con
 		fail(StatusError{Code: CodeProtocol, Message: "unknown rpc frame kind"})
 		return
 	}
-	setMetadata()
+	if frame.Kind != "call" {
+		if err := responseState.apply(&reply.Metadata, &reply.Trailers); err != nil {
+			fail(err)
+			return
+		}
+	}
 	// A data reply must not overtake the receive credit in the control queue.
 	frame.receipt.returnCredit(true)
 	finish()
 	if err := e.writeAndWait(reply); err != nil {
-		if code, _ := CodeOf(err); frame.Kind == "call" && reply.Code == "" && code == CodeResourceExhausted {
+		code, _ := CodeOf(err)
+		if code != CodeResourceExhausted || reply.Code != "" {
+			e.fail(err)
+			return
+		}
+		switch frame.Kind {
+		case "bind":
+			e.mu.Lock()
+			routes := e.inbound[reply.Binding].routes
+			delete(e.inbound, reply.Binding)
+			delete(e.inboundLease, reply.Binding)
+			e.mu.Unlock()
+			if routes != nil {
+				_ = routes.Abort()
+			}
+			reply.Binding, reply.Epoch, reply.LeaseTTL = 0, 0, 0
+			fail(err)
+		case "call":
 			e.mu.Lock()
 			entry, exists := e.results[frame.ID]
 			e.removeResultLocked(frame.ID)
@@ -379,10 +310,113 @@ func (e *Endpoint) dispatch(ctx context.Context, frame endpointFrame, cancel con
 				_ = entry.result.Discard(context.Background())
 			}
 			fail(err)
-		} else {
+		default:
 			e.fail(err)
 		}
 	}
+}
+
+func (e *Endpoint) activeBinding(id uint64) inboundBinding {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !time.Now().Before(e.inboundLease[id]) {
+		return inboundBinding{}
+	}
+	return e.inbound[id]
+}
+
+// dispatchCall charges a reserved Final response before the handler runs. A
+// provisional result instead owns its CALL slot until the peer decides.
+func (e *Endpoint) dispatchCall(ctx context.Context, frame, reply *endpointFrame) (method Method, err error) {
+	plan := e.activeBinding(frame.Binding)
+	routes, methods := plan.routes, plan.methods
+	if routes == nil || frame.Call == nil {
+		return method, StatusError{Code: CodeNotFound, Message: "rpc binding is closed"}
+	}
+	if frame.Call.Slot >= uint64(len(methods)) {
+		return method, StatusError{Code: CodeUnimplemented, Message: "rpc method slot is not bound"}
+	}
+	method = methods[frame.Call.Slot]
+	observed := reply.observation
+	stage := observed.start()
+	arguments, err := plan.schema.parseOwned(frame.Call.Arguments)
+	observed.add("decode", stage)
+	if err != nil {
+		return method, StatusError{Code: CodeInvalidArgument, Message: err.Error()}
+	}
+	want := routes.replies[method]
+	if (want > 0) != (frame.Call.ReplyBytes > 0) || frame.Call.ReplyBytes > uint64(e.limits.MaxMessageBytes) ||
+		want > 0 && (frame.Call.ReplyDepth == 0 || frame.Call.ReplyElements == 0) {
+		return method, StatusError{Code: CodeInvalidArgument, Message: "invalid RPC reply grant"}
+	}
+	if want > 0 {
+		reply.Kind = "done"
+		header, err := encodeEndpointFrame(*reply, e.outboundLimitSnapshot().MaxMessageBytes)
+		if err != nil {
+			return method, err
+		}
+		overhead := len(header) - 1
+		want = min(want, int(frame.Call.ReplyBytes))
+		e.mu.Lock()
+		available := e.outboundLimits.MaxInFlightBytes/2 - e.queuedWriteBytes - e.resultBytes
+		grant := e.options.Budget.reserveUpTo(replySize(overhead, want, min(e.outboundLimits.MaxMessageBytes, available)))
+		e.queuedWriteBytes += grant
+		e.mu.Unlock()
+		reply.reservedWrite = &grant
+		limit := RawCapacity(grant - overhead)
+		if limit == 0 {
+			return method, errReplyCapacity
+		}
+		schema := *plan.schema
+		schema.limits.MaxValueDepth = int(min(frame.Call.ReplyDepth, uint64(schema.limits.MaxValueDepth)))
+		schema.limits.MaxValueElements = int(min(frame.Call.ReplyElements, uint64(schema.limits.MaxValueElements)))
+		ctx = context.WithValue(ctx, deliveryKey{}, delivery{schema: &schema, bytes: limit, storage: &e.storage})
+	}
+	call := Call{Method: method, Receiver: frame.Call.Receiver, Encoded: arguments}
+	stage = observed.start()
+	result, err := routes.Call(ctx, call)
+	observed.add("handler", stage)
+	if err != nil {
+		return method, err
+	}
+	reply.Metadata, reply.Trailers = result.Metadata, result.Trailers
+	stage = observed.start()
+	values, err := plan.schema.payload(result.Values, result.Encoded)
+	observed.add("encode", stage)
+	if err != nil {
+		_ = result.Discard(context.Background())
+		if errors.Is(err, errValueLimit) {
+			return method, StatusError{Code: CodeResourceExhausted, Message: err.Error()}
+		}
+		return method, StatusError{Code: CodeInternal, Message: err.Error()}
+	}
+	reply.Values = values
+	if method.Final {
+		reply.Kind = "done"
+		return method, nil
+	}
+	e.mu.Lock()
+	_, active := e.active[frame.ID]
+	expires, live := e.inboundOperations[frame.ID]
+	available := e.outboundLimits.MaxInFlightBytes/2 - e.queuedWriteBytes - e.resultBytes
+	offered := e.state == endpointOpen && active && ctx.Err() == nil && e.inbound[frame.Binding].routes == routes &&
+		live && time.Now().Before(expires) && len(values) <= available && e.options.Budget.acquire(len(values), 0)
+	if offered {
+		e.resultReservations--
+		e.resultBytes += len(values)
+		e.results[frame.ID] = endpointResult{method: method, binding: frame.Binding, result: result, expiresAt: expires, bytes: len(values)}
+		reply.LeaseTTL = e.options.LeaseTTL.Nanoseconds()
+	}
+	e.mu.Unlock()
+	if !offered {
+		_ = result.Discard(context.Background())
+		err := ctx.Err()
+		if err == nil {
+			err = StatusError{Code: CodeResourceExhausted, Message: "rpc result cannot be retained within its budget"}
+		}
+		return method, err
+	}
+	return method, nil
 }
 
 func (e *Endpoint) discardReply(reply endpointFrame) {

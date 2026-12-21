@@ -8,7 +8,7 @@ import (
 )
 
 // EndpointProtocol identifies the binary Endpoint wire contract.
-const EndpointProtocol = "minigo.rpc.endpoint.v13"
+const EndpointProtocol = "minigo.rpc.endpoint.v14"
 
 const (
 	endpointFrameMagic   = "MGRP"
@@ -45,6 +45,7 @@ var endpointKinds = map[string]uint64{
 }
 
 type endpointFrame struct {
+	reservedWrite    *int
 	Protocol         string
 	Limits           *wireLimits
 	Kind             string
@@ -75,6 +76,17 @@ type endpointFrame struct {
 	observation      *callObservation
 }
 
+// A DONE carrying application values always consumes data credit.
+func (f *endpointFrame) canUseControlLane() bool {
+	switch f.Kind {
+	case "done":
+		return len(f.Values) == 0
+	case "accepted", "renew", "renew_ack", "cancel", "decision", "drain", "credit":
+		return true
+	}
+	return false
+}
+
 type wireLimits struct {
 	FrameBytes      int
 	MessageBytes    int
@@ -90,9 +102,18 @@ type wireLimits struct {
 }
 
 type wireCall struct {
-	Slot      uint64
-	Receiver  *ResourceRef
-	Arguments []byte
+	ReplyBytes    uint64
+	ReplyDepth    uint64
+	ReplyElements uint64
+	Slot          uint64
+	Receiver      *ResourceRef
+	Arguments     []byte
+}
+
+func (c *wireCall) setReplyLimits(l Limits) {
+	c.ReplyBytes = uint64(l.MaxMessageBytes)
+	c.ReplyDepth = uint64(l.MaxValueDepth)
+	c.ReplyElements = uint64(l.MaxValueElements)
 }
 
 func validateEndpointFrame(frame endpointFrame) error {

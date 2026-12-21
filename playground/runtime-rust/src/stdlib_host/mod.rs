@@ -201,3 +201,43 @@ impl Drop for Host {
         self.begin_shutdown();
     }
 }
+
+fn reply_writer(ctx: &rpc::CallContext) -> rpc::Result<rpc::ValueEncoder> {
+    let (schema, mut limits) = match &ctx.reply_schema {
+        Some(pair) => pair.clone(),
+        None => (
+            rpc::Schema::new(&[], &rpc::Limits::default())?,
+            rpc::Limits::default(),
+        ),
+    };
+    limits.max_message_bytes = limits
+        .max_message_bytes
+        .min(ctx.reply_bytes.unwrap_or(usize::MAX));
+    schema.encoder(2, &limits)
+}
+
+fn stream_capacity(
+    ctx: &rpc::CallContext,
+    read: bool,
+    write_fault: impl FnOnce(&mut rpc::ValueEncoder) -> rpc::Result<()>,
+) -> rpc::Result<i64> {
+    let mut w = reply_writer(ctx)?;
+    if read {
+        w.begin("[]uint8", rpc::ValueKind::Bytes)?;
+    } else {
+        w.begin("int64", rpc::ValueKind::Int)?;
+        w.int(i64::MAX)?;
+    }
+    w.end();
+    write_fault(&mut w)?;
+    let n = rpc::raw_capacity(
+        ctx.reply_bytes
+            .unwrap_or(8 << 20)
+            .saturating_sub(w.encoded_size()),
+    )
+    .min(256 << 10);
+    if read && n == 0 {
+        return Err(rpc::Status::exhausted("insufficient RPC stream capacity"));
+    }
+    Ok(n as i64)
+}

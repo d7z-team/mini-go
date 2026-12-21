@@ -234,7 +234,7 @@ func TestRouteSetBorrowScopeDoesNotCrossRouteSets(t *testing.T) {
 	resource := &borrowGateResource{selfErr: make(chan error, 1), closed: make(chan struct{})}
 	routes, read, ref := bindBorrowResource(t, resource)
 	otherResource := &countedResource{}
-	other := newRouteSet(ref.Epoch, normalizeLimits(Limits{}), nil, nil)
+	other := newRouteSet(ref.Epoch, testRouteSchema(t), nil, nil)
 	other.resources[ref.ObjectID] = &providerResource{resource: otherResource, typeHash: ref.TypeHash, active: true}
 	other.resourceOrder = append(other.resourceOrder, ref.ObjectID)
 	resource.otherRoutes, resource.otherRef = other, ref

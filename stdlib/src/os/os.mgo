@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"slices"
 	"rpc"
 	"sync"
 	"time"
@@ -51,6 +52,9 @@ type File struct {
 	name string
 	handle fileHandle
 	closed bool
+	appendMode bool
+	cursor sync.Mutex
+	state sync.Mutex
 }
 
 // Open opens the named file for reading. If successful, methods on
@@ -83,7 +87,7 @@ func OpenFile(name string, flag int, perm FileMode) (*File, error) {
 	if err != nil || fault.Code != "" {
 		return nil, operationPathError("open", name, fault, err)
 	}
-	return &File{name: name, handle: handle}, nil
+	return &File{name: name, handle: handle, appendMode: flag & O_APPEND != 0}, nil
 }
 
 // Name returns the name of the file as presented to Open.
@@ -100,6 +104,8 @@ func (file *File) check(op string) error {
 	if file == nil {
 		return ErrInvalid
 	}
+	file.state.Lock()
+	defer file.state.Unlock()
 	if file.closed {
 		return &PathError{Op: op, Path: file.name, Err: ErrClosed}
 	}
@@ -110,6 +116,11 @@ func (file *File) check(op string) error {
 // It returns the number of bytes read and any error encountered.
 // At end of file, Read returns 0, io.EOF.
 func (file *File) Read(buffer []byte) (int, error) {
+	if file == nil {
+		return 0, ErrInvalid
+	}
+	file.cursor.Lock()
+	defer file.cursor.Unlock()
 	if err := file.check("read"); err != nil {
 		return 0, err
 	}
@@ -141,35 +152,40 @@ func (file *File) ReadAt(buffer []byte, offset int64) (int, error) {
 	if len(buffer) == 0 {
 		return 0, nil
 	}
-	data, fault, err := file.handle.ReadAt(int64(len(buffer)), offset)
-	count := copy(buffer, data)
-	if err != nil || fault.Code != "" {
-		if err == nil && fault.Code == "eof" {
-			return count, io.EOF
+	total := 0
+	for total < len(buffer) {
+		if int64(total) > 0x7fffffffffffffff - offset {
+			return total, &PathError{Op: "readat", Path: file.name, Err: ErrInvalid}
 		}
-		return count, operationPathError("readat", file.name, fault, err)
+		data, fault, err := file.handle.ReadAt(int64(len(buffer) - total), offset + int64(total))
+		n := copy(buffer[total:], data)
+		total += n
+		if err != nil || fault.Code != "" {
+			if err == nil && fault.Code == "eof" {
+				return total, io.EOF
+			}
+			return total, operationPathError("readat", file.name, fault, err)
+		}
+		if n == 0 {
+			return total, io.ErrNoProgress
+		}
 	}
-	if count < len(buffer) {
-		return count, io.EOF
-	}
-	return count, nil
+	return total, nil
 }
 
 // Write writes len(b) bytes from b to the File.
 // It returns the number of bytes written and an error, if any.
 // Write returns a non-nil error when n != len(b).
 func (file *File) Write(data []byte) (int, error) {
+	if file == nil {
+		return 0, ErrInvalid
+	}
+	file.cursor.Lock()
+	defer file.cursor.Unlock()
 	if err := file.check("write"); err != nil {
 		return 0, err
 	}
-	count, fault, err := file.handle.Write(data)
-	if err != nil || fault.Code != "" {
-		return int(count), operationPathError("write", file.name, fault, err)
-	}
-	if count != int64(len(data)) {
-		return int(count), io.ErrShortWrite
-	}
-	return int(count), nil
+	return file.writeChunks(data, 0, false)
 }
 
 // WriteString is like Write, but writes the contents of string s rather than
@@ -190,14 +206,46 @@ func (file *File) WriteAt(data []byte, offset int64) (int, error) {
 	if offset < 0 {
 		return 0, &PathError{Op: "writeat", Path: file.name, Err: errors.New("negative offset")}
 	}
-	count, fault, err := file.handle.WriteAt(data, offset)
-	if err != nil || fault.Code != "" {
-		return int(count), operationPathError("writeat", file.name, fault, err)
+	if file.appendMode {
+		return 0, errors.New("os: invalid use of WriteAt on file opened with O_APPEND")
 	}
-	if count != int64(len(data)) {
-		return int(count), io.ErrShortWrite
+	return file.writeChunks(data, offset, true)
+}
+
+func (file *File) writeChunks(data []byte, offset int64, at bool) (int, error) {
+	op := "write"
+	if at {
+		op = "writeat"
 	}
-	return int(count), nil
+	chunk, err := file.handle.client.ByteChunk(at)
+	if err != nil {
+		return 0, operationPathError(op, file.name, operationFault{}, err)
+	}
+	total := 0
+	for total < len(data) {
+		part := data[total:total + min(chunk, len(data) - total)]
+		var n int64
+		var fault operationFault
+		if at {
+			if int64(total) > 0x7fffffffffffffff - offset {
+				return total, &PathError{Op: op, Path: file.name, Err: ErrInvalid}
+			}
+			n, fault, err = file.handle.WriteAt(part, offset + int64(total))
+		} else {
+			n, fault, err = file.handle.Write(part)
+		}
+		if n < 0 || n > int64(len(part)) {
+			return total, io.ErrShortWrite
+		}
+		total += int(n)
+		if err != nil || fault.Code != "" {
+			return total, operationPathError(op, file.name, fault, err)
+		}
+		if int(n) != len(part) {
+			return total, io.ErrShortWrite
+		}
+	}
+	return total, nil
 }
 
 // Seek sets the offset for the next Read or Write on file to offset, interpreted
@@ -206,6 +254,11 @@ func (file *File) WriteAt(data []byte, offset int64) (int, error) {
 // It returns the new offset and an error, if any.
 // The behavior of Seek on a file opened with [O_APPEND] is not specified.
 func (file *File) Seek(offset int64, whence int) (int64, error) {
+	if file == nil {
+		return 0, ErrInvalid
+	}
+	file.cursor.Lock()
+	defer file.cursor.Unlock()
 	if err := file.check("seek"); err != nil {
 		return 0, err
 	}
@@ -219,10 +272,16 @@ func (file *File) Seek(offset int64, whence int) (int64, error) {
 // Close closes the [File], rendering it unusable for I/O.
 // Close will return an error if it has already been called.
 func (file *File) Close() error {
-	if err := file.check("close"); err != nil {
-		return err
+	if file == nil {
+		return ErrInvalid
+	}
+	file.state.Lock()
+	if file.closed {
+		file.state.Unlock()
+		return &PathError{Op: "close", Path: file.name, Err: ErrClosed}
 	}
 	file.closed = true
+	file.state.Unlock()
 	if err := file.handle.Close(); err != nil {
 		return &PathError{Op: "close", Path: file.name, Err: err}
 	}
@@ -253,18 +312,38 @@ func (file *File) Stat() (FileInfo, error) {
 // If n <= 0, ReadDir returns all the DirEntry records remaining in the directory.
 // When it succeeds, it returns a nil error (not io.EOF).
 func (file *File) ReadDir(count int) ([]DirEntry, error) {
+	if file == nil {
+		return nil, ErrInvalid
+	}
+	file.cursor.Lock()
+	defer file.cursor.Unlock()
 	if err := file.check("readdir"); err != nil {
 		return nil, err
 	}
-	metadata, fault, err := file.handle.ReadDir(int64(count))
-	entries := metadataDirEntries(metadata)
-	if err != nil || fault.Code != "" {
-		if err == nil && fault.Code == "eof" {
-			return entries, io.EOF
-		}
-		return entries, operationPathError("readdir", file.name, fault, err)
+	entries := make([]DirEntry, 0)
+	page := 256
+	if count > 0 {
+		page = min(page, count)
 	}
-	return entries, nil
+	for {
+		metadata, fault, err := file.handle.ReadDir(int64(page))
+		entries = append(entries, metadataDirEntries(metadata)...)
+		if err != nil || fault.Code != "" {
+			if err == nil && fault.Code == "eof" {
+				if count <= 0 || len(entries) > 0 {
+					return entries, nil
+				}
+				return entries, io.EOF
+			}
+			return entries, operationPathError("readdir", file.name, fault, err)
+		}
+		if len(metadata) == 0 {
+			return entries, io.ErrNoProgress
+		}
+		if count > 0 {
+			return entries, nil
+		}
+	}
 }
 
 type fileInfo struct {
@@ -390,12 +469,16 @@ func WriteFile(name string, data []byte, perm FileMode) error {
 // ReadDir returns the entries it was able to read before the error,
 // along with the error.
 func ReadDir(name string) ([]DirEntry, error) {
-	metadata, fault, err := hostFilesystem().ReadDir(name)
-	entries := metadataDirEntries(metadata)
-	if err != nil || fault.Code != "" {
-		return entries, operationPathError("readdir", name, fault, err)
+	file, err := Open(name)
+	if err != nil {
+		return nil, err
 	}
-	return entries, nil
+	defer file.Close()
+	entries, err := file.ReadDir(0)
+	slices.SortFunc(entries, func(a, b DirEntry)int {
+		return strings.Compare(a.Name(), b.Name())
+	})
+	return entries, err
 }
 
 func metadataFileInfo(info fileMetadata) fileInfo {

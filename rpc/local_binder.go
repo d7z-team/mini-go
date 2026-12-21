@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
-	"sync"
+	"maps"
+	"slices"
 	"sync/atomic"
 )
 
@@ -31,6 +31,9 @@ type localService struct {
 
 // NewLocalBinder validates and fixes a unique provider for every service.
 func NewLocalBinder(options LocalBinderOptions, providers ...Provider) (*LocalBinder, error) {
+	if err := ValidateLimits(options.Limits); err != nil {
+		return nil, err
+	}
 	limits := normalizeLimits(options.Limits)
 	binder := &LocalBinder{
 		limits: limits, services: make(map[string]localService),
@@ -73,6 +76,9 @@ func (b *LocalBinder) Bind(ctx context.Context, request BindRequest) (*RouteSet,
 	if err := ctx.Err(); err != nil {
 		return nil, statusError(err)
 	}
+	if err := ValidateBindOptions(request.Options, b.limits); err != nil {
+		return nil, err
+	}
 	contract, err := normalizeContract(request.Contract, b.limits.MaxMethods)
 	if err != nil {
 		return nil, err
@@ -86,11 +92,7 @@ func (b *LocalBinder) Bind(ctx context.Context, request BindRequest) (*RouteSet,
 			resources = append(resources, method)
 		}
 	}
-	services := make([]string, 0, len(groups))
-	for service := range groups {
-		services = append(services, service)
-	}
-	sort.Strings(services)
+	services := slices.Sorted(maps.Keys(groups))
 	leases := make(map[string]ProviderLease, len(services))
 	committed := false
 	defer func() {
@@ -112,8 +114,8 @@ func (b *LocalBinder) Bind(ctx context.Context, request BindRequest) (*RouteSet,
 			return nil, err
 		}
 		lease, bindErr := implementation.provider.BindRPC(ctx, BindRequest{
-			Contract: Contract{Protocol: ContractProtocol, Methods: groups[service], ValueTypes: contract.ValueTypes},
-			Options:  request.Options, Peer: request.Peer, Provider: request.Provider, Hops: request.Hops,
+			Limits: b.limits, Contract: Contract{Protocol: ContractProtocol, Methods: groups[service], ValueTypes: contract.ValueTypes},
+			Options: request.Options, Peer: request.Peer, Provider: request.Provider, Hops: request.Hops,
 		})
 		if bindErr != nil {
 			if lease != nil {
@@ -139,7 +141,7 @@ func (b *LocalBinder) Bind(ctx context.Context, request BindRequest) (*RouteSet,
 			return nil, err
 		}
 	}
-	routes, err := NewRouteSet(b.limits, contract, leases)
+	routes, err := newLocalRouteSet(b.limits, contract, leases)
 	if err != nil {
 		return nil, err
 	}
@@ -151,17 +153,25 @@ func (b *LocalBinder) Bind(ctx context.Context, request BindRequest) (*RouteSet,
 // On failure the caller retains ownership of every lease.
 // Binder implementations use it after selecting and binding every service.
 func NewRouteSet(limits Limits, contract Contract, leases map[string]ProviderLease) (*RouteSet, error) {
+	if err := ValidateLimits(limits); err != nil {
+		return nil, err
+	}
 	limits = normalizeLimits(limits)
 	normalized, err := normalizeContract(contract, limits.MaxMethods)
 	if err != nil {
 		return nil, err
 	}
+	return newLocalRouteSet(limits, normalized, maps.Clone(leases))
+}
+
+// newLocalRouteSet takes a normalized contract and owns the lease map.
+func newLocalRouteSet(limits Limits, contract Contract, leases map[string]ProviderLease) (*RouteSet, error) {
 	for service, provider := range leases {
 		if service == "" || provider == nil {
 			return nil, errors.New("RPC route set contains an invalid service lease")
 		}
 	}
-	for _, method := range normalized.Methods {
+	for _, method := range contract.Methods {
 		if method.ResourceTypeHash == "" && leases[method.Service] == nil {
 			return nil, StatusError{Code: CodeUnavailable, Message: "RPC route set is missing service: " + method.Service}
 		}
@@ -170,77 +180,38 @@ func NewRouteSet(limits Limits, contract Contract, leases map[string]ProviderLea
 	if epoch == 0 {
 		return nil, StatusError{Code: CodeResourceExhausted, Message: "RPC route epoch space exhausted"}
 	}
-	services := make(map[string]*serviceLease, len(leases))
-	for service, provider := range leases {
-		services[service] = newServiceLease(provider)
-	}
-	routes := newRouteSet(epoch, limits, normalized.Methods, services)
-	routes.schema, err = NewSchema(normalized.ValueTypes, limits)
+	schema, err := NewSchema(contract.ValueTypes, limits)
 	if err != nil {
 		return nil, err
 	}
+	routes := newRouteSet(epoch, schema, contract.Methods, leases)
+	for _, lease := range leases {
+		policy, ok := lease.(DeliveryPolicy)
+		if !ok {
+			continue
+		}
+		for _, method := range contract.Methods {
+			args, reply := policy.DeliveryLimits(method)
+			if args < 0 {
+				return nil, StatusError{Code: CodeInvalidArgument, Message: "invalid RPC argument limit"}
+			}
+			if args > 0 {
+				routes.argumentBytes = min(routes.argumentBytes, args)
+			}
+			if reply == 0 {
+				continue
+			}
+			if reply < 0 || !method.Final {
+				return nil, StatusError{Code: CodeInvalidArgument, Message: "invalid RPC delivery limits"}
+			}
+			if routes.replies == nil {
+				routes.replies = make(map[Method]int)
+			}
+			if prev := routes.replies[method]; prev > 0 {
+				reply = min(reply, prev)
+			}
+			routes.replies[method] = min(limits.MaxMessageBytes, reply)
+		}
+	}
 	return routes, nil
-}
-
-type serviceLease struct {
-	once     sync.Once
-	mu       sync.Mutex
-	closed   bool
-	ctx      context.Context
-	cancel   context.CancelFunc
-	calls    sync.WaitGroup
-	provider ProviderLease
-	err      error
-}
-
-func newServiceLease(provider ProviderLease) *serviceLease {
-	ctx, cancel := context.WithCancel(context.Background())
-	return &serviceLease{ctx: ctx, cancel: cancel, provider: provider}
-}
-
-func (l *serviceLease) invoke(ctx context.Context, method Method, arguments []Value, encoded *EncodedValues) (*ProviderResult, error) {
-	if l == nil || l.provider == nil {
-		return nil, StatusError{Code: CodeUnavailable, Message: "RPC provider lease is closed"}
-	}
-	l.mu.Lock()
-	if l.closed {
-		l.mu.Unlock()
-		return nil, StatusError{Code: CodeUnavailable, Message: "RPC provider lease is closed"}
-	}
-	l.calls.Add(1)
-	leaseCtx := l.ctx
-	l.mu.Unlock()
-	defer l.calls.Done()
-	callCtx, cancel := context.WithCancel(ctx)
-	stop := context.AfterFunc(leaseCtx, cancel)
-	defer func() {
-		stop()
-		cancel()
-	}()
-	if encoded != nil {
-		if provider, ok := l.provider.(EncodedProviderLease); ok {
-			return provider.InvokeEncoded(callCtx, method, encoded)
-		}
-		var err error
-		arguments, err = encoded.Values()
-		if err != nil {
-			return nil, err
-		}
-	}
-	return l.provider.Invoke(callCtx, method, arguments)
-}
-
-func (l *serviceLease) Close() error {
-	if l == nil {
-		return nil
-	}
-	l.once.Do(func() {
-		l.mu.Lock()
-		l.closed = true
-		l.cancel()
-		l.mu.Unlock()
-		l.calls.Wait()
-		l.err = l.provider.Close()
-	})
-	return l.err
 }

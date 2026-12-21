@@ -48,6 +48,14 @@ impl std::ops::Deref for ConsoleBinding {
         &self.streams
     }
 }
+fn budget_fault(w: &mut ValueEncoder) -> Result<()> {
+    FmtStreamFault {
+        code: "short_write".into(),
+        message: vec![0; 64],
+    }
+    .write(w)
+}
+
 impl FmtConsoleHandler for ConsoleBinding {
     fn write(
         &self,
@@ -57,6 +65,7 @@ impl FmtConsoleHandler for ConsoleBinding {
     ) -> BoxFuture<'_, Result<(i64, FmtStreamFault)>> {
         Box::pin(async move {
             context.check()?;
+            super::stream_capacity(&context, false, budget_fault)?;
             let output = match stream {
                 1 => self.stdout.clone(),
                 2 => self.stderr.clone(),
@@ -100,7 +109,7 @@ impl FmtConsoleHandler for ConsoleBinding {
                         0,
                         FmtStreamFault {
                             code: "io".into(),
-                            message: error.to_string().into_bytes(),
+                            message: error.to_string().bytes().take(64).collect(),
                         },
                     ),
                 })
@@ -114,7 +123,7 @@ impl FmtConsoleHandler for ConsoleBinding {
     ) -> BoxFuture<'_, Result<(Option<Vec<u8>>, FmtStreamFault)>> {
         Box::pin(async move {
             context.check()?;
-            if !(0..=1 << 20).contains(&size) {
+            if size < 0 {
                 return Ok((
                     None,
                     FmtStreamFault {
@@ -132,6 +141,7 @@ impl FmtConsoleHandler for ConsoleBinding {
                     },
                 ));
             }
+            let size = size.min(super::stream_capacity(&context, true, budget_fault)?);
             let input = self.input.clone();
             let read_lock = self.read_lock.clone();
             self.pool
@@ -152,8 +162,8 @@ impl FmtConsoleHandler for ConsoleBinding {
                     }
                     buffer.truncate(count);
                     Ok(match fault {
-                        Some(InputFault::Eof) if count == 0 => (
-                            None,
+                        Some(InputFault::Eof) => (
+                            (count != 0).then_some(buffer),
                             FmtStreamFault {
                                 code: "eof".into(),
                                 message: "EOF".into(),
@@ -163,7 +173,7 @@ impl FmtConsoleHandler for ConsoleBinding {
                             Some(buffer),
                             FmtStreamFault {
                                 code: "io".into(),
-                                message: error.to_string().into_bytes(),
+                                message: error.to_string().bytes().take(64).collect(),
                             },
                         ),
                         _ => (

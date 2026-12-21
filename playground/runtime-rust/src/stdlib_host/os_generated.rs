@@ -1150,7 +1150,7 @@ pub fn os_filesystem_provider(
     let mut bindings = Vec::new();
     {
         let handler = handler.clone();
-        bindings.push(__rpc::EncodedMethodBinding { method: __rpc::Method { id: "std.os.v1::filesystem.Open".into(), service: "std.os.v1::filesystem".into(), name: "Open".into(), contract_hash: "9732c99d6c5460c902a0c0b58ab792824c69bfad8ed9a3307038f17bc28f6d4b".into(), resource_type_hash: "".into(), final_result: false }, invoke: Some(std::sync::Arc::new(move |context, arguments| { let handler = handler.clone(); Box::pin(async move {
+        bindings.push(__rpc::EncodedMethodBinding { reply_bytes:0, method: __rpc::Method { id: "std.os.v1::filesystem.Open".into(), service: "std.os.v1::filesystem".into(), name: "Open".into(), contract_hash: "9732c99d6c5460c902a0c0b58ab792824c69bfad8ed9a3307038f17bc28f6d4b".into(), resource_type_hash: "".into(), final_result: false }, invoke: Some(std::sync::Arc::new(move |context, arguments| { let handler = handler.clone(); Box::pin(async move {
 let mut decoder=arguments.decoder(3)?;let d=&mut decoder;
 let arg0={d.header("bytestring",__rpc::ValueKind::Bytes)?;d.bytes()?};
 let arg1={d.header("int64",__rpc::ValueKind::Int)?;d.int()?};
@@ -1166,6 +1166,7 @@ encoder.finish()
     {
         let handler = handler.clone();
         bindings.push(__rpc::EncodedMethodBinding {
+            reply_bytes: 0,
             method: __rpc::Method {
                 id: "std.os.v1::filesystem.Stat".into(),
                 service: "std.os.v1::filesystem".into(),
@@ -1208,6 +1209,7 @@ encoder.finish()
     {
         let handler = handler.clone();
         bindings.push(__rpc::EncodedMethodBinding {
+            reply_bytes: 0,
             method: __rpc::Method {
                 id: "std.os.v1::filesystem.ReadDir".into(),
                 service: "std.os.v1::filesystem".into(),
@@ -1262,6 +1264,7 @@ encoder.finish()
     {
         let handler = handler.clone();
         bindings.push(__rpc::EncodedMethodBinding {
+            reply_bytes: 0,
             method: __rpc::Method {
                 id: "std.os.v1::filesystem.Mkdir".into(),
                 service: "std.os.v1::filesystem".into(),
@@ -1301,6 +1304,7 @@ encoder.finish()
     {
         let handler = handler.clone();
         bindings.push(__rpc::EncodedMethodBinding {
+            reply_bytes: 0,
             method: __rpc::Method {
                 id: "std.os.v1::filesystem.MkdirAll".into(),
                 service: "std.os.v1::filesystem".into(),
@@ -1340,6 +1344,7 @@ encoder.finish()
     {
         let handler = handler.clone();
         bindings.push(__rpc::EncodedMethodBinding {
+            reply_bytes: 0,
             method: __rpc::Method {
                 id: "std.os.v1::filesystem.Remove".into(),
                 service: "std.os.v1::filesystem".into(),
@@ -1374,6 +1379,7 @@ encoder.finish()
     {
         let handler = handler.clone();
         bindings.push(__rpc::EncodedMethodBinding {
+            reply_bytes: 0,
             method: __rpc::Method {
                 id: "std.os.v1::filesystem.RemoveAll".into(),
                 service: "std.os.v1::filesystem".into(),
@@ -1408,6 +1414,7 @@ encoder.finish()
     {
         let handler = handler.clone();
         bindings.push(__rpc::EncodedMethodBinding {
+            reply_bytes: 0,
             method: __rpc::Method {
                 id: "std.os.v1::filesystem.Rename".into(),
                 service: "std.os.v1::filesystem".into(),
@@ -1446,6 +1453,7 @@ encoder.finish()
     {
         let handler = handler.clone();
         bindings.push(__rpc::EncodedMethodBinding {
+            reply_bytes: 0,
             method: __rpc::Method {
                 id: "std.os.v1::filesystem.Readlink".into(),
                 service: "std.os.v1::filesystem".into(),
@@ -1486,6 +1494,7 @@ encoder.finish()
     {
         let handler = handler.clone();
         bindings.push(__rpc::EncodedMethodBinding {
+            reply_bytes: 0,
             method: __rpc::Method {
                 id: "std.os.v1::filesystem.Chtimes".into(),
                 service: "std.os.v1::filesystem".into(),
@@ -1538,6 +1547,7 @@ encoder.finish()
     {
         let handler = handler.clone();
         bindings.push(__rpc::EncodedMethodBinding {
+            reply_bytes: 0,
             method: __rpc::Method {
                 id: "std.os.v1::filesystem.Getwd".into(),
                 service: "std.os.v1::filesystem".into(),
@@ -1574,6 +1584,7 @@ encoder.finish()
     {
         let handler = handler.clone();
         bindings.push(__rpc::EncodedMethodBinding {
+            reply_bytes: 0,
             method: __rpc::Method {
                 id: "std.os.v1::filesystem.UserCacheDir".into(),
                 service: "std.os.v1::filesystem".into(),
@@ -1608,6 +1619,7 @@ encoder.finish()
         });
     }
     bindings.push(__rpc::EncodedMethodBinding {
+        reply_bytes: 263168,
         method: __rpc::Method {
             id: "std.os.v1::fileHandle.Read".into(),
             service: "std.os.v1::fileHandle".into(),
@@ -1621,6 +1633,7 @@ encoder.finish()
         invoke: None,
     });
     bindings.push(__rpc::EncodedMethodBinding {
+        reply_bytes: 263168,
         method: __rpc::Method {
             id: "std.os.v1::fileHandle.Write".into(),
             service: "std.os.v1::fileHandle".into(),
@@ -1634,6 +1647,7 @@ encoder.finish()
         invoke: None,
     });
     bindings.push(__rpc::EncodedMethodBinding {
+        reply_bytes: 263168,
         method: __rpc::Method {
             id: "std.os.v1::fileHandle.ReadAt".into(),
             service: "std.os.v1::fileHandle".into(),
@@ -1647,6 +1661,7 @@ encoder.finish()
         invoke: None,
     });
     bindings.push(__rpc::EncodedMethodBinding {
+        reply_bytes: 263168,
         method: __rpc::Method {
             id: "std.os.v1::fileHandle.WriteAt".into(),
             service: "std.os.v1::fileHandle".into(),
@@ -1660,6 +1675,7 @@ encoder.finish()
         invoke: None,
     });
     bindings.push(__rpc::EncodedMethodBinding {
+        reply_bytes: 0,
         method: __rpc::Method {
             id: "std.os.v1::fileHandle.Seek".into(),
             service: "std.os.v1::fileHandle".into(),
@@ -1673,6 +1689,7 @@ encoder.finish()
         invoke: None,
     });
     bindings.push(__rpc::EncodedMethodBinding {
+        reply_bytes: 0,
         method: __rpc::Method {
             id: "std.os.v1::fileHandle.Stat".into(),
             service: "std.os.v1::fileHandle".into(),
@@ -1686,6 +1703,7 @@ encoder.finish()
         invoke: None,
     });
     bindings.push(__rpc::EncodedMethodBinding {
+        reply_bytes: 263168,
         method: __rpc::Method {
             id: "std.os.v1::fileHandle.ReadDir".into(),
             service: "std.os.v1::fileHandle".into(),
@@ -2576,6 +2594,7 @@ pub fn os_environment_provider(
     {
         let handler = handler.clone();
         bindings.push(__rpc::EncodedMethodBinding {
+            reply_bytes: 0,
             method: __rpc::Method {
                 id: "std.os.v1::environment.Lookup".into(),
                 service: "std.os.v1::environment".into(),

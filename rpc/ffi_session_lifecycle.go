@@ -54,10 +54,7 @@ func (b *ffiSession) beginBindingClose(id uint64, provider bool) *ffiLeaseCleanu
 				if err := result.result.Discard(context.Background()); first == nil {
 					first = err
 				}
-				b.mu.Lock()
-				b.decidingResults--
-				b.resultBytes -= result.bytes
-				b.mu.Unlock()
+				b.releaseResult(result.bytes)
 			}
 			if err := routes.Shutdown(context.Background()); first == nil {
 				first = err

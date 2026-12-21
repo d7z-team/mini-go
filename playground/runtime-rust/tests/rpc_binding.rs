@@ -13,9 +13,30 @@ fn method(name: &str) -> Method {
         name: name.into(),
         contract_hash: "a".repeat(64),
         resource_type_hash: String::new(),
-        final_result: false,
+        final_result: name == "data",
     }
 }
+
+#[test]
+fn contract_and_schema_apply_the_same_type_limit() {
+    let limits = Limits {
+        max_methods: 1,
+        ..Limits::default()
+    };
+    let contract =
+        Contract::new(vec![method("read")]).with_value_types(vec!["int64".into(), "string".into()]);
+    assert_eq!(
+        contract.normalized(&limits).unwrap_err().code,
+        "resource_exhausted"
+    );
+    assert_eq!(
+        Schema::new(&contract.value_types, &limits)
+            .unwrap_err()
+            .code,
+        "resource_exhausted"
+    );
+}
+
 struct Service {
     closed: Arc<AtomicUsize>,
     released: Arc<AtomicUsize>,
@@ -23,7 +44,12 @@ struct Service {
 }
 impl Provider for Service {
     fn contract(&self) -> Contract {
-        Contract::new(vec![method("open"), method("wait"), method("pair")])
+        Contract::new(vec![
+            method("open"),
+            method("wait"),
+            method("pair"),
+            method("data"),
+        ])
     }
     fn bind(
         &self,
@@ -48,6 +74,9 @@ impl ProviderLease for Service {
     ) -> BoxFuture<'_, Result<ProviderResult>> {
         Box::pin(async move {
             let value = context.export(Arc::new(Object(self.released.clone())), "b".repeat(64))?;
+            if method.final_result {
+                return Ok(ProviderResult::new(Vec::new()));
+            }
             if method.name == "pair" {
                 let second =
                     context.export(Arc::new(Object(self.released.clone())), "b".repeat(64))?;
@@ -74,7 +103,7 @@ impl ProviderLease for Service {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn partial_export_failure_reclaims_earlier_exports_and_quota() {
+async fn failed_calls_reclaim_exports_and_quota() {
     let released = Arc::new(AtomicUsize::new(0));
     let provider = Arc::new(Service {
         closed: Arc::new(AtomicUsize::new(0)),
@@ -97,19 +126,24 @@ async fn partial_export_failure_reclaims_earlier_exports_and_quota() {
         )
         .await
         .unwrap();
-    let result = routes
-        .invoke(
-            CallContext::default(),
-            Call {
-                method: method("pair"),
-                receiver: None,
-                arguments: vec![],
-            },
-        )
-        .await;
-    assert_eq!(result.err().unwrap().code, "resource_exhausted");
-    assert_eq!(released.load(Ordering::SeqCst), 1);
-    assert_eq!(routes.resource_count(), 0);
+    for (name, code, count) in [
+        ("pair", "resource_exhausted", 1),
+        ("data", "failed_precondition", 2),
+    ] {
+        let result = routes
+            .invoke(
+                CallContext::default(),
+                Call {
+                    method: method(name),
+                    receiver: None,
+                    arguments: vec![],
+                },
+            )
+            .await;
+        assert_eq!(result.err().unwrap().code, code);
+        assert_eq!(released.load(Ordering::SeqCst), count);
+        assert_eq!(routes.resource_count(), 0);
+    }
     routes
         .invoke(
             CallContext::default(),
@@ -124,7 +158,7 @@ async fn partial_export_failure_reclaims_earlier_exports_and_quota() {
         .discard()
         .await
         .unwrap();
-    assert_eq!(released.load(Ordering::SeqCst), 2);
+    assert_eq!(released.load(Ordering::SeqCst), 3);
     routes.shutdown().await.unwrap();
 }
 

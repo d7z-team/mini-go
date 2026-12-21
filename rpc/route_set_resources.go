@@ -37,20 +37,6 @@ func closeResource(ctx context.Context, resource Resource) (err error) {
 	return resource.Close(ctx)
 }
 
-func (s *RouteSet) disconnect() {
-	if s == nil {
-		return
-	}
-	cleanup, start := s.beginCleanup(true)
-	if !start {
-		return
-	}
-	// The transport has already revoked the remote binding. Local calls and
-	// result decisions still have to settle before Shutdown reports completion.
-	cleanup.remote = nil
-	go func() { _ = s.finishCleanup(cleanup) }()
-}
-
 func (s *RouteSet) Resolve(ref ResourceRef) (Resource, error) {
 	if err := validateResourceRef(ref); err != nil {
 		return nil, StatusError{Code: CodeInvalidArgument, Message: err.Error()}
@@ -283,21 +269,23 @@ func (s *RouteSet) finalizeIfIdle() error {
 
 type routeSetCleanup struct {
 	remote    *remoteBinding
-	services  map[string]*serviceLease
+	services  map[string]ProviderLease
 	resources []uint64
 	cancel    context.CancelFunc
 }
 
 func (s *RouteSet) beginCleanup(force bool) (routeSetCleanup, bool) {
 	s.mu.Lock()
-	if s.state >= routeSetCleaning || !force && (s.state != routeSetDraining || s.pendingCalls != 0 || s.pendingResults != 0 || len(s.resources) != 0 || len(s.remoteResources) != 0 || len(s.pendingRemoteResources) != 0) {
+	idle := s.pendingCalls == 0 && len(s.pendingResults) == 0 && len(s.resources) == 0 &&
+		len(s.remoteResources) == 0 && len(s.pendingRemoteResources) == 0
+	if s.state >= routeSetCleaning || !force && (s.state != routeSetDraining || !idle) {
 		s.mu.Unlock()
 		return routeSetCleanup{}, false
 	}
 	s.state = routeSetCleaning
 	cleanup := routeSetCleanup{remote: s.remote, services: s.services, cancel: s.cancelCalls}
 	if force {
-		cleanup.resources = append([]uint64(nil), s.resourceOrder...)
+		cleanup.resources = slices.Clone(s.resourceOrder)
 		for _, ids := range s.provisionalResources {
 			cleanup.resources = append(cleanup.resources, ids...)
 		}
@@ -315,8 +303,8 @@ func (s *RouteSet) finishCleanup(cleanup routeSetCleanup) error {
 	// Calls publish fully initialized result owners before releasing their
 	// work reservation. No new result can appear after this barrier.
 	s.mu.Lock()
-	results := make([]*Result, 0, len(s.pendingResultOwners))
-	for result := range s.pendingResultOwners {
+	results := make([]*Result, 0, len(s.pendingResults))
+	for result := range s.pendingResults {
 		results = append(results, result)
 	}
 	s.mu.Unlock()
@@ -324,9 +312,7 @@ func (s *RouteSet) finishCleanup(cleanup routeSetCleanup) error {
 	for _, result := range results {
 		cleanupErr = errors.Join(cleanupErr, result.finishForShutdown())
 	}
-	for left, right := 0, len(cleanup.resources)-1; left < right; left, right = left+1, right-1 {
-		cleanup.resources[left], cleanup.resources[right] = cleanup.resources[right], cleanup.resources[left]
-	}
+	slices.Reverse(cleanup.resources)
 	cleanupErr = errors.Join(cleanupErr, s.releaseObjects(context.Background(), cleanup.resources))
 	if cleanup.remote != nil {
 		cleanupErr = errors.Join(cleanupErr, cleanup.remote.close())
@@ -340,7 +326,7 @@ func (s *RouteSet) finishCleanup(cleanup routeSetCleanup) error {
 		s.closeHandleLocked(id)
 	}
 	s.resourceCloses = nil
-	s.pendingResultOwners = nil
+	s.pendingResults = nil
 	s.methods = nil
 	s.resources = nil
 	s.resourceOrder = nil
@@ -356,6 +342,19 @@ func (s *RouteSet) finishCleanup(cleanup routeSetCleanup) error {
 	return cleanupErr
 }
 
+// Only an outbound binding on the lost transport is already revoked. An
+// inbound binder may own a lease on a different, still connected endpoint.
+func (s *RouteSet) startShutdown(remoteRevoked bool) {
+	cleanup, start := s.beginCleanup(true)
+	if !start {
+		return
+	}
+	if remoteRevoked {
+		cleanup.remote = nil
+	}
+	go func() { _ = s.finishCleanup(cleanup) }()
+}
+
 // Shutdown cancels active calls and releases every route resource and lease.
 // The context limits only the caller's wait; cleanup continues to completion.
 func (s *RouteSet) Shutdown(ctx context.Context) error {
@@ -365,10 +364,7 @@ func (s *RouteSet) Shutdown(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	cleanup, start := s.beginCleanup(true)
-	if start {
-		go func() { _ = s.finishCleanup(cleanup) }()
-	}
+	s.startShutdown(false)
 	select {
 	case <-s.cleanupDone:
 		s.mu.Lock()
@@ -386,6 +382,7 @@ func (s *RouteSet) Abort() error { return s.Shutdown(context.Background()) }
 type routeExporter struct {
 	routes *RouteSet
 	callID uint64
+	closed bool // protected by routes.mu
 }
 
 func (e *routeExporter) Export(resource Resource, typeHash string) (Value, error) {
@@ -395,6 +392,9 @@ func (e *routeExporter) Export(resource Resource, typeHash string) (Value, error
 	s := e.routes
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if e.closed {
+		return Value{}, StatusError{Code: CodeFailedPrecondition, Message: "rpc resource export outside handler invocation"}
+	}
 	if !s.state.acceptsResourceCalls() {
 		return Value{}, StatusError{Code: CodeUnavailable, Message: "rpc route set is closed"}
 	}

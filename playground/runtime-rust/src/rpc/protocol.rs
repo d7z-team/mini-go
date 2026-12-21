@@ -34,6 +34,9 @@ pub struct Frame {
 }
 #[derive(Clone, Debug)]
 pub struct WireCall {
+    pub reply_bytes: usize,
+    pub reply_depth: usize,
+    pub reply_elements: usize,
     pub slot: u64,
     pub receiver: Option<ResourceRef>,
     pub arguments: Vec<u8>,
@@ -88,11 +91,19 @@ impl Limits {
             max_value_elements: v[10],
         }
     }
-    pub fn validate_endpoint(&self) -> Result<()> {
-        if self.max_frame_bytes < 256
-            || self.max_in_flight_bytes / 2 < self.max_message_bytes
-            || self.wire_values().contains(&0)
+    pub fn validate(&self) -> Result<()> {
+        if self
+            .wire_values()
+            .iter()
+            .any(|&v| v == 0 || v > u32::MAX as usize || v > tokio::sync::Semaphore::MAX_PERMITS)
         {
+            return Err(Status::new("invalid_argument", "invalid RPC limits"));
+        }
+        Ok(())
+    }
+    pub fn validate_endpoint(&self) -> Result<()> {
+        self.validate()?;
+        if self.max_frame_bytes < 256 || self.max_in_flight_bytes / 2 < self.max_message_bytes {
             return Err(Status::new(
                 "invalid_argument",
                 "invalid RPC endpoint limits",
@@ -110,6 +121,14 @@ impl Limits {
 }
 
 impl Frame {
+    pub(super) fn can_use_control_lane(&self) -> bool {
+        match self.kind {
+            DONE => self.values.is_empty(),
+            ACCEPTED | RENEW | RENEW_ACK | CANCEL | DECISION | DRAIN | CREDIT => true,
+            _ => false,
+        }
+    }
+
     pub fn validate(&self) -> Result<()> {
         validate_metadata(&self.metadata)?;
         validate_metadata(&self.trailers)?;
@@ -238,6 +257,13 @@ impl Frame {
             }
             if self.kind == CALL {
                 e.labels(&self.metadata);
+                if let Some(call) = &self.call {
+                    e.uint(call.reply_bytes as u64);
+                    if call.reply_bytes != 0 {
+                        e.uint(call.reply_depth as u64);
+                        e.uint(call.reply_elements as u64);
+                    }
+                }
             }
         }
         if e.0.len() > limit {
@@ -312,6 +338,9 @@ impl Frame {
                     if d.bool()? {
                         frame.call = Some(WireCall {
                             slot: d.uint()?,
+                            reply_bytes: 0,
+                            reply_depth: 0,
+                            reply_elements: 0,
                             receiver: d.resource()?,
                             arguments: d.raw()?.to_vec(),
                         });
@@ -328,6 +357,18 @@ impl Frame {
             }
             if frame.kind == CALL {
                 frame.metadata = d.labels(64)?;
+                if let Some(call) = &mut frame.call {
+                    let n = d.uint()?;
+                    if n > limits.max_message_bytes as u64 {
+                        return Err(Status::protocol("invalid reply grant"));
+                    }
+                    call.reply_bytes = n as usize;
+                    if n != 0 {
+                        call.reply_depth = d.uint()?.min(limits.max_value_depth as u64) as usize;
+                        call.reply_elements =
+                            d.uint()?.min(limits.max_value_elements as u64) as usize;
+                    }
+                }
             }
         }
         d.done()?;

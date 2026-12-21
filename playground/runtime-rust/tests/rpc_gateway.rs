@@ -8,7 +8,7 @@ use std::{
 #[tokio::test(flavor = "current_thread")]
 async fn websocket_publication_catalog_and_disconnect_release_routes() {
     let runtime = tokio::runtime::Handle::current();
-    let router = Arc::new(Router::new(runtime.clone(), Limits::default(), None));
+    let router = Arc::new(Router::new(runtime.clone(), Limits::default(), None).unwrap());
     let registry = PublicationRegistry::new(runtime.clone(), router.clone());
     router
         .register(

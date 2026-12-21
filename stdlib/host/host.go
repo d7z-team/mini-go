@@ -26,6 +26,10 @@ type Options struct {
 	Fallback        rpc.Binder
 	PublishProvider rpc.PublishProviderFunc
 	Limits          rpc.Limits
+	MaxSessions     int
+	Budget          *rpc.Budget
+	Interceptors    []rpc.UnaryInterceptor
+	Observer        rpc.CallObserver
 }
 
 // Host owns the RPC bridge and explicitly owned module backends.
@@ -88,7 +92,9 @@ func New(options Options) (host *Host, err error) {
 		}
 	}
 	rpcHost, err := rpc.NewHost(rpc.HostOptions{
-		Providers: providers, Fallback: options.Fallback, PublishProvider: options.PublishProvider, Limits: options.Limits,
+		Providers: providers, Fallback: options.Fallback, PublishProvider: options.PublishProvider,
+		Limits: options.Limits, MaxSessions: options.MaxSessions, Budget: options.Budget,
+		Interceptors: options.Interceptors, Observer: options.Observer,
 	})
 	if err != nil {
 		return nil, err

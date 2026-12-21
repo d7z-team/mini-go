@@ -16,6 +16,7 @@ Package rpc provides the transport-neutral support used by generated MRPC client
   - [CallResult.Discard](#func-callresultdiscard)
 - [type Client](#type-client)
   - [Client.Bind](#func-clientbind)
+  - [Client.ByteChunk](#func-clientbytechunk)
   - [Client.Call](#func-clientcall)
   - [Client.CallData](#func-clientcalldata)
   - [Client.CallEncoded](#func-clientcallencoded)
@@ -356,6 +357,14 @@ func (c *Client) Bind() error
 ```
 
 Bind establishes the exact route without invoking a business method. Repeated calls reuse the binding. A failed binding may be retried until Close.
+
+#### func Client.ByteChunk
+
+```go
+func (c *Client) ByteChunk(withInt64 bool) (int, error)
+```
+
+ByteChunk returns the largest bounded byte slice for a write, allowing an optional int64 stream or offset argument.
 
 #### func Client.Call
 

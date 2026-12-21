@@ -1,4 +1,5 @@
-export const endpointProtocol = "minigo.rpc.endpoint.v13";
+import { ENDPOINT_PROTOCOL } from "./protocol";
+
 const handshakeTimeoutMs = 10_000;
 const maximumFrameBytes = 1024 * 1024;
 const maximumPendingFrames = 64;
@@ -21,7 +22,7 @@ export interface RPCTransportOwner {
 }
 
 export async function connectRPCSocket(url: string): Promise<WebSocket> {
-  const socket = new WebSocket(url, endpointProtocol);
+  const socket = new WebSocket(url, ENDPOINT_PROTOCOL);
   socket.binaryType = "arraybuffer";
   const pending: PendingSocket = { frames: [], bytes: 0 };
   pendingSockets.set(socket, pending);
@@ -32,7 +33,7 @@ export async function connectRPCSocket(url: string): Promise<WebSocket> {
     }, handshakeTimeoutMs);
     socket.onopen = () => {
       clearTimeout(timeout);
-      if (socket.protocol === endpointProtocol) resolve();
+      if (socket.protocol === ENDPOINT_PROTOCOL) resolve();
       else {
         socket.close();
         reject(new Error("WebSocket subprotocol mismatch"));

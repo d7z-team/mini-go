@@ -188,7 +188,11 @@ func TestFFIPayloadBytesRequiresStructuredByteSliceType(t *testing.T) {
 		{name: "values", value: newSliceValue(byteSliceType, []vmValue{newVMValue("Uint8", uint64('g')), newVMValue("Uint8", uint64('o'))}), want: "go"},
 	}
 	for _, test := range tests {
-		got, err := ffiPayloadBytes(nil, test.value)
+		slice, err := ffiPayloadSlice(test.value)
+		if err != nil {
+			t.Fatalf("%s: %v", test.name, err)
+		}
+		got, err := copyFFIPayload(nil, slice)
 		if err != nil {
 			t.Fatalf("%s: %v", test.name, err)
 		}
@@ -203,8 +207,8 @@ func TestFFIPayloadBytesRequiresStructuredByteSliceType(t *testing.T) {
 		t.Fatal(err)
 	}
 	defined := runtimeTypeWithTable(types.Ref(node), table)
-	if payload, err := ffiPayloadBytes(nil, newVMValue(defined, (*vmSlice)(nil))); err != nil || payload != nil {
-		t.Fatalf("defined nil byte slice = %q, %v", payload, err)
+	if payload, err := ffiPayloadSlice(newVMValue(defined, (*vmSlice)(nil))); err != nil || payload != nil {
+		t.Fatalf("defined nil byte slice = %v, %v", payload, err)
 	}
 	aliasNode := types.TypeNode{
 		ID: "decl.ByteAlias", Kind: types.Named,
@@ -215,12 +219,12 @@ func TestFFIPayloadBytesRequiresStructuredByteSliceType(t *testing.T) {
 		t.Fatal(err)
 	}
 	alias := runtimeTypeWithTable(types.Ref(aliasNode), table)
-	if payload, err := ffiPayloadBytes(nil, newVMValue(alias, (*vmSlice)(nil))); err != nil || payload != nil {
-		t.Fatalf("alias nil byte slice = %q, %v", payload, err)
+	if payload, err := ffiPayloadSlice(newVMValue(alias, (*vmSlice)(nil))); err != nil || payload != nil {
+		t.Fatalf("alias nil byte slice = %v, %v", payload, err)
 	}
 
 	incomplete := vmType{descriptor: &runtimeTypeDescriptor{Ref: ref, text: "Slice<Uint8>"}}
-	if _, err := ffiPayloadBytes(nil, newVMValue(incomplete, (*vmSlice)(nil))); err == nil {
+	if _, err := ffiPayloadSlice(newVMValue(incomplete, (*vmSlice)(nil))); err == nil {
 		t.Fatal("tableless composite type was accepted through its display text")
 	}
 }
@@ -285,7 +289,11 @@ func TestPendingFFICallTransfersBoundaryPayloadToGuest(t *testing.T) {
 		t.Fatalf("take = %#v, %v, %v", values, ready, err)
 	}
 	payload[0] = 'x'
-	guest, err := ffiPayloadBytes(module, values[0])
+	slice, err := ffiPayloadSlice(values[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	guest, err := copyFFIPayload(module, slice)
 	if err != nil || string(guest) != "done" {
 		t.Fatalf("guest reply aliases host input: %q, %v", guest, err)
 	}
@@ -360,7 +368,7 @@ func TestStartFFICallRejectsOversizedRequest(t *testing.T) {
 		1: {id: 1, done: make(chan struct{}), budget: &executionBudget{}},
 	}}
 	machine.machine = scheduler
-	if _, err := machine.startFFICall(machine.machine.scope(1), "example", []byte("large"), nil); err == nil {
+	if _, err := machine.startFFICall(machine.machine.scope(1), "example", nil, newByteSliceValue("Slice<Uint8>", "large"), nil); err == nil {
 		t.Fatal("oversized FFI request was accepted")
 	}
 	if machine.pendingEvents.Load() != 0 || len(machine.ffiCalls) != 0 {
@@ -453,5 +461,48 @@ func TestBackgroundFFICallOutlivesInvocationAndReleasesWithScope(t *testing.T) {
 	runtimeStats, err := instance.RuntimeStats(context.Background())
 	if err != nil || runtimeStats.ActiveScopes != 0 || runtimeStats.PendingFFICalls != 0 || canceled.Load() != 1 {
 		t.Fatalf("canceled FFI runtime = %#v, cancel=%d, %v", runtimeStats, canceled.Load(), err)
+	}
+}
+
+func TestFFIReplyReservationCancellationRace(t *testing.T) {
+	machine := &vm{limits: normalizeLimits(Limits{MaxBoundaryBytes: 128})}
+	scope := &executionScope{id: 1, tasks: 1, done: make(chan struct{}), budget: &executionBudget{}}
+	machine.machine = &executionMachine{vm: machine, scopes: map[int64]*executionScope{1: scope}}
+	for i := range 64 {
+		var deliver ffi.Completion
+		var discarded atomic.Int32
+		pending, err := machine.startHostOperation(scope, 32, vmValue{}, func(ctx context.Context, done ffi.Completion) (ffi.Call, error) {
+			if grant := ffi.ReserveReply(ctx, 128); grant != 96 {
+				t.Fatalf("grant = %d", grant)
+			}
+			deliver = done
+			return nil, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ready := make(chan struct{})
+		finished := make(chan struct{})
+		go func() {
+			<-ready
+			deliver(ffi.Result{Payload: make([]byte, (i*37)%120), Discard: func() { discarded.Add(1) }})
+			close(finished)
+		}()
+		switch i % 3 {
+		case 0:
+			pending.stop()
+			close(ready)
+		case 1:
+			close(ready)
+			<-finished
+			pending.stop()
+		default:
+			close(ready)
+			pending.stop()
+		}
+		<-finished
+		if discarded.Load() != 1 || machine.pendingBoundaryBytes.Load() != 0 || machine.pendingEvents.Load() != 0 || len(machine.ffiCalls) != 0 {
+			t.Fatalf("iteration %d: discards=%d bytes=%d events=%d", i, discarded.Load(), machine.pendingBoundaryBytes.Load(), machine.pendingEvents.Load())
+		}
 	}
 }

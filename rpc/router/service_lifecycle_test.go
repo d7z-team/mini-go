@@ -8,7 +8,10 @@ import (
 )
 
 func TestPublicationReplacementChargesRetiredOwners(t *testing.T) {
-	router := New(Options{Limits: rpc.Limits{MaxBindings: 2}})
+	router, initErr := New(Options{Limits: rpc.Limits{MaxBindings: 2}})
+	if initErr != nil {
+		t.Fatal(initErr)
+	}
 	t.Cleanup(func() { _ = router.ForceShutdown(t.Context()) })
 	method := testMethod()
 	first, err := router.Publish([]ProviderEntry{{Provider: testProvider(t, method, "first")}})
@@ -46,7 +49,7 @@ func TestPublicationReplacementChargesRetiredOwners(t *testing.T) {
 }
 
 func TestRoutingCountersFollowServiceLifetime(t *testing.T) {
-	router := New(Options{})
+	router := NewDefault()
 	defer router.Shutdown(t.Context())
 	for i := range 100 {
 		method := testMethod()

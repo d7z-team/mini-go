@@ -164,7 +164,9 @@ try {
 独立使用 `@d7z-team/mini-go/rpc` 时，`connectRPC(url, options)` 在单独的 RPC Worker 中建立连接。生成的 TypeScript
 binding 可以通过 `RPCConnection.bind` 使用远端服务，也可以通过 `publish` 提供服务。
 
-64 位 MRPC 整数使用 `bigint`。MRPC 的 `bytestring` 对应 `Uint8Array`。
+VM 的 `maxFfiBytes` 同时约束在途路由、请求和回复，默认 8 MiB。`maxFfiResultBytes` 另外限制单次回复。
+Worker 持有独立的请求字节，调用方可以继续使用自己的输入缓冲区。Host 观测使用 `sessionId` 与 `callId` 关联调用和决定。
+
 `Schema.parse` 复制输入视图范围内的字节，支持 Node 的 `Buffer` 子视图。
 `EncodedValues.bytes()` 与 `ValueDecoder.bytes()` 返回独立副本。
 
@@ -176,9 +178,7 @@ resource 应显式关闭。操作可以通过 `timeoutMs` 或 `AbortSignal` 取�
 `RPCStatus.metadata` 与 `trailers`。`drain()` 等待已接纳调用和结果决策完成。
 `connectRPC` 的 `observer` 和 `createRuntime` 的 `rpcObserver` 接收分阶段调用观测，耗时单位为毫秒。
 
-契约生成与完整调用示例见 [RPC 指南](../../RPC.md#typescript--javascript)。
-
-构建和测试流程见[开发指南](../../DEVELOPMENT.md#日常工作流)。
+类型映射、契约生成与完整调用示例见 [RPC 指南](../../RPC.md#typescript--javascript)。
 
 ## 许可证
 

@@ -81,11 +81,9 @@ async fn ffi_owned_result_and_single_worker_execution() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn guest_provider_accept_and_respond() {
-    let router = Arc::new(router::Router::new(
-        tokio::runtime::Handle::current(),
-        Limits::default(),
-        None,
-    ));
+    let router = Arc::new(
+        router::Router::new(tokio::runtime::Handle::current(), Limits::default(), None).unwrap(),
+    );
     let mut options = HostOptions::new(tokio::runtime::Handle::current());
     options.publish_provider = Some(router.clone());
     let host = Arc::new(Host::new(options).unwrap());

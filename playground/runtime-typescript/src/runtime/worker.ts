@@ -3,7 +3,7 @@ import { serializeError, type WorkerFailure } from "../worker-channel";
 import type { RuntimeControlResult, RuntimeStart, RuntimeWorkerPort } from "./protocol";
 import type { HostReply, WorkerProvider } from "./types";
 import { VirtualMachine, type VMAction } from "../vm/vm";
-import { RuntimeRPCBridge } from "./rpc-bridge";
+import { FFI_ROUTE, RuntimeRPCBridge } from "./rpc-bridge";
 
 /** Own one pure TypeScript VM inside a browser or Node worker. */
 export function runRuntimeWorker(
@@ -105,10 +105,12 @@ export function runRuntimeWorker(
       hosts.set(action.id, record);
       record.work = (async () => {
         try {
-          const payload = Uint8Array.from(action.payload);
+          const payload = action.payload;
           let reply: Uint8Array | HostReply;
-          if (action.route === "minigo.mrpc/v2" && rpc) {
-            reply = await rpc.call(payload, controller.signal, action.invocation);
+          if (action.route === FFI_ROUTE && rpc) {
+            reply = await rpc.call(payload, controller.signal, action.invocation, (n) =>
+              vm!.reserveReply(action.id, n),
+            );
           } else if (action.invocation) {
             vm!.complete(action.id, new Uint8Array(), "route unavailable", true);
             return;

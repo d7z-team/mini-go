@@ -27,9 +27,6 @@ func NewEncodedProviderResult(values *EncodedValues, decide func(bool) error) *P
 	return &ProviderResult{Encoded: values, decide: decide}
 }
 
-func (r *ProviderResult) accept() error  { return r.finish(true) }
-func (r *ProviderResult) discard() error { return r.finish(false) }
-
 func (r *ProviderResult) finish(accept bool) error {
 	if r == nil {
 		return nil
@@ -67,6 +64,41 @@ type Result struct {
 	abandoned   bool
 	cleaned     bool
 	decisionErr error
+}
+
+var errFinalResources = StatusError{Code: CodeFailedPrecondition, Message: "rpc final delivery requires data-only results"}
+
+// Check the encoded grant and prepare the caller's representation before
+// committing any provider decision.
+func (r *Result) prepare(schema *Schema, encoded bool, grant delivery) error {
+	payload := r.Encoded
+	var err error
+	if grant.schema != nil {
+		if payload == nil {
+			payload, err = grant.schema.EncodeValues(r.Values)
+		} else {
+			payload, err = grant.schema.Convert(payload)
+		}
+		if err != nil || len(payload.data) > grant.bytes {
+			return errReplyCapacity
+		}
+	}
+	if encoded && r.Encoded == nil {
+		if payload == nil {
+			payload, err = schema.EncodeValues(r.Values)
+			if err != nil {
+				return err
+			}
+		}
+		r.Encoded, r.Values = payload, nil
+	} else if !encoded && r.Encoded != nil {
+		values, err := r.Encoded.Values()
+		if err != nil {
+			return err
+		}
+		r.Values, r.Encoded = values, nil
+	}
+	return nil
 }
 
 func (r *Result) Accept(ctx context.Context) error  { return r.decide(ctx, true) }

@@ -61,3 +61,26 @@ func (c Catalog) ResolveType(typ Type) (ResolvedType, error) {
 	}
 	return ResolvedType{}, fmt.Errorf("unknown MRPC type %s", typ.String())
 }
+
+// Imports are file-scoped even when in-memory sources have no path.
+// Unqualified names can refer to any file in the namespace.
+func (c Catalog) resolveInFile(file File, typ Type) (ResolvedType, error) {
+	scope := c
+	if typ.Qualifier != "" {
+		scope.Files = []File{file}
+	}
+	return scope.ResolveType(typ)
+}
+
+// DataOnlyResults reports whether a method can complete without transferring resources.
+func (c Catalog) DataOnlyResults(file File, method Method) bool {
+	for _, result := range method.Results {
+		if result.Type.Kind == TypeName {
+			resolved, err := c.resolveInFile(file, result.Type)
+			if err != nil || resolved.Resource != nil {
+				return false
+			}
+		}
+	}
+	return true
+}

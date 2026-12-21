@@ -1,6 +1,12 @@
 syntax = "mrpc/v2";
 namespace std.os.v1;
+option reserve_reply = "fileHandle.Read fileHandle.ReadAt fileHandle.Write fileHandle.WriteAt fileHandle.ReadDir";
 option mgo_package = "os";
+option go_package = "github.com/d7z-team/mini-go/stdlib/host/os;oshost";
+option go_prefix = "Os";
+option rust_module = "crate::stdlib_host::os_binding";
+option rust_runtime = "crate";
+option rust_prefix = "Os";
 message operationFault {
 	Code string = 1;
 	Message bytestring = 2;
@@ -17,11 +23,11 @@ message fileMetadata {
 	InfoFault optional[operationFault] = 7;
 }
 resource fileHandle {
-	Read(size int64 = 1) returns(data[] uint8 = 1, fault operationFault = 2);
-	Write(data[] uint8 = 1) returns(count int64 = 1, fault operationFault = 2);
-	ReadAt(size int64 = 1, offset int64 = 2) returns(data[] uint8 = 1, fault operationFault = 2);
-	WriteAt(data[] uint8 = 1, offset int64 = 2) returns(count int64 = 1, fault operationFault = 2);
-	Seek(offset int64 = 1, whence int64 = 2) returns(position int64 = 1, fault operationFault = 2);
-	Stat() returns(info fileMetadata = 1, fault operationFault = 2);
-	ReadDir(count int64 = 1) returns(entries[] fileMetadata = 1, fault operationFault = 2);
+	Read(size int64 = 1) returns (data []uint8 = 1, fault operationFault = 2);
+	Write(data []uint8 = 1) returns (count int64 = 1, fault operationFault = 2);
+	ReadAt(size int64 = 1, offset int64 = 2) returns (data []uint8 = 1, fault operationFault = 2);
+	WriteAt(data []uint8 = 1, offset int64 = 2) returns (count int64 = 1, fault operationFault = 2);
+	Seek(offset int64 = 1, whence int64 = 2) returns (position int64 = 1, fault operationFault = 2);
+	Stat() returns (info fileMetadata = 1, fault operationFault = 2);
+	ReadDir(count int64 = 1) returns (entries []fileMetadata = 1, fault operationFault = 2);
 }

@@ -53,6 +53,26 @@ type Result struct {
 	Discard func()
 }
 
+type replyKey struct{}
+
+// WithReplyReservation attaches a single-use allocation to a host call.
+// The runtime settles the grant at completion or cancellation.
+func WithReplyReservation(ctx context.Context, reserve func(int) int) context.Context {
+	return context.WithValue(ctx, replyKey{}, reserve)
+}
+
+// ReserveReply claims up to size response bytes from the current VM call.
+// Direct hosts without a VM have no additional boundary limit.
+func ReserveReply(ctx context.Context, size int) int {
+	if size <= 0 || ctx.Err() != nil {
+		return 0
+	}
+	if reserve, ok := ctx.Value(replyKey{}).(func(int) int); ok && reserve != nil {
+		return max(0, min(size, reserve(size)))
+	}
+	return size
+}
+
 // Completion reports a terminal call outcome. A Bridge must invoke it at
 // most once, but may do so before Start returns.
 type Completion func(Result)
@@ -77,7 +97,8 @@ type CapabilityBridge interface {
 }
 
 // Session starts asynchronous host calls and owns all host state established
-// by one Mini-Go instance. Start errors mean that no call was established;
+// by one Mini-Go instance. Start must return promptly and may complete inline.
+// Start errors mean that no call was established;
 // later failures are reported through Completion.
 // Stateful implementations reject Start after shutdown begins. Shutdown cancels
 // owned work and waits for calls and resource cleanup; its context bounds only

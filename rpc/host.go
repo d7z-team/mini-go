@@ -14,6 +14,7 @@ type HostOptions struct {
 	// MaxSessions bounds live sessions, including sessions still cleaning up.
 	// Zero selects 1024.
 	MaxSessions     int
+	Budget          *Budget
 	Providers       []Provider
 	Fallback        Binder
 	PublishProvider PublishProviderFunc
@@ -47,6 +48,12 @@ func NewHost(options HostOptions) (*Host, error) {
 	if options.MaxSessions == 0 {
 		options.MaxSessions = 1024
 	}
+	if err := ValidateLimits(options.Limits); err != nil {
+		return nil, err
+	}
+	if options.Budget == nil {
+		options.Budget, _ = NewBudget(128<<20, 256)
+	}
 	binder := options.Fallback
 	if len(options.Providers) != 0 || binder == nil {
 		local, err := NewLocalBinder(LocalBinderOptions{Limits: options.Limits}, options.Providers...)
@@ -61,8 +68,8 @@ func NewHost(options HostOptions) (*Host, error) {
 	return &Host{
 		maxSessions: options.MaxSessions,
 		config: sessionConfig{
-			Observer: options.Observer,
-			Binder:   binder, Limits: options.Limits, PublishProvider: options.PublishProvider,
+			Observer: options.Observer, Budget: options.Budget,
+			Binder: binder, Limits: options.Limits, PublishProvider: options.PublishProvider,
 			Interceptors: append([]UnaryInterceptor(nil), options.Interceptors...),
 		},
 		sessions:     make(map[*ffiSession]struct{}),

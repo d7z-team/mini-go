@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -50,8 +52,11 @@ func TestEndpointFinalCompletesProxyDecisionBeforeDelivery(t *testing.T) {
 func TestEndpointFinalRejectsResourceResultAndReleasesIt(t *testing.T) {
 	method := Method{ID: "delivery::Service.Value", Service: "delivery::Service", Name: "Value", ContractHash: testContractHash, Final: true}
 	resource := &countedResource{}
-	provider := newTestProvider(t, method, func(ctx context.Context, _ []Value) ([]Value, error) {
+	provider := newTestProvider(t, method, func(ctx context.Context, args []Value) ([]Value, error) {
 		value, err := Export(ctx, resource, testResourceHash)
+		if len(args) == 0 {
+			return nil, err
+		}
 		return []Value{value}, err
 	})
 	binder, err := NewLocalBinder(LocalBinderOptions{}, provider)
@@ -64,15 +69,48 @@ func TestEndpointFinalRejectsResourceResultAndReleasesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer routes.Abort()
-	if _, err := routes.Call(t.Context(), Call{Method: method}); codeOf(err) != CodeFailedPrecondition {
-		t.Fatalf("resource returned through data-only contract: %v", err)
+	for i, args := range [][]Value{nil, {{Type: "bool", Data: true}}} {
+		if _, err := routes.Call(t.Context(), Call{Method: method, Arguments: args}); codeOf(err) != CodeFailedPrecondition {
+			t.Fatalf("final call with exported resource: %v", err)
+		}
+		if got := resource.closes.Load(); int(got) != i+1 {
+			t.Fatalf("resource closed %d times after %d calls", got, i+1)
+		}
 	}
-	if got := resource.closes.Load(); got != 1 {
-		t.Fatalf("resource closed %d times", got)
+}
+
+func TestEndpointDiscardsUndecodableOffer(t *testing.T) {
+	method := Method{ID: "delivery::Service.Value", Service: "delivery::Service", Name: "Value", ContractHash: testContractHash}
+	provider := newTestProvider(t, method, func(context.Context, []Value) ([]Value, error) {
+		return []Value{{Type: "string", Data: "value"}}, nil
+	})
+	binder, err := NewLocalBinder(LocalBinderOptions{}, provider)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, server := openEndpointPair(t, nil, binder, EndpointOptions{})
+	request := testBindRequest(method)
+	request.Contract.ValueTypes = []string{"string"}
+	routes, err := client.Bind(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer routes.Abort()
+	// Simulate a peer encoding a reply with a different vocabulary.
+	routes.schema = testRouteSchema(t)
+	if _, err := routes.Call(t.Context(), Call{Method: method}); codeOf(err) != CodeProtocol {
+		t.Fatalf("mismatched type table: %v", err)
+	}
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	if len(server.results) != 0 || server.resultBytes != 0 {
+		t.Fatalf("retained %d offers / %d bytes", len(server.results), server.resultBytes)
 	}
 }
 
 func TestEndpointMetadataAndSchemaDelivery(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
 	method := Method{ID: "metadata::Service.Echo", Service: "metadata::Service", Name: "Echo", ContractHash: testContractHash, Final: true}
 	provider := newTestProvider(t, method, func(ctx context.Context, values []Value) ([]Value, error) {
 		if got := RequestMetadata(ctx); !reflect.DeepEqual(got, Metadata{"trace-id": "original"}) {
@@ -91,7 +129,8 @@ func TestEndpointMetadataAndSchemaDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	events := make(chan CallEvent, 2)
-	client, server := openEndpointPair(t, nil, binder, EndpointOptions{Observer: func(event CallEvent) { events <- event }})
+	backend, worker := openEndpointPair(t, nil, binder, EndpointOptions{})
+	client, server := openEndpointPair(t, nil, backend, EndpointOptions{Observer: func(event CallEvent) { events <- event }})
 	client.options.Observer = server.options.Observer
 	request := testBindRequest(method)
 	request.Contract.ValueTypes = []string{"int64", "[]int64"}
@@ -101,7 +140,7 @@ func TestEndpointMetadataAndSchemaDelivery(t *testing.T) {
 	}
 	defer routes.Abort()
 	metadata := Metadata{"trace-id": "original"}
-	ctx := WithMetadata(t.Context(), metadata)
+	ctx = WithMetadata(ctx, metadata)
 	metadata["trace-id"] = "changed"
 	local, err := binder.Bind(ctx, request)
 	if err != nil {
@@ -161,6 +200,18 @@ func TestEndpointMetadataAndSchemaDelivery(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatal("missing failed invocation observation")
 		}
+	}
+	// The relay owns its downstream lease even when the caller disconnects.
+	if err := client.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := server.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	worker.mu.Lock()
+	defer worker.mu.Unlock()
+	if len(worker.inbound) != 0 {
+		t.Fatalf("relay retained %d downstream bindings", len(worker.inbound))
 	}
 }
 
@@ -289,7 +340,7 @@ func FuzzEndpointDeliveryCleanup(f *testing.F) {
 			t.Fatal(err)
 		}
 		handler := func(context.Context, []Value) ([]Value, error) { return []Value{{Type: "string", Data: "value"}}, nil }
-		provider, err := NewProvider(MethodBinding{Method: method, Invoke: handler}, MethodBinding{Method: finalMethod, Invoke: handler})
+		provider, err := NewProvider(MethodBinding{Method: method, Invoke: handler}, MethodBinding{Method: finalMethod, ReplyBytes: 4096, Invoke: handler})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -346,4 +397,67 @@ func FuzzEndpointDeliveryCleanup(f *testing.F) {
 			t.Fatalf("cleanup retained bytes=%d calls=%d", bytes, calls)
 		}
 	})
+}
+
+func TestCallMetadataRejectedBeforeDispatch(t *testing.T) {
+	ctx := t.Context()
+	m := Method{ID: "lab::Service.Get", Service: "lab::Service", Name: "Get", ContractHash: testContractHash, Final: true}
+	var calls atomic.Int32
+	p := newTestProvider(t, m, func(ctx context.Context, _ []Value) ([]Value, error) {
+		calls.Add(1)
+		return nil, nil
+	})
+	local, err := NewLocalBinder(LocalBinderOptions{}, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote, _ := openEndpointPair(t, nil, local, EndpointOptions{})
+	for _, binder := range []Binder{local, remote} {
+		first, err := binder.Bind(ctx, testBindRequest(m))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer first.Abort()
+		other, err := binder.Bind(ctx, testBindRequest(m))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer other.Abort()
+		before := calls.Load()
+		for _, tc := range []struct {
+			route   *RouteSet
+			headers Metadata
+			code    Code
+		}{
+			{first, Metadata{"trace-id": "x"}, ""},
+			{first, Metadata{"Trace-ID": "x"}, CodeInvalidArgument},
+			{first, Metadata{"trace-id": strings.Repeat("无", 5500)}, CodeResourceExhausted},
+			{other, Metadata{"trace-id": "y"}, ""},
+			{first, Metadata{"trace-id": "z"}, ""},
+		} {
+			result, err := tc.route.Call(WithMetadata(ctx, tc.headers), Call{Method: m})
+			if code, _ := CodeOf(err); code != tc.code {
+				t.Fatalf("%T: got %v want %v", binder, err, tc.code)
+			}
+			if result != nil {
+				if err := result.Accept(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if calls.Load()-before != 3 {
+			t.Fatal("invalid metadata reached handler")
+		}
+	}
+}
+
+func TestRawCapacityMatchesEncoder(t *testing.T) {
+	for _, size := range []int{0, 1, 126, 127, 128, 129, 16382, 16383, 16384, 16385} {
+		var w wireEncoder
+		w.Raw(make([]byte, size))
+		n := len(w.data)
+		if replySize(0, size, n+1) != n || RawCapacity(n) != size || size > 0 && RawCapacity(n-1) != size-1 {
+			t.Fatalf("raw encoding of %d uses %d", size, n)
+		}
+	}
 }

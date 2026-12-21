@@ -96,18 +96,38 @@ type muxSession struct {
 	shutdownErr  error
 }
 
-func (s *muxSession) Start(ctx context.Context, request Request, complete Completion) (Call, error) {
+func (s *muxSession) lookup(route string) (Session, error) {
 	s.mu.RLock()
 	closed := s.sessions == nil
-	session := s.sessions[request.Route]
+	session := s.sessions[route]
 	s.mu.RUnlock()
 	if closed {
 		return nil, errors.New("FFI mux session is closed")
 	}
 	if session == nil {
-		return nil, fmt.Errorf("%w: %s", ErrRouteUnavailable, request.Route)
+		return nil, fmt.Errorf("%w: %s", ErrRouteUnavailable, route)
+	}
+	return session, nil
+}
+
+func (s *muxSession) Start(ctx context.Context, request Request, complete Completion) (Call, error) {
+	session, err := s.lookup(request.Route)
+	if err != nil {
+		return nil, err
 	}
 	return session.Start(ctx, request, complete)
+}
+
+func (s *muxSession) StartImport(ctx context.Context, request Invocation, complete Completion) (Call, error) {
+	session, err := s.lookup(request.Route)
+	if err != nil {
+		return nil, err
+	}
+	named, ok := session.(ImportSession)
+	if !ok {
+		return nil, ErrRouteUnavailable
+	}
+	return named.StartImport(ctx, request, complete)
 }
 
 func (s *muxSession) Shutdown(ctx context.Context) error {

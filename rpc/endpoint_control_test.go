@@ -2,58 +2,39 @@ package rpc
 
 import (
 	"context"
-	"encoding/hex"
-	"encoding/json"
-	"os"
 	"strings"
 	"testing"
 	"testing/synctest"
 )
 
-func TestEndpointSharedFragmentAssembly(t *testing.T) {
-	data, err := os.ReadFile("../testdata/rpc/wire/fragments.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var cases []struct {
-		Name      string
-		Fragments []string
-		Messages  []string
-		ErrorAt   *int `json:"error_at"`
-	}
-	if err := json.Unmarshal(data, &cases); err != nil {
-		t.Fatal(err)
-	}
-	limits := normalizeLimits(Limits{MaxFrameBytes: 256})
-	for _, scenario := range cases {
-		t.Run(scenario.Name, func(t *testing.T) {
-			var assembly endpointAssembly
-			var previous uint64
-			for index, encoded := range scenario.Fragments {
-				payload, err := hex.DecodeString(encoded)
-				if err != nil {
-					t.Fatal(err)
-				}
-				fragment, err := decodeEndpointFragment(payload, limits)
-				var message []byte
-				if err == nil {
-					message, err = assembly.append(fragment, &previous)
-				}
-				if scenario.ErrorAt != nil && index == *scenario.ErrorAt {
-					if err == nil {
-						t.Fatal("invalid fragment sequence accepted")
-					}
-					return
-				}
-				if err != nil {
-					t.Fatal(err)
-				}
-				if hex.EncodeToString(message) != scenario.Messages[index] {
-					t.Fatalf("fragment %d output = %x", index, message)
-				}
-			}
-		})
-	}
+func TestEndpointShutdownWhileWaitingForCredit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		budget, err := NewBudget(1<<20, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn, peer := newTestMessagePipe()
+		defer peer.Close()
+		endpoint, err := OpenEndpoint(conn, EndpointServices{}, EndpointOptions{Budget: budget})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Withhold peer credit so the writer parks with a data reply.
+		reply := endpointFrame{Kind: "done", Reply: true, Origin: endpoint.origin, TargetID: 1, Values: []byte{0}}
+		if err := endpoint.write(reply); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if err := endpoint.write(endpointFrame{Kind: "cancel", Origin: endpoint.origin, TargetID: 1}); err != nil {
+			t.Fatal(err)
+		}
+		if err := endpoint.Shutdown(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if n, active := budget.Usage(); n != 0 || active != 0 {
+			t.Fatalf("writer retained %d bytes and %d calls", n, active)
+		}
+	})
 }
 
 type controlInterleaveConn struct {

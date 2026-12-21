@@ -10,7 +10,7 @@ import (
 
 const ffiRoute = "minigo.mrpc/v2"
 
-const ffiVersion = "minigo.mrpc.ffi/v6"
+const ffiVersion = "minigo.mrpc.ffi/v7"
 
 // ContractProtocol identifies generated MRPC method contracts.
 const ContractProtocol = "minigo.rpc.contract.v4"
@@ -211,6 +211,7 @@ type Client struct {
 	timeoutNanoseconds int64
 	mu sync.Mutex
 	lease uint64
+	argumentBytes int
 	closed bool
 	resources map[resourceKey]*Resource
 }
@@ -283,8 +284,46 @@ func (c *Client) ensureLease() (uint64, error) {
 		}
 		return 0, err
 	}
+	capacity, end, decodeErr := readWireUint(response.Payload, 0)
+	if decodeErr != nil || end != len(response.Payload) || capacity == 0 || capacity > 0x7fffffffffffffff {
+		_, _ = callFFI(ffiRequest{Operation: "close", Lease: response.Lease}, c.timeoutNanoseconds)
+		return 0, NewError("protocol", "invalid RPC argument capacity")
+	}
+	c.argumentBytes = int(capacity)
 	c.lease = response.Lease
 	return c.lease, nil
+}
+
+// ByteChunk returns the largest bounded byte slice for a write, allowing
+// an optional int64 stream or offset argument.
+func (c *Client) ByteChunk(withInt64 bool) (int, error) {
+	if _, err := c.ensureLease(); err != nil {
+		return 0, err
+	}
+	count := 1
+	if withInt64 {
+		count++
+	}
+	w := c.schema.Encoder(count)
+	w.Begin("[]uint8", ValueBytes)
+	w.End()
+	if withInt64 {
+		w.Begin("int64", ValueInt)
+		w.Int(0x7fffffffffffffff)
+		w.End()
+	}
+	if w.Err() != nil {
+		return 0, w.Err()
+	}
+	space := c.argumentBytes - len(w.data)
+	n := min(256 << 10, space - 1)
+	for n > 0 && n + len(appendWireUint(nil, uint64(n))) > space {
+		n--
+	}
+	if n <= 0 {
+		return 0, NewError("resource_exhausted", "RPC write arguments exceed binding capacity")
+	}
+	return n, nil
 }
 
 // Call invokes one method using canonical values generated from typed source.

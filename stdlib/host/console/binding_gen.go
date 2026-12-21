@@ -224,8 +224,8 @@ func invokeFmtConsoleRead(handler FmtConsoleHandler) minigorpc.EncodedMethodHand
 }
 func NewFmtConsoleProvider(handler FmtConsoleHandler) (minigorpc.Provider, error) {
 	provider, err := minigorpc.NewProvider(
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.fmt.v1::console.Write", Service: "std.fmt.v1::console", Name: "Write", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeFmtConsoleWrite(handler)},
-		minigorpc.MethodBinding{Method: minigorpc.Method{ID: "std.fmt.v1::console.Read", Service: "std.fmt.v1::console", Name: "Read", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeFmtConsoleRead(handler)},
+		minigorpc.MethodBinding{ReplyBytes: 263168, Method: minigorpc.Method{ID: "std.fmt.v1::console.Write", Service: "std.fmt.v1::console", Name: "Write", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeFmtConsoleWrite(handler)},
+		minigorpc.MethodBinding{ReplyBytes: 263168, Method: minigorpc.Method{ID: "std.fmt.v1::console.Read", Service: "std.fmt.v1::console", Name: "Read", ContractHash: MRPCContractID, ResourceTypeHash: "", Final: true}, InvokeEncoded: invokeFmtConsoleRead(handler)},
 	)
 	return provider, err
 }

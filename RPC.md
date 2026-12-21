@@ -35,9 +35,8 @@ mini-go rpc generate \
   api/greeter.mrpc
 ```
 
-可选输出包括 `-rust-out`、`-rust-module`、`-ts-out`、`-ts-runtime`，以及各语言的 package、
-module 和 prefix 选项。`namespace` 标识契约，package/module 选项决定生成文件的归属。
-Go 和 Mini-Go 绑定为导入的契约分配独立别名。绑定时双方校验契约标识。
+同一条命令可用 `-rust-out` 和 `-ts-out` 同时生成其他语言的绑定，完整选项见 `mini-go rpc generate -h`。
+`namespace` 标识契约，package 和 module 选项决定生成文件的归属。
 
 契约支持 message、enum、service 和 resource，值支持固定宽度整数、浮点、复数、bool、string、
 bytestring、slice、map 和 optional。固定宽度类型使用 `int8/16/32/64`、`uint8/16/32/64` 等名称，
@@ -54,6 +53,22 @@ optional 缺省保持可区分。
 动态 API 使用类型名 `bytestring` 和 bytes 数据。缺省值用 `optional[bytestring]` 表示。
 在 Go 和 Mini-Go 中，`map[string][]bytestring` 对应 `map[string][]string`，`optional[map[string]bytestring]` 对应 `*map[string]string`。
 map 键可用 `string`、`bool` 或固定宽度整数。需要二进制键时，可约定使用含 `bytestring` 键的消息列表，接收方按字节内容检查重复。
+
+### 契约变更
+
+用 `mini-go rpc diff OLD NEW` 比较两个版本。参数可以是单个文件、以逗号分隔的一组文件或同一命名空间的目录。
+导入优先从对应版本的根文件目录解析，再从工作目录解析。输出包括方法变化、依赖传播、资源身份和需要重新生成的绑定。
+契约标识按整个命名空间计算。即使只增加一个方法，旧标识也无法绑定新版本。
+仅修改生成选项时，契约标识保持不变。`diff` 会列出这些选项及受影响的上层契约，重新生成绑定后新配置才生效。
+独立发布的服务使用不同的版本化命名空间，先并行发布，再排空旧租约。
+传输协议使用 Endpoint v14，实例与 Host 使用 FFI v7。部署时同步更新通信两端、Gateway 和标准库镜像。
+
+### 二进制载荷
+
+生成客户端和 provider 直接使用绑定的类型表读写字节。低层接口可用 `Schema` 校验载荷并取得
+`EncodedValues`，需要逐项处理时再构造动态值。解析成功后调用方可以复用原输入缓冲区。
+Go 和 Mini-Go 的 `Bytes()`、TypeScript 的 `bytes()` 返回独立副本，Rust 的 `bytes()` 返回只读借用。
+资源引用仍由所属绑定管理。生成的 map 解码器会拒绝重复键。
 
 ## Mini-Go 调用 Go
 
@@ -166,66 +181,68 @@ Go 宿主在 `rpc.HostOptions.PublishProvider` 回调中向应用的注册表发
 用 `instance.Call(ctx, "serve")` 运行它。需要显式管理执行时，用 `instance.Start("serve")` 取得句柄，
 调用 `execution.Wait(ctx)` 推进执行。取消后用独立的清理 context 调用 `execution.WaitScope`，再关闭实例和 Host。
 
-**长驻服务**要同时考虑入口的墙钟期限和累计步数。Go 命名入口默认 30 秒、1 亿步，
-处理多个请求时共用这份额度。按服务周期配置 `InstanceOptions.Limits`。由外部管理整个服务的
-生命周期时，可分别设置 `MaxScopeDuration: runtime.UnlimitedScopeDuration` 和
-`MaxSteps: runtime.UnlimitedSteps`，同时保留逐请求期限和宿主关闭机制。
-详见[实例与执行控制](USAGE.md#program-与-instance)。
+**长驻服务**在同一入口内处理的请求共享 scope 的墙钟期限和累计步数。
+按[实例限额](USAGE.md#program-与-instance)配置服务周期，同时保留逐请求期限和宿主关闭机制。
 
-## 错误、期限与 resource
+## 调用期限、错误与资源
 
 Go handler 返回 `rpc.StatusError`，Mini-Go handler 使用 `rpc.NewError`；调用方用 `rpc.CodeOf`
 判断状态。常见状态包括 `invalid_argument`、`not_found`、`canceled`、`deadline_exceeded`、
 `unimplemented`、`failed_precondition`、`unavailable`、`resource_exhausted` 和 `protocol`。
 
 Mini-Go 的 `ClientOptions.TimeoutNanoseconds`、Go 的 `context`、TypeScript 的 `timeoutMs` 或
-`AbortSignal` 约束调用方发起的操作，并可向服务端传播取消或期限。超时或断线不保证已经开始的业务
-逻辑被撤销；框架不会自动重试有副作用的调用。
+`AbortSignal` 约束调用方发起的操作。Mini-Go 超时逐次应用于绑定、调用和决定。已有总期限时，每跳只传递剩余时间。
+超时或断线后业务可能已生效，框架不会自动重试有副作用的调用。
 
-resource 客户端应显式关闭。资源属于创建它的 binding 和服务实例，路由变化不会迁移已有 resource；
-连接终止后应重新绑定并创建资源。直接使用低层 `RouteSet.Call` 时，调用方必须对返回结果执行一次
-`Accept` 或 `Discard`。关闭从停止新调用开始，并等待已进入 handler 的调用退出。
+资源属于创建它的绑定和服务实例。使用后显式关闭资源客户端，断线重连后重新绑定和创建资源。
+Go handler 在返回前调用 `rpc.Export` 导出资源。同一回复中的多个引用经过 Router 转发后仍指向同一资源。
 
-生成客户端为纯数据结果选择 Final 交付：服务端先完成 provider 或代理的决策，再返回终态。
-resource 结果使用 Provisional 交付，由调用方解码后确认。交付方式属于绑定方法描述，
-由生成器按返回类型确定；低层 API 使用 Go `Method.Final`、Rust `Method.final_result` 和
-TypeScript `RPCMethod.final` 声明。CALL 复用已绑定的方式。
+生成器按返回类型确定交付方式。纯数据方法使用 Final，服务端完成决策后交付终态。
+含资源的方法使用 Provisional，调用方解码成功后执行 `Accept`，放弃结果时执行 `Discard`。
+使用低层 `RouteSet.Call` 时应及时决定待决结果，以释放名额和字节额度。
+各端用 Go `Method.Final`、Rust `Method.final_result` 和 TypeScript `RPCMethod.final` 声明交付方式。
 
-### 二进制载荷
+## 元数据与观测
 
-生成客户端和 provider 直接使用绑定的类型表读写字节。低层接口可用 `Schema` 校验载荷并取得
-`EncodedValues`，需要逐项处理时再构造动态值。解析成功后调用方可以复用原输入缓冲区。
-Go 和 Mini-Go 的 `Bytes()`、TypeScript 的 `bytes()` 返回独立副本，Rust 的 `bytes()` 返回只读借用。
-资源引用仍由所属绑定管理。生成的 map 解码器会拒绝重复键。
+metadata 由调用方提供，不能用作身份凭据。每组最多 64 项、16 KiB，键可用小写字母、数字、`.`、`_`、`-`。
 
-### 元数据与观测
+| 语言 | 请求与响应 |
+| --- | --- |
+| Go | `WithMetadata`、`RequestMetadata` 和 `SetResponseMetadata`，响应头和 trailers 见 `Result` 或 `StatusError` |
+| Rust | `CallContext.metadata`、`response_metadata` 及结果或状态字段 |
+| TypeScript 独立连接 | 调用选项 `metadata` 和 `onMetadata`，服务端使用 `setResponseMetadata` |
 
-逐调用 metadata 由原生 Go/Rust API 和独立 TypeScript RPC 连接提供，与可信连接身份、Bind 路由标签分别传递。Go 使用 `WithMetadata`、
-`RequestMetadata` 和 `SetResponseMetadata`，返回的 `Result`、`StatusError` 携带响应 metadata
-和 trailers；Rust 使用 `CallContext.metadata`、`response_metadata` 及结果或状态字段；
-TypeScript 使用调用选项 `metadata`、`onMetadata` 和服务端 context 的 `setResponseMetadata`。
-错误状态中非空的 metadata、trailers 分别优先于 context 中的同组数据，其余组使用 context 设置的值。
-每组最多 64 项、16 KiB，键使用小写字母、数字、`.`、`_`、`-`。Endpoint 的 `Observer`／
-`observer` 接收客户端和服务端的调用状态、值载荷与实际发送的 MRPC 字节，以及编码、排队、写出、响应等待、解码、handler 和 decision 耗时。
-写出记录 transport 写入接口的耗时，响应等待包含对端处理；物理字节不含 WebSocket/TLS 头。
-Go、Rust 的阶段耗时使用各自的 `Duration` 类型，TypeScript 的 `durationMs` 和阶段字段均以毫秒计。
-`phase` 区分调用与后续结果决策，`CallID`／`call_id`／`callId` 关联同一调用。
-Go、Rust 的 FFI Host 可配置 `Observer`／`observer`，TypeScript VM 使用 `rpcObserver`。默认关闭阶段计时，回调应快速返回。
+用 Endpoint 或 FFI Host 的 `Observer`（Rust 和 TypeScript 为 `observer`，TypeScript VM 为 `rpcObserver`）
+记录调用状态、载荷大小和阶段耗时。Endpoint 的发送字节数包含 MRPC 帧头，不含 WebSocket 和 TLS 开销。
+用会话号与调用号关联调用和结果决策。回调应快速返回。
 
 ## 容量与大文件传输
 
 | 范围 | 默认值 |
 | --- | --- |
+| Go 和 Rust Host | 1024 个会话，共享 128 MiB 和 256 个工作名额 |
+| 每个 Host 会话 | 跨绑定累计 16 MiB，在途调用和待决结果各 1024 个 |
 | 每个 Endpoint | 物理帧 1 MiB，单条逻辑消息 8 MiB，在途数据 16 MiB，待处理调用和结果各 1024 个 |
 | Go Gateway | 512 个连接，共享 128 MiB 缓冲和 256 个 handler 名额 |
 | Go Gateway 期限 | 读取 HTTP 头和协议握手各 5 秒，handler 和关停各 30 秒 |
 | Rust Gateway | 共享 512 MiB 缓冲和 1024 个 handler 名额 |
 
-`MaxInFlightBytes` 一半用于接收，另一半用于发送和保留结果，因此至少要设为 `MaxMessageBytes` 的两倍。
+Endpoint 的 `MaxInFlightBytes` 一半用于接收，另一半用于发送和保留结果，因此至少要设为 `MaxMessageBytes` 的两倍。
 接收方消费消息后归还额度，待确认结果占用额度直到决策或清理。传输层分帧仍受单条逻辑消息上限约束，
 消息大小包含协议字段。
-例如传输 1 GiB 文件时，可用 resource 的 `Read` 或 `Write` 每次传 256 KiB，逐块处理 `buf[:n]`。
-每块的编码结果还要满足 Host 和 [VM 边界限制](USAGE.md#program-与-instance)。
+Mini-Go 的文件和控制台按最多 256 KiB 一块读写，实际大小受绑定、消息封装和 [VM 边界限制](USAGE.md#program-与-instance) 约束。
+标准 provider 在读取前预留回复空间。容量不足时缩短读取或返回 `resource_exhausted`。
+传输 1 GiB 文件可用 `io.Copy` 或循环处理每次 `Read` 的 `buf[:n]`，先消费数据再处理错误。
+`ReadFile` 仍需容纳完整文件。Mini-Go 的 `ReadAt`、`Write` 和 `WriteAt` 自动分块，错误时返回已确认的长度。
+同一句柄上的逻辑写入按顺序进行，跨句柄写入可能交错。
+目录句柄按正数分页，短页后仍可能有数据。Mini-Go 的 `File.ReadDir(n)` 在 n ≤ 0 时汇集到 EOF，`os.ReadDir` 按名称排序。
+目录每个句柄最多暂存一项及其错误。同一会话的暂存上限为一条消息，另计入共享预算。读取、重定位或关闭时释放。
+无法暂存单项时，先交付已有条目，后续读取返回 `resource_exhausted`，可重新打开目录或重置游标。
+
+自定义 Go 和 Rust provider 可在契约中用 `option reserve_reply = "fileHandle.Read fileHandle.ReadAt";`
+为纯数据返回的 Final 方法预留回复空间，见[标准库契约](stdlib/host/os/types.mrpc)。
+用空格分隔 `服务名.方法名` 或 `资源名.方法名`，每项只写一次。处理函数应按实际额度限制读取量并留出编码开销。
+Go 用 `rpc.ReplyLimits(ctx)` 获取额度，预留调用通过 `SetResponseMetadata` 设置非空响应头或 trailers 会返回 `resource_exhausted`。
 
 Go 使用 `gateway.ServerOptions.Budget`，Rust 使用 `EndpointOptions.budget` 配置跨连接共享预算。
 共享预算为控制消息保留八分之一的字节额度。独立创建 Go Endpoint 时，`MaxCallDuration` 零值表示
@@ -233,16 +250,19 @@ Go 使用 `gateway.ServerOptions.Budget`，Rust 使用 `EndpointOptions.budget` 
 
 ## 远程连接与路由
 
-`rpc/router.Router` 按 labels、affinity 和权重选择 provider。绑定完成后固定所选实例，重新选择
+Go 的 `router.New(options)` 返回 `(*Router, error)`，默认配置可用 `router.NewDefault()`。
+Endpoint 在握手后按双方较小的 `MaxMethods` 分别限制方法、类型和标签数量。绑定超限返回
+`resource_exhausted`，调用方可以在同一连接上调整参数后重新绑定。
+`rpc/router.Router` 按标签、亲和键和权重选择 provider。绑定完成后固定所选实例，重新选择
 需要建立新客户端。Endpoint 支持 `ws://`、`wss://` 和 `ws+unix:///绝对路径`。
 
-启动 Gateway：
+在本地启动 Gateway。
 
 ```bash
 mini-go gateway -listen ws://127.0.0.1:8080/rpc
 ```
 
-脚本应用连接已发布的服务：
+脚本应用通过 Gateway 连接已发布的服务。
 
 ```bash
 mini-go -C ./consumer run -rpc ws://127.0.0.1:8080/rpc .
@@ -251,9 +271,7 @@ mini-go -C ./consumer run -rpc ws://127.0.0.1:8080/rpc .
 Go 应用可用 `gateway.Dial` 创建 Endpoint，并将其作为客户端 Binder 或 Mini-Go Host 的 fallback。
 Endpoint 由创建方关闭；`wss://` 监听还需要 `-tls-cert` 和 `-tls-key`。
 
-Go 应用通过 `gateway.ServerOptions` 配置[会话和共享预算](#容量与大文件传输)，CLI 可用 `-max-connections`、`-max-message-bytes`、
-`-max-in-flight-bytes`、`-max-shared-bytes`、`-max-shared-handlers`、`-header-timeout`、
-`-handshake-timeout`、`-handler-timeout` 和 `-shutdown-timeout`。
+Go 应用通过 `gateway.ServerOptions` 配置[会话和共享预算](#容量与大文件传输)，CLI 选项见 `mini-go gateway -h`。
 
 ## TypeScript / JavaScript
 
@@ -291,7 +309,7 @@ try {
 
 ## Rust
 
-启用 `rpc` 使用本地绑定、Router、Endpoint 和 FFI Host；远程传输增加 `rpc-gateway`：
+启用 `rpc` 使用本地绑定、Router、Endpoint 和 FFI Host。需要远程传输时再启用 `rpc-gateway`。
 
 ```bash
 mini-go rpc generate \
@@ -299,7 +317,8 @@ mini-go rpc generate \
 ```
 
 生成的 handler trait、provider、`LocalBinder`、客户端 `bind` 和 `gateway::dial` 构成 Rust 侧主要
-入口。应用应在关闭 Tokio runtime 前等待 Host、Endpoint 和 Router 完成 shutdown，详细 API 见
+入口。`Router::new` 返回 `Result`，显式配置的各项 `Limits` 必须为正数。
+应用应在关闭 Tokio runtime 前等待 Host、Endpoint 和 Router 完成 shutdown，详细 API 见
 [Rust 使用指南](playground/runtime-rust/USAGE.md)。
 
 ## 服务替换与关闭

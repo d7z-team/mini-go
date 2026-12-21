@@ -1,8 +1,8 @@
 package fmt
 
 import (
-	"io"
 	"errors"
+	"io"
 	"rpc"
 	"sync"
 )
@@ -32,9 +32,32 @@ func (consoleReader) Read(buffer []byte) (int, error) {
 
 type consoleWriter struct{}
 
+var writeMu sync.Mutex
+
 func (consoleWriter) Write(data []byte) (int, error) {
-	n, fault, err := hostConsole().Write(1, data)
-	return int(n), consoleError(fault, err)
+	writeMu.Lock()
+	defer writeMu.Unlock()
+	c := hostConsole()
+	chunk, err := c.client.ByteChunk(true)
+	if err != nil {
+		return 0, err
+	}
+	total := 0
+	for total < len(data) {
+		part := data[total:total + min(chunk, len(data) - total)]
+		n, fault, callErr := c.Write(1, part)
+		if n < 0 || n > int64(len(part)) {
+			return total, io.ErrShortWrite
+		}
+		total += int(n)
+		if err := consoleError(fault, callErr); err != nil {
+			return total, err
+		}
+		if int(n) != len(part) {
+			return total, io.ErrShortWrite
+		}
+	}
+	return total, nil
 }
 
 func consoleError(fault streamFault, err error) error {

@@ -51,7 +51,7 @@ func runCLIContext(ctx context.Context, args []string, stdout, stderr io.Writer)
 	case "dap":
 		return runDAPContext(environment.context(), environment, os.Stdin, stdout)
 	case "rpc":
-		return runRPC(environment, args[1:], stderr)
+		return runRPC(environment, args[1:], stdout, stderr)
 	default:
 		return fmt.Errorf("unknown command %q", args[0])
 	}

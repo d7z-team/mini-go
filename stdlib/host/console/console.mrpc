@@ -1,13 +1,17 @@
 syntax = "mrpc/v2";
 namespace std.fmt.v1;
+option reserve_reply = "console.Read console.Write";
 option mgo_package = "fmt";
 option go_package = "github.com/d7z-team/mini-go/stdlib/host/console;console";
 option go_prefix = "Fmt";
+option rust_module = "crate::stdlib_host::console_binding";
+option rust_runtime = "crate";
+option rust_prefix = "Fmt";
 message streamFault {
 	Code string = 1;
 	Message bytestring = 2;
 }
 service console {
-	Write(stream int64 = 1, data[] uint8 = 2) returns(count int64 = 1, fault streamFault = 2);
-	Read(size int64 = 1) returns(data[] uint8 = 1, fault streamFault = 2);
+	Write(stream int64 = 1, data []uint8 = 2) returns (count int64 = 1, fault streamFault = 2);
+	Read(size int64 = 1) returns (data []uint8 = 1, fault streamFault = 2);
 }

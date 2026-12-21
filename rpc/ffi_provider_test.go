@@ -62,6 +62,19 @@ func TestFFIProviderPublishesPullRequests(t *testing.T) {
 	if err := result.Accept(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	go func() {
+		_, err := routes.Call(t.Context(), Call{Method: method})
+		callError <- err
+	}()
+	lost := session.handleRequest(t.Context(), ffiRequest{Version: FFIProtocol, Operation: "accept", Lease: opened.Lease})
+	if lost.Discard == nil {
+		_ = session.Close()
+		t.Fatal("undelivered request leaves host caller pending")
+	}
+	lost.Discard()
+	if err := <-callError; codeOf(err) != CodeCanceled {
+		t.Fatalf("undelivered request returned %v", err)
+	}
 	if err := routes.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -84,14 +97,26 @@ func TestFFIProviderBoundsHandoffQueues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	other := method
+	other.ID, other.Name = method.Service+".Other", "Other"
 	opened := invokeFFI(context.Background(), t, session, ffiRequest{
 		Operation: "open_provider",
-		Contract:  testContract(method),
+		Contract:  testContract(method, other),
 	})
 	if opened.Code != "" {
 		t.Fatalf("open provider = %#v", opened)
 	}
 	provider := <-published
+	lease, err := provider.BindRPC(t.Context(), testBindRequest(method))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if _, err := lease.Invoke(ctx, other, nil); codeOf(err) != CodeUnavailable {
+		t.Fatalf("method outside bound contract: %v", err)
+	}
 	if cap(provider.events) >= provider.limits.MaxPendingCalls || cap(provider.cancel) != 1 {
 		t.Fatalf("provider queues are not bounded handoffs: events=%d cancel=%d", cap(provider.events), cap(provider.cancel))
 	}
@@ -263,6 +288,7 @@ func TestFFIProviderCommittedResponseWinsLaterCancellation(t *testing.T) {
 
 func TestFFIProviderCancellationQueueIsDemandAllocated(t *testing.T) {
 	provider := &ffiProvider{
+		limits:  normalizeLimits(Limits{MaxPendingCalls: 1}),
 		pending: make(map[uint64]*ffiProviderCall),
 		cancel:  make(chan struct{}, 1),
 		done:    make(chan struct{}),
@@ -315,7 +341,9 @@ func invokeFFI(ctx context.Context, t *testing.T, session *ffiSession, request f
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer call.Cancel()
+	if call != nil {
+		defer call.Cancel()
+	}
 	completed := <-result
 	if completed.Err != nil {
 		t.Fatal(completed.Err)

@@ -1,7 +1,9 @@
 package stdlib_test
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/d7z-team/mini-go/ffi"
@@ -23,7 +25,7 @@ func Run() string {
  code, _ := rpc.CodeOf(err)
  return code
 }`)
-	router := rpcrouter.New(rpcrouter.Options{})
+	router := rpcrouter.NewDefault()
 	host, err := rpc.NewHost(rpc.HostOptions{Fallback: router})
 	if err != nil {
 		t.Fatal(err)
@@ -128,5 +130,63 @@ func Run(output, files bool) bool {
 				t.Fatal("optional host behavior failed")
 			}
 		})
+	}
+}
+
+func TestStandardStreamsChunkAtBindingCapacity(t *testing.T) {
+	program := prepareStdlibRunProgram(t, "example/chunks", `package chunks
+import ("os";"fmt";"bytes";"io")
+func Run() string{
+ f,err:=os.Create("data")
+ if err!=nil{return err.Error()}
+ defer f.Close()
+ data:=bytes.Repeat([]byte{0,255,42},12000)
+ if n,err:=f.Write(data);err!=nil||n!=len(data){return fmt.Sprintf("write %d %v",n,err)}
+ if n,err:=f.WriteAt(data,1);err!=nil||n!=len(data){return fmt.Sprintf("writeat %d %v",n,err)}
+ buf:=make([]byte,len(data))
+ if n,err:=f.ReadAt(buf,1);err!=nil||n!=len(data)||!bytes.Equal(buf,data){return fmt.Sprintf("readat %d %v",n,err)}
+ if pos,err:=f.Seek(0,io.SeekCurrent);err!=nil||pos!=int64(len(data)){return fmt.Sprintf("cursor %d %v",pos,err)}
+ if n,err:=fmt.Print(string(data));err!=nil||n!=len(data){return fmt.Sprintf("print %d %v",n,err)}
+ entries,err:=os.ReadDir("dir")
+ if err!=nil||len(entries)!=300{return fmt.Sprintf("readdir %d %v",len(entries),err)}
+ return entries[0].Name()+entries[299].Name()
+}`)
+	files := map[string][]byte{}
+	for i := range 300 {
+		files[fmt.Sprintf("dir/%03d", i)] = nil
+	}
+	backend, err := oshost.NewMemoryFilesystem(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs, err := oshost.NewFilesystemProvider(backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	buffer := console.NewBuffer("")
+	streams, err := console.NewFmtConsoleProvider(buffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := rpc.NewHost(rpc.HostOptions{Providers: []rpc.Provider{fs, streams}, Limits: rpc.Limits{MaxMessageBytes: 16384}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.Close()
+	mux, err := ffi.NewMux(ffi.MuxRoute{Route: rpc.FFIRoute, Bridge: host})
+	if err != nil {
+		t.Fatal(err)
+	}
+	instance, err := program.Instantiate(t.Context(), minigoruntime.InstanceOptions{FFI: mux})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer instance.Close()
+	result, err := instance.Call(t.Context(), "run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if value, _ := result.Values[0].StringValue(); value != "000299" || buffer.Stdout() != string(bytes.Repeat([]byte{0, 255, 42}, 12000)) {
+		t.Fatalf("guest = %q, console length %d", value, len(buffer.Stdout()))
 	}
 }

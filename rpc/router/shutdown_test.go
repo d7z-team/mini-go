@@ -22,7 +22,7 @@ func TestForceShutdownWaitCancellationRetainsRunningHandler(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	router := New(Options{})
+	router := NewDefault()
 	registration, err := router.Register(provider, RegistrationOptions{})
 	if err != nil {
 		t.Fatal(err)

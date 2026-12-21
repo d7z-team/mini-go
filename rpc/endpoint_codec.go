@@ -48,6 +48,11 @@ func encodeEndpointFrame(frame endpointFrame, maxBytes int) ([]byte, error) {
 			encodeWireCall(&encoder, frame.Call)
 			encoder.Int(frame.Timeout)
 			encodeWireLabels(&encoder, frame.Metadata)
+			encoder.Uint(frame.Call.ReplyBytes)
+			if frame.Call.ReplyBytes != 0 {
+				encoder.Uint(frame.Call.ReplyDepth)
+				encoder.Uint(frame.Call.ReplyElements)
+			}
 		case "decision":
 			encoder.Bool(frame.Accept)
 			encoder.Int(frame.Timeout)
@@ -150,6 +155,15 @@ func decodeEndpointFrame(payload []byte, limits Limits) (endpointFrame, error) {
 			var labels map[string]string
 			labels, err = decodeWireLabels(decoder, 64)
 			frame.Metadata = Metadata(labels)
+			if err == nil && frame.Call != nil {
+				frame.Call.ReplyBytes, err = decoder.Uint()
+				if err == nil && frame.Call.ReplyBytes != 0 {
+					frame.Call.ReplyDepth, err = decoder.Uint()
+					if err == nil {
+						frame.Call.ReplyElements, err = decoder.Uint()
+					}
+				}
+			}
 		}
 	}
 	if err == nil {
