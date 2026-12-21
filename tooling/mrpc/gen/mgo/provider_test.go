@@ -17,7 +17,7 @@ import (
 )
 
 func TestGeneratedMiniGoProviderServesHostCalls(t *testing.T) {
-	modelFile, diagnostics := mrpc.Parse(mrpc.Source{Path: "counter.mrpc", Text: `syntax = "mrpc/v2";
+	modelFile, diagnostics := mrpc.Parse(mrpc.Source{Path: "counter.mrpc", Text: `syntax = "mrpc/v1";
 namespace example.counter.v1;
 option mgo_package = "example/counter";
 enum Step { Zero = 0; }
@@ -34,7 +34,7 @@ resource Counter { Next() returns (value Step = 1); Fork() returns (counter Coun
 	if err != nil {
 		t.Fatal(err)
 	}
-	file, diagnostics := mrpc.Parse(mrpc.Source{Path: "greeter.mrpc", Text: `syntax = "mrpc/v2";
+	file, diagnostics := mrpc.Parse(mrpc.Source{Path: "greeter.mrpc", Text: `syntax = "mrpc/v1";
 namespace example.greeter.v1;
 option mgo_package = "example/greeter";
 import model "example/counter.mrpc";

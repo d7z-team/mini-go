@@ -191,7 +191,7 @@ func TestMergeSourceSetsRejectsPackageOwnershipConflict(t *testing.T) {
 func TestTreeSourceSetClassifiesMRPCAsCodegenInput(t *testing.T) {
 	sources, err := NewTreeSourceSet("example/app", []TreeFile{
 		{Path: "app.mgo", Text: "package app\n"},
-		{Path: "service.mrpc", Text: `syntax = "mrpc/v2"; namespace example.app.v1; service API { Ping() returns (); }`},
+		{Path: "service.mrpc", Text: `syntax = "mrpc/v1"; namespace example.app.v1; service API { Ping() returns (); }`},
 		{Path: "data.json", Text: `{}`},
 	})
 	if err != nil {

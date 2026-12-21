@@ -1,4 +1,4 @@
-syntax = "mrpc/v2";
+syntax = "mrpc/v1";
 namespace std.os.v1;
 service environment {
 	Lookup(key bytestring = 1) returns (value bytestring = 1, found bool = 2);

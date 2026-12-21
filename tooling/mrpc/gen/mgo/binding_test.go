@@ -36,7 +36,7 @@ func (p *bindingCounter) BindRPC(ctx context.Context, request rpc.BindRequest) (
 }
 
 func TestGeneratedClientBindingAndRevisionOwnership(t *testing.T) {
-	file, diagnostics := mrpc.Parse(mrpc.Source{Path: "service.mrpc", Text: `syntax = "mrpc/v2";
+	file, diagnostics := mrpc.Parse(mrpc.Source{Path: "service.mrpc", Text: `syntax = "mrpc/v1";
 namespace example.binding;
 option mgo_package = "example/binding";
 service Service { Value() returns (value string = 1); }

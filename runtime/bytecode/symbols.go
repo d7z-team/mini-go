@@ -7,8 +7,8 @@ import (
 
 const (
 	SymbolsFormat   = "mini-go-program-symbols"
-	SymbolsVersion  = 2
-	SymbolsContract = "minigo.symbols.v2"
+	SymbolsVersion  = 1
+	SymbolsContract = "minigo.symbols.v1"
 )
 
 // ProgramSymbols contains optional source-level information for one exact

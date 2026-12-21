@@ -3,9 +3,9 @@ package mrpc
 
 const (
 	// Syntax is the accepted MRPC source language version.
-	Syntax = "mrpc/v2"
+	Syntax = "mrpc/v1"
 	// ProtocolDomain separates contract hashes from other content hashes.
-	ProtocolDomain = "minigo.mrpc.contract.v5"
+	ProtocolDomain = "minigo.mrpc.contract.v1"
 )
 
 // File is the parsed form of one MRPC source file.
@@ -33,7 +33,7 @@ type Enum struct {
 	Span     Span
 }
 
-// EnumValue declares one stable enum name and number.
+// EnumValue declares an enum name and its numeric value.
 type EnumValue struct {
 	Doc      string
 	Name     string
@@ -69,7 +69,7 @@ type Message struct {
 	Span     Span
 }
 
-// Field is one stable message, parameter, or result field.
+// Field describes a numbered message field, parameter, or result.
 type Field struct {
 	Doc      string
 	Name     string

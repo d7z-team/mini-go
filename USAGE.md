@@ -354,7 +354,6 @@ mini-go -C testdata/debug/source build -module sample -entry default=Answer \
 代码模式与 `-O 0/1/2` 正交，Fixed 仍允许修改变量和集合。Go 的 `Config`、`compiler.Options` 和
 `compiler.Request` 共用 `CodeMode`；DAP launch 可用 `codeMode` 选择同样的模式。
 每个输出必须指向不同路径，现有输出须为普通文件。可通过符号链接目录指定输出，路径检查会解析该目录。
-部署时按版本成组切换镜像和符号。升级工具链时从源码重新构建，回滚时恢复原 SDK 与同批产物。
 
 Go 嵌入方可直接调用 `(*compiler.Compiler).PrepareContext`，检查 `Checked.OK()`，然后分别用
 `bytecode.EncodeExecutionImage` 和 `bytecode.EncodeProgramSymbols` 编码结果。
@@ -375,7 +374,6 @@ mini-go build -O 2 -pgo /tmp/guest-profile.json -o program.json main.mgo
 
 Go 嵌入方可将 `Execution.GuestProfile()` 的 JSON 解码为 `compiler.Profile`，传入 `Config.Profile`、
 `compiler.Options.Profile` 或 `compiler.Request.Profile`。采样时为 Program 附加本次构建的符号。
-反馈按模块、函数与源码位置合并，跨 revision 的 PC 和采样顺序不参与身份。
 
 ## 编译缓存
 
@@ -396,17 +394,15 @@ mini-go cache verify
 mini-go cache clean
 ```
 
-缓存诊断与性能测量见[开发指南](DEVELOPMENT.md#缓存与性能)。
-
 ## 编辑器与调试
 
-[VS Code 扩展](vscode-ext/README.md)通过 `mini-go lsp` 提供诊断、补全、导航、重命名和格式化；
-DAP 提供启动、断点、暂停、单步、调用栈和变量。源码调试需要与 Program 匹配的独立符号。
+[VS Code 扩展](vscode-ext/README.md)通过 `mini-go lsp` 提供诊断、补全、导航、重命名和格式化。
+其他 LSP 客户端初始化时，在 `workspaceFolders` 中提供一个指向项目根目录的绝对 `file:` URI。
+
+`mini-go dap` 通过标准输入输出提供启动、断点、暂停、单步、调用栈和变量。源码调试需要与 Program 匹配的独立符号。
 
 调试器按 Go 转义规则显示字符串。Go 的调试事件与 `ProjectExecutionError` 使用 `runtime.DebugString`
 保留原始字节。JSON 对有效 UTF-8 使用字符串，对其余内容使用 `{"bytes":"..."}`，其中为标准 Base64。
-
-语言服务可直接使用 `compiler/language` 和 `compiler/service.Session`。
 
 ## Go 源码语义
 
@@ -448,7 +444,7 @@ var buf [unsafe.Sizeof(*h)]byte      // 8
 
 `Offsetof` 相对于选择器的直接接收者计算偏移。提升字段的路径可以经过嵌入值，经过嵌入指针时需显式选择指针字段。
 
-迁移时通过 `.mgo` 源码和逻辑模块映射提供包，并核对实际使用的标准库 API 与宿主能力。
+通过 `.mgo` 源码和逻辑模块映射提供包，并核对实际使用的标准库 API 与宿主能力。
 默认导入名来自依赖的 `package` 声明，例如 `import "math/rand/v2"` 后使用 `rand.Int()`。
 平台文件的选择由提供源码的宿主负责。使用要求见 [CLI](#cli)。
 

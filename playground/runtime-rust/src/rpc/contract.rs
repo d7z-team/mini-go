@@ -1,3 +1,4 @@
+use super::CONTRACT_PROTOCOL;
 use crate::ffi::Cancellation;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -6,12 +7,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
 
-pub const CONTRACT_PROTOCOL: &str = "minigo.rpc.contract.v4";
-pub const FFI_PROTOCOL: &str = "minigo.mrpc.ffi/v7";
-pub const FFI_ROUTE: &str = "minigo.mrpc/v2";
-pub const ENDPOINT_PROTOCOL: &str = "minigo.rpc.endpoint.v14";
-
-/// Stable wire codes. Status retains a String so unknown peer codes can be forwarded.
+/// RPC status codes used on the wire.
 pub mod codes {
     pub const UNKNOWN: &str = "unknown";
     pub const ABORTED: &str = "aborted";

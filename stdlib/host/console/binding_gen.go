@@ -9,7 +9,7 @@ import (
 	minigorpc "github.com/d7z-team/mini-go/rpc"
 )
 
-const MRPCContractID = "f582d0d792f423db3bd5eaaade3bb5f269f1139dd7ca8722d558f88b3d10508b"
+const MRPCContractID = "f8773548aa4d640f0d2d0ec86e445b9cff2b537b2f8472acf39d4d47072ae2ca"
 
 type FmtStreamFault struct {
 	Code    string

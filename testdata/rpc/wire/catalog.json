@@ -1,25 +1,25 @@
 {
   "bundle": {
     "import_path": "example/echo.mrpc",
-    "hash": "2455d70be1ba412b6f1b51376305a1ff0ca64a348997c55306beb727e204380f",
+    "hash": "c2d870f3a8ab419a899ad986dcfb94f6b9114d000904219cf323ed6399e9c730",
     "files": [
       {
         "path": "echo.mrpc",
-        "text": "syntax = \"mrpc/v2\"; namespace echo.v1; service Echo { Ping() returns (); }\n",
-        "hash": "4462e42eb1f02a026926c15780e3a02650dd20860a05d3fbbfc8b0a6b3e32752"
+        "text": "syntax = \"mrpc/v1\"; namespace echo.v1; service Echo { Ping() returns (); }\n",
+        "hash": "4f27a1a548176d28e2546d1e14018e89b502c70cc7f11178d4d46d97fe5bcf34"
       }
     ]
   },
   "publication": {
-    "protocol": "minigo.rpc.gateway.publication.v3",
+    "protocol": "minigo.rpc.gateway.publication.v1",
     "processID": "worker\u003c\u0026\u003e",
     "generation": 2,
-    "id": "ed306139fa9dcb6bbbc19cdc57c500bb4ff0f3c16639d150e2cc09f12ef4a7ff",
+    "id": "1afaa870733b450cc98814cfe0bf26742741b55636f14e7764075a0839bb8ff2",
     "providers": [
       {
         "id": "echo",
         "contract": {
-          "Protocol": "minigo.rpc.contract.v4",
+          "Protocol": "minigo.rpc.contract.v1",
           "Methods": [
             {
               "ID": "example.Echo.echo",
@@ -42,7 +42,7 @@
         "references": [
           {
             "import_path": "example/echo.mrpc",
-            "hash": "2455d70be1ba412b6f1b51376305a1ff0ca64a348997c55306beb727e204380f"
+            "hash": "c2d870f3a8ab419a899ad986dcfb94f6b9114d000904219cf323ed6399e9c730"
           }
         ]
       }

@@ -1,10 +1,11 @@
+import type { RPCFailure, RPCWorkerStats } from "./protocol";
 import {
   CONTRACT_PROTOCOL,
   ENDPOINT_PROTOCOL,
   FFI_PROTOCOL,
-  type RPCFailure,
-  type RPCWorkerStats,
-} from "./protocol";
+  FRAME_HEADER,
+  FRAGMENT_HEADER,
+} from "./protocol.generated";
 import { deferred, type Deferred } from "../deferred";
 import { EncodedValues, ValueEncoder, checkStringKind } from "./encoded";
 import { CallObservation, type CallMetrics } from "./observation";
@@ -27,8 +28,6 @@ const DRAIN = 15;
 const CREDIT = 16;
 const LEASE_BINDING = 1;
 const LEASE_OPERATION = 2;
-const HEADER = new Uint8Array([0x4d, 0x47, 0x52, 0x50, 2]);
-const FRAGMENT_HEADER = new Uint8Array([0x4d, 0x47, 0x52, 0x46, 1]);
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
@@ -570,7 +569,7 @@ interface WireTimeout {
 
 function encodeFrame(value: Frame, limit: number, timeout?: WireTimeout): Uint8Array {
   const encoder = new Encoder();
-  encoder.fixed(HEADER);
+  encoder.fixed(FRAME_HEADER);
   encoder.uint(value.kind);
   encoder.string(value.origin);
   encoder.uint(value.id);
@@ -656,7 +655,7 @@ function encodeFrame(value: Frame, limit: number, timeout?: WireTimeout): Uint8A
 
 function decodeFrame(payload: Uint8Array): Frame {
   const decoder = new Decoder(payload, limits.maxMessageBytes);
-  if (!equalBytes(decoder.fixed(5), HEADER))
+  if (!equalBytes(decoder.fixed(FRAME_HEADER.length), FRAME_HEADER))
     throw new RPCError("protocol", "invalid RPC frame header");
   const value = frame(decoder.number());
   value.origin = decoder.string();
@@ -1084,7 +1083,7 @@ class Assembly {
 
   push(payload: Uint8Array): Uint8Array | undefined {
     const decoder = new Decoder(payload, limits.maxFrameBytes);
-    if (!equalBytes(decoder.fixed(5), FRAGMENT_HEADER))
+    if (!equalBytes(decoder.fixed(FRAGMENT_HEADER.length), FRAGMENT_HEADER))
       throw new RPCError("protocol", "invalid RPC fragment header");
     const id = decoder.number();
     const total = decoder.number();
@@ -1438,14 +1437,14 @@ export class RPCEndpoint {
     if (this.closed) return;
     try {
       const header = new Decoder(fragment, limits.maxFrameBytes);
-      if (!equalBytes(header.fixed(5), FRAGMENT_HEADER))
+      if (!equalBytes(header.fixed(FRAGMENT_HEADER.length), FRAGMENT_HEADER))
         throw new RPCError("protocol", "invalid RPC fragment header");
       const id = header.number(),
         total = header.number(),
         offset = header.number();
       if (id && !offset) {
         const prefix = new Decoder(header.fixed(header.remaining), limits.maxMessageBytes);
-        if (!equalBytes(prefix.fixed(5), HEADER))
+        if (!equalBytes(prefix.fixed(FRAME_HEADER.length), FRAME_HEADER))
           throw new RPCError("protocol", "invalid RPC frame header");
         const kind = prefix.number();
         prefix.string();

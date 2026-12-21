@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	SnapshotProtocol     = "minigo.rpc.gateway.snapshot.v2"
+	SnapshotProtocol     = "minigo.rpc.gateway.snapshot.v1"
 	maxCatalogReferences = 4096
 )
 

@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	PublicationProtocol     = "minigo.rpc.gateway.publication.v3"
+	PublicationProtocol     = "minigo.rpc.gateway.publication.v1"
 	maxPublishedProviders   = 1024
 	maxProviderReferences   = 4096
 	maxProviderLabels       = 256

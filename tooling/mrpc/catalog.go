@@ -18,7 +18,7 @@ type Catalog struct {
 	ContractID   string
 }
 
-// ResourceTypeID returns the stable wire identity of one resource declaration.
+// ResourceTypeID returns the wire identity of a resource in this catalog.
 func (c Catalog) ResourceTypeID(name string) string {
 	sum := sha256.Sum256([]byte(ProtocolDomain + "\x00resource\x00" + c.ContractID + "\x00" + name))
 	return hex.EncodeToString(sum[:])

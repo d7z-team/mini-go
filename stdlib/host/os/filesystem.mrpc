@@ -1,4 +1,4 @@
-syntax = "mrpc/v2";
+syntax = "mrpc/v1";
 namespace std.os.v1;
 service filesystem {
 	Open(name bytestring = 1, flag int64 = 2, perm uint32 = 3) returns (file fileHandle = 1, fault operationFault = 2);

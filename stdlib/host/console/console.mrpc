@@ -1,4 +1,4 @@
-syntax = "mrpc/v2";
+syntax = "mrpc/v1";
 namespace std.fmt.v1;
 option reserve_reply = "console.Read console.Write";
 option mgo_package = "fmt";

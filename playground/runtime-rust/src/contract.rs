@@ -202,7 +202,7 @@ pub fn execution_image_hash(image: &crate::contract_generated::ExecutionImage) -
         hash.update(value.as_bytes());
     }
     let mut hash = Sha256::new();
-    hash.update(b"minigo.image.manifest.v2\0");
+    hash.update(crate::contract_generated::IMAGE_HASH_DOMAIN);
     text(&mut hash, &image.format);
     hash.update((image.version as u64).to_le_bytes());
     text(&mut hash, &image.compiler_id);

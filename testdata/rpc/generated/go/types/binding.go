@@ -11,7 +11,7 @@ import (
 	minigorpc "github.com/d7z-team/mini-go/rpc"
 )
 
-const MRPCContractID = "1f0767f90bc39fbcb6c278ade7351bc104dd95675dd56a671fe51a0a1614ebe0"
+const MRPCContractID = "662446060123581a222d04daa461fb942bd3861034df9c304a79ed20a1d9613c"
 
 type Mode int32
 
@@ -798,10 +798,10 @@ func NewCounterClient(ctx context.Context, routes *minigorpc.RouteSet, value min
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if value.Type == "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313" && value.Resource == nil && value.Data == nil {
+	if value.Type == "d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641" && value.Resource == nil && value.Data == nil {
 		return nil, nil
 	}
-	if value.Type != "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313" || value.Resource == nil || value.Resource.TypeHash != "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313" {
+	if value.Type != "d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641" || value.Resource == nil || value.Resource.TypeHash != "d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641" {
 		return nil, minigorpc.StatusError{Code: minigorpc.CodeProtocol, Message: "invalid resource value"}
 	}
 	handle, err := routes.BindResource(*value.Resource)
@@ -812,21 +812,21 @@ func NewCounterClient(ctx context.Context, routes *minigorpc.RouteSet, value min
 }
 func ReferenceCounter(ctx context.Context, routes *minigorpc.RouteSet, value *CounterClient) (minigorpc.Value, error) {
 	if value == nil {
-		return minigorpc.Value{Type: "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313"}, nil
+		return minigorpc.Value{Type: "d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641"}, nil
 	}
 	return value.state.Reference(ctx, routes)
 }
 func ExportCounter(ctx context.Context, handler CounterHandler) (minigorpc.Value, error) {
 	if handler == nil {
-		return minigorpc.Value{Type: "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313"}, nil
+		return minigorpc.Value{Type: "d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641"}, nil
 	}
-	return minigorpc.Export(ctx, &mrpcCounterResource{handler: handler}, "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313")
+	return minigorpc.Export(ctx, &mrpcCounterResource{handler: handler}, "d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641")
 }
 func ResolveCounter(ctx context.Context, value minigorpc.Value) (CounterHandler, error) {
-	if value.Type == "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313" && value.Resource == nil && value.Data == nil {
+	if value.Type == "d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641" && value.Resource == nil && value.Data == nil {
 		return nil, nil
 	}
-	if value.Type != "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313" || value.Resource == nil || value.Resource.TypeHash != "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313" {
+	if value.Type != "d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641" || value.Resource == nil || value.Resource.TypeHash != "d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641" {
 		return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: "resource type mismatch"}
 	}
 	resource, err := minigorpc.Resolve(ctx, *value.Resource)
@@ -934,7 +934,7 @@ func (c *CounterClient) Add(ctx context.Context, arg0 int64) (out0 int64, err er
 		err = encodeErr
 		return
 	}
-	result, callErr := c.state.RouteSet().Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: MRPCContractID, ResourceTypeHash: "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", Final: true}, Receiver: receiverValue.Resource, Encoded: arguments})
+	result, callErr := c.state.RouteSet().Call(ctx, minigorpc.Call{Method: minigorpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: MRPCContractID, ResourceTypeHash: "d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641", Final: true}, Receiver: receiverValue.Resource, Encoded: arguments})
 	if callErr != nil {
 		err = callErr
 		return
@@ -968,9 +968,8 @@ func (c *CounterClient) Close(ctx context.Context) error {
 }
 func Contract() minigorpc.Contract {
 	return minigorpc.Contract{Protocol: minigorpc.ContractProtocol, Methods: []minigorpc.Method{
-		minigorpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: MRPCContractID, ResourceTypeHash: "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", Final: true},
+		minigorpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: MRPCContractID, ResourceTypeHash: "d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641", Final: true},
 	}, ValueTypes: []string{
-		"837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313",
 		"bool",
 		"bytestring",
 		"complex128",
@@ -978,6 +977,7 @@ func Contract() minigorpc.Contract {
 		"conformance.types.v1.Details",
 		"conformance.types.v1.Mode",
 		"conformance.types.v1.Scalars",
+		"d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641",
 		"float32",
 		"float64",
 		"int16",

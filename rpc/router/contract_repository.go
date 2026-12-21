@@ -16,6 +16,9 @@ import (
 	"github.com/d7z-team/mini-go/rpc"
 )
 
+// BundleHashDomain includes the NUL separator before the canonical MRPC source bundle.
+const BundleHashDomain = "minigo.mrpc.bundle.v1\x00"
+
 // ContractReference identifies one immutable MRPC source bundle.
 type ContractReference struct {
 	ImportPath string `json:"import_path"`
@@ -86,7 +89,7 @@ func normalizeMRPCBundle(bundle *MRPCBundle, compute bool) error {
 	if err != nil {
 		return err
 	}
-	sum := sha256.Sum256(append([]byte("minigo.mrpc.bundle.v1\x00"), encoded...))
+	sum := sha256.Sum256(append([]byte(BundleHashDomain), encoded...))
 	hash := hex.EncodeToString(sum[:])
 	if !compute && bundle.Hash != hash {
 		return errors.New("MRPC bundle hash mismatch")

@@ -165,7 +165,7 @@ func analyzePackages(request AnalysisRequest, retainFacts bool) (AnalysisResult,
 				dependencyTypes = append(dependencyTypes, pkg)
 			}
 		}
-		identityWriter := identity.New("mini-go/analysis-exports/binary/v3")
+		identityWriter := identity.New("mini-go/analysis-exports/binary/v1")
 		identityWriter.String(header.Package)
 		identityWriter.Bool(exports[modulePath] != nil)
 		identityWriter.Uint(uint64(len(exports[modulePath])))

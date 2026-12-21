@@ -43,9 +43,8 @@ async function start() {
 }
 
 function reportStartupError(error) {
-    vscode.window.showErrorMessage(
-        `Mini-Go 语言服务器启动失败。请检查 PATH 或 mini-go.lsp.path 设置。\n${error.message}`,
-    );
+    const hint = error.code === 'ENOENT' ? '请检查 PATH 或 mini-go.lsp.path 设置。' : '';
+    vscode.window.showErrorMessage(`Mini-Go 语言服务器启动失败。${hint}\n${error.message}`);
 }
 
 function restart() {

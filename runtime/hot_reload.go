@@ -76,7 +76,7 @@ func (p *PatchPlan) Close() error {
 	return nil
 }
 
-// PatchError reports a stable hot-update failure category.
+// PatchError reports the reason a hot update failed.
 type PatchError struct {
 	Code    string
 	Message string

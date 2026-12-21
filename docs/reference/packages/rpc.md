@@ -125,7 +125,7 @@ Package rpc provides the transport-neutral support used by generated MRPC client
 ### const ContractProtocol
 
 ```go
-const ContractProtocol = "minigo.rpc.contract.v4"
+const ContractProtocol = "minigo.rpc.contract.v1"
 ```
 
 ContractProtocol identifies generated MRPC method contracts.
@@ -748,7 +748,7 @@ Value is the associated map value.
 type Method struct { ... }
 ```
 
-Method is the stable identity of one generated MRPC method.
+Method identifies a generated MRPC method within its contract.
 
 #### field Method.ID
 

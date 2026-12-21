@@ -1,9 +1,30 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "vitest";
-import { RPCEndpoint, Schema, decodeRPCWireValues, limits } from "../src/rpc/endpoint";
+import {
+  RPCEndpoint,
+  Schema,
+  decodeRPCFfiRequest,
+  decodeRPCWireValues,
+  encodeRPCFfiResponse,
+  limits,
+} from "../src/rpc/endpoint";
+import { CONTRACT_PROTOCOL, FFI_PROTOCOL } from "../src/rpc/protocol.generated";
 import { flushRPCSocket } from "../src/rpc/transport";
 import { deferred } from "../src/deferred";
+
+test("FFI lease close matches the shared request and reply", async () => {
+  const cases = JSON.parse(
+    await readFile(new URL("../../../testdata/rpc/wire/envelopes.json", import.meta.url), "utf8"),
+  );
+  const request = cases.find((item) => item.name === "close-lease-seven");
+  const reply = cases.find((item) => item.name === "lease-seven-reply");
+  const { version, operation, lease } = decodeRPCFfiRequest(Buffer.from(request.hex, "hex"));
+  assert.equal(version, FFI_PROTOCOL);
+  assert.equal(operation, "close");
+  assert.equal(lease, 7);
+  assert.equal(Buffer.from(encodeRPCFfiResponse({ lease })).toString("hex"), reply.hex);
+});
 
 test("binding schema preserves the shared wire corpus", async () => {
   const cases = JSON.parse(
@@ -138,7 +159,7 @@ test("65-fragment calls retain buffer ownership and share the data lane fairly",
     final: true,
   };
   const contract = {
-    protocol: "minigo.rpc.contract.v4",
+    protocol: CONTRACT_PROTOCOL,
     methods: [method],
     valueTypes: ["[]uint8"],
   };
@@ -289,7 +310,7 @@ test("binding grants follow full method identity and invalid metadata stays loca
     resourceTypeHash: "",
     final: true,
   }));
-  const contract = { protocol: "minigo.rpc.contract.v4", methods };
+  const contract = { protocol: CONTRACT_PROTOCOL, methods };
   const calls = [],
     closed = [];
   let delivery = Uint8Array.of(64, 2, 0, 20, 0, 42);

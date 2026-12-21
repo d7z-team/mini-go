@@ -32,7 +32,7 @@ func TestSharedEnvelopeWire(t *testing.T) {
 				var value ffiRequest
 				value, err = decodeFFIRequest(wire, Limits{})
 				if err == nil {
-					if value.Operation != "close" || value.Lease != 7 {
+					if value.Version != FFIProtocol || value.Operation != "close" || value.Lease != 7 {
 						t.Fatalf("request: %+v", value)
 					}
 					encoded = encodeFFIRequest(value)
@@ -41,7 +41,7 @@ func TestSharedEnvelopeWire(t *testing.T) {
 				var value ffiResponse
 				value, err = decodeFFIResponse(wire)
 				if err == nil {
-					if value.Lease != 7 {
+					if value.Version != FFIProtocol || value.Lease != 7 {
 						t.Fatalf("reply: %+v", value)
 					}
 					encoded = encodeFFIResponse(value)
@@ -108,6 +108,12 @@ func TestSharedControlFrames(t *testing.T) {
 			}
 			if frame.Kind != fixture.Kind || frame.ID != fixture.ID || frame.TargetID != fixture.Target || frame.Binding != fixture.Binding || frame.Reply != fixture.Reply || string(frame.Code) != fixture.Code {
 				t.Fatalf("frame: %+v", frame)
+			}
+			if frame.Kind == "hello" && frame.Protocol != EndpointProtocol {
+				t.Fatalf("endpoint protocol = %q, want %q", frame.Protocol, EndpointProtocol)
+			}
+			if frame.Kind == "bind" && !frame.Reply && (frame.Contract == nil || frame.Contract.Protocol != ContractProtocol) {
+				t.Fatalf("binding contract = %+v, want protocol %q", frame.Contract, ContractProtocol)
 			}
 			encoded, err := encodeEndpointFrame(frame, NormalizeLimits(Limits{}).MaxMessageBytes)
 			if err != nil {

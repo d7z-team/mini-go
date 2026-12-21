@@ -3,6 +3,7 @@ package cache
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -151,10 +152,13 @@ func TestLookupTreatsCorruptOutputAsMiss(t *testing.T) {
 	if _, err := store.StoreCompile(input.Prepare(), mustCompiledPackage(t, artifact)); err != nil {
 		t.Fatal(err)
 	}
-	actionID, _ := input.ID()
-	entry, found, _ := backend.GetAction(actionID)
-	if !found {
-		t.Fatal("stored action missing")
+	actionID, err := input.ID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, found, err := backend.GetAction(actionID)
+	if err != nil || !found {
+		t.Fatalf("stored action: found %v, error %v", found, err)
 	}
 	backend.output = entry.Output
 	backend.data = []byte(`{"format":"broken"}`)
@@ -164,44 +168,52 @@ func TestLookupTreatsCorruptOutputAsMiss(t *testing.T) {
 	}
 }
 
-func TestLookupRejectsInvalidPackageState(t *testing.T) {
+func cacheWithState(t *testing.T, id ActionID, data []byte) Cache {
+	t.Helper()
 	backend := NewMemoryBackend()
-	store := New(backend)
-	input := testCacheAction("example/main", "main", nil, nil)
-	actionID, _ := input.ID()
-	data := []byte(`{"format":"mini-go-package-state","version":8,"artifact":{},"export_data":{},"extra":true}`)
-	outputID := OutputIDFor(data)
-	_ = backend.PutOutput(outputID, data)
-	_ = backend.PutAction(actionID, Entry{Output: outputID, Size: int64(len(data))})
-	lookup, err := store.LookupCompile(input.Prepare())
+	output := OutputIDFor(data)
+	if err := backend.PutOutput(output, data); err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.PutAction(id, Entry{Output: output, Size: int64(len(data))}); err != nil {
+		t.Fatal(err)
+	}
+	return New(backend)
+}
+
+func TestLookupRejectsInvalidPackageState(t *testing.T) {
+	input := testCacheAction("example/main", "main", nil, nil).Prepare()
+	actionID, err := input.ID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := fmt.Appendf(nil, `{"format":%q,"version":%d,"artifact":{},"export_data":{},"extra":true}`, packageStateFormat, packageStateVersion)
+	lookup, err := cacheWithState(t, actionID, data).LookupCompile(input)
 	if err != nil || lookup.Hit || lookup.Reason != "package state invalid" {
 		t.Fatalf("LookupCompile = %#v, %v", lookup, err)
 	}
 }
 
 func TestLookupCompileManifestRejectsInvalidState(t *testing.T) {
-	backend := NewMemoryBackend()
-	store := New(backend)
-	input := testCacheAction("example/main", "main", nil, nil)
-	actionID, err := packageManifestActionID(input.Prepare())
+	input := testCacheAction("example/main", "main", nil, nil).Prepare()
+	actionID, err := packageManifestActionID(input)
 	if err != nil {
 		t.Fatal(err)
 	}
-	data := []byte(`{"format":"mini-go-package-manifest","version":2,"artifact_hash":"bad","export_hash":"bad"}`)
-	outputID := OutputIDFor(data)
-	if err := backend.PutOutput(outputID, data); err != nil {
+	data, err := canonicalJSON(packageManifestState{
+		Format: packageManifestFormat, Version: packageManifestVersion,
+		ArtifactHash: "bad", ExportHash: "bad",
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := backend.PutAction(actionID, Entry{Output: outputID, Size: int64(len(data))}); err != nil {
-		t.Fatal(err)
-	}
-	lookup, err := store.LookupCompileManifest(input.Prepare())
+	lookup, err := cacheWithState(t, actionID, data).LookupCompileManifest(input)
 	if err != nil || lookup.Hit || lookup.Reason != "package manifest invalid" {
 		t.Fatalf("LookupCompileManifest = %#v, %v", lookup, err)
 	}
 }
 
-func TestCompileActionChangesMiss(t *testing.T) {
+func TestChangedDependencyExportMissesCompileCache(t *testing.T) {
 	store := New(NewMemoryBackend())
 	input := testCacheAction("example/main", "main", nil, []Dependency{{ModulePath: "example/lib", ExportHash: "old-export"}})
 	artifact := ir.NewArtifact("example/main", "main")
@@ -209,13 +221,10 @@ func TestCompileActionChangesMiss(t *testing.T) {
 	if _, err := store.StoreCompile(input.Prepare(), mustCompiledPackage(t, artifact)); err != nil {
 		t.Fatal(err)
 	}
-	for _, changed := range []Action{
-		testCacheAction("example/main", "main", nil, []Dependency{{ModulePath: "example/lib", ExportHash: "new-export"}}),
-	} {
-		lookup, err := store.LookupCompile(changed.Prepare())
-		if err != nil || lookup.Hit {
-			t.Fatalf("changed action lookup = %#v, %v", lookup, err)
-		}
+	changed := testCacheAction("example/main", "main", nil, []Dependency{{ModulePath: "example/lib", ExportHash: "new-export"}})
+	lookup, err := store.LookupCompile(changed.Prepare())
+	if err != nil || lookup.Hit {
+		t.Fatalf("changed action lookup = %#v, %v", lookup, err)
 	}
 }
 

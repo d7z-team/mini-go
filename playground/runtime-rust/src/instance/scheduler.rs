@@ -146,8 +146,7 @@ impl Resource {
         }
     }
 
-    // Keep the page descriptor flat at this boundary; it mirrors the
-    // serialized RS01 channel state and avoids a second compatibility struct.
+    // The parameters mirror the serialized RS01 channel state.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn from_page_channel(
         pool: &crate::managed_storage::StorageWorkerPool,

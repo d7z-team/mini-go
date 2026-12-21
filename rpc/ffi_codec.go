@@ -5,7 +5,7 @@ import (
 )
 
 // FFIProtocol identifies the binary MRPC envelope carried by FFIRoute.
-const FFIProtocol = "minigo.mrpc.ffi/v7"
+const FFIProtocol = "minigo.mrpc.ffi/v1"
 
 type ffiRequest struct {
 	Version      string

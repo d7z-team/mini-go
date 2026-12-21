@@ -9,8 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{Semaphore, oneshot, watch};
 
-pub const PUBLICATION_PROTOCOL: &str = "minigo.rpc.gateway.publication.v3";
-pub use super::catalog::SNAPSHOT_PROTOCOL;
+pub use super::protocol_generated::PUBLICATION_PROTOCOL;
 
 impl From<&Method> for wire::Method {
     fn from(value: &Method) -> Self {

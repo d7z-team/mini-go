@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -41,20 +42,12 @@ func TestPrepareActionStoresValidatedOutput(t *testing.T) {
 
 func TestLookupPrepareRejectsInvalidState(t *testing.T) {
 	action, _ := testPreparedOutput(t)
-	backend := NewMemoryBackend()
 	actionID, err := action.ID()
 	if err != nil {
 		t.Fatal(err)
 	}
-	data := []byte(`{"format":"mini-go-prepare-state","version":1,"image":{},"extra":true}`)
-	outputID := OutputIDFor(data)
-	if err := backend.PutOutput(outputID, data); err != nil {
-		t.Fatal(err)
-	}
-	if err := backend.PutAction(actionID, Entry{Output: outputID, Size: int64(len(data))}); err != nil {
-		t.Fatal(err)
-	}
-	lookup, err := New(backend).LookupPrepare(action)
+	data := fmt.Appendf(nil, `{"format":%q,"version":%d,"image":{},"extra":true}`, prepareStateFormat, prepareStateVersion)
+	lookup, err := cacheWithState(t, actionID, data).LookupPrepare(action)
 	if err != nil || lookup.Hit || lookup.Reason != "prepare state invalid" {
 		t.Fatalf("LookupPrepare = %#v, %v", lookup, err)
 	}
@@ -101,15 +94,7 @@ func TestLookupPrepareRejectsMismatchedArtifactAndEntryIdentity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			backend := NewMemoryBackend()
-			outputID := OutputIDFor(stateJSON)
-			if err := backend.PutOutput(outputID, stateJSON); err != nil {
-				t.Fatal(err)
-			}
-			if err := backend.PutAction(actionID, Entry{Output: outputID, Size: int64(len(stateJSON))}); err != nil {
-				t.Fatal(err)
-			}
-			lookup, err := New(backend).LookupPrepare(action)
+			lookup, err := cacheWithState(t, actionID, stateJSON).LookupPrepare(action)
 			if err != nil || lookup.Hit {
 				t.Fatalf("LookupPrepare = %#v, %v", lookup, err)
 			}
@@ -139,15 +124,7 @@ func TestLookupPrepareRejectsMismatchedActionBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	backend := NewMemoryBackend()
-	outputID := OutputIDFor(stateJSON)
-	if err := backend.PutOutput(outputID, stateJSON); err != nil {
-		t.Fatal(err)
-	}
-	if err := backend.PutAction(actionID, Entry{Output: outputID, Size: int64(len(stateJSON))}); err != nil {
-		t.Fatal(err)
-	}
-	lookup, err := New(backend).LookupPrepare(action)
+	lookup, err := cacheWithState(t, actionID, stateJSON).LookupPrepare(action)
 	if err != nil || lookup.Hit || lookup.Reason != "prepare state action mismatch" {
 		t.Fatalf("LookupPrepare = %#v, %v", lookup, err)
 	}

@@ -1,4 +1,4 @@
-import { PACKAGE_BINARY_SCHEMA } from "./contract.generated";
+import { PACKAGE_BINARY_MAGIC, PACKAGE_BINARY_SCHEMA } from "./contract.generated";
 import { fail, JsonNumber, parseJsonValue, type JsonValue } from "./json";
 
 type Shape = string | readonly ["pointer" | "slice", Shape];
@@ -119,7 +119,7 @@ export function decodePackageBinary(text: string): Record<string, JsonValue> {
   } catch {
     return fail("invalid package base64", "package");
   }
-  if (bytes.length < 8 || bytes[0] !== 77 || bytes[1] !== 71 || bytes[2] !== 66 || bytes[3] !== 6)
+  if (bytes.length < 8 || !PACKAGE_BINARY_MAGIC.every((byte, i) => byte === bytes[i]))
     fail("invalid binary package version", "package");
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const count = view.getUint32(4, true);
@@ -268,7 +268,7 @@ export function encodePackageBinary(artifact: Record<string, unknown>): string {
   const bytes = new Uint8Array(
     header + sections.reduce((total, section) => total + section.length, 0),
   );
-  bytes.set([77, 71, 66, 6]);
+  bytes.set(PACKAGE_BINARY_MAGIC);
   const view = new DataView(bytes.buffer);
   view.setUint32(4, sections.length, true);
   let at = header;

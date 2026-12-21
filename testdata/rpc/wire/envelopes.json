@@ -1,16 +1,16 @@
 [
   {
-    "hex": "126d696e69676f2e6d7270632e6666692f763505636c6f73650007000000000000000000000000000000000000",
+    "hex": "126d696e69676f2e6d7270632e6666692f763105636c6f73650007000000000000000000000000000000000000",
     "kind": "ffi-request",
     "name": "close-lease-seven"
   },
   {
-    "hex": "126d696e69676f2e6d7270632e6666692f763500070000000000000000000000",
+    "hex": "126d696e69676f2e6d7270632e6666692f763100070000000000000000000000",
     "kind": "ffi-response",
     "name": "lease-seven-reply"
   },
   {
-    "hex": "4d4752500202017000000000",
+    "hex": "4d4752500102017000000000",
     "kind": "endpoint",
     "name": "ready-from-p"
   },
@@ -26,7 +26,7 @@
     "name": "truncated-request"
   },
   {
-    "hex": "126d696e69676f2e6d7270632e6666692f763300070000000000000000000001",
+    "hex": "126d696e69676f2e6d7270632e6666692f763100070000000000000000000001",
     "invalid": true,
     "kind": "ffi-response",
     "name": "trailing-reply"
@@ -38,7 +38,7 @@
     "name": "unsupported-envelope-version"
   },
   {
-    "hex": "4d475250028200017000000000",
+    "hex": "4d475250018200017000000000",
     "invalid": true,
     "kind": "endpoint",
     "name": "noncanonical-kind"

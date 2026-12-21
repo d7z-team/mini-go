@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/d7z-team/mini-go/tooling/fileoutput"
 	sourceformat "github.com/d7z-team/mini-go/tooling/format"
 	"github.com/d7z-team/mini-go/tooling/mrpc"
 	gogen "github.com/d7z-team/mini-go/tooling/mrpc/gen/go"
@@ -51,7 +52,7 @@ func runRPC(environment commandEnvironment, args []string, stdout, stderr io.Wri
 	if err != nil {
 		return err
 	}
-	var outputs []atomicFile
+	var outputs []fileoutput.File
 	if output := strings.TrimSpace(*mgoOutput); output != "" {
 		generated, err := mgogen.Generate(catalog, mgogen.Options{Package: *mgoPackage})
 		if err != nil {
@@ -62,14 +63,14 @@ func runRPC(environment commandEnvironment, args []string, stdout, stderr io.Wri
 			return fmt.Errorf("format generated Mini-Go MRPC: %s", formatted.Diagnostics[0].Message)
 		}
 		generated = []byte(formatted.Text)
-		outputs = append(outputs, atomicFile{path: environment.path(output), data: generated, mode: 0o644})
+		outputs = append(outputs, fileoutput.File{Path: environment.path(output), Data: generated})
 	}
 	if output := strings.TrimSpace(*goOutput); output != "" {
 		generated, err := gogen.Generate(catalog, gogen.Options{Package: *goPackage, Prefix: *goPrefix})
 		if err != nil {
 			return err
 		}
-		outputs = append(outputs, atomicFile{path: environment.path(output), data: generated, mode: 0o644})
+		outputs = append(outputs, fileoutput.File{Path: environment.path(output), Data: generated})
 	}
 	if output := strings.TrimSpace(*rustOutput); output != "" {
 		generated, err := rustgen.Generate(catalog, rustgen.Options{Module: *rustModule, Runtime: *rustRuntime, Prefix: *rustPrefix})
@@ -84,16 +85,16 @@ func runRPC(environment commandEnvironment, args []string, stdout, stderr io.Wri
 		if err != nil {
 			return fmt.Errorf("format generated Rust MRPC: %w: %s", err, diagnostic.String())
 		}
-		outputs = append(outputs, atomicFile{path: environment.path(output), data: formatted, mode: 0o644})
+		outputs = append(outputs, fileoutput.File{Path: environment.path(output), Data: formatted})
 	}
 	if output := strings.TrimSpace(*typescriptOutput); output != "" {
 		generated, err := typescriptgen.Generate(catalog, typescriptgen.Options{Runtime: *typescriptRuntime, Prefix: *typescriptPrefix})
 		if err != nil {
 			return err
 		}
-		outputs = append(outputs, atomicFile{path: environment.path(output), data: generated, mode: 0o644})
+		outputs = append(outputs, fileoutput.File{Path: environment.path(output), Data: generated})
 	}
-	return writeFilesAtomically(outputs)
+	return fileoutput.WriteBatch(0o644, outputs...)
 }
 
 func loadRPCCatalog(environment commandEnvironment, names []string, root string) (mrpc.Catalog, error) {

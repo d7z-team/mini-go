@@ -4,19 +4,22 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"strings"
 	"testing"
 	"testing/fstest"
 
+	"github.com/d7z-team/mini-go/rpc"
 	"github.com/d7z-team/mini-go/runtime/bytecode"
+	"github.com/d7z-team/mini-go/tooling/mrpc"
 )
 
 func TestDistributedManifests(t *testing.T) {
 	for _, name := range []string{"rpc", "runtime", "stdlib-host"} {
 		t.Run(name, func(t *testing.T) {
 			root := os.DirFS("../../testdata/" + name)
-			data, err := os.ReadFile("../../testdata/" + name + "/manifest.json")
+			data, err := fs.ReadFile(root, "manifest.json")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -28,6 +31,14 @@ func TestDistributedManifests(t *testing.T) {
 				// The native Rust suite prepares and validates its own image.
 				if _, err := fs.Stat(root, "stdlib.json.gz"); errors.Is(err, fs.ErrNotExist) {
 					delete(manifest.Files, "stdlib.json.gz")
+				}
+			} else {
+				want := map[string]string{
+					"mrpc": mrpc.ProtocolDomain, "rpc": rpc.ContractProtocol,
+					"ffi": rpc.FFIProtocol, "endpoint": rpc.EndpointProtocol,
+				}
+				if !maps.Equal(manifest.Protocols, want) {
+					t.Fatalf("manifest protocols = %v, want %v", manifest.Protocols, want)
 				}
 			}
 			if err := manifest.Validate(root); err != nil {

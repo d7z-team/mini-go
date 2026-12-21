@@ -2,7 +2,7 @@ package mrpc
 
 import "testing"
 
-const testContract = `syntax = "mrpc/v2";
+const testContract = `syntax = "mrpc/v1";
 namespace example.greeter.v1;
 option mgo_package = "example.com/app/greeter";
 message Request {
@@ -42,8 +42,8 @@ func TestParseValidateAndContractID(t *testing.T) {
 	}
 }
 
-func TestValidateRejectsUnstableFieldIdentity(t *testing.T) {
-	file, diagnostics := Parse(Source{Path: "bad.mrpc", Text: `syntax = "mrpc/v2";
+func TestValidateRejectsDuplicateFieldID(t *testing.T) {
+	file, diagnostics := Parse(Source{Path: "bad.mrpc", Text: `syntax = "mrpc/v1";
 namespace example.bad.v1;
 message Value { First string = 1; Second string = 1; }
 `})
@@ -65,18 +65,18 @@ func TestValidateRejectsHostSizedAndLifecycleTypes(t *testing.T) {
 		"service Service { Call() returns (err error = 1); }",
 		"resource Resource { Close() returns (); }",
 	} {
-		file, diagnostics := Parse(Source{Path: "bad.mrpc", Text: "syntax = \"mrpc/v2\"; namespace example.bad.v1; " + declaration})
+		file, diagnostics := Parse(Source{Path: "bad.mrpc", Text: "syntax = \"mrpc/v1\"; namespace example.bad.v1; " + declaration})
 		if HasErrors(diagnostics) {
 			t.Fatalf("parse %q: %#v", declaration, diagnostics)
 		}
 		if diagnostics = Validate([]File{file}); !HasErrors(diagnostics) {
-			t.Fatalf("validated unstable declaration %q", declaration)
+			t.Fatalf("validated invalid declaration %q", declaration)
 		}
 	}
 }
 
 func TestValidateRejectsNestedResourceHandles(t *testing.T) {
-	file, diagnostics := Parse(Source{Path: "bad.mrpc", Text: `syntax = "mrpc/v2";
+	file, diagnostics := Parse(Source{Path: "bad.mrpc", Text: `syntax = "mrpc/v1";
 namespace example.resource.v1;
 resource File { Read() returns (data []uint8 = 1); }
 message Holder { File File = 1; }
@@ -92,7 +92,7 @@ service Files { Open() returns (file File = 1); }
 }
 
 func TestValidateRequiresExplicitImportAlias(t *testing.T) {
-	file, diagnostics := Parse(Source{Path: "service.mrpc", Text: `syntax = "mrpc/v2";
+	file, diagnostics := Parse(Source{Path: "service.mrpc", Text: `syntax = "mrpc/v1";
 namespace example.service.v1;
 import "example/model.mrpc";
 `})
@@ -106,7 +106,7 @@ import "example/model.mrpc";
 }
 
 func TestCatalogConstructionRequiresValidatedIdentity(t *testing.T) {
-	file, diagnostics := Parse(Source{Path: "service.mrpc", Text: `syntax = "mrpc/v2";
+	file, diagnostics := Parse(Source{Path: "service.mrpc", Text: `syntax = "mrpc/v1";
 namespace example.service.v1;
 import model "example/model.mrpc";
 service Service { Get(request model.Value = 1) returns (); }
@@ -129,7 +129,7 @@ service Service { Get(request model.Value = 1) returns (); }
 }
 
 func TestContractIDIncludesEnumsAndImportedContracts(t *testing.T) {
-	dependencyFile, diagnostics := Parse(Source{Path: "model.mrpc", Text: `syntax = "mrpc/v2";
+	dependencyFile, diagnostics := Parse(Source{Path: "model.mrpc", Text: `syntax = "mrpc/v1";
 namespace example.model.v1;
 enum State { Unknown = 0; Ready = 1; }
 message Model { State State = 1; }
@@ -141,7 +141,7 @@ message Model { State State = 1; }
 	if err != nil {
 		t.Fatal(err)
 	}
-	rootFile, diagnostics := Parse(Source{Path: "service.mrpc", Text: `syntax = "mrpc/v2";
+	rootFile, diagnostics := Parse(Source{Path: "service.mrpc", Text: `syntax = "mrpc/v1";
 namespace example.service.v1;
 import model "example/model.mrpc";
 service Service { Get(request model.Model = 1) returns (); }
@@ -183,7 +183,7 @@ func FuzzParse(f *testing.F) {
 }
 
 func TestDocCommentsArePreservedButExcludedFromContractIdentity(t *testing.T) {
-	withDocs := `syntax = "mrpc/v2";
+	withDocs := `syntax = "mrpc/v1";
 namespace example.docs.v1;
 // Request describes the input.
 message Request {
@@ -196,7 +196,7 @@ service Greeter {
 	Hello(request Request = 1) returns (message string = 1);
 }
 `
-	withoutDocs := `syntax = "mrpc/v2";
+	withoutDocs := `syntax = "mrpc/v1";
 namespace example.docs.v1;
 message Request { Name string = 1; }
 service Greeter { Hello(request Request = 1) returns (message string = 1); }

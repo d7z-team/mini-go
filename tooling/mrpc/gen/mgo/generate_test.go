@@ -16,7 +16,7 @@ import (
 )
 
 func TestGeneratedClientDecodesResponseAndPropagatesDeadline(t *testing.T) {
-	file, diagnostics := mrpc.Parse(mrpc.Source{Path: "greeter.mrpc", Text: `syntax = "mrpc/v2";
+	file, diagnostics := mrpc.Parse(mrpc.Source{Path: "greeter.mrpc", Text: `syntax = "mrpc/v1";
 namespace example.greeter.v1;
 option mgo_package = "example/greeter";
 message Header { Name string = 1; }
@@ -130,7 +130,7 @@ func Timeout() string {
 }
 
 func TestGenerateResourceFloatingPointCodecCompiles(t *testing.T) {
-	file, diagnostics := mrpc.Parse(mrpc.Source{Path: "stream.mrpc", Text: `syntax = "mrpc/v2";
+	file, diagnostics := mrpc.Parse(mrpc.Source{Path: "stream.mrpc", Text: `syntax = "mrpc/v1";
 namespace example.stream.v1;
 option mgo_package = "example/stream";
 // Stream scales values preordered by sort.Slice.
@@ -168,7 +168,7 @@ resource Stream { Scale(value float32 = 1) returns (result complex128 = 1); }
 }
 
 func TestGenerateRejectsMutatedCatalogIdentity(t *testing.T) {
-	file, diagnostics := mrpc.Parse(mrpc.Source{Path: "service.mrpc", Text: `syntax = "mrpc/v2";
+	file, diagnostics := mrpc.Parse(mrpc.Source{Path: "service.mrpc", Text: `syntax = "mrpc/v1";
 namespace example.service.v1;
 option mgo_package = "example/service";
 service Service { Ping() returns (); }

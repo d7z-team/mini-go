@@ -113,17 +113,17 @@ func TestEndpointFragmentDecoderRejectsMalformedPayload(t *testing.T) {
 		t.Fatal(err)
 	}
 	wrongVersion := append([]byte(nil), valid...)
-	wrongVersion[len(endpointFragmentMagic)]++
+	wrongVersion[len(EndpointFragmentHeader)-1]++
 	overMessage, err := encodeEndpointFragment(1, 2048, 0, []byte("a"), limits.MaxFrameBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, payload := range [][]byte{
 		nil,
-		[]byte(endpointFragmentMagic),
-		append([]byte("BAD!"), valid[len(endpointFragmentMagic):]...),
+		[]byte(EndpointFragmentHeader),
+		append([]byte("BAD!"), valid[len(EndpointFragmentHeader)-1:]...),
 		wrongVersion,
-		valid[:len(endpointFragmentMagic)+2],
+		valid[:len(EndpointFragmentHeader)+1],
 		overMessage,
 	} {
 		if _, err := decodeEndpointFragment(payload, limits); err == nil {
@@ -178,7 +178,7 @@ func FuzzEndpointFragmentDecoder(f *testing.F) {
 	limits := normalizeLimits(Limits{MaxFrameBytes: 1024, MaxMessageBytes: 4096, MaxInFlightBytes: 4096})
 	seed, _ := encodeEndpointFragment(1, 3, 0, []byte("abc"), limits.MaxFrameBytes)
 	f.Add(seed)
-	f.Add([]byte(endpointFragmentMagic))
+	f.Add([]byte(EndpointFragmentHeader))
 	f.Fuzz(func(t *testing.T, payload []byte) {
 		if len(payload) > limits.MaxFrameBytes {
 			t.Skip()

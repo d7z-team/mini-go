@@ -87,39 +87,38 @@ func TestProtocolServerSelectsWorkspaceRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	initialize := func(params *protocol.InitializeParams) (string, error) {
-		var loadedRoot string
-		server := NewProtocolServer(func(_ context.Context, options WorkspaceOptions) (Workspace, error) {
-			root := options.Root
-			loadedRoot = root
-			return Workspace{RootPath: root, ModulePath: "example", Sources: set}, nil
+	for _, tc := range []struct {
+		name    string
+		folders []protocol.WorkspaceFolder
+		want    string
+	}{
+		{name: "single", folders: []protocol.WorkspaceFolder{{URI: uri.File("/folder-root")}}, want: "/folder-root"},
+		{name: "missing"},
+		{name: "empty path", folders: []protocol.WorkspaceFolder{{}}},
+		{name: "virtual folder", folders: []protocol.WorkspaceFolder{{URI: "untitled:/virtual-root"}}},
+		{name: "multiple", folders: []protocol.WorkspaceFolder{{URI: uri.File("/a")}, {URI: uri.File("/b")}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var roots []string
+			server := NewProtocolServer(func(_ context.Context, options WorkspaceOptions) (Workspace, error) {
+				roots = append(roots, options.Root)
+				return Workspace{RootPath: options.Root, ModulePath: "example", Sources: set}, nil
+			})
+			params := &protocol.InitializeParams{}
+			if tc.folders != nil {
+				params.WorkspaceFolders = protocol.NewNullable(tc.folders)
+			}
+			_, err := server.Initialize(t.Context(), params)
+			if tc.want == "" {
+				if err == nil || len(roots) != 0 {
+					t.Fatalf("invalid workspace loaded roots %q, error %v", roots, err)
+				}
+				return
+			}
+			if err != nil || len(roots) != 1 || roots[0] != tc.want {
+				t.Fatalf("workspace roots = %q, %v, want %q", roots, err, tc.want)
+			}
 		})
-		_, err := server.Initialize(context.Background(), params)
-		return loadedRoot, err
-	}
-	root, err := initialize(&protocol.InitializeParams{
-		WorkspaceFoldersInitializeParams: protocol.WorkspaceFoldersInitializeParams{WorkspaceFolders: protocol.NewNullable([]protocol.WorkspaceFolder{{URI: uri.File("/folder-root"), Name: "folder"}})},
-	})
-	if err != nil || root != "/folder-root" {
-		t.Fatalf("workspaceFolders root = %q, %v", root, err)
-	}
-	params := &protocol.InitializeParams{}
-	rootURI := uri.File("/uri-root")
-	params.RootURI = &rootURI
-	params.RootPath = protocol.NewNullable("/legacy-root")
-	if root, err := initialize(params); err != nil || root != "/uri-root" {
-		t.Fatalf("rootUri root = %q, %v", root, err)
-	}
-	params.RootURI = nil
-	if root, err := initialize(params); err != nil || root != "/legacy-root" {
-		t.Fatalf("rootPath root = %q, %v", root, err)
-	}
-	params.WorkspaceFolders = protocol.NewNullable([]protocol.WorkspaceFolder{{URI: uri.File("/a")}, {URI: uri.File("/b")}})
-	if root, err := initialize(params); err == nil || root != "" {
-		t.Fatalf("multiple roots accepted: %q, %v", root, err)
-	}
-	if _, err := initialize(&protocol.InitializeParams{}); err == nil {
-		t.Fatal("initialize accepted a missing workspace root")
 	}
 }
 

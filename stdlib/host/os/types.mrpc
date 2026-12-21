@@ -1,4 +1,4 @@
-syntax = "mrpc/v2";
+syntax = "mrpc/v1";
 namespace std.os.v1;
 option reserve_reply = "fileHandle.Read fileHandle.ReadAt fileHandle.Write fileHandle.WriteAt fileHandle.ReadDir";
 option mgo_package = "os";

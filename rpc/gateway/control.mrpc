@@ -1,4 +1,4 @@
-syntax = "mrpc/v2";
+syntax = "mrpc/v1";
 namespace minigo.gateway.control.v1;
 option go_package = "gateway";
 option go_prefix = "MiniGoGatewayControl";

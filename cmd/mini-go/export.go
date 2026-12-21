@@ -10,6 +10,7 @@ import (
 	"github.com/d7z-team/mini-go/compiler"
 	"github.com/d7z-team/mini-go/compiler/service"
 	"github.com/d7z-team/mini-go/runtime/bytecode"
+	"github.com/d7z-team/mini-go/tooling/fileoutput"
 )
 
 func runBuild(environment commandEnvironment, args []string, stderr io.Writer) error {
@@ -54,13 +55,13 @@ func runBuild(environment commandEnvironment, args []string, stderr io.Writer) e
 	if err != nil {
 		return err
 	}
-	files := []atomicFile{{path: environment.path(options.imagePath), data: image, mode: 0o644}}
+	files := []fileoutput.File{{Path: environment.path(options.imagePath), Data: image}}
 	if options.symbolsPath != "" {
 		symbols, err := bytecode.EncodeProgramSymbols(prepared.Symbols)
 		if err != nil {
 			return err
 		}
-		files = append(files, atomicFile{path: environment.path(options.symbolsPath), data: symbols, mode: 0o644})
+		files = append(files, fileoutput.File{Path: environment.path(options.symbolsPath), Data: symbols})
 	}
 	if options.sourcesPath != "" {
 		mapping, err := service.SourceMap(build.sources, prepared.Checked.Order, prepared.Checked.Target, nil)
@@ -71,7 +72,7 @@ func runBuild(environment commandEnvironment, args []string, stderr io.Writer) e
 		if err != nil {
 			return err
 		}
-		files = append(files, atomicFile{path: environment.path(options.sourcesPath), data: data, mode: 0o644})
+		files = append(files, fileoutput.File{Path: environment.path(options.sourcesPath), Data: data})
 	}
-	return writeFilesAtomically(files)
+	return fileoutput.WriteBatch(0o644, files...)
 }

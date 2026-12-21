@@ -7,13 +7,13 @@ import (
 
 func TestResourceResolutionUsesFileAliasesAndTransitiveOwners(t *testing.T) {
 	dependencies := map[string]string{
-		"left.mrpc":  `syntax="mrpc/v2"; namespace example.left; import next "leaf.mrpc"; resource File { Next() returns (value next.File = 1); }`,
-		"right.mrpc": `syntax="mrpc/v2"; namespace example.right; resource File { Read() returns (value int32 = 1); }`,
-		"leaf.mrpc":  `syntax="mrpc/v2"; namespace example.leaf; resource File { Again() returns (value File = 1); }`,
+		"left.mrpc":  `syntax="mrpc/v1"; namespace example.left; import next "leaf.mrpc"; resource File { Next() returns (value next.File = 1); }`,
+		"right.mrpc": `syntax="mrpc/v1"; namespace example.right; resource File { Read() returns (value int32 = 1); }`,
+		"leaf.mrpc":  `syntax="mrpc/v1"; namespace example.leaf; resource File { Again() returns (value File = 1); }`,
 	}
 	roots := []Source{
-		{Path: "a.mrpc", Text: `syntax="mrpc/v2"; namespace example.root; import model "left.mrpc"; service Left { Open() returns (value model.File = 1); }`},
-		{Path: "b.mrpc", Text: `syntax="mrpc/v2"; namespace example.root; import model "right.mrpc"; service Right { Open() returns (value model.File = 1); }`},
+		{Path: "a.mrpc", Text: `syntax="mrpc/v1"; namespace example.root; import model "left.mrpc"; service Left { Open() returns (value model.File = 1); }`},
+		{Path: "b.mrpc", Text: `syntax="mrpc/v1"; namespace example.root; import model "right.mrpc"; service Right { Open() returns (value model.File = 1); }`},
 	}
 	catalog, diagnostics, err := LoadCatalog(roots, func(path string) (Source, error) {
 		text, exists := dependencies[path]
@@ -56,7 +56,7 @@ func TestResourceResolutionUsesFileAliasesAndTransitiveOwners(t *testing.T) {
 
 func TestEnumWireRangeIsSigned32(t *testing.T) {
 	for _, value := range []int64{-2147483649, -2147483648, 2147483647, 2147483648} {
-		file, diagnostics := Parse(Source{Path: "enum.mrpc", Text: fmt.Sprintf(`syntax="mrpc/v2"; namespace example.enum; enum State { Value = %d; }`, value)})
+		file, diagnostics := Parse(Source{Path: "enum.mrpc", Text: fmt.Sprintf(`syntax="mrpc/v1"; namespace example.enum; enum State { Value = %d; }`, value)})
 		if HasErrors(diagnostics) {
 			t.Fatal(diagnostics)
 		}

@@ -4,16 +4,14 @@
 
 [![CI][ci-badge]][ci]
 
-Mini-Go is an embeddable scripting engine with Go-like syntax. Go applications compile and run
-scripts directly, Rust applications execute the same bytecode, and the TypeScript runtime supports
-browsers and Node.js. The `mini-go` CLI runs `.mgo` files directly.
+Mini-Go is an embeddable scripting engine with Go-like syntax. Compile scripts in Go and run the
+same bytecode in Go, native Rust, browsers, and Node.js. The `mini-go` CLI runs `.mgo` files directly.
 
 ## Highlights
 
-- Go-like language with generics, closures, channels, reflection, and embedded resources.
+- Generics, closures, channels, reflection, and embedded resources.
 - Independent VM state per instance, with cancellation, resource limits, observability, and hot patching.
 - Host capabilities and generated Go, Mini-Go, Rust, and TypeScript MRPC bindings.
-- Go, Rust, and TypeScript runtimes backed by the same bytecode contract.
 - Formatting, LSP, DAP, caching, and a VS Code extension.
 
 Mini-Go ships selected Go standard library sources and its own extensions.

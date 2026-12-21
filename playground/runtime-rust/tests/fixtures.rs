@@ -49,7 +49,7 @@ fn distributed_inputs_match_complete_manifests_and_current_compiler() {
             .join(corpus);
         let manifest: Manifest =
             serde_json::from_slice(&std::fs::read(root.join("manifest.json")).unwrap()).unwrap();
-        assert_eq!(manifest.version, 2);
+        assert_eq!(manifest.version, 1);
         for (name, hash) in manifest.inputs {
             assert!(
                 Path::new(&name)

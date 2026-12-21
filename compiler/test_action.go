@@ -110,7 +110,7 @@ func prepareTestWorkspace(request Request, snapshot *testSourceSnapshot) (Prepar
 		return testDiagnostic(snapshot.target, "compiler.test.none", fmt.Sprintf("package %s has test files but no Test functions", request.Root)), nil
 	}
 
-	hash := sha256.Sum256([]byte("mini-go-test-v2|" + request.Root))
+	hash := sha256.Sum256([]byte("mini-go-test-v1|" + request.Root))
 	suffix := hex.EncodeToString(hash[:])[:16]
 	internalModule := "minigo.test/" + suffix + "/internal"
 	externalModule := "minigo.test/" + suffix + "/external"

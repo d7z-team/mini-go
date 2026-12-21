@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { IMAGE_HASH_DOMAIN } from "../../src/vm/contract.generated";
 import { readFile } from "node:fs/promises";
 import { gunzipSync } from "node:zlib";
 import { operandSection, wordSection } from "../../src/vm/sections";
@@ -106,7 +107,7 @@ export function sealImage(image) {
       .update(JSON.stringify(archive.artifact))
       .digest("hex");
   }
-  const hash = createHash("sha256").update("minigo.image.manifest.v2\0");
+  const hash = createHash("sha256").update(IMAGE_HASH_DOMAIN);
   const count = (value) => {
     const data = Buffer.alloc(8);
     data.writeBigUInt64LE(BigInt(value));

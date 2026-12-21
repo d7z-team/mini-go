@@ -13,7 +13,7 @@ const testContractHash = "0123456789abcdef0123456789abcdef0123456789abcdef012345
 
 func catalogGateway(t *testing.T) (*rpcrouter.Router, rpcrouter.MRPCBundle) {
 	t.Helper()
-	bundle, err := rpcrouter.NewMRPCBundle("example/catalog", []rpcrouter.MRPCFile{{Path: "catalog.mrpc", Text: "syntax = \"mrpc/v2\"; package catalog; service Value { Get() (value string, err error); }"}})
+	bundle, err := rpcrouter.NewMRPCBundle("example/catalog", []rpcrouter.MRPCFile{{Path: "catalog.mrpc", Text: `syntax = "mrpc/v1"; namespace example.catalog.v1; service Value { Get() returns (value string = 1); }`}})
 	if err != nil {
 		t.Fatal(err)
 	}

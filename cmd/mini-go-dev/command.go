@@ -12,7 +12,7 @@ import (
 
 func runDevCLI(args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: mini-go-dev stdlib-sync|unicode|compiler-binary|bytecode-json|bytecode-binary|inline-binary|compiler-identity|contract-spec|runtime-contract|runtime-vectors|runtime-state-vectors|runtime-stdlib-vectors|runtime-manifest|runtime-host-broker|rpc-fixtures|core-api|vscode-grammar")
+		return errors.New("usage: mini-go-dev <command> [arguments] (see generate.go and DEVELOPMENT.md)")
 	}
 	var generate func() error
 	switch args[0] {
@@ -20,6 +20,8 @@ func runDevCLI(args []string, stdout, stderr io.Writer) error {
 		generate = syncStandardLibrary
 	case "unicode":
 		generate = generateUnicode
+	case "rpc-protocol":
+		generate = generateRPCProtocol
 	case "rpc-fixtures":
 		return runRPCFixtures(args[1:], stderr)
 	case "runtime-host-broker":

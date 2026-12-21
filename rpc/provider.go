@@ -19,7 +19,7 @@ type staticProvider struct {
 	id       string
 }
 
-// IdentifiedProvider exposes the stable declaration identity of a provider.
+// IdentifiedProvider exposes the declaration identity of a provider.
 // Gateways use it as the default registration name when the embedding layer
 // does not supply deployment-specific routing options.
 type IdentifiedProvider interface {

@@ -107,7 +107,7 @@ func TestExecutionImageManifestIdentity(t *testing.T) {
 	}
 	// This fixed framing vector is independent of the JSON serializer and
 	// shared with the non-Go image loaders through runtime wire vectors.
-	if got != "b9eaa9f271c62baa7bcd57ab5a85a26b10794f9bbcb7d31a425503b6d9dbc693" {
+	if got != "adf20126f545073950ba68d24873520e660461ec5a81ced0d55d2bffc979a828" {
 		t.Fatalf("manifest hash = %s", got)
 	}
 	image.CodeMode = CodeReloadable

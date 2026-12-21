@@ -8,7 +8,7 @@ import (
 )
 
 func TestGeneratedBindingPreservesDocumentationAndRuntimeDependency(t *testing.T) {
-	file, diagnostics := mrpc.Parse(mrpc.Source{Path: "files.mrpc", Text: `syntax = "mrpc/v2";
+	file, diagnostics := mrpc.Parse(mrpc.Source{Path: "files.mrpc", Text: `syntax = "mrpc/v1";
 namespace example.files.v1;
 option go_package = "example/files;files";
 // Info describes one file.
@@ -42,7 +42,7 @@ service Files { Open(name string = 1) returns (file File = 1, info Info = 2); }
 }
 
 func TestGenerateRejectsMutatedCatalogIdentity(t *testing.T) {
-	file, diagnostics := mrpc.Parse(mrpc.Source{Path: "service.mrpc", Text: `syntax = "mrpc/v2";
+	file, diagnostics := mrpc.Parse(mrpc.Source{Path: "service.mrpc", Text: `syntax = "mrpc/v1";
 namespace example.service.v1;
 option go_package = "example/service;service";
 service Service { Ping() returns (); }

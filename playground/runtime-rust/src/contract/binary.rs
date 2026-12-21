@@ -1,7 +1,7 @@
 //! Owned package strings and typed, section-bounded binary decoding.
 
 use super::GoSlice;
-use crate::contract_generated::Artifact;
+use crate::contract_generated::{Artifact, PACKAGE_BINARY_MAGIC};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::collections::HashMap;
 
@@ -54,7 +54,7 @@ impl Writer {
         }
         let mut all = vec![std::mem::take(&mut self.data)];
         all.extend(sections);
-        let mut out = b"MGB\x06".to_vec();
+        let mut out = PACKAGE_BINARY_MAGIC.to_vec();
         out.extend_from_slice(&(all.len() as u32).to_le_bytes());
         for (i, data) in all.iter().enumerate() {
             let size =
@@ -188,7 +188,7 @@ pub fn decode_package(text: &str) -> Result<Artifact, String> {
     if STANDARD.encode(&bytes) != text {
         return Err("noncanonical package base64".into());
     }
-    if bytes.len() < 8 || &bytes[..4] != b"MGB\x06" {
+    if bytes.len() < 8 || &bytes[..4] != PACKAGE_BINARY_MAGIC {
         return Err("invalid binary package version".into());
     }
     let count = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;

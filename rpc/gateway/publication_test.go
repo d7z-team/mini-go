@@ -164,7 +164,7 @@ func TestRemotePublicationIsInvisibleUntilProviderReady(t *testing.T) {
 
 func TestRemotePublicationUpdatesCatalogAndRoutesUntilDisconnect(t *testing.T) {
 	method := rpc.Method{ID: "example/remote::Greeter.Hello", Service: "example/remote::Greeter", Name: "Hello", ContractHash: testContractHash}
-	bundle, err := rpcrouter.NewMRPCBundle("example/remote", []rpcrouter.MRPCFile{{Path: "remote.mrpc", Text: "syntax = \"mrpc/v2\"; package remote; service Greeter { Hello() (value string, err error); }"}})
+	bundle, err := rpcrouter.NewMRPCBundle("example/remote", []rpcrouter.MRPCFile{{Path: "remote.mrpc", Text: `syntax = "mrpc/v1"; namespace example.remote.v1; service Greeter { Hello() returns (value string = 1); }`}})
 	if err != nil {
 		t.Fatal(err)
 	}

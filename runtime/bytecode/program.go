@@ -15,7 +15,7 @@ import (
 // The Hash field itself is excluded from the identity.
 func HashExecutionImage(image ExecutionImage) (string, error) {
 	hasher := sha256.New()
-	_, _ = hasher.Write([]byte("minigo.image.manifest.v2\x00"))
+	_, _ = hasher.Write([]byte(ImageHashDomain))
 	var word [8]byte
 	writeCount := func(count uint64) {
 		binary.LittleEndian.PutUint64(word[:], count)
@@ -59,9 +59,11 @@ func HashExecutionImage(image ExecutionImage) (string, error) {
 }
 
 const (
+	// ImageHashDomain includes the NUL separator before the framed manifest.
+	ImageHashDomain   = "minigo.image.manifest.v1\x00"
 	ExecutionFormat   = "mini-go-execution-image"
-	ExecutionVersion  = 31
-	ExecutionContract = "minigo.execution.v36"
+	ExecutionVersion  = 1
+	ExecutionContract = "minigo.execution.v1"
 	DefaultEntryName  = "default"
 )
 

@@ -1,4 +1,4 @@
-package main
+package fileoutput
 
 import (
 	"os"
@@ -23,9 +23,9 @@ func TestAtomicFileWrites(t *testing.T) {
 				t.Fatal(err)
 			}
 			if batch {
-				err = writeFilesAtomically([]atomicFile{{path: path, data: []byte("updated"), mode: 0o600}})
+				err = WriteBatch(0o600, File{Path: path, Data: []byte("updated")})
 			} else {
-				err = writeFileAtomically(path, []byte("updated"), 0o600)
+				err = Write(path, []byte("updated"), 0o600)
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -58,14 +58,15 @@ func TestAtomicFilePreparationFailure(t *testing.T) {
 			if err := os.WriteFile(path, []byte("original"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			second := directory
+			second, firstContent := directory, "updated"
 			if duplicate {
-				second = path
+				// An unchanged destination still participates in duplicate detection.
+				second, firstContent = path, "original"
 			}
-			err := writeFilesAtomically([]atomicFile{
-				{path: path, data: []byte("updated"), mode: 0o600},
-				{path: second, data: []byte("second"), mode: 0o600},
-			})
+			err := WriteBatch(0o600,
+				File{Path: path, Data: []byte(firstContent)},
+				File{Path: second, Data: []byte("second")},
+			)
 			if err == nil {
 				t.Fatal("invalid output destination succeeded")
 			}
@@ -87,7 +88,7 @@ func TestAtomicFileCommitFailure(t *testing.T) {
 	if err := os.Mkdir(destination, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeFileAtomically(destination, []byte("data"), 0o600); err == nil {
+	if err := Write(destination, []byte("data"), 0o600); err == nil {
 		t.Fatal("replacing a directory with a file succeeded")
 	}
 	entries, err := os.ReadDir(directory)
@@ -110,18 +111,18 @@ func TestAtomicBatchRestoresFirstFileWhenSecondCommitFails(t *testing.T) {
 			if err := os.Mkdir(second, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			prepared := []preparedAtomicFile{}
+			prepared := []preparedFile{}
 			for _, path := range []string{first, second} {
-				file := atomicFile{path: path, data: []byte("replacement"), mode: 0o600}
-				temporary, err := prepareAtomicFile(file)
+				file := File{Path: path, Data: []byte("replacement")}
+				temporary, err := prepare(file, 0o600)
 				if err != nil {
 					t.Fatal(err)
 				}
 				defer os.Remove(temporary)
-				prepared = append(prepared, preparedAtomicFile{atomicFile: file, temporary: temporary})
+				prepared = append(prepared, preparedFile{File: file, temporary: temporary})
 			}
 			prepared[0].existed, prepared[0].oldData, prepared[0].oldMode = existed, []byte("original module"), 0o640
-			if err := commitAtomicFiles(prepared); err == nil {
+			if err := commit(prepared); err == nil {
 				t.Fatal("second rename unexpectedly succeeded")
 			}
 			data, err := os.ReadFile(first)

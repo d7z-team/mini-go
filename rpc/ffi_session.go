@@ -14,7 +14,7 @@ import (
 )
 
 // FFIRoute identifies the MRPC extension on the generic FFI boundary.
-const FFIRoute = "minigo.mrpc/v2"
+const FFIRoute = "minigo.mrpc/v1"
 
 // PublishProviderFunc makes a guest provider visible to an application-owned
 // registry. The returned function removes the publication.

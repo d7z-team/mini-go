@@ -8,12 +8,10 @@ import (
 )
 
 // EndpointProtocol identifies the binary Endpoint wire contract.
-const EndpointProtocol = "minigo.rpc.endpoint.v14"
+const EndpointProtocol = "minigo.rpc.endpoint.v1"
 
-const (
-	endpointFrameMagic   = "MGRP"
-	endpointFrameVersion = byte(2)
-)
+// EndpointFrameHeader identifies the logical frame encoding.
+const EndpointFrameHeader = "MGRP\x01"
 
 const (
 	endpointKindHello uint64 = iota + 1

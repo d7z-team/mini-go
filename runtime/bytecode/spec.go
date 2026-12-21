@@ -1,6 +1,9 @@
 package bytecode
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strconv"
+)
 
 type Spec struct {
 	Format                  string              `json:"format"`
@@ -169,7 +172,7 @@ func CurrentSpec() Spec {
 		Opcodes:           OpcodeSpecs(),
 		ReflectOperations: reflection,
 		TypeRules:         typeRules(),
-		HashRule:          "package CodeID is sha256 over its exact payload bytes, canonically encoded once by producers; ImageID hashes minigo.image.manifest.v2 followed by little-endian uint64 framed format, version, compiler, contract, code_mode (0 fixed, 1 reloadable), target tags, root, entries, capabilities and sorted module/CodeID bindings; package payloads and image.hash are excluded from ImageID",
+		HashRule:          "CodeID is the SHA-256 digest of the exact package payload bytes. ImageID hashes " + strconv.Quote(ImageHashDomain) + " followed by little-endian uint64 framed format, version, compiler, contract, code_mode (0 fixed, 1 reloadable), target tags, root, entries, capabilities and sorted module/CodeID bindings. Package payloads and image.hash are excluded from ImageID",
 		RequirementRule:   "artifact requirements declare source module paths and exports; the image manifest binds module paths to package content identities",
 		SymbolRule:        "ProgramSymbols is an optional immutable sidecar bound to one ProgramHash and exact package CodeHash values; it never changes executable identity",
 	}

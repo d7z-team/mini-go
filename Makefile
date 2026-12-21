@@ -23,7 +23,7 @@ golangci_lint := go run $(golangci_package)
 minigo := go run ./cmd/mini-go
 minigo_dev := go run ./cmd/mini-go-dev
 upstream_sources = $(addprefix stdlib/src/,$(shell awk '{print $2}' stdlib/upstream/files.sha256))
-minigo_sources = $(filter-out $(upstream_sources) %_mrpc_gen.mgo,$(shell find examples stdlib/src stdlib/host -type f \( -name '*.mgo' -o -name '*.mrpc' \) -print | sort)) rpc/gateway/control.mrpc
+minigo_sources = $(filter-out $(upstream_sources) %_mrpc_gen.mgo,$(shell find examples stdlib/src stdlib/host rpc/gateway testdata/rpc/schema -type f \( -name '*.mgo' -o -name '*.mrpc' \) -print | sort))
 rust_dir := playground/runtime-rust
 cargo_flags := --locked --manifest-path $(rust_dir)/Cargo.toml
 rust_test_profile := test-release
@@ -107,7 +107,7 @@ else
 	@go test -race $(RACE_FLAGS) $(TEST_PACKAGES)
 endif
 
-fmt: ## 格式化 Go 与 Mini-Go 源码
+fmt: ## 格式化 Go、Mini-Go 与 MRPC 源码
 	@$(golangci_lint) fmt --config .golangci.yml
 	@$(minigo) fmt -w $(minigo_sources)
 
@@ -129,7 +129,10 @@ fuzz-list: _check-identity ## 列出所选包中匹配的 fuzz 函数
 	@bash scripts/fuzz.sh --list $(FUZZ_PACKAGES)
 
 # 原生功能测试使用完整应用 feature；外部 Go broker 单独归跨进程验证。
-.PHONY: lint-rust test-rust bench-rust test-interop _rpc-go-peer
+.PHONY: fmt-rust lint-rust test-rust bench-rust test-interop _rpc-go-peer
+fmt-rust: ## 格式化 Rust 工作区
+	@cargo fmt --all --manifest-path $(rust_dir)/Cargo.toml
+
 lint-rust: _check-execution-image ## Rust 格式、最小 feature 编译与完整 Clippy
 	@cargo fmt --all --manifest-path $(rust_dir)/Cargo.toml --check
 	@cargo check $(cargo_flags) -p mini-go --no-default-features
@@ -155,7 +158,7 @@ test-interop: _check-stdlib-image _rpc-go-peer ## Go/Rust RPC 互操作与 Go pr
 	@MINIGO_HOST_BROKER="$(CURDIR)/bin/mini-go-dev" cargo test $(cargo_flags) --profile $(rust_test_profile) -p mini-go --features host-conformance --test stdlib -- --nocapture
 
 # 依赖安装显式执行，npm build 不回调根生成流程。
-.PHONY: deps deps-typescript deps-vscode build-typescript lint-typescript test-typescript bench-typescript pack-typescript test-vscode
+.PHONY: deps deps-typescript deps-vscode build-typescript fmt-typescript lint-typescript test-typescript bench-typescript pack-typescript test-vscode
 deps: deps-typescript deps-vscode ## 按锁文件安装 SDK 与扩展依赖
 
 deps-typescript: ## 安装 TypeScript SDK 开发依赖
@@ -166,6 +169,9 @@ deps-vscode: ## 安装 VS Code 扩展开发依赖
 
 build-typescript: ## 构建 TypeScript VM、调试、RPC 和 Worker 分发
 	@$(npm) run build
+
+fmt-typescript: ## 格式化 TypeScript SDK
+	@$(npm) run format
 
 lint-typescript: build-typescript ## SDK strict 类型、生成绑定与格式检查
 	@$(npm) run lint:static
@@ -194,7 +200,7 @@ release-package: ## 在 RELEASE_OUTPUT 生成 crate 与 npm tarball
 release-verify: ## 解包并验证 RELEASE_OUTPUT 中的分发产物
 	@bash scripts/release-verify.sh --output "$(RELEASE_OUTPUT)"
 
-clean: ## 清理项目构建与覆盖率产物
+clean: ## 清理 bin、build 与 Go 覆盖率产物
 	@$(RM) -r bin build "$(COVERAGE_PROFILE)" "$(COVERAGE_HTML)"
 
 cache-clean: ## 显式清理 Mini-Go 编译缓存

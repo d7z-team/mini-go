@@ -14,8 +14,7 @@ func encodeEndpointFrame(frame endpointFrame, maxBytes int) ([]byte, error) {
 		return nil, StatusError{Code: CodeProtocol, Message: err.Error()}
 	}
 	var encoder wireEncoder
-	encoder.data = append(encoder.data, endpointFrameMagic...)
-	encoder.data = append(encoder.data, endpointFrameVersion)
+	encoder.data = append(encoder.data, EndpointFrameHeader...)
 	encoder.Uint(kind)
 	encoder.String(frame.Origin)
 	encoder.Uint(frame.ID)
@@ -182,13 +181,9 @@ func decodeEndpointFrame(payload []byte, limits Limits) (endpointFrame, error) {
 // order here allows complete messages to arrive out of order.
 func decodeEndpointPrefix(payload []byte, limit int) (endpointFrame, *wireDecoder, error) {
 	decoder := newWireDecoder(payload, limit)
-	magic, err := decoder.fixed(len(endpointFrameMagic))
-	if err != nil || string(magic) != endpointFrameMagic {
-		return endpointFrame{}, nil, protocolDecodeError(errors.New("invalid rpc frame magic"))
-	}
-	version, err := decoder.byte()
-	if err != nil || version != endpointFrameVersion {
-		return endpointFrame{}, nil, protocolDecodeError(errors.New("invalid rpc frame version"))
+	header, err := decoder.fixed(len(EndpointFrameHeader))
+	if err != nil || string(header) != EndpointFrameHeader {
+		return endpointFrame{}, nil, protocolDecodeError(errors.New("invalid rpc frame header"))
 	}
 	kind, err := decoder.Uint()
 	frame := endpointFrame{Kind: endpointKindName(kind)}

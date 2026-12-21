@@ -18,10 +18,7 @@ func testMethod() rpc.Method {
 
 func TestRouterRevisionWatchAndPublicationReplace(t *testing.T) {
 	method := testMethod()
-	bundle, err := NewMRPCBundle("example/service", []MRPCFile{{Path: "service.mrpc", Text: "syntax = \"mrpc/v2\"; package service; service Greeter { Hello() (value string, err error); }"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	bundle := testMRPCBundle(t, "example/service")
 	router := NewDefault()
 	initial := router.Revision()
 	if initial.RouterID == "" || initial.RouteEpoch != 0 {
@@ -197,10 +194,7 @@ func TestRouterUsesNewProviderOnlyForNewBindings(t *testing.T) {
 
 func TestRouterPublicationOwnsProviderAndManifestLifecycle(t *testing.T) {
 	method := testMethod()
-	bundle, err := NewMRPCBundle("example/service", []MRPCFile{{Path: "service.mrpc", Text: "syntax = \"mrpc/v2\"; package service; service Greeter { Hello() (value string, err error); }"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	bundle := testMRPCBundle(t, "example/service")
 	invalid := bundle
 	invalid.Files = append([]MRPCFile(nil), bundle.Files...)
 	invalid.Files[0].Text += " broken"
@@ -236,11 +230,8 @@ func TestRouterPublicationOwnsProviderAndManifestLifecycle(t *testing.T) {
 
 func TestRouterPublicationRejectsConflictingActiveContract(t *testing.T) {
 	method := testMethod()
-	first, err := NewMRPCBundle("example/service", []MRPCFile{{Path: "service.mrpc", Text: "syntax = \"mrpc/v2\"; package service; service Greeter { Hello() (value string, err error); }"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := NewMRPCBundle("example/service", []MRPCFile{{Path: "service.mrpc", Text: "syntax = \"mrpc/v2\"; package service; service Greeter { Hello(name string) (value string, err error); }"}})
+	first := testMRPCBundle(t, "example/service")
+	second, err := NewMRPCBundle("example/service", []MRPCFile{{Path: "service.mrpc", Text: `syntax = "mrpc/v1"; namespace example.service.v1; service Greeter { Hello(name string = 1) returns (value string = 1); }`}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,10 +251,7 @@ func TestRouterPublicationRejectsConflictingActiveContract(t *testing.T) {
 
 func TestRouterPublicationReplacementFailureKeepsCurrentState(t *testing.T) {
 	method := testMethod()
-	bundle, err := NewMRPCBundle("example/service", []MRPCFile{{Path: "service.mrpc", Text: "syntax = \"mrpc/v2\"; package service; service Greeter { Hello() (value string, err error); }"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	bundle := testMRPCBundle(t, "example/service")
 	invalid := bundle
 	invalid.Files = append([]MRPCFile(nil), bundle.Files...)
 	invalid.Files[0].Text += " broken"

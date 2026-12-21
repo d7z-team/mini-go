@@ -89,15 +89,7 @@ func TestSymbolCacheRejectsMismatchedActionBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	backend := NewMemoryBackend()
-	outputID := OutputIDFor(state)
-	if err := backend.PutOutput(outputID, state); err != nil {
-		t.Fatal(err)
-	}
-	if err := backend.PutAction(actionID, Entry{Output: outputID, Size: int64(len(state))}); err != nil {
-		t.Fatal(err)
-	}
-	lookup, err := New(backend).LookupSymbols(action)
+	lookup, err := cacheWithState(t, actionID, state).LookupSymbols(action)
 	if err != nil || lookup.Hit || lookup.Reason != "symbol state action mismatch" {
 		t.Fatalf("LookupSymbols = %#v, %v", lookup, err)
 	}

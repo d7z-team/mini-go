@@ -10,7 +10,8 @@ import (
 	"github.com/d7z-team/mini-go/compiler/types"
 )
 
-const packageBinaryMagic = "MGB\x06"
+// PackageBinaryMagic identifies the binary package layout, including its version byte.
+const PackageBinaryMagic = "MGB\x01"
 
 type packageBinaryWriter struct {
 	data    []byte
@@ -66,7 +67,7 @@ func (w *packageBinaryWriter) finish(sections [][]byte) ([]byte, error) {
 		pool = append(pool, text...)
 	}
 	all := append([][]byte{pool}, sections...)
-	out := append([]byte(nil), packageBinaryMagic...)
+	out := append([]byte(nil), PackageBinaryMagic...)
 	out = binary.LittleEndian.AppendUint32(out, uint32(len(all)))
 	for id, data := range all {
 		if uint64(len(data)) > math.MaxUint32 {
@@ -181,7 +182,7 @@ func (r *packageBinaryReader) finish() error {
 }
 
 func openBinaryPackage(data []byte) ([][]byte, []string, error) {
-	if len(data) < 8 || string(data[:4]) != packageBinaryMagic {
+	if len(data) < 8 || string(data[:4]) != PackageBinaryMagic {
 		return nil, nil, errors.New("invalid binary package version")
 	}
 	count := binary.LittleEndian.Uint32(data[4:8])

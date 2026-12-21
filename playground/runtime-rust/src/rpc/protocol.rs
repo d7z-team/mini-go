@@ -1,4 +1,5 @@
 //! Owned FFI and Endpoint envelopes. Decoding consumes one complete bounded message.
+use super::protocol_generated::{FRAGMENT_HEADER, FRAME_HEADER};
 use super::wire::{Decoder, Encoder};
 use super::*;
 use std::sync::Arc;
@@ -193,7 +194,7 @@ impl Frame {
     }
     pub fn encode(&self, limit: usize) -> Result<Vec<u8>> {
         self.validate()?;
-        let mut e = Encoder(b"MGRP\x02".to_vec());
+        let mut e = Encoder(FRAME_HEADER.to_vec());
         e.uint(self.kind);
         e.string(&self.origin);
         e.uint(self.id);
@@ -273,7 +274,7 @@ impl Frame {
     }
     pub fn decode(payload: &[u8], limits: &Limits) -> Result<Self> {
         let mut d = Decoder::new(payload, limits.max_message_bytes)?;
-        if d.fixed(5)? != b"MGRP\x02" {
+        if d.fixed(FRAME_HEADER.len())? != FRAME_HEADER {
             return Err(Status::protocol("invalid RPC frame header"));
         }
         let mut frame = Self {
@@ -396,7 +397,7 @@ impl Assembly {
     pub fn push(&mut self, payload: &[u8], limits: &Limits) -> Result<Option<Vec<u8>>> {
         self.started = None;
         let mut d = Decoder::new(payload, limits.max_frame_bytes)?;
-        if d.fixed(5)? != b"MGRF\x01" {
+        if d.fixed(FRAGMENT_HEADER.len())? != FRAGMENT_HEADER {
             return Err(Status::protocol("invalid RPC fragment header"));
         }
         let id = d.uint()?;
@@ -435,9 +436,9 @@ impl Assembly {
             self.bytes += total;
             self.messages.insert(id, (total, Vec::with_capacity(total)));
             // Raw fragment fixtures need not contain an Endpoint frame.
-            if bytes.starts_with(b"MGRP\x02") {
+            if bytes.starts_with(FRAME_HEADER) {
                 let mut header = Decoder::new(bytes, limits.max_message_bytes)?;
-                header.fixed(5)?;
+                header.fixed(FRAME_HEADER.len())?;
                 let kind = header.uint()?;
                 header.string()?;
                 let request = header.uint()?;
@@ -515,7 +516,7 @@ pub fn encode_fragment(
     if id == 0 && (offset != 0 || data.len() != total) {
         return Err(Status::protocol("invalid RPC fragment"));
     }
-    let mut e = Encoder(b"MGRF\x01".to_vec());
+    let mut e = Encoder(FRAGMENT_HEADER.to_vec());
     e.uint(id);
     e.uint(total as u64);
     e.uint(offset as u64);

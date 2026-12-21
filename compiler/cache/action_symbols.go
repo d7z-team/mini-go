@@ -10,7 +10,7 @@ import (
 
 const (
 	symbolStateFormat  = "mini-go-symbol-state"
-	symbolStateVersion = 2
+	symbolStateVersion = 1
 )
 
 type symbolState struct {

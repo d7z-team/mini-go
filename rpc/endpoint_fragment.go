@@ -6,9 +6,9 @@ import (
 )
 
 const (
-	endpointFragmentMagic   = "MGRF"
-	endpointFragmentVersion = byte(1)
-	maxFragmentHeaderBytes  = len(endpointFragmentMagic) + 1 + 3*binary.MaxVarintLen64
+	// EndpointFragmentHeader identifies the physical fragment encoding.
+	EndpointFragmentHeader = "MGRF\x01"
+	maxFragmentHeaderBytes = len(EndpointFragmentHeader) + 3*binary.MaxVarintLen64
 )
 
 type endpointFragment struct {
@@ -40,8 +40,7 @@ func encodeEndpointFragmentTo(dst []byte, messageID uint64, total, offset int, d
 		dst = dst[:0]
 	}
 	encoder.data = dst
-	encoder.data = append(encoder.data, endpointFragmentMagic...)
-	encoder.data = append(encoder.data, endpointFragmentVersion)
+	encoder.data = append(encoder.data, EndpointFragmentHeader...)
 	encoder.Uint(messageID)
 	encoder.Uint(uint64(total))
 	encoder.Uint(uint64(offset))
@@ -54,16 +53,12 @@ func encodeEndpointFragmentTo(dst []byte, messageID uint64, total, offset int, d
 
 func decodeEndpointFragment(payload []byte, limits Limits) (endpointFragment, error) {
 	limits = normalizeLimits(limits)
-	if len(payload) == 0 || len(payload) > limits.MaxFrameBytes || len(payload) <= len(endpointFragmentMagic)+1 {
+	if len(payload) <= len(EndpointFragmentHeader) || len(payload) > limits.MaxFrameBytes {
 		return endpointFragment{}, errors.New("invalid rpc fragment size")
 	}
 	decoder := newWireDecoder(payload, limits.MaxFrameBytes)
-	magic, err := decoder.fixed(len(endpointFragmentMagic))
-	if err != nil || string(magic) != endpointFragmentMagic {
-		return endpointFragment{}, errors.New("invalid rpc fragment header")
-	}
-	version, err := decoder.byte()
-	if err != nil || version != endpointFragmentVersion {
+	header, err := decoder.fixed(len(EndpointFragmentHeader))
+	if err != nil || string(header) != EndpointFragmentHeader {
 		return endpointFragment{}, errors.New("invalid rpc fragment header")
 	}
 	messageID, err := decoder.Uint()

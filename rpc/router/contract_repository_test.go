@@ -8,9 +8,11 @@ import (
 	"github.com/d7z-team/mini-go/rpc"
 )
 
+const testGreeterSource = `syntax = "mrpc/v1"; namespace example.service.v1; service Greeter { Hello() returns (value string = 1); }`
+
 func testMRPCBundle(t *testing.T, importPath string) MRPCBundle {
 	t.Helper()
-	bundle, err := NewMRPCBundle(importPath, []MRPCFile{{Path: "service.mrpc", Text: "syntax = \"mrpc/v2\";\npackage service;\nservice Service { Value() (value string); }\n"}})
+	bundle, err := NewMRPCBundle(importPath, []MRPCFile{{Path: "service.mrpc", Text: testGreeterSource}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -20,7 +22,7 @@ func testMRPCBundle(t *testing.T, importPath string) MRPCBundle {
 func TestContractRepositoryResolvesExactImmutableBundle(t *testing.T) {
 	repository := NewContractRepository()
 	first := testMRPCBundle(t, "example/service")
-	second, err := NewMRPCBundle("example/service", []MRPCFile{{Path: "service.mrpc", Text: "syntax = \"mrpc/v2\";\npackage service;\nservice Service { Other() (value string); }\n"}})
+	second, err := NewMRPCBundle("example/service", []MRPCFile{{Path: "service.mrpc", Text: `syntax = "mrpc/v1"; namespace example.service.v1; service Greeter { Other() returns (value string = 1); }`}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +78,7 @@ func TestContractRepositoryRejectsMalformedBundleWithoutPartialPublish(t *testin
 }
 
 func FuzzContractRepositoryPublication(f *testing.F) {
-	f.Add("example/service", "service.mrpc", "syntax = \"mrpc/v2\";\npackage service;\nservice Service { Value() (value string); }\n")
+	f.Add("example/service", "service.mrpc", testGreeterSource)
 	f.Add("../invalid", "service.mrpc", "")
 	f.Fuzz(func(t *testing.T, importPath, filePath, text string) {
 		if len(importPath)+len(filePath)+len(text) > 1<<20 {

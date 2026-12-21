@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/d7z-team/mini-go/rpc"
 	"github.com/d7z-team/mini-go/tooling/mrpc"
 	"github.com/d7z-team/mini-go/tooling/mrpc/gen"
 )
@@ -522,7 +523,7 @@ func (g *generator) service(item mrpc.Service) {
 	g.line("}")
 	g.line("")
 	g.line("export const %sContract: RPCContract = {", name)
-	g.line("  protocol: \"minigo.rpc.contract.v4\",")
+	g.line("  protocol: %q,", rpc.ContractProtocol)
 	g.line("  methods: [")
 	seen := make(map[string]bool)
 	for _, method := range item.Methods {

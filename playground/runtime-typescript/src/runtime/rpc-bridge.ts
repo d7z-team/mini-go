@@ -16,11 +16,10 @@ import {
   type RPCResourceReference,
 } from "../rpc/endpoint";
 import { attachRPCSocket, connectRPCSocket, flushRPCSocket } from "../rpc/transport";
-import { CONTRACT_PROTOCOL, FFI_PROTOCOL } from "../rpc/protocol";
+import { CONTRACT_PROTOCOL, FFI_PROTOCOL, FFI_ROUTE } from "../rpc/protocol.generated";
 import type { RPCMethod } from "../rpc/types";
 import { emptyStages, type CallMetrics } from "../rpc/observation";
 
-export const FFI_ROUTE = "minigo.mrpc/v2";
 const routeBytes = new TextEncoder().encode(FFI_ROUTE).byteLength;
 
 interface ClientLease {

@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { test, vi } from "vitest";
 import { RPCClient } from "../src/rpc/client";
 import { RPCEndpoint } from "../src/rpc/endpoint";
+import { CONTRACT_PROTOCOL } from "../src/rpc/protocol.generated";
 import { RPCStatus, providedResource, rpcCodecs, ValueKind } from "../src/rpc/types";
 
 const contract = {
-  protocol: "minigo.rpc.contract.v4",
+  protocol: CONTRACT_PROTOCOL,
   methods: [],
 };
 const method = {

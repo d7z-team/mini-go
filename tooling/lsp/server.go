@@ -126,23 +126,15 @@ func (s *ProtocolServer) Initialize(ctx context.Context, params *protocol.Initia
 	if s.loader == nil {
 		return nil, jsonrpc2.NewError(jsonrpc2.InternalError, "nil workspace loader")
 	}
-	root := ""
-	if folders, ok := params.WorkspaceFolders.Get(); ok && len(folders) != 0 {
-		if len(folders) != 1 {
-			return nil, jsonrpc2.NewError(jsonrpc2.InvalidParams, "only one workspace folder is supported")
-		}
-		root = folders[0].URI.FsPath()
+	folders, _ := params.WorkspaceFolders.Get()
+	if len(folders) != 1 {
+		return nil, jsonrpc2.NewError(jsonrpc2.InvalidParams, "initialize requires exactly one workspace folder")
 	}
-	if strings.TrimSpace(root) == "" && params.RootURI != nil { //nolint:staticcheck // LSP clients may still use the specified rootUri fallback.
-		root = params.RootURI.FsPath() //nolint:staticcheck // Retain the protocol fallback when workspaceFolders is absent.
+	root := folders[0].URI.FsPath()
+	if !folders[0].URI.IsFile() || !filepath.IsAbs(root) {
+		return nil, jsonrpc2.NewError(jsonrpc2.InvalidParams, "workspace folder must be an absolute file URI")
 	}
-	if strings.TrimSpace(root) == "" {
-		root, _ = params.RootPath.Get() //nolint:staticcheck // Older LSP clients supply only rootPath.
-	}
-	if strings.TrimSpace(root) == "" {
-		return nil, jsonrpc2.NewError(jsonrpc2.InvalidParams, "initialize requires a workspace root")
-	}
-	options := WorkspaceOptions{Root: root}
+	var options WorkspaceOptions
 	if len(params.InitializationOptions) != 0 {
 		if err := json.Unmarshal(params.InitializationOptions, &options); err != nil {
 			return nil, jsonrpc2.NewError(jsonrpc2.InvalidParams, err.Error())
@@ -173,7 +165,10 @@ func (s *ProtocolServer) Initialize(ctx context.Context, params *protocol.Initia
 	s.capabilities = params.Capabilities
 	s.initialized = true
 	s.mu.Unlock()
-	return &protocol.InitializeResult{Capabilities: serverCapabilities(params.Capabilities), ServerInfo: protocol.ServerInfo{Name: "mini-go-lsp", Version: protocol.NewOptional("2")}}, nil
+	return &protocol.InitializeResult{
+		Capabilities: serverCapabilities(params.Capabilities),
+		ServerInfo:   protocol.ServerInfo{Name: "mini-go-lsp"},
+	}, nil
 }
 
 func (loaded Workspace) documentURI(module, path string) DocumentURI {

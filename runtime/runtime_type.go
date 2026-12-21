@@ -220,9 +220,7 @@ func (t vmType) withTable(table *types.TypeTable) vmType {
 	return result.withDisplay(t.display(), t.isStandalone())
 }
 
-// MarshalJSON is the execution-result presentation boundary. Artifact type
-// metadata remains structured; CLI result JSON uses the stable readable type
-// spelling.
+// MarshalJSON renders the type name in CLI execution results.
 func (t vmType) MarshalJSON() ([]byte, error) {
 	return json.Marshal(t.String())
 }

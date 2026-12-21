@@ -28,7 +28,7 @@ type Span struct {
 }
 
 type (
-	// DiagnosticCode is a stable machine-readable MRPC diagnostic identity.
+	// DiagnosticCode is the machine-readable identifier of an MRPC diagnostic.
 	DiagnosticCode string
 	// DiagnosticSeverity classifies an MRPC diagnostic.
 	DiagnosticSeverity string

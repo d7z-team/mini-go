@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/d7z-team/mini-go/stdlib"
+	"github.com/d7z-team/mini-go/tooling/fileoutput"
 )
 
 func unicodeTables() (string, map[string][][3]uint32, error) {
@@ -113,8 +114,8 @@ func generateUnicode() error {
 	if err != nil {
 		return err
 	}
-	if err := writeGeneratedFile("compiler/token/unicode_generated.go", goData); err != nil {
-		return err
-	}
-	return writeGeneratedFile("playground/runtime-rust/src/types/names_generated.rs", []byte(rustSource.String()))
+	return fileoutput.WriteBatch(0o644,
+		fileoutput.File{Path: "compiler/token/unicode_generated.go", Data: goData},
+		fileoutput.File{Path: "playground/runtime-rust/src/types/names_generated.rs", Data: []byte(rustSource.String())},
+	)
 }

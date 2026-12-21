@@ -1,5 +1,6 @@
 import {
   CONTRACT,
+  IMAGE_HASH_DOMAIN,
   HOST_IMPORTS,
   PRIMITIVE_OPERANDS,
   REFLECT_OPERATIONS,
@@ -1152,7 +1153,7 @@ type ArtifactSource = { artifact: Record<string, JsonValue>; hash: string };
 
 async function executionImageHash(image: Record<string, JsonValue>): Promise<string> {
   const encoder = new TextEncoder();
-  const parts: Uint8Array[] = [encoder.encode("minigo.image.manifest.v2\0")];
+  const parts: Uint8Array[] = [encoder.encode(IMAGE_HASH_DOMAIN)];
   const count = (value: number): void => {
     const bytes = new Uint8Array(8);
     new DataView(bytes.buffer).setBigUint64(0, BigInt(value), true);

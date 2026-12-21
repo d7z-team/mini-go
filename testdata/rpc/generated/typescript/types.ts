@@ -18,7 +18,7 @@ import {
   type RPCValue,
 } from "@d7z-team/mini-go/rpc";
 
-export const MRPC_CONTRACT_ID = "1f0767f90bc39fbcb6c278ade7351bc104dd95675dd56a671fe51a0a1614ebe0";
+export const MRPC_CONTRACT_ID = "662446060123581a222d04daa461fb942bd3861034df9c304a79ed20a1d9613c";
 
 export type Mode = number;
 export const Mode = {
@@ -77,14 +77,14 @@ export const ScalarsCodec: RPCCodec<Scalars> = messageCodec<Scalars>("conformanc
   { id: 18, name: "extra", codec: optionalCodec("optional[bytestring]", rpcCodecs.bytestring) as RPCCodec<unknown> },
 ]);
 
-const counterAddMethod: RPCMethod = { id: "conformance.types.v1::Counter.Add", service: "conformance.types.v1::Counter", name: "Add", contractHash: "1f0767f90bc39fbcb6c278ade7351bc104dd95675dd56a671fe51a0a1614ebe0", resourceTypeHash: "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", final: true };
+const counterAddMethod: RPCMethod = { id: "conformance.types.v1::Counter.Add", service: "conformance.types.v1::Counter", name: "Add", contractHash: "662446060123581a222d04daa461fb942bd3861034df9c304a79ed20a1d9613c", resourceTypeHash: "d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641", final: true };
 export interface CounterHandler {
   add(context: RPCServerContext, delta: bigint): bigint | Promise<bigint>;
   close(): void | Promise<void>;
 }
 
 export const CounterResourceDescriptor: RPCResourceDescriptor<CounterHandler> = {
-  typeHash: "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313",
+  typeHash: "d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641",
   async invokeEncoded(handler, context, method, arguments_) {
     switch (method) {
     case "Add": {
@@ -108,7 +108,7 @@ rpcCodecs.int64.write(w,result);
 export class CounterClient {
   private constructor(private readonly resource: RPCResource) {}
   static from(binding: RPCBinding, value: RPCValue): CounterClient | null {
-    const resource = binding.resource(value, "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313");
+    const resource = binding.resource(value, "d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641");
     return resource === null ? null : new CounterClient(resource);
   }
   toValue(): RPCValue {

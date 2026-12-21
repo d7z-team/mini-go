@@ -6,7 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
-	"path"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/d7z-team/mini-go/compiler"
@@ -23,9 +24,32 @@ import (
 // GenerateFixtures prepares small images on the host; ordinary wire fixtures
 // stay handwritten and independent of compiler identity.
 func GenerateFixtures(root fs.FS) (map[string][]byte, error) {
+	cases, err := fs.ReadDir(root, "source")
+	if err != nil {
+		return nil, err
+	}
+	type imageCase struct {
+		source       string
+		optimization compiler.OptimizationLevel
+	}
+	images := make(map[string]imageCase)
+	for _, entry := range cases {
+		if entry.IsDir() {
+			images["images/"+entry.Name()+".json.gz"] = imageCase{"source/" + entry.Name(), compiler.OptimizationFull}
+		}
+	}
+	// The reload case needs two revisions of the same provider contract.
+	if provider, ok := images["images/provider.json.gz"]; ok {
+		const patch = "images/provider-patch.json.gz"
+		if other, ok := images[patch]; ok {
+			return nil, fmt.Errorf("duplicate RPC image %q for %s and %s", patch, provider.source, other.source)
+		}
+		images[patch] = imageCase{provider.source, compiler.OptimizationNone}
+	}
+
 	inputs := make(map[string][]byte)
 	var files []workspace.TreeFile
-	err := fs.WalkDir(root, ".", func(name string, entry fs.DirEntry, err error) error {
+	err = fs.WalkDir(root, ".", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -67,47 +91,24 @@ func GenerateFixtures(root fs.FS) (map[string][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	session, err := compiler.New(compiler.Options{Sources: merged, Cache: cache.New(cache.NewDiskBackend(cacheRoot)), Optimization: compiler.OptimizationFull, CodeMode: compiler.CodeReloadable})
-	if err != nil {
-		return nil, err
-	}
-	defer session.Close()
 	outputs := make(map[string][]byte)
-	cases, err := fs.ReadDir(root, "source")
-	if err != nil {
-		return nil, err
-	}
-	type imageCase struct {
-		name, source string
-		optimization compiler.OptimizationLevel
-	}
-	var images []imageCase
-	for _, entry := range cases {
-		if !entry.IsDir() {
-			continue
-		}
-		images = append(images, imageCase{entry.Name(), entry.Name(), compiler.OptimizationFull})
-		if entry.Name() == "provider" {
-			// A second compiler profile changes the revision while retaining
-			// the same source-level service and resource contracts.
-			images = append(images, imageCase{"provider-patch", entry.Name(), compiler.OptimizationNone})
-		}
-	}
-	for _, fixture := range images {
-		name := fixture.name
-		module := "rpcfixture/source/" + fixture.source
-		compilerSession := session
-		if fixture.optimization != compiler.OptimizationFull {
-			compilerSession, err = compiler.New(compiler.Options{Sources: merged, Cache: cache.New(cache.NewDiskBackend(cacheRoot)), Optimization: fixture.optimization, CodeMode: compiler.CodeReloadable})
+	disk := cache.New(cache.NewDiskBackend(cacheRoot))
+	sessions := make(map[compiler.OptimizationLevel]*compiler.Compiler)
+	for _, name := range slices.Sorted(maps.Keys(images)) {
+		fixture := images[name]
+		session := sessions[fixture.optimization]
+		if session == nil {
+			session, err = compiler.New(compiler.Options{
+				Sources: merged, Cache: disk, CodeMode: compiler.CodeReloadable, Optimization: fixture.optimization,
+			})
 			if err != nil {
 				return nil, err
 			}
+			defer session.Close()
+			sessions[fixture.optimization] = session
 		}
-		prepared, prepareErr := compilerSession.Prepare(module, []compiler.EntryPoint{{Name: "default", ModulePath: module, Function: "Main"}})
-		if compilerSession != session {
-			compilerSession.Close()
-		}
-		err := prepareErr
+		module := "rpcfixture/" + fixture.source
+		prepared, err := session.Prepare(module, []compiler.EntryPoint{{Name: "default", ModulePath: module, Function: "Main"}})
 		if err != nil {
 			return nil, err
 		}
@@ -117,34 +118,29 @@ func GenerateFixtures(root fs.FS) (map[string][]byte, error) {
 		if _, err := runtime.LoadExecutionImage(*prepared.Image); err != nil {
 			return nil, fmt.Errorf("fixture %s: %w", name, err)
 		}
-		var encoded bytes.Buffer
-		encoder := json.NewEncoder(&encoded)
-		encoder.SetEscapeHTML(false)
-		if err := encoder.Encode(prepared.Image); err != nil {
-			return nil, err
-		}
 		var compressed bytes.Buffer
 		writer := gzip.NewWriter(&compressed)
-		if _, err := writer.Write(encoded.Bytes()); err != nil {
+		encoder := json.NewEncoder(writer)
+		encoder.SetEscapeHTML(false)
+		if err := encoder.Encode(prepared.Image); err != nil {
 			return nil, err
 		}
 		if err := writer.Close(); err != nil {
 			return nil, err
 		}
-		outputs[path.Join("images", name+".json.gz")] = compressed.Bytes()
+		outputs[name] = compressed.Bytes()
 	}
-	for name, data := range outputs {
-		inputs[name] = data
-	}
+	maps.Copy(inputs, outputs)
 	manifest := fixtures.Describe(inputs, func(name string) fixtures.Entry {
+		if image, ok := images[name]; ok {
+			oracle := "independent Go and Rust execution"
+			if image.optimization == compiler.OptimizationNone {
+				oracle = "unoptimized revision with the same RPC contract"
+			}
+			return fixtures.Entry{Kind: "image", Source: image.source, Oracle: oracle, CompilerID: bytecode.CompilerIdentity}
+		}
 		entry := fixtures.Entry{Kind: "golden", Source: name, Oracle: "reviewed protocol contract"}
 		switch {
-		case strings.HasPrefix(name, "images/"):
-			entry = fixtures.Entry{Kind: "image", Source: "source/" + strings.TrimSuffix(path.Base(name), ".json.gz"), Oracle: "independent Go and Rust execution", CompilerID: bytecode.CompilerIdentity}
-			if name == "images/provider-patch.json.gz" {
-				entry.Source = "source/provider"
-				entry.Oracle = "unoptimized revision with the same RPC contract"
-			}
 		case strings.HasPrefix(name, "generated/"):
 			entry = fixtures.Entry{Kind: "binding", Source: "schema/", Oracle: "MRPC catalog and generator"}
 		case strings.HasPrefix(name, "source/"):

@@ -1,7 +1,6 @@
 # Mini-Go Rust Runtime
 
-这是 Mini-Go 的 Rust 原生运行时 crate。它加载 Go compiler 生成的 bytecode，提供实例执行、宿主 FFI、
-资源限制、调试和热更新。一个 `Program` 可以由多个实例共享；每个实例拥有独立的执行状态。
+Rust 运行时加载 Mini-Go 编译器导出的执行镜像，支持宿主 FFI、资源限制、调试和热更新。
 浏览器和 Node.js 使用 [TypeScript runtime](../runtime-typescript/README.md)。
 
 ## 安装与快速开始
@@ -21,8 +20,7 @@ cargo run --locked --manifest-path playground/runtime-rust/Cargo.toml --example 
   playground/runtime-rust/examples/blocks/arithmetic.json 10
 ```
 
-示例返回 `55`。加载镜像、启动执行和关闭实例见[原生使用指南](USAGE.md)。镜像必须由匹配的工具链生成；
-构建命令见 [Go CLI 导出执行镜像](../../USAGE.md#导出执行镜像)。
+示例返回 `55`。导出自己的程序见 [Go CLI](../../USAGE.md#导出执行镜像)，加载镜像、执行与关闭见[原生使用指南](USAGE.md)。
 
 ## 功能开关
 
@@ -35,12 +33,6 @@ cargo run --locked --manifest-path playground/runtime-rust/Cargo.toml --example 
 | `rpc-gateway` | WebSocket/TLS、Unix socket、认证和服务发布 |
 | `stdlib-host` | console、environment 和内存文件系统；同时启用 `rpc` |
 
-RPC 的跨语言用法见根 [RPC 指南](../../RPC.md#rust)。
+跨语言调用见 [RPC 指南](../../RPC.md#rust)，仓库构建与验证见[开发指南](../../DEVELOPMENT.md#日常工作流)。
 
-## 文档导航
-
-- [Rust 原生使用指南](USAGE.md)：公开执行 API、取消与关闭、FFI、并行、调试和热更新。
-- [根开发指南](../../DEVELOPMENT.md#日常工作流)列出构建与验证流程。
-- [根架构说明](../../ARCHITECTURE.md)：组件边界与生命周期。
-
-本 crate 使用仓库 MIT 许可证；移植的 Go 算法保留 [Go License](LICENSE-Go)。
+本 crate 使用仓库 MIT 许可证。移植的 Go 算法保留 [Go License](LICENSE-Go)。

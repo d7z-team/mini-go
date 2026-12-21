@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/d7z-team/mini-go/rpc"
 	"github.com/d7z-team/mini-go/tooling/mrpc"
 	"github.com/d7z-team/mini-go/tooling/mrpc/gen"
 )
@@ -341,7 +342,7 @@ func (g *generator) clientMethod(receiverType, receiver, owner string, method mr
 		ownership = "owned"
 	}
 	g.Line("\t%s, callErr := %s.CallEncoded(%s, %s, arguments, %t, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {", target, client, g.methodLiteral(owner, method.Name, resourceHash), receiverExpr, owned)
-	g.Line("\t\treturn %s.Invoke(%q,%q,mrpcContractID,%q,%q,lease,epoch,object,timeout,payload)", g.FFIAlias, "minigo.mrpc/v2", g.Catalog.Namespace+"::"+owner+"."+method.Name, resourceHash, ownership)
+	g.Line("\t\treturn %s.Invoke(%q,%q,mrpcContractID,%q,%q,lease,epoch,object,timeout,payload)", g.FFIAlias, rpc.FFIRoute, g.Catalog.Namespace+"::"+owner+"."+method.Name, resourceHash, ownership)
 	g.Line("\t})")
 	g.Line("\tif callErr != nil { err = callErr; return }")
 	if owned {

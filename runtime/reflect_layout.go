@@ -6,8 +6,7 @@ import (
 	"github.com/d7z-team/mini-go/compiler/types"
 )
 
-// reflectTypeLayout is the stable logical ABI used by reflect.Type. It is
-// derived from canonical artifact types, never from the host Go ABI.
+// reflectTypeLayout describes the logical layout of a canonical artifact type for reflect.Type.
 type reflectTypeLayout struct {
 	align   int
 	size    uint64

@@ -1,4 +1,4 @@
-import { ENDPOINT_PROTOCOL } from "./protocol";
+import { ENDPOINT_PROTOCOL } from "./protocol.generated";
 
 const handshakeTimeoutMs = 10_000;
 const maximumFrameBytes = 1024 * 1024;

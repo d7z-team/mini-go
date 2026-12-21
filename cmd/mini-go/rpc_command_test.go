@@ -14,7 +14,7 @@ import (
 
 func TestRPCGenerateDeterministicallyOverwritesBinding(t *testing.T) {
 	directory := t.TempDir()
-	writeCommandFile(t, directory, "service.mrpc", `syntax = "mrpc/v2"; namespace example.host.v1;
+	writeCommandFile(t, directory, "service.mrpc", `syntax = "mrpc/v1"; namespace example.host.v1;
 option go_package = "example/host;hostbindings";
 service Clock { Now() returns (value int64 = 1); }`)
 	outputPath := filepath.Join(directory, "bindings.go")
@@ -56,7 +56,7 @@ func TestRPCGenerateRustFailurePreservesAllOutputs(t *testing.T) {
 		t.Skip("Rust formatting tool is not installed")
 	}
 	directory := t.TempDir()
-	schema := `syntax = "mrpc/v2"; namespace example.tx.v1; option go_package = "example/tx;tx"; option rust_module = "crate::tx"; service Tx { Apply() returns (); }`
+	schema := `syntax = "mrpc/v1"; namespace example.tx.v1; option go_package = "example/tx;tx"; option rust_module = "crate::tx"; service Tx { Apply() returns (); }`
 	writeCommandFile(t, directory, "service.mrpc", schema)
 	goOutput, rustOutput := filepath.Join(directory, "binding.go"), filepath.Join(directory, "binding.rs")
 	for _, path := range []string{goOutput, rustOutput} {
@@ -96,12 +96,12 @@ func TestRPCGenerateRustFailurePreservesAllOutputs(t *testing.T) {
 func TestRPCGenerateResolvesImportedContracts(t *testing.T) {
 	directory := t.TempDir()
 	files := map[string]string{
-		"model.mrpc": `syntax = "mrpc/v2";
+		"model.mrpc": `syntax = "mrpc/v1";
 namespace example.model.v1;
 option go_package = "example/model;model";
 message Model { Name string = 1; }
 `,
-		"service.mrpc": `syntax = "mrpc/v2";
+		"service.mrpc": `syntax = "mrpc/v1";
 namespace example.service.v1;
 option go_package = "example/service;service";
 import model "model.mrpc";
@@ -123,7 +123,7 @@ service Service { Get(value model.Model = 1) returns (); }
 
 func TestRPCGenerateDoesNotPartiallyCommitOutputs(t *testing.T) {
 	directory := t.TempDir()
-	contract := `syntax = "mrpc/v2"; namespace example.tx.v1; option go_package = "example/tx;tx"; service Tx { Apply() returns (); }`
+	contract := `syntax = "mrpc/v1"; namespace example.tx.v1; option go_package = "example/tx;tx"; service Tx { Apply() returns (); }`
 	writeCommandFile(t, directory, "service.mrpc", contract)
 	output := filepath.Join(directory, "binding.out")
 	if err := os.WriteFile(output, []byte("original"), 0o644); err != nil {
@@ -143,7 +143,7 @@ func TestRPCGenerateDoesNotPartiallyCommitOutputs(t *testing.T) {
 
 func TestRPCGenerateTypeScriptSharesAtomicTransaction(t *testing.T) {
 	directory := t.TempDir()
-	contract := `syntax = "mrpc/v2"; namespace example.web.v1; option go_package = "example/web;web"; option ts_module = "./binding.js"; message Request { value int64 = 1; } service Web { Echo(request Request = 1) returns (request Request = 1); }`
+	contract := `syntax = "mrpc/v1"; namespace example.web.v1; option go_package = "example/web;web"; option ts_module = "./binding.js"; message Request { value int64 = 1; } service Web { Echo(request Request = 1) returns (request Request = 1); }`
 	writeCommandFile(t, directory, "service.mrpc", contract)
 	goOutput := filepath.Join(directory, "binding.go")
 	typescriptOutput := filepath.Join(directory, "binding.ts")
@@ -178,10 +178,10 @@ func TestRPCGenerateTypeScriptSharesAtomicTransaction(t *testing.T) {
 func TestRPCDiffReportsTransitiveIdentities(t *testing.T) {
 	dir := t.TempDir()
 	for _, version := range []string{"old", "new"} {
-		service := `syntax = "mrpc/v2"; namespace api.v1; import model "deps/model.mrpc"; resource Handle { Value() returns (value model.Item = 1); } service API { Open() returns (handle Handle = 1); }`
-		model := `syntax = "mrpc/v2"; namespace model.v1; message Item { Value string = 1; }`
+		service := `syntax = "mrpc/v1"; namespace api.v1; import model "deps/model.mrpc"; resource Handle { Value() returns (value model.Item = 1); } service API { Open() returns (handle Handle = 1); }`
+		model := `syntax = "mrpc/v1"; namespace model.v1; message Item { Value string = 1; }`
 		if version == "new" {
-			model = `syntax = "mrpc/v2"; namespace model.v1; message Item { Value int64 = 1; }`
+			model = `syntax = "mrpc/v1"; namespace model.v1; message Item { Value int64 = 1; }`
 		}
 		writeCommandFile(t, dir, version+"/service.mrpc", service)
 		writeCommandFile(t, dir, version+"/deps/model.mrpc", model)
@@ -197,12 +197,12 @@ func TestRPCDiffReportsTransitiveIdentities(t *testing.T) {
 	}
 }
 
-func TestRPCDiffDistinguishesDeploymentOptions(t *testing.T) {
+func TestRPCDiffReportsGeneratorOptions(t *testing.T) {
 	dir := t.TempDir()
-	const root = `syntax = "mrpc/v2"; namespace api.v1;
+	const root = `syntax = "mrpc/v1"; namespace api.v1;
 import model "deps/model.mrpc";
 service Store { Open() returns (file model.File = 1); }`
-	const header = `syntax = "mrpc/v2"; namespace model.v1; `
+	const header = `syntax = "mrpc/v1"; namespace model.v1; `
 	const resource = `resource File { Read() returns (data []uint8 = 1); }`
 	writeCommandFile(t, dir, "old/store.mrpc", root)
 	writeCommandFile(t, dir, "new/store.mrpc", root)
@@ -212,9 +212,23 @@ service Store { Open() returns (file model.File = 1); }`
 	if err := runCLI([]string{"-C", dir, "rpc", "diff", "old/store.mrpc", "new/store.mrpc"}, &out, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	for _, part := range []string{"reserve_reply", "regenerate model.v1", "regenerate api.v1", "old binding accepted"} {
-		if !bytes.Contains(out.Bytes(), []byte(part)) {
-			t.Fatalf("missing %q in %s", part, out.String())
-		}
+	const want = `namespace model.v1
+option reserve_reply changed
+contract ID unchanged
+regenerate model.v1
+namespace api.v1
+dependency deps/model.mrpc changed
+contract ID unchanged
+regenerate api.v1
+`
+	if out.String() != want {
+		t.Fatalf("rpc diff = %q, want %q", out.String(), want)
+	}
+	out.Reset()
+	if err := runCLI([]string{"-C", dir, "rpc", "diff", "new", "new"}, &out, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "no changes\n" {
+		t.Fatalf("rpc diff for identical inputs = %q", out.String())
 	}
 }

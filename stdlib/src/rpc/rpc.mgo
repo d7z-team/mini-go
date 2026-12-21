@@ -8,14 +8,7 @@ import (
 	"sync"
 )
 
-const ffiRoute = "minigo.mrpc/v2"
-
-const ffiVersion = "minigo.mrpc.ffi/v7"
-
-// ContractProtocol identifies generated MRPC method contracts.
-const ContractProtocol = "minigo.rpc.contract.v4"
-
-// Method is the stable identity of one generated MRPC method.
+// Method identifies a generated MRPC method within its contract.
 type Method struct {
 	// ID is the complete method identity.
 	ID string

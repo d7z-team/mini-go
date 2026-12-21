@@ -3,6 +3,7 @@ mod lease;
 use super::binding::Binding;
 use super::platform::Handle;
 use super::protocol::*;
+use super::protocol_generated::{FRAGMENT_HEADER, FRAME_HEADER};
 use super::*;
 use crate::ffi::Cancellation;
 use std::collections::BTreeMap;
@@ -1165,7 +1166,7 @@ impl EndpointState {
             };
             let mut header =
                 super::wire::Decoder::new(&fragment, self.options.limits.max_frame_bytes)?;
-            if header.fixed(5)? != b"MGRF\x01" {
+            if header.fixed(FRAGMENT_HEADER.len())? != FRAGMENT_HEADER {
                 return Err(Status::protocol("invalid RPC fragment header"));
             }
             let message_id = header.uint()?;
@@ -1175,7 +1176,7 @@ impl EndpointState {
                 let bytes = header.fixed(header.remaining())?;
                 let mut prefix =
                     super::wire::Decoder::new(bytes, self.options.limits.max_message_bytes)?;
-                if prefix.fixed(5)? != b"MGRP\x02" {
+                if prefix.fixed(FRAME_HEADER.len())? != FRAME_HEADER {
                     return Err(Status::protocol("invalid RPC frame header"));
                 }
                 let kind = prefix.uint()?;

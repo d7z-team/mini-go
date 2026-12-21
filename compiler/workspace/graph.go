@@ -12,7 +12,7 @@ import (
 
 const (
 	GraphFormat  = "mini-go-workspace-graph"
-	GraphVersion = 4
+	GraphVersion = 1
 )
 
 type Package struct {

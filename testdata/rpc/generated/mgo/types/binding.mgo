@@ -9,7 +9,7 @@ import (
 	__mffi "ffi"
 )
 
-const mrpcContractID = "1f0767f90bc39fbcb6c278ade7351bc104dd95675dd56a671fe51a0a1614ebe0"
+const mrpcContractID = "662446060123581a222d04daa461fb942bd3861034df9c304a79ed20a1d9613c"
 
 type Mode int32
 
@@ -823,10 +823,10 @@ type Counter struct {
 }
 
 func NewCounter(client *__mrpc.Client, value __mrpc.Value) (Counter, error) {
-	if value.Type == "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313" && value.Kind == "nil" {
+	if value.Type == "d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641" && value.Kind == "nil" {
 		return Counter{}, nil
 	}
-	resource, err := client.DecodeResource(value, "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313")
+	resource, err := client.DecodeResource(value, "d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641")
 	if err != nil {
 		return Counter{}, err
 	}
@@ -835,30 +835,30 @@ func NewCounter(client *__mrpc.Client, value __mrpc.Value) (Counter, error) {
 
 func ReferenceCounter(client *__mrpc.Client, value Counter) (__mrpc.Value, error) {
 	if value.resource == nil {
-		return __mrpc.Value{Type: "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", Kind: "nil"}, nil
+		return __mrpc.Value{Type: "d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641", Kind: "nil"}, nil
 	}
-	return client.Reference(value.resource, "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313")
+	return client.Reference(value.resource, "d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641")
 }
 
 func ExportCounter(context *__mrpc.Context, server *__mrpc.Server, handler CounterHandler) (__mrpc.Value, error) {
 	if handler == nil {
-		return __mrpc.Value{Type: "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", Kind: "nil"}, nil
+		return __mrpc.Value{Type: "d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641", Kind: "nil"}, nil
 	}
-	resource, err := server.ExportEncoded(context, handler, "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", __mrpcWrapCounter(server, handler))
+	resource, err := server.ExportEncoded(context, handler, "d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641", __mrpcWrapCounter(server, handler))
 	if err != nil {
 		return __mrpc.Value{}, err
 	}
-	return __mrpc.Value{Type: "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", Kind: "resource", Resource: resource}, nil
+	return __mrpc.Value{Type: "d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641", Kind: "resource", Resource: resource}, nil
 }
 
 func ResolveCounter(context *__mrpc.Context, server *__mrpc.Server, value __mrpc.Value) (CounterHandler, error) {
 	if err := context.Err(); err != nil {
 		return nil, err
 	}
-	if value.Type == "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313" && value.Kind == "nil" {
+	if value.Type == "d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641" && value.Kind == "nil" {
 		return nil, nil
 	}
-	if value.Type != "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313" || value.Kind != "resource" || value.Resource == nil || value.Resource.TypeHash != "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313" {
+	if value.Type != "d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641" || value.Kind != "resource" || value.Resource == nil || value.Resource.TypeHash != "d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641" {
 		return nil, __mrpc.NewError("invalid_argument", "invalid resource type")
 	}
 	raw, ok := server.ResourceValue(value.Resource)
@@ -895,8 +895,8 @@ func (r *Counter) Add(arg0 int64) (out0 int64, err error) {
 		err = encodeErr
 		return
 	}
-	__mrpcResult, callErr := r.client.CallEncoded(__mrpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: mrpcContractID, ResourceTypeHash: "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", Final: true}, r.resource, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
-		return __mffi.Invoke("minigo.mrpc/v2", "conformance.types.v1::Counter.Add", mrpcContractID, "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", "data", lease, epoch, object, timeout, payload)
+	__mrpcResult, callErr := r.client.CallEncoded(__mrpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: mrpcContractID, ResourceTypeHash: "d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641", Final: true}, r.resource, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+		return __mffi.Invoke("minigo.mrpc/v1", "conformance.types.v1::Counter.Add", mrpcContractID, "d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641", "data", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {
 		err = callErr

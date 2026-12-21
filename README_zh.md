@@ -4,15 +4,14 @@
 
 [![CI][ci-badge]][ci]
 
-Mini-Go 是使用 Go 风格语法的嵌入式脚本引擎。Go 应用直接编译并运行脚本，Rust 应用执行同一字节码，
-TypeScript 运行时支持浏览器和 Node.js。`mini-go` CLI 可直接运行 `.mgo` 文件。
+Mini-Go 是使用 Go 风格语法的嵌入式脚本引擎。用 Go 编译一次，生成的字节码可在 Go、原生 Rust、
+浏览器和 Node.js 中执行。也可以用 `mini-go` CLI 直接运行 `.mgo` 文件。
 
 ## 主要能力
 
-- 支持泛型、闭包、channel、反射和嵌入资源的 Go 风格语言。
+- 支持泛型、闭包、channel、反射和嵌入资源。
 - 每个实例拥有独立的 VM 状态，支持取消、资源限制、观测和热更新。
-- 宿主能力，以及 Go、Mini-Go、Rust 和 TypeScript MRPC 生成代码。
-- 共用字节码契约的 Go、Rust 和 TypeScript 运行时。
+- 可配置宿主能力，支持生成 Go、Mini-Go、Rust 和 TypeScript 的 MRPC 绑定。
 - 格式化、LSP、DAP、缓存和 VS Code 扩展。
 
 Mini-Go 随附选用的 Go 标准库源码和自身扩展。移植 Go 包前，请核对

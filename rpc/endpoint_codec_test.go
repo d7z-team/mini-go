@@ -43,7 +43,7 @@ func TestEndpointFrameBinaryRoundTrip(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !bytes.HasPrefix(encoded, append([]byte(endpointFrameMagic), endpointFrameVersion)) {
+			if !bytes.HasPrefix(encoded, []byte(EndpointFrameHeader)) {
 				t.Fatalf("endpoint frame header = %x", encoded)
 			}
 			decoded, err := decodeEndpointFrame(encoded, limits)
@@ -77,7 +77,7 @@ func TestEndpointRejectsMalformedBinaryFrames(t *testing.T) {
 		append(append([]byte(nil), ready...), 0),
 		append([]byte(nil), ready...),
 	}
-	tests[len(tests)-1][len(endpointFrameMagic)]++
+	tests[len(tests)-1][len(EndpointFrameHeader)-1]++
 	for _, payload := range tests {
 		if _, err := decodeEndpointFrame(payload, limits); err == nil {
 			t.Fatalf("decodeEndpointFrame accepted malformed frame %x", payload)
@@ -234,7 +234,7 @@ func FuzzEndpointFrameDecoder(f *testing.F) {
 	ready, _ := encodeEndpointFrame(endpointFrame{Kind: "ready", Origin: "peer"}, limits.MaxMessageBytes)
 	f.Add(ready)
 	f.Add([]byte("{}"))
-	f.Add([]byte(endpointFrameMagic))
+	f.Add([]byte(EndpointFrameHeader))
 	f.Fuzz(func(t *testing.T, payload []byte) {
 		if len(payload) > limits.MaxMessageBytes {
 			t.Skip()

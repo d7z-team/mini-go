@@ -10,7 +10,7 @@ import (
 )
 
 func TestImportedBindingsRoundTripAndReleaseResources(t *testing.T) {
-	dependencyFile, diagnostics := mrpc.Parse(mrpc.Source{Path: "model.mrpc", Text: `syntax = "mrpc/v2";
+	dependencyFile, diagnostics := mrpc.Parse(mrpc.Source{Path: "model.mrpc", Text: `syntax = "mrpc/v1";
 namespace example.model.v1;
 option go_package = "example/model;model";
 option go_prefix = "API";
@@ -26,7 +26,7 @@ resource File { State() returns (state State = 1); }
 	if err != nil {
 		t.Fatal(err)
 	}
-	rootFile, diagnostics := mrpc.Parse(mrpc.Source{Path: "service.mrpc", Text: `syntax = "mrpc/v2";
+	rootFile, diagnostics := mrpc.Parse(mrpc.Source{Path: "service.mrpc", Text: `syntax = "mrpc/v1";
 namespace example.service.v1;
 option go_package = "example/service;service";
 import fmt "example/model.mrpc";

@@ -3,7 +3,8 @@ import { serializeError, type WorkerFailure } from "../worker-channel";
 import type { RuntimeControlResult, RuntimeStart, RuntimeWorkerPort } from "./protocol";
 import type { HostReply, WorkerProvider } from "./types";
 import { VirtualMachine, type VMAction } from "../vm/vm";
-import { FFI_ROUTE, RuntimeRPCBridge } from "./rpc-bridge";
+import { FFI_ROUTE } from "../rpc/protocol.generated";
+import { RuntimeRPCBridge } from "./rpc-bridge";
 
 /** Own one pure TypeScript VM inside a browser or Node worker. */
 export function runRuntimeWorker(

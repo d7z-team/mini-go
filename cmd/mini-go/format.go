@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/d7z-team/mini-go/tooling/fileoutput"
 	miniformat "github.com/d7z-team/mini-go/tooling/format"
 )
 
@@ -82,7 +83,7 @@ func runFormat(environment commandEnvironment, args []string, stdin io.Reader, s
 			fmt.Fprintf(stdout, "--- %s\n+++ %s (formatted)\n%s", file.name, file.name, file.text)
 		}
 		if *write {
-			if err := writeFileAtomically(file.path, []byte(file.text), file.mode); err != nil {
+			if err := fileoutput.Write(file.path, []byte(file.text), file.mode); err != nil {
 				return err
 			}
 		}

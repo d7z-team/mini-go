@@ -10,7 +10,7 @@ import (
 
 func catalog(t *testing.T, declarations string) mrpc.Catalog {
 	t.Helper()
-	file, diagnostics := mrpc.Parse(mrpc.Source{Path: "sample.mrpc", Text: "syntax = \"mrpc/v2\"; namespace sample.v1; option rust_module = \"crate::sample\";\n" + declarations})
+	file, diagnostics := mrpc.Parse(mrpc.Source{Path: "sample.mrpc", Text: "syntax = \"mrpc/v1\"; namespace sample.v1; option rust_module = \"crate::sample\";\n" + declarations})
 	if mrpc.HasErrors(diagnostics) {
 		t.Fatal(diagnostics)
 	}

@@ -1,9 +1,9 @@
-import type { CONTRACT_PROTOCOL } from "./protocol";
+import type { CONTRACT_PROTOCOL } from "./protocol.generated";
 import { EncodedValues, ValueDecoder, ValueEncoder, ValueKind } from "./encoded";
 import { Schema } from "./endpoint";
 export { EncodedValues, ValueDecoder, ValueEncoder, ValueKind, Schema };
 
-/** Stable MRPC method identity generated from one contract catalog. */
+/** MRPC method identity generated from one contract catalog. */
 export interface RPCMethod {
   readonly id: string;
   readonly service: string;

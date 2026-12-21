@@ -7,7 +7,7 @@ import (
 )
 
 func TestSourceFormatsMRPC(t *testing.T) {
-	input := `syntax="mrpc/v2"; namespace sample.v1;
+	input := `syntax="mrpc/v1"; namespace sample.v1;
 /* Fetch raw data. */
 service api{Get(id int64=1) returns(value []uint8=1,labels map[string][]optional[bytestring]=2); // Read once.
 // Reserved for other methods.
@@ -17,7 +17,7 @@ Reset() returns();}`
 	if len(result.Diagnostics) != 0 {
 		t.Fatalf("format diagnostics: %#v", result.Diagnostics)
 	}
-	const want = `syntax = "mrpc/v2";
+	const want = `syntax = "mrpc/v1";
 namespace sample.v1;
 /* Fetch raw data. */
 service api {

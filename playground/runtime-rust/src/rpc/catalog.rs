@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::Mutex;
 
-pub const SNAPSHOT_PROTOCOL: &str = "minigo.rpc.gateway.snapshot.v2";
+pub use super::protocol_generated::SNAPSHOT_PROTOCOL;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Snapshot {
@@ -259,7 +259,7 @@ impl MrpcBundle {
             import_path: &self.import_path,
             files: &self.files,
         })?;
-        let mut material = b"minigo.mrpc.bundle.v1\0".to_vec();
+        let mut material = super::protocol_generated::BUNDLE_HASH_DOMAIN.to_vec();
         material.extend(json);
         let hash = format!("{:x}", Sha256::digest(material));
         if !compute && self.hash != hash {

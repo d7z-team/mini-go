@@ -21,6 +21,8 @@ type Entry struct {
 	CompilerID string `json:"compiler_id,omitempty"`
 }
 
+const manifestVersion = 1
+
 // Manifest binds distributed artifacts to their contents and repository inputs.
 type Manifest struct {
 	Version   int               `json:"version"`
@@ -91,7 +93,7 @@ func walkInputs(root fs.FS, visit func(string) error) error {
 
 // Describe computes hashes while the caller assigns each artifact its provenance.
 func Describe(files map[string][]byte, classify func(string) Entry) Manifest {
-	manifest := Manifest{Version: 2, Files: make(map[string]Entry, len(files))}
+	manifest := Manifest{Version: manifestVersion, Files: make(map[string]Entry, len(files))}
 	for name, data := range files {
 		entry := classify(name)
 		hash := sha256.Sum256(data)
@@ -103,7 +105,7 @@ func Describe(files map[string][]byte, classify func(string) Entry) Manifest {
 
 // Validate rejects stale, missing and unlisted distributed files.
 func (manifest Manifest) Validate(root fs.FS) error {
-	if manifest.Version != 2 {
+	if manifest.Version != manifestVersion {
 		return fmt.Errorf("unsupported fixture manifest version %d", manifest.Version)
 	}
 	seen := make(map[string]struct{}, len(manifest.Files))
@@ -127,7 +129,7 @@ func (manifest Manifest) Validate(root fs.FS) error {
 
 // ValidateFile checks one selected fixture without requiring the rest of its corpus.
 func (manifest Manifest) ValidateFile(root fs.FS, name string) error {
-	if manifest.Version != 2 {
+	if manifest.Version != manifestVersion {
 		return fmt.Errorf("unsupported fixture manifest version %d", manifest.Version)
 	}
 	entry, ok := manifest.Files[name]

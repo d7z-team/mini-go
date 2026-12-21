@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	entryVersion      = "v2"
+	entryVersion      = "v1"
 	entrySize         = 154
 	objectRaw         = byte(0)
 	objectGzip        = byte(1)
@@ -20,7 +20,7 @@ const (
 	maxDiskOutputSize = 1 << 30
 )
 
-var objectMagic = []byte("mini-go-cache-object-v2\x00")
+var objectMagic = []byte("mini-go-cache-object-v1\x00")
 
 func decodeEntry(id ActionID, data []byte) (Entry, error) {
 	if len(data) != entrySize || string(data[:3]) != entryVersion+" " || data[67] != ' ' || data[132] != ' ' || data[153] != '\n' {

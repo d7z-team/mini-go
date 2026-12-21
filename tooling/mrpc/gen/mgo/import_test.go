@@ -17,7 +17,7 @@ import (
 )
 
 func TestGenerateImportsLanguagePackageAndUsesContractNamespace(t *testing.T) {
-	dependencyFile, diagnostics := mrpc.Parse(mrpc.Source{Path: "model.mrpc", Text: `syntax = "mrpc/v2";
+	dependencyFile, diagnostics := mrpc.Parse(mrpc.Source{Path: "model.mrpc", Text: `syntax = "mrpc/v1";
 namespace example.model.v1;
 option mgo_package = "example/model";
 message Model { Name string = 1; Groups map[string][]bytestring = 2; Labels optional[map[string]bytestring] = 3; }
@@ -31,7 +31,7 @@ resource File { State() returns (state State = 1); }
 	if err != nil {
 		t.Fatal(err)
 	}
-	rootFile, diagnostics := mrpc.Parse(mrpc.Source{Path: "service.mrpc", Text: `syntax = "mrpc/v2";
+	rootFile, diagnostics := mrpc.Parse(mrpc.Source{Path: "service.mrpc", Text: `syntax = "mrpc/v1";
 namespace example.service.v1;
 option mgo_package = "example/service";
 import __mrpc "example/model.mrpc";

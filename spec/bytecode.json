@@ -1,10 +1,10 @@
 {
   "format": "mini-go-ir",
-  "version": 46,
-  "opcode_set": "minigo.ir.v25",
+  "version": 1,
+  "opcode_set": "minigo.ir.v1",
   "symbols_format": "mini-go-program-symbols",
-  "symbols_version": 2,
-  "symbols_contract": "minigo.symbols.v2",
+  "symbols_version": 1,
+  "symbols_contract": "minigo.symbols.v1",
   "artifact_fields": [
     {
       "name": "format",
@@ -22,7 +22,7 @@
       "name": "opcode_set",
       "type": "string",
       "required": true,
-      "rule": "must be \"minigo.ir.v25\""
+      "rule": "must be \"minigo.ir.v1\""
     },
     {
       "name": "module",
@@ -2507,7 +2507,7 @@
     "function variadic metadata is retained in FunctionSignature",
     "type parameters and instances are compiler-only and are rejected by runtime validation"
   ],
-  "hash_rule": "package CodeID is sha256 over its exact payload bytes, canonically encoded once by producers; ImageID hashes minigo.image.manifest.v2 followed by little-endian uint64 framed format, version, compiler, contract, code_mode (0 fixed, 1 reloadable), target tags, root, entries, capabilities and sorted module/CodeID bindings; package payloads and image.hash are excluded from ImageID",
+  "hash_rule": "CodeID is the SHA-256 digest of the exact package payload bytes. ImageID hashes \"minigo.image.manifest.v1\\x00\" followed by little-endian uint64 framed format, version, compiler, contract, code_mode (0 fixed, 1 reloadable), target tags, root, entries, capabilities and sorted module/CodeID bindings. Package payloads and image.hash are excluded from ImageID",
   "requirement_rule": "artifact requirements declare source module paths and exports; the image manifest binds module paths to package content identities",
   "symbol_rule": "ProgramSymbols is an optional immutable sidecar bound to one ProgramHash and exact package CodeHash values; it never changes executable identity"
 }

@@ -11,9 +11,9 @@ import (
 
 const (
 	packageManifestFormat  = "mini-go-package-manifest"
-	packageManifestVersion = 4
+	packageManifestVersion = 1
 	packageStateFormat     = "mini-go-package-state"
-	packageStateVersion    = 9
+	packageStateVersion    = 1
 )
 
 type packageState struct {

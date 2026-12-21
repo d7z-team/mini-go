@@ -28,12 +28,15 @@ func Diff(before, after Catalog) string {
 			}
 		}
 		sameContract := a.ContractID == b.ContractID
-		sameOptions := maps.Equal(a.Options, b.Options)
-		if sameContract && len(dependencies) == 0 && sameOptions {
+		if sameContract && len(dependencies) == 0 && maps.Equal(a.Options, b.Options) {
 			return false
 		}
 		seen[importPath] = true
-		fmt.Fprintf(&report, "namespace %s -> %s\n", a.Namespace, b.Namespace)
+		fmt.Fprintf(&report, "namespace %s", a.Namespace)
+		if a.Namespace != b.Namespace {
+			fmt.Fprintf(&report, " -> %s", b.Namespace)
+		}
+		report.WriteByte('\n')
 		for _, key := range combinedKeys(a.Options, b.Options) {
 			if a.Options[key] != b.Options[key] {
 				fmt.Fprintf(&report, "option %s changed\n", key)
@@ -43,49 +46,46 @@ func Diff(before, after Catalog) string {
 			fmt.Fprintf(&report, "dependency %s changed\n", path)
 		}
 		if sameContract {
-			fmt.Fprintf(&report, "contract unchanged, old binding accepted, regenerate %s\n", b.Namespace)
-			return true
-		}
-
-		fmt.Fprintf(&report, "contract %s -> %s\n", a.ContractID, b.ContractID)
-		review := a.Namespace != b.Namespace || len(dependencies) > 0 || !sameOptions
-		old, current := a.declarations(), b.declarations()
-		for _, name := range combinedKeys(old, current) {
-			prev, had := old[name]
-			next, has := current[name]
-			switch {
-			case !had:
-				fmt.Fprintf(&report, "+ %s\n", name)
-			case !has:
-				fmt.Fprintf(&report, "- %s\n", name)
-				review = true
-			case !reflect.DeepEqual(prev, next):
-				fmt.Fprintf(&report, "~ %s\n", name)
-				review = true
-			}
-			if resource, ok := strings.CutPrefix(name, "resource "); ok && !strings.Contains(resource, ".") {
-				from, to := "-", "-"
-				if had {
-					from = a.ResourceTypeID(resource)
-				}
-				if has {
-					to = b.ResourceTypeID(resource)
-				}
-				fmt.Fprintf(&report, "resource identity %s %s -> %s\n", resource, from, to)
-			}
-		}
-		if review {
-			report.WriteString("source: review callers and providers\n")
+			report.WriteString("contract ID unchanged\n")
 		} else {
-			report.WriteString("source: existing caller signatures unchanged, update providers\n")
+			fmt.Fprintf(&report, "contract %s -> %s\n", a.ContractID, b.ContractID)
+			writeDeclarationDiff(&report, a, b)
 		}
-		fmt.Fprintf(&report, "old binding: incompatible, regenerate %s\n", b.Namespace)
+		fmt.Fprintf(&report, "regenerate %s\n", b.Namespace)
 		return true
 	}
 	if !visit("", before, after) {
-		return "contract unchanged, old binding accepted\n"
+		return "no changes\n"
 	}
 	return report.String()
+}
+
+func writeDeclarationDiff(report *strings.Builder, before, after Catalog) {
+	old, current := before.declarations(), after.declarations()
+	for _, name := range combinedKeys(old, current) {
+		prev, had := old[name]
+		next, has := current[name]
+		switch {
+		case !had:
+			fmt.Fprintf(report, "+ %s\n", name)
+		case !has:
+			fmt.Fprintf(report, "- %s\n", name)
+		case !reflect.DeepEqual(prev, next):
+			fmt.Fprintf(report, "~ %s\n", name)
+		}
+		resource, ok := strings.CutPrefix(name, "resource ")
+		if !ok || strings.Contains(resource, ".") {
+			continue
+		}
+		from, to := "-", "-"
+		if had {
+			from = before.ResourceTypeID(resource)
+		}
+		if has {
+			to = after.ResourceTypeID(resource)
+		}
+		fmt.Fprintf(report, "resource identity %s %s -> %s\n", resource, from, to)
+	}
 }
 
 func combinedKeys[V any](a, b map[string]V) []string {

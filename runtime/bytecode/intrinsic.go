@@ -14,7 +14,7 @@ type IntrinsicID string
 
 // IntrinsicSchema identifies the descriptor and execution semantics used by
 // source primitives, fixed dynamic instructions and typed host imports.
-const IntrinsicSchema = "minigo.intrinsic.v16"
+const IntrinsicSchema = "minigo.intrinsic.v1"
 
 // IntrinsicEffect describes how an intrinsic interacts with VM state.
 type IntrinsicEffect uint8

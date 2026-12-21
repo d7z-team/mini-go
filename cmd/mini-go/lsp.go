@@ -11,12 +11,7 @@ import (
 
 func runLSPContext(ctx context.Context, environment commandEnvironment, input io.Reader, output io.Writer) error {
 	return lsp.ServeProtocol(ctx, input, output, func(requestContext context.Context, options lsp.WorkspaceOptions) (lsp.Workspace, error) {
-		root := options.Root
-		if root == "" {
-			root = environment.workingDir
-		} else {
-			root = environment.path(root)
-		}
+		root := environment.path(options.Root)
 		module, err := workspace.LoadSources(requestContext, root, options.Module, options.Sources)
 		if err != nil {
 			return lsp.Workspace{}, err

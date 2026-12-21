@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 
 	"github.com/d7z-team/mini-go/runtime/bytecode"
+	"github.com/d7z-team/mini-go/tooling/fileoutput"
 	"github.com/d7z-team/mini-go/tooling/fixtures"
 	"github.com/d7z-team/mini-go/tooling/runtimecheck"
 )
@@ -92,30 +93,27 @@ func runRuntimeContract(args []string, stderr io.Writer) error {
 	if flags.NArg() != 0 || *output == "" {
 		return errors.New("runtime-contract requires -out")
 	}
-	data, err := runtimecheck.GenerateRustContract(os.DirFS(*root))
+	sources := os.DirFS(*root)
+	rust, err := runtimecheck.GenerateRustContract(sources)
 	if err != nil {
 		return err
 	}
-	oracle, err := runtimecheck.GenerateWireVectors()
-	if err != nil {
-		return err
-	}
-	if err := writeGeneratedFile(*output, data); err != nil {
-		return err
-	}
+	files := []fileoutput.File{{Path: *output, Data: rust}}
 	if *typeScriptOutput != "" {
-		data, err = runtimecheck.GenerateTypeScriptContract(os.DirFS(*root))
+		ts, err := runtimecheck.GenerateTypeScriptContract(sources)
 		if err != nil {
 			return err
 		}
-		if err := writeGeneratedFile(*typeScriptOutput, data); err != nil {
-			return err
-		}
+		files = append(files, fileoutput.File{Path: *typeScriptOutput, Data: ts})
 	}
 	if *vectors != "" {
-		return writeGeneratedFile(*vectors, oracle)
+		wire, err := runtimecheck.GenerateWireVectors()
+		if err != nil {
+			return err
+		}
+		files = append(files, fileoutput.File{Path: *vectors, Data: wire})
 	}
-	return nil
+	return fileoutput.WriteBatch(0o644, files...)
 }
 
 func runRuntimeVectorGeneration(command string, args []string, stderr io.Writer) error {

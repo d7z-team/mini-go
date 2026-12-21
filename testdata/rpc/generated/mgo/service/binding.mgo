@@ -9,7 +9,7 @@ import (
 	__mffi "ffi"
 )
 
-const mrpcContractID = "6a39647e87cef3b44d8b83e79e9ebac727ef9ee6122195800a2377aa64f90342"
+const mrpcContractID = "65ada192ec46e3831103a724c5a4499484526af3ebcec2349162d63467f85ac9"
 
 type Packet struct {
 	Data []uint8
@@ -534,9 +534,8 @@ func LaboratoryContract() __mrpc.Contract {
 			__mrpc.Method{ID: "conformance.service.v1::Laboratory.Open", Service: "conformance.service.v1::Laboratory", Name: "Open", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: false},
 			__mrpc.Method{ID: "conformance.service.v1::Laboratory.Read", Service: "conformance.service.v1::Laboratory", Name: "Read", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: true},
 			__mrpc.Method{ID: "conformance.service.v1::Laboratory.Wait", Service: "conformance.service.v1::Laboratory", Name: "Wait", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: true},
-			__mrpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: "1f0767f90bc39fbcb6c278ade7351bc104dd95675dd56a671fe51a0a1614ebe0", ResourceTypeHash: "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", Final: true},
+			__mrpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: "662446060123581a222d04daa461fb942bd3861034df9c304a79ed20a1d9613c", ResourceTypeHash: "d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641", Final: true},
 		}, ValueTypes: []string{
-			"837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313",
 			"[]int64",
 			"[]uint8",
 			"bool",
@@ -548,6 +547,7 @@ func LaboratoryContract() __mrpc.Contract {
 			"conformance.types.v1.Details",
 			"conformance.types.v1.Mode",
 			"conformance.types.v1.Scalars",
+			"d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641",
 			"float32",
 			"float64",
 			"int16",
@@ -587,7 +587,7 @@ func (c *LaboratoryClient) Echo(arg0 Packet) (out0 Packet, err error) {
 		return
 	}
 	__mrpcResult, callErr := c.client.CallEncoded(__mrpc.Method{ID: "conformance.service.v1::Laboratory.Echo", Service: "conformance.service.v1::Laboratory", Name: "Echo", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: true}, nil, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
-		return __mffi.Invoke("minigo.mrpc/v2", "conformance.service.v1::Laboratory.Echo", mrpcContractID, "", "data", lease, epoch, object, timeout, payload)
+		return __mffi.Invoke("minigo.mrpc/v1", "conformance.service.v1::Laboratory.Echo", mrpcContractID, "", "data", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {
 		err = callErr
@@ -624,7 +624,7 @@ func (c *LaboratoryClient) Tree(arg0 Node) (out0 Node, err error) {
 		return
 	}
 	__mrpcResult, callErr := c.client.CallEncoded(__mrpc.Method{ID: "conformance.service.v1::Laboratory.Tree", Service: "conformance.service.v1::Laboratory", Name: "Tree", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: true}, nil, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
-		return __mffi.Invoke("minigo.mrpc/v2", "conformance.service.v1::Laboratory.Tree", mrpcContractID, "", "data", lease, epoch, object, timeout, payload)
+		return __mffi.Invoke("minigo.mrpc/v1", "conformance.service.v1::Laboratory.Tree", mrpcContractID, "", "data", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {
 		err = callErr
@@ -665,7 +665,7 @@ func (c *LaboratoryClient) Open(arg0 int64) (out0 mrpc_types.Counter, out1 mrpc_
 		return
 	}
 	__mrpcResult, callErr := c.client.CallEncoded(__mrpc.Method{ID: "conformance.service.v1::Laboratory.Open", Service: "conformance.service.v1::Laboratory", Name: "Open", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: false}, nil, arguments, true, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
-		return __mffi.Invoke("minigo.mrpc/v2", "conformance.service.v1::Laboratory.Open", mrpcContractID, "", "owned", lease, epoch, object, timeout, payload)
+		return __mffi.Invoke("minigo.mrpc/v1", "conformance.service.v1::Laboratory.Open", mrpcContractID, "", "owned", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {
 		err = callErr
@@ -673,8 +673,8 @@ func (c *LaboratoryClient) Open(arg0 int64) (out0 mrpc_types.Counter, out1 mrpc_
 	}
 	defer __mrpcResult.Discard()
 	d := __mrpcResult.Encoded.Decoder(2)
-	reference0 := __mrpc.Value{Type: "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", Kind: "nil"}
-	kindreference0 := d.Header("837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313")
+	reference0 := __mrpc.Value{Type: "d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641", Kind: "nil"}
+	kindreference0 := d.Header("d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641")
 	if kindreference0 == __mrpc.ValueResource {
 		reference0.Resource = d.Resource()
 		reference0.Kind = "resource"
@@ -713,12 +713,12 @@ func (c *LaboratoryClient) Read(arg0 mrpc_types.Counter) (out0 int64, err error)
 		return
 	}
 	if argument0.Resource == nil {
-		if !w.Begin("837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", __mrpc.ValueNil) {
+		if !w.Begin("d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641", __mrpc.ValueNil) {
 			err = w.Err()
 			return
 		}
 	} else {
-		if !w.Begin("837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", __mrpc.ValueResource) {
+		if !w.Begin("d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641", __mrpc.ValueResource) {
 			err = w.Err()
 			return
 		}
@@ -731,7 +731,7 @@ func (c *LaboratoryClient) Read(arg0 mrpc_types.Counter) (out0 int64, err error)
 		return
 	}
 	__mrpcResult, callErr := c.client.CallEncoded(__mrpc.Method{ID: "conformance.service.v1::Laboratory.Read", Service: "conformance.service.v1::Laboratory", Name: "Read", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: true}, nil, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
-		return __mffi.Invoke("minigo.mrpc/v2", "conformance.service.v1::Laboratory.Read", mrpcContractID, "", "data", lease, epoch, object, timeout, payload)
+		return __mffi.Invoke("minigo.mrpc/v1", "conformance.service.v1::Laboratory.Read", mrpcContractID, "", "data", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {
 		err = callErr
@@ -769,7 +769,7 @@ func (c *LaboratoryClient) Wait() (out0 int64, err error) {
 		return
 	}
 	__mrpcResult, callErr := c.client.CallEncoded(__mrpc.Method{ID: "conformance.service.v1::Laboratory.Wait", Service: "conformance.service.v1::Laboratory", Name: "Wait", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: true}, nil, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
-		return __mffi.Invoke("minigo.mrpc/v2", "conformance.service.v1::Laboratory.Wait", mrpcContractID, "", "data", lease, epoch, object, timeout, payload)
+		return __mffi.Invoke("minigo.mrpc/v1", "conformance.service.v1::Laboratory.Wait", mrpcContractID, "", "data", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {
 		err = callErr
@@ -888,12 +888,12 @@ func __mrpcInvokeLaboratoryOpen(context *__mrpc.Context, server *__mrpc.Server, 
 		return nil, exportErr
 	}
 	if encoded0.Resource == nil {
-		if !w.Begin("837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", __mrpc.ValueNil) {
+		if !w.Begin("d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641", __mrpc.ValueNil) {
 			err = w.Err()
 			return
 		}
 	} else {
-		if !w.Begin("837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", __mrpc.ValueResource) {
+		if !w.Begin("d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641", __mrpc.ValueResource) {
 			err = w.Err()
 			return
 		}
@@ -915,8 +915,8 @@ func __mrpcInvokeLaboratoryRead(context *__mrpc.Context, server *__mrpc.Server, 
 		}
 	}()
 	d := arguments.Decoder(1)
-	reference0 := __mrpc.Value{Type: "837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313", Kind: "nil"}
-	kindreference0 := d.Header("837ae066020c1e3d5ecb6cc8d326ce8ae50991288ef9e88a155e9f4c66f22313")
+	reference0 := __mrpc.Value{Type: "d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641", Kind: "nil"}
+	kindreference0 := d.Header("d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641")
 	if kindreference0 == __mrpc.ValueResource {
 		reference0.Resource = d.Resource()
 		reference0.Kind = "resource"

@@ -280,11 +280,13 @@ fn shared_envelope_wire() {
         let limits = Limits::default();
         let encoded = match fixture.kind.as_str() {
             "ffi-request" => FfiRequest::decode(&bytes, &limits).map(|value| {
+                assert_eq!(value.version, FFI_PROTOCOL);
                 assert_eq!(value.operation, "close");
                 assert_eq!(value.lease, 7);
                 value.encode()
             }),
             "ffi-response" => FfiResponse::decode(&bytes, &limits).map(|value| {
+                assert_eq!(value.version, FFI_PROTOCOL);
                 assert_eq!(value.lease, 7);
                 value.encode()
             }),
@@ -351,6 +353,12 @@ fn shared_control_frames_and_fragment_sequences() {
         let frame = Frame::decode(&bytes, &Limits::default())
             .unwrap_or_else(|error| panic!("{}: {error}", case.name));
         assert_eq!(names[frame.kind as usize], case.kind, "{}", case.name);
+        if frame.kind == HELLO {
+            assert_eq!(frame.protocol, ENDPOINT_PROTOCOL);
+        }
+        if frame.kind == BIND && !frame.reply {
+            assert_eq!(frame.contract.as_ref().unwrap().protocol, CONTRACT_PROTOCOL);
+        }
         assert_eq!(
             (
                 frame.id,

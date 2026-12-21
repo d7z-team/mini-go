@@ -17,7 +17,7 @@ import (
 
 const (
 	prepareStateFormat  = "mini-go-prepare-state"
-	prepareStateVersion = 3
+	prepareStateVersion = 1
 )
 
 type prepareState struct {

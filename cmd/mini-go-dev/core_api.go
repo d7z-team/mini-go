@@ -17,7 +17,7 @@ import (
 const (
 	baselinePath = "cmd/mini-go-dev/testdata/" + goVersion + ".json.gz"
 	schema       = "mini-go-core-api"
-	version      = 2
+	version      = 1
 	goVersion    = "go1.27.5"
 )
 
