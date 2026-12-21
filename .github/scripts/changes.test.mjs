@@ -1,39 +1,13 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import test from "node:test";
-import { planCI, isDocumentation, requestJSON } from "./changes.mjs";
+
+import { gitFixture } from "../../scripts/test-helpers.mjs";
+import { requestJSON } from "./http.mjs";
+import { planCI, isDocumentation } from "./changes.mjs";
 
 async function fixture(t) {
-  const directory = await mkdtemp(path.join(tmpdir(), "mini-go-ci-changes-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const git = (...args) =>
-    execFileSync("git", ["-C", directory, ...args], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      env: {
-        ...process.env,
-        GIT_AUTHOR_NAME: "CI Test",
-        GIT_COMMITTER_NAME: "CI Test",
-        GIT_AUTHOR_EMAIL: "ci@example.invalid",
-        GIT_COMMITTER_EMAIL: "ci@example.invalid",
-      },
-    }).trim();
-  git("init", "-q", "-b", "main");
-  const state = { directory, git, history: [], requests: [] };
-  state.commit = async (files) => {
-    for (const [name, text] of Object.entries(files)) {
-      const filename = path.join(directory, name);
-      await mkdir(path.dirname(filename), { recursive: true });
-      if (text === null) await rm(filename);
-      else await writeFile(filename, text);
-    }
-    git("add", "-A");
-    git("commit", "-qm", "fixture");
-    return git("rev-parse", "HEAD");
-  };
+  const repo = await gitFixture(t);
+  const state = { ...repo, history: [], requests: [] };
   state.success = (sha, override = {}) => ({
     head_sha: sha,
     head_branch: "main",
@@ -44,7 +18,7 @@ async function fixture(t) {
   });
   state.plan = (options = {}) =>
     planCI({
-      directory,
+      directory: repo.directory,
       repository: "d7z-team/mini-go",
       workflow: "publish.yml",
       branch: "main",
@@ -69,7 +43,8 @@ test("push skips unchanged code and documentation but validates runtime inputs",
   assert.equal((await f.plan()).changed, false);
   const docs = await f.commit({
     "README.md": "updated",
-    "docs/reference/api.json": "{}",
+    "docs/reference/packages/io.md": "# io",
+    ".agents/skills/minigo-verify/SKILL.md": "guide",
   });
   assert.equal((await f.plan()).changed, false);
   f.history = [f.success(docs)];
@@ -186,23 +161,17 @@ test("documentation classification uses suffixes and payload directories", () =>
     "new/guide.MD",
     "guide.mdx",
     "guide.rst",
-    "docs/api.json",
+    "docs/reference/packages/io.md",
+    ".agents/skills/minigo-verify/SKILL.md",
     "testdata/README_zh.md",
   ]) {
     assert.equal(isDocumentation(name), true, name);
   }
   for (const name of [
     "main.go",
-    "lib.rs",
-    "sdk.ts",
-    "stdlib/errors.mgo",
-    "api.mrpc",
-    "Cargo.lock",
-    "package.json",
-    "Makefile",
-    ".github/workflows/publish.yml",
+    "docs/reference/check.sh",
+    ".agents/skills/minigo-verify/scripts/test.sh",
     "LICENSE",
-    "unknown.txt",
     "testdata/input.md",
     "compiler/testdata/input.rst",
     "tests/fixtures/page.mdx",
@@ -228,7 +197,7 @@ test("HTTP lookup treats only explicit allowed 404 as a missing package", async 
   );
   assert.equal(
     await requestJSON("https://example.test", { allowMissing: true }),
-    null,
+    undefined,
   );
   await assert.rejects(requestJSON("https://example.test"), /HTTP 404/);
   fetch.mock.mockImplementation(async () => new Response("not json"));

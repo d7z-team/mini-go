@@ -2,7 +2,7 @@
 # 避免共享产物构建与严格期限测试相互争用；语言工具内部仍可并行。
 .NOTPARALLEL:
 
-export GOTOOLCHAIN ?= go1.26.12
+export GOTOOLCHAIN ?= go$(shell cat .go-version)
 
 TEST_PACKAGES ?= ./...
 TEST_FLAGS ?= -timeout=20m
@@ -18,11 +18,12 @@ TYPESCRIPT_PACK_OUTPUT ?= $(CURDIR)/build/npm
 RELEASE_OUTPUT ?= $(CURDIR)/build/release
 RELEASE_FLAGS ?=
 
-golangci_lint := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.13.2
+golangci_package := github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.13.2
+golangci_lint := go run $(golangci_package)
 minigo := go run ./cmd/mini-go
 minigo_dev := go run ./cmd/mini-go-dev
-upstream_sources := $(addprefix stdlib/src/,$(shell awk '{print $2}' stdlib/upstream/files.sha256))
-minigo_sources = $(filter-out $(upstream_sources),$(shell find stdlib/src stdlib/host -type f \( -name '*.mgo' -o -name '*.mrpc' \) -print | sort)) rpc/gateway/control.mrpc
+upstream_sources = $(addprefix stdlib/src/,$(shell awk '{print $2}' stdlib/upstream/files.sha256))
+minigo_sources = $(filter-out $(upstream_sources) %_mrpc_gen.mgo,$(shell find examples stdlib/src stdlib/host -type f \( -name '*.mgo' -o -name '*.mrpc' \) -print | sort)) rpc/gateway/control.mrpc
 rust_dir := playground/runtime-rust
 cargo_flags := --locked --manifest-path $(rust_dir)/Cargo.toml
 rust_test_profile := test-release
@@ -35,9 +36,18 @@ check_image := $(minigo_dev) runtime-manifest -check-image
 help: ## 显示常用目标与说明
 	@awk 'BEGIN { print "用法：make <目标> [变量=值]\n" } /^[a-zA-Z][a-zA-Z0-9_-]*:.*## / { split($$0, parts, ":"); sub(/^.*## /, ""); printf "  %-24s %s\n", parts[1], $$0 }' $(MAKEFILE_LIST)
 
-check: _check-runtime-images lint test build test-language-oracle lint-rust test-rust test-interop test-typescript test-vscode test-scripts ## 完整验证；先准备工具、deps 和生成产物
+check: check-docs _check-runtime-images lint test build test-examples test-language-oracle lint-rust test-rust test-interop test-typescript test-vscode test-scripts ## 完整验证；先准备工具、deps 和生成产物
 
-.PHONY: test-language-oracle
+.PHONY: check-docs test-examples test-language-oracle
+check-docs: ## 检查本地文档链接、标题锚点和仓库技能
+	@node scripts/check-docs.mjs
+
+test-examples: build ## 逐文件运行 examples 下的独立程序
+	@bash -eO globstar -c 'for source in examples/**/*.mgo; do \
+		echo "$$source"; \
+		./bin/mini-go run "$$source"; \
+	done'
+
 test-language-oracle: build ## 对照 Go 源码行为、优化级别和上游语料
 	@bash scripts/language-oracle.sh "$(CURDIR)/bin/mini-go" "$(ORACLE)"
 
@@ -74,7 +84,7 @@ _check-execution-image _check-stdlib-image: _check-%-image: _check-identity
 		$(check_image) "$*.json.gz" || { echo "Run make runtime-$*-image to prepare $$image" >&2; exit 1; }
 
 # 常规 Go 任务由 Go testing 自动发现。
-.PHONY: build test coverage race fmt lint fuzz fuzz-list
+.PHONY: build test coverage race fmt lint install-lint fuzz fuzz-list
 build: _check-identity ## 构建 Go 包与 bin/ 下的命令
 	@go build ./...
 	@go build -o bin/ ./cmd/...
@@ -85,7 +95,9 @@ test: $(go_test_inputs) ## Go 测试；支持 TEST_PACKAGES、TEST_FLAGS
 coverage: $(go_test_inputs) ## Go 覆盖率；使用 TEST_PACKAGES、TEST_FLAGS
 	@go test $(TEST_FLAGS) -covermode=atomic -coverprofile="$(COVERAGE_PROFILE)" $(TEST_PACKAGES)
 	@go tool cover -html="$(COVERAGE_PROFILE)" -o "$(COVERAGE_HTML)"
-	@go tool cover -func="$(COVERAGE_PROFILE)" | awk 'END { print }'
+	@mkdir -p build
+	@go tool cover -func="$(COVERAGE_PROFILE)" -o build/coverage-functions.txt
+	@tail -n 1 build/coverage-functions.txt
 
 race: $(go_test_inputs) ## Go race；使用 TEST_PACKAGES、RACE_FLAGS
 ifeq ($(TEST_PACKAGES):$(origin RACE_FLAGS),./...:file)
@@ -99,6 +111,9 @@ fmt: ## 格式化 Go 与 Mini-Go 源码
 	@$(golangci_lint) fmt --config .golangci.yml
 	@$(minigo) fmt -w $(minigo_sources)
 
+install-lint: ## 安装与本地 fmt 和 lint 相同版本的 golangci-lint
+	@go install $(golangci_package)
+
 lint: _check-identity ## Go lint、依赖边界、标准库 API、源码格式与生成文档检查
 	@bash scripts/check-boundaries.sh
 	@cd stdlib/src && sha256sum --quiet -c ../upstream/files.sha256
@@ -107,7 +122,7 @@ lint: _check-identity ## Go lint、依赖边界、标准库 API、源码格式�
 	@$(minigo) doc -out docs/reference -check std
 	@$(golangci_lint) run --config .golangci.yml ./...
 
-fuzz: $(go_fuzz_inputs) ## 持续变异；支持 FUZZ_PACKAGES、FUZZ_PATTERN、FUZZTIME、FUZZ_PARALLEL
+fuzz: $(go_fuzz_inputs) ## 持续变异，支持 FUZZ_PACKAGES、FUZZ_PATTERN、FUZZTIME、FUZZ_PARALLEL、FUZZ_SHARD
 	@bash scripts/fuzz.sh $(FUZZ_PACKAGES)
 
 fuzz-list: _check-identity ## 列出所选包中匹配的 fuzz 函数
@@ -140,9 +155,14 @@ test-interop: _check-stdlib-image _rpc-go-peer ## Go/Rust RPC 互操作与 Go pr
 	@MINIGO_HOST_BROKER="$(CURDIR)/bin/mini-go-dev" cargo test $(cargo_flags) --profile $(rust_test_profile) -p mini-go --features host-conformance --test stdlib -- --nocapture
 
 # 依赖安装显式执行，npm build 不回调根生成流程。
-.PHONY: deps build-typescript lint-typescript test-typescript bench-typescript pack-typescript test-vscode
-deps: ## 按 lockfile 安装 SDK 开发依赖
+.PHONY: deps deps-typescript deps-vscode build-typescript lint-typescript test-typescript bench-typescript pack-typescript test-vscode
+deps: deps-typescript deps-vscode ## 按锁文件安装 SDK 与扩展依赖
+
+deps-typescript: ## 安装 TypeScript SDK 开发依赖
 	@$(npm) ci
+
+deps-vscode: ## 安装 VS Code 扩展开发依赖
+	@npm --prefix vscode-ext ci
 
 build-typescript: ## 构建 TypeScript VM、调试、RPC 和 Worker 分发
 	@$(npm) run build
@@ -157,7 +177,6 @@ bench-typescript: _check-execution-image build-typescript ## TypeScript VM 与 W
 	@$(npm) run benchmark
 
 test-vscode: ## 验证并打包 VS Code 扩展
-	@npm --prefix vscode-ext ci
 	@npm --prefix vscode-ext test
 	@npm --prefix vscode-ext run package
 

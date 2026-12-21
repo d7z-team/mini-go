@@ -1,10 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-mini=$1
-filter=${2:-}
 corpus=testdata/syntax/oracle
 current=go1.27.5
+if [[ $1 == --prepare ]]; then
+    shopt -s nullglob
+    for version in "$current" "$corpus"/upstream-go*/; do
+        version=${version%/}
+        printf '%s\n' "${version##*/upstream-}"
+    done | LC_ALL=C sort -u | while read -r version; do
+        GOWORK=off GOTOOLCHAIN="$version" go version
+    done
+    exit 0
+fi
+mini=$1
+filter=${2:-}
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 

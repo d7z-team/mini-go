@@ -15,7 +15,7 @@ TypeScript 运行时支持浏览器和 Node.js。`mini-go` CLI 可直接运行 `
 - 共用字节码契约的 Go、Rust 和 TypeScript 运行时。
 - 格式化、LSP、DAP、缓存和 VS Code 扩展。
 
-Mini-Go 随附选用的 Go 1.27.5 标准库源码和自身扩展。移植 Go 包前，请核对
+Mini-Go 随附选用的 Go 标准库源码和自身扩展。移植 Go 包前，请核对
 [支持的语法](./USAGE.md#go-源码语义)、[可用 API](./docs/reference/README.md) 和[宿主要求](./USAGE.md#宿主能力)。
 
 ## 快速开始
@@ -44,6 +44,7 @@ mini-go run hello.mgo
 ```
 
 源码使用 `.mgo`，测试使用 `_test.mgo`。CLI 根据程序和导入的包自动启用标准[宿主能力](./USAGE.md#宿主能力)，适合运行可信脚本。
+在源码仓库中可从 [hello.mgo](./examples/basics/hello.mgo) 开始，或用 `make test-examples` 运行所有示例。
 
 ## 嵌入应用
 

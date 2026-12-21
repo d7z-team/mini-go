@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"go/format"
-	"os"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -99,7 +98,7 @@ func generateCompilerBinary() error {
 		if err != nil {
 			return err
 		}
-		if err = os.WriteFile(filepath.Join(strings.TrimPrefix(path, prefix), "identity_generated.go"), formatted, 0o644); err != nil {
+		if err := writeGeneratedFile(filepath.Join(strings.TrimPrefix(path, prefix), "identity_generated.go"), formatted); err != nil {
 			return err
 		}
 	}

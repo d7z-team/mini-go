@@ -10,6 +10,13 @@ permissions:
   contents: read
   actions: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  RUSTUP_TOOLCHAIN: "1.98.1"
+
 jobs:
   changes:
     uses: ./.github/workflows/changes.yml
@@ -25,28 +32,22 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
         with:
-          go-version: "1.26.12"
+          go-version-file: .go-version
           cache: true
-      - run: rustup toolchain install 1.98.1 --profile minimal --component rustfmt
-      - run: rustup default 1.98.1
       - uses: actions/cache@v5
         with:
           path: /tmp/mini-go/cache
           key: mini-go-oracle-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum', 'compiler/**/*.go', 'runtime/**/*.go', 'ffi/**/*.go', 'stdlib/**/*.go', 'stdlib/**/*.mgo', 'tooling/runtimecheck/*.go') }}
           restore-keys: mini-go-oracle-${{ runner.os }}-
+      - name: Prepare Go tools and language oracles
+        run: bash .github/scripts/setup.sh go
       - run: make generate
-      - run: git diff --exit-code
-      - run: make lint
-      - name: Test with coverage
-        run: |
-          make coverage
-          {
-            echo '### Go test coverage'
-            echo
-            echo '```text'
-            go tool cover -func=coverage.txt | tail -n 1
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify generated files
+        run: bash .github/scripts/check-worktree.sh
+      - run: make lint golangci_lint=golangci-lint
+      - run: make coverage
+      - name: Report coverage
+        run: tail -n 1 build/coverage-functions.txt >> "$GITHUB_STEP_SUMMARY"
       - name: Upload coverage report
         uses: actions/upload-artifact@v5
         with:
@@ -56,7 +57,7 @@ jobs:
             coverage.html
           if-no-files-found: error
           retention-days: 14
-      - run: make test-language-oracle
+      - run: make test-examples test-language-oracle
 
   rust:
     needs: changes
@@ -67,20 +68,20 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
         with:
-          go-version: "1.26.12"
+          go-version-file: .go-version
           cache: true
-      - run: rustup toolchain install 1.98.1 --profile minimal --component rustfmt --component clippy
-      - run: rustup default 1.98.1
       - uses: actions/setup-node@v5
         with:
-          node-version: "24"
+          node-version-file: .node-version
       - uses: actions/cache@v5
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             playground/runtime-rust/target
-          key: rust-runtime-${{ runner.os }}-1.98.1-test-release-v1-${{ hashFiles('playground/runtime-rust/Cargo.lock') }}
+          key: rust-runtime-${{ runner.os }}-${{ env.RUSTUP_TOOLCHAIN }}-test-release-v1-${{ hashFiles('playground/runtime-rust/Cargo.lock') }}
+      - name: Prepare Rust tools and dependencies
+        run: bash .github/scripts/setup.sh rust
       - run: make artifacts
       - run: make lint-rust test-rust test-interop
 
@@ -93,19 +94,20 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
         with:
-          go-version: "1.26.12"
+          go-version-file: .go-version
           cache: true
       - uses: actions/setup-node@v5
         with:
-          node-version: "24"
+          node-version-file: .node-version
           cache: npm
           cache-dependency-path: |
             playground/runtime-typescript/package-lock.json
             vscode-ext/package-lock.json
-      - run: make deps
-      - run: npm exec --prefix playground/runtime-typescript -- playwright install --with-deps chromium firefox
+      - name: Prepare SDK, extension and browsers
+        run: bash .github/scripts/setup.sh typescript
       - run: make runtime-execution-image
-      - run: make test-typescript test-vscode
+      - run: make test-typescript
+      - run: make test-vscode
 
   plan:
     needs: [changes, go, rust, typescript]
@@ -129,12 +131,11 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v5
         with:
-          node-version: "24"
+          node-version-file: .node-version
+      - run: git fetch --no-tags origin main
       - name: Decide whether to publish
         id: plan
-        run: |
-          git fetch --no-tags origin main
-          node .github/scripts/release-plan.mjs
+        run: node .github/scripts/release-plan.mjs
 
   publish:
     needs: plan
@@ -150,138 +151,63 @@ jobs:
       id-token: write
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/build/release-target
-      MINIGO_CACHE: /tmp/mini-go/cache
       RELEASE_SHA: ${{ needs.plan.outputs.sha }}
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ needs.plan.outputs.sha }}
           fetch-depth: 0
-      - name: Verify release source
-        run: |
-          if [[ "$GITHUB_REPOSITORY" != d7z-team/mini-go ]]; then
-            echo "::error::Publish requires repository d7z-team/mini-go; got $GITHUB_REPOSITORY"
-            exit 1
-          fi
-          if [[ "$(git rev-parse HEAD)" != "$RELEASE_SHA" ]]; then
-            echo "::error::Checkout does not match the release plan"
-            exit 1
-          fi
-          if [[ -n "$(git status --porcelain=v1 --untracked-files=all)" ]]; then
-            echo "::error::Publish requires a clean working tree"
-            exit 1
-          fi
-      - uses: actions/setup-go@v6
-        with:
-          go-version: "1.26.12"
-          cache: true
-      - run: rustup toolchain install 1.98.1 --profile minimal
-      - run: rustup default 1.98.1
       - uses: actions/setup-node@v5
         with:
-          node-version: "24"
+          node-version-file: .node-version
           cache: npm
           cache-dependency-path: playground/runtime-typescript/package-lock.json
-      - name: Install publishing npm
-        run: |
-          npm install --global --prefix "$RUNNER_TEMP/publishing-npm" npm@12.0.2
-          "$RUNNER_TEMP/publishing-npm/bin/npm" --version
-          echo "$RUNNER_TEMP/publishing-npm/bin" >> "$GITHUB_PATH"
+      - name: Verify release source
+        id: source
+        run: node .github/scripts/publish.mjs candidate
+      - uses: actions/setup-go@v6
+        if: steps.source.outputs.current == 'true'
+        with:
+          go-version-file: .go-version
+          cache: true
       - uses: actions/cache@v5
+        if: steps.source.outputs.current == 'true'
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             build/release-target
-          key: publish-${{ runner.os }}-rust-1.98.1-${{ hashFiles('playground/runtime-rust/Cargo.lock') }}
-      - uses: actions/cache@v5
-        with:
-          path: /tmp/mini-go/cache
-          key: mini-go-oracle-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum', 'compiler/**/*.go', 'runtime/**/*.go', 'ffi/**/*.go', 'stdlib/**/*.go', 'stdlib/**/*.mgo', 'tooling/runtimecheck/*.go') }}
-          restore-keys: mini-go-oracle-${{ runner.os }}-
+          key: publish-${{ runner.os }}-rust-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('playground/runtime-rust/Cargo.lock') }}
+      - name: Prepare publishing tools and Chromium
+        if: steps.source.outputs.current == 'true'
+        run: bash .github/scripts/setup.sh publish
       - name: Build release artifacts
-        run: |
-          export GOCACHE="$(go env GOCACHE)"
-          make release-package
+        if: steps.source.outputs.current == 'true'
+        run: make release-package
       - name: Verify release artifacts
-        run: |
-          npm exec --prefix build/release/source/playground/runtime-typescript -- playwright install --with-deps chromium
-          make release-verify
-      - name: Check candidate before publishing
-        id: candidate
-        run: |
-          git fetch --no-tags origin main
-          if [[ "$RELEASE_SHA" == "$(git rev-parse origin/main)" ]]; then
-            echo 'current=true' >> "$GITHUB_OUTPUT"
-          else
-            echo 'current=false' >> "$GITHUB_OUTPUT"
-            echo 'A newer main commit superseded this candidate; no packages published.' >> "$GITHUB_STEP_SUMMARY"
-          fi
+        if: steps.source.outputs.current == 'true'
+        run: make release-verify
+      - name: Check candidate and registry digests
+        if: steps.source.outputs.current == 'true'
+        id: preflight
+        run: node .github/scripts/publish.mjs preflight
       - name: Authenticate with crates.io
-        if: steps.candidate.outputs.current == 'true'
+        if: steps.preflight.outputs.crate == 'true'
         id: crates
         uses: rust-lang/crates-io-auth-action@c6f97d42243bad5fab37ca0427f495c86d5b1a18
-      - name: Publish packages
-        if: steps.candidate.outputs.current == 'true'
+      - name: Publish and verify crate
+        if: steps.preflight.outputs.crate == 'true'
         env:
+          PUBLISH_PLAN: ${{ steps.preflight.outputs.plan }}
           CARGO_REGISTRY_TOKEN: ${{ steps.crates.outputs.token }}
-        run: |
-          set -euo pipefail
-          test -n "$CARGO_REGISTRY_TOKEN"
-          version=$(node -e 'const value=require("./build/release/release.json");process.stdout.write(value.version)')
-          local_npm_integrity=$(node -e 'const value=require("./build/release/release.json");process.stdout.write(value.npmIntegrity)')
-          rust=build/release/source/playground/runtime-rust
-          user_agent='go-mini-publish/1.0 (https://github.com/d7z-team/mini-go)'
-
-          crate_checksum() {
-            curl -A "$user_agent" -fsSL "https://crates.io/api/v1/crates/$1" |
-              node -e 'let text="";process.stdin.on("data",value=>text+=value).on("end",()=>{const [version]=process.argv.slice(1);const item=JSON.parse(text).versions.find(value=>value.num===version);if(!item)process.exit(2);process.stdout.write(item.checksum)})' "$version"
-          }
-          publish_crate() {
-            package=$1
-            local_checksum=$(sha256sum "build/release/$package-$version.crate" | cut -d ' ' -f 1)
-            if remote_checksum=$(crate_checksum "$package" 2>/dev/null); then
-              test "$remote_checksum" = "$local_checksum"
-              echo "$package $version already published with matching checksum"
-              return
-            fi
-            cargo publish --manifest-path "$rust/Cargo.toml" --locked -p "$package"
-            for attempt in $(seq 1 30); do
-              if remote_checksum=$(crate_checksum "$package" 2>/dev/null); then
-                test "$remote_checksum" = "$local_checksum"
-                return
-              fi
-              sleep 2
-            done
-            echo "$package $version did not appear in crates.io" >&2
-            exit 1
-          }
-
-          publish_crate mini-go
-          runtime_checksum=$(crate_checksum mini-go)
-
-          npm_tarball="build/release/d7z-team-mini-go-$version.tgz"
-          npm_integrity() {
-            npm view "@d7z-team/mini-go@$version" dist.integrity --json \
-              --prefer-online --fetch-retries=0 --fetch-timeout=10000 2>/dev/null |
-              node -e 'let text="";process.stdin.on("data",value=>text+=value).on("end",()=>{const value=JSON.parse(text);if(typeof value!=="string")process.exit(2);process.stdout.write(value)})'
-          }
-          if remote_npm_integrity=$(npm_integrity); then
-            test "$remote_npm_integrity" = "$local_npm_integrity"
-            echo "@d7z-team/mini-go $version already published with matching integrity"
-          else
-            npm publish "$npm_tarball" --tag git --access public --provenance
-            remote_npm_integrity=$local_npm_integrity
-          fi
-
-          {
-            echo "### Published packages"
-            echo
-            echo "- [mini-go $version](https://crates.io/crates/mini-go/$version): \`$runtime_checksum\`"
-            echo "- [@d7z-team/mini-go@$version](https://www.npmjs.com/package/@d7z-team/mini-go/v/$version) (git tag): \`$remote_npm_integrity\`"
-          } >> "$GITHUB_STEP_SUMMARY"
+        run: node .github/scripts/publish.mjs crate
+      - name: Publish npm package and record digests
+        if: steps.preflight.outputs.current == 'true'
+        env:
+          PUBLISH_PLAN: ${{ steps.preflight.outputs.plan }}
+        run: node .github/scripts/publish.mjs npm
       - name: Upload published artifacts
-        if: steps.candidate.outputs.current == 'true'
+        if: steps.preflight.outputs.current == 'true'
         uses: actions/upload-artifact@v5
         with:
           name: registry-packages

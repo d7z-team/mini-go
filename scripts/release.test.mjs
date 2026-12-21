@@ -1,28 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-const scripts = fileURLToPath(new URL("./", import.meta.url));
+import { gitFixture, run } from "./test-helpers.mjs";
 
-function run(command, parameters, cwd) {
-  return execFileSync(command, parameters, {
-    cwd,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: "Release Test",
-      GIT_AUTHOR_EMAIL: "release@example.invalid",
-      GIT_COMMITTER_NAME: "Release Test",
-      GIT_COMMITTER_EMAIL: "release@example.invalid",
-    },
-  }).trim();
-}
+const scripts = fileURLToPath(new URL("./", import.meta.url));
 
 test("release scripts report missing option values as usage errors", () => {
   for (const script of ["release-package.sh", "release-verify.sh"]) {
@@ -37,7 +23,7 @@ test("release scripts report missing option values as usage errors", () => {
 test("package failure preserves previous output and protects source directories", async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), "mini-go-release-output-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const repository = path.join(root, "repo");
+  const { directory: repository, git } = await gitFixture(t);
   const tools = path.join(root, "bin");
   const output = path.join(root, "output");
   await Promise.all([
@@ -47,24 +33,34 @@ test("package failure preserves previous output and protects source directories"
   ]);
   const script = path.join(repository, "scripts/release-package.sh");
   await cp(path.join(scripts, "release-package.sh"), script);
-  await writeFile(path.join(repository, "scripts/release-version.mjs"), `
+  await writeFile(
+    path.join(repository, "scripts/release-version.mjs"),
+    `
 if (process.argv.includes("--json")) {
   console.log(JSON.stringify({
     version: "0.0.1-git.g123abcd", commit: "123abcd",
     commitCount: 1, shortCommit: "123abcd",
   }));
 }
-`);
-  await writeFile(path.join(tools, "cargo"), "#!/bin/sh\nexit 23\n", { mode: 0o755 });
-  await writeFile(path.join(output, "sentinel"), "keep");
-  run("git", ["init", "-q"], repository);
-  run("git", ["add", "."], repository);
-  run("git", ["commit", "-qm", "fixture"], repository);
-  const pack = (destination) => spawnSync("bash", [script, "--output", destination], {
-    cwd: repository,
-    encoding: "utf8",
-    env: { ...process.env, PATH: tools + path.delimiter + process.env.PATH },
+`,
+  );
+  await writeFile(
+    path.join(tools, "cargo"),
+    '#!/bin/sh\nif [ "$1" = package ]; then exit 23; fi\n',
+    { mode: 0o755 },
+  );
+  await writeFile(path.join(tools, "npm"), "#!/bin/sh\nexit 0\n", {
+    mode: 0o755,
   });
+  await writeFile(path.join(output, "sentinel"), "keep");
+  git("add", ".");
+  git("commit", "-qm", "fixture");
+  const pack = (destination) =>
+    spawnSync("bash", [script, "--output", destination], {
+      cwd: repository,
+      encoding: "utf8",
+      env: { ...process.env, PATH: tools + path.delimiter + process.env.PATH },
+    });
   const unsafe = pack(repository);
   assert.notEqual(unsafe.status, 0);
   assert.match(unsafe.stderr, /outside the source tree/);
@@ -77,21 +73,24 @@ if (process.argv.includes("--json")) {
   await writeFile(path.join(output, "SHA256SUMS"), "previous sums");
   const failed = pack(output);
   assert.equal(failed.status, 23, failed.stderr);
-  assert.equal(await readFile(path.join(output, "release.json"), "utf8"), "previous release");
-  assert.equal(await readFile(path.join(output, "SHA256SUMS"), "utf8"), "previous sums");
+  await writeFile(path.join(tools, "git"), "#!/bin/sh\nexit 128\n", {
+    mode: 0o755,
+  });
+  assert.equal(pack(output).status, 128);
+  assert.equal(
+    await readFile(path.join(output, "release.json"), "utf8"),
+    "previous release",
+  );
+  assert.equal(
+    await readFile(path.join(output, "SHA256SUMS"), "utf8"),
+    "previous sums",
+  );
 });
 
 test("release version uses the complete commit count and seven-character identity", async (t) => {
-  const repository = await mkdtemp(
-    path.join(tmpdir(), "mini-go-release-version-"),
-  );
-  t.after(() => rm(repository, { recursive: true, force: true }));
-  run("git", ["init", "-q"], repository);
-  for (const value of ["first", "second"]) {
-    await writeFile(path.join(repository, "value"), value);
-    run("git", ["add", "value"], repository);
-    run("git", ["commit", "-qm", value], repository);
-  }
+  const { directory: repository, commit } = await gitFixture(t);
+  await commit({ value: "first" });
+  await commit({ value: "second" });
   const result = JSON.parse(
     run(
       process.execPath,
@@ -123,7 +122,10 @@ test("release manifest rewrite keeps Cargo and npm versions aligned", async (t) 
   );
   t.after(() => rm(repository, { recursive: true, force: true }));
   const source = path.resolve(scripts, "../playground/runtime-rust");
-  const sourceTypescript = path.resolve(scripts, "../playground/runtime-typescript");
+  const sourceTypescript = path.resolve(
+    scripts,
+    "../playground/runtime-typescript",
+  );
   const destination = path.join(repository, "playground/runtime-rust");
   const typescript = path.join(repository, "playground/runtime-typescript");
   await mkdir(destination, { recursive: true });
@@ -132,10 +134,7 @@ test("release manifest rewrite keeps Cargo and npm versions aligned", async (t) 
     await cp(path.join(source, file), path.join(destination, file));
   }
   for (const file of ["package.json", "package-lock.json"]) {
-    await cp(
-      path.join(sourceTypescript, file),
-      path.join(typescript, file),
-    );
+    await cp(path.join(sourceTypescript, file), path.join(typescript, file));
   }
   const version = "0.0.42-git.g123abcd";
   run(
@@ -159,19 +158,13 @@ test("release manifest rewrite keeps Cargo and npm versions aligned", async (t) 
   );
   const packageJSON = JSON.parse(
     await readFile(
-      path.join(
-        repository,
-        "playground/runtime-typescript/package.json",
-      ),
+      path.join(repository, "playground/runtime-typescript/package.json"),
       "utf8",
     ),
   );
   const packageLock = JSON.parse(
     await readFile(
-      path.join(
-        repository,
-        "playground/runtime-typescript/package-lock.json",
-      ),
+      path.join(repository, "playground/runtime-typescript/package-lock.json"),
       "utf8",
     ),
   );
@@ -179,11 +172,7 @@ test("release manifest rewrite keeps Cargo and npm versions aligned", async (t) 
     manifest,
     new RegExp(`version = "${version.replaceAll(".", "\\.")}"`),
   );
-  for (const name of [
-    "mini-go",
-    "mini-go-tools",
-    "mini-go-rpc-peer-rust",
-  ]) {
+  for (const name of ["mini-go", "mini-go-tools", "mini-go-rpc-peer-rust"]) {
     assert.ok(lock.includes(`name = "${name}"\nversion = "${version}"`));
   }
   assert.ok(
@@ -205,7 +194,6 @@ test("release verification checks packaged runtimes and invokes the installed co
   const version = "0.0.42-git.g123abcd";
   const runtimeDirectory = path.join(root, `mini-go-${version}`);
   const npmDirectory = path.join(root, "npm/package");
-  await mkdir(path.join(output, "source"), { recursive: true });
   await mkdir(runtimeDirectory, { recursive: true });
   await writeFile(path.join(runtimeDirectory, "LICENSE-Go"), "go license");
   await mkdir(npmDirectory, { recursive: true });
@@ -219,7 +207,6 @@ test("release verification checks packaged runtimes and invokes the installed co
 
   const crate = path.join(output, `mini-go-${version}.crate`);
   const npmTarball = path.join(output, `d7z-team-mini-go-${version}.tgz`);
-  await mkdir(output, { recursive: true });
   run("tar", ["-cf", crate, "-C", root, `mini-go-${version}`], root);
   run(
     "tar",
@@ -235,15 +222,10 @@ test("release verification checks packaged runtimes and invokes the installed co
     run("tar", ["-tzf", npmTarball], root) + "\n",
   );
 
-  const npmIntegrity = `sha512-${createHash("sha512")
-    .update(await readFile(npmTarball))
-    .digest("base64")}`;
-  await writeFile(
-    path.join(output, "release.json"),
-    JSON.stringify({
-      version,
-      npmIntegrity,
-    }),
+  run(
+    process.execPath,
+    [path.join(scripts, "release-manifest.mjs"), output, "{}", version],
+    root,
   );
   await writeFile(
     path.join(output, "SHA256SUMS"),
@@ -263,12 +245,14 @@ test("release verification checks packaged runtimes and invokes the installed co
   });
   await writeFile(
     path.join(bin, "make"),
-    "#!/bin/sh\nprintf '%s|%s\\n' \"$GOFLAGS\" \"$*\" >> \"$MINIGO_TEST_MAKE_LOG\"\nmkdir -p \"$MINIGO_TEST_SOURCE_ROOT/bin\"\nprintf '#!/bin/sh\\nexit 0\\n' > \"$MINIGO_TEST_SOURCE_ROOT/bin/mini-go-rpc-peer-go\"\nchmod +x \"$MINIGO_TEST_SOURCE_ROOT/bin/mini-go-rpc-peer-go\"\n",
+    '#!/bin/sh\nprintf \'%s|%s\\n\' "$GOFLAGS" "$*" >> "$MINIGO_TEST_MAKE_LOG"\n',
     { mode: 0o755 },
   );
   await writeFile(
     path.join(bin, "npm"),
-    "#!/bin/sh\nprintf '%s|%s\\n' \"$MINIGO_RPC_GO_PEER\" \"$*\" >> \"$MINIGO_TEST_NPM_LOG\"\nexit 0\n",
+    `#!/bin/sh
+printf '%s|%s|%s\\n' "$MINIGO_PACKAGE_TARBALL" "$MINIGO_RPC_GO_PEER" "$*" >> "$MINIGO_TEST_NPM_LOG"
+`,
     { mode: 0o755 },
   );
   execFileSync(
@@ -279,7 +263,6 @@ test("release verification checks packaged runtimes and invokes the installed co
       env: {
         ...process.env,
         MINIGO_TEST_MAKE_LOG: makeLog,
-        MINIGO_TEST_SOURCE_ROOT: path.join(output, "source"),
         MINIGO_TEST_NPM_LOG: log,
         PATH: `${bin}:${process.env.PATH}`,
       },
@@ -289,7 +272,17 @@ test("release verification checks packaged runtimes and invokes the installed co
   const makeCommands = await readFile(makeLog, "utf8");
   assert.match(makeCommands, /-buildvcs=false\|/);
   assert.match(makeCommands, /-C .*source _rpc-go-peer/);
-  const npmCommands = await readFile(log, "utf8");
-  assert.match(npmCommands, /\/source\/bin\/mini-go-rpc-peer-go\|.*run test:package/);
-  assert.match(npmCommands, /publish .*--dry-run/);
+  const npmCommands = (await readFile(log, "utf8")).trim().split("\n");
+  const [tarball, peer, args] = npmCommands
+    .find((line) => line.endsWith("run test:package"))
+    .split("|");
+  assert.equal(tarball, npmTarball);
+  assert.equal(peer, path.join(output, "source/bin/mini-go-rpc-peer-go"));
+  assert.ok(args.includes(sourceTypescript));
+  assert.ok(
+    npmCommands.some(
+      (line) =>
+        line.includes("publish " + npmTarball) && line.includes("--dry-run"),
+    ),
+  );
 });

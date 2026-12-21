@@ -178,7 +178,7 @@ resource 应显式关闭。操作可以通过 `timeoutMs` 或 `AbortSignal` 取�
 
 契约生成与完整调用示例见 [RPC 指南](../../RPC.md#typescript--javascript)。
 
-构建和测试流程见[开发指南](../../DEVELOPMENT.md#typescript-runtime)。
+构建和测试流程见[开发指南](../../DEVELOPMENT.md#日常工作流)。
 
 ## 许可证
 

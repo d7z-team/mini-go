@@ -5,12 +5,10 @@ coverage.html
 *.test
 bin/
 /target/
-.gradle/
 **/build/
 /node_modules/
 vscode-ext/node_modules/
 *.vsix
-*.txt
 .codex
 report
 /testdata/runtime/execution.json.gz

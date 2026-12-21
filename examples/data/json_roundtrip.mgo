@@ -5,7 +5,7 @@ import "fmt"
 
 type User struct {
 	Name string
-	Age  Int64
+	Age int64
 }
 
 func main() {

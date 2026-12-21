@@ -1,7 +1,7 @@
 # 共享测试数据
 
 本目录保存多个组件或语言共同消费的输入、预期和派生镜像。单个包专有的数据留在所属包，跨 compiler/runtime
-的行为由 [integrations](../integrations/README.md) 组织。
+的行为由 [integrations](../integrations/) 组织。
 
 ## 目录分工
 

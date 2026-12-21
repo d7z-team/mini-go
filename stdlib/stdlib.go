@@ -1,5 +1,6 @@
 // Package stdlib embeds the Mini-Go standard-library source tree and declares
-// the host capabilities used by that source.
+// the host capabilities used by that source. The upstream directory records
+// the selected Go sources and local patches. Host implementations live in stdlib/host.
 package stdlib
 
 import (

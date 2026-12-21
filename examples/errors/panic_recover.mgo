@@ -15,7 +15,7 @@ func main() {
 		// recover 只能在 defer 中拦截当前调用链上的 panic。
 		defer func() {
 			if r := recover(); r != nil {
-				recovered = string(r)
+				recovered = r.(string)
 			}
 		}()
 

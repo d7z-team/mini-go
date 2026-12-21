@@ -5,9 +5,9 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import process from "node:process";
+import { requestJSON } from "./http.mjs";
 
 export function isDocumentation(name) {
-  if (name.startsWith("docs/")) return true;
   if (!/\.(md|mdx|rst)$/i.test(name)) return false;
   // Markdown fixtures are inputs; only their README guides are documentation.
   if (/(^|\/)(testdata|fixtures|assets)\//.test(name)) {
@@ -35,22 +35,6 @@ export function codeChanges(directory, base, target) {
   )
     .split("\0")
     .filter((name) => name && !isDocumentation(name));
-}
-
-export async function requestJSON(
-  url,
-  { allowMissing = false, headers = {} } = {},
-) {
-  const response = await fetch(url, {
-    headers: {
-      "User-Agent": "mini-go-ci (https://github.com/d7z-team/mini-go)",
-      ...headers,
-    },
-    signal: AbortSignal.timeout(30_000),
-  });
-  if (response.status === 404 && allowMissing) return null;
-  if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
-  return response.json();
 }
 
 export async function planCI({

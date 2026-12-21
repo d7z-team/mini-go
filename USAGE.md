@@ -390,7 +390,7 @@ mini-go cache verify
 mini-go cache clean
 ```
 
-缓存诊断和维护流程见[开发指南](DEVELOPMENT.md#缓存诊断)。
+缓存诊断与性能测量见[开发指南](DEVELOPMENT.md#缓存与性能)。
 
 ## 编辑器与调试
 
@@ -448,7 +448,7 @@ var buf [unsafe.Sizeof(*h)]byte      // 8
 
 ## 标准库
 
-Mini-Go 的语言、Unicode 数据与标准库版本独立于宿主 Go。标准库选用 Go 1.27.5 源码，
+Mini-Go 的语言、Unicode 数据与标准库版本独立于宿主 Go。标准库选用 [Go 1.27.5 源码](stdlib/upstream/go1.27.5.sha256)，
 针对 VM 和宿主服务提供适配。可导入的包、声明和扩展见[标准库参考](docs/reference/README.md)。
 
 | 使用场景 | 实例内的行为 |
@@ -456,7 +456,7 @@ Mini-Go 的语言、Unicode 数据与标准库版本独立于宿主 Go。标准�
 | 格式化与控制台 | `fmt.Sprintf` 和显式传入的 Reader、Writer 可独立使用。`fmt.Print` 和 `fmt.Scan` 使用 `console`。内建 `print`、`println` 忽略写入错误，需要处理错误时用 `fmt` |
 | 文件与环境 | `os` 使用实例的文件系统和环境。缺少环境服务时，`os.LookupEnv` 返回空字符串和 `false` |
 | 网络 | `net` 提供 `Addr`、`Conn` 接口与内存连接 `net.Pipe` |
-| 时间与编码 | `time.Local` 默认采用 UTC。`encoding/json` 使用 Go 1.27.5 的 v1 语义 |
+| 时间与编码 | `time.Local` 默认采用 UTC。`encoding/json` 使用 Go 的 v1 语义 |
 | 反射 | `reflect.Value.Pointer` 和 `fmt` 的 `%p` 使用实例内的标识。nil 对应零，切片按起点标识。该值不能用于访问宿主内存 |
 
 [`reflect.Value.Bytes`](docs/reference/packages/reflect.md) 返回共享存储的视图，适用于元素种类为 `Uint8` 的切片和可寻址数组。

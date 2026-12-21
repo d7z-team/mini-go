@@ -5,18 +5,16 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import process from "node:process";
-import { codeChanges, requestJSON } from "./changes.mjs";
+import { codeChanges } from "./changes.mjs";
+import { publishedVersions } from "./registry.mjs";
 import { releaseVersion } from "../../scripts/release-version.mjs";
-
-const crateVersionsURL = "https://crates.io/api/v1/crates/mini-go/versions";
-const npmURL = "https://registry.npmjs.org/@d7z-team%2fmini-go";
 
 export async function planRelease({
   directory,
   repository,
   event,
   eventName,
-  request = requestJSON,
+  request,
 }) {
   if (
     repository !== "d7z-team/mini-go" ||
@@ -47,45 +45,7 @@ export async function planRelease({
   }
 
   const release = releaseVersion(directory);
-  const npm = await request(npmURL, { allowMissing: true });
-  if (
-    npm !== null &&
-    (!npm?.versions ||
-      typeof npm.versions !== "object" ||
-      Array.isArray(npm.versions))
-  ) {
-    throw new Error("Invalid npm versions response");
-  }
-  const npmVersions = new Set(Object.keys(npm?.versions ?? {}));
-  const crateVersions = new Set();
-  const pages = new Set();
-  let url = `${crateVersionsURL}?per_page=100`;
-  while (url) {
-    if (pages.has(url)) throw new Error("Repeated crates.io pagination cursor");
-    pages.add(url);
-    const data = await request(url, { allowMissing: pages.size === 1 });
-    if (data === null) break;
-    if (
-      !Array.isArray(data?.versions) ||
-      !data.meta ||
-      !("next_page" in data.meta)
-    ) {
-      throw new Error("Invalid crates.io versions response");
-    }
-    for (const version of data.versions) {
-      if (typeof version.num !== "string")
-        throw new Error("Invalid crate version");
-      crateVersions.add(version.num);
-    }
-    if (data.meta.next_page === null) break;
-    if (
-      typeof data.meta.next_page !== "string" ||
-      !data.meta.next_page.startsWith("?")
-    ) {
-      throw new Error("Invalid crates.io pagination cursor");
-    }
-    url = `${crateVersionsURL}${data.meta.next_page}`;
-  }
+  const { npmVersions, crateVersions } = await publishedVersions(request);
 
   const result = { sha, version: release.version };
   if (npmVersions.has(release.version) && crateVersions.has(release.version)) {

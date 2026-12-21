@@ -1,20 +1,16 @@
 package main
 
 import "fmt"
-import "time"
-
-var a Int64
-var b Int64
 
 func main() {
+	first, second := make(chan int), make(chan int)
 	go func() {
-		a = 10 * 2
+		first <- 10 * 2
 	}()
 	go func() {
-		b = 21 * 2
+		second <- 21 * 2
 	}()
-	time.Sleep(1)
-	time.Sleep(1)
+	a, b := <-first, <-second
 
 	if a != 20 || b != 42 {
 		panic("unexpected go result")

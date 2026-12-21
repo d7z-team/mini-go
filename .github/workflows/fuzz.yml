@@ -17,16 +17,25 @@ jobs:
   fuzz:
     needs: changes
     if: needs.changes.outputs.changed == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/2", "2/2"]
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
         with:
-          go-version: '1.26.12'
+          go-version-file: .go-version
           cache: true
+      - run: go mod download
       - run: make runtime-execution-image
-      - run: FUZZTIME=3m FUZZ_PARALLEL=1 make fuzz
+      - run: make fuzz
+        env:
+          FUZZTIME: 3m
+          FUZZ_PARALLEL: 1
+          FUZZ_SHARD: ${{ matrix.shard }}
 
   race:
     needs: changes
@@ -37,7 +46,8 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
         with:
-          go-version: '1.26.12'
+          go-version-file: .go-version
           cache: true
+      - run: go mod download
       - run: make runtime-execution-image
       - run: make race TEST_PACKAGES='./runtime/... ./rpc/... ./ffi/... ./compiler ./compiler/cache/... ./compiler/service/...'

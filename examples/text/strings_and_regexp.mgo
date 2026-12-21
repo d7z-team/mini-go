@@ -6,21 +6,19 @@ import "strings"
 
 func main() {
 	raw := "  mini-123 go-456  "
-	// strings/regexp 使用 Mini-Go 实现，API 保持 Go 标准库语义。
 	clean := strings.TrimSpace(raw)
 	if clean != "mini-123 go-456" {
 		panic("trim failed")
 	}
 
-	// regexp.FindStringSubmatch 返回完整匹配和捕获组。
-	words := regexp.FindStringSubmatch("([a-z]+)-([0-9]+)", clean)
+	// FindStringSubmatch 返回完整匹配和捕获组。
+	words := regexp.MustCompile("([a-z]+)-([0-9]+)").FindStringSubmatch(clean)
 	if len(words) != 3 || words[1] != "mini" || words[2] != "123" {
 		panic("regexp extract failed")
 	}
 
-	// 带 error 返回值的调用需要和普通 Go 代码一样显式检查错误。
-	all, err := regexp.FindAllString("[a-z]+", clean, -1)
-	if err != nil || len(all) != 2 {
+	all := regexp.MustCompile("[a-z]+").FindAllString(clean, -1)
+	if len(all) != 2 {
 		panic("regexp find all failed")
 	}
 

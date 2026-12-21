@@ -31,20 +31,21 @@ if [[ "$destination" == / || "$repository" == "$destination" || "$repository" ==
 	echo "release output must be outside the source tree or in an ignored build directory" >&2
 	exit 1
 fi
+entry=
+if [[ -d "$destination" ]]; then
+	entry=$(find "$destination" -mindepth 1 -maxdepth 1 -print -quit)
+fi
 if [[ -e "$destination" && ! -d "$destination" ]] ||
-	[[ -d "$destination" && -n $(find "$destination" -mindepth 1 -maxdepth 1 -print -quit) &&
+	[[ -n "$entry" &&
 	(! -f "$destination/release.json" || ! -f "$destination/SHA256SUMS") ]]; then
 	echo "release output must be empty or contain a previous Mini-Go release" >&2
 	exit 1
 fi
 
 release_json=$(node "$repository/scripts/release-version.mjs" --json --repository "$repository")
-version=$(node -e 'const value=JSON.parse(process.argv[1]);process.stdout.write(value.version)' "$release_json")
-commit=$(node -e 'const value=JSON.parse(process.argv[1]);process.stdout.write(value.commit)' "$release_json")
-commit_count=$(node -e 'const value=JSON.parse(process.argv[1]);process.stdout.write(String(value.commitCount))' "$release_json")
-short_commit=$(node -e 'const value=JSON.parse(process.argv[1]);process.stdout.write(value.shortCommit)' "$release_json")
-
-if [[ -n $(git -C "$repository" status --porcelain=v1 --untracked-files=all) ]]; then
+version=$(node -p 'JSON.parse(process.argv[1]).version' "$release_json")
+changes=$(git -C "$repository" status --porcelain=v1 --untracked-files=all)
+if [[ -n "$changes" ]]; then
 	if [[ "$allow_dirty" != true ]]; then
 		echo "release packaging requires a clean Git worktree" >&2
 		exit 1
@@ -91,32 +92,20 @@ cargo_target=${CARGO_TARGET_DIR:-"$scratch/cargo-target"}
 node "$source_root/scripts/release-version.mjs" --set "$version" --repository "$source_root"
 export CARGO_TARGET_DIR="$cargo_target"
 cargo fetch --manifest-path "$rust/Cargo.toml" --locked
+npm --prefix "$typescript" ci
+
 cargo package --manifest-path "$rust/Cargo.toml" --locked --offline -p mini-go
 cp "$cargo_target/package/mini-go-$version.crate" "$output/"
 
-npm --prefix "$typescript" ci
 make -C "$source_root" build-typescript
 (cd "$typescript" && npm pack --ignore-scripts --json --pack-destination "$output") >"$output/npm-pack.json"
 npm_tarball="$output/d7z-team-mini-go-$version.tgz"
 test -f "$npm_tarball"
-npm_integrity=$(node -e 'const {createHash}=require("node:crypto");const {readFileSync}=require("node:fs");process.stdout.write(`sha512-${createHash("sha512").update(readFileSync(process.argv[1])).digest("base64")}`)' "$npm_tarball")
 
 tar -tf "$output/mini-go-$version.crate" >"$output/mini-go.files"
 tar -tf "$npm_tarball" >"$output/npm.files"
 
-node - "$output/release.json" "$version" "$commit" "$commit_count" "$short_commit" "$npm_integrity" <<'NODE'
-const { writeFileSync } = require("node:fs");
-const [filename, version, commit, count, shortCommit, npmIntegrity] = process.argv.slice(2);
-writeFileSync(filename, `${JSON.stringify({
-  version,
-  commit,
-  commitCount: Number(count),
-  shortCommit,
-  npmIntegrity,
-  crates: [`mini-go-${version}.crate`],
-  npm: `d7z-team-mini-go-${version}.tgz`,
-}, null, 2)}\n`);
-NODE
+node "$repository/scripts/release-manifest.mjs" "$output" "$release_json" "$version"
 
 (cd "$output" && sha256sum "mini-go-$version.crate" "$(basename "$npm_tarball")") >"$output/SHA256SUMS"
 if [[ -d "$destination" ]]; then

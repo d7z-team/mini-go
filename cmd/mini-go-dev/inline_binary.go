@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"go/format"
-	"os"
 	"reflect"
 	"strings"
 
@@ -127,5 +126,5 @@ func generateInlineBinary() error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile("compiler/cache/inline_generated.go", formatted, 0o644)
+	return writeGeneratedFile("compiler/cache/inline_generated.go", formatted)
 }

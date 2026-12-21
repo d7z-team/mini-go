@@ -4,7 +4,7 @@ MRPC 用 `.mrpc` 契约生成 Go、Mini-Go、Rust 和 TypeScript 的类型、客
 同一契约支持进程内绑定，也支持通过 WebSocket Endpoint 和 Gateway 跨进程连接。
 
 Go 侧导入 `github.com/d7z-team/mini-go/rpc`，Mini-Go 侧导入标准包 `"rpc"`。Engine、Instance
-和宿主能力装配见[使用指南](USAGE.md)；协议、生成器和维护流程见[开发指南](DEVELOPMENT.md#rpc-实现维护)。
+和宿主能力装配见[使用指南](USAGE.md)。组件分工见[架构说明](ARCHITECTURE.md#ffi-与-rpc)。
 
 ## 契约与生成
 
@@ -313,6 +313,3 @@ Go Gateway 在连接清理完成后归还连接名额。
 
 停止新请求后，先关闭 Instance，再关闭 Host、客户端、连接和 Router，最后释放业务后端。
 关闭等待的 context 只控制本次等待，已经开始的清理会继续。
-
-RPC wire、生成器维护和验证矩阵见[开发指南](DEVELOPMENT.md#rpc-实现维护)；包边界和状态所有权见
-[架构说明](ARCHITECTURE.md)。

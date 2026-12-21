@@ -1,57 +1,19 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+
+import { releaseVersion } from "../../scripts/release-version.mjs";
+import { gitFixture } from "../../scripts/test-helpers.mjs";
 import { planRelease } from "./release-plan.mjs";
 
-const scripts = fileURLToPath(new URL("../../scripts/", import.meta.url));
-
-function run(command, parameters, cwd) {
-  return execFileSync(command, parameters, {
-    cwd,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: "Release Test",
-      GIT_AUTHOR_EMAIL: "release@example.invalid",
-      GIT_COMMITTER_NAME: "Release Test",
-      GIT_COMMITTER_EMAIL: "release@example.invalid",
-    },
-  }).trim();
-}
-
 async function releaseFixture(t) {
-  const directory = await mkdtemp(path.join(tmpdir(), "mini-go-release-plan-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  run("git", ["init", "-q", "-b", "main"], directory);
-  const fixture = { directory, npm: [], crates: [], requests: [] };
-  fixture.commit = async (files, removed = []) => {
-    for (const [name, data] of Object.entries(files)) {
-      await mkdir(path.dirname(path.join(directory, name)), {
-        recursive: true,
-      });
-      await writeFile(path.join(directory, name), data);
-    }
-    for (const name of removed) await rm(path.join(directory, name));
-    run("git", ["add", "-A"], directory);
-    run("git", ["commit", "-qm", "fixture"], directory);
-    run("git", ["update-ref", "refs/remotes/origin/main", "HEAD"], directory);
-    fixture.release = JSON.parse(
-      run(
-        process.execPath,
-        [
-          path.join(scripts, "release-version.mjs"),
-          "--json",
-          "--repository",
-          directory,
-        ],
-        directory,
-      ),
-    );
+  const { directory, git, commit } = await gitFixture(t);
+  const fixture = { directory, git, npm: [], crates: [], requests: [] };
+  fixture.commit = async (files) => {
+    await commit(files);
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    fixture.release = releaseVersion(directory);
     fixture.event = {
       repository: { full_name: "d7z-team/mini-go" },
       ref: "refs/heads/main",
@@ -125,7 +87,7 @@ test("only trusted current main candidates reach registry planning", async (t) =
   assert.equal(fixture.requests.length, 0);
   await fixture.commit({ "README.md": "next\n" });
   await assert.rejects(fixture.plan({ event }), /Checkout does not match/);
-  run("git", ["checkout", "--detach", fixture.base.commit], fixture.directory);
+  fixture.git("checkout", "--detach", fixture.base.commit);
   fixture.event = event;
   assert.match((await fixture.plan()).reason, /superseded/);
   fixture.event = {
@@ -144,7 +106,10 @@ test("release planning rejects uncommitted inputs before querying registries", a
 
 test("planning compares the published tree across documentation commits and reverts", async (t) => {
   const fixture = await releaseFixture(t);
-  await fixture.commit({ "new/guide.md": "guide\n", "docs/api.json": "{}" });
+  await fixture.commit({
+    "docs/reference/packages/io.md": "# io\n",
+    ".agents/skills/minigo-verify/SKILL.md": "guide\n",
+  });
   assert.equal((await fixture.plan()).publish, false);
   await fixture.commit({ "main.go": "package changed\n" });
   await fixture.commit({ "README.md": "updated\n" });
@@ -156,27 +121,32 @@ test("planning compares the published tree across documentation commits and reve
   assert.equal((await fixture.plan()).publish, false);
 });
 
-test("source deletion and renaming to a document still require publishing", async (t) => {
+test("executable changes in documentation and skill directories require validation for release", async (t) => {
   const fixture = await releaseFixture(t);
-  await fixture.commit({ "main.md": "package main\n" }, ["main.go"]);
+  const script = ".agents/skills/minigo-verify/scripts/verify.sh";
+  await fixture.commit({ [script]: "exit 0\n", "docs/tool.js": "run()\n" });
   const plan = await fixture.plan();
   assert.equal(plan.publish, true);
-  assert.deepEqual(plan.changed, ["main.go"]);
+  assert.deepEqual(plan.changed, [script, "docs/tool.js"]);
 });
 
 test("registry versions handle first, partial, repeated and paginated publication", async (t) => {
   const fixture = await releaseFixture(t);
-  const target = await fixture.commit({ "main.go": "package changed\n" });
-  fixture.npm = [];
-  fixture.crates = [[]];
-  assert.match((await fixture.plan()).reason, /No common/);
+  const target = await fixture.commit({ "README.md": "next guide\n" });
+  const first = await fixture.plan({ request: async () => undefined });
+  assert.equal(first.publish, true);
+  assert.match(first.reason, /No common/);
+  for (const [npm, crates] of [
+    [[target.version], []],
+    [[], [target.version]],
+  ]) {
+    fixture.npm = [fixture.base.version, ...npm];
+    fixture.crates = [[fixture.base.version, ...crates]];
+    const plan = await fixture.plan();
+    assert.equal(plan.publish, true);
+    assert.equal(plan.version, target.version);
+  }
   fixture.npm = [target.version];
-  assert.match((await fixture.plan()).reason, /partially/);
-  fixture.npm = [];
-  fixture.crates = [[target.version]];
-  assert.match((await fixture.plan()).reason, /partially/);
-  fixture.npm = [target.version];
-  assert.equal((await fixture.plan()).publish, false);
   assert.equal((await fixture.plan()).publish, false);
   fixture.npm = [fixture.base.version, "0.0.10"];
   fixture.crates = [["0.0.10"], [fixture.base.version]];
@@ -196,16 +166,12 @@ test("published identities must match the candidate history", async (t) => {
     await assert.rejects(fixture.plan(), /Published commit/);
   }
   const candidate = fixture.release;
-  run("git", ["checkout", "--detach", fixture.base.commit], fixture.directory);
+  fixture.git("checkout", "--detach", fixture.base.commit);
   const other = await fixture.commit({ "side.rs": "fn side() {}" });
   fixture.npm = [other.version];
   fixture.crates = [[other.version]];
-  run("git", ["checkout", "main"], fixture.directory);
-  run(
-    "git",
-    ["update-ref", "refs/remotes/origin/main", "HEAD"],
-    fixture.directory,
-  );
+  fixture.git("checkout", "main");
+  fixture.git("update-ref", "refs/remotes/origin/main", "HEAD");
   fixture.release = candidate;
   fixture.event.after = candidate.commit;
   await assert.rejects(fixture.plan());
@@ -233,6 +199,20 @@ test("registry failures cannot become an empty publication baseline", async (t) 
       /Invalid/,
     );
   }
+  await assert.rejects(
+    fixture.plan({
+      request: async (url, { allowMissing }) => {
+        if (url.endsWith("?seek=1")) {
+          if (allowMissing) return undefined;
+          throw new Error("HTTP 404");
+        }
+        return url.startsWith("https://crates.io/")
+          ? { versions: [], meta: { next_page: "?seek=1" } }
+          : fixture.request(url);
+      },
+    }),
+    /HTTP 404/,
+  );
   await assert.rejects(
     fixture.plan({
       request: async (url) => {

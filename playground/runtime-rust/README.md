@@ -40,7 +40,7 @@ RPC 的跨语言用法见根 [RPC 指南](../../RPC.md#rust)。
 ## 文档导航
 
 - [Rust 原生使用指南](USAGE.md)：公开执行 API、取消与关闭、FFI、并行、调试和热更新。
-- [根开发指南](../../DEVELOPMENT.md#rust-验证)：依赖、生成、测试和发布验证。
+- [根开发指南](../../DEVELOPMENT.md#日常工作流)列出构建与验证流程。
 - [根架构说明](../../ARCHITECTURE.md)：组件边界与生命周期。
 
 本 crate 使用仓库 MIT 许可证；移植的 Go 算法保留 [Go License](LICENSE-Go)。

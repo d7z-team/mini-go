@@ -1,7 +1,7 @@
 # Rust 原生使用指南
 
 本文介绍 crate 根路径导出的执行 API。安装、feature 选择和镜像生成见
-[README](README.md)；通用维护流程见根[开发指南](../../DEVELOPMENT.md#rust-验证)。浏览器与 Node.js 使用
+[README](README.md)。通用维护流程见根[开发指南](../../DEVELOPMENT.md#日常工作流)。浏览器与 Node.js 使用
 [TypeScript runtime](../runtime-typescript/README.md)。
 
 根路径的 `mini_go::Instance` 是线程安全的共享执行句柄，适合异步宿主和多个调用方共享。

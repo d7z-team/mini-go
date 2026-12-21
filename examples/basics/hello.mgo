@@ -9,7 +9,6 @@ func greet(name string) string {
 
 func main() {
 	message := greet("mini-go")
-	// 示例里保留断言，方便 make examples 同时充当轻量回归检查。
 	if message != "hello, mini-go" {
 		panic("unexpected greeting")
 	}

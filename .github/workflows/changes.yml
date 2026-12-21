@@ -26,7 +26,8 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v5
         with:
-          node-version: "24"
+          node-version-file: .node-version
+      - run: make check-docs
       - name: Compare code changes
         id: changes
         env:

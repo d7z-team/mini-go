@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"go/format"
-	"os"
 	"reflect"
 	"strings"
 
@@ -247,7 +246,7 @@ func generateBytecodeBinary() error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile("runtime/bytecode/binary_generated.go", formatted, 0o644); err != nil {
+	if err := writeGeneratedFile("runtime/bytecode/binary_generated.go", formatted); err != nil {
 		return err
 	}
 	var rust bytes.Buffer
@@ -412,5 +411,5 @@ func generateBytecodeBinary() error {
 		rust.WriteString("sections.push(std::mem::take(&mut w.data));\n")
 	}
 	rust.WriteString("w.finish(sections)}\n")
-	return os.WriteFile("playground/runtime-rust/src/contract/binary_generated.rs", rust.Bytes(), 0o644)
+	return writeGeneratedFile("playground/runtime-rust/src/contract/binary_generated.rs", rust.Bytes())
 }

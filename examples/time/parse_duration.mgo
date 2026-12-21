@@ -9,7 +9,7 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	if timeout != time.Hour+30*time.Minute {
+	if timeout != time.Hour + 30 * time.Minute {
 		panic("duration parse failed")
 	}
 
@@ -20,5 +20,5 @@ func main() {
 		panic("time arithmetic failed")
 	}
 
-	fmt.Println("timeout minutes:", Int64(timeout/time.Minute))
+	fmt.Println("timeout minutes:", int64(timeout / time.Minute))
 }

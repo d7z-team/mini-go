@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"go/format"
-	"os"
 	"reflect"
 	"strings"
 
@@ -349,7 +348,7 @@ func generateBytecodeJSON() error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile("runtime/bytecode/canonical_generated.go", formatted, 0o644); err != nil {
+	if err := writeGeneratedFile("runtime/bytecode/canonical_generated.go", formatted); err != nil {
 		return err
 	}
 	return generateDescriptorTables(payloads)
@@ -397,5 +396,5 @@ func generateDescriptorTables(payloads []reflect.Type) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile("runtime/bytecode/descriptors_generated.go", formatted, 0o644)
+	return writeGeneratedFile("runtime/bytecode/descriptors_generated.go", formatted)
 }

@@ -10,7 +10,7 @@
 然后在仓库根目录构建并安装扩展。
 
 ```bash
-make test-vscode
+make deps-vscode test-vscode
 code --install-extension /tmp/mini-go.vsix
 ```
 
@@ -42,4 +42,4 @@ code --install-extension /tmp/mini-go.vsix
 扩展负责语言服务器客户端和语法高亮。DAP 调试使用 `mini-go dap` 的 stdio 接口，接入方式见
 [使用指南](../USAGE.md#编辑器与调试)。
 
-更多构建和验证流程见[开发指南](../DEVELOPMENT.md#编辑器扩展)。
+更多构建和验证流程见[开发指南](../DEVELOPMENT.md#日常工作流)。
