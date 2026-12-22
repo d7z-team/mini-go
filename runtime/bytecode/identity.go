@@ -3,4 +3,4 @@
 package bytecode
 
 // CompilerIdentity identifies the compiler and bytecode semantics used by caches.
-const CompilerIdentity = "12ee3e73dfc4e517d6101672e197ca7d552440a9073701ac1e81eb27d4aed9d4"
+const CompilerIdentity = "58d77c611ea03dd6c9f6debd79f3e0227c967c0abd307d0b3e7a5624ffaeae88"

@@ -1,4 +1,4 @@
-// Package host composes standard-library host capabilities for a Mini-Go instance.
+// Package host combines built-in and custom services for Mini-Go instances.
 package host
 
 import (
@@ -36,7 +36,7 @@ type Options struct {
 	Observer        rpc.CallObserver
 }
 
-// Host owns the RPC bridge and explicitly owned module backends.
+// Host manages RPC sessions and releases providers after the sessions close.
 type Host struct {
 	rpcHost      *rpc.Host
 	providers    []Provider
@@ -57,7 +57,7 @@ func New(options Options) (host *Host, err error) {
 	options.Providers = slices.Clone(options.Providers)
 	defer func() {
 		if host == nil {
-			_ = closeProviders(options.Providers)
+			err = errors.Join(err, CloseProviders(options.Providers))
 		}
 	}()
 	if options.AllowRemoteExec && options.Fallback == nil {
@@ -66,10 +66,10 @@ func New(options Options) (host *Host, err error) {
 	required := make(map[string]struct{}, len(options.Required))
 	for _, capability := range options.Required {
 		if capability == "" {
-			return nil, errors.New("standard-library host requires a non-empty capability")
+			return nil, errors.New("host requires a non-empty capability")
 		}
 		if _, duplicate := required[capability]; duplicate {
-			return nil, fmt.Errorf("standard-library capability %q is required more than once", capability)
+			return nil, fmt.Errorf("host capability %q is required more than once", capability)
 		}
 		required[capability] = struct{}{}
 	}
@@ -77,17 +77,20 @@ func New(options Options) (host *Host, err error) {
 	provided := make(map[string]struct{}, len(options.Providers))
 	for _, provider := range options.Providers {
 		if provider.Capability == "" || provider.RPC == nil {
-			return nil, errors.New("standard-library host provider is incomplete")
+			return nil, errors.New("host provider is incomplete")
+		}
+		if strings.TrimSpace(provider.Capability) != provider.Capability {
+			return nil, fmt.Errorf("invalid host capability %q", provider.Capability)
 		}
 		if _, duplicate := provided[provider.Capability]; duplicate {
-			return nil, fmt.Errorf("standard-library capability %q has multiple providers", provider.Capability)
+			return nil, fmt.Errorf("host capability %q has multiple providers", provider.Capability)
 		}
 		provided[provider.Capability] = struct{}{}
 		providers = append(providers, provider.RPC)
 	}
-	for capability := range required {
+	for _, capability := range options.Required {
 		if _, exists := provided[capability]; !exists {
-			return nil, fmt.Errorf("standard-library capability %q has no provider", capability)
+			return nil, fmt.Errorf("host capability %q has no provider", capability)
 		}
 	}
 	if options.Fallback != nil && !options.AllowRemoteExec {
@@ -109,7 +112,9 @@ func New(options Options) (host *Host, err error) {
 	}, nil
 }
 
-func closeProviders(providers []Provider) error {
+// CloseProviders releases providers in reverse order. Use it to roll back
+// assembly before transferring ownership to New or NewDefault.
+func CloseProviders(providers []Provider) error {
 	var err error
 	for _, provider := range slices.Backward(providers) {
 		if provider.Close != nil {
@@ -136,18 +141,18 @@ func (h *Host) HostCapabilities() []string {
 	if h == nil {
 		return nil
 	}
-	return append([]string(nil), h.capabilities...)
+	return slices.Clone(h.capabilities)
 }
 
 // Open creates one FFI session owned by a Mini-Go runtime instance.
 func (h *Host) Open(ctx context.Context) (ffi.Session, error) {
 	if h == nil || h.rpcHost == nil {
-		return nil, errors.New("standard-library host is closed")
+		return nil, errors.New("host is closed")
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
-		return nil, errors.New("standard-library host is closed")
+		return nil, errors.New("host is closed")
 	}
 	return h.rpcHost.Open(ctx)
 }
@@ -177,7 +182,7 @@ func (h *Host) Shutdown(ctx context.Context) error {
 			if h.rpcHost != nil {
 				h.err = h.rpcHost.Close()
 			}
-			h.err = errors.Join(h.err, closeProviders(h.providers))
+			h.err = errors.Join(h.err, CloseProviders(h.providers))
 			h.providers = nil
 			close(h.done)
 		}()

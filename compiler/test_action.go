@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -130,6 +131,7 @@ func prepareTestWorkspace(request Request, snapshot *testSourceSnapshot) (Prepar
 		pkg.SourceCandidates = nil
 		packages = append(packages, pkg)
 	}
+	testRequest := request
 	if len(internalFiles) != 0 {
 		// Preserve per-file provenance for embedded production sources.
 		// Renamed test files have no matching entry in the builtin hash table.
@@ -143,6 +145,10 @@ func prepareTestWorkspace(request Request, snapshot *testSourceSnapshot) (Prepar
 		variant.TestFiles = nil
 		variant.SourceCandidates = nil
 		packages = append(packages, variant)
+		if required := request.HostCapabilities[request.Root]; len(required) != 0 {
+			testRequest.HostCapabilities = maps.Clone(request.HostCapabilities)
+			testRequest.HostCapabilities[internalModule] = required
+		}
 	}
 	if len(externalFiles) != 0 {
 		packages = append(packages, workspace.SourcePackage{
@@ -159,7 +165,6 @@ func prepareTestWorkspace(request Request, snapshot *testSourceSnapshot) (Prepar
 	if err != nil {
 		return PrepareResult{}, err
 	}
-	testRequest := request
 	testRequest.Root = testMainModule
 	testRequest.Sources = sources
 	testRequest.workspace, err = workspace.NewLoader(sources, request.Target, request.Limits.workspaceLimits())

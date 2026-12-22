@@ -3,7 +3,7 @@ package host
 import (
 	"context"
 	"errors"
-	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -11,6 +11,18 @@ import (
 	"github.com/d7z-team/mini-go/rpc"
 	exechost "github.com/d7z-team/mini-go/stdlib/host/exec"
 )
+
+func testProvider(t *testing.T, service string) rpc.Provider {
+	t.Helper()
+	provider, err := rpc.NewProvider(rpc.MethodBinding{
+		Method: rpc.Method{ID: service + ".Call", Service: service, Name: "Call", ContractHash: strings.Repeat("a", 64)},
+		Invoke: func(context.Context, []rpc.Value) ([]rpc.Value, error) { return nil, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return provider
+}
 
 func TestDefaultExecConfiguration(t *testing.T) {
 	fallback, err := rpc.NewLocalBinder(rpc.LocalBinderOptions{})
@@ -21,9 +33,15 @@ func TestDefaultExecConfiguration(t *testing.T) {
 		options DefaultOptions
 		want    string
 	}{
-		{DefaultOptions{AllowRemoteExec: true}, "requires a fallback"},
+		{DefaultOptions{AllowRemoteExec: true, Capabilities: []string{"console"}}, "requires a fallback"},
 		{DefaultOptions{AllowRemoteExec: true, Fallback: fallback, Exec: &exechost.Options{}}, "either local or remote"},
 	} {
+		var closed int
+		input := []Provider{{
+			Capability: "custom", RPC: testProvider(t, "test::Custom"),
+			Close: func() error { closed++; return nil },
+		}, {Capability: "reserved"}}
+		test.options.Providers = input[:1]
 		h, err := NewDefault(test.options)
 		if h != nil {
 			_ = h.Close()
@@ -31,17 +49,17 @@ func TestDefaultExecConfiguration(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), test.want) {
 			t.Fatalf("remote execution with Exec=%v: got %v, want %q", test.options.Exec, err, test.want)
 		}
+		if closed != 1 {
+			t.Errorf("provider closed %d times after %v", closed, err)
+		}
+		if input[1].Capability != "reserved" {
+			t.Fatal("default service overwrote caller's provider storage")
+		}
 	}
 }
 
 func TestHostShutdownWaitsForBackendCleanup(t *testing.T) {
-	provider, err := rpc.NewProvider(rpc.MethodBinding{
-		Method: rpc.Method{ID: "example::Service.Call", Service: "example::Service", Name: "Call", ContractHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
-		Invoke: func(context.Context, []rpc.Value) ([]rpc.Value, error) { return nil, nil },
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	provider := testProvider(t, "example::Service")
 	started, release := make(chan struct{}), make(chan struct{})
 	wantErr := errors.New("backend cleanup failed")
 	host, err := New(Options{Providers: []Provider{{Capability: "test", RPC: provider, Close: func() error { close(started); <-release; return wantErr }}}})
@@ -74,32 +92,17 @@ func TestHostShutdownWaitsForBackendCleanup(t *testing.T) {
 }
 
 func TestHostOwnsCapabilityCleanupInReverseOrder(t *testing.T) {
-	providerFor := func(service string) rpc.Provider {
-		method := rpc.Method{
-			ID: service + ".Call", Service: service, Name: "Call",
-			ContractHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-		}
-		provider, err := rpc.NewProvider(rpc.MethodBinding{
-			Method: method,
-			Invoke: func(context.Context, []rpc.Value) ([]rpc.Value, error) { return nil, nil },
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return provider
-	}
 	var closed []string
-	host, err := New(Options{
-		Required: []string{"first"},
-		Providers: []Provider{
-			{Capability: "first", RPC: providerFor("test.host.v1::First"), Close: func() error { closed = append(closed, "first"); return nil }},
-			{Capability: "second", RPC: providerFor("test.host.v1::Second"), Close: func() error { closed = append(closed, "second"); return nil }},
-		},
-	})
+	providers := []Provider{
+		{Capability: "first", RPC: testProvider(t, "test.host.v1::First"), Close: func() error { closed = append(closed, "first"); return nil }},
+		{Capability: "second", RPC: testProvider(t, "test.host.v1::Second"), Close: func() error { closed = append(closed, "second"); return nil }},
+	}
+	host, err := New(Options{Required: []string{"first"}, Providers: providers})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := host.HostCapabilities(); !reflect.DeepEqual(got, []string{"first", "second"}) {
+	clear(providers)
+	if got := host.HostCapabilities(); !slices.Equal(got, []string{"first", "second"}) {
 		t.Fatalf("installed capabilities = %v", got)
 	}
 	session, err := host.Open(context.Background())
@@ -115,23 +118,13 @@ func TestHostOwnsCapabilityCleanupInReverseOrder(t *testing.T) {
 	if err := host.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"second", "first"}; !reflect.DeepEqual(closed, want) {
+	if want := []string{"second", "first"}; !slices.Equal(closed, want) {
 		t.Fatalf("cleanup order = %v, want %v", closed, want)
 	}
 }
 
 func TestHostConstructionRollsBackTransferredProviders(t *testing.T) {
-	method := rpc.Method{
-		ID: "test.host.v1::Service.Call", Service: "test.host.v1::Service", Name: "Call",
-		ContractHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-	}
-	provider, err := rpc.NewProvider(rpc.MethodBinding{
-		Method: method,
-		Invoke: func(context.Context, []rpc.Value) ([]rpc.Value, error) { return nil, nil },
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	provider := testProvider(t, "test.host.v1::Service")
 	for _, test := range []struct {
 		name          string
 		required      []string
@@ -141,8 +134,9 @@ func TestHostConstructionRollsBackTransferredProviders(t *testing.T) {
 	}{
 		{"empty_requirement", []string{""}, "first", "second", false, "non-empty capability"},
 		{"duplicate_requirement", []string{"first", "first"}, "first", "second", false, "required more than once"},
-		{"missing_provider", []string{"missing"}, "first", "second", false, "has no provider"},
+		{"missing_provider", []string{"first", "db", "mail"}, "first", "second", false, `"db" has no provider`},
 		{"empty_capability", nil, "", "second", false, "provider is incomplete"},
+		{"unusable_capability", nil, "first ", "second", false, "invalid host capability"},
 		{"missing_rpc", nil, "first", "second", true, "provider is incomplete"},
 		{"duplicate_capability", nil, "first", "first", false, "multiple providers"},
 		{"duplicate_rpc", nil, "first", "second", false, "multiple providers"},
@@ -167,20 +161,9 @@ func TestHostConstructionRollsBackTransferredProviders(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("New = %v, want %q", err, test.want)
 			}
-			if !reflect.DeepEqual(closed, []string{"second", "first"}) {
+			if !slices.Equal(closed, []string{"second", "first"}) {
 				t.Fatalf("rollback order = %v", closed)
 			}
 		})
-	}
-	closeErr := errors.New("close failed")
-	host, err := New(Options{
-		Required:  []string{"first"},
-		Providers: []Provider{{Capability: "first", RPC: provider, Close: func() error { return closeErr }}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := host.Close(); !errors.Is(err, closeErr) {
-		t.Fatalf("Close error = %v, want %v", err, closeErr)
 	}
 }

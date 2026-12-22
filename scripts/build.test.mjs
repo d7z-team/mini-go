@@ -227,18 +227,7 @@ test("boundary checks distinguish clean scans, violations and scanner errors", a
   const context = await fixture(t);
   const script = "scripts/check-boundaries.sh";
   const core = "playground/runtime-rust/src";
-  for (const dir of [
-    "scripts",
-    core,
-    "compiler",
-    "runtime",
-    "stdlib",
-    "ffi",
-    "rpc",
-    "tooling",
-    "cmd",
-    "integrations",
-  ]) {
+  for (const dir of ["scripts", core, "node_modules/example/internal"]) {
     await mkdir(path.join(context.directory, dir), { recursive: true });
   }
   await copyFile(
@@ -262,13 +251,18 @@ test("boundary checks distinguish clean scans, violations and scanner errors", a
   const clean = check(1, `${mod}/runtime|runtime|${mod}/compiler/types`);
   assert.equal(clean.status, 0, clean.stderr);
   const list = (await context.commands()).find(({ tool }) => tool === "go");
-  assert.ok(list.args.includes(".") && list.args.includes("./ffi/..."));
+  assert.ok(list.args.includes("./..."));
   for (const pkg of [
     `${mod}|minigo|${mod}/rpc`,
     `${mod}/ffi|ffi|${mod}/runtime`,
+    `${mod}/newlib|main|`,
   ]) {
     assert.equal(check(1, pkg).status, 1, pkg);
   }
+  await mkdir(path.join(context.directory, "newlib/internal"), {
+    recursive: true,
+  });
+  assert.match(check(1).stderr, /newlib\/internal/);
 });
 
 test("Make checks the execution image before full fuzzing", async (t) => {

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/d7z-team/mini-go/compiler/cache"
 	"github.com/d7z-team/mini-go/compiler/types"
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
@@ -26,13 +27,7 @@ func TestPrepareRetainsEntryInitAndCallClosure(t *testing.T) {
 	}
 	unreachable := ir.NewArtifact("example/unreachable", "unreachable")
 	unreachable.TypeTable = *types.NewTable()
-	artifacts := map[string]ir.Artifact{"example/main": artifact, "example/unreachable": unreachable}
-	image, err := linkExecutionImage(linkTestRequest{
-		CompilerID: "compiler", ContractID: ir.ExecutionContract, Root: "example/main",
-		Entries:   []entrySelection{{Name: ir.DefaultEntryName, ModulePath: "example/main", Function: "main"}},
-		Artifacts: artifacts, Symbols: linkerSymbols(artifacts),
-		Order: []string{"example/unreachable", "example/main"},
-	})
+	image, err := linkTestArtifacts(t, "main", artifact, unreachable)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,8 +103,7 @@ func TestLinkRejectsMissingDependencyMembersBeforePruning(t *testing.T) {
 				{ID: "fn.main", Code: linkerTestCode(nil, []ir.Instruction{{Op: ir.OpReturn, Payload: ir.ReturnPayload{}}}, []ir.RegisterFlow{{}})},
 				{ID: "fn.unused", Code: linkerTestCode(slotTypes, instructions, operands)},
 			}
-			artifacts := map[string]ir.Artifact{"example/main": root, "example/lib": dependency}
-			_, err := linkExecutionImage(linkTestRequest{CompilerID: "compiler", ContractID: ir.ExecutionContract, Root: "example/main", Entries: []entrySelection{{Name: ir.DefaultEntryName, ModulePath: "example/main", Function: "main"}}, Artifacts: artifacts, Symbols: linkerSymbols(artifacts)})
+			_, err := linkTestArtifacts(t, "main", root, dependency)
 			if err == nil || !strings.Contains(err.Error(), "Missing") {
 				t.Fatalf("link error: %v", err)
 			}
@@ -149,21 +143,12 @@ func TestPrepareDoesNotMutateInputArtifacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	artifacts := map[string]ir.Artifact{"example/main": artifact}
-	request := linkTestRequest{
-		CompilerID: "compiler", ContractID: ir.ExecutionContract, Root: "example/main",
-		Entries:   []entrySelection{{Name: ir.DefaultEntryName, ModulePath: "example/main", Function: "firstEntry"}},
-		Artifacts: artifacts, Symbols: linkerSymbols(artifacts), Order: []string{"example/main"},
+	for _, entry := range []string{"firstEntry", "secondEntry"} {
+		if _, err := linkTestArtifacts(t, entry, artifact); err != nil {
+			t.Fatalf("link %s: %v", entry, err)
+		}
 	}
-	if _, err := linkExecutionImage(request); err != nil {
-		t.Fatal(err)
-	}
-	request.Entries[0].Function = "secondEntry"
-	if _, err := linkExecutionImage(request); err != nil {
-		t.Fatalf("second Prepare using the same artifact failed: %v", err)
-	}
-	unchanged := artifacts["example/main"]
-	after, err := ir.CanonicalJSON(&unchanged)
+	after, err := ir.CanonicalJSON(&artifact)
 	if err != nil || !bytes.Equal(before, after) {
 		t.Fatalf("Prepare changed caller-owned declarations, code or methods: %v", err)
 	}
@@ -187,13 +172,7 @@ func TestPreparePrunesUnreachableDependencyFunctions(t *testing.T) {
 		{Name: "Unused", Kind: "function", ID: "fn.unused"},
 		{Name: "Used", Kind: "function", ID: "fn.used"},
 	}
-	artifacts := map[string]ir.Artifact{"example/main": main, "example/lib": lib}
-	image, err := linkExecutionImage(linkTestRequest{
-		CompilerID: "compiler", ContractID: ir.ExecutionContract, Root: "example/main",
-		Entries:   []entrySelection{{Name: ir.DefaultEntryName, ModulePath: "example/main", Function: "main"}},
-		Artifacts: artifacts, Symbols: linkerSymbols(artifacts),
-		Order: []string{"example/lib", "example/main"},
-	})
+	image, err := linkTestArtifacts(t, "main", main, lib)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,19 +190,6 @@ func TestPreparePrunesUnreachableDependencyFunctions(t *testing.T) {
 	if len(linkedLib.Functions) != 1 || linkedLib.Functions[0].ID != "fn.used" {
 		t.Fatalf("linked dependency functions = %#v", linkedLib.Functions)
 	}
-}
-
-func linkerSymbols(artifacts map[string]ir.Artifact) map[string]ir.PackageSymbols {
-	symbols := make(map[string]ir.PackageSymbols, len(artifacts))
-	for modulePath, artifact := range artifacts {
-		pkg := ir.PackageSymbols{ModulePath: modulePath}
-		for _, function := range artifact.Functions {
-			name := strings.TrimPrefix(function.ID, "fn.")
-			pkg.Functions = append(pkg.Functions, ir.FunctionSymbols{ID: function.ID, Name: name})
-		}
-		symbols[modulePath] = pkg
-	}
-	return symbols
 }
 
 func TestPrepareRetainsInterfaceMethodsForReachableImplementations(t *testing.T) {
@@ -438,4 +404,48 @@ func BenchmarkRetainReachableConstants(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
+}
+
+func linkTestArtifacts(t *testing.T, function string, root ir.Artifact, dependencies ...ir.Artifact) (*ir.ExecutionImage, error) {
+	t.Helper()
+	built := Result{Packages: make(map[string]cache.CompiledPackage)}
+	for _, artifact := range append(dependencies, root) {
+		code, err := ir.FreezePackage(artifact)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := cache.FromArtifact(artifact)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := artifact.Module.Path
+		symbols := ir.PackageSymbols{ModulePath: path, CodeHash: code.Hash()}
+		for _, fn := range artifact.Functions {
+			symbols.Functions = append(symbols.Functions, ir.FunctionSymbols{ID: fn.ID, Name: strings.TrimPrefix(fn.ID, "fn.")})
+		}
+		built.Packages[path], err = cache.NewCompiledPackage(code, symbols, data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		built.Order = append(built.Order, path)
+	}
+	prepared, err := prepareBuiltResult(Request{
+		Context: t.Context(), Root: root.Module.Path, EntryPoints: []EntryPoint{{Function: function}},
+	}, built, "prepare", nil)
+	return prepared.Image, err
+}
+
+func linkerTestCode(slotTypes []types.TypeRef, instructions []ir.Instruction, operands []ir.RegisterFlow) *ir.MicroCode {
+	if len(instructions) != len(operands) {
+		panic("linker fixture instruction/operand count mismatch")
+	}
+	code := &ir.MicroCode{Types: slotTypes, Operands: operands}
+	for pc, instruction := range instructions {
+		descriptor, err := code.Descriptors.Append(instruction.Payload)
+		if err != nil {
+			panic(err)
+		}
+		code.Instructions = append(code.Instructions, ir.MicroInstruction{Op: instruction.Op, Descriptor: descriptor, Operands: uint32(pc)})
+	}
+	return code
 }

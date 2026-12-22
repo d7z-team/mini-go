@@ -5,7 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/d7z-team/mini-go/compiler/cache"
@@ -25,7 +26,7 @@ type Options struct {
 	TraceInline      func(InlineDecision)
 	TransientCache   cache.TransientConfig
 	Limits           Limits
-	HostCapabilities map[string][]string
+	HostCapabilities map[string][]string // Required services by import path, copied at session creation.
 	Optimization     OptimizationLevel
 	CodeMode         CodeMode
 	Profile          *Profile
@@ -86,6 +87,10 @@ func New(options Options) (*Compiler, error) {
 	if err != nil {
 		return nil, err
 	}
+	options.HostCapabilities = maps.Clone(options.HostCapabilities)
+	for path, names := range options.HostCapabilities {
+		options.HostCapabilities[path] = slices.Clone(names)
+	}
 	return &Compiler{options: options, workspace: loader}, nil
 }
 
@@ -103,7 +108,7 @@ func (s *Compiler) request(ctx context.Context, root string, entries []EntryPoin
 		EntryPoints: append([]EntryPoint(nil), entries...), Cache: s.options.Cache,
 		CacheVerify: s.options.CacheVerify, CacheHash: s.options.CacheHash,
 		TraceCache: s.options.TraceCache, TraceInline: s.options.TraceInline,
-		Limits: s.options.Limits, HostCapabilities: cloneHostCapabilities(s.options.HostCapabilities),
+		Limits: s.options.Limits, HostCapabilities: s.options.HostCapabilities,
 		Optimization:     s.options.Optimization,
 		CodeMode:         s.options.CodeMode,
 		Profile:          s.options.Profile,
@@ -112,17 +117,6 @@ func (s *Compiler) request(ctx context.Context, root string, entries []EntryPoin
 		PreviousAnalysis: s.options.PreviousAnalysis,
 		workspace:        s.workspace,
 	}, nil
-}
-
-func cloneHostCapabilities(input map[string][]string) map[string][]string {
-	if len(input) == 0 {
-		return nil
-	}
-	out := make(map[string][]string, len(input))
-	for path, values := range input {
-		out[path] = append([]string(nil), values...)
-	}
-	return out
 }
 
 func (s *Compiler) Check(root string) (CheckResult, error) {
@@ -162,7 +156,7 @@ func (s *Compiler) CheckPackagesContext(ctx context.Context, roots []string) (Ch
 		seen[root] = struct{}{}
 		normalized = append(normalized, root)
 	}
-	sort.Strings(normalized)
+	slices.Sort(normalized)
 	request, err := s.request(ctx, normalized[0], nil)
 	if err != nil {
 		return CheckResult{}, err
@@ -219,7 +213,7 @@ func (s *Compiler) PrepareTestsContext(ctx context.Context, roots []string) (map
 		seen[root] = struct{}{}
 		normalized = append(normalized, root)
 	}
-	sort.Strings(normalized)
+	slices.Sort(normalized)
 
 	if s.tests == nil && s.testErr == nil {
 		tests, err := loadTestSourceSnapshot(requestContext(ctx), s.options.Sources, s.options.Target, s.options.Limits)

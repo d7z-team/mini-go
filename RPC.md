@@ -133,6 +133,51 @@ func (greeterHandler) Hello(ctx context.Context, request greeter.Request) (greet
 }
 ```
 
+### 发布为 Go 扩展
+
+在生成绑定的目录添加 `api/extension.go`，随 Go 模块发布。源码声明的必需能力与 provider 的 `Capability` 使用同一个名称。
+
+```go
+package greeter
+
+import (
+	"embed"
+
+	minigo "github.com/d7z-team/mini-go"
+	"github.com/d7z-team/mini-go/extension"
+	"github.com/d7z-team/mini-go/stdlib/host"
+)
+
+//go:embed greeter.mgo greeter_mrpc_gen.mgo
+var sources embed.FS
+
+// Extension 将 Greeter 脚本和宿主服务一起提供给嵌入方。
+func Extension(handler GreeterHandler) extension.Extension {
+	const (
+		path       = "example.com/app/api"
+		capability = "greeter"
+	)
+	return extension.Extension{
+		Library: func() (minigo.Library, error) {
+			lib, err := minigo.NewModuleLibrary("greeter", path, sources)
+			if err != nil {
+				return minigo.Library{}, err
+			}
+			return lib.WithRequirements(map[string][]minigo.HostCapability{path: {capability}})
+		},
+		NewProvider: func() (host.Provider, error) {
+			provider, err := NewGreeterProvider(handler)
+			return host.Provider{Capability: capability, RPC: provider}, err
+		},
+	}
+}
+```
+
+在[嵌入示例](USAGE.md#标准库与第三方扩展)中调用
+`runApp(ctx, sources, extension.Set{greeter.Extension(greeterHandler{})})`。
+`sources` 只提供应用源码。主包导入 `"example.com/app/api"` 和 `"fmt"` 后，
+运行 `fmt.Println(greeter.Greeting())` 会打印 `Hello, Mini-Go!`。
+
 ## Go 客户端与 Mini-Go 服务
 
 同一个 Go provider 也可通过 `NewLocalBinder` 在本地调用，以下片段使用上例的 `ctx` 和 `provider`。

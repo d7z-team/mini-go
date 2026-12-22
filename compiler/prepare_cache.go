@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
+	"strings"
 
 	"github.com/d7z-team/mini-go/compiler/cache"
 	"github.com/d7z-team/mini-go/compiler/source"
@@ -59,13 +61,6 @@ func lookupPrepared(request Request, mode string) (PrepareResult, bool, error) {
 	action, actionKey, err := newPrepareCacheAction(request, graph.Target, mode, entries, artifacts)
 	if err != nil {
 		return PrepareResult{}, false, err
-	}
-	if request.CacheHash {
-		material, err := action.MaterialJSON()
-		if err != nil {
-			return PrepareResult{}, false, err
-		}
-		tracePrepareCache(request, cache.Event{Kind: "prepare_hash", ModulePath: request.Root, ActionKey: actionKey, MaterialJSON: material})
 	}
 	cached, err := request.Cache.LookupPrepare(action)
 	if err != nil {
@@ -122,16 +117,17 @@ func prepareBuiltResult(request Request, built Result, mode string, manifest []c
 		result.Checked.Diagnostics = append(result.Checked.Diagnostics, *diagnostic)
 		return result, nil
 	}
-	modules, err := retainReachableModules(request.Context, built.Packages, request.Root)
+	packages, err := retainReachableModules(request.Context, built.Packages, request.Root)
 	if err != nil {
 		return PrepareResult{}, err
 	}
-	artifacts := make([]cache.PrepareArtifact, 0, len(modules))
+	artifacts := make([]cache.PrepareArtifact, 0, len(packages))
 	for _, modulePath := range built.Order {
-		if _, retained := modules[modulePath]; !retained {
+		pkg, retained := packages[modulePath]
+		if !retained {
 			continue
 		}
-		hash := built.Packages[modulePath].Hash()
+		hash := pkg.Hash()
 		if hash == "" {
 			return PrepareResult{}, fmt.Errorf("package %q has no action artifact hash", modulePath)
 		}
@@ -140,13 +136,6 @@ func prepareBuiltResult(request Request, built Result, mode string, manifest []c
 	prepareAction, actionKey, err := newPrepareCacheAction(request, built.Target, mode, entries, artifacts)
 	if err != nil {
 		return PrepareResult{}, err
-	}
-	if request.CacheHash {
-		material, err := prepareAction.MaterialJSON()
-		if err != nil {
-			return PrepareResult{}, err
-		}
-		tracePrepareCache(request, cache.Event{Kind: "prepare_hash", ModulePath: request.Root, ActionKey: actionKey, MaterialJSON: material})
 	}
 	var cached cache.PrepareLookup
 	var release func()
@@ -194,22 +183,9 @@ func prepareBuiltResult(request Request, built Result, mode string, manifest []c
 		}
 	}
 	if release != nil {
-		defer func() {
-			if release != nil {
-				release()
-			}
-		}()
+		defer release()
 	}
-	image, symbols, err := linkProgram(linkRequest{
-		Context:    request.Context,
-		CompilerID: Identity(), ContractID: ir.ExecutionContract,
-		Target: built.Target,
-		Root:   request.Root, Entries: entries,
-		Packages: built.Packages, Order: built.Order,
-		HostCapabilities: request.HostCapabilities,
-		Optimization:     request.Optimization, IncludeSymbols: request.Symbols,
-		CodeMode: request.CodeMode,
-	})
+	image, symbols, err := linkProgram(request.Context, prepareAction, packages, request.Optimization, request.Symbols)
 	if err != nil {
 		return PrepareResult{}, err
 	}
@@ -264,10 +240,6 @@ func prepareBuiltResult(request Request, built Result, mode string, manifest []c
 			}
 		}
 	}
-	if release != nil {
-		release()
-		release = nil
-	}
 	return result, nil
 }
 
@@ -301,46 +273,38 @@ func loadPreparedSymbols(request Request, built Result, image ir.ExecutionImage,
 	return symbols, nil
 }
 
-func newPrepareCacheAction(request Request, selectedTarget target.Target, mode string, entries []entrySelection, artifacts []cache.PrepareArtifact) (cache.PrepareAction, string, error) {
-	modulePaths := make([]string, 0, len(artifacts))
+func newPrepareCacheAction(request Request, selectedTarget target.Target, mode string, entries []cache.EntryPoint, artifacts []cache.PrepareArtifact) (cache.PrepareAction, string, error) {
+	required := make(map[string]struct{})
 	for _, artifact := range artifacts {
-		modulePaths = append(modulePaths, artifact.ModulePath)
+		if err := request.Context.Err(); err != nil {
+			return cache.PrepareAction{}, "", err
+		}
+		for _, capability := range request.HostCapabilities[artifact.ModulePath] {
+			if name := strings.TrimSpace(capability); name != "" {
+				required[name] = struct{}{}
+			}
+		}
 	}
-	capabilities := capabilitiesForModules(request.HostCapabilities, modulePaths)
-	action := cache.NewPrepareAction(Identity(), ir.ExecutionContract, selectedTarget, mode, request.Root, cacheEntryPoints(entries), artifacts, capabilities)
+	action := cache.NewPrepareAction(Identity(), ir.ExecutionContract, selectedTarget, mode,
+		request.Root, entries, artifacts, slices.Sorted(maps.Keys(required)))
 	action.CodeMode = uint8(request.CodeMode)
 	action.LimitsHash = request.Limits.cacheHash()
 	key, err := action.Key()
-	return action, key, err
+	if err != nil {
+		return cache.PrepareAction{}, "", err
+	}
+	if request.CacheHash {
+		material, err := action.MaterialJSON()
+		if err != nil {
+			return cache.PrepareAction{}, "", err
+		}
+		tracePrepareCache(request, cache.Event{Kind: "prepare_hash", ModulePath: request.Root, ActionKey: key, MaterialJSON: material})
+	}
+	return action, key, nil
 }
 
 func symbolActionForBuilt(request Request, programHash string, built Result) cache.SymbolAction {
 	return cache.NewSymbolAction(Identity(), programHash, built.GraphHash, uint8(request.Optimization))
-}
-
-func capabilitiesForModules(metadata map[string][]string, modules []string) []string {
-	seen := make(map[string]struct{})
-	for _, modulePath := range modules {
-		for _, capability := range metadata[modulePath] {
-			if capability != "" {
-				seen[capability] = struct{}{}
-			}
-		}
-	}
-	out := make([]string, 0, len(seen))
-	for capability := range seen {
-		out = append(out, capability)
-	}
-	sort.Strings(out)
-	return out
-}
-
-func cacheEntryPoints(entries []entrySelection) []cache.EntryPoint {
-	out := make([]cache.EntryPoint, len(entries))
-	for i, entry := range entries {
-		out[i] = cache.EntryPoint{Name: entry.Name, ModulePath: entry.ModulePath, Function: entry.Function}
-	}
-	return out
 }
 
 func tracePrepareCache(request Request, event cache.Event) {

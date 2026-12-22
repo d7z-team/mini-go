@@ -2,6 +2,7 @@ package compiler_test
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/d7z-team/mini-go/compiler"
@@ -54,10 +55,14 @@ func TestBuildSessionPreparesTestRootsFromOneSnapshot(t *testing.T) {
 	}
 	counted := &countingSourceSet{SourceSet: sources}
 	backend := &countingCacheBackend{inner: cache.NewMemoryBackend()}
-	session, err := compiler.New(compiler.Options{Sources: counted, Cache: cache.New(backend)})
+	services := map[string][]string{"example/a": {"example/a"}, "example/b": {"example/b"}}
+	session, err := compiler.New(compiler.Options{Sources: counted, Cache: cache.New(backend), HostCapabilities: services})
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer session.Close()
+	services["example/a"][0] = "changed"
+	delete(services, "example/b")
 	results, err := session.PrepareTests([]string{"example/b", "example/a"})
 	if err != nil {
 		t.Fatal(err)
@@ -69,6 +74,9 @@ func TestBuildSessionPreparesTestRootsFromOneSnapshot(t *testing.T) {
 		result := results[root]
 		if result.Image == nil || !result.Checked.OK() || len(result.TestManifest) != 1 || result.TestManifest[0].Name != testName {
 			t.Fatalf("test result for %s = %#v", root, result)
+		}
+		if got := result.Image.Capabilities; !slices.Equal(got, []string{root}) {
+			t.Errorf("%s capabilities = %v, want [%s]", root, got, root)
 		}
 	}
 	if results["example/b"].Checked.Stats.PackageCacheHits == 0 {

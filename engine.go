@@ -73,22 +73,16 @@ func New(config Config) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	standardSources := []workspace.SourceSet{coreSources}
-	if config.Libraries != nil {
-		for _, library := range config.Libraries.standards {
-			standardSources = append(standardSources, library.sources)
-		}
+	libraries := config.Libraries
+	if libraries == nil {
+		libraries = &LibrarySet{}
 	}
+	standardSources := append([]workspace.SourceSet{coreSources}, libraries.standards...)
 	standardLibrary, err := workspace.ComposeStandardSourceSets(standardSources...)
 	if err != nil {
 		return nil, err
 	}
-	sourceSets := []workspace.SourceSet{config.Sources, standardLibrary}
-	if config.Libraries != nil {
-		for _, module := range config.Libraries.modules {
-			sourceSets = append(sourceSets, module.sources)
-		}
-	}
+	sourceSets := append([]workspace.SourceSet{config.Sources, standardLibrary}, libraries.modules...)
 	sources, err := workspace.MergeSourceSets(sourceSets...)
 	if err != nil {
 		return nil, err
@@ -96,16 +90,6 @@ func New(config Config) (*Engine, error) {
 	var compiledCache cache.Cache
 	if config.Cache != nil {
 		compiledCache = cache.New(config.Cache)
-	}
-	hostCapabilities := make(map[string][]string)
-	if config.Libraries != nil {
-		for path, capabilities := range config.Libraries.packageCapabilities {
-			names := make([]string, len(capabilities))
-			for i, capability := range capabilities {
-				names[i] = string(capability)
-			}
-			hostCapabilities[path] = names
-		}
 	}
 	frontend, err := compiler.New(compiler.Options{
 		Sources: sources, Target: config.Target, Cache: compiledCache,
@@ -115,7 +99,7 @@ func New(config Config) (*Engine, error) {
 		Limits:           config.Limits,
 		Symbols:          config.Symbols,
 		TransientCache:   config.TransientCache,
-		HostCapabilities: hostCapabilities,
+		HostCapabilities: libraries.requirements,
 	})
 	if err != nil {
 		return nil, err
@@ -131,8 +115,12 @@ func New(config Config) (*Engine, error) {
 		compiler: frontend, capabilities: stdlib.HostCapabilities(), loadOptions: loadOptions,
 		budget: budget, buildSlot: make(chan struct{}, 1),
 	}
-	if config.Libraries != nil {
-		engine.capabilities = append(engine.capabilities, config.Libraries.capabilities...)
+	if len(libraries.requirements) != 0 {
+		for _, names := range libraries.requirements {
+			for _, name := range names {
+				engine.capabilities = append(engine.capabilities, HostCapability(name))
+			}
+		}
 		slices.Sort(engine.capabilities)
 		engine.capabilities = slices.Compact(engine.capabilities)
 	}
@@ -156,13 +144,13 @@ func (e *Engine) Close() error {
 	return nil
 }
 
-// AvailableHostCapabilities returns the host services declared by the embedded
-// standard library and registered standard source libraries.
+// AvailableHostCapabilities returns all host services declared by the embedded
+// standard library and registered libraries, including optional services.
 func (e *Engine) AvailableHostCapabilities() []HostCapability {
 	if e == nil || e.closed.Load() {
 		return nil
 	}
-	return append([]HostCapability(nil), e.capabilities...)
+	return slices.Clone(e.capabilities)
 }
 
 func (e *Engine) beginBuild(ctx context.Context) (func(), error) {
@@ -224,11 +212,16 @@ func (e *Engine) CompileContext(ctx context.Context, root string, entries ...Ent
 	if err != nil || prepared.Image == nil {
 		return nil, result, err
 	}
-	program, err := minigoruntime.LoadExecutionImageWithOptions(*prepared.Image, e.loadOptions)
-	if err == nil && prepared.Symbols != nil {
-		program, err = program.WithSymbols(*prepared.Symbols)
-	}
+	program, err := e.loadProgram(prepared)
 	return program, result, err
+}
+
+func (e *Engine) loadProgram(prepared compiler.PrepareResult) (*minigoruntime.Program, error) {
+	program, err := minigoruntime.LoadExecutionImageWithOptions(*prepared.Image, e.loadOptions)
+	if err != nil || prepared.Symbols == nil {
+		return program, err
+	}
+	return program.WithSymbols(*prepared.Symbols)
 }
 
 func (e *Engine) Run(ctx context.Context, root string, options minigoruntime.InstanceOptions) (run minigoruntime.RunResult, result Result, err error) {
@@ -267,15 +260,9 @@ func (e *Engine) Test(ctx context.Context, root string, indexes []int, options m
 	if prepared.Image == nil {
 		return minigoruntime.RunResult{}, result, nil
 	}
-	program, err := minigoruntime.LoadExecutionImageWithOptions(*prepared.Image, e.loadOptions)
+	program, err := e.loadProgram(prepared)
 	if err != nil {
 		return minigoruntime.RunResult{}, result, err
-	}
-	if prepared.Symbols != nil {
-		program, err = program.WithSymbols(*prepared.Symbols)
-		if err != nil {
-			return minigoruntime.RunResult{}, result, err
-		}
 	}
 	release()
 	if options.Budget == nil {

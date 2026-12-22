@@ -17,8 +17,7 @@ make check
 
 ## 日常工作流
 
-先测改动的包。修改生成输入时，先[更新派生物](#生成与派生物)再测消费端。
-`make check` 覆盖下表的常规检查。格式化、生成、race、持续 fuzz 和验包单独执行。
+先测改动的包，再按需[更新派生物](#生成与派生物)并验证消费端。`make check` 覆盖下表的常规检查，格式化和生成单独执行。
 
 | 变更 | 格式化 | 常规检查 |
 | --- | --- | --- |
@@ -34,21 +33,16 @@ make check
 
 ## 生成与派生物
 
-- `make artifacts` 按[已提交的清单](testdata/runtime/manifest.json)准备本地测试镜像。
-- `make generate` 按 [generate.go](generate.go) 更新绑定、契约与[共享测试数据](testdata/README.md)。
-- `make doc` 从标准库公开声明和注释生成[参考文档](docs/reference/README.md)。
-
-## 标准库同步
-
-调整[上游选择或补丁](stdlib/upstream/)后运行 `GOTOOLCHAIN=go1.27.5 go run ./cmd/mini-go-dev stdlib-sync`。
-仅在[参考 API 范围或格式](cmd/mini-go-dev/core_api.go)变化时运行
-`GOTOOLCHAIN=go1.27.5 GOEXPERIMENT=nojsonv2 go run ./cmd/mini-go-dev core-api snapshot`。
-适配与校验见[标准库流程](.agents/skills/minigo-stdlib/SKILL.md)。
+- 缺少本地测试镜像时，用 `make artifacts` 按[清单](testdata/runtime/manifest.json)补齐。
+- 修改[生成输入](generate.go)后运行 `make fmt generate`。`compiler/`、`runtime/bytecode/` 的非测试源码及根目录的 `go.mod`、`go.sum` 都参与计算[编译器标识](cmd/mini-go-dev/compiler_identity.go)。
+- 标准库公开声明或注释变化后，用 `make doc` 更新[参考文档](docs/reference/README.md)。上游源码与 API 快照见[标准库同步](.agents/skills/minigo-stdlib/SKILL.md#同步上游)。
 
 ## 缓存与性能
 
 日常复用[编译缓存](USAGE.md#编译缓存)，冷启动和故障注入指定独立的 `MINIGO_CACHE`。
-缓存格式变更时核对 [CI 缓存键](.github/workflows/publish.yml)。基准与采样见[性能测量](.agents/skills/minigo-perf/SKILL.md)。
+缓存格式变更时核对 [CI 缓存键](.github/workflows/publish.yml)。
+
+Go 基准用 `go test -run '^$' -bench . ./runtime`，其他后端用 `make bench-rust` 或 `make bench-typescript`。采样与对照见[性能测量](.agents/skills/minigo-perf/SKILL.md)。
 
 ## CI 与发布
 

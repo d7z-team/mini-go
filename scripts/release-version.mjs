@@ -40,7 +40,8 @@ export function releaseVersion(repository = process.cwd()) {
 }
 
 export async function setReleaseVersion(version, repository = process.cwd()) {
-  if (!/^0\.0\.\d+-git\.g[0-9a-f]{7}(?:\.dirty)?$/.test(version ?? "")) {
+  const snapshot = /^0\.0\.\d+-git\.g([0-9a-f]{7})(?:\.dirty)?$/.exec(version);
+  if (!snapshot) {
     throw new Error("expected release version 0.0.<count>-git.g<sha7>");
   }
 
@@ -61,11 +62,7 @@ export async function setReleaseVersion(version, repository = process.cwd()) {
 
   const lockPath = path.join(rust, "Cargo.lock");
   let lock = await readFile(lockPath, "utf8");
-  for (const name of [
-    "mini-go",
-    "mini-go-rpc-peer-rust",
-    "mini-go-tools",
-  ]) {
+  for (const name of ["mini-go", "mini-go-rpc-peer-rust", "mini-go-tools"]) {
     const expression = new RegExp(
       `(name = "${name}"\\nversion = ")[^"]+("\\n)`,
     );
@@ -95,6 +92,22 @@ export async function setReleaseVersion(version, repository = process.cwd()) {
   packageLock.version = version;
   packageLock.packages[""].version = version;
   await writeFile(packageLockPath, `${JSON.stringify(packageLock, null, 2)}\n`);
+
+  // Links outside the packages must resolve against the matching source tree.
+  const tree = `${packageJSON.repository.url}/blob/${snapshot[1]}/`;
+  for (const file of [
+    "playground/runtime-rust/README.md",
+    "playground/runtime-rust/USAGE.md",
+    "playground/runtime-typescript/README.md",
+  ]) {
+    const target = path.join(repository, file);
+    const guide = await readFile(target, "utf8");
+    const linked = guide.replace(
+      /\]\((\.\.\/[^\s)]+)\)/g,
+      (_, href) => `](${new URL(href, tree + file)})`,
+    );
+    await writeFile(target, linked);
+  }
 }
 
 if (

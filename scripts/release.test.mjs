@@ -116,7 +116,7 @@ test("release version uses the complete commit count and seven-character identit
   );
 });
 
-test("release manifest rewrite keeps Cargo and npm versions aligned", async (t) => {
+test("release staging pins manifests and documentation to the same snapshot", async (t) => {
   const repository = await mkdtemp(
     path.join(tmpdir(), "mini-go-release-manifest-"),
   );
@@ -135,6 +135,14 @@ test("release manifest rewrite keeps Cargo and npm versions aligned", async (t) 
   }
   for (const file of ["package.json", "package-lock.json"]) {
     await cp(path.join(sourceTypescript, file), path.join(typescript, file));
+  }
+  const guides = [
+    path.join(destination, "README.md"),
+    path.join(destination, "USAGE.md"),
+    path.join(typescript, "README.md"),
+  ];
+  for (const file of guides) {
+    await writeFile(file, "[CLI](../../USAGE.md#cli) [License](LICENSE)");
   }
   const version = "0.0.42-git.g123abcd";
   run(
@@ -181,6 +189,12 @@ test("release manifest rewrite keeps Cargo and npm versions aligned", async (t) 
   assert.equal(packageJSON.version, version);
   assert.equal(packageLock.version, version);
   assert.equal(packageLock.packages[""].version, version);
+  for (const file of guides) {
+    assert.equal(
+      await readFile(file, "utf8"),
+      "[CLI](https://github.com/d7z-team/mini-go/blob/123abcd/USAGE.md#cli) [License](LICENSE)",
+    );
+  }
 });
 
 test("release verification checks packaged runtimes and invokes the installed consumer", async (t) => {

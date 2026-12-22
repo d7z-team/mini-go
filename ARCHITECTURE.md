@@ -30,8 +30,9 @@
 VM 通过 [ffi.Bridge](ffi/ffi.go) 调用宿主。每个实例拥有独立会话，异步结果经所属实例的事件队列交付。
 [MRPC 生成器](tooling/mrpc/gen/)从独立的 `.mrpc` 契约生成各端绑定，`.mgo` 绑定与应用源码一起编译。
 
-- [标准库宿主](stdlib/host/)装配内置或自定义 provider。CLI 和嵌入方各自决定[授权范围](USAGE.md#宿主能力)，[进程服务](stdlib/host/exec/)负责子进程和管道的回收。
-- [Host](rpc/host.go) 接入 FFI，管理会话准入与共享预算。[RouteSet](rpc/route_set.go) 管理方法、服务租约、资源引用与待决结果。
+- [extension.Set](extension/extension.go) 分别为编译器提供源码、为宿主创建服务。只有链接进镜像的包才会引入必需能力。
+- [stdlib/host](stdlib/host/) 按[嵌入方或 CLI 的配置](USAGE.md#宿主能力)装配和关闭 provider，向实例声明本地能力。
+- [rpc.Host](rpc/host.go) 接入 FFI，管理会话和共享预算。[RouteSet](rpc/route_set.go) 管理绑定、资源引用与待决结果。
 - [Endpoint](rpc/endpoint.go) 管理连接、分片、流量控制和远端租约。
 - [Router](rpc/router/) 选择服务实例并映射资源引用。[Gateway](rpc/gateway/) 管理服务发布与连接准入。
 

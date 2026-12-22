@@ -1,0 +1,5 @@
+package strings
+
+func Twice(s string) string {
+	return Repeat(s, 2)
+}

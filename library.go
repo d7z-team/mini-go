@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"slices"
 	"strings"
 
@@ -11,21 +12,13 @@ import (
 	"github.com/d7z-team/mini-go/stdlib"
 )
 
-type libraryKind uint8
-
-const (
-	standardLibrary libraryKind = iota + 1
-	moduleLibrary
-)
-
-// Library is one immutable source provider registered by an embedder.
+// Library indexes a source tree and reads packages on demand. Keep its
+// filesystem unchanged while the library or any derived set is in use.
 type Library struct {
-	id                  string
-	kind                libraryKind
-	modulePath          string
-	sources             workspace.SourceSet
-	capabilities        []HostCapability
-	packageCapabilities map[string][]HostCapability
+	id           string
+	modulePath   string // Empty for additive standard-library sources.
+	sources      workspace.SourceSet
+	requirements map[string][]string
 }
 
 // HostCapability identifies one host service required by registered source.
@@ -33,6 +26,7 @@ type HostCapability = stdlib.HostCapability
 
 // NewStandardLibrary registers packages below sources as bare standard-library
 // import paths. Multiple registered libraries may add files to the same package.
+// The optional capabilities apply to every package in the tree after merging.
 func NewStandardLibrary(id string, sources fs.FS, capabilities ...HostCapability) (Library, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
@@ -45,33 +39,26 @@ func NewStandardLibrary(id string, sources fs.FS, capabilities ...HostCapability
 	if err != nil {
 		return Library{}, err
 	}
-	seen := make(map[HostCapability]struct{}, len(capabilities))
-	normalized := make([]HostCapability, 0, len(capabilities))
-	for _, capability := range capabilities {
-		capability = HostCapability(strings.TrimSpace(string(capability)))
-		if capability == "" {
-			return Library{}, errors.New("standard library capability is empty")
-		}
-		if _, exists := seen[capability]; exists {
-			return Library{}, fmt.Errorf("duplicate standard library capability %q", capability)
-		}
-		seen[capability] = struct{}{}
-		normalized = append(normalized, capability)
+	library := Library{id: id, sources: sourceSet}
+	if len(capabilities) == 0 {
+		return library, nil
 	}
-	slices.Sort(normalized)
+	names, err := normalizeCapabilities(capabilities)
+	if err != nil {
+		return Library{}, fmt.Errorf("standard library %q: %w", id, err)
+	}
 	paths, err := sourceSet.PackagePaths()
 	if err != nil {
 		return Library{}, err
 	}
-	byPackage := make(map[string][]HostCapability, len(paths))
+	library.requirements = make(map[string][]string, len(paths))
 	for _, path := range paths {
-		byPackage[path] = append([]HostCapability(nil), normalized...)
+		library.requirements[path] = names
 	}
-	return Library{id: id, kind: standardLibrary, sources: sourceSet, capabilities: normalized, packageCapabilities: byPackage}, nil
+	return library, nil
 }
 
 // NewModuleLibrary registers a source tree below a logical import prefix.
-// Its filesystem must remain immutable while an Engine uses the LibrarySet.
 func NewModuleLibrary(id, modulePath string, sources fs.FS) (Library, error) {
 	id = strings.TrimSpace(id)
 	modulePath = strings.TrimSpace(modulePath)
@@ -85,60 +72,107 @@ func NewModuleLibrary(id, modulePath string, sources fs.FS) (Library, error) {
 	if err != nil {
 		return Library{}, err
 	}
-	return Library{id: id, kind: moduleLibrary, modulePath: modulePath, sources: sourceSet}, nil
+	return Library{id: id, modulePath: modulePath, sources: sourceSet}, nil
+}
+
+// WithRequirements returns a copy with additional required host services for
+// the specified packages. Keys are full import paths supplied by this library.
+func (l Library) WithRequirements(requirements map[string][]HostCapability) (Library, error) {
+	if l.sources == nil {
+		return Library{}, errors.New("library has no sources")
+	}
+	paths, err := l.sources.PackagePaths()
+	if err != nil {
+		return Library{}, err
+	}
+	updated := l
+	updated.requirements = make(map[string][]string, len(l.requirements)+len(requirements))
+	maps.Copy(updated.requirements, l.requirements)
+	for path, capabilities := range requirements {
+		if _, ok := slices.BinarySearch(paths, path); !ok {
+			return Library{}, fmt.Errorf("library %q does not provide package %q", l.id, path)
+		}
+		names, err := normalizeCapabilities(capabilities)
+		if err != nil {
+			return Library{}, fmt.Errorf("package %q: %w", path, err)
+		}
+		updated.requirements[path] = mergeCapabilities(l.requirements[path], names)
+	}
+	return updated, nil
+}
+
+func normalizeCapabilities(capabilities []HostCapability) ([]string, error) {
+	names := make([]string, len(capabilities))
+	for i, capability := range capabilities {
+		name := strings.TrimSpace(string(capability))
+		if name == "" {
+			return nil, errors.New("host capability is empty")
+		}
+		names[i] = name
+	}
+	slices.Sort(names)
+	for i := 1; i < len(names); i++ {
+		if names[i] == names[i-1] {
+			return nil, fmt.Errorf("duplicate host capability %q", names[i])
+		}
+	}
+	return names, nil
+}
+
+// Library slices are immutable and may be shared by multiple packages.
+func mergeCapabilities(existing, added []string) []string {
+	if len(existing) == 0 {
+		return added
+	}
+	if len(added) == 0 {
+		return existing
+	}
+	names := slices.Concat(existing, added)
+	slices.Sort(names)
+	return slices.Compact(names)
 }
 
 // LibrarySet is an immutable collection of embedder-provided source libraries.
 type LibrarySet struct {
-	standards           []Library
-	modules             []Library
-	capabilities        []HostCapability
-	packageCapabilities map[string][]HostCapability
+	standards    []workspace.SourceSet
+	modules      []workspace.SourceSet
+	requirements map[string][]string
 }
 
-// NewLibrarySet validates and freezes the libraries available to an Engine.
+// NewLibrarySet requires distinct library IDs and module prefixes.
 func NewLibrarySet(libraries ...Library) (*LibrarySet, error) {
-	set := &LibrarySet{packageCapabilities: make(map[string][]HostCapability)}
+	libraries = slices.Clone(libraries)
+	slices.SortFunc(libraries, func(a, b Library) int {
+		if a.modulePath != b.modulePath {
+			return strings.Compare(a.modulePath, b.modulePath)
+		}
+		return strings.Compare(a.id, b.id)
+	})
+	set := &LibrarySet{}
 	ids := make(map[string]struct{}, len(libraries))
-	modules := make(map[string]bool)
-	for _, library := range libraries {
-		if strings.TrimSpace(library.id) == "" {
-			return nil, errors.New("registered library has an empty ID")
+	for i, library := range libraries {
+		if library.sources == nil {
+			return nil, errors.New("registered library has no sources")
 		}
 		if _, exists := ids[library.id]; exists {
 			return nil, fmt.Errorf("duplicate registered library ID %q", library.id)
 		}
 		ids[library.id] = struct{}{}
-		switch library.kind {
-		case standardLibrary:
-			if library.sources == nil {
-				return nil, fmt.Errorf("standard library %q has no sources", library.id)
-			}
-			set.standards = append(set.standards, library)
-			set.capabilities = append(set.capabilities, library.capabilities...)
-			for path, capabilities := range library.packageCapabilities {
-				set.packageCapabilities[path] = append(set.packageCapabilities[path], capabilities...)
-			}
-		case moduleLibrary:
-			if library.sources == nil {
-				return nil, fmt.Errorf("module library %q has no sources", library.id)
-			}
-			if modules[library.modulePath] {
+		if library.modulePath == "" {
+			set.standards = append(set.standards, library.sources)
+		} else {
+			if i > 0 && libraries[i-1].modulePath == library.modulePath {
 				return nil, fmt.Errorf("module %q is registered more than once", library.modulePath)
 			}
-			modules[library.modulePath] = true
-			set.modules = append(set.modules, library)
-		default:
-			return nil, fmt.Errorf("registered library %q has invalid kind %d", library.id, library.kind)
+			set.modules = append(set.modules, library.sources)
 		}
-	}
-	slices.SortFunc(set.modules, func(a, b Library) int { return strings.Compare(a.modulePath, b.modulePath) })
-	slices.SortFunc(set.standards, func(a, b Library) int { return strings.Compare(a.id, b.id) })
-	slices.Sort(set.capabilities)
-	set.capabilities = slices.Compact(set.capabilities)
-	for path, capabilities := range set.packageCapabilities {
-		slices.Sort(capabilities)
-		set.packageCapabilities[path] = slices.Compact(capabilities)
+		if set.requirements == nil {
+			set.requirements = maps.Clone(library.requirements)
+			continue
+		}
+		for path, names := range library.requirements {
+			set.requirements[path] = mergeCapabilities(set.requirements[path], names)
+		}
 	}
 	return set, nil
 }

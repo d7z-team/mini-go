@@ -217,6 +217,7 @@ func TestEngineReusesPersistentCompileCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer first.Close()
 	if _, result, err := first.Compile("example/main"); err != nil || !result.OK() {
 		t.Fatalf("cold compile: result=%#v err=%v", result, err)
 	}
@@ -224,6 +225,7 @@ func TestEngineReusesPersistentCompileCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer second.Close()
 	if _, result, err := second.Compile("example/main"); err != nil || !result.OK() || result.Stats.PackageCacheHits == 0 {
 		t.Fatalf("warm compile: result=%#v err=%v", result, err)
 	}

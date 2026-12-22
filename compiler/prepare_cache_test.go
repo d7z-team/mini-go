@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -117,10 +118,15 @@ func TestPrepareCacheReusesLinkedImageAcrossSessions(t *testing.T) {
 	}
 	backend := cache.NewMemoryBackend()
 	request := compiler.Request{Root: "example/main", Sources: sources, Cache: cache.New(backend)}
+	request.HostCapabilities = map[string][]string{request.Root: {" service ", "service", "  "}}
 	first, err := compiler.Prepare(request)
 	if err != nil || first.Image == nil || !first.Checked.OK() {
 		t.Fatalf("first Prepare = %#v, %v", first, err)
 	}
+	if !slices.Equal(first.Image.Capabilities, []string{"service"}) {
+		t.Fatalf("linked capabilities = %q", first.Image.Capabilities)
+	}
+	request.HostCapabilities[request.Root] = []string{"service"}
 	request.Cache = cache.New(backend)
 	warm, err := compiler.Prepare(request)
 	if err != nil || warm.Image == nil || warm.Image.Hash != first.Image.Hash {

@@ -3,7 +3,6 @@ package compiler
 import (
 	"context"
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/d7z-team/mini-go/compiler/types"
@@ -547,47 +546,6 @@ func hasFunction(artifact ir.Artifact, id string) bool {
 		}
 	}
 	return false
-}
-
-func dependencyOrder(preferred []string, artifacts map[string]ir.Artifact) []string {
-	seen := make(map[string]bool, len(artifacts))
-	order := make([]string, 0, len(artifacts))
-	var visit func(string)
-	visit = func(modulePath string) {
-		if seen[modulePath] {
-			return
-		}
-		seen[modulePath] = true
-		artifact, ok := artifacts[modulePath]
-		if !ok {
-			return
-		}
-		dependencies := make([]string, 0, len(artifact.Requirements))
-		for _, requirement := range artifact.Requirements {
-			if requirement.Kind == ir.RequirementSource {
-				dependencies = append(dependencies, requirement.ModulePath)
-			}
-		}
-		sort.Strings(dependencies)
-		for _, dependency := range dependencies {
-			visit(dependency)
-		}
-		order = append(order, modulePath)
-	}
-	for _, modulePath := range preferred {
-		visit(modulePath)
-	}
-	rest := make([]string, 0, len(artifacts))
-	for modulePath := range artifacts {
-		if !seen[modulePath] {
-			rest = append(rest, modulePath)
-		}
-	}
-	sort.Strings(rest)
-	for _, modulePath := range rest {
-		visit(modulePath)
-	}
-	return order
 }
 
 // Method reachability depends on interface requirements and is handled separately.

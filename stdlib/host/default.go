@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 
 	"github.com/d7z-team/mini-go/rpc"
 	"github.com/d7z-team/mini-go/stdlib"
@@ -13,9 +14,10 @@ import (
 	oshost "github.com/d7z-team/mini-go/stdlib/host/os"
 )
 
-// DefaultOptions configures the official native host providers.
+// DefaultOptions selects built-in services and additional host providers.
 type DefaultOptions struct {
 	Capabilities []string
+	Providers    []Provider
 	Directory    string
 	Stdin        io.Reader
 	Stdout       io.Writer
@@ -33,12 +35,16 @@ type DefaultOptions struct {
 	Observer        rpc.CallObserver
 }
 
-// NewDefault installs the providers selected by Capabilities and Exec.
+// NewDefault installs Providers alongside the services selected by Capabilities
+// and Exec. As with New, ownership transfers even if construction fails.
 func NewDefault(options DefaultOptions) (*Host, error) {
-	providers := make([]Provider, 0, len(options.Capabilities))
+	providers := slices.Clip(options.Providers)
+	fail := func(err error) (*Host, error) {
+		return nil, errors.Join(err, CloseProviders(providers))
+	}
 	if options.Exec != nil {
 		if options.AllowRemoteExec {
-			return nil, errors.New("choose either local or remote execution")
+			return fail(errors.New("choose either local or remote execution"))
 		}
 		policy := *options.Exec
 		if policy.Directory == "" {
@@ -46,7 +52,7 @@ func NewDefault(options DefaultOptions) (*Host, error) {
 		}
 		provider, err := exechost.NewProvider(policy)
 		if err != nil {
-			return nil, err
+			return fail(err)
 		}
 		providers = append(providers, Provider{Capability: string(stdlib.CapabilityExec), RPC: provider})
 	}
@@ -78,8 +84,7 @@ func NewDefault(options DefaultOptions) (*Host, error) {
 		}
 		providers = append(providers, provider)
 		if err != nil {
-			_ = closeProviders(providers)
-			return nil, err
+			return fail(err)
 		}
 	}
 	return New(Options{

@@ -2,6 +2,7 @@ package compiler_test
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -195,9 +196,19 @@ func TestPrepareTestKeepsProductionPackageCacheSeparate(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := cache.New(cache.NewMemoryBackend())
-	prepared, err := compiler.PrepareTest(compiler.Request{Root: "example/value", Sources: sources, Cache: store})
-	if err != nil || prepared.Image == nil || !prepared.Checked.OK() {
-		t.Fatalf("prepare tests: result=%#v err=%v", prepared, err)
+	request := compiler.Request{Root: "example/value", Sources: sources, Cache: store}
+	for _, capability := range []string{"first", "second"} {
+		request.HostCapabilities = map[string][]string{request.Root: {capability}}
+		prepared, err := compiler.PrepareTest(request)
+		if err != nil || prepared.Image == nil || !prepared.Checked.OK() {
+			t.Fatalf("prepare tests: result=%#v err=%v", prepared, err)
+		}
+		if got := prepared.Image.Capabilities; !slices.Equal(got, []string{capability}) {
+			t.Fatalf("test variant capabilities = %v, want [%s]", got, capability)
+		}
+		if len(request.HostCapabilities) != 1 {
+			t.Fatalf("test preparation modified caller's requirements: %v", request.HostCapabilities)
+		}
 	}
 	built, err := compiler.Compile(compiler.Request{Root: "example/main", Sources: sources, Cache: store})
 	if err != nil || !built.OK() {

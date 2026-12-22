@@ -80,18 +80,12 @@ func run() error {
 }
 ```
 
-应用源码也可以通过 `workspace.DiscoverSourceTree` 加载。额外模块使用 `minigo.NewModuleLibrary` 注册
-导入前缀和 `fs.FS`。源码快照在编译期间应保持稳定，内容变化后创建新的 SourceSet。
+从文件系统加载应用可用 `workspace.DiscoverSourceTree`。源码变化后创建新的 SourceSet。
 
-`Config.Optimization` 的零值为 O0，CLI 默认 O1。
+`Config.Optimization` 的零值为 O0，CLI 默认 O1。O2 启用跨包内联并支持[离线 PGO](#离线-pgo)，
+各级优化见[编译选项](compiler/codegen_options.go)。
 
-| 等级 | 行为 |
-| --- | --- |
-| O0 | 保留 HIR 降低后的控制流 |
-| O1 | 常规表达式简化与短直线汇编内联 |
-| O2 | 增加 CFG 优化、跨包调用点内联与标量调度；可使用离线 PGO |
-
-`Config.CodeMode` 默认为 `compiler.CodeFixed`；接受代码补丁时使用 `compiler.CodeReloadable`，见[热更新](#热更新)。
+`Config.CodeMode` 默认为 `compiler.CodeFixed`，需要[热更新](#热更新)时使用 `compiler.CodeReloadable`。
 `Config.Symbols` 生成独立调试符号。`Config.Limits` 默认每个构建图最多 512 个包、4096 个源码文件、
 32 MiB 源码和 16 MiB 嵌入资源。单个源码文件最多 4 MiB，每个包最多 25,000 次泛型特化。
 读取外部文件时可用 `DiscoverSourceTreeWithLimits` 或 `DiscoverIndexedSourceTreeWithLimits` 设置读入预算。
@@ -101,7 +95,53 @@ func run() error {
 workspace.SourcePackage{
 	ModulePath: "example/assets",
 	Files:      []source.File{{Path: "assets.mgo", Text: "package assets\n"}},
-	Resources: []workspace.ResourceFile{{Path: "templates/welcome.txt", Data: []byte("hello")}},
+	Resources:  []workspace.ResourceFile{{Path: "templates/welcome.txt", Data: []byte("hello")}},
+}
+```
+
+### 标准库与第三方扩展
+
+纯源码扩展用 [`minigo.NewLibrarySet`](library.go) 组合后传给 `Config.Libraries`。每个库使用唯一 ID。
+库按需读取文件，使用期间保持文件系统不变。
+
+- `NewStandardLibrary(id, fsys)` 按目录向标准包追加文件，例如 `strings/extra.mgo`。可再传入整棵源码树需要的宿主能力。
+- `NewModuleLibrary(id, modulePath, fsys)` 将目录挂到导入前缀下。普通包只能有一个来源。
+- `lib.WithRequirements` 按完整导入路径追加[必需能力](#宿主能力)，返回新的 Library。要求作用于合并后的整个包。
+
+同时提供源码和 Go 服务时，用 [`extension.Set`](extension/extension.go) 分别创建源码集合和宿主。
+只编译时调用 `Libraries()` 即可。复用 Program 时可为不同实例[分别创建 Host](integrations/extension_test.go)。
+
+以下函数运行逻辑路径为 `app` 的主包。它在[完整示例](#完整嵌入示例)的基础上导入 `os`、Mini-Go 的 `extension` 和 `stdlib/host`。
+扩展的定义与调用见 [Greeter](RPC.md#发布为-go-扩展)。
+
+```go
+func runApp(ctx context.Context, sources workspace.SourceSet, extensions extension.Set) error {
+	libraries, err := extensions.Libraries()
+	if err != nil {
+		return err
+	}
+	engine, err := minigo.New(minigo.Config{Sources: sources, Libraries: libraries})
+	if err != nil {
+		return err
+	}
+	defer engine.Close()
+
+	bridge, err := extensions.NewHost(host.DefaultOptions{
+		Capabilities: []string{"console"},
+		Stdout:       os.Stdout,
+	})
+	if err != nil {
+		return err
+	}
+	defer bridge.Close()
+	_, checked, err := engine.Run(ctx, "app", runtime.InstanceOptions{FFI: bridge})
+	if err != nil {
+		return err
+	}
+	if !checked.OK() {
+		return fmt.Errorf("compile diagnostics %v", checked.Diagnostics)
+	}
+	return nil
 }
 ```
 
@@ -182,9 +222,9 @@ CLI 按程序及其依赖启用标准流、以工作目录（`-C`）为根的文
 Go 嵌入时，纯计算可使用空的 `InstanceOptions`。`Engine.AvailableHostCapabilities()` 列出源码库声明的能力。
 
 - `Program.RequiredHostCapabilities()` 列出必需能力。`Instantiate` 在打开会话前核对 `ffi.CapabilityBridge`，缺少任意一项就返回错误。
-- `stdlib.PackageCapabilities()` 按 `Program.PackagePaths()` 提供可选的装配提示。服务缺失时仍可创建实例，调用结果见[标准库](#标准库)。
+- `stdlib.PackageCapabilities()` 返回标准包到可选能力的映射。可用 `Program.PackagePaths()` 筛选，服务缺失时的行为见[标准库](#标准库)。
 
-将 `host.NewDefault` 创建的标准宿主、`host.New` 组合的自定义宿主或 `ffi.Bridge` 传给 `InstanceOptions.FFI`。
+将 `host.NewDefault`、`host.New` 创建的宿主或自定义 `ffi.Bridge` 传给 `InstanceOptions.FFI`。
 例如，给 `main` 入口接入宿主进程的标准流。
 
 ```go
@@ -208,7 +248,8 @@ _, err = instance.CallMain(ctx)
 return err
 ```
 
-通过 `host.DefaultOptions.Capabilities` 选择标准服务。进程服务需单独授权。
+用 `host.DefaultOptions.Capabilities` 选择标准服务，`Providers` 追加自定义服务，进程服务单独配置。
+`Fallback` 处理本地未实现的绑定。实例化时，Host 只声明本地 Provider 提供的能力。
 
 | 能力 | 配置与默认行为 |
 | --- | --- |
@@ -226,8 +267,8 @@ Go 的零值限制使用默认值，负数会使构造失败。每个实例默�
 实现 `ReadContext(context.Context, []byte) (int, error)` 可响应取消。使用普通 `io.Reader` 时，实例关闭会等待读取返回。
 
 Instance 只拥有自己打开的 FFI 会话。创建方先关闭各实例，再关闭共享 Host。
-`host.New` 接管每个非空的 `Provider.Close`，构造失败或 Host 关闭时按注册的逆序调用。
-可能阻塞的 provider 应响应调用取消。
+Host 构造函数接管传入和工厂成功返回的 Provider，构造失败或 Host 关闭时逆序调用非空的 `Provider.Close`。
+工厂负责清理自身失败时的资源，外部共享客户端由创建方关闭。
 
 ### 外部命令
 
@@ -394,9 +435,7 @@ mini-go -C testdata/debug/source build -module sample -entry default=Answer \
 `-sources-out` 可选，包含本次构建所选文件的源码全文，以 `mini-go://模块路径/文件路径` 为键。
 例如调试上述入口时可使用 `mini-go://sample/main.mgo`。路径相对 `-C` 解析。
 `build` 接受与 `run` 相同的模块、额外源码映射、tag 和优化级别。源码检查通过后才写入指定文件。
-`-code-mode fixed` 为默认值，代码与模块集合在实例生命周期内固定；`reloadable` 用于接受代码补丁的实例。
-代码模式与 `-O 0/1/2` 正交，Fixed 仍允许修改变量和集合。Go 的 `Config`、`compiler.Options` 和
-`compiler.Request` 共用 `CodeMode`；DAP launch 可用 `codeMode` 选择同样的模式。
+`-code-mode` 默认为 `fixed`，需要[热更新](#热更新)时选 `reloadable`。DAP launch 使用 `codeMode` 指定相同的选项。
 每个输出必须指向不同路径，现有输出须为普通文件。可通过符号链接目录指定输出，路径检查会解析该目录。
 
 Go 嵌入方可直接调用 `(*compiler.Compiler).PrepareContext`，检查 `Checked.OK()`，然后分别用
@@ -477,11 +516,9 @@ Mini-Go 的语言、Unicode 数据与标准库版本独立于宿主 Go。标准�
 
 [`reflect.Value.Bytes`](docs/reference/packages/reflect.md) 返回共享存储的视图，适用于元素种类为 `Uint8` 的切片和可寻址数组。
 
-文件路径和环境值通过 [MRPC 字节串](RPC.md#契约与生成) 传递。内存文件系统逐段解析相对路径，
-Unix 上的受限根由 `os.Root` 解析。改名或删除后，打开的句柄仍指向原文件。
-内存目录按名称的字节序读取。`File.ReadDir` 从上次返回的最后一个名称之后继续，已读项被删除也不会跳过下一项。
-自定义 `Filesystem` 负责 `MkdirAll` 和 `RemoveAll` 的递归授权与工作量限制。
-`RemoveAll("")` 直接成功，删除根或末段为 `.`、`..` 的路径会返回路径错误。
+文件路径和环境值通过 [MRPC 字节串](RPC.md#契约与生成)传递。Go 宿主可使用
+[`os.Root` 限定目录](stdlib/host/os/rooted.go)或[内存文件系统](stdlib/host/os/memory.go)。
+自定义 [`Filesystem`](stdlib/host/os/filesystem.go) 负责 `MkdirAll` 和 `RemoveAll` 的递归授权与工作量限制。
 
 缺少控制台或文件系统服务时，`fmt.Print` 或 `os.Open` 返回的错误可用
 `errors.Is(err, errors.ErrUnsupported)` 判断。

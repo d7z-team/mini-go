@@ -17,12 +17,6 @@ type EntryPoint struct {
 	Function   string
 }
 
-type entrySelection struct {
-	Name       string
-	ModulePath string
-	Function   string
-}
-
 type CheckResult struct {
 	Target       target.Target
 	Documents    map[string][]parser.Document
@@ -102,8 +96,8 @@ func prepare(request Request, mode string, manifest []cache.TestEntry) (PrepareR
 	return prepareBuiltResult(request, built, mode, manifest)
 }
 
-func prepareEntries(request Request, rootPackage string) ([]entrySelection, *source.Diagnostic) {
-	entries := make([]entrySelection, 0, len(request.EntryPoints))
+func prepareEntries(request Request, rootPackage string) ([]cache.EntryPoint, *source.Diagnostic) {
+	entries := make([]cache.EntryPoint, 0, len(request.EntryPoints))
 	for _, entry := range request.EntryPoints {
 		modulePath := strings.TrimSpace(entry.ModulePath)
 		if modulePath == "" {
@@ -113,11 +107,11 @@ func prepareEntries(request Request, rootPackage string) ([]entrySelection, *sou
 		if name == "" {
 			name = ir.DefaultEntryName
 		}
-		entries = append(entries, entrySelection{Name: name, ModulePath: modulePath, Function: strings.TrimSpace(entry.Function)})
+		entries = append(entries, cache.EntryPoint{Name: name, ModulePath: modulePath, Function: strings.TrimSpace(entry.Function)})
 	}
 	if len(entries) == 0 {
 		if rootPackage == "main" {
-			entries = append(entries, entrySelection{Name: ir.DefaultEntryName, ModulePath: request.Root, Function: "main"})
+			entries = append(entries, cache.EntryPoint{Name: ir.DefaultEntryName, ModulePath: request.Root, Function: "main"})
 		} else {
 			diagnostic := source.Diagnostic{
 				Code: "compiler.entry.required", Severity: source.SeverityError,

@@ -27,14 +27,15 @@ elif ((status != 1)); then
 	exit "$status"
 fi
 
-internal=$(find compiler runtime stdlib ffi rpc tooling cmd integrations -type d -name internal -print -quit)
-if [[ -d internal || -n "$internal" ]]; then
-	printf 'source tree contains an internal directory: %s\n' "${internal:-internal}" >&2
+internal=$(find . -type d \( -name '.?*' -o -name node_modules -o -name build \
+	-o -path ./target -o -path ./playground/runtime-rust/target \) -prune \
+	-o -type d -name internal -print -quit)
+if [[ -n "$internal" ]]; then
+	printf 'source tree contains an internal directory: %s\n' "$internal" >&2
 	exit 1
 fi
 
-if ! package_data=$(go list -f '{{.ImportPath}}|{{.Name}}|{{join .Imports " "}}' \
-	. ./compiler/... ./runtime/... ./stdlib/... ./ffi/... ./rpc/... ./tooling/... ./cmd/...); then
+if ! package_data=$(go list -f '{{.ImportPath}}|{{.Name}}|{{join .Imports " "}}' ./...); then
 	printf 'go list failed; dependency boundary checks were not completed\n' >&2
 	exit 1
 fi

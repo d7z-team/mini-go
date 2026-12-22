@@ -1,0 +1,18 @@
+package main
+
+import (
+	"fmt"
+	"rpc"
+	"rpcfixture/generated/mgo/service"
+	"strings"
+)
+
+func main() {
+	client := service.NewLaboratoryClient(rpc.ClientOptions{})
+	defer client.Close()
+	value, err := client.Wait()
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(strings.Twice("Go"), value)
+}
