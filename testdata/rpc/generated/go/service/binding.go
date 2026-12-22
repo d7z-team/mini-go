@@ -581,12 +581,18 @@ func invokeLaboratoryOpen(handler LaboratoryHandler) minigorpc.EncodedMethodHand
 		if err != nil {
 			return nil, err
 		}
+		defer func() {
+			if result0 != nil {
+				_ = result0.Close(context.WithoutCancel(ctx))
+			}
+		}()
 		w := arguments.Schema().Encoder(2)
 		var encoded0 minigorpc.Value
 		encoded0, err = mrpc_types.ExportCounter(ctx, result0)
 		if err != nil {
 			return nil, err
 		}
+		result0 = nil
 		if encoded0.Resource == nil {
 			if !w.Begin("d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641", minigorpc.ValueNil) {
 				err = w.Err()

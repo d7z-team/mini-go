@@ -173,29 +173,19 @@ defer，也不表示未配合取消的宿主 I/O 已停止。
 
 ## 宿主能力
 
-Go VM 在宿主进程内执行。实例隔离覆盖 VM 状态，资源计费覆盖受管存储。进程内存上限、系统调用
-和宿主代码的权限仍由部署环境管理。需要操作系统级隔离时，可将执行器放在受限的独立进程中。
+Go VM 在宿主进程内执行。实例隔离覆盖 VM 状态，计费覆盖受管存储。进程内存、系统调用与宿主权限由部署环境管理。
+运行不可信代码时，应在受限的独立进程中隔离执行端。
 
-嵌入时，纯计算可以使用空的 `InstanceOptions`。`Engine.AvailableHostCapabilities()` 列出源码库声明的
-宿主服务。配置标准 provider 或自定义 `ffi.Bridge` 时，按以下两类信息决定授权范围。
+CLI 按程序及其依赖启用标准流、以工作目录（`-C`）为根的文件系统、环境快照和 [Unix 本地命令](#外部命令)。
+**请只用 CLI 运行可信的脚本、测试和调试目标。**
 
-- `Program.RequiredHostCapabilities()` 列出程序的必需能力。`Instantiate` 在打开会话前核对
-  `ffi.CapabilityBridge` 声明的能力，缺少任意一项就返回错误。
-- `stdlib.PackageCapabilities()` 提供可选的装配提示。按 `Program.PackagePaths()` 查询时，
-  `fmt` 对应 `console`，`os` 对应 `environment` 和 `filesystem`。未提供这些服务时，
-  实例仍可创建，具体调用结果见[标准库](#标准库)。
+Go 嵌入时，纯计算可使用空的 `InstanceOptions`。`Engine.AvailableHostCapabilities()` 列出源码库声明的能力。
 
-CLI 的 `run` 和 `test` 合并必需能力和装配提示，包含传递依赖。启用的服务可能包括标准输入输出、
-以工作目录（`-C`）为根的文件系统和宿主环境变量快照。请只直接运行可信脚本。
+- `Program.RequiredHostCapabilities()` 列出必需能力。`Instantiate` 在打开会话前核对 `ffi.CapabilityBridge`，缺少任意一项就返回错误。
+- `stdlib.PackageCapabilities()` 按 `Program.PackagePaths()` 提供可选的装配提示。服务缺失时仍可创建实例，调用结果见[标准库](#标准库)。
 
-| 配置 | 用途 |
-| --- | --- |
-| `host.NewDefault` | 按 capability 装配标准 provider |
-| `host.New` | 组合自定义 provider |
-| `InstanceOptions.FFI` | 注入 Host 或自定义 bridge |
-| `InstanceOptions.Clock` / `Entropy` | 注入时钟与熵源。熵源在实例内串行读取，读取期间其他任务可以运行。实现 `ReadContext(context.Context, []byte) (int, error)` 的熵源可响应取消，普通 `io.Reader` 需自行结束读取，实例关闭会等待它返回 |
-
-例如，给带有 `main` 入口的程序接入宿主进程的标准流。
+将 `host.NewDefault` 创建的标准宿主、`host.New` 组合的自定义宿主或 `ffi.Bridge` 传给 `InstanceOptions.FFI`。
+例如，给 `main` 入口接入宿主进程的标准流。
 
 ```go
 // 另需导入 "os" 和 "github.com/d7z-team/mini-go/stdlib/host"。
@@ -218,27 +208,81 @@ _, err = instance.CallMain(ctx)
 return err
 ```
 
-按启用的能力配置 `host.DefaultOptions`。
+通过 `host.DefaultOptions.Capabilities` 选择标准服务。进程服务需单独授权。
 
 | 能力 | 配置与默认行为 |
 | --- | --- |
 | `console` | `Stdin` 为 nil 时读到 EOF，`Stdout` 或 `Stderr` 为 nil 时丢弃对应输出。调用方管理这些流 |
 | `filesystem` | `Directory` 指向可由 `os.OpenRoot` 打开的目录 |
 | `environment` | `Environ` 为 nil 时复制宿主环境，传 `[]string{}` 提供空环境 |
+| `exec` | 默认关闭。设置 `Exec` 启用本地执行，或设置 `Fallback` 和 `AllowRemoteExec: true` 启用远端执行，见[外部命令](#外部命令) |
 
 两种 Host 都接受 `Limits`、`MaxSessions`、`Budget`、`Observer` 和 `Interceptors`，详见 [RPC 容量](RPC.md#容量与大文件传输)。
 Go 的零值限制使用默认值，负数会使构造失败。每个实例默认允许 8 MiB 在途 FFI 字节。
 请求按路由的 UTF-8 字节数和载荷长度计费，回复也占用同一额度，直到实例接收或丢弃回复。
-用 `ffi.NewMux` 组合能力时按精确路由转发具名调用。
+`ffi.NewMux` 按精确路由转发具名调用。
+
+`InstanceOptions.Clock` 和 `Entropy` 可分别注入时钟和熵源。熵源在实例内串行读取，其他任务可继续运行。
+实现 `ReadContext(context.Context, []byte) (int, error)` 可响应取消。使用普通 `io.Reader` 时，实例关闭会等待读取返回。
 
 Instance 只拥有自己打开的 FFI 会话。创建方先关闭各实例，再关闭共享 Host。
 `host.New` 接管每个非空的 `Provider.Close`，构造失败或 Host 关闭时按注册的逆序调用。
 可能阻塞的 provider 应响应调用取消。
 
+### 外部命令
+
+`os/exec`、`os.StartProcess` 和 `os.Pipe` 共用进程服务。Unix CLI 默认可启动任意本地程序，继承 CLI 的环境和工作目录，`-C` 同步设置 `PWD`。
+**子进程拥有执行端的系统权限**，可以访问 VM 文件系统根目录以外的资源。
+
+将以下程序保存为 `copy.mgo`，执行 `mini-go run copy.mgo`。
+
+```go
+package main
+
+import (
+	"os"
+	"os/exec"
+	"strings"
+)
+
+func main() {
+	cmd := exec.Command("cat")
+	cmd.Stdin = strings.NewReader("hello\n")
+	cmd.Stdout = os.Stdout
+	if err := cmd.Run(); err != nil {
+		panic(err)
+	}
+}
+```
+
+`run` 和 `test` 单独指定 `-rpc` 时仍在本地执行命令。加上 `-exec-remote` 后，程序查找、启动和默认环境都由远端服务提供。
+DAP 使用本地服务。MRPC 控制服务绑定，系统权限取决于执行端的部署。
+
+Go 嵌入可用 `host.New` 注入自定义 provider。设置 `AllowRemoteExec: true` 必须提供 `Fallback`。
+`host.NewDefault` 的本地与远端执行互斥。
+[本地配置](stdlib/host/exec/provider.go)中，`Exec.Directory` 默认沿用 `DefaultOptions.Directory`，`Exec.Environ` 独立配置。
+
+- `Programs` 为 nil 时允许任意程序和工作目录。传入绝对路径列表可限定程序，并将工作目录限制在 `Directory` 及其子目录。空列表仅开放管道。
+- 裸命令名按 `Exec.Environ` 中的 `PATH` 查找。省略 `PATH` 时按 `Programs` 顺序查找，`PATH=` 表示搜索目录为空。
+- `Exec.Environ` 默认为空。`Cmd.Env` 为 nil 时直接在执行端继承，指定 `Cmd.Dir` 会更新 `PWD`。`os.StartProcess` 在 `Env` 为 nil 时原样继承 `PWD`。
+- 显式设置 `Env` 会替换整个环境，空切片可清空环境。传递环境变量受 [RPC 消息大小](RPC.md#容量与大文件传输)限制。无法取得继承环境时，`Cmd.Environ()` 返回 nil。
+- `Authorize` 可审核最终命令、参数和环境。远端绑定可用 [`router.Options.Authorizer`](rpc/router/router.go) 限制。
+
+每个 provider 默认允许 16 个待启动或运行中的作业、128 个管道端点，每个进程最多 16 个额外文件。
+准备期限 10 秒，运行上限 5 分钟。每个管道读端默认累计最多读取 64 MiB，超过时返回 `resource_exhausted`。
+长输出可调高 `Exec.MaxOutputBytes` 并用 `io.Copy` 逐块处理。`Output` 和 `CombinedOutput` 会在 VM 内收集全部数据。
+
+普通文件和控制台通过管道复制数据。`ExtraFiles` 接受同一绑定的 `os.Pipe` 端点。
+父侧应及时关闭交给子进程的端点，通过另一端通信。用 `StdoutPipe` 或 `StderrPipe` 时先读完再调用 `Wait`。
+
+`Process.Kill` 仅终止直接子进程。`Release` 放弃句柄，宿主继续负责回收。
+进程资源归绑定所有，实例关闭会清理在运行的作业。长驻实例中可用 `CommandContext` 设置单次任务期限。
+Linux 6.9 及以上支持用 pidfd 在组长退出后继续管理同组后代。完整进程树隔离需要执行环境提供系统级限制。
+
 ## 热更新
 
 初版与候选 Program 都使用 `Config.CodeMode: compiler.CodeReloadable`，或通过 CLI 的
-`-code-mode reloadable` 构建。先编译完整的新 Program，再准备并提交补丁：
+`-code-mode reloadable` 构建。先编译完整的新 Program，再准备并提交补丁。
 
 ```go
 plan, err := instance.PreparePatch(ctx, nextProgram)
@@ -309,20 +353,20 @@ mini-go doc -out docs/std fmt io
 import "vm/asm"
 
 asm func find(s string, key byte) int {
-    i := find_byte s, 0, len(s), key
-    return i
+	i := find_byte s, 0, len(s), key
+	return i
 }
 
 func Index(s string, key byte) int {
-    if len(s) <= 4096 && asm.Has(find) {
-        return find(s, key)
-    }
-    for i := 0; i < len(s); i++ {
-        if s[i] == key {
-            return i
-        }
-    }
-    return -1
+	if len(s) <= 4096 && asm.Has(find) {
+		return find(s, key)
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] == key {
+			return i
+		}
+	}
+	return -1
 }
 ```
 
@@ -406,47 +450,16 @@ mini-go cache clean
 
 ## Go 源码语义
 
-源码文件使用 UTF-8。字符串和结构体标签按字节保存，`"\xff"` 的长度为 1。
-对非法 UTF-8 字节做 `range` 时，每个坏字节产生一个 U+FFFD。
-Go 宿主用 `runtime.HostString` 和 `HostValue.StringValue()` 传递原始字符串字节。
-将切片 `s` 转成 `[N]T` 会复制前 N 个元素，`(*[N]T)(s)` 与切片共享存储。
-两种转换都要求 `len(s) >= N`。长度不足时，即使容量足够也会引发可由 `recover` 捕获的 panic。
+移植 Go 包时，将源码保存为 `.mgo`，用[逻辑模块映射](#cli)提供依赖。宿主负责选择平台文件。
+默认导入名取自包声明，例如 `import "math/rand/v2"` 后使用 `rand.Int()`。
 
-`for` 和 `range` 用 `:=` 声明的循环变量按 Go 1.22 的规则逐轮绑定，使用 `=` 时沿用已有变量。
-Mini-Go 支持整数和函数 `range`。可用语法还包括
-泛型别名、`new(表达式)`、泛型方法和提升字段初始化。函数迭代器应在返回前完成
-对 `yield` 的调用，并在 `yield` 返回 false 后停止。循环体的 `defer` 归属外围源码函数。
+- 源码使用 UTF-8。字符串和结构体标签按字节保存，`"\xff"` 的长度为 1，`range` 遇到每个非法字节产生一个 U+FFFD。Go 宿主用 `runtime.HostString` 和 `HostValue.StringValue()` 传递原始字节。
+- `for` 和 `range` 用 `:=` 声明的循环变量逐轮绑定，`=` 沿用已有变量。支持整数和函数 `range`。迭代器应在返回前完成所有 `yield` 调用，并在 `yield` 返回 false 后停止。
+- 支持泛型别名、泛型方法、`new(表达式)` 和提升字段初始化。相同泛型类型在不同包用同一组类型实参实例化时，具有相同的[类型身份](testdata/syntax/oracle/valid/generic_names.mgo)。
+- `[N]T(s)` 复制切片前 N 个元素，`(*[N]T)(s)` 与切片共享存储。两者在 `len(s) < N` 时都会 panic。
+- [`unsafe`](docs/reference/packages/unsafe.md) 提供 `Sizeof`、`Alignof`、`Offsetof`。三端与 `reflect` 共享 64 位逻辑布局，指针占 8 字节，字符串和接口占 16 字节，切片占 24 字节。查询不执行实参，也不访问宿主地址。
 
-`goto` 可以跳到同一块或外层块的标签。跳转不能让新变量进入作用域。
-[标签示例](testdata/syntax/oracle/valid/branch_labels.mgo)展示了跳出内层块、带标签的 `fallthrough` 和空白标签。
-
-泛型类型的身份由定义包、声明和具体类型实参确定。多个包独立实例化同一类型时，能跨包传值、
-进行接口断言，并共享反射和接口键 map 使用的类型身份。
-匿名结构中的未导出字段保留声明包身份。可确定的类型实参在源码检查时验证约束，包括未调用的泛型函数体。
-反射名称保留类型实参的身份。例如 `type Err = error` 时，`Box[Err]` 和 `Box[error]` 是同一类型，
-而 `Box[interface{ Error() string }]` 是另一类型。可直接运行[泛型名称示例](testdata/syntax/oracle/valid/generic_names.mgo)对照结果。
-
-[`unsafe`](docs/reference/packages/unsafe.md) 提供 `Sizeof`、`Alignof` 和 `Offsetof`，返回以字节为单位的
-`uintptr`。三端与 `reflect` 共享 64 位逻辑布局，指针占 8 字节，字符串和接口占 16 字节，切片占 24 字节。
-查询只检查表达式的静态类型，不执行实参，也不访问宿主地址。固定布局的结果可用于常量和数组长度。
-布局依赖类型参数时，在实例化后确定结果。
-
-```go
-type Header struct {
-	Tag byte
-	ID  uint32
-}
-
-var h *Header
-const offset = unsafe.Offsetof(h.ID) // 4
-var buf [unsafe.Sizeof(*h)]byte      // 8
-```
-
-`Offsetof` 相对于选择器的直接接收者计算偏移。提升字段的路径可以经过嵌入值，经过嵌入指针时需显式选择指针字段。
-
-通过 `.mgo` 源码和逻辑模块映射提供包，并核对实际使用的标准库 API 与宿主能力。
-默认导入名来自依赖的 `package` 声明，例如 `import "math/rand/v2"` 后使用 `rand.Int()`。
-平台文件的选择由提供源码的宿主负责。使用要求见 [CLI](#cli)。
+更多可运行示例见 [Go 差分语料](testdata/syntax/oracle/README.md)。移植前还需核对[标准库 API](#标准库)和[宿主能力](#宿主能力)。
 
 ## 标准库
 
@@ -457,6 +470,7 @@ Mini-Go 的语言、Unicode 数据与标准库版本独立于宿主 Go。标准�
 | --- | --- |
 | 格式化与控制台 | `fmt.Sprintf` 和显式传入的 Reader、Writer 可独立使用。`fmt.Print` 和 `fmt.Scan` 使用 `console`。内建 `print`、`println` 忽略写入错误，需要处理错误时用 `fmt` |
 | 文件与环境 | `os` 使用实例的文件系统和环境。缺少环境服务时，`os.LookupEnv` 返回空字符串和 `false` |
+| 外部命令 | [`os/exec`](docs/reference/packages/os/exec.md) 通过[进程服务](#外部命令)运行，`syscall` 提供进程相关数据类型和信号 |
 | 网络 | `net` 提供 `Addr`、`Conn` 接口与内存连接 `net.Pipe` |
 | 时间与编码 | `time.Local` 默认采用 UTC。`encoding/json` 使用 Go 的 v1 语义 |
 | 反射 | `reflect.Value.Pointer` 和 `fmt` 的 `%p` 使用实例内的标识。nil 对应零，切片按起点标识。该值不能用于访问宿主内存 |

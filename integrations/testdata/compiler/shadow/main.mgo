@@ -2,6 +2,10 @@ package main
 
 const value = 0
 
-func identity(value int) int { return value }
+func identity(value int) int {
+	return value
+}
 
-func Result() int { return identity(42) }
+func Result() int {
+	return identity(42)
+}

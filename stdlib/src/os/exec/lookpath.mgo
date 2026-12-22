@@ -1,0 +1,15 @@
+// Copyright 2026 The Go Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package exec
+
+// LookPath resolves file on the execution host. A name containing a slash
+// is tried directly. For bare names the service searches its PATH or,
+// when PATH is unset, its configured program list.
+//
+// If a search resolves to a relative path, LookPath returns that path and
+// an error satisfying [errors.Is](err, [ErrDot]).
+func LookPath(file string) (string, error) {
+	return lookPath(file)
+}

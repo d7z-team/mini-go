@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/d7z-team/mini-go/ffi"
@@ -21,9 +23,11 @@ type Provider struct {
 
 // Options describes installed providers and the minimum required capabilities.
 type Options struct {
-	Required        []string
-	Providers       []Provider
-	Fallback        rpc.Binder
+	Required  []string
+	Providers []Provider
+	Fallback  rpc.Binder
+	// AllowRemoteExec permits bindings to the process service through Fallback.
+	AllowRemoteExec bool
 	PublishProvider rpc.PublishProviderFunc
 	Limits          rpc.Limits
 	MaxSessions     int
@@ -35,7 +39,7 @@ type Options struct {
 // Host owns the RPC bridge and explicitly owned module backends.
 type Host struct {
 	rpcHost      *rpc.Host
-	cleanups     []func() error
+	providers    []Provider
 	capabilities []string
 	mu           sync.Mutex
 	closed       bool
@@ -50,20 +54,15 @@ var _ ffi.CapabilityBridge = (*Host)(nil)
 // Ownership of every non-nil Provider.Close transfers to New, including when
 // construction fails.
 func New(options Options) (host *Host, err error) {
-	cleanups := make([]func() error, 0, len(options.Providers))
-	for _, provider := range options.Providers {
-		if provider.Close != nil {
-			cleanups = append(cleanups, provider.Close)
-		}
-	}
+	options.Providers = slices.Clone(options.Providers)
 	defer func() {
-		if host != nil {
-			return
-		}
-		for index := len(cleanups) - 1; index >= 0; index-- {
-			_ = cleanups[index]()
+		if host == nil {
+			_ = closeProviders(options.Providers)
 		}
 	}()
+	if options.AllowRemoteExec && options.Fallback == nil {
+		return nil, errors.New("remote execution requires a fallback binder")
+	}
 	required := make(map[string]struct{}, len(options.Required))
 	for _, capability := range options.Required {
 		if capability == "" {
@@ -91,6 +90,9 @@ func New(options Options) (host *Host, err error) {
 			return nil, fmt.Errorf("standard-library capability %q has no provider", capability)
 		}
 	}
+	if options.Fallback != nil && !options.AllowRemoteExec {
+		options.Fallback = restrictedFallback{options.Fallback}
+	}
 	rpcHost, err := rpc.NewHost(rpc.HostOptions{
 		Providers: providers, Fallback: options.Fallback, PublishProvider: options.PublishProvider,
 		Limits: options.Limits, MaxSessions: options.MaxSessions, Budget: options.Budget,
@@ -99,15 +101,37 @@ func New(options Options) (host *Host, err error) {
 	if err != nil {
 		return nil, err
 	}
-	capabilities := make([]string, 0, len(provided))
-	for capability := range provided {
-		capabilities = append(capabilities, capability)
-	}
-	sort.Strings(capabilities)
-	return &Host{rpcHost: rpcHost, cleanups: cleanups, capabilities: capabilities, done: make(chan struct{})}, nil
+	return &Host{
+		rpcHost:      rpcHost,
+		providers:    options.Providers,
+		capabilities: slices.Sorted(maps.Keys(provided)),
+		done:         make(chan struct{}),
+	}, nil
 }
 
-// HostCapabilities returns the exact capability transaction installed by h.
+func closeProviders(providers []Provider) error {
+	var err error
+	for _, provider := range slices.Backward(providers) {
+		if provider.Close != nil {
+			err = errors.Join(err, provider.Close())
+		}
+	}
+	return err
+}
+
+type restrictedFallback struct{ rpc.Binder }
+
+func (b restrictedFallback) Bind(ctx context.Context, request rpc.BindRequest) (*rpc.RouteSet, error) {
+	const processPrefix = "std.process.v1::"
+	for _, method := range request.Contract.Methods {
+		if strings.HasPrefix(method.Service, processPrefix) || strings.HasPrefix(method.ID, processPrefix) {
+			return nil, rpc.StatusError{Code: rpc.CodeUnimplemented, Message: "remote process service is disabled"}
+		}
+	}
+	return b.Binder.Bind(ctx, request)
+}
+
+// HostCapabilities lists the capabilities provided locally by h.
 func (h *Host) HostCapabilities() []string {
 	if h == nil {
 		return nil
@@ -153,10 +177,8 @@ func (h *Host) Shutdown(ctx context.Context) error {
 			if h.rpcHost != nil {
 				h.err = h.rpcHost.Close()
 			}
-			for index := len(h.cleanups) - 1; index >= 0; index-- {
-				h.err = errors.Join(h.err, h.cleanups[index]())
-			}
-			h.cleanups = nil
+			h.err = errors.Join(h.err, closeProviders(h.providers))
+			h.providers = nil
 			close(h.done)
 		}()
 	})

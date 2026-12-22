@@ -1,6 +1,7 @@
 package host
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"github.com/d7z-team/mini-go/rpc"
 	"github.com/d7z-team/mini-go/stdlib"
 	"github.com/d7z-team/mini-go/stdlib/host/console"
+	exechost "github.com/d7z-team/mini-go/stdlib/host/exec"
 	oshost "github.com/d7z-team/mini-go/stdlib/host/os"
 )
 
@@ -19,67 +21,70 @@ type DefaultOptions struct {
 	Stdout       io.Writer
 	Stderr       io.Writer
 	Environ      []string
-	Fallback     rpc.Binder
-	Limits       rpc.Limits
-	MaxSessions  int
-	Budget       *rpc.Budget
-	Interceptors []rpc.UnaryInterceptor
-	Observer     rpc.CallObserver
+	// Exec enables local processes independently of Capabilities.
+	Exec *exechost.Options
+	// AllowRemoteExec uses Fallback for processes and excludes Exec.
+	AllowRemoteExec bool
+	Fallback        rpc.Binder
+	Limits          rpc.Limits
+	MaxSessions     int
+	Budget          *rpc.Budget
+	Interceptors    []rpc.UnaryInterceptor
+	Observer        rpc.CallObserver
 }
 
-// NewDefault creates the official Go host providers selected by Capabilities.
-func NewDefault(options DefaultOptions) (host *Host, err error) {
+// NewDefault installs the providers selected by Capabilities and Exec.
+func NewDefault(options DefaultOptions) (*Host, error) {
 	providers := make([]Provider, 0, len(options.Capabilities))
-	defer func() {
-		if err == nil {
-			return
+	if options.Exec != nil {
+		if options.AllowRemoteExec {
+			return nil, errors.New("choose either local or remote execution")
 		}
-		for index := len(providers) - 1; index >= 0; index-- {
-			if providers[index].Close != nil {
-				_ = providers[index].Close()
-			}
+		policy := *options.Exec
+		if policy.Directory == "" {
+			policy.Directory = options.Directory
 		}
-	}()
+		provider, err := exechost.NewProvider(policy)
+		if err != nil {
+			return nil, err
+		}
+		providers = append(providers, Provider{Capability: string(stdlib.CapabilityExec), RPC: provider})
+	}
 	for _, capability := range options.Capabilities {
+		provider := Provider{Capability: capability}
+		var err error
 		switch stdlib.HostCapability(capability) {
+		case stdlib.CapabilityExec:
+			continue
 		case stdlib.CapabilityConsole:
-			provider, err := console.NewFmtConsoleProvider(&console.Streams{Stdin: options.Stdin, Stdout: options.Stdout, Stderr: options.Stderr})
-			if err != nil {
-				return nil, err
-			}
-			providers = append(providers, Provider{Capability: capability, RPC: provider})
+			provider.RPC, err = console.NewFmtConsoleProvider(&console.Streams{
+				Stdin: options.Stdin, Stdout: options.Stdout, Stderr: options.Stderr,
+			})
 		case stdlib.CapabilityFilesystem:
-			backend, err := oshost.NewRootedFilesystem(options.Directory)
-			if err != nil {
-				return nil, err
+			var backend *oshost.RootedFilesystem
+			backend, err = oshost.NewRootedFilesystem(options.Directory)
+			if err == nil {
+				provider.Close = backend.Close
+				provider.RPC, err = oshost.NewFilesystemProvider(backend)
 			}
-			provider, err := oshost.NewFilesystemProvider(backend)
-			if err != nil {
-				_ = backend.Close()
-				return nil, err
-			}
-			providers = append(providers, Provider{Capability: capability, RPC: provider, Close: backend.Close})
 		case stdlib.CapabilityEnvironment:
 			entries := options.Environ
 			if entries == nil {
 				entries = os.Environ()
 			}
-			provider, err := oshost.NewEnvironmentProvider(oshost.Snapshot(entries))
-			if err != nil {
-				return nil, err
-			}
-			providers = append(providers, Provider{Capability: capability, RPC: provider})
+			provider.RPC, err = oshost.NewEnvironmentProvider(oshost.Snapshot(entries))
 		default:
-			return nil, fmt.Errorf("standard-library capability %q has no default provider", capability)
+			err = fmt.Errorf("standard-library capability %q has no default provider", capability)
+		}
+		providers = append(providers, provider)
+		if err != nil {
+			_ = closeProviders(providers)
+			return nil, err
 		}
 	}
-	host, err = New(Options{
-		Providers: providers, Fallback: options.Fallback, Limits: options.Limits,
-		MaxSessions: options.MaxSessions, Budget: options.Budget,
+	return New(Options{
+		Providers: providers, Fallback: options.Fallback, AllowRemoteExec: options.AllowRemoteExec,
+		Limits: options.Limits, MaxSessions: options.MaxSessions, Budget: options.Budget,
 		Interceptors: options.Interceptors, Observer: options.Observer,
 	})
-	if err != nil {
-		providers = nil // New already rolled back transferred cleanup functions.
-	}
-	return host, err
 }

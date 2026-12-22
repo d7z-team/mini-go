@@ -10,7 +10,7 @@ Package fmt implements formatted I/O with functions analogous to C's printf and 
 
 #### Printing
 
-There are four families of printing functions defined by their output destination. [Print](fmt.md#func-print), [Println](fmt.md#func-println) and [Printf](fmt.md#func-printf) write to the host console's standard output; [Sprint](fmt.md#func-sprint), [Sprintln](fmt.md#func-sprintln) and [Sprintf](fmt.md#func-sprintf) return a string; [Fprint](fmt.md#func-fprint), [Fprintln](fmt.md#func-fprintln) and [Fprintf](fmt.md#func-fprintf) write to an [io.Writer](io.md#type-writer); and [Append](fmt.md#func-append), [Appendln](fmt.md#func-appendln) and [Appendf](fmt.md#func-appendf) append the output to a byte slice.
+There are four families of printing functions defined by their output destination. [Print](fmt.md#func-print), [Println](fmt.md#func-println) and [Printf](fmt.md#func-printf) write to [os.Stdout](os.md#var-stdout); [Sprint](fmt.md#func-sprint), [Sprintln](fmt.md#func-sprintln) and [Sprintf](fmt.md#func-sprintf) return a string; [Fprint](fmt.md#func-fprint), [Fprintln](fmt.md#func-fprintln) and [Fprintf](fmt.md#func-fprintf) write to an [io.Writer](io.md#type-writer); and [Append](fmt.md#func-append), [Appendln](fmt.md#func-appendln) and [Appendf](fmt.md#func-appendf) append the output to a byte slice.
 
 The functions within each family do the formatting according to the end of the name. Print, Sprint, Fprint and Append use the default format for each argument, adding a space between operands when neither is a string. Println, Sprintln, Fprintln and Appendln always add spaces and append a newline. Printf, Sprintf, Fprintf and Appendf use a sequence of "verbs" to control the formatting.
 
@@ -222,7 +222,7 @@ Many packages whose APIs involve string formatting expose a trio of functions si
 
 #### Scanning
 
-An analogous set of functions scans formatted text to yield values.  [Scan](fmt.md#func-scan), [Scanf](fmt.md#func-scanf) and [Scanln](fmt.md#func-scanln) read from the host console's standard input; [Fscan](fmt.md#func-fscan), [Fscanf](fmt.md#func-fscanf) and [Fscanln](fmt.md#func-fscanln) read from a specified [io.Reader](io.md#type-reader); [Sscan](fmt.md#func-sscan), [Sscanf](fmt.md#func-sscanf) and [Sscanln](fmt.md#func-sscanln) read from an argument string.
+An analogous set of functions scans formatted text to yield values.  [Scan](fmt.md#func-scan), [Scanf](fmt.md#func-scanf) and [Scanln](fmt.md#func-scanln) read from [os.Stdin](os.md#var-stdin); [Fscan](fmt.md#func-fscan), [Fscanf](fmt.md#func-fscanf) and [Fscanln](fmt.md#func-fscanln) read from a specified [io.Reader](io.md#type-reader); [Sscan](fmt.md#func-sscan), [Sscanf](fmt.md#func-sscanf) and [Sscanln](fmt.md#func-sscanln) read from an argument string.
 
 [Scan](fmt.md#func-scan), [Fscan](fmt.md#func-fscan), [Sscan](fmt.md#func-sscan) treat newlines in the input as spaces.
 

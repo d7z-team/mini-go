@@ -7,7 +7,7 @@
 
 | 目录 | 手写输入 | 派生物 |
 | --- | --- | --- |
-| [syntax](syntax/) | 解析、恢复、格式化、fuzz 与 [Go 差分语料](syntax/oracle/README.md) | `oracle/vm/` 同时用于执行镜像 |
+| [syntax](syntax/) | 解析、恢复、格式化、fuzz 与 [Go 差分语料](syntax/oracle/README.md)，其中 [vm](syntax/oracle/vm/) 也是执行镜像的源码 | — |
 | [runtime](runtime/) | 源码、[执行预期](runtime/execution_expected.json)、字节码、内存与步数用例 | 执行和标准库镜像、状态观察值 `state.json`、字节码样本 `wire.json` |
 | [debug](debug/) | 源码与断点预期 | 镜像、补丁、符号与源码映射 |
 

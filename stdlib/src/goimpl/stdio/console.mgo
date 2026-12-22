@@ -1,0 +1,54 @@
+package stdio
+
+import (
+	"errors"
+	"io"
+	"rpc"
+	"sync"
+)
+
+var console *consoleClient
+
+var consoleMu sync.Mutex
+
+func hostConsole() *consoleClient {
+	consoleMu.Lock()
+	defer consoleMu.Unlock()
+	if console == nil {
+		console = newConsoleClient(rpc.ClientOptions{})
+	}
+	return console
+}
+
+func Read(buffer []byte) (int, error) {
+	data, fault, err := hostConsole().Read(int64(len(buffer)))
+	return copy(buffer, data), consoleError(fault, err)
+}
+
+func WriteChunkSize() (int, error) {
+	return hostConsole().client.ByteChunk(true)
+}
+
+func Write(stream int64, data []byte) (int64, error) {
+	n, fault, err := hostConsole().Write(stream, data)
+	return n, consoleError(fault, err)
+}
+
+func consoleError(fault streamFault, err error) error {
+	if err != nil {
+		return err
+	}
+	switch fault.Code {
+		case "":
+			return nil
+		case "eof":
+			return io.EOF
+		case "short_write":
+			return io.ErrShortWrite
+	}
+	message := fault.Message
+	if message == "" {
+		message = fault.Code
+	}
+	return errors.New(message)
+}

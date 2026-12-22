@@ -59,7 +59,7 @@ func runProgram(environment commandEnvironment, args []string, stdout, stderr io
 	if err != nil {
 		return err
 	}
-	runtimeOptions, cleanup, err := commandRuntimeOptions(environment.workingDir, environment.stdin, stdout, stderr, program, endpoint)
+	runtimeOptions, cleanup, err := build.runtimeOptions(environment, stdout, stderr, program, endpoint)
 	if err != nil {
 		return err
 	}

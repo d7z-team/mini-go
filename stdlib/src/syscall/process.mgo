@@ -1,0 +1,124 @@
+// Package syscall defines process attributes, signals and status values for
+// the Unix process service.
+package syscall
+
+import "strconv"
+
+// SysProcAttr holds process creation attributes. A new process group is
+// always local to the child. Setsid and Setpgid are mutually exclusive.
+type SysProcAttr struct {
+	// Setsid starts the child in a new session.
+	Setsid bool
+	// Setpgid starts the child in its own process group.
+	Setpgid bool
+}
+
+// Signal is a Unix process signal.
+type Signal int
+
+const (
+	// SIGHUP signals a hangup.
+	SIGHUP = Signal(1)
+	// SIGINT requests an interrupt.
+	SIGINT = Signal(2)
+	// SIGKILL forces termination.
+	SIGKILL = Signal(9)
+	// SIGPIPE reports a write to a closed pipe.
+	SIGPIPE = Signal(13)
+	// SIGTERM requests termination.
+	SIGTERM = Signal(15)
+)
+
+// Signal marks the value as an os.Signal.
+func (s Signal) Signal() {}
+
+// String returns the signal name.
+func (s Signal) String() string {
+	switch s {
+		case SIGHUP:
+			return "hangup"
+		case SIGINT:
+			return "interrupt"
+		case SIGKILL:
+			return "killed"
+		case SIGPIPE:
+			return "broken pipe"
+		case SIGTERM:
+			return "terminated"
+	}
+	return "signal " + strconv.Itoa(int(s))
+}
+
+// Errno is a Unix error number.
+type Errno uintptr
+
+const (
+	// EBADF indicates an invalid descriptor or access mode.
+	EBADF = Errno(9)
+	// ENOTDIR indicates a directory operation on a non-directory.
+	ENOTDIR = Errno(20)
+	// ESPIPE indicates a position-dependent operation on a pipe.
+	ESPIPE = Errno(29)
+	// EPIPE indicates a write to a pipe without readers.
+	EPIPE = Errno(32)
+)
+
+// Error returns a description of the error number.
+func (e Errno) Error() string {
+	switch e {
+		case EBADF:
+			return "bad file descriptor"
+		case ENOTDIR:
+			return "not a directory"
+		case ESPIPE:
+			return "illegal seek"
+		case EPIPE:
+			return "broken pipe"
+	}
+	return "errno " + strconv.Itoa(int(e))
+}
+
+// WaitStatus records the exit code or signal of a completed child.
+type WaitStatus uint32
+
+// Timeval stores seconds and microseconds.
+type Timeval struct {
+	// Sec counts whole seconds.
+	Sec int64
+	// Usec counts the remaining microseconds.
+	Usec int64
+}
+
+// Rusage records process CPU times.
+type Rusage struct {
+	// Utime records user CPU time.
+	Utime Timeval
+	// Stime records system CPU time.
+	Stime Timeval
+}
+
+// Exited reports a normal exit.
+func (s WaitStatus) Exited() bool {
+	return s & 0x7f == 0
+}
+
+// Signaled reports termination by a signal.
+func (s WaitStatus) Signaled() bool {
+	return s & 0x7f != 0 && s & 0x7f != 0x7f
+}
+
+// Signal returns the terminating signal or -1.
+func (s WaitStatus) Signal() Signal {
+	if !s.Signaled() {
+		return -1
+	}
+	return Signal(s & 0x7f)
+}
+
+// ExitStatus returns the exit code or -1 if signaled.
+func (s WaitStatus) ExitStatus() int {
+	if !s.Exited() {
+		return -1
+	}
+	return int(s >> 8 & 0xff)
+}

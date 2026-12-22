@@ -128,7 +128,7 @@ func (cell *managedCellStorage) write(value vmValue) error {
 		if err != nil {
 			return err
 		}
-		var raw [24]byte
+		var raw [bytecode.StorageDynamicBytes]byte
 		if err := encodeManagedDynamic(raw[:], dynamicLayout.ID, encoded); err != nil {
 			return err
 		}
@@ -143,11 +143,11 @@ func (cell *managedCellStorage) read() (vmValue, error) {
 	}
 	var value vmValue
 	if cell.layout.Shape == types.Any || cell.layout.Shape == types.Interface {
-		var raw [24]byte
+		var raw [bytecode.StorageDynamicBytes]byte
 		if err := cell.heap.read(cell.ref, 0, raw[:]); err != nil {
 			return vmValue{}, err
 		}
-		if _, err := decodeManagedDynamicWithRegistry(raw[:], cell.typ, cell.heap, cell.owner.valueLayouts); err != nil {
+		if _, err := decodeManagedDynamic(raw[:], cell.typ, cell.owner.valueLayouts); err != nil {
 			return vmValue{}, err
 		}
 		// Keep the declared Any/interface type on the cell handle. The dynamic

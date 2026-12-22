@@ -5,14 +5,9 @@
 
 ## 从源码到执行镜像
 
-```text
-工作区快照 → 解析与类型检查 → 泛型特化和优化 → 包编译 → 入口链接 → ExecutionImage
-                                                             + 可选 ProgramSymbols
-```
-
-- CLI、LSP、DAP 和嵌入入口共用 [workspace](compiler/workspace/) 的源码定位规则。[stdlib](stdlib/) 提供只读源码与[能力声明](stdlib/capability.go)。
-- [compiler](compiler/) 按输入快照缓存分析、代码和符号。类型语义归 [compiler/types](compiler/types/)，镜像和符号契约归 [runtime/bytecode](runtime/bytecode/)。
-- [Go](runtime/)、[Rust](playground/runtime-rust/README.md) 和 [TypeScript](playground/runtime-typescript/README.md) 各自加载[执行镜像](USAGE.md#导出执行镜像)。独立符号通过 `program_hash` 与镜像匹配。
+- CLI、LSP、DAP 和嵌入入口通过 [workspace](compiler/workspace/) 定位源码。[stdlib](stdlib/) 提供内置源码和[宿主能力声明](stdlib/capability.go)。
+- [compiler](compiler/) 按输入快照检查类型、优化、编译并链接入口。类型语义归 [compiler/types](compiler/types/)，镜像和调试符号契约归 [runtime/bytecode](runtime/bytecode/)。
+- [Go](runtime/)、[Rust](playground/runtime-rust/README.md) 和 [TypeScript](playground/runtime-typescript/README.md) 加载同一格式的[执行镜像](USAGE.md#导出执行镜像)。独立符号通过 `program_hash` 匹配镜像。
 
 ## 执行状态与生命周期
 
@@ -33,11 +28,11 @@
 ## FFI 与 RPC
 
 VM 通过 [ffi.Bridge](ffi/ffi.go) 调用宿主。每个实例拥有独立会话，异步结果经所属实例的事件队列交付。
-[标准库宿主](stdlib/host/)装配内置服务。[MRPC 生成器](tooling/mrpc/gen/)从独立的 `.mrpc` 契约生成各端绑定，
-其中 `.mgo` 与应用源码一起编译。
+[MRPC 生成器](tooling/mrpc/gen/)从独立的 `.mrpc` 契约生成各端绑定，`.mgo` 绑定与应用源码一起编译。
 
+- [标准库宿主](stdlib/host/)装配内置或自定义 provider。CLI 和嵌入方各自决定[授权范围](USAGE.md#宿主能力)，[进程服务](stdlib/host/exec/)负责子进程和管道的回收。
 - [Host](rpc/host.go) 接入 FFI，管理会话准入与共享预算。[RouteSet](rpc/route_set.go) 管理方法、服务租约、资源引用与待决结果。
 - [Endpoint](rpc/endpoint.go) 管理连接、分片、流量控制和远端租约。
 - [Router](rpc/router/) 选择服务实例并映射资源引用。[Gateway](rpc/gateway/) 管理服务发布与连接准入。
 
-调用、结果交付和连接排空见 [RPC 指南](RPC.md)。执行环境与权限边界见[宿主能力](USAGE.md#宿主能力)。
+调用、结果交付和连接排空见 [RPC 指南](RPC.md)。

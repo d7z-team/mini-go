@@ -44,6 +44,7 @@ import {
   parseSignature,
   parseTypeRef,
   primitive,
+  resolveAlias,
   typeComparable,
   zero,
   type Cell,
@@ -1284,18 +1285,6 @@ function isIntegerScalar(type: RuntimeType): boolean {
 
 function underlyingKind(type: RuntimeType): number {
   return type.registry.underlying(type).ref.kind;
-}
-
-function resolveAlias(type: RuntimeType): RuntimeType {
-  const seen = new Set<string>();
-  for (;;) {
-    const node = type.registry.node(type);
-    if (!node?.alias || !node.alias_target) return type;
-    const key = `${type.module}\0${node.id}`;
-    if (seen.has(key)) fail("recursive type alias", `${type.module}.type_table`);
-    seen.add(key);
-    type = type.registry.runtime(node.alias_target);
-  }
 }
 
 function primitiveKind(type: RuntimeType): number | undefined {
@@ -2788,11 +2777,7 @@ function validateInstructionTypes(
       const target = descriptor.$targetType as RuntimeType;
       const pointer = output(0);
       const element = elementType(pointer);
-      if (
-        underlyingKind(pointer) !== Kind.Pointer ||
-        !element ||
-        !identical(resolveAlias(element), target)
-      )
+      if (underlyingKind(pointer) !== Kind.Pointer || !element || !identical(element, target))
         fail("address output does not point to its target type", path, "invalid_operand");
       return;
     }

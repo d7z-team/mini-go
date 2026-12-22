@@ -1100,21 +1100,7 @@ func readInlineAggregate(module *moduleInstance, typ vmType, layout preparedValu
 			inlineModule: module, inlineBatch: batch,
 		}}
 	case types.Any, types.Interface:
-		if module == nil || module.vm == nil {
-			return vmValue{Type: typ}
-		}
-		encoded, err := decodeManagedDynamicWithRegistry(src, typ, module.vm.heap, module.vm.valueLayouts)
-		if err != nil || encoded.representation == managedValueEmpty {
-			return vmValue{Type: typ}
-		}
-		if encoded.typePointer == nil {
-			return vmValue{Type: typ}
-		}
-		return vmValue{
-			Type: typ, dynamicType: *encoded.typePointer, dynamicKind: encoded.representation, scalar: encoded.lo,
-			ref: encoded.ref, offset: uint32(encoded.hi), dynamicHi: encoded.hi,
-			module: module, heap: module.vm.heap, owner: module.vm, layouts: module.vm.valueLayouts,
-		}
+		return readInlineDynamic(module, typ, src)
 	case types.Primitive:
 		if primitive != types.PrimitiveString {
 			break

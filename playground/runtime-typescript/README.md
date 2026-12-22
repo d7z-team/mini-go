@@ -161,6 +161,7 @@ try {
 ## MRPC
 
 `createRuntime` 的 `rpcUrl` 在 VM 实例的 Worker 内建立 MRPC 会话，支持 Mini-Go 生成客户端的具名调用。
+若远端开放[进程服务](../../USAGE.md#外部命令)，`os/exec` 发起的命令在服务端运行。
 独立使用 `@d7z-team/mini-go/rpc` 时，`connectRPC(url, options)` 在单独的 RPC Worker 中建立连接。生成的 TypeScript
 binding 可以通过 `RPCConnection.bind` 使用远端服务，也可以通过 `publish` 提供服务。
 

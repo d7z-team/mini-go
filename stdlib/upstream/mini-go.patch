@@ -647,15 +647,6 @@
  func (e *joinError) Unwrap() []error {
 --- a/fmt/doc.mgo
 +++ b/fmt/doc.mgo
-@@ -10,7 +10,7 @@
- # Printing
-
- There are four families of printing functions defined by their output destination.
--[Print], [Println] and [Printf] write to [os.Stdout];
-+[Print], [Println] and [Printf] write to the host console's standard output;
- [Sprint], [Sprintln] and [Sprintf] return a string;
- [Fprint], [Fprintln] and [Fprintf] write to an [io.Writer]; and
- [Append], [Appendln] and [Appendf] append the output to a byte slice.
 @@ -74,11 +74,11 @@
 
  Slice:
@@ -679,25 +670,8 @@
  To avoid confusion, other wrapper functions should follow the naming
  and behavioral conventions established by this package.
  In particular, a single function should not choose between literal
-@@ -312,7 +310,7 @@
- # Scanning
-
- An analogous set of functions scans formatted text to yield
--values.  [Scan], [Scanf] and [Scanln] read from [os.Stdin]; [Fscan],
-+values.  [Scan], [Scanf] and [Scanln] read from the host console's standard input; [Fscan],
- [Fscanf] and [Fscanln] read from a specified [io.Reader]; [Sscan],
- [Sscanf] and [Sscanln] read from an argument string.
-
 --- a/fmt/print.mgo
 +++ b/fmt/print.mgo
-@@ -7,7 +7,6 @@
- import (
- 	"goimpl/fmtsort"
- 	"io"
--	"os"
- 	"reflect"
- 	"strconv"
- 	"sync"
 @@ -137,13 +136,14 @@
  	wrappedErrs []int
  }
@@ -717,33 +691,6 @@
  	p.panicking = false
  	p.erroring = false
  	p.wrapErrs = false
-@@ -222,7 +222,7 @@
- // Printf formats according to a format specifier and writes to standard output.
- // It returns the number of bytes written and any write error encountered.
- func Printf(format string, a ...any) (n int, err error) {
--	return Fprintf(os.Stdout, format, a...)
-+	return Fprintf(consoleWriter{}, format, a...)
- }
-
- // Sprintf formats according to a format specifier and returns the resulting string.
-@@ -261,7 +261,7 @@
- // Spaces are added between operands when neither is a string.
- // It returns the number of bytes written and any write error encountered.
- func Print(a ...any) (n int, err error) {
--	return Fprint(os.Stdout, a...)
-+	return Fprint(consoleWriter{}, a...)
- }
-
- // Sprint formats using the default formats for its operands and returns the resulting string.
-@@ -304,7 +304,7 @@
- // Spaces are always added between operands and a newline is appended.
- // It returns the number of bytes written and any write error encountered.
- func Println(a ...any) (n int, err error) {
--	return Fprintln(os.Stdout, a...)
-+	return Fprintln(consoleWriter{}, a...)
- }
-
- // Sprintln formats using the default formats for its operands and returns the resulting string.
 @@ -543,7 +543,7 @@
  	var u uintptr
  	switch value.Kind() {
@@ -764,39 +711,6 @@
  				p.buf.writeByte('&')
 --- a/fmt/scan.mgo
 +++ b/fmt/scan.mgo
-@@ -8,7 +8,6 @@
- 	"errors"
- 	"io"
- 	"math"
--	"os"
- 	"reflect"
- 	"strconv"
- 	"sync"
-@@ -61,13 +60,13 @@
- // as space. It returns the number of items successfully scanned.
- // If that is less than the number of arguments, err will report why.
- func Scan(a ...any) (n int, err error) {
--	return Fscan(os.Stdin, a...)
-+	return Fscan(consoleReader{}, a...)
- }
-
- // Scanln is similar to [Scan], but stops scanning at a newline and
- // after the final item there must be a newline or EOF.
- func Scanln(a ...any) (n int, err error) {
--	return Fscanln(os.Stdin, a...)
-+	return Fscanln(consoleReader{}, a...)
- }
-
- // Scanf scans text read from standard input, storing successive
-@@ -78,7 +77,7 @@
- // The one exception: the verb %c always scans the next rune in the
- // input, even if it is a space (or tab etc.) or newline.
- func Scanf(format string, a ...any) (n int, err error) {
--	return Fscanf(os.Stdin, format, a...)
-+	return Fscanf(consoleReader{}, format, a...)
- }
-
- type stringReader string
 @@ -375,13 +374,14 @@
  	return nil
  }
@@ -1552,6 +1466,625 @@
 
  // EscapedPath returns the escaped form of u.Path.
  // In general there are multiple possible escaped forms of any path.
+--- a/os/exec/exec.mgo
++++ b/os/exec/exec.mgo
+@@ -2,107 +2,27 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+
+-// Package exec runs external commands. It wraps os.StartProcess to make it
+-// easier to remap stdin and stdout, connect I/O with pipes, and do other
+-// adjustments.
+-//
+-// Unlike the "system" library call from C and other languages, the
+-// os/exec package intentionally does not invoke the system shell and
+-// does not expand any glob patterns or handle other expansions,
+-// pipelines, or redirections typically done by shells. The package
+-// behaves more like C's "exec" family of functions. To expand glob
+-// patterns, either call the shell directly, taking care to escape any
+-// dangerous input, or use the [path/filepath] package's Glob function.
+-// To expand environment variables, use package os's ExpandEnv.
+-//
+-// Note that the examples in this package assume a Unix system.
+-// They may not run on Windows, and they do not run in the Go Playground
+-// used by go.dev and pkg.go.dev.
+-//
+-// # Executables in the current directory
+-//
+-// The functions [Command] and [LookPath] look for a program
+-// in the directories listed in the current path, following the
+-// conventions of the host operating system.
+-// Operating systems have for decades included the current
+-// directory in this search, sometimes implicitly and sometimes
+-// configured explicitly that way by default.
+-// Modern practice is that including the current directory
+-// is usually unexpected and often leads to security problems.
+-//
+-// To avoid those security problems, as of Go 1.19, this package will not resolve a program
+-// using an implicit or explicit path entry relative to the current directory.
+-// That is, if you run [LookPath]("go"), it will not successfully return
+-// ./go on Unix nor .\go.exe on Windows, no matter how the path is configured.
+-// Instead, if the usual path algorithms would result in that answer,
+-// these functions return an error err satisfying [errors.Is](err, [ErrDot]).
+-//
+-// For example, consider these two program snippets:
+-//
+-//	path, err := exec.LookPath("prog")
+-//	if err != nil {
+-//		log.Fatal(err)
+-//	}
+-//	use(path)
+-//
+-// and
+-//
+-//	cmd := exec.Command("prog")
+-//	if err := cmd.Run(); err != nil {
+-//		log.Fatal(err)
+-//	}
+-//
+-// These will not find and run ./prog or .\prog.exe,
+-// no matter how the current path is configured.
+-//
+-// Code that always wants to run a program from the current directory
+-// can be rewritten to say "./prog" instead of "prog".
+-//
+-// Code that insists on including results from relative path entries
+-// can instead override the error using an errors.Is check:
+-//
+-//	path, err := exec.LookPath("prog")
+-//	if errors.Is(err, exec.ErrDot) {
+-//		err = nil
+-//	}
+-//	if err != nil {
+-//		log.Fatal(err)
+-//	}
+-//	use(path)
+-//
+-// and
+-//
+-//	cmd := exec.Command("prog")
+-//	if errors.Is(cmd.Err, exec.ErrDot) {
+-//		cmd.Err = nil
+-//	}
+-//	if err := cmd.Run(); err != nil {
+-//		log.Fatal(err)
+-//	}
+-//
+-// Setting the environment variable GODEBUG=execerrdot=0
+-// disables generation of ErrDot entirely, temporarily restoring the pre-Go 1.19
+-// behavior for programs that are unable to apply more targeted fixes.
+-// A future version of Go may remove support for this variable.
+-//
+-// Before adding such overrides, make sure you understand the
+-// security implications of doing so.
+-// See https://go.dev/blog/path-security for more information.
++// Package exec runs external commands through the host's process service.
++// The service supplies the working directory, search path and default
++// environment. Arguments are passed directly, without shell expansion.
++//
++// When a search finds an executable through a relative PATH entry,
++// [LookPath] and [Command] report an error matching [ErrDot]. To run
++// a trusted program in the working directory, specify "./prog" explicitly.
++// See https://go.dev/blog/path-security for details.
+ package exec
+
+ import (
+ 	"bytes"
+ 	"context"
+ 	"errors"
+-	"goimpl/godebug"
+-	"goimpl/syscall/execenv"
++	"goimpl/process"
+ 	"io"
+ 	"os"
+ 	"path/filepath"
+-	"goimpl/runtime"
+ 	"strconv"
+ 	"strings"
+-	"sync/atomic"
++	"sync"
+ 	"syscall"
+ 	"time"
+ )
+@@ -161,40 +81,26 @@
+
+ 	// Env specifies the environment of the process.
+ 	// Each entry is of the form "key=value".
+-	// If Env is nil, the new process uses the current process's
+-	// environment.
++	// If Env is nil, the new process uses the execution service’s
++	// default environment.
+ 	// If Env contains duplicate environment keys, only the last
+ 	// value in the slice for each duplicate key is used.
+-	// As a special case on Windows, SYSTEMROOT is always added if
+-	// missing and not explicitly set to the empty string.
+-	//
+ 	// See also the Dir field, which may set PWD in the environment.
+ 	Env []string
+
+ 	// Dir specifies the working directory of the command.
+ 	// If Dir is the empty string, Run runs the command in the
+-	// calling process's current directory.
++	// execution service’s working directory.
+ 	//
+-	// On Unix systems, the value of Dir also determines the
+-	// child process's PWD environment variable if not otherwise
+-	// specified. A Unix process represents its working directory
+-	// not by name but as an implicit reference to a node in the
+-	// file tree. So, if the child process obtains its working
+-	// directory by calling a function such as C's getcwd, which
+-	// computes the canonical name by walking up the file tree, it
+-	// will not recover the original value of Dir if that value
+-	// was an alias involving symbolic links. However, if the
+-	// child process calls Go's [os.Getwd] or GNU C's
+-	// get_current_dir_name, and the value of PWD is an alias for
+-	// the current directory, those functions will return the
+-	// value of PWD, which matches the value of Dir.
++	// If Dir is set and Env is nil, the service updates PWD to the
++	// absolute path of Dir in the inherited environment.
+ 	Dir string
+
+ 	// Stdin specifies the process's standard input.
+ 	//
+ 	// If Stdin is nil, the process reads from the null device (os.DevNull).
+ 	//
+-	// If Stdin is an *os.File, the process's standard input is connected
++	// If Stdin is an inheritable *os.File, the process's standard input is connected
+ 	// directly to that file.
+ 	//
+ 	// Otherwise, during the execution of the command a separate
+@@ -215,7 +121,7 @@
+ 	// If either is nil, Run connects the corresponding file descriptor
+ 	// to the null device (os.DevNull).
+ 	//
+-	// If either is an *os.File, the corresponding output from the process
++	// If either is an inheritable *os.File, the corresponding output from the process
+ 	// is connected directly to that file.
+ 	//
+ 	// Otherwise, during the execution of the command a separate goroutine
+@@ -239,7 +145,7 @@
+ 	// new process. It does not include standard input, standard output, or
+ 	// standard error. If non-nil, entry i becomes file descriptor 3+i.
+ 	//
+-	// ExtraFiles is not supported on Windows.
++	// Entries must be pipe endpoints from the same execution service.
+ 	ExtraFiles []*os.File
+
+ 	// SysProcAttr holds optional, operating system-specific attributes.
+@@ -338,39 +244,9 @@
+ 	// If ctxResult is non-nil, it receives the result of watchCtx exactly once.
+ 	ctxResult <-chan ctxResult
+
+-	// The stack saved when the Command was created, if GODEBUG contains
+-	// execwait=2. Used for debugging leaks.
+-	createdByStack []byte
+-
+-	// For a security release long ago, we created x/sys/execabs,
+-	// which manipulated the unexported lookPathErr error field
+-	// in this struct. For Go 1.19 we exported the field as Err error,
+-	// above, but we have to keep lookPathErr around for use by
+-	// old programs building against new toolchains.
+-	// The String and Start methods look for an error in lookPathErr
+-	// in preference to Err, to preserve the errors that execabs sets.
+-	//
+-	// In general we don't guarantee misuse of reflect like this,
+-	// but the misuse of reflect was by us, the best of various bad
+-	// options to fix the security problem, and people depend on
+-	// those old copies of execabs continuing to work.
+-	// The result is that we have to leave this variable around for the
+-	// rest of time, a compatibility scar.
+-	//
+-	// See https://go.dev/blog/path-security
+-	// and https://go.dev/issue/43724 for more context.
+-	lookPathErr error
+-
+-	// cachedLookExtensions caches the result of calling lookExtensions.
+-	// It is set when Command is called with an absolute path, letting it do
+-	// the work of resolving the extension, so Start doesn't need to do it again.
+-	// This is only used on Windows.
+-	cachedLookExtensions struct{ in, out string }
+-
+-	// startCalled records that Start was attempted, regardless of outcome.
+-	// (Until go.dev/issue/77075 is resolved, we use atomic.SwapInt32,
+-	// not atomic.Bool.Swap, to avoid triggering the copylocks vet check.)
+-	startCalled int32
++	// Start consumes the command even when process creation fails.
++	startMu sync.Mutex
++	startCalled bool
+ }
+
+ // A ctxResult reports the result of watching the Context associated with a
+@@ -387,13 +263,10 @@
+ 	timer *time.Timer
+ }
+
+-var execwait = godebug.New("#execwait")
+-var execerrdot = godebug.New("execerrdot")
+-
+ // Command returns the [Cmd] struct to execute the named program with
+ // the given arguments.
+ //
+-// It sets only the Path and Args in the returned structure.
++// It sets Path and Args and records any lookup error in [Cmd.Err].
+ //
+ // If name contains no path separators, Command uses [LookPath] to
+ // resolve name to a complete path if possible. Otherwise it uses name
+@@ -403,82 +276,20 @@
+ // followed by the elements of arg, so arg should not include the
+ // command name itself. For example, Command("echo", "hello").
+ // Args[0] is always name, not the possibly resolved Path.
+-//
+-// On Windows, processes receive the whole command line as a single string
+-// and do their own parsing. Command combines and quotes Args into a command
+-// line string with an algorithm compatible with applications using
+-// CommandLineToArgvW (which is the most common way). Notable exceptions are
+-// msiexec.exe and cmd.exe (and thus, all batch files), which have a different
+-// unquoting algorithm. In these or other similar cases, you can do the
+-// quoting yourself and provide the full command line in SysProcAttr.CmdLine,
+-// leaving Args empty.
+ func Command(name string, arg ...string) *Cmd {
+ 	cmd := &Cmd{
+ 		Path: name,
+ 		Args: append([]string{name}, arg...),
+ 	}
+
+-	if v := execwait.Value(); v != "" {
+-		if v == "2" {
+-			// Obtain the caller stack. (This is equivalent to runtime/debug.Stack,
+-			// copied to avoid importing the whole package.)
+-			stack := make([]byte, 1024)
+-			for {
+-				n := runtime.Stack(stack, false)
+-				if n < len(stack) {
+-					stack = stack[:n]
+-					break
+-				}
+-				stack = make([]byte, 2*len(stack))
+-			}
+-
+-			if i := bytes.Index(stack, []byte("\nos/exec.Command(")); i >= 0 {
+-				stack = stack[i+1:]
+-			}
+-			cmd.createdByStack = stack
+-		}
+-
+-		runtime.SetFinalizer(cmd, func(c *Cmd) {
+-			if c.Process != nil && c.ProcessState == nil {
+-				debugHint := ""
+-				if c.createdByStack == nil {
+-					debugHint = " (set GODEBUG=execwait=2 to capture stacks for debugging)"
+-				} else {
+-					os.Stderr.WriteString("GODEBUG=execwait=2 detected a leaked exec.Cmd created by:\n")
+-					os.Stderr.Write(c.createdByStack)
+-					os.Stderr.WriteString("\n")
+-					debugHint = ""
+-				}
+-				panic("exec: Cmd started a Process but leaked without a call to Wait" + debugHint)
+-			}
+-		})
+-	}
+-
+ 	if filepath.Base(name) == name {
+ 		lp, err := LookPath(name)
+ 		if lp != "" {
+-			// Update cmd.Path even if err is non-nil.
+-			// If err is ErrDot (especially on Windows), lp may include a resolved
+-			// extension (like .exe or .bat) that should be preserved.
+ 			cmd.Path = lp
+ 		}
+ 		if err != nil {
+ 			cmd.Err = err
+ 		}
+-	} else if runtime.GOOS == "windows" && filepath.IsAbs(name) {
+-		// We may need to add a filename extension from PATHEXT
+-		// or verify an extension that is already present.
+-		// Since the path is absolute, its extension should be unambiguous
+-		// and independent of cmd.Dir, and we can go ahead and cache the lookup now.
+-		//
+-		// Note that we don't cache anything here for relative paths, because
+-		// cmd.Dir may be set after we return from this function and that may
+-		// cause the command to resolve to a different extension.
+-		if lp, err := lookExtensions(name, ""); err == nil {
+-			cmd.cachedLookExtensions.in, cmd.cachedLookExtensions.out = name, lp
+-		} else {
+-			cmd.Err = err
+-		}
+ 	}
+ 	return cmd
+ }
+@@ -509,7 +320,7 @@
+ // In particular, it is not suitable for use as input to a shell.
+ // The output of String may vary across Go releases.
+ func (c *Cmd) String() string {
+-	if c.Err != nil || c.lookPathErr != nil {
++	if c.Err != nil {
+ 		// failed to resolve path; report the original requested path (plus args)
+ 		return strings.Join(c.Args, " ")
+ 	}
+@@ -549,7 +360,7 @@
+ 		return f, nil
+ 	}
+
+-	if f, ok := c.Stdin.(*os.File); ok {
++	if f, ok := c.Stdin.(*os.File); ok && processAPI.Inheritable(f) {
+ 		return f, nil
+ 	}
+
+@@ -598,7 +409,7 @@
+ 		return f, nil
+ 	}
+
+-	if f, ok := w.(*os.File); ok {
++	if f, ok := w.(*os.File); ok && processAPI.Inheritable(f) {
+ 		return f, nil
+ 	}
+
+@@ -631,11 +442,6 @@
+ //
+ // If the command starts but does not complete successfully, the error is of
+ // type [*ExitError]. Other error types may be returned for other situations.
+-//
+-// If the calling goroutine has locked the operating system thread
+-// with [runtime.LockOSThread] and modified any inheritable OS-level
+-// thread state (for example, Linux or Plan 9 name spaces), the new
+-// process will inherit the caller's thread state.
+ func (c *Cmd) Run() error {
+ 	if err := c.Start(); err != nil {
+ 		return err
+@@ -653,7 +459,11 @@
+ 	// Check for doubled Start calls before we defer failure cleanup. If the prior
+ 	// call to Start succeeded, we don't want to spuriously close its pipes.
+ 	// It is an error to call Start twice even if the first call did not create a process.
+-	if atomic.SwapInt32(&c.startCalled, 1) != 0 {
++	c.startMu.Lock()
++	called := c.startCalled
++	c.startCalled = true
++	c.startMu.Unlock()
++	if called {
+ 		return errors.New("exec: already started")
+ 	}
+
+@@ -669,44 +479,13 @@
+ 		}
+ 	}()
+
+-	if c.Path == "" && c.Err == nil && c.lookPathErr == nil {
++	if c.Path == "" && c.Err == nil {
+ 		c.Err = errors.New("exec: no command")
+ 	}
+-	if c.Err != nil || c.lookPathErr != nil {
+-		if c.lookPathErr != nil {
+-			return c.lookPathErr
+-		}
++	if c.Err != nil {
+ 		return c.Err
+ 	}
+ 	lp := c.Path
+-	if runtime.GOOS == "windows" {
+-		if c.Path == c.cachedLookExtensions.in {
+-			// If Command was called with an absolute path, we already resolved
+-			// its extension and shouldn't need to do so again (provided c.Path
+-			// wasn't set to another value between the calls to Command and Start).
+-			lp = c.cachedLookExtensions.out
+-		} else {
+-			// If *Cmd was made without using Command at all, or if Command was
+-			// called with a relative path, we had to wait until now to resolve
+-			// it in case c.Dir was changed.
+-			//
+-			// Unfortunately, we cannot write the result back to c.Path because programs
+-			// may assume that they can call Start concurrently with reading the path.
+-			// (It is safe and non-racy to do so on Unix platforms, and users might not
+-			// test with the race detector on all platforms;
+-			// see https://go.dev/issue/62596.)
+-			//
+-			// So we will pass the fully resolved path to os.StartProcess, but leave
+-			// c.Path as is: missing a bit of logging information seems less harmful
+-			// than triggering a surprising data race, and if the user really cares
+-			// about that bit of logging they can always use LookPath to resolve it.
+-			var err error
+-			lp, err = lookExtensions(c.Path, c.Dir)
+-			if err != nil {
+-				return err
+-			}
+-		}
+-	}
+ 	if c.Cancel != nil && c.ctx == nil {
+ 		return errors.New("exec: command with a non-nil Cancel was not created with CommandContext")
+ 	}
+@@ -736,12 +515,16 @@
+ 	childFiles = append(childFiles, stderr)
+ 	childFiles = append(childFiles, c.ExtraFiles...)
+
+-	env, err := c.environ()
+-	if err != nil {
+-		return err
++	// Leave an inherited environment on the execution host.
++	env := c.Env
++	if env != nil {
++		env, err = dedupEnv(env)
++		if err != nil {
++			return err
++		}
+ 	}
+
+-	c.Process, err = os.StartProcess(lp, c.argv(), &os.ProcAttr{
++	c.Process, err = processAPI.StartCommand(lp, c.argv(), &os.ProcAttr{
+ 		Dir:   c.Dir,
+ 		Files: childFiles,
+ 		Env:   env,
+@@ -926,8 +709,8 @@
+ // error is of type [*ExitError]. Other error types may be
+ // returned for I/O problems.
+ //
+-// If any of c.Stdin, c.Stdout or c.Stderr are not an [*os.File], Wait also waits
+-// for the respective I/O loop copying to or from the process to complete.
++// Wait also waits for any I/O loops copying to or from the process,
++// including those for ordinary files and console streams.
+ //
+ // Wait must not be called concurrently from multiple goroutines.
+ // A custom Cmd.Cancel function should not call Wait.
+@@ -1205,55 +988,19 @@
+ 	return buf.Bytes()
+ }
+
+-// environ returns a best-effort copy of the environment in which the command
+-// would be run as it is currently configured. If an error occurs in computing
+-// the environment, it is returned alongside the best-effort copy.
+-func (c *Cmd) environ() ([]string, error) {
+-	var err error
+-
++// Environ returns a copy of the environment in which the command would be run
++// as it is currently configured. It returns nil if the service cannot
++// supply the inherited environment.
++func (c *Cmd) Environ() []string {
+ 	env := c.Env
+ 	if env == nil {
+-		env, err = execenv.Default(c.SysProcAttr)
+-		if err != nil {
+-			env = os.Environ()
+-			// Note that the non-nil err is preserved despite env being overridden.
++		entries, fault, err := process.Client().Environ(c.Dir)
++		if err != nil || fault.Code != "" {
++			return nil
+ 		}
+-
+-		if c.Dir != "" {
+-			switch runtime.GOOS {
+-			case "windows", "plan9":
+-				// Windows and Plan 9 do not use the PWD variable, so we don't need to
+-				// keep it accurate.
+-			default:
+-				// On POSIX platforms, PWD represents “an absolute pathname of the
+-				// current working directory.” Since we are changing the working
+-				// directory for the command, we should also update PWD to reflect that.
+-				//
+-				// Unfortunately, we didn't always do that, so (as proposed in
+-				// https://go.dev/issue/50599) to avoid unintended collateral damage we
+-				// only implicitly update PWD when Env is nil. That way, we're much
+-				// less likely to override an intentional change to the variable.
+-				if pwd, absErr := filepath.Abs(c.Dir); absErr == nil {
+-					env = append(env, "PWD="+pwd)
+-				} else if err == nil {
+-					err = absErr
+-				}
+-			}
+-		}
+-	}
+-
+-	env, dedupErr := dedupEnv(env)
+-	if err == nil {
+-		err = dedupErr
++		env = entries
+ 	}
+-	return addCriticalEnv(env), err
+-}
+-
+-// Environ returns a copy of the environment in which the command would be run
+-// as it is currently configured.
+-func (c *Cmd) Environ() []string {
+-	//  Intentionally ignore errors: environ returns a best-effort environment no matter what.
+-	env, _ := c.environ()
++	env, _ = dedupEnv(env)
+ 	return env
+ }
+
+@@ -1263,13 +1010,6 @@
+ // Except on Plan 9, items containing NUL characters are removed, and
+ // an error is returned along with the remaining values.
+ func dedupEnv(env []string) ([]string, error) {
+-	return dedupEnvCase(runtime.GOOS == "windows", runtime.GOOS == "plan9", env)
+-}
+-
+-// dedupEnvCase is dedupEnv with a case option for testing.
+-// If caseInsensitive is true, the case of keys is ignored.
+-// If nulOK is false, items containing NUL characters are rejected.
+-func dedupEnvCase(caseInsensitive, nulOK bool, env []string) ([]string, error) {
+ 	// Construct the output in reverse order, to preserve the
+ 	// last occurrence of each key.
+ 	var err error
+@@ -1278,9 +1018,7 @@
+ 	for n := len(env); n > 0; n-- {
+ 		kv := env[n-1]
+
+-		// Reject NUL in environment variables to prevent security issues (#56284);
+-		// except on Plan 9, which uses NUL as os.PathListSeparator (#56544).
+-		if !nulOK && strings.IndexByte(kv, 0) != -1 {
++		if strings.IndexByte(kv, 0) != -1 {
+ 			err = errors.New("exec: environment variable contains NUL")
+ 			continue
+ 		}
+@@ -1302,9 +1040,6 @@
+ 			continue
+ 		}
+ 		k := kv[:i]
+-		if caseInsensitive {
+-			k = strings.ToLower(k)
+-		}
+ 		if saw[k] {
+ 			continue
+ 		}
+@@ -1322,26 +1057,6 @@
+ 	return out, err
+ }
+
+-// addCriticalEnv adds any critical environment variables that are required
+-// (or at least almost always required) on the operating system.
+-// Currently this is only used for Windows.
+-func addCriticalEnv(env []string) []string {
+-	if runtime.GOOS != "windows" {
+-		return env
+-	}
+-	for _, kv := range env {
+-		k, _, ok := strings.Cut(kv, "=")
+-		if !ok {
+-			continue
+-		}
+-		if strings.EqualFold(k, "SYSTEMROOT") {
+-			// We already have it.
+-			return env
+-		}
+-	}
+-	return append(env, "SYSTEMROOT="+os.Getenv("SYSTEMROOT"))
+-}
+-
+ // ErrDot indicates that a path lookup resolved to an executable
+ // in the current directory due to ‘.’ being in the path, either
+ // implicitly or explicitly. See the package documentation for details.
+--- a/os/exec/lookpath.mgo
++++ b/os/exec/lookpath.mgo
+@@ -4,27 +4,12 @@
+
+ package exec
+
+-// LookPath searches for an executable named file in the current path,
+-// following the conventions of the host operating system.
+-// If file contains a slash, it is tried directly and the default path is not consulted.
+-// Otherwise, on success the result is an absolute path.
++// LookPath resolves file on the execution host. A name containing a slash
++// is tried directly. For bare names the service searches its PATH or,
++// when PATH is unset, its configured program list.
+ //
+-// LookPath returns an error satisfying [errors.Is](err, [ErrDot])
+-// if the resolved path is relative to the current directory.
+-// See the package documentation for more details.
+-//
+-// LookPath looks for an executable named file in the
+-// directories named by the PATH environment variable,
+-// except as described below.
+-//
+-//   - On Windows, the file must have an extension named by
+-//     the PATHEXT environment variable.
+-//     When PATHEXT is unset, the file must have
+-//     a ".com", ".exe", ".bat", or ".cmd" extension.
+-//   - On Plan 9, LookPath consults the path environment variable.
+-//     If file begins with "/", "#", "./", or "../", it is tried
+-//     directly and the path is not consulted.
+-//   - On Wasm, LookPath always returns an error.
++// If a search resolves to a relative path, LookPath returns that path and
++// an error satisfying [errors.Is](err, [ErrDot]).
+ func LookPath(file string) (string, error) {
+ 	return lookPath(file)
+ }
 --- a/slices/slices.mgo
 +++ b/slices/slices.mgo
 @@ -460,10 +460,17 @@

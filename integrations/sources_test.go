@@ -48,22 +48,12 @@ func TestIntegrationSources(t *testing.T) {
 		requireIntegrationInt(t, callIntegrationEntry(t, program, "result"), 42)
 	})
 
-	t.Run("runtime values", func(t *testing.T) {
-		engine := newIntegrationEngine(t, "testdata/execution/runtime", "integration/runtime", target.Target{})
-		program, result, err := engine.Compile("integration/runtime",
-			minigo.EntryPoint{Name: "answer", Function: "Answer"},
-			minigo.EntryPoint{Name: "array-slice", Function: "ArraySliceMutation"},
-		)
-		if err != nil || !result.OK() {
-			t.Fatalf("compile: result=%#v err=%v", result, err)
-		}
-		requireIntegrationInt(t, callIntegrationEntry(t, program, "answer"), 42)
-		requireIntegrationInt(t, callIntegrationEntry(t, program, "array-slice"), 9886)
-	})
-
 	t.Run("array storage", func(t *testing.T) {
 		engine := newIntegrationEngine(t, "testdata/execution/arrays", "integration/arrays", target.Target{})
-		program, result, err := engine.Compile("integration/arrays", minigo.EntryPoint{Name: "storage", Function: "StorageMutation"})
+		program, result, err := engine.Compile("integration/arrays",
+			minigo.EntryPoint{Name: "storage", Function: "StorageMutation"},
+			minigo.EntryPoint{Name: "array-slice", Function: "ArraySliceMutation"},
+		)
 		if err != nil || !result.OK() {
 			t.Fatalf("compile: result=%#v err=%v", result, err)
 		}
@@ -72,6 +62,7 @@ func TestIntegrationSources(t *testing.T) {
 		if !ok || got != 16908292 {
 			t.Fatalf("storage result = %#v, want 16908292", value)
 		}
+		requireIntegrationInt(t, callIntegrationEntry(t, program, "array-slice"), 9886)
 	})
 
 	t.Run("deferred recover", func(t *testing.T) {

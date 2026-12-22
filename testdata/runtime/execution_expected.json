@@ -13,6 +13,7 @@
 	"stdlib_min_max": "42",
 	"generic_methods": "42",
 	"captured_result_calls": "42",
+	"channel_interfaces": "42",
 	"array_value_copies": "42",
 	"slot_locals": "42",
 	"field_paths": "42",

@@ -7,7 +7,7 @@ import (
 	__mffi "ffi"
 )
 
-const mrpcContractID = "4e1e4427e3f9eafb802a51e8fe838156c22fee81180b84383c4b2a008e01e99c"
+const mrpcContractID = "6dc709ca6d7a21b62f819999afe21251fe89f5ad86a607e08e82fdb6941ddcc6"
 
 type operationFault struct {
 	Code string
@@ -421,10 +421,10 @@ type fileHandle struct {
 }
 
 func newfileHandle(client *__mrpc.Client, value __mrpc.Value) (fileHandle, error) {
-	if value.Type == "96cc5b7126ce705cc7e319c4de664583111d0338e2f65c6c20bde147301e0ab6" && value.Kind == "nil" {
+	if value.Type == "2c31c424c79fbd879db1aa78edfe521bbc00af0a24a2ca32c060165d4774305b" && value.Kind == "nil" {
 		return fileHandle{}, nil
 	}
-	resource, err := client.DecodeResource(value, "96cc5b7126ce705cc7e319c4de664583111d0338e2f65c6c20bde147301e0ab6")
+	resource, err := client.DecodeResource(value, "2c31c424c79fbd879db1aa78edfe521bbc00af0a24a2ca32c060165d4774305b")
 	if err != nil {
 		return fileHandle{}, err
 	}
@@ -433,30 +433,30 @@ func newfileHandle(client *__mrpc.Client, value __mrpc.Value) (fileHandle, error
 
 func referencefileHandle(client *__mrpc.Client, value fileHandle) (__mrpc.Value, error) {
 	if value.resource == nil {
-		return __mrpc.Value{Type: "96cc5b7126ce705cc7e319c4de664583111d0338e2f65c6c20bde147301e0ab6", Kind: "nil"}, nil
+		return __mrpc.Value{Type: "2c31c424c79fbd879db1aa78edfe521bbc00af0a24a2ca32c060165d4774305b", Kind: "nil"}, nil
 	}
-	return client.Reference(value.resource, "96cc5b7126ce705cc7e319c4de664583111d0338e2f65c6c20bde147301e0ab6")
+	return client.Reference(value.resource, "2c31c424c79fbd879db1aa78edfe521bbc00af0a24a2ca32c060165d4774305b")
 }
 
 func exportfileHandle(context *__mrpc.Context, server *__mrpc.Server, handler fileHandleHandler) (__mrpc.Value, error) {
 	if handler == nil {
-		return __mrpc.Value{Type: "96cc5b7126ce705cc7e319c4de664583111d0338e2f65c6c20bde147301e0ab6", Kind: "nil"}, nil
+		return __mrpc.Value{Type: "2c31c424c79fbd879db1aa78edfe521bbc00af0a24a2ca32c060165d4774305b", Kind: "nil"}, nil
 	}
-	resource, err := server.ExportEncoded(context, handler, "96cc5b7126ce705cc7e319c4de664583111d0338e2f65c6c20bde147301e0ab6", __mrpcWrapfileHandle(server, handler))
+	resource, err := server.ExportEncoded(context, handler, "2c31c424c79fbd879db1aa78edfe521bbc00af0a24a2ca32c060165d4774305b", __mrpcWrapfileHandle(server, handler))
 	if err != nil {
 		return __mrpc.Value{}, err
 	}
-	return __mrpc.Value{Type: "96cc5b7126ce705cc7e319c4de664583111d0338e2f65c6c20bde147301e0ab6", Kind: "resource", Resource: resource}, nil
+	return __mrpc.Value{Type: "2c31c424c79fbd879db1aa78edfe521bbc00af0a24a2ca32c060165d4774305b", Kind: "resource", Resource: resource}, nil
 }
 
 func resolvefileHandle(context *__mrpc.Context, server *__mrpc.Server, value __mrpc.Value) (fileHandleHandler, error) {
 	if err := context.Err(); err != nil {
 		return nil, err
 	}
-	if value.Type == "96cc5b7126ce705cc7e319c4de664583111d0338e2f65c6c20bde147301e0ab6" && value.Kind == "nil" {
+	if value.Type == "2c31c424c79fbd879db1aa78edfe521bbc00af0a24a2ca32c060165d4774305b" && value.Kind == "nil" {
 		return nil, nil
 	}
-	if value.Type != "96cc5b7126ce705cc7e319c4de664583111d0338e2f65c6c20bde147301e0ab6" || value.Kind != "resource" || value.Resource == nil || value.Resource.TypeHash != "96cc5b7126ce705cc7e319c4de664583111d0338e2f65c6c20bde147301e0ab6" {
+	if value.Type != "2c31c424c79fbd879db1aa78edfe521bbc00af0a24a2ca32c060165d4774305b" || value.Kind != "resource" || value.Resource == nil || value.Resource.TypeHash != "2c31c424c79fbd879db1aa78edfe521bbc00af0a24a2ca32c060165d4774305b" {
 		return nil, __mrpc.NewError("invalid_argument", "invalid resource type")
 	}
 	raw, ok := server.ResourceValue(value.Resource)
@@ -495,8 +495,8 @@ func (r *fileHandle) Read(arg0 int64) (out0 []uint8, out1 operationFault, err er
 		err = encodeErr
 		return
 	}
-	__mrpcResult, callErr := r.client.CallEncoded(__mrpc.Method{ID: "std.os.v1::fileHandle.Read", Service: "std.os.v1::fileHandle", Name: "Read", ContractHash: mrpcContractID, ResourceTypeHash: "96cc5b7126ce705cc7e319c4de664583111d0338e2f65c6c20bde147301e0ab6", Final: true}, r.resource, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
-		return __mffi.Invoke("minigo.mrpc/v1", "std.os.v1::fileHandle.Read", mrpcContractID, "96cc5b7126ce705cc7e319c4de664583111d0338e2f65c6c20bde147301e0ab6", "data", lease, epoch, object, timeout, payload)
+	__mrpcResult, callErr := r.client.CallEncoded(__mrpc.Method{ID: "std.os.v1::fileHandle.Read", Service: "std.os.v1::fileHandle", Name: "Read", ContractHash: mrpcContractID, ResourceTypeHash: "2c31c424c79fbd879db1aa78edfe521bbc00af0a24a2ca32c060165d4774305b", Final: true}, r.resource, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+		return __mffi.Invoke("minigo.mrpc/v1", "std.os.v1::fileHandle.Read", mrpcContractID, "2c31c424c79fbd879db1aa78edfe521bbc00af0a24a2ca32c060165d4774305b", "data", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {
 		err = callErr
@@ -557,8 +557,8 @@ func (r *fileHandle) Write(arg0 []uint8) (out0 int64, out1 operationFault, err e
 		err = encodeErr
 		return
 	}
-	__mrpcResult, callErr := r.client.CallEncoded(__mrpc.Method{ID: "std.os.v1::fileHandle.Write", Service: "std.os.v1::fileHandle", Name: "Write", ContractHash: mrpcContractID, ResourceTypeHash: "96cc5b7126ce705cc7e319c4de664583111d0338e2f65c6c20bde147301e0ab6", Final: true}, r.resource, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
-		return __mffi.Invoke("minigo.mrpc/v1", "std.os.v1::fileHandle.Write", mrpcContractID, "96cc5b7126ce705cc7e319c4de664583111d0338e2f65c6c20bde147301e0ab6", "data", lease, epoch, object, timeout, payload)
+	__mrpcResult, callErr := r.client.CallEncoded(__mrpc.Method{ID: "std.os.v1::fileHandle.Write", Service: "std.os.v1::fileHandle", Name: "Write", ContractHash: mrpcContractID, ResourceTypeHash: "2c31c424c79fbd879db1aa78edfe521bbc00af0a24a2ca32c060165d4774305b", Final: true}, r.resource, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+		return __mffi.Invoke("minigo.mrpc/v1", "std.os.v1::fileHandle.Write", mrpcContractID, "2c31c424c79fbd879db1aa78edfe521bbc00af0a24a2ca32c060165d4774305b", "data", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {
 		err = callErr
@@ -619,8 +619,8 @@ func (r *fileHandle) ReadAt(arg0 int64, arg1 int64) (out0 []uint8, out1 operatio
 		err = encodeErr
 		return
 	}
-	__mrpcResult, callErr := r.client.CallEncoded(__mrpc.Method{ID: "std.os.v1::fileHandle.ReadAt", Service: "std.os.v1::fileHandle", Name: "ReadAt", ContractHash: mrpcContractID, ResourceTypeHash: "96cc5b7126ce705cc7e319c4de664583111d0338e2f65c6c20bde147301e0ab6", Final: true}, r.resource, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
-		return __mffi.Invoke("minigo.mrpc/v1", "std.os.v1::fileHandle.ReadAt", mrpcContractID, "96cc5b7126ce705cc7e319c4de664583111d0338e2f65c6c20bde147301e0ab6", "data", lease, epoch, object, timeout, payload)
+	__mrpcResult, callErr := r.client.CallEncoded(__mrpc.Method{ID: "std.os.v1::fileHandle.ReadAt", Service: "std.os.v1::fileHandle", Name: "ReadAt", ContractHash: mrpcContractID, ResourceTypeHash: "2c31c424c79fbd879db1aa78edfe521bbc00af0a24a2ca32c060165d4774305b", Final: true}, r.resource, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+		return __mffi.Invoke("minigo.mrpc/v1", "std.os.v1::fileHandle.ReadAt", mrpcContractID, "2c31c424c79fbd879db1aa78edfe521bbc00af0a24a2ca32c060165d4774305b", "data", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {
 		err = callErr
@@ -687,8 +687,8 @@ func (r *fileHandle) WriteAt(arg0 []uint8, arg1 int64) (out0 int64, out1 operati
 		err = encodeErr
 		return
 	}
-	__mrpcResult, callErr := r.client.CallEncoded(__mrpc.Method{ID: "std.os.v1::fileHandle.WriteAt", Service: "std.os.v1::fileHandle", Name: "WriteAt", ContractHash: mrpcContractID, ResourceTypeHash: "96cc5b7126ce705cc7e319c4de664583111d0338e2f65c6c20bde147301e0ab6", Final: true}, r.resource, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
-		return __mffi.Invoke("minigo.mrpc/v1", "std.os.v1::fileHandle.WriteAt", mrpcContractID, "96cc5b7126ce705cc7e319c4de664583111d0338e2f65c6c20bde147301e0ab6", "data", lease, epoch, object, timeout, payload)
+	__mrpcResult, callErr := r.client.CallEncoded(__mrpc.Method{ID: "std.os.v1::fileHandle.WriteAt", Service: "std.os.v1::fileHandle", Name: "WriteAt", ContractHash: mrpcContractID, ResourceTypeHash: "2c31c424c79fbd879db1aa78edfe521bbc00af0a24a2ca32c060165d4774305b", Final: true}, r.resource, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+		return __mffi.Invoke("minigo.mrpc/v1", "std.os.v1::fileHandle.WriteAt", mrpcContractID, "2c31c424c79fbd879db1aa78edfe521bbc00af0a24a2ca32c060165d4774305b", "data", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {
 		err = callErr
@@ -749,8 +749,8 @@ func (r *fileHandle) Seek(arg0 int64, arg1 int64) (out0 int64, out1 operationFau
 		err = encodeErr
 		return
 	}
-	__mrpcResult, callErr := r.client.CallEncoded(__mrpc.Method{ID: "std.os.v1::fileHandle.Seek", Service: "std.os.v1::fileHandle", Name: "Seek", ContractHash: mrpcContractID, ResourceTypeHash: "96cc5b7126ce705cc7e319c4de664583111d0338e2f65c6c20bde147301e0ab6", Final: true}, r.resource, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
-		return __mffi.Invoke("minigo.mrpc/v1", "std.os.v1::fileHandle.Seek", mrpcContractID, "96cc5b7126ce705cc7e319c4de664583111d0338e2f65c6c20bde147301e0ab6", "data", lease, epoch, object, timeout, payload)
+	__mrpcResult, callErr := r.client.CallEncoded(__mrpc.Method{ID: "std.os.v1::fileHandle.Seek", Service: "std.os.v1::fileHandle", Name: "Seek", ContractHash: mrpcContractID, ResourceTypeHash: "2c31c424c79fbd879db1aa78edfe521bbc00af0a24a2ca32c060165d4774305b", Final: true}, r.resource, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+		return __mffi.Invoke("minigo.mrpc/v1", "std.os.v1::fileHandle.Seek", mrpcContractID, "2c31c424c79fbd879db1aa78edfe521bbc00af0a24a2ca32c060165d4774305b", "data", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {
 		err = callErr
@@ -799,8 +799,8 @@ func (r *fileHandle) Stat() (out0 fileMetadata, out1 operationFault, err error) 
 		err = encodeErr
 		return
 	}
-	__mrpcResult, callErr := r.client.CallEncoded(__mrpc.Method{ID: "std.os.v1::fileHandle.Stat", Service: "std.os.v1::fileHandle", Name: "Stat", ContractHash: mrpcContractID, ResourceTypeHash: "96cc5b7126ce705cc7e319c4de664583111d0338e2f65c6c20bde147301e0ab6", Final: true}, r.resource, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
-		return __mffi.Invoke("minigo.mrpc/v1", "std.os.v1::fileHandle.Stat", mrpcContractID, "96cc5b7126ce705cc7e319c4de664583111d0338e2f65c6c20bde147301e0ab6", "data", lease, epoch, object, timeout, payload)
+	__mrpcResult, callErr := r.client.CallEncoded(__mrpc.Method{ID: "std.os.v1::fileHandle.Stat", Service: "std.os.v1::fileHandle", Name: "Stat", ContractHash: mrpcContractID, ResourceTypeHash: "2c31c424c79fbd879db1aa78edfe521bbc00af0a24a2ca32c060165d4774305b", Final: true}, r.resource, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+		return __mffi.Invoke("minigo.mrpc/v1", "std.os.v1::fileHandle.Stat", mrpcContractID, "2c31c424c79fbd879db1aa78edfe521bbc00af0a24a2ca32c060165d4774305b", "data", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {
 		err = callErr
@@ -850,8 +850,8 @@ func (r *fileHandle) ReadDir(arg0 int64) (out0 []fileMetadata, out1 operationFau
 		err = encodeErr
 		return
 	}
-	__mrpcResult, callErr := r.client.CallEncoded(__mrpc.Method{ID: "std.os.v1::fileHandle.ReadDir", Service: "std.os.v1::fileHandle", Name: "ReadDir", ContractHash: mrpcContractID, ResourceTypeHash: "96cc5b7126ce705cc7e319c4de664583111d0338e2f65c6c20bde147301e0ab6", Final: true}, r.resource, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
-		return __mffi.Invoke("minigo.mrpc/v1", "std.os.v1::fileHandle.ReadDir", mrpcContractID, "96cc5b7126ce705cc7e319c4de664583111d0338e2f65c6c20bde147301e0ab6", "data", lease, epoch, object, timeout, payload)
+	__mrpcResult, callErr := r.client.CallEncoded(__mrpc.Method{ID: "std.os.v1::fileHandle.ReadDir", Service: "std.os.v1::fileHandle", Name: "ReadDir", ContractHash: mrpcContractID, ResourceTypeHash: "2c31c424c79fbd879db1aa78edfe521bbc00af0a24a2ca32c060165d4774305b", Final: true}, r.resource, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+		return __mffi.Invoke("minigo.mrpc/v1", "std.os.v1::fileHandle.ReadDir", mrpcContractID, "2c31c424c79fbd879db1aa78edfe521bbc00af0a24a2ca32c060165d4774305b", "data", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {
 		err = callErr
@@ -1293,15 +1293,16 @@ func filesystemContract() __mrpc.Contract {
 			__mrpc.Method{ID: "std.os.v1::filesystem.Chtimes", Service: "std.os.v1::filesystem", Name: "Chtimes", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: true},
 			__mrpc.Method{ID: "std.os.v1::filesystem.Getwd", Service: "std.os.v1::filesystem", Name: "Getwd", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: true},
 			__mrpc.Method{ID: "std.os.v1::filesystem.UserCacheDir", Service: "std.os.v1::filesystem", Name: "UserCacheDir", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: true},
-			__mrpc.Method{ID: "std.os.v1::fileHandle.Read", Service: "std.os.v1::fileHandle", Name: "Read", ContractHash: "4e1e4427e3f9eafb802a51e8fe838156c22fee81180b84383c4b2a008e01e99c", ResourceTypeHash: "96cc5b7126ce705cc7e319c4de664583111d0338e2f65c6c20bde147301e0ab6", Final: true},
-			__mrpc.Method{ID: "std.os.v1::fileHandle.Write", Service: "std.os.v1::fileHandle", Name: "Write", ContractHash: "4e1e4427e3f9eafb802a51e8fe838156c22fee81180b84383c4b2a008e01e99c", ResourceTypeHash: "96cc5b7126ce705cc7e319c4de664583111d0338e2f65c6c20bde147301e0ab6", Final: true},
-			__mrpc.Method{ID: "std.os.v1::fileHandle.ReadAt", Service: "std.os.v1::fileHandle", Name: "ReadAt", ContractHash: "4e1e4427e3f9eafb802a51e8fe838156c22fee81180b84383c4b2a008e01e99c", ResourceTypeHash: "96cc5b7126ce705cc7e319c4de664583111d0338e2f65c6c20bde147301e0ab6", Final: true},
-			__mrpc.Method{ID: "std.os.v1::fileHandle.WriteAt", Service: "std.os.v1::fileHandle", Name: "WriteAt", ContractHash: "4e1e4427e3f9eafb802a51e8fe838156c22fee81180b84383c4b2a008e01e99c", ResourceTypeHash: "96cc5b7126ce705cc7e319c4de664583111d0338e2f65c6c20bde147301e0ab6", Final: true},
-			__mrpc.Method{ID: "std.os.v1::fileHandle.Seek", Service: "std.os.v1::fileHandle", Name: "Seek", ContractHash: "4e1e4427e3f9eafb802a51e8fe838156c22fee81180b84383c4b2a008e01e99c", ResourceTypeHash: "96cc5b7126ce705cc7e319c4de664583111d0338e2f65c6c20bde147301e0ab6", Final: true},
-			__mrpc.Method{ID: "std.os.v1::fileHandle.Stat", Service: "std.os.v1::fileHandle", Name: "Stat", ContractHash: "4e1e4427e3f9eafb802a51e8fe838156c22fee81180b84383c4b2a008e01e99c", ResourceTypeHash: "96cc5b7126ce705cc7e319c4de664583111d0338e2f65c6c20bde147301e0ab6", Final: true},
-			__mrpc.Method{ID: "std.os.v1::fileHandle.ReadDir", Service: "std.os.v1::fileHandle", Name: "ReadDir", ContractHash: "4e1e4427e3f9eafb802a51e8fe838156c22fee81180b84383c4b2a008e01e99c", ResourceTypeHash: "96cc5b7126ce705cc7e319c4de664583111d0338e2f65c6c20bde147301e0ab6", Final: true},
+			__mrpc.Method{ID: "std.os.v1::fileHandle.Read", Service: "std.os.v1::fileHandle", Name: "Read", ContractHash: "6dc709ca6d7a21b62f819999afe21251fe89f5ad86a607e08e82fdb6941ddcc6", ResourceTypeHash: "2c31c424c79fbd879db1aa78edfe521bbc00af0a24a2ca32c060165d4774305b", Final: true},
+			__mrpc.Method{ID: "std.os.v1::fileHandle.Write", Service: "std.os.v1::fileHandle", Name: "Write", ContractHash: "6dc709ca6d7a21b62f819999afe21251fe89f5ad86a607e08e82fdb6941ddcc6", ResourceTypeHash: "2c31c424c79fbd879db1aa78edfe521bbc00af0a24a2ca32c060165d4774305b", Final: true},
+			__mrpc.Method{ID: "std.os.v1::fileHandle.ReadAt", Service: "std.os.v1::fileHandle", Name: "ReadAt", ContractHash: "6dc709ca6d7a21b62f819999afe21251fe89f5ad86a607e08e82fdb6941ddcc6", ResourceTypeHash: "2c31c424c79fbd879db1aa78edfe521bbc00af0a24a2ca32c060165d4774305b", Final: true},
+			__mrpc.Method{ID: "std.os.v1::fileHandle.WriteAt", Service: "std.os.v1::fileHandle", Name: "WriteAt", ContractHash: "6dc709ca6d7a21b62f819999afe21251fe89f5ad86a607e08e82fdb6941ddcc6", ResourceTypeHash: "2c31c424c79fbd879db1aa78edfe521bbc00af0a24a2ca32c060165d4774305b", Final: true},
+			__mrpc.Method{ID: "std.os.v1::fileHandle.Seek", Service: "std.os.v1::fileHandle", Name: "Seek", ContractHash: "6dc709ca6d7a21b62f819999afe21251fe89f5ad86a607e08e82fdb6941ddcc6", ResourceTypeHash: "2c31c424c79fbd879db1aa78edfe521bbc00af0a24a2ca32c060165d4774305b", Final: true},
+			__mrpc.Method{ID: "std.os.v1::fileHandle.Stat", Service: "std.os.v1::fileHandle", Name: "Stat", ContractHash: "6dc709ca6d7a21b62f819999afe21251fe89f5ad86a607e08e82fdb6941ddcc6", ResourceTypeHash: "2c31c424c79fbd879db1aa78edfe521bbc00af0a24a2ca32c060165d4774305b", Final: true},
+			__mrpc.Method{ID: "std.os.v1::fileHandle.ReadDir", Service: "std.os.v1::fileHandle", Name: "ReadDir", ContractHash: "6dc709ca6d7a21b62f819999afe21251fe89f5ad86a607e08e82fdb6941ddcc6", ResourceTypeHash: "2c31c424c79fbd879db1aa78edfe521bbc00af0a24a2ca32c060165d4774305b", Final: true},
 		}, ValueTypes: []string{
-			"96cc5b7126ce705cc7e319c4de664583111d0338e2f65c6c20bde147301e0ab6",
+			"2c31c424c79fbd879db1aa78edfe521bbc00af0a24a2ca32c060165d4774305b",
+			"[]bytestring",
 			"[]std.os.v1.fileMetadata",
 			"[]uint8",
 			"bool",
@@ -1358,8 +1359,8 @@ func (c *filesystemClient) Open(arg0 string, arg1 int64, arg2 uint32) (out0 file
 	}
 	defer __mrpcResult.Discard()
 	d := __mrpcResult.Encoded.Decoder(2)
-	reference0 := __mrpc.Value{Type: "96cc5b7126ce705cc7e319c4de664583111d0338e2f65c6c20bde147301e0ab6", Kind: "nil"}
-	kindreference0 := d.Header("96cc5b7126ce705cc7e319c4de664583111d0338e2f65c6c20bde147301e0ab6")
+	reference0 := __mrpc.Value{Type: "2c31c424c79fbd879db1aa78edfe521bbc00af0a24a2ca32c060165d4774305b", Kind: "nil"}
+	kindreference0 := d.Header("2c31c424c79fbd879db1aa78edfe521bbc00af0a24a2ca32c060165d4774305b")
 	if kindreference0 == __mrpc.ValueResource {
 		reference0.Resource = d.Resource()
 		reference0.Kind = "resource"
@@ -1959,12 +1960,12 @@ func __mrpcInvokefilesystemOpen(context *__mrpc.Context, server *__mrpc.Server, 
 		return nil, exportErr
 	}
 	if encoded0.Resource == nil {
-		if !w.Begin("96cc5b7126ce705cc7e319c4de664583111d0338e2f65c6c20bde147301e0ab6", __mrpc.ValueNil) {
+		if !w.Begin("2c31c424c79fbd879db1aa78edfe521bbc00af0a24a2ca32c060165d4774305b", __mrpc.ValueNil) {
 			err = w.Err()
 			return
 		}
 	} else {
-		if !w.Begin("96cc5b7126ce705cc7e319c4de664583111d0338e2f65c6c20bde147301e0ab6", __mrpc.ValueResource) {
+		if !w.Begin("2c31c424c79fbd879db1aa78edfe521bbc00af0a24a2ca32c060165d4774305b", __mrpc.ValueResource) {
 			err = w.Err()
 			return
 		}
@@ -2469,6 +2470,7 @@ func serveFilesystem(handler filesystemHandler, options __mrpc.ServerOptions) er
 
 type environmentHandler interface {
 	Lookup(context *__mrpc.Context, key string) (value string, found bool, err error)
+	Environ(context *__mrpc.Context) (entries []string, err error)
 }
 
 // environmentClient calls the environment service through its bound RPC route.
@@ -2495,8 +2497,10 @@ func bindEnvironmentClient(options __mrpc.ClientOptions) (*environmentClient, er
 func environmentContract() __mrpc.Contract {
 	return __mrpc.Contract{Protocol: __mrpc.ContractProtocol, Methods: []__mrpc.Method{
 			__mrpc.Method{ID: "std.os.v1::environment.Lookup", Service: "std.os.v1::environment", Name: "Lookup", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: true},
+			__mrpc.Method{ID: "std.os.v1::environment.Environ", Service: "std.os.v1::environment", Name: "Environ", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: true},
 		}, ValueTypes: []string{
-			"96cc5b7126ce705cc7e319c4de664583111d0338e2f65c6c20bde147301e0ab6",
+			"2c31c424c79fbd879db1aa78edfe521bbc00af0a24a2ca32c060165d4774305b",
+			"[]bytestring",
 			"[]std.os.v1.fileMetadata",
 			"[]uint8",
 			"bool",
@@ -2560,6 +2564,52 @@ func (c *environmentClient) Lookup(arg0 string) (out0 string, out1 bool, err err
 	return
 }
 
+func (c *environmentClient) Environ() (out0 []string, err error) {
+	defer func() {
+		if err != nil {
+			var zero0 []string
+			out0 = zero0
+		}
+	}()
+	w := c.client.Schema().Encoder(0)
+	arguments, encodeErr := w.Finish()
+	if encodeErr != nil {
+		err = encodeErr
+		return
+	}
+	__mrpcResult, callErr := c.client.CallEncoded(__mrpc.Method{ID: "std.os.v1::environment.Environ", Service: "std.os.v1::environment", Name: "Environ", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: true}, nil, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+		return __mffi.Invoke("minigo.mrpc/v1", "std.os.v1::environment.Environ", mrpcContractID, "", "data", lease, epoch, object, timeout, payload)
+	})
+	if callErr != nil {
+		err = callErr
+		return
+	}
+	d := __mrpcResult.Encoded.Decoder(1)
+	var decoded0 []string
+	kinddecoded0 := d.Header("[]bytestring")
+	if kinddecoded0 == __mrpc.ValueSlice {
+		count := d.Count()
+		decoded0 = make([]string, 0, count)
+		for i := 0; i < count; i++ {
+			if d.Header("bytestring") != __mrpc.ValueBytes {
+				err = __mrpc.NewError("protocol", "invalid MRPC typed value")
+				return
+			}
+			rawitem := d.ByteString()
+			item := string(rawitem)
+			decoded0 = append(decoded0, item)
+		}
+	} else if kinddecoded0 != __mrpc.ValueNil {
+		err = __mrpc.NewError("protocol", "invalid MRPC collection")
+		return
+	}
+	out0 = decoded0
+	if err = d.Done(); err != nil {
+		return
+	}
+	return
+}
+
 // Close releases the service binding; retained resources own their remaining lifetime.
 func (c *environmentClient) Close() error {
 	if c == nil {
@@ -2605,6 +2655,50 @@ func __mrpcInvokeenvironmentLookup(context *__mrpc.Context, server *__mrpc.Serve
 	return w.Finish()
 }
 
+func __mrpcInvokeenvironmentEnviron(context *__mrpc.Context, server *__mrpc.Server, handler environmentHandler, arguments *__mrpc.EncodedValues) (values *__mrpc.EncodedValues, err error) {
+	defer func() {
+		if recover() != nil {
+			values = nil
+			err = __mrpc.NewError("internal", "MRPC handler panicked")
+		}
+	}()
+	d := arguments.Decoder(0)
+	if err = d.Done(); err != nil {
+		return
+	}
+	result0, callErr := handler.Environ(context)
+	if callErr != nil {
+		return nil, callErr
+	}
+	w := server.Schema().Encoder(1)
+	if result0 == nil {
+		if !w.Begin("[]bytestring", __mrpc.ValueNil) {
+			err = w.Err()
+			return
+		}
+		w.End()
+	} else {
+		if !w.Begin("[]bytestring", __mrpc.ValueSlice) {
+			err = w.Err()
+			return
+		}
+		if !w.Size(len(result0), 1) {
+			err = w.Err()
+			return
+		}
+		for _, item := range result0 {
+			if !w.Begin("bytestring", __mrpc.ValueBytes) {
+				err = w.Err()
+				return
+			}
+			w.ByteString(item)
+			w.End()
+		}
+		w.End()
+	}
+	return w.Finish()
+}
+
 func serveEnvironment(handler environmentHandler, options __mrpc.ServerOptions) error {
 	if handler == nil {
 		return __mrpc.NewError("unavailable", "MRPC service handler is nil")
@@ -2640,6 +2734,8 @@ func serveEnvironment(handler environmentHandler, options __mrpc.ServerOptions) 
 			switch event.Method.Name {
 				case "Lookup":
 					values, callErr = __mrpcInvokeenvironmentLookup(context, server, handler, event.Encoded)
+				case "Environ":
+					values, callErr = __mrpcInvokeenvironmentEnviron(context, server, handler, event.Encoded)
 				default:
 					callErr = __mrpc.NewError("not_found", "MRPC method is not implemented")
 			}

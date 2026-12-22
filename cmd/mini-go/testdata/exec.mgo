@@ -1,0 +1,166 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+)
+
+func check(err error) {
+	if err != nil {
+		panic(err)
+	}
+}
+
+func command(mode string) *exec.Cmd {
+	return exec.Command(os.Getenv("MINIGO_EXEC_HELPER"), "-test.run=^TestExecFixture$", "--", mode)
+}
+
+type failedWriter struct{}
+
+func (failedWriter) Write([]byte) (int, error) {
+	return 0, io.ErrShortWrite
+}
+
+func main() {
+	missing := exec.Command("minigo-nonexistent-exec-fixture")
+	var lookup *exec.Error
+	fmt.Println(errors.As(missing.Err, &lookup), errors.Is(missing.Start(), exec.ErrNotFound), missing.Start())
+
+	// The OS resolves every path component, including the one before "..".
+	const path = "./missing/../helper"
+	_, err := exec.LookPath(path)
+	invalid := command("env")
+	invalid.Dir = "missing/.."
+	badPath := exec.Command(path, invalid.Args[1:]...)
+	fmt.Println(errors.Is(err, os.ErrNotExist), errors.Is(invalid.Run(), os.ErrNotExist), errors.Is(badPath.Run(), os.ErrNotExist))
+
+	for _, tc := range []struct {
+		dir string
+		env []string
+	}{
+		{"", nil},
+		{"..", nil},
+		{"..", []string{}},
+		{"..", []string{"EXEC_MARKER=old", "EXEC_MARKER=last", "PWD=custom"}},
+	} {
+		cmd := command("env")
+		cmd.Dir, cmd.Env = tc.dir, tc.env
+		out, err := cmd.Output()
+		check(err)
+		_, pwd, _ := strings.Cut(string(out), "\n")
+		entries := cmd.Environ()
+		fmt.Printf("%q %v %v\n", out, len(entries) == 0, slices.Contains(entries, "PWD=" + pwd))
+	}
+
+	null, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
+	check(err)
+	for _, f := range []*os.File{nil, null} {
+		cmd := command("null")
+		if f != nil {
+			cmd.Stdin, cmd.Stdout = f, f
+		}
+		cmd.Stderr = os.Stdout
+		check(cmd.Run())
+	}
+	check(null.Close())
+
+	cmd := command("emit")
+	cmd.Env = []string{}
+	combined, err := cmd.CombinedOutput()
+	check(err)
+	fmt.Printf("%x %v %v %v\n", combined, cmd.Process.Pid == cmd.ProcessState.Pid(), cmd.ProcessState.Success(), cmd.Wait())
+	check(cmd.Process.Release())
+	fmt.Println(cmd.Process.Pid == -1)
+
+	cmd = command("emit")
+	cmd.Stdout = failedWriter{}
+	err = cmd.Run()
+	fmt.Println(errors.Is(err, io.ErrShortWrite), cmd.ProcessState.Success())
+
+	cmd = command("fail")
+	data, err := cmd.Output()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		panic("expected ExitError")
+	}
+	fmt.Println(string(data), exit.ExitCode(), exit.ProcessState == cmd.ProcessState, len(exit.Stderr), bytes.Contains(exit.Stderr, []byte("omitting")), exit.Sys().(syscall.WaitStatus).ExitStatus())
+
+	cmd = command("copy")
+	input := strings.Repeat("a\x00\xffz", 65537)
+	cmd.Stdin = strings.NewReader(input)
+	var output bytes.Buffer
+	cmd.Stdout = &output
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	check(cmd.Run())
+	fmt.Println(output.String() == input)
+
+	cmd = command("copy")
+	stdout, err := cmd.StdoutPipe()
+	check(err)
+	stdin, err := cmd.StdinPipe()
+	check(err)
+	check(cmd.Start())
+	_, err = io.WriteString(stdin, "interactive")
+	check(err)
+	check(stdin.Close())
+	data, err = io.ReadAll(stdout)
+	check(err)
+	check(cmd.Wait())
+	fmt.Println(string(data))
+
+	r, w, err := os.Pipe()
+	check(err)
+	_, seekErr := r.Seek(0, io.SeekStart)
+	_, dirErr := r.ReadDir(1)
+	_, writeErr := r.Write([]byte("x"))
+	fmt.Println(errors.Is(seekErr, syscall.ESPIPE), errors.Is(dirErr, syscall.ENOTDIR), errors.Is(writeErr, syscall.EBADF))
+	cmd = command("extra")
+	cmd.ExtraFiles = []*os.File{r}
+	_, err = w.WriteString("extra")
+	check(err)
+	check(w.Close())
+	data, err = cmd.Output()
+	check(err)
+	check(r.Close())
+	fmt.Println(string(data))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	cmd = exec.CommandContext(ctx, os.Getenv("MINIGO_EXEC_HELPER"))
+	fmt.Println(errors.Is(cmd.Start(), context.Canceled), cmd.Process == nil)
+
+	ctx, cancel = context.WithCancel(context.Background())
+	base := command("copy")
+	cmd = exec.CommandContext(ctx, base.Path, base.Args[1:]...)
+	cmd.WaitDelay = time.Second
+	stdin, err = cmd.StdinPipe()
+	check(err)
+	check(cmd.Start())
+	cancel()
+	err = cmd.Wait()
+	fmt.Println(errors.As(err, &exit), cmd.ProcessState.ExitCode(), cmd.ProcessState.Exited())
+
+	ctx, cancel = context.WithCancel(context.Background())
+	cmd = exec.CommandContext(ctx, base.Path, base.Args[1:]...)
+	calls := 0
+	cmd.Cancel = func() error {
+		calls++
+		return nil
+	}
+	cmd.WaitDelay = 20 * time.Millisecond
+	_, err = cmd.StdinPipe()
+	check(err)
+	check(cmd.Start())
+	cancel()
+	err = cmd.Wait()
+	fmt.Println(errors.As(err, &exit), cmd.ProcessState.ExitCode(), calls)
+}

@@ -51,7 +51,7 @@ type difference struct {
 // These packages select individual Go files or depend on the guest VM or host.
 var partialPackages = map[string]bool{
 	"crypto/rand": true, "net": true, "net/textproto": true, "os": true,
-	"reflect": true, "testing": true, "testing/iotest": true, "unsafe": true,
+	"reflect": true, "syscall": true, "testing": true, "testing/iotest": true, "unsafe": true,
 }
 
 var runnerDeclarations = map[string]bool{

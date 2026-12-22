@@ -120,7 +120,7 @@ executor.shutdown(&Cancellation::default())?;
 
 启用 `stdlib-host` 后，`HostBuilder` 可以装配 console、environment 和内存文件系统。实例只拥有自己的
 FFI session，共享 Host 应在所有实例关闭后再关闭。`HostOptions.budget` 在会话间共享。
-RPC 装配见 [RPC 指南](../../RPC.md#rust)。
+通过 `HostBuilder.rpc.fallback` 接入 [MRPC](../../RPC.md#rust) 时，`os/exec` 可调用远端开放的[进程服务](../../USAGE.md#外部命令)，命令在服务端运行。
 
 `MemoryHostOptions.files` 是以字节路径为键、文件内容为值的 `BTreeMap<Vec<u8>, Vec<u8>>`。
 `environment` 接受 `Vec<Vec<u8>>` 格式的 `key=value` 快照，例如 `vec!["KEY=value".into()]`。

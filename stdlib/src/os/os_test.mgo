@@ -3,6 +3,7 @@ package os
 import (
 	"errors"
 	"io"
+	"syscall"
 	"testing"
 )
 
@@ -56,6 +57,30 @@ func TestFilePositionalIO(t *testing.T) {
 	defer appendFile.Close()
 	if _, err := appendFile.WriteAt([]byte("x"), 0); err == nil {
 		t.Fatal("WriteAt must reject O_APPEND")
+	}
+}
+
+func TestDevNull(t *testing.T) {
+	info, err := Stat(DevNull)
+	if err != nil || info.Name() != "null" || info.Mode() & ModeCharDevice == 0 {
+		t.Fatal(info, err)
+	}
+	if _, err := OpenFile(DevNull, O_CREATE | O_EXCL, 0); !errors.Is(err, ErrExist) {
+		t.Fatal(err)
+	}
+	file, err := OpenFile(DevNull, O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if pos, err := file.Seek(10, io.SeekStart); pos != 0 || err != nil {
+		t.Fatal(pos, err)
+	}
+	if n, err := file.WriteAt([]byte("data"), 10); n != 4 || err != nil {
+		t.Fatal(n, err)
+	}
+	if _, err := file.ReadAt(make([]byte, 1), 0); !errors.Is(err, syscall.EBADF) {
+		t.Fatal(err)
 	}
 }
 

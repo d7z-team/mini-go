@@ -46,6 +46,7 @@
 - [`net/textproto`](packages/net/textproto.md) - Package textproto implements generic support for text-based request/response protocols in the style of HTTP, NNTP, and SMTP.
 - [`net/url`](packages/net/url.md) - Package url parses URLs and implements query escaping.
 - [`os`](packages/os.md) - Package os provides portable operating-system interfaces.
+- [`os/exec`](packages/os/exec.md) - Package exec runs external commands through the host's process service.
 - [`path`](packages/path.md) - Package path implements utility routines for manipulating slash-separated paths.
 - [`path/filepath`](packages/path/filepath.md) - Package filepath implements portable slash-separated path operations and filesystem helpers backed by the injected os filesystem.
 - [`reflect`](packages/reflect.md) - Package reflect provides runtime type inspection and writable value access for Mini-Go values.
@@ -59,6 +60,7 @@
 - [`strconv/literal`](packages/strconv/literal.md) - Package literal decodes Go-style quoted literals without numeric formatting or Unicode tables.
 - [`strings`](packages/strings.md) - Package strings implements simple functions to manipulate UTF-8 encoded strings.
 - [`sync`](packages/sync.md) - Package sync provides basic synchronization primitives such as mutual exclusion locks.
+- [`syscall`](packages/syscall.md) - Package syscall defines process attributes, signals and status values for the Unix process service.
 - [`testing`](packages/testing.md) - Package testing provides the test state and report types used to execute Mini-Go *_test.mgo functions.
 - [`testing/fstest`](packages/testing/fstest.md) - Package fstest implements support for testing implementations and users of file systems.
 - [`testing/iotest`](packages/testing/iotest.md) - Package iotest implements Readers and Writers useful mainly for testing.

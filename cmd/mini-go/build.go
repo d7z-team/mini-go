@@ -31,6 +31,7 @@ type buildOptions struct {
 	sources         sourceOptions
 	traceOutput     io.Writer
 	rpcAddress      string
+	remoteExec      bool
 	rpcTimeout      time.Duration
 	tags            stringList
 	traceInline     bool
@@ -65,6 +66,7 @@ func parseBuildOptions(command string, args []string, stderr io.Writer) (buildOp
 	if command == "run" || command == "test" {
 		flags.BoolVar(&options.symbols, "symbols", false, "generate detached program symbols")
 		flags.StringVar(&options.rpcAddress, "rpc", "", "remote Gateway address for MRPC contracts and providers")
+		flags.BoolVar(&options.remoteExec, "exec-remote", false, "run external commands on the -rpc execution host")
 		flags.DurationVar(&options.rpcTimeout, "rpc-timeout", options.rpcTimeout, "timeout for remote Gateway discovery")
 	}
 	switch command {
@@ -99,6 +101,9 @@ func parseBuildOptions(command string, args []string, stderr io.Writer) (buildOp
 		return buildOptions{}, nil, errors.New("-timeout cannot be negative")
 	}
 	options.rpcAddress = strings.TrimSpace(options.rpcAddress)
+	if options.remoteExec && options.rpcAddress == "" {
+		return buildOptions{}, nil, errors.New("-exec-remote requires -rpc")
+	}
 	if options.rpcAddress != "" && options.rpcTimeout <= 0 {
 		return buildOptions{}, nil, errors.New("-rpc-timeout must be positive")
 	}

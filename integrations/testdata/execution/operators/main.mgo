@@ -1,6 +1,8 @@
 package main
 
-type Value struct{ Number int }
+type Value struct {
+	Number int
+}
 
 func (v Value) OpAdd(other Value) Value {
 	return Value{Number: v.Number + other.Number}
@@ -16,5 +18,5 @@ func next() int {
 func Result() int {
 	values := []Value{{Number: 40}}
 	values[next()] += Value{Number: 2}
-	return values[0].Number*10 + calls
+	return values[0].Number * 10 + calls
 }

@@ -131,13 +131,18 @@ func prepareTestWorkspace(request Request, snapshot *testSourceSnapshot) (Prepar
 		packages = append(packages, pkg)
 	}
 	if len(internalFiles) != 0 {
-		files := append([]source.File(nil), rootPackage.Files...)
-		files = append(files, internalFiles...)
-		packages = append(packages, workspace.SourcePackage{
-			ModulePath: internalModule,
-			Files:      files,
-			Resources:  append([]workspace.ResourceFile(nil), rootPackage.Resources...),
-		})
+		// Preserve per-file provenance for embedded production sources.
+		// Renamed test files have no matching entry in the builtin hash table.
+		variant := rootPackage
+		variant.ModulePath = internalModule
+		variant.ID = workspace.PackageID{}
+		if rootPackage.ID.Namespace == "std" {
+			variant.ID = workspace.PackageID{Namespace: "std", Path: internalModule}
+		}
+		variant.Files = append(slices.Clone(rootPackage.Files), internalFiles...)
+		variant.TestFiles = nil
+		variant.SourceCandidates = nil
+		packages = append(packages, variant)
 	}
 	if len(externalFiles) != 0 {
 		packages = append(packages, workspace.SourcePackage{

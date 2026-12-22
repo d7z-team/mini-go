@@ -10,7 +10,9 @@ import (
 	"github.com/d7z-team/mini-go/rpc"
 	rpcrouter "github.com/d7z-team/mini-go/rpc/router"
 	minigoruntime "github.com/d7z-team/mini-go/runtime"
+	"github.com/d7z-team/mini-go/stdlib/host"
 	"github.com/d7z-team/mini-go/stdlib/host/console"
+	exechost "github.com/d7z-team/mini-go/stdlib/host/exec"
 	oshost "github.com/d7z-team/mini-go/stdlib/host/os"
 )
 
@@ -95,6 +97,7 @@ func Run(output, files bool) bool {
   var pathErr *os.PathError
   if !errors.As(err, &pathErr) || !errors.Is(err, errors.ErrUnsupported) { return false }
  }
+ if _, _, err := os.Pipe(); !errors.Is(err, errors.ErrUnsupported) { return false }
  value, found := os.LookupEnv("KEY")
  return (!files && !found && value == "") || (files && found && value == "value")
 }`)
@@ -102,6 +105,23 @@ func Run(output, files bool) bool {
 	if err != nil {
 		t.Fatal(err)
 	}
+	options := host.DefaultOptions{Capabilities: []string{"exec"}}
+	if exechost.NativeSupported {
+		// A fallback offering pipes still requires an explicit execution grant.
+		pipes, err := exechost.NewProvider(exechost.Options{Programs: []string{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		options.Fallback, err = rpc.NewLocalBinder(rpc.LocalBinderOptions{}, pipes)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	hinted, err := host.NewDefault(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hinted.Close()
 	consoleProvider := func() (rpc.Provider, error) { return console.NewFmtConsoleProvider(console.NewBuffer("")) }
 	for _, test := range []struct {
 		name          string
@@ -109,7 +129,7 @@ func Run(output, files bool) bool {
 		output, files bool
 	}{
 		{name: "no bridge"},
-		{name: "empty host", bridge: newFFIBridge(t)},
+		{name: "exec hint only", bridge: hinted},
 		{name: "console only", bridge: newFFIBridge(t, consoleProvider), output: true},
 		{name: "complete host", bridge: newFFIBridge(t, consoleProvider,
 			func() (rpc.Provider, error) { return oshost.NewFilesystemProvider(filesystem) },

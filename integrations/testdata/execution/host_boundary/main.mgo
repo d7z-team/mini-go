@@ -7,6 +7,7 @@ import (
 	"ffi"
 	"fmt"
 	"os"
+	"os/exec"
 	"time"
 )
 
@@ -25,6 +26,13 @@ func FileUnavailable(path string) bool {
 
 func FileWriteUnavailable(path string) bool {
 	return os.WriteFile(path, []byte("guest write"), 0600) != nil
+}
+
+func StartChild(path string) bool {
+	cmd := exec.Command(path, "-test.run=^TestLostStartReply$", "--", "hold")
+	err := cmd.Start()
+	var failed *os.PathError
+	return errors.As(err, &failed) && cmd.Process == nil
 }
 
 func ConsoleUnavailable() bool {
@@ -99,6 +107,8 @@ func NamedText(size int) (text string) {
 	value := make([]byte, size)
 	value[1] = 65
 	text = string(value)
-	defer func() { text = text[1 : len(text)-1] }()
+	defer func() {
+		text = text[1:len(text) - 1]
+	}()
 	return
 }

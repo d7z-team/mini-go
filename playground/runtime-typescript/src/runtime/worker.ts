@@ -185,9 +185,11 @@ export function runRuntimeWorker(
   }
 
   function drive(): void {
-    if (!vm || closed || finalizing) return;
+    if (!vm || closed) return;
     try {
+      // Closing live bindings still needs the worker to flush RPC control frames.
       rpc?.pump();
+      if (finalizing) return;
       let state;
       const until = performance.now() + 3;
       do {

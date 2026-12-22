@@ -245,15 +245,25 @@ func (storage *managedWaitableStorage) pop(batches ...*managedAllocationBatch) (
 	if err != nil {
 		return vmValue{}, err
 	}
-	if length == 0 || !backing.valid() {
+	if length == 0 || capacity == 0 || !backing.valid() {
 		return vmValue{}, errors.New("managed waitable buffer is empty")
 	}
-	value := decodeManagedInline(storage.heap, backing, uint32(head%capacity)*storage.layout.Stride, storage.elem, storage.layout, storage.owner.valueLayouts, storage.owner)
+	// A receive must detach values backed by the ring before clearing the slot.
+	offset := uint32(head%capacity) * storage.layout.Stride
 	module := storage.currentModule()
-	value.module = module
-	if storage.elem.ShapeKind() == types.Array || storage.elem.ShapeKind() == types.Struct {
-		// The ring can be cleared or reused immediately after receive. Acquire
-		// independent value storage before changing the buffer's ownership.
+	var value vmValue
+	switch storage.layout.Shape {
+	case types.Any, types.Interface:
+		var raw [bytecode.StorageDynamicBytes]byte
+		if err := storage.heap.read(backing, offset, raw[:]); err != nil {
+			return vmValue{}, err
+		}
+		value = readInlineDynamic(module, storage.elem, raw[:])
+	default:
+		value = decodeManagedInline(storage.heap, backing, offset, storage.elem, storage.layout, storage.owner.valueLayouts, storage.owner)
+		value.module = module
+	}
+	if storage.layout.Shape == types.Array || storage.layout.Shape == types.Struct {
 		batch := storage.batch
 		if len(batches) != 0 {
 			batch = batches[0]
@@ -273,7 +283,7 @@ func (storage *managedWaitableStorage) pop(batches ...*managedAllocationBatch) (
 	if err := storage.writeState(backing, head, length-1, capacity, closed); err != nil {
 		return vmValue{}, err
 	}
-	if err := storage.heap.clear(backing, uint32(oldHead%capacity)*storage.layout.Stride, storage.layout.Stride); err != nil {
+	if err := storage.heap.clear(backing, offset, storage.layout.Stride); err != nil {
 		_ = storage.writeState(backing, oldHead, oldLength, capacity, closed)
 		return vmValue{}, err
 	}

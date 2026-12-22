@@ -1,0 +1,255 @@
+package os
+
+import (
+	"errors"
+	"goimpl/process"
+	"sync"
+	"syscall"
+	"time"
+)
+
+// Signal represents an operating system signal.
+type Signal interface {
+	// String returns the signal name.
+	String() string
+	// Signal marks the type as a signal.
+	Signal()
+}
+
+var (
+	// Interrupt asks a process to stop.
+	Interrupt Signal = syscall.SIGINT
+	// Kill forces a process to exit.
+	Kill Signal = syscall.SIGKILL
+	// ErrProcessDone indicates that a process has finished.
+	ErrProcessDone = process.ErrDone
+)
+
+// ProcAttr holds attributes applied to a new process by StartProcess.
+type ProcAttr struct {
+	// Dir is the working directory on the execution host.
+	Dir string
+	// Env supplies key=value entries. A nil slice inherits the provider environment.
+	Env []string
+	// Files maps inherited endpoints to child descriptor numbers by index.
+	Files []*File
+	// Sys specifies optional platform attributes.
+	Sys *syscall.SysProcAttr
+}
+
+// Process refers to a child owned by the current process service binding.
+type Process struct {
+	// Pid is the process ID on the execution host.
+	Pid int
+	child process.Child
+	mu sync.Mutex
+	waiting bool
+	done bool
+}
+
+type processAccess struct{}
+
+func init() {
+	process.OS = processAccess{}
+}
+
+func (processAccess) Inheritable(file *File) bool {
+	return file != nil && file.stream != nil && (file.stream.kind == pipeStream || file.stream.kind == nullDevice)
+}
+
+// Only os/exec adjusts PWD when Dir is set and Env is inherited.
+func (processAccess) StartCommand(name string, argv []string, attr *ProcAttr) (*Process, error) {
+	return startProcess(name, argv, attr, attr.Dir != "" && attr.Env == nil)
+}
+
+// StartProcess starts a program on the execution host. Files are inherited by index,
+// with nil entries closed. Use os/exec for PATH lookup and I/O copying.
+func StartProcess(name string, argv []string, attr *ProcAttr) (*Process, error) {
+	if attr == nil {
+		return nil, ErrInvalid
+	}
+	return startProcess(name, argv, attr, false)
+}
+
+func startProcess(name string, argv []string, attr *ProcAttr, updatePWD bool) (*Process, error) {
+	spec := process.Spec{Path: name, Args: argv, Env: attr.Env, Dir: attr.Dir, UpdatePWD: updatePWD}
+	if attr.Sys != nil {
+		spec.Setsid = attr.Sys.Setsid
+		spec.Setpgid = attr.Sys.Setpgid
+	}
+	child, fault, err := process.Client().Prepare()
+	if err = process.Error(fault, err); err != nil {
+		return nil, &PathError{Op: "fork/exec", Path: name, Err: err}
+	}
+	started := false
+	defer func() {
+		if !started {
+			child.Close()
+		}
+	}()
+	var std [3]process.Stream
+	for i, f := range attr.Files {
+		var stream process.Stream
+		if f != nil {
+			if err = f.check("start"); err != nil {
+				return nil, err
+			}
+			s := f.stream
+			switch {
+				case s != nil && s.kind == pipeStream:
+					stream = s.pipe
+				case s != nil && s.kind == nullDevice && i < len(std):
+					if s.readable {
+						spec.NullRead |= 1 << i
+					}
+					if s.writable {
+						spec.NullWrite |= 1 << i
+					}
+				default:
+					return nil, &PathError{Op: "inherit", Path: f.name, Err: errors.ErrUnsupported}
+			}
+		}
+		if i < len(std) {
+			std[i] = stream
+			continue
+		}
+		fault, err = child.Attach(int32(i), stream)
+		if err = process.Error(fault, err); err != nil {
+			return nil, &PathError{Op: "inherit", Path: name, Err: err}
+		}
+	}
+	pid, fault, err := child.Start(spec, std[0], std[1], std[2])
+	if err = process.Error(fault, err); err != nil {
+		return nil, &PathError{Op: "fork/exec", Path: name, Err: err}
+	}
+	started = true
+	return &Process{Pid: int(pid), child: child}, nil
+}
+
+// Signal sends a signal to this process.
+func (p *Process) Signal(sig Signal) error {
+	s, ok := sig.(syscall.Signal)
+	if !ok || int(s) < 0 || int(s) > 127 {
+		return ErrInvalid
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.done {
+		return ErrProcessDone
+	}
+	fault, err := p.child.Signal(int32(s))
+	return process.Error(fault, err)
+}
+
+// Kill terminates the child. Wait is still required.
+func (p *Process) Kill() error {
+	return p.Signal(Kill)
+}
+
+// Release relinquishes the handle. The service still owns and reaps the child.
+func (p *Process) Release() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.done {
+		p.Pid = -1
+		return nil
+	}
+	if p.waiting {
+		return ErrInvalid
+	}
+	fault, err := p.child.Release()
+	if err = process.Error(fault, err); err != nil {
+		return err
+	}
+	p.done = true
+	p.Pid = -1
+	return p.child.Close()
+}
+
+// Wait waits for the process to exit and returns its state, including nonzero exits.
+func (p *Process) Wait() (*ProcessState, error) {
+	p.mu.Lock()
+	if p.done || p.waiting {
+		p.mu.Unlock()
+		return nil, ErrProcessDone
+	}
+	p.waiting = true
+	p.mu.Unlock()
+	for {
+		status, fault, err := p.child.Wait()
+		if err == nil && fault.Code == "pending" {
+			continue
+		}
+		p.mu.Lock()
+		p.done = true
+		closeErr := p.child.Close()
+		p.mu.Unlock()
+		if err = process.Error(fault, err); err != nil {
+			return nil, err
+		}
+		return &ProcessState{status: status}, closeErr
+	}
+}
+
+// ProcessState records the result of a completed process.
+type ProcessState struct {
+	status process.Status
+}
+
+// Pid returns the process ID on the execution host.
+func (p *ProcessState) Pid() int {
+	return int(p.status.Pid)
+}
+
+// ExitCode returns the exit code or -1 for a signal or missing state.
+func (p *ProcessState) ExitCode() int {
+	if p == nil {
+		return -1
+	}
+	return int(p.status.Code)
+}
+
+// Exited reports whether the child exited normally, including nonzero exits.
+func (p *ProcessState) Exited() bool {
+	return p.status.Signal == 0
+}
+
+// Success reports whether the child exited with status zero.
+func (p *ProcessState) Success() bool {
+	return p.Exited() && p.ExitCode() == 0
+}
+
+// String describes the exit status or terminating signal.
+func (p *ProcessState) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return p.status.Description
+}
+
+// UserTime returns the CPU time spent in user mode.
+func (p *ProcessState) UserTime() time.Duration {
+	return time.Duration(p.status.UserTime)
+}
+
+// SystemTime returns the CPU time spent in kernel mode.
+func (p *ProcessState) SystemTime() time.Duration {
+	return time.Duration(p.status.SystemTime)
+}
+
+// Sys returns a syscall.WaitStatus describing the exit.
+func (p *ProcessState) Sys() any {
+	if p.Exited() {
+		return syscall.WaitStatus(p.status.Code << 8)
+	}
+	return syscall.WaitStatus(p.status.Signal)
+}
+
+// SysUsage returns the recorded CPU times as a *syscall.Rusage.
+func (p *ProcessState) SysUsage() any {
+	return &syscall.Rusage{Utime: cpuTime(p.UserTime()), Stime: cpuTime(p.SystemTime())}
+}
+
+func cpuTime(d time.Duration) syscall.Timeval {
+	return syscall.Timeval{Sec: int64(d / time.Second), Usec: int64(d % time.Second / time.Microsecond)}
+}

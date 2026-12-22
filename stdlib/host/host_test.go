@@ -9,7 +9,30 @@ import (
 	"testing"
 
 	"github.com/d7z-team/mini-go/rpc"
+	exechost "github.com/d7z-team/mini-go/stdlib/host/exec"
 )
+
+func TestDefaultExecConfiguration(t *testing.T) {
+	fallback, err := rpc.NewLocalBinder(rpc.LocalBinderOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		options DefaultOptions
+		want    string
+	}{
+		{DefaultOptions{AllowRemoteExec: true}, "requires a fallback"},
+		{DefaultOptions{AllowRemoteExec: true, Fallback: fallback, Exec: &exechost.Options{}}, "either local or remote"},
+	} {
+		h, err := NewDefault(test.options)
+		if h != nil {
+			_ = h.Close()
+		}
+		if err == nil || !strings.Contains(err.Error(), test.want) {
+			t.Fatalf("remote execution with Exec=%v: got %v, want %q", test.options.Exec, err, test.want)
+		}
+	}
+}
 
 func TestHostShutdownWaitsForBackendCleanup(t *testing.T) {
 	provider, err := rpc.NewProvider(rpc.MethodBinding{

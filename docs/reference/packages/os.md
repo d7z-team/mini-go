@@ -12,13 +12,16 @@ Package os provides portable operating-system interfaces. Host-backed operations
 
 - [func Chtimes](#func-chtimes)
 - [func Create](#func-create)
+- [const DevNull](#const-devnull)
 - [type DirEntry](#type-direntry)
+- [func Environ](#func-environ)
 - [var ErrClosed](#var-errclosed)
 - [var ErrDeadlineExceeded](#var-errdeadlineexceeded)
 - [var ErrExist](#var-errexist)
 - [var ErrInvalid](#var-errinvalid)
 - [var ErrNotExist](#var-errnotexist)
 - [var ErrPermission](#var-errpermission)
+- [var ErrProcessDone](#var-errprocessdone)
 - [type File](#type-file)
   - [File.Close](#func-fileclose)
   - [File.Name](#func-filename)
@@ -34,6 +37,8 @@ Package os provides portable operating-system interfaces. Host-backed operations
 - [type FileMode](#type-filemode)
 - [func Getenv](#func-getenv)
 - [func Getwd](#func-getwd)
+- [var Interrupt](#var-interrupt)
+- [var Kill](#var-kill)
 - [type LinkError](#type-linkerror)
   - [LinkError.Error](#func-linkerrorerror)
   - [LinkError.Unwrap](#func-linkerrorunwrap)
@@ -41,6 +46,9 @@ Package os provides portable operating-system interfaces. Host-backed operations
 - [func Lstat](#func-lstat)
 - [func Mkdir](#func-mkdir)
 - [func MkdirAll](#func-mkdirall)
+- [const ModeCharDevice](#const-modechardevice)
+- [const ModeDevice](#const-modedevice)
+- [const ModeNamedPipe](#const-modenamedpipe)
 - [const O_APPEND](#const-o_append)
 - [const O_CREATE](#const-o_create)
 - [const O_EXCL](#const-o_excl)
@@ -52,17 +60,71 @@ Package os provides portable operating-system interfaces. Host-backed operations
 - [func Open](#func-open)
 - [func OpenFile](#func-openfile)
 - [type PathError](#type-patherror)
+- [func Pipe](#func-pipe)
+- [type ProcAttr](#type-procattr)
+- [type Process](#type-process)
+  - [Process.Kill](#func-processkill)
+  - [Process.Release](#func-processrelease)
+  - [Process.Signal](#func-processsignal)
+  - [Process.Wait](#func-processwait)
+- [type ProcessState](#type-processstate)
+  - [ProcessState.ExitCode](#func-processstateexitcode)
+  - [ProcessState.Exited](#func-processstateexited)
+  - [ProcessState.Pid](#func-processstatepid)
+  - [ProcessState.String](#func-processstatestring)
+  - [ProcessState.Success](#func-processstatesuccess)
+  - [ProcessState.Sys](#func-processstatesys)
+  - [ProcessState.SysUsage](#func-processstatesysusage)
+  - [ProcessState.SystemTime](#func-processstatesystemtime)
+  - [ProcessState.UserTime](#func-processstateusertime)
 - [func ReadDir](#func-readdir)
 - [func ReadFile](#func-readfile)
 - [func Readlink](#func-readlink)
 - [func Remove](#func-remove)
 - [func RemoveAll](#func-removeall)
 - [func Rename](#func-rename)
+- [type Signal](#type-signal)
+- [func StartProcess](#func-startprocess)
 - [func Stat](#func-stat)
+- [var Stderr](#var-stderr)
+- [var Stdin](#var-stdin)
+- [var Stdout](#var-stdout)
 - [func UserCacheDir](#func-usercachedir)
 - [func WriteFile](#func-writefile)
 
 ## Constants
+
+### const DevNull
+
+```go
+const DevNull = "/dev/null"
+```
+
+DevNull names the null device.
+
+### const ModeCharDevice
+
+```go
+const ModeCharDevice = fs.ModeCharDevice
+```
+
+ModeCharDevice distinguishes character devices from block devices.
+
+### const ModeDevice
+
+```go
+const ModeDevice = fs.ModeDevice
+```
+
+ModeDevice marks a device file.
+
+### const ModeNamedPipe
+
+```go
+const ModeNamedPipe = fs.ModeNamedPipe
+```
+
+ModeNamedPipe marks a pipe or FIFO.
 
 ### const O_APPEND
 
@@ -168,6 +230,50 @@ var ErrPermission = fs.ErrPermission
 
 ErrPermission indicates that permission was denied.
 
+### var ErrProcessDone
+
+```go
+var ErrProcessDone = process.ErrDone
+```
+
+ErrProcessDone indicates that a process has finished.
+
+### var Interrupt
+
+```go
+var Interrupt Signal = syscall.SIGINT
+```
+
+Interrupt asks a process to stop.
+
+### var Kill
+
+```go
+var Kill Signal = syscall.SIGKILL
+```
+
+Kill forces a process to exit.
+
+### var Stderr
+
+```go
+var Stderr = &File{name: "/dev/stderr", stream: &streamFile{kind: standardError, writable: true}}
+```
+
+Stdin, Stdout and Stderr are the standard streams of the injected console.
+
+### var Stdin
+
+```go
+var Stdin = &File{name: "/dev/stdin", stream: &streamFile{kind: standardInput, readable: true}}
+```
+
+### var Stdout
+
+```go
+var Stdout = &File{name: "/dev/stdout", stream: &streamFile{kind: standardOutput, writable: true}}
+```
+
 ## Functions
 
 ### func Chtimes
@@ -187,6 +293,14 @@ func Create(name string) (*File, error)
 ```
 
 Create creates or truncates the named file. If the file already exists, it is truncated. If the file does not exist, it is created with mode 0o666 according to the injected filesystem's permission policy. If successful, methods on the returned File can be used for I/O with mode [O\_RDWR](os.md#const-o_rdwr). The directory containing the file must already exist. If there is an error, it will be of type [\*PathError](os.md#type-patherror).
+
+### func Environ
+
+```go
+func Environ() []string
+```
+
+Environ returns a copy of the injected environment in key=value form.
 
 ### func Getenv
 
@@ -252,6 +366,14 @@ func OpenFile(name string, flag int, perm FileMode) (*File, error)
 
 OpenFile is the generalized open call; most users will use Open or Create instead. It opens the named file with specified flag ([O\_RDONLY](os.md#const-o_rdonly) etc.). If the file does not exist, and the [O\_CREATE](os.md#const-o_create) flag is passed, it is created with mode perm; the containing directory must exist. If successful, methods on the returned File can be used for I/O. If there is an error, it will be of type [\*PathError](os.md#type-patherror).
 
+### func Pipe
+
+```go
+func Pipe() (r *File, w *File, err error)
+```
+
+Pipe returns a connected pair of Files from the process service. Reads from r return bytes written to w.
+
 ### func ReadDir
 
 ```go
@@ -302,6 +424,14 @@ func Rename(oldName string, newName string) error
 
 Rename renames (moves) oldpath to newpath. If newpath already exists and is not a directory, Rename replaces it. If newpath already exists and is a directory, Rename returns an error. Backend-specific restrictions and atomicity guarantees are defined by the injected filesystem. If there is an error, it will be of type \*LinkError.
 
+### func StartProcess
+
+```go
+func StartProcess(name string, argv []string, attr *ProcAttr) (*Process, error)
+```
+
+StartProcess starts a program on the execution host. Files are inherited by index, with nil entries closed. Use os/exec for PATH lookup and I/O copying.
+
 ### func Stat
 
 ```go
@@ -344,7 +474,7 @@ A DirEntry is an entry read from a directory.
 type File struct { ... }
 ```
 
-File represents an open file provided by the injected filesystem.
+File represents an open file, standard stream or pipe.
 
 The methods of File are safe for concurrent use.
 
@@ -515,3 +645,195 @@ type PathError = fs.PathError
 ```
 
 PathError records an error and the operation and file path that caused it.
+
+### type ProcAttr
+
+```go
+type ProcAttr struct { ... }
+```
+
+ProcAttr holds attributes applied to a new process by StartProcess.
+
+#### field ProcAttr.Dir
+
+```go
+Dir string
+```
+
+Dir is the working directory on the execution host.
+
+#### field ProcAttr.Env
+
+```go
+Env []string
+```
+
+Env supplies key=value entries. A nil slice inherits the provider environment.
+
+#### field ProcAttr.Files
+
+```go
+Files []*File
+```
+
+Files maps inherited endpoints to child descriptor numbers by index.
+
+#### field ProcAttr.Sys
+
+```go
+Sys *syscall.SysProcAttr
+```
+
+Sys specifies optional platform attributes.
+
+### type Process
+
+```go
+type Process struct { ... }
+```
+
+Process refers to a child owned by the current process service binding.
+
+#### field Process.Pid
+
+```go
+Pid int
+```
+
+Pid is the process ID on the execution host.
+
+#### func Process.Kill
+
+```go
+func (p *Process) Kill() error
+```
+
+Kill terminates the child. Wait is still required.
+
+#### func Process.Release
+
+```go
+func (p *Process) Release() error
+```
+
+Release relinquishes the handle. The service still owns and reaps the child.
+
+#### func Process.Signal
+
+```go
+func (p *Process) Signal(sig Signal) error
+```
+
+Signal sends a signal to this process.
+
+#### func Process.Wait
+
+```go
+func (p *Process) Wait() (*ProcessState, error)
+```
+
+Wait waits for the process to exit and returns its state, including nonzero exits.
+
+### type ProcessState
+
+```go
+type ProcessState struct { ... }
+```
+
+ProcessState records the result of a completed process.
+
+#### func ProcessState.ExitCode
+
+```go
+func (p *ProcessState) ExitCode() int
+```
+
+ExitCode returns the exit code or -1 for a signal or missing state.
+
+#### func ProcessState.Exited
+
+```go
+func (p *ProcessState) Exited() bool
+```
+
+Exited reports whether the child exited normally, including nonzero exits.
+
+#### func ProcessState.Pid
+
+```go
+func (p *ProcessState) Pid() int
+```
+
+Pid returns the process ID on the execution host.
+
+#### func ProcessState.String
+
+```go
+func (p *ProcessState) String() string
+```
+
+String describes the exit status or terminating signal.
+
+#### func ProcessState.Success
+
+```go
+func (p *ProcessState) Success() bool
+```
+
+Success reports whether the child exited with status zero.
+
+#### func ProcessState.Sys
+
+```go
+func (p *ProcessState) Sys() any
+```
+
+Sys returns a syscall.WaitStatus describing the exit.
+
+#### func ProcessState.SysUsage
+
+```go
+func (p *ProcessState) SysUsage() any
+```
+
+SysUsage returns the recorded CPU times as a \*syscall.Rusage.
+
+#### func ProcessState.SystemTime
+
+```go
+func (p *ProcessState) SystemTime() time.Duration
+```
+
+SystemTime returns the CPU time spent in kernel mode.
+
+#### func ProcessState.UserTime
+
+```go
+func (p *ProcessState) UserTime() time.Duration
+```
+
+UserTime returns the CPU time spent in user mode.
+
+### type Signal
+
+```go
+type Signal interface { ... }
+```
+
+Signal represents an operating system signal.
+
+#### method Signal.String
+
+```go
+String() string
+```
+
+String returns the signal name.
+
+#### method Signal.Signal
+
+```go
+Signal()
+```
+
+Signal marks the type as a signal.

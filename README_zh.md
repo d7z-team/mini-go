@@ -42,7 +42,8 @@ mini-go check hello.mgo
 mini-go run hello.mgo
 ```
 
-源码使用 `.mgo`，测试使用 `_test.mgo`。CLI 根据程序和导入的包自动启用标准[宿主能力](./USAGE.md#宿主能力)，适合运行可信脚本。
+源码使用 `.mgo`，测试使用 `_test.mgo`。CLI 根据程序和导入的包自动启用标准[宿主能力](./USAGE.md#宿主能力)。
+在 Unix 上，脚本、测试和调试目标默认可用当前用户的权限[运行本地命令](./USAGE.md#外部命令)。请只运行可信代码。
 在源码仓库中可从 [hello.mgo](./examples/basics/hello.mgo) 开始，或用 `make test-examples` 运行所有示例。
 
 ## 嵌入应用

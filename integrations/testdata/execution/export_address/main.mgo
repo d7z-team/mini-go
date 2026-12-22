@@ -28,11 +28,14 @@ func Fields() int {
 
 var calls int
 
-func next() int { calls++; return 1 }
+func next() int {
+	calls++
+	return 1
+}
 
 func ArrayIndex() int {
 	state.Array[next()] += 5
-	return calls*10 + state.Array[1]
+	return calls * 10 + state.Array[1]
 }
 
 func Copies() int {
@@ -46,30 +49,30 @@ func Copies() int {
 	item = state.Item
 	array[0]++
 	item.N++
-	return state.Array[0]*10 + state.Item.N
+	return state.Array[0] * 10 + state.Item.N
 }
 
 func ArrayAssignment() int {
 	state.Array, state.Array[0] = [2]int{8, 9}, 7
-	return state.Array[0]*10 + state.Array[1]
+	return state.Array[0] * 10 + state.Array[1]
 }
 
 func SliceAssignment() int {
 	old := state.Slice
 	state.Slice, state.Slice[0] = []int{8, 9}, 7
-	return state.Slice[0]*10 + old[0]
+	return state.Slice[0] * 10 + old[0]
 }
 
 func MapAssignment() int {
 	old := state.Map
 	state.Map, state.Map[0] = map[int]int{0: 8}, 7
-	return state.Map[0]*10 + old[0]
+	return state.Map[0] * 10 + old[0]
 }
 
 func PointerAssignment() int {
 	old := state.Pointer
 	state.Pointer, state.Pointer.N = &state.Box{N: 8}, 7
-	return state.Pointer.N*10 + old.N
+	return state.Pointer.N * 10 + old.N
 }
 
 func Named() int {
@@ -80,7 +83,9 @@ func Named() int {
 
 func Shadow() int {
 	_ = state.Value
-	state := struct{ Value int }{}
+	state := struct {
+		Value int
+	}{}
 	state.Value = 12
 	return state.Value
 }

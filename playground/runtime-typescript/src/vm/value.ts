@@ -463,6 +463,21 @@ export interface DynamicType {
   }[];
 }
 
+// Aliases preserve the target's identity, including inside composite types.
+// Stop at a defined type even when its underlying type has the same shape.
+export function resolveAlias(type: RuntimeType): RuntimeType {
+  let seen: Set<TypeNode> | undefined;
+  while (type.ref.kind === Kind.Named) {
+    const node = type.registry.node(type);
+    if (!node?.alias || !node.alias_target) break;
+    seen ??= new Set();
+    if (seen.has(node)) fail("recursive type alias", `${type.module}.type_table`);
+    seen.add(node);
+    type = type.registry.runtime(node.alias_target);
+  }
+  return type;
+}
+
 export class TypeRegistry {
   private readonly nodes = new Map<string, TypeNode>();
   private readonly named = new Map<string, TypeNode>();
@@ -671,6 +686,7 @@ export class TypeRegistry {
   }
 
   identity(type: RuntimeType): TypeIdentity {
+    type = resolveAlias(type);
     if (type.dynamic) return { Structural: { module: "dynamic", node: this.key(type) } };
     if (type.ref.kind === Kind.Void) return "Void";
     if (type.ref.kind === Kind.Any) return "Any";
@@ -686,6 +702,7 @@ export class TypeRegistry {
   }
 
   key(type: RuntimeType): string {
+    type = resolveAlias(type);
     if (type.ref.kind === Kind.Void || type.ref.kind === Kind.Any) return `kind:${type.ref.kind}`;
     if (type.ref.kind === Kind.Primitive) return `primitive:${type.ref.primitive}`;
     if (type.ref.kind === Kind.Named)
@@ -706,6 +723,7 @@ export class TypeRegistry {
     );
   }
   private canonical(type: RuntimeType, seen: Set<string>, ignoreTags = false): unknown {
+    type = resolveAlias(type);
     if (type.ref.kind === Kind.Named)
       return [Kind.Named, type.ref.named.module_path, type.ref.named.decl_id];
     if (type.ref.kind === Kind.Primitive) return [Kind.Primitive, type.ref.primitive];
@@ -785,6 +803,8 @@ export class TypeRegistry {
 
   identical(left: RuntimeType, right: RuntimeType): boolean {
     if (left === right) return true;
+    left = resolveAlias(left);
+    right = resolveAlias(right);
     if (left.ref.kind !== right.ref.kind) return false;
     if (left.ref.kind === Kind.Primitive) return left.ref.primitive === right.ref.primitive;
     if (left.ref.kind === Kind.Named)

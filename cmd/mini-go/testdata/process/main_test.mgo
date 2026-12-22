@@ -1,0 +1,31 @@
+package main
+
+import (
+	"io"
+	"os"
+	"testing"
+)
+
+func TestChild(t *testing.T) {
+	path := os.Getenv("MINIGO_EXEC_HELPER")
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	// StartProcess inherits PWD as supplied, even with a different child directory.
+	child, err := os.StartProcess(path, []string{path, "-test.run=^TestExecFixture$", "--", "env"}, &os.ProcAttr{
+		Dir: "..",
+		Files: []*os.File{nil, writer, nil},
+	})
+	writer.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := io.ReadAll(reader)
+	state, waitErr := child.Wait()
+	want := os.Getenv("EXEC_MARKER") + "\n" + os.Getenv("PWD")
+	if err != nil || waitErr != nil || !state.Success() || string(data) != want {
+		t.Fatalf("child environment = %q, want %q, read %v, wait %v", data, want, err, waitErr)
+	}
+}

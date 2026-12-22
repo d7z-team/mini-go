@@ -38,7 +38,9 @@ func Captures() int {
 		if flag {
 			panic("unexpected initial flag")
 		}
-		functions = append(functions, func() bool { return flag })
+		functions = append(functions, func() bool {
+			return flag
+		})
 		flag = i == 0
 	}
 	result := 0
@@ -58,7 +60,9 @@ func Named() int {
 	return 3
 }
 
-func set(flag *bool) { *flag = true }
+func set(flag *bool) {
+	*flag = true
+}
 
 func Mutation() int {
 	flag := false
@@ -69,7 +73,9 @@ func Mutation() int {
 	return 99
 }
 
-func pair() (bool, int) { return true, 9 }
+func pair() (bool, int) {
+	return true, 9
+}
 
 func Multiple() int {
 	flag, value := pair()

@@ -8,12 +8,14 @@ type HostCapability string
 const (
 	CapabilityConsole     HostCapability = "console"
 	CapabilityEnvironment HostCapability = "environment"
+	CapabilityExec        HostCapability = "exec"
 	CapabilityFilesystem  HostCapability = "filesystem"
 )
 
 var packageCapabilities = map[string][]HostCapability{
-	"fmt": {CapabilityConsole},
-	"os":  {CapabilityEnvironment, CapabilityFilesystem},
+	"fmt":     {CapabilityConsole},
+	"os":      {CapabilityConsole, CapabilityEnvironment, CapabilityExec, CapabilityFilesystem},
+	"os/exec": {CapabilityExec},
 }
 
 // HostCapabilities returns the host services used by the embedded standard

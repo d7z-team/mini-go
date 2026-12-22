@@ -1,8 +1,10 @@
 package main
 
-import . "example/state"
+import. "example/state"
 
-func identity[T any](value T) T { return value }
+func identity[T any](value T) T {
+	return value
+}
 
 func Dot() int {
 	Value = 11

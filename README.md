@@ -44,7 +44,9 @@ mini-go run hello.mgo
 ```
 
 Use `.mgo` for sources and `_test.mgo` for tests. The CLI enables standard
-[host capabilities](./USAGE.md#宿主能力) based on the program and its imports. Run trusted scripts with it.
+[host capabilities](./USAGE.md#宿主能力) based on the program and its imports.
+On Unix, scripts, tests, and debug targets can [run local commands](./USAGE.md#外部命令)
+with your account’s privileges by default. Only run code you trust.
 In a source checkout, start with [hello.mgo](./examples/basics/hello.mgo) or run all examples with `make test-examples`.
 
 ## Embed in an application

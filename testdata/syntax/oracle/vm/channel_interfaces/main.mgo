@@ -1,0 +1,33 @@
+package main
+
+type failure struct {
+	code int
+}
+
+func (f *failure) Error() string {
+	return "failed"
+}
+
+func main() {
+	println(Main())
+}
+
+func Main() int {
+	errs := make(chan error, 1)
+	want := &failure{code: 40}
+	errs <- want
+	first := <-errs
+	errs <- (*failure)(nil)
+	second := <-errs
+	if first != want || second == nil || second.(*failure) != nil {
+		panic("buffered error identity")
+	}
+	values := make(chan any, 1)
+	values <- 2
+	n := <-values
+	values <- nil
+	if <-values != nil {
+		panic("buffered nil interface")
+	}
+	return first.(*failure).code + n.(int)
+}

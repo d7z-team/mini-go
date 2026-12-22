@@ -7,6 +7,7 @@ import (
 	"slices"
 	"rpc"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -45,12 +46,13 @@ const (
 	O_TRUNC int = 512
 )
 
-// File represents an open file provided by the injected filesystem.
+// File represents an open file, standard stream or pipe.
 //
 // The methods of File are safe for concurrent use.
 type File struct {
 	name string
 	handle fileHandle
+	stream *streamFile
 	closed bool
 	appendMode bool
 	cursor sync.Mutex
@@ -83,6 +85,17 @@ func Create(name string) (*File, error) {
 // methods on the returned File can be used for I/O.
 // If there is an error, it will be of type [*PathError].
 func OpenFile(name string, flag int, perm FileMode) (*File, error) {
+	if name == DevNull {
+		if flag & (O_CREATE | O_EXCL) == O_CREATE | O_EXCL {
+			return nil, &PathError{Op: "open", Path: name, Err: ErrExist}
+		}
+		stream := &streamFile{
+			kind: nullDevice,
+			readable: flag & O_WRONLY == 0,
+			writable: flag & (O_WRONLY | O_RDWR) != 0,
+		}
+		return &File{name: name, stream: stream, appendMode: flag & O_APPEND != 0}, nil
+	}
 	handle, fault, err := hostFilesystem().Open(name, int64(flag), uint32(perm))
 	if err != nil || fault.Code != "" {
 		return nil, operationPathError("open", name, fault, err)
@@ -127,6 +140,9 @@ func (file *File) Read(buffer []byte) (int, error) {
 	if len(buffer) == 0 {
 		return 0, nil
 	}
+	if file.stream != nil {
+		return file.readStream(buffer)
+	}
 	data, fault, err := file.handle.Read(int64(len(buffer)))
 	count := copy(buffer, data)
 	if err != nil || fault.Code != "" {
@@ -143,7 +159,7 @@ func (file *File) Read(buffer []byte) (int, error) {
 // ReadAt always returns a non-nil error when n < len(b).
 // At end of file, that error is io.EOF.
 func (file *File) ReadAt(buffer []byte, offset int64) (int, error) {
-	if err := file.check("readat"); err != nil {
+	if err := file.check("read"); err != nil {
 		return 0, err
 	}
 	if offset < 0 {
@@ -151,6 +167,12 @@ func (file *File) ReadAt(buffer []byte, offset int64) (int, error) {
 	}
 	if len(buffer) == 0 {
 		return 0, nil
+	}
+	if file.stream != nil {
+		if file.stream.kind == nullDevice {
+			return file.readStream(buffer)
+		}
+		return 0, file.seekError("read")
 	}
 	total := 0
 	for total < len(buffer) {
@@ -180,8 +202,16 @@ func (file *File) Write(data []byte) (int, error) {
 	if file == nil {
 		return 0, ErrInvalid
 	}
-	file.cursor.Lock()
-	defer file.cursor.Unlock()
+	lock := &file.cursor
+	if s := file.stream; s != nil {
+		if s.kind == standardOutput || s.kind == standardError {
+			lock = &consoleWrite
+		} else {
+			lock = &s.writeMu
+		}
+	}
+	lock.Lock()
+	defer lock.Unlock()
 	if err := file.check("write"); err != nil {
 		return 0, err
 	}
@@ -200,52 +230,22 @@ func (file *File) WriteString(value string) (int, error) {
 //
 // If file was opened with the [O_APPEND] flag, WriteAt returns an error.
 func (file *File) WriteAt(data []byte, offset int64) (int, error) {
-	if err := file.check("writeat"); err != nil {
+	if err := file.check("write"); err != nil {
 		return 0, err
-	}
-	if offset < 0 {
-		return 0, &PathError{Op: "writeat", Path: file.name, Err: errors.New("negative offset")}
 	}
 	if file.appendMode {
 		return 0, errors.New("os: invalid use of WriteAt on file opened with O_APPEND")
 	}
+	if offset < 0 {
+		return 0, &PathError{Op: "writeat", Path: file.name, Err: errors.New("negative offset")}
+	}
+	if len(data) == 0 {
+		return 0, nil
+	}
+	if file.stream != nil && file.stream.kind != nullDevice {
+		return 0, file.seekError("write")
+	}
 	return file.writeChunks(data, offset, true)
-}
-
-func (file *File) writeChunks(data []byte, offset int64, at bool) (int, error) {
-	op := "write"
-	if at {
-		op = "writeat"
-	}
-	chunk, err := file.handle.client.ByteChunk(at)
-	if err != nil {
-		return 0, operationPathError(op, file.name, operationFault{}, err)
-	}
-	total := 0
-	for total < len(data) {
-		part := data[total:total + min(chunk, len(data) - total)]
-		var n int64
-		var fault operationFault
-		if at {
-			if int64(total) > 0x7fffffffffffffff - offset {
-				return total, &PathError{Op: op, Path: file.name, Err: ErrInvalid}
-			}
-			n, fault, err = file.handle.WriteAt(part, offset + int64(total))
-		} else {
-			n, fault, err = file.handle.Write(part)
-		}
-		if n < 0 || n > int64(len(part)) {
-			return total, io.ErrShortWrite
-		}
-		total += int(n)
-		if err != nil || fault.Code != "" {
-			return total, operationPathError(op, file.name, fault, err)
-		}
-		if int(n) != len(part) {
-			return total, io.ErrShortWrite
-		}
-	}
-	return total, nil
 }
 
 // Seek sets the offset for the next Read or Write on file to offset, interpreted
@@ -254,14 +254,20 @@ func (file *File) writeChunks(data []byte, offset int64, at bool) (int, error) {
 // It returns the new offset and an error, if any.
 // The behavior of Seek on a file opened with [O_APPEND] is not specified.
 func (file *File) Seek(offset int64, whence int) (int64, error) {
-	if file == nil {
-		return 0, ErrInvalid
-	}
-	file.cursor.Lock()
-	defer file.cursor.Unlock()
 	if err := file.check("seek"); err != nil {
 		return 0, err
 	}
+	if file.stream != nil {
+		if file.stream.kind == nullDevice {
+			if whence < io.SeekStart || whence > io.SeekEnd {
+				return 0, &PathError{Op: "seek", Path: file.name, Err: ErrInvalid}
+			}
+			return 0, nil
+		}
+		return 0, file.seekError("seek")
+	}
+	file.cursor.Lock()
+	defer file.cursor.Unlock()
 	position, fault, err := file.handle.Seek(offset, int64(whence))
 	if err != nil || fault.Code != "" {
 		return position, operationPathError("seek", file.name, fault, err)
@@ -282,7 +288,15 @@ func (file *File) Close() error {
 	}
 	file.closed = true
 	file.state.Unlock()
-	if err := file.handle.Close(); err != nil {
+	var err error
+	if file.stream == nil {
+		err = file.handle.Close()
+	} else if file.stream.kind == pipeStream {
+		// Interrupt outstanding I/O before MRPC waits for resource borrows.
+		file.stream.pipe.Interrupt()
+		err = file.stream.pipe.Close()
+	}
+	if err != nil {
 		return &PathError{Op: "close", Path: file.name, Err: err}
 	}
 	return nil
@@ -293,6 +307,9 @@ func (file *File) Close() error {
 func (file *File) Stat() (FileInfo, error) {
 	if err := file.check("stat"); err != nil {
 		return nil, err
+	}
+	if file.stream != nil {
+		return streamInfo(file.name, file.stream.kind), nil
 	}
 	info, fault, err := file.handle.Stat()
 	if err != nil || fault.Code != "" {
@@ -312,14 +329,14 @@ func (file *File) Stat() (FileInfo, error) {
 // If n <= 0, ReadDir returns all the DirEntry records remaining in the directory.
 // When it succeeds, it returns a nil error (not io.EOF).
 func (file *File) ReadDir(count int) ([]DirEntry, error) {
-	if file == nil {
-		return nil, ErrInvalid
-	}
-	file.cursor.Lock()
-	defer file.cursor.Unlock()
 	if err := file.check("readdir"); err != nil {
 		return nil, err
 	}
+	if file.stream != nil {
+		return nil, &PathError{Op: "readdirent", Path: file.name, Err: syscall.ENOTDIR}
+	}
+	file.cursor.Lock()
+	defer file.cursor.Unlock()
 	entries := make([]DirEntry, 0)
 	page := 256
 	if count > 0 {
@@ -417,6 +434,9 @@ func Lstat(name string) (FileInfo, error) {
 }
 
 func stat(name string, follow bool) (FileInfo, error) {
+	if name == DevNull {
+		return streamInfo(name, nullDevice), nil
+	}
 	info, fault, err := hostFilesystem().Stat(name, follow)
 	if err != nil || fault.Code != "" {
 		op := "stat"

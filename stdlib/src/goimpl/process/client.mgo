@@ -1,0 +1,63 @@
+package process
+
+import (
+	"errors"
+	"io"
+	"io/fs"
+	"rpc"
+	"sync"
+	"syscall"
+)
+
+var client *ProcessClient
+
+var mu sync.Mutex
+
+// All stream and child references in an instance belong to the same binding.
+func Client() *ProcessClient {
+	mu.Lock()
+	defer mu.Unlock()
+	if client == nil {
+		client = NewProcessClient(rpc.ClientOptions{})
+	}
+	return client
+}
+
+// os installs a stateless adapter for os/exec. Keeping the implementation
+// here as an interface value avoids an import cycle and closures across reloads.
+var OS any
+
+var ErrDone = errors.New("os: process already finished")
+
+func Error(f Fault, err error) error {
+	if err != nil {
+		return err
+	}
+	switch f.Code {
+		case "":
+			return nil
+		case "done":
+			return ErrDone
+		case "eof":
+			return io.EOF
+		case "broken_pipe":
+			return syscall.EPIPE
+		case "closed":
+			return fs.ErrClosed
+		case "permission":
+			return fs.ErrPermission
+		case "invalid":
+			return fs.ErrInvalid
+		case "not_exist":
+			return fs.ErrNotExist
+		case "unsupported":
+			return errors.ErrUnsupported
+		case "resource_exhausted":
+			return rpc.NewError(f.Code, f.Message)
+	}
+	return errors.New(f.Message)
+}
+
+func (s *Stream) WriteChunkSize() (int, error) {
+	return s.client.ByteChunk(false)
+}

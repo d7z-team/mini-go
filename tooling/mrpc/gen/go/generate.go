@@ -302,10 +302,18 @@ func (g *generator) invokeHandler(handler string, method mrpc.Method, indent str
 		callArguments = ", " + strings.Join(args, ", ")
 	}
 	g.Line("%s%s = %s.%s(ctx%s); if err != nil { return nil, err }", indent, strings.Join(callResults, ", "), handler, method.Name, callArguments)
+	// A successful handler transfers all results. Until Export succeeds, a
+	// resource is still ours to close on a partial encoding or export failure.
+	for i, field := range method.Results {
+		if g.IsResource(field.Type) {
+			g.Line("%sdefer func() { if result%d != nil { _ = result%d.Close(context.WithoutCancel(ctx)) } }()", indent, i, i)
+		}
+	}
 	g.Line("%sw:=arguments.Schema().Encoder(%d)", indent, len(method.Results))
 	for i, field := range method.Results {
 		if g.IsResource(field.Type) {
 			g.Line("%svar encoded%d minigorpc.Value; encoded%d, err = %s(ctx, result%d); if err != nil { return nil, err }", indent, i, i, g.Function(field.Type, "Export"), i)
+			g.Line("%sresult%d = nil", indent, i)
 			g.writeEncodedReference("w", fmt.Sprintf("encoded%d", i), g.WireType(field.Type), indent)
 		} else {
 			g.WriteValue("w", fmt.Sprintf("result%d", i), field.Type, indent)

@@ -22,9 +22,14 @@ golangci_package := github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.13
 golangci_lint := go run $(golangci_package)
 minigo := go run ./cmd/mini-go
 minigo_dev := go run ./cmd/mini-go-dev
-upstream_sources = $(addprefix stdlib/src/,$(shell awk '{print $2}' stdlib/upstream/files.sha256))
-minigo_sources = $(filter-out $(upstream_sources) %_mrpc_gen.mgo,$(shell find examples stdlib/src stdlib/host rpc/gateway testdata/rpc/schema -type f \( -name '*.mgo' -o -name '*.mrpc' \) -print | sort))
 rust_dir := playground/runtime-rust
+upstream_sources = $(addprefix stdlib/src/,$(shell awk '{print $2}' stdlib/upstream/files.sha256))
+minigo_dirs := cmd/mini-go/testdata examples integrations/testdata $(rust_dir)/examples \
+	rpc/gateway stdlib/host stdlib/src testdata/rpc/schema testdata/rpc/source testdata/stdlib-host/source
+# 诊断和构建标签测试需要保留语法错误。
+invalid_sources := integrations/testdata/compiler/diagnostic/bad.mgo integrations/testdata/compiler/tags/fallback.mgo
+minigo_sources = $(filter-out $(upstream_sources) $(invalid_sources) %_mrpc_gen.mgo,\
+	$(shell find $(minigo_dirs) -type f \( -name '*.mgo' -o -name '*.mrpc' \) -print | sort))
 cargo_flags := --locked --manifest-path $(rust_dir)/Cargo.toml
 rust_test_profile := test-release
 typescript_dir := playground/runtime-typescript

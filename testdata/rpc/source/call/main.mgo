@@ -1,31 +1,60 @@
 package main
 
 import (
-    "rpc"
-    service "rpcfixture/generated/mgo/service"
-    types "rpcfixture/generated/mgo/types"
+	"rpc"
+	service "rpcfixture/generated/mgo/service"
+	types "rpcfixture/generated/mgo/types"
 )
 
 func Main() int {
-    client, err := service.BindLaboratoryClient(rpc.ClientOptions{})
-    if err != nil { panic(err) }
-    defer client.Close()
-    for _, data := range [][]uint8{nil, {}, {0, 255}} {
-        empty := ""
-        packet := service.Packet{Scalars: &types.Scalars{Raw: "\xff\x00\x80a", Extra: &empty, Type: "\ufeffa"},Data: data, Optional_data: &data, Details: types.Details{Label: "round trip", Mode: 99}}
-        result, err := client.Echo(packet)
-        if err != nil { panic(err) }
-        if result.Scalars==nil || result.Scalars.Raw!=packet.Scalars.Raw || result.Scalars.Type!="\ufeffa" || result.Scalars.Extra==nil || *result.Scalars.Extra!="" {return -4}
-        if (result.Data == nil) != (data == nil) || result.Optional_data == nil { return -2 }
-        if (*result.Optional_data == nil) != (data == nil) || len(result.Data) != len(data) { return -3 }
-    }
-    counter, _, err := client.Open(40)
-    if err != nil { panic(err) }
-    defer counter.Close()
-    value, err := counter.Add(2)
-    if err != nil { panic(err) }
-    actual, err := client.Read(counter)
-    if err != nil { panic(err) }
-    if actual != value { return -1 }
-    return int(value)
+	// Leave the binding for instance shutdown, as standard-library clients do.
+	client, err := service.BindLaboratoryClient(rpc.ClientOptions{})
+	if err != nil {
+		panic(err)
+	}
+
+	for _, data := range [][]uint8{nil, {}, {0, 255}} {
+		empty := ""
+		packet := service.Packet{
+			Scalars: &types.Scalars{Raw: "\xff\x00\x80a", Extra: &empty, Type: "\ufeffa"},
+			Data: data,
+			Optional_data: &data,
+			Details: types.Details{Label: "round trip", Mode: 99},
+		}
+		result, err := client.Echo(packet)
+		if err != nil {
+			panic(err)
+		}
+		scalars := result.Scalars
+		if scalars == nil || scalars.Raw != packet.Scalars.Raw || scalars.Type != "\ufeffa" {
+			return -4
+		}
+		if scalars.Extra == nil || *scalars.Extra != "" {
+			return -5
+		}
+		if (result.Data == nil) != (data == nil) || result.Optional_data == nil {
+			return -2
+		}
+		if (*result.Optional_data == nil) != (data == nil) || len(result.Data) != len(data) {
+			return -3
+		}
+	}
+
+	counter, _, err := client.Open(40)
+	if err != nil {
+		panic(err)
+	}
+	defer counter.Close()
+	value, err := counter.Add(2)
+	if err != nil {
+		panic(err)
+	}
+	actual, err := client.Read(counter)
+	if err != nil {
+		panic(err)
+	}
+	if actual != value {
+		return -1
+	}
+	return int(value)
 }

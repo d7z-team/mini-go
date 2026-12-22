@@ -754,6 +754,23 @@ func decodeStringSpan(descriptor []byte) (guestRef, uint64, uint64, bool) {
 	return backing, start, length, true
 }
 
+// readInlineDynamic snapshots the type and payload before a frame or channel
+// reuses the slot. Referenced objects retain their managed identity.
+func readInlineDynamic(module *moduleInstance, typ vmType, src []byte) vmValue {
+	if module == nil || module.vm == nil {
+		return vmValue{Type: typ}
+	}
+	encoded, err := decodeManagedDynamic(src, typ, module.vm.valueLayouts)
+	if err != nil || encoded.representation == managedValueEmpty || encoded.typePointer == nil {
+		return vmValue{Type: typ}
+	}
+	return vmValue{
+		Type: typ, dynamicType: *encoded.typePointer, dynamicKind: encoded.representation, scalar: encoded.lo,
+		ref: encoded.ref, offset: uint32(encoded.hi), dynamicHi: encoded.hi,
+		module: module, heap: module.vm.heap, owner: module.vm, layouts: module.vm.valueLayouts,
+	}
+}
+
 func materializeManagedDynamic(value vmValue) (vmValue, bool) {
 	if value.dynamicType.descriptor != nil {
 		inner, present, _ := value.dynamicValue()
@@ -762,11 +779,11 @@ func materializeManagedDynamic(value vmValue) (vmValue, bool) {
 	if value.heap == nil || !value.ref.valid() || value.layouts == nil {
 		return vmValue{}, false
 	}
-	var raw [24]byte
+	var raw [bytecode.StorageDynamicBytes]byte
 	if err := value.heap.read(value.ref, value.offset, raw[:]); err != nil {
 		return vmValue{}, false
 	}
-	encoded, err := decodeManagedDynamicWithRegistry(raw[:], value.Type, value.heap, value.layouts)
+	encoded, err := decodeManagedDynamic(raw[:], value.Type, value.layouts)
 	if err != nil || encoded.representation == managedValueEmpty {
 		return vmValue{}, false
 	}
@@ -1248,10 +1265,10 @@ func decodeManagedValueWithLayouts(encoded managedValueEncoding, heap *managedHe
 // prepared TypeTable ordinal; it must be resolved before execution and is not
 // inferred by scanning a Go interface value.
 func encodeManagedDynamic(dst []byte, typeID uint32, encoded managedValueEncoding) error {
-	if len(dst) < 24 {
+	if len(dst) < bytecode.StorageDynamicBytes {
 		return errors.New("dynamic slot is smaller than 24 bytes")
 	}
-	clear(dst[:24])
+	clear(dst[:bytecode.StorageDynamicBytes])
 	if encoded.representation == managedValueEmpty {
 		return nil
 	}
@@ -1266,8 +1283,8 @@ func encodeManagedDynamic(dst []byte, typeID uint32, encoded managedValueEncodin
 	return nil
 }
 
-func decodeManagedDynamicWithRegistry(src []byte, typ vmType, heap *managedHeap, layouts *preparedLayoutRegistry) (managedValueEncoding, error) {
-	if len(src) < 24 {
+func decodeManagedDynamic(src []byte, typ vmType, layouts *preparedLayoutRegistry) (managedValueEncoding, error) {
+	if len(src) < bytecode.StorageDynamicBytes {
 		return managedValueEncoding{}, errors.New("dynamic slot is smaller than 24 bytes")
 	}
 	encoded := managedValueEncoding{
@@ -1284,7 +1301,6 @@ func decodeManagedDynamicWithRegistry(src []byte, typ vmType, heap *managedHeap,
 	if encoded.representation == managedValueRef || encoded.representation == managedValueBox {
 		encoded.ref = guestRef{slot: binary.LittleEndian.Uint32(src[8:12]), generation: binary.LittleEndian.Uint32(src[12:16])}
 	}
-	_ = heap
 	return encoded, nil
 }
 

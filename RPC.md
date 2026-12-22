@@ -194,12 +194,10 @@ Mini-Go 的 `ClientOptions.TimeoutNanoseconds`、Go 的 `context`、TypeScript �
 超时或断线后业务可能已生效，框架不会自动重试有副作用的调用。
 
 资源属于创建它的绑定和服务实例。使用后显式关闭资源客户端，断线重连后重新绑定和创建资源。
-Go handler 在返回前调用 `rpc.Export` 导出资源。同一回复中的多个引用经过 Router 转发后仍指向同一资源。
+同一回复中的多个引用经过 Router 转发后仍指向同一资源。
 
-生成器按返回类型确定交付方式。纯数据方法使用 Final，服务端完成决策后交付终态。
-含资源的方法使用 Provisional，调用方解码成功后执行 `Accept`，放弃结果时执行 `Discard`。
-使用低层 `RouteSet.Call` 时应及时决定待决结果，以释放名额和字节额度。
-各端用 Go `Method.Final`、Rust `Method.final_result` 和 TypeScript `RPCMethod.final` 声明交付方式。
+- **生成绑定**中，Go handler 成功返回资源后，绑定负责导出。生成客户端对纯数据接收终态结果（Final），对含资源的待决结果（Provisional）在解码成功后确认，失败时丢弃。
+- **低层接口**中，Go handler 用 `rpc.Export` 导出资源。直接使用 `RouteSet.Call` 时，对待决结果及时调用 `Accept` 或 `Discard`，释放名额和字节额度。
 
 ## 元数据与观测
 
@@ -226,26 +224,21 @@ metadata 由调用方提供，不能用作身份凭据。每组最多 64 项、1
 | Go Gateway 期限 | 读取 HTTP 头和协议握手各 5 秒，handler 和关停各 30 秒 |
 | Rust Gateway | 共享 512 MiB 缓冲和 1024 个 handler 名额 |
 
-Endpoint 的 `MaxInFlightBytes` 一半用于接收，另一半用于发送和保留结果，因此至少要设为 `MaxMessageBytes` 的两倍。
-接收方消费消息后归还额度，待确认结果占用额度直到决策或清理。传输层分帧仍受单条逻辑消息上限约束，
-消息大小包含协议字段。
-Mini-Go 的文件和控制台按最多 256 KiB 一块读写，实际大小受绑定、消息封装和 [VM 边界限制](USAGE.md#program-与-instance) 约束。
-标准 provider 在读取前预留回复空间。容量不足时缩短读取或返回 `resource_exhausted`。
-传输 1 GiB 文件可用 `io.Copy` 或循环处理每次 `Read` 的 `buf[:n]`，先消费数据再处理错误。
-`ReadFile` 仍需容纳完整文件。Mini-Go 的 `ReadAt`、`Write` 和 `WriteAt` 自动分块，错误时返回已确认的长度。
-同一句柄上的逻辑写入按顺序进行，跨句柄写入可能交错。
-目录句柄按正数分页，短页后仍可能有数据。Mini-Go 的 `File.ReadDir(n)` 在 n ≤ 0 时汇集到 EOF，`os.ReadDir` 按名称排序。
-目录每个句柄最多暂存一项及其错误。同一会话的暂存上限为一条消息，另计入共享预算。读取、重定位或关闭时释放。
-无法暂存单项时，先交付已有条目，后续读取返回 `resource_exhausted`，可重新打开目录或重置游标。
+Endpoint 的 `MaxInFlightBytes` 一半用于接收，另一半用于发送和保留结果，至少设为 `MaxMessageBytes` 的两倍。
+分帧后的逻辑消息仍有上限，协议字段计入大小。待决结果在确认、丢弃或清理前占用额度。
 
-自定义 Go 和 Rust provider 可在契约中用 `option reserve_reply = "fileHandle.Read fileHandle.ReadAt";`
-为纯数据返回的 Final 方法预留回复空间，见[标准库契约](stdlib/host/os/types.mrpc)。
-用空格分隔 `服务名.方法名` 或 `资源名.方法名`，每项只写一次。处理函数应按实际额度限制读取量并留出编码开销。
-Go 用 `rpc.ReplyLimits(ctx)` 获取额度，预留调用通过 `SetResponseMetadata` 设置非空响应头或 trailers 会返回 `resource_exhausted`。
+传输 1 GiB 文件可用 `io.Copy`，或循环 `Read`，每次先消费 `buf[:n]` 再处理错误。`ReadFile` 需要容纳完整文件。
 
-Go 使用 `gateway.ServerOptions.Budget`，Rust 使用 `EndpointOptions.budget` 配置跨连接共享预算。
-共享预算为控制消息保留八分之一的字节额度。独立创建 Go Endpoint 时，`MaxCallDuration` 零值表示
-本端不额外限制 handler 时长，调用方设置的期限仍然有效。
+- 文件、控制台和进程管道每块最多 256 KiB，实际大小还受绑定和 [VM 限额](USAGE.md#program-与-instance)约束。[进程管道](USAGE.md#外部命令)另有每个读端的累计限额。
+- `ReadAt`、`Write` 和 `WriteAt` 自动分块，错误时返回已确认的长度。同一句柄上的写入按顺序进行，跨句柄写入可能交错。
+- `File.ReadDir(n)` 在 `n > 0` 时可能返回短页，读到 EOF 才表示结束。`n <= 0` 时汇集全部剩余条目。`os.ReadDir` 按名称排序。
+
+Go 和 Rust provider 可用 [`reserve_reply`](stdlib/host/os/types.mrpc) 为 Final 方法预留回复空间。
+处理函数应按可用额度限制读取量并留出编码开销。Go 用 `rpc.ReplyLimits(ctx)` 查询额度。
+预留调用设置非空响应头或 trailers 会返回 `resource_exhausted`。
+
+跨连接共享预算用 Go 的 `gateway.ServerOptions.Budget` 或 Rust 的 `EndpointOptions.budget` 配置。
+独立 Go Endpoint 的 `MaxCallDuration` 为零时只受调用方设置的期限约束。
 
 ## 远程连接与路由
 
@@ -267,8 +260,9 @@ mini-go gateway -listen ws://127.0.0.1:8080/rpc
 mini-go -C ./consumer run -rpc ws://127.0.0.1:8080/rpc .
 ```
 
-Go 应用可用 `gateway.Dial` 创建 Endpoint，并将其作为客户端 Binder 或 Mini-Go Host 的 fallback。
-Endpoint 由创建方关闭；`wss://` 监听还需要 `-tls-cert` 和 `-tls-key`。
+CLI 转发[外部命令](USAGE.md#外部命令)还需 `-exec-remote`。命令以进程服务所在主机的权限运行。
+Go 应用可用 `gateway.Dial` 创建 Endpoint，作为客户端 Binder 或 Host 的 fallback，由创建方负责关闭。
+`wss://` 监听还需要 `-tls-cert` 和 `-tls-key`。
 
 Go 应用通过 `gateway.ServerOptions` 配置[会话和共享预算](#容量与大文件传输)，CLI 选项见 `mini-go gateway -h`。
 

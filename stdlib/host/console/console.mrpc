@@ -1,7 +1,7 @@
 syntax = "mrpc/v1";
 namespace std.fmt.v1;
 option reserve_reply = "console.Read console.Write";
-option mgo_package = "fmt";
+option mgo_package = "stdio";
 option go_package = "github.com/d7z-team/mini-go/stdlib/host/console;console";
 option go_prefix = "Fmt";
 option rust_module = "crate::stdlib_host::console_binding";

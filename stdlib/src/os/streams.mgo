@@ -1,0 +1,181 @@
+package os
+
+import (
+	"errors"
+	"goimpl/process"
+	"goimpl/stdio"
+	"io"
+	"io/fs"
+	"path"
+	"sync"
+	"syscall"
+)
+
+// DevNull names the null device.
+const DevNull = "/dev/null"
+
+const (
+	// ModeNamedPipe marks a pipe or FIFO.
+	ModeNamedPipe = fs.ModeNamedPipe
+	// ModeDevice marks a device file.
+	ModeDevice = fs.ModeDevice
+	// ModeCharDevice distinguishes character devices from block devices.
+	ModeCharDevice = fs.ModeCharDevice
+)
+
+const (
+	standardInput = iota
+	standardOutput
+	standardError
+	nullDevice
+	pipeStream
+)
+
+type streamFile struct {
+	kind int
+	readable bool
+	writable bool
+	pipe process.Stream
+	writeMu sync.Mutex
+}
+
+// Stdin, Stdout and Stderr are the standard streams of the injected console.
+var (
+	Stdin = &File{name: "/dev/stdin", stream: &streamFile{kind: standardInput, readable: true}}
+	Stdout = &File{name: "/dev/stdout", stream: &streamFile{kind: standardOutput, writable: true}}
+	Stderr = &File{name: "/dev/stderr", stream: &streamFile{kind: standardError, writable: true}}
+)
+
+// Pipe returns a connected pair of Files from the process service.
+// Reads from r return bytes written to w.
+func Pipe() (r *File, w *File, err error) {
+	reader, writer, fault, callErr := process.Client().Pipe()
+	if err = process.Error(fault, callErr); err != nil {
+		return nil, nil, err
+	}
+	r = &File{name: "|0", stream: &streamFile{kind: pipeStream, readable: true, pipe: reader}}
+	w = &File{name: "|1", stream: &streamFile{kind: pipeStream, writable: true, pipe: writer}}
+	return r, w, nil
+}
+
+func streamInfo(name string, kind int) FileInfo {
+	mode := ModeDevice | ModeCharDevice
+	if kind == pipeStream {
+		mode = ModeNamedPipe
+	}
+	return fileInfo{name: path.Base(name), mode: mode}
+}
+
+func (file *File) seekError(op string) error {
+	err := errors.ErrUnsupported
+	if file.stream.kind == pipeStream {
+		err = syscall.ESPIPE
+	}
+	return &PathError{Op: op, Path: file.name, Err: err}
+}
+
+func (file *File) readStream(buffer []byte) (int, error) {
+	s := file.stream
+	if !s.readable {
+		return 0, &PathError{Op: "read", Path: file.name, Err: syscall.EBADF}
+	}
+	switch s.kind {
+		case standardInput:
+			return stdio.Read(buffer)
+		case nullDevice:
+			return 0, io.EOF
+	}
+	for {
+		data, fault, err := s.pipe.Read(int64(len(buffer)))
+		if err == nil && fault.Code == "pending" {
+			if err = file.check("read"); err != nil {
+				return 0, err
+			}
+			continue
+		}
+		n := copy(buffer, data)
+		err = process.Error(fault, err)
+		if err == nil || err == io.EOF {
+			return n, err
+		}
+		return n, &PathError{Op: "read", Path: file.name, Err: err}
+	}
+}
+
+// Serialize complete console writes, including calls spanning multiple chunks.
+var consoleWrite sync.Mutex
+
+func (file *File) writeChunks(data []byte, offset int64, at bool) (int, error) {
+	s := file.stream
+	op := "write"
+	var chunk int
+	var err error
+	switch {
+		case s == nil:
+			if at {
+				op = "writeat"
+			}
+			chunk, err = file.handle.client.ByteChunk(at)
+			if err != nil {
+				return 0, operationPathError(op, file.name, operationFault{}, err)
+			}
+		case !s.writable:
+			return 0, &PathError{Op: op, Path: file.name, Err: syscall.EBADF}
+		case s.kind == nullDevice:
+			return len(data), nil
+		case s.kind == pipeStream:
+			chunk, err = s.pipe.WriteChunkSize()
+		default:
+			chunk, err = stdio.WriteChunkSize()
+	}
+	if err != nil {
+		return 0, err
+	}
+	total := 0
+	for total < len(data) {
+		part := data[total:total + min(chunk, len(data) - total)]
+		var n int64
+		var pending bool
+		switch {
+			case s == nil:
+				var fault operationFault
+				if at {
+					if int64(total) > 0x7fffffffffffffff - offset {
+						return total, &PathError{Op: op, Path: file.name, Err: ErrInvalid}
+					}
+					n, fault, err = file.handle.WriteAt(part, offset + int64(total))
+				} else {
+					n, fault, err = file.handle.Write(part)
+				}
+				if err != nil || fault.Code != "" {
+					err = operationPathError(op, file.name, fault, err)
+				}
+			case s.kind == pipeStream:
+				if err = file.check(op); err != nil {
+					return total, err
+				}
+				var fault process.Fault
+				n, fault, err = s.pipe.Write(part)
+				pending = err == nil && fault.Code == "pending"
+				if !pending {
+					if err = process.Error(fault, err); err != nil {
+						err = &PathError{Op: op, Path: file.name, Err: err}
+					}
+				}
+			default:
+				n, err = stdio.Write(int64(s.kind), part)
+		}
+		if n < 0 || n > int64(len(part)) {
+			return total, io.ErrShortWrite
+		}
+		// A pending pipe write may already have delivered a prefix.
+		total += int(n)
+		if err != nil {
+			return total, err
+		}
+		if !pending && int(n) != len(part) {
+			return total, io.ErrShortWrite
+		}
+	}
+	return total, nil
+}

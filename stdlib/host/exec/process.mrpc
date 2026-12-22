@@ -1,0 +1,48 @@
+syntax = "mrpc/v1";
+namespace std.process.v1;
+option reserve_reply = "Stream.Read Stream.Write Child.Start";
+option mgo_package = "process";
+option go_package = "github.com/d7z-team/mini-go/stdlib/host/exec;exechost";
+message Spec {
+	Path bytestring = 1;
+	Args []bytestring = 2;
+	Env []bytestring = 3;
+	Dir bytestring = 4;
+	// Bit i selects the null device for reading or writing descriptor i (0..2).
+	NullRead uint32 = 5;
+	NullWrite uint32 = 6;
+	Setsid bool = 7;
+	Setpgid bool = 8;
+	// Update PWD for an inherited Cmd environment when Dir is set.
+	UpdatePWD bool = 9;
+}
+message Status {
+	Pid int64 = 1;
+	Code int32 = 2;
+	Signal int32 = 3;
+	UserTime int64 = 4;
+	SystemTime int64 = 5;
+	Description bytestring = 6;
+}
+message Fault {
+	Code string = 1;
+	Message bytestring = 2;
+}
+resource Stream {
+	Read(max int64 = 1) returns (data []uint8 = 1, fault Fault = 2);
+	Write(data []uint8 = 1) returns (count int64 = 1, fault Fault = 2);
+	Interrupt() returns ();
+}
+resource Child {
+	Attach(index int32 = 1, stream Stream = 2) returns (fault Fault = 1);
+	Start(spec Spec = 1, stdin Stream = 2, stdout Stream = 3, stderr Stream = 4) returns (pid int64 = 1, fault Fault = 2);
+	Wait() returns (status Status = 1, fault Fault = 2);
+	Signal(signal int32 = 1) returns (fault Fault = 1);
+	Release() returns (fault Fault = 1);
+}
+service Process {
+	LookPath(name bytestring = 1) returns (path bytestring = 1, fault Fault = 2);
+	Environ(dir bytestring = 1) returns (env []bytestring = 1, fault Fault = 2);
+	Pipe() returns (reader Stream = 1, writer Stream = 2, fault Fault = 3);
+	Prepare() returns (child Child = 1, fault Fault = 2);
+}

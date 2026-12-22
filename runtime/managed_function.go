@@ -3,6 +3,8 @@ package runtime
 import (
 	"encoding/binary"
 	"errors"
+
+	"github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
 type managedFunctionRecord struct {
@@ -71,7 +73,7 @@ func (module *moduleInstance) newManagedFunction(typ vmType, payload any, batch 
 	}
 	base := uint32(8)
 	var dynamics []uint32
-	var receiverBytes [24]byte
+	var receiverBytes [bytecode.StorageDynamicBytes]byte
 	if record.kind == 1 {
 		encoded, err := module.dynamicEncodingWithBatch(receiver, map[uintptr]guestRef{}, batch)
 		if err != nil {
@@ -161,11 +163,11 @@ func materializeManagedFunction(value vmValue) (any, bool) {
 	}
 	switch record.kind {
 	case 1:
-		var raw [24]byte
+		var raw [bytecode.StorageDynamicBytes]byte
 		if err := value.heap.read(value.ref, 8, raw[:]); err != nil {
 			return nil, false
 		}
-		encoded, err := decodeManagedDynamicWithRegistry(raw[:], predeclaredRuntimeTypes["Any"], value.heap, value.layouts)
+		encoded, err := decodeManagedDynamic(raw[:], predeclaredRuntimeTypes["Any"], value.layouts)
 		if err != nil {
 			return nil, false
 		}

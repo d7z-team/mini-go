@@ -33,6 +33,7 @@ func launchDAPTarget(ctx context.Context, environment commandEnvironment, config
 	launchEnvironment := environment
 	launchEnvironment.workingDir = directory
 	launchEnvironment.ctx = ctx
+	launchEnvironment.stdin = nil // The DAP transport owns stdin.
 	var operands []string
 	if config.Root != "" {
 		operands = []string{config.Root}
@@ -75,7 +76,7 @@ func launchDAPTarget(ctx context.Context, environment commandEnvironment, config
 		return dap.LaunchTarget{}, err
 	}
 	output := dap.NewOutputBuffer()
-	options, cleanup, err := commandRuntimeOptions(directory, nil, output.StdoutWriter(), output.StderrWriter(), program, nil)
+	options, cleanup, err := build.runtimeOptions(launchEnvironment, output.StdoutWriter(), output.StderrWriter(), program, nil)
 	if err != nil {
 		return dap.LaunchTarget{}, err
 	}

@@ -33,3 +33,9 @@ func Getenv(key string) string {
 	value, _ := LookupEnv(key)
 	return value
 }
+
+// Environ returns a copy of the injected environment in key=value form.
+func Environ() []string {
+	entries, _ := hostEnvironment().Environ()
+	return entries
+}
