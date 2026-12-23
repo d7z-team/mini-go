@@ -383,11 +383,9 @@ mini-go fmt file.mgo
 `-C` 在解析子命令前切换工作目录。目录模式使用该目录作为源码根，`-module` 设置逻辑前缀。
 `.` 选择根包，`./...` 选择包树。显式传入的 `.mgo` 文件须在同一目录，只有列出的文件组成入口包。`fmt` 也接受 `.mrpc`。
 
-`run` 和 `test` 支持 `-O=0|1|2`、`-symbols`。`run -max-steps=0` 使用默认预算，`-max-steps=-1`
-解除累计步数限制。`build`、`run`、`check` 和 `test` 可重复 `-source import/path=directory`。
-`run` 可通过 `-max-guest-bytes`、`-max-resident-bytes`、`-max-boundary-bytes`、
-`-max-artifact-bytes` 和 `-max-scope-duration` 调整预算。`-timeout` 设置 main 的墙钟期限，
-`-shutdown-timeout` 设置整个关闭过程的等待期限，默认 30 秒。
+`build`、`run`、`check` 和 `test` 可重复指定 `-source import/path=directory`。
+`run -timeout` 控制 main 的墙钟期限，`-shutdown-timeout` 控制整个关闭过程的等待期限，默认 30 秒。
+`-max-steps=0` 使用默认步数预算，`-max-steps=-1` 解除累计步数限制。其他选项见 `mini-go run -h`。
 
 `test` 接受目录包模式。`-run` 和 `-skip` 用正则表达式选择与排除测试，`-count N` 用独立实例
 重复执行 N 次。`-changed-file` 可重复指定相对工作目录的路径，从所选包中筛出受影响的包。
@@ -553,6 +551,10 @@ Mini-Go 的语言、Unicode 数据与标准库版本独立于宿主 Go。标准�
 文件路径和环境值通过 [MRPC 字节串](RPC.md#契约与生成)传递。Go 宿主可使用
 [`os.Root` 限定目录](stdlib/host/os/rooted.go)或[内存文件系统](stdlib/host/os/memory.go)。
 自定义 [`Filesystem`](stdlib/host/os/filesystem.go) 负责 `MkdirAll` 和 `RemoveAll` 的递归授权与工作量限制。
+
+- 用 `io.Copy` 流式传输大文件。`ReadFile` 需要容纳整个文件。循环读取时先消费 `buf[:n]` 再处理错误。
+- `ReadAt`、`Write` 和 `WriteAt` 按[传输限额](RPC.md#容量与大文件传输)自动分块，出错时返回已确认的长度。同一句柄上的写入有序，跨句柄写入可能交错。
+- `File.ReadDir(n)` 在 `n > 0` 时可能返回短页，读到 EOF 才表示结束。`n <= 0` 时汇集全部剩余条目。`os.ReadDir` 按名称排序。
 
 缺少控制台或文件系统服务时，`fmt.Print` 或 `os.Open` 返回的错误可用
 `errors.Is(err, errors.ErrUnsupported)` 判断。

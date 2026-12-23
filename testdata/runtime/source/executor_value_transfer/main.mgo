@@ -7,7 +7,7 @@ type Pair struct {
 
 func makePairs(seed int) (Pair, Pair) {
 	return Pair{Values: [2]int{seed, seed + 1}, Label: "first"},
-		Pair{Values: [2]int{seed + 1, seed + 2}, Label: "second"}
+	Pair{Values: [2]int{seed + 1, seed + 2}, Label: "second"}
 }
 
 func adjust(value Pair, delta int) (Pair, int) {
@@ -24,7 +24,7 @@ func observe(value Pair, marker *int) Pair {
 
 func gcd(a, b uint64) uint64 {
 	for b != 0 {
-		a, b = b, a%b
+		a, b = b, a % b
 	}
 	return a
 }

@@ -5,9 +5,36 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { isDocumentation } from "./documentation.mjs";
 import { gitFixture } from "./test-helpers.mjs";
 
 const script = fileURLToPath(new URL("./check-docs.mjs", import.meta.url));
+
+test("documentation classification uses suffixes and payload directories", () => {
+  for (const name of [
+    "README.md",
+    "new/guide.MD",
+    "guide.mdx",
+    "guide.rst",
+    "docs/reference/packages/io.md",
+    ".agents/skills/minigo-verify/SKILL.md",
+    "testdata/README_zh.md",
+  ]) {
+    assert.equal(isDocumentation(name), true, name);
+  }
+  for (const name of [
+    "main.go",
+    "docs/reference/check.sh",
+    ".agents/skills/minigo-verify/scripts/test.sh",
+    "LICENSE",
+    "testdata/input.md",
+    "compiler/testdata/input.rst",
+    "tests/fixtures/page.mdx",
+    "assets/page.md",
+  ]) {
+    assert.equal(isDocumentation(name), false, name);
+  }
+});
 
 test("documentation checks resolve headings, references and local skill links", async (t) => {
   const { directory, commit } = await gitFixture(t);
@@ -19,6 +46,7 @@ test("documentation checks resolve headings, references and local skill links", 
     "README.md": [
       "[用法](guide.md#中文-api-1)",
       "[技能](.agents/skills/)",
+      "[输入](testdata/sample.md)",
       "[other]: guide.md#%E4%B8%AD%E6%96%87-api",
       "[outside](https://example.com/)",
       "~~~md",
@@ -28,6 +56,8 @@ test("documentation checks resolve headings, references and local skill links", 
       "`[example](missing.md)`",
     ].join("\n"),
     "guide.md": "# 中文 `API`\n## 中文 API\n",
+    "testdata/sample.md": "[example](missing.md)\n",
+    "testdata/README.md": "[示例](sample.md)\n",
     [skill]:
       "---\nname: demo\ndescription: 处理示例输入\n---\n[指南](../../../guide.md)\n",
   });
@@ -43,8 +73,10 @@ test("documentation checks resolve headings, references and local skill links", 
     path.join(directory, skill),
     "---\nname: wrong\ndescription:  \n---\n",
   );
+  await writeFile(path.join(directory, "testdata/README.md"), "[x](typo.md)\n");
   const invalid = check();
   assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /testdata\/README.md:1: invalid local path/);
   assert.match(invalid.stderr, /new.md:1: unknown heading/);
   assert.match(invalid.stderr, /new.md:2: invalid local path/);
   assert.match(invalid.stderr, /new.md:3: invalid local path/);

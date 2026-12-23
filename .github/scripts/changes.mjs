@@ -5,18 +5,8 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import process from "node:process";
+import { isDocumentation } from "../../scripts/documentation.mjs";
 import { requestJSON } from "./http.mjs";
-
-export function isDocumentation(name) {
-  if (!/\.(md|mdx|rst)$/i.test(name)) return false;
-  // Markdown fixtures are inputs; only their README guides are documentation.
-  if (/(^|\/)(testdata|fixtures|assets)\//.test(name)) {
-    return /^readme(?:[_-][\w-]+)?\.(md|mdx|rst)$/i.test(
-      path.posix.basename(name),
-    );
-  }
-  return true;
-}
 
 export function codeChanges(directory, base, target) {
   return execFileSync(

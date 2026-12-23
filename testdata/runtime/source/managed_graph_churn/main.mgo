@@ -32,7 +32,9 @@ func Main() int {
 	if root.Data[0] != 13 || root.Meta["last"] != 7 || root.Next.Meta["last"] != 15 {
 		return -1
 	}
-	if checkpoint[31] != 5 { return -3 }
+	if checkpoint[31] != 5 {
+		return -3
+	}
 	if total != 100 {
 		return -2
 	}

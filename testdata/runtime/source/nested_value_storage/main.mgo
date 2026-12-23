@@ -24,8 +24,12 @@ type Record struct {
 }
 
 func suffix(index int) string {
-	if index == 0 { return "a" }
-	if index == 1 { return "b" }
+	if index == 0 {
+		return "a"
+	}
+	if index == 1 {
+		return "b"
+	}
 	return "c"
 }
 
@@ -35,7 +39,9 @@ func panicRecord() {
 
 func recoveredRecord() (result Record) {
 	defer func() {
-		if value := recover(); value != nil { result = value.(Record) }
+		if value := recover(); value != nil {
+			result = value.(Record)
+		}
 	}()
 	panicRecord()
 	return

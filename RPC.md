@@ -69,6 +69,7 @@ map 键可用 `string`、`bool` 或固定宽度整数。需要二进制键时，
 生成客户端和 provider 直接使用绑定的类型表读写字节。低层接口可用 `Schema` 校验载荷并取得
 `EncodedValues`，需要逐项处理时再构造动态值。解析成功后调用方可以复用原输入缓冲区。
 Go 和 Mini-Go 的 `Bytes()`、TypeScript 的 `bytes()` 返回独立副本，Rust 的 `bytes()` 返回只读借用。
+TypeScript 的 `Schema.parse` 只复制传入视图的字节范围，适用于 Node.js 的 `Buffer` 子视图。
 资源引用仍由所属绑定管理。生成的 map 解码器会拒绝重复键。
 
 ## Mini-Go 调用 Go
@@ -254,7 +255,7 @@ metadata 由调用方提供，不能用作身份凭据。每组最多 64 项、1
 | --- | --- |
 | Go | `WithMetadata`、`RequestMetadata` 和 `SetResponseMetadata`，响应头和 trailers 见 `Result` 或 `StatusError` |
 | Rust | `CallContext.metadata`、`response_metadata` 及结果或状态字段 |
-| TypeScript 独立连接 | 调用选项 `metadata` 和 `onMetadata`，服务端使用 `setResponseMetadata` |
+| TypeScript 独立连接 | 调用选项 `metadata` 和 `onMetadata`，服务端使用 `setResponseMetadata`，错误响应见 `RPCStatus.metadata` 与 `trailers` |
 
 用 Endpoint 或 FFI Host 的 `Observer`（Rust 和 TypeScript 为 `observer`，TypeScript VM 为 `rpcObserver`）
 记录调用状态、载荷大小和阶段耗时。Endpoint 的发送字节数包含 MRPC 帧头，不含 WebSocket 和 TLS 开销。
@@ -274,11 +275,7 @@ metadata 由调用方提供，不能用作身份凭据。每组最多 64 项、1
 Endpoint 的 `MaxInFlightBytes` 一半用于接收，另一半用于发送和保留结果，至少设为 `MaxMessageBytes` 的两倍。
 分帧后的逻辑消息仍有上限，协议字段计入大小。待决结果在确认、丢弃或清理前占用额度。
 
-传输 1 GiB 文件可用 `io.Copy`，或循环 `Read`，每次先消费 `buf[:n]` 再处理错误。`ReadFile` 需要容纳完整文件。
-
-- 文件、控制台和进程管道每块最多 256 KiB，实际大小还受绑定和 [VM 限额](USAGE.md#program-与-instance)约束。[进程管道](USAGE.md#外部命令)另有每个读端的累计限额。
-- `ReadAt`、`Write` 和 `WriteAt` 自动分块，错误时返回已确认的长度。同一句柄上的写入按顺序进行，跨句柄写入可能交错。
-- `File.ReadDir(n)` 在 `n > 0` 时可能返回短页，读到 EOF 才表示结束。`n <= 0` 时汇集全部剩余条目。`os.ReadDir` 按名称排序。
+[标准库文件](USAGE.md#标准库)、控制台和[进程管道](USAGE.md#外部命令)每块最多 256 KiB，实际大小还受绑定和 [VM 限额](USAGE.md#program-与-instance)约束。管道的每个读端另有累计限额。
 
 Go 和 Rust provider 可用 [`reserve_reply`](stdlib/host/os/types.mrpc) 为 Final 方法预留回复空间。
 处理函数应按可用额度限制读取量并留出编码开销。Go 用 `rpc.ReplyLimits(ctx)` 查询额度。
@@ -346,10 +343,11 @@ try {
 }
 ```
 
-生成的 `createGreeterProvider` 可通过 `connection.publish` 发布 handler。64 位整数映射为 `bigint`，
-`bytestring` 映射为 `Uint8Array`，`[]uint8` 映射为 `Uint8Array | null`。map 使用 `Map` 或 `null`，
-缺省的 optional 值使用 `undefined`。浏览器部署见
-[TypeScript README](playground/runtime-typescript/README.md#浏览器部署)。
+`connectRPC` 在单独的 Worker 中建立连接。用 `connection.publish` 发布 `createGreeterProvider` 创建的服务。
+使用完毕后显式关闭资源和客户端，`connection.close()` 等待本地清理完成。
+
+64 位整数映射为 `bigint`，map 使用 `Map` 或 `null`，缺省的 optional 值使用 `undefined`。
+见[字节类型映射](#契约与生成)与[浏览器部署](playground/runtime-typescript/README.md#浏览器部署)。
 
 ## Rust
 

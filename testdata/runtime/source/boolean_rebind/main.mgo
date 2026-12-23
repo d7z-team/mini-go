@@ -10,7 +10,9 @@ func Main() int {
 		} else {
 			result += 10
 		}
-		closures = append(closures, func() bool { return flag })
+		closures = append(closures, func() bool {
+			return flag
+		})
 		flag = i == 1
 	}
 	for i, closure := range closures {

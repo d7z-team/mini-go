@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { gitFixture } from "../../scripts/test-helpers.mjs";
+import { planCI } from "./changes.mjs";
 import { requestJSON } from "./http.mjs";
-import { planCI, isDocumentation } from "./changes.mjs";
 
 async function fixture(t) {
   const repo = await gitFixture(t);
@@ -153,32 +153,6 @@ test("history errors fail explicitly instead of skipping validation", async (t) 
     f.plan({ eventName: "pull_request", event: {} }),
     /Invalid PR/,
   );
-});
-
-test("documentation classification uses suffixes and payload directories", () => {
-  for (const name of [
-    "README.md",
-    "new/guide.MD",
-    "guide.mdx",
-    "guide.rst",
-    "docs/reference/packages/io.md",
-    ".agents/skills/minigo-verify/SKILL.md",
-    "testdata/README_zh.md",
-  ]) {
-    assert.equal(isDocumentation(name), true, name);
-  }
-  for (const name of [
-    "main.go",
-    "docs/reference/check.sh",
-    ".agents/skills/minigo-verify/scripts/test.sh",
-    "LICENSE",
-    "testdata/input.md",
-    "compiler/testdata/input.rst",
-    "tests/fixtures/page.mdx",
-    "assets/page.md",
-  ]) {
-    assert.equal(isDocumentation(name), false, name);
-  }
 });
 
 test("HTTP lookup treats only explicit allowed 404 as a missing package", async (t) => {

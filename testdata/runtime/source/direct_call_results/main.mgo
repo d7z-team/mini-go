@@ -1,6 +1,8 @@
 package main
 
-func add(value int) int { return value + 1 }
+func add(value int) int {
+	return value + 1
+}
 
 func normal() int {
 	var result int
@@ -11,7 +13,9 @@ func normal() int {
 func deferred() (result int) {
 	var value int
 	value = add(5)
-	defer func() { result = value + 1 }()
+	defer func() {
+		result = value + 1
+	}()
 	return 0
 }
 
@@ -24,4 +28,6 @@ func recovered() (result int) {
 	panic("boom")
 }
 
-func Main() int { return normal() + deferred() + recovered() }
+func Main() int {
+	return normal() + deferred() + recovered()
+}

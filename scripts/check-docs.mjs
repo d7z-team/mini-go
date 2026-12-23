@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
+import { isDocumentation } from "./documentation.mjs";
 
 const root = process.cwd();
 const files = execFileSync(
@@ -54,7 +55,7 @@ for (const file of files) {
   }
   const skill = /^\.agents\/skills\/([^/]+)\//.exec(file)?.[1];
   if (skill) skills.add(skill);
-  if (!file.endsWith(".md")) continue;
+  if (!/\.md$/i.test(file) || !isDocumentation(file)) continue;
   const text = readFileSync(file, "utf8").replaceAll("\r\n", "\n");
   if (file.startsWith(".agents/skills/") && file.endsWith("/SKILL.md")) {
     if (!skill || file !== `.agents/skills/${skill}/SKILL.md`) {

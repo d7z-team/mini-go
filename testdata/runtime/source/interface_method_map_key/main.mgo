@@ -1,10 +1,16 @@
 package main
 
-type View interface { Label() string }
+type View interface {
+	Label() string
+}
 
-type Item struct { Text string }
+type Item struct {
+	Text string
+}
 
-func (i Item) Label() string { return i.Text }
+func (i Item) Label() string {
+	return i.Text
+}
 
 func Main() int {
 	values := make(map[string]int)

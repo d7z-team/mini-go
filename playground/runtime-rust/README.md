@@ -31,7 +31,7 @@ cargo run --locked --manifest-path playground/runtime-rust/Cargo.toml --example 
 | `dap-stdio` | 启用 `dap` 并提供 Tokio 流适配 `DebugSession::serve` |
 | `rpc` | provider、client、Router、Endpoint 和 FFI host |
 | `rpc-gateway` | WebSocket/TLS、Unix socket、认证和服务发布 |
-| `stdlib-host` | console、environment 和内存文件系统；同时启用 `rpc` |
+| `stdlib-host` | 控制台、环境、内存文件系统和可选的时钟服务，启用 `rpc` |
 
 跨语言调用见 [RPC 指南](../../RPC.md#rust)，仓库构建与验证见[开发指南](../../DEVELOPMENT.md#日常工作流)。
 

@@ -3,7 +3,7 @@ package main
 func work(seed int) int {
 	value := seed
 	for i := 0; i < 20000; i++ {
-		value = (value*1664525 + 1013904223) % 1000003
+		value = (value * 1664525 + 1013904223) % 1000003
 	}
 	return value
 }

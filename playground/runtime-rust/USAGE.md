@@ -3,17 +3,13 @@
 安装、功能开关与镜像生成见 [README](README.md)。
 
 根路径的 `mini_go::Instance` 是线程安全的共享执行句柄，适合异步宿主和多个调用方共享。
-`mini_go::instance::Instance` 是由单一 owner 推进的同步 VM，适合手动控制 `poll_steps` 或宿主循环。
+`mini_go::instance::Instance` 由单一调用方推进，适合用 `poll_steps` 接入宿主事件循环。
 两者共享同一套 `Program`、FFI 和资源语义。
 
 ## 加载镜像并执行
 
-`Program::load` 接收当前工具链生成的未压缩 JSON 镜像；gzip 镜像先用
-`loader::DecodedImage::decode_gzip` 解码，再交给 `Program::prepare`。`Program` 可以跨实例共享，每个实例
-拥有独立的 heap、FFI session 和 revision。
-
-镜像中的包体使用分段二进制编码，并封装为 JSON 字符串。需要读取或构造包时使用
-`contract::binary::decode_package`、`contract::binary::encode_package`；镜像清单与独立调试符号仍为 JSON。
+用 `Program::load` 加载 JSON 镜像。gzip 镜像先用 `loader::DecodedImage::decode_gzip` 解码，再交给 `Program::prepare`。
+多个实例可共享同一个 `Program`。读取或构造镜像中的二进制包体时，使用 `contract::binary` 的 `decode_package` 和 `encode_package`。
 
 用 `LoadOptions.supported_extensions` 设置 Program 允许的计算助记符，用 `InstanceOptions.supported_extensions`
 设置实例策略，例如 `find_byte`。底层 VM 可用 `instance::Instance::with_operation_policy` 指定实例策略。
@@ -64,14 +60,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`LoadOptions` 限制镜像大小、包数量和类型节点数量。`Limits` 提供步数、调用深度、task、frame 缓存、guest
-存储、驻留内存以及宿主边界限制；零值使用默认值，`UNLIMITED_STEPS` 只取消累计步数限制。`start` 借用
-输入并复制到实例；返回的 `HostSnapshot` 独立拥有结果并保留 guest 别名，实例关闭后仍可读取。失败通过
-`RuntimeError` 返回。
+`LoadOptions` 默认限制镜像与包体总长各为 64 MiB，最多 513 个包（含根包）。
+`Limits` 控制实例的执行与存储预算，零值使用默认值。`UNLIMITED_STEPS` 只解除累计步数限制，宿主用取消令牌控制期限。
 
-默认镜像和包体总长各为 64 MiB，最多 513 个包（含根包）。每实例默认 64 MiB guest 存储、
-128 MiB 驻留容量、256 个 task、1024 个待处理事件和 512 层调用。宿主与 FFI 的字节上限默认 8 MiB，
-保留 revision 默认 8 个，动态类型为 1024 个且总计 4 MiB。宿主通过取消令牌为长时间调用设置期限。
+`start` 复制输入。返回的 `HostSnapshot` 独立持有结果并保留别名，实例关闭后仍可读取。
 
 ## 等待、取消与关闭
 
@@ -82,18 +74,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | `Execution::cancel` | 取消整个 scope，包括后台 task 和宿主调用 |
 | `Instance::shutdown` | 停止新调用并等待实例资源关闭 |
 
-入口返回后仍可能有后台 task。正常返回会执行 defer，取消不保证执行 defer。关闭时应先等待 scope，再关闭
-实例以及共享的 `Executor`、host、Endpoint 或 backend。取消等待不等于已停止工作；已经启动的同步执行仍需
-由 owner 完成清理。
+正常返回会执行 defer，取消时不保证执行。需要后台任务自然结束时先等 scope 完成。
+所有实例关闭后再关闭共享的 `Executor`、Host、Endpoint 与后端。
 
 ## 手动推进与并行执行
 
-同步 owner 可以使用 `mini_go::instance::Instance::poll_steps(count)` 推进至多 `count` 个逻辑步数，
+`mini_go::instance::Instance::poll_steps(count)` 每次最多执行 `count` 个逻辑步，
 通过 `Instance::wake` 取得异步事件唤醒器。等待时在轮询前读取 `Wake::epoch`，按观察到的 epoch 调用
 `Wake::wait`，避免遗漏轮询期间到达的事件。长期运行示例见 [long_running.rs](examples/long_running.rs)。
 
 共享句柄通过 `InstanceOptions::parallelism` 设置实例内同时推进的 task；多个实例可以共享由宿主创建的
-`Executor`，并在所有实例关闭后关闭 executor：
+`Executor`，关闭最后一个实例后再关闭执行器。
 
 ```rust
 use mini_go::{Executor, InstanceOptions, ffi::Cancellation};
@@ -126,15 +117,11 @@ executor.shutdown(&Cancellation::default())?;
 
 `InstanceOptions::entropy` 由实例的有界工作队列串行读取。实现 `Entropy::read_cancelable` 可中断阻塞读取；关闭实例会等待该工作线程退出。短读伴随错误时，调用方仍收到已读取的前缀。
 
-启用 `stdlib-host` 后，`HostBuilder` 可以装配 console、environment 和内存文件系统。实例只拥有自己的
-FFI session，共享 Host 应在所有实例关闭后再关闭。`HostOptions.budget` 在会话间共享。
-通过 `HostBuilder.rpc.fallback` 接入 [MRPC](../../RPC.md#rust) 时，`os/exec` 可调用远端开放的[进程服务](../../USAGE.md#外部命令)，命令在服务端运行。
+`HostBuilder::memory` 装配控制台、环境与内存文件系统。`MemoryHostOptions.files` 用字节路径映射到文件内容，
+`environment` 接受 `key=value` 字节串快照。内存文件系统默认上限为 64 MiB 和 4096 个节点，已删除但仍打开的文件继续占用额度。
 
-`MemoryHostOptions.files` 是以字节路径为键、文件内容为值的 `BTreeMap<Vec<u8>, Vec<u8>>`。
-`environment` 接受 `Vec<Vec<u8>>` 格式的 `key=value` 快照，例如 `vec!["KEY=value".into()]`。
-内存文件系统默认上限为 64 MiB 和 4096 个节点，
-已删除但仍打开的文件继续占用额度。目录分批读取按名称的字节序从上次返回的最后一项之后继续。
-自定义 `Filesystem` 实现递归操作，`read_dir` 同时返回目录项和错误。
+`HostOptions.budget` 在会话间共享。通过 `HostBuilder.rpc.fallback` 接入 [MRPC](../../RPC.md#rust) 时，
+`os/exec` 可使用远端开放的[进程服务](../../USAGE.md#外部命令)，命令在服务端运行。
 
 ## 热更新
 
@@ -152,10 +139,8 @@ fn replace_program(instance: &Instance, image: &[u8]) -> Result<PatchResult, Run
 }
 ```
 
-已有命名结构的字段变更会在准备阶段返回 `type_shape_changed`，原程序继续运行。提交遇到
-`busy` 或 stale plan 时重新准备。运行中的调用帧、闭包和 defer 继续使用原版本。
-新启动的执行使用新版本。标识和类型均相同的全局变量保留原值。
-`retained_revisions` 查看仍保留的版本，`collect_garbage` 回收无引用版本。
+已有命名结构的字段变更会在准备阶段返回 `type_shape_changed`，原程序继续运行。遇到 `busy` 或计划过期时重新准备。
+[热更新](../../USAGE.md#热更新)保留正在执行的版本。用 `retained_revisions` 查看保留的版本，`collect_garbage` 回收无引用版本。
 
 ## 调试预编译程序
 

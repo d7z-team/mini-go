@@ -1,3 +1,10 @@
 package model
-type Node struct { Value int; Next *Node }
-func New() *Node { return &Node{Value: 42} }
+
+type Node struct {
+	Value int
+	Next *Node
+}
+
+func New() *Node {
+	return &Node{Value: 42}
+}

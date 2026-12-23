@@ -30,7 +30,7 @@ func Main() int {
 	}
 	method, ok := reflect.TypeOf(target).MethodByName("Error")
 	if !ok || method.Type != method.Func.Type() || method.Type.Size() != 8 ||
-		method.Type.Align() != 8 || method.Type.FieldAlign() != 8 {
+	method.Type.Align() != 8 || method.Type.FieldAlign() != 8 {
 		return -4
 	}
 	x := Record{hidden: 1, embedded: embedded{Étage: 20}, Values: []int{2}}

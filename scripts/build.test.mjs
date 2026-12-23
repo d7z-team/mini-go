@@ -347,6 +347,7 @@ if (args[0] !== "version") {
     c.args.includes("build"),
   );
   assert.ok(versions.includes(reference.toolchain));
+  assert.ok(reference.args.includes("-buildvcs=false"));
   assert.equal(match.status, 0, match.stderr + match.stdout);
   assert.match(match.stderr, /go: downloading/);
   const mismatch = compare("43");

@@ -58,7 +58,9 @@ compare() {
         reference=${file%.mgo}.go
         cp "$source" "$project/$reference"
     fi
-    local -a build=(env GOWORK=off GOTOOLCHAIN="$version" go -C "$project" build -o "$scratch/oracle" "$reference")
+    # The temporary module has no revision of its own.
+    local -a build=(env GOWORK=off GOTOOLCHAIN="$version"
+        go -C "$project" build -buildvcs=false -o "$scratch/oracle" "$reference")
     if [[ "$source" == "$corpus"/invalid/* ]]; then
         expect_diagnostic "$reference" "${build[@]}"
         expect_diagnostic "$file" "$mini" check "$source"

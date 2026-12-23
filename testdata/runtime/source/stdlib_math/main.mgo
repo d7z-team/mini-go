@@ -1,3 +1,7 @@
 package main
+
 import "math"
-func Main() int { return int(math.Float64bits(math.Float64frombits(0x3ff0000000000000)) >> 52) }
+
+func Main() int {
+	return int(math.Float64bits(math.Float64frombits(0x3ff0000000000000)) >> 52)
+}

@@ -14,14 +14,14 @@ func divide(which int, zero int) (ok bool) {
 		}
 	}()
 	switch which {
-	case 0:
-		_ = 1 / zero
-	case 1:
-		_ = 1 % zero
-	case 2:
-		_ = 1 / uint64(zero)
-	default:
-		_ = 1 % uint64(zero)
+		case 0:
+			_ = 1 / zero
+		case 1:
+			_ = 1 % zero
+		case 2:
+			_ = 1 / uint64(zero)
+		default:
+			_ = 1 % uint64(zero)
 	}
 	return false
 }

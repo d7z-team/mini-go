@@ -25,7 +25,8 @@ minigo_dev := go run ./cmd/mini-go-dev
 rust_dir := playground/runtime-rust
 upstream_sources = $(addprefix stdlib/src/,$(shell awk '{print $2}' stdlib/upstream/files.sha256))
 minigo_dirs := cmd/mini-go/testdata examples integrations/testdata $(rust_dir)/examples \
-	rpc/gateway stdlib/host stdlib/src testdata/rpc/schema testdata/rpc/source testdata/stdlib-host/source
+	rpc/gateway stdlib/host stdlib/src stdlib/testdata testdata/debug/source \
+	testdata/rpc/schema testdata/rpc/source testdata/runtime/source testdata/stdlib-host/source
 # 诊断和构建标签测试需要保留语法错误。
 invalid_sources := integrations/testdata/compiler/diagnostic/bad.mgo integrations/testdata/compiler/tags/fallback.mgo
 minigo_sources = $(filter-out $(upstream_sources) $(invalid_sources) %_mrpc_gen.mgo,\

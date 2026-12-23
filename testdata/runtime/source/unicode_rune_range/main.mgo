@@ -8,14 +8,14 @@ func Main() int {
 	count := 0
 	for _, value := range text {
 		switch value {
-		case 'A':
-			total += 1
-		case '界':
-			total += 10
-		case '😀':
-			total += 100
-		case 'B':
-			total += 1000
+			case 'A':
+				total += 1
+			case '界':
+				total += 10
+			case '😀':
+				total += 100
+			case 'B':
+				total += 1000
 		}
 		count++
 	}
@@ -57,8 +57,8 @@ func Main() int {
 		namedValue += int(value)
 	}
 	if continueCount != 3 || breakCount != 2 || emptyCount != 0 ||
-		invalidCount != 2 || namedValue != 30028 {
+	invalidCount != 2 || namedValue != 30028 {
 		return -1
 	}
-	return total*10 + count
+	return total * 10 + count
 }

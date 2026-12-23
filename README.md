@@ -58,8 +58,8 @@ The CLI enables the [local clock](./USAGE.md#实例时钟).
 Use [extensions](./USAGE.md#标准库与第三方扩展) to add standard library functions or third-party packages backed by Go services.
 
 For Rust, Node.js, and browsers, export an execution image with `mini-go build -o program.json hello.mgo`.
-Use a compiler built from the commit identified by the runtime version. The final seven characters
-of a published snapshot version are the abbreviated Git commit ID.
+Use a compiler built from the same commit as the runtime. In published snapshots, the seven characters
+after `.g` identify that commit.
 
 | Environment | Install | Start here |
 | --- | --- | --- |

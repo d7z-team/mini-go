@@ -1,5 +1,9 @@
 package sample
 
-func Answer() int { return 42 }
+func Answer() int {
+	return 42
+}
 
-func Replacement() int { return 43 }
+func Replacement() int {
+	return 43
+}
