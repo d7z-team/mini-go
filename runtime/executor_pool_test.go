@@ -2,7 +2,9 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	goruntime "runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -173,12 +175,36 @@ func TestExecutorShutdownClosesAttachedInstancesAndRejectsNewOnes(t *testing.T) 
 		t.Fatal(err)
 	}
 	program := patchTestProgram(t, patchCallArtifact(10, 1), "executor-shutdown")
-	instance, err := program.Instantiate(t.Context(), InstanceOptions{Executor: executor})
+	budget, err := NewServiceBudget(ServiceBudgetOptions{MaxInstances: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := executor.Shutdown(t.Context()); err != nil {
+	// Shutdown may observe the registration before Instantiate returns.
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	stopped := make(chan error, 1)
+	go func() {
+		for ctx.Err() == nil {
+			executor.mu.Lock()
+			registered := len(executor.instances) != 0
+			executor.mu.Unlock()
+			if registered {
+				stopped <- executor.Shutdown(ctx)
+				return
+			}
+			goruntime.Gosched()
+		}
+		stopped <- ctx.Err()
+	}()
+	instance, err := program.Instantiate(ctx, InstanceOptions{Executor: executor, Budget: budget})
+	if err != nil {
 		t.Fatal(err)
+	}
+	if err := <-stopped; err != nil {
+		t.Fatal(err)
+	}
+	if usage := budget.Usage(); usage.Instances != 0 {
+		t.Fatalf("executor shutdown retained admission: %+v", usage)
 	}
 	select {
 	case <-instance.Done():
@@ -188,8 +214,38 @@ func TestExecutorShutdownClosesAttachedInstancesAndRejectsNewOnes(t *testing.T) 
 	if instance.lifecycleState() != instanceClosed {
 		t.Fatalf("instance state after executor shutdown: %v", instance.lifecycleState())
 	}
-	if _, err := program.Instantiate(t.Context(), InstanceOptions{Executor: executor}); err == nil {
-		t.Fatal("closed executor accepted a new instance")
+	bridge := &instanceLifecycleBridge{}
+	if _, err := program.Instantiate(t.Context(), InstanceOptions{Executor: executor, FFI: bridge}); !errors.Is(err, errExecutorClosing) || bridge.opened != 0 {
+		t.Fatalf("closed executor: error=%v opened=%d", err, bridge.opened)
+	}
+}
+
+func TestExecutorShutdownDuringInstanceSetup(t *testing.T) {
+	program := patchTestProgram(t, patchCallArtifact(10, 1), "executor-setup")
+	budget, err := NewServiceBudget(ServiceBudgetOptions{MaxInstances: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	closing, err := NewExecutor(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	debugger := NewDebugger()
+	bridge := &instanceLifecycleBridge{onOpen: func() {
+		if err := closing.Shutdown(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	options := InstanceOptions{Executor: closing, Debugger: debugger, FFI: bridge, Budget: budget}
+	if _, err := program.Instantiate(t.Context(), options); !errors.Is(err, errExecutorClosing) || bridge.shutdown != 1 || budget.Usage().Instances != 0 {
+		t.Fatalf("rejected registration: error=%v shutdown=%d usage=%+v", err, bridge.shutdown, budget.Usage())
+	}
+	retry, err := program.Instantiate(t.Context(), InstanceOptions{Debugger: debugger, Budget: budget})
+	if err != nil {
+		t.Fatalf("retry with debugger after rejected registration: %v", err)
+	}
+	if err := retry.Close(); err != nil {
+		t.Fatal(err)
 	}
 }
 

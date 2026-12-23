@@ -158,10 +158,20 @@ try {
 `createDebugSession` 拥有新实例，`dispose()` 会关闭它。`attachDebugSession(runtime, { sources })`
 借用已有实例，调用方负责最终关闭 runtime。源码路径取自映射的键。构建命令见[导出执行镜像](../../USAGE.md#导出执行镜像)。
 
+## 实例时钟
+
+`createRuntime` 默认从 Unix 纪元起按实例经过时间计时。用 `clock: "system"` 选择 Worker 的系统时间，或用
+`clock: { seconds: 123n, nanoseconds: 0 }` 指定起点。两者都优先于远端授时。
+
+远端授时需从 `@d7z-team/mini-go/rpc` 导入 `ClockContract`，并传入 `{ rpcUrl, fallbackContracts: [ClockContract] }`。
+初始镜像含取时指令时，Worker 在模块初始化前采样一次，后续使用 `performance.now()` 推进。
+热更新、服务缺失和失败处理见[实例时钟](../../USAGE.md#实例时钟)。
+
 ## MRPC
 
 `createRuntime` 的 `rpcUrl` 在 VM 实例的 Worker 内建立 MRPC 会话，支持 Mini-Go 生成客户端的具名调用。
-若远端开放[进程服务](../../USAGE.md#外部命令)，`os/exec` 发起的命令在服务端运行。
+指定 `fallbackContracts` 后，仅列出的方法可绑定，业务契约也需同时列出。
+空列表禁用所有回退绑定。若远端开放[进程服务](../../USAGE.md#外部命令)，`os/exec` 发起的命令在服务端运行。
 独立使用 `@d7z-team/mini-go/rpc` 时，`connectRPC(url, options)` 在单独的 RPC Worker 中建立连接。生成的 TypeScript
 binding 可以通过 `RPCConnection.bind` 使用远端服务，也可以通过 `publish` 提供服务。
 

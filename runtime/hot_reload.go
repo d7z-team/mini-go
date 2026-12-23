@@ -204,7 +204,7 @@ func (i *Instance) ApplyPatch(plan *PatchPlan) (PatchResult, error) {
 	if err := i.vm.checkRevisionCapacity(); err != nil {
 		return PatchResult{}, fail(err)
 	}
-	next, err := newInstanceRevision(target, current, current.generation+1)
+	next, err := i.vm.newRevision(target, current, current.disabledOps)
 	if err != nil {
 		return PatchResult{}, fail(PatchError{Code: "bind_failed", Message: err.Error()})
 	}

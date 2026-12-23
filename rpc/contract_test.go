@@ -19,6 +19,7 @@ func TestCheckMethodSupport(t *testing.T) {
 		code     Code
 	}{
 		{"empty", nil, ""},
+		{"single_matching_version", []Method{second}, ""},
 		{"multiple_contracts", []Method{first, second}, ""},
 		{"missing", []Method{missing}, CodeUnimplemented},
 		{"mismatch", []Method{mismatch}, CodeFailedPrecondition},

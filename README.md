@@ -53,6 +53,8 @@ In a source checkout, start with [hello.mgo](./examples/basics/hello.mgo) or run
 
 Go applications can reuse a `Program` across instances. Each instance has its own globals and tasks
 and runs in the host process. The host chooses which services to expose to scripts.
+By default, embedded `time.Now()` reports the Unix epoch plus elapsed instance time.
+The CLI enables the [local clock](./USAGE.md#实例时钟).
 Use [extensions](./USAGE.md#标准库与第三方扩展) to add standard library functions or third-party packages backed by Go services.
 
 For Rust, Node.js, and browsers, export an execution image with `mini-go build -o program.json hello.mgo`.

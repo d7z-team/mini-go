@@ -70,6 +70,7 @@ func (m *mux) HostCapabilities() []string {
 func (m *mux) Open(ctx context.Context) (Session, error) {
 	sessions := make(map[string]Session, len(m.routes))
 	opened := make([]Session, 0, len(m.routes))
+	var clockRoutes []string
 	for _, route := range m.routes {
 		session, err := route.Bridge.Open(ctx)
 		if err != nil || session == nil {
@@ -83,8 +84,16 @@ func (m *mux) Open(ctx context.Context) (Session, error) {
 		}
 		sessions[route.Route] = session
 		opened = append(opened, session)
+		if _, ok := session.(ClockSession); ok {
+			clockRoutes = append(clockRoutes, route.Route)
+		}
 	}
-	return &muxSession{sessions: sessions, opened: opened, shutdownDone: make(chan struct{})}, nil
+	session := &muxSession{sessions: sessions, opened: opened, shutdownDone: make(chan struct{})}
+	// A nested mux is a clock source only when one of its children is.
+	if len(clockRoutes) > 0 {
+		return &clockMuxSession{session, clockRoutes}, nil
+	}
+	return session, nil
 }
 
 type muxSession struct {
@@ -128,6 +137,22 @@ func (s *muxSession) StartImport(ctx context.Context, request Invocation, comple
 		return nil, ErrRouteUnavailable
 	}
 	return named.StartImport(ctx, request, complete)
+}
+
+type clockMuxSession struct {
+	*muxSession
+	clockRoutes []string
+}
+
+func (s *clockMuxSession) SampleClock(ctx context.Context, maxBytes int64) (*ClockSample, error) {
+	if len(s.clockRoutes) != 1 {
+		return nil, fmt.Errorf("multiple FFI clock sources: %s", strings.Join(s.clockRoutes, ", "))
+	}
+	source, err := s.lookup(s.clockRoutes[0])
+	if err != nil {
+		return nil, err
+	}
+	return source.(ClockSession).SampleClock(ctx, maxBytes)
 }
 
 func (s *muxSession) Shutdown(ctx context.Context) error {

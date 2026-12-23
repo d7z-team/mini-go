@@ -487,6 +487,7 @@ export class Program {
     readonly targetTags: readonly string[],
     readonly capabilities: readonly string[],
     readonly operationSets: readonly bigint[],
+    readonly readsClock: boolean,
     private readonly allowedOperations: bigint,
     entries: Map<string, ProgramEntry>,
     modules: Map<string, PreparedModule>,
@@ -685,9 +686,11 @@ export class Program {
           fn.slotTypes.map(frameMayReferenceHeap),
         );
     const queryIDs = new Map<bigint, number>();
+    let readsClock = false;
     for (const module of modules.values()) {
       for (const fn of module.functions.values()) {
         for (const inst of fn.instructions) {
+          if (inst.importName === "host.clock_wall_v1" && !inst.hostImport) readsClock = true;
           if (inst.opcode !== Opcode.has_ops) continue;
           const ops = descriptorList(inst.descriptor!, "ops", fn.id);
           inst.queryOps = operationSet(ops, fn.id);
@@ -732,6 +735,7 @@ export class Program {
       targetTags,
       capabilities,
       Object.freeze([...queryIDs.keys()]),
+      readsClock,
       supportedOperations(limits.supportedExtensions),
       entries,
       modules,

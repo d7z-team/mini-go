@@ -7,6 +7,8 @@ import (
 	"sync"
 )
 
+var errExecutorClosing = errors.New("runtime executor is closing")
+
 var sharedExecutionPool = sync.OnceValue(func() *executionPool {
 	pool, _ := newExecutionPool(goruntime.GOMAXPROCS(0))
 	return pool
@@ -77,16 +79,13 @@ func (executor *Executor) Shutdown(ctx context.Context) error {
 }
 
 func (executor *Executor) register(instance *Instance) error {
-	if executor == nil || executor.pool == nil {
-		return errors.New("runtime executor is unavailable")
-	}
 	if executor.shared {
 		return nil
 	}
 	executor.mu.Lock()
 	defer executor.mu.Unlock()
 	if executor.closing {
-		return errors.New("runtime executor is closing")
+		return errExecutorClosing
 	}
 	executor.instances[instance] = struct{}{}
 	return nil

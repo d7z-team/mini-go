@@ -289,6 +289,10 @@ Go 和 Rust provider 可用 [`reserve_reply`](stdlib/host/os/types.mrpc) 为 Fin
 
 ## 远程连接与路由
 
+[时钟服务](stdlib/host/clock/clock.mrpc)的 `std.time.v1::Clock.Sample` 无参数，返回 Unix 秒和该秒内的纳秒（0 至 999999999）。
+Go 服务端可用 `clock.NewClockProvider(clock.System{})` 暴露本机时间。客户端通过回退契约列表授权[实例授时](USAGE.md#实例时钟)。
+列表限定所有回退方法。方法标识相同但契约不匹配时返回 `failed_precondition`。
+
 Go 的 `router.New(options)` 返回 `(*Router, error)`，默认配置可用 `router.NewDefault()`。
 Endpoint 在握手后按双方较小的 `MaxMethods` 分别限制方法、类型和标签数量。绑定超限返回
 `resource_exhausted`，调用方可以在同一连接上调整参数后重新绑定。
@@ -307,7 +311,7 @@ mini-go gateway -listen ws://127.0.0.1:8080/rpc
 mini-go -C ./consumer run -rpc ws://127.0.0.1:8080/rpc .
 ```
 
-CLI 转发[外部命令](USAGE.md#外部命令)还需 `-exec-remote`。命令以进程服务所在主机的权限运行。
+CLI 优先使用本地[进程服务](USAGE.md#外部命令)与[实例时钟](USAGE.md#实例时钟)。`-rpc` 提供本地未实现的服务绑定。
 Go 应用可用 `gateway.Dial` 创建 Endpoint，作为客户端 Binder 或 Host 的 fallback，由创建方负责关闭。
 `wss://` 监听还需要 `-tls-cert` 和 `-tls-key`。
 

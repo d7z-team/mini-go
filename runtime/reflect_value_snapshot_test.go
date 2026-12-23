@@ -20,7 +20,7 @@ func TestReflectedFunctionMetadataRetainsCapturedRevision(t *testing.T) {
 		revisions = append(revisions, newModuleInstance(&executable{
 			Artifact:  ir.NewArtifact("example/library", "library"),
 			Functions: map[string]*loadedFunction{function.Decl.ID: function},
-		}))
+		}, nil))
 	}
 	saved := newVMValue("Function", functionRef{ModulePath: "example/library", FunctionID: "fn.saved", exact: revisions[0]})
 	info := reflectTypeInfoForValue(revisions[1], saved)

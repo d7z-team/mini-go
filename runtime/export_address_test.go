@@ -150,7 +150,7 @@ func TestModuleExportsObserveInitializationState(t *testing.T) {
 				t.Fatal(err)
 			}
 			cleanupTestInstance(t, instance)
-			module, ok := instance.vm.moduleRegistry().module(dependency.Module.Path)
+			module, ok := instance.vm.revision.Load().modules.module(dependency.Module.Path)
 			if !ok {
 				t.Fatal("dependency is missing from the instance")
 			}

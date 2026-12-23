@@ -113,6 +113,8 @@ export class RuntimeClient {
   ): Promise<RuntimeClient> {
     const { signal, provider, workerUrl: _, providerModule, rpcObserver, ...rest } = options;
     if (signal?.aborted) throw toError(signal.reason ?? "initialization canceled");
+    if (options.fallbackContracts !== undefined && !options.rpcUrl)
+      throw new Error("fallbackContracts require rpcUrl");
     for (const [group, values] of Object.entries({ limits: options.limits, load: options.load })) {
       for (const [name, value] of Object.entries(values ?? {})) {
         if (value === undefined) continue;

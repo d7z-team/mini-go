@@ -6,6 +6,7 @@ import type {
   Snapshot,
   Stats,
   VMOptions,
+  ClockSample,
 } from "./types";
 import {
   CONTRACT,
@@ -607,11 +608,15 @@ export class VirtualMachine {
   private readonly maxSteps: bigint | undefined;
   private readonly maxStepsNumber: number | undefined;
 
-  readonly maxInputBytes: number;
-  readonly maxHostResultBytes: number;
   readonly maxImageBytes: number;
 
-  private constructor(program: Program, options: VMOptions) {
+  private constructor(
+    program: Program,
+    options: VMOptions,
+    private readonly clockOffset: bigint,
+    readonly maxInputBytes: number,
+    readonly maxHostResultBytes: number,
+  ) {
     this.options = options;
     this.profileTiming = options.profile === true && options.profileTiming === true;
     this.guestMemory = new GuestMemory(options.limits);
@@ -699,22 +704,21 @@ export class VirtualMachine {
       queries: program.bindOperations(options.load?.supportedExtensions),
     };
     this.revisions.set(this.generation, this.revision);
-    this.maxInputBytes = options.limits?.maxFfiBytes ?? 8 * 1024 * 1024;
-    this.maxHostResultBytes = options.limits?.maxFfiResultBytes ?? 8 * 1024 * 1024;
-    for (const n of [
-      this.maxInputBytes,
-      this.maxHostResultBytes,
-      options.limits?.maxPendingEvents ?? 1024,
-    ])
-      if (!Number.isSafeInteger(n) || n <= 0)
-        throw new RangeError("FFI limits must be positive integers");
     this.maxImageBytes = options.load?.maxImageBytes ?? DEFAULT_MAX_IMAGE_BYTES;
     this.attachManagedGlobals();
     this.initializeRoot();
     this.collectHeap(true);
   }
 
-  static async create(image: Uint8Array, options: VMOptions): Promise<VirtualMachine> {
+  static async create(
+    image: Uint8Array,
+    options: VMOptions,
+    sampleClock?: (
+      maxBytes: number,
+      maxResultBytes: number,
+    ) => Promise<(ClockSample & { received: number }) | undefined>,
+  ): Promise<VirtualMachine> {
+    let origin = performance.now();
     const limits = loadOptions(options);
     const program = await Program.load(image, limits);
     const capabilities = new Set(options.capabilities ?? []);
@@ -725,7 +729,45 @@ export class VirtualMachine {
         "capability_unavailable",
         "image.capabilities",
       );
-    const machine = new VirtualMachine(program, { ...options, load: limits });
+    const maxInputBytes = options.limits?.maxFfiBytes ?? 8 * 1024 * 1024;
+    const maxHostResultBytes = options.limits?.maxFfiResultBytes ?? 8 * 1024 * 1024;
+    for (const n of [maxInputBytes, maxHostResultBytes, options.limits?.maxPendingEvents ?? 1024])
+      if (!Number.isSafeInteger(n) || n <= 0)
+        throw new RangeError("FFI limits must be positive integers");
+
+    let base = 0n;
+    let sample: ClockSample | undefined;
+    if (options.clock === "system") {
+      base = BigInt(Date.now()) * 1_000_000n;
+      origin = performance.now();
+    } else if (options.clock !== undefined) {
+      sample = options.clock;
+    } else if (program.readsClock && sampleClock) {
+      const reading = await sampleClock(maxInputBytes, maxHostResultBytes);
+      if (reading) {
+        sample = reading;
+        origin = reading.received;
+      }
+    }
+    if (sample !== undefined) {
+      if (
+        typeof sample?.seconds !== "bigint" ||
+        BigInt.asIntN(64, sample.seconds) !== sample.seconds ||
+        !Number.isInteger(sample.nanoseconds) ||
+        sample.nanoseconds < 0 ||
+        sample.nanoseconds >= 1_000_000_000
+      )
+        throw new RangeError("invalid clock sample");
+      base = sample.seconds * 1_000_000_000n + BigInt(sample.nanoseconds);
+    }
+    const offset = base - BigInt(Math.floor(origin * 1_000_000));
+    const machine = new VirtualMachine(
+      program,
+      { ...options, load: limits },
+      offset,
+      maxInputBytes,
+      maxHostResultBytes,
+    );
     if (options.symbols) await machine.loadDebugSymbols(options.symbols);
     return machine;
   }
@@ -5270,17 +5312,18 @@ export class VirtualMachine {
       this.outputs(frame, instruction.operands.outputs, values);
     switch (id) {
       case "host.clock_wall_v1": {
-        const milliseconds = Date.now();
+        const now = this.clockOffset + BigInt(Math.floor(performance.now() * 1_000_000));
+        const nanos = ((now % 1_000_000_000n) + 1_000_000_000n) % 1_000_000_000n;
         output(
           {
             type: this.outputType(frame, instruction.operands.outputs[0]!),
             kind: "int",
-            value: BigInt(Math.floor(milliseconds / 1000)),
+            value: (now - nanos) / 1_000_000_000n,
           },
           {
             type: this.outputType(frame, instruction.operands.outputs[1]!),
             kind: "int",
-            value: BigInt(milliseconds % 1000) * 1_000_000n,
+            value: nanos,
           },
         );
         return;

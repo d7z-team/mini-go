@@ -14,8 +14,29 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/d7z-team/mini-go/rpc"
+	"github.com/d7z-team/mini-go/stdlib/host/clock"
 	service "github.com/d7z-team/mini-go/testdata/rpc/generated/go/service"
 )
+
+type browserClock struct {
+	mode   string
+	events chan<- string
+}
+
+func (c browserClock) Sample(ctx context.Context) (int64, int32, error) {
+	switch c.mode {
+	case "invalid":
+		return 0, 1_000_000_000, nil
+	case "wait":
+		c.events <- "started"
+		<-ctx.Done()
+		c.events <- "canceled"
+		return 0, 0, ctx.Err()
+	case "unsupported":
+		return 0, 0, rpc.StatusError{Code: rpc.CodeUnimplemented, Message: "sample unavailable"}
+	}
+	return 3 * 86400, 123, nil
+}
 
 type browserConnection struct{ socket *websocket.Conn }
 
@@ -59,7 +80,7 @@ func RunBrowserPeer(ctx context.Context, address string, files fs.FS, input io.R
 	if err != nil {
 		return err
 	}
-	binder, err := rpc.NewLocalBinder(rpc.LocalBinderOptions{}, provider, compilerProbe)
+	standard, err := rpc.NewLocalBinder(rpc.LocalBinderOptions{}, provider, compilerProbe)
 	if err != nil {
 		return err
 	}
@@ -67,6 +88,15 @@ func RunBrowserPeer(ctx context.Context, address string, files fs.FS, input io.R
 	var current *rpc.Endpoint
 	mux := http.NewServeMux()
 	mux.Handle("/", http.FileServer(http.FS(files)))
+	clockEvents := make(chan string, 2)
+	mux.HandleFunc("/clock-event", func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case event := <-clockEvents:
+			_, _ = io.WriteString(w, event)
+		case <-r.Context().Done():
+		case <-ctx.Done():
+		}
+	})
 	mux.HandleFunc("/rpc", func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{rpc.EndpointProtocol}})
 		if err != nil {
@@ -77,6 +107,19 @@ func RunBrowserPeer(ctx context.Context, address string, files fs.FS, input io.R
 			return
 		}
 		conn.SetReadLimit(1 << 20)
+		binder := standard
+		if mode := r.URL.Query().Get("clock"); mode != "" {
+			source, err := clock.NewClockProvider(browserClock{mode: mode, events: clockEvents})
+			if err != nil {
+				_ = conn.CloseNow()
+				return
+			}
+			binder, err = rpc.NewLocalBinder(rpc.LocalBinderOptions{}, provider, compilerProbe, source)
+			if err != nil {
+				_ = conn.CloseNow()
+				return
+			}
+		}
 		endpoint, err := rpc.OpenEndpoint(browserConnection{conn}, rpc.EndpointServices{Binder: binder}, rpc.EndpointOptions{})
 		if err != nil {
 			_ = conn.CloseNow()

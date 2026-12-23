@@ -1,0 +1,12 @@
+package main
+
+import "time"
+
+var started = time.Now()
+
+func Main() int {
+	if time.Now().Before(started) {
+		return -1
+	}
+	return 42 + int(started.Unix()/86400)
+}

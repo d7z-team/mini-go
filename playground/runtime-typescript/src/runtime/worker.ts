@@ -14,6 +14,7 @@ export function runRuntimeWorker(
   let vm: VirtualMachine | undefined;
   let provider: WorkerProvider | undefined;
   let rpc: RuntimeRPCBridge | undefined;
+  const initialization = new AbortController();
   let closing = false,
     closed = false,
     scheduled = false,
@@ -98,6 +99,14 @@ export function runRuntimeWorker(
     if (call.internal !== undefined) internalCalls.delete(call.internal);
   }
 
+  function closeProviders() {
+    // Defer both calls so a synchronous provider failure cannot skip RPC cleanup.
+    return Promise.allSettled([
+      Promise.resolve().then(() => provider?.close?.()),
+      Promise.resolve().then(() => rpc?.close()),
+    ]);
+  }
+
   async function dispatchHostAction(action: VMAction): Promise<void> {
     if (!vm) return;
     if (action.kind === "call") {
@@ -170,7 +179,7 @@ export function runRuntimeWorker(
     for (const record of hosts.values()) record.controller.abort();
     await Promise.all([...hosts.values()].map((record) => record.work));
     await Promise.all([...hosts.values()].map((record) => record.cleanup));
-    const [providerClose, rpcClose] = await Promise.allSettled([provider?.close?.(), rpc?.close()]);
+    const [providerClose, rpcClose] = await closeProviders();
     if (providerClose.status === "rejected") throw providerClose.reason;
     if (rpcClose.status === "rejected") throw rpcClose.reason;
     vm.hostClosed();
@@ -185,11 +194,11 @@ export function runRuntimeWorker(
   }
 
   function drive(): void {
-    if (!vm || closed) return;
+    if (closed) return;
     try {
       // Closing live bindings still needs the worker to flush RPC control frames.
       rpc?.pump();
-      if (finalizing) return;
+      if (!vm || finalizing) return;
       let state;
       const until = performance.now() + 3;
       do {
@@ -255,7 +264,14 @@ export function runRuntimeWorker(
     try {
       if (data.kind === "create") {
         if (vm) throw new Error("worker already owns an instance");
-        const { providerModule, rpcUrl, rpcOptions, rpcObserve, ...configuration } = data.options;
+        const {
+          providerModule,
+          rpcUrl,
+          rpcOptions,
+          rpcObserve,
+          fallbackContracts,
+          ...configuration
+        } = data.options;
         if (providerModule)
           provider = (await import(/* @vite-ignore */ providerModule)) as WorkerProvider;
         if (rpcUrl)
@@ -265,8 +281,14 @@ export function runRuntimeWorker(
             schedule,
             failWorker,
             rpcObserve ? (event) => send({ kind: "rpcObserved", event }) : undefined,
+            fallbackContracts,
           );
-        vm = await VirtualMachine.create(data.image, configuration);
+        vm = await VirtualMachine.create(
+          data.image,
+          configuration,
+          rpc?.sampleClock.bind(rpc, initialization.signal),
+        );
+        if (closing) vm.close();
         send({
           kind: "limits",
           maxInputBytes: vm.maxInputBytes,
@@ -296,6 +318,7 @@ export function runRuntimeWorker(
       } else if (data.kind === "close") {
         closing = true;
         for (const call of queued.splice(0)) rejectCall(call, "instance closing");
+        initialization.abort();
         vm?.close();
       } else {
         if (!vm) throw new Error("worker is not initialized");
@@ -318,6 +341,15 @@ export function runRuntimeWorker(
       }
       schedule();
     } catch (error) {
+      if (data.kind === "create" && !vm) {
+        await closeProviders();
+        if (closing) {
+          closed = true;
+          clearTimeout(timer);
+          send({ kind: "closed" });
+          return;
+        }
+      }
       if (
         "id" in data &&
         typeof data.id === "number" &&

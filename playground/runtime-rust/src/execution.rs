@@ -74,23 +74,21 @@ impl Executor {
             .clone()
     }
 
+    fn check_open(&self) -> Result<(), RuntimeError> {
+        if self.inner.closing.load(Ordering::Acquire) {
+            return Err(RuntimeError::new(
+                "closed",
+                "executor",
+                "executor is closing",
+            ));
+        }
+        Ok(())
+    }
+
     fn register(&self, control: &Arc<Control>) -> Result<(), RuntimeError> {
-        if self.inner.closing.load(Ordering::Acquire) {
-            return Err(RuntimeError::new(
-                "closed",
-                "executor",
-                "executor is closing",
-            ));
-        }
         let mut controls = self.inner.controls.lock().unwrap();
+        self.check_open()?;
         controls.retain(|control| control.strong_count() != 0);
-        if self.inner.closing.load(Ordering::Acquire) {
-            return Err(RuntimeError::new(
-                "closed",
-                "executor",
-                "executor is closing",
-            ));
-        }
         controls.push(Arc::downgrade(control));
         Ok(())
     }
@@ -178,7 +176,8 @@ pub struct InstanceOptions {
     /// Optional compute operations allowed for this instance and its patches.
     pub supported_extensions: Option<Arc<[String]>>,
     pub bridge: Option<Arc<dyn crate::ffi::Bridge>>,
-    pub clock: Arc<dyn crate::environment::Clock>,
+    /// Takes precedence over an optional bridge sample and the elapsed clock.
+    pub clock: Option<Arc<dyn crate::environment::Clock>>,
     pub entropy: Arc<dyn crate::environment::Entropy>,
     /// Maximum guest tasks that may execute concurrently in this instance.
     /// Zero selects one. Tasks use the process-wide bounded executor and do
@@ -196,7 +195,7 @@ impl Default for InstanceOptions {
             limits: ExecutionLimits::default(),
             supported_extensions: None,
             bridge: None,
-            clock: Arc::new(crate::environment::SystemClock::default()),
+            clock: None,
             entropy: Arc::new(crate::environment::SystemEntropy),
             parallelism: 1,
             executor: None,
@@ -719,33 +718,39 @@ impl Drop for Owner {
     }
 }
 
+impl Program {
+    pub fn instantiate(
+        self: &Arc<Self>,
+        mut options: InstanceOptions,
+    ) -> Result<SharedInstance, RuntimeError> {
+        let executor = match options.executor.take() {
+            Some(executor) => {
+                executor.check_open()?;
+                executor
+            }
+            None => Executor::shared()?,
+        };
+        let mut machine = Instance::with_options(self.clone(), &options)?;
+        machine.initialize_root(&options.cancellation)?;
+        #[cfg(test)]
+        let task_observer = options.task_observer;
+        #[cfg(not(test))]
+        let task_observer = None;
+        SharedInstance::attach(machine, true, options.parallelism, executor, task_observer)
+    }
+}
+
 impl SharedInstance {
     pub fn new(program: Arc<Program>, limits: ExecutionLimits) -> Result<Self, RuntimeError> {
-        Self::from_machine(Instance::new(program, limits)?)
+        program.instantiate(InstanceOptions {
+            limits,
+            ..Default::default()
+        })
     }
 
     pub fn from_machine(mut machine: Instance) -> Result<Self, RuntimeError> {
         machine.initialize_root(&Cancellation::default())?;
         Self::attach(machine, true, 1, Executor::shared()?, None)
-    }
-
-    pub(crate) fn from_machine_with_options(
-        mut machine: Instance,
-        parallelism: usize,
-        executor: Option<Executor>,
-        task_observer: Option<Arc<dyn Fn(u64, bool) + Send + Sync>>,
-    ) -> Result<Self, RuntimeError> {
-        machine.initialize_root(&Cancellation::default())?;
-        Self::attach(
-            machine,
-            true,
-            parallelism,
-            match executor {
-                Some(executor) => executor,
-                None => Executor::shared()?,
-            },
-            task_observer,
-        )
     }
 
     /// Attach an initialized machine to an external event-loop driver.

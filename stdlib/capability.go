@@ -6,6 +6,7 @@ import "slices"
 type HostCapability string
 
 const (
+	CapabilityClock       HostCapability = "clock"
 	CapabilityConsole     HostCapability = "console"
 	CapabilityEnvironment HostCapability = "environment"
 	CapabilityExec        HostCapability = "exec"
@@ -13,6 +14,7 @@ const (
 )
 
 var packageCapabilities = map[string][]HostCapability{
+	"time":    {CapabilityClock},
 	"fmt":     {CapabilityConsole},
 	"os":      {CapabilityConsole, CapabilityEnvironment, CapabilityExec, CapabilityFilesystem},
 	"os/exec": {CapabilityExec},

@@ -11,6 +11,9 @@
 | [runtime](runtime/) | 源码、[执行预期](runtime/execution_expected.json)、字节码、内存与步数用例 | 执行和标准库镜像、状态观察值 `state.json`、字节码样本 `wire.json` |
 | [debug](debug/) | 源码与断点预期 | 镜像、补丁、符号与源码映射 |
 
+[实例时钟用例](runtime/source/instance_clock/main.mgo)在模块初始化时读取时间。默认起点为 Unix 纪元，
+结果为 42。三端用同一程序验证提前授时和跨调用的时钟连续性。
+
 ## RPC 与宿主
 
 [契约](rpc/schema/)生成[各端绑定](rpc/generated/)，与[服务源码](rpc/source/)一起编译为[镜像](rpc/images/)。

@@ -18,7 +18,7 @@ func (i *Instance) startEntry(ctx context.Context, entry string, args ...HostVal
 		ctx = context.Background()
 	}
 	return i.start(ctx, false, func(revision *instanceRevision) (int64, error) {
-		function, ok := revision.entries[entry]
+		function, ok := revision.code.entries[entry]
 		if !ok {
 			return 0, Error{Err: fmt.Errorf("execution image does not declare entry %q", entry)}
 		}

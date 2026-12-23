@@ -9,9 +9,12 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/d7z-team/mini-go/ffi"
 	"github.com/d7z-team/mini-go/rpc"
+	"github.com/d7z-team/mini-go/stdlib"
+	"github.com/d7z-team/mini-go/stdlib/host/clock"
 )
 
 // Provider associates one runtime provider with the source capability it satisfies.
@@ -26,26 +29,28 @@ type Options struct {
 	Required  []string
 	Providers []Provider
 	Fallback  rpc.Binder
-	// AllowRemoteExec permits bindings to the process service through Fallback.
-	AllowRemoteExec bool
-	PublishProvider rpc.PublishProviderFunc
-	Limits          rpc.Limits
-	MaxSessions     int
-	Budget          *rpc.Budget
-	Interceptors    []rpc.UnaryInterceptor
-	Observer        rpc.CallObserver
+	// FallbackContracts limits Fallback to exact method contracts. An unscoped
+	// binder serves ordinary imports but cannot provide processes or time.
+	FallbackContracts []rpc.Contract
+	PublishProvider   rpc.PublishProviderFunc
+	Limits            rpc.Limits
+	MaxSessions       int
+	Budget            *rpc.Budget
+	Interceptors      []rpc.UnaryInterceptor
+	Observer          rpc.CallObserver
 }
 
 // Host manages RPC sessions and releases providers after the sessions close.
 type Host struct {
-	rpcHost      *rpc.Host
-	providers    []Provider
-	capabilities []string
-	mu           sync.Mutex
-	closed       bool
-	once         sync.Once
-	done         chan struct{}
-	err          error
+	rpcHost       *rpc.Host
+	clockContract *rpc.Contract
+	providers     []Provider
+	capabilities  []string
+	mu            sync.Mutex
+	closed        bool
+	once          sync.Once
+	done          chan struct{}
+	err           error
 }
 
 var _ ffi.CapabilityBridge = (*Host)(nil)
@@ -60,8 +65,8 @@ func New(options Options) (host *Host, err error) {
 			err = errors.Join(err, CloseProviders(options.Providers))
 		}
 	}()
-	if options.AllowRemoteExec && options.Fallback == nil {
-		return nil, errors.New("remote execution requires a fallback binder")
+	if options.FallbackContracts != nil && options.Fallback == nil {
+		return nil, errors.New("fallback contracts require a fallback binder")
 	}
 	required := make(map[string]struct{}, len(options.Required))
 	for _, capability := range options.Required {
@@ -93,8 +98,19 @@ func New(options Options) (host *Host, err error) {
 			return nil, fmt.Errorf("host capability %q has no provider", capability)
 		}
 	}
-	if options.Fallback != nil && !options.AllowRemoteExec {
-		options.Fallback = restrictedFallback{options.Fallback}
+	var methods []rpc.Method
+	if options.FallbackContracts != nil {
+		methods = []rpc.Method{}
+		for _, contract := range options.FallbackContracts {
+			normalized, err := rpc.NormalizeContract(contract, options.Limits)
+			if err != nil {
+				return nil, fmt.Errorf("fallback contract: %w", err)
+			}
+			methods = append(methods, normalized.Methods...)
+		}
+	}
+	if options.Fallback != nil {
+		options.Fallback = fallbackBinder{Binder: options.Fallback, methods: methods}
 	}
 	rpcHost, err := rpc.NewHost(rpc.HostOptions{
 		Providers: providers, Fallback: options.Fallback, PublishProvider: options.PublishProvider,
@@ -104,12 +120,21 @@ func New(options Options) (host *Host, err error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Host{
+	host = &Host{
 		rpcHost:      rpcHost,
 		providers:    options.Providers,
 		capabilities: slices.Sorted(maps.Keys(provided)),
 		done:         make(chan struct{}),
-	}, nil
+	}
+	// Bind checks the complete method so a wrong version is reported
+	// instead of treating the service as absent.
+	sample := clock.ClockContract()
+	if _, local := provided[string(stdlib.CapabilityClock)]; local || slices.ContainsFunc(methods, func(m rpc.Method) bool {
+		return m.ID == sample.Methods[0].ID
+	}) {
+		host.clockContract = &sample
+	}
+	return host, nil
 }
 
 // CloseProviders releases providers in reverse order. Use it to roll back
@@ -124,13 +149,23 @@ func CloseProviders(providers []Provider) error {
 	return err
 }
 
-type restrictedFallback struct{ rpc.Binder }
+type fallbackBinder struct {
+	rpc.Binder
+	methods []rpc.Method
+}
 
-func (b restrictedFallback) Bind(ctx context.Context, request rpc.BindRequest) (*rpc.RouteSet, error) {
-	const processPrefix = "std.process.v1::"
-	for _, method := range request.Contract.Methods {
-		if strings.HasPrefix(method.Service, processPrefix) || strings.HasPrefix(method.ID, processPrefix) {
-			return nil, rpc.StatusError{Code: rpc.CodeUnimplemented, Message: "remote process service is disabled"}
+func (b fallbackBinder) Bind(ctx context.Context, request rpc.BindRequest) (*rpc.RouteSet, error) {
+	if b.methods != nil {
+		if err := rpc.CheckMethodSupport(b.methods, request.Contract.Methods); err != nil {
+			return nil, err
+		}
+	} else {
+		for _, method := range request.Contract.Methods {
+			for _, prefix := range []string{"std.process.v1::", "std.time.v1::"} {
+				if strings.HasPrefix(method.Service, prefix) || strings.HasPrefix(method.ID, prefix) {
+					return nil, rpc.StatusError{Code: rpc.CodeUnimplemented, Message: "service requires an explicit contract"}
+				}
+			}
 		}
 	}
 	return b.Binder.Bind(ctx, request)
@@ -154,7 +189,32 @@ func (h *Host) Open(ctx context.Context) (ffi.Session, error) {
 	if h.closed {
 		return nil, errors.New("host is closed")
 	}
-	return h.rpcHost.Open(ctx)
+	session, err := h.rpcHost.Open(ctx)
+	if err != nil || h.clockContract == nil {
+		return session, err
+	}
+	return clockSession{session.(ffi.ImportSession), *h.clockContract}, nil
+}
+
+type clockSession struct {
+	ffi.ImportSession
+	contract rpc.Contract
+}
+
+func (s clockSession) SampleClock(ctx context.Context, maxBytes int64) (*ffi.ClockSample, error) {
+	values, received, err := rpc.QueryOptional(ctx, s, s.contract, maxBytes)
+	if err != nil || received.IsZero() {
+		return nil, err
+	}
+	if len(values) != 2 || values[0].Type != "int64" || values[1].Type != "int32" {
+		return nil, errors.New("invalid clock response")
+	}
+	sec, secOK := values[0].Data.(int64)
+	ns, nsOK := values[1].Data.(int64)
+	if !secOK || !nsOK || ns < 0 || ns >= int64(time.Second) {
+		return nil, errors.New("invalid clock sample")
+	}
+	return &ffi.ClockSample{Wall: time.Unix(sec, ns), Received: received}, nil
 }
 
 // Close first stops RPC leases, then releases owned backends in reverse order.

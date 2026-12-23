@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/d7z-team/mini-go/ffi"
 )
@@ -50,28 +51,23 @@ type Instance struct {
 	serviceBudget    *ServiceBudget
 }
 
-func (p *Program) Instantiate(ctx context.Context, options InstanceOptions) (*Instance, error) {
+func (p *Program) Instantiate(ctx context.Context, options InstanceOptions) (_ *Instance, err error) {
+	origin := time.Now()
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if err := validateLimits(options.Limits); err != nil {
+	if p == nil || p.code == nil || p.code.root == nil {
+		return nil, errors.New("nil program")
+	}
+	if err := options.validate(); err != nil {
 		return nil, err
 	}
-	var release func()
-	if options.Budget != nil {
-		var err error
-		release, err = options.Budget.instances.reserve(ctx, 1)
-		if err != nil {
-			return nil, err
-		}
-		defer func() {
-			if release != nil {
-				release()
-			}
-		}()
+	executor := options.Executor
+	if executor == nil {
+		executor = defaultExecutor()
 	}
 	installed := make(map[string]struct{})
 	if bridge, ok := options.FFI.(ffi.CapabilityBridge); ok {
@@ -85,12 +81,47 @@ func (p *Program) Instantiate(ctx context.Context, options InstanceOptions) (*In
 			installed[capability] = struct{}{}
 		}
 	}
-	if p != nil && p.code != nil {
-		for _, capability := range p.code.image.Capabilities {
-			if _, ok := installed[capability]; !ok {
-				return nil, fmt.Errorf("program requires unavailable host capability %q", capability)
-			}
+	for _, capability := range p.code.image.Capabilities {
+		if _, ok := installed[capability]; !ok {
+			return nil, fmt.Errorf("program requires unavailable host capability %q", capability)
 		}
+	}
+
+	var release func()
+	if options.Budget != nil {
+		release, err = options.Budget.instances.reserve(ctx, 1)
+		if err != nil {
+			return nil, err
+		}
+	}
+	// The constructor owns these resources until registration. An executor
+	// can start shutting the instance down as soon as it becomes visible.
+	var machine *vm
+	registered := false
+	defer func() {
+		if registered {
+			return
+		}
+		if machine != nil {
+			if machine.ffiSession != nil {
+				err = errors.Join(err, machine.ffiSession.Shutdown(context.Background()))
+			}
+			machine.closeRevisions()
+			machine.debugger.mu.Lock()
+			machine.debugger.bound = false
+			machine.debugger.mu.Unlock()
+		}
+		if release != nil {
+			release()
+		}
+	}()
+
+	machine, err = p.newVM(options, origin)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := machine.revision.Load().ensureManagedAnchor(); err != nil {
+		return nil, err
 	}
 	if options.FFI != nil {
 		session, err := options.FFI.Open(ctx)
@@ -100,55 +131,33 @@ func (p *Program) Instantiate(ctx context.Context, options InstanceOptions) (*In
 		if session == nil {
 			return nil, errors.New("FFI bridge returned a nil session")
 		}
-		options.ffiSession = session
+		machine.ffiSession = session
 	}
-	vm, err := p.newVM(options)
-	if err != nil {
-		if options.ffiSession != nil {
-			err = errors.Join(err, options.ffiSession.Shutdown(context.Background()))
-		}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if options.Clock == nil && p.code.readsClock {
+		if source, ok := machine.ffiSession.(ffi.ClockSession); ok {
+			if err := machine.sampleClock(ctx, source); err != nil {
+				return nil, fmt.Errorf("sample instance clock: %w", err)
+			}
+		}
+	}
+
 	instance := &Instance{
-		vm: vm, done: make(chan struct{}),
-		shutdownDone: make(chan struct{}), hostCapabilities: installed,
+		vm: machine, executor: executor, parallelism: max(1, options.Parallelism),
+		done: make(chan struct{}), shutdownDone: make(chan struct{}),
+		hostCapabilities: installed, releaseAdmission: release, serviceBudget: options.Budget,
 	}
-	instance.parallelism = options.Parallelism
-	if instance.parallelism == 0 {
-		instance.parallelism = 1
-	}
-	instance.executor = options.Executor
-	if instance.executor == nil {
-		instance.executor = defaultExecutor()
-	}
-	if instance.executor.pool == nil || instance.executor.workers <= 0 {
-		if vm.ffiSession != nil {
-			_ = vm.ffiSession.Shutdown(context.Background())
-		}
-		return nil, errors.New("runtime executor is unavailable")
-	}
-	vm.instance = instance
-	if err := instance.executor.register(instance); err != nil {
-		vm.instance = nil
-		if vm.ffiSession != nil {
-			_ = vm.ffiSession.Shutdown(context.Background())
-		}
+	machine.instance = instance
+	instance.supervisor.Store(executor.pool.job(instance.supervise))
+	_, hasInit := p.code.root.Functions[moduleInitFunctionID]
+	if err := executor.register(instance); err != nil {
 		return nil, err
 	}
-	instance.releaseAdmission, release = release, nil
-	instance.serviceBudget = options.Budget
-	instance.supervisor.Store(instance.executor.pool.job(instance.supervise))
-	if _, hasInit := vm.rootModule().executable.Functions[moduleInitFunctionID]; hasInit {
-		execution, startErr := instance.start(ctx, false, func(*instanceRevision) (int64, error) {
-			scopeID, prepared, prepareErr := vm.prepareRootInitialization()
-			if prepareErr != nil {
-				return 0, prepareErr
-			}
-			if !prepared {
-				return 0, errors.New("root module initialization was not prepared")
-			}
-			return scopeID, nil
-		})
+	registered = true
+	if hasInit {
+		execution, startErr := instance.start(ctx, false, machine.prepareRootInitialization)
 		if startErr == nil {
 			_, startErr = execution.Wait(ctx)
 		}
@@ -158,4 +167,33 @@ func (p *Program) Instantiate(ctx context.Context, options InstanceOptions) (*In
 		}
 	}
 	return instance, nil
+}
+
+func (options InstanceOptions) validate() error {
+	if err := validateLimits(options.Limits); err != nil {
+		return err
+	}
+	if interval := options.GuestProfile.SampleEvery; interval != 0 && interval&(interval-1) != 0 {
+		return errors.New("guest profile sample interval must be a power of two")
+	}
+	if options.GuestProfile.MaxEntries < 0 {
+		return errors.New("guest profile entry limit cannot be negative")
+	}
+	if options.Parallelism < 0 {
+		return errors.New("instance parallelism cannot be negative")
+	}
+	if executor := options.Executor; executor != nil {
+		if executor.pool == nil || executor.workers <= 0 {
+			return errors.New("runtime executor is unavailable")
+		}
+		// Avoid opening a session on a closed executor. Registration checks
+		// again under the same lock in case shutdown started during setup.
+		executor.mu.Lock()
+		closing := executor.closing
+		executor.mu.Unlock()
+		if closing {
+			return errExecutorClosing
+		}
+	}
+	return nil
 }

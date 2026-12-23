@@ -12,6 +12,40 @@ pub trait Clock: Send + Sync {
     fn monotonic_ns(&self) -> u64;
 }
 
+/// Advances a wall reading using only local monotonic time.
+pub struct ElapsedClock {
+    origin: Instant,
+    seconds: i64,
+    nanoseconds: u32,
+}
+
+impl ElapsedClock {
+    pub fn new(seconds: i64, nanoseconds: u32) -> Self {
+        Self {
+            origin: Instant::now(),
+            seconds,
+            nanoseconds,
+        }
+    }
+}
+
+impl Clock for ElapsedClock {
+    fn unix_time(&self) -> (i64, u32) {
+        let elapsed = self.origin.elapsed();
+        let nanos = u64::from(self.nanoseconds) + u64::from(elapsed.subsec_nanos());
+        let seconds = i128::from(self.seconds)
+            + i128::from(elapsed.as_secs())
+            + i128::from(nanos / 1_000_000_000);
+        if seconds > i128::from(i64::MAX) {
+            return (i64::MAX, 999_999_999);
+        }
+        (seconds as i64, (nanos % 1_000_000_000) as u32)
+    }
+    fn monotonic_ns(&self) -> u64 {
+        self.origin.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64
+    }
+}
+
 pub struct SystemClock {
     origin: Instant,
 }

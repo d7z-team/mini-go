@@ -5,6 +5,7 @@
 use crate::{
     contract_generated as wire,
     error::RuntimeError,
+    execution::InstanceOptions,
     ffi::{Bridge, Cancellation, PendingCalls, Session, Wake},
     heap::{Handle, Heap, HeapStats, Trace},
     managed_map::ManagedMapOwner,
@@ -304,14 +305,7 @@ impl Instance {
             .cloned()
     }
     pub fn new(program: Arc<Program>, limits: ExecutionLimits) -> Result<Self, RuntimeError> {
-        if !program.image().capabilities.is_empty() {
-            return Err(RuntimeError::new(
-                "capability_unavailable",
-                "instance",
-                "program requires host capabilities",
-            ));
-        }
-        Self::create(program, limits)
+        Self::with_operation_policy(program, limits, None)
     }
 
     pub fn with_operation_policy(
@@ -319,23 +313,22 @@ impl Instance {
         limits: ExecutionLimits,
         allowed: Option<Arc<[String]>>,
     ) -> Result<Self, RuntimeError> {
-        let mut instance = Self::new(program, limits)?;
-        instance.bind_operation_policy(allowed);
-        Ok(instance)
+        Self::with_options(
+            program,
+            &InstanceOptions {
+                limits,
+                supported_extensions: allowed,
+                ..Default::default()
+            },
+        )
     }
 
-    pub(crate) fn bind_operation_policy(&mut self, allowed: Option<Arc<[String]>>) {
-        self.supported_extensions = allowed;
-        self.revision = Arc::new(crate::program::Revision::new(
-            self.revision.generation,
-            self.revision.program.clone(),
-            self.supported_extensions.as_deref(),
-            self.globals.clone(),
-        ));
-    }
-
-    fn create(program: Arc<Program>, limits: ExecutionLimits) -> Result<Self, RuntimeError> {
-        let limits = limits.normalize()?;
+    fn create(program: Arc<Program>, options: &InstanceOptions) -> Result<Self, RuntimeError> {
+        let limits = options.limits.normalize()?;
+        let clock = options
+            .clock
+            .clone()
+            .unwrap_or_else(|| Arc::new(crate::environment::ElapsedClock::new(0, 0)));
         let mut types = program.decoded.types().clone();
         // Storage type IDs are instance-local publication state. A new VM
         // starts with the program catalog's type definitions but never shares
@@ -350,13 +343,13 @@ impl Instance {
         let globals = Arc::new(BTreeMap::new());
         let mut instance = Self {
             reference_seed: std::hash::RandomState::new(),
-            supported_extensions: None,
+            supported_extensions: options.supported_extensions.clone(),
             types,
             type_registry_revision,
             revision: Arc::new(crate::program::Revision::new(
                 1,
-                program.clone(),
-                None,
+                program,
+                options.supported_extensions.as_deref(),
                 globals.clone(),
             )),
             heap,
@@ -403,8 +396,8 @@ impl Instance {
             ),
             wake: wake.clone(),
             lifetime: Cancellation::default(),
-            clock: Arc::new(crate::environment::SystemClock::default()),
-            entropy: Arc::new(crate::environment::SystemEntropy),
+            clock,
+            entropy: options.entropy.clone(),
             timers: timer::TimerQueue::default(),
             timer_check_steps: 0,
             reflected_types: Vec::new(),
@@ -475,8 +468,42 @@ impl Instance {
         limits: ExecutionLimits,
         bridge: &dyn Bridge,
     ) -> Result<Self, RuntimeError> {
+        Self::with_environment(
+            program,
+            &InstanceOptions {
+                limits,
+                ..Default::default()
+            },
+            Some(bridge),
+        )
+    }
+
+    /// Construct a direct instance with the same environment as Program::instantiate.
+    pub fn with_options(
+        program: Arc<Program>,
+        options: &InstanceOptions,
+    ) -> Result<Self, RuntimeError> {
+        Self::with_environment(program, options, options.bridge.as_deref())
+    }
+
+    fn with_environment(
+        program: Arc<Program>,
+        options: &InstanceOptions,
+        bridge: Option<&dyn Bridge>,
+    ) -> Result<Self, RuntimeError> {
+        let check_cancellation = || {
+            if options.cancellation.is_cancelled() {
+                return Err(RuntimeError::new(
+                    "canceled",
+                    "instance",
+                    "initialization canceled",
+                ));
+            }
+            Ok(())
+        };
+        check_cancellation()?;
         let mut capabilities = HashSet::new();
-        for capability in bridge.capabilities() {
+        for capability in bridge.map(Bridge::capabilities).unwrap_or_default() {
             if capability.is_empty()
                 || capability.trim() != capability
                 || !capabilities.insert(capability)
@@ -497,12 +524,36 @@ impl Instance {
             return Err(RuntimeError::new(
                 "capability_unavailable",
                 "instance",
-                "program requires an unavailable host capability",
+                if bridge.is_none() {
+                    "program requires host capabilities"
+                } else {
+                    "program requires an unavailable host capability"
+                },
             ));
         }
-        let mut instance = Self::create(program, limits)?;
+        let mut instance = Self::create(program, options)?;
         instance.host_capabilities = capabilities;
-        instance.ffi_session = Some(bridge.open(instance.lifetime.clone())?);
+        let Some(bridge) = bridge else {
+            return Ok(instance);
+        };
+        // Install the session first so instance cleanup owns it even if sampling fails.
+        let session = instance
+            .ffi_session
+            .insert(bridge.open(instance.lifetime.clone())?);
+        check_cancellation()?;
+        if options.clock.is_none() && instance.revision.program.reads_clock {
+            let limits = &instance.limits;
+            let max_bytes = limits
+                .max_boundary_bytes
+                .min(limits.max_ffi_bytes)
+                .min(limits.max_ffi_result_bytes);
+            if let Some(sample) =
+                bridge.sample_clock(session.as_ref(), &options.cancellation, max_bytes)?
+            {
+                instance.clock = Arc::new(sample);
+            }
+            check_cancellation()?;
+        }
         Ok(instance)
     }
 

@@ -2776,7 +2776,7 @@ export class RPCEndpoint {
   }
 }
 
-function validateContract(contract: RPCContract): void {
+export function validateContract(contract: RPCContract): void {
   if (contract?.protocol !== CONTRACT_PROTOCOL || !Array.isArray(contract.methods))
     throw new RPCError("invalid_argument", "invalid RPC contract");
   if (!contract.methods.length) throw new RPCError("invalid_argument", "RPC contract is empty");
@@ -2798,7 +2798,7 @@ function validateContract(contract: RPCContract): void {
   }
 }
 
-function methodKey(method: RPCMethod): string {
+export function methodKey(method: RPCMethod): string {
   return JSON.stringify([
     method.id,
     method.service,

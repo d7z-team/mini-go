@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -117,7 +118,11 @@ func TestVMRunsJSONArtifact(t *testing.T) {
 		t.Fatalf("EncodeJSON failed: %v", err)
 	}
 
-	vm, err := loadTestEngineJSON(data)
+	decoded, err := ir.ReadJSONWithLimits(bytes.NewReader(data), newLoader().validationLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	vm, err := loadTestEngine(decoded)
 	if err != nil {
 		t.Fatalf("load test engine JSON failed: %v", err)
 	}

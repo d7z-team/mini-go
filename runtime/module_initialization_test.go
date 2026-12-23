@@ -73,7 +73,7 @@ func TestModuleInitializationWaitsForAnotherTaskAndPropagatesFailure(t *testing.
 				t.Fatal(err)
 			}
 			cleanupTestInstance(t, instance)
-			module, _ := instance.vm.moduleRegistry().module(dependency.Module.Path)
+			module, _ := instance.vm.revision.Load().modules.module(dependency.Module.Path)
 			machine := &executionMachine{vm: instance.vm}
 			owner := &executionTask{id: 1}
 			if err := machine.initializeModule(owner, nil, module, nil); err != nil {
@@ -131,7 +131,7 @@ func TestModuleInitializationPublishesOnlyAfterFramePreparation(t *testing.T) {
 		t.Fatal(err)
 	}
 	cleanupTestInstance(t, instance)
-	module, ok := instance.vm.moduleRegistry().module(dependency.Module.Path)
+	module, ok := instance.vm.revision.Load().modules.module(dependency.Module.Path)
 	if !ok {
 		t.Fatal("dependency module is missing")
 	}

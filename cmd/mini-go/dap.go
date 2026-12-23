@@ -78,7 +78,7 @@ func launchDAPTarget(ctx context.Context, environment commandEnvironment, config
 		return dap.LaunchTarget{}, err
 	}
 	output := dap.NewOutputBuffer()
-	options, cleanup, err := build.runtimeOptions(launchEnvironment, output.StdoutWriter(), output.StderrWriter(), program, nil)
+	options, cleanup, err := commandInstanceOptions(launchEnvironment, output.StdoutWriter(), output.StderrWriter(), program, nil)
 	if err != nil {
 		return dap.LaunchTarget{}, err
 	}

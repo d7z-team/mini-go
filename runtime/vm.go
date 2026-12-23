@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"hash/maphash"
 	"io"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -231,7 +230,8 @@ var errNilFunctionCall = errors.New("nil function call")
 type InstanceOptions struct {
 	DisabledExtensions ir.Extensions
 	FFI                ffi.Bridge
-	Clock              Clock
+	// Clock overrides the optional host sample and the default elapsed clock.
+	Clock Clock
 	// Entropy reads are serialized. Readers implementing ReadContext receive execution cancellation.
 	Entropy io.Reader
 	Limits  Limits
@@ -244,8 +244,6 @@ type InstanceOptions struct {
 	Debugger     *Debugger
 	GuestProfile GuestProfileOptions
 	taskObserver func(int64, bool, []int64)
-	modules      *moduleRegistry
-	ffiSession   ffi.Session
 }
 
 // GuestProfileOptions enables bounded PC sampling.
@@ -282,42 +280,11 @@ type Limits struct {
 	MaxDynamicTypeBytes int64
 }
 
-func newVMWithOptions(executable *executable, options InstanceOptions) (*vm, error) {
-	if executable == nil {
-		return nil, errors.New("nil executable")
-	}
-	if interval := options.GuestProfile.SampleEvery; interval != 0 && interval&(interval-1) != 0 {
-		return nil, errors.New("guest profile sample interval must be a power of two")
-	}
-	if options.GuestProfile.MaxEntries < 0 {
-		return nil, errors.New("guest profile entry limit cannot be negative")
-	}
-	if options.Parallelism < 0 {
-		return nil, errors.New("instance parallelism cannot be negative")
-	}
-	modules := options.modules.clone()
-	root := newModuleInstance(executable)
-	rootPath := strings.TrimSpace(executable.Artifact.Module.Path)
-	if rootPath != "" {
-		if modules.modules == nil {
-			modules.modules = make(map[string]*moduleInstance)
-		}
-		if existing, exists := modules.modules[rootPath]; exists && existing != root {
-			return nil, fmt.Errorf("module registry already contains root module %q", rootPath)
-		}
-		if err := modules.addModule(root); err != nil {
-			return nil, err
-		}
-	} else {
-		root.registry = modules
-	}
-	if err := bindModuleRequirements(root, modules); err != nil {
-		return nil, err
-	}
+func (p *Program) newVM(options InstanceOptions, origin time.Time) (*vm, error) {
 	limits := normalizeLimits(options.Limits)
 	clock := options.Clock
 	if clock == nil {
-		clock = systemClock{}
+		clock = elapsedClock{base: time.Unix(0, 0), origin: origin}
 	}
 	entropy := options.Entropy
 	if entropy == nil {
@@ -329,7 +296,6 @@ func newVMWithOptions(executable *executable, options InstanceOptions) (*vm, err
 		profileOptions: options.GuestProfile,
 		taskObserver:   options.taskObserver,
 		debugger:       options.Debugger,
-		ffiSession:     options.ffiSession,
 		maxSteps:       limits.MaxSteps,
 		wake:           make(chan struct{}, 1),
 		ownerWake:      make(chan struct{}, 1),
@@ -358,6 +324,14 @@ func newVMWithOptions(executable *executable, options InstanceOptions) (*vm, err
 	machine.valueLayouts.owner = machine
 	machine.heap.onType = machine.valueLayouts.mark
 	machine.heap.onMajor = machine.reclaimManagedLayouts
+	revision, err := machine.newRevision(p, nil, options.DisabledExtensions)
+	if err != nil {
+		return nil, err
+	}
+	if err := bindModuleRequirements(revision.root, revision.modules); err != nil {
+		return nil, err
+	}
+	machine.revision.Store(revision)
 	if machine.debugger == nil {
 		machine.debugger = NewDebugger()
 	}
@@ -369,12 +343,6 @@ func newVMWithOptions(executable *executable, options InstanceOptions) (*vm, err
 	machine.debugger.bound = true
 	machine.debugger.mu.Unlock()
 	machine.breakpointsActive.Store(machine.debugger.hasActiveBreakpoints())
-	revision := &instanceRevision{generation: 1, root: root, modules: modules}
-	machine.revision.Store(revision)
-	for _, module := range modules.modules {
-		module.revision = revision
-		module.vm = machine
-	}
 	return machine, nil
 }
 
@@ -400,17 +368,6 @@ func (vm *vm) runtimeModule() *moduleInstance {
 		return nil
 	}
 	return &moduleInstance{vm: vm}
-}
-
-func (vm *vm) moduleRegistry() *moduleRegistry {
-	if vm == nil {
-		return nil
-	}
-	revision := vm.revision.Load()
-	if revision == nil {
-		return nil
-	}
-	return revision.modules
 }
 
 func (vm *vm) signalWake() {

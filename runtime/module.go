@@ -168,24 +168,6 @@ func newModuleRegistry() *moduleRegistry {
 	return &moduleRegistry{modules: make(map[string]*moduleInstance)}
 }
 
-func (r *moduleRegistry) addExecutable(executable *executable) error {
-	if executable == nil {
-		return errors.New("nil module executable")
-	}
-	path := executable.Artifact.Module.Path
-	if path == "" {
-		return errors.New("module executable missing path")
-	}
-	if r.modules == nil {
-		r.modules = make(map[string]*moduleInstance)
-	}
-	if _, exists := r.modules[path]; exists {
-		return fmt.Errorf("duplicate module %q", path)
-	}
-	instance := newModuleInstance(executable)
-	return r.addModule(instance)
-}
-
 func (r *moduleRegistry) addModule(instance *moduleInstance) error {
 	if instance == nil || instance.executable == nil {
 		return errors.New("nil module")
@@ -224,57 +206,9 @@ func (r *moduleRegistry) module(path string) (*moduleInstance, bool) {
 	return module, ok
 }
 
-func (r *moduleRegistry) clone() *moduleRegistry {
-	out := newModuleRegistry()
-	if r == nil {
-		return out
-	}
-	for _, module := range r.modules {
-		_ = out.addModule(module.clone())
-	}
-	out.revision = r.revision
-	return out
-}
-
-func (m *moduleInstance) clone() *moduleInstance {
-	if m == nil {
-		return nil
-	}
-	constantData := make([]cachedConstant, len(m.constantData))
-	for i := range m.constantData {
-		constantData[i].result.Store(m.constantData[i].result.Load())
-	}
-	cloned := &moduleInstance{
-		interfaceCalls: make([]atomic.Pointer[interfaceCallCache], m.executable.InterfaceCallSites),
-		executable:     m.executable,
-		registry:       m.registry,
-		state:          &moduleState{globals: make(map[string]*slot, len(m.state.globals)), initState: m.state.initState, initErr: m.state.initErr},
-		constantData:   constantData,
-		globalCells:    make([]*slot, len(m.globalCells)),
-	}
-	cloned.state.ready.Store(m.state.initState == moduleReady)
-	if m.state.initState == moduleInitializing {
-		cloned.state.beginInitialization()
-	}
-	for id, globalSlot := range m.state.globals {
-		if globalSlot == nil {
-			cloned.state.globals[id] = nil
-			continue
-		}
-		cell := newSlot(globalSlot.typ, cloned, globalSlot.variadic)
-		if globalSlot.stable != nil {
-			cell.stable = &stableGlobal{}
-		}
-		cell.value, cell.initialized = globalSlot.snapshot()
-		cloned.state.globals[id] = cell
-		if index, ok := m.executable.Globals[id]; ok {
-			cloned.globalCells[index] = cell
-		}
-	}
-	return cloned
-}
-
-func newModuleInstance(executable *executable) *moduleInstance {
+// A fresh instance owns all globals. A patch keeps the cells for globals
+// whose types still match so existing closures see the same storage.
+func newModuleInstance(executable *executable, previous *moduleInstance) *moduleInstance {
 	instance := &moduleInstance{
 		interfaceCalls: make([]atomic.Pointer[interfaceCallCache], executable.InterfaceCallSites),
 		executable:     executable,
@@ -283,42 +217,28 @@ func newModuleInstance(executable *executable) *moduleInstance {
 		globalCells:    make([]*slot, len(executable.Artifact.Globals)),
 		framePools:     make(map[string][]*frame),
 	}
-	globals := make(map[string]*slot, len(executable.Artifact.Globals))
+	if previous != nil {
+		instance.state.initState = previous.state.initState
+		instance.state.initErr = previous.state.initErr
+		instance.state.ready.Store(previous.state.initState == moduleReady)
+	}
 	for i, global := range executable.Artifact.Globals {
-		_, variadic, _ := instance.functionTypeInfo(global.Type)
-		cell := newSlot(instance.runtimeType(global.Type), instance, variadic)
-		globals[global.ID] = cell
+		typ := instance.runtimeType(global.Type)
+		var cell *slot
+		if previous != nil {
+			cell = previous.state.globals[global.ID]
+		}
+		if cell == nil || cell.typ.String() != typ.String() {
+			_, variadic, _ := instance.functionTypeInfo(global.Type)
+			cell = newSlot(typ, instance, variadic)
+			if executable.StableGlobals[global.ID] {
+				cell.stable = &stableGlobal{}
+			}
+		}
+		instance.state.globals[global.ID] = cell
 		instance.globalCells[i] = cell
-		if executable.StableGlobals[global.ID] {
-			cell.stable = &stableGlobal{}
-		}
 	}
-	instance.state.globals = globals
 	return instance
-}
-
-func bindModuleState(executable *executable, previous *moduleInstance) (*moduleInstance, error) {
-	if executable == nil || previous == nil || previous.state == nil {
-		return nil, errors.New("nil module code or state")
-	}
-	bound := newModuleInstance(executable)
-	bound.state = &moduleState{
-		globals:   make(map[string]*slot, len(executable.Artifact.Globals)),
-		initState: previous.state.initState,
-		initErr:   previous.state.initErr,
-	}
-	bound.state.ready.Store(previous.state.initState == moduleReady)
-	for index, global := range executable.Artifact.Globals {
-		newType := bound.runtimeType(global.Type)
-		cell := previous.state.globals[global.ID]
-		if cell == nil || cell.typ.String() != newType.String() {
-			_, variadic, _ := bound.functionTypeInfo(global.Type)
-			cell = newSlot(newType, bound, variadic)
-		}
-		bound.state.globals[global.ID] = cell
-		bound.globalCells[index] = cell
-	}
-	return bound, nil
 }
 
 func (m *moduleInstance) constantValueAt(index int) (vmValue, error) {

@@ -45,8 +45,9 @@ func RouteUnavailable() bool {
 	return data == nil && errors.Is(err, ffi.ErrRouteUnavailable)
 }
 
-func ClockUnix() int64 {
-	return time.Now().Unix()
+func ClockUnixNano() int64 {
+	time.Sleep(time.Millisecond)
+	return time.Now().UnixNano()
 }
 
 func EntropyBytes() int {

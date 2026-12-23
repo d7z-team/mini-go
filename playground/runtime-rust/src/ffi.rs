@@ -258,6 +258,15 @@ pub trait Session: Send + Sync {
 }
 
 pub trait Bridge: Send + Sync {
+    /// Optional host-authorized time source, queried before module initialization.
+    fn sample_clock(
+        &self,
+        _session: &dyn Session,
+        _cancel: &Cancellation,
+        _max_bytes: usize,
+    ) -> Result<Option<crate::environment::ElapsedClock>, RuntimeError> {
+        Ok(None)
+    }
     fn open(&self, cancellation: Cancellation) -> Result<Box<dyn Session>, RuntimeError>;
     fn capabilities(&self) -> Vec<String> {
         Vec::new()

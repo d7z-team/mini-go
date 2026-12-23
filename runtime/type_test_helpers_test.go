@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/d7z-team/mini-go/compiler/types"
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
@@ -210,25 +211,32 @@ func loadTestEngine(artifact ir.Artifact) (*vm, error) {
 	return loadTestEngineWithOptions(artifact, InstanceOptions{})
 }
 
-func loadTestEngineWithOptions(artifact ir.Artifact, options InstanceOptions) (*vm, error) {
+func loadTestEngineWithOptions(artifact ir.Artifact, options InstanceOptions, dependencies ...ir.Artifact) (*vm, error) {
 	attachRuntimeTestTypeNodes(&artifact)
-	executable, err := newLoader().load(artifact)
+	loader := newLoader()
+	root, err := loader.load(artifact)
 	if err != nil {
 		return nil, err
 	}
-	machine, err := newVMWithOptions(executable, options)
-	if err == nil {
-		machine.revision.Load().symbols = testSymbolIndex(&artifact)
+	path := artifact.Module.Path
+	code := &programCode{
+		image: ir.ExecutionImage{Root: path}, root: root,
+		modules: map[string]*executable{path: root}, moduleOrder: []string{path},
 	}
-	return machine, err
+	for _, dependency := range dependencies {
+		module, err := loader.load(dependency)
+		if err != nil {
+			return nil, err
+		}
+		code.modules[dependency.Module.Path] = module
+		code.moduleOrder = append(code.moduleOrder, dependency.Module.Path)
+	}
+	program := &Program{code: code, symbols: testSymbolIndex(&artifact)}
+	return program.newVM(options, time.Now())
 }
 
-func loadTestEngineJSON(data []byte) (*vm, error) {
-	executable, err := newLoader().loadJSON(data)
-	if err != nil {
-		return nil, err
-	}
-	return newVMWithOptions(executable, InstanceOptions{})
+func (r *moduleRegistry) addExecutable(code *executable) error {
+	return r.addModule(newModuleInstance(code, nil))
 }
 
 func testValueMatches(got, want vmValue) bool {

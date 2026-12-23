@@ -272,22 +272,8 @@ func (vm *vm) prepareScheduledFunction(module *moduleInstance, functionID string
 	return nil
 }
 
-func (vm *vm) prepareRootInitialization() (int64, bool, error) {
-	if vm == nil {
-		return 0, false, errors.New("nil VM")
-	}
-	root := vm.rootModule()
-	if root == nil || root.executable == nil {
-		return 0, false, errors.New("nil root module")
-	}
-	if root.state.initState == moduleReady {
-		return 0, false, nil
-	}
-	if _, ok := root.executable.Functions[moduleInitFunctionID]; !ok {
-		root.state.initState = moduleReady
-		root.state.ready.Store(true)
-		return 0, false, nil
-	}
+func (vm *vm) prepareRootInitialization(revision *instanceRevision) (int64, error) {
+	root := revision.root
 	scopeID := vm.beginRun()
 	contextID := vm.nextSpawnExecutionContextID()
 	machine := vm.machine
@@ -296,7 +282,7 @@ func (vm *vm) prepareRootInitialization() (int64, bool, error) {
 		vm.machine = machine
 	}
 	if err := machine.admitTask(); err != nil {
-		return 0, false, err
+		return 0, err
 	}
 	scope := machine.newScope(scopeID, contextID, false, root.revision)
 	task := &executionTask{id: contextID, scope: scope, budget: scope.budget}
@@ -308,10 +294,10 @@ func (vm *vm) prepareRootInitialization() (int64, bool, error) {
 		machine.foreground = nil
 		delete(machine.scopes, scopeID)
 		vm.finishForeground()
-		return 0, false, err
+		return 0, err
 	}
 	machine.pushRunnable(task)
-	return scopeID, true, nil
+	return scopeID, nil
 }
 
 func (machine *executionMachine) run(instructionBudget int) (outcome runOutcome) {

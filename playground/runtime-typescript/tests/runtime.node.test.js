@@ -10,6 +10,132 @@ import { mutableImage, runtimeVector, sealImage } from "./support/runtime-vector
 import { root, startPeer } from "./support/peer.js";
 import * as nativeBindings from "../../../testdata/rpc/generated/typescript/service";
 
+test(
+  "Worker anchors time before initialization and keeps it across disconnect and patch",
+  { timeout: 30000 },
+  async (t) => {
+    const address = await startPeer(t);
+    const url = address.replace("http", "ws") + "/rpc";
+    const bytes = runtimeVector("instance_clock").bytes;
+    const fallbackContracts = [nativeRPC.ClockContract];
+    for (const [options, endpoint, expected, samples = 0] of [
+      [{}, "?clock=fixed", 42n],
+      [{ fallbackContracts: [] }, "?clock=fixed", 42n],
+      [{ fallbackContracts: [nativeBindings.LaboratoryContract] }, "?clock=fixed", 42n],
+      [{ clock: { seconds: 4n * 86400n, nanoseconds: 0 }, fallbackContracts }, "?clock=fixed", 46n],
+      [{ fallbackContracts }, "", 42n],
+      [{ fallbackContracts }, "?clock=fixed", 45n, 1],
+    ]) {
+      const events = [];
+      const vm = await createRuntime(bytes, {
+        ...options,
+        rpcUrl: url + endpoint,
+        rpcObserver: (e) => events.push(e),
+      });
+      try {
+        if (samples) assert.ok((await fetch(address + "/disconnect")).ok);
+        for (const level of samples ? [2, 1] : [2]) {
+          if (level === 1) await vm.patch(runtimeVector("instance_clock", level).bytes);
+          const call = vm.start("default");
+          assert.equal((await call.result).roots[0].data.Integer, expected);
+          await call.settled;
+        }
+        assert.equal(
+          events.filter((e) => e.method === "std.time.v1::Clock.Sample").length,
+          samples,
+        );
+        await vm.close();
+      } finally {
+        vm.terminate();
+      }
+    }
+    await assert.rejects(createRuntime(bytes, { fallbackContracts }), /rpcUrl/);
+    const incompatible = structuredClone(nativeRPC.ClockContract);
+    incompatible.methods[0].contractHash = "0".repeat(64);
+    await assert.rejects(
+      createRuntime(bytes, { fallbackContracts: [incompatible], rpcUrl: url }),
+      /contract does not match/,
+    );
+    await assert.rejects(
+      createRuntime(bytes, {
+        fallbackContracts,
+        rpcUrl: url + "?clock=wait",
+        limits: { maxFfiBytes: 1 },
+      }),
+      /clock request exceeds FFI budget/,
+    );
+    await assert.rejects(
+      createRuntime(bytes, {
+        clock: { seconds: 0n, nanoseconds: -1 },
+        providerModule:
+          "data:text/javascript," +
+          encodeURIComponent('export function close() { throw new Error("cleanup failed"); }'),
+        rpcUrl: url,
+      }),
+      /invalid clock sample/,
+    );
+    await assert.rejects(
+      createRuntime(bytes, { fallbackContracts, rpcUrl: url + "?clock=invalid" }),
+      /invalid clock sample/,
+    );
+    await assert.rejects(
+      createRuntime(bytes, { fallbackContracts, rpcUrl: url + "?clock=unsupported" }),
+      /sample unavailable/,
+    );
+  },
+);
+
+test(
+  "Worker restricts guest RPC bindings to the declared methods",
+  { timeout: 15000 },
+  async (t) => {
+    const address = await startPeer(t);
+    const rpcUrl = address.replace("http", "ws") + "/rpc";
+    const bytes = await readFile(path.join(root, "testdata/rpc/images/call.json.gz"));
+    for (const contracts of [[], [nativeBindings.LaboratoryContract]]) {
+      const events = [];
+      const vm = await createRuntime(bytes, {
+        rpcUrl,
+        rpcObserver: (event) => events.push(event),
+        fallbackContracts: [nativeRPC.ClockContract, ...contracts],
+      });
+      try {
+        const call = vm.start("default");
+        if (contracts.length) {
+          assert.equal((await call.result).roots[0].data.Integer, 42n);
+          await call.settled;
+          assert.ok(events.some((e) => e.method.endsWith("::Laboratory.Echo")));
+        } else {
+          // The fixture panics on a failed bind, before it can call Echo.
+          await assert.rejects(call.result, { code: "panic" });
+          await assert.rejects(call.settled, { code: "panic" });
+          assert.deepEqual(events, []);
+        }
+        await vm.close();
+      } finally {
+        vm.terminate();
+      }
+    }
+  },
+);
+
+test("Worker cancellation releases an in-flight clock request", { timeout: 15000 }, async (t) => {
+  const address = await startPeer(t);
+  const controller = new AbortController();
+  const rpcUrl = address.replace("http", "ws") + "/rpc?clock=wait";
+  const event = async () => (await fetch(address + "/clock-event", { signal: t.signal })).text();
+  const pending = createRuntime(runtimeVector("instance_clock").bytes, {
+    fallbackContracts: [nativeRPC.ClockContract],
+    rpcUrl,
+    signal: controller.signal,
+  });
+  const rejection = assert.rejects(pending, /canceled by caller/);
+  assert.equal(await event(), "started");
+  controller.abort(new Error("canceled by caller"));
+  await rejection;
+  assert.equal(await event(), "canceled");
+});
+
 test("string inputs retain only the supplied byte range", () => {
   const data = Uint8Array.of(1, 255, 0, 128, 97, 2);
   const value = values.string(data.subarray(1, 5));

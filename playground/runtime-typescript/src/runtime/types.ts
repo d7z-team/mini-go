@@ -40,5 +40,7 @@ export interface Options extends VMOptions {
   /** Override the browser Worker entry URL when deploying assets separately. */
   workerUrl?: string | URL;
   rpcUrl?: string;
+  /** Restrict RPC bindings to the exact methods of these contracts. */
+  fallbackContracts?: readonly import("../rpc/types").RPCContract[];
   rpcOptions?: RPCOptions;
 }

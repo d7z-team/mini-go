@@ -116,6 +116,14 @@ executor.shutdown(&Cancellation::default())?;
 将实现 `ffi::Bridge` 的共享宿主放入 `InstanceOptions::bridge`。Bridge 回调应快速返回，不能同步重入
 同一实例；阻塞 I/O 交给宿主的有界执行器，再通过 `Completion` 交付结果。
 
+[实例时钟](../../USAGE.md#实例时钟)默认从 Unix 纪元开始计时。共享实例和 `instance::Instance::with_options` 都优先使用 `InstanceOptions.clock` 注入的时钟。
+启用 `stdlib-host` 后，可选择以下授时来源。
+
+- 本地优先。将 `stdlib_host::clock::provider(Arc::new(environment::SystemClock::default()))?` 加入 `HostBuilder.providers`。
+- 远端需设置 `builder.rpc.fallback` 和 `builder.fallback_contracts = Some(vec![stdlib_host::clock_binding::ClockClient::contract()])`。列表限定所有回退方法，空列表禁用回退。
+
+授时与模块初始化在同步构造期间完成。Tokio 应用应通过 `rpc::VmExecutor::run` 执行构造和关闭。
+
 `InstanceOptions::entropy` 由实例的有界工作队列串行读取。实现 `Entropy::read_cancelable` 可中断阻塞读取；关闭实例会等待该工作线程退出。短读伴随错误时，调用方仍收到已读取的前缀。
 
 启用 `stdlib-host` 后，`HostBuilder` 可以装配 console、environment 和内存文件系统。实例只拥有自己的

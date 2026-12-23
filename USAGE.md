@@ -215,7 +215,7 @@ func runApp(ctx context.Context, sources workspace.SourceSet, extensions extensi
 Go VM 在宿主进程内执行。实例隔离覆盖 VM 状态，计费覆盖受管存储。进程内存、系统调用与宿主权限由部署环境管理。
 运行不可信代码时，应在受限的独立进程中隔离执行端。
 
-CLI 按程序及其依赖启用标准流、以工作目录（`-C`）为根的文件系统、环境快照和 [Unix 本地命令](#外部命令)。
+CLI 按程序及其依赖启用本地时钟、标准流、以工作目录（`-C`）为根的文件系统、环境快照和 [Unix 本地命令](#外部命令)。
 **请只用 CLI 运行可信的脚本、测试和调试目标。**
 
 Go 嵌入时，纯计算可使用空的 `InstanceOptions`。`Engine.AvailableHostCapabilities()` 列出源码库声明的能力。
@@ -247,27 +247,56 @@ _, err = instance.CallMain(ctx)
 return err
 ```
 
-用 `host.DefaultOptions.Capabilities` 选择标准服务，`Providers` 追加自定义服务，进程服务单独配置。
-`Fallback` 处理本地未实现的绑定。实例化时，Host 只声明本地 Provider 提供的能力。
+用 `host.DefaultOptions.Capabilities` 选择本地标准服务，`Providers` 追加自定义服务。Host 只声明本地服务提供的能力。
+本地绑定返回 `unimplemented` 时，`host.New` 和 `host.NewDefault` 才会尝试 `Fallback`。
+
+Go 宿主默认只允许普通业务服务回退。设置 `FallbackContracts` 后，回退范围限于列表中精确匹配的契约方法，空列表禁用回退。
+下面的配置允许远端授时和进程服务。若还需要其他业务服务，请一并列出其生成契约。
+
+```go
+bridge, err := host.New(host.Options{
+	Fallback:          endpoint,
+	FallbackContracts: []rpc.Contract{clock.ClockContract(), exechost.ProcessContract()},
+})
+if err != nil {
+	return err
+}
+defer bridge.Close()
+```
 
 | 能力 | 配置与默认行为 |
 | --- | --- |
+| `clock` | 加入 `Capabilities` 启用本机授时，见[实例时钟](#实例时钟) |
 | `console` | `Stdin` 为 nil 时读到 EOF，`Stdout` 或 `Stderr` 为 nil 时丢弃对应输出。调用方管理这些流 |
 | `filesystem` | `Directory` 指向可由 `os.OpenRoot` 打开的目录 |
 | `environment` | `Environ` 为 nil 时复制宿主环境，传 `[]string{}` 提供空环境 |
-| `exec` | 默认关闭。设置 `Exec` 启用本地执行，或设置 `Fallback` 和 `AllowRemoteExec: true` 启用远端执行，见[外部命令](#外部命令) |
+| `exec` | 设置 `Exec` 启用本地执行，默认关闭，见[外部命令](#外部命令) |
 
 两种 Host 都接受 `Limits`、`MaxSessions`、`Budget`、`Observer` 和 `Interceptors`，详见 [RPC 容量](RPC.md#容量与大文件传输)。
 Go 的零值限制使用默认值，负数会使构造失败。每个实例默认允许 8 MiB 在途 FFI 字节。
 请求按路由的 UTF-8 字节数和载荷长度计费，回复也占用同一额度，直到实例接收或丢弃回复。
 `ffi.NewMux` 按精确路由转发具名调用。
 
-`InstanceOptions.Clock` 和 `Entropy` 可分别注入时钟和熵源。熵源在实例内串行读取，其他任务可继续运行。
+`InstanceOptions.Entropy` 可注入熵源。熵源在实例内串行读取，其他任务可继续运行。
 实现 `ReadContext(context.Context, []byte) (int, error)` 可响应取消。使用普通 `io.Reader` 时，实例关闭会等待读取返回。
 
 Instance 只拥有自己打开的 FFI 会话。创建方先关闭各实例，再关闭共享 Host。
 Host 构造函数接管传入和工厂成功返回的 Provider，构造失败或 Host 关闭时逆序调用非空的 `Provider.Close`。
 工厂负责清理自身失败时的资源，外部共享客户端由创建方关闭。
+
+### 实例时钟
+
+嵌入时，`time.Now()` 默认返回 Unix 纪元（1970-01-01 00:00:00 UTC）加上实例创建后单调经过的时间。
+等待、休眠和暂停期间继续计时，跨调用与热更新保持连续。新实例重新计时。与外部时间戳比较时需使用相同的时间基准。
+
+- `runtime.InstanceOptions.Clock` 优先级最高。确定性测试可注入 `runtime.NewManualClock`。
+- CLI 的 `run`、`test` 和调试默认使用本机时间。Go 嵌入时可在 `host.DefaultOptions.Capabilities` 中加入 `"clock"`，或通过 `clock.NewClockProvider` 安装自定义来源。
+- 远端授时需同时配置 `Fallback` 和 `FallbackContracts` 中的 `clock.ClockContract()`。本地服务优先。没有授时来源或绑定返回 `unimplemented` 时，实例使用相对时间。
+
+未注入时钟且初始镜像含取时指令时，宿主在模块初始化前通过[时钟契约](stdlib/host/clock/clock.mrpc)采样一次并释放绑定。
+从收到样本起，实例按本地单调时间推进。断线后继续计时，网络延迟和时钟漂移不会自动校正。
+授权失败、采样错误、非法纳秒、取消或超时会终止实例创建。授时最多等待 10 秒，调用方和 Go 的 `MaxScopeDuration` 可缩短期限。
+普通时间运算和定时器无需连接。宿主执行和 RPC 期限独立计时。
 
 ### 外部命令
 
@@ -295,11 +324,9 @@ func main() {
 }
 ```
 
-`run` 和 `test` 单独指定 `-rpc` 时仍在本地执行命令。加上 `-exec-remote` 后，程序查找、启动和默认环境都由远端服务提供。
-DAP 使用本地服务。MRPC 控制服务绑定，系统权限取决于执行端的部署。
+Unix 上的 `run`、`test` 和 DAP 使用本地进程服务。指定 `-rpc` 时仍优先使用本地服务。系统权限取决于执行端的部署。
 
-Go 嵌入可用 `host.New` 注入自定义 provider。设置 `AllowRemoteExec: true` 必须提供 `Fallback`。
-`host.NewDefault` 的本地与远端执行互斥。
+Go 嵌入可用 `host.New` 注入自定义 Provider。本地进程服务优先，已绑定的执行请求失败时不会改在远端重试。
 [本地配置](stdlib/host/exec/provider.go)中，`Exec.Directory` 默认沿用 `DefaultOptions.Directory`，`Exec.Environ` 独立配置。
 
 - `Programs` 为 nil 时允许任意程序和工作目录。传入绝对路径列表可限定程序，并将工作目录限制在 `Directory` 及其子目录。空列表仅开放管道。
@@ -518,7 +545,7 @@ Mini-Go 的语言、Unicode 数据与标准库版本独立于宿主 Go。标准�
 | 文件与环境 | `os` 使用实例的文件系统和环境。缺少环境服务时，`os.LookupEnv` 返回空字符串和 `false` |
 | 外部命令 | [`os/exec`](docs/reference/packages/os/exec.md) 通过[进程服务](#外部命令)运行，`syscall` 提供进程相关数据类型和信号 |
 | 网络 | `net` 提供 `Addr`、`Conn` 接口与内存连接 `net.Pipe` |
-| 时间与编码 | `time.Local` 默认采用 UTC。`encoding/json` 使用 Go 的 v1 语义 |
+| 时间与编码 | `time.Now()` 使用[实例时钟](#实例时钟)，`time.Local` 默认采用 UTC。`encoding/json` 使用 Go 的 v1 语义 |
 | 反射 | `reflect.Value.Pointer` 和 `fmt` 的 `%p` 使用实例内的标识。nil 对应零，切片按起点标识。该值不能用于访问宿主内存 |
 
 [`reflect.Value.Bytes`](docs/reference/packages/reflect.md) 返回共享存储的视图，适用于元素种类为 `Uint8` 的切片和可寻址数组。

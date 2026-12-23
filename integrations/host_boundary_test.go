@@ -11,6 +11,7 @@ import (
 	minigo "github.com/d7z-team/mini-go"
 	"github.com/d7z-team/mini-go/compiler/target"
 	minigoruntime "github.com/d7z-team/mini-go/runtime"
+	"github.com/d7z-team/mini-go/stdlib/host"
 )
 
 func TestEmbeddedInstanceHostBoundaryWithoutFFI(t *testing.T) {
@@ -30,7 +31,7 @@ func TestEmbeddedInstanceHostBoundaryWithoutFFI(t *testing.T) {
 		minigo.EntryPoint{Name: "file-write", Function: "FileWriteUnavailable"},
 		minigo.EntryPoint{Name: "console", Function: "ConsoleUnavailable"},
 		minigo.EntryPoint{Name: "route", Function: "RouteUnavailable"},
-		minigo.EntryPoint{Name: "clock", Function: "ClockUnix"},
+		minigo.EntryPoint{Name: "clock", Function: "ClockUnixNano"},
 		minigo.EntryPoint{Name: "entropy", Function: "EntropyBytes"},
 		minigo.EntryPoint{Name: "embedded", Function: "Embedded"},
 		minigo.EntryPoint{Name: "set-state", Function: "SetState"},
@@ -40,6 +41,7 @@ func TestEmbeddedInstanceHostBoundaryWithoutFFI(t *testing.T) {
 	if err != nil || !checked.OK() || program == nil {
 		t.Fatalf("compile: diagnostics=%+v err=%v", checked.Diagnostics, err)
 	}
+	created := time.Now()
 	instance, err := program.Instantiate(t.Context(), minigoruntime.InstanceOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -79,11 +81,31 @@ func TestEmbeddedInstanceHostBoundaryWithoutFFI(t *testing.T) {
 		t.Fatalf("host file after guest execution = %q, err=%v", data, err)
 	}
 	t.Run("clock", func(t *testing.T) {
-		before := time.Now().Unix()
-		value := call(t, "clock")
-		after := time.Now().Unix()
-		if got, ok := value.Int64(); !ok || got < before || got > after {
-			t.Fatalf("guest wall clock = %#v, host interval = [%d, %d]", value, before, after)
+		first, ok := call(t, "clock").Int64()
+		second, valid := call(t, "clock").Int64()
+		if !ok || !valid || first < 0 || second <= first || second > time.Since(created).Nanoseconds() {
+			t.Fatalf("guest elapsed clock = %d, %d", first, second)
+		}
+	})
+	t.Run("authorized wall clock", func(t *testing.T) {
+		bridge, err := host.NewDefault(host.DefaultOptions{Capabilities: []string{"clock"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer bridge.Close()
+		before := time.Now().UnixNano()
+		authorized, err := program.Instantiate(t.Context(), minigoruntime.InstanceOptions{FFI: bridge})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer authorized.Close()
+		result, err := authorized.Call(t.Context(), "clock")
+		after := time.Now().UnixNano()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := result.Values[0].Int64(); !ok || got < before || got > after {
+			t.Fatalf("guest wall clock = %d, host interval = [%d, %d]", got, before, after)
 		}
 	})
 	t.Run("entropy", func(t *testing.T) {

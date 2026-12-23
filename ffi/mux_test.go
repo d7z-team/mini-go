@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 type blockingMuxSession struct {
@@ -254,16 +255,28 @@ func (b *namedBridge) StartImport(_ context.Context, in Invocation, done Complet
 	return nil, nil
 }
 
-func TestMuxImportRoutesAndClosedState(t *testing.T) {
+func (b *namedBridge) SampleClock(_ context.Context, maxBytes int64) (*ClockSample, error) {
+	return &ClockSample{Wall: time.Unix(maxBytes, 0)}, nil
+}
+
+func TestMuxForwardsOptionalMethodsUntilShutdown(t *testing.T) {
 	ctx := t.Context()
 	named := &namedBridge{muxTestSession{owner: &muxTestBridge{}}}
-	mux, err := NewMux(MuxRoute{Route: "named", Bridge: named}, MuxRoute{Route: "bytes", Bridge: &muxTestBridge{}})
+	child, err := NewMux(MuxRoute{Route: "bytes", Bridge: &muxTestBridge{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux, err := NewMux(MuxRoute{Route: "named", Bridge: named}, MuxRoute{Route: "bytes", Bridge: child})
 	if err != nil {
 		t.Fatal(err)
 	}
 	session, err := mux.Open(ctx)
 	if err != nil {
 		t.Fatal(err)
+	}
+	clock := session.(ClockSession)
+	if sample, err := clock.SampleClock(ctx, 42); err != nil || sample == nil || sample.Wall.Unix() != 42 {
+		t.Fatalf("nested mux sample = %v, %v", sample, err)
 	}
 	imports := session.(ImportSession)
 	call := func(route string) error {
@@ -282,6 +295,9 @@ func TestMuxImportRoutesAndClosedState(t *testing.T) {
 	}
 	if err := session.Shutdown(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := clock.SampleClock(ctx, 42); err == nil {
+		t.Fatal("closed mux sampled its provider")
 	}
 	if err := call("named"); err == nil || errors.Is(err, ErrRouteUnavailable) {
 		t.Fatalf("closed mux allows fallback: %v", err)

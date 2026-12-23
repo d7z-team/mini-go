@@ -12,6 +12,7 @@ package minigo
 
 //go:generate go run ./cmd/mini-go-dev vscode-grammar -out-dir vscode-ext/syntaxes
 
+//go:generate go run ./cmd/mini-go rpc generate -go-out stdlib/host/clock/binding_gen.go -rust-out playground/runtime-rust/src/stdlib_host/clock_generated.rs -ts-out playground/runtime-typescript/src/runtime/clock.generated.ts stdlib/host/clock/clock.mrpc
 //go:generate go run ./cmd/mini-go rpc generate -mgo-out stdlib/src/goimpl/process/process_mrpc_gen.mgo -go-out stdlib/host/exec/binding_gen.go stdlib/host/exec/process.mrpc
 //go:generate go run ./cmd/mini-go rpc generate -mgo-out stdlib/src/goimpl/stdio/console_mrpc_gen.mgo -go-out stdlib/host/console/binding_gen.go -rust-out playground/runtime-rust/src/stdlib_host/console_generated.rs stdlib/host/console/console.mrpc
 //go:generate go run ./cmd/mini-go rpc generate -mgo-out stdlib/src/os/os_mrpc_gen.mgo -go-out stdlib/host/os/binding_gen.go -rust-out playground/runtime-rust/src/stdlib_host/os_generated.rs stdlib/host/os/types.mrpc stdlib/host/os/filesystem.mrpc stdlib/host/os/environment.mrpc

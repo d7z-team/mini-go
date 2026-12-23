@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -68,33 +67,15 @@ func TestExecRouting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	binder, err := rpc.NewLocalBinder(rpc.LocalBinderOptions{}, provider)
-	if err != nil {
-		t.Fatal(err)
-	}
-	server, err := gateway.NewServer(binder, gateway.ServerOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	httpServer := httptest.NewServer(server)
-	defer httpServer.Close()
-	defer func() { _ = server.Shutdown(context.Background()) }()
-	address := "ws" + strings.TrimPrefix(httpServer.URL, "http") + "/rpc"
+	address := testCommandGateway(t, provider)
 	t.Setenv("HELPER_NAME", filepath.Base(helper))
 	environment := testCommandEnvironment(t, dir)
 	local := "cli-only\n" + environment.workingDir
-	for _, test := range []struct {
-		args []string
-		want string
-	}{
-		{nil, local},
-		{[]string{"-rpc", address}, local},
-		{[]string{"-rpc", address, "-exec-remote"}, "remote\n"},
-	} {
+	for _, args := range [][]string{nil, {"-rpc", address}} {
 		var out bytes.Buffer
-		err := runProgram(environment, append(test.args, "main.mgo"), &out, &out)
-		if err != nil || out.String() != test.want {
-			t.Fatalf("%v: got %q, %v", test.args, out.String(), err)
+		err := runProgram(environment, append(args, "main.mgo"), &out, &out)
+		if err != nil || out.String() != local {
+			t.Fatalf("%v: got %q, want %q, err=%v", args, out.String(), local, err)
 		}
 	}
 	t.Run("test", func(t *testing.T) {

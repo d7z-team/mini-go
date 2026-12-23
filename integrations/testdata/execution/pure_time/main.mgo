@@ -1,0 +1,7 @@
+package main
+
+import "time"
+
+func Main() int {
+	return int(time.Unix(42, 0).Unix())
+}

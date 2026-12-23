@@ -21,7 +21,6 @@ type instanceRevision struct {
 	root            *moduleInstance
 	modules         *moduleRegistry
 	moduleOrder     []*moduleInstance
-	entries         map[string]string
 	entry           string
 	pins            int
 	rootRetained    bool
@@ -142,8 +141,6 @@ func (revision *instanceRevision) releasePayloadLocked() {
 	revision.modules = nil
 	clear(revision.moduleOrder)
 	revision.moduleOrder = nil
-	clear(revision.entries)
-	revision.entries = nil
 }
 
 func (code *programCode) bindOperations(disabled ir.Extensions) []bool {
@@ -155,55 +152,27 @@ func (code *programCode) bindOperations(disabled ir.Extensions) []bool {
 	return available
 }
 
-func (vm *vm) installInitialRevision(program *Program, disabled ir.Extensions) error {
+func (vm *vm) newRevision(program *Program, previous *instanceRevision, disabled ir.Extensions) (*instanceRevision, error) {
 	code := program.code
-	entryFunction := ""
-	if entry, ok := code.image.DefaultEntry(); ok {
-		entryFunction = code.entries[entry.Name]
-	}
 	revision := &instanceRevision{
 		availableOps: code.bindOperations(disabled), disabledOps: disabled,
-		owner: vm, generation: 1, code: code, symbols: program.symbols, root: vm.rootModule(), modules: vm.moduleRegistry(),
-		moduleOrder: make([]*moduleInstance, len(code.moduleOrder)), entries: cloneEntries(code.entries), entry: entryFunction,
+		owner: vm, generation: 1, code: code, symbols: program.symbols,
+		modules: newModuleRegistry(), moduleOrder: make([]*moduleInstance, len(code.moduleOrder)),
 	}
-	for _, module := range revision.modules.modules {
-		module.revision = revision
+	var oldModules *moduleRegistry
+	if previous != nil {
+		revision.generation = previous.generation + 1
+		oldModules = previous.modules
 	}
-	for index, path := range code.moduleOrder {
-		revision.moduleOrder[index], _ = revision.modules.module(path)
-	}
-	vm.revision.Store(revision)
-	_, err := revision.ensureManagedAnchor()
-	return err
-}
-
-func newInstanceRevision(program *Program, previous *instanceRevision, generation uint64) (*instanceRevision, error) {
-	code := program.code
-	registry := newModuleRegistry()
-	entryFunction := ""
 	if entry, ok := code.image.DefaultEntry(); ok {
-		entryFunction = code.entries[entry.Name]
-	}
-	revision := &instanceRevision{
-		availableOps: code.bindOperations(previous.disabledOps), disabledOps: previous.disabledOps,
-		owner: previous.owner, generation: generation, code: code, symbols: program.symbols, modules: registry,
-		moduleOrder: make([]*moduleInstance, len(code.moduleOrder)), entries: cloneEntries(code.entries), entry: entryFunction,
+		revision.entry = code.entries[entry.Name]
 	}
 	for index, path := range code.moduleOrder {
-		executable := code.modules[path]
-		var module *moduleInstance
-		if oldModule, ok := previous.modules.module(path); ok {
-			var err error
-			module, err = bindModuleState(executable, oldModule)
-			if err != nil {
-				return nil, err
-			}
-		} else {
-			module = newModuleInstance(executable)
-		}
+		old, _ := oldModules.module(path)
+		module := newModuleInstance(code.modules[path], old)
 		module.revision = revision
-		module.vm = previous.root.vm
-		if err := registry.addModule(module); err != nil {
+		module.vm = vm
+		if err := revision.modules.addModule(module); err != nil {
 			return nil, err
 		}
 		revision.moduleOrder[index] = module
@@ -215,14 +184,6 @@ func newInstanceRevision(program *Program, previous *instanceRevision, generatio
 		return nil, errors.New("target revision has no root module")
 	}
 	return revision, nil
-}
-
-func cloneEntries(entries map[string]string) map[string]string {
-	out := make(map[string]string, len(entries))
-	for name, function := range entries {
-		out[name] = function
-	}
-	return out
 }
 
 // Revision returns the revision currently used for new calls.

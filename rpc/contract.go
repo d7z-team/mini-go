@@ -67,7 +67,9 @@ type Contract struct {
 // Missing methods are unimplemented; a declared ID with a different contract
 // is a failed precondition. This checks declarations, not service health.
 func CheckMethodSupport(available, required []Method) error {
-	if len(required) == 0 {
+	// A single matching method needs no index. On a miss, keep the same
+	// distinction between a missing method and a mismatched contract.
+	if len(required) == 0 || len(required) == 1 && slices.Contains(available, required[0]) {
 		return nil
 	}
 	exact := make(map[Method]struct{}, len(available))

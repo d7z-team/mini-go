@@ -1,10 +1,13 @@
 package runtime
 
 import (
+	"context"
 	"errors"
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/d7z-team/mini-go/ffi"
 )
 
 // Clock supplies wall time and alarms to one Instance. Implementations may use
@@ -19,12 +22,36 @@ type ClockTimer interface {
 	Stop() bool
 }
 
-type systemClock struct{}
+type elapsedClock struct {
+	base, origin time.Time
+}
 
-func (systemClock) Now() time.Time { return time.Now() }
+func (c elapsedClock) Now() time.Time { return c.base.Add(time.Since(c.origin)) }
 
-func (systemClock) AfterFunc(duration time.Duration, callback func()) ClockTimer {
+func (elapsedClock) AfterFunc(duration time.Duration, callback func()) ClockTimer {
 	return time.AfterFunc(duration, callback)
+}
+
+// Sample before starting guest code. The setup deadline uses host time
+// independently of the clock that will drive the instance.
+func (vm *vm) sampleClock(ctx context.Context, source ffi.ClockSession) error {
+	timeout := 10 * time.Second
+	if limit := vm.limits.MaxScopeDuration; limit > 0 {
+		timeout = min(timeout, limit)
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	sample, err := source.SampleClock(ctx, vm.limits.MaxBoundaryBytes)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		return err
+	}
+	if sample != nil {
+		vm.clock = elapsedClock{base: sample.Wall, origin: sample.Received}
+	}
+	return nil
 }
 
 type manualAlarm struct {

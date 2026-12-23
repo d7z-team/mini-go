@@ -21,7 +21,7 @@
 | --- | --- |
 | Engine / 编译会话 | 源码注册、配置与增量输入 |
 | Program | 可共享的不可变代码、类型元数据、执行计划与符号 |
-| Instance | 全局变量、模块初始化、代码版本、调度器、限额与 FFI 会话 |
+| Instance | 全局变量、模块初始化、代码版本、时钟、调度器、限额与 FFI 会话 |
 | Execution / scope | 一次入口及其派生任务、定时器、宿主调用与累计费用 |
 | Task | 帧、局部值、defer 与等待状态 |
 
@@ -34,6 +34,7 @@
 ## FFI 与 RPC
 
 VM 通过 [ffi.Bridge](ffi/ffi.go) 调用宿主。每个实例拥有独立会话，异步结果经所属实例的事件队列交付。
+[实例时钟](USAGE.md#实例时钟)在模块初始化前选定。Program 只记录是否含取时指令，获授权的会话可提供一次时间样本。VM 只在本地读取时钟。
 独立的 `.mrpc` 契约在编辑和[生成绑定](tooling/mrpc/gen/)时共用 [MRPC](tooling/mrpc/) 解析与校验。生成的 `.mgo` 绑定与应用一起编译。
 
 [extension.Set](extension/extension.go) 提供编译源码和宿主服务工厂。[stdlib/host](stdlib/host/) 按[宿主配置](USAGE.md#宿主能力)装配和关闭 provider。

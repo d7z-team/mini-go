@@ -32,7 +32,7 @@ func loadCommandProgram(prepared compiler.PrepareResult, options runtimepkg.Load
 	return program.WithSymbols(*prepared.Symbols)
 }
 
-func (build *buildContext) runtimeOptions(environment commandEnvironment, stdout, stderr io.Writer, program *runtimepkg.Program, endpoint *rpc.Endpoint) (runtimepkg.InstanceOptions, func(context.Context) error, error) {
+func commandInstanceOptions(environment commandEnvironment, stdout, stderr io.Writer, program *runtimepkg.Program, endpoint *rpc.Endpoint) (runtimepkg.InstanceOptions, func(context.Context) error, error) {
 	capabilities := program.RequiredHostCapabilities()
 	hints := stdlib.PackageCapabilities()
 	for _, path := range program.PackagePaths() {
@@ -44,17 +44,16 @@ func (build *buildContext) runtimeOptions(environment commandEnvironment, stdout
 		return runtimepkg.InstanceOptions{}, func(context.Context) error { return nil }, nil
 	}
 	options := stdlibhost.DefaultOptions{
-		Capabilities:    capabilities,
-		AllowRemoteExec: build.options.remoteExec,
-		Stdin:           environment.stdin,
-		Directory:       environment.workingDir,
-		Stdout:          stdout,
-		Stderr:          stderr,
+		Capabilities: capabilities,
+		Stdin:        environment.stdin,
+		Directory:    environment.workingDir,
+		Stdout:       stdout,
+		Stderr:       stderr,
 	}
 	if endpoint != nil {
 		options.Fallback = endpoint
 	}
-	localExec := !build.options.remoteExec && exechost.NativeSupported && slices.Contains(capabilities, string(stdlib.CapabilityExec))
+	localExec := exechost.NativeSupported && slices.Contains(capabilities, string(stdlib.CapabilityExec))
 	if localExec || slices.Contains(capabilities, string(stdlib.CapabilityEnvironment)) {
 		// The CLI changes directory logically, without calling os.Chdir.
 		options.Environ = append(os.Environ(), "PWD="+environment.workingDir)

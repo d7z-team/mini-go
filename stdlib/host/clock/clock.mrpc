@@ -1,0 +1,9 @@
+syntax = "mrpc/v1";
+namespace std.time.v1;
+option go_package = "github.com/d7z-team/mini-go/stdlib/host/clock;clock";
+option rust_module = "crate::stdlib_host::clock_binding";
+option rust_runtime = "crate";
+option ts_runtime = "../rpc/types";
+service Clock {
+	Sample() returns (seconds int64 = 1, nanoseconds int32 = 2);
+}

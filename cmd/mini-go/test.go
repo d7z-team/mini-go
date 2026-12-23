@@ -119,7 +119,7 @@ func runTestsContext(environment commandEnvironment, args []string, stdout, stde
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			runtimeOptions, cleanup, err := build.runtimeOptions(environment, stdout, stderr, program, endpoint)
+			runtimeOptions, cleanup, err := commandInstanceOptions(environment, stdout, stderr, program, endpoint)
 			if err != nil {
 				return err
 			}

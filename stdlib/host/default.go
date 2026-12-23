@@ -9,6 +9,7 @@ import (
 
 	"github.com/d7z-team/mini-go/rpc"
 	"github.com/d7z-team/mini-go/stdlib"
+	"github.com/d7z-team/mini-go/stdlib/host/clock"
 	"github.com/d7z-team/mini-go/stdlib/host/console"
 	exechost "github.com/d7z-team/mini-go/stdlib/host/exec"
 	oshost "github.com/d7z-team/mini-go/stdlib/host/os"
@@ -24,15 +25,15 @@ type DefaultOptions struct {
 	Stderr       io.Writer
 	Environ      []string
 	// Exec enables local processes independently of Capabilities.
-	Exec *exechost.Options
-	// AllowRemoteExec uses Fallback for processes and excludes Exec.
-	AllowRemoteExec bool
-	Fallback        rpc.Binder
-	Limits          rpc.Limits
-	MaxSessions     int
-	Budget          *rpc.Budget
-	Interceptors    []rpc.UnaryInterceptor
-	Observer        rpc.CallObserver
+	Exec     *exechost.Options
+	Fallback rpc.Binder
+	// FallbackContracts restricts Fallback to the supplied method contracts.
+	FallbackContracts []rpc.Contract
+	Limits            rpc.Limits
+	MaxSessions       int
+	Budget            *rpc.Budget
+	Interceptors      []rpc.UnaryInterceptor
+	Observer          rpc.CallObserver
 }
 
 // NewDefault installs Providers alongside the services selected by Capabilities
@@ -43,9 +44,6 @@ func NewDefault(options DefaultOptions) (*Host, error) {
 		return nil, errors.Join(err, CloseProviders(providers))
 	}
 	if options.Exec != nil {
-		if options.AllowRemoteExec {
-			return fail(errors.New("choose either local or remote execution"))
-		}
 		policy := *options.Exec
 		if policy.Directory == "" {
 			policy.Directory = options.Directory
@@ -62,6 +60,8 @@ func NewDefault(options DefaultOptions) (*Host, error) {
 		switch stdlib.HostCapability(capability) {
 		case stdlib.CapabilityExec:
 			continue
+		case stdlib.CapabilityClock:
+			provider.RPC, err = clock.NewClockProvider(clock.System{})
 		case stdlib.CapabilityConsole:
 			provider.RPC, err = console.NewFmtConsoleProvider(&console.Streams{
 				Stdin: options.Stdin, Stdout: options.Stdout, Stderr: options.Stderr,
@@ -88,7 +88,7 @@ func NewDefault(options DefaultOptions) (*Host, error) {
 		}
 	}
 	return New(Options{
-		Providers: providers, Fallback: options.Fallback, AllowRemoteExec: options.AllowRemoteExec,
+		Providers: providers, Fallback: options.Fallback, FallbackContracts: options.FallbackContracts,
 		Limits: options.Limits, MaxSessions: options.MaxSessions, Budget: options.Budget,
 		Interceptors: options.Interceptors, Observer: options.Observer,
 	})

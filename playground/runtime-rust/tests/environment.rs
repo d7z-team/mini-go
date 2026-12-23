@@ -112,7 +112,7 @@ fn timer_event_resumes_a_blocked_task_only_after_deadline() {
         let instance = program
             .clone()
             .instantiate(InstanceOptions {
-                clock: clock.clone(),
+                clock: Some(clock.clone()),
                 parallelism: workers,
                 executor: Some(executor.clone()),
                 ..Default::default()

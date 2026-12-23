@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/d7z-team/mini-go/rpc"
+	"github.com/d7z-team/mini-go/stdlib/host/clock"
 	exechost "github.com/d7z-team/mini-go/stdlib/host/exec"
 )
 
@@ -24,7 +25,7 @@ func testProvider(t *testing.T, service string) rpc.Provider {
 	return provider
 }
 
-func TestDefaultExecConfiguration(t *testing.T) {
+func TestDefaultHostRollsBackInvalidFallback(t *testing.T) {
 	fallback, err := rpc.NewLocalBinder(rpc.LocalBinderOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -33,8 +34,8 @@ func TestDefaultExecConfiguration(t *testing.T) {
 		options DefaultOptions
 		want    string
 	}{
-		{DefaultOptions{AllowRemoteExec: true, Capabilities: []string{"console"}}, "requires a fallback"},
-		{DefaultOptions{AllowRemoteExec: true, Fallback: fallback, Exec: &exechost.Options{}}, "either local or remote"},
+		{DefaultOptions{FallbackContracts: []rpc.Contract{clock.Contract()}, Capabilities: []string{"console"}}, "require a fallback"},
+		{DefaultOptions{Fallback: fallback, FallbackContracts: []rpc.Contract{{}}}, "fallback contract"},
 	} {
 		var closed int
 		input := []Provider{{
@@ -47,7 +48,7 @@ func TestDefaultExecConfiguration(t *testing.T) {
 			_ = h.Close()
 		}
 		if err == nil || !strings.Contains(err.Error(), test.want) {
-			t.Fatalf("remote execution with Exec=%v: got %v, want %q", test.options.Exec, err, test.want)
+			t.Fatalf("host options %+v: got %v, want %q", test.options, err, test.want)
 		}
 		if closed != 1 {
 			t.Errorf("provider closed %d times after %v", closed, err)
@@ -55,6 +56,49 @@ func TestDefaultExecConfiguration(t *testing.T) {
 		if input[1].Capability != "reserved" {
 			t.Fatal("default service overwrote caller's provider storage")
 		}
+	}
+}
+
+func TestFallbackMethodScope(t *testing.T) {
+	clockMethod := clock.ClockContract().Methods[0]
+	processMethod := exechost.ProcessContract().Methods[0]
+	ordinary := testProvider(t, "example::Service")
+	other := ordinary.RPCContract().Methods[0]
+	timeProvider, err := clock.NewClockProvider(clock.System{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fallback, err := rpc.NewLocalBinder(rpc.LocalBinderOptions{}, ordinary, timeProvider)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name                 string
+		available, requested []rpc.Method
+		want                 rpc.Code
+	}{
+		{"ordinary", nil, []rpc.Method{other}, ""},
+		{"multiple contracts", []rpc.Method{clockMethod, other}, []rpc.Method{other, clockMethod}, ""},
+		{"unscoped time", nil, []rpc.Method{clockMethod}, rpc.CodeUnimplemented},
+		{"unscoped by ID", nil, []rpc.Method{{ID: clockMethod.ID}}, rpc.CodeUnimplemented},
+		{"unscoped by service", nil, []rpc.Method{{Service: processMethod.Service}}, rpc.CodeUnimplemented},
+		{"empty scope", []rpc.Method{}, []rpc.Method{other}, rpc.CodeUnimplemented},
+		{"process only", []rpc.Method{processMethod}, []rpc.Method{clockMethod}, rpc.CodeUnimplemented},
+		{"partial contract", []rpc.Method{clockMethod}, []rpc.Method{clockMethod, other}, rpc.CodeUnimplemented},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			binder := fallbackBinder{Binder: fallback, methods: test.available}
+			request := rpc.BindRequest{Contract: rpc.Contract{Protocol: rpc.ContractProtocol, Methods: test.requested}}
+			routes, err := binder.Bind(t.Context(), request)
+			if routes != nil {
+				if closeErr := routes.Close(); closeErr != nil {
+					t.Fatal(closeErr)
+				}
+			}
+			if code, _ := rpc.CodeOf(err); code != test.want {
+				t.Fatalf("binding: %v, want %s", err, test.want)
+			}
+		})
 	}
 }
 

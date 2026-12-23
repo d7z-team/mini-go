@@ -4,6 +4,8 @@ import {
   Decoder,
   RPCEndpoint,
   limits,
+  methodKey,
+  validateContract,
   rawCapacity,
   rawSize,
   RPCError,
@@ -17,7 +19,8 @@ import {
 } from "../rpc/endpoint";
 import { attachRPCSocket, connectRPCSocket, flushRPCSocket } from "../rpc/transport";
 import { CONTRACT_PROTOCOL, FFI_PROTOCOL, FFI_ROUTE } from "../rpc/protocol.generated";
-import type { RPCMethod } from "../rpc/types";
+import { rpcCodecs, type RPCContract, type RPCMethod } from "../rpc/types";
+import { ClockContract } from "./clock.generated";
 import { emptyStages, type CallMetrics } from "../rpc/observation";
 
 const routeBytes = new TextEncoder().encode(FFI_ROUTE).byteLength;
@@ -91,6 +94,7 @@ export class RuntimeRPCBridge {
   private controlBytes = 0;
   private deciding = 0;
   private closed = false;
+  private clockSetup: "idle" | "sampling" | "finished" = "idle";
 
   static async connect(
     url: string,
@@ -98,17 +102,42 @@ export class RuntimeRPCBridge {
     schedule: (delay?: number) => void,
     fatal: (reason: unknown) => void,
     observer?: (event: import("../rpc/types").RPCCallEvent) => void,
+    fallbackContracts?: readonly RPCContract[],
   ): Promise<RuntimeRPCBridge> {
+    let scope: Map<string, Set<string>> | undefined;
+    if (fallbackContracts !== undefined) {
+      scope = new Map();
+      for (const contract of fallbackContracts) {
+        validateContract(contract);
+        for (const method of contract.methods) {
+          const versions = scope.get(method.id) ?? new Set<string>();
+          versions.add(methodKey(method));
+          scope.set(method.id, versions);
+        }
+      }
+    }
     const socket = await connectRPCSocket(url);
+    const failed = (reason: unknown) => {
+      // During setup the pending request reports failure to create(). A lost
+      // idle connection after a successful sample has no live guest work.
+      if (rpc.clockSetup === "sampling") return;
+      if (
+        rpc.clockSetup === "finished" &&
+        !rpc.leases.size &&
+        !rpc.active &&
+        !rpc.results.size &&
+        errorStatus(reason).code === "unavailable"
+      )
+        return;
+      fatal(reason);
+    };
     const endpoint = new RPCEndpoint(
       { ...options, observe: observer !== undefined },
       schedule,
-      fatal,
+      failed,
     );
-    const rpc = new RuntimeRPCBridge(socket, endpoint, schedule, observer);
-    attachRPCSocket(socket, endpoint, schedule, fatal, () =>
-      fatal(new Error("RPC WebSocket disconnected")),
-    );
+    const rpc = new RuntimeRPCBridge(socket, endpoint, schedule, scope, observer);
+    attachRPCSocket(socket, endpoint, schedule, fatal);
     rpc.pump();
     await endpoint.ready;
     return rpc;
@@ -118,6 +147,7 @@ export class RuntimeRPCBridge {
     private readonly socket: WebSocket,
     endpoint: RPCEndpoint,
     private readonly schedule: (delay?: number) => void,
+    private readonly scope: ReadonlyMap<string, ReadonlySet<string>> | undefined,
     private readonly observer?: (event: import("../rpc/types").RPCCallEvent) => void,
   ) {
     this.endpoint = endpoint;
@@ -127,6 +157,131 @@ export class RuntimeRPCBridge {
     if (this.closed) return;
     for (const action of this.endpoint.actions()) this.handleEndpointAction(action);
     if (flushRPCSocket(this.socket, this.endpoint, this.outgoing)) this.schedule(10);
+  }
+
+  private checkScope(contract: RPCContract): void {
+    if (!this.scope) return;
+    let missing: string | undefined;
+    for (const method of contract.methods) {
+      const versions = this.scope.get(method.id);
+      if (!versions) missing ??= method.id;
+      else if (!versions.has(methodKey(method)))
+        throw new RPCError(
+          "failed_precondition",
+          `RPC method contract does not match: ${method.id}`,
+        );
+    }
+    if (missing !== undefined)
+      throw new RPCError("unimplemented", `RPC method is not implemented: ${missing}`);
+  }
+
+  async sampleClock(cancel: AbortSignal, maxBytes: number, maxResultBytes: number) {
+    const method = ClockContract.methods[0]!;
+    if (!this.scope?.has(method.id)) return undefined;
+    this.checkScope(ClockContract);
+    const signal = AbortSignal.any([cancel, AbortSignal.timeout(10_000)]);
+    const args = new Schema(ClockContract.valueTypes).encoder(0).finish();
+    const requestBytes = args.bytes().byteLength;
+    if (requestBytes + routeBytes > maxBytes)
+      throw new RPCError("resource_exhausted", "clock request exceeds FFI budget");
+    const deadline = performance.now() + 10_000;
+    const abort = () => {
+      // The setup session has no other users. Interrupt even an outstanding
+      // CLOSE control frame, which has no guest operation to cancel.
+      this.endpoint.disconnect();
+      this.socket.close();
+    };
+    signal.throwIfAborted();
+    this.clockSetup = "sampling";
+    signal.addEventListener("abort", abort, { once: true });
+    let binding: number | undefined;
+    try {
+      try {
+        binding = await this.endpoint.bind(this.allocateIdentity(), ClockContract, {
+          timeoutMs: 10_000,
+        });
+      } catch (reason) {
+        signal.throwIfAborted();
+        if (errorStatus(reason).code === "unimplemented") return undefined;
+        throw reason;
+      }
+      signal.throwIfAborted();
+      const operation = this.allocateIdentity();
+      const started = performance.now();
+      let code = "",
+        responseBytes = 0,
+        pending: number | undefined,
+        metrics: CallMetrics | undefined;
+      try {
+        const result = await this.endpoint.invoke(
+          operation,
+          binding,
+          method,
+          undefined,
+          args,
+          Math.ceil(deadline - started),
+        );
+        pending = result.result;
+        const received = performance.now();
+        responseBytes = result.responseBytes;
+        metrics = result.metrics;
+        if (
+          result.requestBytes + responseBytes + routeBytes > maxBytes ||
+          responseBytes > maxResultBytes
+        )
+          throw new RPCError("resource_exhausted", "clock sample exceeds FFI budget");
+        const decoder = result.encoded.decoder(2);
+        const seconds = rpcCodecs.int64.read(decoder);
+        const nanoseconds = rpcCodecs.int32.read(decoder);
+        decoder.done();
+        if (nanoseconds < 0 || nanoseconds >= 1_000_000_000)
+          throw new RPCError("protocol", "invalid clock sample");
+        signal.throwIfAborted();
+        pending = undefined;
+        await this.endpoint.accept(result.result);
+        return { seconds, nanoseconds, received };
+      } catch (reason) {
+        code = errorStatus(reason).code;
+        if (pending !== undefined) await this.endpoint.discard(pending);
+        throw reason;
+      } finally {
+        this.observeCall(operation, method.id, started, code, requestBytes, responseBytes, metrics);
+      }
+    } finally {
+      try {
+        if (binding !== undefined && !signal.aborted) await this.endpoint.closeBinding(binding);
+      } finally {
+        this.clockSetup = "finished";
+        signal.removeEventListener("abort", abort);
+        signal.throwIfAborted();
+      }
+    }
+  }
+
+  private observeCall(
+    operation: number,
+    method: string,
+    started: number,
+    code: string,
+    requestBytes: number,
+    responseBytes: number,
+    metrics?: CallMetrics,
+    resultId?: number,
+  ) {
+    this.observer?.({
+      phase: "call",
+      callId: operation,
+      sessionId: this.sessionId,
+      ...(resultId !== undefined ? { resultId } : {}),
+      method,
+      side: "client",
+      durationMs: performance.now() - started,
+      code,
+      requestBytes,
+      responseBytes,
+      sentBytes: metrics?.sentBytes ?? 0,
+      stages: metrics?.stages ?? emptyStages(),
+    });
   }
 
   async call(
@@ -286,6 +441,13 @@ export class RuntimeRPCBridge {
     const timeoutMs = this.timeoutMilliseconds(request.timeoutNanos);
     switch (request.operation) {
       case "open": {
+        if (
+          request.contract.methods.some(
+            (m) => m.id.startsWith("std.time.v1::") || m.service.startsWith("std.time.v1::"),
+          )
+        )
+          throw new RPCError("unimplemented", "clock sampling is restricted to instance creation");
+        this.checkScope(request.contract);
         const operation = this.allocateIdentity();
         const abort = () => this.endpoint.cancel(operation);
         signal.addEventListener("abort", abort, { once: true });
@@ -389,20 +551,16 @@ export class RuntimeRPCBridge {
           throw reason;
         } finally {
           signal.removeEventListener("abort", abort);
-          this.observer?.({
-            phase: "call",
-            callId: operation,
-            sessionId: this.sessionId,
-            ...(resultId !== undefined ? { resultId } : {}),
-            method: request.method.id,
-            side: "client",
-            durationMs: performance.now() - started,
+          this.observeCall(
+            operation,
+            request.method.id,
+            started,
             code,
-            requestBytes: request.payload.byteLength,
+            request.payload.byteLength,
             responseBytes,
-            sentBytes: metrics?.sentBytes ?? 0,
-            stages: metrics?.stages ?? emptyStages(),
-          });
+            metrics,
+            resultId,
+          );
         }
       }
       case "accept_result":

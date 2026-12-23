@@ -76,7 +76,7 @@ import (
  "text/template"
  "time"
 )
-func Run(output, files bool) bool {
+func Run(output, files, pipes bool) bool {
  var b bytes.Buffer
  parsed, err := template.New("test").Parse("{{.}}")
  if err != nil || parsed.Execute(&b, 42) != nil || b.String() != "42" { return false }
@@ -97,7 +97,10 @@ func Run(output, files bool) bool {
   var pathErr *os.PathError
   if !errors.As(err, &pathErr) || !errors.Is(err, errors.ErrUnsupported) { return false }
  }
- if _, _, err := os.Pipe(); !errors.Is(err, errors.ErrUnsupported) { return false }
+ r, w, err := os.Pipe()
+ if pipes {
+  if err != nil || r.Close() != nil || w.Close() != nil { return false }
+ } else if !errors.Is(err, errors.ErrUnsupported) { return false }
  value, found := os.LookupEnv("KEY")
  return (!files && !found && value == "") || (files && found && value == "value")
 }`)
@@ -107,7 +110,7 @@ func Run(output, files bool) bool {
 	}
 	options := host.DefaultOptions{Capabilities: []string{"exec"}}
 	if exechost.NativeSupported {
-		// A fallback offering pipes still requires an explicit execution grant.
+		// Both cases use the same provider. Only the scoped host may reach it.
 		pipes, err := exechost.NewProvider(exechost.Options{Programs: []string{}})
 		if err != nil {
 			t.Fatal(err)
@@ -123,11 +126,12 @@ func Run(output, files bool) bool {
 	}
 	defer hinted.Close()
 	consoleProvider := func() (rpc.Provider, error) { return console.NewFmtConsoleProvider(console.NewBuffer("")) }
-	for _, test := range []struct {
-		name          string
-		bridge        ffi.Bridge
-		output, files bool
-	}{
+	type scenario struct {
+		name                 string
+		bridge               ffi.Bridge
+		output, files, pipes bool
+	}
+	tests := []scenario{
 		{name: "no bridge"},
 		{name: "exec hint only", bridge: hinted},
 		{name: "console only", bridge: newFFIBridge(t, consoleProvider), output: true},
@@ -135,14 +139,26 @@ func Run(output, files bool) bool {
 			func() (rpc.Provider, error) { return oshost.NewFilesystemProvider(filesystem) },
 			func() (rpc.Provider, error) { return oshost.NewEnvironmentProvider(oshost.Map{"KEY": "value"}) },
 		), output: true, files: true},
-	} {
+	}
+	if options.Fallback != nil {
+		options.FallbackContracts = []rpc.Contract{exechost.ProcessContract()}
+		scoped, err := host.NewDefault(options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer scoped.Close()
+		tests = append(tests, scenario{name: "process contract", bridge: scoped, pipes: true})
+	}
+	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			instance, err := program.Instantiate(context.Background(), minigoruntime.InstanceOptions{FFI: test.bridge})
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer instance.Close()
-			result, err := instance.Call(context.Background(), "run", minigoruntime.HostBool(test.output), minigoruntime.HostBool(test.files))
+			result, err := instance.Call(t.Context(), "run",
+				minigoruntime.HostBool(test.output), minigoruntime.HostBool(test.files), minigoruntime.HostBool(test.pipes),
+			)
 			if err != nil || len(result.Values) != 1 {
 				t.Fatalf("call = %#v, %v", result, err)
 			}

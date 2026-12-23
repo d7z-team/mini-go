@@ -598,6 +598,7 @@ pub struct Program {
     pub(crate) functions: BTreeMap<(String, String), usize>,
     function_lookup: HashMap<String, HashMap<String, usize>>,
     pub(crate) function_table: Vec<Arc<PreparedFunction>>,
+    pub(crate) reads_clock: bool,
     pub(crate) constants: BTreeMap<(String, String), usize>,
     pub(crate) constant_data: Vec<PreparedConstant>,
 }
@@ -614,41 +615,6 @@ impl std::fmt::Debug for Program {
 impl Program {
     pub fn types(&self) -> &crate::types::TypeRegistry {
         self.decoded.types()
-    }
-    pub fn instantiate(
-        self: &Arc<Self>,
-        options: crate::execution::InstanceOptions,
-    ) -> Result<crate::execution::SharedInstance, RuntimeError> {
-        if options.cancellation.is_cancelled() {
-            return Err(RuntimeError::new(
-                "canceled",
-                "instance",
-                "initialization canceled",
-            ));
-        }
-        let parallelism = options.parallelism.max(1);
-        let executor = options.executor.clone();
-        #[cfg(test)]
-        let task_observer = options.task_observer.clone();
-        #[cfg(not(test))]
-        let task_observer = None;
-        let mut machine = match options.bridge {
-            Some(bridge) => crate::instance::Instance::with_bridge(
-                self.clone(),
-                options.limits,
-                bridge.as_ref(),
-            )?,
-            None => crate::instance::Instance::new(self.clone(), options.limits)?,
-        };
-        machine.bind_operation_policy(options.supported_extensions);
-        machine.set_environment(options.clock, options.entropy)?;
-        machine.initialize_root(&options.cancellation)?;
-        crate::execution::SharedInstance::from_machine_with_options(
-            machine,
-            parallelism,
-            executor,
-            task_observer,
-        )
     }
     pub fn load(bytes: &[u8], limits: LoadLimits) -> Result<Self, RuntimeError> {
         Self::prepare(DecodedImage::decode(bytes, limits)?)
@@ -1536,6 +1502,7 @@ impl Program {
             }
         }
         let mut function_table = vec![None; functions.len()];
+        let mut reads_clock = false;
         let mut function_lookup: HashMap<String, HashMap<String, usize>> = HashMap::new();
         let mut function_indices = BTreeMap::new();
         for ((module, name), function) in functions {
@@ -1545,6 +1512,12 @@ impl Program {
                 .or_default()
                 .insert(name.clone(), index);
             function_indices.insert((module, name), index);
+            reads_clock |= function.execution.iter().any(|instruction| {
+                matches!(
+                    instruction,
+                    PreparedInstruction::Intrinsic(wire::Intrinsic::HostClockWallV1)
+                )
+            });
             function_table[index] = Some(function);
         }
         let mut program = Self {
@@ -1555,6 +1528,7 @@ impl Program {
             functions: function_indices,
             function_lookup,
             function_table: function_table.into_iter().map(Option::unwrap).collect(),
+            reads_clock,
             constants: prepared_constants,
             constant_data,
         };

@@ -35,6 +35,7 @@ func (p *Program) Identity() ProgramIdentity {
 }
 
 type programCode struct {
+	readsClock            bool
 	queries               []ir.Extensions
 	disabledExtensions    ir.Extensions
 	implementedExtensions ir.Extensions
@@ -253,11 +254,15 @@ func LoadExecutionImageWithOptions(image ir.ExecutionImage, options LoadOptions)
 	if err != nil {
 		return nil, err
 	}
+	readsClock := false
 	ids := make(map[ir.Extensions]uint32)
 	for _, path := range moduleOrder {
 		for _, fn := range modules[path].Functions {
 			for i := range fn.Instructions {
 				inst := &fn.Instructions[i]
+				if inst.op == preparedCallIntrinsic && inst.primitive.ID == "host.clock_wall_v1" {
+					readsClock = true
+				}
 				if inst.op != preparedHasOps {
 					continue
 				}
@@ -287,7 +292,7 @@ func LoadExecutionImageWithOptions(image ir.ExecutionImage, options LoadOptions)
 	}
 	return &Program{code: &programCode{
 		image: ownedImage, queries: queries, disabledExtensions: options.DisabledExtensions, root: root, modules: modules, moduleOrder: moduleOrder, genericTypes: genericTypes,
-		entries: entries, packageHashes: packageHashes, implementedExtensions: implemented,
+		entries: entries, packageHashes: packageHashes, implementedExtensions: implemented, readsClock: readsClock,
 	}}, nil
 }
 
@@ -449,32 +454,4 @@ func (p *Program) RunEntry(name string, args ...HostValue) (result RunResult, er
 	}
 	defer func() { err = errors.Join(err, instance.Close()) }()
 	return instance.Call(context.Background(), name, args...)
-}
-
-func (p *Program) newVM(options InstanceOptions) (*vm, error) {
-	if p == nil || p.code == nil || p.code.root == nil {
-		return nil, errors.New("nil program")
-	}
-	registry := newModuleRegistry()
-	for path, module := range p.code.modules {
-		if path == p.code.image.Root {
-			continue
-		}
-		if err := registry.addExecutable(module); err != nil {
-			return nil, err
-		}
-	}
-	if options.modules != nil {
-		return nil, errors.New("program options must not provide a module registry")
-	}
-	options.modules = registry
-	vm, err := newVMWithOptions(p.code.root, options)
-	if err != nil {
-		return nil, err
-	}
-	if err := vm.installInitialRevision(p, options.DisabledExtensions); err != nil {
-		vm.closeRevisions()
-		return nil, err
-	}
-	return vm, nil
 }

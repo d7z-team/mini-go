@@ -1,4 +1,5 @@
 {
+	"instance_clock": "42",
 	"instruction_control": "42",
 	"stdlib_execution_regions": "42",
 	"typed_places": "42",

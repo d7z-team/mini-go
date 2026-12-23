@@ -1,6 +1,9 @@
 //! Optional native providers for Mini-Go standard-library capabilities.
 mod blocking;
 pub use blocking::BlockingPool;
+pub mod clock;
+#[path = "clock_generated.rs"]
+pub mod clock_binding;
 pub mod console;
 #[path = "console_generated.rs"]
 pub mod console_binding;
@@ -27,7 +30,38 @@ pub struct HostBuilder {
     pub rpc: rpc::HostOptions,
     pub required: Vec<String>,
     pub providers: Vec<Provider>,
+    /// Limit fallback routing to the declared method contracts.
+    pub fallback_contracts: Option<Vec<rpc::Contract>>,
 }
+struct FallbackBinder {
+    binder: Arc<dyn rpc::Binder>,
+    scope: Option<rpc::Contract>,
+}
+
+impl rpc::Binder for FallbackBinder {
+    fn bind(
+        &self,
+        context: rpc::CallContext,
+        request: rpc::BindRequest,
+    ) -> rpc::BoxFuture<'_, rpc::Result<Arc<rpc::RouteSet>>> {
+        if let Some(scope) = &self.scope {
+            if let Err(err) = scope.check_support(&request.contract) {
+                return Box::pin(async move { Err(err) });
+            }
+        } else if request.contract.methods.iter().any(|method| {
+            method.service.starts_with("std.time.v1::") || method.id.starts_with("std.time.v1::")
+        }) {
+            return Box::pin(async {
+                Err(rpc::Status::new(
+                    "unimplemented",
+                    "service requires an explicit contract",
+                ))
+            });
+        }
+        self.binder.bind(context, request)
+    }
+}
+
 pub struct MemoryHostOptions {
     pub files: std::collections::BTreeMap<Vec<u8>, Vec<u8>>,
     pub environment: Vec<Vec<u8>>,
@@ -54,6 +88,7 @@ impl HostBuilder {
             rpc: rpc::HostOptions::new(runtime),
             required: Vec::new(),
             providers: Vec::new(),
+            fallback_contracts: None,
         }
     }
     pub fn memory(runtime: Handle, options: MemoryHostOptions) -> rpc::Result<Self> {
@@ -122,11 +157,38 @@ impl HostBuilder {
                     ));
                 }
             }
-            let host = if let Some(error) = failure {
-                Err(error)
-            } else {
-                rpc::invoke_user(async { rpc::Host::new(options) }).await
-            };
+            let host = rpc::invoke_user(async {
+                if let Some(error) = failure {
+                    return Err(error);
+                }
+                if self.fallback_contracts.is_some() && options.fallback.is_none() {
+                    return Err(rpc::Status::new(
+                        "invalid_argument",
+                        "fallback contracts require a fallback binder",
+                    ));
+                }
+                let scope = if let Some(contracts) = self.fallback_contracts {
+                    let mut methods = Vec::new();
+                    for contract in contracts {
+                        methods.extend(contract.normalized(&options.limits)?.methods);
+                    }
+                    Some(rpc::Contract::new(methods))
+                } else {
+                    None
+                };
+                // Bind checks the complete method and reports incompatible versions.
+                let clock = clock_binding::ClockClient::contract();
+                let clock_contract = (capabilities.contains("clock")
+                    || scope
+                        .as_ref()
+                        .is_some_and(|s| s.methods.iter().any(|m| m.id == clock.methods[0].id)))
+                .then_some(clock);
+                if let Some(binder) = options.fallback.take() {
+                    options.fallback = Some(Arc::new(FallbackBinder { binder, scope }));
+                }
+                Ok((rpc::Host::new(options)?, clock_contract))
+            })
+            .await;
             match host {
                 Err(error) => {
                     for close in cleanups.into_iter().rev() {
@@ -134,7 +196,7 @@ impl HostBuilder {
                     }
                     let _ = send.send(Err(error));
                 }
-                Ok(host) => {
+                Ok((host, clock_contract)) => {
                     let rpc = Arc::new(host);
                     let closing = ffi::Cancellation::default();
                     let (done, completed) = watch::channel(None);
@@ -152,6 +214,7 @@ impl HostBuilder {
                     });
                     let _ = send.send(Ok(Arc::new(Host {
                         rpc,
+                        clock_contract,
                         capabilities: capabilities.into_iter().collect(),
                         closing,
                         done: completed,
@@ -167,6 +230,7 @@ impl HostBuilder {
 pub struct Host {
     rpc: Arc<rpc::Host>,
     capabilities: Vec<String>,
+    clock_contract: Option<rpc::Contract>,
     closing: ffi::Cancellation,
     done: watch::Receiver<Option<rpc::Result<()>>>,
 }
@@ -191,6 +255,17 @@ impl Host {
 impl ffi::Bridge for Host {
     fn open(&self, context: ffi::Cancellation) -> Result<Box<dyn ffi::Session>, RuntimeError> {
         self.rpc.open(context)
+    }
+    fn sample_clock(
+        &self,
+        session: &dyn ffi::Session,
+        cancel: &ffi::Cancellation,
+        max_bytes: usize,
+    ) -> Result<Option<crate::environment::ElapsedClock>, RuntimeError> {
+        let Some(contract) = &self.clock_contract else {
+            return Ok(None);
+        };
+        clock::sample(session, cancel, max_bytes, contract)
     }
     fn capabilities(&self) -> Vec<String> {
         self.capabilities.clone()

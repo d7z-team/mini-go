@@ -19,6 +19,7 @@ use support::micro_code;
 struct Host {
     capabilities: Vec<String>,
     opened: Arc<AtomicUsize>,
+    cancel_on_open: Option<Cancellation>,
     completion: Arc<Mutex<Option<Completion>>>,
     canceled: Arc<AtomicUsize>,
     shutdown: Arc<AtomicUsize>,
@@ -35,8 +36,48 @@ impl Bridge for Host {
     }
     fn open(&self, _: Cancellation) -> Result<Box<dyn Session>, RuntimeError> {
         self.opened.fetch_add(1, Ordering::SeqCst);
+        if let Some(cancel) = &self.cancel_on_open {
+            cancel.cancel();
+        }
         Ok(Box::new(self.clone()))
     }
+}
+
+#[test]
+fn setup_checks_executor_before_open_and_cancellation_before_return() {
+    let cancellation = Cancellation::default();
+    let host = Arc::new(Host {
+        cancel_on_open: Some(cancellation.clone()),
+        ..Host::default()
+    });
+    let program = program();
+    let executor = Executor::new(1).unwrap();
+    executor.shutdown(&Cancellation::default()).unwrap();
+    let result = program.instantiate(InstanceOptions {
+        bridge: Some(host.clone()),
+        executor: Some(executor),
+        ..Default::default()
+    });
+    assert_eq!(result.err().unwrap().code, "closed");
+    assert_eq!(host.opened.load(Ordering::SeqCst), 0);
+
+    let result = Instance::with_options(
+        program,
+        &InstanceOptions {
+            bridge: Some(host.clone()),
+            cancellation,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        result
+            .err()
+            .expect("canceled setup returned an instance")
+            .code,
+        "canceled"
+    );
+    assert_eq!(host.opened.load(Ordering::SeqCst), 1);
+    assert_eq!(host.shutdown.load(Ordering::SeqCst), 1);
 }
 
 #[test]
@@ -269,54 +310,47 @@ fn result_admission_transfers_or_discards_reply_exactly_once() {
             ("return",json!({"result_count":1}),json!({"inputs":[[0,4]],"release":[4]}))])}]
     }));
     let program = Arc::new(Program::load(&bytes, LoadLimits::default()).unwrap());
-    for limits in [
-        ExecutionLimits {
-            max_guest_bytes: 512,
-            ..ExecutionLimits::default()
-        },
-        ExecutionLimits {
-            max_guest_bytes: 512,
-            ..ExecutionLimits::default()
-        },
-    ] {
-        for (payload, admitted) in [(vec![1; 256], false), (vec![42], true)] {
-            let host = Host::default();
-            let mut instance = Instance::with_bridge(program.clone(), limits, &host).unwrap();
-            let discarded = Arc::new(AtomicUsize::new(0));
-            let consumed = Arc::new(AtomicUsize::new(0));
-            instance.start("default", &[]).unwrap();
-            assert_eq!(instance.poll_steps(100).unwrap(), PollStatus::Pending);
-            let cleanup = discarded.clone();
-            let receipt = consumed.clone();
-            host.completion.lock().unwrap().take().unwrap().complete(
-                Reply::new(
-                    payload,
-                    None,
-                    Some(Box::new(move || {
-                        cleanup.fetch_add(1, Ordering::SeqCst);
-                    })),
-                )
-                .on_consumed(move || {
-                    receipt.fetch_add(1, Ordering::SeqCst);
-                }),
+    let limits = ExecutionLimits {
+        max_guest_bytes: 512,
+        ..Default::default()
+    };
+    for (payload, admitted) in [(vec![1; 256], false), (vec![42], true)] {
+        let host = Host::default();
+        let mut instance = Instance::with_bridge(program.clone(), limits, &host).unwrap();
+        let discarded = Arc::new(AtomicUsize::new(0));
+        let consumed = Arc::new(AtomicUsize::new(0));
+        instance.start("default", &[]).unwrap();
+        assert_eq!(instance.poll_steps(100).unwrap(), PollStatus::Pending);
+        let cleanup = discarded.clone();
+        let receipt = consumed.clone();
+        host.completion.lock().unwrap().take().unwrap().complete(
+            Reply::new(
+                payload,
+                None,
+                Some(Box::new(move || {
+                    cleanup.fetch_add(1, Ordering::SeqCst);
+                })),
+            )
+            .on_consumed(move || {
+                receipt.fetch_add(1, Ordering::SeqCst);
+            }),
+        );
+        let outcome = instance.poll_steps(100);
+        if admitted {
+            assert_eq!(outcome.unwrap(), PollStatus::Ready);
+            assert_eq!(
+                instance.snapshot_results(Default::default()).unwrap().roots[0]
+                    .integer()
+                    .unwrap(),
+                0
             );
-            let outcome = instance.poll_steps(100);
-            if admitted {
-                assert_eq!(outcome.unwrap(), PollStatus::Ready);
-                assert_eq!(
-                    instance.snapshot_results(Default::default()).unwrap().roots[0]
-                        .integer()
-                        .unwrap(),
-                    0
-                );
-            } else {
-                assert_eq!(outcome.unwrap_err().code, "allocation_limit");
-            }
-            instance.close().unwrap();
-            assert_eq!(discarded.load(Ordering::SeqCst), usize::from(!admitted));
-            assert_eq!(consumed.load(Ordering::SeqCst), usize::from(admitted));
-            assert_eq!(instance.heap_stats().live_bytes, 0);
+        } else {
+            assert_eq!(outcome.unwrap_err().code, "allocation_limit");
         }
+        instance.close().unwrap();
+        assert_eq!(discarded.load(Ordering::SeqCst), usize::from(!admitted));
+        assert_eq!(consumed.load(Ordering::SeqCst), usize::from(admitted));
+        assert_eq!(instance.heap_stats().live_bytes, 0);
     }
 }
 

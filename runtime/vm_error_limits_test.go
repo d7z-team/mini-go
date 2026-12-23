@@ -21,7 +21,7 @@ func TestVMRejectsMissingModuleRequirement(t *testing.T) {
 		Signature: testSignature("function() Void"),
 	}}
 
-	_, err := loadTestEngineWithOptions(artifact, InstanceOptions{modules: newModuleRegistry()})
+	_, err := loadTestEngine(artifact)
 	if err == nil {
 		t.Fatal("expected missing module error")
 	}
@@ -29,17 +29,9 @@ func TestVMRejectsMissingModuleRequirement(t *testing.T) {
 
 func TestVMRejectsMissingDependencyExport(t *testing.T) {
 	dependency := ir.NewArtifact("example/lib", "lib")
-	executable, err := newLoader().load(dependency)
-	if err != nil {
-		t.Fatal(err)
-	}
-	modules := newModuleRegistry()
-	if err := modules.addExecutable(executable); err != nil {
-		t.Fatal(err)
-	}
 	root := ir.NewArtifact("example/main", "main")
 	root.Requirements = []ir.Requirement{{Kind: ir.RequirementSource, ModulePath: "example/lib", Exports: []string{"Missing"}}}
-	_, err = loadTestEngineWithOptions(root, InstanceOptions{modules: modules})
+	_, err := loadTestEngineWithOptions(root, InstanceOptions{}, dependency)
 	if err == nil || !strings.Contains(err.Error(), `missing export "Missing"`) {
 		t.Fatalf("load error: %v", err)
 	}
@@ -49,18 +41,10 @@ func TestVMRejectsModuleRequirementCycle(t *testing.T) {
 	dependency := ir.NewArtifact("example/dependency", "dependency")
 	dependency.Requirements = []ir.Requirement{{Kind: ir.RequirementSource, ModulePath: "example/main"}}
 	dependency.Functions = []ir.Function{{Code: &ir.MicroCode{}, ID: "fn.dependency", Signature: testSignature("function() Void")}}
-	modules := newModuleRegistry()
-	executable, err := newLoader().load(dependency)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := modules.addExecutable(executable); err != nil {
-		t.Fatal(err)
-	}
 	root := ir.NewArtifact("example/main", "main")
 	root.Requirements = []ir.Requirement{{Kind: ir.RequirementSource, ModulePath: "example/dependency"}}
 	root.Functions = []ir.Function{{Code: &ir.MicroCode{}, ID: "fn.main", Signature: testSignature("function() Void")}}
-	if _, err := loadTestEngineWithOptions(root, InstanceOptions{modules: modules}); err == nil || !strings.Contains(err.Error(), "module dependency cycle") {
+	if _, err := loadTestEngineWithOptions(root, InstanceOptions{}, dependency); err == nil || !strings.Contains(err.Error(), "module dependency cycle") {
 		t.Fatalf("module cycle error = %v", err)
 	}
 }

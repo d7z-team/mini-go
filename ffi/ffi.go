@@ -5,6 +5,7 @@ package ffi
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 // ErrRouteUnavailable means no host implementation is installed for the route.
@@ -31,6 +32,19 @@ type Invocation struct {
 	Lease, Epoch, Object uint64
 	TimeoutNanos         int64
 	Payload              []byte
+}
+
+// ClockSample anchors a wall reading to the time it arrived on the local
+// monotonic clock. It belongs to the instance opening this session.
+type ClockSample struct {
+	Wall, Received time.Time
+}
+
+// ClockSession optionally supplies one sample before module initialization.
+// A nil sample with no error selects the instance's elapsed clock.
+type ClockSession interface {
+	Session
+	SampleClock(ctx context.Context, maxBytes int64) (*ClockSample, error)
 }
 
 // ImportSession accepts calls by schema identity. ErrRouteUnavailable means no

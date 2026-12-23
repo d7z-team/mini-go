@@ -84,7 +84,14 @@ export interface ResourceOptions {
   load?: LoadLimits;
 }
 
+export interface ClockSample {
+  seconds: bigint;
+  nanoseconds: number;
+}
+
 export interface VMOptions extends ResourceOptions {
+  /** Omit for elapsed time since creation. Other sources are sampled once. */
+  clock?: "system" | ClockSample;
   capabilities?: string[];
   symbols?: Uint8Array;
   /** Enables opcode and function count diagnostics. */

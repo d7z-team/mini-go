@@ -74,7 +74,7 @@ func FuzzPatchTransaction(f *testing.F) {
 		cell := instance.vm.rootModule().state.globals["global.total"]
 		baseRevision := instance.Revision()
 		baseRevisionState := instance.vm.revision.Load()
-		baseEntries := maps.Clone(baseRevisionState.entries)
+		baseEntries := maps.Clone(baseRevisionState.code.entries)
 		plan, err := instance.PreparePatch(context.Background(), target)
 		if !compatible {
 			if err == nil {
@@ -203,7 +203,7 @@ func FuzzPatchCapabilityTransaction(f *testing.F) {
 func requireUnchangedPatchInstance(t *testing.T, instance *Instance, revision RevisionInfo, revisionState *instanceRevision, cell *slot, entries map[string]string, want int64) {
 	t.Helper()
 	if instance.Revision() != revision || instance.vm.rootModule().state.globals["global.total"] != cell ||
-		instance.vm.revision.Load() != revisionState || !maps.Equal(instance.vm.revision.Load().entries, entries) {
+		instance.vm.revision.Load() != revisionState || !maps.Equal(instance.vm.revision.Load().code.entries, entries) {
 		t.Fatal("failed patch changed revision, entry, or global slot")
 	}
 	result, err := instance.Call(context.Background(), "run")

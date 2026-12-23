@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/d7z-team/mini-go/ffi"
@@ -47,8 +48,8 @@ func TestInstantiateRequiresProgramHostCapabilities(t *testing.T) {
 	if _, err := program.Instantiate(context.Background(), InstanceOptions{}); err == nil {
 		t.Fatal("Instantiate accepted a program without its host capability")
 	}
-	plain := &plainInstanceBridge{}
-	if _, err := program.Instantiate(context.Background(), InstanceOptions{FFI: plain}); err == nil {
+	plain := &instanceLifecycleBridge{capabilities: []string{"console"}}
+	if _, err := program.Instantiate(context.Background(), InstanceOptions{FFI: struct{ ffi.Bridge }{plain}}); err == nil {
 		t.Fatal("Instantiate treated an ordinary Bridge as a capability provider")
 	}
 	if plain.opened != 0 {
@@ -69,20 +70,19 @@ func TestInstantiateRequiresProgramHostCapabilities(t *testing.T) {
 	cleanupTestInstance(t, instance)
 }
 
-type plainInstanceBridge struct{ opened int }
-
-func (b *plainInstanceBridge) Open(context.Context) (ffi.Session, error) {
-	b.opened++
-	return plainInstanceSession{}, nil
+func TestInstantiateCanceledWhileOpeningSession(t *testing.T) {
+	program := patchTestProgram(t, patchCallArtifact(10, 1), "cancel-open")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	bridge := &instanceLifecycleBridge{onOpen: cancel}
+	instance, err := program.Instantiate(ctx, InstanceOptions{FFI: bridge})
+	if instance != nil {
+		_ = instance.Close()
+	}
+	if instance != nil || !errors.Is(err, context.Canceled) || bridge.shutdown != 1 {
+		t.Fatalf("canceled open: instance=%t error=%v shutdown=%d", instance != nil, err, bridge.shutdown)
+	}
 }
-
-type plainInstanceSession struct{}
-
-func (plainInstanceSession) Start(context.Context, ffi.Request, ffi.Completion) (ffi.Call, error) {
-	return ffi.CancelFunc(func() {}), nil
-}
-
-func (plainInstanceSession) Shutdown(context.Context) error { return nil }
 
 func TestInstantiateFailureClosesFFISession(t *testing.T) {
 	artifact := ir.NewArtifact("instance/init-panic", "main")
@@ -105,6 +105,7 @@ func TestInstantiateFailureClosesFFISession(t *testing.T) {
 
 type instanceLifecycleBridge struct {
 	capabilities []string
+	onOpen       func()
 	opened       int
 	shutdown     int
 }
@@ -115,6 +116,9 @@ func (b *instanceLifecycleBridge) HostCapabilities() []string {
 
 func (b *instanceLifecycleBridge) Open(context.Context) (ffi.Session, error) {
 	b.opened++
+	if b.onOpen != nil {
+		b.onOpen()
+	}
 	return instanceLifecycleSession{owner: b}, nil
 }
 
