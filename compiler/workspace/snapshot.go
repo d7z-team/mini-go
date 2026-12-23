@@ -74,7 +74,42 @@ func (snapshot SourceSnapshot) Copy() SourcePackage {
 	return clonePackage(snapshot.data.source)
 }
 
-func loadSourceSnapshot(set SourceSet, module string) (SourceSnapshot, bool, error) {
+// A test root and an ordinary import share file reads, but their sources and
+// embedded resources may differ. Cache each immutable projection separately.
+type packageSnapshots struct {
+	production, tests cachedSource
+}
+
+type cachedSource struct {
+	once     sync.Once
+	snapshot SourceSnapshot
+	err      error
+}
+
+func (p *packageSnapshots) load(tests bool, build func() (SourceSnapshot, error)) (SourceSnapshot, bool, error) {
+	entry := &p.production
+	if tests {
+		entry = &p.tests
+	}
+	entry.once.Do(func() { entry.snapshot, entry.err = build() })
+	return entry.snapshot, entry.snapshot.data != nil || entry.err != nil, entry.err
+}
+
+// PackageWithTests includes test files and resources for a test root.
+func PackageWithTests(set SourceSet, module string) (SourcePackage, bool, error) {
+	snapshot, found, err := loadSourceSnapshot(set, module, true)
+	return snapshot.Copy(), found, err
+}
+
+func loadSourceSnapshot(set SourceSet, module string, tests bool) (SourceSnapshot, bool, error) {
+	if set == nil {
+		return SourceSnapshot{}, false, errors.New("nil source set")
+	}
+	if provider, ok := set.(interface {
+		snapshot(string, bool) (SourceSnapshot, bool, error)
+	}); ok {
+		return provider.snapshot(module, tests)
+	}
 	if provider, ok := set.(interface {
 		PackageSnapshot(string) (SourceSnapshot, bool, error)
 	}); ok {

@@ -13,7 +13,7 @@ import (
 func (e *Engine) renameTarget(uri DocumentURI, position Position) (indexedOccurrence, []Location, error) {
 	occ, ok := e.occurrence(uri, position)
 	def, found := e.snapshot.definition(occ.Key)
-	if !ok || !found || !e.snapshot.IsEditable(def.URI) || occ.Name.Text == "_" {
+	if !ok || !found || !e.snapshot.IsEditable(uri) || !e.snapshot.IsEditable(def.URI) || occ.Name.Text == "_" {
 		return indexedOccurrence{}, nil, errors.New("symbol has no editable declaration")
 	}
 	decl, ok := e.occurrence(def.URI, def.Range.Start)

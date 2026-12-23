@@ -3,6 +3,7 @@ package language
 import (
 	"strings"
 
+	check "github.com/d7z-team/mini-go/compiler/semantic"
 	"github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
@@ -16,12 +17,52 @@ func (e *Engine) Diagnostics(uri DocumentURI, previousResultID string) Diagnosti
 }
 
 func (e *Engine) Definition(uri DocumentURI, position Position) []Location {
-	occurrence, ok := e.occurrence(uri, position)
+	doc, ok := e.snapshot.documents[uri]
 	if !ok {
 		return nil
 	}
-	if location, ok := e.snapshot.definition(occurrence.Key); ok {
-		return []Location{location}
+	pkg := e.snapshot.packages[e.snapshot.analysisModule(doc)].Checked
+	occurrence, found := e.occurrence(uri, position)
+	module := ""
+	if found {
+		if location, ok := e.snapshot.definition(occurrence.Key); ok {
+			return []Location{location}
+		}
+		if pkg.Info != nil {
+			if obj := pkg.Info.Objects[occurrence.Object]; obj.Kind == check.ObjectImport {
+				module = obj.ImportPath
+			}
+		}
+	}
+	if module == "" {
+		offset, err := doc.Index.Offset(position)
+		if err != nil {
+			return nil
+		}
+		for _, file := range pkg.Program.Files {
+			if file.Path != doc.Identity.Path {
+				continue
+			}
+			for _, decl := range file.Decls {
+				if imp := decl.Import; imp != nil && imp.PathSpan.ContainsOffset(offset) {
+					module = imp.Path
+					break
+				}
+			}
+		}
+	}
+	if module == "" {
+		return nil
+	}
+	for _, file := range e.snapshot.packages[module].Checked.Program.Files {
+		target, d, ok := e.snapshot.Document(module, file.Path)
+		if !ok {
+			continue
+		}
+		span := file.PackageID.Span
+		if r, err := d.Index.Range(span.Start.Offset, span.End.Offset); err == nil {
+			return []Location{{URI: target, Range: r}}
+		}
 	}
 	return nil
 }

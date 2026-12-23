@@ -12,7 +12,7 @@ import (
 
 func (e *Engine) Format(uri DocumentURI) ([]TextEdit, error) {
 	document, ok := e.snapshot.documents[uri]
-	if !ok {
+	if !ok || !e.snapshot.IsEditable(uri) {
 		return nil, ErrDocumentNotFound
 	}
 	result := e.formatSource(document.Identity.ModulePath, document.Identity.Path, document.Text)
@@ -25,7 +25,7 @@ func (e *Engine) Format(uri DocumentURI) ([]TextEdit, error) {
 
 func (e *Engine) FormatRange(uri DocumentURI, selected Range) ([]TextEdit, error) {
 	document, ok := e.snapshot.documents[uri]
-	if !ok {
+	if !ok || !e.snapshot.IsEditable(uri) {
 		return nil, ErrDocumentNotFound
 	}
 	start, err := document.Index.Offset(selected.Start)
@@ -43,7 +43,7 @@ func (e *Engine) FormatRange(uri DocumentURI, selected Range) ([]TextEdit, error
 
 func (e *Engine) OnTypeFormat(uri DocumentURI, position Position, character string) ([]TextEdit, error) {
 	document, ok := e.snapshot.documents[uri]
-	if !ok {
+	if !ok || !e.snapshot.IsEditable(uri) {
 		return nil, ErrDocumentNotFound
 	}
 	offset, err := document.Index.Offset(position)
@@ -147,7 +147,7 @@ func (e *Engine) ResolveCodeAction(action CodeAction) CodeAction {
 
 func (e *Engine) OrganizeImports(uri DocumentURI) ([]TextEdit, error) {
 	document, ok := e.snapshot.documents[uri]
-	if !ok {
+	if !ok || !e.snapshot.IsEditable(uri) {
 		return nil, ErrDocumentNotFound
 	}
 	type byteRange struct{ start, end int }

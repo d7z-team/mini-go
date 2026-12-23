@@ -3,6 +3,7 @@ package dap
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -92,7 +93,12 @@ func (s *Session) frameSource(identity SourceIdentity, epoch uint64) *protocol.S
 		s.sourceEpoch = epoch
 	}
 	source := &protocol.Source{Name: filepath.Base(identity.File), Origin: fmt.Sprintf("%s · generation %d", identity.Module, identity.Generation)}
-	if path := s.diskPath(identity); path != "" {
+	if identity.SourceHash != "" {
+		source.Checksums = []protocol.Checksum{{Algorithm: "SHA256", Checksum: identity.SourceHash}}
+	}
+	path := s.diskPath(identity)
+	relative, err := filepath.Rel(s.target.RootPath, path)
+	if path != "" && (!s.target.VirtualDependencies || err == nil && filepath.IsLocal(relative)) {
 		if data, err := os.ReadFile(path); err == nil && fmt.Sprintf("%x", sha256.Sum256(data)) == identity.SourceHash {
 			source.Path = s.clientPath(path)
 			return source
@@ -110,6 +116,11 @@ func (s *Session) frameSource(identity SourceIdentity, epoch uint64) *protocol.S
 		reference = s.sourceNext
 		s.debugSources[reference] = identity
 	}
+	if path == "" || err == nil && !filepath.IsLocal(relative) {
+		source.AdapterData, _ = json.Marshal(map[string]string{"module": identity.Module, "path": identity.File})
+	}
+	// VS Code uses Path to construct a debug: URI and infer the language.
+	source.Path = identity.File
 	source.SourceReference = reference
 	return source
 }

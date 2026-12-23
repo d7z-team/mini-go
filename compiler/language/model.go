@@ -1,6 +1,8 @@
 // Package language implements the host-neutral Mini-Go language service.
 package language
 
+import "github.com/d7z-team/mini-go/compiler/workspace"
+
 type DocumentURI string
 
 type Position struct {
@@ -156,6 +158,7 @@ type CodeAction struct {
 }
 
 type DocumentIdentity struct {
+	Script     bool
 	URI        DocumentURI
 	ModulePath string
 	Path       string
@@ -167,6 +170,21 @@ type Limits struct {
 	MaxDiagnostics int
 }
 
+func (l Limits) Normalized() Limits {
+	defaults := DefaultLimits()
+	if l.MaxFiles <= 0 {
+		l.MaxFiles = defaults.MaxFiles
+	}
+	if l.MaxFileBytes <= 0 {
+		l.MaxFileBytes = defaults.MaxFileBytes
+	}
+	if l.MaxDiagnostics <= 0 {
+		l.MaxDiagnostics = defaults.MaxDiagnostics
+	}
+	return l
+}
+
 func DefaultLimits() Limits {
-	return Limits{MaxFileBytes: 4 << 20, MaxFiles: 20000, MaxDiagnostics: 1000}
+	defaults := workspace.Limits{}.Normalized()
+	return Limits{MaxFileBytes: defaults.MaxSourceBytes, MaxFiles: defaults.MaxFiles, MaxDiagnostics: defaults.MaxDiagnostics}
 }

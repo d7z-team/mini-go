@@ -14,17 +14,19 @@ import (
 )
 
 type LaunchConfig struct {
-	NoDebug     bool                        `json:"noDebug"`
-	StopOnEntry bool                        `json:"stopOnEntry"`
-	CodeMode    string                      `json:"codeMode,omitempty"`
-	Module      string                      `json:"module,omitempty"`
-	Sources     []workspace.DirectorySource `json:"sources,omitempty"`
-	Directory   string                      `json:"cwd"`
-	Root        string                      `json:"root,omitempty"`
-	Tags        []string                    `json:"tags,omitempty"`
+	VirtualDependencies bool                        `json:"virtualDependencies,omitempty"`
+	NoDebug             bool                        `json:"noDebug"`
+	StopOnEntry         bool                        `json:"stopOnEntry"`
+	CodeMode            string                      `json:"codeMode,omitempty"`
+	Module              string                      `json:"module,omitempty"`
+	Sources             []workspace.DirectorySource `json:"sources,omitempty"`
+	Directory           string                      `json:"cwd"`
+	Root                string                      `json:"root,omitempty"`
+	Tags                []string                    `json:"tags,omitempty"`
 }
 
 type LaunchTarget struct {
+	VirtualDependencies bool
 	// Source resolves exact historical content. Returned text is checked against SourceHash.
 	Source     func(context.Context, SourceIdentity) (string, error)
 	Locations  *workspace.SourceLocations

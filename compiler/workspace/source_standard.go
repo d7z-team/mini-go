@@ -5,20 +5,13 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"sync"
 )
 
 type standardSourceSet struct {
 	sets     []SourceSet
 	paths    []string
 	owners   map[string][]int
-	packages map[string]*standardPackage
-}
-
-type standardPackage struct {
-	once     sync.Once
-	snapshot SourceSnapshot
-	err      error
+	packages map[string]*packageSnapshots
 }
 
 // ComposeStandardSourceSets combines additive standard-library source trees.
@@ -28,7 +21,7 @@ func ComposeStandardSourceSets(sets ...SourceSet) (SourceSet, error) {
 	out := &standardSourceSet{
 		sets:     append([]SourceSet(nil), sets...),
 		owners:   make(map[string][]int),
-		packages: make(map[string]*standardPackage),
+		packages: make(map[string]*packageSnapshots),
 	}
 	for index, set := range out.sets {
 		if set == nil {
@@ -45,7 +38,7 @@ func ComposeStandardSourceSets(sets ...SourceSet) (SourceSet, error) {
 			}
 			if _, exists := out.owners[modulePath]; !exists {
 				out.paths = append(out.paths, modulePath)
-				out.packages[modulePath] = &standardPackage{}
+				out.packages[modulePath] = &packageSnapshots{}
 			}
 			out.owners[modulePath] = append(out.owners[modulePath], index)
 		}
@@ -64,33 +57,33 @@ func (s *standardSourceSet) Package(modulePath string) (SourcePackage, bool, err
 }
 
 func (s *standardSourceSet) PackageSnapshot(modulePath string) (SourceSnapshot, bool, error) {
+	return s.snapshot(modulePath, false)
+}
+
+func (s *standardSourceSet) snapshot(modulePath string, tests bool) (SourceSnapshot, bool, error) {
 	modulePath = strings.TrimSpace(modulePath)
 	entry, found := s.packages[modulePath]
 	if !found {
 		return SourceSnapshot{}, false, nil
 	}
-	entry.once.Do(func() {
+	return entry.load(tests, func() (SourceSnapshot, error) {
 		merged := SourcePackage{ID: PackageID{Namespace: "std", Path: modulePath}, ModulePath: modulePath}
 		for _, owner := range s.owners[modulePath] {
-			snapshot, exists, err := loadSourceSnapshot(s.sets[owner], modulePath)
+			snapshot, exists, err := loadSourceSnapshot(s.sets[owner], modulePath, tests)
 			if err != nil {
-				entry.err = err
-				return
+				return SourceSnapshot{}, err
 			}
 			if !exists {
-				entry.err = fmt.Errorf("standard source set advertised package %q but did not provide it", modulePath)
-				return
+				return SourceSnapshot{}, fmt.Errorf("standard source set advertised package %q but did not provide it", modulePath)
 			}
 			pkg := snapshot.data.source
 			if pkg.ID.Namespace != "std" || pkg.ID.Path != modulePath {
-				entry.err = fmt.Errorf("standard package %q has identity %q", modulePath, pkg.ID.String())
-				return
+				return SourceSnapshot{}, fmt.Errorf("standard package %q has identity %q", modulePath, pkg.ID.String())
 			}
 			if len(merged.SelectionTarget.Tags) == 0 {
 				merged.SelectionTarget = pkg.SelectionTarget
 			} else if !merged.SelectionTarget.Equal(pkg.SelectionTarget) {
-				entry.err = fmt.Errorf("standard package %q has inconsistent source targets", modulePath)
-				return
+				return SourceSnapshot{}, fmt.Errorf("standard package %q has inconsistent source targets", modulePath)
 			}
 			if pkg.builtinFiles != nil {
 				merged.builtinFiles = pkg.builtinFiles
@@ -100,12 +93,11 @@ func (s *standardSourceSet) PackageSnapshot(modulePath string) (SourceSnapshot, 
 			merged.Resources = append(merged.Resources, pkg.Resources...)
 			merged.SourceCandidates = append(merged.SourceCandidates, pkg.SourceCandidates...)
 		}
-		if entry.err == nil {
-			entry.snapshot, entry.err = FreezeSourcePackage(merged)
+		// All owners have already frozen their inputs.
+		pkg, err := normalizePackageResources(merged, true)
+		if err != nil {
+			return SourceSnapshot{}, err
 		}
+		return ownSourceSnapshot(pkg), nil
 	})
-	if entry.err != nil {
-		return SourceSnapshot{}, true, entry.err
-	}
-	return entry.snapshot, true, nil
 }

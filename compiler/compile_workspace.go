@@ -177,7 +177,7 @@ func (c *workspaceCompiler) loadOrCompilePackage(pkg workspace.PackageHeader) (c
 	}
 	if previous == nil {
 		var diagnostics []source.Diagnostic
-		parsed, diagnostics, err = pkg.ParseSnapshotWithLimits(c.request.Limits.workspaceLimits())
+		parsed, diagnostics, err = pkg.ParseSnapshotWithLimits(c.request.Limits.WorkspaceLimits())
 		c.stats.PackagesParsed++
 		if err != nil {
 			return cache.CompiledPackage{}, cached, err

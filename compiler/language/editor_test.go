@@ -187,3 +187,137 @@ func TestSemanticKindsOverrideIdentifierFallback(t *testing.T) {
 		t.Fatalf("missing tokens: %v", seen)
 	}
 }
+
+func TestOnDemandNavigationAndMethodSets(t *testing.T) {
+	const main = `package main
+import "app/lib"
+type I interface{ Run(lib.Arg) int }
+type Alias = lib.T
+func main(){
+ a:=&Alias{}
+ b:=lib.Box[int]{}
+ var i I = a
+ println(a.Run(lib.Arg{}),b.Value,i.Run(lib.Arg{}))
+}
+`
+	set, err := workspace.NewTreeSourceSet("app", []workspace.TreeFile{
+		{Path: "main.mgo", Text: main},
+		{Path: "lib/lib.mgo", Text: `package lib
+type Arg struct{}
+type T struct{}
+func (*T) Run(Arg) int { return 1 }
+type Box[A any] struct{ Value A }
+`},
+		{Path: "other/other.mgo", Text: `package other
+import l "app/lib"
+type W struct{ *l.T }
+type Twice struct{ W; structHolder }
+type structHolder struct{ *l.T }
+type Arg struct{}
+type Wrong struct{}
+func (Wrong) Run(Arg) int { return 2 }
+`},
+		{Path: "other/other_test.mgo", Text: "package other\nfunc TestWrap(){_ = W{}}\n"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := NewEngine(Config{Sources: set, Root: "app", OnDemand: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := DocumentIdentity{ModulePath: "app", Path: "main.mgo", URI: e.uriFor("app", "main.mgo")}
+	if err := e.Open(id, 1, main); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.snapshot.packages) != 2 || len(e.snapshot.Diagnostics(id.URI)) != 0 {
+		t.Fatalf("working set %d %v", len(e.snapshot.packages), e.snapshot.Diagnostics(id.URI))
+	}
+	pos := func(word string) Position {
+		p, err := NewLineIndex(main).Position(strings.Index(main, word))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	lib := e.uriFor("app/lib", "lib/lib.mgo")
+	for _, tc := range []struct {
+		word string
+		typ  bool
+		uri  DocumentURI
+		line int
+	}{
+		{"app/lib", false, lib, 0}, {"lib.Arg", false, lib, 0}, {"Alias{}", false, id.URI, 3}, {"a.Run", true, lib, 2}, {"b.Value", true, lib, 4},
+	} {
+		lookup := e.Definition
+		if tc.typ {
+			lookup = e.TypeDefinition
+		}
+		got := lookup(id.URI, pos(tc.word))
+		if len(got) != 1 || got[0].URI != tc.uri || got[0].Range.Start.Line != tc.line {
+			t.Errorf("%s => %v", tc.word, got)
+		}
+	}
+	view, err := e.SymbolQuery(t.Context(), id.URI, pos("I interface"), QueryImplementation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := view.Implementation(id.URI, pos("I interface"))
+	if len(got) != 3 || got[0].URI != lib || got[1].URI != e.uriFor("app/other", "other/other.mgo") || got[1].Range.Start.Line != 2 || got[2].Range.Start.Line != 4 {
+		t.Errorf("implementation %v; diagnostics %v", got, view.snapshot.checked.Diagnostics)
+	}
+	if got := view.Implementation(id.URI, pos("Run(lib.Arg)")); len(got) != 1 || got[0].URI != lib || got[0].Range.Start.Line != 3 {
+		t.Errorf("method %v", got)
+	}
+	syms, err := e.SearchSymbols(t.Context(), "Test", true)
+	if err != nil || len(syms) != 1 || syms[0].Name != "TestWrap" || len(e.snapshot.packages) != 2 {
+		t.Fatalf("test discovery %v %v", syms, err)
+	}
+}
+
+func TestRenameAcrossClosedPackagesNeedsCompleteReferences(t *testing.T) {
+	const decl = "package lib\nconst Value=1\n"
+	for _, broken := range []bool{false, true} {
+		consumer := "package user\nimport \"app/lib\"\nconst Answer=lib.Value\n"
+		if broken {
+			consumer += "var x = missing\n"
+		}
+		set, err := workspace.NewTreeSourceSet("app", []workspace.TreeFile{
+			{Path: "lib/decl.mgo", Text: decl},
+			{Path: "user/use.mgo", Text: consumer},
+			{Path: "user/use_test.mgo", Text: "package user\nimport \"app/lib\"\nfunc TestValue(){println(lib.Value)}\n"},
+			{Path: "unrelated/main.mgo", Text: "package main\nfunc broken( {\n"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e, err := NewEngine(Config{Sources: set, OnDemand: true, Root: "app"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := DocumentIdentity{ModulePath: "app/lib", Path: "lib/decl.mgo", URI: e.uriFor("app/lib", "lib/decl.mgo")}
+		if err := e.Open(id, 1, decl); err != nil {
+			t.Fatal(err)
+		}
+		unrelated := DocumentIdentity{ModulePath: "app/unrelated", Path: "unrelated/main.mgo", URI: e.uriFor("app/unrelated", "unrelated/main.mgo")}
+		if err := e.Open(unrelated, 1, "package main\nfunc broken( {\n"); err != nil {
+			t.Fatal(err)
+		}
+		before := e.Snapshot()
+		pos := Position{Line: 1, Character: 7}
+		view, err := e.SymbolQuery(t.Context(), id.URI, pos, QueryRename)
+		if broken {
+			if err == nil {
+				t.Fatal("missing references permitted a partial rename")
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		edit, err := view.Rename(id.URI, pos, "Updated")
+		if err != nil || len(edit.DocumentChanges) != 3 || e.Snapshot() != before || len(e.snapshot.Diagnostics(unrelated.URI)) == 0 {
+			t.Fatalf("edits %v, %v", edit, err)
+		}
+	}
+}

@@ -27,6 +27,6 @@ var runtimeDeclarations = sync.OnceValues(func() (SourceSnapshot, error) {
 	if err != nil {
 		return SourceSnapshot{}, err
 	}
-	snapshot, _, err := loadSourceSnapshot(library, "goimpl/runtime")
+	snapshot, _, err := loadSourceSnapshot(library, "goimpl/runtime", false)
 	return snapshot, err
 })

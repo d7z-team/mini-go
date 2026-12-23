@@ -17,6 +17,11 @@ test('editor and debugger use the same source revision', { timeout: 120000 }, as
     const uri = pathToFileURL(filename).href;
     const source = 'package main\nfunc main(){\n values:=[]int{1,42}\n /*中😀*/ println(values[1])\n panic("oops")\n}\n';
     fs.writeFileSync(filename, source);
+    // A previous build in the workspace is not an embedded resource.
+    fs.mkdirSync(path.join(cwd, 'bin'));
+    const binary = path.join(cwd, 'bin', 'app');
+    fs.writeFileSync(binary, '');
+    fs.truncateSync(binary, 32 << 20);
     const children = new Set();
     t.after(async () => {
         await Promise.all([...children].map(child => {
@@ -34,12 +39,23 @@ test('editor and debugger use the same source revision', { timeout: 120000 }, as
         child.once('close', () => children.delete(child));
         return [new StreamMessageReader(child.stdout), new StreamMessageWriter(child.stdin), once(child, 'close')];
     }
+    const comment = '//' + 'x'.repeat(4 << 20) + '\n';
+    const big = path.join(cwd, 'big.mgo');
+    fs.writeFileSync(big, 'package main\nvar Huge=1\n' + comment);
+    execFileSync(cli, ['check', 'big.mgo'], { cwd });
+    execFileSync(cli, ['fmt', '-w', 'big.mgo'], { cwd });
+    assert.match(fs.readFileSync(big, 'utf8').slice(0, 40), /var Huge = 1/);
+    fs.mkdirSync(path.join(cwd, 'suite', 'first'), { recursive: true });
+    fs.writeFileSync(path.join(cwd, 'suite', 'local.mgo'), 'package suite\nfunc SuiteLocal(){}\n');
+    fs.writeFileSync(path.join(cwd, 'suite', 'first', 'main.mgo'), 'package main\nfunc SuiteChild(){}\n');
     const [input, output, closed] = start('lsp');
     const lsp = createMessageConnection(input, output);
     lsp.listen();
     const rootUri = pathToFileURL(cwd).href;
-    await lsp.sendRequest('initialize', { rootUri, capabilities: {}, initializationOptions: { module: 'app' } });
+    await lsp.sendRequest('initialize', { rootUri, capabilities: {}, initializationOptions: { module: 'app', projectDirectories: ['suite'] } });
     await lsp.sendNotification('initialized', {});
+    const symbols = await lsp.sendRequest('workspace/symbol', { query: 'Suite' });
+    assert.deepEqual(symbols.map(symbol => symbol.name), ['SuiteLocal']);
     await lsp.sendNotification('textDocument/didOpen', { textDocument: { uri, version: 1, languageId: 'mini-go', text: source } });
     // Queue dependent incremental edits before awaiting their diagnostics.
     for (let version = 2; version <= 24; version++) {
@@ -51,6 +67,18 @@ test('editor and debugger use the same source revision', { timeout: 120000 }, as
     }
     const hover = await lsp.sendRequest('textDocument/hover', { textDocument: { uri }, position: { line: 2, character: 2 } });
     assert.ok(hover.contents.value.includes('x'.repeat(23) + 'values'));
+    const end = { line: 6, character: 0 };
+    const position = { line: 2, character: 2 };
+    for (const [version, range, text] of [
+        [25, { start: end, end }, comment],
+        [26, { start: end, end: { line: 7, character: 0 } }, ''],
+    ]) {
+        await lsp.sendNotification('textDocument/didChange', {
+            textDocument: { uri, version }, contentChanges: [{ range, text }],
+        });
+        const result = await lsp.sendRequest('textDocument/hover', { textDocument: { uri }, position });
+        assert.ok(result.contents.value.includes('x'.repeat(23) + 'values'));
+    }
     await lsp.sendNotification('textDocument/didClose', { textDocument: { uri } });
     const original = await lsp.sendRequest('textDocument/hover', { textDocument: { uri }, position: { line: 2, character: 2 } });
     assert.match(original.contents.value, /\bvalues\b/);
@@ -58,6 +86,25 @@ test('editor and debugger use the same source revision', { timeout: 120000 }, as
     await lsp.sendNotification('exit');
     assert.equal((await closed)[0], 0);
     lsp.dispose();
+
+    const [scriptInput, scriptOutput, scriptClosed] = start('lsp');
+    const scripts = createMessageConnection(scriptInput, scriptOutput);
+    const issues = new Map();
+    scripts.onNotification('textDocument/publishDiagnostics', message => issues.set(message.uri, message.diagnostics));
+    scripts.listen();
+    await scripts.sendRequest('initialize', { rootUri, capabilities: {}, initializationOptions: { standalone: true } });
+    await scripts.sendNotification('initialized', {});
+    for (const name of ['one.mgo', 'two.mgo']) {
+        const document = { uri: pathToFileURL(path.join(cwd, name)).href, languageId: 'mini-go', version: 1, text: source };
+        await scripts.sendNotification('textDocument/didOpen', { textDocument: document });
+        await scripts.sendRequest('textDocument/documentSymbol', { textDocument: { uri: document.uri } });
+        assert.deepEqual(issues.get(document.uri), []);
+    }
+    assert.equal(issues.size, 2);
+    await scripts.sendRequest('shutdown');
+    await scripts.sendNotification('exit');
+    assert.equal((await scriptClosed)[0], 0);
+    scripts.dispose();
 
     const [reader, writer, exited] = start('dap');
     const messages = [];
@@ -98,11 +145,18 @@ test('editor and debugger use the same source revision', { timeout: 120000 }, as
     const threadId = stop.body.threadId;
     const frame = (await request('stackTrace', { threadId })).stackFrames[0];
     assert.equal(frame.source.path, filename);
+    const hash = require('node:crypto').createHash('sha256').update(source).digest('hex');
+    assert.deepEqual(frame.source.checksums, [{ algorithm: 'SHA256', checksum: hash }]);
     assert.equal(frame.column, column);
     assert.equal((await request('evaluate', { frameId: frame.id, expression: 'values[1]' })).result, '42');
     fs.writeFileSync(filename, source.replace('42', '7'));
     const snapshot = (await request('stackTrace', { threadId })).stackFrames[0].source;
-    assert.equal((await request('source', snapshot)).content, source);
+    const frozen = await request('source', snapshot);
+    assert.equal(frozen.content, source);
+    assert.equal(frozen.mimeType, 'text/x-mini-go');
+    assert.equal(snapshot.path, 'main.mgo');
+    assert.deepEqual(snapshot.checksums, frame.source.checksums);
+    assert.equal(snapshot.adapterData, undefined);
     await request('setBreakpoints', { source: { path: filename }, breakpoints: [{ line: 5, logMessage: 'value={values[1]}' }] });
     await request('continue', { threadId });
     assert.equal((await next()).event, 'continued');

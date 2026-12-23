@@ -1,20 +1,19 @@
 ---
 name: minigo-language
-description: 处理 Mini-Go 与 Go 的语法和类型差异、编译优化与缓存失效，或排查语言服务、LSP 和编辑器语义时使用。
+description: 处理 Mini-Go 与 Go 的语法和类型差异、编译优化、缓存失效，或排查项目加载、LSP 和 VS Code 导航时使用。
 ---
 
 # 定位首次偏差
 
 ## 源码行为
 
-用原始 `.mgo` 按[差分语料](../../../testdata/syntax/oracle/README.md)复现。用 `make test-language-oracle ORACLE=valid/control_headers.mgo` 选例，比较 Go 与各优化级的输出或诊断。先排除构建日志、导入和平台选择差异。
+用原始 `.mgo` 按[差分语料](../../../testdata/syntax/oracle/README.md)复现。比较 Go 和各优化级的诊断或输出，分开构建日志与程序输出。
 
-- 沿 [compiler](../../../compiler/) 追踪文件选择、解析、类型判定、特化、HIR 和优化。泛型核对定义包绑定、遮蔽与约束。解析挂起用确定性限额定位。
-- 优化核对求值顺序、别名、异常 PC、defer/recover 和内联链。缓存用同一冻结输入查询、加锁和保存，对比冷、热构建及依赖摘要变化。请求凭据与宿主实例留在当前请求。
-- 修复后复验最小输入和完整差分。影响镜像时核对[跨端执行预期](../../../testdata/runtime/execution_expected.json)和[调试符号](../minigo-vm/SKILL.md)。
+- 先核对入口、构建标签与导入图。泛型核对定义包绑定、遮蔽与约束。优化核对求值顺序、别名、异常 PC、defer/recover 和内联链。
+- 缓存使用相同快照查询、加锁和保存。比较冷、热构建及依赖摘要变化。影响镜像时核对[跨端执行预期](../../../testdata/runtime/execution_expected.json)和[调试符号](../minigo-vm/SKILL.md)。
 
 ## 编辑器行为
 
-先用相同源码、标签和依赖区分编译诊断与编辑器结果。检查 [language](../../../compiler/language/) 的快照、失效范围和查询，再检查 [LSP](../../../tooling/lsp/) 的文档版本、UTF-16 位置与请求顺序。用打开、连续修改、外部写入和关闭验证缓冲区归属。
-
-[VS Code](../../../vscode-ext/) 问题对照工作区配置和 CLI 参数。区分 TextMate 着色与语义标记，契约走 [MRPC](../minigo-rpc/SKILL.md)。
+1. 用 [CLI](../../../USAGE.md#cli) 对照编辑器实际选择的项目根、包或单文件、`-C`、`-module`、`-source` 和标签。嵌套项目和符号链接要核对路径基准与文档归属。
+2. 在 [language](../../../compiler/language/) 比较打开、未保存、外部写入和关闭后的快照。检查测试文件和父包 `//go:embed` 的失效范围。引用与重命名要覆盖未打开的使用方。
+3. 在 [LSP](../../../tooling/lsp/) 核对文档版本、UTF-16 位置与请求顺序。[VS Code](../../../vscode-ext/) 用连续跳转验证只读依赖仍归原项目。契约编辑见 [MRPC](../minigo-rpc/SKILL.md)。

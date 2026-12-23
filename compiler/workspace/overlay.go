@@ -3,7 +3,9 @@ package workspace
 import (
 	"errors"
 	"fmt"
-	"sort"
+	"maps"
+	"path"
+	"slices"
 
 	"github.com/d7z-team/mini-go/compiler/source"
 	"github.com/d7z-team/mini-go/compiler/target"
@@ -19,18 +21,21 @@ type SourceChange struct {
 
 // Overlay returns an immutable source snapshot with changes applied to base.
 func Overlay(base SourceSet, changes []SourceChange) (SourceSet, error) {
+	return OverlayWithTests(base, changes, nil)
+}
+
+// OverlayWithTests adds test inputs only for modules being inspected as test roots.
+func OverlayWithTests(base SourceSet, changes []SourceChange, tests map[string]bool) (SourceSet, error) {
 	if base == nil {
 		return nil, errors.New("nil base source set")
 	}
-	packages := map[string]SourcePackage{}
 	paths, err := base.PackagePaths()
 	if err != nil {
 		return nil, err
 	}
-
-	seen := map[string]struct{}{}
+	edits := make(map[string]map[string]SourceChange)
 	for _, change := range changes {
-		modulePath, err := normalizeModulePath(change.ModulePath)
+		module, err := normalizeModulePath(change.ModulePath)
 		if err != nil {
 			return nil, err
 		}
@@ -41,119 +46,154 @@ func Overlay(base SourceSet, changes []SourceChange) (SourceSet, error) {
 		if !isSourceFile(name) {
 			return nil, fmt.Errorf("source file %q must use .mgo", name)
 		}
-		key := modulePath + "\x00" + name
-		if _, exists := seen[key]; exists {
-			return nil, fmt.Errorf("duplicate source change for %q in package %q", name, modulePath)
+		if edits[module] == nil {
+			edits[module] = map[string]SourceChange{}
 		}
-		seen[key] = struct{}{}
-		pkg, loaded := packages[modulePath]
-		if !loaded {
-			var err error
-			pkg, _, err = base.Package(modulePath)
-			if err != nil {
-				return nil, err
-			}
+		if _, exists := edits[module][name]; exists {
+			return nil, fmt.Errorf("duplicate source change for %q in package %q", name, module)
 		}
-		origin := ""
-		remove := func(files []source.File) []source.File {
-			out := files[:0]
-			for _, file := range files {
-				if file.Path != name {
-					out = append(out, file)
-				} else {
-					origin = file.OriginPath
-				}
-			}
-			return out
-		}
-		pkg.Files = remove(pkg.Files)
-		pkg.TestFiles = remove(pkg.TestFiles)
-		selected := true
-		if len(pkg.SourceCandidates) != 0 {
-			candidates := pkg.SourceCandidates[:0]
-			for _, candidate := range pkg.SourceCandidates {
-				if candidate.Path != name {
-					candidates = append(candidates, candidate)
-				}
-			}
-			if !change.Deleted {
-				selected, err = target.MatchSource(change.Text, pkg.SelectionTarget)
-				if err != nil {
-					return nil, err
-				}
-				hash := source.HashText(change.Text)
-				if origin != "" {
-					hash = source.HashText(origin + "\x00" + hash)
-				}
-				candidates = append(candidates, SourceCandidate{Path: name, Hash: hash, Size: len(change.Text), Selected: selected, Test: isTestFile(name)})
-			}
-			pkg.SourceCandidates = candidates
-		}
-		if change.Deleted || !selected {
-			packages[modulePath] = pkg
-			continue
-		}
-		pkg.ModulePath = modulePath
-		file := source.File{Path: name, Text: change.Text, OriginPath: origin}
-		switch {
-		case isTestFile(name):
-			pkg.TestFiles = append(pkg.TestFiles, file)
-		default:
-			pkg.Files = append(pkg.Files, file)
-		}
-		packages[modulePath] = pkg
+		change.ModulePath, change.Path = module, name
+		edits[module][name] = change
 	}
 
-	result := make([]SourcePackage, 0, len(packages))
-	for _, pkg := range packages {
-		if len(pkg.Files) != 0 {
-			result = append(result, pkg)
+	out := &overlaySourceSet{base: base, changed: make(map[string]SourceSnapshot), parents: make(map[string]*embeddedOverlay)}
+	buffers := make(map[*IndexedSourceSet]map[string]SourceChange)
+	indexes := make(map[string]*IndexedSourceSet)
+	for module, files := range edits {
+		index := buildIndex(base, module)
+		if index == nil {
+			continue
+		}
+		indexes[module] = index
+		if buffers[index] == nil {
+			buffers[index] = make(map[string]SourceChange)
+		}
+		maps.Copy(buffers[index], files)
+		// A parent may embed a child source. Leave it unopened until imported.
+		for parent := path.Dir(module); parent != "."; parent = path.Dir(parent) {
+			if index.names[parent] != nil && edits[parent] == nil && out.parents[parent] == nil {
+				out.parents[parent] = &embeddedOverlay{index: index, buffers: buffers[index]}
+			}
 		}
 	}
-	changed, err := NewMemorySourceSet(result)
-	if err != nil {
-		return nil, err
+
+	visible := make(map[string]bool, len(paths))
+	for _, module := range paths {
+		visible[module] = true
 	}
-	visible := make(map[string]bool, len(paths)+len(packages))
-	for _, path := range paths {
-		visible[path] = true
-	}
-	for path, pkg := range packages {
-		if len(pkg.Files) == 0 {
-			delete(visible, path)
+	for _, module := range slices.Sorted(maps.Keys(edits)) {
+		var snapshot SourceSnapshot
+		if index := indexes[module]; index != nil {
+			snapshot, err = index.loadPackage(module, tests[module], buffers[index])
 		} else {
-			visible[path] = true
+			snapshot, err = overlayPackage(base, module, tests[module], edits[module])
+		}
+		if err != nil {
+			return nil, err
+		}
+		out.changed[module] = snapshot
+		if snapshot.data == nil {
+			delete(visible, module)
+		} else {
+			visible[module] = true
 		}
 	}
-	paths = make([]string, 0, len(visible))
-	for path := range visible {
-		paths = append(paths, path)
+	out.paths = slices.Sorted(maps.Keys(visible))
+	return out, nil
+}
+
+// Preserve the selection and source provenance of already frozen packages.
+func overlayPackage(base SourceSet, module string, tests bool, edits map[string]SourceChange) (SourceSnapshot, error) {
+	snapshot, found, err := loadSourceSnapshot(base, module, tests)
+	if err != nil {
+		return SourceSnapshot{}, err
 	}
-	sort.Strings(paths)
-	return &overlaySourceSet{base: base, changed: changed, overridden: packages, paths: paths}, nil
+	pkg := SourcePackage{ModulePath: module}
+	if found {
+		pkg = snapshot.data.source
+	}
+	origins := make(map[string]string)
+	keep := func(files []source.File) []source.File {
+		return slices.DeleteFunc(slices.Clone(files), func(f source.File) bool {
+			_, changed := edits[f.Path]
+			if changed {
+				origins[f.Path] = f.OriginPath
+			}
+			return changed
+		})
+	}
+	pkg.Files, pkg.TestFiles = keep(pkg.Files), keep(pkg.TestFiles)
+	selected := len(pkg.SourceCandidates) > 0
+	if selected {
+		pkg.SourceCandidates = slices.DeleteFunc(slices.Clone(pkg.SourceCandidates), func(c SourceCandidate) bool { _, replaced := edits[c.Path]; return replaced })
+	}
+	for _, name := range slices.Sorted(maps.Keys(edits)) {
+		change := edits[name]
+		if change.Deleted {
+			continue
+		}
+		file := source.File{Path: name, Text: change.Text, OriginPath: origins[name]}
+		test := isTestFile(name)
+		if selected {
+			match, err := target.MatchSource(change.Text, pkg.SelectionTarget)
+			if err != nil {
+				return SourceSnapshot{}, err
+			}
+			hash := source.HashText(change.Text)
+			if file.OriginPath != "" {
+				hash = source.HashText(file.OriginPath + "\x00" + hash)
+			}
+			pkg.SourceCandidates = append(pkg.SourceCandidates, SourceCandidate{Path: name, Hash: hash, Size: len(change.Text), Selected: match, Test: test})
+			if !match {
+				continue
+			}
+		}
+		pkg.addFile(file)
+	}
+	if len(pkg.Files) == 0 {
+		return SourceSnapshot{}, nil
+	}
+	pkg, err = normalizePackageResources(pkg, true)
+	if err != nil {
+		return SourceSnapshot{}, err
+	}
+	return ownSourceSnapshot(pkg), nil
+}
+
+type embeddedOverlay struct {
+	index   *IndexedSourceSet
+	buffers map[string]SourceChange
+	packageSnapshots
 }
 
 type overlaySourceSet struct {
-	base       SourceSet
-	changed    MemorySourceSet
-	overridden map[string]SourcePackage
-	paths      []string
+	base    SourceSet
+	changed map[string]SourceSnapshot // An empty snapshot hides a deleted package.
+	parents map[string]*embeddedOverlay
+	paths   []string
 }
 
 func (s *overlaySourceSet) PackagePaths() ([]string, error) {
-	return append([]string(nil), s.paths...), nil
+	return slices.Clone(s.paths), nil
 }
 
-func (s *overlaySourceSet) Package(path string) (SourcePackage, bool, error) {
-	if _, ok := s.overridden[path]; ok {
-		return s.changed.Package(path)
-	}
-	return s.base.Package(path)
+func (s *overlaySourceSet) Package(module string) (SourcePackage, bool, error) {
+	snapshot, found, err := s.PackageSnapshot(module)
+	return snapshot.Copy(), found, err
 }
 
-func (s *overlaySourceSet) PackageSnapshot(path string) (SourceSnapshot, bool, error) {
-	if _, found := s.overridden[path]; found {
-		return s.changed.PackageSnapshot(path)
+func (s *overlaySourceSet) PackageSnapshot(module string) (SourceSnapshot, bool, error) {
+	return s.snapshot(module, false)
+}
+
+func (s *overlaySourceSet) snapshot(module string, tests bool) (SourceSnapshot, bool, error) {
+	if changed, ok := s.changed[module]; ok {
+		return changed, changed.data != nil, nil
 	}
-	return loadSourceSnapshot(s.base, path)
+	if parent := s.parents[module]; parent != nil {
+		return parent.load(tests, func() (SourceSnapshot, error) {
+			return parent.index.loadPackage(module, tests, parent.buffers)
+		})
+	}
+	return loadSourceSnapshot(s.base, module, tests)
 }

@@ -167,17 +167,7 @@ func (s *Snapshot) memberKey(kind, modulePath string, info *check.ProgramInfo, r
 	if modulePath == "" {
 		modulePath = info.ModulePath
 	}
-	receiver = info.Relations.ResolveAlias(receiver)
-	view := info.Relations.View(receiver)
-	if view.Shape() == types.Pointer {
-		if elem, ok := view.Elem(); ok {
-			receiver = elem
-		}
-	}
-	receiver = info.Relations.ResolveAlias(receiver)
-	if node, ok := info.TypeTable.Node(receiver); ok && node.Kind == types.Instance {
-		receiver = info.Relations.ResolveAlias(node.Base)
-	}
+	receiver = declarationType(info, receiver)
 	if receiver.Named.ModulePath != "" {
 		modulePath = receiver.Named.ModulePath
 	}

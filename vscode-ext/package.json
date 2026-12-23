@@ -33,6 +33,7 @@
     "languages": [
       {
         "id": "mini-go",
+        "mimetypes": ["text/x-mini-go"],
         "aliases": [
           "Mini-Go",
           "mini"
@@ -70,6 +71,20 @@
       "type": "object",
       "title": "Mini-Go",
       "properties": {
+        "mini-go.projectDirectories": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "default": {},
+          "description": "项目集合目录及其模块名。每个直接子目录作为独立项目加载。",
+          "scope": "resource"
+        },
+        "mini-go.scriptDirectories": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "description": "相对于工作区根的独立脚本目录，包含子目录。其余源码按包处理。",
+          "scope": "resource"
+        },
         "mini-go.module": {
           "type": "string",
           "default": "app",
@@ -233,7 +248,7 @@
                     },
                     "directory": {
                       "type": "string",
-                      "description": "相对于工作区根目录的源码路径。"
+                      "description": "相对于调试工作目录 cwd 的源码路径。"
                     }
                   },
                   "additionalProperties": false

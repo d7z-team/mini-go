@@ -71,7 +71,7 @@ type Request struct {
 }
 
 func loadHeaderGraph(request Request, roots []string) (workspace.HeaderGraph, error) {
-	limits := request.Limits.workspaceLimits()
+	limits := request.Limits.WorkspaceLimits()
 	if request.workspace != nil {
 		return request.workspace.LoadHeadersForRoots(roots)
 	}

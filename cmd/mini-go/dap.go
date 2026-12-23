@@ -73,7 +73,7 @@ func launchDAPTarget(ctx context.Context, environment commandEnvironment, config
 	if err != nil {
 		return dap.LaunchTarget{}, err
 	}
-	mapping, err := service.SourceMap(build.sources, prepared.Checked.Order, prepared.Checked.Target, nil)
+	mapping, err := service.SourceMap(build.project.Sources, prepared.Checked.Order, prepared.Checked.Target, nil)
 	if err != nil {
 		return dap.LaunchTarget{}, err
 	}
@@ -82,11 +82,8 @@ func launchDAPTarget(ctx context.Context, environment commandEnvironment, config
 	if err != nil {
 		return dap.LaunchTarget{}, err
 	}
-	modulePath := root
-	if build.module != nil && !build.explicit {
-		modulePath = build.module.ModulePath
-	}
 	return dap.LaunchTarget{
+		VirtualDependencies: config.VirtualDependencies,
 		Source: func(_ context.Context, id dap.SourceIdentity) (string, error) {
 			file, ok := mapping["mini-go://"+id.Module+"/"+id.File]
 			if !ok || file.Module != id.Module || file.Path != id.File {
@@ -94,8 +91,8 @@ func launchDAPTarget(ctx context.Context, environment commandEnvironment, config
 			}
 			return file.Text, nil
 		},
-		Locations: build.locations, Program: program, Options: options, Output: output,
-		RootPath: build.sourceRoot, ModulePath: modulePath,
+		Locations: build.project.Locations, Program: program, Options: options, Output: output,
+		RootPath: build.project.Root, ModulePath: build.project.ModulePath,
 		Cleanup: func() error { return cleanup(context.Background()) },
 	}, nil
 }

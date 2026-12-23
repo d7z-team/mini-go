@@ -15,6 +15,16 @@ import (
 )
 
 func loadCommandProgram(prepared compiler.PrepareResult, options runtimepkg.LoadOptions) (*runtimepkg.Program, error) {
+	// This image was just prepared here. Keep explicit host budgets and
+	// structural validation, without limiting the input a second time.
+	if options.MaxArtifactBytes == 0 {
+		for _, pkg := range prepared.Image.Packages {
+			options.MaxArtifactBytes += len(pkg.Artifact)
+		}
+	}
+	if options.MaxDependencies == 0 {
+		options.MaxDependencies = len(prepared.Image.Packages) - 1
+	}
 	program, err := runtimepkg.LoadExecutionImageWithOptions(*prepared.Image, options)
 	if err != nil || prepared.Symbols == nil {
 		return program, err

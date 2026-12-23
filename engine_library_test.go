@@ -7,6 +7,7 @@ import (
 	"testing/fstest"
 
 	minigo "github.com/d7z-team/mini-go"
+	"github.com/d7z-team/mini-go/compiler"
 	"github.com/d7z-team/mini-go/compiler/cache"
 	"github.com/d7z-team/mini-go/compiler/source"
 	"github.com/d7z-team/mini-go/compiler/workspace"
@@ -171,5 +172,35 @@ func TestEngineRejectsRegisteredPackageOwnershipConflict(t *testing.T) {
 	}
 	if _, err := minigo.New(minigo.Config{Sources: sources, Libraries: libraries}); err == nil {
 		t.Fatal("engine accepted two owners for one package")
+	}
+}
+
+func TestLibraryUsesEachEngineInputBudget(t *testing.T) {
+	library, err := minigo.NewModuleLibrary("assets", "assets", fstest.MapFS{
+		"lib.mgo":     {Data: []byte("package assets\nimport _ \"embed\"\n//go:embed data.txt\nvar Data string\n")},
+		"data.txt":    {Data: []byte("12345")},
+		"ignored.bin": {Data: []byte("not an input")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	libs, err := minigo.NewLibrarySet(library)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := workspace.NewTreeSourceSet("app", []workspace.TreeFile{{Path: "main.mgo", Text: "package main\nimport \"assets\"\nfunc main(){println(assets.Data)}\n"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, maxBytes := range []int{4, 5} {
+		engine, err := minigo.New(minigo.Config{Sources: app, Libraries: libs, Limits: compiler.Limits{MaxResourceBytes: maxBytes}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := engine.Check("app")
+		engine.Close()
+		if err != nil || result.OK() != (maxBytes == 5) {
+			t.Fatalf("budget %d, diagnostics=%v err=%v", maxBytes, result.Diagnostics, err)
+		}
 	}
 }

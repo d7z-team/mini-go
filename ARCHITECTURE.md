@@ -5,14 +5,15 @@
 
 ## 从源码到执行镜像
 
-- CLI、LSP、DAP 和嵌入入口通过 [workspace](compiler/workspace/) 定位源码。[stdlib](stdlib/) 提供内置源码和[宿主能力声明](stdlib/capability.go)。
+- [workspace](compiler/workspace/) 区分项目文档与全部可导入源码，维护逻辑文件与本地路径的映射。构建按目标和依赖选取源码与嵌入资源。[stdlib](stdlib/) 提供内置源码和[宿主能力声明](stdlib/capability.go)。
 - [compiler](compiler/) 按输入快照检查类型、优化、编译并链接入口。类型语义归 [compiler/types](compiler/types/)，镜像和调试符号契约归 [runtime/bytecode](runtime/bytecode/)。
 - [Go](runtime/)、[Rust](playground/runtime-rust/README.md) 和 [TypeScript](playground/runtime-typescript/README.md) 加载同一格式的[执行镜像](USAGE.md#导出执行镜像)。独立符号通过 `program_hash` 匹配镜像。
 
 ## 编辑与调试
 
-- [compiler/language](compiler/language/) 从源码快照提供诊断、导航和编辑。[compiler/service](compiler/service/) 提供嵌入式会话，[tooling/lsp](tooling/lsp/) 处理协议和文档同步。契约缓冲区独立于 Mini-Go 导入图，解析与校验复用 [tooling/mrpc](tooling/mrpc/)。
-- [tooling/dap](tooling/dap/) 将断点、单步和变量请求映射到运行时的暂停状态。[CLI](cmd/mini-go/) 负责加载项目，[VS Code 扩展](vscode-ext/README.md) 管理各工作区的客户端、命令和调试配置。
+- [VS Code 扩展](vscode-ext/README.md) 为文件选择项目，管理语言客户端和调试配置。[CLI](cmd/mini-go/) 按项目或显式文件装配构建、检查和调试共用的源码视图。
+- [compiler/language](compiler/language/) 维护语义快照。[compiler/service](compiler/service/) 提供嵌入式会话。本地 [LSP](tooling/lsp/) 同步文档，按需分析打开的包、依赖和工作区查询涉及的文件。
+- [DAP](tooling/dap/) 按编译时源码定位断点和栈帧，按暂停状态提供单步与变量访问。
 
 ## 执行状态与生命周期
 
@@ -33,7 +34,7 @@
 ## FFI 与 RPC
 
 VM 通过 [ffi.Bridge](ffi/ffi.go) 调用宿主。每个实例拥有独立会话，异步结果经所属实例的事件队列交付。
-[MRPC 生成器](tooling/mrpc/gen/)从独立的 `.mrpc` 契约生成各端绑定，`.mgo` 绑定与应用源码一起编译。
+独立的 `.mrpc` 契约在编辑和[生成绑定](tooling/mrpc/gen/)时共用 [MRPC](tooling/mrpc/) 解析与校验。生成的 `.mgo` 绑定与应用一起编译。
 
 [extension.Set](extension/extension.go) 提供编译源码和宿主服务工厂。[stdlib/host](stdlib/host/) 按[宿主配置](USAGE.md#宿主能力)装配和关闭 provider。
 

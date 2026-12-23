@@ -35,58 +35,33 @@ func PrepareTest(request Request) (PrepareResult, error) {
 	}
 	request.Target = normalizedTarget
 	request.Limits = normalizeCompilerLimits(request.Limits)
-	snapshot, err := loadTestSourceSnapshot(request.Context, request.Sources, normalizedTarget, request.Limits)
+	rootPackage, ok, err := workspace.PackageWithTests(request.Sources, request.Root)
 	if err != nil {
 		return PrepareResult{}, err
 	}
-	return prepareTestWorkspace(request, snapshot)
-}
-
-func prepareTestWorkspace(request Request, snapshot *testSourceSnapshot) (PrepareResult, error) {
-	request.Context = requestContext(request.Context)
-	if err := request.Context.Err(); err != nil {
-		return PrepareResult{}, err
-	}
-	if len(snapshot.limits) != 0 {
-		return PrepareResult{Checked: CheckResult{Target: snapshot.target, Diagnostics: append([]source.Diagnostic(nil), snapshot.limits...)}}, nil
-	}
-	rootPackage, ok := snapshot.byPath[request.Root]
 	if !ok {
 		return PrepareResult{}, fmt.Errorf("test root package %q is missing", request.Root)
 	}
-	if diagnostics := snapshot.diagnostics[request.Root]; len(diagnostics) != 0 {
-		return PrepareResult{Checked: CheckResult{Target: snapshot.target, Diagnostics: diagnostics}}, nil
+	rootPackage, diagnostics, err := workspace.SelectPackage(rootPackage, normalizedTarget)
+	if err != nil || source.HasErrors(diagnostics) {
+		return PrepareResult{Checked: CheckResult{Target: normalizedTarget, Diagnostics: diagnostics}}, err
 	}
 	if len(rootPackage.TestFiles) == 0 {
-		return testDiagnostic(snapshot.target, "compiler.test.files_missing", fmt.Sprintf("package %s has no test files", request.Root)), nil
+		return testDiagnostic(normalizedTarget, "compiler.test.files_missing", fmt.Sprintf("package %s has no test files", request.Root)), nil
 	}
 
 	tests, diagnostics, err := SelectTestSources(request.Context, rootPackage, request.Limits)
 	if err != nil || source.HasErrors(diagnostics) {
-		return PrepareResult{Checked: CheckResult{Target: snapshot.target, Diagnostics: diagnostics}}, err
+		return PrepareResult{Checked: CheckResult{Target: normalizedTarget, Diagnostics: diagnostics}}, err
 	}
 	internalTests, externalTests := tests.InternalTests, tests.ExternalTests
 	internalModule, externalModule, testMainModule := tests.Internal, tests.External, tests.Main
 	if len(internalTests)+len(externalTests) == 0 {
-		return testDiagnostic(snapshot.target, "compiler.test.none", fmt.Sprintf("package %s has test files but no Test functions", request.Root)), nil
+		return testDiagnostic(normalizedTarget, "compiler.test.none", fmt.Sprintf("package %s has test files but no Test functions", request.Root)), nil
 	}
 
-	packages := make([]workspace.SourcePackage, 0, len(snapshot.packages)+3)
-	for _, packageSource := range snapshot.packages {
-		if err := request.Context.Err(); err != nil {
-			return PrepareResult{}, err
-		}
-		if diagnostics := snapshot.diagnostics[packageSource.ModulePath]; len(diagnostics) != 0 {
-			return PrepareResult{Checked: CheckResult{Target: snapshot.target, Diagnostics: diagnostics}}, nil
-		}
-		pkg := packageSource
-		pkg.Files = slices.Clone(packageSource.Files)
-		pkg.TestFiles = nil
-		pkg.SourceCandidates = nil
-		packages = append(packages, pkg)
-	}
 	testRequest := request
-	packages = append(packages, tests.Packages...)
+	packages := tests.Packages
 	if required := request.HostCapabilities[request.Root]; len(internalTests) != 0 && len(required) != 0 {
 		testRequest.HostCapabilities = maps.Clone(request.HostCapabilities)
 		testRequest.HostCapabilities[internalModule] = required
@@ -95,13 +70,17 @@ func prepareTestWorkspace(request Request, snapshot *testSourceSnapshot) (Prepar
 		ModulePath: testMainModule,
 		Files:      []source.File{{Path: "_testmain.mgo", Text: testMainSource(request.Root, internalModule, externalModule, internalTests, externalTests)}},
 	})
-	sources, err := workspace.NewMemorySourceSet(packages)
+	variants, err := workspace.NewMemorySourceSet(packages)
+	if err != nil {
+		return PrepareResult{}, err
+	}
+	sources, err := workspace.MergeSourceSets(request.Sources, variants)
 	if err != nil {
 		return PrepareResult{}, err
 	}
 	testRequest.Root = testMainModule
 	testRequest.Sources = sources
-	testRequest.workspace, err = workspace.NewLoader(sources, request.Target, request.Limits.workspaceLimits())
+	testRequest.workspace, err = workspace.NewLoader(sources, request.Target, request.Limits.WorkspaceLimits())
 	if err != nil {
 		return PrepareResult{}, err
 	}
@@ -196,7 +175,7 @@ type TestSources struct {
 func SelectTestSources(ctx context.Context, rootPackage workspace.SourcePackage, limits Limits) (TestSources, []source.Diagnostic, error) {
 	ctx = requestContext(ctx)
 	limits = normalizeCompilerLimits(limits)
-	rootHeader, diagnostics, err := workspace.ScanPackageHeaderWithLimits(rootPackage, limits.workspaceLimits())
+	rootHeader, diagnostics, err := workspace.ScanPackageHeaderWithLimits(rootPackage, limits.WorkspaceLimits())
 	if err != nil {
 		return TestSources{}, nil, err
 	}

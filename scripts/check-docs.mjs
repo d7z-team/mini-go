@@ -5,20 +5,12 @@ import path from "node:path";
 const root = process.cwd();
 const files = execFileSync(
   "git",
-  [
-    "ls-files",
-    "-z",
-    "--cached",
-    "--others",
-    "--exclude-standard",
-    "--",
-    "*.md",
-    ".agents/skills/",
-  ],
+  ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
   { encoding: "utf8" },
 )
   .split("\0")
   .filter((file) => file && existsSync(file));
+const paths = new Set([root]);
 const skills = new Set();
 const headings = new Map();
 const links = [];
@@ -31,15 +23,22 @@ function report(location, reason) {
 // Repository skills use a plain name and a single-line description.
 function checkSkill(file, name, text) {
   const header = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(text)?.[1] ?? "";
+  const fields = header.split(/\n(?=\S)/);
+  const names = fields.filter((field) => field.startsWith("name:"));
+  const descriptions = fields.filter((field) =>
+    field.startsWith("description:"),
+  );
   if (
     !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name) ||
     name.length > 64 ||
-    /^name: +(\S+) *$/m.exec(header)?.[1] !== name
+    names.length !== 1 ||
+    /^name: +(\S+) *$/.exec(names[0])?.[1] !== name
   ) {
     report(file, "skill name must match its directory");
   }
-  const description = /^description: +(.+)$/m.exec(header)?.[1].trim();
+  const description = /^description: +(.+)$/.exec(descriptions[0])?.[1].trim();
   if (
+    descriptions.length !== 1 ||
     !description ||
     description.length > 1024 ||
     /^(?:["']{2}|[>|#])/.test(description)
@@ -49,6 +48,10 @@ function checkSkill(file, name, text) {
 }
 
 for (const file of files) {
+  // Ignored build output and empty directories won't exist in a checkout.
+  for (let dir = path.resolve(file); !paths.has(dir); dir = path.dirname(dir)) {
+    paths.add(dir);
+  }
   const skill = /^\.agents\/skills\/([^/]+)\//.exec(file)?.[1];
   if (skill) skills.add(skill);
   if (!file.endsWith(".md")) continue;
@@ -115,7 +118,7 @@ for (const { file, line, target } of links) {
       : path.resolve(file);
     if (
       path.isAbsolute(dest) ||
-      !existsSync(filePath) ||
+      !paths.has(filePath) ||
       path.relative(root, realpathSync(filePath)).split(path.sep)[0] === ".."
     ) {
       report(location, "invalid local path " + target);

@@ -43,7 +43,7 @@ func (c *contractWorkspace) read(path string) (mrpc.Source, error) {
 	if c.fs == nil {
 		return mrpc.Source{}, fs.ErrNotExist
 	}
-	b, err := workspace.ReadSourceFile(c.fs, path, DefaultLimits().MaxFileBytes)
+	b, err := workspace.ReadSourceFile(c.fs, path, c.store.Limits().MaxFileBytes)
 	return mrpc.Source{Path: path, Text: string(b)}, err
 }
 
@@ -71,6 +71,9 @@ func (s *ProtocolServer) changeContract(ctx context.Context, update language.Doc
 		err = c.store.Open(DocumentIdentity{URI: id, ModulePath: s.workspace.ModulePath, Path: changed}, update.Version, update.Text)
 	case "change":
 		err = c.store.Change(id, update.Version, update.Changes)
+	case "suspend":
+		c.store.Suspend(id, update.Version)
+		delete(c.reports, id)
 	case "close":
 		err = c.store.Delete(id)
 		delete(c.reports, id)
@@ -80,7 +83,7 @@ func (s *ProtocolServer) changeContract(ctx context.Context, update language.Doc
 		return err
 	}
 	var reports []protocol.PublishDiagnosticsParams
-	if update.Operation == "close" {
+	if update.Operation == "close" || update.Operation == "suspend" {
 		reports = append(reports, protocol.PublishDiagnosticsParams{URI: uri.URI(id), Diagnostics: []protocol.Diagnostic{}})
 	}
 	reports = append(reports, c.check(changed)...)
@@ -99,11 +102,14 @@ func (s *ProtocolServer) changeContract(ctx context.Context, update language.Doc
 // and renames. The new namespace also covers buffers created before first save.
 func (c *contractWorkspace) check(changed string) []protocol.PublishDiagnosticsParams {
 	docs := c.store.Documents()
-	open := make([]mrpc.Source, len(docs))
+	open := make([]mrpc.Source, 0, len(docs))
 	pending := make(map[string]Document, len(docs))
-	for i, d := range docs {
+	for _, d := range docs {
+		if d.Suspended {
+			continue
+		}
 		pending[d.Identity.Path] = d
-		open[i] = mrpc.Source{Path: d.Identity.Path, Text: d.Text}
+		open = append(open, mrpc.Source{Path: d.Identity.Path, Text: d.Text})
 	}
 	var namespace string
 	if changed != "" {

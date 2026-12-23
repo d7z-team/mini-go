@@ -6,24 +6,60 @@ const { LanguageClient } = require('vscode-languageclient/node');
 
 const clients = new Map();
 const children = new Set();
+const frames = new Map();
 const languages = ['mini-go', 'mrpc'];
 let output, tests, disposed;
 let pending = Promise.resolve();
 
+function relativePath(root, file) {
+    const rel = path.relative(root, file);
+    if (path.isAbsolute(rel) || rel === '..' || rel.startsWith('..' + path.sep)) return;
+    return rel.split(path.sep).join('/') || '.';
+}
+
+function absoluteSources(sources, root) {
+    return sources.map(source => ({ ...source, directory: path.resolve(root, source.directory) }));
+}
+
 function project(uri, folder = vscode.workspace.getWorkspaceFolder(uri)) {
-    const directory = folder?.uri || vscode.Uri.file(path.dirname(uri.fsPath));
-    const cwd = directory.fsPath;
     const config = vscode.workspace.getConfiguration('mini-go', uri);
     const command = config.get('path', '').trim() || 'mini-go';
+    const base = folder?.uri.fsPath || path.dirname(uri.fsPath);
+    let cwd = base;
+    let module = config.get('module', 'app');
+    const collections = [];
+    if (folder) {
+        for (const [prefix, id] of Object.entries(config.get('projectDirectories', {}))) {
+            if (!prefix || path.isAbsolute(prefix)) continue;
+            const parent = path.resolve(base, prefix);
+            if (!relativePath(base, parent)) continue;
+            collections.push(parent);
+            const child = relativePath(parent, uri.fsPath);
+            if (!child?.includes('/')) continue;
+            const root = path.join(parent, child.split('/', 1)[0]);
+            if (root.length > cwd.length) {
+                cwd = root;
+                module = id;
+            }
+        }
+    }
+    const directory = folder && cwd === base ? folder.uri : vscode.Uri.file(cwd);
+    const sources = config.get('sources', []);
     const options = {
-        module: config.get('module', 'app'),
-        sources: config.get('sources', []),
-        tags: config.get('tags', []),
+        module, tags: config.get('tags', []),
+        sources: cwd === base ? sources : absoluteSources(sources, base),
     };
-    const relative = path.relative(cwd, path.dirname(uri.fsPath)).split(path.sep).join('/');
-    const root = folder ? (relative ? './' + relative : '.') : path.basename(uri.fsPath);
-    const key = (folder?.uri || uri).toString();
-    return { key, folder, directory, cwd, command, options, root };
+    const scriptDirectories = cwd === base
+        ? config.get('scriptDirectories', []).map(dir => path.posix.normalize(dir).replace(/\/$/, '')) : [];
+    const relative = relativePath(cwd, uri.fsPath);
+    const standalone = !folder || (!relative.endsWith('_test.mgo') &&
+        scriptDirectories.some(dir => dir === '.' || relative.startsWith(dir + '/')));
+    const pkg = path.posix.dirname(relative);
+    const packageRoot = pkg === '.' ? '.' : './' + pkg;
+    const root = standalone ? relative : packageRoot;
+    const key = (folder ? directory : uri).toString();
+    const projectDirectories = collections.map(dir => relativePath(cwd, dir)).filter(Boolean);
+    return { key, folder, directory, cwd, command, options, root, packageRoot, standalone, scriptDirectories, projectDirectories };
 }
 
 function report(error) {
@@ -46,34 +82,103 @@ async function stop(key) {
     }
 }
 
+function clientRouting({ key, folder, cwd, projectDirectories }, scheme, excludeDirectories) {
+    const nested = excludeDirectories.map(dir => path.join(cwd, dir));
+    const collections = projectDirectories.map(dir => path.join(cwd, dir));
+    const excluded = file => nested.some(dir => relativePath(dir, file) !== undefined) ||
+        collections.some(dir => relativePath(dir, file)?.includes('/'));
+    const owns = id => {
+        if (!id) return true;
+        const uri = vscode.Uri.parse(id);
+        if (uri.scheme === scheme) return true;
+        if (uri.scheme !== 'file') return false;
+        if (!folder) return uri.toString() === key;
+        return relativePath(cwd, uri.fsPath) !== undefined && !excluded(uri.fsPath);
+    };
+    const middleware = {
+        async sendRequest(type, params, token, next) {
+            const id = params?.textDocument?.uri;
+            if (id?.startsWith('debug:')) {
+                const frame = frames.get(id);
+                if (frame?.key !== key) return null;
+                const module = Buffer.from(frame.module).toString('base64url');
+                const target = vscode.Uri.from({ scheme, authority: 'source', path: '/' + module + '/' + frame.path });
+                const doc = await vscode.workspace.openTextDocument(target).catch(() => undefined);
+                if (!doc || frames.get(id) !== frame || token?.isCancellationRequested) return null;
+                if (createHash('sha256').update(doc.getText()).digest('hex') !== frame.hash) return null;
+                params = { ...params, textDocument: { ...params.textDocument, uri: target.toString() } };
+            } else if (!owns(id)) return null;
+            return next(type, params, token);
+        },
+        async sendNotification(type, next, params) {
+            const id = params?.textDocument?.uri;
+            if (id?.startsWith(scheme + ':') && (type.method || type) === 'textDocument/didChange') return;
+            if (params?.changes && (type.method || type) === 'workspace/didChangeWatchedFiles') {
+                const changes = params.changes.filter(change => !excluded(vscode.Uri.parse(change.uri).fsPath));
+                if (!changes.length) return;
+                params = { ...params, changes };
+            }
+            if (owns(id)) await next(type, params);
+        },
+        handleDiagnostics(uri, diagnostics, next) {
+            if (owns(uri.toString())) next(uri, diagnostics);
+        },
+    };
+    return { owns, middleware };
+}
+
 async function start(uri) {
     if (disposed || !vscode.workspace.isTrusted || uri.scheme !== 'file') return;
-    const { key, directory, folder, cwd, command, options } = project(uri);
+    const p = project(uri);
+    const { key, directory, folder, cwd, command, options, root, scriptDirectories, projectDirectories } = p;
     if (clients.has(key)) return clients.get(key);
     const suffix = createHash('sha256').update(key).digest('hex').slice(0, 16);
     const watchers = [];
-    const scope = folder || { uri: directory, name: path.basename(cwd), index: 0 };
-    const glob = folder ? '**/*.{mgo,mrpc}' : path.basename(uri.fsPath).replace(/[\[\]*?{}]/g, '[$&]');
-    const pattern = new vscode.RelativePattern(directory, glob);
+    const scope = directory === folder?.uri ? folder : { uri: directory, name: path.basename(cwd), index: folder?.index || 0 };
+    const excludeDirectories = [];
+    for (const other of vscode.workspace.workspaceFolders || []) {
+        const rel = relativePath(cwd, other.uri.fsPath);
+        if (rel && rel !== '.') excludeDirectories.push(rel);
+    }
+    const glob = folder ? '**/*.{mgo,mrpc}' : root.replace(/[\[\]*?{}]/g, '[$&]');
+    const pattern = { baseUri: directory.toString(), pattern: glob };
+    const scheme = 'mini-go-' + suffix;
+    const { owns, middleware } = clientRouting(p, scheme, excludeDirectories);
     try {
-        watchers.push(vscode.workspace.createFileSystemWatcher(pattern));
+        watchers.push(vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(directory, '**/*')));
         for (const { directory: extra } of options.sources) {
             watchers.push(vscode.workspace.createFileSystemWatcher(
-                new vscode.RelativePattern(vscode.Uri.file(path.resolve(cwd, extra)), '**/*.mgo')));
+                new vscode.RelativePattern(vscode.Uri.file(path.resolve(cwd, extra)), '**/*')));
         }
         const client = new LanguageClient('miniGo-' + suffix, 'Mini-Go (' + scope.name + ')',
             { command, args: ['lsp'], options: { cwd } }, {
                 workspaceFolder: scope,
-                documentSelector: languages.map(language => ({ language, scheme: 'file', pattern })),
-                initializationOptions: { ...options, standalone: !folder, contentScheme: 'mini-go-' + suffix },
+                documentSelector: [
+                    ...languages.map(language => ({ language, scheme: 'file', pattern })),
+                    { language: 'mini-go', scheme },
+                    { language: 'mini-go', scheme: 'debug' },
+                ],
+                initializationOptions: {
+                    ...options, standalone: !folder, scriptDirectories, projectDirectories, excludeDirectories,
+                    contentScheme: scheme, resync: true,
+                },
+                middleware,
                 synchronize: { fileEvents: watchers },
                 outputChannel: output,
             });
-        const entry = { client, watchers, testIds: new Set(), key, revision: 0 };
+        const entry = { client, watchers, owns, testIds: new Set(), key, revision: 0, scheme, uri, folder };
         clients.set(key, entry);
+        client.onNotification('mini-go/resync', async ({ uri }) => {
+            const doc = vscode.workspace.textDocuments.find(d => d.uri.toString() === uri);
+            if (doc && owns(uri)) {
+                await client.sendNotification('textDocument/didChange', {
+                    textDocument: { uri, version: doc.version }, contentChanges: [{ text: doc.getText() }],
+                });
+            }
+        });
         await client.start();
         const changed = file => {
-            if (file.fsPath.endsWith('.mgo')) scheduleDiscovery(entry);
+            if (file.fsPath.endsWith('_test.mgo') && owns(file.toString())) scheduleDiscovery(entry);
         };
         for (const event of ['onDidCreate', 'onDidChange', 'onDidDelete']) watchers[0][event](changed);
         await discover(entry).catch(report);
@@ -95,8 +200,11 @@ function refresh(restart = false) {
         if (disposed || !vscode.workspace.isTrusted) return;
         const roots = new Map();
         if (restart) {
-            for (const { uri } of vscode.workspace.workspaceFolders || []) {
-                if (clients.has(uri.toString())) roots.set(uri.toString(), uri);
+            for (const entry of clients.values()) {
+                const live = entry.folder
+                    ? vscode.workspace.workspaceFolders?.some(folder => folder.uri.toString() === entry.folder.uri.toString())
+                    : vscode.workspace.textDocuments.some(doc => doc.uri.scheme === entry.scheme);
+                if (live) roots.set(entry.key, entry.uri);
             }
             await Promise.all([...clients.keys()].map(stop));
         }
@@ -110,15 +218,16 @@ function refresh(restart = false) {
 }
 
 async function discover(entry) {
+    if (!entry.folder) return;
     clearTimeout(entry.timer);
     const revision = ++entry.revision;
-    const symbols = await entry.client.sendRequest('workspace/symbol', { query: 'Test' });
+    const symbols = await entry.client.sendRequest('workspace/symbol', { query: 'test:Test' });
     if (disposed || clients.get(entry.key) !== entry || revision !== entry.revision) return;
     const ids = new Set();
     for (const symbol of symbols || []) {
         if (symbol.kind !== 12 || !symbol.name.startsWith('Test')) continue;
         const uri = vscode.Uri.parse(symbol.location.uri);
-        if (!uri.fsPath.endsWith('_test.mgo')) continue;
+        if (!uri.fsPath.endsWith('_test.mgo') || !entry.owns(symbol.location.uri)) continue;
         const id = uri.toString() + '#' + symbol.name;
         ids.add(id);
         const existing = tests.items.get(id);
@@ -145,14 +254,12 @@ async function saveSources(cwd, root, sources = []) {
     const single = root.endsWith('.mgo') && path.resolve(cwd, root);
     const contract = root.endsWith('.mrpc');
     const directories = contract ? [] : sources.map(source => path.resolve(cwd, source.directory));
-    if (!single) directories.push(cwd);
     for (const doc of vscode.workspace.textDocuments) {
         if (!doc.isDirty || doc.uri.scheme !== 'file' || doc.languageId !== (contract ? 'mrpc' : 'mini-go')) continue;
-        const selected = doc.uri.fsPath === single || directories.some(dir => {
-            const relative = path.relative(dir, doc.uri.fsPath);
-            return !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep);
-        });
-        if (selected && !(await doc.save())) {
+        const file = doc.uri.fsPath;
+        const local = single ? file === single : relativePath(cwd, file) &&
+            (!vscode.workspace.getWorkspaceFolder(doc.uri) || relativePath(project(doc.uri).cwd, cwd));
+        if ((local || directories.some(dir => relativePath(dir, file))) && !(await doc.save())) {
             throw new Error('请先保存 ' + doc.fileName);
         }
     }
@@ -161,11 +268,11 @@ async function saveSources(cwd, root, sources = []) {
 function argumentsFor(command, p, testName) {
     const { module, tags, sources } = p.options;
     const args = [command];
-    if (p.folder || command === 'test') args.push('-module', module);
+    if (!p.standalone || command === 'test') args.push('-module', module);
     for (const source of sources) args.push('-source', source.module + '=' + source.directory);
     for (const tag of tags) args.push('-tag', tag);
     if (command === 'test' && typeof testName === 'string' && testName) args.push('-run', '^' + testName + '$');
-    args.push(!p.folder && command === 'test' ? '.' : p.root);
+    args.push(command === 'test' ? p.packageRoot : p.root);
     return args;
 }
 
@@ -216,7 +323,7 @@ async function command(name, uri = vscode.window.activeTextEditor?.document.uri,
     if (!uri || uri.scheme !== 'file') throw new Error('请打开本地源码。');
     const p = project(uri);
     if (name === 'debug') {
-        return vscode.debug.startDebugging(p.folder, { type: 'mini-go', request: 'launch', name: 'Mini-Go', cwd: p.cwd, root: p.root });
+        return vscode.debug.startDebugging(p.folder, launchConfiguration(p));
     }
     if (name === 'run') {
         await saveSources(p.cwd, p.root, p.options.sources);
@@ -241,19 +348,56 @@ async function command(name, uri = vscode.window.activeTextEditor?.document.uri,
     return execute(p, argumentsFor(name, p, testName));
 }
 
-const debuggerConfig = {
+function launchConfiguration({ cwd, root, options }) {
+    return { name: 'Mini-Go', type: 'mini-go', request: 'launch', cwd, root, ...options };
+}
+
+const debuggerProvider = {
     async resolveDebugConfiguration(folder, config) {
         const active = vscode.window.activeTextEditor?.document.uri;
         const uri = active?.scheme === 'file' && (!folder || vscode.workspace.getWorkspaceFolder(active)?.uri.toString() === folder.uri.toString())
             ? active : folder && vscode.Uri.joinPath(folder.uri, 'main.mgo');
         if (!uri) return;
-        const p = project(uri, folder);
-        return { name: 'Mini-Go', type: 'mini-go', request: 'launch', cwd: p.cwd, root: p.root, ...p.options, ...config };
+        const defaults = launchConfiguration(project(uri, folder));
+        if (config.cwd && config.cwd !== defaults.cwd && !config.sources) {
+            defaults.sources = absoluteSources(defaults.sources, defaults.cwd);
+        }
+        return { ...defaults, ...config, virtualDependencies: true };
     },
     async resolveDebugConfigurationWithSubstitutedVariables(folder, config) {
         if (config.root.endsWith('.mgo')) delete config.module;
         await saveSources(config.cwd, config.root, config.sources);
         return config;
+    },
+    createDebugAdapterTracker(session) {
+        const { cwd, root } = session.configuration;
+        const entry = vscode.Uri.file(root.endsWith('.mgo')
+            ? path.resolve(cwd, root) : path.resolve(cwd, root, 'main.mgo'));
+        const key = project(entry).key;
+        if (!clients.has(key)) enqueue(() => start(entry));
+        const release = () => {
+            for (const [id, frame] of frames) {
+                if (frame.session === session.id) frames.delete(id);
+            }
+        };
+        return {
+            onDidSendMessage(message) {
+                if (message.event === 'continued' || message.event === 'terminated') release();
+                if (message.command !== 'stackTrace') return;
+                for (const { source } of message.body?.stackFrames || []) {
+                    const hash = source?.checksums?.find(item => item.algorithm === 'SHA256')?.checksum;
+                    if (!source?.sourceReference || !source.adapterData?.module || !hash) continue;
+                    const id = vscode.debug.asDebugSourceUri(source, session).toString();
+                    frames.set(id, { ...source.adapterData, session: session.id, key, hash });
+                }
+            },
+            onWillStopSession: release,
+        };
+    },
+    createDebugAdapterDescriptor(session) {
+        const uri = session.workspaceFolder?.uri || vscode.Uri.file(session.configuration.cwd);
+        const { command } = project(uri, session.workspaceFolder);
+        return new vscode.DebugAdapterExecutable(command, ['dap'], { cwd: session.configuration.cwd });
     },
 };
 
@@ -266,9 +410,14 @@ function activate(context) {
         await enqueue(async () => {
             const active = [...clients.values()];
             for (const folder of vscode.workspace.workspaceFolders || []) {
-                if (clients.has(folder.uri.toString())) continue;
-                const [file] = await vscode.workspace.findFiles(new vscode.RelativePattern(folder, '**/*_test.mgo'), undefined, 1);
-                if (file) await start(file).catch(report);
+                const projects = vscode.workspace.getConfiguration('mini-go', folder.uri).get('projectDirectories', {});
+                const nested = Object.keys(projects).length > 0;
+                if (!nested && clients.has(folder.uri.toString())) continue;
+                const files = await vscode.workspace.findFiles(
+                    new vscode.RelativePattern(folder, '**/*_test.mgo'), undefined, nested ? undefined : 1);
+                for (const file of files) {
+                    if (!clients.has(project(file).key)) await start(file).catch(report);
+                }
             }
             await Promise.all(active.map(discover));
         });
@@ -281,12 +430,17 @@ function activate(context) {
             if (languages.includes(doc.languageId)) enqueue(() => start(doc.uri));
         }),
         vscode.workspace.onDidCloseTextDocument(doc => {
-            if (doc.uri.scheme === 'file' && languages.includes(doc.languageId) && !vscode.workspace.getWorkspaceFolder(doc.uri)) {
-                enqueue(() => stop(doc.uri.toString()));
+            for (const entry of clients.values()) {
+                if (entry.folder || (doc.uri.toString() !== entry.key && doc.uri.scheme !== entry.scheme)) continue;
+                enqueue(() => {
+                    const live = vscode.workspace.textDocuments.some(d =>
+                        d !== doc && (d.uri.toString() === entry.key || d.uri.scheme === entry.scheme));
+                    if (!live) return stop(entry.key);
+                });
             }
         }),
         vscode.workspace.onDidSaveTextDocument(doc => {
-            if (doc.languageId !== 'mini-go') return;
+            if (doc.uri.scheme !== 'file' || !doc.uri.fsPath.endsWith('_test.mgo')) return;
             const entry = clients.get(project(doc.uri).key);
             if (entry) scheduleDiscovery(entry);
         }),
@@ -295,14 +449,9 @@ function activate(context) {
         }),
         vscode.workspace.onDidChangeWorkspaceFolders(() => refresh(true)),
         vscode.workspace.onDidGrantWorkspaceTrust(() => refresh()),
-        vscode.debug.registerDebugConfigurationProvider('mini-go', debuggerConfig),
-        vscode.debug.registerDebugAdapterDescriptorFactory('mini-go', {
-            createDebugAdapterDescriptor(session) {
-                const uri = session.workspaceFolder?.uri || vscode.Uri.file(session.configuration.cwd);
-                const { command } = project(uri, session.workspaceFolder);
-                return new vscode.DebugAdapterExecutable(command, ['dap'], { cwd: session.configuration.cwd });
-            },
-        }),
+        vscode.debug.registerDebugConfigurationProvider('mini-go', debuggerProvider),
+        vscode.debug.registerDebugAdapterTrackerFactory('mini-go', debuggerProvider),
+        vscode.debug.registerDebugAdapterDescriptorFactory('mini-go', debuggerProvider),
         vscode.languages.registerCodeLensProvider({ language: 'mini-go', scheme: 'file' }, {
             async provideCodeLenses(document, token) {
                 const entry = await enqueue(() => start(document.uri));
@@ -336,6 +485,7 @@ function activate(context) {
 
 async function deactivate() {
     disposed = true;
+    frames.clear();
     for (const child of children) child.kill();
     await pending;
     await Promise.all([...clients.keys()].map(stop));

@@ -3,18 +3,45 @@ package lsp
 import (
 	"context"
 	"encoding/json"
-
-	"github.com/d7z-team/mini-go/tooling/mrpc"
+	"strings"
 
 	"go.lsp.dev/jsonrpc2"
 	protocol "go.lsp.dev/protocol"
+	"go.lsp.dev/uri"
+
+	"github.com/d7z-team/mini-go/compiler/language"
+	"github.com/d7z-team/mini-go/tooling/mrpc"
 )
 
-func (s *ProtocolServer) Hover(_ context.Context, params *protocol.HoverParams) (*protocol.Hover, error) {
+// A location returned by a workspace query can be inspected before didOpen.
+func (s *ProtocolServer) documentEngine(ctx context.Context, u uri.URI) (*Engine, error) {
+	s.mu.RLock()
+	engine, err := s.engineLocked()
+	loaded := s.workspace
+	s.mu.RUnlock()
+	if err != nil {
+		return nil, err
+	}
+	if _, found := engine.Snapshot().LookupDocument(DocumentURI(u)); found || !loaded.Local {
+		return engine, nil
+	}
+	if u.IsFile() {
+		if identity, ok := loaded.Locations.Identity(u.FsPath()); ok && loaded.owns(u.FsPath()) {
+			return engine.Query(ctx, map[string]bool{identity.ModulePath: strings.HasSuffix(identity.Path, "_test.mgo")})
+		}
+	} else if u.Scheme() == loaded.scheme {
+		if doc, err := loaded.dependency(DocumentURI(u)); err == nil {
+			return engine.Query(ctx, map[string]bool{doc.Identity.ModulePath: false})
+		}
+	}
+	return engine, nil
+}
+
+func (s *ProtocolServer) Hover(ctx context.Context, params *protocol.HoverParams) (*protocol.Hover, error) {
 	if params == nil {
 		return nil, missingParams("hover")
 	}
-	engine, err := s.publishedEngine()
+	engine, err := s.documentEngine(ctx, params.TextDocument.URI)
 	if err != nil {
 		return nil, err
 	}
@@ -30,13 +57,13 @@ func (s *ProtocolServer) Hover(_ context.Context, params *protocol.HoverParams) 
 	return result, nil
 }
 
-func (s *ProtocolServer) Definition(_ context.Context, params *protocol.DefinitionParams) (protocol.DefinitionResult, error) {
+func (s *ProtocolServer) Definition(ctx context.Context, params *protocol.DefinitionParams) (protocol.DefinitionResult, error) {
 	if params == nil {
 		return nil, missingParams("definition")
 	}
+	engine, err := s.documentEngine(ctx, params.TextDocument.URI)
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	engine, err := s.engineLocked()
 	if err != nil {
 		return nil, err
 	}
@@ -47,33 +74,41 @@ func (s *ProtocolServer) Definition(_ context.Context, params *protocol.Definiti
 	return protocol.LocationSlice(wireLocations(engine.Definition(DocumentURI(params.TextDocument.URI), enginePosition(params.Position)))), nil
 }
 
-func (s *ProtocolServer) TypeDefinition(_ context.Context, params *protocol.TypeDefinitionParams) (protocol.DefinitionResult, error) {
+func (s *ProtocolServer) TypeDefinition(ctx context.Context, params *protocol.TypeDefinitionParams) (protocol.DefinitionResult, error) {
 	if params == nil {
 		return nil, missingParams("typeDefinition")
 	}
-	engine, err := s.publishedEngine()
+	engine, err := s.documentEngine(ctx, params.TextDocument.URI)
 	if err != nil {
 		return nil, err
 	}
 	return protocol.LocationSlice(wireLocations(engine.TypeDefinition(DocumentURI(params.TextDocument.URI), enginePosition(params.Position)))), nil
 }
 
-func (s *ProtocolServer) Implementation(_ context.Context, params *protocol.ImplementationParams) (protocol.DefinitionResult, error) {
+func (s *ProtocolServer) Implementation(ctx context.Context, params *protocol.ImplementationParams) (protocol.DefinitionResult, error) {
 	if params == nil {
 		return nil, missingParams("implementation")
 	}
-	engine, err := s.publishedEngine()
+	engine, err := s.documentEngine(ctx, params.TextDocument.URI)
+	if err != nil {
+		return nil, err
+	}
+	engine, err = engine.SymbolQuery(ctx, DocumentURI(params.TextDocument.URI), enginePosition(params.Position), language.QueryImplementation)
 	if err != nil {
 		return nil, err
 	}
 	return protocol.LocationSlice(wireLocations(engine.Implementation(DocumentURI(params.TextDocument.URI), enginePosition(params.Position)))), nil
 }
 
-func (s *ProtocolServer) References(_ context.Context, params *protocol.ReferenceParams) ([]protocol.Location, error) {
+func (s *ProtocolServer) References(ctx context.Context, params *protocol.ReferenceParams) ([]protocol.Location, error) {
 	if params == nil {
 		return nil, missingParams("references")
 	}
-	engine, err := s.publishedEngine()
+	engine, err := s.documentEngine(ctx, params.TextDocument.URI)
+	if err != nil {
+		return nil, err
+	}
+	engine, err = engine.SymbolQuery(ctx, DocumentURI(params.TextDocument.URI), enginePosition(params.Position), language.QueryReferences)
 	if err != nil {
 		return nil, err
 	}
@@ -140,13 +175,13 @@ func (s *ProtocolServer) SignatureHelp(_ context.Context, params *protocol.Signa
 	return wireSignatureHelp(engine.SignatureHelp(DocumentURI(params.TextDocument.URI), enginePosition(params.Position))), nil
 }
 
-func (s *ProtocolServer) DocumentSymbol(_ context.Context, params *protocol.DocumentSymbolParams) (protocol.DocumentSymbolResult, error) {
+func (s *ProtocolServer) DocumentSymbol(ctx context.Context, params *protocol.DocumentSymbolParams) (protocol.DocumentSymbolResult, error) {
 	if params == nil {
 		return nil, missingParams("documentSymbol")
 	}
+	engine, err := s.documentEngine(ctx, params.TextDocument.URI)
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	engine, err := s.engineLocked()
 	if err != nil {
 		return nil, err
 	}
@@ -164,7 +199,7 @@ func (s *ProtocolServer) DocumentSymbol(_ context.Context, params *protocol.Docu
 	return result, nil
 }
 
-func (s *ProtocolServer) Symbols(_ context.Context, params *protocol.WorkspaceSymbolParams) (protocol.WorkspaceSymbolResult, error) {
+func (s *ProtocolServer) Symbols(ctx context.Context, params *protocol.WorkspaceSymbolParams) (protocol.WorkspaceSymbolResult, error) {
 	if params == nil {
 		return nil, missingParams("workspaceSymbol")
 	}
@@ -172,7 +207,11 @@ func (s *ProtocolServer) Symbols(_ context.Context, params *protocol.WorkspaceSy
 	if err != nil {
 		return nil, err
 	}
-	values := engine.WorkspaceSymbols(params.Query)
+	query, testsOnly := strings.CutPrefix(params.Query, "test:")
+	values, err := engine.SearchSymbols(ctx, query, testsOnly)
+	if err != nil {
+		return nil, err
+	}
 	result := make(protocol.SymbolInformationSlice, len(values))
 	for index, value := range values {
 		var container *string
@@ -259,11 +298,15 @@ func (s *ProtocolServer) PrepareRename(_ context.Context, params *protocol.Prepa
 	return &selected, nil
 }
 
-func (s *ProtocolServer) Rename(_ context.Context, params *protocol.RenameParams) (*protocol.WorkspaceEdit, error) {
+func (s *ProtocolServer) Rename(ctx context.Context, params *protocol.RenameParams) (*protocol.WorkspaceEdit, error) {
 	if params == nil {
 		return nil, missingParams("rename")
 	}
 	engine, err := s.publishedEngine()
+	if err != nil {
+		return nil, err
+	}
+	engine, err = engine.SymbolQuery(ctx, DocumentURI(params.TextDocument.URI), enginePosition(params.Position), language.QueryRename)
 	if err != nil {
 		return nil, err
 	}
@@ -431,16 +474,25 @@ func (s *ProtocolServer) TextDocumentContent(_ context.Context, params *protocol
 	if params == nil {
 		return nil, missingParams("textDocumentContent")
 	}
-	engine, err := s.publishedEngine()
+	s.mu.RLock()
+	engine, err := s.engineLocked()
+	loaded := s.workspace
+	s.mu.RUnlock()
 	if err != nil {
 		return nil, err
 	}
-	uri := DocumentURI(params.URI)
-	d, ok := engine.Snapshot().LookupDocument(uri)
-	if !ok || engine.Snapshot().IsEditable(uri) {
+	id := DocumentURI(params.URI)
+	if engine.Snapshot().IsEditable(id) {
 		return nil, jsonrpc2.NewError(jsonrpc2.InvalidParams, "unknown dependency document")
 	}
-	return &protocol.TextDocumentContentResult{Text: d.Text}, nil
+	doc, found := engine.Snapshot().LookupDocument(id)
+	if !found {
+		doc, err = loaded.dependency(id)
+		if err != nil {
+			return nil, jsonrpc2.NewError(jsonrpc2.InvalidParams, err.Error())
+		}
+	}
+	return &protocol.TextDocumentContentResult{Text: doc.Text}, nil
 }
 
 func (s *ProtocolServer) InlayHint(_ context.Context, params *protocol.InlayHintParams) ([]protocol.InlayHint, error) {

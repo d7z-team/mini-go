@@ -80,24 +80,22 @@ func run() error {
 }
 ```
 
-从文件系统加载应用可用 `workspace.DiscoverSourceTree`。源码变化后创建新的 SourceSet。
+### 源码与编译选项
 
-`Config.Optimization` 的零值为 O0，CLI 默认 O1。O2 启用跨包内联并支持[离线 PGO](#离线-pgo)，
-各级优化见[编译选项](compiler/codegen_options.go)。
+从磁盘加载项目时，将返回的 `Directory.Sources` 传给 `Config.Sources`。源码变化后重新加载。
 
-`Config.CodeMode` 默认为 `compiler.CodeFixed`，需要[热更新](#热更新)时使用 `compiler.CodeReloadable`。
-`Config.Symbols` 生成独立调试符号。`Config.Limits` 默认每个构建图最多 512 个包、4096 个源码文件、
-32 MiB 源码和 16 MiB 嵌入资源。单个源码文件最多 4 MiB，每个包最多 25,000 次泛型特化。
-读取外部文件时可用 `DiscoverSourceTreeWithLimits` 或 `DiscoverIndexedSourceTreeWithLimits` 设置读入预算。
-通过 `workspace.SourcePackage.Resources` 提供嵌入文件。资源路径相对于包目录，路径和内容共同参与缓存身份。
+- `workspace.LoadSources(ctx, root, module, nil)` 按默认读入预算创建快照，包含源码与 `//go:embed` 匹配的资源。
+- 可信本地项目可用 `workspace.IndexSources(ctx, root, module, nil, opts)` 按需读取。用 [IndexOptions](compiler/workspace/directory.go) 选择构建目标和入口。使用期间保持文件系统不变。
+- 内存源码用 `SourcePackage.Resources` 提供嵌入文件。比如 `//go:embed templates/welcome.txt` 对应的 `ResourceFile.Path` 为 `templates/welcome.txt`，相对于包目录。
 
-```go
-workspace.SourcePackage{
-	ModulePath: "example/assets",
-	Files:      []source.File{{Path: "assets.mgo", Text: "package assets\n"}},
-	Resources:  []workspace.ResourceFile{{Path: "templates/welcome.txt", Data: []byte("hello")}},
-}
-```
+`Config.Limits` 默认限制每个构建图最多 512 个包、4096 个文件、32 MiB 源码、16 MiB 嵌入资源，单个源码文件最多 4 MiB。
+CLI、LSP 和 DAP 使用 `compiler.LocalLimits()` 放开这些容量限制。两种策略都限制语法深度、解析工作量与每包泛型特化次数（默认 25,000 次）。
+
+自行构造的源码集合有独立的读入预算。要采用相同的限额，可将 `config.Limits.WorkspaceLimits()` 传给 `workspace.DiscoverSourceTreeWithLimits` 或 `workspace.DiscoverIndexedSourceTreeWithLimits`。
+`Config.Libraries` 挂载时使用引擎的构建目标和限额。
+
+`Config.Optimization` 零值为 O0，CLI 默认 O1。O2 启用跨包内联并支持[离线 PGO](#离线-pgo)。
+`Config.CodeMode` 默认为 `compiler.CodeFixed`，[热更新](#热更新)用 `compiler.CodeReloadable`。`Config.Symbols` 生成独立调试符号。
 
 ### 标准库与第三方扩展
 
@@ -204,6 +202,7 @@ func runApp(ctx context.Context, sources workspace.SourceSet, extensions extensi
 
 `Config.LoadOptions` 和 `LoadExecutionImageWithOptions` 可配置镜像加载预算。
 默认全镜像包体 64 MiB、512 个依赖，每包最多 10 万类型、10 万函数、100 万条指令，全图最多 400 万条指令。
+`run`、`test` 和 DAP 会按本次编译的镜像大小和依赖数设置加载额度，显式设置的上限优先。
 从流读取使用 `bytecode.ReadJSONWithInputLimit`、`ReadExecutionImage` 或 `ReadProgramSymbols`，
 原始输入默认限额为 64 MiB。压缩流应在压缩数据入口限流，并将解压流传给这些读取 API。
 
@@ -355,7 +354,7 @@ mini-go fmt file.mgo
 ```
 
 `-C` 在解析子命令前切换工作目录。目录模式使用该目录作为源码根，`-module` 设置逻辑前缀。
-`.` 选择根包，`./...` 选择包树。显式 `.mgo` 文件必须位于同一目录，`fmt` 也接受 `.mrpc`。
+`.` 选择根包，`./...` 选择包树。显式传入的 `.mgo` 文件须在同一目录，只有列出的文件组成入口包。`fmt` 也接受 `.mrpc`。
 
 `run` 和 `test` 支持 `-O=0|1|2`、`-symbols`。`run -max-steps=0` 使用默认预算，`-max-steps=-1`
 解除累计步数限制。`build`、`run`、`check` 和 `test` 可重复 `-source import/path=directory`。
@@ -364,7 +363,8 @@ mini-go fmt file.mgo
 `-shutdown-timeout` 设置整个关闭过程的等待期限，默认 30 秒。
 
 `test` 接受目录包模式。`-run` 和 `-skip` 用正则表达式选择与排除测试，`-count N` 用独立实例
-重复执行 N 次。可多次传入 `-changed-file`，按工作目录相对路径筛选受影响的包，并与命令指定的包取交集。
+重复执行 N 次。`-changed-file` 可重复指定相对工作目录的路径，从所选包中筛出受影响的包。
+子目录中的资源按 `//go:embed` 指令归属，删除文件也可传入原路径。生产代码的变更会传递到依赖它的包，测试代码的变更只影响本包。
 
 ```bash
 mini-go -C ./app run -module app -source company/rules=../rules .
@@ -481,12 +481,15 @@ mini-go cache clean
 
 [VS Code 扩展](vscode-ext/README.md)提供源码编辑、MRPC 契约检查、测试和调试。其他编辑器可通过标准输入输出接入以下服务。
 
-每个项目启动一个 `mini-go lsp`。在 `workspaceFolders` 中传入项目根的绝对 `file:` URI，
-通过 `initializationOptions` 设置 `module`、`sources` 和 `tags`。单文件模式设置 `standalone: true`，以打开的缓冲区作为项目源码。
-内置源码通过 `workspace/textDocumentContent` 读取。
+每个项目启动一个 `mini-go lsp`，在 `workspaceFolders` 中传入项目根的绝对 `file:` URI。
+`initializationOptions` 接受 `module`、`sources` 和 `tags`。`sources` 中每项包含 `module` 和 `directory`，相对路径从项目根解析。
 
-Go 的 `mini-go dap` 从源码启动。用 `launch` 请求的 `cwd` 指定工作目录，`root` 选择包或单文件，`codeMode` 对应构建选项 `-code-mode`。
-磁盘文件有变化时，用 `source` 请求读取编译时快照。调试已导出的镜像见 [Rust 调试器](playground/runtime-rust/USAGE.md#调试预编译程序)。
+- `scriptDirectories` 指定独立脚本目录，散文件可用 `standalone: true`。
+- `excludeDirectories` 排除整棵目录树。`projectDirectories` 是路径数组，如 `["cases"]`，父项目只索引该目录的直属文件。子项目由客户端分别启动服务。
+- 对标准库和依赖的只读 URI，用 `workspace/textDocumentContent` 读取内容，并同步打开和关闭事件，以便在依赖内继续导航。
+
+`mini-go dap` 从源码启动。`launch` 请求的 `cwd` 指定工作目录，`root` 选择包或单文件，`codeMode` 对应 `-code-mode`。
+磁盘内容变更后，用 `source` 请求读取编译时快照。调试已导出的镜像见 [Rust 调试器](playground/runtime-rust/USAGE.md#调试预编译程序)。
 
 调试器按 Go 转义规则显示字符串。Go 的调试事件与 `ProjectExecutionError` 使用 `runtime.DebugString`
 保留原始字节。JSON 对有效 UTF-8 使用字符串，对其余内容使用 `{"bytes":"..."}`，其中为标准 Base64。

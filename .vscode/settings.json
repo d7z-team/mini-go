@@ -1,0 +1,13 @@
+{
+  "mini-go.projectDirectories": {
+    "testdata/syntax/oracle/projects": "example",
+    "testdata/syntax/oracle/vm": "runtime/oracle"
+  },
+  "mini-go.scriptDirectories": [
+    "examples",
+    "testdata/syntax/oracle/valid",
+    "testdata/syntax/oracle/invalid",
+    "testdata/syntax/oracle/upstream-go1.26.6",
+    "testdata/syntax/oracle/upstream-go1.27.5"
+  ]
+}

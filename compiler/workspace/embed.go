@@ -1,7 +1,9 @@
 package workspace
 
 import (
+	"context"
 	"fmt"
+	"io/fs"
 	"path"
 	"sort"
 	"strings"
@@ -44,67 +46,111 @@ func resolveEmbeds(builder parser.PackageBuilder, resources []ResourceFile) []so
 	return diagnostics
 }
 
-func matchEmbedResources(patterns []string, resources []ResourceFile) ([]ResourceFile, error) {
-	directories := map[string]struct{}{}
-	for _, resource := range resources {
-		for dir := path.Dir(resource.Path); dir != "."; dir = path.Dir(dir) {
-			directories[dir] = struct{}{}
+func FileEmbedPatterns(file source.File) EmbedPatterns {
+	if !strings.Contains(file.Text, "//go:embed") {
+		return nil
+	}
+	if file.OriginPath != "" {
+		file.Path = file.OriginPath
+	}
+	doc := parser.ParseDocument(CommandLinePackage, file.Path, file.Text)
+	var patterns []string
+	for _, parsed := range doc.Program.Files {
+		for _, decl := range parsed.Decls {
+			if decl.Kind == ast.DeclVar {
+				patterns = append(patterns, decl.Var.EmbedPatterns...)
+			}
 		}
 	}
-	candidates := make([]string, 0, len(resources)+len(directories))
-	directory := make(map[string]bool, len(directories))
-	for name := range directories {
-		candidates = append(candidates, name)
-		directory[name] = true
+	return patterns
+}
+
+// EmbedPatterns includes directives whose resources are currently missing.
+type EmbedPatterns []string
+
+func (patterns EmbedPatterns) Matches(name string) bool {
+	for _, pattern := range patterns {
+		if matchesEmbedPath(pattern, name) {
+			return true
+		}
 	}
-	for _, resource := range resources {
-		candidates = append(candidates, resource.Path)
+	return false
+}
+
+// A direct glob can select a hidden file. A directory match excludes hidden
+// descendants unless the directive uses all:.
+func matchesEmbedPath(pattern, name string) bool {
+	pattern = strings.TrimSpace(pattern)
+	glob, all := strings.CutPrefix(pattern, "all:")
+	for candidate := name; ; {
+		if ok, _ := path.Match(glob, candidate); ok {
+			return candidate == name || all || !hasHiddenPathElement(name[len(candidate)+1:])
+		}
+		slash := strings.LastIndexByte(candidate, '/')
+		if slash <= 0 {
+			return false
+		}
+		candidate = candidate[:slash]
 	}
-	sort.Strings(candidates)
-	byPath := make(map[string]ResourceFile, len(resources))
-	for _, resource := range resources {
-		byPath[resource.Path] = resource
+}
+
+// Patterns are relative to the declaring package. Visit each selected path
+// once even when parent and child packages embed the same file.
+func walkEmbeddedFiles(tree fs.FS, patterns map[string][]string, visit func(string) error) error {
+	if len(patterns) == 0 {
+		return nil
 	}
+	// Literal prefixes let a single asset avoid a walk of unrelated projects.
+	var prefixes []string
+	for dir, list := range patterns {
+		for _, pattern := range list {
+			prefix := path.Join(dir, strings.TrimPrefix(strings.TrimSpace(pattern), "all:"))
+			if wildcard := strings.IndexAny(prefix, "*?["); wildcard >= 0 {
+				prefix = path.Dir(prefix[:wildcard])
+			}
+			prefixes = append(prefixes, prefix)
+		}
+	}
+	descend := func(dir string) bool {
+		for _, prefix := range prefixes {
+			if prefix == "." || prefix == dir || strings.HasPrefix(prefix, dir+"/") || strings.HasPrefix(dir, prefix+"/") {
+				return true
+			}
+		}
+		return false
+	}
+	return walkTree(context.Background(), tree, descend, func(name string) error {
+		if !classifyPackageFile(name).resource {
+			return nil
+		}
+		for dir := path.Dir(name); ; dir = path.Dir(dir) {
+			if EmbedPatterns(patterns[dir]).Matches(strings.TrimPrefix(name, dir+"/")) {
+				return visit(name)
+			}
+			if dir == "." {
+				return nil
+			}
+		}
+	})
+}
+
+func matchEmbedResources(patterns []string, resources []ResourceFile) ([]ResourceFile, error) {
 	matches := map[string]ResourceFile{}
 	for _, original := range patterns {
-		pattern := strings.TrimSpace(original)
-		includeHidden := strings.HasPrefix(pattern, "all:")
-		pattern = strings.TrimPrefix(pattern, "all:")
+		pattern := strings.TrimPrefix(strings.TrimSpace(original), "all:")
 		if err := validateEmbedPattern(pattern); err != nil {
 			return nil, err
 		}
 		matched := false
-		for _, candidate := range candidates {
-			ok, err := path.Match(pattern, candidate)
-			if err != nil {
-				return nil, fmt.Errorf("invalid //go:embed pattern %q: %v", original, err)
-			}
-			if !ok {
+		for _, resource := range resources {
+			if !matchesEmbedPath(original, resource.Path) {
 				continue
 			}
-			if !directory[candidate] {
-				if err := validateEmbedMatch(candidate); err != nil {
-					return nil, fmt.Errorf("invalid //go:embed match %q: %v", candidate, err)
-				}
-				matched = true
-				matches[candidate] = byPath[candidate]
-				continue
+			if err := validateEmbedMatch(resource.Path); err != nil {
+				return nil, fmt.Errorf("invalid //go:embed match %q: %v", resource.Path, err)
 			}
-			prefix := candidate + "/"
-			for _, resource := range resources {
-				if !strings.HasPrefix(resource.Path, prefix) {
-					continue
-				}
-				relative := strings.TrimPrefix(resource.Path, prefix)
-				if !includeHidden && hasHiddenPathElement(relative) {
-					continue
-				}
-				if err := validateEmbedMatch(resource.Path); err != nil {
-					return nil, fmt.Errorf("invalid //go:embed match %q: %v", resource.Path, err)
-				}
-				matched = true
-				matches[resource.Path] = resource
-			}
+			matched = true
+			matches[resource.Path] = resource
 		}
 		if !matched {
 			return nil, fmt.Errorf("//go:embed pattern %q matched no files", original)

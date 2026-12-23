@@ -1,12 +1,10 @@
 # 开发指南
 
-在仓库根执行命令，`make help` 列出目标。组件分工见[架构](ARCHITECTURE.md)，应用接入见[使用指南](USAGE.md)。
-
 ## 开发环境
 
 准备 Git、GNU Make、Bash 4+、ripgrep、`sha256sum` 和 [Go](.go-version)。完整检查还需要
 [Rust](playground/runtime-rust/Cargo.toml)（rustfmt、Clippy）、[Node.js](.node-version) 和 npm。
-[语言差分](testdata/syntax/oracle/README.md)按语料另选 Go 工具链，首次运行会按需下载。
+[语言差分](testdata/syntax/oracle/README.md)按语料另选 Go 工具链。CI 环境见[准备脚本](.github/scripts/setup.sh)。
 
 ```bash
 make deps
@@ -17,25 +15,26 @@ make check
 
 ## 日常工作流
 
-先测改动的包，按需格式化和[生成](#生成与派生物)，再验证消费端。`make check` 汇总下表的自动检查。格式化、生成和试运行文档示例需单独执行。
+在仓库根执行 `make help` 查看目标。先测所属包，按需格式化和[生成](#生成与派生物)，再验证消费端。
+`make check` 包含下表的检查。文档示例单独试跑。
 
-| 变更 | 格式化 | 检查 |
-| --- | --- | --- |
-| 文档与[技能](.agents/skills/) | | `make check-docs`（Git、Node.js） |
-| Go、Mini-Go、MRPC | `make fmt` | `make lint test build test-examples` |
-| 语言语义 | | `make test-language-oracle` |
-| Rust | `make fmt-rust` | `make lint-rust test-rust` |
-| TypeScript | `make fmt-typescript` | `make test-typescript`（含 lint） |
-| 跨端 RPC | | 各端测试加 `make test-interop` |
-| LSP、DAP、VS Code | | `make test-vscode`（含 CLI 进程测试和 VSIX 打包） |
-| 构建与 CI 脚本 | | `make test-scripts` |
+| 改动 | 检查 |
+| --- | --- |
+| 文档与[技能](.agents/skills/) | `make check-docs` |
+| Go、Mini-Go、MRPC | `make lint test build test-examples` |
+| 语言语义 | `make test-language-oracle` |
+| Rust | `make lint-rust test-rust` |
+| TypeScript | `make test-typescript`（含 lint） |
+| 跨端 RPC | 各端测试加 `make test-interop` |
+| LSP、DAP、VS Code | `make test-vscode`（含 VSIX 打包） |
+| 构建与 CI 脚本 | `make test-scripts` |
 
-并发或资源回收改动按包加跑 `make race TEST_PACKAGES='./rpc/...'`。fuzz 选取与故障定位见[验证流程](.agents/skills/minigo-verify/SKILL.md)。
+三端格式化用 `make fmt fmt-rust fmt-typescript`。并发或资源回收改动按包加跑 `make race TEST_PACKAGES='./rpc/...'`。fuzz 与故障定位见[验证流程](.agents/skills/minigo-verify/SKILL.md)。
 
 ## 生成与派生物
 
-- 本地缺少镜像时，用 `make artifacts` 按[已提交的清单](testdata/runtime/manifest.json)补齐。
-- [生成输入](generate.go)或[编译器标识的输入](cmd/mini-go-dev/compiler_identity.go)变化后运行 `make fmt generate`，需要 rustfmt。编译器和字节码的非测试源码也会影响镜像。
+- 本地缺少测试镜像时，运行 `make artifacts` 按[已提交的清单](testdata/runtime/manifest.json)补齐。
+- [生成输入](generate.go)变化后运行 `make fmt generate`。Go 模块文件、`compiler/` 和 `runtime/bytecode/` 下的非测试源码都会影响[编译器标识](cmd/mini-go-dev/compiler_identity.go)和镜像。
 - 标准库公开声明或注释变化后，用 `make doc` 更新[参考文档](docs/reference/README.md)。上游源码与 API 快照见[标准库同步](.agents/skills/minigo-stdlib/SKILL.md#同步上游)。
 
 ## 缓存与性能

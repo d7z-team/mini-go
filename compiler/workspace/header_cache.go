@@ -25,9 +25,26 @@ func loadSnapshotHeader(snapshot SourceSnapshot, buildTarget target.Target, limi
 		return cached, nil
 	}
 	raw := snapshot.data.source
+	// Test variants carry their test files as production inputs.
+	raw.TestFiles = nil
+	if len(raw.SourceCandidates) > 0 {
+		raw.SourceCandidates = slices.DeleteFunc(slices.Clone(raw.SourceCandidates), func(c SourceCandidate) bool { return c.Test })
+	}
 	selected, diagnostics, err := selectPackage(raw, buildTarget)
 	if err != nil || source.HasErrors(diagnostics) {
 		return cachedPackageHeader{diagnostics: diagnostics}, err
+	}
+	for _, file := range snapshot.data.source.TestFiles {
+		if ok, _ := target.MatchSource(file.Text, buildTarget); ok {
+			selected.TestFiles = append(selected.TestFiles, file)
+		}
+	}
+	if len(selected.Resources) > 0 {
+		var patterns EmbedPatterns
+		for _, file := range selected.Files {
+			patterns = append(patterns, FileEmbedPatterns(file)...)
+		}
+		selected.Resources = slices.DeleteFunc(slices.Clone(selected.Resources), func(r ResourceFile) bool { return !patterns.Matches(r.Path) })
 	}
 	header, scannedDiagnostics := scanPackageHeader(ownSourceSnapshot(selected), limits)
 	diagnostics = append(diagnostics, scannedDiagnostics...)
@@ -46,25 +63,6 @@ func loadSnapshotHeader(snapshot SourceSnapshot, buildTarget target.Target, limi
 	snapshot.data.headers[key] = value
 	snapshot.data.mu.Unlock()
 	return value, nil
-}
-
-func clonePackageHeader(header PackageHeader) PackageHeader {
-	header.Source = clonePackage(header.Source)
-	header.Candidates = append([]SourceCandidate(nil), header.Candidates...)
-	header.Imports = append([]string(nil), header.Imports...)
-	header.importSpans = cloneImportSpans(header.importSpans)
-	return header
-}
-
-func cloneImportSpans(spans map[string]source.Span) map[string]source.Span {
-	if len(spans) == 0 {
-		return nil
-	}
-	cloned := make(map[string]source.Span, len(spans))
-	for modulePath, span := range spans {
-		cloned[modulePath] = span
-	}
-	return cloned
 }
 
 func cloneDiagnostics(diagnostics []source.Diagnostic) []source.Diagnostic {

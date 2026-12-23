@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/d7z-team/mini-go/compiler"
 	"github.com/d7z-team/mini-go/compiler/analysis"
 	"github.com/d7z-team/mini-go/compiler/source"
 	"github.com/d7z-team/mini-go/compiler/target"
@@ -61,7 +62,7 @@ func runDoc(environment commandEnvironment, args []string, stdout, stderr io.Wri
 		}
 	}
 	if len(moduleSelectors) > 0 {
-		module, err := sourceConfig.load(environment, false)
+		module, err := workspace.IndexSources(environment.context(), environment.workingDir, sourceConfig.module, sourceConfig.mappings, workspace.IndexOptions{Target: target.Target{Tags: tags}, Patterns: moduleSelectors})
 		if err != nil {
 			return err
 		}
@@ -84,7 +85,7 @@ func runDoc(environment commandEnvironment, args []string, stdout, stderr io.Wri
 	if err != nil {
 		return err
 	}
-	checked, err := analysis.CheckWorkspace(analysis.WorkspaceRequest{Roots: roots, Target: buildTarget, Sources: sources})
+	checked, err := analysis.CheckWorkspace(analysis.WorkspaceRequest{Context: environment.context(), Limits: compiler.LocalLimits(), Roots: roots, Target: buildTarget, Sources: sources})
 	if err != nil {
 		return err
 	}

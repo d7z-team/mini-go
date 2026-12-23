@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/d7z-team/mini-go/compiler/scanner"
 	"github.com/d7z-team/mini-go/compiler/source"
 	"github.com/d7z-team/mini-go/compiler/target"
 	"github.com/d7z-team/mini-go/compiler/workspace"
@@ -17,10 +16,7 @@ func loadExplicitSourceFiles(workDir string, names []string, buildTarget target.
 	if len(names) == 0 {
 		return nil, "", errors.New("explicit source file list is empty")
 	}
-	if len(names) > workspace.DefaultMaxFiles {
-		return nil, "", fmt.Errorf("explicit source file limit exceeded: max %d", workspace.DefaultMaxFiles)
-	}
-	remaining := workspace.DefaultMaxTotalSourceBytes
+	limits := workspace.LocalLimits()
 	files := make([]source.File, 0, len(names))
 	seen := make(map[string]struct{}, len(names))
 	directory := ""
@@ -54,14 +50,13 @@ func loadExplicitSourceFiles(workDir string, names []string, buildTarget target.
 		} else if directory != fileDirectory {
 			return nil, "", errors.New("explicit source files must be in one directory")
 		}
-		data, err := workspace.ReadSourceFile(os.DirFS(fileDirectory), filepath.Base(absolute), min(remaining, scanner.DefaultMaxSourceBytes))
+		data, err := workspace.ReadSourceFile(os.DirFS(fileDirectory), filepath.Base(absolute), limits.MaxSourceBytes)
 		if err != nil {
 			return nil, "", err
 		}
-		remaining -= len(data)
 		files = append(files, source.File{Path: filepath.Base(absolute), Text: string(data)})
 	}
-	sources, err := workspace.NewExplicitSourceSet(os.DirFS(directory), files, buildTarget)
+	sources, err := workspace.NewExplicitSourceSetWithLimits(os.DirFS(directory), files, buildTarget, limits)
 	if err != nil {
 		return nil, "", err
 	}

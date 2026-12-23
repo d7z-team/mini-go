@@ -2,10 +2,12 @@ package lsp
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -14,7 +16,9 @@ import (
 	protocol "go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
 
+	"github.com/d7z-team/mini-go/compiler"
 	"github.com/d7z-team/mini-go/compiler/language"
+	"github.com/d7z-team/mini-go/compiler/source"
 	"github.com/d7z-team/mini-go/compiler/target"
 	"github.com/d7z-team/mini-go/compiler/workspace"
 )
@@ -22,6 +26,10 @@ import (
 // Workspace describes one loaded source workspace. Loading remains a host
 // concern so the language server can also be embedded with a virtual source set.
 type Workspace struct {
+	Local      bool
+	Limits     Limits
+	scripts    []string
+	loose      bool
 	Files      fs.FS
 	scheme     string
 	Locations  *workspace.SourceLocations
@@ -32,26 +40,39 @@ type Workspace struct {
 }
 
 type WorkspaceOptions struct {
-	Standalone    bool   `json:"standalone"`
-	ContentScheme string `json:"contentScheme"`
-	Root          string
-	Module        string                      `json:"module"`
-	Sources       []workspace.DirectorySource `json:"sources"`
-	Tags          []string                    `json:"tags"`
+	Resync             bool     `json:"resync"`
+	Standalone         bool     `json:"standalone"`
+	ExcludeDirectories []string `json:"excludeDirectories"`
+	ProjectDirectories []string `json:"projectDirectories"`
+	ScriptDirectories  []string `json:"scriptDirectories"`
+	ContentScheme      string   `json:"contentScheme"`
+	Root               string
+	Module             string                      `json:"module"`
+	Sources            []workspace.DirectorySource `json:"sources"`
+	Tags               []string                    `json:"tags"`
 }
 type WorkspaceLoader func(context.Context, WorkspaceOptions) (Workspace, error)
+
+type pendingText struct {
+	version   int
+	requested bool
+}
 
 type ProtocolServer struct {
 	protocol.UnimplementedServer
 
 	mu                 sync.RWMutex
 	updates            sync.Mutex
+	desynced           map[DocumentURI]pendingText
+	notify             func(context.Context, string, any) error
 	loader             WorkspaceLoader
 	loadOptions        WorkspaceOptions
 	engine             *Engine
 	input              *Engine
 	contracts          contractWorkspace
 	workspace          Workspace
+	watched            map[string]workspace.EmbedPatterns
+	refreshContent     bool
 	target             target.Target
 	documentChanges    bool
 	initialized        bool
@@ -69,6 +90,7 @@ type ProtocolServer struct {
 func NewProtocolServer(loader WorkspaceLoader) *ProtocolServer {
 	return &ProtocolServer{
 		loader:         loader,
+		desynced:       make(map[DocumentURI]pendingText),
 		published:      make(map[DocumentURI]string),
 		exit:           make(chan struct{}),
 		initializeDone: make(chan struct{}),
@@ -84,6 +106,7 @@ func ServeProtocol(ctx context.Context, input io.Reader, output io.Writer, loade
 	server := NewProtocolServer(loader)
 	stream := jsonrpc2.NewHeaderStream(splitReadWriteCloser{Reader: input, Writer: output, exit: server.exit})
 	conn := jsonrpc2.NewConn(stream, jsonrpc2.WithCodec(protocolCodec{}))
+	server.notify = conn.Notify
 	ctx = protocol.WithClient(ctx, protocol.ClientDispatcher(conn))
 	conn.Go(ctx, orderedHandler(server))
 	select {
@@ -231,8 +254,9 @@ func (s *ProtocolServer) Initialize(ctx context.Context, params *protocol.Initia
 	if err != nil {
 		return nil, jsonrpc2.NewError(jsonrpc2.InvalidParams, err.Error())
 	}
-	loaded.scheme = options.ContentScheme
-	engine, err := NewEngineContext(ctx, loaded.config(buildTarget))
+	loaded.scheme, loaded.scripts, loaded.loose = options.ContentScheme, options.ScriptDirectories, options.Standalone
+	config := loaded.config(buildTarget)
+	engine, err := NewEngineContext(ctx, config)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, protocol.ErrRequestCancelled
@@ -242,7 +266,8 @@ func (s *ProtocolServer) Initialize(ctx context.Context, params *protocol.Initia
 	s.mu.Lock()
 	s.workspace, s.target, s.engine = loaded, buildTarget, engine
 	s.loadOptions = options
-	s.contracts = contractWorkspace{root: root, fs: loaded.Files, store: NewDocumentStore(DefaultLimits()), reports: make(map[DocumentURI]contractReport)}
+	s.refreshContent = params.Capabilities.Workspace != nil && params.Capabilities.Workspace.TextDocumentContent != nil
+	s.contracts = contractWorkspace{root: root, fs: loaded.Files, store: NewDocumentStore(config.Limits), reports: make(map[DocumentURI]contractReport)}
 	if w := params.Capabilities.Workspace; w != nil && w.WorkspaceEdit != nil && w.WorkspaceEdit.DocumentChanges != nil {
 		s.documentChanges = *w.WorkspaceEdit.DocumentChanges
 	}
@@ -255,7 +280,7 @@ func (s *ProtocolServer) Initialize(ctx context.Context, params *protocol.Initia
 }
 
 func (loaded Workspace) documentURI(module, path string) DocumentURI {
-	if file, ok := loaded.Locations.File(module, path); ok {
+	if file, ok := loaded.Locations.File(module, path); ok && (!loaded.Local || loaded.owns(file)) {
 		return DocumentURI(uri.File(file).String())
 	}
 	if loaded.Locations != nil {
@@ -263,13 +288,41 @@ func (loaded Workspace) documentURI(module, path string) DocumentURI {
 		if scheme == "" {
 			scheme = "mini-go"
 		}
-		return DocumentURI(scheme + "://" + module + "/" + path)
+		encoded := base64.RawURLEncoding.EncodeToString([]byte(module))
+		u, _ := uri.From(uri.Components{Scheme: scheme, Authority: "source", Path: "/" + encoded + "/" + path})
+		return DocumentURI(u)
 	}
 	return DocumentURI(uri.File(filepath.Join(loaded.RootPath, filepath.FromSlash(path))).String())
 }
 
+func (loaded Workspace) owns(file string) bool {
+	rel, err := filepath.Rel(loaded.RootPath, file)
+	return !loaded.loose && err == nil && filepath.IsLocal(rel)
+}
+
+func (loaded Workspace) script(name string) bool {
+	if strings.HasSuffix(name, "_test.mgo") {
+		return false
+	}
+	if loaded.loose {
+		return true
+	}
+	for _, prefix := range loaded.scripts {
+		if prefix == "." || strings.HasPrefix(name, strings.TrimSuffix(prefix, "/")+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 func (loaded Workspace) config(buildTarget target.Target) Config {
-	return Config{Root: loaded.ModulePath, Target: buildTarget, Sources: loaded.Sources, Documents: loaded.Documents, URI: loaded.documentURI}
+	cfg := Config{Root: loaded.ModulePath, Target: buildTarget, Sources: loaded.Sources, Documents: loaded.Documents, URI: loaded.documentURI, Files: loaded.Files, Limits: loaded.Limits, OnDemand: loaded.Local}
+	if loaded.Local {
+		cfg.CompileLimits = compiler.LocalLimits()
+		cfg.Limits = Limits{MaxFiles: cfg.CompileLimits.MaxFiles, MaxFileBytes: cfg.CompileLimits.MaxSourceBytes, MaxDiagnostics: cfg.CompileLimits.MaxDiagnostics}
+		cfg.Script = loaded.script
+	}
+	return cfg
 }
 
 func serverCapabilities(client protocol.ClientCapabilities, scheme string) protocol.ServerCapabilities {
@@ -446,24 +499,16 @@ func (s *ProtocolServer) sourceIsCurrent(u uri.URI) bool {
 	if !ok || !doc.Open {
 		return false
 	}
-	if s.loadOptions.Standalone {
+	if doc.Identity.Script {
 		return true
 	}
-	pkg, ok, err := s.workspace.Sources.Package(doc.Identity.ModulePath)
-	if err != nil || !ok {
+	name := doc.Identity.Path
+	files, err := workspace.SourceFiles(s.workspace.Sources, doc.Identity.ModulePath, func(path string) bool { return path == name })
+	if err != nil || len(files) != 1 {
 		return false
 	}
-	files := pkg.Files
-	if strings.HasSuffix(doc.Identity.Path, "_test.mgo") {
-		files = pkg.TestFiles
-	}
-	for _, file := range files {
-		if file.Path == doc.Identity.Path {
-			data, err := workspace.ReadSourceFile(s.workspace.Files, file.Path, len(file.Text))
-			return err == nil && string(data) == file.Text
-		}
-	}
-	return false
+	data, err := workspace.ReadSourceFile(s.workspace.Files, name, len(files[0].Text))
+	return err == nil && string(data) == files[0].Text
 }
 
 func (s *ProtocolServer) DidClose(ctx context.Context, params *protocol.DidCloseTextDocumentParams) error {
@@ -497,6 +542,16 @@ func (s *ProtocolServer) DidChangeWatchedFiles(ctx context.Context, params *prot
 			code = true
 		case ".mrpc":
 			contracts = true
+		default:
+			if !code {
+				filename := change.URI.FsPath()
+				for dir, patterns := range s.watched {
+					if name, err := filepath.Rel(dir, filename); err == nil && filepath.IsLocal(name) && patterns.Matches(filepath.ToSlash(name)) {
+						code = true
+						break
+					}
+				}
+			}
 		}
 	}
 	s.mu.RUnlock()
@@ -514,13 +569,81 @@ func (s *ProtocolServer) DidChangeWatchedFiles(ctx context.Context, params *prot
 func (s *ProtocolServer) applyDocument(ctx context.Context, update language.DocumentUpdate) error {
 	s.updates.Lock()
 	defer s.updates.Unlock()
-	if update.Operation == "reload" || strings.HasSuffix(string(update.Identity.URI), ".mrpc") {
+	id := update.Identity.URI
+	if update.Operation == "reload" {
+		return s.changeContract(ctx, update)
+	}
+	pending, waiting := s.desynced[id]
+	if waiting && update.Operation == "change" {
+		full := len(update.Changes) == 1 && update.Changes[0].Range == nil
+		if !full || update.Version < pending.version {
+			pending.version = max(update.Version, pending.version)
+			// At most one full-text request per buffer. Retry only after an older
+			// response arrives or after an oversized replacement has been edited.
+			request := full || !pending.requested
+			pending.requested = true
+			s.desynced[id] = pending
+			if request {
+				return s.requestText(ctx, id, false)
+			}
+			return nil
+		}
+		update.Operation = "open"
+		update.Text = update.Changes[0].Text
+	}
+	err := s.updateDocument(ctx, update)
+	if waiting && update.Operation == "close" && errors.Is(err, language.ErrDocumentNotFound) {
+		err = nil
+	}
+	if err == nil {
+		delete(s.desynced, id)
+		return nil
+	}
+	if !errors.Is(err, language.ErrFileTooLarge) && !errors.Is(err, language.ErrFileLimit) && !errors.Is(err, language.ErrInvalidPosition) {
+		return err
+	}
+	s.desynced[id] = pendingText{version: update.Version, requested: !waiting}
+	// A rejected edit has no useful base for subsequent incremental changes.
+	// Drop its stale symbols, even when the previous analysis was superseded.
+	suspended := s.updateDocument(ctx, language.DocumentUpdate{Identity: update.Identity, Operation: "suspend", Version: update.Version})
+	if !waiting {
+		return errors.Join(err, suspended, s.requestText(ctx, id, true))
+	}
+	return errors.Join(err, suspended)
+}
+
+func (s *ProtocolServer) requestText(ctx context.Context, id DocumentURI, first bool) error {
+	if s.loadOptions.Resync && s.notify != nil {
+		return s.notify(ctx, "mini-go/resync", protocol.TextDocumentIdentifier{URI: uri.URI(id)})
+	}
+	if client, ok := protocol.ClientFromContext(ctx); ok && first {
+		return client.ShowMessage(ctx, &protocol.ShowMessageParams{Type: protocol.MessageTypeWarning, Message: "Mini-Go could not apply the edit. Reopen " + string(id) + " to resynchronize."})
+	}
+	return nil
+}
+
+func (s *ProtocolServer) updateDocument(ctx context.Context, update language.DocumentUpdate) error {
+	if strings.HasSuffix(string(update.Identity.URI), ".mrpc") {
 		return s.changeContract(ctx, update)
 	}
 	s.mu.RLock()
 	engine, err := s.engineLocked()
-	if err == nil && update.Operation == "open" {
-		update.Identity, err = s.identity(update.Identity.URI)
+	if err == nil {
+		if uri.URI(update.Identity.URI).Scheme() == s.workspace.scheme {
+			switch update.Operation {
+			case "open":
+				var source Document
+				source, err = s.workspace.dependency(update.Identity.URI)
+				update.Identity = source.Identity
+				update.Operation = "attach"
+			case "close":
+				update.Operation = "detach"
+			default:
+				err = errors.New("dependency source is read-only")
+			}
+		} else if update.Operation == "open" {
+			update.Identity, err = s.identity(update.Identity.URI)
+		}
 	}
 	s.mu.RUnlock()
 	if err != nil {
@@ -537,7 +660,7 @@ func (s *ProtocolServer) applyDocument(ctx context.Context, update language.Docu
 	// A rejected edit must still let earlier superseded edits reach readers.
 	s.input = candidate
 	analysis, ok := ctx.Value(analysisContextKey{}).(context.Context)
-	if !ok {
+	if !ok || update.Operation == "suspend" {
 		analysis = ctx
 	}
 	if err := candidate.Analyze(analysis); err != nil {
@@ -546,7 +669,16 @@ func (s *ProtocolServer) applyDocument(ctx context.Context, update language.Docu
 		}
 		return err
 	}
-	return errors.Join(updateErr, s.publishEngine(ctx, candidate, nil))
+	if err := s.publishEngine(ctx, candidate, nil); err != nil {
+		return errors.Join(updateErr, err)
+	}
+	if update.Operation == "attach" && s.refreshContent {
+		d, ok := candidate.Snapshot().LookupDocument(update.Identity.URI)
+		if client, connected := protocol.ClientFromContext(ctx); connected && ok && d.Text != update.Text {
+			return client.TextDocumentContentRefresh(ctx, &protocol.TextDocumentContentRefreshParams{URI: uri.URI(update.Identity.URI)})
+		}
+	}
+	return updateErr
 }
 
 func (s *ProtocolServer) reload(ctx context.Context) error {
@@ -563,7 +695,7 @@ func (s *ProtocolServer) reload(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	loaded.scheme = options.ContentScheme
+	loaded.scheme, loaded.scripts, loaded.loose = options.ContentScheme, options.ScriptDirectories, options.Standalone
 	if s.input != nil {
 		engine = s.input
 	}
@@ -587,9 +719,75 @@ func (s *ProtocolServer) publishEngine(ctx context.Context, candidate *Engine, l
 		s.workspace = *loaded
 		s.contracts.fs = loaded.Files
 	}
+	previous := s.engine.Snapshot()
 	s.engine, s.input = candidate, nil
+	snapshot := candidate.Snapshot()
+	s.watched = make(map[string]workspace.EmbedPatterns)
+	var changed []DocumentURI
+	for u, doc := range snapshot.Documents() {
+		if loaded != nil && s.refreshContent && doc.Open && !snapshot.IsEditable(u) {
+			if old, ok := previous.LookupDocument(u); !ok || old.Text != doc.Text {
+				changed = append(changed, u)
+			}
+		}
+		id := doc.Identity
+		if !strings.Contains(doc.Text, "//go:embed") {
+			continue
+		}
+		file, registered := s.workspace.Locations.File(id.ModulePath, id.Path)
+		if !registered {
+			if !snapshot.IsEditable(id.URI) {
+				continue
+			}
+			file = filepath.Join(s.workspace.RootPath, filepath.FromSlash(id.Path))
+		}
+		if !id.Script {
+			if ok, _ := target.MatchSource(doc.Text, s.target); !ok {
+				continue
+			}
+		}
+		dir := filepath.Dir(file)
+		s.watched[dir] = append(s.watched[dir], workspace.FileEmbedPatterns(source.File{Path: id.Path, Text: doc.Text})...)
+	}
 	s.mu.Unlock()
-	return s.publishChanged(ctx)
+	if err := s.publishChanged(ctx); err != nil {
+		return err
+	}
+	if client, ok := protocol.ClientFromContext(ctx); ok {
+		for _, u := range changed {
+			if err := client.TextDocumentContentRefresh(ctx, &protocol.TextDocumentContentRefreshParams{URI: uri.URI(u)}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// Only registered package contents can back a virtual URI. The URI is
+// independent of host paths and can be resolved again after a restart.
+func (loaded Workspace) dependency(id DocumentURI) (Document, error) {
+	unknown := errors.New("unknown dependency document")
+	u := uri.URI(id)
+	encoded, name, ok := strings.Cut(strings.TrimPrefix(u.Path(), "/"), "/")
+	if !ok || u.Scheme() != loaded.scheme || u.Authority() != "source" || !fs.ValidPath(name) || strings.HasSuffix(name, "_test.mgo") {
+		return Document{}, unknown
+	}
+	data, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil {
+		return Document{}, unknown
+	}
+	module := string(data)
+	if loaded.documentURI(module, name) != id {
+		return Document{}, unknown
+	}
+	files, err := workspace.SourceFiles(loaded.Sources, module, func(path string) bool { return path == name })
+	if err != nil {
+		return Document{}, err
+	}
+	if len(files) != 1 {
+		return Document{}, unknown
+	}
+	return Document{Identity: DocumentIdentity{URI: id, ModulePath: module, Path: name}, Text: files[0].Text}, nil
 }
 
 func (s *ProtocolServer) identity(documentURI DocumentURI) (DocumentIdentity, error) {
@@ -598,19 +796,22 @@ func (s *ProtocolServer) identity(documentURI DocumentURI) (DocumentIdentity, er
 		return DocumentIdentity{}, errors.New("document URI must be an absolute file URI")
 	}
 	name := parsed.FsPath()
-	if s.workspace.Locations != nil {
-		if location, ok := s.workspace.Locations.Identity(name); ok {
-			if _, editable, err := s.workspace.Documents.Package(location.ModulePath); err != nil {
-				return DocumentIdentity{}, err
-			} else if !editable {
-				return DocumentIdentity{}, errors.New("source is read-only")
-			}
-			return DocumentIdentity{URI: documentURI, ModulePath: location.ModulePath, Path: location.Path}, nil
-		}
-	}
 	relative, err := filepath.Rel(s.workspace.RootPath, name)
 	if err != nil || !filepath.IsLocal(relative) {
 		return DocumentIdentity{}, errors.New("document is outside workspace")
+	}
+	location, registered := s.workspace.Locations.Identity(name)
+	if registered {
+		file, _ := s.workspace.Locations.File(location.ModulePath, location.Path)
+		if !s.workspace.owns(file) {
+			return DocumentIdentity{}, errors.New("source is read-only")
+		}
+	}
+	if path := filepath.ToSlash(relative); s.workspace.script(path) {
+		return DocumentIdentity{URI: documentURI, Script: true, ModulePath: workspace.CommandLinePackage + "/" + url.PathEscape(path), Path: path}, nil
+	}
+	if registered {
+		return DocumentIdentity{URI: documentURI, ModulePath: location.ModulePath, Path: location.Path}, nil
 	}
 	if document, ok := s.engine.Snapshot().LookupDocument(documentURI); ok {
 		return document.Identity, nil
@@ -635,7 +836,7 @@ func (s *ProtocolServer) publishChanged(ctx context.Context) error {
 	documents := snapshot.Documents()
 	workspaceDiagnostics := snapshot.WorkspaceDiagnostics()
 	for documentURI := range s.published {
-		if _, exists := documents[documentURI]; exists && snapshot.IsEditable(documentURI) {
+		if snapshot.IsEditable(documentURI) {
 			continue
 		}
 		if err := client.PublishDiagnostics(ctx, &protocol.PublishDiagnosticsParams{URI: uri.URI(documentURI), Diagnostics: []protocol.Diagnostic{}}); err != nil {

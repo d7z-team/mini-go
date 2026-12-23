@@ -9,15 +9,17 @@ import (
 var (
 	ErrDocumentNotFound = errors.New("document not found")
 	ErrVersionRollback  = errors.New("document version must increase")
+	ErrFileLimit        = errors.New("workspace file limit reached")
 	ErrFileTooLarge     = errors.New("document exceeds file size limit")
 )
 
 type Document struct {
-	Identity DocumentIdentity
-	Version  int
-	Text     string
-	Index    LineIndex
-	Open     bool
+	Identity  DocumentIdentity
+	Version   int
+	Text      string
+	Index     LineIndex
+	Open      bool
+	Suspended bool
 }
 
 type DocumentStore struct {
@@ -26,11 +28,11 @@ type DocumentStore struct {
 }
 
 func NewDocumentStore(limits Limits) *DocumentStore {
-	if limits.MaxFileBytes <= 0 {
-		limits = DefaultLimits()
-	}
+	limits = limits.Normalized()
 	return &DocumentStore{documents: map[DocumentURI]Document{}, limits: limits}
 }
+
+func (s *DocumentStore) Limits() Limits { return s.limits }
 
 func (s *DocumentStore) clone() *DocumentStore {
 	return &DocumentStore{documents: maps.Clone(s.documents), limits: s.limits}
@@ -56,6 +58,9 @@ func (s *DocumentStore) Change(uri DocumentURI, version int, changes []ContentCh
 	index := document.Index
 	for _, change := range changes {
 		if change.Range == nil {
+			if len(change.Text) > s.limits.MaxFileBytes {
+				return ErrFileTooLarge
+			}
 			text = change.Text
 			index = NewLineIndex(text)
 			continue
@@ -68,11 +73,11 @@ func (s *DocumentStore) Change(uri DocumentURI, version int, changes []ContentCh
 		if err != nil || end < start {
 			return ErrInvalidPosition
 		}
+		if len(change.Text) > s.limits.MaxFileBytes-(len(text)-(end-start)) {
+			return ErrFileTooLarge
+		}
 		text = text[:start] + change.Text + text[end:]
 		index = NewLineIndex(text)
-	}
-	if s.limits.MaxFileBytes > 0 && len(text) > s.limits.MaxFileBytes {
-		return ErrFileTooLarge
 	}
 	document.Version, document.Text, document.Index, document.Open = version, text, index, true
 	s.documents[uri] = document
@@ -85,6 +90,13 @@ func (s *DocumentStore) Close(uri DocumentURI, diskText string) error {
 		return ErrDocumentNotFound
 	}
 	return s.Seed(document.Identity, diskText)
+}
+
+// Suspend invalidates the last accepted text while a full replacement is pending.
+func (s *DocumentStore) Suspend(uri DocumentURI, version int) {
+	if d, ok := s.documents[uri]; ok {
+		s.documents[uri] = Document{Identity: d.Identity, Open: true, Version: version, Suspended: true}
+	}
 }
 
 func (s *DocumentStore) Delete(uri DocumentURI) error {
@@ -114,7 +126,7 @@ func (s *DocumentStore) put(identity DocumentIdentity, version int, text string,
 	}
 	if s.limits.MaxFiles > 0 {
 		if _, exists := s.documents[identity.URI]; !exists && len(s.documents) >= s.limits.MaxFiles {
-			return errors.New("workspace file limit reached")
+			return ErrFileLimit
 		}
 	}
 	if s.limits.MaxFileBytes > 0 && len(text) > s.limits.MaxFileBytes {

@@ -1,6 +1,8 @@
 package workspace
 
 import (
+	"math"
+
 	"github.com/d7z-team/mini-go/compiler/ast"
 	"github.com/d7z-team/mini-go/compiler/parser"
 	"github.com/d7z-team/mini-go/compiler/scanner"
@@ -13,6 +15,12 @@ const (
 	DefaultMaxResourceBytes    = 16 << 20
 	DefaultMaxDiagnostics      = 100
 )
+
+// LocalLimits accepts any input representable by a local Go slice. Parser
+// depth and work limits still apply. The zero value keeps service defaults.
+func LocalLimits() Limits {
+	return Limits{MaxPackages: math.MaxInt, MaxFiles: math.MaxInt, MaxTotalSourceBytes: math.MaxInt, MaxResourceBytes: math.MaxInt, MaxSourceBytes: math.MaxInt}.Normalized()
+}
 
 // Limits bounds deterministic work performed while loading a source graph.
 // Positive capacities override defaults; syntax depth retains its structural ceiling.

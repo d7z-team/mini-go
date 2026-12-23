@@ -17,7 +17,7 @@ import (
 type Library struct {
 	id           string
 	modulePath   string // Empty for additive standard-library sources.
-	sources      workspace.SourceSet
+	sources      *workspace.IndexedSourceSet
 	requirements map[string][]string
 }
 
@@ -35,7 +35,7 @@ func NewStandardLibrary(id string, sources fs.FS, capabilities ...HostCapability
 	if sources == nil {
 		return Library{}, errors.New("standard library sources are nil")
 	}
-	sourceSet, err := workspace.StandardLibrary(sources)
+	sourceSet, err := workspace.IndexLibrary(sources, "")
 	if err != nil {
 		return Library{}, err
 	}
@@ -68,7 +68,10 @@ func NewModuleLibrary(id, modulePath string, sources fs.FS) (Library, error) {
 	if sources == nil {
 		return Library{}, errors.New("module library sources are nil")
 	}
-	sourceSet, err := workspace.DiscoverIndexedSourceTree(sources, ".", modulePath)
+	if modulePath == "" {
+		return Library{}, errors.New("module path is empty")
+	}
+	sourceSet, err := workspace.IndexLibrary(sources, modulePath)
 	if err != nil {
 		return Library{}, err
 	}
@@ -134,8 +137,7 @@ func mergeCapabilities(existing, added []string) []string {
 
 // LibrarySet is an immutable collection of embedder-provided source libraries.
 type LibrarySet struct {
-	standards    []workspace.SourceSet
-	modules      []workspace.SourceSet
+	libraries    []Library
 	requirements map[string][]string
 }
 
@@ -148,7 +150,7 @@ func NewLibrarySet(libraries ...Library) (*LibrarySet, error) {
 		}
 		return strings.Compare(a.id, b.id)
 	})
-	set := &LibrarySet{}
+	set := &LibrarySet{libraries: libraries}
 	ids := make(map[string]struct{}, len(libraries))
 	for i, library := range libraries {
 		if library.sources == nil {
@@ -158,13 +160,8 @@ func NewLibrarySet(libraries ...Library) (*LibrarySet, error) {
 			return nil, fmt.Errorf("duplicate registered library ID %q", library.id)
 		}
 		ids[library.id] = struct{}{}
-		if library.modulePath == "" {
-			set.standards = append(set.standards, library.sources)
-		} else {
-			if i > 0 && libraries[i-1].modulePath == library.modulePath {
-				return nil, fmt.Errorf("module %q is registered more than once", library.modulePath)
-			}
-			set.modules = append(set.modules, library.sources)
+		if library.modulePath != "" && i > 0 && libraries[i-1].modulePath == library.modulePath {
+			return nil, fmt.Errorf("module %q is registered more than once", library.modulePath)
 		}
 		if set.requirements == nil {
 			set.requirements = maps.Clone(library.requirements)

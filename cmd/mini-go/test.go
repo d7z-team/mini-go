@@ -45,7 +45,7 @@ func runTestsContext(environment commandEnvironment, args []string, stdout, stde
 	if err != nil {
 		return err
 	}
-	if build.module == nil || build.explicit {
+	if build.explicit {
 		return errors.New("test accepts directory package patterns")
 	}
 	packagePaths, err := build.testPackagePaths(environment)
@@ -67,7 +67,7 @@ func runTestsContext(environment commandEnvironment, args []string, stdout, stde
 	testPackages := make([]string, 0, len(packagePaths))
 	failed := false
 	for _, modulePath := range packagePaths {
-		pkg, exists, err := build.module.Sources.Package(modulePath)
+		pkg, exists, err := workspace.PackageWithTests(build.project.Sources, modulePath)
 		if err != nil || !exists {
 			return fmt.Errorf("load package %q: exists=%v err=%v", modulePath, exists, err)
 		}
@@ -165,32 +165,14 @@ func (build *buildContext) testPackagePaths(environment commandEnvironment) ([]s
 	}
 	refs := make([]workspace.ChangedFile, 0, len(changed))
 	for _, name := range changed {
-		rel, err := filepath.Rel(build.module.Root, environment.path(name))
+		rel, err := filepath.Rel(build.project.Root, environment.path(name))
 		if err != nil {
 			return nil, err
 		}
 		if rel == "." || !filepath.IsLocal(rel) {
 			return nil, fmt.Errorf("changed file %q is outside the workspace", name)
 		}
-		modulePath := build.module.ModulePath
-		if dir := filepath.Dir(rel); dir != "." {
-			modulePath += "/" + filepath.ToSlash(dir)
-		}
-		refs = append(refs, workspace.ChangedFile{ModulePath: modulePath, Path: filepath.ToSlash(rel)})
+		refs = append(refs, workspace.ChangedFile{ModulePath: build.project.ModulePath, Path: filepath.ToSlash(rel)})
 	}
-	affected, err := workspace.AffectedTestPackages(build.sources, refs, target.Target{Tags: build.options.tags})
-	if err != nil {
-		return nil, err
-	}
-	allowed := make(map[string]bool, len(affected))
-	for _, modulePath := range affected {
-		allowed[modulePath] = true
-	}
-	var selected []string
-	for _, modulePath := range build.roots {
-		if allowed[modulePath] {
-			selected = append(selected, modulePath)
-		}
-	}
-	return selected, nil
+	return workspace.AffectedTestRoots(build.project.Sources, build.roots, refs, target.Target{Tags: build.options.tags}, workspace.LocalLimits())
 }

@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -8,6 +9,8 @@ import (
 	"math"
 	"path"
 	"strings"
+
+	"github.com/d7z-team/mini-go/compiler/source"
 )
 
 // DiscoverSourceTree maps .mgo sources and resources below one module path.
@@ -18,15 +21,16 @@ func DiscoverSourceTree(fsys fs.FS, root, modulePath string) (SourceSet, error) 
 // DiscoverSourceTreeWithLimits applies input limits before taking the snapshot.
 func DiscoverSourceTreeWithLimits(fsys fs.FS, root, modulePath string, limits Limits) (SourceSet, error) {
 	budget := sourceTreeBudget{limits: limits.Normalized()}
-	return budget.discover(fsys, root, modulePath)
+	return budget.discover(context.Background(), fsys, root, modulePath)
 }
 
 type sourceTreeBudget struct {
 	limits                                      Limits
+	embedOnly                                   bool
 	files, packages, sourceBytes, resourceBytes int
 }
 
-func (b *sourceTreeBudget) discover(fsys fs.FS, root, modulePath string) (SourceSet, error) {
+func (b *sourceTreeBudget) discover(ctx context.Context, fsys fs.FS, root, modulePath string) (SourceSet, error) {
 	if fsys == nil {
 		return nil, errors.New("nil source filesystem")
 	}
@@ -44,11 +48,8 @@ func (b *sourceTreeBudget) discover(fsys fs.FS, root, modulePath string) (Source
 	}
 	var files []TreeFile
 	directories := make(map[string]struct{})
-	err = walkSourceFiles(tree, func(name string) error {
-		class := classifyPackageFile(name)
-		if !class.resource {
-			return nil
-		}
+	patterns := make(map[string][]string)
+	load := func(name string, class packageFileClass) error {
 		if b.files == b.limits.MaxFiles {
 			return fmt.Errorf("source tree file limit exceeded: max %d", b.limits.MaxFiles)
 		}
@@ -71,6 +72,12 @@ func (b *sourceTreeBudget) discover(fsys fs.FS, root, modulePath string) (Source
 			return fmt.Errorf("read source %q: %w", name, err)
 		}
 		if class.source {
+			if b.embedOnly && class.discoverPackage {
+				if list := FileEmbedPatterns(source.File{Path: name, Text: string(data)}); len(list) != 0 {
+					dir := path.Dir(name)
+					patterns[dir] = append(patterns[dir], list...)
+				}
+			}
 			b.sourceBytes += len(data)
 		} else {
 			b.resourceBytes += len(data)
@@ -78,6 +85,22 @@ func (b *sourceTreeBudget) discover(fsys fs.FS, root, modulePath string) (Source
 		b.files++
 		files = append(files, TreeFile{Path: name, Data: data})
 		return nil
+	}
+	err = walkTree(ctx, tree, nil, func(name string) error {
+		class := classifyPackageFile(name)
+		if !class.resource || b.embedOnly && !class.discoverPackage {
+			return nil
+		}
+		return load(name, class)
+	})
+	if err != nil {
+		return nil, err
+	}
+	err = walkEmbeddedFiles(tree, patterns, func(name string) error {
+		if classifyPackageFile(name).discoverPackage {
+			return nil // Source contents are already in the snapshot.
+		}
+		return load(name, packageFileClass{resource: true})
 	})
 	if err != nil {
 		return nil, err
@@ -88,7 +111,7 @@ func (b *sourceTreeBudget) discover(fsys fs.FS, root, modulePath string) (Source
 // ReadSourceFile reads one regular file without reading beyond its budget by
 // more than one byte. Zero allows an empty file.
 func ReadSourceFile(fsys fs.FS, name string, maxBytes int) ([]byte, error) {
-	if maxBytes < 0 || uint64(maxBytes) >= math.MaxInt64 {
+	if maxBytes < 0 {
 		return nil, errors.New("invalid source byte limit")
 	}
 	file, err := fsys.Open(name)
@@ -102,7 +125,11 @@ func ReadSourceFile(fsys fs.FS, name string, maxBytes int) ([]byte, error) {
 		}
 		return nil, errors.Join(err, file.Close())
 	}
-	data, readErr := io.ReadAll(io.LimitReader(file, int64(maxBytes)+1))
+	var input io.Reader = file
+	if maxBytes < math.MaxInt {
+		input = io.LimitReader(file, int64(maxBytes)+1)
+	}
+	data, readErr := io.ReadAll(input)
 	closeErr := file.Close()
 	if len(data) > maxBytes {
 		return nil, fmt.Errorf("source file byte limit exceeded: max %d", maxBytes)
@@ -121,9 +148,12 @@ func normalizeFSRoot(root string) (string, error) {
 	return root, nil
 }
 
-// walkSourceFiles shares filesystem boundaries between eager and indexed discovery.
-func walkSourceFiles(fsys fs.FS, visit func(string) error) error {
+// All directory scans apply the same regular-file and metadata boundaries.
+func walkTree(ctx context.Context, fsys fs.FS, descend func(string) bool, visit func(string) error) error {
 	return fs.WalkDir(fsys, ".", func(name string, entry fs.DirEntry, walkErr error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if walkErr != nil {
 			return walkErr
 		}
@@ -134,6 +164,9 @@ func walkSourceFiles(fsys fs.FS, visit func(string) error) error {
 			return nil
 		}
 		if entry.IsDir() {
+			if descend != nil && !descend(name) {
+				return fs.SkipDir
+			}
 			switch entry.Name() {
 			case ".git", ".hg", ".svn", ".bzr":
 				return fs.SkipDir

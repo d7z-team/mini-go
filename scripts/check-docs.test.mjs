@@ -15,8 +15,10 @@ test("documentation checks resolve headings, references and local skill links", 
     spawnSync(process.execPath, [script], { cwd: directory, encoding: "utf8" });
   const skill = ".agents/skills/demo/SKILL.md";
   await commit({
+    ".gitignore": "local.md\n",
     "README.md": [
       "[用法](guide.md#中文-api-1)",
+      "[技能](.agents/skills/)",
       "[other]: guide.md#%E4%B8%AD%E6%96%87-api",
       "[outside](https://example.com/)",
       "~~~md",
@@ -32,9 +34,10 @@ test("documentation checks resolve headings, references and local skill links", 
   const ok = check();
   assert.equal(ok.status, 0, ok.stderr);
 
+  await writeFile(path.join(directory, "local.md"), "# 临时生成\n");
   await writeFile(
     path.join(directory, "new.md"),
-    "[x](guide.md#unknown)\n[y]: missing.md\n[escape](../)\n",
+    "[x](guide.md#unknown)\n[y]: missing.md\n[escape](../)\n[local](local.md)\n",
   );
   await writeFile(
     path.join(directory, skill),
@@ -45,14 +48,18 @@ test("documentation checks resolve headings, references and local skill links", 
   assert.match(invalid.stderr, /new.md:1: unknown heading/);
   assert.match(invalid.stderr, /new.md:2: invalid local path/);
   assert.match(invalid.stderr, /new.md:3: invalid local path/);
+  assert.match(invalid.stderr, /new.md:4: invalid local path/);
   assert.match(invalid.stderr, /skill name/);
   assert.match(invalid.stderr, /skill description/);
   await commit({
     [skill]: null,
     ".agents/skills/SKILL.md": "# Misplaced",
     ".agents/skills/demo/notes.md": "# More",
+    ".agents/skills/folded/SKILL.md":
+      "---\nname: folded\ndescription: 处理示例\n  输入\n---\n",
   });
   const misplaced = check();
   assert.match(misplaced.stderr, /missing skill entry/);
   assert.match(misplaced.stderr, /expected .agents\/skills\/<name>\/SKILL.md/);
+  assert.match(misplaced.stderr, /folded\/SKILL.md: expected a single-line/);
 });

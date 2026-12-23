@@ -14,6 +14,7 @@ func FuzzWorkspaceIncrementalReuse(f *testing.F) {
 	f.Add(int16(1), int16(2), false, []byte("base"))
 	f.Add(int16(1), int16(1), false, []byte("base"))
 	f.Add(int16(1), int16(1), true, []byte("changed"))
+	f.Add(int16(1), int16(1), false, []byte("changed"))
 	f.Fuzz(func(t *testing.T, before, after int16, exportString bool, resource []byte) {
 		if len(resource) > 4<<10 {
 			return
@@ -23,7 +24,7 @@ func FuzzWorkspaceIncrementalReuse(f *testing.F) {
 				{
 					ModulePath: "fuzz/dep",
 					Files: []source.File{{Path: "dep.mgo", Text: fmt.Sprintf(
-						"package dep\nfunc Value() %s { return %s }\n", returnType, value,
+						"package dep\nimport _ \"embed\"\n//go:embed value.bin\nvar payload []byte\nfunc Value() %s { return %s }\n", returnType, value,
 					)}},
 					Resources: []workspace.ResourceFile{{Path: "value.bin", Data: data}},
 				},

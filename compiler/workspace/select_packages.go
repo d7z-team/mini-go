@@ -45,26 +45,10 @@ func SelectPackages(moduleRoot, workDir, modulePath string, sources SourceSet, p
 	}
 	selected := make(map[string]struct{})
 	for _, pattern := range patterns {
-		pattern = strings.TrimSpace(pattern)
-		if pattern == "" {
-			return nil, errors.New("package pattern is empty")
+		candidate, recursive, err := packagePattern(current, pattern)
+		if err != nil {
+			return nil, err
 		}
-		recursive := pattern == "./..." || strings.HasSuffix(pattern, "/...")
-		var candidate string
-		switch {
-		case pattern == "." || pattern == "./...":
-			candidate = current
-		case strings.HasPrefix(pattern, "./"):
-			rel := strings.TrimSuffix(strings.TrimPrefix(pattern, "./"), "/...")
-			rel = path.Clean(rel)
-			if rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
-				return nil, fmt.Errorf("invalid package pattern %q", pattern)
-			}
-			candidate = current + "/" + rel
-		default:
-			candidate = strings.TrimSuffix(pattern, "/...")
-		}
-		candidate = strings.TrimSuffix(candidate, "/")
 		if recursive {
 			for _, packagePath := range available {
 				if packagePath == candidate || strings.HasPrefix(packagePath, candidate+"/") {
@@ -87,4 +71,24 @@ func SelectPackages(moduleRoot, workDir, modulePath string, sources SourceSet, p
 	}
 	sort.Strings(packages)
 	return packages, nil
+}
+
+func packagePattern(current, pattern string) (string, bool, error) {
+	pattern = strings.TrimSpace(pattern)
+	if pattern == "" {
+		return "", false, errors.New("package pattern is empty")
+	}
+	recursive := strings.HasSuffix(pattern, "/...")
+	name := strings.TrimSuffix(pattern, "/...")
+	switch {
+	case name == ".":
+		name = current
+	case strings.HasPrefix(name, "./"):
+		rel := path.Clean(strings.TrimPrefix(name, "./"))
+		if rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
+			return "", false, fmt.Errorf("invalid package pattern %q", pattern)
+		}
+		name = current + "/" + rel
+	}
+	return strings.TrimSuffix(name, "/"), recursive, nil
 }

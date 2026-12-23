@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/d7z-team/mini-go/compiler"
 	"github.com/d7z-team/mini-go/compiler/analysis"
@@ -19,6 +21,11 @@ import (
 )
 
 type Config struct {
+	// OnDemand keeps the editor's working set separate from the directory index.
+	OnDemand            bool
+	Script              func(string) bool
+	Files               fs.FS
+	CompileLimits       compiler.Limits
 	Root                string
 	Target              target.Target
 	Sources             workspace.SourceSet
@@ -51,11 +58,18 @@ type Snapshot struct {
 	resultIDs            map[DocumentURI]string
 	checked              analysis.WorkspaceResult
 	renderComment        func(string, docgen.Comment) string
-	inputs               map[DocumentURI]Document
+	editable             map[DocumentURI]bool
 	internalOwners       map[string]string
 }
 
 type Engine struct {
+	outlines            *sync.Map
+	files               fs.FS
+	script              func(string) bool
+	compileLimits       compiler.Limits
+	editable            map[string]bool
+	pinned              map[DocumentURI]string
+	documents           workspace.SourceSet
 	sourceDiagnostics   []source.Diagnostic
 	root                string
 	target              target.Target
@@ -92,10 +106,20 @@ func newEngine(ctx context.Context, config Config, analyze bool) (*Engine, error
 	if err != nil {
 		return nil, err
 	}
-	limits := config.Limits
-	if limits.MaxFileBytes <= 0 {
-		limits = DefaultLimits()
+	limits, compileLimits := config.Limits, config.CompileLimits
+	if limits.MaxFiles <= 0 {
+		limits.MaxFiles = compileLimits.MaxFiles
 	}
+	if limits.MaxFileBytes <= 0 {
+		limits.MaxFileBytes = compileLimits.MaxSourceBytes
+	}
+	if limits.MaxDiagnostics <= 0 {
+		limits.MaxDiagnostics = compileLimits.MaxDiagnostics
+	}
+	limits = limits.Normalized()
+	compileLimits.MaxFiles = limits.MaxFiles
+	compileLimits.MaxSourceBytes = limits.MaxFileBytes
+	compileLimits.MaxDiagnostics = limits.MaxDiagnostics
 	uriFor := config.URI
 	if uriFor == nil {
 		uriFor = func(modulePath, path string) DocumentURI {
@@ -113,6 +137,11 @@ func newEngine(ctx context.Context, config Config, analyze bool) (*Engine, error
 	}
 	paths = slices.DeleteFunc(slices.Clone(paths), workspace.IsPrivateStandardPath)
 	engine := &Engine{
+		script:              config.Script,
+		files:               config.Files,
+		compileLimits:       compileLimits,
+		documents:           editableSources,
+		pinned:              make(map[DocumentURI]string),
 		renderDocumentation: config.RenderDocumentation,
 		formatSource:        config.FormatSource,
 		root:                strings.TrimSpace(config.Root),
@@ -125,6 +154,14 @@ func newEngine(ctx context.Context, config Config, analyze bool) (*Engine, error
 	}
 	if engine.formatSource == nil {
 		engine.formatSource = format.Source
+	}
+	if config.OnDemand {
+		engine.outlines = new(sync.Map)
+		engine.editable = make(map[string]bool, len(paths))
+		for _, module := range paths {
+			engine.editable[module] = true
+		}
+		paths = nil
 	}
 	for _, modulePath := range paths {
 		if err := ctx.Err(); err != nil {
@@ -187,17 +224,12 @@ func (s *Snapshot) Diagnostics(uri DocumentURI) []Diagnostic {
 }
 
 func (s *Snapshot) IsEditable(uri DocumentURI) bool {
-	_, ok := s.inputs[uri]
-	return ok
+	return s.editable[uri]
 }
 
-func (e *Engine) buildSnapshot(ctx context.Context) (*Snapshot, error) {
-	sources, err := e.Sources()
-	if err != nil {
-		return nil, err
-	}
+func (e *Engine) inputSnapshot() *Snapshot {
 	snapshot := &Snapshot{
-		inputs:         e.store.documents,
+		editable:       make(map[DocumentURI]bool, len(e.store.documents)),
 		documents:      maps.Clone(e.store.documents),
 		byPath:         make(map[workspace.SourceLocation]DocumentURI, len(e.store.documents)),
 		variants:       map[DocumentURI]string{},
@@ -208,45 +240,43 @@ func (e *Engine) buildSnapshot(ctx context.Context) (*Snapshot, error) {
 		resultIDs:      map[DocumentURI]string{},
 		generation:     1,
 	}
-	roots := map[string]bool{}
-	testRoots := map[string]bool{}
-	for uri, document := range snapshot.inputs {
-		id := document.Identity
-		snapshot.byPath[workspace.SourceLocation{ModulePath: id.ModulePath, Path: id.Path}] = uri
-		roots[id.ModulePath] = true
-		if strings.HasSuffix(id.Path, "_test.mgo") {
-			testRoots[id.ModulePath] = true
+	if e.snapshot != nil {
+		snapshot.generation = e.snapshot.generation + 1
+	}
+	for uri, d := range snapshot.documents {
+		if d.Suspended {
+			delete(snapshot.documents, uri)
+			continue
+		}
+		snapshot.editable[uri] = true
+		snapshot.byPath[workspace.SourceLocation{ModulePath: d.Identity.ModulePath, Path: d.Identity.Path}] = uri
+	}
+	return snapshot
+}
+
+// A root's value records whether it needs its test variant.
+func (e *Engine) activeRoots() map[string]bool {
+	roots := make(map[string]bool)
+	for _, module := range e.pinned {
+		roots[module] = false
+	}
+	for _, doc := range e.store.documents {
+		if !doc.Suspended {
+			id := doc.Identity
+			roots[id.ModulePath] = roots[id.ModulePath] || strings.HasSuffix(id.Path, "_test.mgo")
 		}
 	}
+	return roots
+}
 
-	discoveryDiagnostics := slices.Clone(e.sourceDiagnostics)
-	limits := compiler.Limits{MaxFiles: e.limits.MaxFiles, MaxSourceBytes: e.limits.MaxFileBytes, MaxDiagnostics: e.limits.MaxDiagnostics}
-	request := analysis.WorkspaceRequest{Context: ctx, Root: e.root, Sources: sources, Target: e.target, Limits: limits}
-	variants, testDiagnostics, err := snapshot.selectTestPackages(request, slices.Sorted(maps.Keys(testRoots)))
+func (e *Engine) buildSnapshot(ctx context.Context, roots map[string]bool) (*Snapshot, error) {
+	snapshot := e.inputSnapshot()
+	request, discoveryDiagnostics, err := e.workspaceRequest(ctx, snapshot, roots)
 	if err != nil {
 		return nil, err
 	}
-	discoveryDiagnostics = append(discoveryDiagnostics, testDiagnostics...)
-	if len(variants) > 0 {
-		for _, variant := range variants {
-			roots[variant.ModulePath] = true
-		}
-		extra, err := workspace.NewMemorySourceSet(variants)
-		if err != nil {
-			return nil, err
-		}
-		request.Sources, err = workspace.MergeSourceSets(sources, extra)
-		if err != nil {
-			return nil, err
-		}
-	}
-	request.Roots = slices.Sorted(maps.Keys(roots))
-	if e.snapshot != nil {
-		request.Previous = &e.snapshot.checked
-		snapshot.generation = e.snapshot.generation + 1
-	}
 	var checked analysis.WorkspaceResult
-	if len(roots) > 0 {
+	if len(request.Roots) > 0 {
 		checked, err = analysis.CheckWorkspace(request)
 	}
 	if checked.Packages == nil {
@@ -285,34 +315,12 @@ func (e *Engine) buildSnapshot(ctx context.Context) (*Snapshot, error) {
 	if e.renderDocumentation != nil {
 		snapshot.renderComment = e.renderDocumentation(documentation)
 	}
-	e.indexDependencies(snapshot)
-	// Incomplete editor buffers may have no checked package. Keep their syntax
-	// local to this snapshot and never reuse it as a valid compilation.
-	for _, module := range request.Roots {
-		if _, ok := checked.Packages[module]; ok {
-			continue
+	for module, pkg := range snapshot.packages {
+		for _, parsed := range pkg.Documents {
+			e.indexDocument(snapshot, module, parsed.File)
 		}
-		snapshot.partial = true
-		pkg, ok, err := request.Sources.Package(module)
-		if err != nil || !ok {
-			continue
-		}
-		selected, diags, err := workspace.SelectPackage(pkg, e.target)
-		if err != nil || source.HasErrors(diags) {
-			continue
-		}
-		parsed, _, err := workspace.ParsePackageWithLimits(selected, workspace.Limits{MaxFiles: limits.MaxFiles, MaxSourceBytes: limits.MaxSourceBytes, MaxDiagnostics: limits.MaxDiagnostics})
-		if err != nil {
-			continue
-		}
-		var deps []check.DependencyPackage
-		for _, dep := range parsed.Imports {
-			if info := checked.Packages[dep].Checked.Info; info != nil {
-				deps = append(deps, check.DependencyPackage{ModulePath: dep, Package: info.Package, Members: compiler.DependencyExports(info)})
-			}
-		}
-		snapshot.packages[module] = analysis.Index(analysis.CheckProgram(parsed.Program, check.AnalyzeOptions{Dependencies: deps}))
 	}
+	e.recoverIncomplete(snapshot, request)
 	e.index(snapshot)
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -346,29 +354,100 @@ func (e *Engine) buildSnapshot(ctx context.Context) (*Snapshot, error) {
 	return snapshot, nil
 }
 
-// Test variants have their own analysis roots but refer to the physical
-// documents in the tested package. Only test files use a variant for queries.
-func (s *Snapshot) selectTestPackages(request analysis.WorkspaceRequest, modules []string) ([]workspace.SourcePackage, []source.Diagnostic, error) {
-	var variants []workspace.SourcePackage
-	var diagnostics []source.Diagnostic
-	for _, module := range modules {
+func (e *Engine) recoverIncomplete(snapshot *Snapshot, request analysis.WorkspaceRequest) {
+	// Incomplete editor buffers may have no checked package. Keep their syntax
+	// local to this snapshot and never reuse it as a valid compilation.
+	for _, module := range request.Roots {
+		if _, ok := snapshot.checked.Packages[module]; ok {
+			continue
+		}
+		snapshot.partial = true
+		if e.editable != nil {
+			active := false
+			for _, document := range e.store.documents {
+				if document.Open && (document.Identity.ModulePath == module || snapshot.variants[document.Identity.URI] == module) {
+					active = true
+					break
+				}
+			}
+			if !active {
+				continue
+			}
+		}
 		pkg, ok, err := request.Sources.Package(module)
+		if err != nil || !ok {
+			continue
+		}
+		selected, diags, err := workspace.SelectPackage(pkg, e.target)
+		if err != nil || source.HasErrors(diags) {
+			continue
+		}
+		parsed, _, err := workspace.ParsePackageWithLimits(selected, request.Limits.WorkspaceLimits())
 		if err != nil {
-			return nil, nil, err
+			continue
+		}
+		var deps []check.DependencyPackage
+		for _, dep := range parsed.Imports {
+			if info := snapshot.checked.Packages[dep].Checked.Info; info != nil {
+				deps = append(deps, check.DependencyPackage{ModulePath: dep, Package: info.Package, Members: compiler.DependencyExports(info)})
+			}
+		}
+		snapshot.packages[module] = analysis.Index(analysis.CheckProgram(parsed.Program, check.AnalyzeOptions{Dependencies: deps}))
+	}
+}
+
+// Index each root once. Test variants have independent module identities but
+// point back to the same physical files for diagnostics and navigation.
+func (e *Engine) workspaceRequest(ctx context.Context, snapshot *Snapshot, roots map[string]bool) (analysis.WorkspaceRequest, []source.Diagnostic, error) {
+	request := analysis.WorkspaceRequest{Context: ctx, Root: e.root, Target: e.target, Limits: e.compileLimits, Roots: slices.Sorted(maps.Keys(roots))}
+	if e.snapshot != nil {
+		request.Previous = &e.snapshot.checked
+	}
+	sources, err := e.sources(roots)
+	if err != nil {
+		return request, nil, err
+	}
+	request.Sources = sources
+	diagnostics := slices.Clone(e.sourceDiagnostics)
+	var variants []workspace.SourcePackage
+	for _, module := range request.Roots {
+		if err := ctx.Err(); err != nil {
+			return request, nil, err
+		}
+		load := workspace.SourceSet.Package
+		if roots[module] {
+			load = workspace.PackageWithTests
+		} else if !e.editable[module] {
+			continue
+		}
+		pkg, ok, err := load(sources, module)
+		if err != nil {
+			diagnostics = append(diagnostics, source.Diagnostic{ModulePath: module, Code: "workspace.source.read", Severity: source.SeverityError, Message: err.Error()})
+			continue
 		}
 		if !ok {
 			continue
 		}
-		selected, diags, err := workspace.SelectPackage(pkg, request.Target)
-		if err != nil {
-			return nil, nil, err
+		if e.editable[module] {
+			for _, files := range [][]source.File{pkg.Files, pkg.TestFiles} {
+				for _, file := range files {
+					e.indexDocument(snapshot, module, file)
+				}
+			}
 		}
-		if source.HasErrors(diags) || len(selected.TestFiles) == 0 {
+		if !roots[module] {
 			continue
 		}
-		tests, diags, err := compiler.SelectTestSources(request.Context, selected, request.Limits)
+		selected, diags, err := workspace.SelectPackage(pkg, request.Target)
 		if err != nil {
-			return nil, nil, err
+			return request, nil, err
+		}
+		var tests compiler.TestSources
+		if !source.HasErrors(diags) && len(selected.TestFiles) > 0 {
+			tests, diags, err = compiler.SelectTestSources(ctx, selected, request.Limits)
+			if err != nil {
+				return request, nil, err
+			}
 		}
 		for _, d := range diags {
 			d.ModulePath = module
@@ -377,49 +456,61 @@ func (s *Snapshot) selectTestPackages(request analysis.WorkspaceRequest, modules
 		variants = append(variants, tests.Packages...)
 		for _, variant := range tests.Packages {
 			if variant.ModulePath == tests.Internal {
-				s.internalOwners[variant.ModulePath] = module
+				snapshot.internalOwners[variant.ModulePath] = module
 			}
 			for _, file := range variant.Files {
 				name := file.Path
 				if file.OriginPath != "" {
 					name = file.OriginPath
 				}
-				uri, _, ok := s.Document(module, name)
+				uri, _, ok := snapshot.Document(module, name)
 				if !ok {
 					continue
 				}
-				s.byPath[workspace.SourceLocation{ModulePath: variant.ModulePath, Path: name}] = uri
+				snapshot.byPath[workspace.SourceLocation{ModulePath: variant.ModulePath, Path: name}] = uri
 				if strings.HasSuffix(name, "_test.mgo") {
-					s.variants[uri] = variant.ModulePath
+					snapshot.variants[uri] = variant.ModulePath
 				}
 			}
 		}
 	}
-	return variants, diagnostics, nil
+	if len(variants) > 0 {
+		for _, variant := range variants {
+			request.Roots = append(request.Roots, variant.ModulePath)
+		}
+		slices.Sort(request.Roots)
+		extra, err := workspace.NewMemorySourceSet(variants)
+		if err != nil {
+			return request, nil, err
+		}
+		request.Sources, err = workspace.MergeSourceSets(sources, extra)
+		if err != nil {
+			return request, nil, err
+		}
+	}
+	return request, diagnostics, nil
 }
 
-// Dependency text and line indexes are shared when the source has not changed.
-func (e *Engine) indexDependencies(snapshot *Snapshot) {
-	for module, pkg := range snapshot.packages {
-		for _, parsed := range pkg.Documents {
-			file := parsed.File
-			if _, _, ok := snapshot.Document(module, file.Path); ok {
-				continue
-			}
-			uri := e.uriFor(module, file.Path)
-			if _, exists := snapshot.documents[uri]; exists {
-				uri = DocumentURI("mini-go://" + module + "/" + file.Path)
-			}
-			var doc Document
-			if e.snapshot != nil {
-				doc = e.snapshot.documents[uri]
-			}
-			if doc.Identity.ModulePath != module || doc.Identity.Path != file.Path || doc.Text != file.Text {
-				doc = Document{Identity: DocumentIdentity{URI: uri, ModulePath: module, Path: file.Path}, Text: file.Text, Index: NewLineIndex(file.Text)}
-			}
-			snapshot.byPath[workspace.SourceLocation{ModulePath: module, Path: file.Path}] = uri
-			snapshot.documents[uri] = doc
-		}
+func (e *Engine) indexDocument(snapshot *Snapshot, module string, file source.File) {
+	if _, _, ok := snapshot.Document(module, file.Path); ok {
+		return
+	}
+	uri := e.uriFor(module, file.Path)
+	if _, exists := snapshot.documents[uri]; exists {
+		uri = DocumentURI("mini-go://" + module + "/" + file.Path)
+	}
+	var doc Document
+	if e.snapshot != nil {
+		doc = e.snapshot.documents[uri]
+	}
+	if doc.Identity.ModulePath != module || doc.Identity.Path != file.Path || doc.Text != file.Text {
+		doc = Document{Identity: DocumentIdentity{URI: uri, ModulePath: module, Path: file.Path}, Text: file.Text, Index: NewLineIndex(file.Text)}
+	}
+	_, doc.Open = e.pinned[uri]
+	snapshot.byPath[workspace.SourceLocation{ModulePath: module, Path: file.Path}] = uri
+	snapshot.documents[uri] = doc
+	if e.editable[module] {
+		snapshot.editable[uri] = true
 	}
 }
 

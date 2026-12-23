@@ -29,7 +29,8 @@ func (d Document) Syntax() Syntax {
 }
 
 func ParseDocument(modulePath, path, text string) Document {
-	return ParseDocumentFile(modulePath, source.NewFile("file.0", path, text))
+	// The text has already been accepted by its owner (editor or formatter).
+	return ParseDocumentFileWithLimits(modulePath, source.NewFile("file.0", path, text), Limits{Scanner: scanner.Limits{MaxSourceBytes: len(text)}})
 }
 
 func ParseDocumentFile(modulePath string, file source.File) Document {

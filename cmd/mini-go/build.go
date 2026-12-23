@@ -123,12 +123,9 @@ func parseBuildOptions(command string, args []string, stderr io.Writer) (buildOp
 }
 
 type buildContext struct {
-	locations   *workspace.SourceLocations
 	options     buildOptions
-	module      *workspace.Directory
-	sources     workspace.SourceSet
+	project     workspace.Directory
 	roots       []string
-	sourceRoot  string
 	explicit    bool
 	cache       *cache.DiskBackend
 	cacheConfig compilerCacheSettings
@@ -152,53 +149,40 @@ func loadBuildContext(environment commandEnvironment, options buildOptions, oper
 		return nil, errors.New("source files and package patterns cannot be mixed")
 	}
 
-	library := stdlib.Open()
-	standardSources, err := workspace.StandardLibrary(library)
+	var project workspace.Directory
+	var roots []string
+	var err error
+	buildTarget := target.Target{Tags: options.tags}
+	if explicit {
+		files, directory, loadErr := loadExplicitSourceFiles(environment.workingDir, operands, buildTarget)
+		if loadErr != nil {
+			return nil, loadErr
+		}
+		project, err = options.sources.fileProject(environment, directory, files, buildTarget)
+		if err != nil {
+			return nil, err
+		}
+		roots = []string{project.ModulePath}
+	} else {
+		if len(operands) == 0 {
+			operands = []string{"."}
+		}
+		project, err = workspace.IndexSources(environment.context(), environment.workingDir, options.sources.module, options.sources.mappings, workspace.IndexOptions{
+			Target: buildTarget, Patterns: operands, Tests: options.tests.count > 0,
+		})
+		if err != nil {
+			return nil, err
+		}
+		roots, err = workspace.SelectPackages(project.Root, project.Root, project.ModulePath, project.Documents, operands)
+		if err != nil {
+			return nil, err
+		}
+	}
+	standard, err := workspace.StandardLibrary(stdlib.Open())
 	if err != nil {
 		return nil, err
 	}
-	var leadingSources []workspace.SourceSet
-	locations := &workspace.SourceLocations{}
-	var module *workspace.Directory
-	var roots []string
-	var sourceRoot string
-	if explicit {
-		files, directory, loadErr := loadExplicitSourceFiles(environment.workingDir, operands, target.Target{Tags: options.tags})
-		if loadErr != nil {
-			return nil, loadErr
-		}
-		leadingSources = append(leadingSources, files)
-		roots = []string{workspace.CommandLinePackage}
-		sourceRoot = directory
-		additional, loadErr := options.sources.load(environment, true)
-		if loadErr != nil {
-			return nil, loadErr
-		}
-		if additional.Sources != nil {
-			locations = additional.Locations
-			leadingSources = append(leadingSources, additional.Sources)
-		}
-		if err := locations.Add(directory, files); err != nil {
-			return nil, err
-		}
-	} else {
-		foundModule, loadErr := options.sources.load(environment, false)
-		if loadErr != nil {
-			return nil, loadErr
-		}
-		module = &foundModule
-		locations = module.Locations
-		roots, loadErr = workspace.SelectPackages(module.Root, module.Root, module.ModulePath, module.Documents, operands)
-		if loadErr != nil {
-			return nil, loadErr
-		}
-		sourceRoot = module.Root
-	}
-	if module != nil {
-		leadingSources = append(leadingSources, module.Sources)
-	}
-	leadingSources = append(leadingSources, standardSources)
-	sources, err := workspace.MergeSourceSets(leadingSources...)
+	project.Sources, err = workspace.MergeSourceSets(project.Sources, standard)
 	if err != nil {
 		return nil, err
 	}
@@ -214,8 +198,8 @@ func loadBuildContext(environment commandEnvironment, options buildOptions, oper
 		return nil, err
 	}
 	return &buildContext{
-		locations: locations, options: options, module: module, sources: sources,
-		roots: roots, sourceRoot: sourceRoot, explicit: explicit, cache: backend, cacheConfig: cacheConfig,
+		options: options, project: project, roots: roots, explicit: explicit,
+		cache: backend, cacheConfig: cacheConfig,
 	}, nil
 }
 
@@ -249,7 +233,8 @@ func (build *buildContext) openCompiler() (*compiler.Compiler, error) {
 		}
 	}
 	return compiler.New(compiler.Options{
-		Sources: build.sources, Target: target.Target{Tags: append([]string(nil), build.options.tags...)}, Cache: cache.New(build.cache),
+		Limits: compiler.LocalLimits(), Sources: build.project.Sources,
+		Target: target.Target{Tags: build.options.tags}, Cache: cache.New(build.cache),
 		CacheVerify: build.cacheConfig.verify, CacheHash: build.cacheConfig.hash,
 		TraceCache:   newCacheTrace(build.cacheConfig, build.options.traceOutput),
 		TraceInline:  report,

@@ -64,7 +64,7 @@ func runBuild(environment commandEnvironment, args []string, stderr io.Writer) e
 		files = append(files, fileoutput.File{Path: environment.path(options.symbolsPath), Data: symbols})
 	}
 	if options.sourcesPath != "" {
-		mapping, err := service.SourceMap(build.sources, prepared.Checked.Order, prepared.Checked.Target, nil)
+		mapping, err := service.SourceMap(build.project.Sources, prepared.Checked.Order, prepared.Checked.Target, nil)
 		if err != nil {
 			return err
 		}

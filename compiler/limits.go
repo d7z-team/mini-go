@@ -51,21 +51,30 @@ func boundedDiagnostics(diagnostics []source.Diagnostic, limit int) []source.Dia
 	})
 }
 
+// LocalLimits is the input policy for trusted source tools.
+func LocalLimits() Limits {
+	return compilerLimits(workspace.LocalLimits(), DefaultMaxSpecializations)
+}
+
 func normalizeCompilerLimits(input Limits) Limits {
-	w := input.workspaceLimits()
-	if input.MaxSpecializations <= 0 {
-		input.MaxSpecializations = DefaultMaxSpecializations
+	return compilerLimits(input.WorkspaceLimits(), input.MaxSpecializations)
+}
+
+func compilerLimits(w workspace.Limits, specializations int) Limits {
+	if specializations <= 0 {
+		specializations = DefaultMaxSpecializations
 	}
 	return Limits{
 		MaxPackages: w.MaxPackages, MaxFiles: w.MaxFiles,
 		MaxTotalSourceBytes: w.MaxTotalSourceBytes, MaxSourceBytes: w.MaxSourceBytes,
 		MaxResourceBytes: w.MaxResourceBytes, MaxTokens: w.MaxTokens,
 		MaxSyntaxDepth: w.MaxSyntaxDepth, MaxASTNodes: w.MaxASTNodes,
-		MaxDiagnostics: w.MaxDiagnostics, MaxSpecializations: input.MaxSpecializations,
+		MaxDiagnostics: w.MaxDiagnostics, MaxSpecializations: specializations,
 	}
 }
 
-func (limits Limits) workspaceLimits() workspace.Limits {
+// WorkspaceLimits returns the budgets to use before reading source files.
+func (limits Limits) WorkspaceLimits() workspace.Limits {
 	return workspace.Limits{
 		MaxPackages: limits.MaxPackages, MaxFiles: limits.MaxFiles,
 		MaxTotalSourceBytes: limits.MaxTotalSourceBytes, MaxSourceBytes: limits.MaxSourceBytes,

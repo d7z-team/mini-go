@@ -29,7 +29,7 @@ func (s *Session) handle(ctx context.Context, message protocol.Message) (bool, e
 		if err != nil {
 			return false, s.sendError(base, err.Error())
 		}
-		return false, s.send(&protocol.SourceResponse{Response: s.response(base), Body: protocol.SourceResponseBody{Content: text, MimeType: "text/plain"}})
+		return false, s.send(&protocol.SourceResponse{Response: s.response(base), Body: protocol.SourceResponseBody{Content: text, MimeType: "text/x-mini-go"}})
 	case *protocol.InitializeRequest:
 		if s.initialized {
 			return false, s.sendError(base, "debug adapter is already initialized")

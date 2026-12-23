@@ -162,23 +162,27 @@ type ReadWriter struct { *Reader }
 	}
 }
 
-func TestCheckWorkspaceInvalidatesPackageWhenResourceChanges(t *testing.T) {
-	sources := func(value string) workspace.MemorySourceSet {
+func TestCheckWorkspaceTracksEmbeddedResources(t *testing.T) {
+	sources := func(value, other string) workspace.MemorySourceSet {
 		set, err := workspace.NewMemorySourceSet([]workspace.SourcePackage{{
 			ModulePath: "example",
-			Files:      []source.File{{Path: "main.mgo", Text: "package main\nfunc main() {}\n"}},
-			Resources:  []workspace.ResourceFile{{Path: "value.txt", Data: []byte(value)}},
+			Files:      []source.File{{Path: "main.mgo", Text: "package main\nimport _ \"embed\"\n//go:embed value.txt\nvar msg string\nfunc main() {println(msg)}\n"}},
+			Resources:  []workspace.ResourceFile{{Path: "value.txt", Data: []byte(value)}, {Path: "other.txt", Data: []byte(other)}},
 		}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return set
 	}
-	first, err := CheckWorkspace(WorkspaceRequest{Root: "example", Sources: sources("first")})
+	first, err := CheckWorkspace(WorkspaceRequest{Root: "example", Sources: sources("first", "old")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := CheckWorkspace(WorkspaceRequest{Root: "example", Sources: sources("second"), Previous: &first})
+	unchanged, err := CheckWorkspace(WorkspaceRequest{Root: "example", Sources: sources("first", "new"), Previous: &first})
+	if err != nil || len(unchanged.Diagnostics) != 0 || unchanged.Stats.PackageCacheHits != 1 {
+		t.Fatalf("unrelated change: %+v %v %v", unchanged.Stats, unchanged.Diagnostics, err)
+	}
+	second, err := CheckWorkspace(WorkspaceRequest{Root: "example", Sources: sources("second", "new"), Previous: &unchanged})
 	if err != nil {
 		t.Fatal(err)
 	}

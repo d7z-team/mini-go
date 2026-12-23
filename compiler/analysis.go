@@ -62,7 +62,7 @@ func analyzePackages(request AnalysisRequest, retainFacts bool) (AnalysisResult,
 	if len(roots) == 0 {
 		roots = []string{input.Root}
 	}
-	limits := input.Limits.workspaceLimits()
+	limits := input.Limits.WorkspaceLimits()
 	graph, err := loadHeaderGraph(input, roots)
 	if err != nil {
 		return AnalysisResult{}, err

@@ -73,16 +73,28 @@ func New(config Config) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	libraries := config.Libraries
-	if libraries == nil {
-		libraries = &LibrarySet{}
+	registered := config.Libraries
+	if registered == nil {
+		registered = &LibrarySet{}
 	}
-	standardSources := append([]workspace.SourceSet{coreSources}, libraries.standards...)
+	standardSources := []workspace.SourceSet{coreSources}
+	sourceSets := []workspace.SourceSet{config.Sources}
+	for _, library := range registered.libraries {
+		selected, err := library.sources.ForBuild(config.Target, config.Limits.WorkspaceLimits())
+		if err != nil {
+			return nil, err
+		}
+		if library.modulePath == "" {
+			standardSources = append(standardSources, selected)
+		} else {
+			sourceSets = append(sourceSets, selected)
+		}
+	}
 	standardLibrary, err := workspace.ComposeStandardSourceSets(standardSources...)
 	if err != nil {
 		return nil, err
 	}
-	sourceSets := append([]workspace.SourceSet{config.Sources, standardLibrary}, libraries.modules...)
+	sourceSets = append(sourceSets, standardLibrary)
 	sources, err := workspace.MergeSourceSets(sourceSets...)
 	if err != nil {
 		return nil, err
@@ -99,7 +111,7 @@ func New(config Config) (*Engine, error) {
 		Limits:           config.Limits,
 		Symbols:          config.Symbols,
 		TransientCache:   config.TransientCache,
-		HostCapabilities: libraries.requirements,
+		HostCapabilities: registered.requirements,
 	})
 	if err != nil {
 		return nil, err
@@ -115,8 +127,8 @@ func New(config Config) (*Engine, error) {
 		compiler: frontend, capabilities: stdlib.HostCapabilities(), loadOptions: loadOptions,
 		budget: budget, buildSlot: make(chan struct{}, 1),
 	}
-	if len(libraries.requirements) != 0 {
-		for _, names := range libraries.requirements {
+	if len(registered.requirements) != 0 {
+		for _, names := range registered.requirements {
 			for _, name := range names {
 				engine.capabilities = append(engine.capabilities, HostCapability(name))
 			}

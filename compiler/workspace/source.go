@@ -26,6 +26,14 @@ type SourcePackage struct {
 	SourceCandidates []SourceCandidate
 }
 
+func (pkg *SourcePackage) addFile(file source.File) {
+	if isTestFile(file.Path) {
+		pkg.TestFiles = append(pkg.TestFiles, file)
+	} else {
+		pkg.Files = append(pkg.Files, file)
+	}
+}
+
 func (pkg SourcePackage) isBuiltinFile(file source.File) bool {
 	return pkg.ID.Namespace == "std" && pkg.ID.Path == pkg.ModulePath &&
 		file.Hash != "" && pkg.builtinFiles[file.Path] == file.Hash

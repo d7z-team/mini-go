@@ -3,10 +3,12 @@ package language
 import (
 	"context"
 	"errors"
+	"maps"
 	"sort"
 	"strings"
 
 	"github.com/d7z-team/mini-go/compiler"
+	"github.com/d7z-team/mini-go/compiler/source"
 	"github.com/d7z-team/mini-go/compiler/workspace"
 )
 
@@ -44,11 +46,21 @@ func (e *Engine) ApplyDocuments(updates []DocumentUpdate) error {
 	}
 	candidate := e.Fork()
 	candidate.store = e.store.clone()
+	candidate.pinned = maps.Clone(e.pinned)
 	for _, update := range updates {
+		id := update.Identity
+		switch update.Operation {
+		case "attach":
+			candidate.pinned[id.URI] = id.ModulePath
+			continue
+		case "detach":
+			delete(candidate.pinned, id.URI)
+			continue
+		}
 		doc, ok := candidate.store.Document(update.Identity.URI)
 		switch update.Operation {
 		case "open":
-			if ok && doc.Open {
+			if ok && doc.Open && !doc.Suspended {
 				return errors.New("document is already open")
 			}
 		case "change", "close":
@@ -60,13 +72,16 @@ func (e *Engine) ApplyDocuments(updates []DocumentUpdate) error {
 			return err
 		}
 	}
-	e.store = candidate.store
+	e.store, e.pinned = candidate.store, candidate.pinned
 	return nil
 }
 
 func (e *Engine) applyDocument(update DocumentUpdate) error {
 	uri := update.Identity.URI
 	switch update.Operation {
+	case "suspend":
+		e.store.Suspend(uri, update.Version)
+		return nil
 	case "open":
 		if err := e.checkEditable(update.Identity); err != nil {
 			return err
@@ -131,6 +146,9 @@ func (e *Engine) checkEditable(identity DocumentIdentity) error {
 	if !strings.HasSuffix(identity.Path, ".mgo") {
 		return errors.New("source file must use .mgo")
 	}
+	if e.editable[identity.ModulePath] || identity.Script {
+		return nil
+	}
 	for _, document := range e.store.documents {
 		if document.Identity.ModulePath == identity.ModulePath {
 			return nil
@@ -146,16 +164,40 @@ func (e *Engine) checkEditable(identity DocumentIdentity) error {
 	return errors.New("document belongs to a read-only dependency")
 }
 
+// Query builds a private view for the specified roots, including tests where
+// requested. Open buffers still override disk contents throughout the graph.
+func (e *Engine) Query(ctx context.Context, roots map[string]bool) (*Engine, error) {
+	if len(roots) == 0 {
+		return e, nil
+	}
+	candidate := e.Fork()
+	if err := candidate.analyze(ctx, roots); err != nil {
+		return nil, err
+	}
+	return candidate, nil
+}
+
 func (e *Engine) Analyze(ctx context.Context) error {
+	return e.analyze(ctx, e.activeRoots())
+}
+
+func (e *Engine) analyze(ctx context.Context, roots map[string]bool) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	snapshot, err := e.buildSnapshot(ctx)
-	if err != nil {
-		return err
+	snapshot, err := e.buildSnapshot(ctx, roots)
+	if err != nil && ctx.Err() == nil {
+		// Never publish previous positions against new text. Preserve the accepted
+		// input so the next incremental update can recover from a failed analysis.
+		snapshot = e.inputSnapshot()
+		snapshot.partial = true
+		snapshot.addDiagnostic(source.Diagnostic{Code: "workspace.analysis", Severity: source.SeverityError, Message: err.Error()})
+		for uri, doc := range snapshot.documents {
+			snapshot.resultIDs[uri] = "unavailable:" + source.HashText(doc.Text)
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -166,17 +208,54 @@ func (e *Engine) Analyze(ctx context.Context) error {
 
 // Sources owns a complete overlay view, including test files and resources.
 func (e *Engine) Sources() (workspace.SourceSet, error) {
+	tests := map[string]bool{}
+	for _, d := range e.store.documents {
+		if strings.HasSuffix(d.Identity.Path, "_test.mgo") {
+			tests[d.Identity.ModulePath] = true
+		}
+	}
+	return e.sources(tests)
+}
+
+func (e *Engine) sources(tests map[string]bool) (workspace.SourceSet, error) {
+	var scripts []workspace.SourcePackage
 	var changes []workspace.SourceChange
 	for uri, document := range e.store.documents {
+		if document.Suspended {
+			if !document.Identity.Script {
+				changes = append(changes, workspace.SourceChange{ModulePath: document.Identity.ModulePath, Path: document.Identity.Path, Deleted: true})
+			}
+			continue
+		}
 		if text, ok := e.base[uri]; ok && text == document.Text {
+			continue
+		}
+		if id := document.Identity; id.Script {
+			pkg, err := workspace.ExplicitPackage(e.files, id.ModulePath, []source.File{{Path: id.Path, Text: document.Text}}, e.target, e.compileLimits.WorkspaceLimits())
+			if err != nil {
+				return nil, err
+			}
+			scripts = append(scripts, pkg)
 			continue
 		}
 		changes = append(changes, workspace.SourceChange{ModulePath: document.Identity.ModulePath, Path: document.Identity.Path, Text: document.Text})
 	}
-	if len(changes) == 0 {
-		return e.baseSource, nil
+	sources := e.baseSource
+	if len(changes) != 0 {
+		changed, err := workspace.OverlayWithTests(sources, changes, tests)
+		if err != nil {
+			return nil, err
+		}
+		sources = changed
 	}
-	return workspace.Overlay(e.baseSource, changes)
+	if len(scripts) == 0 {
+		return sources, nil
+	}
+	set, err := workspace.NewMemorySourceSet(scripts)
+	if err != nil {
+		return nil, err
+	}
+	return workspace.MergeSourceSets(sources, set)
 }
 
 // Prepare builds the supplied source revision under this engine's limits.
@@ -216,8 +295,12 @@ func (e *Engine) ReplaceWorkspace(ctx context.Context, config Config) (*Engine, 
 			if err := candidate.store.Open(document.Identity, document.Version, document.Text); err != nil {
 				return nil, err
 			}
+			if document.Suspended {
+				candidate.store.Suspend(document.Identity.URI, document.Version)
+			}
 		}
 	}
+	candidate.pinned = maps.Clone(e.pinned)
 	candidate.snapshot = e.snapshot
 	return candidate, nil
 }

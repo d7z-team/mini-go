@@ -5,8 +5,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"path"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -27,13 +28,17 @@ type HeaderGraph struct {
 // Copy creates editable graph metadata while the loader retains its snapshot.
 func (graph HeaderGraph) Copy() HeaderGraph {
 	out := graph
-	out.Roots = append([]string(nil), graph.Roots...)
-	out.Target.Tags = append([]string(nil), graph.Target.Tags...)
-	out.Order = append([]string(nil), graph.Order...)
+	out.Roots = slices.Clone(graph.Roots)
+	out.Target.Tags = slices.Clone(graph.Target.Tags)
+	out.Order = slices.Clone(graph.Order)
 	out.Diagnostics = cloneDiagnostics(graph.Diagnostics)
 	out.Packages = make(map[string]PackageHeader, len(graph.Packages))
 	for path, header := range graph.Packages {
-		out.Packages[path] = clonePackageHeader(header)
+		header.Source = clonePackage(header.Source)
+		header.Candidates = slices.Clone(header.Candidates)
+		header.Imports = slices.Clone(header.Imports)
+		header.importSpans = maps.Clone(header.importSpans)
+		out.Packages[path] = header
 	}
 	return out
 }
@@ -64,32 +69,18 @@ func (l *Loader) loadHeadersForRoots(roots []string) (HeaderGraph, error) {
 	if len(roots) == 0 {
 		return HeaderGraph{}, errors.New("workspace requires at least one root module")
 	}
-	normalizedRoots := make([]string, 0, len(roots))
-	seenRoots := make(map[string]struct{}, len(roots))
-	for _, root := range roots {
-		normalized, err := normalizeModulePath(root)
-		if err != nil {
-			return HeaderGraph{}, err
-		}
-		if _, exists := seenRoots[normalized]; exists {
-			continue
-		}
-		seenRoots[normalized] = struct{}{}
-		normalizedRoots = append(normalizedRoots, normalized)
-	}
-	sort.Strings(normalizedRoots)
-	if l.sources == nil {
-		return HeaderGraph{}, errors.New("nil source set")
-	}
-	normalizedTarget := l.target
-	graph := HeaderGraph{Roots: normalizedRoots, Target: normalizedTarget, Packages: map[string]PackageHeader{}}
+	graph := HeaderGraph{Roots: roots, Target: l.target, Packages: map[string]PackageHeader{}}
 	collector := source.NewDiagnosticCollector(limits.MaxDiagnostics)
-	if len(normalizedRoots) == 1 {
-		graph.Root = normalizedRoots[0]
+	if len(roots) == 1 {
+		graph.Root = roots[0]
 	}
 	state := map[string]uint8{}
 	discovered := 0
 	fileCount, sourceBytes, resourceBytes := 0, 0, 0
+	type resourceKey struct{ namespace, name, hash string }
+	// Charge each physical input once. An embedded source may be visited
+	// before its own package, so resolve resource ownership after traversal.
+	resources := make(map[resourceKey]int)
 	var stack []string
 	var visit func(string, source.Span) bool
 	visit = func(modulePath string, importedAt source.Span) bool {
@@ -121,7 +112,7 @@ func (l *Loader) loadHeadersForRoots(roots []string) (HeaderGraph, error) {
 		}
 		discovered++
 		state[modulePath] = 3
-		snapshot, ok, loadErr := loadSourceSnapshot(l.sources, modulePath)
+		snapshot, ok, loadErr := loadSourceSnapshot(l.sources, modulePath, false)
 		if !ok && loadErr == nil && modulePath == "goimpl/runtime" {
 			snapshot, loadErr = runtimeDeclarations()
 			ok = snapshot.data != nil
@@ -144,45 +135,6 @@ func (l *Loader) loadHeadersForRoots(roots []string) (HeaderGraph, error) {
 			collector.Add(diagnostic)
 			return false
 		}
-		pkg := snapshot.data.source
-		directSources := make(map[string]string, len(pkg.Files)+len(pkg.TestFiles))
-		for _, files := range [][]source.File{pkg.Files, pkg.TestFiles} {
-			for _, file := range files {
-				if fileCount == limits.MaxFiles {
-					collector.Add(workspaceDiagnostic("compiler.limit.files", "source graph exceeds file limit"))
-					return false
-				}
-				fileCount++
-				if len(file.Text) > limits.MaxSourceBytes {
-					diagnostic := workspaceDiagnostic("scanner.source.limit", "source file exceeds scanner byte limit")
-					diagnostic.Primary, _ = file.Span(0, len(file.Text))
-					collector.Add(diagnostic)
-					return false
-				}
-				if len(file.Text) > limits.MaxTotalSourceBytes-sourceBytes {
-					collector.Add(workspaceDiagnostic("compiler.limit.source_bytes", "source graph exceeds total byte limit"))
-					return false
-				}
-				sourceBytes += len(file.Text)
-				directSources[path.Base(file.Path)] = file.Hash
-				directSources[file.Path] = file.Hash
-			}
-		}
-		for _, resource := range pkg.Resources {
-			if directSources[resource.Path] == resource.Hash {
-				continue
-			}
-			if fileCount == limits.MaxFiles {
-				collector.Add(workspaceDiagnostic("compiler.limit.files", "source graph exceeds file limit"))
-				return false
-			}
-			fileCount++
-			if len(resource.Data) > limits.MaxResourceBytes-resourceBytes {
-				collector.Add(workspaceDiagnostic("compiler.limit.resource_bytes", "source graph exceeds resource byte limit"))
-				return false
-			}
-			resourceBytes += len(resource.Data)
-		}
 		cached, err := loadSnapshotHeader(snapshot, l.target, limits)
 		if err != nil {
 			diagnostic := workspaceDiagnostic("compiler.workspace.source.read", fmt.Sprintf("read module %q: %v", modulePath, err))
@@ -192,6 +144,32 @@ func (l *Loader) loadHeadersForRoots(roots []string) (HeaderGraph, error) {
 			return false
 		}
 		header, diagnostics := cached.header, cloneDiagnostics(cached.diagnostics)
+		pkg := header.Source
+		for _, file := range pkg.Files {
+			if fileCount >= limits.MaxFiles {
+				collector.Add(workspaceDiagnostic("compiler.limit.files", "source graph exceeds file limit"))
+				return false
+			}
+			fileCount++
+			if len(file.Text) > limits.MaxSourceBytes {
+				diagnostic := workspaceDiagnostic("scanner.source.limit", "source file exceeds scanner byte limit")
+				diagnostic.Primary, _ = file.Span(0, len(file.Text))
+				collector.Add(diagnostic)
+				return false
+			}
+			if len(file.Text) > limits.MaxTotalSourceBytes-sourceBytes {
+				collector.Add(workspaceDiagnostic("compiler.limit.source_bytes", "source graph exceeds total byte limit"))
+				return false
+			}
+			sourceBytes += len(file.Text)
+			resources[resourceKey{pkg.ID.Namespace, path.Join(pkg.ID.Path, path.Base(file.Path)), file.Hash}] = -1
+		}
+		for _, resource := range pkg.Resources {
+			key := resourceKey{pkg.ID.Namespace, path.Join(pkg.ID.Path, resource.Path), resource.Hash}
+			if _, seen := resources[key]; !seen {
+				resources[key] = len(resource.Data)
+			}
+		}
 		for i := range diagnostics {
 			diagnostics[i].ModulePath = modulePath
 		}
@@ -219,10 +197,28 @@ func (l *Loader) loadHeadersForRoots(roots []string) (HeaderGraph, error) {
 		graph.Order = append(graph.Order, modulePath)
 		return true
 	}
-	for _, root := range normalizedRoots {
+	for _, root := range roots {
 		visit(root, source.Span{})
 	}
-	graph.Hash = hashHeaderGraph(normalizedRoots, normalizedTarget, graph.Packages, graph.Order)
+	resourceLimit := false
+	for _, size := range resources {
+		if size < 0 {
+			continue
+		}
+		fileCount++
+		if size > limits.MaxResourceBytes-resourceBytes {
+			resourceLimit = true
+		} else {
+			resourceBytes += size
+		}
+	}
+	if resourceLimit {
+		collector.Add(workspaceDiagnostic("compiler.limit.resource_bytes", "source graph exceeds resource byte limit"))
+	}
+	if fileCount > limits.MaxFiles {
+		collector.Add(workspaceDiagnostic("compiler.limit.files", "source graph exceeds file limit"))
+	}
+	graph.Hash = hashHeaderGraph(roots, l.target, graph.Packages, graph.Order)
 	graph.Diagnostics = collector.Diagnostics()
 	return graph, nil
 }

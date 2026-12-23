@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/d7z-team/mini-go/compiler/target"
 	"github.com/d7z-team/mini-go/compiler/workspace"
 )
 
@@ -27,24 +28,36 @@ func (options *sourceOptions) flags(flags *flag.FlagSet) {
 	})
 }
 
-func (options sourceOptions) load(environment commandEnvironment, explicit bool) (workspace.Directory, error) {
-	if !explicit {
-		return workspace.LoadSources(environment.context(), environment.workingDir, options.module, options.mappings)
-	}
+// A named file or loose editor buffer has no sibling packages. Only explicit
+// mappings contribute imports, relative to the command's working directory.
+func (options sourceOptions) fileProject(environment commandEnvironment, root string, files workspace.SourceSet, buildTarget target.Target) (workspace.Directory, error) {
 	if options.module != "" {
 		return workspace.Directory{}, errors.New("-module requires directory input")
 	}
-	if len(options.mappings) == 0 {
-		return workspace.Directory{}, nil
+	project := workspace.Directory{
+		Root: root, ModulePath: workspace.CommandLinePackage,
+		Sources: files, Documents: files, Locations: &workspace.SourceLocations{},
 	}
-	// A file has no source directory of its own. Resolve all mappings against
-	// the command's working directory before using the first one as the root.
-	mappings := slices.Clone(options.mappings)
-	for i, mapping := range mappings {
-		if strings.TrimSpace(mapping.Module) == "" || strings.TrimSpace(mapping.Directory) == "" {
-			return workspace.Directory{}, errors.New("source requires a module and directory")
+	if len(options.mappings) > 0 {
+		mappings := slices.Clone(options.mappings)
+		for i, mapping := range mappings {
+			if strings.TrimSpace(mapping.Module) == "" || strings.TrimSpace(mapping.Directory) == "" {
+				return workspace.Directory{}, errors.New("source requires a module and directory")
+			}
+			mappings[i].Directory = environment.path(mapping.Directory)
 		}
-		mappings[i].Directory = environment.path(mapping.Directory)
+		deps, err := workspace.IndexSources(environment.context(), mappings[0].Directory, mappings[0].Module, mappings[1:], workspace.IndexOptions{Target: buildTarget})
+		if err != nil {
+			return workspace.Directory{}, err
+		}
+		project.Locations = deps.Locations
+		project.Sources, err = workspace.MergeSourceSets(files, deps.Sources)
+		if err != nil {
+			return workspace.Directory{}, err
+		}
 	}
-	return workspace.LoadSources(environment.context(), mappings[0].Directory, mappings[0].Module, mappings[1:])
+	if err := project.Locations.Add(root, files); err != nil {
+		return workspace.Directory{}, err
+	}
+	return project, nil
 }

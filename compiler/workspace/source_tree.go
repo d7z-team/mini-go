@@ -29,101 +29,84 @@ func NewPackageTreeSourceSet(files []TreeFile) (MemorySourceSet, error) {
 	return newTreeSourceSet("", files, false)
 }
 
+func treePackagePath(module, dir string) string {
+	if dir == "." {
+		return module
+	}
+	if module == "" {
+		return dir
+	}
+	return module + "/" + dir
+}
+
+func treePackageID(module, pkg string) PackageID {
+	if module == "" {
+		return PackageID{Namespace: "std", Path: pkg}
+	}
+	return PackageID{Namespace: "module:" + module, Path: strings.TrimPrefix(strings.TrimPrefix(pkg, module), "/")}
+}
+
 func newTreeSourceSet(modulePath string, files []TreeFile, owned bool) (MemorySourceSet, error) {
-	packages := map[string]*SourcePackage{}
+	byDir := make(map[string]*SourcePackage)
 	entries := make([]ResourceFile, 0, len(files))
-	seen := make(map[string]struct{}, len(files))
-	for _, treeFile := range files {
-		name, err := normalizeFilePath(treeFile.Path)
+	seen := make(map[string]bool, len(files))
+nextFile:
+	for _, file := range files {
+		name, err := normalizeFilePath(file.Path)
 		if err != nil {
 			return MemorySourceSet{}, err
 		}
-		if _, exists := seen[name]; exists {
+		if seen[name] {
 			return MemorySourceSet{}, fmt.Errorf("duplicate source file %q", name)
 		}
-		seen[name] = struct{}{}
-		metadata := false
-		for _, part := range strings.Split(name, "/") {
-			if part == ".git" || part == ".hg" || part == ".svn" || part == ".bzr" {
-				metadata = true
-				break
+		seen[name] = true
+		for part := range strings.SplitSeq(name, "/") {
+			switch part {
+			case ".git", ".hg", ".svn", ".bzr":
+				continue nextFile
 			}
 		}
-		if metadata {
+		class := classifyPackageFile(name)
+		if !class.resource {
 			continue
 		}
-		data := treeFile.Data
-		if treeFile.Data == nil {
-			data = []byte(treeFile.Text)
+		data := file.Data
+		if data == nil {
+			data = []byte(file.Text)
 		} else if !owned {
 			data = bytes.Clone(data)
 		}
 		entries = append(entries, ResourceFile{Path: name, Data: data, Hash: source.HashText(string(data))})
-	}
-	for _, entry := range entries {
-		name, data := entry.Path, entry.Data
-		classification := classifyPackageFile(name)
-		if !classification.discoverPackage {
+		if !class.discoverPackage {
 			continue
 		}
 		dir := path.Dir(name)
-		packagePath := modulePath
-		if packagePath == "" {
-			if dir == "." {
-				continue
-			}
-			packagePath = dir
-		} else if dir != "." {
-			packagePath += "/" + dir
-		}
-		pkg := packages[packagePath]
+		pkg := byDir[dir]
 		if pkg == nil {
-			packageID := PackageID{Namespace: "std", Path: packagePath}
-			if modulePath != "" {
-				relative := strings.TrimPrefix(packagePath, modulePath)
-				packageID = PackageID{Namespace: "module:" + modulePath, Path: strings.TrimPrefix(relative, "/")}
-			}
-			pkg = &SourcePackage{ID: packageID, ModulePath: packagePath}
-			packages[packagePath] = pkg
-		}
-		file := source.File{Path: name, Text: string(data)}
-		if classification.test {
-			pkg.TestFiles = append(pkg.TestFiles, file)
-		} else {
-			pkg.Files = append(pkg.Files, file)
-		}
-	}
-	packageDirs := make(map[string]string, len(packages))
-	for packagePath := range packages {
-		dir := strings.TrimPrefix(packagePath, modulePath)
-		dir = strings.TrimPrefix(dir, "/")
-		if modulePath == "" {
-			dir = packagePath
-		}
-		if dir == "" {
-			dir = "."
-		}
-		packageDirs[packagePath] = dir
-	}
-	for packagePath, packageDir := range packageDirs {
-		for _, entry := range entries {
-			classification := classifyPackageFile(entry.Path)
-			if !classification.resource {
+			module := treePackagePath(modulePath, dir)
+			if module == "" {
 				continue
 			}
-			name := entry.Path
-			if packageDir != "." {
-				if !strings.HasPrefix(name, packageDir+"/") {
-					continue
-				}
-				name = strings.TrimPrefix(name, packageDir+"/")
+			pkg = &SourcePackage{ID: treePackageID(modulePath, module), ModulePath: module}
+			byDir[dir] = pkg
+		}
+		pkg.addFile(source.File{Path: name, Text: string(data)})
+	}
+	// Only the package directory and its ancestors can own this resource.
+	for _, entry := range entries {
+		name := entry.Path
+		for dir := path.Dir(name); ; dir = path.Dir(dir) {
+			if pkg := byDir[dir]; pkg != nil {
+				entry.Path = strings.TrimPrefix(name, dir+"/")
+				pkg.Resources = append(pkg.Resources, entry)
 			}
-			entry.Path = name
-			packages[packagePath].Resources = append(packages[packagePath].Resources, entry)
+			if dir == "." {
+				break
+			}
 		}
 	}
-	out := make([]SourcePackage, 0, len(packages))
-	for _, pkg := range packages {
+	out := make([]SourcePackage, 0, len(byDir))
+	for _, pkg := range byDir {
 		out = append(out, *pkg)
 	}
 	return newMemorySourceSet(out, true)

@@ -74,3 +74,31 @@ func main() {}
 		t.Fatalf("header=%#v parsed imports=%#v package=%q", header, parsed.Imports, parsed.Program.Package)
 	}
 }
+
+func TestAffectedTestRootsFollowEmbeddedResourcesAndTestImports(t *testing.T) {
+	set, err := NewTreeSourceSet("app", []TreeFile{
+		{Path: "lib/lib.mgo", Text: "package lib\n//go:embed data/*.txt\nvar text string\n"},
+		{Path: "lib/lib_test.mgo", Text: "package lib\n//go:embed fixture\nvar fixture string\n"},
+		{Path: "app.mgo", Text: "package app\n"},
+		{Path: "app_test.mgo", Text: "package app\nimport _ \"app/lib\"\n"},
+		{Path: "broken/bad.mgo", Text: "//go:build (\npackage bad\n"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		file ChangedFile
+		want []string
+	}{
+		{ChangedFile{"app", "lib/data/gone.txt"}, []string{"app", "app/lib"}},
+		{ChangedFile{"app/lib/data", "gone.txt"}, []string{"app", "app/lib"}},
+		{ChangedFile{"app/lib", "data/add.txt"}, []string{"app", "app/lib"}},
+		{ChangedFile{"app/lib", "fixture/sub/file"}, []string{"app/lib"}},
+		{ChangedFile{"app/lib", "data/skip.bin"}, []string{}},
+	} {
+		got, err := AffectedTestRoots(set, []string{"app", "app/lib"}, []ChangedFile{tc.file}, target.Target{}, Limits{})
+		if err != nil || !reflect.DeepEqual(tc.want, got) {
+			t.Errorf("%+v => %v, %v", tc.file, got, err)
+		}
+	}
+}

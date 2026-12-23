@@ -34,16 +34,14 @@ type Options struct {
 	PreviousAnalysis *AnalysisResult
 }
 
-// Compiler reuses checked package graphs and test source selection across
-// related sequential build actions. Returned results are immutable session-owned values.
+// Compiler reuses checked graphs across sequential builds. The session owns
+// the immutable results.
 type Compiler struct {
 	options   Options
 	workspace *workspace.Loader
-	tests     *testSourceSnapshot
-	testErr   error
 }
 
-// Close releases session-local graph, test snapshot, and transient cache state.
+// Close releases session-local graph and transient cache state.
 // Caller-provided caches remain owned by the caller.
 func (s *Compiler) Close() error {
 	if s == nil {
@@ -54,8 +52,6 @@ func (s *Compiler) Close() error {
 	}
 	s.options = Options{}
 	s.workspace = nil
-	s.tests = nil
-	s.testErr = errors.New("compiler session is closed")
 	return nil
 }
 
@@ -83,7 +79,7 @@ func New(options Options) (*Compiler, error) {
 	if _, structured := options.Cache.(*cache.TransientCache); !structured {
 		options.Cache = newSessionCache(options.Cache, options.TransientCache)
 	}
-	loader, err := workspace.NewLoader(options.Sources, options.Target, options.Limits.workspaceLimits())
+	loader, err := workspace.NewLoader(options.Sources, options.Target, options.Limits.WorkspaceLimits())
 	if err != nil {
 		return nil, err
 	}
@@ -215,22 +211,13 @@ func (s *Compiler) PrepareTestsContext(ctx context.Context, roots []string) (map
 	}
 	slices.Sort(normalized)
 
-	if s.tests == nil && s.testErr == nil {
-		tests, err := loadTestSourceSnapshot(requestContext(ctx), s.options.Sources, s.options.Target, s.options.Limits)
-		if err != nil {
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				return nil, err
-			}
-			s.testErr = err
-		} else {
-			s.tests = tests
-		}
+	if s == nil || s.workspace == nil {
+		return nil, errors.New("compiler session is closed")
 	}
-	tests, loadErr := s.tests, s.testErr
-	if loadErr != nil {
-		return nil, loadErr
+	sources, err := workspace.MergeSourceSets(s.options.Sources)
+	if err != nil {
+		return nil, err
 	}
-
 	results := make(map[string]PrepareResult, len(normalized))
 	for _, root := range normalized {
 		if err := requestContext(ctx).Err(); err != nil {
@@ -240,7 +227,8 @@ func (s *Compiler) PrepareTestsContext(ctx context.Context, roots []string) (map
 		if err != nil {
 			return nil, err
 		}
-		prepared, err := prepareTestWorkspace(request, tests)
+		request.Sources = sources
+		prepared, err := PrepareTest(request)
 		if err != nil {
 			return nil, err
 		}

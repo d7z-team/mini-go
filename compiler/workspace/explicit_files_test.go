@@ -75,14 +75,6 @@ func TestNewExplicitSourceSetRejectsInvalidLists(t *testing.T) {
 
 func TestNewExplicitSourceSetKeepsResourcesFromValidEmbedPatterns(t *testing.T) {
 	directory := t.TempDir()
-	writeExplicitFile(t, directory, "main.mgo", `package main
-import _ "embed"
-//go:embed present.txt
-var present string
-//go:embed missing.txt
-var missing string
-func main() {}
-`)
 	writeExplicitFile(t, directory, "present.txt", "present")
 
 	loaded, err := workspace.NewExplicitSourceSet(os.DirFS(directory), []source.File{{Path: "main.mgo", Text: `package main
