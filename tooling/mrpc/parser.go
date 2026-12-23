@@ -21,6 +21,14 @@ type Header struct {
 	Imports   []string
 }
 
+// Namespace reads just the syntax and namespace declarations for file discovery.
+func (source Source) Namespace() string {
+	tokens, _ := lex(source, lexPreamble)
+	p := parser{file: source, tokens: tokens}
+	_, name, _ := p.parsePreamble()
+	return name
+}
+
 // ScanHeader returns the contract identity and direct schema imports.
 func ScanHeader(source Source) (Header, []Diagnostic) {
 	file, diagnostics := Parse(source)
@@ -40,7 +48,7 @@ func Parse(source Source) (File, []Diagnostic) {
 	if source.Hash == "" {
 		source.Hash = HashText(source.Text)
 	}
-	tokens, diagnostics := lex(source, false)
+	tokens, diagnostics := lex(source, lexSource)
 	p := parser{file: source, tokens: tokens, diagnostics: diagnostics}
 	syntax, namespace, namespaceSpan := p.parsePreamble()
 	out := File{Path: source.Path, Text: source.Text, Hash: source.Hash, Syntax: syntax, Namespace: namespace, NamespaceSpan: namespaceSpan}

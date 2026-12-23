@@ -207,9 +207,9 @@ func runApp(ctx context.Context, sources workspace.SourceSet, extensions extensi
 从流读取使用 `bytecode.ReadJSONWithInputLimit`、`ReadExecutionImage` 或 `ReadProgramSymbols`，
 原始输入默认限额为 64 MiB。压缩流应在压缩数据入口限流，并将解压流传给这些读取 API。
 
-关闭实例时先停止新调用和补丁，等待相关 scope，再调用 `Shutdown`。关闭等待的 context 只限制
-本次等待；超时后可以再次等待，已经开始的清理会继续。正常返回执行 guest defer，取消不保证执行
-defer，也不表示未配合取消的宿主 I/O 已停止。
+需要让后台工作自然结束时，先停止提交新调用和补丁，等入口完成后用 `Execution.WaitScope(ctx)` 等待派生任务。
+`Instance.Shutdown(ctx)` 会停止接收新工作、取消仍在运行的 scope 并等待清理。超时只结束本次等待，可再次调用。
+取消时 guest 的 defer 可能不会执行，未响应取消的宿主 I/O 仍可能阻塞关闭。
 
 ## 宿主能力
 
@@ -435,14 +435,14 @@ mini-go -C testdata/debug/source build -module sample -entry default=Answer \
 `-sources-out` 可选，包含本次构建所选文件的源码全文，以 `mini-go://模块路径/文件路径` 为键。
 例如调试上述入口时可使用 `mini-go://sample/main.mgo`。路径相对 `-C` 解析。
 `build` 接受与 `run` 相同的模块、额外源码映射、tag 和优化级别。源码检查通过后才写入指定文件。
-`-code-mode` 默认为 `fixed`，需要[热更新](#热更新)时选 `reloadable`。DAP launch 使用 `codeMode` 指定相同的选项。
+`-code-mode` 默认为 `fixed`，需要[热更新](#热更新)时选 `reloadable`。
 每个输出必须指向不同路径，现有输出须为普通文件。可通过符号链接目录指定输出，路径检查会解析该目录。
 
 Go 嵌入方可直接调用 `(*compiler.Compiler).PrepareContext`，检查 `Checked.OK()`，然后分别用
 `bytecode.EncodeExecutionImage` 和 `bytecode.EncodeProgramSymbols` 编码结果。
 
 Rust 的 `Program::load` 和 TypeScript 的 `createRuntime` 加载构建好的镜像。离线浏览器应用应随应用交付这些镜像。
-Rust stdio 调试器通过 `mini-go-tools dap` 加载镜像、可选符号与源码映射。
+用 [Rust 调试器](playground/runtime-rust/USAGE.md#调试预编译程序)的 `mini-go-tools dap` 加载镜像、可选符号与源码映射。
 
 ## 离线 PGO
 
@@ -479,10 +479,14 @@ mini-go cache clean
 
 ## 编辑器与调试
 
-[VS Code 扩展](vscode-ext/README.md)通过 `mini-go lsp` 提供诊断、补全、导航、重命名和格式化。
-其他 LSP 客户端初始化时，在 `workspaceFolders` 中提供一个指向项目根目录的绝对 `file:` URI。
+[VS Code 扩展](vscode-ext/README.md)提供源码编辑、MRPC 契约检查、测试和调试。其他编辑器可通过标准输入输出接入以下服务。
 
-`mini-go dap` 通过标准输入输出提供启动、断点、暂停、单步、调用栈和变量。源码调试需要与 Program 匹配的独立符号。
+每个项目启动一个 `mini-go lsp`。在 `workspaceFolders` 中传入项目根的绝对 `file:` URI，
+通过 `initializationOptions` 设置 `module`、`sources` 和 `tags`。单文件模式设置 `standalone: true`，以打开的缓冲区作为项目源码。
+内置源码通过 `workspace/textDocumentContent` 读取。
+
+Go 的 `mini-go dap` 从源码启动。用 `launch` 请求的 `cwd` 指定工作目录，`root` 选择包或单文件，`codeMode` 对应构建选项 `-code-mode`。
+磁盘文件有变化时，用 `source` 请求读取编译时快照。调试已导出的镜像见 [Rust 调试器](playground/runtime-rust/USAGE.md#调试预编译程序)。
 
 调试器按 Go 转义规则显示字符串。Go 的调试事件与 `ProjectExecutionError` 使用 `runtime.DebugString`
 保留原始字节。JSON 对有效 UTF-8 使用字符串，对其余内容使用 `{"bytes":"..."}`，其中为标准 Base64。

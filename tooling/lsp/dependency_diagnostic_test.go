@@ -12,7 +12,11 @@ import (
 )
 
 func TestDependencyDiagnosticPreservesSourceAndProjectsImport(t *testing.T) {
-	root := workspace.SourcePackage{ModulePath: "example", Files: []source.File{{Path: "main.mgo", Text: "package main\nimport \"dependency\"\nfunc Main() { _ = dependency.Value() }\n"}}}
+	root := workspace.SourcePackage{
+		ModulePath: "example",
+		Files:      []source.File{{Path: "main.mgo", Text: "package main\nimport \"dependency\"\nfunc Main() { _ = dependency.Value() }\n"}},
+		TestFiles:  []source.File{{Path: "main_test.mgo", Text: "package main\nfunc TestMain(){ Main() }\n"}},
+	}
 	dependency := workspace.SourcePackage{ModulePath: "dependency", Files: []source.File{{Path: "main.mgo", Text: "package dependency\nfunc Value() int8 { return 128 }\n"}}}
 	sources, err := workspace.NewMemorySourceSet([]workspace.SourcePackage{root, dependency})
 	if err != nil {
@@ -35,8 +39,13 @@ func TestDependencyDiagnosticPreservesSourceAndProjectsImport(t *testing.T) {
 	if !ok {
 		t.Fatal("dependency document missing")
 	}
-	projected := snapshot.Diagnostics(rootURI)
-	if len(projected) == 0 || projected[0].Range.Start.Line != 1 || len(projected[0].RelatedInformation) != 1 || projected[0].RelatedInformation[0].Location.URI != dependencyURI {
+	var projected []Diagnostic
+	for _, diagnostic := range snapshot.Diagnostics(rootURI) {
+		if diagnostic.Code == "semantic.const.representable" {
+			projected = append(projected, diagnostic)
+		}
+	}
+	if len(projected) != 1 || projected[0].Range.Start.Line != 1 || len(projected[0].RelatedInformation) != 1 || projected[0].RelatedInformation[0].Location.URI != dependencyURI {
 		t.Fatalf("import diagnostics: %#v", projected)
 	}
 	wire := wireDiagnostics(projected)

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"io"
 	"net"
 	"path/filepath"
 	"strings"
@@ -33,6 +34,26 @@ func TestSessionCleansUpLaunchTargetWithoutProgram(t *testing.T) {
 	}
 	if !cleaned {
 		t.Fatal("launcher cleanup was not called")
+	}
+}
+
+func TestSessionReleasesTargetOnEOF(t *testing.T) {
+	program := compileTestProgram(t, "package main\nfunc main() {}\n")
+	var input, output bytes.Buffer
+	writeDAP(t, &input, &protocol.InitializeRequest{Request: request(1, "initialize")})
+	writeDAP(t, &input, &protocol.LaunchRequest{Request: request(2, "launch"), Arguments: []byte("{}")})
+	cleaned := 0
+	session := NewSession(&input, &output, func(context.Context, LaunchConfig) (LaunchTarget, error) {
+		return LaunchTarget{Program: program, Output: NewOutputBuffer(), Cleanup: func() error { cleaned++; return nil }}, nil
+	})
+	if err := session.Serve(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	reader := bufio.NewReader(&output)
+	readDAP[*protocol.InitializeResponse](t, reader)
+	readDAP[*protocol.LaunchResponse](t, reader)
+	if cleaned != 1 || session.instance != nil || session.target.Program != nil || session.target.Output != nil {
+		t.Fatalf("EOF cleanups=%d program retained=%t output retained=%t", cleaned, session.target.Program != nil, session.target.Output != nil)
 	}
 }
 
@@ -120,7 +141,7 @@ func TestSessionLaunchBreakpointAndInspect(t *testing.T) {
 	}
 	writeDAP(t, clientConn, &protocol.StackTraceRequest{Request: request(6, "stackTrace"), Arguments: protocol.StackTraceArguments{ThreadId: threads.Body.Threads[0].Id}})
 	stack := readDAP[*protocol.StackTraceResponse](t, reader)
-	if len(stack.Body.StackFrames) == 0 || stack.Body.StackFrames[0].Source.SourceReference == 0 || !strings.Contains(stack.Body.StackFrames[0].Name, "generation 1") {
+	if len(stack.Body.StackFrames) == 0 || stack.Body.StackFrames[0].Source.SourceReference == 0 || !strings.Contains(stack.Body.StackFrames[0].Source.Origin, "generation 1") {
 		t.Fatalf("stack = %#v", stack.Body.StackFrames)
 	}
 	writeDAP(t, clientConn, &protocol.ScopesRequest{Request: request(7, "scopes"), Arguments: protocol.ScopesArguments{FrameId: stack.Body.StackFrames[0].Id}})
@@ -134,8 +155,12 @@ func TestSessionLaunchBreakpointAndInspect(t *testing.T) {
 		t.Fatalf("variables = %#v", variables.Body.Variables)
 	}
 	oldReference := scopes.Body.Scopes[0].VariablesReference
+	writeDAP(t, clientConn, &protocol.ScopesRequest{Request: request(9, "scopes"), Arguments: protocol.ScopesArguments{FrameId: stack.Body.StackFrames[0].Id}})
+	if repeated := readDAP[*protocol.ScopesResponse](t, reader); repeated.Body.Scopes[0].VariablesReference != oldReference {
+		t.Fatal("scope reference changed within pause")
+	}
 
-	writeDAP(t, clientConn, &protocol.ContinueRequest{Request: request(9, "continue"), Arguments: protocol.ContinueArguments{ThreadId: threads.Body.Threads[0].Id}})
+	writeDAP(t, clientConn, &protocol.ContinueRequest{Request: request(10, "continue"), Arguments: protocol.ContinueArguments{ThreadId: threads.Body.Threads[0].Id}})
 	readDAP[*protocol.ContinueResponse](t, reader)
 	readDAP[*protocol.ContinuedEvent](t, reader)
 	for {
@@ -147,12 +172,12 @@ func TestSessionLaunchBreakpointAndInspect(t *testing.T) {
 			break
 		}
 	}
-	writeDAP(t, clientConn, &protocol.VariablesRequest{Request: request(10, "variables"), Arguments: protocol.VariablesArguments{VariablesReference: oldReference}})
+	writeDAP(t, clientConn, &protocol.VariablesRequest{Request: request(11, "variables"), Arguments: protocol.VariablesArguments{VariablesReference: oldReference}})
 	stale := readDAP[*protocol.ErrorResponse](t, reader)
 	if stale.Success {
 		t.Fatal("stale variable reference succeeded")
 	}
-	writeDAP(t, clientConn, &protocol.DisconnectRequest{Request: request(11, "disconnect"), Arguments: &protocol.DisconnectArguments{}})
+	writeDAP(t, clientConn, &protocol.DisconnectRequest{Request: request(12, "disconnect"), Arguments: &protocol.DisconnectArguments{}})
 	readDAP[*protocol.DisconnectResponse](t, reader)
 	select {
 	case err := <-serverDone:
@@ -307,7 +332,7 @@ func request(seq int, command string) protocol.Request {
 	return protocol.Request{ProtocolMessage: protocol.ProtocolMessage{Seq: seq, Type: "request"}, Command: command}
 }
 
-func writeDAP(t *testing.T, writer net.Conn, message protocol.Message) {
+func writeDAP(t *testing.T, writer io.Writer, message protocol.Message) {
 	t.Helper()
 	if err := protocol.WriteProtocolMessage(writer, message); err != nil {
 		t.Fatal(err)
@@ -325,4 +350,92 @@ func readDAP[T protocol.Message](t *testing.T, reader *bufio.Reader) T {
 		t.Fatalf("message = %T, want %T", message, *new(T))
 	}
 	return value
+}
+
+func TestNoDebugRunsThroughConfiguredStops(t *testing.T) {
+	program := compileTestProgram(t, "package main\nfunc main(){\n _ = 1\n}\n")
+	var out bytes.Buffer
+	cleaned := 0
+	s := NewSession(nil, &out, func(context.Context, LaunchConfig) (LaunchTarget, error) {
+		return LaunchTarget{Program: program, RootPath: t.TempDir(), ModulePath: "example", Cleanup: func() error { cleaned++; return nil }}, nil
+	})
+	s.initialized = true
+	defer s.closeTarget()
+	for _, req := range []protocol.Message{
+		&protocol.LaunchRequest{Request: request(1, "launch"), Arguments: []byte(`{"noDebug":true,"stopOnEntry":true}`)},
+		&protocol.SetBreakpointsRequest{Request: request(2, "setBreakpoints"), Arguments: protocol.SetBreakpointsArguments{Source: protocol.Source{Path: "main.mgo"}, Breakpoints: []protocol.SourceBreakpoint{{Line: 3}}}},
+		&protocol.ConfigurationDoneRequest{Request: request(3, "configurationDone")},
+	} {
+		if _, err := s.handle(t.Context(), req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.poll(); err != nil {
+		t.Fatal(err)
+	}
+	reader := bufio.NewReader(&out)
+	readDAP[*protocol.LaunchResponse](t, reader)
+	readDAP[*protocol.InitializedEvent](t, reader)
+	response := readDAP[*protocol.SetBreakpointsResponse](t, reader)
+	if len(response.Body.Breakpoints) != 1 || response.Body.Breakpoints[0].Verified {
+		t.Fatalf("noDebug breakpoints = %+v", response.Body.Breakpoints)
+	}
+	readDAP[*protocol.ConfigurationDoneResponse](t, reader)
+	exit := readDAP[*protocol.ExitedEvent](t, reader)
+	readDAP[*protocol.TerminatedEvent](t, reader)
+	if !s.terminated || cleaned != 1 || exit.Body.ExitCode != 0 {
+		t.Fatalf("terminated=%t cleanups=%d exit=%d", s.terminated, cleaned, exit.Body.ExitCode)
+	}
+}
+
+func TestDebuggerWatchesAndConditions(t *testing.T) {
+	program := compileTestProgram(t, "package main\ntype Item struct{ Key int }\nfunc main(){\n x:=Item{Key:42}\n a:=[]int{1,2}\n _=a[0]+x.Key\n}\n")
+	instance, err := program.Instantiate(t.Context(), minigoruntime.InstanceOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer instance.Close()
+	if _, err := instance.SetBreakpoints("example", "main.mgo", []int{6}); err != nil {
+		t.Fatal(err)
+	}
+	execution, err := instance.StartMain()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer execution.Cancel()
+	if _, _, err := execution.PollSteps(1000); err != nil {
+		t.Fatal(err)
+	}
+	s := NewSession(nil, &bytes.Buffer{}, nil)
+	s.execution = execution
+	snap, err := s.debugSnapshot()
+	if err != nil || len(snap.Frames) == 0 {
+		t.Fatalf("snapshot: %v %v", snap, err)
+	}
+	frame := snap.Frames[0]
+	for expr, want := range map[string]string{"x.Key": "42", "x.Key == 42 && a[0] < a[1]": "true", "a[1] == 3": "false", "a[0] > 4 || a[1] == 2": "true"} {
+		got, err := s.evaluate(frame.ID, expr)
+		if err != nil || got.Value != want {
+			t.Errorf("%s = %v err=%v", expr, got, err)
+		}
+	}
+	if _, err := s.evaluate(frame.ID, "println(1)"); err == nil {
+		t.Fatal("call accepted by read-only evaluator")
+	}
+	s.rules = map[sourceLine][]breakpointRule{{frame.ModulePath, frame.File, frame.Line}: {{id: 1, condition: "x.Key == 0"}, {id: 2, condition: "a[0] == 1"}}}
+	if hits, err := s.checkBreakpoint(frame); err != nil || len(hits) != 1 || hits[0] != 2 {
+		t.Fatalf("hits=%v err=%v", hits, err)
+	}
+	s.initialized = true
+	s.instance = instance
+	if _, err := s.handle(t.Context(), &protocol.ContinueRequest{Request: request(1, "continue"), Arguments: protocol.ContinueArguments{ThreadId: int(frame.ThreadID)}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.debugSnapshot(); err == nil {
+		t.Error("old frames visible after continue was acknowledged")
+	}
+	stop, err := s.handle(t.Context(), &protocol.DisconnectRequest{Request: request(2, "disconnect")})
+	if err != nil || !stop || s.execution != nil || s.instance != nil {
+		t.Fatalf("disconnect with omitted arguments: stop=%t error=%v", stop, err)
+	}
 }

@@ -38,6 +38,11 @@ func Build(request BuildRequest) (Catalog, error) {
 	}
 	sort.Strings(paths)
 	for _, modulePath := range paths {
+		if pkg, ok := request.Reuse[modulePath]; ok {
+			pkg.Generate = selected[modulePath]
+			catalog.Packages = append(catalog.Packages, pkg)
+			continue
+		}
 		pkg, err := extractPackage(modulePath, request.Workspace.Packages[modulePath], selected[modulePath])
 		if err != nil {
 			return Catalog{}, err

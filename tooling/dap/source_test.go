@@ -66,7 +66,7 @@ func TestHistoricalSourceUsesPausedFrameIdentityAfterPatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	stack := readDAP[*protocol.StackTraceResponse](t, bufio.NewReader(&output))
-	if !strings.Contains(stack.Body.StackFrames[0].Name, "generation 1") {
+	if !strings.Contains(stack.Body.StackFrames[0].Source.Origin, "generation 1") {
 		t.Fatalf("stack: %+v", stack)
 	}
 	source := stack.Body.StackFrames[0].Source

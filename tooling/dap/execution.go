@@ -2,9 +2,7 @@ package dap
 
 import (
 	"errors"
-	"net/url"
-	"path/filepath"
-	"strings"
+	"slices"
 
 	protocol "github.com/google/go-dap"
 
@@ -16,7 +14,12 @@ func (s *Session) poll() error {
 		return nil
 	}
 	state := s.execution.State()
-	if state == minigoruntime.ExecutionRunning || state == minigoruntime.ExecutionPending {
+	if s.resumePending {
+		s.resumePending = false
+		if _, err := s.execution.Continue(); err != nil {
+			return s.failExecution(err)
+		}
+	} else if state == minigoruntime.ExecutionRunning || state == minigoruntime.ExecutionPending {
 		_, err := s.execution.Poll()
 		if err != nil {
 			return s.failExecution(err)
@@ -29,7 +32,7 @@ func (s *Session) publishState() error {
 	if s.execution == nil {
 		return nil
 	}
-	if err := s.publishOutput(); err != nil {
+	if err := s.publishOutput(s.target.Output); err != nil {
 		return err
 	}
 	switch s.execution.State() {
@@ -46,129 +49,109 @@ func (s *Session) publishState() error {
 		if len(snapshot.Threads) != 0 {
 			threadID = int(snapshot.Threads[0].ID)
 		}
-		reason := snapshot.Reason
-		switch reason {
-		case "step":
-			reason = "step"
-		case "pause":
-			reason = "pause"
-		default:
-			reason = "breakpoint"
+		stop := protocol.StoppedEventBody{Reason: snapshot.Reason, ThreadId: threadID, AllThreadsStopped: true}
+		if s.entry {
+			s.entry = false
+			stop.Reason = "entry"
+		} else if snapshot.Reason == "breakpoint" && len(snapshot.Frames) > 0 {
+			hits, err := s.checkBreakpoint(snapshot.Frames[0])
+			if err != nil {
+				stop.Description = err.Error()
+			} else if len(hits) == 0 && s.rules != nil {
+				// Resume on the next select iteration so an endless logpoint loop
+				// cannot starve disconnect or terminate requests.
+				s.resumePending = true
+				return nil
+			} else {
+				stop.HitBreakpointIds = hits
+			}
 		}
-		return s.send(&protocol.StoppedEvent{Event: s.event("stopped"), Body: protocol.StoppedEventBody{Reason: reason, ThreadId: threadID, AllThreadsStopped: true}})
+		return s.send(&protocol.StoppedEvent{Event: s.event("stopped"), Body: stop})
 	case minigoruntime.ExecutionCompleted:
-		if s.terminated {
-			return nil
-		}
-		if err := s.send(&protocol.ExitedEvent{Event: s.event("exited"), Body: protocol.ExitedEventBody{ExitCode: 0}}); err != nil {
-			return err
-		}
-		return s.terminate()
+		return s.finish(0)
 	case minigoruntime.ExecutionFailed, minigoruntime.ExecutionCanceled:
-		if s.terminated {
-			return nil
-		}
-		if err := s.send(&protocol.ExitedEvent{Event: s.event("exited"), Body: protocol.ExitedEventBody{ExitCode: 1}}); err != nil {
-			return err
-		}
-		return s.terminate()
+		return s.finish(1)
 	}
 	return nil
 }
 
-func (s *Session) publishOutput() error {
-	if s.target.Output == nil {
+func (s *Session) publishOutput(output OutputReader) error {
+	if output == nil {
 		return nil
 	}
-	stdout, stderr, nextStdout, nextStderr, err := s.target.Output.ReadOutput(s.stdoutOffset, s.stderrOffset)
-	if err != nil {
-		return err
-	}
-	s.stdoutOffset, s.stderrOffset = nextStdout, nextStderr
-	if stdout != "" {
-		if err := s.send(&protocol.OutputEvent{Event: s.event("output"), Body: protocol.OutputEventBody{Category: "stdout", Output: stdout}}); err != nil {
-			return err
-		}
-	}
-	if stderr != "" {
-		if err := s.send(&protocol.OutputEvent{Event: s.event("output"), Body: protocol.OutputEventBody{Category: "stderr", Output: stderr}}); err != nil {
+	for _, chunk := range output.Drain() {
+		if err := s.outputEvent(chunk.Category, string(chunk.Data)); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (s *Session) outputEvent(category, text string) error {
+	return s.send(&protocol.OutputEvent{Event: s.event("output"), Body: protocol.OutputEventBody{Category: category, Output: text}})
 }
 
 func (s *Session) failExecution(err error) error {
-	if err == nil {
+	if s.terminated {
 		return nil
 	}
-	if sendErr := s.send(&protocol.OutputEvent{Event: s.event("output"), Body: protocol.OutputEventBody{Category: "stderr", Output: err.Error() + "\n"}}); sendErr != nil {
+	if flushErr := s.publishOutput(s.target.Output); flushErr != nil {
+		return flushErr
+	}
+	if sendErr := s.outputEvent("stderr", err.Error()+"\n"); sendErr != nil {
 		return sendErr
 	}
-	if sendErr := s.send(&protocol.ExitedEvent{Event: s.event("exited"), Body: protocol.ExitedEventBody{ExitCode: 1}}); sendErr != nil {
-		return sendErr
+	if s.breakOnPanic && s.execution != nil && s.target.Options.Debugger != nil {
+		events := s.target.Options.Debugger.Events()
+		if len(events) > 0 && events[len(events)-1].Kind == minigoruntime.EventPanic {
+			event := events[len(events)-1]
+			s.exception = err
+			snap := minigoruntime.DebugSnapshot{Epoch: s.lastEpoch + 1, Reason: "exception", Threads: []minigoruntime.DebugThread{{ID: event.ExecutionContextID, Name: "panic"}}}
+			for i, f := range event.Stack {
+				snap.Frames = append(snap.Frames, minigoruntime.DebugFrame{
+					ID: i + 1, ThreadID: event.ExecutionContextID, Generation: f.Generation, ProgramHash: f.ProgramHash,
+					SourceHash: f.SourceHash, SymbolsHash: f.SymbolsHash, ModulePath: f.ModulePath, FunctionID: f.FunctionID,
+					HasSymbols: f.Loc.File != "", File: f.Loc.File, Line: f.Loc.Line, Column: f.Loc.Column,
+				})
+			}
+			s.fatalSnapshot = snap
+			return s.send(&protocol.StoppedEvent{Event: s.event("stopped"), Body: protocol.StoppedEventBody{Reason: "exception", Description: "Uncaught panic", Text: err.Error(), ThreadId: int(event.ExecutionContextID), AllThreadsStopped: true}})
+		}
 	}
-	return s.terminate()
+	return s.finish(1)
 }
 
-func (s *Session) terminate() error {
+func (s *Session) finish(code int) error {
 	if s.terminated {
 		return nil
 	}
 	s.terminated = true
+	output := s.target.Output
+	s.closeTarget()
+	if err := s.publishOutput(output); err != nil {
+		return err
+	}
+	if err := s.send(&protocol.ExitedEvent{Event: s.event("exited"), Body: protocol.ExitedEventBody{ExitCode: code}}); err != nil {
+		return err
+	}
 	return s.send(&protocol.TerminatedEvent{Event: s.event("terminated")})
 }
 
 func (s *Session) requirePaused() error {
-	if s.execution == nil || s.execution.State() != minigoruntime.ExecutionPaused {
+	if s.resumePending || s.execution == nil || s.execution.State() != minigoruntime.ExecutionPaused {
 		return errors.New("execution is not paused")
 	}
 	return nil
 }
 
 func (s *Session) debugSnapshot() (minigoruntime.DebugSnapshot, error) {
-	if s.execution == nil {
-		return minigoruntime.DebugSnapshot{}, errors.New("execution is not paused")
+	if s.exception != nil {
+		snapshot := s.fatalSnapshot
+		snapshot.Frames = slices.Clone(snapshot.Frames)
+		return snapshot, nil
+	}
+	if err := s.requirePaused(); err != nil {
+		return minigoruntime.DebugSnapshot{}, err
 	}
 	return s.execution.DebugSnapshot()
-}
-
-func (s *Session) sourceIdentity(source protocol.Source) (string, string, error) {
-	if source.SourceReference != 0 {
-		identity, ok := s.debugSources[source.SourceReference]
-		if !ok {
-			return "", "", errors.New("unknown source reference")
-		}
-		return identity.Module, identity.File, nil
-	}
-	path := source.Path
-	if s.pathFormat == "uri" {
-		parsed, err := url.Parse(path)
-		if err != nil || parsed.Scheme != "file" || parsed.Host != "" && parsed.Host != "localhost" {
-			return "", "", errors.New("breakpoint source must be a file URI")
-		}
-		path = filepath.FromSlash(parsed.Path)
-	}
-	if path == "" {
-		return "", "", errors.New("breakpoint source path is required")
-	}
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(s.target.RootPath, path)
-	}
-	if s.target.Locations != nil {
-		if location, ok := s.target.Locations.Identity(path); ok {
-			return location.ModulePath, location.Path, nil
-		}
-		return "", "", errors.New("breakpoint source is not registered")
-	}
-	relative, err := filepath.Rel(s.target.RootPath, path)
-	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-		return "", "", errors.New("breakpoint source is outside the workspace")
-	}
-	dir := filepath.ToSlash(filepath.Dir(relative))
-	modulePath := s.target.ModulePath
-	if dir != "." {
-		modulePath += "/" + dir
-	}
-	return modulePath, filepath.ToSlash(relative), nil
 }

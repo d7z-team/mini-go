@@ -3,10 +3,49 @@ package mrpc
 import (
 	"errors"
 	"fmt"
+	"io/fs"
+	"path"
+	"slices"
+	"strings"
 )
 
 // SourceResolver loads the exact path used by one MRPC import.
 type SourceResolver func(path string) (Source, error)
+
+// NamespaceSources selects same-directory roots in path order. Open buffers
+// override disk entries and may introduce files that have not been saved yet.
+func NamespaceSources(entry Source, entries []fs.DirEntry, open []Source, read SourceResolver) ([]Source, error) {
+	namespace := entry.Namespace()
+	if namespace == "" {
+		return []Source{entry}, nil
+	}
+	dir := path.Dir(entry.Path)
+	sources := []Source{entry}
+	seen := map[string]bool{entry.Path: true}
+	for _, src := range open {
+		if !seen[src.Path] && path.Dir(src.Path) == dir {
+			seen[src.Path] = true
+			if src.Namespace() == namespace {
+				sources = append(sources, src)
+			}
+		}
+	}
+	for _, file := range entries {
+		name := path.Join(dir, file.Name())
+		if seen[name] || !file.Type().IsRegular() || !strings.HasSuffix(name, ".mrpc") {
+			continue
+		}
+		src, err := read(name)
+		if err != nil {
+			return nil, err
+		}
+		if src.Namespace() == namespace {
+			sources = append(sources, src)
+		}
+	}
+	slices.SortFunc(sources, func(a, b Source) int { return strings.Compare(a.Path, b.Path) })
+	return sources, nil
+}
 
 // LoadCatalog parses and validates one namespace and its transitive imports.
 // Root sources may contain multiple files; each imported path resolves to one

@@ -1,61 +1,54 @@
 package dap
 
 import (
-	"bytes"
-	"errors"
 	"io"
 	"sync"
 )
 
-// OutputReader exposes output appended by the host capabilities used by a DAP
-// launch target. Offsets let a session publish each byte exactly once.
-type OutputReader interface {
-	ReadOutput(stdoutOffset, stderrOffset int) (stdout, stderr string, nextStdout, nextStderr int, err error)
+// OutputChunk owns a contiguous run of writes to one output stream.
+type OutputChunk struct {
+	Category string
+	Data     []byte
 }
 
-// OutputBuffer captures the two host output streams for a DAP launch target.
+type OutputReader interface{ Drain() []OutputChunk }
+
+// OutputBuffer preserves the order of writes across stdout and stderr.
 type OutputBuffer struct {
-	mu     sync.Mutex
-	stdout bytes.Buffer
-	stderr bytes.Buffer
+	mu      sync.Mutex
+	pending []OutputChunk
 }
 
 type outputWriter struct {
-	buffer *OutputBuffer
-	stderr bool
+	buffer   *OutputBuffer
+	category string
 }
 
-// NewOutputBuffer creates an empty host output buffer.
-func NewOutputBuffer() *OutputBuffer { return &OutputBuffer{} }
-
-// StdoutWriter returns the writer to pass to the stdout host capability.
-func (b *OutputBuffer) StdoutWriter() io.Writer { return outputWriter{buffer: b} }
-
-// StderrWriter returns the writer to pass to the stderr host capability.
-func (b *OutputBuffer) StderrWriter() io.Writer { return outputWriter{buffer: b, stderr: true} }
-
+func NewOutputBuffer() *OutputBuffer            { return &OutputBuffer{} }
+func (b *OutputBuffer) StdoutWriter() io.Writer { return outputWriter{b, "stdout"} }
+func (b *OutputBuffer) StderrWriter() io.Writer { return outputWriter{b, "stderr"} }
 func (w outputWriter) Write(data []byte) (int, error) {
-	if w.buffer == nil {
-		return 0, errors.New("nil DAP output buffer")
+	if len(data) == 0 {
+		return 0, nil
 	}
-	w.buffer.mu.Lock()
-	defer w.buffer.mu.Unlock()
-	if w.stderr {
-		return w.buffer.stderr.Write(data)
-	}
-	return w.buffer.stdout.Write(data)
-}
-
-// ReadOutput returns output appended after the supplied offsets.
-func (b *OutputBuffer) ReadOutput(stdoutOffset, stderrOffset int) (stdout, stderr string, nextStdout, nextStderr int, err error) {
-	if b == nil {
-		return "", "", 0, 0, errors.New("nil DAP output buffer")
-	}
+	b := w.buffer
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	stdoutBytes, stderrBytes := b.stdout.Bytes(), b.stderr.Bytes()
-	if stdoutOffset < 0 || stdoutOffset > len(stdoutBytes) || stderrOffset < 0 || stderrOffset > len(stderrBytes) {
-		return "", "", 0, 0, errors.New("DAP output offset is out of range")
+	n := len(b.pending)
+	if n == 0 || b.pending[n-1].Category != w.category {
+		b.pending = append(b.pending, OutputChunk{Category: w.category})
+		n++
 	}
-	return string(stdoutBytes[stdoutOffset:]), string(stderrBytes[stderrOffset:]), len(stdoutBytes), len(stderrBytes), nil
+	chunk := &b.pending[n-1]
+	chunk.Data = append(chunk.Data, data...)
+	return len(data), nil
+}
+
+// Drain transfers ownership of all pending output to the session.
+func (b *OutputBuffer) Drain() []OutputChunk {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := b.pending
+	b.pending = nil
+	return out
 }

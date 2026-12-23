@@ -77,12 +77,14 @@ type Hover struct {
 }
 
 type CompletionItem struct {
-	Label         string        `json:"label"`
-	Kind          int           `json:"kind,omitempty"`
-	Detail        string        `json:"detail,omitempty"`
-	Documentation MarkupContent `json:"documentation,omitempty"`
-	SortText      string        `json:"sortText,omitempty"`
-	Data          string        `json:"data,omitempty"`
+	InsertText          string        `json:"insertText,omitempty"`
+	AdditionalTextEdits []TextEdit    `json:"additionalTextEdits,omitempty"`
+	Label               string        `json:"label"`
+	Kind                int           `json:"kind,omitempty"`
+	Detail              string        `json:"detail,omitempty"`
+	Documentation       MarkupContent `json:"documentation,omitempty"`
+	SortText            string        `json:"sortText,omitempty"`
+	Data                string        `json:"data,omitempty"`
 }
 
 type CompletionList struct {

@@ -4,6 +4,7 @@ import (
 	"sort"
 
 	check "github.com/d7z-team/mini-go/compiler/semantic"
+	"github.com/d7z-team/mini-go/compiler/token"
 	"github.com/d7z-team/mini-go/compiler/types"
 )
 
@@ -17,8 +18,9 @@ func (e *Engine) TypeDefinition(uri DocumentURI, position Position) []Location {
 	if !exists || node.Identity.ModulePath == "" || node.Identity.DeclID == "" {
 		return nil
 	}
-	key := "export|" + node.Identity.ModulePath + "|" + string(node.Identity.DeclID)
-	if location, found := e.snapshot.definitions[key]; found {
+	module := e.snapshot.symbolModule(node.Identity.ModulePath)
+	key := "export|" + module + "|" + string(node.Identity.DeclID)
+	if location, found := e.snapshot.definition(key); found {
 		return []Location{location}
 	}
 	return nil
@@ -64,7 +66,7 @@ func (e *Engine) Implementation(uri DocumentURI, position Position) []Location {
 				}
 			}
 			if matches {
-				if location, found := e.snapshot.definitions["export|"+modulePath+"|"+object.Name]; found {
+				if location, found := e.snapshot.definition("export|" + modulePath + "|" + object.Name); found {
 					out = append(out, location)
 				}
 			}
@@ -80,7 +82,7 @@ func (e *Engine) Implementation(uri DocumentURI, position Position) []Location {
 }
 
 func methodIdentity(method types.Method) string {
-	if method.Name != "" && method.Name[0] >= 'a' && method.Name[0] <= 'z' {
+	if method.Name != "" && !token.IsExportedName(method.Name) {
 		return method.ModulePath + "|" + method.Name
 	}
 	return method.Name

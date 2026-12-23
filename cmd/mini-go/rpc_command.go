@@ -29,6 +29,7 @@ func runRPC(environment commandEnvironment, args []string, stdout, stderr io.Wri
 	}
 	flags := flag.NewFlagSet("mini-go rpc generate", flag.ContinueOnError)
 	flags.SetOutput(stderr)
+	siblings := flags.Bool("siblings", false, "include files in the same directory and namespace as the given contract")
 	mgoOutput := flags.String("mgo-out", "", "generated Mini-Go source")
 	goOutput := flags.String("go-out", "", "generated Go source")
 	rustOutput := flags.String("rust-out", "", "generated Rust module source")
@@ -48,7 +49,10 @@ func runRPC(environment commandEnvironment, args []string, stdout, stderr io.Wri
 		strings.TrimSpace(*rustOutput) == "" && strings.TrimSpace(*typescriptOutput) == "") {
 		return errors.New("rpc generate requires contract files and at least one output")
 	}
-	catalog, err := loadRPCCatalog(environment, flags.Args(), "")
+	if *siblings && flags.NArg() != 1 {
+		return errors.New("rpc generate -siblings requires one contract file")
+	}
+	catalog, err := loadRPCCatalog(environment, flags.Args(), "", *siblings)
 	if err != nil {
 		return err
 	}
@@ -97,14 +101,28 @@ func runRPC(environment commandEnvironment, args []string, stdout, stderr io.Wri
 	return fileoutput.WriteBatch(0o644, outputs...)
 }
 
-func loadRPCCatalog(environment commandEnvironment, names []string, root string) (mrpc.Catalog, error) {
+func loadRPCCatalog(environment commandEnvironment, names []string, root string, siblings bool) (mrpc.Catalog, error) {
+	read := func(name string) (mrpc.Source, error) {
+		data, err := os.ReadFile(environment.path(filepath.FromSlash(name)))
+		return mrpc.Source{Path: filepath.ToSlash(filepath.Clean(name)), Text: string(data)}, err
+	}
 	sources := make([]mrpc.Source, 0, len(names))
 	for _, name := range names {
-		data, err := os.ReadFile(environment.path(name))
+		src, err := read(name)
 		if err != nil {
 			return mrpc.Catalog{}, err
 		}
-		sources = append(sources, mrpc.Source{Path: filepath.ToSlash(name), Text: string(data)})
+		sources = append(sources, src)
+	}
+	if siblings {
+		entries, err := os.ReadDir(filepath.Dir(environment.path(names[0])))
+		if err != nil {
+			return mrpc.Catalog{}, err
+		}
+		sources, err = mrpc.NamespaceSources(sources[0], entries, nil, read)
+		if err != nil {
+			return mrpc.Catalog{}, err
+		}
 	}
 	catalog, diagnostics, err := mrpc.LoadCatalog(sources, func(path string) (mrpc.Source, error) {
 		name := filepath.FromSlash(path)
@@ -151,7 +169,7 @@ func runRPCDiff(environment commandEnvironment, args []string, out io.Writer) er
 		if len(names) == 0 {
 			return fmt.Errorf("no MRPC files in %q", arg)
 		}
-		catalog, err := loadRPCCatalog(environment, names, filepath.Dir(names[0]))
+		catalog, err := loadRPCCatalog(environment, names, filepath.Dir(names[0]), false)
 		if err != nil {
 			return err
 		}

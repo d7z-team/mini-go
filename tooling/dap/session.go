@@ -6,8 +6,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"net/url"
-	"path/filepath"
 
 	protocol "github.com/google/go-dap"
 
@@ -16,12 +14,14 @@ import (
 )
 
 type LaunchConfig struct {
-	CodeMode  string                      `json:"codeMode,omitempty"`
-	Module    string                      `json:"module,omitempty"`
-	Sources   []workspace.DirectorySource `json:"sources,omitempty"`
-	Directory string                      `json:"cwd"`
-	Root      string                      `json:"root,omitempty"`
-	Tags      []string                    `json:"tags,omitempty"`
+	NoDebug     bool                        `json:"noDebug"`
+	StopOnEntry bool                        `json:"stopOnEntry"`
+	CodeMode    string                      `json:"codeMode,omitempty"`
+	Module      string                      `json:"module,omitempty"`
+	Sources     []workspace.DirectorySource `json:"sources,omitempty"`
+	Directory   string                      `json:"cwd"`
+	Root        string                      `json:"root,omitempty"`
+	Tags        []string                    `json:"tags,omitempty"`
 }
 
 type LaunchTarget struct {
@@ -62,8 +62,13 @@ type Session struct {
 	instance        *minigoruntime.Instance
 	execution       *minigoruntime.Execution
 	lastEpoch       uint64
-	stdoutOffset    int
-	stderrOffset    int
+	noDebug         bool
+	entry           bool
+	rules           map[sourceLine][]breakpointRule
+	breakOnPanic    bool
+	exception       error
+	fatalSnapshot   minigoruntime.DebugSnapshot
+	resumePending   bool
 	terminated      bool
 }
 
@@ -76,6 +81,8 @@ func (s *Session) Serve(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	immediate := make(chan struct{})
+	close(immediate)
 	go s.readRequests()
 	defer s.closeTarget()
 	if s.closer != nil {
@@ -84,9 +91,13 @@ func (s *Session) Serve(ctx context.Context) error {
 	defer close(s.done)
 	for {
 		var ready <-chan struct{}
-		if s.execution != nil {
+		if s.execution != nil && !s.terminated && s.exception == nil {
 			ready = s.execution.Ready()
 		}
+		if s.resumePending {
+			ready = immediate
+		}
+
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -123,6 +134,9 @@ func (s *Session) readRequests() {
 		}
 		select {
 		case s.requests <- message:
+			if _, disconnect := message.(*protocol.DisconnectRequest); disconnect {
+				return
+			}
 		case <-s.done:
 			return
 		}
@@ -150,58 +164,22 @@ func (s *Session) sendError(request *protocol.Request, message string) error {
 	return s.send(&protocol.ErrorResponse{Response: protocol.Response{ProtocolMessage: protocol.ProtocolMessage{Seq: s.nextSeq(), Type: "response"}, RequestSeq: request.Seq, Success: false, Command: request.Command, Message: message}})
 }
 
-func (s *Session) runtimeLine(line int) int {
-	if s.linesStartAt1 {
-		return line
-	}
-	return line + 1
-}
-
-func (s *Session) clientLine(line int) int {
-	if s.linesStartAt1 {
-		return line
-	}
-	return line - 1
-}
-
-func (s *Session) clientColumn(column int) int {
-	if s.columnsStartAt1 {
-		return column
-	}
-	return column - 1
-}
-
-func (s *Session) clientPath(path string) string {
-	if s.pathFormat == "uri" {
-		return (&url.URL{Scheme: "file", Path: filepath.ToSlash(path)}).String()
-	}
-	return path
-}
-
-func page(start, count, length int) (int, int) {
-	if start < 0 {
-		start = 0
-	}
-	if start > length {
-		start = length
-	}
-	end := length
-	if count > 0 && count < end-start {
-		end = start + count
-	}
-	return start, end
-}
-
 func (s *Session) closeTarget() {
-	if s.execution != nil && s.execution.State() != minigoruntime.ExecutionCompleted && s.execution.State() != minigoruntime.ExecutionFailed && s.execution.State() != minigoruntime.ExecutionCanceled {
-		s.execution.Cancel()
+	if s.execution != nil {
+		switch s.execution.State() {
+		case minigoruntime.ExecutionRunning, minigoruntime.ExecutionPending, minigoruntime.ExecutionPaused:
+			s.execution.Cancel()
+		}
 	}
 	if s.instance != nil {
 		_ = s.instance.Close()
-		s.instance = nil
 	}
 	if s.target.Cleanup != nil {
 		_ = s.target.Cleanup()
-		s.target.Cleanup = nil
 	}
+	s.instance, s.execution, s.exception = nil, nil, nil
+	s.rules, s.debugSources = nil, nil
+	s.fatalSnapshot = minigoruntime.DebugSnapshot{}
+	s.resumePending = false
+	s.target = LaunchTarget{}
 }

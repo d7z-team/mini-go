@@ -24,6 +24,18 @@ func TestForkedOccurrenceQueriesRetainTheirSourceRevision(t *testing.T) {
 	if err := candidate.Analyze(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	if len(engine.OpenDocuments()) != 0 {
+		t.Fatal("opening a fork changed the original input")
+	}
+	if err := candidate.ApplyDocuments([]DocumentUpdate{
+		{Operation: "change", Identity: document.Identity, Version: 2, Changes: []ContentChange{{Text: "package broken"}}},
+		{Operation: "change", Identity: document.Identity, Version: 1},
+	}); err != ErrVersionRollback {
+		t.Fatalf("batch error = %v", err)
+	}
+	if docs := candidate.OpenDocuments(); len(docs) != 1 || docs[0].Version != 1 || !strings.Contains(docs[0].Text, "Result") {
+		t.Fatalf("failed batch changed input: %v", docs)
+	}
 	for _, query := range []struct {
 		engine *Engine
 		name   string

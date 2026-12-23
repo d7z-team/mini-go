@@ -81,7 +81,7 @@ func analyzePackages(request AnalysisRequest, retainFacts bool) (AnalysisResult,
 		Diagnostics:      append([]source.Diagnostic(nil), graph.Diagnostics...),
 		Stats:            Stats{PackagesScanned: len(graph.Packages)},
 	}
-	if source.HasErrors(result.Diagnostics) {
+	if source.HasErrors(result.Diagnostics) && !request.ContinueAfterErrors {
 		return result, nil
 	}
 	exports := make(map[string][]check.DependencyExport, len(graph.Packages))

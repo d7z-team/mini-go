@@ -88,6 +88,8 @@ type Binding struct {
 }
 
 type Frame struct {
+	SourceHash         string    `json:"source_hash,omitempty"`
+	SymbolsHash        string    `json:"symbols_hash,omitempty"`
 	Generation         uint64    `json:"generation,omitempty"`
 	ProgramHash        string    `json:"program_hash,omitempty"`
 	ExecutionContextID int64     `json:"execution_context_id,omitempty"`

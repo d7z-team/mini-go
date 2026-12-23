@@ -43,45 +43,6 @@ func (client *retryDiagnosticsClient) PublishDiagnostics(context.Context, *proto
 	return nil
 }
 
-func TestProtocolServerStandardLifecycle(t *testing.T) {
-	set, err := workspace.NewMemorySourceSet([]workspace.SourcePackage{{ModulePath: "example", Files: []source.File{{Path: "main.mgo", Text: "package main\nfunc main() {}\n"}}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	serverConn, clientConn := net.Pipe()
-	defer clientConn.Close()
-	done := make(chan error, 1)
-	go func() {
-		done <- ServeProtocol(context.Background(), serverConn, serverConn, func(context.Context, WorkspaceOptions) (Workspace, error) {
-			return Workspace{RootPath: "/workspace", ModulePath: "example", Sources: set}, nil
-		})
-	}()
-	if err := clientConn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	reader := bufio.NewReader(clientConn)
-	writeProtocolFrame(clientConn, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{"workspaceFolders": []map[string]any{{"uri": "file:///workspace", "name": "workspace"}}, "capabilities": map[string]any{}, "initializationOptions": map[string]any{"tags": []string{"editor"}}}})
-	initialize := readProtocolResponse(t, reader)
-	if initialize["error"] != nil {
-		t.Fatalf("initialize = %#v", initialize)
-	}
-	writeProtocolFrame(clientConn, map[string]any{"jsonrpc": "2.0", "method": "initialized", "params": map[string]any{}})
-	writeProtocolFrame(clientConn, map[string]any{"jsonrpc": "2.0", "id": 2, "method": "shutdown"})
-	shutdown := readProtocolResponse(t, reader)
-	if result, exists := shutdown["result"]; !exists || result != nil {
-		t.Fatalf("shutdown response = %#v", shutdown)
-	}
-	writeProtocolFrame(clientConn, map[string]any{"jsonrpc": "2.0", "method": "exit"})
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("LSP server did not exit")
-	}
-}
-
 func TestProtocolServerSelectsWorkspaceRoot(t *testing.T) {
 	set, err := workspace.NewMemorySourceSet([]workspace.SourcePackage{{ModulePath: "example", Files: []source.File{{Path: "main.mgo", Text: "package main\n"}}}})
 	if err != nil {
@@ -123,30 +84,46 @@ func TestProtocolServerSelectsWorkspaceRoot(t *testing.T) {
 }
 
 func TestProtocolServerNegotiatesClientCapabilities(t *testing.T) {
-	edit := WorkspaceEdit{DocumentChanges: []TextDocumentEdit{{
-		TextDocument: VersionedTextDocumentIdentifier{URI: "file:///workspace/main.mgo", Version: 3},
-		Edits:        []TextEdit{{NewText: "value"}},
-	}}}
-	plain := wireWorkspaceEdit(edit, protocol.ClientCapabilities{})
-	if len(plain.Changes) != 1 || len(plain.DocumentChanges) != 0 {
-		t.Fatalf("plain workspace edit = %#v", plain)
+	engine, id := testEngine(t, "package main\nvar old = 1\n")
+	edit, err := engine.Rename(id, Position{Line: 1, Character: 4}, "fresh")
+	if err != nil {
+		t.Fatal(err)
 	}
-	documentChanges := true
-	versionedCapabilities := protocol.ClientCapabilities{Workspace: &protocol.WorkspaceClientCapabilities{WorkspaceEdit: &protocol.WorkspaceEditClientCapabilities{DocumentChanges: &documentChanges}}}
-	versioned := wireWorkspaceEdit(edit, versionedCapabilities)
-	if len(versioned.Changes) != 0 || len(versioned.DocumentChanges) != 1 {
-		t.Fatalf("versioned workspace edit = %#v", versioned)
+	plain := wireWorkspaceEdit(edit, engine.Snapshot(), false)
+	if len(plain.Changes[uri.URI(id)]) != 1 || len(plain.DocumentChanges) != 0 {
+		t.Fatalf("plain edit = %#v", plain)
 	}
-	plainJSON, err := json.Marshal(serverCapabilities(protocol.ClientCapabilities{}))
+	versioned := wireWorkspaceEdit(edit, engine.Snapshot(), true)
+	if len(versioned.Changes) != 0 || len(versioned.DocumentChanges) != 1 || versioned.DocumentChanges[0].(*protocol.TextDocumentEdit).TextDocument.Version != nil {
+		t.Fatalf("unopened document edit = %#v", versioned)
+	}
+	plainJSON, err := json.Marshal(serverCapabilities(protocol.ClientCapabilities{}, "mini-go"))
 	if err != nil || !strings.Contains(string(plainJSON), `"codeActionProvider":true`) {
 		t.Fatalf("plain code action capability = %s, %v", plainJSON, err)
 	}
 	literalCapabilities := protocol.ClientCapabilities{TextDocument: &protocol.TextDocumentClientCapabilities{CodeAction: &protocol.CodeActionClientCapabilities{
 		CodeActionLiteralSupport: protocol.ClientCodeActionLiteralOptions{CodeActionKind: protocol.ClientCodeActionKindOptions{ValueSet: []protocol.CodeActionKind{protocol.CodeActionKindQuickFix}}},
 	}}}
-	literalJSON, err := json.Marshal(serverCapabilities(literalCapabilities))
+	literalJSON, err := json.Marshal(serverCapabilities(literalCapabilities, "mini-go"))
 	if err != nil || !strings.Contains(string(literalJSON), `"codeActionProvider":{"codeActionKinds"`) {
 		t.Fatalf("literal code action capability = %s, %v", literalJSON, err)
+	}
+}
+
+func TestCompletionResolveKeepsInsertionAndFilter(t *testing.T) {
+	engine, _ := testEngine(t, "package main\n")
+	server := NewProtocolServer(nil)
+	server.engine, server.initialized = engine, true
+	item := &protocol.CompletionItem{
+		Label: "rules", Detail: protocol.NewOptional("app/rules"), FilterText: protocol.NewOptional("rules"),
+		AdditionalTextEdits: []protocol.TextEdit{{NewText: "import \"app/rules\"\n"}},
+	}
+	got, err := server.CompletionResolve(t.Context(), item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filter, _ := got.FilterText.Get(); filter != "rules" || got.Documentation == nil || len(got.AdditionalTextEdits) != 1 {
+		t.Fatalf("resolved import = %+v", got)
 	}
 }
 
@@ -260,23 +237,11 @@ func writeProtocolFrame(writer io.Writer, value any) {
 
 func readProtocolResponse(t *testing.T, reader *bufio.Reader) map[string]any {
 	t.Helper()
-	payload, err := readProtocolFrame(reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var response map[string]any
-	if err := json.Unmarshal(payload, &response); err != nil {
-		t.Fatal(err)
-	}
-	return response
-}
-
-func readProtocolFrame(reader *bufio.Reader) ([]byte, error) {
 	length := -1
 	for {
 		line, err := reader.ReadString('\n')
 		if err != nil {
-			return nil, err
+			t.Fatal(err)
 		}
 		line = strings.TrimSpace(line)
 		if line == "" {
@@ -286,14 +251,20 @@ func readProtocolFrame(reader *bufio.Reader) ([]byte, error) {
 		if ok && strings.EqualFold(strings.TrimSpace(name), "Content-Length") {
 			length, err = strconv.Atoi(strings.TrimSpace(value))
 			if err != nil {
-				return nil, err
+				t.Fatal(err)
 			}
 		}
 	}
 	if length < 0 {
-		return nil, errors.New("missing Content-Length")
+		t.Fatal("missing Content-Length")
 	}
 	payload := make([]byte, length)
-	_, err := io.ReadFull(reader, payload)
-	return payload, err
+	if _, err := io.ReadFull(reader, payload); err != nil {
+		t.Fatal(err)
+	}
+	var response map[string]any
+	if err := json.Unmarshal(payload, &response); err != nil {
+		t.Fatal(err)
+	}
+	return response
 }

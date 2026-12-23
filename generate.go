@@ -10,7 +10,7 @@ package minigo
 //go:generate go run ./cmd/mini-go rpc generate -go-out testdata/rpc/generated/go/types/binding.go -rust-out testdata/rpc/generated/rust/types.rs -mgo-out testdata/rpc/generated/mgo/types/binding.mgo -ts-out testdata/rpc/generated/typescript/types.ts testdata/rpc/schema/types.mrpc
 //go:generate go run ./cmd/mini-go rpc generate -go-out testdata/rpc/generated/go/service/binding.go -rust-out testdata/rpc/generated/rust/service.rs -mgo-out testdata/rpc/generated/mgo/service/binding.mgo -ts-out testdata/rpc/generated/typescript/service.ts testdata/rpc/schema/service.mrpc
 
-//go:generate go run ./cmd/mini-go-dev vscode-grammar -out vscode-ext/syntaxes/mini-go.tmLanguage.json
+//go:generate go run ./cmd/mini-go-dev vscode-grammar -out-dir vscode-ext/syntaxes
 
 //go:generate go run ./cmd/mini-go rpc generate -mgo-out stdlib/src/goimpl/process/process_mrpc_gen.mgo -go-out stdlib/host/exec/binding_gen.go stdlib/host/exec/process.mrpc
 //go:generate go run ./cmd/mini-go rpc generate -mgo-out stdlib/src/goimpl/stdio/console_mrpc_gen.mgo -go-out stdlib/host/console/binding_gen.go -rust-out playground/runtime-rust/src/stdlib_host/console_generated.rs stdlib/host/console/console.mrpc

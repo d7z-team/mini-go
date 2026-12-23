@@ -84,6 +84,8 @@ type Note struct {
 }
 
 type BuildRequest struct {
+	// Reuse contains extracted documentation for unchanged semantic packages.
+	Reuse     map[string]Package
 	Workspace analysis.WorkspaceResult
 	Packages  []string
 }

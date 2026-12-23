@@ -38,10 +38,19 @@ func (t token) isComment() bool {
 	return t.kind == tokenLineComment || t.kind == tokenBlockComment
 }
 
-func lex(file Source, keepComments bool) ([]token, []Diagnostic) {
+type lexMode uint8
+
+const (
+	lexSource lexMode = iota
+	lexWithComments
+	lexPreamble
+)
+
+func lex(file Source, mode lexMode) ([]token, []Diagnostic) {
 	text := file.Text
 	var tokens []token
 	var diagnostics []Diagnostic
+	semicolons := 0
 	for offset := 0; offset < len(text); {
 		r, size := utf8.DecodeRuneInString(text[offset:])
 		if unicode.IsSpace(r) {
@@ -55,7 +64,7 @@ func lex(file Source, keepComments bool) ([]token, []Diagnostic) {
 			} else {
 				offset = len(text)
 			}
-			if keepComments {
+			if mode == lexWithComments {
 				tokens = append(tokens, token{kind: tokenLineComment, text: text[start:offset], start: start, end: offset})
 			}
 			continue
@@ -68,7 +77,7 @@ func lex(file Source, keepComments bool) ([]token, []Diagnostic) {
 				break
 			}
 			offset += end + 4
-			if keepComments {
+			if mode == lexWithComments {
 				tokens = append(tokens, token{kind: tokenBlockComment, text: text[start:offset], start: start, end: offset})
 			}
 			continue
@@ -123,6 +132,12 @@ func lex(file Source, keepComments bool) ([]token, []Diagnostic) {
 		}
 		offset += size
 		tokens = append(tokens, token{kind: kind, text: text[start:offset], start: start, end: offset})
+		if mode == lexPreamble && kind == tokenSemicolon {
+			semicolons++
+			if semicolons == 2 {
+				break
+			}
+		}
 	}
 	tokens = append(tokens, token{kind: tokenEOF, start: len(text), end: len(text)})
 	return tokens, diagnostics

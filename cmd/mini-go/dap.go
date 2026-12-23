@@ -6,6 +6,7 @@ import (
 	"io"
 
 	"github.com/d7z-team/mini-go/compiler"
+	"github.com/d7z-team/mini-go/compiler/service"
 	minigoruntime "github.com/d7z-team/mini-go/runtime"
 	"github.com/d7z-team/mini-go/tooling/dap"
 )
@@ -38,12 +39,9 @@ func launchDAPTarget(ctx context.Context, environment commandEnvironment, config
 	if config.Root != "" {
 		operands = []string{config.Root}
 	}
-	sources := sourceOptions{module: config.Module}
-	for _, mapping := range config.Sources {
-		sources.mappings = append(sources.mappings, mapping.Module+"="+mapping.Directory)
-	}
 	build, err := loadBuildContext(launchEnvironment, buildOptions{
-		sources: sources, tags: stringList(config.Tags),
+		sources:      sourceOptions{module: config.Module, mappings: config.Sources},
+		tags:         stringList(config.Tags),
 		optimization: compiler.OptimizationNone, codeMode: codeMode, symbols: true,
 	}, operands)
 	if err != nil {
@@ -75,6 +73,10 @@ func launchDAPTarget(ctx context.Context, environment commandEnvironment, config
 	if err != nil {
 		return dap.LaunchTarget{}, err
 	}
+	mapping, err := service.SourceMap(build.sources, prepared.Checked.Order, prepared.Checked.Target, nil)
+	if err != nil {
+		return dap.LaunchTarget{}, err
+	}
 	output := dap.NewOutputBuffer()
 	options, cleanup, err := build.runtimeOptions(launchEnvironment, output.StdoutWriter(), output.StderrWriter(), program, nil)
 	if err != nil {
@@ -85,6 +87,13 @@ func launchDAPTarget(ctx context.Context, environment commandEnvironment, config
 		modulePath = build.module.ModulePath
 	}
 	return dap.LaunchTarget{
+		Source: func(_ context.Context, id dap.SourceIdentity) (string, error) {
+			file, ok := mapping["mini-go://"+id.Module+"/"+id.File]
+			if !ok || file.Module != id.Module || file.Path != id.File {
+				return "", errors.New("source not in build")
+			}
+			return file.Text, nil
+		},
 		Locations: build.locations, Program: program, Options: options, Output: output,
 		RootPath: build.sourceRoot, ModulePath: modulePath,
 		Cleanup: func() error { return cleanup(context.Background()) },

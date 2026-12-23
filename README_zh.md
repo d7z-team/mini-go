@@ -12,7 +12,7 @@ Mini-Go 是使用 Go 风格语法的嵌入式脚本引擎。用 Go 编译一次�
 - 支持泛型、闭包、channel、反射和嵌入资源。
 - 每个实例拥有独立的 VM 状态，支持取消、资源限制、观测和热更新。
 - 可配置宿主能力，支持生成 Go、Mini-Go、Rust 和 TypeScript 的 MRPC 绑定。
-- 格式化、LSP、DAP、缓存和 VS Code 扩展。
+- 格式化、缓存、LSP 与 DAP 服务，以及支持导航、测试和源码调试的 VS Code 扩展。
 
 Mini-Go 随附选用的 Go 标准库源码和自身扩展。移植 Go 包前，请核对
 [支持的语法](./USAGE.md#go-源码语义)、[可用 API](./docs/reference/README.md) 和[宿主要求](./USAGE.md#宿主能力)。

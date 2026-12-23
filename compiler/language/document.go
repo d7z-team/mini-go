@@ -2,6 +2,7 @@ package language
 
 import (
 	"errors"
+	"maps"
 	"strings"
 )
 
@@ -32,27 +33,15 @@ func NewDocumentStore(limits Limits) *DocumentStore {
 }
 
 func (s *DocumentStore) clone() *DocumentStore {
-	documents := make(map[DocumentURI]Document, len(s.documents))
-	for uri, document := range s.documents {
-		documents[uri] = document
-	}
-	return &DocumentStore{documents: documents, limits: s.limits}
+	return &DocumentStore{documents: maps.Clone(s.documents), limits: s.limits}
 }
 
 func (s *DocumentStore) Seed(identity DocumentIdentity, text string) error {
-	if err := s.validate(identity, text); err != nil {
-		return err
-	}
-	s.documents[identity.URI] = Document{Identity: identity, Version: 0, Text: text, Index: NewLineIndex(text)}
-	return nil
+	return s.put(identity, 0, text, false)
 }
 
 func (s *DocumentStore) Open(identity DocumentIdentity, version int, text string) error {
-	if err := s.validate(identity, text); err != nil {
-		return err
-	}
-	s.documents[identity.URI] = Document{Identity: identity, Version: version, Text: text, Index: NewLineIndex(text), Open: true}
-	return nil
+	return s.put(identity, version, text, true)
 }
 
 func (s *DocumentStore) Change(uri DocumentURI, version int, changes []ContentChange) error {
@@ -95,12 +84,7 @@ func (s *DocumentStore) Close(uri DocumentURI, diskText string) error {
 	if !ok {
 		return ErrDocumentNotFound
 	}
-	if len(diskText) > s.limits.MaxFileBytes {
-		return ErrFileTooLarge
-	}
-	document.Version, document.Text, document.Index, document.Open = 0, diskText, NewLineIndex(diskText), false
-	s.documents[uri] = document
-	return nil
+	return s.Seed(document.Identity, diskText)
 }
 
 func (s *DocumentStore) Delete(uri DocumentURI) error {
@@ -124,7 +108,7 @@ func (s *DocumentStore) Documents() []Document {
 	return out
 }
 
-func (s *DocumentStore) validate(identity DocumentIdentity, text string) error {
+func (s *DocumentStore) put(identity DocumentIdentity, version int, text string, open bool) error {
 	if strings.TrimSpace(string(identity.URI)) == "" || strings.TrimSpace(identity.ModulePath) == "" || strings.TrimSpace(identity.Path) == "" {
 		return errors.New("document identity is incomplete")
 	}
@@ -136,5 +120,6 @@ func (s *DocumentStore) validate(identity DocumentIdentity, text string) error {
 	if s.limits.MaxFileBytes > 0 && len(text) > s.limits.MaxFileBytes {
 		return ErrFileTooLarge
 	}
+	s.documents[identity.URI] = Document{Identity: identity, Version: version, Text: text, Index: NewLineIndex(text), Open: open}
 	return nil
 }

@@ -35,8 +35,10 @@ mini-go rpc generate \
   api/greeter.mrpc
 ```
 
-同一条命令可用 `-rust-out` 和 `-ts-out` 同时生成其他语言的绑定，完整选项见 `mini-go rpc generate -h`。
-`namespace` 标识契约，package 和 module 选项决定生成文件的归属。
+用 `-rust-out` 和 `-ts-out` 可同时生成其他语言的绑定。package 和 module 选项决定生成文件的归属，完整选项见 `mini-go rpc generate -h`。
+
+同一 `namespace` 的声明可分在多个文件中。可按顺序列出所有根文件，或用 `-siblings` 指定其中一个文件，按文件名顺序选取同目录、同命名空间的 `.mrpc`。
+`import model "api/model.mrpc"` 从命令工作目录读取单个文件，别名只在声明它的文件内有效。
 
 契约支持 message、enum、service 和 resource，值支持固定宽度整数、浮点、复数、bool、string、
 bytestring、slice、map 和 optional。固定宽度类型使用 `int8/16/32/64`、`uint8/16/32/64` 等名称，
@@ -57,7 +59,7 @@ map 键可用 `string`、`bool` 或固定宽度整数。需要二进制键时，
 ### 契约变更
 
 用 `mini-go rpc diff OLD NEW` 比较两组契约。每个参数可以是单个文件、以逗号分隔的一组文件或同一命名空间的目录。
-导入优先从各自的根文件目录解析，再从工作目录解析。
+每组导入先从该组首个根文件的目录解析，文件不存在时再从工作目录解析。
 
 `diff` 列出声明、资源标识、生成选项和依赖的变化，并指出需要重新生成绑定的命名空间。
 契约标识按命名空间计算。生成选项不参与计算，但会影响生成的代码。

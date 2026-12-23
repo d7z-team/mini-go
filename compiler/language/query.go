@@ -20,7 +20,7 @@ func (e *Engine) Definition(uri DocumentURI, position Position) []Location {
 	if !ok {
 		return nil
 	}
-	if location, ok := e.snapshot.definitions[occurrence.Key]; ok {
+	if location, ok := e.snapshot.definition(occurrence.Key); ok {
 		return []Location{location}
 	}
 	return nil
@@ -31,11 +31,11 @@ func (e *Engine) References(uri DocumentURI, position Position, includeDeclarati
 	if !ok {
 		return nil
 	}
-	values := append([]Location(nil), e.snapshot.references[occurrence.Key]...)
+	values := e.snapshot.references(occurrence.Key)
 	if includeDeclaration {
 		return values
 	}
-	definition := e.snapshot.definitions[occurrence.Key]
+	definition, _ := e.snapshot.definition(occurrence.Key)
 	out := values[:0]
 	for _, location := range values {
 		if location != definition {
@@ -48,7 +48,7 @@ func (e *Engine) References(uri DocumentURI, position Position, includeDeclarati
 func (e *Engine) Hover(uri DocumentURI, position Position) *Hover {
 	if doc, ok := e.snapshot.documents[uri]; ok {
 		if offset, err := doc.Index.Offset(position); err == nil {
-			pkg := e.snapshot.packages[doc.Identity.ModulePath]
+			pkg := e.snapshot.packages[e.snapshot.analysisModule(doc)]
 			if _, word := assemblyContext(pkg, doc.Identity.Path, offset); word != nil {
 				code, _ := bytecode.ParseOpcode(word.Name)
 				if op, ok := bytecode.OpcodeSpecFor(code); ok {
@@ -67,11 +67,16 @@ func (e *Engine) Hover(uri DocumentURI, position Position) *Hover {
 	document := e.snapshot.documents[uri]
 	selected, _ := document.Index.Range(occurrence.Name.Span.Start.Offset, occurrence.Name.Span.End.Offset)
 	detail := occurrence.Name.Text
-	if occurrence.TypeText != "" {
+	info := e.snapshot.packages[occurrence.ModulePath].Checked.Info
+	if _, sig := e.functionDecl(occurrence.Key); sig != "" {
+		detail = "func " + sig
+	} else if typ := typeLabel(info, occurrence.Type); typ != "" {
+		detail += " " + typ
+	} else if occurrence.TypeText != "" {
 		detail += " " + occurrence.TypeText
 	}
 	markdown := "```go\n" + detail + "\n```"
-	if ops := e.snapshot.packages[document.Identity.ModulePath].Checked.Info.AssemblyFunctions[occurrence.Object]; len(ops) > 0 {
+	if ops := e.snapshot.packages[occurrence.ModulePath].Checked.Info.AssemblyFunctions[occurrence.Object]; len(ops) > 0 {
 		markdown += "\n\nRequires: " + strings.Join(ops, ", ")
 	}
 	if documentation := e.documentation(occurrence); documentation != "" {

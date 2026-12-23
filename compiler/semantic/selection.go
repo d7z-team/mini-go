@@ -419,3 +419,61 @@ func (a *analyzer) typeNode(ref types.TypeRef) (types.TypeNode, bool) {
 func (a *analyzer) visibleMember(name, modulePath string) bool {
 	return isExported(name) || strings.TrimSpace(modulePath) == strings.TrimSpace(a.info.ModulePath) || modulePath != "" && modulePath == a.definitionModule
 }
+
+// SelectorMembers resolves visible members with the same ambiguity and
+// promotion rules as a source selector. Generic substitution can intern new
+// types, so the returned selections belong to a private view of the table.
+func (p *ProgramInfo) SelectorMembers(receiver types.TypeRef, prefix string, dependency func(string) []DependencyExport) (*ProgramInfo, []Selection) {
+	table := types.CloneTable(*p.TypeTable)
+	view := *p
+	view.TypeTable = &table
+	view.Relations = types.NewRelations(&table)
+	a := analyzer{info: &view, dependencies: map[string]map[string]DependencyExport{}}
+	names := map[string]bool{}
+	seen := map[types.TypeRef]bool{}
+	queue := []types.TypeRef{receiver}
+	for _, g := range p.GenericMethods {
+		names[g.Method.Name] = true
+	}
+	for len(queue) > 0 {
+		ref := queue[0]
+		queue = queue[1:]
+		if view.Relations.View(ref).Shape() == types.Pointer {
+			ref, _ = view.Relations.View(ref).Elem()
+		}
+		base := a.resolveAlias(ref)
+		if node, ok := a.typeNode(base); ok && node.Kind == types.Instance {
+			base = node.Base
+			module := base.Named.ModulePath
+			if module != "" && module != p.ModulePath && a.dependencies[module] == nil {
+				a.dependencies[module] = map[string]DependencyExport{}
+				for _, member := range dependency(module) {
+					a.dependencies[module][member.Name] = member
+				}
+			}
+		}
+		if seen[base] {
+			continue
+		}
+		seen[base] = true
+		for _, field := range a.structFields(ref) {
+			names[field.Name] = true
+			if field.Embedded {
+				queue = append(queue, field.Type)
+			}
+		}
+		for _, m := range a.directMethods(ref, false) {
+			names[m.Name] = true
+		}
+	}
+	var result []Selection
+	for name := range names {
+		if name == "" || name == "_" || !strings.HasPrefix(name, prefix) {
+			continue
+		}
+		if candidate, ok := a.lookupSelector(receiver, name, false); ok {
+			result = append(result, candidate.selection)
+		}
+	}
+	return &view, result
+}

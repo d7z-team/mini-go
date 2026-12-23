@@ -174,9 +174,15 @@ service Service { Get(request model.Model = 1) returns (); }
 
 func FuzzParse(f *testing.F) {
 	f.Add(testContract)
+	f.Add(`/* ; */ syntax = "mrpc/v1"; /* ; */ namespace example.api;`)
 	f.Fuzz(func(t *testing.T, text string) {
-		file, diagnostics := Parse(Source{Path: "fuzz.mrpc", Text: text})
+		src := Source{Path: "fuzz.mrpc", Text: text}
+		name := src.Namespace()
+		file, diagnostics := Parse(src)
 		if !HasErrors(diagnostics) {
+			if name != file.Namespace {
+				t.Fatalf("discovered namespace %q, parsed %q", name, file.Namespace)
+			}
 			_ = Validate([]File{file})
 		}
 	})

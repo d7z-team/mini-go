@@ -66,7 +66,8 @@ func engineDiagnostics(values []protocol.Diagnostic) []Diagnostic {
 		case *protocol.MarkupContent:
 			message = content.Value
 		}
-		result[index] = Diagnostic{Range: engineRange(value.Range), Severity: int(value.Severity), Source: sourceName, Message: message}
+		code, _ := value.Code.(protocol.String)
+		result[index] = Diagnostic{Range: engineRange(value.Range), Severity: int(value.Severity), Source: sourceName, Code: string(code), Message: message}
 	}
 	return result
 }
@@ -74,35 +75,28 @@ func engineDiagnostics(values []protocol.Diagnostic) []Diagnostic {
 func wireCompletionList(value CompletionList) *protocol.CompletionList {
 	items := make([]protocol.CompletionItem, len(value.Items))
 	for index, item := range value.Items {
-		items[index] = *wireCompletionItem(item)
+		result := &items[index]
+		result.Label, result.Kind = item.Label, protocol.CompletionItemKind(item.Kind)
+		result.Data = wireData(item.Data)
+		result.AdditionalTextEdits = wireTextEdits(item.AdditionalTextEdits)
+		if item.InsertText != "" {
+			result.InsertText = protocol.NewOptional(item.InsertText)
+		}
+		if item.SortText != "" {
+			result.SortText = protocol.NewOptional(item.SortText)
+		}
+		setCompletionDetails(result, item)
 	}
 	return &protocol.CompletionList{IsIncomplete: value.IsIncomplete, Items: items}
 }
 
-func wireCompletionItem(value CompletionItem) *protocol.CompletionItem {
-	result := &protocol.CompletionItem{Label: value.Label, Kind: protocol.CompletionItemKind(value.Kind), Data: wireData(value.Data)}
-	if value.Detail != "" {
-		result.Detail = protocol.NewOptional(value.Detail)
+func setCompletionDetails(result *protocol.CompletionItem, item CompletionItem) {
+	if item.Detail != "" {
+		result.Detail = protocol.NewOptional(item.Detail)
 	}
-	if value.SortText != "" {
-		result.SortText = protocol.NewOptional(value.SortText)
+	if item.Documentation.Value != "" && result.Documentation == nil {
+		result.Documentation = &protocol.MarkupContent{Kind: protocol.MarkupKind(item.Documentation.Kind), Value: item.Documentation.Value}
 	}
-	if value.Documentation.Value != "" {
-		result.Documentation = &protocol.MarkupContent{Kind: protocol.MarkupKind(value.Documentation.Kind), Value: value.Documentation.Value}
-	}
-	return result
-}
-
-func engineCompletionItem(value *protocol.CompletionItem) CompletionItem {
-	result := CompletionItem{Label: value.Label, Kind: int(value.Kind)}
-	if detail, ok := value.Detail.Get(); ok {
-		result.Detail = detail
-	}
-	if sortText, ok := value.SortText.Get(); ok {
-		result.SortText = sortText
-	}
-	_ = json.Unmarshal(value.Data, &result.Data)
-	return result
 }
 
 func wireSignatureHelp(value *SignatureHelp) *protocol.SignatureHelp {
@@ -116,7 +110,10 @@ func wireSignatureHelp(value *SignatureHelp) *protocol.SignatureHelp {
 		for i, parameter := range signature.Parameters {
 			parameters[i] = protocol.ParameterInformation{Label: protocol.String(parameter.Label)}
 		}
-		result.Signatures[index] = protocol.SignatureInformation{Label: signature.Label, Documentation: &protocol.MarkupContent{Kind: protocol.MarkupKind(signature.Documentation.Kind), Value: signature.Documentation.Value}, Parameters: parameters}
+		result.Signatures[index] = protocol.SignatureInformation{Label: signature.Label, Parameters: parameters}
+		if signature.Documentation.Value != "" {
+			result.Signatures[index].Documentation = &protocol.MarkupContent{Kind: protocol.MarkupKindMarkdown, Value: signature.Documentation.Value}
+		}
 	}
 	return result
 }
@@ -141,9 +138,8 @@ func wireSelectionRange(value SelectionRange) protocol.SelectionRange {
 	return result
 }
 
-func wireWorkspaceEdit(value WorkspaceEdit, capabilities protocol.ClientCapabilities) *protocol.WorkspaceEdit {
+func wireWorkspaceEdit(value WorkspaceEdit, snapshot *Snapshot, documentChanges bool) *protocol.WorkspaceEdit {
 	result := &protocol.WorkspaceEdit{}
-	documentChanges := capabilities.Workspace != nil && capabilities.Workspace.WorkspaceEdit != nil && capabilities.Workspace.WorkspaceEdit.DocumentChanges != nil && *capabilities.Workspace.WorkspaceEdit.DocumentChanges
 	if !documentChanges {
 		result.Changes = make(map[uri.URI][]protocol.TextEdit, len(value.DocumentChanges))
 		for _, change := range value.DocumentChanges {
@@ -152,32 +148,18 @@ func wireWorkspaceEdit(value WorkspaceEdit, capabilities protocol.ClientCapabili
 		return result
 	}
 	for _, change := range value.DocumentChanges {
-		version := int32(change.TextDocument.Version)
+		var version *int32
+		if doc, ok := snapshot.LookupDocument(change.TextDocument.URI); ok && doc.Open {
+			v := int32(change.TextDocument.Version)
+			version = &v
+		}
 		edits := wireTextEdits(change.Edits)
 		elements := make([]protocol.TextDocumentEditElement, len(edits))
 		for index := range edits {
 			elements[index] = &edits[index]
 		}
-		result.DocumentChanges = append(result.DocumentChanges, &protocol.TextDocumentEdit{TextDocument: protocol.OptionalVersionedTextDocumentIdentifier{TextDocumentIdentifier: protocol.TextDocumentIdentifier{URI: uri.URI(change.TextDocument.URI)}, Version: &version}, Edits: elements})
+		result.DocumentChanges = append(result.DocumentChanges, &protocol.TextDocumentEdit{TextDocument: protocol.OptionalVersionedTextDocumentIdentifier{TextDocumentIdentifier: protocol.TextDocumentIdentifier{URI: uri.URI(change.TextDocument.URI)}, Version: version}, Edits: elements})
 	}
-	return result
-}
-
-func wireCodeAction(value CodeAction, capabilities protocol.ClientCapabilities) *protocol.CodeAction {
-	kind := protocol.CodeActionKind(value.Kind)
-	result := &protocol.CodeAction{Title: value.Title, Kind: &kind, Diagnostics: wireDiagnostics(value.Diagnostics), Data: wireData(value.Data)}
-	if value.Edit != nil {
-		result.Edit = wireWorkspaceEdit(*value.Edit, capabilities)
-	}
-	return result
-}
-
-func engineCodeAction(value *protocol.CodeAction) CodeAction {
-	result := CodeAction{Title: value.Title}
-	if value.Kind != nil {
-		result.Kind = string(*value.Kind)
-	}
-	_ = json.Unmarshal(value.Data, &result.Data)
 	return result
 }
 

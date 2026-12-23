@@ -1,6 +1,9 @@
 package runtime
 
-import "testing"
+import (
+	"strconv"
+	"testing"
+)
 
 func TestDebugVariablesQuoteBytes(t *testing.T) {
 	const raw = "\xff\x00\ufffd"
@@ -88,5 +91,28 @@ func TestExecutionSchemaProjectsUnwrappedResourceLimit(t *testing.T) {
 	}
 	if projected.Kind != ErrorRuntime || projected.Code != "execution.allocation_limit" {
 		t.Fatalf("projected resource limit = (%s, %s), want (runtime, execution.allocation_limit)", projected.Kind, projected.Code)
+	}
+}
+
+func BenchmarkDebugSliceLastPage(b *testing.B) {
+	for _, n := range []int{32, 65536} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			items := make([]vmValue, n)
+			want := strconv.Itoa(n - 1)
+			for i := range items {
+				items[i] = newVMValue("Int", int64(i))
+			}
+			value := newSliceValue("Slice<Int>", items)
+			e := &Execution{state: ExecutionPaused, debugInspection: &debugInspection{
+				references: map[int]debugReference{1: {value: &value}},
+			}}
+			b.ReportAllocs()
+			for b.Loop() {
+				page, err := e.DebugVariables(1, n-2, 2)
+				if err != nil || len(page) != 2 || page[1].Value != want {
+					b.Fatalf("page=%v err=%v", page, err)
+				}
+			}
+		})
 	}
 }

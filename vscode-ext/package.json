@@ -9,7 +9,9 @@
     "vscode": "^1.91.0"
   },
   "categories": [
-    "Programming Languages"
+    "Programming Languages",
+    "Debuggers",
+    "Testing"
   ],
   "main": "./build/extension.js",
   "vsce": {
@@ -21,7 +23,11 @@
     "package": "vsce package --out /tmp/mini-go.vsix"
   },
   "activationEvents": [
-    "onLanguage:mini-go"
+    "onLanguage:mini-go",
+    "onLanguage:mrpc",
+    "onDebugResolve:mini-go",
+    "onDebugInitialConfigurations",
+    "workspaceContains:**/*_test.mgo"
   ],
   "contributes": {
     "languages": [
@@ -35,6 +41,17 @@
           ".mgo"
         ],
         "configuration": "./language-configuration.json"
+      },
+      {
+        "id": "mrpc",
+        "aliases": [
+          "Mini-Go RPC",
+          "mrpc"
+        ],
+        "extensions": [
+          ".mrpc"
+        ],
+        "configuration": "./language-configuration.json"
       }
     ],
     "grammars": [
@@ -42,6 +59,11 @@
         "language": "mini-go",
         "scopeName": "source.mgo",
         "path": "./syntaxes/mini-go.tmLanguage.json"
+      },
+      {
+        "language": "mrpc",
+        "scopeName": "source.mrpc",
+        "path": "./syntaxes/mrpc.tmLanguage.json"
       }
     ],
     "configuration": {
@@ -52,7 +74,8 @@
           "type": "string",
           "default": "app",
           "description": "工作区源码的逻辑导入前缀。",
-          "order": 1
+          "order": 1,
+          "scope": "resource"
         },
         "mini-go.sources": {
           "type": "array",
@@ -76,20 +99,175 @@
             "additionalProperties": false
           },
           "order": 2,
-          "markdownDescription": "额外的本地源码目录。每项填写导入前缀 `module` 和相对工作区根目录的路径 `directory`。"
+          "markdownDescription": "额外的本地源码目录。每项填写导入前缀 `module` 和相对工作区根目录的路径 `directory`。",
+          "scope": "resource"
         },
-        "mini-go.lsp.path": {
+        "mini-go.path": {
           "type": "string",
           "default": "",
           "order": 3,
-          "markdownDescription": "启动语言服务器的 `mini-go` 可执行文件绝对路径。留空时从 `PATH` 查找。"
+          "markdownDescription": "`mini-go` 可执行文件的绝对路径。留空时从 `PATH` 查找。",
+          "scope": "resource"
+        },
+        "mini-go.tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "order": 4,
+          "description": "编辑、运行、检查、测试和调试共用的构建标签。",
+          "scope": "resource"
         }
       }
     },
     "commands": [
       {
+        "command": "mini-go.run",
+        "title": "Run Package",
+        "category": "Mini-Go",
+        "icon": "$(play)"
+      },
+      {
+        "command": "mini-go.debug",
+        "title": "Debug Package",
+        "category": "Mini-Go",
+        "icon": "$(debug-alt)"
+      },
+      {
+        "command": "mini-go.check",
+        "title": "Check Package",
+        "category": "Mini-Go"
+      },
+      {
+        "command": "mini-go.test",
+        "title": "Test Package",
+        "category": "Mini-Go"
+      },
+      {
+        "command": "mini-go.generate",
+        "title": "Generate Mini-Go Bindings",
+        "category": "Mini-Go"
+      },
+      {
         "command": "mini-go.restartServer",
-        "title": "Mini-Go: Restart Language Server"
+        "title": "Restart Language Server",
+        "category": "Mini-Go"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "mini-go.run",
+          "when": "editorLangId == mini-go && resourceScheme == file",
+          "group": "navigation@1"
+        },
+        {
+          "command": "mini-go.debug",
+          "when": "editorLangId == mini-go && resourceScheme == file",
+          "group": "navigation@2"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "mini-go.run",
+          "when": "resourceScheme == file && editorLangId == mini-go"
+        },
+        {
+          "command": "mini-go.debug",
+          "when": "resourceScheme == file && editorLangId == mini-go"
+        },
+        {
+          "command": "mini-go.check",
+          "when": "resourceScheme == file && editorLangId == mini-go"
+        },
+        {
+          "command": "mini-go.test",
+          "when": "resourceScheme == file && editorLangId == mini-go"
+        },
+        {
+          "command": "mini-go.generate",
+          "when": "resourceScheme == file && editorLangId == mrpc"
+        }
+      ]
+    },
+    "breakpoints": [
+      {
+        "language": "mini-go"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "mini-go",
+        "label": "Mini-Go",
+        "languages": [
+          "mini-go"
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "properties": {
+              "cwd": {
+                "type": "string",
+                "description": "项目根目录。"
+              },
+              "root": {
+                "type": "string",
+                "description": "相对于项目根的包路径或单个 .mgo 文件。"
+              },
+              "module": {
+                "type": "string",
+                "description": "逻辑导入前缀。"
+              },
+              "sources": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "module",
+                    "directory"
+                  ],
+                  "properties": {
+                    "module": {
+                      "type": "string",
+                      "description": "该目录的逻辑导入前缀。"
+                    },
+                    "directory": {
+                      "type": "string",
+                      "description": "相对于工作区根目录的源码路径。"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "stopOnEntry": {
+                "type": "boolean",
+                "default": false,
+                "description": "在程序入口暂停。"
+              },
+              "codeMode": {
+                "type": "string",
+                "enum": [
+                  "fixed",
+                  "reloadable"
+                ],
+                "default": "fixed"
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "mini-go",
+            "name": "Mini-Go",
+            "request": "launch"
+          }
+        ]
       }
     ]
   },
@@ -99,6 +277,7 @@
   "devDependencies": {
     "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",
+    "vscode-jsonrpc": "10.0.2",
     "vscode-oniguruma": "2.0.1",
     "vscode-textmate": "9.4.1"
   },
@@ -110,5 +289,13 @@
   "repository": {
     "type": "git",
     "url": "https://github.com/d7z-team/mini-go"
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    },
+    "virtualWorkspaces": {
+      "supported": false
+    }
   }
 }

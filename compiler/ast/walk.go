@@ -21,6 +21,13 @@ func WalkTypes(program *Program, visit func(*TypeExpr)) {
 // WalkSpans visits the source ranges of declarations, blocks, statements,
 // expressions and types in lexical AST order.
 func WalkSpans(program *Program, visit func(source.Span)) {
+	if visit != nil {
+		WalkNodeSpans(program, func(_ NodeID, span source.Span) { visit(span) })
+	}
+}
+
+// WalkNodeSpans visits source ranges with the node IDs used by the semantic scopes.
+func WalkNodeSpans(program *Program, visit func(NodeID, source.Span)) {
 	walkNodes(program, nil, nil, nil, visit, nil)
 }
 
@@ -45,13 +52,13 @@ func EstimatedDeclBytes(decl Decl) int64 {
 		}
 	}
 	program := Program{Files: []File{{Decls: []Decl{decl}}}}
-	walkNodes(&program, nil, nil, nil, func(span source.Span) {
+	walkNodes(&program, nil, nil, nil, func(_ NodeID, span source.Span) {
 		measure(64, span.Start.File, span.End.File)
 	}, measure)
 	return size
 }
 
-func walkNodes(program *Program, block *BlockStmt, visitExpr func(*Expression) bool, visitType func(*TypeExpr), visitSpan func(source.Span), measure func(int64, ...string)) {
+func walkNodes(program *Program, block *BlockStmt, visitExpr func(*Expression) bool, visitType func(*TypeExpr), visitSpan func(NodeID, source.Span), measure func(int64, ...string)) {
 	if program == nil && block == nil || visitExpr == nil && visitType == nil && visitSpan == nil && measure == nil {
 		return
 	}
@@ -76,7 +83,7 @@ func walkNodes(program *Program, block *BlockStmt, visitExpr func(*Expression) b
 			}
 		}
 		if visitSpan != nil {
-			visitSpan(expr.Span)
+			visitSpan(expr.NodeID, expr.Span)
 		}
 		for i := range expr.AsmBlocks {
 			walkBlock(&expr.AsmBlocks[i])
@@ -113,7 +120,7 @@ func walkNodes(program *Program, block *BlockStmt, visitExpr func(*Expression) b
 			measure(0, typ.NameID.Span.Start.File, typ.NameID.Span.End.File, typ.QualifierID.Span.Start.File, typ.QualifierID.Span.End.File)
 		}
 		if visitSpan != nil {
-			visitSpan(typ.Span)
+			visitSpan(typ.NodeID, typ.Span)
 		}
 		walkType(typ.Base)
 		walkType(typ.Elem)
@@ -149,7 +156,7 @@ func walkNodes(program *Program, block *BlockStmt, visitExpr func(*Expression) b
 			return
 		}
 		if visitSpan != nil {
-			visitSpan(block.Span)
+			visitSpan(block.NodeID, block.Span)
 		}
 		if measure != nil {
 			measure(128)
@@ -195,7 +202,7 @@ func walkNodes(program *Program, block *BlockStmt, visitExpr func(*Expression) b
 			return
 		}
 		if visitSpan != nil {
-			visitSpan(decl.Span)
+			visitSpan(decl.NodeID, decl.Span)
 		}
 		if measure != nil {
 			measure(128, string(decl.Kind))
@@ -275,7 +282,7 @@ func walkNodes(program *Program, block *BlockStmt, visitExpr func(*Expression) b
 			return
 		}
 		if visitSpan != nil {
-			visitSpan(stmt.Span)
+			visitSpan(stmt.NodeID, stmt.Span)
 		}
 		if measure != nil {
 			measure(1024, string(stmt.Kind), stmt.Op, stmt.Label, stmt.LabelID.Text, stmt.TypeSwitchName, stmt.TypeSwitchID.Text)

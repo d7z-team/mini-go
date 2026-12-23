@@ -14,40 +14,56 @@ func (e *Engine) DocumentSymbols(uri DocumentURI) []DocumentSymbol {
 		return nil
 	}
 	var out []DocumentSymbol
+	var decls []ast.Decl
+	var packageName ast.NameID
+	for _, file := range e.snapshot.packages[e.snapshot.analysisModule(document)].Checked.Program.Files {
+		if file.Path == document.Identity.Path {
+			decls = file.Decls
+			packageName = file.PackageID.ID
+			break
+		}
+	}
 	for _, occurrence := range e.snapshot.occurrences[uri] {
-		if occurrence.Role != ast.NameDefinition || occurrence.Name.Text == "_" {
+		if occurrence.Role != ast.NameDefinition || occurrence.Name.Text == "_" || occurrence.Name.ID == packageName {
 			continue
 		}
 		selected, err := document.Index.Range(occurrence.Name.Span.Start.Offset, occurrence.Name.Span.End.Offset)
 		if err != nil {
 			continue
 		}
-		out = append(out, DocumentSymbol{Name: occurrence.Name.Text, Detail: occurrence.TypeText, Kind: e.symbolKind(occurrence), Range: selected, SelectionRange: selected})
+		detail := typeLabel(e.snapshot.packages[occurrence.ModulePath].Checked.Info, occurrence.Type)
+		sym := DocumentSymbol{Name: occurrence.Name.Text, Detail: detail, Kind: e.symbolKind(occurrence), Range: selected, SelectionRange: selected}
+		if n := len(out); n > 0 && positionLess(out[n-1].Range.Start, selected.Start) && positionLess(selected.End, out[n-1].Range.End) {
+			out[n-1].Children = append(out[n-1].Children, sym)
+			continue
+		}
+		for _, decl := range decls {
+			if (decl.Func != nil || decl.Type != nil) && decl.Span.Start.Offset <= occurrence.Name.Span.Start.Offset && occurrence.Name.Span.End.Offset <= decl.Span.End.Offset {
+				if span, err := document.Index.Range(decl.Span.Start.Offset, decl.Span.End.Offset); err == nil {
+					sym.Range = span
+				}
+				break
+			}
+		}
+		out = append(out, sym)
 	}
 	return out
 }
 
 func (e *Engine) WorkspaceSymbols(query string) []SymbolInformation {
 	query = strings.ToLower(strings.TrimSpace(query))
-	kinds := make(map[string]int, len(e.snapshot.definitions))
-	containers := make(map[string]string, len(e.snapshot.definitions))
-	for _, occurrences := range e.snapshot.occurrences {
-		for _, occurrence := range occurrences {
-			if occurrence.Role == ast.NameDefinition && occurrence.Key != "" {
-				kinds[occurrence.Key] = e.symbolKind(occurrence)
-				containers[occurrence.Key] = occurrence.ModulePath
-			}
-		}
-	}
 	var out []SymbolInformation
-	for key, location := range e.snapshot.definitions {
-		name := key[strings.LastIndex(key, "|")+1:]
-		if query == "" || strings.Contains(strings.ToLower(name), query) {
-			kind := kinds[key]
-			if kind == 0 {
-				kind = 13
+	for uri, occurrences := range e.snapshot.occurrences {
+		if !e.snapshot.IsEditable(uri) {
+			continue
+		}
+		for _, occ := range occurrences {
+			if occ.Role != ast.NameDefinition || occ.Key == "" || strings.HasPrefix(occ.Key, "object|") || !strings.Contains(strings.ToLower(occ.Name.Text), query) {
+				continue
 			}
-			out = append(out, SymbolInformation{Name: name, Kind: kind, Location: location, ContainerName: containers[key]})
+			if loc, ok := e.snapshot.indexes[occ.ModulePath].definitions[occ.Key]; ok {
+				out = append(out, SymbolInformation{Name: occ.Name.Text, Kind: e.symbolKind(occ), Location: loc, ContainerName: e.snapshot.documents[uri].Identity.ModulePath})
+			}
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })

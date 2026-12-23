@@ -11,7 +11,7 @@ func Format(file Source) (string, []Diagnostic) {
 	if HasErrors(diagnostics) {
 		return file.Text, diagnostics
 	}
-	tokens, _ := lex(file, true)
+	tokens, _ := lex(file, lexWithComments)
 	var out strings.Builder
 	out.Grow(len(file.Text))
 	indent := 0
@@ -45,7 +45,7 @@ func Format(file Source) (string, []Diagnostic) {
 	}
 	out.WriteByte('\n')
 	formatted := Source{Path: file.Path, Text: out.String()}
-	relexed, _ := lex(formatted, true)
+	relexed, _ := lex(formatted, lexWithComments)
 	if !slices.EqualFunc(tokens, relexed, func(a, b token) bool {
 		return a.kind == b.kind && a.text == b.text
 	}) {

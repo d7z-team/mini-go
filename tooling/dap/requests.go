@@ -3,7 +3,7 @@ package dap
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"slices"
 	"strings"
 
 	protocol "github.com/google/go-dap"
@@ -20,6 +20,9 @@ func (s *Session) handle(ctx context.Context, message protocol.Message) (bool, e
 	if !s.initialized && base.Command != "initialize" {
 		return false, s.sendError(base, "debug adapter is not initialized")
 	}
+	if s.terminated && base.Command != "disconnect" && base.Command != "terminate" {
+		return false, s.sendError(base, "debug session ended")
+	}
 	switch value := message.(type) {
 	case *protocol.SourceRequest:
 		text, err := s.sourceContent(ctx, value.Arguments.SourceReference)
@@ -31,7 +34,6 @@ func (s *Session) handle(ctx context.Context, message protocol.Message) (bool, e
 		if s.initialized {
 			return false, s.sendError(base, "debug adapter is already initialized")
 		}
-		s.initialized = true
 		s.linesStartAt1, s.columnsStartAt1 = value.Arguments.LinesStartAt1, value.Arguments.ColumnsStartAt1
 		if value.Arguments.PathFormat != "" {
 			if value.Arguments.PathFormat != "path" && value.Arguments.PathFormat != "uri" {
@@ -39,7 +41,13 @@ func (s *Session) handle(ctx context.Context, message protocol.Message) (bool, e
 			}
 			s.pathFormat = value.Arguments.PathFormat
 		}
-		return false, s.send(&protocol.InitializeResponse{Response: s.response(base), Body: protocol.Capabilities{SupportsConfigurationDoneRequest: true, SupportTerminateDebuggee: true, SupportsTerminateRequest: true}})
+		s.initialized = true
+		return false, s.send(&protocol.InitializeResponse{Response: s.response(base), Body: protocol.Capabilities{
+			SupportsConfigurationDoneRequest: true, SupportsTerminateRequest: true,
+			SupportsEvaluateForHovers: true, SupportsConditionalBreakpoints: true, SupportsLogPoints: true,
+			SupportsExceptionInfoRequest: true,
+			ExceptionBreakpointFilters:   []protocol.ExceptionBreakpointsFilter{{Filter: "uncaught", Label: "Uncaught panic"}},
+		}})
 	case *protocol.LaunchRequest:
 		if s.launched {
 			return false, s.sendError(base, "debug target is already launched")
@@ -58,55 +66,43 @@ func (s *Session) handle(ctx context.Context, message protocol.Message) (bool, e
 		if err != nil {
 			return false, s.sendError(base, err.Error())
 		}
+		s.target = target
 		if target.Program == nil {
-			if target.Cleanup != nil {
-				_ = target.Cleanup()
-			}
+			s.closeTarget()
 			return false, s.sendError(base, "launcher returned a nil program")
 		}
-		target.Options.Debugger = minigoruntime.NewDebugger()
-		instance, err := target.Program.Instantiate(context.Background(), target.Options)
+		s.noDebug, s.entry = config.NoDebug, config.StopOnEntry && !config.NoDebug
+		s.rules = map[sourceLine][]breakpointRule{}
+		if s.noDebug {
+			s.breakOnPanic = false
+		}
+		s.target.Options.Debugger = minigoruntime.NewDebugger()
+		instance, err := target.Program.Instantiate(ctx, s.target.Options)
 		if err != nil {
-			if target.Cleanup != nil {
-				_ = target.Cleanup()
-			}
+			s.closeTarget()
 			return false, s.sendError(base, err.Error())
 		}
-		s.target, s.instance, s.launched = target, instance, true
+		s.instance, s.launched, s.launcher = instance, true, nil
 		if err := s.send(&protocol.LaunchResponse{Response: s.response(base)}); err != nil {
 			return false, err
 		}
 		return false, s.send(&protocol.InitializedEvent{Event: s.event("initialized")})
+	case *protocol.SetExceptionBreakpointsRequest:
+		s.breakOnPanic = !s.noDebug && slices.Contains(value.Arguments.Filters, "uncaught")
+		return false, s.send(&protocol.SetExceptionBreakpointsResponse{Response: s.response(base)})
+	case *protocol.ExceptionInfoRequest:
+		if s.exception == nil || int(s.fatalSnapshot.Threads[0].ID) != value.Arguments.ThreadId {
+			return false, s.sendError(base, "no uncaught panic on this thread")
+		}
+		return false, s.send(&protocol.ExceptionInfoResponse{Response: s.response(base), Body: protocol.ExceptionInfoResponseBody{ExceptionId: "panic", Description: s.exception.Error(), BreakMode: "unhandled"}})
+	case *protocol.EvaluateRequest:
+		v, err := s.evaluate(value.Arguments.FrameId, value.Arguments.Expression)
+		if err != nil {
+			return false, s.sendError(base, err.Error())
+		}
+		return false, s.send(&protocol.EvaluateResponse{Response: s.response(base), Body: protocol.EvaluateResponseBody{Result: v.Value, Type: v.Type, VariablesReference: v.VariablesReference, IndexedVariables: v.IndexedVariables, NamedVariables: v.NamedVariables}})
 	case *protocol.SetBreakpointsRequest:
-		if !s.launched {
-			return false, s.sendError(base, "debug target is not launched")
-		}
-		modulePath, file, err := s.sourceIdentity(value.Arguments.Source)
-		if err != nil {
-			return false, s.sendError(base, err.Error())
-		}
-		lines := make([]int, 0, len(value.Arguments.Breakpoints))
-		for _, breakpoint := range value.Arguments.Breakpoints {
-			lines = append(lines, s.runtimeLine(breakpoint.Line))
-		}
-		if len(value.Arguments.Breakpoints) == 0 {
-			for _, line := range value.Arguments.Lines {
-				lines = append(lines, s.runtimeLine(line))
-			}
-		}
-		resolved, err := s.instance.SetBreakpoints(modulePath, file, lines)
-		if err != nil {
-			return false, s.sendError(base, err.Error())
-		}
-		breakpoints := make([]protocol.Breakpoint, len(resolved))
-		for index, breakpoint := range resolved {
-			s.breakpointID++
-			breakpoints[index] = protocol.Breakpoint{Id: s.breakpointID, Verified: breakpoint.Verified, Line: s.clientLine(breakpoint.Line), Column: s.clientColumn(breakpoint.Column), Source: &value.Arguments.Source}
-			if !breakpoint.Verified {
-				breakpoints[index].Message = "breakpoint is not currently resolvable"
-			}
-		}
-		return false, s.send(&protocol.SetBreakpointsResponse{Response: s.response(base), Body: protocol.SetBreakpointsResponseBody{Breakpoints: breakpoints}})
+		return false, s.setBreakpoints(ctx, base, value.Arguments)
 	case *protocol.ConfigurationDoneRequest:
 		if !s.launched {
 			return false, s.sendError(base, "debug target is not launched")
@@ -119,6 +115,11 @@ func (s *Session) handle(ctx context.Context, message protocol.Message) (bool, e
 			return false, s.failRequest(base, err)
 		}
 		s.execution, s.configured = execution, true
+		if s.entry {
+			if err := execution.RequestPause(); err != nil {
+				return false, s.failRequest(base, err)
+			}
+		}
 		if err := s.send(&protocol.ConfigurationDoneResponse{Response: s.response(base)}); err != nil {
 			return false, err
 		}
@@ -137,24 +138,30 @@ func (s *Session) handle(ctx context.Context, message protocol.Message) (bool, e
 		if err != nil {
 			return false, s.sendError(base, err.Error())
 		}
-		frames := make([]protocol.StackFrame, 0, len(snapshot.Frames))
-		for _, frame := range snapshot.Frames {
-			if int(frame.ThreadID) != value.Arguments.ThreadId {
-				continue
-			}
-			stackFrame := protocol.StackFrame{Id: frame.ID, Name: fmt.Sprintf("%s [generation %d, scope %d, %s]", frame.FunctionID, frame.Generation, frame.ScopeID, frame.ProgramHash), ModuleId: frame.ModulePath}
-			if frame.HasSymbols && frame.File != "" {
-				stackFrame.Source = s.frameSource(frame, snapshot.Epoch)
-				stackFrame.Line = s.clientLine(frame.Line)
-				stackFrame.Column = s.clientColumn(frame.Column)
-			}
-			frames = append(frames, stackFrame)
+		thread := slices.DeleteFunc(snapshot.Frames, func(f minigoruntime.DebugFrame) bool { return int(f.ThreadID) != value.Arguments.ThreadId })
+		start := min(max(value.Arguments.StartFrame, 0), len(thread))
+		end := len(thread)
+		if levels := value.Arguments.Levels; levels > 0 && levels < end-start {
+			end = start + levels
 		}
-		start, end := page(value.Arguments.StartFrame, value.Arguments.Levels, len(frames))
-		return false, s.send(&protocol.StackTraceResponse{Response: s.response(base), Body: protocol.StackTraceResponseBody{StackFrames: frames[start:end], TotalFrames: len(frames)}})
+		frames := make([]protocol.StackFrame, 0, end-start)
+		for _, frame := range thread[start:end] {
+			item := protocol.StackFrame{Id: frame.ID, Name: frame.FunctionID, ModuleId: frame.ModulePath}
+			if frame.HasSymbols && frame.File != "" {
+				identity := SourceIdentity{
+					Generation: frame.Generation, ProgramHash: frame.ProgramHash, SymbolsHash: frame.SymbolsHash,
+					Module: frame.ModulePath, File: frame.File, SourceHash: frame.SourceHash,
+				}
+				item.Source = s.frameSource(identity, snapshot.Epoch)
+				item.Line = s.clientLine(frame.Line)
+				item.Column = s.clientColumn(ctx, identity, frame.Line, frame.Column)
+			}
+			frames = append(frames, item)
+		}
+		return false, s.send(&protocol.StackTraceResponse{Response: s.response(base), Body: protocol.StackTraceResponseBody{StackFrames: frames, TotalFrames: len(thread)}})
 	case *protocol.ScopesRequest:
-		if s.execution == nil {
-			return false, s.sendError(base, "execution is not paused")
+		if err := s.requirePaused(); err != nil {
+			return false, s.sendError(base, err.Error())
 		}
 		scopes, err := s.execution.DebugScopes(value.Arguments.FrameId)
 		if err != nil {
@@ -166,8 +173,8 @@ func (s *Session) handle(ctx context.Context, message protocol.Message) (bool, e
 		}
 		return false, s.send(&protocol.ScopesResponse{Response: s.response(base), Body: protocol.ScopesResponseBody{Scopes: result}})
 	case *protocol.VariablesRequest:
-		if s.execution == nil {
-			return false, s.sendError(base, "execution is not paused")
+		if err := s.requirePaused(); err != nil {
+			return false, s.sendError(base, err.Error())
 		}
 		variables, err := s.execution.DebugVariables(value.Arguments.VariablesReference, value.Arguments.Start, value.Arguments.Count)
 		if err != nil {
@@ -179,28 +186,30 @@ func (s *Session) handle(ctx context.Context, message protocol.Message) (bool, e
 		}
 		return false, s.send(&protocol.VariablesResponse{Response: s.response(base), Body: protocol.VariablesResponseBody{Variables: result}})
 	case *protocol.ContinueRequest:
-		if err := s.requirePaused(); err != nil {
-			return false, s.sendError(base, err.Error())
-		}
-		_, resumeErr := s.execution.Continue()
-		if resumeErr != nil {
-			return false, s.failRequest(base, resumeErr)
+		if s.exception == nil {
+			if err := s.requirePaused(); err != nil {
+				return false, s.sendError(base, err.Error())
+			}
 		}
 		if err := s.send(&protocol.ContinueResponse{Response: s.response(base), Body: protocol.ContinueResponseBody{AllThreadsContinued: true}}); err != nil {
 			return false, err
 		}
+		if s.exception != nil {
+			return false, s.finish(1)
+		}
 		if err := s.send(&protocol.ContinuedEvent{Event: s.event("continued"), Body: protocol.ContinuedEventBody{ThreadId: value.Arguments.ThreadId, AllThreadsContinued: true}}); err != nil {
 			return false, err
 		}
-		return false, s.publishState()
+		s.resumePending = true
+		return false, nil
 	case *protocol.NextRequest:
-		return false, s.step(base, value.Arguments.ThreadId, "next")
+		return false, s.step(base, value.Arguments.ThreadId, s.execution.StepOver)
 	case *protocol.StepInRequest:
-		return false, s.step(base, value.Arguments.ThreadId, "stepIn")
+		return false, s.step(base, value.Arguments.ThreadId, s.execution.StepInto)
 	case *protocol.StepOutRequest:
-		return false, s.step(base, value.Arguments.ThreadId, "stepOut")
+		return false, s.step(base, value.Arguments.ThreadId, s.execution.StepOut)
 	case *protocol.PauseRequest:
-		if s.execution == nil {
+		if s.execution == nil || s.noDebug {
 			return false, s.sendError(base, "execution is not running")
 		}
 		if err := s.execution.RequestPause(); err != nil {
@@ -208,21 +217,15 @@ func (s *Session) handle(ctx context.Context, message protocol.Message) (bool, e
 		}
 		return false, s.send(&protocol.PauseResponse{Response: s.response(base)})
 	case *protocol.TerminateRequest:
-		if s.execution != nil {
-			s.execution.Cancel()
-		}
 		if err := s.send(&protocol.TerminateResponse{Response: s.response(base)}); err != nil {
 			return false, err
 		}
-		return false, s.terminate()
+		return false, s.finish(1)
 	case *protocol.DisconnectRequest:
-		if s.execution != nil && value.Arguments.TerminateDebuggee {
-			s.execution.Cancel()
-		}
 		if err := s.send(&protocol.DisconnectResponse{Response: s.response(base)}); err != nil {
 			return false, err
 		}
-		if err := s.terminate(); err != nil {
+		if err := s.finish(1); err != nil {
 			return false, err
 		}
 		return true, nil
@@ -231,38 +234,27 @@ func (s *Session) handle(ctx context.Context, message protocol.Message) (bool, e
 	}
 }
 
-func (s *Session) step(request *protocol.Request, threadID int, command string) error {
+func (s *Session) step(request *protocol.Request, threadID int, resume func() (minigoruntime.RunResult, error)) error {
 	if err := s.requirePaused(); err != nil {
 		return s.sendError(request, err.Error())
 	}
-	var resumeErr error
-	switch command {
-	case "next":
-		_, resumeErr = s.execution.StepOver()
-	case "stepIn":
-		_, resumeErr = s.execution.StepInto()
-	case "stepOut":
-		_, resumeErr = s.execution.StepOut()
+	snapshot, err := s.debugSnapshot()
+	if err != nil || len(snapshot.Threads) == 0 || int(snapshot.Threads[0].ID) != threadID {
+		return s.sendError(request, "thread is not the paused task")
 	}
-	if resumeErr != nil {
-		return s.failRequest(request, resumeErr)
+	_, resumeErr := resume()
+	if resumeErr != nil && s.execution.State() == minigoruntime.ExecutionPaused {
+		return s.sendError(request, resumeErr.Error())
 	}
-	switch command {
-	case "next":
-		if err := s.send(&protocol.NextResponse{Response: s.response(request)}); err != nil {
-			return err
-		}
-	case "stepIn":
-		if err := s.send(&protocol.StepInResponse{Response: s.response(request)}); err != nil {
-			return err
-		}
-	case "stepOut":
-		if err := s.send(&protocol.StepOutResponse{Response: s.response(request)}); err != nil {
-			return err
-		}
+	response := s.response(request)
+	if err := s.send(&response); err != nil {
+		return err
 	}
 	if err := s.send(&protocol.ContinuedEvent{Event: s.event("continued"), Body: protocol.ContinuedEventBody{ThreadId: threadID, AllThreadsContinued: true}}); err != nil {
 		return err
+	}
+	if resumeErr != nil {
+		return s.failExecution(resumeErr)
 	}
 	return s.publishState()
 }

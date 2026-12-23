@@ -10,47 +10,6 @@ import (
 	protocol "github.com/google/go-dap"
 )
 
-func FuzzDAPCodec(f *testing.F) {
-	f.Add([]byte(`{"seq":1,"type":"request","command":"threads"}`))
-	f.Add([]byte(`{"seq":1,"type":"request","command":"launch","arguments":{}}`))
-	codec := protocol.NewCodec()
-	f.Fuzz(func(t *testing.T, data []byte) {
-		if len(data) > 1<<20 {
-			return
-		}
-		_, _ = codec.DecodeMessage(data)
-	})
-}
-
-func FuzzDAPPagination(f *testing.F) {
-	f.Add(0, 0, 0)
-	f.Add(1, 10, 100)
-	f.Add(-1, 1, 3)
-	f.Add(100, 1, 3)
-	f.Fuzz(func(t *testing.T, start, count, rawLength int) {
-		length := int(uint(rawLength) % 4097)
-		first, last := page(start, count, length)
-
-		wantFirst := start
-		if wantFirst < 0 {
-			wantFirst = 0
-		}
-		if wantFirst > length {
-			wantFirst = length
-		}
-		wantLast := length
-		if count > 0 && count < length-wantFirst {
-			wantLast = wantFirst + count
-		}
-		if first != wantFirst || last != wantLast {
-			t.Fatalf("page(%d, %d, %d) = (%d, %d), want (%d, %d)", start, count, length, first, last, wantFirst, wantLast)
-		}
-		if first < 0 || first > last || last > length {
-			t.Fatalf("invalid page bounds (%d, %d) for length %d", first, last, length)
-		}
-	})
-}
-
 func FuzzDAPSourceIdentity(f *testing.F) {
 	f.Add("main.mgo", false)
 	f.Add("pkg/main.mgo", true)

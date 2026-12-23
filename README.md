@@ -12,7 +12,7 @@ same bytecode in Go, native Rust, browsers, and Node.js. The `mini-go` CLI runs 
 - Generics, closures, channels, reflection, and embedded resources.
 - Independent VM state per instance, with cancellation, resource limits, observability, and hot patching.
 - Host capabilities and generated Go, Mini-Go, Rust, and TypeScript MRPC bindings.
-- Formatting, LSP, DAP, caching, and a VS Code extension.
+- Formatting, caching, LSP and DAP servers, and a VS Code extension for navigation, testing, and source debugging.
 
 Mini-Go ships selected Go standard library sources and its own extensions.
 When porting a package, check the [supported language features](./USAGE.md#go-源码语义),

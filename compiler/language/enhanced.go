@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/d7z-team/mini-go/compiler/ast"
-	"github.com/d7z-team/mini-go/compiler/format"
 	"github.com/d7z-team/mini-go/compiler/parser"
 	"github.com/d7z-team/mini-go/compiler/scanner"
 	check "github.com/d7z-team/mini-go/compiler/semantic"
@@ -18,19 +17,38 @@ var (
 	SemanticTokenModifiers = []string{"declaration", "readonly"}
 )
 
-type semanticToken struct {
-	line, character, length, kind, modifiers int
-}
-
 func (e *Engine) SemanticTokens(uri DocumentURI, selected *Range) SemanticTokens {
 	document, ok := e.snapshot.documents[uri]
 	if !ok {
 		return SemanticTokens{Data: []uint32{}}
 	}
-	result := scanner.Scan(document.Identity.Path, document.Text)
-	var values []semanticToken
-	for _, element := range result.Elements {
-		kind := -1
+	pkg := e.snapshot.packages[e.snapshot.analysisModule(document)]
+	info := pkg.Checked.Info
+	parameters := map[check.ObjectID]bool{}
+	for _, file := range pkg.Checked.Program.Files {
+		if file.Path != document.Identity.Path {
+			continue
+		}
+		for _, decl := range file.Decls {
+			if fn := decl.Func; fn != nil {
+				for _, param := range fn.Params {
+					parameters[info.NameDefs[param.NameID.ID]] = true
+				}
+				if fn.Receiver != nil {
+					parameters[info.NameDefs[fn.Receiver.NameID.ID]] = true
+				}
+			}
+		}
+	}
+
+	// Both lexer elements and semantic occurrences are in source order.
+	// Resolve identifiers as we encode, without sorting overlapping token lists.
+	scanned := scanner.Scan(document.Identity.Path, document.Text)
+	occurrences := e.snapshot.occurrences[uri]
+	data := make([]uint32, 0, len(scanned.Tokens)*5)
+	var previous Position
+	for _, element := range scanned.Elements {
+		kind, modifiers := -1, 0
 		switch element.Kind {
 		case scanner.ElementLineComment, scanner.ElementBlockComment:
 			kind = 9
@@ -38,15 +56,27 @@ func (e *Engine) SemanticTokens(uri DocumentURI, selected *Range) SemanticTokens
 			switch element.Token {
 			case token.Ident:
 				kind = 4
+				for len(occurrences) > 0 && occurrences[0].Name.Span.Start.Offset <= element.Span.Start.Offset {
+					occ := occurrences[0]
+					occurrences = occurrences[1:]
+					if occ.Name.Span.Start.Offset == element.Span.Start.Offset {
+						kind, modifiers = e.identifierToken(occ, info, parameters)
+					}
+				}
 			case token.String, token.Char:
 				kind = 10
 			case token.Int, token.Float, token.Imag:
 				kind = 11
+			case token.Add, token.Sub, token.Mul, token.Quo, token.Rem, token.And, token.Or, token.Xor,
+				token.Shl, token.Shr, token.AndNot, token.Assign, token.Define, token.Eq, token.Ne,
+				token.Lt, token.Le, token.Gt, token.Ge, token.Land, token.Lor, token.Not, token.Arrow,
+				token.Inc, token.Dec, token.Tilde, token.AddAssign, token.SubAssign, token.MulAssign,
+				token.QuoAssign, token.RemAssign, token.AndAssign, token.OrAssign, token.XorAssign,
+				token.ShlAssign, token.ShrAssign, token.AndNotAssign:
+				kind = 12
 			default:
-				if tokenKeyword(element.Token) {
+				if token.IsKeyword(element.Token) {
 					kind = 8
-				} else if tokenOperator(element.Token) {
-					kind = 12
 				}
 			}
 		}
@@ -54,109 +84,69 @@ func (e *Engine) SemanticTokens(uri DocumentURI, selected *Range) SemanticTokens
 			continue
 		}
 		span, err := document.Index.Range(element.Span.Start.Offset, element.Span.End.Offset)
-		if err != nil || span.Start.Line != span.End.Line {
+		if err != nil || span.Start.Line != span.End.Line || span.Start == span.End || selected != nil && !RangesOverlap(span, *selected) {
 			continue
 		}
-		if selected != nil && !RangesOverlap(span, *selected) {
-			continue
+		line, col := span.Start.Line-previous.Line, span.Start.Character
+		if line == 0 {
+			col -= previous.Character
 		}
-		values = append(values, semanticToken{line: span.Start.Line, character: span.Start.Character, length: span.End.Character - span.Start.Character, kind: kind})
-	}
-	for _, occurrence := range e.snapshot.occurrences[uri] {
-		span, err := document.Index.Range(occurrence.Name.Span.Start.Offset, occurrence.Name.Span.End.Offset)
-		if err != nil || span.Start.Line != span.End.Line || selected != nil && !RangesOverlap(span, *selected) {
-			continue
-		}
-		kind := 4
-		modifiers := 0
-		if occurrence.Role == ast.NameDefinition {
-			modifiers |= 1
-		}
-		if pkg, ok := e.snapshot.packages[occurrence.ModulePath]; ok {
-			if object, found := pkg.Checked.Info.Objects[occurrence.Object]; found {
-				switch object.Kind {
-				case check.ObjectType:
-					kind = 1
-				case check.ObjectTypeParam:
-					kind = 2
-				case check.ObjectField:
-					kind = 5
-				case check.ObjectFunc:
-					if occurrence.Role == ast.NameSelector {
-						kind = 7
-					} else {
-						kind = 6
-					}
-				case check.ObjectConst:
-					modifiers |= 2
-				}
-			}
-		}
-		values = append(values, semanticToken{line: span.Start.Line, character: span.Start.Character, length: span.End.Character - span.Start.Character, kind: kind, modifiers: modifiers})
-	}
-	sort.SliceStable(values, func(i, j int) bool {
-		if values[i].line != values[j].line {
-			return values[i].line < values[j].line
-		}
-		if values[i].character != values[j].character {
-			return values[i].character < values[j].character
-		}
-		return values[i].kind < values[j].kind
-	})
-	dedup := values[:0]
-	for _, value := range values {
-		if value.length <= 0 {
-			continue
-		}
-		if len(dedup) != 0 && dedup[len(dedup)-1].line == value.line && dedup[len(dedup)-1].character == value.character {
-			dedup[len(dedup)-1] = value
-			continue
-		}
-		dedup = append(dedup, value)
-	}
-	data := make([]uint32, 0, len(dedup)*5)
-	previousLine, previousCharacter := 0, 0
-	for _, value := range dedup {
-		deltaLine := value.line - previousLine
-		deltaCharacter := value.character
-		if deltaLine == 0 {
-			deltaCharacter -= previousCharacter
-		}
-		data = append(data, uint32(deltaLine), uint32(deltaCharacter), uint32(value.length), uint32(value.kind), uint32(value.modifiers))
-		previousLine, previousCharacter = value.line, value.character
+		data = append(data, uint32(line), uint32(col), uint32(span.End.Character-span.Start.Character), uint32(kind), uint32(modifiers))
+		previous = span.Start
 	}
 	return SemanticTokens{ResultID: e.snapshot.resultIDs[uri], Data: data}
 }
 
+func (e *Engine) identifierToken(occurrence indexedOccurrence, info *check.ProgramInfo, parameters map[check.ObjectID]bool) (kind, modifiers int) {
+	kind = 4
+	if occurrence.Role == ast.NameDefinition {
+		modifiers |= 1
+	}
+	object, found := info.Objects[occurrence.Object]
+	if occurrence.Role == ast.NameSelector && strings.HasPrefix(occurrence.Key, "export|") {
+		if dep := e.snapshot.packages[occurrence.Symbol.ModulePath].Checked.Info; dep != nil {
+			object, found = dep.Lookup(dep.PackageScope, occurrence.Name.Text)
+		}
+	}
+	switch {
+	case strings.HasPrefix(occurrence.Key, "field|"):
+		kind = 5
+	case strings.HasPrefix(occurrence.Key, "method|"):
+		kind = 7
+	case !found && occurrence.Role == ast.NameDefinition && occurrence.Name.Text == info.Package:
+		kind = 0
+	case found:
+		switch object.Kind {
+		case check.ObjectImport:
+			kind = 0
+		case check.ObjectVar:
+			if parameters[object.ID] {
+				kind = 3
+			}
+		case check.ObjectType:
+			kind = 1
+		case check.ObjectTypeParam:
+			kind = 2
+		case check.ObjectField:
+			kind = 5
+		case check.ObjectFunc:
+			kind = 6
+		case check.ObjectConst:
+			modifiers |= 2
+		}
+	}
+	return kind, modifiers
+}
+
 func RangesOverlap(left, right Range) bool {
+	if right.Start == right.End {
+		return !positionLess(right.Start, left.Start) && !positionLess(left.End, right.Start)
+	}
 	return positionLess(left.Start, right.End) && positionLess(right.Start, left.End)
 }
 
 func positionLess(left, right Position) bool {
 	return left.Line < right.Line || left.Line == right.Line && left.Character < right.Character
-}
-
-func tokenKeyword(kind token.Kind) bool {
-	switch kind {
-	case token.Break, token.Case, token.Chan, token.Const, token.Continue, token.Default,
-		token.Defer, token.Else, token.Fallthrough, token.For, token.Func, token.Go,
-		token.Goto, token.If, token.Import, token.Interface, token.Map, token.Package,
-		token.Range, token.Return, token.Select, token.Struct, token.Switch, token.Type, token.Var:
-		return true
-	default:
-		return false
-	}
-}
-
-func tokenOperator(kind token.Kind) bool {
-	switch kind {
-	case token.Add, token.Sub, token.Mul, token.Quo, token.Rem, token.And, token.Or, token.Xor,
-		token.Shl, token.Shr, token.AndNot, token.Assign, token.Define, token.Eq, token.Ne,
-		token.Lt, token.Le, token.Gt, token.Ge, token.Land, token.Lor, token.Not, token.Arrow:
-		return true
-	default:
-		return false
-	}
 }
 
 func (e *Engine) FoldingRanges(uri DocumentURI) []FoldingRange {
@@ -226,92 +216,4 @@ func (e *Engine) SelectionRanges(uri DocumentURI, positions []Position) []Select
 		out = append(out, *parent)
 	}
 	return out
-}
-
-func (e *Engine) CodeActions(uri DocumentURI, diagnostics []Diagnostic) []CodeAction {
-	document, exists := e.snapshot.documents[uri]
-	if !exists {
-		return nil
-	}
-	var actions []CodeAction
-	for _, diagnostic := range diagnostics {
-		if diagnostic.Code != "semantic.import.unused" {
-			continue
-		}
-		edit := &WorkspaceEdit{DocumentChanges: []TextDocumentEdit{{
-			TextDocument: VersionedTextDocumentIdentifier{URI: uri, Version: document.Version},
-			Edits:        []TextEdit{{Range: diagnostic.Range, NewText: ""}},
-		}}}
-		actions = append(actions, CodeAction{Title: "Remove unused import", Kind: "quickfix", Diagnostics: []Diagnostic{diagnostic}, Edit: edit})
-	}
-	if edits, err := e.Format(uri); err == nil && len(edits) != 0 {
-		workspaceEdit := &WorkspaceEdit{DocumentChanges: []TextDocumentEdit{{
-			TextDocument: VersionedTextDocumentIdentifier{URI: uri, Version: document.Version}, Edits: edits,
-		}}}
-		actions = append(actions, CodeAction{Title: "Format document", Kind: "source.format", Diagnostics: diagnostics, Edit: workspaceEdit, Data: "format|" + string(uri)})
-	}
-	if edits, err := e.OrganizeImports(uri); err == nil && len(edits) != 0 {
-		workspaceEdit := &WorkspaceEdit{DocumentChanges: []TextDocumentEdit{{
-			TextDocument: VersionedTextDocumentIdentifier{URI: uri, Version: document.Version}, Edits: edits,
-		}}}
-		actions = append(actions, CodeAction{Title: "Organize imports", Kind: "source.organizeImports", Edit: workspaceEdit, Data: "imports|" + string(uri)})
-	}
-	return actions
-}
-
-func (e *Engine) ResolveCodeAction(action CodeAction) CodeAction {
-	if action.Edit != nil || action.Data == "" {
-		return action
-	}
-	parts := strings.SplitN(action.Data, "|", 2)
-	if len(parts) != 2 {
-		return action
-	}
-	uri := DocumentURI(parts[1])
-	var edits []TextEdit
-	var err error
-	if parts[0] == "imports" {
-		edits, err = e.OrganizeImports(uri)
-	} else {
-		edits, err = e.Format(uri)
-	}
-	if err != nil || len(edits) == 0 {
-		return action
-	}
-	document := e.snapshot.documents[uri]
-	action.Edit = &WorkspaceEdit{DocumentChanges: []TextDocumentEdit{{TextDocument: VersionedTextDocumentIdentifier{URI: document.Identity.URI, Version: document.Version}, Edits: edits}}}
-	return action
-}
-
-func (e *Engine) OrganizeImports(uri DocumentURI) ([]TextEdit, error) {
-	document, ok := e.snapshot.documents[uri]
-	if !ok {
-		return nil, ErrDocumentNotFound
-	}
-	type byteRange struct{ start, end int }
-	var removals []byteRange
-	for _, diagnostic := range e.snapshot.diagnostics[uri] {
-		if diagnostic.Code != "semantic.import.unused" {
-			continue
-		}
-		start, startErr := document.Index.Offset(diagnostic.Range.Start)
-		end, endErr := document.Index.Offset(diagnostic.Range.End)
-		if startErr == nil && endErr == nil && start < end {
-			removals = append(removals, byteRange{start: start, end: end})
-		}
-	}
-	if len(removals) == 0 {
-		return nil, nil
-	}
-	sort.Slice(removals, func(i, j int) bool { return removals[i].start > removals[j].start })
-	text := document.Text
-	for _, removal := range removals {
-		text = text[:removal.start] + text[removal.end:]
-	}
-	formatted := format.Source(document.Identity.ModulePath, document.Identity.Path, text)
-	if source.HasErrors(formatted.Diagnostics) || formatted.Text == document.Text {
-		return nil, nil
-	}
-	whole, _ := document.Index.Range(0, len(document.Text))
-	return []TextEdit{{Range: whole, NewText: formatted.Text}}, nil
 }

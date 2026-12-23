@@ -51,6 +51,32 @@ service Clock { Now() returns (value int64 = 1); }`)
 	}
 }
 
+func TestRPCGenerateNamespaceSiblings(t *testing.T) {
+	dir := t.TempDir()
+	const header = `syntax = "mrpc/v1"; namespace shop.v1; option mgo_package = "shop"; `
+	writeCommandFile(t, dir, "api/item.mrpc", header+`message Item { id int64 = 1; }`)
+	writeCommandFile(t, dir, "api/cart.mrpc", header+`message Cart { value Item = 1; }`)
+	writeCommandFile(t, dir, "api/unrelated.mrpc", `syntax = "mrpc/v1"; namespace other.v1; message Item {}`)
+	env := testCommandEnvironment(t, dir)
+	generate := func(inputs ...string) []byte {
+		t.Helper()
+		if err := runRPC(env, append([]string{"generate", "-mgo-out", "shop.mgo"}, inputs...), io.Discard, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, "shop.mgo"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	want := generate("api/cart.mrpc", "api/item.mrpc")
+	for _, file := range []string{"./api/cart.mrpc", "api/item.mrpc"} {
+		if !bytes.Equal(generate("-siblings", file), want) {
+			t.Fatalf("generation from %s differs from explicit roots", file)
+		}
+	}
+}
+
 func TestRPCGenerateRustFailurePreservesAllOutputs(t *testing.T) {
 	if _, err := exec.LookPath("rustfmt"); err != nil {
 		t.Skip("Rust formatting tool is not installed")

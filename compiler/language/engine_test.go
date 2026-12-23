@@ -81,7 +81,7 @@ func TestGenericMethodDefinitionAndHover(t *testing.T) {
 		t.Fatalf("method definitions: %+v", definitions)
 	}
 	hover := engine.Hover(uri, use)
-	if hover == nil || !strings.Contains(hover.Contents.Value, "T Any") {
+	if hover == nil || !strings.Contains(hover.Contents.Value, "Echo[T any](value T) T") {
 		t.Fatalf("method hover: %+v", hover)
 	}
 }
@@ -118,7 +118,7 @@ func TestPromotedFieldDefinitionUsesDeclaringType(t *testing.T) {
 		if len(definitions) != 1 || definitions[0].Range.Start.Line != 1 || definitions[0].URI != uri {
 			t.Fatalf("promoted field definition at %d: %+v", offset, definitions)
 		}
-		if hover := engine.Hover(uri, position); hover == nil || !strings.Contains(hover.Contents.Value, "X Int") {
+		if hover := engine.Hover(uri, position); hover == nil || !strings.Contains(hover.Contents.Value, "X int") {
 			t.Fatalf("promoted field hover: %+v", hover)
 		}
 	}
@@ -147,7 +147,7 @@ func TestImportedPromotedFieldDefinitionAndHover(t *testing.T) {
 		if len(definitions) != 1 || definitions[0].Range.Start.Line != 1 || definitions[0].URI != "file:///example/lib/lib.mgo" {
 			t.Fatalf("imported field definition at %d: %+v", offset, definitions)
 		}
-		if hover := engine.Hover(uri, position); hover == nil || !strings.Contains(hover.Contents.Value, "X Int") {
+		if hover := engine.Hover(uri, position); hover == nil || !strings.Contains(hover.Contents.Value, "X int") {
 			t.Fatalf("imported field hover: %+v", hover)
 		}
 	}
@@ -211,7 +211,7 @@ func TestSelectionRangesFollowExpressionBlockAndFunction(t *testing.T) {
 	}
 }
 
-func testEngine(t *testing.T, text string) (*Engine, DocumentURI) {
+func testEngine(t testing.TB, text string) (*Engine, DocumentURI) {
 	t.Helper()
 	set, err := workspace.NewMemorySourceSet([]workspace.SourcePackage{{
 		ModulePath: "example", Files: []source.File{{Path: "main.mgo", Text: text}},
@@ -271,26 +271,12 @@ func TestEngineIndexesDependenciesAsReadOnlyDocuments(t *testing.T) {
 	if len(snapshot.documents) != 2 {
 		t.Fatalf("documents = %#v", snapshot.documents)
 	}
-	editable := 0
-	for _, value := range snapshot.editable {
-		if value {
-			editable++
-		}
-	}
-	if editable != 1 {
-		t.Fatalf("editable documents = %#v", snapshot.editable)
-	}
-	if _, ok := snapshot.packages["dependency"]; !ok {
-		t.Fatalf("dependency missing from analysis packages: %#v", snapshot.packages)
-	}
-	var rootURI DocumentURI
-	for uri, editable := range snapshot.editable {
-		if editable {
-			rootURI = uri
-		}
+	rootURI, _, ok := snapshot.Document("example", "main.mgo")
+	if !ok || !snapshot.IsEditable(rootURI) {
+		t.Fatal("missing editable main.mgo")
 	}
 	definitions := engine.Definition(rootURI, Position{Line: 2, Character: 31})
-	if len(definitions) != 1 || !strings.HasPrefix(string(definitions[0].URI), "mini-go://dependency/") {
+	if len(definitions) != 1 || snapshot.IsEditable(definitions[0].URI) || !strings.HasPrefix(string(definitions[0].URI), "mini-go://dependency/") {
 		t.Fatalf("dependency definitions = %#v", definitions)
 	}
 }
@@ -337,7 +323,7 @@ func TestEngineUsesCatalogDocumentation(t *testing.T) {
 	completion := engine.Completion(uri, use)
 	found := false
 	for _, item := range completion.Items {
-		if item.Label == "Value" && strings.Contains(item.Documentation.Value, "documented result") {
+		if item.Label == "Value" && strings.Contains(engine.ResolveCompletion(item).Documentation.Value, "documented result") {
 			found = true
 		}
 	}
@@ -415,24 +401,21 @@ func TestEngineMutationCommitsStoreAndSnapshotTogether(t *testing.T) {
 	if _, exists := engine.store.Document(invalid.URI); exists {
 		t.Fatal("failed mutation changed the document store")
 	}
-	if _, exists := engine.editable[invalid.URI]; exists {
-		t.Fatal("failed mutation changed the editable document set")
-	}
 
 	created := DocumentIdentity{URI: "file:///created.mgo", ModulePath: "example", Path: "created.mgo"}
 	if err := engine.Open(created, 1, "package main\nfunc created() {}\n"); err != nil {
 		t.Fatal(err)
 	}
-	if !engine.Snapshot().editable[created.URI] {
+	if !engine.Snapshot().IsEditable(created.URI) {
 		t.Fatal("new workspace source is not editable")
 	}
 	if err := engine.Close(created.URI); err != nil {
 		t.Fatal(err)
 	}
-	if _, exists := engine.Snapshot().documents[created.URI]; exists {
+	if _, exists := engine.Snapshot().LookupDocument(created.URI); exists {
 		t.Fatal("closing a new overlay retained the document")
 	}
-	if _, exists := engine.editable[created.URI]; exists {
+	if engine.Snapshot().IsEditable(created.URI) {
 		t.Fatal("closing a new overlay retained editable state")
 	}
 }
@@ -449,19 +432,14 @@ func TestEngineOrganizesUnusedImports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var uri DocumentURI
-	for candidate, document := range engine.Snapshot().documents {
-		if document.Identity.ModulePath == "example" {
-			uri = candidate
-		}
-	}
+	uri, _, _ := engine.Snapshot().Document("example", "main.mgo")
 	edits, err := engine.OrganizeImports(uri)
 	if err != nil || len(edits) != 1 || strings.Contains(edits[0].NewText, "example/dep") {
 		t.Fatalf("organize imports = %+v, %v", edits, err)
 	}
 }
 
-func TestEngineReusesUnchangedPackageSnapshot(t *testing.T) {
+func TestEngineInvalidatesOnlyAffectedPackages(t *testing.T) {
 	set, err := workspace.NewMemorySourceSet([]workspace.SourcePackage{
 		{ModulePath: "example/dep", Files: []source.File{{Path: "dep/dep.mgo", Text: "package dep\nfunc Value() int { return 1 }\n"}}},
 		{ModulePath: "example", Files: []source.File{{Path: "main.mgo", Text: "package main\nimport \"example/dep\"\nfunc main() { _ = dep.Value() }\n"}}},
@@ -473,43 +451,19 @@ func TestEngineReusesUnchangedPackageSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var root Document
-	for _, document := range engine.Snapshot().documents {
-		if document.Identity.ModulePath == "example" {
-			root = document
-		}
-	}
+	_, root, _ := engine.Snapshot().Document("example", "main.mgo")
 	if err := engine.Open(root.Identity, 1, root.Text+"\n"); err != nil {
 		t.Fatal(err)
 	}
-	if engine.Snapshot().reusedPackages != 1 || engine.Snapshot().checkedPackages != 1 {
-		t.Fatalf("snapshot reuse: reused=%d checked=%d", engine.Snapshot().reusedPackages, engine.Snapshot().checkedPackages)
+	if checked, reused := engine.Snapshot().ReuseStats(); reused != 1 || checked != 1 {
+		t.Fatalf("snapshot reuse: reused=%d checked=%d", reused, checked)
 	}
-}
-
-func TestEngineInvalidatesDependentPackageWhenExportChanges(t *testing.T) {
-	set, err := workspace.NewMemorySourceSet([]workspace.SourcePackage{
-		{ModulePath: "example/dep", Files: []source.File{{Path: "dep/dep.mgo", Text: "package dep\nfunc Value() int { return 1 }\n"}}},
-		{ModulePath: "example", Files: []source.File{{Path: "main.mgo", Text: "package main\nimport \"example/dep\"\nfunc main() { _ = dep.Value() }\n"}}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	engine, err := NewEngine(Config{Root: "example", Sources: set})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var dependency Document
-	for _, document := range engine.Snapshot().documents {
-		if document.Identity.ModulePath == "example/dep" {
-			dependency = document
-		}
-	}
+	_, dependency, _ := engine.Snapshot().Document("example/dep", "dep/dep.mgo")
 	if err := engine.Open(dependency.Identity, 1, "package dep\nfunc Value() string { return \"one\" }\n"); err != nil {
 		t.Fatal(err)
 	}
-	if engine.Snapshot().reusedPackages != 0 || engine.Snapshot().checkedPackages != 2 {
-		t.Fatalf("snapshot invalidation: reused=%d checked=%d", engine.Snapshot().reusedPackages, engine.Snapshot().checkedPackages)
+	if checked, reused := engine.Snapshot().ReuseStats(); reused != 0 || checked != 2 {
+		t.Fatalf("snapshot invalidation: reused=%d checked=%d", reused, checked)
 	}
 }
 
@@ -550,7 +504,7 @@ func TestEngineSignatureHelpUsesInnermostCallAndSemanticRange(t *testing.T) {
 		t.Fatal(err)
 	}
 	help := engine.SignatureHelp(uri, cursor)
-	if help == nil || len(help.Signatures) != 1 || !strings.HasPrefix(help.Signatures[0].Label, "inner ") || help.ActiveParameter != 1 {
+	if help == nil || len(help.Signatures) != 1 || help.Signatures[0].Label != "inner(left int, right int) int" || len(help.Signatures[0].Parameters) != 2 || help.ActiveParameter != 1 {
 		t.Fatalf("signature help = %#v", help)
 	}
 	start := strings.LastIndex(text, "inner(1")
@@ -585,12 +539,14 @@ func TestEngineSelectorCompletionUsesReceiverType(t *testing.T) {
 func TestEngineSymbolKindsUseSemanticObjects(t *testing.T) {
 	engine, uri := testEngine(t, "package main\ntype record struct { Value int }\nconst Limit = 1\nvar Current int\nfunc (record) Read() int { return 1 }\nfunc Run() {}\nfunc main() {}\n")
 	want := map[string]int{"record": 23, "Value": 8, "Limit": 14, "Current": 13, "Read": 6, "Run": 12}
-	for _, symbol := range engine.DocumentSymbols(uri) {
-		if kind, exists := want[symbol.Name]; exists {
-			if symbol.Kind != kind {
-				t.Errorf("document symbol %s kind = %d, want %d", symbol.Name, symbol.Kind, kind)
+	for _, parent := range engine.DocumentSymbols(uri) {
+		for _, symbol := range append([]DocumentSymbol{parent}, parent.Children...) {
+			if kind, exists := want[symbol.Name]; exists {
+				if symbol.Kind != kind {
+					t.Errorf("document symbol %s kind = %d, want %d", symbol.Name, symbol.Kind, kind)
+				}
+				delete(want, symbol.Name)
 			}
-			delete(want, symbol.Name)
 		}
 	}
 	if len(want) != 0 {
@@ -609,17 +565,21 @@ func TestEngineSymbolKindsUseSemanticObjects(t *testing.T) {
 }
 
 func BenchmarkEngineLocalEdit(b *testing.B) {
-	set, _ := workspace.NewMemorySourceSet([]workspace.SourcePackage{{ModulePath: "example", Files: []source.File{{Path: "main.mgo", Text: "package main\nfunc main() { value := 1; _ = value }\n"}}}})
-	engine, _ := NewEngine(Config{Root: "example", Sources: set})
-	var document Document
-	for _, document = range engine.Snapshot().documents {
+	const text = "package main\nfunc main() { value := 1; _ = value }\n"
+	engine, uri := testEngine(b, text)
+	doc := engine.Snapshot().documents[uri]
+	if err := engine.Open(doc.Identity, 1, text); err != nil {
+		b.Fatal(err)
 	}
-	b.ResetTimer()
-	for iteration := 1; iteration <= b.N; iteration++ {
-		text := document.Text
-		if iteration%2 == 0 {
-			text += "\n"
+	version := 1
+	for b.Loop() {
+		version++
+		edit := ContentChange{Text: text}
+		if version%2 == 0 {
+			edit.Text += "\n"
 		}
-		_ = engine.Open(document.Identity, iteration, text)
+		if err := engine.Change(uri, version, []ContentChange{edit}); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

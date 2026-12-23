@@ -174,11 +174,15 @@ type DebugSnapshot struct {
 }
 
 type debugReference struct {
+	children map[int]int
+	entries  map[vmMapKey]vmMapEntry
+	keys     []vmMapKey
 	bindings []debugLocal
 	value    *vmValue
 }
 
 type debugInspection struct {
+	scopes     map[int][]DebugScope
 	epoch      uint64
 	hasSymbols bool
 	snapshot   DebugSnapshot
@@ -251,6 +255,9 @@ func (e *Execution) DebugScopes(frameID int) ([]DebugScope, error) {
 	if !frame.hasSymbols {
 		return nil, ErrDebugSymbolsUnavailable
 	}
+	if cached, ok := e.debugInspection.scopes[frameID]; ok {
+		return append([]DebugScope(nil), cached...), nil
+	}
 	groups := []struct {
 		name   string
 		values []debugLocal
@@ -266,6 +273,10 @@ func (e *Execution) DebugScopes(frameID int) ([]DebugScope, error) {
 		}
 		result = append(result, DebugScope{Name: group.name, VariablesReference: reference, NamedVariables: len(group.values)})
 	}
+	if e.debugInspection.scopes == nil {
+		e.debugInspection.scopes = map[int][]DebugScope{}
+	}
+	e.debugInspection.scopes[frameID] = append([]DebugScope(nil), result...)
 	return result, nil
 }
 
@@ -288,31 +299,57 @@ func (e *Execution) DebugVariables(reference, start, count int) ([]DebugVariable
 	if start < 0 || count < 0 {
 		return nil, errors.New("debug variable range must be non-negative")
 	}
-	var values []debugLocal
-	if entry.bindings != nil {
-		values = entry.bindings
-	} else if entry.value != nil {
-		values = debugValueChildren(*entry.value)
+	length := len(entry.bindings)
+	var data any
+	if entry.value != nil {
+		data = entry.value.materializedData()
+		length = debugChildCount(data)
 	}
-	if start > len(values) {
-		start = len(values)
-	}
-	end := len(values)
-	if count > 0 && count < end-start {
+	start = min(start, length)
+	end := length
+	if count > 0 && count < length-start {
 		end = start + count
 	}
 	result := make([]DebugVariable, 0, end-start)
-	for _, binding := range values[start:end] {
-		variable := DebugVariable{Name: binding.Name, Type: types.DisplayTypeText(binding.Type), Value: debugValueText(binding.Value)}
-		children := debugValueChildren(binding.Value)
-		if len(children) != 0 {
-			childReference := 0
-			identity, reusable := debugValueIdentity(binding.Value)
-			if reusable {
+	for i := start; i < end; i++ {
+		var name, typ string
+		var value vmValue
+		switch v := data.(type) {
+		case *vmSlice:
+			name, value = "["+strconv.Itoa(i)+"]", v.valueAt(i)
+		case *vmArray:
+			name, value = "["+strconv.Itoa(i)+"]", v.valueAt(i)
+		case *vmStruct:
+			f := v.schema.fields[i]
+			name = f.Name
+			var ok bool
+			if value, ok = v.fieldAt(i); !ok {
+				value = zeroVMValue(f.RuntimeType.String())
+			}
+		case *vmMap:
+			if entry.entries == nil {
+				entry.entries = v.snapshot()
+				entry.keys = sortedVMMapKeys(entry.entries)
+				e.debugInspection.references[reference] = entry
+			}
+			item := entry.entries[entry.keys[i]]
+			name, value = "["+debugValueText(item.Key)+"]", item.Value
+		default:
+			b := entry.bindings[i]
+			name, value, typ = b.Name, b.Value, b.Type
+		}
+		if typ == "" {
+			typ = value.Type.String()
+		}
+		variable := DebugVariable{Name: name, Type: types.DisplayTypeText(typ), Value: debugValueText(value)}
+		childData := value.materializedData()
+		if children := debugChildCount(childData); children > 0 {
+			childReference := entry.children[i]
+			identity, reusable := debugValueIdentity(value)
+			if reusable && childReference == 0 {
 				childReference = e.debugInspection.objects[identity]
 			}
 			if childReference == 0 {
-				value := binding.Value
 				var err error
 				childReference, err = e.addDebugReference(debugReference{value: &value})
 				if err != nil {
@@ -320,14 +357,20 @@ func (e *Execution) DebugVariables(reference, start, count int) ([]DebugVariable
 				}
 				if reusable {
 					e.debugInspection.objects[identity] = childReference
+				} else {
+					if entry.children == nil {
+						entry.children = map[int]int{}
+						e.debugInspection.references[reference] = entry
+					}
+					entry.children[i] = childReference
 				}
 			}
 			variable.VariablesReference = childReference
-			switch binding.Value.materializedData().(type) {
+			switch childData.(type) {
 			case *vmArray, *vmSlice:
-				variable.IndexedVariables = len(children)
+				variable.IndexedVariables = children
 			default:
-				variable.NamedVariables = len(children)
+				variable.NamedVariables = children
 			}
 		}
 		result = append(result, variable)
@@ -366,38 +409,24 @@ func debugValueIdentity(value vmValue) (debugObjectIdentity, bool) {
 	}
 }
 
-func debugValueChildren(value vmValue) []debugLocal {
-	var result []debugLocal
-	switch data := value.materializedData().(type) {
+func debugChildCount(data any) int {
+	switch v := data.(type) {
 	case *vmSlice:
-		for index, item := range data.values() {
-			result = append(result, debugLocal{ID: strconv.Itoa(index), Name: fmt.Sprintf("[%d]", index), Type: item.Type.String(), Value: item})
+		if v != nil {
+			return v.Len
 		}
 	case *vmArray:
-		values := data.values()
-		for index, item := range values {
-			result = append(result, debugLocal{ID: strconv.Itoa(index), Name: fmt.Sprintf("[%d]", index), Type: item.Type.String(), Value: item})
+		if v != nil {
+			return v.Len
 		}
 	case *vmStruct:
-		if data == nil || data.schema == nil {
-			return nil
-		}
-		for index, field := range data.schema.fields {
-			value := zeroVMValue(field.RuntimeType.String())
-			if stored, ok := data.fieldAt(index); ok {
-				value = stored
-			}
-			result = append(result, debugLocal{ID: field.Name, Name: field.Name, Type: value.Type.String(), Value: value})
+		if v != nil && v.schema != nil {
+			return len(v.schema.fields)
 		}
 	case *vmMap:
-		if data == nil {
-			return nil
-		}
-		snapshot := data.snapshot()
-		for _, key := range sortedVMMapKeys(snapshot) {
-			entry := snapshot[key]
-			result = append(result, debugLocal{ID: key.Text, Name: "[" + debugValueText(entry.Key) + "]", Type: entry.Value.Type.String(), Value: entry.Value})
+		if v != nil {
+			return v.length()
 		}
 	}
-	return result
+	return 0
 }

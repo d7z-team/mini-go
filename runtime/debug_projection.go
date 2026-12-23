@@ -233,6 +233,7 @@ func projectEventKind(kind debugEventKind) EventKind {
 
 func projectDebugFrame(frame debugFrame) Frame {
 	return Frame{
+		SourceHash: frame.SourceHash, SymbolsHash: frame.SymbolsHash,
 		Generation:         frame.Generation,
 		ProgramHash:        frame.ProgramHash,
 		ExecutionContextID: frame.ExecutionContextID,
