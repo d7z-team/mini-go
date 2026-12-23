@@ -9,6 +9,11 @@
 - [compiler](compiler/) 按输入快照检查类型、优化、编译并链接入口。类型语义归 [compiler/types](compiler/types/)，镜像和调试符号契约归 [runtime/bytecode](runtime/bytecode/)。
 - [Go](runtime/)、[Rust](playground/runtime-rust/README.md) 和 [TypeScript](playground/runtime-typescript/README.md) 加载同一格式的[执行镜像](USAGE.md#导出执行镜像)。独立符号通过 `program_hash` 匹配镜像。
 
+## 编辑与调试
+
+- [compiler/language](compiler/language/) 从源码快照提供诊断、导航和编辑。[compiler/service](compiler/service/) 提供嵌入式会话，[tooling/lsp](tooling/lsp/) 处理协议和文档同步。契约缓冲区独立于 Mini-Go 导入图，解析与校验复用 [tooling/mrpc](tooling/mrpc/)。
+- [tooling/dap](tooling/dap/) 将断点、单步和变量请求映射到运行时的暂停状态。[CLI](cmd/mini-go/) 负责加载项目，[VS Code 扩展](vscode-ext/README.md) 管理各工作区的客户端、命令和调试配置。
+
 ## 执行状态与生命周期
 
 | 对象 | 持有的状态 |
@@ -30,10 +35,6 @@
 VM 通过 [ffi.Bridge](ffi/ffi.go) 调用宿主。每个实例拥有独立会话，异步结果经所属实例的事件队列交付。
 [MRPC 生成器](tooling/mrpc/gen/)从独立的 `.mrpc` 契约生成各端绑定，`.mgo` 绑定与应用源码一起编译。
 
-- [extension.Set](extension/extension.go) 分别为编译器提供源码、为宿主创建服务。只有链接进镜像的包才会引入必需能力。
-- [stdlib/host](stdlib/host/) 按[嵌入方或 CLI 的配置](USAGE.md#宿主能力)装配和关闭 provider，向实例声明本地能力。
-- [rpc.Host](rpc/host.go) 接入 FFI，管理会话和共享预算。[RouteSet](rpc/route_set.go) 管理绑定、资源引用与待决结果。
-- [Endpoint](rpc/endpoint.go) 管理连接、分片、流量控制和远端租约。
-- [Router](rpc/router/) 选择服务实例并映射资源引用。[Gateway](rpc/gateway/) 管理服务发布与连接准入。
+[extension.Set](extension/extension.go) 提供编译源码和宿主服务工厂。[stdlib/host](stdlib/host/) 按[宿主配置](USAGE.md#宿主能力)装配和关闭 provider。
 
-调用、结果交付和连接排空见 [RPC 指南](RPC.md)。
+[rpc.Host](rpc/host.go) 管理会话和共享预算，[RouteSet](rpc/route_set.go) 持有绑定、资源引用与待决结果。跨进程时，[Endpoint](rpc/endpoint.go) 负责传输和流量控制，[Router](rpc/router/) 选择实例并映射资源，[Gateway](rpc/gateway/) 管理发布与准入。调用与关闭流程见 [RPC 指南](RPC.md)。

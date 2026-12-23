@@ -1,7 +1,7 @@
 # Go 语言差分语料
 
 在仓库根执行 `make test-language-oracle`。用 `ORACLE=valid/generic_names.mgo` 等参数按相对路径前缀或用例名片段筛选。
-[对照脚本](../../../scripts/language-oracle.sh)让 Mini-Go 直接读取 `.mgo`，Go 1.27.5 读取仅更改后缀的 `.go` 副本。
+[对照脚本](../../../scripts/language-oracle.sh)让 Mini-Go 直接读取 `.mgo`，脚本选定的 Go 工具链读取仅更改后缀的 `.go` 副本。
 可运行用例需有确定的输出，分别对照 O0、O1、O2 的结果。
 
 | 目录 | 新增用例 |
