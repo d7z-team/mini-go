@@ -20,8 +20,9 @@ go install "github.com/d7z-team/mini-go/cmd/mini-go@${version##*.g}"
 | `@d7z-team/mini-go` | 加载 bytecode、运行实例、宿主调用和热更新 |
 | `@d7z-team/mini-go/tools` | 对预编译程序创建或连接调试会话 |
 | `@d7z-team/mini-go/rpc` | 连接 WebSocket MRPC 服务 |
+| `@d7z-team/mini-go/worker` | 在自定义 Worker 中装配库指令 |
 
-同一个公开入口会根据 Node.js 或浏览器的 ESM 条件选择对应实现。应用不需要直接导入 Worker 文件。
+各入口按 Node.js 或浏览器的 ESM 条件选择实现。`createRuntime` 默认启动包内的 Worker。
 
 ## 运行 bytecode
 
@@ -83,9 +84,8 @@ try {
 
 直接使用静态服务器时，将包内 `dist/browser/`、`dist/chunks/` 和 `dist/assets/` 按原相对位置一起部署。
 例如部署到 `/sdk/` 时，可以在模块脚本中从 `/sdk/browser/index.js` 导入 `createRuntime`。
-RPC 和调试入口分别为 `/sdk/browser/rpc.js`、`/sdk/browser/tools.js`。也可用 import map 将包名及两个子路径映射到这些 URL。
-入口会按相对路径加载代码块和 Worker。`createRuntime` 的 `workerUrl` 可指定自托管的 VM Worker 地址。
-业务镜像和调试文件可独立部署。
+同目录的 `rpc.js`、`tools.js` 和 `worker.js` 分别提供 RPC、调试和自定义 Worker 的入口。
+页面可用 import map 映射包名。自定义模块 Worker 内直接导入对应 URL。业务镜像和调试文件可独立部署。
 
 ## 宿主能力
 
@@ -124,6 +124,11 @@ const options: Options = {
 `createRuntime(image, { load: { supportedExtensions: ["find_byte"] } })` 将实例的可选计算操作限定为字节查找。
 可用集合取本端实际实现与配置集合的交集，其他计算路径使用源码回退。空数组选择源码回退，省略选项使用本端实际实现的操作。
 热补丁保留实例策略。参见[手写 VM 汇编](../../USAGE.md#手写-vm-汇编)。
+
+[依赖库指令](../../USAGE.md#依赖库指令)在可信的[自定义 Worker](tests/fixtures/package/worker.ts) 中用 `startRuntimeWorker` 注册。
+处理器同步使用 `OpFrame`，`bits` 读取标量，`read` 按索引和字段路径读取元素，位值使用 `bigint`。
+将编译好的入口传给 `createRuntime(image, { workerUrl: new URL("./worker.js", import.meta.url) })`。
+设置 `supportedExtensions` 时，库指令使用完整键。
 
 ## 调试预编译程序
 

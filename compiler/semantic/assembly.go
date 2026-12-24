@@ -24,28 +24,40 @@ func (a *analyzer) analyzeInstruction(expr *ast.Expression) ExprInfo {
 	if expr.Name == "has_ops" {
 		return asmResults([]types.TypeRef{types.Builtin(types.PrimitiveBool)})
 	}
-	op, _ := bytecode.ParseOpcode(expr.Name)
-	descriptor, ok := (bytecode.Instruction{Op: op}).OperationContract()
-	if !ok || descriptor.Compute == 0 {
-		a.addDiagnostic("semantic.asm.op", "unknown assembly instruction "+expr.Name, expr.Span)
-		return ExprInfo{}
+	scope := a.info.NodeScopes[expr.NodeID]
+	var signature types.FunctionSignature
+	contract, extension := a.resolveInstruction(expr, scope)
+	if extension {
+		signature = contract.Signature()
+	} else {
+		op, _ := bytecode.ParseOpcode(expr.Name)
+		descriptor, ok := (bytecode.Instruction{Op: op}).OperationContract()
+		if !ok || descriptor.Compute == 0 {
+			a.addDiagnostic("semantic.asm.op", "unknown assembly instruction "+expr.Name, expr.Span)
+			return ExprInfo{}
+		}
+		ref, err := a.parser.Parse(descriptor.Signature)
+		if err != nil {
+			a.addDiagnostic("semantic.asm.type", err.Error(), expr.Span)
+			return ExprInfo{}
+		}
+		signature, _ = a.info.Relations.View(ref).Function()
+		a.info.IntrinsicCalls[expr.NodeID] = descriptor
 	}
-	ref, err := a.parser.Parse(descriptor.Signature)
-	if err != nil {
-		a.addDiagnostic("semantic.asm.type", err.Error(), expr.Span)
-		return ExprInfo{}
-	}
-	signature, _ := a.info.Relations.View(ref).Function()
-	targets := make([]types.TypeRef, len(signature.Params))
-	for i, param := range signature.Params {
-		targets[i] = param.Type
-	}
-	if len(expr.Args) != len(targets) {
+	if len(expr.Args) != len(signature.Params) {
 		a.addDiagnostic("semantic.asm.arity", "wrong operand count for "+expr.Name, expr.Span)
 	} else {
+		targets := make([]types.TypeRef, len(signature.Params))
+		for i, param := range signature.Params {
+			targets[i] = param.Type
+			if extension && contract.Inputs[i].Immediate {
+				if _, ok := a.evaluateConstantExpression(expr.Args[i], scope); !ok {
+					a.addDiagnostic("semantic.asm.immediate", "expected constant operand", expr.Args[i].Span)
+				}
+			}
+		}
 		a.validateAssignments(expr.Args, targets)
 	}
-	a.info.IntrinsicCalls[expr.NodeID] = descriptor
 	a.info.Calls[expr.NodeID] = CallInfo{Kind: CallIntrinsic, Signature: signature}
 	return asmResults(signature.Results)
 }
@@ -128,6 +140,9 @@ func (a *analyzer) resolveAssembly(program *ast.Program) {
 		return e
 	}
 	accumulate := func(expr *ast.Expression, ops []string) []string {
+		if key := a.info.InstructionUses[expr.NodeID]; expr.Kind == ast.ExprInstruction && key != "" {
+			ops = append(ops, key)
+		}
 		if d, ok := a.info.IntrinsicCalls[expr.NodeID]; ok && d.Compute != 0 {
 			ops = append(ops, d.Compute.String())
 		}
@@ -209,6 +224,10 @@ func (a *analyzer) resolveAssembly(program *ast.Program) {
 		}
 		for _, operand := range e.Args {
 			arg := base(&operand)
+			if key := a.info.InstructionUses[arg.NodeID]; key != "" {
+				ops = append(ops, key)
+				continue
+			}
 			if target, ok := requirements[a.info.Uses[arg.NodeID]]; ok {
 				used[arg.NodeID] = true
 				ops = append(ops, target...)

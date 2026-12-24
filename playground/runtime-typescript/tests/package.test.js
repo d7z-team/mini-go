@@ -80,27 +80,26 @@ test(
         path.join(directory, "public", name + ".json"),
       );
     }
-    // An installed consumer must release its runtime workers and exit.
-    await exec(process.execPath, ["node.mjs"], {
-      cwd: directory,
-      timeout: 300_000,
-      signal: t.signal,
-    });
+    const asm = path.resolve(packageRoot, "../../testdata/asm");
+    for (const name of ["o0.json", "o2.json"]) {
+      await cp(path.join(asm, name), path.join(directory, "public", name));
+    }
     await cp(
       path.resolve(packageRoot, "../../testdata/rpc/generated/typescript"),
       path.join(directory, "generated"),
       { recursive: true },
     );
+    await cp(path.join(asm, "generated/ops.ts"), path.join(directory, "generated/ops.ts"));
     const tsc = path.join(packageRoot, "node_modules/typescript/bin/tsc");
     for (const [resolution, files] of [
-      ["NodeNext", ["types.ts"]],
-      ["Bundler", ["types.ts", "bindings.ts", "main.ts"]],
+      ["NodeNext", ["types.ts", "worker.ts"]],
+      ["Bundler", ["types.ts", "worker.ts", "bindings.ts", "main.ts"]],
     ]) {
       await exec(
         process.execPath,
         [
           tsc,
-          "--noEmit",
+          ...(resolution === "NodeNext" ? ["--outDir", "compiled"] : ["--noEmit"]),
           "--strict",
           "--target",
           "ES2022",
@@ -113,6 +112,13 @@ test(
         { cwd: directory, signal: t.signal },
       );
     }
+
+    // An installed consumer must release its runtime workers and exit.
+    await exec(process.execPath, ["node.mjs"], {
+      cwd: directory,
+      timeout: 300_000,
+      signal: t.signal,
+    });
 
     const address = await startPeer(t);
     browser = await chromium.launch({ headless: true, timeout: 300_000 });

@@ -488,13 +488,20 @@ impl Instance {
                     .entry(info.scope)
                     .or_default() += 1;
             } else {
-                let opcode = frame
+                let function = frame
                     .revision
                     .program
                     .function(&info.module, &info.function)
-                    .unwrap()
-                    .opcodes[info.pc]
-                    .to_owned();
+                    .unwrap();
+                let opcode = match &function.execution[info.pc] {
+                    crate::program::PreparedInstruction::Extension(id) => {
+                        frame.revision.program.instructions[*id]
+                            .contract
+                            .key
+                            .clone()
+                    }
+                    _ => function.opcodes[info.pc].to_owned(),
+                };
                 self.debug.samples.insert(
                     key,
                     ProfileSample {

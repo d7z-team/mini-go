@@ -78,6 +78,30 @@ func TestProcessShutdownBoundsUncooperativeHost(t *testing.T) {
 	}
 }
 
+func TestLSPCancellationWithOpenStdin(t *testing.T) {
+	// A partial header keeps the server reading while the editor holds stdin open.
+	input, editor := io.Pipe()
+	defer editor.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- runLSP(commandEnvironment{ctx: ctx, stdin: struct{ io.Reader }{input}}, io.Discard)
+	}()
+	if _, err := io.WriteString(editor, "Content-Length: "); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("cancellation waited for the editor to close stdin")
+	}
+}
+
 func TestCommandCleanupKeepsOneIndependentDeadline(t *testing.T) {
 	run, cancel := context.WithCancel(t.Context())
 	environment := commandEnvironment{ctx: run}

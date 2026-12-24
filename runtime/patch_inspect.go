@@ -15,6 +15,7 @@ type ModuleChange struct {
 	Path             string
 	Kind             string
 	Functions        []DeclarationChange
+	Instructions     []DeclarationChange
 	Globals          []DeclarationChange
 	Types            []DeclarationChange
 	Exports          []DeclarationChange
@@ -80,6 +81,7 @@ func ComparePrograms(base, target *Program) (PatchImpact, error) {
 		change.Globals = compareDeclarations(oldGroups[1], newGroups[1])
 		change.Types = compareDeclarations(oldGroups[2], newGroups[2])
 		change.Exports = compareDeclarations(oldGroups[3], newGroups[3])
+		change.Instructions = compareDeclarations(oldGroups[4], newGroups[4])
 		if before == nil || after == nil {
 			change.ConstantsChanged = true
 			change.TypeTableChanged = true
@@ -115,10 +117,13 @@ func ComparePrograms(base, target *Program) (PatchImpact, error) {
 	return out, nil
 }
 
-func patchDeclarations(module *executable) [4]map[string]any {
-	groups := [4]map[string]any{{}, {}, {}, {}}
+func patchDeclarations(module *executable) [5]map[string]any {
+	groups := [5]map[string]any{{}, {}, {}, {}, {}}
 	if module == nil {
 		return groups
+	}
+	for _, op := range module.Artifact.Instructions {
+		groups[4][op.Key] = op.Fingerprint
 	}
 	for _, function := range module.Artifact.Functions {
 		groups[0][function.ID] = function

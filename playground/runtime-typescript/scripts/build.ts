@@ -19,7 +19,12 @@ for (const mode of ["browser", "node"]) {
 }
 const declarations = await rolldown({
   cwd: root,
-  input: { index: "src/index.ts", rpc: "src/rpc/index.ts", tools: "src/tools.ts" },
+  input: {
+    index: "src/index.ts",
+    rpc: "src/rpc/index.ts",
+    tools: "src/tools.ts",
+    worker: "src/runtime/start.browser.ts",
+  },
   plugins: [dts({ generator: "tsc", emitDtsOnly: true })],
 });
 try {

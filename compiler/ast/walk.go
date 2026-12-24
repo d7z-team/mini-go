@@ -108,6 +108,18 @@ func walkNodes(program *Program, block *BlockStmt, visitExpr func(*Expression) b
 			walkFunc(expr.Func)
 		}
 	}
+	walkFields := func(groups ...[]Field) {
+		for _, fields := range groups {
+			for i := range fields {
+				f := &fields[i]
+				if measure != nil {
+					measure(128, f.Name, f.NameID.Text, string(f.Tag), f.Span.Start.File, f.Span.End.File)
+					measure(0, f.NameID.Span.Start.File, f.NameID.Span.End.File)
+				}
+				walkType(&f.Type)
+			}
+		}
+	}
 	walkType = func(typ *TypeExpr) {
 		if typ == nil {
 			return
@@ -126,15 +138,7 @@ func walkNodes(program *Program, block *BlockStmt, visitExpr func(*Expression) b
 		walkType(typ.Elem)
 		walkType(typ.Key)
 		walkExpr(typ.Len)
-		for _, fields := range [][]Field{typ.Params, typ.Results, typ.Fields} {
-			for i := range fields {
-				if measure != nil {
-					measure(128, fields[i].Name, fields[i].NameID.Text, string(fields[i].Tag), fields[i].Span.Start.File, fields[i].Span.End.File)
-					measure(0, fields[i].NameID.Span.Start.File, fields[i].NameID.Span.End.File)
-				}
-				walkType(&fields[i].Type)
-			}
-		}
+		walkFields(typ.Params, typ.Results, typ.Fields)
 		for i := range typ.Methods {
 			walkFunc(&typ.Methods[i])
 		}
@@ -186,15 +190,7 @@ func walkNodes(program *Program, block *BlockStmt, visitExpr func(*Expression) b
 			}
 			walkType(&function.TypeParams[i].Constraint)
 		}
-		for _, fields := range [][]Field{function.Params, function.Results} {
-			for i := range fields {
-				if measure != nil {
-					measure(128, fields[i].Name, fields[i].NameID.Text, string(fields[i].Tag), fields[i].Span.Start.File, fields[i].Span.End.File)
-					measure(0, fields[i].NameID.Span.Start.File, fields[i].NameID.Span.End.File)
-				}
-				walkType(&fields[i].Type)
-			}
-		}
+		walkFields(function.Params, function.Results)
 		walkBlock(&function.Body)
 	}
 	walkDecl = func(decl *Decl) {
@@ -203,6 +199,15 @@ func walkNodes(program *Program, block *BlockStmt, visitExpr func(*Expression) b
 		}
 		if visitSpan != nil {
 			visitSpan(decl.NodeID, decl.Span)
+		}
+		if d := decl.Instruction; d != nil && (measure != nil || decl.Kind == DeclInstruction) {
+			if measure != nil {
+				measure(256, d.NameID.Text, d.NameID.Span.Start.File, d.NameID.Span.End.File, d.Block.Start.File, d.Block.End.File)
+			}
+			walkFields(d.Params, d.Results)
+			for i := range d.Clauses {
+				walkExpr(&d.Clauses[i])
+			}
 		}
 		if measure != nil {
 			measure(128, string(decl.Kind))

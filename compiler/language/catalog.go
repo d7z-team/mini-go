@@ -89,6 +89,8 @@ func outline(module string, uri DocumentURI, file source.File) fileOutline {
 			switch decl.Kind {
 			case ast.DeclImport:
 				out.imports = append(out.imports, strings.Clone(decl.Import.Path))
+			case ast.DeclInstruction:
+				add(decl.Instruction.NameID, 12)
 			case ast.DeclFunc:
 				if decl.Func.Receiver != nil {
 					add(decl.Func.NameID, 6)

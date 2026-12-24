@@ -13,7 +13,7 @@ import (
 	miniformat "github.com/d7z-team/mini-go/tooling/format"
 )
 
-func runFormat(environment commandEnvironment, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+func runFormat(environment commandEnvironment, args []string, stdout, stderr io.Writer) error {
 	flags := flag.NewFlagSet("mini-go fmt", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	write := flags.Bool("w", false, "write result to source files")
@@ -32,7 +32,7 @@ func runFormat(environment commandEnvironment, args []string, stdin io.Reader, s
 		if *write || *list || *diff || *check {
 			return errors.New("-w, -l, -d and -check require file paths")
 		}
-		data, err := io.ReadAll(stdin)
+		data, err := io.ReadAll(environment.stdin)
 		if err != nil {
 			return err
 		}

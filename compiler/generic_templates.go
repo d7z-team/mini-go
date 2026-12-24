@@ -18,11 +18,9 @@ func buildPackageData(program ast.Program, artifact ir.Artifact, artifactHash st
 	data := cache.PackageData{
 		Format: cache.ExportFormat, Version: cache.ExportVersion,
 		ModulePath: artifact.Module.Path, Package: artifact.Module.Package,
-		ArtifactHash: artifactHash, TypeTable: artifact.TypeTable,
-		Constants:    append([]ir.Constant(nil), artifact.Constants...),
-		Exports:      append([]ir.Export(nil), artifact.Exports...),
-		Requirements: append([]ir.Requirement(nil), artifact.Requirements...),
+		TypeTable: artifact.TypeTable,
 	}
+	data.SetValidatedArtifact(&artifact, artifactHash)
 	for id, summary := range effects {
 		data.FunctionEffects = append(data.FunctionEffects, cache.FunctionEffect{Function: id, Effects: summary})
 	}

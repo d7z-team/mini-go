@@ -1,6 +1,8 @@
 package optimize
 
 import (
+	"strings"
+
 	"github.com/d7z-team/mini-go/compiler/hir"
 	"github.com/d7z-team/mini-go/runtime/bytecode"
 )
@@ -54,7 +56,7 @@ func AnalyzeEffects(program hir.Program, imports map[string]InlineModule) map[st
 							}
 						}
 					case hir.ExprPrimitive:
-						if e.Intrinsic == "has_ops" {
+						if e.Intrinsic == "has_ops" || strings.Contains(e.Intrinsic, "#") {
 							break
 						}
 						d, ok := bytecode.Intrinsic(bytecode.IntrinsicID(e.Intrinsic))

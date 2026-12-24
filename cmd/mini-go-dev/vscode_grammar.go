@@ -58,8 +58,9 @@ func runVSCodeGrammar(args []string, stderr io.Writer) error {
 			patterns = append(patterns,
 				quoted("'", "single"),
 				map[string]string{"name": "string.quoted.raw.mgo", "begin": "`", "end": "`"},
-				// asm is contextual: an imported package may also be named asm.
-				map[string]string{"name": "keyword.control.mgo", "match": words(token.Keywords()) + `|\basm(?=\s+func\b|\s*\{)`},
+				// Restrict explicit instruction prefixes to statement starts and assignments.
+				map[string]string{"name": "keyword.control.mgo", "match": words(token.Keywords()) +
+					`|\basm(?=\s+func\b|\s*\{)|(?:^|[;={])\s*\Kasm(?:\s+op\b|(?=\s+[\p{L}_]))`},
 				map[string]string{"name": "support.function.builtin.mgo", "match": words(names[semantic.ObjectBuiltin])},
 				map[string]string{"name": "storage.type.mgo", "match": words(names[semantic.ObjectType])},
 				map[string]string{"name": "constant.language.mgo", "match": words(names[semantic.ObjectConst])},

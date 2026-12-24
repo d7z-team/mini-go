@@ -813,7 +813,7 @@ func ReadScalars(d *__mrpc.ValueDecoder) (out Scalars, err error) {
 }
 
 type CounterHandler interface {
-	Add(context *__mrpc.Context, delta int64) (value int64, err error)
+	Add(*__mrpc.Context, int64) (int64, error)
 }
 
 // Counter references an owned RPC resource.

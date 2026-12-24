@@ -499,11 +499,11 @@ func ReadNode(d *__mrpc.ValueDecoder) (out Node, err error) {
 }
 
 type LaboratoryHandler interface {
-	Echo(context *__mrpc.Context, packet Packet) (packet Packet, err error)
-	Tree(context *__mrpc.Context, node Node) (node Node, err error)
-	Open(context *__mrpc.Context, initial int64) (counter mrpc_types.CounterHandler, details mrpc_types.Details, err error)
-	Read(context *__mrpc.Context, counter mrpc_types.CounterHandler) (value int64, err error)
-	Wait(context *__mrpc.Context) (value int64, err error)
+	Echo(*__mrpc.Context, Packet) (Packet, error)
+	Tree(*__mrpc.Context, Node) (Node, error)
+	Open(*__mrpc.Context, int64) (mrpc_types.CounterHandler, mrpc_types.Details, error)
+	Read(*__mrpc.Context, mrpc_types.CounterHandler) (int64, error)
+	Wait(*__mrpc.Context) (int64, error)
 }
 
 // LaboratoryClient calls the Laboratory service through its bound RPC route.

@@ -117,8 +117,8 @@ func readstreamFault(d *__mrpc.ValueDecoder) (out streamFault, err error) {
 }
 
 type consoleHandler interface {
-	Write(context *__mrpc.Context, stream int64, data []uint8) (count int64, fault streamFault, err error)
-	Read(context *__mrpc.Context, size int64) (data []uint8, fault streamFault, err error)
+	Write(*__mrpc.Context, int64, []uint8) (int64, streamFault, error)
+	Read(*__mrpc.Context, int64) ([]uint8, streamFault, error)
 }
 
 // consoleClient calls the console service through its bound RPC route.

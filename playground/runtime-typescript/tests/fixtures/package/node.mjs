@@ -28,3 +28,23 @@ try {
 } finally {
   await vm.close();
 }
+
+// The trusted worker retains its bindings across a patch. Other instructions fall back.
+const custom = await createRuntime(await readFile(new URL("o0.json", fixture)), {
+  workerUrl: new URL("./compiled/worker.js", import.meta.url),
+});
+try {
+  for (const level of [0, 2]) {
+    if (level) await custom.patch(await readFile(new URL("o2.json", fixture)));
+    for (const [entry, expected] of [
+      ["main", 106n],
+      ["mixed", 0n],
+    ]) {
+      const call = custom.start(entry);
+      assert.equal((await call.result).roots[0].data.Integer, expected);
+      await call.settled;
+    }
+  }
+} finally {
+  await custom.close();
+}

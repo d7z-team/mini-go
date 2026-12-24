@@ -87,6 +87,16 @@ impl Instance {
             ));
         }
         let old = &self.revision.program;
+        self.instructions.check(&target.instructions)?;
+        for p in &target.instructions {
+            if let Ok(i) = old
+                .instructions
+                .binary_search_by(|op| op.contract.key.cmp(&p.contract.key))
+                && old.instructions[i].contract.fingerprint != p.contract.fingerprint
+            {
+                return Err(crate::instructions::invalid(&p.contract.key));
+            }
+        }
         if old.image().code_mode != 1 || target.image().code_mode != 1 {
             return Err(RuntimeError::new(
                 "code_mode",
@@ -279,6 +289,7 @@ impl Instance {
             generation,
             plan.target,
             self.supported_extensions.as_deref(),
+            &self.instructions,
             globals.clone(),
         ));
         let modules = next.program.decoded.artifacts();

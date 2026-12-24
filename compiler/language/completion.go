@@ -49,7 +49,8 @@ func (e *Engine) Completion(uri DocumentURI, position Position) CompletionList {
 	}
 	seen := map[string]bool{}
 	var items []CompletionItem
-	if in, word := assemblyContext(pkg, document.Identity.Path, offset); in {
+	in, word := assemblyContext(pkg, document.Identity.Path, offset)
+	if in {
 		for _, op := range bytecode.OpcodeSpecs() {
 			if op.Extension == "" && op.Op != "has_ops" {
 				continue
@@ -63,7 +64,7 @@ func (e *Engine) Completion(uri DocumentURI, position Position) CompletionList {
 	for ; scope != nil; scope = info.Scopes[scope.Parent] {
 		for name, id := range scope.Objects {
 			object := info.Objects[id]
-			if name == "_" || seen[name] || scope.Kind > check.ScopeFile && object.Definition.Span.Start.Offset > offset {
+			if object.Kind == check.ObjectInstruction && !in || name == "_" || seen[name] || scope.Kind > check.ScopeFile && object.Definition.Span.Start.Offset > offset {
 				continue
 			}
 			seen[name] = true
@@ -161,8 +162,13 @@ func (e *Engine) selectorCompletion(d Document, pkg analysis.Package, scope *che
 		if ok && obj.Kind == check.ObjectImport {
 			dep := e.snapshot.packages[obj.ImportPath].Checked.Info
 			if dep != nil {
+				in, _ := assemblyContext(pkg, d.Identity.Path, dot)
 				for n, id := range dep.Scopes[dep.PackageScope].Objects {
-					if token.IsExportedName(n) && strings.HasPrefix(n, prefix) {
+					allowed := token.IsExportedName(n)
+					if dep.Objects[id].Kind == check.ObjectInstruction {
+						allowed = in
+					}
+					if allowed && strings.HasPrefix(n, prefix) {
 						items = append(items, e.objectItem(obj.ImportPath, dep.Objects[id]))
 					}
 				}
@@ -203,6 +209,8 @@ func completionKind(kind check.ObjectKind) int {
 	switch kind {
 	case check.ObjectImport:
 		return 9
+	case check.ObjectInstruction:
+		return 12
 	case check.ObjectFunc:
 		return 3
 	case check.ObjectVar:

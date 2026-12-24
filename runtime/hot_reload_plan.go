@@ -18,6 +18,21 @@ func buildPatchPlan(current *instanceRevision, next *Program) (*PatchPlan, error
 	if current.code.image.Hash == next.code.image.Hash {
 		return &PatchPlan{base: &Program{code: current.code, symbols: current.symbols}, baseHash: current.code.image.Hash, target: next}, nil
 	}
+	previous := current.code.instructions
+	for _, spec := range next.code.instructions {
+		if current.owner != nil {
+			if _, err := current.owner.instructions.handler(spec); err != nil {
+				return nil, err
+			}
+		}
+		// Both revisions store one spec per key in lexical order.
+		for len(previous) > 0 && previous[0].Key < spec.Key {
+			previous = previous[1:]
+		}
+		if len(previous) > 0 && previous[0].Key == spec.Key && previous[0] != spec {
+			return nil, PatchError{Code: "instruction_mismatch", Message: "instruction contract changed: " + spec.Key}
+		}
+	}
 	if current.code.image.Root != next.code.image.Root {
 		return nil, PatchError{Code: "root_changed", Message: "root module changed"}
 	}

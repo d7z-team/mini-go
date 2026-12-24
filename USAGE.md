@@ -106,8 +106,8 @@ CLI、LSP 和 DAP 使用 `compiler.LocalLimits()` 放开这些容量限制。两
 - `NewModuleLibrary(id, modulePath, fsys)` 将目录挂到导入前缀下。普通包只能有一个来源。
 - `lib.WithRequirements` 按完整导入路径追加[必需能力](#宿主能力)，返回新的 Library。要求作用于合并后的整个包。
 
-同时提供源码和 Go 服务时，用 [`extension.Set`](extension/extension.go) 分别创建源码集合和宿主。
-只编译时调用 `Libraries()` 即可。复用 Program 时可为不同实例[分别创建 Host](integrations/extension_test.go)。
+[`extension.Set`](extension/extension.go) 可独立装配源码、[库指令](#依赖库指令)和宿主服务。
+多个实例可共享只读指令集，并[分别创建 Host](integrations/extension_test.go)。
 
 以下函数运行逻辑路径为 `app` 的主包。它在[完整示例](#完整嵌入示例)的基础上导入 `os`、Mini-Go 的 `extension` 和 `stdlib/host`。
 扩展的定义与调用见 [Greeter](RPC.md#发布为-go-扩展)。
@@ -124,6 +124,10 @@ func runApp(ctx context.Context, sources workspace.SourceSet, extensions extensi
 	}
 	defer engine.Close()
 
+	instructions, err := extensions.Instructions()
+	if err != nil {
+		return err
+	}
 	bridge, err := extensions.NewHost(host.DefaultOptions{
 		Capabilities: []string{"console"},
 		Stdout:       os.Stdout,
@@ -132,7 +136,9 @@ func runApp(ctx context.Context, sources workspace.SourceSet, extensions extensi
 		return err
 	}
 	defer bridge.Close()
-	_, checked, err := engine.Run(ctx, "app", runtime.InstanceOptions{FFI: bridge})
+	_, checked, err := engine.Run(ctx, "app", runtime.InstanceOptions{
+		FFI: bridge, Instructions: instructions,
+	})
 	if err != nil {
 		return err
 	}
@@ -383,7 +389,7 @@ mini-go fmt file.mgo
 `-C` 在解析子命令前切换工作目录。目录模式使用该目录作为源码根，`-module` 设置逻辑前缀。
 `.` 选择根包，`./...` 选择包树。显式传入的 `.mgo` 文件须在同一目录，只有列出的文件组成入口包。`fmt` 也接受 `.mrpc`。
 
-`build`、`run`、`check` 和 `test` 可重复指定 `-source import/path=directory`。
+`build`、`run`、`check`、`test`、`doc` 和 `asm generate` 可重复指定 `-source import/path=directory`。
 `run -timeout` 控制 main 的墙钟期限，`-shutdown-timeout` 控制整个关闭过程的等待期限，默认 30 秒。
 `-max-steps=0` 使用默认步数预算，`-max-steps=-1` 解除累计步数限制。其他选项见 `mini-go run -h`。
 
@@ -436,10 +442,49 @@ func Index(s string, key byte) int {
 }
 ```
 
-`asm.Has(find)` 查询该函数及其调用的内核所需的全部指令。`asm.Has("find_byte", "sha256_compress")`
+`asm.Has(find)` 查询该函数及其调用的内核所需的全部指令。跨包查询可写成 `asm.Has(kernel.Search)` 或 `asm.Has(kernel.Generic[int])`。
+`asm.Has("find_byte", "sha256_compress")`
 要求这两条指令都可用，`asm.Has(asm.Compute)` 查询整个计算组。`asm { … } else { … }` 按汇编体所需的指令选择分支。
-Go 嵌入方用 `bytecode.ParseExtensions` 将助记符转为集合，通过 `runtime.LoadOptions.DisabledExtensions` 设置 Program 策略，
-通过 `runtime.InstanceOptions.DisabledExtensions` 设置实例策略。查询结果取后端实际实现与两级策略的交集，热补丁保留实例策略。
+
+Go 嵌入方用 `bytecode.ParseExtensions` 将内置助记符或库指令完整键转为禁用集合。
+只有后端提供实现，且 `runtime.LoadOptions.DisabledExtensions` 和 `runtime.InstanceOptions.DisabledExtensions`
+均未禁用时，指令才可用。热补丁保留实例策略。
+
+### 依赖库指令
+
+在库的 `.mgo` 文件中用 `asm op` 声明指令。`cost` 是每次执行的固定步数。切片和字符串必须声明 `limit`，分别按元素和字节计。
+
+```go
+package ops
+
+asm op sum_u32(src []uint32) uint64 {
+	version 1
+	cost 64
+	limit src, 1024
+}
+```
+
+导入为 `vec` 后，在汇编体中写 `n := vec.sum_u32 xs`，或用 `asm.Has(vec.sum_u32)` 查询。小写助记符也能跨包使用。
+零输入或首参以一元运算符开头时写 `asm vec.peek`、`asm vec.offset -1`。库可用 [`asm func`](testdata/asm/source/kernel/sum.mgo) 封装。
+[调用示例](testdata/asm/source/main.mgo)展示了分块求和与 `else` 回退。
+
+- 输入默认只读。`write dst` 允许修改切片元素或指针目标。`read rows.P` 和 `write rows.N` 把权限限定到列出的字段。`imm shift` 要求标量常量。
+- 写区与其他输入相交时，默认在写入前报错。`overlap snapshot` 允许一个写区与只读源重叠，快照只覆盖当前指令。分块时由库处理边界与复制方向。
+- 按最坏工作量确定步数。用 `asm.Has` 或 `else` 处理指令不可用的情况。超限或违反重叠约束会终止当前调用。
+
+宿主从可信源码生成绑定，按需选择输出端，构建标签与应用保持一致。
+
+```sh
+mini-go -C testdata/asm/source asm generate -module example.org/fast \
+  -go-out ../generated/ops.go -go-package generated \
+  -rust-out ../generated/ops.rs -ts-out ../generated/ops.ts ./ops
+```
+
+Go 将生成的 `SumU32Spec` 与同步处理器组成 `runtime.InstructionBinding`，通过 [`extension.Set`](#标准库与第三方扩展) 或 `runtime.NewInstructionSet` 注入 `runtime.InstanceOptions.Instructions`。策略使用完整键 `example.org/fast/ops#sum_u32@1`。同键指纹不一致时装配或补丁失败。
+
+处理器可能并发执行。`f.Bits(i)` 读取标量输入，`f.View(i).Uint32(j)` 读取第 `j` 个元素。帧和视图只在本次调用内有效，写齐结果后同步返回。避免阻塞和重入 VM。处理器异常会使实例故障，已写入的内容可能可见。
+
+参见 [Go 示例](integrations/instructions_test.go)、[Rust](playground/runtime-rust/USAGE.md#加载镜像并执行) 和 [TypeScript](playground/runtime-typescript/README.md#资源限制与计算指令)。
 
 ## 导出执行镜像
 

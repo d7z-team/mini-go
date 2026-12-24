@@ -24,23 +24,6 @@ const (
 	deferGroupCallResident = uint64(unsafe.Sizeof(deferGroupCall{}))
 )
 
-func (vm *vm) reserveDeferStorage(bytes uint64) error {
-	vm.heap.mu.Lock()
-	defer vm.heap.mu.Unlock()
-	if vm.heap.closed || !vm.heap.admitResident(bytes) {
-		return errManagedResident
-	}
-	return nil
-}
-
-func (vm *vm) releaseDeferStorage(bytes uint64) {
-	vm.heap.mu.Lock()
-	defer vm.heap.mu.Unlock()
-	if !vm.heap.closed {
-		vm.heap.counters.residentPageBytes -= bytes
-	}
-}
-
 func (f *frame) appendDefer(call deferredCall) error {
 	if len(f.defers) == cap(f.defers) {
 		growth := max(1, cap(f.defers))
@@ -94,7 +77,7 @@ func (vm *vm) registerDefer(f *frame, key, fn vmValue, op preparedOpcode) error 
 		if group == nil {
 			return errors.New("defer group is no longer active")
 		}
-		if err := vm.reserveDeferStorage(deferGroupCallResident); err != nil {
+		if err := vm.reserveResidentStorage(deferGroupCallResident); err != nil {
 			return err
 		}
 		group.head = &deferGroupCall{call: call, next: group.head}
@@ -104,13 +87,13 @@ func (vm *vm) registerDefer(f *frame, key, fn vmValue, op preparedOpcode) error 
 	if group != nil {
 		return errors.New("duplicate defer group key")
 	}
-	if err := vm.reserveDeferStorage(deferGroupResident); err != nil {
+	if err := vm.reserveResidentStorage(deferGroupResident); err != nil {
 		return err
 	}
 	group = &deferGroup{key: key}
 	call.group = group
 	if err := f.appendDefer(call); err != nil {
-		vm.releaseDeferStorage(deferGroupResident)
+		vm.releaseResidentStorage(deferGroupResident)
 		return err
 	}
 	if vm.deferGroups == nil {
@@ -139,8 +122,8 @@ func (vm *vm) clearDeferredCall(call deferredCall) {
 		vm.sealDeferGroup(group)
 		for node := group.head; node != nil; node = node.next {
 			vm.releaseAllocationBytes(node.call.admittedBytes)
-			vm.releaseDeferStorage(deferGroupCallResident)
+			vm.releaseResidentStorage(deferGroupCallResident)
 		}
-		vm.releaseDeferStorage(deferGroupResident)
+		vm.releaseResidentStorage(deferGroupResident)
 	}
 }

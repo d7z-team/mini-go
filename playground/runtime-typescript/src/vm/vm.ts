@@ -8,6 +8,7 @@ import type {
   VMOptions,
   ClockSample,
 } from "./types";
+import { executeInstruction, type InstructionSet, type InstructionHandler } from "./instructions";
 import {
   CONTRACT,
   Kind,
@@ -383,6 +384,7 @@ interface Revision {
   readonly initialized: Set<string>;
   readonly initializing: Set<string>;
   queries: readonly boolean[];
+  handlers: readonly (InstructionHandler | undefined)[];
   debugFunctions?: Map<string, FunctionDebugInfo>;
   generation: number;
   program: Program;
@@ -487,6 +489,7 @@ export class VirtualMachine {
   private paused = false;
   private closing = false;
   private closed = false;
+  private faulted = false;
   private ready = false;
   private initializationError?: VMError;
   // Keep the overwhelmingly common range as a machine Number.  Promotion is
@@ -616,6 +619,7 @@ export class VirtualMachine {
     private readonly clockOffset: bigint,
     readonly maxInputBytes: number,
     readonly maxHostResultBytes: number,
+    private readonly instructions?: InstructionSet,
   ) {
     this.options = options;
     this.profileTiming = options.profile === true && options.profileTiming === true;
@@ -701,7 +705,7 @@ export class VirtualMachine {
       initializing: new Set(),
       generation: this.generation,
       program,
-      queries: program.bindOperations(options.load?.supportedExtensions),
+      ...program.bindOperations(options.load?.supportedExtensions, instructions),
     };
     this.revisions.set(this.generation, this.revision);
     this.maxImageBytes = options.load?.maxImageBytes ?? DEFAULT_MAX_IMAGE_BYTES;
@@ -717,6 +721,7 @@ export class VirtualMachine {
       maxBytes: number,
       maxResultBytes: number,
     ) => Promise<(ClockSample & { received: number }) | undefined>,
+    instructions?: InstructionSet,
   ): Promise<VirtualMachine> {
     let origin = performance.now();
     const limits = loadOptions(options);
@@ -767,6 +772,7 @@ export class VirtualMachine {
       offset,
       maxInputBytes,
       maxHostResultBytes,
+      instructions,
     );
     if (options.symbols) await machine.loadDebugSymbols(options.symbols);
     return machine;
@@ -1013,6 +1019,7 @@ export class VirtualMachine {
   }
 
   start(entryName: string, arguments_: HostValue[]): number {
+    if (this.faulted) throw new VMError("instance faulted", "instruction_failure", "instance");
     if (!this.ready || this.closing)
       throw new VMError("instance is unavailable", "closed", "instance");
     const entry = this.revision.program.entry(entryName);
@@ -2255,7 +2262,7 @@ export class VirtualMachine {
     delete task.chargedInstructionSteps;
     const instructionPC = frame.pc++;
     if (frame.profileKey) {
-      const name = instruction.name;
+      const name = instruction.extension?.key ?? instruction.name;
       this.opcodeProfile.set(name, (this.opcodeProfile.get(name) ?? 0n) + 1n);
       this.profileDispatches++;
     }
@@ -3304,6 +3311,26 @@ export class VirtualMachine {
       case Opcode.min_max:
         this.outputOne(frame, instruction, minMaxValues(inputs!, instruction.minMax!));
         return;
+      case Opcode.extension: {
+        const plan = instruction.extension!;
+        const handler = frame.revision.handlers[plan.id];
+        if (!handler || this.faulted)
+          fail("instruction unavailable", plan.key, "unavailable_operation");
+        try {
+          executeInstruction(
+            plan,
+            handler,
+            inputs!,
+            frame.pc - 1,
+            (n) => this.reserveResident(n),
+            (values) => this.outputs(frame, instruction.operands.outputs, values),
+          );
+        } catch (e) {
+          if (e instanceof VMError && e.code === "instruction_failure") this.faulted = true;
+          throw e;
+        }
+        return;
+      }
       case Opcode.has_ops:
         this.outputOne(
           frame,
@@ -7284,10 +7311,11 @@ export class VirtualMachine {
       initializing: new Set(),
       generation: this.generation + 1,
       program,
-      queries: program.bindOperations(this.options.load?.supportedExtensions),
+      ...program.bindOperations(this.options.load?.supportedExtensions, this.instructions),
     };
     // Preserve global cells whose identity and layout match. New code binds to
     // these cells while active frames keep their old revision.
+    program.validateInstructionPatch(this.revision.program);
     program.validateGenericPatch(this.revision.program);
     for (const module of program.moduleValues()) {
       const old = this.revision.program.module(module.path);

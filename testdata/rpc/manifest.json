@@ -20,13 +20,13 @@
       "oracle": "MRPC catalog and generator"
     },
     "generated/mgo/service/binding.mgo": {
-      "sha256": "fa805c82396c77fa6ad67bb69ef6287ea1be37a7861d103c6fb2f8d4c5e610da",
+      "sha256": "0f3e3724b20b00af29eb69971b620fe2b2a3949fe9813648682f629b18afe4ab",
       "kind": "binding",
       "source": "schema/",
       "oracle": "MRPC catalog and generator"
     },
     "generated/mgo/types/binding.mgo": {
-      "sha256": "be3ff769d9cca0257d4144200aa658491c810ed034f940701a2531e1277b4d75",
+      "sha256": "093b51c41f89339cd388dec63ad8af58c16a48b2482db7bc7a3728bb9f69a2c2",
       "kind": "binding",
       "source": "schema/",
       "oracle": "MRPC catalog and generator"
@@ -56,25 +56,25 @@
       "oracle": "MRPC catalog and generator"
     },
     "images/call.json.gz": {
-      "sha256": "982bb0faedfafc97ad9503e34709504d8b804a9f4b2524e6834294b919be8d73",
+      "sha256": "90ef5e52682140e7c596fad75ff002628158bd778e070ec3a25ea9e65380cf35",
       "kind": "image",
       "source": "source/call",
       "oracle": "independent Go and Rust execution",
-      "compiler_id": "c0b4f388918bc43b3d4e6092db6c57e9149b7ca01fb34b7ca865038b7b5b37d3"
+      "compiler_id": "45a8de6a4c807aaa71a85965958b485d9325d6ea1dc51250c76c49f6ed43a29a"
     },
     "images/provider-patch.json.gz": {
-      "sha256": "54c522cdd10c1f192cbb699071b6bf2de69984e20cb3c091a6c63408761e9685",
+      "sha256": "130ff7359f3877ac2ab54164ab8c2255b1b414af583156875dfdc0e4cbba8816",
       "kind": "image",
       "source": "source/provider",
       "oracle": "unoptimized revision with the same RPC contract",
-      "compiler_id": "c0b4f388918bc43b3d4e6092db6c57e9149b7ca01fb34b7ca865038b7b5b37d3"
+      "compiler_id": "45a8de6a4c807aaa71a85965958b485d9325d6ea1dc51250c76c49f6ed43a29a"
     },
     "images/provider.json.gz": {
-      "sha256": "a2add37b91e4d315488ac41e47f5e74cf0167691350fe74e7ea0052eed5339be",
+      "sha256": "38108c8c6ab6bea5f8bb301e424a58891d09e2ded49fe13a45e1b0501848c0c9",
       "kind": "image",
       "source": "source/provider",
       "oracle": "independent Go and Rust execution",
-      "compiler_id": "c0b4f388918bc43b3d4e6092db6c57e9149b7ca01fb34b7ca865038b7b5b37d3"
+      "compiler_id": "45a8de6a4c807aaa71a85965958b485d9325d6ea1dc51250c76c49f6ed43a29a"
     },
     "package.json": {
       "sha256": "609158e6c5fbc237939fa3ddf7faab80ab690bdc0c8d584414a885130103c4e8",
@@ -244,10 +244,10 @@
     "stdlib/src/goimpl/godebug/godebug.mgo": "ec1f4d12177d8bed24ed1252021be0dbadd633ff898ca43d6cf2098b0f8c75ac",
     "stdlib/src/goimpl/oserror/errors.mgo": "4c6ff8e18d1fe326e8b27350b60cdb55e79757452ef79355cc5b9f5ddfde5920",
     "stdlib/src/goimpl/process/client.mgo": "3fe18d094d187e1f072c3b3ef712af93fa41aa7b76474fb206a79f19933649d0",
-    "stdlib/src/goimpl/process/process_mrpc_gen.mgo": "4575aaafe99fcb12232414e3b6bb045404b8d622fb1d998446bf9c7c3fb17b21",
+    "stdlib/src/goimpl/process/process_mrpc_gen.mgo": "1bb1dfe80d4e94a666dfcfda2abbd26dccba7643b945b630f27330089bccab2d",
     "stdlib/src/goimpl/runtime/runtime.mgo": "22528838f0699e147b09e2001d3b0beb16791127d97b9d82e5c041821ae9c075",
     "stdlib/src/goimpl/stdio/console.mgo": "6f99396582942bc55312cb3d7f598538621771903f7dad5439d62234f4712bfa",
-    "stdlib/src/goimpl/stdio/console_mrpc_gen.mgo": "a5316d0c2fcc0506f354d5675d9f364a651857e0ceea72d3b65f654c76914e65",
+    "stdlib/src/goimpl/stdio/console_mrpc_gen.mgo": "b269c1c3ba700d296a82689fbc60821a6063ff2c080f261f8a116341d648b315",
     "stdlib/src/goimpl/strconv/atob.mgo": "6938f9a33a3daf57d7bada9b6c38b4cc26487c3e613c42c3512a055bed10d6f9",
     "stdlib/src/goimpl/strconv/atoc.mgo": "b64c4e2aab7fc61aca026d5709a8be703cde3dfd42c78f25489e4687e41785bb",
     "stdlib/src/goimpl/strconv/atof.mgo": "b3322257fd15836b2ed9355599a767915382c040665391e01a6af35548b9b643",
@@ -398,7 +398,7 @@
     "stdlib/src/os/exec/lookpath.mgo": "710d153bd45d3a41f89731c44c93638173407b9512f3cf2232129ea52a34d998",
     "stdlib/src/os/exec/process.mgo": "664325607f8262ec411d02ee5da84ceaab59b5870631ed3870611d10473b51ad",
     "stdlib/src/os/os.mgo": "e54ef59faa404b2184934f285f6ffff775e1599faef2002beb5b3803ade85a2a",
-    "stdlib/src/os/os_mrpc_gen.mgo": "09aecc37d40dc3bae7d8d16c5e9200e006e35250aba4c58fd832a15c8c88c105",
+    "stdlib/src/os/os_mrpc_gen.mgo": "d020de4194565a5adf07cd18e3783022559cfa60025e6b86fe7e7ceb1b7f1ddd",
     "stdlib/src/os/os_test.mgo": "f05a8892f4f34a1ee6d3f6786a2332b714f1098f623617002cd2693e35c1070e",
     "stdlib/src/os/process.mgo": "2cd6ed178161be239598d47b5d7d0450e2c852e7d598d835051e04fcca7deadd",
     "stdlib/src/os/streams.mgo": "f5c872a075864fc619da8862012b63034bbcc90a0d5eed9d73357de2a7ed5a27",

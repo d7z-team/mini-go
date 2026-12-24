@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"iter"
 	"slices"
+	"strings"
 
 	"github.com/d7z-team/mini-go/compiler/types"
 )
@@ -32,6 +33,7 @@ type packageFacts struct {
 // PackageSelection derives a distribution package by retaining declarations.
 // Methods identifies retained code targets across the linked module graph.
 type PackageSelection struct {
+	Instructions       map[string]bool
 	Functions, Exports []string
 	Requirements       map[string][]string
 	Methods            FunctionSet
@@ -62,6 +64,81 @@ func selectionNames(names []string) (map[string]bool, error) {
 		out[name] = true
 	}
 	return out, nil
+}
+
+// InstructionReferences collects the contracts needed by the current function
+// bodies, including capability queries and transitive assembly requirements.
+func (a *Artifact) InstructionReferences() map[string]bool {
+	used := make(map[string]bool)
+	add := func(names []string) {
+		for _, key := range names {
+			if strings.Contains(key, "#") {
+				used[key] = true
+			}
+		}
+	}
+	for _, fn := range a.Functions {
+		add(fn.RequiredOps)
+		if fn.Code == nil {
+			continue
+		}
+		for _, q := range fn.Code.Descriptors.OpSet {
+			add(q.Ops)
+		}
+		for _, p := range fn.Code.Descriptors.Extension {
+			if uint64(p.Index) < uint64(len(a.Instructions)) {
+				used[a.Instructions[p.Index].Key] = true
+			}
+		}
+	}
+	return used
+}
+
+// RetainInstructions compacts the contract table, copying only descriptors
+// that need remapping. The function list belongs to the caller.
+func (a *Artifact) RetainInstructions(keep map[string]bool) error {
+	first := slices.IndexFunc(a.Instructions, func(c InstructionContract) bool { return !keep[c.Key] })
+	if first < 0 {
+		return nil
+	}
+	remap := make([]uint32, len(a.Instructions))
+	retained := slices.Clone(a.Instructions[:first])
+	for i, c := range a.Instructions[first:] {
+		if keep[c.Key] {
+			remap[first+i] = uint32(len(retained))
+			retained = append(retained, c)
+		}
+	}
+	// Check the whole selection before changing any function's descriptors.
+	for _, fn := range a.Functions {
+		if fn.Code == nil {
+			continue
+		}
+		for _, p := range fn.Code.Descriptors.Extension {
+			if uint64(p.Index) >= uint64(len(remap)) || !keep[a.Instructions[p.Index].Key] {
+				return errors.New("missing retained instruction")
+			}
+		}
+	}
+	for i, fn := range a.Functions {
+		if fn.Code == nil {
+			continue
+		}
+		var code *MicroCode
+		for j, p := range fn.Code.Descriptors.Extension {
+			if uint64(p.Index) < uint64(first) {
+				continue
+			}
+			if code == nil {
+				code = new(*fn.Code)
+				code.Descriptors.Extension = slices.Clone(code.Descriptors.Extension)
+				a.Functions[i].Code = code
+			}
+			code.Descriptors.Extension[j].Index = remap[p.Index]
+		}
+	}
+	a.Instructions = retained
+	return nil
 }
 
 // Select shares immutable code leaves and encodes only changed package content.
@@ -98,6 +175,12 @@ func (p Package) Select(selection PackageSelection) (Package, error) {
 		return Package{}, errors.New("selection references unknown export")
 	}
 	changed := len(out.Functions) != len(original.Functions) || len(out.Exports) != len(original.Exports)
+	if selection.Instructions != nil {
+		if err := out.RetainInstructions(selection.Instructions); err != nil {
+			return Package{}, err
+		}
+		changed = changed || len(out.Instructions) != len(original.Instructions)
+	}
 	out.Requirements = slices.Clone(original.Requirements)
 	for i, requirement := range original.Requirements {
 		names, selected := selection.Requirements[requirement.ModulePath]

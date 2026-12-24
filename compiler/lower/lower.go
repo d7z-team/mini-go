@@ -2,6 +2,7 @@
 package lower
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/d7z-team/mini-go/compiler/ast"
@@ -9,6 +10,7 @@ import (
 	check "github.com/d7z-team/mini-go/compiler/semantic"
 	"github.com/d7z-team/mini-go/compiler/source"
 	"github.com/d7z-team/mini-go/compiler/types"
+	"github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
 type Options struct {
@@ -91,6 +93,10 @@ func Lower(checked check.CheckedProgram, options Options) (ir.Program, []source.
 		ModulePath: program.ModulePath,
 		Package:    program.Package,
 	}
+	for _, c := range checked.Info.Instructions {
+		out.Instructions = append(out.Instructions, c)
+	}
+	slices.SortFunc(out.Instructions, func(a, b bytecode.InstructionContract) int { return strings.Compare(a.Key, b.Key) })
 	l.program = &out
 	out.DebugFiles = lowerDebugFiles(program.Files)
 	out.DebugSourceHash = lowerDebugSourceHash(program.Files)

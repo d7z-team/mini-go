@@ -3,19 +3,23 @@ package semantic
 import (
 	"encoding/json"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/d7z-team/mini-go/compiler/ast"
 	"github.com/d7z-team/mini-go/compiler/constant"
 	"github.com/d7z-team/mini-go/compiler/source"
 	"github.com/d7z-team/mini-go/compiler/types"
+	"github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
 // DependencyExport is the compiler-only source semantics view of an imported
 // package export. Canonical text is restricted to this artifact boundary.
 type DependencyExport struct {
-	RequiredOps    []string `json:"required_ops,omitempty"`
+	Instruction *bytecode.InstructionContract `json:"instruction,omitempty"`
+	// RequiredOps is nil for ordinary functions and non-nil for assembly functions, even when empty.
+	RequiredOps    []string `json:"required_ops"`
 	ModulePath     string
 	Name           string
 	ID             string
@@ -89,49 +93,53 @@ func (a *analyzer) importedMember(modulePath, qualifier, name string, span sourc
 	return DependencyExport{}, false
 }
 
-func (a *analyzer) registerDependencies(exports []DependencyExport) {
-	for i := range exports {
-		export := exports[i]
-		export.constantValue = nil
-		export.ModulePath = strings.TrimSpace(export.ModulePath)
-		export.Name = strings.TrimSpace(export.Name)
-		if export.ModulePath == "" || export.Name == "" {
+func (a *analyzer) loadDependencies(dependencies []DependencyPackage) {
+	a.packageNames = make(map[string]string, len(dependencies))
+	var instructions []DependencyExport
+	for _, dependency := range dependencies {
+		path := strings.TrimSpace(dependency.ModulePath)
+		if path == "" {
 			continue
 		}
-		if !export.Kind.dependencyKind() {
-			a.addDiagnostic("semantic.dependency.kind", "dependency export has invalid kind", source.Span{})
-			continue
+		a.packageNames[path] = dependency.Package
+		members := a.dependencies[path]
+		if members == nil {
+			members = make(map[string]DependencyExport, len(dependency.Members))
+			a.dependencies[path] = members
 		}
-		if a.dependencies[export.ModulePath] == nil {
-			a.dependencies[export.ModulePath] = make(map[string]DependencyExport)
+		for _, export := range dependency.Members {
+			export.ModulePath = path
+			export.Name = strings.TrimSpace(export.Name)
+			if export.Name == "" {
+				continue
+			}
+			if export.Kind == ObjectInstruction {
+				instructions = append(instructions, export)
+				continue
+			}
+			if !export.Kind.dependencyKind() {
+				a.addDiagnostic("semantic.dependency.kind", "dependency export has invalid kind", source.Span{})
+				continue
+			}
+			export.constantValue = nil
+			members[export.Name] = export
+			if export.Kind != ObjectType {
+				continue
+			}
+			key := types.TypeKey{ModulePath: export.ModulePath, DeclID: types.DeclID(export.Name)}
+			if _, exists := a.info.TypeTable.Named(key); exists {
+				continue
+			}
+			_ = a.info.TypeTable.Add(types.TypeNode{
+				ID:   types.TypeID("dependency." + export.ModulePath + "." + export.Name),
+				Kind: types.Named, Identity: key, InstanceModule: export.InstanceModule, Name: export.DisplayName,
+			})
 		}
-		a.dependencies[export.ModulePath][export.Name] = export
-		if export.Kind != ObjectType {
-			continue
-		}
-		key := types.TypeKey{ModulePath: export.ModulePath, DeclID: types.DeclID(export.Name)}
-		if _, exists := a.info.TypeTable.Named(key); exists {
-			continue
-		}
-		_ = a.info.TypeTable.Add(types.TypeNode{
-			ID:   types.TypeID("dependency." + export.ModulePath + "." + export.Name),
-			Kind: types.Named, Identity: key, InstanceModule: export.InstanceModule, Name: export.DisplayName,
-		})
 	}
-	modulePaths := make([]string, 0, len(a.dependencies))
-	for modulePath := range a.dependencies {
-		modulePaths = append(modulePaths, modulePath)
-	}
-	sort.Strings(modulePaths)
 	var genericExports []DependencyExport
-	for _, modulePath := range modulePaths {
+	for _, modulePath := range slices.Sorted(maps.Keys(a.dependencies)) {
 		module := a.dependencies[modulePath]
-		names := make([]string, 0, len(module))
-		for name := range module {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-		for _, name := range names {
+		for _, name := range slices.Sorted(maps.Keys(module)) {
 			export := module[name]
 			if len(export.TypeParams) != 0 {
 				genericExports = append(genericExports, export)
@@ -215,6 +223,22 @@ func (a *analyzer) registerDependencies(exports []DependencyExport) {
 				_ = a.info.TypeTable.Replace(node)
 			}
 		}
+	}
+	// Resolve instruction signatures after all named types and constraints.
+	for _, export := range instructions {
+		if export.Instruction == nil {
+			continue
+		}
+		sig, ok := a.info.TypeTable.IsFunction(a.dependencyType(export))
+		if !ok || len(sig.Params) != len(export.Instruction.Inputs) {
+			continue
+		}
+		c := export.Instruction.Clone()
+		for i, param := range sig.Params {
+			c.Inputs[i].Type = param.Type
+		}
+		c.Outputs = sig.Results
+		a.info.Instructions[export.ModulePath+"#"+export.Name] = c
 	}
 }
 

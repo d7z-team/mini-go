@@ -31,6 +31,56 @@ func EncodeIdentityExport(w *identity.Writer, value Export) {
 	w.LeaveStructure()
 }
 
+// EncodeIdentityInstructionContract writes the compiler identity schema fields.
+func EncodeIdentityInstructionContract(w *identity.Writer, value InstructionContract) {
+	if !w.EnterStructure() {
+		return
+	}
+	w.String(string(value.Key))
+	w.String(string(value.Fingerprint))
+	w.Uint(uint64(value.Cost))
+	w.Bool(bool(value.Snapshot))
+	w.Uint(uint64(len(value.Inputs)))
+	for i0 := range value.Inputs {
+		EncodeIdentityInstructionInput(w, value.Inputs[i0])
+	}
+	w.Uint(uint64(len(value.Outputs)))
+	for i0 := range value.Outputs {
+		compiler_types.EncodeIdentityTypeRef(w, value.Outputs[i0])
+	}
+	w.LeaveStructure()
+}
+
+// EncodeIdentityInstructionField writes the compiler identity schema fields.
+func EncodeIdentityInstructionField(w *identity.Writer, value InstructionField) {
+	if !w.EnterStructure() {
+		return
+	}
+	w.Bool(value.Path != nil)
+	w.Uint(uint64(len(value.Path)))
+	for i0 := range value.Path {
+		w.Uint(uint64(value.Path[i0]))
+	}
+	w.Bool(bool(value.Write))
+	w.LeaveStructure()
+}
+
+// EncodeIdentityInstructionInput writes the compiler identity schema fields.
+func EncodeIdentityInstructionInput(w *identity.Writer, value InstructionInput) {
+	if !w.EnterStructure() {
+		return
+	}
+	compiler_types.EncodeIdentityTypeRef(w, value.Type)
+	w.Uint(uint64(value.Limit))
+	w.Bool(bool(value.Immediate))
+	w.Bool(bool(value.Write))
+	w.Uint(uint64(len(value.Fields)))
+	for i0 := range value.Fields {
+		EncodeIdentityInstructionField(w, value.Fields[i0])
+	}
+	w.LeaveStructure()
+}
+
 // EncodeIdentityRequirement writes the compiler identity schema fields.
 func EncodeIdentityRequirement(w *identity.Writer, value Requirement) {
 	if !w.EnterStructure() {

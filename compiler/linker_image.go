@@ -64,17 +64,23 @@ func linkProgram(ctx context.Context, action cache.PrepareAction, packages map[s
 	if err != nil {
 		return ir.ExecutionImage{}, nil, err
 	}
-	assemblyModules := make(map[string]*ir.Artifact, len(artifacts))
-	for path, artifact := range artifacts {
-		assemblyModules[path] = &artifact
-	}
-	if err := ir.ValidateAssembly(assemblyModules, entries); err != nil {
-		return ir.ExecutionImage{}, nil, err
-	}
+	// A caller needs only its own references. Each defining package also
+	// supplies the contracts referenced by the rest of the reachable program.
+	usedOps := make(map[string]map[string]bool)
 	methods := make(map[string][]string, len(artifacts))
 	for path, artifact := range artifacts {
+		if len(artifact.Instructions) > 0 {
+			usedOps[path] = artifact.InstructionReferences()
+		}
 		for _, function := range artifact.Functions {
 			methods[path] = append(methods[path], function.ID)
+		}
+	}
+	for path, ops := range usedOps {
+		for key := range ops {
+			if owner, _, ok := strings.Cut(key, "#"); ok && owner != path && usedOps[owner] != nil {
+				usedOps[owner][key] = true
+			}
 		}
 	}
 	methodTargets, err := ir.NewFunctionSet(methods)
@@ -82,6 +88,7 @@ func linkProgram(ctx context.Context, action cache.PrepareAction, packages map[s
 		return ir.ExecutionImage{}, nil, err
 	}
 	archives := make(map[string]ir.PackageArchive, len(artifacts))
+	linked := make(map[string]ir.Package, len(artifacts))
 	_, reflectUsed := artifacts["reflect"]
 	for _, item := range action.Artifacts {
 		if err := ctx.Err(); err != nil {
@@ -90,7 +97,7 @@ func linkProgram(ctx context.Context, action cache.PrepareAction, packages map[s
 		modulePath := item.ModulePath
 		artifact := artifacts[modulePath]
 		selection := ir.PackageSelection{
-			Methods: methodTargets, Reflection: reflectUsed,
+			Methods: methodTargets, Reflection: reflectUsed, Instructions: usedOps[modulePath],
 			Requirements: make(map[string][]string, len(artifact.Requirements)),
 		}
 		for _, function := range artifact.Functions {
@@ -106,7 +113,11 @@ func linkProgram(ctx context.Context, action cache.PrepareAction, packages map[s
 		if err != nil {
 			return ir.ExecutionImage{}, nil, err
 		}
+		linked[modulePath] = pkg
 		archives[modulePath] = pkg.Archive()
+	}
+	if err := ir.ValidatePackageAssembly(linked, entries); err != nil {
+		return ir.ExecutionImage{}, nil, err
 	}
 	image := ir.ExecutionImage{
 		Format: ir.ExecutionFormat, Version: ir.ExecutionVersion,

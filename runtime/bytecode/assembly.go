@@ -39,15 +39,48 @@ func (e *GuardError) Error() string {
 	return fmt.Sprintf("%s.%s instruction %d requires guard for %v (%s)", e.Module, e.Function, e.PC, e.Missing, path)
 }
 
+// ValidatePackageAssembly checks full frozen code before backend preparation.
+func ValidatePackageAssembly(packages map[string]Package, entries []Entry) error {
+	modules := make(map[string]*Artifact, len(packages))
+	for path, p := range packages {
+		if p.data == nil {
+			return errors.New("missing package")
+		}
+		modules[path] = &p.data.artifact
+	}
+	return ValidateAssembly(modules, entries)
+}
+
 // ValidateAssembly checks entry assumptions after artifact operand and reference validation.
 func ValidateAssembly(modules map[string]*Artifact, entries []Entry) error {
 	type target struct{ module, id string }
 	needs := map[target]Extensions{}
 	exports := map[target]Extensions{}
+	contracts := map[string]string{}
 	var sets, members int
 	moduleOrder := slices.Sorted(maps.Keys(modules))
 	for _, module := range moduleOrder {
 		a := modules[module]
+		for _, c := range a.Instructions {
+			if old := contracts[c.Key]; old != "" && old != c.Fingerprint {
+				return fmt.Errorf("conflicting instruction contract %s", c.Key)
+			}
+			contracts[c.Key] = c.Fingerprint
+			if len(contracts) > 4096 {
+				return errors.New("instruction contract limit exceeded")
+			}
+			if len(entries) != 0 {
+				owner, _, _ := SplitInstructionKey(c.Key)
+				def := modules[owner]
+				if def == nil {
+					return fmt.Errorf("missing instruction package %s", owner)
+				}
+				i, ok := slices.BinarySearchFunc(def.Instructions, c.Key, func(c InstructionContract, k string) int { return strings.Compare(c.Key, k) })
+				if !ok || def.Instructions[i].Fingerprint != c.Fingerprint {
+					return fmt.Errorf("missing matching definition for %s", c.Key)
+				}
+			}
+		}
 		for _, fn := range a.Functions {
 			members += len(fn.RequiredOps)
 			if fn.Code != nil {
@@ -105,6 +138,9 @@ func ValidateAssembly(modules map[string]*Artifact, entries []Entry) error {
 			for pc, inst := range fn.Code.Instructions {
 				var required Extensions
 				switch inst.Op {
+				case OpExtension:
+					key := a.Instructions[fn.Code.Descriptors.Extension[inst.Descriptor].Index].Key
+					required = Extensions{keys: key}
 				case OpCallDirect, OpTailCallDirect, OpSpawn:
 					call := fn.Code.Descriptors.Call[inst.Descriptor]
 					owner := call.ModulePath
@@ -190,7 +226,7 @@ func assemblyRequirementPath(modules map[string]*Artifact, module, id, op string
 			continue
 		}
 		for _, word := range fn.Code.Instructions {
-			if word.Op.String() == op {
+			if word.Op.String() == op || word.Op == OpExtension && modules[at.module].Instructions[fn.Code.Descriptors.Extension[word.Descriptor].Index].Key == op {
 				chain := []string{op}
 				for n := i; n >= 0; n = queue[n].parent {
 					chain = append(chain, queue[n].module+"."+queue[n].id)
@@ -300,7 +336,7 @@ func verifyCapabilityFlow(fn *Function, entry Extensions, demands map[int]Extens
 		queue = queue[1:]
 		delete(queued, pc)
 		s := states[pc]
-		work += 1 + len(s.predicates)
+		work += 1 + len(s.predicates) + len(s.known.keys)/16
 		if work > 1024*1024+64*len(code.Instructions) {
 			return errors.New("capability verification work limit exceeded")
 		}
@@ -308,6 +344,9 @@ func verifyCapabilityFlow(fn *Function, entry Extensions, demands map[int]Extens
 			inst := code.Instructions[pc]
 			failure := &GuardError{Function: fn.ID, PC: pc, Missing: missing.Names()}
 			target := inst.Op.String()
+			if inst.Op == OpExtension {
+				target = failure.Missing[0]
+			}
 			if inst.Op == OpCallDirect || inst.Op == OpTailCallDirect {
 				call := code.Descriptors.Call[inst.Descriptor]
 				failure.calleeModule, failure.callee = call.ModulePath, call.Function

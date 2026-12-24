@@ -48,6 +48,9 @@ func validateArtifact(a *Artifact, limits ValidationLimits, facts *packageFacts)
 	if err := a.TypeTable.Validate(); err != nil {
 		return newValidationError("type_table", err)
 	}
+	if err := validateContracts(a); err != nil {
+		return newValidationError("instructions", err)
+	}
 	definedTypes := a.TypeTable.DefinedNamed(a.Module.Path)
 	for _, node := range a.TypeTable.MaterializedInstances(a.Module.Path) {
 		if node.Identity.ModulePath != a.Module.Path {
@@ -70,6 +73,7 @@ func validateArtifact(a *Artifact, limits ValidationLimits, facts *packageFacts)
 		return err
 	}
 	refs := artifactRefs{
+		instructions:       a.Instructions,
 		modulePath:         strings.TrimSpace(a.Module.Path),
 		types:              collectIDs(len(definedTypes), func(i int) string { return "type." + string(definedTypes[i].Identity.DeclID) }),
 		constants:          make(map[string]Constant, len(a.Constants)),
@@ -182,6 +186,7 @@ func validateArtifact(a *Artifact, limits ValidationLimits, facts *packageFacts)
 }
 
 type artifactRefs struct {
+	instructions       []InstructionContract
 	modulePath         string
 	types              map[string]struct{}
 	constants          map[string]Constant

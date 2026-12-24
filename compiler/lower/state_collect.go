@@ -104,6 +104,9 @@ func (l *lowerer) collectDependencyExports(exports []check.DependencyExport) {
 		if modulePath == "" || name == "" {
 			continue
 		}
+		if export.Kind == check.ObjectInstruction {
+			continue
+		}
 		if export.Kind != check.ObjectConst && export.Kind != check.ObjectVar && export.Kind != check.ObjectType && export.Kind != check.ObjectFunc {
 			l.add("hirgen.dependency.kind", "dependency export has invalid kind", source.Span{})
 			continue

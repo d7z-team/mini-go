@@ -78,6 +78,17 @@ func collectDeclNames(decl *Decl, add func(Identifier, NodeID, NameRole)) {
 			collectTypeParamNames(&decl.Type.TypeParams[i], add)
 		}
 		collectTypeNames(&decl.Type.Type, add)
+	case DeclInstruction:
+		d := decl.Instruction
+		add(d.NameID, decl.NodeID, NameDefinition)
+		for _, fields := range [][]Field{d.Params, d.Results} {
+			for i := range fields {
+				collectFieldNames(&fields[i], add)
+			}
+		}
+		for i := range d.Clauses {
+			collectExprNames(&d.Clauses[i], add)
+		}
 	case DeclFunc:
 		collectFuncNamesAt(decl.Func, decl.NodeID, add)
 	}
@@ -238,7 +249,7 @@ func collectExprNames(expr *Expression, add func(Identifier, NodeID, NameRole)) 
 	if expr == nil || expr.Kind == ExprInvalid {
 		return
 	}
-	if expr.Kind == ExprSelector {
+	if expr.Kind == ExprSelector || expr.Kind == ExprInstruction && expr.Operand != nil {
 		add(expr.NameID, expr.NodeID, NameSelector)
 	} else {
 		add(expr.NameID, expr.NodeID, NameReference)

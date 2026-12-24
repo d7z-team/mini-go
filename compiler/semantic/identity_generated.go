@@ -3,6 +3,7 @@ package semantic
 
 import (
 	"github.com/d7z-team/mini-go/compiler/identity"
+	runtime_bytecode "github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
 // EncodeIdentityDependencyExport writes the compiler identity schema fields.
@@ -10,6 +11,11 @@ func EncodeIdentityDependencyExport(w *identity.Writer, value DependencyExport) 
 	if !w.EnterStructure() {
 		return
 	}
+	w.Bool(value.Instruction != nil)
+	if value.Instruction != nil {
+		runtime_bytecode.EncodeIdentityInstructionContract(w, (*value.Instruction))
+	}
+	w.Bool(value.RequiredOps != nil)
 	w.Uint(uint64(len(value.RequiredOps)))
 	for i0 := range value.RequiredOps {
 		w.String(string(value.RequiredOps[i0]))

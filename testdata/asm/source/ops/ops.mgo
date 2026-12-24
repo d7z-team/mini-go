@@ -1,0 +1,95 @@
+package ops
+
+const SumBlock = 1 << 10
+
+type Sample struct {
+	N uint32
+	B []uint32
+	V any
+	P *uint32
+}
+
+// sum_u32 返回所有元素按 uint64 累加的结果。
+asm op sum_u32(src []uint32) uint64 {
+	version 1
+	cost 64
+	limit src, SumBlock
+}
+
+asm op replace_byte(buf []byte, old, next byte) int {
+	version 1
+	cost 64
+	limit buf, 4096
+	write buf
+}
+
+asm op bump_n(rows []Sample, delta uint32) {
+	version 1
+	cost 96
+	limit rows, 1024
+	write rows.N
+}
+
+asm op mul_wide(a, b uint64) (hi, lo uint64) {
+	version 1
+	cost 4
+}
+
+asm op rotate_left(x uint64, shift uint8) uint64 {
+	version 1
+	cost 2
+	imm shift
+}
+
+asm op move_u32(dst, src []uint32) int {
+	version 1
+	cost 96
+	limit dst, SumBlock
+	limit src, SumBlock
+	write dst
+	overlap snapshot
+}
+
+asm op transfer(dst, src []Sample) {
+	version 1
+	cost 12
+	limit dst, 4
+	limit src, 4
+	write dst.V
+	write dst.P
+	read src.V
+	read src.P
+}
+
+asm op peek() int {
+	version 1
+	cost 3
+}
+
+asm op offset(x int) int {
+	version 1
+	cost 5
+}
+
+asm op inspect(data string, dst *int, pair [2]uint16, ok bool, weight float32, z complex64) (complex64, [2]uint16) {
+	version 1
+	cost 16
+	limit data, 8
+	write dst
+}
+
+type Payload struct {
+	M map[string]int
+	Full chan int
+	Call func(int) int
+	V any
+	Next []int
+}
+
+asm op relay(dst, src []Payload) (map[string]int, chan int, func(int) int, any, []int) {
+	version 1
+	cost 96
+	limit dst, 1
+	limit src, 1
+	write dst
+}

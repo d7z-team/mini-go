@@ -99,6 +99,8 @@ func NewProtocolServer(loader WorkspaceLoader) *ProtocolServer {
 
 // ServeProtocol serves one LSP connection using the standard Content-Length
 // JSON-RPC transport and the generated LSP protocol model.
+// It closes input if it implements io.Closer. For prompt cancellation,
+// closing input must interrupt any pending read.
 func ServeProtocol(ctx context.Context, input io.Reader, output io.Writer, loader WorkspaceLoader) error {
 	if ctx == nil {
 		ctx = context.Background()

@@ -768,6 +768,7 @@ pub(super) fn try_execute_private_instruction(task: &mut Task, types: &TypeRegis
             _ => return false,
         },
         PreparedInstruction::HasOps(_)
+        | PreparedInstruction::Extension(_)
         | PreparedInstruction::Compute { .. }
         | PreparedInstruction::Intrinsic(_)
         | PreparedInstruction::Construct(_)

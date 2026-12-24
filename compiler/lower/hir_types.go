@@ -31,6 +31,12 @@ func (l *lowerer) hirType(text string) types.TypeRef {
 
 func (l *lowerer) finalizeHIRTypeTable(program *ir.Program) error {
 	roots := make([]types.TypeRef, 0, len(program.Globals)+len(program.Functions))
+	for _, op := range program.Instructions {
+		for _, in := range op.Inputs {
+			roots = append(roots, in.Type)
+		}
+		roots = append(roots, op.Outputs...)
+	}
 	for i := range program.Constants {
 		roots = append(roots, program.Constants[i].Type)
 	}
@@ -91,6 +97,9 @@ func collectStatementTypes(stmt *ir.Statement, roots *[]types.TypeRef) {
 }
 
 func collectExpressionTypes(expr *ir.Expression, roots *[]types.TypeRef) {
+	for i := range expr.Statements {
+		collectStatementTypes(&expr.Statements[i], roots)
+	}
 	*roots = append(*roots, expr.ResultTypes...)
 	if expr.Type.Valid() {
 		*roots = append(*roots, expr.Type)

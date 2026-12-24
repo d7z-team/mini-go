@@ -1,7 +1,7 @@
 # 共享测试数据
 
 这里保存多端共用的输入与预期。单包数据留在所属包，跨组件测试见 [integrations](../integrations/)。
-修改输入后按[开发指南](../DEVELOPMENT.md#生成与派生物)更新派生物。
+修改输入后，先核对预期结果和断点行号，再按[开发指南](../DEVELOPMENT.md#生成与派生物)更新派生物。
 
 ## 执行与字节码
 
@@ -9,9 +9,8 @@
 | --- | --- | --- |
 | [syntax](syntax/) | 解析、恢复、格式化、fuzz 与 [Go 差分语料](syntax/oracle/README.md)，其中 [vm](syntax/oracle/vm/) 也是执行镜像的源码 | — |
 | [runtime](runtime/) | 源码、[执行预期](runtime/execution_expected.json)、字节码、内存与步数用例 | 执行和标准库镜像、状态观察值 `state.json`、字节码样本 `wire.json` |
+| [asm](asm/source/main.mgo) | [库指令](asm/source/ops/ops.mgo)、泛型封装、分块与回退 | 三端绑定及 O0、O1、O2 镜像 |
 | [debug](debug/) | 源码与[断点预期](debug/breakpoint.json) | 镜像、替换镜像、符号与源码映射 |
-
-执行结果和断点位置由用例定义。修改源码后，按预期行为核对返回值和行号，再重新生成镜像。
 
 ## RPC 与宿主
 

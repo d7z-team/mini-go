@@ -140,6 +140,11 @@ func (l *lowerer) lowerExpressionBody(expr ast.Expression, scope *funcScope) (ir
 			l.markConstantImports(expr, scope)
 			return ir.Expression{Kind: ir.ExprLiteral, Type: types.Builtin(types.PrimitiveUintptr), Value: value.Ref()}, true
 		}
+		if key := l.semantic.InstructionUses[expr.NodeID]; key != "" {
+			sig := l.semantic.Calls[expr.NodeID].Signature
+			args, ok := l.lowerCallArguments(expr, scope, l.signatureParamTypes(sig), false, nil)
+			return ir.Expression{Kind: ir.ExprPrimitive, Intrinsic: key, Args: args, ResultCount: len(sig.Results)}, ok
+		}
 		if descriptor, ok := l.semantic.IntrinsicCalls[expr.NodeID]; ok {
 			signature := l.semantic.Calls[expr.NodeID].Signature
 			args, lowered := l.lowerCallArguments(expr, scope, l.signatureParamTypes(signature), signature.Variadic, nil)

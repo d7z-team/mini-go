@@ -105,6 +105,17 @@ func (c *factCollector) decl(decl *ast.Decl) {
 			c.typ(&decl.Type.TypeParams[index].Constraint)
 		}
 		c.typ(&decl.Type.Type)
+	case ast.DeclInstruction:
+		d := decl.Instruction
+		for _, fields := range [][]ast.Field{d.Params, d.Results} {
+			for i := range fields {
+				c.field(&fields[i])
+			}
+		}
+		c.markBrace(d.Block, braceBlock, d.Block.Start.Offset)
+		for i := range d.Clauses {
+			c.expr(&d.Clauses[i])
+		}
 	case ast.DeclFunc:
 		c.function(decl.Func)
 	}

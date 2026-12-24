@@ -137,6 +137,24 @@ func Exported(name string) string {
 	return strings.ToUpper(name[:1]) + name[1:]
 }
 
+// HandlerSignature omits names because request and response fields have
+// independent namespaces in MRPC but share one scope in a Go signature.
+func (g *GoSource) HandlerSignature(method mrpc.Method) {
+	params := []string{"context.Context"}
+	if g.MiniGo {
+		params[0] = "*__mrpc.Context"
+	}
+	for _, field := range method.Params {
+		params = append(params, g.Type(field.Type, true))
+	}
+	results := make([]string, 0, len(method.Results)+1)
+	for _, field := range method.Results {
+		results = append(results, g.Type(field.Type, true))
+	}
+	results = append(results, "error")
+	g.Line("\t%s(%s) (%s)", method.Name, strings.Join(params, ", "), strings.Join(results, ", "))
+}
+
 // BeginClientMethod emits the signature and a deferred reset of partial results.
 // The returned fields use the same local names as the generated signature.
 func (g *GoSource) BeginClientMethod(receiver, receiverType string, method mrpc.Method) mrpc.Method {

@@ -190,6 +190,10 @@ func EncodeIdentityPackageData(w *identity.Writer, value PackageData) {
 	if !w.EnterStructure() {
 		return
 	}
+	w.Uint(uint64(len(value.Instructions)))
+	for i0 := range value.Instructions {
+		runtime_bytecode.EncodeIdentityInstructionContract(w, value.Instructions[i0])
+	}
 	w.Uint(uint64(len(value.FunctionEffects)))
 	for i0 := range value.FunctionEffects {
 		EncodeIdentityFunctionEffect(w, value.FunctionEffects[i0])

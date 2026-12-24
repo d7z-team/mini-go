@@ -8,6 +8,7 @@ import (
 	"github.com/d7z-team/mini-go/compiler/scanner"
 	check "github.com/d7z-team/mini-go/compiler/semantic"
 	"github.com/d7z-team/mini-go/compiler/token"
+	"github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
 func (e *Engine) renameTarget(uri DocumentURI, position Position) (indexedOccurrence, []Location, error) {
@@ -57,6 +58,11 @@ func (e *Engine) Rename(uri DocumentURI, position Position, newName string) (Wor
 	pkg := e.snapshot.packages[decl.ModulePath]
 	info := pkg.Checked.Info
 	obj := info.Objects[decl.Object]
+	if obj.Kind == check.ObjectInstruction {
+		if _, _, ok := bytecode.SplitInstructionKey(owner + "#" + newName + "@1"); !ok {
+			return WorkspaceEdit{}, errors.New("invalid instruction name")
+		}
+	}
 	conflict := errors.New("rename conflicts with an existing declaration")
 	member := strings.HasPrefix(decl.Key, "field|") || strings.HasPrefix(decl.Key, "method|") || strings.HasPrefix(decl.Key, "label|")
 	if member {
@@ -96,7 +102,7 @@ func (e *Engine) Rename(uri DocumentURI, position Position, newName string) (Wor
 	}
 	for _, ref := range refs {
 		doc := e.snapshot.documents[ref.URI]
-		if e.snapshot.symbolModule(e.snapshot.analysisModule(doc)) != owner && !token.IsExportedName(newName) {
+		if obj.Kind != check.ObjectInstruction && e.snapshot.symbolModule(e.snapshot.analysisModule(doc)) != owner && !token.IsExportedName(newName) {
 			return WorkspaceEdit{}, errors.New("symbol is referenced by another package")
 		}
 		if member || e.snapshot.analysisModule(doc) != decl.ModulePath {

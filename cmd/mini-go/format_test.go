@@ -10,7 +10,9 @@ import (
 
 func TestRunFormatsStandardInput(t *testing.T) {
 	var output bytes.Buffer
-	if err := runFormat(testCommandEnvironment(t, "."), nil, strings.NewReader("package   main\nfunc main( ){ }\n"), &output, &output); err != nil {
+	environment := testCommandEnvironment(t, ".")
+	environment.stdin = strings.NewReader("package   main\nfunc main( ){ }\n")
+	if err := runFormat(environment, nil, &output, &output); err != nil {
 		t.Fatal(err)
 	}
 	if output.String() != "package main\n\nfunc main() {}\n" {
@@ -25,7 +27,7 @@ func TestRunListsAndWritesFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	var output bytes.Buffer
-	if err := runFormat(testCommandEnvironment(t, directory), []string{"-l", "-w", "main.mgo"}, strings.NewReader(""), &output, &output); err != nil {
+	if err := runFormat(testCommandEnvironment(t, directory), []string{"-l", "-w", "main.mgo"}, &output, &output); err != nil {
 		t.Fatal(err)
 	}
 	if strings.TrimSpace(output.String()) != "main.mgo" {
@@ -47,7 +49,7 @@ func TestRunCheckReportsDifferencesWithoutWriting(t *testing.T) {
 		t.Fatal(err)
 	}
 	var output bytes.Buffer
-	err := runFormat(testCommandEnvironment(t, "."), []string{"-check", path}, strings.NewReader(""), &output, &output)
+	err := runFormat(testCommandEnvironment(t, "."), []string{"-check", path}, &output, &output)
 	if err == nil || !strings.Contains(err.Error(), "not formatted") {
 		t.Fatalf("check error = %v", err)
 	}
@@ -59,10 +61,10 @@ func TestRunCheckReportsDifferencesWithoutWriting(t *testing.T) {
 		t.Fatalf("check modified source: data=%q err=%v", data, readErr)
 	}
 	output.Reset()
-	if err := runFormat(testCommandEnvironment(t, "."), []string{"-w", path}, strings.NewReader(""), &output, &output); err != nil {
+	if err := runFormat(testCommandEnvironment(t, "."), []string{"-w", path}, &output, &output); err != nil {
 		t.Fatal(err)
 	}
-	if err := runFormat(testCommandEnvironment(t, "."), []string{"-check", path}, strings.NewReader(""), &output, &output); err != nil {
+	if err := runFormat(testCommandEnvironment(t, "."), []string{"-check", path}, &output, &output); err != nil {
 		t.Fatalf("formatted check failed: %v", err)
 	}
 }
@@ -79,7 +81,7 @@ func TestRunValidatesAllFilesBeforeWriting(t *testing.T) {
 		t.Fatal(err)
 	}
 	var output bytes.Buffer
-	if err := runFormat(testCommandEnvironment(t, "."), []string{"-w", first, second}, strings.NewReader(""), &output, &output); err == nil {
+	if err := runFormat(testCommandEnvironment(t, "."), []string{"-w", first, second}, &output, &output); err == nil {
 		t.Fatal("format succeeded with an invalid input")
 	}
 	data, err := os.ReadFile(first)
@@ -100,7 +102,7 @@ func TestRunWritePreservesPermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	var output bytes.Buffer
-	if err := runFormat(testCommandEnvironment(t, "."), []string{"-w", path}, strings.NewReader(""), &output, &output); err != nil {
+	if err := runFormat(testCommandEnvironment(t, "."), []string{"-w", path}, &output, &output); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(path)
@@ -115,7 +117,9 @@ func TestRunWritePreservesPermissions(t *testing.T) {
 func TestRunRejectsConflictingOrPathOnlyFlags(t *testing.T) {
 	for _, args := range [][]string{{"-w", "-check", "main.mgo"}, {"-check"}} {
 		var output bytes.Buffer
-		if err := runFormat(testCommandEnvironment(t, "."), args, strings.NewReader("package main\n"), &output, &output); err == nil {
+		environment := testCommandEnvironment(t, ".")
+		environment.stdin = strings.NewReader("package main\n")
+		if err := runFormat(environment, args, &output, &output); err == nil {
 			t.Fatalf("runFormat(%q) succeeded", args)
 		}
 	}
@@ -127,7 +131,7 @@ func TestFormatValidatesSuffixBeforeWritingBatch(t *testing.T) {
 	writeCommandFile(t, directory, "main.mgo", input)
 	writeCommandFile(t, directory, "binding.go", "package main\n")
 	var output bytes.Buffer
-	err := runFormat(testCommandEnvironment(t, directory), []string{"-w", "main.mgo", "binding.go"}, strings.NewReader(""), &output, &output)
+	err := runFormat(testCommandEnvironment(t, directory), []string{"-w", "main.mgo", "binding.go"}, &output, &output)
 	if err == nil || !strings.Contains(err.Error(), ".mgo or .mrpc") {
 		t.Fatalf("format error = %v", err)
 	}

@@ -11,11 +11,11 @@ import (
 	"github.com/d7z-team/mini-go/tooling/dap"
 )
 
-func runDAPContext(ctx context.Context, environment commandEnvironment, input io.Reader, output io.Writer) error {
-	session := dap.NewSession(input, output, func(ctx context.Context, config dap.LaunchConfig) (dap.LaunchTarget, error) {
+func runDAP(environment commandEnvironment, output io.Writer) error {
+	session := dap.NewSession(environment.stdin, output, func(ctx context.Context, config dap.LaunchConfig) (dap.LaunchTarget, error) {
 		return launchDAPTarget(ctx, environment, config)
 	})
-	return session.Serve(ctx)
+	return session.Serve(environment.context())
 }
 
 func launchDAPTarget(ctx context.Context, environment commandEnvironment, config dap.LaunchConfig) (dap.LaunchTarget, error) {

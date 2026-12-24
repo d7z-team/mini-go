@@ -20,6 +20,13 @@ func (s *genericSpecializer) rewriteDecl(decl *ast.Decl, substitutions map[strin
 		s.rewriteValueDecl(decl.Var, decl.NodeID, substitutions)
 	case ast.DeclType:
 		s.rewriteType(&decl.Type.Type, substitutions)
+	case ast.DeclInstruction:
+		d := decl.Instruction
+		for _, fields := range [][]ast.Field{d.Params, d.Results} {
+			for i := range fields {
+				s.rewriteType(&fields[i].Type, substitutions)
+			}
+		}
 	case ast.DeclFunc:
 		s.rewriteFunc(decl.Func, substitutions)
 	}

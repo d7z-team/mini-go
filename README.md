@@ -55,7 +55,8 @@ Go applications can reuse a `Program` across instances. Each instance has its ow
 and runs in the host process. The host chooses which services to expose to scripts.
 By default, embedded `time.Now()` reports the Unix epoch plus elapsed instance time.
 The CLI enables the [local clock](./USAGE.md#实例时钟).
-Use [extensions](./USAGE.md#标准库与第三方扩展) to add standard library functions or third-party packages backed by Go services.
+[Extensions](./USAGE.md#标准库与第三方扩展) can supply source code, host services, and [VM instructions](./USAGE.md#依赖库指令).
+Libraries declare instructions with `asm op` and can provide a source fallback when the host does not enable them.
 
 For Rust, Node.js, and browsers, export an execution image with `mini-go build -o program.json hello.mgo`.
 Use a compiler built from the same commit as the runtime. In published snapshots, the seven characters

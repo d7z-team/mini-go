@@ -71,15 +71,7 @@ func (a *analyzer) analyzeType(typ *ast.TypeExpr, scope ScopeID) {
 	if typ.Len != nil {
 		a.analyzeExpr(typ.Len, scope)
 	}
-	for i := range typ.Params {
-		a.analyzeField(&typ.Params[i], scope, false)
-	}
-	for i := range typ.Results {
-		a.analyzeField(&typ.Results[i], scope, false)
-	}
-	for i := range typ.Fields {
-		a.analyzeField(&typ.Fields[i], scope, false)
-	}
+	a.analyzeFieldTypes(scope, typ.Params, typ.Results, typ.Fields)
 	for i := range typ.Methods {
 		a.analyzeSignature(&typ.Methods[i], scope)
 	}

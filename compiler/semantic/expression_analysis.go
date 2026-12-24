@@ -51,6 +51,8 @@ func (a *analyzer) analyzeOperand(expr *ast.Expression, scope ScopeID, callee bo
 				info.Mode = ExprType
 			case ObjectBuiltin:
 				info.Mode = ExprBuiltin
+			case ObjectInstruction:
+				a.addDiagnostic("semantic.asm.reference", "instruction requires assembly position or capability query", expr.Span)
 			case ObjectImport:
 				info.Mode = ExprPackage
 			case ObjectConst:
@@ -87,20 +89,32 @@ func (a *analyzer) analyzeOperand(expr *ast.Expression, scope ScopeID, callee bo
 	}
 	a.analyzeExpr(expr.Left, scope)
 	a.analyzeExpr(expr.Right, scope)
-	a.analyzeExpr(expr.Operand, scope)
+	if expr.Kind != ast.ExprInstruction {
+		a.analyzeExpr(expr.Operand, scope)
+	}
 	a.analyzeOperand(expr.Callee, scope, true)
-	var query string
+	var layoutQuery string
+	capabilityQuery := expr.Kind == ast.ExprInstruction && expr.Name == "has_ops"
 	if expr.Kind == ast.ExprCall && expr.Callee != nil {
-		query = a.layoutBuiltin(expr.Callee, scope)
+		layoutQuery = a.layoutBuiltin(expr.Callee, scope)
+		s := a.info.Selections[expr.Callee.NodeID]
+		capabilityQuery = s.ModulePath == "vm/asm" && s.Name == "Has"
 	}
 	previous := a.inLayout
-	a.inLayout = previous || query != ""
+	a.inLayout = previous || layoutQuery != ""
 	for i := range expr.Args {
-		a.analyzeExpr(&expr.Args[i], scope)
+		arg := &expr.Args[i]
+		if capabilityQuery && (arg.Kind == ast.ExprSelector || arg.Kind == ast.ExprIdent) {
+			if _, ok := a.resolveInstruction(arg, scope); ok {
+				a.info.Exprs[arg.NodeID] = ExprInfo{Mode: ExprValue, Type: types.AnyType()}
+				continue
+			}
+		}
+		a.analyzeExpr(arg, scope)
 	}
 	a.inLayout = previous
-	if query != "" {
-		info = a.analyzeLayoutCall(expr, query)
+	if layoutQuery != "" {
+		info = a.analyzeLayoutCall(expr, layoutQuery)
 		a.info.Exprs[expr.NodeID] = info
 		a.info.Calls[expr.NodeID] = CallInfo{Kind: CallLayout, Target: info.Type}
 		return

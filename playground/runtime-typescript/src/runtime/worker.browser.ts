@@ -1,5 +1,3 @@
-import { browserWorkerPort } from "../platform/port.browser";
-import type { RuntimeRequest, RuntimeResponse } from "./protocol";
-import { runRuntimeWorker } from "./worker";
+import { startRuntimeWorker } from "./start.browser";
 
-runRuntimeWorker(browserWorkerPort<RuntimeRequest, RuntimeResponse>());
+startRuntimeWorker();

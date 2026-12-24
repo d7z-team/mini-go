@@ -16,12 +16,7 @@ func (a *analyzer) predeclareFunctionSignature(decl *ast.FuncDecl, scope ScopeID
 		scope = a.newScope(ScopeType, decl.NodeID, scope)
 		a.declareTypeParams(decl.TypeParams, scope)
 	}
-	for i := range decl.Params {
-		a.analyzeType(&decl.Params[i].Type, scope)
-	}
-	for i := range decl.Results {
-		a.analyzeType(&decl.Results[i].Type, scope)
-	}
+	a.analyzeFieldTypes(scope, decl.Params, decl.Results)
 	object, ok := a.info.Lookup(scope, decl.Name)
 	if !ok || object.Kind != ObjectFunc {
 		return
@@ -48,12 +43,7 @@ func (a *analyzer) predeclareMethodSignature(decl *ast.FuncDecl, scope ScopeID) 
 	a.declareReceiverTypeParams(decl.Receiver, scope)
 	a.declareTypeParams(decl.TypeParams, scope)
 	a.analyzeType(&decl.Receiver.Type, scope)
-	for i := range decl.Params {
-		a.analyzeType(&decl.Params[i].Type, scope)
-	}
-	for i := range decl.Results {
-		a.analyzeType(&decl.Results[i].Type, scope)
-	}
+	a.analyzeFieldTypes(scope, decl.Params, decl.Results)
 	receiver := a.resolvedType(decl.Receiver.Type)
 	signature := a.functionTypeSignature(decl.Params, decl.Results)
 	if !receiver.Valid() || !validFunctionSignature(signature) {
@@ -94,6 +84,8 @@ func (a *analyzer) predeclareMethodSignature(decl *ast.FuncDecl, scope ScopeID) 
 
 func (a *analyzer) analyzeDecl(decl *ast.Decl, scope ScopeID, local bool) {
 	switch decl.Kind {
+	case ast.DeclInstruction:
+		a.declareInstruction(decl, scope)
 	case ast.DeclConst, ast.DeclVar:
 		value := decl.Const
 		kind := ObjectConst
@@ -261,16 +253,7 @@ func (a *analyzer) analyzeSignature(decl *ast.FuncDecl, parent ScopeID) (ScopeID
 	scope := a.newScope(ScopeFunction, decl.NodeID, parent)
 	a.declareReceiverTypeParams(decl.Receiver, scope)
 	a.declareTypeParams(decl.TypeParams, scope)
-	if decl.Receiver != nil {
-		a.analyzeField(decl.Receiver, scope, true)
-	}
-	for i := range decl.Params {
-		a.analyzeField(&decl.Params[i], scope, true)
-	}
-	for i := range decl.Results {
-		a.analyzeField(&decl.Results[i], scope, true)
-	}
-	return scope, a.functionTypeSignature(decl.Params, decl.Results)
+	return scope, a.bindSignature(scope, decl.Receiver, decl.Params, decl.Results)
 }
 
 func (a *analyzer) storeFunctionType(nodeID ast.NodeID, role string, signature types.FunctionSignature) types.TypeRef {
@@ -397,10 +380,37 @@ func (a *analyzer) declareReceiverTypeParams(receiver *ast.Field, scope ScopeID)
 	}
 }
 
-func (a *analyzer) analyzeField(field *ast.Field, scope ScopeID, declareName bool) {
-	a.analyzeType(&field.Type, scope)
-	if declareName {
-		a.validateValueType(a.resolvedType(field.Type), field.Span)
-		a.declare(scope, ObjectVar, field.Name, field.NodeID, a.resolvedType(field.Type), true, false)
+func (a *analyzer) analyzeFieldTypes(scope ScopeID, groups ...[]ast.Field) {
+	for _, fields := range groups {
+		for i := range fields {
+			a.analyzeType(&fields[i].Type, scope)
+		}
 	}
+}
+
+// Parameter names enter scope together, after resolving all signature types.
+func (a *analyzer) bindSignature(scope ScopeID, receiver *ast.Field, params, results []ast.Field) types.FunctionSignature {
+	if receiver != nil {
+		a.analyzeType(&receiver.Type, scope)
+	}
+	a.analyzeFieldTypes(scope, params, results)
+	sig := a.functionTypeSignature(params, results)
+	bind := func(field *ast.Field) {
+		typ := a.resolvedType(field.Type)
+		a.validateValueType(typ, field.Span)
+		if _, exists := a.info.Scopes[scope].Objects[field.Name]; exists {
+			a.addDiagnostic("semantic.scope.duplicate", field.Name+" redeclared in signature", field.Span)
+			return
+		}
+		a.declare(scope, ObjectVar, field.Name, field.NodeID, typ, true, false)
+	}
+	if receiver != nil {
+		bind(receiver)
+	}
+	for _, fields := range [][]ast.Field{params, results} {
+		for i := range fields {
+			bind(&fields[i])
+		}
+	}
+	return sig
 }

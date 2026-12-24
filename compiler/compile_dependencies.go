@@ -50,7 +50,12 @@ func loadDependencyExports(imports []string, compiled map[string]cache.CompiledP
 		for _, entry := range data.AssemblyExports {
 			assemblyOps[entry.ID] = entry.RequiredOps
 		}
-		members := make([]check.DependencyExport, 0, len(artifact.Exports)+len(data.GenericTemplates))
+		members := make([]check.DependencyExport, 0, len(artifact.Exports)+len(data.GenericTemplates)+len(data.Instructions))
+		for _, op := range data.Instructions {
+			if strings.HasPrefix(op.Key, path+"#") {
+				members = append(members, check.InstructionExport(&artifact.TypeTable, op))
+			}
+		}
 		for _, export := range artifact.Exports {
 			member := dependencyExportInfo(path, artifact, export, artifacts)
 			if ops, ok := assemblyOps[member.ID]; ok {

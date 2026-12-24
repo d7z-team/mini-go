@@ -256,17 +256,7 @@ func (g *generator) handlerInterface(name string, methods []mrpc.Method) {
 	g.Line("type %sHandler interface {", name)
 	for _, method := range methods {
 		g.Doc(method.Doc, "\t")
-		params := make([]string, len(method.Params)+1)
-		params[0] = "context *__mrpc.Context"
-		for i, field := range method.Params {
-			params[i+1] = field.Name + " " + g.Type(field.Type, true)
-		}
-		results := make([]string, 0, len(method.Results)+1)
-		for _, field := range method.Results {
-			results = append(results, field.Name+" "+g.Type(field.Type, true))
-		}
-		results = append(results, "err error")
-		g.Line("\t%s(%s) (%s)", method.Name, strings.Join(params, ", "), strings.Join(results, ", "))
+		g.HandlerSignature(method)
 	}
 	g.Line("}")
 	g.Line("")

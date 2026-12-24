@@ -246,6 +246,8 @@ func (vm *vm) executeInstructionBody(task *executionTask, frame *frame, inst *pr
 		preparedWaitableSend, preparedWaitableRecv, preparedWaitableRecvOK,
 		preparedReadEntropy, preparedCallFFI, preparedReturn:
 		return fmt.Errorf("control opcode %q reached non-scheduler instruction path", inst.opcodeText())
+	case preparedExtension:
+		return vm.executeExtension(frame, inst)
 	case preparedHasOps:
 		frame.push(newBoolValue(frame.revision.availableOps[inst.queryID]))
 	case preparedZero:

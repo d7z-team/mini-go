@@ -1,6 +1,7 @@
 package bytecode
 
 var payloadSpecs = []PayloadSpec{
+	{Name: "extension", Fields: []FieldSpec{{Name: "index", Type: "uint32", Required: true, Rule: "package instruction contract index"}}},
 	{Name: "switch_value", Fields: []FieldSpec{{Name: "type", Type: "TypeRef", Required: true}, {Name: "default", Type: "uint32", Required: true}, {Name: "cases", Type: "[]value-case", Required: true}}},
 	{Name: "op_set", Fields: []FieldSpec{{Name: "ops", Type: "[]string", Required: true, Rule: "sorted unique VM mnemonics"}}},
 	{Name: "reflect", Fields: []FieldSpec{{Name: "op", Type: "uint16", Required: true, Rule: "reflection operation"}}},
@@ -109,6 +110,7 @@ var opcodeSpecs = []OpcodeSpec{
 	{Op: "switch_value", Category: "control", Payload: "switch_value", Arity: OperandArity{Kind: "fixed", Inputs: 1}, Operands: "read a value and branch to a constant case or default", Terminal: true},
 	{Op: "defer_group", Arity: OperandArity{Kind: "fixed", Inputs: 1}, Category: "control", Operands: "read key", Notes: "register a defer group on the current activation using a fresh local cell address"},
 	{Op: "defer_push_to", Arity: OperandArity{Kind: "fixed", Inputs: 2}, Category: "control", Operands: "read key, function", Notes: "register a deferred call on a live defer group within the instance"},
+	{Op: "extension", Category: "compute", Payload: "extension", Arity: OperandArity{Kind: "payload"}, Operands: "typed inputs and outputs defined by the package instruction contract"},
 }
 
 var knownOpcodes = func() map[string]Opcode {

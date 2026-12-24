@@ -14,6 +14,9 @@ import (
 func finalizeMicrocode(code *ir.MicroCode, function *hir.Function, constants []ir.Constant, table *types.TypeTable, prepared ...*ir.ControlFlow) error {
 	for pc := range code.Instructions {
 		instruction := &code.Instructions[pc]
+		if instruction.Op == ir.OpExtension {
+			continue
+		}
 		operands := code.Operands[instruction.Operands]
 		var inputType, outputType types.TypeRef
 		if len(operands.Inputs) != 0 {

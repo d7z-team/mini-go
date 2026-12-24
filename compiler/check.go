@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -46,6 +47,12 @@ func DependencyExports(info *check.ProgramInfo) []check.DependencyExport {
 		if !ok || (!object.Exported && object.Kind != check.ObjectType) {
 			continue
 		}
+		if object.Kind == check.ObjectInstruction {
+			if c, ok := info.Instructions[info.ModulePath+"#"+name]; ok {
+				out = append(out, check.InstructionExport(table, c))
+			}
+			continue
+		}
 		export := check.DependencyExport{
 			ModulePath: info.ModulePath, Name: name,
 			Type: types.FormatWithTable(table, object.Type), Untyped: object.Untyped,
@@ -61,6 +68,7 @@ func DependencyExports(info *check.ProgramInfo) []check.DependencyExport {
 			export.Kind, export.ID = check.ObjectVar, "global."+name
 		case check.ObjectFunc:
 			export.Kind, export.ID = check.ObjectFunc, firstNonEmpty(object.FunctionID, "fn."+name)
+			export.RequiredOps = slices.Clone(info.AssemblyFunctions[object.ID])
 			if signature, ok := info.TypeTable.IsFunction(object.Type); ok {
 				export.Variadic = signature.Variadic
 			}

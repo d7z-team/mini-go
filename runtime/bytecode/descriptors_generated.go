@@ -7,6 +7,13 @@ func (t *DescriptorTables) Append(value Payload) (uint32, error) {
 	switch v := value.(type) {
 	case nil:
 		return 0, nil
+	case ExtensionPayload:
+		if uint64(len(t.Extension)) >= 1<<32 {
+			return 0, fmt.Errorf("descriptor table exceeds uint32")
+		}
+		index := uint32(len(t.Extension))
+		t.Extension = append(t.Extension, v)
+		return index, nil
 	case LocalPayload:
 		if uint64(len(t.Local)) >= 1<<32 {
 			return 0, fmt.Errorf("descriptor table exceeds uint32")
@@ -496,11 +503,21 @@ func (t *DescriptorTables) Payload(op Opcode, index uint32) (Payload, error) {
 		if index == 0 {
 			return nil, nil
 		}
+	case Opcode(73):
+		if uint64(index) < uint64(len(t.Extension)) {
+			return t.Extension[index], nil
+		}
 	}
 	return nil, fmt.Errorf("invalid descriptor %d for opcode %s", index, op)
 }
 func (t *DescriptorTables) Clone() DescriptorTables {
 	out := DescriptorTables{}
+	if t.Extension != nil {
+		out.Extension = make([]ExtensionPayload, len(t.Extension))
+		for i, v := range t.Extension {
+			out.Extension[i] = clonePayload(v).(ExtensionPayload)
+		}
+	}
 	if t.Local != nil {
 		out.Local = make([]LocalPayload, len(t.Local))
 		for i, v := range t.Local {
@@ -673,6 +690,9 @@ func (t *DescriptorTables) Clone() DescriptorTables {
 }
 func (t *DescriptorTables) Bytes() int {
 	total := 0
+	for _, v := range t.Extension {
+		total += v.descriptorBytes()
+	}
 	for _, v := range t.Local {
 		total += v.descriptorBytes()
 	}

@@ -115,7 +115,7 @@ func validateFunctionBody(path string, fn Function, refs artifactRefs, table *ty
 			return err
 		}
 	}
-	if err := validateMicroCode(fn.Code, refs.constantOrder, fn.Locals, operations); err != nil {
+	if err := validateMicroCode(fn.Code, refs.constantOrder, fn.Locals, operations, refs.instructions); err != nil {
 		return newValidationError(path+".code", err)
 	}
 	if err := validateSlotTypes(fn, operations, refs, table); err != nil {

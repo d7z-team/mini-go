@@ -312,7 +312,10 @@ func (machine *executionMachine) runDataInstruction(task *executionTask, current
 		}
 		return taskYield{}, machine.vm.runtimeInstructionError(callFrame, functionID, pc, inst, err)
 	}
-	if inst.effects&ir.EffectAllocate == 0 {
+	// Extension preparation returns its own allocation errors. A completed
+	// handler has published writes and must never consume another task's GC
+	// request and replay this PC.
+	if inst.effects&ir.EffectAllocate == 0 || inst.op == preparedExtension {
 		task.allocationRetries = 0
 		return taskYield{}, nil
 	}

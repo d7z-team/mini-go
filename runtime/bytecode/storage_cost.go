@@ -2,6 +2,7 @@ package bytecode
 
 import (
 	"math"
+	"slices"
 
 	"github.com/d7z-team/mini-go/compiler/types"
 )
@@ -64,7 +65,9 @@ func CurrentStorageCosts() StorageCosts {
 // PrimitiveStorageBytes returns logical inline widths indexed by the shared
 // primitive kind. Aggregates sum their field widths without host padding;
 // descriptors count only themselves, not separately allocated backing data.
-func PrimitiveStorageBytes() []uint64 {
+func PrimitiveStorageBytes() []uint64 { return slices.Clone(primitiveStorageWidths) }
+
+var primitiveStorageWidths = func() []uint64 {
 	widths := make([]uint64, int(types.PrimitiveFunction)+1)
 	for primitive := types.PrimitiveBool; primitive <= types.PrimitiveFunction; primitive++ {
 		switch primitive {
@@ -83,7 +86,7 @@ func PrimitiveStorageBytes() []uint64 {
 		}
 	}
 	return widths
-}
+}()
 
 // CheckedStorageBytes computes header + count*stride in the common signed
 // 64-bit accounting range. Overflow is rejected before reserving storage.

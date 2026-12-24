@@ -550,11 +550,22 @@ pub(super) fn verify_types(
                     inputs = Some(vec![typ]);
                 }
             }
+            Extension(p) => {
+                let c = &artifact.instructions[p.index as usize];
+                for (i, x) in c.inputs.iter().enumerate() {
+                    if !registry.identical(input(i), &resolve(&x.r#type)?)?
+                        || x.immediate && operands.inputs[i].kind != 1
+                    {
+                        return Err(crate::instructions::invalid(path));
+                    }
+                }
+                outputs = Some(c.outputs.iter().map(resolve).collect::<Result<_, _>>()?);
+            }
             HasOps(query) => {
                 if query
                     .ops
                     .iter()
-                    .any(|name| wire::optional_operation(name).is_none())
+                    .any(|name| !crate::instructions::known(artifact, name))
                     || query.ops.windows(2).any(|p| p[0] >= p[1])
                 {
                     return Err(RuntimeError::new(
@@ -1178,6 +1189,10 @@ fn scalar_result_type(
 pub(super) fn verify(function: &PreparedFunction, path: &str) -> Result<(), RuntimeError> {
     let operands = &function.operands;
     for (pc, instruction) in function.code.iter().enumerate() {
+        // Extension arity is checked against the package table during decode.
+        if matches!(instruction, Instruction::Extension(_)) {
+            continue;
+        }
         let (inputs, outputs) = instruction_arity(instruction, path)?;
         if operands.at(pc).inputs.len() != inputs || operands.at(pc).outputs.len() != outputs {
             return Err(RuntimeError::new(

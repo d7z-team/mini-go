@@ -15,6 +15,7 @@ import (
 )
 
 type vm struct {
+	instructions                 *InstructionSet
 	deferGroupsMu                sync.Mutex
 	deferGroups                  map[guestRef]*deferGroup
 	leaseMu                      sync.Mutex
@@ -189,7 +190,7 @@ func isScopePolicyError(err error) bool {
 		return true
 	}
 	var resourceLimit ResourceLimitError
-	return errors.As(err, &resourceLimit)
+	return errors.As(err, &resourceLimit) || errors.Is(err, errInstructionConstraint)
 }
 
 // BlockedContext describes one task that cannot make internal progress.
@@ -228,6 +229,7 @@ var errNilFunctionCall = errors.New("nil function call")
 
 // InstanceOptions configures one isolated runtime instance.
 type InstanceOptions struct {
+	Instructions       *InstructionSet
 	DisabledExtensions ir.Extensions
 	FFI                ffi.Bridge
 	// Clock overrides the optional host sample and the default elapsed clock.
@@ -291,6 +293,7 @@ func (p *Program) newVM(options InstanceOptions, origin time.Time) (*vm, error) 
 		entropy = cryptorand.Reader
 	}
 	machine := &vm{
+		instructions:   options.Instructions,
 		referenceSeed:  maphash.MakeSeed(),
 		limits:         limits,
 		profileOptions: options.GuestProfile,

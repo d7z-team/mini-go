@@ -3,6 +3,7 @@ package emit
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -138,7 +139,11 @@ func (l *slotLowerer) operation(op ir.Opcode, payload ir.Payload, operands ir.Re
 	if l.inlineID != 0 && len(l.inlinePoints) > 0 {
 		l.symbols.Locations = append(l.symbols.Locations, ir.InstructionSymbol{PC: len(l.code.Instructions), Points: l.inlinePoints, Inline: l.inlineID})
 	}
-	l.code.Instructions = append(l.code.Instructions, ir.MicroInstruction{Op: op, Descriptor: index, Operands: uint32(len(l.code.Operands))})
+	word := ir.MicroInstruction{Op: op, Descriptor: index, Operands: uint32(len(l.code.Operands))}
+	if p, ok := payload.(ir.ExtensionPayload); ok {
+		word.Cost = l.artifact.Instructions[p.Index].Cost
+	}
+	l.code.Instructions = append(l.code.Instructions, word)
 	l.code.Operands = append(l.code.Operands, operands)
 }
 
@@ -329,6 +334,14 @@ func (l *slotLowerer) expression(expr hir.Expression) ([]ir.Operand, error) {
 		case hir.ExprCallInterface:
 			op, payload = ir.OpCallInterface, ir.CallInterfacePayload{InterfaceType: expr.Type, Method: expr.Field, ArgCount: count, ResultCount: len(results)}
 		case hir.ExprPrimitive:
+			if strings.Contains(expr.Intrinsic, "#") {
+				index, ok := slices.BinarySearchFunc(l.artifact.Instructions, expr.Intrinsic, func(c ir.InstructionContract, key string) int { return strings.Compare(c.Key, key) })
+				if !ok {
+					return nil, fmt.Errorf("missing instruction contract %q", expr.Intrinsic)
+				}
+				op, payload = ir.OpExtension, ir.ExtensionPayload{Index: uint32(index)}
+				break
+			}
 			if expr.Intrinsic == "has_ops" {
 				op, payload = ir.OpHasOps, ir.OpSetPayload{Ops: expr.OpSet}
 				break

@@ -16,7 +16,12 @@ export default defineConfig(({ mode }) => {
       minify: false,
       sourcemap: true,
       lib: {
-        entry: { index: "src/index.ts", rpc: "src/rpc/index.ts", tools: "src/tools.ts" },
+        entry: {
+          index: "src/index.ts",
+          rpc: "src/rpc/index.ts",
+          tools: "src/tools.ts",
+          worker: `src/runtime/start.${platform}.ts`,
+        },
         formats: ["es"],
         fileName: (_format, entry) => `${platform}/${entry}.js`,
       },

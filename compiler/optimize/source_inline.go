@@ -4,6 +4,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/d7z-team/mini-go/compiler/hir"
 	"github.com/d7z-team/mini-go/compiler/types"
@@ -153,7 +154,7 @@ func sourceInlineCandidates(bodies map[inlineTarget]hir.Function, level Level, e
 					switch e.Kind {
 					case "", hir.ExprLocal, hir.ExprLiteral, hir.ExprZero, hir.ExprBinary, hir.ExprUnary, hir.ExprConvert, hir.ExprLen, hir.ExprCap, hir.ExprValues, hir.ExprLoadIndex, hir.ExprLoadField, hir.ExprTypeAssert:
 					case hir.ExprPrimitive:
-						if e.Intrinsic == "has_ops" {
+						if e.Intrinsic == "has_ops" || strings.Contains(e.Intrinsic, "#") {
 							relevant = true
 						} else if d, ok := bytecode.Intrinsic(bytecode.IntrinsicID(e.Intrinsic)); !ok || d.Compute == 0 && (d.Reflect == 0 || d.Effect == bytecode.IntrinsicMayBlock || d.Effect == bytecode.IntrinsicMayCallGuest) {
 							safe = false

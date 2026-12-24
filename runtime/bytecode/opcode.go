@@ -77,6 +77,7 @@ const (
 	OpSwitchValue
 	OpDeferGroup
 	OpDeferPushTo
+	OpExtension
 	opcodeLimit
 )
 

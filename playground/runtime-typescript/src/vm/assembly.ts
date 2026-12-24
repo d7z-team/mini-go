@@ -1,5 +1,6 @@
 import { COMPUTE_EXTENSIONS, OPCODE_NAMES } from "./contract.generated";
 import { computeImplementations } from "./compute";
+import { compareNames } from "./instruction-contract";
 import { fail } from "./json";
 import type { PreparedFunction, PreparedModule } from "./program";
 
@@ -11,13 +12,18 @@ const bits = new Map<string, bigint>(
 );
 const localBase = 0x80000000;
 
-export function operationSet(names: readonly unknown[], path: string): bigint {
+export function operationSet(
+  names: readonly unknown[],
+  path: string,
+  local: ReadonlyMap<string, bigint>,
+): bigint {
   let mask = 0n;
   let previous = "";
   for (const name of names) {
-    if (typeof name !== "string" || name <= previous) fail("invalid operation set", path);
+    if (typeof name !== "string" || compareNames(name, previous) <= 0)
+      fail("invalid operation set", path);
     previous = name;
-    const bit = bits.get(name);
+    const bit = bits.get(name) ?? local.get(name);
     if (bit === undefined) fail("unknown optional operation", path);
     mask |= bit;
   }
@@ -70,7 +76,7 @@ function verifyFunction(fn: PreparedFunction): void {
       inst.exportModule?.functions.get(inst.exported.id)?.requiredOps
     )
       fail("guarded function export", fn.id);
-    const needs = inst.callTarget?.requiredOps || bits.get(inst.name);
+    const needs = inst.callTarget?.requiredOps || inst.extension?.bit || bits.get(inst.name);
     if (needs) demands.set(pc, needs);
     const dispatch = inst.typeDispatch;
     for (const index of [

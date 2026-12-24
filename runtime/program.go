@@ -37,6 +37,7 @@ func (p *Program) Identity() ProgramIdentity {
 type programCode struct {
 	readsClock            bool
 	queries               []ir.Extensions
+	instructions          []InstructionSpec
 	disabledExtensions    ir.Extensions
 	implementedExtensions ir.Extensions
 	image                 ir.ExecutionImage
@@ -200,6 +201,9 @@ func LoadExecutionImageWithOptions(image ir.ExecutionImage, options LoadOptions)
 		}
 		packages[path] = pkg
 	}
+	if err := ir.ValidatePackageAssembly(packages, image.Entries); err != nil {
+		return nil, err
+	}
 	modules := make(map[string]*executable, len(packages))
 	for _, path := range paths {
 		module, err := loader.loadPackage(packages[path])
@@ -225,13 +229,7 @@ func LoadExecutionImageWithOptions(image ir.ExecutionImage, options LoadOptions)
 		}
 		entries[entry.Name] = entry.FunctionID
 	}
-	assemblyModules := make(map[string]*ir.Artifact, len(modules))
-	for path, module := range modules {
-		assemblyModules[path] = &module.Artifact
-	}
-	if err := ir.ValidateAssembly(assemblyModules, image.Entries); err != nil {
-		return nil, err
-	}
+
 	moduleOrder, err := prepareModuleReferences(modules)
 	if err != nil {
 		return nil, err
@@ -242,6 +240,20 @@ func LoadExecutionImageWithOptions(image ir.ExecutionImage, options LoadOptions)
 	}
 	if image.CodeMode == ir.CodeFixed {
 		prepareStableGlobals(modules, image.Entries)
+	}
+	// Validation guarantees a matching definition in the owning package.
+	var contracts []InstructionSpec
+	for path, module := range modules {
+		for _, c := range module.Artifact.Instructions {
+			if strings.HasPrefix(c.Key, path+"#") {
+				contracts = append(contracts, InstructionSpec{Key: c.Key, Fingerprint: c.Fingerprint})
+			}
+		}
+	}
+	slices.SortFunc(contracts, func(a, b InstructionSpec) int { return strings.Compare(a.Key, b.Key) })
+	indexes := make(map[string]int, len(contracts))
+	for i, spec := range contracts {
+		indexes[spec.Key] = i
 	}
 	var queries []ir.Extensions
 	var implementedNames []string
@@ -262,6 +274,9 @@ func LoadExecutionImageWithOptions(image ir.ExecutionImage, options LoadOptions)
 				inst := &fn.Instructions[i]
 				if inst.op == preparedCallIntrinsic && inst.primitive.ID == "host.clock_wall_v1" {
 					readsClock = true
+				}
+				if inst.op == preparedExtension {
+					inst.extension.id = indexes[inst.extension.key]
 				}
 				if inst.op != preparedHasOps {
 					continue
@@ -291,7 +306,7 @@ func LoadExecutionImageWithOptions(image ir.ExecutionImage, options LoadOptions)
 		ownedImage.Packages[path] = ir.PackageArchive{ArtifactHash: archive.ArtifactHash}
 	}
 	return &Program{code: &programCode{
-		image: ownedImage, queries: queries, disabledExtensions: options.DisabledExtensions, root: root, modules: modules, moduleOrder: moduleOrder, genericTypes: genericTypes,
+		image: ownedImage, queries: queries, instructions: contracts, disabledExtensions: options.DisabledExtensions, root: root, modules: modules, moduleOrder: moduleOrder, genericTypes: genericTypes,
 		entries: entries, packageHashes: packageHashes, implementedExtensions: implemented, readsClock: readsClock,
 	}}, nil
 }

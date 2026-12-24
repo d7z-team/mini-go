@@ -10,12 +10,12 @@ import (
 // initialization across every reachable edge. Slots contain typed values;
 // clearing a slot ends its initialized lifetime until its next definition.
 func ValidateMicroCode(code *MicroCode, constants []Constant, locals ...Local) error {
-	return validateMicroCode(code, constants, locals, nil)
+	return validateMicroCode(code, constants, locals, nil, nil)
 }
 
 // validated contains payloads already checked by validateFunctionBody. Keeping
 // that proof local avoids a second descriptor decode and payload validation.
-func validateMicroCode(code *MicroCode, constants []Constant, locals []Local, validated []Instruction) error {
+func validateMicroCode(code *MicroCode, constants []Constant, locals []Local, validated []Instruction, contracts []InstructionContract) error {
 	if code == nil {
 		return errors.New("missing microcode")
 	}
@@ -37,9 +37,15 @@ func validateMicroCode(code *MicroCode, constants []Constant, locals []Local, va
 				return prependValidationPath(path, err)
 			}
 		}
-		inputCount, outputCount, err := instructionArity(&inst)
+		inputCount, outputCount, err := instructionArity(&inst, contracts)
 		if err != nil {
 			return err
+		}
+		if inst.Op == OpExtension {
+			c := contracts[inst.Payload.(ExtensionPayload).Index]
+			if instruction.Mode != 0 || instruction.Cost != c.Cost {
+				return fmt.Errorf("instruction %d: invalid mode or cost for %s", pc, c.Key)
+			}
 		}
 		operands := code.Operands[instruction.Operands]
 		if len(operands.Inputs) != inputCount || len(operands.Outputs) != outputCount {

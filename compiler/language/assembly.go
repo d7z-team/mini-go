@@ -40,8 +40,15 @@ func assemblyContext(pkg analysis.Package, file string, offset int) (bool, *ast.
 						inside = i == 0
 					}
 				}
+			case ast.ExprCall:
+				if e.Callee != nil && pkg.Checked.Info != nil {
+					s := pkg.Checked.Info.Selections[e.Callee.NodeID]
+					if s.ModulePath == "vm/asm" && s.Name == "Has" {
+						inside = true
+					}
+				}
 			case ast.ExprInstruction:
-				if offset <= e.Span.Start.Offset+len(e.Name) {
+				if offset <= e.NameID.Span.End.Offset {
 					word = e
 				}
 			}

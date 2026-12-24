@@ -244,6 +244,17 @@ func walkStructure(program *Program, limits Limits, assignIDs bool, retained map
 				pushTracked(node.Var, next)
 			case DeclType:
 				pushTracked(node.Type, next)
+			case DeclInstruction:
+				d := node.Instruction
+				addIdentifier(&d.NameID)
+				for i := len(d.Clauses) - 1; i >= 0 && !stopped; i-- {
+					push(&d.Clauses[i], next)
+				}
+				for _, fields := range [][]Field{d.Results, d.Params} {
+					for i := len(fields) - 1; i >= 0 && !stopped; i-- {
+						push(&fields[i], next)
+					}
+				}
 			case DeclFunc:
 				pushTracked(node.Func, next)
 			case DeclInvalid:

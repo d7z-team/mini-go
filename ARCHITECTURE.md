@@ -24,8 +24,12 @@
 | Execution / scope | 一次入口及其派生任务、定时器、宿主调用与累计费用 |
 | Task | 帧、局部值、defer 与等待状态 |
 
-入口返回时交付结果快照。命名入口的派生任务可继续运行至 scope 结束，`main` 返回会停止实例内其余任务。
+入口返回时交付结果快照。命名入口和默认入口的派生任务可继续运行至 scope 结束。
+通过 [`StartMain` 或 `CallMain`](runtime/instance_call.go) 启动的程序在 `main` 返回时停止实例内其余任务。
 [实例关闭](USAGE.md#加载与关闭)停止准入、取消活动 scope 并等待清理。共享的 Host、Executor 和连接由创建方最后关闭。
+
+[extension.Set](extension/extension.go) 独立装配源码、[库指令](USAGE.md#依赖库指令)和宿主服务。
+镜像携带指令契约，宿主提供处理器。实例按代码版本保存绑定和能力查询结果。
 
 [热更新](USAGE.md#热更新)在安全点切换实例代码，已有执行继续使用原版本。
 同标识、同类型的全局变量复用存储，旧代码按引用回收。[服务替换](RPC.md#服务替换与关闭)由路由层单独处理。
@@ -33,7 +37,6 @@
 ## FFI 与 RPC
 
 [stdlib](stdlib/) 声明宿主能力，[stdlib/host](stdlib/host/) 按[配置](USAGE.md#宿主能力)装配并关闭服务。
-[extension.Set](extension/extension.go) 将扩展源码与服务工厂配对。
 
 VM 通过 [ffi.Bridge](ffi/ffi.go) 打开实例专属会话，异步结果经实例事件队列交付。
 [实例时钟](USAGE.md#实例时钟)在模块初始化前确定，可由会话授时一次。

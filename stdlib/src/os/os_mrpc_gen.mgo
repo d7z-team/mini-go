@@ -405,13 +405,13 @@ func readfileMetadata(d *__mrpc.ValueDecoder) (out fileMetadata, err error) {
 }
 
 type fileHandleHandler interface {
-	Read(context *__mrpc.Context, size int64) (data []uint8, fault operationFault, err error)
-	Write(context *__mrpc.Context, data []uint8) (count int64, fault operationFault, err error)
-	ReadAt(context *__mrpc.Context, size int64, offset int64) (data []uint8, fault operationFault, err error)
-	WriteAt(context *__mrpc.Context, data []uint8, offset int64) (count int64, fault operationFault, err error)
-	Seek(context *__mrpc.Context, offset int64, whence int64) (position int64, fault operationFault, err error)
-	Stat(context *__mrpc.Context) (info fileMetadata, fault operationFault, err error)
-	ReadDir(context *__mrpc.Context, count int64) (entries []fileMetadata, fault operationFault, err error)
+	Read(*__mrpc.Context, int64) ([]uint8, operationFault, error)
+	Write(*__mrpc.Context, []uint8) (int64, operationFault, error)
+	ReadAt(*__mrpc.Context, int64, int64) ([]uint8, operationFault, error)
+	WriteAt(*__mrpc.Context, []uint8, int64) (int64, operationFault, error)
+	Seek(*__mrpc.Context, int64, int64) (int64, operationFault, error)
+	Stat(*__mrpc.Context) (fileMetadata, operationFault, error)
+	ReadDir(*__mrpc.Context, int64) ([]fileMetadata, operationFault, error)
 }
 
 // fileHandle references an owned RPC resource.
@@ -1244,18 +1244,18 @@ func __mrpcWrapfileHandle(server *__mrpc.Server, handler fileHandleHandler) __mr
 }
 
 type filesystemHandler interface {
-	Open(context *__mrpc.Context, name string, flag int64, perm uint32) (file fileHandleHandler, fault operationFault, err error)
-	Stat(context *__mrpc.Context, name string, follow bool) (info fileMetadata, fault operationFault, err error)
-	ReadDir(context *__mrpc.Context, name string) (entries []fileMetadata, fault operationFault, err error)
-	Mkdir(context *__mrpc.Context, name string, perm uint32) (fault operationFault, err error)
-	MkdirAll(context *__mrpc.Context, name string, perm uint32) (fault operationFault, err error)
-	Remove(context *__mrpc.Context, name string) (fault operationFault, err error)
-	RemoveAll(context *__mrpc.Context, name string) (fault operationFault, err error)
-	Rename(context *__mrpc.Context, oldName string, newName string) (fault operationFault, err error)
-	Readlink(context *__mrpc.Context, name string) (target string, fault operationFault, err error)
-	Chtimes(context *__mrpc.Context, name string, atimeSeconds int64, atimeNanoseconds int64, mtimeSeconds int64, mtimeNanoseconds int64) (fault operationFault, err error)
-	Getwd(context *__mrpc.Context) (path string, fault operationFault, err error)
-	UserCacheDir(context *__mrpc.Context) (path string, fault operationFault, err error)
+	Open(*__mrpc.Context, string, int64, uint32) (fileHandleHandler, operationFault, error)
+	Stat(*__mrpc.Context, string, bool) (fileMetadata, operationFault, error)
+	ReadDir(*__mrpc.Context, string) ([]fileMetadata, operationFault, error)
+	Mkdir(*__mrpc.Context, string, uint32) (operationFault, error)
+	MkdirAll(*__mrpc.Context, string, uint32) (operationFault, error)
+	Remove(*__mrpc.Context, string) (operationFault, error)
+	RemoveAll(*__mrpc.Context, string) (operationFault, error)
+	Rename(*__mrpc.Context, string, string) (operationFault, error)
+	Readlink(*__mrpc.Context, string) (string, operationFault, error)
+	Chtimes(*__mrpc.Context, string, int64, int64, int64, int64) (operationFault, error)
+	Getwd(*__mrpc.Context) (string, operationFault, error)
+	UserCacheDir(*__mrpc.Context) (string, operationFault, error)
 }
 
 // filesystemClient calls the filesystem service through its bound RPC route.
@@ -2469,8 +2469,8 @@ func serveFilesystem(handler filesystemHandler, options __mrpc.ServerOptions) er
 }
 
 type environmentHandler interface {
-	Lookup(context *__mrpc.Context, key string) (value string, found bool, err error)
-	Environ(context *__mrpc.Context) (entries []string, err error)
+	Lookup(*__mrpc.Context, string) (string, bool, error)
+	Environ(*__mrpc.Context) ([]string, error)
 }
 
 // environmentClient calls the environment service through its bound RPC route.

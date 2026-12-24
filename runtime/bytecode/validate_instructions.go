@@ -31,6 +31,9 @@ func validateInstructionPayload(path string, inst *Instruction) error {
 		return nil
 	}
 	switch inst.Op {
+	case OpExtension:
+		_, err := validationPayload[ExtensionPayload](path, inst)
+		return err
 	case OpHasOps:
 		payload, err := validationPayload[OpSetPayload](path, inst)
 		if err != nil {

@@ -135,6 +135,19 @@ func validateSlotTypes(function Function, operations []Instruction, refs artifac
 			expectedOutputs = []types.TypeRef{refs.globalTypes[operation.Payload.(GlobalPayload).Global]}
 		case OpStoreGlobal:
 			expectedInputs = []types.TypeRef{refs.globalTypes[operation.Payload.(GlobalPayload).Global]}
+		case OpExtension:
+			c := refs.instructions[operation.Payload.(ExtensionPayload).Index]
+			for i, in := range c.Inputs {
+				if !relations.Identical(input(i), in.Type).OK || in.Immediate && operands.Inputs[i].Kind != OperandConstant {
+					return fmt.Errorf("instruction %d: invalid input %d for %s", pc, i, c.Key)
+				}
+			}
+			for i, t := range c.Outputs {
+				idx := operands.Outputs[i]
+				if idx&LocalOutput != 0 || !relations.Identical(code.Types[idx], t).OK {
+					return fmt.Errorf("instruction %d: invalid result %d for %s", pc, i, c.Key)
+				}
+			}
 		case OpHasOps:
 			expectedOutputs = []types.TypeRef{types.Builtin(types.PrimitiveBool)}
 		case OpZero, OpConvert, OpTypeAssert:

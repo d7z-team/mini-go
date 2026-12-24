@@ -93,7 +93,7 @@ export async function setReleaseVersion(version, repository = process.cwd()) {
   packageLock.packages[""].version = version;
   await writeFile(packageLockPath, `${JSON.stringify(packageLock, null, 2)}\n`);
 
-  // Links outside the packages must resolve against the matching source tree.
+  // Neither package ships its tests or the surrounding repository.
   const tree = `${packageJSON.repository.url}/blob/${snapshot[1]}/`;
   for (const file of [
     "playground/runtime-rust/README.md",
@@ -103,7 +103,7 @@ export async function setReleaseVersion(version, repository = process.cwd()) {
     const target = path.join(repository, file);
     const guide = await readFile(target, "utf8");
     const linked = guide.replace(
-      /\]\((\.\.\/[^\s)]+)\)/g,
+      /\]\(((?:\.\.|tests)\/[^\s)]+)\)/g,
       (_, href) => `](${new URL(href, tree + file)})`,
     );
     await writeFile(target, linked);

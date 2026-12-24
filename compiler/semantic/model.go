@@ -27,6 +27,7 @@ const (
 	ObjectField
 	ObjectLabel
 	ObjectTypeParam
+	ObjectInstruction
 )
 
 func (kind ObjectKind) dependencyKind() bool {
@@ -277,6 +278,8 @@ type ProgramInfo struct {
 	Embeds            map[ast.NodeID]EmbedInfo
 	Switches          map[ast.NodeID]SwitchInfo
 	IntrinsicCalls    map[ast.NodeID]bytecode.IntrinsicDescriptor
+	Instructions      map[string]bytecode.InstructionContract
+	InstructionUses   map[ast.NodeID]string
 	AssemblyFunctions map[ObjectID][]string
 	OpSets            map[ast.NodeID][]string
 	Diagnostics       []source.Diagnostic

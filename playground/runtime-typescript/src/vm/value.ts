@@ -235,6 +235,8 @@ export interface TypeNode {
   identity: TypeKey;
   instanceModule: string;
   alias: boolean;
+  typeArgs: TypeRef[];
+  typeSet: boolean;
   alias_target?: TypeRef;
   underlying?: TypeRef;
   elem?: TypeRef;
@@ -509,6 +511,8 @@ export class TypeRegistry {
         identity,
         instanceModule: string(raw.instance_module, `${path}.instance_module`, true),
         alias: boolean(raw.alias, `${path}.alias`),
+        typeArgs: parseTypeRefs(raw.type_args, path + ".type_args"),
+        typeSet: boolean(raw.type_set, path + ".type_set"),
         length: integer(raw.length, `${path}.length`, true),
         direction: integer(raw.direction, `${path}.direction`, true),
         tuple: parseTypeRefs(raw.tuple, `${path}.tuple`),

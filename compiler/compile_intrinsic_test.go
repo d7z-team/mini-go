@@ -63,6 +63,39 @@ func TestAssemblySourceDiagnostics(t *testing.T) {
 	}
 }
 
+func TestSignatureNamesEnterScopeTogether(t *testing.T) {
+	result, err := compileTestSource("p", "types.mgo", `package p
+type T int
+asm op add(T T, y T) T { version 1; cost 3 }
+func Add(T T, y T) T { return asm { x := add T, y; yield x } else { yield T + y } }`)
+	if err != nil || !result.OK() {
+		t.Fatalf("compile: %v %v", err, result.Diagnostics)
+	}
+}
+
+func TestInstructionImportsFollowUsage(t *testing.T) {
+	result, err := compileTestWorkspace([]SourcePackage{
+		{ModulePath: "ops", Files: []SourceFile{{Path: "ops.mgo", Text: `package ops
+asm op add(x int) int { version 1; cost 3 }
+asm op double(x int) int { version 1; cost 4 }
+asm op probe() int { version 1; cost 2 }`}}},
+		{ModulePath: "app", Files: []SourceFile{{Path: "app.mgo", Text: `package app
+import "ops"
+asm func Double(x int) int { result := ops.double x; return result }
+asm func Available() bool { ok := has_ops ops.probe; return ok }`}}},
+	})
+	if err != nil || !result.OK() {
+		t.Fatalf("compile: %v %v", err, result.Diagnostics)
+	}
+	if got := result.Packages["ops"].CopyExports().Instructions; len(got) != 3 {
+		t.Fatalf("definitions: %v", got)
+	}
+	caller := result.Packages["app"].Code().Copy()
+	if got := caller.Instructions; len(got) != 2 || got[0].Key != "ops#double@1" || got[1].Key != "ops#probe@1" {
+		t.Fatalf("direct and queried instructions: %v", got)
+	}
+}
+
 func TestCompileRejectsIntrinsicFunctionEscape(t *testing.T) {
 	result, err := compileTestSource("reflect", "intrinsic.mgo", `package reflect
 func runtimeTypeOf(value any) any { return value }

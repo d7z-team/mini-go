@@ -13,7 +13,7 @@ func FuzzHostImportSignature(f *testing.F) {
 		if (err == nil) != valid {
 			t.Fatalf("validation of %q with %q: %v", name, signature, err)
 		}
-		args, results, err := instructionArity(&op)
+		args, results, err := instructionArity(&op, nil)
 		if valid && (err != nil || args != d.ArgCount || results != d.ResultCount) {
 			t.Fatalf("arity %d,%d: %v", args, results, err)
 		}

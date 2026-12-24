@@ -73,6 +73,10 @@ func EncodeIdentityDecl(w *identity.Writer, value Decl) {
 	if value.Func != nil {
 		EncodeIdentityFuncDecl(w, (*value.Func))
 	}
+	w.Bool(value.Instruction != nil)
+	if value.Instruction != nil {
+		EncodeIdentityInstructionDecl(w, (*value.Instruction))
+	}
 	w.LeaveStructure()
 }
 
@@ -231,6 +235,28 @@ func EncodeIdentityImportDecl(w *identity.Writer, value ImportDecl) {
 	compiler_source.EncodeIdentitySpan(w, value.PathSpan)
 	w.String(string(value.Alias))
 	EncodeIdentityIdentifier(w, value.AliasID)
+	w.LeaveStructure()
+}
+
+// EncodeIdentityInstructionDecl writes the compiler identity schema fields.
+func EncodeIdentityInstructionDecl(w *identity.Writer, value InstructionDecl) {
+	if !w.EnterStructure() {
+		return
+	}
+	EncodeIdentityIdentifier(w, value.NameID)
+	w.Uint(uint64(len(value.Params)))
+	for i0 := range value.Params {
+		EncodeIdentityField(w, value.Params[i0])
+	}
+	w.Uint(uint64(len(value.Results)))
+	for i0 := range value.Results {
+		EncodeIdentityField(w, value.Results[i0])
+	}
+	w.Uint(uint64(len(value.Clauses)))
+	for i0 := range value.Clauses {
+		EncodeIdentityExpression(w, value.Clauses[i0])
+	}
+	compiler_source.EncodeIdentitySpan(w, value.Block)
 	w.LeaveStructure()
 }
 

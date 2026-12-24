@@ -666,10 +666,10 @@ func ReadFault(d *__mrpc.ValueDecoder) (out Fault, err error) {
 }
 
 type ProcessHandler interface {
-	LookPath(context *__mrpc.Context, name string) (path string, fault Fault, err error)
-	Environ(context *__mrpc.Context, dir string) (env []string, fault Fault, err error)
-	Pipe(context *__mrpc.Context) (reader StreamHandler, writer StreamHandler, fault Fault, err error)
-	Prepare(context *__mrpc.Context) (child ChildHandler, fault Fault, err error)
+	LookPath(*__mrpc.Context, string) (string, Fault, error)
+	Environ(*__mrpc.Context, string) ([]string, Fault, error)
+	Pipe(*__mrpc.Context) (StreamHandler, StreamHandler, Fault, error)
+	Prepare(*__mrpc.Context) (ChildHandler, Fault, error)
 }
 
 // ProcessClient calls the Process service through its bound RPC route.
@@ -1193,9 +1193,9 @@ func ServeProcess(handler ProcessHandler, options __mrpc.ServerOptions) error {
 }
 
 type StreamHandler interface {
-	Read(context *__mrpc.Context, max int64) (data []uint8, fault Fault, err error)
-	Write(context *__mrpc.Context, data []uint8) (count int64, fault Fault, err error)
-	Interrupt(context *__mrpc.Context) (err error)
+	Read(*__mrpc.Context, int64) ([]uint8, Fault, error)
+	Write(*__mrpc.Context, []uint8) (int64, Fault, error)
+	Interrupt(*__mrpc.Context) (error)
 }
 
 // Stream references an owned RPC resource.
@@ -1528,11 +1528,11 @@ func __mrpcWrapStream(server *__mrpc.Server, handler StreamHandler) __mrpc.Encod
 }
 
 type ChildHandler interface {
-	Attach(context *__mrpc.Context, index int32, stream StreamHandler) (fault Fault, err error)
-	Start(context *__mrpc.Context, spec Spec, stdin StreamHandler, stdout StreamHandler, stderr StreamHandler) (pid int64, fault Fault, err error)
-	Wait(context *__mrpc.Context) (status Status, fault Fault, err error)
-	Signal(context *__mrpc.Context, signal int32) (fault Fault, err error)
-	Release(context *__mrpc.Context) (fault Fault, err error)
+	Attach(*__mrpc.Context, int32, StreamHandler) (Fault, error)
+	Start(*__mrpc.Context, Spec, StreamHandler, StreamHandler, StreamHandler) (int64, Fault, error)
+	Wait(*__mrpc.Context) (Status, Fault, error)
+	Signal(*__mrpc.Context, int32) (Fault, error)
+	Release(*__mrpc.Context) (Fault, error)
 }
 
 // Child references an owned RPC resource.

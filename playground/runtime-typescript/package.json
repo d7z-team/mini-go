@@ -24,6 +24,11 @@
       "node": "./dist/node/rpc.js",
       "default": "./dist/browser/rpc.js"
     },
+    "./worker": {
+      "types": "./dist/types/worker.d.ts",
+      "node": "./dist/node/worker.js",
+      "default": "./dist/browser/worker.js"
+    },
     "./tools": {
       "types": "./dist/types/tools.d.ts",
       "node": "./dist/node/tools.js",

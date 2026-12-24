@@ -321,6 +321,7 @@ func (c *TransientCache) Close() { c.Clear() }
 func clonePackageData(data PackageData) PackageData {
 	out := data
 	out.TypeTable = types.CloneTable(data.TypeTable)
+	out.Instructions = ir.CloneInstructions(data.Instructions)
 	out.Constants = make([]ir.Constant, len(data.Constants))
 	for index, constant := range data.Constants {
 		out.Constants[index] = constant
@@ -356,6 +357,18 @@ func clonePackageData(data PackageData) PackageData {
 
 func estimatePackageDataBytes(data PackageData) int64 {
 	size := cacheEntryBytes(data.ModulePath, int64(len(data.InlineBodies)), int64(len(data.Format)+len(data.Package)+len(data.ArtifactHash)+len(data.ExportHash)))
+	for _, c := range data.Instructions {
+		size = cacheEntryBytes(c.Key, size, int64(len(c.Fingerprint)))
+		for _, in := range c.Inputs {
+			size = cacheEntryBytes("", size, estimateTypeRefBytes(in.Type))
+			for _, field := range in.Fields {
+				size = cacheEntryBytes("", size, int64(len(field.Path))*4)
+			}
+		}
+		for _, out := range c.Outputs {
+			size = cacheEntryBytes("", size, estimateTypeRefBytes(out))
+		}
+	}
 	for _, effect := range data.FunctionEffects {
 		size = cacheEntryBytes(effect.Function, size, 4)
 	}

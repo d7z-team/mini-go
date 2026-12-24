@@ -774,6 +774,17 @@
   ],
   "payloads": [
     {
+      "name": "extension",
+      "fields": [
+        {
+          "name": "index",
+          "type": "uint32",
+          "required": true,
+          "rule": "package instruction contract index"
+        }
+      ]
+    },
+    {
       "name": "switch_value",
       "fields": [
         {
@@ -2112,6 +2123,18 @@
         "outputs": 0
       },
       "notes": "register a deferred call on a live defer group within the instance"
+    },
+    {
+      "effects": 15,
+      "op": "extension",
+      "category": "compute",
+      "payload": "extension",
+      "operands": "typed inputs and outputs defined by the package instruction contract",
+      "arity": {
+        "kind": "payload",
+        "inputs": 0,
+        "outputs": 0
+      }
     }
   ],
   "reflect_operations": [

@@ -175,7 +175,7 @@ func (machine *executionMachine) advanceCompletion(task *executionTask) ([]vmVal
 				current.frame.defers = current.frame.defers[:last]
 			} else {
 				group.head = group.head.next
-				machine.vm.releaseDeferStorage(deferGroupCallResident)
+				machine.vm.releaseResidentStorage(deferGroupCallResident)
 			}
 			deferred.deferred = true
 			task.frames = append(task.frames, deferred)

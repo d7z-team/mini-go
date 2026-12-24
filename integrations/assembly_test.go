@@ -29,6 +29,10 @@ func TestAssemblyDispatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	checked, err := compiler.Check(compiler.Request{Root: root, Sources: sources})
+	if err != nil || !checked.OK() {
+		t.Fatalf("check: %v %v", err, checked.Diagnostics)
+	}
 	var programs []*runtime.Program
 	for level := compiler.OptimizationNone; level <= compiler.OptimizationFull; level++ {
 		result, err := compiler.Prepare(compiler.Request{Root: root, CodeMode: compiler.CodeReloadable, Symbols: true, Sources: sources, Optimization: level, EntryPoints: []compiler.EntryPoint{{Name: "save", Function: "Save"}, {Name: "bad", Function: "BadIndex"}, {Name: "dispatch", Function: "ImportedDispatch"}, {Name: "copies", Function: "Copies"}, {Name: "generic", Function: "Generic"}, {Name: "count", Function: "Main"}, {Name: "block", Function: "Block"}, {Name: "combo", Function: "Combo"}, {Name: "imported", Function: "Imported"}, {Name: "exits", Function: "Exits"}}})

@@ -4,9 +4,11 @@ package hir
 import (
 	"github.com/d7z-team/mini-go/compiler/constant"
 	"github.com/d7z-team/mini-go/compiler/types"
+	"github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
 type Program struct {
+	Instructions    []bytecode.InstructionContract
 	ModulePath      string
 	Package         string
 	TypeTable       types.TypeTable

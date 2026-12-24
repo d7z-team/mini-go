@@ -1,4 +1,4 @@
-// Package extension assembles Mini-Go source libraries and host services.
+// Package extension assembles Mini-Go source libraries, instructions and host services.
 package extension
 
 import (
@@ -7,12 +7,14 @@ import (
 	"slices"
 
 	minigo "github.com/d7z-team/mini-go"
+	"github.com/d7z-team/mini-go/runtime"
 	"github.com/d7z-team/mini-go/stdlib/host"
 )
 
-// Extension supplies source, a host service, or both. Each factory is optional.
+// Extension supplies independently selected source, instructions and host services.
 type Extension struct {
-	Library func() (minigo.Library, error)
+	Instructions func() ([]runtime.InstructionBinding, error)
+	Library      func() (minigo.Library, error)
 	// NewProvider creates a provider for one host. On error the factory
 	// remains responsible for any resources it acquired.
 	NewProvider func() (host.Provider, error)
@@ -35,6 +37,22 @@ func (s Set) Libraries() (*minigo.LibrarySet, error) {
 		libraries = append(libraries, library)
 	}
 	return minigo.NewLibrarySet(libraries...)
+}
+
+// Instructions collects trusted native handlers without opening host services.
+func (s Set) Instructions() (*runtime.InstructionSet, error) {
+	var all []runtime.InstructionBinding
+	for i, ext := range s {
+		if ext.Instructions == nil {
+			continue
+		}
+		bindings, err := ext.Instructions()
+		if err != nil {
+			return nil, fmt.Errorf("extension %d instructions: %w", i, err)
+		}
+		all = append(all, bindings...)
+	}
+	return runtime.NewInstructionSet(all...)
 }
 
 // NewHost creates a host without loading source. It takes ownership of

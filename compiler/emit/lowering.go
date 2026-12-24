@@ -3,6 +3,7 @@ package emit
 
 import (
 	"sort"
+	"strings"
 
 	"github.com/d7z-team/mini-go/compiler/hir"
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
@@ -20,6 +21,7 @@ func Lower(program hir.Program) (ir.Artifact, error) {
 // sidecar before catalog requirements are bound to final package hashes.
 func LowerUnvalidatedWithSymbols(program hir.Program) (ir.Artifact, ir.PackageSymbols, error) {
 	artifact := ir.NewArtifact(program.ModulePath, program.Package)
+	artifact.Instructions = program.Instructions
 	symbols := ir.PackageSymbols{ModulePath: program.ModulePath, SourceHash: program.DebugSourceHash}
 	artifact.TypeTable.Nodes = append(artifact.TypeTable.Nodes, program.TypeTable.Nodes...)
 	if err := artifact.TypeTable.Reindex(); err != nil {
@@ -99,6 +101,20 @@ func LowerUnvalidatedWithSymbols(program hir.Program) (ir.Artifact, ir.PackageSy
 			ModulePath: requirement.ModulePath,
 			Exports:    append([]string(nil), requirement.Exports...),
 		})
+	}
+	// Inlining may introduce queries or instruction uses from another package.
+	// Keep every local definition for importers, but only referenced imports.
+	if len(artifact.Instructions) != 0 {
+		keep := artifact.InstructionReferences()
+		for _, c := range artifact.Instructions {
+			if strings.HasPrefix(c.Key, program.ModulePath+"#") {
+				keep[c.Key] = true
+			}
+		}
+		if err := artifact.RetainInstructions(keep); err != nil {
+			return ir.Artifact{}, ir.PackageSymbols{}, err
+		}
+		artifact.Instructions = ir.CloneInstructions(artifact.Instructions)
 	}
 	return artifact, symbols, nil
 }

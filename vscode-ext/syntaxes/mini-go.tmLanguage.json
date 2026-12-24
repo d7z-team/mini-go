@@ -39,7 +39,7 @@
       "name": "string.quoted.raw.mgo"
     },
     {
-      "match": "\\b(?:break|case|chan|const|continue|default|defer|else|fallthrough|for|func|go|goto|if|import|interface|map|package|range|return|select|struct|switch|type|var)\\b|\\basm(?=\\s+func\\b|\\s*\\{)",
+      "match": "\\b(?:break|case|chan|const|continue|default|defer|else|fallthrough|for|func|go|goto|if|import|interface|map|package|range|return|select|struct|switch|type|var)\\b|\\basm(?=\\s+func\\b|\\s*\\{)|(?:^|[;={])\\s*\\Kasm(?:\\s+op\\b|(?=\\s+[\\p{L}_]))",
       "name": "keyword.control.mgo"
     },
     {

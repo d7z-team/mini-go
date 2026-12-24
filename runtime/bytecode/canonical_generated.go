@@ -22,6 +22,14 @@ func encodeFixedJSON(value any) ([]byte, error, bool) {
 		} else {
 			w.encodeArtifact(v)
 		}
+	case ExtensionPayload:
+		w.encodeExtensionPayload(&v)
+	case *ExtensionPayload:
+		if v == nil {
+			w.data = append(w.data, "null"...)
+		} else {
+			w.encodeExtensionPayload(v)
+		}
 	case LocalPayload:
 		w.encodeLocalPayload(&v)
 	case *LocalPayload:
@@ -424,6 +432,25 @@ func (w *canonicalBuffer) encodeArtifact(v *Artifact) {
 	comma = true
 	w.data = append(w.data, "\"type_table\":"...)
 	w.encodeTypeTable(&v.TypeTable)
+	if len(v.Instructions) != 0 {
+		if comma {
+			w.data = append(w.data, ',')
+		}
+		comma = true
+		w.data = append(w.data, "\"instructions\":"...)
+		if v.Instructions == nil {
+			w.data = append(w.data, "null"...)
+		} else {
+			w.data = append(w.data, '[')
+			for i0 := range v.Instructions {
+				if i0 > 0 {
+					w.data = append(w.data, ',')
+				}
+				w.encodeInstructionContract(&v.Instructions[i0])
+			}
+			w.data = append(w.data, ']')
+		}
+	}
 	if len(v.Constants) != 0 {
 		if comma {
 			w.data = append(w.data, ',')
@@ -803,6 +830,25 @@ func (w *canonicalBuffer) encodeDescriptorTables(v *DescriptorTables) {
 	w.data = append(w.data, '{')
 	comma := false
 	_ = comma
+	if len(v.Extension) != 0 {
+		if comma {
+			w.data = append(w.data, ',')
+		}
+		comma = true
+		w.data = append(w.data, "\"extension\":"...)
+		if v.Extension == nil {
+			w.data = append(w.data, "null"...)
+		} else {
+			w.data = append(w.data, '[')
+			for i0 := range v.Extension {
+				if i0 > 0 {
+					w.data = append(w.data, ',')
+				}
+				w.encodeExtensionPayload(&v.Extension[i0])
+			}
+			w.data = append(w.data, ']')
+		}
+	}
 	if len(v.Local) != 0 {
 		if comma {
 			w.data = append(w.data, ',')
@@ -1532,6 +1578,18 @@ func (w *canonicalBuffer) encodeExportPayload(v *ExportPayload) {
 	w.string(string(v.Export))
 	w.data = append(w.data, '}')
 }
+func (w *canonicalBuffer) encodeExtensionPayload(v *ExtensionPayload) {
+	w.data = append(w.data, '{')
+	comma := false
+	_ = comma
+	if comma {
+		w.data = append(w.data, ',')
+	}
+	comma = true
+	w.data = append(w.data, "\"index\":"...)
+	w.data = strconv.AppendUint(w.data, uint64(v.Index), 10)
+	w.data = append(w.data, '}')
+}
 func (w *canonicalBuffer) encodeFieldPathPayload(v *FieldPathPayload) {
 	w.data = append(w.data, '{')
 	comma := false
@@ -1925,6 +1983,162 @@ func (w *canonicalBuffer) encodeInstruction(v *Instruction) {
 		comma = true
 		w.data = append(w.data, "\"payload\":"...)
 		w.payload(v.Payload)
+	}
+	w.data = append(w.data, '}')
+}
+func (w *canonicalBuffer) encodeInstructionContract(v *InstructionContract) {
+	w.data = append(w.data, '{')
+	comma := false
+	_ = comma
+	if comma {
+		w.data = append(w.data, ',')
+	}
+	comma = true
+	w.data = append(w.data, "\"key\":"...)
+	w.string(string(v.Key))
+	if comma {
+		w.data = append(w.data, ',')
+	}
+	comma = true
+	w.data = append(w.data, "\"fingerprint\":"...)
+	w.string(string(v.Fingerprint))
+	if comma {
+		w.data = append(w.data, ',')
+	}
+	comma = true
+	w.data = append(w.data, "\"cost\":"...)
+	w.data = strconv.AppendUint(w.data, uint64(v.Cost), 10)
+	if v.Snapshot {
+		if comma {
+			w.data = append(w.data, ',')
+		}
+		comma = true
+		w.data = append(w.data, "\"snapshot\":"...)
+		w.data = strconv.AppendBool(w.data, bool(v.Snapshot))
+	}
+	if len(v.Inputs) != 0 {
+		if comma {
+			w.data = append(w.data, ',')
+		}
+		comma = true
+		w.data = append(w.data, "\"inputs\":"...)
+		if v.Inputs == nil {
+			w.data = append(w.data, "null"...)
+		} else {
+			w.data = append(w.data, '[')
+			for i0 := range v.Inputs {
+				if i0 > 0 {
+					w.data = append(w.data, ',')
+				}
+				w.encodeInstructionInput(&v.Inputs[i0])
+			}
+			w.data = append(w.data, ']')
+		}
+	}
+	if len(v.Outputs) != 0 {
+		if comma {
+			w.data = append(w.data, ',')
+		}
+		comma = true
+		w.data = append(w.data, "\"outputs\":"...)
+		if v.Outputs == nil {
+			w.data = append(w.data, "null"...)
+		} else {
+			w.data = append(w.data, '[')
+			for i0 := range v.Outputs {
+				if i0 > 0 {
+					w.data = append(w.data, ',')
+				}
+				w.encodeTypeRef(&v.Outputs[i0])
+			}
+			w.data = append(w.data, ']')
+		}
+	}
+	w.data = append(w.data, '}')
+}
+func (w *canonicalBuffer) encodeInstructionField(v *InstructionField) {
+	w.data = append(w.data, '{')
+	comma := false
+	_ = comma
+	if comma {
+		w.data = append(w.data, ',')
+	}
+	comma = true
+	w.data = append(w.data, "\"path\":"...)
+	if v.Path == nil {
+		w.data = append(w.data, "null"...)
+	} else {
+		w.data = append(w.data, '[')
+		for i0 := range v.Path {
+			if i0 > 0 {
+				w.data = append(w.data, ',')
+			}
+			w.data = strconv.AppendUint(w.data, uint64(v.Path[i0]), 10)
+		}
+		w.data = append(w.data, ']')
+	}
+	if v.Write {
+		if comma {
+			w.data = append(w.data, ',')
+		}
+		comma = true
+		w.data = append(w.data, "\"write\":"...)
+		w.data = strconv.AppendBool(w.data, bool(v.Write))
+	}
+	w.data = append(w.data, '}')
+}
+func (w *canonicalBuffer) encodeInstructionInput(v *InstructionInput) {
+	w.data = append(w.data, '{')
+	comma := false
+	_ = comma
+	if comma {
+		w.data = append(w.data, ',')
+	}
+	comma = true
+	w.data = append(w.data, "\"type\":"...)
+	w.encodeTypeRef(&v.Type)
+	if v.Limit != 0 {
+		if comma {
+			w.data = append(w.data, ',')
+		}
+		comma = true
+		w.data = append(w.data, "\"limit\":"...)
+		w.data = strconv.AppendUint(w.data, uint64(v.Limit), 10)
+	}
+	if v.Immediate {
+		if comma {
+			w.data = append(w.data, ',')
+		}
+		comma = true
+		w.data = append(w.data, "\"immediate\":"...)
+		w.data = strconv.AppendBool(w.data, bool(v.Immediate))
+	}
+	if v.Write {
+		if comma {
+			w.data = append(w.data, ',')
+		}
+		comma = true
+		w.data = append(w.data, "\"write\":"...)
+		w.data = strconv.AppendBool(w.data, bool(v.Write))
+	}
+	if len(v.Fields) != 0 {
+		if comma {
+			w.data = append(w.data, ',')
+		}
+		comma = true
+		w.data = append(w.data, "\"fields\":"...)
+		if v.Fields == nil {
+			w.data = append(w.data, "null"...)
+		} else {
+			w.data = append(w.data, '[')
+			for i0 := range v.Fields {
+				if i0 > 0 {
+					w.data = append(w.data, ',')
+				}
+				w.encodeInstructionField(&v.Fields[i0])
+			}
+			w.data = append(w.data, ']')
+		}
 	}
 	w.data = append(w.data, '}')
 }
@@ -3542,6 +3756,39 @@ func decodeFixedPayload(raw []byte, output any) (bool, error) {
 		return false, nil
 	}
 	switch v := output.(type) {
+	case *ExtensionPayload:
+		if v == nil {
+			return false, nil
+		}
+		r := payloadObject{raw: raw, pos: 1}
+		var seen uint64
+		for r.next() {
+			var err error
+			switch {
+			case r.name == "index":
+				if seen&(1<<0) != 0 {
+					return true, fmt.Errorf("json: duplicate field %q", r.name)
+				}
+				seen |= 1 << 0
+				if bytes.Equal(bytes.TrimSpace(r.value), []byte("null")) {
+					return true, fmt.Errorf("json: null is not valid for field %q", r.name)
+				}
+				if text := string(bytes.TrimSpace(r.value)); text != "null" {
+					parsed, parseErr := strconv.ParseUint(text, 10, 32)
+					if parseErr == nil {
+						v.Index = uint32(parsed)
+					} else {
+						err = json.Unmarshal(r.value, &v.Index)
+					}
+				}
+			default:
+				return true, fmt.Errorf("json: unknown field %q", r.name)
+			}
+			if err != nil {
+				return true, err
+			}
+		}
+		return true, nil
 	case *LocalPayload:
 		if v == nil {
 			return false, nil
@@ -5268,6 +5515,7 @@ func decodeFixedPayload(raw []byte, output any) (bool, error) {
 		return false, nil
 	}
 }
+func (ExtensionPayload) instructionPayload()     {}
 func (LocalPayload) instructionPayload()         {}
 func (UpvaluePayload) instructionPayload()       {}
 func (GlobalPayload) instructionPayload()        {}
@@ -5296,6 +5544,11 @@ func (SwitchValuePayload) instructionPayload()   {}
 func (FieldPathPayload) instructionPayload()     {}
 func (ReflectPayload) instructionPayload()       {}
 func (OpSetPayload) instructionPayload()         {}
+func (v ExtensionPayload) descriptorBytes() int {
+	n := 0
+	n += 8
+	return n
+}
 func (v LocalPayload) descriptorBytes() int {
 	n := 0
 	n += 16 + len(v.Local)
@@ -5573,6 +5826,8 @@ func (v OpSetPayload) descriptorBytes() int {
 }
 func clonePayload(value Payload) Payload {
 	switch v := value.(type) {
+	case ExtensionPayload:
+		return v
 	case LocalPayload:
 		return v
 	case UpvaluePayload:
@@ -5680,6 +5935,8 @@ func clonePayload(value Payload) Payload {
 }
 func descriptorBytes(value Payload) int {
 	switch v := value.(type) {
+	case ExtensionPayload:
+		return v.descriptorBytes()
 	case LocalPayload:
 		return v.descriptorBytes()
 	case UpvaluePayload:
@@ -5744,6 +6001,8 @@ func (w *canonicalBuffer) payload(value Payload) {
 	switch v := value.(type) {
 	case nil:
 		w.data = append(w.data, "null"...)
+	case ExtensionPayload:
+		w.encodeExtensionPayload(&v)
 	case LocalPayload:
 		w.encodeLocalPayload(&v)
 	case UpvaluePayload:
@@ -5808,6 +6067,11 @@ func (w *canonicalBuffer) payload(value Payload) {
 // ReadInstructionPayload copies a typed instruction descriptor.
 func ReadInstructionPayload(value Payload, output any) error {
 	switch v := output.(type) {
+	case *ExtensionPayload:
+		if p, ok := value.(ExtensionPayload); ok && v != nil {
+			*v = p
+			return nil
+		}
 	case *LocalPayload:
 		if p, ok := value.(LocalPayload); ok && v != nil {
 			*v = p
@@ -6210,6 +6474,12 @@ func decodePayload(op string, raw json.RawMessage) (Payload, error) {
 		return v, nil
 	case "switch_value":
 		var v SwitchValuePayload
+		if err := DecodeInstructionPayload(raw, &v); err != nil {
+			return nil, err
+		}
+		return v, nil
+	case "extension":
+		var v ExtensionPayload
 		if err := DecodeInstructionPayload(raw, &v); err != nil {
 			return nil, err
 		}

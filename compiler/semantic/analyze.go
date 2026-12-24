@@ -80,32 +80,34 @@ func analyzeWithOptions(program ast.Program, options AnalyzeOptions) *ProgramInf
 
 func newAnalyzer(program ast.Program, table *types.TypeTable) *analyzer {
 	info := &ProgramInfo{
-		ModulePath:     program.ModulePath,
-		Package:        program.Package,
-		TypeTable:      table,
-		Relations:      types.NewRelations(table),
-		Constants:      make(map[ast.NodeID]constant.Value),
-		ConstObjects:   make(map[ObjectID]constant.Value),
-		ArrayLengths:   make(map[ast.NodeID]int64),
-		Scopes:         make(map[ScopeID]*Scope),
-		NodeScopes:     make(map[ast.NodeID]ScopeID),
-		Objects:        make(map[ObjectID]Object),
-		Defs:           make(map[ast.NodeID][]ObjectID),
-		Uses:           make(map[ast.NodeID]ObjectID),
-		NameDefs:       make(map[ast.NameID]ObjectID),
-		NameUses:       make(map[ast.NameID]ObjectID),
-		Exprs:          make(map[ast.NodeID]ExprInfo),
-		Types:          make(map[ast.NodeID]TypeInfo),
-		Calls:          make(map[ast.NodeID]CallInfo),
-		Instances:      make(map[ast.NodeID]InstanceInfo),
-		Selections:     make(map[ast.NodeID]Selection),
-		Operators:      make(map[ast.NodeID]OperatorSelection),
-		Composites:     make(map[ast.NodeID]CompositeInfo),
-		Embeds:         make(map[ast.NodeID]EmbedInfo),
-		Switches:       make(map[ast.NodeID]SwitchInfo),
-		IntrinsicCalls: make(map[ast.NodeID]bytecode.IntrinsicDescriptor),
-		GenericDecls:   make(map[ObjectID][]ObjectID),
-		Functions:      make(map[ast.NodeID]ObjectID),
+		ModulePath:      program.ModulePath,
+		Package:         program.Package,
+		TypeTable:       table,
+		Relations:       types.NewRelations(table),
+		Constants:       make(map[ast.NodeID]constant.Value),
+		ConstObjects:    make(map[ObjectID]constant.Value),
+		ArrayLengths:    make(map[ast.NodeID]int64),
+		Scopes:          make(map[ScopeID]*Scope),
+		NodeScopes:      make(map[ast.NodeID]ScopeID),
+		Objects:         make(map[ObjectID]Object),
+		Defs:            make(map[ast.NodeID][]ObjectID),
+		Uses:            make(map[ast.NodeID]ObjectID),
+		NameDefs:        make(map[ast.NameID]ObjectID),
+		NameUses:        make(map[ast.NameID]ObjectID),
+		Exprs:           make(map[ast.NodeID]ExprInfo),
+		Types:           make(map[ast.NodeID]TypeInfo),
+		Calls:           make(map[ast.NodeID]CallInfo),
+		Instances:       make(map[ast.NodeID]InstanceInfo),
+		Selections:      make(map[ast.NodeID]Selection),
+		Operators:       make(map[ast.NodeID]OperatorSelection),
+		Composites:      make(map[ast.NodeID]CompositeInfo),
+		Embeds:          make(map[ast.NodeID]EmbedInfo),
+		Switches:        make(map[ast.NodeID]SwitchInfo),
+		IntrinsicCalls:  make(map[ast.NodeID]bytecode.IntrinsicDescriptor),
+		Instructions:    make(map[string]bytecode.InstructionContract),
+		InstructionUses: make(map[ast.NodeID]string),
+		GenericDecls:    make(map[ObjectID][]ObjectID),
+		Functions:       make(map[ast.NodeID]ObjectID),
 	}
 	return &analyzer{
 		info: info, parser: types.NewParser(program.ModulePath, table),
@@ -117,20 +119,6 @@ func newAnalyzer(program ast.Program, table *types.TypeTable) *analyzer {
 		constantStates:   make(map[ObjectID]uint8),
 		variableBindings: make(map[ObjectID]*variableBinding),
 	}
-}
-
-func (a *analyzer) loadDependencies(dependencies []DependencyPackage) {
-	a.packageNames = make(map[string]string, len(dependencies))
-	var members []DependencyExport
-	for _, dependency := range dependencies {
-		a.packageNames[dependency.ModulePath] = dependency.Package
-		a.dependencies[dependency.ModulePath] = make(map[string]DependencyExport)
-		for _, member := range dependency.Members {
-			member.ModulePath = dependency.ModulePath
-			members = append(members, member)
-		}
-	}
-	a.registerDependencies(members)
 }
 
 func (a *analyzer) checkDeclarations(program, pending ast.Program) {
@@ -268,6 +256,8 @@ func (a *analyzer) declarePackage(program ast.Program) {
 					_ = a.info.TypeTable.Replace(node)
 				}
 				a.declare(a.info.PackageScope, ObjectType, name, decl.NodeID, ref, false, decl.Type.Alias)
+			case ast.DeclInstruction:
+				checkName(decl.Instruction.NameID.Text, decl)
 			case ast.DeclFunc:
 				fn := decl.Func
 				if fn.Receiver != nil {
@@ -358,7 +348,7 @@ func (a *analyzer) analyzeFiles(program ast.Program) {
 			a.prepareShape(decl, fileScope)
 		}
 	}
-	for _, kind := range []ast.DeclKind{ast.DeclConst, ast.DeclVar, ast.DeclFunc} {
+	for _, kind := range []ast.DeclKind{ast.DeclConst, ast.DeclInstruction, ast.DeclVar, ast.DeclFunc} {
 		for i := range program.Files {
 			file := &program.Files[i]
 			fileScope := a.files[file.Path]

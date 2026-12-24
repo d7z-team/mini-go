@@ -13,6 +13,7 @@ type preparedOpcode uint8
 
 const (
 	preparedZero preparedOpcode = iota
+	preparedExtension
 	preparedHasOps
 	preparedUnary
 	preparedBinary
@@ -93,6 +94,7 @@ var preparedOpcodes = map[ir.Opcode]preparedOpcode{
 	ir.OpStringDecodeRune: preparedStringDecodeRune,
 	ir.OpSwitchValue:      preparedSwitchValue,
 	ir.OpHasOps:           preparedHasOps,
+	ir.OpExtension:        preparedExtension,
 	ir.OpReinterpret:      preparedReinterpret,
 	ir.OpTimerArm:         preparedTimerArm,
 	ir.OpTimerDisarm:      preparedTimerDisarm,
@@ -287,6 +289,7 @@ type preparedInstructionData struct {
 
 // Variable-arity and dynamic descriptors are absent from ordinary scalar ops.
 type preparedInstructionAux struct {
+	extension          *instructionPlan
 	construction       *preparedConstruction
 	opset              *ir.OpSetPayload
 	place              *preparedPlace
@@ -407,6 +410,9 @@ func (inst *preparedInstruction) classifyPrivate(localTypes []vmType, localEscap
 }
 
 func (inst preparedInstruction) opcodeText() string {
+	if inst.op == preparedExtension && inst.extension != nil {
+		return inst.extension.key
+	}
 	if inst.wireOpcode == ir.OpReflect && inst.preparedInstructionAux != nil && inst.primitive != nil {
 		return inst.primitive.ReflectName()
 	}

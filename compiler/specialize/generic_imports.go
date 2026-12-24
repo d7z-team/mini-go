@@ -387,7 +387,7 @@ func (s *genericSpecializer) retainImportInitializers(program *ast.Program, orig
 		}
 		fileProgram := ast.Program{Files: []ast.File{*file}}
 		ast.WalkExpressions(&fileProgram, func(expr *ast.Expression) {
-			if expr.Kind == ast.ExprSelector && expr.Operand != nil && expr.Operand.Kind == ast.ExprIdent {
+			if (expr.Kind == ast.ExprSelector || expr.Kind == ast.ExprInstruction) && expr.Operand != nil && expr.Operand.Kind == ast.ExprIdent {
 				mark(expr.Operand.NodeID, expr.Operand.Span, expr.Operand.Name)
 			} else if expr.Kind == ast.ExprIdent && s.info.Uses[expr.NodeID] != "" {
 				mark(expr.NodeID, expr.Span, expr.Name)

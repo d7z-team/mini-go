@@ -3,6 +3,7 @@ package bytecode
 // DescriptorTables owns the cold instruction model. Its codecs and dispatch
 // are generated from these fields together with the opcode contract.
 type DescriptorTables struct {
+	Extension     []ExtensionPayload     `json:"extension,omitempty"`
 	Local         []LocalPayload         `json:"local,omitempty"`
 	Upvalue       []UpvaluePayload       `json:"upvalue,omitempty"`
 	Global        []GlobalPayload        `json:"global,omitempty"`

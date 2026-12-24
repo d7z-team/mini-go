@@ -13,8 +13,11 @@
 
 用 `LoadOptions.supported_extensions` 设置 Program 允许的计算助记符，用 `InstanceOptions.supported_extensions`
 设置实例策略，例如 `find_byte`。底层 VM 可用 `instance::Instance::with_operation_policy` 指定实例策略。
-查询取后端实现与两级策略的交集；省略策略使用本端实现，空集合选择源码回退。热补丁保留实例策略。
-参见[手写 VM 汇编](../../USAGE.md#手写-vm-汇编)。
+查询取后端实现与两级策略的交集。省略策略使用本端实现，空集合选择源码回退。热补丁保留实例策略。
+
+[依赖库指令](../../USAGE.md#依赖库指令)在允许列表中使用完整键。将生成的指令描述与同步处理器配对，
+用 `InstructionSet::new` 创建指令集并赋给 `InstanceOptions.instructions`。
+例如[求和处理器](src/program/operation_tests.rs)用 `f.read(0, i, &[])` 读取首个输入的第 `i` 项，求和后用 `f.set_bits(0, sum)` 返回结果。
 
 通过 `HostValue::string("中文")` 传入 UTF-8 文本，也可用 `HostValue::string(vec![0xff, 0])`
 保留任意字节。`HostValue::bytes` 构造 `[]byte`。读取字符串或字节切片结果时，

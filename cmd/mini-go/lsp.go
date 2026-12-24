@@ -11,8 +11,15 @@ import (
 	"github.com/d7z-team/mini-go/tooling/lsp"
 )
 
-func runLSPContext(ctx context.Context, environment commandEnvironment, input io.Reader, output io.Writer) error {
-	return lsp.ServeProtocol(ctx, input, output, func(requestContext context.Context, options lsp.WorkspaceOptions) (lsp.Workspace, error) {
+func runLSP(environment commandEnvironment, output io.Writer) error {
+	// JSON-RPC waits for its reader to stop. A blocked read on inherited
+	// stdin can outlive Close, so leave that read with the CLI process.
+	input, writer := io.Pipe()
+	go func() {
+		_, err := io.Copy(writer, environment.stdin)
+		_ = writer.CloseWithError(err)
+	}()
+	return lsp.ServeProtocol(environment.context(), input, output, func(requestContext context.Context, options lsp.WorkspaceOptions) (lsp.Workspace, error) {
 		root := environment.path(options.Root)
 		var project workspace.Directory
 		var err error

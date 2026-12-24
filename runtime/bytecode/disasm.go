@@ -48,7 +48,7 @@ func WriteDisassemblyWithSymbols(w io.Writer, a *Artifact, symbols *PackageSymbo
 			functions[fn.ID] = fn
 		}
 	}
-	writeFunctions(w, a.Functions, &a.TypeTable, functions)
+	writeFunctions(w, a.Functions, &a.TypeTable, functions, a.Instructions)
 	return nil
 }
 
@@ -119,7 +119,7 @@ func writeExports(w io.Writer, exports []Export, table *types.TypeTable) {
 	}
 }
 
-func writeFunctions(w io.Writer, functions []Function, table *types.TypeTable, symbols map[string]FunctionSymbols) {
+func writeFunctions(w io.Writer, functions []Function, table *types.TypeTable, symbols map[string]FunctionSymbols, contracts []InstructionContract) {
 	for _, fn := range functions {
 		fmt.Fprintf(w, "func %s %s", fn.ID, types.FormatSignature(table, fn.Signature))
 		if len(fn.RequiredOps) > 0 {
@@ -148,7 +148,11 @@ func writeFunctions(w io.Writer, functions []Function, table *types.TypeTable, s
 		info := symbols[fn.ID]
 		pc, loc := 0, 0
 		for i, inst := range instructions {
-			fmt.Fprintf(w, "  %04d %s", i, inst.DisplayName())
+			name := inst.DisplayName()
+			if p, ok := inst.Payload.(ExtensionPayload); ok && int(p.Index) < len(contracts) {
+				name = contracts[p.Index].Key
+			}
+			fmt.Fprintf(w, "  %04d %s", i, name)
 			operands := fn.Code.Operands[fn.Code.Instructions[i].Operands]
 			fmt.Fprint(w, " outputs=[")
 			for j, output := range operands.Outputs {

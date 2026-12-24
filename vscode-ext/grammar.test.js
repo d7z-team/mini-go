@@ -28,7 +28,11 @@ test('generated grammar tokenizes language facts without matching strings and co
             assert(tokens.some(token => token.scopes.includes(scope)), `${text}: ${JSON.stringify(tokens)}`);
             if (text.startsWith('"') || text.startsWith('//')) assert(tokens.every(token => !token.scopes.includes('keyword.control.mgo')));
         }
-        for (const [line, keyword] of [['asm func lookup()', true], ['x := asm {', true], ['asm.Has(lookup)', false], ['asm := 1', false]]) {
+        for (const [line, keyword] of [
+            ['asm func lookup()', true], ['asm op peek() int {', true], ['x := asm {', true],
+            ['x := asm vec.offset -1', true], ['x := asm peek', true],
+            ['asm.Has(lookup)', false], ['asm := 1', false], ['var asm int', false], ['func f(asm int)', false],
+        ]) {
             const start = line.indexOf('asm');
             const { tokens } = grammar.tokenizeLine(line, textmate.INITIAL);
             const matched = tokens.find(token => token.startIndex <= start && token.endIndex > start);

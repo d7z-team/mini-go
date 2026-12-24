@@ -1,5 +1,6 @@
 {
   "mini-go.projectDirectories": {
+    "testdata/asm": "example.org/fast",
     "testdata/syntax/oracle/projects": "example",
     "testdata/syntax/oracle/vm": "runtime/oracle"
   },

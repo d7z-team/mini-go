@@ -37,23 +37,25 @@ type File struct {
 type DeclKind string
 
 const (
-	DeclInvalid DeclKind = "invalid"
-	DeclImport  DeclKind = "import"
-	DeclConst   DeclKind = "const"
-	DeclVar     DeclKind = "var"
-	DeclType    DeclKind = "type"
-	DeclFunc    DeclKind = "func"
+	DeclInvalid     DeclKind = "invalid"
+	DeclImport      DeclKind = "import"
+	DeclConst       DeclKind = "const"
+	DeclVar         DeclKind = "var"
+	DeclType        DeclKind = "type"
+	DeclFunc        DeclKind = "func"
+	DeclInstruction DeclKind = "instruction"
 )
 
 type Decl struct {
-	NodeID NodeID      `json:"node_id,omitempty"`
-	Kind   DeclKind    `json:"kind"`
-	Span   source.Span `json:"span,omitempty"`
-	Import *ImportDecl `json:"import,omitempty"`
-	Const  *ValueDecl  `json:"const,omitempty"`
-	Var    *ValueDecl  `json:"var,omitempty"`
-	Type   *TypeDecl   `json:"type,omitempty"`
-	Func   *FuncDecl   `json:"func,omitempty"`
+	NodeID      NodeID           `json:"node_id,omitempty"`
+	Kind        DeclKind         `json:"kind"`
+	Span        source.Span      `json:"span,omitempty"`
+	Import      *ImportDecl      `json:"import,omitempty"`
+	Const       *ValueDecl       `json:"const,omitempty"`
+	Var         *ValueDecl       `json:"var,omitempty"`
+	Type        *TypeDecl        `json:"type,omitempty"`
+	Func        *FuncDecl        `json:"func,omitempty"`
+	Instruction *InstructionDecl `json:"instruction,omitempty"`
 }
 
 func (decl Decl) hasPayload() bool {
@@ -66,6 +68,8 @@ func (decl Decl) hasPayload() bool {
 		return decl.Var != nil
 	case DeclType:
 		return decl.Type != nil
+	case DeclInstruction:
+		return decl.Instruction != nil
 	case DeclFunc:
 		return decl.Func != nil
 	default:
@@ -109,6 +113,14 @@ type TypeDecl struct {
 	Type             TypeExpr    `json:"type"`
 	Alias            bool        `json:"alias,omitempty"`
 	DefinitionModule string      `json:"definition_module,omitempty"`
+}
+
+type InstructionDecl struct {
+	NameID  Identifier   `json:"name_identifier"`
+	Params  []Field      `json:"params,omitempty"`
+	Results []Field      `json:"results,omitempty"`
+	Clauses []Expression `json:"clauses,omitempty"`
+	Block   source.Span  `json:"block"`
 }
 
 type FuncDecl struct {

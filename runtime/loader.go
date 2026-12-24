@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"strings"
+	"unsafe"
 
 	"github.com/d7z-team/mini-go/compiler/types"
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
@@ -133,6 +134,37 @@ func (l *loader) loadPackage(pkg ir.Package) (*executable, error) {
 		layouts[typ.ref()] = layout
 		return layout
 	}
+	plans := make([]instructionPlan, len(artifact.Instructions))
+	for i, c := range artifact.Instructions {
+		plan := &plans[i]
+		plan.key, plan.snapshot = c.Key, c.Snapshot
+		plan.resident = uint64(len(c.Inputs))*uint64(unsafe.Sizeof(instructionOperand{})) + uint64(len(c.Outputs))*uint64(unsafe.Sizeof(instructionResult{}))
+		plan.inputs = make([]instructionLane, len(c.Inputs))
+		for j := range c.Inputs {
+			in := &c.Inputs[j]
+			typ := prepareType(in.Type)
+			item := typ
+			switch typ.ShapeKind() {
+			case types.Slice:
+				item, _ = typ.SliceElem()
+			case types.Pointer:
+				item, _ = typ.PointerElem()
+			case types.Array:
+				_, item, _ = typ.ArrayInfo()
+			}
+			if typ.Primitive(types.PrimitiveString) {
+				item = predeclaredRuntimeTypes["Uint8"]
+			}
+			layout := prepareTypeLayout(item)
+			if !layout.Prepared {
+				return nil, fmt.Errorf("%s: invalid input layout", c.Key)
+			}
+			plan.inputs[j] = instructionLane{
+				spec: in, writable: in.Writable(), typ: typ, layout: prepareTypeLayout(typ),
+				item: item, element: layout,
+			}
+		}
+	}
 	for functionIndex, fn := range artifact.Functions {
 		code := pkg.FunctionCode(functionIndex)
 		operands := code.CopyOperands()
@@ -187,6 +219,9 @@ func (l *loader) loadPackage(pkg ir.Package) (*executable, error) {
 			}
 			prepared.bindTypes(&artifact.TypeTable, artifact.Module.Path, prepareType)
 			prepared.logicalCost = packed.LogicalCost()
+			if p, ok := payload.(ir.ExtensionPayload); ok {
+				prepared.extension = &plans[p.Index]
+			}
 			prepared.operands = &operands[packed.Operands]
 			if prepared.operands != nil {
 				for index, input := range prepared.operands.Inputs {

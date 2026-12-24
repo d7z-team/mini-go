@@ -6,6 +6,8 @@ package minigo
 //go:generate go run ./cmd/mini-go-dev bytecode-binary
 //go:generate go run ./cmd/mini-go-dev inline-binary
 
+//go:generate go run ./cmd/mini-go -C testdata/asm/source asm generate -module example.org/fast -go-out ../generated/ops.go -go-package generated -rust-out ../generated/ops.rs -ts-out ../generated/ops.ts ./ops
+
 //go:generate go run ./cmd/mini-go-dev rpc-protocol
 //go:generate go run ./cmd/mini-go rpc generate -go-out testdata/rpc/generated/go/types/binding.go -rust-out testdata/rpc/generated/rust/types.rs -mgo-out testdata/rpc/generated/mgo/types/binding.mgo -ts-out testdata/rpc/generated/typescript/types.ts testdata/rpc/schema/types.mrpc
 //go:generate go run ./cmd/mini-go rpc generate -go-out testdata/rpc/generated/go/service/binding.go -rust-out testdata/rpc/generated/rust/service.rs -mgo-out testdata/rpc/generated/mgo/service/binding.mgo -ts-out testdata/rpc/generated/typescript/service.ts testdata/rpc/schema/service.mrpc
@@ -18,6 +20,12 @@ package minigo
 //go:generate go run ./cmd/mini-go rpc generate -mgo-out stdlib/src/os/os_mrpc_gen.mgo -go-out stdlib/host/os/binding_gen.go -rust-out playground/runtime-rust/src/stdlib_host/os_generated.rs stdlib/host/os/types.mrpc stdlib/host/os/filesystem.mrpc stdlib/host/os/environment.mrpc
 //go:generate go run ./cmd/mini-go rpc generate -go-out rpc/gateway/control_mrpc_gen.go -rust-out playground/runtime-rust/src/rpc/control_generated.rs rpc/gateway/control.mrpc
 //go:generate go run ./cmd/mini-go-dev compiler-identity -out runtime/bytecode/identity.go
+
+//go:generate -command asm-image go run ./cmd/mini-go -C testdata/asm/source build -module example.org/fast -code-mode reloadable -entry main=Main -entry mixed=Mixed -entry references=References -entry relay=Relay -entry available=Available -entry values=Values -entry tooLong=TooLong -entry aliased=Aliased -entry shared=Shared -entry blocks=SumBlocks
+//go:generate asm-image -O 0 -o ../o0.json .
+//go:generate asm-image -O 1 -o ../o1.json .
+//go:generate asm-image -O 2 -o ../o2.json .
+
 //go:generate go run ./cmd/mini-go-dev rpc-fixtures -root testdata/rpc
 //go:generate go run ./cmd/mini-go-dev rpc-fixtures -root testdata/stdlib-host
 //go:generate go run ./cmd/mini-go-dev contract-spec -out spec/bytecode.json

@@ -1,0 +1,8 @@
+package kernel
+
+import v "example.org/fast/ops"
+
+asm func Sum[T any](xs []uint32, tag T) uint64 {
+	n := v.sum_u32 xs
+	return n
+}

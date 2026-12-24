@@ -36,6 +36,7 @@ mod budget_tests;
 mod host;
 #[cfg(test)]
 mod initialization_tests;
+pub(crate) mod instructions;
 mod intrinsic;
 pub(crate) use intrinsic::{COMPUTE_IMPLEMENTATIONS, ComputeImplementation};
 pub mod memory;
@@ -238,6 +239,7 @@ pub struct Instance {
     cancellation_events: Arc<crate::ffi::CancellationEvents>,
     pub(crate) debug: debug::DebugState,
     supported_extensions: Option<Arc<[String]>>,
+    instructions: crate::InstructionSet,
     host_capabilities: HashSet<String>,
     retired_revisions: BTreeMap<u64, Arc<crate::program::Revision>>,
 }
@@ -324,6 +326,7 @@ impl Instance {
     }
 
     fn create(program: Arc<Program>, options: &InstanceOptions) -> Result<Self, RuntimeError> {
+        options.instructions.check(&program.instructions)?;
         let limits = options.limits.normalize()?;
         let clock = options
             .clock
@@ -344,12 +347,14 @@ impl Instance {
         let mut instance = Self {
             reference_seed: std::hash::RandomState::new(),
             supported_extensions: options.supported_extensions.clone(),
+            instructions: options.instructions.clone(),
             types,
             type_registry_revision,
             revision: Arc::new(crate::program::Revision::new(
                 1,
                 program,
                 options.supported_extensions.as_deref(),
+                &options.instructions,
                 globals.clone(),
             )),
             heap,
@@ -1408,6 +1413,7 @@ impl Instance {
                             | "dynamic_type_limit"
                             | "dynamic_type_bytes_limit"
                             | "boundary_limit"
+                            | "instruction_constraint"
                     ) || initialization_failed
                     {
                         let foreground = self.foreground == Some(scope);
@@ -2039,6 +2045,7 @@ impl Instance {
                     frame.pc = pc;
                 }
             }
+            Prepared::Extension(index) => self.execute_extension(&revision, index, pc)?,
             Prepared::HasOps(index) => {
                 result = Some(Value::boolean(revision.available_queries[index]))
             }
@@ -2233,7 +2240,7 @@ impl Instance {
                 TypeDispatch(_) | GetPath(_) | MinMax(_) => {
                     unreachable!("dispatch is prepared")
                 }
-                HasOps(_) => unreachable!("query is prepared"),
+                HasOps(_) | Extension(_) => unreachable!("operation is prepared"),
                 Zero(_) => {
                     result = Some(self.zero(function.operand_types[pc].as_ref().unwrap())?);
                 }

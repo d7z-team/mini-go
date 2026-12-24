@@ -131,8 +131,13 @@ func (p *parser) parsePrimary() ast.Expression {
 			return ast.Expression{Kind: ast.ExprAssembly, AsmBlocks: blocks, Span: spanJoin(start.Span, blocks[len(blocks)-1].Span)}
 		}
 		if p.assembly {
+			explicit := start.Lexeme == "asm" && p.at(token.Ident)
+			name := start
+			if explicit {
+				name = p.advance()
+			}
 			var mnemonic strings.Builder
-			mnemonic.WriteString(start.Lexeme)
+			mnemonic.WriteString(name.Lexeme)
 			offset := 0
 			for p.peek(offset).Kind == token.Period && p.peek(offset+1).Kind == token.Ident {
 				mnemonic.WriteByte('.')
@@ -150,14 +155,19 @@ func (p *parser) parsePrimary() ast.Expression {
 					instruction = spec.Extension != "" && (next == token.Add || next == token.Sub || spec.Arity.Inputs == 0)
 				}
 			}
-			if instruction {
+			if instruction || explicit {
+				var qualifier *ast.Expression
+				if offset > 0 {
+					qualifier = &ast.Expression{Kind: ast.ExprIdent, Name: name.Lexeme, NameID: identifier(name), Span: name.Span}
+				}
 				for range offset {
 					p.advance()
 				}
+				id := identifier(p.previous())
 				p.assembly = false
 				args := p.parseExpressionListUntil(token.Semicolon, token.Rbrace, token.EOF)
 				p.assembly = true
-				return ast.Expression{Kind: ast.ExprInstruction, Name: mnemonic.String(), Args: args, Span: spanJoin(start.Span, p.previous().Span)}
+				return ast.Expression{Kind: ast.ExprInstruction, Name: mnemonic.String(), NameID: id, Operand: qualifier, Args: args, Span: spanJoin(start.Span, p.previous().Span)}
 			}
 		}
 		return ast.Expression{Kind: ast.ExprIdent, Span: start.Span, Name: start.Lexeme, NameID: identifier(start)}

@@ -13,16 +13,17 @@ const (
 )
 
 type Artifact struct {
-	Format       string          `json:"format"`
-	Version      int             `json:"version"`
-	OpcodeSet    string          `json:"opcode_set"`
-	Module       Module          `json:"module"`
-	TypeTable    types.TypeTable `json:"type_table"`
-	Constants    []Constant      `json:"constants,omitempty"`
-	Globals      []Global        `json:"globals,omitempty"`
-	Functions    []Function      `json:"functions,omitempty"`
-	Exports      []Export        `json:"exports,omitempty"`
-	Requirements []Requirement   `json:"requirements,omitempty"`
+	Format       string                `json:"format"`
+	Version      int                   `json:"version"`
+	OpcodeSet    string                `json:"opcode_set"`
+	Module       Module                `json:"module"`
+	TypeTable    types.TypeTable       `json:"type_table"`
+	Instructions []InstructionContract `json:"instructions,omitempty"`
+	Constants    []Constant            `json:"constants,omitempty"`
+	Globals      []Global              `json:"globals,omitempty"`
+	Functions    []Function            `json:"functions,omitempty"`
+	Exports      []Export              `json:"exports,omitempty"`
+	Requirements []Requirement         `json:"requirements,omitempty"`
 }
 
 type Module struct {

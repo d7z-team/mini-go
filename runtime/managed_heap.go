@@ -239,6 +239,23 @@ func (heap *managedHeap) releaseLayout(id uint32) {
 	}
 }
 
+func (vm *vm) reserveResidentStorage(bytes uint64) error {
+	vm.heap.mu.Lock()
+	defer vm.heap.mu.Unlock()
+	if vm.heap.closed || !vm.heap.admitResident(bytes) {
+		return errManagedResident
+	}
+	return nil
+}
+
+func (vm *vm) releaseResidentStorage(bytes uint64) {
+	vm.heap.mu.Lock()
+	defer vm.heap.mu.Unlock()
+	if !vm.heap.closed {
+		vm.heap.counters.residentPageBytes -= bytes
+	}
+}
+
 func (heap *managedHeap) admitResident(bytes uint64) bool {
 	used := heap.counters.residentPageBytes
 	if bytes > math.MaxInt64-used || heap.maxResidentBytes != 0 && bytes > heap.maxResidentBytes-min(heap.maxResidentBytes, used) {

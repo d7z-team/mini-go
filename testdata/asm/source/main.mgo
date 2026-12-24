@@ -1,0 +1,157 @@
+package main
+
+import (
+	"example.org/fast/kernel"
+	vec "example.org/fast/ops"
+	"vm/asm"
+)
+
+func Available() bool {
+	return asm.Has(vec.sum_u32)
+}
+
+func Main() int {
+	xs := []uint32{1, 2, 3}
+	return asm {
+		n := kernel.Sum(xs, 0)
+		yield int(n) + 100
+	} else {
+		yield int(xs[0] + xs[1] + xs[2])
+	}
+}
+
+func Mixed() int {
+	xs := []uint32{1, 2, 3}
+	buf := []byte{1, 2, 2}
+	rows := []vec.Sample{{N: 12, B: xs}, {N: 3}}
+	return asm {
+		moved := vec.move_u32 xs[1:], xs[:2]
+		vec.bump_n rows, 2
+		hi, lo := vec.mul_wide 3, 5
+		changed := vec.replace_byte buf, 2, 7
+		rot := vec.rotate_left 1, 3
+		peek := asm vec.peek
+		neg := asm vec.offset -1
+		yield moved + int(rows[0].N + rows[1].N + rows[0].B[2]) + int(hi + lo + rot) + changed + int(buf[2]) + peek + neg
+	} else {
+		yield 0
+	}
+}
+
+func References() int {
+	n := uint32(9)
+	rows := []vec.Sample{{N: 2, V: 12, P: &n}, {N: 13}}
+	return asm {
+		vec.transfer rows[1:], rows[:1]
+		yield int(rows[1].N) + rows[1].V.(int) + int(*rows[1].P)
+	} else {
+		yield 0
+	}
+}
+
+func Relay() int {
+	n := 8
+	f := func(i int) int {
+		return n + i
+	}
+	c := make(chan int, 1)
+	c <- 3
+	var p *int
+	src := []vec.Payload{{M: map[string]int{"x": 5}, Full: c, Call: f, V: p, Next: []int{8}}}
+	dst := make([]vec.Payload, 1)
+	return asm {
+		m, x, fn, v, ns := vec.relay dst, src
+		m["x"] = 6
+		ns[0] = 10
+		if v == nil || v.(*int) != nil || x != c {
+			yield 99
+		}
+		yield dst[0].M["x"] + <-dst[0].Full + fn(3) + dst[0].Next[0]
+	} else {
+		yield 0
+	}
+}
+
+func Values() int {
+	n := 2
+	pair := [2]uint16{3, 5}
+	s := "x\xffy"
+	var empty []uint32
+	return asm {
+		moved := vec.move_u32 empty, empty
+		z0, _ := vec.inspect "\x00", &n, pair, false, 0.0, 0i
+		z, a := vec.inspect s[1:], &n, pair, true, 1.5, 2 + 3i
+		yield moved + n + int(real(z0) + real(z) + imag(z)) + int(a[1])
+	} else {
+		yield 0
+	}
+}
+
+func TooLong() int {
+	xs := make([]uint32, vec.SumBlock + 1)
+	return asm {
+		n := vec.sum_u32 xs
+		yield int(n)
+	} else {
+		yield 0
+	}
+}
+
+func Aliased() int {
+	rows := []vec.Sample{{N: 12}}
+	return asm {
+		vec.transfer rows, rows
+		yield 1
+	} else {
+		yield 0
+	}
+}
+
+func worker(rows []vec.Sample, done chan int) {
+	total := 0
+	for i := 0; i < 8; i++ {
+		xs := make([]uint32, 256)
+		xs[1] = 3
+		total += asm {
+			vec.bump_n rows, 1
+			count := vec.move_u32 xs[1:], xs[:255]
+			yield count + int(xs[2])
+		} else {
+			yield 0
+		}
+	}
+	done <- total
+}
+
+func Shared() int {
+	rows := []vec.Sample{{N: 1}}
+	done := make(chan int, 2)
+	go worker(rows, done)
+	go worker(rows, done)
+	result := <-done + <-done
+	return result + int(rows[0].N)
+}
+
+func SumBlocks(size int) int {
+	xs := make([]uint32, size)
+	for i := range xs {
+		xs[i] = uint32(i + 1)
+	}
+	return asm {
+		var total uint64
+		rest := xs
+		for len(rest) > 0 {
+			block := rest[:min(len(rest), vec.SumBlock)]
+			n := vec.sum_u32 block
+			total += n
+			rest = rest[len(block):]
+		}
+		yield int(total)
+	} else {
+		var total uint64
+		for _, x := range xs {
+			total += uint64(x)
+		}
+		yield int(total)
+	}
+}

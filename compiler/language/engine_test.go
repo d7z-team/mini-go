@@ -52,6 +52,119 @@ func TestAssemblyInstructionQueries(t *testing.T) {
 	}
 }
 
+func TestInstructionNavigation(t *testing.T) {
+	const declaration = `package ops
+type Row struct { Value int }
+asm op add(rows []Row) {
+	version 1
+	cost 8
+	write rows.Value
+	limit rows, 10
+}
+`
+	const app = `package main
+import v "app/ops"
+import "vm/asm"
+func Available() bool { return asm.Has(v.add) }
+asm func Update(r []v.Row) { v.add r }
+`
+	set, err := workspace.NewMemorySourceSet([]workspace.SourcePackage{
+		{ModulePath: "vm/asm", Files: []source.File{{Path: "asm.mgo", Text: "package asm\nfunc Has(ops ...any) bool { return false }"}}},
+		{ModulePath: "app/ops", Files: []source.File{{Path: "ops/ops.mgo", Text: declaration}}},
+		{ModulePath: "app", Files: []source.File{{Path: "main.mgo", Text: app}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := NewEngine(Config{Sources: set, Root: "app"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	uri, src, _ := e.Snapshot().Document("app", "main.mgo")
+	lib, dep, _ := e.Snapshot().Document("app/ops", "ops/ops.mgo")
+	if d := e.Snapshot().Diagnostics(uri); len(d) != 0 {
+		t.Fatal(d)
+	}
+	for _, at := range []int{strings.Index(app, "add"), strings.LastIndex(app, "add")} {
+		pos, _ := src.Index.Position(at + 1)
+		if got := e.Definition(uri, pos); len(got) != 1 || got[0].URI != lib || got[0].Range.Start.Line != 2 {
+			t.Fatalf("definition %d: %v", at, got)
+		}
+		if hover := e.Hover(uri, pos); hover == nil || !strings.Contains(hover.Contents.Value, "app/ops#add@1") {
+			t.Fatalf("hover %d: %v", at, hover)
+		}
+		completed := false
+		for _, c := range e.Completion(uri, pos).Items {
+			if c.Label == "add" {
+				completed = true
+			}
+		}
+		if !completed {
+			t.Fatalf("missing instruction completion at %d", at)
+		}
+		if got := e.References(uri, pos, true); len(got) != 3 {
+			t.Fatalf("references: %v", got)
+		}
+		if edit, err := e.Rename(uri, pos, "increase"); err != nil || len(edit.DocumentChanges) != 2 {
+			t.Fatalf("rename: %v %v", edit, err)
+		}
+	}
+	field, _ := dep.Index.Position(strings.LastIndex(declaration, "Value") + 2)
+	if got := e.References(lib, field, true); len(got) != 2 {
+		t.Fatalf("field projection: %v", got)
+	}
+	if edit, err := e.Rename(lib, field, "Amount"); err != nil || len(edit.DocumentChanges) != 1 || len(edit.DocumentChanges[0].Edits) != 2 {
+		t.Fatalf("rename projected field: %v %v", edit, err)
+	}
+	if err := e.Open(dep.Identity, 1, strings.Replace(declaration, "rows []Row", "rows []Row, delta int", 1)); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.Snapshot().Diagnostics(uri); len(got) != 1 || got[0].Code != "semantic.asm.arity" {
+		t.Fatalf("unsaved signature change: %v", got)
+	}
+}
+
+func TestImportedAssemblyEdits(t *testing.T) {
+	set, err := workspace.NewMemorySourceSet([]workspace.SourcePackage{
+		{ModulePath: "vm/asm", Files: []source.File{{Path: "asm.mgo", Text: "package asm\nfunc Has(ops ...any) bool { return false }"}}},
+		{ModulePath: "app/k", Files: []source.File{{Path: "k/k.mgo", Text: "package k\nfunc Find(s string) int { return 0 }"}}},
+		{ModulePath: "app", Files: []source.File{{Path: "main.mgo", Text: `package main
+import "vm/asm"
+import "app/k"
+var search = k.Find
+func Available() bool { return asm.Has(k.Find) }
+`}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine, err := NewEngine(Config{Root: "app", Sources: set})
+	if err != nil {
+		t.Fatal(err)
+	}
+	main, _, _ := engine.Snapshot().Document("app", "main.mgo")
+	uri, dep, _ := engine.Snapshot().Document("app/k", "k/k.mgo")
+	if err := engine.Open(dep.Identity, 1, "package k\nasm func Find(s string) int { return 0 }"); err != nil {
+		t.Fatal(err)
+	}
+	if got := engine.Snapshot().Diagnostics(main); len(got) != 0 {
+		t.Fatalf("assembly without optional instructions: %v", got)
+	}
+	edit := ContentChange{Text: "package k\nasm func Find(s string) int { i := find_byte s, 0, len(s), 'b'; return i }"}
+	if err := engine.Change(uri, 2, []ContentChange{edit}); err != nil {
+		t.Fatal(err)
+	}
+	if got := engine.Snapshot().Diagnostics(main); len(got) != 1 || got[0].Code != "semantic.asm.reference" {
+		t.Fatalf("assembly function value: %v", got)
+	}
+	if err := engine.Close(uri); err != nil {
+		t.Fatal(err)
+	}
+	if got := engine.Snapshot().Diagnostics(main); len(got) != 1 || got[0].Code != "semantic.asm.query" {
+		t.Fatalf("ordinary function query: %v", got)
+	}
+}
+
 func TestAssemblyCompletionInNestedScopes(t *testing.T) {
 	const src = "package main\nasm func outer() int { f:=func() int { ordinary:=3; return asm { inner:=4; yield inner } else { fallback:=5; yield fallback } }; return f() }"
 	engine, uri := testEngine(t, src)

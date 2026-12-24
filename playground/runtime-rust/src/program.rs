@@ -14,6 +14,7 @@ use std::sync::Arc;
 pub(crate) struct Revision {
     pub generation: u64,
     pub available_queries: Vec<bool>,
+    pub handlers: Vec<Option<crate::instructions::Handler>>,
     pub program: Arc<Program>,
     pub globals: Arc<BTreeMap<(String, String), Handle>>,
 }
@@ -23,17 +24,34 @@ impl Revision {
         generation: u64,
         program: Arc<Program>,
         allowed: Option<&[String]>,
+        instructions: &crate::InstructionSet,
         globals: Arc<BTreeMap<(String, String), Handle>>,
     ) -> Self {
+        let handlers = program
+            .instructions
+            .iter()
+            .map(|plan| {
+                let key = &plan.contract.key;
+                instructions.get(key).filter(|_| {
+                    program
+                        .decoded
+                        .supported_extensions
+                        .as_deref()
+                        .is_none_or(|names| names.contains(key))
+                        && allowed.is_none_or(|names| names.contains(key))
+                })
+            })
+            .collect();
         let available_queries = program
             .operation_sets
             .iter()
             .map(|set| {
                 set.iter().all(|op| {
-                    program
-                        .implemented_operations
-                        .iter()
-                        .any(|name| *name == op)
+                    (instructions.get(op).is_some()
+                        || program
+                            .implemented_operations
+                            .iter()
+                            .any(|name| *name == op))
                         && program
                             .decoded
                             .supported_extensions
@@ -47,6 +65,7 @@ impl Revision {
             generation,
             program,
             available_queries,
+            handlers,
             globals,
         }
     }
@@ -214,6 +233,7 @@ pub(crate) enum PreparedInstruction {
         implementation: Option<crate::instance::ComputeImplementation>,
     },
     HasOps(usize),
+    Extension(usize),
     Unary(crate::operators::PreparedOperator),
     Binary(crate::operators::PreparedOperator),
     MinMax {
@@ -493,6 +513,7 @@ fn prepare_reference_plan(function: &PreparedFunction) -> (Vec<Vec<u64>>, Vec<u3
             PreparedInstruction::Construct(_)
             | PreparedInstruction::GetPath(_)
             | PreparedInstruction::HasOps(_)
+            | PreparedInstruction::Extension(_)
             | PreparedInstruction::Compute { .. }
             | PreparedInstruction::Intrinsic(_)
             | PreparedInstruction::Unary(_)
@@ -591,6 +612,7 @@ fn prepare_reference_plan(function: &PreparedFunction) -> (Vec<Vec<u64>>, Vec<u3
 }
 
 pub struct Program {
+    pub(crate) instructions: Vec<crate::instructions::Plan>,
     operation_sets: Vec<Vec<String>>,
     implemented_operations: Vec<&'static str>,
     pub(crate) symbols: Option<wire::ProgramSymbols>,
@@ -632,6 +654,7 @@ impl Program {
             crate::instance::ComputeImplementation,
         )],
     ) -> Result<Self, RuntimeError> {
+        let instructions = crate::instructions::prepare(&decoded)?;
         let mut operation_sets = Vec::new();
         let (mut set_count, mut member_count) = (0usize, 0usize);
         let mut query_ids = HashMap::<Vec<String>, usize>::new();
@@ -665,6 +688,14 @@ impl Program {
                     .code
                     .as_ref()
                     .ok_or_else(|| RuntimeError::new("invalid_code", &path, "missing microcode"))?;
+                if code
+                    .descriptors
+                    .extension
+                    .iter()
+                    .any(|e| e.index as usize >= artifact.instructions.len())
+                {
+                    return Err(crate::instructions::invalid(&path));
+                }
                 set_count += code.descriptors.opset.len();
                 member_count += declaration.required_ops.len();
                 for set in code.descriptors.opset.iter() {
@@ -672,7 +703,7 @@ impl Program {
                     if set
                         .ops
                         .iter()
-                        .any(|op| wire::optional_operation(op).is_none())
+                        .any(|op| !crate::instructions::known(artifact, op))
                         || set.ops.windows(2).any(|p| p[0] >= p[1])
                     {
                         return Err(RuntimeError::new(
@@ -812,6 +843,16 @@ impl Program {
                                 )
                             })?
                             .clone();
+                        if let Instruction::Extension(e) = &instruction {
+                            let c = &artifact.instructions[e.index as usize];
+                            if record.mode != 0
+                                || record.cost != c.cost
+                                || c.inputs.len() != operands.inputs.len()
+                                || c.outputs.len() != operands.outputs.len()
+                            {
+                                return Err(crate::instructions::invalid(&path));
+                            }
+                        }
                         for input in operands.inputs.iter_mut() {
                             match input.kind {
                                 0 if (input.index as usize) < function.slot_types.len() => {}
@@ -1407,6 +1448,14 @@ impl Program {
                             conditional: matches!(instruction, JumpIf(_)),
                             negate: value.negate,
                         },
+                        Instruction::Extension(p) => {
+                            let key = &artifact.instructions[p.index as usize].key;
+                            PreparedInstruction::Extension(
+                                instructions
+                                    .binary_search_by(|plan| plan.contract.key.cmp(key))
+                                    .map_err(|_| crate::instructions::invalid(key))?,
+                            )
+                        }
                         Instruction::HasOps(query) => {
                             let index = *query_ids.entry(query.ops.to_vec()).or_insert_with(|| {
                                 let index = operation_sets.len();
@@ -1521,6 +1570,7 @@ impl Program {
             function_table[index] = Some(function);
         }
         let mut program = Self {
+            instructions,
             operation_sets,
             implemented_operations: implementations.iter().map(|(name, _, _)| *name).collect(),
             symbols: None,

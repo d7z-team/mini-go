@@ -170,6 +170,7 @@ pub struct ScopeStats {
 }
 
 pub struct InstanceOptions {
+    pub instructions: crate::InstructionSet,
     /// Cancellation applies to construction and root initialization only.
     pub cancellation: Cancellation,
     pub limits: ExecutionLimits,
@@ -194,6 +195,7 @@ impl Default for InstanceOptions {
             cancellation: Cancellation::default(),
             limits: ExecutionLimits::default(),
             supported_extensions: None,
+            instructions: Default::default(),
             bridge: None,
             clock: None,
             entropy: Arc::new(crate::environment::SystemEntropy),

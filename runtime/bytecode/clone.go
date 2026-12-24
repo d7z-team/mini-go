@@ -2,13 +2,38 @@ package bytecode
 
 import (
 	"encoding/json"
+	"slices"
 
 	"github.com/d7z-team/mini-go/compiler/types"
 )
 
+// Clone returns an independently editable instruction contract.
+func (c InstructionContract) Clone() InstructionContract {
+	c.Outputs = slices.Clone(c.Outputs)
+	c.Inputs = slices.Clone(c.Inputs)
+	for i, in := range c.Inputs {
+		fields := slices.Clone(in.Fields)
+		for j := range fields {
+			fields[j].Path = slices.Clone(fields[j].Path)
+		}
+		c.Inputs[i].Fields = fields
+	}
+	return c
+}
+
+// CloneInstructions makes an owned copy of the contracts and field paths.
+func CloneInstructions(ops []InstructionContract) []InstructionContract {
+	out := slices.Clone(ops)
+	for i, c := range ops {
+		out[i] = c.Clone()
+	}
+	return out
+}
+
 // CloneArtifact returns an owned artifact suitable for transient caching.
 func CloneArtifact(artifact Artifact) Artifact {
 	out := artifact
+	out.Instructions = CloneInstructions(artifact.Instructions)
 	out.TypeTable = types.CloneTable(artifact.TypeTable)
 	out.Constants = make([]Constant, len(artifact.Constants))
 	for index, constant := range artifact.Constants {

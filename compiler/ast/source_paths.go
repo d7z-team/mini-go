@@ -25,6 +25,18 @@ func RewriteDeclSourcePaths(decl *Decl, rewrite func(string) string) {
 			rewriteTypeParamPaths(&decl.Type.TypeParams[i], rewrite)
 		}
 		rewriteTypePaths(&decl.Type.Type, rewrite)
+	case DeclInstruction:
+		d := decl.Instruction
+		rewriteIdentifier(&d.NameID, rewrite)
+		rewriteSpan(&d.Block, rewrite)
+		for _, fields := range [][]Field{d.Params, d.Results} {
+			for i := range fields {
+				rewriteFieldPaths(&fields[i], rewrite)
+			}
+		}
+		for i := range d.Clauses {
+			rewriteExpressionPaths(&d.Clauses[i], rewrite)
+		}
 	case DeclFunc:
 		rewriteFuncPaths(decl.Func, rewrite)
 	}

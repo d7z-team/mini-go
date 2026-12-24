@@ -15,6 +15,7 @@ import (
 	"strings"
 	"unicode"
 
+	lex "github.com/d7z-team/mini-go/compiler/token"
 	"github.com/d7z-team/mini-go/compiler/types"
 	"github.com/d7z-team/mini-go/runtime/bytecode"
 )
@@ -71,6 +72,16 @@ func GenerateRustContract(sources fs.FS) ([]byte, error) {
 	out.WriteString("];\n")
 	out.WriteString("pub fn checked_storage_bytes(header: u64, count: u64, stride: u64) -> Option<u64> {\n    header.checked_add(count.checked_mul(stride)?).filter(|bytes| *bytes <= i64::MAX as u64)\n}\n")
 	fmt.Fprintf(&out, "pub const BOUND_IMPORT_SIGNATURE: &str = %q;\n", bytecode.BoundImportSignature)
+	out.WriteString("pub fn reserved_instruction_name(name:&str)->bool {matches!(name, \"_\"")
+	for _, name := range lex.Keywords() {
+		fmt.Fprintf(&out, "|%q", name)
+	}
+	for _, op := range contract.Spec.Opcodes {
+		if !token.IsKeyword(op.Op) {
+			fmt.Fprintf(&out, "|%q", op.Op)
+		}
+	}
+	out.WriteString(")}\n")
 	out.WriteString("pub fn compute_extension(op:u16)->Option<&'static str>{match op{\n")
 	for i, op := range contract.Spec.Opcodes {
 		if op.Extension != "" {
@@ -282,6 +293,7 @@ func runtimeContractRoots() []any {
 		bytecode.FieldPathPayload{},
 		bytecode.ReflectPayload{},
 		bytecode.OpSetPayload{},
+		bytecode.ExtensionPayload{},
 		bytecode.TypeCase{},
 		bytecode.OperatorPayload{},
 		bytecode.MinMaxPayload{},
@@ -408,6 +420,7 @@ func GenerateTypeScriptContract(sources fs.FS) ([]byte, error) {
 		}
 	}
 	out.WriteString("]);\n")
+	fmt.Fprintf(&out, "export const KEYWORDS = new Set<string>([\"_\",\"%s\"]);\n", strings.Join(lex.Keywords(), "\",\""))
 	out.WriteString("export const OPCODE_NAMES = [\n  \"invalid\",\n")
 	for _, opcode := range contract.Spec.Opcodes {
 		fmt.Fprintf(&out, "  %q,\n", opcode.Op)

@@ -45,10 +45,9 @@ pub(super) fn verify(program: &Program) -> Result<(), RuntimeError> {
     }
     for f in &program.function_table {
         let entry = &f.declaration.required_ops;
-        if entry
-            .iter()
-            .any(|op| wire::optional_operation(op).is_none())
-            || entry.windows(2).any(|p| p[0] >= p[1])
+        if entry.iter().any(|op| {
+            !crate::instructions::known(&program.decoded.artifacts()[f.module.as_ref()], op)
+        }) || entry.windows(2).any(|p| p[0] >= p[1])
             || f.name.as_ref() == "fn.init" && !entry.is_empty()
         {
             return Err(RuntimeError::new(
@@ -74,6 +73,13 @@ pub(super) fn verify(program: &Program) -> Result<(), RuntimeError> {
         };
         for (pc, inst) in f.code.iter().enumerate() {
             match inst {
+                Instruction::Extension(p) => {
+                    let a = &program.decoded.artifacts()[f.module.as_ref()];
+                    demands
+                        .entry(&a.instructions[p.index as usize].key)
+                        .or_default()
+                        .insert(pc);
+                }
                 Instruction::CallDirect(c) | Instruction::TailCallDirect(c) => {
                     for op in required(&owner(&c.module_path), &c.function) {
                         demands.entry(op).or_default().insert(pc);

@@ -142,7 +142,10 @@ test("release staging pins manifests and documentation to the same snapshot", as
     path.join(typescript, "README.md"),
   ];
   for (const file of guides) {
-    await writeFile(file, "[CLI](../../USAGE.md#cli) [License](LICENSE)");
+    await writeFile(
+      file,
+      "[CLI](../../USAGE.md#cli) [Example](tests/example.ts) [License](LICENSE)",
+    );
   }
   const version = "0.0.42-git.g123abcd";
   run(
@@ -189,10 +192,12 @@ test("release staging pins manifests and documentation to the same snapshot", as
   assert.equal(packageJSON.version, version);
   assert.equal(packageLock.version, version);
   assert.equal(packageLock.packages[""].version, version);
+  const tree = "https://github.com/d7z-team/mini-go/blob/123abcd";
   for (const file of guides) {
+    const sdk = path.basename(path.dirname(file));
     assert.equal(
       await readFile(file, "utf8"),
-      "[CLI](https://github.com/d7z-team/mini-go/blob/123abcd/USAGE.md#cli) [License](LICENSE)",
+      `[CLI](${tree}/USAGE.md#cli) [Example](${tree}/playground/${sdk}/tests/example.ts) [License](LICENSE)`,
     );
   }
 });

@@ -13,7 +13,7 @@ func instructionPayload[T any](inst *Instruction) (T, error) {
 	return value, fmt.Errorf("instruction payload %T does not match %T", inst.Payload, value)
 }
 
-func instructionArity(inst *Instruction) (inputs, outputs int, err error) {
+func instructionArity(inst *Instruction, contracts []InstructionContract) (inputs, outputs int, err error) {
 	if !IsKnownOpcode(inst.Op) {
 		return 0, 0, fmt.Errorf("unknown opcode %q", inst.Op)
 	}
@@ -26,6 +26,13 @@ func instructionArity(inst *Instruction) (inputs, outputs int, err error) {
 		return 0, 0, fmt.Errorf("missing operand arity for %q", inst.Op)
 	}
 	switch inst.Op {
+	case OpExtension:
+		p, err := instructionPayload[ExtensionPayload](inst)
+		if err != nil || uint64(p.Index) >= uint64(len(contracts)) {
+			return 0, 0, errors.New("invalid extension descriptor")
+		}
+		c := contracts[p.Index]
+		return len(c.Inputs), len(c.Outputs), nil
 	case OpReflect:
 		if d, ok := inst.operationContract(); ok {
 			return d.ArgCount, d.ResultCount, nil

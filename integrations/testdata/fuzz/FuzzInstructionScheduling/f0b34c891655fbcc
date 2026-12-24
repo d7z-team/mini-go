@@ -1,0 +1,4 @@
+go test fuzz v1
+byte('\x04')
+uint16(1205)
+bool(false)

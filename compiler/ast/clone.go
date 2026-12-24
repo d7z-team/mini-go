@@ -32,6 +32,13 @@ func CloneDecl(decl Decl) Decl {
 		value := cloneTypeDecl(*decl.Type)
 		out.Type = &value
 	}
+	if decl.Instruction != nil {
+		d := *decl.Instruction
+		d.Params = cloneFields(d.Params)
+		d.Results = cloneFields(d.Results)
+		d.Clauses = cloneExpressions(d.Clauses)
+		out.Instruction = &d
+	}
 	if decl.Func != nil {
 		value := cloneFuncDecl(*decl.Func)
 		out.Func = &value

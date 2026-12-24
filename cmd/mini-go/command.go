@@ -21,7 +21,7 @@ func runCLIContext(ctx context.Context, args []string, stdout, stderr io.Writer)
 	}
 	args = flags.Args()
 	if len(args) == 0 {
-		return errors.New("usage: mini-go check|build|run|test|gateway|doc|rpc|fmt|lsp|dap|cache")
+		return errors.New("usage: mini-go check|build|run|test|gateway|doc|rpc|asm|fmt|lsp|dap|cache")
 	}
 	environment, err := newCommandEnvironment(*directory)
 	if err != nil {
@@ -45,11 +45,13 @@ func runCLIContext(ctx context.Context, args []string, stdout, stderr io.Writer)
 	case "doc":
 		return runDoc(environment, args[1:], stdout, stderr)
 	case "fmt":
-		return runFormat(environment, args[1:], os.Stdin, stdout, stderr)
+		return runFormat(environment, args[1:], stdout, stderr)
 	case "lsp":
-		return runLSPContext(environment.context(), environment, os.Stdin, stdout)
+		return runLSP(environment, stdout)
 	case "dap":
-		return runDAPContext(environment.context(), environment, os.Stdin, stdout)
+		return runDAP(environment, stdout)
+	case "asm":
+		return runASM(environment, args[1:], stderr)
 	case "rpc":
 		return runRPC(environment, args[1:], stdout, stderr)
 	default:

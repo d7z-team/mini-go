@@ -55,6 +55,8 @@ import {
 } from "./value";
 import { OperatorCode, operatorCode, unaryOperatorCode, type UnaryOperatorCode } from "./operators";
 import { operationSet, supportedOperations, verifyAssembly } from "./assembly";
+import { instructionPlans, linkInstructions, type InstructionPlan } from "./instruction-contract";
+import type { InstructionSet, InstructionHandler } from "./instructions";
 import { computeImplementations, type ComputeImplementation } from "./compute";
 import type { FrameReferences } from "./reference-plan";
 import { prepareFrameReferences } from "./reference-plan";
@@ -128,6 +130,7 @@ export interface PreparedInstruction {
   name: string;
   queryID?: number;
   queryOps?: bigint;
+  extension?: InstructionPlan;
   reflection?: { code: number; name: string; boxed: boolean; effects: number };
   /** Index in the wire instruction array, retained for source/debug mapping. */
   descriptor: Record<string, unknown> | undefined;
@@ -489,6 +492,7 @@ export class Program {
     readonly operationSets: readonly bigint[],
     readonly readsClock: boolean,
     private readonly allowedOperations: bigint,
+    private readonly instructions: InstructionPlan[],
     entries: Map<string, ProgramEntry>,
     modules: Map<string, PreparedModule>,
   ) {
@@ -672,9 +676,21 @@ export class Program {
       });
     }
 
+    const tables = new Map<string, InstructionPlan[]>();
+    for (const [modulePath, source] of artifacts)
+      tables.set(
+        modulePath,
+        await instructionPlans(modules.get(modulePath)!.registry, source.artifact.instructions),
+      );
+    const instructions = linkInstructions(tables);
     const operationBudget = { sets: 0, members: 0 };
     for (const [modulePath, source] of artifacts)
-      prepareModule(modules.get(modulePath)!, source.artifact, operationBudget);
+      prepareModule(
+        modules.get(modulePath)!,
+        source.artifact,
+        operationBudget,
+        tables.get(modulePath)!,
+      );
     if (!modules.has(root)) fail("root module does not exist", "image.root", "link_error");
     validateRequirements(modules, artifacts);
     validatePreparedProgram(modules);
@@ -692,10 +708,8 @@ export class Program {
         for (const inst of fn.instructions) {
           if (inst.importName === "host.clock_wall_v1" && !inst.hostImport) readsClock = true;
           if (inst.opcode !== Opcode.has_ops) continue;
-          const ops = descriptorList(inst.descriptor!, "ops", fn.id);
-          inst.queryOps = operationSet(ops, fn.id);
-          const id = queryIDs.get(inst.queryOps) ?? queryIDs.size;
-          queryIDs.set(inst.queryOps, id);
+          const id = queryIDs.get(inst.queryOps!) ?? queryIDs.size;
+          queryIDs.set(inst.queryOps!, id);
           inst.queryID = id;
         }
       }
@@ -736,15 +750,41 @@ export class Program {
       capabilities,
       Object.freeze([...queryIDs.keys()]),
       readsClock,
-      supportedOperations(limits.supportedExtensions),
+      instructions.reduce(
+        (mask, p) =>
+          !limits.supportedExtensions || limits.supportedExtensions.includes(p.key)
+            ? mask | p.bit
+            : mask,
+        supportedOperations(limits.supportedExtensions),
+      ),
+      instructions,
       entries,
       modules,
     );
   }
 
-  bindOperations(names?: readonly string[]): readonly boolean[] {
-    const mask = this.allowedOperations & supportedOperations(names);
-    return Object.freeze(this.operationSets.map((set) => (set & mask) === set));
+  bindOperations(names?: readonly string[], bindings?: InstructionSet) {
+    let mask = this.allowedOperations & supportedOperations(names);
+    const handlers: (InstructionHandler | undefined)[] = this.instructions.map((p) => {
+      const handler = bindings?.lookup(p);
+      if (!handler || !(this.allowedOperations & p.bit) || (names && !names.includes(p.key)))
+        return undefined;
+      mask |= p.bit;
+      return handler;
+    });
+    return {
+      handlers: Object.freeze(handlers),
+      queries: Object.freeze(this.operationSets.map((set) => (set & mask) === set)),
+    };
+  }
+
+  validateInstructionPatch(previous: Program): void {
+    const contracts = new Map(previous.instructions.map((p) => [p.key, p.fingerprint]));
+    for (const p of this.instructions) {
+      const old = contracts.get(p.key);
+      if (old && old !== p.fingerprint)
+        fail("instruction contract changed", p.key, "instruction_mismatch");
+    }
   }
 
   function(module: string, id: string): PreparedFunction {
@@ -821,7 +861,9 @@ function prepareModule(
   module: PreparedModule,
   artifact: Record<string, JsonValue>,
   budget: { sets: number; members: number },
+  plans: InstructionPlan[],
 ): void {
+  const keys = new Map(plans.map((p) => [p.key, p.bit]));
   for (const [index, item] of array(artifact.constants, `${module.path}.constants`).entries()) {
     const path = `${module.path}.constants[${index}]`;
     const constant = schemaObject(item, path, WIRE_FIELDS.Constant);
@@ -916,7 +958,11 @@ function prepareModule(
     for (const item of sets) {
       const ops = descriptorList(descriptorRecord(item, path), "ops", path);
       budget.members += ops.length;
-      operationSet(ops, path);
+      operationSet(ops, path, keys);
+    }
+    for (const d of array(descriptors.extension, path)) {
+      const index = integer(schemaObject(d, path, WIRE_FIELDS.ExtensionPayload).index, path, true);
+      if (!plans[index]) fail("invalid instruction index", path);
     }
     if (
       budget.sets > CONTRACT.spec.max_operation_sets ||
@@ -968,11 +1014,27 @@ function prepareModule(
         descriptor,
         operands: operandRecords[operandIndex]!,
       };
-      const arity = instructionArity(prepared, instructionPath);
+      const extension =
+        opcode === Opcode.extension
+          ? plans[descriptorInteger(descriptor!, "index", instructionPath, true)]
+          : undefined;
+      if (
+        opcode === Opcode.extension &&
+        (!extension || mode !== 0 || logicalCost !== extension.cost)
+      )
+        fail("invalid instruction encoding", instructionPath);
+      const arity: [number, number] = extension
+        ? [extension.inputs.length, extension.outputs.length]
+        : instructionArity(prepared, instructionPath);
       instructions.push({
         ...prepared,
+        ...(extension && { extension }),
+        ...(opcode === Opcode.has_ops && {
+          queryOps: operationSet(descriptorList(descriptor!, "ops", path), path, keys),
+        }),
         arity,
         changesReachability:
+          extension !== undefined ||
           reflection !== undefined ||
           COMPUTE_EXTENSIONS.has(opcode) ||
           [
@@ -995,6 +1057,7 @@ function prepareModule(
             "select",
           ].includes(name),
         inputScratch:
+          extension !== undefined ||
           reflection !== undefined ||
           COMPUTE_EXTENSIONS.has(opcode) ||
           arity[0] > 2 ||
@@ -1092,7 +1155,7 @@ function prepareModule(
       }
     }
     const fn: PreparedFunction = {
-      requiredOps: operationSet(array(raw.required_ops, path + ".required_ops"), path),
+      requiredOps: operationSet(array(raw.required_ops, path + ".required_ops"), path, keys),
       id,
       module,
       signature,
@@ -1681,7 +1744,7 @@ function validateOperands(
   path: string,
 ): void {
   const operands = instruction.operands;
-  const arity = instructionArity(instruction, path);
+  const arity = instruction.arity;
   if (operands.inputs.length !== arity[0] || operands.outputs.length !== arity[1])
     fail("operand arity mismatch", path, "invalid_operand");
   for (const [index, input] of operands.inputs.entries()) {
@@ -2394,6 +2457,21 @@ function validateInstructionTypes(
   };
 
   switch (instruction.name) {
+    case "extension": {
+      const plan = instruction.extension!;
+      for (const [i, spec] of plan.inputs.entries()) {
+        const [kind, index] = instruction.operands.inputs[i]!;
+        if (
+          !identical(input(i), spec.type) ||
+          (spec.immediate && (kind !== 1 || fn.module.constantUntyped[index]))
+        )
+          fail("invalid instruction input", path);
+      }
+      for (const [i, t] of plan.outputs.entries())
+        if (instruction.operands.outputs[i]! >= LOCAL_OUTPUT || !identical(output(i), t))
+          fail("invalid instruction result", path);
+      return;
+    }
     case "has_ops":
       expectOutputs([boolType]);
       return;

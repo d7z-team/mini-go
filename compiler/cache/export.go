@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/d7z-team/mini-go/compiler/ast"
@@ -26,23 +27,24 @@ const (
 )
 
 type PackageData struct {
-	FunctionEffects    []FunctionEffect    `json:"function_effects,omitempty"`
-	InlineHashes       []InlineFingerprint `json:"inline_hashes,omitempty"`
-	InlineDependencies []InlineDependency  `json:"inline_dependencies,omitempty"`
-	AssemblyExports    []AssemblyExport    `json:"assembly_exports,omitempty"`
-	InlineBodies       []byte              `json:"inline_bodies,omitempty"`
-	Format             string              `json:"format"`
-	Version            int                 `json:"version"`
-	ModulePath         string              `json:"module_path"`
-	Package            string              `json:"package"`
-	ArtifactHash       string              `json:"artifact_hash"`
-	ExportHash         string              `json:"export_hash"`
-	TypeTable          types.TypeTable     `json:"type_table"`
-	Constants          []ir.Constant       `json:"constants,omitempty"`
-	Exports            []ir.Export         `json:"exports,omitempty"`
-	Requirements       []ir.Requirement    `json:"requirements,omitempty"`
-	SourceFiles        []ir.SourceFile     `json:"source_files,omitempty"`
-	GenericTemplates   []GenericTemplate   `json:"generic_templates,omitempty"`
+	Instructions       []ir.InstructionContract `json:"instructions,omitempty"`
+	FunctionEffects    []FunctionEffect         `json:"function_effects,omitempty"`
+	InlineHashes       []InlineFingerprint      `json:"inline_hashes,omitempty"`
+	InlineDependencies []InlineDependency       `json:"inline_dependencies,omitempty"`
+	AssemblyExports    []AssemblyExport         `json:"assembly_exports,omitempty"`
+	InlineBodies       []byte                   `json:"inline_bodies,omitempty"`
+	Format             string                   `json:"format"`
+	Version            int                      `json:"version"`
+	ModulePath         string                   `json:"module_path"`
+	Package            string                   `json:"package"`
+	ArtifactHash       string                   `json:"artifact_hash"`
+	ExportHash         string                   `json:"export_hash"`
+	TypeTable          types.TypeTable          `json:"type_table"`
+	Constants          []ir.Constant            `json:"constants,omitempty"`
+	Exports            []ir.Export              `json:"exports,omitempty"`
+	Requirements       []ir.Requirement         `json:"requirements,omitempty"`
+	SourceFiles        []ir.SourceFile          `json:"source_files,omitempty"`
+	GenericTemplates   []GenericTemplate        `json:"generic_templates,omitempty"`
 }
 
 type (
@@ -124,26 +126,24 @@ type GenericReference struct {
 	Untyped    bool        `json:"untyped,omitempty"`
 }
 
+// SetValidatedArtifact fills the runtime portion of an unsealed export.
+// The caller supplies the frozen package hash and owns the compiler type table.
+func (p *PackageData) SetValidatedArtifact(artifact *ir.Artifact, hash string) {
+	p.ArtifactHash, p.ExportHash = hash, ""
+	p.Instructions = ir.CloneInstructions(artifact.Instructions)
+	p.Constants = slices.Clone(artifact.Constants)
+	p.Exports = slices.Clone(artifact.Exports)
+	p.Requirements = slices.Clone(artifact.Requirements)
+}
+
 func FromArtifact(artifact ir.Artifact) (PackageData, error) {
-	if err := ir.ValidateArtifact(&artifact); err != nil {
-		return PackageData{}, err
-	}
-	artifactHash, err := ir.HashValidated(&artifact)
-	if err != nil {
-		return PackageData{}, err
-	}
 	data := PackageData{
 		Format: ExportFormat, Version: ExportVersion,
-		ModulePath:   strings.TrimSpace(artifact.Module.Path),
-		Package:      strings.TrimSpace(artifact.Module.Package),
-		ArtifactHash: artifactHash,
-		TypeTable:    artifact.TypeTable,
-		Constants:    append([]ir.Constant(nil), artifact.Constants...),
-		Exports:      append([]ir.Export(nil), artifact.Exports...),
-		Requirements: append([]ir.Requirement(nil), artifact.Requirements...),
+		ModulePath: strings.TrimSpace(artifact.Module.Path),
+		Package:    strings.TrimSpace(artifact.Module.Package),
+		TypeTable:  artifact.TypeTable,
 	}
-	data.ExportHash, err = data.Hash()
-	return data, err
+	return data.WithArtifact(artifact)
 }
 
 // WithArtifact seals compiler export data against the final runtime artifact.
@@ -162,10 +162,7 @@ func (p PackageData) WithArtifact(artifact ir.Artifact) (PackageData, error) {
 	if err != nil {
 		return PackageData{}, err
 	}
-	p.ArtifactHash = artifactHash
-	p.Constants = append([]ir.Constant(nil), artifact.Constants...)
-	p.Exports = append([]ir.Export(nil), artifact.Exports...)
-	p.Requirements = append([]ir.Requirement(nil), artifact.Requirements...)
+	p.SetValidatedArtifact(&artifact, artifactHash)
 	p.ExportHash, err = p.Hash()
 	if err != nil {
 		return PackageData{}, err
@@ -181,6 +178,7 @@ func (p PackageData) ArtifactView() ir.Artifact {
 		Format: ir.Format, Version: ir.CurrentVersion, OpcodeSet: ir.OpcodeSet,
 		Module:       ir.Module{Path: strings.TrimSpace(p.ModulePath), Package: strings.TrimSpace(p.Package)},
 		TypeTable:    p.TypeTable,
+		Instructions: p.Instructions,
 		Constants:    p.Constants,
 		Exports:      p.Exports,
 		Requirements: p.Requirements,

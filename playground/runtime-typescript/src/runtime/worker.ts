@@ -3,6 +3,7 @@ import { serializeError, type WorkerFailure } from "../worker-channel";
 import type { RuntimeControlResult, RuntimeStart, RuntimeWorkerPort } from "./protocol";
 import type { HostReply, WorkerProvider } from "./types";
 import { VirtualMachine, type VMAction } from "../vm/vm";
+import type { InstructionSet } from "../vm/instructions";
 import { FFI_ROUTE } from "../rpc/protocol.generated";
 import { RuntimeRPCBridge } from "./rpc-bridge";
 
@@ -10,6 +11,7 @@ import { RuntimeRPCBridge } from "./rpc-bridge";
 export function runRuntimeWorker(
   port: RuntimeWorkerPort,
   enqueue?: (callback: () => void) => void,
+  instructions?: InstructionSet,
 ): void {
   let vm: VirtualMachine | undefined;
   let provider: WorkerProvider | undefined;
@@ -287,6 +289,7 @@ export function runRuntimeWorker(
           data.image,
           configuration,
           rpc?.sampleClock.bind(rpc, initialization.signal),
+          instructions,
         );
         if (closing) vm.close();
         send({

@@ -172,7 +172,7 @@ func (g *generator) resourceInterface(item mrpc.Resource) {
 	g.Line("type %sHandler interface {", name)
 	for _, method := range item.Methods {
 		g.Doc(method.Doc, "\t")
-		g.handlerSignature(method)
+		g.HandlerSignature(method)
 	}
 	g.Line("\tClose(context.Context) error")
 	g.Line("}")
@@ -182,19 +182,6 @@ func (g *generator) resourceInterface(item mrpc.Resource) {
 	g.Line("func Reference%s(ctx context.Context, routes *minigorpc.RouteSet, value *%sClient) (minigorpc.Value, error) { if value == nil { return minigorpc.Value{Type: %q}, nil }; return value.state.Reference(ctx, routes) }", name, name, hash)
 	g.Line("func Export%s(ctx context.Context, handler %sHandler) (minigorpc.Value, error) { if handler == nil { return minigorpc.Value{Type: %q}, nil }; return minigorpc.Export(ctx, &mrpc%sResource{handler: handler}, %q) }", name, name, hash, name, hash)
 	g.Line("func Resolve%s(ctx context.Context, value minigorpc.Value) (%sHandler, error) { if value.Type == %q && value.Resource == nil && value.Data == nil { return nil, nil }; if value.Type != %q || value.Resource == nil || value.Resource.TypeHash != %q { return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: \"resource type mismatch\"} }; resource, err := minigorpc.Resolve(ctx, *value.Resource); if err != nil { return nil, err }; typed, ok := resource.(*mrpc%sResource); if !ok { return nil, minigorpc.StatusError{Code: minigorpc.CodeInvalidArgument, Message: \"resource handler mismatch\"} }; return typed.handler, nil }", name, name, hash, hash, hash, name)
-}
-
-func (g *generator) handlerSignature(method mrpc.Method) {
-	params := []string{"context.Context"}
-	for _, field := range method.Params {
-		params = append(params, g.Type(field.Type, true))
-	}
-	results := make([]string, 0, len(method.Results)+1)
-	for _, field := range method.Results {
-		results = append(results, g.Type(field.Type, true))
-	}
-	results = append(results, "error")
-	g.Line("\t%s(%s) (%s)", method.Name, strings.Join(params, ", "), strings.Join(results, ", "))
 }
 
 func (g *generator) resourceAdapter(item mrpc.Resource) {
@@ -229,7 +216,7 @@ func (g *generator) service(item mrpc.Service) {
 	g.Line("type %sHandler interface {", name)
 	for _, method := range item.Methods {
 		g.Doc(method.Doc, "\t")
-		g.handlerSignature(method)
+		g.HandlerSignature(method)
 	}
 	g.Line("}")
 	for _, method := range item.Methods {

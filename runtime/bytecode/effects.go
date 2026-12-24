@@ -18,6 +18,8 @@ const (
 // OpcodeEffects returns the conservative effects before typed preparation.
 func OpcodeEffects(op Opcode) Effects {
 	switch op {
+	case OpExtension:
+		return EffectTrap | EffectAllocate | EffectReadShared | EffectWriteShared
 	case OpJump, OpJumpIf, OpHasOps, OpSwitchValue:
 		return 0
 	case OpZero, OpUnary, OpBinary, OpMinMax, OpConvert, OpLoadLocal, OpStoreLocal, OpGetPath, OpLoadField, OpLoadIndex, OpLen, OpCap, OpStringDecodeRune, OpReinterpret:
