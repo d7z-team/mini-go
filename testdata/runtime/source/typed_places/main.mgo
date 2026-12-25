@@ -53,6 +53,20 @@ func recurse(n int, value Vector) Vector {
 	return recurse(n - 1, change(value, 1))
 }
 
+func boundsOrder(i int) (flag int) {
+	defer func() {
+		if recover() != nil {
+			flag += 7
+		}
+	}()
+	values := make([]int, 1)
+	values[i] = func() int {
+		flag = 10
+		return 41
+	}()
+	return values[0]
+}
+
 func Main() int {
 	currentText = "before"
 	currentSlice = []int{10, 11, 12}
@@ -120,6 +134,33 @@ func Main() int {
 	index[key] = 42
 	if value, found := index[key]; !found || value != 42 {
 		return 12
+	}
+	values := make([]int, 5)
+	middle := values[1:4]
+	alias := &middle[1]
+	narrow := make([]int8, 3)
+	fractions := make([]float32, 3)
+	flags := make([]bool, 3)
+	wide := make([]uint64, 3)
+	for i := 0; i < len(middle); i++ {
+		x := (i * 17 + 100) % 31
+		middle[i] = x
+		small := int8(i - 4)
+		narrow[i] = small
+		fraction := float32(i) + 0.25
+		fractions[i] = fraction
+		odd := i % 2 != 0
+		flags[i] = odd
+		wide[i] = 18446744073709551615
+	}
+	if *alias != 24 || values[2] != 24 || values[0] != 0 || values[4] != 0 || narrow[1] != -3 {
+		return 13
+	}
+	if fractions[2] != 2.25 || !flags[1] || flags[2] || wide[2] != 18446744073709551615 {
+		return 14
+	}
+	if boundsOrder(-1) != 17 || boundsOrder(0) != 41 || boundsOrder(1) != 17 {
+		return 15
 	}
 	return 42
 }

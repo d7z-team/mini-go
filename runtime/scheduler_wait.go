@@ -188,21 +188,6 @@ func (machine *executionMachine) resumeBlocked(task *executionTask, op *blockedO
 			}
 			return true, nil
 		}
-		if op.reflectSend && op.selection.err == nil {
-			callFrame.push(newVMValue("String", ""))
-			callFrame.push(newVMValue("Bool", true))
-			return true, nil
-		}
-		if op.reflectRecv != nil && op.selection.err == nil {
-			values, err := op.reflectRecv.complete(op.selection.value, op.selection.ok)
-			if err != nil {
-				return false, err
-			}
-			for _, value := range values {
-				callFrame.push(value)
-			}
-			return true, nil
-		}
 		if err := op.selection.deliver(callFrame, op.selectPayload, op.withOK); err != nil {
 			var fault *guestPanic
 			if !errors.As(err, &fault) {

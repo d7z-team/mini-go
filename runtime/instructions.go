@@ -175,7 +175,7 @@ func (f OpFrame) Result(i int) []byte {
 }
 
 func scalarKind(layout *preparedValueLayout) types.PrimitiveKind {
-	if layout.Primitive != types.PrimitiveBool && (layout.NumericKind == types.NumericInvalid || layout.NumericKind == types.NumericComplex) {
+	if !isRegisterScalar(layout.Primitive) {
 		panic("expected scalar")
 	}
 	return layout.Primitive

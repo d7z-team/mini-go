@@ -1609,11 +1609,14 @@ function prepareInstructionMetadata(fn: PreparedFunction, instruction: PreparedI
       ? { primitive, width: STORAGE_PRIMITIVE_BYTES[primitive]! }
       : undefined;
   };
-  if (instruction.opcode === Opcode.load_index && inputType(0)) {
-    const type = inputType(0)!;
-    if (underlyingKind(type) === Kind.Slice || underlyingKind(type) === Kind.Array) {
+  if (instruction.opcode === Opcode.load_index || instruction.opcode === Opcode.store_index) {
+    const type = inputType(0);
+    const kind = type && underlyingKind(type);
+    const store = instruction.opcode === Opcode.store_index;
+    if (type && (kind === Kind.Slice || (!store && kind === Kind.Array))) {
       const access = directAccess(elementType(type));
-      if (access) instruction.elementAccess = access;
+      if (access && (!store || directAccess(inputType(2))?.primitive === access.primitive))
+        instruction.elementAccess = access;
     }
   }
   if (instruction.opcode === Opcode.load_indirect || instruction.opcode === Opcode.store_indirect) {
@@ -1690,11 +1693,13 @@ function prepareInstructionMetadata(fn: PreparedFunction, instruction: PreparedI
     isScalarPrimitive(resultPrimitive)
   )
     instruction.scalarPrimitive = resultPrimitive;
-  const riskyOperator =
-    instruction.operatorCode === OperatorCode.Divide ||
-    instruction.operatorCode === OperatorCode.Remainder ||
-    instruction.operatorCode === OperatorCode.ShiftLeft ||
-    instruction.operatorCode === OperatorCode.ShiftRight;
+  const op = instruction.operatorCode;
+  let riskyOperator = op === OperatorCode.ShiftLeft || op === OperatorCode.ShiftRight;
+  if (op === OperatorCode.Divide || op === OperatorCode.Remainder) {
+    // decodeConstant has already normalized the divisor to its integer width.
+    const divisor = input1?.[0] === 1 ? fn.module.constants[input1[1]]?.value : undefined;
+    riskyOperator = typeof divisor !== "bigint" || divisor === 0n;
+  }
   instruction.privateScalar =
     instruction.logicalCost > 0 &&
     ((instruction.effects ?? 255) &

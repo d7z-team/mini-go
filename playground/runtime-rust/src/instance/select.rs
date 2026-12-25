@@ -15,7 +15,6 @@ pub(super) enum SelectDestination {
     Send,
     Reflect {
         indexes: Vec<usize>,
-        receives: Vec<bool>,
         default: Option<usize>,
     },
 }
@@ -90,54 +89,40 @@ impl Instance {
         continuation: Option<frame::Continuation>,
     ) -> Result<(), RuntimeError> {
         let mut selection = self.prepare_selection(selection)?;
-        self.running.selection_lease.take();
-        let case_count = u64::try_from(selection.cases.len()).map_err(|_| {
-            RuntimeError::new(
-                "allocation_limit",
-                "select",
-                "selection case count overflows",
-            )
+        let bytes = wire::checked_storage_bytes(
+            wire::STORAGE_CONTROL_RECORD,
+            selection.cases.len() as u64,
+            wire::STORAGE_CONTROL_RECORD + 3 * wire::STORAGE_DYNAMIC,
+        )
+        .ok_or_else(|| {
+            RuntimeError::new("allocation_limit", "select", "selection cost overflows")
         })?;
-        let per_case = crate::contract_generated::STORAGE_CONTROL_RECORD
-            .checked_add(
-                crate::contract_generated::STORAGE_DYNAMIC
-                    .checked_mul(3)
-                    .ok_or_else(|| {
-                        RuntimeError::new("allocation_limit", "select", "selection cost overflows")
-                    })?,
-            )
-            .ok_or_else(|| {
-                RuntimeError::new("allocation_limit", "select", "selection cost overflows")
-            })?;
-        let selection_bytes = crate::contract_generated::STORAGE_CONTROL_RECORD
-            .checked_add(case_count.checked_mul(per_case).ok_or_else(|| {
-                RuntimeError::new("allocation_limit", "select", "selection cost overflows")
-            })?)
-            .ok_or_else(|| {
-                RuntimeError::new("allocation_limit", "select", "selection cost overflows")
-            })?;
-        self.running.selection_lease = Some(self.acquire_owner_lease(selection_bytes)?);
-        self.running.selection_completion = Some(Box::new(selection.clone()));
-        let ready = self.try_selection(&mut selection);
-        let ready = ready?;
+        // Admission can collect. Keep the evaluated operands rooted until
+        // either the blocked task or the completion owns them.
+        selection.trace(&mut |handle| self.running.transient_roots.push(handle));
+        let lease = self.acquire_owner_lease(bytes)?;
+        let ready = self.try_selection(&mut selection)?;
+        if !ready && !fallback {
+            self.running.selection_lease = Some(lease);
+            self.running.frames.last_mut().unwrap().continuation = continuation;
+            self.park(scheduler::Blocked::Select(Box::new(selection)));
+            return Ok(());
+        }
+        if !ready {
+            selection.outcome = Some(SelectOutcome {
+                index: -1,
+                value: None,
+                received: false,
+                error: None,
+            });
+        }
+        self.running.selection_completion = Some(Box::new(selection));
+        self.finish_selection()?;
+        // A failed immediate send must not resume as a successful intrinsic.
         if let Some(continuation) = continuation {
             self.running.frames.last_mut().unwrap().continuation = Some(continuation);
         }
-        if !ready {
-            if fallback {
-                selection.outcome = Some(SelectOutcome {
-                    index: -1,
-                    value: None,
-                    received: false,
-                    error: None,
-                });
-            } else {
-                self.park(scheduler::Blocked::Select(Box::new(selection)));
-                return Ok(());
-            }
-        }
-        self.running.selection_completion = Some(Box::new(selection));
-        self.finish_selection()
+        Ok(())
     }
 
     pub(super) fn wait_channel(
@@ -172,12 +157,7 @@ impl Instance {
         let outcome = selection.outcome.clone().expect("committed selection");
         let destination = selection.destination.clone();
         let result = (|| {
-            if let SelectDestination::Reflect {
-                indexes,
-                receives,
-                default,
-            } = destination
-            {
+            if let SelectDestination::Reflect { indexes, default } = destination {
                 let (index, value, received, message, success) = match outcome.error {
                     Some(error) if matches!(error.code, "panic" | "type_error") => {
                         (0, None, false, error.message, false)
@@ -190,7 +170,7 @@ impl Instance {
                         let index = outcome.index as usize;
                         (
                             indexes[index],
-                            if receives[index] { outcome.value } else { None },
+                            outcome.value,
                             outcome.received,
                             String::new(),
                             true,
@@ -316,17 +296,13 @@ impl Instance {
             let channel = channel
                 .lock()
                 .map_err(|_| RuntimeError::new("runtime", "select", "channel lock poisoned"))?;
-            if channel.is_closed()
-                || self
-                    .blocked
-                    .select_peer(handle, case.send.is_some())
-                    .is_some()
-                || if case.send.is_some() {
-                    channel.ready_to_send()
-                } else {
-                    !channel.is_empty()
-                }
-            {
+            let sending = case.send.is_some();
+            let ring_ready = if sending {
+                channel.is_closed() || channel.ready_to_send()
+            } else {
+                channel.ready_to_receive()
+            };
+            if ring_ready || self.blocked.select_peer(handle, sending).is_some() {
                 ready.push(index);
             }
         }
@@ -335,11 +311,6 @@ impl Instance {
             return Ok(false);
         }
         let case = &selection.cases[index as usize];
-        let handle = Self::resource_handle(&case.channel)?;
-        let resource = self.resource(handle)?.clone();
-        let Resource::Channel { channel } = &resource else {
-            unreachable!()
-        };
         let mut outcome = SelectOutcome {
             index,
             value: None,
@@ -347,78 +318,19 @@ impl Instance {
             error: None,
         };
         if let Some(value) = &case.send {
-            let closed = channel
-                .lock()
-                .map_err(|_| RuntimeError::new("runtime", "select", "channel lock poisoned"))?
-                .is_closed();
-            if closed {
-                outcome.error = Some(RuntimeError::new("panic", "send", "send on closed channel"));
-            } else if let Some((key, peer, _)) = self.blocked.select_peer(handle, true) {
-                self.blocked.complete_selection(
-                    key,
-                    SelectOutcome {
-                        index: peer as i64,
-                        value: Some(value.clone()),
-                        received: true,
-                        error: None,
-                    },
-                );
-            } else {
-                let element = match self.element_type(&case.channel.typ) {
-                    Ok(element) => element,
-                    Err(_) => value.typ.clone(),
-                };
-                let payload = self.encode_channel_value(value, &element)?;
-                self.sync_heap_type_registry();
-                self.heap.publish_payload(&payload)?;
-                let record_version = self.prepare_channel_record_update(handle)?;
-                let sent = channel
-                    .lock()
-                    .map_err(|_| RuntimeError::new("runtime", "select", "channel lock poisoned"))?
-                    .try_send_prepared(&self.heap.storage_pool(), &payload)?;
-                if sent != crate::managed_channel::SendResult::Sent {
-                    return Ok(false);
-                }
-                self.commit_channel_record_update(handle, record_version, channel)?;
+            match self.try_send_coerced(&case.channel, value) {
+                Ok(true) => {}
+                Ok(false) => return Ok(false),
+                Err(error) if error.code == "panic" => outcome.error = Some(error),
+                Err(error) => return Err(error),
             }
-        } else if let Some(payload) = {
-            let channel = channel
-                .lock()
-                .map_err(|_| RuntimeError::new("runtime", "select", "channel lock poisoned"))?;
-            channel.peek(&self.heap.storage_pool())?
-        } {
-            let element = self.element_type(&case.channel.typ)?;
-            let value = self.decode_channel_value(&payload, &element)?;
-            self.sync_heap_type_registry();
-            let record_version = self.prepare_channel_record_update(handle)?;
-            channel
-                .lock()
-                .map_err(|_| RuntimeError::new("runtime", "select", "channel lock poisoned"))?
-                .consume(&self.heap.storage_pool())?;
-            value.trace(&mut |handle| self.running.transient_roots.push(handle));
-            self.commit_channel_record_update(handle, record_version, channel)?;
-            outcome.value = Some(value);
-            outcome.received = true;
         } else {
-            let closed = channel
-                .lock()
-                .map_err(|_| RuntimeError::new("runtime", "select", "channel lock poisoned"))?
-                .is_closed();
-            if closed {
-                outcome.value = case.zero.clone();
-            } else if let Some((key, peer, value)) = self.blocked.select_peer(handle, false) {
-                outcome.value = value;
-                outcome.received = true;
-                self.blocked.complete_selection(
-                    key,
-                    SelectOutcome {
-                        index: peer as i64,
-                        value: None,
-                        received: false,
-                        error: None,
-                    },
-                );
-            }
+            let Some((value, received)) = self.try_receive(&case.channel, case.zero.as_ref())?
+            else {
+                return Ok(false);
+            };
+            outcome.value = Some(value);
+            outcome.received = received;
         }
         selection.outcome = Some(outcome);
         Ok(true)
@@ -429,8 +341,7 @@ impl Instance {
 mod tests {
     use super::*;
 
-    #[test]
-    fn selection_preflight_does_not_publish_a_resume_state() {
+    fn running_instance() -> Instance {
         let program = test_helpers::program_with_artifact(|artifact| {
             artifact["functions"] = serde_json::json!([
                 {"id":"fn.Main", "code":{"descriptors":{}}}
@@ -438,20 +349,39 @@ mod tests {
         });
         let mut vm = Instance::new(program, ExecutionLimits::default()).unwrap();
         vm.start("default", &[]).unwrap();
+        vm
+    }
+
+    fn buffered_channel(vm: &mut Instance, element: TypeIdentity) -> Value {
+        let resource = vm.new_channel_resource(&element, 2).unwrap();
+        let handle = vm
+            .allocate(Value {
+                typ: TypeIdentity::Any,
+                data: Data::Resource(Box::new(resource.clone())),
+            })
+            .unwrap();
+        vm.register_channel_resource(handle, &resource);
+        Arc::make_mut(&mut vm.globals).insert(("test".into(), "channel".into()), handle);
+        Value {
+            typ: TypeIdentity::Slice(Arc::new(element)),
+            data: Data::ResourceRef(handle),
+        }
+    }
+
+    #[test]
+    fn parked_selection_retains_its_continuation_until_cancellation() {
+        let mut vm = running_instance();
         let scope = vm.running.scope;
         let selection = Selection {
             cases: vec![],
             destination: SelectDestination::Send,
             outcome: None,
         };
-        let continuation = || {
-            Some(frame::Continuation::Intrinsic(
-                reflect_async::IntrinsicResume::Send,
-            ))
-        };
+        let continuation = Some(frame::Continuation::Intrinsic(
+            reflect_async::IntrinsicResume::Send,
+        ));
         let before = vm.heap_stats().guest_bytes;
-        vm.start_selection(selection, false, continuation())
-            .unwrap();
+        vm.start_selection(selection, false, continuation).unwrap();
         assert_eq!(
             vm.heap_stats().guest_bytes - before,
             crate::contract_generated::STORAGE_CONTROL_RECORD
@@ -469,14 +399,8 @@ mod tests {
     }
 
     #[test]
-    fn pending_selection_cannot_match_itself_and_cancellation_releases_payload() {
-        let program = test_helpers::program_with_artifact(|artifact| {
-            artifact["functions"] = serde_json::json!([
-                {"id":"fn.Main", "code":test_helpers::micro_code(serde_json::json!([]), &[("return",serde_json::json!({}),serde_json::json!({}))])}
-            ]);
-        });
-        let mut vm = Instance::new(program, ExecutionLimits::default()).unwrap();
-        vm.start("default", &[]).unwrap();
+    fn self_selection_waits_for_a_peer_and_releases_payload_on_cancellation() {
+        let mut vm = running_instance();
         let scope = vm.running.scope;
         let resource = vm.new_channel_resource(&TypeIdentity::Any, 0).unwrap();
         let handle = vm
@@ -530,13 +454,7 @@ mod tests {
 
     #[test]
     fn crossing_selections_commit_both_winners_and_withdraw_every_other_case() {
-        let program = test_helpers::program_with_artifact(|artifact| {
-            artifact["functions"] = serde_json::json!([
-                {"id":"fn.Main", "code":test_helpers::micro_code(serde_json::json!([]), &[("return",serde_json::json!({}),serde_json::json!({}))])}
-            ]);
-        });
-        let mut vm = Instance::new(program, ExecutionLimits::default()).unwrap();
-        vm.start("default", &[]).unwrap();
+        let mut vm = running_instance();
         let mut channels = Vec::new();
         for _ in 0..2 {
             let resource = vm.new_channel_resource(&TypeIdentity::Any, 0).unwrap();
@@ -607,57 +525,46 @@ mod tests {
             let handle = Instance::resource_handle(channel).unwrap();
             assert!(vm.blocked.select_peer(handle, true).is_none());
             assert!(vm.blocked.select_peer(handle, false).is_none());
-            assert!(vm.try_receive(channel).unwrap().is_none());
+            assert!(vm.try_receive(channel, None).unwrap().is_none());
         }
         vm.close().unwrap();
         assert_eq!(vm.heap_stats().live_objects, 0);
     }
 
     #[test]
-    fn typed_channel_send_receive_uses_managed_ring() {
-        let program = test_helpers::program_with_artifact(|artifact| {
-            artifact["functions"] = serde_json::json!([
-                {"id":"fn.Main", "code":test_helpers::micro_code(serde_json::json!([]), &[("return",serde_json::json!({}),serde_json::json!({}))])}
-            ]);
-        });
-        let mut vm = Instance::new(program, ExecutionLimits::default()).unwrap();
-        vm.start("default", &[]).unwrap();
-        let element = TypeIdentity::Primitive(wire::PrimitiveInt);
-        let resource = vm.new_channel_resource(&element, 2).unwrap();
-        let handle = vm
-            .allocate(Value {
-                typ: TypeIdentity::Any,
-                data: Data::Resource(Box::new(resource.clone())),
-            })
-            .unwrap();
-        vm.register_channel_resource(handle, &resource);
-        Arc::make_mut(&mut vm.globals).insert(("test".into(), "string_channel".into()), handle);
-        let channel = Value {
-            typ: TypeIdentity::Slice(Arc::new(element)),
-            data: Data::ResourceRef(handle),
-        };
+    fn receiving_from_a_full_ring_commits_the_waiting_sender_in_fifo_order() {
+        let mut vm = running_instance();
+        let channel = buffered_channel(&mut vm, TypeIdentity::Primitive(wire::PrimitiveInt));
         assert!(vm.try_send(&channel, Value::int(41)).unwrap());
         assert!(vm.try_send(&channel, Value::int(42)).unwrap());
         assert!(!vm.try_send(&channel, Value::int(43)).unwrap());
-        let (first, ok) = vm.try_receive(&channel).unwrap().unwrap();
+        vm.park(scheduler::Blocked::Select(Box::new(Selection {
+            cases: vec![SelectCase {
+                channel: channel.clone(),
+                send: Some(Value::int(43)),
+                zero: None,
+            }],
+            destination: SelectDestination::Send,
+            outcome: None,
+        })));
+        let (first, ok) = vm.try_receive(&channel, None).unwrap().unwrap();
         assert!(ok);
         assert_eq!(first.integer().unwrap(), 41);
-        let (second, ok) = vm.try_receive(&channel).unwrap().unwrap();
-        assert!(ok);
-        assert_eq!(second.integer().unwrap(), 42);
-        assert!(vm.try_receive(&channel).unwrap().is_none());
+        let handle = Instance::resource_handle(&channel).unwrap();
+        assert!(vm.blocked.select_peer(handle, false).is_none());
+        assert!(!vm.try_send(&channel, Value::int(44)).unwrap());
+        for expected in [42, 43] {
+            let (value, ok) = vm.try_receive(&channel, None).unwrap().unwrap();
+            assert!(ok);
+            assert_eq!(value.integer().unwrap(), expected);
+        }
+        assert!(vm.try_receive(&channel, None).unwrap().is_none());
         vm.close().unwrap();
     }
 
     #[test]
-    fn channel_uses_logical_element_costs_instead_of_physical_stride() {
-        let program = test_helpers::program_with_artifact(|artifact| {
-            artifact["functions"] = serde_json::json!([
-                {"id":"fn.Main", "code":test_helpers::micro_code(serde_json::json!([]), &[("return",serde_json::json!({}),serde_json::json!({}))])}
-            ]);
-        });
-        let mut vm = Instance::new(program, ExecutionLimits::default()).unwrap();
-        vm.start("default", &[]).unwrap();
+    fn channel_charges_the_logical_element_size() {
+        let mut vm = running_instance();
         for typ in [
             TypeIdentity::Primitive(wire::PrimitiveBool),
             TypeIdentity::Primitive(wire::PrimitiveInt8),
@@ -677,30 +584,11 @@ mod tests {
 
     #[test]
     fn dynamic_string_channel_uses_managed_descriptor_ring() {
-        let program = test_helpers::program_with_artifact(|artifact| {
-            artifact["functions"] = serde_json::json!([
-                {"id":"fn.Main", "code":test_helpers::micro_code(serde_json::json!([]), &[("return",serde_json::json!({}),serde_json::json!({}))])}
-            ]);
-        });
-        let mut vm = Instance::new(program, ExecutionLimits::default()).unwrap();
-        vm.start("default", &[]).unwrap();
-        let element = TypeIdentity::Primitive(wire::PrimitiveString);
-        let resource = vm.new_channel_resource(&element, 2).unwrap();
-        let handle = vm
-            .allocate(Value {
-                typ: TypeIdentity::Any,
-                data: Data::Resource(Box::new(resource.clone())),
-            })
-            .unwrap();
-        vm.register_channel_resource(handle, &resource);
-        Arc::make_mut(&mut vm.globals).insert(("test".into(), "string_channel".into()), handle);
-        let channel = Value {
-            typ: TypeIdentity::Slice(Arc::new(element)),
-            data: Data::ResourceRef(handle),
-        };
+        let mut vm = running_instance();
+        let channel = buffered_channel(&mut vm, TypeIdentity::Primitive(wire::PrimitiveString));
         assert!(vm.try_send(&channel, Value::string("hello")).unwrap());
         vm.collect_garbage().unwrap();
-        let (received, ok) = vm.try_receive(&channel).unwrap().unwrap();
+        let (received, ok) = vm.try_receive(&channel, None).unwrap().unwrap();
         assert!(ok);
         assert_eq!(received.to_string(), "hello");
         vm.close().unwrap();
@@ -708,37 +596,18 @@ mod tests {
 
     #[test]
     fn any_channel_preserves_runtime_type_in_descriptor_slot() {
-        let program = test_helpers::program_with_artifact(|artifact| {
-            artifact["functions"] = serde_json::json!([
-                {"id":"fn.Main", "code":test_helpers::micro_code(serde_json::json!([]), &[("return",serde_json::json!({}),serde_json::json!({}))])}
-            ]);
-        });
-        let mut vm = Instance::new(program, ExecutionLimits::default()).unwrap();
-        vm.start("default", &[]).unwrap();
-        let element = TypeIdentity::Any;
-        let resource = vm.new_channel_resource(&element, 2).unwrap();
-        let handle = vm
-            .allocate(Value {
-                typ: TypeIdentity::Any,
-                data: Data::Resource(Box::new(resource.clone())),
-            })
-            .unwrap();
-        vm.register_channel_resource(handle, &resource);
-        Arc::make_mut(&mut vm.globals).insert(("test".into(), "any_channel".into()), handle);
-        let channel = Value {
-            typ: TypeIdentity::Slice(Arc::new(element)),
-            data: Data::ResourceRef(handle),
-        };
+        let mut vm = running_instance();
+        let channel = buffered_channel(&mut vm, TypeIdentity::Any);
         assert!(vm.try_send(&channel, Value::int(7)).unwrap());
         assert!(vm.try_send(&channel, Value::string("seven")).unwrap());
         vm.collect_garbage().unwrap();
-        let (number, ok) = vm.try_receive(&channel).unwrap().unwrap();
+        let (number, ok) = vm.try_receive(&channel, None).unwrap().unwrap();
         assert!(ok);
         let Data::Interface(number) = number.data else {
             panic!("any channel value must preserve its runtime type")
         };
         assert_eq!(number.integer().unwrap(), 7);
-        let (text, ok) = vm.try_receive(&channel).unwrap().unwrap();
+        let (text, ok) = vm.try_receive(&channel, None).unwrap().unwrap();
         assert!(ok);
         assert_eq!(text.to_string(), "seven");
         vm.close().unwrap();

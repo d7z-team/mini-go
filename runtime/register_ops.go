@@ -9,6 +9,10 @@ import (
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
+func isRegisterScalar(kind types.PrimitiveKind) bool {
+	return kind == types.PrimitiveBool || kind >= types.PrimitiveInt && kind <= types.PrimitiveFloat64
+}
+
 // executeScalar consumes the register ABI. Dynamic values are handled by the
 // operation's language implementation at its value boundary.
 func (f *frame) executeScalar(inst *preparedInstruction) (bool, error) {
@@ -58,9 +62,6 @@ func (f *frame) executeScalar(inst *preparedInstruction) (bool, error) {
 		f.slotInput, f.slotOutput = 0, len(inst.operands.Outputs)
 		return true, nil
 	}
-	scalar := func(p types.PrimitiveKind) bool {
-		return p == types.PrimitiveBool || p >= types.PrimitiveInt && p <= types.PrimitiveFloat64
-	}
 	switch inst.op {
 	case preparedLoadGlobal:
 		if !f.module.state.ready.Load() {
@@ -68,7 +69,7 @@ func (f *frame) executeScalar(inst *preparedInstruction) (bool, error) {
 		}
 		return f.copyCellToOutput(f.module.globalCells[inst.globalIndex], false)
 	case preparedTypeAssert:
-		if !scalar(inst.outputKind) || inst.scalarOutput < 0 {
+		if !isRegisterScalar(inst.outputKind) || inst.scalarOutput < 0 {
 			return false, nil
 		}
 		value, err := f.readOperand(inst.operands.Inputs[0])
@@ -82,7 +83,7 @@ func (f *frame) executeScalar(inst *preparedInstruction) (bool, error) {
 		f.slotInput, f.slotOutput = 0, len(inst.operands.Outputs)
 		return true, nil
 	case preparedLoadLocal:
-		if inst.localIndex < 0 || inst.localIndex >= len(f.localCells) || !scalar(inst.outputKind) {
+		if inst.localIndex < 0 || inst.localIndex >= len(f.localCells) || !isRegisterScalar(inst.outputKind) {
 			return false, nil
 		}
 		if inst.scalarOutput >= 0 && f.function.Storage != nil && f.function.Storage.scalarSlots[inst.localIndex] {
@@ -97,7 +98,7 @@ func (f *frame) executeScalar(inst *preparedInstruction) (bool, error) {
 		f.slotInput, f.slotOutput = 0, len(inst.operands.Outputs)
 		return true, nil
 	case preparedStoreLocal:
-		if !scalar(leftKind) || inst.localIndex < 0 || inst.localIndex >= len(f.function.LocalLayouts) || f.function.LocalLayouts[inst.localIndex].Primitive != leftKind {
+		if !isRegisterScalar(leftKind) || inst.localIndex < 0 || inst.localIndex >= len(f.function.LocalLayouts) || f.function.LocalLayouts[inst.localIndex].Primitive != leftKind {
 			return false, nil
 		}
 		bits, ready := f.instructionScalar(inst, 0)
@@ -118,7 +119,7 @@ func (f *frame) executeScalar(inst *preparedInstruction) (bool, error) {
 	if leftKind == types.PrimitiveComplex64 || leftKind == types.PrimitiveComplex128 || inst.outputKind == types.PrimitiveComplex64 || inst.outputKind == types.PrimitiveComplex128 {
 		return f.executeComplex(inst)
 	}
-	if !scalar(leftKind) && inst.op != preparedZero {
+	if !isRegisterScalar(leftKind) && inst.op != preparedZero {
 		return false, nil
 	}
 	var left, right uint64
@@ -141,7 +142,7 @@ func (f *frame) executeScalar(inst *preparedInstruction) (bool, error) {
 		f.slotInput = 0
 		return true, nil
 	case preparedZero:
-		if !scalar(inst.outputKind) {
+		if !isRegisterScalar(inst.outputKind) {
 			return false, nil
 		}
 	case preparedUnary:
@@ -164,7 +165,7 @@ func (f *frame) executeScalar(inst *preparedInstruction) (bool, error) {
 			return false, nil
 		}
 	case preparedConvert:
-		if !scalar(inst.outputKind) {
+		if !isRegisterScalar(inst.outputKind) {
 			return false, nil
 		}
 		if (leftKind == types.PrimitiveBool) != (inst.outputKind == types.PrimitiveBool) {
@@ -187,7 +188,7 @@ func (f *frame) executeScalar(inst *preparedInstruction) (bool, error) {
 			result = math.Float64bits(value)
 		}
 	case preparedBinary:
-		if !scalar(rightKind) {
+		if !isRegisterScalar(rightKind) {
 			return false, nil
 		}
 		right, ok = f.instructionScalar(inst, 1)

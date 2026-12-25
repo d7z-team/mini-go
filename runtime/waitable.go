@@ -51,27 +51,25 @@ func waitableTrySendValue(module *moduleInstance, waitableValue, value vmValue, 
 	if err != nil {
 		return false, err
 	}
-	if !module.waitableCanSend(waitableValue.Type) {
-		return false, fmt.Errorf("cannot send on receive-only waitable %s", waitableValue.Type)
+	normalized, err := module.prepareWaitableSend(waitableValue.Type, resource, value)
+	if err != nil || resource == nil {
+		return false, err
 	}
-	if resource == nil {
-		return false, nil
-	}
+	return resource.trySend(nil, normalized, batches...)
+}
+
+func (resource *waitableResource) trySend(owner *channelSelection, value vmValue, batches ...*managedAllocationBatch) (bool, error) {
 	if resource.Closed {
 		return false, newGuestPanic(errors.New("send on closed waitable"))
 	}
-	normalized, err := normalizeWaitableSendValue(module, resource, value)
-	if err != nil {
-		return false, err
-	}
-	if peer := resource.selectionPeer(true, nil); peer != nil {
-		peer.selection.complete(peer.index, normalized, true)
+	if peer := resource.selectionPeer(true, owner); peer != nil {
+		peer.selection.complete(peer.index, value, true)
 		return true, nil
 	}
 	if resource.bufferLen() >= resource.Capacity {
 		return false, nil
 	}
-	if err := resource.appendBuffer(normalized, batches...); err != nil {
+	if err := resource.appendBuffer(value, batches...); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -85,24 +83,14 @@ func waitableTryRecvValue(module *moduleInstance, waitableValue vmValue, batches
 	if !module.waitableCanRecv(waitableValue.Type) {
 		return vmValue{}, false, false, fmt.Errorf("cannot receive from send-only waitable %s", waitableValue.Type)
 	}
-	if resource == nil {
-		return waitableZeroValue(module, waitableValue.Type, nil), false, false, nil
-	}
-	if resource.bufferLen() == 0 {
-		if !resource.Closed {
-			if peer := resource.selectionPeer(false, nil); peer != nil {
-				value := peer.value
-				peer.selection.complete(peer.index, vmValue{}, false)
-				return value, true, false, nil
-			}
-		}
-		return waitableZeroValue(module, waitableValue.Type, resource), false, resource.Closed, nil
-	}
-	value, err := resource.popBuffer(batches...)
+	value, received, err := resource.tryReceive(nil, batches...)
 	if err != nil {
 		return vmValue{}, false, false, err
 	}
-	return value, true, resource.Closed, nil
+	if !received {
+		value = module.zeroValue(module.waitableElementType(waitableValue.Type, resource))
+	}
+	return value, received, resource != nil && resource.Closed, nil
 }
 
 func waitableCloseValue(module *moduleInstance, waitableValue vmValue) error {
@@ -127,26 +115,6 @@ func waitableCloseValue(module *moduleInstance, waitableValue vmValue) error {
 	resource.Closed = true
 	resource.notifySelections()
 	return nil
-}
-
-func waitableRecvReady(resource *waitableResource) bool {
-	if resource == nil {
-		return false
-	}
-	return resource.bufferLen() != 0 || resource.Closed || resource.selectionPeer(false, nil) != nil
-}
-
-func waitableSendReady(resource *waitableResource) bool {
-	if resource == nil {
-		return false
-	}
-	if resource.Closed {
-		return true
-	}
-	if resource.selectionPeer(true, nil) != nil {
-		return true
-	}
-	return resource.bufferLen() < resource.Capacity
 }
 
 func waitableCapValue(resource *waitableResource) vmValue {
@@ -185,24 +153,54 @@ func (resource *waitableResource) appendBuffer(value vmValue, batches ...*manage
 	return nil
 }
 
-func (resource *waitableResource) popBuffer(batches ...*managedAllocationBatch) (vmValue, error) {
-	if resource.managed != nil {
-		value, err := resource.managed.pop(batches...)
-		if err != nil {
-			return vmValue{}, err
+func (resource *waitableResource) tryReceive(owner *channelSelection, batches ...*managedAllocationBatch) (vmValue, bool, error) {
+	if resource == nil {
+		return vmValue{}, false, nil
+	}
+	var sender *channelSelectCase
+	if !resource.Closed {
+		sender = resource.selectionPeer(false, owner)
+	}
+	// A waiting sender on a full ring owns the vacated slot. Publish both
+	// sides together so a later send or close cannot overtake it.
+	var value vmValue
+	switch {
+	case resource.bufferLen() == 0:
+		if sender == nil {
+			return vmValue{}, false, nil
 		}
+		value = sender.value
+	case resource.managed != nil:
+		var replacement *vmValue
+		if sender != nil {
+			replacement = &sender.value
+		}
+		var err error
+		value, err = resource.managed.pop(replacement, batches...)
+		if err != nil {
+			return vmValue{}, false, err
+		}
+	default:
+		queued := resource.Buffer[resource.bufferHead:]
+		value = queued[0]
+		if sender != nil {
+			copy(queued, queued[1:])
+			queued[len(queued)-1] = sender.value
+		} else {
+			queued[0] = vmValue{}
+			resource.bufferHead++
+			if resource.bufferHead == len(resource.Buffer) {
+				resource.Buffer = resource.Buffer[:0]
+				resource.bufferHead = 0
+			}
+		}
+	}
+	if sender != nil {
+		sender.selection.complete(sender.index, vmValue{}, false)
+	} else {
 		resource.notifySelections()
-		return value, nil
 	}
-	value := resource.Buffer[resource.bufferHead]
-	resource.Buffer[resource.bufferHead] = vmValue{}
-	resource.bufferHead++
-	if resource.bufferHead == len(resource.Buffer) {
-		resource.Buffer = resource.Buffer[:0]
-		resource.bufferHead = 0
-	}
-	resource.notifySelections()
-	return value, nil
+	return value, true, nil
 }
 
 func waitableValueData(module *moduleInstance, value vmValue) (*waitableResource, error) {
@@ -220,33 +218,28 @@ func waitableValueData(module *moduleInstance, value vmValue) (*waitableResource
 	return nil, nil
 }
 
-func normalizeWaitableSendValue(module *moduleInstance, resource *waitableResource, value vmValue) (vmValue, error) {
-	elemType := resource.ElemType
-	if !elemType.Valid() {
-		elemType = module.resolvedRuntimeType("Any")
+func (m *moduleInstance) prepareWaitableSend(typ vmType, resource *waitableResource, value vmValue) (vmValue, error) {
+	if !m.waitableCanSend(typ) {
+		return vmValue{}, fmt.Errorf("cannot send on receive-only waitable %s", typ)
 	}
-	normalized, err := module.coerceAssignableValue(value, elemType)
+	normalized, err := m.coerceAssignableValue(value, m.waitableElementType(typ, resource))
 	if err != nil {
 		return vmValue{}, fmt.Errorf("waitable send value: %w", err)
 	}
-	return module.cloneValueForStore(normalized), nil
+	if resource == nil {
+		return vmValue{}, nil
+	}
+	return m.cloneValueForStore(normalized), nil
 }
 
-func waitableZeroValue(module *moduleInstance, waitableType any, resource *waitableResource) vmValue {
-	var elemType any = "Any"
+func (m *moduleInstance) waitableElementType(typ vmType, resource *waitableResource) vmType {
 	if resource != nil && resource.ElemType.Valid() {
-		elemType = resource.ElemType
-	} else if module != nil {
-		if info, ok := module.resolvedRuntimeType(waitableType).WaitableInfo(); ok {
-			elemType = info.Elem
-		}
-	} else if info, ok := coerceRuntimeType(waitableType).WaitableInfo(); ok {
-		elemType = info.Elem
+		return resource.ElemType
 	}
-	if module != nil {
-		return module.zeroValue(elemType)
+	if info, ok := m.resolvedRuntimeType(typ).WaitableInfo(); ok {
+		return info.Elem
 	}
-	return zeroVMValue(coerceRuntimeType(elemType).String())
+	return m.resolvedRuntimeType("Any")
 }
 
 func (m *moduleInstance) waitableCanSend(typ any) bool {

@@ -240,18 +240,14 @@ func (machine *executionMachine) executeControlBody(task *executionTask, current
 		if err != nil {
 			return taskYield{}, true, err
 		}
-		resource, err := waitableValueData(callFrame.module, selected.channel)
+		selected.resource, err = waitableValueData(callFrame.module, selected.channel)
 		if err != nil {
 			return taskYield{}, true, err
 		}
-		ready := waitableRecvReady(resource)
-		if selected.send {
-			ready = waitableSendReady(resource)
-		}
-		if ready {
+		if selected.ready() {
 			// Keep the logical control admission of a one-case selection. A
 			// ready operation needs no registration or selection host object.
-			const logicalBytes = 2*ir.StorageControlRecordBytes + 3*ir.StorageDynamicBytes
+			logicalBytes := channelSelectionBytes(1)
 			if err := machine.vm.chargeAllocationBytes(logicalBytes, task.allocationBatch); err != nil {
 				return taskYield{}, true, err
 			}

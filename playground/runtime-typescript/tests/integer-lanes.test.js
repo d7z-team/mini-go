@@ -80,7 +80,7 @@ test("pair-u32 integer lanes preserve arithmetic, bitwise, shifts and comparison
   }
 });
 
-test("pair-u32 lanes normalize signed widths and use BigInt only for divide and remainder", () => {
+test("pair-u32 lanes normalize signed widths and preserve truncating division", () => {
   const output = new Uint32Array(2);
   const minusOne = bits(-1n);
   const two = bits(2n);
@@ -113,4 +113,26 @@ test("pair-u32 lanes normalize signed widths and use BigInt only for divide and 
     0,
   );
   assert.equal(value(output, true), -5n);
+});
+
+test("integer remainder agrees with BigInt across the safe integer and divisor boundaries", () => {
+  const output = new Uint32Array(2);
+  for (const left of [-19n, 0n, (1n << 53n) - 1n, 1n << 53n, (1n << 63n) - 1n]) {
+    for (const right of [-7n, 0n, 3n, 0xffff_ffffn, 1n << 32n]) {
+      const run = () =>
+        binaryIntegerBits(
+          OperatorCode.Remainder,
+          PrimitiveKind.PrimitiveInt64,
+          ...bits(left),
+          ...bits(right),
+          output,
+          0,
+        );
+      if (!right) assert.throws(run, { code: "integer_divide" });
+      else {
+        run();
+        assert.equal(value(output, true), left % right);
+      }
+    }
+  }
 });

@@ -216,6 +216,13 @@ func (storage *managedWaitableStorage) append(value vmValue, batches ...*managed
 	if closed || length >= capacity || !backing.valid() {
 		return errors.New("managed waitable buffer is full")
 	}
+	if err := storage.writeSlot(backing, (head+length)%capacity, value, batches...); err != nil {
+		return err
+	}
+	return storage.writeState(backing, head, length+1, capacity, closed)
+}
+
+func (storage *managedWaitableStorage) writeSlot(backing guestRef, index uint64, value vmValue, batches ...*managedAllocationBatch) error {
 	module := storage.currentModule()
 	if module == nil {
 		return errors.New("managed waitable owner module is unavailable")
@@ -233,14 +240,10 @@ func (storage *managedWaitableStorage) append(value vmValue, batches ...*managed
 	if err := module.writeInlineValueWithLayout(raw, 0, value, storage.layout, map[uintptr]guestRef{}, batch); err != nil {
 		return err
 	}
-	index := (head + length) % capacity
-	if err := storage.heap.write(backing, uint32(index)*storage.layout.Stride, raw); err != nil {
-		return err
-	}
-	return storage.writeState(backing, head, length+1, capacity, closed)
+	return storage.heap.write(backing, uint32(index)*storage.layout.Stride, raw)
 }
 
-func (storage *managedWaitableStorage) pop(batches ...*managedAllocationBatch) (vmValue, error) {
+func (storage *managedWaitableStorage) pop(replacement *vmValue, batches ...*managedAllocationBatch) (vmValue, error) {
 	backing, head, length, capacity, closed, err := storage.readState()
 	if err != nil {
 		return vmValue{}, err
@@ -248,7 +251,7 @@ func (storage *managedWaitableStorage) pop(batches ...*managedAllocationBatch) (
 	if length == 0 || capacity == 0 || !backing.valid() {
 		return vmValue{}, errors.New("managed waitable buffer is empty")
 	}
-	// A receive must detach values backed by the ring before clearing the slot.
+	// Detach values backed by the ring before clearing or reusing the slot.
 	offset := uint32(head%capacity) * storage.layout.Stride
 	module := storage.currentModule()
 	var value vmValue
@@ -274,17 +277,22 @@ func (storage *managedWaitableStorage) pop(batches ...*managedAllocationBatch) (
 		}
 		value.ref, value.offset = cell.ref, 0
 	}
-	oldHead, oldLength := head, length
-	if length == 1 {
-		head = 0
-	} else {
-		head = (head + 1) % capacity
+	nextHead, nextLength := (head+1)%capacity, length-1
+	if replacement != nil {
+		nextLength = length
+	} else if nextLength == 0 {
+		nextHead = 0
 	}
-	if err := storage.writeState(backing, head, length-1, capacity, closed); err != nil {
+	if err := storage.writeState(backing, nextHead, nextLength, capacity, closed); err != nil {
 		return vmValue{}, err
 	}
-	if err := storage.heap.clear(backing, offset, storage.layout.Stride); err != nil {
-		_ = storage.writeState(backing, oldHead, oldLength, capacity, closed)
+	if replacement != nil {
+		err = storage.writeSlot(backing, (head+length)%capacity, *replacement, batches...)
+	} else {
+		err = storage.heap.clear(backing, offset, storage.layout.Stride)
+	}
+	if err != nil {
+		_ = storage.writeState(backing, head, length, capacity, closed)
 		return vmValue{}, err
 	}
 	return value, nil

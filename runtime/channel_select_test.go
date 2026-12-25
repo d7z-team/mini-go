@@ -53,6 +53,7 @@ func TestChannelSelectionCommitsPeersAndWithdrawsOtherCases(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		before := vm.heap.stats()
 		first, err := vm.prepareChannelSelection(nil, module, []channelSelectCase{
 			{channel: channels[0], send: true, value: newVMValue("Int", int64(11))},
 			{channel: channels[1]},
@@ -76,12 +77,10 @@ func TestChannelSelectionCommitsPeersAndWithdrawsOtherCases(t *testing.T) {
 			if second.tryCommit() {
 				t.Fatal("communication matched a canceled peer")
 			}
-			continue
-		}
-		if !second.tryCommit() || !first.done || first.index == second.index {
+			second.unregister()
+		} else if !second.tryCommit() || !first.done || first.index == second.index {
 			t.Fatal("rendezvous did not select exactly one complementary pair")
-		}
-		if first.index == 0 {
+		} else if first.index == 0 {
 			got, err := asInt64(second.value)
 			if !second.ok || err != nil || got != 11 {
 				t.Fatal("first send was not delivered")
@@ -92,15 +91,17 @@ func TestChannelSelectionCommitsPeersAndWithdrawsOtherCases(t *testing.T) {
 				t.Fatal("second send was not delivered")
 			}
 		}
-		first.unregister()
-		second.unregister()
+		after := vm.heap.stats()
+		if after.occupiedBytes != before.occupiedBytes || after.reservedBytes != before.reservedBytes {
+			t.Fatalf("cancelFirst=%v: selection ledger before=%+v after=%+v", cancelFirst, before, after)
+		}
 		for _, channel := range channels {
 			resource, ok := materializeManagedWaitable(channel)
 			if !ok {
 				t.Fatal("managed channel did not materialize")
 			}
 			if resource.selectHead != nil || resource.selectTail != nil || resource.bufferLen() != 0 {
-				t.Fatal("committed selection retained losing cases or retransmittable values")
+				t.Fatal("selection retained registrations or retransmittable values")
 			}
 		}
 	}

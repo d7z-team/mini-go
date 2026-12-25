@@ -72,9 +72,9 @@ func TestManagedWaitableRingCopiesValuesAndTracesWrappedReferences(t *testing.T)
 	if _, err := setIndexValue(module, items, newVMValue("Int", int64(0)), newVMValue("Int", int64(99))); err != nil {
 		t.Fatal(err)
 	}
-	first, err := resource.popBuffer()
-	if err != nil {
-		t.Fatal(err)
+	first, ok, err := resource.tryReceive(nil)
+	if err != nil || !ok {
+		t.Fatalf("first receive: ok=%t err=%v", ok, err)
 	}
 	// Reuse the first ring slot while the received value remains live.
 	if err := resource.appendBuffer(source); err != nil {
@@ -100,9 +100,9 @@ func TestManagedWaitableRingCopiesValuesAndTracesWrappedReferences(t *testing.T)
 		t.Fatal(err)
 	}
 	for _, want := range []int64{7, 99} {
-		value, err := resource.popBuffer()
-		if err != nil {
-			t.Fatal(err)
+		value, ok, err := resource.tryReceive(nil)
+		if err != nil || !ok {
+			t.Fatalf("wrapped receive: ok=%t err=%v", ok, err)
 		}
 		items, err := loadFieldValue(module, value, "Items")
 		if err != nil || items.payload().(*vmArray).valueAt(0).materializedData() != want {
@@ -115,7 +115,7 @@ func TestManagedWaitableRingCopiesValuesAndTracesWrappedReferences(t *testing.T)
 	}
 }
 
-func TestManagedWaitableReceiveAllocationFailurePreservesBuffer(t *testing.T) {
+func TestManagedWaitableReceiveCommitsWaitingSenderAfterSuccessfulCopy(t *testing.T) {
 	module := newManagedValueTestModule()
 	channel, err := makeWaitableValue(module, "Waitable<Array<2, Int>>", newVMValue("Int", int64(1)))
 	if err != nil {
@@ -129,17 +129,36 @@ func TestManagedWaitableReceiveAllocationFailurePreservesBuffer(t *testing.T) {
 	if err := resource.appendBuffer(value); err != nil {
 		t.Fatal(err)
 	}
+	next := newVMValue("Array<2, Int>", []vmValue{newVMValue("Int", int64(41)), newVMValue("Int", int64(42))})
+	sender, err := module.vm.prepareChannelSelection(nil, module, []channelSelectCase{{channel: channel, send: true, value: next}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sender.tryCommit() {
+		t.Fatal("send committed into a full buffer")
+	}
+	sender.register()
 	before := module.vm.heap.stats()
 	module.vm.heap.maxGuestBytes = before.occupiedBytes
-	if _, err := resource.popBuffer(); !errors.Is(err, errManagedCollection) {
+	if _, _, _, err := waitableTryRecvValue(module, channel); !errors.Is(err, errManagedCollection) {
 		t.Fatalf("receive error = %v", err)
 	}
-	if resource.bufferLen() != 1 || module.vm.heap.stats().reservedBytes != 0 {
+	if sender.done || resource.selectHead == nil || resource.bufferLen() != 1 || module.vm.heap.stats().reservedBytes != 0 {
 		t.Fatal("failed receive consumed buffer or leaked reservation")
 	}
 	module.vm.heap.maxGuestBytes = 0
-	got, err := resource.popBuffer()
-	if err != nil || got.payload().(*vmArray).valueAt(0).materializedData() != int64(7) {
+	got, ok, _, err := waitableTryRecvValue(module, channel)
+	if err != nil || !ok || got.payload().(*vmArray).valueAt(0).materializedData() != int64(7) {
 		t.Fatalf("retry value = %v: %v", got, err)
+	}
+	if !sender.done || sender.err != nil || resource.selectHead != nil || resource.bufferLen() != 1 {
+		t.Fatal("receive did not commit the waiting sender into the freed slot")
+	}
+	if err := waitableCloseValue(module, channel); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, _, err = waitableTryRecvValue(module, channel)
+	if err != nil || !ok || got.payload().(*vmArray).valueAt(0).materializedData() != int64(41) {
+		t.Fatalf("buffered value after close = %v: %v", got, err)
 	}
 }

@@ -1,31 +1,14 @@
-//! Bounded host loop: await scopes, cancel work, replace code and observe resources.
-use mini_go::{
-    HostValue, InstanceOptions, Limits, LoadOptions, Program, RuntimeError, UNLIMITED_STEPS,
-    ffi::Cancellation,
-};
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
-
-fn retry_busy<T>(
-    mut operation: impl FnMut() -> Result<T, RuntimeError>,
-) -> Result<T, RuntimeError> {
-    let deadline = Instant::now() + Duration::from_secs(1);
-    loop {
-        match operation() {
-            Err(error) if error.code == "busy" && Instant::now() < deadline => {
-                std::thread::yield_now()
-            }
-            result => return result,
-        }
-    }
-}
+//! Alternate two reloadable revisions, wait for their scopes and cancel a final call.
+use mini_go::{HostValue, InstanceOptions, LoadOptions, Program, ffi::Cancellation};
+use std::sync::Arc;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if !(2..=3).contains(&args.len()) {
-        return Err("expected two compatible arithmetic images and optional round count".into());
+        return Err(
+            "expected two reloadable images with a default(int) int entry and optional round count"
+                .into(),
+        );
     }
     let rounds: usize = args.get(2).map_or(Ok(10), |value| value.parse())?;
     if rounds == 0 || rounds > 1_000_000 {
@@ -40,41 +23,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             )?))
         })
         .collect::<Result<Vec<_>, Box<dyn std::error::Error>>>()?;
-    let instance = programs[0].instantiate(InstanceOptions {
-        limits: Limits {
-            max_steps: UNLIMITED_STEPS,
-            ..Default::default()
-        },
-        ..Default::default()
-    })?;
+    let instance = programs[0].instantiate(InstanceOptions::default())?;
     let wait = Cancellation::default();
     let outcome = (|| -> Result<(), Box<dyn std::error::Error>> {
         for round in 0..rounds {
-            let call = retry_busy(|| instance.start("default", &[HostValue::int(10)]))?;
+            let call = instance.start("default", &[HostValue::int(10)])?;
             call.wait(&wait)?;
             call.wait_scope(&wait)?;
-            retry_busy(|| {
-                let plan = instance.prepare_patch(programs[(round + 1) % 2].clone())?;
-                instance.apply_patch(plan)
-            })?;
+            let plan = instance.prepare_patch(programs[(round + 1) % 2].clone())?;
+            instance.apply_patch(plan)?;
+            // Unreferenced revisions are retired by the collector.
+            instance.collect_garbage()?;
             if round % 1000 == 0 || round + 1 == rounds {
                 let stats = instance.stats();
                 println!(
-                    "round={} revisions={} scopes={} ffi={} timers={} arena_bytes={} allocated_bytes={}",
+                    "round={} revisions={} scopes={} ffi={} timers={} live_bytes={} allocated_bytes={}",
                     round + 1,
                     stats.retained_revisions,
                     stats.active_scopes,
                     stats.pending_ffi_calls,
                     stats.timers,
-                    stats.heap.live_bytes,
-                    stats.heap.total_allocated_bytes
+                    stats.memory.live_bytes,
+                    stats.memory.total_allocated_bytes
                 );
                 if stats.retained_revisions != 1 || stats.active_scopes != 0 {
                     return Err("scope or revision remains active after replacement".into());
                 }
             }
         }
-        let call = retry_busy(|| instance.start("default", &[HostValue::int(1_000_000)]))?;
+        let call = instance.start("default", &[HostValue::int(1_000_000)])?;
         call.cancel();
         match call.wait(&wait) {
             Err(error) if error.code == "canceled" => {}

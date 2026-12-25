@@ -8,15 +8,15 @@ import {
 } from "./aggregate-storage";
 import { STORAGE_COST } from "./contract.generated";
 import type { GuestHandle, ManagedLayout } from "./managed-heap";
-import type { Cell, RuntimeType, Value } from "./value";
+import type { RuntimeType, Value } from "./value";
 
 /** Scheduler queues contain task identities; buffered guest values live in a
  * typed ring. Consuming an entry clears its guest edges before reusing it. */
 export class TypedChannel {
   readonly handle: GuestHandle;
-  readonly queue = this;
-  readonly senders: { task: number; value: Cell }[] = [];
-  readonly receivers: number[] = [];
+  // FIFO task id -> case index. The waiting task owns the operands.
+  readonly senders = new Map<number, number>();
+  readonly receivers = new Map<number, number>();
   private readonly layout: StorageLayout;
   private readonly stride: number;
   private readonly bufferLayout: number;

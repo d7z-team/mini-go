@@ -350,6 +350,12 @@ export function binaryIntegerBits(
     case OperatorCode.Remainder: {
       if (rightLow === 0 && rightHigh === 0)
         fail("runtime error: integer divide by zero", operatorName(code), "integer_divide");
+      // A nonnegative 53-bit dividend is exact in Number. The remainder
+      // of a positive single-word divisor fits in the low word.
+      if (code === OperatorCode.Remainder && leftHigh <= 0x1f_ffff && rightHigh === 0) {
+        low = (leftHigh * 0x1_0000_0000 + leftLow) % rightLow;
+        break;
+      }
       const signed = signedInteger(kind);
       const left = pairBigInt(leftLow, leftHigh, signed);
       const right = pairBigInt(rightLow, rightHigh, signed);

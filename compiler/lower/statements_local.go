@@ -40,7 +40,7 @@ func (l *lowerer) lowerCompoundAssign(stmt ast.Statement, scope *funcScope) ([]i
 		return nil, false
 	}
 	target := stmt.Left[0]
-	plan, ok := l.planLValue(target, scope)
+	plan, ok := l.planLValue(target, nil, scope)
 	if !ok {
 		return nil, false
 	}

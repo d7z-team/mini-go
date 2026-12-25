@@ -8,57 +8,14 @@
 
 ## 加载镜像并执行
 
-用 `Program::load` 加载 JSON 镜像。gzip 镜像先用 `loader::DecodedImage::decode_gzip` 解码，再交给 `Program::prepare`。
-多个实例可共享同一个 `Program`。
+[可运行示例](examples/precompiled.rs)用 `Program::load` 加载 JSON 镜像，复用同一实例调用整数入口。多个实例可共享 `Arc<Program>`。gzip 镜像先用 `loader::DecodedImage::decode_gzip` 解码，再交给 `Program::prepare`。
 
-通过 `HostValue::string("中文")` 传入 UTF-8 文本，也可用 `HostValue::string(vec![0xff, 0])`
-保留任意字节。`HostValue::bytes` 构造 `[]byte`。读取字符串或字节切片结果时，
-`snapshot.bytes(&snapshot.roots[0])?` 复制该值可见范围内的字节。
-
-以下程序读取[快速开始](README.md#安装与快速开始)中的 `arithmetic.json`，传入整数 10，返回 55。
-示例将步数上限设为 100 万，将驻留容量设为 256 MiB。
-
-```rust
-use mini_go::{
-    HostValue, InstanceOptions, Limits, LoadOptions, Program, RuntimeError, ffi::Cancellation,
-};
-use std::sync::Arc;
-
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let path = std::env::args().nth(1).ok_or("expected image path")?;
-    let program = Arc::new(Program::load(
-        &std::fs::read(path)?,
-        LoadOptions::default(),
-    )?);
-    let instance = program.instantiate(InstanceOptions {
-        limits: Limits {
-            max_steps: 1_000_000,
-            max_guest_bytes: 64 << 20,
-            max_resident_bytes: 256 << 20,
-            ..Default::default()
-        },
-        ..Default::default()
-    })?;
-    let cancellation = Cancellation::default();
-
-    let outcome = (|| -> Result<_, RuntimeError> {
-        let execution = instance.start("default", &[HostValue::int(10)])?;
-        let snapshot = execution.wait(&cancellation)?;
-        execution.wait_scope(&cancellation)?;
-        Ok(snapshot)
-    })();
-    let closed = instance.shutdown(&cancellation);
-    let snapshot = outcome?;
-    closed?;
-    println!("{:?}", snapshot.roots);
-    Ok(())
-}
-```
+`start` 复制输入。用 `HostValue::string("中文")` 传入 UTF-8 文本，`HostValue::string(vec![0xff, 0])` 保留任意字节，`HostValue::bytes` 构造 `[]byte`。
+返回的 `HostSnapshot` 保留对象别名，实例关闭后仍可读取。`snapshot.bytes(&snapshot.roots[0])?` 复制字符串或字节切片的可见范围。
 
 `LoadOptions` 默认限制镜像与包体总长各为 64 MiB，最多 513 个包（含根包）。
-`Limits` 控制实例的执行与存储预算，零值使用默认值。`UNLIMITED_STEPS` 只解除累计步数限制，宿主用取消令牌控制期限。
-
-`start` 复制输入。返回的 `HostSnapshot` 独立持有结果并保留别名，实例关闭后仍可读取。
+通过 `InstanceOptions.limits` 覆盖 `Limits::default()` 中的个别字段。`max_steps` 由同一 scope 的任务共享，零值使用默认的 1 亿步，`UNLIMITED_STEPS` 解除步数限制。
+`instance.stats().memory` 中的 `live_bytes` 是当前占用量，`total_allocated_bytes` 是累计分配量。
 
 ## 扩展指令
 
@@ -82,12 +39,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## 手动推进与并行执行
 
-`mini_go::instance::Instance::poll_steps(count)` 每次最多执行 `count` 个逻辑步，
-通过 `Instance::wake` 取得异步事件唤醒器。等待时在轮询前读取 `Wake::epoch`，按观察到的 epoch 调用
-`Wake::wait`，避免遗漏轮询期间到达的事件。长期运行示例见 [long_running.rs](examples/long_running.rs)。
+直接驱动 `mini_go::instance::Instance` 时，`poll_steps(count)` 最多推进 `count` 个逻辑步。用 `wake()` 取得唤醒器，轮询前读取 `epoch()`，返回 `Pending` 时把该值传给 `wait`，避免遗漏轮询期间的通知。
 
-共享句柄通过 `InstanceOptions::parallelism` 设置实例内同时推进的 task；多个实例可以共享由宿主创建的
-`Executor`，关闭最后一个实例后再关闭执行器。
+共享实例的 `Execution::poll_steps` 返回状态和已执行步数。`busy` 表示本次未推进，可稍后重试。`Execution::wait` 会等待执行权归还。
+`InstanceOptions::parallelism` 设置实例内可并行的任务数。多个实例可以共享宿主创建的 `Executor`。
 
 ```rust
 use mini_go::{Executor, InstanceOptions, ffi::Cancellation};
@@ -116,7 +71,7 @@ executor.shutdown(&Cancellation::default())?;
 - 本地优先。将 `stdlib_host::clock::provider(Arc::new(environment::SystemClock::default()))?` 加入 `HostBuilder.providers`。
 - 远端需设置 `builder.rpc.fallback` 和 `builder.fallback_contracts = Some(vec![stdlib_host::clock_binding::ClockClient::contract()])`。列表限定所有回退方法，空列表禁用回退。
 
-授时与模块初始化在同步构造期间完成。Tokio 应用应通过 `rpc::VmExecutor::run` 执行构造和关闭。
+`Program::instantiate` 同步完成授时与模块初始化。手动驱动时，`with_options` 完成授时，`initialize_root` 初始化模块。Tokio 应用可通过 `rpc::VmExecutor::run` 执行构造和关闭。
 
 `InstanceOptions::entropy` 由实例的有界工作队列串行读取。实现 `Entropy::read_cancelable` 可中断阻塞读取；关闭实例会等待该工作线程退出。短读伴随错误时，调用方仍收到已读取的前缀。
 
@@ -142,8 +97,21 @@ fn replace_program(instance: &Instance, image: &[u8]) -> Result<PatchResult, Run
 }
 ```
 
-已有命名结构的字段变更会在准备阶段返回 `type_shape_changed`，原程序继续运行。遇到 `busy` 或计划过期时重新准备。
-[热更新](../../USAGE.md#热更新)保留正在执行的版本。用 `retained_revisions` 查看保留的版本，`collect_garbage` 回收无引用版本。
+命名结构的字段变更会在准备阶段返回 `type_shape_changed`。提交时若基准版本已变化，需重新准备。
+[热更新](../../USAGE.md#热更新)保留正在执行的版本。`collect_garbage()` 回收无引用版本，`instance.stats().retained_revisions` 显示保留数量。
+
+在仓库根目录运行[长驻实例示例](examples/long_running.rs)，交替加载具有相同模块路径和入口签名的两个版本。
+
+```bash
+rt=playground/runtime-rust
+out=$(mktemp -d)
+for block in arithmetic closure; do
+  mini-go -C "$rt/examples/blocks/$block" build -code-mode reloadable \
+    -module demo -entry default=Main -o "$out/$block.json" .
+done
+cargo run --locked --manifest-path "$rt/Cargo.toml" --example long_running -- \
+  "$out/arithmetic.json" "$out/closure.json"
+```
 
 ## 调试预编译程序
 
@@ -154,5 +122,3 @@ fn replace_program(instance: &Instance, image: &[u8]) -> Result<PatchResult, Run
 启用 `dap-stdio` 后，`DebugSession::serve` 接受调用方的 Tokio 输入和输出流。仓库命令 `mini-go-tools dap`
 提供 stdio 入口。DAP 的 `launch.arguments` 接收 `image` 和可选的 `symbols` 文件路径，`entry` 默认取
 `default`，`sources` 接收解析后的源码映射对象。断点的 `source.path` 使用该映射中的 URI。
-
-用同一快照的原生 Go 工具在开发机或 CI 构建业务程序。编译命令和输入产物见[导出执行镜像](../../USAGE.md#导出执行镜像)。

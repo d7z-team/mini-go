@@ -9,6 +9,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+thread_local! {
+    static WORKER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 pub(crate) enum Next {
     Ready,
     Idle,
@@ -114,7 +118,12 @@ impl Pool {
         }))
     }
 
+    pub(crate) fn is_worker() -> bool {
+        WORKER.get()
+    }
+
     fn work(&self) {
+        WORKER.set(true);
         loop {
             let mut state = self.state.lock().unwrap();
             let job = loop {

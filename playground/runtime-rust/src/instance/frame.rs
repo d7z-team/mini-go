@@ -643,7 +643,7 @@ impl AggregateBanks {
         let bytes = self.bytes.get(start..end).ok_or_else(|| {
             RuntimeError::new("invalid_local", "frame", "aggregate path exceeds lane")
         })?;
-        if let Some(value) = decode_fixed_lane(&typ, bytes, types)? {
+        if let Some(value) = Value::decode_scalar(&typ, &layout, bytes) {
             return Ok(Some(value));
         }
         heap.decode_prepared_lane(&typ, &layout, bytes).map(Some)
@@ -895,72 +895,6 @@ impl AggregateBanks {
             self.trace_slot(slot, visit);
         }
     }
-}
-
-fn decode_fixed_lane(
-    typ: &TypeIdentity,
-    bytes: &[u8],
-    types: &TypeRegistry,
-) -> Result<Option<Value>, RuntimeError> {
-    let underlying = types.underlying(typ)?;
-    let data = match underlying {
-        TypeIdentity::Primitive(crate::contract_generated::PrimitiveBool) => {
-            Data::Bool(bytes.first().copied().unwrap_or_default() != 0)
-        }
-        TypeIdentity::Primitive(
-            crate::contract_generated::PrimitiveInt
-            | crate::contract_generated::PrimitiveInt8
-            | crate::contract_generated::PrimitiveInt16
-            | crate::contract_generated::PrimitiveInt32
-            | crate::contract_generated::PrimitiveInt64,
-        ) => {
-            let Some(bytes) = bytes.get(..8) else {
-                return Ok(None);
-            };
-            Data::Integer(i64::from_le_bytes(bytes.try_into().unwrap()))
-        }
-        TypeIdentity::Primitive(
-            crate::contract_generated::PrimitiveUint
-            | crate::contract_generated::PrimitiveUint8
-            | crate::contract_generated::PrimitiveUint16
-            | crate::contract_generated::PrimitiveUint32
-            | crate::contract_generated::PrimitiveUint64
-            | crate::contract_generated::PrimitiveUintptr,
-        ) => {
-            let Some(bytes) = bytes.get(..8) else {
-                return Ok(None);
-            };
-            Data::Unsigned(u64::from_le_bytes(bytes.try_into().unwrap()))
-        }
-        TypeIdentity::Primitive(
-            crate::contract_generated::PrimitiveFloat32
-            | crate::contract_generated::PrimitiveFloat64,
-        ) => {
-            let Some(bytes) = bytes.get(..8) else {
-                return Ok(None);
-            };
-            Data::Float(f64::from_bits(u64::from_le_bytes(
-                bytes.try_into().unwrap(),
-            )))
-        }
-        TypeIdentity::Primitive(
-            crate::contract_generated::PrimitiveComplex64
-            | crate::contract_generated::PrimitiveComplex128,
-        ) => {
-            let (Some(real), Some(imag)) = (bytes.get(..8), bytes.get(8..16)) else {
-                return Ok(None);
-            };
-            Data::Complex {
-                real: f64::from_bits(u64::from_le_bytes(real.try_into().unwrap())),
-                imag: f64::from_bits(u64::from_le_bytes(imag.try_into().unwrap())),
-            }
-        }
-        _ => return Ok(None),
-    };
-    Ok(Some(Value {
-        typ: typ.clone(),
-        data,
-    }))
 }
 
 fn decode_storage_reference(bytes: &[u8], offset: usize) -> Option<Handle> {

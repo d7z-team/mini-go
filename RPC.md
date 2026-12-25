@@ -50,9 +50,7 @@ bytestring、slice、map 和 optional。固定宽度类型使用 `int8/16/32/64`
 | `bytestring` | `string` | `Vec<u8>` / `Uint8Array` | 任意字节，空串长度为零 |
 | `[]uint8` | `[]uint8` | `Option<Vec<u8>>` / `Uint8Array \| null` | 区分 nil 和空切片 |
 
-例如 `Echo(s bytestring = 1) returns(out bytestring = 1)` 可原样传递 `"\xff\x00\x80a"`。
-动态 API 使用类型名 `bytestring` 和 bytes 数据。缺省值用 `optional[bytestring]` 表示。
-在 Go 和 Mini-Go 中，`map[string][]bytestring` 对应 `map[string][]string`，`optional[map[string]bytestring]` 对应 `*map[string]string`。
+动态 API 用 `bytestring` 和 bytes 数据传递任意字节。Go 和 Mini-Go 用指针表示 optional，例如 `optional[bytestring]` 对应 `*string`。
 map 键可用 `string`、`bool` 或固定宽度整数。需要二进制键时，可约定使用含 `bytestring` 键的消息列表，接收方按字节内容检查重复。
 
 ### 契约变更
@@ -202,8 +200,7 @@ fmt.Println(response.Message)
 return nil
 ```
 
-Go 调用使用 `context.Context` 控制取消和期限。需要按 labels、affinity 或权重选择多个实例时，
-使用 Router。
+需要按标签、亲和键或权重选择服务实例时，改用 [Router](#远程连接与路由)。
 
 要由 Mini-Go 提供服务，在同一个 `greeter` 包中实现生成的接口并调用 `ServeGreeter`。
 
@@ -222,19 +219,16 @@ func Serve() error {
 }
 ```
 
-Go 宿主在 `rpc.HostOptions.PublishProvider` 回调中向应用的注册表发布服务，返回撤销发布的清理函数。
-将 `Serve` 注册为 `serve` 命名入口。
-用 `instance.Call(ctx, "serve")` 运行它。需要显式管理执行时，用 `instance.Start("serve")` 取得句柄，
-调用 `execution.Wait(ctx)` 推进执行。取消后用独立的清理 context 调用 `execution.WaitScope`，再关闭实例和 Host。
+Go 宿主在 `rpc.HostOptions.PublishProvider` 回调中发布服务并返回撤销发布的清理函数。
+将 `Serve` 注册为 `serve` 入口，用 `instance.Call(ctx, "serve")` 运行。
+需要等待取消后的清理时，用 [`Start` 和 `Wait`](USAGE.md#program-与-instance) 驱动入口，再用独立的 context 调用 `WaitScope`。
 
 **长驻服务**在同一入口内处理的请求共享 scope 的墙钟期限和累计步数。
 按[实例限额](USAGE.md#program-与-instance)配置服务周期，同时保留逐请求期限和宿主关闭机制。
 
 ## 调用期限、错误与资源
 
-Go handler 返回 `rpc.StatusError`，Mini-Go handler 使用 `rpc.NewError`。调用方用 `rpc.CodeOf`
-判断状态。常见状态包括 `invalid_argument`、`not_found`、`canceled`、`deadline_exceeded`、
-`unimplemented`、`failed_precondition`、`unavailable`、`resource_exhausted` 和 `protocol`。
+Go handler 返回 `rpc.StatusError`，Mini-Go handler 使用 `rpc.NewError`。调用方用 `rpc.CodeOf` 判断[状态码](rpc/status.go)。
 
 Mini-Go 的 `ClientOptions.TimeoutNanoseconds`、Go 的 `context`、TypeScript 的 `timeoutMs` 或
 `AbortSignal` 约束调用方发起的操作。Mini-Go 超时逐次应用于绑定、调用和决定。已有总期限时，每跳只传递剩余时间。

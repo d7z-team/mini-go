@@ -238,17 +238,19 @@ impl Instance {
         }
     }
 
-    pub(super) fn encode_channel_value(
-        &self,
+    fn prepare_channel_payload(
+        &mut self,
         value: &Value,
-        _typ: &TypeIdentity,
     ) -> Result<crate::heap::PreparedPayload, RuntimeError> {
-        // An `Any` channel stores the runtime type in the typed box node while
-        // keeping a uniform descriptor lane for every message.
-        if *_typ == TypeIdentity::Any || self.types.is_interface(_typ)? {
-            return self.heap.prepared_dynamic_payload(value);
-        }
-        self.heap.prepared_payload(value)
+        // The sender has already coerced the value to the channel element type.
+        let payload = if value.typ == TypeIdentity::Any || self.types.is_interface(&value.typ)? {
+            self.heap.prepared_dynamic_payload(value)?
+        } else {
+            self.heap.prepared_payload(value)?
+        };
+        self.sync_heap_type_registry();
+        self.heap.publish_payload(&payload)?;
+        Ok(payload)
     }
 
     pub(super) fn decode_channel_value(
@@ -581,6 +583,14 @@ impl Instance {
             Err(_) => value.typ.clone(),
         };
         let value = self.coerce(value, &element)?;
+        self.try_send_coerced(channel, &value)
+    }
+
+    pub(super) fn try_send_coerced(
+        &mut self,
+        channel: &Value,
+        value: &Value,
+    ) -> Result<bool, RuntimeError> {
         if matches!(channel.data, Data::Nil) {
             return Ok(false);
         }
@@ -589,40 +599,31 @@ impl Instance {
         let Resource::Channel { channel } = &resource else {
             return Err(RuntimeError::new("type_error", "send", "expected channel"));
         };
-        if channel
-            .lock()
-            .map_err(|_| RuntimeError::new("runtime", "send", "channel lock poisoned"))?
-            .is_closed()
-        {
-            return Err(RuntimeError::new("panic", "send", "send on closed channel"));
-        }
+        let has_space = {
+            let ring = channel
+                .lock()
+                .map_err(|_| RuntimeError::new("runtime", "send", "channel lock poisoned"))?;
+            if ring.is_closed() {
+                return Err(RuntimeError::new("panic", "send", "send on closed channel"));
+            }
+            ring.ready_to_send()
+        };
         if let Some((key, index, _)) = self.blocked.select_peer(handle, true) {
             self.blocked.complete_selection(
                 key,
                 select::SelectOutcome {
                     index: index as i64,
-                    value: Some(value),
+                    value: Some(value.clone()),
                     received: true,
                     error: None,
                 },
             );
             return Ok(true);
         }
-        let full = {
-            let channel = channel
-                .lock()
-                .map_err(|_| RuntimeError::new("runtime", "send", "channel lock poisoned"))?;
-            channel.len() == channel.capacity()
-        };
-        if full {
+        if !has_space {
             return Ok(false);
         }
-        let payload = self.encode_channel_value(&value, &element)?;
-        // Any aggregate encoding can publish a new structural type in Heap's
-        // registry. Adopt it before the payload crosses the channel owner so
-        // the next receive/coerce path uses the same type catalog.
-        self.sync_heap_type_registry();
-        self.heap.publish_payload(&payload)?;
+        let payload = self.prepare_channel_payload(value)?;
         let record_version = self.prepare_channel_record_update(handle)?;
         let sent = channel
             .lock()
@@ -638,11 +639,12 @@ impl Instance {
     pub(super) fn try_receive(
         &mut self,
         channel: &Value,
+        zero: Option<&Value>,
     ) -> Result<Option<(Value, bool)>, RuntimeError> {
         if matches!(channel.data, Data::Nil) {
             return Ok(None);
         }
-        let element_typ = channel.typ.clone();
+        let channel_type = &channel.typ;
         let handle = Self::resource_handle(channel)?;
         let resource = self.resource(handle)?.clone();
         let Resource::Channel { channel } = &resource else {
@@ -652,32 +654,45 @@ impl Instance {
                 "expected channel",
             ));
         };
-        let payload = channel
-            .lock()
-            .map_err(|_| RuntimeError::new("runtime", "receive", "channel lock poisoned"))?
-            .peek(&self.heap.storage_pool())?;
-        if let Some(payload) = payload {
-            let element = self.element_type(&element_typ)?;
+        let (payload, closed) = {
+            let ring = channel
+                .lock()
+                .map_err(|_| RuntimeError::new("runtime", "receive", "channel lock poisoned"))?;
+            (ring.peek(&self.heap.storage_pool())?, ring.is_closed())
+        };
+        let mut sender = if closed {
+            None
+        } else {
+            self.blocked.select_peer(handle, false)
+        };
+        let value = if let Some(payload) = payload {
+            let element = self.element_type(channel_type)?;
             let value = self.decode_channel_value(&payload, &element)?;
             self.sync_heap_type_registry();
+            let replacement = match &sender {
+                Some((_, _, Some(sent))) => Some(self.prepare_channel_payload(sent)?),
+                _ => None,
+            };
             let record_version = self.prepare_channel_record_update(handle)?;
             channel
                 .lock()
                 .map_err(|_| RuntimeError::new("runtime", "receive", "channel lock poisoned"))?
-                .consume(&self.heap.storage_pool())?;
+                .commit_receive(&self.heap.storage_pool(), replacement.as_ref())?;
             value.trace(&mut |handle| self.running.transient_roots.push(handle));
             self.commit_channel_record_update(handle, record_version, channel)?;
-            return Ok(Some((value, true)));
-        }
-        if channel
-            .lock()
-            .map_err(|_| RuntimeError::new("runtime", "receive", "channel lock poisoned"))?
-            .is_closed()
-        {
-            let element = self.element_type(&element_typ)?;
-            return Ok(Some((self.zero(&element)?, false)));
-        }
-        if let Some((key, index, value)) = self.blocked.select_peer(handle, false) {
+            value
+        } else if let Some((_, _, value)) = &mut sender {
+            value.take().expect("registered send value")
+        } else if closed {
+            let value = match zero {
+                Some(value) => value.clone(),
+                None => self.zero(&self.element_type(channel_type)?)?,
+            };
+            return Ok(Some((value, false)));
+        } else {
+            return Ok(None);
+        };
+        if let Some((key, index, _)) = sender {
             self.blocked.complete_selection(
                 key,
                 select::SelectOutcome {
@@ -687,9 +702,8 @@ impl Instance {
                     error: None,
                 },
             );
-            return Ok(Some((value.unwrap(), true)));
         }
-        Ok(None)
+        Ok(Some((value, true)))
     }
 
     pub(super) fn choose_ready(&mut self, ready: &[usize]) -> i64 {

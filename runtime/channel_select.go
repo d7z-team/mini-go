@@ -1,7 +1,6 @@
 package runtime
 
 import (
-	"errors"
 	"fmt"
 
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
@@ -20,7 +19,6 @@ type channelSelection struct {
 	err           error
 	owner         *taskOwnership
 	ticket        *taskWaitTicket
-	allocated     bool
 	admittedBytes int64
 }
 
@@ -36,24 +34,21 @@ type channelSelectCase struct {
 	registered     bool
 }
 
+func channelSelectionBytes(count int) int64 {
+	return ir.StorageControlRecordBytes + int64(count)*(ir.StorageControlRecordBytes+3*ir.StorageDynamicBytes)
+}
+
 func (vm *vm) prepareChannelSelection(task *executionTask, module *moduleInstance, cases []channelSelectCase) (*channelSelection, error) {
 	selection := &channelSelection{vm: vm, cases: cases, index: -1}
 	if task != nil {
 		task.preparingSelection = selection
+		selection.batch = task.allocationBatch
 	}
-	if _, _, err := vm.checkCollectionSize(int64(len(cases)), int64(len(cases))); err != nil {
+	logicalBytes := channelSelectionBytes(len(cases))
+	if err := vm.chargeAllocationBytes(logicalBytes, selection.batch); err != nil {
 		return nil, err
 	}
-	logicalBytes := ir.StorageControlRecordBytes + int64(len(cases))*(ir.StorageControlRecordBytes+3*ir.StorageDynamicBytes)
-	var batch *managedAllocationBatch
-	if task != nil {
-		batch = task.allocationBatch
-	}
-	selection.batch = batch
-	if err := vm.chargeAllocationBytes(logicalBytes, batch); err != nil {
-		return nil, err
-	}
-	selection.allocated, selection.admittedBytes = true, logicalBytes
+	selection.admittedBytes = logicalBytes
 	for index := range selection.cases {
 		selected := &selection.cases[index]
 		selected.selection, selected.index = selection, index
@@ -64,23 +59,17 @@ func (vm *vm) prepareChannelSelection(task *executionTask, module *moduleInstanc
 		}
 		selected.resource = resource
 		if selected.send {
-			if !module.waitableCanSend(selected.channel.Type) {
+			selected.value, err = module.prepareWaitableSend(selected.channel.Type, resource, selected.value)
+			if err != nil {
 				selection.release()
-				return nil, fmt.Errorf("cannot send on receive-only waitable %s", selected.channel.Type)
-			}
-			if resource != nil {
-				selected.value, err = normalizeWaitableSendValue(module, resource, selected.value)
-				if err != nil {
-					selection.release()
-					return nil, err
-				}
+				return nil, err
 			}
 		} else {
 			if !module.waitableCanRecv(selected.channel.Type) {
 				selection.release()
 				return nil, fmt.Errorf("cannot receive from send-only waitable %s", selected.channel.Type)
 			}
-			selected.zero = waitableZeroValue(module, selected.channel.Type, resource)
+			selected.zero = module.zeroValue(module.waitableElementType(selected.channel.Type, resource))
 		}
 	}
 	return selection, nil
@@ -112,8 +101,19 @@ func (selection *channelSelection) deliver(frame *frame, payload *ir.SelectPaylo
 	return nil
 }
 
-func (selected *channelSelectCase) peer() *channelSelectCase {
-	return selected.resource.selectionPeer(selected.send, selected.selection)
+func (selected *channelSelectCase) ready() bool {
+	resource := selected.resource
+	if resource == nil {
+		return false
+	}
+	if resource.Closed {
+		return true
+	}
+	length := resource.bufferLen()
+	if selected.send && length < resource.Capacity || !selected.send && length != 0 {
+		return true
+	}
+	return resource.selectionPeer(selected.send, selected.selection) != nil
 }
 
 func (resource *waitableResource) selectionPeer(send bool, owner *channelSelection) *channelSelectCase {
@@ -132,18 +132,7 @@ func (selection *channelSelection) tryCommit() bool {
 	var readyStorage [8]int
 	ready := readyStorage[:0]
 	for index := range selection.cases {
-		selected := &selection.cases[index]
-		resource := selected.resource
-		if resource == nil {
-			continue
-		}
-		available := resource.Closed
-		if selected.send {
-			available = available || selected.peer() != nil || resource.Capacity > resource.bufferLen()
-		} else {
-			available = available || resource.bufferLen() != 0 || selected.peer() != nil
-		}
-		if available {
+		if selection.cases[index].ready() {
 			ready = append(ready, index)
 		}
 	}
@@ -154,33 +143,16 @@ func (selection *channelSelection) tryCommit() bool {
 	selected := &selection.cases[index]
 	resource := selected.resource
 	if selected.send {
-		if resource.Closed {
-			selection.err = newGuestPanic(errors.New("send on closed waitable"))
-			selection.complete(index, vmValue{}, false)
-		} else if peer := selected.peer(); peer != nil {
-			peer.selection.complete(peer.index, selected.value, true)
-			selection.complete(index, vmValue{}, false)
-		} else {
-			if err := resource.appendBuffer(selected.value, selection.batch); err != nil {
-				selection.err = err
-			}
-			selection.complete(index, vmValue{}, false)
-		}
-	} else if resource.bufferLen() != 0 {
-		value, err := resource.popBuffer(selection.batch)
-		if err != nil {
-			selection.err = err
-			selection.complete(index, vmValue{}, false)
-		} else {
-			selection.complete(index, value, true)
-		}
-	} else if peer := selected.peer(); peer != nil && !resource.Closed {
-		value := peer.value
-		peer.selection.complete(peer.index, vmValue{}, false)
-		selection.complete(index, value, true)
-	} else {
-		selection.complete(index, selected.zero, false)
+		_, selection.err = resource.trySend(selection, selected.value, selection.batch)
+		selection.complete(index, vmValue{}, false)
+		return true
 	}
+	value, received, err := resource.tryReceive(selection, selection.batch)
+	if !received && err == nil {
+		value = selected.zero
+	}
+	selection.err = err
+	selection.complete(index, value, received)
 	return true
 }
 
@@ -233,12 +205,6 @@ func (selection *channelSelection) unregister() {
 }
 
 func (selection *channelSelection) release() {
-	if selection == nil || !selection.allocated {
-		return
-	}
-	if selection.vm != nil {
-		selection.vm.releaseAllocationBytes(selection.admittedBytes)
-	}
+	selection.vm.releaseAllocationBytes(selection.admittedBytes)
 	selection.admittedBytes = 0
-	selection.allocated = false
 }

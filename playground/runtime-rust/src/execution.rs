@@ -5,7 +5,7 @@ use crate::{
     error::RuntimeError,
     ffi::{Cancellation, Wake},
     heap::HeapStats,
-    instance::{ExecutionLimits, Instance, PollStatus},
+    instance::{ExecutionLimits, Instance, PollMode, PollStatus},
     program::Program,
     snapshot::{HostSnapshot, HostValue, SnapshotLimits},
 };
@@ -26,9 +26,20 @@ thread_local! {
     static OWNER_DEPTH: Cell<usize> = const { Cell::new(0) };
 }
 
-/// Bounded native worker pool shared by any number of instances. Instances do
-/// not own threads; closing an executor is an explicit host action after all
-/// attached instances have stopped.
+const WAIT_STEPS: usize = 4096;
+
+fn require_external_caller() -> Result<(), RuntimeError> {
+    if OWNER_DEPTH.get() != 0 || crate::executor_pool::Pool::is_worker() {
+        return Err(RuntimeError::new(
+            "busy",
+            "owner",
+            "synchronous VM reentry is not allowed",
+        ));
+    }
+    Ok(())
+}
+
+/// Bounded worker pool shared by instances. The host owns its shutdown.
 #[derive(Clone)]
 pub struct Executor {
     inner: Arc<ExecutorInner>,
@@ -104,13 +115,7 @@ impl Executor {
                 "the process-wide executor cannot be shut down",
             ));
         }
-        if OWNER_DEPTH.with(Cell::get) != 0 {
-            return Err(RuntimeError::new(
-                "busy",
-                "executor",
-                "executor shutdown cannot synchronously reenter its VM owner",
-            ));
-        }
+        require_external_caller()?;
         self.inner.closing.store(true, Ordering::Release);
         loop {
             let controls = {
@@ -180,10 +185,9 @@ pub struct InstanceOptions {
     /// Takes precedence over an optional bridge sample and the elapsed clock.
     pub clock: Option<Arc<dyn crate::environment::Clock>>,
     pub entropy: Arc<dyn crate::environment::Entropy>,
-    /// Maximum guest tasks that may execute concurrently in this instance.
-    /// Zero selects one. Tasks use the process-wide bounded executor and do
-    /// not own operating-system threads.
+    /// Maximum concurrent guest tasks. Zero selects one.
     pub parallelism: usize,
+    /// Defaults to the process-wide pool.
     pub executor: Option<Executor>,
     #[cfg(test)]
     pub(crate) task_observer: Option<Arc<dyn Fn(u64, bool) + Send + Sync>>,
@@ -266,6 +270,7 @@ struct State {
 }
 struct Control {
     state: Mutex<State>,
+    owner_ready: std::sync::Condvar,
     wake: Arc<Wake>,
     supervised: bool,
     closing: AtomicBool,
@@ -276,6 +281,29 @@ struct Control {
     parallelism: usize,
     task_observer: Option<Arc<dyn Fn(u64, bool) + Send + Sync>>,
     executor: Executor,
+}
+
+impl Control {
+    // Owner handoff is not an event for the supervisor. Recheck availability
+    // under the same lock as publication so a just-returned owner is visible.
+    fn wait_for_owner(&self, observed: u64, control_request: bool) {
+        let state = self.state.lock().unwrap();
+        let timeout = Duration::from_millis(10);
+        if state.batch.is_some() {
+            drop(state);
+            self.wake.wait(observed, timeout);
+        } else {
+            drop(
+                self.owner_ready
+                    .wait_timeout_while(state, timeout, |state| {
+                        state.machine.is_none()
+                            || (!control_request
+                                && self.control_waiters.load(Ordering::Acquire) != 0)
+                    })
+                    .unwrap(),
+            );
+        }
+    }
 }
 
 /// Cloneable public handle. Dropping the final instance handle starts shutdown;
@@ -484,40 +512,24 @@ impl Owner {
     /// prevents the supervisor and execution handles from starting another
     /// batch after the current finite slices return.
     fn acquire_control(control: &Arc<Control>) -> Result<Self, RuntimeError> {
-        if OWNER_DEPTH.with(Cell::get) != 0 {
-            return Err(RuntimeError::new(
-                "busy",
-                "owner",
-                "synchronous VM reentry is not allowed",
-            ));
+        require_external_caller()?;
+        control.control_waiters.fetch_add(1, Ordering::AcqRel);
+        if control.supervised {
+            control.wake.signal();
         }
-        {
-            control.control_waiters.fetch_add(1, Ordering::AcqRel);
-            // A supervised instance may be asleep in its executor or have
-            // finite task slices in flight. External drivers have no
-            // supervisor to wake; an active owner publishes a notification
-            // when it observes the waiter.
-            if control.supervised {
-                control.wake.signal();
+        let result = loop {
+            let observed = control.wake.epoch();
+            match Self::acquire_raw(control) {
+                Err(error) if error.code == "busy" => control.wait_for_owner(observed, true),
+                result => break result,
             }
-            loop {
-                let observed = control.wake.epoch();
-                match Self::acquire_raw(control) {
-                    Ok(owner) => {
-                        control.control_waiters.fetch_sub(1, Ordering::AcqRel);
-                        return Ok(owner);
-                    }
-                    Err(error) if error.code == "busy" => {
-                        control.wake.wait(observed, Duration::from_millis(10));
-                    }
-                    Err(error) => {
-                        control.control_waiters.fetch_sub(1, Ordering::AcqRel);
-                        control.wake.signal();
-                        return Err(error);
-                    }
-                }
-            }
+        };
+        control.control_waiters.fetch_sub(1, Ordering::AcqRel);
+        if result.is_err() {
+            control.owner_ready.notify_all();
+            control.wake.signal();
         }
+        result
     }
 
     fn maintain(&mut self) -> Result<bool, RuntimeError> {
@@ -597,13 +609,23 @@ impl Owner {
                 "execution is no longer active",
             ));
         }
-        let status = machine.poll_parallel(
-            count,
-            self.control.parallelism,
-            &self.control.executor.inner.pool,
-            &self.control.control_waiters,
-            self.control.task_observer.as_ref(),
-        );
+        let status = if crate::executor_pool::Pool::is_worker() {
+            machine.poll(
+                count,
+                PollMode::SingleTask(&|| {
+                    self.control.control_waiters.load(Ordering::Acquire) != 0
+                        || self.control.closing.load(Ordering::Acquire)
+                }),
+            )
+        } else {
+            machine.poll_parallel(
+                count,
+                self.control.parallelism,
+                &self.control.executor.inner.pool,
+                &self.control.control_waiters,
+                self.control.task_observer.as_ref(),
+            )
+        };
         let steps = machine.last_poll_steps;
         if record.cancellation.is_cancelled() {
             record.refresh(machine);
@@ -660,57 +682,52 @@ impl Drop for Owner {
         if machine.publish_worker_storage().is_err() {
             self.notify = true;
         }
-        if self.batch.is_some() {
-            let mut state = self.control.state.lock().unwrap();
-            state.records = std::mem::take(&mut self.records);
-            state.machine = Some(machine);
-            debug_assert!(state.batch.is_none());
-            state.batch = self.batch.take();
-            let supervisor_waiting = std::mem::take(&mut state.supervisor_waiting);
-            drop(state);
-            if self.notify || supervisor_waiting {
-                self.control.wake.signal();
-            }
-            return;
-        }
-        for scope in std::mem::take(&mut machine.changed_scopes) {
-            let Some(record) = self.records.get(&scope) else {
-                continue;
-            };
-            if record.cancellation.is_cancelled() {
-                record.fail(
-                    RuntimeError::new("canceled", "execution", "execution was canceled"),
-                    true,
-                );
-            }
-            record.refresh(&machine);
-            if !machine.scope_active(scope) {
-                if matches!(
-                    machine.state(),
-                    crate::instance::stats::InstanceState::Open
-                        | crate::instance::stats::InstanceState::Faulted
-                ) {
-                    *record.profile.lock().unwrap() = machine.profile_for_scope(scope);
+        // In-flight batches own the missing continuations. Publish stats
+        // and settle scopes only once all tasks are back with the owner.
+        let stats = if self.batch.is_none() {
+            for scope in std::mem::take(&mut machine.changed_scopes) {
+                let Some(record) = self.records.get(&scope) else {
+                    continue;
+                };
+                if record.cancellation.is_cancelled() {
+                    record.fail(
+                        RuntimeError::new("canceled", "execution", "execution was canceled"),
+                        true,
+                    );
                 }
-                machine.release_scope(scope);
-                record.settled.store(true, Ordering::Release);
-                self.notify = true;
-                self.records.remove(&scope);
+                record.refresh(&machine);
+                if !machine.scope_active(scope) {
+                    if matches!(
+                        machine.state(),
+                        crate::instance::stats::InstanceState::Open
+                            | crate::instance::stats::InstanceState::Faulted
+                    ) {
+                        *record.profile.lock().unwrap() = machine.profile_for_scope(scope);
+                    }
+                    machine.release_scope(scope);
+                    record.settled.store(true, Ordering::Release);
+                    self.notify = true;
+                    self.records.remove(&scope);
+                }
             }
-        }
+            Some(machine.stats())
+        } else {
+            None
+        };
         let mut state = self.control.state.lock().unwrap();
-        state.stats = machine.stats();
+        if let Some(stats) = stats {
+            state.stats = stats;
+        }
         state.records = std::mem::take(&mut self.records);
         state.machine = Some(machine);
-        {
-            debug_assert!(state.batch.is_none());
-            state.batch = self.batch.take();
-        }
+        debug_assert!(state.batch.is_none());
+        state.batch = self.batch.take();
         let supervisor_waiting = std::mem::take(&mut state.supervisor_waiting);
         if self.shutdown.is_some() {
             state.shutdown = self.shutdown.take();
         }
         drop(state);
+        self.control.owner_ready.notify_all();
         if self.notify
             || supervisor_waiting
             || self.control.control_waiters.load(Ordering::Acquire) != 0
@@ -786,6 +803,7 @@ impl SharedInstance {
         let pause = machine.debug.pause.clone();
         let (close_sender, close_receiver) = std::sync::mpsc::channel();
         let control = Arc::new(Control {
+            owner_ready: Default::default(),
             state: Mutex::new(State {
                 supervisor_waiting: false,
                 stats: machine.stats(),
@@ -1068,6 +1086,7 @@ impl SharedInstance {
     }
 
     pub fn shutdown(&self, wait: &Cancellation) -> Result<(), RuntimeError> {
+        require_external_caller()?;
         self.begin_shutdown();
         loop {
             let observed = self.control.wake.epoch();
@@ -1134,6 +1153,7 @@ impl Execution {
     }
 
     pub fn wait_scope(&self, cancellation: &Cancellation) -> Result<(), RuntimeError> {
+        require_external_caller()?;
         loop {
             let observed = self.control.wake.epoch();
             if self.scope_settled() {
@@ -1160,6 +1180,8 @@ impl Execution {
         self.control.wake.signal();
     }
 
+    /// Run up to `count` logical steps. A control handoff can end a poll
+    /// early. A `busy` error means this poll consumed no steps.
     pub fn poll_steps(&self, count: usize) -> Result<(ExecutionState, usize), RuntimeError> {
         if count == 0 {
             return Err(RuntimeError::new(
@@ -1172,7 +1194,54 @@ impl Execution {
         if !matches!(state, ExecutionState::Running | ExecutionState::Pending) {
             return Ok((state, 0));
         }
-        Owner::acquire(&self.control)?.poll(&self.record, count)
+        require_external_caller()?;
+        let mut consumed = 0;
+        if self.control.supervised
+            && self
+                .control
+                .state
+                .lock()
+                .unwrap()
+                .machine
+                .as_ref()
+                .is_some_and(Instance::can_poll_single_task)
+        {
+            use std::task::Wake as _;
+            let control = self.control.clone();
+            let record = self.record.clone();
+            let grant = count.min(WAIT_STEPS);
+            let (send, receive) = std::sync::mpsc::channel();
+            let job = self.control.executor.inner.pool.job(move || {
+                // Acquire and return the owner on the same thread. A job must
+                // never wait for a parallel batch on its own pool.
+                let result = Owner::acquire(&control).and_then(|mut owner| {
+                    if !owner.machine.as_ref().unwrap().can_poll_single_task() {
+                        return Ok((ExecutionState::Running, 0));
+                    }
+                    owner.poll(&record, grant)
+                });
+                let _ = send.send(result);
+                crate::executor_pool::Next::Done
+            })?;
+            job.wake();
+            let (state, steps) = receive
+                .recv()
+                .map_err(|_| RuntimeError::new("closed", "executor", "executor stopped"))??;
+            if state != ExecutionState::Running || steps == grant {
+                return Ok((state, steps));
+            }
+            consumed = steps;
+        }
+        // A peer became runnable or a control request interrupted the worker.
+        // Report the consumed prefix even if another owner won the handoff.
+        let mut owner = match Owner::acquire(&self.control) {
+            Err(error) if error.code == "busy" && consumed != 0 => {
+                return Ok((ExecutionState::Running, consumed));
+            }
+            other => other?,
+        };
+        let (state, steps) = owner.poll(&self.record, count - consumed)?;
+        Ok((state, steps + consumed))
     }
 
     pub fn result(&self) -> Result<Arc<HostSnapshot>, RuntimeError> {
@@ -1187,6 +1256,7 @@ impl Execution {
     }
 
     pub fn wait(&self, cancellation: &Cancellation) -> Result<Arc<HostSnapshot>, RuntimeError> {
+        require_external_caller()?;
         loop {
             let observed = self.control.wake.epoch();
             if cancellation.is_cancelled() {
@@ -1197,14 +1267,17 @@ impl Execution {
                     "caller stopped waiting",
                 ));
             }
-            match self.poll_steps(4096) {
+            match self.poll_steps(WAIT_STEPS) {
                 Ok((ExecutionState::Completed, _)) => return self.result(),
                 Ok((ExecutionState::Canceled | ExecutionState::Failed, _)) => return self.result(),
                 Ok((ExecutionState::Paused, _)) => {
                     return Err(RuntimeError::new("paused", "wait", "execution is paused"));
                 }
                 Ok((ExecutionState::Running, _)) => continue,
-                Err(error) if error.code == "busy" => {}
+                Err(error) if error.code == "busy" => {
+                    self.control.wait_for_owner(observed, false);
+                    continue;
+                }
                 Err(error) => return Err(error),
                 Ok(_) => {}
             }
@@ -1222,6 +1295,16 @@ mod tests {
         collections::HashSet,
         sync::{Condvar, mpsc},
     };
+
+    fn arithmetic_program() -> Arc<Program> {
+        Arc::new(
+            Program::load(
+                include_bytes!("../examples/blocks/arithmetic.json"),
+                Default::default(),
+            )
+            .unwrap(),
+        )
+    }
 
     fn parallel_program() -> Arc<Program> {
         parallel_program_with_limit(2_000)
@@ -1420,6 +1503,7 @@ mod tests {
 
     #[derive(Default)]
     struct SliceGate {
+        include_root: bool,
         state: Mutex<(usize, bool)>,
         changed: Condvar,
     }
@@ -1428,7 +1512,7 @@ mod tests {
         fn observer(self: &Arc<Self>) -> Arc<dyn Fn(u64, bool) + Send + Sync> {
             let gate = self.clone();
             Arc::new(move |task, entered| {
-                if task == 1 || !entered {
+                if (task == 1 && !gate.include_root) || !entered {
                     return;
                 }
                 let mut state = gate.state.lock().unwrap();
@@ -1576,17 +1660,8 @@ mod tests {
         instance: &SharedInstance,
         execution: &Execution,
     ) {
-        let mut polls = 0;
-        while polls < 512 {
-            let (state, steps) = match execution.poll_steps(64) {
-                Ok(result) => result,
-                Err(error) if error.code == "busy" => {
-                    std::thread::yield_now();
-                    continue;
-                }
-                Err(error) => panic!("{error}"),
-            };
-            polls += 1;
+        for _ in 0..512 {
+            let (state, steps) = poll_after_supervisor_handoff(execution, 64).unwrap();
             assert!(steps <= 64);
             assert!(matches!(
                 state,
@@ -1607,13 +1682,7 @@ mod tests {
 
     #[test]
     fn completed_shutdown_rejects_a_late_final_reference_handoff() {
-        let program = Arc::new(
-            Program::load(
-                include_bytes!("../examples/blocks/arithmetic.json"),
-                Default::default(),
-            )
-            .unwrap(),
-        );
+        let program = arithmetic_program();
         let instance = program.instantiate(InstanceOptions::default()).unwrap();
         instance.shutdown(&Cancellation::default()).unwrap();
         // A final handle may have observed Open immediately before shutdown
@@ -1658,14 +1727,115 @@ mod tests {
     }
 
     #[test]
-    fn executor_shutdown_owns_attached_instances_and_rejects_new_ones() {
-        let program = Arc::new(
-            Program::load(
-                include_bytes!("../examples/blocks/arithmetic.json"),
-                Default::default(),
-            )
-            .unwrap(),
+    fn single_worker_yields_to_control_and_rejects_recursive_dispatch() {
+        use std::task::Wake as _;
+        let executor = Executor::new(1).unwrap();
+        let program = arithmetic_program();
+        let gate = Arc::new(SliceGate {
+            include_root: true,
+            ..Default::default()
+        });
+        let instance = program
+            .instantiate(InstanceOptions {
+                executor: Some(executor.clone()),
+                task_observer: Some(gate.observer()),
+                ..Default::default()
+            })
+            .unwrap();
+        let execution = Arc::new(instance.start("default", &[HostValue::int(5000)]).unwrap());
+        let nested = execution.clone();
+        let (send, receive) = mpsc::channel();
+        executor
+            .inner
+            .pool
+            .job(move || {
+                send.send(nested.poll_steps(1)).unwrap();
+                crate::executor_pool::Next::Done
+            })
+            .unwrap()
+            .wake();
+        assert_eq!(
+            receive
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .unwrap_err()
+                .code,
+            "busy"
         );
+
+        let (used, gc) = run_control_while_slices_are_active(&instance, &execution, &gate, || {
+            instance.collect_garbage()
+        });
+        gc.unwrap();
+        assert_ne!(used, 0);
+        assert_eq!(execution.scope_stats().steps, used as u64);
+        let result = execution.wait(&Cancellation::default()).unwrap();
+        assert_eq!(result.roots[0].integer().unwrap(), 12_502_500);
+        execution.wait_scope(&Cancellation::default()).unwrap();
+        assert_eq!(instance.stats().active_scopes, 0);
+        executor.shutdown(&Cancellation::default()).unwrap();
+    }
+
+    #[test]
+    fn single_worker_replays_short_polls_pause_collection_and_cancellation() {
+        let executor = Executor::new(1).unwrap();
+        let instance = arithmetic_program()
+            .instantiate(InstanceOptions {
+                executor: Some(executor.clone()),
+                ..Default::default()
+            })
+            .unwrap();
+        let debugger = instance.debugger();
+        let wait = Cancellation::default();
+        let mut seed = 0x75af_26d1u32;
+        for turn in 0..8 {
+            let execution = instance.start("default", &[HostValue::int(5000)]).unwrap();
+            let mut steps = 0;
+            for _ in 0..4 {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let grant = 1 + (seed as usize % (2 * WAIT_STEPS));
+                let (state, used) = poll_after_supervisor_handoff(&execution, grant).unwrap();
+                assert_eq!(state, ExecutionState::Running);
+                assert!((1..=grant).contains(&used));
+                steps += used as u64;
+                if seed & 0x100 != 0 {
+                    debugger.pause();
+                    assert_eq!(
+                        poll_after_supervisor_handoff(&execution, grant).unwrap(),
+                        (ExecutionState::Paused, 0)
+                    );
+                    debugger
+                        .resume(crate::instance::debug::StepMode::Continue)
+                        .unwrap();
+                } else {
+                    instance.collect_garbage().unwrap();
+                }
+                assert_eq!(execution.scope_stats().steps, steps);
+            }
+            if turn % 2 == 0 {
+                execution.cancel();
+                assert_eq!(execution.wait_scope(&wait).unwrap_err().code, "canceled");
+            } else {
+                let answer = execution.wait(&wait).unwrap();
+                assert_eq!(answer.roots[0].integer().unwrap(), 12_502_500);
+                execution.wait_scope(&wait).unwrap();
+            }
+            let stats = instance.stats();
+            assert_eq!(
+                stats.active_scopes
+                    + stats.runnable_tasks
+                    + stats.blocked_tasks
+                    + stats.paused_tasks,
+                0
+            );
+            assert_eq!(stats.heap.reserved_bytes, 0);
+        }
+        executor.shutdown(&wait).unwrap();
+    }
+
+    #[test]
+    fn executor_shutdown_owns_attached_instances_and_rejects_new_ones() {
+        let program = arithmetic_program();
         let executor = Executor::new(1).unwrap();
         let instance = program
             .instantiate(InstanceOptions {
@@ -1693,13 +1863,7 @@ mod tests {
         OWNER_DEPTH.with(|depth| depth.set(0));
         assert_eq!(error.code, "busy");
 
-        let program = Arc::new(
-            Program::load(
-                include_bytes!("../examples/blocks/arithmetic.json"),
-                Default::default(),
-            )
-            .unwrap(),
-        );
+        let program = arithmetic_program();
         let instance = program
             .instantiate(InstanceOptions {
                 executor: Some(executor.clone()),

@@ -288,35 +288,6 @@ type artifactCallbackRequest struct {
 	result        reflectCallResult
 }
 
-type reflectRecvRequest struct {
-	waitable vmValue
-	ctx      intrinsicContext
-}
-
-type reflectSendRequest struct {
-	waitable vmValue
-	ctx      intrinsicContext
-	value    vmValue
-}
-
-type reflectSelectRequest struct {
-	ctx       intrinsicContext
-	selection *channelSelection
-	indexes   []int
-}
-
-func (request *reflectRecvRequest) Error() string {
-	return "reflect receive blocked"
-}
-
-func (request *reflectSendRequest) Error() string {
-	return "reflect send blocked"
-}
-
-func (request *reflectSelectRequest) Error() string {
-	return "reflect select blocked"
-}
-
 func (request *artifactCallbackRequest) Error() string {
 	if request == nil {
 		return "nil artifact callback request"
@@ -357,8 +328,6 @@ type blockedOperation struct {
 	moduleReady   func(*executionTask, *executionFrame) error
 	ffi           *pendingFFICall
 	withOK        bool
-	reflectRecv   *reflectRecvRequest
-	reflectSend   bool
 	reflectSelect *reflectSelectRequest
 	error         Error
 }

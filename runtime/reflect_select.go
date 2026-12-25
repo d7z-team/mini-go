@@ -11,11 +11,16 @@ const (
 	reflectSelectDefault = 3
 )
 
-type reflectSelectCaseState struct {
-	index   int
-	dir     int
-	channel vmValue
-	send    vmValue
+type reflectSelectRequest struct {
+	ctx       intrinsicContext
+	selection *channelSelection
+	// Select maps eligible cases to their source indexes. Send and Recv
+	// have a single case and no index result.
+	indexes []int
+}
+
+func (request *reflectSelectRequest) Error() string {
+	return "reflect select blocked"
 }
 
 func reflectSelect(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
@@ -27,7 +32,8 @@ func reflectSelect(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
 		return reflectSelectError("reflect.Select: cases must be []SelectCase"), nil
 	}
 	module := reflectRelationModule(ctx)
-	cases := make([]reflectSelectCaseState, 0, len(values))
+	cases := make([]channelSelectCase, 0, len(values))
+	indexes := make([]int, 0, len(values))
 	defaultIndex := -1
 	for index, value := range values {
 		fields, ok := materializeStructValue(value.payload())
@@ -56,46 +62,65 @@ func reflectSelect(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
 		if module == nil || !module.isWaitableTypeName(channel.Type) {
 			return reflectSelectError(fmt.Sprintf("reflect.Select: case %d uses non-chan value", index)), nil
 		}
-		state := reflectSelectCaseState{index: index, dir: int(direction), channel: channel}
-		if direction == reflectSelectSend {
+		selected := channelSelectCase{channel: channel, send: direction == reflectSelectSend}
+		if selected.send {
 			send, present, message := reflectCurrentValueArg(fields["Send"], "Select")
 			if !present {
 				return reflectSelectError(message), nil
 			}
-			state.send = send
+			selected.value = send
 		}
-		cases = append(cases, state)
+		cases = append(cases, selected)
+		indexes = append(indexes, index)
 	}
+	return ctx.reflectWait(cases, indexes, defaultIndex)
+}
 
-	operands := make([]channelSelectCase, len(cases))
-	indexes := make([]int, len(cases))
-	for index, selected := range cases {
-		operands[index] = channelSelectCase{channel: selected.channel, send: selected.dir == reflectSelectSend, value: selected.send}
-		indexes[index] = selected.index
-	}
-	selection, err := ctx.vm.prepareChannelSelection(ctx.task, module, operands)
+func (ctx intrinsicContext) reflectWait(cases []channelSelectCase, indexes []int, defaultIndex int) ([]vmValue, error) {
+	selection, err := ctx.vm.prepareChannelSelection(ctx.task, reflectRelationModule(ctx), cases)
 	if err != nil {
 		var limit ResourceLimitError
-		if errors.As(err, &limit) {
+		if errors.Is(err, errManagedCollection) || errors.As(err, &limit) {
 			return nil, err
 		}
-		return reflectSelectError(err.Error()), nil
+		return reflectWaitError(cases, indexes, err.Error()), nil
 	}
 	request := &reflectSelectRequest{ctx: ctx, selection: selection, indexes: indexes}
 	if selection.tryCommit() {
 		return request.complete()
 	}
 	if defaultIndex >= 0 {
+		selection.complete(-1, vmValue{}, false)
 		return reflectSelectResult(defaultIndex, zeroReflectValueValue(), false), nil
 	}
 	selection.register()
 	return nil, request
 }
 
+func reflectWaitError(cases []channelSelectCase, indexes []int, message string) []vmValue {
+	if indexes != nil {
+		return reflectSelectError(message)
+	}
+	if cases[0].send {
+		return reflectChannelStatus(message)
+	}
+	return reflectValueRecvError(message)
+}
+
 func (request *reflectSelectRequest) complete() ([]vmValue, error) {
 	selection := request.selection
 	if selection.err != nil {
-		return reflectSelectError(selection.err.Error()), nil
+		var fault *guestPanic
+		if !errors.As(selection.err, &fault) {
+			return nil, selection.err
+		}
+		return reflectWaitError(selection.cases, request.indexes, fault.Error()), nil
+	}
+	if request.indexes == nil {
+		if selection.cases[0].send {
+			return reflectChannelStatus(""), nil
+		}
+		return reflectRecvResult(request.ctx, selection.value, selection.ok), nil
 	}
 	index := selection.index
 	if index < 0 || index >= len(request.indexes) {

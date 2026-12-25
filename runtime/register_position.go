@@ -138,12 +138,12 @@ func planPosition(inst *preparedInstruction, layout preparedValueLayout) (positi
 		if inst.op == preparedCap {
 			plan.at = 24
 		}
-	case preparedLoadIndex, preparedStringDecodeRune:
-		if layout.Primitive == types.PrimitiveString {
+	case preparedLoadIndex, preparedStoreIndex, preparedStringDecodeRune:
+		if inst.op != preparedStoreIndex && layout.Primitive == types.PrimitiveString {
 			plan.kind = positionString
 			break
 		}
-		if inst.op != preparedLoadIndex {
+		if inst.op == preparedStringDecodeRune {
 			return plan, false
 		}
 		var element *preparedValueLayout
@@ -154,6 +154,9 @@ func planPosition(inst *preparedInstruction, layout preparedValueLayout) (positi
 			plan.kind, element = positionSlice, layout.SliceElement
 		}
 		if element == nil || element.Shape == types.Array || element.Shape == types.Struct {
+			return plan, false
+		}
+		if inst.op == preparedStoreIndex && (plan.kind != positionSlice || !isRegisterScalar(element.Primitive) || element.Primitive != inst.inputKinds[2]) {
 			return plan, false
 		}
 		plan.width, plan.primitive, plan.layout = element.Stride, element.Primitive, element
@@ -177,7 +180,7 @@ func (fn *loadedFunction) preparePositions() {
 	}
 	for i := range fn.Instructions {
 		inst := &fn.Instructions[i]
-		if len(inst.operands.Outputs) == 0 || len(inst.operands.Inputs) == 0 {
+		if len(inst.operands.Inputs) == 0 || len(inst.operands.Outputs) == 0 && inst.op != preparedStoreIndex {
 			continue
 		}
 		input := inst.operands.Inputs[0]
@@ -241,7 +244,7 @@ func (f *frame) executePosition(inst *preparedInstruction, reads *privateReadLea
 		plan, raw = &fallback, storage
 	}
 	var output []byte
-	if plan.layout != nil && (plan.width > 8 || plan.layout.NumericKind == types.NumericInvalid && plan.primitive != types.PrimitiveBool) {
+	if plan.layout != nil && !isRegisterScalar(plan.primitive) {
 		layout, destination, ready := f.outputStorage(inst.operands.Outputs[0])
 		if !ready || layout.Fingerprint != plan.layout.Fingerprint || layout.Stride != plan.width {
 			return false, nil
@@ -322,21 +325,31 @@ func (f *frame) executePosition(inst *preparedInstruction, reads *privateReadLea
 				if i < 0 || index >= length {
 					return true, newGuestPanic(fmt.Errorf("slice index out of range: %d", i))
 				}
-				start := binary.LittleEndian.Uint64(raw[8:]) + index*uint64(plan.width)
-				if start > math.MaxUint32 {
+				base := binary.LittleEndian.Uint64(raw[8:])
+				offset := base + index*uint64(plan.width)
+				if base > math.MaxUint32 || index > math.MaxUint32 || offset > math.MaxUint32 {
 					return true, errors.New("slice offset exceeds managed storage")
 				}
+				start := uint32(offset)
 				ref := guestRef{slot: binary.LittleEndian.Uint32(raw), generation: binary.LittleEndian.Uint32(raw[4:])}
-				if output != nil {
-					if err := f.module.vm.heap.read(ref, uint32(start), output); err != nil {
-						return true, err
+				if inst.op == preparedStoreIndex {
+					bits, ok := f.scalarOperand(inst.operands.Inputs[2], plan.primitive)
+					if !ok {
+						return false, nil
 					}
-				} else {
 					var scalar [8]byte
-					if err := f.module.vm.heap.read(ref, uint32(start), scalar[:plan.width]); err != nil {
-						return true, err
-					}
+					writeRegisterBytes(scalar[:plan.width], plan.primitive, bits)
+					f.slotInput = 0
+					return true, f.module.vm.heap.write(ref, start, scalar[:plan.width])
+				}
+				dst := output
+				if dst == nil {
+					var scalar [8]byte
 					bytes = scalar[:plan.width]
+					dst = bytes
+				}
+				if err := f.module.vm.heap.read(ref, start, dst); err != nil {
+					return true, err
 				}
 			}
 			if output != nil {

@@ -79,6 +79,10 @@ impl InstructionSet {
         Ok(Self(Arc::new(map)))
     }
 
+    pub(crate) fn has_custom_bindings(&self) -> bool {
+        !self.0.is_empty()
+    }
+
     fn binding(&self, key: &str) -> Option<&InstructionBinding> {
         self.0.get(key).or_else(|| STANDARD.0.get(key))
     }

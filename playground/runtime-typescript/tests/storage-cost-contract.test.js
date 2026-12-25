@@ -12,9 +12,68 @@ import { VirtualMachine } from "../src/vm/vm";
 import { intValue, primitive } from "../src/vm/value";
 import { prepareArrayStorageLayout } from "../src/vm/aggregate-storage";
 import { runtimeVector } from "./support/runtime-vectors.js";
+import { executeVM, initializeVM } from "./support/vm.js";
 
 const vectors = JSON.parse(
   readFileSync(new URL("../../../testdata/runtime/storage_cost.json", import.meta.url), "utf8"),
+);
+
+test("a parked select consumes the same budget as an immediately ready select", async () => {
+  let allocated;
+  for (const quantum of [1, 4096]) {
+    const vm = await VirtualMachine.create(runtimeVector("select_wait").bytes, {
+      limits: { maxSteps: 13 },
+      profile: true,
+    });
+    try {
+      initializeVM(vm);
+      const before = vm.stats().totalAllocatedBytes;
+      const id = vm.start("default", []);
+      for (let n = 0; n < 20; n++) {
+        if (vm.pump(quantum).executions.some((item) => item.settled)) break;
+      }
+      assert.equal(vm.result(id).roots[0].data.Integer, 42n);
+      assert.equal(vm.stats().steps, 13n);
+      allocated ??= vm.stats().totalAllocatedBytes - before;
+      assert.equal(vm.stats().totalAllocatedBytes - before, allocated);
+      assert.equal(vm.opcodeProfile.get("select"), 1n);
+    } finally {
+      vm.close();
+      vm.pump(1);
+    }
+  }
+});
+
+test.each([
+  { name: "channel_buffer", base: 218n, cost: 200n, count: 5n },
+  { name: "closure", base: 208n, cost: 64n, count: 2n },
+])(
+  "$name admits one live operation and charges every activation",
+  async ({ name, base, cost, count }) => {
+    const vector = runtimeVector(name);
+    // 16 bytes of module roots plus task, outer frame and retained values.
+    const peak = 16n + base + cost;
+    for (const limit of [peak - 1n, peak, peak + 1n, peak + cost]) {
+      const vm = await VirtualMachine.create(vector.bytes, { limits: { maxGuestBytes: limit } });
+      try {
+        initializeVM(vm);
+        const before = vm.stats().totalAllocatedBytes;
+        const id = vm.start("default", []);
+        if (limit < peak) {
+          assert.throws(() => executeVM(vm, id), { code: "allocation_limit" });
+          assert.equal(vm.stats().totalAllocatedBytes - before, base);
+        } else {
+          assert.equal(executeVM(vm, id).roots[0].data.Integer, BigInt(vector.result_integer));
+          assert.equal(vm.stats().totalAllocatedBytes - before, base + count * cost);
+        }
+        assert.equal(vm.stats().reservedBytes, 0n);
+        assert.equal(vm.stats().tasks, 0n);
+      } finally {
+        vm.close();
+        vm.pump(1);
+      }
+    }
+  },
 );
 
 test.each(vectors)("managed allocation cost: $name", async (vector) => {

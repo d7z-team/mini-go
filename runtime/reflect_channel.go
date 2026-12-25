@@ -36,72 +36,83 @@ func reflectMakeChan(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
 	return reflectValueOK(out), nil
 }
 
-func reflectValueSend(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
-	if len(args) != 2 {
-		return nil, fmt.Errorf("reflect.value_send expects 2 arguments, got %d", len(args))
+func reflectValueSend(try bool) intrinsicFunc {
+	op, failure := "Send", reflectChannelStatus
+	if try {
+		op, failure = "TrySend", reflectTrySendError
 	}
-	channel, ok, message := reflectCurrentValueArg(args[0], "Send")
-	if !ok {
-		return []vmValue{newVMValue("String", message), newVMValue("Bool", false)}, nil
+	return func(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
+		if len(args) != 2 {
+			return nil, fmt.Errorf("reflect.%s expects 2 arguments, got %d", op, len(args))
+		}
+		channel, ok, message := reflectCurrentValueArg(args[0], op)
+		if !ok {
+			return failure(message), nil
+		}
+		value, ok, message := reflectCurrentValueArg(args[1], op)
+		if !ok {
+			return failure(message), nil
+		}
+		module := reflectRelationModule(ctx)
+		if module == nil || !module.isWaitableTypeName(channel.Type) {
+			return failure("reflect: " + op + " of non-chan Value"), nil
+		}
+		if !try {
+			return ctx.reflectWait([]channelSelectCase{{channel: channel, send: true, value: value}}, nil, -1)
+		}
+		selected, err := waitableTrySendValue(module, channel, value, ctx.batch)
+		if err != nil {
+			return failure(err.Error()), nil
+		}
+		return []vmValue{newBoolValue(selected), newVMValue("String", ""), newBoolValue(true)}, nil
 	}
-	value, ok, message := reflectCurrentValueArg(args[1], "Send")
-	if !ok {
-		return []vmValue{newVMValue("String", message), newVMValue("Bool", false)}, nil
-	}
-	module := reflectRelationModule(ctx)
-	if module == nil || !module.isWaitableTypeName(channel.Type) {
-		return []vmValue{newVMValue("String", "reflect: Send of non-chan Value"), newVMValue("Bool", false)}, nil
-	}
-	return nil, &reflectSendRequest{ctx: intrinsicContext{vm: ctx.vm, module: module, task: ctx.task, batch: ctx.batch}, waitable: channel, value: value}
 }
 
-func reflectValueTryRecv(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
-	if len(args) != 1 {
-		return nil, fmt.Errorf("reflect.value_try_recv expects 1 argument, got %d", len(args))
+func reflectValueRecv(try bool) intrinsicFunc {
+	op := "Recv"
+	if try {
+		op = "TryRecv"
 	}
-	channel, ok, message := reflectCurrentValueArg(args[0], "TryRecv")
-	if !ok {
-		return reflectValueRecvError(message), nil
+	return func(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
+		if len(args) != 1 {
+			return nil, fmt.Errorf("reflect.%s expects 1 argument, got %d", op, len(args))
+		}
+		channel, ok, message := reflectCurrentValueArg(args[0], op)
+		if !ok {
+			return reflectValueRecvError(message), nil
+		}
+		module := reflectRelationModule(ctx)
+		if module == nil || !module.isWaitableTypeName(channel.Type) {
+			return reflectValueRecvError("reflect: " + op + " of non-chan Value"), nil
+		}
+		value, received, closed, err := waitableTryRecvValue(module, channel, ctx.batch)
+		if err != nil {
+			return reflectValueRecvError(err.Error()), nil
+		}
+		if received || closed {
+			return reflectRecvResult(ctx, value, received), nil
+		}
+		if try {
+			return []vmValue{zeroReflectValueValue(), newBoolValue(false), newVMValue("String", ""), newBoolValue(true)}, nil
+		}
+		return ctx.reflectWait([]channelSelectCase{{channel: channel}}, nil, -1)
 	}
-	module := reflectRelationModule(ctx)
-	if module == nil || !module.isWaitableTypeName(channel.Type) {
-		return reflectValueRecvError("reflect: TryRecv of non-chan Value"), nil
-	}
-	value, received, closed, err := waitableTryRecvValue(module, channel, ctx.batch)
-	if err != nil {
-		return reflectValueRecvError(err.Error()), nil
-	}
-	if !received && !closed {
-		return []vmValue{zeroReflectValueValue(), newVMValue("Bool", false), newVMValue("String", ""), newVMValue("Bool", true)}, nil
-	}
+}
+
+func reflectRecvResult(ctx intrinsicContext, value vmValue, received bool) []vmValue {
 	snapshot, err := reflectValueSnapshot(ctx, value)
 	if err != nil {
-		return reflectValueRecvError(err.Error()), nil
+		return reflectValueRecvError(err.Error())
 	}
-	return []vmValue{snapshot, newVMValue("Bool", received), newVMValue("String", ""), newVMValue("Bool", true)}, nil
+	return []vmValue{snapshot, newBoolValue(received), newVMValue("String", ""), newBoolValue(true)}
 }
 
-func reflectValueTrySend(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
-	if len(args) != 2 {
-		return nil, fmt.Errorf("reflect.value_try_send expects 2 arguments, got %d", len(args))
-	}
-	channel, ok, message := reflectCurrentValueArg(args[0], "TrySend")
-	if !ok {
-		return reflectTrySendError(message), nil
-	}
-	value, ok, message := reflectCurrentValueArg(args[1], "TrySend")
-	if !ok {
-		return reflectTrySendError(message), nil
-	}
-	module := reflectRelationModule(ctx)
-	if module == nil || !module.isWaitableTypeName(channel.Type) {
-		return reflectTrySendError("reflect: TrySend of non-chan Value"), nil
-	}
-	selected, err := waitableTrySendValue(module, channel, value, ctx.batch)
-	if err != nil {
-		return reflectTrySendError(err.Error()), nil
-	}
-	return []vmValue{newVMValue("Bool", selected), newVMValue("String", ""), newVMValue("Bool", true)}, nil
+func reflectValueRecvError(message string) []vmValue {
+	return []vmValue{zeroReflectValueValue(), newBoolValue(false), newVMValue("String", message), newBoolValue(false)}
+}
+
+func reflectChannelStatus(message string) []vmValue {
+	return []vmValue{newVMValue("String", message), newBoolValue(message == "")}
 }
 
 func reflectTrySendError(message string) []vmValue {
@@ -114,14 +125,14 @@ func reflectValueClose(ctx intrinsicContext, args []vmValue) ([]vmValue, error) 
 	}
 	channel, ok, message := reflectCurrentValueArg(args[0], "Close")
 	if !ok {
-		return []vmValue{newVMValue("String", message), newVMValue("Bool", false)}, nil
+		return reflectChannelStatus(message), nil
 	}
 	module := reflectRelationModule(ctx)
 	if module == nil || !module.isWaitableTypeName(channel.Type) {
-		return []vmValue{newVMValue("String", "reflect: Close of non-chan Value"), newVMValue("Bool", false)}, nil
+		return reflectChannelStatus("reflect: Close of non-chan Value"), nil
 	}
 	if err := waitableCloseValue(module, channel); err != nil {
-		return []vmValue{newVMValue("String", err.Error()), newVMValue("Bool", false)}, nil
+		return reflectChannelStatus(err.Error()), nil
 	}
-	return []vmValue{newVMValue("String", ""), newVMValue("Bool", true)}, nil
+	return reflectChannelStatus(""), nil
 }

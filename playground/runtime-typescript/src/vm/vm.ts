@@ -16,6 +16,7 @@ import {
 } from "./instructions";
 import {
   CONTRACT,
+  ChannelDir,
   Kind,
   Opcode,
   ReflectOp,
@@ -52,7 +53,6 @@ import {
   type PreparedFunction,
   type PreparedInstruction,
   type PreparedModule,
-  type PreparedSelectCase,
   type PreparedTypeDispatch,
 } from "./program";
 import {
@@ -83,6 +83,7 @@ import {
   runtimeFields,
   selectMethod,
   nilValue,
+  pointerType,
   primitive,
   setIndex,
   snapshot,
@@ -140,6 +141,18 @@ function isIntegerPrimitive(kind: number | undefined): kind is number {
     kind <= PrimitiveKind.PrimitiveUintptr
   );
 }
+
+function indexFromBits(bits: Uint32Array, operation: "address" | "index"): number {
+  const high = bits[1]!;
+  if (high > 0x1f_ffff)
+    fail(
+      operation === "address" ? "slice index out of range" : "index out of range",
+      operation,
+      "panic",
+    );
+  return high * 0x1_0000_0000 + bits[0]!;
+}
+
 const EMPTY_CAPTURES: Address[] = [];
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder("utf-8", { ignoreBOM: true });
@@ -340,29 +353,30 @@ function localValue(slot: LocalSlot): Value {
   return isLocalCell(slot) ? slot.read() : slot;
 }
 
+interface ChannelCase {
+  channel: Value;
+  send?: Value;
+  // reflect.Select can skip invalid channels and a default case.
+  originalIndex?: number;
+}
+
+interface ChannelSelection {
+  kind: "send" | "receive" | "select" | "reflectSelect" | "reflectReceive" | "reflectSend";
+  instruction: PreparedInstruction;
+  cases: ChannelCase[];
+  fallback?: number | undefined;
+}
+
 interface Task {
   readonly id: number;
   readonly scope: number;
   frames: Frame[];
   state: "runnable" | "blocked" | "done" | "failed" | "canceled";
   blocked?:
-    | { kind: "send"; channel: Channel; value: Cell }
-    | {
-        kind: "receive";
-        channel: Channel;
-        outputs: readonly number[];
-        receiveOK: boolean;
-        reflected?: boolean;
-      }
-    | { kind: "select" }
-    | {
-        kind: "reflectSelect";
-        cases: ReflectedSelectCase[];
-        outputs: readonly number[];
-        memory?: GuestControlLease;
-      }
+    | (ChannelSelection & { memory: GuestControlLease })
+    | { kind: "mutex"; mutex: TypedChannel }
     | { kind: "ffi"; id: number };
-  error?: VMError;
+  pendingError?: VMError;
   memory?: GuestControlLease;
   /** Logical fuel paid for the current fused micro-op before it commits. */
   chargedInstructionSteps?: number;
@@ -424,14 +438,6 @@ interface ReflectedView {
   settable: boolean;
   interfaceable: boolean;
   embeddedReadOnly: boolean;
-}
-
-interface ReflectedSelectCase {
-  index: number;
-  channel?: Cell;
-  send?: Cell;
-  receive: boolean;
-  default: boolean;
 }
 
 interface MapIteratorState {
@@ -592,6 +598,7 @@ export class VirtualMachine {
    * record when retainReflectedType observes that publication. */
   private readonly pendingReflectedTypes = new Set<string>();
   private dynamicTypeBytes = 0;
+  private selectState = 0x9e37_79b9_7f4a_7c15n;
   private debugStepDepth = Infinity;
   private debugStepInstruction = false;
   private readonly debugBreakpoints = new Set<string>();
@@ -1629,13 +1636,10 @@ export class VirtualMachine {
         node: "",
       }),
     );
+    // Capture addresses have a known storage type. Registering them as
+    // guest-created types would make frame admission depend on GC timing.
     const captures = fn.captures.map((address) =>
-      this.ownedType(
-        this.dynamicType(registry, {
-          kind: Kind.Pointer,
-          elem: dereference(address).type,
-        }),
-      ),
+      this.ownedType(pointerType(storageAddress(address)?.type ?? dereference(address).type)),
     );
     const size = captures.length * 24 + 32;
     const bytes = new Uint8Array(size);
@@ -1917,7 +1921,9 @@ export class VirtualMachine {
       throw new VMError("closure capture count mismatch", "invalid_call", fn.id);
     const profileKey = this.options.profile ? `${fn.module.path}.${fn.id}` : "";
     const prepared = this.preparedFrameLayout(fn);
-    const guestFrameBytes = BigInt(STORAGE_COST.frame_header) + prepared.logical;
+    const guestFrameBytes =
+      BigInt(STORAGE_COST.frame_header + captures.length * STORAGE_COST.reference) +
+      prepared.logical;
     const reservation = this.reserveControl(guestFrameBytes);
     const storage = this.acquireFrameStorage(fn);
     const storageBytes =
@@ -2062,7 +2068,8 @@ export class VirtualMachine {
         task.state === "runnable" &&
         !this.paused
       ) {
-        const fastFrame = task.frames[task.frames.length - 1];
+        const fastFrame =
+          task.pendingError || task.blocked ? undefined : task.frames[task.frames.length - 1];
         const fastCost =
           (fastFrame?.scalarOperations[fastFrame.pc * ScalarField.Width + ScalarField.Cost] ??
             0) >>> 0;
@@ -2091,7 +2098,13 @@ export class VirtualMachine {
             continue;
           }
         }
-        if (!task.chargedInstructionSteps && this.shouldStopBeforeInstruction(task)) break;
+        if (
+          !task.pendingError &&
+          !task.blocked &&
+          !task.chargedInstructionSteps &&
+          this.shouldStopBeforeInstruction(task)
+        )
+          break;
         const beforeSteps = this.steps;
         const beforeOverflow = this.stepsOverflow;
         let counted = false;
@@ -2257,11 +2270,28 @@ export class VirtualMachine {
   }
 
   private step(task: Task): boolean {
+    if (task.pendingError) {
+      const error = task.pendingError;
+      delete task.pendingError;
+      throw error;
+    }
     if (!task.frames.length) {
       this.completeTask(task, []);
       return false;
     }
     const frame = task.frames[task.frames.length - 1]!;
+    const waiting = task.blocked;
+    if (waiting && "cases" in waiting) {
+      // A closed channel wakes every waiter. Recheck all branches without
+      // charging the instruction again or pairing with our own registration.
+      this.unregisterSelection(task, waiting);
+      try {
+        if (!this.trySelect(frame, waiting)) invalid("closed channel is not ready", "select");
+      } finally {
+        this.unblock(task);
+      }
+      return false;
+    }
     if (frame.returning) {
       this.finishFrame(task, frame);
       return false;
@@ -2293,7 +2323,7 @@ export class VirtualMachine {
       return true;
     }
     delete task.chargedInstructionSteps;
-    const instructionPC = frame.pc++;
+    frame.pc++;
     if (frame.profileKey) {
       const name = instruction.extension?.key ?? instruction.name;
       this.opcodeProfile.set(name, (this.opcodeProfile.get(name) ?? 0n) + 1n);
@@ -2307,10 +2337,7 @@ export class VirtualMachine {
       if (task.state === "runnable" && task.frames[task.frames.length - 1] === frame)
         delete frame.rootPC;
     }
-    // A suspended instruction may rewind its PC to retry after wakeup. Its
-    // inputs remain live until that instruction actually completes.
-    if (task.state !== "blocked" || frame.pc !== instructionPC)
-      for (const slot of instruction.operands.release) this.clearFrameSlot(frame, slot);
+    for (const slot of instruction.operands.release) this.clearFrameSlot(frame, slot);
     return true;
   }
 
@@ -2705,13 +2732,10 @@ export class VirtualMachine {
       const target = instruction.output0!;
       const destination = this.outputBank(frame, target);
       if (destination && frame.localBank.readIntegerBits(address.index, frame.integerScratch, 0)) {
-        const low = frame.integerScratch[0]!,
-          high = frame.integerScratch[1]!;
-        if (high > 0x1fffff) fail("slice index out of range", "address", "panic");
         if (
           frame.localBank.writeSliceAddress(
             address.local,
-            high * 0x100000000 + low,
+            indexFromBits(frame.integerScratch, "address"),
             address.stride,
             destination,
             target & ~LOCAL_OUTPUT,
@@ -2720,20 +2744,32 @@ export class VirtualMachine {
           return;
       }
     }
-    if (instruction.elementAccess || instruction.indirectAccess) {
+    const access = instruction.elementAccess ?? instruction.indirectAccess;
+    if (access) {
       const source = this.operandBank(frame, instruction.input0!);
       if (source) {
-        const access = instruction.elementAccess ?? instruction.indirectAccess!;
-        if (instruction.opcode === Opcode.store_indirect) {
+        const index = instruction.input0![1];
+        const { primitive, width } = access;
+        let element: number | undefined;
+        if (instruction.elementAccess) {
+          this.integerOperandBits(frame, instruction.input1!, 0);
+          element = indexFromBits(frame.integerScratch, "index");
+        }
+        if (
+          instruction.opcode === Opcode.store_indirect ||
+          instruction.opcode === Opcode.store_index
+        ) {
+          const value =
+            element === undefined ? instruction.input1! : instruction.operands.inputs[2]!;
           let scalar = 0;
-          if (isIntegerPrimitive(access.primitive))
-            this.integerOperandBits(frame, instruction.input1!, 0);
-          else scalar = Number(this.scalarOperand(frame, instruction.input1!));
+          if (isIntegerPrimitive(primitive)) this.integerOperandBits(frame, value, 0);
+          else scalar = Number(this.scalarOperand(frame, value));
           if (
-            source.writePointer(
-              instruction.input0![1],
-              access.primitive,
-              access.width,
+            source.writeIndirectScalar(
+              index,
+              element,
+              primitive,
+              width,
               frame.integerScratch[0]!,
               frame.integerScratch[1]!,
               scalar,
@@ -2744,30 +2780,11 @@ export class VirtualMachine {
           const target = instruction.output0!;
           const destination = this.outputBank(frame, target);
           if (destination) {
-            if (instruction.elementAccess) {
-              this.integerOperandBits(frame, instruction.input1!, 0);
-              const low = frame.integerScratch[0]!,
-                high = frame.integerScratch[1]!;
-              if (high > 0x1fffff) fail("index out of range", "index", "panic");
-              if (
-                source.readElement(
-                  instruction.input0![1],
-                  high * 0x100000000 + low,
-                  access.primitive,
-                  access.width,
-                  destination,
-                  target & ~LOCAL_OUTPUT,
-                )
-              )
-                return;
-            } else if (
-              source.readPointer(
-                instruction.input0![1],
-                access.primitive,
-                access.width,
-                destination,
-                target & ~LOCAL_OUTPUT,
-              )
+            const slot = target & ~LOCAL_OUTPUT;
+            if (
+              element === undefined
+                ? source.readPointer(index, primitive, width, destination, slot)
+                : source.readElement(index, element, primitive, width, destination, slot)
             )
               return;
           }
@@ -2865,10 +2882,7 @@ export class VirtualMachine {
             : undefined;
       if (bank) {
         this.integerOperandBits(frame, instruction.input1!, 0);
-        const low = frame.integerScratch[0]!,
-          high = frame.integerScratch[1]!;
-        if (high > 0x1fffff) fail("index out of range", "index", "panic");
-        const index = high * 0x100000000 + low;
+        const index = indexFromBits(frame.integerScratch, "index");
         const count = bank.readString(
           slot,
           index,
@@ -2953,9 +2967,20 @@ export class VirtualMachine {
       case Opcode.type_dispatch:
         this.typeDispatch(frame, instruction.typeDispatch!);
         return;
-      case Opcode.select:
-        this.select(task, frame, instruction);
+      case Opcode.select: {
+        const cases = instruction.selectCases!.map((item): ChannelCase => {
+          const channel = localValue(this.frameLocal(frame, item.channel));
+          if (item.send === undefined) return { channel };
+          return { channel, send: localValue(this.frameLocal(frame, item.send)) };
+        });
+        this.select(task, frame, {
+          kind: "select",
+          instruction,
+          cases,
+          fallback: instruction.selectDefault ? -1 : undefined,
+        });
         return;
+      }
       case Opcode.zero:
         this.outputOne(frame, instruction, zero(this.outputType(frame, instruction.output0!)));
         return;
@@ -3222,21 +3247,18 @@ export class VirtualMachine {
         return;
       }
       case Opcode.waitable_send:
-        this.send(task, input0!, input1!);
+        this.select(task, frame, {
+          kind: "send",
+          instruction,
+          cases: [{ channel: input0!, send: input1! }],
+        });
         return;
       case Opcode.waitable_recv:
       case Opcode.waitable_recv_ok:
-        this.receive(
-          task,
-          frame,
-          instruction,
-          input0!,
-          instruction.opcode === Opcode.waitable_recv_ok,
-        );
+        this.select(task, frame, { kind: "receive", instruction, cases: [{ channel: input0! }] });
         return;
       case Opcode.waitable_close:
         this.closeChannel(input0!);
-        this.wakeSelects();
         return;
       case Opcode.init_module:
         this.initializeModule(task, frame, instruction.modulePath!);
@@ -3299,7 +3321,6 @@ export class VirtualMachine {
         const timer = this.timers.get(channel);
         if (timer) {
           this.closeChannel(timer.signal);
-          this.wakeSelects();
           this.releaseTimer(channel, timer);
         }
         this.outputOne(frame, instruction, boolValue(frame.fn.module.registry, Boolean(timer)));
@@ -3315,8 +3336,14 @@ export class VirtualMachine {
       case Opcode.mutex_unlock: {
         const mutex = this.mutex(input0!);
         if (mutex.length === 0) fail("unlock of unlocked mutex", instruction.name, "panic");
+        // Transfer the held token directly to a waiter on this mutex.
+        for (const waiter of this.tasks.values()) {
+          if (waiter.blocked?.kind === "mutex" && waiter.blocked.mutex === mutex) {
+            this.unblock(waiter);
+            return;
+          }
+        }
         mutex.shift();
-        this.wakeSelects();
         return;
       }
       case Opcode.mutex_lock: {
@@ -3325,8 +3352,7 @@ export class VirtualMachine {
           mutex.push(boolValue(frame.fn.module.registry, true));
           return;
         }
-        frame.pc--;
-        this.block(task, { kind: "select" });
+        this.block(task, { kind: "mutex", mutex });
         return;
       }
       case Opcode.get_path:
@@ -4124,7 +4150,7 @@ export class VirtualMachine {
 
   private createChannel(type: RuntimeType, capacity: number): TypedChannel {
     this.checkSequence(capacity, "make_waitable");
-    const element = this.channelElement(type);
+    const element = this.elementType(type);
     const channel = new TypedChannel(this.storageOwner, this.ownedType(element), capacity);
     this.channelHandles.set(channel, channel.handle);
     this.channelsByHandle.set(`${channel.handle.slot}:${channel.handle.generation}`, channel);
@@ -4280,9 +4306,7 @@ export class VirtualMachine {
         : (value.value as SliceValue).length;
     if (value.kind === "map" && !wantCapacity) return (value.value as TypedMap).size;
     if (value.kind === "channel")
-      return wantCapacity
-        ? (value.value as Channel).capacity
-        : (value.value as Channel).queue.length;
+      return wantCapacity ? (value.value as Channel).capacity : (value.value as Channel).length;
     invalid("value has no length", wantCapacity ? "cap" : "len");
   }
 
@@ -4689,7 +4713,10 @@ export class VirtualMachine {
     if (a.registry.identical(a, b)) return true;
     if (a.ref.kind !== Kind.Waitable || b.ref.kind !== Kind.Waitable) return false;
     const direction = a.dynamic?.direction ?? a.registry.node(a)?.direction;
-    return direction === 1 && a.registry.identical(this.elementType(a), this.elementType(b));
+    return (
+      direction === ChannelDir.ChannelBoth &&
+      a.registry.identical(this.elementType(a), this.elementType(b))
+    );
   }
 
   private methodOwner(type: RuntimeType, program?: Program): RuntimeType {
@@ -4818,178 +4845,93 @@ export class VirtualMachine {
     this.createTask(task.scope, fn, args, fnValue.captures, revision);
   }
 
-  private trySend(channelValue: Value, value: Value): boolean {
-    const channel = this.channel(channelValue);
-    if (channel.closed) fail("send on closed channel", "send", "panic");
-    const receiverIndex = channel.receivers.findIndex(
-      (id) => this.tasks.get(id)?.state === "blocked",
-    );
-    if (receiverIndex >= 0) {
-      const receiver = this.tasks.get(channel.receivers[receiverIndex]!)!;
-      const blocked = receiver.blocked;
-      if (blocked?.kind === "receive") {
-        const frame = receiver.frames[receiver.frames.length - 1]!;
-        const values = blocked.reflected
-          ? [
-              this.reflectValue(
-                frame,
-                this.outputType(frame, blocked.outputs[0]!),
-                this.ownedView(value),
-              ),
-              boolValue(frame.fn.module.registry, true),
-              stringValue(frame.fn.module.registry, new Uint8Array()),
-              boolValue(frame.fn.module.registry, true),
-            ]
-          : [cloneValue(value)];
-        if (blocked.receiveOK && !blocked.reflected)
-          values.push(boolValue(frame.fn.module.registry, true));
-        this.outputs(frame, blocked.outputs, values);
-        channel.receivers.splice(receiverIndex, 1);
-        this.unblock(receiver);
-      }
-      this.wakeSelects();
-      return true;
-    }
-    if (channel.queue.length < channel.capacity) {
-      const queued = cloneValue(value);
-      channel.queue.push(queued);
-
-      this.wakeSelects();
-      return true;
-    }
-    return false;
-  }
-
-  private send(task: Task, channelValue: Value, value: Value): void {
-    if (this.trySend(channelValue, value)) return;
-    const channel = this.channel(channelValue);
-    const queued = this.managedCell(value);
-    channel.senders.push({ task: task.id, value: queued });
-
-    this.block(task, { kind: "send", channel, value: queued });
-    this.wakeSelects();
-  }
-
-  private receive(
-    task: Task,
-    frame: Frame,
-    instruction: PreparedInstruction,
-    channelValue: Value,
-    receiveOK: boolean,
-  ): void {
-    const channel = this.channel(channelValue);
-    const received = this.tryReceive(channelValue);
-    if (received) {
-      const values = [received[0]];
-      if (receiveOK) values.push(boolValue(frame.fn.module.registry, received[1]));
-      this.outputs(frame, instruction.operands.outputs, values);
-      return;
-    }
-    if (channel.closed) {
-      const values = [zero(this.channelElement(channelValue.type))];
-      if (receiveOK) values.push(boolValue(frame.fn.module.registry, false));
-      this.outputs(frame, instruction.operands.outputs, values);
-      return;
-    }
-    channel.receivers.push(task.id);
-    this.block(task, {
-      kind: "receive",
-      channel,
-      outputs: instruction.operands.outputs,
-      receiveOK,
-    });
-    this.wakeSelects();
-  }
-
-  private tryReceive(channelValue: Value): [Value, boolean] | undefined {
-    const channel = this.channel(channelValue);
-    if (channel.queue.length) {
-      const sender = channel.senders[0];
-      const value = channel.queue.shift(sender?.value.read())!;
-      if (sender) {
-        channel.senders.shift();
-        const task = this.tasks.get(sender.task);
-        if (task) {
-          this.unblock(task);
-        }
-      }
-
-      this.wakeSelects();
-      return [value, true];
-    }
-    const sender = channel.senders.shift();
-    if (sender) {
-      this.allocationRoots.push(sender.value.managedHandle!);
-      const task = this.tasks.get(sender.task);
-      if (task) {
-        this.unblock(task);
-      }
-
-      this.wakeSelects();
-      return [sender.value.read(), true];
-    }
-    if (channel.closed) return [zero(this.channelElement(channelValue.type)), false];
-    return undefined;
-  }
-
-  private canReceive(value: Value): boolean {
-    if (value.kind === "nil") return false;
-    const channel = this.channel(value);
-    return channel.closed || channel.queue.length > 0 || channel.senders.length > 0;
-  }
-
-  private canSend(value: Value): boolean {
-    if (value.kind === "nil") return false;
-    const channel = this.channel(value);
-    return (
-      !channel.closed && (channel.queue.length < channel.capacity || channel.receivers.length > 0)
-    );
-  }
-
-  private closeChannel(value: Value): void {
-    const channel = this.channel(value);
-    if (channel.closed) fail("close of closed channel", "close", "panic");
-    channel.closed = true;
-    for (const id of channel.receivers.splice(0)) {
-      const task = this.tasks.get(id);
-      const blocked = task?.blocked;
-      if (task && blocked?.kind === "receive") {
-        const frame = task.frames[task.frames.length - 1]!;
-        const element = zero(this.channelElement(value.type));
-        const values = blocked.reflected
-          ? [
-              this.reflectValue(
-                frame,
-                this.outputType(frame, blocked.outputs[0]!),
-                this.ownedView(element),
-              ),
-              boolValue(frame.fn.module.registry, false),
-              stringValue(frame.fn.module.registry, new Uint8Array()),
-              boolValue(frame.fn.module.registry, true),
-            ]
-          : [element];
-        if (blocked.receiveOK && !blocked.reflected)
-          values.push(boolValue(frame.fn.module.registry, false));
-        this.outputs(frame, blocked.outputs, values);
-        this.unblock(task);
-      }
-    }
-    for (const sender of channel.senders.splice(0)) {
-      const senderTask = this.tasks.get(sender.task);
-      if (senderTask)
-        this.failTask(senderTask, new VMError("send on closed channel", "panic", "send"));
-    }
-  }
-
   private channel(value: Value): Channel {
-    if (value.kind === "nil")
-      fail("operation on nil channel would block forever", "channel", "deadlock");
     if (value.kind !== "channel") invalid("expected channel", "channel");
     return value.value as Channel;
   }
 
-  private channelElement(type: RuntimeType): RuntimeType {
-    return this.elementType(type);
+  private checkChannelDirection(type: RuntimeType, use: "receive" | "send" | "make"): void {
+    const underlying = type.registry.underlying(type);
+    if (underlying.ref.kind !== Kind.Waitable)
+      fail("reflect: expected channel", "channel", "reflect");
+    const direction =
+      underlying.dynamic?.direction ?? underlying.registry.node(underlying)?.direction;
+    if (
+      direction === ChannelDir.ChannelBoth ||
+      (use === "receive" && direction === ChannelDir.ChannelReceive) ||
+      (use === "send" && direction === ChannelDir.ChannelSend)
+    )
+      return;
+    fail("reflect: channel direction mismatch", "channel", "reflect");
+  }
+
+  private reflectSendValue(channel: Value, argument: Value): Value {
+    this.checkChannelDirection(channel.type, "send");
+    const send = this.reflectedView(argument).current;
+    const element = this.elementType(channel.type);
+    if (!send || !this.assignableType(send.type, element))
+      fail("reflect: value is not assignable to channel element", "send", "reflect");
+    return this.coerceForStorage(send, element);
+  }
+
+  private trySend(value: Value, send: Value): boolean {
+    if (value.kind === "nil") return false;
+    const channel = this.channel(value);
+    if (channel.closed) fail("send on closed channel", "send", "panic");
+    const receiver = channel.receivers.entries().next().value;
+    if (receiver) {
+      this.completePeer(receiver, send);
+      return true;
+    }
+    if (channel.length >= channel.capacity) return false;
+    channel.push(send);
+    return true;
+  }
+
+  private tryReceive(value: Value): [Value, boolean] | undefined {
+    if (value.kind === "nil") return undefined;
+    const channel = this.channel(value);
+    const sender = !channel.closed && channel.senders.entries().next().value;
+    if (sender) {
+      const waiting = this.tasks.get(sender[0])!.blocked as ChannelSelection;
+      const sent = waiting.cases[sender[1]]!.send!;
+      // A full ring consumes its head and stores the waiting value atomically.
+      const received = channel.length ? channel.shift(sent)! : sent;
+      for (const handle of this.referencesInValue(received)) this.allocationRoots.push(handle);
+      this.completePeer(sender);
+      return [received, true];
+    }
+    if (channel.length) return [channel.shift()!, true];
+    if (channel.closed) return [zero(this.elementType(value.type)), false];
+    return undefined;
+  }
+
+  private completePeer([id, index]: [number, number], received?: Value): void {
+    const task = this.tasks.get(id)!;
+    const waiting = task.blocked as ChannelSelection;
+    this.unregisterSelection(task, waiting);
+    try {
+      this.finishSelect(task.frames.at(-1)!, waiting, index, received, received !== undefined);
+      this.unblock(task);
+    } catch (error) {
+      // A failure publishing the result belongs to the waiting task.
+      this.unblock(task, toVMError(error));
+    }
+  }
+
+  private closeChannel(value: Value): void {
+    if (value.kind === "nil") fail("close of nil channel", "close", "panic");
+    const channel = this.channel(value);
+    if (channel.closed) fail("close of closed channel", "close", "panic");
+    channel.closed = true;
+    for (const queue of [channel.receivers, channel.senders]) {
+      for (const id of queue.keys()) {
+        const task = this.tasks.get(id)!;
+        if (task.state !== "blocked") continue;
+        task.state = "runnable";
+        this.runnable.push(id);
+      }
+    }
   }
 
   private block(task: Task, blocked: NonNullable<Task["blocked"]>): void {
@@ -5000,7 +4942,10 @@ export class VirtualMachine {
   private releaseBlocked(task: Task): void {
     const blocked = task.blocked;
     if (!blocked) return;
-    if (blocked.kind === "reflectSelect") blocked.memory?.release();
+    if ("cases" in blocked) {
+      this.unregisterSelection(task, blocked);
+      blocked.memory.release();
+    }
     if (blocked.kind === "ffi") {
       const pending = this.pendingHost.get(blocked.id);
       if (pending && !pending.cancelSent) {
@@ -5013,159 +4958,141 @@ export class VirtualMachine {
     delete task.blocked;
   }
 
-  private unblock(task: Task): void {
-    if (task.state !== "blocked") return;
-    const frame = task.frames[task.frames.length - 1];
+  private unblock(task: Task, error?: VMError): void {
+    if (task.blocked && "cases" in task.blocked) task.blocked.memory.release();
+    if (error) task.pendingError = error;
+    const frame = task.frames.at(-1);
     if (frame) delete frame.rootPC;
-    task.state = "runnable";
     delete task.blocked;
-    this.runnable.push(task.id);
+    if (task.state === "blocked") {
+      task.state = "runnable";
+      this.runnable.push(task.id);
+    }
   }
 
-  private select(task: Task, frame: Frame, instruction: PreparedInstruction): void {
-    const cases = instruction.selectCases!;
-    for (let index = 0; index < cases.length; index++) {
-      const selected = cases[index]!;
-      const channelIndex = selected.channel;
-      const channelValue = localValue(this.frameLocal(frame, channelIndex));
-      if (selected.send !== undefined) {
-        if (!this.canSend(channelValue)) continue;
-        const sendIndex = selected.send;
-        this.send(task, channelValue, localValue(this.frameLocal(frame, sendIndex)));
-      } else {
-        if (!this.canReceive(channelValue)) continue;
-        const received = this.tryReceive(channelValue)!;
-        if (selected.value !== undefined) {
-          const local = selected.value;
-          this.setLocal(frame, local, received[0]);
-        }
-        if (selected.ok !== undefined) {
-          const local = selected.ok;
-          this.setLocal(frame, local, boolValue(frame.fn.module.registry, received[1]));
-        }
+  private unregisterSelection(task: Task, operation: ChannelSelection): void {
+    for (const item of operation.cases) {
+      if (item.channel.kind === "nil") continue;
+      const channel = this.channel(item.channel);
+      (item.send ? channel.senders : channel.receivers).delete(task.id);
+    }
+  }
+
+  private select(task: Task, frame: Frame, operation: ChannelSelection): void {
+    const { cases } = operation;
+    const perCase = STORAGE_COST.control_record + 3 * STORAGE_COST.dynamic;
+    const memory = this.reserveControl(
+      BigInt(STORAGE_COST.control_record + cases.length * perCase),
+    ).commit();
+    try {
+      if (this.trySelect(frame, operation)) return;
+      // Snapshot sends before publishing any registration. A failed copy
+      // must leave no channel pointing to a partially parked task.
+      for (const item of cases) if (item.send) item.send = cloneValue(item.send);
+      for (const [index, item] of cases.entries()) {
+        if (item.channel.kind === "nil") continue;
+        const channel = this.channel(item.channel);
+        const queue = item.send ? channel.senders : channel.receivers;
+        if (!queue.has(task.id)) queue.set(task.id, index);
       }
-      this.setLocal(
-        frame,
-        instruction.selectIndex!,
-        intValue(frame.fn.module.registry, BigInt(index)),
-      );
-      return;
-    }
-    if (this.pairSelect(task, frame, instruction, cases)) return;
-    if (instruction.selectDefault) {
-      this.setLocal(frame, instruction.selectIndex!, intValue(frame.fn.module.registry, -1n));
-      return;
-    }
-    frame.pc--;
-    this.block(task, { kind: "select" });
-  }
-
-  private wakeSelects(): void {
-    for (const task of [...this.tasks.values()]) {
-      if (task.blocked?.kind === "select") this.unblock(task);
-      else if (task.blocked?.kind === "reflectSelect") {
-        const blocked = task.blocked;
-        const frame = task.frames[task.frames.length - 1]!;
-        for (const item of blocked.cases) {
-          if (item.channel) this.allocationRoots.push(item.channel.managedHandle!);
-          if (item.send) this.allocationRoots.push(item.send.managedHandle!);
-        }
-        delete task.blocked;
-        task.state = "runnable";
-        if (this.completeReflectSelect(frame, blocked.outputs, blocked.cases)) {
-          blocked.memory?.release();
-          this.runnable.push(task.id);
-        } else {
-          task.state = "blocked";
-          task.blocked = blocked;
-        }
-      }
+      this.block(task, { ...operation, memory });
+    } finally {
+      if (!task.blocked) memory.release();
     }
   }
 
-  private completeReflectSelect(
-    frame: Frame,
-    outputs: readonly number[],
-    cases: ReflectedSelectCase[],
-  ): boolean {
-    const selected = (index: number, value: Value | undefined, ok: boolean): boolean => {
-      this.outputs(frame, outputs, [
-        intValue(frame.fn.module.registry, BigInt(index)),
-        value
-          ? this.reflectValue(frame, this.outputType(frame, outputs[1]!), this.ownedView(value))
-          : zero(this.outputType(frame, outputs[1]!)),
-        boolValue(frame.fn.module.registry, ok),
-        stringValue(frame.fn.module.registry, new Uint8Array()),
-        boolValue(frame.fn.module.registry, true),
-      ]);
+  private trySelect(frame: Frame, operation: ChannelSelection): boolean {
+    const { cases } = operation;
+    const ready: number[] = [];
+    for (const [index, item] of cases.entries()) {
+      if (item.channel.kind === "nil") continue;
+      const channel = this.channel(item.channel);
+      if (
+        channel.closed ||
+        (item.send
+          ? channel.receivers.size > 0 || channel.length < channel.capacity
+          : channel.senders.size > 0 || channel.length > 0)
+      )
+        ready.push(index);
+    }
+    if (!ready.length) {
+      if (operation.fallback === undefined) return false;
+      this.finishSelect(frame, operation, -1);
       return true;
-    };
-    for (const item of cases) {
-      if (!item.channel || item.default) continue;
-      if (item.receive) {
-        const received = this.tryReceive(item.channel.read());
-        if (received) return selected(item.index, received[0], received[1]);
-      } else if (item.send && this.trySend(item.channel.read(), item.send.read())) {
-        return selected(item.index, undefined, false);
-      }
     }
-    const fallback = cases.find((item) => item.default);
-    return fallback ? selected(fallback.index, undefined, false) : false;
+
+    // Advance the same per-instance sequence as the Go and Rust schedulers.
+    let choice = 0;
+    if (ready.length > 1) {
+      let state = this.selectState;
+      state ^= BigInt.asUintN(64, state << 13n);
+      state ^= state >> 7n;
+      this.selectState = state ^ BigInt.asUintN(64, state << 17n);
+      choice = Number(this.selectState % BigInt(ready.length));
+    }
+    const index = ready[choice]!;
+    const item = cases[index]!;
+    if (item.send) {
+      if (
+        (operation.kind === "reflectSelect" || operation.kind === "reflectSend") &&
+        this.channel(item.channel).closed
+      ) {
+        this.reflectFailure(frame, operation.instruction, "send on closed channel");
+        return true;
+      }
+      this.trySend(item.channel, item.send);
+      this.finishSelect(frame, operation, index);
+    } else {
+      const [value, ok] = this.tryReceive(item.channel)!;
+      this.finishSelect(frame, operation, index, value, ok);
+    }
+    return true;
   }
 
-  private pairSelect(
-    task: Task,
+  private finishSelect(
     frame: Frame,
-    instruction: PreparedInstruction,
-    cases: readonly PreparedSelectCase[],
-  ): boolean {
-    for (let index = 0; index < cases.length; index++) {
-      const selected = cases[index]!;
-      const channelValue = localValue(this.frameLocal(frame, selected.channel));
-      if (channelValue.kind !== "channel" || (channelValue.value as Channel).capacity !== 0)
-        continue;
-      for (const other of this.tasks.values()) {
-        if (other.id === task.id || other.blocked?.kind !== "select") continue;
-        const otherFrame = other.frames[other.frames.length - 1]!;
-        const otherInstruction = otherFrame.fn.instructions[otherFrame.pc];
-        if (!otherInstruction || otherInstruction.opcode !== Opcode.select) continue;
-        const otherCases = otherInstruction.selectCases!;
-        for (let otherIndex = 0; otherIndex < otherCases.length; otherIndex++) {
-          const candidate = otherCases[otherIndex]!;
-          if ((selected.send !== undefined) === (candidate.send !== undefined)) continue;
-          const otherChannel = localValue(this.frameLocal(otherFrame, candidate.channel));
-          if (otherChannel.kind !== "channel" || otherChannel.value !== channelValue.value)
-            continue;
-          const senderFrame = selected.send !== undefined ? frame : otherFrame;
-          const sender = selected.send !== undefined ? selected : candidate;
-          const receiverFrame = selected.send !== undefined ? otherFrame : frame;
-          const receiver = selected.send !== undefined ? candidate : selected;
-          const sent = localValue(this.frameLocal(senderFrame, sender.send!));
-          if (receiver.value !== undefined)
-            this.setLocal(receiverFrame, receiver.value, cloneValue(sent));
-          if (receiver.ok !== undefined)
-            this.setLocal(
-              receiverFrame,
-              receiver.ok,
-              boolValue(receiverFrame.fn.module.registry, true),
-            );
-          this.setLocal(
-            frame,
-            instruction.selectIndex!,
-            intValue(frame.fn.module.registry, BigInt(index)),
-          );
-          this.setLocal(
-            otherFrame,
-            otherInstruction.selectIndex!,
-            intValue(otherFrame.fn.module.registry, BigInt(otherIndex)),
-          );
-          otherFrame.pc++;
-          this.unblock(other);
-          return true;
-        }
+    operation: ChannelSelection,
+    index: number,
+    value?: Value,
+    ok = false,
+  ): void {
+    const { instruction } = operation;
+    const outputs = instruction.operands.outputs;
+    const registry = frame.fn.module.registry;
+    switch (operation.kind) {
+      case "send":
+        return;
+      case "receive":
+        this.outputs(
+          frame,
+          outputs,
+          instruction.opcode === Opcode.waitable_recv_ok
+            ? [value!, boolValue(registry, ok)]
+            : [value!],
+        );
+        return;
+      case "select": {
+        const item = instruction.selectCases![index];
+        if (item?.value !== undefined && value) this.setLocal(frame, item.value, value);
+        if (item?.ok !== undefined) this.setLocal(frame, item.ok, boolValue(registry, ok));
+        this.setLocal(frame, instruction.selectIndex!, intValue(registry, BigInt(index)));
+        return;
       }
     }
-    return false;
+    const results: Value[] = [];
+    if (operation.kind === "reflectSelect")
+      results.push(
+        intValue(registry, BigInt(operation.cases[index]?.originalIndex ?? operation.fallback!)),
+      );
+    if (operation.kind !== "reflectSend") {
+      const type = this.outputType(frame, outputs[results.length]!);
+      results.push(
+        value ? this.reflectValue(frame, type, this.ownedView(value)) : zero(type),
+        boolValue(registry, ok),
+      );
+    }
+    results.push(stringValue(registry, new Uint8Array()), boolValue(registry, true));
+    this.outputs(frame, outputs, results);
   }
 
   private callFFI(
@@ -5679,6 +5606,7 @@ export class VirtualMachine {
             const map = this.createMap(type);
             value = { type, kind: "map", value: map };
           } else if (code === ReflectOp.make_chan) {
+            this.checkChannelDirection(type, "make");
             const channel = this.createChannel(type, asIndex(inputs[1]!));
             value = {
               type,
@@ -5989,88 +5917,64 @@ export class VirtualMachine {
         case ReflectOp.value_recv: {
           const channel = this.reflectedView(inputs[0]!).current;
           if (!channel) fail("reflect: receive on invalid Value", name, "reflect");
+          this.checkChannelDirection(channel.type, "receive");
           const received = this.tryReceive(channel);
-          if (received) {
-            output(
-              this.reflectValue(
-                frame,
-                this.outputType(frame, instruction.operands.outputs[0]!),
-                this.ownedView(received[0]),
-              ),
-              boolValue(frame.fn.module.registry, received[1]),
-              stringValue(frame.fn.module.registry, new Uint8Array()),
-              boolValue(frame.fn.module.registry, true),
-            );
-          } else if (code === ReflectOp.value_try_recv) {
-            output(
-              zero(this.outputType(frame, instruction.operands.outputs[0]!)),
-              boolValue(frame.fn.module.registry, false),
-              stringValue(frame.fn.module.registry, new Uint8Array()),
-              boolValue(frame.fn.module.registry, true),
-            );
-          } else {
-            const raw = this.channel(channel);
-            raw.receivers.push(task.id);
-            this.block(task, {
-              kind: "receive",
-              channel: raw,
-              outputs: instruction.operands.outputs,
-              receiveOK: true,
-              reflected: true,
-            });
-          }
+          const operation: ChannelSelection = {
+            kind: "reflectReceive",
+            instruction,
+            cases: [{ channel }],
+          };
+          if (received || code === ReflectOp.value_try_recv)
+            this.finishSelect(frame, operation, 0, received?.[0], received?.[1]);
+          else this.select(task, frame, operation);
           return;
         }
         case ReflectOp.value_try_send:
         case ReflectOp.value_send: {
           const channel = this.reflectedView(inputs[0]!).current;
-          const value = this.reflectedView(inputs[1]!).current;
-          if (!channel || !value) fail("reflect: send of invalid Value", name, "reflect");
-          if (code === ReflectOp.value_try_send) {
-            const sent = this.trySend(channel, value);
-            success(boolValue(frame.fn.module.registry, sent));
-          } else {
-            success();
-            this.send(task, channel, value);
-          }
+          if (!channel) fail("reflect: send of invalid Value", name, "reflect");
+          const send = this.reflectSendValue(channel, inputs[1]!);
+          if (code === ReflectOp.value_try_send)
+            success(boolValue(frame.fn.module.registry, this.trySend(channel, send)));
+          else
+            this.select(task, frame, {
+              kind: "reflectSend",
+              instruction,
+              cases: [{ channel, send }],
+            });
           return;
         }
         case ReflectOp.value_close: {
           const channel = this.reflectedView(inputs[0]!).current;
           if (!channel) fail("reflect: close of invalid Value", name, "reflect");
+          this.checkChannelDirection(channel.type, "send");
           this.closeChannel(channel);
           success();
           return;
         }
         case ReflectOp.select: {
-          const cases = this.sliceValues(inputs[0]!).map((value, index): ReflectedSelectCase => {
+          let fallback: number | undefined;
+          const cases: ChannelCase[] = [];
+          for (const [index, value] of this.sliceValues(inputs[0]!).entries()) {
             if (value.kind !== "struct") fail("reflect.Select: invalid case", name, "reflect");
             const direction = asIndex(fieldValue(value, "Dir"));
-            if (direction === 3) return { index, receive: false, default: true };
+            if (direction === 3) {
+              if (fallback !== undefined)
+                fail("reflect.Select: multiple default cases", name, "reflect");
+              fallback = index;
+              continue;
+            }
             if (direction !== 1 && direction !== 2)
               fail("reflect.Select: invalid direction", name, "reflect");
             const channel = this.reflectedView(fieldValue(value, "Chan")).current;
-            const selected: ReflectedSelectCase = {
-              index,
-              receive: direction === 2,
-              default: false,
-            };
-            if (channel) selected.channel = this.managedCell(channel);
-            if (direction === 1) {
-              const send = this.reflectedView(fieldValue(value, "Send")).current;
-              if (send) selected.send = this.managedCell(send);
-            }
-            return selected;
-          });
-          if (!this.completeReflectSelect(frame, instruction.operands.outputs, cases)) {
-            const memory = this.reserveControl(BigInt(STORAGE_COST.control_record)).commit();
-            this.block(task, {
-              kind: "reflectSelect",
-              cases,
-              outputs: instruction.operands.outputs,
-              memory,
-            });
+            if (!channel) continue;
+            const selected: ChannelCase = { originalIndex: index, channel };
+            if (direction === 1)
+              selected.send = this.reflectSendValue(channel, fieldValue(value, "Send"));
+            else this.checkChannelDirection(channel.type, "receive");
+            cases.push(selected);
           }
+          this.select(task, frame, { kind: "reflectSelect", cases, fallback, instruction });
           return;
         }
         case ReflectOp.value_call: {
@@ -6085,6 +5989,8 @@ export class VirtualMachine {
         error instanceof VMError &&
         (error.code === "reflect" ||
           error.code === "type_error" ||
+          (error.code === "panic" &&
+            (code === ReflectOp.value_try_send || code === ReflectOp.value_close)) ||
           error.code === "invalid_operation")
       ) {
         this.reflectFailure(frame, instruction, error.message);
@@ -6967,12 +6873,11 @@ export class VirtualMachine {
           if (iterator?.map) yield iterator.map.handle;
       }
       const blocked = task.blocked;
-      if (blocked?.kind === "send") yield blocked.value.managedHandle!;
-      if (blocked?.kind === "send" || blocked?.kind === "receive") yield blocked.channel.handle;
-      if (blocked?.kind === "reflectSelect")
+      if (blocked?.kind === "mutex") yield blocked.mutex.handle;
+      if (blocked && "cases" in blocked)
         for (const selected of blocked.cases) {
-          if (selected.channel) yield selected.channel.managedHandle!;
-          if (selected.send) yield selected.send.managedHandle!;
+          yield* this.referencesInValue(selected.channel);
+          if (selected.send) yield* this.referencesInValue(selected.send);
         }
     }
     for (const channel of this.timers.keys()) yield channel.handle;
@@ -7233,7 +7138,6 @@ export class VirtualMachine {
 
   private failTask(task: Task, error: VMError): void {
     task.state = error.code === "canceled" ? "canceled" : "failed";
-    task.error = error;
     const initializationFrame = task.frames.find((frame) => frame.initializing);
     const initialization = initializationFrame?.initializing;
     if (initialization || task.scope === 0) {

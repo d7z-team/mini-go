@@ -394,6 +394,20 @@ export class FrameStorage {
     return true;
   }
 
+  private sliceOffset(
+    at: number,
+    element: number,
+    stride: number,
+    path: "address" | "index" = "address",
+  ): number {
+    if (element < 0 || element >= this.view.getUint32(at + 16, true))
+      fail(path === "index" ? "index out of range" : "slice index out of range", path, "panic");
+    const offset =
+      this.view.getUint32(at + 8, true) + (this.view.getUint32(at + 12, true) + element) * stride;
+    if (offset > 0xffff_ffff) fail("element address exceeds managed storage", "address", "panic");
+    return offset;
+  }
+
   writeSliceAddress(
     index: number,
     element: number,
@@ -406,11 +420,7 @@ export class FrameStorage {
     if (!this.initialized[index] || layout?.kind !== Kind.Slice || output?.kind !== Kind.Pointer)
       return false;
     const at = this.offsets[index]!;
-    if (element < 0 || element >= this.view.getUint32(at + 16, true))
-      fail("slice index out of range", "address", "panic");
-    const offset =
-      this.view.getUint32(at + 8, true) + (this.view.getUint32(at + 12, true) + element) * stride;
-    if (offset > 0xffffffff) fail("element address exceeds managed storage", "address", "panic");
+    const offset = this.sliceOffset(at, element, stride);
     const out = destination.offsets[target]!;
     destination.payload.fill(0, out, out + output.size);
     destination.view.setUint32(out, this.view.getUint32(at, true), true);
@@ -431,18 +441,18 @@ export class FrameStorage {
     const layout = this.layouts[index];
     if (!this.initialized[index] || !layout || !isInlineLayout(layout)) return false;
     const at = this.offsets[index]!;
-    const length = layout.kind === Kind.Slice ? this.view.getUint32(at + 16, true) : layout.length;
-    if (length === undefined) return false;
-    if (element < 0 || element >= length) fail("index out of range", "index", "panic");
     if (layout.kind === Kind.Slice) {
       const handle = {
         slot: this.view.getUint32(at, true),
         generation: this.view.getUint32(at + 4, true),
       };
-      const offset =
-        this.view.getUint32(at + 8, true) + (this.view.getUint32(at + 12, true) + element) * width;
+      const offset = this.sliceOffset(at, element, width, "index");
       this.loadScalar(handle, offset, primitive, width, destination, target);
-    } else this.loadScalar(undefined, at + element * width, primitive, width, destination, target);
+    } else {
+      if (layout.length === undefined) return false;
+      if (element < 0 || element >= layout.length) fail("index out of range", "index", "panic");
+      this.loadScalar(undefined, at + element * width, primitive, width, destination, target);
+    }
     return true;
   }
 
@@ -518,23 +528,28 @@ export class FrameStorage {
     destination.initialized[target] = 1;
   }
 
-  writePointer(
+  writeIndirectScalar(
     index: number,
+    element: number | undefined,
     primitive: number,
     width: number,
     low: number,
     high: number,
     scalar: number,
   ): boolean {
-    if (!this.initialized[index] || this.layouts[index]?.kind !== Kind.Pointer) return false;
+    const kind = element === undefined ? Kind.Pointer : Kind.Slice;
+    if (!this.initialized[index] || this.layouts[index]?.kind !== kind) return false;
     const at = this.offsets[index]!;
+    const offset =
+      element === undefined
+        ? this.view.getUint32(at + 8, true)
+        : this.sliceOffset(at, element, width);
     const handle = {
       slot: this.view.getUint32(at, true),
       generation: this.view.getUint32(at + 4, true),
     };
     if (handle.slot === 0 && handle.generation === 0)
       fail("nil pointer dereference", "pointer", "panic");
-    const offset = this.view.getUint32(at + 8, true);
     if (primitive >= PrimitiveKind.PrimitiveInt && primitive <= PrimitiveKind.PrimitiveUintptr)
       this.owner.heap.writeIntegerBits(handle, offset, width, low, high);
     else

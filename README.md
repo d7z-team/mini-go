@@ -4,8 +4,9 @@
 
 [![CI][ci-badge]][ci]
 
-Mini-Go is an embeddable scripting engine with Go-like syntax. Compile scripts in Go and run the
-same bytecode in Go, native Rust, browsers, and Node.js. The `mini-go` CLI runs `.mgo` files directly.
+Mini-Go is an embeddable scripting engine with Go-like syntax. Its Go compiler emits linear,
+register-based bytecode that runs in Go, native Rust, browsers, and Node.js.
+The `mini-go` CLI runs `.mgo` files directly.
 
 ## Highlights
 
@@ -66,8 +67,8 @@ after `.g` identify that commit.
 | Environment | Install | Start here |
 | --- | --- | --- |
 | Go | `go get github.com/d7z-team/mini-go` | [Complete Go example](./USAGE.md#完整嵌入示例) |
-| Native Rust | [`mini-go` crate][crate-runtime] | [Rust runtime][rust-runtime] |
-| Browser and Node.js | `npm install --save-exact @d7z-team/mini-go@git` | [TypeScript runtime][typescript-runtime] |
+| Native Rust | [`mini-go` crate](https://crates.io/crates/mini-go) | [Rust runtime](./playground/runtime-rust/README.md) |
+| Browser and Node.js | `npm install --save-exact @d7z-team/mini-go@git` | [TypeScript runtime](./playground/runtime-typescript/README.md) |
 
 ## Documentation
 
@@ -86,8 +87,5 @@ The detailed guides below are written in Chinese.
 Mini-Go uses the [MIT License](./LICENSE). Ported Go standard-library sources retain their original
 copyright notices and use the [Go license](./stdlib/LICENSE_GO).
 
-[rust-runtime]: ./playground/runtime-rust/README.md
-[typescript-runtime]: ./playground/runtime-typescript/README.md
-[crate-runtime]: https://crates.io/crates/mini-go
 [ci-badge]: https://github.com/d7z-team/mini-go/actions/workflows/publish.yml/badge.svg
 [ci]: https://github.com/d7z-team/mini-go/actions/workflows/publish.yml

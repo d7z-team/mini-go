@@ -44,22 +44,25 @@ func TestDynamicReflectionMetadataBudgets(t *testing.T) {
 func TestDynamicReflectionMetadataFollowsManagedTypeOwner(t *testing.T) {
 	module := newManagedValueTestModule()
 	vm := module.vm
+	key := coerceRuntimeType("Array<7,Int>").String()
+	if _, err := reflectRegisterDynamicType(intrinsicContext{vm: vm, module: module}, key, TypeInfo{}); err != nil {
+		t.Fatal(err)
+	}
 	layout := managedTestLayout(t, vm.heap, managedLayout{stride: 8})
 	reservation, err := vm.heap.reserve(layout, 1, 8)
 	if err != nil {
 		t.Fatal(err)
 	}
-	owned := vmValue{Type: coerceRuntimeType("reflect.Type"), ref: reservation.commit(), heap: vm.heap}
-	vm.dynamicTypeCount, vm.dynamicTypeBytes = 1, 10
-	vm.reflectTypes.store("Array<7,Int>", TypeInfo{Key: "Array<7,Int>"})
-	vm.recordDynamicTypeCost("Array<7,Int>", 10)
-	vm.trackReflectKeyBacking(owned.ref, "Array<7,Int>")
+	vm.trackReflectKeyBacking(reservation.ref, key)
+	reservation.abort()
+	owned := vmValue{Type: coerceRuntimeType("reflect.Type"), ref: managedTestObject(t, vm.heap, layout, 1, 8), heap: vm.heap}
+	vm.trackReflectKeyBacking(owned.ref, key)
 	vm.controlRoots = []vmValue{owned}
 	if err := vm.collectMajorManaged(); err != nil {
 		t.Fatal(err)
 	}
-	if vm.dynamicTypeCount != 1 || len(vm.reflectTypes.snapshot()) != 1 {
-		t.Fatalf("live type metadata was reclaimed: count=%d cache=%d", vm.dynamicTypeCount, len(vm.reflectTypes.snapshot()))
+	if vm.dynamicTypeCount != 1 || len(vm.reflectTypes.snapshot()) != 1 || vm.reflectTypeOwnerCounts[key] != 1 {
+		t.Fatalf("live type metadata: count=%d cache=%d owners=%d", vm.dynamicTypeCount, len(vm.reflectTypes.snapshot()), vm.reflectTypeOwnerCounts[key])
 	}
 	vm.controlRoots = nil
 	if err := vm.collectMajorManaged(); err != nil {

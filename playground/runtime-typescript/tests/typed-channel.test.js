@@ -25,8 +25,11 @@ test("channel ring copies values, wraps and clears consumed references", () => {
     Array.from(channel, (entry) => new TextDecoder().decode(entry.value)),
     ["second", "third"],
   );
-  channel.shift();
-  channel.shift();
+  assert.equal(new TextDecoder().decode(channel.shift(value("fourth")).value), "second");
+  assert.equal(channel.length, 2);
+  heap.collectMajor();
+  assert.equal(new TextDecoder().decode(channel.shift().value), "third");
+  assert.equal(new TextDecoder().decode(channel.shift().value), "fourth");
   heap.collectMajor();
   assert.equal(channel.length, 0);
   assert.equal(channel.shift(), undefined);
@@ -45,6 +48,8 @@ test("failed channel encoding preserves the queued values and cursor", () => {
   channel.push(value("retained"));
   failAllocation(1);
   assert.throws(() => channel.push(value("rejected")), /injected allocation/);
+  failAllocation(1);
+  assert.throws(() => channel.shift(value("replacement")), /injected allocation/);
   assert.equal(channel.length, 1);
   assert.equal(new TextDecoder().decode(channel.shift().value), "retained");
   assert.equal(channel.length, 0);

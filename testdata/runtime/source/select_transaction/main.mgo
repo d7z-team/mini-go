@@ -67,5 +67,18 @@ func Main() int {
 			panic("pair selection")
 		}
 	}
+	close(c)
+	seen := 0
+	for i := 0; i < 32; i++ {
+		select {
+			case <-c:
+				seen |= 1
+			case <-c:
+				seen |= 2
+		}
+	}
+	if seen != 3 {
+		panic("ready case selection")
+	}
 	return 42
 }

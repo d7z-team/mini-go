@@ -52,7 +52,7 @@ export interface Snapshot {
 
 /** Omitted fields use the entry point's defaults; byte/count limits are positive. */
 export interface ExecutionLimits {
-  /** 0/omitted: runtime default (100M); -1: unlimited. */
+  /** Cumulative across calls on this instance. Zero selects 100M, -1 is unlimited. */
   maxSteps?: number | bigint;
   maxFrames?: number;
   /** Zero disables the idle frame cache. */

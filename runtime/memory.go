@@ -188,12 +188,6 @@ func (vm *vm) visitManagedRoots(visit func(guestRef)) {
 					visitValue(blocked.ffi.entropyTarget)
 				}
 				visitSelection(blocked.selection)
-				if blocked.reflectSelect != nil {
-					visitSelection(blocked.reflectSelect.selection)
-				}
-				if blocked.reflectRecv != nil {
-					visitValue(blocked.reflectRecv.waitable)
-				}
 			}
 			for _, value := range task.sliceValues {
 				visitValue(value)

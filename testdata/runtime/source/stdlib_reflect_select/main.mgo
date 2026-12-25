@@ -2,6 +2,34 @@ package main
 
 import "reflect"
 
+func recovered(call func()) (ok bool) {
+	defer func() {
+		ok = recover() != nil
+	}()
+	call()
+	return false
+}
+
+func rejectsInvalidSends(ch chan int) bool {
+	channel, text := reflect.ValueOf(ch), reflect.ValueOf("invalid")
+	if !recovered(func() {
+		channel.TrySend(text)
+	}) {
+		return false
+	}
+	if !recovered(func() {
+		channel.Send(text)
+	}) {
+		return false
+	}
+	return recovered(func() {
+		reflect.Select([]reflect.SelectCase{
+			{Dir: reflect.SelectSend, Chan: channel, Send: text},
+			{Dir: reflect.SelectDefault},
+		})
+	}) && len(ch) == 0
+}
+
 func Main() int {
 	c := make(chan int)
 	go func() {
@@ -26,6 +54,62 @@ func Main() int {
 	index, _, ok = reflect.Select([]reflect.SelectCase{{Dir: reflect.SelectSend, Chan: reflect.ValueOf(out), Send: value}})
 	if index != 0 || ok {
 		return -4
+	}
+	if !recovered(func() {
+		reflect.ValueOf(c).Send(value)
+	}) {
+		return -5
+	}
+	if !recovered(func() {
+		reflect.Select([]reflect.SelectCase{{Dir: reflect.SelectDefault}, {Dir: reflect.SelectDefault}})
+	}) {
+		return -6
+	}
+	for mode := 0; mode < 3; mode++ {
+		if !recovered(func() {
+			send := make(chan int)
+			go func() {
+				close(send)
+			}()
+			switch mode {
+				case 0:
+					send <- 1
+				case 1:
+					reflect.ValueOf(send).Send(value)
+				case 2:
+					reflect.Select([]reflect.SelectCase{{Dir: reflect.SelectSend, Chan: reflect.ValueOf(send), Send: value}})
+			}
+		}) {
+			return -7 - mode
+		}
+	}
+	peer := make(chan int)
+	go func() {
+		select {
+			case peer <- 17:
+		}
+	}()
+	index, received, ok := reflect.Select([]reflect.SelectCase{{Dir: reflect.SelectRecv, Chan: reflect.ValueOf(peer)}})
+	if index != 0 || !ok || received.Int() != 17 {
+		return -10
+	}
+	var readOnly <-chan int = out
+	if !recovered(func() {
+		reflect.Select([]reflect.SelectCase{{Dir: reflect.SelectSend, Chan: reflect.ValueOf(readOnly), Send: value}, {Dir: reflect.SelectDefault}})
+	}) {
+		return -11
+	}
+	var disabled chan int
+	if !rejectsInvalidSends(make(chan int, 1)) || !rejectsInvalidSends(disabled) {
+		return -12
+	}
+	channel := reflect.ValueOf(disabled)
+	index, _, ok = reflect.Select([]reflect.SelectCase{
+		{Dir: reflect.SelectSend, Chan: channel, Send: value},
+		{Dir: reflect.SelectDefault},
+	})
+	if index != 1 || ok || channel.TrySend(value) {
+		return -13
 	}
 	return <-out
 }

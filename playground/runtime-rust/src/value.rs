@@ -296,6 +296,65 @@ impl std::fmt::Display for Value {
 }
 
 impl Value {
+    // Fixed primitive lanes use one little-endian word per component,
+    // including the narrow numeric types. The declared type can be named.
+    pub(crate) fn encode_scalar(&self, bytes: &mut [u8]) -> bool {
+        let bits = match self.data {
+            Data::Bool(v) => u64::from(v),
+            Data::Integer(v) => v as u64,
+            Data::Unsigned(v) => v,
+            Data::Float(v) => v.to_bits(),
+            Data::Complex { real, imag } if bytes.len() == 16 => {
+                bytes[..8].copy_from_slice(&real.to_le_bytes());
+                bytes[8..].copy_from_slice(&imag.to_le_bytes());
+                return true;
+            }
+            _ => return false,
+        };
+        if bytes.len() != 8 {
+            return false;
+        }
+        bytes.copy_from_slice(&bits.to_le_bytes());
+        true
+    }
+
+    pub(crate) fn decode_scalar(
+        typ: &TypeIdentity,
+        layout: &crate::types::StorageLaneLayout,
+        bytes: &[u8],
+    ) -> Option<Self> {
+        use crate::contract_generated as wire;
+        if layout.kind != wire::Primitive || !layout.fixed || bytes.len() != layout.stride as usize
+        {
+            return None;
+        }
+        let bits = u64::from_le_bytes(bytes.get(..8)?.try_into().ok()?);
+        let data = match layout.primitive {
+            wire::PrimitiveBool => Data::Bool(bits != 0),
+            wire::PrimitiveInt
+            | wire::PrimitiveInt8
+            | wire::PrimitiveInt16
+            | wire::PrimitiveInt32
+            | wire::PrimitiveInt64 => Data::Integer(bits as i64),
+            wire::PrimitiveUint
+            | wire::PrimitiveUint8
+            | wire::PrimitiveUint16
+            | wire::PrimitiveUint32
+            | wire::PrimitiveUint64
+            | wire::PrimitiveUintptr => Data::Unsigned(bits),
+            wire::PrimitiveFloat32 | wire::PrimitiveFloat64 => Data::Float(f64::from_bits(bits)),
+            wire::PrimitiveComplex64 | wire::PrimitiveComplex128 => Data::Complex {
+                real: f64::from_bits(bits),
+                imag: f64::from_le_bytes(bytes[8..].try_into().ok()?),
+            },
+            _ => return None,
+        };
+        Some(Self {
+            typ: typ.clone(),
+            data,
+        })
+    }
+
     pub(crate) fn is_reflection_type(&self) -> bool {
         matches!(&self.typ, TypeIdentity::Named(name) if name.module_path == "reflect" && name.decl_id == "runtimeType")
     }

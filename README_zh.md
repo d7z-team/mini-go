@@ -4,7 +4,7 @@
 
 [![CI][ci-badge]][ci]
 
-Mini-Go 是使用 Go 风格语法的嵌入式脚本引擎。用 Go 编译一次，生成的字节码可在 Go、原生 Rust、
+Mini-Go 是使用 Go 风格语法的嵌入式脚本引擎。Go 编译器生成的线性寄存器字节码可在 Go、原生 Rust、
 浏览器和 Node.js 中执行。也可以用 `mini-go` CLI 直接运行 `.mgo` 文件。
 
 ## 主要能力

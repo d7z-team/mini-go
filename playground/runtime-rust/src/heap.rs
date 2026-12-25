@@ -2908,24 +2908,7 @@ impl Heap {
                     references: vec![(0, record)],
                 }));
             }
-            _ if layout.fixed => {
-                let (words, count) = match value.data {
-                    crate::value::Data::Bool(value) => ([u64::from(value), 0], 1),
-                    crate::value::Data::Integer(value) => ([value as u64, 0], 1),
-                    crate::value::Data::Unsigned(value) => ([value, 0], 1),
-                    crate::value::Data::Float(value) => ([value.to_bits(), 0], 1),
-                    crate::value::Data::Complex { real, imag } => {
-                        ([real.to_bits(), imag.to_bits()], 2)
-                    }
-                    _ => return Ok(None),
-                };
-                if count * 8 != bytes.len() {
-                    return Ok(None);
-                }
-                for (index, word) in words[..count].iter().enumerate() {
-                    bytes[index * 8..index * 8 + 8].copy_from_slice(&word.to_le_bytes());
-                }
-            }
+            _ if layout.fixed && value.encode_scalar(&mut bytes) => {}
             _ => return Ok(None),
         }
         Ok(Some(PreparedPayload { bytes, references }))
@@ -4241,25 +4224,7 @@ impl Heap {
     ) -> Result<Option<crate::value::Value>, RuntimeError> {
         let is_interface = layout.kind == crate::contract_generated::Interface;
         if layout.kind == crate::contract_generated::Primitive && layout.fixed {
-            if payload.len() != layout.stride as usize || !matches!(payload.len(), 8 | 16) {
-                return Ok(None);
-            }
-            let bits = [
-                u64::from_le_bytes(payload[..8].try_into().unwrap()),
-                if payload.len() == 16 {
-                    u64::from_le_bytes(payload[8..16].try_into().unwrap())
-                } else {
-                    0
-                },
-            ];
-            return Ok(Self::decode_prepared_scalar(
-                &crate::types::TypeIdentity::Primitive(layout.primitive),
-                bits,
-            )
-            .map(|mut value| {
-                value.typ = typ.clone();
-                value
-            }));
+            return Ok(crate::value::Value::decode_scalar(typ, layout, payload));
         }
         let record_lane = is_interface
             || layout.kind == crate::contract_generated::Function
@@ -4689,50 +4654,6 @@ impl Heap {
             "channel",
             "prepared payload has no typed lane",
         ))
-    }
-
-    fn decode_prepared_scalar(
-        typ: &crate::types::TypeIdentity,
-        bits: [u64; 2],
-    ) -> Option<crate::value::Value> {
-        let data = match typ {
-            crate::types::TypeIdentity::Primitive(crate::contract_generated::PrimitiveBool) => {
-                crate::value::Data::Bool(bits[0] != 0)
-            }
-            crate::types::TypeIdentity::Primitive(
-                crate::contract_generated::PrimitiveInt
-                | crate::contract_generated::PrimitiveInt8
-                | crate::contract_generated::PrimitiveInt16
-                | crate::contract_generated::PrimitiveInt32
-                | crate::contract_generated::PrimitiveInt64,
-            ) => crate::value::Data::Integer(bits[0] as i64),
-            crate::types::TypeIdentity::Primitive(crate::contract_generated::PrimitiveUint8) => {
-                crate::value::Data::Unsigned(bits[0])
-            }
-            crate::types::TypeIdentity::Primitive(
-                crate::contract_generated::PrimitiveUint
-                | crate::contract_generated::PrimitiveUint16
-                | crate::contract_generated::PrimitiveUint32
-                | crate::contract_generated::PrimitiveUint64
-                | crate::contract_generated::PrimitiveUintptr,
-            ) => crate::value::Data::Unsigned(bits[0]),
-            crate::types::TypeIdentity::Primitive(
-                crate::contract_generated::PrimitiveFloat32
-                | crate::contract_generated::PrimitiveFloat64,
-            ) => crate::value::Data::Float(f64::from_bits(bits[0])),
-            crate::types::TypeIdentity::Primitive(
-                crate::contract_generated::PrimitiveComplex64
-                | crate::contract_generated::PrimitiveComplex128,
-            ) => crate::value::Data::Complex {
-                real: f64::from_bits(bits[0]),
-                imag: f64::from_bits(bits[1]),
-            },
-            _ => return None,
-        };
-        Some(crate::value::Value {
-            typ: typ.clone(),
-            data,
-        })
     }
 
     fn prepared_path_location(

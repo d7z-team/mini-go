@@ -2,6 +2,13 @@
 
 use super::*;
 
+pub(super) struct ScalarSlot {
+    pub offset: u32,
+    pub version: u64,
+    pub typ: TypeIdentity,
+    pub layout: Arc<crate::types::StorageLaneLayout>,
+}
+
 impl Instance {
     pub(super) fn make_empty_map(&mut self, typ: TypeIdentity) -> Result<Value, RuntimeError> {
         let element = self.element_type(&typ)?;
@@ -266,6 +273,58 @@ impl Instance {
         })
     }
 
+    // Only a direct view into a typed array has a stable scalar offset.
+    // Addresses with paths, compact byte stores and conversions use the
+    // normal address machinery.
+    pub(super) fn scalar_slice_slot(
+        &self,
+        typ: &TypeIdentity,
+        slice: &SliceValue,
+        index: usize,
+    ) -> Result<Option<ScalarSlot>, RuntimeError> {
+        let storage = &slice.storage;
+        if !storage.path.is_empty()
+            || storage
+                .identity
+                .numeric
+                .is_some_and(|(offset, _, flags)| offset != 0 || flags != 0)
+        {
+            return Ok(None);
+        }
+        let meta = self.heap.meta(storage.root)?;
+        if !meta.initialized || meta.kind != crate::managed_storage::StoragePayloadKind::Typed {
+            return Ok(None);
+        }
+        let Some(backing) = meta.typ else {
+            return Ok(None);
+        };
+        let array = self.types.storage_lane_layout(&backing)?;
+        let Some((element, layout, length)) = &array.element else {
+            return Ok(None);
+        };
+        let index = slice
+            .start
+            .checked_add(index)
+            .ok_or_else(|| RuntimeError::new("invalid_slice", "index", "slice offset overflows"))?;
+        let stride = layout.stride as usize;
+        if array.kind != wire::Array
+            || layout.kind != wire::Primitive
+            || !layout.fixed
+            || stride != size_of::<u64>()
+            || index >= *length
+            || index >= meta.payload_len as usize / stride
+            || *element != self.element_type(typ)?
+        {
+            return Ok(None);
+        }
+        Ok(Some(ScalarSlot {
+            offset: (index * stride) as u32,
+            version: meta.version,
+            typ: element.clone(),
+            layout: layout.clone(),
+        }))
+    }
+
     pub(super) fn index_value(
         &mut self,
         object: &Value,
@@ -318,6 +377,14 @@ impl Instance {
                 data: Data::Unsigned(u64::from(*byte)),
             }),
             Data::Slice(slice) if index < slice.length => {
+                if let Some(slot) = self.scalar_slice_slot(&object.typ, slice, index)? {
+                    let mut bytes = [0; size_of::<u64>()];
+                    self.heap
+                        .read_storage_into(slice.storage.root, slot.offset, &mut bytes)?;
+                    if let Some(value) = Value::decode_scalar(&slot.typ, &slot.layout, &bytes) {
+                        return Ok((value, true));
+                    }
+                }
                 if slice.storage.path.is_empty()
                     && let Some(bytes) = self.heap.read_byte_storage_range(
                         slice.storage.root,
@@ -352,7 +419,9 @@ impl Instance {
         key: Value,
         value: Value,
     ) -> Result<(), RuntimeError> {
-        let mut write = self.prepare_index_write(object, key, value)?;
+        let Some(mut write) = self.begin_index_write(object, key, value)? else {
+            return Ok(());
+        };
         let mut collection = mutation::WriteCollection::IMMEDIATE;
         while !self.attempt_write(&mut write, &mut collection)? {}
         Ok(())
@@ -1068,7 +1137,7 @@ mod tests {
         assert!(vm.try_send(&channel, Value::int(41)).unwrap());
         assert!(vm.try_send(&channel, Value::int(42)).unwrap());
         assert_eq!(
-            vm.try_receive(&channel)
+            vm.try_receive(&channel, None)
                 .unwrap()
                 .unwrap()
                 .0
@@ -1087,11 +1156,11 @@ mod tests {
         };
         assert_eq!(first, second);
         for expected in [42, 43] {
-            let (message, ok) = vm.try_receive(&channel).unwrap().unwrap();
+            let (message, ok) = vm.try_receive(&channel, None).unwrap().unwrap();
             assert!(ok);
             assert_eq!(message.integer().unwrap(), expected);
         }
-        assert!(vm.try_receive(&channel).unwrap().is_none());
+        assert!(vm.try_receive(&channel, None).unwrap().is_none());
         vm.close().unwrap();
         let HostData::Channel {
             capacity,

@@ -62,6 +62,13 @@ pub const UNLIMITED_STEPS: i64 = -1;
 // Cooperative owner checks share one cadence, independent of native batch size.
 const TASK_POLL_INTERVAL: u32 = 512;
 
+#[derive(Clone, Copy)]
+pub(crate) enum PollMode<'a> {
+    Foreground,
+    Background,
+    SingleTask(&'a dyn Fn() -> bool),
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct ExecutionLimits {
     pub max_call_depth: usize,
@@ -217,6 +224,9 @@ pub struct Instance {
     entropy: Arc<dyn crate::environment::Entropy>,
     timers: timer::TimerQueue,
     timer_check_steps: usize,
+    uses_host_callbacks: bool,
+    #[cfg(test)]
+    task_observer: Option<Arc<dyn Fn(u64, bool) + Send + Sync>>,
     // Reflection metadata is an index, not a root. The runtimeType value is
     // rebuilt at the call boundary and only a managed record that receives it
     // can keep its dynamic type metadata alive.
@@ -402,6 +412,10 @@ impl Instance {
             wake: wake.clone(),
             lifetime: Cancellation::default(),
             clock,
+            uses_host_callbacks: options.clock.is_some()
+                || options.instructions.has_custom_bindings(),
+            #[cfg(test)]
+            task_observer: options.task_observer.clone(),
             entropy: options.entropy.clone(),
             timers: timer::TimerQueue::default(),
             timer_check_steps: 0,
@@ -705,6 +719,7 @@ impl Instance {
             ));
         }
         self.clock = clock;
+        self.uses_host_callbacks = true;
         self.entropy = entropy;
         Ok(())
     }
@@ -899,7 +914,29 @@ impl Instance {
     }
 
     pub fn poll_steps(&mut self, count: usize) -> Result<PollStatus, RuntimeError> {
-        self.poll(count, false)
+        self.poll(count, PollMode::Foreground)
+    }
+
+    pub(crate) fn can_poll_single_task(&self) -> bool {
+        if self.uses_host_callbacks || self.ffi_session.is_some() {
+            return false;
+        }
+        let task = match (self.running.frames.is_empty(), self.runnable.len()) {
+            (false, 0) => &self.running,
+            (true, 1) => &self.runnable[0],
+            _ => return false,
+        };
+        // A straight-line leaf already needs at most one private slice.
+        // Keep its result publication on the caller's thread.
+        if let [frame] = task.frames.as_slice()
+            && frame.prepared.blocks.len() == 1
+            && frame.prepared.code.len() <= TASK_POLL_INTERVAL as usize
+            && let Some((_, body)) = frame.prepared.effects.split_last()
+            && body.iter().all(|effect| effect & wire::EFFECT_OWNER == 0)
+        {
+            return false;
+        }
+        true
     }
 
     pub(crate) fn poll_parallel(
@@ -1146,11 +1183,15 @@ impl Instance {
                 "foreground execution is active",
             ));
         }
-        self.poll(count, true)
+        self.poll(count, PollMode::Background)
     }
 
-    fn poll(&mut self, count: usize, background: bool) -> Result<PollStatus, RuntimeError> {
-        let result = self.poll_loop(count, background).and_then(|status| {
+    pub(crate) fn poll(
+        &mut self,
+        count: usize,
+        mode: PollMode<'_>,
+    ) -> Result<PollStatus, RuntimeError> {
+        let result = self.poll_loop(count, mode).and_then(|status| {
             if matches!(status, PollStatus::Running | PollStatus::Pending) {
                 self.poll_ready_events(true)?;
                 if status == PollStatus::Pending && !self.runnable.is_empty() {
@@ -1179,7 +1220,8 @@ impl Instance {
         }
     }
 
-    fn poll_loop(&mut self, count: usize, background: bool) -> Result<PollStatus, RuntimeError> {
+    fn poll_loop(&mut self, count: usize, mode: PollMode<'_>) -> Result<PollStatus, RuntimeError> {
+        let background = matches!(mode, PollMode::Background);
         self.last_poll_steps = 0;
         self.timer_check_steps = TASK_POLL_INTERVAL as usize;
         if self.closed {
@@ -1222,6 +1264,13 @@ impl Instance {
                     return Ok(PollStatus::Paused);
                 }
                 return Ok(PollStatus::Pending);
+            }
+            // Private slices already stop at TASK_POLL_INTERVAL. Yield at
+            // dispatch boundaries when a peer or a control request is ready.
+            if let PollMode::SingleTask(interrupted) = mode
+                && (!self.runnable.is_empty() || interrupted())
+            {
+                return Ok(PollStatus::Running);
             }
             let pending_error = self.running.pending_error.take();
             let frame = self.running.frames.last().unwrap();
@@ -1285,8 +1334,21 @@ impl Instance {
                     );
                     let quantum = (count - self.last_poll_steps)
                         .min((TASK_POLL_INTERVAL - self.running.scheduling_phase) as usize);
+                    #[cfg(test)]
+                    let observed = self.task_observer.as_ref().filter(|_| {
+                        matches!(mode, PollMode::SingleTask(_))
+                            && task_runner::can_execute_private_instruction(&self.running)
+                    });
+                    #[cfg(test)]
+                    if let Some(observer) = observed {
+                        observer(self.running.id, true);
+                    }
                     let executed =
                         task_runner::execute_private_slice(&mut self.running, quantum, &self.types);
+                    #[cfg(test)]
+                    if let Some(observer) = observed {
+                        observer(self.running.id, false);
+                    }
                     if executed != 0 {
                         self.sync_heap_type_registry();
                         self.steps = self.steps.saturating_add(executed as u64);
@@ -2451,9 +2513,10 @@ impl Instance {
                     let value = values.pop().unwrap();
                     let key = values.pop().unwrap();
                     let object = values.pop().unwrap();
-                    self.running.pending_write =
-                        Some(self.prepare_index_write(object, key, value)?);
-                    self.resume_write()?;
+                    if let Some(write) = self.begin_index_write(object, key, value)? {
+                        self.running.pending_write = Some(write);
+                        self.resume_write()?;
+                    }
                 }
                 MakeClosure(payload) => {
                     let captures = payload

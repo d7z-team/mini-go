@@ -95,9 +95,12 @@ test("documentation checks resolve headings, references and local skill links", 
     ".agents/skills/demo/notes.md": "# More",
     ".agents/skills/folded/SKILL.md":
       "---\nname: folded\ndescription: 处理示例\n  输入\n---\n",
+    ".agents/skills/blank/SKILL.md":
+      "---\nname: blank\ndescription: '   '\n---\n# 处理示例输入\n",
   });
   const misplaced = check();
   assert.match(misplaced.stderr, /missing skill entry/);
   assert.match(misplaced.stderr, /expected .agents\/skills\/<name>\/SKILL.md/);
   assert.match(misplaced.stderr, /folded\/SKILL.md: expected a single-line/);
+  assert.match(misplaced.stderr, /blank\/SKILL.md: expected a single-line/);
 });

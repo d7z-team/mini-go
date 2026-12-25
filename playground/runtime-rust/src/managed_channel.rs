@@ -205,28 +205,13 @@ impl ManagedChannel {
         pool: &StorageWorkerPool,
         payload: &[u8],
     ) -> Result<SendResult, RuntimeError> {
-        if self.closed {
-            return Err(RuntimeError::new("panic", "send", "send on closed channel"));
-        }
-        if self.len == self.capacity {
-            return Ok(SendResult::Full);
-        }
-        if payload.len() > self.stride as usize {
-            return Err(RuntimeError::new(
-                "allocation_limit",
-                "channel",
-                "message exceeds prepared channel layout",
-            ));
-        }
-        let index = (self.head + self.len) % self.capacity;
-        let offset = (index as u32).checked_mul(self.stride).ok_or_else(|| {
-            RuntimeError::new("allocation_limit", "channel", "ring offset overflows")
-        })?;
-        let mut bytes = vec![0; self.stride as usize];
-        bytes[..payload.len()].copy_from_slice(payload);
-        pool.lock()?.write(self.ring, offset, &bytes)?;
-        self.len += 1;
-        Ok(SendResult::Sent)
+        self.try_send_prepared(
+            pool,
+            &PreparedPayload {
+                bytes: payload.to_vec(),
+                references: Vec::new(),
+            },
+        )
     }
 
     /// Write one prepared payload, including its managed reference lanes, into
@@ -244,9 +229,27 @@ impl ManagedChannel {
             return Ok(SendResult::Full);
         }
         let index = (self.head + self.len) % self.capacity;
-        let offset = (index as u32).checked_mul(self.stride).ok_or_else(|| {
-            RuntimeError::new("allocation_limit", "channel", "ring offset overflows")
-        })?;
+        self.write_slot(pool, index, payload)?;
+        self.len += 1;
+        Ok(SendResult::Sent)
+    }
+
+    fn slot_offset(&self, index: usize) -> Result<u32, RuntimeError> {
+        u32::try_from(index)
+            .ok()
+            .and_then(|index| index.checked_mul(self.stride))
+            .ok_or_else(|| {
+                RuntimeError::new("allocation_limit", "channel", "ring offset overflows")
+            })
+    }
+
+    fn write_slot(
+        &self,
+        pool: &StorageWorkerPool,
+        index: usize,
+        payload: &PreparedPayload,
+    ) -> Result<(), RuntimeError> {
+        let offset = self.slot_offset(index)?;
         if payload.bytes.len() > self.stride as usize
             || payload
                 .references
@@ -272,23 +275,19 @@ impl ManagedChannel {
                 "message exceeds prepared channel layout",
             ));
         }
-        // The slot is cleared by `consume` before it can be reused, so write
-        // the prepared bytes directly into the ring. Patching reference lanes
-        // through the same locked heap avoids a temporary message-sized Vec
-        // on every send while preserving the write barrier for each lane.
+        // Validate every child before overwriting a live ring slot.
         let mut storage = pool.lock()?;
-        // Validate every child before touching the destination slot. A stale
-        // ticket must leave an empty slot zeroed; otherwise the collector
-        // would scan bytes from a failed send even though `len` did not grow.
         for (_, reference) in &payload.references {
             storage.get(*reference)?;
+        }
+        if payload.bytes.len() < self.stride as usize {
+            storage.clear(self.ring, offset, self.stride)?;
         }
         storage.write(self.ring, offset, &payload.bytes)?;
         for (reference_offset, reference) in &payload.references {
             storage.write_reference(self.ring, offset + *reference_offset, *reference)?;
         }
-        self.len += 1;
-        Ok(SendResult::Sent)
+        Ok(())
     }
 
     /// Copy the next payload without changing ring ownership. Consumers must
@@ -310,26 +309,38 @@ impl ManagedChannel {
             return Ok(None);
         }
         let slot = (self.head + logical_index) % self.capacity;
-        let offset = (slot as u32).checked_mul(self.stride).ok_or_else(|| {
-            RuntimeError::new("allocation_limit", "channel", "ring offset overflows")
-        })?;
+        let offset = self.slot_offset(slot)?;
         let storage = pool.read_lock()?;
         let message = storage.read(self.ring, offset, self.stride)?;
         Ok(Some(message))
     }
 
-    /// Commit consumption of the element previously returned by `peek`.
+    /// Advance the ring after decoding the head. A sender waiting on a
+    /// full channel takes the same slot before another task can use it.
+    pub(crate) fn commit_receive(
+        &mut self,
+        pool: &StorageWorkerPool,
+        replacement: Option<&PreparedPayload>,
+    ) -> Result<(), RuntimeError> {
+        debug_assert!(self.len > 0);
+        if let Some(payload) = replacement {
+            debug_assert!(!self.closed && self.len == self.capacity);
+            self.write_slot(pool, self.head, payload)?;
+        } else {
+            pool.lock()?
+                .clear(self.ring, self.slot_offset(self.head)?, self.stride)?;
+            self.len -= 1;
+        }
+        self.head = (self.head + 1) % self.capacity;
+        Ok(())
+    }
+
+    /// Return and consume the head without decoding it.
     pub fn consume(&mut self, pool: &StorageWorkerPool) -> Result<Option<Vec<u8>>, RuntimeError> {
         let Some(message) = self.peek(pool)? else {
             return Ok(None);
         };
-        let offset = (self.head as u32).checked_mul(self.stride).ok_or_else(|| {
-            RuntimeError::new("allocation_limit", "channel", "ring offset overflows")
-        })?;
-        let mut storage = pool.lock()?;
-        storage.clear(self.ring, offset, self.stride)?;
-        self.head = (self.head + 1) % self.capacity;
-        self.len -= 1;
+        self.commit_receive(pool, None)?;
         Ok(Some(message))
     }
 

@@ -79,7 +79,7 @@ func prepareFrameStorage(function *loadedFunction, module *moduleInstance) error
 		if local && index < len(function.LocalEscapes) && function.LocalEscapes[index] {
 			continue
 		}
-		scalar := layout.Primitive == types.PrimitiveBool || layout.NumericKind == types.NumericSigned || layout.NumericKind == types.NumericUnsigned || layout.NumericKind == types.NumericFloat
+		scalar := isRegisterScalar(layout.Primitive)
 		if !scalar && module != nil && (module.vm == nil || module.vm.valueLayouts == nil) {
 			continue
 		}

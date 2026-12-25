@@ -65,7 +65,7 @@ func (l *lowerer) lowerStatement(stmt ast.Statement, scope *funcScope) ([]ir.Sta
 			return nil, false
 		}
 		target := stmt.Left[0]
-		plan, ok := l.planLValue(target, scope)
+		plan, ok := l.planLValue(target, &stmt.Right[0], scope)
 		if !ok {
 			return nil, false
 		}

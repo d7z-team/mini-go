@@ -139,9 +139,9 @@ func (e *Execution) Poll() (ExecutionState, error) {
 	return state, err
 }
 
-// PollSteps drives at most maxSteps bytecode instructions and returns the
-// number executed by this slice. Runtime-wide and scope limits remain
-// cumulative across calls.
+// PollSteps advances the instance by at most maxSteps logical steps.
+// It returns the steps completed before yielding to a control request.
+// ErrBusy means no steps ran. Each scope keeps its own cumulative limit.
 func (e *Execution) PollSteps(maxSteps int) (ExecutionState, int, error) {
 	return e.pollSteps(context.Background(), maxSteps, false)
 }
@@ -176,14 +176,16 @@ func (e *Execution) waitValues(ctx context.Context) (vmResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	stopCancel := context.AfterFunc(ctx, func() {
-		if cause := ctx.Err(); cause == context.Canceled {
-			e.requestCancel(&cancelExecution)
-		} else {
-			e.requestCancel(&executionCancellation{err: cause})
-		}
-	})
-	defer stopCancel()
+	if ctx.Done() != nil {
+		stopCancel := context.AfterFunc(ctx, func() {
+			if cause := ctx.Err(); cause == context.Canceled {
+				e.requestCancel(&cancelExecution)
+			} else {
+				e.requestCancel(&executionCancellation{err: cause})
+			}
+		})
+		defer stopCancel()
+	}
 	for {
 		state, result, executionErr := e.stateSnapshot()
 		switch state {

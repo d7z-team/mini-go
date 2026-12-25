@@ -146,13 +146,14 @@ func (vm *vm) executeInstructionBody(task *executionTask, frame *frame, inst *pr
 		}
 		return nil
 	}
-	if inst.preparedInstructionData != nil && inst.operands != nil && len(inst.operands.Inputs) <= 2 {
-		if handled, err := frame.executeScalar(inst); handled {
-			return err
-		}
+	if inst.preparedInstructionData != nil && inst.operands != nil {
 		switch inst.op {
-		case preparedLoadIndex, preparedStringDecodeRune, preparedLen, preparedCap, preparedLoadField, preparedGetPath:
+		case preparedLoadIndex, preparedStoreIndex, preparedStringDecodeRune, preparedLen, preparedCap, preparedLoadField, preparedGetPath:
 			if handled, err := frame.executePosition(inst, nil); handled {
+				return err
+			}
+		default:
+			if handled, err := frame.executeScalar(inst); handled {
 				return err
 			}
 		}

@@ -1059,6 +1059,16 @@ export function primitive(registry: TypeRegistry, kind: number): RuntimeType {
   return registry.runtime(primitiveRef(kind));
 }
 
+export function pointerType(element: RuntimeType): RuntimeType {
+  const { registry } = element;
+  return {
+    module: registry.module,
+    registry,
+    ref: { kind: Kind.Pointer, primitive: 0, named: emptyKey(), node: "" },
+    dynamic: { kind: Kind.Pointer, elem: element },
+  };
+}
+
 export function boolValue(registry: TypeRegistry, value: boolean): Value {
   return { type: primitive(registry, PrimitiveKind.PrimitiveBool), kind: "bool", value };
 }
@@ -2179,7 +2189,7 @@ export function hostValue(value: Value, objects: Cell[], indexes: Map<Cell, numb
         Channel: {
           capacity: BigInt(channel.capacity),
           closed: channel.closed,
-          queued: Array.from(channel.queue, (item) => hostValue(item, objects, indexes)),
+          queued: Array.from(channel, (item) => hostValue(item, objects, indexes)),
         },
       };
       break;
@@ -2313,15 +2323,7 @@ function importType(identity: TypeIdentity, registry: TypeRegistry): RuntimeType
       named: emptyKey(),
       node: "",
     });
-  if ("Pointer" in identity) {
-    const element = importType(identity.Pointer, registry);
-    return {
-      module: registry.module,
-      registry,
-      ref: { kind: Kind.Pointer, primitive: 0, named: emptyKey(), node: "" },
-      dynamic: { kind: Kind.Pointer, elem: element },
-    };
-  }
+  if ("Pointer" in identity) return pointerType(importType(identity.Pointer, registry));
   if ("Slice" in identity) {
     const element = importType(identity.Slice, registry);
     return {

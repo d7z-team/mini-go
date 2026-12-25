@@ -18,6 +18,7 @@ func FuzzReflectWaitableLifecycle(f *testing.F) {
 		if !ok {
 			t.Fatalf("managed channel did not materialize")
 		}
+		before := module.vm.heap.stats()
 		for index, operation := range operations {
 			switch operation % 5 {
 			case 0:
@@ -25,14 +26,16 @@ func FuzzReflectWaitableLifecycle(f *testing.F) {
 			case 1:
 				_, _, _, _ = waitableTryRecvValue(module, channel)
 			case 2, 3:
-				selection, err := (*vm)(nil).prepareChannelSelection(nil, module, []channelSelectCase{{channel: channel, send: operation%5 == 3, value: newVMValue("Int", int64(index))}})
+				selection, err := module.vm.prepareChannelSelection(nil, module, []channelSelectCase{
+					{channel: channel, send: operation%5 == 3, value: newVMValue("Int", int64(index))},
+				})
 				if err != nil {
 					t.Fatal(err)
 				}
 				if !selection.tryCommit() {
 					selection.register()
+					selection.unregister()
 				}
-				selection.unregister()
 				if resource.selectHead != nil || resource.selectTail != nil {
 					t.Fatal("canceled selection retained registrations")
 				}
@@ -42,6 +45,10 @@ func FuzzReflectWaitableLifecycle(f *testing.F) {
 			if resource.bufferLen() > resource.Capacity {
 				t.Fatalf("buffer length %d exceeds capacity %d", resource.bufferLen(), resource.Capacity)
 			}
+		}
+		after := module.vm.heap.stats()
+		if after.occupiedBytes != before.occupiedBytes || after.reservedBytes != before.reservedBytes {
+			t.Fatalf("channel ledger before=%+v after=%+v", before, after)
 		}
 	})
 }

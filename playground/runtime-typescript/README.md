@@ -1,8 +1,7 @@
 # Mini-Go TypeScript Runtime
 
-这个包在浏览器和 Node.js 中执行 Go 预编译的 Mini-Go bytecode，提供 Worker 隔离、调试和 MRPC。
-
-Node.js 入口要求 Node.js 24.11 或更高版本。浏览器入口使用 ESM 和模块 Worker，支持静态站点与 Vite 应用。
+在浏览器和 Node.js 中通过 Worker 执行 Mini-Go 字节码，支持调试、热更新和 MRPC。
+Node.js 入口要求 24.11 或更高版本。浏览器入口使用 ESM 和模块 Worker。
 
 ## 安装与入口
 
@@ -17,18 +16,16 @@ go install "github.com/d7z-team/mini-go/cmd/mini-go@${version##*.g}"
 
 | 入口 | 用途 |
 | --- | --- |
-| `@d7z-team/mini-go` | 加载 bytecode、运行实例、宿主调用和热更新 |
+| `@d7z-team/mini-go` | 加载镜像、运行实例、宿主调用和热更新 |
 | `@d7z-team/mini-go/tools` | 对预编译程序创建或连接调试会话 |
 | `@d7z-team/mini-go/rpc` | 连接 WebSocket MRPC 服务 |
 | `@d7z-team/mini-go/worker` | 在自定义 Worker 中装配库指令 |
 
 各入口按 Node.js 或浏览器的 ESM 条件选择实现。`createRuntime` 默认启动包内的 Worker。
 
-## 运行 bytecode
+## 执行镜像
 
-按[导出执行镜像](../../USAGE.md#导出执行镜像)生成 `image.json`、`symbols.json` 和 `sources.json`。
-示例入口 `default` 无参数，返回整数 42。在镜像目录运行以下 Node.js ESM 脚本。
-`createRuntime` 为每个实例创建独立 Worker。
+按[导出执行镜像](../../USAGE.md#导出执行镜像)生成 `image.json`。在镜像目录运行以下 Node.js ESM 脚本。示例入口 `default` 无参数，返回整数 42。
 
 ```ts
 import { readFile } from "node:fs/promises";
@@ -64,22 +61,12 @@ buffer 的所有权。调用参数中的宿主值可以共享子对象，但不�
 
 ## 浏览器部署
 
-将上述 `image.json` 放在静态站点根目录。Vite 应用可以按 npm 包名导入公开入口。
+将 `image.json` 放在静态站点根目录。Vite 应用可沿用上例的包名和运行流程，将文件读取替换为以下代码。
 
 ```ts
-import { createRuntime } from "@d7z-team/mini-go";
-
 const response = await fetch("/image.json");
 if (!response.ok) throw new Error(`image: HTTP ${response.status}`);
-const runtime = await createRuntime(await response.arrayBuffer());
-try {
-  const execution = runtime.start("default");
-  const snapshot = await execution.result;
-  console.log(snapshot.roots);
-  await execution.settled;
-} finally {
-  await runtime.close();
-}
+const image = await response.arrayBuffer();
 ```
 
 直接使用静态服务器时，将包内 `dist/browser/`、`dist/chunks/` 和 `dist/assets/` 按原相对位置一起部署。
@@ -117,8 +104,8 @@ const options: Options = {
 
 ## 资源限制
 
-`limits` 控制实例的内存、任务和步数预算。`maxSteps` 默认 1 亿，使用 `UNLIMITED_STEPS` 解除步数限制。
-宿主控制调用取消和关闭期限，`stats()` 返回实例状态和累计执行统计。
+`limits.maxSteps` 在实例内跨调用累计，默认 1 亿步。长驻实例可用 `UNLIMITED_STEPS` 解除步数限制，由宿主控制调用取消与关闭期限。
+`await runtime.stats()` 返回累计步数 `steps`、当前占用量 `occupiedBytes` 和累计分配量 `totalAllocatedBytes`。
 加载默认接受至多 64 MiB 镜像和包体总长，以及 513 个包（含根包）。
 
 ## 扩展指令

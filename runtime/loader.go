@@ -397,8 +397,7 @@ func (l *loader) loadPackage(pkg ir.Package) (*executable, error) {
 			instruction.scalarReleases = true
 			for _, releases := range [][]uint32{instruction.operands.ReleaseBefore, instruction.operands.Release} {
 				for _, slot := range releases {
-					kind := temporaryLayouts[slot].Primitive
-					if kind != types.PrimitiveBool && (kind < types.PrimitiveInt || kind > types.PrimitiveFloat64) {
+					if !isRegisterScalar(temporaryLayouts[slot].Primitive) {
 						instruction.scalarReleases = false
 					}
 				}
@@ -417,7 +416,7 @@ func (l *loader) loadPackage(pkg ir.Package) (*executable, error) {
 					break
 				}
 				kind := instruction.inputKinds[inputIndex]
-				if kind != types.PrimitiveBool && (kind < types.PrimitiveInt || kind > types.PrimitiveFloat64) {
+				if !isRegisterScalar(kind) {
 					continue
 				}
 				position := &instruction.scalarInputs[inputIndex]
@@ -446,8 +445,7 @@ func (l *loader) loadPackage(pkg ir.Package) (*executable, error) {
 			}
 			if len(instruction.operands.Outputs) != 0 {
 				output := instruction.operands.Outputs[0]
-				kind := instruction.outputKind
-				if kind == types.PrimitiveBool || kind >= types.PrimitiveInt && kind <= types.PrimitiveFloat64 {
+				if isRegisterScalar(instruction.outputKind) {
 					if output&ir.LocalOutput == 0 {
 						instruction.scalarOutput = int32(len(localTypes)) + int32(output)
 					} else if !localEscapes[output&^ir.LocalOutput] {

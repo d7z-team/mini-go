@@ -19,7 +19,7 @@ import (
 	"github.com/d7z-team/mini-go/stdlib"
 )
 
-// UnlimitedSteps disables the cumulative runtime instruction budget.
+// UnlimitedSteps disables the cumulative step limit for each scope.
 const UnlimitedSteps = minigoruntime.UnlimitedSteps
 
 type Config struct {

@@ -1,11 +1,73 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import { Kind, PrimitiveKind } from "../src/vm/contract.generated";
 import { FrameStorage } from "../src/vm/frame-storage";
 import { dereference, intValue, nilValue, primitive } from "../src/vm/value";
 import { VirtualMachine } from "../src/vm/vm";
 import { runtimeVector } from "./support/runtime-vectors.js";
+import { executeVM, initializeVM } from "./support/vm.js";
+
+test.each([
+  ["select_transaction", "select", 336n],
+  ["select_wait", "send", 200n],
+  ["stdlib_reflect_channel", "reflectReceive", 200n],
+  ["stdlib_reflect_select", "reflectSelect", 200n],
+])(
+  "%s releases parked selections across collection, wakeup, cancellation and reuse",
+  async (name, kind, bytes) => {
+    const vm = await VirtualMachine.create(runtimeVector(name).bytes, {});
+    vm.guestMemory.managedHeap.poisonCollected = true;
+    try {
+      initializeVM(vm);
+      let seed = 0x675c_90a1;
+      let canceled = 0,
+        resumed = 0;
+      for (let turn = 0; turn < 8; turn++) {
+        const id = vm.start("default", []);
+        for (let n = 0; n < 2000; n++) {
+          seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+          // Single steps expose short waits that larger quanta can skip.
+          const state = vm.pump(turn < 2 ? 1 : 1 + (seed >>> 28));
+          if (state.executions.find((item) => item.id === id)?.settled) {
+            assert.equal(vm.result(id).roots[0].data.Integer, 42n);
+            break;
+          }
+          const task = Array.from(vm.tasks.values()).find((item) => item.blocked?.kind === kind);
+          if (!task) continue;
+          const { cases, memory } = task.blocked;
+          assert.equal(memory.bytes, bytes);
+          const release = vi.spyOn(memory, "release");
+          vm.collectHeap(!!(seed & 1));
+          if (canceled === resumed) {
+            vm.cancel(id);
+            canceled++;
+          } else {
+            assert.equal(executeVM(vm, id).roots[0].data.Integer, 42n);
+            resumed++;
+          }
+          assert.equal(task.blocked, undefined);
+          assert.equal(release.mock.calls.length, 1);
+          for (const { channel } of cases)
+            if (channel.kind !== "nil") {
+              assert.equal(channel.value.senders.has(task.id), false);
+              assert.equal(channel.value.receivers.has(task.id), false);
+            }
+          break;
+        }
+        assert.equal(vm.stats().tasks, 0n);
+        assert.equal(vm.stats().reservedBytes, 0n);
+        vm.release(id);
+        assert.equal(vm.stats().activeScopes, 0n);
+      }
+      assert.ok(canceled > 0 && resumed > 0, `canceled=${canceled}, resumed=${resumed}`);
+    } finally {
+      vm.close();
+      vm.pump(1);
+    }
+    assert.equal(vm.stats().occupiedBytes, 0n);
+  },
+);
 
 test.each(["reserve", "build", "publish"])(
   "allocation failure during %s leaves no partially published payload",

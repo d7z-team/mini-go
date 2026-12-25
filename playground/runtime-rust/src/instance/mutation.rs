@@ -122,16 +122,17 @@ impl Instance {
         Ok(true)
     }
 
-    pub(super) fn prepare_index_write(
+    /// A direct scalar store commits here. Other writes return the operands for retry.
+    pub(super) fn begin_index_write(
         &mut self,
         object: Value,
         key: Value,
         value: Value,
-    ) -> Result<PendingWrite, RuntimeError> {
+    ) -> Result<Option<PendingWrite>, RuntimeError> {
         if matches!(object.data, Data::Map(_)) {
             return self
                 .prepare_map_write(&object, key, value)
-                .map(PendingWrite::Map);
+                .map(|write| Some(PendingWrite::Map(write)));
         }
         if matches!(object.data, Data::Nil) {
             return Err(RuntimeError::new(
@@ -155,6 +156,20 @@ impl Instance {
                         "index outside slice",
                     ));
                 }
+                let mut bytes = [0; size_of::<u64>()];
+                if value.encode_scalar(&mut bytes)
+                    && let Some(slot) = self.scalar_slice_slot(&object.typ, &slice, index)?
+                    && value.typ == slot.typ
+                    && self.heap.write_storage_range_if_version(
+                        slice.storage.root,
+                        slot.offset,
+                        &bytes,
+                        slot.version,
+                    )?
+                {
+                    return Ok(None);
+                }
+                // A version conflict retains all operands for the normal retry.
                 self.slice_element_address(&object.typ, &slice, index)?
             }
             _ => {
@@ -165,7 +180,7 @@ impl Instance {
                 ));
             }
         };
-        Ok(PendingWrite::Address { address, value })
+        Ok(Some(PendingWrite::Address { address, value }))
     }
 
     pub(super) fn prepare_map_write(

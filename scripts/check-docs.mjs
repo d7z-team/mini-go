@@ -46,7 +46,7 @@ function checkSkill(file, name, text) {
     descriptions.length !== 1 ||
     !description ||
     description.length > 1024 ||
-    /^(?:["']{2}|[>|#])/.test(description)
+    /^(?:"\s*"|'\s*'|[>|#])/.test(description)
   ) {
     report(file, "expected a single-line skill description");
   }

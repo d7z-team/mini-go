@@ -190,7 +190,7 @@ func (f *frame) returnRegisters(caller *frame, inputs []ir.Operand) bool {
 		target := caller.slotOperands.Outputs[caller.slotOutput+i]
 		transfer := &transfers[i]
 		transfer.target, transfer.register = target, -1
-		if primitive == types.PrimitiveBool || primitive >= types.PrimitiveInt && primitive <= types.PrimitiveFloat64 {
+		if isRegisterScalar(primitive) {
 			bits, ok := f.scalarOperand(input, primitive)
 			if !ok {
 				return false

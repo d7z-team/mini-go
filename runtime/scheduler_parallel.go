@@ -250,48 +250,6 @@ func (machine *executionMachine) runDataInstruction(task *executionTask, current
 			machine.blockTask(task, current, pc, inst, &blockedOperation{kind: "select", selection: selectRequest.selection, reflectSelect: selectRequest})
 			return taskYield{kind: taskYieldBlocked}, nil
 		}
-		var send *reflectSendRequest
-		var recv *reflectRecvRequest
-		if errors.As(err, &send) || errors.As(err, &recv) {
-			selected := channelSelectCase{}
-			if send != nil {
-				selected.channel, selected.value, selected.send = send.waitable, send.value, true
-			} else {
-				selected.channel = recv.waitable
-			}
-			selection, selectErr := machine.vm.prepareChannelSelection(task, callFrame.module, []channelSelectCase{selected})
-			if selectErr != nil {
-				if errors.Is(selectErr, errManagedCollection) {
-					return machine.retryManagedCollection(task, callFrame, pc, inst)
-				}
-				return taskYield{}, machine.vm.runtimeInstructionError(callFrame, functionID, pc, inst, selectErr)
-			}
-			if !selection.tryCommit() {
-				selection.register()
-				machine.blockTask(task, current, pc, inst, &blockedOperation{kind: "select", selection: selection, reflectSend: send != nil, reflectRecv: recv})
-				return taskYield{kind: taskYieldBlocked}, nil
-			}
-			if selection.err != nil {
-				if errors.Is(selection.err, errManagedCollection) {
-					return machine.retryManagedCollection(task, callFrame, pc, inst)
-				}
-				machine.startPanic(task, current, pc, newVMValue("String", selection.err.Error()))
-				return taskYield{}, nil
-			}
-			if send != nil {
-				callFrame.push(newVMValue("String", ""))
-				callFrame.push(newVMValue("Bool", true))
-			} else {
-				values, receiveErr := recv.complete(selection.value, selection.ok)
-				if receiveErr != nil {
-					return taskYield{}, machine.vm.runtimeInstructionError(callFrame, functionID, pc, inst, receiveErr)
-				}
-				for _, value := range values {
-					callFrame.push(value)
-				}
-			}
-			return taskYield{}, nil
-		}
 		var request *artifactCallbackRequest
 		if errors.As(err, &request) {
 			callee, frameErr := machine.vm.newExecutionFrame(request.module, request.functionID, request.args, request.captureSlots, task.id, request.resultCount, 0, task.allocationBatch)
@@ -377,6 +335,10 @@ func (i *Instance) driveTasks(ctx context.Context, budget int, waitForOwner bool
 			}
 			if err != nil {
 				i.driveMu.Unlock()
+				// A control request between slices ends a productive poll early.
+				if err == ErrBusy && total > 0 {
+					return runOutcome{state: ExecutionRunning, executed: total}
+				}
 				return runOutcome{state: ExecutionRunning, executed: total, err: err}
 			}
 			i.applyRequestedCancellationsLocked()

@@ -64,30 +64,21 @@ type vm struct {
 	reflectMetadataMu            sync.Mutex
 	reflectTypeOwners            map[guestRef]string
 	reflectTypeOwnerCounts       map[string]uint32
-	// Inline aggregate encoding can publish a concrete runtimeType record
-	// before the enclosing record is committed. Such a publication may not
-	// produce a heap reclaim callback when the enclosing reservation aborts;
-	// keep only those tickets as candidates for the collection-time repair
-	// path instead of rescanning every live owner on every collection.
-	reflectTypeOwnerCandidates map[guestRef]struct{}
-	reflectDynamicTypeCosts    map[string]int64
-	// Bytes reclaimed by the last collection are coalesced into one ledger
-	// release. Reclaim callbacks run under the heap lock, so retaining a
-	// temporary slice here would add allocation and postpone the same work
-	// multiple times.
-	reflectMetadataReleases int64
-	dynamicTypeCount        int
-	dynamicTypeBytes        int64
-	hostMu                  sync.Mutex
-	allocationFailureMu     sync.Mutex
-	allocationFailure       error
-	clock                   Clock
-	entropy                 io.Reader
-	entropyGate             chan struct{}
-	entropyWorkers          sync.WaitGroup
-	timers                  map[*waitableResource]*runtimeTimer
-	profileOptions          GuestProfileOptions
-	taskObserver            func(int64, bool, []int64)
+	reflectTypeOwnerCandidates   map[guestRef]struct{}
+	reflectDynamicTypeCosts      map[string]int64
+	reflectMetadataReleases      int64
+	dynamicTypeCount             int
+	dynamicTypeBytes             int64
+	hostMu                       sync.Mutex
+	allocationFailureMu          sync.Mutex
+	allocationFailure            error
+	clock                        Clock
+	entropy                      io.Reader
+	entropyGate                  chan struct{}
+	entropyWorkers               sync.WaitGroup
+	timers                       map[*waitableResource]*runtimeTimer
+	profileOptions               GuestProfileOptions
+	taskObserver                 func(int64, bool, []int64)
 }
 
 const (
@@ -238,10 +229,9 @@ type InstanceOptions struct {
 	Entropy io.Reader
 	Limits  Limits
 	Budget  *ServiceBudget
-	// Parallelism bounds simultaneously running guest tasks in this instance.
-	// Zero selects one worker. Tasks share the process-wide bounded executor;
-	// the instance never creates a goroutine per guest task.
-	Parallelism  int
+	// Parallelism bounds concurrent guest tasks. Zero selects one.
+	Parallelism int
+	// Executor defaults to the process-wide pool.
 	Executor     *Executor
 	Debugger     *Debugger
 	GuestProfile GuestProfileOptions
@@ -261,12 +251,9 @@ type Limits struct {
 	MaxSteps     int64
 	MaxCallDepth int
 	MaxTasks     int
-	// MaxGuestBytes bounds the managed heap's occupied and reserved logical
-	// payload. MaxResidentBytes bounds admitted managed pages and metadata;
-	// zero selects the default. Resident accounting covers
-	// runtime-owned storage and intentionally does not claim to cap arbitrary
-	// host allocations made by providers.
-	MaxGuestBytes    int64
+	// MaxGuestBytes bounds occupied and reserved logical storage.
+	MaxGuestBytes int64
+	// MaxResidentBytes bounds managed pages and VM metadata.
 	MaxResidentBytes int64
 	MaxPendingEvents int
 	MaxBoundaryDepth int
@@ -277,7 +264,7 @@ type Limits struct {
 	// Zero selects the default. UnlimitedScopeDuration disables this deadline.
 	MaxScopeDuration     time.Duration
 	MaxRetainedRevisions int
-	// Dynamic reflection metadata is retained for the Instance lifetime.
+	// Dynamic reflection metadata counts toward these limits until reclaimed.
 	MaxDynamicTypes     int
 	MaxDynamicTypeBytes int64
 }

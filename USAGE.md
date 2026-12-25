@@ -150,21 +150,23 @@ func runApp(ctx context.Context, sources workspace.SourceSet, extensions extensi
 ## Program 与 Instance
 
 `Program` 是可复用的不可变编译产物。每个 `Instance` 独立拥有全局变量、调度状态、限额和 FFI 会话。
+`Call` 等待入口结果，`Start` 返回由调用方推进的 `Execution`。一次入口调用及其派生工作组成一个 scope。
 
 | 调用 | 用途 |
 | --- | --- |
-| `Call` / `Start` | 调用显式注册的命名入口 |
-| `CallEntry` / `StartEntry` | 调用默认入口 |
-| `CallMain` / `StartMain` | 运行 `main` |
-| `Execution.Wait` | 等待一次入口执行完成 |
-| `WaitScope` / `ScopeDone` | 等待入口派生的后台任务 |
-| `Cancel` | 取消当前 scope |
-| `PollSteps` | 由宿主手动推进执行 |
+| `Instance.Call` / `Start` | 调用命名入口 |
+| `Instance.CallEntry` / `StartEntry` | 调用默认入口 |
+| `Instance.CallMain` / `StartMain` | 运行 `main`，返回时停止其他任务并关闭实例 |
+| `Execution.Wait` | 推进执行并等待入口结果 |
+| `Execution.WaitScope` / `ScopeDone` | 等待整个 scope 结束 |
+| `Execution.Cancel` | 取消整个 scope |
 
 同一实例同时只能有一个前台入口。`InstanceOptions.Parallelism` 控制实例内任务的并行度。
-手动推进时，`Poll` 和 `PollSteps` 无法立即取得执行权会返回 `runtime.ErrBusy`，调用方可以稍后重试。
-运行中的 `Execution.Ready()` 立即可读。执行挂起时，等待该通道收到通知再轮询。执行结束后它返回 nil。
 宿主提供的 `runtime.Executor` 在所有使用它的实例关闭后再关闭。
+
+接入事件循环时，`Execution.PollSteps(n)` 最多推进实例 `n` 个逻辑步，交出执行权时返回已执行步数。
+`Poll` 和 `PollSteps` 返回 `runtime.ErrBusy` 表示本次未推进，可稍后重试。
+`Execution.Ready()` 在 Running 时立即可读，在 Pending 时等待唤醒，其他状态返回 nil。
 
 `InstanceOptions.Limits` 的零值使用服务默认值。
 
@@ -177,8 +179,10 @@ func runApp(ctx context.Context, sources workspace.SourceSet, extensions extensi
 | 每个 scope 步数、实例并行度 | 1 亿、1 |
 | 命名入口和模块初始化 scope | 30 秒，覆盖入口返回后的派生工作 |
 
-命名 scope 超时以 `execution.scope_timeout` 结束。`main` 的墙钟期限由宿主管理。使用
-`instance.CallMain(ctx)`，或先调用 `instance.StartMain()` 再用 `execution.Wait(ctx)` 驱动入口。
+`MaxGuestBytes` 限制已占用和已预留的逻辑存储总量。`instance.RuntimeStats(ctx)` 分别用
+`OccupiedGuestBytes` 和 `ReservedGuestBytes` 报告这两项，`TotalGuestAllocatedBytes` 表示累计分配量。
+
+命名 scope 超时以 `execution.scope_timeout` 结束。`main` 的墙钟期限由宿主管理。
 入口仍在运行时取消 `Wait` 的 context 会请求取消执行。`WaitScope(ctx)` 的 context 只控制本次等待。
 长驻服务可调整 `Limits.MaxScopeDuration` 和 `Limits.MaxSteps`。`runtime.UnlimitedScopeDuration` 和
 `runtime.UnlimitedSteps` 分别解除墙钟和累计步数上限，宿主应另行管理取消与关闭。
@@ -304,7 +308,7 @@ Host 构造函数接管传入和工厂成功返回的 Provider，构造失败或
 
 ### 外部命令
 
-`os/exec`、`os.StartProcess` 和 `os.Pipe` 共用进程服务。Unix CLI 默认可启动任意本地程序，继承 CLI 的环境和工作目录，`-C` 同步设置 `PWD`。
+`os/exec`、`os.StartProcess` 和 `os.Pipe` 共用进程服务。Unix 上的 `run`、`test` 和 DAP 默认可启动任意本地程序，继承 CLI 的环境和工作目录，`-C` 同步设置 `PWD`。
 **子进程拥有执行端的系统权限**，可以访问 VM 文件系统根目录以外的资源。
 
 将以下程序保存为 `copy.mgo`，执行 `mini-go run copy.mgo`。
@@ -328,9 +332,8 @@ func main() {
 }
 ```
 
-Unix 上的 `run`、`test` 和 DAP 使用本地进程服务。指定 `-rpc` 时仍优先使用本地服务。系统权限取决于执行端的部署。
-
-Go 嵌入可用 `host.New` 注入自定义 Provider。本地进程服务优先，已绑定的执行请求失败时不会改在远端重试。
+即使指定 `-rpc` 也优先绑定本地进程服务。已绑定的执行请求失败时不会改在远端重试。
+Go 嵌入可用 `host.New` 注入自定义 Provider。
 [本地配置](stdlib/host/exec/provider.go)中，`Exec.Directory` 默认沿用 `DefaultOptions.Directory`，`Exec.Environ` 独立配置。
 
 - `Programs` 为 nil 时允许任意程序和工作目录。传入绝对路径列表可限定程序，并将工作目录限制在 `Directory` 及其子目录。空列表仅开放管道。
@@ -580,7 +583,7 @@ Mini-Go 的语言、Unicode 数据与标准库版本独立于宿主 Go。标准�
 [`os.Root` 限定目录](stdlib/host/os/rooted.go)或[内存文件系统](stdlib/host/os/memory.go)。
 自定义 [`Filesystem`](stdlib/host/os/filesystem.go) 负责 `MkdirAll` 和 `RemoveAll` 的递归授权与工作量限制。
 
-- 用 `io.Copy` 流式传输大文件。`ReadFile` 需要容纳整个文件。循环读取时先消费 `buf[:n]` 再处理错误。
+- 用 `io.Copy` 流式传输大文件。`ReadFile` 需要容纳整个文件。
 - `ReadAt`、`Write` 和 `WriteAt` 按[传输限额](RPC.md#容量与大文件传输)自动分块，出错时返回已确认的长度。同一句柄上的写入有序，跨句柄写入可能交错。
 - `File.ReadDir(n)` 在 `n > 0` 时可能返回短页，读到 EOF 才表示结束。`n <= 0` 时汇集全部剩余条目。`os.ReadDir` 按名称排序。
 

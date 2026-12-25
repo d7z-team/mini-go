@@ -4,7 +4,31 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
+
+func TestReflectSelectDefaultReleasesSelection(t *testing.T) {
+	machine := &vm{limits: normalizeLimits(Limits{MaxGuestBytes: ir.StorageControlRecordBytes})}
+	ctx := intrinsicContext{vm: machine, module: &moduleInstance{vm: machine}}
+	fallback := newRuntimeStructValue(nil, "reflect.SelectCase", map[string]vmValue{
+		"Dir": newVMValue("Int", int64(reflectSelectDefault)),
+	})
+	cases := newSliceValue("Slice<reflect.SelectCase>", []vmValue{fallback})
+	for range 2 {
+		results, err := reflectSelect(ctx, []vmValue{cases})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if index, err := asInt64(results[0]); err != nil || index != 0 {
+			t.Fatalf("default index = %d, err = %v", index, err)
+		}
+	}
+	stats := machine.heap.stats()
+	if stats.occupiedBytes != 0 || stats.reservedBytes != 0 || stats.totalAllocatedBytes != 2*ir.StorageControlRecordBytes {
+		t.Fatalf("selection ledger = %+v", stats)
+	}
+}
 
 func TestReflectSelectWaitingReportsCapturedRevision(t *testing.T) {
 	program := patchTestProgram(t, patchGlobalArtifact(1), "select-revision")

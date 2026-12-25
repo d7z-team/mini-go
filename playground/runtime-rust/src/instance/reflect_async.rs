@@ -167,7 +167,6 @@ impl Instance {
                 let mut cases = Vec::new();
                 let mut default = None;
                 let mut indexes = Vec::new();
-                let mut receives = Vec::new();
                 for (index, value) in self.slice_values(&arguments[0])?.into_iter().enumerate() {
                     let direction = value.field("Dir")?.integer()?;
                     if direction == 3 {
@@ -217,7 +216,6 @@ impl Instance {
                         None
                     };
                     indexes.push(index);
-                    receives.push(!sending);
                     cases.push(select::SelectCase {
                         channel,
                         send,
@@ -227,11 +225,7 @@ impl Instance {
                 self.start_selection(
                     select::Selection {
                         cases,
-                        destination: select::SelectDestination::Reflect {
-                            indexes,
-                            receives,
-                            default,
-                        },
+                        destination: select::SelectDestination::Reflect { indexes, default },
                         outcome: None,
                     },
                     default.is_some(),
@@ -462,7 +456,7 @@ impl Instance {
                 return Ok(Some(vec![Value::string(""), Value::boolean(true)]));
             }
             if receiving {
-                if let Some((value, received)) = self.try_receive(&channel)? {
+                if let Some((value, received)) = self.try_receive(&channel, None)? {
                     let value = self.reflect_snapshot(ReflectedValue::owned(value))?;
                     return Ok(Some(vec![
                         value,
@@ -491,17 +485,13 @@ impl Instance {
                 .reflected_value(&arguments[1])?
                 .current
                 .ok_or_else(|| RuntimeError::new("reflect", id, "reflect: invalid send Value"))?;
-            let value = self.coerce(value, &self.element_type(&channel.typ)?)?;
-            let sent = self.try_send(&channel, value.clone())?;
             if operation == ReflectValueTrySend {
+                let sent = self.try_send(&channel, value)?;
                 return Ok(Some(vec![
                     Value::boolean(sent),
                     Value::string(""),
                     Value::boolean(true),
                 ]));
-            }
-            if sent {
-                return Ok(Some(vec![Value::string(""), Value::boolean(true)]));
             }
             self.wait_channel(
                 channel,

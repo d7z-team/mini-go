@@ -378,7 +378,7 @@ func (inst *preparedInstruction) classifyPrivate(localTypes []vmType, localEscap
 	case preparedZero:
 		return scalar(outputPrimitive)
 	case preparedTypeAssert:
-		return scalar(outputPrimitive) && outputPrimitive <= types.PrimitiveFloat64
+		return isRegisterScalar(outputPrimitive)
 	case preparedConvert:
 		return scalar(inputPrimitive) && scalar(outputPrimitive) &&
 			(inputPrimitive == types.PrimitiveBool) == (outputPrimitive == types.PrimitiveBool)

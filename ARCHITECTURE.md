@@ -4,10 +4,10 @@
 
 ## 从源码到执行镜像
 
-- [workspace](compiler/workspace/) 将逻辑文件映射到本地路径，区分项目文档与可导入的全部源码。构建按目标和依赖选择源码与嵌入资源。
-- [compiler](compiler/) 从输入快照生成执行镜像。类型语义归 [types](compiler/types/)，镜像和调试符号的格式归 [bytecode](runtime/bytecode/)。
+- [workspace](compiler/workspace/) 提供按目标和依赖选择的源码与嵌入资源。[编译器](compiler/)将输入快照编译为线性寄存器字节码。
+- [types](compiler/types/) 定义类型语义，[bytecode](runtime/bytecode/) 定义镜像与独立调试符号。符号通过 `program_hash` 匹配镜像。
+- [Go](runtime/)、[Rust](playground/runtime-rust/README.md) 和 [TypeScript](playground/runtime-typescript/README.md) 加载同一[镜像](USAGE.md#导出执行镜像)，各自准备执行计划。
 - [extension.Set](extension/extension.go) 装配源码、[库指令](USAGE.md#依赖库指令)和宿主服务。[标准指令](stdlib/src/vm/asm/ops/)与第三方指令都由定义包声明，镜像记录契约，宿主提供实现。
-- [Go](runtime/)、[Rust](playground/runtime-rust/README.md) 和 [TypeScript](playground/runtime-typescript/README.md) 加载同一格式的[镜像](USAGE.md#导出执行镜像)。独立符号通过 `program_hash` 匹配镜像。
 
 ## 编辑与调试
 
@@ -19,19 +19,18 @@
 
 | 对象 | 持有的状态 |
 | --- | --- |
-| Engine / 编译会话 | 源码注册、配置与增量输入 |
-| Program | 可共享的不可变代码、类型元数据、执行计划与符号 |
-| Instance | 全局变量、模块初始化、代码版本、时钟、调度器、限额与 FFI 会话 |
-| Execution / scope | 一次入口及其派生任务、定时器、宿主调用与累计费用 |
+| Engine / 编译会话 | 源码、构建配置和增量输入 |
+| Program | 可共享的代码、类型元数据、执行计划与符号 |
+| Instance | 全局变量、代码版本、时钟、调度器、限额与 FFI 会话 |
+| Execution | 一次入口调用及其结果快照 |
+| scope | 入口及其派生任务、定时器与宿主调用 |
 | Task | 帧、局部值、defer 与等待状态 |
 
-入口返回时交付结果快照。命名入口和默认入口的派生任务可继续运行至 scope 结束。
-通过 [`StartMain` 或 `CallMain`](runtime/instance_call.go) 启动的程序在 `main` 返回时停止实例内其余任务。
-[实例关闭](USAGE.md#加载与关闭)停止准入、取消活动 scope 并等待清理。共享的 Host、Executor 和连接由创建方最后关闭。
+命名入口返回后，派生任务可继续运行至 scope 结束。Go 的 [`StartMain` 和 `CallMain`](runtime/instance_call.go) 在 `main` 返回时停止实例内其余任务。
+[实例关闭](USAGE.md#加载与关闭)停止准入、取消活动 scope 并等待清理。共享的 Host、Executor 和连接由创建方关闭。
 
-实例按加载策略和实例策略为每个代码版本绑定指令，`asm.Has` 查询当前执行版本的可用指令。
-[热更新](USAGE.md#热更新)在安全点切换实例代码，已有执行继续使用原版本。
-同标识、同类型的全局变量复用存储，旧代码按引用回收。[服务替换](RPC.md#服务替换与关闭)由路由层单独处理。
+[热更新](USAGE.md#热更新)在安全点切换代码。新版本按加载和实例策略绑定指令，已有执行保留原版本。
+同标识、同类型的全局变量复用存储，旧代码按引用回收。[服务替换](RPC.md#服务替换与关闭)归路由层管理。
 
 ## FFI 与 RPC
 
