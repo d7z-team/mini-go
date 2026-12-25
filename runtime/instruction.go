@@ -86,65 +86,9 @@ func (vm *vm) executeInstructionBody(task *executionTask, frame *frame, inst *pr
 		}
 	}
 	if inst.mapLayout != nil {
-		object, err := frame.readOperand(inst.operands.Inputs[0])
-		if err != nil {
+		if handled, err := frame.executeMapIndex(inst); handled {
 			return err
 		}
-		var key vmMapKey
-		var text []byte
-		if inst.mapLayout.keyLayout.Primitive == types.PrimitiveString {
-			var ready bool
-			text, ready, err = frame.stringOperandBytes(inst.operands.Inputs[1])
-			if err != nil {
-				return err
-			}
-			if ready {
-				key = vmMapKey{Kind: vmMapKeyString, TypeIdentity: inst.mapLayout.keyIdentity}
-				if text == nil {
-					text = []byte{}
-				}
-			}
-		}
-		if text == nil {
-			index, err := frame.readOperand(inst.operands.Inputs[1])
-			if err != nil {
-				return err
-			}
-			key, err = frame.module.mapKeyWithLayout(object.Type, index, inst.mapLayout)
-			if err != nil {
-				return err
-			}
-		}
-		var location frameLocation
-		var found bool
-		if object.ref.valid() {
-			storage := managedMapStorage{heap: object.heap, identity: object.ref, layouts: object.layouts, owner: object.owner, preparedMapLayout: inst.mapLayout}
-			location, found, err = storage.lookup(key, text)
-			if err != nil {
-				return err
-			}
-		}
-		copied := false
-		if found {
-			copied, err = frame.copyLocationToOutput(location)
-			if err != nil {
-				return err
-			}
-		}
-		if !copied {
-			var value vmValue
-			if found {
-				value = decodeManagedInline(object.heap, location.ref, location.offset, location.typ, location.layout, object.layouts, object.owner)
-			} else {
-				value = frame.module.zeroValue(inst.mapLayout.valueType)
-			}
-			frame.slotInput = 0
-			frame.push(value)
-		}
-		if inst.op == preparedLoadIndexOK {
-			frame.push(newBoolValue(found))
-		}
-		return nil
 	}
 	if inst.preparedInstructionData != nil && inst.operands != nil {
 		switch inst.op {
@@ -538,7 +482,7 @@ func (vm *vm) executeInstructionBody(task *executionTask, frame *frame, inst *pr
 		if err != nil {
 			return err
 		}
-		if err := deleteValueWithBatch(frame.module, object, key, frame.allocationBatch); err != nil {
+		if err := deleteValue(frame.module, object, key); err != nil {
 			return err
 		}
 	case preparedClear:
@@ -546,7 +490,7 @@ func (vm *vm) executeInstructionBody(task *executionTask, frame *frame, inst *pr
 		if err != nil {
 			return err
 		}
-		if err := clearValueWithBatch(frame.module, value, frame.allocationBatch); err != nil {
+		if err := clearValue(frame.module, value); err != nil {
 			return err
 		}
 	case preparedCopy:

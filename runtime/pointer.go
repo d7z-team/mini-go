@@ -169,7 +169,7 @@ func (pointer *vmPointer) storeValue(value vmValue, mutation bool) error {
 		if pointer.target == pointerField {
 			parent, err = storeFieldValueMode(pointer.module, parent, pointer.field, value, !mutation)
 		} else {
-			parent, err = setIndexValueMode(pointer.module, parent, newVMValue("Int", pointer.index), value, !mutation)
+			parent, err = storeIndex(pointer.module, parent, newVMValue("Int", pointer.index), value, !mutation, nil)
 		}
 		if err != nil {
 			return err

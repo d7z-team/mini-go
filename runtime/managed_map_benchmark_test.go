@@ -37,7 +37,7 @@ func BenchmarkManagedMapLookup(b *testing.B) {
 			index := 0
 			b.ReportAllocs()
 			for b.Loop() {
-				value, found := data.managed.loadValue(keys[index])
+				value, found := data.loadValue(keys[index])
 				got, numeric := value.signedValue()
 				if !found || !numeric || got != int64(index) {
 					b.Fatalf("lookup %d = %d, present=%t numeric=%t", index, got, found, numeric)

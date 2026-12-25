@@ -188,21 +188,13 @@ func (vm *vm) reserveSliceAppend(length, capacity, added int) (int, int, error) 
 }
 
 func deleteValue(module *moduleInstance, object, key vmValue) error {
-	return deleteValueWithBatch(module, object, key, nil)
-}
-
-func deleteValueWithBatch(module *moduleInstance, object, key vmValue, batch *managedAllocationBatch) error {
 	mapKey, err := module.normalizedMapKey(object, key)
 	if err != nil {
 		return err
 	}
 	switch data := object.payload().(type) {
 	case *vmMap:
-		if data != nil {
-			if err := data.deleteEntryWithBatch(mapKey, batch); err != nil {
-				return err
-			}
-		}
+		return data.deleteEntry(mapKey)
 	case nil:
 		if !module.isMapType(object.Type) {
 			return fmt.Errorf("cannot delete from %s", object.Type)
@@ -214,10 +206,6 @@ func deleteValueWithBatch(module *moduleInstance, object, key vmValue, batch *ma
 }
 
 func clearValue(module *moduleInstance, object vmValue) error {
-	return clearValueWithBatch(module, object, nil)
-}
-
-func clearValueWithBatch(module *moduleInstance, object vmValue, batch *managedAllocationBatch) error {
 	if _, _, ok := module.arrayType(object.Type); ok {
 		return fmt.Errorf("cannot clear array %s", object.Type)
 	}
@@ -259,12 +247,7 @@ func clearValueWithBatch(module *moduleInstance, object vmValue, batch *managedA
 		}
 		return nil
 	case *vmMap:
-		if data != nil {
-			if err := data.clearWithBatch(batch); err != nil {
-				return err
-			}
-		}
-		return nil
+		return data.clear()
 	case nil:
 		if module.isSliceType(object.Type) || module.isMapType(object.Type) {
 			return nil

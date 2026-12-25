@@ -150,25 +150,25 @@ func runApp(ctx context.Context, sources workspace.SourceSet, extensions extensi
 ## Program 与 Instance
 
 `Program` 是可复用的不可变编译产物。每个 `Instance` 独立拥有全局变量、调度状态、限额和 FFI 会话。
-`Call` 等待入口结果，`Start` 返回由调用方推进的 `Execution`。一次入口调用及其派生工作组成一个 scope。
+一次入口调用及其派生工作组成一个 scope。`Call` 等待入口结果。需要取消、手动推进或等待后台任务时，用 `Start` 取得 `Execution`。
 
 | 调用 | 用途 |
 | --- | --- |
 | `Instance.Call` / `Start` | 调用命名入口 |
 | `Instance.CallEntry` / `StartEntry` | 调用默认入口 |
 | `Instance.CallMain` / `StartMain` | 运行 `main`，返回时停止其他任务并关闭实例 |
-| `Execution.Wait` | 推进执行并等待入口结果 |
-| `Execution.WaitScope` / `ScopeDone` | 等待整个 scope 结束 |
+| `Execution.Wait(ctx)` | 推进执行并等待入口结果。入口运行时取消 ctx 会请求取消执行 |
+| `Execution.WaitScope(ctx)` / `ScopeDone()` | 等待整个 scope 结束。取消 ctx 只结束本次等待 |
 | `Execution.Cancel` | 取消整个 scope |
 
-同一实例同时只能有一个前台入口。`InstanceOptions.Parallelism` 控制实例内任务的并行度。
+同一实例同时只能有一个前台入口。`InstanceOptions.Parallelism` 控制实例内任务的并行度，默认为 1。
 宿主提供的 `runtime.Executor` 在所有使用它的实例关闭后再关闭。
 
 接入事件循环时，`Execution.PollSteps(n)` 最多推进实例 `n` 个逻辑步，交出执行权时返回已执行步数。
 `Poll` 和 `PollSteps` 返回 `runtime.ErrBusy` 表示本次未推进，可稍后重试。
 `Execution.Ready()` 在 Running 时立即可读，在 Pending 时等待唤醒，其他状态返回 nil。
 
-`InstanceOptions.Limits` 的零值使用服务默认值。
+`InstanceOptions.Limits` 的零值使用[默认限额](runtime/limits.go)。
 
 | 范围 | 默认值 |
 | --- | --- |
@@ -176,19 +176,17 @@ func runApp(ctx context.Context, sources workspace.SourceSet, extensions extensi
 | 单实例 task、待处理宿主事件、每 task 调用深度 | 256、1024、512 |
 | 单值边界字节、边界深度、整次 Go 结果快照 | 8 MiB、128、32 MiB |
 | 保留 revision、动态类型 | 8、1024 个且总计 4 MiB |
-| 每个 scope 步数、实例并行度 | 1 亿、1 |
+| 每个 scope 的累计步数 | 1 亿 |
 | 命名入口和模块初始化 scope | 30 秒，覆盖入口返回后的派生工作 |
 
 `MaxGuestBytes` 限制已占用和已预留的逻辑存储总量。`instance.RuntimeStats(ctx)` 分别用
 `OccupiedGuestBytes` 和 `ReservedGuestBytes` 报告这两项，`TotalGuestAllocatedBytes` 表示累计分配量。
 
 命名 scope 超时以 `execution.scope_timeout` 结束。`main` 的墙钟期限由宿主管理。
-入口仍在运行时取消 `Wait` 的 context 会请求取消执行。`WaitScope(ctx)` 的 context 只控制本次等待。
 长驻服务可调整 `Limits.MaxScopeDuration` 和 `Limits.MaxSteps`。`runtime.UnlimitedScopeDuration` 和
 `runtime.UnlimitedSteps` 分别解除墙钟和累计步数上限，宿主应另行管理取消与关闭。
 
-结果在入口完成时复制为宿主快照。`Call`、`Wait`、`Result` 和调试继续 API 返回快照或结果限额错误。
-成功快照可重复读取，实例关闭后仍有效。
+入口完成时生成宿主快照，超限时返回结果限额错误。实例关闭后快照仍有效。重复调用 `Wait` 或 `Result` 会得到独立的结果切片。
 
 ### 共享服务预算
 
@@ -391,7 +389,7 @@ mini-go fmt file.mgo
 `.` 选择根包，`./...` 选择包树。显式传入的 `.mgo` 文件须在同一目录，只有列出的文件组成入口包。`fmt` 也接受 `.mrpc`。
 
 `build`、`run`、`check`、`test`、`doc` 和 `asm generate` 可重复指定 `-source import/path=directory`。
-`run -timeout` 控制 main 的墙钟期限，`-shutdown-timeout` 控制整个关闭过程的等待期限，默认 30 秒。
+`run -timeout` 限制 main 的运行时间，默认不限时。`-shutdown-timeout` 限制关闭等待时间，默认 30 秒。
 `-max-steps=0` 使用默认步数预算，`-max-steps=-1` 解除累计步数限制。其他选项见 `mini-go run -h`。
 
 `test` 接受目录包模式。`-run` 和 `-skip` 用正则表达式选择与排除测试，`-count N` 用独立实例

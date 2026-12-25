@@ -40,6 +40,7 @@ func FuzzPrivateExecutionSafepoints(f *testing.F) {
 	}
 	f.Add([]byte{1, 7, 31})
 	f.Add([]byte{255, 0, 3, 32})
+	f.Add([]byte{0xc0, 1, 0x80, 0x41})
 	f.Add([]byte{})
 	f.Fuzz(func(t *testing.T, pattern []byte) {
 		if len(pattern) > 64 {
@@ -115,6 +116,9 @@ func FuzzPrivateExecutionSafepoints(f *testing.F) {
 				stats, err := instance.RuntimeStats(t.Context())
 				if err != nil {
 					t.Fatal(err)
+				}
+				if stats.ActiveScopes != 0 || stats.ReservedGuestBytes != 0 {
+					t.Fatalf("%s left %d active scopes and %d reserved bytes", name, stats.ActiveScopes, stats.ReservedGuestBytes)
 				}
 				if observe && stats.TotalGuestAllocatedBytes != wantAllocated {
 					t.Fatalf("%s observed allocation %d, private allocation %d", name, stats.TotalGuestAllocatedBytes, wantAllocated)

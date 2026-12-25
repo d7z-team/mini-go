@@ -370,14 +370,9 @@ func (l *lowerer) lowerExpressionBody(expr ast.Expression, scope *funcScope) (ir
 		if !ok {
 			return ir.Expression{}, false
 		}
-		keyType := "Int"
-		if expr.Operand != nil {
-			if !l.validateMapKeyComparable(l.expressionType(*expr.Operand, scope), expr.Span) {
-				return ir.Expression{}, false
-			}
-			if mapKeyType := l.mapIndexKeyType(*expr.Operand, scope); mapKeyType != "" {
-				keyType = mapKeyType
-			}
+		keyType, _, isMap := l.mapKeyValueTypes(l.expressionType(*expr.Operand, scope))
+		if isMap && !l.validateMapKeyComparable(keyType, expr.Span) {
+			return ir.Expression{}, false
 		}
 		index, ok := l.lowerIndexExpression(*expr.Index, keyType, scope)
 		if !ok {

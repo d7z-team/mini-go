@@ -72,6 +72,7 @@ pub(crate) use construct::StructLayout;
 mod globals;
 mod slots;
 use slots::PreparedOperands;
+pub(crate) use slots::ScalarClass;
 
 #[derive(Clone)]
 pub(crate) struct PreparedField {
@@ -196,6 +197,7 @@ pub(crate) struct PreparedFunction {
     /// diagnostics, but execution never hashes that name on each iteration.
     pub map_iterator_indices: Vec<Option<usize>>,
     pub map_iterator_count: usize,
+    pub scalar_frame: bool,
     // Only direct locals and non-scalar constants may need owner-side loading.
     pub lazy_slot_inputs: Vec<bool>,
     /// Interned precise guest roots at each instruction boundary. Bits address
@@ -284,7 +286,8 @@ pub(crate) enum MemoryAccess {
     Constant(usize),
     Field(u32),
     Array { length: usize, stride: u32 },
-    Slice { stride: u32 },
+    SliceLoad,
+    SliceStore,
     Length { offset: u32 },
     Indirect { store: bool },
 }
@@ -753,6 +756,7 @@ impl Program {
                     operands: PreparedOperands::default(),
                     map_iterator_indices: Vec::new(),
                     map_iterator_count: 0,
+                    scalar_frame: false,
                     lazy_slot_inputs: Vec::new(),
                     reference_maps: Arc::default(),
                     reference_at_pc: Arc::default(),
@@ -1637,6 +1641,17 @@ impl Program {
                 })
                 .collect();
             function.map_iterator_count = iterator_indices.len();
+            function.scalar_frame = function.upvalues.is_empty()
+                && function.globals.is_empty()
+                && function.result_locals.is_empty()
+                && function.map_iterator_count == 0
+                && !function.addressable_locals.contains(&true)
+                && function
+                    .local_types
+                    .iter()
+                    .chain(&function.result_types)
+                    .chain(&function.slot_types)
+                    .all(|typ| ScalarClass::of(typ).is_some());
             function.code.compact(&function.execution);
             let (maps, at_pc) = prepare_reference_plan(function);
             if at_pc.len() != function.execution.len() + 1
@@ -1975,6 +1990,7 @@ mod reference_plan_tests {
             operands,
             map_iterator_indices: Vec::new(),
             map_iterator_count: 0,
+            scalar_frame: false,
             lazy_slot_inputs: Vec::new(),
             reference_maps: Arc::default(),
             reference_at_pc: Arc::default(),

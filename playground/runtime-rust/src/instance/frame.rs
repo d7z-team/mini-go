@@ -1,6 +1,7 @@
 //! Bounded physical frame storage. The guest capacity ledger is independent.
 
 use super::*;
+use crate::program::ScalarClass;
 
 /// Maximum logical payload size kept in a prepared aggregate frame bank.
 /// Physical lane stride remains type-layout driven; this is only the policy
@@ -31,15 +32,6 @@ pub(super) enum InlineScalar {
     Complex { real: f64, imag: f64 },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ScalarClass {
-    Bool,
-    Integer,
-    Unsigned,
-    Float,
-    Complex,
-}
-
 /// Prepared scalar slots use one word bank. Complex values occupy two words.
 #[derive(Clone, Debug, Default)]
 pub(super) struct ScalarBanks {
@@ -50,50 +42,14 @@ pub(super) struct ScalarBanks {
 }
 
 impl ScalarBanks {
-    fn class_for_type(typ: &TypeIdentity) -> Option<ScalarClass> {
-        match typ {
-            TypeIdentity::Primitive(crate::contract_generated::PrimitiveBool) => {
-                Some(ScalarClass::Bool)
-            }
-            TypeIdentity::Primitive(
-                crate::contract_generated::PrimitiveInt
-                | crate::contract_generated::PrimitiveInt8
-                | crate::contract_generated::PrimitiveInt16
-                | crate::contract_generated::PrimitiveInt32
-                | crate::contract_generated::PrimitiveInt64,
-            ) => Some(ScalarClass::Integer),
-            TypeIdentity::Primitive(
-                crate::contract_generated::PrimitiveUint
-                | crate::contract_generated::PrimitiveUint8
-                | crate::contract_generated::PrimitiveUint16
-                | crate::contract_generated::PrimitiveUint32
-                | crate::contract_generated::PrimitiveUint64
-                | crate::contract_generated::PrimitiveUintptr,
-            ) => Some(ScalarClass::Unsigned),
-            TypeIdentity::Primitive(
-                crate::contract_generated::PrimitiveFloat32
-                | crate::contract_generated::PrimitiveFloat64,
-            ) => Some(ScalarClass::Float),
-            TypeIdentity::Primitive(
-                crate::contract_generated::PrimitiveComplex64
-                | crate::contract_generated::PrimitiveComplex128,
-            ) => Some(ScalarClass::Complex),
-            _ => None,
-        }
-    }
-
     pub(super) fn for_types(types: &[TypeIdentity]) -> Self {
-        let classes = types.iter().map(Self::class_for_type).collect::<Vec<_>>();
+        let classes = types.iter().map(ScalarClass::of).collect::<Vec<_>>();
         let mut words = 0;
         let offsets = classes
             .iter()
             .map(|class| {
                 let at = words;
-                words += match class {
-                    Some(ScalarClass::Complex) => 2,
-                    Some(_) => 1,
-                    None => 0,
-                };
+                words += class.map_or(0, ScalarClass::words);
                 at
             })
             .collect();
@@ -208,7 +164,7 @@ impl ScalarBanks {
         {
             return false;
         }
-        let count = if *class == ScalarClass::Complex { 2 } else { 1 };
+        let count = class.words();
         let at = self.offsets[destination];
         let from = source.offsets[source_index];
         self.words[at..at + count].copy_from_slice(&source.words[from..from + count]);
@@ -905,27 +861,7 @@ fn decode_storage_reference(bytes: &[u8], offset: usize) -> Option<Handle> {
 }
 
 pub(super) fn inline_type(typ: &TypeIdentity) -> bool {
-    matches!(
-        typ,
-        TypeIdentity::Primitive(
-            crate::contract_generated::PrimitiveBool
-                | crate::contract_generated::PrimitiveInt
-                | crate::contract_generated::PrimitiveInt8
-                | crate::contract_generated::PrimitiveInt16
-                | crate::contract_generated::PrimitiveInt32
-                | crate::contract_generated::PrimitiveInt64
-                | crate::contract_generated::PrimitiveUint
-                | crate::contract_generated::PrimitiveUint8
-                | crate::contract_generated::PrimitiveUint16
-                | crate::contract_generated::PrimitiveUint32
-                | crate::contract_generated::PrimitiveUint64
-                | crate::contract_generated::PrimitiveUintptr
-                | crate::contract_generated::PrimitiveFloat32
-                | crate::contract_generated::PrimitiveFloat64
-                | crate::contract_generated::PrimitiveComplex64
-                | crate::contract_generated::PrimitiveComplex128
-        )
-    )
+    ScalarClass::of(typ).is_some()
 }
 
 fn can_inline_value(value: &Value, typ: &TypeIdentity) -> bool {
@@ -979,6 +915,16 @@ pub(super) enum FrameArguments {
         count: usize,
         receiver: Option<Value>,
     },
+}
+
+struct FrameAdmission {
+    revision: Arc<Revision>,
+    function: Arc<PreparedFunction>,
+    arguments: FrameArguments,
+    captures: Vec<Address>,
+    expected_results: usize,
+    initializing: bool,
+    task_charge: u64,
 }
 
 // A suspended operation owns delivered values until its owner resumes it.
@@ -1493,78 +1439,103 @@ impl Frame {
         self.heap.read_typed_value(handle)
     }
 
-    /// Transfer one aggregate result into the caller's prepared destination.
-    /// A false return means that the destination is a continuation, a managed
-    /// local, or otherwise has a different prepared layout and must use the
-    /// ordinary `Value` result boundary.
-    pub(super) fn push_prepared_result_from(
+    // Source and destination are fixed for the duration of a return. Preflight
+    // the whole group before writing any lane that could precede a fallback.
+    fn try_publish_prepared_results(
+        &mut self,
+        source: &Frame,
+        count: usize,
+    ) -> Result<bool, RuntimeError> {
+        if count > 1 {
+            for index in 0..count {
+                if !self.transfer_prepared_result(source, index, false)? {
+                    return Ok(false);
+                }
+            }
+        }
+        for index in 0..count {
+            if !self.transfer_prepared_result(source, index, true)? {
+                if index == 0 {
+                    return Ok(false);
+                }
+                return Err(RuntimeError::new(
+                    "invalid_return",
+                    "frame",
+                    "prepared result changed during publication",
+                ));
+            }
+        }
+        self.slot_output += count;
+        Ok(true)
+    }
+
+    fn transfer_prepared_result(
         &mut self,
         source: &Frame,
         index: usize,
+        commit: bool,
     ) -> Result<bool, RuntimeError> {
-        if !self.can_push_prepared_result_from(source, index) {
+        let Some(output) = self
+            .slot_pc
+            .and_then(|pc| {
+                self.prepared
+                    .operands
+                    .outputs_at(pc)
+                    .get(self.slot_output + index)
+            })
+            .copied()
+        else {
             return Ok(false);
-        }
-        let output = self.prepared.operands.outputs_at(self.slot_pc.unwrap())[self.slot_output];
-        let copied = if output & crate::program::LOCAL_OUTPUT != 0 {
-            let destination = (output & !crate::program::LOCAL_OUTPUT) as usize;
-            match self.locals.get(destination) {
-                Some(Local::Aggregate(destination))
-                    if source.result_aggregate_values.has_plan(index) =>
-                {
-                    self.aggregate_values.copy_slot_from(
-                        *destination,
-                        &source.result_aggregate_values,
-                        index,
-                    )
-                }
-                Some(Local::Aggregate(destination)) => {
-                    let Some(handle) = source.result_handles.get(index).and_then(|handle| *handle)
-                    else {
-                        return Ok(false);
-                    };
-                    let Some(source_type) = source.prepared.result_types.get(index) else {
-                        return Ok(false);
-                    };
-                    self.aggregate_values.copy_slot_from_heap(
-                        *destination,
-                        handle,
-                        source_type,
-                        &self.heap,
-                        self.revision.program.decoded.types(),
-                    )?
-                }
-                _ => false,
-            }
-        } else {
-            let destination = output as usize;
-            if source.result_aggregate_values.has_plan(index) {
-                self.slot_aggregate_values.copy_slot_from(
-                    destination,
-                    &source.result_aggregate_values,
-                    index,
+        };
+        let source_type = &source.prepared.result_types[index];
+        let local = output & crate::program::LOCAL_OUTPUT != 0;
+        let target = (output & !crate::program::LOCAL_OUTPUT) as usize;
+        if inline_type(source_type) {
+            let (bank, slot, typ) = if local {
+                let Some(Local::Inline(slot)) = self.locals.get(target) else {
+                    return Ok(false);
+                };
+                (
+                    &mut self.scalar_values,
+                    *slot,
+                    self.prepared.local_types.get(target),
                 )
             } else {
-                let Some(handle) = source.result_handles.get(index).and_then(|handle| *handle)
-                else {
-                    return Ok(false);
-                };
-                let Some(source_type) = source.prepared.result_types.get(index) else {
-                    return Ok(false);
-                };
-                self.slot_aggregate_values.copy_slot_from_heap(
-                    destination,
-                    handle,
-                    source_type,
-                    &self.heap,
-                    self.revision.program.decoded.types(),
-                )?
+                (
+                    &mut self.slot_scalar_values,
+                    target,
+                    self.prepared.slot_types.get(target),
+                )
+            };
+            if typ != Some(source_type) || source.result_scalar_values.is_uninitialized(index) {
+                return Ok(false);
             }
-        };
-        if copied {
-            self.slot_output += 1;
+            return Ok(!commit || bank.copy_slot_from(slot, &source.result_scalar_values, index));
         }
-        Ok(copied)
+        let (bank, slot) = if local {
+            let Some(Local::Aggregate(slot)) = self.locals.get(target) else {
+                return Ok(false);
+            };
+            (&mut self.aggregate_values, *slot)
+        } else {
+            (&mut self.slot_aggregate_values, target)
+        };
+        if source.result_aggregate_values.has_plan(index) {
+            return Ok(if commit {
+                bank.copy_slot_from(slot, &source.result_aggregate_values, index)
+            } else {
+                bank.can_copy_slot_from(slot, &source.result_aggregate_values, index)
+            });
+        }
+        let Some(handle) = source.result_handles[index] else {
+            return Ok(false);
+        };
+        let types = self.revision.program.decoded.types();
+        if commit {
+            bank.copy_slot_from_heap(slot, handle, source_type, &self.heap, types)
+        } else {
+            bank.can_copy_slot_from_heap(slot, handle, source_type, &self.heap, types)
+        }
     }
 
     /// Publish a small aggregate local directly into the current output slot.
@@ -1649,82 +1620,6 @@ impl Frame {
         } else {
             Ok(false)
         }
-    }
-
-    pub(super) fn can_push_prepared_result_from(&self, source: &Frame, index: usize) -> bool {
-        self.can_push_prepared_result_from_at(source, index, self.slot_output)
-    }
-
-    fn can_push_prepared_result_from_at(
-        &self,
-        source: &Frame,
-        index: usize,
-        output_position: usize,
-    ) -> bool {
-        if self.continuation.is_some() || self.slot_pc.is_none() {
-            return false;
-        }
-        let source_type = match source.prepared.result_types.get(index) {
-            Some(source_type) => source_type,
-            None => return false,
-        };
-        let Some(output) = self
-            .prepared
-            .operands
-            .outputs_at(self.slot_pc.unwrap())
-            .get(output_position)
-        else {
-            return false;
-        };
-        if *output & crate::program::LOCAL_OUTPUT != 0 {
-            let destination = (*output & !crate::program::LOCAL_OUTPUT) as usize;
-            match self.locals.get(destination) {
-                Some(Local::Aggregate(destination))
-                    if source.result_aggregate_values.has_plan(index) =>
-                {
-                    Ok(self.aggregate_values.can_copy_slot_from(
-                        *destination,
-                        &source.result_aggregate_values,
-                        index,
-                    ))
-                }
-                Some(Local::Aggregate(destination)) => source
-                    .result_handles
-                    .get(index)
-                    .and_then(|handle| *handle)
-                    .map_or(Ok(false), |handle| {
-                        self.aggregate_values.can_copy_slot_from_heap(
-                            *destination,
-                            handle,
-                            source_type,
-                            &self.heap,
-                            self.revision.program.decoded.types(),
-                        )
-                    }),
-                _ => Ok(false),
-            }
-        } else if source.result_aggregate_values.has_plan(index) {
-            Ok(self.slot_aggregate_values.can_copy_slot_from(
-                *output as usize,
-                &source.result_aggregate_values,
-                index,
-            ))
-        } else {
-            source
-                .result_handles
-                .get(index)
-                .and_then(|handle| *handle)
-                .map_or(Ok(false), |handle| {
-                    self.slot_aggregate_values.can_copy_slot_from_heap(
-                        *output as usize,
-                        handle,
-                        source_type,
-                        &self.heap,
-                        self.revision.program.decoded.types(),
-                    )
-                })
-        }
-        .unwrap_or(false)
     }
 
     fn set_inline(&mut self, index: usize, value: &Value) -> Result<(), RuntimeError> {
@@ -1870,16 +1765,12 @@ impl FramePool {
         }
     }
 
-    pub fn take(&self, generation: u64, function: usize) -> FrameStorage {
+    fn take(&self, generation: u64, function: usize) -> Option<FrameStorage> {
         let key = (generation, function);
         let mut state = self.state.lock().unwrap();
-        let storage = state
-            .frames
-            .get_mut(&key)
-            .and_then(Vec::pop)
-            .unwrap_or_default();
+        let storage = state.frames.get_mut(&key)?.pop()?;
         state.bytes -= storage.bytes();
-        storage
+        Some(storage)
     }
 
     fn recycle(&self, generation: u64, function: usize, storage: FrameStorage, limit: usize) {
@@ -2098,27 +1989,14 @@ impl Instance {
                     .map_err(|(error, _)| error)?;
             }
         }
-        for (index, local) in frame.locals.iter().enumerate() {
-            if let Local::Inline(slot) = local {
-                debug_assert_eq!(*slot, index);
-                frame.scalar_values.clear(*slot);
-            }
-            if let Local::Aggregate(slot) = local {
-                frame.aggregate_values.clear(*slot);
-            }
-        }
-        for (index, typ) in frame.prepared.slot_types.iter().enumerate() {
-            if inline_type(typ) {
-                frame.slot_scalar_values.clear(index);
-            } else {
-                frame.slot_aggregate_values.clear(index);
-            }
-        }
+        // Reset once, before the pool can trace or reuse any bank.
+        frame.scalar_values.reset();
+        frame.aggregate_values.reset();
+        frame.slot_scalar_values.reset();
+        frame.slot_aggregate_values.reset();
+        frame.result_scalar_values.reset();
+        frame.result_aggregate_values.reset();
         frame.delivery.handles.clear();
-        for index in 0..frame.prepared.result_types.len() {
-            frame.result_scalar_values.clear(index);
-            frame.result_aggregate_values.clear(index);
-        }
         frame.result_handles.fill(None);
         frame.slot_handles.fill(None);
         frame.slot_constants.clear();
@@ -2185,6 +2063,67 @@ impl Instance {
             initializing,
             task_charge,
         )
+    }
+
+    pub(super) fn push_cached_scalar_frame(
+        &mut self,
+        function: &Arc<PreparedFunction>,
+        count: usize,
+        expected_results: usize,
+    ) -> Result<bool, RuntimeError> {
+        let frame = self.running.frames.len() - 1;
+        let caller = &self.running.frames[frame];
+        if !function.scalar_frame
+            || caller.revision.generation != self.revision.generation
+            || caller.slot_input != count
+            || function.declaration.signature.params.len() != count
+            || function.result_types.len() != expected_results
+            || self.running.frames.len() >= self.limits.max_call_depth
+        {
+            return Ok(false);
+        }
+        let Some(mut storage) = self
+            .frame_pool
+            .take(self.revision.generation, function.index)
+        else {
+            return Ok(false);
+        };
+        // No managed roots or guest allocations are needed for exact scalar
+        // inputs. The caller still owns every slot until admission succeeds.
+        for (index, typ) in function.local_types[..count].iter().enumerate() {
+            if !caller
+                .scalar_input(index, typ)
+                .is_some_and(|(bank, slot)| storage.scalar_values.copy_slot_from(index, bank, slot))
+            {
+                storage.scalar_values.reset();
+                self.frame_pool.recycle(
+                    self.revision.generation,
+                    function.index,
+                    storage,
+                    self.limits.max_frame_cache_bytes,
+                );
+                return Ok(false);
+            }
+        }
+        self.admit_frame(
+            storage,
+            FrameAdmission {
+                revision: self.revision.clone(),
+                function: function.clone(),
+                arguments: FrameArguments::Caller {
+                    frame,
+                    suspended: false,
+                    start: 0,
+                    count,
+                    receiver: None,
+                },
+                captures: Vec::new(),
+                expected_results,
+                initializing: false,
+                task_charge: 0,
+            },
+        )?;
+        Ok(true)
     }
 
     pub(super) fn push_frame_arguments(
@@ -2275,11 +2214,6 @@ impl Instance {
             };
             self.types.use_context(revision.program.decoded.types());
             let function = self.resolve_function_binding(&callee, &revision)?;
-            // Numeric FN02 records intentionally omit display names. Resolve the
-            // names from Program metadata before loading globals or publishing a
-            // frame, otherwise executor calls reach an empty module key.
-            let function_module = function.module.clone();
-            let function_name = function.name.clone();
             if argument_count != function.declaration.signature.params.len()
                 || expected_results != function.declaration.signature.results.len()
                 || callee.captures.len() != function.upvalues.len()
@@ -2290,15 +2224,13 @@ impl Instance {
                     "argument, result or capture count mismatch",
                 ));
             }
-            let mut storage = self.frame_pool.take(revision.generation, function.index);
+            let mut storage = self
+                .frame_pool
+                .take(revision.generation, function.index)
+                .unwrap_or_default();
             for local in &storage.locals {
                 local.trace(&mut |handle| self.running.transient_roots.push(handle));
             }
-            // Any private handles prepared below belong to this not-yet-published
-            // frame. If the final guest charge fails, dropping the storage is not
-            // enough: the handles must leave the transient root set so the normal
-            // numeric collector can reclaim them before the caller retries.
-            let frame_prepare_roots = self.running.transient_roots.len();
             // Pooled storage is keyed by revision and function and has already
             // prepared these banks. Its resident lease distinguishes it from
             // cold storage; account its current capacities without constructing
@@ -2316,21 +2248,10 @@ impl Instance {
                     function.map_iterator_count,
                 )
             } as u64;
-            let mut resident = match storage.resident.take() {
-                Some(resident) => resident,
-                None => match self.heap.reserve_resident(0) {
-                    Ok(resident) => resident,
-                    Err(error) => {
-                        self.running.transient_roots.truncate(frame_prepare_roots);
-                        return Err(error);
-                    }
-                },
-            };
-            if let Err(error) = resident.ensure_capacity(planned_bytes) {
-                self.running.transient_roots.truncate(frame_prepare_roots);
-                return Err(error);
+            match &mut storage.resident {
+                Some(resident) => resident.ensure_capacity(planned_bytes)?,
+                None => storage.resident = Some(self.heap.reserve_resident(planned_bytes)?),
             }
-            storage.resident = Some(resident);
             storage
                 .map_iterators
                 .reserve_exact(function.map_iterator_count);
@@ -2343,17 +2264,11 @@ impl Instance {
                     .len()
                     .saturating_sub(storage.locals.len()),
             );
-            // FramePool keys storage by revision and function. Rebuild plans only
-            // when a new prepared function is encountered; normal activations
-            // clear initialized bits and reuse the fixed typed banks.
-            if reused {
-                storage.scalar_values.reset();
-                storage.aggregate_values.reset();
-                storage.slot_scalar_values.reset();
-                storage.slot_aggregate_values.reset();
-                storage.result_scalar_values.reset();
-                storage.result_aggregate_values.reset();
-            } else {
+            storage
+                .locals
+                .resize_with(function.local_types.len(), || Local::Uninitialized);
+            // The pool is keyed by revision and function, including fixed bank layouts.
+            if !reused {
                 storage.scalar_values = ScalarBanks::for_types(&function.local_types);
                 storage.aggregate_values =
                     AggregateBanks::for_types(&function.local_types, &self.types);
@@ -2390,199 +2305,74 @@ impl Instance {
                 {
                     continue;
                 }
-                // Caller arguments that already reside in a prepared scalar or
-                // aggregate lane can enter the callee bank byte-for-byte. The
-                // source was rooted above for the admission transaction; this
-                // avoids the second Value decode/re-encode at frame creation.
-                let direct_scalar_source =
-                    if index < argument_count && !function.addressable_locals[index] {
-                        match &arguments {
-                            FrameArguments::Caller {
-                                frame,
-                                suspended,
-                                start,
-                                receiver,
-                                ..
-                            } => {
-                                let caller = if *suspended {
-                                    &self.running.suspended_frames[*frame]
-                                } else {
-                                    &self.running.frames[*frame]
-                                };
-                                if index == 0 && receiver.is_some() {
-                                    None
-                                } else {
-                                    caller.scalar_input(*start + index, typ)
-                                }
-                            }
-                            FrameArguments::Owned(_) => None,
-                        }
-                    } else {
-                        None
-                    };
-                if let Some((source_bank, source)) = direct_scalar_source {
-                    let slot = match storage.locals.get(index) {
-                        Some(Local::Inline(slot)) => *slot,
-                        _ => index,
-                    };
-                    let copied = storage
-                        .scalar_values
-                        .copy_slot_from(slot, source_bank, source);
-                    if copied {
-                        let local = Local::Inline(slot);
-                        if index == storage.locals.len() {
-                            storage.locals.push(local);
-                        } else {
-                            storage.locals[index] = local;
-                        }
-                        continue;
-                    }
-                }
-                let direct_aggregate_source =
-                    if index < argument_count && !function.addressable_locals[index] {
-                        match &arguments {
-                            FrameArguments::Caller {
-                                frame,
-                                suspended,
-                                start,
-                                receiver,
-                                ..
-                            } => {
-                                let caller = if *suspended {
-                                    &self.running.suspended_frames[*frame]
-                                } else {
-                                    &self.running.frames[*frame]
-                                };
-                                if index == 0 && receiver.is_some() {
-                                    None
-                                } else {
-                                    caller.transferable_aggregate_input(*start + index, typ)
-                                }
-                            }
-                            FrameArguments::Owned(_) => None,
-                        }
-                    } else {
-                        None
-                    };
-                if let Some(source) = direct_aggregate_source {
-                    let slot = match storage.locals.get(index) {
-                        Some(Local::Aggregate(slot)) => *slot,
-                        _ => index,
-                    };
-                    let copied = match &arguments {
-                        FrameArguments::Caller {
-                            frame, suspended, ..
-                        } => {
-                            let caller = if *suspended {
-                                &self.running.suspended_frames[*frame]
-                            } else {
-                                &self.running.frames[*frame]
-                            };
-                            storage.aggregate_values.copy_slot_from(
-                                slot,
-                                &caller.slot_aggregate_values,
-                                source,
-                            )
-                        }
-                        FrameArguments::Owned(_) => false,
-                    };
-                    if copied {
-                        let local = Local::Aggregate(slot);
-                        if index == storage.locals.len() {
-                            storage.locals.push(local);
-                        } else {
-                            storage.locals[index] = local;
-                        }
-                        continue;
-                    }
-                }
-                let value = if index >= argument_count {
-                    Value {
+                let addressable = function.addressable_locals[index];
+                let value = match &mut arguments {
+                    _ if index >= argument_count => Value {
                         typ: typ.clone(),
                         data: Data::Uninitialized,
+                    },
+                    FrameArguments::Owned(values) => {
+                        std::mem::replace(&mut values[index], Value::int(0))
                     }
-                } else {
-                    match &mut arguments {
-                        FrameArguments::Owned(values) => {
-                            std::mem::replace(&mut values[index], Value::int(0))
-                        }
-                        FrameArguments::Caller {
-                            frame,
-                            suspended,
-                            start,
-                            receiver,
-                            ..
-                        } => {
-                            let caller = if *suspended {
-                                &self.running.suspended_frames[*frame]
-                            } else {
-                                &self.running.frames[*frame]
-                            };
-                            if index == 0
-                                && let Some(receiver) = receiver
+                    FrameArguments::Caller {
+                        receiver: Some(value),
+                        ..
+                    } if index == 0 => value.clone(),
+                    FrameArguments::Caller {
+                        frame,
+                        suspended,
+                        start,
+                        ..
+                    } => {
+                        let caller = if *suspended {
+                            &self.running.suspended_frames[*frame]
+                        } else {
+                            &self.running.frames[*frame]
+                        };
+                        let position = *start + index;
+                        // The caller's roots remain live until frame admission.
+                        if !addressable {
+                            if let Some((bank, source)) = caller.scalar_input(position, typ)
+                                && storage.scalar_values.copy_slot_from(index, bank, source)
                             {
-                                receiver.clone()
-                            } else {
-                                caller.input_value(*start + index)?
+                                storage.locals[index] = Local::Inline(index);
+                                continue;
+                            }
+                            if let Some(source) = caller.transferable_aggregate_input(position, typ)
+                                && storage.aggregate_values.copy_slot_from(
+                                    index,
+                                    &caller.slot_aggregate_values,
+                                    source,
+                                )
+                            {
+                                storage.locals[index] = Local::Aggregate(index);
+                                continue;
                             }
                         }
+                        caller.input_value(position)?
                     }
                 };
                 let value = self.coerce(value, typ)?;
-                if function.addressable_locals[index] && matches!(value.data, Data::Uninitialized) {
-                    // Addressable locals get a managed cell when first read or
-                    // written. Keeping an uninitialized cell for every activation
-                    // makes addressable-but-unused locals dominate small budgets.
-                    let local = Local::Uninitialized;
-                    if index == storage.locals.len() {
-                        storage.locals.push(local);
-                    } else {
-                        storage.locals[index] = local;
-                    }
-                    continue;
-                }
-                if !function.addressable_locals[index]
-                    && matches!(value.data, Data::Uninitialized)
-                    && !can_inline_value(&value, typ)
-                    && !can_inline_aggregate(&value, typ, &self.types)
+                // Addressable cells and large values stay lazy until first use.
+                if matches!(value.data, Data::Uninitialized)
+                    && (addressable
+                        || (!can_inline_value(&value, typ)
+                            && !can_inline_aggregate(&value, typ, &self.types)))
                 {
-                    let local = Local::Uninitialized;
-                    if index == storage.locals.len() {
-                        storage.locals.push(local);
-                    } else {
-                        storage.locals[index] = local;
-                    }
+                    storage.locals[index] = Local::Uninitialized;
                     continue;
                 }
-                if !function.addressable_locals[index] && can_inline_value(&value, typ) {
-                    let local = match storage.locals.get(index) {
-                        Some(Local::Inline(slot)) => Local::Inline(*slot),
-                        _ => Local::Inline(index),
-                    };
-                    let slot = match local {
-                        Local::Inline(slot) => slot,
-                        _ => unreachable!(),
-                    };
-                    storage.scalar_values.set(slot, &value)?;
-                    if index == storage.locals.len() {
-                        storage.locals.push(local);
-                    } else {
-                        storage.locals[index] = local;
-                    }
+                if !addressable && can_inline_value(&value, typ) {
+                    storage.scalar_values.set(index, &value)?;
+                    storage.locals[index] = Local::Inline(index);
                     continue;
                 }
-                if !function.addressable_locals[index]
-                    && can_inline_aggregate(&value, typ, &self.types)
-                {
-                    let slot = match storage.locals.get(index) {
-                        Some(Local::Aggregate(slot)) => *slot,
-                        _ => index,
-                    };
+                if !addressable && can_inline_aggregate(&value, typ, &self.types) {
                     if !matches!(value.data, Data::Uninitialized) {
                         if let Err(error) =
                             storage
                                 .aggregate_values
-                                .set(slot, &value, &self.heap, &self.types)
+                                .set(index, &value, &self.heap, &self.types)
                         {
                             if error.code != "collection_required" {
                                 return Err(error);
@@ -2591,24 +2381,19 @@ impl Instance {
                             self.collect_rooted()?;
                             storage
                                 .aggregate_values
-                                .set(slot, &value, &self.heap, &self.types)?;
+                                .set(index, &value, &self.heap, &self.types)?;
                         }
                         // These lanes belong to the callee under construction,
                         // before it is present in the task frame list. Later
                         // parameters and frame admission may trigger collection.
-                        storage.aggregate_values.trace_slot(slot, &mut |handle| {
+                        storage.aggregate_values.trace_slot(index, &mut |handle| {
                             self.running.transient_roots.push(handle);
                         });
                     }
-                    let local = Local::Aggregate(slot);
-                    if index == storage.locals.len() {
-                        storage.locals.push(local);
-                    } else {
-                        storage.locals[index] = local;
-                    }
+                    storage.locals[index] = Local::Aggregate(index);
                     continue;
                 }
-                let local = if function.addressable_locals[index] {
+                let local = if addressable {
                     Local::Shared(self.allocate(value)?)
                 } else if let Some(Local::Private(slot)) = storage.locals.get_mut(index) {
                     value.trace(&mut |handle| self.running.transient_roots.push(handle));
@@ -2638,47 +2423,8 @@ impl Instance {
                 // accounting are prepared, so recovery GC cannot reclaim a
                 // partially built frame.
                 local.trace(&mut |handle| self.running.transient_roots.push(handle));
-                if index == storage.locals.len() {
-                    storage.locals.push(local);
-                } else {
-                    storage.locals[index] = local;
-                }
+                storage.locals[index] = local;
             }
-            // Each destination is prepared exactly once above. Remember only the
-            // uniquely consumed sources; clearing them is the infallible commit
-            // after frame admission, including when several inputs alias a slot.
-            let moved_sources = match &arguments {
-                FrameArguments::Caller {
-                    frame,
-                    suspended,
-                    start,
-                    count,
-                    receiver,
-                } => {
-                    let caller = if *suspended {
-                        &self.running.suspended_frames[*frame]
-                    } else {
-                        &self.running.frames[*frame]
-                    };
-                    let mut sources = Vec::new();
-                    for index in 0..*count {
-                        if index == 0 && receiver.is_some() {
-                            continue;
-                        }
-                        if function.addressable_locals[index] {
-                            continue;
-                        }
-                        let Some(source) =
-                            caller.transferable_input(*start + index, &function.local_types[index])
-                        else {
-                            continue;
-                        };
-                        sources.push(source as usize);
-                    }
-                    sources
-                }
-                FrameArguments::Owned(_) => Vec::new(),
-            };
             if storage.slot_handles.len() < function.slot_types.len() {
                 storage
                     .slot_handles
@@ -2693,184 +2439,21 @@ impl Instance {
                     function
                         .globals
                         .iter()
-                        .map(|id| revision.globals[&(function_module.to_string(), id.clone())]),
+                        .map(|id| revision.globals[&(function.module.to_string(), id.clone())]),
                 );
             }
-            let memory = memory::FrameBufferCapacities::default();
-            // Captures are transferred into the active frame after the pooled
-            // storage admission. Include their backing capacity before publishing
-            // the frame so the first closure frame cannot grow its resident lease
-            // after the Vec has already been moved.
-            let resident_bytes = storage
-                .bytes()
-                .saturating_add(callee.captures.capacity() * size_of::<Address>())
-                as u64;
-            let resident = match storage.resident.take() {
-                Some(mut resident) => {
-                    if let Err(error) = resident.ensure_capacity(resident_bytes) {
-                        self.running.transient_roots.truncate(frame_prepare_roots);
-                        return Err(error);
-                    }
-                    resident
-                }
-                None => match self.heap.reserve_resident(resident_bytes) {
-                    Ok(resident) => resident,
-                    Err(error) => {
-                        self.running.transient_roots.truncate(frame_prepare_roots);
-                        return Err(error);
-                    }
+            self.admit_frame(
+                storage,
+                FrameAdmission {
+                    revision,
+                    function,
+                    arguments,
+                    captures: callee.captures,
+                    expected_results,
+                    initializing,
+                    task_charge,
                 },
-            };
-            let control_charge = if task_charge != 0 {
-                crate::contract_generated::STORAGE_CONTROL_RECORD
-            } else {
-                0
-            };
-            // Pooled storage belongs to this exact revision/function. Its
-            // validated signature fixes captures and result arity, and the
-            // prepared banks fix local representation and logical charging.
-            let frame_charge = if let Some(charge) = storage.logical_charge {
-                charge
-            } else {
-                let type_bytes = |typ: &TypeIdentity| self.types.storage_logical_bytes(typ);
-                let mut frame_charge = crate::contract_generated::STORAGE_FRAME_HEADER;
-                for (index, typ) in function.local_types.iter().enumerate() {
-                    let bytes = match storage.locals.get(index) {
-                        Some(Local::Inline(_) | Local::Aggregate(_)) => type_bytes(typ)?,
-                        // Heap-backed locals and lazy locals occupy a single frame
-                        // reference. Their payload is charged by the managed heap
-                        // when materialized, so the frame itself never charges the
-                        // declared aggregate width.
-                        Some(Local::Private(_) | Local::Shared(_) | Local::Uninitialized)
-                        | None => crate::contract_generated::STORAGE_REFERENCE,
-                    };
-                    frame_charge = frame_charge.saturating_add(bytes);
-                }
-                frame_charge = frame_charge.saturating_add(
-                    (callee.captures.len() as u64)
-                        .saturating_mul(crate::contract_generated::STORAGE_REFERENCE),
-                );
-                for (types, banks) in [
-                    (&function.slot_types[..], &storage.slot_aggregate_values),
-                    (
-                        &function.result_types[..expected_results],
-                        &storage.result_aggregate_values,
-                    ),
-                ] {
-                    for (index, typ) in types.iter().enumerate() {
-                        let inline_aggregate = banks.plans[index]
-                            .as_ref()
-                            .is_some_and(|plan| plan.layout.stride > 0);
-                        let bytes = if inline_type(typ) || inline_aggregate {
-                            type_bytes(typ)?
-                        } else {
-                            crate::contract_generated::STORAGE_REFERENCE
-                        };
-                        frame_charge = frame_charge.saturating_add(bytes);
-                    }
-                }
-                frame_charge
-            };
-            let charge = control_charge.saturating_add(frame_charge);
-            self.ensure_allocated_capacity(charge)?;
-            let reservation = match self.heap.reserve_control_capacity(charge) {
-                Ok(reservation) => reservation,
-                Err(error) if error.code == "collection_required" => {
-                    // The temporary frame owns any private locals prepared above.
-                    // Keep those handles in the transient root set while the
-                    // recovery collection runs; truncating here would let it
-                    // reclaim storage that is still held by `storage` and leave a
-                    // stale local in the frame that is about to be published.
-                    self.collect_rooted()?;
-                    self.ensure_allocated_capacity(charge)?;
-                    match self.heap.reserve_control_capacity(charge) {
-                        Ok(reservation) => reservation,
-                        Err(error) => {
-                            let error = if error.code == "collection_required" {
-                                RuntimeError::new(
-                                    "allocation_limit",
-                                    "frame",
-                                    "guest allocation byte limit exceeded",
-                                )
-                            } else {
-                                error
-                            };
-                            self.running.transient_roots.truncate(frame_prepare_roots);
-                            return Err(error);
-                        }
-                    }
-                }
-                Err(error) => {
-                    self.running.transient_roots.truncate(frame_prepare_roots);
-                    return Err(error);
-                }
-            };
-            // All fallible preparation is complete. A failed allocation or collection
-            // above leaves caller operands intact; only this commit consumes them.
-            match arguments {
-                FrameArguments::Owned(values) => self
-                    .frame_pool
-                    .recycle_operands(values, self.limits.max_frame_cache_bytes),
-                FrameArguments::Caller {
-                    frame, suspended, ..
-                } => {
-                    let caller = if suspended {
-                        &mut self.running.suspended_frames[frame]
-                    } else {
-                        &mut self.running.frames[frame]
-                    };
-                    for source in moved_sources {
-                        caller.clear_slot(source);
-                    }
-                    caller.slot_input = 0;
-                }
-            }
-            let frame_control = reservation.commit();
-            self.running.frames.push(Frame {
-                logical_charge: frame_charge,
-                _control: frame_control,
-                _resident: Some(resident),
-                heap: self.heap.clone(),
-                globals: storage.globals,
-                prepared: function,
-                memory,
-                revision,
-                module: function_module,
-                function: function_name,
-                pc: 0,
-                type_dispatch_index: 0,
-                type_dispatch_value: None,
-                locals: storage.locals,
-                scalar_values: storage.scalar_values,
-                aggregate_values: storage.aggregate_values,
-                slot_scalar_values: storage.slot_scalar_values,
-                slot_aggregate_values: storage.slot_aggregate_values,
-                result_scalar_values: storage.result_scalar_values,
-                result_aggregate_values: storage.result_aggregate_values,
-                result_handles: storage.result_handles,
-                upvalues: callee.captures,
-                slot_handles: storage.slot_handles,
-                slot_constants: Vec::new(),
-                slot_pc: None,
-                slot_input: 0,
-                slot_output: 0,
-                delivery: ResultBuffer {
-                    handles: storage.delivery,
-                    reading: false,
-                },
-                map_iterators: storage.map_iterators,
-                popped_roots: storage.popped,
-                expected_results,
-                initializing,
-                defers: storage.defers,
-                returning: None,
-                panic: None,
-                recovered: None,
-                deferred: false,
-                continuation: None,
-                after_init: None,
-            });
-            Ok(())
+            )
         })();
         if result.is_ok() {
             allocations.commit();
@@ -2878,6 +2461,183 @@ impl Instance {
             self.running.transient_roots.truncate(prior_roots);
         }
         result
+    }
+
+    fn admit_frame(
+        &mut self,
+        mut storage: FrameStorage,
+        admission: FrameAdmission,
+    ) -> Result<(), RuntimeError> {
+        let FrameAdmission {
+            revision,
+            function,
+            arguments,
+            captures,
+            expected_results,
+            initializing,
+            task_charge,
+        } = admission;
+        // Captures and any growth in the prepared banks need resident credit
+        // before publication. Cached frames carry their existing lease.
+        let resident_bytes = storage
+            .bytes()
+            .saturating_add(captures.capacity() * size_of::<Address>())
+            as u64;
+        storage
+            .resident
+            .as_mut()
+            .expect("prepared frame")
+            .ensure_capacity(resident_bytes)?;
+        let control_charge = if task_charge != 0 {
+            crate::contract_generated::STORAGE_CONTROL_RECORD
+        } else {
+            0
+        };
+        // Pooled storage belongs to this exact revision/function. Its
+        // validated signature fixes captures and result arity, and the
+        // prepared banks fix local representation and logical charging.
+        let frame_charge = if let Some(charge) = storage.logical_charge {
+            charge
+        } else {
+            let type_bytes = |typ: &TypeIdentity| self.types.storage_logical_bytes(typ);
+            let mut frame_charge = crate::contract_generated::STORAGE_FRAME_HEADER;
+            for (index, typ) in function.local_types.iter().enumerate() {
+                let bytes = match storage.locals.get(index) {
+                    Some(Local::Inline(_) | Local::Aggregate(_)) => type_bytes(typ)?,
+                    // Heap-backed locals and lazy locals occupy a single frame
+                    // reference. Their payload is charged by the managed heap
+                    // when materialized, so the frame itself never charges the
+                    // declared aggregate width.
+                    Some(Local::Private(_) | Local::Shared(_) | Local::Uninitialized) | None => {
+                        crate::contract_generated::STORAGE_REFERENCE
+                    }
+                };
+                frame_charge = frame_charge.saturating_add(bytes);
+            }
+            frame_charge = frame_charge.saturating_add(
+                (captures.len() as u64)
+                    .saturating_mul(crate::contract_generated::STORAGE_REFERENCE),
+            );
+            for (types, banks) in [
+                (&function.slot_types[..], &storage.slot_aggregate_values),
+                (
+                    &function.result_types[..expected_results],
+                    &storage.result_aggregate_values,
+                ),
+            ] {
+                for (index, typ) in types.iter().enumerate() {
+                    let inline_aggregate = banks.plans[index]
+                        .as_ref()
+                        .is_some_and(|plan| plan.layout.stride > 0);
+                    let bytes = if inline_type(typ) || inline_aggregate {
+                        type_bytes(typ)?
+                    } else {
+                        crate::contract_generated::STORAGE_REFERENCE
+                    };
+                    frame_charge = frame_charge.saturating_add(bytes);
+                }
+            }
+            frame_charge
+        };
+        let charge = control_charge.saturating_add(frame_charge);
+        self.ensure_allocated_capacity(charge)?;
+        let reservation = match self.heap.reserve_control_capacity(charge) {
+            Ok(reservation) => reservation,
+            Err(error) if error.code == "collection_required" => {
+                // Private locals of a frame under construction are still rooted
+                // by push_frame_arguments during this recovery collection.
+                self.collect_rooted()?;
+                self.ensure_allocated_capacity(charge)?;
+                self.heap
+                    .reserve_control_capacity(charge)
+                    .map_err(|error| {
+                        if error.code == "collection_required" {
+                            RuntimeError::new(
+                                "allocation_limit",
+                                "frame",
+                                "guest allocation byte limit exceeded",
+                            )
+                        } else {
+                            error
+                        }
+                    })?
+            }
+            Err(error) => return Err(error),
+        };
+        // Transfer only after every fallible step. The prepared transfer plan
+        // marks unique sources, even when several arguments alias one slot.
+        match arguments {
+            FrameArguments::Owned(values) => self
+                .frame_pool
+                .recycle_operands(values, self.limits.max_frame_cache_bytes),
+            FrameArguments::Caller {
+                frame,
+                suspended,
+                start,
+                count,
+                receiver,
+            } => {
+                let caller = if suspended {
+                    &mut self.running.suspended_frames[frame]
+                } else {
+                    &mut self.running.frames[frame]
+                };
+                for index in usize::from(receiver.is_some())..count {
+                    if !function.addressable_locals[index]
+                        && let Some(source) =
+                            caller.transferable_input(start + index, &function.local_types[index])
+                    {
+                        caller.clear_slot(source as usize);
+                    }
+                }
+                caller.slot_input = 0;
+            }
+        }
+        self.running.frames.push(Frame {
+            logical_charge: frame_charge,
+            _control: reservation.commit(),
+            _resident: storage.resident,
+            heap: self.heap.clone(),
+            globals: storage.globals,
+            module: function.module.clone(),
+            function: function.name.clone(),
+            prepared: function,
+            memory: Default::default(),
+            revision,
+            pc: 0,
+            type_dispatch_index: 0,
+            type_dispatch_value: None,
+            locals: storage.locals,
+            scalar_values: storage.scalar_values,
+            aggregate_values: storage.aggregate_values,
+            slot_scalar_values: storage.slot_scalar_values,
+            slot_aggregate_values: storage.slot_aggregate_values,
+            result_scalar_values: storage.result_scalar_values,
+            result_aggregate_values: storage.result_aggregate_values,
+            result_handles: storage.result_handles,
+            upvalues: captures,
+            slot_handles: storage.slot_handles,
+            slot_constants: Vec::new(),
+            slot_pc: None,
+            slot_input: 0,
+            slot_output: 0,
+            delivery: ResultBuffer {
+                handles: storage.delivery,
+                reading: false,
+            },
+            map_iterators: storage.map_iterators,
+            popped_roots: storage.popped,
+            expected_results,
+            initializing,
+            defers: storage.defers,
+            returning: None,
+            panic: None,
+            recovered: None,
+            deferred: false,
+            continuation: None,
+            after_init: None,
+        });
+        Ok(())
     }
 
     pub(super) fn finish_frame(&mut self) -> Result<(), RuntimeError> {
@@ -2919,59 +2679,31 @@ impl Instance {
                 .collect::<Result<Vec<_>, _>>()?;
             self.store_return_values(values)?;
         }
-        let (result_count, frame_panic, frame_deferred, expected_results) = {
-            let frame = self.running.frames.last().unwrap();
-            (
-                frame.returning.unwrap_or(0),
-                frame.panic.is_some(),
-                frame.deferred,
-                frame.expected_results,
-            )
-        };
-        let mut values = self.frame_pool.take_operands(result_count);
-        let mut delivered_to_caller = false;
-        if !frame_panic && !frame_deferred && self.running.frames.len() >= 2 {
-            if result_count != expected_results {
+        let (source, callers) = self.running.frames.split_last_mut().unwrap();
+        let result_count = source.returning.unwrap_or(0);
+        if source.panic.is_none()
+            && !source.deferred
+            && !source.initializing
+            && let Some(caller) = callers.last_mut()
+        {
+            if result_count != source.expected_results {
                 return Err(RuntimeError::new(
                     "invalid_return",
                     "frame",
                     "result count mismatch",
                 ));
             }
-            let source_index = self.running.frames.len() - 1;
-            // A mixed direct/fallback group cannot publish incrementally: a
-            // later Value fallback may fail its charge after earlier prepared
-            // lanes have already changed the caller. Preflight the complete
-            // group and use the atomic Value publisher for mixed groups.
-            let output_start = self.running.frames[source_index - 1].slot_output;
-            let all_prepared = (0..result_count).all(|index| {
-                let Some(output_position) = output_start.checked_add(index) else {
-                    return false;
-                };
-                let (prefix, suffix) = self.running.frames.split_at(source_index);
-                prefix[source_index - 1].can_push_prepared_result_from_at(
-                    &suffix[0],
-                    index,
-                    output_position,
-                )
-            });
-            if all_prepared {
-                for index in 0..result_count {
-                    let (prefix, suffix) = self.running.frames.split_at_mut(source_index);
-                    prefix[source_index - 1].push_prepared_result_from(&suffix[0], index)?;
-                }
-                delivered_to_caller = true;
-            } else {
-                let source = self.running.frames.last().unwrap();
-                for index in 0..result_count {
-                    values.push(source.result_value(index)?);
-                }
+            if caller.continuation.is_none()
+                && caller.try_publish_prepared_results(source, result_count)?
+            {
+                let mut frame = self.running.frames.pop().unwrap();
+                return self.cache_frame(&mut frame);
             }
-        } else {
-            let frame = self.running.frames.last().unwrap();
-            for index in 0..result_count {
-                values.push(frame.result_value(index)?);
-            }
+        }
+
+        let mut values = self.frame_pool.take_operands(result_count);
+        for index in 0..result_count {
+            values.push(source.result_value(index)?);
         }
         let frame = self.running.frames.pop().unwrap();
         let generation = frame.revision.generation;
@@ -3021,7 +2753,7 @@ impl Instance {
                 }
                 return Ok(());
             }
-            if !delivered_to_caller && values.len() != expected_results {
+            if values.len() != expected_results {
                 return Err(RuntimeError::new(
                     "invalid_return",
                     &function_id,
@@ -3034,29 +2766,19 @@ impl Instance {
                 state.ready.insert(module.to_string());
                 self.blocked.notify_module(module.as_ref());
             }
-            if !self.running.frames.is_empty() {
-                if !delivered_to_caller {
-                    let publication = self
-                        .running
-                        .frames
-                        .last_mut()
-                        .unwrap()
-                        .publish_results_atomic(values.clone());
-                    match publication {
-                        Err(error) if error.code == "collection_required" => {
-                            // The completed callee remains in suspended_frames
-                            // until publication finishes, keeping every result
-                            // rooted while the owner replenishes storage.
-                            self.frame_pool.clear();
-                            self.collect_rooted()?;
-                            self.running
-                                .frames
-                                .last_mut()
-                                .unwrap()
-                                .publish_results_atomic(values.clone())?;
-                        }
-                        outcome => outcome?,
+            if let Some(caller) = self.running.frames.last_mut() {
+                match caller.publish_results_atomic(values.clone()) {
+                    Err(error) if error.code == "collection_required" => {
+                        // suspended_frames roots every result during the retry.
+                        self.frame_pool.clear();
+                        self.collect_rooted()?;
+                        self.running
+                            .frames
+                            .last_mut()
+                            .unwrap()
+                            .publish_results_atomic(values.clone())?;
                     }
+                    outcome => outcome?,
                 }
                 self.frame_pool
                     .recycle_operands(values, self.limits.max_frame_cache_bytes);
@@ -3066,7 +2788,7 @@ impl Instance {
             }
             if self.running.frames.is_empty() {
                 self.scope_work.entry(self.running.scope).or_default().tasks -= 1;
-                self.changed_scopes.insert(self.running.scope);
+                self.mark_scope_changed(self.running.scope);
             }
             if initializing
                 && self
@@ -3173,56 +2895,52 @@ impl Instance {
             .checked_sub(count)
             .ok_or_else(|| RuntimeError::new("invalid_operand", "frame", "input underflow"))?;
         for (index, typ) in function.result_types.iter().enumerate() {
-            let direct =
-                {
-                    let frame = self.running.frames.last_mut().unwrap();
-                    let input =
-                        &frame.prepared.operands.inputs_at(frame.slot_pc.unwrap())[start + index];
-                    match input.kind {
-                        0 => {
-                            let source = input.index as usize;
-                            if frame.slot_aggregate_values.has_plan(source) {
-                                frame.result_aggregate_values.copy_slot_from(
-                                    index,
-                                    &frame.slot_aggregate_values,
-                                    source,
-                                )
-                            } else if let Some(handle) =
-                                frame.slot_handles.get(source).and_then(|handle| *handle)
-                            {
-                                let source_type = frame.prepared.slot_types[source].clone();
-                                frame.result_aggregate_values.copy_slot_from_heap(
-                                    index,
-                                    handle,
-                                    &source_type,
-                                    &frame.heap,
-                                    &self.types,
-                                )?
-                            } else {
-                                false
-                            }
-                        }
-                        2 => match frame.locals[input.index as usize] {
-                            Local::Aggregate(source) => frame
-                                .result_aggregate_values
-                                .copy_slot_from(index, &frame.aggregate_values, source),
-                            Local::Private(handle) | Local::Shared(handle) => {
-                                let source_type =
-                                    frame.prepared.local_types[input.index as usize].clone();
-                                frame.result_aggregate_values.copy_slot_from_heap(
-                                    index,
-                                    handle,
-                                    &source_type,
-                                    &frame.heap,
-                                    &self.types,
-                                )?
-                            }
-                            _ => false,
-                        },
-                        _ => false,
+            let frame = self.running.frames.last_mut().unwrap();
+            let input = &function.operands.inputs_at(frame.slot_pc.unwrap())[start + index];
+            let source = input.index as usize;
+            let copied = match input.kind {
+                0 if inline_type(typ) && function.slot_types[source] == *typ => frame
+                    .result_scalar_values
+                    .copy_slot_from(index, &frame.slot_scalar_values, source),
+                0 if frame.slot_aggregate_values.has_plan(source) => frame
+                    .result_aggregate_values
+                    .copy_slot_from(index, &frame.slot_aggregate_values, source),
+                0 => {
+                    if let Some(&Some(handle)) = frame.slot_handles.get(source) {
+                        frame.result_aggregate_values.copy_slot_from_heap(
+                            index,
+                            handle,
+                            &function.slot_types[source],
+                            &frame.heap,
+                            &self.types,
+                        )?
+                    } else {
+                        false
                     }
-                };
-            if direct {
+                }
+                2 => match frame.locals[source] {
+                    Local::Inline(slot) if function.local_types[source] == *typ => frame
+                        .result_scalar_values
+                        .copy_slot_from(index, &frame.scalar_values, slot),
+                    Local::Aggregate(slot) => frame.result_aggregate_values.copy_slot_from(
+                        index,
+                        &frame.aggregate_values,
+                        slot,
+                    ),
+                    Local::Private(handle) | Local::Shared(handle) => {
+                        frame.result_aggregate_values.copy_slot_from_heap(
+                            index,
+                            handle,
+                            &function.local_types[source],
+                            &frame.heap,
+                            &self.types,
+                        )?
+                    }
+                    _ => false,
+                },
+                _ => false,
+            };
+            if copied {
                 continue;
             }
             let value = {
@@ -4249,102 +3967,105 @@ mod pool_tests {
     fn call_parameter_transfer_keeps_source_until_frame_admission() {
         use serde_json::json;
 
-        let string = json!({"kind": wire::Primitive, "primitive": wire::PrimitiveString});
-        let program = test_helpers::program_with_artifact(|artifact| {
-            artifact["functions"] = json!([
-                {"id":"fn.Main","code": test_helpers::micro_code(
-                    json!([string.clone()]),
-                    &[
-                        ("zero", json!({"type": string.clone()}), json!({"outputs":[0]})),
-                        ("call_direct", json!({"function":"callee","arg_count":1,"result_count":0}), json!({"inputs":[[0,0]],"release":[0]})),
-                        ("return", json!({}), json!({}))
-                    ]
-                )},
-                {"id":"callee","signature":{"params":[{"type":string.clone()}]},
-                    "locals":[{"id":"argument","type":string.clone()}],"code":{"descriptors":{}}}
-            ]);
-        });
-        let mut vm = Instance::new(program, ExecutionLimits::default()).unwrap();
-        vm.start("default", &[]).unwrap();
-        assert_eq!(vm.poll_steps(1).unwrap(), PollStatus::Running);
+        for (primitive, input, bytes) in [
+            (
+                wire::PrimitiveString,
+                Value::string("caller-owned"),
+                wire::STORAGE_STRING,
+            ),
+            (wire::PrimitiveInt, Value::int(42), wire::STORAGE_SCALAR),
+        ] {
+            let typ = json!({"kind": wire::Primitive, "primitive": primitive});
+            let program = test_helpers::program_with_artifact(|artifact| {
+                artifact["functions"] = json!([
+                    {"id":"fn.Main","code": test_helpers::micro_code(
+                        json!([typ]),
+                        &[
+                            ("zero", json!({"type": typ}), json!({"outputs":[0]})),
+                            ("call_direct", json!({"function":"callee","arg_count":1,"result_count":0}), json!({"inputs":[[0,0]],"release":[0]})),
+                            ("return", json!({}), json!({}))
+                        ]
+                    )},
+                    {"id":"callee","signature":{"params":[{"type":typ}]},
+                        "locals":[{"id":"argument","type":typ}],"code":{"descriptors":{}}}
+                ]);
+            });
+            let mut vm = Instance::new(program, ExecutionLimits::default()).unwrap();
+            vm.start("default", &[]).unwrap();
+            assert_eq!(vm.poll_steps(1).unwrap(), PollStatus::Running);
 
-        let caller = &mut vm.running.frames[0];
-        caller.begin_slots(1);
-        caller
-            .put_slot_value(0, Value::string("caller-owned"))
-            .unwrap();
-        caller.pc = 2;
-        let callee = FunctionValue {
-            module: caller.module.clone(),
-            function: "callee".into(),
-            index: None,
-            revision: None,
-            revision_generation: None,
-            revision_anchor: None,
-            captures: vec![],
-        };
-        vm.running.begin_instruction(1);
-        vm.collect_rooted().unwrap();
-        let callee_bytes = crate::contract_generated::STORAGE_FRAME_HEADER
-            + crate::contract_generated::STORAGE_STRING;
-        // The argument reuses its immutable backing. Leave exactly one byte
-        // less than the callee activation needs; failure must retain the
-        // caller's argument and restore the admission reservation.
-        let before = vm.heap.stats();
-        let held = vm
-            .heap
-            .reserve_control_capacity(
-                vm.limits.max_guest_bytes - before.live_bytes - callee_bytes + 1,
-            )
-            .unwrap();
-        let reserved = vm.heap.stats().reserved_bytes;
-        let cursor = vm.running.frames[0].slot_input;
-        let error = vm
-            .push_frame_arguments(
-                callee.clone(),
-                FrameArguments::Caller {
-                    frame: 0,
-                    suspended: false,
-                    start: 0,
-                    count: 1,
-                    receiver: None,
-                },
-                0,
-                false,
-                0,
-            )
-            .unwrap_err();
-        assert_eq!(error.code, "allocation_limit");
-        assert_eq!(vm.running.frames.len(), 1);
-        assert_eq!(vm.running.frames[0].slot_input, cursor);
-        assert_eq!(vm.heap.stats().live_bytes, before.live_bytes);
-        assert_eq!(vm.heap.stats().reserved_bytes, reserved);
-        assert!(matches!(
-            vm.running.frames[0].slot_value(0).map(|value| value.data),
-            Some(Data::String(bytes)) if &*bytes == b"caller-owned"
-        ));
-        drop(held);
-        vm.push_frame_arguments(
-            callee,
-            FrameArguments::Caller {
-                frame: 0,
-                suspended: false,
-                start: 0,
-                count: 1,
-                receiver: None,
-            },
-            0,
-            false,
-            0,
-        )
-        .unwrap();
-        assert_eq!(vm.running.frames.len(), 2);
-        assert!(vm.running.frames[0].slot_value(0).is_none());
-        assert!(matches!(
-            vm.running.frames[1].local_value(0).unwrap().data,
-            Data::String(bytes) if &*bytes == b"caller-owned"
-        ));
-        vm.close().unwrap();
+            let caller = &mut vm.running.frames[0];
+            caller.begin_slots(1);
+            caller.put_slot_value(0, input.clone()).unwrap();
+            caller.pc = 2;
+            let callee = FunctionValue {
+                module: caller.module.clone(),
+                function: "callee".into(),
+                index: None,
+                revision: None,
+                revision_generation: None,
+                revision_anchor: None,
+                captures: vec![],
+            };
+            vm.running.begin_instruction(1);
+            vm.collect_rooted().unwrap();
+            let target = vm.resolve_function_binding(&callee, &vm.revision).unwrap();
+            if primitive == wire::PrimitiveInt {
+                vm.push_frame(callee.clone(), vec![Value::int(7)], 0, false, 0)
+                    .unwrap();
+                let mut warm = vm.running.frames.pop().unwrap();
+                vm.cache_frame(&mut warm).unwrap();
+            }
+            let push = |vm: &mut Instance| {
+                vm.push_frame_arguments(
+                    callee.clone(),
+                    FrameArguments::Caller {
+                        frame: 0,
+                        suspended: false,
+                        start: 0,
+                        count: 1,
+                        receiver: None,
+                    },
+                    0,
+                    false,
+                    0,
+                )
+            };
+            // With one byte missing, both cached and cold admission must leave
+            // the caller's argument available for retry.
+            let before = vm.heap.stats();
+            let held = vm
+                .heap
+                .reserve_control_capacity(
+                    vm.limits.max_guest_bytes
+                        - before.live_bytes
+                        - wire::STORAGE_FRAME_HEADER
+                        - bytes
+                        + 1,
+                )
+                .unwrap();
+            let reserved = vm.heap.stats().reserved_bytes;
+            let cursor = vm.running.frames[0].slot_input;
+            let error = if primitive == wire::PrimitiveInt {
+                vm.push_cached_scalar_frame(&target, 1, 0).unwrap_err()
+            } else {
+                push(&mut vm).unwrap_err()
+            };
+            assert_eq!(error.code, "allocation_limit");
+            assert_eq!(vm.running.frames.len(), 1);
+            assert_eq!(vm.running.frames[0].slot_input, cursor);
+            assert_eq!(vm.heap.stats().live_bytes, before.live_bytes);
+            assert_eq!(vm.heap.stats().reserved_bytes, reserved);
+            let source = vm.running.frames[0].slot_value(0).unwrap();
+            assert!(crate::operators::equal(&source, &input, &vm.types).unwrap());
+            drop(held);
+            push(&mut vm).unwrap();
+            assert_eq!(vm.running.frames.len(), 2);
+            assert!(vm.running.frames[0].slot_value(0).is_none());
+            let received = vm.running.frames[1].local_value(0).unwrap();
+            assert!(crate::operators::equal(&received, &input, &vm.types).unwrap());
+            vm.close().unwrap();
+        }
     }
 
     #[test]
@@ -4458,7 +4179,7 @@ mod pool_tests {
                 let heap = &heap;
                 scope.spawn(move || {
                     for iteration in 0..200 {
-                        let mut storage = pool.take(1, worker);
+                        let mut storage = pool.take(1, worker).unwrap_or_default();
                         if storage.locals.is_empty() {
                             storage.locals.push(Local::Private(root));
                         }

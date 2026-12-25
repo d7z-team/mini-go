@@ -8,8 +8,9 @@
 
 use crate::{
     error::RuntimeError,
-    heap::{Handle, PreparedPayload, Trace},
+    heap::{Handle, Heap, PreparedPayload, Trace},
     managed_storage::{StorageLayout, StorageRef, StorageWorkerPool},
+    types::TypeIdentity,
     value::{Data, Value},
 };
 use std::collections::HashMap;
@@ -44,33 +45,41 @@ pub(crate) struct MapEntryIdentity {
     pub generation: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct MapValueBytes {
-    pub bytes: Vec<u8>,
-    /// References are offsets within `bytes` and are written through the
-    /// managed heap reference API.  The offset list is supplied by the
-    /// prepared value codec, so this module never scans an opaque payload.
-    pub references: Vec<(u32, StorageRef)>,
-}
-
-impl MapValueBytes {
-    /// Adapts one prepared VM payload to an entry lane. The map retains only
-    /// numeric bytes and reference lanes, never the source `Value` graph.
-    pub(crate) fn from_prepared(payload: PreparedPayload) -> Self {
+impl From<u64> for MapEntryIdentity {
+    fn from(packed: u64) -> Self {
         Self {
-            bytes: payload.bytes,
-            references: payload.references,
+            index: packed as u32,
+            generation: (packed >> 32) as u32,
         }
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+struct MapLocation {
+    index: u32,
+    slab: StorageRef,
+    offset: u32,
+    // Bucket head or the previous entry's NEXT word.
+    link: StorageRef,
+    link_offset: u32,
+}
+
 pub(crate) struct ManagedMapEntry {
-    pub identity: MapEntryIdentity,
-    pub key: Vec<u8>,
-    pub key_references: Vec<(u32, StorageRef)>,
-    pub value: Vec<u8>,
-    pub value_references: Vec<(u32, StorageRef)>,
+    key: PreparedPayload,
+    value: PreparedPayload,
+}
+
+impl ManagedMapEntry {
+    pub(crate) fn decode(
+        &self,
+        heap: &Heap,
+        key_type: &TypeIdentity,
+        value_type: &TypeIdentity,
+    ) -> Result<(Value, Value), RuntimeError> {
+        Ok((
+            heap.decode_map_lane(key_type, &self.key)?,
+            heap.decode_map_lane(value_type, &self.value)?,
+        ))
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -122,8 +131,30 @@ pub(crate) fn key_equals(
     heap: &crate::heap::Heap,
     types: &crate::types::TypeRegistry,
     key: &Value,
-    candidate: &MapValueBytes,
+    candidate: &PreparedPayload,
 ) -> bool {
+    if let Data::String(bytes) = &key.data
+        && key.typ
+            == crate::types::TypeIdentity::Primitive(crate::contract_generated::PrimitiveString)
+        && candidate.bytes.len() == 24
+        && let [(0, backing)] = candidate.references.as_slice()
+    {
+        let offset = u64::from_le_bytes(candidate.bytes[8..16].try_into().unwrap());
+        let length = u64::from_le_bytes(candidate.bytes[16..].try_into().unwrap());
+        if bytes.len() as u64 != length {
+            return false;
+        }
+        if bytes.managed_backing() == Some((heap.owner_id(), *backing, offset))
+            && heap.is_live(*backing)
+        {
+            return true;
+        }
+        if let (Ok(start), Ok(size)) = (u32::try_from(offset), u32::try_from(length)) {
+            return heap
+                .read_storage(*backing, start, size)
+                .is_ok_and(|other| other == bytes[..]);
+        }
+    }
     if candidate.bytes.len() == 8 && candidate.references.is_empty() {
         let bits = u64::from_le_bytes(candidate.bytes[..8].try_into().unwrap());
         match key.data {
@@ -134,7 +165,7 @@ pub(crate) fn key_equals(
             _ => {}
         }
     }
-    heap.decode_map_lane(&key.typ, &candidate.bytes, &candidate.references)
+    heap.decode_map_lane(&key.typ, candidate)
         .ok()
         .and_then(|other| crate::operators::equal(&other, key, types).ok())
         .unwrap_or(false)
@@ -515,43 +546,32 @@ impl ManagedMap {
         }
         let key = self.read_value(slab, offset + self.key_offset, &self.key)?;
         let value = self.read_value(slab, offset + self.value_offset, &self.value)?;
-        Ok(Some(ManagedMapEntry {
-            identity,
-            key: key.bytes,
-            key_references: key.references,
-            value: value.bytes,
-            value_references: value.references,
-        }))
+        Ok(Some(ManagedMapEntry { key, value }))
     }
 
-    /// Read only the value of a verified entry identity.
-    pub(crate) fn value(
-        &self,
-        identity: MapEntryIdentity,
-    ) -> Result<Option<MapValueBytes>, RuntimeError> {
-        let Some((slab, offset)) = self.location(identity.index)? else {
-            return Ok(None);
-        };
-        if self.word(slab, offset + OCCUPIED)? == 0
-            || self.word(slab, offset + GENERATION)? != identity.generation
-        {
-            return Ok(None);
-        }
-        self.read_value(slab, offset + self.value_offset, &self.value)
-            .map(Some)
-    }
-
-    /// Locate an entry while retaining the prepared lane's child references.
-    /// Boxed/dynamic map keys cannot be compared from bytes alone; consumers
-    /// use this form to decode each candidate through the owning heap.
-    pub(crate) fn find_lane<F>(
+    pub(crate) fn get_value(
         &self,
         hash: u32,
-        mut matches: F,
-    ) -> Result<Option<MapEntryIdentity>, RuntimeError>
-    where
-        F: FnMut(&MapValueBytes) -> bool,
-    {
+        matches: impl FnMut(&PreparedPayload) -> bool,
+    ) -> Result<Option<PreparedPayload>, RuntimeError> {
+        let Some(location) = self.find_lane(hash, matches)? else {
+            return Ok(None);
+        };
+        self.read_value(
+            location.slab,
+            location.offset + self.value_offset,
+            &self.value,
+        )
+        .map(Some)
+    }
+
+    // Only the current operation may use this location. Iterators keep a
+    // generation-checked identity across mutations instead.
+    fn find_lane(
+        &self,
+        hash: u32,
+        mut matches: impl FnMut(&PreparedPayload) -> bool,
+    ) -> Result<Option<MapLocation>, RuntimeError> {
         let Some(buckets) = self.reference(self.handle, BUCKETS_REF)? else {
             return Ok(None);
         };
@@ -559,22 +579,28 @@ impl ManagedMap {
         if count == 0 {
             return Ok(None);
         }
-        let mut index = self.word(buckets, (hash % count) * 4)?;
+        let mut link = buckets;
+        let mut link_offset = (hash % count) * 4;
+        let mut index = self.word(link, link_offset)?;
         while index != 0 {
             let Some((slab, offset)) = self.location(index)? else {
                 return Err(stale_error());
             };
-            let next = self.word(slab, offset + NEXT)?;
             if self.word(slab, offset + OCCUPIED)? != 0
                 && self.word(slab, offset + HASH)? == hash
                 && matches(&self.read_value(slab, offset + self.key_offset, &self.key)?)
             {
-                return Ok(Some(MapEntryIdentity {
+                return Ok(Some(MapLocation {
                     index,
-                    generation: self.word(slab, offset + GENERATION)?,
+                    slab,
+                    offset,
+                    link,
+                    link_offset,
                 }));
             }
-            index = next;
+            link = slab;
+            link_offset = offset + NEXT;
+            index = self.word(link, link_offset)?;
         }
         Ok(None)
     }
@@ -584,38 +610,46 @@ impl ManagedMap {
     pub(crate) fn set<F>(
         &mut self,
         hash: u32,
-        key: MapValueBytes,
-        value: MapValueBytes,
+        key: PreparedPayload,
+        value: PreparedPayload,
         mut matches: F,
     ) -> Result<MapEntryIdentity, RuntimeError>
     where
         F: FnMut(&[u8]) -> bool,
     {
-        self.set_lane(hash, key, value, |candidate| matches(&candidate.bytes))
+        self.set_lane(
+            hash,
+            || Ok(key),
+            value,
+            |candidate| matches(&candidate.bytes),
+        )
     }
 
-    /// Insert/update using the complete prepared key lane. This is the map
-    /// entry point for dynamic or boxed keys whose equality needs child
-    /// storage references.
-    pub(crate) fn set_lane<F>(
+    /// The matching key already owns its backing. Only encode a new key after a miss.
+    pub(crate) fn set_lane(
         &mut self,
         hash: u32,
-        key: MapValueBytes,
-        value: MapValueBytes,
-        mut matches: F,
-    ) -> Result<MapEntryIdentity, RuntimeError>
-    where
-        F: FnMut(&MapValueBytes) -> bool,
-    {
-        if key.bytes.len() as u32 != self.key.stride
-            || value.bytes.len() as u32 != self.value.stride
-        {
+        encode_key: impl FnOnce() -> Result<PreparedPayload, RuntimeError>,
+        value: PreparedPayload,
+        matches: impl FnMut(&PreparedPayload) -> bool,
+    ) -> Result<MapEntryIdentity, RuntimeError> {
+        if value.bytes.len() as u32 != self.value.stride {
             return Err(map_error("map value does not match prepared layout"));
         }
-        if let Some(identity) = self.find_lane(hash, |candidate| matches(candidate))? {
-            let (slab, offset) = self.location(identity.index)?.ok_or_else(stale_error)?;
+        if let Some(MapLocation {
+            index,
+            slab,
+            offset,
+            ..
+        }) = self.find_lane(hash, matches)?
+        {
+            let generation = self.word(slab, offset + GENERATION)?;
             self.write_value(slab, offset + self.value_offset, &value, &self.value)?;
-            return Ok(identity);
+            return Ok(MapEntryIdentity { index, generation });
+        }
+        let key = encode_key()?;
+        if key.bytes.len() as u32 != self.key.stride {
+            return Err(map_error("map key does not match prepared layout"));
         }
         // Pick an entry without mutating the free list.  Capacity growth can
         // fail under the guest/resident budget; consuming a reusable entry
@@ -630,22 +664,16 @@ impl ManagedMap {
                 .ok_or_else(|| map_error("map entry index exhausted"))?
         };
         self.ensure_capacity(index)?;
-        if free_head != 0 {
-            let (free_slab, free_offset) = self.location(free_head)?.ok_or_else(stale_error)?;
-            self.write_word(
-                self.handle,
-                FREE_HEAD,
-                self.word(free_slab, free_offset + NEXT)?,
-            )?;
-        }
         let (slab, offset) = self.location(index)?.ok_or_else(stale_error)?;
+        let next_free = if free_head == 0 {
+            None
+        } else {
+            Some(self.word(slab, offset + NEXT)?)
+        };
         let generation = self
             .word(slab, offset + GENERATION)?
             .checked_add(1)
             .ok_or_else(|| map_error("map entry generation exhausted"))?;
-        if generation == 0 {
-            return Err(map_error("map entry generation exhausted"));
-        }
         let buckets = self
             .reference(self.handle, BUCKETS_REF)?
             .ok_or_else(stale_error)?;
@@ -660,11 +688,11 @@ impl ManagedMap {
         self.write_word(slab, offset + OCCUPIED, 1)?;
         self.write_word(buckets, bucket * 4, index)?;
         self.write_word(self.handle, SIZE, self.word(self.handle, SIZE)? + 1)?;
-        self.write_word(
-            self.handle,
-            MAX_INDEX,
-            self.word(self.handle, MAX_INDEX)?.max(index),
-        )?;
+        if let Some(next_free) = next_free {
+            self.write_word(self.handle, FREE_HEAD, next_free)?;
+        } else {
+            self.write_word(self.handle, MAX_INDEX, index)?;
+        }
         Ok(MapEntryIdentity { index, generation })
     }
 
@@ -676,53 +704,42 @@ impl ManagedMap {
         self.delete_lane(hash, |candidate| matches(&candidate.bytes))
     }
 
-    pub(crate) fn delete_lane<F>(&mut self, hash: u32, mut matches: F) -> Result<bool, RuntimeError>
-    where
-        F: FnMut(&MapValueBytes) -> bool,
-    {
-        let Some(buckets) = self.reference(self.handle, BUCKETS_REF)? else {
+    pub(crate) fn delete_lane(
+        &mut self,
+        hash: u32,
+        matches: impl FnMut(&PreparedPayload) -> bool,
+    ) -> Result<bool, RuntimeError> {
+        let Some(location) = self.find_lane(hash, matches)? else {
             return Ok(false);
         };
-        let count = self.word(self.handle, BUCKET_COUNT)?;
-        if count == 0 {
-            return Ok(false);
+        let next = self.word(location.slab, location.offset + NEXT)?;
+        self.write_word(location.link, location.link_offset, next)?;
+        let free = self.release_entry(
+            location.index,
+            location.slab,
+            location.offset,
+            self.word(self.handle, FREE_HEAD)?,
+        )?;
+        self.write_word(self.handle, FREE_HEAD, free)?;
+        self.write_word(self.handle, SIZE, self.len()?.saturating_sub(1))?;
+        Ok(true)
+    }
+
+    fn release_entry(
+        &self,
+        index: u32,
+        slab: StorageRef,
+        offset: u32,
+        free: u32,
+    ) -> Result<u32, RuntimeError> {
+        let generation = self.word(slab, offset + GENERATION)?;
+        self.clear_range(slab, offset, self.entry_stride)?;
+        self.write_word(slab, offset + GENERATION, generation)?;
+        if generation == MAX_GENERATION {
+            return Ok(free);
         }
-        let bucket = hash % count;
-        let mut index = self.word(buckets, bucket * 4)?;
-        let mut previous = 0;
-        while index != 0 {
-            let (slab, offset) = self.location(index)?.ok_or_else(stale_error)?;
-            let next = self.word(slab, offset + NEXT)?;
-            if self.word(slab, offset + OCCUPIED)? != 0
-                && self.word(slab, offset + HASH)? == hash
-                && matches(&self.read_value(slab, offset + self.key_offset, &self.key)?)
-            {
-                if previous == 0 {
-                    self.write_word(buckets, bucket * 4, next)?;
-                } else {
-                    let (before, before_offset) =
-                        self.location(previous)?.ok_or_else(stale_error)?;
-                    self.write_word(before, before_offset + NEXT, next)?;
-                }
-                let generation = self.word(slab, offset + GENERATION)?;
-                self.clear_range(slab, offset, self.entry_stride)?;
-                self.write_word(slab, offset + GENERATION, generation)?;
-                if generation != MAX_GENERATION {
-                    let free = self.word(self.handle, FREE_HEAD)?;
-                    self.write_word(slab, offset + NEXT, free)?;
-                    self.write_word(self.handle, FREE_HEAD, index)?;
-                }
-                self.write_word(
-                    self.handle,
-                    SIZE,
-                    self.word(self.handle, SIZE)?.saturating_sub(1),
-                )?;
-                return Ok(true);
-            }
-            previous = index;
-            index = next;
-        }
-        Ok(false)
+        self.write_word(slab, offset + NEXT, free)?;
+        Ok(index)
     }
 
     pub(crate) fn clear(&mut self) -> Result<(), RuntimeError> {
@@ -736,13 +753,7 @@ impl ManagedMap {
             let Some((slab, offset)) = self.location(index)? else {
                 return Err(stale_error());
             };
-            let generation = self.word(slab, offset + GENERATION)?;
-            self.clear_range(slab, offset, self.entry_stride)?;
-            self.write_word(slab, offset + GENERATION, generation)?;
-            if generation != MAX_GENERATION {
-                self.write_word(slab, offset + NEXT, free)?;
-                free = index;
-            }
+            free = self.release_entry(index, slab, offset, free)?;
         }
         self.write_word(self.handle, SIZE, 0)?;
         self.write_word(self.handle, FREE_HEAD, free)
@@ -910,7 +921,7 @@ impl ManagedMap {
         handle: StorageRef,
         offset: u32,
         layout: &MapValueLayout,
-    ) -> Result<MapValueBytes, RuntimeError> {
+    ) -> Result<PreparedPayload, RuntimeError> {
         let heap = self.pool.read_lock()?;
         let bytes = heap.read(handle, offset, layout.stride)?;
         let mut references = Vec::with_capacity(layout.references.len() + layout.dynamics.len());
@@ -929,14 +940,14 @@ impl ManagedMap {
                 references.push((relative, child));
             }
         }
-        Ok(MapValueBytes { bytes, references })
+        Ok(PreparedPayload { bytes, references })
     }
 
     fn write_value(
         &self,
         handle: StorageRef,
         offset: u32,
-        value: &MapValueBytes,
+        value: &PreparedPayload,
         layout: &MapValueLayout,
     ) -> Result<(), RuntimeError> {
         if value.bytes.len() as u32 != layout.stride {
@@ -1096,8 +1107,6 @@ mod tests {
     use super::*;
     use crate::contract_generated as wire;
     use crate::managed_storage::StorageHeap;
-    use crate::types::TypeIdentity;
-    use crate::{heap::Heap, value::Value};
 
     fn map(max_guest_bytes: Option<u64>) -> ManagedMap {
         let pool = StorageHeap::new(max_guest_bytes, None, 4 << 20).into_worker_pool();
@@ -1155,8 +1164,8 @@ mod tests {
         );
     }
 
-    fn bytes(value: u64) -> MapValueBytes {
-        MapValueBytes {
+    fn bytes(value: u64) -> PreparedPayload {
+        PreparedPayload {
             bytes: value.to_le_bytes().to_vec(),
             references: Vec::new(),
         }
@@ -1212,24 +1221,27 @@ mod tests {
         let first = map
             .set(1, bytes(11), bytes(101), |key| key == 11u64.to_le_bytes())
             .unwrap();
+        // Force a collision so deleting the first key must repair the chain.
         let second = map
-            .set(2, bytes(22), bytes(202), |key| key == 22u64.to_le_bytes())
+            .set(1, bytes(22), bytes(202), |key| key == 22u64.to_le_bytes())
             .unwrap();
         let snapshot = map.snapshot().unwrap();
+        assert_eq!(snapshot, [first, second]);
         assert!(map.delete(1, |key| key == 11u64.to_le_bytes()).unwrap());
         let replacement = map
             .set(1, bytes(11), bytes(303), |key| key == 11u64.to_le_bytes())
             .unwrap();
         assert_eq!(first.index, replacement.index);
         assert_ne!(first.generation, replacement.generation);
-        assert!(map.entry(first).unwrap().is_none());
+        assert!(map.entry(snapshot[0]).unwrap().is_none());
         assert_eq!(
-            map.entry(second).unwrap().unwrap().value,
-            202u64.to_le_bytes()
+            map.set(1, bytes(22), bytes(404), |key| key == 22u64.to_le_bytes())
+                .unwrap(),
+            second
         );
         assert_eq!(
-            map.entry(snapshot[1]).unwrap().unwrap().value,
-            202u64.to_le_bytes()
+            map.entry(snapshot[1]).unwrap().unwrap().value.bytes,
+            404u64.to_le_bytes()
         );
     }
 
@@ -1242,7 +1254,7 @@ mod tests {
             identities.push(
                 map.set(
                     index as u32,
-                    MapValueBytes {
+                    PreparedPayload {
                         bytes: key.clone(),
                         references: Vec::new(),
                     },
@@ -1256,7 +1268,7 @@ mod tests {
         for (index, identity) in identities.into_iter().enumerate() {
             let entry = map.entry(identity).unwrap().unwrap();
             assert_eq!(
-                u64::from_le_bytes(entry.value.try_into().unwrap()),
+                u64::from_le_bytes(entry.value.bytes.try_into().unwrap()),
                 (index as u64 + 1) * 3
             );
         }
@@ -1269,7 +1281,7 @@ mod tests {
             let key = index.to_le_bytes().to_vec();
             map.set(
                 index as u32,
-                MapValueBytes {
+                PreparedPayload {
                     bytes: key.clone(),
                     references: Vec::new(),
                 },
@@ -1316,7 +1328,7 @@ mod tests {
         .unwrap();
         map.set(
             7,
-            MapValueBytes {
+            PreparedPayload {
                 bytes: vec![0; 8],
                 references: vec![(0, child)],
             },
@@ -1325,7 +1337,7 @@ mod tests {
         )
         .unwrap();
         let entry = map.entry(map.snapshot().unwrap()[0]).unwrap().unwrap();
-        assert_eq!(entry.key_references, vec![(0, child)]);
+        assert_eq!(entry.key.references, vec![(0, child)]);
         pool.collect_major([map.handle()]).unwrap();
         assert!(pool.lock().unwrap().get(child).is_ok());
         assert_eq!(map.len().unwrap(), 1);
@@ -1362,7 +1374,7 @@ mod tests {
         key[4..8].copy_from_slice(&4_u32.to_le_bytes());
         let wrong = map.set(
             1,
-            MapValueBytes {
+            PreparedPayload {
                 bytes: key.clone(),
                 references: vec![(0, child)],
             },
@@ -1372,7 +1384,7 @@ mod tests {
         assert!(wrong.is_err());
         map.set(
             1,
-            MapValueBytes {
+            PreparedPayload {
                 bytes: key,
                 references: vec![(8, child)],
             },
@@ -1380,13 +1392,15 @@ mod tests {
             |_| true,
         )
         .unwrap();
-        assert_eq!(
-            map.find_lane(1, |candidate| candidate.references == vec![(8, child)])
-                .unwrap(),
-            map.snapshot().unwrap().first().copied()
-        );
-        let entry = map.entry(map.snapshot().unwrap()[0]).unwrap().unwrap();
-        assert_eq!(entry.key_references, vec![(8, child)]);
+        let matches = |candidate: &PreparedPayload| candidate.references == [(8, child)];
+        let identity = map.snapshot().unwrap()[0];
+        let updated = map
+            .set_lane(1, || panic!("duplicate key encoding"), bytes(42), matches)
+            .unwrap();
+        assert_eq!(updated, identity);
+        assert_eq!(map.get_value(1, matches).unwrap(), Some(bytes(42)));
+        let entry = map.entry(identity).unwrap().unwrap();
+        assert_eq!(entry.key.references, vec![(8, child)]);
         pool.collect_major([map.handle()]).unwrap();
         assert!(pool.lock().unwrap().get(child).is_ok());
     }

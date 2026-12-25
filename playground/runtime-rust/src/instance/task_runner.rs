@@ -912,6 +912,26 @@ mod tests {
         vm.close().unwrap();
     }
 
+    #[test]
+    fn single_task_dispatch_follows_a_tail_call_until_the_returning_leaf() {
+        let program = test_helpers::program_with_artifact(|artifact| {
+            artifact["functions"] = json!([
+                {"id":"fn.Main","code":micro_code(json!([]), &[
+                    ("tail_call_direct",json!({"function":"child","arg_count":0,"result_count":0}),json!({}))
+                ])},
+                {"id":"child","code":micro_code(json!([]), &[("return",json!({}),json!({}))])}
+            ]);
+        });
+        let mut vm = Instance::new(program, ExecutionLimits::default()).unwrap();
+        vm.start("default", &[]).unwrap();
+        assert!(vm.can_poll_single_task());
+        assert_eq!(vm.poll_steps(1).unwrap(), PollStatus::Running);
+        assert!(!vm.can_poll_single_task());
+        assert_eq!(vm.poll_steps(1).unwrap(), PollStatus::Ready);
+        assert_eq!(vm.steps(), 2);
+        vm.close().unwrap();
+    }
+
     fn division_program(divisor: i64) -> Arc<Program> {
         test_helpers::program_with_artifact(|artifact| {
             artifact["constants"] = serde_json::json!([

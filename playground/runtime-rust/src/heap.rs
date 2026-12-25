@@ -1,12 +1,13 @@
 //! Managed guest storage backed directly by `StorageHeap` slot generations.
 
+use crate::contract_generated as wire;
 use crate::error::RuntimeError;
 use crate::managed_storage::{
     StorageHeap, StorageLayout, StorageNurseryPressure, StorageObjectMeta, StorageRef,
     StorageRewrite, StorageSnapshot, StorageWorkerPool,
 };
-use crate::types::TypeRegistry;
-use crate::value::Value;
+use crate::types::{TypeIdentity, TypeRegistry};
+use crate::value::{Data, Value};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -924,7 +925,7 @@ pub struct HeapStats {
     pub resident_page_bytes: u64,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PreparedPayload {
     pub bytes: Vec<u8>,
     pub references: Vec<(u32, StorageRef)>,
@@ -4131,9 +4132,20 @@ impl Heap {
     /// descriptor and carry their child reference at offset eight.
     pub(crate) fn encode_map_lane(
         &self,
-        value: &crate::value::Value,
-        typ: &crate::types::TypeIdentity,
+        value: &Value,
+        typ: &TypeIdentity,
     ) -> Result<PreparedPayload, RuntimeError> {
+        if matches!(
+            typ,
+            TypeIdentity::Primitive(wire::PrimitiveInt | wire::PrimitiveInt64)
+        ) && value.typ == *typ
+            && let Data::Integer(n) = value.data
+        {
+            return Ok(PreparedPayload {
+                bytes: n.to_le_bytes().to_vec(),
+                references: Vec::new(),
+            });
+        }
         let registry = self.type_registry.read().unwrap();
         let dynamic = registry
             .as_deref()
@@ -4150,10 +4162,9 @@ impl Heap {
             .as_deref()
             .and_then(|types| types.storage_fixed_words(typ).ok().flatten());
         drop(registry);
-        if width.is_none() {
+        let Some(width) = width else {
             return Ok(payload);
-        }
-        let width = width.unwrap();
+        };
         let expected = width.checked_mul(8).ok_or_else(|| {
             RuntimeError::new("allocation_limit", "map", "map lane width overflows")
         })?;
@@ -4172,10 +4183,22 @@ impl Heap {
     /// iteration, reflection, or snapshot materialization.
     pub(crate) fn decode_map_lane(
         &self,
-        typ: &crate::types::TypeIdentity,
-        bytes: &[u8],
-        references: &[(u32, StorageRef)],
-    ) -> Result<crate::value::Value, RuntimeError> {
+        typ: &TypeIdentity,
+        payload: &PreparedPayload,
+    ) -> Result<Value, RuntimeError> {
+        let bytes = payload.bytes.as_slice();
+        let references = &payload.references;
+        if matches!(
+            typ,
+            TypeIdentity::Primitive(wire::PrimitiveInt | wire::PrimitiveInt64)
+        ) && references.is_empty()
+            && let Ok(word) = bytes.try_into()
+        {
+            return Ok(Value {
+                typ: typ.clone(),
+                data: Data::Integer(i64::from_le_bytes(word)),
+            });
+        }
         let registry =
             self.type_registry.read().unwrap().clone().ok_or_else(|| {
                 RuntimeError::new("invalid_type", "heap", "missing type registry")

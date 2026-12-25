@@ -109,15 +109,7 @@ func (l *lowerer) lowerExpressionInTypeOptions(expr ast.Expression, targetType s
 	if targetType == "" || hirResultCount(lowered) != 1 {
 		return lowered, true
 	}
-	sourceType := strings.TrimSpace(l.expressionType(expr, scope))
-	if expr.Kind == ast.ExprConvert || expr.Kind == ast.ExprAssert {
-		if loweredType := strings.TrimSpace(l.typeRefString(lowered.Type)); loweredType != "" {
-			sourceType = loweredType
-		}
-	}
-	if sourceType == "" {
-		sourceType = strings.TrimSpace(l.typeRefString(lowered.Type))
-	}
+	sourceType := l.sourceValueType(expr, &lowered, scope)
 	relation, structured := l.semanticAssignmentRelation(expr, -1, targetType)
 	if !structured && sourceType != "" {
 		relation = l.assignmentRelation(sourceType, targetType)
@@ -162,6 +154,16 @@ func (l *lowerer) lowerUntypedConstInterfaceDefault(expr ast.Expression, targetT
 	return literal, true, true
 }
 
+func (l *lowerer) sourceValueType(expr ast.Expression, lowered *ir.Expression, scope *funcScope) string {
+	typ := strings.TrimSpace(l.expressionType(expr, scope))
+	if typ == "" || expr.Kind == ast.ExprConvert || expr.Kind == ast.ExprAssert {
+		if result := strings.TrimSpace(l.typeRefString(lowered.Type)); result != "" {
+			return result
+		}
+	}
+	return typ
+}
+
 func (l *lowerer) lowerIndexExpression(expr ast.Expression, targetType string, scope *funcScope) (ir.Expression, bool) {
 	targetType = strings.TrimSpace(targetType)
 	if targetType == "" {
@@ -177,16 +179,9 @@ func (l *lowerer) lowerIndexExpression(expr ast.Expression, targetType string, s
 	if !ok {
 		return ir.Expression{}, false
 	}
-	sourceType := strings.TrimSpace(l.expressionType(expr, scope))
-	if expr.Kind == ast.ExprConvert || expr.Kind == ast.ExprAssert {
-		if loweredType := strings.TrimSpace(l.typeRefString(lowered.Type)); loweredType != "" {
-			sourceType = loweredType
-		}
-	}
-	if sourceType == "" {
-		sourceType = strings.TrimSpace(l.typeRefString(lowered.Type))
-	}
-	if l.resolveNamedUnderlyingType(sourceType) == "Int" {
+	// A saved index occupies an Int local, including when its source is a named integer.
+	sourceType := l.sourceValueType(expr, &lowered, scope)
+	if sourceType == "Int" {
 		return lowered, true
 	}
 	if isIntegerType(l.resolveNamedUnderlyingType(sourceType)) {

@@ -11,42 +11,34 @@ func (i *Instance) Start(entry string, args ...HostValue) (*Execution, error) {
 }
 
 func (i *Instance) startEntry(ctx context.Context, entry string, args ...HostValue) (*Execution, error) {
-	if i == nil || i.vm == nil {
-		return nil, errors.New("instance is closed")
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	return i.start(ctx, false, func(revision *instanceRevision) (int64, error) {
 		function, ok := revision.code.entries[entry]
 		if !ok {
 			return 0, Error{Err: fmt.Errorf("execution image does not declare entry %q", entry)}
 		}
-		values, err := i.convertHostArguments(ctx, revision.root, args)
-		if err != nil {
-			return 0, err
-		}
-		return i.vm.prepareFunction(function, values)
+		return i.prepareHostCall(ctx, revision.root, function, args)
 	})
 }
 
-func (i *Instance) convertHostArguments(ctx context.Context, module *moduleInstance, args []HostValue) ([]vmValue, error) {
+func (i *Instance) prepareHostCall(ctx context.Context, module *moduleInstance, function string, args []HostValue) (int64, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	values := make([]vmValue, len(args))
 	for index, arg := range args {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return 0, err
 		}
-		err := measureHostValue(ctx, arg, i.vm.limits)
-		if err != nil {
-			return nil, fmt.Errorf("host argument %d: %w", index, err)
+		if err := measureHostValue(ctx, arg, i.vm.limits); err != nil {
+			return 0, fmt.Errorf("host argument %d: %w", index, err)
 		}
 		value, err := hostValueToVM(ctx, module, arg.Type(), arg)
 		if err != nil {
-			return nil, fmt.Errorf("host argument %d: %w", index, err)
+			return 0, fmt.Errorf("host argument %d: %w", index, err)
 		}
 		values[index] = value
 	}
-	return values, nil
+	return i.vm.prepareFunction(function, values)
 }
 
 func (i *Instance) StartEntry(args ...HostValue) (*Execution, error) {
@@ -54,21 +46,11 @@ func (i *Instance) StartEntry(args ...HostValue) (*Execution, error) {
 }
 
 func (i *Instance) startDefaultEntry(ctx context.Context, args ...HostValue) (*Execution, error) {
-	if i == nil || i.vm == nil {
-		return nil, errors.New("instance is closed")
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	return i.start(ctx, false, func(revision *instanceRevision) (int64, error) {
 		if revision.entry == "" {
 			return 0, errors.New("program has no default entry")
 		}
-		values, err := i.convertHostArguments(ctx, revision.root, args)
-		if err != nil {
-			return 0, err
-		}
-		return i.vm.prepareFunction(revision.entry, values)
+		return i.prepareHostCall(ctx, revision.root, revision.entry, args)
 	})
 }
 
@@ -78,12 +60,6 @@ func (i *Instance) StartMain() (*Execution, error) {
 }
 
 func (i *Instance) startMain(ctx context.Context) (*Execution, error) {
-	if i == nil || i.vm == nil {
-		return nil, errors.New("instance is closed")
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	return i.start(ctx, true, func(*instanceRevision) (int64, error) {
 		return i.vm.prepareProgramEntry()
 	})
@@ -156,7 +132,7 @@ func (i *Instance) Call(ctx context.Context, entry string, args ...HostValue) (R
 	if err != nil {
 		return RunResult{}, err
 	}
-	return execution.Wait(ctx)
+	return execution.waitSnapshot(ctx)
 }
 
 func (i *Instance) CallEntry(ctx context.Context, args ...HostValue) (RunResult, error) {
@@ -164,7 +140,7 @@ func (i *Instance) CallEntry(ctx context.Context, args ...HostValue) (RunResult,
 	if err != nil {
 		return RunResult{}, err
 	}
-	return execution.Wait(ctx)
+	return execution.waitSnapshot(ctx)
 }
 
 // CallMain runs the root package's real main function to program completion.
@@ -173,5 +149,5 @@ func (i *Instance) CallMain(ctx context.Context) (RunResult, error) {
 	if err != nil {
 		return RunResult{}, err
 	}
-	return execution.Wait(ctx)
+	return execution.waitSnapshot(ctx)
 }

@@ -59,6 +59,7 @@ func TestResultSnapshotBudgetAndOwnership(t *testing.T) {
 			if _, err := execution.WaitScope(t.Context()); execution.State() != ExecutionCompleted || err != nil {
 				t.Fatalf("root state after capture: %v, %v", execution.State(), err)
 			}
+			var synchronous RunResult
 			if limit == exact {
 				replacement := hostByteSliceResultProgram(t, "replacement")
 				plan, err := instance.PreparePatch(t.Context(), replacement)
@@ -68,8 +69,9 @@ func TestResultSnapshotBudgetAndOwnership(t *testing.T) {
 				if _, err := instance.ApplyPatch(plan); err != nil {
 					t.Fatal(err)
 				}
-				if result, err := instance.Call(t.Context(), "run"); err != nil || len(result.Values) != 1 {
-					t.Fatalf("call after replacement: %+v, %v", result, err)
+				synchronous, err = instance.Call(t.Context(), "run")
+				if err != nil || len(synchronous.Values) != 1 {
+					t.Fatalf("call after replacement: %+v, %v", synchronous, err)
 				}
 			}
 			if err := instance.Close(); err != nil {
@@ -78,7 +80,18 @@ func TestResultSnapshotBudgetAndOwnership(t *testing.T) {
 			if limit < exact {
 				continue
 			}
+			if got, _ := synchronous.Values[0].Bytes(); string(got) != "replacement" {
+				t.Fatalf("synchronous result after close: %q", got)
+			}
 			result.Values[0] = HostNil(hostResultByteSliceType)
+			again, err := execution.Wait(t.Context())
+			if err != nil || len(again.Values) != 1 {
+				t.Fatalf("repeated wait: %+v, %v", again, err)
+			}
+			if got, _ := again.Values[0].Bytes(); string(got) != text {
+				t.Fatalf("repeated wait after close: %q", got)
+			}
+			again.Values[0] = HostNil(hostResultByteSliceType)
 			var readers sync.WaitGroup
 			for range 4 {
 				readers.Go(func() {

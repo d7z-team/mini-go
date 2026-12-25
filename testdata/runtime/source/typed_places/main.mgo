@@ -9,6 +9,10 @@ type Label string
 
 type Alias = Label
 
+type Totals map[string]int
+
+type Offset int
+
 var currentText = "before"
 
 var currentSlice = []int{10, 11, 12}
@@ -161,6 +165,42 @@ func Main() int {
 	}
 	if boundsOrder(-1) != 17 || boundsOrder(0) != 41 || boundsOrder(1) != 17 {
 		return 15
+	}
+	i := uint8(1)
+	middle[i] += 3
+	middle[i]++
+	middle[i], i = middle[i] + 1, 0
+	i, middle[i] = 2, middle[i] + middle[1]
+	if *alias != 29 || values[1] != 36 || i != 2 {
+		return 16
+	}
+	pos := Offset(i)
+	pos, middle, middle[pos] = 0, []int{90}, 41
+	if pos != 0 || middle[0] != 90 || values[3] != 41 {
+		return 17
+	}
+	parts := []string{"a", "b"}
+	for j := 0; j < 5; j++ {
+		k := Label(parts[j % 2] + "\x00")
+		index[k] += j
+	}
+	if index[key] != 48 || index[Label("b\x00")] != 4 || len(index) != 3 {
+		return 18
+	}
+	totals := Totals{"ab": 2}
+	saved := totals
+	joined := parts[0] + parts[1]
+	totals[joined] = totals["ab"] + 3
+	totals, totals[joined] = Totals{"ab": 8}, saved["ab"] + 1
+	if saved["ab"] != 6 || len(saved) != 1 || totals["ab"] != 8 {
+		return 19
+	}
+	boxed := any(totals)
+	func() {
+		totals = nil
+	}()
+	if totals["ab"] != 0 || boxed.(Totals)[joined] != 8 {
+		return 20
 	}
 	return 42
 }

@@ -22,18 +22,18 @@ func (f *frame) executeScalar(inst *preparedInstruction) (bool, error) {
 	}
 	leftKind, rightKind := inst.inputKinds[0], inst.inputKinds[1]
 	if inst.op == preparedBinary && leftKind == types.PrimitiveString && rightKind == types.PrimitiveString && inst.operator >= operatorEqual && inst.operator <= operatorGreaterEqual {
-		left, ready, err := f.stringOperandBytes(inst.operands.Inputs[0])
+		left, err := f.stringOperandBytes(inst.operands.Inputs[0])
 		if err != nil {
 			return true, err
 		}
-		if !ready {
+		if left == nil {
 			return false, nil
 		}
-		right, ready, err := f.stringOperandBytes(inst.operands.Inputs[1])
+		right, err := f.stringOperandBytes(inst.operands.Inputs[1])
 		if err != nil {
 			return true, err
 		}
-		if !ready {
+		if right == nil {
 			return false, nil
 		}
 		comparison := bytes.Compare(left, right)

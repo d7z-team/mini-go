@@ -334,8 +334,13 @@ type preparedInstructionAux struct {
 	minMaxKind         minMaxValueKind
 }
 
-// A negative register denotes immutable bits prepared by the loader. Frame
-// registers use physical offsets shared by local and temporary scalar banks.
+const (
+	scalarUnprepared int32 = -2
+	scalarImmediate  int32 = -1
+)
+
+// Nonnegative registers address local and temporary scalar banks.
+// Only scalarImmediate carries immutable bits from the loader.
 type preparedScalarOperand struct {
 	bits     uint64
 	register int32
@@ -452,7 +457,7 @@ func prepareInstruction(inst ir.Instruction, cold ...*preparedInstructionData) (
 	}
 	data.scalarOutput = -1
 	for index := range data.scalarInputs {
-		data.scalarInputs[index].register = -2
+		data.scalarInputs[index].register = scalarUnprepared
 	}
 	data.localIndex, data.upvalueIndex, data.globalIndex, data.jumpPC = -1, -1, -1, -1
 	switch op {

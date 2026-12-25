@@ -179,6 +179,8 @@ fn nursery_pressure_prefers_minor_recovery_for_young_churn() {
 fn instruction_boundary_collection_preserves_managed_execution_roots() {
     let scenarios = [
         "nested_value_storage",
+        "typed_places",
+        "optimization_calls",
         "managed_graph_churn",
         "frame_cell_rebind",
         "closure",

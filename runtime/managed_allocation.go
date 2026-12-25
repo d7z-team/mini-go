@@ -60,6 +60,53 @@ func (batch *managedAllocationBatch) publishedRefs() []guestRef {
 	return refs
 }
 
+// Worker allocations belong to their batch until flush. Direct allocations
+// are charged to the heap even when the same construction used a batch.
+func (heap *managedHeap) rollbackPublications(batch *managedAllocationBatch, refs ...guestRef) {
+	if heap == nil {
+		return
+	}
+	if batch == nil || batch.finished {
+		for _, ref := range refs {
+			if ref.valid() {
+				_ = heap.release(ref)
+			}
+		}
+		return
+	}
+	heap.mu.Lock()
+	defer heap.mu.Unlock()
+	for _, ref := range refs {
+		if !ref.valid() {
+			continue
+		}
+		entry := heap.object(ref.slot)
+		if entry == nil || entry.generation != ref.generation || entry.state.Load() != managedPublished {
+			continue
+		}
+		workerOwned := false
+		for _, reservations := range batch.reservations {
+			for index := range reservations {
+				if reservations[index].ref == ref {
+					workerOwned = true
+					break
+				}
+			}
+			if workerOwned {
+				break
+			}
+		}
+		if workerOwned {
+			batch.committed -= entry.logical
+			entry.logical = 0
+			entry.state.Store(managedFree)
+		} else {
+			heap.counters.reclaimedBytes += entry.logical
+			heap.freeObject(ref.slot, true)
+		}
+	}
+}
+
 func (heap *managedHeap) acquireBatch(credit uint64, handles uint32) (*managedAllocationBatch, error) {
 	heap.mu.Lock()
 	defer heap.mu.Unlock()

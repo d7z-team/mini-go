@@ -431,7 +431,7 @@ impl Instance {
                 .entry(self.running.scope)
                 .or_default()
                 .ffi_calls += 1;
-            self.changed_scopes.insert(self.running.scope);
+            self.mark_scope_changed(self.running.scope);
         }
         let mut dependencies = Vec::new();
         match &operation {
@@ -727,6 +727,9 @@ impl Instance {
 
     pub(super) fn resume_blocked(&mut self) -> Result<(), RuntimeError> {
         self.last_error_scope = None;
+        if self.blocked.is_empty() && self.ffi_calls.pending_count() == 0 {
+            return Ok(());
+        }
         for call in self.ffi_calls.take_ready_ids() {
             self.blocked.notify_call(call);
         }
@@ -892,7 +895,7 @@ impl Instance {
             if ready {
                 if matches!(operation, Blocked::Ffi(_, _)) {
                     self.scope_work.entry(task.scope).or_default().ffi_calls -= 1;
-                    self.changed_scopes.insert(task.scope);
+                    self.mark_scope_changed(task.scope);
                 }
                 task.blocked = None;
                 self.runnable.push_back(task);
@@ -1045,7 +1048,7 @@ impl Instance {
                     std::mem::replace(&mut self.running, self.preparing_task.take().unwrap());
                 created?;
                 self.scope_work.entry(self.running.scope).or_default().tasks += 1;
-                self.changed_scopes.insert(self.running.scope);
+                self.mark_scope_changed(self.running.scope);
                 self.runnable.push_back(child);
                 self.yield_task();
             }

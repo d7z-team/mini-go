@@ -45,6 +45,10 @@ const (
 	kernelFloatGreater
 	kernelFloatLessEqual
 	kernelFloatGreaterEqual
+	kernelSignedDiv
+	kernelSignedMod
+	kernelUnsignedDiv
+	kernelUnsignedMod
 )
 
 func (inst *preparedInstruction) prepareKernel() {
@@ -55,7 +59,7 @@ func (inst *preparedInstruction) prepareKernel() {
 		inst.kernel = kernelZero
 		return
 	}
-	if inst.scalarInputs[0].register < -1 {
+	if inst.scalarInputs[0].register == scalarUnprepared {
 		return
 	}
 	switch inst.op {
@@ -76,7 +80,7 @@ func (inst *preparedInstruction) prepareKernel() {
 			inst.kernel = kernelInvert
 		}
 	case preparedBinary:
-		if inst.scalarInputs[1].register < -1 {
+		if inst.scalarInputs[1].register == scalarUnprepared {
 			return
 		}
 		kind := runtimeNumericByPrimitive[inst.inputKinds[0]].info.Kind
@@ -117,6 +121,24 @@ func (inst *preparedInstruction) prepareKernel() {
 			inst.kernel = kernelSub
 		case operatorMul:
 			inst.kernel = kernelMul
+		case operatorDiv, operatorMod:
+			// A nonzero constant cannot raise a guest divide-by-zero panic.
+			divisor := inst.scalarInputs[1]
+			if divisor.register != scalarImmediate || divisor.bits == 0 {
+				return
+			}
+			switch kind {
+			case types.NumericSigned:
+				inst.kernel = kernelSignedDiv
+				if inst.operator == operatorMod {
+					inst.kernel = kernelSignedMod
+				}
+			case types.NumericUnsigned:
+				inst.kernel = kernelUnsignedDiv
+				if inst.operator == operatorMod {
+					inst.kernel = kernelUnsignedMod
+				}
+			}
 		case operatorBitAnd, operatorAnd:
 			inst.kernel = kernelAnd
 		case operatorBitOr, operatorOr:
@@ -170,6 +192,14 @@ func evaluateScalarKernel(kernel scalarKernel, left, right uint64) uint64 {
 		result = left - right
 	case kernelMul:
 		result = left * right
+	case kernelSignedDiv:
+		result = uint64(int64(left) / int64(right))
+	case kernelSignedMod:
+		result = uint64(int64(left) % int64(right))
+	case kernelUnsignedDiv:
+		result = left / right
+	case kernelUnsignedMod:
+		result = left % right
 	case kernelAnd:
 		result = left & right
 	case kernelOr:

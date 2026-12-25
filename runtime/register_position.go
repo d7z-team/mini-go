@@ -16,10 +16,7 @@ import (
 func (f *frame) operandStorage(operand ir.Operand) (preparedValueLayout, []byte, bool) {
 	switch operand.Kind {
 	case ir.OperandLocal:
-		cell := f.localCells[operand.Index]
-		if cell.inlineOwner != nil {
-			return cell.inlineOwner.inlineLayout(cell.inlineIndex)
-		}
+		return f.localCells[operand.Index].initializedInlineLayout()
 	case ir.OperandSlot:
 		if value := f.rawSlotValue(int(operand.Index)); value.inlineOwner != nil {
 			if value.inlineTemp {
@@ -32,9 +29,9 @@ func (f *frame) operandStorage(operand ir.Operand) (preparedValueLayout, []byte,
 	return preparedValueLayout{}, nil, false
 }
 
-// stringOperandBytes borrows only during a non-allocating operation. Header
-// loads have already copied the descriptor into the operand's own storage.
-func (f *frame) stringOperandBytes(input ir.Operand) ([]byte, bool, error) {
+// stringOperandBytes borrows until the next allocation. A nil slice requests
+// ordinary operand decoding. An empty string has a non-nil, zero-length view.
+func (f *frame) stringOperandBytes(input ir.Operand) ([]byte, error) {
 	var descriptor [24]byte
 	layout, raw, ready := f.operandStorage(input)
 	if !ready && input.Kind == ir.OperandConstant {
@@ -42,28 +39,120 @@ func (f *frame) stringOperandBytes(input ir.Operand) ([]byte, bool, error) {
 		if constant != nil && constant.err == nil && constant.value.ref.valid() && constant.value.Type.Primitive(types.PrimitiveString) {
 			value := constant.value
 			if err := value.heap.read(value.ref, value.offset, descriptor[:]); err != nil {
-				return nil, true, err
+				return nil, err
 			}
 			raw, ready = descriptor[:], true
 			layout.Primitive = types.PrimitiveString
 		}
 	}
 	if !ready || layout.Primitive != types.PrimitiveString {
-		return nil, false, nil
+		return nil, nil
 	}
-	ref := guestRef{slot: binary.LittleEndian.Uint32(raw), generation: binary.LittleEndian.Uint32(raw[4:])}
+	ref := decodeGuestRef(raw)
 	start, length := binary.LittleEndian.Uint64(raw[8:]), binary.LittleEndian.Uint64(raw[16:])
 	if !ref.valid() && length == 0 {
-		return nil, true, nil
+		return []byte{}, nil
 	}
 	bytes, err := f.module.vm.heap.borrowReadOnly(ref)
 	if err != nil {
-		return nil, true, err
+		return nil, err
 	}
 	if start > uint64(len(bytes)) || length > uint64(len(bytes))-start {
-		return nil, true, errors.New("string span outside managed storage")
+		return nil, errors.New("string span outside managed storage")
 	}
-	return bytes[start : start+length], true, nil
+	return bytes[start : start+length], nil
+}
+
+// A prepared store only handles primitive keys and scalar values. A borrowed
+// string is used for the lookup and copied only when the key is new.
+func (f *frame) executeMapIndex(inst *preparedInstruction) (bool, error) {
+	inputs, plan := inst.operands.Inputs, inst.mapLayout
+	var storage vmMap
+	if inputs[0].Kind == ir.OperandLocal {
+		cell := f.localCells[inputs[0].Index]
+		if layout, raw, ok := cell.initializedInlineLayout(); ok && layout.Shape == types.Map && len(raw) >= 8 && cell.inlineOwner.module == f.module {
+			vm := f.module.vm
+			storage = vmMap{heap: vm.heap, identity: decodeGuestRef(raw), layouts: vm.valueLayouts, owner: vm}
+		}
+	}
+	if storage.heap == nil {
+		object, err := f.readOperand(inputs[0])
+		if err != nil {
+			return true, err
+		}
+		storage = vmMap{heap: object.heap, identity: object.ref, layouts: object.layouts, owner: object.owner}
+	}
+	storage.preparedMapLayout = plan
+	var err error
+	var bits uint64
+	if inst.op == preparedStoreIndex {
+		var ok bool
+		bits, ok = f.scalarOperand(inputs[2], plan.valueLayout.Primitive)
+		if !ok || !storage.identity.valid() {
+			return false, nil
+		}
+	}
+	var key vmMapKey
+	var index vmValue
+	var text []byte
+	if plan.keyLayout.Primitive == types.PrimitiveString {
+		text, err = f.stringOperandBytes(inputs[1])
+		if err != nil {
+			return true, err
+		}
+	}
+	if text != nil {
+		key = vmMapKey{Kind: vmMapKeyString, TypeIdentity: plan.keyIdentity}
+	} else {
+		index, err = f.readOperand(inputs[1])
+		if err != nil {
+			return true, err
+		}
+		key, err = plan.mapKey(f.module, index)
+		if err != nil {
+			return true, err
+		}
+	}
+	var match managedMapPosition
+	if storage.identity.valid() {
+		match, err = storage.findEntry(key, text)
+		if err != nil {
+			return true, err
+		}
+	}
+	f.slotInput = 0
+	if inst.op == preparedStoreIndex {
+		if match.index != 0 {
+			var raw [8]byte
+			data := raw[:plan.valueLayout.Stride]
+			writeRegisterBytes(data, plan.valueLayout.Primitive, bits)
+			return true, storage.heap.write(match.slab, match.offset+plan.valueOffset, data)
+		}
+		if text != nil {
+			index = vmValue{Type: plan.keyType, Data: string(text)}
+		}
+		value, err := f.readOperand(inputs[2])
+		if err != nil {
+			return true, err
+		}
+		return true, storage.writeEntry(match, vmMapEntry{Key: index, Value: value}, f.allocationBatch)
+	}
+	if match.index == 0 {
+		f.push(f.module.zeroValue(plan.valueType))
+	} else {
+		location := frameLocation{ref: match.slab, offset: match.offset + plan.valueOffset, typ: plan.valueType, layout: plan.valueLayout}
+		copied, err := f.copyLocationToOutput(location)
+		if err != nil {
+			return true, err
+		}
+		if !copied {
+			f.push(decodeManagedInline(storage.heap, location.ref, location.offset, location.typ, location.layout, storage.layouts, storage.owner))
+		}
+	}
+	if inst.op == preparedLoadIndexOK {
+		f.push(newBoolValue(match.index != 0))
+	}
+	return true, nil
 }
 
 func readRegisterBytes(raw []byte, primitive types.PrimitiveKind) uint64 {
@@ -280,7 +369,7 @@ func (f *frame) executePosition(inst *preparedInstruction, reads *privateReadLea
 			if start > math.MaxUint32 {
 				return true, errors.New("string offset exceeds managed storage")
 			}
-			ref := guestRef{slot: binary.LittleEndian.Uint32(raw), generation: binary.LittleEndian.Uint32(raw[4:])}
+			ref := decodeGuestRef(raw)
 			var prefix [utf8.UTFMax]byte
 			width := uint64(1)
 			if inst.op != preparedLoadIndex {
@@ -331,7 +420,7 @@ func (f *frame) executePosition(inst *preparedInstruction, reads *privateReadLea
 					return true, errors.New("slice offset exceeds managed storage")
 				}
 				start := uint32(offset)
-				ref := guestRef{slot: binary.LittleEndian.Uint32(raw), generation: binary.LittleEndian.Uint32(raw[4:])}
+				ref := decodeGuestRef(raw)
 				if inst.op == preparedStoreIndex {
 					bits, ok := f.scalarOperand(inst.operands.Inputs[2], plan.primitive)
 					if !ok {

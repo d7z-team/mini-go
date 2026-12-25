@@ -216,6 +216,13 @@ func (e *Execution) waitValues(ctx context.Context) (vmResult, error) {
 }
 
 func (e *Execution) Wait(ctx context.Context) (RunResult, error) {
+	result, err := e.waitSnapshot(ctx)
+	return result.clone(), err
+}
+
+// Synchronous calls own the execution handle exclusively. Only a public
+// handle needs an independent slice on every read of its saved result.
+func (e *Execution) waitSnapshot(ctx context.Context) (RunResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -223,7 +230,7 @@ func (e *Execution) Wait(ctx context.Context) (RunResult, error) {
 	if err != nil {
 		return RunResult{}, err
 	}
-	return hostResultContext(ctx, result, e.instance.vm.limits)
+	return result.hostSnapshot(ctx, e.instance.vm.limits)
 }
 
 func (e *Execution) Cancel() {

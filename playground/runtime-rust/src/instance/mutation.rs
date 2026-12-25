@@ -207,35 +207,31 @@ impl Instance {
         })
     }
 
-    pub(super) fn attempt_map_write(
-        &mut self,
-        write: &mut MapWrite,
-        _collection: &mut WriteCollection,
-    ) -> Result<bool, RuntimeError> {
+    fn store_map_entry(&mut self, write: &MapWrite) -> Result<(), RuntimeError> {
+        use crate::managed_map::{hash_value, key_equals};
+
         let allocation_scope = self.heap.begin_allocation_scope();
-        let key_type = write.key.typ.clone();
-        let value_type = write.value.typ.clone();
-        let encoded_key = self.heap.encode_map_lane(&write.key, &key_type)?;
-        let encoded_value = self.heap.encode_map_lane(&write.value, &value_type)?;
-        // Map storage is shared and writes through StorageWorkerPool. Publish
-        // any typed boxes/backing pages produced by encoding before the map
-        // installs their reference lanes.
-        self.heap.publish_payload(&encoded_key)?;
-        self.heap.publish_payload(&encoded_value)?;
-        let hash = crate::managed_map::hash_value(&write.key)?;
-        let key = write.key.clone();
+        let key = &write.key;
+        let hash = hash_value(key)?;
+        let value = self.heap.encode_map_lane(&write.value, &write.value.typ)?;
+        // Publish backing pages before shared map storage installs their references.
+        self.heap.publish_payload(&value)?;
         let map = self
             .managed_maps
             .get_mut(write.root)
             .expect("managed map owner was checked above");
         map.set_lane(
             hash,
-            crate::managed_map::MapValueBytes::from_prepared(encoded_key),
-            crate::managed_map::MapValueBytes::from_prepared(encoded_value),
-            |candidate| crate::managed_map::key_equals(&self.heap, &self.types, &key, candidate),
+            || {
+                let encoded = self.heap.encode_map_lane(key, &key.typ)?;
+                self.heap.publish_payload(&encoded)?;
+                Ok(encoded)
+            },
+            value,
+            |candidate| key_equals(&self.heap, &self.types, key, candidate),
         )?;
         allocation_scope.commit();
-        Ok(true)
+        Ok(())
     }
 
     pub(super) fn attempt_write(
@@ -250,10 +246,8 @@ impl Instance {
                 }
                 let map = map.as_ref().unwrap();
                 while let Some((key, value)) = entries.front() {
-                    let mut entry = self.prepare_map_write(map, key.clone(), value.clone())?;
-                    if !self.attempt_map_write(&mut entry, collection)? {
-                        return Ok(false);
-                    }
+                    let entry = self.prepare_map_write(map, key.clone(), value.clone())?;
+                    self.store_map_entry(&entry)?;
                     entries.pop_front();
                     // A literal can span several nursery collections. Limit
                     // retries of one entry, not the whole evaluated literal.
@@ -311,7 +305,10 @@ impl Instance {
                 }
                 true
             }
-            PendingWrite::Map(write) => self.attempt_map_write(write, collection)?,
+            PendingWrite::Map(write) => {
+                self.store_map_entry(write)?;
+                true
+            }
             PendingWrite::Delete { root, key } => self.attempt_delete(*root, key)?,
             PendingWrite::Address { address, value } => {
                 let values = self.running.allocation_roots.len();
@@ -596,13 +593,12 @@ mod tests {
                 path: Vec::new(),
             })),
         };
-        let mut write = MapWrite {
+        let write = MapWrite {
             root,
             key: Value::int(1),
             value,
         };
-        let mut collection = WriteCollection::IMMEDIATE;
-        let mut peer = MapWrite {
+        let peer = MapWrite {
             root,
             key: Value::int(2),
             value: Value {
@@ -614,8 +610,8 @@ mod tests {
                 })),
             },
         };
-        assert!(vm.attempt_map_write(&mut peer, &mut collection).unwrap());
-        assert!(vm.attempt_map_write(&mut write, &mut collection).unwrap());
+        vm.store_map_entry(&peer).unwrap();
+        vm.store_map_entry(&write).unwrap();
         assert_eq!(vm.managed_maps.get(root).unwrap().len().unwrap(), 2);
         let entries = vm.materialize_managed_map(root, &map_type).unwrap();
         assert_eq!(entries.len(), 2);
@@ -626,7 +622,7 @@ mod tests {
     }
 
     #[test]
-    fn managed_map_round_trips_dynamic_string_lanes() {
+    fn string_map_distinguishes_colliding_keys_across_collection() {
         let program = test_helpers::program_with_artifact(|artifact| {
             artifact["functions"] = serde_json::json!([
                 {"id":"fn.Main", "code":test_helpers::micro_code(serde_json::json!([]), &[("return",serde_json::json!({}),serde_json::json!({}))])}
@@ -651,17 +647,36 @@ mod tests {
         let Data::Map(root) = map.data else {
             panic!("map root")
         };
-        let mut write = MapWrite {
-            root,
-            key: Value::string("key"),
-            value: Value::string("value"),
-        };
-        let mut collection = WriteCollection::IMMEDIATE;
-        assert!(vm.attempt_map_write(&mut write, &mut collection).unwrap());
+        // These distinct, equal-length keys share a tagged string hash.
+        let keys = ["e5dc18b4", "bed7dbc7", ""];
+        for (key, value) in [
+            (keys[0], "first"),
+            (keys[1], "second"),
+            ("", "empty"),
+            (keys[0], "updated"),
+        ] {
+            vm.store_map_entry(&MapWrite {
+                root,
+                key: Value::string(key),
+                value: Value::string(value),
+            })
+            .unwrap();
+        }
+        vm.running.transient_roots.push(root);
+        vm.collect_rooted().unwrap();
         let entries = vm.materialize_managed_map(root, &map_type).unwrap();
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].0.to_string(), "key");
-        assert_eq!(entries[0].1.to_string(), "value");
+        assert_eq!(entries.len(), keys.len());
+        for (key, expected) in keys.into_iter().zip(["updated", "second", "empty"]) {
+            let (value, found) = vm.index_value(&map, &Value::string(key)).unwrap();
+            assert!(found);
+            assert_eq!(value.to_string(), expected);
+            assert!(
+                entries
+                    .iter()
+                    .any(|(k, v)| k.to_string() == key && v.to_string() == expected)
+            );
+        }
+        vm.running.transient_roots.pop();
         vm.close().unwrap();
     }
 
@@ -702,15 +717,12 @@ mod tests {
             .reserve_control_capacity(limits.max_guest_bytes - vm.heap.stats().guest_bytes - 64)
             .unwrap();
         let before = vm.heap.stats();
-        let mut write = MapWrite {
+        let write = MapWrite {
             root,
             key: Value::int(7),
             value: Value::string("pending"),
         };
-        let mut collection = WriteCollection::IMMEDIATE;
-        let error = vm
-            .attempt_map_write(&mut write, &mut collection)
-            .unwrap_err();
+        let error = vm.store_map_entry(&write).unwrap_err();
         assert_eq!(error.code, "collection_required");
         assert!(
             vm.materialize_managed_map(root, &map_type)
@@ -721,7 +733,7 @@ mod tests {
         assert_eq!(vm.heap.stats().guest_bytes, before.guest_bytes);
         assert_eq!(vm.heap.stats().reserved_bytes, before.reserved_bytes);
         drop(held);
-        assert!(vm.attempt_map_write(&mut write, &mut collection).unwrap());
+        vm.store_map_entry(&write).unwrap();
         let entries = vm.materialize_managed_map(root, &map_type).unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].0.integer().unwrap(), 7);
@@ -755,11 +767,10 @@ mod tests {
         let Data::Map(root) = map.clone().data else {
             panic!("map root")
         };
-        let mut write = vm
+        let write = vm
             .prepare_map_write(&map, Value::int(1), Value::int(42))
             .unwrap();
-        let mut collection = WriteCollection::IMMEDIATE;
-        assert!(vm.attempt_map_write(&mut write, &mut collection).unwrap());
+        vm.store_map_entry(&write).unwrap();
         let entries = vm.materialize_managed_map(root, &map_type).unwrap();
         let Data::Interface(value) = &entries[0].1.data else {
             panic!("any map value must preserve its dynamic value")
@@ -798,13 +809,12 @@ mod tests {
         let value = vm
             .make_slice(slice, 2, 2, vec![Value::int(3), Value::int(4)])
             .unwrap();
-        let mut write = MapWrite {
+        let write = MapWrite {
             root,
             key: Value::int(1),
             value,
         };
-        let mut collection = WriteCollection::IMMEDIATE;
-        assert!(vm.attempt_map_write(&mut write, &mut collection).unwrap());
+        vm.store_map_entry(&write).unwrap();
         let entries = vm.materialize_managed_map(root, &map_type).unwrap();
         assert_eq!(entries.len(), 1);
         let Data::Slice(slice) = &entries[0].1.data else {
@@ -891,11 +901,10 @@ mod tests {
             let Data::Map(root) = map.data else {
                 panic!("expected managed map")
             };
-            let mut write = vm
+            let write = vm
                 .prepare_map_write(&map, Value::int(1), value.clone())
                 .unwrap();
-            let mut collection = WriteCollection::IMMEDIATE;
-            vm.attempt_map_write(&mut write, &mut collection).unwrap();
+            vm.store_map_entry(&write).unwrap();
             vm.running.transient_roots.push(root);
             expected.push((root, map_type, value));
         }
@@ -946,29 +955,22 @@ mod tests {
         let Data::Map(nested_root) = nested.clone().data else {
             panic!("nested map root")
         };
-        let mut nested_write = MapWrite {
+        let nested_write = MapWrite {
             root: nested_root,
             key: Value::int(7),
             value: Value::int(42),
         };
-        let mut collection = WriteCollection::IMMEDIATE;
-        assert!(
-            vm.attempt_map_write(&mut nested_write, &mut collection)
-                .unwrap()
-        );
+        vm.store_map_entry(&nested_write).unwrap();
         let outer = vm.make_empty_map(outer_type.clone()).unwrap();
         let Data::Map(outer_root) = outer.data else {
             panic!("outer map root")
         };
-        let mut outer_write = MapWrite {
+        let outer_write = MapWrite {
             root: outer_root,
             key: Value::int(1),
             value: nested,
         };
-        assert!(
-            vm.attempt_map_write(&mut outer_write, &mut collection)
-                .unwrap()
-        );
+        vm.store_map_entry(&outer_write).unwrap();
         let entries = vm.materialize_managed_map(outer_root, &outer_type).unwrap();
         let Data::Map(decoded_root) = entries[0].1.data else {
             panic!("nested map value must decode as a map")
@@ -1056,14 +1058,13 @@ mod tests {
         };
         vm.results.push(map.clone());
         Arc::make_mut(&mut vm.globals).insert(("test".into(), "map".into()), root);
-        let mut collection = WriteCollection::IMMEDIATE;
         for (key, value) in [(1, 42), (2, 7)] {
-            let mut write = MapWrite {
+            let write = MapWrite {
                 root,
                 key: Value::int(key),
                 value: Value::int(value),
             };
-            assert!(vm.attempt_map_write(&mut write, &mut collection).unwrap());
+            vm.store_map_entry(&write).unwrap();
         }
         vm.running.pending_write = Some(PendingWrite::Delete {
             root,

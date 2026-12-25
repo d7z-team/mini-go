@@ -337,8 +337,8 @@ func projectDebugValue(value vmValue) Value {
 		}
 	case *vmMap:
 		out.Kind = ValueMap
-		snapshot := data.snapshot()
-		keys := sortedVMMapKeys(snapshot)
+		snapshot, _ := data.snapshot()
+		keys := sortedDebugMapKeys(snapshot)
 		out.Entries = make([]MapEntry, 0, len(keys))
 		for _, key := range keys {
 			entry := snapshot[key]

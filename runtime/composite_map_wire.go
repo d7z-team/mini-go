@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+
+	"github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
 type mapKeyWire struct {
 	Type    string            `json:"type"`
 	Bool    *bool             `json:"bool,omitempty"`
-	String  *string           `json:"string,omitempty"`
+	String  json.RawMessage   `json:"string,omitempty"`
 	Int64   *int64            `json:"int64,omitempty"`
 	Uint64  *uint64           `json:"uint64,omitempty"`
 	Float   *string           `json:"float,omitempty"`
@@ -61,7 +63,7 @@ func (m *moduleInstance) formatMapKey(value vmValue, copyAggregate bool) (vmMapK
 			return vmMapKey{}, err
 		}
 		data, err := json.Marshal(mapReferenceKeyWire{
-			Type:     m.runtimeTypeIdentity(value.Type),
+			Type:     typeIdentity,
 			Identity: identity,
 		})
 		if err != nil {
@@ -101,7 +103,7 @@ func (m *moduleInstance) mapKeyWire(value vmValue, seen map[string]struct{}) (ma
 	wire := mapKeyWire{Type: m.runtimeTypeIdentity(value.Type)}
 	if value.Type.ref().Named == reflectRuntimeTypeIdentity {
 		key, err := reflectTypeKeyFromValue(value)
-		wire.String = &key
+		wire.String = bytecode.EncodeStringConstant(key)
 		return wire, err
 	}
 	if m.isReferenceComparableType(value.Type) {
@@ -117,7 +119,8 @@ func (m *moduleInstance) mapKeyWire(value vmValue, seen map[string]struct{}) (ma
 		wire.Bool = &data
 		return wire, nil
 	case string:
-		wire.String = &data
+		// JSON strings alone would fold distinct invalid UTF-8 bytes into U+FFFD.
+		wire.String = bytecode.EncodeStringConstant(data)
 		return wire, nil
 	case int64:
 		wire.Int64 = &data

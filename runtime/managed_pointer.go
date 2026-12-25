@@ -36,16 +36,16 @@ func (f *frame) managedSlotAddress(root *slot, address ir.AddressPayload) (vmVal
 	return vmValue{Type: typ, ref: location.ref, offset: location.offset, heap: module.vm.heap, owner: module.vm, module: module, layouts: module.vm.valueLayouts}, nil
 }
 
-func (module *moduleInstance) newManagedPointer(pointer *vmPointer) (vmValue, error) {
-	location, err := module.resolveManagedPointer(pointer)
+func (m *moduleInstance) newManagedPointer(pointer *vmPointer) (vmValue, error) {
+	location, err := m.resolveManagedPointer(pointer)
 	if err != nil {
 		return vmValue{}, err
 	}
-	targetType := module.resolvedRuntimeType(pointer.Type)
-	return vmValue{Type: pointerType(targetType), ref: location.ref, offset: location.offset, heap: module.vm.heap, owner: module.vm, module: module, layouts: module.vm.valueLayouts}, nil
+	targetType := m.resolvedRuntimeType(pointer.Type)
+	return vmValue{Type: pointerType(targetType), ref: location.ref, offset: location.offset, heap: m.vm.heap, owner: m.vm, module: m, layouts: m.vm.valueLayouts}, nil
 }
 
-func (module *moduleInstance) resolveManagedPointer(pointer *vmPointer) (managedPointerLocation, error) {
+func (m *moduleInstance) resolveManagedPointer(pointer *vmPointer) (managedPointerLocation, error) {
 	var location managedPointerLocation
 	if pointer == nil {
 		return location, errors.New("nil managed pointer")
@@ -75,11 +75,11 @@ func (module *moduleInstance) resolveManagedPointer(pointer *vmPointer) (managed
 		}
 	case pointerArray:
 		if pointer.array != nil && pointer.array.managedHeap == nil {
-			_, elem, ok := module.resolvedRuntimeType(pointer.Type).ArrayInfo()
+			_, elem, ok := m.resolvedRuntimeType(pointer.Type).ArrayInfo()
 			if !ok {
 				return location, errors.New("array address has invalid element type")
 			}
-			value, err := module.importDetachedValue(newVMValue("Slice<"+elem.String()+">", pointer.array), map[uintptr]guestRef{})
+			value, err := m.importDetachedValue(newVMValue("Slice<"+elem.String()+">", pointer.array), map[uintptr]guestRef{})
 			if err != nil {
 				return location, err
 			}
@@ -89,7 +89,7 @@ func (module *moduleInstance) resolveManagedPointer(pointer *vmPointer) (managed
 			}
 			*pointer.array = *managed
 		}
-		if pointer.array == nil || pointer.array.managedHeap != module.vm.heap || !pointer.array.managedRef.valid() {
+		if pointer.array == nil || pointer.array.managedHeap != m.vm.heap || !pointer.array.managedRef.valid() {
 			return location, errors.New("array address has no managed backing")
 		}
 		offset := uint64(pointer.array.managedBase) + uint64(pointer.array.Start)*uint64(pointer.array.managedElem.Stride)
@@ -104,7 +104,7 @@ func (module *moduleInstance) resolveManagedPointer(pointer *vmPointer) (managed
 			if err != nil {
 				return location, err
 			}
-			location, err = module.resolveManagedPointer(parent)
+			location, err = m.resolveManagedPointer(parent)
 			if err != nil {
 				return location, err
 			}
@@ -131,7 +131,7 @@ func (module *moduleInstance) resolveManagedPointer(pointer *vmPointer) (managed
 			if err != nil {
 				return location, err
 			}
-			location, err = module.resolveManagedPointer(parent)
+			location, err = m.resolveManagedPointer(parent)
 			if err != nil {
 				return location, err
 			}
@@ -148,7 +148,7 @@ func (module *moduleInstance) resolveManagedPointer(pointer *vmPointer) (managed
 				}
 			}
 			structure, ok := current.payload().(*vmStruct)
-			if !ok || structure == nil || structure.managedHeap != module.vm.heap || !structure.managedRef.valid() {
+			if !ok || structure == nil || structure.managedHeap != m.vm.heap || !structure.managedRef.valid() {
 				return location, fmt.Errorf("field address %q has no managed struct storage (type %s, kind %v, ref %v, payload %T)", segment.Field, current.Type, current.Type.ShapeKind(), current.ref, current.payload())
 			}
 			index, _, ok := structure.schema.field(segment.Field)
@@ -157,7 +157,7 @@ func (module *moduleInstance) resolveManagedPointer(pointer *vmPointer) (managed
 			}
 			field := structure.managedFields[index]
 			location = managedPointerLocation{ref: structure.managedRef, offset: structure.managedBase + field.offset, typ: field.typ}
-			current = decodeManagedInline(module.vm.heap, location.ref, location.offset, field.typ, field.layout, module.vm.valueLayouts, module.vm)
+			current = decodeManagedInline(m.vm.heap, location.ref, location.offset, field.typ, field.layout, m.vm.valueLayouts, m.vm)
 		case "index":
 			if indexPosition >= len(indexes) {
 				return location, errors.New("address index is missing")
@@ -180,7 +180,7 @@ func (module *moduleInstance) resolveManagedPointer(pointer *vmPointer) (managed
 			case *vmSlice:
 				backing = value
 			}
-			if backing == nil || backing.managedHeap != module.vm.heap || !backing.managedRef.valid() {
+			if backing == nil || backing.managedHeap != m.vm.heap || !backing.managedRef.valid() {
 				return location, errors.New("element address has no managed backing")
 			}
 			if index < 0 || index >= int64(backing.Len) {
@@ -191,7 +191,7 @@ func (module *moduleInstance) resolveManagedPointer(pointer *vmPointer) (managed
 				return location, errors.New("element address offset overflow")
 			}
 			location = managedPointerLocation{ref: backing.managedRef, offset: uint32(offset), typ: backing.managedType}
-			current = decodeManagedInline(module.vm.heap, location.ref, location.offset, location.typ, backing.managedElem, module.vm.valueLayouts, module.vm)
+			current = decodeManagedInline(m.vm.heap, location.ref, location.offset, location.typ, backing.managedElem, m.vm.valueLayouts, m.vm)
 		default:
 			return location, fmt.Errorf("invalid address segment %q", segment.Kind)
 		}

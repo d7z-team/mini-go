@@ -264,7 +264,7 @@ func reflectValueSetMapIndex(ctx intrinsicContext, args []vmValue) ([]vmValue, e
 		if err != nil {
 			return []vmValue{newVMValue("String", err.Error()), newVMValue("Bool", false)}, nil
 		}
-		if err := data.deleteEntryWithBatch(encoded, ctx.batch); err != nil {
+		if err := data.deleteEntry(encoded); err != nil {
 			return []vmValue{newVMValue("String", err.Error()), newVMValue("Bool", false)}, nil
 		}
 	} else if _, err := setIndexValueWithBatch(module, targetMap, keyValue, elemValue, ctx.batch); err != nil {

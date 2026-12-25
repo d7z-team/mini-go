@@ -10,7 +10,7 @@ import (
 
 // propagateLocalValues performs a forward, intersection data-flow pass over
 // the function CFG. A fact survives a merge only when every predecessor agrees
-// on the same immutable value or scalar copy. Writes kill the old fact before
+// on the same value or reference. Writes kill the old fact before
 // installing a fact for their right-hand side, and multi-assignment evaluates
 // all right-hand sides against the incoming state first.
 func (facts *functionFacts) propagateLocalValues(table *types.TypeTable) bool {
@@ -22,7 +22,7 @@ func (facts *functionFacts) propagateLocalValues(table *types.TypeTable) bool {
 	out := make([]map[string]*hir.Expression, len(cfg.blocks))
 	changed := false
 
-	// Each block owns its map. Predecessors share only immutable scalar facts.
+	// Each block owns its map. Predecessors share only immutable facts.
 	// Rewrite after convergence so exhausting the work budget leaves HIR intact.
 	runBlock := func(index int, rewrite bool) map[string]*hir.Expression {
 		block := cfg.blocks[index]
@@ -158,16 +158,18 @@ func knownValue(e *hir.Expression, state map[string]*hir.Expression, table *type
 		if fact := state[e.Local]; fact != nil {
 			return fact
 		}
-		if directScalarType(table, e.Type) {
+		// The copied map or slice still observes mutations to its backing
+		// storage. Only rebinding changes the reference itself.
+		typ := types.View(table, e.Type).Underlying()
+		if typ.Kind == types.Map || typ.Kind == types.Slice || directScalarType(typ) {
 			return new(*e)
 		}
 	}
 	return nil
 }
 
-func directScalarType(table *types.TypeTable, typ types.TypeRef) bool {
-	primitive, ok := types.View(table, typ).Primitive()
-	return ok && primitive >= types.PrimitiveBool && primitive <= types.PrimitiveFloat64
+func directScalarType(underlying types.TypeRef) bool {
+	return underlying.Kind == types.Primitive && underlying.Primitive >= types.PrimitiveBool && underlying.Primitive <= types.PrimitiveFloat64
 }
 
 func equalFact(left, right *hir.Expression) bool {
@@ -194,7 +196,10 @@ func equalFact(left, right *hir.Expression) bool {
 func replaceKnownLocals(e *hir.Expression, facts map[string]*hir.Expression, shadowed []string) bool {
 	if e.Kind == hir.ExprLocal {
 		value := facts[e.Local]
-		if value == nil || slices.Contains(shadowed, e.Local) || value.Kind == hir.ExprLocal && slices.Contains(shadowed, value.Local) {
+		if value == nil || slices.Contains(shadowed, e.Local) {
+			return false
+		}
+		if value.Kind == hir.ExprLocal && (value.Type != e.Type || slices.Contains(shadowed, value.Local)) {
 			return false
 		}
 		*e = *value

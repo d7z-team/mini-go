@@ -5,6 +5,7 @@ import (
 
 	"github.com/d7z-team/mini-go/compiler/ast"
 	ir "github.com/d7z-team/mini-go/compiler/hir"
+	"github.com/d7z-team/mini-go/compiler/parser"
 )
 
 func TestLowerCompoundAssignment(t *testing.T) {
@@ -167,176 +168,39 @@ func TestLowerIncDecAssignment(t *testing.T) {
 	}
 }
 
-func TestLowerIncDecIndexAndMemberAssignment(t *testing.T) {
-	intType := ast.TypeExpr{Kind: ast.TypeName, Name: "Int64"}
-	arrayType := ast.TypeExpr{Kind: ast.TypeSlice, Elem: &intType}
-	structType := ast.TypeExpr{
-		Kind: ast.TypeStruct,
-		Fields: []ast.Field{{
-			Name: "Value",
-			Type: intType,
-		}},
-	}
-	program, diagnostics := lowerTestProgram(ast.Program{
-		ModulePath: "example/main",
-		Package:    "main",
-		Files: []ast.File{{
-			Path: "main.mgo",
-			Decls: []ast.Decl{{
-				Kind: ast.DeclFunc,
-				Func: &ast.FuncDecl{
-					Name: "Main",
-					Body: ast.BlockStmt{Stmts: []ast.Statement{{
-						Kind: ast.StmtDecl,
-						Decls: []ast.Decl{{
-							Kind: ast.DeclVar,
-							Var: &ast.ValueDecl{
-								Names: []string{"arr"},
-								Type:  arrayType,
-								Values: []ast.Expression{{
-									Kind:  ast.ExprComposite,
-									Type:  &arrayType,
-									Items: []ast.KeyValue{{Value: ast.Expression{Kind: ast.ExprLiteral, Literal: "40", Type: &intType}}},
-								}},
-							},
-						}},
-					}, {
-						Kind: ast.StmtDecl,
-						Decls: []ast.Decl{{
-							Kind: ast.DeclVar,
-							Var: &ast.ValueDecl{
-								Names: []string{"box"},
-								Type:  structType,
-								Values: []ast.Expression{{
-									Kind: ast.ExprComposite,
-									Type: &structType,
-									Items: []ast.KeyValue{{
-										Key:   ptrExpr(ast.Expression{Kind: ast.ExprIdent, Name: "Value"}),
-										Value: ast.Expression{Kind: ast.ExprLiteral, Literal: "40", Type: &intType},
-									}},
-								}},
-							},
-						}},
-					}, {
-						Kind: ast.StmtAssign,
-						Op:   "++",
-						Left: []ast.Expression{{
-							Kind:    ast.ExprIndex,
-							Operand: ptrExpr(ast.Expression{Kind: ast.ExprIdent, Name: "arr"}),
-							Index:   ptrExpr(ast.Expression{Kind: ast.ExprLiteral, Literal: "0", Type: &intType}),
-						}},
-					}, {
-						Kind: ast.StmtAssign,
-						Op:   "--",
-						Left: []ast.Expression{{
-							Kind:    ast.ExprSelector,
-							Operand: ptrExpr(ast.Expression{Kind: ast.ExprIdent, Name: "box"}),
-							Field:   "Value",
-						}},
-					}}},
-				},
-			}},
-		}},
-	})
-	if len(diagnostics) != 0 {
-		t.Fatalf("Lower returned diagnostics: %#v", diagnostics)
-	}
-	fn, ok := findFunction(program.Functions, "fn.Main")
-	if !ok {
-		t.Fatalf("expected Main function, got %#v", program.Functions)
-	}
-	if countStatements(fn.Body, ir.StmtStoreIndirect) != 2 {
-		t.Fatalf("expected address-path stores for index and member inc/dec, got %#v", fn.Body)
-	}
-	if !hasAddressPath(fn.Body, "index") || !hasAddressPath(fn.Body, "field") {
-		t.Fatalf("expected index and member address paths, got %#v", fn.Body)
-	}
+func TestLowerIndexedAndFieldUpdates(t *testing.T) {
+	parsed := parser.ParseSource("example/main", "main.mgo", `package main
+type Box struct { Value int }
+func Main(values []int, i int, box Box) {
+	values[i] = values[i] + 1
+	values[i]++
+	values[i] += 2
+	box.Value--
+	box.Value += 2
 }
-
-func TestLowerCompoundIndexAndMemberAssignment(t *testing.T) {
-	intType := ast.TypeExpr{Kind: ast.TypeName, Name: "Int64"}
-	arrayType := ast.TypeExpr{Kind: ast.TypeSlice, Elem: &intType}
-	structType := ast.TypeExpr{
-		Kind: ast.TypeStruct,
-		Fields: []ast.Field{{
-			Name: "Value",
-			Type: intType,
-		}},
+`)
+	if len(parsed.Diagnostics) != 0 {
+		t.Fatal(parsed.Diagnostics)
 	}
-	program, diagnostics := lowerTestProgram(ast.Program{
-		ModulePath: "example/main",
-		Package:    "main",
-		Files: []ast.File{{
-			Path: "main.mgo",
-			Decls: []ast.Decl{{
-				Kind: ast.DeclFunc,
-				Func: &ast.FuncDecl{
-					Name: "Main",
-					Body: ast.BlockStmt{Stmts: []ast.Statement{{
-						Kind: ast.StmtDecl,
-						Decls: []ast.Decl{{
-							Kind: ast.DeclVar,
-							Var: &ast.ValueDecl{
-								Names: []string{"arr"},
-								Type:  arrayType,
-								Values: []ast.Expression{{
-									Kind:  ast.ExprComposite,
-									Type:  &arrayType,
-									Items: []ast.KeyValue{{Value: ast.Expression{Kind: ast.ExprLiteral, Literal: "40", Type: &intType}}},
-								}},
-							},
-						}},
-					}, {
-						Kind: ast.StmtDecl,
-						Decls: []ast.Decl{{
-							Kind: ast.DeclVar,
-							Var: &ast.ValueDecl{
-								Names: []string{"box"},
-								Type:  structType,
-								Values: []ast.Expression{{
-									Kind: ast.ExprComposite,
-									Type: &structType,
-									Items: []ast.KeyValue{{
-										Key:   ptrExpr(ast.Expression{Kind: ast.ExprIdent, Name: "Value"}),
-										Value: ast.Expression{Kind: ast.ExprLiteral, Literal: "40", Type: &intType},
-									}},
-								}},
-							},
-						}},
-					}, {
-						Kind: ast.StmtAssign,
-						Op:   "+=",
-						Left: []ast.Expression{{
-							Kind:    ast.ExprIndex,
-							Operand: ptrExpr(ast.Expression{Kind: ast.ExprIdent, Name: "arr"}),
-							Index:   ptrExpr(ast.Expression{Kind: ast.ExprLiteral, Literal: "0", Type: &intType}),
-						}},
-						Right: []ast.Expression{{Kind: ast.ExprLiteral, Literal: "2", Type: &intType}},
-					}, {
-						Kind: ast.StmtAssign,
-						Op:   "+=",
-						Left: []ast.Expression{{
-							Kind:    ast.ExprSelector,
-							Operand: ptrExpr(ast.Expression{Kind: ast.ExprIdent, Name: "box"}),
-							Field:   "Value",
-						}},
-						Right: []ast.Expression{{Kind: ast.ExprLiteral, Literal: "2", Type: &intType}},
-					}}},
-				},
-			}},
-		}},
-	})
+	program, diagnostics := lowerTestProgram(parsed.Program)
 	if len(diagnostics) != 0 {
-		t.Fatalf("Lower returned diagnostics: %#v", diagnostics)
+		t.Fatal(diagnostics)
 	}
 	fn, ok := findFunction(program.Functions, "fn.Main")
 	if !ok {
-		t.Fatalf("expected Main function, got %#v", program.Functions)
+		t.Fatal("missing Main")
 	}
-	if countStatements(fn.Body, ir.StmtStoreIndirect) != 2 {
-		t.Fatalf("expected address-path stores for index and member compound targets, got %#v", fn.Body)
+	if got := countStatements(fn.Body, ir.StmtStoreIndex); got != 3 {
+		t.Errorf("indexed slice writes = %d, want 3", got)
 	}
-	if !hasAddressPath(fn.Body, "index") || !hasAddressPath(fn.Body, "field") {
-		t.Fatalf("expected index and member address paths, got %#v", fn.Body)
+	fields := 0
+	for _, stmt := range fn.Body {
+		if stmt.Kind == ir.StmtStoreIndirect && stmt.Object.Kind == ir.ExprAddressOf &&
+			len(stmt.Object.Path) == 1 && stmt.Object.Path[0].Kind == "field" {
+			fields++
+		}
+	}
+	if fields != 2 {
+		t.Errorf("indirect field writes = %d, want 2", fields)
 	}
 }

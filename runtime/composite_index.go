@@ -217,7 +217,7 @@ func managedMapIndex(module *moduleInstance, object, index vmValue) (vmValue, bo
 	if err != nil {
 		return vmValue{}, false, err
 	}
-	key, err := module.mapKeyWithLayout(object.Type, index, storage.preparedMapLayout)
+	key, err := storage.mapKey(module, index)
 	if err != nil {
 		return vmValue{}, false, err
 	}

@@ -399,11 +399,6 @@ func (l *lowerer) indexElementType(typ string) string {
 	return ""
 }
 
-func (l *lowerer) mapIndexKeyType(object ast.Expression, scope *funcScope) string {
-	keyType, _, _ := l.mapKeyValueTypes(l.expressionType(object, scope))
-	return keyType
-}
-
 func (l *lowerer) mapKeyValueTypes(typ string) (string, string, bool) {
 	typ = strings.TrimSpace(typ)
 	resolved := l.resolveType(typ)
@@ -420,11 +415,7 @@ func (l *lowerer) mapKeyValueTypes(typ string) (string, string, bool) {
 	return "", "", false
 }
 
-func (l *lowerer) validateMapKeyComparable(typ string, span source.Span) bool {
-	keyType, _, ok := l.mapKeyValueTypes(typ)
-	if !ok {
-		return true
-	}
+func (l *lowerer) validateMapKeyComparable(keyType string, span source.Span) bool {
 	if l.isComparableType(keyType) {
 		return true
 	}

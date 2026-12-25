@@ -56,24 +56,6 @@ func countStatements(statements []hir.Statement, kind hir.StatementKind) int {
 	return count
 }
 
-func hasAddressPath(statements []hir.Statement, kind string) bool {
-	for _, statement := range statements {
-		address := statement.Expr
-		if statement.Kind == hir.StmtStoreIndirect {
-			address = statement.Object
-		}
-		if address.Kind != hir.ExprAddressOf {
-			continue
-		}
-		for _, segment := range address.Path {
-			if segment.Kind == kind {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 func findFunction(functions []hir.Function, id string) (hir.Function, bool) {
 	for _, fn := range functions {
 		if fn.ID == id {

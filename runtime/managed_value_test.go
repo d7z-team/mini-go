@@ -9,6 +9,10 @@ import (
 	"github.com/d7z-team/mini-go/compiler/types"
 )
 
+func setIndexValue(module *moduleInstance, object, index, value vmValue) (vmValue, error) {
+	return setIndexValueWithBatch(module, object, index, value, nil)
+}
+
 func newManagedValueTestModule() *moduleInstance {
 	machine := &vm{heap: newManagedHeap(), valueLayouts: newPreparedLayoutRegistry()}
 	machine.valueLayouts.heap = machine.heap
@@ -411,81 +415,23 @@ func TestManagedStructImportReadsAndWritesInlineFields(t *testing.T) {
 	}
 }
 
-func TestManagedResourceImportUsesStableHandle(t *testing.T) {
+func TestManagedMapViewKeepsIdentityOnAdoption(t *testing.T) {
 	module := newManagedValueTestModule()
-	resource := newVMMap(0)
-	value := module.adoptValue(newVMValue("Map<Int,Int>", resource))
-	if !value.ref.valid() {
-		t.Fatalf("map was not published: %+v", value)
-	}
-	if got, ok := value.payload().(*vmMap); !ok || got == nil || got == resource {
-		t.Fatalf("map handle payload = %#v, want an owned managed handle", value.payload())
-	}
-}
-
-func TestManagedMapStoresEntriesInTypedPagesAndTracesChildren(t *testing.T) {
-	module := newManagedValueTestModule()
-	value, err := newMapValue(module, "Map<String, String>", []vmValue{
-		newVMValue("String", "left"), newVMValue("String", "right"),
-	})
+	original, err := newMapValue(module, "Map<Int, Int>", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	managed, ok := value.payload().(*vmMap)
-	if !ok || managed == nil || managed.managed == nil {
-		t.Fatalf("map payload = %#v", value.payload())
+	view := module.adoptValue(newVMValue(original.Type, original.payload()))
+	if !view.ref.valid() || view.ref != original.ref {
+		t.Fatalf("map identity after adoption = %v, want %v", view.ref, original.ref)
 	}
-	if len(managed.managed.heap.pages) == 0 {
-		t.Fatal("map did not allocate managed pages")
-	}
-	if _, err := module.vm.heap.collect([]guestRef{value.ref}, true); err != nil {
+	key := newVMValue("Int", int64(7))
+	if _, err := setIndexValue(module, view, key, newVMValue("Int", int64(42))); err != nil {
 		t.Fatal(err)
 	}
-	entries := managed.snapshot()
-	if len(entries) != 1 {
-		t.Fatalf("map entries after collection = %d", len(entries))
-	}
-	for _, entry := range entries {
-		if entry.Key.materializedData() != "left" || entry.Value.materializedData() != "right" {
-			t.Fatalf("map entry after collection = %#v", entry)
-		}
-	}
-}
-
-func TestManagedWaitableRetainsBufferedStringAcrossCollection(t *testing.T) {
-	module := newManagedValueTestModule()
-	channel, err := makeWaitableValue(module, "Waitable<String>", newVMValue("Int", int64(2)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ok, err := waitableTrySendValue(module, channel, newVMValue("String", "payload")); err != nil || !ok {
-		t.Fatalf("send = %v, %v", ok, err)
-	}
-	if _, err := module.vm.heap.collect([]guestRef{channel.ref}, true); err != nil {
-		t.Fatal(err)
-	}
-	value, ok, _, err := waitableTryRecvValue(module, channel)
-	if err != nil || !ok || value.materializedData() != "payload" {
-		t.Fatalf("receive = %#v, %v, %v", value, ok, err)
-	}
-}
-
-func TestManagedWaitableIdentityCarriesFullPreparedTypeID(t *testing.T) {
-	module := newManagedValueTestModule()
-	value, err := makeWaitableValue(module, "Waitable<String>", newVMValue("Int", int64(1)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want, err := module.vm.valueLayouts.layoutFor(value.Type)
-	if err != nil {
-		t.Fatal(err)
-	}
-	entry, err := module.vm.heap.resolveObject(value.ref)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := module.vm.heap.layouts[entry.layout].typeID; got != want.ID {
-		t.Fatalf("managed waitable type id = %d, want %d", got, want.ID)
+	value, found, err := managedMapIndex(module, original, key)
+	if err != nil || !found || value.materializedData() != int64(42) {
+		t.Fatalf("read through original map = %v, %v, %v", value, found, err)
 	}
 }
 
@@ -530,7 +476,7 @@ func TestManagedPointerCopySurvivesMapRemovalAndCollection(t *testing.T) {
 		t.Fatal(err)
 	}
 	managed, _ := materializeManagedMap(container)
-	entry, ok := managed.managed.loadValue(vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 1})
+	entry, ok := managed.loadValue(vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 1})
 	if !ok {
 		t.Fatal("pointer entry is missing")
 	}

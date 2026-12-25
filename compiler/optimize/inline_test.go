@@ -112,8 +112,16 @@ func TestLeafSubstitutionRequiresSingleUseAndSafeOperators(t *testing.T) {
 	integer := types.Builtin(types.PrimitiveInt)
 	parameter := hir.Expression{Kind: hir.ExprLocal, Local: "value", Type: integer}
 	one := hir.Expression{Kind: hir.ExprLiteral, Type: integer, Value: constant.Scalar("1")}
+	zero := hir.Expression{Kind: hir.ExprLiteral, Type: integer, Value: constant.Scalar("0")}
+	for _, operator := range []string{"/", "%"} {
+		expr := hir.Expression{Kind: hir.ExprBinary, Type: integer, Operator: operator, Left: &parameter, Right: &one}
+		if substitutionCost(&expr, &types.TypeTable{}, nil) == 0 {
+			t.Errorf("expected a safe expression for value %s 1", operator)
+		}
+	}
 	for _, expr := range []hir.Expression{
 		{Kind: hir.ExprBinary, Type: integer, Operator: "+", Left: &parameter, Right: &parameter},
+		{Kind: hir.ExprBinary, Type: integer, Operator: "%", Left: &parameter, Right: &zero},
 		{Kind: hir.ExprBinary, Type: integer, Operator: "/", Left: &one, Right: &parameter},
 	} {
 		callee := hir.Function{

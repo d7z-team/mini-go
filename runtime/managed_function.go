@@ -19,15 +19,15 @@ type managedFunctionRecord struct {
 	upvalueTypes []vmType
 }
 
-func (module *moduleInstance) newManagedFunction(typ vmType, payload any, batch *managedAllocationBatch) (vmValue, error) {
-	if module == nil || module.vm == nil {
+func (m *moduleInstance) newManagedFunction(typ vmType, payload any, batch *managedAllocationBatch) (vmValue, error) {
+	if m == nil || m.vm == nil {
 		return vmValue{}, errors.New("managed function has no owner")
 	}
-	if module.vm.heap == nil {
-		module.vm.heap = newManagedHeap()
+	if m.vm.heap == nil {
+		m.vm.heap = newManagedHeap()
 	}
-	if module.vm.valueLayouts == nil {
-		module.vm.valueLayouts = newPreparedLayoutRegistry()
+	if m.vm.valueLayouts == nil {
+		m.vm.valueLayouts = newPreparedLayoutRegistry()
 	}
 	var ref functionRef
 	var receiver vmValue
@@ -75,11 +75,11 @@ func (module *moduleInstance) newManagedFunction(typ vmType, payload any, batch 
 	var dynamics []uint32
 	var receiverBytes [bytecode.StorageDynamicBytes]byte
 	if record.kind == 1 {
-		encoded, err := module.dynamicEncodingWithBatch(receiver, map[uintptr]guestRef{}, batch)
+		encoded, err := m.dynamicEncodingWithBatch(receiver, map[uintptr]guestRef{}, batch)
 		if err != nil {
 			return vmValue{}, err
 		}
-		layout, err := module.vm.valueLayouts.layoutFor(encoded.typ)
+		layout, err := m.vm.valueLayouts.layoutFor(encoded.typ)
 		if err != nil {
 			return vmValue{}, err
 		}
@@ -93,12 +93,12 @@ func (module *moduleInstance) newManagedFunction(typ vmType, payload any, batch 
 	for index := range record.upvalueTypes {
 		references[index+1] = base + uint32(index*8)
 	}
-	layoutID, err := module.vm.heap.registerLayout(managedLayout{stride: stride, references: references, dynamics: dynamics})
+	layoutID, err := m.vm.heap.registerLayout(managedLayout{stride: stride, references: references, dynamics: dynamics})
 	if err != nil {
 		return vmValue{}, err
 	}
-	defer module.vm.heap.releaseLayout(layoutID)
-	reservation, err := module.vm.heap.reserveWithBatch(batch, layoutID, 1, 16+uint64(stride))
+	defer m.vm.heap.releaseLayout(layoutID)
+	reservation, err := m.vm.heap.reserveWithBatch(batch, layoutID, 1, 16+uint64(stride))
 	if err != nil {
 		return vmValue{}, err
 	}
@@ -116,13 +116,13 @@ func (module *moduleInstance) newManagedFunction(typ vmType, payload any, batch 
 	if !ticket.valid() {
 		return vmValue{}, errors.New("managed function publication failed")
 	}
-	module.vm.managedFunctionsMu.Lock()
-	if module.vm.managedFunctions == nil {
-		module.vm.managedFunctions = make(map[guestRef]managedFunctionRecord)
+	m.vm.managedFunctionsMu.Lock()
+	if m.vm.managedFunctions == nil {
+		m.vm.managedFunctions = make(map[guestRef]managedFunctionRecord)
 	}
-	module.vm.managedFunctions[ticket] = record
-	module.vm.managedFunctionsMu.Unlock()
-	return vmValue{Type: typ, ref: ticket, heap: module.vm.heap, owner: module.vm, module: module, layouts: module.vm.valueLayouts}, nil
+	m.vm.managedFunctions[ticket] = record
+	m.vm.managedFunctionsMu.Unlock()
+	return vmValue{Type: typ, ref: ticket, heap: m.vm.heap, owner: m.vm, module: m, layouts: m.vm.valueLayouts}, nil
 }
 
 func materializeManagedFunction(value vmValue) (any, bool) {

@@ -49,12 +49,14 @@ func (l *lowerer) lowerComposite(expr ast.Expression, scope *funcScope) (ir.Expr
 	case "array":
 		return l.lowerArrayCompositeItems(expr, scope, typ)
 	case "map":
-		keyType, valueType, _ := l.mapKeyValueTypes(typ)
+		var keyType, valueType string
 		if structured {
 			keyType = l.formatSemanticType(composite.Key)
 			valueType = l.formatSemanticType(composite.Element)
+		} else {
+			keyType, valueType, _ = l.mapKeyValueTypes(typ)
 		}
-		if !l.validateMapKeyComparable(typ, expr.Span) {
+		if !l.validateMapKeyComparable(keyType, expr.Span) {
 			return ir.Expression{}, false
 		}
 		if !l.validateMapCompositeEntries(expr, keyType, scope) {

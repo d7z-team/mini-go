@@ -1,6 +1,7 @@
 package optimize
 
 import (
+	"github.com/d7z-team/mini-go/compiler/constant"
 	"github.com/d7z-team/mini-go/compiler/hir"
 	"github.com/d7z-team/mini-go/compiler/types"
 )
@@ -71,6 +72,16 @@ func substitutionCost(e *hir.Expression, table *types.TypeTable, unused map[stri
 		}
 	case hir.ExprBinary:
 		switch e.Operator {
+		case "/", "%":
+			if e.Right == nil || e.Right.Kind != hir.ExprLiteral || e.Right.Value == nil {
+				return 0
+			}
+			info, numeric := types.NumericTypeInfo(table, e.Type)
+			divisor, ok := e.Right.Value.Rational()
+			if !numeric || info.Kind != types.NumericSigned && info.Kind != types.NumericUnsigned ||
+				!ok || divisor.IsZero() || !constant.IntegerRepresentable(divisor, info.Bits, info.Kind == types.NumericSigned) {
+				return 0
+			}
 		case "==", "!=":
 			// Interface comparisons can panic, including inside arrays and structs.
 			if e.Left == nil || e.Right == nil || types.View(table, e.Left.Type).Shape() != types.Primitive ||

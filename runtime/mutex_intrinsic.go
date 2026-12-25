@@ -17,19 +17,19 @@ type mutexResource struct {
 	tail   *mutexWaiter
 }
 
-func (module *moduleInstance) importManagedMutex(value vmValue, resource *mutexResource, batch *managedAllocationBatch) (vmValue, error) {
+func (m *moduleInstance) importManagedMutex(value vmValue, resource *mutexResource, batch *managedAllocationBatch) (vmValue, error) {
 	if !resource.ref.valid() {
-		typeLayout, err := module.vm.valueLayouts.layoutFor(value.Type)
+		typeLayout, err := m.vm.valueLayouts.layoutFor(value.Type)
 		if err != nil {
 			return vmValue{}, err
 		}
-		ownedType, _ := module.vm.valueLayouts.typeByID(typeLayout.ID)
-		layout, err := module.vm.heap.registerLayout(managedLayout{stride: managedWaitableIdentityBytes, typeID: typeLayout.ID})
+		ownedType, _ := m.vm.valueLayouts.typeByID(typeLayout.ID)
+		layout, err := m.vm.heap.registerLayout(managedLayout{stride: managedWaitableIdentityBytes, typeID: typeLayout.ID})
 		if err != nil {
 			return vmValue{}, err
 		}
-		defer module.vm.heap.releaseLayout(layout)
-		reservation, err := module.vm.heap.reserve(layout, 1, ir.StorageControlRecordBytes, batch)
+		defer m.vm.heap.releaseLayout(layout)
+		reservation, err := m.vm.heap.reserve(layout, 1, ir.StorageControlRecordBytes, batch)
 		if err != nil {
 			return vmValue{}, err
 		}
@@ -38,14 +38,14 @@ func (module *moduleInstance) importManagedMutex(value vmValue, resource *mutexR
 			return vmValue{}, errors.New("mutex publication failed")
 		}
 		resource.ref = ref
-		module.vm.managedWaitablesMu.Lock()
-		if module.vm.managedWaitables == nil {
-			module.vm.managedWaitables = make(map[guestRef]*waitableResource)
+		m.vm.managedWaitablesMu.Lock()
+		if m.vm.managedWaitables == nil {
+			m.vm.managedWaitables = make(map[guestRef]*waitableResource)
 		}
-		module.vm.managedWaitables[ref] = &waitableResource{Type: ownedType, mutex: resource}
-		module.vm.managedWaitablesMu.Unlock()
+		m.vm.managedWaitables[ref] = &waitableResource{Type: ownedType, mutex: resource}
+		m.vm.managedWaitablesMu.Unlock()
 	}
-	return vmValue{Type: value.Type, ref: resource.ref, heap: module.vm.heap, owner: module.vm, module: module, layouts: module.vm.valueLayouts}, nil
+	return vmValue{Type: value.Type, ref: resource.ref, heap: m.vm.heap, owner: m.vm, module: m, layouts: m.vm.valueLayouts}, nil
 }
 
 type mutexWaiter struct {

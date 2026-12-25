@@ -29,8 +29,8 @@
 
 | API | 语义 |
 | --- | --- |
-| `Execution::wait` | 推进入口并等待入口结果；取消参数会取消 scope |
-| `Execution::wait_scope` | 等待派生 task 和宿主调用收敛；取消参数只停止本次等待 |
+| `Execution::wait` | 推进入口并等待结果，执行权被占用时自动等待。取消会取消整个 scope |
+| `Execution::wait_scope` | 等待派生任务和宿主调用结束。取消只停止本次等待 |
 | `Execution::cancel` | 取消整个 scope，包括后台 task 和宿主调用 |
 | `Instance::shutdown` | 停止新调用并等待实例资源关闭 |
 
@@ -41,7 +41,7 @@
 
 直接驱动 `mini_go::instance::Instance` 时，`poll_steps(count)` 最多推进 `count` 个逻辑步。用 `wake()` 取得唤醒器，轮询前读取 `epoch()`，返回 `Pending` 时把该值传给 `wait`，避免遗漏轮询期间的通知。
 
-共享实例的 `Execution::poll_steps` 返回状态和已执行步数。`busy` 表示本次未推进，可稍后重试。`Execution::wait` 会等待执行权归还。
+共享实例的 `Execution::poll_steps` 返回状态和实际执行步数。GC 或调试请求可能让它提前返回，按实际步数扣减预算。`busy` 表示本次未推进，可稍后重试。
 `InstanceOptions::parallelism` 设置实例内可并行的任务数。多个实例可以共享宿主创建的 `Executor`。
 
 ```rust

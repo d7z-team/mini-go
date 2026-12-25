@@ -14,11 +14,7 @@ func (vm *vm) reflectReferenceID(value vmValue) uint64 {
 	var key any
 	switch ref := value.payload().(type) {
 	case *vmMap:
-		if ref.managed != nil {
-			key = ref.managed.identity
-		} else {
-			key = ref
-		}
+		key = ref.identity
 	case *vmSlice:
 		if ref.managedRef.valid() {
 			key = pointerIdentity{ref.managedOwner, ref.managedRef, ref.managedStartOffset()}
@@ -72,8 +68,8 @@ func reflectSameReference(ctx intrinsicContext, args []vmValue) ([]vmValue, erro
 	case *vmMap:
 		right, ok := values[1].payload().(*vmMap)
 		equal = ok && left == right
-		if ok && left != nil && right != nil && left.managed != nil && right.managed != nil {
-			equal = left.managed.heap == right.managed.heap && left.managed.identity == right.managed.identity
+		if ok && left != nil && right != nil {
+			equal = left.heap == right.heap && left.identity == right.identity
 		}
 	case *vmSlice:
 		right, ok := values[1].payload().(*vmSlice)

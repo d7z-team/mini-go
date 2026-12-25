@@ -124,10 +124,10 @@ test("failed map growth releases nested string backing for an immediate retry", 
     assert.equal(map.size, 64);
     assert.equal(failed.occupiedBytes, before.occupiedBytes);
     assert.equal(failed.reservedBytes, before.reservedBytes);
-    assert.equal(map.get(intValue(registry, 63n)).value.value instanceof Uint8Array, true);
+    assert.equal(map.getValue(intValue(registry, 63n)).value instanceof Uint8Array, true);
     map.set(intValue(registry, 64n), text("retry"));
     assert.equal(map.size, 65);
-    assert.equal(new TextDecoder().decode(map.get(intValue(registry, 64n)).value.value), "retry");
+    assert.equal(new TextDecoder().decode(map.getValue(intValue(registry, 64n)).value), "retry");
   } finally {
     vm.close();
     vm.pump(1);
@@ -217,7 +217,7 @@ test("a live empty map keeps its layouts when another map is reclaimed", async (
     vm.collectHeap(true);
     assert.equal(vm.guestMemory.managedHeap.has(old.handle), false);
     live.set(intValue(registry, 2n), intValue(registry, 42n));
-    assert.equal(live.get(intValue(registry, 2n)).value.value, 42n);
+    assert.equal(live.getValue(intValue(registry, 2n)).value, 42n);
   } finally {
     vm.close();
     vm.pump(1);
@@ -356,7 +356,7 @@ test.each(
         const type = vm.dynamicType(registry, { kind: Kind.Map, key: int, elem: any });
         const map = vm.createMap(type);
         map.set(intValue(registry, 7n), pointer);
-        read = () => map.get(intValue(registry, 7n)).value;
+        read = () => map.getValue(intValue(registry, 7n));
       } else if (container === "channel") {
         const type = vm.dynamicType(registry, { kind: Kind.Waitable, elem: any });
         const channel = vm.createChannel(type, 1);

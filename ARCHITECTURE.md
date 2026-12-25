@@ -1,12 +1,12 @@
 # 架构
 
-[Go 嵌入入口](./)与 [CLI](cmd/mini-go/) 共用编译器和运行时。包依赖由[边界检查](scripts/check-boundaries.sh)约束。
+[Go 嵌入入口](engine.go)与 [CLI](cmd/mini-go/) 共用编译器和运行时。包依赖由[边界检查](scripts/check-boundaries.sh)约束。
 
 ## 从源码到执行镜像
 
 - [workspace](compiler/workspace/) 提供按目标和依赖选择的源码与嵌入资源。[编译器](compiler/)将输入快照编译为线性寄存器字节码。
 - [types](compiler/types/) 定义类型语义，[bytecode](runtime/bytecode/) 定义镜像与独立调试符号。符号通过 `program_hash` 匹配镜像。
-- [Go](runtime/)、[Rust](playground/runtime-rust/README.md) 和 [TypeScript](playground/runtime-typescript/README.md) 加载同一[镜像](USAGE.md#导出执行镜像)，各自准备执行计划。
+- [Go](runtime/)、[Rust](playground/runtime-rust/README.md) 和 [TypeScript](playground/runtime-typescript/README.md) 加载同一[镜像](USAGE.md#导出执行镜像)，共享指令语义和[逻辑费用](runtime/bytecode/storage_cost.go)。执行计划和物理存储布局由各端决定。
 - [extension.Set](extension/extension.go) 装配源码、[库指令](USAGE.md#依赖库指令)和宿主服务。[标准指令](stdlib/src/vm/asm/ops/)与第三方指令都由定义包声明，镜像记录契约，宿主提供实现。
 
 ## 编辑与调试
@@ -26,11 +26,10 @@
 | scope | 入口及其派生任务、定时器与宿主调用 |
 | Task | 帧、局部值、defer 与等待状态 |
 
-命名入口返回后，派生任务可继续运行至 scope 结束。Go 的 [`StartMain` 和 `CallMain`](runtime/instance_call.go) 在 `main` 返回时停止实例内其余任务。
-[实例关闭](USAGE.md#加载与关闭)停止准入、取消活动 scope 并等待清理。共享的 Host、Executor 和连接由创建方关闭。
+命名入口返回后，派生任务可继续运行至 scope 结束。Go 的 [main 入口](USAGE.md#program-与-instance)结束时关闭实例。
+[实例关闭](USAGE.md#加载与关闭)会取消活动 scope 并等待清理。共享的 Host、Executor 和连接由创建方关闭。
 
-[热更新](USAGE.md#热更新)在安全点切换代码。新版本按加载和实例策略绑定指令，已有执行保留原版本。
-同标识、同类型的全局变量复用存储，旧代码按引用回收。[服务替换](RPC.md#服务替换与关闭)归路由层管理。
+[热更新](USAGE.md#热更新)在安全点切换代码，已有执行持有原版本，旧代码按引用回收。[服务替换](RPC.md#服务替换与关闭)归路由层管理。
 
 ## FFI 与 RPC
 

@@ -36,6 +36,10 @@ var (
 
 type guestRef struct{ slot, generation uint32 }
 
+func decodeGuestRef(raw []byte) guestRef {
+	return guestRef{slot: binary.LittleEndian.Uint32(raw), generation: binary.LittleEndian.Uint32(raw[4:])}
+}
+
 func (ref guestRef) valid() bool { return ref.slot != 0 && ref.generation != 0 }
 
 // Offsets trace the actual bytes in one repeated element. Dynamic offsets

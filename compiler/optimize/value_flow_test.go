@@ -4,9 +4,6 @@ import (
 	"testing"
 
 	"github.com/d7z-team/mini-go/compiler/hir"
-	"github.com/d7z-team/mini-go/compiler/lower"
-	"github.com/d7z-team/mini-go/compiler/parser"
-	"github.com/d7z-team/mini-go/compiler/semantic"
 	"github.com/d7z-team/mini-go/compiler/types"
 )
 
@@ -68,19 +65,12 @@ func TestKnownInterfaceCallUsesDominatingConcreteValue(t *testing.T) {
 }
 
 func TestKnownInterfaceConversionBindsLoweredMethod(t *testing.T) {
-	parsed := parser.ParseSource("test", "main.mgo", `package main
+	program := lowerTestSource(t, `package main
 type Reader interface { Read() int }
 type Number int
 func (n Number) Read() int { return int(n) }
 func Main(seed int) int { var reader Reader = Number(seed); return reader.Read() }
 `)
-	if len(parsed.Diagnostics) != 0 {
-		t.Fatal(parsed.Diagnostics)
-	}
-	program, diagnostics := lower.Lower(semantic.Check(parsed.Program), lower.Options{})
-	if len(diagnostics) != 0 {
-		t.Fatal(diagnostics)
-	}
 	for i := range program.Functions {
 		function := &program.Functions[i]
 		if function.ID != "fn.Main" {

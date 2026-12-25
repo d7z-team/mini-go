@@ -49,26 +49,26 @@ func (s *slot) ensureManagedCell(batches ...*managedAllocationBatch) (*managedCe
 	return cell, nil
 }
 
-func (module *moduleInstance) newManagedCell(typ vmType, value vmValue, batches ...*managedAllocationBatch) (*managedCellStorage, error) {
-	if module == nil || module.vm == nil {
+func (m *moduleInstance) newManagedCell(typ vmType, value vmValue, batches ...*managedAllocationBatch) (*managedCellStorage, error) {
+	if m == nil || m.vm == nil {
 		return nil, errors.New("managed cell has no owner")
 	}
-	if module.vm.heap == nil {
-		module.vm.heap = newManagedHeap()
+	if m.vm.heap == nil {
+		m.vm.heap = newManagedHeap()
 	}
-	if module.vm.valueLayouts == nil {
-		module.vm.valueLayouts = newPreparedLayoutRegistry()
+	if m.vm.valueLayouts == nil {
+		m.vm.valueLayouts = newPreparedLayoutRegistry()
 	}
-	typ = module.resolvedRuntimeType(typ)
-	layout, err := module.vm.valueLayouts.layoutFor(typ)
+	typ = m.resolvedRuntimeType(typ)
+	layout, err := m.vm.valueLayouts.layoutFor(typ)
 	if err != nil {
 		return nil, err
 	}
-	heapLayout, err := module.vm.heap.registerLayout(managedLayout{stride: layout.Stride, typeID: layout.ID, references: layout.References, dynamics: layout.Dynamics, types: layout.TypeOffsets})
+	heapLayout, err := m.vm.heap.registerLayout(managedLayout{stride: layout.Stride, typeID: layout.ID, references: layout.References, dynamics: layout.Dynamics, types: layout.TypeOffsets})
 	if err != nil {
 		return nil, err
 	}
-	defer module.vm.heap.releaseLayout(heapLayout)
+	defer m.vm.heap.releaseLayout(heapLayout)
 	var batch *managedAllocationBatch
 	if len(batches) != 0 {
 		batch = batches[0]
@@ -77,7 +77,7 @@ func (module *moduleInstance) newManagedCell(typ vmType, value vmValue, batches 
 	if !valid {
 		return nil, errManagedLimit
 	}
-	reservation, err := module.vm.heap.reserveWithBatch(batch, heapLayout, 1, logical)
+	reservation, err := m.vm.heap.reserveWithBatch(batch, heapLayout, 1, logical)
 	if err != nil {
 		return nil, err
 	}
@@ -90,12 +90,12 @@ func (module *moduleInstance) newManagedCell(typ vmType, value vmValue, batches 
 	} else if !value.Type.Valid() {
 		value = vmValue{Type: typ}
 		if shape != types.Array && shape != types.Struct {
-			value = module.zeroValue(typ)
+			value = m.zeroValue(typ)
 		}
 	} else {
 		value.Type = typ
 	}
-	if err := module.writeInlineValueWithLayout(reservation.bytes(), 0, value, layout, map[uintptr]guestRef{}, batch); err != nil {
+	if err := m.writeInlineValueWithLayout(reservation.bytes(), 0, value, layout, map[uintptr]guestRef{}, batch); err != nil {
 		reservation.abort()
 		return nil, err
 	}
@@ -103,11 +103,11 @@ func (module *moduleInstance) newManagedCell(typ vmType, value vmValue, batches 
 	if !ref.valid() {
 		return nil, errors.New("managed cell publication failed")
 	}
-	dataType, ok := module.vm.valueLayouts.typeByID(layout.ID)
+	dataType, ok := m.vm.valueLayouts.typeByID(layout.ID)
 	if !ok {
 		return nil, errors.New("managed cell type is unavailable")
 	}
-	cell := &managedCellStorage{heap: module.vm.heap, ref: ref, typ: dataType, layout: layout, owner: module.vm}
+	cell := &managedCellStorage{heap: m.vm.heap, ref: ref, typ: dataType, layout: layout, owner: m.vm}
 	return cell, nil
 }
 

@@ -83,28 +83,20 @@ func (l *lowerer) planLValue(target ast.Expression, plainRHS *ast.Expression, sc
 			l.add("hirgen.assign.index.string", "cannot assign to string index", target.Span)
 			return lvaluePlan{}, false
 		}
-		isMapIndex := category == check.ValueMapIndex
-		if !structured {
-			_, _, isMapIndex = l.mapKeyValueTypes(objectType)
-		}
-		if isMapIndex {
-			return l.planMapIndexLValue(target, objectType, targetType, scope)
-		}
-		// Reading a local or constant cannot change the slice or index
-		// before the store. Other assignments need snapshots.
-		if plainRHS != nil && target.Index != nil && target.Operand.Kind == ast.ExprIdent &&
-			l.isSliceType(objectType) && l.isLocalOrConstant(*target.Index, scope) && l.isLocalOrConstant(*plainRHS, scope) {
-			local, _, found := l.lookupLocal(target.Operand.Name, scope)
-			underlying := l.resolveNamedUnderlyingType(targetType)
-			if found && (underlying == "Bool" || isIntegerType(underlying) || isFloatType(underlying)) {
-				index, ok := l.lowerIndexExpression(*target.Index, "Int", scope)
-				if !ok {
+		if !structured || category == check.ValueMapIndex {
+			if keyType, _, isMap := l.mapKeyValueTypes(objectType); isMap {
+				if !l.validateMapKeyComparable(keyType, target.Span) {
 					return lvaluePlan{}, false
 				}
-				plan.kind = lvalueIndex
-				plan.object = ir.Expression{Kind: ir.ExprLocal, Local: local, Type: l.hirType(objectType)}
-				plan.index = index
-				return plan, true
+				return l.planIndexLValue(target, objectType, targetType, keyType, true, scope)
+			}
+		}
+		if target.Index != nil && target.Operand.Kind == ast.ExprIdent && l.isSliceType(objectType) && l.isLocalOrConstant(*target.Index, scope) {
+			_, _, local := l.lookupLocal(target.Operand.Name, scope)
+			elem := l.resolveNamedUnderlyingType(targetType)
+			if local && (elem == "Bool" || isIntegerType(elem) || isFloatType(elem)) {
+				freeze := plainRHS == nil || !l.isLocalOrConstant(*plainRHS, scope)
+				return l.planIndexLValue(target, objectType, targetType, "Int", freeze, scope)
 			}
 		}
 	}
@@ -133,35 +125,36 @@ func (l *lowerer) planLValue(target ast.Expression, plainRHS *ast.Expression, sc
 	return plan, true
 }
 
-func (l *lowerer) planMapIndexLValue(target ast.Expression, objectType, targetType string, scope *funcScope) (lvaluePlan, bool) {
+// Freeze the operands before evaluating the RHS, leaving the bounds check
+// to the actual load or store. A plain local-to-local slice write needs no copies.
+func (l *lowerer) planIndexLValue(target ast.Expression, objectType, targetType, keyType string, freeze bool, scope *funcScope) (lvaluePlan, bool) {
 	if target.Index == nil {
 		l.add("hirgen.assign.index.missing", "index assignment requires object and index", target.Span)
-		return lvaluePlan{}, false
-	}
-	if !l.validateMapKeyComparable(objectType, target.Span) {
 		return lvaluePlan{}, false
 	}
 	object, ok := l.lowerExpression(*target.Operand, scope)
 	if !ok {
 		return lvaluePlan{}, false
 	}
-	keyType, _, _ := l.mapKeyValueTypes(objectType)
+	if object.Kind == ir.ExprLocal {
+		object.Type = l.hirType(objectType)
+	}
 	index, ok := l.lowerIndexExpression(*target.Index, keyType, scope)
 	if !ok {
 		return lvaluePlan{}, false
 	}
-	objectLocal := l.newSyntheticLocal(scope, "assign.map", objectType)
-	indexLocal := l.newSyntheticLocal(scope, "assign.key", keyType)
-	return lvaluePlan{
-		kind: lvalueIndex,
-		typ:  targetType,
-		prelude: []ir.Statement{
+	plan := lvaluePlan{kind: lvalueIndex, typ: targetType, object: object, index: index}
+	if freeze {
+		objectLocal := l.newSyntheticLocal(scope, "assign.object", objectType)
+		indexLocal := l.newSyntheticLocal(scope, "assign.index", keyType)
+		plan.prelude = []ir.Statement{
 			{Kind: ir.StmtStoreLocal, Local: objectLocal, Expr: object},
 			{Kind: ir.StmtStoreLocal, Local: indexLocal, Expr: index},
-		},
-		object: ir.Expression{Kind: ir.ExprLocal, Local: objectLocal, Type: l.hirType(objectType)},
-		index:  ir.Expression{Kind: ir.ExprLocal, Local: indexLocal, Type: l.hirType(keyType)},
-	}, true
+		}
+		plan.object = ir.Expression{Kind: ir.ExprLocal, Local: objectLocal, Type: l.hirType(objectType)}
+		plan.index = ir.Expression{Kind: ir.ExprLocal, Local: indexLocal, Type: l.hirType(keyType)}
+	}
+	return plan, true
 }
 
 func (plan lvaluePlan) load(l *lowerer) (ir.Expression, bool) {

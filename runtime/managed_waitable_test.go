@@ -162,3 +162,97 @@ func TestManagedWaitableReceiveCommitsWaitingSenderAfterSuccessfulCopy(t *testin
 		t.Fatalf("buffered value after close = %v: %v", got, err)
 	}
 }
+
+func TestManagedWaitableRetainsBufferedStringAcrossCollection(t *testing.T) {
+	module := newManagedValueTestModule()
+	channel, err := makeWaitableValue(module, "Waitable<String>", newVMValue("Int", int64(2)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := waitableTrySendValue(module, channel, newVMValue("String", "payload")); err != nil || !ok {
+		t.Fatalf("send = %v, %v", ok, err)
+	}
+	if _, err := module.vm.heap.collect([]guestRef{channel.ref}, true); err != nil {
+		t.Fatal(err)
+	}
+	value, ok, _, err := waitableTryRecvValue(module, channel)
+	if err != nil || !ok || value.materializedData() != "payload" {
+		t.Fatalf("receive = %#v, %v, %v", value, ok, err)
+	}
+}
+
+func TestManagedWaitableIdentityCarriesFullPreparedTypeID(t *testing.T) {
+	module := newManagedValueTestModule()
+	value, err := makeWaitableValue(module, "Waitable<String>", newVMValue("Int", int64(1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := module.vm.valueLayouts.layoutFor(value.Type)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, err := module.vm.heap.resolveObject(value.ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := module.vm.heap.layouts[entry.layout].typeID; got != want.ID {
+		t.Fatalf("managed waitable type id = %d, want %d", got, want.ID)
+	}
+}
+
+func TestManagedWaitableResourceOwnsItsTypeClosure(t *testing.T) {
+	module := newManagedValueTestModule()
+	channel, err := makeWaitableValue(module, "Waitable<Array<2, Int>>", newVMValue("Int", int64(1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resource, ok := materializeManagedWaitable(channel)
+	if !ok || resource == nil {
+		t.Fatal("waitable did not materialize")
+	}
+	if resource.Type.table() == channel.Type.table() {
+		t.Fatal("managed waitable resource retained the source type table")
+	}
+	info, ok := resource.Type.WaitableInfo()
+	wantInfo, wantOK := channel.Type.WaitableInfo()
+	if !ok || !wantOK || info.Elem.String() != wantInfo.Elem.String() {
+		t.Fatalf("owned waitable type = %s, info=%+v", resource.Type, info)
+	}
+	if resource.ElemType.table() == channel.Type.table() {
+		t.Fatal("managed waitable element retained the source type table")
+	}
+}
+
+func TestManagedWaitableRollsBackIdentityWhenBackingAdmissionFails(t *testing.T) {
+	module := newManagedValueTestModule()
+	// Waitable identity publication precedes the variable-size backing record.
+	module.vm.heap.maxGuestBytes = 16
+	if _, err := makeWaitableValue(module, "Waitable<Int>", newVMValue("Int", int64(2))); err == nil {
+		t.Fatal("waitable construction unexpectedly succeeded past the guest budget")
+	}
+	stats := module.vm.heap.stats()
+	if stats.occupiedBytes != 0 || stats.reservedBytes != 0 {
+		t.Fatalf("failed waitable construction retained admission: occupied=%d reserved=%d", stats.occupiedBytes, stats.reservedBytes)
+	}
+}
+
+func TestManagedWaitableClosePreservesHostStateWhenPageWriteFails(t *testing.T) {
+	module := newManagedValueTestModule()
+	channel, err := makeWaitableValue(module, "Waitable<Int>", newVMValue("Int", int64(1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resource, err := waitableValueData(module, channel)
+	if err != nil || resource == nil {
+		t.Fatalf("waitable resource was not materialized: %v", err)
+	}
+	if err := module.vm.heap.release(channel.ref); err != nil {
+		t.Fatal(err)
+	}
+	if err := waitableCloseValue(module, channel); err == nil {
+		t.Fatal("close unexpectedly succeeded after identity release")
+	}
+	if resource.Closed {
+		t.Fatal("host waitable state changed after managed close failed")
+	}
+}

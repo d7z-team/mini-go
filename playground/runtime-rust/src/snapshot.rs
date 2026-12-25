@@ -207,13 +207,7 @@ impl HostSnapshot {
                 let mut entries = Vec::with_capacity(count);
                 for identity in map.snapshot()? {
                     if let Some(entry) = map.entry(identity)? {
-                        let key =
-                            heap.decode_map_lane(&key_type, &entry.key, &entry.key_references)?;
-                        let value = heap.decode_map_lane(
-                            &value_type,
-                            &entry.value,
-                            &entry.value_references,
-                        )?;
+                        let (key, value) = entry.decode(heap, &key_type, &value_type)?;
                         entries.push((builder.value(&key, 1)?, builder.value(&value, 1)?));
                     }
                 }

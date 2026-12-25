@@ -42,12 +42,18 @@ func (s *slot) readResultString() vmValue {
 	if cell := s.managedCell; cell != nil {
 		return vmValue{Type: s.typ, heap: cell.heap, ref: cell.ref}
 	}
-	if owner := s.inlineOwner; owner != nil && owner.inlineInitialized[s.inlineIndex] {
-		if layout, raw, ok := owner.inlineLayout(s.inlineIndex); ok {
-			return readInlineAggregate(owner.module, s.typ, layout, raw, owner.allocationBatch, true)
-		}
+	if layout, raw, ok := s.initializedInlineLayout(); ok {
+		owner := s.inlineOwner
+		return readInlineAggregate(owner.module, s.typ, layout, raw, owner.allocationBatch, true)
 	}
 	return s.load()
+}
+
+func (s *slot) initializedInlineLayout() (preparedValueLayout, []byte, bool) {
+	if owner := s.inlineOwner; owner != nil && owner.inlineInitialized[s.inlineIndex] {
+		return owner.inlineLayout(s.inlineIndex)
+	}
+	return preparedValueLayout{}, nil, false
 }
 
 // scalarOperand reads prepared lanes without constructing the general value
@@ -78,7 +84,7 @@ func (f *frame) instructionScalar(inst *preparedInstruction, index int) (uint64,
 	if position.register >= 0 {
 		return f.registers[position.register], true
 	}
-	if position.register == -1 {
+	if position.register == scalarImmediate {
 		return position.bits, true
 	}
 	return f.scalarOperand(inst.operands.Inputs[index], inst.inputKinds[index])

@@ -134,8 +134,8 @@ func (l *lowerer) capturedBuiltinArgTargetType(expr ast.Expression, index int, s
 	switch strings.TrimSpace(expr.Callee.Name) {
 	case "delete":
 		if index == 1 && len(expr.Args) >= 1 {
-			targetType := l.mapIndexKeyType(expr.Args[0], scope)
-			return targetType, targetType != ""
+			keyType, _, ok := l.mapKeyValueTypes(l.expressionType(expr.Args[0], scope))
+			return keyType, ok
 		}
 	}
 	return "", false

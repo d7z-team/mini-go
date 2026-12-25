@@ -7,6 +7,62 @@ import (
 	"testing"
 )
 
+func TestManagedRollbackReleasesOwnerAndWorkerAllocations(t *testing.T) {
+	heap := newManagedHeap()
+	t.Cleanup(heap.close)
+	layout := managedTestLayout(t, heap, managedLayout{stride: 8})
+	batch, err := heap.acquireBatch(64, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reservation, err := batch.reserve(layout, 1, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workerRef := reservation.commit()
+	// A composite may outgrow the worker lease and publish another piece
+	// through the owner allocator before a later construction step fails.
+	ownerRef := managedTestObject(t, heap, layout, 1, 8)
+	heap.rollbackPublications(batch, ownerRef, workerRef)
+	if err := batch.flush(); err != nil {
+		t.Fatal(err)
+	}
+	stats := heap.stats()
+	if stats.occupiedBytes != 0 || stats.reservedBytes != 0 || heap.youngBytes != 0 {
+		t.Fatalf("failed construction retained allocation accounting: %+v, young=%d", stats, heap.youngBytes)
+	}
+	if stats.totalAllocatedBytes != 16 || stats.allocations != 2 || stats.reclaimedBytes != 16 {
+		t.Fatalf("rollback lost successful allocation history: %+v", stats)
+	}
+	for _, ref := range []guestRef{workerRef, ownerRef} {
+		if _, err := heap.resolveObject(ref); err == nil {
+			t.Fatal("failed construction left a published payload")
+		}
+	}
+	if _, err := heap.collect(nil, true); err != nil {
+		t.Fatal(err)
+	}
+	// Once a batch has returned to the owner, a retained construction context
+	// must use owner accounting when releasing its published records.
+	batch, err = heap.acquireBatch(64, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reservation, err = batch.reserve(layout, 1, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workerRef = reservation.commit()
+	if err := batch.flush(); err != nil {
+		t.Fatal(err)
+	}
+	heap.rollbackPublications(batch, workerRef)
+	stats = heap.stats()
+	if stats.occupiedBytes != 0 || heap.youngBytes != 0 || stats.totalAllocatedBytes != 24 || stats.allocations != 3 || stats.reclaimedBytes != 24 {
+		t.Fatalf("returned batch rollback accounting: %+v, young=%d", stats, heap.youngBytes)
+	}
+}
+
 func TestTaskLeaseSeparatesFrameAdmissionFromPayloadPages(t *testing.T) {
 	heap := newManagedHeap()
 	defer heap.close()

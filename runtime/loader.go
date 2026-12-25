@@ -240,17 +240,11 @@ func (l *loader) loadPackage(pkg ir.Package) (*executable, error) {
 					if index == 0 {
 						inputType := prepareType(typ)
 						prepared.inputShape = inputType.ShapeKind()
-						if prepared.inputShape == types.Map && (prepared.op == preparedLoadIndex || prepared.op == preparedLoadIndexOK) {
+						if prepared.inputShape == types.Map && (prepared.op == preparedLoadIndex || prepared.op == preparedLoadIndexOK || prepared.op == preparedStoreIndex) {
 							plan := mapPlans[typ]
 							if plan == nil {
 								key, value, _ := inputType.MapInfo()
-								keyLayout, valueLayout := prepareTypeLayout(key), prepareTypeLayout(value)
-								valueOffset := alignManagedOffset(managedMapMetadata + keyLayout.Stride)
-								plan = &preparedMapLayout{
-									keyType: key, valueType: value, keyLayout: keyLayout, valueLayout: valueLayout,
-									keyIdentity: (*moduleInstance)(nil).runtimeTypeIdentity(key),
-									entryStride: alignManagedOffset(valueOffset + valueLayout.Stride), valueOffset: valueOffset,
-								}
+								plan = newPreparedMapLayout(nil, key, value, prepareTypeLayout(key), prepareTypeLayout(value))
 								mapPlans[typ] = plan
 							}
 							prepared.mapLayout = plan
@@ -287,6 +281,14 @@ func (l *loader) loadPackage(pkg ir.Package) (*executable, error) {
 					if index == 0 && prepared.op == preparedBinary {
 						prepared.runtimeType = prepareType(typ)
 					}
+				}
+			}
+			if plan := prepared.mapLayout; plan != nil && prepared.op == preparedStoreIndex {
+				key, value := plan.keyLayout, plan.valueLayout.Primitive
+				simpleKey := key.Primitive == types.PrimitiveString || key.Primitive == types.PrimitiveBool ||
+					key.NumericKind == types.NumericSigned || key.NumericKind == types.NumericUnsigned
+				if !simpleKey || !isRegisterScalar(value) || prepared.inputKinds[1] != key.Primitive || prepared.inputKinds[2] != value {
+					prepared.mapLayout = nil
 				}
 			}
 			if len(prepared.operands.Outputs) > 0 {
@@ -434,9 +436,9 @@ func (l *loader) loadPackage(pkg ir.Package) (*executable, error) {
 						return nil, fmt.Errorf("constant %s: %w", constant.ID, err)
 					}
 					if numeric {
-						position.bits, position.register = value.scalar, -1
+						position.bits, position.register = value.scalar, scalarImmediate
 					} else if kind == types.PrimitiveBool {
-						position.register = -1
+						position.register = scalarImmediate
 						if bytes.Equal(bytes.TrimSpace(constant.Value), []byte("true")) {
 							position.bits = 1
 						}
@@ -455,7 +457,7 @@ func (l *loader) loadPackage(pkg ir.Package) (*executable, error) {
 			}
 			if instruction.op == preparedLoadIndex && instruction.arrayLength != 0 && len(instruction.operands.Inputs) == 2 {
 				index := instruction.scalarInputs[1]
-				instruction.indexInRange = index.register == -1 && index.bits < instruction.arrayLength
+				instruction.indexInRange = index.register == scalarImmediate && index.bits < instruction.arrayLength
 			}
 			if instruction.private && instruction.op == preparedLoadLocal && instruction.scalarOutput >= 0 {
 				instruction.scalarInputs[0].register = int32(instruction.localIndex)

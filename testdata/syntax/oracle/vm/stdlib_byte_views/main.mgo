@@ -84,6 +84,10 @@ func Main() int {
 	if octets[0] != 43 || cap(octets) != 2 || string([]Letter("\xffa")) != "\ufffda" {
 		panic("slice header")
 	}
+	keys := map[[1]string]int{{"\xff"}: 1, {"\xfe"}: 2, {"\ufffd"}: 3}
+	if len(keys) != 3 || keys[[1]string{"\xff"}] != 1 || keys[[1]string{"\xfe"}] != 2 {
+		panic("string bytes in array keys")
+	}
 	var letters [2]Octet
 	if reflect.Copy(reflect.ValueOf(&letters).Elem(), reflect.ValueOf("hi")) != 2 || string(letters[:]) != "hi" {
 		panic("string copy")

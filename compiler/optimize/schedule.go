@@ -21,7 +21,7 @@ func (facts *functionFacts) scheduleScalarStores(table *types.TypeTable) bool {
 		}
 		valid := true
 		visitPostorder(&s.Expr, func(e *hir.Expression) {
-			if !directScalarType(table, e.Type) || len(e.Statements) != 0 {
+			if !directScalarType(types.View(table, e.Type).Underlying()) || len(e.Statements) != 0 {
 				valid = false
 				return
 			}
@@ -39,10 +39,12 @@ func (facts *functionFacts) scheduleScalarStores(table *types.TypeTable) bool {
 				if e.Operator == "/" || e.Operator == "%" || e.Operator == "<<" || e.Operator == ">>" || e.Operator == "&&" || e.Operator == "||" {
 					valid = false
 				}
-				if e.Left == nil || !directScalarType(table, e.Left.Type) {
+				if e.Left == nil {
 					valid = false
+					return
 				}
-				if e.Left != nil && types.View(table, e.Left.Type).Underlying().Primitive == types.PrimitiveString {
+				left := types.View(table, e.Left.Type).Underlying()
+				if !directScalarType(left) || left.Primitive == types.PrimitiveString {
 					valid = false
 				}
 			default:

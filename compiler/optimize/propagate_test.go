@@ -28,6 +28,40 @@ func TestPropagationInvalidatesCopiesWhenSourcesChange(t *testing.T) {
 	}
 }
 
+func TestIndexedCopyPropagationStopsAtRebind(t *testing.T) {
+	program := lowerTestSource(t, `package main
+func Slice(s, next []int, i int) int {
+	s[i] += 2
+	s, s[i] = next, 4
+	return s[i]
+}
+type Index map[int]int
+func Map(m, next Index, i int) int {
+	m[i] = m[i] + 2
+	m, m[i] = next, 4
+	return m[i]
+}`)
+	optimized, err := Apply(program, LevelFull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(optimized.Functions) != 2 {
+		t.Fatalf("got %d functions", len(optimized.Functions))
+	}
+	for _, fn := range optimized.Functions {
+		var objects []string
+		for _, stmt := range fn.Body {
+			if stmt.Kind == hir.StmtStoreIndex {
+				objects = append(objects, stmt.Object.Local)
+			}
+		}
+		src := fn.Locals[0].ID
+		if len(objects) != 2 || objects[0] != src || objects[1] == src {
+			t.Fatalf("indexed stores through %q, want %s then its saved reference", objects, src)
+		}
+	}
+}
+
 func TestPropagationUsesValuesBeforeAddressPublication(t *testing.T) {
 	integer := types.Builtin(types.PrimitiveInt)
 	local := hir.Expression{Kind: hir.ExprLocal, Local: "value", Type: integer}

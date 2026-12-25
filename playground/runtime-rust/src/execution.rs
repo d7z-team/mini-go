@@ -284,6 +284,10 @@ struct Control {
 }
 
 impl Control {
+    fn interrupted(&self) -> bool {
+        self.control_waiters.load(Ordering::Acquire) != 0 || self.closing.load(Ordering::Acquire)
+    }
+
     // Owner handoff is not an event for the supervisor. Recheck availability
     // under the same lock as publication so a just-returned owner is visible.
     fn wait_for_owner(&self, observed: u64, control_request: bool) {
@@ -434,7 +438,7 @@ impl Debugger {
             let mut outcome = record.outcome.lock().unwrap();
             if outcome.state == ExecutionState::Paused {
                 outcome.state = ExecutionState::Running;
-                machine.changed_scopes.insert(scope);
+                machine.mark_scope_changed(scope);
             }
         }
         owner.notify = true;
@@ -610,13 +614,7 @@ impl Owner {
             ));
         }
         let status = if crate::executor_pool::Pool::is_worker() {
-            machine.poll(
-                count,
-                PollMode::SingleTask(&|| {
-                    self.control.control_waiters.load(Ordering::Acquire) != 0
-                        || self.control.closing.load(Ordering::Acquire)
-                }),
-            )
+            machine.poll(count, PollMode::SingleTask(&|| self.control.interrupted()))
         } else {
             machine.poll_parallel(
                 count,
@@ -666,7 +664,7 @@ impl Owner {
                 return Err(error);
             }
         }
-        machine.changed_scopes.insert(record.scope);
+        machine.mark_scope_changed(record.scope);
         self.maintain()?;
         Ok((record.outcome.lock().unwrap().state, steps))
     }
@@ -685,7 +683,8 @@ impl Drop for Owner {
         // In-flight batches own the missing continuations. Publish stats
         // and settle scopes only once all tasks are back with the owner.
         let stats = if self.batch.is_none() {
-            for scope in std::mem::take(&mut machine.changed_scopes) {
+            let changes = machine.changed_scopes.as_mut().expect("attached instance");
+            for scope in std::mem::take(changes) {
                 let Some(record) = self.records.get(&scope) else {
                     continue;
                 };
@@ -787,7 +786,7 @@ impl SharedInstance {
     }
 
     fn attach(
-        machine: Instance,
+        mut machine: Instance,
         supervised: bool,
         parallelism: usize,
         executor: Executor,
@@ -799,6 +798,7 @@ impl SharedInstance {
         // handoff; otherwise shutdown could wait forever on a foreign TLS
         // lease that no worker can flush.
         machine.publish_worker_storage()?;
+        machine.changed_scopes = Some(Default::default());
         let wake = machine.wake();
         let pause = machine.debug.pause.clone();
         let (close_sender, close_receiver) = std::sync::mpsc::channel();
@@ -1206,7 +1206,7 @@ impl Execution {
                 .as_ref()
                 .is_some_and(Instance::can_poll_single_task)
         {
-            use std::task::Wake as _;
+            use std::{ops::ControlFlow, task::Wake as _};
             let control = self.control.clone();
             let record = self.record.clone();
             let grant = count.min(WAIT_STEPS);
@@ -1216,23 +1216,30 @@ impl Execution {
                 // never wait for a parallel batch on its own pool.
                 let result = Owner::acquire(&control).and_then(|mut owner| {
                     if !owner.machine.as_ref().unwrap().can_poll_single_task() {
-                        return Ok((ExecutionState::Running, 0));
+                        return Ok(ControlFlow::Continue(0));
                     }
-                    owner.poll(&record, grant)
+                    let (state, steps) = owner.poll(&record, grant)?;
+                    // Decide before releasing the owner. A waiting control
+                    // operation may finish before the caller receives the result.
+                    if control.interrupted() || state != ExecutionState::Running || steps == grant {
+                        Ok(ControlFlow::Break((state, steps)))
+                    } else {
+                        Ok(ControlFlow::Continue(steps))
+                    }
                 });
                 let _ = send.send(result);
                 crate::executor_pool::Next::Done
             })?;
             job.wake();
-            let (state, steps) = receive
+            match receive
                 .recv()
-                .map_err(|_| RuntimeError::new("closed", "executor", "executor stopped"))??;
-            if state != ExecutionState::Running || steps == grant {
-                return Ok((state, steps));
+                .map_err(|_| RuntimeError::new("closed", "executor", "executor stopped"))??
+            {
+                ControlFlow::Break(progress) => return Ok(progress),
+                ControlFlow::Continue(steps) => consumed = steps,
             }
-            consumed = steps;
         }
-        // A peer became runnable or a control request interrupted the worker.
+        // A peer became runnable, or the task was no longer eligible.
         // Report the consumed prefix even if another owner won the handoff.
         let mut owner = match Owner::acquire(&self.control) {
             Err(error) if error.code == "busy" && consumed != 0 => {
@@ -1724,6 +1731,38 @@ mod tests {
             instance.shutdown(&Cancellation::default()).unwrap();
             executor.shutdown(&Cancellation::default()).unwrap();
         }
+    }
+
+    #[test]
+    fn direct_scopes_settle_before_attaching_a_shared_driver() {
+        let mut machine = Instance::new(arithmetic_program(), Default::default()).unwrap();
+        for i in 0..256 {
+            let n = i % 7;
+            machine.start("default", &[HostValue::int(n)]).unwrap();
+            loop {
+                match machine.poll_steps(3).unwrap() {
+                    PollStatus::Running => continue,
+                    PollStatus::Ready => break,
+                    status => panic!("unexpected arithmetic state: {status:?}"),
+                }
+            }
+            let result = machine.snapshot_results(Default::default()).unwrap();
+            assert_eq!(result.roots[0].integer().unwrap(), n * (n + 1) / 2);
+        }
+        assert_eq!(machine.stats().active_scopes, 0);
+        assert!(
+            machine
+                .changed_scopes
+                .as_ref()
+                .is_none_or(|changes| changes.is_empty())
+        );
+        let instance = SharedInstance::from_machine(machine).unwrap();
+        let execution = instance.start("default", &[HostValue::int(10)]).unwrap();
+        let wait = Cancellation::default();
+        let result = execution.wait(&wait).unwrap();
+        execution.wait_scope(&wait).unwrap();
+        assert_eq!(result.roots[0].integer().unwrap(), 55);
+        assert_eq!(instance.stats().active_scopes, 0);
     }
 
     #[test]

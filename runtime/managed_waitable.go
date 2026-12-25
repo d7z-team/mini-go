@@ -27,11 +27,11 @@ func (storage *managedWaitableStorage) currentModule() *moduleInstance {
 	return storage.owner.runtimeModule()
 }
 
-func (module *moduleInstance) importManagedWaitable(value vmValue, resource *waitableResource) (vmValue, error) {
+func (m *moduleInstance) importManagedWaitable(value vmValue, resource *waitableResource) (vmValue, error) {
 	if resource == nil {
 		return value, nil
 	}
-	result, err := module.newManagedWaitableWithBatch(value.Type, resource.ElemType, resource.Capacity, nil)
+	result, err := m.newManagedWaitableWithBatch(value.Type, resource.ElemType, resource.Capacity, nil)
 	if err != nil {
 		return vmValue{}, err
 	}
@@ -67,36 +67,36 @@ func (module *moduleInstance) importManagedWaitable(value vmValue, resource *wai
 	return result, nil
 }
 
-func (module *moduleInstance) newManagedWaitableWithBatch(typ, elem vmType, capacity int, batch *managedAllocationBatch) (vmValue, error) {
-	if module == nil || module.vm == nil {
+func (m *moduleInstance) newManagedWaitableWithBatch(typ, elem vmType, capacity int, batch *managedAllocationBatch) (vmValue, error) {
+	if m == nil || m.vm == nil {
 		return vmValue{}, errors.New("managed waitable has no owner")
 	}
-	if module.vm.heap == nil {
-		module.vm.heap = newManagedHeap()
+	if m.vm.heap == nil {
+		m.vm.heap = newManagedHeap()
 	}
-	if module.vm.valueLayouts == nil {
-		module.vm.valueLayouts = newPreparedLayoutRegistry()
+	if m.vm.valueLayouts == nil {
+		m.vm.valueLayouts = newPreparedLayoutRegistry()
 	}
-	layout, err := module.vm.valueLayouts.layoutFor(elem)
+	layout, err := m.vm.valueLayouts.layoutFor(elem)
 	if err != nil {
 		return vmValue{}, err
 	}
-	typeLayout, err := module.vm.valueLayouts.layoutFor(typ)
+	typeLayout, err := m.vm.valueLayouts.layoutFor(typ)
 	if err != nil {
 		return vmValue{}, err
 	}
-	ownedType, _ := module.vm.valueLayouts.typeByID(typeLayout.ID)
+	ownedType, _ := m.vm.valueLayouts.typeByID(typeLayout.ID)
 	info, ok := ownedType.WaitableInfo()
 	if !ok {
 		return vmValue{}, errors.New("managed waitable type unavailable")
 	}
 	elem = info.Elem
-	identityLayout, err := module.vm.heap.registerLayout(managedLayout{stride: managedWaitableIdentityBytes, typeID: typeLayout.ID, references: []uint32{0}})
+	identityLayout, err := m.vm.heap.registerLayout(managedLayout{stride: managedWaitableIdentityBytes, typeID: typeLayout.ID, references: []uint32{0}})
 	if err != nil {
 		return vmValue{}, err
 	}
-	defer module.vm.heap.releaseLayout(identityLayout)
-	reservation, err := module.vm.heap.reserveWithBatch(batch, identityLayout, 1, bytecode.StorageRecordHeaderBytes+bytecode.StorageChannelHeaderBytes)
+	defer m.vm.heap.releaseLayout(identityLayout)
+	reservation, err := m.vm.heap.reserveWithBatch(batch, identityLayout, 1, bytecode.StorageRecordHeaderBytes+bytecode.StorageChannelHeaderBytes)
 	if err != nil {
 		return vmValue{}, err
 	}
@@ -104,11 +104,11 @@ func (module *moduleInstance) newManagedWaitableWithBatch(typ, elem vmType, capa
 	if !ref.valid() {
 		return vmValue{}, errors.New("managed waitable publication failed")
 	}
-	storage := &managedWaitableStorage{heap: module.vm.heap, ref: ref, elem: elem, layout: layout, owner: module.vm, batch: batch}
+	storage := &managedWaitableStorage{heap: m.vm.heap, ref: ref, elem: elem, layout: layout, owner: m.vm, batch: batch}
 	completed := false
 	defer func() {
 		if !completed {
-			rollbackManagedPublications(storage.heap, storage.batch, storage.ref)
+			storage.heap.rollbackPublications(storage.batch, storage.ref)
 		}
 	}()
 	if capacity < 0 {
@@ -118,14 +118,14 @@ func (module *moduleInstance) newManagedWaitableWithBatch(typ, elem vmType, capa
 		return vmValue{}, err
 	}
 	storage.batch = nil
-	module.vm.managedWaitablesMu.Lock()
-	if module.vm.managedWaitables == nil {
-		module.vm.managedWaitables = make(map[guestRef]*waitableResource)
+	m.vm.managedWaitablesMu.Lock()
+	if m.vm.managedWaitables == nil {
+		m.vm.managedWaitables = make(map[guestRef]*waitableResource)
 	}
-	module.vm.managedWaitables[ref] = &waitableResource{Type: ownedType, ElemType: elem, Capacity: capacity, managed: storage}
-	module.vm.managedWaitablesMu.Unlock()
+	m.vm.managedWaitables[ref] = &waitableResource{Type: ownedType, ElemType: elem, Capacity: capacity, managed: storage}
+	m.vm.managedWaitablesMu.Unlock()
 	completed = true
-	return vmValue{Type: typ, ref: ref, heap: module.vm.heap, owner: module.vm, module: module, layouts: module.vm.valueLayouts}, nil
+	return vmValue{Type: typ, ref: ref, heap: m.vm.heap, owner: m.vm, module: m, layouts: m.vm.valueLayouts}, nil
 }
 
 func (storage *managedWaitableStorage) initialize(capacity uint64) error {
@@ -153,7 +153,7 @@ func (storage *managedWaitableStorage) initialize(capacity uint64) error {
 		}
 	}
 	if err := storage.writeState(backing, 0, 0, capacity, false); err != nil {
-		rollbackManagedPublications(storage.heap, storage.batch, backing)
+		storage.heap.rollbackPublications(storage.batch, backing)
 		return err
 	}
 	return nil
@@ -167,7 +167,7 @@ func (storage *managedWaitableStorage) rollback() {
 	if backing, _, _, _, _, err := storage.readState(); err == nil {
 		refs = append(refs, backing)
 	}
-	rollbackManagedPublications(storage.heap, storage.batch, refs...)
+	storage.heap.rollbackPublications(storage.batch, refs...)
 }
 
 func (storage *managedWaitableStorage) readState() (guestRef, uint64, uint64, uint64, bool, error) {

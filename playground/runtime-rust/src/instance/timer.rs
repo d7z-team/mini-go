@@ -180,7 +180,7 @@ impl Instance {
             .entry(self.running.scope)
             .or_default()
             .timers += 1;
-        self.changed_scopes.insert(self.running.scope);
+        self.mark_scope_changed(self.running.scope);
         Ok(())
     }
 
@@ -232,7 +232,7 @@ impl Instance {
                 self.timers.push(timer);
             } else {
                 self.scope_work.entry(timer.scope).or_default().timers -= 1;
-                self.changed_scopes.insert(timer.scope);
+                self.mark_scope_changed(timer.scope);
             }
         }
         Ok(())

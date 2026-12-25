@@ -6,7 +6,7 @@ import (
 )
 
 func TestMapKeyUsesGoFloatEquality(t *testing.T) {
-	module := &moduleInstance{}
+	module := newManagedValueTestModule()
 	positiveZero, err := module.mapKey(newVMValue("Float64", float64(0)))
 	if err != nil {
 		t.Fatal(err)
@@ -23,11 +23,19 @@ func TestMapKeyUsesGoFloatEquality(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data := newVMMap(2)
-	first := data.keyForStore(nanKey)
-	second := data.keyForStore(nanKey)
-	if !nanKey.NonReflexive || first == second || first == nanKey || second == nanKey {
-		t.Fatalf("NaN keys are reflexive: base=%#v first=%#v second=%#v", nanKey, first, second)
+	nan := newVMValue("Float64", math.NaN())
+	value, err := newMapValue(module, "Map<Float64, Int>", []vmValue{
+		nan, newVMValue("Int", int64(1)), nan, newVMValue("Int", int64(2)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := resolveManagedMap(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, found := data.loadValue(nanKey); found || data.length() != 2 || len(snapshotMap(t, &data)) != 2 {
+		t.Fatal("NaN keys must create distinct entries and compare unequal on lookup")
 	}
 	complexZero, err := module.mapKey(newVMValue("Complex128", complex(0, math.Copysign(0, -1))))
 	if err != nil {

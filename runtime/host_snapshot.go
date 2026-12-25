@@ -42,11 +42,16 @@ func buildHostSnapshot(values []vmValue, limits Limits, execution *Execution) (R
 	return result, nil
 }
 
-func hostResult(result vmResult, limits Limits) (RunResult, error) {
-	return hostResultContext(context.Background(), result, limits)
+func (r RunResult) clone() RunResult {
+	return RunResult{Values: slices.Clone(r.Values)}
 }
 
-func hostResultContext(ctx context.Context, result vmResult, limits Limits) (RunResult, error) {
+func hostResult(result vmResult, limits Limits) (RunResult, error) {
+	snapshot, err := result.hostSnapshot(context.Background(), limits)
+	return snapshot.clone(), err
+}
+
+func (result vmResult) hostSnapshot(ctx context.Context, limits Limits) (RunResult, error) {
 	count := len(result.Values)
 	if result.snapshotReady {
 		if result.snapshotErr != nil {
@@ -60,7 +65,7 @@ func hostResultContext(ctx context.Context, result vmResult, limits Limits) (Run
 		}
 	}
 	if result.snapshotReady {
-		return RunResult{Values: slices.Clone(result.snapshot.Values)}, nil
+		return result.snapshot, nil
 	}
 	// Internal execution can also provide raw VM results.
 	return buildHostSnapshot(result.Values, normalizeLimits(limits), nil)
@@ -320,72 +325,50 @@ func (b *hostSnapshotBuilder) mapValue(typ string, data *vmMap, depth int) (Host
 		key   string
 		entry HostMapEntry
 	}
-	n := data.length()
+	header, err := data.readHeader()
+	if err != nil {
+		return HostValue{}, err
+	}
+	n := int(header.count)
 	if err := b.admit(n, unsafe.Sizeof(sortedEntry{})+unsafe.Sizeof(HostMapEntry{})+unsafe.Sizeof(uint64(0))); err != nil {
 		return HostValue{}, err
 	}
 	sorted := make([]sortedEntry, 0, n)
-	add := func(entry vmMapEntry, mapKey vmMapKey) error {
-		bytesBefore, nodesBefore := b.valueBytes, b.nodes
-		key, err := b.convert(entry.Key, depth+1)
-		if err != nil {
-			return fmt.Errorf("host map key: %w", err)
+	for index := uint32(1); index <= header.created; index++ {
+		if err := b.checkCancellation(); err != nil {
+			return HostValue{}, err
 		}
-		// Include escaped text, the wire key tree, and sort-key temporaries.
-		if err := b.admit(int(b.valueBytes-bytesBefore), 16); err != nil {
-			return err
-		}
-		if err := b.admit(b.nodes-nodesBefore, 512); err != nil {
-			return err
-		}
-		if data.managed != nil {
-			mapKey, err = data.managed.currentModule().formatMapKey(entry.Key, false)
-			if err != nil {
-				return err
-			}
-			if mapKey.NonReflexive {
-				mapKey.Sequence = entry.identity
-			}
-		}
-		hostValue, err := b.convert(entry.Value, depth+1)
-		if err != nil {
-			return fmt.Errorf("host map value: %w", err)
-		}
-		sorted = append(sorted, sortedEntry{key: mapKey.String(), entry: HostMapEntry{Key: key, Value: hostValue}})
-		return nil
-	}
-	if data != nil && data.managed != nil {
-		storage := data.managed
-		header, err := storage.readHeader()
+		entry, present, err := data.readEntry(header, index, 0, true)
 		if err != nil {
 			return HostValue{}, err
 		}
-		for index := uint32(1); index <= header.created; index++ {
-			if err := b.checkCancellation(); err != nil {
-				return HostValue{}, err
-			}
-			entry, present, err := storage.readEntryValue(header, index, 0, true)
-			if err != nil {
-				return HostValue{}, err
-			}
-			if present {
-				if err := add(entry, vmMapKey{}); err != nil {
-					return HostValue{}, err
-				}
-			}
+		if !present {
+			continue
 		}
-	} else {
-		for _, identity := range data.entryIdentities() {
-			data.mu.Lock()
-			mapKey, found := data.entryKeys[identity]
-			entry := data.entries[mapKey]
-			data.mu.Unlock()
-			if found {
-				if err := add(entry, mapKey); err != nil {
-					return HostValue{}, err
-				}
-			}
+		bytesBefore, nodesBefore := b.valueBytes, b.nodes
+		key, err := b.convert(entry.Key, depth+1)
+		if err != nil {
+			return HostValue{}, fmt.Errorf("host map key: %w", err)
 		}
+		// Include escaped text, the wire key tree, and sort-key temporaries.
+		if err := b.admit(int(b.valueBytes-bytesBefore), 16); err != nil {
+			return HostValue{}, err
+		}
+		if err := b.admit(b.nodes-nodesBefore, 512); err != nil {
+			return HostValue{}, err
+		}
+		mapKey, err := data.currentModule().formatMapKey(entry.Key, false)
+		if err != nil {
+			return HostValue{}, err
+		}
+		if mapKey.NonReflexive {
+			mapKey.Sequence = entry.identity
+		}
+		hostValue, err := b.convert(entry.Value, depth+1)
+		if err != nil {
+			return HostValue{}, fmt.Errorf("host map value: %w", err)
+		}
+		sorted = append(sorted, sortedEntry{key: mapKey.String(), entry: HostMapEntry{Key: key, Value: hostValue}})
 	}
 	if err := b.checkCancellation(); err != nil {
 		return HostValue{}, err

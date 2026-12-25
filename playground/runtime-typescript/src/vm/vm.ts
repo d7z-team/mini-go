@@ -281,10 +281,10 @@ interface Frame {
   mapIterators?: (MapIteratorState | undefined)[];
   readonly returnOutputs: readonly number[];
   pc: number;
-  rootPC?: number;
+  rootPC: number | undefined;
   defers?: (DeferredCall | DeferGroup)[];
-  returning?: FrameStorage;
-  returningCount?: number;
+  // Zero is a pending return with no results, including during defer.
+  returningCount: number | undefined;
   panic?: Cell;
   recovered: boolean;
   deferred: boolean;
@@ -379,7 +379,7 @@ interface Task {
   pendingError?: VMError;
   memory?: GuestControlLease;
   /** Logical fuel paid for the current fused micro-op before it commits. */
-  chargedInstructionSteps?: number;
+  chargedInstructionSteps: number;
 }
 
 interface ExecutionRecord {
@@ -1093,6 +1093,7 @@ export class VirtualMachine {
       scope,
       frames: [],
       state: "runnable",
+      chargedInstructionSteps: 0,
     };
     try {
       this.pushFrame(task, this.createFrame(fn, revision, arguments_, captures, [], false));
@@ -1765,23 +1766,18 @@ export class VirtualMachine {
   }
 
   private setReturning(frame: Frame, values: readonly Value[]): void {
-    this.releaseReturning(frame);
     const types = this.preparedFrameLayout(frame.fn).resultTypes;
     if (values.length > types.length) invalid("return count exceeds signature", frame.fn.id);
-    // The result region belongs to this frame activation and stays rooted
-    // through deferred calls. Only its payload is reset between activations.
-    frame.returning = frame.resultBank;
-    frame.returningCount = values.length;
+    this.beginReturn(frame, values.length);
     for (let index = 0; index < values.length; index++) {
       const value = this.coerceForStorage(values[index]!, types[index]!);
       if (!frame.resultBank.write(index, value)) invalid("return storage mismatch", frame.fn.id);
     }
   }
 
-  private releaseReturning(frame: Frame): void {
-    frame.resultBank.reset();
-    delete frame.returning;
-    delete frame.returningCount;
+  private beginReturn(frame: Frame, count: number): void {
+    if (frame.returningCount !== undefined) frame.resultBank.reset();
+    frame.returningCount = count;
   }
 
   private releaseMapIterator(iterator: MapIteratorState): void {
@@ -1845,7 +1841,7 @@ export class VirtualMachine {
   }
 
   private recycleFrame(frame: Frame): void {
-    this.releaseReturning(frame);
+    if (frame.returningCount !== undefined) frame.resultBank.reset();
     this.releaseMapIterators(frame);
     for (const deferred of frame.defers ?? []) {
       if ("head" in deferred) this.releaseDeferGroup(deferred);
@@ -2009,7 +2005,9 @@ export class VirtualMachine {
         byteScratch: storage?.byteScratch ?? new Uint8Array(4),
         complexScratch: storage?.complexScratch ?? new Float64Array(6),
         returnOutputs,
+        returningCount: undefined,
         pc: 0,
+        rootPC: undefined,
         recovered: false,
         deferred,
         memory,
@@ -2075,7 +2073,7 @@ export class VirtualMachine {
             0) >>> 0;
         if (
           fastFrame &&
-          !fastFrame.returning &&
+          fastFrame.returningCount === undefined &&
           fastCost > 0 &&
           this.stepsOverflow === undefined &&
           !this.options.profile &&
@@ -2161,7 +2159,7 @@ export class VirtualMachine {
           const current = task.frames.at(-1);
           if (
             current &&
-            !current.returning &&
+            current.returningCount === undefined &&
             frames.length <= this.debugStepDepth &&
             (this.debugStepInstruction ||
               !current.revision.debugFunctions ||
@@ -2212,7 +2210,8 @@ export class VirtualMachine {
   private shouldStopBeforeInstruction(task: Task): boolean {
     if (!this.debugConfigured || !task.frames.length) return false;
     const current = task.frames[task.frames.length - 1]!;
-    if (current.returning || current.pc >= current.fn.instructions.length) return false;
+    if (current.returningCount !== undefined || current.pc >= current.fn.instructions.length)
+      return false;
     if (!current.revision.debugFunctions) return false;
     const key = `${task.id}:${current.fn.module.path}:${current.fn.id}:${current.pc}`;
     if (this.debugIgnoreBreakpoint === key) {
@@ -2292,7 +2291,7 @@ export class VirtualMachine {
       }
       return false;
     }
-    if (frame.returning) {
+    if (frame.returningCount !== undefined) {
       this.finishFrame(task, frame);
       return false;
     }
@@ -2317,12 +2316,12 @@ export class VirtualMachine {
       const profile = this.functionProfile.get(frame.profileKey);
       if (profile) profile.steps++;
     }
-    const charged = (task.chargedInstructionSteps ?? 0) + 1;
+    const charged = task.chargedInstructionSteps + 1;
     if (charged < instruction.logicalCost) {
       task.chargedInstructionSteps = charged;
       return true;
     }
-    delete task.chargedInstructionSteps;
+    task.chargedInstructionSteps = 0;
     frame.pc++;
     if (frame.profileKey) {
       const name = instruction.extension?.key ?? instruction.name;
@@ -2335,7 +2334,7 @@ export class VirtualMachine {
     } finally {
       frame.inputScratch.length = 0;
       if (task.state === "runnable" && task.frames[task.frames.length - 1] === frame)
-        delete frame.rootPC;
+        frame.rootPC = undefined;
     }
     for (const slot of instruction.operands.release) this.clearFrameSlot(frame, slot);
     return true;
@@ -2917,9 +2916,7 @@ export class VirtualMachine {
       return;
     }
     if (instruction.opcode === Opcode.return) {
-      this.releaseReturning(frame);
-      frame.returning = frame.resultBank;
-      frame.returningCount = instruction.operands.inputs.length;
+      this.beginReturn(frame, instruction.operands.inputs.length);
       for (let index = 0; index < instruction.operands.inputs.length; index++) {
         const operand = instruction.operands.inputs[index]!;
         const source = this.operandBank(frame, operand);
@@ -3580,8 +3577,8 @@ export class VirtualMachine {
       this.pushFrame(task, this.createFrame(fn, revision, [], deferred.captures, [], true));
       return;
     }
-    if (!frame.returning) this.setReturning(frame, this.namedResults(frame));
-    const returning = frame.returning!;
+    if (frame.returningCount === undefined) this.setReturning(frame, this.namedResults(frame));
+    const returning = frame.resultBank;
     this.allocationRoots.push(...returning.allReferences());
     const directCaller = task.frames[task.frames.length - 2];
     if (
@@ -3615,7 +3612,7 @@ export class VirtualMachine {
         frame.revision.initializing.delete(frame.initializing);
         frame.revision.initialized.add(frame.initializing);
       }
-      delete directCaller.rootPC;
+      directCaller.rootPC = undefined;
       this.recycleFrame(frame);
       return;
     }
@@ -3693,7 +3690,7 @@ export class VirtualMachine {
       } else this.outputs(caller, frame.completion.outputs, values);
     } else if (frame.tailReturn) this.setReturning(caller, results);
     else this.outputs(caller, frame.returnOutputs, results);
-    delete caller.rootPC;
+    caller.rootPC = undefined;
     this.recycleFrame(frame);
   }
 
@@ -4962,7 +4959,7 @@ export class VirtualMachine {
     if (task.blocked && "cases" in task.blocked) task.blocked.memory.release();
     if (error) task.pendingError = error;
     const frame = task.frames.at(-1);
-    if (frame) delete frame.rootPC;
+    if (frame) frame.rootPC = undefined;
     delete task.blocked;
     if (task.state === "blocked") {
       task.state = "runnable";
@@ -6844,7 +6841,7 @@ export class VirtualMachine {
         for (const value of frame.inputScratch) yield* this.referencesInValue(value);
         const plan = frame.fn.references!;
         const pc =
-          (frame.returning || frame.panic) && frame.rootPC === undefined
+          (frame.returningCount !== undefined || frame.panic) && frame.rootPC === undefined
             ? plan.atPC.length - 1
             : Math.min(frame.rootPC ?? frame.pc, plan.atPC.length - 1);
         const map = plan.maps[plan.atPC[pc]!]!;
@@ -6867,7 +6864,7 @@ export class VirtualMachine {
             for (let call = deferred.head; call; call = call.next) yield call.cell.managedHandle!;
           } else yield deferred.cell.managedHandle!;
         }
-        if (frame.returning) yield* frame.returning.allReferences();
+        if (frame.returningCount !== undefined) yield* frame.resultBank.allReferences();
         if (frame.panic) yield frame.panic.managedHandle!;
         for (const iterator of frame.mapIterators ?? [])
           if (iterator?.map) yield iterator.map.handle;
@@ -6931,10 +6928,12 @@ export class VirtualMachine {
       for (const frame of task.frames) {
         frame.localBank.collectDynamicTypeIDs(liveIDs);
         frame.slotBank.collectDynamicTypeIDs(liveIDs);
-        frame.returning?.collectDynamicTypeIDs(liveIDs);
         frame.localBank.collectRuntimeTypes(liveTypes);
         frame.slotBank.collectRuntimeTypes(liveTypes);
-        frame.returning?.collectRuntimeTypes(liveTypes);
+        if (frame.returningCount !== undefined) {
+          frame.resultBank.collectDynamicTypeIDs(liveIDs);
+          frame.resultBank.collectRuntimeTypes(liveTypes);
+        }
         for (const type of frame.fn.localTypes) liveTypes.add(type);
         for (const type of frame.fn.slotTypes) liveTypes.add(type);
         for (const type of frame.fn.upvalueTypes) liveTypes.add(type);

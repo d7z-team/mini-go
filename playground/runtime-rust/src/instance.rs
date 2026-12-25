@@ -202,7 +202,8 @@ pub struct Instance {
     pub(crate) last_poll_steps: usize,
     scope_steps: BTreeMap<u64, Arc<budget::StepBudget>>,
     scope_work: BTreeMap<u64, stats::ScopeWork>,
-    pub(crate) changed_scopes: std::collections::BTreeSet<u64>,
+    // Only an attached execution owner consumes scope notifications.
+    pub(crate) changed_scopes: Option<std::collections::BTreeSet<u64>>,
     // Identifies the task scope when a blocked operation fails while the
     // supervisor is advancing background work. This keeps error cleanup
     // local when other scopes are concurrently active.
@@ -392,7 +393,7 @@ impl Instance {
             last_poll_steps: 0,
             scope_steps: BTreeMap::new(),
             scope_work: BTreeMap::new(),
-            changed_scopes: Default::default(),
+            changed_scopes: None,
             last_error_scope: None,
             closed: false,
             faulted: false,
@@ -681,7 +682,7 @@ impl Instance {
                         ..Default::default()
                     },
                 );
-                self.changed_scopes.insert(task);
+                self.mark_scope_changed(task);
                 self.root_initialization = Some(task);
                 self.initialize_module(&root)?;
                 self.foreground = Some(task);
@@ -864,7 +865,7 @@ impl Instance {
                 ..Default::default()
             },
         );
-        self.changed_scopes.insert(task_id);
+        self.mark_scope_changed(task_id);
         self.running.transient_roots.clear();
         self.heap.flush_worker_lease()
     }
@@ -926,12 +927,16 @@ impl Instance {
             (true, 1) => &self.runnable[0],
             _ => return false,
         };
-        // A straight-line leaf already needs at most one private slice.
-        // Keep its result publication on the caller's thread.
+        // Only a return finishes the leaf here. A tail call can transfer
+        // control to an arbitrarily long task in the same frame.
         if let [frame] = task.frames.as_slice()
             && frame.prepared.blocks.len() == 1
             && frame.prepared.code.len() <= TASK_POLL_INTERVAL as usize
             && let Some((_, body)) = frame.prepared.effects.split_last()
+            && matches!(
+                frame.prepared.code.descriptor(body.len()),
+                Some(Instruction::Return(_))
+            )
             && body.iter().all(|effect| effect & wire::EFFECT_OWNER == 0)
         {
             return false;
@@ -1074,7 +1079,7 @@ impl Instance {
             run.task.step_grant = None;
             self.steps = self.steps.saturating_add(run.steps as u64);
             progressed = progressed.saturating_add(run.steps);
-            self.changed_scopes.insert(run.task.scope);
+            self.mark_scope_changed(run.task.scope);
             self.runnable.push_back(run.task);
         }
         progressed
@@ -1354,7 +1359,7 @@ impl Instance {
                         self.steps = self.steps.saturating_add(executed as u64);
                         self.last_poll_steps += executed;
                         self.timer_check_steps += executed;
-                        self.changed_scopes.insert(self.running.scope);
+                        self.mark_scope_changed(self.running.scope);
                         if self.running.scheduling_phase == 0 {
                             self.yield_task();
                         }
@@ -1371,7 +1376,7 @@ impl Instance {
                     self.timer_check_steps += 1;
                     self.running.scheduling_phase =
                         (self.running.scheduling_phase + 1) % TASK_POLL_INTERVAL;
-                    self.changed_scopes.insert(self.running.scope);
+                    self.mark_scope_changed(self.running.scope);
                     continue;
                 }
                 self.running.charged_instruction_steps = 0;
@@ -1423,7 +1428,7 @@ impl Instance {
                             self.debug.profile_phase + 1
                         };
                 }
-                self.changed_scopes.insert(scope);
+                self.mark_scope_changed(scope);
             }
             if let Err(mut error) = outcome {
                 if error.code == "collection_required" {
@@ -1558,12 +1563,20 @@ impl Instance {
         self.foreground
     }
 
+    pub(crate) fn mark_scope_changed(&mut self, scope: u64) {
+        if let Some(changes) = &mut self.changed_scopes {
+            changes.insert(scope);
+        }
+    }
+
     pub(crate) fn watch_scope_cancellation(&mut self, scope: u64, cancellation: Cancellation) {
         let listener = cancellation.listen(scope, &self.cancellation_events);
         self.scope_cancellations.insert(scope, listener);
     }
 
-    pub(crate) fn cancel_requested_scopes(&mut self) -> Result<Vec<u64>, RuntimeError> {
+    pub(crate) fn cancel_requested_scopes(
+        &mut self,
+    ) -> Result<std::collections::BTreeSet<u64>, RuntimeError> {
         let scopes = self.cancellation_events.take();
         for scope in &scopes {
             if self.scope_cancellations.contains_key(scope)
@@ -1573,7 +1586,7 @@ impl Instance {
                 return Err(error);
             }
         }
-        Ok(scopes.into_iter().collect())
+        Ok(scopes)
     }
 
     pub(crate) fn release_scope(&mut self, scope: u64) {
@@ -1595,7 +1608,7 @@ impl Instance {
 
     pub(crate) fn cancel_scope(&mut self, scope: u64) -> Result<(), RuntimeError> {
         self.scope_work.insert(scope, stats::ScopeWork::default());
-        self.changed_scopes.insert(scope);
+        self.mark_scope_changed(scope);
         self.debug_cancel_scope(scope);
         self.scope_cancellations.remove(&scope);
         let mut removed = Vec::new();
@@ -1782,7 +1795,9 @@ impl Instance {
         self.resuming_task = None;
         self.runnable.clear();
         self.blocked.clear();
-        self.changed_scopes.extend(self.scope_work.keys().copied());
+        if let Some(changes) = &mut self.changed_scopes {
+            changes.extend(self.scope_work.keys().copied());
+        }
         for work in self.scope_work.values_mut() {
             *work = stats::ScopeWork::default();
         }
@@ -2509,6 +2524,14 @@ impl Instance {
                     }
                 }
                 StoreIndex => {
+                    if let Some(crate::program::PreparedMemoryOperation {
+                        access: crate::program::MemoryAccess::SliceStore,
+                        primitive,
+                    }) = function.memory_operations[pc]
+                        && self.store_prepared_slice(pc, primitive)?
+                    {
+                        return Ok(());
+                    }
                     let mut values = self.running.pop_values(&self.frame_pool, 3)?;
                     let value = values.pop().unwrap();
                     let key = values.pop().unwrap();
@@ -2550,6 +2573,16 @@ impl Instance {
                         function.code[self.running.frames.last().unwrap().pc - 1],
                         CallValue(_)
                     );
+                    if !tail
+                        && !indirect
+                        && self.push_cached_scalar_frame(
+                            &revision.program.function_table[function.targets[pc].unwrap()],
+                            payload.arg_count as usize,
+                            payload.result_count as usize,
+                        )?
+                    {
+                        return Ok(());
+                    }
                     let indirect_function = if indirect {
                         let caller = self.running.frames.last().unwrap();
                         match &caller.input_value(0)?.data {
@@ -2618,18 +2651,14 @@ impl Instance {
                             }
                         }
                     } else {
-                        let source =
+                        let target =
                             &revision.program.function_table[function.targets[pc].unwrap()];
-                        let bound_revision = revision.clone();
-                        let target_index = source.index;
-                        let target = &bound_revision.program.function_table[target_index];
-                        let revision_generation = bound_revision.generation;
                         FunctionValue {
-                            index: Some(target_index),
+                            index: Some(target.index),
                             module: target.module.clone(),
                             function: target.name.clone(),
-                            revision: Some(bound_revision),
-                            revision_generation: Some(revision_generation),
+                            revision: Some(revision.clone()),
+                            revision_generation: Some(revision.generation),
                             revision_anchor: None,
                             captures: Vec::new(),
                         }
@@ -3075,7 +3104,7 @@ impl Instance {
                     let previous = self.timers.remove(handle);
                     if let Some(timer) = &previous {
                         self.scope_work.entry(timer.scope).or_default().timers -= 1;
-                        self.changed_scopes.insert(timer.scope);
+                        self.mark_scope_changed(timer.scope);
                         self.close_channel(&channel)?;
                     }
                     result = Some(Value::boolean(previous.is_some()));

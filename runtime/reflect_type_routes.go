@@ -383,7 +383,7 @@ func reflectValueCurrent(ctx intrinsicContext, args []vmValue) ([]vmValue, error
 func reflectValueClear(ctx intrinsicContext, args []vmValue) ([]vmValue, error) {
 	current, ok, message := reflectCurrentValueArg(args[0], "Clear")
 	if ok {
-		if err := clearValueWithBatch(reflectRelationModule(ctx), current, ctx.batch); err != nil {
+		if err := clearValue(reflectRelationModule(ctx), current); err != nil {
 			ok = false
 			message = err.Error()
 		}

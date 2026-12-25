@@ -1,5 +1,49 @@
 use super::*;
 
+struct SliceElement {
+    handle: Handle,
+    base: u64,
+    flags: u32,
+    index: u64,
+}
+
+impl Instance {
+    // The owner has already admitted this instruction. Keep the inputs
+    // intact until the versioned write succeeds.
+    pub(super) fn store_prepared_slice(
+        &mut self,
+        pc: usize,
+        primitive: u8,
+    ) -> Result<bool, RuntimeError> {
+        let frame = self.running.frames.last().unwrap();
+        let Some(element) = frame.slice_element(pc) else {
+            return Ok(false);
+        };
+        if element.base != 0 || element.flags != 0 {
+            return Ok(false);
+        }
+        let (Ok(index), Some(bits)) = (usize::try_from(element.index), frame.input_word(pc, 2))
+        else {
+            return Ok(false);
+        };
+        let Some(slot) =
+            self.scalar_array_slot(element.handle, index, &TypeIdentity::Primitive(primitive))?
+        else {
+            return Ok(false);
+        };
+        if !self.heap.write_storage_range_if_version(
+            element.handle,
+            slot.offset,
+            &bits.to_le_bytes(),
+            slot.version,
+        )? {
+            return Ok(false);
+        }
+        self.running.frames.last_mut().unwrap().slot_input = 0;
+        Ok(true)
+    }
+}
+
 impl Frame {
     pub(super) fn commit_storage_result(&mut self, pc: usize, bytes: &[u8]) -> bool {
         if bytes.len() == 8
@@ -102,47 +146,33 @@ impl Frame {
                     return false;
                 }
             }
-            MemoryAccess::Slice { stride } => {
-                let Some(index) = self.input_word(pc, 1) else {
+            MemoryAccess::SliceStore => return false, // Only the owner commits shared writes.
+            MemoryAccess::SliceLoad => {
+                let Some(element) = self.slice_element(pc) else {
                     return false;
                 };
-                let mut header = [0u8; 48];
-                if !self.input_storage_bytes(pc, 0, 0, &mut header) {
-                    return false;
-                }
-                let length = u64::from_le_bytes(header[32..40].try_into().unwrap());
-                if index >= length {
-                    return false;
-                }
-                let handle = Handle::from_payload_identity(u64::from_le_bytes(
-                    header[..8].try_into().unwrap(),
-                ));
-                let flags = u32::from_le_bytes(header[20..24].try_into().unwrap());
-                let Ok(metadata) = self.heap.meta(handle) else {
+                let Ok(metadata) = self.heap.meta(element.handle) else {
                     return false;
                 };
-                let compact = flags == crate::heap::POINTER_COMPACT_BYTES
+                let compact = element.flags == crate::heap::POINTER_COMPACT_BYTES
                     || metadata.kind == crate::managed_storage::StoragePayloadKind::RawBytes;
-                if compact && operation.primitive != wire::PrimitiveUint8 {
+                if (compact && operation.primitive != wire::PrimitiveUint8)
+                    || (element.flags != 0 && !compact)
+                {
                     return false;
                 }
-                if flags != 0 && !compact {
-                    return false;
-                }
-                let width = if compact { 1 } else { stride };
-                let base = u64::from_le_bytes(header[8..16].try_into().unwrap());
-                let start = u64::from_le_bytes(header[24..32].try_into().unwrap());
-                let Some(offset) = start
-                    .checked_add(index)
-                    .and_then(|n| n.checked_mul(u64::from(width)))
-                    .and_then(|n| n.checked_add(base))
+                let width = if compact { 1 } else { bytes.len() };
+                let Some(offset) = element
+                    .index
+                    .checked_mul(width as u64)
+                    .and_then(|n| n.checked_add(element.base))
                     .and_then(|n| u32::try_from(n).ok())
                 else {
                     return false;
                 };
                 if self
                     .heap
-                    .read_storage_into(handle, offset, &mut bytes[..width as usize])
+                    .read_storage_into(element.handle, offset, &mut bytes[..width])
                     .is_err()
                 {
                     return false;
@@ -213,6 +243,24 @@ impl Frame {
         self.commit_word_result(pc, u64::from_le_bytes(bytes))
     }
 
+    fn slice_element(&self, pc: usize) -> Option<SliceElement> {
+        let index = self.input_word(pc, 1)?;
+        let mut header = [0; 48];
+        if !self.input_storage_bytes(pc, 0, 0, &mut header) {
+            return None;
+        }
+        let word = |at: usize| u64::from_le_bytes(header[at..at + 8].try_into().unwrap());
+        if index >= word(32) {
+            return None;
+        }
+        Some(SliceElement {
+            handle: Handle::from_payload_identity(word(0)),
+            base: word(8),
+            flags: u32::from_le_bytes(header[20..24].try_into().unwrap()),
+            index: word(24).checked_add(index)?,
+        })
+    }
+
     pub(super) fn execute_scalar_region(&mut self, allowance: usize) -> usize {
         use crate::program::{PreparedWordInput, ScalarOperation};
         let mut pc = self.pc;
@@ -220,7 +268,12 @@ impl Frame {
         let mut last = None;
         let mut count = 0;
         while count < 64 {
-            let Some(operation) = self.prepared.scalar_operations.get(pc).copied().flatten() else {
+            let Some(operation) = self
+                .prepared
+                .scalar_operations
+                .get(pc)
+                .and_then(Option::as_ref)
+            else {
                 break;
             };
             let cost = operation.cost as usize;
@@ -254,10 +307,12 @@ impl Frame {
                 ScalarOperation::Jump(_) | ScalarOperation::Branch { .. } => Some(0),
             };
             let Some(result) = result else { break };
+            let (output, opcode, branch) =
+                (operation.output, operation.operation, operation.branch);
             if last.is_none() {
                 self.begin_slots(pc);
             }
-            if let Some(output) = operation.output {
+            if let Some(output) = output {
                 let bank = if output.local {
                     &mut self.scalar_values
                 } else {
@@ -268,12 +323,12 @@ impl Frame {
             last = Some(pc);
             charged += cost;
             count += 1;
-            pc = match operation.operation {
+            pc = match opcode {
                 ScalarOperation::Jump(target) => target,
                 ScalarOperation::Branch { target, negate } if (left != 0) != negate => target,
                 _ => pc + 1,
             };
-            if let Some((target, negate, branch_cost)) = operation.branch
+            if let Some((target, negate, branch_cost)) = branch
                 && count < 64
                 && branch_cost as usize <= allowance - charged
             {

@@ -183,12 +183,12 @@ func (l *lowerer) lowerBuiltinCall(expr ast.Expression, scope *funcScope) (ir.Ex
 		if typ == "" {
 			typ = l.expressionType(expr.Args[0], scope)
 		}
-		if _, _, ok := l.mapKeyValueTypes(typ); ok {
+		if keyType, _, ok := l.mapKeyValueTypes(typ); ok {
 			if len(expr.Args) != 1 && len(expr.Args) != 2 {
 				l.add("hirgen.builtin.arg_count", "make map requires an optional size", expr.Span)
 				return ir.Expression{}, false
 			}
-			if !l.validateMapKeyComparable(typ, expr.Span) {
+			if !l.validateMapKeyComparable(keyType, expr.Span) {
 				return ir.Expression{}, false
 			}
 			mapExpr := ir.Expression{Kind: ir.ExprMap, Type: l.hirType(typ)}
@@ -335,7 +335,7 @@ func (l *lowerer) validateDeleteBuiltin(expr ast.Expression, scope *funcScope) (
 		l.add("hirgen.builtin.delete.type", "delete target must be a map", expr.Args[0].Span)
 		return "", false
 	}
-	if !l.validateMapKeyComparable(l.expressionType(expr.Args[0], scope), expr.Span) {
+	if !l.validateMapKeyComparable(keyType, expr.Span) {
 		return "", false
 	}
 	return keyType, true
@@ -350,8 +350,8 @@ func (l *lowerer) validateClearBuiltin(expr ast.Expression, scope *funcScope) bo
 	if l.isSliceType(typ) {
 		return true
 	}
-	if _, _, ok := l.mapKeyValueTypes(typ); ok {
-		return l.validateMapKeyComparable(typ, expr.Span)
+	if keyType, _, ok := l.mapKeyValueTypes(typ); ok {
+		return l.validateMapKeyComparable(keyType, expr.Span)
 	}
 	l.add("hirgen.builtin.clear.type", "clear target must be a map or slice", expr.Args[0].Span)
 	return false

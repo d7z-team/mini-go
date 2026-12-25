@@ -72,9 +72,9 @@ func (fn *loadedFunction) prepareOperations() {
 				}
 			case inst.op == preparedJump:
 				op.kind, op.target = regionJump, int32(inst.jumpPC)
-			case inst.op == preparedJumpIf && inst.scalarInputs[0].register >= -1:
+			case inst.op == preparedJumpIf && inst.scalarInputs[0].register != scalarUnprepared:
 				op.kind, op.left, op.target, op.negate = regionBranch, input(inst.scalarInputs[0]), int32(inst.jumpPC), inst.jump.Negate
-			case inst.op == preparedSwitchValue && inst.scalarInputs[0].register >= -1:
+			case inst.op == preparedSwitchValue && inst.scalarInputs[0].register != scalarUnprepared:
 				op.kind, op.left = regionValueSwitch, input(inst.scalarInputs[0])
 			case inst.op == preparedLoadIndex || inst.op == preparedLen || inst.op == preparedCap || inst.op == preparedLoadField ||
 				inst.op == preparedGetPath || inst.op == preparedStringDecodeRune:

@@ -173,6 +173,18 @@ type DebugSnapshot struct {
 	Frames      []DebugFrame
 }
 
+func sortedDebugMapKeys(entries map[vmMapKey]vmMapEntry) []vmMapKey {
+	if len(entries) == 0 {
+		return nil
+	}
+	keys := make([]vmMapKey, 0, len(entries))
+	for key := range entries {
+		keys = append(keys, key)
+	}
+	sort.Slice(keys, func(i, j int) bool { return keys[i].String() < keys[j].String() })
+	return keys
+}
+
 type debugReference struct {
 	children map[int]int
 	entries  map[vmMapKey]vmMapEntry
@@ -328,8 +340,12 @@ func (e *Execution) DebugVariables(reference, start, count int) ([]DebugVariable
 			}
 		case *vmMap:
 			if entry.entries == nil {
-				entry.entries = v.snapshot()
-				entry.keys = sortedVMMapKeys(entry.entries)
+				snapshot, err := v.snapshot()
+				if err != nil {
+					return nil, err
+				}
+				entry.entries = snapshot
+				entry.keys = sortedDebugMapKeys(entry.entries)
 				e.debugInspection.references[reference] = entry
 			}
 			item := entry.entries[entry.keys[i]]

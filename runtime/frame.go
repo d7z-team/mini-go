@@ -1128,7 +1128,7 @@ func readInlineAggregate(module *moduleInstance, typ vmType, layout preparedValu
 		if len(src) < 32 || module == nil || module.vm == nil {
 			return vmValue{Type: typ}
 		}
-		backing := guestRef{slot: binary.LittleEndian.Uint32(src), generation: binary.LittleEndian.Uint32(src[4:])}
+		backing := decodeGuestRef(src)
 		start, length, capacity := binary.LittleEndian.Uint64(src[8:]), binary.LittleEndian.Uint64(src[16:]), binary.LittleEndian.Uint64(src[24:])
 		if !backing.valid() {
 			return newVMValue(typ, (*vmSlice)(nil))
@@ -1155,7 +1155,7 @@ func readInlineAggregate(module *moduleInstance, typ vmType, layout preparedValu
 		if len(src) < ir.StoragePointerBytes || module == nil || module.vm == nil {
 			return vmValue{Type: typ}
 		}
-		target := guestRef{slot: binary.LittleEndian.Uint32(src), generation: binary.LittleEndian.Uint32(src[4:])}
+		target := decodeGuestRef(src)
 		location := binary.LittleEndian.Uint64(src[8:])
 		if !target.valid() || location > uint64(^uint32(0)) {
 			return vmValue{Type: typ}
@@ -1166,14 +1166,14 @@ func readInlineAggregate(module *moduleInstance, typ vmType, layout preparedValu
 		if len(src) < 8 || module == nil || module.vm == nil {
 			return vmValue{Type: typ}
 		}
-		ref := guestRef{slot: binary.LittleEndian.Uint32(src), generation: binary.LittleEndian.Uint32(src[4:])}
+		ref := decodeGuestRef(src)
 		if !ref.valid() {
 			return vmValue{Type: typ}
 		}
 		return vmValue{Type: typ, ref: ref, heap: module.vm.heap, owner: module.vm, module: module, layouts: module.vm.valueLayouts}
 	}
 	if len(layout.References) != 0 && len(src) >= 8 {
-		child := guestRef{slot: binary.LittleEndian.Uint32(src), generation: binary.LittleEndian.Uint32(src[4:])}
+		child := decodeGuestRef(src)
 		return vmValue{Type: typ, ref: child, heap: module.vm.heap, owner: module.vm, module: module, layouts: module.vm.valueLayouts}
 	}
 	return decodeScalarBytes(typ, src)
@@ -1614,7 +1614,7 @@ func storeAddressPathMode(module *moduleInstance, root vmValue, path []ir.Addres
 			if len(indexes) == 0 {
 				return vmValue{}, errors.New("address path index value is missing")
 			}
-			updated, err := setIndexValueMode(module, root, indexes[0], value, cloneLeaf)
+			updated, err := storeIndex(module, root, indexes[0], value, cloneLeaf, nil)
 			if err != nil {
 				return vmValue{}, err
 			}
@@ -1664,7 +1664,7 @@ func storeAddressPathMode(module *moduleInstance, root vmValue, path []ir.Addres
 		if err != nil {
 			return vmValue{}, err
 		}
-		root, err = setIndexValueMode(module, root, index, updated, false)
+		root, err = storeIndex(module, root, index, updated, false, nil)
 		if err != nil {
 			return vmValue{}, err
 		}

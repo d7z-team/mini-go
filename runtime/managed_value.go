@@ -49,26 +49,26 @@ type managedStructField struct {
 // (scalar lanes or a page ticket). Aggregate import is performed by the
 // prepared layout codec at the construction boundary; it must not recurse
 // through Data or create an owning host graph here.
-func (module *moduleInstance) adoptValue(value vmValue) vmValue {
-	return module.adoptValueWithBatch(value, nil)
+func (m *moduleInstance) adoptValue(value vmValue) vmValue {
+	return m.adoptValueWithBatch(value, nil)
 }
 
-func (module *moduleInstance) adoptValueWithBatch(value vmValue, batch *managedAllocationBatch) vmValue {
-	if module == nil || module.vm == nil || module.vm.heap == nil {
+func (m *moduleInstance) adoptValueWithBatch(value vmValue, batch *managedAllocationBatch) vmValue {
+	if m == nil || m.vm == nil || m.vm.heap == nil {
 		return value
 	}
-	value.Type = module.resolvedRuntimeType(value.Type)
+	value.Type = m.resolvedRuntimeType(value.Type)
 	if value.ref.valid() || value.Type.ShapeKind() != types.Struct && value.Type.ShapeKind() != types.Array {
 		value.inlineOwner, value.inlineIndex, value.inlineTemp = nil, 0, false
 	}
 	aggregateZero := value.Data == nil && (value.Type.ShapeKind() == types.Array || value.Type.ShapeKind() == types.Struct)
 	if value.scalarKind != 0 || value.Type.Primitive(types.PrimitiveBool) || value.ref.valid() || value.Data == nil && !aggregateZero {
 		if value.ref.valid() {
-			value.heap, value.owner, value.module, value.layouts = module.vm.heap, module.vm, module, module.vm.valueLayouts
+			value.heap, value.owner, value.module, value.layouts = m.vm.heap, m.vm, m, m.vm.valueLayouts
 		}
 		return value
 	}
-	imported, err := module.importDetachedValueWithBatch(value, map[uintptr]guestRef{}, batch)
+	imported, err := m.importDetachedValueWithBatch(value, map[uintptr]guestRef{}, batch)
 	if err != nil {
 		if batch != nil {
 			batch.failure = fmt.Errorf("publish managed value %s: %w", value.Type, err)
@@ -77,31 +77,26 @@ func (module *moduleInstance) adoptValueWithBatch(value vmValue, batch *managedA
 		// Every published aggregate must have a numeric page representation.
 		// Keeping the detached payload would create an untraced guest graph and
 		// make a later collection silently lose it.
-		module.vm.recordAllocationFailure(fmt.Errorf("publish managed value %s: %w", value.Type, err))
+		m.vm.recordAllocationFailure(fmt.Errorf("publish managed value %s: %w", value.Type, err))
 		return vmValue{}
 	}
 	return imported
 }
 
-//nolint:staticcheck // moduleInstance uses the established module receiver in this file.
-func (module *moduleInstance) adoptChild(child vmValue) vmValue {
-	return module.adoptValue(child)
+func (m *moduleInstance) importDetachedValue(value vmValue, seen map[uintptr]guestRef) (vmValue, error) {
+	return m.importDetachedValueWithBatch(value, seen, nil)
 }
 
-func (module *moduleInstance) importDetachedValue(value vmValue, seen map[uintptr]guestRef) (vmValue, error) {
-	return module.importDetachedValueWithBatch(value, seen, nil)
-}
-
-func (module *moduleInstance) importDetachedValueWithBatch(value vmValue, seen map[uintptr]guestRef, batch *managedAllocationBatch) (vmValue, error) {
-	if module == nil || module.vm == nil || module.vm.heap == nil {
+func (m *moduleInstance) importDetachedValueWithBatch(value vmValue, seen map[uintptr]guestRef, batch *managedAllocationBatch) (vmValue, error) {
+	if m == nil || m.vm == nil || m.vm.heap == nil {
 		return value, errors.New("managed value has no heap owner")
 	}
-	value.Type = module.resolvedRuntimeType(value.Type)
+	value.Type = m.resolvedRuntimeType(value.Type)
 	if value.ref.valid() || value.Type.ShapeKind() != types.Struct && value.Type.ShapeKind() != types.Array {
 		value.inlineOwner, value.inlineIndex, value.inlineTemp = nil, 0, false
 	}
-	if value.ref.valid() && value.heap == module.vm.heap {
-		value.owner, value.module, value.layouts = module.vm, module, module.vm.valueLayouts
+	if value.ref.valid() && value.heap == m.vm.heap {
+		value.owner, value.module, value.layouts = m.vm, m, m.vm.valueLayouts
 		return value, nil
 	}
 	if !value.ref.valid() && isNilRuntimeValue(value) {
@@ -119,68 +114,72 @@ func (module *moduleInstance) importDetachedValueWithBatch(value vmValue, seen m
 	// must retain that location; importing its materialized elements would
 	// allocate a detached array and silently break aliasing with the source
 	// slice.
-	if array, ok := value.Data.(*vmArray); ok && array != nil && array.managedHeap == module.vm.heap && array.managedRef.valid() {
+	if array, ok := value.Data.(*vmArray); ok && array != nil && array.managedHeap == m.vm.heap && array.managedRef.valid() {
 		stride := array.managedElem.Stride
 		if stride == 0 {
-			layout, layoutErr := module.vm.valueLayouts.layoutFor(array.managedType)
+			layout, layoutErr := m.vm.valueLayouts.layoutFor(array.managedType)
 			if layoutErr != nil {
 				return vmValue{}, layoutErr
 			}
 			stride = layout.Stride
 		}
 		value.ref = array.managedRef
-		value.heap = module.vm.heap
+		value.heap = m.vm.heap
 		value.offset = array.managedBase + uint32(array.Start)*stride
-		value.owner, value.module, value.layouts = module.vm, module, module.vm.valueLayouts
+		value.owner, value.module, value.layouts = m.vm, m, m.vm.valueLayouts
 		value.Data = nil
 		return value, nil
 	}
-	if value.Type.ShapeKind() == types.Map {
-		if data, ok := value.Data.(*vmMap); ok && data != nil {
-			return module.importManagedMap(value, data)
+	if data, ok := value.Data.(*vmMap); ok && data != nil && value.Type.ShapeKind() == types.Map {
+		if data.heap != m.vm.heap {
+			return vmValue{}, errors.New("map belongs to another heap")
 		}
+		value.ref, value.heap = data.identity, data.heap
+		value.owner, value.module, value.layouts = m.vm, m, m.vm.valueLayouts
+		value.Data = nil
+		return value, nil
 	}
 	if value.Type.ShapeKind() == types.Waitable {
 		if resource, ok := value.Data.(*mutexResource); ok && resource != nil {
-			return module.importManagedMutex(value, resource, batch)
+			return m.importManagedMutex(value, resource, batch)
 		}
 		if data, ok := value.Data.(*waitableResource); ok && data != nil {
-			return module.importManagedWaitable(value, data)
+			return m.importManagedWaitable(value, data)
 		}
 	}
 	if value.Type.ShapeKind() == types.Pointer {
 		if pointer, ok := value.Data.(*vmPointer); ok && pointer != nil {
-			return module.newManagedPointer(pointer)
+			return m.newManagedPointer(pointer)
 		}
 	}
 	if value.Type.ShapeKind() == types.Function || value.Type.Primitive(types.PrimitiveFunction) {
 		switch value.Data.(type) {
 		case functionRef, reflectMethodTarget, reflectUnboundMethodTarget, reflectMakeFuncTarget:
-			return module.newManagedFunction(value.Type, value.Data, batch)
+			return m.newManagedFunction(value.Type, value.Data, batch)
 		}
 	}
 	if payload := value.Data; payload != nil {
 		if identity, ok := managedDetachedIdentity(payload); ok {
 			if ref, exists := seen[identity]; exists {
-				value.ref, value.heap, value.owner, value.layouts, value.Data = ref, module.vm.heap, module.vm, module.vm.valueLayouts, nil
+				value.ref, value.heap, value.owner, value.layouts, value.Data = ref, m.vm.heap, m.vm, m.vm.valueLayouts, nil
 				return value, nil
 			}
 		}
 	}
-	layout, err := module.vm.valueLayouts.layoutFor(value.Type)
+	layout, err := m.vm.valueLayouts.layoutFor(value.Type)
 	if err != nil {
 		return vmValue{}, err
 	}
-	heapLayout, err := module.vm.heap.registerLayout(managedLayout{stride: layout.Stride, typeID: layout.ID, references: layout.References, dynamics: layout.Dynamics, types: layout.TypeOffsets})
+	heapLayout, err := m.vm.heap.registerLayout(managedLayout{stride: layout.Stride, typeID: layout.ID, references: layout.References, dynamics: layout.Dynamics, types: layout.TypeOffsets})
 	if err != nil {
 		return vmValue{}, err
 	}
-	defer module.vm.heap.releaseLayout(heapLayout)
+	defer m.vm.heap.releaseLayout(heapLayout)
 	logical, valid := bytecode.CheckedStorageBytes(bytecode.StorageRecordHeaderBytes, 1, layout.Logical)
 	if !valid {
 		return vmValue{}, errManagedLimit
 	}
-	reservation, err := module.vm.heap.reserveWithBatch(batch, heapLayout, 1, logical)
+	reservation, err := m.vm.heap.reserveWithBatch(batch, heapLayout, 1, logical)
 	if err != nil {
 		return vmValue{}, err
 	}
@@ -190,7 +189,7 @@ func (module *moduleInstance) importDetachedValueWithBatch(value vmValue, seen m
 		}
 	}
 	bytes := reservation.bytes()
-	if err := module.initializeManagedValue(bytes, layout, value, seen, batch); err != nil {
+	if err := m.initializeManagedValue(bytes, layout, value, seen, batch); err != nil {
 		reservation.abort()
 		return vmValue{}, err
 	}
@@ -198,12 +197,12 @@ func (module *moduleInstance) importDetachedValueWithBatch(value vmValue, seen m
 	if !ref.valid() {
 		return vmValue{}, errors.New("managed value publication failed")
 	}
-	value.ref, value.heap, value.owner, value.module, value.layouts, value.Data = ref, module.vm.heap, module.vm, module, module.vm.valueLayouts, nil
+	value.ref, value.heap, value.owner, value.module, value.layouts, value.Data = ref, m.vm.heap, m.vm, m, m.vm.valueLayouts, nil
 	value.inlineOwner, value.inlineIndex, value.inlineTemp = nil, 0, false
 	return value, nil
 }
 
-func (module *moduleInstance) initializeManagedValue(dst []byte, layout preparedValueLayout, value vmValue, seen map[uintptr]guestRef, batch *managedAllocationBatch) error {
+func (m *moduleInstance) initializeManagedValue(dst []byte, layout preparedValueLayout, value vmValue, seen map[uintptr]guestRef, batch *managedAllocationBatch) error {
 	if len(dst) < int(layout.Stride) {
 		return errors.New("managed value page is smaller than prepared layout")
 	}
@@ -232,11 +231,11 @@ func (module *moduleInstance) initializeManagedValue(dst []byte, layout prepared
 		return nil
 	}
 	if shape == types.Any || shape == types.Interface {
-		encoded, err := module.dynamicEncodingWithBatch(value, seen, batch)
+		encoded, err := m.dynamicEncodingWithBatch(value, seen, batch)
 		if err != nil {
 			return err
 		}
-		dynamicLayout, err := module.vm.valueLayouts.layoutFor(encoded.typ)
+		dynamicLayout, err := m.vm.valueLayouts.layoutFor(encoded.typ)
 		if err != nil {
 			return err
 		}
@@ -249,16 +248,16 @@ func (module *moduleInstance) initializeManagedValue(dst []byte, layout prepared
 		// reflect.Type). Encode the inner payload with the outer prepared
 		// layout; do not route it through dynamicEncoding, which would recurse
 		// on the wrapper itself.
-		return module.initializeManagedValue(dst, layout, data, seen, batch)
+		return m.initializeManagedValue(dst, layout, data, seen, batch)
 	case *vmArray:
-		return module.initializeSliceElementsWithBatch(dst, layout, data.values(), seen, batch)
+		return m.initializeSliceElementsWithBatch(dst, layout, data.values(), seen, batch)
 	case *vmSlice:
-		return module.initializeSliceValueWithBatch(dst, value.Type, data, seen, batch)
+		return m.initializeSliceValueWithBatch(dst, value.Type, data, seen, batch)
 	case *vmStruct:
 		values, _ := data.snapshot()
-		return module.initializeStructFieldsWithBatch(dst, layout, value.Type, data, values, seen, batch)
+		return m.initializeStructFieldsWithBatch(dst, layout, value.Type, data, values, seen, batch)
 	case string:
-		return module.initializeStringValueWithBatch(dst, data, batch)
+		return m.initializeStringValueWithBatch(dst, data, batch)
 	default:
 		// Runtime resources use the numeric record as their identity. The
 		// transient host object is kept in the VM handle table, never in the
@@ -322,7 +321,7 @@ func copyAggregateStorage(dst []byte, value vmValue) (bool, error) {
 	return true, nil
 }
 
-func (module *moduleInstance) initializeSliceElementsWithBatch(dst []byte, layout preparedValueLayout, values []vmValue, seen map[uintptr]guestRef, batch *managedAllocationBatch) error {
+func (m *moduleInstance) initializeSliceElementsWithBatch(dst []byte, layout preparedValueLayout, values []vmValue, seen map[uintptr]guestRef, batch *managedAllocationBatch) error {
 	if len(values) == 0 {
 		return nil
 	}
@@ -331,22 +330,22 @@ func (module *moduleInstance) initializeSliceElementsWithBatch(dst []byte, layou
 		return errors.New("invalid aggregate element stride")
 	}
 	for index, value := range values {
-		if err := module.writeInlineValueWithBatch(dst, index*stride, value, seen, batch); err != nil {
+		if err := m.writeInlineValueWithBatch(dst, index*stride, value, seen, batch); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (module *moduleInstance) initializeStructFieldsWithBatch(dst []byte, layout preparedValueLayout, typ vmType, structure *vmStruct, values []vmValue, seen map[uintptr]guestRef, batch *managedAllocationBatch) error {
+func (m *moduleInstance) initializeStructFieldsWithBatch(dst []byte, layout preparedValueLayout, typ vmType, structure *vmStruct, values []vmValue, seen map[uintptr]guestRef, batch *managedAllocationBatch) error {
 	plan := layout.StructPlan
 	if plan == nil {
-		typ, ok := module.vm.valueLayouts.typeByID(layout.ID)
+		typ, ok := m.vm.valueLayouts.typeByID(layout.ID)
 		if !ok {
 			return errors.New("struct storage type is unavailable")
 		}
 		var err error
-		plan, err = module.vm.valueLayouts.structLayout(typ)
+		plan, err = m.vm.valueLayouts.structLayout(typ)
 		if err != nil {
 			return err
 		}
@@ -373,11 +372,11 @@ func (module *moduleInstance) initializeStructFieldsWithBatch(dst []byte, layout
 		field := plan.fields[fieldIndex]
 		fieldType := field.typ
 		if !value.Type.Valid() && fieldType.Valid() {
-			value = module.zeroValue(fieldType)
+			value = m.zeroValue(fieldType)
 		} else if value.Type.Equal(fieldType) {
 			value.Type = fieldType
 		}
-		if err := module.writeInlineValueWithLayout(dst, int(field.offset), value, field.layout, seen, batch); err != nil {
+		if err := m.writeInlineValueWithLayout(dst, int(field.offset), value, field.layout, seen, batch); err != nil {
 			return fmt.Errorf("struct field %d: %w", index, err)
 		}
 		// The string backing is shared by inline copies of a Type receiver, even
@@ -385,35 +384,35 @@ func (module *moduleInstance) initializeStructFieldsWithBatch(dst []byte, layout
 		if structure.schema.fields[index].Name == "key" && (typ.ref().Named == reflectRuntimeTypeIdentity || typ.display() == "reflect.runtimeType") {
 			if key, ok := value.payload().(string); ok {
 				ref := guestRef{slot: binary.LittleEndian.Uint32(dst[field.offset:]), generation: binary.LittleEndian.Uint32(dst[field.offset+4:])}
-				module.vm.trackReflectKeyBacking(ref, key)
+				m.vm.trackReflectKeyBacking(ref, key)
 			}
 		}
 	}
 	return nil
 }
 
-func (module *moduleInstance) writeInlineValue(dst []byte, value vmValue, seen map[uintptr]guestRef) error {
-	return module.writeInlineValueWithBatch(dst, 0, value, seen, nil)
+func (m *moduleInstance) writeInlineValue(dst []byte, value vmValue, seen map[uintptr]guestRef) error {
+	return m.writeInlineValueWithBatch(dst, 0, value, seen, nil)
 }
 
-func (module *moduleInstance) writeInlineValueWithBatch(dst []byte, offset int, value vmValue, seen map[uintptr]guestRef, batch *managedAllocationBatch) error {
-	value.Type = module.resolvedRuntimeType(value.Type)
-	layout, err := module.vm.valueLayouts.layoutFor(value.Type)
+func (m *moduleInstance) writeInlineValueWithBatch(dst []byte, offset int, value vmValue, seen map[uintptr]guestRef, batch *managedAllocationBatch) error {
+	value.Type = m.resolvedRuntimeType(value.Type)
+	layout, err := m.vm.valueLayouts.layoutFor(value.Type)
 	if err != nil {
 		return err
 	}
-	return module.writeInlineValueWithLayout(dst, offset, value, layout, seen, batch)
+	return m.writeInlineValueWithLayout(dst, offset, value, layout, seen, batch)
 }
 
-func (module *moduleInstance) writeInlineValueWithLayout(dst []byte, offset int, value vmValue, layout preparedValueLayout, seen map[uintptr]guestRef, batch *managedAllocationBatch) error {
+func (m *moduleInstance) writeInlineValueWithLayout(dst []byte, offset int, value vmValue, layout preparedValueLayout, seen map[uintptr]guestRef, batch *managedAllocationBatch) error {
 	if offset < 0 || offset >= len(dst) {
 		return errors.New("inline value starts outside prepared page")
 	}
 	if !layout.Prepared {
-		value.Type = module.resolvedRuntimeType(value.Type)
+		value.Type = m.resolvedRuntimeType(value.Type)
 	}
 	if !layout.Prepared && layout.ID == 0 {
-		resolvedLayout, err := module.vm.valueLayouts.layoutFor(value.Type)
+		resolvedLayout, err := m.vm.valueLayouts.layoutFor(value.Type)
 		if err != nil {
 			return err
 		}
@@ -427,7 +426,7 @@ func (module *moduleInstance) writeInlineValueWithLayout(dst []byte, offset int,
 			primitive = underlying.ref().Primitive
 		}
 		if !layout.Prepared {
-			resolvedLayout, err := module.vm.valueLayouts.layoutFor(value.Type)
+			resolvedLayout, err := m.vm.valueLayouts.layoutFor(value.Type)
 			if err != nil {
 				return err
 			}
@@ -448,16 +447,16 @@ func (module *moduleInstance) writeInlineValueWithLayout(dst []byte, offset int,
 		}
 		field := dst[offset : offset+int(layout.Stride)]
 		if value.ref.valid() && value.Data == nil {
-			return module.vm.heap.read(value.ref, value.offset, field)
+			return m.vm.heap.read(value.ref, value.offset, field)
 		}
-		return module.initializeManagedValue(field, layout, value, seen, batch)
+		return m.initializeManagedValue(field, layout, value, seen, batch)
 	}
 	switch shape {
 	case types.Pointer:
 		if offset+int(layout.Stride) > len(dst) {
 			return errors.New("pointer exceeds prepared page")
 		}
-		child, err := module.importDetachedValueWithBatch(value, seen, batch)
+		child, err := m.importDetachedValueWithBatch(value, seen, batch)
 		if err != nil {
 			return err
 		}
@@ -466,7 +465,7 @@ func (module *moduleInstance) writeInlineValueWithLayout(dst []byte, offset int,
 			return nil
 		}
 		targetType, _ := child.Type.PointerElem()
-		targetLayout, err := module.vm.valueLayouts.layoutFor(module.resolvedRuntimeType(targetType))
+		targetLayout, err := m.vm.valueLayouts.layoutFor(m.resolvedRuntimeType(targetType))
 		if err != nil {
 			return err
 		}
@@ -477,17 +476,17 @@ func (module *moduleInstance) writeInlineValueWithLayout(dst []byte, offset int,
 		binary.LittleEndian.PutUint32(dst[offset+16:], targetLayout.ID)
 		return nil
 	case types.Any, types.Interface:
-		encoded, err := module.dynamicEncodingWithBatch(value, seen, batch)
+		encoded, err := m.dynamicEncodingWithBatch(value, seen, batch)
 		if err != nil {
 			return err
 		}
-		dynamicLayout, err := module.vm.valueLayouts.layoutFor(encoded.typ)
+		dynamicLayout, err := m.vm.valueLayouts.layoutFor(encoded.typ)
 		if err != nil {
 			return err
 		}
 		return encodeManagedDynamic(dst[offset:], dynamicLayout.ID, encoded)
 	}
-	child, err := module.importDetachedValueWithBatch(value, seen, batch)
+	child, err := m.importDetachedValueWithBatch(value, seen, batch)
 	if err != nil {
 		return err
 	}
@@ -559,12 +558,12 @@ func writeScalarBytes(dst []byte, offset int, value vmValue) error {
 	return nil
 }
 
-func (module *moduleInstance) dynamicEncoding(value vmValue, seen map[uintptr]guestRef) (managedValueEncoding, error) {
-	return module.dynamicEncodingWithBatch(value, seen, nil)
+func (m *moduleInstance) dynamicEncoding(value vmValue, seen map[uintptr]guestRef) (managedValueEncoding, error) {
+	return m.dynamicEncodingWithBatch(value, seen, nil)
 }
 
-func (module *moduleInstance) dynamicEncodingWithBatch(value vmValue, seen map[uintptr]guestRef, batch *managedAllocationBatch) (managedValueEncoding, error) {
-	value.Type = module.resolvedRuntimeType(value.Type)
+func (m *moduleInstance) dynamicEncodingWithBatch(value vmValue, seen map[uintptr]guestRef, batch *managedAllocationBatch) (managedValueEncoding, error) {
+	value.Type = m.resolvedRuntimeType(value.Type)
 	if value.dynamicType.descriptor != nil {
 		return managedValueEncoding{typ: value.dynamicType, representation: value.dynamicKind, lo: value.scalar, hi: value.dynamicHi, ref: value.ref}, nil
 	}
@@ -577,7 +576,7 @@ func (module *moduleInstance) dynamicEncodingWithBatch(value vmValue, seen map[u
 			if !ok {
 				return managedValueEncoding{typ: value.Type, representation: managedValueEmpty}, nil
 			}
-			return module.dynamicEncodingWithBatch(inner, seen, batch)
+			return m.dynamicEncodingWithBatch(inner, seen, batch)
 		}
 		return managedValueEncoding{typ: value.Type, representation: managedValueRef, ref: value.ref, hi: uint64(value.offset)}, nil
 	}
@@ -588,28 +587,28 @@ func (module *moduleInstance) dynamicEncodingWithBatch(value vmValue, seen map[u
 		return managedValueEncoding{typ: value.Type, representation: managedValueTypedNil}, nil
 	}
 	if inner, ok := value.Data.(vmValue); ok {
-		return module.dynamicEncodingWithBatch(inner, seen, batch)
+		return m.dynamicEncodingWithBatch(inner, seen, batch)
 	}
 	if _, ok := value.Data.(complex128); ok {
 		return encodeManagedValue(value)
 	}
-	child, err := module.importDetachedValueWithBatch(value, seen, batch)
+	child, err := m.importDetachedValueWithBatch(value, seen, batch)
 	if err != nil {
 		return managedValueEncoding{}, err
 	}
 	return encodeManagedValue(child)
 }
 
-func (module *moduleInstance) initializeStringValueWithBatch(dst []byte, text string, batch *managedAllocationBatch) error {
+func (m *moduleInstance) initializeStringValueWithBatch(dst []byte, text string, batch *managedAllocationBatch) error {
 	if len(dst) < 24 {
 		return errors.New("string descriptor is smaller than 24 bytes")
 	}
-	backingLayout, err := module.vm.heap.registerLayout(managedLayout{stride: 1})
+	backingLayout, err := m.vm.heap.registerLayout(managedLayout{stride: 1})
 	if err != nil {
 		return err
 	}
-	defer module.vm.heap.releaseLayout(backingLayout)
-	reservation, err := module.vm.heap.reserveWithBatch(batch, backingLayout, uint32(len(text)), bytecode.StorageRecordHeaderBytes+uint64(len(text)))
+	defer m.vm.heap.releaseLayout(backingLayout)
+	reservation, err := m.vm.heap.reserveWithBatch(batch, backingLayout, uint32(len(text)), bytecode.StorageRecordHeaderBytes+uint64(len(text)))
 	if err != nil {
 		return err
 	}
@@ -621,7 +620,7 @@ func (module *moduleInstance) initializeStringValueWithBatch(dst []byte, text st
 	return nil
 }
 
-func (module *moduleInstance) initializeSliceValueWithBatch(dst []byte, typ vmType, slice *vmSlice, seen map[uintptr]guestRef, batch *managedAllocationBatch) error {
+func (m *moduleInstance) initializeSliceValueWithBatch(dst []byte, typ vmType, slice *vmSlice, seen map[uintptr]guestRef, batch *managedAllocationBatch) error {
 	if len(dst) < 32 {
 		return errors.New("invalid slice descriptor")
 	}
@@ -629,7 +628,7 @@ func (module *moduleInstance) initializeSliceValueWithBatch(dst []byte, typ vmTy
 		clear(dst[:32])
 		return nil
 	}
-	if slice.managedHeap == module.vm.heap && slice.managedRef.valid() {
+	if slice.managedHeap == m.vm.heap && slice.managedRef.valid() {
 		binary.LittleEndian.PutUint32(dst, slice.managedRef.slot)
 		binary.LittleEndian.PutUint32(dst[4:], slice.managedRef.generation)
 		offset := uint64(slice.managedBase) + uint64(slice.Start)*uint64(slice.managedElem.Stride)
@@ -641,12 +640,12 @@ func (module *moduleInstance) initializeSliceValueWithBatch(dst []byte, typ vmTy
 	backingView := *slice
 	backingView.Len = backingView.Cap
 	if slice.byteBacked() {
-		backingLayout, err := module.vm.heap.registerLayout(managedLayout{stride: 1})
+		backingLayout, err := m.vm.heap.registerLayout(managedLayout{stride: 1})
 		if err != nil {
 			return err
 		}
-		defer module.vm.heap.releaseLayout(backingLayout)
-		reservation, err := module.vm.heap.reserveWithBatch(batch, backingLayout, uint32(slice.Cap), bytecode.StorageRecordHeaderBytes+uint64(slice.Cap))
+		defer m.vm.heap.releaseLayout(backingLayout)
+		reservation, err := m.vm.heap.reserveWithBatch(batch, backingLayout, uint32(slice.Cap), bytecode.StorageRecordHeaderBytes+uint64(slice.Cap))
 		if err != nil {
 			return err
 		}
@@ -657,12 +656,12 @@ func (module *moduleInstance) initializeSliceValueWithBatch(dst []byte, typ vmTy
 	} else {
 		values := backingView.values()
 		if len(values) == 0 {
-			layout, err := module.vm.heap.registerLayout(managedLayout{stride: 1})
+			layout, err := m.vm.heap.registerLayout(managedLayout{stride: 1})
 			if err != nil {
 				return err
 			}
-			defer module.vm.heap.releaseLayout(layout)
-			reservation, err := module.vm.heap.reserveWithBatch(batch, layout, 0, bytecode.StorageRecordHeaderBytes)
+			defer m.vm.heap.releaseLayout(layout)
+			reservation, err := m.vm.heap.reserveWithBatch(batch, layout, 0, bytecode.StorageRecordHeaderBytes)
 			if err != nil {
 				return err
 			}
@@ -675,20 +674,20 @@ func (module *moduleInstance) initializeSliceValueWithBatch(dst []byte, typ vmTy
 		if !ok {
 			return errors.New("slice has no declared element type")
 		}
-		elementLayout, err := module.vm.valueLayouts.layoutFor(module.resolvedRuntimeType(element))
+		elementLayout, err := m.vm.valueLayouts.layoutFor(m.resolvedRuntimeType(element))
 		if err != nil {
 			return err
 		}
-		backingLayout, err := module.vm.heap.registerLayout(managedLayout{stride: elementLayout.Stride, typeID: elementLayout.ID, references: elementLayout.References, dynamics: elementLayout.Dynamics, types: elementLayout.TypeOffsets})
+		backingLayout, err := m.vm.heap.registerLayout(managedLayout{stride: elementLayout.Stride, typeID: elementLayout.ID, references: elementLayout.References, dynamics: elementLayout.Dynamics, types: elementLayout.TypeOffsets})
 		if err != nil {
 			return err
 		}
-		defer module.vm.heap.releaseLayout(backingLayout)
+		defer m.vm.heap.releaseLayout(backingLayout)
 		logical, valid := bytecode.CheckedStorageBytes(bytecode.StorageRecordHeaderBytes, uint64(slice.Cap), elementLayout.Logical)
 		if !valid {
 			return errManagedLimit
 		}
-		reservation, err := module.vm.heap.reserveWithBatch(batch, backingLayout, uint32(slice.Cap), logical)
+		reservation, err := m.vm.heap.reserveWithBatch(batch, backingLayout, uint32(slice.Cap), logical)
 		if err != nil {
 			return err
 		}
@@ -699,7 +698,7 @@ func (module *moduleInstance) initializeSliceValueWithBatch(dst []byte, typ vmTy
 			if !item.Type.Valid() {
 				continue
 			}
-			if err := module.writeInlineValueWithLayout(backingBytes, index*int(elementLayout.Stride), item, elementLayout, seen, batch); err != nil {
+			if err := m.writeInlineValueWithLayout(backingBytes, index*int(elementLayout.Stride), item, elementLayout, seen, batch); err != nil {
 				reservation.abort()
 				return err
 			}

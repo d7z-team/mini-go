@@ -3,63 +3,17 @@ package runtime
 import (
 	"testing"
 
+	"github.com/d7z-team/mini-go/compiler/types"
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
-func TestManagedRollbackReleasesOwnerAndWorkerAllocations(t *testing.T) {
-	heap := newManagedHeap()
-	t.Cleanup(heap.close)
-	layout := managedTestLayout(t, heap, managedLayout{stride: 8})
-	batch, err := heap.acquireBatch(64, 1)
+func snapshotMap(t *testing.T, data *vmMap) map[vmMapKey]vmMapEntry {
+	t.Helper()
+	entries, err := data.snapshot()
 	if err != nil {
 		t.Fatal(err)
 	}
-	reservation, err := batch.reserve(layout, 1, 8)
-	if err != nil {
-		t.Fatal(err)
-	}
-	workerRef := reservation.commit()
-	// A composite may outgrow the worker lease and publish another piece
-	// through the owner allocator before a later construction step fails.
-	ownerRef := managedTestObject(t, heap, layout, 1, 8)
-	rollbackManagedPublications(heap, batch, ownerRef, workerRef)
-	if err := batch.flush(); err != nil {
-		t.Fatal(err)
-	}
-	stats := heap.stats()
-	if stats.occupiedBytes != 0 || stats.reservedBytes != 0 || heap.youngBytes != 0 {
-		t.Fatalf("failed construction retained allocation accounting: %+v, young=%d", stats, heap.youngBytes)
-	}
-	if stats.totalAllocatedBytes != 16 || stats.allocations != 2 || stats.reclaimedBytes != 16 {
-		t.Fatalf("rollback lost successful allocation history: %+v", stats)
-	}
-	for _, ref := range []guestRef{workerRef, ownerRef} {
-		if _, err := heap.resolveObject(ref); err == nil {
-			t.Fatal("failed construction left a published payload")
-		}
-	}
-	if _, err := heap.collect(nil, true); err != nil {
-		t.Fatal(err)
-	}
-	// Once a batch has returned to the owner, a retained construction context
-	// must use owner accounting when releasing its published records.
-	batch, err = heap.acquireBatch(64, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	reservation, err = batch.reserve(layout, 1, 8)
-	if err != nil {
-		t.Fatal(err)
-	}
-	workerRef = reservation.commit()
-	if err := batch.flush(); err != nil {
-		t.Fatal(err)
-	}
-	rollbackManagedPublications(heap, batch, workerRef)
-	stats = heap.stats()
-	if stats.occupiedBytes != 0 || heap.youngBytes != 0 || stats.totalAllocatedBytes != 24 || stats.allocations != 3 || stats.reclaimedBytes != 24 {
-		t.Fatalf("returned batch rollback accounting: %+v, young=%d", stats, heap.youngBytes)
-	}
+	return entries
 }
 
 func TestManagedMapIndexRehashDeleteAndReinsertPreserveIdentityRules(t *testing.T) {
@@ -68,65 +22,110 @@ func TestManagedMapIndexRehashDeleteAndReinsertPreserveIdentityRules(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	for key := int64(0); key < 40; key++ {
-		if _, err := setIndexValue(module, value, newVMValue("Int", key), newVMValue("Int", key+100)); err != nil {
-			t.Fatalf("insert %d: %v", key, err)
-		}
-	}
 	managed, ok := materializeManagedMap(value)
 	if !ok {
 		t.Fatal("map did not materialize as managed storage")
 	}
+	encodedKey := vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 17}
+	var oldIdentity uint64
+	for key := int64(0); key <= int64(managedMapSlabEntries); key++ {
+		if _, err := setIndexValue(module, value, newVMValue("Int", key), newVMValue("Int", key+100)); err != nil {
+			t.Fatalf("insert %d: %v", key, err)
+		}
+		if key == encodedKey.Int64 {
+			oldIdentity = snapshotMap(t, managed)[encodedKey].identity
+		}
+	}
 	if _, err := module.vm.heap.collect([]guestRef{value.ref}, true); err != nil {
 		t.Fatal(err)
 	}
-	encodedKey := vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 17}
-	entry, found := managed.managed.loadValue(encodedKey)
+	if entry, found := managed.loadIdentity(oldIdentity); !found || entry.Value.materializedData() != int64(117) {
+		t.Fatalf("identity after growth = %d, entry=%v, found=%v", oldIdentity, entry, found)
+	}
+	entry, found := managed.loadValue(encodedKey)
 	if !found || entry.materializedData() != int64(117) {
 		t.Fatalf("indexed lookup = %#v, found=%v", entry, found)
 	}
-	oldIdentity := managed.snapshot()[encodedKey].identity
-	if err := deleteValue(module, value, newVMValue("Int", int64(17))); err != nil {
+	before := snapshotMap(t, managed)
+	key := newVMValue("Int", encodedKey.Int64)
+	if _, err := setIndexValue(module, value, key, newVMValue("Int", int64(100))); err != nil {
 		t.Fatal(err)
 	}
-	if _, found := managed.managed.loadValue(encodedKey); found {
+	if updated, ok := managed.loadIdentity(oldIdentity); !ok || updated.Value.materializedData() != int64(100) {
+		t.Fatalf("entry after replacement = %v, present=%v", updated, ok)
+	}
+	if err := deleteValue(module, value, key); err != nil {
+		t.Fatal(err)
+	}
+	if _, found := managed.loadValue(encodedKey); found {
 		t.Fatal("deleted map key remained in bucket index")
 	}
-	if _, err := setIndexValue(module, value, newVMValue("Int", int64(17)), newVMValue("Int", int64(217))); err != nil {
+	if _, err := setIndexValue(module, value, key, newVMValue("Int", int64(217))); err != nil {
 		t.Fatal(err)
 	}
-	entry, found = managed.managed.loadValue(encodedKey)
-	if !found || entry.materializedData() != int64(217) || managed.snapshot()[encodedKey].identity == oldIdentity {
+	if _, live := managed.loadIdentity(oldIdentity); live {
+		t.Fatalf("reinserted entry resolved through stale identity %d", oldIdentity)
+	}
+	entry, found = managed.loadValue(encodedKey)
+	newIdentity := snapshotMap(t, managed)[encodedKey].identity
+	if !found || entry.materializedData() != int64(217) || newIdentity == 0 || newIdentity == oldIdentity {
 		t.Fatalf("reinserted entry = %#v, old identity=%d", entry, oldIdentity)
+	}
+	if err := managed.clear(); err != nil {
+		t.Fatal(err)
+	}
+	if _, live := managed.loadIdentity(newIdentity); live || managed.length() != 0 || len(managed.entryIdentities()) != 0 {
+		t.Fatalf("cleared map retained identity %d or live entries", newIdentity)
+	}
+	if len(before) != int(managedMapSlabEntries)+1 || before[encodedKey].Value.materializedData() != int64(117) {
+		t.Fatal("snapshot changed after map mutation")
 	}
 }
 
 func TestManagedMapScalarUpdateAtGuestLimit(t *testing.T) {
-	module := newManagedValueTestModule()
-	value, err := newMapValueWithCapacityBatch(module, "Map<Int, Int>", nil, 1, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	key := newVMValue("Int", int64(7))
-	if _, err := setIndexValue(module, value, key, newVMValue("Int", int64(1))); err != nil {
-		t.Fatal(err)
-	}
-	before := module.vm.heap.stats()
-	module.vm.heap.maxGuestBytes = before.occupiedBytes
-	if _, err := setIndexValue(module, value, key, newVMValue("Int", int64(42))); err != nil {
-		t.Fatalf("in-place scalar update: %v", err)
-	}
-	managed, ok := materializeManagedMap(value)
-	if !ok {
-		t.Fatal("map storage missing")
-	}
-	entry, found := managed.managed.loadValue(vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 7})
-	if !found || entry.materializedData() != int64(42) {
-		t.Fatalf("updated entry = %#v, found=%v", entry, found)
-	}
-	after := module.vm.heap.stats()
-	if after.occupiedBytes != before.occupiedBytes || after.reservedBytes != 0 || after.allocations != before.allocations {
-		t.Fatalf("scalar update changed storage accounting: before=%+v after=%+v", before, after)
+	for _, tc := range []struct {
+		typ string
+		key vmValue
+	}{
+		{"Map<Int, Int>", newVMValue("Int", int64(7))},
+		{"Map<String, Int>", newVMValue("String", "a\x00b")},
+	} {
+		t.Run(tc.typ, func(t *testing.T) {
+			module := newManagedValueTestModule()
+			value, err := newMapValueWithCapacityBatch(module, tc.typ, nil, 1, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := setIndexValue(module, value, tc.key, newVMValue("Int", int64(1))); err != nil {
+				t.Fatal(err)
+			}
+			before := module.vm.heap.stats()
+			module.vm.heap.maxGuestBytes = before.occupiedBytes
+			if _, err := setIndexValue(module, value, tc.key, newVMValue("Int", int64(42))); err != nil {
+				t.Fatalf("overwrite existing key: %v", err)
+			}
+			if tc.key.Type.Primitive(types.PrimitiveString) {
+				if _, err := setIndexValue(module, value, newVMValue("String", "another"), newVMValue("Int", int64(99))); err == nil {
+					t.Fatal("expected new key to require storage")
+				}
+			}
+			managed, ok := materializeManagedMap(value)
+			if !ok {
+				t.Fatal("map storage missing")
+			}
+			key, err := module.normalizedMapKey(value, tc.key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			entry, found := managed.loadValue(key)
+			if !found || entry.materializedData() != int64(42) || len(snapshotMap(t, managed)) != 1 {
+				t.Fatalf("unexpected contents: %#v", snapshotMap(t, managed))
+			}
+			after := module.vm.heap.stats()
+			if after.occupiedBytes != before.occupiedBytes || after.reservedBytes != 0 || after.allocations != before.allocations {
+				t.Fatalf("overwrite changed storage accounting: before=%+v after=%+v", before, after)
+			}
+		})
 	}
 }
 
@@ -156,10 +155,10 @@ func TestManagedMapStorageOwnsKeyAndValueTypeClosures(t *testing.T) {
 		t.Fatal(err)
 	}
 	managed, ok := materializeManagedMap(value)
-	if !ok || managed == nil || managed.managed == nil {
+	if !ok || managed == nil {
 		t.Fatal("map did not materialize")
 	}
-	if managed.managed.keyType.table() == value.Type.table() || managed.managed.valueType.table() == value.Type.table() {
+	if managed.keyType.table() == value.Type.table() || managed.valueType.table() == value.Type.table() {
 		t.Fatal("managed map retained the source type table")
 	}
 }
@@ -232,14 +231,14 @@ func TestManagedMapGrowthFailurePreservesExistingEntries(t *testing.T) {
 	if _, err := setIndexValue(module, value, newVMValue("Int", int64(64)), newVMValue("Int", int64(164))); err == nil {
 		t.Fatal("65th entry unexpectedly grew a map at the hard budget")
 	}
-	if got := managed.managed.length(); got != 64 {
+	if got := managed.length(); got != 64 {
 		t.Fatalf("failed growth changed map length: %d", got)
 	}
-	entry, found := managed.managed.loadValue(vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 63})
+	entry, found := managed.loadValue(vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 63})
 	if !found || entry.materializedData() != int64(163) {
 		t.Fatalf("failed growth damaged existing entry: %#v found=%t", entry, found)
 	}
-	if _, found := managed.managed.loadValue(vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 64}); found {
+	if _, found := managed.loadValue(vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 64}); found {
 		t.Fatal("failed growth published the new entry")
 	}
 	if stats := module.vm.heap.stats(); stats.occupiedBytes != before.occupiedBytes || stats.reservedBytes != before.reservedBytes {
@@ -265,7 +264,7 @@ func TestManagedMapGrowthFailureReleasesNestedStringForImmediateRetry(t *testing
 	before := module.vm.heap.stats()
 	stringLogical := ir.StorageRecordHeaderBytes + uint64(len("retry"))
 	slabLogical := ir.StorageRecordHeaderBytes + uint64(managedMapSlabEntries)*
-		(ir.StorageMapEntryBytes+managed.managed.keyLayout.Logical+managed.managed.valueLayout.Logical)
+		(ir.StorageMapEntryBytes+managed.keyLayout.Logical+managed.valueLayout.Logical)
 	module.vm.heap.maxGuestBytes = before.occupiedBytes + stringLogical + slabLogical
 	if _, err := setIndexValue(module, value, newVMValue("Int", int64(64)), newVMValue("String", "retry")); err == nil {
 		t.Fatal("65th entry unexpectedly grew the map")
@@ -274,14 +273,14 @@ func TestManagedMapGrowthFailureReleasesNestedStringForImmediateRetry(t *testing
 	if failed.occupiedBytes != before.occupiedBytes || failed.reservedBytes != before.reservedBytes {
 		t.Fatalf("failed growth retained nested backing: before=%+v after=%+v", before, failed)
 	}
-	if managed.managed.length() != 64 {
-		t.Fatalf("failed growth changed map length: %d", managed.managed.length())
+	if managed.length() != 64 {
+		t.Fatalf("failed growth changed map length: %d", managed.length())
 	}
 	module.vm.heap.maxGuestBytes = 0
 	if _, err := setIndexValue(module, value, newVMValue("Int", int64(64)), newVMValue("String", "retry")); err != nil {
 		t.Fatalf("immediate retry after failed growth: %v", err)
 	}
-	entry, found := managed.managed.loadValue(vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 64})
+	entry, found := managed.loadValue(vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 64})
 	if !found || entry.materializedData() != "retry" {
 		t.Fatalf("retried map value = %#v, found=%t", entry, found)
 	}
@@ -300,19 +299,19 @@ func TestManagedMapRetiredGenerationIsNeverReused(t *testing.T) {
 	if !ok {
 		t.Fatal("map did not materialize")
 	}
-	header, err := managed.managed.readHeader()
+	header, err := managed.readHeader()
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry := managed.snapshot()[vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 1}]
+	entry := snapshotMap(t, managed)[vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 1}]
 	if entry.identity == 0 {
 		t.Fatal("initial entry missing")
 	}
-	slab, offset, err := managed.managed.location(header, uint32(entry.identity))
+	slab, offset, err := managed.location(header, uint32(entry.identity))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := managed.managed.writeWord(slab, offset+4, ^uint32(0)); err != nil {
+	if err := managed.writeWord(slab, offset+4, ^uint32(0)); err != nil {
 		t.Fatal(err)
 	}
 	if err := deleteValue(module, value, newVMValue("Int", int64(1))); err != nil {
@@ -321,9 +320,38 @@ func TestManagedMapRetiredGenerationIsNeverReused(t *testing.T) {
 	if _, err := setIndexValue(module, value, newVMValue("Int", int64(2)), newVMValue("Int", int64(22))); err != nil {
 		t.Fatal(err)
 	}
-	newEntry := managed.snapshot()[vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 2}]
+	newEntry := snapshotMap(t, managed)[vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 2}]
 	if newEntry.identity == 0 || uint32(newEntry.identity) == uint32(entry.identity) {
 		t.Fatalf("retired entry was reused: old=%d new=%d", entry.identity, newEntry.identity)
+	}
+}
+
+func TestManagedMapStoresEntriesInTypedPagesAndTracesChildren(t *testing.T) {
+	module := newManagedValueTestModule()
+	value, err := newMapValue(module, "Map<String, String>", []vmValue{
+		newVMValue("String", "left"), newVMValue("String", "right"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	managed, ok := value.payload().(*vmMap)
+	if !ok || managed == nil {
+		t.Fatalf("map payload = %#v", value.payload())
+	}
+	if len(managed.heap.pages) == 0 {
+		t.Fatal("map did not allocate managed pages")
+	}
+	if _, err := module.vm.heap.collect([]guestRef{value.ref}, true); err != nil {
+		t.Fatal(err)
+	}
+	entries := snapshotMap(t, managed)
+	if len(entries) != 1 {
+		t.Fatalf("map entries after collection = %d", len(entries))
+	}
+	for _, entry := range entries {
+		if entry.Key.materializedData() != "left" || entry.Value.materializedData() != "right" {
+			t.Fatalf("map entry after collection = %#v", entry)
+		}
 	}
 }
 
@@ -343,7 +371,7 @@ func TestManagedMapReferencesKeepYoungBackingAlive(t *testing.T) {
 	if !ok {
 		t.Fatal("map did not materialize after collection")
 	}
-	entry, found := managed.managed.loadValue(vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 1})
+	entry, found := managed.loadValue(vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 1})
 	if !found {
 		t.Fatal("collected entry missing")
 	}
@@ -380,69 +408,12 @@ func TestManagedMapMutationUsesCurrentWorkerBatch(t *testing.T) {
 	if !ok {
 		t.Fatal("map did not materialize")
 	}
-	entry, found := managed.managed.loadValue(vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 1})
+	entry, found := managed.loadValue(vmMapKey{Kind: vmMapKeyInt, TypeIdentity: "Int", Int64: 1})
 	if !found {
 		t.Fatal("batch mutation did not publish map entry")
 	}
 	slice, ok := entry.payload().(*vmSlice)
 	if !ok || slice == nil || slice.valueAt(0).materializedData() != int64(9) {
 		t.Fatalf("batch mutation produced invalid map value: %#v", entry)
-	}
-}
-
-func TestManagedWaitableResourceOwnsItsTypeClosure(t *testing.T) {
-	module := newManagedValueTestModule()
-	channel, err := makeWaitableValue(module, "Waitable<Array<2, Int>>", newVMValue("Int", int64(1)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	resource, ok := materializeManagedWaitable(channel)
-	if !ok || resource == nil {
-		t.Fatal("waitable did not materialize")
-	}
-	if resource.Type.table() == channel.Type.table() {
-		t.Fatal("managed waitable resource retained the source type table")
-	}
-	info, ok := resource.Type.WaitableInfo()
-	wantInfo, wantOK := channel.Type.WaitableInfo()
-	if !ok || !wantOK || info.Elem.String() != wantInfo.Elem.String() {
-		t.Fatalf("owned waitable type = %s, info=%+v", resource.Type, info)
-	}
-	if resource.ElemType.table() == channel.Type.table() {
-		t.Fatal("managed waitable element retained the source type table")
-	}
-}
-
-func TestManagedWaitableRollsBackIdentityWhenBackingAdmissionFails(t *testing.T) {
-	module := newManagedValueTestModule()
-	// Waitable identity publication precedes the variable-size backing record.
-	module.vm.heap.maxGuestBytes = 16
-	if _, err := makeWaitableValue(module, "Waitable<Int>", newVMValue("Int", int64(2))); err == nil {
-		t.Fatal("waitable construction unexpectedly succeeded past the guest budget")
-	}
-	stats := module.vm.heap.stats()
-	if stats.occupiedBytes != 0 || stats.reservedBytes != 0 {
-		t.Fatalf("failed waitable construction retained admission: occupied=%d reserved=%d", stats.occupiedBytes, stats.reservedBytes)
-	}
-}
-
-func TestManagedWaitableClosePreservesHostStateWhenPageWriteFails(t *testing.T) {
-	module := newManagedValueTestModule()
-	channel, err := makeWaitableValue(module, "Waitable<Int>", newVMValue("Int", int64(1)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	resource, err := waitableValueData(module, channel)
-	if err != nil || resource == nil {
-		t.Fatalf("waitable resource was not materialized: %v", err)
-	}
-	if err := module.vm.heap.release(channel.ref); err != nil {
-		t.Fatal(err)
-	}
-	if err := waitableCloseValue(module, channel); err == nil {
-		t.Fatal("close unexpectedly succeeded after identity release")
-	}
-	if resource.Closed {
-		t.Fatal("host waitable state changed after managed close failed")
 	}
 }

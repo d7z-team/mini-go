@@ -8,11 +8,11 @@
   },
   "files": {
     "images/call.json.gz": {
-      "sha256": "fd4d52f36a8f4cfd1e5316aeaec4adb28ad9420115fe396eff0299702e7e468a",
+      "sha256": "aaf1ae412ccd763bac85487e990b9ce0ec7c9dfc42765b273b6daa6bf2b0aab6",
       "kind": "image",
       "source": "source/call",
       "oracle": "independent Go and Rust execution",
-      "compiler_id": "93f796f7e3e921e75b38f42a58e7e95df2ba14cbae08ae04b1121b6ae7b5386c"
+      "compiler_id": "12150771e77c53d4f908ccb824d27c0818e5b7a1b45c2e620641349b390cf478"
     },
     "scenarios.json": {
       "sha256": "9b8984969d5663da4508a7acca1b68e11c96edc831e31ce85e0ab81c42f9d986",

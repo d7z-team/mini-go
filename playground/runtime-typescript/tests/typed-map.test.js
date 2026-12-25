@@ -26,7 +26,12 @@ function mapFixture(keyKind = PrimitiveKind.PrimitiveInt, valueKind = PrimitiveK
     key(value) {
       return {
         type: keyType,
-        kind: keyKind === PrimitiveKind.PrimitiveFloat64 ? "float" : "int",
+        kind:
+          keyKind === PrimitiveKind.PrimitiveString
+            ? "string"
+            : keyKind === PrimitiveKind.PrimitiveFloat64
+              ? "float"
+              : "int",
         value,
       };
     },
@@ -47,13 +52,48 @@ test("typed map retains payload after input mutation and segmented growth", () =
   const first = map.set(inputKey, inputValue);
   inputKey.value = 99n;
   inputValue.value = 99n;
-  assert.equal(map.get(key(4n)).value.value, 40n);
+  assert.equal(map.getValue(key(4n)).value, 40n);
   for (let index = 0; index < 300; index++) map.set(key(BigInt(index)), value(BigInt(index * 10)));
   heap.collectMajor();
   assert.equal(map.size, 300);
   assert.equal(map.entry(first.index, first.generation).value.value, 40n);
   for (let index = 0; index < 300; index++)
-    assert.equal(map.get(key(BigInt(index))).value.value, BigInt(index * 10));
+    assert.equal(map.getValue(key(BigInt(index))).value, BigInt(index * 10));
+});
+
+test("string keys resolve collisions across overwrites, reuse and collection", () => {
+  const { heap, map, key, value } = mapFixture(PrimitiveKind.PrimitiveString);
+  const encode = new TextEncoder();
+  // The first two strings have the same length and FNV-1a hash.
+  const names = [
+    "2b33ab5d",
+    "df4d09a8",
+    "",
+    "a\0b",
+    ...Array.from({ length: 72 }, (_, i) => String(i)),
+  ];
+  const expected = new Map();
+  let seed = 0xa31f080b;
+  for (let i = 0; i < 384; i++) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    const name = names[i < names.length ? i : (seed >>> 8) % names.length];
+    const bytes = encode.encode(name);
+    if (i >= names.length && (seed & 7) === 0) {
+      assert.equal(map.delete(key(bytes)), expected.delete(name));
+    } else {
+      const n = BigInt.asIntN(64, BigInt(seed) << 32n);
+      map.set(key(bytes), value(n));
+      bytes.fill(0);
+      expected.set(name, n);
+    }
+    if (i % 23 === 0) {
+      if (seed & 1) heap.collectMajor();
+      else heap.collectMinor();
+    }
+  }
+  assert.equal(map.size, expected.size);
+  for (const name of names)
+    assert.equal(map.getValue(key(encode.encode(name)))?.value, expected.get(name));
 });
 
 test("numeric iterator identities skip reinserted entries and observe updates", () => {
@@ -66,7 +106,7 @@ test("numeric iterator identities skip reinserted entries and observe updates", 
   const replacement = map.set(key(3n), value(30n));
   assert.equal(replacement.index, first.index);
   assert.notEqual(replacement.generation, first.generation);
-  map.set(key(2n), value(42n));
+  assert.deepEqual(map.set(key(2n), value(42n)), second);
   assert.equal(map.entry(snapshot[0], snapshot[1]), undefined);
   assert.equal(map.entry(snapshot[2], snapshot[3]).value.value, 42n);
   map.clear();
@@ -117,7 +157,7 @@ test("pointer keys compare by managed slot and offset after page decoding", () =
   assert.deepEqual(storageAddress(first.value), storageAddress(equivalent.value));
   map.set(first, { type: int, kind: "int", value: 41n });
   assert.equal(map.size, 1);
-  assert.equal(map.get(equivalent).value.value, 41n);
+  assert.equal(map.getValue(equivalent).value, 41n);
   map.close();
 });
 
@@ -126,11 +166,11 @@ test("float map keys preserve signed zero and independent NaN entries", () => {
   map.set(key(-0), value(1n));
   map.set(key(0), value(2n));
   assert.equal(map.size, 1);
-  assert.equal(map.get(key(-0)).value.value, 2n);
+  assert.equal(map.getValue(key(-0)).value, 2n);
   map.set(key(Number.NaN), value(3n));
   map.set(key(Number.NaN), value(4n));
   assert.equal(map.size, 3);
-  assert.equal(map.get(key(Number.NaN)), undefined);
+  assert.equal(map.getValue(key(Number.NaN)), undefined);
   assert.deepEqual([...map.entries()].map((entry) => entry.value.value).sort(), [2n, 3n, 4n]);
 });
 
@@ -144,7 +184,7 @@ test("typed map cards retain young string backing and clear releases it", () => 
   heap.collectMajor();
   map.set(key(1n), value(new TextEncoder().encode("updated")));
   heap.collectMinor();
-  assert.equal(new TextDecoder().decode(map.get(key(1n)).value.value), "updated");
+  assert.equal(new TextDecoder().decode(map.getValue(key(1n)).value), "updated");
   const occupied = heap.stats().occupiedBytes;
   map.clear();
   heap.collectMajor();
@@ -165,7 +205,7 @@ test("map allocation failure preserves the existing table before rehash publicat
   assert.equal(heap.stats().reservedBytes, before.reservedBytes);
   heap.collectMajor();
   for (let index = 0; index < 64; index++)
-    assert.equal(map.get(key(BigInt(index))).value.value, BigInt(index));
+    assert.equal(map.getValue(key(BigInt(index))).value, BigInt(index));
   map.set(key(100n), value(100n));
-  assert.equal(map.get(key(100n)).value.value, 100n);
+  assert.equal(map.getValue(key(100n)).value, 100n);
 });

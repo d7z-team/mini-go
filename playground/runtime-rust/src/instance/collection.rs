@@ -291,7 +291,20 @@ impl Instance {
         {
             return Ok(None);
         }
-        let meta = self.heap.meta(storage.root)?;
+        let index = slice
+            .start
+            .checked_add(index)
+            .ok_or_else(|| RuntimeError::new("invalid_slice", "index", "slice offset overflows"))?;
+        self.scalar_array_slot(storage.root, index, &self.element_type(typ)?)
+    }
+
+    pub(super) fn scalar_array_slot(
+        &self,
+        root: Handle,
+        index: usize,
+        expected: &TypeIdentity,
+    ) -> Result<Option<ScalarSlot>, RuntimeError> {
+        let meta = self.heap.meta(root)?;
         if !meta.initialized || meta.kind != crate::managed_storage::StoragePayloadKind::Typed {
             return Ok(None);
         }
@@ -302,10 +315,6 @@ impl Instance {
         let Some((element, layout, length)) = &array.element else {
             return Ok(None);
         };
-        let index = slice
-            .start
-            .checked_add(index)
-            .ok_or_else(|| RuntimeError::new("invalid_slice", "index", "slice offset overflows"))?;
         let stride = layout.stride as usize;
         if array.kind != wire::Array
             || layout.kind != wire::Primitive
@@ -313,7 +322,7 @@ impl Instance {
             || stride != size_of::<u64>()
             || index >= *length
             || index >= meta.payload_len as usize / stride
-            || *element != self.element_type(typ)?
+            || element != expected
         {
             return Ok(None);
         }
@@ -337,25 +346,14 @@ impl Instance {
                 .managed_maps
                 .get(root)
                 .ok_or_else(|| RuntimeError::new("invalid_map", "map", "map owner is missing"))?;
-            let identity = map.find_lane(hash, |candidate| {
+            let value_type = map.value_type.as_ref().expect("VM map owns value type");
+            let entry = map.get_value(hash, |candidate| {
                 crate::managed_map::key_equals(&self.heap, &self.types, &key, candidate)
             })?;
-            if let Some(identity) = identity {
-                let entry = map
-                    .value(identity)?
-                    .ok_or_else(|| RuntimeError::new("invalid_map", "map", "stale map entry"))?;
-                let value_type = map.value_type.as_ref().expect("VM map owns value type");
-                let decoded =
-                    self.heap
-                        .decode_map_lane(value_type, &entry.bytes, &entry.references)?;
-                return Ok((decoded, true));
-            }
-            let value_type = map
-                .value_type
-                .as_ref()
-                .expect("VM map owns value type")
-                .clone();
-            return Ok((self.zero(&value_type)?, false));
+            return match entry {
+                Some(entry) => Ok((self.heap.decode_map_lane(value_type, &entry)?, true)),
+                None => Ok((self.zero(value_type)?, false)),
+            };
         }
         if matches!(object.data, Data::Nil)
             && self
@@ -470,25 +468,12 @@ impl Instance {
             .managed_maps
             .get(root)
             .ok_or_else(|| RuntimeError::new("invalid_map", "map", "map owner is missing"))?;
-        let Some(entry) = map.entry(crate::managed_map::MapEntryIdentity {
-            index: packed as u32,
-            generation: (packed >> 32) as u32,
-        })?
-        else {
+        let Some(entry) = map.entry(packed.into())? else {
             return Ok(None);
         };
-        Ok(Some((
-            self.heap.decode_map_lane(
-                &self.types.resolve(module, &node.key)?,
-                &entry.key,
-                &entry.key_references,
-            )?,
-            self.heap.decode_map_lane(
-                &self.types.resolve(module, &node.elem)?,
-                &entry.value,
-                &entry.value_references,
-            )?,
-        )))
+        let key = self.types.resolve(module, &node.key)?;
+        let value = self.types.resolve(module, &node.elem)?;
+        entry.decode(&self.heap, &key, &value).map(Some)
     }
 
     pub(super) fn init_map_iterator(
@@ -542,61 +527,30 @@ impl Instance {
                     "iterator is not initialized",
                 )
             })?;
-        let mut found = None;
-        if let Data::Map(root) = &iterator.object.data {
-            {
-                let (module, node) = self.types.node(&iterator.object.typ)?.ok_or_else(|| {
-                    RuntimeError::new("type_error", "iterator", "missing map type")
-                })?;
-                let key_type = self.types.resolve(module, &node.key)?;
-                let value_type = self.types.resolve(module, &node.elem)?;
-                while iterator.position < iterator.entries.len() {
-                    let packed = iterator.entries[iterator.position];
-                    iterator.position += 1;
-                    let identity = crate::managed_map::MapEntryIdentity {
-                        index: packed as u32,
-                        generation: (packed >> 32) as u32,
-                    };
-                    let Some(entry) = self
-                        .managed_maps
-                        .get(*root)
-                        .expect("managed map owner remains registered")
-                        .entry(identity)?
-                    else {
-                        continue;
-                    };
-                    let key =
-                        self.heap
-                            .decode_map_lane(&key_type, &entry.key, &entry.key_references)?;
-                    let value = self.heap.decode_map_lane(
-                        &value_type,
-                        &entry.value,
-                        &entry.value_references,
-                    )?;
-                    found = Some((key, value));
-                    break;
+        let (module, node) = self
+            .types
+            .node(&iterator.object.typ)?
+            .ok_or_else(|| RuntimeError::new("type_error", "iterator", "missing map type"))?;
+        let key_type = self.types.resolve(module, &node.key)?;
+        let value_type = self.types.resolve(module, &node.elem)?;
+        if let Data::Map(root) = iterator.object.data {
+            let map = self
+                .managed_maps
+                .get(root)
+                .ok_or_else(|| RuntimeError::new("invalid_map", "map", "map owner is missing"))?;
+            while let Some(&packed) = iterator.entries.get(iterator.position) {
+                iterator.position += 1;
+                if let Some(entry) = map.entry(packed.into())? {
+                    let (key, value) = entry.decode(&self.heap, &key_type, &value_type)?;
+                    return Ok((key, value, true));
                 }
             }
         }
-        let typ = iterator.object.typ.clone();
-        let ok = found.is_some();
-        if !ok {
-            iterator.entries = Vec::new();
-            iterator.lease.take();
-        }
-        let (key, value) = match found {
-            Some(pair) => pair,
-            None => {
-                let (module, node) = self.types.node(&typ)?.ok_or_else(|| {
-                    RuntimeError::new("type_error", "iterator", "missing map type")
-                })?;
-                let key = self.types.resolve(module, &node.key)?;
-                let value = self.types.resolve(module, &node.elem)?;
-                (self.zero(&key)?, self.zero(&value)?)
-            }
-        };
-        Ok((key, value, ok))
+        iterator.entries = Vec::new();
+        iterator.lease.take();
+        Ok((self.zero(&key_type)?, self.zero(&value_type)?, false))
     }
+
     pub(super) fn slice_value(
         &mut self,
         mut object: Value,
@@ -767,15 +721,7 @@ impl Instance {
         let mut entries = Vec::with_capacity(map.len()? as usize);
         for identity in map.snapshot()? {
             if let Some(entry) = map.entry(identity)? {
-                entries.push((
-                    self.heap
-                        .decode_map_lane(&key_type, &entry.key, &entry.key_references)?,
-                    self.heap.decode_map_lane(
-                        &value_type,
-                        &entry.value,
-                        &entry.value_references,
-                    )?,
-                ));
+                entries.push(entry.decode(&self.heap, &key_type, &value_type)?);
             }
         }
         Ok(entries)
@@ -1061,8 +1007,8 @@ mod tests {
             .unwrap()
             .set_lane(
                 crate::managed_map::hash_value(&key_value).unwrap(),
-                crate::managed_map::MapValueBytes::from_prepared(key),
-                crate::managed_map::MapValueBytes::from_prepared(value),
+                || Ok(key),
+                value,
                 |candidate| candidate.bytes == key_bytes,
             )
             .unwrap();

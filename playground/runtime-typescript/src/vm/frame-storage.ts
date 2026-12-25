@@ -171,9 +171,10 @@ export class FrameStorage {
   }
 
   reset(): void {
+    this.initialized.fill(0);
+    if (this.payloadEnd === 0) return;
     for (const release of this.dynamicReleases) release?.();
     this.dynamicReleases.fill(undefined);
-    this.initialized.fill(0);
     this.payload.fill(0, this.payloadStart, this.payloadEnd);
   }
 
@@ -182,6 +183,7 @@ export class FrameStorage {
   }
 
   *allReferences(): IterableIterator<GuestHandle> {
+    if (this.payloadEnd === 0) return;
     for (let index = 0; index < this.types.length; index++) yield* this.references(index);
   }
 

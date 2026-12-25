@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/d7z-team/mini-go/compiler/types"
@@ -9,6 +10,12 @@ import (
 
 func FuzzScalarKernels(f *testing.F) {
 	f.Add(byte(types.PrimitiveInt8), byte(operatorAdd), uint64(127), uint64(1))
+	f.Add(byte(types.PrimitiveInt8), byte(operatorDiv), uint64(128), uint64(255))
+	f.Add(byte(types.PrimitiveInt64), byte(operatorDiv), uint64(1)<<63, ^uint64(0))
+	f.Add(byte(types.PrimitiveInt), byte(operatorMod), ^uint64(9), uint64(3))
+	f.Add(byte(types.PrimitiveUint64), byte(operatorDiv), ^uint64(0), uint64(3))
+	f.Add(byte(types.PrimitiveUint64), byte(operatorMod), ^uint64(0), uint64(1)<<63)
+	f.Add(byte(types.PrimitiveUint8), byte(operatorMod), uint64(42), uint64(256))
 	f.Add(byte(types.PrimitiveUint64), byte(operatorGreater), ^uint64(0), uint64(1))
 	f.Add(byte(types.PrimitiveFloat64), byte(operatorNotEqual), uint64(0x7ff8000000000000), uint64(0x8000000000000000))
 	f.Add(byte(types.PrimitiveBool), byte(operatorOr), uint64(0), uint64(1))
@@ -34,14 +41,30 @@ func FuzzScalarKernels(f *testing.F) {
 			operands:                &ir.RegisterFlow{Inputs: []ir.Operand{{Kind: ir.OperandSlot, Index: 0}, {Kind: ir.OperandSlot, Index: 1}}, Outputs: []uint32{2}},
 			preparedInstructionData: &preparedInstructionData{scalarInputs: [2]preparedScalarOperand{{register: 0}, {register: 1}}, scalarOutput: 2},
 		}
-		inst.prepareKernel()
-		if inst.kernel == kernelNone {
-			return
-		}
 		left, right = normalizeRegisterBits(left, kind), normalizeRegisterBits(right, kind)
 		if kind == types.PrimitiveBool {
 			left &= 1
 			right &= 1
+		}
+		numeric := runtimeNumericByPrimitive[kind].info.Kind
+		integerDivision := (op == operatorDiv || op == operatorMod) && (numeric == types.NumericSigned || numeric == types.NumericUnsigned)
+		if integerDivision {
+			inst.operands.Inputs[1] = ir.Operand{Kind: ir.OperandConstant}
+			inst.scalarInputs[1] = preparedScalarOperand{register: scalarImmediate, bits: right}
+		}
+		inst.prepareKernel()
+		if integerDivision && right == 0 {
+			callFrame := frame{function: &loadedFunction{}, registers: []uint64{left, right, 0}}
+			if handled, err := callFrame.executeScalar(&inst); !handled || !errors.Is(err, errIntegerDivide) {
+				t.Fatalf("kind=%d operator=%s: zero divisor returned %v", kind, op, err)
+			}
+			return
+		}
+		if inst.kernel == kernelNone {
+			if integerDivision {
+				t.Fatalf("kind=%d operator=%s: expected a kernel for nonzero divisor %x", kind, op, right)
+			}
+			return
 		}
 		var want uint64
 		for _, fast := range []bool{false, true} {

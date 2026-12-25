@@ -157,7 +157,8 @@ func (walker *runtimeValueWalker) value(value vmValue) {
 	case *vmMap:
 		if data != nil && !walker.seenMaps[data] {
 			walker.seenMaps[data] = true
-			for _, entry := range data.snapshot() {
+			entries, _ := data.snapshot()
+			for _, entry := range entries {
 				if walker.stopped {
 					return
 				}

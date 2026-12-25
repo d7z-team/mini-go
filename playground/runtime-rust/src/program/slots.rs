@@ -1,19 +1,41 @@
 use super::{Instruction, LOCAL_OUTPUT, PreparedFunction, RuntimeError, instruction_arity};
 use crate::{contract_generated as wire, loader::DecodedImage, types::TypeIdentity};
 
-pub(crate) fn scalar_word_offsets(types: &[TypeIdentity]) -> Vec<Option<usize>> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ScalarClass {
+    Bool,
+    Integer,
+    Unsigned,
+    Float,
+    Complex,
+}
+
+impl ScalarClass {
+    pub(crate) fn of(typ: &TypeIdentity) -> Option<Self> {
+        let TypeIdentity::Primitive(kind) = typ else {
+            return None;
+        };
+        match *kind {
+            wire::PrimitiveBool => Some(Self::Bool),
+            wire::PrimitiveInt..=wire::PrimitiveInt64 => Some(Self::Integer),
+            wire::PrimitiveUint..=wire::PrimitiveUintptr => Some(Self::Unsigned),
+            wire::PrimitiveFloat32 | wire::PrimitiveFloat64 => Some(Self::Float),
+            wire::PrimitiveComplex64 | wire::PrimitiveComplex128 => Some(Self::Complex),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn words(self) -> usize {
+        if self == Self::Complex { 2 } else { 1 }
+    }
+}
+
+fn scalar_word_offsets(types: &[TypeIdentity]) -> Vec<Option<usize>> {
     let mut offset = 0;
     types
         .iter()
         .map(|typ| {
-            let TypeIdentity::Primitive(kind) = typ else {
-                return None;
-            };
-            let width = match *kind {
-                wire::PrimitiveBool | wire::PrimitiveInt..=wire::PrimitiveFloat64 => 1,
-                wire::PrimitiveComplex64 | wire::PrimitiveComplex128 => 2,
-                _ => return None,
-            };
+            let width = ScalarClass::of(typ)?.words();
             let at = offset;
             offset += width;
             (width == 1).then_some(at)
@@ -40,9 +62,12 @@ pub(super) fn prepare_memory_operations(
                 2 => &function.local_types[index],
                 _ => &constants[index],
             };
-            let store = matches!(function.code[pc], Instruction::StoreIndirect);
+            let store = matches!(
+                function.code[pc],
+                Instruction::StoreIndirect | Instruction::StoreIndex
+            );
             let output_type = if store {
-                let Some(input) = inputs.get(1) else {
+                let Some(input) = inputs.last() else {
                     return Ok(None);
                 };
                 match input.kind {
@@ -61,7 +86,10 @@ pub(super) fn prepare_memory_operations(
                     &function.slot_types[index]
                 }
             };
-            if scalar_word_offsets(std::slice::from_ref(output_type))[0].is_none() {
+            let TypeIdentity::Primitive(primitive) = output_type else {
+                return Ok(None);
+            };
+            if ScalarClass::of(output_type).map(ScalarClass::words) != Some(1) {
                 return Ok(None);
             }
             let scalar = |element: &TypeIdentity| -> Result<bool, RuntimeError> {
@@ -102,17 +130,25 @@ pub(super) fn prepare_memory_operations(
                     MemoryAccess::Field(offset)
                 }
                 _ => match function.code[pc] {
-                    Instruction::LoadIndex => match types.storage_layout(typ)? {
-                        Some(StorageTypeLayout::Array { element, length }) if scalar(&element)? => {
-                            MemoryAccess::Array { length, stride: 8 }
+                    Instruction::LoadIndex | Instruction::StoreIndex => {
+                        match types.storage_layout(typ)? {
+                            Some(StorageTypeLayout::Array { element, length })
+                                if !store && scalar(&element)? =>
+                            {
+                                MemoryAccess::Array { length, stride: 8 }
+                            }
+                            Some(StorageTypeLayout::Slice { _element: element })
+                                if scalar(&element)? && (!store || element == *output_type) =>
+                            {
+                                if store {
+                                    MemoryAccess::SliceStore
+                                } else {
+                                    MemoryAccess::SliceLoad
+                                }
+                            }
+                            _ => return Ok(None),
                         }
-                        Some(StorageTypeLayout::Slice { _element: element })
-                            if scalar(&element)? =>
-                        {
-                            MemoryAccess::Slice { stride: 8 }
-                        }
-                        _ => return Ok(None),
-                    },
+                    }
                     Instruction::Len | Instruction::Cap => match types.storage_layout(typ)? {
                         Some(StorageTypeLayout::Array { length, .. }) => {
                             MemoryAccess::Constant(length)
@@ -139,9 +175,6 @@ pub(super) fn prepare_memory_operations(
                     }
                     _ => return Ok(None),
                 },
-            };
-            let TypeIdentity::Primitive(primitive) = output_type else {
-                return Ok(None);
             };
             Ok(Some(PreparedMemoryOperation {
                 access,

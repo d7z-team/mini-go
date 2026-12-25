@@ -59,19 +59,19 @@ func (l *lowerer) lowerMapIndexOKExpression(expr ast.Expression, scope *funcScop
 		l.add("hirgen.map.index_ok.missing", "map index-ok expression requires object and index", expr.Span)
 		return ir.Expression{}, false
 	}
-	objectType := l.expressionType(*expr.Operand, scope)
-	if _, _, ok := l.mapKeyValueTypes(objectType); !ok {
+	keyType, _, ok := l.mapKeyValueTypes(l.expressionType(*expr.Operand, scope))
+	if !ok {
 		l.add("hirgen.map.index_ok.type", "map index-ok expression requires map operand", expr.Span)
 		return ir.Expression{}, false
 	}
-	if !l.validateMapKeyComparable(objectType, expr.Span) {
+	if !l.validateMapKeyComparable(keyType, expr.Span) {
 		return ir.Expression{}, false
 	}
 	operand, ok := l.lowerOperand(expr, scope)
 	if !ok {
 		return ir.Expression{}, false
 	}
-	index, ok := l.lowerIndexExpression(*expr.Index, l.mapIndexKeyType(*expr.Operand, scope), scope)
+	index, ok := l.lowerIndexExpression(*expr.Index, keyType, scope)
 	if !ok {
 		return ir.Expression{}, false
 	}
