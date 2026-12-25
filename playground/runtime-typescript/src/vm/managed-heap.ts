@@ -554,22 +554,35 @@ export class ManagedHeap {
   }
 
   read(handle: GuestHandle, offset = 0, length?: number): Uint8Array {
+    return this.byteRange(handle, offset, length, true);
+  }
+
+  /** Borrow only until the next safepoint. */
+  borrow(handle: GuestHandle, offset: number, length: number): Uint8Array {
+    return this.byteRange(handle, offset, length, false);
+  }
+
+  private byteRange(
+    handle: GuestHandle,
+    offset: number,
+    length: number | undefined,
+    copy: boolean,
+  ): Uint8Array {
     const segment = this.validate(handle);
     const index = handle.slot & 1023;
     const count = length ?? segment.size[index]! - offset;
     this.checkRange(segment, index, offset, count);
     const start = segment.offset[index]! + offset;
-    return this.pages[segment.page[index]!]!.bytes.slice(start, start + count);
+    const page = this.pages[segment.page[index]!]!.bytes;
+    return copy ? page.slice(start, start + count) : page.subarray(start, start + count);
+  }
+
+  publishBorrow(handle: GuestHandle, offset: number, length: number): void {
+    this.dirtyRegion(this.validate(handle), handle.slot & 1023, offset, length);
   }
 
   readInto(handle: GuestHandle, offset: number, destination: Uint8Array): void {
-    const segment = this.validate(handle);
-    const index = handle.slot & 1023;
-    this.checkRange(segment, index, offset, destination.byteLength);
-    const start = segment.offset[index]! + offset;
-    destination.set(
-      this.pages[segment.page[index]!]!.bytes.subarray(start, start + destination.byteLength),
-    );
+    destination.set(this.borrow(handle, offset, destination.byteLength));
   }
 
   write(handle: GuestHandle, payload: Uint8Array, offset = 0): void {

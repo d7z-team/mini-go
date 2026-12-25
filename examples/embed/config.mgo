@@ -1,0 +1,26 @@
+package main
+
+import (
+	_ "embed"
+	"encoding/json"
+	"fmt"
+)
+
+//go:embed config.json
+var data []byte
+
+type Config struct {
+	Name string `json:"name"`
+	Workers int `json:"workers"`
+}
+
+func main() {
+	var config Config
+	if err := json.Unmarshal(data, &config); err != nil {
+		panic(err)
+	}
+	if config.Name != "mini-go" || config.Workers != 4 {
+		panic("unexpected embedded config")
+	}
+	fmt.Println(config.Name, "workers:", config.Workers)
+}

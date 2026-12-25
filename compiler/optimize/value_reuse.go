@@ -104,7 +104,7 @@ func scalarExpressionNumber(expression hir.Expression, table *types.TypeTable, p
 
 func (facts *functionFacts) reuseFunctionValues(table *types.TypeTable) {
 	function := facts.function
-	if function.Assembly || len(function.Body) == 0 {
+	if len(function.Body) == 0 {
 		return
 	}
 	body := function.Body

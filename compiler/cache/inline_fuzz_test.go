@@ -10,6 +10,11 @@ import (
 
 func FuzzInlineBodyRecords(f *testing.F) {
 	f.Add(encodeInlineFunction(&hir.Function{ID: "seed"}))
+	f.Add(encodeInlineFunction(&hir.Function{ID: "wrapper", Body: []hir.Statement{{
+		Kind: hir.StmtExpr, Expr: hir.Expression{
+			Kind: hir.ExprCallDirect, ModulePath: "lib", Function: "work", CallSite: &hir.Location{File: "main.mgo", Line: 5, Column: 12},
+		},
+	}}}))
 	f.Add([]byte{1, 255})
 	f.Add([]byte{})
 	f.Fuzz(func(t *testing.T, data []byte) {

@@ -936,7 +936,7 @@ pub struct Heap {
 }
 
 pub struct HeapState {
-    storage: StorageWorkerPool,
+    pub(crate) storage: StorageWorkerPool,
     type_registry: RwLock<Option<Arc<TypeRegistry>>>,
     type_registry_revision: AtomicUsize,
     worker_id: usize,
@@ -1880,23 +1880,13 @@ impl Heap {
             });
         }
         let pointer_root = address.root;
-        let mut compact_bytes = false;
-        if let Ok(metadata) = self.meta(address.root) {
-            compact_bytes = metadata.kind == crate::managed_storage::StoragePayloadKind::RawBytes;
-            if !compact_bytes
-                && metadata.typ == Some(crate::types::TypeIdentity::Any)
-                && metadata.payload_len == 24
-            {
-                let mut descriptor = [0_u8; 24];
-                self.read_storage_into(address.root, 0, &mut descriptor)?;
-                compact_bytes = descriptor[4..8] == crate::managed_storage::VALUE_REF.to_le_bytes()
-                    && descriptor[20..24] == crate::managed_storage::VALUE_REF_BYTES.to_le_bytes();
-            }
-        }
+        let metadata = self.meta(address.root).ok();
+        let mut compact_bytes = match &metadata {
+            Some(m) => self.byte_backing(address.root, m)?.is_some(),
+            None => false,
+        };
         let mut offset = 0_u64;
-        let mut view_type = self
-            .meta(address.root)
-            .ok()
+        let mut view_type = metadata
             .and_then(|meta| meta.typ)
             .unwrap_or(crate::types::TypeIdentity::Any);
         // A reflected field keeps the compact numeric location of its
@@ -2075,6 +2065,30 @@ impl Heap {
                 .into_iter()
                 .collect(),
         })
+    }
+
+    /// Resolve a byte payload stored directly or through a dynamic descriptor.
+    pub(crate) fn byte_backing(
+        &self,
+        handle: Handle,
+        meta: &StorageObjectMeta,
+    ) -> Result<Option<Handle>, RuntimeError> {
+        if meta.kind == crate::managed_storage::StoragePayloadKind::RawBytes {
+            return Ok(Some(handle));
+        }
+        if meta.typ != Some(crate::types::TypeIdentity::Any) || meta.payload_len != 24 {
+            return Ok(None);
+        }
+        let mut descriptor = [0_u8; 24];
+        self.read_storage_into(handle, 0, &mut descriptor)?;
+        if descriptor[4..8] != crate::managed_storage::VALUE_REF.to_le_bytes()
+            || descriptor[20..24] != crate::managed_storage::VALUE_REF_BYTES.to_le_bytes()
+        {
+            return Ok(None);
+        }
+        Ok(Some(StorageRef::from_payload_identity(u64::from_le_bytes(
+            descriptor[8..16].try_into().unwrap(),
+        ))))
     }
 
     pub(crate) fn compact_byte_width(
@@ -4789,25 +4803,11 @@ impl Heap {
         if metadata.kind == crate::managed_storage::StoragePayloadKind::Record {
             return Ok(None);
         }
-        let storage_handle = if flags == POINTER_COMPACT_BYTES
-            && metadata.kind == crate::managed_storage::StoragePayloadKind::RawBytes
-        {
-            handle
-        } else if flags == POINTER_COMPACT_BYTES
-            && metadata.typ == Some(crate::types::TypeIdentity::Any)
-            && metadata.payload_len == 24
-        {
-            let mut descriptor = [0_u8; 24];
-            self.read_storage_into(handle, 0, &mut descriptor)?;
-            if descriptor[4..8] == crate::managed_storage::VALUE_REF.to_le_bytes()
-                && descriptor[20..24] == crate::managed_storage::VALUE_REF_BYTES.to_le_bytes()
-            {
-                StorageRef::from_payload_identity(u64::from_le_bytes(
-                    descriptor[8..16].try_into().unwrap(),
-                ))
-            } else {
+        let storage_handle = if flags == POINTER_COMPACT_BYTES {
+            let Some(backing) = self.byte_backing(handle, &metadata)? else {
                 return Ok(None);
-            }
+            };
+            backing
         } else {
             handle
         };
@@ -4868,26 +4868,8 @@ impl Heap {
             let width = u32::try_from(bytes.len()).map_err(|_| {
                 RuntimeError::new("allocation_limit", "pointer", "byte view overflows")
             })?;
-            let storage_handle = if metadata.kind
-                == crate::managed_storage::StoragePayloadKind::RawBytes
-            {
-                handle
-            } else if metadata.typ == Some(crate::types::TypeIdentity::Any)
-                && metadata.payload_len == 24
-            {
-                let mut descriptor = [0_u8; 24];
-                self.read_storage_into(handle, 0, &mut descriptor)?;
-                if descriptor[4..8] == crate::managed_storage::VALUE_REF.to_le_bytes()
-                    && descriptor[20..24] == crate::managed_storage::VALUE_REF_BYTES.to_le_bytes()
-                {
-                    StorageRef::from_payload_identity(u64::from_le_bytes(
-                        descriptor[8..16].try_into().unwrap(),
-                    ))
-                } else {
-                    return Ok(false);
-                }
-            } else {
-                handle
+            let Some(storage_handle) = self.byte_backing(handle, &metadata)? else {
+                return Ok(false);
             };
             if u64::from(offset) + u64::from(width) > u64::from(self.storage_size(storage_handle)?)
             {

@@ -1,12 +1,10 @@
 package language
 
 import (
-	"strconv"
 	"strings"
 
 	check "github.com/d7z-team/mini-go/compiler/semantic"
 	"github.com/d7z-team/mini-go/compiler/types"
-	"github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
 func (e *Engine) Diagnostics(uri DocumentURI, previousResultID string) DiagnosticReport {
@@ -89,20 +87,6 @@ func (e *Engine) References(uri DocumentURI, position Position, includeDeclarati
 }
 
 func (e *Engine) Hover(uri DocumentURI, position Position) *Hover {
-	if doc, ok := e.snapshot.documents[uri]; ok {
-		if offset, err := doc.Index.Offset(position); err == nil {
-			pkg := e.snapshot.packages[e.snapshot.analysisModule(doc)]
-			if _, word := assemblyContext(pkg, doc.Identity.Path, offset); word != nil {
-				code, _ := bytecode.ParseOpcode(word.Name)
-				if op, ok := bytecode.OpcodeSpecFor(code); ok {
-					item := instructionCompletion(op)
-					selected, _ := doc.Index.Range(word.NameID.Span.Start.Offset, word.NameID.Span.End.Offset)
-					signature := "```text\n" + item.Label + " " + item.Detail + "\n```"
-					return &Hover{Contents: MarkupContent{Kind: "markdown", Value: signature + "\n\n" + item.Documentation.Value}, Range: &selected}
-				}
-			}
-		}
-	}
 	occurrence, ok := e.occurrence(uri, position)
 	if !ok {
 		return nil
@@ -116,7 +100,7 @@ func (e *Engine) Hover(uri DocumentURI, position Position) *Hover {
 		key = info.ModulePath + "#" + detail
 	}
 	if op, ok := info.Instructions[key]; ok {
-		detail = "asm op " + op.Key + " " + types.FormatSignature(info.TypeTable, op.Signature()) + " cost " + strconv.Itoa(int(op.Cost))
+		detail = "asm op " + op.Key + " " + types.FormatSignature(info.TypeTable, op.Signature())
 	} else if _, sig := e.functionDecl(occurrence.Key); sig != "" {
 		detail = "func " + sig
 	} else if typ := typeLabel(info, occurrence.Type); typ != "" {
@@ -125,9 +109,6 @@ func (e *Engine) Hover(uri DocumentURI, position Position) *Hover {
 		detail += " " + occurrence.TypeText
 	}
 	markdown := "```go\n" + detail + "\n```"
-	if ops := info.AssemblyFunctions[occurrence.Object]; len(ops) > 0 {
-		markdown += "\n\nRequires: " + strings.Join(ops, ", ")
-	}
 	if documentation := e.documentation(occurrence); documentation != "" {
 		markdown += "\n\n" + documentation
 	}

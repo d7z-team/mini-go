@@ -325,7 +325,6 @@ func (l *lowerer) lowerFuncDecl(decl ast.Decl, overrideID string) (ir.Function, 
 		id = methodID(l.methodReceiverType(decl.Func.Receiver.Type), name)
 	}
 	fn := ir.Function{
-		Assembly: decl.Func.Assembly, RequiredOps: l.semantic.AssemblyFunctions[l.semantic.Functions[decl.Func.NodeID]],
 		ID:          id,
 		Name:        name,
 		Declaration: hirLocationPtr(decl.Span),
@@ -458,7 +457,7 @@ func (l *lowerer) childScope(parent *funcScope) *funcScope {
 	child.resultTypes = append([]types.TypeRef(nil), parent.resultTypes...)
 	child.expectedReturns = parent.expectedReturns
 	child.labelPrefix = parent.labelPrefix
-	child.yieldExit, child.yieldTypes, child.yieldTargets = parent.yieldExit, parent.yieldTypes, parent.yieldTargets
+
 	child.rangeReturn = parent.rangeReturn
 	return &child
 }

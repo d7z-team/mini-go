@@ -12,23 +12,6 @@ func (l *lowerer) lowerStatement(stmt ast.Statement, scope *funcScope) ([]ir.Sta
 		stmt.Expr = &stmt.Expr.Args[0]
 	}
 	switch stmt.Kind {
-	case ast.StmtYield:
-		if scope.yieldExit == "" {
-			l.add("hirgen.asm.yield", "yield requires an assembly expression", stmt.Span)
-			return nil, false
-		}
-		pre, values, ok := l.lowerReturnValueList(stmt.Results, scope.yieldTypes, scope)
-		if !ok {
-			return nil, false
-		}
-		if len(values) > 0 {
-			if len(values) == 1 {
-				pre = append(pre, ir.Statement{Kind: ir.StmtStoreResults, Expr: values[0], Targets: scope.yieldTargets})
-			} else {
-				pre = append(pre, ir.Statement{Kind: ir.StmtStoreValues, Values: values, Targets: scope.yieldTargets})
-			}
-		}
-		return append(pre, ir.Statement{Kind: ir.StmtJump, Label: scope.yieldExit}), true
 	case ast.StmtDecl:
 		if len(stmt.Decls) == 0 {
 			l.add("hirgen.stmt.decl.missing", "missing declaration statement", stmt.Span)

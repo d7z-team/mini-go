@@ -9,6 +9,12 @@ import (
 	"github.com/d7z-team/mini-go/compiler/types"
 )
 
+func recordCallSite(call *ir.Expression, span source.Span) {
+	if call.Kind == ir.ExprCallDirect && call.CallSite == nil {
+		call.CallSite = hirLocationPtr(span)
+	}
+}
+
 func (l *lowerer) lowerReceiveExpression(expr ast.Expression, scope *funcScope, twoValue bool) (ir.Expression, bool) {
 	operand, ok := l.lowerOperand(expr, scope)
 	if !ok {
@@ -274,7 +280,7 @@ func (l *lowerer) lookupFunctionValueParamTypes(name string, scope *funcScope) (
 
 func hirResultCount(expr ir.Expression) int {
 	switch expr.Kind {
-	case ir.ExprBlock, ir.ExprCallDirect, ir.ExprPrimitive, ir.ExprCallValue, ir.ExprCallInterface:
+	case ir.ExprBlock, ir.ExprCallDirect, ir.ExprInstruction, ir.ExprPrimitive, ir.ExprCallValue, ir.ExprCallInterface:
 		return expr.ResultCount
 	case ir.ExprChanRecvOK:
 		return 2

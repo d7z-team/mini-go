@@ -108,8 +108,6 @@ type parser struct {
 	syncCount   int
 	nestLevel   int
 	noComposite int
-	assembly    bool
-	yieldBlock  bool
 	limits      Limits
 	diagLimited bool
 }
@@ -214,27 +212,7 @@ func (p *parser) parseDecl(packageScope bool) []ast.Decl {
 		p.advance()
 		d := &ast.InstructionDecl{NameID: identifier(p.expectIdentToken("parser.asm.name", "expected instruction name"))}
 		d.Params, d.Results = p.parseSignature()
-		open := p.expect(token.Lbrace, "parser.asm.block", "expected {")
-		for !p.at(token.Rbrace) && !p.at(token.EOF) {
-			before := p.pos
-			clause := p.expectIdentToken("parser.asm.clause", "expected constraint")
-			args := p.parseExpressionListUntil(token.Semicolon, token.Rbrace, token.EOF)
-			d.Clauses = append(d.Clauses, ast.Expression{Kind: ast.ExprInstruction, Name: clause.Lexeme, Args: args, Span: spanJoin(clause.Span, p.previous().Span)})
-			p.expectSeparator(token.Rbrace)
-			p.ensureProgress(before, "parser.progress.asm", declStart)
-		}
-		end := p.expect(token.Rbrace, "parser.asm.block", "expected }")
-		d.Block = spanJoin(open.Span, end.Span)
-		return []ast.Decl{{Kind: ast.DeclInstruction, Span: spanJoin(start.Span, end.Span), Instruction: d}}
-	}
-	if packageScope && p.current().Lexeme == "asm" && p.peek(1).Kind == token.Func {
-		start := p.advance()
-		p.assembly = true
-		decl := p.parseFuncDecl()
-		p.assembly = false
-		decl.Span.Start = start.Span.Start
-		decl.Func.Assembly = true
-		return []ast.Decl{decl}
+		return []ast.Decl{{Kind: ast.DeclInstruction, Span: spanJoin(start.Span, p.previous().Span), Instruction: d}}
 	}
 	switch p.current().Kind {
 	case token.Import:

@@ -1,7 +1,14 @@
 package main
 
-import "test/inline/lib"
+import (
+	"test/inline/lib"
+	"test/inline/state"
+)
 
 func Run() int {
-	return lib.Add(20, 21)
+	sum := lib.Add(20, 21)
+	if state.N != 1 {
+		panic("library initialization count")
+	}
+	return sum
 }

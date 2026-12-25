@@ -1,15 +1,18 @@
 package main
 
-import "vm/asm"
+import (
+	"vm/asm"
+	"vm/asm/ops"
+)
 
-asm func firstWord(state [8]uint32, data []byte) uint32 {
-	digest := sha256_compress state, data
+func firstWord(state [8]uint32, data []byte) uint32 {
+	digest := asm ops.sha256_compress state, data
 	return digest[0]
 }
 
-asm func locate(state [8]uint32, data []byte) int {
+func locate(state [8]uint32, data []byte) int {
 	key := byte(firstWord(state, data))
-	offset := find_byte "ABCD", 0, 4, key
+	offset := asm ops.find_byte "ABCD", key
 	return 40 + offset
 }
 
@@ -18,15 +21,12 @@ func Main() int {
 	data := make([]byte, 64)
 	data[0] = 0x80
 	switch {
-		case asm.Has(locate):
+		case asm.Has(ops.sha256_compress, ops.find_byte):
 			return locate(state, data)
-		case asm.Has(firstWord):
+		case asm.Has(ops.sha256_compress):
 			return int(byte(firstWord(state, data)))
-		case asm.Has("find_byte"):
-			return asm {
-				offset := find_byte "DCBA", 0, 4, 'B'
-				yield offset
-			}
+		case asm.Has(ops.find_byte):
+			return asm ops.find_byte "DCBA", 'B'
 	}
 	return 17
 }

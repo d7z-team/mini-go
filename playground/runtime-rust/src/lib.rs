@@ -1,7 +1,5 @@
 //! Mini-Go runtime contracts and execution primitives.
 #![forbid(unsafe_code)]
-#[cfg(test)]
-extern crate self as mini_go;
 
 #[cfg(feature = "dap")]
 pub mod dap;
@@ -13,8 +11,13 @@ mod transport;
 pub use dap::DebugSession;
 
 mod instructions;
-pub use instance::instructions::OpFrame;
+mod standard;
+#[rustfmt::skip]
+mod standard_generated;
+pub use instance::instructions::{OpFrame, Operand};
 pub use instructions::{InstructionBinding, InstructionSet, InstructionSpec};
+pub use managed_storage::StorageRef;
+pub use value::{Data as OperandData, Value as OperandValue};
 pub mod contract;
 #[rustfmt::skip]
 pub mod contract_generated;

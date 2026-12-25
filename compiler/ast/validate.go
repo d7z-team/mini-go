@@ -88,9 +88,6 @@ func validateDecl(decl Decl, seen map[string]struct{}, add func(string, string, 
 		d := decl.Instruction
 		validateNamedDecl("instruction", d.NameID.Text, decl.Span, seen, add)
 		validateFuncSignature(FuncDecl{Params: d.Params, Results: d.Results}, add)
-		for _, clause := range d.Clauses {
-			validateExpression(clause, add)
-		}
 	case DeclFunc:
 		name := strings.TrimSpace(decl.Func.Name)
 		if decl.Func.Receiver != nil && name != "_" {

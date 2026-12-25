@@ -31,7 +31,6 @@ type PackageData struct {
 	FunctionEffects    []FunctionEffect         `json:"function_effects,omitempty"`
 	InlineHashes       []InlineFingerprint      `json:"inline_hashes,omitempty"`
 	InlineDependencies []InlineDependency       `json:"inline_dependencies,omitempty"`
-	AssemblyExports    []AssemblyExport         `json:"assembly_exports,omitempty"`
 	InlineBodies       []byte                   `json:"inline_bodies,omitempty"`
 	Format             string                   `json:"format"`
 	Version            int                      `json:"version"`
@@ -60,8 +59,11 @@ type (
 	}
 )
 
+// EffectKey distinguishes the effect summary from the body of the same function.
+func EffectKey(function string) string { return "@effects/" + function }
+
 func (effect FunctionEffect) Fingerprint() InlineFingerprint {
-	key := "@effects/" + effect.Function
+	key := EffectKey(effect.Function)
 	var raw [4]byte
 	binary.LittleEndian.PutUint32(raw[:], effect.Effects)
 	return InlineFingerprint{Function: key, Hash: inlineRecordHash(key, raw[:])}
@@ -82,13 +84,7 @@ type InlineDependency struct {
 	Hash string `json:"hash"`
 }
 
-type AssemblyExport struct {
-	ID          string   `json:"id"`
-	RequiredOps []string `json:"required_ops,omitempty"`
-}
-
 type GenericTemplate struct {
-	RequiredOps []string               `json:"required_ops,omitempty"`
 	DeclID      types.DeclID           `json:"decl_id"`
 	Kind        string                 `json:"kind"`
 	Name        string                 `json:"name"`
@@ -266,13 +262,14 @@ func (p *PackageData) SetInlineBodies(functions []hir.Function) error {
 	var encoded []byte
 	hashes := make([]InlineFingerprint, 0, len(functions))
 	seen := make(map[string]bool, len(functions))
-	for _, function := range functions {
+	for i := range functions {
+		function := &functions[i]
 		if function.ID == "" || seen[function.ID] {
 			return errors.New("invalid inline function identity")
 		}
 		seen[function.ID] = true
 		start := len(encoded)
-		encoded = append(encoded, encodeInlineFunction(&function)...)
+		encoded = append(encoded, encodeInlineFunction(function)...)
 		hashes = append(hashes, InlineFingerprint{Function: function.ID, End: len(encoded), Hash: inlineRecordHash(function.ID, encoded[start:])})
 	}
 	p.InlineBodies, p.InlineHashes = encoded, hashes
@@ -287,12 +284,9 @@ func (p PackageData) InlineFunctions() ([]hir.Function, error) {
 	functions := make([]hir.Function, 0, len(p.InlineHashes))
 	start := 0
 	for _, fingerprint := range p.InlineHashes {
-		function, err := decodeInlineFunction(p.InlineBodies[start:fingerprint.End])
+		function, err := decodeInlineBody(fingerprint.Function, p.InlineBodies[start:fingerprint.End])
 		if err != nil {
-			return nil, fmt.Errorf("decode inline body: %w", err)
-		}
-		if function.ID != fingerprint.Function {
-			return nil, errors.New("inline body fingerprint mismatch")
+			return nil, err
 		}
 		functions = append(functions, function)
 		start = fingerprint.End
@@ -313,18 +307,23 @@ func (p PackageData) InlineFunction(id string) (hir.Function, bool, error) {
 			if inlineRecordHash(id, data) != fingerprint.Hash {
 				return hir.Function{}, false, errors.New("inline body fingerprint mismatch")
 			}
-			fn, err := decodeInlineFunction(data)
-			if err != nil {
-				return hir.Function{}, false, err
-			}
-			if fn.ID != id {
-				return hir.Function{}, false, errors.New("inline body fingerprint mismatch")
-			}
-			return fn, true, nil
+			fn, err := decodeInlineBody(id, data)
+			return fn, err == nil, err
 		}
 		start = fingerprint.End
 	}
 	return hir.Function{}, false, nil
+}
+
+func decodeInlineBody(id string, data []byte) (hir.Function, error) {
+	fn, err := decodeInlineFunction(data)
+	if err != nil {
+		return hir.Function{}, fmt.Errorf("decode inline body: %w", err)
+	}
+	if fn.ID != id {
+		return hir.Function{}, errors.New("inline body fingerprint mismatch")
+	}
+	return fn, nil
 }
 
 func (p PackageData) validateInlineRecords() error {

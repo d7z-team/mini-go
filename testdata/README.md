@@ -9,7 +9,7 @@
 | --- | --- | --- |
 | [syntax](syntax/) | 解析、恢复、格式化、fuzz 与 [Go 差分语料](syntax/oracle/README.md)，其中 [vm](syntax/oracle/vm/) 也是执行镜像的源码 | — |
 | [runtime](runtime/) | 源码、[执行预期](runtime/execution_expected.json)、字节码、内存与步数用例 | 执行和标准库镜像、状态观察值 `state.json`、字节码样本 `wire.json` |
-| [asm](asm/source/main.mgo) | [库指令](asm/source/ops/ops.mgo)、泛型封装、分块与回退 | 三端绑定及 O0、O1、O2 镜像 |
+| [asm](asm/source/main.mgo) | [库指令](asm/source/ops/ops.mgo)与标准指令混合查询、泛型封装、数组指针和重叠存储 | 三端绑定及 O0、O1、O2 镜像 |
 | [debug](debug/) | 源码与[断点预期](debug/breakpoint.json) | 镜像、替换镜像、符号与源码映射 |
 
 ## RPC 与宿主

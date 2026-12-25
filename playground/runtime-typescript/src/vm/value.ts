@@ -564,6 +564,10 @@ export class TypeRegistry {
     }
   }
 
+  get nodeCount(): number {
+    return this.nodes.size;
+  }
+
   typeNodes(): Iterable<TypeNode> {
     return this.nodes.values();
   }

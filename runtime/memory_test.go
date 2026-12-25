@@ -423,6 +423,14 @@ func TestManagedLedgerSharesControlAndPayloadBudget(t *testing.T) {
 	if err := machine.chargeAllocationBytes(1); err == nil {
 		t.Fatal("control allocation exceeded the shared guest budget")
 	}
+	if !machine.acquireSlice() {
+		t.Fatal("worker could not acquire slice")
+	}
+	err = machine.chargeAllocationBytes(1)
+	machine.releaseSlice()
+	if !errors.Is(err, errManagedCollection) {
+		t.Fatalf("worker admission under pressure = %v, want collection at safepoint", err)
+	}
 	machine.releaseAllocationBytes(32)
 	if err := machine.chargeAllocationBytes(1); err != nil {
 		t.Fatal("released control storage did not return to the shared budget:", err)

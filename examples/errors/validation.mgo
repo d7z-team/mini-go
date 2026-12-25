@@ -1,0 +1,30 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+)
+
+type FieldError struct {
+	Field string
+}
+
+func (e *FieldError) Error() string {
+	return "missing " + e.Field
+}
+
+func createUser(name string) error {
+	if name == "" {
+		return fmt.Errorf("create user: %w", &FieldError{Field: "name"})
+	}
+	return nil
+}
+
+func main() {
+	err := createUser("")
+	var field *FieldError
+	if !errors.As(err, &field) || field.Field != "name" {
+		panic("expected a missing name")
+	}
+	fmt.Println(err)
+}

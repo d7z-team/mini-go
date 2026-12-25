@@ -1,0 +1,28 @@
+package main
+
+func ignore(value bool) int { return 7 }
+
+func both(first, second bool) bool { return first && second }
+
+type box struct{ value any }
+
+func check(value any, unused bool) {
+	defer func() {
+		if recover() != nil {
+			println("recovered")
+		}
+	}()
+	if unused {
+		println(ignore(value == value))
+	} else {
+		wrapped := box{value}
+		println(both(false, wrapped != wrapped))
+	}
+}
+
+func main() {
+	check(1, true)
+	check([]int{1}, true)
+	check(1, false)
+	check([]int{1}, false)
+}

@@ -138,7 +138,7 @@ func validateSlotTypes(function Function, operations []Instruction, refs artifac
 		case OpExtension:
 			c := refs.instructions[operation.Payload.(ExtensionPayload).Index]
 			for i, in := range c.Inputs {
-				if !relations.Identical(input(i), in.Type).OK || in.Immediate && operands.Inputs[i].Kind != OperandConstant {
+				if !relations.Identical(input(i), in).OK {
 					return fmt.Errorf("instruction %d: invalid input %d for %s", pc, i, c.Key)
 				}
 			}

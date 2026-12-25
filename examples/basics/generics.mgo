@@ -1,0 +1,28 @@
+package main
+
+import (
+	"fmt"
+	"slices"
+)
+
+// comparable 允许用 T 作为 map 的键。保留元素首次出现的顺序。
+func unique[T comparable](items []T) []T {
+	seen := make(map[T]bool)
+	var result []T
+	for _, item := range items {
+		if !seen[item] {
+			seen[item] = true
+			result = append(result, item)
+		}
+	}
+	return result
+}
+
+func main() {
+	tags := unique([]string{"go", "vm", "go"})
+	ids := unique([]int{3, 1, 3, 2})
+	if !slices.Equal(tags, []string{"go", "vm"}) || !slices.Equal(ids, []int{3, 1, 2}) {
+		panic("unexpected order")
+	}
+	fmt.Println(tags, ids)
+}

@@ -54,6 +54,7 @@ func (l *lowerer) lowerCompoundAssign(stmt ast.Statement, scope *funcScope) ([]i
 		if !lowered {
 			return nil, false
 		}
+		recordCallSite(&value, stmt.Span)
 		out := append([]ir.Statement(nil), plan.prelude...)
 		out = append(out, plan.store(value))
 		return out, true

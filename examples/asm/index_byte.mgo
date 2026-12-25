@@ -1,0 +1,31 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+	"vm/asm"
+	"vm/asm/ops"
+)
+
+func indexByte(s string, key byte) int {
+	if asm.Has(ops.find_byte) {
+		return asm ops.find_byte s, key
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] == key {
+			return i
+		}
+	}
+	return -1
+}
+
+func main() {
+	short := indexByte("id=42", '=')
+	// indexByte 返回字节偏移，汉字占多个字节。
+	prefix := strings.Repeat("名", 3000)
+	long := indexByte(prefix + "=42", '=')
+	if short != 2 || long != len(prefix) || indexByte("id", '=') != -1 {
+		panic("unexpected separator position")
+	}
+	fmt.Println("separator positions:", short, long)
+}

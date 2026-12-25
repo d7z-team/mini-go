@@ -1,0 +1,31 @@
+package main
+
+import (
+	"context"
+	"fmt"
+)
+
+func main() {
+	ctx, cancel := context.WithCancel(context.Background())
+	jobs := make(chan int)
+	stopped := make(chan error)
+	go func() {
+		for id := 1; ; id++ {
+			select {
+				case jobs <- id:
+				case <-ctx.Done():
+					stopped <- ctx.Err()
+					return
+			}
+		}
+	}()
+
+	first, second := <-jobs, <-jobs
+	// 消费者停止接收后，生产者仍能通过取消分支退出。
+	cancel()
+	err := <-stopped
+	if first != 1 || second != 2 || err != context.Canceled {
+		panic("unexpected cancellation")
+	}
+	fmt.Println(first, second, err)
+}

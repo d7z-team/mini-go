@@ -1,0 +1,32 @@
+package main
+
+import (
+	"bytes"
+	_ "embed"
+	"fmt"
+	"text/template"
+)
+
+//go:embed receipt.tmpl
+var receipt string
+
+type Item struct {
+	Name string
+	Count int
+}
+
+func main() {
+	t, err := template.New("receipt").Parse(receipt)
+	if err != nil {
+		panic(err)
+	}
+	items := []Item{{Name: "Tea", Count: 2}, {Name: "Coffee", Count: 1}}
+	var out bytes.Buffer
+	if err := t.Execute(&out, items); err != nil {
+		panic(err)
+	}
+	if out.String() != "Tea x 2\nCoffee x 1\n" {
+		panic("unexpected receipt")
+	}
+	fmt.Print(out.String())
+}

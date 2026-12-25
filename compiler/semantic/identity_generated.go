@@ -15,11 +15,6 @@ func EncodeIdentityDependencyExport(w *identity.Writer, value DependencyExport) 
 	if value.Instruction != nil {
 		runtime_bytecode.EncodeIdentityInstructionContract(w, (*value.Instruction))
 	}
-	w.Bool(value.RequiredOps != nil)
-	w.Uint(uint64(len(value.RequiredOps)))
-	for i0 := range value.RequiredOps {
-		w.String(string(value.RequiredOps[i0]))
-	}
 	w.String(string(value.ModulePath))
 	w.String(string(value.Name))
 	w.String(string(value.ID))

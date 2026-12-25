@@ -31,11 +31,11 @@ func TestGroupedDeclarationClosingSemicolon(t *testing.T) {
 	}
 }
 
-func TestAssemblyBlocksRoundTrip(t *testing.T) {
-	text := "package p\nasm func search(s string,b byte)int{n:=find_byte s,0,len(s),b;return n}\nfunc choose()int{return asm {i:=search(\"abc\",'b');yield i}else{yield -1}}\n"
+func TestInstructionsRoundTrip(t *testing.T) {
+	text := "package p\nasm op shift(x int)int\nasm op find_byte(s string, b byte)int\nfunc search(s string,b byte)int{n:=asm find_byte s,b;return n}\nfunc choose()int{return asm shift -1}\n"
 	first := format.Source("p", "search.mgo", text)
 	second := format.Source("p", "search.mgo", first.Text)
-	if len(first.Diagnostics)+len(second.Diagnostics) != 0 || first.Text != second.Text || !contains(first.Text, "find_byte s, 0, len(s), b") {
+	if len(first.Diagnostics)+len(second.Diagnostics) != 0 || first.Text != second.Text || !contains(first.Text, "asm find_byte s, b") {
 		t.Fatalf("assembly format: %v %v\n%s", first.Diagnostics, second.Diagnostics, first.Text)
 	}
 }

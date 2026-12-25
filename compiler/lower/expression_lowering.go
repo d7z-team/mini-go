@@ -10,6 +10,7 @@ import (
 
 func (l *lowerer) lowerExpression(expr ast.Expression, scope *funcScope) (ir.Expression, bool) {
 	lowered, ok := l.lowerExpressionBody(expr, scope)
+	recordCallSite(&lowered, expr.Span)
 	if ok && l.semantic != nil {
 		if info, found := l.semantic.Exprs[expr.NodeID]; found {
 			lowered.ResultTypes = append(lowered.ResultTypes[:0:0], info.Results...)
@@ -26,12 +27,10 @@ func (l *lowerer) lowerExpressionBody(expr ast.Expression, scope *funcScope) (ir
 		l.ensureSourceRequirement(expr.FunctionModule)
 		return ir.Expression{Kind: ir.ExprFunction, Function: expr.FunctionID, ModulePath: expr.FunctionModule, Type: l.hirType(l.resolveSourceTypePtr(expr.Type, scope))}, true
 	}
-	if ops, ok := l.semantic.OpSets[expr.NodeID]; ok && expr.Kind != ast.ExprAssembly {
+	if ops, ok := l.semantic.OpSets[expr.NodeID]; ok {
 		return ir.Expression{Kind: ir.ExprPrimitive, Intrinsic: "has_ops", OpSet: ops, ResultCount: 1}, true
 	}
 	switch expr.Kind {
-	case ast.ExprAssembly:
-		return l.lowerAssemblyBlock(expr, scope)
 	case ast.ExprEmbed:
 		return l.lowerEmbedInitializer(expr)
 	case ast.ExprIdent:
@@ -143,7 +142,7 @@ func (l *lowerer) lowerExpressionBody(expr ast.Expression, scope *funcScope) (ir
 		if key := l.semantic.InstructionUses[expr.NodeID]; key != "" {
 			sig := l.semantic.Calls[expr.NodeID].Signature
 			args, ok := l.lowerCallArguments(expr, scope, l.signatureParamTypes(sig), false, nil)
-			return ir.Expression{Kind: ir.ExprPrimitive, Intrinsic: key, Args: args, ResultCount: len(sig.Results)}, ok
+			return ir.Expression{Kind: ir.ExprInstruction, Intrinsic: key, Args: args, ResultCount: len(sig.Results)}, ok
 		}
 		if descriptor, ok := l.semantic.IntrinsicCalls[expr.NodeID]; ok {
 			signature := l.semantic.Calls[expr.NodeID].Signature

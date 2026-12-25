@@ -1,5 +1,5 @@
 {
- "Source":"mini-go://sample/main.mgo",
- "Line":4,
+ "Source":"mini-go://sample/lib/lib/filter.mgo",
+ "Line":8,
  "StopReason":"breakpoint"
 }

@@ -1,20 +1,17 @@
 package sha256
 
-import "vm/asm"
+import (
+	"vm/asm"
+	"vm/asm/ops"
+)
 
-asm func compress(state [8]uint32, data []byte) [8]uint32 {
-	next := sha256_compress state, data
-	return next
-}
-
-// The VM charges and executes a single full block per instruction.
 func block(d *Digest, p []byte) {
-	if !asm.Has(compress) {
+	if !asm.Has(ops.sha256_compress) {
 		blockGeneric(d, p)
 		return
 	}
 	for len(p) >= blockSize {
-		d.h = compress(d.h, p[:blockSize])
+		d.h = asm ops.sha256_compress d.h, p[:blockSize]
 		p = p[blockSize:]
 	}
 }

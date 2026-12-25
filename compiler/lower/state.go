@@ -55,10 +55,7 @@ type constantValue struct {
 }
 
 type funcScope struct {
-	yieldExit        string
 	labelPrefix      string
-	yieldTypes       []string
-	yieldTargets     []ir.StoreTarget
 	locals           map[string]string
 	localTypes       map[string]types.TypeRef
 	localVariadics   map[string]bool

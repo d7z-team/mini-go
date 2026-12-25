@@ -2,6 +2,7 @@ package optimize
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/d7z-team/mini-go/compiler/constant"
@@ -178,16 +179,21 @@ func TestFullOptimizationPropagatesSingleResultBooleanWithoutRemovingRebind(t *t
 }
 
 func TestFullOptimizationPropagatesAdjacentBooleanBeforeLaterEscape(t *testing.T) {
+	// The back edge protects the escaped local throughout the loop.
+	repeat := hir.Statement{Kind: hir.StmtLabel, Label: "repeat"}
+	more := hir.Statement{Kind: hir.StmtJumpIf, Label: "repeat", Expr: hir.Expression{Kind: hir.ExprLocal, Local: "more"}}
 	for _, escaped := range []hir.Expression{
 		{Kind: hir.ExprFunction, Captures: []hir.CaptureTarget{{Local: "flag"}}},
 		{Kind: hir.ExprAddressOf, Local: "flag"},
 	} {
 		t.Run(string(escaped.Kind), func(t *testing.T) {
 			program := hir.Program{Functions: []hir.Function{{ID: "fn.main", Body: []hir.Statement{
-				{Kind: hir.StmtStoreLocal, Local: "flag", Expr: hir.Expression{Kind: hir.ExprLiteral, Value: constant.Scalar(`true`)}},
+				repeat,
+				{Kind: hir.StmtStoreLocal, Local: "flag", Expr: hir.Expression{Kind: hir.ExprLiteral, Value: constant.Scalar("true")}},
 				{Kind: hir.StmtJumpIf, Expr: hir.Expression{Kind: hir.ExprLocal, Local: "flag"}, Label: "done"},
 				{Kind: hir.StmtExpr, Expr: escaped},
 				{Kind: hir.StmtLabel, Label: "done"},
+				more,
 				{Kind: hir.StmtReturn},
 			}}}}
 			optimized, err := Apply(program, LevelFull)
@@ -195,8 +201,8 @@ func TestFullOptimizationPropagatesAdjacentBooleanBeforeLaterEscape(t *testing.T
 				t.Fatal(err)
 			}
 			body := optimized.Functions[0].Body
-			if !reflect.DeepEqual(body, []hir.Statement{{Kind: hir.StmtReturn}}) {
-				t.Fatalf("constant branch did not simplify to the selected return: %#v", body)
+			if !reflect.DeepEqual(body, []hir.Statement{repeat, more, {Kind: hir.StmtReturn}}) {
+				t.Fatalf("expected only the loop condition and return, got %+v", body)
 			}
 		})
 	}
@@ -373,8 +379,10 @@ func TestLivenessPreservesNestedSelectAddressAndCaptureReads(t *testing.T) {
 		{Kind: hir.StmtSelect, SelectCases: []hir.SelectCase{{Channel: "channel", Send: "send"}}, SelectDefault: true},
 		{Kind: hir.StmtReturn},
 	}
-	optimized, changed := removeDeadPureLocalStoresOnce(body, (&functionFacts{function: &hir.Function{Body: body}}).controlFlow(), nil)
-	if !changed || !reflect.DeepEqual(optimized, body[1:]) {
+	want := slices.Clone(body[1:])
+	cfg := buildControlFlow(body)
+	optimized, changed := removeDeadPureLocalStoresOnce(body, &cfg, nil)
+	if !changed || !reflect.DeepEqual(optimized, want) {
 		t.Fatalf("liveness must preserve every read and eliminate only the unused store: %#v", optimized)
 	}
 }
@@ -434,38 +442,45 @@ func TestApplyDeepClonesNestedExpressionState(t *testing.T) {
 			Captures:    []hir.CaptureTarget{{Kind: "local", Local: "captured"}},
 			Path:        []hir.AddressSegment{{Kind: "local", Local: "addressed"}},
 			ResultTypes: []types.TypeRef{integer},
-			Bind:        &hir.Expression{Kind: hir.ExprPrimitive, Intrinsic: "has_ops", OpSet: []string{"find_byte"}, Type: types.Builtin(types.PrimitiveBool)},
-			Body:        &hir.Expression{Kind: hir.ExprLocal, Local: "binding", Type: integer},
+			Bind:        &hir.Expression{Kind: hir.ExprPrimitive, Intrinsic: "has_ops", OpSet: []string{"vm/asm/ops#find_byte@1"}, Type: types.Builtin(types.PrimitiveBool)},
+			Body: &hir.Expression{
+				Kind: hir.ExprCallDirect, Function: "fn.use", CallSite: &hir.Location{File: "main.mgo", Line: 4},
+				Args: []hir.Expression{{Kind: hir.ExprLocal, Local: "binding", Type: integer}},
+			},
 		},
 	}}}}}
 	optimized, err := Apply(program, LevelDefault)
 	if err != nil {
 		t.Fatal(err)
 	}
-	optimized.Functions[0].Body[0].Expr.Locals[0] = "changed"
-	optimized.Functions[0].Body[0].Expr.Captures[0].Local = "changed"
-	optimized.Functions[0].Body[0].Expr.Path[0].Local = "changed"
-	optimized.Functions[0].Body[0].Expr.ResultTypes[0] = types.Builtin(types.PrimitiveString)
-	optimized.Functions[0].Body[0].Expr.Body.Local = "changed"
-	optimized.Functions[0].Body[0].Inline[0].Function = "changed"
-	optimized.Functions[0].Body[0].Expr.Bind.OpSet[0] = "changed"
-	if got := program.Functions[0].Body[0]; got.Inline[0].Function != "fn.kernel" || got.Expr.Bind.OpSet[0] != "find_byte" {
+	edited := &optimized.Functions[0].Body[0]
+	edited.Expr.Locals[0] = "changed"
+	edited.Expr.Captures[0].Local = "changed"
+	edited.Expr.Path[0].Local = "changed"
+	edited.Expr.ResultTypes[0] = types.Builtin(types.PrimitiveString)
+	edited.Expr.Body.Args[0].Local = "changed"
+	edited.Expr.Body.CallSite.Line++
+	edited.Inline[0].Function = "changed"
+	edited.Expr.Bind.OpSet[0] = "changed"
+
+	input := &program.Functions[0].Body[0]
+	if input.Inline[0].Function != "fn.kernel" || input.Expr.Bind.OpSet[0] != "vm/asm/ops#find_byte@1" {
 		t.Fatal("editing optimized inline symbols or capabilities mutated the input")
 	}
-	if got := program.Functions[0].Body[0].Expr.Locals[0]; got != "binding" {
+	if got := input.Expr.Locals[0]; got != "binding" {
 		t.Fatalf("input let locals were aliased: %q", got)
 	}
-	if got := program.Functions[0].Body[0].Expr.Captures[0].Local; got != "captured" {
+	if got := input.Expr.Captures[0].Local; got != "captured" {
 		t.Fatalf("input captures were aliased: %q", got)
 	}
-	if got := program.Functions[0].Body[0].Expr.Path[0].Local; got != "addressed" {
+	if got := input.Expr.Path[0].Local; got != "addressed" {
 		t.Fatalf("input address path was aliased: %q", got)
 	}
-	if got := program.Functions[0].Body[0].Expr.ResultTypes[0]; got != integer {
+	if got := input.Expr.ResultTypes[0]; got != integer {
 		t.Fatalf("input result types were aliased: %#v", got)
 	}
-	if got := program.Functions[0].Body[0].Expr.Body.Local; got != "binding" {
-		t.Fatalf("input nested expression was aliased: %q", got)
+	if got := input.Expr.Body; got.Args[0].Local != "binding" || got.CallSite.Line != 4 {
+		t.Fatalf("input nested expression was aliased: %+v", got)
 	}
 }
 
@@ -486,13 +501,15 @@ func TestApplyRejectsMalformedLabels(t *testing.T) {
 
 func FuzzApplyDeterministic(f *testing.F) {
 	f.Add([]byte{0, 1, 2, 3, 4, 5, 6})
+	f.Add([]byte{2, 5, 0, 6, 130, 7, 4})
 	f.Fuzz(func(t *testing.T, data []byte) {
 		if len(data) > 256 {
 			t.Skip()
 		}
 		body := make([]hir.Statement, 0, len(data)+1)
 		for index, value := range data {
-			label := string(rune('a' + value%8))
+			// Keep target selection independent of the statement kind.
+			label := string(rune('a' + (value>>3)%8))
 			local := "local." + label
 			switch value % 8 {
 			case 0:
@@ -500,7 +517,11 @@ func FuzzApplyDeterministic(f *testing.F) {
 			case 1:
 				body = append(body, hir.Statement{Kind: hir.StmtJump, Label: label})
 			case 2:
-				body = append(body, hir.Statement{Kind: hir.StmtJumpIf, Label: label, Expr: hir.Expression{Kind: hir.ExprLiteral, Value: constant.Scalar(`true`)}})
+				condition := hir.Expression{Kind: hir.ExprLiteral, Value: constant.Scalar(`true`)}
+				if value&128 != 0 {
+					condition = hir.Expression{Kind: hir.ExprLocal, Local: local}
+				}
+				body = append(body, hir.Statement{Kind: hir.StmtJumpIf, Label: label, Expr: condition, BranchNegated: value&64 != 0})
 			case 3:
 				body = append(body, hir.Statement{Kind: hir.StmtExpr, SourcePoints: []hir.Location{{File: "f.mgo", Line: index + 1}}})
 			case 4:
@@ -508,7 +529,7 @@ func FuzzApplyDeterministic(f *testing.F) {
 			case 5:
 				body = append(body, hir.Statement{Kind: hir.StmtPanic})
 			case 6:
-				body = append(body, hir.Statement{Kind: hir.StmtStoreLocal, Local: local, Expr: hir.Expression{Kind: hir.ExprLiteral, Value: constant.Scalar(`1`)}})
+				body = append(body, hir.Statement{Kind: hir.StmtStoreLocal, Local: local, Expr: hir.Expression{Kind: hir.ExprLiteral, Value: constant.Scalar(`false`)}})
 			case 7:
 				body = append(body, hir.Statement{Kind: hir.StmtExpr, Expr: hir.Expression{Kind: hir.ExprLocal, Local: local}})
 			}

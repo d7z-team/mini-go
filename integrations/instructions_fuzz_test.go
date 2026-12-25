@@ -40,17 +40,25 @@ func FuzzInstructionImage(f *testing.F) {
 		delta |= 1
 		switch what % 7 {
 		case 0:
-			a.Instructions[desc.Index].Cost ^= delta
+			a.Instructions[desc.Index].Key += "#"
 		case 1:
 			desc.Index = uint32(len(a.Instructions)) + delta%1024
 		case 2:
 			op.Mode = uint16(delta)
 		case 3:
-			op.Cost ^= delta
+			// Keep the enclosing block consistent so only the instruction cost is invalid.
+			extra := delta % 1024
+			op.Cost += extra
+			for i, block := range code.Blocks {
+				if block.First <= uint32(pc) && uint32(pc) < block.First+block.Count {
+					code.Blocks[i].Cost += extra
+					break
+				}
+			}
 		case 4:
-			a.Instructions[desc.Index].Inputs[0].Type = a.Instructions[desc.Index].Outputs[0]
+			a.Instructions[desc.Index].Inputs[0] = a.Instructions[desc.Index].Outputs[0]
 		case 5:
-			code.Descriptors.OpSet[0].Ops = []string{ops.SumU32Spec.Key}
+			code.Descriptors.OpSet[0].Ops = []string{"missing#op@1"}
 		case 6:
 			a.Instructions[desc.Index].Fingerprint = strings.Repeat("0", 64)
 		}
@@ -70,6 +78,46 @@ func FuzzInstructionImage(f *testing.F) {
 	})
 }
 
+// Compare overlapping page writes with Go's copy in both directions.
+func FuzzInstructionRanges(f *testing.F) {
+	set, err := runtime.NewInstructionSet(instructionBindings(&atomic.Int64{})...)
+	if err != nil {
+		f.Fatal(err)
+	}
+	var programs [3]*runtime.Program
+	for i := range programs {
+		programs[i], err = runtime.LoadExecutionImage(instructionImage(f, i))
+		if err != nil {
+			f.Fatal(err)
+		}
+	}
+	for i, seed := range [][3]byte{{1, 0, 20}, {0, 1, 20}, {4, 4, 0}, {0, 0, 32}} {
+		f.Add(seed[0], seed[1], seed[2], byte(i))
+	}
+	f.Fuzz(func(t *testing.T, d, s, n, level byte) {
+		var xs [32]int
+		for i := range xs {
+			xs[i] = i + 1
+		}
+		dst, src := int(d)%33, int(s)%33
+		count := int(n) % (33 - max(dst, src))
+		want := copy(xs[dst:dst+count], xs[src:src+count])
+		for i, v := range xs {
+			want += (i + 1) * v
+		}
+		vm, err := programs[level%3].Instantiate(t.Context(), runtime.InstanceOptions{Instructions: set})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer vm.Close()
+		out, err := vm.Call(t.Context(), "move", runtime.HostInt("Int", int64(dst)), runtime.HostInt("Int", int64(src)), runtime.HostInt("Int", int64(count)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireIntegrationInt(t, out.Values[0], int64(want))
+	})
+}
+
 // Patch between grants while two tasks share writable rows. The old revision
 // retains its handlers, the next call observes the target program's policy.
 func FuzzInstructionScheduling(f *testing.F) {
@@ -77,17 +125,21 @@ func FuzzInstructionScheduling(f *testing.F) {
 	if err != nil {
 		f.Fatal(err)
 	}
-	off, err := ir.ParseExtensions([]string{ops.BumpNSpec.Key})
-	if err != nil {
-		f.Fatal(err)
-	}
-	next, err := runtime.LoadExecutionImageWithOptions(instructionImage(f, 2), runtime.LoadOptions{DisabledExtensions: off})
-	if err != nil {
-		f.Fatal(err)
+	image := instructionImage(f, 2)
+	var next [2]*runtime.Program
+	for i, key := range []string{ops.BumpNSpec.Key, "vm/asm/ops#find_byte@1"} {
+		off, err := ir.ParseExtensions([]string{key})
+		if err != nil {
+			f.Fatal(err)
+		}
+		next[i], err = runtime.LoadExecutionImageWithOptions(image, runtime.LoadOptions{DisabledExtensions: off})
+		if err != nil {
+			f.Fatal(err)
+		}
 	}
 	f.Add(uint8(1), uint16(4), false)
-	f.Add(uint8(64), uint16(1220), true)
-	f.Add(uint8(217), uint16(1940), false)
+	f.Add(uint8(64), uint16(135), true)
+	f.Add(uint8(217), uint16(340), false)
 	f.Fuzz(func(t *testing.T, grant uint8, stop uint16, cancel bool) {
 		var moves, bumps atomic.Int64
 		handlers := instructionBindings(&atomic.Int64{})
@@ -112,14 +164,18 @@ func FuzzInstructionScheduling(f *testing.F) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for paid := 0; paid < 1+int(stop)%2800; {
+		for paid := 0; paid < 1+int(stop)%512; {
 			state, used, err := ex.PollSteps(1 + int(grant))
-			if err != nil || used == 0 || state == runtime.ExecutionCompleted {
+			if err != nil || used == 0 {
 				t.Fatalf("poll after %d: %s %d %v", paid, state, used, err)
 			}
 			paid += used
+			if state == runtime.ExecutionCompleted {
+				cancel = false
+				break
+			}
 		}
-		patch, err := vm.PreparePatch(t.Context(), next)
+		patch, err := vm.PreparePatch(t.Context(), next[stop%2])
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -139,14 +195,15 @@ func FuzzInstructionScheduling(f *testing.F) {
 			if err != nil || bumps.Load() != 16 || moves.Load() != 16 {
 				t.Fatalf("old revision: %v, bumps=%d moves=%d", err, bumps.Load(), moves.Load())
 			}
-			requireIntegrationInt(t, result.Values[0], 4145)
+			// Only the transferred references keep the source values alive across collection.
+			requireIntegrationInt(t, result.Values[0], 4145+12+9)
 		}
 		before := bumps.Load()
 		result, err = vm.Call(t.Context(), "shared")
 		if err != nil {
 			t.Fatal(err)
 		}
-		requireIntegrationInt(t, result.Values[0], 1)
+		requireIntegrationInt(t, result.Values[0], 1+12+9)
 		stats, err := vm.RuntimeStats(t.Context())
 		if err != nil || stats.ReservedGuestBytes != 0 || stats.ActiveScopes != 0 || stats.RetainedRevisions != 1 || bumps.Load() != before || stats.MajorCollections+stats.MinorCollections == 0 {
 			t.Fatalf("revision cleanup: %+v %v", stats, err)

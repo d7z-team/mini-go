@@ -193,7 +193,7 @@ func (c *workspaceCompiler) loadOrCompilePackage(pkg workspace.PackageHeader) (c
 	if previous == nil {
 		c.stats.PackagesAnalyzed++
 	}
-	compiled, err := compileParsedPackageWithLimits(c.request.Context, parsed, previous, c.packages, c.request.Limits, c.request.Optimization, c.request.TraceInline, c.request.Profile)
+	compiled, err := c.compileParsedPackage(parsed, previous)
 	if err != nil {
 		return cache.CompiledPackage{}, cached, err
 	}

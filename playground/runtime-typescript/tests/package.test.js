@@ -2,12 +2,12 @@ import { test } from "vitest";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import http from "node:http";
 import { chromium } from "playwright";
 import { build, createServer, preview } from "vite";
+import { serveBrowserAssets } from "./support/browser.js";
 import { startPeer } from "./support/peer";
 
 const exec = promisify(execFile);
@@ -21,16 +21,11 @@ test(
     let browser;
     let dev;
     let production;
-    let server;
     // Register ownership before initialization; failure and cancellation clean up the same resources.
     const closeServers = async () => {
       await browser?.close();
       await dev?.close();
       await production?.close();
-      if (server?.listening) {
-        server.closeAllConnections();
-        await new Promise((resolve) => server.close(resolve));
-      }
     };
     t.signal.addEventListener("abort", () => void closeServers(), { once: true });
     t.onTestFinished(async () => {
@@ -147,28 +142,7 @@ test(
     };
 
     // Direct browser consumption also resolves assets below a non-root path.
-    server = http.createServer(async (request, response) => {
-      try {
-        const pathname = decodeURIComponent(new URL(request.url, "http://localhost").pathname);
-        if (!pathname.startsWith("/nested/")) throw new Error("unknown route");
-        const filename = path.resolve(directory, pathname.slice("/nested/".length));
-        if (!filename.startsWith(directory + path.sep)) throw new Error("invalid path");
-        response.setHeader(
-          "Content-Type",
-          filename.endsWith(".js") || filename.endsWith(".mjs")
-            ? "text/javascript"
-            : filename.endsWith(".html")
-              ? "text/html"
-              : "application/octet-stream",
-        );
-        response.end(await readFile(filename));
-      } catch (error) {
-        response.statusCode = 404;
-        response.end(String(error));
-      }
-    });
-    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const base = `http://127.0.0.1:${server.address().port}/nested/`;
+    const base = await serveBrowserAssets(t, directory, "/nested/");
     assert.equal(await visit(`${base}plain.html`), "42");
 
     dev = await createServer({

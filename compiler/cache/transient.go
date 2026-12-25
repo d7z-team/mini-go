@@ -337,15 +337,10 @@ func clonePackageData(data PackageData) PackageData {
 	out.InlineHashes = append([]InlineFingerprint(nil), data.InlineHashes...)
 	out.FunctionEffects = append([]FunctionEffect(nil), data.FunctionEffects...)
 	out.InlineDependencies = append([]InlineDependency(nil), data.InlineDependencies...)
-	out.AssemblyExports = append([]AssemblyExport(nil), data.AssemblyExports...)
-	for i, e := range out.AssemblyExports {
-		out.AssemblyExports[i].RequiredOps = append([]string(nil), e.RequiredOps...)
-	}
 	out.SourceFiles = append([]ir.SourceFile(nil), data.SourceFiles...)
 	out.GenericTemplates = make([]GenericTemplate, len(data.GenericTemplates))
 	for index, template := range data.GenericTemplates {
 		out.GenericTemplates[index] = template
-		out.GenericTemplates[index].RequiredOps = append([]string(nil), template.RequiredOps...)
 		out.GenericTemplates[index].TypeParams = append([]GenericTypeParameter(nil), template.TypeParams...)
 		out.GenericTemplates[index].Expressions = append([]GenericExpression(nil), template.Expressions...)
 		out.GenericTemplates[index].Bindings = append([]GenericExpression(nil), template.Bindings...)
@@ -360,10 +355,7 @@ func estimatePackageDataBytes(data PackageData) int64 {
 	for _, c := range data.Instructions {
 		size = cacheEntryBytes(c.Key, size, int64(len(c.Fingerprint)))
 		for _, in := range c.Inputs {
-			size = cacheEntryBytes("", size, estimateTypeRefBytes(in.Type))
-			for _, field := range in.Fields {
-				size = cacheEntryBytes("", size, int64(len(field.Path))*4)
-			}
+			size = cacheEntryBytes("", size, estimateTypeRefBytes(in))
 		}
 		for _, out := range c.Outputs {
 			size = cacheEntryBytes("", size, estimateTypeRefBytes(out))
@@ -377,12 +369,6 @@ func estimatePackageDataBytes(data PackageData) int64 {
 	}
 	for _, use := range data.InlineDependencies {
 		size = cacheEntryBytes(use.ModulePath, size, int64(len(use.Function)+len(use.Hash)))
-	}
-	for _, e := range data.AssemblyExports {
-		size = cacheEntryBytes(e.ID, size)
-		for _, op := range e.RequiredOps {
-			size = cacheEntryBytes(op, size)
-		}
 	}
 	for _, node := range data.TypeTable.Nodes {
 		size = cacheEntryBytes(string(node.ID), size, 512, int64(len(node.Name)+len(node.Identity.ModulePath)+len(node.Identity.DeclID)))
@@ -425,9 +411,6 @@ func estimatePackageDataBytes(data PackageData) int64 {
 	for _, template := range data.GenericTemplates {
 		size = cacheEntryBytes(template.Name, size, ast.EstimatedDeclBytes(template.Decl),
 			int64(len(template.DeclID)+len(template.Kind)+len(template.Type)+len(template.Receiver)+len(template.Underlying)))
-		for _, name := range template.RequiredOps {
-			size = cacheEntryBytes(name, size)
-		}
 		for _, ref := range template.References {
 			size = cacheEntryBytes(ref.Name, size, 64, int64(len(ref.ModulePath)+len(ref.Type)+len(ref.Value)+len(ref.Imaginary)),
 				int64(len(ref.Span.Start.File)+len(ref.Span.End.File)))

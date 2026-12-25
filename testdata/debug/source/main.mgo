@@ -1,7 +1,12 @@
 package sample
 
+import "sample/lib"
+
 func Answer() int {
-	return 42
+	if n := 42; lib.Match(n) {
+		return n
+	}
+	return 0
 }
 
 func Replacement() int {

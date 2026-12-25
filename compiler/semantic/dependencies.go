@@ -17,9 +17,7 @@ import (
 // DependencyExport is the compiler-only source semantics view of an imported
 // package export. Canonical text is restricted to this artifact boundary.
 type DependencyExport struct {
-	Instruction *bytecode.InstructionContract `json:"instruction,omitempty"`
-	// RequiredOps is nil for ordinary functions and non-nil for assembly functions, even when empty.
-	RequiredOps    []string `json:"required_ops"`
+	Instruction    *bytecode.InstructionContract `json:"instruction,omitempty"`
 	ModulePath     string
 	Name           string
 	ID             string
@@ -235,7 +233,7 @@ func (a *analyzer) loadDependencies(dependencies []DependencyPackage) {
 		}
 		c := export.Instruction.Clone()
 		for i, param := range sig.Params {
-			c.Inputs[i].Type = param.Type
+			c.Inputs[i] = param.Type
 		}
 		c.Outputs = sig.Results
 		a.info.Instructions[export.ModulePath+"#"+export.Name] = c

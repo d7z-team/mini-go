@@ -1,10 +1,11 @@
+import { once } from "node:events";
 import http from "node:http";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { build } from "vite";
 import { chromium } from "playwright";
 
-const packageRoot = new URL("../../", import.meta.url);
+const packageRoot = path.resolve(import.meta.dirname, "../..");
 
 // Register cleanup before launch so cancellation also covers initialization.
 export async function openBrowserPage(t, url, browserType = chromium) {
@@ -24,27 +25,23 @@ export async function openBrowserPage(t, url, browserType = chromium) {
   return page;
 }
 
-// The local asset server remains test-owned even when browser launch fails.
-export async function createBrowserPage(t, routes = {}, browserType = chromium) {
-  const assets = new URL("../../dist/", import.meta.url);
+// Keep the server test-owned, including failures during listen or browser launch.
+export async function serveBrowserAssets(t, directory, prefix, routes = {}) {
   const server = http.createServer(async (request, response) => {
     try {
-      const name = new URL(request.url, "http://localhost").pathname;
+      const name = decodeURIComponent(new URL(request.url, "http://localhost").pathname);
+      if (!name.startsWith(prefix)) throw new Error("unknown route");
       let source = routes[name];
       if (source === undefined) {
-        if (name === "/") {
-          response.setHeader("Content-Type", "text/html");
-          response.end("<!doctype html>");
-          return;
-        }
-        source = new URL(`.${name}`, assets);
-        if (!source.pathname.startsWith(assets.pathname)) throw new Error("invalid asset path");
+        const filename = path.resolve(directory, name.slice(prefix.length));
+        if (!filename.startsWith(directory + path.sep)) throw new Error("invalid asset path");
+        source = await readFile(filename);
       }
       response.setHeader(
         "Content-Type",
-        name === "/"
+        name === prefix || name.endsWith(".html")
           ? "text/html"
-          : name.endsWith(".js")
+          : name.endsWith(".js") || name.endsWith(".mjs")
             ? "text/javascript"
             : "application/octet-stream",
       );
@@ -58,16 +55,17 @@ export async function createBrowserPage(t, routes = {}, browserType = chromium) 
     server.closeAllConnections();
     if (server.listening) await new Promise((resolve) => server.close(resolve));
   });
-  t.signal.addEventListener(
-    "abort",
-    () => {
-      server.closeAllConnections();
-      server.close();
-    },
-    { once: true },
-  );
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  return openBrowserPage(t, `http://127.0.0.1:${server.address().port}`, browserType);
+  t.signal.throwIfAborted();
+  t.signal.addEventListener("abort", () => server.closeAllConnections(), { once: true });
+  server.listen({ host: "127.0.0.1", port: 0, signal: t.signal });
+  await once(server, "listening", { signal: t.signal });
+  return `http://127.0.0.1:${server.address().port}${prefix}`;
+}
+
+export async function createBrowserPage(t, routes = {}, browserType = chromium) {
+  const assets = path.resolve(packageRoot, "dist");
+  const url = await serveBrowserAssets(t, assets, "/", { "/": "<!doctype html>", ...routes });
+  return openBrowserPage(t, url, browserType);
 }
 
 export async function readBrowserScenario(page) {
@@ -80,14 +78,14 @@ export async function readBrowserScenario(page) {
 
 export async function buildBrowserScenario(entry) {
   const output = await build({
-    root: packageRoot.pathname,
+    root: packageRoot,
     configFile: false,
     logLevel: "error",
     resolve: {
       alias: {
-        "@d7z-team/mini-go/rpc": path.resolve(packageRoot.pathname, "dist/browser/rpc.js"),
-        "@d7z-team/mini-go/tools": path.resolve(packageRoot.pathname, "dist/browser/tools.js"),
-        "@d7z-team/mini-go": path.resolve(packageRoot.pathname, "dist/browser/index.js"),
+        "@d7z-team/mini-go/rpc": path.resolve(packageRoot, "dist/browser/rpc.js"),
+        "@d7z-team/mini-go/tools": path.resolve(packageRoot, "dist/browser/tools.js"),
+        "@d7z-team/mini-go": path.resolve(packageRoot, "dist/browser/index.js"),
       },
     },
     build: {

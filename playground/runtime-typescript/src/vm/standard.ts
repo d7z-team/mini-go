@@ -1,41 +1,16 @@
-import { Opcode } from "./contract.generated";
-import { fail } from "./json";
-import { asIndex, indexValue, intValue, type SliceValue, type Value } from "./value";
-import { packedLength } from "./aggregate-storage";
+import type { InstructionBinding, OpFrame } from "./instructions";
+import * as ops from "./standard.generated";
 
-export type ComputeImplementation = (
-  inputs: readonly Value[],
-  bytesFromSlice: (value: Value) => Uint8Array,
-) => Value;
+export const standardInstructions: readonly InstructionBinding[] = [
+  { spec: ops.FindByteSpec, execute: findByte },
+  { spec: ops.Sha256CompressSpec, execute: sha256Compress },
+];
 
-const invalid = (message: string, path: string): never => fail(message, path, "invalid_intrinsic");
-
-// The dispatch table is also the backend's implementation declaration.
-export const computeImplementations = new Map<number, ComputeImplementation>([
-  [
-    Opcode.find_byte,
-    (inputs) => {
-      const value = inputs[0]!;
-      if (value.kind !== "string") invalid("expected bytes", "find_byte");
-      const bytes = value.value as Uint8Array,
-        start = asIndex(inputs[1]!),
-        end = asIndex(inputs[2]!);
-      if (end < start || end > bytes.length || end - start > 4096)
-        invalid("invalid byte search bounds", "find_byte");
-      const offset = bytes.subarray(start, end).indexOf(Number(inputs[3]!.value));
-      return intValue(value.type.registry, BigInt(offset < 0 ? -1 : start + offset));
-    },
-  ],
-  [
-    Opcode.sha256_compress,
-    (inputs, bytesFromSlice) => {
-      const input = inputs[1]!;
-      if (input.kind !== "slice" || (input.value as SliceValue).length !== 64)
-        invalid("expected one 64-byte block", "sha256_compress");
-      return sha256Block(inputs[0]!, bytesFromSlice(input));
-    },
-  ],
-]);
+function findByte(frame: OpFrame): void {
+  const bytes = frame.input(ops.FindByteInputS).data;
+  const key = Number(frame.bits(ops.FindByteInputKey));
+  frame.setBits(ops.FindByteResult0, BigInt(bytes.indexOf(key)));
+}
 
 const sha256Constants = [
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -48,18 +23,13 @@ const sha256Constants = [
   0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ];
 
-function sha256Block(state: Value, bytes: Uint8Array): Value {
-  if (
-    state.kind !== "array" ||
-    (packedLength(state) ?? (state.value as Value[]).length) !== 8 ||
-    bytes.length !== 64
-  )
-    invalid("sha256 state layout is invalid", "sha256_compress");
-  const stateValues = Array.from({ length: 8 }, (_, index) => indexValue(state, index));
-  const hash = stateValues.map((word) => {
-    if (word.kind !== "uint") invalid("sha256 state word is invalid", "sha256_compress");
-    return Number(BigInt.asUintN(32, word.value as bigint));
-  });
+function sha256Compress(frame: OpFrame): void {
+  const { data, stride } = frame.input(ops.Sha256CompressInputState);
+  const bytes = frame.input(ops.Sha256CompressInputData).data;
+  if (bytes.length !== 64) throw new RangeError("expected one SHA256 block");
+  const state = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const hash = new Uint32Array(8);
+  for (let i = 0; i < hash.length; i++) hash[i] = state.getUint32(i * stride, true);
 
   const rotate = (value: number, count: number): number =>
     (value >>> count) | (value << (32 - count));
@@ -105,12 +75,7 @@ function sha256Block(state: Value, bytes: Uint8Array): Value {
   hash[5] = (hash[5]! + f!) >>> 0;
   hash[6] = (hash[6]! + g!) >>> 0;
   hash[7] = (hash[7]! + h!) >>> 0;
-  return {
-    ...state,
-    value: hash.map((word, index) => ({
-      ...stateValues[index]!,
-      kind: "uint" as const,
-      value: BigInt(word),
-    })),
-  };
+  const slot = frame.result(ops.Sha256CompressResult0);
+  const result = new DataView(slot.buffer, slot.byteOffset, slot.byteLength);
+  for (let i = 0; i < hash.length; i++) result.setUint32(i * stride, hash[i]!, true);
 }

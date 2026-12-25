@@ -57,7 +57,6 @@ func GenerateRustContract(sources fs.FS) ([]byte, error) {
 	fmt.Fprintf(&out, "pub(crate) const ARTIFACT_VERSION: i64 = %d;\n", contract.Spec.Version)
 	fmt.Fprintf(&out, "pub(crate) const OPCODE_SET: &str = %q;\n", contract.Spec.OpcodeSet)
 	fmt.Fprintf(&out, "pub(crate) const SYMBOLS_FORMAT: &str = %q;\n", contract.Spec.SymbolsFormat)
-	fmt.Fprintf(&out, "pub(crate) const MAX_OPERATION_SETS: usize = %d;\npub(crate) const MAX_OPERATION_MEMBERS: usize = %d;\n", contract.Spec.MaxOperationSets, contract.Spec.MaxOperationMembers)
 	fmt.Fprintf(&out, "pub(crate) const SYMBOLS_VERSION: i64 = %d;\n", contract.Spec.SymbolsVersion)
 	fmt.Fprintf(&out, "pub(crate) const SYMBOLS_CONTRACT: &str = %q;\n", contract.Spec.SymbolsContract)
 	storageCosts := reflect.ValueOf(contract.StorageCosts)
@@ -82,20 +81,6 @@ func GenerateRustContract(sources fs.FS) ([]byte, error) {
 		}
 	}
 	out.WriteString(")}\n")
-	out.WriteString("pub fn compute_extension(op:u16)->Option<&'static str>{match op{\n")
-	for i, op := range contract.Spec.Opcodes {
-		if op.Extension != "" {
-			fmt.Fprintf(&out, "%d=>Some(%q),\n", i+1, op.Extension)
-		}
-	}
-	out.WriteString("_=>None,}}\n")
-	out.WriteString("pub fn optional_operation(name:&str)->Option<&\x27static str>{match name{\n")
-	for _, op := range contract.Spec.Opcodes {
-		if op.Extension != "" {
-			fmt.Fprintf(&out, "%q=>Some(%q),\n", op.Op, op.Extension)
-		}
-	}
-	out.WriteString("_=>None,}}\n")
 	fmt.Fprintf(&out, "pub const EFFECT_OWNER: u16 = %d;\n", bytecode.EffectCall|bytecode.EffectSuspend|bytecode.EffectHost|bytecode.EffectControl)
 	out.WriteString("pub fn opcode_effects(op:u16)->u16 { match op {\n")
 	for i, op := range contract.Spec.Opcodes {
@@ -212,8 +197,6 @@ func GenerateRustContract(sources fs.FS) ([]byte, error) {
 			for index, d := range contract.Intrinsics {
 				if d.Reflect != 0 {
 					fmt.Fprintf(&out, "Self::Reflect(value) if value.op == %d => Intrinsic::%s,\n", d.Reflect, names[index])
-				} else if d.Extension != "" {
-					fmt.Fprintf(&out, "Self::%s => Intrinsic::%s,\n", rustVariantName(d.Compute.String()), names[index])
 				}
 			}
 			out.WriteString("_ => return None,\n})}}\n")
@@ -400,13 +383,7 @@ func GenerateTypeScriptContract(sources fs.FS) ([]byte, error) {
 	for i, op := range contract.Spec.Opcodes {
 		fmt.Fprintf(&out, "  %s: %d,\n", op.Op, i+1)
 	}
-	out.WriteString("} as const;\nexport const COMPUTE_EXTENSIONS = new Map<number,string>([\n")
-	for i, op := range contract.Spec.Opcodes {
-		if op.Extension != "" {
-			fmt.Fprintf(&out, "  [%d,%q],\n", i+1, op.Extension)
-		}
-	}
-	out.WriteString("]);\nexport const ReflectOp = {\n")
+	out.WriteString("} as const;\nexport const ReflectOp = {\n")
 	for _, d := range contract.Intrinsics {
 		if d.Reflect != 0 {
 			fmt.Fprintf(&out, " %s: %d,\n", strings.TrimPrefix(string(d.ID), "reflect."), d.Reflect)
@@ -489,12 +466,8 @@ func GenerateTypeScriptContract(sources fs.FS) ([]byte, error) {
 	out.WriteString("export const PRIMITIVE_OPERANDS = new Map<string,readonly [readonly string[],readonly string[]]>([\n")
 	for _, d := range contract.Intrinsics {
 		key := string(d.ID)
-		switch d.Opcode() {
-		case bytecode.OpReflect:
+		if d.Reflect != 0 {
 			key = d.ReflectName()
-		case bytecode.OpCallImport:
-		default:
-			key = d.Compute.String()
 		}
 		in, _ := json.Marshal(append([]string{}, d.Inputs...))
 		res, _ := json.Marshal(append([]string{}, d.Outputs...))

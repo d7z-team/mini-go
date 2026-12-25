@@ -3,6 +3,7 @@ package cache_test
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -72,6 +73,7 @@ func TestCompileCacheTracksReferencedInlineBodies(t *testing.T) {
 		reuse               bool
 	}{
 		{"unreferenced", declarations, strings.Replace(declarations, "x + 2", "x + 3", 1), true},
+		{"call position", declarations, strings.Replace(declarations, "return helper", "return  helper", 1), false},
 		{"referenced closure", declarations, strings.Replace(declarations, "x + 1", "x + 4", 1), false},
 		{"body becomes available", strings.Replace(declarations, "return x + 1", "for i := 0; i < x; i++ {} ; return x + 1", 1), declarations, false},
 		{"body becomes unavailable", declarations, strings.Replace(declarations, "return x + 1", "for i := 0; i < x; i++ {} ; return x + 1", 1), false},
@@ -111,6 +113,9 @@ func TestCompileCacheTracksReferencedInlineBodies(t *testing.T) {
 				cold := build(tc.after, nil, nil)
 				if warm.ArtifactHashes["example/main"] != cold.ArtifactHashes["example/main"] {
 					t.Fatal("cached code differs from a fresh compilation")
+				}
+				if !reflect.DeepEqual(warm.Packages["example/main"].CopySymbols(), cold.Packages["example/main"].CopySymbols()) {
+					t.Fatal("cached caller symbols differ from a fresh compilation")
 				}
 				if hasCacheEvent(events, "hit", "example/main") != tc.reuse {
 					t.Fatalf("unexpected caller invalidation: reuse=%v events=%v", tc.reuse, events)

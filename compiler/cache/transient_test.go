@@ -60,7 +60,7 @@ func TestTransientEstimatesIncludeVariablePayloads(t *testing.T) {
 			}}}},
 		}}}}),
 		"instruction type": estimatePackageDataBytes(PackageData{Instructions: []ir.InstructionContract{{
-			Inputs: []ir.InstructionInput{{Type: ref}},
+			Inputs: []types.TypeRef{ref},
 		}}}),
 		"nested type": estimatePackageDataBytes(PackageData{TypeTable: types.TypeTable{Nodes: []types.TypeNode{{
 			Kind: types.Struct, Fields: []types.Field{{Name: "Value", Type: ref, Tag: types.ByteString(text)}},

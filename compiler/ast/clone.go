@@ -36,7 +36,6 @@ func CloneDecl(decl Decl) Decl {
 		d := *decl.Instruction
 		d.Params = cloneFields(d.Params)
 		d.Results = cloneFields(d.Results)
-		d.Clauses = cloneExpressions(d.Clauses)
 		out.Instruction = &d
 	}
 	if decl.Func != nil {
@@ -270,12 +269,6 @@ func CloneExpression(expr Expression) Expression {
 		for i, file := range expr.EmbedFiles {
 			out.EmbedFiles[i] = file
 			out.EmbedFiles[i].Data = append([]byte(nil), file.Data...)
-		}
-	}
-	if expr.AsmBlocks != nil {
-		out.AsmBlocks = make([]BlockStmt, len(expr.AsmBlocks))
-		for i, b := range expr.AsmBlocks {
-			out.AsmBlocks[i] = cloneBlock(b)
 		}
 	}
 	if expr.Func != nil {

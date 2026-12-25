@@ -11,17 +11,10 @@ import (
 func (c InstructionContract) Clone() InstructionContract {
 	c.Outputs = slices.Clone(c.Outputs)
 	c.Inputs = slices.Clone(c.Inputs)
-	for i, in := range c.Inputs {
-		fields := slices.Clone(in.Fields)
-		for j := range fields {
-			fields[j].Path = slices.Clone(fields[j].Path)
-		}
-		c.Inputs[i].Fields = fields
-	}
 	return c
 }
 
-// CloneInstructions makes an owned copy of the contracts and field paths.
+// CloneInstructions makes an owned copy of the contracts.
 func CloneInstructions(ops []InstructionContract) []InstructionContract {
 	out := slices.Clone(ops)
 	for i, c := range ops {
@@ -44,7 +37,6 @@ func CloneArtifact(artifact Artifact) Artifact {
 	out.Functions = make([]Function, len(artifact.Functions))
 	for index, function := range artifact.Functions {
 		out.Functions[index] = function
-		out.Functions[index].RequiredOps = append([]string(nil), function.RequiredOps...)
 		out.Functions[index].Signature.Params = append([]types.TypeParam(nil), function.Signature.Params...)
 		out.Functions[index].Signature.Results = append([]types.TypeRef(nil), function.Signature.Results...)
 		out.Functions[index].Locals = append([]Local(nil), function.Locals...)

@@ -1,7 +1,6 @@
 package semantic
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 
@@ -14,10 +13,6 @@ import (
 func InstructionExport(table *types.TypeTable, c bytecode.InstructionContract) DependencyExport {
 	module, name, _ := bytecode.SplitInstructionKey(c.Key)
 	return DependencyExport{Kind: ObjectInstruction, Name: name, ModulePath: module, ID: c.Key, Type: types.FormatSignature(table, c.Signature()), Instruction: &c}
-}
-
-var instructionClauseArity = map[string]int{
-	"version": 1, "cost": 1, "limit": 2, "imm": 1, "write": 1, "read": 1, "overlap": 1,
 }
 
 func (a *analyzer) declareInstruction(decl *ast.Decl, scope ScopeID) {
@@ -39,133 +34,10 @@ func (a *analyzer) declareInstruction(decl *ast.Decl, scope ScopeID) {
 		report("invalid instruction signature")
 		return
 	}
-	c := bytecode.InstructionContract{Outputs: sig.Results, Inputs: make([]bytecode.InstructionInput, len(d.Params))}
-	names := make(map[string]int, len(d.Params))
-	for i, p := range d.Params {
-		if p.Name == "" || p.Name == "_" {
-			a.addDiagnostic("semantic.asm.input", "instruction inputs require names", p.Span)
-			return
-		}
-		names[p.Name] = i
-		c.Inputs[i].Type = sig.Params[i].Type
+	c := bytecode.InstructionContract{Key: key + "@1", Outputs: sig.Results, Inputs: make([]types.TypeRef, len(sig.Params))}
+	for i, param := range sig.Params {
+		c.Inputs[i] = param.Type
 	}
-	var version uint32
-	for i := range d.Clauses {
-		clause := &d.Clauses[i]
-		args := clause.Args
-		fail := func(msg string) { a.addDiagnostic("semantic.asm.constraint", msg, clause.Span) }
-		if len(args) != instructionClauseArity[clause.Name] || len(args) == 0 {
-			fail("invalid instruction constraint " + clause.Name)
-			return
-		}
-		var value uint32
-		switch clause.Name {
-		case "version", "cost", "limit":
-			e := &args[len(args)-1]
-			a.analyzeExpr(e, scope)
-			v, ok := a.evaluateConstantExpression(*e, scope)
-			n, integer := v.Int64()
-			if !ok || !integer || n <= 0 || n > 1<<32-1 {
-				fail("expected a positive uint32 constant")
-				return
-			}
-			value = uint32(n)
-		case "overlap":
-			if c.Snapshot || args[0].Kind != ast.ExprIdent || args[0].Name != "snapshot" {
-				fail("expected overlap snapshot once")
-				return
-			}
-			c.Snapshot = true
-			continue
-		}
-		if clause.Name == "version" || clause.Name == "cost" {
-			dest := &version
-			if clause.Name == "cost" {
-				dest = &c.Cost
-			}
-			if *dest != 0 {
-				fail("duplicate " + clause.Name)
-				return
-			}
-			*dest = value
-			continue
-		}
-		root := &args[0]
-		var selectors []*ast.Expression
-		for root.Kind == ast.ExprSelector && root.Operand != nil {
-			selectors = append(selectors, root)
-			root = root.Operand
-		}
-		index, found := names[root.Name]
-		if root.Kind != ast.ExprIdent || !found || len(selectors) > 0 && clause.Name != "read" && clause.Name != "write" {
-			fail("expected an input name or field path")
-			return
-		}
-		a.analyzeExpr(root, local)
-		in := &c.Inputs[index]
-		switch clause.Name {
-		case "limit":
-			if in.Limit != 0 {
-				fail("duplicate limit")
-				return
-			}
-			in.Limit = value
-		case "imm":
-			if in.Immediate {
-				fail("duplicate immediate")
-				return
-			}
-			in.Immediate = true
-		case "read", "write":
-			if len(selectors) == 0 {
-				if in.Write || clause.Name == "read" {
-					fail("expected a field projection or a single write")
-					return
-				}
-				in.Write = true
-				continue
-			}
-			f := bytecode.InstructionField{Write: clause.Name == "write"}
-			t := in.Type
-			view := a.info.Relations.View(t)
-			if node, ok := a.typeNode(view.Underlying()); ok && node.Kind == types.Instance {
-				t, _ = a.layoutUnderlying(node)
-				view = a.info.Relations.View(t)
-			}
-			switch view.Shape() {
-			case types.Slice, types.Pointer:
-				t, _ = view.Elem()
-			case types.Array:
-				_, t, _ = view.Array()
-			}
-			for _, e := range slices.Backward(selectors) {
-				if shape := a.info.Relations.View(t).Shape(); shape != types.Struct && shape != types.Instance {
-					fail("field path must stay in inline storage")
-					return
-				}
-				cand, ok := a.lookupSelector(t, e.Field, false)
-				s := cand.selection
-				if !ok || cand.ambiguous || cand.inaccessible || s.Kind != SelectionField || len(s.Index) != 1 {
-					fail("invalid field " + e.Field)
-					return
-				}
-				f.Path = append(f.Path, uint32(s.Index[0]))
-				a.info.Selections[e.NodeID] = s
-				a.info.NodeScopes[e.NodeID] = local
-				a.info.Exprs[e.NodeID] = ExprInfo{Mode: ExprValue, Type: s.Type}
-				t = s.Type
-			}
-			in.Fields = append(in.Fields, f)
-		}
-	}
-	if version == 0 || c.Cost == 0 {
-		report("instruction requires version and cost")
-		return
-	}
-	for i := range c.Inputs {
-		slices.SortFunc(c.Inputs[i].Fields, func(a, b bytecode.InstructionField) int { return slices.Compare(a.Path, b.Path) })
-	}
-	c.Key = fmt.Sprintf("%s@%d", key, version)
 	// CheckMaterialized recomputes the fingerprint with concrete named types.
 	digest, err := bytecode.InstructionFingerprint(a.info.TypeTable, c, a.layoutUnderlying)
 	if err != nil {
@@ -183,8 +55,11 @@ func (a *analyzer) declareInstruction(decl *ast.Decl, scope ScopeID) {
 	a.info.Objects[id] = obj
 }
 
-// Resolve only in instruction position or an argument of the bound vm/asm.Has.
+// Resolve the symbol in instruction position or a direct argument of vm/asm.Has.
 func (a *analyzer) resolveInstruction(e *ast.Expression, scope ScopeID) (bytecode.InstructionContract, bool) {
+	if e.Kind != ast.ExprInstruction && e.Kind != ast.ExprIdent && e.Kind != ast.ExprSelector {
+		return bytecode.InstructionContract{}, false
+	}
 	module, name := a.info.ModulePath, e.Name
 	if a.definitionModule != "" {
 		module = a.definitionModule
@@ -219,4 +94,41 @@ func (a *analyzer) resolveInstruction(e *ast.Expression, scope ScopeID) (bytecod
 	}
 	a.info.InstructionUses[e.NodeID] = c.Key
 	return c, true
+}
+
+func (a *analyzer) analyzeInstructionQuery(expr *ast.Expression, scope ScopeID) {
+	if len(expr.Args) == 0 || expr.Ellipsis {
+		a.addDiagnostic("semantic.asm.query", "asm.Has expects instruction symbols", expr.Span)
+	}
+	ops := make([]string, 0, len(expr.Args))
+	for i := range expr.Args {
+		arg := &expr.Args[i]
+		contract, ok := a.resolveInstruction(arg, scope)
+		if !ok {
+			a.addDiagnostic("semantic.asm.query", "expected an instruction symbol", arg.Span)
+			continue
+		}
+		ops = append(ops, contract.Key)
+		a.info.Exprs[arg.NodeID] = ExprInfo{Mode: ExprValue, Type: types.AnyType()}
+	}
+	slices.Sort(ops)
+	a.info.OpSets[expr.NodeID] = slices.Compact(ops)
+	a.info.Exprs[expr.NodeID] = ExprInfo{Mode: ExprValue, Category: Value, Type: types.Builtin(types.PrimitiveBool)}
+}
+
+func (a *analyzer) analyzeInstruction(expr *ast.Expression) ExprInfo {
+	scope := a.info.NodeScopes[expr.NodeID]
+	contract, ok := a.resolveInstruction(expr, scope)
+	if !ok {
+		a.addDiagnostic("semantic.asm.op", "unknown assembly instruction "+expr.Name, expr.Span)
+		return ExprInfo{}
+	}
+	signature := contract.Signature()
+	if len(expr.Args) != len(signature.Params) {
+		a.addDiagnostic("semantic.asm.arity", "wrong operand count for "+expr.Name, expr.Span)
+	} else {
+		a.validateAssignments(expr.Args, contract.Inputs)
+	}
+	a.info.Calls[expr.NodeID] = CallInfo{Kind: CallIntrinsic, Signature: signature}
+	return a.callResults(ExprInfo{Category: Value}, signature.Results)
 }

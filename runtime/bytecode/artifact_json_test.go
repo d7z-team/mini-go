@@ -6,28 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/d7z-team/mini-go/compiler/types"
 )
-
-func TestHashIsStableForSameArtifact(t *testing.T) {
-	artifact := NewArtifact("example/module", "main")
-	artifact.Functions = []Function{{Code: &MicroCode{}, ID: "fn.main", Signature: testSignature("function() Void")}}
-
-	left, err := Hash(&artifact)
-	if err != nil {
-		t.Fatalf("Hash failed: %v", err)
-	}
-	right, err := Hash(&artifact)
-	if err != nil {
-		t.Fatalf("Hash failed: %v", err)
-	}
-	if left != right {
-		t.Fatalf("expected stable hash, got %q and %q", left, right)
-	}
-}
 
 func TestHashMatchesEncodedPackageSHA256(t *testing.T) {
 	artifact := NewArtifact("example/module", "main")
@@ -185,52 +170,68 @@ func TestDecodeJSONRoundTrip(t *testing.T) {
 	}
 }
 
-func TestCurrentSpecDescribesArtifactAndOpcodes(t *testing.T) {
-	spec := CurrentSpec()
-	if spec.Format != Format || spec.Version != CurrentVersion || spec.OpcodeSet != OpcodeSet {
-		t.Fatalf("unexpected spec identity: %#v", spec)
+func TestPayloadSpecsAreIndependent(t *testing.T) {
+	snapshot := CurrentSpec()
+	extension, ok := PayloadSpecFor("extension")
+	if !ok || len(extension.Fields) != 1 {
+		t.Fatalf("extension payload: %+v", extension)
 	}
-	typeRules := strings.Join(spec.TypeRules, "\n")
-	if !strings.Contains(typeRules, "slice and array") || !fieldSpecPresent(spec.TypeRefFields, "kind") || !fieldSpecPresent(spec.TypeNodeFields, "length") {
-		t.Fatalf("expected structured type rules, got %#v", spec)
+	index := slices.IndexFunc(snapshot.Payloads, func(p PayloadSpec) bool { return p.Name == extension.Name })
+	if index < 0 || !slices.Equal(snapshot.Payloads[index].Fields, extension.Fields) {
+		t.Fatal("snapshot and lookup disagree on the extension payload")
 	}
+	snapshot.Payloads[index].Fields[0].Name = "changed"
+	if extension.Fields[0].Name != "index" {
+		t.Fatal("snapshot changed another payload description")
+	}
+	extension.Fields[0].Name = "changed"
+	if again, _ := PayloadSpecFor("extension"); again.Fields[0].Name != "index" {
+		t.Fatal("payload lookup changed the shared contract")
+	}
+}
+
+func TestCurrentSpecMatchesWireFields(t *testing.T) {
 	data, err := EncodeSpecJSON()
 	if err != nil {
-		t.Fatalf("EncodeSpecJSON failed: %v", err)
-	}
-	var decoded Spec
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		t.Fatalf("spec JSON did not decode: %v", err)
-	}
-	if decoded.Format != Format || decoded.Version != CurrentVersion || decoded.OpcodeSet != OpcodeSet {
-		t.Fatalf("unexpected decoded spec: %#v", decoded)
-	}
-	if !fieldSpecPresent(decoded.ExportFields, "untyped") {
-		t.Fatalf("expected export.untyped in spec, got %#v", decoded.ExportFields)
-	}
-	if !fieldSpecPresent(decoded.ConstantFields, "untyped") {
-		t.Fatalf("expected constant.untyped in spec, got %#v", decoded.ConstantFields)
-	}
-	if decoded.SymbolsFormat != SymbolsFormat || decoded.SymbolsVersion != SymbolsVersion || !fieldSpecPresent(decoded.ProgramSymbolFields, "program_hash") || !fieldSpecPresent(decoded.FunctionSymbolFields, "locations") {
-		t.Fatalf("program symbol sidecar is missing from spec: %#v", decoded)
-	}
-	site := InlineSite{LocalPrefix: ".inline.2.", Parent: 1, Module: "lib", Function: "fn.Find", Call: Location{File: "app.mgo", Line: 3}}
-	wire, err := json.Marshal(site)
-	if err != nil {
 		t.Fatal(err)
 	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(wire, &fields); err != nil {
+	var spec Spec
+	if err := json.Unmarshal(data, &spec); err != nil {
 		t.Fatal(err)
 	}
-	for _, field := range decoded.InlineSiteFields {
-		if _, ok := fields[field.Name]; !ok || field.Required != (field.Name != "parent") {
-			t.Fatalf("inline site field %+v does not match %s", field, wire)
+	if spec.Format != Format || spec.Version != CurrentVersion || spec.OpcodeSet != OpcodeSet ||
+		spec.SymbolsFormat != SymbolsFormat || spec.SymbolsVersion != SymbolsVersion {
+		t.Fatal("unexpected code or symbol identity")
+	}
+	if !strings.Contains(strings.Join(spec.TypeRules, "\n"), "slice and array") {
+		t.Fatal("missing sequence type rules")
+	}
+	for _, test := range []struct {
+		model  any
+		fields []FieldSpec
+	}{
+		{Artifact{}, spec.ArtifactFields},
+		{InstructionContract{}, spec.InstructionContractFields},
+		{types.TypeRef{}, spec.TypeRefFields},
+		{types.TypeNode{}, spec.TypeNodeFields},
+		{Constant{}, spec.ConstantFields},
+		{Export{}, spec.ExportFields},
+		{ProgramSymbols{}, spec.ProgramSymbolFields},
+		{FunctionSymbols{}, spec.FunctionSymbolFields},
+		{InlineSite{}, spec.InlineSiteFields},
+	} {
+		typ := reflect.TypeOf(test.model)
+		if len(test.fields) != typ.NumField() {
+			t.Errorf("%s: spec describes %d of %d fields", typ, len(test.fields), typ.NumField())
+			continue
 		}
-		delete(fields, field.Name)
-	}
-	if len(fields) != 0 {
-		t.Fatalf("inline site wire fields missing from spec: %v", fields)
+		for i, field := range test.fields {
+			tag := typ.Field(i).Tag.Get("json")
+			name, options, _ := strings.Cut(tag, ",")
+			if field.Name != name || field.Required != (options != "omitempty") {
+				t.Errorf("%s field %d: %+v does not match %q", typ, i, field, tag)
+			}
+		}
 	}
 }
 
@@ -251,15 +252,6 @@ func TestDecodeJSONRoundTripPreservesUntypedConstExport(t *testing.T) {
 	if len(decoded.Constants) != 1 || !decoded.Constants[0].Untyped || len(decoded.Exports) != 1 || !decoded.Exports[0].Untyped {
 		t.Fatalf("expected untyped const metadata to round trip, constants=%#v exports=%#v", decoded.Constants, decoded.Exports)
 	}
-}
-
-func fieldSpecPresent(fields []FieldSpec, name string) bool {
-	for _, field := range fields {
-		if field.Name == name {
-			return true
-		}
-	}
-	return false
 }
 
 func TestValidationIssueCodesAreStable(t *testing.T) {

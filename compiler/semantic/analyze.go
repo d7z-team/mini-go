@@ -105,6 +105,7 @@ func newAnalyzer(program ast.Program, table *types.TypeTable) *analyzer {
 		Switches:        make(map[ast.NodeID]SwitchInfo),
 		IntrinsicCalls:  make(map[ast.NodeID]bytecode.IntrinsicDescriptor),
 		Instructions:    make(map[string]bytecode.InstructionContract),
+		OpSets:          make(map[ast.NodeID][]string),
 		InstructionUses: make(map[ast.NodeID]string),
 		GenericDecls:    make(map[ObjectID][]ObjectID),
 		Functions:       make(map[ast.NodeID]ObjectID),
@@ -124,7 +125,6 @@ func newAnalyzer(program ast.Program, table *types.TypeTable) *analyzer {
 func (a *analyzer) checkDeclarations(program, pending ast.Program) {
 	a.declarePackage(pending)
 	a.analyzeFiles(pending)
-	a.resolveAssembly(&program)
 	a.validateMethodDeclarations(program)
 	a.validateTypeContracts(&pending)
 	a.validateResolvedIdentifiers(&pending)

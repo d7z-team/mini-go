@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/d7z-team/mini-go/compiler/hir"
-
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
@@ -14,7 +13,8 @@ func TestInlineBodiesPreserveIdentitiesAcrossSerialization(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	functions := []hir.Function{{ID: "first"}, {ID: "second"}}
+	call := hir.Expression{Kind: hir.ExprCallDirect, Function: "second", CallSite: &hir.Location{File: "lib.mgo", Line: 4, Column: 9}}
+	functions := []hir.Function{{ID: "first", Body: []hir.Statement{{Kind: hir.StmtExpr, Expr: call}}}, {ID: "second"}}
 	if err := data.SetInlineBodies(functions); err != nil {
 		t.Fatal(err)
 	}
@@ -29,6 +29,15 @@ func TestInlineBodiesPreserveIdentitiesAcrossSerialization(t *testing.T) {
 	bodies, err := decoded.InlineFunctions()
 	if err != nil || !reflect.DeepEqual(bodies, functions) || !reflect.DeepEqual(data.InlineHashes, decoded.InlineHashes) {
 		t.Fatalf("inline stream round trip: %v %v", bodies, err)
+	}
+	var reversed PackageData
+	if err := reversed.SetInlineBodies([]hir.Function{functions[1], functions[0]}); err != nil {
+		t.Fatal(err)
+	}
+	for i, entry := range decoded.InlineHashes {
+		if entry.Hash != reversed.InlineHashes[len(functions)-1-i].Hash {
+			t.Fatalf("reordering changed identity of %s", entry.Function)
+		}
 	}
 	for _, mutation := range []string{"body", "identity", "fingerprint", "trailing"} {
 		t.Run(mutation, func(t *testing.T) {
@@ -47,20 +56,6 @@ func TestInlineBodiesPreserveIdentitiesAcrossSerialization(t *testing.T) {
 				t.Fatal("accepted inconsistent inline metadata")
 			}
 		})
-	}
-}
-
-func TestInlineBodyIdentityIsIndependentOfRecordOrder(t *testing.T) {
-	functions := []hir.Function{{ID: "first", Body: []hir.Statement{{Kind: hir.StmtReturn}}}, {ID: "second"}}
-	var first, second PackageData
-	if err := first.SetInlineBodies(functions); err != nil {
-		t.Fatal(err)
-	}
-	if err := second.SetInlineBodies([]hir.Function{functions[1], functions[0]}); err != nil {
-		t.Fatal(err)
-	}
-	if first.InlineHashes[0].Hash != second.InlineHashes[1].Hash || first.InlineHashes[1].Hash != second.InlineHashes[0].Hash {
-		t.Fatal("record order changed a function identity")
 	}
 }
 

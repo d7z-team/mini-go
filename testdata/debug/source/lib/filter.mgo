@@ -1,0 +1,9 @@
+package lib
+
+func Match(n int) bool {
+	return twice(n) > 80
+}
+
+func twice(n int) int {
+	return n * 2
+}

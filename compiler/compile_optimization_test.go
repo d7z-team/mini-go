@@ -1,10 +1,8 @@
 package compiler
 
 import (
-	"context"
 	"testing"
 
-	"github.com/d7z-team/mini-go/compiler/workspace"
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
@@ -25,13 +23,14 @@ func Wrapper() int {
 	}
 	results := make([]compiledPackage, 3)
 	for level := OptimizationNone; level <= OptimizationFull; level++ {
-		parsed, diagnostics, err := workspace.ParseOwnedPackageWithLimits(input, workspace.Limits{})
-		if err != nil || len(diagnostics) != 0 {
-			t.Fatalf("parse: diagnostics=%#v err=%v", diagnostics, err)
-		}
-		results[level], err = compileParsedPackageWithLimits(context.Background(), parsed, nil, nil, normalizeCompilerLimits(Limits{}), level, nil, nil)
+		var err error
+		results[level], err = compileTestPackageAtLevel(input, level)
 		if err != nil || !results[level].OK() {
 			t.Fatalf("compile O%d: diagnostics=%#v err=%v", level, results[level].Diagnostics, err)
+		}
+		data := results[level].ExportData
+		if want := level == OptimizationFull; (len(data.InlineBodies) > 0) != want || (len(data.FunctionEffects) > 0) != want {
+			t.Fatalf("O%d exported %d bytes of inline bodies and %d effect summaries", level, len(data.InlineBodies), len(data.FunctionEffects))
 		}
 		if err := ir.ValidateArtifact(&results[level].Artifact); err != nil {
 			t.Fatalf("validate O%d: %v", level, err)

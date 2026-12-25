@@ -35,12 +35,7 @@ func measureArtifact(a *Artifact, limits ValidationLimits) (artifactCounts, erro
 	counts.locals, counts.upvalues, counts.slots = make([]int, len(a.Functions)), make([]int, len(a.Functions)), make([]int, len(a.Functions))
 	counts.constantsBytes = make([]int, len(a.Constants))
 	for _, c := range a.Instructions {
-		counts.payloadBytes += len(c.Key) + len(c.Fingerprint) + 16 + len(c.Inputs)*64 + len(c.Outputs)*32
-		for _, in := range c.Inputs {
-			for _, f := range in.Fields {
-				counts.payloadBytes += 8 + len(f.Path)*4
-			}
-		}
+		counts.payloadBytes += len(c.Key) + len(c.Fingerprint) + 16 + (len(c.Inputs)+len(c.Outputs))*32
 	}
 	for i, fn := range a.Functions {
 		counts.locals[i], counts.upvalues[i] = len(fn.Locals), len(fn.Upvalues)

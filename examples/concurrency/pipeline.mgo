@@ -1,0 +1,31 @@
+package main
+
+import "fmt"
+
+func squares(in <-chan int, out chan<- int) {
+	defer close(out)
+	for n := range in {
+		out <- n * n
+	}
+}
+
+func main() {
+	numbers := make(chan int)
+	results := make(chan int)
+	go squares(numbers, results)
+	go func() {
+		defer close(numbers)
+		for i := 1; i <= 3; i++ {
+			numbers <- i
+		}
+	}()
+
+	total := 0
+	for n := range results {
+		total += n
+	}
+	if total != 14 {
+		panic("unexpected sum of squares")
+	}
+	fmt.Println("sum of squares:", total)
+}

@@ -7,25 +7,10 @@ type ExtensionPayload struct {
 }
 
 type InstructionContract struct {
-	Key         string             `json:"key"`
-	Fingerprint string             `json:"fingerprint"`
-	Cost        uint32             `json:"cost"`
-	Snapshot    bool               `json:"snapshot,omitempty"`
-	Inputs      []InstructionInput `json:"inputs,omitempty"`
-	Outputs     []types.TypeRef    `json:"outputs,omitempty"`
-}
-
-type InstructionInput struct {
-	Type      types.TypeRef      `json:"type"`
-	Limit     uint32             `json:"limit,omitempty"`
-	Immediate bool               `json:"immediate,omitempty"`
-	Write     bool               `json:"write,omitempty"`
-	Fields    []InstructionField `json:"fields,omitempty"`
-}
-
-type InstructionField struct {
-	Path  []uint32 `json:"path"`
-	Write bool     `json:"write,omitempty"`
+	Key         string          `json:"key"`
+	Fingerprint string          `json:"fingerprint"`
+	Inputs      []types.TypeRef `json:"inputs,omitempty"`
+	Outputs     []types.TypeRef `json:"outputs,omitempty"`
 }
 
 type OpSetPayload struct {

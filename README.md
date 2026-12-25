@@ -47,7 +47,8 @@ Use `.mgo` for sources and `_test.mgo` for tests. The CLI enables standard
 [host capabilities](./USAGE.md#宿主能力) based on the program and its imports.
 On Unix, scripts, tests, and debug targets can [run local commands](./USAGE.md#外部命令)
 with your account’s privileges by default. Only run code you trust.
-In a source checkout, start with [hello.mgo](./examples/basics/hello.mgo) or run all examples with `make test-examples`.
+In a source checkout, start with [hello.mgo](./examples/basics/hello.mgo),
+browse [examples by topic](./examples/README.md), or run them all with `make test-examples`.
 
 ## Embed in an application
 
@@ -56,7 +57,7 @@ and runs in the host process. The host chooses which services to expose to scrip
 By default, embedded `time.Now()` reports the Unix epoch plus elapsed instance time.
 The CLI enables the [local clock](./USAGE.md#实例时钟).
 [Extensions](./USAGE.md#标准库与第三方扩展) can supply source code, host services, and [VM instructions](./USAGE.md#依赖库指令).
-Libraries declare instructions with `asm op` and can provide a source fallback when the host does not enable them.
+The [byte search example](./examples/asm/index_byte.mgo) uses `asm.Has` to choose between a standard instruction and a source fallback.
 
 For Rust, Node.js, and browsers, export an execution image with `mini-go build -o program.json hello.mgo`.
 Use a compiler built from the same commit as the runtime. In published snapshots, the seven characters

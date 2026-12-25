@@ -140,9 +140,6 @@ func (l *slotLowerer) operation(op ir.Opcode, payload ir.Payload, operands ir.Re
 		l.symbols.Locations = append(l.symbols.Locations, ir.InstructionSymbol{PC: len(l.code.Instructions), Points: l.inlinePoints, Inline: l.inlineID})
 	}
 	word := ir.MicroInstruction{Op: op, Descriptor: index, Operands: uint32(len(l.code.Operands))}
-	if p, ok := payload.(ir.ExtensionPayload); ok {
-		word.Cost = l.artifact.Instructions[p.Index].Cost
-	}
 	l.code.Instructions = append(l.code.Instructions, word)
 	l.code.Operands = append(l.code.Operands, operands)
 }
@@ -308,7 +305,7 @@ func (l *slotLowerer) expression(expr hir.Expression) ([]ir.Operand, error) {
 		}
 		children = expr.Args
 		op, payload = ir.OpMinMax, ir.MinMaxPayload{Type: expr.Type, Operator: expr.Operator, ArgCount: len(expr.Args)}
-	case hir.ExprCallDirect, hir.ExprCallValue, hir.ExprCallInterface, hir.ExprPrimitive:
+	case hir.ExprCallDirect, hir.ExprCallValue, hir.ExprCallInterface, hir.ExprInstruction, hir.ExprPrimitive:
 		if expr.Kind == hir.ExprCallValue || expr.Kind == hir.ExprCallInterface {
 			if expr.Operand == nil {
 				return nil, fmt.Errorf("%s missing callee", expr.Kind)
@@ -333,15 +330,13 @@ func (l *slotLowerer) expression(expr hir.Expression) ([]ir.Operand, error) {
 			payload = ir.CallPayload{ModulePath: expr.ModulePath, Function: expr.Function, ArgCount: count, ResultCount: len(results)}
 		case hir.ExprCallInterface:
 			op, payload = ir.OpCallInterface, ir.CallInterfacePayload{InterfaceType: expr.Type, Method: expr.Field, ArgCount: count, ResultCount: len(results)}
-		case hir.ExprPrimitive:
-			if strings.Contains(expr.Intrinsic, "#") {
-				index, ok := slices.BinarySearchFunc(l.artifact.Instructions, expr.Intrinsic, func(c ir.InstructionContract, key string) int { return strings.Compare(c.Key, key) })
-				if !ok {
-					return nil, fmt.Errorf("missing instruction contract %q", expr.Intrinsic)
-				}
-				op, payload = ir.OpExtension, ir.ExtensionPayload{Index: uint32(index)}
-				break
+		case hir.ExprInstruction:
+			index, ok := slices.BinarySearchFunc(l.artifact.Instructions, expr.Intrinsic, func(c ir.InstructionContract, key string) int { return strings.Compare(c.Key, key) })
+			if !ok {
+				return nil, fmt.Errorf("missing instruction contract %q", expr.Intrinsic)
 			}
+			op, payload = ir.OpExtension, ir.ExtensionPayload{Index: uint32(index)}
+		case hir.ExprPrimitive:
 			if expr.Intrinsic == "has_ops" {
 				op, payload = ir.OpHasOps, ir.OpSetPayload{Ops: expr.OpSet}
 				break
@@ -710,7 +705,7 @@ func expressionResultCount(expr hir.Expression) int {
 	switch expr.Kind {
 	case hir.ExprMapIterNext:
 		return 3
-	case hir.ExprBlock, hir.ExprCallDirect, hir.ExprPrimitive, hir.ExprCallValue, hir.ExprCallInterface:
+	case hir.ExprBlock, hir.ExprCallDirect, hir.ExprInstruction, hir.ExprPrimitive, hir.ExprCallValue, hir.ExprCallInterface:
 		return expr.ResultCount
 	case hir.ExprChanRecvOK, hir.ExprStringDecodeRune:
 		return 2

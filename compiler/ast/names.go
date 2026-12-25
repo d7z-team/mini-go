@@ -86,9 +86,6 @@ func collectDeclNames(decl *Decl, add func(Identifier, NodeID, NameRole)) {
 				collectFieldNames(&fields[i], add)
 			}
 		}
-		for i := range d.Clauses {
-			collectExprNames(&d.Clauses[i], add)
-		}
 	case DeclFunc:
 		collectFuncNamesAt(decl.Func, decl.NodeID, add)
 	}
@@ -253,9 +250,6 @@ func collectExprNames(expr *Expression, add func(Identifier, NodeID, NameRole)) 
 		add(expr.NameID, expr.NodeID, NameSelector)
 	} else {
 		add(expr.NameID, expr.NodeID, NameReference)
-	}
-	for i := range expr.AsmBlocks {
-		collectBlockNames(&expr.AsmBlocks[i], add)
 	}
 	collectTypeNames(expr.Type, add)
 	collectExprNames(expr.Left, add)

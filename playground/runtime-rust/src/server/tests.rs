@@ -32,9 +32,11 @@ async fn launch_precompiled_image_and_stop_at_mapped_source_line() {
         debug.poll().unwrap();
         for event in debug.events().unwrap() {
             if event["event"] == "stopped" {
+                assert!(!stopped, "repeated stop in the same inline expression");
                 assert_eq!(event["body"]["reason"], breakpoint["StopReason"]);
                 let thread = json!({"threadId": event["body"]["threadId"]});
                 let stack = debug.request("stackTrace", &thread).unwrap();
+                assert_eq!(stack["stackFrames"].as_array().unwrap().len(), 3);
                 let top = &stack["stackFrames"][0];
                 assert_eq!(top["source"]["path"], path);
                 assert_eq!(top["line"], breakpoint["Line"]);

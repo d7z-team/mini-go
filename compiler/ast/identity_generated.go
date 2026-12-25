@@ -96,10 +96,6 @@ func EncodeIdentityExpression(w *identity.Writer, value Expression) {
 	if !w.EnterStructure() {
 		return
 	}
-	w.Uint(uint64(len(value.AsmBlocks)))
-	for i0 := range value.AsmBlocks {
-		EncodeIdentityBlockStmt(w, value.AsmBlocks[i0])
-	}
 	w.Uint(uint64(value.NodeID))
 	w.String(string(value.Kind))
 	compiler_source.EncodeIdentitySpan(w, value.Span)
@@ -189,7 +185,6 @@ func EncodeIdentityFuncDecl(w *identity.Writer, value FuncDecl) {
 	if !w.EnterStructure() {
 		return
 	}
-	w.Bool(bool(value.Assembly))
 	w.Uint(uint64(value.NodeID))
 	w.String(string(value.Name))
 	EncodeIdentityIdentifier(w, value.NameID)
@@ -252,11 +247,6 @@ func EncodeIdentityInstructionDecl(w *identity.Writer, value InstructionDecl) {
 	for i0 := range value.Results {
 		EncodeIdentityField(w, value.Results[i0])
 	}
-	w.Uint(uint64(len(value.Clauses)))
-	for i0 := range value.Clauses {
-		EncodeIdentityExpression(w, value.Clauses[i0])
-	}
-	compiler_source.EncodeIdentitySpan(w, value.Block)
 	w.LeaveStructure()
 }
 

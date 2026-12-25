@@ -960,7 +960,7 @@
  	if len(b) < l {
 --- a/goimpl/bytealg/indexbyte_generic.mgo
 +++ b/goimpl/bytealg/indexbyte_generic.mgo
-@@ -2,11 +2,9 @@
+@@ -2,11 +2,12 @@
  // Use of this source code is governed by a BSD-style
  // license that can be found in the LICENSE file.
 
@@ -970,28 +970,19 @@
 +package bytealg
 
 -package bytealg
-+import "vm/asm"
++import (
++	"vm/asm"
++	"vm/asm/ops"
++)
 
  func IndexByte(b []byte, c byte) int {
  	for i, x := range b {
-@@ -18,6 +16,21 @@
+@@ -18,6 +19,9 @@
  }
 
  func IndexByteString(s string, c byte) int {
-+	// Each VM search instruction handles at most 4096 bytes.
-+	if asm.Has("find_byte") {
-+		for start := 0; start < len(s); {
-+			end := start + min(4096, len(s)-start)
-+			found := asm {
-+				index := find_byte s, start, end, c
-+				yield index
-+			}
-+			if found >= 0 {
-+				return found
-+			}
-+			start = end
-+		}
-+		return -1
++	if asm.Has(ops.find_byte) {
++		return asm ops.find_byte s, c
 +	}
  	for i := 0; i < len(s); i++ {
  		if s[i] == c {

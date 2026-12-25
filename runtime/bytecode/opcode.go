@@ -71,8 +71,6 @@ const (
 	OpMutexUnlock
 	OpReflect
 	OpHasOps
-	OpFindByte
-	OpSHA256Compress
 	OpStringDecodeRune
 	OpSwitchValue
 	OpDeferGroup

@@ -3,7 +3,7 @@ package bytecode
 var payloadSpecs = []PayloadSpec{
 	{Name: "extension", Fields: []FieldSpec{{Name: "index", Type: "uint32", Required: true, Rule: "package instruction contract index"}}},
 	{Name: "switch_value", Fields: []FieldSpec{{Name: "type", Type: "TypeRef", Required: true}, {Name: "default", Type: "uint32", Required: true}, {Name: "cases", Type: "[]value-case", Required: true}}},
-	{Name: "op_set", Fields: []FieldSpec{{Name: "ops", Type: "[]string", Required: true, Rule: "sorted unique VM mnemonics"}}},
+	{Name: "op_set", Fields: []FieldSpec{{Name: "ops", Type: "[]string", Required: true, Rule: "sorted unique instruction contract keys"}}},
 	{Name: "reflect", Fields: []FieldSpec{{Name: "op", Type: "uint16", Required: true, Rule: "reflection operation"}}},
 	{Name: "field_path", Fields: []FieldSpec{{Name: "type", Type: "TypeRef", Required: true}, {Name: "fields", Type: "[]uint32", Required: true}}},
 
@@ -103,9 +103,7 @@ var opcodeSpecs = []OpcodeSpec{
 	{Op: "mutex_unlock", Arity: OperandArity{Kind: "fixed", Inputs: 1, Outputs: 0}, Category: "scheduler", Operands: "release a mutex and hand off to a waiter"},
 
 	{Op: "reflect", Category: "reflection", Payload: "reflect", Arity: OperandArity{Kind: "payload"}, Operands: "typed inputs and outputs of the reflection operation"},
-	{Op: "has_ops", Category: "value", Payload: "op_set", Arity: OperandArity{Kind: "fixed", Outputs: 1}, Operands: "test whether the VM supports all operations"},
-	{Op: "find_byte", Category: "compute", Extension: "find_byte", Arity: OperandArity{Kind: "fixed", Inputs: 4, Outputs: 1}, Operands: "bounded string byte search", Notes: "Requires 0 <= start <= end <= len(s) and end-start <= 4096. Reads the string and returns an index or -1."},
-	{Op: "sha256_compress", Category: "compute", Extension: "sha256_compress", Arity: OperandArity{Kind: "fixed", Inputs: 2, Outputs: 1}, Operands: "compress one 64-byte block", Notes: "Requires exactly 64 input bytes. Reads state and block and returns the updated state by value."},
+	{Op: "has_ops", Category: "value", Payload: "op_set", Arity: OperandArity{Kind: "fixed", Outputs: 1}, Operands: "test whether all referenced instructions are bound in this revision"},
 	{Op: "string_decode_rune", Category: "composite", Arity: OperandArity{Kind: "fixed", Inputs: 2, Outputs: 2}, Operands: "read string and byte index, write rune and next byte index"},
 	{Op: "switch_value", Category: "control", Payload: "switch_value", Arity: OperandArity{Kind: "fixed", Inputs: 1}, Operands: "read a value and branch to a constant case or default", Terminal: true},
 	{Op: "defer_group", Arity: OperandArity{Kind: "fixed", Inputs: 1}, Category: "control", Operands: "read key", Notes: "register a defer group on the current activation using a fresh local cell address"},

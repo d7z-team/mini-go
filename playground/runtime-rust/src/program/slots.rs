@@ -553,29 +553,13 @@ pub(super) fn verify_types(
             Extension(p) => {
                 let c = &artifact.instructions[p.index as usize];
                 for (i, x) in c.inputs.iter().enumerate() {
-                    if !registry.identical(input(i), &resolve(&x.r#type)?)?
-                        || x.immediate && operands.inputs[i].kind != 1
-                    {
+                    if !registry.identical(input(i), &resolve(x)?)? {
                         return Err(crate::instructions::invalid(path));
                     }
                 }
                 outputs = Some(c.outputs.iter().map(resolve).collect::<Result<_, _>>()?);
             }
-            HasOps(query) => {
-                if query
-                    .ops
-                    .iter()
-                    .any(|name| !crate::instructions::known(artifact, name))
-                    || query.ops.windows(2).any(|p| p[0] >= p[1])
-                {
-                    return Err(RuntimeError::new(
-                        "invalid_operand",
-                        path,
-                        "invalid operation set",
-                    ));
-                }
-                outputs = Some(vec![boolean.clone()])
-            }
+            HasOps(_) => outputs = Some(vec![boolean.clone()]),
             Zero(payload) | Convert(payload) | TypeAssert(payload) => {
                 outputs = Some(vec![resolve(&payload.r#type)?])
             }

@@ -21,7 +21,7 @@ func buildPatchPlan(current *instanceRevision, next *Program) (*PatchPlan, error
 	previous := current.code.instructions
 	for _, spec := range next.code.instructions {
 		if current.owner != nil {
-			if _, err := current.owner.instructions.handler(spec); err != nil {
+			if _, err := current.owner.instructionHandler(spec); err != nil {
 				return nil, err
 			}
 		}

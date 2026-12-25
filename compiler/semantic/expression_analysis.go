@@ -94,23 +94,18 @@ func (a *analyzer) analyzeOperand(expr *ast.Expression, scope ScopeID, callee bo
 	}
 	a.analyzeOperand(expr.Callee, scope, true)
 	var layoutQuery string
-	capabilityQuery := expr.Kind == ast.ExprInstruction && expr.Name == "has_ops"
 	if expr.Kind == ast.ExprCall && expr.Callee != nil {
 		layoutQuery = a.layoutBuiltin(expr.Callee, scope)
 		s := a.info.Selections[expr.Callee.NodeID]
-		capabilityQuery = s.ModulePath == "vm/asm" && s.Name == "Has"
+		if s.ModulePath == "vm/asm" && s.Name == "Has" {
+			a.analyzeInstructionQuery(expr, scope)
+			return
+		}
 	}
 	previous := a.inLayout
 	a.inLayout = previous || layoutQuery != ""
 	for i := range expr.Args {
-		arg := &expr.Args[i]
-		if capabilityQuery && (arg.Kind == ast.ExprSelector || arg.Kind == ast.ExprIdent) {
-			if _, ok := a.resolveInstruction(arg, scope); ok {
-				a.info.Exprs[arg.NodeID] = ExprInfo{Mode: ExprValue, Type: types.AnyType()}
-				continue
-			}
-		}
-		a.analyzeExpr(arg, scope)
+		a.analyzeExpr(&expr.Args[i], scope)
 	}
 	a.inLayout = previous
 	if layoutQuery != "" {
@@ -143,12 +138,11 @@ func (a *analyzer) analyzeOperand(expr *ast.Expression, scope ScopeID, callee bo
 			}
 		}
 	}
-	if expr.Kind == ast.ExprAssembly {
-		a.analyzeAssemblyBlock(expr, scope)
-		return
-	}
 	a.finalizeExpr(expr)
 	if !callee && (expr.Kind == ast.ExprSelector || expr.Kind == ast.ExprIdent) {
+		if s := a.info.Selections[expr.NodeID]; s.ModulePath == "vm/asm" && s.Name == "Has" {
+			a.addDiagnostic("semantic.asm.reference", "asm.Has requires a direct call", expr.Span)
+		}
 		if name := a.layoutBuiltin(expr, scope); name != "" {
 			a.addDiagnostic("semantic.layout.value", "unsafe."+name+" must be called directly", expr.Span)
 		}
@@ -453,24 +447,29 @@ func (a *analyzer) finalizeExpr(expr *ast.Expression) {
 			}
 		}
 		a.info.Calls[expr.NodeID] = call
-		info.Signature = nil
-		info.Results = append([]types.TypeRef(nil), signature.Results...)
-		switch len(signature.Results) {
-		case 0:
-			info.Type = types.VoidType()
-			info.Mode = ExprNoValue
-		case 1:
-			info.Type = signature.Results[0]
-			info.Mode = ExprValue
-			if resultSignature, ok := a.info.Relations.View(info.Type).Function(); ok {
-				info.Signature = &resultSignature
-			}
-		default:
-			info.Type = types.TypeRef{}
-			info.Mode = ExprMultiValue
-		}
+		info = a.callResults(info, signature.Results)
 	}
 	a.info.Exprs[expr.NodeID] = info
+}
+
+func (a *analyzer) callResults(info ExprInfo, results []types.TypeRef) ExprInfo {
+	info.Signature = nil
+	info.Results = append([]types.TypeRef(nil), results...)
+	switch len(results) {
+	case 0:
+		info.Type = types.VoidType()
+		info.Mode = ExprNoValue
+	case 1:
+		info.Type = results[0]
+		info.Mode = ExprValue
+		if resultSignature, ok := a.info.Relations.View(info.Type).Function(); ok {
+			info.Signature = &resultSignature
+		}
+	default:
+		info.Type = types.TypeRef{}
+		info.Mode = ExprMultiValue
+	}
+	return info
 }
 
 // Indexing excludes the upper bound. Slicing includes it, and every

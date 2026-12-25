@@ -138,7 +138,7 @@ func referenceSources() (workspace.SourceSet, []string, error) {
 	}
 	paths = slices.DeleteFunc(paths, func(path string) bool {
 		switch path {
-		case "ffi", "math/floatbits", "reflect/inspect", "rpc", "strconv/literal", "vm/asm":
+		case "ffi", "math/floatbits", "reflect/inspect", "rpc", "strconv/literal", "vm/asm", "vm/asm/ops":
 			return true
 		}
 		return workspace.IsPrivateStandardPath(path)

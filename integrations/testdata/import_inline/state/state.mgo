@@ -1,0 +1,7 @@
+package state
+
+var N int
+
+func Init() {
+	N++
+}

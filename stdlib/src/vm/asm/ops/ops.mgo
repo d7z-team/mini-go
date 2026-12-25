@@ -1,0 +1,8 @@
+// Package ops declares the standard native instructions.
+package ops
+
+// find_byte returns the first byte offset of key in s or -1.
+asm op find_byte(s string, key byte) int
+
+// sha256_compress applies one 64-byte block to state.
+asm op sha256_compress(state [8]uint32, data []byte) [8]uint32

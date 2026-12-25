@@ -17,7 +17,6 @@ type functionCFG struct {
 	definitions   map[string][]int
 	blocks        []flowBlock
 	blockAt       []int
-	dominators    []int
 	domFirst      []int
 	domEnd        []int
 }
@@ -35,25 +34,6 @@ func (protection localProtection) contains(local string) bool {
 	}
 	_, found := protection.all[local]
 	return found
-}
-
-func (protection localProtection) filter(state map[string]*hir.Expression) map[string]*hir.Expression {
-	if len(protection.all) == 0 {
-		return state
-	}
-	var filtered map[string]*hir.Expression
-	for local, fact := range state {
-		if protection.contains(local) || fact.Local != "" && protection.contains(fact.Local) {
-			if filtered == nil {
-				filtered = cloneFacts(state)
-			}
-			delete(filtered, local)
-		}
-	}
-	if filtered != nil {
-		return filtered
-	}
-	return state
 }
 
 func (cfg *functionCFG) protectionAt(pc int) localProtection {
@@ -101,7 +81,8 @@ func buildControlFlow(body []hir.Statement, results ...string) functionCFG {
 		cfg.protectedFrom[name] = -1
 	}
 	protectedHere := make(map[string]struct{})
-	for index, statement := range body {
+	for index := range body {
+		statement := &body[index]
 		clear(protectedHere)
 		collectStatementProtectedLocals(statement, protectedHere)
 		for local := range protectedHere {
@@ -119,7 +100,7 @@ func buildControlFlow(body []hir.Statement, results ...string) functionCFG {
 	cfg.uses, cfg.defs = make([][]uint64, len(body)), make([][]uint64, len(body))
 	for index := range body {
 		cfg.uses[index], cfg.defs[index] = make([]uint64, words), make([]uint64, words)
-		collectStatementBits(body[index], cfg.locals, cfg.uses[index], cfg.defs[index])
+		collectStatementBits(&body[index], cfg.locals, cfg.uses[index], cfg.defs[index])
 		for word, value := range cfg.defs[index] {
 			for value != 0 {
 				local := word*64 + bits.TrailingZeros64(value)
@@ -168,7 +149,7 @@ func (cfg *functionCFG) dominates(definition, use int) bool {
 	if definition == use {
 		return false
 	}
-	if cfg.dominators == nil {
+	if cfg.domFirst == nil {
 		cfg.buildDominators()
 	}
 	a, b := cfg.blockAt[definition], cfg.blockAt[use]
@@ -178,18 +159,16 @@ func (cfg *functionCFG) dominates(definition, use int) bool {
 	if a == b {
 		return definition < use
 	}
-	return cfg.domFirst[a] >= 0 && cfg.domFirst[b] >= cfg.domFirst[a] && cfg.domFirst[b] < cfg.domEnd[a]
+	return cfg.domFirst[b] >= cfg.domFirst[a] && cfg.domFirst[b] < cfg.domEnd[a]
 }
 
 // Cooper's iterative immediate dominators use reverse postorder and linear
 // storage. Interval queries then avoid a predecessor walk at every use site.
 func (cfg *functionCFG) buildDominators() {
 	n := len(cfg.blocks)
-	cfg.dominators = make([]int, n)
 	cfg.domFirst, cfg.domEnd = make([]int, n), make([]int, n)
 	for i := range cfg.domFirst {
 		cfg.domFirst[i] = -1
-		cfg.dominators[i] = -1
 	}
 	seen := make([]bool, n)
 	var post []int
@@ -259,11 +238,8 @@ func (cfg *functionCFG) buildDominators() {
 			}
 		}
 	}
-	cfg.dominators = idom
-	cfg.domFirst, cfg.domEnd = make([]int, n), make([]int, n)
 	children := make([][]int, n)
 	for i, parent := range idom {
-		cfg.domFirst[i] = -1
 		if i != 0 && parent >= 0 {
 			children[parent] = append(children[parent], i)
 		}

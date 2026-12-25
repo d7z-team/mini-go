@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import { UNLIMITED_STEPS } from "../src/runtime/client";
 import { VirtualMachine } from "../src/vm/vm";
-import { computeImplementations } from "../src/vm/compute";
 import {
   allRuntimeVectors,
   mutableImage,
@@ -36,42 +35,26 @@ test("fixed programs preserve globals and reject patch transitions atomically", 
   }
 });
 
-test("guarded kernels fall back when backend implementations are absent", async () => {
-  const original = new Map(computeImplementations);
-  const expected = [17n, 2n, 66n, 41n];
+test("program and instance instruction policies intersect across patches", async () => {
+  const find = "vm/asm/ops#find_byte@1";
+  const compress = "vm/asm/ops#sha256_compress@1";
+  const programKeys = [find];
+  const instanceKeys = [compress];
+  const vm = await VirtualMachine.create(runtimeVector("stdlib_asm_dispatch", 0).bytes, {
+    load: { supportedExtensions: programKeys },
+    supportedExtensions: instanceKeys,
+  });
+  programKeys.push(compress);
+  instanceKeys.push(find);
   try {
-    for (let mask = 0; mask < 4; mask++) {
-      computeImplementations.clear();
-      for (const [index, [opcode, implementation]] of [...original].entries())
-        if (mask & (1 << index)) computeImplementations.set(opcode, implementation);
-      for (const level of [0, 2]) {
-        for (const allowed of [undefined, []]) {
-          const vm = await VirtualMachine.create(
-            runtimeVector("stdlib_asm_dispatch", level).bytes,
-            allowed ? { load: { supportedExtensions: allowed } } : {},
-          );
-          try {
-            initializeVM(vm);
-            assert.equal(
-              executeVM(vm, vm.start("default", [])).roots[0].data.Integer,
-              expected[allowed ? 0 : mask],
-            );
-            await vm.patch(runtimeVector("stdlib_asm_dispatch", level === 0 ? 2 : 0).bytes);
-            assert.equal(
-              executeVM(vm, vm.start("default", [])).roots[0].data.Integer,
-              expected[allowed ? 0 : mask],
-            );
-          } finally {
-            vm.close();
-            vm.pump(1);
-          }
-        }
-      }
+    initializeVM(vm);
+    for (const level of [0, 1, 2]) {
+      if (level) await vm.patch(runtimeVector("stdlib_asm_dispatch", level).bytes);
+      assert.equal(executeVM(vm, vm.start("default", [])).roots[0].data.Integer, 17n);
     }
   } finally {
-    computeImplementations.clear();
-    for (const [opcode, implementation] of original)
-      computeImplementations.set(opcode, implementation);
+    vm.close();
+    vm.pump(1);
   }
 });
 
@@ -134,21 +117,8 @@ test.each(allRuntimeVectors)("direct VM executes $name O$optimization", async (v
   assert.equal(vm.stats().occupiedBytes, 0n, `${vector.name} O${vector.optimization}: release`);
 });
 
-test("a weakened assembly guard cannot authorize its original target", async () => {
-  const image = mutableImage(runtimeVector("stdlib_asm_dispatch", 0).bytes);
-  const main = image.packages[image.root].artifact.functions.find((f) => f.id === "fn.Main");
-  const guard = main.code.descriptors.opset.find(
-    (s) => s.ops?.includes("sha256_compress") && s.ops.includes("find_byte"),
-  );
-  guard.ops = ["sha256_compress"];
-  await assert.rejects(
-    VirtualMachine.create(sealImage(image), { load: { supportedExtensions: [] } }),
-    /unguarded optional operation/,
-  );
-});
-
 test("stepping out of an inlined kernel restores its caller's source and locals", async (t) => {
-  const vector = runtimeVector("stdlib_asm_dispatch", 1);
+  const vector = runtimeVector("stdlib_asm_dispatch", 2);
   const vm = await VirtualMachine.create(vector.bytes, { symbols: vector.symbols() });
   t.onTestFinished(() => {
     vm.close();
@@ -157,7 +127,7 @@ test("stepping out of an inlined kernel restores its caller's source and locals"
   initializeVM(vm);
   const path = "main.mgo";
   vm.debugOpen({ [path]: { module: "runtime/oracle", path, text: "" } }, "default");
-  vm.debugRequest("setBreakpoints", { source: { path }, breakpoints: [{ line: 6 }] });
+  vm.debugRequest("setBreakpoints", { source: { path }, breakpoints: [{ line: 9 }] });
   vm.debugRequest("configurationDone", {});
   const namesAtStop = (name, line) => {
     vm.pump(4096);
@@ -174,11 +144,11 @@ test("stepping out of an inlined kernel restores its caller's source and locals"
     });
     return { thread, names: variables.map((v) => v.name).sort() };
   };
-  const inner = namesAtStop("fn.firstWord", 6);
+  const inner = namesAtStop("fn.firstWord", 9);
   assert.deepEqual(inner.names, ["data", "digest", "state"]);
   vm.debugRequest("setBreakpoints", { source: { path }, breakpoints: [] });
   vm.debugRequest("stepOut", inner.thread);
-  const outer = namesAtStop("fn.locate", 11);
+  const outer = namesAtStop("fn.locate", 14);
   assert.deepEqual(outer.names, ["data", "key", "offset", "state"]);
 });
 

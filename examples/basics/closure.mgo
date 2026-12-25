@@ -1,0 +1,23 @@
+package main
+
+import "fmt"
+
+func counter(start int) func() int {
+	return func() int {
+		start++
+		return start
+	}
+}
+
+func main() {
+	nextID := counter(100)
+	nextBatch := counter(0)
+
+	first := nextID()
+	batch := nextBatch()
+	second := nextID()
+	if first != 101 || second != 102 || batch != 1 {
+		panic("unexpected counter values")
+	}
+	fmt.Println("batch", batch, "ids:", first, second)
+}

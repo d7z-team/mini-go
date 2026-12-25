@@ -20,7 +20,7 @@ func (facts *functionFacts) scheduleScalarStores(table *types.TypeTable) bool {
 			return false
 		}
 		valid := true
-		visitInlineExpression(&s.Expr, func(e *hir.Expression) {
+		visitPostorder(&s.Expr, func(e *hir.Expression) {
 			if !directScalarType(table, e.Type) || len(e.Statements) != 0 {
 				valid = false
 				return

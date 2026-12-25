@@ -12,6 +12,7 @@ import (
 )
 
 type frame struct {
+	instructionScratch *instructionCall
 	task               *executionTask
 	execution          executionFrame
 	allocationBatch    *managedAllocationBatch

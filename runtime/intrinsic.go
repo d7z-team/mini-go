@@ -1,9 +1,6 @@
 package runtime
 
 import (
-	"errors"
-	"strings"
-
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
@@ -17,19 +14,6 @@ type intrinsicContext struct {
 type intrinsicFunc func(intrinsicContext, []vmValue) ([]vmValue, error)
 
 var intrinsicImplementations = map[ir.IntrinsicID]intrinsicFunc{
-	"sha256.compress": compressSHA256,
-	"bytes.find": func(_ intrinsicContext, args []vmValue) ([]vmValue, error) {
-		text, _ := args[0].payload().(string)
-		start, end := int64(args[1].scalar), int64(args[2].scalar)
-		if start < 0 || end < start || end > int64(len(text)) || end-start > 4096 {
-			return nil, errors.New("invalid byte search bounds")
-		}
-		found := strings.IndexByte(text[start:end], byte(args[3].scalar))
-		if found >= 0 {
-			found += int(start)
-		}
-		return []vmValue{newVMValue("Int", int64(found))}, nil
-	},
 	"reflect.inspect_describe":           reflectInspectDescribe,
 	"reflect.inspect_element_implements": reflectInspectElementImplements,
 	"reflect.inspect_assign":             reflectInspectAssign,

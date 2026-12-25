@@ -1,10 +1,7 @@
 // Package asm describes VM instruction capabilities.
 package asm
 
-// Compute is the group of optional bounded compute operations.
-const Compute = "compute"
-
-// Has reports whether the current VM supports all specified operations or assembly targets.
+// Has reports whether all named instructions are bound in the current revision.
 func Has(operations ...any) bool {
 	return false
 }

@@ -15,6 +15,7 @@ func finalizeMicrocode(code *ir.MicroCode, function *hir.Function, constants []i
 	for pc := range code.Instructions {
 		instruction := &code.Instructions[pc]
 		if instruction.Op == ir.OpExtension {
+			instruction.Cost = 1
 			continue
 		}
 		operands := code.Operands[instruction.Operands]

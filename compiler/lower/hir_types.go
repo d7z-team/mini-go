@@ -32,9 +32,7 @@ func (l *lowerer) hirType(text string) types.TypeRef {
 func (l *lowerer) finalizeHIRTypeTable(program *ir.Program) error {
 	roots := make([]types.TypeRef, 0, len(program.Globals)+len(program.Functions))
 	for _, op := range program.Instructions {
-		for _, in := range op.Inputs {
-			roots = append(roots, in.Type)
-		}
+		roots = append(roots, op.Inputs...)
 		roots = append(roots, op.Outputs...)
 	}
 	for i := range program.Constants {

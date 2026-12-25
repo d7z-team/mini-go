@@ -1,37 +1,36 @@
 package main
 
-import "vm/asm"
-import "example/asm/kernel"
+import (
+	"example/asm/kernel"
+	"vm/asm"
+	"vm/asm/ops"
+)
 
-asm func index(s string, key byte) int {
-	i := find_byte s, 0, len(s), key
-	return i
+func index(s string, key byte) int {
+	return asm ops.find_byte s, key
 }
 
-asm func indexTwice(s string, key byte) int {
+func indexTwice(s string, key byte) int {
 	first := index(s, key)
 	second := index(s, key)
 	return first + second
 }
 
 func Main() int {
-	if asm.Has(indexTwice) {
+	if asm.Has(ops.find_byte) {
 		return indexTwice("abc", 'b')
 	}
 	return 17
 }
 
 func Generic() int {
-	if asm.Has(kernel.Generic[int]) {
-		return asm {
-			i := kernel.Generic[int]("abc", 123)
-			yield i
-		}
+	if asm.Has(ops.find_byte) {
+		return kernel.Generic[int]("abc", 123)
 	}
 	return 17
 }
 
-asm func first(arr [1]int, view []int, ignored int) int {
+func first(arr [1]int, view []int, ignored int) int {
 	return arr[0] * 10 + view[0]
 }
 
@@ -62,11 +61,11 @@ func Copies() int {
 
 func Combo() int {
 	switch {
-		case asm.Has(asm.Compute):
+		case asm.Has(ops.find_byte, ops.sha256_compress):
 			return 4
-		case asm.Has("sha256_compress"):
+		case asm.Has(ops.sha256_compress):
 			return 2
-		case asm.Has(index):
+		case asm.Has(ops.find_byte):
 			return 1
 	}
 	return 0
@@ -81,31 +80,13 @@ func next(n int) int {
 
 func Imported() int {
 	trace = 0
-	if asm.Has(kernel.Search) {
+	if asm.Has(ops.find_byte) {
 		a, b := kernel.Search("zzb", byte(96 + next(2)), next(1))
 		return 100 * trace + 10 * a + b
 	}
 	return trace
 }
 
-func Exits() int {
-	x, y := asm {
-		goto choose
-		choose:
-		if Main() == 2 {
-			yield 4, 2
-		} else {
-			yield 1, 7
-		}
-	}
-	return x * 10 + y
-}
-
-func Block() int {
-	return asm {
-		i := find_byte "abc", 0, 3, 'b'
-		yield i
-	} else {
-		yield 17
-	}
+func Direct() int {
+	return asm ops.find_byte "abc", 'b'
 }

@@ -1,6 +1,7 @@
 package integrations_test
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"math"
@@ -37,46 +38,52 @@ func instructionImage(t testing.TB, level int) bytecode.ExecutionImage {
 
 func instructionBindings(n *atomic.Int64) []runtime.InstructionBinding {
 	return []runtime.InstructionBinding{
+		{Spec: ops.IncrementSpec, Execute: func(f runtime.OpFrame) {
+			f.Input(0).Data[1]++
+			f.SetBits(0, uint64(f.Input(1).Data[0]))
+		}},
 		{Spec: ops.RelaySpec, Execute: func(f runtime.OpFrame) {
-			dst, src := f.View(0), f.View(1)
-			dst.CopyFrom(0, src, 0)
-			if !dst.Field(1).Same(0, src.Field(1), 0) || dst.Field(3).IsNil(0) || !dst.Field(3).SameDynamicType(0, src.Field(3), 0) {
-				panic("lost channel identity or typed nil")
-			}
-			for i := range 5 {
-				f.SetFrom(i, src.Field(i), 0)
+			dst, src := f.Input(0), f.Input(1)
+			copy(dst.Data, src.Data)
+			for i, name := range []string{"M", "Full", "Call", "V", "Next"} {
+				field := src.Elem.Field(name)
+				copy(f.Result(i), src.Data[field.Offset:field.Offset+field.Stride])
 			}
 		}},
 		{Spec: ops.InspectSpec, Execute: func(f runtime.OpFrame) {
-			v := f.View(1)
-			v.SetBits(0, v.Bits(0)+f.View(0).Bits(0)+f.View(2).Bits(0)*f.Bits(3))
-			f.SetComplex(0, f.View(5).Complex(0)+complex(float64(math.Float32frombits(uint32(f.Bits(4)))), 0))
-			f.CopyResult(1, 2)
+			order := binary.LittleEndian
+			dst := f.Input(1).Data
+			order.PutUint64(dst, order.Uint64(dst)+uint64(f.Input(0).Data[0])+uint64(order.Uint16(f.Input(2).Data))*f.Bits(3))
+			z := f.Result(0)
+			copy(z, f.Input(5).Raw)
+			order.PutUint32(z, math.Float32bits(math.Float32frombits(order.Uint32(z))+math.Float32frombits(uint32(f.Bits(4)))))
+			copy(f.Result(1), f.Input(2).Raw)
 		}},
 		{Spec: ops.SumU32Spec, Execute: func(f runtime.OpFrame) {
 			n.Add(1)
-			v := f.View(0)
+			v := f.Input(0)
 			var total uint64
-			for i := range v.Len() {
-				total += uint64(v.Uint32(i))
+			for i := range v.Len {
+				total += uint64(binary.LittleEndian.Uint32(v.Data[i*v.Stride:]))
 			}
 			f.SetBits(0, total)
 		}},
 		{Spec: ops.BumpNSpec, Execute: func(f runtime.OpFrame) {
-			col := f.View(0).Field(ops.BumpNFieldRowsN)
-			for i := range col.Len() {
-				col.SetUint32(i, col.Uint32(i)+uint32(f.Bits(1)))
+			rows := f.Input(ops.BumpNInputRows)
+			offset := rows.Elem.Field("N").Offset
+			delta := uint32(f.Bits(ops.BumpNInputDelta))
+			for i := range rows.Len {
+				p := rows.Data[i*rows.Stride+offset:]
+				binary.LittleEndian.PutUint32(p, binary.LittleEndian.Uint32(p)+delta)
 			}
 		}},
 		{Spec: ops.ReplaceByteSpec, Execute: func(f runtime.OpFrame) {
-			buf := f.Bytes(0)
-			if cap(buf) != len(buf) {
-				panic("uncapped byte view")
-			}
+			buf := f.Input(0).Data
+			old, next := byte(f.Bits(1)), byte(f.Bits(2))
 			var count uint64
 			for i, b := range buf {
-				if b == byte(f.Bits(1)) {
-					buf[i] = byte(f.Bits(2))
+				if b == old {
+					buf[i] = next
 					count++
 				}
 			}
@@ -84,24 +91,23 @@ func instructionBindings(n *atomic.Int64) []runtime.InstructionBinding {
 		}},
 		{Spec: ops.MulWideSpec, Execute: func(f runtime.OpFrame) {
 			hi, lo := bits.Mul64(f.Bits(0), f.Bits(1))
+			// Mix raw and typed writes in both orders. The last write wins.
+			f.Result(0)[0] = 1
 			f.SetBits(0, hi)
-			f.SetBits(1, lo)
+			f.SetBits(1, 0)
+			binary.LittleEndian.PutUint64(f.Result(1), lo)
 		}},
 		{Spec: ops.RotateLeftSpec, Execute: func(f runtime.OpFrame) { f.SetBits(0, bits.RotateLeft64(f.Bits(0), int(f.Bits(1)))) }},
 		{Spec: ops.MoveU32Spec, Execute: func(f runtime.OpFrame) {
-			dst, src := f.View(0), f.View(1)
-			for i := range src.Len() {
-				dst.CopyFrom(i, src, i)
-			}
-			f.SetBits(0, uint64(src.Len()))
+			dst, src := f.Input(0), f.Input(1)
+			n := copy(dst.Data, src.Data)
+			f.SetBits(0, uint64(n/dst.Stride))
 		}},
 		{Spec: ops.TransferSpec, Execute: func(f runtime.OpFrame) {
-			dst, src := f.View(0), f.View(1)
-			for _, field := range []int{ops.TransferFieldDstV, ops.TransferFieldDstP} {
-				if !dst.Field(field).IsNil(0) || src.Field(field).IsNil(0) {
-					panic("unexpected reference state")
-				}
-				dst.Field(field).CopyFrom(0, src.Field(field), 0)
+			dst, src := f.Input(0), f.Input(1)
+			for _, name := range []string{"V", "P"} {
+				field := src.Elem.Field(name)
+				copy(dst.Data[field.Offset:], src.Data[field.Offset:field.Offset+field.Stride])
 			}
 		}},
 		{Spec: ops.PeekSpec, Execute: func(f runtime.OpFrame) { f.SetBits(0, 4) }},
@@ -116,99 +122,151 @@ func TestInstructionLibrary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	off, err := bytecode.ParseExtensions([]string{ops.SumU32Spec.Key})
+	const findKey = "vm/asm/ops#find_byte@1"
+	noSum, err := bytecode.ParseExtensions([]string{ops.SumU32Spec.Key})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for level := 0; level <= 2; level++ {
+	noFind, err := bytecode.ParseExtensions([]string{findKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for level := range 3 {
 		image := instructionImage(t, level)
-		for _, policy := range []struct {
-			name     string
-			load     runtime.LoadOptions
-			instance runtime.InstanceOptions
+		for _, test := range []struct {
+			name            string
+			bindings        *runtime.InstructionSet
+			load, instance  bytecode.Extensions
+			hasSum, hasFind bool
 		}{
-			{"enabled", runtime.LoadOptions{}, runtime.InstanceOptions{Instructions: bindings}},
-			{"missing", runtime.LoadOptions{}, runtime.InstanceOptions{}},
-			{"instance disabled", runtime.LoadOptions{}, runtime.InstanceOptions{Instructions: bindings, DisabledExtensions: off}},
-			{"load disabled", runtime.LoadOptions{DisabledExtensions: off}, runtime.InstanceOptions{Instructions: bindings}},
+			{name: "both", bindings: bindings, hasSum: true, hasFind: true},
+			{name: "standard only", hasFind: true},
+			{name: "instance disables sum", bindings: bindings, instance: noSum, hasFind: true},
+			{name: "load disables find", bindings: bindings, load: noFind, hasSum: true},
+			{name: "combined policies", bindings: bindings, load: noSum, instance: noFind},
 		} {
-			p, err := runtime.LoadExecutionImageWithOptions(image, policy.load)
-			if err != nil {
-				t.Fatal(err)
-			}
-			vm, err := p.Instantiate(t.Context(), policy.instance)
-			if err != nil {
-				t.Fatal(err)
-			}
-			entered.Store(0)
-			result, err := vm.Call(t.Context(), "main")
-			if err != nil {
-				t.Fatal(err)
-			}
-			want, calls := int64(6), int64(0)
-			if policy.name == "enabled" {
-				want, calls = 106, 1
-			}
-			requireIntegrationInt(t, result.Values[0], want)
-			if entered.Load() != calls {
-				t.Fatalf("handler entered %d times", entered.Load())
-			}
-			query, err := vm.Call(t.Context(), "available")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got, ok := query.Values[0].Bool(); !ok || got != (policy.name == "enabled") {
-				t.Fatalf("O%d %s: available = %v", level, policy.name, got)
-			}
-			for entry, value := range map[string]int64{"mixed": 58, "references": 34, "values": 271, "relay": 30} {
-				out, err := vm.Call(t.Context(), entry)
+			t.Run(fmt.Sprintf("O%d/%s", level, test.name), func(t *testing.T) {
+				p, err := runtime.LoadExecutionImageWithOptions(image, runtime.LoadOptions{DisabledExtensions: test.load})
 				if err != nil {
-					t.Fatalf("O%d %s: %v", level, entry, err)
+					t.Fatal(err)
 				}
-				if policy.instance.Instructions == nil {
-					value = 0
+				vm, err := p.Instantiate(t.Context(), runtime.InstanceOptions{Instructions: test.bindings, DisabledExtensions: test.instance})
+				if err != nil {
+					t.Fatal(err)
 				}
-				requireIntegrationInt(t, out.Values[0], value)
-			}
-			if policy.name == "enabled" {
-				for entry, key := range map[string]string{"tooLong": ops.SumU32Spec.Key, "aliased": ops.TransferSpec.Key} {
-					var failure runtime.Error
-					if _, err := vm.Call(t.Context(), entry); !errors.As(err, &failure) || failure.Op != key || failure.PC < 0 {
-						t.Fatalf("%s invalid extent: %v", entry, err)
+				defer func() {
+					if err := vm.Close(); err != nil {
+						t.Error(err)
+					}
+				}()
+
+				query, err := vm.Call(t.Context(), "available")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got, ok := query.Values[0].Bool(); !ok || got != (test.hasSum && test.hasFind) {
+					t.Fatalf("available = %v", got)
+				}
+				wantMain, wantCalls := int64(6), int64(0)
+				if test.hasSum {
+					wantMain, wantCalls = 106, 1
+				}
+				checkSum := func(entry string, want int64, args ...runtime.HostValue) {
+					t.Helper()
+					entered.Store(0)
+					result, err := vm.Call(t.Context(), entry, args...)
+					if err != nil {
+						t.Fatal(err)
+					}
+					requireIntegrationInt(t, result.Values[0], want)
+					if got := entered.Load(); got != wantCalls {
+						t.Fatalf("%s: calls = %d, want %d", entry, got, wantCalls)
 					}
 				}
-				if entered.Load() != 1 || vm.State() != runtime.InstanceOpen {
-					t.Fatal("preflight executed handler or faulted instance")
+				checkSum("main", wantMain)
+				// The last sum exceeds uint32 even though every element fits.
+				for _, size := range []int64{0, 1, 1 << 17} {
+					checkSum("sum", size*(size+1)/2, runtime.HostInt("Int", size))
 				}
-			}
-			for _, size := range []int64{0, 1024, 1025} {
+				for entry, want := range map[string]int64{"mixed": 58, "references": 34, "values": 271, "relay": 30, "aliased": 1, "windows": 455} {
+					if test.bindings == nil || entry == "windows" && !test.hasFind {
+						want = 0
+					}
+					out, err := vm.Call(t.Context(), entry)
+					if err != nil {
+						t.Fatalf("%s: %v", entry, err)
+					}
+					requireIntegrationInt(t, out.Values[0], want)
+				}
+				checkDirect := func(entry, key string, enabled bool, want int64) {
+					t.Helper()
+					out, err := vm.Call(t.Context(), entry)
+					if enabled {
+						if err != nil {
+							t.Fatal(err)
+						}
+						requireIntegrationInt(t, out.Values[0], want)
+						return
+					}
+					var failure runtime.Error
+					if !errors.As(err, &failure) || failure.Op != key || failure.PC < 0 {
+						t.Fatalf("%s: %v", entry, err)
+					}
+				}
+				checkDirect("find", findKey, test.hasFind, 2)
 				entered.Store(0)
-				out, err := vm.Call(t.Context(), "blocks", runtime.HostInt("Int", size))
-				if err != nil {
-					t.Fatalf("O%d %s size=%d: %v", level, policy.name, size, err)
+				checkDirect("large", ops.SumU32Spec.Key, test.hasSum, 7)
+				if entered.Load() != wantCalls || vm.State() != runtime.InstanceOpen {
+					t.Fatalf("large: %d calls, state %v", entered.Load(), vm.State())
 				}
-				requireIntegrationInt(t, out.Values[0], size*(size+1)/2)
-				if want := calls * ((size + 1023) / 1024); entered.Load() != want {
-					t.Fatalf("O%d %s size=%d: calls=%d want %d", level, policy.name, size, entered.Load(), want)
-				}
-			}
-			if err := vm.Close(); err != nil {
-				t.Fatal(err)
-			}
+			})
 		}
 	}
 }
 
 // Formatting a panic executes host code after the handler has unwound.
-type instructionViewError struct{ view runtime.OpView }
+type instructionFrameError struct{ frame runtime.OpFrame }
 
-func (e instructionViewError) Error() (message string) {
+func (e instructionFrameError) Error() (message string) {
 	defer func() {
 		if recover() != nil {
 			message = "expired view"
 		}
 	}()
-	return fmt.Sprintf("read %d after return", e.view.Uint32(0))
+	return fmt.Sprintf("read %d after return", e.frame.Input(0).Len)
+}
+
+func TestInstructionFrameExpiryOnReuse(t *testing.T) {
+	program, err := runtime.LoadExecutionImage(instructionImage(t, 2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var previous runtime.OpFrame
+	var calls int
+	set, err := runtime.NewInstructionSet(runtime.InstructionBinding{Spec: ops.IncrementSpec, Execute: func(f runtime.OpFrame) {
+		if calls > 0 {
+			if message := (instructionFrameError{previous}).Error(); message != "expired view" {
+				panic(message)
+			}
+		}
+		previous = f
+		calls++
+		f.Input(0).Data[1]++
+		f.SetBits(0, uint64(f.Input(1).Data[0]))
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vm, err := program.Instantiate(t.Context(), runtime.InstanceOptions{Instructions: set})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vm.Close()
+	result, err := vm.Call(t.Context(), "windows")
+	if err != nil || calls != 2 {
+		t.Fatalf("reused frame: %v, calls=%d", err, calls)
+	}
+	requireIntegrationInt(t, result.Values[0], 455)
 }
 
 func TestInstructionBindingFailure(t *testing.T) {
@@ -220,9 +278,9 @@ func TestInstructionBindingFailure(t *testing.T) {
 		want    string
 		execute func(runtime.OpFrame)
 	}{
-		{"invalid instruction view access", func(f runtime.OpFrame) { f.View(0).SetUint32(0, 12) }},
+		{"missing result", func(runtime.OpFrame) {}},
 		{"expected scalar", func(f runtime.OpFrame) { f.SetBits(0, f.Bits(0)) }},
-		{"expired view", func(f runtime.OpFrame) { panic(instructionViewError{f.View(0)}) }},
+		{"expired view", func(f runtime.OpFrame) { panic(instructionFrameError{f}) }},
 	} {
 		t.Run(tc.want, func(t *testing.T) {
 			set, err := runtime.NewInstructionSet(runtime.InstructionBinding{Spec: ops.SumU32Spec, Execute: tc.execute})
@@ -258,19 +316,20 @@ func TestInstructionBindingFailure(t *testing.T) {
 func TestInstructionCacheAndPatch(t *testing.T) {
 	const root = "example/app"
 	const library = `package ops
-type Pair[T any] struct{ N T }
-asm op double(rows []Pair[int]) { version 1; cost %d; limit rows, 128; write rows.N }
+type Metrics[T any] struct{ _ uint%d; N T }
+type Pair[T any] struct{ M T; Stats Metrics[T] }
+asm op double(rows []Pair[int])
 `
 	const app = `package app
 import "vm/asm"
 import v "example/ops"
 func Available() bool { return asm.Has(v.double) }
 func Main() int {
-	rows := []v.Pair[int]{{N:7}}
-	return asm {
-		v.double rows
-		yield rows[0].N
-	} else { yield 0 }
+	rows := []v.Pair[int]{{M:3, Stats:v.Metrics[int]{N:7}}}
+	if asm.Has(v.double){
+		asm v.double rows
+	}
+	return rows[0].Stats.N+rows[0].M
 }
 `
 	std, err := workspace.StandardLibrary(stdlib.Open())
@@ -281,11 +340,10 @@ func Main() int {
 	defer store.Close()
 	var programs []*runtime.Program
 	var spec runtime.InstructionSpec
-	const originalCost = 8
-	for i, cost := range []int{originalCost, originalCost, originalCost + 1} {
+	for i, width := range []int{32, 32, 64} {
 		modules, err := workspace.NewMemorySourceSet([]workspace.SourcePackage{
 			{ModulePath: root, Files: []source.File{{Path: "app.mgo", Text: app}}},
-			{ModulePath: "example/ops", Files: []source.File{{Path: "ops.mgo", Text: fmt.Sprintf(library, cost)}}},
+			{ModulePath: "example/ops", Files: []source.File{{Path: "ops.mgo", Text: fmt.Sprintf(library, width)}}},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -314,7 +372,7 @@ func Main() int {
 				t.Fatal(err)
 			}
 			a, err := bytecode.DecodeJSON(result.Image.Packages[root].Artifact)
-			if err != nil || len(a.Instructions) != 1 || int(a.Instructions[0].Cost) != cost {
+			if err != nil || len(a.Instructions) != 1 {
 				t.Fatalf("%s stale contract: %v %v", entry, a.Instructions, err)
 			}
 			c := a.Instructions[0]
@@ -322,7 +380,7 @@ func Main() int {
 				spec = runtime.InstructionSpec{Key: c.Key, Fingerprint: c.Fingerprint}
 			}
 			if (c.Fingerprint == spec.Fingerprint) != (i != 2) {
-				t.Fatalf("unexpected fingerprint for %s cost %d", entry, cost)
+				t.Fatalf("unexpected fingerprint for %s width %d", entry, width)
 			}
 			if entry == "main" {
 				var listing strings.Builder
@@ -340,8 +398,9 @@ func Main() int {
 	var calls atomic.Int64
 	set, err := runtime.NewInstructionSet(runtime.InstructionBinding{Spec: spec, Execute: func(f runtime.OpFrame) {
 		calls.Add(1)
-		n := f.View(0).Field(0)
-		n.SetBits(0, 2*n.Bits(0))
+		rows := f.Input(0)
+		n := rows.Data[rows.Elem.Field("Stats").Field("N").Offset:]
+		binary.LittleEndian.PutUint64(n, 2*binary.LittleEndian.Uint64(n))
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -378,7 +437,7 @@ func Main() int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	requireIntegrationInt(t, out.Values[0], 14)
+	requireIntegrationInt(t, out.Values[0], 17)
 	if calls.Load() != 1 || vm.Revision().Generation != 1 {
 		t.Fatalf("after rejected patch: %v, calls=%d", vm.Revision(), calls.Load())
 	}
@@ -388,12 +447,12 @@ func Main() int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	budget := beforeOp + originalCost - 1
+	budget := beforeOp
 	if state, used, err := ex.PollSteps(budget); err != nil || used != budget || calls.Load() != 1 {
-		t.Fatalf("partial cost: %s %d/%d %v calls=%d", state, used, budget, err, calls.Load())
+		t.Fatalf("before instruction: %s %d/%d %v calls=%d", state, used, budget, err, calls.Load())
 	}
 	if state, used, err := ex.PollSteps(1); err != nil || used != 1 || calls.Load() != 2 {
-		t.Fatalf("full cost: %s %d %v calls=%d", state, used, err, calls.Load())
+		t.Fatalf("one step: %s %d %v calls=%d", state, used, err, calls.Load())
 	}
 	if _, err := ex.Wait(t.Context()); err != nil {
 		t.Fatal(err)

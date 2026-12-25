@@ -1,7 +1,6 @@
 package compiler
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/d7z-team/mini-go/compiler/cache"
@@ -59,23 +58,8 @@ func Prepare(request Request) (PrepareResult, error) {
 }
 
 func prepare(request Request, mode string, manifest []cache.TestEntry) (PrepareResult, error) {
-	request.Context = requestContext(request.Context)
-	if err := request.Context.Err(); err != nil {
+	if err := request.normalizeForCompile(); err != nil {
 		return PrepareResult{}, err
-	}
-	if request.profileHash == "" {
-		var err error
-		request.Profile, request.profileHash, err = request.Profile.Normalize()
-		if err != nil {
-			return PrepareResult{}, err
-		}
-	}
-	request.Limits = normalizeCompilerLimits(request.Limits)
-	if err := validateOptimizationLevel(request.Optimization); err != nil {
-		return PrepareResult{}, err
-	}
-	if request.CodeMode > CodeReloadable {
-		return PrepareResult{}, fmt.Errorf("unsupported code mode %d", request.CodeMode)
 	}
 	if request.Cache != nil && !request.CacheVerify {
 		prepared, handled, err := lookupPrepared(request, mode)

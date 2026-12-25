@@ -95,9 +95,9 @@ func TestDistributedExecutionImagesMatchIndependentResults(t *testing.T) {
 			}
 			switch vector.Name {
 			case "stdlib_byte_search", "stdlib_sha256":
-				runs = append(runs, run{1, []string{"find_byte", "sha256_compress"}, want})
+				runs = append(runs, run{1, []string{"vm/asm/ops#find_byte@1", "vm/asm/ops#sha256_compress@1"}, want})
 			case "stdlib_asm_dispatch":
-				runs = append(runs, run{1, []string{"find_byte"}, "66"}, run{1, []string{"sha256_compress"}, "2"}, run{1, []string{"find_byte", "sha256_compress"}, "17"})
+				runs = append(runs, run{1, []string{"vm/asm/ops#find_byte@1"}, "66"}, run{1, []string{"vm/asm/ops#sha256_compress@1"}, "2"}, run{1, []string{"vm/asm/ops#find_byte@1", "vm/asm/ops#sha256_compress@1"}, "17"})
 			}
 			for _, test := range runs {
 				policy, err := bytecode.ParseExtensions(test.disabled)

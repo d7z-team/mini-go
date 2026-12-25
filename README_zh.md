@@ -44,14 +44,14 @@ mini-go run hello.mgo
 
 源码使用 `.mgo`，测试使用 `_test.mgo`。CLI 根据程序和导入的包自动启用标准[宿主能力](./USAGE.md#宿主能力)。
 在 Unix 上，脚本、测试和调试目标默认可用当前用户的权限[运行本地命令](./USAGE.md#外部命令)。请只运行可信代码。
-在源码仓库中可从 [hello.mgo](./examples/basics/hello.mgo) 开始，或用 `make test-examples` 运行所有示例。
+在源码仓库中可从 [hello.mgo](./examples/basics/hello.mgo) 开始，[按主题浏览示例](./examples/README.md)，或用 `make test-examples` 运行所有示例。
 
 ## 嵌入应用
 
 Go 应用可以复用 `Program` 创建多个实例。各实例拥有独立的全局变量和任务，在宿主进程内执行。
 宿主决定向脚本开放哪些服务。嵌入时 `time.Now()` 默认返回 Unix 纪元加实例已运行时间，CLI 启用[本地时钟](./USAGE.md#实例时钟)。
 [扩展](./USAGE.md#标准库与第三方扩展)可提供源码、宿主服务和 [VM 指令](./USAGE.md#依赖库指令)。
-依赖库用 `asm op` 声明指令，宿主未启用时可回退到库提供的源码实现。
+[字节查找示例](./examples/asm/index_byte.mgo)用 `asm.Has` 在标准指令和源码回退之间选择。
 
 Rust、Node.js 和浏览器可加载 `mini-go build -o program.json hello.mgo` 导出的执行镜像。
 请使用同一提交构建的编译器和运行时。发布快照版本中 `.g` 后的七位是该提交的短哈希。

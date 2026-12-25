@@ -59,7 +59,7 @@ pub(crate) enum StorageTypeLayout {
 /// Aggregate fields are inline; reference and dynamic offsets describe their
 /// actual payload lanes. `fixed` identifies layouts containing only scalars.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct StorageLaneLayout {
+pub struct StorageLaneLayout {
     pub kind: u8,
     pub primitive: u8,
     pub stride: u32,
@@ -71,7 +71,7 @@ pub(crate) struct StorageLaneLayout {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct StorageField {
+pub struct StorageField {
     pub name: String,
     pub typ: TypeIdentity,
     pub offset: u32,

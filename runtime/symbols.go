@@ -90,13 +90,17 @@ func (s *symbolIndex) function(modulePath, functionID string) (ir.FunctionSymbol
 	return function, ok
 }
 
+func compareSymbolPC(loc ir.InstructionSymbol, pc int) int {
+	return cmp.Compare(loc.PC, pc)
+}
+
 // inlineChain returns sites from the definition at pc out to its physical caller.
 func (s *symbolIndex) inlineChain(module, id string, pc int) []ir.InlineSite {
 	fn, ok := s.function(module, id)
 	if !ok || len(fn.InlineSites) == 0 {
 		return nil
 	}
-	i, ok := slices.BinarySearchFunc(fn.Locations, pc, func(loc ir.InstructionSymbol, pc int) int { return cmp.Compare(loc.PC, pc) })
+	i, ok := slices.BinarySearchFunc(fn.Locations, pc, compareSymbolPC)
 	if !ok {
 		return nil
 	}
@@ -109,20 +113,16 @@ func (s *symbolIndex) inlineChain(module, id string, pc int) []ir.InlineSite {
 	return chain
 }
 
-func (s *symbolIndex) locations(modulePath, functionID string, pc int) []ir.Location {
+func (s *symbolIndex) stopLocations(modulePath, functionID string, pc int) []ir.Location {
 	function, ok := s.function(modulePath, functionID)
 	if !ok {
 		return nil
 	}
-	for _, location := range function.Locations {
-		if location.PC == pc {
-			return location.Points
-		}
-		if location.PC > pc {
-			break
-		}
+	i, found := slices.BinarySearchFunc(function.Locations, pc, compareSymbolPC)
+	if !found || i > 0 && function.Locations[i].ContinuesInline(function.Locations[i-1]) {
+		return nil
 	}
-	return nil
+	return function.Locations[i].Points
 }
 
 func (s *symbolIndex) nearestLocation(modulePath, functionID string, pc int) (ir.Location, bool) {
@@ -130,13 +130,14 @@ func (s *symbolIndex) nearestLocation(modulePath, functionID string, pc int) (ir
 	if !ok || pc < 0 {
 		return ir.Location{}, false
 	}
-	for index := len(function.Locations) - 1; index >= 0; index-- {
-		location := function.Locations[index]
-		if location.PC <= pc && len(location.Points) != 0 {
-			return location.Points[0], true
-		}
+	i, found := slices.BinarySearchFunc(function.Locations, pc, compareSymbolPC)
+	if !found {
+		i--
 	}
-	return ir.Location{}, false
+	if i < 0 {
+		return ir.Location{}, false
+	}
+	return function.Locations[i].Points[0], true
 }
 
 func (s *symbolIndex) globalName(modulePath, globalID string) string {

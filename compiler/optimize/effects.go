@@ -1,8 +1,6 @@
 package optimize
 
 import (
-	"strings"
-
 	"github.com/d7z-team/mini-go/compiler/hir"
 	"github.com/d7z-team/mini-go/runtime/bytecode"
 )
@@ -31,7 +29,7 @@ func AnalyzeEffects(program hir.Program, imports map[string]InlineModule) map[st
 				effects |= effectFrame
 			}
 			for root := range statementExpressions(s) {
-				visitInlineExpression(root, func(e *hir.Expression) {
+				visitPostorder(root, func(e *hir.Expression) {
 					switch e.Kind {
 					case hir.ExprRecover:
 						effects |= effectFrame
@@ -56,7 +54,7 @@ func AnalyzeEffects(program hir.Program, imports map[string]InlineModule) map[st
 							}
 						}
 					case hir.ExprPrimitive:
-						if e.Intrinsic == "has_ops" || strings.Contains(e.Intrinsic, "#") {
+						if e.Intrinsic == "has_ops" {
 							break
 						}
 						d, ok := bytecode.Intrinsic(bytecode.IntrinsicID(e.Intrinsic))

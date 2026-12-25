@@ -1,5 +1,6 @@
 use mini_go::{
-    Executor, InstanceOptions,
+    Executor, InstanceOptions, contract,
+    contract_generated::ExecutionImage,
     ffi::Cancellation,
     instance::{ExecutionLimits, Instance, PollStatus},
     loader::LoadLimits,
@@ -40,9 +41,12 @@ fn core_instance_preserves_its_extension_policy_across_patches() {
     };
     for (ops, expected) in [
         (vec![], 17),
-        (vec!["find_byte"], 2),
-        (vec!["sha256_compress"], 66),
-        (vec!["find_byte", "sha256_compress"], 41),
+        (vec!["vm/asm/ops#find_byte@1"], 2),
+        (vec!["vm/asm/ops#sha256_compress@1"], 66),
+        (
+            vec!["vm/asm/ops#find_byte@1", "vm/asm/ops#sha256_compress@1"],
+            41,
+        ),
     ] {
         let base = load(0, None);
         let mut vm = Instance::with_operation_policy(
@@ -51,9 +55,10 @@ fn core_instance_preserves_its_extension_policy_across_patches() {
             Some(ops.into_iter().map(str::to_owned).collect()),
         )
         .unwrap();
-        for level in [0, 1] {
+        for level in [0, 1, 2] {
             if level != 0 {
-                let plan = vm.prepare_patch(load(level, None)).unwrap();
+                let allowed = (level == 1).then(Arc::default);
+                let plan = vm.prepare_patch(load(level, allowed)).unwrap();
                 vm.apply_patch(plan).unwrap();
             }
             vm.start("default", &[]).unwrap();
@@ -61,9 +66,8 @@ fn core_instance_preserves_its_extension_policy_across_patches() {
             assert_eq!(
                 vm.snapshot_results(Default::default()).unwrap().roots[0]
                     .integer()
-                    .unwrap()
-                    .to_string(),
-                expected.to_string()
+                    .unwrap(),
+                if level == 1 { 17 } else { expected }
             );
         }
         vm.close().unwrap();
@@ -227,6 +231,50 @@ fn executes_go_compiler_images_at_every_optimization_level() {
         }
         instance.close().unwrap();
         assert_eq!(instance.heap_stats().live_bytes, 0);
+    }
+}
+
+#[test]
+fn fixed_programs_preserve_globals_and_patch_failure_keeps_revision() {
+    for name in ["typed_places", "optimization_calls"] {
+        let vector = vectors()
+            .iter()
+            .find(|v| v.name == name && v.optimization == 2)
+            .unwrap_or_else(|| panic!("missing O2 vector {name}"));
+        let mut image: ExecutionImage = serde_json::from_str(vector.image.get()).unwrap();
+        image.code_mode = 0;
+        image.hash = contract::execution_image_hash(&image);
+        let program = Arc::new(
+            Program::load(
+                &contract::canonical_json(&image).unwrap(),
+                Default::default(),
+            )
+            .unwrap(),
+        );
+        let mut expected_steps = None;
+        for quantum in [1, 64] {
+            let mut vm = Instance::new(program.clone(), ExecutionLimits::default()).unwrap();
+            vm.start("default", &[]).unwrap();
+            while vm.poll_steps(quantum).unwrap() == PollStatus::Running {}
+            assert_eq!(
+                vm.snapshot_results(Default::default()).unwrap().roots[0]
+                    .integer()
+                    .unwrap(),
+                42
+            );
+            if let Some(steps) = expected_steps {
+                assert_eq!(vm.steps(), steps);
+            } else {
+                expected_steps = Some(vm.steps());
+            }
+            let current = vm.revision();
+            let target =
+                Arc::new(Program::load(vector.image.get().as_bytes(), Default::default()).unwrap());
+            assert_eq!(vm.prepare_patch(target).err().unwrap().code, "code_mode");
+            assert_eq!(vm.revision(), current);
+            vm.close().unwrap();
+            assert_eq!(vm.heap_stats().live_objects, 0);
+        }
     }
 }
 

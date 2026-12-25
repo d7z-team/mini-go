@@ -1,14 +1,12 @@
 package integrations_test
 
 import (
-	"bytes"
+	"errors"
 	"os"
 	"strings"
 	"testing"
 
 	"github.com/d7z-team/mini-go/compiler"
-	"github.com/d7z-team/mini-go/compiler/cache"
-	"github.com/d7z-team/mini-go/compiler/source"
 	"github.com/d7z-team/mini-go/compiler/workspace"
 	"github.com/d7z-team/mini-go/runtime"
 	"github.com/d7z-team/mini-go/runtime/bytecode"
@@ -35,7 +33,20 @@ func TestAssemblyDispatch(t *testing.T) {
 	}
 	var programs []*runtime.Program
 	for level := compiler.OptimizationNone; level <= compiler.OptimizationFull; level++ {
-		result, err := compiler.Prepare(compiler.Request{Root: root, CodeMode: compiler.CodeReloadable, Symbols: true, Sources: sources, Optimization: level, EntryPoints: []compiler.EntryPoint{{Name: "save", Function: "Save"}, {Name: "bad", Function: "BadIndex"}, {Name: "dispatch", Function: "ImportedDispatch"}, {Name: "copies", Function: "Copies"}, {Name: "generic", Function: "Generic"}, {Name: "count", Function: "Main"}, {Name: "block", Function: "Block"}, {Name: "combo", Function: "Combo"}, {Name: "imported", Function: "Imported"}, {Name: "exits", Function: "Exits"}}})
+		result, err := compiler.Prepare(compiler.Request{
+			Root: root, CodeMode: compiler.CodeReloadable, Symbols: true, Sources: sources, Optimization: level,
+			EntryPoints: []compiler.EntryPoint{
+				{Name: "save", Function: "Save"},
+				{Name: "bad", Function: "BadIndex"},
+				{Name: "dispatch", Function: "ImportedDispatch"},
+				{Name: "copies", Function: "Copies"},
+				{Name: "generic", Function: "Generic"},
+				{Name: "count", Function: "Main"},
+				{Name: "direct", Function: "Direct"},
+				{Name: "combo", Function: "Combo"},
+				{Name: "imported", Function: "Imported"},
+			},
+		})
 		if err != nil || result.Image == nil {
 			t.Fatalf("O%d: %v %v", level, err, result.Checked.Diagnostics)
 		}
@@ -51,25 +62,25 @@ func TestAssemblyDispatch(t *testing.T) {
 			t.Fatal(err)
 		}
 		programs = append(programs, program)
-		if level != compiler.OptimizationNone {
+		if level == compiler.OptimizationFull {
 			sites := map[string]bool{}
 			for _, fn := range result.Symbols.Packages[root].Functions {
 				for _, site := range fn.InlineSites {
 					sites[site.Function] = true
 				}
 			}
-			if !sites["fn.Search"] || !sites["fn.index"] || level == compiler.OptimizationFull && !sites["fn.Dispatch"] {
+			if !sites["fn.Search"] || !sites["fn.index"] || !sites["fn.Dispatch"] {
 				t.Fatalf("O%d: missing local or imported inline sites: %v", level, sites)
 			}
 		}
 		for _, test := range []struct {
-			disabled                             []string
-			count, block, combo, imported, exits int64
+			disabled                       []string
+			count, search, combo, imported int64
 		}{
-			{nil, 2, 1, 4, 2124, 42},
-			{[]string{"find_byte"}, 17, 17, 2, 0, 17},
-			{[]string{"sha256_compress"}, 2, 1, 1, 2124, 42},
-			{[]string{"find_byte", "sha256_compress"}, 17, 17, 0, 0, 17},
+			{nil, 2, 1, 4, 2124},
+			{[]string{"vm/asm/ops#find_byte@1"}, 17, 17, 2, 0},
+			{[]string{"vm/asm/ops#sha256_compress@1"}, 2, 1, 1, 2124},
+			{[]string{"vm/asm/ops#find_byte@1", "vm/asm/ops#sha256_compress@1"}, 17, 17, 0, 0},
 		} {
 			policy, err := bytecode.ParseExtensions(test.disabled)
 			if err != nil {
@@ -79,14 +90,26 @@ func TestAssemblyDispatch(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for entry, want := range map[string]int64{"count": test.count, "block": test.block, "generic": test.block, "copies": 37, "save": 34, "dispatch": test.block, "combo": test.combo, "imported": test.imported, "exits": test.exits} {
+			for entry, want := range map[string]int64{"count": test.count, "generic": test.search, "copies": 37, "save": 34, "dispatch": test.search, "combo": test.combo, "imported": test.imported} {
 				out, err := vm.Call(t.Context(), entry)
 				if err != nil {
 					t.Fatalf("O%d %v %s: %v", level, policy, entry, err)
 				}
 				requireIntegrationInt(t, out.Values[0], want)
 			}
-			if len(test.disabled) == 0 && level == compiler.OptimizationDefault {
+			direct, err := vm.Call(t.Context(), "direct")
+			if test.search == 1 {
+				if err != nil {
+					t.Fatal(err)
+				}
+				requireIntegrationInt(t, direct.Values[0], 1)
+			} else {
+				var failure runtime.Error
+				if !errors.As(err, &failure) || failure.Op != "vm/asm/ops#find_byte@1" || failure.PC < 0 || vm.State() != runtime.InstanceOpen {
+					t.Fatalf("direct: %v", err)
+				}
+			}
+			if len(test.disabled) == 0 && level == compiler.OptimizationFull {
 				steps := 0
 				for _, grant := range []int{1, 4096} {
 					ex, err := vm.Start("imported")
@@ -126,7 +149,7 @@ func TestAssemblyDispatch(t *testing.T) {
 		}
 	}
 	t.Run("patch while paused in imported kernel", func(t *testing.T) {
-		vm, err := programs[1].Instantiate(t.Context(), runtime.InstanceOptions{Debugger: runtime.NewDebugger()})
+		vm, err := programs[2].Instantiate(t.Context(), runtime.InstanceOptions{Debugger: runtime.NewDebugger()})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -166,7 +189,7 @@ func TestAssemblyDispatch(t *testing.T) {
 		if err != nil || !found {
 			t.Fatalf("kernel key: %+v %v", values, err)
 		}
-		patch, err := vm.PreparePatch(t.Context(), programs[2])
+		patch, err := vm.PreparePatch(t.Context(), programs[1])
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -198,72 +221,4 @@ func TestAssemblyDispatch(t *testing.T) {
 		}
 		requireIntegrationInt(t, result.Values[0], 2124)
 	})
-}
-
-func TestAssemblyBodyCacheInvalidation(t *testing.T) {
-	const root = "example/app"
-	std, err := workspace.StandardLibrary(stdlib.Open())
-	if err != nil {
-		t.Fatal(err)
-	}
-	store := cache.NewTransient(cache.TransientConfig{})
-	defer store.Close()
-	var hashes []string
-	for i, number := range []string{"1", "1", "2"} {
-		modules, err := workspace.NewMemorySourceSet([]workspace.SourcePackage{
-			{ModulePath: root, Files: []source.File{{Path: "app.mgo", Text: "package app\nimport \"example/kernel\"\nimport \"example/state\"\nfunc Main() int { x:=kernel.Version(10); return x+100*state.N }"}}},
-			{ModulePath: "example/state", Files: []source.File{{Path: "s.mgo", Text: "package state\nvar N int\nfunc Init() {N++}"}}},
-			{ModulePath: "example/kernel", Files: []source.File{{Path: "v.mgo", Text: "package kernel\nimport \"example/state\"\nfunc init() {state.Init()}\nasm func Version(x int) int { return x+" + number + " }"}}},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		src, err := workspace.MergeSourceSets(modules, std)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var expanded bool
-		r, err := compiler.Prepare(compiler.Request{Root: root, Sources: src, Cache: store, Symbols: true, Optimization: compiler.OptimizationDefault, EntryPoints: []compiler.EntryPoint{{Name: "run", Function: "Main"}}, TraceInline: func(d compiler.InlineDecision) {
-			if d.Expanded && d.Callee == "fn.Version" {
-				expanded = true
-			}
-		}})
-		if err != nil || r.Image == nil {
-			t.Fatalf("compile: %v %v", err, r.Checked.Diagnostics)
-		}
-		if i != 1 && !expanded {
-			t.Fatal("modified kernel did not expand at call site")
-		}
-		hashes = append(hashes, r.Image.Hash)
-		a, err := bytecode.DecodeJSON(r.Image.Packages[root].Artifact)
-		if err != nil {
-			t.Fatal(err)
-		}
-		symbols := r.Symbols.Packages[root]
-		var listing bytes.Buffer
-		if err = bytecode.WriteDisassemblyWithSymbols(&listing, &a, &symbols); err != nil || !strings.Contains(listing.String(), "example/kernel.fn.Version at app.mgo:") {
-			t.Fatalf("inline listing: %v\n%s", err, listing.String())
-		}
-		p, err := runtime.LoadExecutionImage(*r.Image)
-		if err != nil {
-			t.Fatal(err)
-		}
-		vm, err := p.Instantiate(t.Context(), runtime.InstanceOptions{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		out, err := vm.Call(t.Context(), "run")
-		vm.Close()
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := int64(111)
-		if i == 2 {
-			want++
-		}
-		requireIntegrationInt(t, out.Values[0], want)
-	}
-	if hashes[0] != hashes[1] || hashes[1] == hashes[2] {
-		t.Fatalf("compiled image hashes: %v", hashes)
-	}
 }

@@ -47,7 +47,6 @@ func LowerUnvalidatedWithSymbols(program hir.Program) (ir.Artifact, ir.PackageSy
 	emitter := newPackageEmitter(&artifact, program.Functions)
 	for _, fn := range program.Functions {
 		out := ir.Function{
-			RequiredOps:  fn.RequiredOps,
 			ID:           fn.ID,
 			Signature:    fn.Signature,
 			ResultLocals: append([]string(nil), fn.ResultLocals...),

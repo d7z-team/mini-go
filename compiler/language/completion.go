@@ -15,7 +15,6 @@ import (
 	"github.com/d7z-team/mini-go/compiler/source"
 	"github.com/d7z-team/mini-go/compiler/token"
 	"github.com/d7z-team/mini-go/compiler/types"
-	"github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
 func (e *Engine) Completion(uri DocumentURI, position Position) CompletionList {
@@ -50,28 +49,24 @@ func (e *Engine) Completion(uri DocumentURI, position Position) CompletionList {
 	seen := map[string]bool{}
 	var items []CompletionItem
 	in, word := assemblyContext(pkg, document.Identity.Path, offset)
-	if in {
-		for _, op := range bytecode.OpcodeSpecs() {
-			if op.Extension == "" && op.Op != "has_ops" {
-				continue
-			}
-			if !matchesAssemblyOperands(pkg, op, word) {
-				continue
-			}
-			items = append(items, instructionCompletion(op))
-		}
-	}
 	for ; scope != nil; scope = info.Scopes[scope.Parent] {
 		for name, id := range scope.Objects {
 			object := info.Objects[id]
-			if object.Kind == check.ObjectInstruction && !in || name == "_" || seen[name] || scope.Kind > check.ScopeFile && object.Definition.Span.Start.Offset > offset {
+			if name == "_" || seen[name] || scope.Kind > check.ScopeFile && object.Definition.Span.Start.Offset > offset {
 				continue
 			}
 			seen[name] = true
+			if object.Kind == check.ObjectInstruction {
+				if !in || !matchesAssemblyOperands(pkg, module+"#"+name, word) {
+					continue
+				}
+			} else if in && object.Kind != check.ObjectImport {
+				continue
+			}
 			items = append(items, e.objectItem(module, object))
 		}
 	}
-	if prefix != "" {
+	if prefix != "" && !in {
 		for _, item := range e.importCandidates(document, prefix, false) {
 			if !seen[item.Label] {
 				items = append(items, item)
@@ -162,11 +157,11 @@ func (e *Engine) selectorCompletion(d Document, pkg analysis.Package, scope *che
 		if ok && obj.Kind == check.ObjectImport {
 			dep := e.snapshot.packages[obj.ImportPath].Checked.Info
 			if dep != nil {
-				in, _ := assemblyContext(pkg, d.Identity.Path, dot)
+				in, word := assemblyContext(pkg, d.Identity.Path, dot)
 				for n, id := range dep.Scopes[dep.PackageScope].Objects {
-					allowed := token.IsExportedName(n)
+					allowed := !in && token.IsExportedName(n)
 					if dep.Objects[id].Kind == check.ObjectInstruction {
-						allowed = in
+						allowed = in && matchesAssemblyOperands(pkg, obj.ImportPath+"#"+n, word)
 					}
 					if allowed && strings.HasPrefix(n, prefix) {
 						items = append(items, e.objectItem(obj.ImportPath, dep.Objects[id]))

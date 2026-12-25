@@ -1,12 +1,9 @@
 package parser
 
 import (
-	"strings"
-
 	"github.com/d7z-team/mini-go/compiler/ast"
 	"github.com/d7z-team/mini-go/compiler/source"
 	"github.com/d7z-team/mini-go/compiler/token"
-	"github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
 func (p *parser) parseExpression(minPrecedence int) ast.Expression {
@@ -119,57 +116,6 @@ func (p *parser) parsePrimary() ast.Expression {
 	switch start.Kind {
 	case token.Ident:
 		p.advance()
-		if start.Lexeme == "asm" && p.at(token.Lbrace) {
-			assembly, yieldBlock := p.assembly, p.yieldBlock
-			p.assembly, p.yieldBlock = true, true
-			blocks := []ast.BlockStmt{p.parseBlock()}
-			if p.match(token.Else) {
-				p.assembly = false
-				blocks = append(blocks, p.parseBlock())
-			}
-			p.assembly, p.yieldBlock = assembly, yieldBlock
-			return ast.Expression{Kind: ast.ExprAssembly, AsmBlocks: blocks, Span: spanJoin(start.Span, blocks[len(blocks)-1].Span)}
-		}
-		if p.assembly {
-			explicit := start.Lexeme == "asm" && p.at(token.Ident)
-			name := start
-			if explicit {
-				name = p.advance()
-			}
-			var mnemonic strings.Builder
-			mnemonic.WriteString(name.Lexeme)
-			offset := 0
-			for p.peek(offset).Kind == token.Period && p.peek(offset+1).Kind == token.Ident {
-				mnemonic.WriteByte('.')
-				mnemonic.WriteString(p.peek(offset + 1).Lexeme)
-				offset += 2
-			}
-			next := p.peek(offset).Kind
-			instruction := false
-			switch next {
-			case token.Ident, token.Int, token.Float, token.Imag, token.String, token.Char:
-				instruction = true
-			case token.Add, token.Sub, token.Semicolon, token.Rbrace:
-				if op, ok := bytecode.ParseOpcode(mnemonic.String()); ok {
-					spec, _ := bytecode.OpcodeSpecFor(op)
-					instruction = spec.Extension != "" && (next == token.Add || next == token.Sub || spec.Arity.Inputs == 0)
-				}
-			}
-			if instruction || explicit {
-				var qualifier *ast.Expression
-				if offset > 0 {
-					qualifier = &ast.Expression{Kind: ast.ExprIdent, Name: name.Lexeme, NameID: identifier(name), Span: name.Span}
-				}
-				for range offset {
-					p.advance()
-				}
-				id := identifier(p.previous())
-				p.assembly = false
-				args := p.parseExpressionListUntil(token.Semicolon, token.Rbrace, token.EOF)
-				p.assembly = true
-				return ast.Expression{Kind: ast.ExprInstruction, Name: mnemonic.String(), NameID: id, Operand: qualifier, Args: args, Span: spanJoin(start.Span, p.previous().Span)}
-			}
-		}
 		return ast.Expression{Kind: ast.ExprIdent, Span: start.Span, Name: start.Lexeme, NameID: identifier(start)}
 	case token.Int, token.Float, token.Imag, token.Char, token.String:
 		p.advance()
@@ -211,9 +157,6 @@ func (p *parser) parsePrimary() ast.Expression {
 }
 
 func (p *parser) parseFuncLiteral() ast.Expression {
-	assembly, yieldBlock := p.assembly, p.yieldBlock
-	p.assembly, p.yieldBlock = false, false
-	defer func() { p.assembly, p.yieldBlock = assembly, yieldBlock }()
 	start := p.expect(token.Func, "parser.func_lit", "expected func")
 	params, results := p.parseSignature()
 	body := p.parseBlock()

@@ -3,6 +3,7 @@ package bytecode
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 )
 
 const (
@@ -102,6 +103,11 @@ type InstructionSymbol struct {
 	Inline int        `json:"inline,omitempty"`
 	PC     int        `json:"pc"`
 	Points []Location `json:"points"`
+}
+
+// ContinuesInline reports whether adjacent PCs share one inline source stop.
+func (s InstructionSymbol) ContinuesInline(prev InstructionSymbol) bool {
+	return s.Inline != 0 && s.Inline == prev.Inline && s.PC == prev.PC+1 && slices.Equal(s.Points, prev.Points)
 }
 
 type Location struct {

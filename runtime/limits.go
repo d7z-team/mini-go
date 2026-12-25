@@ -102,7 +102,18 @@ func (vm *vm) reserveControlBytes(logicalBytes int64, batches ...*managedAllocat
 		if err != errManagedCollection {
 			return managedControlReservation{}, vm.classifyMemoryLimit(err)
 		}
-		if attempt != 0 || !vm.owner.Load() {
+		if attempt != 0 || logicalBytes > limit {
+			return managedControlReservation{}, allocationLimitError(limit)
+		}
+		if !vm.owner.Load() {
+			// A worker can run without an allocation batch. Its private roots
+			// must be returned to the owner before retrying this instruction.
+			vm.leaseMu.Lock()
+			running := vm.activeSlices != 0
+			vm.leaseMu.Unlock()
+			if running {
+				return managedControlReservation{}, errManagedCollection
+			}
 			return managedControlReservation{}, allocationLimitError(limit)
 		}
 		if err := vm.collectMajorManaged(); err != nil {

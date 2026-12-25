@@ -29,7 +29,7 @@ func (vm *vm) checkDebugPause(task *executionTask, frame *frame, functionID stri
 	if vm.debugger == nil {
 		return debugPauseError{}, false
 	}
-	locations := frame.revision.symbols.locations(frame.module.modulePath(), functionID, pc)
+	locations := frame.revision.symbols.stopLocations(frame.module.modulePath(), functionID, pc)
 	if len(locations) == 0 {
 		if frame.revision.symbols == nil && vm.shouldPauseForStep(task) {
 			vm.debugStep = debugStepState{}

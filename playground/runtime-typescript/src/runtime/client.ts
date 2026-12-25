@@ -115,14 +115,20 @@ export class RuntimeClient {
     if (signal?.aborted) throw toError(signal.reason ?? "initialization canceled");
     if (options.fallbackContracts !== undefined && !options.rpcUrl)
       throw new Error("fallbackContracts require rpcUrl");
+    for (const [name, list] of [
+      ["supportedExtensions", options.supportedExtensions],
+      ["load.supportedExtensions", options.load?.supportedExtensions],
+    ] as const) {
+      if (
+        list !== undefined &&
+        (!Array.isArray(list) || !list.every((item) => typeof item === "string"))
+      )
+        throw new Error(`invalid ${name}`);
+    }
     for (const [group, values] of Object.entries({ limits: options.limits, load: options.load })) {
       for (const [name, value] of Object.entries(values ?? {})) {
         if (value === undefined) continue;
-        if (group === "load" && name === "supportedExtensions") {
-          if (!Array.isArray(value) || !value.every((item) => typeof item === "string"))
-            throw new Error("invalid load.supportedExtensions");
-          continue;
-        }
+        if (group === "load" && name === "supportedExtensions") continue;
         const steps = group === "limits" && name === "maxSteps";
         const wide =
           group === "limits" &&

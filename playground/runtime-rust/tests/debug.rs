@@ -17,6 +17,26 @@ use std::sync::Arc;
 mod support;
 
 #[test]
+fn profile_keeps_the_physical_opcode_for_an_inlined_call() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/debug");
+    let image = std::fs::read(root.join("image.json")).unwrap();
+    let symbols = std::fs::read(root.join("symbols.json")).unwrap();
+    let program = Program::load(&image, LoadLimits::default())
+        .unwrap()
+        .with_symbols(serde_json::from_slice(&symbols).unwrap())
+        .unwrap();
+    let mut vm = Instance::new(Arc::new(program), ExecutionLimits::default()).unwrap();
+    vm.start_profile(1, 100).unwrap();
+    vm.start("default", &[]).unwrap();
+    assert_eq!(vm.poll_steps(100).unwrap(), PollStatus::Ready);
+    let profile = vm.profile();
+    assert!(profile.samples.iter().any(|sample| {
+        sample.module == "sample/lib" && sample.function == "fn.twice" && sample.opcode == "binary"
+    }));
+    vm.close().unwrap();
+}
+
+#[test]
 fn selected_task_steps_after_its_own_instruction() {
     let main = support::micro_code(
         json!([{"kind":wire::Function,"node":"worker.signature"}]),

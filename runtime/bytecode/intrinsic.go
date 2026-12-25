@@ -33,9 +33,7 @@ type IntrinsicDescriptor struct {
 	Inputs         []string
 	Outputs        []string
 	Reflect        ReflectOp
-	Extension      string
 	BoxedInputs    bool
-	Compute        Opcode
 	ID             IntrinsicID
 	SourceModule   string
 	SourceFunction string
@@ -49,8 +47,6 @@ type IntrinsicDescriptor struct {
 var reflectRuntimeType = types.TypeKey{ModulePath: "reflect", DeclID: "runtimeType"}
 
 var intrinsicDescriptors = []IntrinsicDescriptor{
-	{ID: "bytes.find", Extension: "find_byte", Compute: OpFindByte, Signature: "function(String, Int, Int, Uint8) Int", ArgCount: 4, ResultCount: 1},
-	{ID: "sha256.compress", Extension: "sha256_compress", Compute: OpSHA256Compress, Signature: "function(Array<8, Uint32>, Slice<Uint8>) Array<8, Uint32>", ArgCount: 2, ResultCount: 1},
 	{ID: "host.call_bytes_v1", SourceModule: "ffi", SourceFunction: "runtimeCall", Signature: "function(String, Slice<Uint8>) tuple(Slice<Uint8>, String, Int)", ArgCount: 2, ResultCount: 3, Effect: IntrinsicMayBlock},
 	{ID: "reflect.inspect_describe", Reflect: 1, SourceModule: "reflect/inspect", SourceFunction: "runtimeDescribe", Signature: "function(Any, Bool) tuple(Uint, Bool, Bool)", ArgCount: 2, ResultCount: 3},
 	{ID: "reflect.inspect_element_implements", Reflect: 2, SourceModule: "reflect/inspect", SourceFunction: "runtimeElementImplements", Signature: "function(Any, Any) Bool", ArgCount: 2, ResultCount: 1},
@@ -124,37 +120,28 @@ func (d IntrinsicDescriptor) Opcode() Opcode {
 	if d.Reflect != 0 {
 		return OpReflect
 	}
-	if d.Compute != OpInvalid {
-		return d.Compute
-	}
 	return OpCallImport
 }
 
-// OperationContract resolves a VM instruction after its descriptor has been decoded.
+// OperationContract resolves the primitive selected by a reflection payload.
 func (inst Instruction) OperationContract() (IntrinsicDescriptor, bool) {
 	d, ok := inst.operationContract()
 	return d.clone(), ok
 }
 
 func (inst Instruction) operationContract() (IntrinsicDescriptor, bool) {
-	if inst.Op == OpReflect {
-		payload, ok := inst.Payload.(ReflectPayload)
-		if !ok {
-			return IntrinsicDescriptor{}, false
-		}
-		d, ok := intrinsics.reflect[payload.Op]
-		return d, ok
+	payload, ok := inst.Payload.(ReflectPayload)
+	if inst.Op != OpReflect || !ok {
+		return IntrinsicDescriptor{}, false
 	}
-	d, ok := intrinsics.compute[inst.Op]
+	d, ok := intrinsics.reflect[payload.Op]
 	return d, ok
 }
 
 // DisplayName preserves the reflection suboperation in disassembly, errors and profiles.
 func (inst Instruction) DisplayName() string {
-	if inst.Op == OpReflect {
-		if d, ok := inst.operationContract(); ok {
-			return d.ReflectName()
-		}
+	if d, ok := inst.operationContract(); ok {
+		return d.ReflectName()
 	}
 	return inst.Op.String()
 }
@@ -167,23 +154,19 @@ func (d IntrinsicDescriptor) ReflectName() string {
 type intrinsicIndex struct {
 	byID     map[IntrinsicID]IntrinsicDescriptor
 	bySource map[string]IntrinsicDescriptor
-	compute  map[Opcode]IntrinsicDescriptor
 	reflect  map[ReflectOp]IntrinsicDescriptor
 }
 
 var intrinsics = func() intrinsicIndex {
 	index := intrinsicIndex{
 		byID: make(map[IntrinsicID]IntrinsicDescriptor, len(intrinsicDescriptors)), bySource: make(map[string]IntrinsicDescriptor),
-		compute: make(map[Opcode]IntrinsicDescriptor), reflect: make(map[ReflectOp]IntrinsicDescriptor),
+		reflect: make(map[ReflectOp]IntrinsicDescriptor),
 	}
 	for _, descriptor := range intrinsicDescriptors {
 		descriptor = withOperandTypes(descriptor)
 		index.byID[descriptor.ID] = descriptor
 		if descriptor.SourceFunction != "" {
 			index.bySource[descriptor.SourceModule+"\x00"+descriptor.SourceFunction] = descriptor
-		}
-		if descriptor.Compute != OpInvalid {
-			index.compute[descriptor.Compute] = descriptor
 		}
 		if descriptor.Reflect != 0 {
 			if _, duplicate := index.reflect[descriptor.Reflect]; duplicate {

@@ -1,9 +1,27 @@
 package runtime
 
 import (
-	"errors"
+	"bytes"
+	"encoding/binary"
 	"math/bits"
 )
+
+var standardInstructions = func() *InstructionSet {
+	set, err := NewInstructionSet(
+		InstructionBinding{Spec: standardFindByteSpec, Execute: findByte},
+		InstructionBinding{Spec: standardSha256CompressSpec, Execute: compressSHA256},
+	)
+	if err != nil {
+		panic(err)
+	}
+	return set
+}()
+
+func findByte(frame OpFrame) {
+	s := frame.Input(standardFindByteInputS)
+	key := byte(frame.Bits(standardFindByteInputKey))
+	frame.SetBits(standardFindByteResult0, uint64(bytes.IndexByte(s.Data, key)))
+}
 
 var sha256Round = [64]uint32{
 	0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -16,36 +34,15 @@ var sha256Round = [64]uint32{
 	0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 }
 
-func compressSHA256(_ intrinsicContext, args []vmValue) ([]vmValue, error) {
-	array, ok := args[0].payload().(*vmArray)
-	if !ok || array.Len != 8 {
-		return nil, errors.New("sha256 block state must contain 8 uint32 values")
-	}
-	state := array.values()
-	input, ok := args[1].payload().(*vmSlice)
-	if !ok || input == nil || input.Len != 64 {
-		return nil, errors.New("sha256 block input length must be 64")
-	}
-	var data []byte
-	if input.byteBacked() {
-		data = input.bytes()
-	} else {
-		data = make([]byte, input.Len)
-		for i := range data {
-			value, err := numericAsUint64(input.valueAt(i))
-			if err != nil || value > 255 {
-				return nil, errors.New("sha256 block input contains a non-byte value")
-			}
-			data[i] = byte(value)
-		}
+func compressSHA256(frame OpFrame) {
+	state := frame.Input(standardSha256CompressInputState)
+	data := frame.Input(standardSha256CompressInputData).Data
+	if len(data) != 64 {
+		panic("sha256 block input length must be 64")
 	}
 	var digest [8]uint32
-	for i, value := range state {
-		n, err := numericAsUint64(value)
-		if err != nil {
-			return nil, errors.New("sha256 block state contains a non-uint32 value")
-		}
-		digest[i] = uint32(n)
+	for i := range digest {
+		digest[i] = binary.LittleEndian.Uint32(state.Data[i*state.Stride:])
 	}
 	var words [64]uint32
 	for i := 0; i < 16; i++ {
@@ -73,9 +70,8 @@ func compressSHA256(_ intrinsicContext, args []vmValue) ([]vmValue, error) {
 	digest[5] += f
 	digest[6] += g
 	digest[7] += h
-	out := make([]vmValue, len(state))
-	for i := range out {
-		out[i] = newUnsignedVMValue(state[i].Type, uint64(digest[i]))
+	out := frame.Result(standardSha256CompressResult0)
+	for i, word := range digest {
+		binary.LittleEndian.PutUint32(out[i*state.Stride:], word)
 	}
-	return []vmValue{newVMValue(args[0].Type, out)}, nil
 }

@@ -53,6 +53,7 @@ func (l *lowerer) lowerMethodExpression(expr ast.Expression) (ir.Expression, boo
 		receiver = l.autoDerefMethodReceiver(receiver, selectedType, method)
 	}
 	call := method.call(receiver)
+	recordCallSite(&call, expr.Span)
 	call.Args = append(call.Args, args[1:]...)
 	l.nextAnonFunc++
 	fn := ir.Function{
@@ -128,6 +129,7 @@ func (l *lowerer) lowerMethodValue(expr ast.Expression, scope *funcScope) (ir.Ex
 	receiverLocal := l.newSyntheticLocal(scope, prefix+".recv", l.typeRefString(method.Receiver))
 	receiverRef := ir.Expression{Kind: ir.ExprUpvalue, Upvalue: "up." + prefix + ".recv"}
 	call := method.call(receiverRef)
+	recordCallSite(&call, expr.Span)
 	signature := method.Signature
 	locals := make([]ir.Local, 0, len(signature.Params))
 	for i, param := range signature.Params {

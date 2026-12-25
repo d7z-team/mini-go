@@ -5,7 +5,6 @@ import {
   PRIMITIVE_OPERANDS,
   REFLECT_OPERATIONS,
   Opcode,
-  COMPUTE_EXTENSIONS,
   BOUND_IMPORT_SIGNATURE,
   Kind,
   PrimitiveKind,
@@ -54,10 +53,14 @@ import {
   type Value,
 } from "./value";
 import { OperatorCode, operatorCode, unaryOperatorCode, type UnaryOperatorCode } from "./operators";
-import { operationSet, supportedOperations, verifyAssembly } from "./assembly";
-import { instructionPlans, linkInstructions, type InstructionPlan } from "./instruction-contract";
-import type { InstructionSet, InstructionHandler } from "./instructions";
-import { computeImplementations, type ComputeImplementation } from "./compute";
+import {
+  compareNames,
+  instructionPolicy,
+  instructionPlans,
+  linkInstructions,
+  type InstructionPlan,
+} from "./instruction-contract";
+import type { InstructionLookup, InstructionHandler } from "./instructions";
 import type { FrameReferences } from "./reference-plan";
 import { prepareFrameReferences } from "./reference-plan";
 import { operandSection, wordSection } from "./sections";
@@ -129,7 +132,6 @@ export interface PreparedInstruction {
   logicalCost: number;
   name: string;
   queryID?: number;
-  queryOps?: bigint;
   extension?: InstructionPlan;
   reflection?: { code: number; name: string; boxed: boolean; effects: number };
   /** Index in the wire instruction array, retained for source/debug mapping. */
@@ -143,7 +145,6 @@ export interface PreparedInstruction {
   privateScalar?: boolean;
   scalarReleases?: boolean;
   compareBranch?: PreparedInstruction;
-  compute?: ComputeImplementation | undefined;
   stringAccess?: number;
   elementAccess?: { primitive: number; width: number };
   indirectAccess?: { primitive: number; width: number };
@@ -214,7 +215,6 @@ export interface PreparedBlock {
 }
 
 export interface PreparedFunction {
-  readonly requiredOps: bigint;
   readonly id: string;
   readonly module: PreparedModule;
   readonly signature: FunctionSignature;
@@ -489,9 +489,9 @@ export class Program {
     readonly codeMode: number,
     readonly targetTags: readonly string[],
     readonly capabilities: readonly string[],
-    readonly operationSets: readonly bigint[],
+    private readonly operationSets: readonly number[][],
     readonly readsClock: boolean,
-    private readonly allowedOperations: bigint,
+    private readonly allowedOperations: ReadonlySet<string> | undefined,
     private readonly instructions: InstructionPlan[],
     entries: Map<string, ProgramEntry>,
     modules: Map<string, PreparedModule>,
@@ -683,13 +683,25 @@ export class Program {
         await instructionPlans(modules.get(modulePath)!.registry, source.artifact.instructions),
       );
     const instructions = linkInstructions(tables);
-    const operationBudget = { sets: 0, members: 0 };
+
+    const operationSets: number[][] = [];
+    const queryIDs = new Map<string, number>();
+    const internQuery = (ids: number[]) => {
+      const key = ids.join(",");
+      let id = queryIDs.get(key);
+      if (id === undefined) {
+        id = operationSets.length;
+        operationSets.push(ids);
+        queryIDs.set(key, id);
+      }
+      return id;
+    };
     for (const [modulePath, source] of artifacts)
       prepareModule(
         modules.get(modulePath)!,
         source.artifact,
-        operationBudget,
         tables.get(modulePath)!,
+        internQuery,
       );
     if (!modules.has(root)) fail("root module does not exist", "image.root", "link_error");
     validateRequirements(modules, artifacts);
@@ -701,20 +713,14 @@ export class Program {
           fn.localTypes.map(frameMayReferenceHeap),
           fn.slotTypes.map(frameMayReferenceHeap),
         );
-    const queryIDs = new Map<bigint, number>();
     let readsClock = false;
     for (const module of modules.values()) {
       for (const fn of module.functions.values()) {
         for (const inst of fn.instructions) {
           if (inst.importName === "host.clock_wall_v1" && !inst.hostImport) readsClock = true;
-          if (inst.opcode !== Opcode.has_ops) continue;
-          const id = queryIDs.get(inst.queryOps!) ?? queryIDs.size;
-          queryIDs.set(inst.queryOps!, id);
-          inst.queryID = id;
         }
       }
     }
-    verifyAssembly(modules);
 
     const entries = new Map<string, ProgramEntry>();
     for (const [index, item] of array(image.entries, "image.entries").entries()) {
@@ -731,8 +737,6 @@ export class Program {
         fail("entry must belong to the root module", `${path}.module_path`, "link_error");
       if (!modules.get(prepared.module)?.functions.has(prepared.function))
         fail("entry function does not exist", path);
-      if (modules.get(prepared.module)!.functions.get(prepared.function)!.requiredOps)
-        fail("guarded entry function", path);
       entries.set(prepared.name, Object.freeze(prepared));
     }
     if (!entries.size) fail("execution image contains no entries", "image.entries");
@@ -748,33 +752,31 @@ export class Program {
       codeMode,
       targetTags,
       capabilities,
-      Object.freeze([...queryIDs.keys()]),
+      Object.freeze(operationSets),
       readsClock,
-      instructions.reduce(
-        (mask, p) =>
-          !limits.supportedExtensions || limits.supportedExtensions.includes(p.key)
-            ? mask | p.bit
-            : mask,
-        supportedOperations(limits.supportedExtensions),
-      ),
+      instructionPolicy(limits.supportedExtensions),
       instructions,
       entries,
       modules,
     );
   }
 
-  bindOperations(names?: readonly string[], bindings?: InstructionSet) {
-    let mask = this.allowedOperations & supportedOperations(names);
+  bindOperations(names: readonly string[] | undefined, lookup: InstructionLookup) {
+    const allowed = instructionPolicy(names);
     const handlers: (InstructionHandler | undefined)[] = this.instructions.map((p) => {
-      const handler = bindings?.lookup(p);
-      if (!handler || !(this.allowedOperations & p.bit) || (names && !names.includes(p.key)))
+      const handler = lookup(p);
+      if (
+        (this.allowedOperations && !this.allowedOperations.has(p.key)) ||
+        (allowed && !allowed.has(p.key))
+      )
         return undefined;
-      mask |= p.bit;
       return handler;
     });
     return {
       handlers: Object.freeze(handlers),
-      queries: Object.freeze(this.operationSets.map((set) => (set & mask) === set)),
+      queries: Object.freeze(
+        this.operationSets.map((set) => set.every((id) => handlers[id] !== undefined)),
+      ),
     };
   }
 
@@ -860,10 +862,10 @@ function bindStableGlobals(
 function prepareModule(
   module: PreparedModule,
   artifact: Record<string, JsonValue>,
-  budget: { sets: number; members: number },
   plans: InstructionPlan[],
+  internQuery: (ids: number[]) => number,
 ): void {
-  const keys = new Map(plans.map((p) => [p.key, p.bit]));
+  const keys = new Map(plans.map((p) => [p.key, p.id]));
   for (const [index, item] of array(artifact.constants, `${module.path}.constants`).entries()) {
     const path = `${module.path}.constants[${index}]`;
     const constant = schemaObject(item, path, WIRE_FIELDS.Constant);
@@ -952,23 +954,25 @@ function prepareModule(
       `${path}.code.descriptors`,
       WIRE_FIELDS.DescriptorTables,
     );
-    const sets = array(descriptors.opset, path);
-    budget.sets += sets.length;
-    budget.members += array(raw.required_ops, path).length;
-    for (const item of sets) {
+    const queries = array(descriptors.opset, path).map((item) => {
       const ops = descriptorList(descriptorRecord(item, path), "ops", path);
-      budget.members += ops.length;
-      operationSet(ops, path, keys);
-    }
+      if (!ops.length) fail("empty operation query", path);
+      let previous = "";
+      return internQuery(
+        ops.map((key) => {
+          if (typeof key !== "string" || compareNames(key, previous) <= 0)
+            fail("invalid operation set", path);
+          previous = key;
+          const id = keys.get(key);
+          if (id === undefined) fail("unknown instruction", path);
+          return id;
+        }),
+      );
+    });
     for (const d of array(descriptors.extension, path)) {
       const index = integer(schemaObject(d, path, WIRE_FIELDS.ExtensionPayload).index, path, true);
       if (!plans[index]) fail("invalid instruction index", path);
     }
-    if (
-      budget.sets > CONTRACT.spec.max_operation_sets ||
-      budget.members > CONTRACT.spec.max_operation_members
-    )
-      fail("operation set limit exceeded", path, "load_limit");
     const instructions: PreparedInstruction[] = [];
     let maxInputArity = 0;
     for (let pc = 0; pc < instructionWords.length / 4; pc++) {
@@ -1018,10 +1022,7 @@ function prepareModule(
         opcode === Opcode.extension
           ? plans[descriptorInteger(descriptor!, "index", instructionPath, true)]
           : undefined;
-      if (
-        opcode === Opcode.extension &&
-        (!extension || mode !== 0 || logicalCost !== extension.cost)
-      )
+      if (opcode === Opcode.extension && (!extension || mode !== 0 || logicalCost !== 1))
         fail("invalid instruction encoding", instructionPath);
       const arity: [number, number] = extension
         ? [extension.inputs.length, extension.outputs.length]
@@ -1030,13 +1031,12 @@ function prepareModule(
         ...prepared,
         ...(extension && { extension }),
         ...(opcode === Opcode.has_ops && {
-          queryOps: operationSet(descriptorList(descriptor!, "ops", path), path, keys),
+          queryID: queries[descriptorIndex]!,
         }),
         arity,
         changesReachability:
           extension !== undefined ||
           reflection !== undefined ||
-          COMPUTE_EXTENSIONS.has(opcode) ||
           [
             "timer_arm",
             "timer_disarm",
@@ -1059,7 +1059,6 @@ function prepareModule(
         inputScratch:
           extension !== undefined ||
           reflection !== undefined ||
-          COMPUTE_EXTENSIONS.has(opcode) ||
           arity[0] > 2 ||
           [
             Opcode.return,
@@ -1155,7 +1154,6 @@ function prepareModule(
       }
     }
     const fn: PreparedFunction = {
-      requiredOps: operationSet(array(raw.required_ops, path + ".required_ops"), path, keys),
       id,
       module,
       signature,
@@ -1463,7 +1461,6 @@ function prepareAddressPlan(descriptor: Record<string, unknown>): PreparedAddres
 }
 
 function prepareInstructionMetadata(fn: PreparedFunction, instruction: PreparedInstruction): void {
-  instruction.compute = computeImplementations.get(instruction.opcode);
   instruction.effects =
     instruction.reflection?.effects ?? OPCODE_EFFECTS[instruction.opcode] ?? 255;
   const input0 = instruction.operands.inputs[0];
@@ -2459,14 +2456,8 @@ function validateInstructionTypes(
   switch (instruction.name) {
     case "extension": {
       const plan = instruction.extension!;
-      for (const [i, spec] of plan.inputs.entries()) {
-        const [kind, index] = instruction.operands.inputs[i]!;
-        if (
-          !identical(input(i), spec.type) ||
-          (spec.immediate && (kind !== 1 || fn.module.constantUntyped[index]))
-        )
-          fail("invalid instruction input", path);
-      }
+      for (const [i, type] of plan.inputs.entries())
+        if (!identical(input(i), type)) fail("invalid instruction input", path);
       for (const [i, t] of plan.outputs.entries())
         if (instruction.operands.outputs[i]! >= LOCAL_OUTPUT || !identical(output(i), t))
           fail("invalid instruction result", path);

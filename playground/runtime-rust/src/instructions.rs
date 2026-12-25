@@ -5,7 +5,7 @@ use crate::{
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 #[derive(Clone, Copy, Debug)]
 pub struct InstructionSpec {
@@ -31,9 +31,7 @@ pub(crate) fn invalid(key: &str) -> RuntimeError {
 fn owner(key: &str) -> Option<&str> {
     let (module, rest) = key.split_once('#')?;
     let (name, v) = rest.split_once('@')?;
-    let version = v.parse::<u32>().ok()?;
-    if key.len() > 1024
-        || module.is_empty()
+    if module.is_empty()
         || module.contains(['@', '#'])
         || module.chars().any(|c| c.is_control() || c.is_whitespace())
         || name.is_empty()
@@ -42,13 +40,24 @@ fn owner(key: &str) -> Option<&str> {
             .chars()
             .enumerate()
             .all(|(i, c)| c == '_' || c.is_alphabetic() || i > 0 && c.is_numeric())
-        || version == 0
-        || version.to_string() != v
+        || v != "1"
+        || name == "_"
     {
         return None;
     }
     Some(module)
 }
+pub(crate) fn validate_policy(keys: Option<&[String]>) -> Result<(), RuntimeError> {
+    for key in keys.unwrap_or_default() {
+        owner(key).ok_or_else(|| invalid(key))?;
+    }
+    Ok(())
+}
+
+static STANDARD: LazyLock<InstructionSet> = LazyLock::new(|| {
+    InstructionSet::new(crate::standard::BINDINGS).expect("valid standard instruction bindings")
+});
+
 impl InstructionSet {
     pub fn new(
         bindings: impl IntoIterator<Item = InstructionBinding>,
@@ -69,9 +78,19 @@ impl InstructionSet {
         }
         Ok(Self(Arc::new(map)))
     }
+
+    fn binding(&self, key: &str) -> Option<&InstructionBinding> {
+        self.0.get(key).or_else(|| STANDARD.0.get(key))
+    }
+
     pub(crate) fn check(&self, plans: &[Plan]) -> Result<(), RuntimeError> {
+        for key in STANDARD.0.keys() {
+            if self.0.contains_key(key) {
+                return Err(invalid(key));
+            }
+        }
         for p in plans {
-            if let Some(b) = self.0.get(p.contract.key.as_str())
+            if let Some(b) = self.binding(&p.contract.key)
                 && b.spec.fingerprint != p.contract.fingerprint
             {
                 return Err(invalid(&p.contract.key));
@@ -79,8 +98,9 @@ impl InstructionSet {
         }
         Ok(())
     }
-    pub(crate) fn get(&self, key: &str) -> Option<Handler> {
-        self.0.get(key).map(|b| b.execute)
+
+    pub(crate) fn handler(&self, key: &str) -> Option<Handler> {
+        self.binding(key).map(|b| b.execute)
     }
 }
 #[derive(Debug)]
@@ -89,16 +109,10 @@ pub(crate) struct Plan {
     pub outputs: Vec<TypeIdentity>,
     pub primitives: Vec<u8>,
 }
-pub(crate) fn known(a: &w::Artifact, key: &str) -> bool {
-    w::optional_operation(key).is_some()
-        || a.instructions
-            .binary_search_by(|c| c.key.as_str().cmp(key))
-            .is_ok()
-}
 pub(crate) fn prepare(image: &DecodedImage) -> Result<Vec<Plan>, RuntimeError> {
     let mut plans = BTreeMap::new();
     for (module, a) in image.artifacts() {
-        if a.instructions.len() > 1024 || a.instructions.windows(2).any(|p| p[0].key >= p[1].key) {
+        if a.instructions.windows(2).any(|p| p[0].key >= p[1].key) {
             return Err(invalid(module));
         }
         if a.instructions.is_empty() {
@@ -134,11 +148,9 @@ pub(crate) fn prepare(image: &DecodedImage) -> Result<Vec<Plan>, RuntimeError> {
                 seen: HashSet::new(),
                 text: String::new(),
                 work: 0,
-                bytes: 0,
-                refs: 0,
             };
-            graph.check(c, m).ok_or_else(|| invalid(key))?;
-            for t in c.inputs.iter().map(|i| &i.r#type).chain(c.outputs.iter()) {
+            graph.check(c).ok_or_else(|| invalid(key))?;
+            for t in c.inputs.iter().chain(c.outputs.iter()) {
                 image.types().resolve(module, t)?;
             }
             if m == module {
@@ -164,9 +176,6 @@ pub(crate) fn prepare(image: &DecodedImage) -> Result<Vec<Plan>, RuntimeError> {
                         primitives,
                     },
                 );
-                if plans.len() > 4096 {
-                    return Err(invalid(module));
-                }
             }
         }
     }
@@ -179,8 +188,6 @@ struct Graph<'a> {
     seen: HashSet<w::TypeKey>,
     text: String,
     work: usize,
-    bytes: u64,
-    refs: u64,
 }
 impl<'a> Graph<'a> {
     fn num(&mut self, n: impl std::fmt::Display) {
@@ -199,23 +206,6 @@ impl<'a> Graph<'a> {
             && (t.kind != w::Named || t.named.module_path.is_empty() || t.named == n.identity))
             .then_some(n)
     }
-    fn underlying<'b>(&self, mut t: &'b w::TypeRef) -> Option<&'b w::TypeRef>
-    where
-        'a: 'b,
-    {
-        for _ in 0..=64 {
-            if t.kind != w::Named {
-                return Some(t);
-            }
-            let n = self.node(t)?;
-            t = if n.alias {
-                &n.alias_target
-            } else {
-                &n.underlying
-            };
-        }
-        None
-    }
     fn signature(&mut self, s: &w::FunctionSignature, d: usize) -> Option<()> {
         self.num(s.variadic as u8);
         self.num(s.params.len());
@@ -227,7 +217,7 @@ impl<'a> Graph<'a> {
     }
     fn encode(&mut self, t: &w::TypeRef, d: usize) -> Option<()> {
         self.work += 1;
-        if d > 64 || self.work > 8192 || self.text.len() > 262144 {
+        if d > self.nodes.len() || self.work > 100_000 || self.text.len() > 64 << 20 {
             return None;
         }
         if t.kind == w::Named && self.node(t)?.alias {
@@ -276,7 +266,7 @@ impl<'a> Graph<'a> {
                 self.encode(&n.key, d + 1)?;
                 return self.encode(&n.elem, d + 1);
             }
-            w::Array if (0..=1048576).contains(&n.length) => {
+            w::Array if n.length >= 0 => {
                 self.num(n.length);
                 return self.encode(&n.elem, d + 1);
             }
@@ -297,129 +287,22 @@ impl<'a> Graph<'a> {
         }
         Some(())
     }
-    fn account(&mut self, t: &w::TypeRef, count: u64, d: usize) -> Option<()> {
-        self.work += 1;
-        if self.work > 16384 || count > 65536 || d > 64 {
-            return None;
-        }
-        let t = self.underlying(t)?;
-        match t.kind {
-            w::Array => {
-                let n = self.node(t)?;
-                if n.length > 65536 {
-                    return None;
-                }
-                self.account(&n.elem, count * n.length as u64, d + 1)?
-            }
-            w::Struct => {
-                for f in self.node(t)?.fields.iter() {
-                    self.account(&f.r#type, count, d + 1)?
-                }
-            }
-            w::Primitive => {
-                self.bytes += w::STORAGE_PRIMITIVE_BYTES[t.primitive as usize] * count;
-                if t.primitive == w::PrimitiveString || t.primitive >= w::PrimitiveError {
-                    self.refs += count
-                }
-            }
-            _ => {
-                self.bytes += 32 * count;
-                self.refs += count
-            }
-        }
-        (self.refs <= 16384 && self.bytes <= 1048576).then_some(())
-    }
-    fn check(&mut self, c: &w::InstructionContract, module: &str) -> Option<()> {
-        if c.cost == 0 || c.cost > 1048576 || c.inputs.len() + c.outputs.len() > 64 {
-            return None;
-        }
+    fn check(&mut self, c: &w::InstructionContract) -> Option<()> {
         self.text(&c.key);
-        self.num(c.cost);
-        self.num(c.snapshot as u8);
         self.num(c.inputs.len());
         self.num(c.outputs.len());
-        let mut writes = 0;
-        let mut elements = 0;
-        for i in c.inputs.iter() {
-            self.encode(&i.r#type, 0)?;
-            self.num(i.limit);
-            self.num(i.immediate as u8);
-            self.num(i.write as u8);
-            self.num(i.fields.len());
-            let t = self.underlying(&i.r#type)?;
-            let string = t.kind == w::Primitive && t.primitive == w::PrimitiveString;
-            if (t.kind == w::Slice || string) != (i.limit > 0)
-                || i.limit > 65536
-                || i.immediate
-                    && (t.kind != w::Primitive || string || t.primitive >= w::PrimitiveError)
-                || i.fields.len() > 64
-                || i.write && !i.fields.is_empty()
-            {
-                return None;
-            }
-            if i.write || i.fields.iter().any(|f| f.write) {
-                writes += 1;
-                if !matches!(t.kind, w::Slice | w::Pointer) {
-                    return None;
-                }
-            }
-            let byte = w::TypeRef {
-                kind: w::Primitive,
-                primitive: w::PrimitiveUint8,
-                ..Default::default()
-            };
-            let (item, count) = match t.kind {
-                w::Slice => (&self.node(t)?.elem, u64::from(i.limit)),
-                w::Array => (&self.node(t)?.elem, self.node(t)?.length as u64),
-                w::Pointer => (&self.node(t)?.elem, 1),
-                _ if string => (&byte, u64::from(i.limit)),
-                _ => (t, 1),
-            };
-            elements += count;
-            if elements > 65536 {
-                return None;
-            }
-            if i.fields.is_empty() {
-                self.account(item, count, 0)?
-            }
-            let mut previous: Option<&[u32]> = None;
-            for f in i.fields.iter() {
-                if f.path.is_empty()
-                    || f.path.len() > 16
-                    || previous.is_some_and(|p| p >= &f.path[..] || f.path.starts_with(p))
-                {
-                    return None;
-                }
-                previous = Some(&f.path);
-                self.num(f.write as u8);
-                self.num(f.path.len());
-                let mut field = item;
-                for &index in f.path.iter() {
-                    self.num(index);
-                    let node = self.node(self.underlying(field)?)?;
-                    if node.kind != w::Struct {
-                        return None;
-                    }
-                    let selected = node.fields.get(index as usize)?;
-                    if selected.name == "_"
-                        || !selected.package_path.is_empty()
-                            && selected.package_path != module
-                            && !selected.name.starts_with(char::is_uppercase)
-                    {
-                        return None;
-                    }
-                    field = &selected.r#type;
-                }
-                self.account(field, count, 0)?;
-            }
-        }
-        for output in c.outputs.iter() {
-            self.encode(output, 0)?;
-            self.account(output, 1, 0)?
-        }
-        if self.text.len() > 262144 || c.snapshot && (writes != 1 || c.inputs.len() < 2) {
-            return None;
+        for t in c.inputs.iter().chain(c.outputs.iter()) {
+            self.encode(t, 0)?;
         }
         (format!("{:x}", Sha256::digest(self.text.as_bytes())) == c.fingerprint).then_some(())
     }
+}
+
+#[test]
+fn standard_instruction_keys_are_unique_across_bindings() {
+    let binding = crate::standard::BINDINGS[0];
+    let set = InstructionSet::new([binding]).unwrap();
+    let err = set.check(&[]).unwrap_err();
+    assert_eq!(err.code, "invalid_instruction");
+    assert_eq!(err.path, binding.spec.key);
 }

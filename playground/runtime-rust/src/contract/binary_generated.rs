@@ -117,14 +117,13 @@ fn read_FieldPayload(r:&mut Reader<'_>)->Result<FieldPayload,String>{r.enter()?;
 if mask & (1<<0)!=0 {v.r#field=r.text()?.to_owned();}
 r.leave();Ok(v)}
 #[allow(non_snake_case)]
-fn read_Function(r:&mut Reader<'_>)->Result<Function,String>{r.enter()?;let mask=r.unsigned(64)?;if mask & !127u64 !=0 || mask & 70 != 70 {return Err("invalid Function field mask".into())} let mut v=Function::default();
-if mask & (1<<0)!=0 {v.r#required_ops=r.sequence(|r| Ok(r.text()?.to_owned()))?;}
-if mask & (1<<1)!=0 {v.r#id=r.text()?.to_owned();}
-if mask & (1<<2)!=0 {v.r#signature=read_FunctionSignature(r)?;}
-if mask & (1<<3)!=0 {v.r#locals=r.sequence(read_Local)?;}
-if mask & (1<<4)!=0 {v.r#result_locals=r.sequence(|r| Ok(r.text()?.to_owned()))?;}
-if mask & (1<<5)!=0 {v.r#upvalues=r.sequence(read_Upvalue)?;}
-if mask & (1<<6)!=0 {v.r#code=if r.boolean()? {Some(Box::new(read_MicroCode(r)?))} else {None};}
+fn read_Function(r:&mut Reader<'_>)->Result<Function,String>{r.enter()?;let mask=r.unsigned(64)?;if mask & !63u64 !=0 || mask & 35 != 35 {return Err("invalid Function field mask".into())} let mut v=Function::default();
+if mask & (1<<0)!=0 {v.r#id=r.text()?.to_owned();}
+if mask & (1<<1)!=0 {v.r#signature=read_FunctionSignature(r)?;}
+if mask & (1<<2)!=0 {v.r#locals=r.sequence(read_Local)?;}
+if mask & (1<<3)!=0 {v.r#result_locals=r.sequence(|r| Ok(r.text()?.to_owned()))?;}
+if mask & (1<<4)!=0 {v.r#upvalues=r.sequence(read_Upvalue)?;}
+if mask & (1<<5)!=0 {v.r#code=if r.boolean()? {Some(Box::new(read_MicroCode(r)?))} else {None};}
 r.leave();Ok(v)}
 #[allow(non_snake_case)]
 fn read_Global(r:&mut Reader<'_>)->Result<Global,String>{r.enter()?;let mask=r.unsigned(64)?;if mask & !3u64 !=0 || mask & 3 != 3 {return Err("invalid Global field mask".into())} let mut v=Global::default();
@@ -140,26 +139,11 @@ fn read_InitModulePayload(r:&mut Reader<'_>)->Result<InitModulePayload,String>{r
 if mask & (1<<0)!=0 {v.r#module_path=r.text()?.to_owned();}
 r.leave();Ok(v)}
 #[allow(non_snake_case)]
-fn read_InstructionContract(r:&mut Reader<'_>)->Result<InstructionContract,String>{r.enter()?;let mask=r.unsigned(64)?;if mask & !63u64 !=0 || mask & 7 != 7 {return Err("invalid InstructionContract field mask".into())} let mut v=InstructionContract::default();
+fn read_InstructionContract(r:&mut Reader<'_>)->Result<InstructionContract,String>{r.enter()?;let mask=r.unsigned(64)?;if mask & !15u64 !=0 || mask & 3 != 3 {return Err("invalid InstructionContract field mask".into())} let mut v=InstructionContract::default();
 if mask & (1<<0)!=0 {v.r#key=r.text()?.to_owned();}
 if mask & (1<<1)!=0 {v.r#fingerprint=r.text()?.to_owned();}
-if mask & (1<<2)!=0 {v.r#cost=r.unsigned(32)? as u32;}
-if mask & (1<<3)!=0 {v.r#snapshot=r.boolean()?;}
-if mask & (1<<4)!=0 {v.r#inputs=r.sequence(read_InstructionInput)?;}
-if mask & (1<<5)!=0 {v.r#outputs=r.sequence(read_TypeRef)?;}
-r.leave();Ok(v)}
-#[allow(non_snake_case)]
-fn read_InstructionField(r:&mut Reader<'_>)->Result<InstructionField,String>{r.enter()?;let mask=r.unsigned(64)?;if mask & !3u64 !=0 || mask & 1 != 1 {return Err("invalid InstructionField field mask".into())} let mut v=InstructionField::default();
-if mask & (1<<0)!=0 {v.r#path=r.sequence(|r| Ok(r.unsigned(32)? as u32))?;}
-if mask & (1<<1)!=0 {v.r#write=r.boolean()?;}
-r.leave();Ok(v)}
-#[allow(non_snake_case)]
-fn read_InstructionInput(r:&mut Reader<'_>)->Result<InstructionInput,String>{r.enter()?;let mask=r.unsigned(64)?;if mask & !31u64 !=0 || mask & 1 != 1 {return Err("invalid InstructionInput field mask".into())} let mut v=InstructionInput::default();
-if mask & (1<<0)!=0 {v.r#type=read_TypeRef(r)?;}
-if mask & (1<<1)!=0 {v.r#limit=r.unsigned(32)? as u32;}
-if mask & (1<<2)!=0 {v.r#immediate=r.boolean()?;}
-if mask & (1<<3)!=0 {v.r#write=r.boolean()?;}
-if mask & (1<<4)!=0 {v.r#fields=r.sequence(read_InstructionField)?;}
+if mask & (1<<2)!=0 {v.r#inputs=r.sequence(read_TypeRef)?;}
+if mask & (1<<3)!=0 {v.r#outputs=r.sequence(read_TypeRef)?;}
 r.leave();Ok(v)}
 #[allow(non_snake_case)]
 fn read_JumpPayload(r:&mut Reader<'_>)->Result<JumpPayload,String>{r.enter()?;let mask=r.unsigned(64)?;if mask & !3u64 !=0 || mask & 1 != 1 {return Err("invalid JumpPayload field mask".into())} let mut v=JumpPayload::default();
@@ -797,41 +781,35 @@ w.text(&v.r#field);
 }
 #[allow(non_snake_case)]
 fn write_Function(w:&mut Writer,v:&Function){let mut mask=0u64;
-if !v.r#required_ops.is_empty() {mask|=1<<0;}
+if true {mask|=1<<0;}
 if true {mask|=1<<1;}
-if true {mask|=1<<2;}
-if !v.r#locals.is_empty() {mask|=1<<3;}
-if !v.r#result_locals.is_empty() {mask|=1<<4;}
-if !v.r#upvalues.is_empty() {mask|=1<<5;}
-if true {mask|=1<<6;}
+if !v.r#locals.is_empty() {mask|=1<<2;}
+if !v.r#result_locals.is_empty() {mask|=1<<3;}
+if !v.r#upvalues.is_empty() {mask|=1<<4;}
+if true {mask|=1<<5;}
 w.word(mask);
 if mask & (1<<0)!=0 {
-if let Some(values0)=&v.r#required_ops.0 {w.word(values0.len() as u64+1);for value0 in values0 {
-w.text(value0);
-}} else {w.word(0)}
-}
-if mask & (1<<1)!=0 {
 w.text(&v.r#id);
 }
-if mask & (1<<2)!=0 {
+if mask & (1<<1)!=0 {
 write_FunctionSignature(w,&v.r#signature);
 }
-if mask & (1<<3)!=0 {
+if mask & (1<<2)!=0 {
 if let Some(values0)=&v.r#locals.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_Local(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<4)!=0 {
+if mask & (1<<3)!=0 {
 if let Some(values0)=&v.r#result_locals.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 w.text(value0);
 }} else {w.word(0)}
 }
-if mask & (1<<5)!=0 {
+if mask & (1<<4)!=0 {
 if let Some(values0)=&v.r#upvalues.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_Upvalue(w,value0);
 }} else {w.word(0)}
 }
-if mask & (1<<6)!=0 {
+if mask & (1<<5)!=0 {
 w.boolean(v.r#code.is_some());if let Some(value0)=v.r#code.as_ref(){
 write_MicroCode(w,value0);
 }
@@ -869,10 +847,8 @@ w.text(&v.r#module_path);
 fn write_InstructionContract(w:&mut Writer,v:&InstructionContract){let mut mask=0u64;
 if true {mask|=1<<0;}
 if true {mask|=1<<1;}
-if true {mask|=1<<2;}
-if v.r#snapshot {mask|=1<<3;}
-if !v.r#inputs.is_empty() {mask|=1<<4;}
-if !v.r#outputs.is_empty() {mask|=1<<5;}
+if !v.r#inputs.is_empty() {mask|=1<<2;}
+if !v.r#outputs.is_empty() {mask|=1<<3;}
 w.word(mask);
 if mask & (1<<0)!=0 {
 w.text(&v.r#key);
@@ -881,59 +857,13 @@ if mask & (1<<1)!=0 {
 w.text(&v.r#fingerprint);
 }
 if mask & (1<<2)!=0 {
-w.word(v.r#cost as u64);
-}
-if mask & (1<<3)!=0 {
-w.boolean(v.r#snapshot);
-}
-if mask & (1<<4)!=0 {
 if let Some(values0)=&v.r#inputs.0 {w.word(values0.len() as u64+1);for value0 in values0 {
-write_InstructionInput(w,value0);
-}} else {w.word(0)}
-}
-if mask & (1<<5)!=0 {
-if let Some(values0)=&v.r#outputs.0 {w.word(values0.len() as u64+1);for value0 in values0 {
 write_TypeRef(w,value0);
 }} else {w.word(0)}
 }
-}
-#[allow(non_snake_case)]
-fn write_InstructionField(w:&mut Writer,v:&InstructionField){let mut mask=0u64;
-if true {mask|=1<<0;}
-if v.r#write {mask|=1<<1;}
-w.word(mask);
-if mask & (1<<0)!=0 {
-if let Some(values0)=&v.r#path.0 {w.word(values0.len() as u64+1);for value0 in values0 {
-w.word((*value0) as u64);
-}} else {w.word(0)}
-}
-if mask & (1<<1)!=0 {
-w.boolean(v.r#write);
-}
-}
-#[allow(non_snake_case)]
-fn write_InstructionInput(w:&mut Writer,v:&InstructionInput){let mut mask=0u64;
-if true {mask|=1<<0;}
-if v.r#limit!=0 {mask|=1<<1;}
-if v.r#immediate {mask|=1<<2;}
-if v.r#write {mask|=1<<3;}
-if !v.r#fields.is_empty() {mask|=1<<4;}
-w.word(mask);
-if mask & (1<<0)!=0 {
-write_TypeRef(w,&v.r#type);
-}
-if mask & (1<<1)!=0 {
-w.word(v.r#limit as u64);
-}
-if mask & (1<<2)!=0 {
-w.boolean(v.r#immediate);
-}
 if mask & (1<<3)!=0 {
-w.boolean(v.r#write);
-}
-if mask & (1<<4)!=0 {
-if let Some(values0)=&v.r#fields.0 {w.word(values0.len() as u64+1);for value0 in values0 {
-write_InstructionField(w,value0);
+if let Some(values0)=&v.r#outputs.0 {w.word(values0.len() as u64+1);for value0 in values0 {
+write_TypeRef(w,value0);
 }} else {w.word(0)}
 }
 }

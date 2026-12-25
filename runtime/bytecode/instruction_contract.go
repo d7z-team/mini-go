@@ -17,7 +17,7 @@ import (
 
 // SplitInstructionKey parses the canonical identity used by source, policy and images.
 func SplitInstructionKey(key string) (module, name string, ok bool) {
-	if len(key) > 1024 || !utf8.ValidString(key) {
+	if !utf8.ValidString(key) {
 		return "", "", false
 	}
 	module, rest, _ := strings.Cut(key, "#")
@@ -28,28 +28,15 @@ func SplitInstructionKey(key string) (module, name string, ok bool) {
 	if _, reserved := ParseOpcode(name); reserved || !token.IsIdentifier(name) || name == "_" {
 		return "", "", false
 	}
-	version, err := strconv.ParseUint(v, 10, 32)
-	return module, name, err == nil && version > 0 && v == strconv.FormatUint(version, 10)
+	return module, name, v == "1"
 }
 
 func (c InstructionContract) Signature() types.FunctionSignature {
 	s := types.FunctionSignature{Params: make([]types.TypeParam, len(c.Inputs)), Results: c.Outputs}
 	for i, in := range c.Inputs {
-		s.Params[i].Type = in.Type
+		s.Params[i].Type = in
 	}
 	return s
-}
-
-func (in InstructionInput) Writable() bool {
-	if in.Write {
-		return true
-	}
-	for _, f := range in.Fields {
-		if f.Write {
-			return true
-		}
-	}
-	return false
 }
 
 // InstructionFingerprint checks the portable contract and hashes the logical
@@ -57,117 +44,38 @@ func (in InstructionInput) Writable() bool {
 // physical layout never participate in the hash. During source checking resolve
 // supplies generic layouts. Only materialized contracts can be loaded.
 func InstructionFingerprint(table *types.TypeTable, c InstructionContract, resolve func(types.TypeNode) (types.TypeRef, bool)) (string, error) {
-	module, _, ok := SplitInstructionKey(c.Key)
-	if !ok || c.Cost == 0 || c.Cost > 1<<20 || len(c.Inputs)+len(c.Outputs) > 64 {
-		return "", errors.New("invalid instruction identity, cost or arity")
+	if _, _, ok := SplitInstructionKey(c.Key); !ok {
+		return "", errors.New("invalid instruction identity")
+	}
+	if table == nil {
+		table = &types.TypeTable{}
 	}
 	e := instructionEncoder{
 		table: table, resolve: resolve,
 		seen:      make(map[types.TypeKey]bool),
-		instances: make(map[types.TypeID]types.TypeRef),
+		instances: make(map[types.TypeID]bool),
 	}
 	e.text(c.Key)
-	e.num(int(c.Cost))
-	e.flag(c.Snapshot)
 	e.num(len(c.Inputs))
 	e.num(len(c.Outputs))
-	var elements int64
-	writes := 0
-	for i, in := range c.Inputs {
-		if !e.encodeType(in.Type, 0) {
-			return "", fmt.Errorf("input %d requires a bounded concrete type", i)
-		}
-		e.num(int(in.Limit))
-		e.flag(in.Immediate)
-		e.flag(in.Write)
-		e.num(len(in.Fields))
-		t := e.underlying(in.Type)
-		isString := t == types.Builtin(types.PrimitiveString)
-		if (t.Kind == types.Slice || isString) != (in.Limit != 0) || in.Limit > 65536 {
-			return "", fmt.Errorf("input %d requires limit exactly for slices and strings (1..65536)", i)
-		}
-		if in.Immediate && (t.Kind != types.Primitive || isString || t.Primitive >= types.PrimitiveError) {
-			return "", fmt.Errorf("input %d requires a scalar immediate", i)
-		}
-		if in.Writable() {
-			writes++
-			if t.Kind != types.Slice && t.Kind != types.Pointer {
-				return "", fmt.Errorf("input %d is not writable", i)
+	for _, refs := range [][]types.TypeRef{c.Inputs, c.Outputs} {
+		for _, t := range refs {
+			if !e.encodeType(t, 0) {
+				return "", errors.New("invalid instruction type")
 			}
 		}
-		count := int64(1)
-		n, _ := e.table.Node(t)
-		switch {
-		case isString:
-			count = int64(in.Limit)
-			t = types.Builtin(types.PrimitiveUint8)
-		case t.Kind == types.Slice:
-			count = int64(in.Limit)
-			t = n.Elem
-		case t.Kind == types.Array:
-			count = n.Length
-			t = n.Elem
-		case t.Kind == types.Pointer:
-			t = n.Elem
-		}
-		elements += count
-		if elements > 65536 || len(in.Fields) > 64 || len(in.Fields) > 0 && in.Write {
-			return "", fmt.Errorf("invalid input %d extent or permissions", i)
-		}
-		if len(in.Fields) == 0 && !e.account(t, count, 0) {
-			return "", errors.New("instruction storage limit exceeded")
-		}
-		var prev []uint32
-		for _, f := range in.Fields {
-			if len(f.Path) == 0 || len(f.Path) > 16 || prev != nil && (slices.Compare(prev, f.Path) >= 0 || len(prev) <= len(f.Path) && slices.Equal(prev, f.Path[:len(prev)])) {
-				return "", fmt.Errorf("invalid or overlapping field paths on input %d", i)
-			}
-			prev = f.Path
-			e.flag(f.Write)
-			e.num(len(f.Path))
-			ft := t
-			for _, index := range f.Path {
-				node, ok := e.table.Node(e.underlying(ft))
-				if !ok || node.Kind != types.Struct || uint64(index) >= uint64(len(node.Fields)) {
-					return "", errors.New("invalid instruction field")
-				}
-				field := node.Fields[index]
-				if field.Name == "_" || field.PackagePath != "" && field.PackagePath != module && !token.IsExported(field.Name) {
-					return "", errors.New("inaccessible instruction field")
-				}
-				e.num(int(index))
-				ft = field.Type
-			}
-			if !e.account(ft, count, 0) {
-				return "", errors.New("instruction projection limit exceeded")
-			}
-		}
-	}
-	if c.Snapshot && (writes != 1 || len(c.Inputs) < 2) {
-		return "", errors.New("snapshot requires one writable input and a source")
-	}
-	for _, t := range c.Outputs {
-		if !e.encodeType(t, 0) || !e.account(t, 1, 0) {
-			return "", errors.New("invalid or oversized instruction result")
-		}
-	}
-	if e.buf.Len() > 262144 {
-		return "", errors.New("instruction contract too large")
 	}
 	sum := sha256.Sum256([]byte(e.buf.String()))
 	return hex.EncodeToString(sum[:]), nil
 }
 
-// The graph traversal and projected storage check share resolved instances
-// and a bounded work budget. Each fingerprint starts with a fresh encoder.
 type instructionEncoder struct {
-	table       *types.TypeTable
-	resolve     func(types.TypeNode) (types.TypeRef, bool)
-	seen        map[types.TypeKey]bool
-	instances   map[types.TypeID]types.TypeRef
-	buf         strings.Builder
-	steps       int
-	bytes, refs int64
+	table     *types.TypeTable
+	resolve   func(types.TypeNode) (types.TypeRef, bool)
+	seen      map[types.TypeKey]bool
+	instances map[types.TypeID]bool
+	buf       strings.Builder
+	steps     int
 }
 
 func (e *instructionEncoder) num(n int) {
@@ -188,14 +96,6 @@ func (e *instructionEncoder) text(s string) {
 	e.buf.WriteString(s)
 }
 
-func (e *instructionEncoder) underlying(t types.TypeRef) types.TypeRef {
-	t = e.table.Underlying(t)
-	for depth := 0; t.Kind == types.Instance && depth < 64; depth++ {
-		t = e.table.Underlying(e.instances[t.Node])
-	}
-	return t
-}
-
 func (e *instructionEncoder) signature(s types.FunctionSignature, d int) bool {
 	e.flag(s.Variadic)
 	e.num(len(s.Params))
@@ -214,8 +114,9 @@ func (e *instructionEncoder) signature(s types.FunctionSignature, d int) bool {
 }
 
 func (e *instructionEncoder) encodeType(t types.TypeRef, d int) bool {
+	// A valid path visits each node at most once before a named back-reference.
 	e.steps++
-	if e.steps > 8192 || d > 64 || e.buf.Len() > 262144 || !t.Valid() {
+	if e.steps > defaultValidationLimits.MaxTypes || d > len(e.table.Nodes) || e.buf.Len() > defaultValidationLimits.MaxPayloadBytes || !t.Valid() {
 		return false
 	}
 	n, found := e.table.Node(t)
@@ -232,14 +133,14 @@ func (e *instructionEncoder) encodeType(t types.TypeRef, d int) bool {
 			return false
 		}
 		e.text(string(n.ID))
-		if _, visited := e.instances[n.ID]; visited {
+		if e.instances[n.ID] {
 			return true
 		}
 		shape, ok := e.resolve(n)
 		if !ok {
 			return false
 		}
-		e.instances[n.ID] = shape
+		e.instances[n.ID] = true
 		return e.encodeType(shape, d+1)
 	case types.Any:
 		return true
@@ -288,7 +189,7 @@ func (e *instructionEncoder) encodeType(t types.TypeRef, d int) bool {
 	case types.Map:
 		return e.encodeType(n.Key, d+1) && e.encodeType(n.Elem, d+1)
 	case types.Array:
-		if n.Length < 0 || n.Length > 1<<20 {
+		if n.Length < 0 {
 			return false
 		}
 		e.num(int(n.Length))
@@ -314,45 +215,35 @@ func (e *instructionEncoder) encodeType(t types.TypeRef, d int) bool {
 	return true
 }
 
-func (e *instructionEncoder) account(t types.TypeRef, count int64, depth int) bool {
-	e.steps++
-	if count < 0 || count > 65536 || e.steps > 16384 || depth > 64 {
-		return false
-	}
-	t = e.underlying(t)
-	n, _ := e.table.Node(t)
-	switch t.Kind {
-	case types.Array:
-		return n.Length >= 0 && n.Length <= 65536 && e.account(n.Elem, count*n.Length, depth+1)
-	case types.Struct:
-		for _, f := range n.Fields {
-			if !e.account(f.Type, count, depth+1) {
-				return false
+// ValidatePackageInstructions matches imported contracts to their definitions.
+func ValidatePackageInstructions(packages map[string]Package) error {
+	for _, pkg := range packages {
+		if pkg.data == nil {
+			return errors.New("missing package")
+		}
+		for _, c := range pkg.data.artifact.Instructions {
+			owner, _, _ := SplitInstructionKey(c.Key)
+			def := packages[owner].data
+			if def == nil {
+				return fmt.Errorf("missing instruction package %s", owner)
+			}
+			i, ok := slices.BinarySearchFunc(def.artifact.Instructions, c.Key, func(c InstructionContract, k string) int { return strings.Compare(c.Key, k) })
+			if !ok || def.artifact.Instructions[i].Fingerprint != c.Fingerprint {
+				return fmt.Errorf("missing matching definition for %s", c.Key)
 			}
 		}
-	case types.Primitive:
-		e.bytes += count * int64(primitiveStorageWidths[t.Primitive])
-		if t.Primitive == types.PrimitiveString || t.Primitive >= types.PrimitiveError {
-			e.refs += count
-		}
-	default:
-		e.refs += count
-		e.bytes += count * 32
 	}
-	return e.bytes <= 1<<20 && e.refs <= 16384
+	return nil
 }
 
 func validateContracts(a *Artifact) error {
-	if len(a.Instructions) > 1024 {
-		return errors.New("too many instruction contracts")
-	}
 	declared := make(map[string]bool, len(a.Instructions))
 	for i, c := range a.Instructions {
 		if i > 0 && a.Instructions[i-1].Key >= c.Key {
 			return errors.New("unordered instruction contracts")
 		}
 		for _, in := range c.Inputs {
-			if err := validateTypeRef("instruction.input", in.Type, &a.TypeTable); err != nil {
+			if err := validateTypeRef("instruction.input", in, &a.TypeTable); err != nil {
 				return err
 			}
 		}
@@ -370,29 +261,30 @@ func validateContracts(a *Artifact) error {
 		}
 		declared[c.Key] = true
 	}
-	check := func(names []string) error {
-		for _, key := range names {
-			if strings.Contains(key, "#") && !declared[key] {
-				return fmt.Errorf("unknown instruction contract %q", key)
-			}
-		}
-		return ValidateOperationSet(names)
-	}
+	return a.checkInstructionReferences(declared)
+}
+
+func (a *Artifact) checkInstructionReferences(declared map[string]bool) error {
 	for _, fn := range a.Functions {
-		if err := check(fn.RequiredOps); err != nil {
-			return err
-		}
 		if fn.Code == nil {
 			continue
 		}
 		for _, q := range fn.Code.Descriptors.OpSet {
-			if err := check(q.Ops); err != nil {
+			for _, key := range q.Ops {
+				if !declared[key] {
+					return fmt.Errorf("unknown instruction contract %q", key)
+				}
+			}
+			if err := ValidateOperationSet(q.Ops); err != nil {
 				return err
 			}
 		}
 		for _, p := range fn.Code.Descriptors.Extension {
 			if uint64(p.Index) >= uint64(len(a.Instructions)) {
 				return errors.New("instruction contract index out of range")
+			}
+			if key := a.Instructions[p.Index].Key; !declared[key] {
+				return fmt.Errorf("unknown instruction contract %q", key)
 			}
 		}
 	}

@@ -41,7 +41,7 @@
     "typecheck": "tsc && tsc -p tsconfig.tools.json",
     "format": "prettier --write src scripts tests benchmarks *.ts *.json",
     "lint": "npm run typecheck && npm run lint:static",
-    "lint:static": "node scripts/check-boundaries.ts && prettier --check src scripts tests benchmarks *.ts *.json && prettier --debug-check ../../testdata/rpc/generated/typescript/*.ts",
+    "lint:static": "node scripts/check-boundaries.ts && prettier --check src scripts tests benchmarks *.ts *.json && prettier --debug-check ../../testdata/asm/generated/*.ts ../../testdata/rpc/generated/typescript/*.ts",
     "test": "vitest run",
     "test:node": "vitest run tests/runtime.node.test.js",
     "test:browser": "vitest run tests/runtime.browser.test.js",

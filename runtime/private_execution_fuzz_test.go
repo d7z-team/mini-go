@@ -1,7 +1,6 @@
 package runtime
 
 import (
-	"encoding/json"
 	"slices"
 	"testing"
 
@@ -9,25 +8,13 @@ import (
 )
 
 func FuzzPrivateExecutionSafepoints(f *testing.F) {
-	decoder := openExecutionVectors(f)
 	programs := make(map[string]*Program)
 	names := []string{"stdlib_typed_views", "typed_places", "stdlib_execution_regions", "instruction_control", "optimization_calls"}
-	for decoder.More() {
-		var vector struct {
-			Name         string          `json:"name"`
-			Optimization int             `json:"optimization"`
-			Image        json.RawMessage `json:"image"`
-		}
-		if err := decoder.Decode(&vector); err != nil {
-			f.Fatal(err)
-		}
+	for vector := range executionVectors(f) {
 		if vector.Optimization != 2 || !slices.Contains(names, vector.Name) {
 			continue
 		}
-		var image ir.ExecutionImage
-		if err := json.Unmarshal(vector.Image, &image); err != nil {
-			f.Fatal(err)
-		}
+		image := vector.decodeImage(f)
 		var err error
 		programs[vector.Name], err = LoadExecutionImage(image)
 		if err != nil {

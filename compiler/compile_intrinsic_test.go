@@ -34,15 +34,12 @@ func TestAssemblySourceDiagnostics(t *testing.T) {
 	for _, test := range []struct {
 		name, source, code string
 	}{
-		{"missing guard", "asm func leaf(s string) int { i := find_byte s,0,len(s),'b'; return i }\nfunc Main() int {return leaf(\"abc\")}", "compiler.asm.guard"},
-		{"assignment outside block", "func Main() int { x:=1; return asm{x=2; yield x} }", "semantic.asm.assignment"},
-		{"function return in block", "func Main() int {return asm { return 1; yield 2 }}", "semantic.asm.return"},
-		{"missing result on branch", "func Main(ok bool) int {return asm { if ok {yield 1} }}", "hirgen.asm.yield"},
-		{"out of block goto", "func Main() int {x:=asm {goto outside; yield 3};outside: return x}", "ast.branch.goto.label.unknown"},
-		{"operand type", "asm func k(s int) int {v:=find_byte s,0,1,'b';return v}", "semantic.assign.type"},
+		{"operand type", "func Main(s int) int {return asm find_byte s,'b'}", "semantic.assign.type"},
+		{"arity", "func Main() int {return asm find_byte 0}", "semantic.asm.arity"},
+		{"unknown", "func Main() int {return asm missing}", "semantic.asm.op"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			src := "package p\n" + test.source + "\n"
+			src := "package p\nasm op find_byte(s string, key byte) int\n" + test.source + "\n"
 			result, err := compileTestSource("p", "ops.mgo", src)
 			if err != nil {
 				t.Fatal(err)
@@ -51,9 +48,6 @@ func TestAssemblySourceDiagnostics(t *testing.T) {
 				if string(d.Code) == test.code {
 					if d.Primary.Start.File != "ops.mgo" || d.Primary.Start.Offset <= 0 {
 						t.Fatalf("missing source span: %+v", d)
-					}
-					if test.code == "compiler.asm.guard" && !strings.Contains(d.Message, "find_byte") {
-						t.Fatalf("guard: %+v", d)
 					}
 					return
 				}
@@ -66,8 +60,8 @@ func TestAssemblySourceDiagnostics(t *testing.T) {
 func TestSignatureNamesEnterScopeTogether(t *testing.T) {
 	result, err := compileTestSource("p", "types.mgo", `package p
 type T int
-asm op add(T T, y T) T { version 1; cost 3 }
-func Add(T T, y T) T { return asm { x := add T, y; yield x } else { yield T + y } }`)
+asm op add(T T, y T) T
+func Add(T T, y T) T { return asm add T, y }`)
 	if err != nil || !result.OK() {
 		t.Fatalf("compile: %v %v", err, result.Diagnostics)
 	}
@@ -75,14 +69,16 @@ func Add(T T, y T) T { return asm { x := add T, y; yield x } else { yield T + y 
 
 func TestInstructionImportsFollowUsage(t *testing.T) {
 	result, err := compileTestWorkspace([]SourcePackage{
+		{ModulePath: "vm/asm", Files: []SourceFile{{Path: "asm.mgo", Text: "package asm\nfunc Has(ops ...any) bool {return false}"}}},
 		{ModulePath: "ops", Files: []SourceFile{{Path: "ops.mgo", Text: `package ops
-asm op add(x int) int { version 1; cost 3 }
-asm op double(x int) int { version 1; cost 4 }
-asm op probe() int { version 1; cost 2 }`}}},
+asm op add(x int) int
+asm op double(x int) int
+asm op probe() int`}}},
 		{ModulePath: "app", Files: []SourceFile{{Path: "app.mgo", Text: `package app
 import "ops"
-asm func Double(x int) int { result := ops.double x; return result }
-asm func Available() bool { ok := has_ops ops.probe; return ok }`}}},
+import "vm/asm"
+func Double(x int) int {return asm ops.double x}
+func Available() bool {return asm.Has(ops.probe)}`}}},
 	})
 	if err != nil || !result.OK() {
 		t.Fatalf("compile: %v %v", err, result.Diagnostics)
@@ -93,6 +89,25 @@ asm func Available() bool { ok := has_ops ops.probe; return ok }`}}},
 	caller := result.Packages["app"].Code().Copy()
 	if got := caller.Instructions; len(got) != 2 || got[0].Key != "ops#double@1" || got[1].Key != "ops#probe@1" {
 		t.Fatalf("direct and queried instructions: %v", got)
+	}
+}
+
+func TestInstructionQuerySymbols(t *testing.T) {
+	for _, name := range []string{"probe", "helper", "jump", "1", ""} {
+		result, err := compileTestWorkspace([]SourcePackage{
+			{ModulePath: "vm/asm", Files: []SourceFile{{Path: "asm.mgo", Text: "package asm\nfunc Has(ops ...any) bool {return false}"}}},
+			{ModulePath: "app", Files: []SourceFile{{Path: "app.mgo", Text: `package app
+import q "vm/asm"
+func helper(){}
+asm op probe() int
+func Available(probe int)bool{return q.Has(` + name + `)}`}}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(result.Diagnostics) != 1 || result.Diagnostics[0].Code != "semantic.asm.query" {
+			t.Errorf("symbol %q: %v", name, result.Diagnostics)
+		}
 	}
 }
 

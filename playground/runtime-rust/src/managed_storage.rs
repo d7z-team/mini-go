@@ -2293,7 +2293,106 @@ impl StorageHeap {
     }
 }
 
+pub(crate) struct PayloadRange {
+    pub handle: StorageRef,
+    pub offset: u32,
+    pub size: u32,
+    pub references: bool,
+}
+
+// A single write guard per page. Mutable slices are tied to the borrow of
+// the whole set, even when two operands address the same bytes.
+pub(crate) struct BorrowedPayloads<'a> {
+    pages: Vec<RwLockWriteGuard<'a, Vec<u8>>>,
+    ranges: Vec<(usize, std::ops::Range<usize>)>,
+}
+impl BorrowedPayloads<'_> {
+    pub fn bytes(&self, index: usize) -> &[u8] {
+        let (page, range) = &self.ranges[index];
+        &self.pages[*page][range.clone()]
+    }
+    pub fn bytes_mut(&mut self, index: usize) -> &mut [u8] {
+        let (page, range) = &self.ranges[index];
+        &mut self.pages[*page][range.clone()]
+    }
+    pub fn copy(&mut self, dst: usize, src: usize, len: usize) {
+        let (d, to) = &self.ranges[dst];
+        let (s, from) = &self.ranges[src];
+        assert!(len <= from.len() && len <= to.len());
+        if s == d {
+            self.pages[*s].copy_within(from.start..from.start + len, to.start);
+        } else {
+            let [source, target] = self.pages.get_disjoint_mut([*s, *d]).unwrap();
+            target[to.start..to.start + len].copy_from_slice(&source[from.start..from.start + len]);
+        }
+    }
+}
+
 impl StorageWorkerPool {
+    pub(crate) fn with_payloads<T>(
+        &self,
+        ranges: &[PayloadRange],
+        run: impl FnOnce(BorrowedPayloads<'_>) -> T,
+    ) -> Result<T, RuntimeError> {
+        if ranges.is_empty() {
+            return Ok(run(BorrowedPayloads {
+                pages: vec![],
+                ranges: vec![],
+            }));
+        }
+        let heap = self.read_lock()?;
+        let mut slots = Vec::with_capacity(ranges.len());
+        let mut pages = Vec::with_capacity(ranges.len());
+        for r in ranges {
+            let s = heap.validate(r.handle)?;
+            heap.check_range(s, r.offset, r.size)?;
+            slots.push(s);
+            pages.push(heap.slots[s as usize].page);
+        }
+        slots.sort_unstable();
+        slots.dedup();
+        pages.sort_unstable();
+        pages.dedup();
+        // Follow the metadata-before-page order used by versioned writes.
+        let mut metadata = Vec::with_capacity(slots.len());
+        for slot in slots {
+            let meta = heap.slots[slot as usize].metadata.write().unwrap();
+            if meta.is_none() {
+                return Err(stale_error());
+            }
+            metadata.push(meta);
+        }
+        let locations = ranges
+            .iter()
+            .map(|r| {
+                let entry = &heap.slots[r.handle.slot as usize];
+                let start = (entry.offset + r.offset) as usize;
+                (
+                    pages.binary_search(&entry.page).unwrap(),
+                    start..start + r.size as usize,
+                )
+            })
+            .collect();
+        let guards = pages
+            .into_iter()
+            .map(|p| heap.pages[p as usize].bytes.write().unwrap())
+            .collect();
+        let result = run(BorrowedPayloads {
+            pages: guards,
+            ranges: locations,
+        });
+        for mut guard in metadata {
+            let m = guard.as_mut().unwrap();
+            m.initialized = true;
+            m.version = m.version.wrapping_add(1).max(1);
+        }
+        for r in ranges.iter().filter(|r| r.references) {
+            let entry = &heap.slots[r.handle.slot as usize];
+            heap.mark_card_shared(entry.page, entry.offset + r.offset, r.size, entry.young);
+        }
+        Ok(result)
+    }
+
     pub(crate) fn reserve_resident(
         &self,
         bytes: u64,

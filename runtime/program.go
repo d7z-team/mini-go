@@ -35,18 +35,17 @@ func (p *Program) Identity() ProgramIdentity {
 }
 
 type programCode struct {
-	readsClock            bool
-	queries               []ir.Extensions
-	instructions          []InstructionSpec
-	disabledExtensions    ir.Extensions
-	implementedExtensions ir.Extensions
-	image                 ir.ExecutionImage
-	root                  *executable
-	modules               map[string]*executable
-	genericTypes          map[irtypes.TypeKey]*executable
-	moduleOrder           []string
-	entries               map[string]string
-	packageHashes         map[string]string
+	readsClock         bool
+	queries            [][]int
+	instructions       []InstructionSpec
+	disabledExtensions ir.Extensions
+	image              ir.ExecutionImage
+	root               *executable
+	modules            map[string]*executable
+	genericTypes       map[irtypes.TypeKey]*executable
+	moduleOrder        []string
+	entries            map[string]string
+	packageHashes      map[string]string
 }
 
 func (p *Program) Hash() string {
@@ -201,7 +200,7 @@ func LoadExecutionImageWithOptions(image ir.ExecutionImage, options LoadOptions)
 		}
 		packages[path] = pkg
 	}
-	if err := ir.ValidatePackageAssembly(packages, image.Entries); err != nil {
+	if err := ir.ValidatePackageInstructions(packages); err != nil {
 		return nil, err
 	}
 	modules := make(map[string]*executable, len(packages))
@@ -255,19 +254,9 @@ func LoadExecutionImageWithOptions(image ir.ExecutionImage, options LoadOptions)
 	for i, spec := range contracts {
 		indexes[spec.Key] = i
 	}
-	var queries []ir.Extensions
-	var implementedNames []string
-	for _, operation := range ir.IntrinsicDescriptors() {
-		if operation.Compute != 0 && intrinsicImplementations[operation.ID] != nil {
-			implementedNames = append(implementedNames, operation.Compute.String())
-		}
-	}
-	implemented, err := ir.ParseExtensions(implementedNames)
-	if err != nil {
-		return nil, err
-	}
+	var queries [][]int
 	readsClock := false
-	ids := make(map[ir.Extensions]uint32)
+	ids := make(map[string]uint32)
 	for _, path := range moduleOrder {
 		for _, fn := range modules[path].Functions {
 			for i := range fn.Instructions {
@@ -281,15 +270,16 @@ func LoadExecutionImageWithOptions(image ir.ExecutionImage, options LoadOptions)
 				if inst.op != preparedHasOps {
 					continue
 				}
-				set, err := ir.OperationExtensions(inst.opset.Ops)
-				if err != nil {
-					return nil, err
-				}
-				id, ok := ids[set]
+				key := strings.Join(inst.opset.Ops, "\x00")
+				id, ok := ids[key]
 				if !ok {
+					query := make([]int, len(inst.opset.Ops))
+					for j, name := range inst.opset.Ops {
+						query[j] = indexes[name]
+					}
 					id = uint32(len(queries))
-					ids[set] = id
-					queries = append(queries, set)
+					ids[key] = id
+					queries = append(queries, query)
 				}
 				inst.queryID = id
 			}
@@ -307,7 +297,7 @@ func LoadExecutionImageWithOptions(image ir.ExecutionImage, options LoadOptions)
 	}
 	return &Program{code: &programCode{
 		image: ownedImage, queries: queries, instructions: contracts, disabledExtensions: options.DisabledExtensions, root: root, modules: modules, moduleOrder: moduleOrder, genericTypes: genericTypes,
-		entries: entries, packageHashes: packageHashes, implementedExtensions: implemented, readsClock: readsClock,
+		entries: entries, packageHashes: packageHashes, readsClock: readsClock,
 	}}, nil
 }
 

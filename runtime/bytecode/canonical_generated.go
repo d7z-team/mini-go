@@ -1635,25 +1635,6 @@ func (w *canonicalBuffer) encodeFunction(v *Function) {
 	w.data = append(w.data, '{')
 	comma := false
 	_ = comma
-	if len(v.RequiredOps) != 0 {
-		if comma {
-			w.data = append(w.data, ',')
-		}
-		comma = true
-		w.data = append(w.data, "\"required_ops\":"...)
-		if v.RequiredOps == nil {
-			w.data = append(w.data, "null"...)
-		} else {
-			w.data = append(w.data, '[')
-			for i0 := range v.RequiredOps {
-				if i0 > 0 {
-					w.data = append(w.data, ',')
-				}
-				w.string(string(v.RequiredOps[i0]))
-			}
-			w.data = append(w.data, ']')
-		}
-	}
 	if comma {
 		w.data = append(w.data, ',')
 	}
@@ -2002,20 +1983,6 @@ func (w *canonicalBuffer) encodeInstructionContract(v *InstructionContract) {
 	comma = true
 	w.data = append(w.data, "\"fingerprint\":"...)
 	w.string(string(v.Fingerprint))
-	if comma {
-		w.data = append(w.data, ',')
-	}
-	comma = true
-	w.data = append(w.data, "\"cost\":"...)
-	w.data = strconv.AppendUint(w.data, uint64(v.Cost), 10)
-	if v.Snapshot {
-		if comma {
-			w.data = append(w.data, ',')
-		}
-		comma = true
-		w.data = append(w.data, "\"snapshot\":"...)
-		w.data = strconv.AppendBool(w.data, bool(v.Snapshot))
-	}
 	if len(v.Inputs) != 0 {
 		if comma {
 			w.data = append(w.data, ',')
@@ -2030,7 +1997,7 @@ func (w *canonicalBuffer) encodeInstructionContract(v *InstructionContract) {
 				if i0 > 0 {
 					w.data = append(w.data, ',')
 				}
-				w.encodeInstructionInput(&v.Inputs[i0])
+				w.encodeTypeRef(&v.Inputs[i0])
 			}
 			w.data = append(w.data, ']')
 		}
@@ -2050,92 +2017,6 @@ func (w *canonicalBuffer) encodeInstructionContract(v *InstructionContract) {
 					w.data = append(w.data, ',')
 				}
 				w.encodeTypeRef(&v.Outputs[i0])
-			}
-			w.data = append(w.data, ']')
-		}
-	}
-	w.data = append(w.data, '}')
-}
-func (w *canonicalBuffer) encodeInstructionField(v *InstructionField) {
-	w.data = append(w.data, '{')
-	comma := false
-	_ = comma
-	if comma {
-		w.data = append(w.data, ',')
-	}
-	comma = true
-	w.data = append(w.data, "\"path\":"...)
-	if v.Path == nil {
-		w.data = append(w.data, "null"...)
-	} else {
-		w.data = append(w.data, '[')
-		for i0 := range v.Path {
-			if i0 > 0 {
-				w.data = append(w.data, ',')
-			}
-			w.data = strconv.AppendUint(w.data, uint64(v.Path[i0]), 10)
-		}
-		w.data = append(w.data, ']')
-	}
-	if v.Write {
-		if comma {
-			w.data = append(w.data, ',')
-		}
-		comma = true
-		w.data = append(w.data, "\"write\":"...)
-		w.data = strconv.AppendBool(w.data, bool(v.Write))
-	}
-	w.data = append(w.data, '}')
-}
-func (w *canonicalBuffer) encodeInstructionInput(v *InstructionInput) {
-	w.data = append(w.data, '{')
-	comma := false
-	_ = comma
-	if comma {
-		w.data = append(w.data, ',')
-	}
-	comma = true
-	w.data = append(w.data, "\"type\":"...)
-	w.encodeTypeRef(&v.Type)
-	if v.Limit != 0 {
-		if comma {
-			w.data = append(w.data, ',')
-		}
-		comma = true
-		w.data = append(w.data, "\"limit\":"...)
-		w.data = strconv.AppendUint(w.data, uint64(v.Limit), 10)
-	}
-	if v.Immediate {
-		if comma {
-			w.data = append(w.data, ',')
-		}
-		comma = true
-		w.data = append(w.data, "\"immediate\":"...)
-		w.data = strconv.AppendBool(w.data, bool(v.Immediate))
-	}
-	if v.Write {
-		if comma {
-			w.data = append(w.data, ',')
-		}
-		comma = true
-		w.data = append(w.data, "\"write\":"...)
-		w.data = strconv.AppendBool(w.data, bool(v.Write))
-	}
-	if len(v.Fields) != 0 {
-		if comma {
-			w.data = append(w.data, ',')
-		}
-		comma = true
-		w.data = append(w.data, "\"fields\":"...)
-		if v.Fields == nil {
-			w.data = append(w.data, "null"...)
-		} else {
-			w.data = append(w.data, '[')
-			for i0 := range v.Fields {
-				if i0 > 0 {
-					w.data = append(w.data, ',')
-				}
-				w.encodeInstructionField(&v.Fields[i0])
 			}
 			w.data = append(w.data, ']')
 		}

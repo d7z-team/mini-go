@@ -44,7 +44,6 @@ type Global struct {
 }
 
 type Function struct {
-	RequiredOps  []string                `json:"required_ops,omitempty"`
 	ID           string                  `json:"id"`
 	Signature    types.FunctionSignature `json:"signature"`
 	Locals       []Local                 `json:"locals,omitempty"`

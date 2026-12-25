@@ -36,6 +36,11 @@
       "rule": "structured TypeRef graph; no canonical type text"
     },
     {
+      "name": "instructions",
+      "type": "[]InstructionContract",
+      "rule": "sorted unique keys for declarations, calls and capability queries"
+    },
+    {
       "name": "constants",
       "type": "[]Constant"
     },
@@ -54,6 +59,28 @@
     {
       "name": "requirements",
       "type": "[]Requirement"
+    }
+  ],
+  "instruction_contract_fields": [
+    {
+      "name": "key",
+      "type": "string",
+      "required": true,
+      "rule": "defining package path followed by #name@1"
+    },
+    {
+      "name": "fingerprint",
+      "type": "sha256-string",
+      "required": true,
+      "rule": "digest of the instruction key and logical signature"
+    },
+    {
+      "name": "inputs",
+      "type": "[]TypeRef"
+    },
+    {
+      "name": "outputs",
+      "type": "[]TypeRef"
     }
   ],
   "module_fields": [
@@ -111,6 +138,10 @@
     {
       "name": "identity",
       "type": "{module_path,decl_id}"
+    },
+    {
+      "name": "instance_module",
+      "type": "module-path"
     },
     {
       "name": "alias",
@@ -254,10 +285,6 @@
     {
       "name": "locals",
       "type": "[]Local"
-    },
-    {
-      "name": "required_ops",
-      "type": "[]string"
     },
     {
       "name": "result_locals",
@@ -470,7 +497,8 @@
     },
     {
       "name": "optimization",
-      "type": "uint8"
+      "type": "uint8",
+      "required": true
     },
     {
       "name": "packages",
@@ -525,6 +553,10 @@
   ],
   "function_symbol_fields": [
     {
+      "name": "inline_sites",
+      "type": "[]InlineSite"
+    },
+    {
       "name": "id",
       "type": "function-id",
       "required": true
@@ -557,10 +589,6 @@
     {
       "name": "locations",
       "type": "[]InstructionSymbol"
-    },
-    {
-      "name": "inline_sites",
-      "type": "[]InlineSite"
     }
   ],
   "local_symbol_fields": [
@@ -811,7 +839,7 @@
           "name": "ops",
           "type": "[]string",
           "required": true,
-          "rule": "sorted unique VM mnemonics"
+          "rule": "sorted unique instruction contract keys"
         }
       ]
     },
@@ -1258,14 +1286,6 @@
       ]
     }
   ],
-  "max_operation_sets": 65536,
-  "max_operation_members": 1048576,
-  "operation_groups": {
-    "Compute": [
-      "find_byte",
-      "sha256_compress"
-    ]
-  },
   "opcodes": [
     {
       "effects": 3,
@@ -2043,38 +2063,12 @@
       "op": "has_ops",
       "category": "value",
       "payload": "op_set",
-      "operands": "test whether the VM supports all operations",
+      "operands": "test whether all referenced instructions are bound in this revision",
       "arity": {
         "kind": "fixed",
         "inputs": 0,
         "outputs": 1
       }
-    },
-    {
-      "effects": 3,
-      "extension": "find_byte",
-      "op": "find_byte",
-      "category": "compute",
-      "operands": "bounded string byte search",
-      "arity": {
-        "kind": "fixed",
-        "inputs": 4,
-        "outputs": 1
-      },
-      "notes": "Requires 0 \u003c= start \u003c= end \u003c= len(s) and end-start \u003c= 4096. Reads the string and returns an index or -1."
-    },
-    {
-      "effects": 3,
-      "extension": "sha256_compress",
-      "op": "sha256_compress",
-      "category": "compute",
-      "operands": "compress one 64-byte block",
-      "arity": {
-        "kind": "fixed",
-        "inputs": 2,
-        "outputs": 1
-      },
-      "notes": "Requires exactly 64 input bytes. Reads state and block and returns the updated state by value."
     },
     {
       "effects": 3,

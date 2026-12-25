@@ -27,12 +27,12 @@ impl Revision {
         instructions: &crate::InstructionSet,
         globals: Arc<BTreeMap<(String, String), Handle>>,
     ) -> Self {
-        let handlers = program
+        let handlers: Vec<_> = program
             .instructions
             .iter()
             .map(|plan| {
                 let key = &plan.contract.key;
-                instructions.get(key).filter(|_| {
+                instructions.handler(key).filter(|_| {
                     program
                         .decoded
                         .supported_extensions
@@ -45,21 +45,7 @@ impl Revision {
         let available_queries = program
             .operation_sets
             .iter()
-            .map(|set| {
-                set.iter().all(|op| {
-                    (instructions.get(op).is_some()
-                        || program
-                            .implemented_operations
-                            .iter()
-                            .any(|name| *name == op))
-                        && program
-                            .decoded
-                            .supported_extensions
-                            .as_deref()
-                            .is_none_or(|names| names.contains(op))
-                        && allowed.is_none_or(|names| names.contains(op))
-                })
-            })
+            .map(|set| set.iter().all(|&id| handlers[id].is_some()))
             .collect();
         Self {
             generation,
@@ -77,12 +63,9 @@ impl Revision {
     }
 }
 
-mod assembly;
 mod value_switch;
 use value_switch::PreparedValueSwitch;
 mod constant;
-#[cfg(test)]
-mod operation_tests;
 pub(crate) use constant::PreparedConstant;
 mod construct;
 pub(crate) use construct::StructLayout;
@@ -228,10 +211,6 @@ pub(crate) enum PreparedInstruction {
     Construct(usize),
     TypeDispatch(usize),
     Intrinsic(wire::Intrinsic),
-    Compute {
-        intrinsic: wire::Intrinsic,
-        implementation: Option<crate::instance::ComputeImplementation>,
-    },
     HasOps(usize),
     Extension(usize),
     Unary(crate::operators::PreparedOperator),
@@ -514,7 +493,6 @@ fn prepare_reference_plan(function: &PreparedFunction) -> (Vec<Vec<u64>>, Vec<u3
             | PreparedInstruction::GetPath(_)
             | PreparedInstruction::HasOps(_)
             | PreparedInstruction::Extension(_)
-            | PreparedInstruction::Compute { .. }
             | PreparedInstruction::Intrinsic(_)
             | PreparedInstruction::Unary(_)
             | PreparedInstruction::Binary(_)
@@ -613,8 +591,7 @@ fn prepare_reference_plan(function: &PreparedFunction) -> (Vec<Vec<u64>>, Vec<u3
 
 pub struct Program {
     pub(crate) instructions: Vec<crate::instructions::Plan>,
-    operation_sets: Vec<Vec<String>>,
-    implemented_operations: Vec<&'static str>,
+    operation_sets: Vec<Vec<usize>>,
     pub(crate) symbols: Option<wire::ProgramSymbols>,
     pub(crate) decoded: DecodedImage,
     pub(crate) functions: BTreeMap<(String, String), usize>,
@@ -643,21 +620,14 @@ impl Program {
     }
 
     pub fn prepare(decoded: DecodedImage) -> Result<Self, RuntimeError> {
-        Self::prepare_with_compute(decoded, crate::instance::COMPUTE_IMPLEMENTATIONS)
-    }
-
-    pub(crate) fn prepare_with_compute(
-        decoded: DecodedImage,
-        implementations: &[(
-            &'static str,
-            wire::Intrinsic,
-            crate::instance::ComputeImplementation,
-        )],
-    ) -> Result<Self, RuntimeError> {
         let instructions = crate::instructions::prepare(&decoded)?;
+        let instruction_id = |key: &str| {
+            instructions
+                .binary_search_by(|plan| plan.contract.key.as_str().cmp(key))
+                .map_err(|_| crate::instructions::invalid(key))
+        };
         let mut operation_sets = Vec::new();
-        let (mut set_count, mut member_count) = (0usize, 0usize);
-        let mut query_ids = HashMap::<Vec<String>, usize>::new();
+        let mut query_ids = HashMap::<Vec<usize>, usize>::new();
         let mut functions = BTreeMap::new();
         let mut prepared_constants = BTreeMap::new();
         let mut constant_data = Vec::new();
@@ -696,14 +666,15 @@ impl Program {
                 {
                     return Err(crate::instructions::invalid(&path));
                 }
-                set_count += code.descriptors.opset.len();
-                member_count += declaration.required_ops.len();
+
                 for set in code.descriptors.opset.iter() {
-                    member_count += set.ops.len();
-                    if set
-                        .ops
-                        .iter()
-                        .any(|op| !crate::instructions::known(artifact, op))
+                    if set.ops.is_empty()
+                        || set.ops.iter().any(|op| {
+                            artifact
+                                .instructions
+                                .binary_search_by(|c| c.key.cmp(op))
+                                .is_err()
+                        })
                         || set.ops.windows(2).any(|p| p[0] >= p[1])
                     {
                         return Err(RuntimeError::new(
@@ -712,15 +683,6 @@ impl Program {
                             "invalid operation set",
                         ));
                     }
-                }
-                if set_count > wire::MAX_OPERATION_SETS
-                    || member_count > wire::MAX_OPERATION_MEMBERS
-                {
-                    return Err(RuntimeError::new(
-                        "load_limit",
-                        &path,
-                        "operation set limit exceeded",
-                    ));
                 }
                 let locals = unique_ids(declaration.locals.iter().map(|value| &value.id), &path)?;
                 let upvalues =
@@ -846,7 +808,7 @@ impl Program {
                         if let Instruction::Extension(e) = &instruction {
                             let c = &artifact.instructions[e.index as usize];
                             if record.mode != 0
-                                || record.cost != c.cost
+                                || record.cost != 1
                                 || c.inputs.len() != operands.inputs.len()
                                 || c.outputs.len() != operands.outputs.len()
                             {
@@ -1348,15 +1310,6 @@ impl Program {
                             });
                             PreparedInstruction::TypeDispatch(index)
                         }
-                        instruction if wire::optional_operation(instruction.opcode()).is_some() => {
-                            PreparedInstruction::Compute {
-                                intrinsic: instruction.primitive().unwrap(),
-                                implementation: implementations
-                                    .iter()
-                                    .find(|(name, _, _)| *name == instruction.opcode())
-                                    .map(|(_, _, implementation)| *implementation),
-                            }
-                        }
                         instruction if instruction.primitive().is_some() => {
                             PreparedInstruction::Intrinsic(instruction.primitive().unwrap())
                         }
@@ -1450,19 +1403,19 @@ impl Program {
                         },
                         Instruction::Extension(p) => {
                             let key = &artifact.instructions[p.index as usize].key;
-                            PreparedInstruction::Extension(
-                                instructions
-                                    .binary_search_by(|plan| plan.contract.key.cmp(key))
-                                    .map_err(|_| crate::instructions::invalid(key))?,
-                            )
+                            PreparedInstruction::Extension(instruction_id(key)?)
                         }
                         Instruction::HasOps(query) => {
-                            let index = *query_ids.entry(query.ops.to_vec()).or_insert_with(|| {
-                                let index = operation_sets.len();
-                                operation_sets.push(query.ops.to_vec());
-                                index
+                            let ids = query
+                                .ops
+                                .iter()
+                                .map(|op| instruction_id(op))
+                                .collect::<Result<Vec<_>, _>>()?;
+                            let id = query_ids.entry(ids).or_insert_with_key(|set| {
+                                operation_sets.push(set.clone());
+                                operation_sets.len() - 1
                             });
-                            PreparedInstruction::HasOps(index)
+                            PreparedInstruction::HasOps(*id)
                         }
                         _ => PreparedInstruction::Operand,
                     });
@@ -1572,7 +1525,6 @@ impl Program {
         let mut program = Self {
             instructions,
             operation_sets,
-            implemented_operations: implementations.iter().map(|(name, _, _)| *name).collect(),
             symbols: None,
             decoded,
             functions: function_indices,
@@ -1636,7 +1588,6 @@ impl Program {
                 }
             }
         }
-        assembly::verify(&program)?;
         program.prepare_stable_globals();
         for index in 0..program.function_table.len() {
             let function = &program.function_table[index];

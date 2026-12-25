@@ -296,6 +296,9 @@ func (w *inlineWriter) writeExpression(v *hir.Expression) {
 	if len(v.Path) != 0 {
 		mask |= 1 << 35
 	}
+	if v.CallSite != nil {
+		mask |= 1 << 36
+	}
 	w.word(mask)
 	if mask&(1<<0) != 0 {
 		if len(v.OpSet) == 0 {
@@ -508,13 +511,19 @@ func (w *inlineWriter) writeExpression(v *hir.Expression) {
 			}
 		}
 	}
+	if mask&(1<<36) != 0 {
+		w.boolean(v.CallSite != nil)
+		if v.CallSite != nil {
+			w.writeLocation(&(*v.CallSite))
+		}
+	}
 }
 func (r *inlineReader) readExpression(v *hir.Expression) {
 	if !r.enter() {
 		return
 	}
 	defer r.leave()
-	mask := r.word(36)
+	mask := r.word(37)
 	if mask&(1<<0) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.OpSet = make([]string, n0)
@@ -706,6 +715,12 @@ func (r *inlineReader) readExpression(v *hir.Expression) {
 			}
 		}
 	}
+	if mask&(1<<36) != 0 {
+		if r.boolean() {
+			v.CallSite = new(hir.Location)
+			r.readLocation(&(*v.CallSite))
+		}
+	}
 }
 func (w *inlineWriter) writeFieldValue(v *hir.FieldValue) {
 	var mask uint64
@@ -738,75 +753,56 @@ func (r *inlineReader) readFieldValue(v *hir.FieldValue) {
 }
 func (w *inlineWriter) writeFunction(v *hir.Function) {
 	var mask uint64
-	if v.Assembly {
+	if len(v.ID) != 0 {
 		mask |= 1 << 0
 	}
-	if len(v.RequiredOps) != 0 {
+	if len(v.Name) != 0 {
 		mask |= 1 << 1
 	}
-	if len(v.ID) != 0 {
+	if v.Generated {
 		mask |= 1 << 2
 	}
-	if len(v.Name) != 0 {
+	if v.Declaration != nil {
 		mask |= 1 << 3
 	}
-	if v.Generated {
+	if true {
 		mask |= 1 << 4
 	}
-	if v.Declaration != nil {
+	if len(v.Locals) != 0 {
 		mask |= 1 << 5
 	}
-	if true {
+	if len(v.ResultLocals) != 0 {
 		mask |= 1 << 6
 	}
-	if len(v.Locals) != 0 {
+	if len(v.Upvalues) != 0 {
 		mask |= 1 << 7
 	}
-	if len(v.ResultLocals) != 0 {
+	if len(v.DebugScopes) != 0 {
 		mask |= 1 << 8
 	}
-	if len(v.Upvalues) != 0 {
-		mask |= 1 << 9
-	}
-	if len(v.DebugScopes) != 0 {
-		mask |= 1 << 10
-	}
 	if len(v.Body) != 0 {
-		mask |= 1 << 11
+		mask |= 1 << 9
 	}
 	w.word(mask)
 	if mask&(1<<0) != 0 {
-		w.boolean(v.Assembly)
-	}
-	if mask&(1<<1) != 0 {
-		if len(v.RequiredOps) == 0 {
-			w.word(0)
-		} else {
-			w.word(uint64(len(v.RequiredOps)) + 1)
-			for i0 := range v.RequiredOps {
-				w.text(string(v.RequiredOps[i0]))
-			}
-		}
-	}
-	if mask&(1<<2) != 0 {
 		w.text(string(v.ID))
 	}
-	if mask&(1<<3) != 0 {
+	if mask&(1<<1) != 0 {
 		w.text(string(v.Name))
 	}
-	if mask&(1<<4) != 0 {
+	if mask&(1<<2) != 0 {
 		w.boolean(v.Generated)
 	}
-	if mask&(1<<5) != 0 {
+	if mask&(1<<3) != 0 {
 		w.boolean(v.Declaration != nil)
 		if v.Declaration != nil {
 			w.writeLocation(&(*v.Declaration))
 		}
 	}
-	if mask&(1<<6) != 0 {
+	if mask&(1<<4) != 0 {
 		w.writeFunctionSignature(&v.Signature)
 	}
-	if mask&(1<<7) != 0 {
+	if mask&(1<<5) != 0 {
 		if len(v.Locals) == 0 {
 			w.word(0)
 		} else {
@@ -816,7 +812,7 @@ func (w *inlineWriter) writeFunction(v *hir.Function) {
 			}
 		}
 	}
-	if mask&(1<<8) != 0 {
+	if mask&(1<<6) != 0 {
 		if len(v.ResultLocals) == 0 {
 			w.word(0)
 		} else {
@@ -826,7 +822,7 @@ func (w *inlineWriter) writeFunction(v *hir.Function) {
 			}
 		}
 	}
-	if mask&(1<<9) != 0 {
+	if mask&(1<<7) != 0 {
 		if len(v.Upvalues) == 0 {
 			w.word(0)
 		} else {
@@ -836,7 +832,7 @@ func (w *inlineWriter) writeFunction(v *hir.Function) {
 			}
 		}
 	}
-	if mask&(1<<10) != 0 {
+	if mask&(1<<8) != 0 {
 		if len(v.DebugScopes) == 0 {
 			w.word(0)
 		} else {
@@ -846,7 +842,7 @@ func (w *inlineWriter) writeFunction(v *hir.Function) {
 			}
 		}
 	}
-	if mask&(1<<11) != 0 {
+	if mask&(1<<9) != 0 {
 		if len(v.Body) == 0 {
 			w.word(0)
 		} else {
@@ -862,37 +858,26 @@ func (r *inlineReader) readFunction(v *hir.Function) {
 		return
 	}
 	defer r.leave()
-	mask := r.word(12)
+	mask := r.word(10)
 	if mask&(1<<0) != 0 {
-		v.Assembly = r.boolean()
-	}
-	if mask&(1<<1) != 0 {
-		if n0 := r.count(); n0 >= 0 {
-			v.RequiredOps = make([]string, n0)
-			for i0 := range v.RequiredOps {
-				v.RequiredOps[i0] = string(r.text())
-			}
-		}
-	}
-	if mask&(1<<2) != 0 {
 		v.ID = string(r.text())
 	}
-	if mask&(1<<3) != 0 {
+	if mask&(1<<1) != 0 {
 		v.Name = string(r.text())
 	}
-	if mask&(1<<4) != 0 {
+	if mask&(1<<2) != 0 {
 		v.Generated = r.boolean()
 	}
-	if mask&(1<<5) != 0 {
+	if mask&(1<<3) != 0 {
 		if r.boolean() {
 			v.Declaration = new(hir.Location)
 			r.readLocation(&(*v.Declaration))
 		}
 	}
-	if mask&(1<<6) != 0 {
+	if mask&(1<<4) != 0 {
 		r.readFunctionSignature(&v.Signature)
 	}
-	if mask&(1<<7) != 0 {
+	if mask&(1<<5) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.Locals = make([]hir.Local, n0)
 			for i0 := range v.Locals {
@@ -900,7 +885,7 @@ func (r *inlineReader) readFunction(v *hir.Function) {
 			}
 		}
 	}
-	if mask&(1<<8) != 0 {
+	if mask&(1<<6) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.ResultLocals = make([]string, n0)
 			for i0 := range v.ResultLocals {
@@ -908,7 +893,7 @@ func (r *inlineReader) readFunction(v *hir.Function) {
 			}
 		}
 	}
-	if mask&(1<<9) != 0 {
+	if mask&(1<<7) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.Upvalues = make([]hir.Upvalue, n0)
 			for i0 := range v.Upvalues {
@@ -916,7 +901,7 @@ func (r *inlineReader) readFunction(v *hir.Function) {
 			}
 		}
 	}
-	if mask&(1<<10) != 0 {
+	if mask&(1<<8) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.DebugScopes = make([]hir.DebugScope, n0)
 			for i0 := range v.DebugScopes {
@@ -924,7 +909,7 @@ func (r *inlineReader) readFunction(v *hir.Function) {
 			}
 		}
 	}
-	if mask&(1<<11) != 0 {
+	if mask&(1<<9) != 0 {
 		if n0 := r.count(); n0 >= 0 {
 			v.Body = make([]hir.Statement, n0)
 			for i0 := range v.Body {

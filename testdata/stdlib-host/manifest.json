@@ -8,11 +8,11 @@
   },
   "files": {
     "images/call.json.gz": {
-      "sha256": "27986010389397f56bbc6b71b4699aa52046a14d7153cf307176f847cf0499da",
+      "sha256": "325fe35723e528bf2514f6da0914b417311c9762c0a1c1a9c1dbc55f77dd519a",
       "kind": "image",
       "source": "source/call",
       "oracle": "independent Go and Rust execution",
-      "compiler_id": "45a8de6a4c807aaa71a85965958b485d9325d6ea1dc51250c76c49f6ed43a29a"
+      "compiler_id": "85f92a14d8676c0a6ccbb201873d5100a5b3986ab77ef259bab076ff642c26bb"
     },
     "scenarios.json": {
       "sha256": "9b8984969d5663da4508a7acca1b68e11c96edc831e31ce85e0ab81c42f9d986",
@@ -83,14 +83,14 @@
     "stdlib/src/goimpl/bytealg/compare_generic.mgo": "cb48683d13e61af42a9043983218ee2e60b5157e8d5b7c3c9bfcbb935ad1b861",
     "stdlib/src/goimpl/bytealg/count_generic.mgo": "13c0a0b6211eb47288a1b0e1ddf5b140b430ffefa17e1f601c062dc48a53771f",
     "stdlib/src/goimpl/bytealg/index_generic.mgo": "1e47df67f805085dc274d6cf1733d4b6c5654eadbe160b548cf220708bf4e3ae",
-    "stdlib/src/goimpl/bytealg/indexbyte_generic.mgo": "3d6037dc387ea75349d7a981fae071ca154688c348cd97fa362eb5f6cb384c82",
+    "stdlib/src/goimpl/bytealg/indexbyte_generic.mgo": "50417ac5a5830cfefc72d901f471e3f1ff20e27941b027302d365a6c9002eee5",
     "stdlib/src/goimpl/bytealg/lastindexbyte_generic.mgo": "632273eb2537352d9c14c6f37bf531bf95ff98431e212a24ce3777f436331c2d",
     "stdlib/src/goimpl/byteorder/byteorder.mgo": "c31dade373ba9a6970fdec0943cdf95b2a8ae1f0e057fdd581e50165aca26fbb",
     "stdlib/src/goimpl/chacha8rand/chacha8.mgo": "9311de3d5c6bb3d40d27fdba11c9c5e319eb393a38617fe1643488a5cfd237a8",
     "stdlib/src/goimpl/chacha8rand/chacha8_generic.mgo": "ce916a4159467170a5cfdf0834c63a1cca54c84b4709dae881e427fbafaff78e",
     "stdlib/src/goimpl/crypto/constanttime/constant_time.mgo": "55f074c5d6f9661c672f803c0a3bc285e0392e4d5b15d812a7ad07aeb82f8959",
     "stdlib/src/goimpl/crypto/fips140/hmac/hmac.mgo": "ddef95cb54f96db3eb9839f7ccaf6fba43192df541300cd13c8bc38e4e801cb9",
-    "stdlib/src/goimpl/crypto/fips140/sha256/block.mgo": "fb287fd81bc9e1eefc717cff07d1b923bc25b301c9482283af28317a89ea09b7",
+    "stdlib/src/goimpl/crypto/fips140/sha256/block.mgo": "d464f987e9bce38f042e6510cae317d356e7b508d7c4c813112c4bcb7a219506",
     "stdlib/src/goimpl/crypto/fips140/sha256/sha256.mgo": "f4bdc9dc2ea6743b665218c72d0728db773327282e92c249576e8bfa223f5328",
     "stdlib/src/goimpl/crypto/fips140/sha256/sha256block.mgo": "eb49287421c308743473db444fff531f65231f1c5d8ecbc48b6b4ca1441975ec",
     "stdlib/src/goimpl/crypto/fips140/subtle/constant_time.mgo": "e5b60a2d6e8fe807218a409ff72549a823e1b1383c14080b5429ea428119984c",
@@ -372,6 +372,7 @@
     "stdlib/src/unsafe/unsafe.mgo": "20921b0cd4ed917bd270cd7cc00d146f8cbe6262e3581fd058e66ceea813aa02",
     "stdlib/src/uuid/uuid.mgo": "610680f0d0bcedc59a6a068081d898d06318a9a435dc4fe20ac78789086517ad",
     "stdlib/src/uuid/uuid_test.mgo": "03958208158da2d7d63957cba9f1fb9d825e5cf08e4e0f2d94e7dee61f33f979",
-    "stdlib/src/vm/asm/asm.mgo": "969d7ae15fc089d5a9af06cc08234e214e2cdf2fb67e20821bbc0b75eb66f043"
+    "stdlib/src/vm/asm/asm.mgo": "b13053b961026af27b77c82da72177a11034faabbdae179ac6b2ca23401e1620",
+    "stdlib/src/vm/asm/ops/ops.mgo": "cffc50936b3d2ffc3f35135abb1d459bb48c03269cbe6f0306c6fc59a2c197fa"
   }
 }

@@ -1,3 +1,4 @@
 package-lock.json
 src/vm/contract.generated.ts
+src/vm/standard.generated.ts
 src/runtime/clock.generated.ts

@@ -46,10 +46,6 @@ func loadDependencyExports(imports []string, compiled map[string]cache.CompiledP
 	for i, path := range paths {
 		indexes[path] = i
 		data, artifact := packages[path], artifacts[path]
-		assemblyOps := make(map[string][]string, len(data.AssemblyExports))
-		for _, entry := range data.AssemblyExports {
-			assemblyOps[entry.ID] = entry.RequiredOps
-		}
 		members := make([]check.DependencyExport, 0, len(artifact.Exports)+len(data.GenericTemplates)+len(data.Instructions))
 		for _, op := range data.Instructions {
 			if strings.HasPrefix(op.Key, path+"#") {
@@ -58,9 +54,6 @@ func loadDependencyExports(imports []string, compiled map[string]cache.CompiledP
 		}
 		for _, export := range artifact.Exports {
 			member := dependencyExportInfo(path, artifact, export, artifacts)
-			if ops, ok := assemblyOps[member.ID]; ok {
-				member.RequiredOps = append([]string{}, ops...)
-			}
 			members = append(members, member)
 		}
 		dependencies[i] = check.DependencyPackage{ModulePath: path, Package: data.Package, Members: appendPrivateDependencyTypes(members, artifact)}
@@ -107,12 +100,8 @@ func loadDependencyExports(imports []string, compiled map[string]cache.CompiledP
 			}
 			switch template.Kind {
 			case "function":
-				var ops []string
-				if template.Decl.Func.Assembly {
-					ops = append([]string{}, template.RequiredOps...)
-				}
 				members = append(members, check.DependencyExport{
-					RequiredOps: ops, ModulePath: path, Name: template.Name,
+					ModulePath: path, Name: template.Name,
 					Kind: check.ObjectFunc, Type: template.Type, TypeParams: params,
 				})
 			case "type":

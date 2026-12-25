@@ -30,9 +30,9 @@ func TestAssemblyInstructionQueries(t *testing.T) {
 		arg     string
 		offered bool
 	}{{"s", true}, {"n", false}} {
-		text := "package main\nasm func search(s string,n int,b byte)int{v:=find_byte " + test.arg + ",0,n,b;return v}\n"
+		text := "package main\n// find_byte returns the byte offset.\nasm op find_byte(s string,b byte)int\nfunc search(s string,n int,b byte)int{v:=asm find_byte " + test.arg + ",b;return v}\n"
 		engine, uri := testEngine(t, text)
-		cursor, err := engine.Snapshot().documents[uri].Index.Position(strings.Index(text, "find_byte") + 1)
+		cursor, err := engine.Snapshot().documents[uri].Index.Position(strings.LastIndex(text, "find_byte") + 1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -46,7 +46,7 @@ func TestAssemblyInstructionQueries(t *testing.T) {
 			t.Fatalf("completion with %q: offered=%v", test.arg, matched)
 		}
 		hover := engine.Hover(uri, cursor)
-		if hover == nil || !strings.HasPrefix(hover.Contents.Value, "```") || !strings.Contains(hover.Contents.Value, "4096") {
+		if hover == nil || !strings.HasPrefix(hover.Contents.Value, "```") || !strings.Contains(hover.Contents.Value, "byte offset") {
 			t.Fatalf("instruction contract: %+v", hover)
 		}
 	}
@@ -55,18 +55,14 @@ func TestAssemblyInstructionQueries(t *testing.T) {
 func TestInstructionNavigation(t *testing.T) {
 	const declaration = `package ops
 type Row struct { Value int }
-asm op add(rows []Row) {
-	version 1
-	cost 8
-	write rows.Value
-	limit rows, 10
-}
+asm op add(rows []Row)
+asm op add_byte(b byte)
 `
 	const app = `package main
 import v "app/ops"
 import "vm/asm"
 func Available() bool { return asm.Has(v.add) }
-asm func Update(r []v.Row) { v.add r }
+func Update(r []v.Row) { asm v.add r }
 `
 	set, err := workspace.NewMemorySourceSet([]workspace.SourcePackage{
 		{ModulePath: "vm/asm", Files: []source.File{{Path: "asm.mgo", Text: "package asm\nfunc Has(ops ...any) bool { return false }"}}},
@@ -95,6 +91,9 @@ asm func Update(r []v.Row) { v.add r }
 		}
 		completed := false
 		for _, c := range e.Completion(uri, pos).Items {
+			if c.Label == "add_byte" && at == strings.LastIndex(app, "add") {
+				t.Fatal("offered incompatible instruction")
+			}
 			if c.Label == "add" {
 				completed = true
 			}
@@ -109,80 +108,11 @@ asm func Update(r []v.Row) { v.add r }
 			t.Fatalf("rename: %v %v", edit, err)
 		}
 	}
-	field, _ := dep.Index.Position(strings.LastIndex(declaration, "Value") + 2)
-	if got := e.References(lib, field, true); len(got) != 2 {
-		t.Fatalf("field projection: %v", got)
-	}
-	if edit, err := e.Rename(lib, field, "Amount"); err != nil || len(edit.DocumentChanges) != 1 || len(edit.DocumentChanges[0].Edits) != 2 {
-		t.Fatalf("rename projected field: %v %v", edit, err)
-	}
 	if err := e.Open(dep.Identity, 1, strings.Replace(declaration, "rows []Row", "rows []Row, delta int", 1)); err != nil {
 		t.Fatal(err)
 	}
 	if got := e.Snapshot().Diagnostics(uri); len(got) != 1 || got[0].Code != "semantic.asm.arity" {
 		t.Fatalf("unsaved signature change: %v", got)
-	}
-}
-
-func TestImportedAssemblyEdits(t *testing.T) {
-	set, err := workspace.NewMemorySourceSet([]workspace.SourcePackage{
-		{ModulePath: "vm/asm", Files: []source.File{{Path: "asm.mgo", Text: "package asm\nfunc Has(ops ...any) bool { return false }"}}},
-		{ModulePath: "app/k", Files: []source.File{{Path: "k/k.mgo", Text: "package k\nfunc Find(s string) int { return 0 }"}}},
-		{ModulePath: "app", Files: []source.File{{Path: "main.mgo", Text: `package main
-import "vm/asm"
-import "app/k"
-var search = k.Find
-func Available() bool { return asm.Has(k.Find) }
-`}}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	engine, err := NewEngine(Config{Root: "app", Sources: set})
-	if err != nil {
-		t.Fatal(err)
-	}
-	main, _, _ := engine.Snapshot().Document("app", "main.mgo")
-	uri, dep, _ := engine.Snapshot().Document("app/k", "k/k.mgo")
-	if err := engine.Open(dep.Identity, 1, "package k\nasm func Find(s string) int { return 0 }"); err != nil {
-		t.Fatal(err)
-	}
-	if got := engine.Snapshot().Diagnostics(main); len(got) != 0 {
-		t.Fatalf("assembly without optional instructions: %v", got)
-	}
-	edit := ContentChange{Text: "package k\nasm func Find(s string) int { i := find_byte s, 0, len(s), 'b'; return i }"}
-	if err := engine.Change(uri, 2, []ContentChange{edit}); err != nil {
-		t.Fatal(err)
-	}
-	if got := engine.Snapshot().Diagnostics(main); len(got) != 1 || got[0].Code != "semantic.asm.reference" {
-		t.Fatalf("assembly function value: %v", got)
-	}
-	if err := engine.Close(uri); err != nil {
-		t.Fatal(err)
-	}
-	if got := engine.Snapshot().Diagnostics(main); len(got) != 1 || got[0].Code != "semantic.asm.query" {
-		t.Fatalf("ordinary function query: %v", got)
-	}
-}
-
-func TestAssemblyCompletionInNestedScopes(t *testing.T) {
-	const src = "package main\nasm func outer() int { f:=func() int { ordinary:=3; return asm { inner:=4; yield inner } else { fallback:=5; yield fallback } }; return f() }"
-	engine, uri := testEngine(t, src)
-	for name, want := range map[string]bool{"ordinary": false, "inner": true, "fallback": false} {
-		cursor, err := engine.Snapshot().documents[uri].Index.Position(strings.Index(src, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		found := false
-		for _, item := range engine.Completion(uri, cursor).Items {
-			if item.Label == "find_byte" {
-				found = true
-				break
-			}
-		}
-		if found != want {
-			t.Errorf("instruction completion at %s = %t, want %t", name, found, want)
-		}
 	}
 }
 

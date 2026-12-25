@@ -1,8 +1,6 @@
 # Go 与 CLI 使用指南
 
-本文介绍 Go 宿主如何装配源码、编译和运行 Mini-Go，以及 CLI 的常用入口。RPC、Rust 和
-Browser/Node.js 分别见 [RPC 指南](RPC.md)、[Rust 使用指南](playground/runtime-rust/USAGE.md)
-和 [TypeScript 运行时](playground/runtime-typescript/README.md)。
+从[完整嵌入示例](#完整嵌入示例)或 [CLI](#cli) 开始。跨进程调用见 [RPC 指南](RPC.md)，其他执行端见 [Rust](playground/runtime-rust/USAGE.md) 和 [TypeScript](playground/runtime-typescript/README.md)。
 
 ## Go 嵌入
 
@@ -86,7 +84,7 @@ func run() error {
 
 - `workspace.LoadSources(ctx, root, module, nil)` 按默认读入预算创建快照，包含源码与 `//go:embed` 匹配的资源。
 - 可信本地项目可用 `workspace.IndexSources(ctx, root, module, nil, opts)` 按需读取。用 [IndexOptions](compiler/workspace/directory.go) 选择构建目标和入口。使用期间保持文件系统不变。
-- 内存源码用 `SourcePackage.Resources` 提供嵌入文件。比如 `//go:embed templates/welcome.txt` 对应的 `ResourceFile.Path` 为 `templates/welcome.txt`，相对于包目录。
+- 内存源码用 `SourcePackage.Resources` 提供嵌入文件。`ResourceFile.Path` 相对于包目录，例如[嵌入配置示例](examples/embed/config.mgo)中的 `config.json`。
 
 `Config.Limits` 默认限制每个构建图最多 512 个包、4096 个文件、32 MiB 源码、16 MiB 嵌入资源，单个源码文件最多 4 MiB。
 CLI、LSP 和 DAP 使用 `compiler.LocalLimits()` 放开这些容量限制。两种策略都限制语法深度、解析工作量与每包泛型特化次数（默认 25,000 次）。
@@ -94,7 +92,7 @@ CLI、LSP 和 DAP 使用 `compiler.LocalLimits()` 放开这些容量限制。两
 自行构造的源码集合有独立的读入预算。要采用相同的限额，可将 `config.Limits.WorkspaceLimits()` 传给 `workspace.DiscoverSourceTreeWithLimits` 或 `workspace.DiscoverIndexedSourceTreeWithLimits`。
 `Config.Libraries` 挂载时使用引擎的构建目标和限额。
 
-`Config.Optimization` 零值为 O0，CLI 默认 O1。O2 启用跨包内联并支持[离线 PGO](#离线-pgo)。
+`Config.Optimization` 零值为 O0，CLI 默认 O1。O2 启用跨包内联并支持[离线 PGO](#离线-pgo)。编译缓存按优化级别隔离。
 `Config.CodeMode` 默认为 `compiler.CodeFixed`，[热更新](#热更新)用 `compiler.CodeReloadable`。`Config.Symbols` 生成独立调试符号。
 
 ### 标准库与第三方扩展
@@ -156,7 +154,7 @@ func runApp(ctx context.Context, sources workspace.SourceSet, extensions extensi
 | 调用 | 用途 |
 | --- | --- |
 | `Call` / `Start` | 调用显式注册的命名入口 |
-| `CallEntry` / `StartEntry` | 调用 default entry |
+| `CallEntry` / `StartEntry` | 调用默认入口 |
 | `CallMain` / `StartMain` | 运行 `main` |
 | `Execution.Wait` | 等待一次入口执行完成 |
 | `WaitScope` / `ScopeDone` | 等待入口派生的后台任务 |
@@ -256,7 +254,7 @@ return err
 用 `host.DefaultOptions.Capabilities` 选择本地标准服务，`Providers` 追加自定义服务。Host 只声明本地服务提供的能力。
 本地绑定返回 `unimplemented` 时，`host.New` 和 `host.NewDefault` 才会尝试 `Fallback`。
 
-Go 宿主默认只允许普通业务服务回退。设置 `FallbackContracts` 后，回退范围限于列表中精确匹配的契约方法，空列表禁用回退。
+省略 `FallbackContracts` 时，Go 宿主允许时钟和进程以外的服务回退。显式设置后，仅允许列表中精确匹配的契约方法回退，空列表禁用回退。
 下面的配置允许远端授时和进程服务。若还需要其他业务服务，请一并列出其生成契约。
 
 ```go
@@ -297,7 +295,7 @@ Host 构造函数接管传入和工厂成功返回的 Provider，构造失败或
 
 - `runtime.InstanceOptions.Clock` 优先级最高。确定性测试可注入 `runtime.NewManualClock`。
 - CLI 的 `run`、`test` 和调试默认使用本机时间。Go 嵌入时可在 `host.DefaultOptions.Capabilities` 中加入 `"clock"`，或通过 `clock.NewClockProvider` 安装自定义来源。
-- 远端授时需同时配置 `Fallback` 和 `FallbackContracts` 中的 `clock.ClockContract()`。本地服务优先。没有授时来源或绑定返回 `unimplemented` 时，实例使用相对时间。
+- 远端可用 `clock.NewClockProvider(clock.System{})` 提供本机时间。客户端设置 `Fallback` 并在 `FallbackContracts` 中列出 `clock.ClockContract()`。本地服务优先。缺少来源或绑定返回 `unimplemented` 时使用相对时间。
 
 未注入时钟且初始镜像含取时指令时，宿主在模块初始化前通过[时钟契约](stdlib/host/clock/clock.mrpc)采样一次并释放绑定。
 从收到样本起，实例按本地单调时间推进。断线后继续计时，网络延迟和时钟漂移不会自动校正。
@@ -419,58 +417,34 @@ mini-go doc -out docs/std fmt io
 
 ## 手写 VM 汇编
 
-同一份镜像包含计算指令和源码回退。可复用的内核写成 `asm func`，一次性计算使用带 `yield` 的表达式。以下函数返回首个匹配字节的位置。
+[字节查找示例](examples/asm/index_byte.mgo)用 [`asm.Has`](docs/reference/packages/vm/asm.md) 查询 [`ops.find_byte`](docs/reference/packages/vm/asm/ops.md)。可用时执行 `return asm ops.find_byte s, key`，否则用源码逐字节查找。
 
-```go
-import "vm/asm"
-
-asm func find(s string, key byte) int {
-	i := find_byte s, 0, len(s), key
-	return i
-}
-
-func Index(s string, key byte) int {
-	if len(s) <= 4096 && asm.Has(find) {
-		return find(s, key)
-	}
-	for i := 0; i < len(s); i++ {
-		if s[i] == key {
-			return i
-		}
-	}
-	return -1
-}
-```
-
-`asm.Has(find)` 查询该函数及其调用的内核所需的全部指令。跨包查询可写成 `asm.Has(kernel.Search)` 或 `asm.Has(kernel.Generic[int])`。
-`asm.Has("find_byte", "sha256_compress")`
-要求这两条指令都可用，`asm.Has(asm.Compute)` 查询整个计算组。`asm { … } else { … }` 按汇编体所需的指令选择分支。
-
-Go 嵌入方用 `bytecode.ParseExtensions` 将内置助记符或库指令完整键转为禁用集合。
-只有后端提供实现，且 `runtime.LoadOptions.DisabledExtensions` 和 `runtime.InstanceOptions.DisabledExtensions`
-均未禁用时，指令才可用。热补丁保留实例策略。
+`asm.Has(ops.find_byte, ops.sha256_compress)` 要求两条指令都可用。直接执行不可用的指令会在调用点报错。
 
 ### 依赖库指令
 
-在库的 `.mgo` 文件中用 `asm op` 声明指令。`cost` 是每次执行的固定步数。切片和字符串必须声明 `limit`，分别按元素和字节计。
+标准库和第三方库都在定义包中用 `asm op` 声明签名。
 
 ```go
 package ops
 
-asm op sum_u32(src []uint32) uint64 {
-	version 1
-	cost 64
-	limit src, 1024
+import "vm/asm"
+
+asm op sum_u32(src []uint32) uint64
+
+func Sum(xs []uint32) uint64 {
+	if asm.Has(sum_u32) {
+		return asm sum_u32 xs
+	}
+	var total uint64
+	for _, x := range xs {
+		total += uint64(x)
+	}
+	return total
 }
 ```
 
-导入为 `vec` 后，在汇编体中写 `n := vec.sum_u32 xs`，或用 `asm.Has(vec.sum_u32)` 查询。小写助记符也能跨包使用。
-零输入或首参以一元运算符开头时写 `asm vec.peek`、`asm vec.offset -1`。库可用 [`asm func`](testdata/asm/source/kernel/sum.mgo) 封装。
-[调用示例](testdata/asm/source/main.mgo)展示了分块求和与 `else` 回退。
-
-- 输入默认只读。`write dst` 允许修改切片元素或指针目标。`read rows.P` 和 `write rows.N` 把权限限定到列出的字段。`imm shift` 要求标量常量。
-- 写区与其他输入相交时，默认在写入前报错。`overlap snapshot` 允许一个写区与只读源重叠，快照只覆盖当前指令。分块时由库处理边界与复制方向。
-- 按最坏工作量确定步数。用 `asm.Has` 或 `else` 处理指令不可用的情况。超限或违反重叠约束会终止当前调用。
+导入为 `vec` 后可写 `asm.Has(vec.sum_u32)` 和 `n := asm vec.sum_u32 xs`。指令可以独立成句，也可占据整个赋值右侧、变量初始值或返回值列表。[调用示例](testdata/asm/source/main.mgo)包括零输入、负数和多结果。
 
 宿主从可信源码生成绑定，按需选择输出端，构建标签与应用保持一致。
 
@@ -480,11 +454,19 @@ mini-go -C testdata/asm/source asm generate -module example.org/fast \
   -rust-out ../generated/ops.rs -ts-out ../generated/ops.ts ./ops
 ```
 
-Go 将生成的 `SumU32Spec` 与同步处理器组成 `runtime.InstructionBinding`，通过 [`extension.Set`](#标准库与第三方扩展) 或 `runtime.NewInstructionSet` 注入 `runtime.InstanceOptions.Instructions`。策略使用完整键 `example.org/fast/ops#sum_u32@1`。同键指纹不一致时装配或补丁失败。
+各端将生成的指令描述与同步处理器配对。标准指令和库指令的键必须唯一，镜像和绑定的签名指纹必须一致。注册方式见 [Go](#go-处理器)、[Rust](playground/runtime-rust/USAGE.md#扩展指令) 和 [TypeScript](playground/runtime-typescript/README.md#扩展指令)。
 
-处理器可能并发执行。`f.Bits(i)` 读取标量输入，`f.View(i).Uint32(j)` 读取第 `j` 个元素。帧和视图只在本次调用内有效，写齐结果后同步返回。避免阻塞和重入 VM。处理器异常会使实例故障，已写入的内容可能可见。
+### Go 处理器
 
-参见 [Go 示例](integrations/instructions_test.go)、[Rust](playground/runtime-rust/USAGE.md#加载镜像并执行) 和 [TypeScript](playground/runtime-typescript/README.md#资源限制与计算指令)。
+将 `SumU32Spec` 和处理器组成 [`runtime.InstructionBinding`](integrations/instructions_test.go)，用 [`extension.Set`](#标准库与第三方扩展) 或 `runtime.NewInstructionSet` 组装后传给 `runtime.InstanceOptions.Instructions`。
+
+用 `bytecode.ParseExtensions` 解析 `vm/asm/ops#find_byte@1` 这样的完整键。`LoadOptions.DisabledExtensions` 和 `InstanceOptions.DisabledExtensions` 任一项都可禁用指令。热更新沿用实例策略，重新应用新程序的加载策略。
+
+- `f.Input(i)` 提供槽字节 `Raw` 和数据区 `Data`。遍历 `Len` 个元素，按本端布局用 `i*Stride + Elem.Field("N").Offset` 定位字段。
+- 标量用 `Bits` 和 `SetBits` 读写，也可向 `Result(i)` 写入完整结果槽。每个结果都要赋值，以最后一次写入为准。
+- 处理器具有 unsafe 语义，可能并发执行。借用仅在同步回调内有效。字符串和按值传入的数组、结构体只读。通过切片或指针原地修改时，注意重叠区间和引用有效性。
+
+每条指令计一步。回调异常会使实例故障，原地写入可能已生效。取消、GC 和热更新可能要等回调返回，长任务可由库主动分段。
 
 ## 导出执行镜像
 
@@ -496,17 +478,17 @@ Go 将生成的 `SumU32Spec` 与同步处理器组成 `runtime.InstructionBindin
 在本仓库根目录运行以下示例，会把调试文件写到指定目录，入口 `default` 返回 42。
 
 ```sh
-mini-go -C testdata/debug/source build -module sample -entry default=Answer \
+mini-go -C testdata/debug/source build -O 2 -module sample -entry default=Answer \
   -o /tmp/mini-go-demo/image.json -symbols-out /tmp/mini-go-demo/symbols.json \
   -sources-out /tmp/mini-go-demo/sources.json .
 ```
 
 `-o` 是执行镜像输出文件，`-symbols-out` 可选，包含与镜像 hash 匹配的断点与栈映射。
 `-sources-out` 可选，包含本次构建所选文件的源码全文，以 `mini-go://模块路径/文件路径` 为键。
-例如调试上述入口时可使用 `mini-go://sample/main.mgo`。路径相对 `-C` 解析。
+文件路径相对 `-C` 解析。可按[断点示例](testdata/debug/breakpoint.json)查看内联栈。
 `build` 接受与 `run` 相同的模块、额外源码映射、tag 和优化级别。源码检查通过后才写入指定文件。
 `-code-mode` 默认为 `fixed`，需要[热更新](#热更新)时选 `reloadable`。
-每个输出必须指向不同路径，现有输出须为普通文件。可通过符号链接目录指定输出，路径检查会解析该目录。
+各输出路径必须不同，已有输出须为普通文件。
 
 Go 嵌入方可直接调用 `(*compiler.Compiler).PrepareContext`，检查 `Checked.OK()`，然后分别用
 `bytecode.EncodeExecutionImage` 和 `bytecode.EncodeProgramSymbols` 编码结果。
@@ -517,7 +499,8 @@ Rust 的 `Program::load` 和 TypeScript 的 `createRuntime` 加载构建好的�
 ## 离线 PGO
 
 `run -profile-out` 附加符号并采样 guest 源码位置，`build/run/test -pgo` 显式读取采样结果。
-O2 为热点调用点增加有界内联预算，profile 的规范化摘要参与编译缓存身份。
+O2 优先内联热点调用，编译缓存按采样内容区分。
+`build` 和 `run` 可加 `-trace-inline` 查看内联决策。嵌套调用显示源码中的直接调用方和调用表达式位置。
 `-pgo` 文件为单个 JSON 对象，CLI 文件上限为 16 MiB。
 
 ```sh

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"iter"
 	"slices"
-	"strings"
 
 	"github.com/d7z-team/mini-go/compiler/types"
 )
@@ -67,23 +66,17 @@ func selectionNames(names []string) (map[string]bool, error) {
 }
 
 // InstructionReferences collects the contracts needed by the current function
-// bodies, including capability queries and transitive assembly requirements.
+// bodies, including capability queries.
 func (a *Artifact) InstructionReferences() map[string]bool {
 	used := make(map[string]bool)
-	add := func(names []string) {
-		for _, key := range names {
-			if strings.Contains(key, "#") {
-				used[key] = true
-			}
-		}
-	}
 	for _, fn := range a.Functions {
-		add(fn.RequiredOps)
 		if fn.Code == nil {
 			continue
 		}
 		for _, q := range fn.Code.Descriptors.OpSet {
-			add(q.Ops)
+			for _, key := range q.Ops {
+				used[key] = true
+			}
 		}
 		for _, p := range fn.Code.Descriptors.Extension {
 			if uint64(p.Index) < uint64(len(a.Instructions)) {
@@ -101,23 +94,15 @@ func (a *Artifact) RetainInstructions(keep map[string]bool) error {
 	if first < 0 {
 		return nil
 	}
+	if err := a.checkInstructionReferences(keep); err != nil {
+		return err
+	}
 	remap := make([]uint32, len(a.Instructions))
 	retained := slices.Clone(a.Instructions[:first])
 	for i, c := range a.Instructions[first:] {
 		if keep[c.Key] {
 			remap[first+i] = uint32(len(retained))
 			retained = append(retained, c)
-		}
-	}
-	// Check the whole selection before changing any function's descriptors.
-	for _, fn := range a.Functions {
-		if fn.Code == nil {
-			continue
-		}
-		for _, p := range fn.Code.Descriptors.Extension {
-			if uint64(p.Index) >= uint64(len(remap)) || !keep[a.Instructions[p.Index].Key] {
-				return errors.New("missing retained instruction")
-			}
 		}
 	}
 	for i, fn := range a.Functions {

@@ -116,7 +116,7 @@ func linkProgram(ctx context.Context, action cache.PrepareAction, packages map[s
 		linked[modulePath] = pkg
 		archives[modulePath] = pkg.Archive()
 	}
-	if err := ir.ValidatePackageAssembly(linked, entries); err != nil {
+	if err := ir.ValidatePackageInstructions(linked); err != nil {
 		return ir.ExecutionImage{}, nil, err
 	}
 	image := ir.ExecutionImage{

@@ -172,6 +172,7 @@ func CheckMaterialized(original CheckedProgram, program ast.Program, options Ana
 	copyNodeFacts(info.Embeds, previous.Embeds, keepsNode)
 	copyNodeFacts(info.Switches, previous.Switches, keepsNode)
 	copyNodeFacts(info.IntrinsicCalls, previous.IntrinsicCalls, keepsNode)
+	copyNodeFacts(info.OpSets, previous.OpSets, keepsNode)
 	copyNodeFacts(info.InstructionUses, previous.InstructionUses, keepsNode)
 	for k, c := range previous.Instructions {
 		if id := info.Scopes[info.PackageScope].Objects[strings.TrimPrefix(k, info.ModulePath+"#")]; id != "" && info.Objects[id].Kind == ObjectInstruction {

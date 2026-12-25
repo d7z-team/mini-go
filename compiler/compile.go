@@ -1,9 +1,10 @@
 package compiler
 
 import (
+	"cmp"
 	"context"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/d7z-team/mini-go/compiler/ast"
@@ -112,11 +113,12 @@ func (r compiledPackage) OK() bool {
 	return !source.HasErrors(r.Diagnostics)
 }
 
-func compileParsedPackageWithLimits(ctx context.Context, parsed workspace.OwnedPackage, previous *check.CheckedProgram, dependencies map[string]cache.CompiledPackage, limits Limits, optimization OptimizationLevel, report func(InlineDecision), profile *Profile) (compiledPackage, error) {
+func (c *workspaceCompiler) compileParsedPackage(parsed workspace.OwnedPackage, previous *check.CheckedProgram) (compiledPackage, error) {
+	ctx, limits := c.request.Context, c.request.Limits
 	if previous == nil {
 		parsed.Syntax.DiscardDocuments()
 	}
-	packageDependencies, semanticImports := loadDependencyExports(parsed.Imports, dependencies)
+	packageDependencies, semanticImports := loadDependencyExports(parsed.Imports, c.packages)
 	options := lower.Options{Dependencies: semanticImports}
 	var sourceChecked check.CheckedProgram
 	var err error
@@ -170,45 +172,10 @@ func compileParsedPackageWithLimits(ctx context.Context, parsed workspace.OwnedP
 	if err := ctx.Err(); err != nil {
 		return compiledPackage{}, err
 	}
-	imports := map[string]optimize.InlineModule{}
-	inlineUses := make(map[cache.InlineReference]string)
-	var inlineErr error
-	if optimization != OptimizationNone {
-		for path, data := range packageDependencies {
-			hashes := make(map[string]string, len(data.InlineHashes))
-			for _, body := range data.InlineHashes {
-				hashes[body.Function] = body.Hash
-			}
-			effects := data.EffectSummaries()
-			imports[path] = optimize.InlineModule{Types: &data.TypeTable, Effects: effects, Load: func(id string) (hir.Function, bool) {
-				fn, ok, err := data.InlineFunction(id)
-				if err != nil {
-					inlineErr = err
-				}
-				return fn, ok
-			}, RecordEffect: func(id string) {
-				reference := cache.InlineReference{ModulePath: path, Function: "@effects/" + id}
-				if _, recorded := inlineUses[reference]; recorded {
-					return
-				}
-				hash := ""
-				if summary, ok := effects[id]; ok {
-					hash = (cache.FunctionEffect{Function: id, Effects: summary}).Fingerprint().Hash
-				}
-				inlineUses[reference] = hash
-			}, RecordUse: func(id string) {
-				inlineUses[cache.InlineReference{ModulePath: path, Function: id}] = hashes[id]
-			}}
-		}
-	}
-	effects := optimize.AnalyzeEffects(hirProgram, imports)
-	inlineExports := optimize.ExportInlineBodiesWithEffects(hirProgram, effects)
-	hirProgram, err = optimize.ApplyWithProfile(hirProgram, optimize.Level(optimization), imports, report, profile)
-	if err != nil {
-		return compiledPackage{Diagnostics: []source.Diagnostic{diagnostic("compiler.optimize", "optimize module "+sourceProgram.ModulePath+": "+err.Error())}}, nil
-	}
-	if inlineErr != nil {
-		return compiledPackage{}, inlineErr
+	data := cache.PackageData{Format: cache.ExportFormat, Version: cache.ExportVersion}
+	hirProgram, diagnostics, err = c.optimizePackage(hirProgram, packageDependencies, &data)
+	if err != nil || len(diagnostics) != 0 {
+		return compiledPackage{Diagnostics: diagnostics}, err
 	}
 	if err := ctx.Err(); err != nil {
 		return compiledPackage{}, err
@@ -224,29 +191,84 @@ func compileParsedPackageWithLimits(ctx context.Context, parsed workspace.OwnedP
 	if err := ctx.Err(); err != nil {
 		return compiledPackage{}, err
 	}
-	if diagnostics := assemblyDiagnostics(artifact, symbols, options.Dependencies, parsed.Source.Files); len(diagnostics) > 0 {
-		return compiledPackage{Diagnostics: diagnostics}, nil
+	data.ModulePath, data.Package, data.TypeTable = artifact.Module.Path, artifact.Module.Package, artifact.TypeTable
+	data.SetValidatedArtifact(&artifact, sealed.Hash())
+	if err := addGenericTemplates(&data, sourceProgram, symbols, sourceChecked.Info); err != nil {
+		return compiledPackage{}, err
 	}
-	packageData, err := buildPackageData(sourceProgram, artifact, sealed.Hash(), symbols, sourceChecked.Info, inlineExports, effects)
+	data.ExportHash, err = data.Hash()
 	if err != nil {
 		return compiledPackage{}, err
 	}
-	for ref, hash := range inlineUses {
-		packageData.InlineDependencies = append(packageData.InlineDependencies, cache.InlineDependency{ModulePath: ref.ModulePath, Function: ref.Function, Hash: hash})
-	}
-	sort.Slice(packageData.InlineDependencies, func(i, j int) bool {
-		left, right := packageData.InlineDependencies[i], packageData.InlineDependencies[j]
-		if left.ModulePath != right.ModulePath {
-			return left.ModulePath < right.ModulePath
-		}
-		return left.Function < right.Function
-	})
 	symbols.CodeHash = sealed.Hash()
-	cached, err := cache.NewCompiledPackage(sealed, symbols, packageData)
+	cached, err := cache.NewCompiledPackage(sealed, symbols, data)
 	if err != nil {
 		return compiledPackage{}, err
 	}
-	return compiledPackage{Cached: cached, Artifact: artifact, Symbols: symbols, Checked: sourceChecked, ExportData: packageData}, nil
+	return compiledPackage{Cached: cached, Artifact: artifact, Symbols: symbols, Checked: sourceChecked, ExportData: data}, nil
+}
+
+// optimizePackage records the exact bodies and effects used for O2 cache lookup.
+// The original HIR supplies exports independently of this package's call sites.
+func (c *workspaceCompiler) optimizePackage(program hir.Program, dependencies map[string]cache.PackageData, data *cache.PackageData) (hir.Program, []source.Diagnostic, error) {
+	level := c.request.Optimization
+	var imports map[string]optimize.InlineModule
+	var inlineUses map[cache.InlineReference]bool
+	var inlineErr error
+	if level == OptimizationFull {
+		imports = make(map[string]optimize.InlineModule, len(dependencies))
+		inlineUses = make(map[cache.InlineReference]bool)
+		for path, dep := range dependencies {
+			imports[path] = optimize.InlineModule{
+				Types:   &dep.TypeTable,
+				Effects: dep.EffectSummaries(),
+				Load: func(id string) (hir.Function, bool) {
+					fn, ok, err := dep.InlineFunction(id)
+					if err != nil {
+						inlineErr = err
+					}
+					return fn, ok
+				},
+				RecordEffect: func(id string) {
+					inlineUses[cache.InlineReference{ModulePath: path, Function: cache.EffectKey(id)}] = true
+				},
+				RecordUse: func(id string) {
+					inlineUses[cache.InlineReference{ModulePath: path, Function: id}] = true
+				},
+			}
+		}
+	}
+	optimized, err := optimize.ApplyWithProfile(program, optimize.Level(level), imports, c.request.TraceInline, c.request.Profile)
+	if err != nil {
+		return hir.Program{}, []source.Diagnostic{diagnostic("compiler.optimize", "optimize module "+program.ModulePath+": "+err.Error())}, nil
+	}
+	if inlineErr != nil {
+		return hir.Program{}, nil, inlineErr
+	}
+	if level != OptimizationFull {
+		return optimized, nil, nil
+	}
+	effects := optimize.AnalyzeEffects(program, imports)
+	if err := data.SetInlineBodies(optimize.ExportInlineBodiesWithEffects(program, effects)); err != nil {
+		return hir.Program{}, nil, err
+	}
+	data.FunctionEffects = make([]cache.FunctionEffect, 0, len(effects))
+	for id, summary := range effects {
+		data.FunctionEffects = append(data.FunctionEffects, cache.FunctionEffect{Function: id, Effects: summary})
+	}
+	slices.SortFunc(data.FunctionEffects, func(a, b cache.FunctionEffect) int {
+		return cmp.Compare(a.Function, b.Function)
+	})
+	data.InlineDependencies = make([]cache.InlineDependency, 0, len(inlineUses))
+	for ref := range inlineUses {
+		data.InlineDependencies = append(data.InlineDependencies, cache.InlineDependency{
+			ModulePath: ref.ModulePath, Function: ref.Function, Hash: c.inlineInputs[ref],
+		})
+	}
+	slices.SortFunc(data.InlineDependencies, func(a, b cache.InlineDependency) int {
+		return cmp.Or(cmp.Compare(a.ModulePath, b.ModulePath), cmp.Compare(a.Function, b.Function))
+	})
+	return optimized, nil, nil
 }
 
 type packageCacheLookup struct {
@@ -260,34 +282,38 @@ type packageCacheLookup struct {
 	Unlock        func()
 }
 
+func (r *Request) normalizeForCompile() error {
+	r.Context = requestContext(r.Context)
+	if err := r.Context.Err(); err != nil {
+		return err
+	}
+	var err error
+	if r.profileHash == "" {
+		r.Profile, r.profileHash, err = r.Profile.Normalize()
+		if err != nil {
+			return err
+		}
+	}
+	r.Limits = normalizeCompilerLimits(r.Limits)
+	if err := validateOptimizationLevel(r.Optimization); err != nil {
+		return err
+	}
+	if r.CodeMode > CodeReloadable {
+		return fmt.Errorf("unsupported code mode %d", r.CodeMode)
+	}
+	r.Target, err = target.Normalize(r.Target)
+	return err
+}
+
+// Compile builds the packages reachable from the root of the source graph.
 func Compile(request Request) (Result, error) {
+	if err := request.normalizeForCompile(); err != nil {
+		return Result{}, err
+	}
 	return compile(request)
 }
 
 func compile(request Request) (Result, error) {
-	request.Context = requestContext(request.Context)
-	if err := request.Context.Err(); err != nil {
-		return Result{}, err
-	}
-	var profileErr error
-	if request.profileHash == "" {
-		request.Profile, request.profileHash, profileErr = request.Profile.Normalize()
-	}
-	if profileErr != nil {
-		return Result{}, profileErr
-	}
-	request.Limits = normalizeCompilerLimits(request.Limits)
-	if err := validateOptimizationLevel(request.Optimization); err != nil {
-		return Result{}, err
-	}
-	if request.CodeMode > CodeReloadable {
-		return Result{}, fmt.Errorf("unsupported code mode %d", request.CodeMode)
-	}
-	normalizedTarget, err := target.Normalize(request.Target)
-	if err != nil {
-		return Result{}, err
-	}
-	request.Target = normalizedTarget
 	// Built-in caches validate artifacts before exposing a hit. Adapt custom
 	// caches at the public boundary before reusing their structured results.
 	switch request.Cache.(type) {

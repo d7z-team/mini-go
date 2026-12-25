@@ -13,17 +13,55 @@ func TestFullOptimizationInlinesSmallPureFunction(t *testing.T) {
 	integer := types.Builtin(types.PrimitiveInt)
 	parameter := hir.Expression{Kind: hir.ExprLocal, Local: "value", Type: integer}
 	one := hir.Expression{Kind: hir.ExprLiteral, Type: integer, Value: constant.Scalar("1")}
-	program := hir.Program{Functions: []hir.Function{
-		{ID: "increment", Signature: types.FunctionSignature{Params: []types.TypeParam{{Type: integer}}, Results: []types.TypeRef{integer}}, Locals: []hir.Local{{ID: "value", Type: integer}}, Body: []hir.Statement{{Kind: hir.StmtReturn, Results: []hir.Expression{{Kind: hir.ExprBinary, Type: integer, Operator: "+", Left: &parameter, Right: &one}}}}},
-		{ID: "main", Signature: types.FunctionSignature{Results: []types.TypeRef{integer}}, Body: []hir.Statement{{Kind: hir.StmtReturn, Results: []hir.Expression{{Kind: hir.ExprCallDirect, Function: "increment", ResultCount: 1, Args: []hir.Expression{{Kind: hir.ExprLiteral, Type: integer, Value: constant.Scalar("41")}}}}}}},
-	}}
+	increment := hir.Function{
+		ID: "increment", Locals: []hir.Local{{ID: "value", Type: integer}},
+		Signature: types.FunctionSignature{Params: []types.TypeParam{{Type: integer}}, Results: []types.TypeRef{integer}},
+		Body: []hir.Statement{{Kind: hir.StmtReturn, Results: []hir.Expression{{
+			Kind: hir.ExprBinary, Type: integer, Operator: "+", Left: &parameter, Right: &one,
+		}}}},
+	}
+	call := hir.Expression{
+		Kind: hir.ExprCallDirect, Function: increment.ID, ResultCount: 1,
+		Args: []hir.Expression{{Kind: hir.ExprLiteral, Type: integer, Value: constant.Scalar("41")}},
+	}
+	main := hir.Function{
+		ID: "main", Signature: types.FunctionSignature{Results: []types.TypeRef{integer}},
+		Body: []hir.Statement{{Kind: hir.StmtReturn, Results: []hir.Expression{call}}},
+	}
+	program := hir.Program{Functions: []hir.Function{increment, main}}
 	optimized, err := Apply(program, LevelFull)
 	if err != nil {
 		t.Fatal(err)
 	}
 	result := optimized.Functions[1].Body[0].Results[0]
-	if result.Kind != hir.ExprBinary || result.Left == nil || result.Left.Kind != hir.ExprLiteral {
+	if result.Kind != hir.ExprBinary || result.Operator != "+" || result.Left == nil || result.Left.Kind != hir.ExprLiteral || result.Left.Value.Text != "41" {
 		t.Fatalf("small pure call was not inlined: %#v", result)
+	}
+}
+
+func TestInlineTypeConflictPreservesCaller(t *testing.T) {
+	integer := types.Builtin(types.PrimitiveInt)
+	local := types.TypeNode{ID: "local", Kind: types.Named, Identity: types.TypeKey{ModulePath: "shared", DeclID: "Count"}, Underlying: integer}
+	foreign := local
+	foreign.ID = "foreign"
+	slice := types.TypeNode{ID: "counts", Kind: types.Slice, Elem: types.Ref(foreign)}
+	imports := map[string]InlineModule{"lib": {
+		Types: types.NewTable(slice, foreign),
+		Functions: []hir.Function{{
+			ID: "work", Locals: []hir.Local{{ID: "values", Type: types.Ref(slice)}},
+			Body: []hir.Statement{{Kind: hir.StmtReturn}},
+		}},
+	}}
+	program := hir.Program{ModulePath: "app", TypeTable: *types.NewTable(local), Functions: []hir.Function{{
+		ID: "main", Body: []hir.Statement{{Kind: hir.StmtExpr, Expr: hir.Expression{Kind: hir.ExprCallDirect, ModulePath: "lib", Function: "work"}}},
+	}}}
+	var decision InlineDecision
+	inlineSourceCalls(&program, imports, func(d InlineDecision) { decision = d }, nil)
+	if decision.Expanded || decision.Reason != "duplicate type identity shared.Count" || program.Functions[0].Body[0].Expr.Kind != hir.ExprCallDirect {
+		t.Fatalf("expected a residual call on type conflict: %+v", decision)
+	}
+	if _, ok := program.TypeTable.Node(types.Ref(slice)); ok || len(program.TypeTable.Nodes) != 1 {
+		t.Fatalf("partial type import: %+v", program.TypeTable.Nodes)
 	}
 }
 
@@ -31,31 +69,36 @@ func TestImportedInlineGrowthPreservesRemainingCallDependencies(t *testing.T) {
 	integer := types.Builtin(types.PrimitiveInt)
 	parameter := hir.Expression{Kind: hir.ExprLocal, Local: "value", Type: integer}
 	imports := make(map[string]InlineModule)
-	for index, module := range []string{"a", "b", "c"} {
+	modules := []string{"a", "b", "c", "d", "e"}
+	for index, module := range modules {
 		expression := parameter
-		if module != "c" {
-			expression = hir.Expression{Kind: hir.ExprCallDirect, ModulePath: []string{"b", "c"}[index], Function: "fn.Value", Type: integer, Args: []hir.Expression{parameter}, ResultCount: 1, ResultTypes: []types.TypeRef{integer}}
+		if index+1 < len(modules) {
+			expression = hir.Expression{Kind: hir.ExprCallDirect, ModulePath: modules[index+1], Function: "fn.Value", Type: integer, Args: []hir.Expression{parameter}, ResultCount: 1, ResultTypes: []types.TypeRef{integer}}
 		}
-		for range 35 {
+		for range 24 {
 			left := expression
 			expression = hir.Expression{Kind: hir.ExprBinary, Type: integer, Operator: "+", Left: &left, Right: &parameter}
 		}
 		imports[module] = InlineModule{Types: &types.TypeTable{}, Functions: []hir.Function{{
-			Assembly: true, ID: "fn.Value", Locals: []hir.Local{{ID: "value", Type: integer}},
+			ID: "fn.Value", Locals: []hir.Local{{ID: "value", Type: integer}},
 			Signature: types.FunctionSignature{Params: []types.TypeParam{{Type: integer}}, Results: []types.TypeRef{integer}},
 			Body:      []hir.Statement{{Kind: hir.StmtReturn, Results: []hir.Expression{expression}}},
 		}}}
 	}
-	program := hir.Program{ModulePath: "main", Package: "main", Requirements: []hir.Requirement{{Kind: "source", ModulePath: "a"}}, Functions: []hir.Function{{
+	requirements := []hir.Requirement{{Kind: "source", ModulePath: "a"}, {Kind: "source", ModulePath: "other"}}
+	program := hir.Program{ModulePath: "main", Package: "main", Requirements: requirements[:1], Functions: []hir.Function{{
 		ID: "fn.Main", Signature: types.FunctionSignature{Results: []types.TypeRef{integer}},
 		Body: []hir.Statement{{Kind: hir.StmtReturn, Results: []hir.Expression{{Kind: hir.ExprCallDirect, ModulePath: "a", Function: "fn.Value", Type: integer, Args: []hir.Expression{{Kind: hir.ExprLiteral, Type: integer, Value: constant.Scalar("1")}}, ResultCount: 1, ResultTypes: []types.TypeRef{integer}}}}},
 	}}}
 	stoppedAtGrowthLimit := false
 	optimized, err := ApplyWithImports(program, LevelFull, imports, func(decision InlineDecision) {
-		stoppedAtGrowthLimit = stoppedAtGrowthLimit || decision.CalleeModule == "c" && !decision.Expanded
+		stoppedAtGrowthLimit = stoppedAtGrowthLimit || decision.CalleeModule == "d" && decision.Reason == "call-site growth or depth exceeds budget"
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if requirements[1].ModulePath != "other" {
+		t.Fatalf("inlining overwrote an unrelated dependency: %+v", requirements[1])
 	}
 	if !stoppedAtGrowthLimit {
 		t.Fatal("scenario did not reach the caller growth limit")
@@ -65,7 +108,7 @@ func TestImportedInlineGrowthPreservesRemainingCallDependencies(t *testing.T) {
 	}
 }
 
-func TestFullOptimizationKeepsCallsWithRepeatedArgumentsOrPanickingBodies(t *testing.T) {
+func TestLeafSubstitutionRequiresSingleUseAndSafeOperators(t *testing.T) {
 	integer := types.Builtin(types.PrimitiveInt)
 	parameter := hir.Expression{Kind: hir.ExprLocal, Local: "value", Type: integer}
 	one := hir.Expression{Kind: hir.ExprLiteral, Type: integer, Value: constant.Scalar("1")}
@@ -80,9 +123,25 @@ func TestFullOptimizationKeepsCallsWithRepeatedArgumentsOrPanickingBodies(t *tes
 		}
 		call := hir.Expression{Kind: hir.ExprCallDirect, Function: callee.ID, ResultCount: 1, Args: []hir.Expression{one}}
 		caller := hir.Function{ID: "main", Body: []hir.Statement{{Kind: hir.StmtExpr, Expr: call}}}
-		optimized, _ := inlineSmallPureCalls([]hir.Function{callee, caller})
-		if got := optimized[1].Body[0].Expr; got.Kind != hir.ExprCallDirect || got.Function != callee.ID {
+		program := hir.Program{Functions: []hir.Function{callee, caller}}
+		inlineSmallPureCalls(&program)
+		if got := program.Functions[1].Body[0].Expr; got.Kind != hir.ExprCallDirect || got.Function != callee.ID {
 			t.Errorf("call to %s body expanded to %s", expr.Operator, got.Kind)
 		}
+	}
+}
+
+func TestLeafSubstitutionPreservesErrorComparison(t *testing.T) {
+	// Comparing two errors can panic when the dynamic type is a slice.
+	operand := hir.Expression{Kind: hir.ExprLocal, Type: types.Builtin(types.PrimitiveError), Local: "err"}
+	comparison := hir.Expression{Kind: hir.ExprBinary, Operator: "==", Type: types.Builtin(types.PrimitiveBool), Left: &operand, Right: &operand}
+	ignore := hir.Function{
+		Locals:    []hir.Local{{ID: "unused"}},
+		Signature: types.FunctionSignature{Params: []types.TypeParam{{Type: comparison.Type}}},
+		Body:      []hir.Statement{{Kind: hir.StmtReturn, Results: []hir.Expression{{Kind: hir.ExprLiteral, Value: constant.Scalar("7")}}}},
+	}
+	call := hir.Expression{Kind: hir.ExprCallDirect, Args: []hir.Expression{comparison}}
+	if substituteLeaf(&call, &ignore, &types.TypeTable{}) {
+		t.Fatal("discarded a potentially panicking error comparison")
 	}
 }

@@ -90,7 +90,7 @@ func Main(seed int) int { var reader Reader = Number(seed); return reader.Read()
 		bound := false
 		for i := range function.Body {
 			for expression := range statementExpressions(&function.Body[i]) {
-				visitValueExpression(expression, func(expression *hir.Expression) bool {
+				visitPreorder(expression, func(expression *hir.Expression) bool {
 					if expression.Kind == hir.ExprCallInterface {
 						t.Fatalf("lowered call remains dynamic: %+v", expression)
 					}

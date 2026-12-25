@@ -1,6 +1,9 @@
 package optimize
 
 import (
+	"maps"
+	"slices"
+
 	"github.com/d7z-team/mini-go/compiler/hir"
 	"github.com/d7z-team/mini-go/compiler/types"
 )
@@ -12,39 +15,68 @@ import (
 // all right-hand sides against the incoming state first.
 func (facts *functionFacts) propagateLocalValues(table *types.TypeTable) bool {
 	body := facts.function.Body
-	cfg := facts.controlFlow()
-	// Facts are immutable scalar expressions. States share their payloads so
-	// a CFG edge copies references rather than complete HIR expression trees.
-	in := make([]map[string]*hir.Expression, len(cfg.blocks))
-	out := make([]map[string]*hir.Expression, len(cfg.blocks))
 	if len(body) == 0 {
 		return false
 	}
-	in[0] = map[string]*hir.Expression{}
+	cfg := facts.controlFlow()
+	out := make([]map[string]*hir.Expression, len(cfg.blocks))
+	changed := false
+
+	// Each block owns its map. Predecessors share only immutable scalar facts.
+	// Rewrite after convergence so exhausting the work budget leaves HIR intact.
+	runBlock := func(index int, rewrite bool) map[string]*hir.Expression {
+		block := cfg.blocks[index]
+		var state map[string]*hir.Expression
+		if index != 0 && len(block.predecessors) != 0 {
+			state = maps.Clone(out[block.predecessors[0]])
+			for _, pred := range block.predecessors[1:] {
+				for local, fact := range state {
+					if !equalFact(out[pred][local], fact) {
+						delete(state, local)
+					}
+				}
+			}
+		}
+		if state == nil {
+			state = make(map[string]*hir.Expression)
+		}
+		for pc := block.first; pc < block.end; pc++ {
+			stmt := &body[pc]
+			protected := cfg.protectionAt(pc)
+			if len(protected.all) != 0 {
+				for local, fact := range state {
+					if protected.contains(local) || fact.Kind == hir.ExprLocal && protected.contains(fact.Local) {
+						delete(state, local)
+					}
+				}
+			}
+			if rewrite && len(state) != 0 {
+				for e := range statementExpressions(stmt) {
+					if replaceKnownLocals(e, state, nil) {
+						changed = true
+					}
+				}
+			}
+			transferFacts(stmt, state, protected, table)
+		}
+		return state
+	}
+
 	queue := []int{0}
 	queued := make([]bool, len(cfg.blocks))
 	queued[0] = true
-	// Each queue visit processes only one changed block. Keep deterministic
-	// work bounded; on exhaustion leave the original function untouched.
 	remaining := (len(body)*2 + 8) * max(len(cfg.locals), 1)
 	for len(queue) != 0 {
 		index := queue[len(queue)-1]
 		queue = queue[:len(queue)-1]
 		queued[index] = false
 		block := cfg.blocks[index]
-		state := in[index]
-		if index != 0 {
-			state = mergeFacts(block.predecessors, out)
-			in[index] = state
+		remaining -= block.end - block.first
+		if remaining < 0 {
+			return false
 		}
-		for pc := block.first; pc < block.end; pc++ {
-			remaining--
-			if remaining < 0 {
-				return false
-			}
-			state = transferFacts(body[pc], state, cfg.protectionAt(pc), table)
-		}
-		if equalFacts(out[index], state) {
+		state := runBlock(index, false)
+		if out[index] != nil && maps.EqualFunc(out[index], state, equalFact) {
 			continue
 		}
 		out[index] = state
@@ -55,53 +87,10 @@ func (facts *functionFacts) propagateLocalValues(table *types.TypeTable) bool {
 			}
 		}
 	}
-
-	result := body
-	changed := false
-	var state map[string]*hir.Expression
-	for index := range result {
-		block := cfg.blocks[cfg.blockAt[index]]
-		if index == block.first {
-			state = in[cfg.blockAt[index]]
+	for i, state := range out {
+		if state != nil {
+			runBlock(i, true)
 		}
-		if state == nil {
-			continue
-		}
-		statement := &result[index]
-		protection := cfg.protectionAt(index)
-		current := protection.filter(state)
-		next := transferFacts(*statement, current, protection, table)
-		if replacement, ok := replaceKnownLocals(statement.Expr, current); ok {
-			statement.Expr = replacement
-			changed = true
-		}
-		if replacement, ok := replaceKnownLocals(statement.Object, current); ok {
-			statement.Object = replacement
-			changed = true
-		}
-		if replacement, ok := replaceKnownLocals(statement.Index, current); ok {
-			statement.Index = replacement
-			changed = true
-		}
-		for i := range statement.Results {
-			if replacement, ok := replaceKnownLocals(statement.Results[i], current); ok {
-				statement.Results[i] = replacement
-				changed = true
-			}
-		}
-		for i := range statement.Values {
-			if replacement, ok := replaceKnownLocals(statement.Values[i], current); ok {
-				statement.Values[i] = replacement
-				changed = true
-			}
-		}
-		for i := range statement.Args {
-			if replacement, ok := replaceKnownLocals(statement.Args[i], current); ok {
-				statement.Args[i] = replacement
-				changed = true
-			}
-		}
-		state = next
 	}
 	if changed {
 		facts.invalidate()
@@ -109,49 +98,26 @@ func (facts *functionFacts) propagateLocalValues(table *types.TypeTable) bool {
 	return changed
 }
 
-func mergeFacts(predecessors []int, states []map[string]*hir.Expression) map[string]*hir.Expression {
-	if len(predecessors) == 0 || states[predecessors[0]] == nil {
-		return nil
-	}
-	merged := cloneFacts(states[predecessors[0]])
-	for _, predecessor := range predecessors[1:] {
-		state := states[predecessor]
-		for local, fact := range merged {
-			if state == nil || !equalFact(state[local], fact) {
-				delete(merged, local)
-			}
-		}
-	}
-	return merged
-}
-
-func transferFacts(statement hir.Statement, incoming map[string]*hir.Expression, protected localProtection, table *types.TypeTable) map[string]*hir.Expression {
-	if incoming == nil {
-		return nil
-	}
-	state := cloneFacts(protected.filter(incoming))
-	written := make(map[string]struct{})
-	switch statement.Kind {
-	case hir.StmtStoreLocal:
-		fact, ok := knownValue(statement.Expr, state, table)
-		written[statement.Local] = struct{}{}
+func transferFacts(statement *hir.Statement, state map[string]*hir.Expression, protected localProtection, table *types.TypeTable) {
+	if local, expr := singleLocalStore(statement); expr != nil {
+		fact := knownValue(expr, state, table)
+		written := map[string]bool{local: true}
 		killWrittenFacts(state, written)
-		if ok && safeCopyFact(fact, statement.Local, protected, written) {
-			state[statement.Local] = fact
+		if safeCopyFact(fact, local, protected, written) {
+			state[local] = fact
 		}
+		return
+	}
+	switch statement.Kind {
 	case hir.StmtStoreResults, hir.StmtStoreValues:
-		facts := make([]*hir.Expression, len(statement.Targets))
-		known := make([]bool, len(statement.Targets))
-		if statement.Kind == hir.StmtStoreResults && len(statement.Targets) == 1 {
-			facts[0], known[0] = knownValue(statement.Expr, state, table)
-		} else if len(statement.Values) == len(statement.Targets) {
-			for i := range statement.Targets {
-				facts[i], known[i] = knownValue(statement.Values[i], state, table)
-			}
-		}
-		for _, target := range statement.Targets {
+		written := make(map[string]bool, len(statement.Targets))
+		values := make([]*hir.Expression, len(statement.Targets))
+		for i, target := range statement.Targets {
 			if target.Kind == "local" {
-				written[target.Local] = struct{}{}
+				written[target.Local] = true
+				if len(statement.Values) == len(statement.Targets) {
+					values[i] = knownValue(&statement.Values[i], state, table)
+				}
 			}
 		}
 		killWrittenFacts(state, written)
@@ -159,96 +125,51 @@ func transferFacts(statement hir.Statement, incoming map[string]*hir.Expression,
 			if target.Kind != "local" {
 				continue
 			}
-			// Repeated destinations are assigned from left to right. A later
-			// unknown value must invalidate an earlier known value for that local.
-			delete(state, target.Local)
-			if known[i] && safeCopyFact(facts[i], target.Local, protected, written) {
-				state[target.Local] = facts[i]
+			// A repeated destination takes the last value, even if it is unknown.
+			if safeCopyFact(values[i], target.Local, protected, written) {
+				state[target.Local] = values[i]
+			} else {
+				delete(state, target.Local)
 			}
 		}
 	case hir.StmtSelect, hir.StmtTypeDispatch:
-		// These instructions write locals along a selected edge.
 		clear(state)
 	}
-	return state
 }
 
-func killWrittenFacts(state map[string]*hir.Expression, written map[string]struct{}) {
+func killWrittenFacts(state map[string]*hir.Expression, written map[string]bool) {
 	for local, fact := range state {
-		_, targetWritten := written[local]
-		_, sourceWritten := written[fact.Local]
-		if targetWritten || fact.Kind == hir.ExprLocal && sourceWritten {
+		if written[local] || fact.Kind == hir.ExprLocal && written[fact.Local] {
 			delete(state, local)
 		}
 	}
 }
 
-func safeCopyFact(fact *hir.Expression, target string, protected localProtection, written map[string]struct{}) bool {
-	if protected.contains(target) {
-		return false
-	}
-	if fact.Kind == hir.ExprLocal {
-		if protected.contains(fact.Local) {
-			return false
-		}
-		if _, overwritten := written[fact.Local]; overwritten {
-			return false
-		}
-	}
-	return true
+func safeCopyFact(fact *hir.Expression, target string, protected localProtection, written map[string]bool) bool {
+	return fact != nil && !protected.contains(target) &&
+		(fact.Kind != hir.ExprLocal || !protected.contains(fact.Local) && !written[fact.Local])
 }
 
-func knownValue(expression hir.Expression, state map[string]*hir.Expression, table *types.TypeTable) (*hir.Expression, bool) {
-	switch expression.Kind {
+func knownValue(e *hir.Expression, state map[string]*hir.Expression, table *types.TypeTable) *hir.Expression {
+	switch e.Kind {
 	case hir.ExprLiteral, hir.ExprConst:
-		return &expression, true
+		return new(*e)
 	case hir.ExprLocal:
-		if fact, ok := state[expression.Local]; ok {
-			return fact, true
+		if fact := state[e.Local]; fact != nil {
+			return fact
 		}
-		if directScalarType(table, expression.Type) {
-			return &expression, true
+		if directScalarType(table, e.Type) {
+			return new(*e)
 		}
 	}
-	return nil, false
+	return nil
 }
 
 func directScalarType(table *types.TypeTable, typ types.TypeRef) bool {
-	if !typ.Valid() {
-		return false
-	}
-	underlying := types.View(table, typ).Underlying()
-	return underlying.Kind == types.Primitive && underlying.Primitive != types.PrimitiveComplex64 && underlying.Primitive != types.PrimitiveComplex128 && underlying.Primitive != types.PrimitiveFunction
+	primitive, ok := types.View(table, typ).Primitive()
+	return ok && primitive >= types.PrimitiveBool && primitive <= types.PrimitiveFloat64
 }
 
-func cloneFacts(input map[string]*hir.Expression) map[string]*hir.Expression {
-	if input == nil {
-		return nil
-	}
-	output := make(map[string]*hir.Expression, len(input))
-	for local, fact := range input {
-		output[local] = fact
-	}
-	return output
-}
-
-func equalFacts(left, right map[string]*hir.Expression) bool {
-	if (left == nil) != (right == nil) {
-		return false
-	}
-	if len(left) != len(right) {
-		return false
-	}
-	for local, fact := range left {
-		if other, ok := right[local]; !ok || !equalFact(other, fact) {
-			return false
-		}
-	}
-	return true
-}
-
-// The pass records only scalar literals, constants and copies. Compare their
-// semantic payload directly rather than traversing unrelated expression trees.
 func equalFact(left, right *hir.Expression) bool {
 	if left == right {
 		return true
@@ -268,90 +189,31 @@ func equalFact(left, right *hir.Expression) bool {
 	}
 }
 
-func replaceKnownLocals(expression hir.Expression, facts map[string]*hir.Expression) (hir.Expression, bool) {
-	return replaceKnownLocalsScoped(expression, facts, nil)
-}
-
-// replaceKnownLocalsScoped keeps lexical let bindings out of the function-level
-// fact map. HIR uses the same local identifier space for outer locals and let
-// temporaries, so replacing through a binding would change which value a body
-// expression reads.
-func replaceKnownLocalsScoped(expression hir.Expression, facts map[string]*hir.Expression, shadowed map[string]struct{}) (hir.Expression, bool) {
-	if expression.Kind == hir.ExprLocal {
-		if _, blocked := shadowed[expression.Local]; blocked {
-			return expression, false
+// A let binding shadows both copies of its destination and references to its
+// source. Only its body sees the binding, never its initializer.
+func replaceKnownLocals(e *hir.Expression, facts map[string]*hir.Expression, shadowed []string) bool {
+	if e.Kind == hir.ExprLocal {
+		value := facts[e.Local]
+		if value == nil || slices.Contains(shadowed, e.Local) || value.Kind == hir.ExprLocal && slices.Contains(shadowed, value.Local) {
+			return false
 		}
-		if value, ok := facts[expression.Local]; ok {
-			if value.Kind == hir.ExprLocal {
-				if _, blocked := shadowed[value.Local]; blocked {
-					return expression, false
-				}
-			}
-			return *value, true
-		}
-		return expression, false
+		*e = *value
+		return true
 	}
 	changed := false
-	replace := func(child *hir.Expression) {
-		if child == nil {
-			return
-		}
-		if replacement, ok := replaceKnownLocalsScoped(*child, facts, shadowed); ok {
-			*child = replacement
-			changed = true
-		}
-	}
-	if expression.Kind == hir.ExprLet || expression.Kind == hir.ExprLetResults {
-		replace(expression.Bind)
-		if expression.Body != nil {
-			nested := make(map[string]struct{}, len(shadowed)+len(expression.Locals)+1)
-			for local := range shadowed {
-				nested[local] = struct{}{}
-			}
-			if expression.Kind == hir.ExprLet {
-				nested[expression.Local] = struct{}{}
-			} else {
-				for _, local := range expression.Locals {
-					nested[local] = struct{}{}
-				}
-			}
-			if replacement, ok := replaceKnownLocalsScoped(*expression.Body, facts, nested); ok {
-				*expression.Body = replacement
-				changed = true
+	for child := range expressionChildren(e) {
+		scope := shadowed
+		if child == e.Body {
+			switch e.Kind {
+			case hir.ExprLet:
+				scope = append(scope, e.Local)
+			case hir.ExprLetResults:
+				scope = append(scope, e.Locals...)
 			}
 		}
-	} else {
-		for _, child := range []*hir.Expression{expression.Left, expression.Right, expression.Operand, expression.Bind, expression.Body, expression.Size, expression.Index, expression.Start, expression.End, expression.Max} {
-			replace(child)
-		}
-	}
-	for i := range expression.Args {
-		if replacement, ok := replaceKnownLocalsScoped(expression.Args[i], facts, shadowed); ok {
-			expression.Args[i] = replacement
+		if replaceKnownLocals(child, facts, scope) {
 			changed = true
 		}
 	}
-	for i := range expression.Elements {
-		if replacement, ok := replaceKnownLocalsScoped(expression.Elements[i], facts, shadowed); ok {
-			expression.Elements[i] = replacement
-			changed = true
-		}
-	}
-	for i := range expression.Entries {
-		if replacement, ok := replaceKnownLocalsScoped(expression.Entries[i].Key, facts, shadowed); ok {
-			expression.Entries[i].Key = replacement
-			changed = true
-		}
-		if replacement, ok := replaceKnownLocalsScoped(expression.Entries[i].Value, facts, shadowed); ok {
-			expression.Entries[i].Value = replacement
-			changed = true
-		}
-	}
-	for i := range expression.Fields {
-		if replacement, ok := replaceKnownLocalsScoped(expression.Fields[i].Value, facts, shadowed); ok {
-			expression.Fields[i].Value = replacement
-			changed = true
-		}
-	}
-	return expression, changed
+	return changed
 }

@@ -10,18 +10,7 @@ Package asm describes VM instruction capabilities.
 
 ## Index
 
-- [const Compute](#const-compute)
 - [func Has](#func-has)
-
-## Constants
-
-### const Compute
-
-```go
-const Compute = "compute"
-```
-
-Compute is the group of optional bounded compute operations.
 
 ## Functions
 
@@ -31,4 +20,4 @@ Compute is the group of optional bounded compute operations.
 func Has(operations ...any) bool
 ```
 
-Has reports whether the current VM supports all specified operations or assembly targets.
+Has reports whether all named instructions are bound in the current revision.

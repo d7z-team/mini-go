@@ -53,7 +53,8 @@ func TestLoopInvariantKeepsTrapsAndMutableOperandsInLoop(t *testing.T) {
 	length := hir.Expression{Kind: hir.ExprLen, Type: integer, Operand: &text}
 	division := hir.Expression{Kind: hir.ExprBinary, Operator: "/", Type: integer, Left: &index, Right: &divisor}
 	condition := hir.Expression{Kind: hir.ExprBinary, Operator: "<", Type: boolean, Left: &index, Right: &length}
-	function := hir.Function{Body: []hir.Statement{
+	locals := []hir.Local{{ID: "other"}}
+	function := hir.Function{Locals: locals[:0], Body: []hir.Statement{
 		{Kind: hir.StmtStoreLocal, Local: "index", Expr: hir.Expression{Kind: hir.ExprLiteral, Type: integer, Value: constant.Scalar("0")}},
 		{Kind: hir.StmtLabel, Label: "loop"},
 		{Kind: hir.StmtJumpIf, Label: "exit", Expr: condition},
@@ -62,7 +63,14 @@ func TestLoopInvariantKeepsTrapsAndMutableOperandsInLoop(t *testing.T) {
 		{Kind: hir.StmtJump, Label: "loop"},
 		{Kind: hir.StmtLabel, Label: "exit"},
 	}}
-	(&functionFacts{function: &function}).reuseFunctionValues(&types.TypeTable{})
+	optimized, err := Apply(hir.Program{Functions: []hir.Function{function}}, LevelFull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	function = optimized.Functions[0]
+	if len(function.Locals) != 1 || !function.Locals[0].Generated || locals[0].ID != "other" {
+		t.Fatalf("loop temporary: got %+v, input %+v", function.Locals, locals)
+	}
 	if got := function.Body[1]; got.Kind != hir.StmtStoreLocal || got.Expr.Kind != hir.ExprLen {
 		t.Fatalf("loop preheader = %+v", got)
 	}

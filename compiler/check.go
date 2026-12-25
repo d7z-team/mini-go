@@ -1,7 +1,6 @@
 package compiler
 
 import (
-	"slices"
 	"sort"
 	"strings"
 
@@ -68,7 +67,6 @@ func DependencyExports(info *check.ProgramInfo) []check.DependencyExport {
 			export.Kind, export.ID = check.ObjectVar, "global."+name
 		case check.ObjectFunc:
 			export.Kind, export.ID = check.ObjectFunc, firstNonEmpty(object.FunctionID, "fn."+name)
-			export.RequiredOps = slices.Clone(info.AssemblyFunctions[object.ID])
 			if signature, ok := info.TypeTable.IsFunction(object.Type); ok {
 				export.Variadic = signature.Variadic
 			}

@@ -42,8 +42,7 @@ mini-go rpc generate \
 
 契约支持 message、enum、service 和 resource，值支持固定宽度整数、浮点、复数、bool、string、
 bytestring、slice、map 和 optional。固定宽度类型使用 `int8/16/32/64`、`uint8/16/32/64` 等名称，
-不使用平台相关的 `int`、`uint` 或 `uintptr`。enum 保留 int32 范围内的未知值；nil、空集合和
-optional 缺省保持可区分。
+整数位宽与运行平台无关。enum 保留 int32 范围内的未知值。nil、空集合和 optional 缺省保持可区分。
 
 | 声明 | Go / Mini-Go | Rust / TypeScript | 传输语义 |
 | --- | --- | --- | --- |
@@ -233,7 +232,7 @@ Go 宿主在 `rpc.HostOptions.PublishProvider` 回调中向应用的注册表发
 
 ## 调用期限、错误与资源
 
-Go handler 返回 `rpc.StatusError`，Mini-Go handler 使用 `rpc.NewError`；调用方用 `rpc.CodeOf`
+Go handler 返回 `rpc.StatusError`，Mini-Go handler 使用 `rpc.NewError`。调用方用 `rpc.CodeOf`
 判断状态。常见状态包括 `invalid_argument`、`not_found`、`canceled`、`deadline_exceeded`、
 `unimplemented`、`failed_precondition`、`unavailable`、`resource_exhausted` 和 `protocol`。
 
@@ -286,15 +285,8 @@ Go 和 Rust provider 可用 [`reserve_reply`](stdlib/host/os/types.mrpc) 为 Fin
 
 ## 远程连接与路由
 
-[时钟服务](stdlib/host/clock/clock.mrpc)的 `std.time.v1::Clock.Sample` 无参数，返回 Unix 秒和该秒内的纳秒（0 至 999999999）。
-Go 服务端可用 `clock.NewClockProvider(clock.System{})` 暴露本机时间。客户端通过回退契约列表授权[实例授时](USAGE.md#实例时钟)。
-列表限定所有回退方法。方法标识相同但契约不匹配时返回 `failed_precondition`。
-
-Go 的 `router.New(options)` 返回 `(*Router, error)`，默认配置可用 `router.NewDefault()`。
-Endpoint 在握手后按双方较小的 `MaxMethods` 分别限制方法、类型和标签数量。绑定超限返回
-`resource_exhausted`，调用方可以在同一连接上调整参数后重新绑定。
-`rpc/router.Router` 按标签、亲和键和权重选择 provider。绑定完成后固定所选实例，重新选择
-需要建立新客户端。Endpoint 支持 `ws://`、`wss://` 和 `ws+unix:///绝对路径`。
+Endpoint 支持 `ws://`、`wss://` 和 `ws+unix:///绝对路径`。
+Router 按标签、亲和键和权重选择 provider。绑定后固定使用所选实例，需要重新选择时创建新客户端。
 
 在本地启动 Gateway。
 
@@ -309,10 +301,12 @@ mini-go -C ./consumer run -rpc ws://127.0.0.1:8080/rpc .
 ```
 
 CLI 优先使用本地[进程服务](USAGE.md#外部命令)与[实例时钟](USAGE.md#实例时钟)。`-rpc` 提供本地未实现的服务绑定。
-Go 应用可用 `gateway.Dial` 创建 Endpoint，作为客户端 Binder 或 Host 的 fallback，由创建方负责关闭。
-`wss://` 监听还需要 `-tls-cert` 和 `-tls-key`。
+启用 `wss://` 监听时传入 `-tls-cert` 和 `-tls-key`。其他选项见 `mini-go gateway -h`。
 
-Go 应用通过 `gateway.ServerOptions` 配置[会话和共享预算](#容量与大文件传输)，CLI 选项见 `mini-go gateway -h`。
+Go 应用用 `gateway.Dial` 创建 Endpoint，作为客户端 Binder 或 [Host 的回退服务](USAGE.md#宿主能力)，由创建方关闭。
+自建路由用 `router.NewDefault()` 或 `router.New(options)`。Gateway 的[会话和共享预算](#容量与大文件传输)由 `gateway.ServerOptions` 配置。
+
+绑定时，方法标识相同但契约不匹配会返回 `failed_precondition`。双方协商的 `MaxMethods` 分别限制方法、类型和标签数量。超限返回 `resource_exhausted`，可调整参数后在同一连接上重新绑定。
 
 ## TypeScript / JavaScript
 
@@ -358,15 +352,12 @@ mini-go rpc generate \
   -rust-out src/greeter.rs -rust-module crate::greeter api/greeter.mrpc
 ```
 
-生成的 handler trait、provider、`LocalBinder`、客户端 `bind` 和 `gateway::dial` 构成 Rust 侧主要
-入口。`Router::new` 返回 `Result`，显式配置的各项 `Limits` 必须为正数。
-应用应在关闭 Tokio runtime 前等待 Host、Endpoint 和 Router 完成 shutdown，详细 API 见
-[Rust 使用指南](playground/runtime-rust/USAGE.md)。
+[本地绑定示例](playground/runtime-rust/tests/rpc_generated.rs)用生成的 provider 创建 `LocalBinder` 并绑定客户端。远程连接用 `gateway::dial`。
+`Router::new` 返回 `Result`，显式配置的各项 `Limits` 必须为正数。关闭 Tokio runtime 前，等待 Host、Endpoint 和 Router 完成清理。
 
 ## 服务替换与关闭
 
-代码热更新不会自动替换 provider 或迁移 resource。更新服务时准备新 provider，通过 Router 原子
-替换 publication；新 binding 使用新实现，旧 binding 和 resource 继续由原 owner 清理。
+[代码热更新](USAGE.md#热更新)和服务替换彼此独立。通过 Router 原子替换已发布的服务后，新绑定使用新实现，原服务继续处理已有绑定及其资源，直至清理完成。
 
 Go Endpoint 的 `BeginDrain` 和 `Drain`、Rust 的 `begin_drain` 和 `drain`、TypeScript 连接的 `drain`
 停止接纳新绑定和调用，等待在途调用与结果决策。决策、释放和续租仍可继续。期限到达后关闭连接。

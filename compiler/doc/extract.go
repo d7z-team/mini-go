@@ -189,6 +189,13 @@ func extractDeclaration(modulePath string, decl ast.Decl, document parser.Syntax
 		symbol.TypeParameters = extractTypeParameters(decl.Type.TypeParams, document)
 		symbol.Members = extractMembers(decl.Type.Type, document, comments)
 		return []Symbol{symbol}
+	case ast.DeclInstruction:
+		id := decl.Instruction.NameID
+		return []Symbol{{
+			Key:  analysis.SymbolKey{ModulePath: modulePath, Kind: check.ObjectInstruction, Name: id.Text},
+			Kind: "asm op", Name: id.Text, Exported: true, Span: id.Span,
+			DisplaySignature: sourceSlice(document, decl.Span), Doc: groupDoc, Deprecated: deprecatedText(groupDoc.Text),
+		}}
 	case ast.DeclFunc:
 		doc := groupDoc
 		kind, receiver := "func", ""

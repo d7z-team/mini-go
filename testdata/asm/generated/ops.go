@@ -4,13 +4,18 @@ package generated
 
 import "github.com/d7z-team/mini-go/runtime"
 
-var BumpNSpec = runtime.InstructionSpec{Key: "example.org/fast/ops#bump_n@1", Fingerprint: "66cd1c522d674ca841d33e8a7d30dc984450fe9894512c57da0e26a4ee01bac1"}
+var BumpNSpec = runtime.InstructionSpec{Key: "example.org/fast/ops#bump_n@1", Fingerprint: "a8da5738859750d5f890e8c377f155ac55b1a440e8549a5395f20ba6eec043c4"}
 
 const BumpNInputRows = 0
-const BumpNFieldRowsN = 0
 const BumpNInputDelta = 1
 
-var InspectSpec = runtime.InstructionSpec{Key: "example.org/fast/ops#inspect@1", Fingerprint: "069f28aab49e33ffad63206941e13c149b35d68e2ce41bd1c6f5bdc03eb94e99"}
+var IncrementSpec = runtime.InstructionSpec{Key: "example.org/fast/ops#increment@1", Fingerprint: "7af36e0ecbbf758a3a43e93645f683b090e92753d2dde3524b7f7e5d33bc1dea"}
+
+const IncrementInputDst = 0
+const IncrementInputSrc = 1
+const IncrementResult0 = 0
+
+var InspectSpec = runtime.InstructionSpec{Key: "example.org/fast/ops#inspect@1", Fingerprint: "81aef67bc8d856ec54cc468decc902340ced6533b206ebb766148289ab18798b"}
 
 const InspectInputData = 0
 const InspectInputDst = 1
@@ -21,29 +26,29 @@ const InspectInputZ = 5
 const InspectResult0 = 0
 const InspectResult1 = 1
 
-var MoveU32Spec = runtime.InstructionSpec{Key: "example.org/fast/ops#move_u32@1", Fingerprint: "2c25c1b1d11f1767cd0a06466945456ba723bd3fe34501951ca913b8d331cec5"}
+var MoveU32Spec = runtime.InstructionSpec{Key: "example.org/fast/ops#move_u32@1", Fingerprint: "9674840137c857bda6fab179182cb77d0e9f2595583b8e139938119949a14b10"}
 
 const MoveU32InputDst = 0
 const MoveU32InputSrc = 1
 const MoveU32Result0 = 0
 
-var MulWideSpec = runtime.InstructionSpec{Key: "example.org/fast/ops#mul_wide@1", Fingerprint: "4bb764ea1ab93326a5e706b33b4a8b8484911a6e329743da28305bf0b9381049"}
+var MulWideSpec = runtime.InstructionSpec{Key: "example.org/fast/ops#mul_wide@1", Fingerprint: "fe5a755bd46c25c4de5a823740b51a029b92b1ed8408c83bee6c4b0fc94be680"}
 
 const MulWideInputA = 0
 const MulWideInputB = 1
 const MulWideResultHi = 0
 const MulWideResultLo = 1
 
-var OffsetSpec = runtime.InstructionSpec{Key: "example.org/fast/ops#offset@1", Fingerprint: "d449f452215d85845c29debebaa20db05d761bc2b38cf8e9dfe13c7219d7afc4"}
+var OffsetSpec = runtime.InstructionSpec{Key: "example.org/fast/ops#offset@1", Fingerprint: "c81d7f37fe74dc68eefd3afe2dde84ab7b75868d160ce71ef590e9a6b967ffda"}
 
 const OffsetInputX = 0
 const OffsetResult0 = 0
 
-var PeekSpec = runtime.InstructionSpec{Key: "example.org/fast/ops#peek@1", Fingerprint: "276803eac4654d94efa61a23abe86facb18de17163fab3823ca4187ec45b4098"}
+var PeekSpec = runtime.InstructionSpec{Key: "example.org/fast/ops#peek@1", Fingerprint: "066a41a3b36d31f34e4e7d3ac6357226333e8333f9a3b07d1ce581aa75df0e7e"}
 
 const PeekResult0 = 0
 
-var RelaySpec = runtime.InstructionSpec{Key: "example.org/fast/ops#relay@1", Fingerprint: "f8ea274c20eb43fffb152dd477d78579cbf82467b36f00f63d6c2ca5b15a6fee"}
+var RelaySpec = runtime.InstructionSpec{Key: "example.org/fast/ops#relay@1", Fingerprint: "1f7e224d36e06b9264a179afbbca226a5071b48a79f580c6caedaf4da0b07ec8"}
 
 const RelayInputDst = 0
 const RelayInputSrc = 1
@@ -53,29 +58,25 @@ const RelayResult2 = 2
 const RelayResult3 = 3
 const RelayResult4 = 4
 
-var ReplaceByteSpec = runtime.InstructionSpec{Key: "example.org/fast/ops#replace_byte@1", Fingerprint: "27f2bed1fc9dfd8cd48a351a0d226d59ac71debc530f919df0cf7d22b2a15f19"}
+var ReplaceByteSpec = runtime.InstructionSpec{Key: "example.org/fast/ops#replace_byte@1", Fingerprint: "08c25d4447f269e4ddd1f66c6b102314cac76f892ee09ccda5ba40f4c6d87ab1"}
 
 const ReplaceByteInputBuf = 0
 const ReplaceByteInputOld = 1
 const ReplaceByteInputNext = 2
 const ReplaceByteResult0 = 0
 
-var RotateLeftSpec = runtime.InstructionSpec{Key: "example.org/fast/ops#rotate_left@1", Fingerprint: "728360c824622e48206280813ea8f68ed5cb585880a508d8f5edfc42e6cc98ca"}
+var RotateLeftSpec = runtime.InstructionSpec{Key: "example.org/fast/ops#rotate_left@1", Fingerprint: "363b98b0db87a01a280af8244bbe5ab3ad83af364b9a0b955694d0120815dd5b"}
 
 const RotateLeftInputX = 0
 const RotateLeftInputShift = 1
 const RotateLeftResult0 = 0
 
-var SumU32Spec = runtime.InstructionSpec{Key: "example.org/fast/ops#sum_u32@1", Fingerprint: "0843101d07a1068148b32c942f615384df640c64b78c7860f69123cc4b878f18"}
+var SumU32Spec = runtime.InstructionSpec{Key: "example.org/fast/ops#sum_u32@1", Fingerprint: "d06eb9d1392dba0c70940b9f84405853be326985f8d7e8c61ff4c376bd63d0bf"}
 
 const SumU32InputSrc = 0
 const SumU32Result0 = 0
 
-var TransferSpec = runtime.InstructionSpec{Key: "example.org/fast/ops#transfer@1", Fingerprint: "8f41c8864619b5f44550294ab75f61c53489db49cc5339a8b55257330dd42b6d"}
+var TransferSpec = runtime.InstructionSpec{Key: "example.org/fast/ops#transfer@1", Fingerprint: "589934ef8fe54fe5604dc57cf262e38aafbeaeae22185672fda840e7c398bf5b"}
 
 const TransferInputDst = 0
-const TransferFieldDstV = 2
-const TransferFieldDstP = 3
 const TransferInputSrc = 1
-const TransferFieldSrcV = 2
-const TransferFieldSrcP = 3

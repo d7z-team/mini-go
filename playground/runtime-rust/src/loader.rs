@@ -75,6 +75,7 @@ impl DecodedImage {
     }
 
     pub fn decode(bytes: &[u8], limits: LoadLimits) -> Result<Self, RuntimeError> {
+        crate::instructions::validate_policy(limits.supported_extensions.as_deref())?;
         if bytes.len() > limits.max_image_bytes {
             return Err(RuntimeError::new(
                 "load_limit",

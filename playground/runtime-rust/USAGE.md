@@ -9,15 +9,7 @@
 ## 加载镜像并执行
 
 用 `Program::load` 加载 JSON 镜像。gzip 镜像先用 `loader::DecodedImage::decode_gzip` 解码，再交给 `Program::prepare`。
-多个实例可共享同一个 `Program`。读取或构造镜像中的二进制包体时，使用 `contract::binary` 的 `decode_package` 和 `encode_package`。
-
-用 `LoadOptions.supported_extensions` 设置 Program 允许的计算助记符，用 `InstanceOptions.supported_extensions`
-设置实例策略，例如 `find_byte`。底层 VM 可用 `instance::Instance::with_operation_policy` 指定实例策略。
-查询取后端实现与两级策略的交集。省略策略使用本端实现，空集合选择源码回退。热补丁保留实例策略。
-
-[依赖库指令](../../USAGE.md#依赖库指令)在允许列表中使用完整键。将生成的指令描述与同步处理器配对，
-用 `InstructionSet::new` 创建指令集并赋给 `InstanceOptions.instructions`。
-例如[求和处理器](src/program/operation_tests.rs)用 `f.read(0, i, &[])` 读取首个输入的第 `i` 项，求和后用 `f.set_bits(0, sum)` 返回结果。
+多个实例可共享同一个 `Program`。
 
 通过 `HostValue::string("中文")` 传入 UTF-8 文本，也可用 `HostValue::string(vec![0xff, 0])`
 保留任意字节。`HostValue::bytes` 构造 `[]byte`。读取字符串或字节切片结果时，
@@ -67,6 +59,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 `Limits` 控制实例的执行与存储预算，零值使用默认值。`UNLIMITED_STEPS` 只解除累计步数限制，宿主用取消令牌控制期限。
 
 `start` 复制输入。返回的 `HostSnapshot` 独立持有结果并保留别名，实例关闭后仍可读取。
+
+## 扩展指令
+
+将[生成的指令描述](../../USAGE.md#依赖库指令)与同步处理器组成 `InstructionBinding`，用 `InstructionSet::new` 创建指令集并赋给 `InstanceOptions.instructions`。
+[求和示例](tests/instructions.rs)按 `f.input(0).stride` 读取 `f.data(0)`，用 `f.set_bits(0, sum)` 返回结果。可写区域用 `data_mut` 借用，重叠复制用 `copy_bytes`。借用仅在回调内有效。
+
+用 `LoadOptions.supported_extensions` 和 `InstanceOptions.supported_extensions` 按完整键筛选指令，例如 `vm/asm/ops#find_byte@1`。
+可用范围取本端绑定与两级策略的交集。省略某级策略时该级不设限，空集合禁用全部可选指令。热更新保留实例策略。
 
 ## 等待、取消与关闭
 
@@ -129,7 +129,7 @@ executor.shutdown(&Cancellation::default())?;
 ## 热更新
 
 初版与候选镜像均由 Go 编译器以 `-code-mode reloadable` 构建。
-先加载完整候选 `Program`，再准备和提交补丁：
+先加载完整候选 `Program`，再准备和提交补丁。
 
 ```rust
 use mini_go::{Instance, LoadOptions, PatchResult, Program, RuntimeError};

@@ -7,37 +7,13 @@ import (
 
 	"github.com/d7z-team/mini-go/compiler/ast"
 	"github.com/d7z-team/mini-go/compiler/cache"
-	"github.com/d7z-team/mini-go/compiler/hir"
 	check "github.com/d7z-team/mini-go/compiler/semantic"
 	"github.com/d7z-team/mini-go/compiler/token"
 	"github.com/d7z-team/mini-go/compiler/types"
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
-func buildPackageData(program ast.Program, artifact ir.Artifact, artifactHash string, symbols ir.PackageSymbols, info *check.ProgramInfo, inlineExports []hir.Function, effects map[string]uint32) (cache.PackageData, error) {
-	data := cache.PackageData{
-		Format: cache.ExportFormat, Version: cache.ExportVersion,
-		ModulePath: artifact.Module.Path, Package: artifact.Module.Package,
-		TypeTable: artifact.TypeTable,
-	}
-	data.SetValidatedArtifact(&artifact, artifactHash)
-	for id, summary := range effects {
-		data.FunctionEffects = append(data.FunctionEffects, cache.FunctionEffect{Function: id, Effects: summary})
-	}
-	sort.Slice(data.FunctionEffects, func(i, j int) bool { return data.FunctionEffects[i].Function < data.FunctionEffects[j].Function })
-	if err := data.SetInlineBodies(inlineExports); err != nil {
-		return cache.PackageData{}, err
-	}
-	for _, e := range data.Exports {
-		if e.Kind != "function" {
-			continue
-		}
-		if obj, ok := info.Lookup(info.PackageScope, e.Name); ok {
-			if ops, ok := info.AssemblyFunctions[obj.ID]; ok {
-				data.AssemblyExports = append(data.AssemblyExports, cache.AssemblyExport{ID: e.ID, RequiredOps: ops})
-			}
-		}
-	}
+func addGenericTemplates(data *cache.PackageData, program ast.Program, symbols ir.PackageSymbols, info *check.ProgramInfo) error {
 	data.SourceFiles = append([]ir.SourceFile(nil), symbols.Files...)
 	genericTypes := make(map[string][]ast.TypeParam)
 	for i := range program.Files {
@@ -146,7 +122,6 @@ func buildPackageData(program ast.Program, artifact ir.Artifact, artifactHash st
 		}
 		if object, ok := info.Lookup(info.PackageScope, template.Name); ok {
 			template.Type = types.FormatWithTable(exportTypes, object.Type)
-			template.RequiredOps = info.AssemblyFunctions[object.ID]
 			parameters = genericExportParameters(info, exportTypes, object.ID)
 			if template.Kind == "type" {
 				if node, found := exportTypes.Node(object.Type); found {
@@ -203,16 +178,11 @@ func buildPackageData(program ast.Program, artifact ir.Artifact, artifactHash st
 				continue
 			}
 			if err := data.TypeTable.Add(node); err != nil {
-				return cache.PackageData{}, fmt.Errorf("merge compiler type %q: %w", node.ID, err)
+				return fmt.Errorf("merge compiler type %q: %w", node.ID, err)
 			}
 		}
 	}
-	var err error
-	data.ExportHash, err = data.Hash()
-	if err != nil {
-		return cache.PackageData{}, err
-	}
-	return data, nil
+	return nil
 }
 
 func genericTemplateReferences(decl ast.Decl, info *check.ProgramInfo) []cache.GenericReference {

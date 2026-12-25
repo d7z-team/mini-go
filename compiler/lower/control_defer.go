@@ -102,6 +102,7 @@ func (l *lowerer) lowerCapturedCall(expr ast.Expression, scope *funcScope, prefi
 		return nil, ir.Expression{}, false
 	}
 	out = append(extraOut, out...)
+	recordCallSite(&bodyCall, expr.Span)
 	if bodyCall.Kind == ir.ExprCallInterface {
 		// Evaluate the receiver and arguments before checking for a nil
 		// interface. The first prelude statement stores the receiver.

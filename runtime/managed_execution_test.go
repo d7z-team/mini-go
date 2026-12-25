@@ -1,11 +1,8 @@
 package runtime
 
 import (
-	"encoding/json"
 	"fmt"
 	"testing"
-
-	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
 // These shared programs cover storage transfers that hand-built heap graphs
@@ -25,27 +22,14 @@ func TestManagedExecutionSurvivesCollectionAtEveryInstruction(t *testing.T) {
 		"stdlib_reflect_slice":  42,
 	}
 	seen := make(map[string]bool, len(want))
-	decoder := openExecutionVectors(t)
-	for decoder.More() {
-		var vector struct {
-			Name         string          `json:"name"`
-			Optimization int             `json:"optimization"`
-			Image        json.RawMessage `json:"image"`
-		}
-		if err := decoder.Decode(&vector); err != nil {
-			t.Fatal(err)
-		}
+	for vector := range executionVectors(t) {
 		expected, selected := want[vector.Name]
 		if !selected {
 			continue
 		}
 		seen[vector.Name] = true
 		t.Run(fmt.Sprintf("%s/O%d", vector.Name, vector.Optimization), func(t *testing.T) {
-			var image ir.ExecutionImage
-			if err := json.Unmarshal(vector.Image, &image); err != nil {
-				t.Fatal(err)
-			}
-			program, err := LoadExecutionImage(image)
+			program, err := LoadExecutionImage(vector.decodeImage(t))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -92,9 +76,6 @@ func TestManagedExecutionSurvivesCollectionAtEveryInstruction(t *testing.T) {
 				t.Fatalf("execution did not exercise relocation and both generations: %+v", stats)
 			}
 		})
-	}
-	if _, err := decoder.Token(); err != nil {
-		t.Fatal(err)
 	}
 	for name := range want {
 		if !seen[name] {

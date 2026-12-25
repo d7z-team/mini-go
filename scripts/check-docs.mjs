@@ -21,6 +21,10 @@ function report(location, reason) {
   process.exitCode = 1;
 }
 
+function referenceLabel(label) {
+  return label.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
 // Repository skills use a plain name and a single-line description.
 function checkSkill(file, name, text) {
   const header = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(text)?.[1] ?? "";
@@ -65,6 +69,8 @@ for (const file of files) {
     }
   }
   const anchors = new Set();
+  const definitions = new Set();
+  const references = new Map();
   headings.set(path.resolve(file), anchors);
   let fence;
   for (const [index, line] of text.split("\n").entries()) {
@@ -94,13 +100,22 @@ for (const file of files) {
       anchors.add(id);
     }
     const prose = line.replace(/(`+).*?\1/g, "");
-    for (const match of prose.matchAll(
-      /(?:\]\(|^ {0,3}\[[^\]]+\]:)\s*(?:<([^>]+)>|([^\s)]+))/g,
+    for (const match of prose.matchAll(/\]\[([^\[\]]+)\]/g)) {
+      references.set(referenceLabel(match[1]), index + 1);
+    }
+    for (const [, label, enclosed, raw] of prose.matchAll(
+      /(?:\]\(|^ {0,3}\[([^\]]+)\]:)\s*(?:<([^>]+)>|([^\s)]+))/g,
     )) {
-      const target = match[1] ?? match[2];
+      if (label) definitions.add(referenceLabel(label));
+      const target = enclosed ?? raw;
       if (!/^(?:[a-z][\w+.-]*:|\/\/)/i.test(target)) {
         links.push({ file, line: index + 1, target });
       }
+    }
+  }
+  for (const [label, line] of references) {
+    if (!definitions.has(label)) {
+      report(file + ":" + line, "undefined reference " + label);
     }
   }
 }

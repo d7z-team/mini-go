@@ -34,7 +34,7 @@ func TestIntegerComparisonPreservesEffectsAndUnknownLoopBounds(t *testing.T) {
 			foldIntegerComparisons(&function, &types.TypeTable{})
 			result := function.Body[0].Results[0]
 			if variant == "bounded" {
-				if value, literal := booleanLiteral(result); !literal || !value {
+				if result.Kind != hir.ExprLiteral || result.Value == nil || result.Value.Text != "true" {
 					t.Fatalf("bounded comparison = %+v", result)
 				}
 			} else if result.Kind != hir.ExprBinary {

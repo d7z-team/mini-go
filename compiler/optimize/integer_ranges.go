@@ -121,13 +121,10 @@ func integerExpressionRange(expression hir.Expression, table *types.TypeTable, b
 }
 
 func foldIntegerComparisons(function *hir.Function, table *types.TypeTable) bool {
-	if function.Assembly {
-		return false
-	}
 	changed := false
 	for i := range function.Body {
 		for expression := range statementExpressions(&function.Body[i]) {
-			visitValueExpression(expression, func(expression *hir.Expression) bool {
+			visitPreorder(expression, func(expression *hir.Expression) bool {
 				if expression.Kind != hir.ExprBinary || expression.Left == nil || expression.Right == nil || len(expression.Statements) != 0 {
 					return true
 				}
@@ -154,7 +151,7 @@ func foldIntegerComparisons(function *hir.Function, table *types.TypeTable) bool
 					}
 				}
 				if always || never {
-					*expression = booleanExpression(*expression, always)
+					setBooleanLiteral(expression, strconv.FormatBool(always))
 					changed = true
 					return false
 				}

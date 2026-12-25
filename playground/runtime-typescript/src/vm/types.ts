@@ -90,6 +90,8 @@ export interface ClockSample {
 }
 
 export interface VMOptions extends ResourceOptions {
+  /** Optional per-instance allowlist, intersected with the loaded program. */
+  supportedExtensions?: readonly string[];
   /** Omit for elapsed time since creation. Other sources are sampled once. */
   clock?: "system" | ClockSample;
   capabilities?: string[];

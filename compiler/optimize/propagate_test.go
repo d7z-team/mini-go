@@ -79,13 +79,14 @@ func TestPropagationUsesLastAssignmentToRepeatedDestination(t *testing.T) {
 func TestReplacementRespectsLetBindings(t *testing.T) {
 	integer := types.Builtin(types.PrimitiveInt)
 	outer := hir.Expression{Kind: hir.ExprLocal, Local: "value", Type: integer}
-	expression, changed := replaceKnownLocals(hir.Expression{
+	expression := hir.Expression{
 		Kind:  hir.ExprLet,
 		Local: "value",
 		Bind:  &hir.Expression{Kind: hir.ExprLiteral, Type: integer, Value: constant.Scalar("8")},
 		Body:  &outer,
-	}, map[string]*hir.Expression{"value": {Kind: hir.ExprLiteral, Type: integer, Value: constant.Scalar("7")}})
-	if changed {
+	}
+	facts := map[string]*hir.Expression{"value": {Kind: hir.ExprLiteral, Type: integer, Value: constant.Scalar("7")}}
+	if replaceKnownLocals(&expression, facts, nil) {
 		t.Fatal("replacement crossed let binding")
 	}
 	letBody := expression.Body

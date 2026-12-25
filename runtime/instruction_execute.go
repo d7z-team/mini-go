@@ -5,40 +5,65 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"unsafe"
 
 	"github.com/d7z-team/mini-go/compiler/types"
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
-var errInstructionConstraint = errors.New("instruction constraint violated")
+var errInstructionUnavailable = errors.New("instruction unavailable")
 
 func (vm *vm) executeExtension(f *frame, inst *preparedInstruction) error {
 	plan := inst.extension
 	handler := f.revision.handlers[plan.id]
 	if handler == nil {
-		return fmt.Errorf("%s unavailable", plan.key)
+		return fmt.Errorf("%w: %s", errInstructionUnavailable, plan.key)
 	}
-	resident := plan.resident
-	if err := vm.reserveResidentStorage(resident); err != nil {
-		return err
+	// The frame owns this workspace, including while cached. Only dynamic
+	// aggregate payloads belong to the individual invocation.
+	call := f.instructionScratch
+	if call == nil {
+		if err := f.growResident(uint64(unsafe.Sizeof(instructionCall{}))); err != nil {
+			return err
+		}
+		call = new(instructionCall)
+		f.instructionScratch = call
 	}
-	call := instructionCall{inputs: make([]instructionOperand, len(plan.inputs)), results: make([]instructionResult, len(inst.operands.Outputs))}
+	n, m := len(plan.inputs), len(inst.operands.Outputs)
+	if n > cap(call.inputs) {
+		bytes := uint64(n-cap(call.inputs)) * uint64(unsafe.Sizeof(instructionOperand{})+unsafe.Sizeof(uint32(0)))
+		if err := f.growResident(bytes); err != nil {
+			return err
+		}
+		call.inputs = make([]instructionOperand, n)
+		call.stripes = make([]uint32, 0, n)
+	}
+	if m > cap(call.results) {
+		if err := f.growResident(uint64(m-cap(call.results)) * uint64(unsafe.Sizeof(instructionResult{}))); err != nil {
+			return err
+		}
+		call.results = make([]instructionResult, m)
+	}
+	call.inputs = call.inputs[:n]
+	call.results = call.results[:m]
+	var resident uint64
 	defer func() {
 		for i := range call.results {
 			if r := call.results[i].reservation; r != nil && !r.done {
 				r.abort()
 			}
 		}
-		vm.releaseResidentStorage(resident)
+		clear(call.inputs)
+		clear(call.results)
+		if resident != 0 {
+			vm.releaseResidentStorage(resident)
+		}
 	}()
 	// Scalar lanes, including complex128, fit inside the charged operand or
-	// result record. Larger aggregates and snapshots need separate storage.
+	// result record. Larger aggregates need separate storage.
 	scratch := func(inline []byte, n uint64) ([]byte, error) {
 		if n <= uint64(len(inline)) {
 			return inline[:n:n], nil
-		}
-		if n > 1<<22 {
-			return nil, errManagedResident
 		}
 		if err := vm.reserveResidentStorage(n); err != nil {
 			return nil, err
@@ -47,8 +72,7 @@ func (vm *vm) executeExtension(f *frame, inst *preparedInstruction) error {
 		return make([]byte, n), nil
 	}
 	var err error
-	var stripes [64]uint32
-	nlocks := 0
+	stripes := call.stripes[:0]
 	for i, op := range inst.operands.Inputs {
 		in := &call.inputs[i]
 		lane := &plan.inputs[i]
@@ -77,80 +101,48 @@ func (vm *vm) executeExtension(f *frame, inst *preparedInstruction) error {
 		if len(raw) != int(lane.layout.Stride) {
 			return errors.New("inconsistent register layout")
 		}
-		in.header, in.raw, in.count = raw, raw, 1
-		switch lane.layout.Shape {
-		case types.Array:
-			length, _, _ := lane.typ.ArrayInfo()
-			in.count = int(length)
-		case types.Map, types.Function, types.Waitable:
-			in.nilValue = binary.LittleEndian.Uint64(raw) == 0
-		case types.Any, types.Interface:
-			in.nilValue = binary.LittleEndian.Uint32(raw[4:]) == 0
-		}
+		raw = raw[:len(raw):len(raw)]
+		in.raw, in.data = raw, raw
+		in.length, in.capacity = lane.length, lane.length
 		pointer := lane.layout.Shape == types.Pointer
 		if !pointer && lane.layout.Shape != types.Slice && lane.layout.Primitive != types.PrimitiveString {
 			continue
 		}
 		in.ref = guestRef{slot: binary.LittleEndian.Uint32(raw), generation: binary.LittleEndian.Uint32(raw[4:])}
 		in.offset = binary.LittleEndian.Uint64(raw[8:])
-		in.raw = nil
+		in.data = nil
 		if pointer {
 			if in.ref.valid() {
-				target, ok := vm.valueLayouts.typeByID(binary.LittleEndian.Uint32(raw[16:]))
-				if !ok || !target.Equal(lane.item) {
+				// Storage owns a different type table from the image. Compare
+				// the registered target ID, which also verifies nominal identity.
+				target, err := vm.valueLayouts.layoutFor(lane.item)
+				if err != nil {
+					return err
+				}
+				if target.ID != binary.LittleEndian.Uint32(raw[16:]) {
 					return errors.New("invalid pointer target type")
 				}
 			} else {
-				in.count = 0
+				in.length, in.capacity = 0, 0
 			}
 		} else {
 			length := binary.LittleEndian.Uint64(raw[16:])
-			if length > uint64(lane.spec.Limit) {
-				return fmt.Errorf("%w: input %d length %d exceeds limit %d", errInstructionConstraint, i, length, lane.spec.Limit)
+			capacity := length
+			if lane.layout.Shape == types.Slice {
+				capacity = binary.LittleEndian.Uint64(raw[24:])
 			}
-			if lane.layout.Shape == types.Slice && length > binary.LittleEndian.Uint64(raw[24:]) {
-				return errors.New("invalid slice length")
+			if length > capacity || capacity > uint64(^uint(0)>>1) {
+				return errManagedReference
 			}
-			in.count = int(length)
+			in.length, in.capacity = int(length), int(capacity)
 		}
-		in.nilValue = !in.ref.valid() && lane.layout.Primitive != types.PrimitiveString
 		if !in.ref.valid() {
-			if in.count != 0 || in.offset != 0 {
+			if in.capacity != 0 || in.offset != 0 {
 				return errManagedReference
 			}
 			continue
 		}
-		size := uint64(in.count) * uint64(lane.element.Stride)
-		if size > 1<<32-1 || in.offset > 1<<32-1-size {
-			return errManagedReference
-		}
-		stripes[nlocks] = in.ref.slot % managedStripeCount
-		nlocks++
-		for j := 0; j < i; j++ {
-			other := &call.inputs[j]
-			if in.ref != other.ref || size == 0 || other.count == 0 {
-				continue
-			}
-			otherSize := uint64(other.count) * uint64(other.lane.element.Stride)
-			if in.offset >= other.offset+otherSize || other.offset >= in.offset+size {
-				continue
-			}
-			left, right := lane.writable, other.lane.writable
-			if !left && !right {
-				continue
-			}
-			if !plan.snapshot || left && right {
-				return fmt.Errorf("%w: overlapping inputs %d and %d", errInstructionConstraint, j, i)
-			}
-			src, width := in, size
-			if left {
-				src, width = other, otherSize
-			}
-			src.snapshot, err = scratch(nil, width)
-			if err != nil {
-				return err
-			}
-		}
+		stripes = append(stripes, in.ref.slot%managedStripeCount)
 	}
 
 	// Reserve every output before taking a stripe. From the first handler write
@@ -184,7 +176,7 @@ func (vm *vm) executeExtension(f *frame, inst *preparedInstruction) error {
 		err, batch.failure = batch.failure, nil
 		return err
 	}
-	if err := call.invoke(vm.heap, stripes[:nlocks], handler); err != nil {
+	if err := call.invoke(vm.heap, stripes, handler); err != nil {
 		return err
 	}
 	for i, index := range inst.operands.Outputs {
@@ -211,13 +203,14 @@ func (call *instructionCall) invoke(heap *managedHeap, locks []uint32, handler f
 	for _, s := range locks {
 		heap.stripes[s].Lock()
 	}
+	entered := false
 	defer func() {
-		entered := call.live
-		call.live = false
+		call.generation++
 		for i := range call.inputs {
 			in := &call.inputs[i]
-			if entered && in.entry != nil && in.lane.writable {
-				heap.dirtyRegion(in.entry, uint32(in.offset), uint32(len(in.raw)))
+			layout := &in.lane.element
+			if entered && in.entry != nil && (len(layout.References) != 0 || len(layout.Dynamics) != 0 || len(layout.TypeOffsets) != 0) {
+				heap.dirtyRegion(in.entry, uint32(in.offset), uint32(cap(in.data)))
 			}
 		}
 		for _, s := range slices.Backward(locks) {
@@ -239,21 +232,17 @@ func (call *instructionCall) invoke(heap *managedHeap, locks []uint32, handler f
 		if e != nil {
 			return e
 		}
-		size := uint64(in.count) * uint64(in.lane.element.Stride)
-		if in.offset+size > uint64(entry.size) {
+		stride := uint64(in.lane.element.Stride)
+		if in.offset > uint64(entry.size) || stride != 0 && uint64(in.capacity) > (uint64(entry.size)-in.offset)/stride {
 			return errManagedReference
 		}
 		lo := uint64(entry.offset) + in.offset
-		hi := lo + size
+		hi, end := lo+uint64(in.length)*stride, lo+uint64(in.capacity)*stride
 		in.entry = entry
-		in.raw = heap.pageDirectory.Load().pages[entry.page].data[lo:hi:hi]
-		if in.snapshot != nil {
-			copy(in.snapshot, in.raw)
-			in.raw = in.snapshot
-		}
+		in.data = heap.pageDirectory.Load().pages[entry.page].data[lo:hi:end]
 	}
-	call.live = true
-	handler(OpFrame{call: call})
+	entered = true
+	handler(OpFrame{call: call, generation: call.generation})
 	for i := range call.results {
 		if !call.results[i].ready {
 			return fmt.Errorf("native instruction failed: missing result %d", i)

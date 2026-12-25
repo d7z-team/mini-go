@@ -69,12 +69,15 @@ func (l *slotLowerer) sourceStatement(stmt hir.Statement, yielded *[]ir.Operand)
 	owner := l.artifact.Module.Path
 	id := 0
 	for _, site := range stmt.Inline {
+		// Even a generated call with no source position enters the callee's module.
+		caller := owner
+		owner = site.Module
 		if site.Call.Line <= 0 {
 			continue
 		}
 		call := lowerLocation(site.Call)
-		if owner != l.artifact.Module.Path {
-			call.Module = owner
+		if caller != l.artifact.Module.Path {
+			call.Module = caller
 		}
 		key := ir.InlineSite{LocalPrefix: site.LocalPrefix, Parent: id, Function: site.Function, Module: site.Module, Call: call}
 		if l.siteIDs == nil {
@@ -86,7 +89,6 @@ func (l *slotLowerer) sourceStatement(stmt hir.Statement, yielded *[]ir.Operand)
 			id = len(l.symbols.InlineSites)
 			l.siteIDs[key] = id
 		}
-		owner = site.Module
 	}
 	points := make([]ir.Location, len(stmt.SourcePoints))
 	for i, p := range stmt.SourcePoints {

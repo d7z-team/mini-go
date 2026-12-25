@@ -1,204 +1,117 @@
 package optimize
 
 import (
-	"iter"
-
 	"github.com/d7z-team/mini-go/compiler/hir"
+	"github.com/d7z-team/mini-go/compiler/types"
 )
 
-type inlineCandidate struct {
-	parameters []string
-	result     hir.Expression
-}
+const maxLeafNodes = 16
 
-// inlineSmallPureCalls substitutes bounded, single-result expression leaves.
-// Arguments and the callee body must be side-effect free, every parameter is
-// read at most once, and no non-parameter local may escape the callee frame.
-// A compiled revision is immutable, so the resulting dependency is naturally
-// discarded when a hot patch publishes the next revision.
-func inlineSmallPureCalls(functions []hir.Function) ([]hir.Function, map[string]bool) {
-	candidates := make(map[string]inlineCandidate)
-	for _, function := range functions {
-		if function.Assembly || len(function.Upvalues) != 0 || len(function.ResultLocals) != 0 || function.Signature.Variadic ||
-			len(function.Body) != 1 || function.Body[0].Kind != hir.StmtReturn || len(function.Body[0].Results) != 1 ||
-			len(function.Signature.Results) != 1 || len(function.Signature.Params) > len(function.Locals) {
+// inlineSmallPureCalls rewrites the caller's private HIR in postorder.
+// Leaf bodies contain no calls, so substitution cannot expose another call.
+func inlineSmallPureCalls(program *hir.Program) map[string]bool {
+	candidates := make(map[string]*hir.Function)
+	for i := range program.Functions {
+		fn := &program.Functions[i]
+		if len(fn.Upvalues) != 0 || len(fn.ResultLocals) != 0 || fn.Signature.Variadic ||
+			len(fn.Body) != 1 || fn.Body[0].Kind != hir.StmtReturn || len(fn.Body[0].Results) != 1 ||
+			len(fn.Signature.Results) != 1 || len(fn.Signature.Params) > len(fn.Locals) {
 			continue
 		}
-		parameters := make([]string, len(function.Signature.Params))
-		parameterSet := make(map[string]int, len(parameters))
-		for index := range parameters {
-			parameters[index] = function.Locals[index].ID
-			parameterSet[parameters[index]] = index
+		unused := make(map[string]bool, len(fn.Signature.Params))
+		for i := range fn.Signature.Params {
+			unused[fn.Locals[i].ID] = true
 		}
-		uses := make([]int, len(parameters))
-		nodes, safe := inspectInlineExpression(function.Body[0].Results[0], parameterSet, uses)
-		if !safe || nodes > 16 {
-			continue
-		}
-		valid := true
-		for _, count := range uses {
-			if count > 1 {
-				valid = false
-				break
-			}
-		}
-		if valid {
-			candidates[function.ID] = inlineCandidate{parameters: parameters, result: function.Body[0].Results[0]}
+		if n := substitutionCost(&fn.Body[0].Results[0], &program.TypeTable, unused); n > 0 && n <= maxLeafNodes {
+			candidates[fn.ID] = fn
 		}
 	}
 	if len(candidates) == 0 {
-		return functions, nil
+		return nil
 	}
-	changedFunctions := make(map[string]bool)
-	out := append([]hir.Function(nil), functions...)
-	for index := range out {
-		for iteration := 0; iteration < 2; iteration++ {
-			changed := false
-			for statementIndex := range out[index].Body {
-				statement := &out[index].Body[statementIndex]
-				for expression := range statementExpressions(statement) {
-					if rewriteInlineCalls(expression, out[index].ID, candidates) {
-						changed = true
-						changedFunctions[out[index].ID] = true
+	changed := make(map[string]bool)
+	for i := range program.Functions {
+		fn := &program.Functions[i]
+		for j := range fn.Body {
+			for root := range statementExpressions(&fn.Body[j]) {
+				visitPostorder(root, func(e *hir.Expression) {
+					if e.Kind == hir.ExprCallDirect && e.ModulePath == "" && e.ResultCount == 1 &&
+						substituteLeaf(e, candidates[e.Function], &program.TypeTable) {
+						changed[fn.ID] = true
 					}
-				}
-			}
-			if !changed {
-				break
+				})
 			}
 		}
 	}
-	return out, changedFunctions
+	return changed
 }
 
-func inspectInlineExpression(expression hir.Expression, parameters map[string]int, uses []int) (int, bool) {
-	switch expression.Kind {
+// A zero cost rejects expressions that cannot be reordered or skipped.
+// For a callee, unused also limits each parameter to a single read.
+func substitutionCost(e *hir.Expression, table *types.TypeTable, unused map[string]bool) int {
+	switch e.Kind {
 	case hir.ExprLiteral, hir.ExprConst, hir.ExprZero:
+		return 1
 	case hir.ExprLocal:
-		index, ok := parameters[expression.Local]
-		if !ok {
-			return 0, false
+		if unused != nil {
+			if !unused[e.Local] {
+				return 0
+			}
+			delete(unused, e.Local)
 		}
-		uses[index]++
+		return 1
+	case hir.ExprUpvalue, hir.ExprGlobal:
+		if unused != nil {
+			return 0
+		}
+		return 1
 	case hir.ExprUnary:
+		if e.Operator != "+" && e.Operator != "-" && e.Operator != "!" && e.Operator != "^" {
+			return 0
+		}
 	case hir.ExprBinary:
-		if expression.Operator == "/" || expression.Operator == "%" || expression.Operator == "<<" || expression.Operator == ">>" {
-			return 0, false
+		switch e.Operator {
+		case "==", "!=":
+			// Interface comparisons can panic, including inside arrays and structs.
+			if e.Left == nil || e.Right == nil || types.View(table, e.Left.Type).Shape() != types.Primitive ||
+				types.View(table, e.Right.Type).Shape() != types.Primitive {
+				return 0
+			}
+		case "+", "-", "*", "&", "|", "^", "&^", "&&", "||", "<", "<=", ">", ">=":
+		default:
+			return 0
 		}
 	default:
-		return 0, false
+		return 0
 	}
 	nodes := 1
-	for child := range expressionChildren(&expression) {
-		count, ok := inspectInlineExpression(*child, parameters, uses)
-		if !ok {
-			return 0, false
+	for child := range expressionChildren(e) {
+		n := substitutionCost(child, table, unused)
+		if n == 0 {
+			return 0
 		}
-		nodes += count
+		nodes += n
 	}
-	return nodes, true
+	return nodes
 }
 
-func inlineArgumentSafe(expression hir.Expression) bool {
-	switch expression.Kind {
-	case hir.ExprLiteral, hir.ExprConst, hir.ExprZero, hir.ExprLocal, hir.ExprUpvalue, hir.ExprGlobal:
-		return true
-	case hir.ExprUnary, hir.ExprBinary:
-		if expression.Operator == "/" || expression.Operator == "%" || expression.Operator == "<<" || expression.Operator == ">>" {
-			return false
-		}
-		for child := range expressionChildren(&expression) {
-			if !inlineArgumentSafe(*child) {
-				return false
-			}
-		}
-		return true
-	default:
+func substituteLeaf(call *hir.Expression, fn *hir.Function, table *types.TypeTable) bool {
+	if fn == nil || len(fn.Signature.Params) != len(call.Args) {
 		return false
 	}
-}
-
-func rewriteInlineCalls(expression *hir.Expression, owner string, candidates map[string]inlineCandidate) bool {
-	changed := false
-	for child := range expressionChildren(expression) {
-		changed = rewriteInlineCalls(child, owner, candidates) || changed
-	}
-	if expression.Kind != hir.ExprCallDirect || expression.ModulePath != "" || expression.Function == owner || expression.ResultCount != 1 {
-		return changed
-	}
-	candidate, ok := candidates[expression.Function]
-	if !ok || len(candidate.parameters) != len(expression.Args) {
-		return changed
-	}
-	arguments := make(map[string]hir.Expression, len(candidate.parameters))
-	for index, parameter := range candidate.parameters {
-		if !inlineArgumentSafe(expression.Args[index]) {
-			return changed
+	args := make(map[string]*hir.Expression, len(call.Args))
+	for i := range call.Args {
+		if substitutionCost(&call.Args[i], table, nil) == 0 {
+			return false
 		}
-		arguments[parameter] = expression.Args[index]
+		args[fn.Locals[i].ID] = &call.Args[i]
 	}
-	replacement := substituteInlineParameters(cloneExpression(candidate.result), arguments)
-	*expression = replacement
+	result := cloneExpression(fn.Body[0].Results[0])
+	visitPostorder(&result, func(e *hir.Expression) {
+		if e.Kind == hir.ExprLocal {
+			*e = *args[e.Local]
+		}
+	})
+	*call = result
 	return true
-}
-
-func substituteInlineParameters(expression hir.Expression, arguments map[string]hir.Expression) hir.Expression {
-	if expression.Kind == hir.ExprLocal {
-		if argument, ok := arguments[expression.Local]; ok {
-			return cloneExpression(argument)
-		}
-	}
-	for child := range expressionChildren(&expression) {
-		*child = substituteInlineParameters(*child, arguments)
-	}
-	return expression
-}
-
-func expressionChildren(e *hir.Expression) iter.Seq[*hir.Expression] {
-	return func(yield func(*hir.Expression) bool) {
-		for _, child := range [...]*hir.Expression{e.Left, e.Right, e.Operand, e.Bind, e.Body, e.Size, e.Index, e.Start, e.End, e.Max} {
-			if child != nil && !yield(child) {
-				return
-			}
-		}
-		for _, list := range [...][]hir.Expression{e.Args, e.Elements} {
-			for i := range list {
-				if !yield(&list[i]) {
-					return
-				}
-			}
-		}
-		for i := range e.Entries {
-			if !yield(&e.Entries[i].Key) || !yield(&e.Entries[i].Value) {
-				return
-			}
-		}
-		for i := range e.Fields {
-			if !yield(&e.Fields[i].Value) {
-				return
-			}
-		}
-	}
-}
-
-func statementExpressions(s *hir.Statement) iter.Seq[*hir.Expression] {
-	return func(yield func(*hir.Expression) bool) {
-		for i := range s.ValueCases {
-			if !yield(&s.ValueCases[i].Value) {
-				return
-			}
-		}
-		for _, e := range [...]*hir.Expression{&s.Expr, &s.Object, &s.Index} {
-			if e.Kind != "" && !yield(e) {
-				return
-			}
-		}
-		for _, list := range [...][]hir.Expression{s.Results, s.Values, s.Args} {
-			for i := range list {
-				if !yield(&list[i]) {
-					return
-				}
-			}
-		}
-	}
 }

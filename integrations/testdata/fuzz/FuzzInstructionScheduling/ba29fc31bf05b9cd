@@ -1,0 +1,4 @@
+go test fuzz v1
+byte('c')
+uint16(113)
+bool(false)

@@ -1,8 +1,6 @@
 package emit
 
 import (
-	"slices"
-
 	"github.com/d7z-team/mini-go/compiler/hir"
 	"github.com/d7z-team/mini-go/compiler/types"
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
@@ -477,9 +475,7 @@ func instructionBoundaries(code *ir.MicroCode, symbols *ir.FunctionSymbols) map[
 	}
 	var previous ir.InstructionSymbol
 	for _, location := range symbols.Locations {
-		// Adjacent PCs belonging to the very same inline statement are one
-		// source observation point. Keep individual PCs for precise suspension.
-		if len(location.Points) > 0 && (location.Inline == 0 || location.PC != previous.PC+1 || location.Inline != previous.Inline || !slices.Equal(location.Points, previous.Points)) {
+		if len(location.Points) > 0 && !location.ContinuesInline(previous) {
 			boundaries[location.PC] = true
 		}
 		previous = location

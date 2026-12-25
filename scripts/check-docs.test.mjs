@@ -47,13 +47,17 @@ test("documentation checks resolve headings, references and local skill links", 
       "[用法](guide.md#中文-api-1)",
       "[技能](.agents/skills/)",
       "[输入](testdata/sample.md)",
-      "[other]: guide.md#%E4%B8%AD%E6%96%87-api",
+      "[`示例`][Other  Guide]",
+      "[![CI][badge]][ci]",
+      "[other guide]: guide.md#%E4%B8%AD%E6%96%87-api",
+      "[badge]: https://example.com/badge.svg",
+      "[ci]: https://example.com/ci",
       "[outside](https://example.com/)",
       "~~~md",
       "[example](missing.md)",
       "~~~",
       "    [example](missing.md)",
-      "`[example](missing.md)`",
+      "`[example](missing.md)` and `[example][missing]`",
     ].join("\n"),
     "guide.md": "# 中文 `API`\n## 中文 API\n",
     "testdata/sample.md": "[example](missing.md)\n",
@@ -67,7 +71,7 @@ test("documentation checks resolve headings, references and local skill links", 
   await writeFile(path.join(directory, "local.md"), "# 临时生成\n");
   await writeFile(
     path.join(directory, "new.md"),
-    "[x](guide.md#unknown)\n[y]: missing.md\n[escape](../)\n[local](local.md)\n",
+    "[x](guide.md#unknown)\n[y]: missing.md\n[escape](../)\n[local](local.md)\n[![CI][icon]][ci]\n",
   );
   await writeFile(
     path.join(directory, skill),
@@ -81,6 +85,8 @@ test("documentation checks resolve headings, references and local skill links", 
   assert.match(invalid.stderr, /new.md:2: invalid local path/);
   assert.match(invalid.stderr, /new.md:3: invalid local path/);
   assert.match(invalid.stderr, /new.md:4: invalid local path/);
+  assert.match(invalid.stderr, /new.md:5: undefined reference icon/);
+  assert.match(invalid.stderr, /new.md:5: undefined reference ci/);
   assert.match(invalid.stderr, /skill name/);
   assert.match(invalid.stderr, /skill description/);
   await commit({

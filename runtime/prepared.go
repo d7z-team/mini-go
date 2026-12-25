@@ -553,7 +553,7 @@ func prepareInstruction(inst ir.Instruction, cold ...*preparedInstructionData) (
 		out.reflectRead = strings.HasPrefix(string(descriptor.ID), "reflect.value_read_")
 		out.reflectWrite = descriptor.ID == "reflect.value_write"
 		out.implementation = intrinsicImplementations[descriptor.ID]
-		if out.implementation == nil && descriptor.Compute == 0 {
+		if out.implementation == nil {
 			return out, fmt.Errorf("missing implementation for %s", descriptor.ID)
 		}
 	}

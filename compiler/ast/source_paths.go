@@ -28,14 +28,10 @@ func RewriteDeclSourcePaths(decl *Decl, rewrite func(string) string) {
 	case DeclInstruction:
 		d := decl.Instruction
 		rewriteIdentifier(&d.NameID, rewrite)
-		rewriteSpan(&d.Block, rewrite)
 		for _, fields := range [][]Field{d.Params, d.Results} {
 			for i := range fields {
 				rewriteFieldPaths(&fields[i], rewrite)
 			}
-		}
-		for i := range d.Clauses {
-			rewriteExpressionPaths(&d.Clauses[i], rewrite)
 		}
 	case DeclFunc:
 		rewriteFuncPaths(decl.Func, rewrite)
@@ -189,9 +185,6 @@ func rewriteExpressionPaths(expr *Expression, rewrite func(string) string) {
 	for i := range expr.Items {
 		rewriteExpressionPaths(expr.Items[i].Key, rewrite)
 		rewriteExpressionPaths(&expr.Items[i].Value, rewrite)
-	}
-	for i := range expr.AsmBlocks {
-		rewriteBlockPaths(&expr.AsmBlocks[i], rewrite)
 	}
 	if expr.Kind == ExprFunc && expr.Func != nil {
 		rewriteFuncPaths(expr.Func, rewrite)

@@ -18,9 +18,6 @@ func (vm *vm) executeInstruction(task *executionTask, frame *frame, inst *prepar
 }
 
 func (vm *vm) executeInstructionBody(task *executionTask, frame *frame, inst *preparedInstruction) error {
-	if inst.op == preparedCallIntrinsic && inst.primitive != nil && inst.primitive.Compute != 0 && inst.implementation == nil {
-		return fmt.Errorf("VM operation %s is unavailable", inst.primitive.Compute)
-	}
 	if inst.preparedInstructionAux != nil && (inst.reflectRead || inst.reflectWrite) {
 		operand := inst.operands.Inputs[0]
 		var reflected vmValue

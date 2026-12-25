@@ -47,6 +47,10 @@ func (r compiledPackage) Disassemble() (string, error) {
 }
 
 func compileTestPackage(pkg SourcePackage) (compiledPackage, error) {
+	return compileTestPackageAtLevel(pkg, OptimizationDefault)
+}
+
+func compileTestPackageAtLevel(pkg SourcePackage, level OptimizationLevel) (compiledPackage, error) {
 	parsed, diagnostics, err := workspace.ParseOwnedPackageWithLimits(pkg, workspace.Limits{})
 	if err != nil {
 		return compiledPackage{}, err
@@ -54,7 +58,8 @@ func compileTestPackage(pkg SourcePackage) (compiledPackage, error) {
 	if len(diagnostics) != 0 {
 		return compiledPackage{Diagnostics: diagnostics}, nil
 	}
-	return compileParsedPackageWithLimits(context.Background(), parsed, nil, nil, normalizeCompilerLimits(Limits{}), OptimizationDefault, nil, nil)
+	c := workspaceCompiler{request: Request{Context: context.Background(), Limits: normalizeCompilerLimits(Limits{}), Optimization: level}}
+	return c.compileParsedPackage(parsed, nil)
 }
 
 func compileTestSource(modulePath, path, source string) (compiledPackage, error) {

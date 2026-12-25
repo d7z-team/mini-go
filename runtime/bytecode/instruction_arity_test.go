@@ -9,7 +9,7 @@ import (
 )
 
 func TestInstructionOperandArity(t *testing.T) {
-	contracts := []InstructionContract{{Inputs: make([]InstructionInput, 2), Outputs: make([]types.TypeRef, 1)}}
+	contracts := []InstructionContract{{Inputs: make([]types.TypeRef, 2), Outputs: make([]types.TypeRef, 1)}}
 	for _, tc := range []struct {
 		instruction     Instruction
 		inputs, outputs int

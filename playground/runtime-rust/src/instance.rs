@@ -38,7 +38,6 @@ mod host;
 mod initialization_tests;
 pub(crate) mod instructions;
 mod intrinsic;
-pub(crate) use intrinsic::{COMPUTE_IMPLEMENTATIONS, ComputeImplementation};
 pub mod memory;
 mod mutation;
 mod mutex;
@@ -326,6 +325,7 @@ impl Instance {
     }
 
     fn create(program: Arc<Program>, options: &InstanceOptions) -> Result<Self, RuntimeError> {
+        crate::instructions::validate_policy(options.supported_extensions.as_deref())?;
         options.instructions.check(&program.instructions)?;
         let limits = options.limits.normalize()?;
         let clock = options
@@ -1413,7 +1413,7 @@ impl Instance {
                             | "dynamic_type_limit"
                             | "dynamic_type_bytes_limit"
                             | "boundary_limit"
-                            | "instruction_constraint"
+                            | "unavailable_operation"
                     ) || initialization_failed
                     {
                         let foreground = self.foreground == Some(scope);
@@ -1904,19 +1904,6 @@ impl Instance {
             self.running.frames.last_mut().unwrap().pc += 1;
             pc
         };
-        if matches!(
-            function.execution[pc],
-            crate::program::PreparedInstruction::Compute {
-                implementation: None,
-                ..
-            }
-        ) {
-            return Err(RuntimeError::new(
-                "unavailable_operation",
-                &*function.name,
-                "VM operation is unavailable",
-            ));
-        }
         let instruction = function.code.descriptor(pc);
         if let Err(error) = self.begin_micro_instruction(pc) {
             if error.code != "collection_required" {
@@ -2050,19 +2037,6 @@ impl Instance {
                 result = Some(Value::boolean(revision.available_queries[index]))
             }
             Prepared::Intrinsic(intrinsic) => self.execute_intrinsic(intrinsic)?,
-            Prepared::Compute {
-                intrinsic,
-                implementation: Some(implementation),
-            } => {
-                let arguments = self
-                    .running
-                    .pop_values(&self.frame_pool, intrinsic.arity().0)?;
-                result = Some(implementation(self, &arguments)?);
-            }
-            Prepared::Compute {
-                implementation: None,
-                ..
-            } => unreachable!("checked before instruction entry"),
             Prepared::ValueSwitch(index) => {
                 let value = self.running.pop()?;
                 self.running.frames.last_mut().unwrap().pc =

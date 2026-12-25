@@ -1,7 +1,6 @@
 package runtime
 
 import (
-	"encoding/json"
 	"errors"
 	"sync"
 	"testing"
@@ -55,20 +54,10 @@ func TestPreparedLayoutCarriesAggregateChildrenIntoExecutionPlan(t *testing.T) {
 }
 
 func TestPreparedLayoutSharedProgramRunsAcrossInstanceClose(t *testing.T) {
-	decoder := openExecutionVectors(t)
 	var image ir.ExecutionImage
-	for decoder.More() {
-		var vector struct {
-			Name  string          `json:"name"`
-			Image json.RawMessage `json:"image"`
-		}
-		if err := decoder.Decode(&vector); err != nil {
-			t.Fatal(err)
-		}
+	for vector := range executionVectors(t) {
 		if vector.Name == "nested_value_storage" {
-			if err := json.Unmarshal(vector.Image, &image); err != nil {
-				t.Fatal(err)
-			}
+			image = vector.decodeImage(t)
 			break
 		}
 	}

@@ -8,7 +8,12 @@ import type {
   VMOptions,
   ClockSample,
 } from "./types";
-import { executeInstruction, type InstructionSet, type InstructionHandler } from "./instructions";
+import {
+  executeInstruction,
+  InstructionSet,
+  type InstructionHandler,
+  type InstructionLookup,
+} from "./instructions";
 import {
   CONTRACT,
   Kind,
@@ -619,7 +624,7 @@ export class VirtualMachine {
     private readonly clockOffset: bigint,
     readonly maxInputBytes: number,
     readonly maxHostResultBytes: number,
-    private readonly instructions?: InstructionSet,
+    private readonly lookupInstruction: InstructionLookup,
   ) {
     this.options = options;
     this.profileTiming = options.profile === true && options.profileTiming === true;
@@ -705,7 +710,7 @@ export class VirtualMachine {
       initializing: new Set(),
       generation: this.generation,
       program,
-      ...program.bindOperations(options.load?.supportedExtensions, instructions),
+      ...program.bindOperations(options.supportedExtensions, lookupInstruction),
     };
     this.revisions.set(this.generation, this.revision);
     this.maxImageBytes = options.load?.maxImageBytes ?? DEFAULT_MAX_IMAGE_BYTES;
@@ -716,7 +721,7 @@ export class VirtualMachine {
 
   static async create(
     image: Uint8Array,
-    options: VMOptions,
+    config: VMOptions,
     sampleClock?: (
       maxBytes: number,
       maxResultBytes: number,
@@ -724,9 +729,16 @@ export class VirtualMachine {
     instructions?: InstructionSet,
   ): Promise<VirtualMachine> {
     let origin = performance.now();
-    const limits = loadOptions(options);
-    const program = await Program.load(image, limits);
-    const capabilities = new Set(options.capabilities ?? []);
+    // A patch uses the same host policy as the initial load.
+    const options = {
+      ...config,
+      load: loadOptions(config),
+      limits: { ...config.limits },
+      capabilities: [...(config.capabilities ?? [])],
+      ...(config.supportedExtensions && { supportedExtensions: [...config.supportedExtensions] }),
+    };
+    const program = await Program.load(image, options.load);
+    const capabilities = new Set(options.capabilities);
     const unavailable = program.capabilities.find((capability) => !capabilities.has(capability));
     if (unavailable)
       throw new VMError(
@@ -768,11 +780,11 @@ export class VirtualMachine {
     const offset = base - BigInt(Math.floor(origin * 1_000_000));
     const machine = new VirtualMachine(
       program,
-      { ...options, load: limits },
+      options,
       offset,
       maxInputBytes,
       maxHostResultBytes,
-      instructions,
+      InstructionSet.withStandard(instructions),
     );
     if (options.symbols) await machine.loadDebugSymbols(options.symbols);
     return machine;
@@ -2140,7 +2152,7 @@ export class VirtualMachine {
             frames.length <= this.debugStepDepth &&
             (this.debugStepInstruction ||
               !current.revision.debugFunctions ||
-              frames[0]?.locations.length)
+              this.stopLocations(current))
           ) {
             this.debugStepTask = undefined;
             this.stopForDebugging("step", task);
@@ -2161,6 +2173,29 @@ export class VirtualMachine {
     return this.pumpState(this.runnable.length > 0);
   }
 
+  private stopLocations(frame: Frame): DebugLocation[] | undefined {
+    const info = frame.revision.debugFunctions?.get(`${frame.fn.module.path}\0${frame.fn.id}`);
+    const points = info?.locations.get(frame.pc);
+    if (!info || !points) return undefined;
+    const site = info.inline.get(frame.pc);
+    if (!site || site !== info.inline.get(frame.pc - 1)) return points;
+    const previous = info.locations.get(frame.pc - 1);
+    if (
+      previous?.length === points.length &&
+      points.every((point, i) => {
+        const prev = previous[i]!;
+        return (
+          point.module === prev.module &&
+          point.file === prev.file &&
+          point.line === prev.line &&
+          point.column === prev.column
+        );
+      })
+    )
+      return undefined;
+    return points;
+  }
+
   private shouldStopBeforeInstruction(task: Task): boolean {
     if (!this.debugConfigured || !task.frames.length) return false;
     const current = task.frames[task.frames.length - 1]!;
@@ -2171,9 +2206,7 @@ export class VirtualMachine {
       this.debugIgnoreBreakpoint = "";
       return false;
     }
-    const locations = current.revision.debugFunctions
-      .get(`${current.fn.module.path}\0${current.fn.id}`)
-      ?.locations.get(current.pc);
+    const locations = this.stopLocations(current);
     if (
       !locations?.some((location) =>
         this.debugBreakpoints.has(
@@ -2666,11 +2699,6 @@ export class VirtualMachine {
   }
 
   private execute(task: Task, frame: Frame, instruction: PreparedInstruction): void {
-    if (
-      (instruction.opcode === Opcode.find_byte || instruction.opcode === Opcode.sha256_compress) &&
-      !instruction.compute
-    )
-      fail("VM operation is unavailable", instruction.name, "unavailable_operation");
     if (instruction.complexAccess && this.executeComplex(frame, instruction)) return;
     const address = instruction.sliceAddress;
     if (address && !frame.locals[address.local] && !frame.locals[address.index]) {
@@ -3315,12 +3343,13 @@ export class VirtualMachine {
         const plan = instruction.extension!;
         const handler = frame.revision.handlers[plan.id];
         if (!handler || this.faulted)
-          fail("instruction unavailable", plan.key, "unavailable_operation");
+          fail(`instruction unavailable at PC ${frame.pc - 1}`, plan.key, "unavailable_operation");
         try {
           executeInstruction(
             plan,
             handler,
             inputs!,
+            this.storageOwner,
             frame.pc - 1,
             (n) => this.reserveResident(n),
             (values) => this.outputs(frame, instruction.operands.outputs, values),
@@ -3336,14 +3365,6 @@ export class VirtualMachine {
           frame,
           instruction,
           boolValue(frame.fn.module.registry, frame.revision.queries[instruction.queryID!]!),
-        );
-        return;
-      case Opcode.find_byte:
-      case Opcode.sha256_compress:
-        this.outputOne(
-          frame,
-          instruction,
-          instruction.compute!(inputs!, (value) => this.bytesFromSlice(value)),
         );
         return;
       case Opcode.reflect:
@@ -7311,7 +7332,7 @@ export class VirtualMachine {
       initializing: new Set(),
       generation: this.generation + 1,
       program,
-      ...program.bindOperations(this.options.load?.supportedExtensions, this.instructions),
+      ...program.bindOperations(this.options.supportedExtensions, this.lookupInstruction),
     };
     // Preserve global cells whose identity and layout match. New code binds to
     // these cells while active frames keep their old revision.

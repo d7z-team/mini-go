@@ -17,28 +17,11 @@ func singleLocalStore(statement *hir.Statement) (string, *hir.Expression) {
 	return "", nil
 }
 
-func visitValueExpression(expression *hir.Expression, visit func(*hir.Expression) bool) {
-	if !visit(expression) {
-		return
-	}
-	for child := range expressionChildren(expression) {
-		visitValueExpression(child, visit)
-	}
-	for i := range expression.Statements {
-		for child := range statementExpressions(&expression.Statements[i]) {
-			visitValueExpression(child, visit)
-		}
-	}
-}
-
 // Scalar replacement applies only to private, single-definition records whose
 // reads are field projections. Initializer expressions retain source order;
 // address-taking, captures, whole-value copies and field mutation keep records.
 func (facts *functionFacts) scalarizePrivateRecords(table *types.TypeTable) {
 	function := facts.function
-	if function.Assembly {
-		return
-	}
 	candidate := false
 	for i, local := range function.Locals {
 		if i >= len(function.Signature.Params) && types.View(table, local.Type).Shape() == types.Struct {
@@ -69,7 +52,7 @@ func (facts *functionFacts) scalarizePrivateRecords(table *types.TypeTable) {
 			continue
 		}
 		selfReference := false
-		collectExpressionLocalReads(*initializer, func(name string) { selfReference = selfReference || name == local.ID })
+		collectExpressionLocalReads(initializer, func(name string) { selfReference = selfReference || name == local.ID })
 		if selfReference {
 			continue
 		}
@@ -99,7 +82,7 @@ func (facts *functionFacts) scalarizePrivateRecords(table *types.TypeTable) {
 	for i := range function.Body {
 		statement := &function.Body[i]
 		for expression := range statementExpressions(statement) {
-			visitValueExpression(expression, func(expression *hir.Expression) bool {
+			visitPreorder(expression, func(expression *hir.Expression) bool {
 				if expression.Kind == hir.ExprLoadField && expression.Operand != nil && expression.Operand.Kind == hir.ExprLocal {
 					if record := records[expression.Operand.Local]; record != nil {
 						if _, valid := record.byName[expression.Field]; valid {
@@ -128,7 +111,7 @@ func (facts *functionFacts) scalarizePrivateRecords(table *types.TypeTable) {
 	for i := range function.Body {
 		statement := function.Body[i]
 		for expression := range statementExpressions(&statement) {
-			visitValueExpression(expression, func(expression *hir.Expression) bool {
+			visitPreorder(expression, func(expression *hir.Expression) bool {
 				if expression.Kind == hir.ExprLoadField && expression.Operand != nil && expression.Operand.Kind == hir.ExprLocal {
 					if record := records[expression.Operand.Local]; record != nil {
 						field := record.fields[record.byName[expression.Field]]
@@ -166,9 +149,6 @@ func (facts *functionFacts) scalarizePrivateRecords(table *types.TypeTable) {
 
 func (facts *functionFacts) devirtualizeKnownInterfaces(program *hir.Program) {
 	function := facts.function
-	if function.Assembly {
-		return
-	}
 	candidate := false
 	for i, local := range function.Locals {
 		if i >= len(function.Signature.Params) && types.View(&program.TypeTable, local.Type).Shape() == types.Interface {
@@ -211,7 +191,7 @@ func (facts *functionFacts) devirtualizeKnownInterfaces(program *hir.Program) {
 	}
 	for pc := range function.Body {
 		for expression := range statementExpressions(&function.Body[pc]) {
-			visitValueExpression(expression, func(call *hir.Expression) bool {
+			visitPreorder(expression, func(call *hir.Expression) bool {
 				if call.Kind != hir.ExprCallInterface || call.Operand == nil || call.Operand.Kind != hir.ExprLocal || len(call.ResultTypes) != 1 {
 					return true
 				}

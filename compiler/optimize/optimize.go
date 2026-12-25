@@ -8,9 +8,10 @@ import (
 
 	"github.com/d7z-team/mini-go/compiler/constant"
 	"github.com/d7z-team/mini-go/compiler/hir"
+	"github.com/d7z-team/mini-go/compiler/types"
 )
 
-// Level selects the optional HIR pipeline, including call-site inlining at O1 and O2.
+// Level selects the optional HIR pipeline, including call-site inlining at O2.
 type Level uint8
 
 const (
@@ -43,90 +44,77 @@ func ApplyWithProfile(program hir.Program, level Level, imports map[string]Inlin
 		return program, nil
 	}
 	out := program
-	out.Functions = append([]hir.Function(nil), program.Functions...)
-	logicalFunctions := make(map[string]hir.Function, len(program.Functions))
-	for _, function := range program.Functions {
-		logicalFunctions[function.ID] = function
+	out.Functions = slices.Clone(program.Functions)
+	results := make(map[string][]types.TypeRef, len(program.Functions))
+	for i := range program.Functions {
+		fn := &program.Functions[i]
+		results[fn.ID] = fn.Signature.Results
 	}
 	constants := make(map[string]*constant.Value, len(program.Constants))
 	for _, constant := range program.Constants {
 		constants[constant.ID] = constant.Value
 	}
-	analyses := make([]functionFacts, len(out.Functions))
-	for index := range out.Functions {
-		facts := &analyses[index]
-		facts.function = &out.Functions[index]
-		body := cloneStatements(out.Functions[index].Body)
-		optimized, err := optimizeBody(body, constants)
-		if err != nil {
-			return hir.Program{}, fmt.Errorf("function %s: %w", out.Functions[index].ID, err)
-		}
-		out.Functions[index].Body = optimized
-		if level >= LevelFull {
-			body, _ := foldPureBooleanBranches(out.Functions[index].Body)
-			body, _ = propagateAdjacentBooleanLocals(body)
-			out.Functions[index].Body = body
-			if facts.propagateLocalValues(&out.TypeTable) {
-				body, err = optimizeBody(out.Functions[index].Body, constants)
-				if err != nil {
-					return hir.Program{}, fmt.Errorf("function %s: %w", out.Functions[index].ID, err)
-				}
-				out.Functions[index].Body = body
-			}
-			facts.eliminateDeadLocalStores()
-		}
+	var analyses []functionFacts
+	if level == LevelFull {
+		analyses = make([]functionFacts, len(out.Functions))
 	}
-	var leaves map[string]bool
-	if level >= LevelFull {
-		out.Functions, leaves = inlineSmallPureCalls(out.Functions)
-	}
-	inlined := inlineSourceCalls(&out, level, imports, report, profile)
-	if level < LevelFull {
-		for i := range out.Functions {
-			markDirectTailCall(&out.Functions[i], logicalFunctions)
+	for i := range out.Functions {
+		fn := &out.Functions[i]
+		fn.Body = cloneStatements(fn.Body)
+		facts := functionFacts{function: fn}
+		if err := facts.simplifyControlFlow(constants); err != nil {
+			return hir.Program{}, fmt.Errorf("function %s: %w", fn.ID, err)
 		}
+		if level == LevelDefault {
+			markDirectTailCall(fn, results)
+			continue
+		}
+		foldBooleanBranches(fn.Body)
+		if facts.propagateLocalValues(&out.TypeTable) {
+			if err := facts.simplifyControlFlow(constants); err != nil {
+				return hir.Program{}, fmt.Errorf("function %s: %w", fn.ID, err)
+			}
+		}
+		facts.eliminateDeadLocalStores()
+		analyses[i] = facts
 	}
-	if level >= LevelFull {
-		for index := range out.Functions {
-			facts := &analyses[index]
-			facts.function = &out.Functions[index]
-			if inlined[facts.function.ID] || leaves[facts.function.ID] {
-				facts.invalidate()
-				body, err := optimizeBody(facts.function.Body, constants)
-				if err != nil {
-					return hir.Program{}, fmt.Errorf("function %s after inline: %w", facts.function.ID, err)
-				}
-				facts.function.Body = body
+	if level == LevelDefault {
+		return out, nil
+	}
+
+	leaves := inlineSmallPureCalls(&out)
+	inlined := inlineSourceCalls(&out, imports, report, profile)
+	for i := range analyses {
+		facts := &analyses[i]
+		fn := facts.function
+		if inlined[fn.ID] || leaves[fn.ID] {
+			facts.invalidate()
+			if err := facts.simplifyControlFlow(constants); err != nil {
+				return hir.Program{}, fmt.Errorf("function %s after inline: %w", fn.ID, err)
 			}
-			facts.scalarizePrivateRecords(&out.TypeTable)
-			facts.devirtualizeKnownInterfaces(&out)
-			facts.reuseFunctionValues(&out.TypeTable)
-			if foldIntegerComparisons(&out.Functions[index], &out.TypeTable) {
-				facts.invalidate()
-			}
+		}
+		facts.scalarizePrivateRecords(&out.TypeTable)
+		facts.devirtualizeKnownInterfaces(&out)
+		facts.reuseFunctionValues(&out.TypeTable)
+		if foldIntegerComparisons(fn, &out.TypeTable) {
+			facts.invalidate()
+		}
+		facts.propagateLocalValues(&out.TypeTable)
+		if err := facts.simplifyControlFlow(constants); err != nil {
+			return hir.Program{}, fmt.Errorf("function %s after value flow: %w", fn.ID, err)
+		}
+		facts.eliminateDeadLocalStores()
+		markDirectTailCall(fn, results)
+		if facts.scheduleScalarStores(&out.TypeTable) {
 			facts.propagateLocalValues(&out.TypeTable)
-			previous := out.Functions[index].Body
-			body, err := optimizeBody(out.Functions[index].Body, constants)
-			if err != nil {
-				return hir.Program{}, fmt.Errorf("function %s after value flow: %w", out.Functions[index].ID, err)
-			}
-			out.Functions[index].Body = body
-			if len(previous) != len(body) || len(body) != 0 && &previous[0] != &body[0] {
-				facts.invalidate()
-			}
 			facts.eliminateDeadLocalStores()
-			markDirectTailCall(&out.Functions[index], logicalFunctions)
-			if facts.scheduleScalarStores(&out.TypeTable) {
-				facts.propagateLocalValues(&out.TypeTable)
-				facts.eliminateDeadLocalStores()
-			}
 		}
 	}
 	return out, nil
 }
 
-func markDirectTailCall(function *hir.Function, logicalFunctions map[string]hir.Function) {
-	if function == nil || len(function.ResultLocals) != 0 || len(function.Body) == 0 {
+func markDirectTailCall(function *hir.Function, results map[string][]types.TypeRef) {
+	if len(function.ResultLocals) != 0 || len(function.Body) == 0 {
 		return
 	}
 	last := &function.Body[len(function.Body)-1]
@@ -134,20 +122,12 @@ func markDirectTailCall(function *hir.Function, logicalFunctions map[string]hir.
 		return
 	}
 	call := last.Results[0]
-	if call.Kind != hir.ExprCallDirect || call.ResultCount != len(function.Signature.Results) {
+	if call.Kind != hir.ExprCallDirect || call.ModulePath != "" || call.ResultCount != len(function.Signature.Results) {
 		return
 	}
-	if call.ModulePath != "" {
+	target, exists := results[call.Function]
+	if !exists || !slices.Equal(target, function.Signature.Results) {
 		return
-	}
-	target, exists := logicalFunctions[call.Function]
-	if !exists || len(target.Signature.Results) != len(function.Signature.Results) {
-		return
-	}
-	for index := range target.Signature.Results {
-		if target.Signature.Results[index] != function.Signature.Results[index] {
-			return
-		}
 	}
 	last.Kind = hir.StmtTailCallDirect
 	last.Expr = call
@@ -189,26 +169,17 @@ func cloneExpressions(expressions []hir.Expression) []hir.Expression {
 
 func cloneExpression(expression hir.Expression) hir.Expression {
 	out := expression
+	if expression.CallSite != nil {
+		out.CallSite = new(*expression.CallSite)
+	}
 	out.OpSet = slices.Clone(expression.OpSet)
 	out.Statements = cloneStatements(expression.Statements)
-	for _, child := range []struct {
-		target **hir.Expression
-		source *hir.Expression
-	}{
-		{&out.Left, expression.Left},
-		{&out.Right, expression.Right},
-		{&out.Operand, expression.Operand},
-		{&out.Bind, expression.Bind},
-		{&out.Body, expression.Body},
-		{&out.Size, expression.Size},
-		{&out.Index, expression.Index},
-		{&out.Start, expression.Start},
-		{&out.End, expression.End},
-		{&out.Max, expression.Max},
+	for _, child := range [...]**hir.Expression{
+		&out.Left, &out.Right, &out.Operand, &out.Bind, &out.Body,
+		&out.Size, &out.Index, &out.Start, &out.End, &out.Max,
 	} {
-		if child.source != nil {
-			cloned := cloneExpression(*child.source)
-			*child.target = &cloned
+		if *child != nil {
+			*child = new(cloneExpression(**child))
 		}
 	}
 	out.Args = cloneExpressions(expression.Args)
@@ -232,30 +203,33 @@ func cloneExpression(expression hir.Expression) hir.Expression {
 	return out
 }
 
-func optimizeBody(body []hir.Statement, constants map[string]*constant.Value) ([]hir.Statement, error) {
-	original, modified := body, false
+// Each pass compacts the function's private statement slice in place. A jump
+// can also change the graph without changing the length of the body.
+func (facts *functionFacts) simplifyControlFlow(constants map[string]*constant.Value) error {
+	body := facts.function.Body
+	if _, err := labelIndexes(body); err != nil {
+		return err
+	}
 	limit := len(body)*2 + 8
-	for iteration := 0; iteration < limit; iteration++ {
-		if _, err := labelIndexes(body); err != nil {
-			return nil, err
-		}
-		changed := false
-		var passChanged bool
-		body, passChanged = foldConstantBranches(body, constants)
-		changed = changed || passChanged
+	for range limit {
+		var changed, passChanged bool
+		body, changed = foldConstantBranches(body, constants)
 		body, passChanged = coalesceLabels(body)
 		changed = changed || passChanged
 		body, passChanged = simplifyBranchFallthrough(body)
 		changed = changed || passChanged
-		var err error
-		body, passChanged, err = threadJumps(body)
+		labels, err := labelIndexes(body)
 		if err != nil {
-			return nil, err
+			return err
+		}
+		passChanged, err = threadJumps(body, labels)
+		if err != nil {
+			return err
 		}
 		changed = changed || passChanged
-		body, passChanged, err = retainReachable(body)
+		body, passChanged, err = retainReachable(body, labels)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		changed = changed || passChanged
 		body, passChanged = removeRedundantJumps(body)
@@ -263,25 +237,24 @@ func optimizeBody(body []hir.Statement, constants map[string]*constant.Value) ([
 		body, passChanged = removeUnreferencedLabels(body)
 		changed = changed || passChanged
 		if !changed {
-			if !modified {
-				return original, nil
-			}
-			return body, nil
+			clear(facts.function.Body[len(body):])
+			facts.function.Body = body
+			return nil
 		}
-		modified = true
+		facts.invalidate()
 	}
-	return nil, errors.New("control-flow optimization did not converge")
+	return errors.New("control-flow optimization did not converge")
 }
 
 func foldConstantBranches(body []hir.Statement, constants map[string]*constant.Value) ([]hir.Statement, bool) {
-	out := make([]hir.Statement, 0, len(body))
+	out := body[:0]
 	var pending []hir.Location
 	changed := false
 	for _, statement := range body {
 		if statement.Kind == hir.StmtJumpIf {
-			if value, ok := constantBool(statement.Expr, constants); ok {
+			if value := booleanValue(&statement.Expr, constants); value != nil {
 				changed = true
-				if value != statement.BranchNegated {
+				if (value.Text == "true") != statement.BranchNegated {
 					statement.Kind = hir.StmtJump
 					statement.BranchNegated = false
 					statement.Expr = hir.Expression{}
@@ -306,7 +279,7 @@ func foldConstantBranches(body []hir.Statement, constants map[string]*constant.V
 // simplifyBranchFallthrough changes only the polarity of the conditional edge.
 // Inverting a comparison operator would be incorrect for unordered floats.
 func simplifyBranchFallthrough(body []hir.Statement) ([]hir.Statement, bool) {
-	out := make([]hir.Statement, 0, len(body))
+	out := body[:0]
 	changed := false
 	for index := 0; index < len(body); index++ {
 		statement := body[index]
@@ -327,28 +300,9 @@ func simplifyBranchFallthrough(body []hir.Statement) ([]hir.Statement, bool) {
 	return out, changed
 }
 
-func constantBool(expression hir.Expression, constants map[string]*constant.Value) (bool, bool) {
-	var raw *constant.Value
-	switch expression.Kind {
-	case hir.ExprLiteral:
-		raw = expression.Value
-	case hir.ExprConst:
-		raw = expression.Value
-		if raw == nil {
-			raw = constants[expression.ConstantID]
-		}
-	default:
-		return false, false
-	}
-	if raw == nil || raw.Kind() != constant.Boolean {
-		return false, false
-	}
-	return raw.Text == "true", true
-}
-
 func coalesceLabels(body []hir.Statement) ([]hir.Statement, bool) {
 	aliases := make(map[string]string)
-	out := make([]hir.Statement, 0, len(body))
+	out := body[:0]
 	changed := false
 	for _, statement := range body {
 		if statement.Kind == hir.StmtLabel && len(out) != 0 && out[len(out)-1].Kind == hir.StmtLabel {
@@ -367,40 +321,26 @@ func coalesceLabels(body []hir.Statement) ([]hir.Statement, bool) {
 		if out[index].Kind != hir.StmtJump && out[index].Kind != hir.StmtJumpIf && out[index].Kind != hir.StmtTypeDispatch && out[index].Kind != hir.StmtSwitchValue {
 			continue
 		}
-		for {
-			target, exists := aliases[out[index].Label]
-			if !exists {
-				break
-			}
+		if target, ok := aliases[out[index].Label]; ok {
 			out[index].Label = target
 		}
 		for i := range out[index].TypeCases {
-			for {
-				target, exists := aliases[out[index].TypeCases[i].Label]
-				if !exists {
-					break
-				}
-				out[index].TypeCases[i].Label = target
+			c := &out[index].TypeCases[i]
+			if target, ok := aliases[c.Label]; ok {
+				c.Label = target
 			}
 		}
 		for i := range out[index].ValueCases {
-			for {
-				target, exists := aliases[out[index].ValueCases[i].Label]
-				if !exists {
-					break
-				}
-				out[index].ValueCases[i].Label = target
+			c := &out[index].ValueCases[i]
+			if target, ok := aliases[c.Label]; ok {
+				c.Label = target
 			}
 		}
 	}
 	return out, true
 }
 
-func threadJumps(body []hir.Statement) ([]hir.Statement, bool, error) {
-	labels, err := labelIndexes(body)
-	if err != nil {
-		return nil, false, err
-	}
+func threadJumps(body []hir.Statement, labels map[string]int) (bool, error) {
 	changed := false
 	for index := range body {
 		if body[index].Kind != hir.StmtJump && body[index].Kind != hir.StmtJumpIf {
@@ -411,7 +351,7 @@ func threadJumps(body []hir.Statement) ([]hir.Statement, bool, error) {
 		for {
 			labelIndex, exists := labels[target]
 			if !exists {
-				return nil, false, fmt.Errorf("jump references unknown label %q", target)
+				return false, fmt.Errorf("jump references unknown label %q", target)
 			}
 			if _, cycle := seen[target]; cycle {
 				break
@@ -431,16 +371,12 @@ func threadJumps(body []hir.Statement) ([]hir.Statement, bool, error) {
 			changed = true
 		}
 	}
-	return body, changed, nil
+	return changed, nil
 }
 
-func retainReachable(body []hir.Statement) ([]hir.Statement, bool, error) {
+func retainReachable(body []hir.Statement, labels map[string]int) ([]hir.Statement, bool, error) {
 	if len(body) == 0 {
 		return body, false, nil
-	}
-	labels, err := labelIndexes(body)
-	if err != nil {
-		return nil, false, err
 	}
 	reachable := make([]bool, len(body))
 	queue := []int{0}
@@ -485,7 +421,7 @@ func retainReachable(body []hir.Statement) ([]hir.Statement, bool, error) {
 			queue = append(queue, index+1)
 		}
 	}
-	out := make([]hir.Statement, 0, len(body))
+	out := body[:0]
 	for index, statement := range body {
 		if reachable[index] {
 			out = append(out, statement)
@@ -507,7 +443,7 @@ func removeRedundantJumps(body []hir.Statement) ([]hir.Statement, bool) {
 			}
 		}
 	}
-	return removeStatements(body, remove, true)
+	return removeStatements(body, remove)
 }
 
 func removeUnreferencedLabels(body []hir.Statement) ([]hir.Statement, bool) {
@@ -530,19 +466,17 @@ func removeUnreferencedLabels(body []hir.Statement) ([]hir.Statement, bool) {
 			remove[index] = !keep
 		}
 	}
-	return removeStatements(body, remove, true)
+	return removeStatements(body, remove)
 }
 
-func removeStatements(body []hir.Statement, remove []bool, transferPoints bool) ([]hir.Statement, bool) {
-	out := make([]hir.Statement, 0, len(body))
+func removeStatements(body []hir.Statement, remove []bool) ([]hir.Statement, bool) {
+	out := body[:0]
 	var pending []hir.Location
 	changed := false
 	for index, statement := range body {
-		if index < len(remove) && remove[index] {
+		if remove[index] {
 			changed = true
-			if transferPoints {
-				pending = appendUniqueLocations(pending, statement.SourcePoints)
-			}
+			pending = appendUniqueLocations(pending, statement.SourcePoints)
 			continue
 		}
 		if len(pending) != 0 {

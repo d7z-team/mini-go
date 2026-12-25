@@ -85,9 +85,6 @@ func walkNodes(program *Program, block *BlockStmt, visitExpr func(*Expression) b
 		if visitSpan != nil {
 			visitSpan(expr.NodeID, expr.Span)
 		}
-		for i := range expr.AsmBlocks {
-			walkBlock(&expr.AsmBlocks[i])
-		}
 		walkType(expr.Type)
 		walkExpr(expr.Left)
 		walkExpr(expr.Right)
@@ -202,12 +199,9 @@ func walkNodes(program *Program, block *BlockStmt, visitExpr func(*Expression) b
 		}
 		if d := decl.Instruction; d != nil && (measure != nil || decl.Kind == DeclInstruction) {
 			if measure != nil {
-				measure(256, d.NameID.Text, d.NameID.Span.Start.File, d.NameID.Span.End.File, d.Block.Start.File, d.Block.End.File)
+				measure(256, d.NameID.Text, d.NameID.Span.Start.File, d.NameID.Span.End.File)
 			}
 			walkFields(d.Params, d.Results)
-			for i := range d.Clauses {
-				walkExpr(&d.Clauses[i])
-			}
 		}
 		if measure != nil {
 			measure(128, string(decl.Kind))

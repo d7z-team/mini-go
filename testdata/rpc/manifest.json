@@ -56,25 +56,25 @@
       "oracle": "MRPC catalog and generator"
     },
     "images/call.json.gz": {
-      "sha256": "90ef5e52682140e7c596fad75ff002628158bd778e070ec3a25ea9e65380cf35",
+      "sha256": "5d12866b668a65321c505977cdc90b79c03fd90b050ac2558d23597bd7d15324",
       "kind": "image",
       "source": "source/call",
       "oracle": "independent Go and Rust execution",
-      "compiler_id": "45a8de6a4c807aaa71a85965958b485d9325d6ea1dc51250c76c49f6ed43a29a"
+      "compiler_id": "85f92a14d8676c0a6ccbb201873d5100a5b3986ab77ef259bab076ff642c26bb"
     },
     "images/provider-patch.json.gz": {
-      "sha256": "130ff7359f3877ac2ab54164ab8c2255b1b414af583156875dfdc0e4cbba8816",
+      "sha256": "067cc9b2df678fa305544ca5ad2e19e6ba6d30a9caf65a19557e44917df09302",
       "kind": "image",
       "source": "source/provider",
       "oracle": "unoptimized revision with the same RPC contract",
-      "compiler_id": "45a8de6a4c807aaa71a85965958b485d9325d6ea1dc51250c76c49f6ed43a29a"
+      "compiler_id": "85f92a14d8676c0a6ccbb201873d5100a5b3986ab77ef259bab076ff642c26bb"
     },
     "images/provider.json.gz": {
-      "sha256": "38108c8c6ab6bea5f8bb301e424a58891d09e2ded49fe13a45e1b0501848c0c9",
+      "sha256": "a3ba39712d90eb522c352e4dcee46ee6217a6181b1b6745c22450a182f267cde",
       "kind": "image",
       "source": "source/provider",
       "oracle": "independent Go and Rust execution",
-      "compiler_id": "45a8de6a4c807aaa71a85965958b485d9325d6ea1dc51250c76c49f6ed43a29a"
+      "compiler_id": "85f92a14d8676c0a6ccbb201873d5100a5b3986ab77ef259bab076ff642c26bb"
     },
     "package.json": {
       "sha256": "609158e6c5fbc237939fa3ddf7faab80ab690bdc0c8d584414a885130103c4e8",
@@ -229,14 +229,14 @@
     "stdlib/src/goimpl/bytealg/compare_generic.mgo": "cb48683d13e61af42a9043983218ee2e60b5157e8d5b7c3c9bfcbb935ad1b861",
     "stdlib/src/goimpl/bytealg/count_generic.mgo": "13c0a0b6211eb47288a1b0e1ddf5b140b430ffefa17e1f601c062dc48a53771f",
     "stdlib/src/goimpl/bytealg/index_generic.mgo": "1e47df67f805085dc274d6cf1733d4b6c5654eadbe160b548cf220708bf4e3ae",
-    "stdlib/src/goimpl/bytealg/indexbyte_generic.mgo": "3d6037dc387ea75349d7a981fae071ca154688c348cd97fa362eb5f6cb384c82",
+    "stdlib/src/goimpl/bytealg/indexbyte_generic.mgo": "50417ac5a5830cfefc72d901f471e3f1ff20e27941b027302d365a6c9002eee5",
     "stdlib/src/goimpl/bytealg/lastindexbyte_generic.mgo": "632273eb2537352d9c14c6f37bf531bf95ff98431e212a24ce3777f436331c2d",
     "stdlib/src/goimpl/byteorder/byteorder.mgo": "c31dade373ba9a6970fdec0943cdf95b2a8ae1f0e057fdd581e50165aca26fbb",
     "stdlib/src/goimpl/chacha8rand/chacha8.mgo": "9311de3d5c6bb3d40d27fdba11c9c5e319eb393a38617fe1643488a5cfd237a8",
     "stdlib/src/goimpl/chacha8rand/chacha8_generic.mgo": "ce916a4159467170a5cfdf0834c63a1cca54c84b4709dae881e427fbafaff78e",
     "stdlib/src/goimpl/crypto/constanttime/constant_time.mgo": "55f074c5d6f9661c672f803c0a3bc285e0392e4d5b15d812a7ad07aeb82f8959",
     "stdlib/src/goimpl/crypto/fips140/hmac/hmac.mgo": "ddef95cb54f96db3eb9839f7ccaf6fba43192df541300cd13c8bc38e4e801cb9",
-    "stdlib/src/goimpl/crypto/fips140/sha256/block.mgo": "fb287fd81bc9e1eefc717cff07d1b923bc25b301c9482283af28317a89ea09b7",
+    "stdlib/src/goimpl/crypto/fips140/sha256/block.mgo": "d464f987e9bce38f042e6510cae317d356e7b508d7c4c813112c4bcb7a219506",
     "stdlib/src/goimpl/crypto/fips140/sha256/sha256.mgo": "f4bdc9dc2ea6743b665218c72d0728db773327282e92c249576e8bfa223f5328",
     "stdlib/src/goimpl/crypto/fips140/sha256/sha256block.mgo": "eb49287421c308743473db444fff531f65231f1c5d8ecbc48b6b4ca1441975ec",
     "stdlib/src/goimpl/crypto/fips140/subtle/constant_time.mgo": "e5b60a2d6e8fe807218a409ff72549a823e1b1383c14080b5429ea428119984c",
@@ -518,6 +518,7 @@
     "stdlib/src/unsafe/unsafe.mgo": "20921b0cd4ed917bd270cd7cc00d146f8cbe6262e3581fd058e66ceea813aa02",
     "stdlib/src/uuid/uuid.mgo": "610680f0d0bcedc59a6a068081d898d06318a9a435dc4fe20ac78789086517ad",
     "stdlib/src/uuid/uuid_test.mgo": "03958208158da2d7d63957cba9f1fb9d825e5cf08e4e0f2d94e7dee61f33f979",
-    "stdlib/src/vm/asm/asm.mgo": "969d7ae15fc089d5a9af06cc08234e214e2cdf2fb67e20821bbc0b75eb66f043"
+    "stdlib/src/vm/asm/asm.mgo": "b13053b961026af27b77c82da72177a11034faabbdae179ac6b2ca23401e1620",
+    "stdlib/src/vm/asm/ops/ops.mgo": "cffc50936b3d2ffc3f35135abb1d459bb48c03269cbe6f0306c6fc59a2c197fa"
   }
 }

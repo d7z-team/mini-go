@@ -6,6 +6,7 @@
 
 - [workspace](compiler/workspace/) 将逻辑文件映射到本地路径，区分项目文档与可导入的全部源码。构建按目标和依赖选择源码与嵌入资源。
 - [compiler](compiler/) 从输入快照生成执行镜像。类型语义归 [types](compiler/types/)，镜像和调试符号的格式归 [bytecode](runtime/bytecode/)。
+- [extension.Set](extension/extension.go) 装配源码、[库指令](USAGE.md#依赖库指令)和宿主服务。[标准指令](stdlib/src/vm/asm/ops/)与第三方指令都由定义包声明，镜像记录契约，宿主提供实现。
 - [Go](runtime/)、[Rust](playground/runtime-rust/README.md) 和 [TypeScript](playground/runtime-typescript/README.md) 加载同一格式的[镜像](USAGE.md#导出执行镜像)。独立符号通过 `program_hash` 匹配镜像。
 
 ## 编辑与调试
@@ -28,9 +29,7 @@
 通过 [`StartMain` 或 `CallMain`](runtime/instance_call.go) 启动的程序在 `main` 返回时停止实例内其余任务。
 [实例关闭](USAGE.md#加载与关闭)停止准入、取消活动 scope 并等待清理。共享的 Host、Executor 和连接由创建方最后关闭。
 
-[extension.Set](extension/extension.go) 独立装配源码、[库指令](USAGE.md#依赖库指令)和宿主服务。
-镜像携带指令契约，宿主提供处理器。实例按代码版本保存绑定和能力查询结果。
-
+实例按加载策略和实例策略为每个代码版本绑定指令，`asm.Has` 查询当前执行版本的可用指令。
 [热更新](USAGE.md#热更新)在安全点切换实例代码，已有执行继续使用原版本。
 同标识、同类型的全局变量复用存储，旧代码按引用回收。[服务替换](RPC.md#服务替换与关闭)由路由层单独处理。
 

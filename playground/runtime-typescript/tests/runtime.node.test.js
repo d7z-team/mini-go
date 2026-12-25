@@ -217,9 +217,9 @@ test("Node runtime enforces budgets and publishes hot patches atomically", async
 test("the instance selects its supported assembly paths after a patch", async (t) => {
   for (const [supportedExtensions, expected] of [
     [[], 17n],
-    [["find_byte"], 2n],
-    [["sha256_compress"], 66n],
-    [["sha256_compress", "find_byte"], 41n],
+    [["vm/asm/ops#find_byte@1"], 2n],
+    [["vm/asm/ops#sha256_compress@1"], 66n],
+    [["vm/asm/ops#sha256_compress@1", "vm/asm/ops#find_byte@1"], 41n],
   ]) {
     const vm = await createRuntime(runtimeVector("stdlib_asm_dispatch", 0).bytes, {
       load: { supportedExtensions },

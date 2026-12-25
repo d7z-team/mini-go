@@ -159,7 +159,7 @@ func renderPackage(pkg Package, packages map[string]Package, filePath string, ta
 	for _, section := range []struct {
 		title string
 		kind  string
-	}{{"Constants", "const"}, {"Variables", "var"}, {"Functions", "func"}, {"Types", "type"}} {
+	}{{"Constants", "const"}, {"Variables", "var"}, {"Functions", "func"}, {"Instructions", "asm op"}, {"Types", "type"}} {
 		var symbols []Symbol
 		for _, symbol := range public {
 			if symbol.Kind == section.kind {

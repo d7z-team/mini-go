@@ -41,11 +41,11 @@ func validateMicroCode(code *MicroCode, constants []Constant, locals []Local, va
 		if err != nil {
 			return err
 		}
-		if inst.Op == OpExtension {
-			c := contracts[inst.Payload.(ExtensionPayload).Index]
-			if instruction.Mode != 0 || instruction.Cost != c.Cost {
-				return fmt.Errorf("instruction %d: invalid mode or cost for %s", pc, c.Key)
-			}
+		if inst.Op == OpExtension && instruction.Mode != 0 {
+			return fmt.Errorf("instruction %d: invalid extension mode", pc)
+		}
+		if instruction.Cost != 1 && inst.Op == OpExtension {
+			return fmt.Errorf("instruction %d: invalid cost for %s", pc, inst.Op)
 		}
 		operands := code.Operands[instruction.Operands]
 		if len(operands.Inputs) != inputCount || len(operands.Outputs) != outputCount {

@@ -65,6 +65,28 @@ func TestLabelLocationsShareTheFollowingExecutablePC(t *testing.T) {
 	}
 }
 
+func TestInlineSourceOwnerAcrossGeneratedCall(t *testing.T) {
+	_, symbols, err := LowerUnvalidatedWithSymbols(hir.Program{
+		ModulePath: "app", Package: "main",
+		Functions: []hir.Function{{ID: "fn.main", Body: []hir.Statement{{
+			Kind: hir.StmtReturn,
+			Inline: []hir.InlineSite{
+				{Module: "lib", Function: "fn.wrapper", LocalPrefix: ".inline.1."},
+				{Module: "util", Function: "fn.work", LocalPrefix: ".inline.2.", Call: hir.Location{File: "lib.mgo", Line: 2}},
+			},
+			SourcePoints: []hir.Location{{File: "util.mgo", Line: 4}},
+		}}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fn := symbols.Functions[0]
+	if len(fn.InlineSites) != 1 || fn.InlineSites[0].Call.Module != "lib" ||
+		len(fn.Locations) != 1 || len(fn.Locations[0].Points) != 1 || fn.Locations[0].Points[0].Module != "util" {
+		t.Fatalf("inline source ownership: %+v", fn)
+	}
+}
+
 func TestLowerLogicalBinaryUsesShortCircuitControlFlow(t *testing.T) {
 	left := hir.Expression{Kind: hir.ExprLiteral, Type: testHIRType("Bool"), Value: constant.Scalar(`false`)}
 	right := hir.Expression{Kind: hir.ExprCallDirect, Function: "fn.fail", ResultCount: 1}

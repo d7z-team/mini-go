@@ -484,26 +484,18 @@ func (t *DescriptorTables) Payload(op Opcode, index uint32) (Payload, error) {
 			return nil, nil
 		}
 	case Opcode(68):
-		if index == 0 {
-			return nil, nil
+		if uint64(index) < uint64(len(t.SwitchValue)) {
+			return t.SwitchValue[index], nil
 		}
 	case Opcode(69):
 		if index == 0 {
 			return nil, nil
 		}
 	case Opcode(70):
-		if uint64(index) < uint64(len(t.SwitchValue)) {
-			return t.SwitchValue[index], nil
+		if index == 0 {
+			return nil, nil
 		}
 	case Opcode(71):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(72):
-		if index == 0 {
-			return nil, nil
-		}
-	case Opcode(73):
 		if uint64(index) < uint64(len(t.Extension)) {
 			return t.Extension[index], nil
 		}

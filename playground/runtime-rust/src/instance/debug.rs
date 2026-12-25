@@ -152,6 +152,25 @@ impl Default for DebugState {
     }
 }
 
+impl PreparedFunction {
+    fn is_source_stop(&self, pc: usize) -> bool {
+        let Some(points) = self.locations.get(pc).filter(|points| !points.is_empty()) else {
+            return false;
+        };
+        let Some(site) = self.inline_at_pc.get(&pc) else {
+            return true;
+        };
+        if pc == 0 || self.inline_at_pc.get(&(pc - 1)) != Some(site) {
+            return true;
+        }
+        let previous = &self.locations[pc - 1];
+        points.len() != previous.len()
+            || points.iter().zip(previous).any(|(a, b)| {
+                a.module != b.module || a.file != b.file || a.line != b.line || a.column != b.column
+            })
+    }
+}
+
 impl Instance {
     pub fn set_break_on_panic(&mut self, enabled: bool) -> Result<(), RuntimeError> {
         if self.closed {
@@ -212,6 +231,9 @@ impl Instance {
         self.debug.breakpoint_pcs.clear();
         for function in &self.revision.program.function_table {
             for (pc, locations) in function.locations.iter().enumerate() {
+                if !function.is_source_stop(pc) {
+                    continue;
+                }
                 if locations.iter().any(|point| {
                     self.debug
                         .breakpoints
@@ -434,7 +456,8 @@ impl Instance {
         if let Some((mode, previous)) = &self.debug.resume {
             let progressed = self.debug.resumed_instructions != 0;
             let same_task = previous.reference.task == info.reference.task;
-            let mapped = !info.locations.is_empty() || frame.revision.program.symbols().is_none();
+            let mapped = frame.revision.program.symbols().is_none()
+                || frame.prepared.is_source_stop(frame.pc);
             let stepped = progressed
                 && same_task
                 && match mode {
@@ -488,19 +511,15 @@ impl Instance {
                     .entry(info.scope)
                     .or_default() += 1;
             } else {
-                let function = frame
-                    .revision
-                    .program
-                    .function(&info.module, &info.function)
-                    .unwrap();
-                let opcode = match &function.execution[info.pc] {
+                // Inline frames own the source location, the physical frame owns the PC.
+                let opcode = match &frame.prepared.execution[frame.pc] {
                     crate::program::PreparedInstruction::Extension(id) => {
                         frame.revision.program.instructions[*id]
                             .contract
                             .key
                             .clone()
                     }
-                    _ => function.opcodes[info.pc].to_owned(),
+                    _ => frame.prepared.opcodes[frame.pc].to_owned(),
                 };
                 self.debug.samples.insert(
                     key,

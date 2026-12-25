@@ -15,7 +15,7 @@ import (
 )
 
 type vm struct {
-	instructions                 *InstructionSet
+	extraInstructions            map[string]InstructionBinding
 	deferGroupsMu                sync.Mutex
 	deferGroups                  map[guestRef]*deferGroup
 	leaseMu                      sync.Mutex
@@ -190,7 +190,7 @@ func isScopePolicyError(err error) bool {
 		return true
 	}
 	var resourceLimit ResourceLimitError
-	return errors.As(err, &resourceLimit) || errors.Is(err, errInstructionConstraint)
+	return errors.As(err, &resourceLimit) || errors.Is(err, errInstructionUnavailable)
 }
 
 // BlockedContext describes one task that cannot make internal progress.
@@ -292,22 +292,31 @@ func (p *Program) newVM(options InstanceOptions, origin time.Time) (*vm, error) 
 	if entropy == nil {
 		entropy = cryptorand.Reader
 	}
+	var extra map[string]InstructionBinding
+	if options.Instructions != nil {
+		extra = options.Instructions.bindings
+		for key := range standardInstructions.bindings {
+			if _, duplicate := extra[key]; duplicate {
+				return nil, fmt.Errorf("duplicate instruction %q", key)
+			}
+		}
+	}
 	machine := &vm{
-		instructions:   options.Instructions,
-		referenceSeed:  maphash.MakeSeed(),
-		limits:         limits,
-		profileOptions: options.GuestProfile,
-		taskObserver:   options.taskObserver,
-		debugger:       options.Debugger,
-		maxSteps:       limits.MaxSteps,
-		wake:           make(chan struct{}, 1),
-		ownerWake:      make(chan struct{}, 1),
-		clock:          clock,
-		entropy:        entropy,
-		entropyGate:    make(chan struct{}, 1),
-		timers:         make(map[*waitableResource]*runtimeTimer),
-		heap:           newManagedHeap(),
-		valueLayouts:   newPreparedLayoutRegistry(),
+		extraInstructions: extra,
+		referenceSeed:     maphash.MakeSeed(),
+		limits:            limits,
+		profileOptions:    options.GuestProfile,
+		taskObserver:      options.taskObserver,
+		debugger:          options.Debugger,
+		maxSteps:          limits.MaxSteps,
+		wake:              make(chan struct{}, 1),
+		ownerWake:         make(chan struct{}, 1),
+		clock:             clock,
+		entropy:           entropy,
+		entropyGate:       make(chan struct{}, 1),
+		timers:            make(map[*waitableResource]*runtimeTimer),
+		heap:              newManagedHeap(),
+		valueLayouts:      newPreparedLayoutRegistry(),
 	}
 	if limits.MaxGuestBytes > 0 {
 		machine.heap.maxGuestBytes = uint64(limits.MaxGuestBytes)

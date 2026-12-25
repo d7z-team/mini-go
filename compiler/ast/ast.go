@@ -116,15 +116,12 @@ type TypeDecl struct {
 }
 
 type InstructionDecl struct {
-	NameID  Identifier   `json:"name_identifier"`
-	Params  []Field      `json:"params,omitempty"`
-	Results []Field      `json:"results,omitempty"`
-	Clauses []Expression `json:"clauses,omitempty"`
-	Block   source.Span  `json:"block"`
+	NameID  Identifier `json:"name_identifier"`
+	Params  []Field    `json:"params,omitempty"`
+	Results []Field    `json:"results,omitempty"`
 }
 
 type FuncDecl struct {
-	Assembly   bool        `json:"assembly,omitempty"`
 	NodeID     NodeID      `json:"node_id,omitempty"`
 	Name       string      `json:"name"`
 	NameID     Identifier  `json:"name_identifier,omitempty"`
@@ -213,7 +210,6 @@ const (
 	StmtExpr    StmtKind = "expr"
 	StmtAssign  StmtKind = "assign"
 	StmtReturn  StmtKind = "return"
-	StmtYield   StmtKind = "yield"
 	StmtIf      StmtKind = "if"
 	StmtFor     StmtKind = "for"
 	StmtRange   StmtKind = "range"
@@ -285,7 +281,6 @@ const (
 	ExprBinary      ExprKind = "binary"
 	ExprCall        ExprKind = "call"
 	ExprInstruction ExprKind = "instruction"
-	ExprAssembly    ExprKind = "assembly"
 	ExprSelector    ExprKind = "selector"
 	ExprIndex       ExprKind = "index"
 	ExprIndexList   ExprKind = "index_list"
@@ -301,11 +296,10 @@ const (
 )
 
 type Expression struct {
-	AsmBlocks []BlockStmt `json:"asm_blocks,omitempty"`
-	NodeID    NodeID      `json:"node_id,omitempty"`
-	Kind      ExprKind    `json:"kind,omitempty"`
-	Span      source.Span `json:"span,omitempty"`
-	Name      string      `json:"name,omitempty"`
+	NodeID NodeID      `json:"node_id,omitempty"`
+	Kind   ExprKind    `json:"kind,omitempty"`
+	Span   source.Span `json:"span,omitempty"`
+	Name   string      `json:"name,omitempty"`
 	// FunctionModule/FunctionID bind compiler-generated references to their
 	// definition. Source parsing never creates these fields.
 	FunctionModule string       `json:"function_module,omitempty"`

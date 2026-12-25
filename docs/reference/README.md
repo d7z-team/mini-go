@@ -74,3 +74,4 @@
 - [`unsafe`](packages/unsafe.md) - Package unsafe exposes the logical type layout used by Mini-Go reflection.
 - [`uuid`](packages/uuid.md) - Package uuid provides support for generating and manipulating UUIDs.
 - [`vm/asm`](packages/vm/asm.md) - Package asm describes VM instruction capabilities.
+- [`vm/asm/ops`](packages/vm/asm/ops.md) - Package ops declares the standard native instructions.

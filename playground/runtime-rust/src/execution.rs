@@ -174,7 +174,7 @@ pub struct InstanceOptions {
     /// Cancellation applies to construction and root initialization only.
     pub cancellation: Cancellation,
     pub limits: ExecutionLimits,
-    /// Optional compute operations allowed for this instance and its patches.
+    /// Optional instruction keys allowed for this instance and its patches.
     pub supported_extensions: Option<Arc<[String]>>,
     pub bridge: Option<Arc<dyn crate::ffi::Bridge>>,
     /// Takes precedence over an optional bridge sample and the elapsed clock.

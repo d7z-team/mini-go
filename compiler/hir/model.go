@@ -48,8 +48,6 @@ type Global struct {
 }
 
 type Function struct {
-	Assembly     bool
-	RequiredOps  []string
 	ID           string
 	Name         string
 	Generated    bool
@@ -202,6 +200,7 @@ const (
 	ExprBinary           ExpressionKind = "binary"
 	ExprMinMax           ExpressionKind = "min_max"
 	ExprCallDirect       ExpressionKind = "call_direct"
+	ExprInstruction      ExpressionKind = "instruction"
 	ExprPrimitive        ExpressionKind = "primitive"
 	ExprCallValue        ExpressionKind = "call_value"
 	ExprCallInterface    ExpressionKind = "call_interface"
@@ -274,6 +273,8 @@ type Expression struct {
 	Max         *Expression
 	Field       string
 	Path        []AddressSegment
+	// CallSite is the source of a direct call, independent of statement stepping points.
+	CallSite *Location
 }
 
 type AddressSegment struct {

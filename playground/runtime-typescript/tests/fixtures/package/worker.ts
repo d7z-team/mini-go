@@ -6,7 +6,9 @@ startRuntimeWorker([
     spec: SumU32Spec,
     execute(f) {
       let n = 0n;
-      for (let i = 0; i < f.len(0); i++) n += f.read(0, i);
+      const { data, len, stride } = f.input(0);
+      const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+      for (let i = 0; i < len; i++) n += BigInt(view.getUint32(i * stride, true));
       f.setBits(0, n);
     },
   },

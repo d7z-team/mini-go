@@ -112,10 +112,6 @@ func (c *factCollector) decl(decl *ast.Decl) {
 				c.field(&fields[i])
 			}
 		}
-		c.markBrace(d.Block, braceBlock, d.Block.Start.Offset)
-		for i := range d.Clauses {
-			c.expr(&d.Clauses[i])
-		}
 	case ast.DeclFunc:
 		c.function(decl.Func)
 	}
@@ -292,10 +288,6 @@ func (c *factCollector) expr(expr *ast.Expression) {
 			if item.Key != nil {
 				c.markTokenBetween(item.Key.Span.End.Offset, item.Value.Span.Start.Offset, token.Colon, colonDefault)
 			}
-		}
-	case ast.ExprAssembly:
-		for i := range expr.AsmBlocks {
-			c.block(&expr.AsmBlocks[i])
 		}
 	case ast.ExprFunc:
 		c.function(expr.Func)

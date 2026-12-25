@@ -115,24 +115,26 @@ const options: Options = {
 运行中的调用沿用原版本。命名结构的字段变化会返回 `type_shape_changed`，当前程序继续运行。
 全局变量和闭包的复用规则见[热更新](../../USAGE.md#热更新)。
 
-## 资源限制与计算指令
+## 资源限制
 
 `limits` 控制实例的内存、任务和步数预算。`maxSteps` 默认 1 亿，使用 `UNLIMITED_STEPS` 解除步数限制。
 宿主控制调用取消和关闭期限，`stats()` 返回实例状态和累计执行统计。
 加载默认接受至多 64 MiB 镜像和包体总长，以及 513 个包（含根包）。
 
-`createRuntime(image, { load: { supportedExtensions: ["find_byte"] } })` 将实例的可选计算操作限定为字节查找。
-可用集合取本端实际实现与配置集合的交集，其他计算路径使用源码回退。空数组选择源码回退，省略选项使用本端实际实现的操作。
-热补丁保留实例策略。参见[手写 VM 汇编](../../USAGE.md#手写-vm-汇编)。
+## 扩展指令
 
-[依赖库指令](../../USAGE.md#依赖库指令)在可信的[自定义 Worker](tests/fixtures/package/worker.ts) 中用 `startRuntimeWorker` 注册。
-处理器同步使用 `OpFrame`，`bits` 读取标量，`read` 按索引和字段路径读取元素，位值使用 `bigint`。
+在[自定义 Worker](tests/fixtures/package/worker.ts) 中用 `startRuntimeWorker` 注册[依赖库指令](../../USAGE.md#依赖库指令)。
 将编译好的入口传给 `createRuntime(image, { workerUrl: new URL("./worker.js", import.meta.url) })`。
-设置 `supportedExtensions` 时，库指令使用完整键。
+
+处理器用 `frame.input(i)` 读取值槽、`Uint8Array` 和元素布局，视图仅在同步回调中有效。
+用 `frame.setBits(i, bits)` 写入 `bigint` 标量位值，或通过 `frame.result(i)` 写入完整结果槽。
+
+`createRuntime(image, { supportedExtensions: ["vm/asm/ops#find_byte@1"] })` 将实例的可选指令限定为字节查找。
+可用范围取本端绑定、`load.supportedExtensions` 和 `supportedExtensions` 的交集。省略某级策略时该级不设限，空数组禁用全部可选指令。热更新保留实例策略。
 
 ## 调试预编译程序
 
-将同一次构建的三个文件放在静态站点根目录。下例在 [`Answer` 的返回语句](../../testdata/debug/source/main.mgo)处暂停。
+将[同一次构建的三个文件](../../USAGE.md#导出执行镜像)放在静态站点根目录。下例在内联函数 [`twice` 的返回语句](../../testdata/debug/source/lib/filter.mgo)处暂停。
 
 ```ts
 import { createDebugSession } from "@d7z-team/mini-go/tools";
@@ -145,8 +147,8 @@ const [image, symbols, sources] = await Promise.all([
 const debug = await createDebugSession(image, { symbols: new Uint8Array(symbols), sources });
 try {
   await debug.request("setBreakpoints", {
-    source: { path: "mini-go://sample/main.mgo" },
-    breakpoints: [{ line: 4 }],
+    source: { path: "mini-go://sample/lib/lib/filter.mgo" },
+    breakpoints: [{ line: 8 }],
   });
   await debug.request("configurationDone");
   for await (const event of debug.watch()) {
@@ -159,7 +161,7 @@ try {
 ```
 
 `createDebugSession` 拥有新实例，`dispose()` 会关闭它。`attachDebugSession(runtime, { sources })`
-借用已有实例，调用方负责最终关闭 runtime。源码路径取自映射的键。构建命令见[导出执行镜像](../../USAGE.md#导出执行镜像)。
+借用已有实例，调用方负责最终关闭 runtime。源码路径取自映射的键。
 
 ## 实例时钟
 

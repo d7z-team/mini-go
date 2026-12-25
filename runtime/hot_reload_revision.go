@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"errors"
-	"slices"
 	"sync"
 
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
@@ -147,42 +146,9 @@ func (revision *instanceRevision) releasePayloadLocked() {
 	revision.moduleOrder = nil
 }
 
-func (code *programCode) bindOperations(disabled ir.Extensions, set *InstructionSet) ([]bool, []func(OpFrame), error) {
-	disabled = disabled.Union(code.disabledExtensions)
-	handlers := make([]func(OpFrame), len(code.instructions))
-	var keys []string
-	if set != nil && len(code.instructions) != 0 {
-		var blocked []string
-		if !disabled.Empty() {
-			blocked = disabled.Names()
-		}
-		for i, spec := range code.instructions {
-			handler, err := set.handler(spec)
-			if err != nil {
-				return nil, nil, err
-			}
-			if _, denied := slices.BinarySearch(blocked, spec.Key); denied || handler == nil {
-				continue
-			}
-			handlers[i] = handler
-			keys = append(keys, spec.Key)
-		}
-	}
-	external, err := ir.OperationExtensions(keys)
-	if err != nil {
-		return nil, nil, err
-	}
-	implemented := code.implementedExtensions.Union(external)
-	available := make([]bool, len(code.queries))
-	for i, query := range code.queries {
-		available[i] = query.Intersection(implemented) == query && query.Intersection(disabled).Empty()
-	}
-	return available, handlers, nil
-}
-
 func (vm *vm) newRevision(program *Program, previous *instanceRevision, disabled ir.Extensions) (*instanceRevision, error) {
 	code := program.code
-	available, handlers, err := code.bindOperations(disabled, vm.instructions)
+	available, handlers, err := vm.bindInstructions(code, disabled)
 	if err != nil {
 		return nil, err
 	}

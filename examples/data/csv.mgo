@@ -1,0 +1,37 @@
+package main
+
+import (
+	"encoding/csv"
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+)
+
+func main() {
+	const orders = `"Tea, green",2
+Coffee,3
+`
+	reader := csv.NewReader(strings.NewReader(orders))
+	reader.FieldsPerRecord = 2
+	total := 0
+	for {
+		row, err := reader.Read()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			panic(err)
+		}
+		quantity, err := strconv.Atoi(row[1])
+		if err != nil {
+			panic(err)
+		}
+		fmt.Println(row[0], quantity)
+		total += quantity
+	}
+	if total != 5 {
+		panic("unexpected quantity")
+	}
+	fmt.Println("total:", total)
+}

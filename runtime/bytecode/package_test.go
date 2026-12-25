@@ -116,6 +116,31 @@ func TestPackageAppliesEachLoadersLimits(t *testing.T) {
 	}
 }
 
+func TestRetainInstructionsPreservesQueriesAndRemapsCalls(t *testing.T) {
+	const query, call = "lib#available@1", "lib#sum@1"
+	code := &MicroCode{Descriptors: DescriptorTables{
+		OpSet:     []OpSetPayload{{Ops: []string{query}}},
+		Extension: []ExtensionPayload{{Index: 2}},
+	}}
+	a := Artifact{
+		Instructions: []InstructionContract{{Key: query}, {Key: "lib#skip@1"}, {Key: call}},
+		Functions:    []Function{{Code: code}},
+	}
+	if err := a.RetainInstructions(map[string]bool{call: true}); err == nil {
+		t.Fatal("omitted a queried contract")
+	}
+	if len(a.Instructions) != 3 || a.Functions[0].Code != code {
+		t.Fatal("failed selection changed the original artifact")
+	}
+	if err := a.RetainInstructions(a.InstructionReferences()); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.Instructions) != 2 || a.Instructions[0].Key != query || a.Instructions[1].Key != call ||
+		a.Functions[0].Code.Descriptors.Extension[0].Index != 1 || code.Descriptors.Extension[0].Index != 2 {
+		t.Fatal("selection corrupted contracts or shared descriptors")
+	}
+}
+
 func TestPackageSelectionPreservesOriginalCode(t *testing.T) {
 	artifact := NewArtifact("example/main", "main")
 	for _, id := range []string{"kept", "unused"} {

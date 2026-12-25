@@ -122,9 +122,6 @@ func writeExports(w io.Writer, exports []Export, table *types.TypeTable) {
 func writeFunctions(w io.Writer, functions []Function, table *types.TypeTable, symbols map[string]FunctionSymbols, contracts []InstructionContract) {
 	for _, fn := range functions {
 		fmt.Fprintf(w, "func %s %s", fn.ID, types.FormatSignature(table, fn.Signature))
-		if len(fn.RequiredOps) > 0 {
-			writeStringList(w, " requires", fn.RequiredOps)
-		}
 		if fn.Signature.Variadic {
 			fmt.Fprint(w, " [variadic]")
 		}

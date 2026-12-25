@@ -46,11 +46,6 @@ func (p *parser) parseStatement() ast.Statement {
 		block := p.parseBlock()
 		return ast.Statement{Kind: ast.StmtBlock, Span: block.Span, Body: block}
 	case token.Ident:
-		if p.yieldBlock && p.current().Lexeme == "yield" {
-			start := p.advance()
-			results := p.parseExpressionListUntil(token.Semicolon, token.Rbrace, token.EOF)
-			return ast.Statement{Kind: ast.StmtYield, Span: spanJoin(start.Span, p.previous().Span), Results: results}
-		}
 		if p.peek(1).Kind == token.Colon {
 			label := p.advance()
 			p.advance()
@@ -404,6 +399,21 @@ func (p *parser) parseExpressionListUntil(stops ...token.Kind) []ast.Expression 
 	if p.stopAt(stops...) {
 		return nil
 	}
+	var instruction *ast.Expression
+	if p.at(token.Ident) && p.current().Lexeme == "asm" && p.peek(1).Kind == token.Ident {
+		start, name := p.advance(), p.advance()
+		instruction = &ast.Expression{Kind: ast.ExprInstruction, Name: name.Lexeme, NameID: identifier(name)}
+		if p.match(token.Period) {
+			instruction.Operand = &ast.Expression{Kind: ast.ExprIdent, Span: name.Span, Name: name.Lexeme, NameID: identifier(name)}
+			field := p.expectIdentToken("parser.asm.name", "expected instruction name")
+			instruction.Name += "." + field.Lexeme
+			instruction.NameID = identifier(field)
+		}
+		instruction.Span = spanJoin(start.Span, p.previous().Span)
+		if p.stopAt(stops...) {
+			return []ast.Expression{*instruction}
+		}
+	}
 	var out []ast.Expression
 	for {
 		before := p.pos
@@ -416,6 +426,11 @@ func (p *parser) parseExpressionListUntil(stops ...token.Kind) []ast.Expression 
 			break
 		}
 		p.ensureProgress(before, "parser.progress.expr_list", exprEnd)
+	}
+	if instruction != nil {
+		instruction.Args = out
+		instruction.Span.End = p.previous().Span.End
+		return []ast.Expression{*instruction}
 	}
 	return out
 }
