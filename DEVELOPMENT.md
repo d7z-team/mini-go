@@ -32,6 +32,6 @@ make artifacts
 
 ## CI 与发布
 
-[CI](.github/workflows/changes.yml) 先检查文档，代码变更再触发[跨端验证](.github/workflows/publish.yml)。main 分支的快照发布由[发布计划](.github/scripts/release-plan.mjs)决定。
+[CI](.github/workflows/changes.yml) 先检查文档。纯文档变更涉及标准库参考页时，额外运行 `make check-reference`。代码变更触发[跨端验证](.github/workflows/publish.yml)。main 分支的快照发布由[发布计划](.github/scripts/release-plan.mjs)决定。
 
 本地验包需要完整 Git 历史。运行 `make release-package release-verify`，包含未提交改动时加 `RELEASE_FLAGS=--allow-dirty`。产物默认写入 `build/release/`。

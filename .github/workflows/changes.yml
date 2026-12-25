@@ -35,6 +35,13 @@ jobs:
           CI_WORKFLOW: ${{ inputs.workflow }}
           CI_BRANCH: ${{ github.head_ref || github.ref_name }}
         run: node .github/scripts/changes.mjs
+      - uses: actions/setup-go@v6
+        if: steps.changes.outputs.check_reference == 'true'
+        with:
+          go-version-file: .go-version
+      - name: Verify generated standard library documentation
+        if: steps.changes.outputs.check_reference == 'true'
+        run: make check-reference
       - name: Verify CI scripts
         if: steps.changes.outputs.changed == 'true'
         run: make test-scripts

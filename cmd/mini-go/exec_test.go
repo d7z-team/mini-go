@@ -31,6 +31,9 @@ func TestExecFixture(t *testing.T) {
 		_, _ = os.Stdout.Write([]byte{'A', 0, 255})
 		_, _ = os.Stderr.WriteString("B")
 		_, _ = os.Stdout.WriteString("C")
+	case "write-once":
+		// After failedWriter rejects the first write, a second can hit SIGPIPE.
+		_, _ = os.Stdout.WriteString("x")
 	case "fail":
 		_, _ = os.Stdout.WriteString("partial")
 		_, _ = os.Stderr.WriteString(strings.Repeat("x", 70000))

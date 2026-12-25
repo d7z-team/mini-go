@@ -46,10 +46,14 @@ test("push skips unchanged code and documentation but validates runtime inputs",
     "docs/reference/packages/io.md": "# io",
     ".agents/skills/minigo-verify/SKILL.md": "guide",
   });
-  assert.equal((await f.plan()).changed, false);
+  const reference = await f.plan();
+  assert.equal(reference.changed, false);
+  assert.equal(reference.checkReference, true);
   f.history = [f.success(docs)];
   await f.commit({ "guide.rst": "guide" });
-  assert.equal((await f.plan()).changed, false);
+  const guide = await f.plan();
+  assert.equal(guide.changed, false);
+  assert.equal(guide.checkReference, false);
   await f.commit({ "testdata/input.md": "payload" });
   assert.deepEqual((await f.plan()).files, ["testdata/input.md"]);
   const query = new URL(f.requests[0]).searchParams;
@@ -83,21 +87,26 @@ test("PR comparison uses the merge base and does not query CI history", async (t
     event: { pull_request: { base: { sha: base }, head: { sha: docs } } },
   };
   assert.equal((await f.plan(options)).changed, false);
+  options.event.pull_request.head.sha = await f.commit({
+    "docs/reference/README.md": "# std",
+  });
+  assert.equal((await f.plan(options)).checkReference, true);
   const code = await f.commit({ "main.go": "package topic_changed\n" });
   options.event.pull_request.head.sha = code;
-  assert.equal((await f.plan(options)).changed, true);
+  const mixed = await f.plan(options);
+  assert.equal(mixed.changed, true);
+  assert.equal(mixed.checkReference, false);
   assert.equal(f.requests.length, 0);
 });
 
 test("scheduled and manual fuzz skip code already covered by a successful run", async (t) => {
   const f = await fixture(t);
   f.history = [f.success(f.base, { event: "schedule" })];
-  await f.commit({ "README.md": "next" });
+  await f.commit({ "docs/reference/README.md": "next" });
   for (const eventName of ["schedule", "workflow_dispatch"]) {
-    assert.equal(
-      (await f.plan({ eventName, workflow: "fuzz.yml" })).changed,
-      false,
-    );
+    const plan = await f.plan({ eventName, workflow: "fuzz.yml" });
+    assert.equal(plan.changed, false);
+    assert.equal(plan.checkReference, false);
   }
   assert.equal(new URL(f.requests[0]).searchParams.has("event"), false);
   await f.commit({ "compiler/input.go": "package compiler\n" });

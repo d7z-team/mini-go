@@ -74,14 +74,13 @@ func main() {
 	check(null.Close())
 
 	cmd := command("emit")
-	cmd.Env = []string{}
 	combined, err := cmd.CombinedOutput()
 	check(err)
 	fmt.Printf("%x %v %v %v\n", combined, cmd.Process.Pid == cmd.ProcessState.Pid(), cmd.ProcessState.Success(), cmd.Wait())
 	check(cmd.Process.Release())
 	fmt.Println(cmd.Process.Pid == -1)
 
-	cmd = command("emit")
+	cmd = command("write-once")
 	cmd.Stdout = failedWriter{}
 	err = cmd.Run()
 	fmt.Println(errors.Is(err, io.ErrShortWrite), cmd.ProcessState.Success())

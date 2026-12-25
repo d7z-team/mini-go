@@ -44,9 +44,12 @@ help: ## 显示常用目标与说明
 
 check: check-docs _check-runtime-images lint test build test-examples test-language-oracle lint-rust test-rust test-interop test-typescript test-vscode test-scripts ## 完整验证；先准备工具、deps 和生成产物
 
-.PHONY: check-docs test-examples test-language-oracle
+.PHONY: check-docs check-reference test-examples test-language-oracle
 check-docs: ## 检查本地文档链接、标题锚点和仓库技能
 	@node scripts/check-docs.mjs
+
+check-reference: ## 校验标准库生成文档
+	@$(minigo) doc -out docs/reference -check std
 
 test-examples: build ## 逐文件运行 examples 下的独立程序
 	@bash -eO globstar -c 'for source in examples/**/*.mgo; do \
@@ -120,12 +123,11 @@ fmt: ## 格式化 Go、Mini-Go 与 MRPC 源码
 install-lint: ## 安装与本地 fmt 和 lint 相同版本的 golangci-lint
 	@go install $(golangci_package)
 
-lint: _check-identity ## Go lint、依赖边界、标准库 API、源码格式与生成文档检查
+lint: _check-identity check-reference ## Go lint、依赖边界、标准库 API、源码格式与生成文档检查
 	@bash scripts/check-boundaries.sh
 	@cd stdlib/src && sha256sum --quiet -c ../upstream/files.sha256
 	@$(minigo_dev) core-api verify
 	@$(minigo) fmt -check $(minigo_sources)
-	@$(minigo) doc -out docs/reference -check std
 	@$(golangci_lint) run --config .golangci.yml ./...
 
 fuzz: $(go_fuzz_inputs) ## 持续变异，支持 FUZZ_PACKAGES、FUZZ_PATTERN、FUZZTIME、FUZZ_PARALLEL、FUZZ_SHARD

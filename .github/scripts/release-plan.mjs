@@ -5,7 +5,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import process from "node:process";
-import { codeChanges } from "./changes.mjs";
+import { classifyChanges } from "./changes.mjs";
 import { publishedVersions } from "./registry.mjs";
 import { releaseVersion } from "../../scripts/release-version.mjs";
 
@@ -90,7 +90,7 @@ export async function planRelease({
   if (git("rev-list", "--count", base) !== count)
     throw new Error("Published commit count does not match history");
   git("merge-base", "--is-ancestor", base, sha);
-  const nonDocs = codeChanges(directory, base, sha);
+  const { code: nonDocs } = classifyChanges(directory, base, sha);
   return {
     ...result,
     base,

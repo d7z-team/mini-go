@@ -8,8 +8,8 @@ import process from "node:process";
 import { isDocumentation } from "../../scripts/documentation.mjs";
 import { requestJSON } from "./http.mjs";
 
-export function codeChanges(directory, base, target) {
-  return execFileSync(
+export function classifyChanges(directory, base, target) {
+  const paths = execFileSync(
     "git",
     [
       "-C",
@@ -22,9 +22,11 @@ export function codeChanges(directory, base, target) {
       target,
     ],
     { encoding: "utf8" },
-  )
-    .split("\0")
-    .filter((name) => name && !isDocumentation(name));
+  ).split("\0");
+  return {
+    code: paths.filter((name) => name && !isDocumentation(name)),
+    reference: paths.some((name) => name.startsWith("docs/reference/")),
+  };
 }
 
 export async function planCI({
@@ -103,17 +105,24 @@ export async function planCI({
   if (!base)
     return {
       changed: true,
+      checkReference: false,
       reason: "No successful ancestor run; full validation required",
     };
-  const files = codeChanges(directory, base, compared);
+  const { code: files, reference } = classifyChanges(directory, base, compared);
+  // The full Go job already checks generated documentation during lint.
+  const checkReference =
+    workflow === "publish.yml" && !files.length && reference;
   return {
     changed: files.length > 0,
+    checkReference,
     base,
     target: compared,
     files,
     reason: files.length
       ? "Non-document changes require validation"
-      : "Code is unchanged; skip expensive jobs",
+      : checkReference
+        ? "Verify generated standard library documentation"
+        : "Code is unchanged; skip expensive jobs",
   };
 }
 
@@ -132,7 +141,10 @@ if (
     });
     console.log(JSON.stringify(plan, null, 2));
     if (process.env.GITHUB_OUTPUT)
-      appendFileSync(process.env.GITHUB_OUTPUT, `changed=${plan.changed}\n`);
+      appendFileSync(
+        process.env.GITHUB_OUTPUT,
+        `changed=${plan.changed}\ncheck_reference=${plan.checkReference}\n`,
+      );
     if (process.env.GITHUB_STEP_SUMMARY)
       appendFileSync(
         process.env.GITHUB_STEP_SUMMARY,
